@@ -13,6 +13,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   If `~/api` links to `~/work/repo/sub`, commands run in `~/api` now follow the
   `.kata.local.toml` in the real folder or its repository. Kata used to miss
   that file and could save a new issue in the default daemon's database.
+
+    This holds even when the link sits inside another repository. If
+    `~/app/api` links to `~/work/repo/sub`, and `app` and `repo` are separate
+    repositories, Kata now follows the `.kata.local.toml` in `repo` and ignores
+    the one in `app`. If you relied on the file in `app`, copy its settings to
+    `~/work/repo/.kata.local.toml`.
 - Open the same database whichever folder you start the daemon from.
   `[storage].dsn` in `config.toml` now accepts `~/kata.db` for a file in your
   home folder. Kata refuses a relative path such as `kata.db`, which used to
@@ -27,15 +33,19 @@ All notable changes to kata, grouped by release. Versioned releases start with
     **Before you upgrade**, check whether this applies to you. The daemon's
     storage ID, which names its folder under `<KATA_HOME>/runtime/`, changes if
     the path to your SQLite database goes through a link, if `dsn` in
-    `config.toml` starts with `~/`, or if, on Windows, the path is spelled
+    `config.toml` starts with `~/` or `sqlite://~/`, or if, on Windows, the path is spelled
     differently from the name on disk, such as in different letter case. If so:
 
     1. Run `kata daemon diagnose --json` and note `storage_id`.
     2. Stop the daemon with `kata daemon stop`. The new version can't find a
        daemon that the old version started.
-    3. If `dsn` starts with `~/`, look for a folder literally named `~` in the
-       folder the daemon was started from. Older versions put the database
-       there. If you find it, set `dsn` to that file's full path.
+    3. If `dsn` starts with `~/` or `sqlite://~/`, look for a folder literally
+       named `~` in the folder the daemon was started from. Older versions put
+       the database there, so both `~/kata.db` and `sqlite://~/kata.db` opened
+       `/home/ana/work/~/kata.db` if you started the daemon from
+       `/home/ana/work`. If you find the file, set `dsn` to its full path, with
+       or without `sqlite://` in front. Otherwise the new version looks for the
+       database in your home folder.
     4. Upgrade, start the daemon, and run `kata daemon diagnose --json` again.
        If `storage_id` is the same, you're done.
     5. If it changed, stop the daemon. Copy `mcp-events.key` and

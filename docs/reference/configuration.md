@@ -331,6 +331,36 @@ was started from. Set `dsn` to the full path of that file, such as
 `/home/ana/work/kata.db`. This rule doesn't apply to `KATA_DSN` or `KATA_DB`,
 which still accept relative paths.
 
+### Moving a database behind a link
+
+The path to your SQLite database can go through a link. Kata names the daemon's
+folder, `<KATA_HOME>/runtime/<storage-id>/`, after the database's real location,
+so pointing the link somewhere else changes the storage ID. That folder holds
+the database's key files, which Kata doesn't move for you.
+
+To move a database and keep its keys:
+
+1. Run `kata daemon diagnose --json` and note `storage_id`.
+2. Stop the daemon with `kata daemon stop`.
+3. Move the database file, along with its `-wal` and `-shm` files if they exist,
+   and point the link at the new location.
+4. Run `kata daemon diagnose --json` again and note the new `storage_id`.
+5. Copy `mcp-events.key` and `federation-root.key`, if you have them, from
+   `<KATA_HOME>/runtime/<old storage_id>/` to
+   `<KATA_HOME>/runtime/<new storage_id>/`. Create the new folder if it doesn't
+   exist, and keep the folder and keys readable only by you.
+6. Start the daemon with `kata daemon start`.
+
+Without `mcp-events.key`,
+[MCP Events](../operations/mcp-events.md#back-up-and-restore-the-key)
+notifications stay off. Without `federation-root.key`, writes to
+[federation hub projects](../operations/federation.md#root-signing-key) that use
+it fail.
+
+Copy the keys only when you move the same database. If you point the link at a
+different database, leave the keys where they are, because each key belongs
+to the database it was created for.
+
 ### SQLite writer waiting
 
 When several clients write through one daemon, local writers wait in a
