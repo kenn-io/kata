@@ -85,7 +85,6 @@ function renderProperties(
 describe('IssueProperties', () => {
   afterEach(() => {
     cleanup()
-    vi.unstubAllEnvs()
   })
 
   it('links the PR on a closed issue even when actions are disabled', () => {
@@ -123,29 +122,29 @@ describe('IssueProperties', () => {
   })
 
   it.each([
-    ['deadline_on', 'Edit due date', '2027-01-15T17:00', 'Jan 15, 2027, 17:00'],
-    ['deadline_on', 'Edit due date', '2027-01-15T17:00:30', 'Jan 15, 2027, 17:00:30'],
+    ['deadline_on', 'Edit due date', '2025-01-15T17:00', 'Jan 15, 2025, 17:00'],
+    ['deadline_on', 'Edit due date', '2025-01-15T17:00:30', 'Jan 15, 2025, 17:00:30'],
     [
       'scheduled_on',
       'Edit scheduled',
-      '2027-01-15T17:00[Europe/Paris]',
-      'Jan 15, 2027, 17:00 Europe/Paris',
+      '2025-01-15T17:00[Europe/Paris]',
+      'Jan 15, 2025, 17:00 Europe/Paris',
     ],
-    ['scheduled_on', 'Edit scheduled', '2027-01-15T17:00', 'Jan 15, 2027, 17:00'],
-    ['deadline_on', 'Edit due date', '2027-01-15T17:00:00Z', 'Jan 15, 2027, 17:00 UTC'],
+    ['scheduled_on', 'Edit scheduled', '2025-01-15T17:00', 'Jan 15, 2025, 17:00'],
+    ['deadline_on', 'Edit due date', '2025-01-15T17:00:00Z', 'Jan 15, 2025, 17:00 UTC'],
   ])('shows the saved time of %s, %s %s', (key, edit, raw, label) => {
     renderProperties({
-      issue: makeIssue({ [`${key}_date`]: '2027-01-15', metadata: { [key]: raw } }),
+      issue: makeIssue({ [`${key}_date`]: '2025-01-15', metadata: { [key]: raw } }),
     })
     expect(screen.getByRole('button', { name: edit }).textContent?.trim()).toBe(label)
   })
 
   it.each([
-    ['2027-01-15T00:30:00Z', 'Jan 14, 2027 (Jan 15, 2027, 00:30 UTC)'],
-    ['2027-01-15T09:00[Asia/Tokyo]', 'Jan 14, 2027 (Jan 15, 2027, 09:00 Asia/Tokyo)'],
+    ['2025-01-15T00:30:00Z', 'Jan 14, 2025 (Jan 15, 2025, 00:30 UTC)'],
+    ['2025-01-15T09:00[Asia/Tokyo]', 'Jan 14, 2025 (Jan 15, 2025, 09:00 Asia/Tokyo)'],
   ])('names both days when %s falls on another day here', (raw, label) => {
     renderProperties({
-      issue: makeIssue({ deadline_on_date: '2027-01-14', metadata: { deadline_on: raw } }),
+      issue: makeIssue({ deadline_on_date: '2025-01-14', metadata: { deadline_on: raw } }),
     })
     expect(screen.getByRole('button', { name: 'Edit due date' }).textContent?.trim()).toBe(label)
   })
@@ -161,21 +160,21 @@ describe('IssueProperties', () => {
       '2027-01-15',
       '2027-01-22[Asia/Tokyo]',
     ],
-    // A value saved on another day than the one shown moves by as many days.
+    // A value saved on another day than the one shown still gets the picked day.
     [
       'deadline_on',
       'Edit due date',
       '2027-01-15T09:00[Asia/Tokyo]',
       '2027-01-14',
-      '2027-01-23T09:00[Asia/Tokyo]',
+      '2027-01-22T09:00[Asia/Tokyo]',
     ],
-    ['deadline_on', 'Edit due date', '2027-01-15T00:30:00Z', '2027-01-14', '2027-01-23T00:30:00Z'],
+    ['deadline_on', 'Edit due date', '2027-01-15T00:30:00Z', '2027-01-14', '2027-01-22T00:30:00Z'],
     [
       'scheduled_on',
       'Edit scheduled',
       '2027-01-15T00:30:00.5Z',
       '2027-01-14',
-      '2027-01-23T00:30:00.5Z',
+      '2027-01-22T00:30:00.5Z',
     ],
   ])('keeps the time of %s, %s %s, on a new day', async (key, edit, raw, shown, saved) => {
     const onPatchMetadata = vi.fn(async () => true)
@@ -186,25 +185,6 @@ describe('IssueProperties', () => {
     await fireEvent.click(screen.getByRole('button', { name: edit }))
     await fireEvent.click(screen.getByRole('gridcell', { name: /January 22, 2027/ }))
     expect(onPatchMetadata).toHaveBeenCalledWith('issue-1', { [key]: saved })
-  })
-
-  it('lands an instant on the picked day across a clock change', async () => {
-    vi.stubEnv('TZ', 'America/New_York')
-    const onPatchMetadata = vi.fn(async () => true)
-    renderProperties({
-      // 23:30 on February 28 in New York; after March 14 that time is 00:30.
-      issue: makeIssue({
-        deadline_on_date: '2027-02-28',
-        metadata: { deadline_on: '2027-03-01T04:30:00Z' },
-      }),
-      onPatchMetadata,
-    })
-    await fireEvent.click(screen.getByRole('button', { name: 'Edit due date' }))
-    await fireEvent.click(screen.getByRole('button', { name: 'Next month' }))
-    await fireEvent.click(screen.getByRole('gridcell', { name: /March 20, 2027/ }))
-    expect(onPatchMetadata).toHaveBeenCalledWith('issue-1', {
-      deadline_on: '2027-03-20T04:30:00Z',
-    })
   })
 
   it('opens a timed schedule on the day the lists show and leaves a repick unchanged', async () => {

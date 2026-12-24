@@ -1197,7 +1197,7 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 		require.Equal(t, "2026-08-31", snapshot.Issues[0].DeadlineOnDate)
 	})
 
-	t.Run("selected issue keeps bare schedule unprojected", func(t *testing.T) {
+	t.Run("selected issue projects bare timed schedule", func(t *testing.T) {
 		store := open(t)
 		ctx := t.Context()
 		project := createCursorProject(ctx, t, store)
@@ -1212,7 +1212,7 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 		})
 		require.NoError(t, err)
 		require.NotNil(t, snapshot.SelectedIssue)
-		require.Empty(t, snapshot.SelectedIssue.ScheduledOnDate)
+		require.Equal(t, "2026-11-13", snapshot.SelectedIssue.ScheduledOnDate)
 		require.Equal(t, "2026-11-13", snapshot.Issues[0].ScheduledOnDate)
 	})
 

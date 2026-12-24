@@ -3,11 +3,8 @@ package db
 import (
 	"cmp"
 	"context"
-	"encoding/json/v2"
 	"slices"
 	"time"
-
-	"go.kenn.io/kata/internal/metadata"
 )
 
 // UIEventCursorSQL reads the latest visible event or retained reset cursor.
@@ -124,22 +121,9 @@ func ProjectUIPlanningDates(issue *UIIssue, query UISnapshotQuery) error {
 	if dates.deadlineErr != nil {
 		return dates.deadlineErr
 	}
-	issue.ScheduledOnDate = selectedZonedScheduleDate(issue.Metadata, dates.scheduledOn)
+	issue.ScheduledOnDate = dates.scheduledOn
 	issue.DeadlineOnDate = dates.deadlineOn
 	return nil
-}
-
-func selectedZonedScheduleDate(raw JSONBlob, date string) string {
-	var value struct {
-		ScheduledOn string `json:"scheduled_on"`
-	}
-	if json.Unmarshal([]byte(raw), &value) != nil {
-		return ""
-	}
-	if _, zone := metadata.SplitScheduleZone(value.ScheduledOn); zone != "" {
-		return date
-	}
-	return ""
 }
 
 // UILink enriches a stored link with stable display references for each end.

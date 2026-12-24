@@ -88,8 +88,6 @@ export function formatDay(value: string): string {
   })
 }
 
-const DAY_MS = 86_400_000
-
 // planningLabel names the shown day of a saved value and, when it has one, its
 // time. A value saved on another day than the one shown names that day too.
 export function planningLabel(saved: unknown, day: string): string {
@@ -102,22 +100,7 @@ export function planningLabel(saved: unknown, day: string): string {
   return `${formatDay(day)} (${formatDay(savedDay)}, ${time})`
 }
 
-// redate moves a saved value by as many days as separate the shown day from the
-// picked one, keeping its time and named zone.
-export function redate(saved: unknown, shownDay: string, picked: string): string {
-  if (typeof saved !== 'string') return picked
-  const savedDay = saved.slice(0, 10)
-  if (!validISODate(savedDay) || !validISODate(shownDay)) return picked
-  const time = saved.slice(10)
-  const isoDay = (at: number) => new Date(at).toISOString().slice(0, 10)
-  let moved = Date.parse(savedDay) + Date.parse(picked) - Date.parse(shownDay)
-  if (time.endsWith('Z')) {
-    // A clock change can carry a UTC instant across this browser's midnight.
-    const dayOf = new Intl.DateTimeFormat('en-CA')
-    moved =
-      [moved, moved - DAY_MS, moved + DAY_MS].find(
-        (at) => dayOf.format(Date.parse(isoDay(at) + time)) === picked,
-      ) ?? moved
-  }
-  return isoDay(moved) + time
+// redate puts the picked day on a saved value, keeping its time and named zone.
+export function redate(saved: unknown, picked: string): string {
+  return typeof saved === 'string' ? picked + saved.slice(10) : picked
 }
