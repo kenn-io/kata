@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/claimnext"
 )
 
 // Backend configures one conformance run. Open must return a fresh store for
@@ -873,6 +874,10 @@ var storageScenarios = []scenario{
 		methods: []string{"CreateIssue", "CreateProject"},
 		run:     checkConcurrentIssueIdentity,
 	},
+	{name: "claim next ready after merge", methods: []string{"ClaimNextReady", "MergeProjects"}, run: claimnext.AfterMerge},
+	{name: "claim next ready concurrent", methods: []string{"ClaimNextReady"}, run: claimnext.Concurrent},
+	{name: "claim next ready selection", methods: []string{"ClaimNextReady"}, run: claimnext.Selection},
+	{name: "claim next ready leases", methods: []string{"ClaimNextReady", "AcquireClaim"}, run: claimnext.Leases},
 	{
 		name:    "concurrent owner claim",
 		methods: []string{"ClaimOwner", "CreateIssue", "CreateProject"},

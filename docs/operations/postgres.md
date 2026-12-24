@@ -256,7 +256,7 @@ before starting the matching binary. See the
 for locking, grants, SQLite upgrade, and rollback details.
 An upgrade from schema 60 or earlier needs runtime role grants on the two
 schema 61 tables; the default privileges below cover them if you set those
-before migrating. Schemas 56 through 60, 62 through 67, and 69 through 71 add no new tables,
+before migrating. Schemas 56 through 60, 62 through 67, 69 through 71, and 73 add no new tables,
 sequences, or functions.
 
 Schema 72 adds four optional comment vector tables and a sequence. Apply the
