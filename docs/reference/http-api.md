@@ -368,7 +368,7 @@ Starting in API `0.69.0`, a successful close can include
 The field is omitted for retries, dry runs, unchanged closes, inaccessible
 parents, and when the advisory lookup fails.
 
-Starting in API `0.156.0`, closing an issue as a duplicate or superseded, or
+Closing an issue as a duplicate or superseded, or
 previewing that close with `dry_run`, can include `successor` and `unblocked`.
 `successor` is an issue reference for the replacement, which is still open.
 `unblocked` lists references for the other open issues left with no open blocker.
@@ -562,7 +562,6 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.156.0` | Closing an issue as a duplicate or superseded, or previewing that close, can return `successor` and `unblocked` issue references. |
 | `0.155.0` | Filter issue references by status before applying the result limit. |
 | `0.154.0` | Filter event polls and streams by repeatable `type` and `exclude_type` prefixes. Older daemons ignore these parameters. See [Event type filters](#event-type-filters). |
 | `0.153.0` | `GET /api/v1/ui/snapshot` reports `from_title` and `to_title` on `selected.links`, so a client can name a linked issue that its filters omit. Links elsewhere in the snapshot omit both fields. |
