@@ -168,6 +168,44 @@ func TestImportEndpoint_SourceNewerUpdatesIssue(t *testing.T) {
 	assert.Equal(t, "done", *issue.ClosedReason)
 }
 
+func TestImportEndpoint_BeadsDependencyLinesKeepLocalBodyEdit(t *testing.T) {
+	const footer = "description\n---\nImported from Beads\nbeads_updated_at: 2026-05-01T10:00:00Z\n"
+	const dependency = "beads_external_dependency: external:other:api\n"
+	for name, bodies := range map[string]struct{ first, second string }{
+		"added":   {first: footer, second: footer + dependency},
+		"removed": {first: footer + dependency, second: footer},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := testenv.New(t)
+			pid := createImportTestProject(t, env, "github.com/wesm/kata", "kata").ID
+			item := importEndpointItem(map[string]any{"external_id": "beads-1", "body": bodies.first})
+			body := map[string]any{"actor": "importer", "source": "beads", "items": []map[string]any{item}}
+			envPostJSON(t, env, importEndpointPath(pid), body, &struct{}{})
+			mapping, err := env.DB.ImportMappingBySource(t.Context(), pid, "beads", "issue", "beads-1")
+			require.NoError(t, err)
+			require.NotNil(t, mapping.IssueID)
+			edited := "edited in Kata"
+			_, _, _, err = env.DB.EditIssue(t.Context(), db.EditIssueParams{
+				IssueID: *mapping.IssueID, Body: &edited, Actor: "tester",
+			})
+			require.NoError(t, err)
+
+			item["body"] = bodies.second
+			envPostJSON(t, env, importEndpointPath(pid), body, &struct{}{})
+			issue, err := env.DB.IssueByID(t.Context(), *mapping.IssueID)
+			require.NoError(t, err)
+			assert.Equal(t, edited, issue.Body)
+
+			newer := strings.Replace(bodies.second, "beads_updated_at: 2026-05-01T10", "beads_updated_at: 2099-05-01T10", 1)
+			item["body"], item["updated_at"] = newer, "2099-05-01T10:00:00Z"
+			envPostJSON(t, env, importEndpointPath(pid), body, &struct{}{})
+			issue, err = env.DB.IssueByID(t.Context(), *mapping.IssueID)
+			require.NoError(t, err)
+			assert.Equal(t, newer, issue.Body, "a newer Beads version writes its dependency lines")
+		})
+	}
+}
+
 func TestImportEndpoint_ExternalRootContentOwnedReturnsNeutralConflict(t *testing.T) {
 	env := testenv.New(t)
 	project := createImportTestProject(t, env, "", "example-project")
