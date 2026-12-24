@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/adoption"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -442,12 +443,7 @@ func checkFederatedPartialNotEnrolledIngest(t *testing.T, store db.Storage) erro
 	require.Equal(t, moved.UID, notEnrolled.IssueUID)
 
 	// Close history must fail the whole upload even when partial acceptance is requested.
-	closeUID, err := uid.New()
-	require.NoError(t, err)
-	history := db.AdoptionClose{UID: closeUID, Author: "worker", CreatedAt: time.UnixMilli(at).UTC(), PhysicalMS: at, Payload: db.PayloadMap(jsontext.Value(`{"reason":"done"}`))}
-	payload, err := history.HistoryPayload()
-	require.NoError(t, err)
-	snapshot := newRemoteEvent(t, source, &moved.UID, "issue.close_history", "worker", origin, at+4, jsontext.Value(payload))
+	snapshot := newRemoteEvent(t, source, &moved.UID, "issue.close_history", "worker", origin, at+4, adoption.HistoryPayload(t, "worker", at, `{"reason":"done"}`))
 	params.Events = []db.FederationIngestEvent{{SourceEventID: 22, Event: snapshot}}
 	_, err = store.IngestFederationEvents(ctx, params)
 	require.ErrorAs(t, err, &notEnrolled)

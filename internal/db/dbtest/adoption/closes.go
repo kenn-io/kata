@@ -4,8 +4,10 @@ package adoption
 import (
 	"context"
 	"database/sql"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -337,4 +339,15 @@ func rejoinWithNewClose(t *testing.T, open func(*testing.T) db.Storage, hub db.S
 	require.NoError(t, err)
 	require.Equal(t, "Newer evidence", messages[issue.UID])
 	return nil
+}
+
+// HistoryPayload returns the payload of a closing record sent while joining.
+func HistoryPayload(t *testing.T, author string, at int64, closed string) jsontext.Value {
+	t.Helper()
+	closeUID, err := uid.New()
+	require.NoError(t, err)
+	history := db.AdoptionClose{UID: closeUID, Author: author, CreatedAt: time.UnixMilli(at).UTC(), PhysicalMS: at, Payload: db.PayloadMap(jsontext.Value(closed))}
+	payload, err := history.HistoryPayload()
+	require.NoError(t, err)
+	return jsontext.Value(payload)
 }

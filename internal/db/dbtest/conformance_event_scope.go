@@ -5,12 +5,11 @@ import (
 	"crypto/ed25519"
 	"encoding/json/jsontext"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/uid"
+	"go.kenn.io/kata/internal/db/dbtest/adoption"
 )
 
 // RunArchivedFederationPinExport ensures the live-only export filter still
@@ -91,17 +90,10 @@ func RunEventReferenceProjectScope(t *testing.T, store db.Storage) {
 	var hiddenCloses, visibleCloses []string
 	for _, peer := range []db.Issue{hiddenPeer, visiblePeer} {
 		for _, closePayload := range []string{
-			`{"parent_uid":"` + peer.UID + `"}`,
-			`{"evidence":[{"type":"duplicate-of","issue_ref":"` + peer.UID + `"}]}`,
+			`{"reason":"done","parent_uid":"` + peer.UID + `"}`,
+			`{"reason":"done","evidence":[{"type":"duplicate-of","issue_ref":"` + peer.UID + `"}]}`,
 		} {
-			closeUID, err := uid.New()
-			require.NoError(t, err)
-			fields := db.PayloadMap(jsontext.Value(closePayload))
-			fields["reason"] = jsontext.Value(`"done"`)
-			history := db.AdoptionClose{UID: closeUID, Author: "member", CreatedAt: time.UnixMilli(699).UTC(), PhysicalMS: 699, Payload: fields}
-			payload, err := history.HistoryPayload()
-			require.NoError(t, err)
-			snapshot := newRemoteEvent(t, visibleProject, &visiblePeer.UID, "issue.close_history", "member", store.InstanceUID(), 699, jsontext.Value(payload))
+			snapshot := newRemoteEvent(t, visibleProject, &visiblePeer.UID, "issue.close_history", "member", store.InstanceUID(), 699, adoption.HistoryPayload(t, "member", 699, closePayload))
 			_, err = store.InsertRemoteEvent(ctx, visibleProject.ID, snapshot)
 			require.NoError(t, err)
 			if peer.UID == hiddenPeer.UID {
