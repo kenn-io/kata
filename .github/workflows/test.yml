@@ -502,7 +502,6 @@ jobs:
             TestSyncFederationPushHeldSchemaRefusalAfterHubUpgrade|\
             TestSyncFederationPushSkippedRunAwaitsHubUpgrade|\
             TestSyncFederationUnrelatedEditsPushPastUnenrolledIssue)$"
-          KATA_SKIP_OPENAPI_CLIENT_CHECK: "1"
           KATA_REQUIRE_DOCS_SCREENSHOT_TOOLS: "1"
           # Test processes are short-lived and hosted runners have spare memory, so collect
           # less often there. Merge queue runners have less memory.
@@ -780,7 +779,6 @@ jobs:
         env: &postgres-test-env
           KATA_TEST_FAST_SQLITE: "1"
           KATA_TEST_POSTGRES_DSN: postgres://kata:kata@127.0.0.1:5432/kata_test?sslmode=disable
-          KATA_SKIP_OPENAPI_CLIENT_CHECK: "1"
           POSTGRES_PACKAGES: *postgres-packages
           POSTGRES_TESTS: *postgres-tests
           GOGC: ${{ github.event_name == 'merge_group' && '100' || '400' }}
@@ -890,7 +888,6 @@ jobs:
         shell: bash
         env:
           KATA_TEST_FAST_SQLITE: "1"
-          KATA_SKIP_OPENAPI_CLIENT_CHECK: "1"
           GOGC: ${{ github.event_name == 'merge_group' && '100' || '400' }}
         run: |
           cli_package=$(go list ./cmd/kata)
@@ -917,7 +914,6 @@ jobs:
         shell: bash
         env:
           KATA_TEST_FAST_SQLITE: "1"
-          KATA_SKIP_OPENAPI_CLIENT_CHECK: "1"
           GOGC: ${{ github.event_name == 'merge_group' && '100' || '400' }}
         run: |
           mkdir -p gotestsum
