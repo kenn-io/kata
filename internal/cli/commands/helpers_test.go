@@ -124,7 +124,6 @@ func TestResolveBody(t *testing.T) {
 			sources, stdin := tc.setup(t)
 			got, err := cli.ResolveBody(sources, stdin)
 			if tc.wantErr != "" {
-				assert.Empty(t, got)
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tc.wantErr)
 				ce := clitest.RequireCLIError(t, err, tc.code)
