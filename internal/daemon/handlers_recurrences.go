@@ -104,6 +104,14 @@ func activeRecurrenceByUID(
 	return rec, nil
 }
 
+func recurrenceWriteError(err error) error {
+	if errors.Is(err, db.ErrFederatedSpokeUnsupported) {
+		return api.NewError(409, "federated_read_only", "repeating tasks are set up and changed on the project's owning hub",
+			"If this issue already repeats on this computer, stop that first with kata schedule <ref> --repeat - here. Then set up the repeat on the project's owning hub with --daemon <hub-name>.", nil)
+	}
+	return federationReadOnlyError(err)
+}
+
 func createRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.CreateRecurrenceRequest) (*api.CreateRecurrenceResponse, error) {
 	return func(ctx context.Context, in *api.CreateRecurrenceRequest) (*api.CreateRecurrenceResponse, error) {
 		actor, err := attributedActor(ctx, in.Body.Actor)
@@ -184,7 +192,7 @@ func createRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.Create
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
 		}
 		if errors.Is(err, db.ErrFederatedReadOnly) {
-			return nil, federationReadOnlyError(err)
+			return nil, recurrenceWriteError(err)
 		}
 		if err != nil {
 			return nil, internalAPIError(err)
@@ -291,6 +299,12 @@ func patchRecurrenceHandler(cfg ServerConfig) func(context.Context, *api.PatchRe
 		}
 		if errors.Is(err, db.ErrLabelInvalid) || errors.Is(err, db.ErrInvalidRecurrence) {
 			return nil, api.NewError(400, "validation", err.Error(), "", nil)
+		}
+		if errors.Is(err, db.ErrFederatedSpokeUnsupported) {
+			// The hub can't see this series, so changing it there would start a second one.
+			return nil, api.NewError(409, "federated_read_only",
+				"this repeat is held on this computer; stop it here first, then set it up on the project's owning hub",
+				"Run kata schedule <ref> --repeat - here, then set up the repeat with --daemon <hub-name>.", nil)
 		}
 		if errors.Is(err, db.ErrFederatedReadOnly) {
 			return nil, federationReadOnlyError(err)

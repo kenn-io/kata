@@ -177,6 +177,7 @@ func loadInbox(cmd *cobra.Command, recipient string, allProjects bool) ([]inboxR
 			QualifiedID string                    `json:"qualified_id"`
 			ProjectName string                    `json:"project_name"`
 			Title       string                    `json:"title"`
+			Blocked     bool                      `json:"blocked"`
 			Metadata    map[string]jsontext.Value `json:"metadata"`
 		} `json:"issues"`
 	}
@@ -190,6 +191,9 @@ func loadInbox(cmd *cobra.Command, recipient string, allProjects bool) ([]inboxR
 		if allProjects {
 			ref = issue.QualifiedID
 			project = issue.ProjectName
+		}
+		if notification.StaleUnblock(issue.Blocked, key, issue.Metadata[key]) {
+			continue
 		}
 		value, invalidTeammate, err := notification.DecodeValue(issue.Metadata[key])
 		if err != nil {

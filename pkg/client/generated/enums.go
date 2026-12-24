@@ -1509,6 +1509,24 @@ func (r ReadyIssuesGlobalQuerySort) Validate() error {
 	}
 }
 
+// ReadUIReferencesQueryStatus Issue status; omit to search open and closed issues
+type ReadUIReferencesQueryStatus string
+
+const (
+	ReadUIReferencesQueryStatusClosed ReadUIReferencesQueryStatus = "closed"
+	ReadUIReferencesQueryStatusOpen   ReadUIReferencesQueryStatus = "open"
+)
+
+// Validate checks if the ReadUIReferencesQueryStatus value is valid
+func (r ReadUIReferencesQueryStatus) Validate() error {
+	switch r {
+	case ReadUIReferencesQueryStatusClosed, ReadUIReferencesQueryStatusOpen:
+		return nil
+	default:
+		return runtime.NewValidationErrorsFromString("Enum", fmt.Sprintf("must be a valid ReadUIReferencesQueryStatus value, got: %v", r))
+	}
+}
+
 type ReadUISnapshotQueryRelationship string
 
 const (

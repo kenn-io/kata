@@ -521,21 +521,7 @@ func (g *webDaemonGateway) effectiveCatalog() []config.CatalogDaemonConfig {
 }
 
 func (g *webDaemonGateway) localFallbackDaemon() config.CatalogDaemonConfig {
-	name := "local"
-	for {
-		collision := false
-		for _, entry := range g.catalog {
-			if entry.Name == name {
-				collision = true
-				break
-			}
-		}
-		if !collision {
-			break
-		}
-		name += "-local"
-	}
-	return config.CatalogDaemonConfig{Name: name, Local: true}
+	return config.LocalFallbackDaemon(g.catalog)
 }
 
 func (g *webDaemonGateway) defaultID(catalog []config.CatalogDaemonConfig) string {
