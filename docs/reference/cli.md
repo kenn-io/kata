@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # CLI reference
@@ -87,7 +87,7 @@ Kata writes errors to stderr in your selected output mode.
 | --- | --- |
 | 0 | Success, including an empty `next` result. |
 | 1 | Internal error. |
-| 2 | Usage error. |
+| 2 | Usage error, including extra words after a command that takes none. |
 | 3 | Validation error. |
 | 4 | Not found. |
 | 5 | Conflict. |
@@ -952,7 +952,10 @@ Use `kata brief abc4 --agent` to hand an issue to someone without the
 conversation history. It adds the parent specification, blocker status and
 owners, related titles, a [reading list](metadata.md#reading-lists), and
 close and handoff guidance to the issue. It follows links one level and
-marks failed lookups as `unavailable`. It never changes the issue.
+marks failed lookups as `unavailable`. If `context.paths` or `context.urls`
+isn't an array of strings, the brief leaves that list out and prints a
+`warning=` row naming the key; with `--json`, the message is in
+`context.warnings`. It never changes the issue.
 
 With `--json`, the usual `show` fields stay at the top level. The extra
 `context` object identifies open findings by comment UID. These are root
@@ -1289,6 +1292,30 @@ echoes link refs as you supplied them; for example, a ULID input echoes the
 ULID. Adding a link to an archived project fails with a hint to unarchive the
 project first. The `--remove-*` flags work against archived or soft-deleted
 peers.
+
+If a new `--blocks` or `--blocked-by` link completes a cycle of open issues
+that you can see, the edit still succeeds. None of those issues can become
+ready until the cycle is broken. Kata prints the cycle and an undo command on
+stderr. Keep the link if the cycle is intentional. If the check fails or takes
+more than one second, Kata prints no warning.
+
+The undo command names the project, uses both issues' ULIDs, and keeps explicit
+`--as` and `--teammate` flags, including `--teammate=`. If the `--as` value
+contains a control character, Kata shows the cycle without the command. A
+mounted host can require access to all projects to remove a link.
+
+`--quiet` hides the hint on stderr. JSON output, with or without `--quiet`,
+instead includes `blocking_cycles` and a `blocking_cycle` entry in `hints` for
+each cycle.
+
+If a follow-up `--comment` fails, the edit remains committed. Kata prints the
+error, with any cycle hint, instead of the edit result. `--quiet` hides that
+hint except in JSON output. If the comment response was interrupted, check the
+issue for the comment before retrying.
+
+MCP's `kata_edit` returns `blocking_cycles` only for cycles entirely within the
+server's startup scope. The web UI and TUI do not show this hint. Direct link
+creation (`POST …/links`), issue creation, and imports do not check for cycles.
 
 ### Move between projects
 
@@ -2126,7 +2153,7 @@ kata sync <provider> publish abc4 --resolve-not-created --attempt <attempt-uid> 
 
 `<provider>` is `github`, `notion`, `linear`, `plane`, `ticktick`, `todoist`,
 or `twenty`. Publish sends only the initial title and body of an open native
-issue through that project's existing enabled binding. Archived projects,
+issue through the enabled binding for the named provider. Archived projects,
 federation spokes, conflicting external ownership, and a mismatched provider
 are rejected. The daemon keeps credentials; browser local-web authority cannot
 administer integrations or publish issues.
@@ -2163,8 +2190,10 @@ setup or preflight failure reports a generic binding/access hint.
 
 Kata records an attempt before sending a create. Once dispatch begins, it never
 automatically repeats the create, even after a timeout, restart, malformed
-response, or server error. An unresolved attempt blocks ordinary import and
-identity-changing operations until recovery. `status` exposes only the attempt
+response, or server error. A project can have one unresolved publication at a
+time across all providers. An unresolved publication blocks ordinary import
+from its source and identity-changing operations until recovery. `status`
+exposes only the attempt
 UID, issue UID, provider, and phase. `dispatching` means the create may or may
 not have reached the provider; `created` means Kata holds a confirmed remote
 identity. Neither exposes issue content.
@@ -3186,9 +3215,9 @@ TUI cannot read the jobs, it reopens the issue without a prompt.
 In the issue list or detail view, press `u` to undo the latest eligible issue
 edit from this TUI session. Repeated presses walk back through up to 20 edits,
 including close, reopen, owner, priority, label, body, dates, delete, and newly
-added parent, blocker, or related links. Undo follows the recorded issue across
-navigation and projects rather than targeting whichever row is currently
-selected. It makes a new attributed change, so the original audit event remains.
+added parent, blocker, or related links. Undoing a parent swap restores the
+previous parent. Undo follows the recorded issue across navigation and projects
+rather than targeting whichever row is currently selected. It makes a new attributed change, so the original audit event remains.
 Undoing a reopen may open the normal completion form when the daemon requires
 evidence. There is no redo. If you undo by mistake, repeat the action manually.
 Issue edits run one at a time, and quick successive edits wait for the current
@@ -3386,7 +3415,9 @@ kata import --source-format beads
 ```
 
 Run `kata export` on the daemon host. It reads storage directly and refuses
-`--daemon`, workspace profile selections, and remote daemon targets.
+`--daemon`, workspace profile selections, and remote daemon targets. To export
+every project, omit `--project`; an empty value, as from an unset shell
+variable, is refused.
 
 If `active_daemon` selects a local profile, specify the database with
 `KATA_DSN` or the legacy `KATA_DB`. Export uses the caller's environment and
@@ -3489,7 +3520,8 @@ does not broaden their issue grant.
 
 For an expiring ordinary account credential, you can set `--expires-in 4h`
 without `--issue`. It keeps its normal account authority until it expires. To
-create a non-expiring ordinary credential, omit the flag.
+create a non-expiring ordinary credential, omit the flag. Kata refuses an empty
+`--expires-in`, `--issue`, or `--token-file`, as from an unset shell variable.
 
 When you create an issue-scoped credential, you must pass `--issue`,
 `--expires-in`, and `--token-file` together. `--expires-in` accepts a positive

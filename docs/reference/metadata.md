@@ -58,6 +58,10 @@ kata meta set abc4 context.urls '["https://example.com/spec"]' --json-value
 whether each path exists. Paths for another project, paths outside that
 workspace, and paths it cannot check have unknown existence. Neither client downloads URLs.
 
+If either value isn't an array of strings, `kata brief` and the MCP
+`kata_brief` tool leave that list out, add a warning naming the key, and still
+return the rest of the brief.
+
 ## Reserved keys vs opaque pass-through
 
 The daemon validates reserved keys by type when you write them and rejects

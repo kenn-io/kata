@@ -382,6 +382,22 @@ The two fields always appear together. They are omitted for retries, unchanged
 closes, and inaccessible issues, and when no issue is left without an open
 blocker or the advisory lookup fails.
 
+Starting in API `0.156.0`, a successful issue PATCH can include
+`blocking_cycles`, which lists cycles of open issues completed by newly added
+blocking links. Each `path` starts with the new link's blocker, then the issue
+it blocks. Each issue blocks the next, and the last blocks the first.
+
+The daemon checks after commit, so concurrent edits can change the result. It
+reports at most one path per new link, and reports a cycle completed by two new
+links once. Links that already existed and paths through closed or hidden issues
+do not count. On a mounted host, the search skips issues in projects the host
+denies, and the host must also authorize all reported projects together.
+
+The daemon omits the field if it finds no cycle, a lookup or that authorization
+fails, or the check takes more than one second. Creating a link with
+`POST /api/v1/projects/{project_id}/issues/{ref}/links`, as the TUI does, skips
+the check.
+
 `api_schema_version` is **optional in the schema** even though current daemons
 always send it. A version-detection field has to survive version skew, so a
 client generated from a newer schema can still parse responses from an older
@@ -568,6 +584,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.156.0` | Issue edits can report open blocking cycles through newly added links in `blocking_cycles`. |
 | `0.155.0` | Filter issue references by status before applying the result limit. |
 | `0.154.0` | Filter event polls and streams by repeatable `type` and `exclude_type` prefixes. Older daemons ignore these parameters. See [Event type filters](#event-type-filters). |
 | `0.153.0` | `GET /api/v1/ui/snapshot` reports `from_title` and `to_title` on `selected.links`, so a client can name a linked issue that its filters omit. Links elsewhere in the snapshot omit both fields. |
@@ -1684,7 +1701,7 @@ discarding the reachable graph.
 Issue sync endpoints are project-scoped and provider-qualified, configuring
 one-way external issue sync into a Kata project. The `github` and `notion`
 providers back the `kata sync github ...` and `kata sync notion ...` commands.
-Each project can have only one external issue-sync binding.
+Each project can have one external issue-sync binding per provider.
 
 The daemon handles all GitHub access itself. For the `github` provider, v1
 accepts `github.com` and exact GitHub Enterprise hostnames listed in

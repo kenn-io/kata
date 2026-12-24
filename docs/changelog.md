@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -13,6 +13,17 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `kata close` names each issue left with no open blocker while the replacement
   is still open, so you can decide whether the issue should wait for the
   replacement.
+- Sync one project with different providers, such as GitHub and Notion, at the
+  same time. A project can have one source for each provider, and that source
+  stays fixed. Schema 71 rebuilds SQLite's issue sync bindings in
+  place at startup. For PostgreSQL, run `kata storage postgres migrate` before
+  starting the new binary. See
+  [schema 71](development/postgres-migrations.md#schema-71-issue-sync-binding-identity)
+  and the [PostgreSQL upgrade procedure](operations/postgres.md#upgrade-ceremony).
+- Read an issue's brief even when its `context.paths` or `context.urls` isn't a
+  list of strings. `kata brief` and the MCP `kata_brief` tool used to fail; they
+  now leave out that list and show a warning naming the key. See
+  [Reading lists](reference/metadata.md#reading-lists).
 - Keep creating, commenting on, and completing tasks in the browser while
   Kata reloads the current list during a sync.
 - Trust "No open blockers remain." in your inbox. When a blocker is added or
@@ -123,6 +134,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   comma split the name in two. Scripts that pass two people as `--actor a,b`
   must now use `--actor a --actor b`, and scripts that kept a name whole with
   `--actor '"Lee, Morgan"'` must drop the inner quotes.
+- Commands no longer do more than you asked when a word is misplaced or a shell
+  variable is unset. `kata list closed`, `kata daemon stop other-profile`, and
+  every other command that takes no arguments now exit 2 instead of ignoring the
+  extra words. `kata export --project ""` no longer exports every project, and
+  `kata tokens create` refuses an empty `--expires-in`, `--issue`, or
+  `--token-file` instead of creating a token with no expiry or issue limit.
 
 ## 0.28.0
 <small>2026-12-23</small>

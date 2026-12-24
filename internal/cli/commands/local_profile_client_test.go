@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -24,6 +25,62 @@ import (
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/version"
 )
+
+func TestLocalProfileSearchIdentityTimeout(t *testing.T) {
+	home := clitest.SetupKataEnv(t)
+	t.Setenv("KATA_SERVER", "")
+	t.Setenv("KATA_HTTP_TIMEOUT", "200ms")
+	profileHome := t.TempDir()
+	store, err := sqlitestore.Open(t.Context(), filepath.Join(profileHome, "kata.db"))
+	require.NoError(t, err)
+	uid := store.InstanceUID()
+	require.NoError(t, store.Close())
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"),
+		fmt.Appendf(nil, "[[daemon]]\nname = \"example-local\"\nlocal = true\nhome = %q\ninstance_uid = %q\n", profileHome, uid), 0600))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/ping" {
+			_, _ = fmt.Fprintf(w, `{"ok":true,"service":"kata","version":%q}`, version.Version)
+			return
+		}
+		<-r.Context().Done()
+	}))
+	t.Cleanup(server.Close)
+	profile, err := config.ResolveLocalProfile(config.CatalogDaemonConfig{Name: "example-local", Local: true, Home: profileHome, InstanceUID: uid})
+	require.NoError(t, err)
+	ns, err := daemonruntime.NewNamespaceForHome(profileHome, profile.StorageID)
+	require.NoError(t, err)
+	require.NoError(t, ns.EnsureDirs())
+	_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(kitdaemon.RuntimeRecord{PID: os.Getpid(), Address: strings.TrimPrefix(server.URL, "http://"), Network: "tcp"})
+	require.NoError(t, err)
+	t.Chdir(t.TempDir())
+
+	for _, mode := range []string{"--agent", "--json"} {
+		t.Run(mode, func(t *testing.T) {
+			_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "--daemon", "example-local",
+				"--project", "example-project", "search", "fixture", mode)
+			require.Error(t, err)
+			assert.Equal(t, cli.ExitDaemonUnavail, cli.ExitCodeForErr(err, cli.RunEEntered))
+
+			var message, hint string
+			if mode == "--agent" {
+				assert.Contains(t, stderr, "ERR search daemon_unavailable:")
+				message, hint, _ = strings.Cut(stderr, "\nHint: ")
+			} else {
+				got := clitest.ParseErrorEnvelope(t, []byte(stderr))
+				assert.Equal(t, "daemon_unavailable", got.Error.Kind)
+				assert.Equal(t, "local_unreachable", got.Error.Code)
+				assert.Equal(t, cli.ExitDaemonUnavail, got.Error.ExitCode)
+				message, hint = got.Error.Message, got.Error.Hint
+			}
+			assert.Contains(t, message, "profile identity check timed out")
+			command := "kata --daemon example-local daemon diagnose"
+			if runtime.GOOS == "windows" {
+				command = "kata --daemon 'example-local' daemon diagnose"
+			}
+			assert.Contains(t, hint, command)
+		})
+	}
+}
 
 func TestLocalProfileSearchKeepsSelectedCredential(t *testing.T) {
 	clitest.ResetFlags(t)

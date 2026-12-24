@@ -75,14 +75,15 @@ func tokensCreateCmd() *cobra.Command {
 			if actor == "" {
 				return &cli.Error{Message: "actor is required", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
-			scoped := strings.TrimSpace(issue) != "" || strings.TrimSpace(tokenFile) != ""
-			if scoped {
+			// An explicitly empty flag must not widen the token: it stays scoped
+			// or expiring, and fails validation.
+			if cmd.Flags().Changed("issue") || cmd.Flags().Changed("token-file") {
 				return createScopedToken(cmd, actor, name, issue, expiresIn, tokenFile, readOnly, teamNames)
 			}
 
 			var lifetimeSeconds *int64
-			if expiresIn = strings.TrimSpace(expiresIn); expiresIn != "" {
-				duration, err := time.ParseDuration(expiresIn)
+			if cmd.Flags().Changed("expires-in") {
+				duration, err := time.ParseDuration(strings.TrimSpace(expiresIn))
 				if err != nil || duration <= 0 || duration < time.Second || duration%time.Second != 0 {
 					return &cli.Error{Message: "--expires-in must be a positive whole-second duration", Kind: cli.KindValidation, Code: "invalid_token_expiration", ExitCode: cli.ExitValidation}
 				}
@@ -378,14 +379,19 @@ func printScopedTokenCreated(cmd *cobra.Command, token TokenCLIOut, issue, path 
 		return cli.WriteAgentKVRow(cmd.OutOrStdout(),
 			cli.AgentRowField("id", strconv.FormatInt(token.ID, 10)),
 			cli.AgentRowField("actor", token.Actor),
+			cli.AgentOptionalRowField("access", &token.Access),
 			cli.AgentRowField("issue", issue),
 			cli.AgentRowField("expires_at", token.ExpiresAt.UTC().Format(time.RFC3339)),
 			cli.AgentRowField("token_file", path),
 		)
 	}
+	access := ""
+	if token.Access != "" {
+		access = " access=" + textsafe.Line(token.Access)
+	}
 	_, err := fmt.Fprintf(cmd.OutOrStdout(),
-		"created scoped token id=%d actor=%s issue=%s expires_at=%s token_file=%s\n",
-		token.ID, textsafe.Line(token.Actor), textsafe.Line(issue),
+		"created scoped token id=%d actor=%s%s issue=%s expires_at=%s token_file=%s\n",
+		token.ID, textsafe.Line(token.Actor), access, textsafe.Line(issue),
 		token.ExpiresAt.UTC().Format(time.RFC3339), textsafe.Line(path))
 	return err
 }

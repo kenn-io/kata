@@ -129,15 +129,19 @@ func (e *LocalDaemonUnreachableError) RecoveryAdvice() string {
 	}
 	switch {
 	case e.Profile != "" && e.ProfileAutostart:
-		if goruntime.GOOS == "windows" {
-			return message + "Then run in PowerShell kata --daemon '" + strings.ReplaceAll(e.Profile, "'", "''") + "' daemon recover"
-		}
-		return message + "Then run kata --daemon " + shellquote.Quote(e.Profile) + " daemon recover"
+		return message + "Then " + profileCommandAdvice(e.Profile, "recover")
 	case e.autoStarted:
 		return message + "Then rerun the original command or any command that autostarts the daemon. daemon status, daemon diagnose, and health only inspect"
 	default:
 		return message + "Then start it again the way you originally started it (same options and environment)"
 	}
+}
+
+func profileCommandAdvice(profile, command string) string {
+	if goruntime.GOOS == "windows" {
+		return "run in PowerShell kata --daemon '" + strings.ReplaceAll(profile, "'", "''") + "' daemon " + command
+	}
+	return "run kata --daemon " + shellquote.Quote(profile) + " daemon " + command
 }
 
 func (e *LocalDaemonUnreachableError) profilingAdvice() string {
