@@ -43,7 +43,7 @@ func TestChecklistActionsAndShow(t *testing.T) {
 	assert.Contains(t, agentEdit, "item_id="+id)
 	realdaemon.RunCLI(t, env, dir, "checklist", "rename", ref, id, "Review logs")
 	shown := realdaemon.RunCLI(t, env, dir, "show", ref)
-	assert.Contains(t, shown, "[x] "+id+" Review logs")
+	assert.Contains(t, shown, "--- checklist ---\nrevision: rev-5\n[x] "+id+" Review logs")
 	assert.Contains(t, shown, "context = \"keep\"")
 	assert.NotContains(t, shown, "checklist =")
 	raw := realdaemon.RunCLI(t, env, dir, "meta", "get", ref, "checklist")

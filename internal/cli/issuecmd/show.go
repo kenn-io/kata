@@ -535,7 +535,8 @@ func printShowHuman(
 			md = maps.Clone(md)
 			delete(md, "checklist")
 		}
-		if _, err := fmt.Fprintln(out, "\n--- checklist ---"); err != nil {
+		// The IDs below feed guarded edits, so print the revision to pass to --if-match.
+		if _, err := fmt.Fprintf(out, "\n--- checklist ---\nrevision: rev-%d\n", b.Issue.Revision); err != nil {
 			return err
 		}
 		for _, item := range items {
