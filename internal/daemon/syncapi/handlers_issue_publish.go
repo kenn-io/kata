@@ -30,7 +30,7 @@ func registerIssuePublishHandlers(humaAPI huma.API, cfg httpd.Config) {
 		huma.Register(humaAPI, huma.Operation{OperationID: op + "IssueStatus", Method: "POST", Path: "/api/v1/projects/{project_id}/issue-sync/{provider}/" + op}, func(ctx context.Context, in *api.IssueStatusLinkRequest) (*api.PublishIssueResponse, error) {
 			body := api.PublishIssueRequestBody{IssueRef: in.Body.IssueRef, Actor: in.Body.Actor}
 			if (op == "link") != (strings.TrimSpace(in.Body.RemoteID) != "") {
-				return nil, api.NewError(http.StatusBadRequest, "validation", "Supply a remote ID only when linking.", "", nil)
+				return nil, api.NewError(http.StatusBadRequest, "validation", "link requires remote_id; unlink does not accept it.", "", nil)
 			}
 			if op == "link" {
 				body.Adopt = &in.Body.RemoteID

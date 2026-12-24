@@ -93,6 +93,7 @@ func (s *Store) ReleaseIssuePublication(ctx context.Context, g db.IssuePublicati
 	return s.publicationSQL().ReleaseIssuePublication(ctx, g)
 }
 
+// UnlinkIssueStatus removes one status link and leaves the issue and task as they are.
 func (s *Store) UnlinkIssueStatus(ctx context.Context, in db.IssuePublicationClaimParams, actor string) (db.ImportMapping, []db.Event, error) {
 	return s.publicationSQL().UnlinkIssueStatus(ctx, in, actor)
 }

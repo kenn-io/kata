@@ -9,7 +9,7 @@ import (
 )
 
 func addIssueSyncCommands(cmd, enable *cobra.Command, provider string) {
-	enable.Flags().Bool("link-only", false, "sync status only for linked tasks")
+	enable.Flags().Bool("link-only", false, "import nothing; sync only whether issues you link are open or closed, in both directions (fixed after the first enable)")
 	cmd.AddCommand(enable, newIssueSyncDisableCmd(provider), newIssueSyncStatusCmd(provider), newIssueSyncOnceCmd(provider), newIssuePublishCmd(provider), newIssueLinkCmd(provider, false), newIssueLinkCmd(provider, true))
 }
 
@@ -26,11 +26,19 @@ func applyLinkOnly(cmd *cobra.Command, a cli.DaemonAPI, body *generated.EnableIs
 }
 
 func newIssueLinkCmd(provider string, unlink bool) *cobra.Command {
-	use, short, n := "link <issue-ref> <remote-id>", "sync status with an existing "+issueSyncLabel(provider)+" task", 2
+	use, short, n := "link <issue-ref> <remote-id>", "link an issue to an existing "+issueSyncLabel(provider)+" task to sync open and closed", 2
 	if unlink {
-		use, short, n = "unlink <issue-ref>", "stop syncing status with "+issueSyncLabel(provider), 1
+		use, short, n = "unlink <issue-ref>", "stop syncing an issue's status with "+issueSyncLabel(provider), 1
 	}
-	return &cobra.Command{Use: use, Short: short, Args: cobra.ExactArgs(n), RunE: func(cmd *cobra.Command, args []string) error {
+	long := `Link a Kata issue to a task that already exists in ` + issueSyncLabel(provider) + `. Closing or
+reopening either one then changes the other. Titles, bodies, and other fields
+stay separate. Both must be open, or both closed, when you link them.
+Enable sync with --link-only first.`
+	if unlink {
+		long = `Remove the link between a Kata issue and its ` + issueSyncLabel(provider) + ` task. Both stay as they
+are. A close or reopen that Kata has not sent yet is dropped.`
+	}
+	return &cobra.Command{Use: use, Short: short, Long: long, Args: cobra.ExactArgs(n), RunE: func(cmd *cobra.Command, args []string) error {
 		ctx, baseURL, pid, ref, err := cli.ResolveIssueRefForCommand(cmd, args[0])
 		if err != nil {
 			return err

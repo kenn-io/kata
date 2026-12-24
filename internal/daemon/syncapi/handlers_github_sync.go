@@ -367,13 +367,20 @@ func issueSyncEnableParams(ctx context.Context, cfg httpd.Config, provider strin
 	linkOnly := db.IssueSyncLinkOnly(existing.Config)
 	if requested := in.Body.LinkOnly; requested != nil {
 		if existingErr == nil && *requested != linkOnly {
-			return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", "Cannot change link-only mode on an existing binding.", "", nil)
+			message := db.IssueSyncLabel(provider) + " sync on this project imports tasks and cannot switch to link-only."
+			if linkOnly {
+				message = db.IssueSyncLabel(provider) + " sync on this project is link-only and cannot start importing tasks."
+			}
+			return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", message, "", nil)
 		}
 		linkOnly = *requested
 	}
 	if linkOnly {
-		if provider == "gitlab" || (in.Body.StatusSync != nil && *in.Body.StatusSync != "two-way") {
-			return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", "Links require two-way sync and a provider that supports publishing.", "", nil)
+		if provider == "gitlab" {
+			return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", "GitLab sync does not support link-only.", "", nil)
+		}
+		if in.Body.StatusSync != nil && *in.Body.StatusSync != "two-way" {
+			return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", "Link-only sync is always two-way and cannot be set to one-way.", "", nil)
 		}
 		in.Body.StatusSync = new("two-way")
 	}

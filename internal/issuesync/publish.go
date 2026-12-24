@@ -181,7 +181,7 @@ func (p *Publisher) Publish(ctx context.Context, request PublishRequest) (Publis
 			}
 			if remote.ExternalID != mapping.ExternalID {
 				if request.Link {
-					return zero, fmt.Errorf("%w: issue already linked to another task", db.ErrImportValidation)
+					return zero, fmt.Errorf("%w: %s is already linked to another %s task (%s)", db.ErrImportValidation, r.claim.Issue.ShortID, db.IssueSyncLabel(request.Provider), mapping.ExternalID)
 				}
 				return zero, r.failure(ctx, "publication_adoption_mismatch", nil)
 			}

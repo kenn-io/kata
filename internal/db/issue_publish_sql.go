@@ -209,7 +209,7 @@ func (a IssuePublicationSQL) ClaimIssuePublication(ctx context.Context, in Issue
 				return ErrIssueSyncNotEnabled
 			}
 			if !IssueSyncLinkOnly(b.Config) {
-				return fmt.Errorf("%w: %s sync on this project imports tasks. Links need a binding enabled with --link-only.", ErrImportValidation, IssueSyncLabel(b.Provider))
+				return fmt.Errorf("%w: %s sync on this project imports tasks. Links need a binding enabled with --link-only.", ErrImportValidation, IssueSyncLabel(b.Provider)) //nolint:revive,staticcheck // The daemon shows this sentence to the user as written.
 			}
 			if pending != nil {
 				return a.pendingError(ctx, tx, pending)
@@ -360,7 +360,7 @@ func (a IssuePublicationSQL) AttachIssuePublication(ctx context.Context, in Issu
 			return err
 		}
 		if in.Link && issue.Status != remote.Status {
-			return fmt.Errorf("%w: %s is %s in Kata but %s in %s. Make them match, then link again.", ErrImportValidation, issue.ShortID, issue.Status, remote.Status, IssueSyncLabel(b.Provider))
+			return fmt.Errorf("%w: %s is %s in Kata but %s in %s. Make them match, then link again.", ErrImportValidation, issue.ShortID, issue.Status, remote.Status, IssueSyncLabel(b.Provider)) //nolint:revive,staticcheck // The daemon shows this sentence to the user as written.
 		}
 		owned, err := a.owner(ctx, tx, g.ProjectID, g.IssueID, b.SourceKey, in.Link)
 		if err != nil {
@@ -766,14 +766,14 @@ func (a IssuePublicationSQL) UnlinkIssueStatus(ctx context.Context, in IssuePubl
 			return err
 		}
 		if !IssueSyncLinkOnly(b.Config) {
-			return fmt.Errorf("%w: unlink requires a link-only binding", ErrImportValidation)
+			return fmt.Errorf("%w: %s sync on this project imports tasks; unlink works only on a binding enabled with --link-only", ErrImportValidation, IssueSyncLabel(b.Provider))
 		}
 		m, err := a.owner(ctx, tx, in.ProjectID, in.IssueID, b.SourceKey, true)
 		if err != nil {
 			return err
 		}
 		if m == nil {
-			return fmt.Errorf("%w: no status link to remove", ErrImportValidation)
+			return fmt.Errorf("%w: %s has no status link to %s", ErrImportValidation, issue.ShortID, IssueSyncLabel(b.Provider))
 		}
 		res, err := tx.ExecContext(ctx, `UPDATE issue_sync_status SET sync_started_at=NULL WHERE binding_id=$1 AND (sync_started_at IS NULL OR sync_started_at<$2)`, id, a.Time(in.StaleBefore))
 		if err != nil {
