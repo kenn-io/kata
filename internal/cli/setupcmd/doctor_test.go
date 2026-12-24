@@ -127,7 +127,7 @@ func TestDoctorStoppedSocketActivatedProfile(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(personal, "config.toml"), []byte(cfg), 0600))
 	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "doctor", "--daemon", "work", "--workspace", workspace, "--json")
 	require.NoError(t, err, out)
-	require.Contains(t, out, "systemctl --user start kata-managed.socket")
+	require.Contains(t, out, "systemctl --user start kata-managed.service")
 	require.Contains(t, out, "; then rerun kata doctor.")
 	require.NotContains(t, out, "kata daemon start")
 }

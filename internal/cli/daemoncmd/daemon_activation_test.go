@@ -127,7 +127,7 @@ func TestSocketActivationStoppedAdvice(t *testing.T) {
 			if err != nil {
 				message += err.Error()
 			}
-			require.Contains(t, message, "systemctl --user start kata-managed.socket")
+			require.Contains(t, message, "systemctl --user start kata-managed.service")
 			require.NotContains(t, message, "kata daemon start")
 		})
 	}

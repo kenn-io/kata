@@ -1218,10 +1218,10 @@ func TestDaemonDiagnoseSocketProfile(t *testing.T) {
 	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "stopped_local_profile")
-	assert.Contains(t, out, "systemctl --user start kata-managed.socket")
+	assert.Contains(t, out, "systemctl --user start kata-managed.service")
 	assert.NotContains(t, out, "kata daemon recover")
 	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "health")
-	require.ErrorContains(t, err, "systemctl --user start kata-managed.socket")
+	require.ErrorContains(t, err, "systemctl --user start kata-managed.service")
 	assert.NotContains(t, err.Error(), "kata daemon recover")
 }
 
