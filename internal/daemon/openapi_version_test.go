@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -54,7 +55,7 @@ func TestCheckAPIVersionRecord(t *testing.T) {
 				}
 				require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(cmp.Or(tc.summary, summary)), 0600))
 			}
-			err := checkAPIVersionRecord(dir, tc.version, []byte(tc.doc))
+			err := checkAPIVersionRecord(dir, tc.version, []byte(tc.doc), nil)
 			if len(tc.contains) == 0 {
 				require.NoError(t, err)
 				return
@@ -66,13 +67,26 @@ func TestCheckAPIVersionRecord(t *testing.T) {
 	}
 }
 
+func TestNewAPIVersionRecord(t *testing.T) {
+	dir := t.TempDir()
+	doc := []byte(`{"paths":{"/a":{}}}`)
+	summary := []byte("Add route\n")
+	name := fmt.Sprintf("0.45.0.%x.%x.sha256", sha256.Sum256(doc), sha256.Sum256(summary))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, name), summary, 0600))
+	base := []string{}
+	require.NoError(t, checkAPIVersionRecord(dir, "0.45.0", doc, base))
+	changed := []byte(`{"paths":{"/a":{},"/b":{}}}`)
+	require.ErrorContains(t, checkAPIVersionRecord(dir, "0.45.0", changed, base), fmt.Sprintf("%x", sha256.Sum256(changed)))
+	require.NoError(t, checkAPIVersionRecord(dir, "0.45.0", changed, []string{name}))
+}
+
 func TestAPISchemaVersionMatchesRecordedContract(t *testing.T) {
 	doc, err := contractDocument(OpenAPIDocument())
 	require.NoError(t, err)
-	require.NoError(t, checkAPIVersionRecord("testdata/api-contracts", httpd.APISchemaVersion, doc))
+	require.NoError(t, checkAPIVersionRecord("testdata/api-contracts", httpd.APISchemaVersion, doc, nil))
 }
 
-func checkAPIVersionRecord(dir, version string, doc []byte) error {
+func checkAPIVersionRecord(dir, version string, doc []byte, base []string) error {
 	digest := fmt.Sprintf("%x", sha256.Sum256(doc))
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -112,6 +126,15 @@ func checkAPIVersionRecord(dir, version string, doc []byte) error {
 	if len(collisions) == 0 && semver.Compare("v"+version, next) == 0 {
 		if len(current) == 0 {
 			return fmt.Errorf("API contract has no record; %s", create)
+		}
+		if base != nil && len(current[digest]) == 0 {
+			for _, paths := range current {
+				for _, path := range paths {
+					if !slices.Contains(base, filepath.Base(path)) {
+						return fmt.Errorf("rename new API contract record %s with contract digest %s, retaining the summary suffix", path, digest)
+					}
+				}
+			}
 		}
 		return nil
 	}
@@ -194,6 +217,9 @@ func TestAPIVersionBaseRecords(t *testing.T) {
 	records, err := baseAPIVersionRecords(t, ref)
 	require.NoError(t, err)
 	require.NoError(t, checkBaseAPIVersionRecords("testdata/api-contracts", records))
+	doc, err := contractDocument(OpenAPIDocument())
+	require.NoError(t, err)
+	require.NoError(t, checkAPIVersionRecord("testdata/api-contracts", httpd.APISchemaVersion, doc, records))
 }
 
 func baseAPIVersionRecords(t *testing.T, ref string) ([]string, error) {
@@ -204,7 +230,7 @@ func baseAPIVersionRecords(t *testing.T, ref string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read API version records at %q: %w", ref, err)
 	}
-	var names []string
+	names := []string{}
 	for name := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
 		if name != "" {
 			names = append(names, filepath.Base(name))
