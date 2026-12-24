@@ -103,21 +103,31 @@ func TestProjectsAttachRepeatsAfterAProjectRename(t *testing.T) {
 	assert.Equal(t, "OK project action=attach project=new-name alias=example.com/org/example-workspace changed=false", out)
 }
 
-// An older daemon answers the missing route without an API error envelope.
-func TestProjectsAttachTellsToUpgradeADaemonWithoutTheRoute(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet {
-			http.NotFound(w, r)
-			return
-		}
-		_, _ = w.Write([]byte(`{"projects":[{"id":1,"name":"alpha","aliases":[]}]}`))
-	}))
-	t.Cleanup(server.Close)
+// An older daemon answers the missing route without an API error code. A 404
+// with one, such as an alias on a project the caller may not see, is no reason
+// to upgrade.
+func TestProjectsAttachTellsToUpgradeOnlyWithoutTheRoute(t *testing.T) {
+	for body, code := range map[string]string{
+		"404 page not found": "daemon_api_too_old",
+		`{"status":404,"error":{"code":"not_found","message":"resource not found"}}`: "not_found",
+	} {
+		t.Run(code, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = w.Write([]byte(body))
+					return
+				}
+				_, _ = w.Write([]byte(`{"projects":[{"id":1,"name":"alpha","aliases":[]}]}`))
+			}))
+			t.Cleanup(server.Close)
 
-	_, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), server.URL),
-		"--workspace", t.TempDir(), "projects", "attach", "alpha")
+			_, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), server.URL),
+				"--workspace", t.TempDir(), "projects", "attach", "alpha")
 
-	refusal := clitest.RequireCLIError(t, err, cli.ExitValidation)
-	assert.Equal(t, "daemon_api_too_old", refusal.Code)
-	assert.Contains(t, refusal.Hint, "upgrade")
+			var refusal *cli.Error
+			require.ErrorAs(t, err, &refusal)
+			assert.Equal(t, code, refusal.Code)
+		})
+	}
 }

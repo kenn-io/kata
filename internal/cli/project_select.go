@@ -266,12 +266,13 @@ func UniqueProjectMatch(selector string, projects []ProjectRef, matchesSelector 
 // accepted way.
 func ProjectMatchesSelector(project ProjectRef, selector string) bool {
 	return ProjectNameExact(project, selector) ||
-		projectAliasExact(project, selector) ||
+		ProjectAliasExact(project, selector) ||
 		projectNameSuffix(project, selector) ||
 		projectAliasSuffix(project, selector)
 }
 
-func projectAliasExact(project ProjectRef, selector string) bool {
+// ProjectAliasExact reports whether the project holds exactly this alias.
+func ProjectAliasExact(project ProjectRef, selector string) bool {
 	for _, alias := range project.Aliases {
 		if alias.AliasIdentity == selector {
 			return true

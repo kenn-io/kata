@@ -1133,7 +1133,7 @@ existing project. The body takes `identity`, `kind` (`git` or `local`),
 name that project; a caller without access to it gets `404 not_found` instead.
 The same code without a project name means the alias changed during the request:
 retry it.
-`reassign: true` moves it,
+`reassign: true` moves the alias,
 recording `project.alias_removed` on the old project before
 `project.alias_attached` on the target. Local web sessions are refused.
 

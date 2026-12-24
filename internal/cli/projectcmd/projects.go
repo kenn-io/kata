@@ -694,6 +694,9 @@ func projectsAttachCmd() *cobra.Command {
 				return err
 			}
 			selector := strings.TrimSpace(args[0])
+			if selector == "" {
+				return cli.ExternalCLIValidation("project selector must be non-empty")
+			}
 			_, notNumber := strconv.ParseInt(strings.TrimPrefix(selector, "id:"), 10, 64)
 			// A bare name is matched exactly, never as a suffix: attaching to a
 			// project the caller did not name would bind the workspace to it.
@@ -716,7 +719,7 @@ func projectsAttachCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			holder, held, err := cli.UniqueProjectMatch(alias.Identity, projects, projectAliasExact)
+			holder, held, err := cli.UniqueProjectMatch(alias.Identity, projects, cli.ProjectAliasExact)
 			if err != nil {
 				return err
 			}
@@ -819,13 +822,6 @@ func refuseOtherWorkspaceBinding(cmd *cobra.Command, disc config.DiscoveredPaths
 		next = commands.PowerShell
 	}
 	return &cli.Error{Message: message, Hint: "run: " + next, Kind: cli.KindConflict, Code: "project_binding_conflict", ExitCode: cli.ExitConflict}
-}
-
-// projectAliasExact reports whether the project holds exactly this alias.
-func projectAliasExact(project cli.ProjectRef, identity string) bool {
-	return slices.ContainsFunc(project.Aliases, func(alias cli.ProjectAliasRef) bool {
-		return alias.AliasIdentity == identity
-	})
 }
 
 // projectsDetachCmd drops a single alias from a project: DELETE
