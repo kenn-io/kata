@@ -3,9 +3,12 @@
  */
 import type { Issue } from './issue.ts'
 import type { IssueRef } from './issueRef.ts'
+import type { SearchComment } from './searchComment.ts'
 
 export interface GlobalSearchHit {
   issue: Issue
+  /** One matching comment for a local hit found only in comments. */
+  matched_comment?: SearchComment
   matched_in: string[]
   project_name: string
   qualified_id: string

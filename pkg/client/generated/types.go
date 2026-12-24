@@ -4688,12 +4688,13 @@ func (g GetIssueMetadataResponseBody) Validate() error {
 }
 
 type GlobalSearchHit struct {
-	Issue       Issue     `json:"issue"`
-	MatchedIn   []string  `json:"matched_in" validate:"required"`
-	ProjectName string    `json:"project_name" validate:"required"`
-	QualifiedID string    `json:"qualified_id" validate:"required"`
-	Score       float64   `json:"score"`
-	Successor   *IssueRef `json:"successor,omitempty"`
+	Issue          Issue          `json:"issue"`
+	MatchedComment *SearchComment `json:"matched_comment,omitempty"`
+	MatchedIn      []string       `json:"matched_in" validate:"required"`
+	ProjectName    string         `json:"project_name" validate:"required"`
+	QualifiedID    string         `json:"qualified_id" validate:"required"`
+	Score          float64        `json:"score"`
+	Successor      *IssueRef      `json:"successor,omitempty"`
 
 	// WebURL Browser URL for this issue in the owning daemon.
 	WebURL *string `json:"web_url,omitempty"`
@@ -4704,6 +4705,13 @@ func (g GlobalSearchHit) Validate() error {
 	if v, ok := any(g.Issue).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("Issue", err)
+		}
+	}
+	if g.MatchedComment != nil {
+		if v, ok := any(g.MatchedComment).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("MatchedComment", err)
+			}
 		}
 	}
 	if err := typesValidator.Var(g.MatchedIn, "required"); err != nil {
@@ -9158,11 +9166,24 @@ func (s SearchAllResponseBody) Validate() error {
 	return errors
 }
 
+type SearchComment struct {
+	// Excerpt Plain text around a matched term, limited to 160 characters.
+	Excerpt string `json:"excerpt" validate:"required"`
+
+	// Handle Comment handle as shown by kata show (c: followed by a unique suffix).
+	Handle string `json:"handle" validate:"required"`
+}
+
+func (s SearchComment) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(s))
+}
+
 type SearchHit struct {
-	Issue     Issue     `json:"issue"`
-	MatchedIn []string  `json:"matched_in" validate:"required"`
-	Score     float64   `json:"score"`
-	Successor *IssueRef `json:"successor,omitempty"`
+	Issue          Issue          `json:"issue"`
+	MatchedComment *SearchComment `json:"matched_comment,omitempty"`
+	MatchedIn      []string       `json:"matched_in" validate:"required"`
+	Score          float64        `json:"score"`
+	Successor      *IssueRef      `json:"successor,omitempty"`
 
 	// WebURL Browser URL for this issue in the owning daemon.
 	WebURL *string `json:"web_url,omitempty"`
@@ -9173,6 +9194,13 @@ func (s SearchHit) Validate() error {
 	if v, ok := any(s.Issue).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("Issue", err)
+		}
+	}
+	if s.MatchedComment != nil {
+		if v, ok := any(s.MatchedComment).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("MatchedComment", err)
+			}
 		}
 	}
 	if err := typesValidator.Var(s.MatchedIn, "required"); err != nil {
@@ -10642,14 +10670,20 @@ type UISnapshotResponseBody struct {
 	Collection  []UIIssue `json:"collection" validate:"required"`
 
 	// CollectionLinks Every link between two issues the principal can read (non-deleted issues in non-archived projects) that has at least one endpoint in collection, regardless of the collection's view, project_uid, status, owner, label, relationship, text, local_date, time_zone, or limit parameters. Count parent links whose to_issue_uid is a collection issue to get its children: from_status gives each child's status, and the open and total counts equal child_counts from GET /api/v1/issues for the same principal at the same cursor (an absent child_counts means zero).
-	CollectionLinks []UILink             `json:"collection_links" validate:"required"`
-	ContractVersion string               `json:"contract_version" validate:"required"`
-	Cursor          int64                `json:"cursor"`
-	Descendants     *UIDescendants       `json:"descendants,omitempty"`
-	Graph           *UIGraph             `json:"graph,omitempty"`
-	Origin          string               `json:"origin" validate:"required"`
-	OriginStable    bool                 `json:"origin_stable"`
-	Selected        *UISelectedAuthority `json:"selected,omitempty"`
+	CollectionLinks []UILink       `json:"collection_links" validate:"required"`
+	ContractVersion string         `json:"contract_version" validate:"required"`
+	Cursor          int64          `json:"cursor"`
+	Descendants     *UIDescendants `json:"descendants,omitempty"`
+	Graph           *UIGraph       `json:"graph,omitempty"`
+
+	// ListReused When true, catalog, collection, and collection_links are empty arrays. Keep those fields from the matching list.
+	ListReused *bool `json:"list_reused,omitempty"`
+
+	// ListVersion Opaque validator for this list across issue selections.
+	ListVersion  *string              `json:"list_version,omitempty"`
+	Origin       string               `json:"origin" validate:"required"`
+	OriginStable bool                 `json:"origin_stable"`
+	Selected     *UISelectedAuthority `json:"selected,omitempty"`
 }
 
 func (u UISnapshotResponseBody) Validate() error {

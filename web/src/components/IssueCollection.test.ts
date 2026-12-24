@@ -2827,6 +2827,21 @@ describe('IssueCollection', () => {
     await fireEvent.focusOut(secondRow, { relatedTarget: null })
     expect(screen.queryByRole('button', { name: /Copy task ID/ })).toBeNull()
   })
+
+  // A narrow list hides the ID column by CSS, so the copy control can't defer to it.
+  it('offers the hover copy control with the ID column on', async () => {
+    window.localStorage.setItem(KATA_TASK_COLUMNS_STORAGE_KEY, JSON.stringify(['id']))
+    render(IssueCollection, {
+      props: {
+        currentView: viewWithIssues(baseIssues),
+        issueCatalog: baseIssues,
+        onSelect: vi.fn(),
+      },
+    })
+
+    await fireEvent.pointerOver(screen.getByRole('button', { name: /Review example project/ }))
+    expect(screen.getByRole('button', { name: 'Copy task ID pay-rent' })).toBeTruthy()
+  })
 })
 
 // Shared setup for the fake-timer keyboard tests: renders the list,

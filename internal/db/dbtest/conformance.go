@@ -103,7 +103,7 @@ var storageScenarios = []scenario{
 	{name: "close verification fence", methods: []string{"CloseIssueGuarded", "PatchIssueMetadata", "CreateComment", "SoftDeleteIssue", "PurgeIssue", "PurgeResetCheck", "MoveIssueProject", "RewriteAuthorIdentity", "CreateLinkAndEvent", "AddLabel", "EnableProjectFederation", "IngestFederationEvents"}, run: checkCloseVerificationFence},
 	{name: "search paths", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "SearchFTS", "SearchFTSAny"}, run: checkSearchPaths},
 	{name: "search CJK", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "CloseIssue", "SearchFTS"}, runWithBackend: checkSearchCJK},
-	{name: "search tokenizer words", methods: []string{"CreateProject", "CreateIssue", "SearchFTS", "SearchFTSAny"}, runWithBackend: checkSearchTokenizerWords},
+	{name: "search tokenizer words", methods: []string{"CreateProject", "CreateIssue", "SearchFTS", "SearchFTSAny", "SearchComments"}, runWithBackend: checkSearchTokenizerWords},
 	{name: "cron definition versions", methods: []string{"ListCronJobVersions", "ListCronWorkflowVersions"}, run: checkCronDefinitionVersions},
 	{name: "cron definition versions snapshots", run: checkCronDefinitionVersionsSnapshots},
 	{name: "cron definition versions corruption merge", run: checkCronDefinitionVersionsCorruptionMerge},
@@ -972,6 +972,11 @@ var storageScenarios = []scenario{
 		name:    "ready assignment expiry",
 		methods: []string{"CreateProject", "CreateIssue", "ClaimOwner", "ReadyIssues", "ReadyIssuesGlobal", "IssueByID", "MaxEventID", "PatchIssueMetadata", "AddLabel", "CreateLink"},
 		run:     checkReadyAssignmentExpiry,
+	},
+	{
+		name:    "comment embedding content",
+		methods: []string{"ListCommentContent", "CommentContentByUIDs"},
+		run:     checkCommentEmbeddingContent,
 	},
 	{
 		name: "ready queues and discovery",

@@ -12,6 +12,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/daemon/claimapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/search"
@@ -155,6 +156,11 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 			page.Complete = false
 			page.Truncated = true
 		}
+		// A missing or edited comment must not discard the search page.
+		commentsErr := cfg.DB.SearchComments(ctx, db.SearchFTSParams{ProjectID: in.ProjectID, Query: in.Query, IssueScope: httpd.IssueScopeFromContext(ctx), IncludeDeleted: in.IncludeDeleted}, hits)
+		if commentsErr != nil {
+			cfg.EffectiveLogger().WarnContext(ctx, "search results omitted matching comments", "err", commentsErr)
+		}
 		out := &api.SearchResponse{EmbeddingsConfigured: strconv.FormatBool(cfg.Embedder != nil || direct)}
 		out.Body.PageMetadata = page
 		out.Body.Query = in.Query
@@ -178,13 +184,17 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 					}
 				}
 			}
-			out.Body.Results = append(out.Body.Results, api.SearchHit{
+			hit := api.SearchHit{
 				Issue:     c.Issue,
 				Successor: successor,
 				WebURL:    webURL,
 				Score:     c.Score,
 				MatchedIn: c.MatchedIn,
-			})
+			}
+			if commentsErr == nil {
+				hit.MatchedComment = matchedComment(c)
+			}
+			out.Body.Results = append(out.Body.Results, hit)
 		}
 		return out, nil
 	})
@@ -235,6 +245,11 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 		}
 		out := &api.SearchAllResponse{}
 		hits, out.Body.PageMetadata = searchPage(hits, limit, hash)
+		// A missing or edited comment must not discard the search page.
+		commentsErr := cfg.DB.SearchComments(ctx, params, hits)
+		if commentsErr != nil {
+			cfg.EffectiveLogger().WarnContext(ctx, "search results omitted matching comments", "err", commentsErr)
+		}
 		out.Body.Query, out.Body.Mode = in.Query, in.Mode
 		out.Body.Results = make([]api.GlobalSearchHit, 0, len(hits))
 		names := &projectNames{store: cfg.DB}
@@ -247,13 +262,30 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 			if err != nil {
 				return nil, httpd.InternalAPIError(err)
 			}
-			out.Body.Results = append(out.Body.Results, api.GlobalSearchHit{
+			result := api.GlobalSearchHit{
 				Issue: hit.Issue, Successor: successor, WebURL: httpd.IssueWebURL(cfg, hit.Issue.UID), Score: hit.Score, MatchedIn: hit.MatchedIn,
 				ProjectName: name, QualifiedID: httpd.QualifiedID(name, hit.Issue.ShortID),
-			})
+			}
+			if commentsErr == nil {
+				result.MatchedComment = matchedComment(hit)
+			}
+			out.Body.Results = append(out.Body.Results, result)
 		}
 		return out, nil
 	})
+}
+
+// matchedComment returns the comment to show for a hit found only in comments.
+func matchedComment(hit db.SearchCandidate) *api.SearchComment {
+	m := hit.MatchedComment
+	if m == nil || m.Excerpt == "" || slices.Contains(hit.MatchedIn, "title") || slices.Contains(hit.MatchedIn, "body") || slices.Contains(hit.MatchedIn, "close_message") {
+		return nil
+	}
+	suffix := commentref.Handles(m.SuffixPeerUIDs)[m.UID]
+	if suffix == "" {
+		return nil
+	}
+	return &api.SearchComment{Handle: "c:" + suffix, Excerpt: m.Excerpt}
 }
 
 func normalizeProjectIDs(ids []int64) []int64 {

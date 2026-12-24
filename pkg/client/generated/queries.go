@@ -909,6 +909,8 @@ func (r ReadUIReferencesQuery) Validate() error {
 }
 
 type ReadUISnapshotQuery struct {
+	// ListVersion Version of the list held by the browser when selecting an issue.
+	ListVersion      *string                           `json:"list_version,omitempty"`
 	View             *string                           `json:"view,omitempty"`
 	ProjectUID       *string                           `json:"project_uid,omitempty"`
 	Status           []string                          `json:"status,omitempty"`

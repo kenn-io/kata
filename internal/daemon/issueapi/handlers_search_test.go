@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
@@ -286,6 +287,25 @@ func TestSearchAllIssues(t *testing.T) {
 	daemontest.EnvGetJSON(t, env, path+"&include_deleted=true&exclude_label=bug", &page)
 	require.Len(t, page.Results, 1)
 	assert.Equal(t, first.ID, page.Results[0].Issue.ID)
+}
+
+func TestSearchAllMatchingComment(t *testing.T) {
+	env := testenv.New(t)
+	for _, name := range []string{"proj-a", "proj-b"} {
+		issue := daemontest.MakeIssue(t, env, daemontest.InitLocalWorkspace(t, env, name), "packing list")
+		_, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: "zephyr crates for " + name})
+		require.NoError(t, err)
+	}
+	var page struct {
+		Results []api.SearchHit `json:"results"`
+	}
+	daemontest.EnvGetJSON(t, env, "/api/v1/search?q=zephyr&mode=lexical", &page)
+	require.Len(t, page.Results, 2)
+	for i, name := range []string{"proj-a", "proj-b"} {
+		require.NotNil(t, page.Results[i].MatchedComment)
+		assert.Regexp(t, "^c:[a-z0-9]{6,26}$", page.Results[i].MatchedComment.Handle)
+		assert.Equal(t, "zephyr crates for "+name, page.Results[i].MatchedComment.Excerpt)
+	}
 }
 
 func TestSearchAllValidation(t *testing.T) {

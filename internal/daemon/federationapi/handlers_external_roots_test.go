@@ -83,14 +83,15 @@ func TestListConnectorsResponseDoesNotExposeExecutableConfiguration(t *testing.T
 
 func TestExternalRootHandlerErrorClassifiesExpectedConflicts(t *testing.T) {
 	for _, test := range []struct {
-		name string
-		err  error
-		code string
+		name    string
+		err     error
+		code    string
+		message string
 	}{
 		{name: "issue already bound", err: db.ErrExternalRootIssueAlreadyBound, code: "external_root_conflict"},
 		{name: "root already bound", err: db.ErrExternalRootAlreadyBound, code: "external_root_conflict"},
-		{name: "issue sync owns content", err: db.ErrExternalRootIssueSyncConflict, code: "external_root_conflict"},
-		{name: "bridge worker is active", err: db.ErrExternalRootClaimActive, code: "external_root_conflict"},
+		{name: "issue sync owns content", err: db.ErrExternalRootIssueSyncConflict, code: "external_root_conflict", message: "project issue sync manages this issue, so it can't be bound"},
+		{name: "bridge worker is active", err: db.ErrExternalRootClaimActive, code: "external_root_conflict", message: "a bridge sync is running; retry when it finishes"},
 		{name: "connector identity changed", err: rootbridge.ErrConnectorIdentityChanged, code: "external_root_conflict"},
 		{name: "fields capability unavailable", err: rootbridge.ErrFieldSynchronizationUnavailable, code: "external_root_conflict"},
 		{name: "federated spoke is read only", err: db.ErrFederatedReadOnly, code: "federated_read_only"},
@@ -101,6 +102,9 @@ func TestExternalRootHandlerErrorClassifiesExpectedConflicts(t *testing.T) {
 			require.ErrorAs(t, classified, &apiErr)
 			assert.Equal(t, http.StatusConflict, apiErr.Status)
 			assert.Equal(t, test.code, apiErr.Code)
+			if test.message != "" {
+				assert.Equal(t, test.message, apiErr.Message)
+			}
 			assert.NotContains(t, apiErr.Message, "private cause")
 		})
 	}

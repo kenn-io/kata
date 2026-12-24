@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/daemontest"
@@ -452,4 +453,26 @@ func TestDirectSpokeSearchSuccessorOnlyForLocalRows(t *testing.T) {
 	require.True(t, ok, "the local row must be in the lexical results")
 	require.NotNil(t, succ)
 	require.Equal(t, replacement.ShortID, succ.ShortID)
+}
+
+func TestDirectSpokeSearchHubTitleOverridesLocalComment(t *testing.T) {
+	ctx := t.Context()
+	hub, spoke, project, replica, issue, token := daemontest.CreateClaimForwardingPair(t, "pull")
+	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: project.ID, Token: token}))
+	_, err := hub.DB.ExecContext(ctx, "UPDATE issues SET title='zebra' WHERE uid=?", issue.UID)
+	require.NoError(t, err)
+	local, _, err := spoke.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: replica.ID, Title: "Packing", Author: "tester"})
+	require.NoError(t, err)
+	_, _, err = spoke.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: local.ID, Author: "tester", Body: "zebra zebra zebra"})
+	require.NoError(t, err)
+	_, _, err = spoke.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: "use zebra crates for packing"})
+	require.NoError(t, err)
+	var page struct {
+		Results []api.SearchHit `json:"results"`
+	}
+	daemontest.EnvGetJSON(t, spoke, daemontest.ProjectPath(replica.ID)+"/search?q=zebra&mode=auto", &page)
+	require.Len(t, page.Results, 2)
+	require.Equal(t, issue.UID, page.Results[1].Issue.UID)
+	require.Equal(t, []string{"title"}, page.Results[1].MatchedIn)
+	require.Nil(t, page.Results[1].MatchedComment)
 }

@@ -136,7 +136,7 @@
         "The PostgreSQL CI job and test containers pin pgvector images by version and digest."
       ],
       "customType": "regex",
-      "managerFilePatterns": ["/^\\.github/workflows/test\\.yml$/", "/^internal/testenv/pgenv\\.go$/"],
+      "managerFilePatterns": ["/^\\.github/workflows/test\\.yml$/", "/^internal/testenv/pgenv/pgenv\\.go$/"],
       "matchStrings": [
         "(?<depName>pgvector/pgvector):(?<currentValue>[^@\\s\"]+)@(?<currentDigest>sha256:[a-f0-9]+)"
       ],

@@ -1136,12 +1136,13 @@ type ReadyOutput = issueListOutput[IssueSummary]
 
 // SearchHit adds relevance information to a compact issue.
 type SearchHit struct {
-	ProjectName string           `json:"project_name,omitempty"`
-	ProjectUID  *string          `json:"project_uid,omitempty"`
-	Issue       IssueReadSummary `json:"issue"`
-	Score       float64          `json:"score"`
-	MatchedIn   []string         `json:"matched_in"`
-	DeletedAt   *string          `json:"deleted_at,omitempty"`
+	ProjectName    string                   `json:"project_name,omitempty"`
+	ProjectUID     *string                  `json:"project_uid,omitempty"`
+	Issue          IssueReadSummary         `json:"issue"`
+	Score          float64                  `json:"score"`
+	MatchedIn      []string                 `json:"matched_in"`
+	DeletedAt      *string                  `json:"deleted_at,omitempty"`
+	MatchedComment *generated.SearchComment `json:"matched_comment,omitempty"`
 }
 
 // SearchOutput reports the effective mode and any semantic fallback.

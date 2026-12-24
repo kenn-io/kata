@@ -19,7 +19,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/jsonl"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func TestImportPostgresMergeAfterPurgeAddsOneProjectWithoutChangingExistingProject(t *testing.T) {
@@ -53,7 +53,7 @@ func TestImportPostgresMergeAfterPurgeAddsOneProjectWithoutChangingExistingProje
 	input := filepath.Join(home, "spoke-project.jsonl")
 	require.NoError(t, os.WriteFile(input, snapshot.Bytes(), 0o600))
 
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	target, err := storeopen.Open(ctx, dsn)
 	require.NoError(t, err)
@@ -144,7 +144,7 @@ func TestImportPostgresTargetCreatesThenAtomicallyReplacesSnapshot(t *testing.T)
 	home := clitest.SetupKataEnv(t)
 	input := writeExportFixture(t, home)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
@@ -220,7 +220,7 @@ func TestImportPostgresFailureRemovesFreshTargetSchema(t *testing.T) {
 	input := filepath.Join(home, "invalid.jsonl")
 	require.NoError(t, os.WriteFile(input, []byte(`{"kind":"issue","data":{}}`+"\n"), 0o600))
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	t.Setenv("KATA_POSTGRES_SCHEMA", "restore_store")
 
@@ -246,7 +246,7 @@ func TestImportPostgresFailurePreservesPreexistingEmptySchema(t *testing.T) {
 	input := filepath.Join(home, "invalid.jsonl")
 	require.NoError(t, os.WriteFile(input, []byte(`{"kind":"issue","data":{}}`+"\n"), 0o600))
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	t.Setenv("KATA_POSTGRES_SCHEMA", "preexisting_store")
 	admin, err := sql.Open("pgx", dsn)
@@ -270,7 +270,7 @@ func TestFreshPostgresCleanupSurvivesCanceledImportContext(t *testing.T) {
 	}
 	clitest.SetupKataEnv(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	t.Setenv("KATA_POSTGRES_SCHEMA", "canceled_restore")
 	store, err := storeopen.Open(ctx, dsn)

@@ -538,6 +538,8 @@ var canonicalTableNames = map[string]struct{}{
 }
 
 var optionalVectorTableNames = map[string]struct{}{
+	"comment_vector_chunks": {}, "comment_vector_generations": {},
+	"comment_vector_mirror": {}, "comment_vector_stamps": {},
 	"issue_vector_chunks": {}, "issue_vector_generations": {},
 	"issue_vector_mirror": {}, "issue_vector_stamps": {},
 }
