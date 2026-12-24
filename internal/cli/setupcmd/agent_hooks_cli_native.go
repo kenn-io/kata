@@ -159,7 +159,7 @@ func newNativeAgentHooksMutationCmdWithTerminalCheck(remove bool, isTerminal fun
 		verb = "uninstall"
 		short = "Remove owned contract and attention hooks"
 	}
-	cmd := &cobra.Command{Use: verb + " [<harness>...]", Short: short, ValidArgsFunction: agentHookUserCompletion(false)}
+	cmd := &cobra.Command{Use: verb + " [<harness>...]", Short: short, Args: cobra.ArbitraryArgs, ValidArgsFunction: agentHookUserCompletion(false)}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		if remove && !all && len(args) == 0 {
 			return agentHookUsage("name at least one harness or use --all")
@@ -507,7 +507,7 @@ func nativeHookNames(prefix string, args []string) []string {
 func newAgentHooksStatusCmd() *cobra.Command {
 	var scope, config string
 	var local bool
-	cmd := &cobra.Command{Use: "status [<harness>]", Short: "Inspect configured contract and lifecycle capabilities without a daemon", ValidArgsFunction: agentHookUserCompletion(true)}
+	cmd := &cobra.Command{Use: "status [<harness>]", Short: "Inspect configured contract and lifecycle capabilities without a daemon", Args: cobra.ArbitraryArgs, ValidArgsFunction: agentHookUserCompletion(true)}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		var err error
 		scope, err = resolveNativeAgentHookScope(cmd, scope, local)

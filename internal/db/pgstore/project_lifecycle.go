@@ -65,11 +65,15 @@ func (s *Store) RemoveProject(ctx context.Context, params db.RemoveProjectParams
 		if err := bumpProjectAccess(ctx, tx); err != nil {
 			return fmt.Errorf("advance project access revision after project archive: %w", err)
 		}
-		binding, bindingErr := scanIssueSyncBinding(tx.QueryRowContext(ctx, issueSyncBindingSelect+` WHERE b.project_id=$1 FOR UPDATE`, project.ID))
-		if bindingErr != nil && !errors.Is(bindingErr, db.ErrNotFound) {
-			return bindingErr
+		rows, err := tx.QueryContext(ctx, issueSyncBindingSelect+` WHERE b.project_id=$1 FOR UPDATE`, project.ID)
+		if err != nil {
+			return err
 		}
-		if bindingErr == nil {
+		bindings, err := scanIssueSyncBindings(rows)
+		if err != nil {
+			return err
+		}
+		for _, binding := range bindings {
 			updatedAt := storedTime(db.NextIssueSyncBindingUpdatedAt(binding.UpdatedAt, time.Now()))
 			if _, err := tx.ExecContext(ctx, `UPDATE issue_sync_bindings SET enabled = 0, updated_at = $1 WHERE id = $2`, updatedAt, binding.ID); err != nil {
 				return mapSQLError(err, nil)
