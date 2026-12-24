@@ -199,9 +199,9 @@ external reference, due date, or defer date. Re-importing with a later version
 adds them to the body of each issue whose Beads copy has changed since your last
 import.
 
-An issue that has not changed in Beads stays without them, even after you
-re-import. To fill it in, make an edit in Beads that changes its `updated_at`,
-such as adding a line to its notes, then re-import again.
+Unchanged issues get them only if an older `kata` command last imported them
+into a newer daemon and their Kata body is unedited. For others, edit the Beads
+issue, such as its notes, so its `updated_at` changes, then re-import.
 
 ## Not the same as a kata backup
 
