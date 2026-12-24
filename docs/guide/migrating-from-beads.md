@@ -205,7 +205,7 @@ newer version, it can replace them, but not a deadline or scheduled date you set
 in Kata.
 
 Links you add or remove in Kata stay that way when the Beads issues haven't
-changed, apart from the one-time case at the end of this section.
+changed, apart from the cases at the end of this section.
 
 Beads doesn't update an issue's timestamp when you add, move, or remove a
 dependency, so a re-import can miss it and keep the old link. To apply the
@@ -230,9 +230,9 @@ the import again:
   unedited. For others, edit the Beads issue, such as its notes, so its
   `updated_at` changes, then re-import.
 
-If an older command last imported an unchanged issue into a newer daemon, the
-first re-import that brings in its text fields can also restore Beads links you
-removed in Kata, even if it keeps your edited body. Remove them again afterwards.
+If an older command last imported an unchanged issue into a newer daemon, a
+re-import with a newer command can restore Beads links you removed in Kata, even
+if it keeps your edited body. Remove them again afterwards.
 
 Issues imported by an earlier Kata version may have the Beads creator as owner
 instead of the assignee. After v0.28.0 or older, the first import with a newer
@@ -241,7 +241,7 @@ stay wrong until their assignee changes in Beads, so check owners and fix them
 with `kata assign <issue-ref> <owner>` or `kata unassign <issue-ref>`. Before
 importing again, note links you removed, owners you set, and claims in Kata, and
 redo them afterwards. The import can undo them on issues that changed in Beads,
-or on unchanged ones last imported by a development build made after v0.28.0.
+and on some unchanged ones.
 
 ## Not the same as a kata backup
 
