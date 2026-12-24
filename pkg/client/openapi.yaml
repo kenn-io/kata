@@ -4060,7 +4060,7 @@ components:
           format: date-time
           type: string
         reason:
-          description: "refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: after no answer, a 502, or a 504, regular passes retry every sync interval and local writes wait up to 30 seconds or the interval, whichever is longer. Retry-After can extend gateway waits. After a 429, 500, or 503, the runner waits up to 5 minutes unless the sync interval or Retry-After is longer. relay_cross_project_links: a relay hub refused the project's cross-project issue links."
+          description: "refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: after no answer, a 502, or a 504, the runner retries every sync interval. Retry-After can extend gateway waits. After a 429, 500, or 503, the runner waits up to 5 minutes unless the sync interval or Retry-After is longer. relay_cross_project_links: a relay hub refused the project's cross-project issue links."
           enum:
             - refused
             - unavailable

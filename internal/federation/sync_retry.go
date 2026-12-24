@@ -34,7 +34,6 @@ const (
 	// A throttled or unavailable hub is expected to recover by itself, so its
 	// schedule starts at the runner interval and stays short.
 	unavailableRetryMaxDelay = 5 * time.Minute
-	reconnectRetryMaxDelay   = 30 * time.Second
 	// maxHonoredRetryAfter bounds a hub's Retry-After hint so a bad value
 	// cannot park a binding until the daemon restarts.
 	maxHonoredRetryAfter = time.Hour
@@ -315,8 +314,8 @@ func (s *SyncRetries) recordSchedule(projectID int64, identity, target [32]byte,
 	case syncRetryUnavailable:
 		limit := unavailableRetryMaxDelay
 		if hubUnreachable(status) {
-			limit = reconnectRetryMaxDelay
-			next.retryOnTick = retryAfter <= interval
+			limit = interval
+			next.retryOnTick = retryAfter < interval
 		}
 		next.delay = nextRetryDelay(previous.delay, ok, interval, max(limit, interval))
 		wait = max(next.delay-s.jitter(next.delay/4), interval, min(retryAfter, maxHonoredRetryAfter))

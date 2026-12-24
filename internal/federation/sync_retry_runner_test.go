@@ -207,6 +207,26 @@ func TestSpokeRetriesWithinThirtySecondsAfterTenMinuteOutage(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestGatewayRetryAfterEqualsInterval(t *testing.T) {
+	retries := newSyncRetries(noJitter)
+	const interval = 10 * time.Second
+	retries.record(1, [32]byte{}, &HubStatusError{StatusCode: http.StatusBadGateway, RetryAfter: interval}, interval, time.Now())
+	require.Equal(t, syncRetryUnavailable, retries.waiting(1, true))
+}
+
+func TestGatewayRetryReportsNextInterval(t *testing.T) {
+	retries := newSyncRetries(noJitter)
+	const interval = 10 * time.Second
+	now := time.Now().UTC()
+	for range 2 {
+		retries.record(1, [32]byte{}, &HubStatusError{StatusCode: http.StatusGatewayTimeout}, interval, now)
+		now = now.Add(interval)
+		status, ok := retries.FederationSyncRetry(1, "")
+		require.True(t, ok)
+		require.Equal(t, now, status.NextAttemptAt)
+	}
+}
+
 func TestGatewayRetryAfterOnRegularPass(t *testing.T) {
 	for _, code := range []int{http.StatusBadGateway, http.StatusGatewayTimeout} {
 		t.Run(http.StatusText(code), func(t *testing.T) {
