@@ -2090,7 +2090,7 @@ same way for `next` as for `ready`, and `--unowned` and `--owner` are mutually
 exclusive. `next --all` searches all non-archived projects and composes with the
 scoped filters like `ready --all`, though you cannot combine it with
 `--project`. `next` has no `--limit` flag because it always returns zero or one
-result. Because there is no summary or footer to suppress, `--quiet` does not
+result. Without `--claim`, `--quiet` does not
 change either the selected record or the empty result.
 
 Compact output contains either exactly one selected issue or a successful empty
@@ -2101,6 +2101,27 @@ prints one `OK next ...` record or `OK next found=false`, and JSON returns
 `example-project#abc4` reference. To display the selected issue with the same
 detail and sections as `kata show`, pass `--full`. An empty `next --full` result
 uses the same successful empty output as compact mode.
+
+### Claim the next ready issue
+
+```sh
+kata next --claim --ttl 2h --label bug --idempotency-key run-17 --json
+```
+
+Use this on a hub or an unfederated project with daemon API 0.156.0 or newer.
+Kata selects and assigns one unowned issue in the same transaction. Supply a
+TTL of 1 minute to 24 hours. You can filter with `--label` and `--no-label`.
+The command rejects `--owner`, `--all`, and `--full`.
+
+If the reply is lost, repeat the same options and key. Without a key, retrying
+can claim another issue. An empty queue leaves the key unused. Purging the
+issue removes its key.
+
+In JSON and agent output, `changed` tells you whether this call assigned the
+issue. Start work only if `held=true`. If the original assignment has expired
+or changed, a retry returns the issue with `held=false` and exits with a
+conflict. An empty queue still succeeds. Use `--quiet` to print only the held
+issue's reference.
 
 ## External sync
 

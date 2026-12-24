@@ -53,6 +53,10 @@ func TestMutationRoutesPublishToBothSinks(t *testing.T) {
 		map[string]any{"actor": "agent-1", "title": "parity edited", "set_priority": 1})
 	require.Equalf(t, 200, resp.StatusCode, "edit issue: %s", string(body))
 
+	resp, body = daemontest.PostJSON(t, ts, daemontest.ProjectPath(pid)+"/ready/actions/claim",
+		map[string]any{"actor": "agent-1", "ttl_seconds": 300})
+	require.Equalf(t, 200, resp.StatusCode, "claim next: %s", body)
+
 	broadcastIDs := daemontest.DrainBroadcastIDs(t, sub.Ch, 250*time.Millisecond)
 
 	var hookIDs []int64

@@ -953,3 +953,5 @@ CREATE TABLE mcp_event_subscriptions (
 CREATE INDEX idx_mcp_event_subscriptions_due ON mcp_event_subscriptions(state, next_attempt_at);
 CREATE INDEX idx_mcp_event_subscriptions_principal_callback ON mcp_event_subscriptions(principal_key, callback_url);
 CREATE INDEX idx_mcp_event_subscriptions_ended ON mcp_event_subscriptions(state, ended_at);
+
+CREATE INDEX idx_events_next_claim ON events(project_id, json_extract(payload, '$.idempotency_key'), id DESC) WHERE type = 'issue.assigned';

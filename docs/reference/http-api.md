@@ -554,6 +554,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.156.0` | Select and claim one ready issue atomically. |
 | `0.155.0` | Filter issue references by status before applying the result limit. |
 | `0.154.0` | Filter event polls and streams by repeatable `type` and `exclude_type` prefixes. Older daemons ignore these parameters. See [Event type filters](#event-type-filters). |
 | `0.153.0` | `GET /api/v1/ui/snapshot` reports `from_title` and `to_title` on `selected.links`, so a client can name a linked issue that its filters omit. Links elsewhere in the snapshot omit both fields. |
@@ -1018,6 +1019,19 @@ To fetch the highest-priority due issue, combine `sort=priority` with
 `limit=1`. Parked issues do not count toward the limit. The CLI and MCP `next`
 check the API version first; against older daemons, they fall back to fetching
 the full queue and selecting on the client.
+
+## Claim the next ready issue
+
+`POST /api/v1/projects/{project_id}/ready/actions/claim` takes `ttl_seconds`
+(60 to 86400), optional `actor`, and optional `labels` and `exclude_labels`
+arrays. It returns `issue`, `changed`, and `held`. An empty queue returns
+`{"issue":null,"changed":false,"held":false}` without consuming the key.
+
+Send an optional `Idempotency-Key` header (up to 256 characters) to retry
+within the project. A retry returns the current issue. It reports `held=true`
+only while the issue is open and the caller still owns the assignment with
+its original expiry. Changed options, an inaccessible or deleted issue, and
+requests on a spoke return HTTP 409. Purging the issue forgets the key.
 
 ## Temporary assignments
 
