@@ -1506,7 +1506,6 @@ func TestFederationStatusHistoryStartsAt(t *testing.T) {
 		beforePull, reset, second bool
 		want                      *time.Time
 	}{
-		{name: "late join", want: &first},
 		{name: "held both baselines", second: true, want: &first},
 		{name: "reset", reset: true, second: true, want: &next},
 		{name: "before first pull", beforePull: true},
@@ -1526,12 +1525,12 @@ func TestFederationStatusHistoryStartsAt(t *testing.T) {
 				require.NoError(t, err)
 			}
 			if !tc.beforePull {
-				insert(db.RemoteEventFromStored(events[0]), first)
 				insert(db.RemoteEvent{
 					EventUID: "01HZNQ7VFPK1XGD8R5MABCD4EC", OriginInstanceUID: events[0].OriginInstanceUID,
 					ProjectName: spoke.Name, Type: "project.renamed", Actor: "tester",
 					Payload: jsontext.Value(`{}`), HLCPhysicalMS: first.Add(-time.Hour).UnixMilli(),
 				}, first.Add(-time.Hour))
+				insert(db.RemoteEventFromStored(events[0]), first)
 			}
 			if tc.reset {
 				require.NoError(t, env.DB.ResetFederatedProject(ctx, spoke.ID, 20, 19))

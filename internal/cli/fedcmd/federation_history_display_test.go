@@ -12,7 +12,7 @@ import (
 )
 
 func TestFederationStatusHistoryDisplay(t *testing.T) {
-	start := time.Date(2026, 11, 13, 21, 30, 0, 0, time.FixedZone("EST", -5*3600))
+	start := time.Date(2026, 11, 14, 2, 30, 0, 0, time.UTC)
 	for _, at := range []*time.Time{&start, nil} {
 		body := api.FederationStatusBody{Statuses: []api.FederationProjectStatus{{ProjectName: "spoke-project", Role: "spoke", HistoryStartsAt: at}}}
 		var human, agent bytes.Buffer
