@@ -79,7 +79,7 @@ func TestImportBeadsFromLiveBD(t *testing.T) {
 
 	out, err := realdaemon.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--as", "importer")
 	require.NoError(t, err)
-	assert.Contains(t, out, "imported beads: created 1, updated 0, unchanged 0, comments 1, links 0")
+	assert.Contains(t, out, "imported beads: created 1, updated 0, unchanged 0, comments 1, links 0, skipped external dependencies 2")
 
 	// The importer created exactly one issue; look it up via the DB to get
 	// its short_id, then show it.
@@ -94,6 +94,8 @@ func TestImportBeadsFromLiveBD(t *testing.T) {
 	show := realdaemon.FetchIssueViaHTTPWithComments(t, env, clitest.ResolvePIDViaHTTP(t, env.URL, dir), short)
 	assert.Contains(t, show.Issue.Body, "Imported from Beads")
 	assert.Contains(t, show.Issue.Body, "beads_id: b1")
+	assert.Contains(t, show.Issue.Body, "beads_external_dependency: external:other:api")
+	assert.Contains(t, show.Issue.Body, "beads_external_dependency: external:other:db")
 	require.Len(t, show.Comments, 1)
 	assert.Contains(t, show.Comments[0].Body, "Comment body from beads")
 }
@@ -133,21 +135,24 @@ func TestImportBeadsJSONSummaryFromLiveBD(t *testing.T) {
 	require.NoError(t, err)
 
 	var summary struct {
-		Source    string   `json:"source"`
-		Created   int      `json:"created"`
-		Updated   int      `json:"updated"`
-		Unchanged int      `json:"unchanged"`
-		Comments  int      `json:"comments"`
-		Links     int      `json:"links"`
-		Errors    []string `json:"errors"`
+		Source                      string   `json:"source"`
+		Created                     int      `json:"created"`
+		Updated                     int      `json:"updated"`
+		Unchanged                   int      `json:"unchanged"`
+		Comments                    int      `json:"comments"`
+		Links                       int      `json:"links"`
+		SkippedExternalDependencies int      `json:"skipped_external_dependencies"`
+		Errors                      []string `json:"errors"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(out), &summary), "json output: %s", out)
+	assert.True(t, strings.HasSuffix(out, "\n"), "json output must end in a newline: %q", out)
 	assert.Equal(t, "beads", summary.Source)
 	assert.Equal(t, 1, summary.Created)
 	assert.Equal(t, 0, summary.Updated)
 	assert.Equal(t, 0, summary.Unchanged)
 	assert.Equal(t, 1, summary.Comments)
 	assert.Equal(t, 0, summary.Links)
+	assert.Equal(t, 2, summary.SkippedExternalDependencies)
 	assert.Empty(t, summary.Errors)
 }
 
@@ -158,7 +163,7 @@ func TestImportBeadsAgentSummaryFromLiveBD(t *testing.T) {
 	out, err := realdaemon.RunCLICapture(t, env, dir, "import", "--source-format", "beads", "--agent", "--as", "importer")
 	require.NoError(t, err)
 
-	assert.Equal(t, "OK import source_format=beads project="+clitest.Itoa(pid)+" created=1 updated=0 unchanged=0 comments=1 links=0\n", out)
+	assert.Equal(t, "OK import source_format=beads project="+clitest.Itoa(pid)+" created=1 updated=0 unchanged=0 comments=1 links=0 skipped_external_dependencies=2\n", out)
 	assert.NotContains(t, out, "target=")
 }
 
