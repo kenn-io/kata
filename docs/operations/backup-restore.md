@@ -263,11 +263,20 @@ First, make sure the commands act on the database you want to replace:
   `$env:KATA_HOME = "C:/absolute/profile-home"`. If the profile's `config.toml`
   sets `[storage].dsn`, change `--target` as above.
 
-On a new machine or home, copy `federation-root.key` and `mcp-events.key` from
-their [separate backup](#full-backup) into `<KATA_HOME>/runtime/<storage-id>/`
-if either is missing there, creating the folder if needed, and run `chmod 600`
-on them. To find the storage ID, run `kata daemon diagnose --json` and read
-`storage_id`.
+On a new machine or home, the restored database needs the keys it was backed up
+with. A daemon that has already run there may have created its own, and those
+won't work. With the daemon stopped:
+
+1. Run `kata daemon diagnose --json`. Check that `home` is the home you're
+   restoring into, and note `storage_id`. If `home` is missing or different,
+   another daemon is selected. Clear `KATA_SERVER`, remove `active_daemon` from
+   that home's `config.toml` for now, and run the command again from a folder
+   whose workspace doesn't select a server or profile.
+2. In `<KATA_HOME>/runtime/<storage-id>/`, move any existing
+   `federation-root.key` and `mcp-events.key` to another folder. Create the
+   storage folder if it doesn't exist.
+3. Copy the keys there from their [separate backup](#full-backup) and run
+   `chmod 600` on them.
 
 If systemd starts the daemon through
 [socket activation](socket-activation.md#restart-stop-and-upgrade),
