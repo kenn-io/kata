@@ -842,6 +842,13 @@ func (d *Store) pruneImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBat
 		return nil, importLinkPlan{}, err
 	}
 
+	peerItem := func(target string) (db.ImportItem, bool) {
+		peer := states[target]
+		if peer == nil {
+			return db.ImportItem{}, false
+		}
+		return peer.item, peer.sourceCurrent || peer.sourceNewer
+	}
 	mappedLinks := map[string]int64{}
 	for _, m := range sourceMappings {
 		if importLink, keep := desired[m.externalID]; keep {
@@ -860,13 +867,7 @@ func (d *Store) pruneImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBat
 			}
 			continue
 		}
-		if !db.ImportLinkCanPrune(p.Source, state.sourceNewer, item.ExternalID, m.externalID, func(target string) (db.ImportItem, bool) {
-			peer := states[target]
-			if peer == nil {
-				return db.ImportItem{}, false
-			}
-			return peer.item, peer.sourceCurrent || peer.sourceNewer
-		}) {
+		if !db.ImportLinkCanPrune(p.Source, state.sourceNewer, item.ExternalID, m.externalID, peerItem) {
 			continue
 		}
 		if m.linkID.Valid {
@@ -880,6 +881,16 @@ func (d *Store) pruneImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBat
 				}
 				if err := checkLinkEndpointsProjectAccessTx(ctx, tx, link.FromIssueID, link.ToIssueID); err != nil {
 					return nil, importLinkPlan{}, err
+				}
+				heirID, heirLinkID, kept := db.ImportRelatedLinkHeir(item.ExternalID, m.externalID, peerItem)
+				if heir := states[heirID]; kept && heir != nil {
+					if _, err := tx.ExecContext(ctx, `DELETE FROM import_mappings WHERE id = ?`, m.id); err != nil {
+						return nil, importLinkPlan{}, fmt.Errorf("hand over source link mapping: %w", err)
+					}
+					if _, err := upsertImportMapping(ctx, tx, db.ImportMappingParams{Source: p.Source, ExternalID: heirLinkID, ObjectType: "link", ProjectID: p.ProjectID, IssueID: &heir.issue.ID, LinkID: &link.ID, SourceUpdatedAt: &heir.item.UpdatedAt}); err != nil {
+						return nil, importLinkPlan{}, err
+					}
+					continue
 				}
 				if _, err := tx.ExecContext(ctx, `DELETE FROM links WHERE id = ?`, link.ID); err != nil {
 					return nil, importLinkPlan{}, fmt.Errorf("delete source link: %w", err)

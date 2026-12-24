@@ -1449,6 +1449,8 @@ var storageScenarios = []scenario{
 		methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "CreateLink", "LinkByEndpoints", "DeleteLinkByID", "LinkByID", "ParentOf"},
 		run:     checkBeadsReimport,
 	},
+	{name: "beads outdated child keeps its link", methods: []string{"ImportBatch"}, run: checkBeadsOutdatedChildKeepsLink},
+	{name: "beads relation listed twice", methods: []string{"ImportBatch"}, run: checkBeadsRelationListedTwice},
 	{
 		name: "external import parent cycle",
 		methods: []string{
