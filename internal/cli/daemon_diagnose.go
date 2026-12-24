@@ -612,10 +612,10 @@ func WithDiagnosisAction(ctx context.Context, result DaemonDiagnosis) DaemonDiag
 			if mode, _ := config.ReadSocketActivationForHome(ctx, result.Home); mode == "systemd" {
 				result.NextAction += "stop the systemd socket and service units that run this home's daemon"
 				if result.Postgres {
-					result.NextAction += ", " + postgresUpgradeAdvice + "; then set the service unit to run this kata binary, start both units again, and restart the other daemons with this binary"
+					result.NextAction += ", " + postgresUpgradeAdvice + "; then set the service unit to run this kata binary, reload systemd (systemctl daemon-reload, with --user for user units), start both units again, and restart the other daemons with this binary"
 					break
 				}
-				result.NextAction += ", set the service unit to run this kata binary, and start both units again"
+				result.NextAction += ", set the service unit to run this kata binary, reload systemd (systemctl daemon-reload, with --user for user units), and start both units again"
 				break
 			}
 			result.NextAction += "run kata daemon stop"

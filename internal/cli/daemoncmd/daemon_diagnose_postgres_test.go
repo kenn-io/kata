@@ -215,7 +215,7 @@ func TestDaemonDiagnoseOlderPostgresProfile(t *testing.T) {
 			out, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 			require.NoError(t, err)
 			assertDiagnosticState(t, out, "version_mismatch")
-			assert.Contains(t, out, "stop the systemd socket and service units that run this home's daemon, "+migrate+"set the service unit to run this kata binary, start both units again, and restart the other daemons with this binary")
+			assert.Contains(t, out, "stop the systemd socket and service units that run this home's daemon, "+migrate+"set the service unit to run this kata binary, reload systemd (systemctl daemon-reload, with --user for user units), start both units again, and restart the other daemons with this binary")
 		})
 	}
 }

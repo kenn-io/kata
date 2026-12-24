@@ -616,7 +616,7 @@ func TestDaemonDiagnoseOlderProfileSocketAdviceAfterTimeout(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, instanceRequested.Load())
 	assertDiagnosticState(t, out, "version_mismatch")
-	assert.Contains(t, out, "systemd socket and service")
+	assert.Contains(t, out, "stop the systemd socket and service units that run this home's daemon, set the service unit to run this kata binary, reload systemd (systemctl daemon-reload, with --user for user units), and start both units again")
 	assert.NotContains(t, out, "kata daemon stop")
 	assert.NotContains(t, out, "kata daemon start")
 }

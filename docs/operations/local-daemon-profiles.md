@@ -167,7 +167,8 @@ If a service manager runs the daemon, use it to stop and start the daemon
 instead. If systemd starts the daemon through a socket, stop both the socket and
 service units, stop the other daemons and imports as in step 2 and run the
 migration in step 3 if they apply, set the service unit to run the new binary,
-start both units again, and restart any other daemons with the new binary.
+reload systemd (`systemctl daemon-reload`, with `--user` for user units), start
+both units again, and restart any other daemons with the new binary.
 
 If a running process has a compatible schema and a different binary version,
 recovery can replace it after identity checks pass. Missing storage, a wrong
