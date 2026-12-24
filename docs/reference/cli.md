@@ -86,8 +86,7 @@ show `alice / claude` or `alice / codex` in the CLI, TUI, and web app. Writes
 through MCP or the TUI don't get an inferred name. The inferred name
 is for display only. It leaves the actor, comment teammate, issue metadata,
 notification sender and reply address unchanged.
-That name is not an inbox: send requests to `alice`, not `alice/codex`. Kata
-doesn't change where requests are delivered.
+That name is not an inbox: send requests to `alice`, not `alice/codex`.
 
 Cron run observations use only an explicitly supplied teammate; session
 attribution does not fill their teammate field.
@@ -107,9 +106,11 @@ inferred name, this also sets the teammate on comments and new issues.
 When `PI_SESSION_ID` is nonempty, including in pi or oh-my-pi sessions that
 inherit Claude Code or Codex markers, Kata also skips inference. Explicit
 teammate selection still applies.
-The CLI never reads session files for attribution. Daemon commands, Kata
-hook children, `agent-hook`, `agent-contract-hook`, `attention-hook`, MCP and
-the TUI skip inference.
+The CLI never reads session files for attribution. Daemon commands,
+`agent-hook`, `agent-contract-hook`, `attention-hook`, MCP and the TUI skip
+inference. Kata strips inherited session IDs from hook processes, so a hook
+shows the actor alone unless its configuration, or an agent it launches, sets
+one.
 
 ## Exit codes
 

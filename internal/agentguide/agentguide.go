@@ -335,8 +335,7 @@ const fragTeammates = `9. Attribute swarm contributions and request attention wi
    alice alone; set KATA_TEAMMATE to name the inner agent.
    Set KATA_TEAMMATE= to opt out. Inference
    never changes the accountable actor, reply routing or inbox address.
-   That name is not an inbox: send requests to alice, not alice/codex. Kata
-   doesn't change where requests are delivered.
+   That name is not an inbox: send requests to alice, not alice/codex.
 
    Comment creation stores the teammate in its dedicated field. New issue
    creation stores metadata.teammate. The author remains the accountable
