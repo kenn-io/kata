@@ -64,6 +64,7 @@ func TestStandaloneCopyCanPinItsNewRootAuthority(t *testing.T) {
 		db.AttributionUIResetMetadataPrefix + project.UID,
 		db.PendingCreationMetadataPrefix + project.UID + ".issue." + issue.UID,
 		db.RelayResetSupersededMetadataKey(project.UID, "00000000000000000000000016"),
+		db.RelayResetBootstrapMetadataKey(project.UID, "00000000000000000000000016"),
 	} {
 		_, err = source.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?)`, key, "source-federation-state")
 		require.NoError(t, err)
@@ -92,7 +93,7 @@ func TestStandaloneCopyCanPinItsNewRootAuthority(t *testing.T) {
 		require.True(t, inputKinds[kind], "source export should contain %s", kind)
 	}
 	require.True(t, rootTransitionFound, "source export should contain a root-key transition")
-	for _, prefix := range []string{db.RelayResetMetadataPrefix, db.FederationHeldCursorPrefix, db.FederationAcknowledgedEventPrefix, db.DisplacedRelayReceiptPrefix, db.FederationLeaveFencePrefix, db.AttributionUIResetMetadataPrefix, db.PendingCreationMetadataPrefix, db.RelayResetSupersededMetadataPrefix, db.ProjectStreamResetMetadataPrefix} {
+	for _, prefix := range []string{db.RelayResetMetadataPrefix, db.FederationHeldCursorPrefix, db.FederationAcknowledgedEventPrefix, db.DisplacedRelayReceiptPrefix, db.FederationLeaveFencePrefix, db.AttributionUIResetMetadataPrefix, db.PendingCreationMetadataPrefix, db.RelayResetSupersededMetadataPrefix, db.RelayResetBootstrapMetadataPrefix, db.ProjectStreamResetMetadataPrefix} {
 		found := false
 		for key := range inputMetaKeys {
 			found = found || strings.HasPrefix(key, prefix)
@@ -119,7 +120,7 @@ func TestStandaloneCopyCanPinItsNewRootAuthority(t *testing.T) {
 			for _, prefix := range []string{
 				db.RootKeyTransitionMetadataPrefix, db.RelayResetMetadataPrefix, db.FederationHeldCursorPrefix, db.FederationAcknowledgedEventPrefix, db.FederationLeaveFencePrefix,
 				db.AttributionUIResetMetadataPrefix, db.PendingCreationMetadataPrefix, db.DisplacedRelayReceiptPrefix,
-				db.RelayResetSupersededMetadataPrefix, db.ProjectStreamResetMetadataPrefix,
+				db.RelayResetSupersededMetadataPrefix, db.RelayResetBootstrapMetadataPrefix, db.ProjectStreamResetMetadataPrefix,
 			} {
 				assert.False(t, strings.HasPrefix(metadata.Key, prefix), "standalone copy retained source metadata %q", metadata.Key)
 			}
@@ -132,6 +133,32 @@ func TestStandaloneCopyCanPinItsNewRootAuthority(t *testing.T) {
 		ProjectUID: project.UID, AuthorityUID: copied.InstanceUID(),
 		KeyID: db.RootPublicKeyID(newPublic), PublicKey: newPublic,
 	}), "the new owner must be able to establish its own root authority")
+}
+
+func TestStandaloneCopyKeepsTimedAssignment(t *testing.T) {
+	ctx := t.Context()
+	source := openExportTestDB(t)
+	project, err := source.CreateProject(ctx, "local-project")
+	require.NoError(t, err)
+	issue := createTesterIssue(ctx, t, source, project.ID, "Packing list", "")
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	_, err = source.ClaimOwner(ctx, db.ClaimOwnerParams{
+		IssueID: issue.ID, Actor: "alice", TTL: 2 * time.Hour, Now: now,
+	})
+	require.NoError(t, err)
+
+	copied := openImportTargetDB(t)
+	require.NoError(t, jsonl.ImportWithOptions(ctx, exportToBuffer(ctx, t, source), copied, jsonl.ImportOptions{AsStandalone: true}))
+	got, err := copied.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.NotNil(t, got.AssignmentExpiresOn)
+	assert.Equal(t, now.Add(2*time.Hour), got.AssignmentExpiresOn.UTC())
+	require.NotNil(t, got.Owner)
+	assert.Equal(t, "alice", *got.Owner)
+	_, err = copied.ClaimOwner(ctx, db.ClaimOwnerParams{
+		IssueID: got.ID, Actor: "bob", IfUnowned: true, Now: now.Add(time.Hour),
+	})
+	assert.ErrorIs(t, err, db.ErrAlreadyAssigned)
 }
 
 func TestStandaloneCopyPreservesContentWithoutRestoringAuthority(t *testing.T) {

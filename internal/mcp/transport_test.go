@@ -15,8 +15,9 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 const (
@@ -353,7 +354,7 @@ func TestStdioConnectionCloseUnblocksWrite(t *testing.T) {
 }
 
 func TestStdioConnectionSerializesConcurrentWrites(t *testing.T) {
-	var output testenv.SyncBuffer
+	var output testfix.SyncBuffer
 	conn := connectStdio(t, "", &output)
 	const count = 32
 	var group sync.WaitGroup

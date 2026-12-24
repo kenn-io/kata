@@ -183,11 +183,16 @@ func TestNormalizeRemoteURL(t *testing.T) {
 		// Percent-encoded paths (Azure DevOps, spaces in org/project names)
 		{"rtstnz@vs-ssh.visualstudio.com:v3/rtstnz/AI%20Experiments/AI%20Experiments", "vs-ssh.visualstudio.com/v3/rtstnz/AI-Experiments/AI-Experiments"},
 		{"https://dev.azure.com/org/My%20Project/_git/My%20Repo.git", "dev.azure.com/org/My-Project/_git/My-Repo"},
+		{"git@git.sr.ht:~someone/tool", "git.sr.ht/~someone/tool"},
+		{"https://dev.azure.com/org/Caf%C3%A9/_git/tool", "dev.azure.com/org/Caf\u00e9/_git/tool"},
+		// Same look, different bytes: a different path on the server.
+		{"https://dev.azure.com/org/Cafe%CC%81/_git/tool", "dev.azure.com/org/Cafe\u0301/_git/tool"},
 	}
 	for _, tc := range cases {
 		got, err := config.NormalizeRemoteURL(tc.in)
 		require.NoError(t, err, tc.in)
 		assert.Equal(t, tc.want, got, tc.in)
+		assert.NoError(t, config.ValidateIdentity(got), tc.in)
 	}
 }
 
@@ -210,6 +215,24 @@ func TestComputeAliasIdentity_RespectsCanceledContext(t *testing.T) {
 	_, err := config.ComputeAliasIdentity(ctx, config.DiscoveredPaths{GitRoot: dir})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestLocalOriginUsesCheckout(t *testing.T) {
+	for _, origin := range []string{t.TempDir(), "../source", "source", "file:///repos/source", "/tmp/a:b"} {
+		t.Run(origin, func(t *testing.T) {
+			dir := testfix.InitGitRepo(t)
+			testfix.RunGit(t, dir, "remote", "add", "origin", origin)
+			paths := config.DiscoveredPaths{GitRoot: dir}
+
+			alias, err := config.ComputeAliasIdentity(t.Context(), paths)
+			require.NoError(t, err)
+			assert.Equal(t, "local://"+dir, alias.Identity)
+			assert.Equal(t, "local", alias.Kind)
+			name, err := config.DeriveProjectName(t.Context(), paths)
+			require.NoError(t, err)
+			assert.Equal(t, filepath.Base(dir), name)
+		})
+	}
 }
 
 func TestComputeAliasIdentity_GitNoRemote(t *testing.T) {
@@ -247,6 +270,9 @@ func TestValidateIdentity(t *testing.T) {
 		{"  spaces in middle  ", false, "whitespace"},
 		{"has space", false, "whitespace"},
 		{"https://u:p@host/x", false, "credential"},
+		{"u:p@host/x", false, "disallowed"},
+		{"host/a$(id)", false, "disallowed"},
+		{"host/a\u202eb", false, "disallowed"}, // bidi override
 	}
 	for _, tc := range cases {
 		err := config.ValidateIdentity(tc.in)
@@ -417,6 +443,10 @@ func TestLocalNameCandidates(t *testing.T) {
 		assert.Equal(t, []string{"service\\api", "t-service\\api"}, config.LocalNameCandidates(`/t/service\api`))
 		assert.Equal(t, []string{"api", "work-api", "t-work-api"}, config.LocalNameCandidates("/t/ work / api "))
 	}
+
+	hashRoot := filepath.Join(string(filepath.Separator), "fix-#12", "c#")
+	assert.Equal(t, []string{"c_", "fix-_12-c_"}, config.LocalNameCandidates(hashRoot))
+	assert.Equal(t, []string{"_12"}, config.LocalNameCandidates("#12"))
 
 	controlRoot := filepath.Join(string(filepath.Separator), "work\nspace", "api")
 	candidates := config.LocalNameCandidates(controlRoot)

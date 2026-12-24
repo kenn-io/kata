@@ -1,0 +1,1 @@
+ALTER TABLE api_tokens ADD COLUMN access TEXT NOT NULL DEFAULT 'write';

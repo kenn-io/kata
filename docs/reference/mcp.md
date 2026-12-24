@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-16
+last_edited: 2026-12-22
 ---
 
 # Model Context Protocol server
@@ -187,6 +187,11 @@ To limit the sidecar's project scope, replace `--all` with `--projects <names>`.
 
 ## Client configuration
 
+For Claude Code and Codex, run `kata agent setup --mcp` from a Kata workspace
+to register the user-level `kata` entry for `kata mcp serve` alongside hooks
+(and `kata agent setup --mcp --check` to verify it). See
+[Agent setup](cli.md#agent-setup) for workspace and scope details.
+
 A typical stdio client configuration looks like this:
 
 ```json
@@ -238,6 +243,12 @@ modes. On a local stdio connection started in a linked repository, issue creatio
 defaults to that repository's project when it's in scope. Otherwise, issue
 creation requires an explicit `project` in multi-project mode. Other
 project-selected writes also require an explicit `project` in multi-project mode.
+In multi-project mode, `tools/list` and `kata_search_tools` mark `project` as
+required in the input schemas of project-scoped tools, while cross-project
+tools keep `project` optional. Local stdio servers with repository resolution
+enabled still advertise `kata_create`'s `project` input as optional; omitting
+it succeeds only when issue creation resolves a linked repository's project
+that is in scope, and callers must supply `project` otherwise.
 Project administration (create, rename,
 metadata, merge, archive, restore, and purge) requires the `--all` daemon-wide
 scope; a scoped server can read its projects, but cannot alter or destroy the
@@ -271,6 +282,18 @@ one MCP process so one participant's handle cannot leak into another call. Comme
 `metadata.teammate`; comments store it in their dedicated field. Request
 contribution appears as `attributed_teammate` in existing native issue and
 live claim event payloads. Lease renewal does not create a history event.
+
+`kata_edit`, `kata_move`, `kata_set_label`, `kata_set_metadata`,
+`kata_set_deadline`, `kata_set_schedule`, `kata_delete`, `kata_reopen`,
+`kata_restore`, and `kata_notify` accept an optional `transcript: {agent, session_id}` that
+records the calling session on the events they write, under the
+[close transcript settings](configuration.md#sessions-on-other-issue-events).
+Over HTTP, only a per-call value records a session. Over stdio, if the call omits
+`transcript`, `kata mcp serve` uses its own environment, such as `CLAUDE_CODE_SESSION_ID`.
+It reads that session and the close transcript settings once at
+startup, so after the agent session is resumed or cleared it keeps recording the
+earlier session until restarted, unless a call passes `transcript`.
+Tool results omit the recorded `transcript`.
 
 The MCP server still starts against its documented baseline daemon. When a
 `kata_comment` call includes a nonempty teammate, the server checks for API
@@ -432,6 +455,12 @@ require startup flags and fall outside these default catalogs.
 daemon-wide scope. The remaining bridge tools work on already-bound issues
 inside the startup project scope.
 
+On `main`, pass a positive `revision` from `kata_status` or `kata_show` to
+`kata_assign` to set the owner only if the issue still has that revision.
+If the issue changed since you read it, the assignment fails without changing
+the owner or recording an assignment event. Read the issue again before deciding
+whether to retry. Omit `revision` to assign without this guard.
+
 `kata_inbox` lists open issues that carry a request for one recipient's
 attention, the same requests `kata inbox` shows, and never clears them. It
 reads up to `limit` candidate issues per page and returns `next_cursor` when
@@ -504,7 +533,12 @@ immutable UID.
 Recurrence patch and delete calls require the current positive `revision` and
 send it as `If-Match`. Create calls do not use a revision.
 
-`kata_create` supports `force_new`. `kata_claim` supports `force`,
+`kata_create` supports `force_new`, and `lookalike_body: "ignore"` for a body
+that is fixed client text: the [look-alike check](cli.md#issue-lifecycle) then
+compares titles only. `lookalike_body` needs daemon API `0.152.0` or newer.
+When a look-alike stops the create, the error names up to five existing issues
+by qualified reference, status, and title, best match first.
+`kata_claim` supports `force`,
 `if_unowned`, and an optional `ttl_seconds` from 60 through 86400; a timed
 claim renews when the same actor repeats it, and the result includes the
 assignment expiry and previous owner when present. When a timed claim on an open issue expires while `work.attention` is `ok`, Kata sets it to `needs-human` with the message `claim expired without hand-off`. Renew before expiry by calling `kata_claim` again with `ttl_seconds`, without `if_unowned`. A new claim leaves the attention state and message unchanged. `kata_edit` supports field,
@@ -747,11 +781,15 @@ unrelated content. Malformed, reversed, orphaned, or duplicate markers require
 conflict resolution.
 
 The edit plan preserves file permissions, compares the preimage before
-writing, and checks readback afterward. Complete Beads integration blocks
-leave the original file untouched and write an exclusive-create
-`.kata-proposed` sidecar without overwriting existing sidecars. If the local
-editor cannot enforce those rules, the caller returns a proposal; receiving
-content alone is never reported as a successful file installation.
+writing, and checks readback afterward. If the local editor cannot enforce
+those rules, the caller returns a proposal; receiving content alone is never
+reported as a successful file installation.
+
+If a file has a complete Beads integration or Codex setup block, the caller
+leaves the original untouched and proposes a `<file>.kata-proposed` sidecar,
+never overwriting an existing one. The sidecar has every complete Beads block
+removed and Kata's block added. The caller tells you which of its lines still
+mention `bd`.
 
 For local CLI installation and switching back to CLI guidance, see
 [workspace initialization](cli.md#workspace-initialization).

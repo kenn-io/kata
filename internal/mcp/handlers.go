@@ -18,13 +18,17 @@ import (
 	"golang.org/x/sync/errgroup"
 
 	"go.kenn.io/kata/internal/agentguide"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/brief"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/searchhint"
 	"go.kenn.io/kata/internal/shortid"
+	"go.kenn.io/kata/internal/similarity"
 	"go.kenn.io/kata/internal/teammate"
+	"go.kenn.io/kata/internal/teammate/selection"
+	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -516,7 +520,7 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, output *Br
 	for _, label := range response.Labels {
 		labels = append(labels, label.Label)
 	}
-	peerAllowed, _, err := h.linkPeerScopeResolver(ctx, output != nil)
+	peerAllowed, err := h.linkPeerScopeResolver(ctx, output != nil)
 	if err != nil {
 		return nil, ShowOutput{}, err
 	}
@@ -585,6 +589,14 @@ func (h toolHandlers) create(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if err := validatePriority(input.Priority); err != nil {
 		return nil, MutationOutput{}, err
 	}
+	if input.LookalikeBody != "" {
+		if input.LookalikeBody != "ignore" {
+			return nil, MutationOutput{}, errors.New("lookalike_body must be ignore")
+		}
+		if err := h.requireDaemonAPI(ctx, api.LookalikeOptionsAPIVersion, "lookalike_body"); err != nil {
+			return nil, MutationOutput{}, err
+		}
+	}
 	project, err := h.issueCreateTarget(ctx, input.Project)
 	if err != nil {
 		return nil, MutationOutput{}, err
@@ -613,6 +625,9 @@ func (h toolHandlers) create(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if input.Body != "" {
 		body.Body = &input.Body
 	}
+	if input.LookalikeBody != "" {
+		body.LookalikeBody = new(generated.Ignore)
+	}
 	if strings.TrimSpace(input.Owner) != "" {
 		body.Owner = &input.Owner
 	}
@@ -622,9 +637,57 @@ func (h toolHandlers) create(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 		Header:     &generated.CreateIssueHeaders{IdempotencyKey: &key},
 	})
 	if err != nil {
-		return nil, MutationOutput{}, err
+		return nil, MutationOutput{}, duplicateCandidatesError(err)
 	}
 	return h.mutationResult(ctx, project, response.Issue, response.Changed, response.Reused, &response.Event)
+}
+
+const (
+	duplicateCandidatesShown     = 5
+	duplicateCandidateTitleRunes = 100
+)
+
+// duplicateCandidatesError names the existing issues in a look-alike refusal,
+// best match first. Other errors pass through. Every candidate is in the
+// create's own project, so the startup scope already covers it.
+func duplicateCandidatesError(err error) error {
+	envelope, ok := errors.AsType[generated.ErrorEnvelope](err)
+	if !ok || envelope.ErrorData.Code != "duplicate_candidates" {
+		return err
+	}
+	encoded, marshalErr := json.Marshal(envelope.ErrorData.Data["candidates"])
+	if marshalErr != nil {
+		return err
+	}
+	var candidates []struct {
+		QualifiedID  string `json:"qualified_id"`
+		Status       string `json:"status"`
+		ClosedReason string `json:"closed_reason"`
+		Title        string `json:"title"`
+	}
+	if json.Unmarshal(encoded, &candidates) != nil || len(candidates) == 0 {
+		return err
+	}
+	shown := candidates[:min(len(candidates), duplicateCandidatesShown)]
+	parts := make([]string, len(shown))
+	for i, c := range shown {
+		ref := c.QualifiedID
+		switch {
+		case c.ClosedReason != "":
+			ref += " (" + c.Status + ": " + c.ClosedReason + ")"
+		case c.Status != "": // daemons before API 0.152.0 send none
+			ref += " (" + c.Status + ")"
+		}
+		title := textsafe.Block(c.Title)
+		if short := similarity.RunePrefix(title, duplicateCandidateTitleRunes); short != title {
+			title = short + "…"
+		}
+		parts[i] = fmt.Sprintf("%s %q", textsafe.Line(ref), title)
+	}
+	if more := len(candidates) - len(shown); more > 0 {
+		parts = append(parts, fmt.Sprintf("and %d more", more))
+	}
+	return fmt.Errorf("%w: %s", err, strings.Join(parts, ", "))
 }
 
 func (h toolHandlers) edit(ctx context.Context, _ *sdkmcp.CallToolRequest, input EditInput) (*sdkmcp.CallToolResult, EditOutput, error) {
@@ -632,6 +695,7 @@ func (h toolHandlers) edit(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 	if err != nil {
 		return nil, EditOutput{}, err
 	}
+	ctx = selection.WithTranscriptProject(ctx, project.Name)
 	if input.ClearOwner && input.Owner != nil {
 		return nil, EditOutput{}, errors.New("owner and clear_owner are mutually exclusive")
 	}
@@ -710,7 +774,11 @@ func (h toolHandlers) edit(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		issue = response.Issue
 		changed = response.Changed
 		mainEvent = eventSummary(&response.Event)
-		changes, cycles = h.scopedEditLinks(ctx, response)
+		cycles = blockingCycleSummaries(h.options.Scope.Mode(), response)
+		scopedChanges, changesErr := h.scopedLinkChanges(ctx, response.Changes)
+		if changesErr == nil {
+			changes = linkChangesSummary(h.options.Scope.Mode(), scopedChanges)
+		}
 		for index := range response.Events {
 			if event := eventSummary(&response.Events[index]); event != nil {
 				events = append(events, *event)
@@ -843,6 +911,7 @@ func (h toolHandlers) setLabel(ctx context.Context, _ *sdkmcp.CallToolRequest, i
 	if err != nil {
 		return nil, MutationOutput{}, err
 	}
+	ctx = selection.WithTranscriptProject(ctx, project.Name)
 	label := strings.TrimSpace(input.Label)
 	if label == "" {
 		return nil, MutationOutput{}, errors.New("label must not be empty")
@@ -872,6 +941,7 @@ func (h toolHandlers) setDeadline(ctx context.Context, _ *sdkmcp.CallToolRequest
 	if err != nil {
 		return nil, MutationOutput{}, err
 	}
+	ctx = selection.WithTranscriptProject(ctx, project.Name)
 	if input.Deadline != nil && input.ClearDeadline {
 		return nil, MutationOutput{}, errors.New("deadline and clear_deadline are mutually exclusive")
 	}
@@ -890,6 +960,7 @@ func (h toolHandlers) setSchedule(ctx context.Context, _ *sdkmcp.CallToolRequest
 	if err != nil {
 		return nil, MutationOutput{}, err
 	}
+	ctx = selection.WithTranscriptProject(ctx, project.Name)
 	if input.Schedule != nil && input.ClearSchedule {
 		return nil, MutationOutput{}, errors.New("schedule and clear_schedule are mutually exclusive")
 	}
@@ -908,6 +979,7 @@ func (h toolHandlers) setMetadata(ctx context.Context, _ *sdkmcp.CallToolRequest
 	if err != nil {
 		return nil, MutationOutput{}, err
 	}
+	ctx = selection.WithTranscriptProject(ctx, project.Name)
 	if len(input.Patch) == 0 {
 		return nil, MutationOutput{}, errors.New("patch must contain at least one metadata key")
 	}
@@ -1059,6 +1131,7 @@ func (h toolHandlers) reopen(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	if err != nil {
 		return nil, MutationOutput{}, err
 	}
+	ctx = selection.WithTranscriptProject(ctx, project.Name)
 	response, err := h.options.Client.ReopenIssue(ctx, &generated.ReopenIssueRequestOptions{
 		PathParams: &generated.ReopenIssuePath{ProjectID: project.ID, Ref: ref},
 		Body:       &generated.ReopenIssueBody{Actor: &h.options.Actor},
@@ -1598,25 +1671,25 @@ func linkPeerAndType(issueUID string, link generated.LinkOut) (generated.LinkPee
 // project identity; the peer's display project name is never consulted
 // because a concurrent rename can reuse an in-scope name. Lookups are cached
 // per predicate, so callers should build one per response.
-func (h toolHandlers) linkPeerScopeFilter(ctx context.Context) (func(generated.LinkPeer) (bool, error), []ProjectIdentity, error) {
-	resolve, projects, err := h.linkPeerScopeResolver(ctx, false)
+func (h toolHandlers) linkPeerScopeFilter(ctx context.Context) (func(generated.LinkPeer) (bool, error), error) {
+	resolve, err := h.linkPeerScopeResolver(ctx, false)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	return func(peer generated.LinkPeer) (bool, error) {
 		allowed, _, err := resolve(peer)
 		return allowed, err
-	}, projects, nil
+	}, nil
 }
 
 // linkPeerScopeResolver caches authorization and, for briefs, the peer fields needed for context.
-func (h toolHandlers) linkPeerScopeResolver(ctx context.Context, includeBrief bool) (func(generated.LinkPeer) (bool, *generated.ShowIssueByUIDResponse, error), []ProjectIdentity, error) {
+func (h toolHandlers) linkPeerScopeResolver(ctx context.Context, includeBrief bool) (func(generated.LinkPeer) (bool, *generated.ShowIssueByUIDResponse, error), error) {
 	if h.options.Scope.Mode() == ScopeAll {
-		return func(generated.LinkPeer) (bool, *generated.ShowIssueByUIDResponse, error) { return true, nil, nil }, nil, nil
+		return func(generated.LinkPeer) (bool, *generated.ShowIssueByUIDResponse, error) { return true, nil, nil }, nil
 	}
 	projects, err := h.options.Scope.Projects(ctx, h.options.Client, false)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	activeProjectIDs := make(map[int64]struct{}, len(projects))
 	for _, project := range projects {
@@ -1643,54 +1716,14 @@ func (h toolHandlers) linkPeerScopeResolver(ctx context.Context, includeBrief bo
 		}
 		resolved[peer.UID] = resolution{allowed: allowed, response: response}
 		return allowed, response, nil
-	}, projects, nil
+	}, nil
 }
 
-// Reuse the active project catalog across deltas and paths. Omit unverifiable results
-// without turning a committed edit into a tool failure.
-func (h toolHandlers) scopedEditLinks(ctx context.Context, response *generated.EditIssueResponse) (*LinkChangesSummary, []BlockingCycleSummary) {
-	changes := response.Changes
-	if changes == nil && len(response.BlockingCycles) == 0 {
-		return nil, nil
-	}
-	mode := h.options.Scope.Mode()
-	allowed, projects, err := h.linkPeerScopeFilter(ctx)
-	if err != nil {
-		return nil, nil
-	}
-	if changes != nil && mode != ScopeAll {
-		changes, err = scopedLinkChanges(changes, allowed)
-		if err != nil {
-			changes = nil
-		}
-	}
-	summary := linkChangesSummary(mode, changes)
-	if len(response.BlockingCycles) == 0 {
-		return summary, nil
-	}
-	// Legacy bound callers supply only a numeric ID. Resolve it once against
-	// the active catalog before accepting any path member.
-	if mode == ScopeBound && len(projects) > 0 && projects[0].UID == "" {
-		bound, err := ResolveBoundScope(ctx, h.options.Client, projects[0])
-		if err != nil {
-			return summary, nil
-		}
-		projects = bound.projects
-	}
-	active := make(map[string]bool, len(projects))
-	for _, project := range projects {
-		if project.UID != "" {
-			active[project.UID] = true
-		}
-	}
+func blockingCycleSummaries(mode ScopeMode, response *generated.EditIssueResponse) []BlockingCycleSummary {
 	var result []BlockingCycleSummary
-cycle:
 	for _, cycle := range response.BlockingCycles {
 		path := make([]LinkPeerSummary, 0, len(cycle.Path))
 		for _, member := range cycle.Path {
-			if mode != ScopeAll && !active[member.ProjectUID] {
-				continue cycle
-			}
 			path = append(path, linkPeerSummaryValue(mode, generated.LinkPeer{
 				UID: member.UID, ShortID: member.ShortID, QualifiedID: member.QualifiedID, Status: member.Status,
 			}))
@@ -1711,14 +1744,21 @@ cycle:
 		}
 		result = append(result, BlockingCycleSummary{Path: path, Undo: undo})
 	}
-	return summary, result
+	return result
 }
 
 // scopedLinkChanges removes relationship-change peers outside the active
 // startup scope before the deltas reach the client. Live edit responses must
 // not retain archived allowlist members, and peer UIDs must resolve into an
 // active project authorized by immutable project identity.
-func scopedLinkChanges(changes *generated.LinkChanges, allowed func(generated.LinkPeer) (bool, error)) (*generated.LinkChanges, error) {
+func (h toolHandlers) scopedLinkChanges(ctx context.Context, changes *generated.LinkChanges) (*generated.LinkChanges, error) {
+	if changes == nil || h.options.Scope.Mode() == ScopeAll {
+		return changes, nil
+	}
+	allowed, err := h.linkPeerScopeFilter(ctx)
+	if err != nil {
+		return nil, err
+	}
 	keep := func(peers []generated.LinkPeer) ([]generated.LinkPeer, error) {
 		kept := make([]generated.LinkPeer, 0, len(peers))
 		for _, peer := range peers {

@@ -8,12 +8,13 @@ import (
 
 	"go.kenn.io/kata/internal/teammate"
 	"go.kenn.io/kata/internal/teammate/selection"
+	"go.kenn.io/kata/internal/transcript"
 )
 
 // WithoutEventTeammate suppresses display attribution for writes derived from
 // imported or provider-owned history while preserving request cancellation.
 func WithoutEventTeammate(ctx context.Context) context.Context {
-	return selection.WithRequest(ctx, "")
+	return WithEventTranscript(selection.WithRequest(ctx, ""), transcript.Stamp{})
 }
 
 // StampEventTeammate appends the display field before native event hashing.
@@ -30,6 +31,31 @@ func StampEventTeammate(ctx context.Context, kind, payload string) (string, erro
 	if err := teammate.Validate(handle); err != nil {
 		return payload, err
 	}
+	return appendEventField(payload, "attributed_teammate", handle)
+}
+
+type eventTranscriptKey struct{}
+
+// WithEventTranscript sets daemon-local provenance for native event writes.
+func WithEventTranscript(ctx context.Context, stamp transcript.Stamp) context.Context {
+	return context.WithValue(ctx, eventTranscriptKey{}, stamp)
+}
+
+// StampEventTranscript appends provenance to eligible native events before hashing.
+func StampEventTranscript(ctx context.Context, kind, project, payload string) (string, error) {
+	s, _ := ctx.Value(eventTranscriptKey{}).(transcript.Stamp)
+	if s.Agent == "" || (s.Project != "" && s.Project != project) || ctx.Value(recurringWriteKey{}) == true {
+		return payload, nil
+	}
+	switch kind {
+	case "issue.updated", "issue.metadata_updated", "issue.labeled", "issue.unlabeled", "issue.priority_set", "issue.priority_cleared", "issue.linked", "issue.unlinked", "issue.links_changed", "issue.reopened", "issue.soft_deleted", "issue.restored", "issue.moved":
+	default:
+		return payload, nil
+	}
+	return appendEventField(payload, "transcript", s.Transcript)
+}
+
+func appendEventField(payload, key string, value any) (string, error) {
 	var fields map[string]jsontext.Value
 	if err := json.Unmarshal([]byte(payload), &fields); err != nil {
 		return payload, err
@@ -37,10 +63,10 @@ func StampEventTeammate(ctx context.Context, kind, payload string) (string, erro
 	if fields == nil {
 		return payload, nil
 	}
-	if _, ok := fields["attributed_teammate"]; ok {
+	if _, exists := fields[key]; exists {
 		return payload, nil
 	}
-	encoded, err := json.Marshal(handle)
+	encoded, err := json.Marshal(value)
 	if err != nil {
 		return payload, err
 	}
@@ -49,7 +75,7 @@ func StampEventTeammate(ctx context.Context, kind, payload string) (string, erro
 		separator = ","
 	}
 	end := strings.LastIndexByte(payload, '}')
-	return payload[:end] + separator + `"attributed_teammate":` + string(encoded) + payload[end:], nil
+	return payload[:end] + separator + `"` + key + `":` + string(encoded) + payload[end:], nil
 }
 
 func contributorEvent(kind string) bool {

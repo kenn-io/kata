@@ -7,7 +7,7 @@ import type { Issue } from './issue.ts'
 import type { LinkChanges } from './linkChanges.ts'
 
 export interface EditIssueResponseBody {
-  /** One visible open cycle per added blocking link that participates in a cycle, when available after commit. */
+  /** Distinct cycles of open issues visible after commit, with at most one path per added blocking link. */
   blocking_cycles?: BlockingCycle[]
   changed: boolean
   changes?: LinkChanges

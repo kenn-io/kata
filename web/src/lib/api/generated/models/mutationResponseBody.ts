@@ -4,11 +4,14 @@
 import type { Event } from './event.ts'
 import type { Issue } from './issue.ts'
 import type { IssueRef } from './issueRef.ts'
+import type { LookalikeCandidate } from './lookalikeCandidate.ts'
 
 export interface MutationResponseBody {
   changed: boolean
   event: Event
   issue: Issue
+  /** Look-alike issues found for a create sent with lookalikes=report; set only by create. */
+  lookalikes?: LookalikeCandidate[]
   original_event?: Event
   /** Open parent with no open children after this close; set only by close. */
   parent_ready?: IssueRef

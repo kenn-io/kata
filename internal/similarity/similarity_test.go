@@ -170,11 +170,64 @@ func TestScore_MissingBody(t *testing.T) {
 		{"whitespace differs", " fix\tlogin crash ", "", "fix login crash", "", 0.6},
 		{"empty bounded body", "fix login crash", strings.Repeat(" ", 500) + "trace", "fix login crash", "trace", 1},
 		{"punctuation only", "!!!", "", "!!!", "", 1},
+		{"one-token ASCII title", "cleanup", "", "cleanup", "", 0.6},
+		{"unspaced CJK title", "修复登录页面崩溃", "", "修复登录页面崩溃", "", 1},
+		{"single character", "x", "", "x", "", 1},
+		{"stop words only", "this is it", "", "this is it", "", 1},
 		{"suffix past rune limit", strings.Repeat("界", 500) + "alpha", "", strings.Repeat("界", 500) + "beta", "", 0.6},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assertScore(t, tc.want, tc.titleA, tc.bodyA, tc.titleB, tc.bodyB)
 		})
+	}
+}
+
+func TestSameTitle(t *testing.T) {
+	for _, tc := range []struct {
+		name, a, b string
+		want       bool
+	}{
+		{"case differs", "Fix login race", "fix login race", true},
+		{"whitespace and trailing punctuation", " Fix\tlogin  race! ", "fix login race", true},
+		{"one token", "Cleanup", "Cleanup", false},
+		{"one repeated token", "fix fix", "fix fix", false},
+		{"single character", "字", "字", false},
+		{"unspaced CJK sentence", "修复登录页面崩溃", "修复登录页面崩溃", true},
+		{"different token sets", "fix login race", "fix login crash", false},
+		{"numbered series", "migrate table 1", "migrate table 2", false},
+		{"lettered series", "Rollout phase A", "Rollout phase B", false},
+		{"same number", "Migrate table 1", "migrate table 1", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, similarity.SameTitle(tc.a, tc.b))
+		})
+	}
+}
+
+func TestTitleScore(t *testing.T) {
+	assert.InDelta(t, 2.0/3.0, similarity.TitleScore("fix login crash", "fix login"), epsilon)
+	assert.InDelta(t, 1.0, similarity.TitleScore("!!!", "!!!"), epsilon)
+	assert.InDelta(t, 0.0, similarity.TitleScore("!!!", "???"), epsilon)
+	assert.InDelta(t, 1.0, similarity.TitleScore("Cleanup", "cleanup"), epsilon,
+		"scored alone, a one-word title matches by itself")
+	assert.InDelta(t, 0.5, similarity.TitleScore("migrate table 1", "migrate table 2"), epsilon,
+		"a one-character word counts as a word of the title")
+	assert.InDelta(t, 2.0/3.0, similarity.TitleScore("fix login", "fix login crash"), epsilon)
+}
+
+func TestDistinctTitles(t *testing.T) {
+	for _, pair := range [][2]string{
+		{"Release widget 1.2.1", "Release widget 1.2.2"},
+		{"Weekly report 2026-11-12", "Weekly report 2026-12-11"},
+		{"Serve docs over HTTP", "Serve docs over HTTPS"},
+		{"Upgrade postgres 17 to 18", "Upgrade postgres 18 to 17"},
+		{"Merge hub into spoke", "Merge spoke into hub"},
+		{"Port parser to C", "Port parser to C++"},
+		{"Migrate issues to hub", "Migrate issues from hub"},
+	} {
+		assert.False(t, similarity.SameTitle(pair[0], pair[1]), "titles %q and %q", pair[0], pair[1])
+		assert.Less(t, similarity.TitleScore(pair[0], pair[1]), similarity.Threshold,
+			"distinct titles %q vs %q must score below threshold", pair[0], pair[1])
 	}
 }
 

@@ -59,7 +59,7 @@ func (m Model) activeConnectionStatus() string {
 		return "Reconnecting"
 	case m.sseStatus == sseDisconnected:
 		return "Disconnected"
-	case m.authCapabilitiesRequired && (m.activeAuth.Kind == "insecure_readonly" || m.activeAuth.Kind == "bootstrap" || m.activeAuth.Kind == "trusted_proxy_absent" || !m.mutationAllowed(true)):
+	case m.authCapabilitiesRequired && !m.mutationAllowed(true):
 		return "Read-only"
 	}
 	return ""
@@ -120,7 +120,7 @@ func missingConnectionHeaderContext(header string, chrome viewChrome) (left stri
 	daemon := sanitizeForLine(chrome.daemon)
 	showHub = daemon == "" || !strings.Contains(visible, "Daemon: "+daemon)
 	rightContext := []string{}
-	if !strings.Contains(visible, "kata カタ") && !strings.Contains(visible, "[kata] カタ") {
+	if !strings.Contains(visible, "kata カタ") {
 		rightContext = append(rightContext, "kata カタ")
 	}
 	version := sanitizeForLine(chrome.version)

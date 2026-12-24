@@ -25,6 +25,11 @@
   interface Props {
     canAdministerDaemon: boolean
     /**
+     * Whether this session may write. Turn off needs it; Turn on and restart
+     * also admit an access administrator, such as the bootstrap session.
+     */
+    writable: boolean
+    /**
      * Sends Turn on and Turn off to the daemon serving this page, bypassing the
      * daemon switcher's proxy, which refuses them, with the same sign-in path as reads.
      */
@@ -33,7 +38,7 @@
     remoteHost?: string | undefined
   }
 
-  let { canAdministerDaemon, postFetch, remoteHost = undefined }: Props = $props()
+  let { canAdministerDaemon, writable, postFetch, remoteHost = undefined }: Props = $props()
 
   const pollMs = 2000
   const restartWaitMs = 120_000
@@ -125,7 +130,9 @@
   // Turn off sits beside the status while search by meaning is active and idle.
   // The daemon that answers the read says whether it applies, so one that
   // predates the field never shows it.
-  let canTurnOff = $derived(canAdministerDaemon && status?.can_turn_off === true && !restartPending)
+  let canTurnOff = $derived(
+    canAdministerDaemon && writable && status?.can_turn_off === true && !restartPending,
+  )
 
   // The borrowed state offers an action only when restart is available.
   let readonly = $derived(

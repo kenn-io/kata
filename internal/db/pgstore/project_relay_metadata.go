@@ -18,6 +18,7 @@ func deleteProjectRelayMetadataTx(ctx context.Context, tx *sql.Tx, projectUID st
 	transitionPrefix := db.RootKeyTransitionMetadataPrefix + projectUID + "."
 	pendingPrefix := db.PendingCreationMetadataPrefix + projectUID + "."
 	supersededPrefix := db.RelayResetSupersededMetadataPrefix + projectUID + "."
+	bootstrapPrefix := db.RelayResetBootstrapMetadataPrefix + projectUID + "."
 	identityDependencyPrefix := db.FederationProjectIdentityDependencyPrefix + projectUID + "."
 	ackPrefix := db.FederationAcknowledgedEventPrefix + projectUID + "."
 	prunedCronPrefix := db.CronPrunedEventMetadataPrefix + projectUID + "."
@@ -31,8 +32,9 @@ func deleteProjectRelayMetadataTx(ctx context.Context, tx *sql.Tx, projectUID st
 		   OR left(key, length($6)) = $6
 		   OR left(key, length($8)) = $8
 		   OR left(key, length($9)) = $9
-		   OR left(key, length($10)) = $10`,
-		resetKey, db.AttributionUIResetMetadataPrefix+projectUID, resetPrefix, transitionPrefix, pendingPrefix, supersededPrefix, db.ProjectStreamResetMetadataPrefix+projectUID, identityDependencyPrefix, ackPrefix, prunedCronPrefix)
+		   OR left(key, length($10)) = $10
+		   OR left(key, length($11)) = $11`,
+		resetKey, db.AttributionUIResetMetadataPrefix+projectUID, resetPrefix, transitionPrefix, pendingPrefix, supersededPrefix, db.ProjectStreamResetMetadataPrefix+projectUID, identityDependencyPrefix, ackPrefix, prunedCronPrefix, bootstrapPrefix)
 	if err != nil {
 		return mapSQLError(err, nil)
 	}

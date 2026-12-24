@@ -1,7 +1,7 @@
 ---
 title: Agent output format
 description: Reference Kata's compact, stable agent output format and its command-specific response contracts.
-last_edited: 2026-12-14
+last_edited: 2026-12-22
 ---
 
 # Agent output format
@@ -42,10 +42,13 @@ structure:
 - In non-quiet agent mode, the first token is always `OK` on success or `ERR`
   on failure. Success output goes to stdout, and failures go to stderr with a
   nonzero exit code.
-- `kata daemon status` is the one exception. It always writes its `OK daemon`
+- `kata daemon status` is an exception. It always writes its `OK daemon`
   report to stdout, and if the selected daemon is not ready, it also writes an
   `ERR status` line to stderr and exits nonzero. Check its exit code rather
   than its first token to tell whether the daemon is ready.
+- `kata docbank attachments add` and `kata federation rebind --all` are also
+  exceptions. If any item fails, they still write the per-item rows to stdout,
+  but with no `OK` line. The `ERR` line goes to stderr with a nonzero exit code.
 - The second token names the command or record kind, such as `create`,
   `comment`, `list`, `show`, or `event`. You see the literal `kata` only on a
   top-level parse error before a subcommand runs.
@@ -85,10 +88,11 @@ Hint: run "kata init --project <name>" in the workspace root, or pass --project 
 
 - The first line has the form `ERR <command> <kind>: <message>`.
 - Create idempotency and look-alike conflicts append the existing issues'
-  qualified refs, for example
-  `ERR create conflict: 1 existing issue matches this title (example-project#abc4)`.
+  qualified refs. A look-alike conflict adds each issue's status, or
+  `closed: <reason>` for a closed issue, for example
+  `ERR create conflict: 1 existing issue matches this title (example-project#abc4 (closed: done))`.
   Human-mode look-alike refusals include the same refs after the message,
-  for example `kata: 1 existing issue matches this title (example-project#abc4)`.
+  for example `kata: 1 existing issue matches this title (example-project#abc4 (open))`.
 - `<kind>` uses the CLI error taxonomy: `usage`, `validation`, `not_found`,
   `conflict`, `confirm`, `daemon_unavailable`, `checks_failed`, `internal`,
   `timeout`, or `canceled`.
@@ -120,6 +124,17 @@ Issue: abc4 "Fix login race"
 Status: open
 ```
 
+A create sent with `--lookalikes report` adds one `Lookalike:` line for each
+existing issue the look-alike check matched, in the format the refusal line
+uses:
+
+```text
+OK create abc5
+Issue: abc5 "Fix login race"
+Status: open
+Lookalike: example-project#abc4 (closed: done)
+```
+
 ```text
 OK close abc4
 Issue: abc4 "Fix login race"
@@ -136,6 +151,24 @@ Deleted: true
 Undo: kata restore abc4 --agent
 ```
 
+An edit lists the fields it changed under `Changes:`, using `title`, `body`,
+`owner`, `expiry`, `priority`, and `links`. A field set to its current value is
+not listed. `expiry` means the edit kept the owner but made a timed claim
+permanent:
+
+```text
+OK edit abc4 changed=true
+Issue: abc4 "Fix login race"
+Status: open
+Changes: expiry
+Owner: agent-a
+Assignment-Expires-On: never
+```
+
+If the issue still has an owner, a `reopen`, or an edit that changes the owner or
+clears its expiry, prints `Owner:` and `Assignment-Expires-On:`. The second line
+is `never` for a permanent assignment. Removing the owner prints neither line.
+
 Kata emits an `Undo:` line only when the follow-up command is factual and
 mechanically correct. Generic `Next:` guidance is intentionally left out of the
 format.
@@ -148,9 +181,12 @@ per record:
 ```text
 OK list count=3
 - issue=abc4 status=open priority=2 owner=agent-a labels=bug,safari title="Fix login race" revision=4
-- issue=def7 status=open labels=architecture title="Control channel" revision=1
+- issue=def7 status=open labels=architecture title="Control channel" revision=1 blocked=true
 - issue=j9k2 status=closed title="Old task" revision=3
 ```
+
+In `kata list`, `blocked=true` marks an open issue with an open blocker. Other
+rows omit it.
 
 When the daemon returns page metadata, list and search headers include
 `complete=true|false`. A page with more results adds `next_cursor=...`, and a
@@ -294,6 +330,7 @@ Owner: agent-a
 Labels: bug
 Priority: 1
 Revision: 4
+Content-Revision: 0
 Body:
 ```text
 The callback can submit twice after the auth redirect.
@@ -370,6 +407,7 @@ OK show abc4
 Issue: abc4 "Fix login race"
 Status: open
 Revision: 4
+Content-Revision: 0
 Body:
 ```text
 Safari can double-submit the callback.

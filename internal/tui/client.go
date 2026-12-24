@@ -705,7 +705,12 @@ func (c *Client) AddLink(ctx context.Context, projectID int64, ref string, body 
 	if err != nil {
 		return nil, err
 	}
-	wire, callErr := apiClient.CreateLinkWithResponse(ctx, &generated.CreateLinkRequestOptions{PathParams: &generated.CreateLinkPath{ProjectID: projectID, Ref: ref}, Body: &generated.CreateLinkBody{Actor: &actor, Type: generated.CreateLinkRequestBodyType(body.Type), ToRef: body.ToRef}})
+	options := &generated.CreateLinkRequestOptions{PathParams: &generated.CreateLinkPath{ProjectID: projectID, Ref: ref}, Body: &generated.CreateLinkBody{Actor: &actor, Type: generated.CreateLinkRequestBodyType(body.Type), ToRef: body.ToRef, Replace: &body.Replace}}
+	if body.IfMatchRevision != 0 {
+		etag := recurrenceclient.ETag(body.IfMatchRevision)
+		options.Header = &generated.CreateLinkHeaders{IfMatch: &etag}
+	}
+	wire, callErr := apiClient.CreateLinkWithResponse(ctx, options)
 	if wire == nil {
 		return nil, callErr
 	}
@@ -1274,6 +1279,24 @@ func (c *Client) listIssueEvents(ctx context.Context, projectID int64, ref strin
 		}
 		afterID = resp.NextAfterID
 	}
+}
+
+// A poll beyond the event head returns the daemon's durable reset cursor
+// without reading history. If the probe fails, replay from zero as usual.
+func (c *Client) currentEventID(ctx context.Context) int64 {
+	apiClient, err := c.generatedClient()
+	if err != nil {
+		return 0
+	}
+	// The generated query encoder passes integers through float64.
+	const maxExactCursor int64 = 1<<53 - 1
+	resp, err := apiClient.PollEventsWithResponse(ctx, &generated.PollEventsRequestOptions{
+		Query: &generated.PollEventsQuery{AfterID: new(maxExactCursor)},
+	})
+	if err != nil || resp.JSON200 == nil || !resp.JSON200.ResetRequired {
+		return 0
+	}
+	return resp.JSON200.NextAfterID
 }
 
 type eventsPageResp struct {

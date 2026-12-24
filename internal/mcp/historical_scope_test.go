@@ -12,11 +12,12 @@ import (
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	kataclient "go.kenn.io/kata/pkg/client"
-	"go.kenn.io/kata/pkg/client/generated"
 )
 
 type mcpMoveBeforeWriteStore struct {
@@ -63,7 +64,7 @@ func mcpFixedScopeFixture(t *testing.T) (*sqlitestore.Store, *mcpMoveBeforeWrite
 	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "scope-canary", Author: "worker"})
 	require.NoError(t, err)
 	wrapped := &mcpMoveBeforeWriteStore{Storage: store}
-	server := daemon.NewServer(daemon.ServerConfig{DB: wrapped})
+	server := daemon.NewServer(httpd.Config{DB: wrapped})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	handler := server.Handler()
 	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -132,7 +133,6 @@ func TestFixedMCPScopeFiltersBlockingCycles(t *testing.T) {
 		"ref": source.Name + "#" + subject.ShortID, "remove_blocks": []string{target.Name + "#" + visible.ShortID},
 	})
 	require.Equal(t, true, undo["changed"])
-
 }
 
 func TestBlockingCycleFindsPathWithinMCPStartupScope(t *testing.T) {
@@ -172,39 +172,6 @@ func TestBlockingCycleUndoForAddedBlocker(t *testing.T) {
 	require.Equal(t, map[string]any{"ref": source.Name + "#" + subject.ShortID, "remove_blocked_by": []any{source.Name + "#" + peer.ShortID}}, undo)
 	undone := callAdministrationTool(t, session, "kata_edit", undo)
 	require.Equal(t, true, undone["changed"])
-}
-
-func TestBlockingCycleRequiresActiveProjectUID(t *testing.T) {
-	active := ProjectIdentity{ID: 1, UID: "01HAAAAAAAAAAAAAAAAAAAAAAA", Name: "example"}
-	archived := ProjectIdentity{ID: 2, UID: "01HBBBBBBBBBBBBBBBBBBBBBBB", Name: "archived"}
-	client := reviewClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/projects" {
-			t.Errorf("unexpected request for %s", r.URL.Path)
-			http.NotFound(w, r)
-			return
-		}
-		writeJSON(w, map[string]any{"projects": []any{projectJSON(active.ID, active.UID, active.Name)}})
-	})
-	scope, err := NewAllowlistScope([]ProjectIdentity{active, archived})
-	require.NoError(t, err)
-	bound, err := NewBoundScope(ProjectIdentity{ID: active.ID, Name: active.Name})
-	require.NoError(t, err)
-	for _, tc := range []struct {
-		scope *Scope
-		ref   string
-	}{{scope, "example#def2"}, {bound, "def2"}} {
-		h := toolHandlers{options: Options{Client: client, Scope: tc.scope}}
-		response := &generated.EditIssueResponse{Issue: generated.Issue{UID: "subject"}}
-		for _, uid := range []string{active.UID, archived.UID, ""} {
-			response.BlockingCycles = append(response.BlockingCycles, generated.BlockingCycle{Path: []generated.BlockingCycleMember{
-				{UID: "subject", ShortID: "abc1", QualifiedID: "example#abc1", ProjectUID: active.UID},
-				{UID: "peer", ShortID: "def2", QualifiedID: "example#def2", ProjectUID: uid},
-			}})
-		}
-		_, cycles := h.scopedEditLinks(t.Context(), response)
-		require.Len(t, cycles, 1)
-		require.Equal(t, tc.ref, cycles[0].Path[1].Ref)
-	}
 }
 
 func mcpMoveOutside(t *testing.T, store db.Storage, source, excluded db.Project, issue db.Issue) {
