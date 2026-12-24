@@ -2190,6 +2190,15 @@
     outline: none;
   }
 
+  /* Without hover these stay invisible over the row until its tap reveals
+     them, and then take it. The detail pane offers both. */
+  @media (hover: none) {
+    .id-hover,
+    .graph-action {
+      display: none;
+    }
+  }
+
   .cell-priority {
     display: inline-flex;
     justify-content: flex-end;

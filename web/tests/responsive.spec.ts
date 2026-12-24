@@ -203,6 +203,27 @@ test.describe('on a phone', () => {
     await expect(page).toHaveURL(/section=access/)
     await expect(buttons.last()).toHaveAttribute('aria-current', 'true')
   })
+
+  test('a tap over a hidden row control opens the task', async ({ page, kata }) => {
+    const credentials = await kata.launch(page)
+    const title = 'A task title long enough to reach the end of its column'
+    const issue = await kata.seedIssue(page, credentials, { title })
+    // Two controls show only on hover: the copy-ID badge over the end of the
+    // title, and on a tablet-width list the graph button over the end of the row.
+    for (const { width, target } of [
+      { width: 390, target: 'title' },
+      { width: 810, target: 'row' },
+    ]) {
+      await page.setViewportSize({ width, height: 800 })
+      await page.goto(`${kata.origin}/kata?view=all-open`)
+      const row = page.getByRole('button', { name: new RegExp(title) })
+      const box = (await (target === 'title' ? row.getByText(title) : row).boundingBox())!
+      await page.touchscreen.tap(box.x + box.width - 19, box.y + box.height / 2)
+      await expect.poll(() => new URL(page.url()).searchParams.get('issue')).toBe(issue.uid)
+      await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
+      expect(new URL(page.url()).searchParams.has('graph')).toBe(false)
+    }
+  })
 })
 
 test('Settings pills all fit the row at 600px', async ({ page, kata }) => {
