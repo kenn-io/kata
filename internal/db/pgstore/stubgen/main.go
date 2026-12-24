@@ -425,6 +425,7 @@ var alreadyImplemented = map[string]bool{
 	"RetryTransient":                       true, // store.go
 	"RevokeAPIToken":                       true, // tokens.go
 	"SchemaVersion":                        true, // store.go
+	"SearchComments":                       true, // search.go
 	"SearchFTS":                            true, // search.go
 	"SearchFTSAny":                         true, // search.go
 	"SoftDeleteIssue":                      true, // issue_lifecycle.go
