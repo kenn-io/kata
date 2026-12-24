@@ -888,12 +888,18 @@ func projectsAttachCmd() *cobra.Command {
 			if err := requireDaemonAPIVersion(ctx, a.client, a.baseURL, apiVersionProjectAliasAttach, "projects attach"); err != nil {
 				return err
 			}
-			project, err := resolveProjectSelector(a, args[0])
+			projects, err := loadProjectRefs(a)
 			if err != nil {
 				return err
 			}
-			if err := refuseOtherWorkspaceBinding(cmd, disc, project.Name, reassign); err != nil {
+			project, err := resolveProjectNameOrID(strings.TrimSpace(args[0]), projects)
+			if err != nil {
 				return err
+			}
+			if holder, _, held := findAliasBySelector(projects, alias.Identity); !held || holder != project.ID {
+				if err := refuseOtherWorkspaceBinding(cmd, disc, project.Name, held); err != nil {
+					return err
+				}
 			}
 			actor, _ := resolveActor(ctx, flags.As, nil)
 			apiClient, err := kataclient.NewWithHTTPClient(a.baseURL, a.client)
@@ -939,10 +945,29 @@ func projectsAttachCmd() *cobra.Command {
 	return cmd
 }
 
+// resolveProjectNameOrID finds a project by exact name or numeric ID. Unlike
+// resolveProjectSelectorFromRefs it matches no alias or name suffix, which
+// could attach the workspace to a project the caller did not name.
+func resolveProjectNameOrID(selector string, projects []projectRef) (projectRef, error) {
+	if _, err := strconv.ParseInt(selector, 10, 64); err == nil {
+		return resolveProjectSelectorFromRefs(selector, projects)
+	}
+	project, ok, err := uniqueProjectMatch(selector, projects, projectNameExact)
+	if err != nil || ok {
+		return project, err
+	}
+	return projectRef{}, &cliError{
+		Message:  fmt.Sprintf("project %q not found", selector),
+		Kind:     kindNotFound,
+		ExitCode: ExitNotFound,
+	}
+}
+
 // refuseOtherWorkspaceBinding stops an attach when .kata.toml names another
 // project: the alias would win during resolve, and the next command would
-// rewrite the file.
-func refuseOtherWorkspaceBinding(cmd *cobra.Command, disc config.DiscoveredPaths, name string, reassign bool) error {
+// rewrite the file. aliasHeld says that another project holds the alias, which
+// the printed command then has to move too.
+func refuseOtherWorkspaceBinding(cmd *cobra.Command, disc config.DiscoveredPaths, name string, aliasHeld bool) error {
 	if disc.WorkspaceRoot == "" {
 		return nil
 	}
@@ -957,12 +982,12 @@ func refuseOtherWorkspaceBinding(cmd *cobra.Command, disc config.DiscoveredPaths
 		return nil
 	}
 	set := []string{"--replace"}
-	if reassign {
+	if aliasHeld {
 		set = append(set, "--reassign")
 	}
-	// --project is global: setting it here names the target once, replacing
-	// any value the caller passed.
-	if err := cmd.Flags().Set("project", name); err != nil {
+	// Both flags are global: setting them here names the target once and the
+	// folder that holds the binding, whatever the caller passed.
+	if err := errors.Join(cmd.Flags().Set("project", name), cmd.Flags().Set("workspace", disc.WorkspaceRoot)); err != nil {
 		return err
 	}
 	commands, err := retryCommandArgs(cmd, "init", set, nil, nil)

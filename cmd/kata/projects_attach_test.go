@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -46,24 +45,89 @@ func TestProjectsAttachAttachesWorkspaceAliasWithoutWritingFiles(t *testing.T) {
 	assert.Equal(t, []string{".git"}, dirEntries(t, dir))
 }
 
-// A project alias wins over .kata.toml during resolve, so attaching over a
-// different binding would get the file rewritten by the next command.
-func TestProjectsAttachRefusesOtherBindingAndPrintsTheSwitch(t *testing.T) {
+// The aliases of the two repositories end in the same name, so only the exact
+// project name tells the projects apart.
+func TestProjectsAttachMovesAliasToTheExactlyNamedProject(t *testing.T) {
 	env := testenv.New(t)
-	_, err := env.DB.CreateProject(t.Context(), "alpha")
+	named, err := env.DB.CreateProject(t.Context(), "api")
+	require.NoError(t, err)
+	holder, err := env.DB.CreateProject(t.Context(), "org-api")
+	require.NoError(t, err)
+	_, err = env.DB.AttachAlias(t.Context(), holder.ID, "example.com/org/api", "git")
 	require.NoError(t, err)
 	dir := t.TempDir()
-	require.NoError(t, config.WriteProjectConfig(dir, "beta"))
+	runGit(t, dir, "init", "--quiet")
+	runGit(t, dir, "remote", "add", "origin", "https://example.com/org/api.git")
+	sub := filepath.Join(dir, "sub")
+	require.NoError(t, os.Mkdir(sub, 0o750))
 
-	_, err = runCLICapture(t, env, dir, "projects", "attach", "alpha", "--reassign")
+	out := runCLI(t, env, sub, "--agent", "projects", "attach", "api", "--reassign")
+
+	assert.Equal(t, "OK project action=attach project=api alias=example.com/org/api changed=true", out)
+	alias, err := env.DB.AliasByIdentity(t.Context(), "example.com/org/api")
+	require.NoError(t, err)
+	assert.Equal(t, named.ID, alias.ProjectID)
+}
+
+// Other project commands match an alias by its last part. Attach must not: it
+// would bind the workspace to a project nobody named.
+func TestProjectsAttachRefusesNameThatOnlyMatchesAnAlias(t *testing.T) {
+	env := testenv.New(t)
+	holder, err := env.DB.CreateProject(t.Context(), "org-api")
+	require.NoError(t, err)
+	_, err = env.DB.AttachAlias(t.Context(), holder.ID, "example.com/org/api", "git")
+	require.NoError(t, err)
+
+	_, err = runCLICapture(t, env, t.TempDir(), "projects", "attach", "api")
+
+	assert.Contains(t, requireCLIError(t, err, ExitNotFound).Message, `"api"`)
+}
+
+// A project alias wins over .kata.toml during resolve, so attaching over a
+// different binding would get the file rewritten by the next command.
+func TestProjectsAttachRefusesOtherBindingAndPrintsAWorkingSwitch(t *testing.T) {
+	env := testenv.New(t)
+	target, err := env.DB.CreateProject(t.Context(), "alpha")
+	require.NoError(t, err)
+	dir := t.TempDir()
+	runGit(t, dir, "init", "--quiet")
+	runGit(t, dir, "remote", "add", "origin", "https://example.com/org/example-workspace.git")
+	runCLI(t, env, dir, "init", "--project", "beta")
+	sub := filepath.Join(dir, "sub")
+	require.NoError(t, os.Mkdir(sub, 0o750))
+
+	_, err = runCLICapture(t, env, sub, "projects", "attach", "alpha")
 
 	refusal := requireCLIError(t, err, ExitConflict)
 	assert.Equal(t, "project_binding_conflict", refusal.Code)
+	bound, err := config.ReadProjectConfig(dir)
+	require.NoError(t, err)
+	assert.Equal(t, "beta", bound.Project.Name)
+
 	command, ok := strings.CutPrefix(refusal.Hint, "run: ")
 	require.True(t, ok, refusal.Hint)
-	assert.Equal(t, []string{"init", "--replace", "--reassign", "--project", "alpha", "--workspace", dir}, retryShellArgs(t, command))
-	_, err = env.DB.AliasByIdentity(t.Context(), "local://"+filepath.ToSlash(dir))
-	assert.ErrorIs(t, err, db.ErrNotFound)
+	_, _, err = executeRootCapture(t, contextWithBaseURL(t.Context(), env.URL), retryShellArgs(t, command)...)
+	require.NoError(t, err)
+	bound, err = config.ReadProjectConfig(dir)
+	require.NoError(t, err)
+	assert.Equal(t, "alpha", bound.Project.Name)
+	alias, err := env.DB.AliasByIdentity(t.Context(), "example.com/org/example-workspace")
+	require.NoError(t, err)
+	assert.Equal(t, target.ID, alias.ProjectID)
+}
+
+// The file still has the old name of the project that holds the alias.
+func TestProjectsAttachRepeatsAfterAProjectRename(t *testing.T) {
+	env := testenv.New(t)
+	dir := t.TempDir()
+	runGit(t, dir, "init", "--quiet")
+	runGit(t, dir, "remote", "add", "origin", "https://example.com/org/example-workspace.git")
+	runCLI(t, env, dir, "init", "--project", "old-name")
+	runCLI(t, env, t.TempDir(), "projects", "rename", "old-name", "new-name")
+
+	out := runCLI(t, env, dir, "--agent", "projects", "attach", "new-name")
+
+	assert.Equal(t, "OK project action=attach project=new-name alias=example.com/org/example-workspace changed=false", out)
 }
 
 func TestProjectsAttachRejectsOlderDaemonBeforeWriting(t *testing.T) {

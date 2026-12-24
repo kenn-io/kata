@@ -1021,7 +1021,8 @@ existing project. The body takes `identity`, `kind` (`git` or `local`),
 `changed`, and `events`; an alias already on the project returns
 `changed: false` with no events. An alias on another project returns
 `409 project_alias_conflict`, whose message and `data.existing_project_name`
-name that project for a caller who may see it. `reassign: true` moves it,
+name that project; a caller without access to it gets `404 not_found` instead.
+`reassign: true` moves it,
 recording `project.alias_removed` on the old project before
 `project.alias_attached` on the target. Local web sessions are refused.
 
