@@ -1,4 +1,6 @@
-package testenv
+// Package pgenv gives tests a PostgreSQL database. It is apart from testenv because
+// testcontainers lists every process when a test program starts.
+package pgenv
 
 import (
 	"context"

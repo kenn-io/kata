@@ -154,12 +154,8 @@ func waitForDaemonStartupWithProbe(
 	}
 }
 
-func isPostgresDSN(dsn string) bool {
-	return strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://")
-}
-
 func dsnBackendLabel(dsn string) string {
-	if isPostgresDSN(dsn) {
+	if config.IsPostgresDSN(dsn) {
 		return "PostgreSQL"
 	}
 	return "SQLite"
@@ -186,7 +182,7 @@ func storageMigrationPending(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
-	if isPostgresDSN(dsn) {
+	if config.IsPostgresDSN(dsn) {
 		if postgresValidateMode(ctx) {
 			return false
 		}
@@ -239,7 +235,7 @@ func newMigrationLockProbe() func(context.Context) bool {
 		if err != nil {
 			return false
 		}
-		if !isPostgresDSN(dsn) {
+		if !config.IsPostgresDSN(dsn) {
 			return SQLiteCutoverLockedForDSN(dsn)
 		}
 		if postgresValidateMode(ctx) {
@@ -281,7 +277,7 @@ func storageMigrationLocked(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
-	if isPostgresDSN(dsn) {
+	if config.IsPostgresDSN(dsn) {
 		if postgresValidateMode(ctx) {
 			return false
 		}
@@ -310,7 +306,7 @@ func profilePostgresMigrationLocked(ctx context.Context, profile config.LocalPro
 // SQLiteCutoverLockedForDSN reports whether a SQLite cutover holds dsn's
 // import lock. PostgreSQL storage has no such lock.
 func SQLiteCutoverLockedForDSN(dsn string) bool {
-	if dsn == "" || isPostgresDSN(dsn) {
+	if dsn == "" || config.IsPostgresDSN(dsn) {
 		return false
 	}
 	for _, name := range linkpath.Chain(strings.TrimPrefix(dsn, "sqlite://")) {

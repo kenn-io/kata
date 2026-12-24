@@ -8476,10 +8476,25 @@ components:
         - from
         - next
       type: object
+    SearchComment:
+      properties:
+        excerpt:
+          description: Plain text around a matched term, limited to 160 characters.
+          type: string
+        handle:
+          description: "Comment handle as shown by kata show (c: followed by a unique suffix)."
+          type: string
+      required:
+        - handle
+        - excerpt
+      type: object
     SearchHit:
       properties:
         issue:
           $ref: "#/components/schemas/Issue"
+        matched_comment:
+          $ref: "#/components/schemas/SearchComment"
+          description: One matching comment for a local hit found only in comments.
         matched_in:
           items:
             type: string
@@ -9771,6 +9786,12 @@ components:
           description: Present only when include_descendants is true.
         graph:
           $ref: "#/components/schemas/UIGraph"
+        list_reused:
+          description: When true, catalog, collection, and collection_links are empty arrays. Keep those fields from the matching list.
+          type: boolean
+        list_version:
+          description: Opaque validator for this list across issue selections.
+          type: string
         origin:
           type: string
         origin_stable:
@@ -17051,6 +17072,13 @@ paths:
       description: Returns 304 without projection reads when If-None-Match matches the current durable cursor, normalized intent, and effective capabilities.
       operationId: readUISnapshot
       parameters:
+        - description: Version of the list held by the browser when selecting an issue.
+          explode: false
+          in: query
+          name: list_version
+          schema:
+            description: Version of the list held by the browser when selecting an issue.
+            type: string
         - in: header
           name: If-None-Match
           schema:

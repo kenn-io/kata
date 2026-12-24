@@ -1591,11 +1591,18 @@ type SearchRequest struct {
 // A lexical hit that needs a close message ranks last with score 0 and lists
 // "close_message" in matched_in.
 type SearchHit struct {
-	WebURL    string    `json:"web_url,omitempty" doc:"Browser URL for this issue in the owning daemon."`
-	Issue     db.Issue  `json:"issue"`
-	Successor *IssueRef `json:"successor,omitempty" doc:"For an issue closed as duplicate or superseded: the issue its close names, when the caller may see it."`
-	Score     float64   `json:"score"`
-	MatchedIn []string  `json:"matched_in"`
+	WebURL         string         `json:"web_url,omitempty" doc:"Browser URL for this issue in the owning daemon."`
+	Issue          db.Issue       `json:"issue"`
+	Successor      *IssueRef      `json:"successor,omitempty" doc:"For an issue closed as duplicate or superseded: the issue its close names, when the caller may see it."`
+	Score          float64        `json:"score"`
+	MatchedIn      []string       `json:"matched_in"`
+	MatchedComment *SearchComment `json:"matched_comment,omitempty" doc:"One matching comment for a local hit found only in comments."`
+}
+
+// SearchComment identifies one comment that contributed to a lexical hit.
+type SearchComment struct {
+	Handle  string `json:"handle" doc:"Comment handle as shown by kata show (c: followed by a unique suffix)."`
+	Excerpt string `json:"excerpt" doc:"Plain text around a matched term, limited to 160 characters."`
 }
 
 // SearchResponse mirrors spec §4.10. Mode is the effective mode actually run

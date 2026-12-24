@@ -3,8 +3,8 @@
 ## Release ownership
 
 Releases happen externally. Do not add local release scripts or workflows that
-create tags or publish releases. This repository keeps build and packaging tools
-and checks snapshot builds in pull requests. Pushing a tag here does not
+create tags or publish releases. This repository keeps the container image
+definition and checks it in pull requests. Pushing a tag here does not
 publish a release. Release operators should use the external release process.
 
 ## Container image
@@ -14,7 +14,7 @@ Kata defines its image; the external release process builds and publishes it as
 for local builds and `oci-amd64` and `oci-arm64` targets that write one OCI
 archive per platform to `OCI_OUTPUT_DIR`. The targets read `VERSION`,
 `OCI_VERSION`, `COMMIT`, `REVISION`, and `BUILD_DATE` for the binary version
-and image labels. GoReleaser does not build images.
+and image labels.
 
 `docker/release/Dockerfile` builds the web bundle and a static `kata` binary
 from source, then runs it directly as UID/GID `1000` with `/data` as the Kata
@@ -103,10 +103,7 @@ make web-install web-embed
 go run ./cmd/kata _web-assets-check
 ```
 
-The hidden `_web-assets-check` command is suitable for package tests. Every
-GoReleaser entry point runs `make web-release-check`, so release publishers must
-provision the pinned Node and Bun toolchain plus frozen web dependencies
-(`make web-install`) before creating or uploading a release. Kata's
+The hidden `_web-assets-check` command is suitable for package tests. Kata's
 dedicated source archive includes vendored Go dependencies as well as the
 production assets, so package builds need neither Node/Bun nor network access.
 Build that archive with `-mod=vendor`; release verification enforces this path
@@ -114,12 +111,9 @@ with an empty module cache and `GOPROXY=off`.
 
 ## Official tap publishing
 
-Release publication happens externally and does not write to
-`kenn-io/homebrew-tap`. The tap's hourly workflow reads Kata's latest stable
-release, validates it, and opens a same-repository formula update pull request
-with the tap repository's short-lived `GITHUB_TOKEN`.
-
-The release repository and tap updater share this exact archive-name contract:
+The external release process opens a formula update pull request in
+`kenn-io/homebrew-tap` after it publishes a stable release. The formula
+downloads these archives:
 
 ```text
 kata_<version>_homebrew_darwin_amd64.tar.gz
@@ -128,7 +122,4 @@ kata_<version>_homebrew_linux_amd64.tar.gz
 kata_<version>_homebrew_linux_arm64.tar.gz
 ```
 
-Renaming any of these archives requires a coordinated tap updater change before
-the release. A missing or renamed archive fails the scheduled tap workflow;
-the red workflow run and GitHub's failed scheduled-workflow notification are
-the maintainer alert for a broken cross-repository contract.
+Renaming any of these archives requires a matching formula change.

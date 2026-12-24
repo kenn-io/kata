@@ -1,4 +1,4 @@
-package main
+package setupcmd
 
 import (
 	"bufio"
@@ -9,10 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
-func main() {
+// codexProgram plays Codex, and Claude for its MCP check. Kit's own fake Codex is
+// internal to Kit.
+func codexProgram() {
 	if mode := os.Getenv("KATA_TEST_CLAUDE_MCP"); mode != "" {
 		if strings.Join(os.Args[1:], " ") != "mcp get -- kata" {
 			os.Exit(1)
@@ -24,22 +25,12 @@ func main() {
 		fmt.Printf("Scope: User config\nStatus: %s\n", status)
 		return
 	}
-	os.Exit(run(os.Getenv("KATA_TEST_CODEX_AGENT")))
+	os.Exit(runCodexProgram(os.Getenv("KATA_TEST_CODEX_AGENT")))
 }
 
-// run answers the app-server requests agenthook.Check sends. Trust keys follow
+// runCodexProgram answers the app-server requests agenthook.Check sends. Trust keys follow
 // Codex's group and handler indices so tests can observe index changes.
-func run(mode string) int {
-	if mode == "cold" || mode == "interactive-cold" {
-		marker := filepath.Join(os.Getenv("CODEX_HOME"), "cold-started")
-		if _, err := os.Stat(marker); os.IsNotExist(err) {
-			if err := os.WriteFile(marker, []byte("started"), 0600); err != nil {
-				return 1
-			}
-			time.Sleep(15 * time.Second)
-		}
-	}
-	time.Sleep(map[string]time.Duration{"slow": 2 * time.Second}[mode])
+func runCodexProgram(mode string) int {
 	if mode == "hang" {
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		return 0
@@ -96,7 +87,7 @@ func run(mode string) int {
 							trust = map[bool]string{true: "modified", false: "trusted"}[strings.EqualFold(event, "SessionEnd")]
 						}
 						hook := map[string]any{"source": "user", "sourcePath": path, "key": fmt.Sprintf("%s:%s:%d:%d", path, strings.ToLower(event), i, j), "enabled": true, "trustStatus": trust}
-						if mode == "interactive-cold" {
+						if mode == "interactive" {
 							var parsed struct {
 								Command string `json:"command"`
 							}
