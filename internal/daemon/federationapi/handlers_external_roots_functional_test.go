@@ -574,9 +574,13 @@ func TestExternalRootHandlersClassifyFieldAndPublishingErrors(t *testing.T) {
 		connector.CapabilityConditionalFields,
 	}
 	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/resolve-field", map[string]any{
+		"kata_field": "nonsense", "use": "kata", "actor": "operator",
+	})
+	daemontest.AssertAPIError(t, status, body, 400, "validation")
+	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/resolve-field", map[string]any{
 		"kata_field": "scheduled_on", "use": "kata", "actor": "operator",
 	})
-	daemontest.AssertAPIError(t, status, body, 409, "external_root_paused")
+	daemontest.AssertAPIError(t, status, body, 409, "external_root_claim_lost")
 	status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/resume", map[string]any{"actor": "operator"})
 	assert.Equal(t, http.StatusConflict, status, string(body))
 	assert.Contains(t, string(body), `"code":"external_root_conflict"`)

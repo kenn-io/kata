@@ -306,9 +306,6 @@ func registerExternalRootActions(humaAPI huma.API, cfg httpd.Config) {
 			if err != nil {
 				return nil, err
 			}
-			if !binding.Enabled {
-				return nil, externalRootPaused(ctx, cfg.DB, binding)
-			}
 			_, _, callErr := cfg.ExternalRootService.ResolveFieldConflict(ctx, issue.ID, in.Body.KataField, in.Body.Use, actor)
 			if callErr != nil {
 				return nil, externalRootHandlerError(callErr)
