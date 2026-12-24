@@ -63,13 +63,6 @@ func CloseRejoin(t *testing.T, source db.Storage, push Push) error {
 		messages, err := store.EffectiveCloseMessages(ctx, issue.ProjectID, []string{first.UID})
 		require.NoError(t, err)
 		assert.Equal(t, "Fixed again", messages[first.UID])
-		ui := store.(db.UIStore)
-		view, err := ui.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", SelectedIssueUID: first.UID, IncludeHistory: true})
-		require.NoError(t, err)
-		require.NotEmpty(t, view.History)
-		for _, event := range view.History {
-			assert.NotEqual(t, "issue.close_history", event.Type)
-		}
 		rows, err := store.EventsAfter(ctx, db.EventsAfterParams{Types: []string{"issue.closed"}, Limit: 100})
 		require.NoError(t, err)
 		require.Len(t, rows, len(want))

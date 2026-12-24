@@ -379,7 +379,7 @@ func (d *Store) ingestFederationEventsOnce(
 		freshEvents = append(freshEvents, winner.event)
 	}
 	freshEvents = append(freshEvents, history...)
-	allowPartial := p.AllowPartialNotEnrolled &&
+	allowPartial := len(history) == 0 && p.AllowPartialNotEnrolled &&
 		p.AdoptionBaseline == "" &&
 		!adoptionSnapshotAuthorState.allowAuthorPreservation &&
 		!adoptionSnapshotAuthorState.overrideSnapshotAuthors &&

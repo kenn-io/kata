@@ -51,13 +51,9 @@ func (s *Store) MaxEventID(ctx context.Context) (int64, error) {
 	return value.Int64, nil
 }
 
-// Keep upload snapshots out of history when the original close is present.
-const visibleCloseHistory = `(e.type <> 'issue.close_history' OR NOT EXISTS (
-	SELECT 1 FROM events original WHERE original.uid = e.payload::jsonb->>'close_uid' AND original.type = 'issue.closed'))`
-
 // EventsAfter returns an ascending, bounded event page.
 func (s *Store) EventsAfter(ctx context.Context, params db.EventsAfterParams) ([]db.Event, error) {
-	conditions := []string{"e.id > $1", "p.name <> $2", visibleCloseHistory}
+	conditions := []string{"e.id > $1", "p.name <> $2"}
 	args := []any{params.AfterID, db.SystemProjectName}
 	conditions = append(conditions, authorizedEventStreamPredicate(ctx, &args))
 	if params.ProjectID != 0 {

@@ -27,10 +27,6 @@ func (d *Store) MaxEventID(ctx context.Context) (int64, error) {
 	return n.Int64, nil
 }
 
-// Keep upload snapshots out of history when the original close is present.
-const visibleCloseHistory = `(e.type <> 'issue.close_history' OR NOT EXISTS (
-	SELECT 1 FROM events original WHERE original.uid = json_extract(e.payload,'$.close_uid') AND original.type = 'issue.closed'))`
-
 // EventsAfter returns up to Limit events ordered by id ASC. The issue and
 // related_issue short_ids are joined from the live `issues` table so events
 // render with display ids that stay current even after `kata projects merge`
@@ -39,7 +35,7 @@ const visibleCloseHistory = `(e.type <> 'issue.close_history' OR NOT EXISTS (
 // project filter: a link event's related issue may live in another project,
 // and `kata move` rehomes an issue while its historical events stay put.
 func (d *Store) EventsAfter(ctx context.Context, p db.EventsAfterParams) ([]db.Event, error) {
-	conds := []string{"e.id > ?", "p.name <> ?", visibleCloseHistory}
+	conds := []string{"e.id > ?", "p.name <> ?"}
 	args := []any{p.AfterID, db.SystemProjectName}
 	conds = append(conds, authorizedEventStreamPredicate(ctx, &args))
 	if p.ThroughID != 0 {

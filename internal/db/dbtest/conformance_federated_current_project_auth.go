@@ -441,6 +441,17 @@ func checkFederatedPartialNotEnrolledIngest(t *testing.T, store db.Storage) erro
 	require.NotNil(t, notEnrolled)
 	require.Equal(t, moved.UID, notEnrolled.IssueUID)
 
+	// Close history must fail the whole upload even when partial acceptance is requested.
+	closeUID, err := uid.New()
+	require.NoError(t, err)
+	history := db.AdoptionClose{UID: closeUID, Author: "worker", CreatedAt: time.UnixMilli(at).UTC(), PhysicalMS: at, Payload: db.PayloadMap(jsontext.Value(`{"reason":"done"}`))}
+	payload, err := history.HistoryPayload()
+	require.NoError(t, err)
+	snapshot := newRemoteEvent(t, source, &moved.UID, "issue.close_history", "worker", origin, at+4, jsontext.Value(payload))
+	params.Events = []db.FederationIngestEvent{{SourceEventID: 22, Event: snapshot}}
+	_, err = store.IngestFederationEvents(ctx, params)
+	require.ErrorAs(t, err, &notEnrolled)
+
 	// In-batch duplicate of a refused event is refused (not counted as duplicate).
 	okAfterDup := newRemoteEvent(t, source, &stayingA.UID, "issue.updated", "worker", origin, at+5, jsontext.Value(`{"title":"After dup"}`))
 	params = baseParams

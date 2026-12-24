@@ -338,9 +338,4 @@ func TestAuditAdoptedClose(t *testing.T) {
 	after := h.audit(api.AuditClosesRequest{})
 	require.Len(t, after, 1)
 	assert.Contains(t, after[0].Flags, "throttled")
-	events, err := h.store.EventsAfter(t.Context(), db.EventsAfterParams{IssueUID: issue.UID, Limit: 100})
-	require.NoError(t, err)
-	for _, event := range events {
-		assert.NotEqual(t, "issue.close_history", event.Type)
-	}
 }
