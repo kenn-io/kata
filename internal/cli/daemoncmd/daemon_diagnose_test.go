@@ -1218,7 +1218,7 @@ func TestDaemonDiagnoseAndStatusDuringInitialStartup(t *testing.T) {
 }
 
 func TestDaemonDiagnoseRenamedWorkspace(t *testing.T) {
-	home, dir, _, uid := stoppedProfileCLI(t)
+	home, dir, _, uid := realdaemon.StoppedProfileCLI(t)
 	store, err := sqlitestore.Open(t.Context(), filepath.Join(home, "kata.db"))
 	require.NoError(t, err)
 	project, err := store.ProjectByName(t.Context(), "spoke-project")
@@ -1232,11 +1232,11 @@ func TestDaemonDiagnoseRenamedWorkspace(t *testing.T) {
 	require.NoError(t, store.Close())
 	before, err := os.ReadFile(".kata.toml")
 	require.NoError(t, err)
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", "--expect-project-uid", uid, "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--expect-project-uid", uid, "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "stopped_local_profile")
 	assert.Contains(t, out, "garden")
-	out, _, err = executeRootCapture(t, t.Context(), "daemon", "diagnose", "--expect-project-uid", replacement.UID, "--json")
+	out, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--expect-project-uid", replacement.UID, "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "wrong_project")
 	after, err := os.ReadFile(".kata.toml")
@@ -1245,19 +1245,23 @@ func TestDaemonDiagnoseRenamedWorkspace(t *testing.T) {
 }
 
 func TestDaemonDiagnoseGitAliasWithoutProjectFile(t *testing.T) {
-	home, dir, _, uid := stoppedProfileCLI(t)
+	home, dir, _, uid := realdaemon.StoppedProfileCLI(t)
 	require.NoError(t, os.Remove(".kata.toml"))
-	runGit(t, dir, "init", "--quiet")
-	runGit(t, dir, "remote", "add", "origin", offerOrigin)
+	clitest.RunGit(t, dir, "init", "--quiet")
+	clitest.RunGit(t, dir, "remote", "add", "origin", "https://github.com/example-org/spoke-project.git")
 	store, err := sqlitestore.Open(t.Context(), filepath.Join(home, "kata.db"))
 	require.NoError(t, err)
 	project, err := store.ProjectByName(t.Context(), "spoke-project")
 	require.NoError(t, err)
-	_, err = store.AttachAlias(t.Context(), project.ID, checkoutAlias(t, dir), "git")
+	disc, err := config.DiscoverPaths(dir)
+	require.NoError(t, err)
+	info, err := config.ComputeAliasIdentity(t.Context(), disc)
+	require.NoError(t, err)
+	_, err = store.AttachAlias(t.Context(), project.ID, info.Identity, "git")
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
 
-	out, _, err := executeRootCapture(t, t.Context(), "daemon", "diagnose", "--expect-project-uid", uid, "--json")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--expect-project-uid", uid, "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "stopped_local_profile")
 	assert.NoFileExists(t, ".kata.toml")

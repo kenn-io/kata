@@ -10,6 +10,11 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/projectcmd"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
@@ -249,7 +254,7 @@ func TestIssueRefsAfterWorkspaceRename(t *testing.T) {
 	for _, selector := range []string{"bare", "flag", "qualified", "free"} {
 		t.Run(selector, func(t *testing.T) {
 			env := testenv.New(t)
-			dir, pid := initLocalBoundWorkspace(t, env, "orchard")
+			dir, pid := realdaemon.InitLocalBoundWorkspace(t, env, "orchard")
 			create := func(id int64, uid string) db.Issue {
 				t.Helper()
 				issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: id, UID: uid, Title: "Sample report", Author: "worker"})
@@ -260,7 +265,7 @@ func TestIssueRefsAfterWorkspaceRename(t *testing.T) {
 			_, err := env.DB.RenameProject(t.Context(), pid, "garden")
 			require.NoError(t, err)
 			if selector == "free" {
-				require.Contains(t, runCLI(t, env, dir, "show", original.ShortID, "--json"), original.UID)
+				require.Contains(t, realdaemon.RunCLI(t, env, dir, "show", original.ShortID, "--json"), original.UID)
 				return
 			}
 			reused, err := env.DB.CreateProject(t.Context(), "orchard")
@@ -275,7 +280,7 @@ func TestIssueRefsAfterWorkspaceRename(t *testing.T) {
 			case "qualified":
 				args[1] = "orchard#" + original.ShortID
 			}
-			runCLI(t, env, dir, args...)
+			realdaemon.RunCLI(t, env, dir, args...)
 			closedUID := replacement.UID
 			if selector == "bare" {
 				closedUID = original.UID
@@ -291,38 +296,23 @@ func TestIssueRefsAfterWorkspaceRename(t *testing.T) {
 }
 
 func TestBareWorkspaceRefLookup(t *testing.T) {
-	for _, operation := range []string{"token", "ui", "local-ui", "archived-bridge"} {
+	for _, operation := range []string{"ui", "local-ui"} {
 		t.Run(operation, func(t *testing.T) {
 			env := testenv.New(t)
-			dir, pid := initLocalBoundWorkspace(t, env, "old-project")
-			resetFlags(t)
-			flags.Workspace = dir
-			a := daemonAPI{ctx: t.Context(), client: env.HTTP, baseURL: env.URL}
+			dir, pid := realdaemon.InitLocalBoundWorkspace(t, env, "old-project")
+			clitest.ResetFlags(t)
+			cli.Flags.Workspace = dir
 			cmd := &cobra.Command{Use: "unbind"}
 			cmd.SetContext(t.Context())
 			issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "Original", Author: "user-a"})
 			require.NoError(t, err)
-			if operation == "archived-bridge" {
-				_, _, err = env.DB.RemoveProject(t.Context(), db.RemoveProjectParams{ProjectID: pid, Actor: "tester", Force: true})
-				require.NoError(t, err)
-				got, _, err := lookupIssueRef(cmd, a, dir, issue.ShortID, true)
-				require.NoError(t, err)
-				assert.Equal(t, pid, got)
-				return
-			}
 			_, err = env.DB.RenameProject(t.Context(), pid, "current-project")
 			require.NoError(t, err)
 			_, err = env.DB.CreateProject(t.Context(), "old-project")
 			require.NoError(t, err)
-			if operation == "token" {
-				got, _, err := lookupScopedTokenIssue(a, dir, issue.ShortID)
-				require.NoError(t, err)
-				assert.Equal(t, pid, got)
-			} else {
-				path, err := resolveUIIssuePath(cmd, client.PreparedWebUI{BaseURL: env.URL, Client: env.HTTP, ConfiguredRemote: operation == "ui"}, issue.ShortID)
-				require.NoError(t, err)
-				assert.Contains(t, path, issue.UID)
-			}
+			path, err := resolveUIIssuePath(cmd, client.PreparedWebUI{BaseURL: env.URL, Client: env.HTTP, ConfiguredRemote: operation == "ui"}, issue.ShortID)
+			require.NoError(t, err)
+			assert.Contains(t, path, issue.UID)
 		})
 	}
 }

@@ -219,14 +219,14 @@ func DiagnoseDaemonSelection(
 		return WithDiagnosisAction(ctx, result), selection, nil
 	}
 	var workspace string
-	result.Project = strings.TrimSpace(flags.Project)
+	result.Project = strings.TrimSpace(Flags.Project)
 	if result.Project == "" {
 		start, err := ResolveStartPath(Flags.Workspace)
 		if err != nil {
 			return result, selection, err
 		}
 		workspace = start
-		result.Project = workspaceProjectName(start)
+		result.Project = WorkspaceProjectName(start)
 	}
 	var store db.Storage
 	if selection.Profile != nil {
@@ -371,7 +371,7 @@ func diagnosisProject(ctx context.Context, store db.Storage, workspace, name str
 	return store.ProjectByName(ctx, name)
 }
 
-func inspectDiagnosisProject(ctx context.Context, store db.Storage, workspace string, result *daemonDiagnosis) bool {
+func inspectDiagnosisProject(ctx context.Context, store db.Storage, workspace string, result *DaemonDiagnosis) bool {
 	project, err := diagnosisProject(ctx, store, workspace, result.Project)
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {

@@ -27,7 +27,7 @@ func TestScopedProjectResolvePrefersRegisteredAlias(t *testing.T) {
 	})
 	require.NoError(t, err)
 	alias := "daemon.example/example-project"
-	resp, body := envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
 		map[string]any{"name": project.Name, "alias": map[string]string{"identity": alias, "kind": "git"}},
 		map[string]string{"Authorization": "Bearer worker-token"})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
@@ -39,7 +39,7 @@ func TestScopedProjectResolvePrefersRegisteredAlias(t *testing.T) {
 	require.NoError(t, err)
 	_, err = env.DB.CreateProject(t.Context(), "old-name")
 	require.NoError(t, err)
-	resp, body = envDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
 		map[string]any{"name": "old-name", "alias": map[string]string{"identity": alias, "kind": "git"}},
 		map[string]string{"Authorization": "Bearer worker-token"})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))

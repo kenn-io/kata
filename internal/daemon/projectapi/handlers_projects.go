@@ -81,7 +81,7 @@ func registerProjectsHandlers(humaAPI huma.API, cfg httpd.Config) {
 		Method:      "POST",
 		Path:        httpd.PathProjectResolve,
 	}, func(ctx context.Context, in *api.ResolveProjectRequest) (*api.ResolveProjectResponse, error) {
-		if issueScopeFromContext(ctx) != nil {
+		if httpd.IssueScopeFromContext(ctx) != nil {
 			name := strings.TrimSpace(in.Body.Name)
 			if name == "" && in.Body.Alias == nil {
 				return nil, api.NewError(http.StatusForbidden, "scoped_operation_forbidden",
@@ -94,7 +94,7 @@ func registerProjectsHandlers(humaAPI huma.API, cfg httpd.Config) {
 				if lookupErr == nil {
 					project, err = cfg.DB.ProjectByID(ctx, alias.ProjectID)
 				} else if !errors.Is(lookupErr, db.ErrNotFound) {
-					return nil, internalAPIError(lookupErr)
+					return nil, httpd.InternalAPIError(lookupErr)
 				} else if name == "" {
 					return nil, api.NewError(404, "project_not_initialized", "project not initialized", "", nil)
 				}

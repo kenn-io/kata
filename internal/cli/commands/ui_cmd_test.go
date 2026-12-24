@@ -19,11 +19,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/web"
@@ -244,7 +245,7 @@ func TestUICommandResolvesBeforeOpening(t *testing.T) {
 
 func TestUICommandScopedRemoteAfterRename(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
-	workspace, id := initLocalBoundWorkspace(t, env, "example-project")
+	workspace, id := realdaemon.InitLocalBoundWorkspace(t, env, "example-project")
 	project, err := env.DB.RenameProject(t.Context(), id, "current-project")
 	require.NoError(t, err)
 	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: id, Title: "Scoped issue", Author: "alice"})
@@ -257,7 +258,7 @@ func TestUICommandScopedRemoteAfterRename(t *testing.T) {
 	require.NoError(t, err)
 	t.Setenv("KATA_AUTH_TOKEN", "worker-token")
 	stubUICommandLaunch(t, client.PreparedWebUI{BaseURL: env.URL, ConfiguredRemote: true})
-	_, err = runCmdOutput(t, nil, "--workspace", workspace, "ui", issue.ShortID)
+	_, err = realdaemon.RunCmdOutput(t, nil, "--workspace", workspace, "ui", issue.ShortID)
 	require.NoError(t, err)
 	assert.Equal(t, "/kata?scope="+project.UID+"&issue="+issue.UID, openedUIReturnPath)
 
@@ -278,7 +279,7 @@ func TestUICommandScopedRemoteAfterRename(t *testing.T) {
 				BaseURL: gateway.URL, Client: gateway.Client(), DaemonName: "example-remote",
 				Runtime: client.DiscoveredWebRuntime{Origin: gateway.URL, OriginStable: true, Capabilities: []string{"loopback", "sse"}},
 			})
-			_, err := runCmdOutput(t, nil, "--workspace", dir, "ui", issue.ShortID)
+			_, err := realdaemon.RunCmdOutput(t, nil, "--workspace", dir, "ui", issue.ShortID)
 			require.NoError(t, err)
 			assert.Equal(t, "/kata?scope="+project.UID+"&issue="+issue.UID, openedUIReturnPath)
 		})
@@ -307,12 +308,12 @@ func TestResolveUIProjectRetriesNameForOlderScopedDaemon(t *testing.T) {
 		_, _ = io.WriteString(w, `{"project":{"id":7,"name":"example-project"}}`)
 	}))
 	t.Cleanup(server.Close)
-	gateway := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	gateway := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.WebDaemons = []config.CatalogDaemonConfig{{
 			Name: "example-remote", URL: server.URL, Token: "worker-token", AllowInsecure: true,
 		}}
 	})
-	a := daemonAPI{ctx: t.Context(), baseURL: gateway.URL + "/api/v1/ui/proxy", client: gateway.HTTP}
+	a := cli.DaemonAPI{Ctx: t.Context(), BaseURL: gateway.URL + "/api/v1/ui/proxy", Client: gateway.HTTP}
 	id, err := resolveUIProject(a, dir, "example-project", true, false, map[string]string{"X-Kata-Web-Daemon": "example-remote"})
 	require.NoError(t, err)
 	assert.Equal(t, int64(7), id)
@@ -330,7 +331,7 @@ func TestResolveUIProjectPreservesAliasFailure(t *testing.T) {
 		_, _ = io.WriteString(w, `{"error":{"code":"unavailable","message":"alias lookup unavailable"}}`)
 	}))
 	t.Cleanup(server.Close)
-	a := daemonAPI{ctx: t.Context(), baseURL: server.URL, client: server.Client()}
+	a := cli.DaemonAPI{Ctx: t.Context(), BaseURL: server.URL, Client: server.Client()}
 	_, err := resolveUIProject(a, dir, "old-name", true, false, nil)
 	require.ErrorContains(t, err, "alias lookup unavailable")
 	assert.Equal(t, 1, calls)
@@ -338,7 +339,7 @@ func TestResolveUIProjectPreservesAliasFailure(t *testing.T) {
 
 func TestUICommandResolvesRefsThroughLocalDaemonGateway(t *testing.T) {
 	env := testenv.New(t)
-	workspace, id := initLocalBoundWorkspace(t, env, "example-project")
+	workspace, id := realdaemon.InitLocalBoundWorkspace(t, env, "example-project")
 	_, err := env.DB.RenameProject(t.Context(), id, "current-project")
 	require.NoError(t, err)
 	other, err := env.DB.CreateProject(t.Context(), "example-project")
@@ -346,8 +347,8 @@ func TestUICommandResolvesRefsThroughLocalDaemonGateway(t *testing.T) {
 	fresh := t.TempDir()
 	require.NoError(t, config.WriteProjectConfig(fresh, "example-project"))
 	checkout := t.TempDir()
-	runGit(t, checkout, "init")
-	runGit(t, checkout, "remote", "add", "origin", "https://git.example/team/repo.git")
+	clitest.RunGit(t, checkout, "init")
+	clitest.RunGit(t, checkout, "remote", "add", "origin", "https://git.example/team/repo.git")
 	require.NoError(t, config.WriteProjectConfig(checkout, "example-project"))
 	target, err := url.Parse(env.URL)
 	require.NoError(t, err)
@@ -357,7 +358,7 @@ func TestUICommandResolvesRefsThroughLocalDaemonGateway(t *testing.T) {
 		projectID int64
 		lookups   int
 	}{{workspace, id, 1}, {fresh, other.ID, 2}, {checkout, other.ID, 2}} {
-		t.Run(itoa(tc.projectID), func(t *testing.T) {
+		t.Run(clitest.Itoa(tc.projectID), func(t *testing.T) {
 			var calls int
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, "example-remote", r.Header.Get("X-Kata-Web-Daemon"))
@@ -380,7 +381,7 @@ func TestUICommandResolvesRefsThroughLocalDaemonGateway(t *testing.T) {
 				BaseURL: server.URL, Client: server.Client(), DaemonName: "example-remote",
 				Runtime: client.DiscoveredWebRuntime{Origin: server.URL, OriginStable: true, Capabilities: []string{"loopback", "sse"}},
 			})
-			_, err := runCmdOutput(t, nil, "--workspace", tc.dir, "ui", "abc4")
+			_, err := realdaemon.RunCmdOutput(t, nil, "--workspace", tc.dir, "ui", "abc4")
 			require.NoError(t, err)
 			assert.Equal(t, tc.lookups, calls)
 		})

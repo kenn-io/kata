@@ -92,9 +92,9 @@ func resolveUIIssuePath(cmd *cobra.Command, prepared client.PreparedWebUI, rawRe
 	if err != nil {
 		return "", err
 	}
-	parsed, workspaceBound, err := parseCommandRef(start, rawRef)
+	parsed, workspaceBound, err := cli.ParseCommandRef(start, rawRef)
 	if err != nil {
-		return "", refError(err)
+		return "", cli.RefError(err)
 	}
 	httpClient := prepared.Client
 	if httpClient == nil {
@@ -111,7 +111,7 @@ func resolveUIIssuePath(cmd *cobra.Command, prepared client.PreparedWebUI, rawRe
 			gatewayHeaders = map[string]string{"X-Kata-Web-Daemon": prepared.DaemonName}
 		}
 	}
-	a := daemonAPI{ctx: cmd.Context(), client: httpClient, baseURL: resolutionBaseURL}
+	a := cli.DaemonAPI{Ctx: cmd.Context(), Client: httpClient, BaseURL: resolutionBaseURL}
 	projectID, err := resolveUIProject(a, start, parsed.ProjectName, workspaceBound, prepared.ConfiguredRemote, gatewayHeaders)
 	if err != nil {
 		return "", err
@@ -153,28 +153,28 @@ func resolveUIIssuePath(cmd *cobra.Command, prepared client.PreparedWebUI, rawRe
 	return fmt.Sprintf("/kata?scope=%s&issue=%s", response.Issue.ProjectUID, response.Issue.UID), nil
 }
 
-func resolveUIProject(a daemonAPI, start, name string, workspaceBound, direct bool, headers map[string]string) (int64, error) {
+func resolveUIProject(a cli.DaemonAPI, start, name string, workspaceBound, direct bool, headers map[string]string) (int64, error) {
 	body := map[string]any{"name": name}
 	if workspaceBound {
-		full, _, err := buildResolveRequest(a.ctx, start)
+		full, _, err := cli.BuildResolveRequest(a.Ctx, start)
 		if err != nil {
 			return 0, err
 		}
 		if direct {
 			body = full
 		} else if alias := full["alias"]; alias != nil {
-			id, _, err := postProjectResolve(a, map[string]any{"alias": alias}, headers)
+			id, _, err := cli.PostProjectResolve(a, map[string]any{"alias": alias}, headers)
 			if !retryUIProjectByName(err) {
 				return id, err
 			}
 		}
 	}
-	id, _, err := postProjectResolve(a, body, headers)
+	id, _, err := cli.PostProjectResolve(a, body, headers)
 	return id, err
 }
 
 func retryUIProjectByName(err error) bool {
-	ce, ok := errors.AsType[*cliError](err)
+	ce, ok := errors.AsType[*cli.Error](err)
 	// Older daemons require a name for scoped tokens. The gateway masks upstream 403s.
 	return ok && (ce.Code == "project_not_initialized" ||
 		ce.HTTPStatus == http.StatusForbidden && ce.Code == "scoped_operation_forbidden" ||

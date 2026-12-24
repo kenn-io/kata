@@ -565,10 +565,10 @@ func TestInitOfferBindingNamesUnknownProject(t *testing.T) {
 		project, issue := registeredCheckout(t, env, dir)
 		bind(t, dir, "named-project")
 
-		_, stderr, err := runAtTerminal(t, env, dir, "", "close", issue.ShortID, "--wontfix", "-m", reason)
+		_, stderr, err := realdaemon.RunAtTerminal(t, env, dir, "", "close", issue.ShortID, "--wontfix", "-m", reason)
 
 		require.NoError(t, err)
-		assert.NotContains(t, stderr, initOfferPrompt)
+		assert.NotContains(t, stderr, cli.InitOfferPrompt)
 		closed, err := env.DB.IssueByID(t.Context(), issue.ID)
 		require.NoError(t, err)
 		assert.Equal(t, "closed", closed.Status)
