@@ -259,7 +259,10 @@ const fragScheduling = `7. Use native planning dates deliberately:
    kata deadline <ref> <date-or-time>
    kata deadline <ref> -
 
-   # Park with no date. Remove the marker to return; do not store false.
+   # Park a new follow-up with no date as you create it.
+   kata create <title> --someday
+
+   # Park an existing issue with no date. Remove the marker to return; do not store false.
    kata meta set <ref> someday true --json-value
    kata meta unset <ref> someday
 
