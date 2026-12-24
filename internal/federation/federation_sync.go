@@ -971,6 +971,7 @@ func pullDirectSpoke(
 		if resetErr != nil {
 			return recordPullError(resetErr)
 		}
+		db.WakeFederationProjection(ctx)
 		binding.ReplayHorizonEventID = meta.ReplayHorizonEventID
 		binding.PullCursorEventID = cursor
 		body, err = client.PollProjectEvents(ctx, hubProjectID, binding.PullCursorEventID, federationPollLimit)
@@ -2231,7 +2232,9 @@ type Runner struct {
 	// OnSyncComplete wakes local reconciliation after a sync attempt. A failed
 	// acknowledgement can leave valid artifacts durably committed.
 	OnSyncComplete func()
-	OnPulledEvents func(projectID int64, events []db.Event)
+	// OnProjectionChanged wakes private local views immediately after commit.
+	OnProjectionChanged func()
+	OnPulledEvents      func(projectID int64, events []db.Event)
 	// OnPulledEventsFrom takes precedence over OnPulledEvents and receives the
 	// fork source for hook jobs caused by this admitted spoke pass. The source
 	// is nil when the pass has no parent activity lease.
@@ -2306,6 +2309,7 @@ func (r *Runner) runOnce(
 	only map[int64]bool,
 	retries *SyncRetries,
 ) (retry <-chan struct{}, denied bool, remaining map[int64]bool, err error) {
+	ctx = db.WithFederationProjectionWake(ctx, r.OnProjectionChanged)
 	var scan *activity.Lease
 	if r.DrainAdmission != nil {
 		var admitted bool
@@ -2508,10 +2512,12 @@ func (r *Runner) sweepStalePendingClaims(ctx context.Context, projectID int64, v
 	if rebuildErr := r.DB.MaterializeFederatedProject(sweepCtx, projectID); rebuildErr != nil {
 		return errors.Join(err, rebuildErr)
 	}
-	if publish := r.pulledEventsCallback(drain); publish != nil {
+	if publish := r.pulledEventsCallback(drain); publish != nil && len(resets.Resets) > 0 {
 		for _, reset := range resets.Resets {
 			publish(reset.ProjectID, []db.Event{{ID: reset.EventID, ProjectID: reset.ProjectID, Type: db.ProjectScopeResetEventType}})
 		}
+	} else {
+		db.WakeFederationProjection(ctx)
 	}
 	return errors.Join(err, r.DB.FinishClaimCleanup(ctx, requests))
 }
@@ -2972,6 +2978,7 @@ func retryPendingClaimsOnceWithFence(
 			if err := store.MaterializeFederatedProject(ctx, binding.ProjectID); err != nil {
 				return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 			}
+			db.WakeFederationProjection(ctx)
 		}
 		pending = slices.DeleteFunc(pending, func(req db.PendingClaimRequest) bool {
 			return !req.AcceptedUpstream
@@ -3039,6 +3046,8 @@ func retryPendingClaimsOnceWithFence(
 		}
 		if err := store.MaterializeFederatedProject(ctx, binding.ProjectID); err != nil {
 			errs = append(errs, err)
+		} else {
+			db.WakeFederationProjection(ctx)
 		}
 	}
 	if err := errors.Join(errs...); err != nil {

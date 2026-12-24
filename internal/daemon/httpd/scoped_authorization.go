@@ -131,7 +131,7 @@ func WithScopedPrincipalRevalidation(logger *slog.Logger, store db.Storage, next
 			api.WriteRequestCanceled(r.Context(), w)
 			return
 		}
-		if err := validateScopedResponse(r.Context(), store, *principal.Scope); err != nil {
+		if err := ValidateScopedResponse(r.Context(), store, *principal.Scope); err != nil {
 			if api.IsRequestCanceled(r.Context(), err) {
 				if response.status < http.StatusInternalServerError {
 					api.WriteRequestCanceled(r.Context(), w)

@@ -267,6 +267,9 @@ type ClientInterface interface {
 	Health(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*HealthResponse, error)
 	HealthWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*HealthResp, error)
 
+	ListInbox(ctx context.Context, options *ListInboxRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListInboxResponse, error)
+	ListInboxWithResponse(ctx context.Context, options *ListInboxRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListInboxResp, error)
+
 	Instance(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*InstanceResponse, error)
 	InstanceWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*InstanceResp, error)
 
@@ -3004,6 +3007,76 @@ func (c *Client) Health(ctx context.Context, reqEditors ...runtime.RequestEditor
 	}
 
 	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/health")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+	return responseParser(ctx, resp)
+}
+
+func (c *Client) ListInbox(ctx context.Context, options *ListInboxRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ListInboxResponse, error) {
+	var err error
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"cursor":     {Style: "form", Explode: &[]bool{false}[0]},
+		"for":        {Style: "form", Explode: &[]bool{false}[0]},
+		"limit":      {Style: "form", Explode: &[]bool{false}[0]},
+		"project_id": {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/api/v1/inbox",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	responseParser := func(ctx context.Context, resp *runtime.Response) (*ListInboxResponse, error) {
+		bodyBytes := resp.Content
+		if resp.StatusCode != 200 {
+			target := new(ListInboxErrorResponse)
+			// Handle empty error response body gracefully - skip unmarshal if no content
+			if len(bodyBytes) > 0 {
+				if err = json.Unmarshal(bodyBytes, target); err != nil {
+					return nil, &runtime.ResponseDecodeError{
+						StatusCode:    resp.StatusCode,
+						ContentType:   resp.Headers.Get("Content-Type"),
+						ContentLength: len(bodyBytes),
+						TargetType:    "ListInboxErrorResponse",
+						Body:          bodyBytes,
+						Err:           err,
+					}
+				}
+			}
+			// Return error with (possibly empty) target
+			if errTarget, ok := any(*target).(error); ok {
+				return nil, runtime.NewClientAPIError(errTarget, runtime.WithStatusCode(resp.StatusCode))
+			}
+			return nil, runtime.NewClientAPIError(fmt.Errorf("API error (status %d): %v", resp.StatusCode, *target),
+				runtime.WithStatusCode(resp.StatusCode))
+		}
+		target := new(ListInboxResponse)
+		// Handle empty response body gracefully
+		if len(bodyBytes) == 0 {
+			return target, nil
+		}
+		if err = json.Unmarshal(bodyBytes, target); err != nil {
+			return nil, &runtime.ResponseDecodeError{
+				StatusCode:    resp.StatusCode,
+				ContentType:   resp.Headers.Get("Content-Type"),
+				ContentLength: len(bodyBytes),
+				TargetType:    "ListInboxResponse",
+				Body:          bodyBytes,
+				Err:           err,
+			}
+		}
+		return target, nil
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/inbox")
 	if err != nil {
 		return nil, fmt.Errorf("error executing request: %w", err)
 	}

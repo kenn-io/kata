@@ -4860,6 +4860,45 @@ components:
         - source
         - items
       type: object
+    InboxRequest:
+      additionalProperties: true
+      properties:
+        broadcast:
+          type: boolean
+        from:
+          type: string
+        from_address:
+          type: string
+        issue_uid:
+          type: string
+        kind:
+          type: string
+        message:
+          type: string
+        project_uid:
+          type: string
+        qualified_ref:
+          type: string
+        re:
+          type: string
+        ref:
+          type: string
+        teammate:
+          type: string
+        title:
+          type: string
+        web_url:
+          type: string
+      required:
+        - issue_uid
+        - project_uid
+        - ref
+        - qualified_ref
+        - title
+        - from
+        - from_address
+        - message
+      type: object
     InitProjectRequestBody:
       additionalProperties: false
       properties:
@@ -5974,6 +6013,34 @@ components:
         - content_revision
         - created_at
         - updated_at
+      type: object
+    ListInboxResponseBody:
+      additionalProperties: true
+      properties:
+        complete:
+          type: boolean
+        next_cursor:
+          type: string
+        oversized:
+          items:
+            type: string
+          type: array
+        recipient:
+          type: string
+        requests:
+          items:
+            $ref: "#/components/schemas/InboxRequest"
+          type: array
+        total:
+          format: int64
+          type: integer
+        truncated:
+          type: boolean
+      required:
+        - recipient
+        - requests
+        - complete
+        - truncated
       type: object
     ListIssuesResponseBody:
       additionalProperties: true
@@ -10406,7 +10473,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.157.0
+  version: 0.158.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:
@@ -11095,6 +11162,11 @@ paths:
       description: Streams durable events as Server-Sent Events. Clients may resume with Last-Event-ID or after_id, but not both.
       operationId: streamEvents
       parameters:
+        - description: Exact inbox recipient, as actor or actor/teammate. Streams inbox.ready, then inbox.changed on each change, instead of durable events. Cannot be combined with after_id or Last-Event-ID.
+          in: query
+          name: for
+          schema:
+            type: string
         - description: Exclusive event cursor. Mutually exclusive with Last-Event-ID.
           in: query
           name: after_id
@@ -11526,6 +11598,58 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthResponseBody"
+          description: OK
+        default:
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorEnvelope"
+          description: Error
+  /api/v1/inbox:
+    get:
+      operationId: listInbox
+      parameters:
+        - description: Exact recipient, as actor or actor/teammate
+          explode: false
+          in: query
+          name: for
+          required: true
+          schema:
+            description: Exact recipient, as actor or actor/teammate
+            type: string
+        - description: Read only this project
+          explode: false
+          in: query
+          name: project_id
+          schema:
+            description: Read only this project
+            format: int64
+            minimum: 1
+            type: integer
+        - description: Issues to check per page. A page can return fewer requests.
+          explode: false
+          in: query
+          name: limit
+          schema:
+            default: 20
+            description: Issues to check per page. A page can return fewer requests.
+            format: int64
+            maximum: 100
+            minimum: 1
+            type: integer
+        - description: next_cursor from the previous page. Follow it even when a page has no requests.
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: next_cursor from the previous page. Follow it even when a page has no requests.
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListInboxResponseBody"
           description: OK
         default:
           content:

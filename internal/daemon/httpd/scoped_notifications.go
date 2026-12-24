@@ -26,7 +26,7 @@ func scopedNotificationTransformer(store db.Storage) func(huma.Context, string, 
 		if err != nil {
 			return nil, err
 		}
-		projected, err := projectNotificationJSON(ctx, store, raw)
+		projected, err := ProjectNotificationJSON(ctx, store, raw)
 		if err != nil {
 			return nil, err
 		}
@@ -79,7 +79,8 @@ func notificationIssueReadable(ctx context.Context, store db.Storage, issueID in
 	return notificationProjectReadable(ctx, issue.ProjectID, issue.ProjectUID)
 }
 
-func projectNotificationJSON(ctx context.Context, store db.Storage, raw jsontext.Value) (jsontext.Value, error) {
+// ProjectNotificationJSON removes notification targets the caller cannot read.
+func ProjectNotificationJSON(ctx context.Context, store db.Storage, raw jsontext.Value) (jsontext.Value, error) {
 	return projectNotificationJSONWithWalker(ctx, store, raw, WalkNotificationJSON)
 }
 

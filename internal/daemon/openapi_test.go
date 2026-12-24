@@ -451,6 +451,20 @@ func TestOpenAPICronStatisticsNulls(t *testing.T) {
 	require.True(t, bucket.Properties["median_duration_seconds"].Nullable)
 }
 
+func TestOpenAPIInboxRequiresRecipient(t *testing.T) {
+	doc := OpenAPIDocument()
+	path := doc.Paths["/api/v1/inbox"]
+	require.NotNil(t, path)
+	require.NotNil(t, path.Get)
+	for _, p := range path.Get.Parameters {
+		if p.In == "query" && p.Name == "for" {
+			require.True(t, p.Required)
+			return
+		}
+	}
+	t.Fatal("inbox recipient query parameter missing")
+}
+
 func TestServerServesOpenAPIYAML(t *testing.T) {
 	srv := testenv.NewServer(httpd.Config{})
 	t.Cleanup(func() { _ = srv.Close() })

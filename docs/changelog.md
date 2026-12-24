@@ -9,6 +9,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Read one recipient's inbox over HTTP and watch it for changes (API `0.158.0`).
+  See [Inbox reads and events](reference/http-api.md#inbox-reads-and-events).
 - Keep a task description you're typing in the browser when Kata restarts or your
   sign-in renews. If you have to sign in again, it comes back only for the same
   account, and not with a shared token or on a remote daemon. Unposted comments and

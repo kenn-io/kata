@@ -51,11 +51,11 @@ func TestUnblockProjectionDecidesDeletedBlockersByProjectAccess(t *testing.T) {
 			require.NoError(t, err)
 			raw := fmt.Appendf(nil, `{"metadata":%s}`, unblockSlots(t, blocker.UID))
 
-			projected, err := projectNotificationJSON(db.WithAuthorizedProjects(ctx, []string{own.UID}), store, raw)
+			projected, err := ProjectNotificationJSON(db.WithAuthorizedProjects(ctx, []string{own.UID}), store, raw)
 			require.NoError(t, err)
 			require.Contains(t, string(projected), "No open blockers remain.", "a caller who may read the blocker's project")
 
-			projected, err = projectNotificationJSON(db.WithAuthorizedProjects(ctx, []string{other.UID}), store, raw)
+			projected, err = ProjectNotificationJSON(db.WithAuthorizedProjects(ctx, []string{other.UID}), store, raw)
 			require.NoError(t, err)
 			require.NotContains(t, string(projected), "No open blockers remain.", "a caller who may not")
 		})
@@ -69,10 +69,10 @@ func TestUnblockProjectionHidesOtherProjectBlockers(t *testing.T) {
 	ctx := t.Context()
 	store, own, other := unblockProjectionFixture(t)
 	raw := fmt.Appendf(nil, `{"metadata":%s}`, unblockSlots(t, notification.OtherProjectBlocker))
-	projected, err := projectNotificationJSON(db.WithAuthorizedProjects(ctx, []string{own.UID, other.UID}), store, raw)
+	projected, err := ProjectNotificationJSON(db.WithAuthorizedProjects(ctx, []string{own.UID, other.UID}), store, raw)
 	require.NoError(t, err)
 	require.NotContains(t, string(projected), "No open blockers remain.")
-	unrestricted, err := projectNotificationJSON(ctx, store, raw)
+	unrestricted, err := ProjectNotificationJSON(ctx, store, raw)
 	require.NoError(t, err)
 	require.Contains(t, string(unrestricted), "No open blockers remain.", "an unrestricted caller still sees it")
 }

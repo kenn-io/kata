@@ -165,6 +165,7 @@ func registerRelayHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if err != nil {
 			return nil, relayTransportError(err)
 		}
+		cfg.Broadcaster.InvalidateInbox()
 		if len(result.InsertedEvents) > 0 {
 			cfg.Publish().Events(in.ProjectID, result.InsertedEvents)
 		}

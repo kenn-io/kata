@@ -15,7 +15,7 @@ import (
 // Hydration can read after a mutation commits or after collection selection.
 // Recheck every exposed issue after building the response so an intervening
 // move cannot disclose content added outside the authorized subtree.
-func validateScopedResponse(ctx context.Context, store db.Storage, scope db.APITokenScope) error {
+func ValidateScopedResponse(ctx context.Context, store db.Storage, scope db.APITokenScope) error {
 	if err := RevalidateIssueScopedPrincipal(ctx, store); err != nil {
 		return err
 	}

@@ -30,7 +30,7 @@ func TestScopedReplyTargetReparentedDuringProjectionFailsBufferedResponse(t *tes
 
 	// Poll and snapshot responses are buffered. The response guard must know
 	// about the target resolved during projection and reject it after its move.
-	err = validateScopedResponse(ctx, store, *principal.Scope)
+	err = ValidateScopedResponse(ctx, store, *principal.Scope)
 	var apiErr *api.APIError
 	require.ErrorAs(t, err, &apiErr)
 	require.Equal(t, 404, apiErr.Status)
@@ -93,7 +93,7 @@ func TestScopedReplyEnvelopeTargetPurgedDuringLookupFailsBufferedResponse(t *tes
 	require.Contains(t, db.IssueScopeTargets(ctx), *event.RelatedIssueID,
 		"captured envelope targets must be registered even when their comment disappears before lookup")
 
-	err = validateScopedResponse(ctx, store, *principal.Scope)
+	err = ValidateScopedResponse(ctx, store, *principal.Scope)
 	var apiErr *api.APIError
 	require.ErrorAs(t, err, &apiErr)
 	require.Equal(t, 404, apiErr.Status)

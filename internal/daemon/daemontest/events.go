@@ -1,7 +1,6 @@
 package daemontest
 
 import (
-	"bufio"
 	"context"
 	"crypto/x509"
 	"encoding/json/v2"
@@ -10,12 +9,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kit/stacktest"
 
 	"go.kenn.io/kata/internal/daemon/httpd"
@@ -49,68 +48,14 @@ func (s *PublisherSink) IDs() []int64 {
 }
 
 // SSEFrame is one server-sent event.
-type SSEFrame struct {
-	ID    string
-	Event string
-	Data  string
-}
+type SSEFrame = testenv.SSEFrame
 
-// SSEFramer streams SSE frames from a single response body. Use Next() to
-// pull one frame at a time so tests can synchronize between frames (e.g.,
-// "wait for the drain frame before issuing the live mutation"). A single
-// long-lived goroutine owns the bufio.Reader; concurrent ReadString on the
-// same reader is undefined behavior.
-type SSEFramer struct {
-	framesCh chan SSEFrame
-	DoneCh   chan struct{}
-}
+// SSEFramer reads events from a single response.
+type SSEFramer = testenv.SSEFramer
 
 // NewSSEFramer starts reading frames from body.
 func NewSSEFramer(body io.Reader) *SSEFramer {
-	f := &SSEFramer{
-		framesCh: make(chan SSEFrame, 8),
-		DoneCh:   make(chan struct{}),
-	}
-	go func() {
-		defer close(f.framesCh)
-		defer close(f.DoneCh)
-		rd := bufio.NewReader(body)
-		cur := SSEFrame{}
-		for {
-			s, err := rd.ReadString('\n')
-			if err != nil {
-				return
-			}
-			line := strings.TrimRight(s, "\r\n")
-			switch {
-			case line == "":
-				if cur.ID != "" || cur.Event != "" || cur.Data != "" {
-					f.framesCh <- cur
-					cur = SSEFrame{}
-				}
-			case strings.HasPrefix(line, ":"):
-				// comment / heartbeat — ignore
-			case strings.HasPrefix(line, "id: "):
-				cur.ID = strings.TrimPrefix(line, "id: ")
-			case strings.HasPrefix(line, "event: "):
-				cur.Event = strings.TrimPrefix(line, "event: ")
-			case strings.HasPrefix(line, "data: "):
-				cur.Data = strings.TrimPrefix(line, "data: ")
-			}
-		}
-	}()
-	return f
-}
-
-// Next returns the next frame, or false when the stream ends or timeout passes.
-func (f *SSEFramer) Next(t *testing.T, timeout time.Duration) (SSEFrame, bool) {
-	t.Helper()
-	select {
-	case fr, ok := <-f.framesCh:
-		return fr, ok
-	case <-time.After(timeout):
-		return SSEFrame{}, false
-	}
+	return testenv.NewSSEFramer(body)
 }
 
 // The webhook secret and URL that inbox event subscriptions use in tests.

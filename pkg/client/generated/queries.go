@@ -119,6 +119,9 @@ type PollEventsQuery struct {
 }
 
 type StreamEventsQuery struct {
+	// For Exact inbox recipient, as actor or actor/teammate. Streams inbox.ready, then inbox.changed on each change, instead of durable events. Cannot be combined with after_id or Last-Event-ID.
+	For *string `json:"for,omitempty"`
+
 	// AfterID Exclusive event cursor. Mutually exclusive with Last-Event-ID.
 	AfterID *int64 `json:"after_id,omitempty"`
 
@@ -134,6 +137,24 @@ type StreamEventsQuery struct {
 
 type GetFederationStatusQuery struct {
 	Include *string `json:"include,omitempty"`
+}
+
+type ListInboxQuery struct {
+	// For Exact recipient, as actor or actor/teammate
+	For string `json:"for" validate:"required"`
+
+	// ProjectID Read only this project
+	ProjectID *int64 `json:"project_id,omitempty" validate:"omitempty,gte=1"`
+
+	// Limit Issues to check per page. A page can return fewer requests.
+	Limit *int64 `json:"limit,omitempty" validate:"omitempty,gte=1,lte=100"`
+
+	// Cursor next_cursor from the previous page. Follow it even when a page has no requests.
+	Cursor *string `json:"cursor,omitempty"`
+}
+
+func (l ListInboxQuery) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(l))
 }
 
 type ListAllIssuesQuery struct {

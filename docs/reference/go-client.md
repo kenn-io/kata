@@ -1,7 +1,7 @@
 ---
 title: Go client
 description: Connect Go programs to a Kata daemon with the typed client, CLI-compatible daemon discovery, and an in-process test server.
-last_edited: 2026-12-11
+last_edited: 2026-12-24
 ---
 
 # Go client
@@ -230,6 +230,72 @@ loopback. `TargetAuth.TrustPrivateNetwork` allows literal private IPs, and
 `TargetAuth.AllowInsecure` allows any host; see
 [plain HTTP guardrails](../operations/remote-daemon.md#plain-http-guardrails).
 To set request timeouts, pass `client.WithTransportOptions`.
+
+## Read and watch an inbox
+
+Set `EventsOptions.For` to watch an inbox with `Events`, and read it with
+`ListInbox` using the same project and credentials. On `inbox.ready` and each
+`inbox.changed`, read every page before you publish the result. A write during
+the read can mix old and new requests, so finish the read even if another frame
+arrives, then read again for that frame. `Events` returns an error if the daemon
+is older than API `0.158.0`.
+
+If a change is undone before the daemon rereads the inbox, it sends no frame.
+A client that read the temporary state can stay stale until the next inbox
+change or reconnect.
+
+```go
+// Reconnect with backoff when this loop returns a transient error.
+for event, err := range api.Events(ctx, client.EventsOptions{For: "coordinator/reviewer"}) {
+    if err != nil { return err }
+    if event.Oversized || event.ID != 0 || (event.Type != "inbox.ready" && event.Type != "inbox.changed") {
+        return errors.New("invalid inbox frame")
+    }
+    requests, oversized, err := readInbox(ctx, api)
+    if err != nil { return err }
+    publish(requests, oversized)
+}
+```
+
+If a page is too large for the client, `readInbox` retries it from the same
+cursor with a smaller limit. Import `generated` from
+`go.kenn.io/kata/pkg/client/generated` and `errors` from the standard library:
+
+```go
+func readInbox(ctx context.Context, api *client.Client) ([]generated.InboxRequest, []string, error) {
+    limit := int64(100)
+    query := &generated.ListInboxQuery{For: "coordinator/reviewer", Limit: &limit}
+    var requests []generated.InboxRequest
+    var oversized []string
+    seen := map[string]bool{}
+    for {
+        page, err := api.ListInbox(ctx, &generated.ListInboxRequestOptions{Query: query})
+        if err != nil {
+            var large *client.ResponseTooLargeError
+            if errors.As(err, &large) && large.StatusCode >= 200 && large.StatusCode < 300 && limit > 1 {
+                limit = max(1, limit/2)
+                continue
+            }
+            return nil, nil, err
+        }
+        requests = append(requests, page.Requests...)
+        oversized = append(oversized, page.Oversized...)
+        if page.Complete && !page.Truncated && (page.NextCursor == nil || *page.NextCursor == "") {
+            return requests, oversized, nil
+        }
+        if page.Complete || !page.Truncated || page.NextCursor == nil || *page.NextCursor == "" ||
+            seen[*page.NextCursor] {
+            return nil, nil, errors.New("inconsistent inbox pagination")
+        }
+        seen[*page.NextCursor] = true
+        query.Cursor = page.NextCursor
+    }
+}
+```
+
+Cancel `ctx` to stop watching. You may not see a request that is added and
+cleared between reads. After a stream or read error, reconnect and read the whole
+inbox again; inbox streams have no cursor to resume from.
 
 ## Follow the event stream
 

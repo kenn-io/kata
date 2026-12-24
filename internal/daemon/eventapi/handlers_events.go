@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/claimapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/notification"
 )
 
 // Register adds the event history, the event stream, and MCP event subscriptions.
@@ -512,6 +513,10 @@ func registerEventsStream(humaAPI huma.API, cfg httpd.Config) {
 		Description: "Streams durable events as Server-Sent Events. Clients may resume with Last-Event-ID or after_id, but not both.",
 		Parameters: []*huma.Param{
 			{
+				Name: "for", In: "query", Description: "Exact inbox recipient, as actor or actor/teammate. Streams inbox.ready, then inbox.changed on each change, instead of durable events. Cannot be combined with after_id or Last-Event-ID.",
+				Schema: &huma.Schema{Type: huma.TypeString},
+			},
+			{
 				Name:        "after_id",
 				In:          "query",
 				Description: "Exclusive event cursor. Mutually exclusive with Last-Event-ID.",
@@ -548,6 +553,24 @@ func registerEventsStream(humaAPI huma.API, cfg httpd.Config) {
 			return nil, api.NewError(406, "not_acceptable", "Accept must be text/event-stream", "", nil)
 		}
 
+		recipients, inboxStream := in.Values["for"]
+		var recipient string
+		if inboxStream {
+			if err := api.ValidateInboxSelectors(in.Values); err != nil {
+				return nil, err
+			}
+			if in.Values.Has("type") || in.Values.Has("exclude_type") {
+				return nil, api.NewError(400, "validation", "type and exclude_type apply only to ordinary events", "", nil)
+			}
+			if in.lastEventIDPresent || len(in.Values["after_id"]) > 0 {
+				return nil, api.NewError(400, "validation", "inbox streams do not accept after_id or Last-Event-ID", "", nil)
+			}
+			var err error
+			recipient, err = notification.NormalizeRecipient(recipients[0])
+			if err != nil {
+				return nil, api.NewError(400, "validation", err.Error(), "", nil)
+			}
+		}
 		cursor, err := parseSSECursor(in)
 		if err != nil {
 			return nil, err
@@ -575,10 +598,21 @@ func registerEventsStream(humaAPI huma.API, cfg httpd.Config) {
 		if err := httpd.RequireHostAccessLease(ctx); err != nil {
 			return nil, err
 		}
+		if inboxStream && httpd.HostAccessGoverns(ctx) {
+			ctx, err = httpd.AuthorizeAdditionalHostOperation(ctx, "listInbox")
+			if err != nil {
+				return nil, err
+			}
+		}
 
+		streamCtx := ctx
 		return &huma.StreamResponse{
 			Body: func(ctx huma.Context) {
-				runSSEStream(ctx, cfg, cursor, projectID, projectUID, in.TypeFilter())
+				if inboxStream {
+					runInboxStream(huma.WithContext(ctx, streamCtx), cfg, recipient, projectID)
+				} else {
+					runSSEStream(ctx, cfg, cursor, projectID, projectUID, in.TypeFilter())
+				}
 			},
 		}, nil
 	})

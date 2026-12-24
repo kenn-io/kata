@@ -34,11 +34,15 @@ var (
 
 // EventsOptions selects what Events streams.
 type EventsOptions struct {
+	// For streams changes to this exact recipient's inbox instead of events.
+	// The daemon rejects it together with LastEventID.
+	For string
 	// ProjectID limits the stream to one project. Nil streams every project the
 	// caller can see.
 	ProjectID *int64
 	// LastEventID resumes after that event id, sent as Last-Event-ID. Zero
-	// starts from the live end of the stream.
+	// replays from the beginning, or yields a reset if events were purged or
+	// there are too many to replay.
 	LastEventID int64
 }
 
@@ -87,6 +91,9 @@ func (c *Client) Events(ctx context.Context, opts EventsOptions) iter.Seq2[Event
 func (c *Client) EventsWithConnect(ctx context.Context, opts EventsOptions, onConnect func()) iter.Seq2[Event, error] {
 	return func(yield func(Event, error) bool) {
 		query := &generated.StreamEventsQuery{ProjectID: opts.ProjectID}
+		if opts.For != "" {
+			query.For = &opts.For
+		}
 		resp, err := c.StreamEventsRaw(ctx, &generated.StreamEventsRequestOptions{Query: query},
 			func(_ context.Context, req *http.Request) error {
 				if opts.LastEventID > 0 {
@@ -100,6 +107,11 @@ func (c *Client) EventsWithConnect(ctx context.Context, opts EventsOptions, onCo
 		}
 		defer func() { _ = resp.Body.Close() }()
 
+		// Older daemons ignore unknown selectors and return ordinary events.
+		if opts.For != "" && resp.Header.Get("Kata-Inbox-Stream") != "1" {
+			yield(Event{}, errors.New("daemon does not support inbox streams (requires API 0.158.0 or later)"))
+			return
+		}
 		pendingConnect := onConnect
 		markConnected := func() {
 			if pendingConnect != nil {

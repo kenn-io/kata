@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
+	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federation/federationtest"
 )
 
@@ -57,7 +58,10 @@ func TestRelaySignedResetRuntime(t *testing.T) {
 			}
 			_, err = executor.ExecContext(t.Context(), query, project.ID)
 			require.NoError(t, err)
-			federationtest.SyncRelayMatrixNode(t, personal)
+			wakes := 0
+			wakeCtx := db.WithFederationProjectionWake(t.Context(), func() { wakes++ })
+			require.NoError(t, federation.SyncFederationOnce(wakeCtx, personal.Store, binding, personal.Credential))
+			require.Positive(t, wakes, "checkpoint installation must wake private local views")
 			installed, err := personal.Store.FederationBindingByProject(t.Context(), personal.Project.ID)
 			require.NoError(t, err)
 			require.Equal(t, checkpoint.Translation.Authority.Epoch, installed.RelayConfig.ResetEpoch)

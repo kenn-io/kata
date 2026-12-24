@@ -105,11 +105,11 @@ func compactIssueOuts(outs []api.IssueOut, filters []db.MetaFilter) error {
 		outs[i].Metadata = db.JSONBlob(compacted)
 	}
 	for i, out := range outs {
-		encoded, err := json.Marshal(out)
+		oversized, err := compactIssueOversized(out)
 		if err != nil {
-			return fmt.Errorf("measure compact issue: %w", err)
+			return err
 		}
-		if len(encoded) <= compactRowMaxBytes {
+		if !oversized {
 			continue
 		}
 		stub := api.IssueOut{QualifiedID: out.QualifiedID, Oversized: true}
@@ -118,6 +118,14 @@ func compactIssueOuts(outs []api.IssueOut, filters []db.MetaFilter) error {
 		outs[i] = stub
 	}
 	return nil
+}
+
+func compactIssueOversized(out api.IssueOut) (bool, error) {
+	encoded, err := json.Marshal(out)
+	if err != nil {
+		return false, fmt.Errorf("measure compact issue: %w", err)
+	}
+	return len(encoded) > compactRowMaxBytes, nil
 }
 
 func parseMetaFilters(raw []string) ([]db.MetaFilter, error) {
@@ -420,6 +428,8 @@ func registerIssuesHandlers(humaAPI huma.API, cfg httpd.Config) {
 		return out, nil
 	})
 
+	huma.Register(humaAPI, huma.Operation{OperationID: "listInbox", Method: "GET", Path: "/api/v1/inbox"}, listInboxHandler(cfg))
+
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "listAllIssues",
 		Method:      "GET",
@@ -473,16 +483,11 @@ func registerIssuesHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if err != nil {
 			return nil, err
 		}
-		probeLimit, err := httpd.PageProbeLimit(in.Limit)
-		if err != nil {
-			return nil, err
-		}
 		params := db.ListAllIssuesParams{
 			ProjectID:         in.ProjectID,
 			Status:            in.Status,
 			Priority:          priority,
 			MaxPriority:       maxPriority,
-			Limit:             probeLimit,
 			PriorityUnset:     unset,
 			CreatedFirst:      true,
 			AllowedProjectIDs: projectIDs,
@@ -494,17 +499,10 @@ func registerIssuesHandlers(humaAPI huma.API, cfg httpd.Config) {
 			Meta:              metaFilters,
 			IssueScope:        httpd.IssueScopeFromContext(ctx),
 		}
-		hash := httpd.ListPageHash(cfg, "global-list", params)
-		params.After, err = pagination.Decode(in.Cursor, hash)
+		issues, page, err := httpd.ListGlobalCandidates(ctx, cfg, &params, in.Cursor, in.Limit)
 		if err != nil {
-			return nil, api.NewError(400, "validation", err.Error(), "", nil)
+			return nil, err
 		}
-		issues, err := cfg.DB.ListAllIssues(ctx, params)
-		if err != nil {
-			return nil, httpd.InternalAPIError(err)
-		}
-
-		issues, page := httpd.PageBoundary(issues, in.Limit, hash, true)
 		if in.IncludeTotal {
 			count, countErr := cfg.DB.CountAllIssues(ctx, params)
 			if countErr != nil {

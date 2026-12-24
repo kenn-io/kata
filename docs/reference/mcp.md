@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # Model Context Protocol server
@@ -1081,6 +1081,8 @@ install or update, database migrations and cutovers, and raw internal
 replication endpoints remain CLI or operator workflows.
 
 ## Native inbox events
+
+HTTP clients can also [read and watch one recipient's inbox](http-api.md#inbox-reads-and-events).
 
 The daemon owns MCP Events. Enable it with `[mcp_events] enabled = true` in
 the daemon configuration (see [MCP Events](configuration.md#mcp-events)). Once

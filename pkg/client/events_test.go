@@ -20,6 +20,9 @@ func eventsServer(t *testing.T, body string) (*Client, <-chan *http.Request) {
 	requests := make(chan *http.Request, 4)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests <- r.Clone(r.Context())
+		if strings.HasPrefix(body, "event: inbox.") {
+			w.Header().Set("Kata-Inbox-Stream", "1")
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, body)
 	}))
@@ -115,6 +118,14 @@ func TestEventsOmitsCursorAndScopeByDefault(t *testing.T) {
 	req := <-requests
 	assert.Empty(t, req.Header.Get("Last-Event-ID"))
 	assert.False(t, req.URL.Query().Has("project_id"))
+}
+
+func TestEventsSendsInboxRecipient(t *testing.T) {
+	api, requests := eventsServer(t, "event: inbox.changed\ndata: {}\n\n")
+	events, _ := collectEvents(t, api, EventsOptions{For: "coordinator/reviewer"})
+	require.Len(t, events, 1)
+	assert.Equal(t, "inbox.changed", events[0].Type)
+	assert.Equal(t, "coordinator/reviewer", (<-requests).URL.Query().Get("for"))
 }
 
 // lowerEventCap makes a frame of a few hundred bytes count as oversized.
@@ -239,4 +250,11 @@ func TestEventsReportsAnHTTPErrorStatus(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Equal(t, http.StatusUnauthorized, StatusCode(err))
+}
+
+func TestEventsRejectsUnsupportedInbox(t *testing.T) {
+	api, _ := eventsServer(t, "event: issue.created\ndata: {}\n\n")
+	events, err := collectEvents(t, api, EventsOptions{For: "reader"})
+	require.Empty(t, events)
+	require.ErrorContains(t, err, "inbox")
 }

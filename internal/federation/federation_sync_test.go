@@ -461,7 +461,8 @@ func TestSyncFederationOnceAdvancesAcrossIncompleteBaselineLinkPage(t *testing.T
 }
 
 func TestSyncFederationOnceHandlesResetRequired(t *testing.T) {
-	ctx := t.Context()
+	wakes := 0
+	ctx := db.WithFederationProjectionWake(t.Context(), func() { wakes++ })
 	spoke := testenv.New(t)
 	project, err := spoke.DB.CreateProject(ctx, "hub")
 	require.NoError(t, err)
@@ -514,6 +515,7 @@ func TestSyncFederationOnceHandlesResetRequired(t *testing.T) {
 		HubProjectID: 42,
 	})
 	require.NoError(t, err)
+	assert.Equal(t, 1, wakes, "the committed reset wakes even when repoll is empty")
 	assert.Equal(t, 2, polls, "reset should refresh metadata and re-poll from the new horizon")
 	status := requireFederationSyncStatus(t, spoke.DB, project.ID)
 	assertStatusTimeSet(t, status.LastPullStartedAt)
@@ -528,7 +530,8 @@ func TestSyncFederationOnceHandlesResetRequired(t *testing.T) {
 }
 
 func TestSyncFederationOnceErrorsWhenResetStillRequiredAfterRefresh(t *testing.T) {
-	ctx := t.Context()
+	wakes := 0
+	ctx := db.WithFederationProjectionWake(t.Context(), func() { wakes++ })
 	spoke := testenv.New(t)
 	project, err := spoke.DB.CreateProject(ctx, "hub")
 	require.NoError(t, err)
@@ -575,6 +578,7 @@ func TestSyncFederationOnceErrorsWhenResetStillRequiredAfterRefresh(t *testing.T
 	})
 
 	require.ErrorIs(t, err, ErrFederationResetRequired)
+	assert.Equal(t, 1, wakes, "the committed reset wakes even when repoll fails")
 	assert.Equal(t, 2, polls)
 	status := requireFederationSyncStatus(t, spoke.DB, project.ID)
 	assertStatusTimeSet(t, status.LastPullStartedAt)

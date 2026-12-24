@@ -209,12 +209,13 @@ func loadInbox(cmd *cobra.Command, recipient string, allProjects bool) ([]inboxR
 		if invalidTeammate && !cli.Flags.Quiet {
 			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: ignored invalid notification teammate on %s\n", textsafe.Line(ref))
 		}
+		currentHandle := ""
 		if value.Kind != "" && value.Re != "" && issue.ProjectID > 0 {
 			response, callErr := apiClient.ShowIssueWithResponse(ctx, &generated.ShowIssueRequestOptions{
 				PathParams: &generated.ShowIssuePath{ProjectID: issue.ProjectID, Ref: issue.ShortID},
 				Query:      &generated.ShowIssueQuery{Thread: new(value.Re)},
 			})
-			currentHandle := value.Re
+			currentHandle = value.Re
 			var refreshErr error
 			if response == nil {
 				refreshErr = cli.ExternalCLITransportError(response, callErr)
@@ -241,16 +242,9 @@ func loadInbox(cmd *cobra.Command, recipient string, allProjects bool) ([]inboxR
 			if refreshErr != nil && !cli.Flags.Quiet {
 				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: could not refresh notification on %s; using comment UID\n", textsafe.Line(ref))
 			}
-			from := value.From
-			if value.Teammate != "" {
-				from += "/" + value.Teammate
-			}
-			note := "latest: " + value.Kind + " " + currentHandle + " by " + from
-			if !strings.HasPrefix(value.Message, "latest: ") {
-				note += ": " + value.Message
-			}
-			value.Message = note
 		}
+		value = notification.FormatInboxReply(value, currentHandle)
+
 		requests = append(requests, inboxRequest{
 			Ref: ref, Project: project, Title: issue.Title, From: value.From, Teammate: value.Teammate, Message: value.Message, Re: value.Re, Kind: value.Kind, Broadcast: value.Broadcast,
 		})

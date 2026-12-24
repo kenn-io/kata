@@ -30,7 +30,7 @@ func TestScopedCommentReplyTargetReparentedDuringProjectionFailsBufferedResponse
 
 	// Show and edit responses are buffered. Registering the retained target
 	// lets the response guard reject it after the target leaves the subtree.
-	err = validateScopedResponse(ctx, store, *principal.Scope)
+	err = ValidateScopedResponse(ctx, store, *principal.Scope)
 	var apiErr *api.APIError
 	require.ErrorAs(t, err, &apiErr)
 	require.Equal(t, 404, apiErr.Status)
