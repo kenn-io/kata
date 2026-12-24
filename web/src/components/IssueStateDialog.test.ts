@@ -384,7 +384,7 @@ describe('IssueStateDialog', () => {
     const { dialog, search } = await openTargetPicker(searchReferences)
     const rows = await within(dialog).findAllByRole('option')
     expect(rows.map((row) => row.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
-      'Login fails on retry #bbbb · closed',
+      'Login fails on retry bbbb · closed',
       'Retry never ends other#cccc',
     ])
     await fireEvent.keyDown(search(), { key: 'Escape' })
@@ -418,10 +418,11 @@ describe('IssueStateDialog', () => {
     )
     await fireEvent.mouseDown(await within(dialog).findByRole('option'))
     for (const modifier of [{ metaKey: true }, { ctrlKey: true }]) {
-      for (const isComposing of [true, false]) {
+      // Safari reports a composing key only by key code 229.
+      for (const composing of [{ isComposing: true }, { keyCode: 229 }, {}]) {
         await open()
         await within(dialog).findByRole('option')
-        await fireEvent.keyDown(search(), { key: 'Enter', isComposing, ...modifier })
+        await fireEvent.keyDown(search(), { key: 'Enter', ...composing, ...modifier })
       }
     }
     expect(onCloseIssue).not.toHaveBeenCalled()

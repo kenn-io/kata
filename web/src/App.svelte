@@ -934,8 +934,8 @@
       }
     }
     const result = await readUIReferences({
-      ...(uid ? { issue_uid: [uid] } : { q: query }),
-      limit: 200,
+      ...(uid ? { issue_uid: [uid] } : { q: ref }),
+      limit: project ? 200 : 20,
     })
     if (stale()) return []
     if (result.status !== 200) throw new Error('task search failed')

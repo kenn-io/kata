@@ -43,7 +43,7 @@
         .filter((task) => task.qualified_id !== qualifiedId)
         .sort((a, b) => rank(a) - rank(b))
         .map((task) => {
-          const id = task.project_name === project ? `#${task.short_id}` : task.qualified_id
+          const id = task.project_name === project ? task.short_id : task.qualified_id
           return {
             name: task.qualified_id,
             label: task.title,

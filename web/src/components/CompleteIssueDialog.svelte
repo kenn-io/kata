@@ -2,7 +2,7 @@
   // The completion form shared by the issue detail and the board. Closing
   // asserts the work is complete, so every close carries a reason, plus the
   // note and evidence that reason needs.
-  import { Button, Card, RadioGroup } from '@kenn-io/kit-ui'
+  import { Button, Card, isComposingKey, RadioGroup } from '@kenn-io/kit-ui'
   import type { UIIssueReference } from '../lib/api/generated'
   import type { KataTaskCloseRequest } from '../lib/kata/types'
   import Modal from './Modal.svelte'
@@ -198,7 +198,7 @@
   function handleCompleteKeydown(event: KeyboardEvent): void {
     // The target picker takes its own Enter, and an input method owns it
     // while composing.
-    if (event.defaultPrevented || event.isComposing) return
+    if (event.defaultPrevented || isComposingKey(event)) return
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
       event.preventDefault()
       void completeIssue()

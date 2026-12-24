@@ -7024,6 +7024,7 @@ describe('App', () => {
     }
     const projects = new Set<string | null>()
     const limits = new Set<string | null>()
+    const queries = new Set<string | null>()
     stubShortLink(
       (target) => {
         const ref = target.searchParams.get('ref') ?? ''
@@ -7040,6 +7041,7 @@ describe('App', () => {
         if (target.searchParams.get('issue_uid') === uid)
           return Response.json(match('bbbb', 'Login fails on retry'))
         const q = target.searchParams.get('q')
+        queries.add(q)
         if (q === 'nothing') return Response.json({ issues: [] })
         return Response.json(match('bbxx', `Text match for ${q}`))
       },
@@ -7064,14 +7066,23 @@ describe('App', () => {
       await paste('nothing')
       await within(dialog).findByText('No matching tasks')
     }
-    await paste('demo#bb')
+    await paste(' demo#bb ')
     await text('demo#bb')
+    expect(queries).toContain('demo#bb')
+    expect(queries).not.toContain(' demo#bb ')
     await paste('older')
     await text('older')
     await paste('broken')
     await within(dialog).findByRole('alert')
     expect([...projects]).toEqual(['example-project'])
     expect([...limits]).toEqual(['200'])
+
+    // Link search keeps the short list.
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    limits.clear()
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Search tasks: Find task' }))
+    await waitFor(() => expect([...limits]).toEqual(['20']))
   })
 
   it('replaces the shell with a visible version mismatch after guarded recovery fails', async () => {
