@@ -77,9 +77,10 @@ func daemonLifecycle(t *testing.T) func(*testing.T, string) *daemonLifecycleFixt
 	overlayPath := filepath.Join(t.TempDir(), "overlay.json")
 	require.NoError(t, os.WriteFile(overlayPath, overlay, 0600))
 	binaries := map[string]string{
-		"v0.1.0":  kataTestBinary(t, "v0.1.0"),
-		"v0.2.0":  testBinary(t, "kata-v0.2.0-future-setting", "-buildvcs=false", "-overlay="+overlayPath, "-ldflags", "-X go.kenn.io/kata/internal/version.Version=v0.2.0", "go.kenn.io/kata/cmd/kata"),
-		"browser": testBinary(t, "kata-browser-fixture", "-buildvcs=false", "-tags=kata_browser_fixture", "go.kenn.io/kata/cmd/kata"),
+		"v0.1.0": kataTestBinary(t),
+		// The fixture tag keeps the settings helper from finding an embedding
+		// service on the host.
+		"v0.2.0": testBinary(t, "kata-v0.2.0-future-setting", "-buildvcs=false", "-tags=kata_browser_fixture", "-overlay="+overlayPath, "-ldflags", "-X go.kenn.io/kata/internal/version.Version=v0.2.0", "go.kenn.io/kata/cmd/kata"),
 	}
 	childEnv := daemonLifecycleEnvironment(t)
 	workspace := t.TempDir()
@@ -98,7 +99,7 @@ func daemonLifecycle(t *testing.T) func(*testing.T, string) *daemonLifecycleFixt
 		// existing daemon binary really must be replaced.
 		original := binaries["v0.1.0"]
 		if scenario == "settings helper exit" {
-			original = binaries["browser"]
+			original = binaries["v0.2.0"]
 		}
 		copyTestExecutable(t, original, binary)
 		env := append(append([]string(nil), childEnv...), "KATA_HOME="+home, "KATA_DB="+filepath.Join(home, "kata.db"), "KATA_WORKSPACE="+workspace, "KATA_AUTHOR=user-a")

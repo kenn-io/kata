@@ -67,10 +67,10 @@ func TestIssueScopedRestoredLinkResetsPollAndSSE(t *testing.T) {
 			defer func() { _ = stream.Body.Close() }()
 			frame, ok := newSSEFramer(stream.Body).Next(t, 2*time.Second)
 			require.True(t, ok)
-			require.Equal(t, "sync.reset_required", frame.event)
-			require.Equal(t, strconv.FormatInt(linkCursor, 10), frame.id)
-			require.NotContains(t, frame.data, hidden.UID)
-			require.NotRegexp(t, `\b`+hidden.ShortID+`\b`, frame.data)
+			require.Equal(t, "sync.reset_required", frame.Event)
+			require.Equal(t, strconv.FormatInt(linkCursor, 10), frame.ID)
+			require.NotContains(t, frame.Data, hidden.UID)
+			require.NotRegexp(t, `\b`+hidden.ShortID+`\b`, frame.Data)
 		})
 	}
 }
@@ -88,7 +88,7 @@ type scopedEnvelope struct {
 
 func TestIssueScopedEventsResetForHiddenInitialLinks(t *testing.T) {
 	for _, incoming := range []bool{false, true} {
-		t.Run(fmt.Sprintf("incoming=%t", incoming), func(t *testing.T) {
+		check := func(t *testing.T, filter string) {
 			env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 			project, err := env.DB.CreateProject(t.Context(), "example-project")
 			require.NoError(t, err)
@@ -98,7 +98,8 @@ func TestIssueScopedEventsResetForHiddenInitialLinks(t *testing.T) {
 			newScopedTokens(t, env, project, root)
 			afterID, err := env.DB.MaxEventID(t.Context())
 			require.NoError(t, err)
-			stream := openSSE(t, env, "after_id="+strconv.FormatInt(afterID, 10),
+			query := filter + "after_id=" + strconv.FormatInt(afterID, 10)
+			stream := openSSE(t, env, query,
 				http.Header{"Authorization": {"Bearer worker-token"}})
 			defer func() { _ = stream.Body.Close() }()
 			framer := newSSEFramer(stream.Body)
@@ -115,7 +116,7 @@ func TestIssueScopedEventsResetForHiddenInitialLinks(t *testing.T) {
 			}
 			require.NoError(t, json.Unmarshal(body, &created))
 			for _, path := range []string{"/api/v1/events", scopedProjectPath(project.ID, "events")} {
-				resp, body = envDoRaw(t, env, http.MethodGet, path+"?after_id="+strconv.FormatInt(afterID, 10), nil,
+				resp, body = envDoRaw(t, env, http.MethodGet, path+"?"+query, nil,
 					map[string]string{"Authorization": "Bearer worker-token"})
 				require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 				var polled api.PollEventsResponse
@@ -128,9 +129,14 @@ func TestIssueScopedEventsResetForHiddenInitialLinks(t *testing.T) {
 			}
 			frame, ok := framer.Next(t, 2*time.Second)
 			require.True(t, ok, "live stream must reset for the initial link")
-			require.Equal(t, "sync.reset_required", frame.event)
-			require.NotContains(t, frame.data, created.Issue.UID)
-		})
+			require.Equal(t, "sync.reset_required", frame.Event)
+			require.NotContains(t, frame.Data, created.Issue.UID)
+		}
+		for _, filter := range []string{"", "exclude_type=issue.&"} {
+			t.Run(fmt.Sprintf("incoming=%t/filtered=%t", incoming, filter != ""), func(t *testing.T) {
+				check(t, filter)
+			})
+		}
 	}
 }
 
@@ -208,13 +214,13 @@ func TestIssueScopedCompoundLinksResetPollAndSSE(t *testing.T) {
 			}
 			frame, ok := newSSEFramer(response.Body).Next(t, 2*time.Second)
 			require.True(t, ok)
-			require.Equal(t, "sync.reset_required", frame.event)
+			require.Equal(t, "sync.reset_required", frame.Event)
 			var reset api.EventReset
-			require.NoError(t, json.Unmarshal([]byte(frame.data), &reset))
+			require.NoError(t, json.Unmarshal([]byte(frame.Data), &reset))
 			require.Equal(t, mutation.Event.ID, reset.ResetAfterID)
-			require.NotContains(t, frame.data, root.UID)
-			require.NotContains(t, frame.data, first.UID)
-			require.NotContains(t, frame.data, second.UID)
+			require.NotContains(t, frame.Data, root.UID)
+			require.NotContains(t, frame.Data, first.UID)
+			require.NotContains(t, frame.Data, second.UID)
 		})
 	}
 }
@@ -306,10 +312,6 @@ func newScopedTokens(t *testing.T, env *testenv.Env, project db.Project, root db
 	require.NoError(t, err)
 }
 
-func scopedProjectPath(projectID int64, suffix string) string {
-	return "/api/v1/projects/" + strconv.FormatInt(projectID, 10) + "/" + suffix
-}
-
 func requireScopedEnvelopeRedacted(t *testing.T, event scopedEnvelope) {
 	t.Helper()
 	require.Empty(t, event.ContentHash, "scoped events must not carry content_hash")
@@ -347,9 +349,9 @@ func TestIssueScopedPollAndLiveSSEUseTypedProjection(t *testing.T) {
 	// as catch-up.
 	frame, ok := framer.Next(t, 2*time.Second)
 	require.True(t, ok, "live scoped stream should deliver the comment event")
-	require.Equal(t, "issue.commented", frame.event)
+	require.Equal(t, "issue.commented", frame.Event)
 	var liveEnvelope scopedEnvelope
-	require.NoError(t, json.Unmarshal([]byte(frame.data), &liveEnvelope))
+	require.NoError(t, json.Unmarshal([]byte(frame.Data), &liveEnvelope))
 	requireScopedEnvelopeRedacted(t, liveEnvelope)
 	var livePayload map[string]any
 	require.NoError(t, json.Unmarshal(liveEnvelope.Payload, &livePayload))
@@ -372,6 +374,18 @@ func TestIssueScopedPollAndLiveSSEUseTypedProjection(t *testing.T) {
 		requireScopedEnvelopeRedacted(t, event)
 	}
 	require.NotContains(t, string(body), "origin_instance_uid\":\"0")
+
+	t.Run("filtered poll advances past excluded comment", func(t *testing.T) {
+		resp, body := envDoRaw(t, env, http.MethodGet, "/api/v1/events?type=issue.&exclude_type=issue.com", nil, workerHeaders)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		var page api.PollEventsBody
+		require.NoError(t, json.Unmarshal(body, &page))
+		require.NotEmpty(t, page.Events)
+		for _, event := range page.Events {
+			require.Equal(t, "issue.created", event.Type)
+		}
+		require.Equal(t, liveEnvelope.EventID, page.NextAfterID)
+	})
 }
 
 // Claim 1 (tail): an in-scope event whose payload cannot be safely projected

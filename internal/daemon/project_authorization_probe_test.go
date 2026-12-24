@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -35,7 +36,7 @@ func TestOwnerClaimAuthorizationSkipsActorProjectFence(t *testing.T) {
 		Method: http.MethodPost, Path: "/api/v1/projects/{project_id}/issues/{ref}/lease/actions/acquire",
 	}})
 	var editErr error
-	handler := withProjectAuthorization(store, false, false, matcher, srv.noProjectDataRoutes,
+	handler := withProjectAuthorization(slog.Default(), store, false, false, matcher, srv.noProjectDataRoutes,
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ctx := claimRequestContext(r.Context(), claimPrincipal{OwnerAuthority: true})
 			title := "after"
@@ -98,7 +99,7 @@ func TestProjectAuthorizationSkipsProjectQueriesForHealthProbes(t *testing.T) {
 	for _, path := range []string{pathPing, pathHealth} {
 		t.Run(path, func(t *testing.T) {
 			store := &projectAuthorizationProbeStore{}
-			handler := withProjectAuthorization(store, true, false, selfAuthenticatedRouteMatcher{}, srv.noProjectDataRoutes, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			handler := withProjectAuthorization(slog.Default(), store, true, false, selfAuthenticatedRouteMatcher{}, srv.noProjectDataRoutes, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusNoContent)
 			}))
 			response := httptest.NewRecorder()
@@ -118,7 +119,7 @@ func TestProjectAuthorizationStillScopesOrdinaryAnonymousAPIRoutes(t *testing.T)
 	srv := NewServer(ServerConfig{})
 	t.Cleanup(func() { _ = srv.Close() })
 	store := &projectAuthorizationProbeStore{}
-	handler := withProjectAuthorization(store, true, false, selfAuthenticatedRouteMatcher{}, srv.noProjectDataRoutes, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	handler := withProjectAuthorization(slog.Default(), store, true, false, selfAuthenticatedRouteMatcher{}, srv.noProjectDataRoutes, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	response := httptest.NewRecorder()
@@ -183,7 +184,7 @@ func TestProjectAuthorizationOwnerSelectsTeamsRestrictedProjectForTransportRoute
 	}
 	srv := NewServer(ServerConfig{DB: store})
 	t.Cleanup(func() { _ = srv.Close() })
-	handler := withProjectAuthorization(
+	handler := withProjectAuthorization(slog.Default(),
 		store, false, false, srv.authPolicy.SelfAuthenticatedRoutes, srv.noProjectDataRoutes,
 		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if err := authorizeProjectTarget(r.Context(), project.UID); err != nil {

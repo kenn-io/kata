@@ -360,7 +360,8 @@ func (a *mcpEventsAuthorized) AuthorizeOccurrence(ctx context.Context, o mcpeven
 
 // LifecycleMayChangeInbox reads the issue under the same visibility as
 // AuthorizeOccurrence and reports whether it holds a valid request for
-// recipient. Inbox reads apply the same parser. For a scoped credential every
+// recipient. A stale unblock notice still matches here even when the inbox
+// hides it. For a scoped credential every
 // visible lifecycle change counts: deleting or restoring a parent removes or
 // returns its descendants, and their requests, to the subtree.
 func (a *mcpEventsAuthorized) LifecycleMayChangeInbox(ctx context.Context, issueUID, recipient string) (bool, error) {

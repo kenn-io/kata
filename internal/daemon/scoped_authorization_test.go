@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -29,7 +30,7 @@ func TestScopedPrincipalTransactionFenceRejectsRevocationBeforeFirstWrite(t *tes
 		Storage: store, entered: make(chan struct{}), release: make(chan struct{}),
 	}
 	mutationErr := make(chan error, 1)
-	handler := withScopedPrincipalRevalidation(gated, http.HandlerFunc(
+	handler := withScopedPrincipalRevalidation(slog.Default(), gated, http.HandlerFunc(
 		func(_ http.ResponseWriter, request *http.Request) {
 			_, _, createErr := gated.CreateComment(request.Context(), db.CreateCommentParams{
 				IssueID: root.ID, Body: "Must not land", Author: principal.Actor,
@@ -73,7 +74,7 @@ func TestScopedMutationRechecksTargetMembershipInsideTransaction(t *testing.T) {
 	root := createScopedAuthIssue(t, store, project.ID, "Root", nil)
 	child := createScopedAuthIssue(t, store, project.ID, "Child", &root)
 	ctx := withScopedAuthorizationTestPrincipal(t, store, project, root)
-	handler := withScopedPrincipalRevalidation(store, http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
+	handler := withScopedPrincipalRevalidation(slog.Default(), store, http.HandlerFunc(func(_ http.ResponseWriter, request *http.Request) {
 		require.NoError(t, authorizeIssueScopedIssue(request.Context(), store, child))
 		parent, err := store.ParentOf(t.Context(), child.ID)
 		require.NoError(t, err)

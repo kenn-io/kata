@@ -63,15 +63,15 @@ func TestMovedSnapshotReplyProjectScope(t *testing.T) {
 				require.Equal(t, http.StatusOK, response.StatusCode)
 				frame, ok := newSSEFramer(response.Body).Next(t, 2*time.Second)
 				require.True(t, ok)
-				require.Equal(t, strconv.FormatInt(moved.EventID, 10), frame.id)
+				require.Equal(t, strconv.FormatInt(moved.EventID, 10), frame.ID)
 				if visible {
-					require.Equal(t, "issue.moved", frame.event)
-					require.Contains(t, frame.data, comment.UID)
+					require.Equal(t, "issue.moved", frame.Event)
+					require.Contains(t, frame.Data, comment.UID)
 				} else {
-					require.Equal(t, "sync.reset_required", frame.event)
-					require.JSONEq(t, fmt.Sprintf(`{"event_id":%d,"reset_after_id":%d}`, moved.EventID, moved.EventID), frame.data)
-					require.NotContains(t, frame.data, comment.UID)
-					require.NotContains(t, frame.data, `reply_kind`)
+					require.Equal(t, "sync.reset_required", frame.Event)
+					require.JSONEq(t, fmt.Sprintf(`{"event_id":%d,"reset_after_id":%d}`, moved.EventID, moved.EventID), frame.Data)
+					require.NotContains(t, frame.Data, comment.UID)
+					require.NotContains(t, frame.Data, `reply_kind`)
 				}
 			})
 		}

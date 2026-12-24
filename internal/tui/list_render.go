@@ -46,6 +46,7 @@ type viewChrome struct {
 	moveStep      moveStep         // the Move form step, for its footer
 	deleteHidden  bool             // the connected credentials cannot delete
 	moveHidden    bool             // move is not on offer (credentials, saved context, or a pending lookup)
+	writesHidden  bool             // the connected credentials cannot write
 	daemonSearch  daemonSearchHint // the search bar can ask the daemon (one project in scope)
 	statusOnInfo  bool             // the info line draws the list's status (full list, or split with list focus)
 }
@@ -215,24 +216,6 @@ func titleBarLeft(sc scope) string {
 		return "Project: —"
 	}
 	return "Project: " + clean
-}
-
-// titleBarRight is the brand + version cluster pinned to the right
-// of the title bar. Version is omitted (gracefully) on builds that
-// didn't stamp it so the right side is just the brand.
-func titleBarRight(version, daemon string) string {
-	parts := []string{}
-	cleanDaemon := sanitizeForLine(daemon)
-	if cleanDaemon != "" {
-		parts = append(parts, "Daemon: "+cleanDaemon)
-	}
-	brand := "kata カタ"
-	if version == "" {
-		parts = append(parts, brand)
-		return strings.Join(parts, " · ")
-	}
-	parts = append(parts, brand, version)
-	return strings.Join(parts, " · ")
 }
 
 func firstDaemonLabel(labels []string) string {

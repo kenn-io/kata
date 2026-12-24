@@ -19,16 +19,16 @@ func TestLeaveFederationReplicaRelayPendingPushNamesBridgeDisconnect(t *testing.
 	t.Setenv("KATA_HOME", t.TempDir())
 	hub := newBridgeHubFixture(t)
 	store := openReplicaServiceStore(t)
-	local := newBridgeLocalDaemon(t, store, hub.catalog(hub.root.server.URL))
-	code, _, raw := local.request(t, http.MethodPost, "/api/v1/federation/bridges", "", bridgeConnectBody(hub.root.private.Name, false), bridgeOwnerHeaders)
+	local := newBridgeLocalDaemon(t, store, hub.catalog(hub.root.Server.URL))
+	code, _, raw := local.Request(t, http.MethodPost, "/api/v1/federation/bridges", "", bridgeConnectBody(hub.root.Private.Name, false), bridgeOwnerHeaders)
 	require.Equal(t, http.StatusOK, code, string(raw))
-	project, err := store.ProjectByUID(t.Context(), hub.root.private.UID)
+	project, err := store.ProjectByUID(t.Context(), hub.root.Private.UID)
 	require.NoError(t, err)
 	_, _, err = store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Never acknowledged by the hub", Author: "local-member"})
 	require.NoError(t, err)
 
 	for _, prepare := range []bool{false, true} {
-		code, _, raw = local.request(t, http.MethodPost, fmt.Sprintf("/api/v1/federation/replicas/%d/actions/leave", project.ID), "", map[string]any{"disposition": "detach", "actor": "local-member", "prepare": prepare}, bridgeOwnerHeaders)
+		code, _, raw = local.Request(t, http.MethodPost, fmt.Sprintf("/api/v1/federation/replicas/%d/actions/leave", project.ID), "", map[string]any{"disposition": "detach", "actor": "local-member", "prepare": prepare}, bridgeOwnerHeaders)
 		require.Equal(t, http.StatusConflict, code, string(raw))
 		var failure struct {
 			Error struct {
@@ -42,7 +42,7 @@ func TestLeaveFederationReplicaRelayPendingPushNamesBridgeDisconnect(t *testing.
 	}
 	_, err = store.FederationBindingByProject(t.Context(), project.ID)
 	require.NoError(t, err, "a refused leave keeps the binding")
-	_, found, err := config.DefaultFederationCredentialStore().FederationCredential(t.Context(), hub.root.private.UID)
+	_, found, err := config.DefaultFederationCredentialStore().FederationCredential(t.Context(), hub.root.Private.UID)
 	require.NoError(t, err)
 	require.True(t, found, "a refused leave keeps the credential")
 }

@@ -1,11 +1,13 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"sort"
@@ -113,6 +115,14 @@ func parseMetaFilters(raw []string) ([]db.MetaFilter, error) {
 	return out, nil
 }
 
+func validateOptionalOwner(owner *string) error {
+	if owner == nil || *owner == "" {
+		return nil
+	}
+	_, err := parseOwner(*owner)
+	return err
+}
+
 func validateIssueTitle(title string) error {
 	if strings.TrimSpace(title) == "" {
 		return api.NewError(400, "validation",
@@ -186,6 +196,15 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err := validateIssueTitle(in.Body.Title); err != nil {
 			return nil, err
 		}
+		if err := validateOptionalOwner(in.Body.Owner); err != nil {
+			return nil, err
+		}
+		reportLookalikes := in.Body.Lookalikes == "report"
+		if reportLookalikes && in.Body.ForceNew {
+			return nil, api.NewError(400, "validation",
+				"force_new and lookalikes=report are mutually exclusive",
+				"drop force_new to create the issue and get its look-alikes", nil)
+		}
 
 		// Hold one backend-wide project/key lock across lookup and commit. A
 		// daemon-local mutex is insufficient for PostgreSQL because several
@@ -226,9 +245,23 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		if err := requireFederatedLinkClaims(ctx, cfg, actor, linkTargets...); err != nil {
 			return nil, err
 		}
+		var lookalikes []api.LookalikeCandidate
 		if !in.Body.ForceNew {
-			if err := runLookalikeCheck(ctx, cfg, in, project.Name); err != nil {
+			matches, err := matchLookalikes(ctx, cfg, in)
+			if err != nil {
 				return nil, err
+			}
+			if reportLookalikes && len(matches) > 0 || slices.ContainsFunc(matches, lookalikeMatch.refuses) {
+				lookalikes, err = lookalikeCandidates(ctx, cfg, in.ProjectID, project.Name, matches)
+				if err != nil {
+					return nil, err
+				}
+				if !reportLookalikes {
+					return nil, api.NewError(409, "duplicate_candidates",
+						formatDuplicateMessage(len(lookalikes)),
+						"comment on an existing issue, or pass --force-new to create anyway",
+						map[string]any{"candidates": lookalikes})
+				}
 			}
 		}
 		var archivedTarget *db.LinkTargetArchivedError
@@ -264,7 +297,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 				"cannot link an issue to itself", "", nil)
 		case errors.Is(err, db.ErrLabelInvalid):
 			return nil, api.NewError(400, "validation",
-				"label must match charset [a-z0-9._:-] and length 1..64", "", nil)
+				db.InvalidLabelMessage, "", nil)
 		case errors.Is(err, db.ErrParentAlreadySet):
 			return nil, api.NewError(409, "parent_already_set",
 				"duplicate parent in initial links", "pass at most one parent link", nil)
@@ -285,6 +318,7 @@ func registerIssuesHandlers(humaAPI huma.API, cfg ServerConfig) {
 		out.Body.Issue = issue
 		out.Body.Event = projected
 		out.Body.Changed = true
+		out.Body.Lookalikes = lookalikes
 		return out, nil
 	}))
 
@@ -588,6 +622,9 @@ func editIssueHandler(cfg ServerConfig) func(context.Context, *api.EditIssueRequ
 				"choose one", nil)
 		}
 		if err := validatePriorityRange(in.Body.SetPriority); err != nil {
+			return nil, err
+		}
+		if err := validateOptionalOwner(in.Body.Owner); err != nil {
 			return nil, err
 		}
 		if in.Body.Title != nil {
@@ -1370,6 +1407,12 @@ func (c *projectNames) name(ctx context.Context, id int64) (string, error) {
 // linkPeerFor resolves a db.Issue into a fully-populated api.LinkPeer using a
 // per-request projectNames cache. Project and QualifiedID are always set.
 func linkPeerFor(ctx context.Context, names *projectNames, iss db.Issue) (api.LinkPeer, error) {
+	return linkPeerForLinked(ctx, names, db.LinkedIssue{
+		ID: iss.ID, UID: iss.UID, ProjectID: iss.ProjectID, ShortID: iss.ShortID, Status: iss.Status,
+	})
+}
+
+func linkPeerForLinked(ctx context.Context, names *projectNames, iss db.LinkedIssue) (api.LinkPeer, error) {
 	db.RecordIssueScopeTarget(ctx, iss.ID)
 	project, err := names.name(ctx, iss.ProjectID)
 	if err != nil {
@@ -1392,34 +1435,31 @@ func collectLinkPeers(
 	names *projectNames,
 	relationships map[int64]db.IssueRelationships,
 ) (map[int64]api.LinkPeer, error) {
-	cache := map[int64]api.LinkPeer{}
-	collect := func(id int64) error {
-		if _, ok := cache[id]; ok {
-			return nil
-		}
-		peerIss, err := store.IssueByID(ctx, id)
-		if err != nil {
-			return err
-		}
-		lp, err := linkPeerFor(ctx, names, peerIss)
-		if err != nil {
-			return err
-		}
-		cache[id] = lp
-		return nil
-	}
+	wanted := map[int64]struct{}{}
 	for _, rel := range relationships {
-		for _, family := range [][]int64{rel.Blocks, rel.BlockedBy, rel.Related} {
-			for _, id := range family {
-				if err := collect(id); err != nil {
-					return nil, err
-				}
-			}
+		for _, id := range slices.Concat(rel.Blocks, rel.BlockedBy, rel.Related) {
+			wanted[id] = struct{}{}
 		}
 		if rel.ParentIssueID != nil {
-			if err := collect(*rel.ParentIssueID); err != nil {
-				return nil, err
-			}
+			wanted[*rel.ParentIssueID] = struct{}{}
+		}
+	}
+	ids := slices.Sorted(maps.Keys(wanted))
+	issues, err := store.LinkedIssuesByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	cache := make(map[int64]api.LinkPeer, len(ids))
+	for _, id := range ids {
+		issue, ok := issues[id]
+		if !ok {
+			// The peer was purged, or moved out of the caller's projects, after
+			// the relationships were read.
+			return nil, db.ErrNotFound
+		}
+		cache[id], err = linkPeerForLinked(ctx, names, issue)
+		if err != nil {
+			return nil, err
 		}
 	}
 	return cache, nil
@@ -1451,6 +1491,34 @@ func hydrateIssueOuts(ctx context.Context, store db.Storage, defaultTimezone str
 	if err != nil {
 		return nil, err
 	}
+	// A limited caller's counts come from the child rows, because the check
+	// before release covers those rows and not the earlier counts. A caller
+	// without limits keeps the counts.
+	children := map[int64][]db.LinkedIssue{}
+	if scoped || accessControlled(ctx) {
+		parentIDs := slices.DeleteFunc(slices.Clone(ids), func(id int64) bool {
+			return relationships[id].Children.Total == 0
+		})
+		children, err = store.LinkedChildrenByIssues(ctx, parentIDs)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range parentIDs {
+			rel := relationships[id]
+			rel.Children = db.ChildCounts{}
+			for _, child := range children[id] {
+				if _, ok := allowed[child.ID]; scoped && !ok {
+					continue
+				}
+				db.RecordIssueScopeTarget(ctx, child.ID)
+				rel.Children.Total++
+				if child.Status == "open" {
+					rel.Children.Open++
+				}
+			}
+			relationships[id] = rel
+		}
+	}
 	if scoped {
 		for _, issue := range issues {
 			rel := relationships[issue.ID]
@@ -1462,25 +1530,10 @@ func hydrateIssueOuts(ctx context.Context, store db.Storage, defaultTimezone str
 					rel.ParentIssueID = nil
 				}
 			}
-			children, err := store.ChildrenOfIssue(ctx, issue.ID)
-			if err != nil {
-				return nil, err
-			}
-			rel.Children = db.ChildCounts{}
-			for _, child := range children {
-				if _, ok := allowed[child.ID]; !ok {
-					continue
-				}
-				db.RecordIssueScopeTarget(ctx, child.ID)
-				rel.Children.Total++
-				if child.Status == "open" {
-					rel.Children.Open++
-				}
-			}
 			relationships[issue.ID] = rel
 		}
 	}
-	if err := authorizeHostChildProjects(ctx, store, issues, relationships); err != nil {
+	if err := authorizeHostChildProjects(ctx, issues, relationships, children); err != nil {
 		return nil, err
 	}
 	// Gather peer ids referenced by any relationship so we can resolve each
@@ -1533,20 +1586,16 @@ func hydrateIssueOuts(ctx context.Context, store db.Storage, defaultTimezone str
 // boundaries even though the list itself is project-scoped.
 func authorizeHostChildProjects(
 	ctx context.Context,
-	store db.Storage,
 	issues []db.Issue,
 	relationships map[int64]db.IssueRelationships,
+	children map[int64][]db.LinkedIssue,
 ) error {
 	projectIDs := make([]int64, 0)
 	for _, issue := range issues {
 		if relationships[issue.ID].Children.Total == 0 {
 			continue
 		}
-		children, err := store.ChildrenOfIssue(ctx, issue.ID)
-		if err != nil {
-			return err
-		}
-		for _, child := range children {
+		for _, child := range children[issue.ID] {
 			projectIDs = appendUniqueInt64(projectIDs, child.ProjectID)
 		}
 	}
@@ -1733,29 +1782,72 @@ func tryIdempotencyMatch(ctx context.Context, cfg ServerConfig, in *api.CreateIs
 	return fp, out, nil
 }
 
-// runLookalikeCheck scores exact full-title matches and SearchFTSAny results
+// lookalikeMatch is an existing issue the create look-alike check matched.
+type lookalikeMatch struct {
+	issue      db.Issue
+	score      float64
+	exactTitle bool
+}
+
+// refuses reports whether the match stops a create. Recurring work reuses the
+// title of a closed issue, so a closed match needs similar text as well.
+func (m lookalikeMatch) refuses() bool {
+	return m.issue.Status != "closed" || m.score >= similarity.Threshold
+}
+
+// matchLookalikes scores exact full-title matches and SearchFTSAny results
 // over the scorer's 500-code-point title and body prefixes. OR retrieval keeps
-// near-duplicates that differ by a token. A score at or above 0.7 returns a
-// 409 duplicate_candidates error; nil means proceed. Spec §3.7.
-func runLookalikeCheck(ctx context.Context, cfg ServerConfig, in *api.CreateIssueRequest, projectName string) error {
-	q := similarity.LookalikeQuery(in.Body.Title, in.Body.Body)
+// near-duplicates that differ by a token. An issue matches when
+// similarity.SameTitle holds for its title and the new one, or when its score
+// is at or above 0.7; with lookalike_body=ignore the score is the title
+// overlap alone. Matches come back highest score first, then most recently
+// updated; nil when nothing matched. Spec §3.7.
+func matchLookalikes(ctx context.Context, cfg ServerConfig, in *api.CreateIssueRequest) ([]lookalikeMatch, error) {
+	// A duplicate refusal itself discloses an issue. Check only the project
+	// being searched, keeping the create's scope and transaction fence intact.
+	if host, ok := ctx.Value(hostAccessStateContextKey{}).(*hostAccessState); ok {
+		policy, ok := hostOperationPolicy("listIssues")
+		if !ok {
+			return nil, hostAccessError(ctx, nil, "access decision unavailable")
+		}
+		read := host.request
+		read.Operation = HostOperation{
+			ID: "listIssues", Method: http.MethodGet, Path: "/api/v1/projects/{project_id}/issues",
+			PathParams: map[string]string{"project_id": strconv.FormatInt(in.ProjectID, 10)},
+			ProjectIDs: []int64{in.ProjectID}, Policy: policy,
+		}
+		if _, err := host.controller.Authorize(ctx, read); errors.Is(err, ErrHostAccessDenied) {
+			return nil, nil
+		} else if err != nil {
+			return nil, hostAccessError(ctx, err, "access decision unavailable")
+		}
+	}
+	// lookalike_body=ignore: the caller's body is fixed text shared by its
+	// other issues, so it takes no part in retrieval or scoring.
+	ignoreBody := in.Body.LookalikeBody == "ignore"
+	body := in.Body.Body
+	if ignoreBody {
+		body = ""
+	}
 	candidates, err := cfg.DB.SearchFTSAny(ctx, db.SearchFTSParams{
-		ProjectID: in.ProjectID, Query: q, TitleQuery: similarity.TitlePrefix(in.Body.Title), TitleBody: in.Body.Body, Limit: 20, IssueScope: issueScopeFromContext(ctx),
+		ProjectID: in.ProjectID, Query: similarity.LookalikeQuery(in.Body.Title, body),
+		TitleQuery: similarity.TitlePrefix(in.Body.Title), TitleBody: body, TitleOnly: ignoreBody,
+		Limit: 20, ExcludeLabels: in.Body.LookalikeExcludeLabels, IssueScope: issueScopeFromContext(ctx),
 	})
 	if err != nil {
-		return internalAPIError(err)
+		return nil, internalAPIError(err)
 	}
-	matched := []map[string]any{}
+	var matched []lookalikeMatch
 	addMatch := func(issue db.Issue) {
-		score := similarity.Score(in.Body.Title, in.Body.Body, issue.Title, issue.Body)
-		if score >= similarity.Threshold {
-			matched = append(matched, map[string]any{
-				"uid":          issue.UID,
-				"short_id":     issue.ShortID,
-				"qualified_id": qualifiedID(projectName, issue.ShortID),
-				"title":        issue.Title,
-				"score":        score,
-			})
+		var score float64
+		if ignoreBody {
+			score = similarity.TitleScore(in.Body.Title, issue.Title)
+		} else {
+			score = similarity.Score(in.Body.Title, in.Body.Body, issue.Title, issue.Body)
+		}
+		exactTitle := similarity.SameTitle(in.Body.Title, issue.Title)
+		if exactTitle || score >= similarity.Threshold {
+			matched = append(matched, lookalikeMatch{issue: issue, score: score, exactTitle: exactTitle})
 		}
 	}
 	seen := make(map[string]bool, len(candidates))
@@ -1768,10 +1860,10 @@ func runLookalikeCheck(ctx context.Context, cfg ServerConfig, in *api.CreateIssu
 	if len(matched) < 20 && (len(candidates) == 20 || !titleHasWord) {
 		exact, err := cfg.DB.ListIssues(ctx, db.ListIssuesParams{
 			ProjectID: in.ProjectID, ExactTitle: in.Body.Title, Limit: 20,
-			ShortestBodyFirst: true, IssueScope: issueScopeFromContext(ctx),
+			ShortestBodyFirst: true, ExcludeLabels: in.Body.LookalikeExcludeLabels, IssueScope: issueScopeFromContext(ctx),
 		})
 		if err != nil {
-			return internalAPIError(err)
+			return nil, internalAPIError(err)
 		}
 		for _, issue := range exact {
 			if !seen[issue.UID] {
@@ -1782,13 +1874,74 @@ func runLookalikeCheck(ctx context.Context, cfg ServerConfig, in *api.CreateIssu
 			}
 		}
 	}
-	if len(matched) == 0 {
-		return nil
+	slices.SortStableFunc(matched, func(a, b lookalikeMatch) int {
+		return cmp.Or(cmp.Compare(b.score, a.score), b.issue.UpdatedAt.Compare(a.issue.UpdatedAt))
+	})
+	return matched, nil
+}
+
+// lookalikeCloseMessageRunes bounds the close prose a candidate carries.
+const lookalikeCloseMessageRunes = 160
+
+// lookalikeCandidates builds the candidate list a create returns for its
+// look-alike matches. Labels, lease holders and close messages are read once
+// for the whole list. For restricted callers, the shared notification filter
+// can still check access to each distinct issue referenced by reply metadata.
+func lookalikeCandidates(ctx context.Context, cfg ServerConfig, projectID int64, projectName string, matches []lookalikeMatch) ([]api.LookalikeCandidate, error) {
+	candidates := make([]api.LookalikeCandidate, len(matches))
+	ids := make([]int64, len(matches))
+	var closedUIDs []string
+	for i, m := range matches {
+		candidates[i] = api.LookalikeCandidate{
+			IssueRef: issueRefFromDB(m.issue, projectName), Score: m.score, ExactTitle: m.exactTitle,
+			Metadata: db.JSONBlob("{}"), Labels: []string{},
+		}
+		ids[i] = m.issue.ID
+		if m.issue.Status == "closed" {
+			closedUIDs = append(closedUIDs, m.issue.UID)
+		}
 	}
-	return api.NewError(409, "duplicate_candidates",
-		formatDuplicateMessage(matched),
-		"comment on an existing issue, or pass --force-new to create anyway",
-		map[string]any{"candidates": matched})
+	// Embedded hosts that allowed the lookup get only the scored reference.
+	if hostAccessGoverns(ctx) {
+		return candidates, nil
+	}
+	labels, err := cfg.DB.LabelsByIssues(ctx, projectID, ids)
+	if err != nil {
+		return nil, internalAPIError(err)
+	}
+	// Leases exist only in hub and spoke projects, as on show.
+	var claims map[int64]db.IssueClaim
+	leased, err := showIssueClaimRelevant(ctx, cfg.DB, projectID)
+	if err != nil {
+		return nil, internalAPIError(err)
+	}
+	if leased {
+		if claims, err = cfg.DB.LiveClaimsByIssues(ctx, projectID, ids); err != nil {
+			return nil, internalAPIError(err)
+		}
+	}
+	// Close prose is history content. A caller with restricted reads may not
+	// see every event of an issue, so it gets no close message.
+	var closeMessages map[string]string
+	if len(closedUIDs) > 0 && !notificationReadRestricted(ctx) {
+		if closeMessages, err = cfg.DB.EffectiveCloseMessages(ctx, projectID, closedUIDs); err != nil {
+			return nil, internalAPIError(err)
+		}
+	}
+	now := time.Now().UTC()
+	for i, m := range matches {
+		candidate := &candidates[i]
+		candidate.ClosedReason, candidate.Owner, candidate.Metadata = m.issue.ClosedReason, m.issue.Owner, m.issue.Metadata
+		if issueLabels := labels[m.issue.ID]; issueLabels != nil {
+			candidate.Labels = issueLabels
+		}
+		candidate.CloseMessage = similarity.RunePrefix(closeMessages[m.issue.UID], lookalikeCloseMessageRunes)
+		// The read does not expire timed leases; one past its expiry is not held.
+		if claim, ok := claims[m.issue.ID]; ok && (claim.ClaimKind != "timed" || claim.ExpiresAt == nil || claim.ExpiresAt.After(now)) {
+			candidate.Holder = claim.Holder
+		}
+	}
+	return candidates, nil
 }
 
 // titleHasPortableToken accepts ASCII letters, digits, and spaces, with at
@@ -1803,8 +1956,7 @@ func titleHasPortableToken(title string) bool {
 
 // formatDuplicateMessage produces a singular/plural-aware human message for
 // the duplicate_candidates 409 response.
-func formatDuplicateMessage(matched []map[string]any) string {
-	n := len(matched)
+func formatDuplicateMessage(n int) string {
 	if n == 1 {
 		return "1 existing issue matches this title"
 	}

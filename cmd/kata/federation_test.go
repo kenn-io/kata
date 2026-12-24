@@ -2357,6 +2357,165 @@ func TestFederationLeaveUsesHubTokenEnv(t *testing.T) {
 	}
 }
 
+func TestFederationLeaveHubErrorWrapped(t *testing.T) {
+	cli := &cliError{Message: "hub error", Hint: "existing guidance"}
+	wrapped := fmt.Errorf("outer: %w", cli)
+	got := federationLeaveHubError(wrapped)
+	require.ErrorIs(t, got, wrapped)
+	assert.Contains(t, cli.Hint, "existing guidance")
+	assert.Equal(t, 1, strings.Count(cli.Hint, "--local-only"))
+}
+
+func TestFederationLeaveEnrollmentListNotFound(t *testing.T) {
+	resetFlags(t)
+	env := testenv.New(t)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/federation/enrollments" {
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"resource not found","hint":"\n hub diagnostic\nmore detail"}}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(hub.Close)
+	project := seedLeaveSpoke(t, env, "spoke-project", hub.URL, 42)
+	for _, tc := range []struct {
+		flag     string
+		explicit bool
+	}{
+		{flag: "", explicit: false},
+		{flag: " ", explicit: false},
+		{flag: "TEST_LEAVE_ADMIN_TOKEN", explicit: true},
+	} {
+		resetFlags(t)
+		args := []string{"--json", "federation", "leave", "--project", "spoke-project", "--yes"}
+		t.Setenv("TEST_LEAVE_ADMIN_TOKEN", "incorrect-token")
+		if tc.flag != "" {
+			args = append(args, "--hub-token-env", tc.flag)
+		}
+		_, err := runCmdOutput(t, env, args...)
+		require.Error(t, err)
+		var buf bytes.Buffer
+		emitErrorForMode(&buf, err, outputJSON, true)
+		got := parseErrorEnvelope(t, buf.Bytes())
+		assert.Equal(t, "not_found", got.Error.Kind)
+		assert.Equal(t, "hub refused the enrollment list (404): resource not found", got.Error.Message)
+		assert.Contains(t, got.Error.Hint, "hub diagnostic\nmore detail")
+		for _, mode := range []outputMode{outputHuman, outputAgent} {
+			var output bytes.Buffer
+			emitErrorForMode(&output, err, mode, true)
+			prefix := "hint:"
+			if mode == outputAgent {
+				prefix = "Hint:"
+			}
+			var hintLine string
+			for line := range strings.SplitSeq(output.String(), "\n") {
+				if strings.HasPrefix(line, prefix) {
+					hintLine = line
+				}
+			}
+			assert.Contains(t, hintLine, "rerun the same command with `--local-only`")
+			assert.Contains(t, hintLine, "administrator token")
+			assert.Contains(t, hintLine, "--local-only")
+			if !tc.explicit {
+				assert.Contains(t, hintLine, "--hub-token-env")
+			}
+			if mode == outputHuman {
+				assert.Contains(t, output.String(), "hub diagnostic\nmore detail")
+			}
+		}
+		assert.Contains(t, got.Error.Hint, "rerun the same command with `--local-only`")
+		assert.Contains(t, got.Error.Hint, "administrator token")
+		assert.Equal(t, 1, strings.Count(got.Error.Hint, "--local-only"))
+		if tc.explicit {
+			assert.NotContains(t, got.Error.Hint, "pass --hub-token-env")
+		} else {
+			assert.Contains(t, got.Error.Hint, "pass --hub-token-env")
+		}
+	}
+	_, err := env.DB.FederationBindingByProject(t.Context(), project.ID)
+	require.NoError(t, err)
+}
+
+func TestFederationLeaveRecoveryTargetsSelectedProject(t *testing.T) {
+	resetFlags(t)
+	env := testenv.New(t)
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":{"code":"not_found","message":"resource not found","hint":"diagnostic\n--local-only"}}`))
+	}))
+	t.Cleanup(hub.Close)
+	alpha := seedLeaveSpoke(t, env, "alpha", hub.URL, 42)
+	beta := seedLeaveSpoke(t, env, "beta", hub.URL, 43)
+	workspace := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, ".kata.toml"), []byte("version = 1\n[project]\nname = \"beta\"\n"), 0o600))
+	_, err := runCmdOutput(t, env, "--workspace", workspace, "federation", "leave", "alpha", "--delete", "--yes")
+	require.Error(t, err)
+	cli, ok := errors.AsType[*cliError](err)
+	require.True(t, ok)
+	assert.Contains(t, cli.Hint, "rerun the same command with `--local-only`")
+	assert.NotContains(t, cli.Hint, "kata federation leave alpha")
+	resetFlags(t)
+	_, err = runCmdOutput(t, env, "--workspace", workspace, "federation", "leave", "alpha", "--local-only", "--yes")
+	require.NoError(t, err)
+	_, err = env.DB.FederationBindingByProject(t.Context(), alpha.ID)
+	require.ErrorIs(t, err, db.ErrNotFound)
+	_, err = env.DB.FederationBindingByProject(t.Context(), beta.ID)
+	require.NoError(t, err)
+}
+
+func TestFederationLeaveEnrollmentListAuthErrors(t *testing.T) {
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusInternalServerError} {
+		for _, explicit := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%d/token=%t", status, explicit), func(t *testing.T) {
+				resetFlags(t)
+				env := testenv.New(t)
+				hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(status)
+					_, _ = w.Write([]byte(`{"error":{"code":"error","message":"hub error","hint":"diagnostic\n--local-only"}}`))
+				}))
+				t.Cleanup(hub.Close)
+				project := seedLeaveSpoke(t, env, "spoke-project", hub.URL, 42)
+				args := []string{"--json", "federation", "leave", "--project", "spoke-project", "--yes"}
+				if explicit {
+					t.Setenv("TEST_LEAVE_ADMIN_TOKEN", "incorrect-token")
+					args = append(args, "--hub-token-env", "TEST_LEAVE_ADMIN_TOKEN")
+				}
+				_, err := runCmdOutput(t, env, args...)
+				require.Error(t, err)
+				var buf bytes.Buffer
+				emitErrorForMode(&buf, err, outputJSON, true)
+				got := parseErrorEnvelope(t, buf.Bytes())
+				assert.Contains(t, got.Error.Hint, "rerun the same command with `--local-only`")
+				assert.Contains(t, got.Error.Hint, "diagnostic\n--local-only")
+				if status == http.StatusInternalServerError {
+					assert.Equal(t, "hub error", got.Error.Message)
+					assert.NotContains(t, got.Error.Hint, "administrator token")
+				} else {
+					assert.Equal(t, fmt.Sprintf("hub refused the enrollment list (%d): hub error", status), got.Error.Message)
+					assert.NotContains(t, got.Error.Hint, strconv.Itoa(status))
+					assert.Contains(t, got.Error.Hint, "administrator token")
+					assert.Equal(t, !explicit, strings.Contains(got.Error.Hint, "pass --hub-token-env"))
+				}
+				for _, mode := range []outputMode{outputHuman, outputAgent} {
+					var output bytes.Buffer
+					emitErrorForMode(&output, err, mode, true)
+					prefix := "hint:"
+					if mode == outputAgent {
+						prefix = "Hint:"
+					}
+					assert.Contains(t, output.String(), prefix+" rerun the same command with `--local-only`")
+					if mode == outputHuman {
+						assert.Contains(t, output.String(), "diagnostic\n--local-only")
+					}
+				}
+				_, err = env.DB.FederationBindingByProject(t.Context(), project.ID)
+				require.NoError(t, err)
+			})
+		}
+	}
+}
+
 // TestFederationLeaveAbortsOnEnrollmentUIDMismatch: when no active enrollment
 // matches this spoke's instance UID but project-scoped enrollment(s) for the
 // hub project are still active, "zero matches is success" would silently
@@ -2379,7 +2538,7 @@ func TestFederationLeaveAbortsOnEnrollmentUIDMismatch(t *testing.T) {
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "#7", "the surviving enrollment ID must be named")
-		assert.Contains(t, err.Error(), "--local-only")
+		assert.Contains(t, err.Error(), "rerun with --local-only")
 		assert.Empty(t, hub.revokedIDs, "a foreign-instance enrollment must not be auto-revoked")
 		_, bindErr := env.DB.FederationBindingByProject(ctx, project.ID)
 		require.NoError(t, bindErr, "binding must stay intact after the abort")
@@ -2430,10 +2589,10 @@ func TestFederationLeaveDeleteArchivesReplica(t *testing.T) {
 		ctx := t.Context()
 		const hubProjectID int64 = 42
 		hub, hubSrv := newFakeLeaveHub(t, env.DB.InstanceUID(), hubProjectID)
-		project := seedLeaveSpoke(t, env, "spoke-project", hubSrv.URL, hubProjectID)
+		project := seedLeaveSpoke(t, env, "spoke project", hubSrv.URL, hubProjectID)
 
 		out := requireCmdOutput(t, env, "federation", "leave",
-			"--project", "spoke-project", "--delete", "--yes")
+			"--project", "spoke project", "--delete", "--yes")
 
 		// Hub revoke happened before archive.
 		require.Equal(t, []int64{hub.enrollmentID}, hub.revokedIDs)
@@ -2444,7 +2603,7 @@ func TestFederationLeaveDeleteArchivesReplica(t *testing.T) {
 		archived, err := env.DB.ProjectByNameIncludingArchived(ctx, project.Name)
 		require.NoError(t, err)
 		require.NotNil(t, archived.DeletedAt, "project should be archived")
-		assert.Contains(t, out, "archived")
+		assert.Contains(t, out, fmt.Sprintf("kata projects restore id:%d", project.ID))
 	})
 
 	t.Run("open issue without force returns error", func(t *testing.T) {
@@ -3569,7 +3728,7 @@ func TestFederationEnrollCLISignedJoinBindsSpoke(t *testing.T) {
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("shell command requires a POSIX shell")
 	}
-	binary := kataTestBinary(t, "signed-join")
+	binary := kataTestBinary(t)
 	t.Setenv("KATA_AUTH_TOKEN", "admin-token")
 	t.Setenv("TEST_HUB_TOKEN", "admin-token")
 	var hubServer *daemon.Server

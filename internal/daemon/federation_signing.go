@@ -190,8 +190,8 @@ func (s *Server) withFederationSigning(next http.Handler, ingress bool) http.Han
 			var admission federationsigning.Admission
 			admission, err = s.cfg.FederationSigning.Verify(r, authorization.principal.EnrollmentID)
 			if err != nil {
-				if api.IsClientCanceled(ctx, err) {
-					api.WriteClientClosed(w)
+				if api.IsRequestCanceled(ctx, err) {
+					api.WriteRequestCanceled(ctx, w)
 					return
 				}
 				// Warm-up is not a signature fault: tell the spoke to retry
@@ -228,12 +228,12 @@ func (s *Server) withFederationSigning(next http.Handler, ingress bool) http.Han
 			// their native transaction fence through the cached authorization.
 			if !relayCleanup {
 				if _, err := s.cfg.DB.AuthorizeFederationToken(ctx, auth[len(authBearerPrefix):], route.projectID, authorization.capability); err != nil {
-					if api.IsClientCanceled(ctx, err) {
-						api.WriteClientClosed(w)
+					if api.IsRequestCanceled(ctx, err) {
+						api.WriteRequestCanceled(ctx, w)
 						return
 					}
 					if !errors.Is(err, db.ErrNotFound) {
-						api.WriteEnvelope(w, http.StatusInternalServerError, "internal", "internal error")
+						writeAuthorizationInternalError(s.cfg.logger(), w, r, "authorize federation token", err)
 						return
 					}
 					api.WriteEnvelope(w, http.StatusForbidden, "auth_invalid", "federation enrollment revoked")

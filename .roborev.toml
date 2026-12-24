@@ -237,7 +237,7 @@ that claim signed updates exist before signing is implemented.
 
 Releases are published by an external release process. This repository keeps
 the build and packaging definitions (`.goreleaser.yaml`, `cmd/release-artifacts`,
-`docker/release`, `docker-bake.hcl`), and `workflow-validation.yml` builds a
+`docker/release`, `docker-bake.hcl`), and `release-validation.yml` builds a
 GoReleaser snapshot in pull requests that touch them. Pushing a tag here
 publishes nothing. Flag a change that adds a local script or workflow that
 creates tags or publishes releases (`docs/development/packaging.md#release-ownership`). Renaming a

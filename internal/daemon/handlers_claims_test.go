@@ -379,6 +379,17 @@ func TestClaimAuthForceReleaseRejectsEnrollmentAndUsesAdminAuth(t *testing.T) {
 	})
 }
 
+func TestClaimStatusForSpokeRestoreAfterSoftDelete(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("admin-token"))
+	project, issue := createClaimHubIssue(t, env)
+	token := createClaimEnrollment(t, env, project.ID, federationTestSpokeUID, "claim")
+	_, _, _, err := env.DB.SoftDeleteIssue(t.Context(), issue.ID, "tester", "")
+	require.NoError(t, err)
+
+	resp, raw := envDoRaw(t, env, http.MethodGet, claimStatusPath(project.ID, issue.UID), nil, bearer(token.Token))
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+}
+
 func TestClaimAuthStatusReadsStillRequireAuthPolicyOrClaimEnrollment(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("admin-token"))
 	project, issue := createClaimHubIssue(t, env)
@@ -1239,65 +1250,6 @@ func TestPendingClaimUnixHubOfflineAcquireEnqueues(t *testing.T) {
 	assert.Equal(t, 1, n)
 }
 
-type claimResponseBody struct {
-	Granted    bool           `json:"granted"`
-	Pending    bool           `json:"pending"`
-	RequestUID string         `json:"request_uid"`
-	Holder     claimPrincipal `json:"holder"`
-	Claim      *claimOut      `json:"claim"`
-	Event      *struct {
-		Type    string `json:"type"`
-		Actor   string `json:"actor"`
-		Payload string `json:"payload"`
-	} `json:"event,omitempty"`
-}
-
-type claimStatusBody struct {
-	Held   bool           `json:"held"`
-	Holder claimPrincipal `json:"holder"`
-	Claim  *claimOut      `json:"claim"`
-	HubNow time.Time      `json:"hub_now"`
-}
-
-type claimPrincipal struct {
-	HolderInstanceUID string `json:"holder_instance_uid"`
-	Holder            string `json:"holder"`
-	ClientKind        string `json:"client_kind"`
-}
-
-type claimOut struct {
-	ClaimUID          string     `json:"claim_uid"`
-	IssueUID          string     `json:"issue_uid"`
-	Holder            string     `json:"holder"`
-	HolderInstanceUID string     `json:"holder_instance_uid"`
-	ClientKind        string     `json:"client_kind"`
-	Purpose           string     `json:"purpose"`
-	ClaimKind         string     `json:"claim_kind"`
-	ExpiresAt         *time.Time `json:"expires_at"`
-	ReleasedAt        *time.Time `json:"released_at"`
-	ReleaseReason     *string    `json:"release_reason"`
-	Revision          int64      `json:"revision"`
-	UpdatedAt         time.Time  `json:"updated_at"`
-}
-
-func createClaimHubIssue(t *testing.T, env *testenv.Env) (db.Project, db.Issue) {
-	t.Helper()
-	return createClaimHubIssueNamed(t, env, "hub")
-}
-
-func createClaimHubIssueNamed(t *testing.T, env *testenv.Env, name string) (db.Project, db.Issue) {
-	t.Helper()
-	ctx := t.Context()
-	project := createFederatedHubProject(t, env, name)
-	issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{
-		ProjectID: project.ID,
-		Title:     "claim target",
-		Author:    "tester",
-	})
-	require.NoError(t, err)
-	return project, issue
-}
-
 func createClaimHubIssueInDB(t *testing.T, store *sqlitestore.Store) (db.Project, db.Issue) {
 	t.Helper()
 	ctx := t.Context()
@@ -1396,25 +1348,6 @@ func setClaimBindingHubURL(t *testing.T, spoke *testenv.Env, projectID int64, hu
 	binding.HubURL = hubURL
 	_, err = spoke.DB.UpsertFederationBinding(t.Context(), binding)
 	require.NoError(t, err)
-}
-
-func createClaimEnrollment(
-	t *testing.T,
-	env *testenv.Env,
-	projectID int64,
-	spokeUID string,
-	capabilities string,
-) db.CreatedFederationEnrollment {
-	t.Helper()
-	created, err := env.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{
-		Token:            spokeUID + "-" + capabilities + "-token",
-		SpokeInstanceUID: spokeUID,
-		ProjectID:        &projectID,
-		Capabilities:     capabilities,
-		Actor:            "tester",
-	})
-	require.NoError(t, err)
-	return created
 }
 
 func claimPost(

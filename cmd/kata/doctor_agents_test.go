@@ -17,10 +17,7 @@ func TestDoctorSelectedWorkspace(t *testing.T) {
 	isolateAgentHookHomes(t)
 	_, workspace := doctorTestEnv(t)
 	t.Setenv("KATA_SERVER", "http://127.0.0.1:1")
-	binary := filepath.Join(t.TempDir(), executableName("kata"))
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".") //nolint:gosec // Builds this isolated package's test binary.
-	out, err := build.CombinedOutput()
-	require.NoError(t, err, string(out))
+	binary := kataTestBinary(t)
 	installCodexAgentFixture(t, "normal")
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, executableName("claude")), []byte("fixture"), 0700)) //nolint:gosec // Executable fixture in a temporary directory.

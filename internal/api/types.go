@@ -196,6 +196,7 @@ type AuthInfoOut struct {
 	Actor                 string         `json:"actor,omitempty"`
 	Scope                 *TokenScopeOut `json:"scope,omitempty"`
 	ExpiresAt             *time.Time     `json:"expires_at,omitempty"`
+	Access                string         `json:"access,omitempty" enum:"read,write"`
 	AllowedActions        []string       `json:"allowed_actions,omitempty"`
 	CloseRequiresEvidence bool           `json:"close_requires_evidence,omitempty,omitzero"`
 	TokenAuditRead        bool           `json:"token_audit_read,omitempty,omitzero"`
@@ -225,6 +226,7 @@ type CreateTokenRequest struct {
 		Scope            *TokenScopeIn `json:"scope,omitempty"`
 		ExpiresInSeconds int64         `json:"expires_in_seconds,omitempty"`
 		TeamUIDs         []string      `json:"team_uids,omitempty" maxItems:"256"`
+		Access           string        `json:"access,omitempty" enum:"read,write"`
 	}
 }
 
@@ -239,6 +241,7 @@ type TokenOut struct {
 	LastUsedAt *time.Time     `json:"last_used_at"`
 	RevokedAt  *time.Time     `json:"revoked_at"`
 	State      string         `json:"state" enum:"live,expired,revoked"`
+	Access     string         `json:"access" enum:"read,write"`
 }
 
 // CreateTokenResponse returns the plaintext token exactly once.
@@ -512,6 +515,10 @@ type ProjectNameHeader struct {
 // SetProjectName records the canonical project selected by the daemon.
 func (p *ProjectNameHeader) SetProjectName(name string) { p.ProjectName = name }
 
+// LookalikeOptionsAPIVersion is the first daemon API whose issue create
+// accepts lookalike_body, lookalike_exclude_labels and lookalikes.
+const LookalikeOptionsAPIVersion = "0.152.0"
+
 // CreateIssueRequest is POST /api/v1/projects/{id}/issues.
 //
 // IdempotencyKey is read from the Idempotency-Key HTTP header (spec §4.4).
@@ -530,6 +537,11 @@ type CreateIssueRequest struct {
 		Labels   []string                `json:"labels,omitempty"`
 		Links    []CreateInitialLinkBody `json:"links,omitempty"`
 		ForceNew bool                    `json:"force_new,omitempty,omitzero"`
+		// The look-alike fields tune the look-alike check and do not change
+		// the created issue, so they stay out of the idempotency fingerprint.
+		LookalikeBody          string   `json:"lookalike_body,omitempty" enum:"ignore," doc:"ignore: the body is fixed client text, so the look-alike check compares titles only."`
+		LookalikeExcludeLabels []string `json:"lookalike_exclude_labels,omitempty" doc:"Issues carrying any of these labels are left out of the look-alike check."`
+		Lookalikes             string   `json:"lookalikes,omitempty" enum:"report," doc:"report: create the issue and return look-alikes in the response instead of refusing with duplicate_candidates."`
 		// Metadata is optional initial issue metadata. Keys are validated
 		// against metadata.IssueRegistry (reserved keys through their type
 		// validator; unknown keys pass opaquely). JSON null values are
@@ -564,13 +576,31 @@ type CreateInitialLinkBody struct {
 type MutationResponse struct {
 	ProjectNameHeader
 	Body struct {
-		Issue         db.Issue  `json:"issue"`
-		Event         *db.Event `json:"event"`
-		OriginalEvent *db.Event `json:"original_event,omitempty"`
-		Changed       bool      `json:"changed"`
-		Reused        bool      `json:"reused,omitzero"`
-		ParentReady   *IssueRef `json:"parent_ready,omitempty" doc:"Open parent with no open children after this close; set only by close."`
+		Issue         db.Issue             `json:"issue"`
+		Event         *db.Event            `json:"event"`
+		OriginalEvent *db.Event            `json:"original_event,omitempty"`
+		Changed       bool                 `json:"changed"`
+		Reused        bool                 `json:"reused,omitzero"`
+		ParentReady   *IssueRef            `json:"parent_ready,omitempty" doc:"Open parent with no open children after this close; set only by close."`
+		Lookalikes    []LookalikeCandidate `json:"lookalikes,omitempty" doc:"Look-alike issues found for a create sent with lookalikes=report; set only by create."`
 	}
+}
+
+// LookalikeCandidate is an existing issue the create look-alike check matched.
+type LookalikeCandidate struct {
+	IssueRef
+	Score      float64 `json:"score" doc:"Similarity from 0 to 1. An issue matches at 0.7 or more; an exact_title match can score less."`
+	ExactTitle bool    `json:"exact_title" doc:"True when the same-title rule matched; the CLI reference defines it."`
+	// Metadata must keep the key "metadata": the scoped response transformer
+	// projects notify.* slots under that key, error envelopes included. An
+	// embedded host that applies its own access rules gets none of the
+	// fields below: empty metadata and labels, the rest omitted.
+	ClosedReason *string     `json:"closed_reason,omitempty"`
+	Owner        *string     `json:"owner,omitempty"`
+	Metadata     db.JSONBlob `json:"metadata"`
+	Labels       []string    `json:"labels"`
+	Holder       string      `json:"holder,omitempty" doc:"Holder of the issue's live lease in a hub or spoke project."`
+	CloseMessage string      `json:"close_message,omitempty" doc:"First 160 characters of the close message; omitted for issue-scoped, project-restricted and embedded-host callers."`
 }
 
 // ListIssuesRequest is GET /api/v1/projects/{id}/issues. Priority and
@@ -1550,6 +1580,8 @@ type SearchRequest struct {
 // backend-native lexical relevance (higher = better match), the RRF fusion score (hybrid), or
 // cosine similarity (semantic). MatchedIn lists the contributing sources: FTS
 // column names for the lexical leg plus "semantic" when the vector leg matched.
+// A lexical hit that needs a close message ranks last with score 0 and lists
+// "close_message" in matched_in.
 type SearchHit struct {
 	WebURL    string    `json:"web_url,omitempty" doc:"Browser URL for this issue in the owning daemon."`
 	Issue     db.Issue  `json:"issue"`

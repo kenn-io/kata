@@ -203,6 +203,24 @@ func (s *Store) IssueSyncStatusByProject(ctx context.Context, projectID int64) (
 	return scanIssueSyncStatus(s.QueryRowContext(ctx, issueSyncStatusSelect+` WHERE project_id=$1`, projectID))
 }
 
+// NextIssueSyncDue returns the earliest claimable deadline, or zero when idle.
+func (s *Store) NextIssueSyncDue(ctx context.Context, provider string, staleBefore time.Time) (time.Time, error) {
+	var millis sql.NullInt64
+	err := s.QueryRowContext(ctx, `SELECT MIN(COALESCE((EXTRACT(EPOCH FROM s.last_attempt_at::timestamptz) * 1000)::bigint + b.interval_seconds::bigint * 1000, 0))
+		  FROM issue_sync_bindings b
+		  JOIN issue_sync_status s ON s.binding_id = b.id
+		  JOIN projects p ON p.id = b.project_id
+		 WHERE b.provider = $1 AND b.enabled = 1 AND p.deleted_at IS NULL
+		   AND (s.sync_started_at IS NULL OR s.sync_started_at < $2)`, provider, storedTime(staleBefore)).Scan(&millis)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("next issue sync deadline: %w", err)
+	}
+	if !millis.Valid {
+		return time.Time{}, nil
+	}
+	return time.UnixMilli(millis.Int64).UTC(), nil
+}
+
 // ListDueIssueSyncBindings returns claimable bindings whose interval elapsed.
 func (s *Store) ListDueIssueSyncBindings(
 	ctx context.Context,

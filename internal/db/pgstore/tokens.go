@@ -2,9 +2,7 @@ package pgstore
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -14,7 +12,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-const apiTokenSelect = `SELECT id, token_hash, actor, name, scope_kind, scope_project_uid, scope_root_issue_uid, expires_at, created_at, last_used_at, revoked_at FROM api_tokens` //nolint:gosec // SQL column name, not a credential.
+const apiTokenSelect = `SELECT id, token_hash, actor, name, scope_kind, scope_project_uid, scope_root_issue_uid, expires_at, created_at, last_used_at, revoked_at, access FROM api_tokens` //nolint:gosec // SQL column name, not a credential.
 
 type tokenRevokedPayload struct {
 	TokenID     int64   `json:"token_id"`
@@ -74,6 +72,11 @@ func (s *Store) CreateAPIToken(
 	if err := db.ValidateAPITokenGrant(params.Scope, params.ExpiresAt); err != nil {
 		return db.APIToken{}, db.Event{}, err
 	}
+	access, err := db.NormalizeAPITokenAccess(params.Access)
+	if err != nil {
+		return db.APIToken{}, db.Event{}, err
+	}
+	params.Access = access
 	initialTeams, err := db.NormalizeInitialTeams(params.TeamUIDs)
 	if err != nil {
 		return db.APIToken{}, db.Event{}, err
@@ -99,7 +102,7 @@ func (s *Store) CreateAPIToken(
 		if err != nil {
 			return err
 		}
-		hash := apiTokenHash(params.PlaintextToken)
+		hash := db.APITokenDigest(params.PlaintextToken, params.Access)
 		var tokenID int64
 		var scopeKind, scopeProjectUID, scopeRootIssueUID any
 		if params.Scope != nil {
@@ -109,10 +112,10 @@ func (s *Store) CreateAPIToken(
 		}
 		if err := tx.QueryRowContext(ctx,
 			`INSERT INTO api_tokens(
-				token_hash,actor,name,scope_kind,scope_project_uid,scope_root_issue_uid,expires_at
-			) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`,
+				token_hash,actor,name,scope_kind,scope_project_uid,scope_root_issue_uid,expires_at,access
+			) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
 			hash, params.Actor, params.Name, scopeKind, scopeProjectUID, scopeRootIssueUID,
-			storedNullTime{Time: params.ExpiresAt},
+			storedNullTime{Time: params.ExpiresAt}, string(params.Access),
 		).Scan(&tokenID); err != nil {
 			return mapSQLError(err, nil)
 		}
@@ -142,7 +145,7 @@ func (s *Store) CreateAPIToken(
 		payload, err := json.Marshal(db.ReplayTokenCreated{
 			TeamUIDs: initialTeams,
 			TokenID:  token.ID, TokenHash: token.TokenHash, TargetActor: token.Actor, Name: token.Name,
-			Scope: token.Scope, ExpiresAt: token.ExpiresAt,
+			Scope: token.Scope, ExpiresAt: token.ExpiresAt, Access: token.Access,
 		})
 		if err != nil {
 			return fmt.Errorf("marshal token.created payload: %w", err)
@@ -179,7 +182,7 @@ func (s *Store) RevokeAPIToken(
 		token, err = scanAPIToken(tx.QueryRowContext(ctx,
 			`UPDATE api_tokens SET revoked_at = $1 WHERE id = $2 AND revoked_at IS NULL
 RETURNING id, token_hash, actor, name, scope_kind, scope_project_uid,
-          scope_root_issue_uid, expires_at, created_at, last_used_at, revoked_at`, revokedAt, id))
+          scope_root_issue_uid, expires_at, created_at, last_used_at, revoked_at, access`, revokedAt, id))
 		if err != nil {
 			return err
 		}
@@ -200,19 +203,22 @@ RETURNING id, token_hash, actor, name, scope_kind, scope_project_uid,
 
 // ResolveAPIToken resolves an active token and best-effort records recent use.
 func (s *Store) ResolveAPIToken(ctx context.Context, plaintext string) (db.APIToken, error) {
-	hash := apiTokenHash(plaintext)
+	writeHash, restrictedHash := db.APITokenLookupDigests(plaintext)
 	now := time.Now().UTC()
+	// A plaintext stored as both a write and a read token resolves to the read
+	// one: 'read' sorts first, so the lower privilege wins.
 	token, err := scanAPIToken(s.QueryRowContext(ctx,
-		apiTokenSelect+` WHERE token_hash = $1 AND revoked_at IS NULL
- AND (expires_at IS NULL OR expires_at > $2)`, hash, storedTime(now)))
+		apiTokenSelect+` WHERE ((token_hash = $1 AND access = 'write') OR (token_hash = $2 AND access = 'read'))
+ AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $3)
+ ORDER BY access ASC LIMIT 1`, writeHash, restrictedHash, storedTime(now)))
 	if err != nil {
 		return db.APIToken{}, err
 	}
 	result, err := s.ExecContext(ctx, `UPDATE api_tokens SET last_used_at = $1
- WHERE token_hash = $2 AND revoked_at IS NULL
+ WHERE id = $2 AND revoked_at IS NULL
    AND (expires_at IS NULL OR expires_at > $4)
    AND (last_used_at IS NULL OR last_used_at < $3)`,
-		storedTime(now), hash, storedTime(now.Add(-time.Hour)), storedTime(now))
+		storedTime(now), token.ID, storedTime(now.Add(-time.Hour)), storedTime(now))
 	if err != nil {
 		return token, nil
 	}
@@ -311,7 +317,7 @@ func scanAPIToken(row rowScanner) (db.APIToken, error) {
 	err := row.Scan(
 		&token.ID, &token.TokenHash, &token.Actor, &token.Name,
 		&scopeKind, &scopeProjectUID, &scopeRootIssueUID, &expiresAt,
-		(*storedTime)(&token.CreatedAt), &lastUsedAt, &revokedAt,
+		(*storedTime)(&token.CreatedAt), &lastUsedAt, &revokedAt, &token.Access,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.APIToken{}, db.ErrNotFound
@@ -332,10 +338,8 @@ func scanAPIToken(row rowScanner) (db.APIToken, error) {
 	if err := db.ValidateAPITokenGrant(token.Scope, token.ExpiresAt); err != nil {
 		return db.APIToken{}, fmt.Errorf("scan api token grant: %w", err)
 	}
+	if token.Access, err = db.NormalizeAPITokenAccess(token.Access); err != nil {
+		return db.APIToken{}, fmt.Errorf("scan api token access: %w", err)
+	}
 	return token, nil
-}
-
-func apiTokenHash(token string) string {
-	sum := sha256.Sum256([]byte(token))
-	return hex.EncodeToString(sum[:])
 }

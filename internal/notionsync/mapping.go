@@ -47,7 +47,7 @@ func buildImportBatch(sourceKey string, c Config, pages []PageContent, liveStatu
 	if sourceKey != "notion:"+c.DataSourceID {
 		return db.ImportBatchParams{}, fmt.Errorf("notion import source does not match the configured data source")
 	}
-	batch := db.ImportBatchParams{Source: sourceKey, Actor: "notion-sync", ReconcileLabelsForUnchanged: map[string][]string{}, Items: make([]db.ImportItem, 0, len(pages))}
+	batch := db.ImportBatchParams{Source: sourceKey, Actor: "notion-sync", SourceOwnsContent: true, ReconcileLabelsForUnchanged: map[string][]string{}, Items: make([]db.ImportItem, 0, len(pages))}
 	serializedBytes := 0
 	for _, content := range pages {
 		page := content.Page
@@ -84,6 +84,7 @@ func buildImportBatch(sourceKey string, c Config, pages []PageContent, liveStatu
 			CreatedAt:  page.CreatedAt.UTC().Truncate(time.Millisecond),
 			UpdatedAt:  page.UpdatedAt.UTC().Truncate(time.Millisecond),
 		}
+		item.SourceTitle, item.SourceBody = &content.Title, &content.Markdown
 		if c.UseTitlePrefix() {
 			item.Title = "[Notion] " + title
 		} else {
@@ -115,6 +116,7 @@ func buildImportBatch(sourceKey string, c Config, pages []PageContent, liveStatu
 		if item.Status == "closed" {
 			reason, closedAt := "done", item.UpdatedAt
 			item.ClosedReason, item.ClosedAt = &reason, &closedAt
+			item.ClosedAtFromEdit = true
 		}
 		raw, err := json.Marshal(item)
 		if err != nil {

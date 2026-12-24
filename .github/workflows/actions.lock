@@ -6,6 +6,17 @@ workflows:
     '.github/workflows/release-commands.yml':
         - 'actions/checkout@v7.0.1'
         - 'kenn-io/actions@main'
+    '.github/workflows/release-validation.yml':
+        - 'actions/cache@v6.1.0'
+        - 'actions/checkout@v7.0.1'
+        - 'actions/setup-go@v7.0.0'
+        - 'actions/setup-node@v7.1.0'
+        - 'actions/upload-artifact@v7.0.2'
+        - 'kenn-io/kit@v0.69.1'
+        - 'step-security/goreleaser-action@v7.3.0'
+        - 'step-security/setup-buildx-action@v4.4.1'
+        - 'step-security/setup-bun@v2.1.3'
+        - 'step-security/setup-qemu-action@v4.4.0'
     '.github/workflows/sibling-pins.yml':
         - 'kenn-io/actions@main'
     '.github/workflows/test-pr.yml': []
@@ -22,17 +33,8 @@ workflows:
         - 'kenn-io/kit@v0.69.1'
         - 'step-security/setup-bun@v2.1.3'
     '.github/workflows/workflow-validation.yml':
-        - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
-        - 'actions/setup-go@v7.0.0'
-        - 'actions/setup-node@v7.1.0'
-        - 'actions/upload-artifact@v7.0.2'
-        - 'kenn-io/kit@v0.69.1'
-        - 'step-security/goreleaser-action@v7.3.0'
         - 'step-security/jactionlint@v2.2.0'
-        - 'step-security/setup-buildx-action@v4.4.1'
-        - 'step-security/setup-bun@v2.1.3'
-        - 'step-security/setup-qemu-action@v4.4.0'
 dependencies:
     'actions/cache@v6.1.0':
         ref: 'v6.1.0'

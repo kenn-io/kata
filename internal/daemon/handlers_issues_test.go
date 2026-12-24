@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/db"
@@ -139,6 +140,37 @@ func TestCreateIssue_IdentityModeBootstrapTokenCannotWrite(t *testing.T) {
 		map[string]string{"actor": "someone_else", "title": "bootstrap write"},
 		map[string]string{"Authorization": "Bearer bootstrap-token"})
 	assertAPIError(t, resp.StatusCode, bs, http.StatusForbidden, "bootstrap_token_write_forbidden")
+}
+
+func TestCreateIssue_BlankOwnerIs400(t *testing.T) {
+	h, pid := bootstrapProject(t)
+	resp, bs := postJSON(t, h.ts.(*httptest.Server), issuesURL(pid),
+		map[string]any{"actor": "tester", "title": "new", "owner": "   "})
+	assertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
+	count, err := h.DB().CountOpenIssues(t.Context(), pid)
+	require.NoError(t, err)
+	assert.Zero(t, count)
+}
+
+func TestEditIssue_BlankOwnerAndClear(t *testing.T) {
+	h, pid := bootstrapProject(t)
+	ts := h.ts.(*httptest.Server)
+	created, _, err := h.DB().CreateIssue(t.Context(), db.CreateIssueParams{
+		ProjectID: pid, Title: "original", Author: "tester", Owner: new("alice"),
+	})
+	require.NoError(t, err)
+	url := issueURLRef(pid, created.ShortID, "")
+	resp, bs := patchJSON(t, ts, url, map[string]any{"actor": "tester", "owner": " \t\n "})
+	assertAPIError(t, resp.StatusCode, bs, http.StatusBadRequest, "validation")
+	stored, err := h.DB().IssueByID(t.Context(), created.ID)
+	require.NoError(t, err)
+	assert.Equal(t, new("alice"), stored.Owner)
+
+	resp, bs = patchJSON(t, ts, url, map[string]any{"actor": "tester", "owner": ""})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(bs))
+	stored, err = h.DB().IssueByID(t.Context(), created.ID)
+	require.NoError(t, err)
+	assert.Nil(t, stored.Owner)
 }
 
 func TestCreateIssue_InvalidTitleIs400(t *testing.T) {
@@ -2168,31 +2200,73 @@ func TestCreate_LookalikeSoftBlock(t *testing.T) {
 	assert.Contains(t, string(second.body), `"candidates"`)
 }
 
-func TestCreate_LookalikeMissingBody(t *testing.T) {
+func TestCreate_LookalikeScoring(t *testing.T) {
+	for _, tc := range []struct {
+		name, original, firstBody, title, body, mode string
+		score                                        float64
+		exact                                        bool
+	}{
+		{"no words", "!!!", "alpha", "!!!", "", "", 1, false},
+		{"case only", "Fix login race", "alpha", "fix login race", "beta", "", 0.6, true},
+		{"two characters", "登录", "alpha", "登录", "beta", "", 0.6, true},
+		{"three characters", "로그인", "alpha", "로그인", "beta", "", 0.6, true},
+		{"unspaced empty bodies", "修复登录页面崩溃", "", "修复登录页面崩溃", "", "", 1, true},
+		{"ignore different body", "fix login crash now", "alpha", "fix login crash", "beta", "ignore", 0.75, false},
+		{"ignore identical body", "fix login crash now", "alpha", "fix login crash", "alpha", "ignore", 0.75, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t)
+			pid := mkProject(t, env, "", "example-project")
+			var first api.MutationResponse
+			envPostJSON(t, env, issuesURL(pid), map[string]any{"actor": "agent-1", "title": tc.original, "body": tc.firstBody}, &first.Body)
+			request := map[string]any{"actor": "agent-1", "title": tc.title, "body": tc.body}
+			if tc.mode != "" {
+				request["lookalike_body"] = tc.mode
+			}
+			matches := lookalikeConflict(t, env, pid, request)
+			require.Len(t, matches, 1)
+			assert.Equal(t, first.Body.Issue.ShortID, matches[0]["short_id"])
+			assert.Equal(t, tc.exact, matches[0]["exact_title"])
+			assert.InDelta(t, tc.score, matches[0]["score"], 1e-9)
+		})
+	}
+}
+
+// A client's own plan items share the new title's words and its fixed body, so
+// they fill the look-alike page; excluding their label leaves the backlog
+// issue with the same title as the candidate.
+func TestCreate_LookalikeExcludeLabels(t *testing.T) {
 	h, pid := bootstrapProject(t)
 	ts := h.ts.(*httptest.Server)
 	path := issuesURL(pid)
-	body := map[string]any{"actor": "agent-1", "title": "!!!"}
-	first := postWithHeader(t, ts, path, nil, body)
-	requireOK(t, first)
-	firstShortID := issueShortIDFromCreate(t, first.body)
-
-	second := postWithHeader(t, ts, path, nil, body)
-	require.Equal(t, http.StatusConflict, second.status, string(second.body))
-	var conflict struct {
-		Error struct {
-			Code string `json:"code"`
-			Data struct {
-				Candidates []struct {
-					ShortID string `json:"short_id"`
-				} `json:"candidates"`
-			} `json:"data"`
-		} `json:"error"`
+	planBody := "Part of the login plan. Todo task in phase one."
+	for n := range 20 {
+		requireOK(t, postWithHeader(t, ts, path, nil, map[string]any{
+			"actor": "agent-1", "title": fmt.Sprintf("fix login race step %02d", n+10), "body": planBody,
+			"labels": []string{"kata-plan"}, "force_new": true,
+		}))
 	}
-	require.NoError(t, json.Unmarshal(second.body, &conflict))
-	assert.Equal(t, "duplicate_candidates", conflict.Error.Code)
-	require.Len(t, conflict.Error.Data.Candidates, 1)
-	assert.Equal(t, firstShortID, conflict.Error.Data.Candidates[0].ShortID)
+	backlog := postWithHeader(t, ts, path, nil, map[string]any{
+		"actor": "agent-1", "title": "fix login race", "body": "Safari double-submits the callback", "force_new": true,
+	})
+	requireOK(t, backlog)
+	backlogShortID := issueShortIDFromCreate(t, backlog.body)
+	request := map[string]any{"actor": "agent-1", "title": "Fix login race", "body": planBody}
+	candidates := func() []map[string]any {
+		t.Helper()
+		resp := postWithHeader(t, ts, path, nil, request)
+		return conflictCandidates(t, resp.status, resp.body)
+	}
+	crowded := candidates()
+	require.Len(t, crowded, 20)
+	for _, c := range crowded {
+		require.NotEqual(t, backlogShortID, c["short_id"], "plan items must fill the page for this test to mean anything")
+	}
+	request["lookalike_exclude_labels"] = []string{"kata-plan"}
+	filtered := candidates()
+	require.Len(t, filtered, 1)
+	assert.Equal(t, backlogShortID, filtered[0]["short_id"])
+	assert.Equal(t, true, filtered[0]["exact_title"])
 }
 
 // TestCreate_ForceNewBypassesLookalike verifies that force_new=true on a body

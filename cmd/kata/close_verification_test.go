@@ -38,7 +38,7 @@ func TestCloseConfirmedAndFileEvidenceCLI(t *testing.T) {
 	require.NoError(t, err)
 
 	// Post claim as alice and confirm as bob.
-	out, err := executeCloseAttachmentCLI(t, env.URL, "--as", "alice", "comment", issue.ShortID, "-m", "Implemented and verified locally.", "--json")
+	out, err := executeSpokeCLI(t, env.URL, "--as", "alice", "comment", issue.ShortID, "-m", "Implemented and verified locally.", "--json")
 	require.NoError(t, err, out)
 	var claimResp struct {
 		Comment struct {
@@ -49,11 +49,11 @@ func TestCloseConfirmedAndFileEvidenceCLI(t *testing.T) {
 	require.GreaterOrEqual(t, len(claimResp.Comment.UID), 6)
 	claimHandle := "c:" + strings.ToLower(claimResp.Comment.UID[len(claimResp.Comment.UID)-6:])
 
-	out, err = executeCloseAttachmentCLI(t, env.URL, "--as", "bob", "comment", issue.ShortID, "--confirm", claimHandle, "-m", "Independently verified the implementation and confirmed the expected behavior.", "--json")
+	out, err = executeSpokeCLI(t, env.URL, "--as", "bob", "comment", issue.ShortID, "--confirm", claimHandle, "-m", "Independently verified the implementation and confirmed the expected behavior.", "--json")
 	require.NoError(t, err, out)
 
 	// Close citing both confirmed claim and file evidence.
-	out, err = executeCloseAttachmentCLI(t, env.URL, "--as", "alice", "close", issue.ShortID,
+	out, err = executeSpokeCLI(t, env.URL, "--as", "alice", "close", issue.ShortID,
 		"--done", "--confirmed", claimHandle,
 		"--evidence", "file:docs:artifact.txt",
 		"-m", "Completed work with independent confirmation and verifiable file artifact.",
@@ -62,7 +62,7 @@ func TestCloseConfirmedAndFileEvidenceCLI(t *testing.T) {
 
 	// Show displays both verification summary and file evidence in human/agent modes.
 	for _, mode := range []string{"--agent", "--quiet"} {
-		out, err = executeCloseAttachmentCLI(t, env.URL, "show", issue.ShortID, mode)
+		out, err = executeSpokeCLI(t, env.URL, "show", issue.ShortID, mode)
 		require.NoError(t, err, out)
 		assert.Contains(t, out, "Verification:")
 		assert.Contains(t, out, "recorded at close: confirmed "+claimHandle)
@@ -70,13 +70,13 @@ func TestCloseConfirmedAndFileEvidenceCLI(t *testing.T) {
 	}
 
 	// kata evidence reports unchanged, then changed after file mutation.
-	out, err = executeCloseAttachmentCLI(t, env.URL, "evidence", issue.ShortID)
+	out, err = executeSpokeCLI(t, env.URL, "evidence", issue.ShortID)
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "unchanged docs:artifact.txt")
 
 	// Equal-length edit verifies SHA-256 digest detection rather than size alone.
 	require.NoError(t, os.WriteFile(filePath, []byte("mutated! output"), 0o600))
-	out, err = executeCloseAttachmentCLI(t, env.URL, "evidence", issue.ShortID, "--json")
+	out, err = executeSpokeCLI(t, env.URL, "evidence", issue.ShortID, "--json")
 	require.NoError(t, err, out)
 	var evResp struct {
 		Status string `json:"status"`
@@ -103,7 +103,7 @@ func TestCloseFileFlag(t *testing.T) {
 	require.NoError(t, err)
 	closeArgs := []string{"close", issue.ShortID, "--done", "-m", "Documented restore steps and verified the runbook against a backup."}
 	closeWith := func(flags ...string) (string, error) {
-		return executeCloseAttachmentCLI(t, env.URL, append(closeArgs, flags...)...)
+		return executeSpokeCLI(t, env.URL, append(closeArgs, flags...)...)
 	}
 	_, err = closeWith("--file", "docs:../outside.md")
 	require.ErrorContains(t, err, "canonical portable relative path")
@@ -111,7 +111,7 @@ func TestCloseFileFlag(t *testing.T) {
 	require.ErrorContains(t, err, "duplicate evidence")
 	out, err := closeWith("--file", "docs:restore, verify.md", "--file", "docs:index.md")
 	require.NoError(t, err, out)
-	out, err = executeCloseAttachmentCLI(t, env.URL, "show", issue.ShortID, "--agent")
+	out, err = executeSpokeCLI(t, env.URL, "show", issue.ShortID, "--agent")
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "file[0] docs:restore, verify.md sha256:")
 	assert.Contains(t, out, "file[1] docs:index.md sha256:")
@@ -141,7 +141,7 @@ func TestCloseAgentEvidenceSummaries(t *testing.T) {
 			require.NoError(t, err)
 			var claim, claimUID string
 			if tc.verdict != "" {
-				out, err := executeCloseAttachmentCLI(t, env.URL, "--as", "alice", "comment", issue.ShortID, "-m", "The gauge readings match the log.", "--json")
+				out, err := executeSpokeCLI(t, env.URL, "--as", "alice", "comment", issue.ShortID, "-m", "The gauge readings match the log.", "--json")
 				require.NoError(t, err, out)
 				var response struct {
 					Comment struct {
@@ -152,7 +152,7 @@ func TestCloseAgentEvidenceSummaries(t *testing.T) {
 				claimUID = response.Comment.UID
 				commentUIDs = append(commentUIDs, claimUID)
 				claim = "c:" + commentref.Handles(commentUIDs)[claimUID]
-				out, err = executeCloseAttachmentCLI(t, env.URL, "--as", "bob", "comment", issue.ShortID, "--"+tc.verdict, claim, "-m", "I checked all gauge readings and compared every row.", "--json")
+				out, err = executeSpokeCLI(t, env.URL, "--as", "bob", "comment", issue.ShortID, "--"+tc.verdict, claim, "-m", "I checked all gauge readings and compared every row.", "--json")
 				require.NoError(t, err, out)
 				require.NoError(t, json.Unmarshal([]byte(out), &response))
 				commentUIDs = append(commentUIDs, response.Comment.UID)
@@ -163,9 +163,9 @@ func TestCloseAgentEvidenceSummaries(t *testing.T) {
 				args = append(args, strings.ReplaceAll(flag, "$claim", claim))
 			}
 			args = append(args, "--agent", "--message", "Compared the gauge readings to every entry in the synthetic daily log.")
-			out, err := executeCloseAttachmentCLI(t, env.URL, args...)
+			out, err := executeSpokeCLI(t, env.URL, args...)
 			require.NoError(t, err, out)
-			shown, err := executeCloseAttachmentCLI(t, env.URL, "show", issue.ShortID, "--json")
+			shown, err := executeSpokeCLI(t, env.URL, "show", issue.ShortID, "--json")
 			require.NoError(t, err, shown)
 			var snapshot struct {
 				CloseEvidence []db.Evidence `json:"close_evidence"`
@@ -208,25 +208,31 @@ func TestAgentEvidenceSummariesUseVisibleEventOnly(t *testing.T) {
 	require.Equal(t, []string{"test:true"}, agentEvidenceSummaries(m))
 }
 
-func TestCloseAgentEvidenceWithIssueScopedToken(t *testing.T) {
-	root := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(root, "gauge.txt"), []byte("synthetic log"), 0o600))
-	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(), func(cfg *daemon.ServerConfig) {
-		cfg.FileEvidence = config.FileEvidenceConfig{Sources: map[string]config.FileEvidenceSource{"logs": {Root: root}}}
-	})
+func scopedWorkerEnv(t *testing.T, opts ...testenv.Option) (*testenv.Env, db.Issue) {
+	t.Helper()
+	env := testenv.New(t, append([]testenv.Option{testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity()}, opts...)...)
 	project, err := env.DB.CreateProject(t.Context(), "spoke-project")
 	require.NoError(t, err)
 	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Scoped gauge", Author: "alice"})
-	require.NoError(t, err)
-	claim, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "alice", Body: "The gauge readings match the log."})
-	require.NoError(t, err)
-	_, _, err = env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "bob", Body: "Checked all gauge readings against every row.", ReplyToUID: claim.UID, ReplyKind: "confirm"})
 	require.NoError(t, err)
 	expiry := time.Now().UTC().Add(time.Hour)
 	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "worker-token", Actor: "worker", AdminActor: db.BootstrapActor, Scope: &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: issue.UID}, ExpiresAt: &expiry})
 	require.NoError(t, err)
 	t.Setenv("KATA_AUTH_TOKEN", "worker-token")
-	out, err := executeCloseAttachmentCLI(t, env.URL, "close", issue.ShortID, "--done", "--confirmed", claim.UID, "--file", "logs:gauge.txt", "--test", "true", "--agent", "--message", "Compared all gauge readings against the synthetic daily log.")
+	return env, issue
+}
+
+func TestCloseAgentEvidenceWithIssueScopedToken(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "gauge.txt"), []byte("synthetic log"), 0o600))
+	env, issue := scopedWorkerEnv(t, func(cfg *daemon.ServerConfig) {
+		cfg.FileEvidence = config.FileEvidenceConfig{Sources: map[string]config.FileEvidenceSource{"logs": {Root: root}}}
+	})
+	claim, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "alice", Body: "The gauge readings match the log."})
+	require.NoError(t, err)
+	_, _, err = env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "bob", Body: "Checked all gauge readings against every row.", ReplyToUID: claim.UID, ReplyKind: "confirm"})
+	require.NoError(t, err)
+	out, err := executeSpokeCLI(t, env.URL, "close", issue.ShortID, "--done", "--confirmed", claim.UID, "--file", "logs:gauge.txt", "--test", "true", "--agent", "--message", "Compared all gauge readings against the synthetic daily log.")
 	require.NoError(t, err, out)
 	require.Equal(t, []string{"Evidence: confirmed:" + claim.UID, "Evidence: test:true", "Evidence: file:logs:gauge.txt"}, closeEvidenceLines(out))
 	require.NotContains(t, out, root)

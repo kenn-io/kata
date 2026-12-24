@@ -76,6 +76,9 @@ func NewClient(cfg ClientConfig) *Client {
 	return &Client{cfg: cfg, configErr: err, admission: make(chan struct{}, 1), http: &http.Client{Transport: cfg.Transport, Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
+// ErrTokenUnset indicates that the daemon has no Linear token.
+var ErrTokenUnset = errors.New("linear daemon token environment variable is unset")
+
 // ForRun validates the scope and captures the daemon credential for one run.
 func (c *Client) ForRun(ctx context.Context, input Config) (Session, error) {
 	if err := ctx.Err(); err != nil {
@@ -90,8 +93,11 @@ func (c *Client) ForRun(ctx context.Context, input Config) (Session, error) {
 	}
 	token, ok := c.cfg.LookupEnv(c.cfg.Daemon.TokenEnv)
 	token = strings.TrimSpace(token)
-	if !ok || token == "" || strings.ContainsAny(token, "\r\n\x00") {
-		return nil, fmt.Errorf("linear daemon token environment variable is unset or invalid")
+	if !ok || token == "" {
+		return nil, ErrTokenUnset
+	}
+	if strings.ContainsAny(token, "\r\n\x00") {
+		return nil, errors.New("linear daemon token contains a line break or NUL")
 	}
 	if c.cfg.Daemon.AuthType == "oauth" {
 		token = "Bearer " + token

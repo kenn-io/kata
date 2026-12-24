@@ -1,7 +1,6 @@
 package daemon_test
 
 import (
-	"context"
 	"crypto/ed25519"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -222,18 +221,6 @@ func TestCronEnrollmentMetadataCapability(t *testing.T) {
 	}
 }
 
-type beforeCronJobStore struct {
-	db.Storage
-	before func() error
-}
-
-func (s beforeCronJobStore) PutCronJob(ctx context.Context, in db.PutCronJob) (db.CronJob, []db.Event, error) {
-	if err := s.before(); err != nil {
-		return db.CronJob{}, nil, err
-	}
-	return s.Storage.PutCronJob(ctx, in)
-}
-
 // Authentication before dispatch cannot outlive a revoked credential or
 // removed project membership by the time the job transaction commits.
 func TestCronJobWriteRevalidatesAuthority(t *testing.T) {
@@ -247,7 +234,7 @@ func TestCronJobWriteRevalidatesAuthority(t *testing.T) {
 			if kind == "identity" {
 				token = "actor-token"
 			}
-			store := beforeCronJobStore{Storage: env.DB, before: func() error {
+			store := beforeCronJobStore{Storage: env.DB, Before: func() error {
 				switch kind {
 				case "enrollment":
 					return env.DB.RevokeFederationEnrollment(t.Context(), enrollment.Enrollment.ID)

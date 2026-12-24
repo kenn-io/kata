@@ -45,7 +45,8 @@ func newCreateCmd() *cobra.Command {
 the original issue; the same key with different fields fails with conflict (exit 5). Use a
 key that is stable for this piece of work, such as "<task>-<date>".
 A title and body that look like an open or closed issue may be refused with
-the matching refs (conflict, exit 5); pass --force-new only after reading them.
+the matching refs and their status (conflict, exit 5); pass --force-new only
+after reading them.
 Relationship flags take refs. --parent groups work and does not gate
 readiness; --blocked-by does. --meta key=value stores a string.
 When --priority is omitted, [create].default_priority in the invoking client's
@@ -58,7 +59,9 @@ stays unset.
 		Args: cobra.ExactArgs(1),
 	}
 	var idempotencyKey string
-	var forceNew bool
+	var forceNew, boilerplateBody bool
+	var lookalikeExcludeLabels []string
+	var lookalikes string
 	cmd.Flags().StringVar(&src.Body, "body", "", "issue body")
 	cmd.Flags().StringVar(&src.File, "body-file", "", "read body from file")
 	cmd.Flags().BoolVar(&src.Stdin, "body-stdin", false, "read body from stdin")
@@ -81,6 +84,9 @@ stays unset.
 		"initial metadata key=value (repeatable; value stored as a JSON string)")
 	cmd.Flags().StringVar(&idempotencyKey, "idempotency-key", "", "send Idempotency-Key header for safe retry")
 	cmd.Flags().BoolVar(&forceNew, "force-new", false, "bypass look-alike soft-block (idempotency still wins)")
+	cmd.Flags().BoolVar(&boilerplateBody, "boilerplate-body", false, "the body is fixed client text: compare titles only when checking for look-alikes")
+	cmd.Flags().StringSliceVar(&lookalikeExcludeLabels, "lookalike-exclude-label", nil, "leave issues with this label out of the look-alike check (repeatable)")
+	cmd.Flags().StringVar(&lookalikes, "lookalikes", "", "report: create anyway and list look-alikes instead of refusing")
 
 	// RunE is set after flag registration so we can reference cmd.Flags().Changed.
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
@@ -90,6 +96,14 @@ stays unset.
 		title := args[0]
 		if strings.TrimSpace(title) == "" {
 			return &cliError{Message: "title must not be empty", Kind: kindValidation, ExitCode: ExitValidation}
+		}
+		if cmd.Flags().Changed("lookalikes") {
+			if lookalikes != "report" {
+				return &cliError{Message: "--lookalikes must be report", Kind: kindUsage, ExitCode: ExitUsage}
+			}
+			if forceNew {
+				return &cliError{Message: "--force-new and --lookalikes report are mutually exclusive", Kind: kindUsage, ExitCode: ExitUsage}
+			}
 		}
 		if err := validateCreateLabels(labels); err != nil {
 			return err
@@ -137,6 +151,11 @@ stays unset.
 		a, err := dialDaemon(ctx)
 		if err != nil {
 			return err
+		}
+		if boilerplateBody || len(lookalikeExcludeLabels) > 0 || lookalikes != "" {
+			if err := requireDaemonAPIVersion(a.ctx, a.client, a.baseURL, apiVersionLookalikeOptions, "create look-alike options"); err != nil {
+				return err
+			}
 		}
 		// Read the body before the project lookup, which can ask to run
 		// kata init on the same stdin.
@@ -202,6 +221,13 @@ stays unset.
 		}
 		if forceNew {
 			req.ForceNew = &forceNew
+		}
+		if boilerplateBody {
+			req.LookalikeBody = new(generated.Ignore)
+		}
+		req.LookalikeExcludeLabels = lookalikeExcludeLabels
+		if lookalikes != "" {
+			req.Lookalikes = new(generated.Report)
 		}
 		apiClient, err := project.generatedClient()
 		if err != nil {
@@ -654,13 +680,10 @@ func shouldPrintCloseReminder(verb string, changed bool) bool {
 func printMutationWithApplied(cmd *cobra.Command, bs []byte, applied *mutationChanges, subjectProject string) error {
 	mode := currentOutputMode()
 	var b struct {
-		Issue struct {
-			ShortID string `json:"short_id"`
-			Title   string `json:"title"`
-			Status  string `json:"status"`
-		} `json:"issue"`
-		Changed bool             `json:"changed"`
-		Changes *mutationChanges `json:"changes,omitempty"`
+		agentIssueMutation
+		Events     []db.Event        `json:"events"`
+		Changes    *mutationChanges  `json:"changes,omitempty"`
+		Lookalikes []lookalikeForCLI `json:"lookalikes,omitempty"`
 	}
 	if err := json.Unmarshal(bs, &b); err != nil {
 		return err
@@ -679,14 +702,15 @@ func printMutationWithApplied(cmd *cobra.Command, bs []byte, applied *mutationCh
 		return err
 	}
 	b.Issue.ShortID = displayRef
+	var names []string
+	showOwner := verb == "reopen"
+	if verb == "edit" && b.Changed {
+		names, showOwner = editChangeNames(b.Events)
+	}
+	showOwner = showOwner && b.Issue.Owner != nil
 	if mode == outputAgent {
-		var m agentIssueMutation
-		if err := json.Unmarshal(bs, &m); err != nil {
-			return err
-		}
-		m.Issue.ShortID = displayRef
 		includeChangedTrue := verb == "edit"
-		return printAgentMutationDecoded(cmd.OutOrStdout(), verb, m, includeChangedTrue, func(w io.Writer, m agentIssueMutation) error {
+		return printAgentMutationDecoded(cmd.OutOrStdout(), verb, b.agentIssueMutation, includeChangedTrue, func(w io.Writer, m agentIssueMutation) error {
 			if m.Issue.ClosedReason != nil {
 				if err := writeAgentField(w, "Reason", agentValue(*m.Issue.ClosedReason)); err != nil {
 					return err
@@ -704,11 +728,26 @@ func printMutationWithApplied(cmd *cobra.Command, bs []byte, applied *mutationCh
 					}
 				}
 			}
-			if verb == "edit" && m.Changed {
-				if changes := agentEditChangeNames(cmd, b.Changes); len(changes) > 0 {
-					if err := writeAgentField(w, "Changes", strings.Join(changes, ", ")); err != nil {
-						return err
-					}
+			if len(names) > 0 {
+				if err := writeAgentField(w, "Changes", strings.Join(names, ", ")); err != nil {
+					return err
+				}
+			}
+			if showOwner {
+				if err := writeAgentField(w, "Owner", agentValue(*b.Issue.Owner)); err != nil {
+					return err
+				}
+				expiresOn := "never"
+				if b.Issue.AssignmentExpiresOn != nil {
+					expiresOn = *b.Issue.AssignmentExpiresOn
+				}
+				if err := writeAgentField(w, "Assignment-Expires-On", agentValue(expiresOn)); err != nil {
+					return err
+				}
+			}
+			for _, lookalike := range b.Lookalikes {
+				if err := writeAgentField(w, "Lookalike", lookalike.String()); err != nil {
+					return err
 				}
 			}
 			return nil
@@ -721,6 +760,15 @@ func printMutationWithApplied(cmd *cobra.Command, bs []byte, applied *mutationCh
 	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s [%s]",
 		b.Issue.ShortID, textsafe.Line(b.Issue.Title), b.Issue.Status); err != nil {
 		return err
+	}
+	if showOwner {
+		expiry := " (no expiry)"
+		if b.Issue.AssignmentExpiresOn != nil {
+			expiry = assignmentExpirySuffix(b.Issue.AssignmentExpiresOn)
+		}
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), " assigned to %s%s", textsafe.Line(*b.Issue.Owner), expiry); err != nil {
+			return err
+		}
 	}
 	changes := b.Changes
 	changed := b.Changed
@@ -742,6 +790,15 @@ func printMutationWithApplied(cmd *cobra.Command, bs []byte, applied *mutationCh
 	}
 	if _, err := fmt.Fprintln(cmd.OutOrStdout()); err != nil {
 		return err
+	}
+	if len(b.Lookalikes) > 0 {
+		refs := make([]string, len(b.Lookalikes))
+		for i, lookalike := range b.Lookalikes {
+			refs[i] = lookalike.String()
+		}
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "look-alikes: %s\n", strings.Join(refs, ", ")); err != nil {
+			return err
+		}
 	}
 	if shouldPrintCloseReminder(verb, changed) {
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "Reminder: %s\n", closeReminderText)
@@ -813,43 +870,38 @@ func summarizeChanges(c *mutationChanges, changed bool, subjectProject string) s
 	return "links: " + strings.Join(parts, ", ")
 }
 
-func agentEditChangeNames(cmd *cobra.Command, changes *mutationChanges) []string {
-	names := make([]string, 0, 5)
-	for _, item := range []struct {
-		flag string
-		name string
-	}{
-		{"title", "title"},
-		{"body", "body"},
-		{"owner", "owner"},
-		{"priority", "priority"},
-	} {
-		if cmd.Flags().Changed(item.flag) {
-			names = append(names, item.name)
+// Edit events arrive in field, priority, then link order. The singular
+// event in the response only describes the last of these.
+func editChangeNames(events []db.Event) ([]string, bool) {
+	var names []string
+	var ownerChanged bool
+	for _, event := range events {
+		switch event.Type {
+		case "issue.updated":
+			var fields map[string]jsontext.Value
+			if json.Unmarshal([]byte(event.Payload), &fields) != nil {
+				continue
+			}
+			for _, name := range []string{"title", "body", "owner"} {
+				if _, ok := fields[name]; !ok {
+					continue
+				}
+				if name == "owner" {
+					ownerChanged = true
+					// An equal owner is emitted only when the edit cleared a timed claim.
+					if bytes.Equal(fields["owner"], fields["old_owner"]) {
+						name = "expiry"
+					}
+				}
+				names = append(names, name)
+			}
+		case "issue.priority_set", "issue.priority_cleared":
+			names = append(names, "priority")
+		case "issue.links_changed":
+			names = append(names, "links")
 		}
 	}
-	if agentHasLinkChanges(cmd, changes) {
-		names = append(names, "links")
-	}
-	return names
-}
-
-func agentHasLinkChanges(cmd *cobra.Command, changes *mutationChanges) bool {
-	if changes != nil {
-		return changes.ParentSet != nil || changes.ParentRemoved != nil ||
-			len(changes.BlocksAdded) > 0 || len(changes.BlocksRemoved) > 0 ||
-			len(changes.BlockedByAdded) > 0 || len(changes.BlockedByRemoved) > 0 ||
-			len(changes.RelatedAdded) > 0 || len(changes.RelatedRemoved) > 0
-	}
-	for _, flag := range []string{
-		"parent", "blocks", "blocked-by", "related",
-		"remove-parent", "remove-blocks", "remove-blocked-by", "remove-related",
-	} {
-		if cmd.Flags().Changed(flag) {
-			return true
-		}
-	}
-	return false
+	return names, ownerChanged
 }
 
 func agentEvidenceSummaries(m agentIssueMutation) []string {
