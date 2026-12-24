@@ -2165,6 +2165,14 @@ pre-adoption local events, queues fresh snapshots for the hub with each issue's
 links embedded in the snapshot payloads, and reports how many snapshots it
 queued.
 
+If the project has synced issues, upgrade the hub and join it directly.
+A relay can't carry the sync records during adoption. Disable polling on the
+spoke and wait for the initial push to finish before starting it on the hub.
+The hub keeps the source IDs of issues and comments, so the next sync
+updates those copies. If a source ID already points to another record on
+the hub, Kata rejects the batch and reports the conflict. See
+[GitHub sync](github-sync.md) for the order of steps.
+
 The hub stores a cross-project link event even when its peer issue has not
 arrived yet, and materializes the edge after both endpoint projects reach the
 same hub. Until then, the edge stays absent. Spoke projects that share links must use the same hub URL origin; different DNS names

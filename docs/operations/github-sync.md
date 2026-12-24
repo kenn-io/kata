@@ -468,6 +468,16 @@ In this setup, the hub imports GitHub issues as normal Kata events, and
 federation replicates those events to spokes. Enable GitHub sync on the hub
 project, not on each spoke.
 
+If you already sync the repository on a laptop, upgrade the hub first.
+Disable GitHub sync on the laptop, join directly with `--adopt-existing`, and
+wait for the initial push to finish before enabling sync on the hub.
+The hub uses the GitHub IDs to match existing issues and comments. With
+two-way status sync, closing the original task also closes the GitHub issue.
+
+If the hub already synced the repository independently, the same GitHub ID
+may point to a different task or comment. Kata stops the push and reports
+both records so you can reconcile the copies before retrying.
+
 Kata rejects direct GitHub sync on federation spokes. Because spokes are
 replicas of hub state, letting each spoke poll GitHub directly would create
 independent external writers for the same issue stream. If

@@ -174,3 +174,38 @@ func TestAdoptionSameUIDSessionBaselineAndBoundRejoin(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, gets)
 }
+
+func TestAdoptionPreflightSyncMappings(t *testing.T) {
+	ctx := t.Context()
+	store := daemontest.OpenReplicaServiceStore(t)
+	project, err := store.CreateProjectWithUID(ctx, "spoke-project", daemontest.ReplicaLocalProjectUID)
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Imported", Author: "alice"})
+	require.NoError(t, err)
+	binding, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "github", SourceKey: "github:R", RemoteID: "R", DisplayName: "o/r", Config: []byte(`{}`), IntervalSeconds: 60})
+	require.NoError(t, err)
+	_, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: project.ID, IssueID: &issue.ID, Source: binding.SourceKey, ExternalID: "I1", ObjectType: "issue"})
+	require.NoError(t, err)
+	_, err = store.DisableIssueSyncBindingByID(ctx, binding.ID)
+	require.NoError(t, err)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, daemontest.ReplicaHubProjectUID)
+	}))
+	t.Cleanup(server.Close)
+	params := daemontest.AdoptionParams(project, server.URL)
+	params.HubClientFactory = func(context.Context, config.FederationCredential) (*http.Client, error) { return server.Client(), nil }
+	credentials := daemontest.NewReplicaCredentialStore()
+	credentials.Put(project.UID, params.Credential)
+	_, err = replica.EnsureFederationReplica(ctx, store, credentials, nil, params)
+	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+	require.ErrorContains(t, err, db.AdoptionMappingsFeature)
+	params = daemontest.RelayReplicaParams(t, store)
+	params.ProjectName = project.Name
+	params.AdoptExisting = true
+	_, err = replica.EnsureFederationReplica(ctx, store, credentials, nil, params)
+	require.ErrorContains(t, err, "cannot be adopted through a relay")
+	require.Zero(t, credentials.RekeyCalls)
+	current, err := store.ProjectByID(ctx, project.ID)
+	require.NoError(t, err)
+	require.Equal(t, project.UID, current.UID)
+}
