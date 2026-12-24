@@ -2439,7 +2439,8 @@ name.
 
 `projects attach` attaches the alias Kata derives for the current workspace, or
 for `--workspace <path>`, to an existing project, given by its exact name or its
-ID. It writes no file. Attaching the same project again changes nothing and
+ID; a name that is also another project's ID is refused as ambiguous. It writes
+no file. Attaching the same project again changes nothing and
 succeeds. An alias that belongs to another project is refused, and the refusal
 names that project if you have access to it; pass `--reassign` to move it. If
 the workspace's `.kata.toml` names a different project, the command refuses,

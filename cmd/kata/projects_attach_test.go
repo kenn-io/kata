@@ -115,7 +115,7 @@ func TestProjectsAttachRefusesOtherBindingAndPrintsAWorkingSwitch(t *testing.T) 
 	sub := filepath.Join(dir, "sub")
 	require.NoError(t, os.Mkdir(sub, 0o750))
 
-	_, err = runCLICapture(t, env, sub, "projects", "attach", "alpha")
+	_, err = runCLICapture(t, env, sub, "projects", "attach", "alpha", "--reassign")
 
 	refusal := requireCLIError(t, err, ExitConflict)
 	assert.Equal(t, "project_binding_conflict", refusal.Code)
@@ -137,6 +137,21 @@ func TestProjectsAttachRefusesOtherBindingAndPrintsAWorkingSwitch(t *testing.T) 
 	alias, err = env.DB.AliasByIdentity(t.Context(), "example.com/org/example-workspace")
 	require.NoError(t, err)
 	assert.Equal(t, target.ID, alias.ProjectID)
+}
+
+// A fresh clone: the file is there, and no command has attached the alias yet.
+func TestProjectsAttachRefusesOtherBindingBeforeAnyAlias(t *testing.T) {
+	env := testenv.New(t)
+	_, err := env.DB.CreateProject(t.Context(), "alpha")
+	require.NoError(t, err)
+	dir := t.TempDir()
+	require.NoError(t, config.WriteProjectConfig(dir, "beta"))
+
+	_, err = runCLICapture(t, env, dir, "projects", "attach", "alpha")
+
+	refusal := requireCLIError(t, err, ExitConflict)
+	assert.Equal(t, "project_binding_conflict", refusal.Code)
+	assert.NotContains(t, refusal.Hint, "--reassign")
 }
 
 // The file still has the old name of the project that holds the alias.
