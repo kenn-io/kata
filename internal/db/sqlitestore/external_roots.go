@@ -1789,7 +1789,7 @@ func (d *Store) ApplyExternalFieldProjection(
  SET metadata=?, revision=?, updated_at=? WHERE id=?`, string(updated), newRevision, updatedAt, issue.ID); err != nil {
 			return db.Issue{}, nil, false, fmt.Errorf("apply external field projection: %w", err)
 		}
-		payload, err := marshalIssueMetadataUpdatePayload(diff, newRevision, updatedAt)
+		payload, err := db.MarshalIssueMetadataUpdatePayload(diff, newRevision, updatedAt)
 		if err != nil {
 			return db.Issue{}, nil, false, fmt.Errorf("marshal external field projection event: %w", err)
 		}
