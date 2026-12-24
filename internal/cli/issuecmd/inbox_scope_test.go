@@ -46,7 +46,7 @@ func TestInboxRefreshFailurePreservesOtherRequests(t *testing.T) {
 				case "/api/v1/projects/resolve":
 					_, _ = w.Write([]byte(`{"project":{"id":1,"name":"example-project"}}`))
 				case "/api/v1/projects/1/issues":
-					_, _ = fmt.Fprintf(w, `{"issues":[{"project_id":1,"short_id":"abcd","title":"Finding","metadata":{"notify.cmVhZGVy":{"from":"worker","message":"latest: reply c:old by worker","kind":"reply","re":%q}}},{"project_id":1,"short_id":"efgh","title":"Other request","metadata":{"notify.cmVhZGVy":{"from":"worker","message":"Inspect another finding"}}}]}`, uid)
+					_, _ = fmt.Fprintf(w, `{"issues":[{"project_id":1,"short_id":"abcd","title":"Finding","metadata":{"notify.cmVhZGVy":{"from":"worker","message":"latest: reply c:9g5fav by worker","kind":"reply","re":%q}}},{"project_id":1,"short_id":"efgh","title":"Other request","metadata":{"notify.cmVhZGVy":{"from":"worker","message":"Inspect another finding"}}}]}`, uid)
 				default:
 					w.WriteHeader(status)
 					_, _ = w.Write([]byte(`{"error":{"code":"internal","message":"Refresh unavailable"}}`))
@@ -58,7 +58,7 @@ func TestInboxRefreshFailurePreservesOtherRequests(t *testing.T) {
 			require.NoError(t, err)
 			require.Contains(t, stdout, uid)
 			require.Contains(t, stdout, "Inspect another finding")
-			require.NotContains(t, stdout, "c:old")
+			require.NotContains(t, stdout, "c:9g5fav")
 			require.Contains(t, stderr, "could not refresh notification")
 		})
 	}
