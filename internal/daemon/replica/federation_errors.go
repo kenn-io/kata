@@ -20,9 +20,6 @@ func federationLifecycleBlockedAPIError(err error) *api.APIError {
 	if errors.Is(err, db.ErrFederationResetBlockedByPendingPush) || errors.Is(err, db.ErrFederationResetBlockedByDownstream) {
 		return api.NewError(http.StatusConflict, "federation_lifecycle_blocked", "federation change requires resolved deliveries and detached downstream enrollments", "sync retained work through root acceptance and explicitly revoke or detach descendants, then retry", nil)
 	}
-	if errors.Is(err, db.ErrAdoptionPendingStatus) {
-		return api.NewError(http.StatusConflict, "federation_lifecycle_blocked", "a status change is queued", "enable sync, wait for delivery, disable sync, and join again", nil)
-	}
 	return nil
 }
 

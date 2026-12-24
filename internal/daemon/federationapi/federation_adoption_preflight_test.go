@@ -9,7 +9,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/replica"
@@ -203,11 +202,4 @@ func setupMappedAdoption(t *testing.T, store db.Storage, project db.Project) {
 	require.NoError(t, err)
 	_, err = store.DisableIssueSyncBindingByID(ctx, binding.ID)
 	require.NoError(t, err)
-}
-
-func TestAdoptionQueuedStatusConflict(t *testing.T) {
-	var response *api.APIError
-	require.ErrorAs(t, replica.FederationReplicaAPIError(db.ErrAdoptionPendingStatus), &response)
-	require.Equal(t, http.StatusConflict, response.Status)
-	require.Contains(t, response.Hint, "enable sync")
 }

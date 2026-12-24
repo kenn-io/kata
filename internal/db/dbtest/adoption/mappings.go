@@ -7,7 +7,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/githubsync"
 )
 
 // Helpers supplies the shared conformance fixtures for two-store checks.
@@ -108,35 +107,6 @@ func SyncMappings(t *testing.T, source db.Storage, h Helpers) error {
 	return nil
 }
 
-// PendingMappings checks that pending sync work blocks adoption.
-func PendingMappings(t *testing.T, source db.Storage) error {
-	ctx := t.Context()
-	project, err := source.CreateProject(ctx, "laptop")
-	require.NoError(t, err)
-	b, err := source.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "github", SourceKey: "github:R", RemoteID: "R", DisplayName: "o/r", Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
-	require.NoError(t, err)
-	at := time.Now().UTC()
-	_, _, err = source.ImportBatch(ctx, db.ImportBatchParams{ProjectID: project.ID, Actor: "operator", Source: b.SourceKey, Items: []db.ImportItem{{ExternalID: "I1", Title: "First", Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at}}})
-	require.NoError(t, err)
-	m, err := source.ImportMappingBySource(ctx, project.ID, b.SourceKey, "issue", "I1")
-	require.NoError(t, err)
-	_, _, _, err = source.CloseIssue(ctx, *m.IssueID, "done", "operator", "Fixed", nil)
-	require.NoError(t, err)
-	_, err = source.DisableIssueSyncBindingByID(ctx, b.ID)
-	require.NoError(t, err)
-	return checkAdoptionAfterDelete(t, source, *m.IssueID, db.AdoptProjectIntoFederationParams{ProjectID: project.ID, HubURL: "https://daemon.example", HubProjectID: 42, HubProjectUID: "01HZNQ7VFPK1XGD8R5MABCD4EX", Actor: "operator", HubEventFeatures: db.SupportedEventFeatures})
-}
-
-func checkAdoptionAfterDelete(t *testing.T, source db.Storage, issueID int64, params db.AdoptProjectIntoFederationParams) error {
-	ctx := t.Context()
-	_, err := source.AdoptProjectIntoFederation(ctx, params)
-	require.ErrorContains(t, err, "enable sync")
-	_, _, _, err = source.SoftDeleteIssue(ctx, issueID, "operator", "withdrawn")
-	require.NoError(t, err)
-	_, err = source.AdoptProjectIntoFederation(ctx, params)
-	return err
-}
-
 // ConflictingMappings checks that an existing hub mapping survives adoption.
 func ConflictingMappings(t *testing.T, source db.Storage, h Helpers) error {
 	ctx := t.Context()
@@ -150,18 +120,25 @@ func ConflictingMappings(t *testing.T, source db.Storage, h Helpers) error {
 	target, err := hub.CreateProject(ctx, "server")
 	require.NoError(t, err)
 	at := time.Now().UTC().Add(-time.Hour)
-	remote := []githubsync.Issue{{ID: 1, Number: 1, NodeID: "I1", Title: "First", State: "open"}, {Number: 2, NodeID: "I2", Title: "Second", State: "open"}}
 	params.ProjectID = target.ID
-	_, err = hub.UpsertIssueSyncBinding(ctx, params)
+	binding, err := hub.UpsertIssueSyncBinding(ctx, params)
 	require.NoError(t, err)
-	old := githubsync.BuildImportBatch(b.SourceKey, remote, nil, at)
-	old.ProjectID = target.ID
-	_, _, err = hub.ImportBatch(ctx, old)
+	_, claimed, err := hub.ClaimIssueSyncBinding(ctx, binding.ID, "github", at, at.Add(-time.Hour))
 	require.NoError(t, err)
-	original, err := hub.ImportMappingBySource(ctx, target.ID, b.SourceKey, "issue", "issue:I2")
+	require.True(t, claimed)
+	batch := db.ImportBatchParams{ProjectID: target.ID, Actor: "operator", Source: b.SourceKey, Items: []db.ImportItem{{
+		ExternalID: "I1", Title: "First", Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at,
+	}}}
+	_, _, err = hub.ImportBatch(ctx, batch)
 	require.NoError(t, err)
-	remote[1].ID = 2
-	batch := githubsync.BuildImportBatch(b.SourceKey, remote, map[int][]githubsync.Comment{1: {{ID: 3, Body: "New comment"}}}, at.Add(time.Minute))
+	_, err = hub.RecordIssueSyncSuccess(ctx, db.IssueSyncSuccessParams{BindingID: binding.ID, StartedAt: at, At: at, CursorAt: at})
+	require.NoError(t, err)
+	original, err := hub.ImportMappingBySource(ctx, target.ID, b.SourceKey, "issue", "I1")
+	require.NoError(t, err)
+	batch.Items = append(batch.Items, db.ImportItem{
+		ExternalID: "I2", Title: "Second", Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at,
+		Comments: []db.ImportComment{{ExternalID: "C2", Author: "alice", Body: "New comment", CreatedAt: at}},
+	})
 	batch.ProjectID = project.ID
 	_, _, err = source.ImportBatch(ctx, batch)
 	require.NoError(t, err)
@@ -181,21 +158,12 @@ func ConflictingMappings(t *testing.T, source db.Storage, h Helpers) error {
 	}
 	_, err = h.PushBaseline(t, hub, target.ID, enrollment.Enrollment.ID, source.InstanceUID(), inputs)
 	require.NoError(t, err)
-	batch.ProjectID = target.ID
-	t.Run("new comment", func(t *testing.T) {
-		next := batch
-		next.Items = batch.Items[:1]
-		_, _, err := hub.ImportBatch(ctx, next)
-		require.NoError(t, err)
-	})
-	t.Run("legacy issue", func(t *testing.T) {
-		next := batch
-		next.Items = batch.Items[1:]
-		_, _, err := hub.ImportBatch(ctx, next)
-		require.NoError(t, err)
-		current, err := hub.ImportMappingBySource(ctx, target.ID, b.SourceKey, "issue", "issue-id:2")
-		require.NoError(t, err)
-		require.Equal(t, *original.IssueID, *current.IssueID)
-	})
+	current, err := hub.ImportMappingBySource(ctx, target.ID, b.SourceKey, "issue", "I1")
+	require.NoError(t, err)
+	require.Equal(t, original.IssueID, current.IssueID)
+	_, err = hub.ImportMappingBySource(ctx, target.ID, b.SourceKey, "issue", "I2")
+	require.ErrorIs(t, err, db.ErrNotFound)
+	_, err = hub.ImportMappingBySource(ctx, target.ID, b.SourceKey, "comment", "C2")
+	require.ErrorIs(t, err, db.ErrNotFound)
 	return nil
 }

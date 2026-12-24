@@ -21,9 +21,6 @@ type AdoptionMapping struct {
 	Observed        *IssueStatusObservation `json:"observed,omitzero"`
 }
 
-// ErrAdoptionPendingStatus blocks joining until the provider receives local changes.
-var ErrAdoptionPendingStatus = errors.New("a status change is queued: enable sync, wait for delivery, disable sync, and join again")
-
 const adoptionMappingRows = ` FROM import_mappings m
  JOIN issues i ON i.id=m.issue_id AND i.project_id=m.project_id
  LEFT JOIN comments c ON c.id=m.comment_id AND c.issue_id=i.id
@@ -39,7 +36,7 @@ func HasAdoptionMappings(ctx context.Context, tx *sql.Tx, projectID int64) (bool
 
 // AdoptionMappings checks the actual baseline again inside the adoption transaction.
 func AdoptionMappings(ctx context.Context, tx *sql.Tx, projectID int64, features string) (map[int64][]AdoptionMapping, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT i.id,m.source,m.external_id,COALESCE(c.uid,''),m.label,m.pending_event_uid IS NOT NULL AND i.deleted_at IS NULL AS pending,m.source_updated_at,m.source_snapshot,
+	rows, err := tx.QueryContext(ctx, `SELECT i.id,m.source,m.external_id,COALESCE(c.uid,''),m.label,m.source_updated_at,m.source_snapshot,
  m.observed_status,CAST(m.observed_status_at AS TEXT)`+adoptionMappingRows+` ORDER BY m.id`, projectID)
 	if err != nil {
 		return nil, err
@@ -52,15 +49,11 @@ func AdoptionMappings(ctx context.Context, tx *sql.Tx, projectID int64, features
 				return nil, err
 			}
 		}
-		var pending bool
 		var id int64
 		var m AdoptionMapping
 		var updated, raw, observedAt *string
-		if err := rows.Scan(&id, &m.Source, &m.ExternalID, &m.CommentUID, &m.Label, &pending, &updated, &m.SourceSnapshot, &raw, &observedAt); err != nil {
+		if err := rows.Scan(&id, &m.Source, &m.ExternalID, &m.CommentUID, &m.Label, &updated, &m.SourceSnapshot, &raw, &observedAt); err != nil {
 			return nil, err
-		}
-		if pending {
-			return nil, ErrAdoptionPendingStatus
 		}
 		if updated != nil {
 			stamp, err := time.Parse(time.RFC3339Nano, *updated)
@@ -81,6 +74,7 @@ func AdoptionMappings(ctx context.Context, tx *sql.Tx, projectID int64, features
 
 // ApplyAdoptionMappings also visits snapshots skipped in favor of the hub's copy.
 func ApplyAdoptionMappings(ctx context.Context, tx *sql.Tx, projectID int64, events []FederationIngestEvent) error {
+	synced := make(map[string]bool)
 	for _, input := range events {
 		ev := input.Event
 		if ev.Type != "issue.snapshot" || ev.IssueUID == nil {
@@ -97,52 +91,27 @@ func ApplyAdoptionMappings(ctx context.Context, tx *sql.Tx, projectID int64, eve
 		if err := tx.QueryRowContext(ctx, `SELECT id FROM issues WHERE project_id=$1 AND uid=$2`, projectID, *ev.IssueUID).Scan(&issueID); err != nil {
 			return err
 		}
-		if err := applySnapshotMappings(ctx, tx, projectID, issueID, doc.ImportMappings); err != nil {
-			return err
+		for _, m := range doc.ImportMappings {
+			if _, checked := synced[m.Source]; !checked {
+				// Earlier chunks of this upload may already have added links.
+				var completed bool
+				err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issue_sync_bindings b
+ JOIN issue_sync_status s ON s.binding_id=b.id
+ WHERE b.project_id=$1 AND b.source_key=$2 AND s.last_success_at IS NOT NULL)`, projectID, m.Source).Scan(&completed)
+				if err != nil {
+					return err
+				}
+				synced[m.Source] = completed
+			}
+			if synced[m.Source] {
+				continue
+			}
+			if err := m.apply(ctx, tx, projectID, issueID); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
-}
-
-// Resolve issue ownership before comments and labels, regardless of snapshot order.
-func applySnapshotMappings(ctx context.Context, tx *sql.Tx, projectID, issueID int64, mappings []AdoptionMapping) error {
-	conflicts := make(map[string]bool)
-	for _, m := range mappings {
-		if m.Label != nil || m.CommentUID != "" {
-			continue
-		}
-		owner, err := m.issueOwner(ctx, tx, projectID)
-		if err != nil {
-			return err
-		}
-		if owner != 0 && owner != issueID {
-			conflicts[m.Source] = true
-		}
-	}
-	for _, m := range mappings {
-		if conflicts[m.Source] {
-			continue
-		}
-		if err := m.apply(ctx, tx, projectID, issueID); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (m AdoptionMapping) issueOwner(ctx context.Context, tx *sql.Tx, projectID int64) (int64, error) {
-	keys := []string{m.ExternalID}
-	if m.SourceSnapshot != nil {
-		keys = append(keys, m.SourceSnapshot.LegacyExternalIDs...)
-	}
-	for _, key := range keys {
-		var owner int64
-		err := tx.QueryRowContext(ctx, `SELECT issue_id FROM import_mappings WHERE project_id=$1 AND source=$2 AND object_type='issue' AND external_id=$3`, projectID, m.Source, key).Scan(&owner)
-		if !errors.Is(err, sql.ErrNoRows) {
-			return owner, err
-		}
-	}
-	return 0, nil
 }
 
 func (m AdoptionMapping) apply(ctx context.Context, tx *sql.Tx, projectID, issueID int64) error {

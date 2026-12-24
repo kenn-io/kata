@@ -2166,11 +2166,10 @@ links embedded in the snapshot payloads, and reports how many snapshots it
 queued.
 
 If the project has synced issues, upgrade the hub and join it directly.
-A relay can't carry the sync records during adoption. Let sync deliver queued status changes, disable polling on the
-spoke, and wait for the initial push to finish before starting it on the hub.
-The hub keeps the source IDs of issues, comments, and labels. If a source ID
-already points to another record on the hub, the hub keeps that link and
-accepts the rest of the upload. See
+A relay can't carry the sync records during adoption. Disable polling on
+the spoke and wait for the initial push to finish before starting it on the hub.
+The hub imports links for issues, comments, and labels. If the hub has already
+synced a source, it keeps only its own links for that source. See
 [GitHub sync](github-sync.md) for the order of steps.
 
 The hub stores a cross-project link event even when its peer issue has not
