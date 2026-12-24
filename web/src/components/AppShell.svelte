@@ -306,7 +306,17 @@
     }
     return withPendingSelection(acceptedProjection, requestedRoute.issueUID)
   })
-  let route = $derived(pendingSelection && requestedRoute ? requestedRoute : acceptedRoute)
+  // A board task is in a drawer and its graph is beside it, so moving between
+  // them remounts the task. Move at the click, before anything is typed into it.
+  let pendingGraphLayout = $derived(
+    requestedRoute !== undefined &&
+      requestedRoute.graph !== acceptedRoute.graph &&
+      requestedRoute.board !== acceptedRoute.board &&
+      requestedRoute.issueUID === acceptedRoute.issueUID,
+  )
+  let route = $derived(
+    requestedRoute && (pendingSelection || pendingGraphLayout) ? requestedRoute : acceptedRoute,
+  )
   let projection = $derived(pendingSelection ?? acceptedProjection)
 
   let connectionNow = $state(Date.now())
@@ -1571,7 +1581,9 @@
         />
       {:else}
         <section class="detail-unavailable" role="status" aria-label="Selected issue status">
-          The reachable graph is unavailable from the current authority.
+          {loading
+            ? 'Loading the reachable graph…'
+            : 'The reachable graph is unavailable from the current authority.'}
         </section>
       {/if}
     {:else}

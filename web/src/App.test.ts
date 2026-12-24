@@ -7008,6 +7008,7 @@ describe('App', () => {
     const base = snapshot()
     let hold = false
     let release: (() => void) | undefined
+    let loads = 0
     vi.stubGlobal(
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -7020,7 +7021,8 @@ describe('App', () => {
         const response = Response.json({
           ...base,
           capabilities: { ...base.capabilities, actor_policy: 'request', auth_kind: 'web_local' },
-          selected: availableSelection(base.collection[0]),
+          // Each load renames the task, so the test can tell when one is shown.
+          selected: availableSelection({ ...base.collection[0]!, title: `Load ${++loads}` }),
           ...(url.searchParams.get('include_graph') === 'true'
             ? { graph: { issues: base.collection, links: [], edges: [], unresolved_refs: [] } }
             : {}),
@@ -7040,9 +7042,21 @@ describe('App', () => {
       await act()
       await waitFor(() => expect(release).toBeDefined())
       expect(complete().disabled).toBe(false)
+      // A note started while the toggle loads survives the reload.
+      await fireEvent.click(complete())
+      const note = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: /note/i })
+      await fireEvent.input(note(), { target: { value: 'half-typed note' } })
       release!()
       hold = false
-      await waitFor(() => expect(graph() !== null).toBe(graphShown))
+      await waitFor(() => {
+        expect(screen.getAllByText(`Load ${loads}`)).not.toHaveLength(0)
+        expect(graph() !== null).toBe(graphShown)
+        expect(screen.queryByRole('dialog', { name: 'Issue detail' }) !== null).toBe(
+          location.search.includes('layout=board'),
+        )
+      })
+      expect(note().value).toBe('half-typed note')
+      await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
       expect(complete().disabled).toBe(false)
     }
     const pressGraph = () => fireEvent.click(screen.getByRole('button', { name: 'Graph' }))
