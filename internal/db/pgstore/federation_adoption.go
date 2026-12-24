@@ -145,6 +145,10 @@ func (s *Store) AdoptProjectIntoFederation(
 		if err := clearProjectClaimStateTx(ctx, tx, project.ID); err != nil {
 			return err
 		}
+		history, err := db.AdoptionCloses(ctx, tx, project.ID, params.HubEventFeatures)
+		if err != nil {
+			return err
+		}
 		snapshotPayloads := make([]string, len(issues))
 		for i, issue := range issues {
 			payload, err := federationIssueSnapshotPayload(ctx, tx, issue)
@@ -157,10 +161,21 @@ func (s *Store) AdoptProjectIntoFederation(
 			}
 		}
 		// Old catalog events also carry a hash made with the local UID.
-		if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE project_id=$1`, project.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, db.DeleteAdoptionEventsSQL, project.ID); err != nil {
 			return fmt.Errorf("delete pre-adoption local events: %w", mapSQLError(err, nil))
 		}
 
+		rows, err := tx.QueryContext(ctx, `SELECT id FROM events WHERE project_id=$1 AND type='issue.closed'`, project.ID)
+		if err != nil {
+			return err
+		}
+		retained, err := collectEventIDs(rows)
+		if err != nil {
+			return err
+		}
+		if err := recomputeEventContentHashesTx(ctx, tx, retained); err != nil {
+			return err
+		}
 		pullCursor := max(params.ReplayHorizonEventID-1, 0)
 		allowInsecure := 0
 		if params.AllowInsecure {
@@ -224,6 +239,19 @@ push_cursor_event_id,bound_actor,allow_insecure,enabled
 			output.AdoptionSnapshotCount++
 		}
 
+		for _, issue := range issues {
+			for _, close := range history[issue.UID] {
+				payload, err := close.HistoryPayload()
+				if err != nil {
+					return err
+				}
+				inserted, err := s.insertEventTx(ctx, tx, eventInsert{ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, IssueID: &issue.ID, IssueUID: &issue.UID, Type: "issue.close_history", Actor: actor, Payload: payload, HLC: &boundary, CreatedAt: baselineCreatedAt})
+				if err != nil {
+					return err
+				}
+				output.ResetAfterEventID = inserted.ID
+			}
+		}
 		for _, event := range cron {
 			inserted, err := s.insertEventTx(ctx, tx, eventInsert{ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, Type: event.Type, Actor: actor, Payload: event.Payload, HLC: &boundary, CreatedAt: baselineCreatedAt})
 			if err != nil {

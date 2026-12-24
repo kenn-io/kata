@@ -1630,6 +1630,32 @@ func TestSyncFederationOncePushesAndAdvancesCursor(t *testing.T) {
 	assert.Nil(t, status.LastError)
 }
 
+func TestSyncAdoptionCloseHistoryDoesNotDeliverHooks(t *testing.T) {
+	ctx := t.Context()
+	hub, spoke := testenv.New(t), testenv.New(t)
+	target := createFederatedHubForPush(t, hub)
+	enrollment, err := hub.DB.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{SpokeInstanceUID: spoke.DB.InstanceUID(), ProjectID: &target.ID, Capabilities: "pull,push", Actor: "tester", AllowAdoptionSnapshotAuthors: true})
+	require.NoError(t, err)
+	project, err := spoke.DB.CreateProject(ctx, "local")
+	require.NoError(t, err)
+	issue, _, err := spoke.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Completed", Author: "tester"})
+	require.NoError(t, err)
+	_, closed, _, err := spoke.DB.CloseIssue(ctx, issue.ID, "done", "alice", "Verified", []db.Evidence{{Type: "commit", SHA: "abc1234"}})
+	require.NoError(t, err)
+	adopted, err := spoke.DB.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project.ID, HubURL: hub.URL, HubProjectID: target.ID, HubProjectUID: target.UID, HubEventFeatures: db.SupportedEventFeatures, ReplayHorizonEventID: 1, Actor: "tester"})
+	require.NoError(t, err)
+	err = SyncFederationOnceWithPulledEvents(ctx, spoke.DB, adopted.Binding, config.FederationCredential{HubURL: hub.URL, HubProjectID: target.ID, Token: enrollment.Token}, clientpkg.Opts{}, func(_ int64, events []db.Event) {
+		for _, event := range events {
+			assert.NotEqual(t, "issue.closed", event.Type)
+		}
+	})
+	require.NoError(t, err)
+	rows, err := spoke.DB.EventsByUIDs(ctx, project.ID, []string{closed.UID})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, "alice", rows[0].Actor)
+}
+
 func TestSyncFederationOncePushEchoDoesNotDeliverPulledLocalEvent(t *testing.T) {
 	ctx := t.Context()
 	hub := testenv.New(t)

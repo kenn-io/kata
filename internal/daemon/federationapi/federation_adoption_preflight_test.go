@@ -203,3 +203,32 @@ func setupMappedAdoption(t *testing.T, store db.Storage, project db.Project) {
 	_, err = store.DisableIssueSyncBindingByID(ctx, binding.ID)
 	require.NoError(t, err)
 }
+
+func TestAdoptionClosePreflightBeforeRekey(t *testing.T) {
+	ctx := t.Context()
+	store := daemontest.OpenReplicaServiceStore(t)
+	project, err := store.CreateProjectWithUID(ctx, "spoke-project", daemontest.ReplicaLocalProjectUID)
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Completed", Author: "operator"})
+	require.NoError(t, err)
+	_, closed, _, err := store.CloseIssue(ctx, issue.ID, "done", "operator", "Fixed", []db.Evidence{{Type: "commit", SHA: "abc1234"}})
+	require.NoError(t, err)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, daemontest.ReplicaHubProjectUID)
+	}))
+	t.Cleanup(server.Close)
+	params := daemontest.AdoptionParams(project, server.URL)
+	params.HubClientFactory = func(context.Context, config.FederationCredential) (*http.Client, error) {
+		return server.Client(), nil
+	}
+	credentials := daemontest.NewReplicaCredentialStore()
+	credentials.Put(project.UID, params.Credential)
+	_, err = replica.EnsureFederationReplica(ctx, store, credentials, nil, params)
+	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+	require.ErrorContains(t, err, db.AdoptionClosesEventFeature)
+	rows, err := store.EventsByUIDs(ctx, project.ID, []string{closed.UID})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, closed.ContentHash, rows[0].ContentHash)
+	require.Zero(t, credentials.RekeyCalls)
+}

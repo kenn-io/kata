@@ -86,6 +86,22 @@ func RunEventReferenceProjectScope(t *testing.T, store db.Storage) {
 	})
 	require.NoError(t, err)
 
+	var hiddenCloses, visibleCloses []string
+	for _, peer := range []db.Issue{hiddenPeer, visiblePeer} {
+		for _, closePayload := range []string{
+			`{"parent_uid":"` + peer.UID + `"}`,
+			`{"evidence":[{"type":"duplicate-of","issue_ref":"` + peer.UID + `"}]}`,
+		} {
+			snapshot := closeHistoryEvent(t, store, visibleProject, visiblePeer, closePayload)
+			_, err = store.InsertRemoteEvent(ctx, visibleProject.ID, snapshot)
+			require.NoError(t, err)
+			if peer.UID == hiddenPeer.UID {
+				hiddenCloses = append(hiddenCloses, snapshot.EventUID)
+			} else {
+				visibleCloses = append(visibleCloses, snapshot.EventUID)
+			}
+		}
+	}
 	hiddenSnapshot := newRemoteEvent(t, visibleProject, &createdWithHiddenLink.UID,
 		"issue.snapshot", "member", store.InstanceUID(), 700,
 		IssueDocument(t, createdWithHiddenLink.UID, jsontext.Value(`{"uid":"`+createdWithHiddenLink.UID+`","short_id":"`+
@@ -197,6 +213,8 @@ func RunEventReferenceProjectScope(t *testing.T, store db.Storage) {
 		visibleUIDEvidenceEvents[0].UID,
 	}
 
+	hiddenUIDs = append(hiddenUIDs, hiddenCloses...)
+	visibleUIDs = append(visibleUIDs, visibleCloses...)
 	after, err := store.EventsAfter(scoped, db.EventsAfterParams{AfterID: 0, Limit: 1000})
 	require.NoError(t, err)
 	assertVisibleEventUIDs(t, after, hiddenUIDs, visibleUIDs)
@@ -267,6 +285,7 @@ func RunEventReferenceProjectScope(t *testing.T, store db.Storage) {
 		hiddenUID []string
 		visible   []string
 	}{
+		{issue: visiblePeer, hiddenUID: hiddenCloses, visible: visibleCloses},
 		{issue: createdWithHiddenLink, hiddenUID: []string{hiddenCreateEvent.UID, hiddenSnapshot.EventUID}},
 		{issue: createdWithVisibleLink, visible: []string{visibleCreateEvent.UID, visibleSnapshot.EventUID}},
 		{issue: closedWithHiddenParent, hiddenUID: []string{hiddenCloseEvents[0].UID}},

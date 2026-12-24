@@ -91,6 +91,7 @@ func (s *Store) IngestFederationEvents(
 		batchIssueProjects := map[string]int64{}
 		moveSnapshots := db.NewFederationMoveSnapshotValidator(tx)
 		freshSnapshotSeen := false
+		var history []db.RemoteEvent
 		var repeatedWinners []repeatedAdoptionSnapshot
 		repeatedSkipped := 0
 		repeatedLookups := db.RepeatedSnapshotSQLLookups(ctx, tx, params.Events)
@@ -106,6 +107,10 @@ func (s *Store) IngestFederationEvents(
 			event := input.Event
 			if len(event.Payload) == 0 {
 				event.Payload = jsontext.Value(`{}`)
+			}
+			if event.Type == "issue.close_history" && adoptionState.duplicateOnly {
+				result.Duplicates++
+				continue
 			}
 			// The subject is portable identity; live source checks apply only to
 			// fresh moves after duplicate recognition and content integrity checks.
@@ -279,6 +284,15 @@ func (s *Store) IngestFederationEvents(
 				seenBatch[event.EventUID] = event.ContentHash
 				continue
 			}
+			if event.Type == "issue.close_history" {
+				if !adoptionState.allowAuthorPreservation && !adoptionState.overrideSnapshotAuthors {
+					return db.ErrFederationIngestValidation
+				}
+				history = append(history, event)
+				freshSnapshotSeen = true
+				seenBatch[event.EventUID] = event.ContentHash
+				continue
+			}
 			if err := rejectFreshCreateSnapshotForKnownIssue(ctx, tx, params.ProjectID, event, knownIssueUIDs); err != nil {
 				return err
 			}
@@ -315,6 +329,7 @@ func (s *Store) IngestFederationEvents(
 		for _, winner := range repeatedWinners {
 			freshEvents = append(freshEvents, winner.event)
 		}
+		freshEvents = append(freshEvents, history...)
 		allowPartial := params.AllowPartialNotEnrolled &&
 			params.AdoptionBaseline == "" &&
 			!adoptionState.allowAuthorPreservation &&
@@ -502,9 +517,14 @@ func (s *Store) IngestFederationEvents(
 				}
 			}
 		}
+		if err := db.ImportAdoptionCloses(ctx, tx, history, &result, func(event db.RemoteEvent) (bool, error) {
+			return s.insertFederationEventTx(ctx, tx, params.ProjectID, projectName, event, cronValidator)
+		}); err != nil {
+			return err
+		}
 		// A chunk whose snapshots were all skipped still advances the adoption.
 		// The retry of a consumed baseline has nothing left to advance.
-		if result.Accepted > 0 || (repeatedSkipped > 0 && !adoptionState.duplicateOnly) {
+		if result.Accepted > 0 || len(history) > 0 || (repeatedSkipped > 0 && !adoptionState.duplicateOnly) {
 			if adoptionState.allowAuthorPreservation || adoptionState.overrideSnapshotAuthors {
 				if err := db.ApplyAdoptionMappings(ctx, tx, params.ProjectID, params.Events); err != nil {
 					return err
@@ -707,7 +727,7 @@ func validateFederationProjectEvent(
 		// A creation or snapshot may introduce its issue.
 	case "issue.moved", "issue.updated", db.RepeatedImportEventType, "issue.assigned", "issue.unassigned",
 		"issue.assignment_renewed", "issue.assignment_expired",
-		"issue.priority_set", "issue.priority_cleared", "issue.closed", "issue.reopened",
+		"issue.priority_set", "issue.priority_cleared", "issue.closed", "issue.close_history", "issue.reopened",
 		"issue.soft_deleted", "issue.restored", "issue.commented", "issue.comment_edited",
 		"issue.labeled", "issue.unlabeled", "issue.linked", "issue.unlinked",
 		"issue.links_changed", "issue.metadata_updated",

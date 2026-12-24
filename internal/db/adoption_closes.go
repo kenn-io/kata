@@ -1,0 +1,141 @@
+package db
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"fmt"
+	"strings"
+	"time"
+
+	"go.kenn.io/kata/internal/uid"
+)
+
+// AdoptionClose keeps the original close identity and ordering across adoption.
+type AdoptionClose struct {
+	UID        string                    `json:"close_uid"`
+	Author     string                    `json:"author"`
+	CreatedAt  time.Time                 `json:"created_at"`
+	PhysicalMS int64                     `json:"hlc_physical_ms"`
+	Counter    int64                     `json:"hlc_counter"`
+	Payload    map[string]jsontext.Value `json:",inline"`
+}
+
+// A close follows its issue even when it was recorded in a former project.
+const adoptionCloseSQL = `type='issue.closed' AND issue_uid IN (SELECT uid FROM issues WHERE project_id=$1)`
+
+// DeleteAdoptionEventsSQL keeps closes of issues that have since moved away.
+const DeleteAdoptionEventsSQL = `DELETE FROM events WHERE (project_id=$1 AND type <> 'issue.closed') OR (` + adoptionCloseSQL + ` AND (project_id=$1 OR NOT EXISTS (SELECT 1 FROM federation_bindings b WHERE b.project_id=events.project_id)))`
+
+func AdoptionCloseFeatures(ctx context.Context, tx Transaction, projectID int64) (string, error) {
+	var found bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE `+adoptionCloseSQL+`)`, projectID).Scan(&found); err != nil {
+		return "", err
+	}
+	if found {
+		return AdoptionClosesEventFeature, nil
+	}
+	return "", nil
+}
+
+// AdoptionCloses includes earlier closes even if the issue was reopened.
+func AdoptionCloses(ctx context.Context, tx projectStreamResetQuery, projectID int64, hubFeatures string) (map[string][]AdoptionClose, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT issue_uid,uid,actor,created_at,hlc_physical_ms,hlc_counter,payload FROM events WHERE `+adoptionCloseSQL+` ORDER BY id`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string][]AdoptionClose{}
+	for rows.Next() {
+		var issue, created, payload string
+		var c AdoptionClose
+		if err := rows.Scan(&issue, &c.UID, &c.Author, &created, &c.PhysicalMS, &c.Counter, &payload); err != nil {
+			return nil, err
+		}
+		c.CreatedAt, err = ParseFederatedTimestamp(created)
+		if err != nil {
+			return nil, err
+		}
+		required, err := PayloadRequiredFeatures("issue.close_history", payload)
+		if err != nil {
+			return nil, err
+		}
+		if err := RequireEventFeatures(hubFeatures, required); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(payload), &c.Payload); err != nil {
+			return nil, err
+		}
+		out[issue] = append(out[issue], c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// Imported clocks sort before modern issue creation and snapshot clocks.
+// Keep the timestamp in seconds on subsequent adoptions too.
+const ImportedCloseClockLimit = 10_000_000_000
+
+func IsImportedClose(kind string, physicalMS int64) bool {
+	return kind == "issue.closed" && physicalMS < ImportedCloseClockLimit
+}
+
+func (c AdoptionClose) HistoryPayload() (string, error) {
+	raw, err := json.Marshal(c)
+	return string(raw), err
+}
+
+// ImportAdoptionCloses runs after authorization and projection. Only the
+// baseline cursor advances; historical closes never enter the hook queue.
+func ImportAdoptionCloses(ctx context.Context, tx Transaction, history []RemoteEvent, result *FederationIngestResult, insert func(RemoteEvent) (bool, error)) error {
+	for _, item := range history {
+		event, err := AdoptionCloseEvent(item)
+		if err != nil {
+			return err
+		}
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE uid=$1)`, event.EventUID).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			inserted, err := insert(event)
+			if err != nil {
+				return err
+			}
+			if inserted {
+				result.Accepted++
+				continue
+			}
+		}
+		result.Duplicates++
+	}
+	return nil
+}
+
+// AdoptionCloseEvent unwraps an authorized baseline item into ordinary history.
+func AdoptionCloseEvent(item RemoteEvent) (RemoteEvent, error) {
+	var c AdoptionClose
+	if err := json.Unmarshal(item.Payload, &c); err != nil || !uid.Valid(c.UID) || strings.TrimSpace(c.Author) == "" || c.CreatedAt.IsZero() || c.PhysicalMS <= 0 || c.Counter < 0 || item.IssueUID == nil || item.RelatedIssueUID != nil {
+		return RemoteEvent{}, fmt.Errorf("%w: invalid adoption close %s", ErrFederationIngestValidation, item.EventUID)
+	}
+	if c.PhysicalMS >= ImportedCloseClockLimit {
+		c.PhysicalMS /= 1000
+	}
+	if c.PhysicalMS >= ImportedCloseClockLimit {
+		return RemoteEvent{}, ErrFederationIngestValidation
+	}
+	item.Type, item.EventUID, item.Actor, item.CreatedAt = "issue.closed", c.UID, c.Author, c.CreatedAt
+	item.HLCPhysicalMS, item.HLCCounter = c.PhysicalMS, c.Counter
+	var err error
+	item.Payload, err = json.Marshal(c.Payload)
+	if err != nil {
+		return RemoteEvent{}, err
+	}
+	if err := ValidateFederationEntries(item.Type, item.EventUID, item.Payload); err != nil {
+		return RemoteEvent{}, err
+	}
+	item.ContentHash, err = RemoteEventContentHash(item)
+	return item, err
+}

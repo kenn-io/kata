@@ -199,7 +199,7 @@ func (s *Store) insertRemoteEventTx(
 	err = tx.QueryRowContext(ctx, `SELECT content_hash FROM events WHERE uid=$1 FOR UPDATE`,
 		remote.EventUID).Scan(&existingHash)
 	if err == nil {
-		if existingHash == remote.ContentHash {
+		if existingHash == remote.ContentHash || db.IsImportedClose(remote.Type, remote.HLCPhysicalMS) {
 			return false, nil
 		}
 		return false, fmt.Errorf("%w: event %s", db.ErrRemoteEventConflict, remote.EventUID)

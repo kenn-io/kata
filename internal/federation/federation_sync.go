@@ -1021,7 +1021,7 @@ func pullDirectSpoke(
 			return project.ID, nil
 		}
 		for i, ev := range body.Events {
-			if ev.OriginInstanceUID == localInstanceUID {
+			if ev.OriginInstanceUID == localInstanceUID && !db.IsImportedClose(ev.Type, ev.HLCPhysicalMS) {
 				id, err := projectID(ev)
 				if err != nil {
 					return err
@@ -1066,6 +1066,10 @@ func pullDirectSpoke(
 		materializeUIDs := make([]string, 0, len(body.Events))
 		var applyUIDs []string
 		for i, ev := range body.Events {
+			if db.IsImportedClose(ev.Type, ev.HLCPhysicalMS) {
+				deliver[i] = false
+				continue
+			}
 			var invalidate bool
 			if duplicate[i] && shouldDeliverPage {
 				var err error
@@ -1502,7 +1506,7 @@ func federationPushAdoptionBaselineShape(events []db.Event) federationPushBaseli
 				shape.valid = false
 				return shape
 			}
-		case "issue.snapshot", "cron.job.snapshot", "cron.workflow.snapshot", "cron.run.snapshot":
+		case "issue.snapshot", "issue.close_history", "cron.job.snapshot", "cron.workflow.snapshot", "cron.run.snapshot":
 			shape.hasSnapshot = true
 		default:
 			shape.valid = false
