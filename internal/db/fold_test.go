@@ -566,6 +566,9 @@ func TestFold_ChecklistReplay(t *testing.T) {
 	for _, tc := range []struct{ name, current, from, to, want string }{
 		{"clear then tick", "{}", "[" + a + "]", "[" + tick + "]", "{}"},
 		{"unchanged null", `{"checklist":[` + noted + "]}", "[" + a + "]", "[" + tick + "]", `{"checklist":[{"id":"a","done":true,"note":"ready"}]}`},
+		{"insert after tick", `{"checklist":[` + tick + "," + b + "]}", ab, "[" + a + "," + c + "," + b + "]", `{"checklist":[` + tick + "," + c + "," + b + "]}"},
+		{"set null after tick", `{"checklist":[{"id":"a","done":true,"note":"ready"}]}`, "[" + noted + "]", "[" + a + "]", `{"checklist":[` + tick + "]}"},
+		{"add null after tick", `{"checklist":[{"id":"a","done":true}]}`, `[{"id":"a","done":false}]`, "[" + a + "]", `{"checklist":[` + tick + "]}"},
 		{"duplicate IDs replace", `{"checklist":[` + c + "]}", ab, "[" + b + "," + b + "]", `{"checklist":[` + b + "," + b + "]}"},
 		{"uncontested reorder", `{"checklist":` + ab + "}", ab, ba, `{"checklist":` + ba + "}"},
 		{"reorder after tick and add", `{"checklist":[` + c + "," + tick + "," + b + "]}", ab, ba, `{"checklist":[` + b + "," + tick + "," + c + "]}"},

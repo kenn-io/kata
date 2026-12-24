@@ -960,13 +960,20 @@ func mergeChecklist(current, from, to jsontext.Value) jsontext.Value {
 			delete(live, id)
 		}
 	}
+	// Place additions before the next surviving original item.
+	var pending []string
+	insertions := make(map[string][]string)
 	for _, id := range incoming {
 		if before[id] == nil {
 			if live[id] == nil {
-				order = append(order, id)
+				pending = append(pending, id)
 			}
 			live[id] = after[id]
 		} else if live[id] != nil {
+			if len(pending) > 0 {
+				insertions[id] = pending
+				pending = nil
+			}
 			live[id] = applyMetadataValueDiff(live[id], before[id], after[id])
 		}
 	}
@@ -983,6 +990,15 @@ func mergeChecklist(current, from, to jsontext.Value) jsontext.Value {
 			}
 		}
 		order = incoming
+	} else if len(insertions) > 0 {
+		merged := make([]string, 0, len(live))
+		for _, id := range order {
+			merged = append(merged, insertions[id]...)
+			merged = append(merged, id)
+		}
+		order = append(merged, pending...)
+	} else {
+		order = append(order, pending...)
 	}
 	items := make([]jsontext.Value, 0, len(live))
 	for _, id := range order {
@@ -1037,7 +1053,7 @@ func mergeMetadataObject(
 		if ok && jsonRawEqual(fromVal, toVal) {
 			continue
 		}
-		if !ok || string(toVal) == "null" {
+		if !ok {
 			delete(current, key)
 			continue
 		}
@@ -1049,10 +1065,6 @@ func mergeMetadataObject(
 	}
 	for key, toVal := range to {
 		if _, ok := seen[key]; ok {
-			continue
-		}
-		if string(toVal) == "null" {
-			delete(current, key)
 			continue
 		}
 		if rawJSONObject(toVal) && metadataObjectMergeable(current[key], nil, toVal) {
