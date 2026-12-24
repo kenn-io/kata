@@ -48,6 +48,9 @@ func validateIssueFilters(cmd *cobra.Command, owner string, labels, noLabels []s
 	if cmd.Flags().Changed("label") && len(labels) == 0 {
 		return &cli.Error{Message: "--label must not be empty", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	}
+	if cmd.Flags().Changed("no-label") && len(noLabels) == 0 {
+		return &cli.Error{Message: "--no-label must not be empty", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+	}
 	return normalizeLabelFilters(labels, noLabels)
 }
 

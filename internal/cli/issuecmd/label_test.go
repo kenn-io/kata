@@ -92,10 +92,14 @@ func TestCreate_RejectsWhitespaceLabel(t *testing.T) {
 }
 
 func TestEmptyIssueFilters(t *testing.T) {
-	for _, command := range []string{"list", "ready", "next"} {
-		for _, flag := range []string{"--owner", "--label"} {
-			t.Run(command+"/"+flag, func(t *testing.T) {
-				_, _, err := newBoundFakeDaemon(t).Run(command, flag, "")
+	for _, command := range [][]string{{"list"}, {"ready"}, {"next"}, {"search", "candidate"}} {
+		flags := []string{"--label", "--no-label"}
+		if command[0] != "search" {
+			flags = append(flags, "--owner")
+		}
+		for _, flag := range flags {
+			t.Run(command[0]+"/"+flag, func(t *testing.T) {
+				_, _, err := newBoundFakeDaemon(t).Run(append(slices.Clone(command), flag, "")...)
 				got := clitest.RequireCLIError(t, err, cli.ExitValidation)
 				assert.Contains(t, got.Message, flag)
 			})
