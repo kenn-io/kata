@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -22,6 +23,21 @@ func runTestGit(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	out, err := gitRunner.Output(t.Context(), dir, args...)
 	require.NoError(t, err, "git %v failed: %s", args, string(out))
+}
+
+func TestReadGitRemotePreservesSSHOrigins(t *testing.T) {
+	for _, origin := range []string{"x:/srv/team.git", "file:team.git"} {
+		t.Run(origin, func(t *testing.T) {
+			if runtime.GOOS == "windows" && origin == "x:/srv/team.git" {
+				t.Skip("Windows treats x: as a drive letter")
+			}
+			dir := initTestGitRepo(t)
+			runTestGit(t, dir, "remote", "add", "origin", origin)
+			got, err := readGitRemote(t.Context(), dir)
+			require.NoError(t, err)
+			assert.Equal(t, origin, got)
+		})
+	}
 }
 
 func TestReadGitRemoteFromConfig_FastPaths(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 )
 
 // actionOrder lists the token kinds in the daemon's renderActions order
-// (internal/daemon/handlers_digest.go). Link tokens are "<type>:<id>" and
+// (internal/daemon/issueapi/handlers_digest.go). Link tokens are "<type>:<id>" and
 // unlink tokens "un<type>:<id>", so they take the ranks left over once the
 // named kinds are matched.
 var actionOrder = []string{

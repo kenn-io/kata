@@ -9,9 +9,10 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/agentsview"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -227,7 +228,7 @@ func TestClosingTranscriptURL(t *testing.T) {
 func TestCronIssueTranscriptFromDaemon(t *testing.T) {
 	service, err := agentsview.NewService(config.ResolvedAgentsView{URL: "https://agentsview.example", BrowserURL: "https://agentsview.example"}, false)
 	require.NoError(t, err)
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.AgentsView = service })
+	env := testenv.New(t, func(cfg *httpd.Config) { cfg.AgentsView = service })
 	c := NewClient(env.URL, env.HTTP)
 	ctx := t.Context()
 	project, err := c.EnsureProject(ctx, "transcript-example", "worker")

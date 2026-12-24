@@ -8,9 +8,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
 )
@@ -54,7 +56,7 @@ func TestNotificationDiscoveryRechecksPeerProjectsInsideTransaction(t *testing.T
 		f := daemontest.NewProjectAccessFixture(t, store)
 		ctx := t.Context()
 		wrapped := &revokeBeforeNotificationWrite{Storage: store}
-		server := daemon.NewServer(daemon.ServerConfig{DB: wrapped, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+		server := daemon.NewServer(httpd.Config{DB: wrapped, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		f.Server = httptest.NewServer(server.Handler())
 		t.Cleanup(f.Server.Close)

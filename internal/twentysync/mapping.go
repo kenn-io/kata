@@ -33,7 +33,7 @@ func BuildImportBatch(sourceKey string, c Config, schema Schema, tasks []Task) (
 	if len(tasks) > maxItems {
 		return db.ImportBatchParams{}, fmt.Errorf("twenty collection exceeds 10000 tasks")
 	}
-	batch := db.ImportBatchParams{Source: sourceKey, Actor: "twenty-sync", ReconcileLabelsForUnchanged: map[string][]string{}, ReconcileStatusForUnchanged: true, Items: make([]db.ImportItem, 0, len(tasks))}
+	batch := db.ImportBatchParams{Source: sourceKey, Actor: "twenty-sync", SourceOwnsContent: true, ReconcileLabelsForUnchanged: map[string][]string{}, ReconcileStatusForUnchanged: true, Items: make([]db.ImportItem, 0, len(tasks))}
 	size := 0
 	for _, task := range tasks {
 		id, err := CanonicalID(task.ID)
@@ -55,6 +55,7 @@ func BuildImportBatch(sourceKey string, c Config, schema Schema, tasks []Task) (
 			title = "(untitled)"
 		}
 		item := db.ImportItem{ExternalID: "task:" + id, Title: title, Body: task.Markdown + "\n---\nImported from Twenty: " + c.WebOrigin + "/object/task/" + id, Author: "twenty-unknown", Status: status, CreatedAt: task.CreatedAt.UTC().Truncate(time.Millisecond), UpdatedAt: task.UpdatedAt.UTC().Truncate(time.Millisecond)}
+		item.SourceTitle, item.SourceBody = &task.Title, &task.Markdown
 		if c.UseTitlePrefix() {
 			item.Title = "[Twenty " + id[:8] + "] " + title
 		} else {
@@ -77,6 +78,7 @@ func BuildImportBatch(sourceKey string, c Config, schema Schema, tasks []Task) (
 		if status == "closed" {
 			item.ClosedReason = &reason
 			item.ClosedAt = new(item.UpdatedAt)
+			item.ClosedAtFromEdit = true
 		}
 		raw, err := json.Marshal(item)
 		if err != nil {

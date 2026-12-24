@@ -721,6 +721,8 @@ func TestHTTPFetcherRESTAndGraphQLTypedStatusErrors(t *testing.T) {
 					Client: server.Client(), RESTBaseURLOverride: server.URL, GraphQLURLOverride: server.URL,
 					CredentialResolver: newStaticHTTPFetcherTestResolver("test-token"),
 				})
+				// The retries before the final error wait for real seconds otherwise.
+				fetcher.graphQLSleep = func(context.Context, time.Duration) error { return nil }
 				var err error
 				if graphql {
 					_, err = fetcher.ParentData(t.Context(), Binding{Host: "github.com", Owner: "example-owner", Repo: "example-repo"}, ParentRequest{})

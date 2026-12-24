@@ -3,6 +3,8 @@ package tui
 import (
 	"context"
 	"fmt"
+	"maps"
+	"reflect"
 	"strings"
 	"time"
 
@@ -48,6 +50,7 @@ type listAPI interface {
 // covers `n`. All input flows now live on Model.input.
 type listModel struct {
 	issues            []Issue
+	rows              *queueRowsCache
 	inboxOnly         bool
 	cursor            int
 	selectedUID       string
@@ -159,6 +162,7 @@ func (lm listModel) applyNavKey(
 		if ok {
 			return next, cmd
 		}
+		lm = next
 	}
 	if next, ok := lm.applyCursorKey(msg, km); ok {
 		return next, nil
@@ -207,7 +211,8 @@ func (lm listModel) applyMutationKey(msg tea.KeyPressMsg, km keymap) (listModel,
 // armPendingPriority flips the listModel into priority-pending mode and
 // drops a status hint so the user can see what kata is waiting for.
 // Empty list / no target row is a quiet no-op so `!` on the empty-state
-// banner does nothing.
+// banner does nothing. The named issue becomes the selection, so a
+// refetch follows it.
 func (lm listModel) armPendingPriority() listModel {
 	iss, ok := lm.targetRow()
 	if !ok {
@@ -215,7 +220,7 @@ func (lm listModel) armPendingPriority() listModel {
 	}
 	lm.pendingPriority = true
 	lm.status = fmt.Sprintf("set priority of #%s (0-4 to set, - to clear, esc to cancel)", iss.ShortID)
-	return lm
+	return lm.syncSelection(lm.visibleRows())
 }
 
 // cancelPriorityPrompt drops an armed `!` prompt and its hint, and leaves any
@@ -293,6 +298,21 @@ func (lm listModel) targetQueueRow() (queueRow, bool) {
 	return rows[idx], true
 }
 
+// Copies of the list share a working set. Compare the filter and snapshot
+// the mutable expansion map so changes in either copy force a rebuild.
+type queueRowsCache struct {
+	filter    ListFilter
+	expanded  expansionSet
+	childSort childSortMode
+	viewMode  issueListViewMode
+	rows      []queueRow
+}
+
+func (cache *queueRowsCache) matches(lm listModel, filter ListFilter) bool {
+	return cache != nil && cache.rows != nil && cache.childSort == lm.childSort && cache.viewMode == lm.viewMode &&
+		reflect.DeepEqual(cache.filter, filter) && maps.Equal(cache.expanded, lm.expanded)
+}
+
 func (lm listModel) visibleRows() []queueRow {
 	if lm.rankedShown() {
 		return lm.rankedRows()
@@ -302,7 +322,15 @@ func (lm listModel) visibleRows() []queueRow {
 		// The typed text is a question for the daemon, not a row filter.
 		filter.Search = ""
 	}
-	return buildQueueRowsWithView(lm.issues, filter, lm.expanded, lm.childSort, lm.viewMode)
+	cache := lm.rows
+	if cache.matches(lm, filter) {
+		return cache.rows
+	}
+	rows := buildQueueRowsWithView(lm.issues, filter, lm.expanded, lm.childSort, lm.viewMode)
+	if cache != nil {
+		*cache = queueRowsCache{filter: filter, expanded: maps.Clone(lm.expanded), childSort: lm.childSort, viewMode: lm.viewMode, rows: rows}
+	}
+	return rows
 }
 
 // projectIDForRow picks the right project_id for the row's mutation.
@@ -908,12 +936,14 @@ func (lm listModel) storeFetched(msg tea.Msg) listModel {
 		lm.err = m.err
 		if m.err == nil {
 			lm.issues, lm.truncated = lm.trimWorkingSet(m.issues)
+			lm.rows = &queueRowsCache{}
 			lm = lm.narrowRanked()
 		}
 	case refetchedMsg:
 		lm.err = m.err
 		if m.err == nil {
 			lm.issues, lm.truncated = lm.trimWorkingSet(m.issues)
+			lm.rows = &queueRowsCache{}
 			lm = lm.narrowRanked()
 		}
 	}
@@ -925,13 +955,6 @@ func (lm listModel) refreshDay() listModel {
 	lm.filter = lm.filter.stampDay()
 	lm = lm.expandAncestorsOfSelection()
 	rows := lm.visibleRows()
-	if len(rows) == 0 {
-		lm.cursor = 0
-		lm.windowStart = 0
-		lm.selectedUID = ""
-		lm.selectedProjectID = 0
-		return lm
-	}
 	if lm.selectedUID != "" {
 		for i, row := range rows {
 			if row.issue.UID == lm.selectedUID &&
@@ -944,6 +967,14 @@ func (lm listModel) refreshDay() listModel {
 	// Selection lost — clamp the prior index into the new visible range
 	// and re-record the issue under it so the next refetch tries to
 	// follow that one instead.
+	lm = lm.cancelPriorityPrompt()
+	if len(rows) == 0 {
+		lm.cursor = 0
+		lm.windowStart = 0
+		lm.selectedUID = ""
+		lm.selectedProjectID = 0
+		return lm
+	}
 	if lm.cursor >= len(rows) {
 		lm.cursor = len(rows) - 1
 	}

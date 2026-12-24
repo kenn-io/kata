@@ -8,9 +8,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -220,7 +222,7 @@ func TestProjectAccessTokenAdministrationRequiresOwner(t *testing.T) {
 			assert.Nil(t, token.RevokedAt, "denied revocation keeps %s active", token.Actor)
 		}
 
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token"}})
+		server := daemon.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token"}})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		ownerHTTP := httptest.NewServer(server.Handler())
 		t.Cleanup(ownerHTTP.Close)
@@ -244,7 +246,7 @@ func TestProjectAccessGatewayAllowsPrincipalWithNoHiddenProjects(t *testing.T) {
 			_, _ = w.Write([]byte(daemontest.ProjectAccessCanary))
 		}))
 		t.Cleanup(remote.Close)
-		server := daemon.NewServer(daemon.ServerConfig{
+		server := daemon.NewServer(httpd.Config{
 			DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true},
 			WebDaemons: []config.CatalogDaemonConfig{{Name: "remote-example", URL: remote.URL, Token: "remote-test-token"}},
 		})

@@ -8,9 +8,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -68,7 +70,7 @@ func TestProjectAccessCanReassignInboxBetweenAccessibleProjects(t *testing.T) {
 func TestProjectAccessOwnerCanReassignInboxFromRestrictedProject(t *testing.T) {
 	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
 		f := daemontest.NewProjectAccessFixture(t, store)
-		ownerServer := daemon.NewServer(daemon.ServerConfig{
+		ownerServer := daemon.NewServer(httpd.Config{
 			DB:   store,
 			Auth: config.AuthConfig{Token: "owner-test-token"},
 		})

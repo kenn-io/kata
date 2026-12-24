@@ -10,11 +10,13 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/embedding"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 // R7: an ordinary writable project credential cannot change producer policy;
@@ -32,9 +34,9 @@ func TestEmbeddingProducerMetadataRequiresOwner(t *testing.T) {
 	recipe, err := client.ArtifactIdentity("", "", "")
 	require.NoError(t, err)
 	producer := db.ProjectEmbeddingProducer{ProducerInstanceUID: store.InstanceUID(), Recipe: recipe}
-	server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "owner-test-token"}})
+	server := testenv.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "owner-test-token"}})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
-	identityServer := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+	identityServer := testenv.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 	t.Cleanup(func() { require.NoError(t, identityServer.Close()) })
 	probe := httptest.NewRequestWithContext(t.Context(), http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/metadata", project.ID), bytes.NewBufferString(`{"actor":"member","patch":{"area":"example-area"}}`))
 	probe.Header.Set("Content-Type", "application/json")

@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/githubsync"
 )
@@ -90,7 +90,7 @@ func TestServiceRunExpiresTimedAssignments(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, seeded.Changed)
 
-	sub := service.broadcaster.Subscribe(daemon.SubFilter{})
+	sub := service.broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
 
 	runCtx, cancelRun := context.WithCancel(ctx)
@@ -102,7 +102,7 @@ func TestServiceRunExpiresTimedAssignments(t *testing.T) {
 	for expired == nil {
 		select {
 		case msg := <-sub.Ch:
-			if msg.Kind == daemon.StreamKindEvent && msg.Event != nil &&
+			if msg.Kind == httpd.StreamKindEvent && msg.Event != nil &&
 				msg.Event.Type == "issue.assignment_expired" {
 				expired = msg.Event
 			}
@@ -158,8 +158,8 @@ func TestServiceWorkerEventsReachBroadcasterAndHooks(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, service.Close()) })
 
 	sink := &recordingWorkerSink{}
-	service.publish = daemon.NewEventPublisher(service.broadcaster, sink)
-	sub := service.broadcaster.Subscribe(daemon.SubFilter{})
+	service.publish = httpd.NewEventPublisher(service.broadcaster, sink)
+	sub := service.broadcaster.Subscribe(httpd.SubFilter{})
 	defer sub.Unsub()
 
 	project, err := service.store.CreateProject(ctx, "spoke-project")
@@ -184,7 +184,7 @@ func TestServiceWorkerEventsReachBroadcasterAndHooks(t *testing.T) {
 	var broadcastID int64
 	select {
 	case msg := <-sub.Ch:
-		require.Equal(t, daemon.StreamKindEvent, msg.Kind)
+		require.Equal(t, httpd.StreamKindEvent, msg.Kind)
 		require.NotNil(t, msg.Event)
 		broadcastID = msg.Event.ID
 		assert.Equal(t, project.ID, msg.ProjectID)
