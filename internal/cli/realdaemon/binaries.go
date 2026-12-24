@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -44,61 +43,6 @@ fi
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
-var externalFixtures struct {
-	sync.Mutex
-	dir      string
-	binaries map[string]string
-}
-
-// KataTestBinary returns the kata v0.1.0 build that tests share, because linking
-// one per test takes a large part of the package's time limit. It has no commit,
-// which keeps telemetry off.
-func KataTestBinary(t *testing.T) string {
-	t.Helper()
-	return TestBinary(t, "kata-v0.1.0", "-buildvcs=false", "-ldflags", "-X go.kenn.io/kata/internal/version.Version=v0.1.0", "go.kenn.io/kata/cmd/kata")
-}
-
-// TestBinary builds a program once and returns its path. Later calls with the
-// same name reuse it.
-func TestBinary(t *testing.T, name string, args ...string) string {
-	t.Helper()
-	externalFixtures.Lock()
-	defer externalFixtures.Unlock()
-	if bin := externalFixtures.binaries[name]; bin != "" {
-		return bin
-	}
-	filename := name
-	if runtime.GOOS == "windows" {
-		filename += ".exe"
-	}
-	bin := filepath.Join(externalFixtureDir(t), filename)
-	//nolint:gosec // Fixed test build arguments and owned binary destination.
-	output, err := exec.CommandContext(t.Context(), "go", append([]string{"build", "-o", bin}, args...)...).CombinedOutput()
-	require.NoError(t, err, "build test binary: %s", output)
-	externalFixtures.binaries[name] = bin
-	return bin
-}
-
-// externalFixtureDir returns the folder that the tests of this process share.
-// The caller holds the lock.
-func externalFixtureDir(t *testing.T) string {
-	t.Helper()
-	if externalFixtures.dir == "" {
-		dir, err := os.MkdirTemp("", "kata-contract-fixtures-")
-		require.NoError(t, err)
-		externalFixtures.dir = dir
-		externalFixtures.binaries = map[string]string{}
-	}
-	return externalFixtures.dir
-}
-
-func cleanupExternalFixtures() error {
-	if externalFixtures.dir == "" {
-		return nil
-	}
-	return os.RemoveAll(externalFixtures.dir)
-}
-
 // useSelectedNode puts the Node executable a version manager selects first
 // on PATH. The tests run Node under a temporary HOME, where the manager's
 // shim can no longer find its own configuration. Without Node on PATH the
@@ -123,8 +67,8 @@ func RunTests(m *testing.M) int {
 		return 1
 	}
 	code := clitest.RunTests(m)
-	if err := cleanupExternalFixtures(); err != nil {
-		fmt.Fprintf(os.Stderr, "remove external test fixtures: %v\n", err)
+	if err := removeSharedCopy(); err != nil {
+		fmt.Fprintf(os.Stderr, "remove the shared test program: %v\n", err)
 		code = 1
 	}
 	return code
