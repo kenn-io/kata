@@ -828,15 +828,17 @@
   })
   // Unsaved description and comment text outlives a task view, a reload, and a
   // sign-in renewal; another account never sees it. Without a reported account,
-  // and on a remote daemon, whose account is its configured token's, only the
-  // same login does. After a renewal, the composer blocks posting a
-  // kept comment until it's edited.
+  // only the same login does. A remote daemon reports its configured token's
+  // account, so there both must match. After a renewal, the composer blocks
+  // posting a kept comment until it's edited.
   const taskDrafts = new TaskDrafts(
     () => [activeDaemonID ?? 'direct'],
-    () =>
-      daemons.find((daemon) => daemon.id === activeDaemonID)?.local === false
-        ? loadLoginID()
-        : snapshot.capabilities.account || loadLoginID(),
+    () => {
+      const account = snapshot.capabilities.account
+      return daemons.find((daemon) => daemon.id === activeDaemonID)?.local === false
+        ? JSON.stringify([account, loadLoginID()])
+        : account || loadLoginID()
+    },
   )
   let firstDraft = $state('')
   let firstDraftKey: string | undefined

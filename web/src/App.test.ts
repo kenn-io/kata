@@ -69,6 +69,74 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: 'Edit description' })).not.toBeNull()
   })
 
+  it.each([
+    { account: 'grace', kept: undefined },
+    { account: 'ada', kept: 'Half typed' },
+  ])(
+    'shows nothing after signing in again until the $account data arrives',
+    async ({ account, kept }) => {
+      history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
+      const data = snapshot()
+      Object.assign(data.capabilities, { account: 'ada' })
+      const roster = daemonRoster()
+      Object.assign(roster.daemons[0]!, { local: true })
+      stubShortLink(shortLinkResolved, roster, data)
+      const respond = vi.mocked(fetch).getMockImplementation()!
+      let expired = false
+      let signedInAgain = false
+      let release!: () => void
+      const held = new Promise<void>((resolve) => (release = resolve))
+      vi.mocked(fetch).mockImplementation(async (input, init) => {
+        const { pathname } = new URL(requestOf(input, init).url)
+        if (pathname === '/api/v1/ui/session/login') {
+          expired = false
+          signedInAgain = true
+          return Response.json({
+            session: 'new-session',
+            csrf: 'new-csrf',
+            return_path: '/kata?issue=01J00000000000000000000001',
+            writable: true,
+            updates: 'poll',
+            actor_policy: 'identity',
+          })
+        }
+        if (pathname.endsWith('/api/v1/ui/snapshot')) {
+          if (expired)
+            return new Response('', {
+              status: 401,
+              headers: { 'X-Kata-Web-Authentication': 'login' },
+            })
+          if (signedInAgain) await held
+        }
+        return respond(input, init)
+      })
+      render(App)
+      await fireEvent.click(await screen.findByRole('button', { name: 'Edit description' }))
+      await fireEvent.input(screen.getByRole('textbox', { name: 'Edit description' }), {
+        target: { value: 'Half typed' },
+      })
+
+      expired = true
+      window.dispatchEvent(new Event('pagehide'))
+      window.dispatchEvent(new Event('focus'))
+      await fireEvent.input(await screen.findByLabelText('Token'), {
+        target: { value: 'example-token' },
+      })
+      Object.assign(data.capabilities, { account })
+      await fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+
+      await waitFor(() => expect(screen.queryByRole('form', { name: 'Log in' })).toBeNull())
+      expect(screen.queryByRole('region', { name: 'Kata workspace' })).toBeNull()
+      expect(screen.queryByRole('textbox', { name: 'Edit description' })).toBeNull()
+
+      release()
+      expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
+      expect(
+        screen.queryByRole<HTMLTextAreaElement>('textbox', { name: 'Edit description' })?.value,
+      ).toBe(kept)
+    },
+  )
+
   it('opens a qualified short link with one selected snapshot', async () => {
     history.replaceState(null, '', '/kata?issue=example-project%23abc4')
     let resolution: URL | undefined
@@ -2492,12 +2560,6 @@ describe('App', () => {
     })
     vi.stubGlobal('fetch', fetcher)
     history.replaceState(null, '', '/kata#login=1&return_path=%2Fkata%3Fview%3Dtoday')
-    const drafts = () =>
-      new TaskDrafts(
-        () => ['example-local'],
-        () => 'ada',
-      )
-    drafts().sync('comment', 'task', { text: 'kept comment', stale: false })
     render(App)
 
     expect(screen.getByRole('form', { name: 'Log in' })).not.toBeNull()
@@ -2507,7 +2569,6 @@ describe('App', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
     expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
     expect(window.location.search).toBe('?view=today')
-    expect(drafts().comments.take('task', () => false)?.fence).toBe(-1)
   })
 
   it('recovers a short issue route through complete issue authority', async () => {

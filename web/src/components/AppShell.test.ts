@@ -4880,6 +4880,7 @@ describe('AppShell task selection', () => {
     // A remote daemon reports its configured token's account, not who signed in here.
     { account: 'ada', login: 'second', remote: true, kept: undefined },
     { account: 'ada', login: 'first', remote: true, kept: 'Half typed' },
+    { account: 'grace', login: 'first', remote: true, kept: undefined },
   ])(
     'offers a stored description to account $account under the $login login (remote $remote): $kept',
     async ({ account, login, remote, kept }) => {

@@ -218,19 +218,11 @@
   // A failed save may have been a conflict, and a returned draft may be old: compare the refreshed task with
   // what the edit began from.
   function checkBodyConflict(uid: string): void {
-    if (issue.issue.uid !== uid) return
-    // The task already holds this text, as when a save lands and its reply is lost.
-    if (issue.issue.body === bodyDraft) {
-      bodyConflict = false
-      bodyStart = issue.issue.body
-      bodyTitleStart = issue.issue.title
-      bodyRevision = issue.issue.content_revision
-      return
-    }
     if (
-      issue.issue.content_revision !== bodyRevision ||
-      issue.issue.title !== bodyTitleStart ||
-      issue.issue.body !== bodyStart
+      issue.issue.uid === uid &&
+      (issue.issue.content_revision !== bodyRevision ||
+        issue.issue.title !== bodyTitleStart ||
+        issue.issue.body !== bodyStart)
     ) {
       bodyConflict = true
       bodyRevision = issue.issue.content_revision

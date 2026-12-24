@@ -554,8 +554,13 @@
 
   async function login(token: string, requestedPath: string): Promise<void> {
     const session = await exchangeLoginToken(token, requestedPath)
-    // A comment kept across a sign-in needs an edit before it can be posted.
-    new TaskDrafts().renewed()
+    // What is loaded may be another account's; show nothing until this sign-in's
+    // own data arrives.
+    snapshots.clear()
+    referenceGeneration += 1
+    referenceAbort?.abort()
+    references = undefined
+    acceptedRoute = undefined
     invalidateDaemonRoster()
     await navigateAfterAuthentication(session.returnPath)
   }
