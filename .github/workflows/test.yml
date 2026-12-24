@@ -474,7 +474,7 @@ jobs:
             ./internal/jsonl
             ./internal/mcpevents
             ./internal/storageadmin
-            ./internal/testenv
+            ./internal/testenv/pgenv
             ./internal/vector
           # PostgreSQL tests in packages that are not in POSTGRES_PACKAGES. Prefer a test
           # package such as internal/daemon/storetest over a new name here.

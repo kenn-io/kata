@@ -166,6 +166,8 @@ test('Settings pills, heading, and section share one left edge and the column st
   }
 })
 
+const right = (box: { x: number; width: number } | null) => box!.x + box!.width
+
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true })
 
@@ -202,6 +204,172 @@ test.describe('on a phone', () => {
     await page.keyboard.press('Enter')
     await expect(page).toHaveURL(/section=access/)
     await expect(buttons.last()).toHaveAttribute('aria-current', 'true')
+  })
+
+  test('task titles and priorities fit the list', async ({ page, kata }) => {
+    const credentials = await kata.launch(page)
+    await kata.seedIssue(page, credentials, {
+      title: 'Add retries to the task worker when the queue is full',
+      priority: 1,
+      metadata: { deadline_on: '2026-11-25' },
+    })
+    const row = page.getByRole('button', { name: /Add retries to the task worker/ })
+    const body = page.locator('.table-body')
+    const expectPriorityOnScreen = async () => {
+      await expect(row).toBeVisible()
+      expect(right(await row.locator('.pri-pill').boundingBox())).toBeLessThanOrEqual(
+        right(await body.boundingBox()),
+      )
+      expect(await body.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+    }
+
+    for (const view of ['all-open', 'scheduled']) {
+      await page.goto(`${kata.origin}/kata?view=${view}`)
+      await expectPriorityOnScreen()
+      const heading = right(await page.locator('.column-heading-priority .col').boundingBox())
+      expect(
+        Math.abs(heading - right(await row.locator('.cell-priority').boundingBox())),
+      ).toBeLessThan(1)
+      if (view === 'all-open') {
+        const title = (await row.locator('.title-text').boundingBox())!
+        expect(title.width).toBeGreaterThanOrEqual(130)
+        // The Title heading stays over the titles while the sort name has room.
+        const label = page.locator('.column-heading-title .col span')
+        expect(Math.abs((await label.boundingBox())!.x - title.x)).toBeLessThan(8)
+      }
+    }
+
+    // Desktop column choices and the Owner sort don't take the title's room.
+    await page.evaluate(() => {
+      const columns = ['id', 'project', 'priority', 'due', 'owner']
+      localStorage.setItem('kata:issue-columns/v2', JSON.stringify(columns))
+      localStorage.setItem('kata:column-widths/v1', '{"due":300,"priority":200}')
+      localStorage.setItem('kata:issue-sort/v1', '{"key":"owner","direction":"asc"}')
+    })
+    await page.goto(`${kata.origin}/kata?view=all-open`)
+    await expectPriorityOnScreen()
+    await expect(row.locator('.cell-id')).toBeHidden()
+    // The Owner column is hidden here, so the sort is named beside Title.
+    await expect(page.locator('.sort-hint')).toBeVisible()
+    await expect(page.locator('.sort-hint')).toContainText('Sorted by Owner, A to Z')
+    expect((await row.locator('.title-text').boundingBox())!.width).toBeGreaterThanOrEqual(130)
+    await page.evaluate(() => localStorage.clear())
+
+    await page.setViewportSize({ width: 320, height: 800 })
+    for (const view of ['all-open', 'scheduled']) {
+      await page.goto(`${kata.origin}/kata?view=${view}`)
+      await expectPriorityOnScreen()
+    }
+
+    const hint = page.locator('.sort-hint')
+    const next = page.locator('.column-heading-title ~ .column-heading').filter({ visible: true })
+    for (const [key, sorted] of [
+      ['owner', 'Sorted by Owner, A to Z'],
+      ['id', 'Sorted by ID, ascending'],
+    ]) {
+      await page.evaluate(
+        (value) => localStorage.setItem('kata:issue-sort/v1', value),
+        JSON.stringify({ key, direction: 'asc' }),
+      )
+      await page.reload()
+      await expect(hint).toBeVisible()
+      await expect(hint).toContainText(sorted!)
+      expect(right(await hint.boundingBox())).toBeLessThanOrEqual(
+        (await next.first().boundingBox())!.x,
+      )
+    }
+
+    // A list wide enough for the ID column lets its heading name the sort.
+    await page.setViewportSize({ width: 500, height: 800 })
+    await page.evaluate(() => localStorage.setItem('kata:issue-columns/v2', '["id","priority"]'))
+    await page.reload()
+    await expect(page.locator('.column-heading-id')).toBeVisible()
+    await expect(hint).toBeHidden()
+  })
+
+  test('a deeply nested title stays visible with the ID column on', async ({ page, kata }) => {
+    const credentials = await kata.launch(page)
+    const titles = ['Plan the release', 'Draft the notes', 'List the changes', 'Check the links']
+    let parent: string | undefined
+    for (const title of titles) {
+      const issue = await kata.seedIssue(page, credentials, {
+        title,
+        priority: 1,
+        // Only the root is dated, so Scheduled lists the rest as its subtasks.
+        metadata: parent ? {} : { deadline_on: '2026-11-25' },
+        links: parent ? [{ type: 'parent', to_ref: parent }] : [],
+      })
+      parent = issue.uid
+    }
+    await page.evaluate(() =>
+      localStorage.setItem('kata:issue-columns/v2', '["id","project","priority","due"]'),
+    )
+    const deepest = page.getByRole('button', { name: /Check the links/ })
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 800 })
+      await page.goto(`${kata.origin}/kata?view=scheduled`)
+      for (const title of titles.slice(0, -1)) {
+        await page.getByRole('button', { name: new RegExp(title) }).press('ArrowRight')
+      }
+      await expect(deepest).toBeVisible()
+      expect(
+        (await deepest.locator('.title-text').boundingBox())?.width ?? 0,
+      ).toBeGreaterThanOrEqual(20)
+      // The status circle's click target indents with the circle.
+      const frame = page.locator('.row-frame').filter({ has: deepest })
+      expect((await frame.locator('.status-action').boundingBox())!.x).toBe(
+        (await frame.locator('.status-mark').boundingBox())!.x,
+      )
+    }
+  })
+
+  test("No subtasks lines up with the parent's status circle", async ({ page, kata }) => {
+    const credentials = await kata.launch(page)
+    const root = await kata.seedIssue(page, credentials, {
+      title: 'Plan the release',
+      metadata: { deadline_on: '2026-11-25' },
+    })
+    const parent = await kata.seedIssue(page, credentials, {
+      title: 'Draft the notes',
+      links: [{ type: 'parent', to_ref: root.uid }],
+    })
+    const done = await kata.seedIssue(page, credentials, {
+      title: 'List the changes',
+      links: [{ type: 'parent', to_ref: parent.uid }],
+    })
+    await page.goto(`${kata.origin}/kata?view=scheduled`)
+    for (const title of ['Plan the release', 'Draft the notes']) {
+      await page.getByRole('button', { name: new RegExp(title) }).press('ArrowRight')
+    }
+    await expect(page.getByRole('button', { name: /List the changes/ })).toBeVisible()
+    // Closing the only subtask leaves its expanded parent with nothing to list.
+    const closed = await kata.request(
+      page,
+      credentials,
+      'POST',
+      `/api/v1/projects/${done.project_id}/issues/${done.uid}/actions/close`,
+      {
+        actor: 'user-a',
+        reason: 'done',
+        message: 'Finished and checked in the test workspace.',
+        evidence: [{ type: 'test', command: 'make test' }],
+      },
+    )
+    expect(closed.ok()).toBe(true)
+
+    const hint = page.locator('.children-status')
+    await expect(hint).toHaveText('No subtasks.')
+    const circle = page
+      .locator('.row-frame')
+      .filter({ hasText: 'Draft the notes' })
+      .locator('.status-mark')
+    for (const width of [390, 1000]) {
+      await page.setViewportSize({ width, height: 800 })
+      const text = await hint.evaluate(
+        (el) => el.getBoundingClientRect().x + parseFloat(getComputedStyle(el).paddingLeft),
+      )
+      expect(text).toBeCloseTo((await circle.boundingBox())!.x, 0)
+    }
   })
 })
 
@@ -383,7 +551,6 @@ test('the task list and pane stay aligned beside an open task', async ({ page, k
     expect(Math.abs(header.x + header.width - cell.x - cell.width)).toBeLessThan(1)
   }
 
-  const right = (box: { x: number; width: number } | null) => box!.x + box!.width
   const toolbar = right(await page.locator('.kata-search-toolbar').boundingBox())
   const displayRight = right(await page.getByRole('button', { name: 'Display' }).boundingBox())
   const selection = right(await row.boundingBox())

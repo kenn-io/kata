@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func TestSchemaBootstrapRejectsExtensionsOutsidePublic(t *testing.T) {
@@ -22,7 +22,7 @@ func TestSchemaBootstrapRejectsExtensionsOutsidePublic(t *testing.T) {
 	for _, extension := range []string{"unaccent", "vector"} {
 		t.Run(extension, func(t *testing.T) {
 			ctx := t.Context()
-			dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+			dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 			t.Cleanup(cleanup)
 
 			admin, err := sql.Open("pgx", dsn)

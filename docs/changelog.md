@@ -10,6 +10,64 @@ All notable changes to kata, grouped by release. Versioned releases start with
 ## Unreleased
 
 - Reject host-dependent timezone names on new issue and recurrence writes while retaining existing values. Repeating an issue with a legacy timezone requires an explicit portable timezone.
+- When you close an issue as a duplicate or superseded, or preview that close,
+  `kata close` names each issue left with no open blocker while the replacement
+  is still open, so you can decide whether the issue should wait for the
+  replacement.
+- Keep using the same daemon when you open a Git repository's folder through a
+  link from outside that repository. If `~/api` links to `~/work/repo/sub`,
+  commands run in `~/api` now follow the `.kata.local.toml` in `sub` or a folder
+  above it in `repo`. Kata used to miss that file and could save a new issue in
+  the default daemon's database.
+
+    This holds even when the link sits inside another repository. If
+    `~/app/api` links to `~/work/repo/sub`, and `app` and `repo` are separate
+    repositories, Kata now follows the `.kata.local.toml` in `repo` and ignores
+    the one in `app`. If you relied on the file in `app`, copy its settings to
+    `~/work/repo/.kata.local.toml`.
+
+    For a link within one repository, or to a folder outside any Git repository,
+    Kata still searches from the path you typed.
+- Open the same database whichever folder you start the daemon from.
+  `[storage].dsn` in `config.toml` now accepts `~/kata.db` for a file in your
+  home folder. Kata refuses a relative path such as `kata.db`, which used to
+  open a new, empty database when you started the daemon from another folder. If
+  yours is relative, set it to the full path of your existing database file
+  before you upgrade. See
+  [Database selection](reference/configuration.md#database-selection).
+- Reach a running daemon when `KATA_HOME` is a link to its real folder.
+  `kata daemon status` used to say the daemon was stopped, and
+  `kata daemon start` failed because the database was in use.
+
+    **Before you upgrade**, check whether this applies to you. The daemon's
+    storage ID, which names its folder under `<KATA_HOME>/runtime/`, changes if
+    the path to your SQLite database goes through a link, if `dsn` in
+    `config.toml` starts with `~/` or `sqlite://~/`, or if, on Windows, the path is spelled
+    differently from the name on disk, such as in different letter case. If so:
+
+    1. Run `kata daemon diagnose --json` and note `storage_id`.
+    2. Stop the daemon with `kata daemon stop`. The new version can't find a
+       daemon that the old version started.
+    3. If `dsn` starts with `~/` or `sqlite://~/`, look for a folder literally
+       named `~` in the folder the daemon was started from. Older versions put
+       the database there, so both `~/kata.db` and `sqlite://~/kata.db` opened
+       `/home/ana/work/~/kata.db` if you started the daemon from
+       `/home/ana/work`. If you find the file, set `dsn` to its full path, with
+       or without `sqlite://` in front. Otherwise the new version looks for the
+       database in your home folder.
+    4. Upgrade, start the daemon, and run `kata daemon diagnose --json` again.
+       If `storage_id` is the same, you're done.
+    5. If it changed, stop the daemon. Copy `mcp-events.key` and
+       `federation-root.key`, if you have them, from
+       `<KATA_HOME>/runtime/<old storage_id>/` to
+       `<KATA_HOME>/runtime/<new storage_id>/`, then start the daemon. Without
+       the first, [MCP Events](operations/mcp-events.md#back-up-and-restore-the-key)
+       notifications stay off. Without the second, writes to
+       [federation hub projects](operations/federation.md#root-signing-key) that
+       use it fail. Kata never replaces either key once it's in use.
+
+    Hook logs and scheduled backups continue in a new folder named for the new
+    ID. Kata keeps your old backups but no longer deletes them as they age.
 - Finish upgrading a local profile whose database still has an older Kata's
   schema. `kata daemon diagnose` now shows the version and process ID of the
   profile's daemon if one is still running, and the commands that upgrade the

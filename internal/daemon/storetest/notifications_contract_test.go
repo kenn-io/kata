@@ -20,7 +20,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 // These are the broadcast product contracts: local direct-child discovery,
@@ -34,7 +34,7 @@ func TestNotifyBroadcastBackendContracts(t *testing.T) {
 				if testing.Short() {
 					t.Skip("requires postgres testcontainer")
 				}
-				dsn, cleanup := testenv.NewPostgresContainer(t, t.Context())
+				dsn, cleanup := pgenv.NewPostgresContainer(t, t.Context())
 				t.Cleanup(cleanup)
 				store, err = pgstore.Open(t.Context(), dsn)
 			} else {
@@ -161,7 +161,7 @@ func TestNotifyGuardBackendContracts(t *testing.T) {
 				if testing.Short() {
 					t.Skip("requires postgres testcontainer")
 				}
-				dsn, cleanup := testenv.NewPostgresContainer(t, t.Context())
+				dsn, cleanup := pgenv.NewPostgresContainer(t, t.Context())
 				t.Cleanup(cleanup)
 				store, err = pgstore.Open(t.Context(), dsn)
 			} else {

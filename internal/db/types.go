@@ -437,6 +437,12 @@ type IssueContent struct {
 	ContentRevision int64
 }
 
+// CommentContent identifies a live comment and its current embedding scope.
+type CommentContent struct {
+	ID                              int64
+	UID, IssueUID, ProjectUID, Body string
+}
+
 // Comment mirrors a row in comments.
 type Comment struct {
 	// AttributedTeammate is the display-only creation contributor.
@@ -596,12 +602,22 @@ type IssueRelationships struct {
 // where the query matched. MatchedIn is the basis for the wire response's
 // matched_in.
 type SearchCandidate struct {
-	Issue     Issue    `json:"issue"`
-	Score     float64  `json:"score"` // Backend-native lexical relevance; higher is better.
-	MatchedIn []string `json:"matched_in"`
+	Issue          Issue               `json:"issue"`
+	Score          float64             `json:"score"` // Backend-native lexical relevance; higher is better.
+	MatchedIn      []string            `json:"matched_in"`
+	MatchedComment *SearchCommentMatch `json:"-"`
 	// Remote marks a row whose Issue came from a shared server rather than the
 	// local database; its status can differ from local history.
 	Remote bool `json:"-"`
+}
+
+// SearchCommentMatch carries a comment-only hit and its visible handle collisions.
+type SearchCommentMatch struct {
+	Body           string
+	ID             int64
+	UID            string
+	Excerpt        string
+	SuffixPeerUIDs []string
 }
 
 // IdempotencyMatch is a previously committed issue mutation matched through

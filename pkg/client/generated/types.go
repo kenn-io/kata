@@ -6699,6 +6699,10 @@ type MutationResponseBody struct {
 	OriginalEvent *Event               `json:"original_event,omitempty"`
 	ParentReady   *IssueRef            `json:"parent_ready,omitempty"`
 	Reused        *bool                `json:"reused,omitempty"`
+	Successor     *IssueRef            `json:"successor,omitempty"`
+
+	// Unblocked Other open issues this close leaves with no open blocker; set only by a close or close preview.
+	Unblocked []IssueRef `json:"unblocked,omitempty"`
 }
 
 func (m MutationResponseBody) Validate() error {
@@ -6731,6 +6735,20 @@ func (m MutationResponseBody) Validate() error {
 		if v, ok := any(m.ParentReady).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("ParentReady", err)
+			}
+		}
+	}
+	if m.Successor != nil {
+		if v, ok := any(m.Successor).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Successor", err)
+			}
+		}
+	}
+	for i, item := range m.Unblocked {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Unblocked[%d]", i), err)
 			}
 		}
 	}
@@ -9083,11 +9101,24 @@ func (s SchedulePreview) Validate() error {
 	return errors
 }
 
+type SearchComment struct {
+	// Excerpt Plain text around a matched term, limited to 160 characters.
+	Excerpt string `json:"excerpt" validate:"required"`
+
+	// Handle Comment handle as shown by kata show (c: followed by a unique suffix).
+	Handle string `json:"handle" validate:"required"`
+}
+
+func (s SearchComment) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(s))
+}
+
 type SearchHit struct {
-	Issue     Issue     `json:"issue"`
-	MatchedIn []string  `json:"matched_in" validate:"required"`
-	Score     float64   `json:"score"`
-	Successor *IssueRef `json:"successor,omitempty"`
+	Issue          Issue          `json:"issue"`
+	MatchedComment *SearchComment `json:"matched_comment,omitempty"`
+	MatchedIn      []string       `json:"matched_in" validate:"required"`
+	Score          float64        `json:"score"`
+	Successor      *IssueRef      `json:"successor,omitempty"`
 
 	// WebURL Browser URL for this issue in the owning daemon.
 	WebURL *string `json:"web_url,omitempty"`
@@ -9098,6 +9129,13 @@ func (s SearchHit) Validate() error {
 	if v, ok := any(s.Issue).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("Issue", err)
+		}
+	}
+	if s.MatchedComment != nil {
+		if v, ok := any(s.MatchedComment).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("MatchedComment", err)
+			}
 		}
 	}
 	if err := typesValidator.Var(s.MatchedIn, "required"); err != nil {

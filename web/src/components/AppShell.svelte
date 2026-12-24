@@ -82,6 +82,7 @@
   import type { MutationContext, MutationResult } from '../lib/mutations/controller'
   import CredentialAudit from './CredentialAudit.svelte'
   import ProjectSyncStatus from './ProjectSyncStatus.svelte'
+  import IssueSyncStatus from './IssueSyncStatus.svelte'
   import { maxDoneLimit } from '../lib/kata/doneLimits'
   import IssueCollection from './IssueCollection.svelte'
   import IssueDetail from './IssueDetail.svelte'
@@ -166,7 +167,7 @@
       target?: string | { id: number; uid: string },
       forceNew?: boolean,
     ) => void | Promise<void>
-    searchReferences: (query: string) => Promise<UIIssueReference[]>
+    searchReferences: (query: string, projectUID?: string) => Promise<UIIssueReference[]>
     onMoveIssue: (toProjectUID: string) => boolean | Promise<boolean>
     onPatchMetadata: (uid: string, patch: Record<string, unknown>) => boolean | Promise<boolean>
     onUploadAttachment?: ((uid: string, file: File) => Promise<void>) | undefined
@@ -1559,6 +1560,11 @@
         projectUID={selectedProject.uid}
         refreshGeneration={syncRefreshGeneration}
       />
+      <IssueSyncStatus
+        projectID={selectedProject.id}
+        projectName={selectedProject.name}
+        refreshGeneration={syncRefreshGeneration}
+      />
     {/key}
   {/if}
 {/snippet}
@@ -1723,6 +1729,9 @@
     <!-- The same header as the list, so switching layouts keeps every control in place. -->
     <div class="board-header">
       <PageHeader level={2} title={scopeLabel()}>
+        {#snippet trailing()}
+          {@render projectSync()}
+        {/snippet}
         {#snippet actions()}
           {@render layoutControl()}
           <DisplayMenu>
@@ -1774,6 +1783,7 @@
         onOpenMatch={selectIssue}
         onMoveIssue={onMoveBoardIssue}
         onCompleteIssue={onCompleteBoardIssue}
+        {searchReferences}
         onAskIssue={onAskBoardIssue}
         {viewer}
         doneTotal={snapshot.closed_total}
