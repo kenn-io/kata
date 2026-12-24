@@ -337,8 +337,11 @@ Web token exchange accepts a scoped credential without widening it. Sessions
 retain its token ID and effective scope, expire no later than the token, and
 revalidate the live token on requests and streaming frames. Preserve cookie plus
 tab-header authority, CSRF checks, per-tab isolation, and rejection handling.
-On expiry/revocation the browser clears writable drafts/authority and requires
-fresh authentication; it must not silently acquire owner-local authority.
+On expiry or revocation the browser drops its authority and requires fresh
+authentication; it must not silently acquire owner-local authority. It clears
+unsaved edits except description and comment drafts, which stay in the tab's
+session storage. They come back only for the same account, whichever token it
+signs in with. A kept comment can't be posted until it's edited.
 
 Expose the effective root/project and fixed allowed actions through existing
 caller capability metadata, so TUI, browser, CLI, and MCP can present the same

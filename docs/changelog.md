@@ -10,8 +10,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 ## Unreleased
 
 - Keep a task description you're still typing in the browser when Kata restarts
-  or your browser session renews or expires. It comes back for the same account,
-  with a warning if someone changed the task meanwhile.
+  or your browser session renews or expires. If you have to sign in again, it
+  comes back in the same tab when your token names the same account. Signing in
+  again with a shared token, which names no account, still discards it. If
+  someone else changed the task, a draft that comes back shows a warning when it
+  opens; an editor that stayed open warns when you save.
 - Sync one project with different providers, such as GitHub and Notion, at the
   same time. A project can have one source for each provider, and that source
   stays fixed. Schema 71 rebuilds SQLite's issue sync bindings in
