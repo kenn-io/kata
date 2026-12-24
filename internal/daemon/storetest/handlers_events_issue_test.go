@@ -218,11 +218,19 @@ func TestPollProjectEventsIssueOmitsPrivatePeerEvents(t *testing.T) {
 		_, events, _, err := store.CloseIssueWithEvents(t.Context(), f.Visible.ID, "done", "member", "Completed visible task", nil)
 		require.NoError(t, err)
 		require.Len(t, events, 1)
+		path := fmt.Sprintf("%s?issue=%s&after_id=%d", daemontest.ScopedProjectPath(f.Public.ID, "events"), f.Visible.UID, after)
+		// Even a nonmatching filter must advance past the hidden close.
+		status, _, body := f.Request(t, http.MethodGet, path+"&type=issue.reopened", "nonmember", nil, nil)
+		require.Equal(t, http.StatusOK, status, string(body))
+		var filtered api.PollEventsBody
+		require.NoError(t, json.Unmarshal(body, &filtered))
+		require.Empty(t, filtered.Events)
+		require.Equal(t, events[0].ID, filtered.NextAfterID)
 		_, comment, err := store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: f.Visible.ID, Author: "member", Body: "Visible follow-up"})
 		require.NoError(t, err)
 		// History omits the event that names a private peer instead of
 		// truncating the read at it.
-		status, headers, body := f.Request(t, http.MethodGet, fmt.Sprintf("%s?issue=%s&after_id=%d", daemontest.ScopedProjectPath(f.Public.ID, "events"), f.Visible.UID, after), "nonmember", nil, nil)
+		status, headers, body := f.Request(t, http.MethodGet, path, "nonmember", nil, nil)
 		require.Equal(t, http.StatusOK, status, string(body))
 		require.Equal(t, f.Visible.UID, headers.Get("X-Kata-Events-Issue-UID"))
 		var page api.PollEventsBody

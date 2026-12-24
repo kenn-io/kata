@@ -217,6 +217,24 @@ func TestComputeAliasIdentity_RespectsCanceledContext(t *testing.T) {
 	assert.ErrorIs(t, err, context.Canceled)
 }
 
+func TestLocalOriginUsesCheckout(t *testing.T) {
+	for _, origin := range []string{t.TempDir(), "../source", "source", "file:///repos/source", "/tmp/a:b"} {
+		t.Run(origin, func(t *testing.T) {
+			dir := testfix.InitGitRepo(t)
+			testfix.RunGit(t, dir, "remote", "add", "origin", origin)
+			paths := config.DiscoveredPaths{GitRoot: dir}
+
+			alias, err := config.ComputeAliasIdentity(t.Context(), paths)
+			require.NoError(t, err)
+			assert.Equal(t, "local://"+dir, alias.Identity)
+			assert.Equal(t, "local", alias.Kind)
+			name, err := config.DeriveProjectName(t.Context(), paths)
+			require.NoError(t, err)
+			assert.Equal(t, filepath.Base(dir), name)
+		})
+	}
+}
+
 func TestComputeAliasIdentity_GitNoRemote(t *testing.T) {
 	dir := testfix.InitGitRepo(t)
 
@@ -425,6 +443,10 @@ func TestLocalNameCandidates(t *testing.T) {
 		assert.Equal(t, []string{"service\\api", "t-service\\api"}, config.LocalNameCandidates(`/t/service\api`))
 		assert.Equal(t, []string{"api", "work-api", "t-work-api"}, config.LocalNameCandidates("/t/ work / api "))
 	}
+
+	hashRoot := filepath.Join(string(filepath.Separator), "fix-#12", "c#")
+	assert.Equal(t, []string{"c_", "fix-_12-c_"}, config.LocalNameCandidates(hashRoot))
+	assert.Equal(t, []string{"_12"}, config.LocalNameCandidates("#12"))
 
 	controlRoot := filepath.Join(string(filepath.Separator), "work\nspace", "api")
 	candidates := config.LocalNameCandidates(controlRoot)

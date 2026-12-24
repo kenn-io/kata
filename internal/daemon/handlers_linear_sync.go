@@ -27,7 +27,10 @@ func linearSyncEnableRemoteError(err error, message string) error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return api.NewError(http.StatusGatewayTimeout, "linear_timeout", context.DeadlineExceeded.Error(), "", nil)
 	}
-	return linearSyncValidation(message)
+	if status, ok := errors.AsType[*issuesync.StatusError](err); ok && status.HTTPStatus == http.StatusUnauthorized {
+		return linearSyncValidation("Linear rejected the API key or token (HTTP 401); get a valid one that matches [linear_sync].auth_type, then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)")
+	}
+	return linearSyncValidation(message + providerHTTPStatus(err))
 }
 func linearSyncEnableParams(ctx context.Context, cfg httpd.Config, in *api.EnableIssueSyncRequest) (db.UpsertIssueSyncBindingParams, error) {
 	var empty db.UpsertIssueSyncBindingParams
@@ -122,7 +125,10 @@ func linearSyncEnableParams(ctx context.Context, cfg httpd.Config, in *api.Enabl
 	defer cancel()
 	session, err := linearSyncFetcher(cfg).ForRun(ctx, resolved)
 	if err != nil {
-		return empty, linearSyncEnableRemoteError(err, "Linear credentials are unavailable; configure the daemon token environment variable")
+		if errors.Is(err, linearsync.ErrTokenUnset) {
+			return empty, linearSyncEnableRemoteError(err, "Linear API key or token is missing; set KATA_LINEAR_TOKEN (or the variable named by [linear_sync].token_env), then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)")
+		}
+		return empty, linearSyncEnableRemoteError(err, "Linear API key or token is malformed; set it to a single-line value, then stop and start the daemon from an environment that has it (`kata daemon restart` keeps the old one)")
 	}
 	if resolved.StatusSync == "two-way" {
 		if _, ok := session.(linearsync.StatusSession); !ok {

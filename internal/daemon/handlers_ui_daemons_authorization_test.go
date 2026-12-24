@@ -164,6 +164,17 @@ func TestWebDaemonRestrictedRosterFallsBackToLocalMux(t *testing.T) {
 	assert.Equal(t, "local snapshot", proxyResponse.Body.String())
 }
 
+func TestWebDaemonDefaultsToCurrentHomeWithRemoteCatalog(t *testing.T) {
+	gateway := &webDaemonGateway{catalog: []config.CatalogDaemonConfig{{Name: "team", URL: "https://team.example"}}}
+	ctx := httpd.WithPrincipal(t.Context(), httpd.Principal{Kind: httpd.PrincipalWebLocal})
+	selected, err := gateway.selectDaemon(ctx, "")
+	require.NoError(t, err)
+	assert.True(t, selected.local)
+	selected, err = gateway.selectDaemon(ctx, "team")
+	require.NoError(t, err)
+	assert.Equal(t, "team", selected.id)
+}
+
 func TestWebDaemonGatewayKeepsAutomaticLocalFallbackAfterRecovery(t *testing.T) {
 	var ready atomic.Bool
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -204,7 +215,11 @@ func TestWebDaemonRosterListsRecoveredHubAndKeepsLocalFallback(t *testing.T) {
 		_, _ = io.WriteString(w, "local snapshot")
 	})
 	gateway := &webDaemonGateway{
-		catalog:  []config.CatalogDaemonConfig{{Name: "hub", URL: hub.URL, AllowInsecure: true}},
+		active: "socket",
+		catalog: []config.CatalogDaemonConfig{
+			{Name: "socket", URL: "unix:///tmp/kata.sock"},
+			{Name: "hub", URL: hub.URL, AllowInsecure: true},
+		},
 		syncHubs: map[string]bool{"hub": true},
 		localMux: localMux,
 		health:   make(map[string]webDaemonHealthEntry),

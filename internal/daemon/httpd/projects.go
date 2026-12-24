@@ -41,6 +41,9 @@ func ProjectAccessAPIError(err error) error {
 	return InternalAPIError(err)
 }
 
+// PathProjectResolve is the path that finds a project by name, alias, or folder.
+const PathProjectResolve = "/api/v1/projects/resolve"
+
 // ActiveProjectByID resolves a project by rowid for surface API handlers
 // that should treat archived projects as not-found. Returns the api.NewError
 // envelope directly so call sites can `return nil, err`.

@@ -133,8 +133,9 @@ func Hybrid(ctx context.Context, store db.Storage, idx *vector.Index, emb *embed
 			c, e := store.SearchFTS(ctx, db.SearchFTSParams{
 				ProjectID: p.ProjectID, Query: p.Query, Limit: fetch, IncludeDeleted: p.IncludeDeleted,
 				Labels: p.Labels, ExcludeLabels: p.ExcludeLabels, Status: p.Status,
-				AllowedIssueIDs: p.AllowedIssueIDs,
-				IssueScope:      p.IssueScope,
+				CurrentProjectClosesOnly: httpd.HostAccessGoverns(ctx),
+				AllowedIssueIDs:          p.AllowedIssueIDs,
+				IssueScope:               p.IssueScope,
 			})
 			lexical = c
 			lexErrCh <- e
