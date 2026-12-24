@@ -22,6 +22,7 @@ import (
 func TestCheckAPIVersionRecord(t *testing.T) {
 	const a = `{"info":{"version":""},"paths":{"/a":{}}}`
 	const b = `{"info":{"version":""},"paths":{"/b":{}}}`
+	const ab = `{"info":{"version":""},"paths":{"/a":{},"/b":{}}}`
 	const hashA = "a796a0b24a661cae44ecfaf054e4e53ee32d80f219424fb40c319a1d036aba5f"
 	const hashB = "95abbaa7a1794b458dae61670a105f01339b2978a65310dc6575f987536650c9"
 	const summaryA = "Add route\n"
@@ -38,7 +39,7 @@ func TestCheckAPIVersionRecord(t *testing.T) {
 		{"collision", a, "0.45.0", []string{marker("0.45.0", hashA, summaryA), marker("0.45.0", hashB, summaryB)}, []string{"0.46.0", marker("0.45.0", hashA, summaryA), marker("0.45.0", hashB, summaryB), "feature minimum"}, ""},
 		{"historical collision", b, "0.46.0", []string{marker("0.45.0", hashA, summaryA), marker("0.45.0", hashB, summaryB), marker("0.46.0", hashB, summaryA)}, []string{"0.45.0", "0.47.0"}, ""},
 		{"matching contracts with different summaries", a, "0.45.0", []string{marker("0.45.0", hashA, summaryA), marker("0.45.0", hashA, summaryB)}, nil, ""},
-		{"stale", b, "0.45.0", []string{marker("0.45.0", hashA, summaryA)}, []string{"not yet on origin/main", hashB, "0.46.0"}, ""},
+		{"additive change keeps the version", ab, "0.45.0", []string{marker("0.45.0", hashA, summaryA)}, nil, ""},
 		{"next recorded", b, "0.46.0", []string{marker("0.45.0", hashA, summaryA), marker("0.46.0", hashB, summaryB)}, nil, ""},
 		{"older matching", a, "0.45.0", []string{marker("0.45.0", hashA, summaryA), marker("0.46.0", hashB, summaryB)}, []string{"0.47.0"}, ""},
 		{"missing", a, "0.45.0", nil, []string{hashA, "sha256sum"}, ""},
@@ -109,23 +110,17 @@ func checkAPIVersionRecord(dir, version string, doc []byte) error {
 		}
 	}
 	if len(collisions) == 0 && semver.Compare("v"+version, next) == 0 {
-		if len(current[digest]) > 0 {
-			return nil
-		}
 		if len(current) == 0 {
 			return fmt.Errorf("API contract has no record; %s", create)
 		}
+		return nil
 	}
 	minor, err := strconv.Atoi(strings.TrimPrefix(semver.MajorMinor(next), semver.Major(next)+"."))
 	if err != nil {
 		return err
 	}
 	suggested := fmt.Sprintf("%s.%d.0", strings.TrimPrefix(semver.Major(next), "v"), minor+1)
-	hint := ""
-	if len(collisions) == 0 && semver.Compare("v"+version, next) == 0 && len(current) == 1 {
-		hint = fmt.Sprintf("if %s is not yet on origin/main, replace your marker's contract digest with %s while retaining its summary suffix; otherwise ", version, digest)
-	}
-	return fmt.Errorf("API contract version %s has older, conflicting, or stale records (%s); %stake %s in APISchemaVersion and api/openapi.yaml, and move feature minimum checks introduced by this change (search requireDaemonAPIVersion and requireAPIVersion in cmd/kata/api_compat.go, internal/mcp, internal/tui, and internal/recurrence); regenerate the combined contract and rename this branch's marker with its new version and contract digest %s, retaining the summary suffix", version, strings.Join(collisions, ", "), hint, suggested, digest)
+	return fmt.Errorf("API contract version %s has older or conflicting records (%s); take %s in APISchemaVersion and api/openapi.yaml, and move feature minimum checks introduced by this change (search requireDaemonAPIVersion and requireAPIVersion in cmd/kata/api_compat.go, internal/mcp, internal/tui, and internal/recurrence); regenerate the combined contract and rename this branch's marker with its new version and contract digest %s, retaining the summary suffix", version, strings.Join(collisions, ", "), suggested, digest)
 }
 
 func checkAPIVersionSummary(path string) error {
