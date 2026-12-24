@@ -23,6 +23,8 @@ import (
 var cliSearchTasks = []struct{ query, command string }{
 	{"add a comment to an issue", "kata comment"},
 	{"log a note on a ticket", "kata comment"},
+	{"add label", "kata label add"},
+	{"remove a project", "kata projects remove"},
 	{"create a bug", "kata create"},
 	{"find issues by title", "kata search"},
 	{"list open issues", "kata list"},
