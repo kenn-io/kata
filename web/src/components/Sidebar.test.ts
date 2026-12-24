@@ -318,95 +318,62 @@ describe('Sidebar', () => {
     expect(onCreateProject).not.toHaveBeenCalled()
   })
 
-  it('dismisses an empty new-project draft on blur', async () => {
-    renderSidebar()
+  async function openCreateField(): Promise<HTMLElement> {
     await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
     const input = screen.getByRole('textbox', { name: 'New project name' })
     await waitFor(() => expect(input).toBe(document.activeElement))
+    return input
+  }
+
+  it('closes an empty new-project field on click-away without moving focus', async () => {
+    renderSidebar()
+    const input = await openCreateField()
     input.blur()
-    await waitFor(() =>
-      expect(screen.queryByRole('textbox', { name: 'New project name' })).toBeNull(),
-    )
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'New project' })).toBe(document.activeElement),
-    )
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
+    expect(document.activeElement).toBe(document.body)
   })
 
-  it('returns focus to New project when escape cancels an empty draft', async () => {
+  it('keeps a typed new-project name on click-away', async () => {
     renderSidebar()
-    await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
-    const input = screen.getByRole('textbox', { name: 'New project name' })
-    await waitFor(() => expect(input).toBe(document.activeElement))
-    await fireEvent.keyDown(input, { key: 'Escape' })
-    await waitFor(() =>
-      expect(screen.queryByRole('textbox', { name: 'New project name' })).toBeNull(),
-    )
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'New project' })).toBe(document.activeElement),
-    )
-  })
-
-  it('places the name field before create in tab order', async () => {
-    renderSidebar()
-    await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
-    const input = screen.getByRole('textbox', { name: 'New project name' })
-    const create = screen.getByRole('button', {
-      name: 'Create new project',
-      description: 'Enter a project name first.',
-    })
-    expect(input.compareDocumentPosition(create)).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
-    expect(create.getAttribute('aria-disabled')).toBe('true')
-  })
-
-  it('does not create a project from an empty draft', async () => {
-    const onCreateProject = vi.fn(async () => ({ changed: true }))
-    renderSidebar({ onCreateProject })
-    await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
-    await fireEvent.click(
-      screen.getByRole('button', {
-        name: 'Create new project',
-        description: 'Enter a project name first.',
-      }),
-    )
-    expect(onCreateProject).not.toHaveBeenCalled()
-  })
-
-  it('returns focus to New project after a successful create', async () => {
-    const onCreateProject = vi.fn(async () => ({ changed: true }))
-    renderSidebar({ onCreateProject })
-    await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
-    const input = screen.getByRole('textbox', { name: 'New project name' })
-    await fireEvent.input(input, { target: { value: 'Created Project' } })
-    await fireEvent.submit(input.closest('form')!)
-    await waitFor(() => expect(onCreateProject).toHaveBeenCalledWith('Created Project'))
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'New project' })).toBe(document.activeElement),
-    )
-  })
-
-  it('cancels the draft with Escape from the create button', async () => {
-    renderSidebar()
-    await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
-    const input = screen.getByRole('textbox', { name: 'New project name' })
-    await waitFor(() => expect(input).toBe(document.activeElement))
-    const create = screen.getByRole('button', { name: 'Create new project' })
-    create.focus()
-    await fireEvent.keyDown(create, { key: 'Escape' })
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'New project' })).toBe(document.activeElement),
-    )
-  })
-
-  it('keeps a non-empty new-project draft visible on blur', async () => {
-    renderSidebar()
-    await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
-    const input = screen.getByRole('textbox', { name: 'New project name' })
-    await fireEvent.input(input, { target: { value: 'draft-name' } })
+    const input = await openCreateField()
+    await fireEvent.input(input, { target: { value: 'example-project' } })
     input.blur()
-    await waitFor(() => expect(document.activeElement).not.toBe(input))
-    expect(screen.getByRole('textbox', { name: 'New project name' })).not.toBeNull()
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'New project name' }).value).toBe(
-      'draft-name',
+    expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe('example-project')
+  })
+
+  it('keeps the field focused on a press inside its border', async () => {
+    renderSidebar()
+    const input = await openCreateField()
+    // false means the default, which would blur the input, was prevented.
+    expect(await fireEvent.mouseDown(input.parentElement!)).toBe(false)
+  })
+
+  it('returns focus to New project after Escape', async () => {
+    renderSidebar()
+    await fireEvent.keyDown(await openCreateField(), { key: 'Escape' })
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'New project' })).toBe(document.activeElement),
+    )
+  })
+
+  it.each([
+    { moved: false, focused: 'New project' },
+    { moved: true, focused: 'Settings' },
+  ])('focuses $focused after a slow create', async ({ moved, focused }) => {
+    let finish = () => {}
+    const onCreateProject = vi.fn(
+      () =>
+        new Promise<{ changed: boolean }>((resolve) => (finish = () => resolve({ changed: true }))),
+    )
+    renderSidebar({ onCreateProject })
+    const input = await openCreateField()
+    await fireEvent.input(input, { target: { value: 'example-project' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    if (moved) screen.getByRole('button', { name: 'Settings' }).focus()
+    finish()
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: focused })).toBe(document.activeElement),
     )
   })
 

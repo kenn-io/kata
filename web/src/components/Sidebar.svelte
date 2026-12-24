@@ -8,7 +8,8 @@
   import PlusIcon from '@lucide/svelte/icons/plus'
   import SettingsIcon from '@lucide/svelte/icons/settings'
   import UsersIcon from '@lucide/svelte/icons/users'
-  import { ScrollBox, showFlash, Tooltip } from '@kenn-io/kit-ui'
+  import { ScrollBox, showFlash, TextInput, Tooltip } from '@kenn-io/kit-ui'
+  import { tick } from 'svelte'
 
   import GroupedSidebarSection from './GroupedSidebarSection.svelte'
   import { markColor } from '../lib/marks'
@@ -57,8 +58,6 @@
 
   const controlID = $props.id()
   const createReasonID = `${controlID}-create-reason`
-  const createEmptyHintID = `${controlID}-create-empty-hint`
-  const createEmptyHint = 'Enter a project name first.'
 
   const systemViews: Array<{
     name: KataTaskViewName
@@ -79,8 +78,8 @@
   })
   let createDraft = $state('')
   let createSaving = $state(false)
-  let createInput: HTMLInputElement | null = $state(null)
-  let createProjectButtonEl: HTMLButtonElement | null = $state(null)
+  let createInput = $state<HTMLInputElement>()
+  let createProjectButtonEl = $state<HTMLButtonElement>()
   let collapsedAreas = $state<string[]>([])
   let lastDraftFenceGeneration = $state<number | null>(null)
   $effect(() => {
@@ -91,7 +90,7 @@
     }
     if (nextGeneration === lastDraftFenceGeneration) return
     lastDraftFenceGeneration = nextGeneration
-    cancelCreatingProject(false)
+    cancelCreatingProject()
   })
 
   function toggleArea(name: string): void {
@@ -128,47 +127,41 @@
     creatingProject = true
   }
 
-  function cancelCreatingProject(restoreFocus: boolean | 'auto' = 'auto'): void {
+  function cancelCreatingProject(): void {
     creatingProject = false
-    const shouldRestore =
-      restoreFocus === true ||
-      (restoreFocus === 'auto' &&
-        (document.activeElement === document.body ||
-          document.activeElement === document.documentElement))
-    if (shouldRestore) {
-      queueMicrotask(() => createProjectButtonEl?.focus())
-    }
   }
 
-  function handleCreateFieldFocusOut(event: FocusEvent): void {
-    const field = event.currentTarget
-    if (!(field instanceof HTMLElement)) return
+  async function focusCreateProjectButton(): Promise<void> {
+    await tick()
+    createProjectButtonEl?.focus()
+  }
+
+  function closeEmptyCreateField(event: FocusEvent): void {
+    // The drawer's sidebar and the hidden desktop one both mount this field.
     const next = event.relatedTarget
-    if (next instanceof Node && field.contains(next)) return
-    // AppShell keeps a hidden desktop sidebar mounted beside the mobile drawer.
-    if (next instanceof Element && next.closest('.project-create-field')) return
-    queueMicrotask(() => {
-      if (field.contains(document.activeElement)) return
-      if (!createDraft.trim()) cancelCreatingProject('auto')
-    })
+    if (next instanceof Element && next.closest('.project-create-form')) return
+    // Switching windows also blurs the field, but leaves it the active element.
+    if (!createDraft.trim() && document.activeElement !== createInput) cancelCreatingProject()
   }
 
-  function createNameDraft(): string {
-    return createDraft.trim()
-  }
-
-  function requestCreateProject(): void {
-    if (!createNameDraft() || createSaving || projectCreationBlockedReason) return
-    void submitCreateProject()
+  // A press on the field's border or "+" must not blur the input.
+  function keepCreateInputFocused(event: MouseEvent): void {
+    if (event.target === createInput) return
+    event.preventDefault()
+    createInput?.focus()
   }
 
   async function submitCreateProject(): Promise<void> {
-    const name = createNameDraft()
+    const name = createDraft.trim()
     if (!name || createSaving || projectCreationBlockedReason) return
     createSaving = true
     try {
       await onCreateProject(name)
-      cancelCreatingProject(true)
+      // The field stays read-only, not disabled, while saving, so it still has
+      // focus here unless the user moved elsewhere.
+      const stayed = document.activeElement === createInput
+      cancelCreatingProject()
+      if (stayed) await focusCreateProjectButton()
     } catch (err) {
       showFlash(err instanceof Error ? err.message : 'Could not create project.', {
         tone: 'danger',
@@ -189,7 +182,7 @@
     aria-describedby={projectCreationBlockedReason ? createReasonID : undefined}
     onclick={startCreatingProject}
   >
-    <span class="nav-icon"><PlusIcon size={16} aria-hidden="true" /></span>
+    <span class="nav-icon"><PlusIcon size={16} /></span>
     <span>New project</span>
   </button>
 {/snippet}
@@ -260,52 +253,37 @@
 
     <div class="project-create">
       {#if creatingProject}
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <form
           class="project-create-form"
+          onmousedown={keepCreateInputFocused}
+          onfocusout={closeEmptyCreateField}
           onsubmit={(event) => {
             event.preventDefault()
-            requestCreateProject()
+            void submitCreateProject()
           }}
         >
-          <div class="project-create-field" onfocusout={handleCreateFieldFocusOut}>
-            <input
-              bind:this={createInput}
-              class="project-create-input"
-              aria-label="New project name"
-              placeholder="Project name"
-              bind:value={createDraft}
-              onkeydown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault()
-                  requestCreateProject()
-                } else if (event.key === 'Escape') {
-                  event.preventDefault()
-                  cancelCreatingProject(true)
-                }
-              }}
-              disabled={createSaving || projectCreationBlockedReason !== undefined}
-            />
-            <button
-              type="submit"
-              class="project-create-leading"
-              aria-label="Create new project"
-              aria-disabled={!createNameDraft() ? 'true' : undefined}
-              aria-describedby={!createNameDraft() ? createEmptyHintID : undefined}
-              disabled={createSaving || projectCreationBlockedReason !== undefined}
-              onclick={(event) => {
-                if (!createNameDraft()) event.preventDefault()
-              }}
-              onkeydown={(event) => {
-                if (event.key === 'Escape') {
-                  event.preventDefault()
-                  cancelCreatingProject(true)
-                }
-              }}
-            >
-              <span class="nav-icon"><PlusIcon size={16} aria-hidden="true" /></span>
-            </button>
-            <span id={createEmptyHintID} class="kit-sr-only">{createEmptyHint}</span>
-          </div>
+          <TextInput
+            bind:inputEl={createInput}
+            bind:value={createDraft}
+            block
+            ariaLabel="New project name"
+            placeholder="Project name"
+            readonly={createSaving}
+            disabled={!createSaving && projectCreationBlockedReason !== undefined}
+            onkeydown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                void submitCreateProject()
+              } else if (event.key === 'Escape' && !createSaving) {
+                event.preventDefault()
+                cancelCreatingProject()
+                void focusCreateProjectButton()
+              }
+            }}
+          >
+            {#snippet prefix()}<PlusIcon size={16} aria-hidden="true" />{/snippet}
+          </TextInput>
         </form>
       {:else if projectCreationBlockedReason}
         <Tooltip text={projectCreationBlockedReason}>
@@ -401,12 +379,6 @@
     cursor: not-allowed;
   }
 
-  /* Reserve the field border so swapping button ↔ input does not nudge the icon. */
-  .project-create-button {
-    box-sizing: border-box;
-    border: var(--border-width, 1px) solid transparent;
-  }
-
   .kata-nav button.active,
   .project-select-button.active {
     background: var(--selected-list-bg, var(--bg-inset));
@@ -461,94 +433,15 @@
     border-radius: 3px;
   }
 
-  .project-create-form {
-    width: 100%;
-  }
-
-  .project-create-field {
-    width: 100%;
-    min-height: var(--nav-item-h);
-    box-sizing: border-box;
-    border: var(--border-width, 1px) solid var(--edge-control, var(--border-default));
-    border-radius: var(--radius-md);
-    background: transparent;
-    color: var(--text-secondary);
-    display: grid;
-    grid-template-columns: 16px minmax(0, 1fr);
-    align-items: center;
+  /* The height of the row it replaces, with "+" and text in that row's columns. */
+  .project-create-form :global(.kit-text-input) {
+    height: var(--nav-item-h);
     gap: var(--space-4);
-    padding: 0 8px;
-  }
-
-  .project-create-field:focus-within {
-    position: relative;
-    z-index: 1;
-    border-color: var(--accent-blue);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-blue) 18%, transparent);
-  }
-
-  /* Keyboard focus on + uses its own ring; don't double-outline the wrapper. */
-  .project-create-field:focus-within:has(.project-create-leading:focus-visible) {
-    border-color: var(--edge-control, var(--border-default));
-    box-shadow: none;
-  }
-
-  .project-create-leading {
-    grid-column: 1;
-    grid-row: 1;
-    justify-self: center;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    box-sizing: content-box;
-    width: 16px;
-    height: 16px;
-    padding: 4px;
-    margin: -4px;
-    border: var(--border-width, 1px) solid transparent;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: inherit;
-    cursor: pointer;
-  }
-
-  .project-create-leading:disabled,
-  .project-create-leading[aria-disabled='true'] {
-    opacity: var(--opacity-disabled);
-    cursor: not-allowed;
-  }
-
-  .project-create-leading .nav-icon {
-    color: var(--text-muted);
-  }
-
-  .project-create-leading:focus:not(:focus-visible) {
-    outline: none;
-    box-shadow: none;
-  }
-
-  .project-create-leading:focus-visible {
-    outline: none;
-    border-color: var(--accent-blue);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-blue) 18%, transparent);
-  }
-
-  .project-create-input {
-    grid-column: 2;
-    grid-row: 1;
-    width: 100%;
-    min-width: 0;
-    min-height: 0;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    color: inherit;
-    font: inherit;
+    padding: 0 calc(8px - var(--border-width));
     font-size: var(--font-size-md);
-    padding: 0;
   }
 
-  .project-create-input:focus {
-    outline: none;
+  .project-create-form :global(.kit-text-input:has(input:read-only)) {
+    opacity: var(--opacity-disabled);
   }
 </style>
