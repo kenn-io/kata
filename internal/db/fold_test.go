@@ -554,3 +554,29 @@ func TestFold_OtherArraysStayAtomic(t *testing.T) {
 	require.JSONEq(t, `{"checklist":[{"id":"b"}]}`, string(got.ProjectMetadata["project-1"]))
 	require.JSONEq(t, `{"custom":[{"id":"b"}]}`, string(got.IssueMetadata["issue-1"]))
 }
+
+func TestFold_ChecklistReplay(t *testing.T) {
+	const a = `{"id":"a","done":false,"note":null}`
+	const tick = `{"id":"a","done":true,"note":null}`
+	const noted = `{"id":"a","done":false,"note":"ready"}`
+	const b = `{"id":"b"}`
+	const c = `{"id":"c"}`
+	const ab = "[" + a + "," + b + "]"
+	const ba = "[" + b + "," + a + "]"
+	for _, tc := range []struct{ name, current, from, to, want string }{
+		{"clear then tick", "{}", "[" + a + "]", "[" + tick + "]", "{}"},
+		{"unchanged null", `{"checklist":[` + noted + "]}", "[" + a + "]", "[" + tick + "]", `{"checklist":[{"id":"a","done":true,"note":"ready"}]}`},
+		{"duplicate IDs replace", `{"checklist":[` + c + "]}", ab, "[" + b + "," + b + "]", `{"checklist":[` + b + "," + b + "]}"},
+		{"uncontested reorder", `{"checklist":` + ab + "}", ab, ba, `{"checklist":` + ba + "}"},
+		{"reorder after tick and add", `{"checklist":[` + c + "," + tick + "," + b + "]}", ab, ba, `{"checklist":[` + b + "," + tick + "," + c + "]}"},
+		{"tick after reorder", `{"checklist":` + ba + "}", ab, "[" + tick + "," + b + "]", `{"checklist":[` + b + "," + tick + "]}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := FoldEvents([]FoldEvent{
+				testEvent("issue.created", 1, `{"uid":"issue-1","metadata":`+tc.current+`}`),
+				testEvent("issue.metadata_updated", 2, `{"diff":{"checklist":{"from":`+tc.from+`,"to":`+tc.to+`}}}`),
+			})
+			require.JSONEq(t, tc.want, string(got.IssueMetadata["issue-1"]))
+		})
+	}
+}

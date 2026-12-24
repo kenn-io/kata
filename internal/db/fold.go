@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -944,7 +945,7 @@ func mergeChecklist(current, from, to jsontext.Value) jsontext.Value {
 	if !ok {
 		return to
 	}
-	_, before, ok := checklistItems(from)
+	original, before, ok := checklistItems(from)
 	if !ok {
 		return to
 	}
@@ -953,7 +954,7 @@ func mergeChecklist(current, from, to jsontext.Value) jsontext.Value {
 		return to
 	}
 
-	// Keep surviving items in place. A stale edit can't restore a removed item.
+	// A stale edit can't restore a removed item.
 	for id := range before {
 		if after[id] == nil {
 			delete(live, id)
@@ -969,8 +970,19 @@ func mergeChecklist(current, from, to jsontext.Value) jsontext.Value {
 			live[id] = applyMetadataValueDiff(live[id], before[id], after[id])
 		}
 	}
-	if len(live) == 0 && (len(to) == 0 || string(to) == "null") {
-		return to
+	if len(live) == 0 && (len(current) == 0 || len(to) == 0 || string(to) == "null") {
+		return nil
+	}
+	// Only a change in relative order of shared IDs overrides the current order.
+	sharedBefore := slices.DeleteFunc(original, func(id string) bool { return after[id] == nil })
+	sharedAfter := slices.DeleteFunc(slices.Clone(incoming), func(id string) bool { return before[id] == nil })
+	if !slices.Equal(sharedBefore, sharedAfter) {
+		for _, id := range order {
+			if after[id] == nil {
+				incoming = append(incoming, id)
+			}
+		}
+		order = incoming
 	}
 	items := make([]jsontext.Value, 0, len(live))
 	for _, id := range order {
@@ -1022,6 +1034,9 @@ func mergeMetadataObject(
 	for key, fromVal := range from {
 		seen[key] = struct{}{}
 		toVal, ok := to[key]
+		if ok && jsonRawEqual(fromVal, toVal) {
+			continue
+		}
 		if !ok || string(toVal) == "null" {
 			delete(current, key)
 			continue
@@ -1030,9 +1045,7 @@ func mergeMetadataObject(
 			current[key] = mustMarshalRawObject(mergeMetadataObject(parseRawObject(current[key]), parseRawObject(fromVal), parseRawObject(toVal)))
 			continue
 		}
-		if !jsonRawEqual(fromVal, toVal) {
-			current[key] = canonicalJSON(toVal)
-		}
+		current[key] = canonicalJSON(toVal)
 	}
 	for key, toVal := range to {
 		if _, ok := seen[key]; ok {
