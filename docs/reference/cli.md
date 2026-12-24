@@ -2395,7 +2395,6 @@ permissions, pending intent, and recovery, see
 ### Apple Reminders
 
 ```sh
-brew install kata
 kata sync apple-reminders enable --list-name "Work"
 
 kata sync apple-reminders enable --list-id LIST_ID
@@ -2407,11 +2406,9 @@ kata sync apple-reminders publish abc4 [--adopt REMINDER_ID]
 kata sync apple-reminders disable
 ```
 
-For a Homebrew Core package built from the repository's formula template, start
-from an existing Kata project and run the two commands above. It is the
-macOS 14+ cgo-enabled build for direct EventKit access; other macOS cgo builds
-also work. Release and tap builds use `CGO_ENABLED=0` and do not support Apple
-Reminders. Only a local owner enabling sync can request permission. Background
+Run these commands from an existing Kata project. The local daemon requires
+macOS 14 or newer and a cgo-enabled build for direct EventKit access.
+Only a local owner enabling sync can request permission. Background
 sync never prompts. If access was denied or revoked, go to System Settings >
 Privacy & Security > Reminders, turn on the app macOS lists as requesting
 access, and retry.

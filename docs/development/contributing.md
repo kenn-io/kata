@@ -45,9 +45,8 @@ Kata does both in `internal/vector/driver_*.go`, and there is nothing to
 configure. Keep the mattn dependency: the cgo sqlite-vec binding links against
 its C SQLite, even though release builds don't use it.
 
-Apple Reminders is a macOS 14+ direct EventKit integration and is available in
-cgo-enabled builds. Release and tap binaries use `CGO_ENABLED=0` and do not
-support the Reminders provider; the Homebrew Core build enables cgo for it.
+Apple Reminders requires macOS 14 or newer and cgo for EventKit. Run
+`make homebrew` to build with EventKit and the pure-Go SQLite driver.
 
 ### Shared build cache and debugging
 

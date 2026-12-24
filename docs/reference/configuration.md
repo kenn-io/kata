@@ -1853,9 +1853,7 @@ for access tokens, field ownership, completion writeback, and recovery limits.
 ## Apple Reminders
 
 Apple Reminders uses direct EventKit access from the daemon. It requires macOS
-14 or newer and a cgo-enabled build (`CGO_ENABLED=1`); Homebrew Core is the
-supported packaged path, and other macOS cgo builds also work. Release and tap
-binaries compiled with `CGO_ENABLED=0` do not support this provider. Only a
+14 or newer and a cgo-enabled build (`CGO_ENABLED=1`). Only a
 local owner enabling sync can request permission; background sync never
 prompts.
 

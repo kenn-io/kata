@@ -7,16 +7,15 @@ last_edited: 2026-12-24
 # Apple Reminders sync
 
 Apple Reminders sync mirrors one selected list into one Kata project through
-direct EventKit calls. macOS 14+ cgo (`CGO_ENABLED=1`) is required; Homebrew
-Core and other macOS cgo builds work. Release, tap, Linux, Windows, and other
-`CGO_ENABLED=0` binaries do not support it.
+direct EventKit calls. The daemon requires macOS 14 or newer and a build with
+`CGO_ENABLED=1`. From a Kata source checkout, `make homebrew` builds a compatible
+binary. See [Building packages](../development/packaging.md#building-packages).
 
 ## Get started on a Mac
 
-From an existing Kata project, run:
+Start the cgo-enabled daemon locally. From an existing Kata project, run
 
 ```sh
-brew install kata
 kata sync apple-reminders enable --list-name "Work"
 ```
 

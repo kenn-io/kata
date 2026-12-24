@@ -169,7 +169,7 @@ prompt context:
 - [Embedding kata in Go](https://katatracker.com/docs/development/embedding.md):
   mount the listener-free `go.kenn.io/kata` service in a Go host
 - [Packaging kata](https://katatracker.com/docs/development/packaging.md):
-  containers, GoReleaser, Homebrew, and external release ownership
+  containers, Homebrew, and external release ownership
 - [PostgreSQL migrations](https://katatracker.com/docs/development/postgres-migrations.md):
   forward migration workflow, markers, and schema history
 - [Deploying docs](https://katatracker.com/docs/development/deploying-docs.md):

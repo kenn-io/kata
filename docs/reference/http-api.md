@@ -1781,9 +1781,7 @@ route returns HTTP `504` with error code `notion_timeout`.
 
 Apple Reminders uses provider `apple-reminders` and the same lifecycle routes. It
 requires macOS 14 or newer and a cgo-enabled daemon (`CGO_ENABLED=1`) for
-direct EventKit access. Homebrew Core is the supported packaged path; other
-macOS cgo builds also work. GitHub release and tap binaries use
-`CGO_ENABLED=0` and do not support this provider. The HTTP request carries no
+direct EventKit access. The HTTP request carries no
 Apple credential or native-access setting.
 
 Optional `[apple_reminders_sync].allowed_list_ids` scopes access to opaque list IDs:
