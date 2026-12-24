@@ -1092,11 +1092,16 @@ returns the issue after syncing the assignment, or `issue: null` if the hub has
 no ready issue. The owner is the enrollment's actor, whatever `actor` the
 request names. The spoke never picks an issue itself.
 
+After leaving the hub, the spoke compares retries of claims made elsewhere
+using the actor recorded on the assignment. A different local actor can replay
+the claim. Use a unique key across spokes to avoid replaying another spoke's
+claim.
+
 If the spoke gets no confirmed result, it returns one of these errors:
 
 | Status and code | `error.data` | What to do |
 | --- | --- | --- |
-| `503 federation_offline` | `sent: false` | No claim was sent. Send the request again. |
+| `503 federation_offline` | `sent: false` | This attempt sent no claim. Send the request again with the same `Idempotency-Key`. |
 | `504 claim_pending` | `sent: true`, `pending: true` | The hub may have assigned an issue. Repeat the request with the same `Idempotency-Key`. If you sent no key, check current assignments first. |
 
 See [Claiming the next issue from a spoke](../operations/federation.md#claiming-the-next-issue-from-a-spoke)

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -79,6 +80,9 @@ func directNextClaim(t *testing.T, mode string) (*testenv.Env, *testenv.Env, db.
 	t.Helper()
 	hub, spoke, hp, sp, issue, token := daemontest.CreateClaimForwardingPair(t, "claim,pull,push")
 	endpoint := hub.URL
+	if mode == "denied" {
+		token = "invalid-token"
+	}
 	if mode == "old" || mode == "lost" {
 		upstream, err := url.Parse(hub.URL)
 		require.NoError(t, err)
@@ -192,4 +196,20 @@ func TestClaimNextReadyRelayPushBoundary(t *testing.T) {
 	events, err := root.Store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: root.Project.ID, Types: []string{"issue.created"}, Limit: 2})
 	require.NoError(t, err)
 	require.Len(t, events, 1)
+}
+
+func TestClaimNextReadyDenied(t *testing.T) {
+	target, _, sp, _ := directNextClaim(t, "denied")
+	resp, raw := daemontest.EnvDoRaw(t, target, http.MethodPost, daemontest.ProjectPath(sp.ID)+"/ready/actions/claim", map[string]any{"actor": "local", "ttl_seconds": 300}, nil)
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, 502, "hub_credential_rejected")
+}
+
+func TestClaimNextReadyQuarantine(t *testing.T) {
+	target, _, sp, _ := directNextClaim(t, "")
+	_, event, err := target.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: sp.ID, Author: "tester", Title: "Blocked push"})
+	require.NoError(t, err)
+	_, err = target.DB.RecordFederationQuarantine(t.Context(), db.RecordFederationQuarantineParams{ProjectID: sp.ID, Direction: db.FederationQuarantineDirectionPush, FirstEventID: event.ID, LastEventID: event.ID, EventUIDs: []string{event.UID}, Error: "poison", CreatedAt: time.Now().UTC()})
+	require.NoError(t, err)
+	resp, raw := daemontest.EnvDoRaw(t, target, http.MethodPost, daemontest.ProjectPath(sp.ID)+"/ready/actions/claim", map[string]any{"actor": "local", "ttl_seconds": 300}, nil)
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, 409, "federation_push_quarantined")
 }

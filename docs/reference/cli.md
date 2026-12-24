@@ -2199,8 +2199,9 @@ claims apart. Give each run its own `--idempotency-key`.
 
 If the hub can't confirm the claim, the command exits with code 7:
 
-- `federation_offline` means nothing was claimed. Check
-  `kata federation status`, then try again.
+- `federation_offline` means this attempt sent no claim. An earlier `claim_pending`
+  attempt may have claimed an issue. Check `kata federation status`, then retry
+  with the same options and key.
 - `claim_pending` means the hub may have assigned an issue. Run the command again
   with the same options and key. If you didn't use a key, check which issues you
   own first, because running it again can claim a second issue.

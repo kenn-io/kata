@@ -24,6 +24,16 @@ func nextOffline() error {
 	return api.NewError(503, "federation_offline", "could not sync with the hub; no claim was sent", "Check kata federation status, then try again.", map[string]any{"sent": false})
 }
 
+func nextSyncError(err error) error {
+	if status, ok := errors.AsType[*claimapi.ClaimHubStatusError](err); ok {
+		return httpd.FederationBridgeHubRejection(status.StatusCode)
+	}
+	if errors.Is(err, db.ErrFederationPushQuarantined) {
+		return api.NewError(409, "federation_push_quarantined", "a quarantined push blocked the claim", "Resolve the quarantine before trying again.", nil)
+	}
+	return nextOffline()
+}
+
 func nextPending(key string) error {
 	hint := "Run the command again with the same options and the same --idempotency-key to get the same issue."
 	if key == "" {
@@ -68,7 +78,7 @@ func forwardNextClaim(ctx context.Context, cfg httpd.Config, project db.Project,
 	}
 	meta, err := client.GetFederationProjectMetadataWithResponse(ctx, &generated.GetFederationProjectMetadataRequestOptions{PathParams: &generated.GetFederationProjectMetadataPath{ProjectID: b.HubProjectID}})
 	if err != nil || meta == nil || meta.JSON200 == nil {
-		return nil, nextOffline()
+		return nil, nextSyncError(err)
 	}
 	if meta.JSON200.ClaimNextReady == nil || !*meta.JSON200.ClaimNextReady {
 		return nil, nextUnsupported()
@@ -78,7 +88,7 @@ func forwardNextClaim(ctx context.Context, cfg httpd.Config, project db.Project,
 	}
 	ctx = db.WithFederationPushThrough(ctx, through)
 	if err := push(ctx, b, cred); err != nil {
-		return nil, nextOffline()
+		return nil, nextSyncError(err)
 	}
 	req := &generated.ClaimNextReadyIssueRequestOptions{
 		PathParams: &generated.ClaimNextReadyIssuePath{ProjectID: b.HubProjectID},
