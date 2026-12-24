@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"go.kenn.io/kata/internal/api"
@@ -311,7 +312,7 @@ func (s *SyncRetries) recordSchedule(projectID int64, identity, target [32]byte,
 		wait = max(next.delay-s.jitter(next.delay/4), interval, min(retryAfter, maxHonoredRetryAfter))
 	case syncRetryUnavailable:
 		limit := unavailableRetryMaxDelay
-		if hubUnreachable(status) {
+		if fastHubFailure(status, err) {
 			limit = interval
 			next.retryOnTick = retryAfter == 0
 		}
@@ -326,8 +327,9 @@ func (s *SyncRetries) recordSchedule(projectID int64, identity, target [32]byte,
 	s.states[projectID] = next
 }
 
-func hubUnreachable(status int) bool {
-	return status == 0 || status == http.StatusBadGateway || status == http.StatusGatewayTimeout
+func fastHubFailure(status int, err error) bool {
+	return status == http.StatusBadGateway || status == http.StatusGatewayTimeout ||
+		status == 0 && (errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET))
 }
 
 func nextRetryDelay(previous time.Duration, continuing bool, initial, limit time.Duration) time.Duration {

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -105,6 +106,9 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 				_ = conn.Close()
 			}
 			return
+		case http.StatusBadGateway:
+			w.WriteHeader(http.StatusBadGateway)
+			return
 		case 3:
 			select {
 			case <-r.Context().Done():
@@ -179,7 +183,8 @@ func TestSpokeRetriesWithinThirtySecondsAfterTenMinuteOutage(t *testing.T) {
 	var online atomic.Bool
 	spoke.bindThrough(t, hub.URL, nil, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
 		if !online.Load() {
-			panic(http.ErrAbortHandler)
+			w.WriteHeader(http.StatusBadGateway)
+			return
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -212,6 +217,15 @@ func TestSpokeRetriesWithinThirtySecondsAfterTenMinuteOutage(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestConnectionFailureRetriesOnRegularPass(t *testing.T) {
+	for _, cause := range []error{syscall.ECONNREFUSED, syscall.ECONNRESET} {
+		retries := newSyncRetries(noJitter)
+		retries.record(1, [32]byte{}, fmt.Errorf("dial: %w", cause), 30*time.Second, time.Now())
+		require.Equal(t, syncRetryUnavailable, retries.waiting(1, false))
+		require.Empty(t, retries.waiting(1, true))
+	}
+}
+
 func TestGatewayRetryAfterOnRegularPass(t *testing.T) {
 	for _, code := range []int{http.StatusBadGateway, http.StatusGatewayTimeout} {
 		for _, wait := range []time.Duration{10 * time.Second, time.Minute} {
@@ -228,10 +242,10 @@ func TestGatewayRetryAfterOnRegularPass(t *testing.T) {
 	}
 }
 
-func TestRunnerTickClearsUnansweredPush(t *testing.T) {
+func TestRunnerTickClearsGatewayFailure(t *testing.T) {
 	fleet := newSpokeFleet(t, 1)
 	fleet.refuse.Clear()
-	fleet.failureMode.Store(2)
+	fleet.failureMode.Store(http.StatusBadGateway)
 	fleet.runner.Interval = 20 * time.Millisecond
 	retries := newSyncRetries(noJitter)
 	fleet.runner.Retries = retries
@@ -277,12 +291,15 @@ func TestUnavailableFleetRetryAndRecovery(t *testing.T) {
 			require.Equal(t, before, fleet.requests.Load())
 			_, _, _, _ = fleet.runner.runOnce(t.Context(), nil, nil, retries, false)
 			require.Equal(t, before, fleet.requests.Load(), "a wake for all projects must respect the retry deadline")
+			fleet.pass(t.Context(), retries)
+			require.Equal(t, before, fleet.requests.Load())
+			fleet.now = status.NextAttemptAt
+			fleet.pass(t.Context(), retries)
+			status, ok = retries.FederationSyncRetry(project.ID, "")
+			require.True(t, ok)
+			require.Equal(t, fleet.now.Add(time.Minute), status.NextAttemptAt)
+			fleet.now = status.NextAttemptAt
 			fleet.failureMode.Store(0)
-			if tc.status == http.StatusInternalServerError {
-				fleet.pass(t.Context(), retries)
-				require.Equal(t, before, fleet.requests.Load())
-				fleet.now = status.NextAttemptAt
-			}
 			fleet.pass(t.Context(), retries)
 			_, ok = retries.FederationSyncRetry(project.ID, "")
 			require.False(t, ok)
@@ -302,7 +319,7 @@ func (f *spokeFleet) scheduled(retries *SyncRetries) (count int) {
 func TestHealthyProjectRetriesOnFirstPassAfterOutage(t *testing.T) {
 	fleet := newSpokeFleet(t, 3)
 	fleet.refuse.Clear()
-	fleet.failureMode.Store(2)
+	fleet.failureMode.Store(http.StatusBadGateway)
 	retries := newSyncRetries(noJitter)
 	fleet.pass(t.Context(), retries)
 	require.Equal(t, 3, fleet.scheduled(retries))
@@ -317,7 +334,7 @@ func TestHealthyProjectRetriesOnFirstPassAfterOutage(t *testing.T) {
 	require.False(t, waiting)
 }
 
-func TestHeldRetryAfterSurvivesUnansweredTurn(t *testing.T) {
+func TestHeldRetryAfterSurvivesGatewayFailure(t *testing.T) {
 	testHeldRetryAfter(t, http.StatusTooManyRequests, 2*time.Minute, 30*time.Second)
 }
 
@@ -339,7 +356,7 @@ func testHeldRetryAfter(t *testing.T, status int, retryAfter, untilTick time.Dur
 		throttle := &HubStatusError{StatusCode: status, RetryAfter: retryAfter}
 		retries.recordSchedule(project.ID, target, target, true, throttle, fleet.runner.Interval, fleet.now.Add(-time.Second), &started, binding.UpdatedAt)
 	})
-	fleet.failureMode.Store(2)
+	fleet.failureMode.Store(http.StatusBadGateway)
 	fleet.pass(t.Context(), retries)
 	before := fleet.requests.Load()
 	require.Positive(t, before)
