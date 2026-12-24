@@ -496,3 +496,37 @@ func TestStatusRunnerPrefetchExcludesPendingMappings(t *testing.T) {
 	_, err = NewRunner(RunnerConfig{Store: s, Adapter: statusAdapter(b, run), Clock: func() time.Time { return at }}).RunOnce(t.Context(), b.ID)
 	require.NoError(t, err)
 }
+
+func TestStatusRunnerLinkOnly(t *testing.T) {
+	ctx := t.Context()
+	s, b, ms, at := statusFixture(t, 1)
+	b, err := s.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: b.ProjectID, Provider: b.Provider, SourceKey: b.SourceKey, RemoteID: b.RemoteID, DisplayName: b.DisplayName, Config: []byte(`{"status_sync":"two-way","link_only":true}`), IntervalSeconds: 300})
+	require.NoError(t, err)
+	id := *ms[0].Mapping.IssueID
+	_, _, _, err = s.CloseIssue(ctx, id, "done", "worker", "Done", nil)
+	require.NoError(t, err)
+	remote := "open"
+	run := &statusTestRun{read: func(context.Context, db.IssueStatusMapping) (StatusObservation, error) {
+		return observed(remote, at), nil
+	}, write: func(_ context.Context, _ db.IssueStatusMapping, want string, admit func() error) (StatusObservation, error) {
+		require.NoError(t, admit())
+		remote = want
+		return observed(remote, at), nil
+	}}
+	a := statusAdapter(b, run)
+	a.prepare = func(context.Context, db.IssueSyncBinding, time.Time) (Prepared, error) {
+		t.Fatal("link-only run imported tasks")
+		return Prepared{}, nil
+	}
+	r := NewRunner(RunnerConfig{Store: s, Adapter: a, Clock: func() time.Time { return at }})
+	_, err = r.RunOnce(ctx, b.ID)
+	require.NoError(t, err)
+	require.Equal(t, "closed", remote)
+	remote = "open"
+	at = at.Add(time.Minute)
+	_, err = r.RunOnce(ctx, b.ID)
+	require.NoError(t, err)
+	issue, err := s.IssueByID(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, "open", issue.Status)
+}

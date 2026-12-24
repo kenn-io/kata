@@ -14,7 +14,7 @@ import (
 
 func newPlaneSyncCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "plane", Short: "mirror Plane tasks into this project"}
-	cmd.AddCommand(newPlaneSyncEnableCmd(), newIssueSyncDisableCmd("plane"), newIssueSyncStatusCmd("plane"), newIssueSyncOnceCmd("plane"), newIssuePublishCmd("plane"))
+	addIssueSyncCommands(cmd, newPlaneSyncEnableCmd(), "plane")
 	return cmd
 }
 
@@ -114,6 +114,9 @@ the import to work items updated after a date; pass --since= to clear it.
 		}
 		client, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 		if err != nil {
+			return err
+		}
+		if err := applyLinkOnly(cmd, a, body); err != nil {
 			return err
 		}
 		response, callErr := client.EnableIssueSyncWithResponse(a.Ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "plane"}, Body: body})

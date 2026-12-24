@@ -364,6 +364,27 @@ func issueSyncEnableParams(ctx context.Context, cfg httpd.Config, provider strin
 	if existingErr != nil && !errors.Is(existingErr, db.ErrNotFound) {
 		return db.UpsertIssueSyncBindingParams{}, issueSyncStorageError(existingErr, provider)
 	}
+	linkOnly := db.IssueSyncLinkOnly(existing.Config)
+	if requested := in.Body.LinkOnly; requested != nil {
+		if existingErr == nil && *requested != linkOnly {
+			return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", "Cannot change link-only mode on an existing binding.", "", nil)
+		}
+		linkOnly = *requested
+	}
+	if linkOnly {
+		if provider == "gitlab" || (in.Body.StatusSync != nil && *in.Body.StatusSync != "two-way") {
+			return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", "Links require two-way sync and a provider that supports publishing.", "", nil)
+		}
+		in.Body.StatusSync = new("two-way")
+	}
+	params, err := providerEnableParams(ctx, cfg, provider, in, existing, existingErr)
+	if err == nil && linkOnly {
+		params.Config, err = db.WithIssueSyncLinkOnly(params.Config)
+	}
+	return params, err
+}
+
+func providerEnableParams(ctx context.Context, cfg httpd.Config, provider string, in *api.EnableIssueSyncRequest, existing db.IssueSyncBinding, existingErr error) (db.UpsertIssueSyncBindingParams, error) {
 	switch provider {
 	case issueSyncProviderGitHub:
 		return githubSyncEnableParams(ctx, cfg, in, existing, existingErr)

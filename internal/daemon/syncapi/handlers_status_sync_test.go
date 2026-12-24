@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -14,7 +15,9 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/githubsync"
+	"go.kenn.io/kata/internal/linearsync"
 	"go.kenn.io/kata/internal/notionsync"
+	"go.kenn.io/kata/internal/tickticksync"
 )
 
 func TestGitHubStatusSyncEnablePreservesMode(t *testing.T) {
@@ -186,4 +189,107 @@ func TestNotionStatusSyncEmptyGroupRejected(t *testing.T) {
 		h.fetcher.source.Properties[1].Groups = []notionsync.Group{{ID: "complete", Name: "Complete", OptionIDs: []string{"done"}}, {ID: "todo-group", Name: "To-do", OptionIDs: []string{"closed"}}}
 		h.enable(t, map[string]any{"config": map[string]any{"data_source_id": notionSourceID, key: ""}}, 400)
 	}
+}
+
+func TestLinkOnlyEnable(t *testing.T) {
+	d := daemontest.OpenTestDB(t)
+	linear := newLifecycleLinearFetcher()
+	linear.states = []linearsync.State{{ID: linearStateID, Type: "unstarted"}, {ID: linearItemID, Type: "completed"}}
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, GitHubSyncFetcher: &fakeGitHubSyncFetcher{repo: githubsync.Repository{NodeID: "R_exampleNode", ID: 12345, FullName: "example-owner/example-repo"}}, TodoistSyncFetcher: &lifecycleTodoist{}, LinearSyncFetcher: linear, PlaneSyncFetcher: newStatusLifecyclePlaneFetcher(), TwentySyncFetcher: newLifecycleTwentyFetcher(), TickTickSyncFetcher: &linkTickTick{lifecycleTickTick: &lifecycleTickTick{data: tickticksync.ProjectData{Project: tickticksync.Project{ID: "project-1", Name: "Example tasks", Kind: "TASK"}}}}})
+	for provider, body := range map[string]map[string]any{
+		"github":   {"config": map[string]any{"owner": "example-owner", "repo": "example-repo"}},
+		"todoist":  {"config": map[string]any{"project_id": "project123", "history_since": "2026-09-01"}},
+		"ticktick": {"config": map[string]any{"project_id": "project-1"}},
+		"linear":   linearEnableBody(), "plane": planeEnableBody(), "twenty": {}, "gitlab": {},
+	} {
+		t.Run(provider, func(t *testing.T) {
+			project, err := d.Db.CreateProject(t.Context(), "tasks-"+provider)
+			require.NoError(t, err)
+			enable := func(want int) {
+				t.Helper()
+				resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(project.ID, provider, "enable"), body)
+				require.Equal(t, want, resp.StatusCode, string(raw))
+				if want == 200 {
+					var out issueSyncResponseBody
+					decodeJSON(t, raw, &out)
+					require.Equal(t, true, out.Binding.Config["link_only"])
+					require.Equal(t, "two-way", out.Binding.Config["status_sync"])
+				}
+			}
+			body["link_only"] = true
+			if provider == "gitlab" {
+				enable(400)
+				return
+			}
+			enable(200)
+			delete(body, "link_only")
+			enable(200)
+			body["status_sync"] = "one-way"
+			enable(400)
+			delete(body, "status_sync")
+			body["link_only"] = false
+			enable(400)
+		})
+	}
+}
+
+func TestNotionLinkOnlyEnable(t *testing.T) {
+	h := newNotionLifecycleHarness(t, nil)
+	h.fetcher.source.Properties[1].Options = append(h.fetcher.source.Properties[1].Options, notionsync.Option{ID: "todo", Name: "Ready"})
+	h.fetcher.source.Properties[1].Groups = []notionsync.Group{{ID: "complete", Name: "Complete", OptionIDs: []string{"done", "closed"}}, {ID: "todo-group", Name: "To-do", OptionIDs: []string{"todo"}}}
+	body := map[string]any{"link_only": true, "config": map[string]any{"data_source_id": notionSourceID, "closed_status": "Closed"}}
+	for range 2 {
+		out := h.enable(t, body, 200)
+		require.Equal(t, true, out.Binding.Config["link_only"])
+		require.Equal(t, "two-way", out.Binding.Config["status_sync"])
+		delete(body, "link_only")
+	}
+}
+
+type linkTransport struct{}
+
+func (linkTransport) Transport(_ context.Context, _ githubsync.Binding, base http.RoundTripper) (http.RoundTripper, error) {
+	return base, nil
+}
+
+func TestIssueStatusLinkHTTP(t *testing.T) {
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, http.MethodGet, r.Method)
+		switch r.URL.Path {
+		case "/repos/example-owner/example-repo":
+			_, _ = io.WriteString(w, `{"id":123,"node_id":"R_example","full_name":"example-owner/example-repo","has_issues":true}`)
+		case "/repos/example-owner/example-repo/issues/7":
+			_, _ = io.WriteString(w, `{"id":456,"node_id":"I_example","number":7,"url":"https://api.github.com/repos/example-owner/example-repo/issues/7","html_url":"https://github.com/example-owner/example-repo/issues/7","title":"Remote","state":"open","created_at":"2026-09-01T00:00:00Z","updated_at":"2026-09-02T00:00:00Z","user":{"login":"example-user"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer remote.Close()
+	d := daemontest.OpenTestDB(t)
+	ctx := t.Context()
+	p, err := d.Db.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	issue, _, err := d.Db.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "Local", Author: "worker"})
+	require.NoError(t, err)
+	f := githubsync.NewHTTPFetcher(githubsync.HTTPFetcherConfig{Client: remote.Client(), CredentialResolver: linkTransport{}, RESTBaseURLOverride: remote.URL})
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, GitHubSyncFetcher: f})
+	_, err = d.Db.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: p.ID, Provider: "github", SourceKey: "github:R_example", RemoteID: "R_example", DisplayName: "Example", Config: []byte(`{"link_only":true,"status_sync":"two-way","host":"github.com","owner":"example-owner","repo":"example-repo","repo_id":123,"title_prefix":true}`), IntervalSeconds: 300})
+	require.NoError(t, err)
+	body := map[string]any{"actor": "worker", "issue_ref": issue.ShortID, "remote_id": "7"}
+	for _, op := range []string{"link", "unlink"} {
+		resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "github", op), body)
+		require.Equal(t, 200, resp.StatusCode, string(raw))
+		require.Contains(t, string(raw), op+"ed")
+		require.Contains(t, string(raw), "issue-id:456")
+		delete(body, "remote_id")
+	}
+}
+
+type linkTickTick struct {
+	*lifecycleTickTick
+	tickticksync.StatusSession
+}
+
+func (f *linkTickTick) ForRun(context.Context, tickticksync.Config) (tickticksync.Session, error) {
+	return f, nil
 }

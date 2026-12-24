@@ -93,3 +93,7 @@ func (d *Store) ResolveIssuePublication(ctx context.Context, in db.IssuePublicat
 func (d *Store) ReleaseIssuePublication(ctx context.Context, g db.IssuePublicationGuard) error {
 	return d.publicationSQL().ReleaseIssuePublication(ctx, g)
 }
+
+func (d *Store) UnlinkIssueStatus(ctx context.Context, in db.IssuePublicationClaimParams, actor string) (db.ImportMapping, []db.Event, error) {
+	return d.publicationSQL().UnlinkIssueStatus(ctx, in, actor)
+}

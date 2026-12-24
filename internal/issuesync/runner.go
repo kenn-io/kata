@@ -275,30 +275,35 @@ func (r *Runner) runClaimed(ctx context.Context, binding db.IssueSyncBinding, sy
 	statusUpdated := 0
 	defer func() { result.StatusUpdated = statusUpdated }()
 	binding, separateStatus, statusErr := r.runStatuses(ctx, binding, syncStartedAt, eventFork, &statusUpdated)
-	prepared, err := r.config.Adapter.Prepare(ctx, binding, syncStartedAt)
-	if err != nil {
-		// A provider may have refreshed mutable metadata before a later read failed.
-		if sameBindingIdentity(binding, prepared.Binding) {
-			binding = prepared.Binding
+	var prepared Prepared
+	var importResult db.ImportBatchResult
+	var err error
+	if !db.IssueSyncLinkOnly(binding.Config) {
+		prepared, err = r.config.Adapter.Prepare(ctx, binding, syncStartedAt)
+		if err != nil {
+			// A provider may have refreshed mutable metadata before a later read failed.
+			if sameBindingIdentity(binding, prepared.Binding) {
+				binding = prepared.Binding
+			}
+			return r.recordError(ctx, binding, syncStartedAt, errors.Join(statusErr, &contentPreparationFailure{cause: err}), db.ImportBatchResult{})
 		}
-		return r.recordError(ctx, binding, syncStartedAt, errors.Join(statusErr, &contentPreparationFailure{cause: err}), db.ImportBatchResult{})
-	}
-	if !sameBindingIdentity(binding, prepared.Binding) {
-		return r.recordError(ctx, binding, syncStartedAt, errors.Join(statusErr, fmt.Errorf("issue sync adapter returned a different binding identity")), db.ImportBatchResult{})
-	}
-	binding = prepared.Binding
-	batch := prepared.Batch
-	batch.ManageStatusSeparately = separateStatus
-	batch.ProjectID = binding.ProjectID
-	batch.Source = binding.SourceKey
-	batch.IssueSyncGuard = &db.IssueSyncImportGuard{BindingID: binding.ID, Provider: binding.Provider, StartedAt: syncStartedAt, BindingUpdatedAt: new(binding.UpdatedAt)}
-	importResult, err := r.importChunks(ctx, binding, batch, eventFork)
-	if err != nil {
-		return r.recordError(ctx, binding, syncStartedAt, errors.Join(statusErr, err), importResult)
-	}
-	if separateStatus && len(prepared.Locators) > 0 {
-		if err := r.saveStatusLocators(ctx, *batch.IssueSyncGuard, prepared.Locators); err != nil {
+		if !sameBindingIdentity(binding, prepared.Binding) {
+			return r.recordError(ctx, binding, syncStartedAt, errors.Join(statusErr, fmt.Errorf("issue sync adapter returned a different binding identity")), db.ImportBatchResult{})
+		}
+		binding = prepared.Binding
+		batch := prepared.Batch
+		batch.ManageStatusSeparately = separateStatus
+		batch.ProjectID = binding.ProjectID
+		batch.Source = binding.SourceKey
+		batch.IssueSyncGuard = &db.IssueSyncImportGuard{BindingID: binding.ID, Provider: binding.Provider, StartedAt: syncStartedAt, BindingUpdatedAt: new(binding.UpdatedAt)}
+		importResult, err = r.importChunks(ctx, binding, batch, eventFork)
+		if err != nil {
 			return r.recordError(ctx, binding, syncStartedAt, errors.Join(statusErr, err), importResult)
+		}
+		if separateStatus && len(prepared.Locators) > 0 {
+			if err := r.saveStatusLocators(ctx, *batch.IssueSyncGuard, prepared.Locators); err != nil {
+				return r.recordError(ctx, binding, syncStartedAt, errors.Join(statusErr, err), importResult)
+			}
 		}
 	}
 	ReportProgress(ctx, "finalizing", 0, 0)

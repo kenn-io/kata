@@ -19,6 +19,7 @@ type EnableIssueSyncRequest struct {
 // scheduling options. Config must not contain raw credentials; providers that
 // need credentials should store references or use their own CLI auth.
 type EnableIssueSyncRequestBody struct {
+	LinkOnly               *bool   `json:"link_only,omitempty"`
 	StatusSync             *string `json:"status_sync,omitempty" enum:"one-way,two-way"`
 	IntervalSecondsPresent bool    `json:"-"`
 	Config                 JSONMap `json:"config,omitempty"`

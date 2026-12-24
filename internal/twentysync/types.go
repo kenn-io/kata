@@ -10,6 +10,7 @@ type Config struct {
 	WorkspaceID  string   `json:"workspace_id"`
 	Since        string   `json:"since"`
 	TitlePrefix  *bool    `json:"title_prefix"`
+	LinkOnly     bool     `json:"link_only,omitzero"`
 	StatusSync   string   `json:"status_sync"`
 	ClosedStatus string   `json:"closed_status"`
 	OpenStatus   string   `json:"open_status"`

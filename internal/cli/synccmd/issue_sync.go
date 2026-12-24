@@ -8,32 +8,12 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/db"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
-func issueSyncLabel(provider string) string {
-	switch provider {
-	case "github":
-		return "GitHub"
-	case "notion":
-		return "Notion"
-	case "twenty":
-		return "Twenty"
-	case "todoist":
-		return "Todoist"
-	case "plane":
-		return "Plane"
-	case "linear":
-		return "Linear"
-	case "ticktick":
-		return "TickTick"
-	case "gitlab":
-		return "GitLab"
-	default:
-		return provider
-	}
-}
+func issueSyncLabel(provider string) string { return db.IssueSyncLabel(provider) }
 
 // issueSyncIntervalFlag accepts a duration or whole seconds, at least one second.
 func issueSyncIntervalFlag(provider, value string) (string, error) {

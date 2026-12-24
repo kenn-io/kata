@@ -38,3 +38,15 @@ type PendingIssuePublicationOut struct {
 	IssueUID   string `json:"issue_uid"`
 	Phase      string `json:"phase"`
 }
+
+type IssueStatusLinkRequest struct {
+	ProjectID int64  `path:"project_id"`
+	Provider  string `path:"provider"`
+	Body      IssueStatusLinkBody
+}
+
+type IssueStatusLinkBody struct {
+	IssueRef string `json:"issue_ref" minLength:"1"`
+	Actor    string `json:"actor,omitempty"`
+	RemoteID string `json:"remote_id,omitempty"`
+}

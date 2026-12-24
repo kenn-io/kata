@@ -3,6 +3,7 @@ package issuesync
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -41,6 +42,7 @@ type Publisher struct{ config PublisherConfig }
 
 // PublishRequest selects the native issue, actor, and optional recovery action.
 type PublishRequest struct {
+	Link                                        bool
 	ProjectID, IssueID                          int64
 	Provider, Actor, Adopt, AttemptUID, Message string
 	ResolveNotCreated                           bool
@@ -146,7 +148,7 @@ func (p *Publisher) Publish(ctx context.Context, request PublishRequest) (Publis
 	var zero PublishResult
 	r := &publishRun{Publisher: p, request: request}
 	if strings.TrimSpace(request.Actor) == "" || request.Provider == "" || request.ProjectID <= 0 || request.IssueID <= 0 ||
-		(request.Adopt != "" && request.ResolveNotCreated) ||
+		(request.Link && strings.TrimSpace(request.Adopt) == "") || (request.Adopt != "" && request.ResolveNotCreated) ||
 		(request.ResolveNotCreated && (request.AttemptUID == "" || strings.TrimSpace(request.Message) == "")) ||
 		(!request.ResolveNotCreated && (request.AttemptUID != "" || request.Message != "")) {
 		return zero, &PublishError{Code: "invalid_publish_request", Provider: request.Provider}
@@ -161,7 +163,7 @@ func (p *Publisher) Publish(ctx context.Context, request PublishRequest) (Publis
 	var err error
 	r.claim, err = r.store.ClaimIssuePublication(ctx, db.IssuePublicationClaimParams{
 		ProjectID: request.ProjectID, IssueID: request.IssueID, Provider: request.Provider,
-		Now: now, StaleBefore: now.Add(-DefaultStaleLockTTL), Recovery: request.Adopt != "" || request.ResolveNotCreated,
+		Now: now, StaleBefore: now.Add(-DefaultStaleLockTTL), Link: request.Link, Recovery: request.Adopt != "" || request.ResolveNotCreated,
 	})
 	if err != nil {
 		return zero, err
@@ -178,10 +180,16 @@ func (p *Publisher) Publish(ctx context.Context, request PublishRequest) (Publis
 				return zero, err
 			}
 			if remote.ExternalID != mapping.ExternalID {
+				if request.Link {
+					return zero, fmt.Errorf("%w: issue already linked to another task", db.ErrImportValidation)
+				}
 				return zero, r.failure(ctx, "publication_adoption_mismatch", nil)
 			}
 		}
 		result.ExternalID, result.Result = mapping.ExternalID, "already_published"
+		if request.Link {
+			result.Result = "already_linked"
+		}
 		return result, nil
 	}
 	defer func() {
@@ -207,7 +215,7 @@ func (p *Publisher) Publish(ctx context.Context, request PublishRequest) (Publis
 		result.Result = "resolved_not_created"
 		return result, p.deliver(ctx, request.ProjectID, events)
 	case request.Adopt != "":
-		if pending == nil && r.claim.Binding.Enabled {
+		if !request.Link && pending == nil && r.claim.Binding.Enabled {
 			return zero, r.failure(ctx, "restore_adoption_requires_disabled_binding", nil)
 		}
 		// The operator's ID is provider-native and may differ from a saved
@@ -216,6 +224,9 @@ func (p *Publisher) Publish(ctx context.Context, request PublishRequest) (Publis
 			return zero, err
 		}
 		result.Result = "recovered"
+		if request.Link {
+			result.Result = "linked"
+		}
 	case pending != nil:
 		if pending.Remote == nil {
 			return zero, r.failure(ctx, "publication_requires_recovery", pending)
@@ -234,11 +245,17 @@ func (p *Publisher) Publish(ctx context.Context, request PublishRequest) (Publis
 	if pending != nil {
 		attempt = pending.AttemptUID
 	}
-	mapping, events, err := r.store.AttachIssuePublication(ctx, db.IssuePublicationAttach{Guard: r.claim.Guard, AttemptUID: attempt, Remote: remote, Actor: request.Actor})
+	mapping, events, err := r.store.AttachIssuePublication(ctx, db.IssuePublicationAttach{Link: request.Link, Guard: r.claim.Guard, AttemptUID: attempt, Remote: remote, Actor: request.Actor})
 	if err != nil {
+		if request.Link {
+			return zero, err
+		}
 		return zero, r.failure(ctx, "publication_attachment_failed", pending)
 	}
-	result.ExternalID, result.URL = mapping.ExternalID, remote.URL
+	result.ExternalID = mapping.ExternalID
+	if !request.Link {
+		result.URL = remote.URL
+	}
 	return result, p.deliver(ctx, request.ProjectID, events)
 }
 
@@ -309,4 +326,17 @@ func (p *Publisher) deliver(ctx context.Context, projectID int64, events []db.Ev
 	ctx, cancel := cleanupContext(ctx)
 	defer cancel()
 	return p.config.EventSink(ctx, projectID, events)
+}
+
+// Unlink removes a status mapping without contacting the tracker.
+func (p *Publisher) Unlink(ctx context.Context, issue db.Issue, provider, actor string) (PublishResult, error) {
+	store, ok := p.config.Store.(db.IssuePublicationStore)
+	if !ok || p.config.Adapter == nil {
+		return PublishResult{}, &PublishError{Code: "publishing_unavailable", Provider: provider}
+	}
+	m, events, err := store.UnlinkIssueStatus(ctx, db.IssuePublicationClaimParams{ProjectID: issue.ProjectID, IssueID: issue.ID, Provider: provider, StaleBefore: p.config.Clock().UTC().Add(-DefaultStaleLockTTL)}, actor)
+	if err != nil {
+		return PublishResult{}, err
+	}
+	return PublishResult{Provider: provider, IssueUID: issue.UID, IssueRef: issue.ShortID, SourceKey: m.Source, ExternalID: m.ExternalID, Result: "unlinked"}, p.deliver(ctx, issue.ProjectID, events)
 }

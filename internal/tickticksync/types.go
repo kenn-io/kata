@@ -10,6 +10,7 @@ import (
 // Config contains only operator-selected non-secret settings.
 type Config struct {
 	ProjectID   string `json:"project_id"`
+	LinkOnly    bool   `json:"link_only,omitzero"`
 	StatusSync  string `json:"status_sync,omitempty"`
 	TitlePrefix *bool  `json:"title_prefix"`
 }

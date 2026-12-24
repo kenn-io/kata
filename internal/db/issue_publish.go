@@ -56,6 +56,7 @@ type IssuePublicationRemote struct {
 // permits a disabled binding and a closed issue; a pending attempt for the same
 // issue always claims as recovery.
 type IssuePublicationClaimParams struct {
+	Link               bool
 	ProjectID, IssueID int64
 	Provider           string
 	Now, StaleBefore   time.Time
@@ -91,6 +92,7 @@ type IssuePublicationClaim struct {
 // AttemptUID names the pending attempt; it is empty only for restore adoption,
 // which requires a disabled binding. Actor is recorded on the audit event.
 type IssuePublicationAttach struct {
+	Link       bool
 	Guard      IssuePublicationGuard
 	AttemptUID string
 	Remote     IssuePublicationRemote
@@ -109,6 +111,7 @@ type IssuePublicationResolve struct {
 // IssuePublicationStore is optional; read-only sync adapters need not publish.
 type IssuePublicationStore interface {
 	PendingIssuePublication(context.Context, int64) (*IssuePublication, error)
+	UnlinkIssueStatus(context.Context, IssuePublicationClaimParams, string) (ImportMapping, []Event, error)
 	ClaimIssuePublication(context.Context, IssuePublicationClaimParams) (IssuePublicationClaim, error)
 	// BeginIssuePublication records the attempt immediately before its single
 	// remote create. It fails if the claimed title or body changed.

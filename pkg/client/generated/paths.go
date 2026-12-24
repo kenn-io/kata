@@ -540,6 +540,15 @@ func (e EnableIssueSyncPath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(e))
 }
 
+type LinkIssueStatusPath struct {
+	ProjectID int64  `json:"project_id"`
+	Provider  string `json:"provider" validate:"required"`
+}
+
+func (l LinkIssueStatusPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(l))
+}
+
 type RunIssueSyncOncePath struct {
 	ProjectID int64  `json:"project_id"`
 	Provider  string `json:"provider" validate:"required"`
@@ -565,6 +574,15 @@ type GetIssueSyncStatusPath struct {
 
 func (g GetIssueSyncStatusPath) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(g))
+}
+
+type UnlinkIssueStatusPath struct {
+	ProjectID int64  `json:"project_id"`
+	Provider  string `json:"provider" validate:"required"`
+}
+
+func (u UnlinkIssueStatusPath) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(u))
 }
 
 type ListIssuesPath struct {

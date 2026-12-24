@@ -26,7 +26,7 @@ func publishCLIHTTP(t *testing.T, supported bool, handler http.HandlerFunc) (*te
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/instance" {
-			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"issue_publish": supported}))
+			require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"issue_publish": supported, "issue_status_link": supported}))
 			return
 		}
 		if strings.Contains(r.URL.Path, "/issue-sync/") {
@@ -170,4 +170,58 @@ func TestIssuePublishCLIRecoveryValidation(t *testing.T) {
 		_, _, err := realdaemon.RunCLIWithErr(t, env, dir, args...)
 		require.Error(t, err)
 	}
+}
+
+func TestIssueStatusLinkCLI(t *testing.T) {
+	env, dir := publishCLIHTTP(t, true, func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		require.Equal(t, "abc4", body["issue_ref"])
+		result := "already_linked"
+		if strings.HasSuffix(r.URL.Path, "/unlink") {
+			require.NotContains(t, body, "remote_id")
+			result = "unlinked"
+		} else {
+			require.True(t, strings.HasSuffix(r.URL.Path, "/todoist/link"))
+			require.Equal(t, "123", body["remote_id"])
+		}
+		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"provider": "todoist", "issue_ref": "abc4", "external_id": "task:123", "result": result}))
+	})
+	for _, mode := range []string{"", "--agent", "--json"} {
+		args := []string{"sync", "todoist", "link", "abc4", "123"}
+		if mode != "" {
+			args = append(args, mode)
+		}
+		out := realdaemon.RunCLI(t, env, dir, args...)
+		switch mode {
+		case "":
+			require.Contains(t, out, "abc4: already linked (task:123)")
+		case "--agent":
+			require.Contains(t, out, "result=already_linked")
+		case "--json":
+			var response map[string]any
+			require.NoError(t, json.Unmarshal([]byte(out), &response))
+			require.Equal(t, "already_linked", response["result"])
+		}
+	}
+	require.Contains(t, realdaemon.RunCLI(t, env, dir, "sync", "todoist", "unlink", "abc4"), "abc4: unlinked (task:123)")
+}
+
+func TestIssueStatusLinkAbsentCapability(t *testing.T) {
+	env, dir := publishCLIHTTP(t, false, func(http.ResponseWriter, *http.Request) { t.Error("unsupported request reached daemon") })
+	for _, args := range [][]string{{"link", "abc4", "123"}, {"unlink", "abc4"}, {"enable", "--todoist-project", "123", "--link-only"}} {
+		_, _, err := realdaemon.RunCLIWithErr(t, env, dir, append([]string{"sync", "todoist"}, args...)...)
+		require.ErrorContains(t, err, "upgrade")
+	}
+}
+
+func TestIssueStatusLinkEnableCLI(t *testing.T) {
+	env, dir := publishCLIHTTP(t, true, func(w http.ResponseWriter, r *http.Request) {
+		require.True(t, strings.HasSuffix(r.URL.Path, "/todoist/enable"))
+		var body map[string]any
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		require.Equal(t, true, body["link_only"])
+		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{"binding": map[string]any{"provider": "todoist", "enabled": true}, "status": map[string]any{"status_sync": "two-way"}}))
+	})
+	realdaemon.RunCLI(t, env, dir, "sync", "todoist", "enable", "--todoist-project", "123", "--link-only", "--json")
 }

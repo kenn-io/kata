@@ -19,6 +19,7 @@ type Config struct {
 	TodoGroupID        string   `json:"todo_group_id,omitempty"`
 	ClosedStatusID     string   `json:"closed_status_id,omitempty"`
 	OpenStatusID       string   `json:"open_status_id,omitempty"`
+	LinkOnly           bool     `json:"link_only,omitzero"`
 	StatusSync         string   `json:"status_sync,omitempty"`
 	Since              string   `json:"since"`
 	TitlePrefix        *bool    `json:"title_prefix"`

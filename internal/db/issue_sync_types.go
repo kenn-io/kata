@@ -100,3 +100,27 @@ type IssueSyncBindingUpdateParams struct {
 	DisplayName      string
 	Config           jsontext.Value
 }
+
+// IssueSyncLabel returns the provider name shown in commands and sync errors.
+func IssueSyncLabel(provider string) string {
+	switch provider {
+	case "github":
+		return "GitHub"
+	case "notion":
+		return "Notion"
+	case "twenty":
+		return "Twenty"
+	case "todoist":
+		return "Todoist"
+	case "plane":
+		return "Plane"
+	case "linear":
+		return "Linear"
+	case "ticktick":
+		return "TickTick"
+	case "gitlab":
+		return "GitLab"
+	default:
+		return provider
+	}
+}

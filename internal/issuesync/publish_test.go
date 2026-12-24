@@ -350,3 +350,37 @@ func TestPublishMappedRecoveryArguments(t *testing.T) {
 		require.ErrorContains(t, err, "publication_attempt_mismatch")
 	})
 }
+
+func TestLinkReadsWithoutCreatingAndReleasesAfterFailure(t *testing.T) {
+	ctx := t.Context()
+	s := testStore(t)
+	project, err := s.CreateProject(ctx, "link-project")
+	require.NoError(t, err)
+	b, err := s.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "notion", SourceKey: "notion:example", RemoteID: "example", DisplayName: "Example", Config: []byte(`{"link_only":true,"status_sync":"two-way"}`), IntervalSeconds: 300})
+	require.NoError(t, err)
+	i, _, err := s.CreateIssue(ctx, db.CreateIssueParams{ProjectID: b.ProjectID, Title: "Native", Author: "worker"})
+	require.NoError(t, err)
+	f := &publishFake{read: func(context.Context, string) (db.IssuePublicationRemote, error) {
+		return db.IssuePublicationRemote{}, errors.New("missing")
+	}}
+	p := NewPublisher(PublisherConfig{Store: s, Adapter: f})
+	req := PublishRequest{ProjectID: b.ProjectID, IssueID: i.ID, Provider: "notion", Actor: "worker", Link: true, Adopt: "remote"}
+	_, err = p.Publish(ctx, req)
+	require.Error(t, err)
+	f.read = nil
+	for _, want := range []string{"linked", "already_linked"} {
+		result, err := p.Publish(ctx, req)
+		require.NoError(t, err)
+		require.Equal(t, want, result.Result)
+	}
+	require.Zero(t, f.creates)
+	require.Equal(t, 3, f.reads)
+	f.read = func(context.Context, string) (db.IssuePublicationRemote, error) {
+		remote := publishRemote()
+		remote.ExternalID = "page:other"
+		return remote, nil
+	}
+	req.Adopt = "other"
+	_, err = p.Publish(ctx, req)
+	require.ErrorContains(t, err, "already linked")
+}

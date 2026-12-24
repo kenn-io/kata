@@ -49,32 +49,7 @@ func newIssuePublishCmd(provider string) *cobra.Command {
 		if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 			return err
 		}
-		if cli.CurrentOutputMode() == cli.OutputJSON {
-			return cli.EmitJSON(cmd.OutOrStdout(), jsontext.Value(response.Body))
-		}
-		var result struct {
-			Provider   string `json:"provider"`
-			IssueRef   string `json:"issue_ref"`
-			ExternalID string `json:"external_id"`
-			Result     string `json:"result"`
-			URL        string `json:"url"`
-		}
-		if err := json.Unmarshal(response.Body, &result); err != nil {
-			return err
-		}
-		if cli.CurrentOutputMode() == cli.OutputAgent {
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "provider=%s issue_ref=%s external_id=%s result=%s url=%s\n", cli.AgentValue(result.Provider), cli.AgentValue(result.IssueRef), cli.AgentValue(result.ExternalID), cli.AgentValue(result.Result), cli.AgentValue(result.URL))
-			return err
-		}
-		line := fmt.Sprintf("%s: %s", textsafe.Line(result.IssueRef), textsafe.Line(issuePublishHumanOutcome(result.Result)))
-		if result.ExternalID != "" {
-			line += " (" + textsafe.Line(result.ExternalID) + ")"
-		}
-		if result.URL != "" {
-			line += " " + textsafe.Line(result.URL)
-		}
-		_, err = fmt.Fprintln(cmd.OutOrStdout(), line)
-		return err
+		return printIssuePublication(cmd, response.Body)
 	}}
 	cmd.Flags().StringVar(&adopt, "adopt", "", "adopt a verified remote identity without creating")
 	cmd.Flags().BoolVar(&resolve, "resolve-not-created", false, "record that inspection found no remote object; a wrong attestation can create a duplicate on the next publish")
@@ -86,6 +61,8 @@ func newIssuePublishCmd(provider string) *cobra.Command {
 
 func issuePublishHumanOutcome(result string) string {
 	switch result {
+	case "already_linked":
+		return "already linked"
 	case "already_published":
 		return "already published"
 	case "resolved_not_created":
@@ -93,4 +70,34 @@ func issuePublishHumanOutcome(result string) string {
 	default:
 		return result
 	}
+}
+
+func printIssuePublication(cmd *cobra.Command, body []byte) error {
+	var err error
+	if cli.CurrentOutputMode() == cli.OutputJSON {
+		return cli.EmitJSON(cmd.OutOrStdout(), jsontext.Value(body))
+	}
+	var result struct {
+		Provider   string `json:"provider"`
+		IssueRef   string `json:"issue_ref"`
+		ExternalID string `json:"external_id"`
+		Result     string `json:"result"`
+		URL        string `json:"url"`
+	}
+	if err := json.Unmarshal(body, &result); err != nil {
+		return err
+	}
+	if cli.CurrentOutputMode() == cli.OutputAgent {
+		_, err = fmt.Fprintf(cmd.OutOrStdout(), "provider=%s issue_ref=%s external_id=%s result=%s url=%s\n", cli.AgentValue(result.Provider), cli.AgentValue(result.IssueRef), cli.AgentValue(result.ExternalID), cli.AgentValue(result.Result), cli.AgentValue(result.URL))
+		return err
+	}
+	line := fmt.Sprintf("%s: %s", textsafe.Line(result.IssueRef), textsafe.Line(issuePublishHumanOutcome(result.Result)))
+	if result.ExternalID != "" {
+		line += " (" + textsafe.Line(result.ExternalID) + ")"
+	}
+	if result.URL != "" {
+		line += " " + textsafe.Line(result.URL)
+	}
+	_, err = fmt.Fprintln(cmd.OutOrStdout(), line)
+	return err
 }

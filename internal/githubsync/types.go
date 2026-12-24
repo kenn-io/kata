@@ -80,6 +80,7 @@ type Config struct {
 	RepoID             int64  `json:"repo_id"`
 	TitlePrefix        *bool  `json:"title_prefix"`
 	ParentLinksVersion int    `json:"parent_links_version,omitzero"`
+	LinkOnly           bool   `json:"link_only,omitzero"`
 	StatusSync         string `json:"status_sync,omitempty"`
 }
 

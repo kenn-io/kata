@@ -15,7 +15,7 @@ import (
 
 func newTickTickSyncCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "ticktick", Short: "mirror TickTick tasks into this project"}
-	cmd.AddCommand(newTickTickSyncEnableCmd(), newIssueSyncDisableCmd("ticktick"), newIssueSyncStatusCmd("ticktick"), newIssueSyncOnceCmd("ticktick"), newIssuePublishCmd("ticktick"))
+	addIssueSyncCommands(cmd, newTickTickSyncEnableCmd(), "ticktick")
 	return cmd
 }
 
@@ -90,6 +90,9 @@ so reopen the task in TickTick.`,
 		}
 		client, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
 		if err != nil {
+			return err
+		}
+		if err := applyLinkOnly(cmd, a, body); err != nil {
 			return err
 		}
 		response, callErr := client.EnableIssueSyncWithResponse(a.Ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: projectID, Provider: "ticktick"}, Body: body})
