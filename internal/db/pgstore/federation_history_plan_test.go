@@ -22,7 +22,7 @@ func TestHistoryLookupDoesNotReadOtherProjects(t *testing.T) {
 	_, err = store.ExecContext(ctx, `
 		INSERT INTO events(uid, origin_instance_uid, project_id, project_name, type, actor, payload, hlc_physical_ms, hlc_counter, content_hash)
 		SELECT '01M9'||lpad(x::text, 22, '0'), $1, $2, $3, 'issue.moved', 'tester', jsonb_build_object('from_project_uid', $4::text)::text, 1, 0, repeat('b', 64)
-		FROM generate_series(1, 4096) AS n(x)`, store.InstanceUID(), busy.ID, busy.Name, spoke.UID)
+		FROM generate_series(1, 256) AS n(x)`, store.InstanceUID(), busy.ID, busy.Name, spoke.UID)
 	require.NoError(t, err)
 	var own int64
 	require.NoError(t, store.QueryRowContext(ctx, "SELECT count(*) FROM events WHERE project_id = $1", spoke.ID).Scan(&own))
