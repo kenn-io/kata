@@ -82,6 +82,39 @@ instance_uid = %q
 	assert.ErrorIs(t, statErr, os.ErrNotExist)
 }
 
+func TestExportRejectsSourceDatabase(t *testing.T) {
+	home := clitest.SetupKataEnv(t)
+	t.Chdir(home)
+	path := filepath.Join(home, "kata.db")
+	d := realdaemon.OpenKataTestDB(t, path)
+	_, err := d.CreateProject(t.Context(), "example")
+	require.NoError(t, err)
+	require.NoError(t, d.Close())
+	before, err := os.ReadFile(path) //nolint:gosec // G304: database fixture in the isolated test home.
+	require.NoError(t, err)
+
+	for _, output := range []string{"kata.db", "kata.db-wal", "kata.db-shm"} {
+		t.Run(output, func(t *testing.T) {
+			_, err := realdaemon.RunCmdOutput(t, nil, "export", "--output", output)
+			ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
+			assert.Contains(t, ce.Message, "source database")
+		})
+	}
+	t.Run("symlinked database", func(t *testing.T) {
+		alias := filepath.Join(home, "alias.db")
+		if err := os.Symlink(path, alias); err != nil {
+			t.Skipf("cannot create symlink: %v", err)
+		}
+		t.Setenv("KATA_DSN", alias)
+		_, err := realdaemon.RunCmdOutput(t, nil, "export", "--output", path+"-wal")
+		ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
+		assert.Contains(t, ce.Message, "source database")
+	})
+	after, err := os.ReadFile(path) //nolint:gosec // G304: database fixture in the isolated test home.
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+}
+
 func TestExportWritesJSONLToOutput(t *testing.T) {
 	home := clitest.SetupKataEnv(t)
 	dbPath := filepath.Join(home, "kata.db")
@@ -297,6 +330,20 @@ func TestExportProjectNotFound(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, "previous backup", string(data))
 		})
+	}
+}
+
+func TestExportRefusesEmptyProject(t *testing.T) {
+	home := clitest.SetupKataEnv(t)
+	d := realdaemon.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
+	require.NoError(t, d.Close())
+
+	output := filepath.Join(home, "x.jsonl")
+	for _, project := range []string{"", " "} {
+		_, err := realdaemon.RunCmdOutput(t, nil, "export", "--project", project, "--output", output)
+		ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
+		assert.Contains(t, ce.Message, "--project must not be empty")
+		assert.NoFileExists(t, output)
 	}
 }
 

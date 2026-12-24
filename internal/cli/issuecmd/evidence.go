@@ -54,7 +54,13 @@ func NewEvidenceCmd() *cobra.Command {
 			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
-			if cli.CurrentOutputMode() != cli.OutputHuman {
+			mode := cli.CurrentOutputMode()
+			if mode == cli.OutputAgent {
+				if err := cli.WriteAgentOKLine(cmd.OutOrStdout(), "evidence"); err != nil {
+					return err
+				}
+			}
+			if mode != cli.OutputHuman {
 				return cli.EmitJSON(cmd.OutOrStdout(), jsontext.Value(response.Body))
 			}
 			r := response.JSON200

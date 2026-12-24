@@ -1142,6 +1142,9 @@ created_at,updated_at,closed_at,deleted_at,metadata,revision
 		if err != nil {
 			return nil, mapSQLError(err, nil)
 		}
+		if err := db.RestoreFederationRecurrence(ctx, tx, projectID, issueID, issue.UID); err != nil {
+			return nil, err
+		}
 		m.markRevisionBumped(issueID)
 		output[issueUID] = issueID
 	}

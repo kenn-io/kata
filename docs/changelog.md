@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -63,10 +63,32 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
     Hook logs and scheduled backups continue in a new folder named for the new
     ID. Kata keeps your old backups but no longer deletes them as they age.
+- Finish upgrading a local profile whose database still has an older Kata's
+  schema. `kata daemon diagnose` now shows the version and process ID of the
+  profile's daemon if one is still running, and the commands that upgrade the
+  database. `kata daemon restart` no longer starts a daemon in the current home
+  when none is running there and the selected profile uses a different home. It
+  now reports an error that names the profile's home and says to run
+  `kata daemon diagnose`.
+- See how to start Kata when systemd manages its daemon through a socket and it
+  is stopped. `kata daemon status`, `locate`, `diagnose`, and `kata health` now
+  say to start its socket and service units. They used to suggest `kata daemon start`
+  or `kata daemon recover`, which can't start the daemon in that setup.
+- Sync one project with different providers, such as GitHub and Notion, at the
+  same time. A project can have one source for each provider, and that source
+  stays fixed. Schema 71 rebuilds SQLite's issue sync bindings in
+  place at startup. For PostgreSQL, run `kata storage postgres migrate` before
+  starting the new binary. See
+  [schema 71](development/postgres-migrations.md#schema-71-issue-sync-binding-identity)
+  and the [PostgreSQL upgrade procedure](operations/postgres.md#upgrade-ceremony).
 - Read an issue's brief even when its `context.paths` or `context.urls` isn't a
   list of strings. `kata brief` and the MCP `kata_brief` tool used to fail; they
   now leave out that list and show a warning naming the key. See
   [Reading lists](reference/metadata.md#reading-lists).
+- Find out when a file or piped text isn't UTF-8 before Kata saves it
+  unreadable. `--body-file` and `--body-stdin` on `kata create`, `kata edit`,
+  `kata comment`, and `kata comment edit` now stop with an error and save
+  nothing. See [Edit](reference/cli.md#edit).
 - Keep creating, commenting on, and completing tasks in the browser while
   Kata reloads the current list during a sync.
 - Trust "No open blockers remain." in your inbox. When a blocker is added or
@@ -177,6 +199,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   comma split the name in two. Scripts that pass two people as `--actor a,b`
   must now use `--actor a --actor b`, and scripts that kept a name whole with
   `--actor '"Lee, Morgan"'` must drop the inner quotes.
+- Commands no longer do more than you asked when a word is misplaced or a shell
+  variable is unset. `kata list closed`, `kata daemon stop other-profile`, and
+  every other command that takes no arguments now exit 2 instead of ignoring the
+  extra words. `kata export --project ""` no longer exports every project, and
+  `kata tokens create` refuses an empty `--expires-in`, `--issue`, or
+  `--token-file` instead of creating a token with no expiry or issue limit.
 
 ## 0.28.0
 <small>2026-12-23</small>

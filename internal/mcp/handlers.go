@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/brief"
 	"go.kenn.io/kata/internal/commentref"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/searchhint"
 	"go.kenn.io/kata/internal/shortid"
@@ -747,6 +748,7 @@ func (h toolHandlers) edit(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 	var changed bool
 	var mainEvent *EventSummary
 	var changes *LinkChangesSummary
+	var cycles []BlockingCycleSummary
 	events := make([]EventSummary, 0)
 	if !hasIssueEdit && linksRequested {
 		response, showErr := h.options.Client.ShowIssue(ctx, &generated.ShowIssueRequestOptions{
@@ -768,6 +770,7 @@ func (h toolHandlers) edit(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		issue = response.Issue
 		changed = response.Changed
 		mainEvent = eventSummary(&response.Event)
+		cycles = blockingCycleSummaries(h.options.Scope.Mode(), response)
 		scopedChanges, changesErr := h.scopedLinkChanges(ctx, response.Changes)
 		if changesErr == nil {
 			changes = linkChangesSummary(h.options.Scope.Mode(), scopedChanges)
@@ -798,13 +801,14 @@ func (h toolHandlers) edit(ctx context.Context, _ *sdkmcp.CallToolRequest, input
 		return nil, EditOutput{}, err
 	}
 	return successResult(), EditOutput{
-		Project: project,
-		Issue:   h.summaryFromIssue(project, issue),
-		Changed: changed,
-		Reused:  nil,
-		Event:   mainEvent,
-		Events:  events,
-		Changes: changes,
+		Project:        project,
+		Issue:          h.summaryFromIssue(project, issue),
+		Changed:        changed,
+		Reused:         nil,
+		Event:          mainEvent,
+		Events:         events,
+		Changes:        changes,
+		BlockingCycles: cycles,
 	}, nil
 }
 
@@ -1010,7 +1014,7 @@ func (h toolHandlers) close(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 	}
 	reason := generated.CloseActionRequestBodyReason(input.Reason)
 	if err := reason.Validate(); err != nil || reason == generated.CloseActionRequestBodyReasonEmpty {
-		return nil, MutationOutput{}, fmt.Errorf("reason must be one of done, wontfix, duplicate, superseded, or audit-no-change")
+		return nil, MutationOutput{}, errors.New(db.InvalidClosedReasonMessage)
 	}
 	if strings.TrimSpace(input.Message) == "" {
 		return nil, MutationOutput{}, errors.New("message must not be empty")
@@ -1709,6 +1713,28 @@ func (h toolHandlers) linkPeerScopeResolver(ctx context.Context, includeBrief bo
 		resolved[peer.UID] = resolution{allowed: allowed, response: response}
 		return allowed, response, nil
 	}, nil
+}
+
+func blockingCycleSummaries(mode ScopeMode, response *generated.EditIssueResponse) []BlockingCycleSummary {
+	var result []BlockingCycleSummary
+	for _, cycle := range response.BlockingCycles {
+		path := make([]LinkPeerSummary, 0, len(cycle.Path))
+		for _, member := range cycle.Path {
+			path = append(path, linkPeerSummaryValue(mode, generated.LinkPeer{
+				UID: member.UID, ShortID: member.ShortID, QualifiedID: member.QualifiedID, Status: member.Status,
+			}))
+		}
+		var undo BlockingCycleUndo
+		if response.Issue.UID == path[0].UID {
+			undo.Ref = path[0].QualifiedRef
+			undo.RemoveBlocks = []string{path[1].QualifiedRef}
+		} else {
+			undo.Ref = path[1].QualifiedRef
+			undo.RemoveBlockedBy = []string{path[0].QualifiedRef}
+		}
+		result = append(result, BlockingCycleSummary{Path: path, Undo: undo})
+	}
+	return result
 }
 
 // scopedLinkChanges removes relationship-change peers outside the active

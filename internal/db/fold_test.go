@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/metadata"
 )
 
 func testEvent(eventType string, n int64, payload string) FoldEvent {
@@ -428,6 +429,14 @@ func TestFold_MetadataDiffsMergeNestedObjectPaths(t *testing.T) {
 	require.JSONEq(t, `{"settings":{"theme":"dark","size":2}}`, string(got.IssueMetadata["issue-1"]))
 }
 
+func TestFold_MetadataDiffsPreserveNestedNull(t *testing.T) {
+	got := FoldEvents([]FoldEvent{
+		testEvent("issue.created", 1, `{"uid":"issue-1","metadata":{"settings":{"theme":"dark","size":1}}}`),
+		testEvent("issue.metadata_updated", 2, `{"diff":{"settings":{"from":{"size":1},"to":{"size":null}}}}`),
+	})
+	require.JSONEq(t, `{"settings":{"theme":"dark","size":null}}`, string(got.IssueMetadata["issue-1"]))
+}
+
 func TestFold_MetadataDiffsProduceDeterministicJSON(t *testing.T) {
 	events := []FoldEvent{
 		testEvent("issue.created", 1, `{"uid":"issue-1","short_id":"abcd","title":"t","body":"","author":"agent","status":"open","metadata":{"z":1},"created_at":"2026-05-23T12:00:00.000Z"}`),
@@ -515,4 +524,104 @@ func TestFoldClockTieBreakers(t *testing.T) {
 	assert.Less(t, compareClock(base, FoldClock{HLCPhysicalMS: 10, HLCCounter: 2, OriginInstanceUID: "b", EventUID: "a"}), 0)
 	assert.Less(t, compareClock(base, FoldClock{HLCPhysicalMS: 10, HLCCounter: 2, OriginInstanceUID: "a", EventUID: "b"}), 0)
 	assert.Greater(t, compareClock(base, FoldClock{HLCPhysicalMS: 9, HLCCounter: 99, OriginInstanceUID: "z", EventUID: "z"}), 0)
+}
+
+func TestFold_ChecklistConcurrentEdits(t *testing.T) {
+	const a = `{"id":"01K1KATA000000000000000001","text":"Review","done":false}`
+	const tick = `{"id":"01K1KATA000000000000000001","text":"Review","done":true}`
+	const b = `{"id":"01K1KATA000000000000000002","text":"Ship","done":false}`
+	change := func(n int64, to string) FoldEvent {
+		return testEvent("issue.metadata_updated", n, `{"diff":{"checklist":{"from":[`+a+`],"to":`+to+`,"merge":"item_id"}}}`)
+	}
+	create := testEvent("issue.created", 1, `{"uid":"issue-1","metadata":{"checklist":[`+a+`]}}`)
+	const renamed = `{"id":"01K1KATA000000000000000001","text":"Read","done":false}`
+	const both = `{"id":"01K1KATA000000000000000001","text":"Read","done":true}`
+	for _, tc := range []struct{ name, first, second, want string }{
+		{"tick then add", "[" + tick + "]", "[" + a + "," + b + "]", "[" + tick + "," + b + "]"},
+		{"add then tick", "[" + a + "," + b + "]", "[" + tick + "]", "[" + tick + "," + b + "]"},
+		{"rename and tick", "[" + renamed + "]", "[" + tick + "]", "[" + both + "]"},
+		{"remove and add", "[]", "[" + a + "," + b + "]", "[" + b + "]"},
+		{"add and clear", "[" + a + "," + b + "]", "null", "[" + b + "]"},
+		{"remove then tick", "[]", "[" + tick + "]", "[]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := FoldEvents([]FoldEvent{create, change(2, tc.first), change(3, tc.second)})
+			require.JSONEq(t, `{"checklist":`+tc.want+`}`, string(got.IssueMetadata["issue-1"]))
+		})
+	}
+}
+
+func TestFold_OtherArraysStayAtomic(t *testing.T) {
+	const first = `{"from":null,"to":[{"id":"a"}]}`
+	const second = `{"from":null,"to":[{"id":"b"}]}`
+	got := FoldEvents([]FoldEvent{
+		testEvent("project.metadata_updated", 1, `{"diff":{"checklist":`+first+`}}`),
+		testEvent("project.metadata_updated", 2, `{"diff":{"checklist":`+second+`}}`),
+		testEvent("issue.metadata_updated", 3, `{"diff":{"custom":`+first+`}}`),
+		testEvent("issue.metadata_updated", 4, `{"diff":{"custom":`+second+`}}`),
+	})
+	require.JSONEq(t, `{"checklist":[{"id":"b"}]}`, string(got.ProjectMetadata["project-1"]))
+	require.JSONEq(t, `{"custom":[{"id":"b"}]}`, string(got.IssueMetadata["issue-1"]))
+}
+
+func TestFold_ChecklistReplay(t *testing.T) {
+	const a = `{"id":"a","done":false,"note":null}`
+	const tick = `{"id":"a","done":true,"note":null}`
+	const noted = `{"id":"a","done":false,"note":"ready"}`
+	const b = `{"id":"b"}`
+	const c = `{"id":"c"}`
+	const d = `{"id":"d"}`
+	const abc = "[" + a + "," + b + "," + c + "]"
+	const ab = "[" + a + "," + b + "]"
+	const ba = "[" + b + "," + a + "]"
+	for _, tc := range []struct{ name, current, from, to, want string }{
+		{"set empty checklist", "{}", "null", "[]", `{"checklist":[]}`},
+		{"clear then tick", "{}", "[" + a + "]", "[" + tick + "]", "{}"},
+		{"unchanged null", `{"checklist":[` + noted + "]}", "[" + a + "]", "[" + tick + "]", `{"checklist":[{"id":"a","done":true,"note":"ready"}]}`},
+		{"insert after tick", `{"checklist":[` + tick + "," + b + "]}", ab, "[" + a + "," + c + "," + b + "]", `{"checklist":[` + tick + "," + c + "," + b + "]}"},
+		{"set null after tick", `{"checklist":[{"id":"a","done":true,"note":"ready"}]}`, "[" + noted + "]", "[" + a + "]", `{"checklist":[` + tick + "]}"},
+		{"add null after tick", `{"checklist":[{"id":"a","done":true}]}`, `[{"id":"a","done":false}]`, "[" + a + "]", `{"checklist":[` + tick + "]}"},
+		{"duplicate IDs replace", `{"checklist":[` + c + "]}", ab, "[" + b + "," + b + "]", `{"checklist":[` + b + "," + b + "]}"},
+		{"uncontested reorder", `{"checklist":` + ab + "}", ab, ba, `{"checklist":` + ba + "}"},
+		{"move deleted item", `{"checklist":[` + c + "," + b + "]}", "[" + a + "," + b + "," + c + "]", "[" + b + "," + a + "," + c + "]", `{"checklist":[` + c + "," + b + "]}"},
+		{"reorder after tick and add", `{"checklist":[` + c + "," + tick + "," + b + "]}", ab, ba, `{"checklist":[` + c + "," + tick + "," + b + "]}"},
+		{"reorder after append", `{"checklist":[` + a + "," + b + "," + c + "," + d + "]}", abc, "[" + a + "," + c + "," + b + "]", `{"checklist":[` + a + "," + b + "," + c + "," + d + "]}"},
+		{"tick after reorder", `{"checklist":` + ba + "}", ab, "[" + tick + "," + b + "]", `{"checklist":[` + b + "," + tick + "]}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := FoldEvents([]FoldEvent{
+				testEvent("issue.created", 1, `{"uid":"issue-1","metadata":`+tc.current+`}`),
+				testEvent("issue.metadata_updated", 2, `{"diff":{"checklist":{"from":`+tc.from+`,"to":`+tc.to+`,"merge":"item_id"}}}`),
+			})
+			require.JSONEq(t, tc.want, string(got.IssueMetadata["issue-1"]))
+		})
+	}
+}
+
+// Older builds saved whole lists without the merge mark, so a later edit may
+// depend on an earlier one having replaced the list.
+func TestFold_UnmarkedChecklistChangesReplaceWholesale(t *testing.T) {
+	const a = `{"id":"a","done":false}`
+	const b = `{"id":"b","done":false}`
+	const tick = `{"id":"b","done":true}`
+	const c = `{"id":"c","done":false}`
+	change := func(n int64, from, to string) FoldEvent {
+		return testEvent("issue.metadata_updated", n, `{"diff":{"checklist":{"from":[`+from+`],"to":[`+to+`]}}}`)
+	}
+	got := FoldEvents([]FoldEvent{
+		testEvent("issue.created", 1, `{"uid":"issue-1","metadata":{"checklist":[`+a+","+b+`]}}`),
+		change(2, a+","+b, a),
+		change(3, a+","+b, a+","+b+","+c),
+		change(4, a+","+b+","+c, a+","+tick+","+c),
+	})
+	require.JSONEq(t, `{"checklist":[`+a+","+tick+","+c+`]}`, string(got.IssueMetadata["issue-1"]))
+}
+
+func TestMarshalIssueMetadataUpdatePayload_MarksChecklistMerge(t *testing.T) {
+	change := metadata.KeyDiff{To: jsontext.Value(`[]`)}
+	got, err := MarshalIssueMetadataUpdatePayload(
+		map[string]metadata.KeyDiff{"checklist": change, "custom": change}, 2, "2026-05-23T12:00:00.000Z")
+	require.NoError(t, err)
+	require.JSONEq(t, `{"diff":{"checklist":{"from":null,"to":[],"merge":"item_id"},"custom":{"from":null,"to":[]}},
+		"revision_new":2,"updated_at":"2026-05-23T12:00:00.000Z"}`, string(got))
 }

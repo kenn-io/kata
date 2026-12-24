@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 )
 
 func checkIssueStatusMappingReads(t *testing.T, store db.Storage) error {
@@ -101,7 +102,7 @@ func checkIssueStatusMappingReads(t *testing.T, store db.Storage) error {
 	require.ErrorIs(t, err, db.ErrIssueSyncAlreadyRunning)
 	_, err = reader.ListIssueStatusMappings(ctx, db.IssueStatusQuery{Guard: stale, Limit: 100})
 	require.ErrorIs(t, err, db.ErrIssueSyncAlreadyRunning)
-	_, err = store.DisableIssueSyncBinding(ctx, project.ID)
+	_, err = syncfixture.DisableSingleIssueSyncBinding(ctx, store, project.ID)
 	require.NoError(t, err)
 	_, err = reader.IssueStatusMappingByID(ctx, guard, ids[0])
 	require.ErrorIs(t, err, db.ErrIssueSyncNotEnabled)

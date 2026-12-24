@@ -186,8 +186,13 @@ var (
 	ErrIssueSyncAlreadyRunning = errors.New("issue sync already running")
 
 	// ErrIssueSyncProjectAlreadyBound is returned when a project is already
-	// bound to a different provider source.
-	ErrIssueSyncProjectAlreadyBound = errors.New("issue sync project already bound")
+	// bound to a different source for the same provider.
+	ErrIssueSyncProjectAlreadyBound = errors.New("issue sync provider already bound to another source")
+
+	// ErrIssueSyncSourceInUse is returned when another binding on the project
+	// already has the source key. Import mappings name a source by project and
+	// source key only, so two bindings cannot share one.
+	ErrIssueSyncSourceInUse = errors.New("another issue sync binding on this project already uses this source")
 
 	// ErrIssueSyncFederationBinding is returned when issue sync conflicts with
 	// a federation spoke binding. Issue sync may run on federation hubs.
@@ -523,3 +528,11 @@ func (e *FederationProjectNotEnrolledError) Error() string {
 }
 
 func (e *FederationProjectNotEnrolledError) Unwrap() error { return e.Err }
+
+// ExternalRootHolderError identifies the issue that owns a tracker issue's history.
+type ExternalRootHolderError struct {
+	IssueID int64
+}
+
+func (e *ExternalRootHolderError) Error() string { return ErrExternalRootAlreadyBound.Error() }
+func (e *ExternalRootHolderError) Unwrap() error { return ErrExternalRootAlreadyBound }
