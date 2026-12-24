@@ -1472,7 +1472,7 @@ var storageScenarios = []scenario{
 		name: "external import source owns owner",
 		methods: []string{
 			"ClaimOwner", "CreateComment", "CreateProject", "EventsAfter",
-			"ImportBatch", "ImportMappingBySource", "IssueByID",
+			"ImportBatch", "ImportMappingBySource", "IssueByID", "UnassignOwner", "UpdateOwner",
 		},
 		run: checkImportSourceOwnsOwner,
 	},
