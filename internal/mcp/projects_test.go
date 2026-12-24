@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -57,7 +58,7 @@ func TestAdministrationToolsRoundTripAgainstDaemon(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	_, err = store.CreateProject(t.Context(), "initial-project")
 	require.NoError(t, err)
-	daemonServer := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now().UTC()})
+	daemonServer := daemon.NewServer(httpd.Config{DB: store, StartedAt: time.Now().UTC()})
 	t.Cleanup(func() { require.NoError(t, daemonServer.Close()) })
 	httpServer := httptest.NewServer(daemonServer.Handler())
 	t.Cleanup(httpServer.Close)
@@ -168,7 +169,7 @@ func TestProjectUpdateActionsReturnCompleteProjectSummary(t *testing.T) {
 	alias, err := store.AttachAlias(t.Context(), project.ID, "host-a.example/repository", "git")
 	require.NoError(t, err)
 
-	daemonServer := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now().UTC()})
+	daemonServer := daemon.NewServer(httpd.Config{DB: store, StartedAt: time.Now().UTC()})
 	t.Cleanup(func() { require.NoError(t, daemonServer.Close()) })
 	httpServer := httptest.NewServer(daemonServer.Handler())
 	t.Cleanup(httpServer.Close)
@@ -213,7 +214,7 @@ func TestProjectUpdateDetachAliasReturnsArchivedProjectSummary(t *testing.T) {
 	alias, err := store.AttachAlias(t.Context(), project.ID, "host-a.example/archived-repository", "git")
 	require.NoError(t, err)
 
-	daemonServer := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now().UTC()})
+	daemonServer := daemon.NewServer(httpd.Config{DB: store, StartedAt: time.Now().UTC()})
 	t.Cleanup(func() { require.NoError(t, daemonServer.Close()) })
 	httpServer := httptest.NewServer(daemonServer.Handler())
 	t.Cleanup(httpServer.Close)
@@ -251,7 +252,7 @@ func TestProjectUpdateDoesNotReadProjectAfterMutationCommit(t *testing.T) {
 			alias, err := store.AttachAlias(t.Context(), project.ID, "host-a.example/repository", "git")
 			require.NoError(t, err)
 
-			daemonServer := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now().UTC()})
+			daemonServer := daemon.NewServer(httpd.Config{DB: store, StartedAt: time.Now().UTC()})
 			t.Cleanup(func() { require.NoError(t, daemonServer.Close()) })
 			var mutationCommitted atomic.Bool
 			var postMutationReads atomic.Int32

@@ -12,9 +12,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -26,15 +28,15 @@ func TestIdentityBrowserAccessAdministration(t *testing.T) {
 		const origin = "http://127.0.0.1:27123"
 		auth := config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}
 		now := time.Now()
-		manager, err := daemon.NewWebSessionManager(daemon.WebSessionManagerConfig{Origin: origin, InstanceID: "browseradmin", Writable: true, Updates: "sse", Auth: auth, DB: store, Clock: func() time.Time { return now }})
+		manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{Origin: origin, InstanceID: "browseradmin", Writable: true, Updates: "sse", Auth: auth, DB: store, Clock: func() time.Time { return now }})
 		require.NoError(t, err)
 		issued, err := manager.Login(t.Context(), "bootstrap-test-token", "/kata")
 		require.NoError(t, err)
 		require.False(t, issued.Writable)
 		require.False(t, manager.CanWrite(issued.Principal))
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: auth, WebSessions: manager})
+		server := daemon.NewServer(httpd.Config{DB: store, Auth: auth, WebSessions: manager})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
-		handler, err := server.HandlerFor(daemon.ListenerPolicy{Kind: daemon.ListenerBrowser, Origin: origin, RequireBrowserSession: true})
+		handler, err := server.HandlerFor(httpd.ListenerPolicy{Kind: httpd.ListenerBrowser, Origin: origin, RequireBrowserSession: true})
 		require.NoError(t, err)
 		request := func(method, path, body, csrf, requestOrigin string) *httptest.ResponseRecorder {
 			req := httptest.NewRequestWithContext(t.Context(), method, origin+path, strings.NewReader(body))
@@ -121,7 +123,7 @@ func TestIdentityBrowserAccessAdministration(t *testing.T) {
 		_, err = manager.Login(t.Context(), token.Plaintext, "/kata")
 		require.Error(t, err)
 		bootstrap := issued
-		issued, err = manager.IssueSession(daemon.Principal{Kind: daemon.PrincipalWebLocal}, "/kata")
+		issued, err = manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/kata")
 		require.NoError(t, err)
 		response = request(http.MethodPost, "/api/v1/tokens", `{"actor":"blocked"}`, issued.CSRF, origin)
 		require.Equal(t, http.StatusForbidden, response.Code, response.Body.String())

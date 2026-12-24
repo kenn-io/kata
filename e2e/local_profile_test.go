@@ -18,11 +18,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	kitdaemon "go.kenn.io/kit/daemon"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
-	kitdaemon "go.kenn.io/kit/daemon"
 )
 
 func TestLocalProfileTwoHomeRecovery(t *testing.T) {
@@ -36,7 +38,7 @@ func TestLocalProfileTwoHomeRecovery(t *testing.T) {
 		t.Cleanup(func() { require.NoError(t, store.Close()) })
 		project, err := store.CreateProject(t.Context(), "spoke-project")
 		require.NoError(t, err)
-		server := httptest.NewServer(daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now(), Broadcaster: daemon.NewEventBroadcaster()}).Handler())
+		server := httptest.NewServer(daemon.NewServer(httpd.Config{DB: store, StartedAt: time.Now(), Broadcaster: httpd.NewEventBroadcaster()}).Handler())
 		t.Cleanup(server.Close)
 		return server, project
 	}
