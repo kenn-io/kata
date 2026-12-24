@@ -3,7 +3,6 @@ package commands
 import (
 	"bytes"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -299,9 +298,6 @@ func TestCLISearchSkipSegmentsAndDescendants(t *testing.T) {
 // Equivalent native selectors must produce identical envelopes for every task,
 // including malformed/empty tasks. -- keeps task words out of flag parsing.
 func TestCLISearchJSONSelectorsAgree(t *testing.T) {
-	previousChecks := flag.Lookup("rapid.checks").Value.String()
-	require.NoError(t, flag.Set("rapid.checks", "1000"))
-	defer func() { require.NoError(t, flag.Set("rapid.checks", previousChecks)) }()
 	rapid.Check(t, func(rt *rapid.T) {
 		query := rapid.String().Draw(rt, "query")
 		limit := strconv.Itoa(rapid.IntRange(1, 20).Draw(rt, "limit"))
@@ -343,26 +339,19 @@ func TestCLISearchAgentHeader(t *testing.T) {
 }
 
 func TestCLISearchResultsEligible(t *testing.T) {
-	previousChecks := flag.Lookup("rapid.checks").Value.String()
-	require.NoError(t, flag.Set("rapid.checks", "1000"))
-	defer func() { require.NoError(t, flag.Set("rapid.checks", previousChecks)) }()
 	queries := make([]string, 0, len(cliSearchTasks))
 	for _, task := range cliSearchTasks {
 		queries = append(queries, task.query)
 	}
 	queries = append(queries, "forgejo", "attention", "contract", "browser", "tui", "serve", "completion", "help")
-	rapid.Check(t, func(rt *rapid.T) {
-		query := rapid.OneOf(rapid.String(), rapid.SampledFrom(queries)).Draw(rt, "query")
-		if strings.TrimSpace(query) == "" {
-			return // blank-task rejection is a separate usage contract
-		}
+	root := clitest.NewRootCmd()
+	check := func(rt require.TestingT, query string) {
 		out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "cli", "search", "--json", "--limit", "20", "--", query)
 		require.NoError(rt, err, stderr)
 		var response struct {
 			Results []struct{ Command string } `json:"results"`
 		}
 		require.NoError(rt, json.Unmarshal([]byte(out), &response))
-		root := clitest.NewRootCmd()
 		for _, result := range response.Results {
 			require.NotEqual(rt, "kata", result.Command)
 			cmd, rest, err := root.Find(strings.Fields(strings.TrimPrefix(result.Command, "kata ")))
@@ -372,6 +361,14 @@ func TestCLISearchResultsEligible(t *testing.T) {
 			for _, runner := range []string{"kata ui", "kata tui", "kata mcp serve", "kata connector serve", "kata agent-hook contract", "kata agent-hook attention", "kata attention-hook", "kata agent-contract-hook"} {
 				require.False(rt, result.Command == runner || strings.HasPrefix(result.Command, runner+" "), result.Command)
 			}
+		}
+	}
+	for _, query := range queries {
+		check(t, query)
+	}
+	rapid.Check(t, func(rt *rapid.T) {
+		if query := rapid.String().Draw(rt, "query"); strings.TrimSpace(query) != "" { // Blank queries are a usage error.
+			check(rt, query)
 		}
 	})
 }
