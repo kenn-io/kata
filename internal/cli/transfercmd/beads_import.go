@@ -320,6 +320,9 @@ func withSkippedExternalDependencies(bs []byte, skipped int) ([]byte, error) {
 	if err := json.Unmarshal(bs, &result); err != nil {
 		return nil, err
 	}
+	if result == nil {
+		result = map[string]jsontext.Value{}
+	}
 	result["skipped_external_dependencies"] = jsontext.Value(strconv.Itoa(skipped))
 	encoded, err := json.Marshal(result, json.Deterministic(true))
 	return append(encoded, '\n'), err
