@@ -548,6 +548,13 @@ owner, priority, relationship, scheduling, and generic metadata changes. Keep
 issue-field or relationship changes separate from metadata changes in distinct
 `kata_edit` calls so one failed request cannot leave a partial edit.
 
+When `add_blocks` or `add_blocked_by` completes a cycle of open issues,
+`kata_edit` still succeeds and can return `blocking_cycles`. Each `path` starts
+with the new link's blocker, then the issue it blocks. Each issue blocks the
+next, and the last blocks the first. To remove the new link, pass the `undo`
+fields to `kata_edit`: `ref` and either `remove_blocks` or `remove_blocked_by`.
+Kata returns only paths whose issues are all in the server's startup scope.
+
 For issue-field edits, pass `expected_content_revision` from `kata_show` to reject the entire edit if the title or body changed since that read. Zero is valid; omit the field for an unconditional edit. The guard requires daemon API 0.53.0 or newer and cannot guard metadata edits. MCP issue reads include `content_revision`, but on older daemons it appears as 0 and is not meaningful. A guarded edit that resolves to no issue-field or relationship write is refused rather than checked. After a conflict, re-read and compare the issue before retrying; a previous attempt may have succeeded even if its response was lost.
 
 `kata_create` and `kata_set_label` reject labels `p0` through `p4` and labels beginning with `priority:`. Set the priority field with `kata_create` or `kata_edit`.

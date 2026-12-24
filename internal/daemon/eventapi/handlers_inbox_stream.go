@@ -95,7 +95,7 @@ func runInboxStream(hctx huma.Context, cfg httpd.Config, recipient string, proje
 				return
 			}
 		case msg, open := <-sub.Ch:
-			dirty := !open || inboxWakeMayMatter(readCtx, msg, recipient)
+			dirty := !open || inboxWakeMayMatter(readCtx, msg, recipient, projectID)
 			if !open {
 				sub.Unsub()
 				sub = cfg.Broadcaster.Subscribe(httpd.SubFilter{Inbox: true})
@@ -112,7 +112,7 @@ func runInboxStream(hctx huma.Context, cfg httpd.Config, recipient string, proje
 						dirty = true
 						break draining
 					}
-					dirty = dirty || inboxWakeMayMatter(readCtx, next, recipient)
+					dirty = dirty || inboxWakeMayMatter(readCtx, next, recipient, projectID)
 				default:
 					break draining
 				}
@@ -148,11 +148,15 @@ func writeInboxBaselineError(w http.ResponseWriter, err error) {
 }
 
 // A blocker can reopen outside the selected project.
-func inboxWakeMayMatter(ctx context.Context, msg httpd.StreamMsg, recipient string) bool {
-	if httpd.NotificationReadRestricted(ctx) || msg.Kind != httpd.StreamKindEvent || msg.Event == nil {
+func inboxWakeMayMatter(ctx context.Context, msg httpd.StreamMsg, recipient string, projectID int64) bool {
+	if msg.Kind != httpd.StreamKindEvent || msg.Event == nil {
 		return true
 	}
-	if msg.Event.Type != "issue.metadata_updated" {
+	switch msg.Event.Type {
+	case "issue.commented", "issue.comment_edited":
+		return projectID == 0 || msg.ProjectID == 0 || msg.ProjectID == projectID
+	}
+	if httpd.NotificationReadRestricted(ctx) || msg.Event.Type != "issue.metadata_updated" {
 		return true
 	}
 	var payload struct {

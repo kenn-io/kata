@@ -1,13 +1,11 @@
 package daemon_test
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -37,12 +35,12 @@ func TestInboxFilteredStreamChange(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = resp.Body.Close() })
 	require.Equal(t, http.StatusOK, resp.StatusCode)
-	reader := bufio.NewReader(resp.Body)
-	require.Equal(t, "event: inbox.ready\ndata: {}\n", testenv.ReadSSEFrame(t, reader))
+	reader := daemontest.NewSSEFramer(resp.Body)
+	reader.RequireInboxFrame(t, "inbox.ready")
 	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", pid, issue.ShortID)
 	written, body := daemontest.EnvDoRaw(t, env, http.MethodPost, path, map[string]any{"to": "reader", "message": "look", "actor": "sender"}, nil)
 	require.Equal(t, http.StatusOK, written.StatusCode, string(body))
-	require.Equal(t, "event: inbox.changed\ndata: {}\n", testenv.ReadSSEFrame(t, reader))
+	reader.RequireInboxFrame(t, "inbox.changed")
 }
 
 func TestInboxFilteredStreamRejectsInvalidSelectors(t *testing.T) {
@@ -334,30 +332,9 @@ func TestInboxStreamSilentForHiddenActivityAndRepeatedReset(t *testing.T) {
 	response, err := env.HTTP.Do(request)
 	require.NoError(t, err)
 	require.Equal(t, http.StatusOK, response.StatusCode)
-	frames := make(chan string, 4)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		reader := bufio.NewReader(response.Body)
-		for {
-			frame, err := testenv.NextSSEFrame(reader)
-			if err != nil {
-				return
-			}
-			select {
-			case frames <- frame:
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-	t.Cleanup(func() { cancel(); _ = response.Body.Close(); <-done })
-	select {
-	case ready := <-frames:
-		require.Equal(t, "event: inbox.ready\ndata: {}\n", ready)
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
+	reader := daemontest.NewSSEFramer(response.Body)
+	t.Cleanup(func() { cancel(); _ = response.Body.Close(); <-reader.DoneCh })
+	reader.RequireInboxFrame(t, "inbox.ready")
 	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/notifications", project.ID, issue.ShortID)
 	write := func(ref string) {
 		t.Helper()
@@ -367,18 +344,10 @@ func TestInboxStreamSilentForHiddenActivityAndRepeatedReset(t *testing.T) {
 	write(hidden.UID)
 	env.Broadcaster.Broadcast(httpd.NewResetMsg(project.ID, 1))
 	env.Broadcaster.Broadcast(httpd.NewResetMsg(project.ID, 1))
-	select {
-	case frame := <-frames:
-		t.Fatalf("hidden activity or unchanged reset leaked a frame: %q", frame)
-	case <-time.After(200 * time.Millisecond): //nolint:kennlint // deadlinetest: absence of a frame is the contract
-	}
+	frame, ok := reader.Next(t, 200*time.Millisecond) //nolint:kennlint // deadlinetest: absence of a frame is the contract
+	require.False(t, ok, "hidden activity or unchanged reset leaked a frame: %+v", frame)
 	write(visible.UID)
-	select {
-	case frame := <-frames:
-		require.Equal(t, "event: inbox.changed\ndata: {}\n", frame)
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
+	reader.RequireInboxFrame(t, "inbox.changed")
 }
 
 func TestInboxStreamSameIDOversizedReplacement(t *testing.T) {
@@ -408,24 +377,16 @@ func TestInboxStreamSameIDOversizedReplacement(t *testing.T) {
 	response, err := env.HTTP.Do(req)
 	require.NoError(t, err)
 	t.Cleanup(func() { cancel(); _ = response.Body.Close() })
-	reader := bufio.NewReader(response.Body)
-	ready := testenv.ReadSSEFrame(t, reader)
+	reader := daemontest.NewSSEFramer(response.Body)
+	reader.RequireInboxFrame(t, "inbox.ready")
 	changed := patch("replacement")
 	env.Broadcaster.Broadcast(httpd.NewEventMsg(pid, changed.Event))
 	current := next()
 	require.Equal(t, initial.Oversized, current.Oversized)
-	changedFrame := testenv.ReadSSEFrame(t, reader)
-	require.Equal(t, strings.Replace(ready, "inbox.ready", "inbox.changed", 1), changedFrame)
-	frames := make(chan string, 1)
-	done := make(chan struct{})
-	go func() { defer close(done); frame, _ := testenv.NextSSEFrame(reader); frames <- frame }()
-	t.Cleanup(func() { cancel(); _ = response.Body.Close(); <-done })
+	reader.RequireInboxFrame(t, "inbox.changed")
 	env.Broadcaster.InvalidateInbox()
-	select {
-	case line := <-frames:
-		t.Fatalf("unchanged oversized request emitted %q", line)
-	case <-time.After(200 * time.Millisecond): //nolint:kennlint // deadlinetest: silence after a retry is the contract
-	}
+	frame, ok := reader.Next(t, 200*time.Millisecond) //nolint:kennlint // deadlinetest: absence of a frame is the contract
+	require.False(t, ok, "unchanged oversized request emitted %+v", frame)
 }
 
 func TestInboxStreamNotificationLifecycle(t *testing.T) {
@@ -474,8 +435,8 @@ func TestInboxStreamStopsWhenAccessRevoked(t *testing.T) {
 	response, err := env.HTTP.Do(request)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = response.Body.Close() })
-	reader := bufio.NewReader(response.Body)
-	require.Equal(t, "event: inbox.ready\ndata: {}\n", testenv.ReadSSEFrame(t, reader))
+	reader := daemontest.NewSSEFramer(response.Body)
+	reader.RequireInboxFrame(t, "inbox.ready")
 	tokens, err := env.DB.ListAPITokens(ctx)
 	require.NoError(t, err)
 	var workerID int64
@@ -488,9 +449,10 @@ func TestInboxStreamStopsWhenAccessRevoked(t *testing.T) {
 	_, _, err = env.DB.RevokeAPIToken(ctx, workerID, db.BootstrapActor)
 	require.NoError(t, err)
 	env.Broadcaster.InvalidateInbox()
-	remaining, err := io.ReadAll(reader)
-	require.NoError(t, err)
-	require.Empty(t, remaining, "revoked access must close without a change or reset frame")
+	<-reader.DoneCh
+	require.NoError(t, ctx.Err())
+	frame, ok := reader.Next(t, time.Second)
+	require.False(t, ok, "revoked access emitted %+v", frame)
 }
 
 func TestInboxStreamOversizedMarkerTransition(t *testing.T) {

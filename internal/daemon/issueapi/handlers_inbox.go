@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"fmt"
 	"hash"
 
 	"go.kenn.io/kata/internal/api"
@@ -169,21 +168,16 @@ func InboxDigest(ctx context.Context, cfg httpd.Config, recipient string, projec
 	private := sha256.New()
 	var result [sha256.Size]byte
 	cursor := ""
-	seen := map[string]bool{}
 	for {
 		page, err := readInboxPage(ctx, cfg, &api.ListInboxRequest{For: recipient, ProjectID: projectID, Limit: 100, Cursor: cursor}, private)
 		if err != nil {
 			return result, err
 		}
 		next := page.Body.NextCursor
-		if page.Body.Complete && !page.Body.Truncated && next == "" {
+		if next == "" {
 			copy(result[:], private.Sum(nil))
 			return result, nil
 		}
-		if page.Body.Complete || !page.Body.Truncated || next == "" || seen[next] {
-			return result, fmt.Errorf("inconsistent inbox pagination")
-		}
-		seen[next] = true
 		cursor = next
 	}
 }

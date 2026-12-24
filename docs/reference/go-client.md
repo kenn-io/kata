@@ -238,7 +238,11 @@ Set `EventsOptions.For` to watch an inbox with `Events`, and read it with
 `inbox.changed`, read every page before you publish the result. A write during
 the read can mix old and new requests, so finish the read even if another frame
 arrives, then read again for that frame. `Events` returns an error if the daemon
-is older than API `0.156.0`.
+is older than API `0.157.0`.
+
+If a change is undone before the daemon rereads the inbox, it sends no frame.
+A client that read the temporary state can stay stale until the next inbox
+change or reconnect.
 
 ```go
 // Reconnect with backoff when this loop returns a transient error.

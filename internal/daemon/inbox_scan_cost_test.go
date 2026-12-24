@@ -1,7 +1,6 @@
 package daemon_test
 
 import (
-	"bufio"
 	"context"
 	"encoding/json/jsontext"
 	"fmt"
@@ -115,7 +114,7 @@ func TestInboxUnrelatedScanCostByBackend(t *testing.T) {
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			t.Cleanup(cancel)
-			connect := func(recipient string, project int64) *bufio.Reader {
+			connect := func(recipient string, project int64) *daemontest.SSEFramer {
 				t.Helper()
 				path := fmt.Sprintf("%s/api/v1/events/stream?for=%s", server.URL, recipient)
 				if project != 0 {
@@ -128,8 +127,8 @@ func TestInboxUnrelatedScanCostByBackend(t *testing.T) {
 				require.NoError(t, e)
 				t.Cleanup(func() { _ = resp.Body.Close() })
 				require.Equal(t, http.StatusOK, resp.StatusCode)
-				reader := bufio.NewReader(resp.Body)
-				require.Equal(t, "event: inbox.ready\ndata: {}\n", testenv.ReadSSEFrame(t, reader))
+				reader := daemontest.NewSSEFramer(resp.Body)
+				reader.RequireInboxFrame(t, "inbox.ready")
 				return reader
 			}
 			baselineStart := time.Now()
@@ -181,6 +180,7 @@ func TestInboxUnrelatedScanCostByBackend(t *testing.T) {
 			}
 			<-time.After(100 * time.Millisecond) //nolint:kennlint // deadlinetest: let subscribers finish the burst
 			t.Logf("burst comments: elapsed=%s scans before=%v after=%v graph reads=%d", time.Since(burstStart), burstBefore, counter.counts(), counter.graphCount()-burstGraphs)
+			require.Equal(t, commentBefore[key(second.ID, "second")], counter.counts()[key(second.ID, "second")], "comments in another project must not rescan this inbox")
 			titleBefore, titleGraphs := counter.counts(), counter.graphCount()
 			for i := range 12 {
 				title := fmt.Sprintf("unrelated title %d", i)
@@ -196,12 +196,12 @@ func TestInboxUnrelatedScanCostByBackend(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, changed)
 			broadcast.Broadcast(httpd.NewEventMsg(first.ID, *titleEvent))
-			require.Equal(t, "event: inbox.changed\ndata: {}\n", testenv.ReadSSEFrame(t, reader))
+			reader.RequireInboxFrame(t, "inbox.changed")
 			out, err := store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "sender", Patch: map[string]jsontext.Value{notification.MetadataKey("reader"): jsontext.Value(`{"from":"sender","message":"visible"}`)}})
 			require.NoError(t, err)
 			require.True(t, out.Changed)
 			broadcast.Broadcast(httpd.NewEventMsg(first.ID, out.Event))
-			require.Equal(t, "event: inbox.changed\ndata: {}\n", testenv.ReadSSEFrame(t, reader))
+			reader.RequireInboxFrame(t, "inbox.changed")
 		})
 	}
 }
@@ -256,8 +256,8 @@ func TestInboxStreamOverflowResubscribesBeforeRebuild(t *testing.T) {
 	response, err := env.HTTP.Do(request)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = response.Body.Close() })
-	reader := bufio.NewReader(response.Body)
-	require.Equal(t, "event: inbox.ready\ndata: {}\n", testenv.ReadSSEFrame(t, reader))
+	reader := daemontest.NewSSEFramer(response.Body)
+	reader.RequireInboxFrame(t, "inbox.ready")
 	waitRead := func(expected int) {
 		t.Helper()
 		select {
@@ -281,17 +281,16 @@ func TestInboxStreamOverflowResubscribesBeforeRebuild(t *testing.T) {
 	}
 	patch("first")
 	blocking.gates[0] <- struct{}{}
-	require.Equal(t, "event: inbox.changed\ndata: {}\n", testenv.ReadSSEFrame(t, reader))
+	reader.RequireInboxFrame(t, "inbox.changed")
 	waitRead(3)
 	second := patch("second")
 	env.Broadcaster.Broadcast(httpd.NewEventMsg(pid, second))
 	currentResponse, err := env.HTTP.Do(request.Clone(ctx))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = currentResponse.Body.Close() })
-	current := testenv.ReadSSEFrame(t, bufio.NewReader(currentResponse.Body))
-	require.Equal(t, "event: inbox.ready\ndata: {}\n", current)
+	daemontest.NewSSEFramer(currentResponse.Body).RequireInboxFrame(t, "inbox.ready")
 	blocking.gates[1] <- struct{}{}
-	require.Equal(t, strings.Replace(current, "inbox.ready", "inbox.changed", 1), testenv.ReadSSEFrame(t, reader))
+	reader.RequireInboxFrame(t, "inbox.changed")
 }
 
 func inboxCollisionFixture(t *testing.T, store *sqlitestore.Store, message string) (db.Project, db.Issue) {
@@ -344,11 +343,11 @@ func TestInboxStreamCommentCollisionChangesHandle(t *testing.T) {
 	resp, err := env.HTTP.Do(req)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = resp.Body.Close() })
-	reader := bufio.NewReader(resp.Body)
-	require.Contains(t, testenv.ReadSSEFrame(t, reader), "event: inbox.ready")
+	reader := daemontest.NewSSEFramer(resp.Body)
+	reader.RequireInboxFrame(t, "inbox.ready")
 	event := addInboxCollision(t, env.DB, other)
 	env.Broadcaster.Broadcast(httpd.NewEventMsg(project.ID, event))
-	require.Contains(t, testenv.ReadSSEFrame(t, reader), "event: inbox.changed")
+	reader.RequireInboxFrame(t, "inbox.changed")
 	status, body := env.Get(t, "/api/v1/inbox?for=reader")
 	require.Equal(t, http.StatusOK, status, string(body))
 	require.Contains(t, string(body), "latest: reply c:aabcdef by sender")

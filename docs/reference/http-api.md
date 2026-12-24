@@ -32,7 +32,7 @@ covers 20 issues by default and at most 100.
   can't be found.
 
 To watch one inbox, connect to `/api/v1/events/stream?for=coordinator/reviewer`
-with `Accept: text/event-stream`. API `0.156.0` and later return the header
+with `Accept: text/event-stream`. API `0.157.0` and later return the header
 `Kata-Inbox-Stream: 1`. Older daemons ignore `for` and stream ordinary events,
 so check the header before reading. The stream rejects `after_id` and
 `Last-Event-ID`.
@@ -40,6 +40,10 @@ so check the header before reading. The stream rejects `after_id` and
 The first frame is `inbox.ready`. An `inbox.changed` frame follows each time the
 daemon finds that the inbox the caller can see has changed. Both carry `{}` and
 no event ID.
+
+If a change is undone before the daemon rereads the inbox, it sends no frame.
+A client that read the temporary state can stay stale until the next inbox
+change or reconnect.
 
 On each frame, read every page with the same credentials and `project_id`. A
 write during the read can mix old and new requests, so finish the read, then
@@ -400,6 +404,22 @@ Starting in API `0.69.0`, a successful close can include
 The field is omitted for retries, dry runs, unchanged closes, inaccessible
 parents, and when the advisory lookup fails.
 
+Starting in API `0.156.0`, a successful issue PATCH can include
+`blocking_cycles`, which lists cycles of open issues completed by newly added
+blocking links. Each `path` starts with the new link's blocker, then the issue
+it blocks. Each issue blocks the next, and the last blocks the first.
+
+The daemon checks after commit, so concurrent edits can change the result. It
+reports at most one path per new link, and reports a cycle completed by two new
+links once. Links that already existed and paths through closed or hidden issues
+do not count. On a mounted host, the search skips issues in projects the host
+denies, and the host must also authorize all reported projects together.
+
+The daemon omits the field if it finds no cycle, a lookup or that authorization
+fails, or the check takes more than one second. Creating a link with
+`POST /api/v1/projects/{project_id}/issues/{ref}/links`, as the TUI does, skips
+the check.
+
 `api_schema_version` is **optional in the schema** even though current daemons
 always send it. A version-detection field has to survive version skew, so a
 client generated from a newer schema can still parse responses from an older
@@ -586,7 +606,8 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.156.0` | Read one recipient's inbox with `GET /api/v1/inbox`, and watch it with `for` on the event stream. See [Inbox reads and events](#inbox-reads-and-events). |
+| `0.157.0` | Read one recipient's inbox with `GET /api/v1/inbox`, and watch it with `for` on the event stream. See [Inbox reads and events](#inbox-reads-and-events). |
+| `0.156.0` | Issue edits can report open blocking cycles through newly added links in `blocking_cycles`. |
 | `0.155.0` | Filter issue references by status before applying the result limit. |
 | `0.154.0` | Filter event polls and streams by repeatable `type` and `exclude_type` prefixes. Older daemons ignore these parameters. See [Event type filters](#event-type-filters). |
 | `0.153.0` | `GET /api/v1/ui/snapshot` reports `from_title` and `to_title` on `selected.links`, so a client can name a linked issue that its filters omit. Links elsewhere in the snapshot omit both fields. |

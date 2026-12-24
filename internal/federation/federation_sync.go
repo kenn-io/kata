@@ -759,7 +759,6 @@ func pushDirectSpoke(
 					// the federation status.
 					return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 				}
-				db.WakeFederationProjection(ctx)
 				// The rebuild changed rows without a pulled event. Open clients
 				// reload on the committed reset.
 				if onPulledEvents != nil {
@@ -2513,11 +2512,12 @@ func (r *Runner) sweepStalePendingClaims(ctx context.Context, projectID int64, v
 	if rebuildErr := r.DB.MaterializeFederatedProject(sweepCtx, projectID); rebuildErr != nil {
 		return errors.Join(err, rebuildErr)
 	}
-	db.WakeFederationProjection(ctx)
-	if publish := r.pulledEventsCallback(drain); publish != nil {
+	if publish := r.pulledEventsCallback(drain); publish != nil && len(resets.Resets) > 0 {
 		for _, reset := range resets.Resets {
 			publish(reset.ProjectID, []db.Event{{ID: reset.EventID, ProjectID: reset.ProjectID, Type: db.ProjectScopeResetEventType}})
 		}
+	} else {
+		db.WakeFederationProjection(ctx)
 	}
 	return errors.Join(err, r.DB.FinishClaimCleanup(ctx, requests))
 }

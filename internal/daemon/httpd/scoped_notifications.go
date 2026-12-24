@@ -79,6 +79,7 @@ func notificationIssueReadable(ctx context.Context, store db.Storage, issueID in
 	return notificationProjectReadable(ctx, issue.ProjectID, issue.ProjectUID)
 }
 
+// ProjectNotificationJSON removes notification targets the caller cannot read.
 func ProjectNotificationJSON(ctx context.Context, store db.Storage, raw jsontext.Value) (jsontext.Value, error) {
 	return projectNotificationJSONWithWalker(ctx, store, raw, WalkNotificationJSON)
 }

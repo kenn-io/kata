@@ -338,7 +338,6 @@ func syncRelayStreams(ctx context.Context, store db.Storage, binding db.Federati
 			if err != nil {
 				return recordRelayEventQuarantine(ctx, store, binding, db.FederationQuarantineDirectionPull, batch, err, validateLease)
 			}
-			db.WakeFederationProjection(ctx)
 			if len(accepted.InsertedEvents) > 0 && onPulledEvents != nil {
 				onPulledEvents(binding.ProjectID, accepted.InsertedEvents)
 			}

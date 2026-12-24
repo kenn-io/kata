@@ -1,7 +1,6 @@
 package federation
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
@@ -46,8 +45,8 @@ func TestInboxProjectionWakeAfterDurableWakeDrained(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = resp.Body.Close() })
 	require.Equal(t, http.StatusOK, resp.StatusCode)
-	reader := bufio.NewReader(resp.Body)
-	require.Equal(t, "event: inbox.ready\ndata: {}\n", testenv.ReadSSEFrame(t, reader))
+	reader := testenv.NewSSEFramer(resp.Body)
+	reader.RequireInboxFrame(t, "inbox.ready")
 	binding, err := spoke.env.DB.FederationBindingByProject(ctx, spoke.projects[0].ID)
 	require.NoError(t, err)
 	store := &beforePullApplyStore{Storage: spoke.env.DB, before: func() {
@@ -67,11 +66,11 @@ func TestInboxProjectionWakeAfterDurableWakeDrained(t *testing.T) {
 		require.NoError(t, postErr)
 		require.Equal(t, http.StatusOK, answer.StatusCode)
 		require.NoError(t, answer.Body.Close())
-		require.Equal(t, "event: inbox.changed\ndata: {}\n", testenv.ReadSSEFrame(t, reader))
+		reader.RequireInboxFrame(t, "inbox.changed")
 	}}
 	ctx = db.WithFederationProjectionWake(ctx, spoke.env.Broadcaster.InvalidateInbox)
 	require.NoError(t, SyncFederationOnceWithPulledEvents(ctx, store, binding, spoke.credentials[projects[0].UID], clientpkg.Opts{}, nil, spoke.credentials))
-	require.Equal(t, "event: inbox.changed\ndata: {}\n", testenv.ReadSSEFrame(t, reader))
+	reader.RequireInboxFrame(t, "inbox.changed")
 }
 
 func TestInboxProjectionWakeSurvivesCursorFailureAndRecovery(t *testing.T) {
@@ -112,7 +111,7 @@ func TestInboxProjectionWakeAcrossFederatedMoves(t *testing.T) {
 	require.NoError(t, spoke.sync(t, 0))
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	t.Cleanup(cancel)
-	open := func(projectID int64) *bufio.Reader {
+	open := func(projectID int64) *testenv.SSEFramer {
 		t.Helper()
 		request, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/v1/events/stream?for=reader&project_id=%d", spoke.env.URL, projectID), nil)
 		require.NoError(t, requestErr)
@@ -121,8 +120,8 @@ func TestInboxProjectionWakeAcrossFederatedMoves(t *testing.T) {
 		require.NoError(t, requestErr)
 		require.Equal(t, http.StatusOK, response.StatusCode)
 		t.Cleanup(func() { _ = response.Body.Close() })
-		reader := bufio.NewReader(response.Body)
-		require.Equal(t, "event: inbox.ready\ndata: {}\n", testenv.ReadSSEFrame(t, reader))
+		reader := testenv.NewSSEFramer(response.Body)
+		reader.RequireInboxFrame(t, "inbox.ready")
 		return reader
 	}
 	source := open(spoke.projects[0].ID)
@@ -137,8 +136,8 @@ func TestInboxProjectionWakeAcrossFederatedMoves(t *testing.T) {
 		binding, bindingErr := spoke.env.DB.FederationBindingByProject(ctx, spoke.projects[to].ID)
 		require.NoError(t, bindingErr)
 		require.NoError(t, SyncFederationOnceWithPulledEvents(wakeCtx, spoke.env.DB, binding, spoke.credentials[projects[to].UID], clientpkg.Opts{}, nil, spoke.credentials))
-		require.Equal(t, "event: inbox.changed\ndata: {}\n", testenv.ReadSSEFrame(t, source))
-		require.Equal(t, "event: inbox.changed\ndata: {}\n", testenv.ReadSSEFrame(t, destination))
+		source.RequireInboxFrame(t, "inbox.changed")
+		destination.RequireInboxFrame(t, "inbox.changed")
 		for index, project := range spoke.projects {
 			request, requestErr := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/v1/inbox?for=reader&project_id=%d", spoke.env.URL, project.ID), nil)
 			require.NoError(t, requestErr)
