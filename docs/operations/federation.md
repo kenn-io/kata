@@ -2166,11 +2166,11 @@ links embedded in the snapshot payloads, and reports how many snapshots it
 queued.
 
 If the project has synced issues, upgrade the hub and join it directly.
-A relay can't carry the sync records during adoption. Disable polling on the
-spoke and wait for the initial push to finish before starting it on the hub.
-The hub keeps the source IDs of issues and comments, so the next sync
-updates those copies. If a source ID already points to another record on
-the hub, Kata rejects the batch and reports the conflict. See
+A relay can't carry the sync records during adoption. Let sync deliver queued status changes, disable polling on the
+spoke, and wait for the initial push to finish before starting it on the hub.
+The hub keeps the source IDs of issues, comments, and labels. If a source ID
+already points to another record on the hub, the hub keeps that link and
+accepts the rest of the upload. See
 [GitHub sync](github-sync.md) for the order of steps.
 
 The hub stores a cross-project link event even when its peer issue has not

@@ -417,6 +417,7 @@ var storageScenarios = []scenario{
 	{name: "issue planning dates", methods: []string{"IssuePlanningDates"}, run: checkIssuePlanningDates},
 	{name: "native cron remote validation", methods: []string{}, runWithBackend: checkNativeCronValidation},
 	{name: "native cron adoption author", methods: []string{}, runWithBackend: checkNativeCronAdoptionAuthor},
+	{name: "adoption pending mappings", methods: []string{"AdoptProjectIntoFederation"}, run: checkPendingAdoption},
 	{name: "adoption sync mappings", methods: []string{"AdoptProjectIntoFederation", "IngestFederationEvents", "ImportBatch"}, runWithBackend: checkAdoptionMappings},
 	{name: "adoption skipped mappings", methods: []string{"IngestFederationEvents"}, runWithBackend: checkSkippedMappings},
 	{name: "federation repeated import", methods: []string{"IngestFederationEvents", "AdoptProjectIntoFederation", "CommentsByIssue", "LabelsByIssue"}, runWithBackend: checkFederationRepeatedImport},

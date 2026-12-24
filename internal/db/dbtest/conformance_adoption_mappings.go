@@ -21,7 +21,7 @@ func checkAdoptionMappings(t *testing.T, source db.Storage, backend Backend) err
 	at := time.Now().UTC().Add(-time.Hour).Truncate(time.Second)
 	batch := db.ImportBatchParams{ProjectID: project.ID, Actor: "operator", Source: b.SourceKey, SourceOwnsContent: true, Items: []db.ImportItem{{
 		ExternalID: "I1", Title: "First", Body: "original", Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at,
-		Comments: []db.ImportComment{{ExternalID: "C1", Author: "alice", Body: "comment", CreatedAt: at}},
+		Labels: []string{"managed"}, Comments: []db.ImportComment{{ExternalID: "C1", Author: "alice", Body: "comment", CreatedAt: at}},
 	}}}
 	batch.ImportStatusObservations = map[string]db.IssueStatusObservation{"I1": {Raw: new("open"), Version: at}}
 	result, _, err := source.ImportBatch(ctx, batch)
@@ -80,6 +80,18 @@ func checkAdoptionMappings(t *testing.T, source db.Storage, backend Backend) err
 	require.NoError(t, err)
 	require.Len(t, comments, 1)
 
+	labels, err := hub.LabelsByIssue(ctx, issues[0].ID)
+	require.NoError(t, err)
+	require.Contains(t, importLabelNames(labels), "managed")
+	batch.Items[0].Labels = nil
+	batch.Items[0].UpdatedAt = at.Add(time.Minute)
+	result, _, err = hub.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	require.Empty(t, result.Errors)
+	labels, err = hub.LabelsByIssue(ctx, issues[0].ID)
+	require.NoError(t, err)
+	require.Empty(t, labels)
+
 	binding := bind(hub, target.ID)
 	_, closed, _, err := source.CloseIssue(ctx, issue.ID, "done", "operator", "Fixed", nil)
 	require.NoError(t, err)
@@ -107,14 +119,11 @@ func checkSkippedMappings(t *testing.T, source db.Storage, backend Backend) erro
 			payload["import_mappings"] = []any{map[string]any{"source": "github:R", "external_id": external}}
 		})
 	}
-	origin, enrollment, events := copyWith(true)
+	origin, enrollment, events := copyWith(false)
 	_, err := pushRepeatedImportBaseline(t, h.hub, h.target.ID, enrollment, origin, events)
-	require.ErrorIs(t, err, db.ErrFederationIngestValidation)
-	require.ErrorContains(t, err, "github:R")
-	_, err = h.hub.ImportMappingBySource(t.Context(), h.target.ID, "github:R", "issue", "I1")
-	require.ErrorIs(t, err, db.ErrNotFound)
+	require.NoError(t, err)
 
-	origin, enrollment, events = copyWith(false)
+	origin, enrollment, events = copyWith(true)
 	result, err := pushRepeatedImportBaseline(t, h.hub, h.target.ID, enrollment, origin, events)
 	require.NoError(t, err)
 	require.Zero(t, result.Accepted)
@@ -123,5 +132,25 @@ func checkSkippedMappings(t *testing.T, source db.Storage, backend Backend) erro
 	issue, err := h.hub.IssueByID(t.Context(), *m.IssueID)
 	require.NoError(t, err)
 	require.Equal(t, h.issueUID, issue.UID)
+	return nil
+}
+
+func checkPendingAdoption(t *testing.T, source db.Storage) error {
+	ctx := t.Context()
+	project, err := source.CreateProject(ctx, "laptop")
+	require.NoError(t, err)
+	b, err := source.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "github", SourceKey: "github:R", RemoteID: "R", DisplayName: "o/r", Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
+	require.NoError(t, err)
+	at := time.Now().UTC()
+	_, _, err = source.ImportBatch(ctx, db.ImportBatchParams{ProjectID: project.ID, Actor: "operator", Source: b.SourceKey, Items: []db.ImportItem{{ExternalID: "I1", Title: "First", Author: "alice", Status: "open", CreatedAt: at, UpdatedAt: at}}})
+	require.NoError(t, err)
+	m, err := source.ImportMappingBySource(ctx, project.ID, b.SourceKey, "issue", "I1")
+	require.NoError(t, err)
+	_, _, _, err = source.CloseIssue(ctx, *m.IssueID, "done", "operator", "Fixed", nil)
+	require.NoError(t, err)
+	_, err = source.DisableIssueSyncBindingByID(ctx, b.ID)
+	require.NoError(t, err)
+	_, err = source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project.ID, HubURL: "https://daemon.example", HubProjectID: 42, HubProjectUID: "01HZNQ7VFPK1XGD8R5MABCD4EX", Actor: "operator", HubEventFeatures: db.SupportedEventFeatures})
+	require.ErrorContains(t, err, "enable sync")
 	return nil
 }
