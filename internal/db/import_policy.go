@@ -203,6 +203,15 @@ func (s *SourceSnapshot) WithImportedState(incoming *SourceSnapshot) *SourceSnap
 	return &updated
 }
 
+// WorkflowItem carries the new occurrence date in the body even when a
+// local close is newer than the imported content.
+func (p ImportStatusPlan) WorkflowItem(existing Issue, item ImportItem) ImportItem {
+	if p.ClearClose {
+		existing.Body = item.Body
+	}
+	return ImportedStatusOnlyItem(existing, item)
+}
+
 // ImportedStatusOnlyItem preserves unrelated scalars when the provider's
 // workflow schema changes without advancing its item version.
 func ImportedStatusOnlyItem(existing Issue, item ImportItem) ImportItem {

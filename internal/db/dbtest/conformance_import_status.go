@@ -293,3 +293,45 @@ func checkImportDerivedStatus(t *testing.T, store db.Storage) error {
 	require.Equal(t, local.UpdatedAt, got.UpdatedAt)
 	return nil
 }
+
+func checkImportOccurrenceClearsClose(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "import-occurrence")
+	require.NoError(t, err)
+	b, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "ticktick", SourceKey: "ticktick:example", RemoteID: "example", DisplayName: "Example", Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
+	require.NoError(t, err)
+	at := time.Now().UTC().Truncate(time.Millisecond)
+	_, ok, err := store.ClaimIssueSyncBinding(ctx, b.ID, b.Provider, at, at.Add(-time.Hour))
+	require.NoError(t, err)
+	require.True(t, ok)
+	guard := db.IssueSyncImportGuard{BindingID: b.ID, Provider: b.Provider, StartedAt: at, BindingUpdatedAt: &b.UpdatedAt}
+	const id = "task:example"
+	observe := func(date string, version time.Time) {
+		t.Helper()
+		_, _, err := store.ImportBatch(ctx, db.ImportBatchParams{
+			ProjectID: project.ID, Source: b.SourceKey, Actor: "ticktick-sync", IssueSyncGuard: &guard, ManageStatusSeparately: true,
+			Items:                    []db.ImportItem{{ExternalID: id, Title: "Task", Body: "Due: " + date, Author: "worker", Status: "open", CreatedAt: at.Add(-time.Hour), UpdatedAt: version}},
+			ImportStatusObservations: map[string]db.IssueStatusObservation{id: {Raw: new("0#" + date), Version: version}},
+		})
+		require.NoError(t, err)
+	}
+	observe("2026-03-20", at.Add(-2*time.Minute))
+	m, err := store.ImportMappingBySource(ctx, project.ID, b.SourceKey, "issue", id)
+	require.NoError(t, err)
+	pending := func() string {
+		t.Helper()
+		current, err := store.(db.IssueStatusReader).IssueStatusMappingByID(ctx, guard, m.ID)
+		require.NoError(t, err)
+		return current.State.PendingEventUID
+	}
+	_, event, _, err := store.CloseIssue(ctx, *m.IssueID, "done", "worker", "Completed task", nil)
+	require.NoError(t, err)
+	require.Equal(t, event.UID, pending())
+	observe("2026-03-21", at.Add(-time.Minute))
+	require.Empty(t, pending())
+	issue, err := store.IssueByID(ctx, *m.IssueID)
+	require.NoError(t, err)
+	require.Equal(t, "open", issue.Status)
+	require.Equal(t, "Due: 2026-03-21", issue.Body)
+	return nil
+}

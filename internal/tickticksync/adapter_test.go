@@ -1419,9 +1419,31 @@ func TestRepeatCloseBeforeDateVisible(t *testing.T) {
 			}
 			issue := mappedIssue(t, s, b, "task-1")
 			require.Equal(t, "open", issue.Status)
+			require.Contains(t, issue.Body, "2026-03-21")
 			var pending *string
 			require.NoError(t, s.QueryRowContext(ctx, "SELECT pending_event_uid FROM import_mappings WHERE issue_id=?", issue.ID).Scan(&pending))
 			require.Nil(t, pending)
+		})
+	}
+}
+
+func TestRepeatFinalOccurrence(t *testing.T) {
+	for _, mode := range []string{"one-way", "two-way"} {
+		t.Run(mode, func(t *testing.T) {
+			s, b := adapterDBWithMode(t, mode)
+			status := 0
+			client, now := testClient(t, func(req *http.Request) (*http.Response, error) {
+				require.Equal(t, "GET", req.Method)
+				return taskReply(req, fmt.Sprintf(`{"id":"task-1","projectId":"project-1","title":"Task","status":%d,"repeatFlag":"RRULE:FREQ=DAILY;COUNT=2","dueDate":"2026-03-21T09:00:00+0000"}`, status))
+			})
+			runner := NewRunner(RunnerConfig{Store: s, Fetcher: client, Clock: func() time.Time { return *now }})
+			for _, want := range []string{"open", "closed", "closed"} {
+				*now = now.Add(time.Minute)
+				_, err := runner.RunOnce(t.Context(), b.ID)
+				require.NoError(t, err)
+				require.Equal(t, want, mappedIssue(t, s, b, "task-1").Status)
+				status = 2
+			}
 		})
 	}
 }

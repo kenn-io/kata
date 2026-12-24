@@ -275,26 +275,26 @@ func acknowledgeImportStatusObservationTx(
 	batch db.ImportBatchParams,
 	mappingID int64,
 	incoming db.IssueStatusObservation,
-) (bool, error) {
+) (db.ImportStatusPlan, error) {
 	var raw, observedAt *string
 	if err := tx.QueryRowContext(ctx, `SELECT observed_status,CAST(observed_status_at AS TEXT) FROM import_mappings WHERE id=$1 FOR UPDATE`, mappingID).Scan(&raw, &observedAt); err != nil {
-		return false, mapSQLError(err, nil)
+		return db.ImportStatusPlan{}, mapSQLError(err, nil)
 	}
 	state, err := db.DecodeIssueStatusColumns(raw, observedAt, nil, nil)
 	if err != nil {
-		return false, err
+		return db.ImportStatusPlan{}, err
 	}
 	plan, err := batch.PlanImportStatusObservation(state.Observed, &incoming)
 	if err != nil || !plan.Save {
-		return false, err
+		return db.ImportStatusPlan{}, err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE import_mappings SET observed_status=$1,observed_status_at=$2,
  pending_event_uid=CASE WHEN $3 AND EXISTS (SELECT 1 FROM events WHERE uid=import_mappings.pending_event_uid AND type='issue.closed') THEN NULL ELSE pending_event_uid END
  WHERE id=$4`, incoming.Raw, incoming.Version.UTC().Format(time.RFC3339Nano), plan.ClearClose, mappingID)
 	if err != nil {
-		return false, mapSQLError(err, nil)
+		return db.ImportStatusPlan{}, mapSQLError(err, nil)
 	}
-	return plan.Apply, nil
+	return plan, nil
 }
 
 // importTarget locks a mapped issue and loads its last reopen time when needed, zero if it was never reopened.
@@ -353,10 +353,10 @@ func (s *Store) importIssue(
 	if mapping.IssueID == nil {
 		return nil, nil, fmt.Errorf("%w: issue mapping missing issue_id", db.ErrNotFound)
 	}
-	newStatusObservation := false
+	var statusPlan db.ImportStatusPlan
 	observation, hasStatusObservation := params.ImportStatusObservations[item.ExternalID]
 	if hasStatusObservation {
-		newStatusObservation, err = acknowledgeImportStatusObservationTx(ctx, tx, params, mapping.ID, observation)
+		statusPlan, err = acknowledgeImportStatusObservationTx(ctx, tx, params, mapping.ID, observation)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -367,7 +367,7 @@ func (s *Store) importIssue(
 	}
 	if params.ManageStatusSeparately && !hasStatusObservation {
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
-	} else if hasStatusObservation && db.ImportKeepsNativeWorkflow(existing, item, newStatusObservation) {
+	} else if hasStatusObservation && db.ImportKeepsNativeWorkflow(existing, item, statusPlan.Apply) {
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 	}
 	sourceCurrent := db.ImportSourceCurrent(mapping.SourceUpdatedAt, item.UpdatedAt)
@@ -392,8 +392,8 @@ func (s *Store) importIssue(
 		_, err := upsertImportMappingTx(ctx, tx, mappingParams)
 		return err
 	}
-	if newStatusObservation && !item.UpdatedAt.After(existing.UpdatedAt) && db.ImportedWorkflowStatusDiffers(existing, item) {
-		updated, event, err := s.updateImportedIssue(ctx, tx, params, db.ImportedStatusOnlyItem(existing, item), existing, project)
+	if statusPlan.Apply && !item.UpdatedAt.After(existing.UpdatedAt) && db.ImportedWorkflowStatusDiffers(existing, item) {
+		updated, event, err := s.updateImportedIssue(ctx, tx, params, statusPlan.WorkflowItem(existing, item), existing, project)
 		if err != nil {
 			return nil, nil, err
 		}
