@@ -586,6 +586,7 @@ func (s *Store) insertFederationEventTx(
 		Type: event.Type, Actor: event.Actor, Payload: string(event.Payload),
 		UID: event.EventUID, OriginInstanceUID: event.OriginInstanceUID, HLC: &clock,
 		CreatedAt: formatStoredTime(event.CreatedAt), ContentHash: event.ContentHash,
+		SkipRelay: db.IsImportedClose(event.Type, event.HLCPhysicalMS),
 	})
 	if err == nil {
 		return true, nil

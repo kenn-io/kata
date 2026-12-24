@@ -1267,7 +1267,7 @@ func preflightFederationAdoption(ctx context.Context, store db.Storage, credenti
 		}
 		if p.Relay != nil {
 			return "", nil, NewFederationReplicaError(ErrFederationReplicaBindingConflict,
-				"adoption baseline contains historical closes, sync mappings, session evidence, or argv workflows and cannot be adopted through a relay",
+				"adoption baseline contains sync mappings, session evidence, or argv workflows and cannot be adopted through a relay",
 				"adopt the project through a compatible direct hub")
 		}
 	}
