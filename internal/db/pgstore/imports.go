@@ -70,18 +70,26 @@ func (s *Store) ImportBatch(
 		bumpedRevisions := map[int64]struct{}{}
 		pendingRevisions := map[int64]struct{}{}
 		for _, item := range attemptParams.Items {
-			var dateEvent db.Event
-			state, event, err := s.importIssue(ctx, tx, attemptParams, item, project, &dateEvent)
+			var datePatch db.PatchIssueMetadataIn
+			state, event, err := s.importIssue(ctx, tx, attemptParams, item, project, &datePatch)
 			if err != nil {
 				return err
 			}
-			if dateEvent.ID != 0 {
-				events = append(events, dateEvent)
-				state.revisionBumped = true
-				state.presentationUpdated = true
-			}
 			if event != nil {
 				events = append(events, *event)
+			}
+			// Apply dates last so the row and replay agree on updated_at.
+			if len(datePatch.Patch) > 0 {
+				out, err := s.patchIssueMetadata(ctx, datePatch, func(_ context.Context, run transactionFunc) error { return run(tx) })
+				if err != nil {
+					return err
+				}
+				state.issue = out.Issue
+				if out.Changed {
+					events = append(events, out.Event)
+					state.revisionBumped = true
+					state.presentationUpdated = true
+				}
 			}
 			states[item.ExternalID] = state
 			if state.created || state.revisionBumped {
@@ -324,7 +332,7 @@ func (s *Store) importIssue(
 	params db.ImportBatchParams,
 	item db.ImportItem,
 	project db.Project,
-	dateEvent *db.Event,
+	datePatch *db.PatchIssueMetadataIn,
 ) (*importIssueState, *db.Event, error) {
 	mapping, found, err := adoptImportMappingTx(
 		ctx, tx, params.ProjectID, params.Source, "issue", item.ExternalID, item.LegacyExternalIDs,
@@ -369,14 +377,7 @@ func (s *Store) importIssue(
 		return nil, nil, err
 	}
 	if patch, snapshot := db.ImportedDates(mapping, existing, item); snapshot != nil {
-		if len(patch) > 0 {
-			input := db.PatchIssueMetadataIn{IssueID: existing.ID, Actor: params.Actor, Patch: patch}
-			out, err := s.patchIssueMetadata(ctx, input, func(_ context.Context, run transactionFunc) error { return run(tx) })
-			if err != nil {
-				return nil, nil, err
-			}
-			*dateEvent = out.Event
-		}
+		*datePatch = db.PatchIssueMetadataIn{IssueID: existing.ID, Actor: params.Actor, Patch: patch}
 		// Leave the source version for content reconciliation below.
 		mapping, err = upsertImportMappingTx(ctx, tx, db.ImportMappingParams{
 			ProjectID: params.ProjectID, Source: params.Source, ObjectType: "issue", ExternalID: item.ExternalID,

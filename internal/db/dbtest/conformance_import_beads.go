@@ -242,14 +242,14 @@ func checkBeadsImportDates(t *testing.T, d db.Storage) error {
 	item.DeadlineOn = &nextDeadline
 	events = apply("updated")
 	require.Len(t, events, 2)
-	assert.Equal(t, "issue.metadata_updated", events[0].Type)
-	assert.Equal(t, "issue.updated", events[1].Type)
+	assert.Equal(t, "issue.updated", events[0].Type)
+	assert.Equal(t, "issue.metadata_updated", events[1].Type)
 	updated := check(schedule, nextDeadline)
 	assert.Equal(t, item.Title, updated.Title)
 	assert.Equal(t, issue.Revision+1, updated.Revision)
-	assert.Equal(t, item.UpdatedAt, updated.UpdatedAt.UTC())
 	folded, err := foldProjectIssues(ctx, d, p.ID)
 	require.NoError(t, err)
+	assert.Equal(t, updated.UpdatedAt.UTC().Format(db.EventTimestampFormat), folded.Issues[updated.UID].UpdatedAt)
 	assert.JSONEq(t, string(updated.Metadata), string(folded.IssueMetadata[updated.UID]))
 
 	edit := func() {
