@@ -106,7 +106,11 @@ func (p *postgresIndex) validate(ctx context.Context) error {
 		to_regclass('issue_vector_mirror') IS NOT NULL AND
 		to_regclass('issue_vector_generations') IS NOT NULL AND
 		to_regclass('issue_vector_stamps') IS NOT NULL AND
-		to_regclass('issue_vector_chunks') IS NOT NULL`).Scan(&tablesReady); err != nil {
+		to_regclass('issue_vector_chunks') IS NOT NULL AND
+		to_regclass('comment_vector_mirror') IS NOT NULL AND
+		to_regclass('comment_vector_generations') IS NOT NULL AND
+		to_regclass('comment_vector_stamps') IS NOT NULL AND
+		to_regclass('comment_vector_chunks') IS NOT NULL`).Scan(&tablesReady); err != nil {
 		return fmt.Errorf("vector: validate postgres tables: %w", err)
 	}
 	if !tablesReady {
@@ -133,13 +137,13 @@ func (p *postgresIndex) activeGeneration(ctx context.Context) (string, bool, err
 	return key, true, nil
 }
 
-func (p *postgresIndex) backlog(ctx context.Context, key string) (int64, error) {
+func (p *postgresIndex) backlog(ctx context.Context, key, prefix, id string) (int64, error) {
 	var count int64
 	err := p.db.QueryRowContext(ctx, `
-		SELECT count(*) FROM issue_vector_mirror m
+		SELECT count(*) FROM `+prefix+`_mirror m
 		WHERE NOT EXISTS (
-		  SELECT 1 FROM issue_vector_stamps s
-		  WHERE s.generation_id = (SELECT id FROM issue_vector_generations WHERE gen_key = $1) AND s.doc_key = m.issue_uid AND s.revision = m.content_revision
+		  SELECT 1 FROM `+prefix+`_stamps s
+		  WHERE s.generation_id = (SELECT id FROM `+prefix+`_generations WHERE gen_key = $1) AND s.doc_key = m.`+id+` AND s.revision = m.content_revision
 		)`, key).Scan(&count)
 	if err != nil {
 		return 0, fmt.Errorf("vector: postgres backlog: %w", err)
@@ -148,7 +152,7 @@ func (p *postgresIndex) backlog(ctx context.Context, key string) (int64, error) 
 }
 
 func (p *postgresIndex) coverage(ctx context.Context, key string) (embedded, skipped, backlog int64, err error) {
-	backlog, err = p.backlog(ctx, key)
+	backlog, err = p.backlog(ctx, key, "issue_vector", "issue_uid")
 	if err != nil {
 		return 0, 0, 0, err
 	}
@@ -177,7 +181,7 @@ func (p *postgresIndex) refreshMirror(ctx context.Context, store db.Storage, all
 	if err != nil {
 		return 0, fmt.Errorf("vector: scan postgres mirror keys: %w", err)
 	}
-	changed, stale, err := syncMirror(ctx, store, known, allowed, func(page []db.IssueContent) (int, error) {
+	changed, stale, err := syncMirror(ctx, store.ListIssueContent, issueMirrorKey, known, allowed, func(page []db.IssueContent) (int, error) {
 		tx, err := p.beginReconcilerTx(ctx)
 		if err != nil {
 			return 0, fmt.Errorf("vector: begin postgres mirror upsert: %w", err)
