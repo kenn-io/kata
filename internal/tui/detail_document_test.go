@@ -270,3 +270,10 @@ func TestDetailDocument_CommentAuthorWithoutTeammateStaysCompact(t *testing.T) {
 		assert.Contains(t, got, "coordinator-wit…  Sep 13 12:00")
 	}
 }
+
+func TestDetailDocument_MarkdownPreservesPlaceholders(t *testing.T) {
+	defer snapshotInit(t)()
+	issue := Issue{Body: "Use Vec<u8> and set <API_KEY>."}
+	dm := detailModel{issue: &issue}
+	assertStringContains(t, stripANSI(dm.View(80, 40, viewChrome{})), issue.Body)
+}
