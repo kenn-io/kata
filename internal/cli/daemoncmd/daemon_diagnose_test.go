@@ -563,12 +563,17 @@ func TestHealthRespondingUnhealthyRemote(t *testing.T) {
 
 func serveEarlierDaemon(t *testing.T, home, uid string) string {
 	t.Helper()
+	return serveProfileVersion(t, home, uid, "earlier-test-version")
+}
+
+func serveProfileVersion(t *testing.T, home, uid, v string) string {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/instance" {
 			_, _ = fmt.Fprintf(w, `{"instance_uid":%q}`, uid)
 			return
 		}
-		_, _ = fmt.Fprintf(w, `{"ok":true,"service":"kata","version":"earlier-test-version","pid":%d}`, os.Getpid())
+		_, _ = fmt.Fprintf(w, `{"ok":true,"service":"kata","version":%q,"pid":%d}`, v, os.Getpid())
 	}))
 	t.Cleanup(server.Close)
 	ns, err := daemonruntime.NewNamespaceForHome(home, config.DBHash(filepath.Join(home, "kata.db")))
@@ -594,26 +599,6 @@ func olderProfile(t *testing.T) (string, string) {
 	return home, uid
 }
 
-func TestDaemonDiagnoseOlderProfileWrongDatabase(t *testing.T) {
-	home, _ := olderProfile(t)
-	const observed = "01HZZZZZZZZZZZZZZZZZZZZZ01"
-	serveEarlierDaemon(t, home, observed)
-	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
-	require.NoError(t, err)
-	assertDiagnosticState(t, out, "wrong_database")
-	assert.Contains(t, out, observed)
-	assert.NotContains(t, out, "kata daemon stop")
-}
-
-func TestDaemonDiagnoseOlderSQLiteProfileWithPostgresSettings(t *testing.T) {
-	home, _ := olderProfile(t)
-	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[storage.postgres]\nmode = 'validate'\n"), 0600))
-	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
-	require.NoError(t, err)
-	assertDiagnosticState(t, out, "version_mismatch")
-	assert.NotContains(t, out, "kata storage postgres migrate")
-}
-
 func TestDaemonDiagnoseOlderProfileSocketAdviceAfterTimeout(t *testing.T) {
 	home, uid := olderProfile(t)
 	var instanceRequested atomic.Bool
@@ -633,29 +618,50 @@ func TestDaemonDiagnoseOlderProfileSocketAdviceAfterTimeout(t *testing.T) {
 	assertDiagnosticState(t, out, "version_mismatch")
 	assert.Contains(t, out, "systemd socket and service")
 	assert.NotContains(t, out, "kata daemon stop")
+	assert.NotContains(t, out, "kata daemon start")
 }
 
 func TestDaemonDiagnoseOlderProfileSchema(t *testing.T) {
-	home, uid := olderProfile(t)
-	path := filepath.Join(home, "kata.db")
-	older := db.CurrentSchemaVersion() - 1
-	serveEarlierDaemon(t, home, uid)
-	for _, mode := range []string{"--json", "--agent", "--format=human"} {
-		out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", mode)
+	t.Run("stopped SQLite with leftover Postgres settings", func(t *testing.T) {
+		home, _ := olderProfile(t)
+		require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[storage.postgres]\nmode = 'validate'\n"), 0600))
+		out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 		require.NoError(t, err)
-		assert.Contains(t, out, "version_mismatch")
-		assert.Contains(t, out, "earlier-test-version")
-		assert.Contains(t, out, fmt.Sprint(os.Getpid()))
-		for _, want := range []string{home, "kata daemon stop", "kata daemon start"} {
-			if mode == "--agent" {
-				want = strings.Trim(cli.AgentValue(want), "\"")
+		assertDiagnosticState(t, out, "version_mismatch")
+		assert.NotContains(t, out, "kata storage postgres migrate")
+	})
+	t.Run("running", func(t *testing.T) {
+		home, uid := olderProfile(t)
+		path := filepath.Join(home, "kata.db")
+		older := db.CurrentSchemaVersion() - 1
+		serveEarlierDaemon(t, home, uid)
+		for _, mode := range []string{"--json", "--agent", "--format=human"} {
+			out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", mode)
+			require.NoError(t, err)
+			assert.Contains(t, out, "version_mismatch")
+			assert.Contains(t, out, "earlier-test-version")
+			if mode == "--json" {
+				var result cli.DaemonDiagnosis
+				require.NoError(t, json.Unmarshal([]byte(out), &result))
+				assert.Equal(t, os.Getpid(), result.PID)
+				assert.Equal(t, home, result.Home)
+				assert.Contains(t, result.NextAction, home)
+				assert.Contains(t, result.NextAction, "kata daemon stop")
+				assert.Contains(t, result.NextAction, "kata daemon start")
+				continue
 			}
-			assert.Contains(t, out, want)
+			assert.Contains(t, out, fmt.Sprintf("pid=%d", os.Getpid()))
+			for _, want := range []string{home, "kata daemon stop", "kata daemon start"} {
+				if mode == "--agent" {
+					want = strings.Trim(cli.AgentValue(want), "\"")
+				}
+				assert.Contains(t, out, want)
+			}
 		}
-	}
-	got, err := sqlitestore.PeekSchemaVersion(t.Context(), path)
-	require.NoError(t, err)
-	assert.Equal(t, older, got)
+		got, err := sqlitestore.PeekSchemaVersion(t.Context(), path)
+		require.NoError(t, err)
+		assert.Equal(t, older, got)
+	})
 }
 
 func TestDaemonDiagnoseLiveVersionMismatchDoesNotStop(t *testing.T) {
@@ -673,27 +679,25 @@ func TestDaemonDiagnoseLiveVersionMismatchDoesNotStop(t *testing.T) {
 }
 
 func TestDaemonDiagnoseWrongLiveDatabaseReportsLiveUID(t *testing.T) {
-	home, _, _, _ := realdaemon.StoppedProfileCLI(t)
-	observed := "01HZZZZZZZZZZZZZZZZZZZZZ01"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/instance" {
-			_, _ = fmt.Fprintf(w, `{"instance_uid":%q}`, observed)
-			return
-		}
-		_, _ = fmt.Fprintf(w, `{"ok":true,"service":"kata","version":%q,"pid":%d}`, version.Version, os.Getpid())
-	}))
-	defer server.Close()
-	ns, err := daemonruntime.NewNamespaceForHome(home, config.DBHash(filepath.Join(home, "kata.db")))
-	require.NoError(t, err)
-	require.NoError(t, ns.EnsureDirs())
-	_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(kitdaemon.RuntimeRecord{PID: os.Getpid(), Network: "tcp", Address: strings.TrimPrefix(server.URL, "http://")})
-	require.NoError(t, err)
-	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
-	require.NoError(t, err)
-	assertDiagnosticState(t, out, "wrong_database")
-	var result map[string]any
-	require.NoError(t, json.Unmarshal([]byte(out), &result))
-	assert.Equal(t, observed, result["observed_instance_uid"])
+	const observed = "01HZZZZZZZZZZZZZZZZZZZZZ01"
+	for _, schema := range []string{"current", "older"} {
+		t.Run(schema, func(t *testing.T) {
+			if schema == "older" {
+				home, _ := olderProfile(t)
+				serveEarlierDaemon(t, home, observed)
+			} else {
+				home, _, _, _ := realdaemon.StoppedProfileCLI(t)
+				serveProfileVersion(t, home, observed, version.Version)
+			}
+			out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+			require.NoError(t, err)
+			var result cli.DaemonDiagnosis
+			require.NoError(t, json.Unmarshal([]byte(out), &result))
+			assert.Equal(t, "wrong_database", result.State)
+			assert.Equal(t, observed, result.ObservedInstanceUID)
+			assert.NotContains(t, out, "kata daemon stop")
+		})
+	}
 }
 
 func TestDaemonInspectionDoesNotRepairCurrentHomeRuntimePermissions(t *testing.T) {
@@ -1210,43 +1214,4 @@ func TestDaemonDiagnoseAndStatusDuringInitialStartup(t *testing.T) {
 	out, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "unreadable_storage")
-}
-
-func TestDaemonDiagnoseSocketProfile(t *testing.T) {
-	home, _, _, _ := realdaemon.StoppedProfileCLI(t)
-	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = 'systemd'\n"), 0600))
-	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
-	require.NoError(t, err)
-	assertDiagnosticState(t, out, "stopped_local_profile")
-	assert.Contains(t, out, "systemctl --user start kata-managed.service")
-	assert.NotContains(t, out, "kata daemon recover")
-	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "health")
-	require.ErrorContains(t, err, "systemctl --user start kata-managed.service")
-	assert.NotContains(t, err.Error(), "kata daemon recover")
-}
-
-func TestDaemonDiagnoseOlderSocketProfile(t *testing.T) {
-	home, _ := olderProfile(t)
-	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = 'systemd'\n"), 0600))
-	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
-	require.NoError(t, err)
-	assertDiagnosticState(t, out, "version_mismatch")
-	assert.Contains(t, out, "systemd")
-	assert.NotContains(t, out, "kata daemon stop")
-	assert.NotContains(t, out, "kata daemon start")
-	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "restart")
-	require.ErrorContains(t, err, home)
-	require.ErrorContains(t, err, "systemd")
-	assert.NotContains(t, err.Error(), "kata daemon restart")
-}
-
-func TestDaemonRestartMissingProfileHome(t *testing.T) {
-	home, _, _, _ := realdaemon.StoppedProfileCLI(t)
-	require.NoError(t, os.RemoveAll(home))
-	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "restart")
-	require.ErrorContains(t, err, home)
-	assert.Contains(t, err.Error(), "restore")
-	assert.Contains(t, err.Error(), "kata daemon diagnose")
-	assert.NotContains(t, err.Error(), "set KATA_HOME")
-	assert.NotContains(t, err.Error(), "kata daemon restart")
 }

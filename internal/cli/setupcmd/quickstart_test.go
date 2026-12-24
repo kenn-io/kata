@@ -268,8 +268,8 @@ func TestQuickstartLocalProfileRecoveryGuidance(t *testing.T) {
 		assert.Contains(t, out, "kata daemon diagnose")
 		assert.Contains(t, out, "kata daemon recover")
 		assert.Contains(t, out, "Never remove a workspace override to repair a stopped daemon")
+		if len(args) == 1 {
+			assert.Contains(t, out, "For stopped_local_profile, follow next_action")
+		}
 	}
-	clitest.ResetFlags(t)
-	out := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "quickstart"))
-	assert.Contains(t, out, "For stopped_local_profile, follow next_action")
 }

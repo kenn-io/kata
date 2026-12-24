@@ -4576,23 +4576,8 @@ func TestSetupHooksDropsConfiguredSession(t *testing.T) {
 }
 
 func TestDaemonRestart_SelectedProfileHome(t *testing.T) {
-	for _, same := range []bool{true, false} {
-		t.Run(fmt.Sprintf("same=%t", same), func(t *testing.T) {
-			clitest.ResetFlags(t)
-			home := clitest.SetupKataEnv(t)
-			t.Chdir(t.TempDir())
-			profile := home
-			if !same {
-				profile = t.TempDir()
-			}
-			cfg := fmt.Sprintf(`active_daemon = "work"
-[[daemon]]
-name = "work"
-local = true
-home = %q
-instance_uid = "01HZZZZZZZZZZZZZZZZZZZZZ01"
-`, profile)
-			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(cfg), 0600))
+	for _, scenario := range []string{"same home", "different home", "systemd", "missing home"} {
+		t.Run(scenario, func(t *testing.T) {
 			orig := startDetachedDaemon
 			t.Cleanup(func() { startDetachedDaemon = orig })
 			called := false
@@ -4600,13 +4585,51 @@ instance_uid = "01HZZZZZZZZZZZZZZZZZZZZZ01"
 				called = true
 				return daemonStartOutput{}, nil
 			}
+
+			var profile string
+			switch scenario {
+			case "systemd":
+				profile, _ = olderProfile(t)
+				require.NoError(t, os.WriteFile(filepath.Join(profile, "config.toml"), []byte("socket_activation = 'systemd'\n"), 0600))
+			case "missing home":
+				profile, _, _, _ = realdaemon.StoppedProfileCLI(t)
+				require.NoError(t, os.RemoveAll(profile))
+			default:
+				clitest.ResetFlags(t)
+				home := clitest.SetupKataEnv(t)
+				t.Chdir(t.TempDir())
+				profile = home
+				if scenario == "different home" {
+					profile = t.TempDir()
+				}
+				cfg := fmt.Sprintf(`active_daemon = "work"
+[[daemon]]
+name = "work"
+local = true
+home = %q
+instance_uid = "01HZZZZZZZZZZZZZZZZZZZZZ01"
+`, profile)
+				require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(cfg), 0600))
+			}
 			_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "restart")
-			assert.Equal(t, same, called)
-			if same {
+			assert.Equal(t, scenario == "same home", called)
+			if scenario == "same home" {
 				require.NoError(t, err)
-			} else {
-				require.ErrorContains(t, err, profile)
+				return
+			}
+			require.ErrorContains(t, err, profile)
+			if scenario == "different home" {
 				require.ErrorContains(t, err, "KATA_HOME")
+				return
+			}
+			assert.NotContains(t, err.Error(), "kata daemon restart")
+			switch scenario {
+			case "systemd":
+				require.ErrorContains(t, err, "systemd")
+			case "missing home":
+				assert.Contains(t, err.Error(), "restore")
+				assert.Contains(t, err.Error(), "kata daemon diagnose")
+				assert.NotContains(t, err.Error(), "set KATA_HOME")
 			}
 		})
 	}
