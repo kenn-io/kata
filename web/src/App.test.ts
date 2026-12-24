@@ -6998,6 +6998,64 @@ describe('App', () => {
     }
   })
 
+  it('looks up a pasted task ID or qualified ID exactly in the close target', async () => {
+    history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
+    const uid = '01JB3Z6V2K8M4Q9T1X5W7Y0RNA'
+    const missing = '01JB3Z6V2K8M4Q9T1X5W7Y0RNB'
+    const broken = '01JB3Z6V2K8M4Q9T1X5W7Y0RNC'
+    const match = (shortID: string, title: string) => ({
+      issues: [
+        {
+          uid: `uid-${shortID}`,
+          qualified_id: `demo#${shortID}`,
+          short_id: shortID,
+          project_uid: 'project-b',
+          project_name: 'demo',
+          title,
+          status: 'open',
+        },
+      ],
+      labels: [],
+      owners: [],
+      projects: [],
+    })
+    stubShortLink(
+      (target) =>
+        target.searchParams.get('ref') === 'demo#bbbb'
+          ? Response.json({ issue: { uid, project_uid: 'project-b' } })
+          : Response.json({}, { status: 404 }),
+      daemonRoster(),
+      snapshot(),
+      (target) => {
+        const issueUID = target.searchParams.get('issue_uid')
+        if (issueUID === uid) return Response.json(match('bbbb', 'Login fails on retry'))
+        if (issueUID === missing) return Response.json({}, { status: 404 })
+        if (issueUID === broken) return Response.json({}, { status: 500 })
+        return Response.json(match('bbxx', `Text match for ${target.searchParams.get('q')}`))
+      },
+    )
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Complete…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Complete task' })
+    await fireEvent.click(within(dialog).getByRole('radio', { name: /Duplicate/ }))
+    await fireEvent.click(within(dialog).getByRole('button', { name: /^Target issue/ }))
+    const paste = (value: string) =>
+      fireEvent.input(within(dialog).getByRole('combobox', { name: 'Target issue' }), {
+        target: { value },
+      })
+
+    await paste(uid.toLowerCase())
+    await within(dialog).findByRole('option', { name: /Login fails on retry/ })
+    await paste(missing)
+    await within(dialog).findByText('No matching tasks')
+    await paste(broken)
+    await within(dialog).findByRole('alert')
+    await paste('demo#bbbb')
+    await within(dialog).findByRole('option', { name: /Login fails on retry/ })
+    await paste('demo#bb')
+    await within(dialog).findByRole('option', { name: /Text match for demo#bb/ })
+  })
+
   it('replaces the shell with a visible version mismatch after guarded recovery fails', async () => {
     render(App)
     window.dispatchEvent(new Event('kata:versionMismatch'))
@@ -7088,6 +7146,8 @@ function stubShortLink(
   resolve: (target: URL) => Response | Promise<Response>,
   roster = daemonRoster(),
   data = snapshot(),
+  references: (target: URL) => Response = () =>
+    Response.json({ issues: [], labels: [], owners: [], projects: [] }),
 ): URL[] {
   sessionStorage.setItem(
     'kata.web.session.v1',
@@ -7101,8 +7161,7 @@ function stubShortLink(
       if (target.pathname === '/api/v1/ui/daemons') return Response.json(roster)
       if (target.pathname === '/api/v1/ui/telemetry') return telemetryAccepted()
       if (target.pathname.endsWith('/api/v1/ui/issue-reference')) return resolve(target)
-      if (target.pathname.endsWith('/api/v1/ui/references'))
-        return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+      if (target.pathname.endsWith('/api/v1/ui/references')) return references(target)
       if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
         snapshots.push(target)
         const selected = target.searchParams.has('selected_issue_uid')

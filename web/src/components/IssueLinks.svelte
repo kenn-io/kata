@@ -53,7 +53,7 @@
   let searchGeneration = 0
   async function search(query: string): Promise<void> {
     const generation = ++searchGeneration
-    const results = await searchReferences(query)
+    const results = await searchReferences(query).catch(() => [])
     if (generation === searchGeneration)
       options = results
         .filter((task) => task.uid !== issue.issue.uid)

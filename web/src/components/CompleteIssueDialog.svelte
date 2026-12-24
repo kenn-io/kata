@@ -3,13 +3,16 @@
   // asserts the work is complete, so every close carries a reason, plus the
   // note and evidence that reason needs.
   import { Button, Card, RadioGroup } from '@kenn-io/kit-ui'
+  import type { UIIssueReference } from '../lib/api/generated'
   import type { KataTaskCloseRequest } from '../lib/kata/types'
   import Modal from './Modal.svelte'
+  import TargetIssuePicker from './TargetIssuePicker.svelte'
 
   interface Props {
     open: boolean
     title: string
     qualifiedId: string
+    searchReferences?: ((query: string) => Promise<UIIssueReference[]>) | undefined
     /** Open tasks this one blocks, which lose the blocker when it closes. */
     blockedPreview?: number | undefined
     /** Why the daemon refused the last attempt, shown in the form over the page. */
@@ -26,6 +29,7 @@
     open,
     title,
     qualifiedId,
+    searchReferences = async () => [],
     blockedPreview = 0,
     error = undefined,
     disabled = false,
@@ -133,10 +137,7 @@
     if (completeReason === 'done' && evidenceValue.trim().length === 0) {
       return 'Add the evidence value for the selected type.'
     }
-    if (
-      (completeReason === 'duplicate' || completeReason === 'superseded') &&
-      targetIssue.trim().length === 0
-    ) {
+    if ((completeReason === 'duplicate' || completeReason === 'superseded') && targetIssue === '') {
       return 'Add the target issue.'
     }
     if (completeReason === 'wontfix') {
@@ -165,7 +166,7 @@
         evidence: [
           {
             type: completeReason === 'duplicate' ? 'duplicate-of' : 'superseded-by',
-            issue_ref: targetIssue.trim(),
+            issue_ref: targetIssue,
           },
         ],
       }
@@ -195,6 +196,9 @@
   }
 
   function handleCompleteKeydown(event: KeyboardEvent): void {
+    // The target picker takes its own Enter, and an input method owns it
+    // while composing.
+    if (event.defaultPrevented || event.isComposing) return
     if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
       event.preventDefault()
       void completeIssue()
@@ -245,17 +249,21 @@
           />
         </label>
       </div>
-    {:else if completeReason === 'duplicate' || completeReason === 'superseded'}
-      <label class="complete-field">
-        <span>Target issue</span>
-        <input
-          aria-label="Target issue"
-          bind:value={targetIssue}
-          placeholder="example-project#d4ex"
-          disabled={pending}
-        />
-      </label>
     {/if}
+
+    <!-- Hidden rather than removed, so the picker keeps the chosen task's title. -->
+    <div
+      class="complete-field"
+      hidden={completeReason !== 'duplicate' && completeReason !== 'superseded'}
+    >
+      <span>Target issue <small>(required)</small></span>
+      <TargetIssuePicker
+        {qualifiedId}
+        {searchReferences}
+        bind:value={targetIssue}
+        disabled={pending}
+      />
+    </div>
 
     <label class="complete-message">
       <span>Completion note <small>({messageHint()}, markdown)</small></span>
@@ -346,6 +354,7 @@
   }
 
   .complete-message small,
+  .complete-field small,
   .complete-evidence small {
     color: var(--text-muted);
     font-size: var(--font-size-xs);
@@ -358,6 +367,10 @@
   .complete-evidence label {
     display: grid;
     gap: 2px;
+  }
+
+  .complete-field[hidden] {
+    display: none;
   }
 
   .complete-message textarea {
@@ -380,8 +393,7 @@
   }
 
   .complete-evidence select,
-  .complete-evidence input,
-  .complete-field input {
+  .complete-evidence input {
     min-width: 0;
     height: 34px;
     border: 1px solid var(--border-default);

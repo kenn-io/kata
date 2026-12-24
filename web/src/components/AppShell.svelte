@@ -1755,6 +1755,7 @@
         onOpenMatch={selectIssue}
         onMoveIssue={onMoveBoardIssue}
         onCompleteIssue={onCompleteBoardIssue}
+        {searchReferences}
         onAskIssue={onAskBoardIssue}
         {viewer}
         doneTotal={snapshot.closed_total}

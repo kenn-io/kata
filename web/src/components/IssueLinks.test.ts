@@ -45,6 +45,18 @@ describe('IssueLinks', () => {
     )
   })
 
+  it('shows no matches when the task search fails', async () => {
+    const searchReferences = vi.fn(async () => {
+      throw new Error('offline')
+    })
+    renderLinks({ searchReferences })
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Search tasks: Find task' }))
+
+    await waitFor(() => expect(screen.getByText('No matches')).toBeTruthy())
+    expect(searchReferences).toHaveBeenCalled()
+  })
+
   it('navigates resolved peers by their stable identity', async () => {
     const onSelectIssue = vi.fn()
     renderLinks({ onSelectIssue })

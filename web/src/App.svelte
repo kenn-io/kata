@@ -97,7 +97,13 @@
     RefreshScheduler,
   } from './lib/events/controller'
   import { openEventStream } from './lib/events/sse'
-  import { parseRoute, serializeRoute, screenNameForRoute, type KataRoute } from './lib/router'
+  import {
+    parseRoute,
+    serializeRoute,
+    screenNameForRoute,
+    validUID,
+    type KataRoute,
+  } from './lib/router'
   import type {
     KataCreateRecurrenceInput,
     KataPatchRecurrenceInput,
@@ -919,9 +925,28 @@
   async function searchReferences(query: string): Promise<UIIssueReference[]> {
     const generation = referenceGeneration
     const daemonID = activeDaemonID
-    const result = await readUIReferences({ q: query, limit: 20 })
-    if (destroyed || generation !== referenceGeneration || daemonID !== activeDaemonID) return []
-    return result.status === 200 ? (result.data.issues ?? []) : []
+    const stale = () =>
+      destroyed || generation !== referenceGeneration || daemonID !== activeDaemonID
+    // A pasted ID names one task, which a text search can rank out of reach.
+    let uid = query.trim().toUpperCase()
+    if (!validUID(uid)) {
+      uid = ''
+      if (query.includes('#')) {
+        const resolved = await resolveUIIssueReference({ ref: query.trim() })
+        if (stale()) return []
+        if (resolved.status === 200) uid = resolved.data.issue.uid
+        // Not found is a partial ID or a title with "#": search for the text.
+        else if (resolved.status !== 404) throw new Error('task lookup failed')
+      }
+    }
+    const result = await readUIReferences({
+      ...(uid ? { issue_uid: [uid] } : { q: query }),
+      limit: 20,
+    })
+    // The API description omits the 404 an unknown ID gets.
+    if (stale() || (uid && (result.status as number) === 404)) return []
+    if (result.status !== 200) throw new Error('task search failed')
+    return result.data.issues ?? []
   }
 
   async function editIssue(uid: string, patch: KataTaskEditPatch): Promise<boolean> {
