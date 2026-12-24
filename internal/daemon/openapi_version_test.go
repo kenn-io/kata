@@ -31,20 +31,23 @@ func TestCheckAPIVersionRecord(t *testing.T) {
 	marker := func(version, hash, summary string) string {
 		return fmt.Sprintf("%s.%s.%x.sha256", version, hash, sha256.Sum256([]byte(summary)))
 	}
+	recordA := marker("0.45.0", hashA, summaryA)
 	for _, tc := range []struct {
 		name, doc, version string
-		markers            []string
+		markers, base      []string
 		contains           []string
 		summary            string
 	}{
-		{"collision", a, "0.45.0", []string{marker("0.45.0", hashA, summaryA), marker("0.45.0", hashB, summaryB)}, []string{"0.46.0", marker("0.45.0", hashA, summaryA), marker("0.45.0", hashB, summaryB), "feature minimum"}, ""},
-		{"historical collision", b, "0.46.0", []string{marker("0.45.0", hashA, summaryA), marker("0.45.0", hashB, summaryB), marker("0.46.0", hashB, summaryA)}, []string{"0.45.0", "0.47.0"}, ""},
-		{"matching contracts with different summaries", a, "0.45.0", []string{marker("0.45.0", hashA, summaryA), marker("0.45.0", hashA, summaryB)}, nil, ""},
-		{"additive change keeps the version", ab, "0.45.0", []string{marker("0.45.0", hashA, summaryA)}, nil, ""},
-		{"next recorded", b, "0.46.0", []string{marker("0.45.0", hashA, summaryA), marker("0.46.0", hashB, summaryB)}, nil, ""},
-		{"older matching", a, "0.45.0", []string{marker("0.45.0", hashA, summaryA), marker("0.46.0", hashB, summaryB)}, []string{"0.47.0"}, ""},
-		{"missing", a, "0.45.0", nil, []string{hashA, "sha256sum"}, ""},
-		{"multiline summary", a, "0.45.0", []string{marker("0.45.0", hashA, "Add route\nAdd field\n")}, []string{"one-line summary"}, "Add route\nAdd field\n"},
+		{"collision", a, "0.45.0", []string{recordA, marker("0.45.0", hashB, summaryB)}, nil, []string{"0.46.0", recordA, marker("0.45.0", hashB, summaryB), "feature minimum", "delete this branch's marker"}, ""},
+		{"historical collision", b, "0.46.0", []string{recordA, marker("0.45.0", hashB, summaryB), marker("0.46.0", hashB, summaryA)}, nil, []string{"0.45.0", "0.47.0"}, ""},
+		{"matching contracts with different summaries", a, "0.45.0", []string{recordA, marker("0.45.0", hashA, summaryB)}, nil, nil, ""},
+		{"new record matches", a, "0.45.0", []string{recordA}, []string{}, nil, ""},
+		{"new record has stale digest", ab, "0.45.0", []string{recordA}, []string{}, []string{fmt.Sprintf("%x", sha256.Sum256([]byte(ab)))}, ""},
+		{"additive change keeps the version", ab, "0.45.0", []string{recordA}, []string{recordA}, nil, ""},
+		{"next recorded", b, "0.46.0", []string{recordA, marker("0.46.0", hashB, summaryB)}, nil, nil, ""},
+		{"older matching", a, "0.45.0", []string{recordA, marker("0.46.0", hashB, summaryB)}, nil, []string{"0.47.0"}, ""},
+		{"missing", a, "0.45.0", nil, nil, []string{hashA, "sha256sum"}, ""},
+		{"multiline summary", a, "0.45.0", []string{marker("0.45.0", hashA, "Add route\nAdd field\n")}, nil, []string{"one-line summary"}, "Add route\nAdd field\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -55,7 +58,7 @@ func TestCheckAPIVersionRecord(t *testing.T) {
 				}
 				require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(cmp.Or(tc.summary, summary)), 0600))
 			}
-			err := checkAPIVersionRecord(dir, tc.version, []byte(tc.doc), nil)
+			err := checkAPIVersionRecord(dir, tc.version, []byte(tc.doc), tc.base)
 			if len(tc.contains) == 0 {
 				require.NoError(t, err)
 				return
@@ -65,19 +68,6 @@ func TestCheckAPIVersionRecord(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestNewAPIVersionRecord(t *testing.T) {
-	dir := t.TempDir()
-	doc := []byte(`{"paths":{"/a":{}}}`)
-	summary := []byte("Add route\n")
-	name := fmt.Sprintf("0.45.0.%x.%x.sha256", sha256.Sum256(doc), sha256.Sum256(summary))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, name), summary, 0600))
-	base := []string{}
-	require.NoError(t, checkAPIVersionRecord(dir, "0.45.0", doc, base))
-	changed := []byte(`{"paths":{"/a":{},"/b":{}}}`)
-	require.ErrorContains(t, checkAPIVersionRecord(dir, "0.45.0", changed, base), fmt.Sprintf("%x", sha256.Sum256(changed)))
-	require.NoError(t, checkAPIVersionRecord(dir, "0.45.0", changed, []string{name}))
 }
 
 func TestAPISchemaVersionMatchesRecordedContract(t *testing.T) {
@@ -143,7 +133,7 @@ func checkAPIVersionRecord(dir, version string, doc []byte, base []string) error
 		return err
 	}
 	suggested := fmt.Sprintf("%s.%d.0", strings.TrimPrefix(semver.Major(next), "v"), minor+1)
-	return fmt.Errorf("API contract version %s has older or conflicting records (%s); take %s in APISchemaVersion and api/openapi.yaml, and move feature minimum checks introduced by this change (search requireDaemonAPIVersion and requireAPIVersion in cmd/kata/api_compat.go, internal/mcp, internal/tui, and internal/recurrence); regenerate the combined contract and rename this branch's marker with its new version and contract digest %s, retaining the summary suffix", version, strings.Join(collisions, ", "), suggested, digest)
+	return fmt.Errorf("API contract version %s has older or conflicting records (%s); for an additive change that needs no feature minimum, delete this branch's marker and keep the base version; otherwise take %s in APISchemaVersion and api/openapi.yaml, and move feature minimum checks introduced by this change (search requireDaemonAPIVersion and requireAPIVersion in cmd/kata/api_compat.go, internal/mcp, internal/tui, and internal/recurrence); regenerate the combined contract and rename this branch's marker with its new version and contract digest %s, retaining the summary suffix", version, strings.Join(collisions, ", "), suggested, digest)
 }
 
 func checkAPIVersionSummary(path string) error {
