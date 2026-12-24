@@ -48,7 +48,7 @@ func TestProjectsAttachAttachesWorkspaceAliasWithoutWritingFiles(t *testing.T) {
 // different binding would get the file rewritten by the next command.
 func TestProjectsAttachRefusesOtherBindingOfTheEnclosingFolder(t *testing.T) {
 	env := testenv.New(t)
-	_, err := env.DB.CreateProject(t.Context(), "alpha")
+	target, err := env.DB.CreateProject(t.Context(), "alpha")
 	require.NoError(t, err)
 	dir := t.TempDir()
 	clitest.RunGit(t, dir, "init", "--quiet")
@@ -71,4 +71,12 @@ func TestProjectsAttachRefusesOtherBindingOfTheEnclosingFolder(t *testing.T) {
 	bound, err := config.ReadProjectConfig(dir)
 	require.NoError(t, err)
 	assert.Equal(t, "beta", bound.Project.Name)
+
+	// The hint: change the name in that file, then repeat the same command.
+	assert.Contains(t, refusal.Hint, "project name in that file")
+	require.NoError(t, config.ReplaceProjectConfig(filepath.Join(dir, ".kata.toml"), "alpha"))
+	realdaemon.RunCLI(t, env, sub, "projects", "attach", "alpha", "--reassign")
+	moved, err := env.DB.AliasByIdentity(t.Context(), "example.com/org/example-workspace")
+	require.NoError(t, err)
+	assert.Equal(t, target.ID, moved.ProjectID)
 }

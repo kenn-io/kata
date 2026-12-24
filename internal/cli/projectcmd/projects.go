@@ -719,11 +719,7 @@ func projectsAttachCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			holder, held, err := cli.UniqueProjectMatch(alias.Identity, projects, cli.ProjectAliasExact)
-			if err != nil {
-				return err
-			}
-			if !held || holder.ID != project.ID {
+			if !cli.ProjectAliasExact(project, alias.Identity) {
 				if err := refuseOtherWorkspaceBinding(disc, project.Name); err != nil {
 					return err
 				}
@@ -802,7 +798,7 @@ func refuseOtherWorkspaceBinding(disc config.DiscoveredPaths, name string) error
 	return &cli.Error{
 		Message: fmt.Sprintf("%q binds this workspace to project %q, not %q",
 			filepath.Join(disc.WorkspaceRoot, config.ProjectConfigFilename), bound.Project.Name, name),
-		Hint:     fmt.Sprintf("attach to project %q, or change the binding first with kata init --replace", bound.Project.Name),
+		Hint:     fmt.Sprintf("attach to project %q, or change the project name in that file first", bound.Project.Name),
 		Kind:     cli.KindConflict,
 		Code:     "project_binding_conflict",
 		ExitCode: cli.ExitConflict,
