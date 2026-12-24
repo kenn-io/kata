@@ -3945,14 +3945,18 @@ fields use `claim`.
 
 `--adopt-existing` performs a current-state cutover. It removes the spoke
 project's pre-adoption event history from the live event stream and queues fresh
-snapshots for federation. If you need to keep that local event timeline, run
+snapshots for federation. Each issue's closing records (message, evidence, who
+closed it, and when) are kept and reappear after the project syncs. If the hub
+cannot restore them, the join is refused before anything changes. If you need to
+keep the full local event timeline, run
 `kata --project <project> export --output <path>.jsonl` first.
 
 Before you enroll a project, `kata projects rewrite-author <project>
 --from <old-author> --to <new-author>` rewrites exact matches in the current
 issue author, issue owner, comment author, and link author fields. The command
 is project-scoped and idempotent. Use it for current-state identity hygiene
-before federation emits snapshots, not as a historical event redaction tool.
+before federation emits snapshots, not as a historical event redaction tool. It
+does not rewrite who closed an issue.
 
 After you change a hub's named `[[daemon]]` entry to a new HTTPS address, use
 `kata federation rebind` to move an existing spoke without reenrollment or a

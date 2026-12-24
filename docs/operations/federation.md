@@ -2170,10 +2170,20 @@ with the hub selector.
 
 Adoption preserves the current state of your local issues, including closed and
 soft-deleted issues, comments, labels, metadata, priority, owner, and links. It
-does not preserve the old local event history. Instead, Kata removes those
-pre-adoption local events, queues fresh snapshots for the hub with each issue's
-links embedded in the snapshot payloads, and reports how many snapshots it
-queued.
+also keeps each issue's closing records: the message, evidence, who closed it,
+and when. The rest of the old local event history is not preserved. Kata removes
+the pre-adoption local events, queues fresh snapshots for the hub with each
+issue's links embedded in the snapshot payloads, and reports how many snapshots
+it queued. Closing records are queued with the snapshots and reappear on the
+spoke after the project syncs.
+
+If the project has closing records and the hub cannot restore them, Kata refuses
+the join before anything changes. Upgrade the hub, then join again. Kata also
+refuses to adopt a project with closing records through a relay, so join the hub
+directly.
+
+`kata projects rewrite-author` does not rewrite who closed an issue, so the
+original names in closing records reach the hub.
 
 If the project has synced issues, upgrade the hub and join it directly, not through a relay.
 See [GitHub sync](github-sync.md) for the steps.
