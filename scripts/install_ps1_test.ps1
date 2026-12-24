@@ -3,7 +3,7 @@ $env:KATA_INSTALL_DIR = Join-Path ([IO.Path]::GetTempPath()) ".kata-install-$(Ge
 $env:KATA_NO_MODIFY_PATH = '1'
 
 $release = @{}
-# Serve a valid archive whose program can't pass the web UI check.
+# Serve a valid archive with a stand-in for the web UI check.
 function Invoke-WebRequest($Uri, $Method, $OutFile) {
     if ($Method -eq 'Head') {
         return @{ BaseResponse = @{ ResponseUri = [uri]"https://github.com/kenn-io/kata/releases/tag/$($release.tag)" } }
@@ -14,14 +14,14 @@ function Invoke-WebRequest($Uri, $Method, $OutFile) {
     }
     $zip = [IO.Compression.ZipFile]::Open($OutFile, 'Create')
     try {
-        $program = if ($IsLinux) { '/bin/false' } else { "$env:SystemRoot\System32\where.exe" }
-        $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $program, 'kata.exe')
+        $null = [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $release.program, 'kata.exe')
     } finally { $zip.Dispose() }
     $release.checksum = "$((Get-FileHash $OutFile).Hash)  $([IO.Path]::GetFileName($OutFile))"
 }
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 try {
+    $release.program = if ($IsLinux) { '/bin/false' } else { "$env:SystemRoot\System32\where.exe" }
     $release.tag = 'v0.13.0'
     & "$PSScriptRoot/install.ps1"
     $dest = Join-Path $env:KATA_INSTALL_DIR 'kata.exe'
@@ -37,6 +37,16 @@ try {
         }
         if ((Get-Content -LiteralPath $dest) -ne 'previous') { throw 'Replaced working program' }
     }
+
+    $release.tag = 'v0.14.0'
+    Push-Location $env:KATA_INSTALL_DIR
+    try {
+        # where.exe succeeds when it finds the argument in the current directory.
+        if ($IsLinux) { $release.program = '/bin/true' }
+        else { New-Item -ItemType File -Path '_web-assets-check.exe' | Out-Null }
+        & "$PSScriptRoot/install.ps1"
+        if ((Get-FileHash $dest).Hash -ne (Get-FileHash $release.program).Hash) { throw 'Current release was not installed' }
+    } finally { Pop-Location }
 } finally {
     Remove-Item -LiteralPath $env:KATA_INSTALL_DIR -Recurse -Force -ErrorAction SilentlyContinue
 }

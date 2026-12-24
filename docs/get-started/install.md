@@ -54,8 +54,8 @@ that predate that check. If you prefer to inspect the scripts first,
 read them at <https://katatracker.com/install.sh> and
 <https://katatracker.com/install.ps1>.
 
-The shell installer shows a download progress line when you run it in a
-terminal. It aborts transfers that stall for 30 seconds and tries each download
+The shell installer shows a progress bar with curl and downloads quietly with
+wget. It aborts transfers that stall for 30 seconds and tries each download
 up to three times. If every attempt fails, it suggests running the installer
 again, installing with Homebrew, or downloading the release manually. The shell
 installer places `kata` in `/usr/local/bin` or `~/.local/bin`, while the
