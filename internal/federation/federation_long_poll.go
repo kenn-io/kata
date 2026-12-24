@@ -553,6 +553,10 @@ func (p *hubLongPolls) watch(ctx context.Context, projectID int64, poll *hubLong
 					sleep = p.jitteredDelay(backoff)
 				}
 			}
+			// Both individual polls and multiplexed watches reach this point.
+			if reason == syncRetryUnavailable && status == 0 {
+				sleep = min(sleep, max(p.interval, noAnswerRetryMaxDelay))
+			}
 			supported = 0
 			if !sleepContext(ctx, sleep) {
 				return

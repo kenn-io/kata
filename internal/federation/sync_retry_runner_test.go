@@ -167,6 +167,49 @@ func newSpokeFleet(tb testing.TB, count int) *spokeFleet {
 	return fleet
 }
 
+func TestSpokeRetriesWithinThirtySecondsAfterTenMinuteOutage(t *testing.T) {
+	ctx := t.Context()
+	hub, projects := newMoveDeliveryHub(t, "hub-project")
+	spoke := newPushHeldSpoke(t, hub, projects[0], "sqlite")
+	var online atomic.Bool
+	spoke.bindThrough(t, hub.URL, nil, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
+		if !online.Load() {
+			panic(http.ErrAbortHandler)
+		}
+		next.ServeHTTP(w, r)
+	})
+	local, _, err := spoke.store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: spoke.project.ID, Title: "offline work", Author: "worker"})
+	require.NoError(t, err)
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	credentials := &mapCredentialStore{credentials: map[string]config.FederationCredential{spoke.project.UID: spoke.credential}}
+	runner := &Runner{DB: spoke.store, Credentials: credentials, refusalClock: func() time.Time { return now }}
+	retries := newSyncRetries(noJitter)
+	back := now.Add(10 * time.Minute)
+	for now.Before(back) {
+		_, _, _, _ = runner.runOnce(ctx, nil, nil, retries)
+		now = now.Add(30 * time.Second)
+	}
+	_, _, _, _ = runner.runOnce(ctx, nil, nil, retries)
+	online.Store(true)
+	remote, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projects[0].ID, Title: "hub work", Author: "worker"})
+	require.NoError(t, err)
+
+	// The regular tick falls just before the retry deadline.
+	now = back.Add(30*time.Second - time.Millisecond)
+	due, next := retries.noAnswerRetries(now)
+	require.Empty(t, due)
+	require.Equal(t, back.Add(30*time.Second), next)
+	now = next
+	due, _ = retries.noAnswerRetries(now)
+	require.True(t, due[spoke.project.ID])
+	_, _, _, err = runner.runOnce(ctx, nil, due, retries)
+	require.NoError(t, err)
+	_, err = hub.DB.IssueByUID(ctx, local.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	_, err = spoke.store.IssueByUID(ctx, remote.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+}
+
 func TestUnavailableFleetRetryAndRecovery(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -421,6 +464,12 @@ func TestDisconnectedClaimStopsBatchButPulls(t *testing.T) {
 	pending, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 10)
 	require.NoError(t, err)
 	require.Len(t, pending, 2)
+	for _, claim := range pending {
+		if claim.LastAttemptAt != nil {
+			require.NotNil(t, claim.LastError)
+			require.Equal(t, 30*time.Second, pendingClaimRetryDelay(*claim.LastError))
+		}
+	}
 	status, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
 	require.NoError(t, err)
 	require.NotNil(t, status.LastPullSuccessAt)

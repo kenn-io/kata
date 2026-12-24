@@ -34,6 +34,7 @@ const (
 	// A throttled or unavailable hub is expected to recover by itself, so its
 	// schedule starts at the runner interval and stays short.
 	unavailableRetryMaxDelay = 5 * time.Minute
+	noAnswerRetryMaxDelay    = 30 * time.Second
 	// maxHonoredRetryAfter bounds a hub's Retry-After hint so a bad value
 	// cannot park a binding until the daemon restarts.
 	maxHonoredRetryAfter = time.Hour
@@ -106,6 +107,7 @@ type syncRetry struct {
 	// sync-progress timestamps, so a push that lands while the refusal is being
 	// recorded cannot erase it. blockedFor compares it that way.
 	held      bool
+	woken     bool
 	updatedAt time.Time
 }
 
@@ -305,7 +307,11 @@ func (s *SyncRetries) recordSchedule(projectID int64, identity, target [32]byte,
 		next.delay = nextRetryDelay(previous.delay, ok, max(refusedRetryInitialDelay, interval), max(refusedRetryMaxDelay, interval))
 		wait = max(next.delay-s.jitter(next.delay/4), interval, min(retryAfter, maxHonoredRetryAfter))
 	case syncRetryUnavailable:
-		next.delay = nextRetryDelay(previous.delay, ok, interval, max(unavailableRetryMaxDelay, interval))
+		limit := unavailableRetryMaxDelay
+		if status == 0 {
+			limit = noAnswerRetryMaxDelay
+		}
+		next.delay = nextRetryDelay(previous.delay, ok, interval, max(limit, interval))
 		wait = max(next.delay-s.jitter(next.delay/4), interval, min(retryAfter, maxHonoredRetryAfter))
 	}
 	next.NextAttemptAt = completed.Add(wait).UTC()
@@ -313,6 +319,32 @@ func (s *SyncRetries) recordSchedule(projectID int64, identity, target [32]byte,
 		next.NextAttemptAt = previous.NextAttemptAt
 	}
 	s.states[projectID] = next
+}
+
+// A failure completes just after a tick, so the next tick can fall just
+// short of the deadline. Wake each project once at its deadline; if listing
+// projects fails, leave the next attempt to the regular tick.
+func (s *SyncRetries) noAnswerRetries(now time.Time) (due map[int64]bool, next time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, state := range s.states {
+		if state.woken || state.Reason != syncRetryUnavailable || state.HTTPStatus != 0 {
+			continue
+		}
+		if state.NextAttemptAt.After(now) {
+			if next.IsZero() || state.NextAttemptAt.Before(next) {
+				next = state.NextAttemptAt
+			}
+			continue
+		}
+		if due == nil {
+			due = make(map[int64]bool)
+		}
+		due[id] = true
+		state.woken = true
+		s.states[id] = state
+	}
+	return due, next
 }
 
 func nextRetryDelay(previous time.Duration, continuing bool, initial, limit time.Duration) time.Duration {
