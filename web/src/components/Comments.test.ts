@@ -1,12 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { UIIssueReference } from '../lib/api/generated'
 import type { KataTaskDetail } from '../lib/kata/types'
 import { TaskDrafts } from '../lib/kata/taskDrafts'
+import { reference } from '../test/reference'
 import Comments from './Comments.svelte'
-
-type Reference = UIIssueReference
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -257,17 +255,10 @@ describe('Comments', () => {
   })
 
   it('inserts short references and qualifies duplicate names', async () => {
-    const searchReferences = vi.fn(
-      async (): Promise<Reference[]> => [
-        reference({ uid: 'issue-a', project_name: 'example-project' }),
-        reference({
-          uid: 'issue-b',
-          project_uid: 'project-b',
-          project_name: 'example-workspace',
-          title: 'Second shared issue',
-        }),
-      ],
-    )
+    const searchReferences = vi.fn(async () => [
+      reference('example-project', 'shared-1', 'Shared issue'),
+      { ...reference('example-workspace', 'shared-1', 'Second shared issue'), uid: 'issue-b' },
+    ])
     renderComments({ searchReferences })
 
     const composer = screen.getByLabelText<HTMLTextAreaElement>('Comment')
@@ -438,19 +429,6 @@ function issue(): KataTaskDetail {
     ],
     labels: [],
     links: [],
-  }
-}
-
-function reference(overrides: Partial<Reference> = {}): Reference {
-  return {
-    uid: 'issue-a',
-    project_uid: 'project-a',
-    project_name: 'example-project',
-    short_id: 'shared-1',
-    qualified_id: 'example-project#shared-1',
-    title: 'Shared issue',
-    status: 'open',
-    ...overrides,
   }
 }
 

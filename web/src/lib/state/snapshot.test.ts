@@ -233,6 +233,27 @@ describe('SnapshotController', () => {
     expect(controller.state).toMatchObject({ loading: true, canMutate: false })
   })
 
+  it('keeps write authority for the same task across a graph toggle only', () => {
+    const uid = '01J00000000000000000000001'
+    const intent = (search: string) => {
+      const route = parseRoute(new URL(`https://daemon.example/kata${search}`))
+      if (route.kind === 'route-error') throw new Error('expected a Kata route')
+      return snapshotRequestIntent(snapshotIntentForRoute(route))
+    }
+    const scope = '01J00000000000000000000009'
+    const list = intent(`?scope=${scope}&issue=${uid}`)
+    const board = intent(`?layout=board&scope=${scope}&issue=${uid}`)
+    const graph = intent(`?scope=${scope}&issue=${uid}&graph=1`)
+
+    expect(keepsEditingEnabled(list, graph)).toBe(true)
+    expect(keepsEditingEnabled(graph, list)).toBe(true)
+    expect(keepsEditingEnabled(board, graph)).toBe(false)
+    expect(keepsEditingEnabled(graph, board)).toBe(false)
+    expect(keepsEditingEnabled(graph, intent('?issue=01J00000000000000000000002&graph=1'))).toBe(
+      false,
+    )
+  })
+
   it.each(['today', 'delegated'])(
     'keeps editing enabled while refreshing a task in %s',
     async (view) => {

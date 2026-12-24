@@ -224,6 +224,7 @@ var alreadyImplemented = map[string]bool{
 	"ChildrenOfIssue":                      true, // relationship_queries.go
 	"ClaimIssueSyncBinding":                true, // issue_sync.go
 	"ClaimExternalRootBinding":             true, // external_roots.go
+	"ClaimNextReady":                       true, // claim_next_ready.go
 	"ClaimOwner":                           true, // issue_lifecycle.go
 	"ClaimStatus":                          true, // claims_core.go
 	"ClaimStatusReadOnly":                  true, // claims_core.go
@@ -340,6 +341,8 @@ var alreadyImplemented = map[string]bool{
 	"ListDueExternalRootBindings":          true, // external_roots.go
 	"ListDueNotificationIssueIDs":          true, // due_notifications.go
 	"ListExternalFieldMappings":            true, // external_roots.go
+	"ListCommentContent":                   true, // discovery.go
+	"CommentContentByUIDs":                 true, // discovery.go
 	"ListIssueContent":                     true, // discovery.go
 	"ListIssues":                           true, // issues.go
 	"ListPendingClaimRequests":             true, // claims_pending.go
@@ -425,6 +428,7 @@ var alreadyImplemented = map[string]bool{
 	"RetryTransient":                       true, // store.go
 	"RevokeAPIToken":                       true, // tokens.go
 	"SchemaVersion":                        true, // store.go
+	"SearchComments":                       true, // search.go
 	"SearchFTS":                            true, // search.go
 	"SearchFTSAny":                         true, // search.go
 	"SoftDeleteIssue":                      true, // issue_lifecycle.go

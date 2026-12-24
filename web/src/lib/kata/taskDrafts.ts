@@ -12,8 +12,6 @@ export interface BodyDraft {
   titleStart: string
   revision?: number | undefined
   conflict: boolean
-  // True when a save was sending this text; the conflict check reruns on restore.
-  fromWrite: boolean
 }
 
 export interface CommentDraft {
@@ -81,10 +79,6 @@ class DraftMap<T> {
   discard(uid: string): void {
     this.entries.delete(uid)
   }
-
-  clear(): void {
-    this.entries.clear()
-  }
 }
 
 type Stored = Record<string, unknown>
@@ -136,24 +130,29 @@ export class TaskDrafts {
 
   constructor(
     private scope: () => string[] = () => [],
-    private loginID: () => string | undefined = () => undefined,
+    private owner: () => string | undefined = () => undefined,
   ) {}
 
+  // Keyed by owner, so another account never reads, overwrites, or discards a draft.
+  private key(kind: 'body' | 'comment', uid: string): string {
+    return draftKey(...this.scope(), this.owner() ?? '', kind, uid)
+  }
+
   sync(kind: 'body' | 'comment', uid: string, value: object | undefined): void {
-    const key = draftKey(...this.scope(), kind, uid)
+    const key = this.key(kind, uid)
     if (value) this.storage.set(key, this.stamp(value))
     else if (!(kind === 'body' ? this.bodies : this.comments).pending(uid))
       this.storage.discard(key)
   }
 
   private saved(kind: 'body' | 'comment', uid: string, text: string): void {
-    const key = draftKey(...this.scope(), kind, uid)
+    const key = this.key(kind, uid)
     const raw = this.storage.get(key)
     if (raw !== undefined && parse(raw)?.text === text) this.storage.discard(key)
   }
 
   private stamp(value: object): string {
-    return JSON.stringify({ ...value, login: this.loginID() ?? null, epoch: this.epoch() })
+    return JSON.stringify({ ...value, epoch: this.epoch() })
   }
 
   // Counts session renewals in storage, so a reload still tells which drafts predate one.
@@ -168,21 +167,17 @@ export class TaskDrafts {
   private read(kind: 'body', uid: string): BodyDraft | undefined
   private read(kind: 'comment', uid: string): CommentDraft | undefined
   private read(kind: 'body' | 'comment', uid: string): BodyDraft | CommentDraft | undefined {
-    const key = draftKey(...this.scope(), kind, uid)
+    const key = this.key(kind, uid)
     const raw = this.storage.get(key)
     if (raw === undefined) return undefined
     try {
       const v = JSON.parse(raw) as Stored | null
       const renewed = !v || v.epoch !== this.epoch()
-      if (
-        !checked(kind, v) ||
-        v.login !== (this.loginID() ?? null) ||
-        (kind === 'body' && renewed)
-      ) {
+      if (!checked(kind, v)) {
         this.storage.discard(key)
         return undefined
       }
-      if (kind === 'body') return { ...v, fromWrite: true } as BodyDraft
+      if (kind === 'body') return v as unknown as BodyDraft
       return { text: v.text, reply: v.reply, fence: renewed || v.stale ? -1 : undefined }
     } catch {
       return undefined

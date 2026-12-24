@@ -338,7 +338,7 @@ func TestFilteredAuditClosesRejectsOldDaemonBeforeQuery(t *testing.T) {
 			for _, filter := range []string{"--issue", "--session"} {
 				_, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), server.URL),
 					"--project", "example-project", "audit", "closes", filter, "abc4")
-				require.ErrorContains(t, err, "requires daemon API 0.157.0 or newer")
+				require.ErrorContains(t, err, "requires daemon API 0.158.0 or newer")
 			}
 			require.Zero(t, auditCalls.Load())
 

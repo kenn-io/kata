@@ -11,7 +11,7 @@ import (
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/jsonl"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func TestCommentReplyJSONLRoundTrip(t *testing.T) {
@@ -28,7 +28,7 @@ func TestCommentReplyJSONLRoundTrip(t *testing.T) {
 				if testing.Short() {
 					t.Skip("requires PostgreSQL")
 				}
-				dsn, cleanup := testenv.NewPostgresContainer(t, t.Context())
+				dsn, cleanup := pgenv.NewPostgresContainer(t, t.Context())
 				t.Cleanup(cleanup)
 				var err error
 				source, err = pgstore.OpenWithConfig(t.Context(), dsn, pgstore.Config{Schema: "reply_source", SchemaMode: pgstore.SchemaModeBootstrap})

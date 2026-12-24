@@ -353,7 +353,7 @@ and the object stays intact in scoped responses and history. Automatic capture
 is a [CLI client preference](configuration.md#closing-session-transcripts), not
 daemon-side session discovery; see that reference for AgentsView compatibility.
 
-From API `0.157.0`, `GET /api/v1/audit/closes` returns the stored `transcript`
+From API `0.158.0`, `GET /api/v1/audit/closes` returns the stored `transcript`
 on each close that recorded one. Supply `project_id` and optionally `issue`
 (a short ID, qualified ref in that project, or issue UID) or `session`
 (the exact, case-sensitive `session_id`). Encode `#` as `%23` in a query.
@@ -390,6 +390,14 @@ Starting in API `0.69.0`, a successful close can include
 `parent_ready`, an issue reference for an open parent with no open children.
 The field is omitted for retries, dry runs, unchanged closes, inaccessible
 parents, and when the advisory lookup fails.
+
+Closing an issue as a duplicate or superseded, or
+previewing that close with `dry_run`, can include `successor` and `unblocked`.
+`successor` is an issue reference for the replacement, which is still open.
+`unblocked` lists references for the other open issues left with no open blocker.
+The two fields always appear together. They are omitted for retries, unchanged
+closes, and inaccessible issues, and when no issue is left without an open
+blocker or the advisory lookup fails.
 
 Starting in API `0.156.0`, a successful issue PATCH can include
 `blocking_cycles`, which lists cycles of open issues completed by newly added
@@ -593,7 +601,8 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.157.0` | Close audit rows include recorded transcripts and accept `issue` and `session` filters. |
+| `0.158.0` | Close audit rows include recorded transcripts and accept `issue` and `session` filters. |
+| `0.157.0` | Claim the next ready issue in one request. See [Claim the next ready issue](#claim-the-next-ready-issue). |
 | `0.156.0` | Issue edits can report open blocking cycles through newly added links in `blocking_cycles`. |
 | `0.155.0` | Filter issue references by status before applying the result limit. |
 | `0.154.0` | Filter event polls and streams by repeatable `type` and `exclude_type` prefixes. Older daemons ignore these parameters. See [Event type filters](#event-type-filters). |
@@ -1059,6 +1068,39 @@ To fetch the highest-priority due issue, combine `sort=priority` with
 `limit=1`. Parked issues do not count toward the limit. The CLI and MCP `next`
 check the API version first; against older daemons, they fall back to fetching
 the full queue and selecting on the client.
+
+## Claim the next ready issue
+
+`POST /api/v1/projects/{project_id}/ready/actions/claim` takes `ttl_seconds`
+(60 to 86400), optional `actor`, and optional `labels` and `exclude_labels`
+arrays. The daemon picks the highest-priority ready issue that has no owner and
+assigns it to the caller in one transaction, so two callers can't take the same
+issue.
+
+The response has three fields:
+
+- `issue` is the claimed issue, or `null` if no issue is ready.
+- `changed` is `true` if this request assigned the issue.
+- `held` is `true` if the issue is open, the caller's actor name owns it, and that
+  ownership hasn't expired. Start work only when it is `true`.
+
+To retry safely, send an `Idempotency-Key` header (up to 256 characters). Within
+a project, repeating a request with the same key returns the same issue, with
+its current details. If no issue was ready, the key stays unused and you can send
+it again. Purging the issue also removes its key, so the same key can then claim
+another issue.
+
+`held` compares actor names, not claims. A retry also reports `true` if the issue
+was released or expired and then claimed again under the same actor name. If
+concurrent runs need to tell their claims apart, use a different actor name for
+each run.
+
+The daemon returns HTTP 409 if:
+
+- the key was already used with a different actor or options
+- the issue claimed with the key was deleted or moved, or the caller can't
+  access it
+- the project is on a spoke; send the request to its hub
 
 ## Temporary assignments
 

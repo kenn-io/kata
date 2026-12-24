@@ -87,7 +87,7 @@ The sidebar lists **Inbox**, **Needs attention**, **Scheduled**, **Delegated**, 
   panel clears once the workspace has a task. A direct local session links a
   repository with **Add repository**, which opens the folder picker; other
   local pages show `kata init` to run in the repository's folder.
-  Choose **Bring in GitHub issues** and enter `owner/repo` to import open issues and keep them in sync. Kata uses a GitHub credential available to the daemon.
+  Choose **Bring in GitHub issues** and enter `owner/repo` to import open issues and keep them in sync. Kata uses a GitHub credential available to the daemon. If GitHub sync fails, the selected project's header shows **GitHub sync failed** until a sync succeeds; choose it to see the error and when the last successful sync ran.
   This is separate from `kata inbox`,
   which reads
   [attention requests](../reference/cli.md#teammate-requests) for an actor or
@@ -175,10 +175,11 @@ up to 20 from each project on this computer. Typing there widens the list to all
 projects (the All open view).
 
 Each task appears on one compact line with its title, project, due date,
-updated time, priority, owner, and labels. The short ID appears on hover with a
-copy button; focus a row and press `C` to copy it. Select **Due** to sort by
-deadline, and drag a column edge to adjust and save its width. Parent and child
-issues can be expanded inline.
+updated time, priority, owner, and labels. With a mouse, the short ID appears on
+hover with a copy button; on a touch screen, open the task to see its ID. Focus a
+row and press `C` to copy it. Select **Due** to sort by deadline, and drag a
+column edge to adjust and save its width. Parent and child issues can be expanded
+inline.
 In Today and Scheduled, select **Date** to sort each group by deadline.
 
 The optional **Blocked by** column is off by default. Turn it on in **Display**
@@ -190,10 +191,13 @@ left out, and the column hides at narrow list widths.
 
 At narrow window widths the task list stays primary: at 760px and below the menu button opens the sidebar
 in a drawer, and filter controls wrap to fit the list pane, including
-side-by-side detail layouts. On wider windows, drag the sidebar edge to resize
-it between 180px and 600px, or use the collapse button beside **New task** to
-fold it into a thin strip. Kata saves the width and collapsed state with your
-other browser preferences.
+side-by-side detail layouts. When a task list is 440px wide or less, on a phone
+or in a narrow side pane, it shows each task's project as its color without the
+name, hides the ID and owner columns, and keeps the other columns at fixed
+widths, so the title takes the remaining space.
+On wider windows, drag the sidebar edge to resize it between 180px and 600px, or
+use the collapse button beside **New task** to fold it into a thin strip. Kata
+saves the width and collapsed state with your other browser preferences.
 
 ## Work on a board
 

@@ -1146,9 +1146,10 @@ type ReadyOutput = issueListOutput[IssueSummary]
 
 // SearchHit adds relevance information to a compact issue.
 type SearchHit struct {
-	Issue     IssueReadSummary `json:"issue"`
-	Score     float64          `json:"score"`
-	MatchedIn []string         `json:"matched_in"`
+	Issue          IssueReadSummary         `json:"issue"`
+	Score          float64                  `json:"score"`
+	MatchedIn      []string                 `json:"matched_in"`
+	MatchedComment *generated.SearchComment `json:"matched_comment,omitempty"`
 }
 
 // SearchOutput reports the effective mode and any semantic fallback.

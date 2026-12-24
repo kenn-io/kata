@@ -120,7 +120,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.70.0
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -187,7 +187,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.70.0
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -316,7 +316,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.3.2
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.70.0
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -421,7 +421,7 @@ jobs:
         with:
           node-version: 26.12.1
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.70.0
 
       - name: Check Huma API conventions
         run: |
@@ -474,7 +474,7 @@ jobs:
             ./internal/jsonl
             ./internal/mcpevents
             ./internal/storageadmin
-            ./internal/testenv
+            ./internal/testenv/pgenv
             ./internal/vector
           # PostgreSQL tests in packages that are not in POSTGRES_PACKAGES. Prefer a test
           # package such as internal/daemon/storetest over a new name here.
@@ -625,7 +625,7 @@ jobs:
         with:
           node-version: 26.12.1
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.70.0
 
       # Exercise the declared minimum native APIs without running package scripts.
       - name: Install published native APIs
@@ -747,7 +747,7 @@ jobs:
         uses: actions/cache/restore@v6.1.0
         with: *linux-go-cache
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.70.0
 
       - name: Configure Docker Hub mirror
         uses: ./.github/actions/configure-docker-mirror
@@ -957,7 +957,7 @@ jobs:
           install: false
           env: false
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.70.0
 
       - name: Install mise tools
         env:

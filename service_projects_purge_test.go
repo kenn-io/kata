@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func purgeTestIssueStatus(t *testing.T, service *kata.Service, method string, projectID int64, suffix, body string) int {
@@ -99,7 +99,7 @@ func TestServicePurgeArchivedHubProject(t *testing.T) {
 func TestServicePostgresPurgeArchivedHubProject(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	service, err := kata.New(ctx, kata.Config{
 		DSN: dsn, Auth: kata.AuthConfig{TrustCallerAuthentication: true},

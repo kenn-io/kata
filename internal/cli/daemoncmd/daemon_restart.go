@@ -227,12 +227,17 @@ func withoutFlags(args, overrides []string) []string {
 func validateDaemonReplacement(ctx context.Context, executable string, flags []string) error {
 	ctx, cancel := context.WithTimeout(ctx, daemonReplacementCheckTimeout)
 	defer cancel()
-	command := exec.CommandContext(ctx, executable, daemonArgs(append(flags, "--check-startup")...)...) //nolint:gosec // selected installed executable with daemon-owned arguments
-	consolewindow.Hide(command)
-	if output, err := command.CombinedOutput(); err != nil {
+	if output, err := runReplacementCheck(ctx, executable, daemonArgs(append(flags, "--check-startup")...)); err != nil {
 		return fmt.Errorf("check replacement startup: %w: %s", err, output)
 	}
 	return nil
+}
+
+// runReplacementCheck is a variable so that a test can take the time of a slow start.
+var runReplacementCheck = func(ctx context.Context, executable string, args []string) ([]byte, error) {
+	command := exec.CommandContext(ctx, executable, args...) //nolint:gosec // selected installed executable with daemon-owned arguments
+	consolewindow.Hide(command)
+	return command.CombinedOutput()
 }
 
 type restartRequest struct {

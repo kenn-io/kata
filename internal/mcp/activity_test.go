@@ -223,7 +223,7 @@ func TestAuditClosesFiltersRequireDaemonAPI(t *testing.T) {
 				result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_audit_closes", Arguments: map[string]any{key: "abc4"}})
 				require.NoError(t, err)
 				require.True(t, result.IsError)
-				require.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, "requires daemon API 0.157.0 or newer")
+				require.Contains(t, result.Content[0].(*sdkmcp.TextContent).Text, "requires daemon API 0.158.0 or newer")
 			}
 		})
 	}
