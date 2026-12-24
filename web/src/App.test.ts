@@ -7001,8 +7001,6 @@ describe('App', () => {
   it('looks up a pasted task ID or qualified ID exactly in the close target', async () => {
     history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
     const uid = '01JB3Z6V2K8M4Q9T1X5W7Y0RNA'
-    const missing = '01JB3Z6V2K8M4Q9T1X5W7Y0RNB'
-    const broken = '01JB3Z6V2K8M4Q9T1X5W7Y0RNC'
     const match = (shortID: string, title: string) => ({
       issues: [
         {
@@ -7019,19 +7017,31 @@ describe('App', () => {
       owners: [],
       projects: [],
     })
+    const found: Record<string, string> = {
+      bbbb: uid,
+      'demo#bbbb': uid,
+      [uid.toLowerCase()]: uid,
+    }
+    const projects = new Set<string | null>()
+    const limits = new Set<string | null>()
     stubShortLink(
-      (target) =>
-        target.searchParams.get('ref') === 'demo#bbbb'
-          ? Response.json({ issue: { uid, project_uid: 'project-b' } })
-          : Response.json({}, { status: 404 }),
+      (target) => {
+        const ref = target.searchParams.get('ref') ?? ''
+        projects.add(target.searchParams.get('project'))
+        if (found[ref])
+          return Response.json({ issue: { uid: found[ref], project_uid: 'project-b' } })
+        const status = ref === 'broken' ? 500 : ref === 'older' ? 422 : 404
+        return Response.json({}, { status })
+      },
       daemonRoster(),
       snapshot(),
       (target) => {
-        const issueUID = target.searchParams.get('issue_uid')
-        if (issueUID === uid) return Response.json(match('bbbb', 'Login fails on retry'))
-        if (issueUID === missing) return Response.json({}, { status: 404 })
-        if (issueUID === broken) return Response.json({}, { status: 500 })
-        return Response.json(match('bbxx', `Text match for ${target.searchParams.get('q')}`))
+        limits.add(target.searchParams.get('limit'))
+        if (target.searchParams.get('issue_uid') === uid)
+          return Response.json(match('bbbb', 'Login fails on retry'))
+        const q = target.searchParams.get('q')
+        if (q === 'nothing') return Response.json({ issues: [] })
+        return Response.json(match('bbxx', `Text match for ${q}`))
       },
     )
     render(App)
@@ -7044,16 +7054,24 @@ describe('App', () => {
         target: { value },
       })
 
-    await paste(uid.toLowerCase())
-    await within(dialog).findByRole('option', { name: /Login fails on retry/ })
-    await paste(missing)
-    await within(dialog).findByText('No matching tasks')
-    await paste(broken)
-    await within(dialog).findByRole('alert')
-    await paste('demo#bbbb')
-    await within(dialog).findByRole('option', { name: /Login fails on retry/ })
+    const exact = () => within(dialog).findByRole('option', { name: /Login fails on retry/ })
+    const text = (query: string) =>
+      within(dialog).findByRole('option', { name: new RegExp(`Text match for ${query}`) })
+
+    for (const pasted of [uid.toLowerCase(), 'demo#bbbb', 'bbbb']) {
+      await paste(pasted)
+      await exact()
+      await paste('nothing')
+      await within(dialog).findByText('No matching tasks')
+    }
     await paste('demo#bb')
-    await within(dialog).findByRole('option', { name: /Text match for demo#bb/ })
+    await text('demo#bb')
+    await paste('older')
+    await text('older')
+    await paste('broken')
+    await within(dialog).findByRole('alert')
+    expect([...projects]).toEqual(['example-project'])
+    expect([...limits]).toEqual(['200'])
   })
 
   it('replaces the shell with a visible version mismatch after guarded recovery fails', async () => {

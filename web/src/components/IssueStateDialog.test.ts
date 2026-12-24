@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { tick } from 'svelte'
 import type { KataTaskDetail } from '../lib/kata/types'
 
 import IssueStateDialog from './IssueStateDialog.svelte'
@@ -31,7 +32,7 @@ function makeIssue(status: 'open' | 'closed' = 'open'): KataTaskDetail {
 
 const targetNote = 'The same work is already tracked by the referenced example issue.'
 
-function target(shortID: string, title: string) {
+function target(shortID: string, title: string, status = 'open') {
   return {
     uid: `uid-${shortID}`,
     qualified_id: `demo#${shortID}`,
@@ -39,7 +40,7 @@ function target(shortID: string, title: string) {
     project_uid: 'project-1',
     project_name: 'demo',
     title,
-    status: 'open',
+    status,
   }
 }
 
@@ -375,6 +376,23 @@ describe('IssueStateDialog', () => {
     })
   })
 
+  it('names the project of other-project tasks, marks closed ones, and stops at close', async () => {
+    const searchReferences = vi.fn(async () => [
+      target('bbbb', 'Login fails on retry', 'closed'),
+      { ...target('cccc', 'Retry never ends'), project_name: 'other', qualified_id: 'other#cccc' },
+    ])
+    const { dialog, search } = await openTargetPicker(searchReferences)
+    const rows = await within(dialog).findAllByRole('option')
+    expect(rows.map((row) => row.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+      'Login fails on retry #bbbb · closed',
+      'Retry never ends other#cccc',
+    ])
+    await fireEvent.keyDown(search(), { key: 'Escape' })
+    await tick()
+
+    expect(searchReferences).toHaveBeenCalledTimes(1)
+  })
+
   it('retries a failed search from the list without leaving the form', async () => {
     const searchReferences = vi.fn(async () => [target('bbbb', 'Login fails on retry')])
     searchReferences.mockRejectedValueOnce(new Error('offline'))
@@ -385,7 +403,10 @@ describe('IssueStateDialog', () => {
     await fireEvent.keyDown(search(), { key: 'Enter' })
 
     await within(dialog).findByRole('option', { name: /Login fails on retry/ })
-    expect(searchReferences.mock.calls).toEqual([[''], ['']])
+    expect(searchReferences.mock.calls).toEqual([
+      ['', 'demo'],
+      ['', 'demo'],
+    ])
     expect(within(dialog).queryByRole('alert')).toBeNull()
   })
 
