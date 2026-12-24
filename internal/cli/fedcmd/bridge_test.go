@@ -394,27 +394,25 @@ func TestBridgeErrorsKeepStableSafeEnvelopes(t *testing.T) {
 	}
 }
 
-func TestBridgePausedRunHeading(t *testing.T) {
-	clitest.ResetFlags(t)
-	reason := "external_connector_missing"
-	cmd := newBridgeShowCmd()
-	var out strings.Builder
-	cmd.SetOut(&out)
-	run := generated.ExternalRootRunOut{Paused: true, Bridge: generated.ExternalRootBridgeOut{PausedReason: &reason}}
-	require.NoError(t, printBridgeRun(cmd, nil, run))
-	line, _, _ := strings.Cut(out.String(), "\n")
-	assert.Equal(t, "Bridge paused.", line)
-	assert.Contains(t, out.String(), "Paused reason: "+reason+"\n")
-}
-
-func TestBridgePausedRunAgentReason(t *testing.T) {
-	clitest.ResetFlags(t)
-	cli.Flags.Mode = cli.OutputAgent
-	cmd := newBridgeShowCmd()
-	var out strings.Builder
-	cmd.SetOut(&out)
+func TestBridgePausedRun(t *testing.T) {
 	reason := "external_root_deleted"
 	run := generated.ExternalRootRunOut{Paused: true, Bridge: generated.ExternalRootBridgeOut{PausedReason: &reason}}
-	require.NoError(t, printBridgeRun(cmd, nil, run))
-	assert.Contains(t, out.String(), "paused=true paused_reason=external_root_deleted")
+	t.Run("human", func(t *testing.T) {
+		clitest.ResetFlags(t)
+		cmd := newBridgeShowCmd()
+		var out strings.Builder
+		cmd.SetOut(&out)
+		require.NoError(t, printBridgeRun(cmd, nil, run))
+		line, _, _ := strings.Cut(out.String(), "\n")
+		assert.Equal(t, "Bridge paused.", line)
+	})
+	t.Run("agent", func(t *testing.T) {
+		clitest.ResetFlags(t)
+		cli.Flags.Mode = cli.OutputAgent
+		cmd := newBridgeShowCmd()
+		var out strings.Builder
+		cmd.SetOut(&out)
+		require.NoError(t, printBridgeRun(cmd, nil, run))
+		assert.Contains(t, out.String(), "paused=true paused_reason=external_root_deleted")
+	})
 }

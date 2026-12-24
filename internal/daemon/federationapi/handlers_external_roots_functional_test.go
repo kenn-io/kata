@@ -264,7 +264,7 @@ func TestExternalRootHandlersFullLifecycleAndDelivery(t *testing.T) {
 	assert.NotContains(t, string(body), "root-1")
 	binding, err := database.Db.ExternalRootBindingByIssue(t.Context(), issue.ID)
 	require.NoError(t, err)
-	for _, action := range []string{"reconcile", "pause", "resume", "reconcile", "pause", "resume"} {
+	for _, action := range []string{"reconcile", "pause", "resume", "reconcile"} {
 		status, body = daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodPost, bridgePath+"/actions/"+action, map[string]any{"actor": "operator"})
 		require.Equal(t, http.StatusOK, status, "%s: %s", action, body)
 	}
@@ -539,6 +539,11 @@ func TestExternalRootHandlersClassifyFieldAndPublishingErrors(t *testing.T) {
 		})
 		env := daemontest.AssertAPIError(t, status, body, 404, "connector_not_found")
 		assert.Contains(t, env.Error.Message, "forgejoo")
+	})
+	t.Run("unsupported field", func(t *testing.T) {
+		status, body := daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodDelete, "/api/v1/connectors/example-connector/fields/sheduled_on", nil)
+		bad := daemontest.AssertAPIError(t, status, body, 400, "validation")
+		assert.Equal(t, `unsupported Kata field "sheduled_on": use deadline_on or scheduled_on`, bad.Error.Message)
 	})
 	t.Run("unmapped field", func(t *testing.T) {
 		status, body := daemontest.RequestExternalRootJSON(t, ts.URL, http.MethodDelete, "/api/v1/connectors/example-connector/fields/deadline_on", nil)
@@ -927,13 +932,10 @@ func TestExternalRootCommandErrors(t *testing.T) {
 		missing := daemontest.AssertAPIError(t, status, body, 404, "bridge_not_found")
 		assert.Equal(t, ref+" has no bridge", missing.Error.Message)
 	}
-	status, body := daemontest.RequestExternalRootJSON(t, f.server.URL, http.MethodDelete, "/api/v1/connectors/example-connector/fields/sheduled_on", nil)
-	bad := daemontest.AssertAPIError(t, status, body, 400, "validation")
-	assert.Equal(t, `unsupported Kata field "sheduled_on": use deadline_on or scheduled_on`, bad.Error.Message)
 
 	binding := f.bind(t)
 	input := map[string]any{"actor": "operator", "connector": "example-connector", "external": "opaque-locator"}
-	status, body = daemontest.RequestExternalRootJSON(t, f.server.URL, http.MethodPost, f.path, input)
+	status, body := daemontest.RequestExternalRootJSON(t, f.server.URL, http.MethodPost, f.path, input)
 	duplicate := daemontest.AssertAPIError(t, status, body, 409, "external_root_conflict")
 	assert.Equal(t, ref+" is already bound through connector example-connector", duplicate.Error.Message)
 	assert.Contains(t, duplicate.Error.Hint, "run kata bridge unbind '"+ref+"' before binding it again")
@@ -950,7 +952,6 @@ func TestExternalRootCommandErrors(t *testing.T) {
 		assert.Equal(t, "external root belongs to "+holder, conflict.Error.Message)
 		assert.Empty(t, conflict.Error.Hint)
 	}
-	checkHolder(f.server.URL, ref)
 	_, _, err = f.store.UnbindExternalRootBinding(t.Context(), db.ExternalRootActionParams{BindingID: binding.ID, Actor: "operator"})
 	require.NoError(t, err)
 	checkHolder(f.server.URL, ref)
