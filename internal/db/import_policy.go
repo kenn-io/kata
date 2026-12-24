@@ -89,6 +89,7 @@ func ValidateImportBatch(params ImportBatchParams) error {
 	return nil
 }
 
+// ImportStatusPlan specifies whether to save a provider observation, apply its status, or clear the issue's close details.
 type ImportStatusPlan struct {
 	Save       bool
 	Apply      bool
