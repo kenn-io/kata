@@ -16,9 +16,12 @@ func FormatInboxReply(value Value, handle string) Value {
 		if handle == "" {
 			handle = value.Re
 		}
-		note := "latest: " + value.Kind + " " + handle + " by " + Address(value.From, value.Teammate)
-		if !strings.HasPrefix(value.Message, "latest: ") {
+		by := " by " + Address(value.From, value.Teammate)
+		note := "latest: " + value.Kind + " " + handle + by
+		if !strings.HasPrefix(value.Message, "latest: "+value.Kind) {
 			note += ": " + value.Message
+		} else if _, text, found := strings.Cut(value.Message, by+": "); found {
+			note += ": " + text
 		}
 		value.Message = note
 	}
