@@ -33,6 +33,9 @@ To choose the name yourself, pass `--project`:
 kata init --project product
 ```
 
+The name can't contain `#`, which separates project and issue in references such
+as `product#abc4`.
+
 Repositories already sharing a project stay shared, even when their paths differ. To split one off, run
 `kata init --project <new-name> --replace --reassign` in it; existing tasks stay
 in the old project.
@@ -41,8 +44,9 @@ Kata matches remote URLs by their text, so a clone of the same repository under
 another URL, such as Azure DevOps SSH instead of HTTPS, can get its own project;
 commit `.kata.toml` or pass `--project` to keep one.
 
-The remote path can contain `~` and letters from any script, such as
-`git@git.sr.ht:~someone/tool`. A shared daemon must run a Kata version that
+The remote path can contain `~`, `&`, parentheses, and letters from any script,
+such as `git@git.sr.ht:~someone/tool` or an Azure DevOps project named `R&D` or
+`Web (Legacy)`. A shared daemon must run a Kata version that
 accepts them too; an older one reports `identity contains disallowed characters`.
 
 `kata init` writes `.kata.toml` and makes sure `.kata.local.toml` is ignored.
