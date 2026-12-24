@@ -523,6 +523,18 @@ describe('IssueDetail', () => {
     expect(within(dialog).getByLabelText<HTMLTextAreaElement>('Metadata').value).toBe('')
   })
 
+  it('prefills only the checklist with every item unticked', async () => {
+    const item = { id: 'build', text: 'Build', done: true }
+    renderDetail({
+      issue: makeIssue({ metadata: { checklist: [item], area: 'work' } }),
+      selectedRecurrences: [],
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Repeats…' }))
+    const dialog = screen.getByRole('dialog')
+    const metadata = within(dialog).getByLabelText<HTMLTextAreaElement>('Metadata')
+    expect(JSON.parse(metadata.value)).toEqual({ checklist: [{ ...item, done: false }] })
+  })
+
   it('shows only the attached rule in the Repeats row', async () => {
     const recurrence = {
       id: 1,
