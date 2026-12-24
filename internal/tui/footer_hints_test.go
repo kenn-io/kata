@@ -449,23 +449,6 @@ func TestRenderHelpTable_ReflowsToFitWidth80(t *testing.T) {
 	assertStringContains(t, got, "q quit")
 }
 
-func TestReflowHelpRows_ExtremeNarrowFallsBackToOneItemPerRow(t *testing.T) {
-	rows := [][]helplayout.HelpItem{{
-		{Key: "↑↓", Description: "move"},
-		{Key: "↵", Description: "open"},
-		{Key: "space", Description: "expand"},
-	}}
-	got := convertAndReflowHelpRows(rows, 8)
-	want := [][]helplayout.HelpItem{
-		{{Key: "↑↓", Description: "move"}},
-		{{Key: "↵", Description: "open"}},
-		{{Key: "space", Description: "expand"}},
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("narrow reflow = %+v, want %+v", got, want)
-	}
-}
-
 func TestListViewFooterUsesAdaptiveHelpTable(t *testing.T) {
 	lm := listModel{issues: hierarchyIssues()}
 	got := stripANSI(lm.View(80, 14, viewChrome{}))

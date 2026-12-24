@@ -98,11 +98,12 @@ The sidebar lists **Inbox**, **Needs attention**, **Scheduled**, **Delegated**, 
 - **Delegated** groups open teammate work by its `author/teammate` attribution.
 - **All open** and **Logbook** are bookmarkable views for
   active and completed work. Logbook starts with the 100 most recently closed
-  tasks. Choose **Show more** to load another 100 at a time. After 1,000,
+  tasks. It always lists the last one closed first, under a heading for each
+  day, and can't be re-sorted. Choose **Show more** to
+  load another 100 at a time. After 1,000,
   choose **Load all** to reach the rest of the matching history.
   Open an older child directly from its parent's **Child** links in the detail
-  panel. To expand it inline, use **Show more** or **Load all** until both rows
-  are loaded in the same group.
+  panel. A loaded subtask has its own row in Logbook.
 - **Projects.** Project entries scope the collection to one project, and
   projects without an `area` appear under **Projects**. Select **New project**
   to create a daemon project without changing any workspace files. In a direct
@@ -161,6 +162,12 @@ remove individually. Project lists already have a fixed project, so their
 Filter menu omits Project. The **Display** menu controls which columns appear
 and whether an issue opens beside or below the list. Collection, scope, filter,
 and selected-issue state stays in the URL, so you can bookmark the current view.
+
+Search lists tasks that have every word you type in the title, description,
+short ID, or comments, in any order and in capital or small letters. You may
+need to type a Greek word ending in sigma in the same case as the task's text.
+On PostgreSQL, ignoring case for non-English letters needs a database with a
+UTF-8 locale.
 
 With **Search by meaning** on, when the words you type in this computer's
 browser match no task, the search box lists tasks that match what you describe,
@@ -312,6 +319,11 @@ linked issue references open the referenced issue. The panel also supports:
 
 The project header lists its repeating tasks. Open the count to edit a rule or
 select **Stop repeating**. Tasks the rule already created stay in the project.
+
+Kata creates the next task only when you complete the latest one as **Done**.
+If you choose another reason, such as **Won't do**, no next task appears, and
+**Repeats** on that task says the series has stopped. To continue, reopen the
+task and complete it as **Done**.
 
 When a close saves a
 [closing-session reference](../reference/configuration.md#closing-session-transcripts),

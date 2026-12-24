@@ -37,7 +37,7 @@ func TestPublishRoundTrip(t *testing.T) {
 	})
 	adapter := NewAdapter(store, client)
 
-	native, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: b.ProjectID, Title: "Native", Body: "Body", Author: "worker"})
+	native, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: b.ProjectID, Title: "Native", Body: "Body", Author: "worker", Priority: new(int64(1)), Owner: new("alice")})
 	require.NoError(t, err)
 	now := time.Now().UTC()
 	publisher := issuesync.NewPublisher(issuesync.PublisherConfig{Store: store, Adapter: adapter, Clock: func() time.Time { return now }})
@@ -68,4 +68,6 @@ func TestPublishRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, native.UID, updated.UID)
 	require.Contains(t, updated.Title, "Upstream edit")
+	require.Equal(t, native.Priority, updated.Priority)
+	require.Equal(t, native.Owner, updated.Owner)
 }
