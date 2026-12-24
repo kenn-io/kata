@@ -15,12 +15,12 @@
     label: string
     icon?: Snippet | undefined
     title: string
-    open: boolean
     busy?: boolean
     children: Snippet
   }
-  let { tone, label, icon, title, open = $bindable(), busy, children }: Props = $props()
+  let { tone, label, icon, title, busy, children }: Props = $props()
 
+  let open = $state(false)
   // The chip's host: placement measures it, and Escape focuses its button.
   let trigger = $state<HTMLDivElement>()
   let panel = $state<HTMLDivElement>()

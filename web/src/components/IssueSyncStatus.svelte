@@ -14,7 +14,6 @@
   let { projectID, projectName, refreshGeneration = 0 }: Props = $props()
 
   let status = $state<IssueSyncStatusOut>()
-  let open = $state(false)
   let failing = $derived(Boolean(status?.enabled && status.last_error))
 
   async function read(signal: AbortSignal): Promise<void> {
@@ -25,7 +24,6 @@
       )
       if (result.status !== 200 || signal.aborted) return
       status = result.data.status
-      if (!failing) open = false
     } catch {
       // A read that fails says nothing about the sync; the next one asks again.
     }
@@ -42,7 +40,7 @@
 {#snippet icon()}<CircleAlertIcon size={14} aria-hidden="true" />{/snippet}
 
 {#if status && failing}
-  <SyncChip tone="danger" label="GitHub sync failed" title="GitHub sync" {icon} bind:open>
+  <SyncChip tone="danger" label="GitHub sync failed" title="GitHub sync" {icon}>
     <strong class="sync-panel-title"
       ><span class="project-mark" style:background={markColor(projectName)}></span>GitHub sync</strong
     >

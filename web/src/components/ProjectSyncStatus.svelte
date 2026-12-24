@@ -36,7 +36,6 @@
   })
 
   let shell = $state<'bash' | 'powershell'>('bash')
-  let open = $state(false)
   // The runner holds off contacting the hub; a disabled project has no runner.
   let held = $derived(status?.enabled ? status.sync_retry : undefined)
   let tone = $derived.by<'danger' | 'warning' | 'neutral'>(() => {
@@ -199,7 +198,6 @@
         if (found && found.role !== 'hub' && found.role !== 'spoke' && found.role !== 'standalone')
           throw new Error()
         status = found?.role === 'hub' || found?.role === 'spoke' ? found : undefined
-        if (!status) open = false
         error = false
       } catch {
         if (!abort.signal.aborted && !disposed) {
@@ -241,7 +239,6 @@
     title="Project sync"
     busy={reading}
     icon={tone === 'neutral' ? undefined : toneIcon}
-    bind:open
   >
     <header class="sync-panel-header">
       <strong class="sync-panel-title"
