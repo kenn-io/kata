@@ -782,7 +782,7 @@ missing one. For the reported endpoints and token-file paths, see
 
 ## Issue lifecycle
 
-Create:
+### Create
 
 ```sh
 kata create <title> \
@@ -922,7 +922,7 @@ retrying a request with a value that is now invalid, such as
 original issue before trying again. Changing or removing the value changes
 the request and can cause `idempotency_mismatch`.
 
-List and inspect:
+### List and inspect
 
 ```sh
 kata list [--status open|closed|all] [--sort oldest|created] [--limit N]
@@ -1156,14 +1156,16 @@ On PostgreSQL, a part of a path or dotted name may not be found after 256 occurr
 
 On PostgreSQL, only words in the first 100,000 characters of a close message are guaranteed to match.
 
-Lexical search finds Chinese, Japanese, and Korean words inside unspaced text:
-`kata search 登录` finds `修复登录页面崩溃问题`. These limits apply:
+Lexical search finds Chinese, Japanese, Korean, Thai, Lao, Khmer, and Burmese
+words, and words with full-width digits, inside unspaced text: `kata search 登录`
+finds `修复登录页面崩溃问题`. These limits apply:
 
 - An English word joined to such text isn't found on its own. `API超时` and
   `超时` find `修复API超时`, but `API` doesn't.
 - In a query word that contains such text, commas, semicolons, and Chinese or
   Japanese sentence punctuation separate words. `注册，api` searches for `注册`
-  and the whole word `api`. The comma in `1,000元` doesn't separate it.
+  and the whole word `api`. Khmer (`។`, `៕`) and Burmese (`၊`, `။`) punctuation
+  also separates words. The comma in `1,000元` doesn't separate it.
 - Quotes, brackets, and closing punctuation around a query word are ignored.
   Other punctuation must match as typed within unspaced text: `C#中` finds
   `学习C#中文`. Between separate words it is ignored, so
@@ -1250,7 +1252,7 @@ requires API 0.21.0 or newer. Against an older daemon, the command fails before
 running the query with `daemon_api_too_old` and an upgrade message. See
 [HTTP API compatibility](http-api.md#detecting-the-api-version).
 
-Edit:
+### Edit
 
 ```sh
 kata edit <issue-ref> \
@@ -1288,7 +1290,7 @@ ULID. Adding a link to an archived project fails with a hint to unarchive the
 project first. The `--remove-*` flags work against archived or soft-deleted
 peers.
 
-Move between projects:
+### Move between projects
 
 ```sh
 kata move <issue-ref> <project> [--single] [--dry-run] [--comment TEXT]
@@ -3174,9 +3176,9 @@ TUI cannot read the jobs, it reopens the issue without a prompt.
 In the issue list or detail view, press `u` to undo the latest eligible issue
 edit from this TUI session. Repeated presses walk back through up to 20 edits,
 including close, reopen, owner, priority, label, body, dates, delete, and newly
-added parent, blocker, or related links. Undo follows the recorded issue across
-navigation and projects rather than targeting whichever row is currently
-selected. It makes a new attributed change, so the original audit event remains.
+added parent, blocker, or related links. Undoing a parent swap restores the
+previous parent. Undo follows the recorded issue across navigation and projects
+rather than targeting whichever row is currently selected. It makes a new attributed change, so the original audit event remains.
 Undoing a reopen may open the normal completion form when the daemon requires
 evidence. There is no redo. If you undo by mistake, repeat the action manually.
 Issue edits run one at a time, and quick successive edits wait for the current

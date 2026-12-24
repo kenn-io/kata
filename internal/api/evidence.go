@@ -32,7 +32,7 @@ const (
 
 // Evidence is a typed-union element of the close action's evidence array.
 // Only the fields appropriate to Type are populated; per-reason validation
-// in internal/daemon/close_validation.go enforces shape.
+// in internal/daemon/issueapi/close_validation.go enforces shape.
 type Evidence struct {
 	Type EvidenceType        `json:"type"`
 	File *db.FileEvidenceRef `json:"file,omitempty"`

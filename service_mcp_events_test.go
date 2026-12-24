@@ -23,7 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/mcpevents"
 	"go.kenn.io/kata/internal/notification"
@@ -205,7 +205,7 @@ func TestServiceMCPEventsDeliversUnderTheWorkerTransactionFence(t *testing.T) {
 	// cannot satisfy the context observations on its claim and delivery writes.
 	observed := &eventsWorkerContextStore{Storage: service.store}
 	service.mcpEvents = newMCPEventsService(t.Context(), MCPEventsConfig{Enabled: true, Key: key},
-		daemon.ServerConfig{DB: observed, Auth: config.AuthConfig{Token: embeddedEventsToken}},
+		httpd.Config{DB: observed, Auth: config.AuthConfig{Token: embeddedEventsToken}},
 		service.broadcaster, receiver.webhook, service.logger)
 	require.True(t, service.mcpEvents.Availability().Enabled, service.mcpEvents.Availability().Reason)
 
@@ -318,15 +318,15 @@ func TestMCPEventsHostLeaseAdapterPreservesErrorIdentity(t *testing.T) {
 			adapter := hostAccessControllerAdapter{controller: eventsLeaseController{
 				lease: eventsAccessLease(func(context.Context) error { return tc.leaseErr }),
 			}}
-			decision, err := adapter.Authorize(t.Context(), daemon.HostAccessRequest{})
+			decision, err := adapter.Authorize(t.Context(), httpd.HostAccessRequest{})
 			require.NoError(t, err)
 			require.NotNil(t, decision.Revalidate)
 			err = decision.Revalidate(t.Context())
 			assert.ErrorIs(t, err, tc.leaseErr)
 			if tc.denied {
-				assert.ErrorIs(t, err, daemon.ErrHostAccessDenied)
+				assert.ErrorIs(t, err, httpd.ErrHostAccessDenied)
 			} else {
-				assert.NotErrorIs(t, err, daemon.ErrHostAccessDenied)
+				assert.NotErrorIs(t, err, httpd.ErrHostAccessDenied)
 			}
 		})
 	}

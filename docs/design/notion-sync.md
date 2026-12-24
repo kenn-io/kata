@@ -70,7 +70,7 @@ adapter interface, not a registration framework.
 
 `internal/notionsync` owns canonical config, Notion reads, property resolution,
 mapping, and safe error translation. Both the CLI-started daemon
-(`cmd/kata/daemon_cmd.go`) and embedded service (`service.go`) install scheduled
+(`internal/cli/daemoncmd/daemon_cmd.go`) and embedded service (`service.go`) install scheduled
 Notion runs. HTTP/manual and scheduled runners share their daemon's progress
 tracker and credential-aware HTTP client. Both entry points retain activity
 admission, event forking, shutdown cancellation, and shared scheduled/manual
