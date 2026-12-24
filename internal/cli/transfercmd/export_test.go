@@ -87,23 +87,22 @@ func TestExportRejectsSourceDatabase(t *testing.T) {
 	t.Chdir(home)
 	path := filepath.Join(home, "kata.db")
 	d := realdaemon.OpenKataTestDB(t, path)
-	project, err := d.CreateProject(t.Context(), "example")
+	_, err := d.CreateProject(t.Context(), "example")
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 	before, err := os.ReadFile(path)
 	require.NoError(t, err)
 
-	_, err = realdaemon.RunCmdOutput(t, nil, "export", "--output", "kata.db")
-	ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
-	assert.Contains(t, ce.Message, "source database")
+	for _, output := range []string{"kata.db", "kata.db-wal", "kata.db-shm", "kata.db-journal"} {
+		t.Run(output, func(t *testing.T) {
+			_, err := realdaemon.RunCmdOutput(t, nil, "export", "--output", output)
+			ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
+			assert.Contains(t, ce.Message, "source database")
+		})
+	}
 	after, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
-	d = realdaemon.OpenKataTestDB(t, path)
-	defer d.Close()
-	got, err := d.ProjectByName(t.Context(), project.Name)
-	require.NoError(t, err)
-	assert.Equal(t, project.ID, got.ID)
 }
 
 func TestExportWritesJSONLToOutput(t *testing.T) {

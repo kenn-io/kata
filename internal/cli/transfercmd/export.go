@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -72,16 +73,26 @@ Export refuses --daemon, workspace profiles, and remote daemon targets.`,
 			}
 			defer func() { _ = d.Close() }()
 			if backend, _ := storeopen.BackendForDSN(dbPath); backend == storeopen.BackendSQLite {
-				source, err := os.Stat(d.Path())
+				sourcePath, err := filepath.Abs(d.Path())
 				if err != nil {
-					return fmt.Errorf("inspect source database: %w", err)
+					return fmt.Errorf("resolve source database: %w", err)
+				}
+				outputPath, err := filepath.Abs(output)
+				if err != nil {
+					return fmt.Errorf("resolve export output: %w", err)
 				}
 				target, err := os.Stat(output)
 				if err != nil && !errors.Is(err, os.ErrNotExist) {
 					return fmt.Errorf("inspect export output: %w", err)
 				}
-				if os.SameFile(source, target) {
-					return &cli.Error{Message: fmt.Sprintf("--output %s is the source database; choose another path", output), Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+				for _, path := range append(sqliteFileSetPaths(sourcePath), sourcePath+"-journal") {
+					source, err := os.Stat(path)
+					if err != nil && !errors.Is(err, os.ErrNotExist) {
+						return fmt.Errorf("inspect source database: %w", err)
+					}
+					if outputPath == path || os.SameFile(source, target) {
+						return &cli.Error{Message: fmt.Sprintf("--output %s is the source database; choose another path", output), Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+					}
 				}
 			}
 			projectID, err = resolveExportProject(ctx, d, projectID)
