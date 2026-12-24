@@ -244,6 +244,9 @@ test.describe('on a phone', () => {
     await page.goto(`${kata.origin}/kata?view=all-open`)
     await expectPriorityOnScreen()
     await expect(row.locator('.cell-id')).toBeVisible()
+    // The Owner column is hidden here, so the sort is named beside Title.
+    await expect(page.locator('.sort-hint')).toBeVisible()
+    await expect(page.locator('.sort-hint')).toContainText('Sorted by Owner, A to Z')
     expect((await row.locator('.title-text').boundingBox())!.width).toBeGreaterThanOrEqual(60)
     await page.evaluate(() => localStorage.clear())
 

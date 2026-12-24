@@ -1328,19 +1328,23 @@
                 {/if}
               </button>
             {/if}
-            {#if effectiveSort?.key === 'updated'}
-              <!-- Names the order when a narrow list hides the Updated column. -->
-              <span class="sort-hint">
-                <span aria-hidden="true">Updated</span>
-                {#if effectiveSort.direction === 'asc'}
+            {#if effectiveSort?.key === 'updated' || effectiveSort?.key === 'owner'}
+              {@const byOwner = effectiveSort.key === 'owner'}
+              {@const ascending = effectiveSort.direction === 'asc'}
+              <!-- Names the order when a narrow list hides the sorted column. -->
+              <span class="sort-hint" class:sort-hint--owner={byOwner}>
+                <span aria-hidden="true">{byOwner ? 'Owner' : 'Updated'}</span>
+                {#if ascending}
                   <ChevronUpIcon size={11} strokeWidth={2} aria-hidden="true" />
                 {:else}
                   <ChevronDownIcon size={11} strokeWidth={2} aria-hidden="true" />
                 {/if}
                 <span class="kit-sr-only">
-                  Sorted by Updated, {effectiveSort.direction === 'asc'
-                    ? 'oldest first'
-                    : 'newest first'}
+                  {#if byOwner}
+                    Sorted by Owner, {ascending ? 'A to Z' : 'Z to A'}
+                  {:else}
+                    Sorted by Updated, {ascending ? 'oldest first' : 'newest first'}
+                  {/if}
                 </span>
               </span>
             {/if}
@@ -2380,7 +2384,8 @@
       display: none;
     }
 
-    .sort-hint {
+    /* The Owner column is still showing at this width. */
+    .sort-hint:not(.sort-hint--owner) {
       display: inline-flex;
     }
 
@@ -2398,6 +2403,10 @@
     .cell-owner,
     .column-resize {
       display: none;
+    }
+
+    .sort-hint--owner {
+      display: inline-flex;
     }
 
     .column-heading-project {
