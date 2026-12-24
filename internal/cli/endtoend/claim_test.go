@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/realdaemon"
 )
@@ -52,6 +53,42 @@ func TestClaim_TTLAssignsUntilDaemonDeadline(t *testing.T) {
 				before.Add(ttl).Truncate(time.Millisecond), after.Add(ttl))
 		})
 	}
+}
+
+func TestClaim_AgentGuardedConflict(t *testing.T) {
+	env, dir := realdaemon.SetupCLIEnv(t)
+	pid := clitest.ResolvePIDViaHTTP(t, env.URL, dir)
+	issue := realdaemon.CreateIssueViaHTTPFull(t, env, dir, "guarded timed claim")
+	realdaemon.RunCLIAs(t, env, dir, "alice", "claim", issue.ShortID, "--ttl", "5m")
+	stored := mustGetIssueViaHTTP(t, env.URL, pid, issue.ShortID)
+	require.NotNil(t, stored.AssignmentExpiresOn)
+
+	ctx := clitest.ContextWithBaseURL(t.Context(), env.URL)
+	for _, tc := range []struct{ actor, hint string }{
+		{"bob", "choose another issue or check kata status <ref>"},
+		{"alice", "choose another issue; if this session made the claim, omit --if-unowned and pass --ttl to renew it"},
+	} {
+		t.Run(tc.actor, func(t *testing.T) {
+			_, stderr, err := clitest.ExecuteRootCapture(t, ctx, "--workspace", dir, "--agent",
+				"--as", tc.actor, "claim", issue.ShortID, "--if-unowned", "--ttl", "5m")
+			_ = clitest.RequireCLIError(t, err, cli.ExitConflict)
+			assert.Contains(t, stderr, "already assigned to alice until "+stored.AssignmentExpiresOn.Format(time.RFC3339Nano))
+			assert.Contains(t, stderr, "\nHint: "+tc.hint+"\n")
+		})
+	}
+}
+
+func TestClaim_AgentGuardedConflictPermanent(t *testing.T) {
+	env, dir := realdaemon.SetupCLIEnv(t)
+	issue := realdaemon.CreateIssueViaHTTPFull(t, env, dir, "permanent assignment")
+	const owner = "alice"
+	realdaemon.RunCLIAs(t, env, dir, "admin", "assign", issue.ShortID, owner)
+
+	ctx := clitest.ContextWithBaseURL(t.Context(), env.URL)
+	_, stderr, err := clitest.ExecuteRootCapture(t, ctx, "--workspace", dir, "--agent",
+		"--as", owner, "claim", issue.ShortID, "--if-unowned", "--ttl", "5m")
+	_ = clitest.RequireCLIError(t, err, cli.ExitConflict)
+	assert.Contains(t, stderr, "already assigned to alice\nHint: choose another issue or check kata status <ref>\n")
 }
 
 // mustGetIssueViaHTTP retrieves an issue from the API and fails the test if it doesn't exist.

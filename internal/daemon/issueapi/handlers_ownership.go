@@ -244,12 +244,12 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg httpd.Config) {
 			return err
 		})
 		if errors.Is(err, db.ErrAlreadyAssigned) {
-			if trackAttempt &&
-				result.CurrentOwner != nil && *result.CurrentOwner == actor &&
-				result.Issue.AssignmentExpiresOn != nil {
+			expiry := result.Issue.AssignmentExpiresOn
+			ownsTimedClaim := expiry != nil && result.CurrentOwner != nil && *result.CurrentOwner == actor
+			if trackAttempt && ownsTimedClaim {
 				if committedEvents, matched := cfg.ForwardedClaims.MatchCommitted(
 					attemptKey, attemptID, principal.HolderInstanceUID,
-					*result.Issue.AssignmentExpiresOn, time.Now().UTC(),
+					*expiry, time.Now().UTC(),
 				); matched {
 					releaseClaimLock()
 					claimEvents, _, scopeErr := httpd.ScopedMutationEvents(ctx, cfg.DB, committedEvents)
@@ -276,18 +276,20 @@ func registerOwnershipHandlers(humaAPI huma.API, cfg httpd.Config) {
 			if result.CurrentOwner != nil {
 				currentOwner = *result.CurrentOwner
 			}
+			message := fmt.Sprintf("issue is already assigned to %s", currentOwner)
+			details := map[string]any{"current_owner": currentOwner}
+			if expiry != nil {
+				message += " until " + expiry.UTC().Format(time.RFC3339Nano)
+				details["assignment_expires_on"] = expiry
+			}
 			hint := "use --force to reassign"
 			if in.Body.IfUnowned {
-				hint = "choose another issue, or omit --if-unowned only for a deliberate retry"
+				hint = "choose another issue or check kata status <ref>"
+				if ownsTimedClaim {
+					hint = "choose another issue; if this session made the claim, omit --if-unowned and pass --ttl to renew it"
+				}
 			}
-			details := map[string]any{"current_owner": currentOwner}
-			if result.Issue.AssignmentExpiresOn != nil {
-				details["assignment_expires_on"] = result.Issue.AssignmentExpiresOn
-			}
-			return nil, api.NewError(409, "already_claimed",
-				fmt.Sprintf("issue is already assigned to %s", currentOwner),
-				hint,
-				details)
+			return nil, api.NewError(409, "already_claimed", message, hint, details)
 		}
 		if err != nil {
 			releaseClaimLock()
