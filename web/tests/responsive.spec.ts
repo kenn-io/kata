@@ -387,6 +387,10 @@ test('the task list and pane stay aligned beside an open task', async ({ page, k
   const toolbar = right(await page.locator('.kata-search-toolbar').boundingBox())
   const displayRight = right(await page.getByRole('button', { name: 'Display' }).boundingBox())
   expect(Math.abs(displayRight - toolbar)).toBeLessThan(1)
+  const button = (await row.boundingBox())!
+  const frame = (await page.locator('.row-frame').filter({ has: row }).boundingBox())!
+  expect(Math.abs(button.x - frame.x)).toBeLessThan(1)
+  expect(Math.abs(right(button) - right(frame))).toBeLessThan(1)
   const priority = right(await row.locator('.pri-pill').boundingBox())
   const heading = right(await page.locator('.column-heading-priority .col').boundingBox())
   expect(toolbar - priority).toBeGreaterThanOrEqual(8)
@@ -402,7 +406,7 @@ test('the task list and pane stay aligned beside an open task', async ({ page, k
       ? bounds.right
       : bounds.right - inset
   })
-  expect(Math.abs(headerRight - toolbar)).toBeLessThan(1)
+  expect(Math.abs(headerRight - right(frame))).toBeLessThan(1)
 })
 
 test('a narrow list names the Updated sort its hidden column applies', async ({ page, kata }) => {

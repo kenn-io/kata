@@ -1638,8 +1638,8 @@
        media query would miss that. */
     container-type: inline-size;
     container-name: list;
-    /* The toolbar and headings sit this far inside the pane; row highlights
-       span it, and cells stop a further --row-inset inside the headings' edge. */
+    /* The toolbar and headings sit this far inside the pane, and cells a
+       further --row-inset; row highlights and the heading line span it. */
     --list-inset: 12px;
     --row-inset: 10px;
   }
@@ -1740,7 +1740,7 @@
 
   .table-header::after {
     position: absolute;
-    right: var(--list-inset);
+    right: 0;
     bottom: 0;
     left: 0;
     height: 1px;

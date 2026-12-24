@@ -119,37 +119,6 @@ test('keeps a resized width and copies a short task ID from the hovered row', as
   await expect(handle).toHaveAttribute('aria-valuenow', expectedWidth)
 })
 
-test('stretches the selected row highlight across the list without moving columns', async ({
-  page,
-  kata,
-}) => {
-  const credentials = await kata.launch(page)
-  await kata.seedIssue(page, credentials, {
-    title: 'Example selected task',
-    priority: 1,
-    metadata: { deadline_on: '2090-02-20' },
-  })
-  await page.goto(`${kata.origin}/kata?view=all-open`)
-
-  const row = page.locator('button.row').filter({ hasText: 'Example selected task' })
-  await row.click()
-  await expect(row).toHaveAttribute('aria-current', 'true')
-
-  const button = (await row.boundingBox())!
-  const frame = (await page.locator('.row-frame').filter({ has: row }).boundingBox())!
-  expect(button.x).toBeCloseTo(frame.x, 0)
-  expect(button.x + button.width).toBeCloseTo(frame.x + frame.width, 0)
-
-  const titleHeading = (await page.locator('.column-heading-title').boundingBox())!
-  const title = (await row.locator('.cell-title').boundingBox())!
-  expect(title.x).toBeCloseTo(titleHeading.x, 0)
-  const headings = page.locator('.table-header > .column-heading').filter({ visible: true })
-  const lastHeading = (await headings.last().boundingBox())!
-  const cells = row.locator(':scope > .cell').filter({ visible: true })
-  const lastCell = (await cells.last().boundingBox())!
-  expect(lastCell.x + lastCell.width).toBeCloseTo(lastHeading.x + lastHeading.width, 0)
-})
-
 test('sorts Scheduled date groups by deadline and keeps the order on reload', async ({
   page,
   kata,
