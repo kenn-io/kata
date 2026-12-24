@@ -231,6 +231,18 @@ type SourceSnapshot struct {
 	Priority           *int64   `json:"priority,omitzero"`
 	Assignee           *string  `json:"assignee,omitzero"`
 	Labels             []string `json:"labels,omitzero"`
+	// firstDates marks the first import by a command that sends dates. Not stored.
+	firstDates bool
+}
+
+// MarkFirstDates compares an incoming snapshot with the mapping. Call it before
+// ImportedDates saves the dates that tell older and newer commands apart.
+func (s *SourceSnapshot) MarkFirstDates(mapping ImportMapping) *SourceSnapshot {
+	if s != nil {
+		previous := mapping.SourceSnapshot
+		s.firstDates = previous != nil && previous.ScheduledOn == nil && s.ScheduledOn != nil
+	}
+	return s
 }
 
 // Value encodes the snapshot as JSON text for storage.
@@ -413,9 +425,9 @@ func ImportSourceNewer(mapping ImportMapping, existing Issue, item ImportItem, i
 	if mapping.SourceUpdatedAt == nil || !SameImportTimestamp(item.UpdatedAt, *mapping.SourceUpdatedAt) {
 		return true
 	}
-	// Two source edits can share a timestamp. Older mappings lack a full snapshot.
+	// Edits can share a timestamp. Older mappings lack a snapshot; older commands send no dates.
 	previous := mapping.SourceSnapshot
-	return previous != nil && previous.Title != nil && (!equalImportOptionalString(previous.Title, incoming.Title) ||
+	return previous != nil && previous.Title != nil && (previous.ScheduledOn == nil || item.ScheduledOn != nil) && (!equalImportOptionalString(previous.Title, incoming.Title) ||
 		!equalImportOptionalString(previous.Body, incoming.Body) ||
 		!equalImportOptionalString(previous.State, incoming.State) ||
 		!equalImportOptionalString(previous.Assignee, incoming.Assignee) ||
@@ -458,8 +470,7 @@ func ImportedContent(params ImportBatchParams, mapping ImportMapping, existing I
 	if equalImportOptionalString(previous.Title, incoming.Title) && !previous.matchesTitle(item, existing.Title) {
 		item.Title = existing.Title
 	}
-	if equalImportOptionalString(previous.Body, incoming.Body) || params.Source == "beads" && previous.Body != nil && beadsDependencyLines.ReplaceAllString(existing.Body, "") != *previous.Body &&
-		mapping.SourceUpdatedAt != nil && SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) {
+	if equalImportOptionalString(previous.Body, incoming.Body) || incoming.firstDates && previous.Body != nil && beadsDependencyLines.ReplaceAllString(existing.Body, "") != *previous.Body {
 		item.Body = existing.Body
 	}
 	if equalImportOptionalString(previous.State, incoming.State) || (item.Status == "closed" && reopenedAt.After(*item.ClosedAt)) {

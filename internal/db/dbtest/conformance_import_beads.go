@@ -114,33 +114,71 @@ func checkBeadsReimportExpandedBody(t *testing.T, d db.Storage) error {
 	p, err := d.CreateProject(ctx, "beads")
 	require.NoError(t, err)
 	ts := time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC)
-	batch := db.ImportBatchParams{ProjectID: p.ID, Source: "beads", Actor: "importer", SourceOwnsContent: true, Items: []db.ImportItem{
-		{ExternalID: "edited", Title: "Edited", Body: "Description", Author: "alice", Status: "open", CreatedAt: ts, UpdatedAt: ts},
-		{ExternalID: "untouched", Title: "Untouched", Body: "Description", Author: "alice", Status: "open", CreatedAt: ts, UpdatedAt: ts},
-	}}
-	_, _, err = d.ImportBatch(ctx, batch)
-	require.NoError(t, err)
-	edited, err := d.ImportMappingBySource(ctx, p.ID, "beads", "issue", "edited")
-	require.NoError(t, err)
-	untouched, err := d.ImportMappingBySource(ctx, p.ID, "beads", "issue", "untouched")
-	require.NoError(t, err)
-	local := "Edited in Kata"
-	_, _, _, err = d.EditIssue(ctx, db.EditIssueParams{IssueID: *edited.IssueID, Body: &local, Actor: "editor"})
-	require.NoError(t, err)
+	const description = "Description"
+	const expanded = description + "\n\n## Design\n\nUse a queue"
+	const changed = description + "\n\n## Design\n\nUse a stack"
+	const local = "Edited in Kata"
+	empty := ""
+	for _, tc := range []struct {
+		name               string
+		edited, newerFirst bool
+	}{
+		{name: "upgrade"},
+		{name: "upgrade-edited", edited: true},
+		{name: "downgrade", newerFirst: true},
+		{name: "downgrade-edited", newerFirst: true, edited: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			older := db.ImportItem{ExternalID: tc.name, Title: "Task", Body: description, Author: "alice", Status: "open", CreatedAt: ts, UpdatedAt: ts}
+			newer := older
+			newer.Body, newer.ScheduledOn, newer.DeadlineOn = expanded, &empty, &empty
+			apply := func(item db.ImportItem) (db.ImportBatchResult, []db.Event) {
+				t.Helper()
+				result, events, err := d.ImportBatch(ctx, db.ImportBatchParams{
+					ProjectID: p.ID, Source: "beads", Actor: "importer", SourceOwnsContent: true, Items: []db.ImportItem{item},
+				})
+				require.NoError(t, err)
+				return result, events
+			}
+			if tc.newerFirst {
+				apply(newer)
+			} else {
+				apply(older)
+			}
+			mapping, err := d.ImportMappingBySource(ctx, p.ID, "beads", "issue", tc.name)
+			require.NoError(t, err)
+			id := *mapping.IssueID
+			read := func() db.Issue {
+				t.Helper()
+				issue, err := d.IssueByID(ctx, id)
+				require.NoError(t, err)
+				return issue
+			}
+			want := expanded
+			if tc.edited {
+				want = local
+				_, _, _, err = d.EditIssue(ctx, db.EditIssueParams{IssueID: id, Body: &want, Actor: "editor"})
+				require.NoError(t, err)
+			}
+			if tc.newerFirst {
+				before := read()
+				result, events := apply(older)
+				assert.Equal(t, 1, result.Unchanged)
+				assert.Empty(t, events)
+				assert.Equal(t, before, read())
+				after, err := d.ImportMappingBySource(ctx, p.ID, "beads", "issue", tc.name)
+				require.NoError(t, err)
+				assert.Equal(t, mapping.SourceSnapshot, after.SourceSnapshot)
+				return
+			}
 
-	// A newer CLI renders the design from the same Beads export.
-	expanded := "Description\n\n## Design\n\nUse a queue"
-	for i := range batch.Items {
-		batch.Items[i].Body = expanded
+			apply(newer)
+			assert.Equal(t, want, read().Body, "first import with sections")
+			newer.Body = changed
+			apply(newer)
+			assert.Equal(t, changed, read().Body, "source changed at the same timestamp")
+		})
 	}
-	_, _, err = d.ImportBatch(ctx, batch)
-	require.NoError(t, err)
-	got, err := d.IssueByID(ctx, *untouched.IssueID)
-	require.NoError(t, err)
-	assert.Equal(t, expanded, got.Body)
-	got, err = d.IssueByID(ctx, *edited.IssueID)
-	require.NoError(t, err)
-	assert.Equal(t, local, got.Body)
 	return nil
 }
 

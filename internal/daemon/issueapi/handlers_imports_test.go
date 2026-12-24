@@ -202,6 +202,7 @@ func TestImportEndpoint_BeadsDependencyLinesKeepLocalBodyEdit(t *testing.T) {
 				require.NoError(t, err)
 
 			}
+			item["scheduled_on"] = ""
 			item["body"] = bodies.second
 			daemontest.EnvPostJSON(t, env, daemontest.ImportEndpointPath(pid), body, &struct{}{})
 			issue, err := env.DB.IssueByID(t.Context(), *mapping.IssueID)

@@ -333,7 +333,7 @@ func (s *Store) importIssue(
 		return nil, nil, err
 	}
 	presentationLabels, observedPresentation := params.ReconcileLabelsForUnchanged[item.ExternalID]
-	incoming := db.SnapshotImport(params, item)
+	incoming := db.SnapshotImport(params, item).MarkFirstDates(mapping)
 	if !found {
 		issue, event, err := s.insertImportedIssue(ctx, tx, params, item, project)
 		if err != nil {
