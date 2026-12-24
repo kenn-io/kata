@@ -2578,6 +2578,9 @@ its old one. `--session` also finds closes from before a move. When an issue
 now belongs to a project other than the selected one, its row shows
 `project#short_id` so you can use it with `kata show` or `--issue`.
 
+`--session` also lists closes in archived projects. `kata show` and `--issue`
+can't open those refs until you run `kata projects restore <project>`.
+
 In `--agent` output, pass an `actor_filter` from an audit row to `--actor`.
 Digest rows contain `actor_filters` as a JSON array encoded as an agent field;
 pass individual values to `--actor`. Quote values containing spaces in a shell.
