@@ -56,7 +56,7 @@ func providerFailure(response *forgejosdk.Response) *connector.Error {
 		code := "provider_error"
 		switch response.StatusCode {
 		case http.StatusUnauthorized:
-			code = "authentication"
+			return failure("authentication", "Forgejo rejected the access token")
 		case http.StatusNotFound:
 			code = "not_found"
 		}

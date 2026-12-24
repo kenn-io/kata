@@ -73,8 +73,8 @@ safe errors.
 
 Kata shows operators the message for `invalid_locator` and `authentication`.
 For `resolve_root` and `read_root`, it also shows the message for
-`not_found`, `root_not_found`, `deleted`, and `gone`. Use these codes only
-when the requested root is missing.
+`not_found`, `root_not_found`, `deleted`, and `gone`. Return those four codes
+from these methods only when the requested root is missing.
 
 ## Methods and capabilities
 

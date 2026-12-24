@@ -126,7 +126,7 @@ func TestUnauthorizedProviderReportsAuthentication(t *testing.T) {
 		w.WriteHeader(http.StatusUnauthorized)
 	})
 	response := exchange(t, New("secret-test-token"), s.URL, "describe", connector.DescribeParams{})
-	if response.Error == nil || response.Error.Code != "authentication" || response.Error.Message != "Forgejo returned HTTP 401" {
+	if response.Error == nil || response.Error.Code != "authentication" || response.Error.Message != "Forgejo rejected the access token" {
 		t.Fatalf("unexpected error %#v", response.Error)
 	}
 }
