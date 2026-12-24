@@ -103,3 +103,10 @@ func (r *privilegeCheckRows) Next(dest []driver.Value) error {
 	r.index++
 	return nil
 }
+
+func TestCommentVectorRuntimePrivileges(t *testing.T) {
+	db := openPrivilegeCheckDB(t, [][]driver.Value{{"comment_vector_mirror", true, false, true, true}}, [][]driver.Value{{"comment_vector_generations_ordinal_seq", false, true, true}})
+	store := &Store{DB: db, schema: "runtime_privilege_check"}
+	require.ErrorContains(t, store.validateRuntimeTablePrivileges(t.Context()), "lacks INSERT privilege")
+	require.ErrorContains(t, store.validateRuntimeSequencePrivileges(t.Context()), "lacks USAGE privilege")
+}

@@ -65,7 +65,7 @@ For what to work on next, use kata ready or kata next instead.`,
 			if all && (strings.TrimSpace(cli.Flags.Project) != "" || strings.TrimSpace(cli.Flags.Workspace) != "") {
 				return &cli.Error{Message: "--all is mutually exclusive with --project and --workspace", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
-			if err := normalizeLabelFilters(labels, noLabels); err != nil {
+			if err := validateIssueFilters(cmd, owner, labels, noLabels); err != nil {
 				return err
 			}
 			ctx := cmd.Context()

@@ -1,4 +1,4 @@
-package main
+package setupcmd
 
 import (
 	"encoding/json"
@@ -8,8 +8,8 @@ import (
 	"time"
 )
 
-func main() { os.Exit(openClawRecordNative(os.Args[1:])) }
-
+// openClawRecordNative plays kata for OpenClaw. It records each call and gives the
+// answers that the test prepared.
 func openClawRecordNative(args []string) int {
 	root := os.Getenv("OPENCLAW_TEST_ROOT")
 	cwd, err := os.Getwd()

@@ -374,6 +374,14 @@ Starting in API `0.69.0`, a successful close can include
 The field is omitted for retries, dry runs, unchanged closes, inaccessible
 parents, and when the advisory lookup fails.
 
+Closing an issue as a duplicate or superseded, or
+previewing that close with `dry_run`, can include `successor` and `unblocked`.
+`successor` is an issue reference for the replacement, which is still open.
+`unblocked` lists references for the other open issues left with no open blocker.
+The two fields always appear together. They are omitted for retries, unchanged
+closes, and inaccessible issues, and when no issue is left without an open
+blocker or the advisory lookup fails.
+
 Starting in API `0.156.0`, a successful issue PATCH can include
 `blocking_cycles`, which lists cycles of open issues completed by newly added
 blocking links. Each `path` starts with the new link's blocker, then the issue
@@ -1337,6 +1345,21 @@ If a snapshot request sends a matching `If-None-Match`, the daemon returns
 daemon captures the response cursor in the same consistent storage read.
 Browser events act as invalidations: the SPA refreshes the snapshot instead of
 building a second state store from event payloads.
+
+To load another issue without downloading the same list again, pass the
+`list_version` from an earlier snapshot, unchanged, as the `list_version` query
+parameter. If the list is still current, the response has `list_reused: true`
+and empty `catalog`, `collection`, and `collection_links` arrays; keep those
+three from the snapshot that supplied the version. Keep its `closed_total` too,
+because a reused response can omit it even when you pass `closed_limit`.
+`selected` and the other fields are returned as usual.
+
+Changing `selected_issue_uid` or `include_history` keeps the version valid. A
+new event cursor, or a change to the view, filters, limits, or the caller's
+access, returns the full list with a new `list_version` and no `list_reused`.
+Requests with the Ready filter, requests with `include_descendants=true`, and text searches that report the
+`search_by_meaning` capability never reuse the list and omit both fields.
+Older daemons ignore the parameter and also omit both.
 
 An `issue.closed` event includes `actor_subject` when an embedding host supplies
 a nonempty closing principal subject that is valid UTF-8 without NUL bytes.

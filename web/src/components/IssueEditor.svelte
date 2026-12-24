@@ -567,6 +567,7 @@
             {#key draftFenceGeneration}<IssueStateDialog
                 bind:this={stateDialog}
                 {issue}
+                {searchReferences}
                 disabled={actionsDisabled || detailInert}
                 {onCloseIssue}
                 {onReopenIssue}

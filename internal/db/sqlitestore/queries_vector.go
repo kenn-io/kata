@@ -2,6 +2,7 @@ package sqlitestore
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
 
 	"go.kenn.io/kata/internal/db"
@@ -38,4 +39,23 @@ func (d *Store) ListIssueContent(ctx context.Context, afterID int64, limit int) 
 		out = append(out, ic)
 	}
 	return out, rows.Err()
+}
+
+// ListCommentContent returns live, non-spoke comments for the embedding mirror.
+func (d *Store) ListCommentContent(ctx context.Context, afterID int64, limit int) ([]db.CommentContent, error) {
+	return db.ListCommentContent(ctx, d, afterID, limit)
+}
+
+// CommentContentByUIDs rechecks live comments in authorized projects before dispatch.
+func (d *Store) CommentContentByUIDs(ctx context.Context, uids []string) ([]db.CommentContent, error) {
+	if len(uids) == 0 {
+		return nil, nil
+	}
+	encoded, err := json.Marshal(uids)
+	if err != nil {
+		return nil, err
+	}
+	args := []any{string(encoded)}
+	scope := authorizedProjectPredicate(ctx, "p.uid", &args)
+	return db.ReadCommentContent(ctx, d, `c.uid IN (SELECT value FROM json_each(?)) AND `+scope, args...)
 }

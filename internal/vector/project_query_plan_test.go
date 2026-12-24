@@ -60,18 +60,29 @@ func TestAuthorizedQueryUsesVec0KNNWithProjectPrefilter(t *testing.T) {
 	require.Len(t, hits, 1)
 	require.Equal(t, target.UID, hits[0].Doc, "three closer chunks in another project do not starve the searched project")
 
-	statement, args := authorizedCandidateSQL(scoped, 1, "[1,0]", 1)
-	rows, err := ix.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+statement, args...)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, rows.Close()) }()
-	var details []string
-	for rows.Next() {
-		var id, parent, notUsed int
-		var detail string
-		require.NoError(t, rows.Scan(&id, &parent, &notUsed, &detail))
-		details = append(details, detail)
+	ix.SetCommentEmbeddings(true)
+	require.NoError(t, ix.FillComments(ctx, key, gen, source, nil, 0, nil, nil, nil, nil))
+	queryPlan := func(prefix string) []string {
+		t.Helper()
+		statement, args := authorizedCandidateSQL(scoped, prefix, 1, "[1,0]", 1)
+		rows, err := ix.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+statement, args...)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, rows.Close()) }()
+		var details []string
+		for rows.Next() {
+			var id, parent, notUsed int
+			var detail string
+			require.NoError(t, rows.Scan(&id, &parent, &notUsed, &detail))
+			details = append(details, detail)
+		}
+		require.NoError(t, rows.Err())
+		return details
 	}
-	require.NoError(t, rows.Err())
+	comments := strings.Join(queryPlan(commentVectorsPrefix), "\n")
+	require.Contains(t, comments, "comment_mirror_by_project (project_uid=?)")
+	require.Contains(t, comments, "comment_vectors_chunks_by_doc (doc_key=? AND ordinal=?)")
+
+	details := queryPlan(vectorsPrefix)
 	joined := strings.Join(details, "\n")
 	require.Contains(t, joined, "MATERIALIZE knn", "the vec0 scan must run once:\n%s", joined)
 	vecScan := slices.IndexFunc(details, func(d string) bool {

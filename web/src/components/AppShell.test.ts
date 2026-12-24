@@ -819,6 +819,46 @@ describe('AppShell', () => {
     expect(screen.getByRole('button', { name: 'No changes to send' })).not.toBeNull()
   })
 
+  test.each([false, true])(
+    'shows a failing GitHub sync in the header (board %s)',
+    async (board) => {
+      setGeneratedFetch(
+        projectSyncFetch(async (url) =>
+          requestURL(url).includes('/issue-sync/')
+            ? Response.json({
+                status: {
+                  provider: 'github',
+                  enabled: true,
+                  state: 'enabled',
+                  last_error: 'Bad credentials',
+                },
+              })
+            : Response.json({ statuses: [] }),
+        ),
+      )
+      const current = snapshot()
+      render(AppShell, {
+        props: {
+          route: {
+            kind: 'kata',
+            projectUID: current.catalog[0]!.project.uid,
+            graph: false,
+            ...(board ? { board: true as const } : {}),
+            filters: { status: [], owner: [], label: [], relationship: [] },
+          },
+          snapshot: current,
+          loading: false,
+          ...mutationProps(),
+          onNavigate: vi.fn(),
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+        },
+      })
+
+      const chip = await screen.findByRole('button', { name: /GitHub sync failed/ })
+      expect(chip.closest('header')).not.toBeNull()
+    },
+  )
+
   test('explains a read-only credential at each blocked write control', async () => {
     const current = snapshot()
     current.capabilities.writable = false

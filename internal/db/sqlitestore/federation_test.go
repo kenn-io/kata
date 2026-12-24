@@ -627,6 +627,12 @@ func TestResetFederatedProjectIfNoPendingPushRejectsPendingLocalEvents(t *testin
 	assert.Equal(t, evt.ID, events[1].ID)
 }
 
+func TestResetFederatedProjectKeepsRecurrence(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	dbtest.RunFederationResetKeepsRecurrence(t, d)
+}
+
 func TestResetFederatedProjectIgnoresRejectedPendingClaims(t *testing.T) {
 	t.Parallel()
 	d := openTestDB(t)
