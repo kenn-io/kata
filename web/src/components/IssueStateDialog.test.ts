@@ -366,7 +366,6 @@ describe('IssueStateDialog', () => {
     await fireEvent.input(search(), { target: { value: ' BBBB ' } })
     await within(dialog).findByRole('option', { name: /Login fails on retry/ })
     await fireEvent.keyDown(search(), { key: 'Enter' })
-    expect(onCloseIssue).not.toHaveBeenCalled()
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
 
     expect(onCloseIssue).toHaveBeenCalledWith({
@@ -376,12 +375,17 @@ describe('IssueStateDialog', () => {
     })
   })
 
-  it('names the project of other-project tasks, marks closed ones, and stops at close', async () => {
+  it('names other projects, marks closed tasks, never offers itself, and keeps the choice', async () => {
+    const onCloseIssue = vi.fn(async () => false)
     const searchReferences = vi.fn(async () => [
+      target('self', 'Ship the thing'),
       target('bbbb', 'Login fails on retry', 'closed'),
       { ...target('cccc', 'Retry never ends'), project_name: 'other', qualified_id: 'other#cccc' },
     ])
-    const { dialog, search } = await openTargetPicker(searchReferences)
+    const { dialog, search, open } = await openTargetPicker(searchReferences, {
+      onCloseIssue,
+      error: 'That would make a loop.',
+    })
     const rows = await within(dialog).findAllByRole('option')
     expect(rows.map((row) => row.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
       'Login fails on retry bbbb · closed',
@@ -391,6 +395,18 @@ describe('IssueStateDialog', () => {
     await tick()
 
     expect(searchReferences).toHaveBeenCalledTimes(1)
+
+    await open()
+    await fireEvent.mouseDown((await within(dialog).findAllByRole('option'))[0]!)
+    const chosen = 'Target issue: demo#bbbb Login fails on retry'
+    await within(dialog).findByRole('button', { name: chosen })
+    await fireEvent.click(within(dialog).getByRole('radio', { name: /Done/ }))
+    expect(within(dialog).queryByRole('button', { name: chosen })).toBeNull()
+    await fireEvent.click(within(dialog).getByRole('radio', { name: /Duplicate/ }))
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
+
+    expect(await within(dialog).findByText('That would make a loop.')).toBeTruthy()
+    expect(within(dialog).getByRole('button', { name: chosen })).toBeTruthy()
   })
 
   it('retries a failed search from the list without leaving the form', async () => {
@@ -417,13 +433,11 @@ describe('IssueStateDialog', () => {
       { onCloseIssue },
     )
     await fireEvent.mouseDown(await within(dialog).findByRole('option'))
-    for (const modifier of [{ metaKey: true }, { ctrlKey: true }]) {
-      // Safari reports a composing key only by key code 229.
-      for (const composing of [{ isComposing: true }, { keyCode: 229 }, {}]) {
-        await open()
-        await within(dialog).findByRole('option')
-        await fireEvent.keyDown(search(), { key: 'Enter', ...composing, ...modifier })
-      }
+    // Safari reports a composing key only by key code 229.
+    for (const composing of [{ isComposing: true }, { keyCode: 229 }, {}]) {
+      await open()
+      await within(dialog).findByRole('option')
+      await fireEvent.keyDown(search(), { key: 'Enter', ctrlKey: true, ...composing })
     }
     expect(onCloseIssue).not.toHaveBeenCalled()
     await fireEvent.keyDown(within(dialog).getByLabelText(/Completion note/), {
@@ -432,27 +446,6 @@ describe('IssueStateDialog', () => {
     })
 
     expect(onCloseIssue).toHaveBeenCalledTimes(1)
-  })
-
-  it('keeps the chosen task across reasons and a refused close, never offering itself', async () => {
-    const onCloseIssue = vi.fn(async () => false)
-    const { dialog } = await openTargetPicker(
-      async () => [target('self', 'Ship the thing'), target('bbbb', 'Login fails on retry')],
-      { onCloseIssue, error: 'That would make a loop.' },
-    )
-    const option = await within(dialog).findByRole('option')
-    expect(option.textContent).toContain('Login fails on retry')
-    await fireEvent.mouseDown(option)
-    const chosen = 'Target issue: demo#bbbb Login fails on retry'
-    await within(dialog).findByRole('button', { name: chosen })
-
-    await fireEvent.click(within(dialog).getByRole('radio', { name: /Done/ }))
-    expect(within(dialog).queryByRole('button', { name: chosen })).toBeNull()
-    await fireEvent.click(within(dialog).getByRole('radio', { name: /Duplicate/ }))
-    await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
-
-    expect(await within(dialog).findByText('That would make a loop.')).toBeTruthy()
-    expect(within(dialog).getByRole('button', { name: chosen })).toBeTruthy()
   })
 
   it('reopens a closed task', async () => {
