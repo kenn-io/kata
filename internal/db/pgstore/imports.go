@@ -376,7 +376,6 @@ func (s *Store) importIssue(
 				return nil, nil, err
 			}
 			if out.Changed {
-				existing = out.Issue
 				*dateEvent = out.Event
 			}
 		}

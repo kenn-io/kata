@@ -394,6 +394,12 @@ func TestParseBeadsExportAndBuildImportRequest(t *testing.T) {
 	require.Len(t, req.Items, 2)
 
 	blocker := req.Items[0]
+	raw, err := json.Marshal(blocker)
+	require.NoError(t, err)
+	var fields map[string]any
+	require.NoError(t, json.Unmarshal(raw, &fields))
+	assert.Equal(t, "", fields["scheduled_on"])
+	assert.Equal(t, "", fields["deadline_on"])
 	assert.Equal(t, "b1", blocker.ExternalID)
 	assert.Equal(t, "Blocker", blocker.Title)
 	assert.Equal(t, "blocker body", strings.Split(blocker.Body, "\n---\n")[0])

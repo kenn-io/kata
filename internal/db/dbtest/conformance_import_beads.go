@@ -195,6 +195,23 @@ func checkBeadsImportDates(t *testing.T, d db.Storage) error {
 	require.NoError(t, err)
 	assert.Contains(t, issueIDs(ready), id)
 	assert.Empty(t, apply("unchanged"))
+
+	item.Title = "Renamed"
+	item.UpdatedAt = ts.Add(30 * time.Second)
+	nextDeadline := "2026-05-11T10:00:00Z"
+	item.DeadlineOn = &nextDeadline
+	events = apply("updated")
+	require.Len(t, events, 2)
+	assert.Equal(t, "issue.metadata_updated", events[0].Type)
+	assert.Equal(t, "issue.updated", events[1].Type)
+	updated := check(schedule, nextDeadline)
+	assert.Equal(t, item.Title, updated.Title)
+	assert.Equal(t, issue.Revision+1, updated.Revision)
+	assert.Equal(t, item.UpdatedAt, updated.UpdatedAt.UTC())
+	folded, err := foldProjectIssues(ctx, d, p.ID)
+	require.NoError(t, err)
+	assert.JSONEq(t, string(updated.Metadata), string(folded.IssueMetadata[updated.UID]))
+
 	edit := func() {
 		t.Helper()
 		_, err := d.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{IssueID: id, Actor: "local", Patch: map[string]jsontext.Value{"deadline_on": jsontext.Value(`"` + local + `"`)}})

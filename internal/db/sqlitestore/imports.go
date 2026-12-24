@@ -385,7 +385,6 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 				return nil, nil, err
 			}
 			if out.Changed {
-				existing = out.Issue
 				*dateEvent = out.Event
 			}
 		}
