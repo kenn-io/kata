@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	gitcmd "go.kenn.io/kit/git/cmd"
@@ -101,7 +102,7 @@ func ResolveBody(b BodySources, stdin io.Reader) (string, error) {
 		if err != nil {
 			return "", &Error{Message: fmt.Sprintf("read %s: %v", b.File, err), Kind: KindValidation, ExitCode: ExitValidation}
 		}
-		return strings.TrimRight(string(bs), "\n"), nil
+		return decodeBody(b.File, bs)
 	case b.Stdin:
 		if stdin == nil {
 			stdin = os.Stdin
@@ -110,10 +111,17 @@ func ResolveBody(b BodySources, stdin io.Reader) (string, error) {
 		if _, err := io.Copy(&buf, stdin); err != nil {
 			return "", &Error{Message: fmt.Sprintf("read stdin: %v", err), Kind: KindValidation, ExitCode: ExitValidation}
 		}
-		return strings.TrimRight(buf.String(), "\n"), nil
+		return decodeBody("stdin", buf.Bytes())
 	default:
 		return "", nil
 	}
+}
+
+func decodeBody(source string, data []byte) (string, error) {
+	if !utf8.Valid(data) {
+		return "", &Error{Message: fmt.Sprintf("read %s: not valid UTF-8", source), Kind: KindValidation, ExitCode: ExitValidation}
+	}
+	return strings.TrimRight(string(data), "\n"), nil
 }
 
 // ResolveActor implements precedence

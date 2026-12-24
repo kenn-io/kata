@@ -53,10 +53,10 @@ func TestResolveBody(t *testing.T) {
 			name: "from file",
 			setup: func(t *testing.T) (cli.BodySources, io.Reader) {
 				path := t.TempDir() + "/b.txt"
-				clitest.WriteStringFile(t, path, "from `file`\n\n")
+				clitest.WriteStringFile(t, path, "café\n\n")
 				return cli.BodySources{File: path, FileSet: true}, nil
 			},
-			want: "from `file`",
+			want: "café",
 		},
 		{
 			name: "from stdin",
@@ -64,6 +64,24 @@ func TestResolveBody(t *testing.T) {
 				return cli.BodySources{Stdin: true}, bytes.NewBufferString("from `stdin`\n\n")
 			},
 			want: "from `stdin`",
+		},
+		{
+			name: "UTF-16 file",
+			setup: func(t *testing.T) (cli.BodySources, io.Reader) {
+				path := t.TempDir() + "/notes.md"
+				clitest.WriteStringFile(t, path, "\xff\xfeA\x00")
+				return cli.BodySources{File: path, FileSet: true}, nil
+			},
+			wantErr: "notes.md: not valid UTF-8",
+			kind:    cli.KindValidation, code: cli.ExitValidation,
+		},
+		{
+			name: "Latin-1 stdin",
+			setup: func(*testing.T) (cli.BodySources, io.Reader) {
+				return cli.BodySources{Stdin: true}, bytes.NewBufferString("caf\xe9")
+			},
+			wantErr: "read stdin: not valid UTF-8",
+			kind:    cli.KindValidation, code: cli.ExitValidation,
 		},
 		{
 			name: "two sources is error",
@@ -106,6 +124,7 @@ func TestResolveBody(t *testing.T) {
 			sources, stdin := tc.setup(t)
 			got, err := cli.ResolveBody(sources, stdin)
 			if tc.wantErr != "" {
+				assert.Empty(t, got)
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tc.wantErr)
 				ce := clitest.RequireCLIError(t, err, tc.code)
