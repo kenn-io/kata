@@ -35,6 +35,12 @@ func newIssueLinkCmd(provider string, unlink bool) *cobra.Command {
 reopening either one then changes the other. Titles, bodies, and other fields
 stay separate. Both must be open, or both closed, when you link them.
 Enable sync with --link-only first.`
+	if provider == "ticktick" {
+		long += `
+
+Kata can't reopen a TickTick task. If you reopen the issue in Kata, reopen
+the task in TickTick too.`
+	}
 	if unlink {
 		long = `Remove the link between a Kata issue and its ` + db.IssueSyncLabel(provider) + ` task. Both stay as they
 are. A close or reopen that Kata has not sent yet is dropped.`
