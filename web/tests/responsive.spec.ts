@@ -322,6 +322,55 @@ test.describe('on a phone', () => {
       )
     }
   })
+
+  test("No subtasks lines up with the parent's status circle", async ({ page, kata }) => {
+    const credentials = await kata.launch(page)
+    const root = await kata.seedIssue(page, credentials, {
+      title: 'Plan the release',
+      metadata: { deadline_on: '2026-11-25' },
+    })
+    const parent = await kata.seedIssue(page, credentials, {
+      title: 'Draft the notes',
+      links: [{ type: 'parent', to_ref: root.uid }],
+    })
+    const done = await kata.seedIssue(page, credentials, {
+      title: 'List the changes',
+      links: [{ type: 'parent', to_ref: parent.uid }],
+    })
+    await page.goto(`${kata.origin}/kata?view=scheduled`)
+    for (const title of ['Plan the release', 'Draft the notes']) {
+      await page.getByRole('button', { name: new RegExp(title) }).press('ArrowRight')
+    }
+    await expect(page.getByRole('button', { name: /List the changes/ })).toBeVisible()
+    // Closing the only subtask leaves its expanded parent with nothing to list.
+    const closed = await kata.request(
+      page,
+      credentials,
+      'POST',
+      `/api/v1/projects/${done.project_id}/issues/${done.uid}/actions/close`,
+      {
+        actor: 'user-a',
+        reason: 'done',
+        message: 'Finished and checked in the test workspace.',
+        evidence: [{ type: 'test', command: 'make test' }],
+      },
+    )
+    expect(closed.ok()).toBe(true)
+
+    const hint = page.locator('.children-status')
+    await expect(hint).toHaveText('No subtasks.')
+    const circle = page
+      .locator('.row-frame')
+      .filter({ hasText: 'Draft the notes' })
+      .locator('.status-mark')
+    for (const width of [390, 1000]) {
+      await page.setViewportSize({ width, height: 800 })
+      const text = await hint.evaluate(
+        (el) => el.getBoundingClientRect().x + parseFloat(getComputedStyle(el).paddingLeft),
+      )
+      expect(text).toBeCloseTo((await circle.boundingBox())!.x, 0)
+    }
+  })
 })
 
 test('Settings pills all fit the row at 600px', async ({ page, kata }) => {

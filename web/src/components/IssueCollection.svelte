@@ -2329,8 +2329,10 @@
     padding-left: calc(var(--task-depth, 1) * var(--subtask-indent));
   }
 
+  /* Starts under the parent's status circle, one level up. */
   .children-status {
-    padding: 4px 14px 4px calc(14px + (var(--task-depth, 1) * var(--subtask-indent)));
+    padding: 4px 14px 4px
+      calc(var(--list-inset) + 20px + (var(--task-depth) - 1) * var(--subtask-indent));
     color: var(--text-muted);
     font-size: var(--font-size-2xs);
     font-style: italic;
