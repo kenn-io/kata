@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,6 +44,9 @@ func claimNextReadyIssueHandler(cfg httpd.Config) func(context.Context, *api.Cla
 		}
 		if err := httpd.ValidateActor(actor); err != nil {
 			return nil, err
+		}
+		if slices.ContainsFunc(slices.Concat(in.Body.Labels, in.Body.ExcludeLabels), func(label string) bool { return !db.ValidLabel(label) }) {
+			return nil, api.NewError(400, "validation", db.InvalidLabelMessage, "", nil)
 		}
 		labels, err := db.NormalizeRecurrenceLabels(in.Body.Labels)
 		if err != nil {

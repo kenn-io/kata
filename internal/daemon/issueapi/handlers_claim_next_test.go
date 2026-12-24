@@ -20,7 +20,7 @@ func TestClaimNextReadyEmptyThenClaim(t *testing.T) {
 	pid := daemontest.MakeProject(t, env, "", "example-project")
 	path := daemontest.ProjectPath(pid) + "/ready/actions/claim"
 	headers := map[string]string{"Idempotency-Key": "run-1"}
-	body := map[string]any{"actor": "alice", "ttl_seconds": 300, "labels": []string{" Queue", "api"}, "exclude_labels": []string{"paused"}}
+	body := map[string]any{"actor": "alice", "ttl_seconds": 300, "labels": []string{"queue", "api"}, "exclude_labels": []string{"paused"}}
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, path, body, headers)
 	require.Equal(t, 200, resp.StatusCode, string(raw))
 	require.JSONEq(t, `{"issue":null,"changed":false,"held":false}`, string(raw))
@@ -60,6 +60,8 @@ func TestClaimNextReadyValidation(t *testing.T) {
 	env := testenv.New(t)
 	pid := daemontest.MakeProject(t, env, "", "example-project")
 	for _, body := range []map[string]any{
+		{"actor": "alice", "ttl_seconds": 300, "labels": []string{"Queue"}},
+		{"actor": "alice", "ttl_seconds": 300, "exclude_labels": []string{" paused"}},
 		{"actor": "  ", "ttl_seconds": 300}, {"actor": "alice", "ttl_seconds": 59}, {"actor": "alice", "ttl_seconds": 86401},
 	} {
 		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(pid)+"/ready/actions/claim", body, nil)
@@ -88,8 +90,8 @@ func TestClaimNextReadyReplay(t *testing.T) {
 	first := claim()
 	require.True(t, first.Changed)
 	env = testenv.NewFromDB(t, filepath.Join(env.Home, "kata.db"))
-	body["labels"] = []string{" QUEUE", "Api", "api"}
-	body["exclude_labels"] = []string{"Later", "paused", "later"}
+	body["labels"] = []string{"queue", "api", "api"}
+	body["exclude_labels"] = []string{"later", "paused", "later"}
 	retry := claim()
 	require.False(t, retry.Changed)
 	require.Equal(t, first.Issue.AssignmentExpiresOn, retry.Issue.AssignmentExpiresOn)

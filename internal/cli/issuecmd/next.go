@@ -85,6 +85,12 @@ func runNextClaim(cmd *cobra.Command, options readyOptions, ttl time.Duration, k
 	if err := options.validate(); err != nil {
 		return err
 	}
+	if cmd.Flags().Changed("label") && len(options.Labels) == 0 {
+		return cli.ExternalCLIValidation("--label must not be blank")
+	}
+	if cmd.Flags().Changed("no-label") && len(options.NoLabels) == 0 {
+		return cli.ExternalCLIValidation("--no-label must not be blank")
+	}
 	if cmd.Flags().Changed("idempotency-key") && strings.TrimSpace(key) == "" {
 		return cli.ExternalCLIValidation("--idempotency-key must not be blank")
 	}
@@ -162,7 +168,7 @@ func printNext(cmd *cobra.Command, selected readyIssueForCLI, found, all, full b
 		if mode == cli.OutputJSON {
 			return cli.EmitJSON(cmd.OutOrStdout(), claim)
 		}
-		if cli.Flags.Quiet && mode == cli.OutputHuman {
+		if cli.Flags.Quiet {
 			if found && claim.Held {
 				_, err := fmt.Fprintln(cmd.OutOrStdout(), selected.ShortID)
 				return err

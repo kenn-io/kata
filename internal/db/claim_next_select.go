@@ -5,27 +5,50 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // SelectReady reads growing prefixes of a stable ready queue. A live lease
 // can exclude a candidate, so try each row once until one is taken.
-func SelectReady(ctx context.Context, read func(int) ([]Issue, error), try func(Issue) (bool, error)) error {
+func SelectReady[P any](ctx context.Context, p ClaimNextReadyParams, hub bool,
+	read func(int, ReadyIssuesFilter) ([]Issue, error),
+	load func(int64) (Issue, P, error),
+	gate func(string, ClaimPrincipal, time.Time) error,
+	claim func(ClaimOwnerParams, Issue, P) (ClaimResult, error),
+) (ClaimResult, error) {
+	p.Now = ClaimNow(p.Now)
+	filter := p.ReadyFilter(p.Now)
 	for seen, limit := 0, 1; ; seen, limit = limit, limit*2 {
 		if err := ctx.Err(); err != nil {
-			return err
+			return ClaimResult{}, err
 		}
-		issues, err := read(limit)
+		issues, err := read(limit, filter)
 		if err != nil {
-			return err
+			return ClaimResult{}, err
 		}
 		for i := seen; i < len(issues); i++ {
-			taken, err := try(issues[i])
-			if err != nil || taken {
-				return err
+			// Reload the stored owner that the ready view hides on expiry.
+			issue, project, err := load(issues[i].ID)
+			if err != nil {
+				return ClaimResult{}, err
 			}
+			if hub {
+				err := gate(issue.UID, p.Principal, p.Now)
+				if errors.Is(err, ErrClaimDenied) {
+					continue
+				}
+				if err != nil {
+					return ClaimResult{}, err
+				}
+			}
+			// Once writing starts, any failure must roll back the whole batch.
+			return claim(ClaimOwnerParams{
+				IssueID: issue.ID, Actor: p.Actor, IfUnowned: true, TTL: p.TTL,
+				IdempotencyKey: p.IdempotencyKey, IdempotencyFingerprint: p.IdempotencyFingerprint, Now: p.Now,
+			}, issue, project)
 		}
 		if len(issues) < limit {
-			return nil
+			return ClaimResult{}, nil
 		}
 	}
 }

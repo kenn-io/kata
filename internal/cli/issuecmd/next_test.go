@@ -173,11 +173,21 @@ func TestNextClaimOldDaemon(t *testing.T) {
 	require.ErrorContains(t, err, "0.156.0")
 }
 
+func TestNextClaimEmptyFilter(t *testing.T) {
+	for _, flag := range []string{"--label", "--no-label"} {
+		t.Run(flag, func(t *testing.T) {
+			d := newBoundFakeDaemon(t, withAPIVersion("0.155.0"))
+			_, _, err := d.Run("next", "--claim", "--ttl", "2h", flag, "")
+			require.ErrorContains(t, err, flag+" must not be blank")
+		})
+	}
+}
+
 func TestNextClaimQuiet(t *testing.T) {
 	d := newBoundFakeDaemon(t)
 	const path = "/api/v1/projects/7/ready/actions/claim"
 	d.Respond("POST "+path, api.ClaimNextReadyIssueResponseBody{Issue: &nextFixture, Held: true, Changed: true})
-	require.Equal(t, "bbb2\n", d.Output("next", "--claim", "--ttl", "2h", "--label", " bug", "--quiet", "--idempotency-key", "run"))
+	require.Equal(t, "bbb2\n", d.Output("next", "--claim", "--ttl", "2h", "--label", " bug", "--quiet", "--agent", "--idempotency-key", "run"))
 	req := d.Request("POST", path)
 	require.Equal(t, "run", req.Header.Get("Idempotency-Key"))
 	var body api.ClaimNextReadyIssueRequestBody

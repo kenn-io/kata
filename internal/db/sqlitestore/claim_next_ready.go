@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"go.kenn.io/kata/internal/db"
 )
@@ -75,33 +76,15 @@ func (d *Store) claimNextReadyTx(ctx context.Context, tx *sql.Tx, projectID int6
 }
 
 func (d *Store) selectAndClaimTx(ctx context.Context, tx *sql.Tx, projectID int64, p db.ClaimNextReadyParams, hub bool) (db.ClaimResult, error) {
-	p.Now = db.ClaimNow(p.Now)
-	filter := p.ReadyFilter(p.Now)
-	var result db.ClaimResult
-	err := db.SelectReady(ctx, func(limit int) ([]db.Issue, error) {
+	return db.SelectReady(ctx, p, hub, func(limit int, filter db.ReadyIssuesFilter) ([]db.Issue, error) {
 		return readyIssues(ctx, tx, projectID, limit, filter)
-	}, func(candidate db.Issue) (bool, error) {
-		// ReadyIssues hides expired ownership. Reload it for the expiry event.
-		issue, name, err := lookupIssueForEvent(ctx, tx, candidate.ID)
-		if err != nil {
-			return false, err
-		}
-		if hub {
-			err := checkClaimGateTx(ctx, tx, issue.UID, p.Principal, p.Now)
-			if errors.Is(err, db.ErrClaimDenied) {
-				return false, nil
-			}
-			if err != nil {
-				return false, err
-			}
-		}
-		// Once writing starts, any failure must roll back the whole batch.
-		result, err = d.claimOwnerTx(ctx, tx, db.ClaimOwnerParams{
-			IssueID: issue.ID, Actor: p.Actor, IfUnowned: true, TTL: p.TTL, IdempotencyKey: p.IdempotencyKey, IdempotencyFingerprint: p.IdempotencyFingerprint, Now: p.Now,
-		}, issue, name)
-		return true, err
+	}, func(id int64) (db.Issue, string, error) {
+		return lookupIssueForEvent(ctx, tx, id)
+	}, func(uid string, principal db.ClaimPrincipal, now time.Time) error {
+		return checkClaimGateTx(ctx, tx, uid, principal, now)
+	}, func(params db.ClaimOwnerParams, issue db.Issue, project string) (db.ClaimResult, error) {
+		return d.claimOwnerTx(ctx, tx, params, issue, project)
 	})
-	return result, err
 }
 
 const nextClaimQuery = `SELECT issue_uid, json_extract(payload, '$.idempotency_fingerprint') FROM events WHERE project_id = $1 AND type = 'issue.assigned' AND json_extract(payload, '$.idempotency_key') = $2 ORDER BY (json_extract(payload, '$.idempotency_fingerprint') = $3) DESC NULLS LAST, id DESC LIMIT 1`
