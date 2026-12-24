@@ -103,7 +103,7 @@ internal import mapping, and a footer appended to the issue body.
 | `priority` | priority (`0`–`4`) | Pass-through when `0`–`4`; values outside that range are dropped. |
 | `labels` | labels | Lowercased and normalized. `source:beads` and `beads-id:<id>` are always added. |
 | `assignee` | owner | Missing or blank values leave the issue unowned. |
-| `owner` | body footer | Preserved as `beads_owner` for attribution. |
+| `owner` | not imported | Names who created the issue, by git email, not who works on it. |
 | `created_by` | author | Falls back to `--as` / `$KATA_AUTHOR` when empty. |
 | `created_at` / `updated_at` | same | Preserved. A closed issue with no `closed_at` uses `updated_at`. |
 | `close_reason` | close reason | `done`, `wontfix`, `duplicate` are kept; any other reason becomes `done`. |
@@ -150,7 +150,7 @@ form a cycle abort the import.
 - **Non-standard close reasons.** Normalized as above, with the original close
   reason preserved in the body footer.
 
-The footer on each issue records the Beads ID, type, owner, original labels,
+The footer on each issue records the Beads ID, type, original labels,
 timestamps, raw close reason, and comment count, so you can recover most
 normalized metadata by reading the issue.
 
@@ -189,9 +189,11 @@ upgrade Kata, including the daemon, and run the import again from the same Beads
 workspace. It replaces the wrong `blocks` links with `parent` or `related` links.
 
 Issues imported by an earlier Kata version may have the Beads creator as owner.
-Importing again may not correct the owner, so check after importing and fix any
-that are still wrong with `kata assign <issue-ref> <owner>` or
-`kata unassign <issue-ref>`.
+Importing again may not correct that. It can also replace or remove an owner you
+set in Kata, or release a claim, even if the Beads issue hasn't changed. Note
+your owners and claims before you import and restore them afterwards. Then check
+for owners that are still wrong and fix them with
+`kata assign <issue-ref> <owner>` or `kata unassign <issue-ref>`.
 
 ## Not the same as a kata backup
 

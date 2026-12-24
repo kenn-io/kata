@@ -452,7 +452,6 @@ func TestBuildBeadsImportRequestLegacyFields(t *testing.T) {
 				require.NotNil(t, req.Items[0].Owner)
 				assert.Equal(t, tc.wantOwner, *req.Items[0].Owner)
 			}
-			assert.Contains(t, req.Items[0].Body, "beads_owner: creator@example.com")
 			assert.Contains(t, req.Items[0].Body, "beads_comment_count: "+itoa(int64(tc.wantCommentCount)))
 		})
 	}
