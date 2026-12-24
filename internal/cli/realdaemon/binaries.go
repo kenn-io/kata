@@ -29,7 +29,7 @@ func InstallFakeBD(t *testing.T) {
 set -eu
 if [ "$1" = "export" ] && [ "$2" = "--no-memories" ]; then
 cat <<'JSONL'
-{"id":"b1","title":"Live bead","description":"Body from beads","status":"open","priority":1,"issue_type":"task","assignee":"alice","owner":"creator@example.com","created_at":"2026-05-01T10:00:00Z","created_by":"Alice","updated_at":"2026-05-01T10:00:00Z","labels":["Needs Review"],"comment_count":1}
+{"id":"b1","title":"Live bead","description":"Body from beads","status":"open","priority":1,"issue_type":"task","owner":"alice","created_at":"2026-05-01T10:00:00Z","created_by":"Alice","updated_at":"2026-05-01T10:00:00Z","labels":["Needs Review"],"comment_count":1}
 JSONL
 elif [ "$1" = "comments" ] && [ "$2" = "b1" ] && [ "$3" = "--json" ]; then
 cat <<'JSON'

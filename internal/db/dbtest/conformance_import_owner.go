@@ -23,18 +23,17 @@ func checkImportSourceOwnsOwner(t *testing.T, store db.Storage) error {
 	}
 	base := time.Now().UTC().Add(-3 * time.Hour).Truncate(time.Millisecond)
 	assignee := "tracker:person-one"
-	source := "tracker"
 
 	importAt := func(externalID, title string, owner *string, updatedAt time.Time, ownsOwner bool) (db.ImportBatchResult, db.Issue) {
 		result, _, importErr := store.ImportBatch(ctx, db.ImportBatchParams{
-			ProjectID: project.ID, Source: source, Actor: "tracker-sync", SourceOwnsContent: true, SourceOwnsOwner: ownsOwner,
+			ProjectID: project.ID, Source: "tracker", Actor: "tracker-sync", SourceOwnsContent: true, SourceOwnsOwner: ownsOwner,
 			Items: []db.ImportItem{{
 				ExternalID: externalID, Title: title, Body: "body", Author: "alice",
 				Owner: owner, Status: "open", CreatedAt: base, UpdatedAt: updatedAt,
 			}},
 		})
 		require.NoError(t, importErr)
-		mapping, mappingErr := store.ImportMappingBySource(ctx, project.ID, source, "issue", externalID)
+		mapping, mappingErr := store.ImportMappingBySource(ctx, project.ID, "tracker", "issue", externalID)
 		require.NoError(t, mappingErr)
 		require.NotNil(t, mapping.IssueID)
 		issue, issueErr := store.IssueByID(ctx, *mapping.IssueID)
@@ -95,33 +94,5 @@ func checkImportSourceOwnsOwner(t *testing.T, store db.Storage) error {
 	_, kept = importAt("not-owned", "Renamed upstream", &assignee, base.Add(2*time.Hour), false)
 	assert.Equal(t, new("agent"), kept.Owner)
 	assert.NotNil(t, kept.AssignmentExpiresOn)
-
-	// The same Beads export now reports the assignee instead of the creator.
-	source = "beads"
-	for _, id := range []string{"untouched", "assigned", "claimed", "removed"} {
-		_, original := importAt(id, id, new("creator"), base, false)
-		want := new("alice")
-		var expiry *time.Time
-		switch id {
-		case "assigned":
-			want = new("local")
-			_, _, _, err = store.UpdateOwner(ctx, original.ID, want, "agent")
-		case "claimed":
-			want = new("agent")
-			now := time.Now().UTC().Truncate(time.Millisecond)
-			expiry = new(now.Add(time.Hour))
-			_, err = store.ClaimOwner(ctx, db.ClaimOwnerParams{IssueID: original.ID, Actor: "agent", Force: true, TTL: time.Hour, Now: now})
-		case "removed":
-			want = nil
-			_, _, _, err = store.UnassignOwner(ctx, original.ID, "agent", original.Owner)
-		}
-		require.NoError(t, err)
-		_, same := importAt(id, id, new("alice"), base, false)
-		assert.Equal(t, want, same.Owner, id)
-		assert.Equal(t, expiry, same.AssignmentExpiresOn, id)
-		_, newer := importAt(id, id, new("bob"), base.Add(time.Hour), false)
-		assert.Equal(t, new("bob"), newer.Owner, id)
-		assert.Nil(t, newer.AssignmentExpiresOn, id)
-	}
 	return nil
 }

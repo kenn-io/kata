@@ -378,13 +378,7 @@ func ImportedContent(params ImportBatchParams, mapping ImportMapping, existing I
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 	}
 	incoming.KeepPublishedOwner = previous.KeepPublishedOwner && *incoming.Assignee == ""
-	// Re-reading the same Beads export can correct a creator to an assignee.
-	// Keep owners changed locally since the last import.
-	localBeadsOwner := params.Source == "beads" && mapping.SourceUpdatedAt != nil &&
-		SameImportTimestamp(item.UpdatedAt, *mapping.SourceUpdatedAt) && previous.Assignee != nil &&
-		!equalImportOptionalString(existing.Owner, NormalizeImportOwner(previous.Assignee))
-	if incoming.KeepPublishedOwner || localBeadsOwner || !params.SourceOwnsOwner &&
-		(equalImportOptionalString(previous.Assignee, incoming.Assignee) || (previous.Assignee == nil && *incoming.Assignee == "")) {
+	if incoming.KeepPublishedOwner || !params.SourceOwnsOwner && (equalImportOptionalString(previous.Assignee, incoming.Assignee) || (previous.Assignee == nil && *incoming.Assignee == "")) {
 		item.Owner = existing.Owner
 	} else {
 		item.ClearAssignmentExpiry = true

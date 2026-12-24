@@ -191,8 +191,9 @@ workspace. It replaces the wrong `blocks` links with `parent` or `related` links
 Issues imported by an earlier Kata version may have the Beads creator as owner
 instead of the assignee. Importing again may not correct this, so check the
 owners afterwards and fix any wrong ones with `kata assign <issue-ref> <owner>`
-or `kata unassign <issue-ref>`. An owner or claim you set in Kata stays when
-the Beads issue hasn't changed.
+or `kata unassign <issue-ref>`. Importing again can also replace or remove an
+owner you set in Kata, or release a claim, so note those before you import and
+restore them afterwards.
 
 ## Not the same as a kata backup
 

@@ -45,7 +45,7 @@ func TestE2E_InitWithAgents_ThenBeadsImport(t *testing.T) {
 	assert.Contains(t, out, "imported beads: created 1")
 
 	// The imported issue is queryable through the normal read path.
-	listOut := realdaemon.RunCLI(t, env, dir, "list", "--owner", "alice", "--json")
+	listOut := realdaemon.RunCLI(t, env, dir, "list", "--json")
 	assert.Contains(t, listOut, "Live bead")
 
 	// AGENTS.md survived the migration: legacy content + kata block coexist.
