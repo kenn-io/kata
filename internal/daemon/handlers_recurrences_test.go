@@ -844,6 +844,26 @@ func TestPatchRecurrenceLocalFutureRevisionInterleaving(t *testing.T) {
 	}
 }
 
+func TestRecurrencePullOnlySpoke(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	p := seedProject(t, env, "spoke-project")
+	_, err := env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
+		ProjectID: p.ID, Role: db.FederationRoleSpoke, HubURL: "https://daemon.example",
+		HubProjectID: 42, HubProjectUID: p.UID, Enabled: true, PushEnabled: false, Actor: "tester",
+	})
+	require.NoError(t, err)
+
+	resp, raw := envDoRaw(t, env, http.MethodPost, projectPath(p.ID)+"/recurrences", map[string]any{
+		"actor": "tester", "rrule": "FREQ=WEEKLY", "dtstart": "2027-02-01", "timezone": "UTC",
+		"template": map[string]string{"title": "Weekly report"},
+	}, map[string]string{"Authorization": "Bearer tok"})
+	require.Equalf(t, http.StatusConflict, resp.StatusCode, "%s", raw)
+	var response api.ErrorEnvelope
+	require.NoError(t, json.Unmarshal(raw, &response))
+	assert.Equal(t, "federated_read_only", response.Error.Code)
+	assert.NotContains(t, response.Error.Hint, "--repeat -")
+}
+
 func TestRecurrenceWritableSpoke(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
 	p := seedProject(t, env, "spoke-project")

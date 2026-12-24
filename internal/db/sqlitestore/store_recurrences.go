@@ -58,10 +58,10 @@ func (d *Store) createRecurrenceTx(
 		}
 		return rec, event, err
 	}
-	if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, in.ProjectID); err != nil {
+	if err := ensureProjectWritableTx(ctx, tx, in.ProjectID); err != nil {
 		return rec, event, err
 	}
-	if err := ensureProjectWritableTx(ctx, tx, in.ProjectID); err != nil {
+	if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, in.ProjectID); err != nil {
 		return rec, event, err
 	}
 

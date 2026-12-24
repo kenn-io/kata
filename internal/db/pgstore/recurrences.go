@@ -67,7 +67,7 @@ func (s *Store) CreateRecurrence(ctx context.Context, input db.CreateRecurrenceI
 		if err != nil {
 			return err
 		}
-		if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, project.ID); err != nil {
+		if err := ensureRecurrenceCreateTx(ctx, tx, project.ID); err != nil {
 			return err
 		}
 		var recurrenceID int64
