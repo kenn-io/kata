@@ -52,7 +52,18 @@ type graphWalk struct {
 	linksByIssue map[int64][]db.Link
 	hidden       map[int64]struct{}
 	allowed      map[int64]struct{}
-	scoped       bool
+}
+
+func newGraphWalk(store db.Storage, source db.Issue, allowed map[int64]struct{}) *graphWalk {
+	return &graphWalk{
+		store:        store,
+		sourceID:     source.ID,
+		issueByID:    map[int64]db.Issue{source.ID: source},
+		projectByID:  map[int64]db.Project{},
+		linksByIssue: map[int64][]db.Link{},
+		hidden:       map[int64]struct{}{},
+		allowed:      allowed,
+	}
 }
 
 func buildReachableIssueGraph(
@@ -65,21 +76,12 @@ func buildReachableIssueGraph(
 	if err != nil {
 		return nil, err
 	}
-	allowed, scoped, err := httpd.IssueScopedAllowedIDSet(ctx, store)
+	allowed, _, err := httpd.IssueScopedAllowedIDSet(ctx, store)
 	if err != nil {
 		return nil, err
 	}
-	w := &graphWalk{
-		store:        store,
-		sourceID:     source.ID,
-		hideDone:     opts.HideDone,
-		issueByID:    map[int64]db.Issue{source.ID: source},
-		projectByID:  map[int64]db.Project{},
-		linksByIssue: map[int64][]db.Link{},
-		hidden:       map[int64]struct{}{},
-		allowed:      allowed,
-		scoped:       scoped,
-	}
+	w := newGraphWalk(store, source, allowed)
+	w.hideDone = opts.HideDone
 
 	dist, err := w.traverse(ctx, depth)
 	if err != nil {
@@ -134,7 +136,7 @@ func (w *graphWalk) issue(ctx context.Context, issueID int64) (db.Issue, bool, e
 	if _, ok := w.hidden[issueID]; ok {
 		return db.Issue{}, false, nil
 	}
-	if w.scoped {
+	if w.allowed != nil {
 		if _, ok := w.allowed[issueID]; !ok {
 			w.hidden[issueID] = struct{}{}
 			return db.Issue{}, false, nil
@@ -234,6 +236,125 @@ func (w *graphWalk) traverse(ctx context.Context, depth parsedGraphDepth) (map[i
 		}
 	}
 	return dist, nil
+}
+
+// Search once from the edited issue for all added blockers, or follow
+// incoming links in reverse for all newly blocked peers.
+func (w *graphWalk) blockingPaths(ctx context.Context, targets map[int64]bool, reverse bool) ([][]int64, error) {
+	// A new blocker needs an incoming edge, a newly blocked issue an
+	// outgoing one. Rule out leaves before walking the opposite chain.
+	for id := range targets {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		links, err := w.links(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.ContainsFunc(links, func(link db.Link) bool {
+			return link.Type == "blocks" && (reverse && link.FromIssueID == id || !reverse && link.ToIssueID == id)
+		}) {
+			delete(targets, id)
+		}
+	}
+	var paths [][]int64
+	previous := map[int64]int64{w.sourceID: 0}
+	queue := []int64{w.sourceID}
+	for len(queue) > 0 && len(targets) > 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		id := queue[0]
+		queue = queue[1:]
+		target := targets[id]
+		delete(targets, id)
+		probe := httpd.IsolateHostAccess(ctx)
+		issue, ok, err := w.issue(probe, id)
+		if err == nil && ok && httpd.HostAccessGoverns(probe) {
+			project, projectErr := w.project(probe, issue.ProjectID)
+			if projectErr != nil {
+				return nil, projectErr
+			}
+			_, err = httpd.AuthorizeHostProjectScope(probe, []int64{project.ID}, []string{project.UID}, false)
+		}
+		if err != nil {
+			if denied, ok := errors.AsType[*api.APIError](err); ok && denied.Code == "not_found" {
+				continue
+			}
+			return nil, err
+		}
+		if !ok || issue.Status != "open" {
+			continue
+		}
+		if target {
+			path := []int64{id}
+			for at := previous[id]; at != 0; at = previous[at] {
+				path = append(path, at)
+			}
+			// Put the new blocker first, then follow the return path
+			// starting at the blocked issue.
+			if reverse {
+				slices.Reverse(path)
+			}
+			slices.Reverse(path[1:])
+			paths = append(paths, path)
+			if len(targets) == 0 {
+				break
+			}
+		}
+		links, err := w.links(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		for _, link := range links {
+			from, to := link.FromIssueID, link.ToIssueID
+			if reverse {
+				from, to = to, from
+			}
+			if link.Type != "blocks" || from != id {
+				continue
+			}
+			if _, seen := previous[to]; !seen {
+				previous[to] = id
+				queue = append(queue, to)
+			}
+		}
+	}
+	return paths, nil
+}
+
+func (w *graphWalk) blockingCycles(ctx context.Context, paths [][]int64, members map[int64]struct{}) ([]api.BlockingCycle, error) {
+	var cycles []api.BlockingCycle
+	var projectIDs []int64
+	var projectUIDs []string
+	for _, ids := range paths {
+		path := make([]api.IssueRef, 0, len(ids))
+		for _, id := range ids {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			member := w.issueByID[id]
+			project, err := w.project(ctx, member.ProjectID)
+			if err != nil {
+				return nil, err
+			}
+			if httpd.HostAccessGoverns(ctx) && !slices.Contains(projectIDs, project.ID) {
+				projectIDs = append(projectIDs, project.ID)
+				projectUIDs = append(projectUIDs, project.UID)
+			}
+			path = append(path, issueRefFromDB(member, project.Name))
+		}
+		for _, id := range ids {
+			members[id] = struct{}{}
+		}
+		cycles = append(cycles, api.BlockingCycle{Path: path})
+	}
+	if len(projectIDs) > 0 {
+		if _, err := httpd.AuthorizeHostProjectScope(ctx, projectIDs, projectUIDs, false); err != nil {
+			return nil, err
+		}
+	}
+	return cycles, nil
 }
 
 func (w *graphWalk) linksForReached(ctx context.Context, dist map[int64]int) ([]db.Link, error) {

@@ -719,13 +719,9 @@ func editIssueHandler(cfg httpd.Config) func(context.Context, *api.EditIssueRequ
 		// pointing at the LAST event for callers that only expected one.
 		// Issue-scoped callers receive the typed projection of every event;
 		// unscoped callers keep the raw stored batch.
-		responseEvents := result.Events
-		projectedEvents, scoped, err := httpd.ScopedMutationEvents(ctx, cfg.DB, result.Events)
+		responseEvents, allowed, err := httpd.ScopedMutationEvents(ctx, cfg.DB, result.Events)
 		if err != nil {
 			return nil, err
-		}
-		if scoped {
-			responseEvents = projectedEvents
 		}
 		if len(responseEvents) > 0 {
 			out.Body.Events = make([]db.Event, len(responseEvents))
@@ -743,9 +739,92 @@ func editIssueHandler(cfg httpd.Config) func(context.Context, *api.EditIssueRequ
 		// field-only PATCH it functionally is.
 		if linksDeltaRequestsAnyOp(in.Body.LinksDelta) {
 			out.Body.Changes = httpd.BuildLinkChanges(result.Changes)
+			out.Body.BlockingCycles = blockingCyclesForEdit(ctx, cfg.DB, result, allowed)
 		}
 		return out, nil
 	}
+}
+
+// Only consider links actually inserted by this edit and still visible after
+// commit. A failed lookup drops the advisory without failing the edit.
+func blockingCyclesForEdit(ctx context.Context, store db.Storage, result db.EditIssueAtomicResult, allowed map[int64]struct{}) []api.BlockingCycle {
+	subject, changes := result.Issue, result.Changes
+	if subject.Status != "open" || ctx.Err() != nil {
+		return nil
+	}
+	type edge struct{ from, to string }
+	added := make(map[edge]bool)
+	for _, peer := range changes.BlocksAdded {
+		if peer.Status == "open" {
+			added[edge{subject.UID, peer.UID}] = true
+		}
+	}
+	for _, peer := range changes.BlockedByAdded {
+		if peer.Status == "open" {
+			added[edge{peer.UID, subject.UID}] = true
+		}
+	}
+	if len(added) == 0 {
+		return nil
+	}
+	// A discarded probe must not make response revalidation reject a
+	// committed edit. Register only returned members once both walks succeed.
+	requestCtx := ctx
+	ctx, cancel := context.WithTimeout(db.WithoutIssueRegistries(httpd.IsolateHostAccess(ctx)), time.Second)
+	defer cancel()
+	w := newGraphWalk(store, subject, allowed)
+	links, err := w.links(ctx, subject.ID)
+	if err != nil {
+		return nil
+	}
+	forward, reverse := make(map[int64]bool), make(map[int64]bool)
+	for _, link := range links {
+		if link.Type != "blocks" || !added[edge{link.FromIssueUID, link.ToIssueUID}] {
+			continue
+		}
+		if link.ToIssueID == subject.ID {
+			forward[link.FromIssueID] = true
+		} else {
+			reverse[link.ToIssueID] = true
+		}
+	}
+	paths, err := searchBlockingPaths(ctx, w, forward, reverse)
+	if err != nil {
+		return nil
+	}
+	members := make(map[int64]struct{})
+	cycles, err := w.blockingCycles(ctx, paths, members)
+	if err != nil || ctx.Err() != nil {
+		return nil
+	}
+	for id := range members {
+		db.RecordIssueScopeTarget(requestCtx, id)
+		db.RecordExposedIssue(requestCtx, id)
+	}
+	return cycles
+}
+
+// Each direction finds at most one path per target. If both ends were
+// added, the same loop can start at the blocker or at the edited issue.
+func searchBlockingPaths(ctx context.Context, w *graphWalk, forward, reverse map[int64]bool) ([][]int64, error) {
+	paths, err := w.blockingPaths(ctx, forward, false)
+	if err != nil || len(reverse) == 0 {
+		return paths, err
+	}
+	more, err := w.blockingPaths(ctx, reverse, true)
+	if err != nil {
+		return nil, err
+	}
+	byBlocker := make(map[int64][]int64, len(paths))
+	for _, path := range paths {
+		byBlocker[path[0]] = path[1:]
+	}
+	for _, path := range more {
+		if !slices.Equal(byBlocker[path[len(path)-1]], path[:len(path)-1]) {
+			paths = append(paths, path)
+		}
+	}
+	return paths, nil
 }
 
 // linksDeltaRequiresAllProjectsBeforeResolution identifies relationship
