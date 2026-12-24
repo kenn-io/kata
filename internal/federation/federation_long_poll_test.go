@@ -41,20 +41,45 @@ func TestFederationRunnerAppliesHubEventsBeforeItsNextInterval(t *testing.T) {
 		5*time.Second, 20*time.Millisecond, "the spoke waited for its interval instead of the held poll")
 }
 
+// startCountedRunner starts a runner and returns a function that waits for it to
+// finish that many more passes over the binding.
+func (h *hubSpokeHarness) startCountedRunner(t *testing.T, interval time.Duration) func(int) {
+	t.Helper()
+	turns := make(chan struct{}, 4)
+	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: interval, OnSpokeResult: func(int64, error) {
+		select {
+		case turns <- struct{}{}:
+		default:
+		}
+	}})
+	return func(count int) {
+		t.Helper()
+		// Passes that finished before this call do not count.
+		for len(turns) > 0 {
+			<-turns
+		}
+		for range count {
+			select {
+			case <-turns:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the runner stopped its passes")
+			}
+		}
+	}
+}
+
 func TestFederationRunnerSkipsIntervalPullsWhileTheHubHoldsItsPoll(t *testing.T) {
 	h := newHubSpokeHarness(t, false)
 	h.holdForever.Store(true)
-	h.startRunner(t, 200*time.Millisecond)
+	awaitPasses := h.startCountedRunner(t, 50*time.Millisecond)
 	//nolint:kennlint // sleeptest: the runner and hub exchange held polls over real HTTP.
 	require.Eventually(t, func() bool { return h.pollsWithWait.Load() > 0 },
 		10*time.Second, 20*time.Millisecond, "the spoke never held a poll at the hub")
 	// Let the first held poll prove that the hub holds it.
-	//nolint:kennlint // sleeptest: the runner and hub exchange held polls over real HTTP.
-	time.Sleep(time.Second)
+	awaitPasses(3)
 	before := h.pollsWithoutWait.Load()
 	lastPull := h.lastPullSuccess(t)
-	//nolint:kennlint // sleeptest: the runner and hub exchange held polls over real HTTP.
-	time.Sleep(2 * time.Second)
+	awaitPasses(10)
 	assert.Equal(t, before, h.pollsWithoutWait.Load(), "interval passes polled a hub that was already holding a poll")
 	assert.Equal(t, lastPull, h.lastPullSuccess(t), "an interval pass recorded a pull the hub never answered")
 	assert.LessOrEqual(t, h.pollsWithWait.Load(), int64(3))
@@ -67,22 +92,7 @@ func TestFederationRunnerSkipsIntervalPullsWhileTheHubHoldsItsPoll(t *testing.T)
 func TestFederationRunnerSkipsIntervalPullsWhenItsCursorPassedTheHeldPoll(t *testing.T) {
 	h := newHubSpokeHarness(t, false)
 	h.holdForever.Store(true)
-	turns := make(chan int64, 4)
-	h.startConfiguredRunner(t, &Runner{DB: h.spokeDB, Interval: 100 * time.Millisecond, OnSpokeResult: func(id int64, _ error) {
-		select {
-		case turns <- id:
-		default:
-		}
-	}})
-	awaitPasses := func(count int) {
-		for range count {
-			select {
-			case <-turns:
-			case <-time.After(10 * time.Second):
-				t.Fatal("the runner stopped its interval passes")
-			}
-		}
-	}
+	awaitPasses := h.startCountedRunner(t, 100*time.Millisecond)
 	awaitPasses(3)
 	require.Equal(t, int64(1), h.pollsWithWait.Load(), "the spoke did not hold one poll at the hub")
 	binding, err := h.spokeDB.FederationBindingByProject(t.Context(), h.spokeProject.ID)
@@ -96,10 +106,10 @@ func TestFederationRunnerSkipsIntervalPullsWhenItsCursorPassedTheHeldPoll(t *tes
 
 func TestFederationRunnerKeepsIntervalPullsForHubsWithoutLongPoll(t *testing.T) {
 	h := newHubSpokeHarness(t, true)
-	h.startRunner(t, 200*time.Millisecond)
+	h.startRunner(t, 50*time.Millisecond)
 	//nolint:kennlint // sleeptest: the runner and hub exchange held polls over real HTTP.
-	time.Sleep(2 * time.Second)
-	assert.GreaterOrEqual(t, h.pollsWithoutWait.Load(), int64(5), "a spoke must keep its interval when the hub cannot hold polls")
+	require.Eventually(t, func() bool { return h.pollsWithoutWait.Load() >= 5 },
+		10*time.Second, 10*time.Millisecond, "a spoke must keep its interval when the hub cannot hold polls")
 	assert.LessOrEqual(t, h.pollsWithWait.Load(), int64(1), "a spoke must stop asking a hub that does not advertise long polls")
 
 	h.createHubIssue(t, "Delivered on the interval")
