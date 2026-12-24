@@ -16,24 +16,9 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/telemetry"
 )
-
-// TelemetryReporter admits and captures UI telemetry events; the daemon's
-// telemetry.Reporter satisfies it.
-type TelemetryReporter interface {
-	EventAllowed(event string) bool
-	Enabled() bool
-	SanitizeProperties(event string, properties map[string]any) (map[string]any, error)
-	Capture(event string, properties map[string]any) error
-}
-
-func captureCoreAction(ctx context.Context, cfg ServerConfig, event, surface string) {
-	if cfg.Telemetry == nil || issueScopeFromContext(ctx) != nil || surface == "" {
-		return
-	}
-	_ = cfg.Telemetry.Capture(event, map[string]any{"surface": surface})
-}
 
 // appOpenedGate captures one app_opened per surface per UTC day; it forgets on restart.
 type appOpenedGate struct {
@@ -85,7 +70,7 @@ func newAgentUseGate(path string, now func() time.Time) *agentUseGate {
 	return g
 }
 
-func (g *agentUseGate) capture(reporter TelemetryReporter) (bool, error) {
+func (g *agentUseGate) capture(reporter httpd.TelemetryReporter) (bool, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	previous := g.state
@@ -135,7 +120,7 @@ func captureError(err error) error {
 
 // registerTelemetryHandlers lets UI clients report allowlisted events through
 // the daemon's reporter, which filters properties and owns delivery.
-func registerTelemetryHandlers(humaAPI huma.API, cfg ServerConfig) {
+func registerTelemetryHandlers(humaAPI huma.API, cfg httpd.Config) {
 	gate := newAppOpenedGate(time.Now)
 	path := ""
 	if home, err := config.KataHome(); err == nil && cfg.DB != nil {
@@ -156,7 +141,7 @@ func registerTelemetryHandlers(humaAPI huma.API, cfg ServerConfig) {
 				"telemetry capture is unavailable", "", nil)
 		}
 		event := strings.TrimSpace(in.Body.Event)
-		if principal, ok := PrincipalFromContext(ctx); ok && principal.Scope != nil && event != "agent_active" {
+		if principal, ok := httpd.PrincipalFromContext(ctx); ok && principal.Scope != nil && event != "agent_active" {
 			return nil, api.NewError(http.StatusForbidden, "scoped_operation_forbidden", "issue-scoped credentials may report only agent activity", "", nil)
 		}
 		if event == "sync_failed" || event == "setup_finished" || event == "agent_call_count" || event == "issue_created" || event == "issue_closed" || !reporter.EventAllowed(event) {

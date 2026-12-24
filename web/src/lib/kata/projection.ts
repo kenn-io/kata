@@ -181,7 +181,7 @@ function normalizeGraph(
   }
 }
 
-// Keep in sync with markTransitiveBlockLayout in internal/daemon/handlers_graph.go.
+// Keep in sync with markTransitiveBlockLayout in internal/daemon/issueapi/handlers_graph.go.
 function markTransitiveBlockLayout(edges: KataReachableGraphEdge[]): void {
   const ids = new Map<string, number>()
   const idOf = (uid: string): number => {

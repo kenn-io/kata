@@ -11,8 +11,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federation/federationtest"
@@ -71,7 +74,7 @@ func newDirectSpokeMigrationDevice(t *testing.T, backend, hubURL, hubInstanceUID
 		Token:         hubUserToken,
 		AllowInsecure: true,
 	}}
-	server := daemon.NewServer(daemon.ServerConfig{
+	server := daemon.NewServer(httpd.Config{
 		DB:                    store,
 		FederationCredentials: credentials,
 		FederationCatalog:     catalog,
@@ -111,7 +114,7 @@ func (n *directSpokeMigrationNode) joinDirectSpoke(t *testing.T, hub *federation
 	}
 	meta, err := hub.Store.FederationBindingByProject(ctx, hubProject.ID)
 	require.NoError(t, err)
-	res, err := daemon.EnsureFederationReplica(ctx, n.store, n.credentials, nil, daemon.EnsureFederationReplicaParams{
+	res, err := replica.EnsureFederationReplica(ctx, n.store, n.credentials, nil, replica.EnsureFederationReplicaParams{
 		HubURL:               hub.HTTP.URL,
 		HubProjectID:         hubProject.ID,
 		HubProjectUID:        hubProject.UID,

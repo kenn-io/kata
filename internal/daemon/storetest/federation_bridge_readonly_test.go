@@ -8,9 +8,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -30,7 +32,7 @@ func TestFederationBridgeRejectsReadonlyPeer(t *testing.T) {
 		}))
 		t.Cleanup(peer.Close)
 		credentials := daemontest.NewReplicaCredentialStore()
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "local-owner-test-token"}, FederationCredentials: credentials, FederationCatalog: []config.CatalogDaemonConfig{{Name: "example-hub", URL: peer.URL, Token: "ordinary-user-test-token", AllowInsecure: true}}})
+		server := daemon.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "local-owner-test-token"}, FederationCredentials: credentials, FederationCatalog: []config.CatalogDaemonConfig{{Name: "example-hub", URL: peer.URL, Token: "ordinary-user-test-token", AllowInsecure: true}}})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		endpoint := httptest.NewServer(server.Handler())
 		t.Cleanup(endpoint.Close)
