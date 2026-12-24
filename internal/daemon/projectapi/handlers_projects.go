@@ -62,7 +62,7 @@ func registerProjectsHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "readProjectByName",
 		Method:      "GET",
-		Path:        "/api/v1/projects/resolve",
+		Path:        httpd.PathProjectResolve,
 	}, func(ctx context.Context, in *api.ReadProjectByNameRequest) (*api.ResolveProjectResponse, error) {
 		out, err := resolveByName(ctx, cfg.DB, in.Name)
 		if err != nil {
@@ -77,7 +77,7 @@ func registerProjectsHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "resolveProject",
 		Method:      "POST",
-		Path:        "/api/v1/projects/resolve",
+		Path:        httpd.PathProjectResolve,
 	}, func(ctx context.Context, in *api.ResolveProjectRequest) (*api.ResolveProjectResponse, error) {
 		if httpd.IssueScopeFromContext(ctx) != nil {
 			if strings.TrimSpace(in.Body.Name) == "" {
@@ -115,7 +115,14 @@ func registerProjectsHandlers(humaAPI huma.API, cfg httpd.Config) {
 			}
 			return &api.ResolveProjectResponse{Body: *out}, nil
 		}
-		allowAttach := !authenticated || !principal.ReadOnly()
+		// Remote clients resolve by name or alias. Never walk the daemon's
+		// filesystem or attach a first-seen alias for anonymous readers.
+		readonly := httpd.InsecureReadonlyRequest(ctx)
+		if readonly && strings.TrimSpace(in.Body.StartPath) != "" {
+			return nil, api.NewError(http.StatusUnauthorized, "auth_required",
+				"project lookup by server path requires authentication", "", nil)
+		}
+		allowAttach := !readonly && (!authenticated || !principal.ReadOnly())
 		if allowAttach && resolveProjectRequestCanMutate(in) {
 			if err := httpd.EnsureAttributedWriteAllowed(ctx); err != nil {
 				return nil, err

@@ -60,6 +60,7 @@ func TestAttachmentCLIWorkflow(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, []byte("sample bytes"), 0600))
 	out, err := executeAttachmentCLIWithRootFlags(t, env.URL, []string{"--agent"}, "add", ref, file)
 	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(out, "OK docbank-attachments-add count=1\n"))
 	require.Contains(t, out, "attachment_id=")
 	out, err = executeAttachmentCLI(t, env.URL, "add", ref, file, file, "--json")
 	require.NoError(t, err)
@@ -174,6 +175,21 @@ func TestAttachmentCLIDownloadSizeFailurePreservesDestination(t *testing.T) {
 					require.ErrorIs(t, err, os.ErrNotExist)
 				}
 			})
+		}
+	}
+}
+
+func TestAttachmentCLIAddFailure(t *testing.T) {
+	env, _, ref := attachmentCLIEnv(t)
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.WriteFile("notes.txt", []byte("sample"), 0600))
+	for _, files := range [][]string{{"missing.txt"}, {"notes.txt", "missing.txt"}} {
+		out, err := executeAttachmentCLIWithRootFlags(t, env.URL, []string{"--agent"}, append([]string{"add", ref}, files...)...)
+		require.Error(t, err)
+		require.NotContains(t, out, "OK ")
+		require.Regexp(t, `- file=missing.txt attachment_id="" error=".+missing.txt.*"`, out)
+		if len(files) == 2 {
+			require.Regexp(t, `- file=notes.txt attachment_id=[^" ]+ error=""`, out)
 		}
 	}
 }
