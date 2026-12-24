@@ -15,7 +15,7 @@ import (
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 // rewindSchema55 removes schema objects added after version 55.
@@ -27,8 +27,8 @@ func rewindSchema55(ctx context.Context, t *testing.T, admin *sql.DB, schema str
 	require.NoError(t, err)
 }
 
-// stampSchemaVersion marks schema as at version. Below 69 it drops the
-// close message index, below 68 comments.tsv,
+// stampSchemaVersion marks schema as at version. Below 71 it restores project-only
+// issue sync uniqueness, below 69 it drops the close message index, below 68 comments.tsv,
 // below 66 source_snapshot, below 65 the claim issue indexes, below 64 the api_tokens.access column, below 63 the claim
 // violation index, below 62 the close idempotency index, below 61 the cron
 // access tables, below 60 the schema 60 cron summary indexes, and below 59 it
@@ -38,6 +38,9 @@ func rewindSchema55(ctx context.Context, t *testing.T, admin *sql.DB, schema str
 // api_tokens and cron_runs steps are skipped when the table is gone.
 func stampSchemaVersion(ctx context.Context, t *testing.T, admin *sql.DB, schema, version string) {
 	t.Helper()
+	if n, err := strconv.Atoi(version); err != nil || n < 71 {
+		restoreIssueSyncBindingsBefore71(ctx, t, admin, schema)
+	}
 	if n, err := strconv.Atoi(version); err != nil || n < 69 {
 		_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %[1]s.idx_events_close_message_search`, schema)) // #nosec G201 -- schema is a fixed test identifier.
 		require.NoError(t, err)
@@ -75,6 +78,14 @@ func stampSchemaVersion(ctx context.Context, t *testing.T, admin *sql.DB, schema
 		restoreCronRunsBefore59(ctx, t, admin, schema)
 	}
 	_, err := admin.ExecContext(ctx, fmt.Sprintf(`UPDATE %s.meta SET value=$1 WHERE key='schema_version'`, schema), version) // #nosec G201 -- schema is a fixed test identifier.
+	require.NoError(t, err)
+}
+
+// restoreIssueSyncBindingsBefore71 replaces the binding unique indexes with
+// the project-only uniqueness constraint earlier schemas declared inline.
+func restoreIssueSyncBindingsBefore71(ctx context.Context, t *testing.T, admin *sql.DB, schema string) {
+	t.Helper()
+	_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %[1]s.idx_issue_sync_bindings_identity, %[1]s.idx_issue_sync_bindings_provider; ALTER TABLE %[1]s.issue_sync_bindings DROP CONSTRAINT IF EXISTS issue_sync_bindings_project_id_key; ALTER TABLE %[1]s.issue_sync_bindings ADD CONSTRAINT issue_sync_bindings_project_id_key UNIQUE (project_id)`, schema)) // #nosec G201 -- schema is a fixed test identifier.
 	require.NoError(t, err)
 }
 
@@ -119,7 +130,7 @@ func TestIssueMetadataIndexAndClaimAcceptanceMigrationsUpgradeVersion55(t *testi
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	const schema = "issue_metadata_index_upgrade"
 	store, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: schema, SchemaMode: pgstore.SchemaModeBootstrap})
@@ -190,4 +201,89 @@ func TestIssueMetadataIndexAndClaimAcceptanceMigrationsUpgradeVersion55(t *testi
 	migrated := issueMetadataIndex(ctx, t, admin, schema)
 	assert.Equal(t, issueMetadataIndex(ctx, t, admin, "issue_metadata_index_fresh"), migrated, "migrated and fresh schemas must agree")
 	assert.Equal(t, "CREATE INDEX idx_issues_metadata ON issues USING gin (((metadata)::jsonb))", migrated)
+}
+
+// Schema 70's project-only constraint is replaced while retaining existing
+// bindings and close message search. Schemas 67 through 69 reach 71 through the
+// same migration.
+func TestIssueSyncBindingMigrationUpgradesVersion70(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires PostgreSQL")
+	}
+	ctx := t.Context()
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
+	t.Cleanup(cleanup)
+	for _, version := range []string{"67", "68", "69", "70"} {
+		t.Run(version, func(t *testing.T) { checkIssueSyncBindingMigration(t, dsn, version) })
+	}
+}
+
+func checkIssueSyncBindingMigration(t *testing.T, dsn, version string) {
+	t.Helper()
+	ctx := t.Context()
+	schema := "issue_sync_binding_upgrade_" + version
+	config := pgstore.Config{Schema: schema, SchemaMode: pgstore.SchemaModeBootstrap}
+	store, err := pgstore.OpenWithConfig(ctx, dsn, config)
+	require.NoError(t, err)
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	params := db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "github", SourceKey: "github:example", RemoteID: "example", DisplayName: "Example", Config: jsontext.Value(`{}`), IntervalSeconds: 60}
+	first, err := store.UpsertIssueSyncBinding(ctx, params)
+	require.NoError(t, err)
+	_, err = store.ExecContext(ctx, `UPDATE issue_sync_status SET last_created=7, last_error='example failure' WHERE binding_id=$1`, first.ID)
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Upgrade", Author: "tester"})
+	require.NoError(t, err)
+	_, _, _, err = store.CloseIssue(ctx, issue.ID, "wontfix", "tester", "Retired the old formatter", nil)
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+
+	admin, err := sql.Open("pgx", dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = admin.Close() })
+	// Schema 70 declared the uniqueness inline without a constraint name;
+	// PostgreSQL names it issue_sync_bindings_project_id_key, which migration 71 drops.
+	stampSchemaVersion(ctx, t, admin, schema, version)
+	closeIndexes := func() (n int) {
+		t.Helper()
+		require.NoError(t, admin.QueryRowContext(ctx, `SELECT count(*) FROM pg_indexes WHERE schemaname=$1 AND indexname='idx_events_close_message_search'`, schema).Scan(&n))
+		return n
+	}
+	require.Equal(t, version >= "69", closeIndexes() == 1, "only schemas 69 and 70 start with the close message index")
+	var constraint string
+	err = admin.QueryRowContext(ctx, `SELECT conname FROM pg_constraint WHERE conrelid=$1::regclass AND contype='u'`, schema+".issue_sync_bindings").Scan(&constraint)
+	require.NoError(t, err)
+	require.Equal(t, "issue_sync_bindings_project_id_key", constraint)
+	upgraded, err := pgstore.OpenWithConfig(ctx, dsn, config)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = upgraded.Close() })
+	var projectOnlyConstraints int
+	err = admin.QueryRowContext(ctx, `SELECT count(*) FROM pg_constraint
+WHERE conrelid=$1::regclass
+  AND contype='u' AND conkey = ARRAY[(SELECT attnum FROM pg_attribute
+    WHERE attrelid=conrelid AND attname='project_id')]::smallint[]`, schema+".issue_sync_bindings").Scan(&projectOnlyConstraints)
+	require.NoError(t, err)
+	require.Zero(t, projectOnlyConstraints)
+	retained, err := upgraded.IssueSyncBindingByID(ctx, first.ID)
+	require.NoError(t, err)
+	require.Equal(t, first.SourceKey, retained.SourceKey)
+	status, err := upgraded.IssueSyncStatusByBinding(ctx, first.ID)
+	require.NoError(t, err)
+	require.Equal(t, 7, status.LastCreated)
+	require.Equal(t, "example failure", status.LastError)
+	require.Equal(t, 1, closeIndexes())
+	hits, err := upgraded.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: "formatter"})
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	require.Equal(t, []string{"close_message"}, hits[0].MatchedIn)
+	params.Provider, params.SourceKey = "todoist", "todoist:example"
+	second, err := upgraded.UpsertIssueSyncBinding(ctx, params)
+	require.NoError(t, err)
+	require.NotEqual(t, first.ID, second.ID)
+	// Import mappings name a source by project and source key only, so no other
+	// provider may hold the same key.
+	_, err = upgraded.ExecContext(ctx, `INSERT INTO issue_sync_bindings(project_id, provider, source_key, remote_id, display_name, interval_seconds) VALUES($1, 'linear', 'github:example', 'example', 'Example', 60)`, project.ID)
+	require.ErrorContains(t, err, "idx_issue_sync_bindings_identity")
+	_, err = upgraded.ExecContext(ctx, `INSERT INTO issue_sync_bindings(project_id, provider, source_key, remote_id, display_name, interval_seconds) VALUES($1, 'github', 'github:second', 'second', 'Second', 60)`, project.ID)
+	require.ErrorContains(t, err, "idx_issue_sync_bindings_provider")
 }

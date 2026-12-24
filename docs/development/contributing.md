@@ -111,7 +111,7 @@ Put tests that need a PostgreSQL database in a package of their own, so the Post
 
 Tests that start a server use `internal/testenv`. Each test package sets `testenv.NewServer` in an `init` function. Pass `testenv.Routes` only the route areas that the tests call, because Go reruns a test package when any package it imports changes. Use `daemon.NewServer` for tests of the whole server.
 
-`POSTGRES_PACKAGES` in [test.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/test.yml) lists the packages that the PostgreSQL job runs and the Go job leaves out. `POSTGRES_TESTS` does the same for single tests that remain in other packages, and tests with `Postgres` in their name in `internal/cli/daemoncmd` and `internal/cli/transfercmd` are included too. Any other test that asks `internal/testenv` for PostgreSQL fails in the Go job, because it would run in no job. The Windows job has no database. It runs the SQLite cases in every package.
+`POSTGRES_PACKAGES` in [test.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/test.yml) lists the packages that the PostgreSQL job runs and the Go job leaves out. `POSTGRES_TESTS` does the same for single tests that remain in other packages, and tests with `Postgres` in their name in `internal/cli/daemoncmd` and `internal/cli/transfercmd` are included too. Any other test that asks `internal/testenv/pgenv` for PostgreSQL fails in the Go job, because it would run in no job. The Windows job has no database. It runs the SQLite cases in every package.
 
 On your machine these tests start a container, or use the server in `KATA_TEST_POSTGRES_DSN`. They skip when neither is available.
 
@@ -201,11 +201,19 @@ a range review covers, so read `roborev job list --json` instead.
 
 ### API contract changes
 
-Every HTTP wire-contract change, including an optional response field, needs a new `APISchemaVersion`.
+After every HTTP API edit, run `make api-generate`, then `make api-breaking` to compare the result with `origin/main`.
 
-1. Bump `APISchemaVersion` and run `make api-generate`.
+Keep the current `APISchemaVersion` for additive changes, such as an optional response field, a new endpoint, or an optional request input. Bump it only when:
+
+- The change breaks existing clients. This includes handler behavior that the OpenAPI document doesn't show, which `make api-breaking` can't detect.
+- A client must refuse an older daemon. For example, an older daemon could ignore a new filter and return unfiltered rows.
+
+To bump the version:
+
+1. Raise `APISchemaVersion` and run `make api-generate`.
 2. Run `go test ./internal/daemon -run '^TestAPISchemaVersionMatchesRecordedContract$'`.
 3. Add the suggested marker with a one-line summary. Keep all base markers and their summaries; you may correct a summary in its existing file.
+4. Run `make api-breaking`.
 
 If another change takes your version, move your marker and any feature minimum checks introduced by your change to the next minor version. Regenerate the combined contract and use its digest in the marker name, retaining the summary suffix.
 

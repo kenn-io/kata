@@ -7117,6 +7117,59 @@ describe('App', () => {
     )
   })
 
+  it('keeps Complete enabled while a graph toggle loads', async () => {
+    const uid = '01J00000000000000000000001'
+    history.replaceState(null, '', `/kata?issue=${uid}#direct=1`)
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const base = snapshot()
+    let hold = false
+    let release: (() => void) | undefined
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(requestOf(input, init).url)
+        if (url.pathname === '/api/v1/ui/telemetry') return telemetryAccepted()
+        if (url.pathname.endsWith('/recurrences')) return Response.json({ recurrences: [] })
+        if (url.pathname.endsWith('/references'))
+          return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+        if (url.pathname !== '/api/v1/ui/snapshot') return Response.json(daemonRoster())
+        const response = Response.json({
+          ...base,
+          capabilities: { ...base.capabilities, actor_policy: 'request', auth_kind: 'web_local' },
+          selected: availableSelection(base.collection[0]),
+          ...(url.searchParams.get('include_graph') === 'true'
+            ? { graph: { issues: base.collection, links: [], edges: [], unresolved_refs: [] } }
+            : {}),
+        })
+        if (!hold) return response
+        return new Promise<Response>((resolve) => {
+          release = () => resolve(response)
+        })
+      }),
+    )
+    render(App)
+    const complete = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Complete…' })
+    const graph = () => screen.queryByRole('region', { name: 'Reachable task graph' })
+    const toggleGraph = async (graphShown: boolean) => {
+      hold = true
+      release = undefined
+      await fireEvent.click(screen.getByRole('button', { name: 'Graph' }))
+      await waitFor(() => expect(release).toBeDefined())
+      expect(complete().disabled).toBe(false)
+      release!()
+      hold = false
+      await waitFor(() => expect(graph() !== null).toBe(graphShown))
+      expect(complete().disabled).toBe(false)
+    }
+
+    await waitFor(() => expect(complete().disabled).toBe(false))
+    await toggleGraph(true)
+    await toggleGraph(false)
+  })
+
   it('replaces the shell with a visible version mismatch after guarded recovery fails', async () => {
     render(App)
     window.dispatchEvent(new Event('kata:versionMismatch'))

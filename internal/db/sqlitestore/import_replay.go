@@ -704,7 +704,7 @@ func importIssueSyncBinding(ctx context.Context, tx *sql.Tx, b *db.IssueSyncBind
 		b.ID, b.ProjectID, b.Provider, b.SourceKey, b.RemoteID, b.DisplayName,
 		string(config), enabled, b.IntervalSeconds, b.LastCursorAt, b.CreatedAt,
 		b.UpdatedAt)
-	return wrapImportErr(db.ImportKindIssueSyncBinding, err)
+	return wrapImportErr(db.ImportKindIssueSyncBinding, issueSyncBindingInsertError(err, b.SourceKey))
 }
 
 func importIssueSyncStatus(ctx context.Context, tx *sql.Tx, s *db.IssueSyncStatusExport, preserveClaim bool) error {

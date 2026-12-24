@@ -190,10 +190,13 @@ left out, and the column hides at narrow list widths.
 
 At narrow window widths the task list stays primary: at 760px and below the menu button opens the sidebar
 in a drawer, and filter controls wrap to fit the list pane, including
-side-by-side detail layouts. On wider windows, drag the sidebar edge to resize
-it between 180px and 600px, or use the collapse button beside **New task** to
-fold it into a thin strip. Kata saves the width and collapsed state with your
-other browser preferences.
+side-by-side detail layouts. When a task list is 440px wide or less, on a phone
+or in a narrow side pane, it shows each task's project as its color without the
+name, hides the ID and owner columns, and keeps the other columns at fixed
+widths, so the title takes the remaining space.
+On wider windows, drag the sidebar edge to resize it between 180px and 600px, or
+use the collapse button beside **New task** to fold it into a thin strip. Kata
+saves the width and collapsed state with your other browser preferences.
 
 ## Work on a board
 
@@ -316,6 +319,11 @@ linked issue references open the referenced issue. The panel also supports:
   blocking, blocked-by, and related links;
 - completing, reopening, and moving issues; and
 - making an issue repeat. A repeated task shows its rule in **Repeats**.
+
+If an issue's **Scheduled** or **Due** date has a time, the panel shows it
+after the day, such as **Dec 28, 09:00 America/New_York**. Picking another day
+keeps that time and any named timezone. Clearing the field removes the date,
+time, and timezone.
 
 The project header lists its repeating tasks. Open the count to edit a rule or
 select **Stop repeating**. Tasks the rule already created stay in the project.
