@@ -289,16 +289,21 @@ The response includes three version fields that answer different questions:
 
 | Field | Meaning |
 | --- | --- |
-| `api_schema_version` | The HTTP API contract version; match this against the schema you generated your client from. |
+| `api_schema_version` | The HTTP API contract version. It changes for breaking changes and for features that clients must check for. Daemons on the same version can still have different optional fields and endpoints. |
 | `schema_version` | The database/storage schema version (`meta.schema_version`), an internal storage concern. |
 | `version` | The daemon build version. |
 
-You can read `api_schema_version` before using a versioned request feature.
-Because versions increase in semantic-version order, your client can compare the
-daemon's version against the first version that added the feature. That check
-confirms the request field exists, not that every part of a generated client
-matches a different schema version. Generate clients from the schema of your
-target release.
+Some request features have a minimum API version, such as the filters listed
+below. Read `api_schema_version` before using one. Because versions increase in
+semantic-version order, your client can compare the daemon's version against
+that minimum. The check confirms that the daemon supports the feature, not that
+every part of a generated client matches the daemon.
+
+[Additive changes](#compatibility-expectations) don't get a version of their
+own, so `api_schema_version` can't tell you whether the daemon has one. Accept
+missing optional response fields, and handle errors from daemons that lack a
+newer endpoint or request input. Generate clients from the schema of your target
+release.
 
 The first-party CLI checks `api_schema_version` before sending requests where an
 older daemon could ignore a filter and return unfiltered rows. Status-filtered
