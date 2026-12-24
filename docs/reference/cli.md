@@ -2481,13 +2481,13 @@ runs a reconciliation pass immediately instead of waiting for the daemon's
 workers.
 
 `pause` stops reconciliation with an optional operator-visible reason, and
-`resume` validates the binding. The bridge syncs on the next pass, which runs
-every 30 seconds. Use `reconcile` to sync sooner. When a mapped
-field has changed on both sides, use `resolve-field` to pick the winning side
-explicitly. When outbound comment delivery is uncertain, use `resolve-comment`
-to adopt the exact external comment ID that was published, retry publication, or
-skip the pending comment. `unbind` stops reconciliation permanently while
-keeping the binding's history.
+`resume` validates the binding before restarting reconciliation. The bridge then
+syncs on the daemon's next pass, which runs every 30 seconds. Use `reconcile` to
+sync sooner. When a mapped field has changed on both sides, use `resolve-field`
+to pick the winning side explicitly. When outbound comment delivery is
+uncertain, use `resolve-comment` to adopt the exact external comment ID that was
+published, retry publication, or skip the pending comment. `unbind` stops
+reconciliation permanently while keeping the binding's history.
 
 ## Events and audit
 

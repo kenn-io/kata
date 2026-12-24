@@ -927,7 +927,7 @@ func TestExternalRootCommandErrors(t *testing.T) {
 		status, body := daemontest.RequestExternalRootJSON(t, f.server.URL, req.method, f.path+req.suffix, req.body)
 		missing := daemontest.AssertAPIError(t, status, body, 404, "bridge_not_found")
 		assert.Equal(t, ref+" has no bridge", missing.Error.Message)
-		assert.Contains(t, missing.Error.Hint, "kata bridge bind '"+ref+"' --connector <instance> --external <locator>")
+		assert.Contains(t, missing.Error.Hint, "run kata bridge bind '"+ref+"' --connector <instance> --external <locator>")
 	}
 	status, body := daemontest.RequestExternalRootJSON(t, f.server.URL, http.MethodDelete, "/api/v1/connectors/example-connector/fields/sheduled_on", nil)
 	bad := daemontest.AssertAPIError(t, status, body, 400, "validation")
@@ -938,7 +938,7 @@ func TestExternalRootCommandErrors(t *testing.T) {
 	status, body = daemontest.RequestExternalRootJSON(t, f.server.URL, http.MethodPost, f.path, input)
 	duplicate := daemontest.AssertAPIError(t, status, body, 409, "external_root_conflict")
 	assert.Equal(t, ref+" is already bound through connector example-connector", duplicate.Error.Message)
-	assert.Contains(t, duplicate.Error.Hint, "kata bridge unbind '"+ref+"'")
+	assert.Contains(t, duplicate.Error.Hint, "run kata bridge unbind '"+ref+"' before binding it again")
 
 	project, err := f.store.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)

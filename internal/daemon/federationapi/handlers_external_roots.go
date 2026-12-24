@@ -160,7 +160,7 @@ func externalRootLookupError(ctx context.Context, store db.Storage, issue db.Iss
 	}
 	ref := httpd.QualifiedID(project.Name, issue.ShortID)
 	return api.NewError(http.StatusNotFound, "bridge_not_found", ref+" has no bridge",
-		"kata bridge bind "+shellquote.Quote(ref)+" --connector <instance> --external <locator>", nil)
+		"run kata bridge bind "+shellquote.Quote(ref)+" --connector <instance> --external <locator>", nil)
 }
 
 func externalRootHolderName(ctx context.Context, store db.Storage, id int64) string {
@@ -198,7 +198,7 @@ func externalRootBindError(ctx context.Context, store db.Storage, issue db.Issue
 	}
 	ref := httpd.QualifiedID(project.Name, issue.ShortID)
 	return api.NewError(http.StatusConflict, "external_root_conflict",
-		ref+" is already bound through connector "+binding.ConnectorInstance, "kata bridge unbind "+shellquote.Quote(ref), nil)
+		ref+" is already bound through connector "+binding.ConnectorInstance, "run kata bridge unbind "+shellquote.Quote(ref)+" before binding it again", nil)
 }
 
 func externalRootPaused(ctx context.Context, store db.Storage, binding db.ExternalRootBinding) error {

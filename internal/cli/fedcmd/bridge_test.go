@@ -397,8 +397,8 @@ func TestBridgeErrorsKeepStableSafeEnvelopes(t *testing.T) {
 func TestBridgePausedRunHeading(t *testing.T) {
 	clitest.ResetFlags(t)
 	for reason, want := range map[string]string{
-		"external_root_deleted": "Bridge paused: the tracker issue was not found or was deleted.",
-		"external_root_missing": "Bridge paused: the tracker issue was not found or was deleted.",
+		"external_root_deleted": "Bridge paused: the external root was not found or was deleted.",
+		"external_root_missing": "Bridge paused: the external root was not found or was deleted.",
 		"connector_removed":     "Bridge paused.",
 	} {
 		cmd := newBridgeShowCmd()
