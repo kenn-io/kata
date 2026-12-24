@@ -383,41 +383,19 @@ export function collectionIntentKey(intent: UISnapshotIntent): string {
 }
 
 // Reports whether the accepted task stays writable while the requested intent
-// loads. Both must be scoped and filtered to the same list; the selected task
-// may differ only while neither has a graph, which loads more than the list.
-// Turning the same task's graph on or off also allows what the board layout
-// changes about the request.
+// loads. Turning a graph on or off keeps the same selected task writable.
+// Otherwise neither may have a graph, and both must load the same list.
 export function selectsInSameList(
   accepted: UISnapshotIntent,
   requested: UISnapshotIntent,
 ): boolean {
-  if (accepted.includeGraph === requested.includeGraph) {
+  if (accepted.includeGraph !== requested.includeGraph) {
     return (
-      !accepted.includeGraph && collectionIntentKey(accepted) === collectionIntentKey(requested)
+      accepted.selectedIssueUID !== undefined &&
+      accepted.selectedIssueUID === requested.selectedIssueUID
     )
   }
-  if (
-    accepted.selectedIssueUID === undefined ||
-    accepted.selectedIssueUID !== requested.selectedIssueUID
-  ) {
-    return false
-  }
-  // The board adds a closed limit and, with no status filter, loads every
-  // status. Its request also keeps the project that other layouts drop.
-  const board = [accepted, requested].some(
-    (intent) => intent.closedLimit !== undefined && intent.view !== 'logbook',
-  )
-  const bothNameProject = Boolean(accepted.projectUID && requested.projectUID)
-  const key = (intent: UISnapshotIntent): string => {
-    const list: UISnapshotIntent = {
-      ...intent,
-      statuses: board && !intent.statuses.length ? ['all'] : intent.statuses,
-    }
-    delete list.closedLimit
-    if (!bothNameProject) delete list.projectUID
-    return collectionIntentKey(list)
-  }
-  return key(accepted) === key(requested)
+  return !accepted.includeGraph && collectionIntentKey(accepted) === collectionIntentKey(requested)
 }
 
 type ReadUISnapshot = typeof readUISnapshot

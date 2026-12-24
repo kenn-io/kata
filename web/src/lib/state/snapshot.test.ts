@@ -248,10 +248,6 @@ describe('SnapshotController', () => {
     expect(selectsInSameList(graph, intent('?issue=01J00000000000000000000002&graph=1'))).toBe(
       false,
     )
-    expect(selectsInSameList(graph, intent(`?issue=${uid}&graph=1&label=bug`))).toBe(false)
-    expect(selectsInSameList(board, intent(`?layout=board&issue=${uid}&label=bug`))).toBe(false)
-    expect(selectsInSameList(graph, intent(`?scope=${scope}&issue=${uid}&text=flash`))).toBe(false)
-    expect(selectsInSameList(board, intent(`?issue=${uid}&graph=1&status=open`))).toBe(false)
   })
 
   it('clears accepted authority before changing daemon ownership', async () => {
