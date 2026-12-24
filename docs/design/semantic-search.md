@@ -207,7 +207,7 @@ metadata optimistic-concurrency semantics. So this design adds a dedicated
 `issues.content_revision`, monotonic, bumped by every writer that actually
 changes title or body and by nothing else. Today those writers are
 `EditIssue`, `EditIssueAtomic` (the active PATCH route,
-`internal/daemon/handlers_issues.go`), and issue import
+`internal/daemon/issueapi/handlers_issues.go`), and issue import
 (`updateImportedIssue`, `internal/db/sqlitestore/imports.go`). The two
 interactive paths already funnel field changes through
 `issueFieldUpdatePlan`, which is the natural bump site (it must distinguish
@@ -378,7 +378,7 @@ sqlite-vec extension through `modernc.org/sqlite`'s pure-Go `vec_f32(?)`
 literal path, so kata's no-cgo build carries no native extension dependency.
 `Index.Query` (`internal/vector/query.go`) issues the KNN query, then
 `kitvec.RollupByDocument` collapses per-chunk hits to one score per issue
-(best chunk wins). The search handler (`internal/daemon/hybrid_search.go`)
+(best chunk wins). The search handler (`internal/daemon/search/hybrid_search.go`)
 resolves each hit's issue UID against the live `issues` table before
 returning it: project scope, `deleted_at` filtering, and all returned
 fields come from that query, so sidecar staleness can affect ranking only,
@@ -486,9 +486,9 @@ unconfigured-default response shape and score semantics.
 The CLI has three output surfaces, each handled to a precise shape:
 
 - `--json`: the response envelope is passed through unchanged
-  (`printSearchResults` JSON branch, `cmd/kata/search.go`), so `mode`,
+  (`printSearchResults` JSON branch, `internal/cli/issuecmd/search.go`), so `mode`,
   `degraded`, and `degraded_reason` appear automatically.
-- Agent mode (`cmd/kata/search.go:116`) is a machine surface governed by
+- Agent mode (`internal/cli/issuecmd/search.go:116`) is a machine surface governed by
   `docs/reference/agent-output.md`, where field order is part of the
   contract and new fields may be *appended* without an `agent_format`
   version bump. So `mode` is appended after the existing header fields, in
@@ -501,7 +501,7 @@ The CLI has three output surfaces, each handled to a precise shape:
   takes the `api_schema_version` bump, since its JSON envelope always carries
   `mode`. The compatibility test pins the appended field order, `mode=lexical`
   on an unconfigured daemon, and unchanged lexical score semantics.
-- Human mode (`%-8s  %.2f  %-8s  %s  (%s)` per row, `cmd/kata/search.go:142`)
+- Human mode (`%-8s  %.2f  %-8s  %s  (%s)` per row, `internal/cli/issuecmd/search.go:142`)
   is an ergonomic surface. The header rule is keyed on whether the output is
   the plain baseline, not on the effective mode alone: a leading
   `# mode=<mode>` line (carrying a `degraded: <reason>` note when present)

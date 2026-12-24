@@ -773,3 +773,7 @@ credentials cannot migrate. Start the matching schema 69 binary after
 migration. Older binaries cannot open schema 69; rollback requires the
 pre-upgrade backup and matching older binary. SQLite upgrades
 [in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
+
+## Schema 70: SQLite link history
+
+Schema 70 advances the version without changing the PostgreSQL schema or data.

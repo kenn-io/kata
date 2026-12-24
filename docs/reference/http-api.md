@@ -554,6 +554,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.155.0` | Filter issue references by status before applying the result limit. |
 | `0.154.0` | Filter event polls and streams by repeatable `type` and `exclude_type` prefixes. Older daemons ignore these parameters. See [Event type filters](#event-type-filters). |
 | `0.153.0` | `GET /api/v1/ui/snapshot` reports `from_title` and `to_title` on `selected.links`, so a client can name a linked issue that its filters omit. Links elsewhere in the snapshot omit both fields. |
 | `0.152.0` | Issue create accepts `lookalike_body: "ignore"`, which compares titles only with order-preserving unstemmed word overlap, and `lookalike_exclude_labels`, which leaves issues with those labels out of the look-alike check. An existing issue with the same normalized title, as the linked reference defines it, now matches whatever the bodies say, though a closed one does not cause a conflict unless its text is similar too, and a single ASCII word no longer matches without body overlap unless `lookalike_body` is `ignore`. A `duplicate_candidates` conflict lists its `candidates` by score, then last update, and each one adds `exact_title`, `status`, `closed_reason`, `owner`, `metadata`, `labels`, `holder`, and `close_message`. With `lookalikes: "report"` the create succeeds and returns the same list as `lookalikes`; combining it with `force_new` is a `validation` error. See [issue lifecycle](cli.md#issue-lifecycle) for the rule, including what counts as a word, and the fields. |
@@ -1081,9 +1082,12 @@ keep their existing meanings. Successful responses return the canonical project
 name in `X-Kata-Project-Name`.
 
 A `name:` request can also send `X-Kata-Project-Alias` (the workspace alias
-identity) and `X-Kata-Project-Alias-Kind` (`git` or `local`). The alias takes
-precedence over the name, preserving rename and merge resolution. If the alias
-is unknown, the daemon uses the existing named project and attaches the alias.
+identity) and `X-Kata-Project-Alias-Kind` (`git` or `local`). For issue-scoped
+credentials, the daemon ignores both headers and requires a project name.
+
+For other callers, the alias takes precedence over the name, preserving rename
+and merge resolution. If the alias is unknown, the daemon uses the existing
+named project and attaches the alias.
 Sending `name:` with no name requires a registered alias. Resolution does not
 create projects, and numeric selectors do not accept alias headers.
 
@@ -1254,7 +1258,9 @@ endpoint there:
   qualified issue references for pickers and typeahead. Passing `q` returns
   only issue references, with empty projects, owners, and labels. Repeating
   `issue_uid` hydrates summaries for up to 200 stable issue UIDs and combines
-  with the existing project and text filters.
+  with the project, text, and status filters. With API `0.155.0` or newer,
+  pass `status=open` or `status=closed` to filter issues before applying
+  `limit`. Omit `status` to include both. Older daemons ignore `status`.
 - `GET /api/v1/ui/issue-reference?ref=<ref>` resolves an issue reference to its
   issue and project UIDs. A bare reference needs `project_id` or `project`, an
   exact name or UID; `project` also returns `scope_project_uid`. When both are

@@ -828,6 +828,10 @@ named environment variable fails loudly without falling back. For example,
 mount a `0600` secret file owned by the daemon user and set
 `KATA_AUTH_TOKEN_FILE=/run/secrets/daemon-token`.
 
+An auto-started daemon checks its Kata home and local SQLite database every
+five seconds. It exits if either disappears or is replaced, even when idle
+shutdown is off. Explicitly started daemons skip this check.
+
 `autostart_idle_timeout` lets an implicitly started, owner-local daemon exit
 after a period without client activity. It is off by default. Kata ignores this
 setting for explicit daemon starts and for daemons exposed through non-loopback

@@ -42,14 +42,34 @@ func Decode(value string) Stamp {
 	return s
 }
 
-// SessionVariable names an environment variable that holds an agent's session ID.
-type SessionVariable struct{ Agent, Name string }
+type sessionVariable struct{ Agent, Name string }
 
-// NativeSessionVariables lists the session variables that harnesses set themselves.
-var NativeSessionVariables = [...]SessionVariable{
+var nativeSessionVariables = [...]sessionVariable{
 	{"claude", "CLAUDE_CODE_SESSION_ID"},
 	{"codex", "CODEX_THREAD_ID"},
 	{"codex", "CODEX_SESSION_ID"},
+}
+
+// InferHarness returns the agent name when native session variables agree.
+// Multiple session IDs can identify the same harness. Only transcript
+// attachment needs to select a particular session.
+func InferHarness(getenv func(string) string) string {
+	if getenv("PI_SESSION_ID") != "" {
+		return ""
+	}
+	var harness string
+	for _, variable := range nativeSessionVariables {
+		id := getenv(variable.Name)
+		if id == "" {
+			continue
+		}
+		session := Transcript{Agent: variable.Agent, SessionID: id}
+		if session.Validate() != nil || (harness != "" && harness != variable.Agent) {
+			return ""
+		}
+		harness = variable.Agent
+	}
+	return harness
 }
 
 // ErrAmbiguousSession indicates conflicting session environment variables.
@@ -60,9 +80,9 @@ func Discover(getenv func(string) string, configured map[string]string) (*Transc
 	agent, id := getenv("KATA_TRANSCRIPT_AGENT"), getenv("KATA_TRANSCRIPT_SESSION_ID")
 	source := ""
 	if agent == "" && id == "" {
-		variables := NativeSessionVariables[:]
+		variables := nativeSessionVariables[:]
 		for a, n := range configured {
-			variables = append(variables, SessionVariable{Agent: a, Name: n})
+			variables = append(variables, sessionVariable{Agent: a, Name: n})
 		}
 		for _, v := range variables {
 			value := getenv(v.Name)

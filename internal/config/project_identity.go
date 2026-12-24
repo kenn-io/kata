@@ -103,7 +103,7 @@ func LocalNameCandidates(root string) []string {
 		candidates = append(candidates, strings.Join(parts, "-"))
 	}
 	if volume := filepath.VolumeName(root); volume != "" && filepath.Dir(filepath.Clean(root)) != filepath.Clean(root) {
-		volume = strings.Trim(strings.NewReplacer(":", "-", `\`, "-", "/", "-").Replace(volume), "-")
+		volume = strings.Trim(strings.NewReplacer(":", "-", `\`, "-", "/", "-").Replace(printablePathComponent(volume)), "-")
 		candidates = append(candidates, strings.Join(append([]string{volume}, parts...), "-"))
 	}
 	return candidates
@@ -111,6 +111,9 @@ func LocalNameCandidates(root string) []string {
 
 func printablePathComponent(component string) string {
 	return strings.Map(func(r rune) rune {
+		if r == '#' {
+			return '_'
+		}
 		if !unicode.IsPrint(r) {
 			return '-'
 		}

@@ -183,9 +183,10 @@ Assistants without a shell can get the same managed text and a client-side edit
 plan from [`kata_skills` setup](mcp.md#install-mcp-only-instructions).
 
 If you are migrating from Beads and an existing `AGENTS.md` or real `CLAUDE.md`
-still has a Beads integration block, Kata leaves that file untouched and writes
-a `<file>.kata-proposed` sidecar with the Beads block removed and Kata guidance
-added. Review the sidecar before replacing the original file.
+has a Beads integration or Codex setup block, Kata leaves the original untouched
+and writes a `<file>.kata-proposed` sidecar with the Beads blocks removed and
+Kata guidance added. If the sidecar still mentions `bd`, Kata prints the line or
+range of lines to check. Review the sidecar before replacing the original file.
 
 Kata refuses a symlinked `AGENTS.md` before reading it; replace it with a
 regular file before using `--with-agents`. Kata skips a symlinked `CLAUDE.md`.
@@ -803,7 +804,7 @@ missing one. For the reported endpoints and token-file paths, see
 
 ## Issue lifecycle
 
-Create:
+### Create
 
 ```sh
 kata create <title> \
@@ -879,6 +880,9 @@ upgrade and creates no issue.
 
 Kata scores a search page of up to 20 issues and returns at most 20 matches.
 Full-text ranking can use words in stored bodies even with `--boilerplate-body`.
+The search uses the title's composed Unicode form, so a Korean or Japanese title
+pasted in decomposed form, as macOS file names often are, still finds the issue.
+It can miss an issue whose own title was saved in decomposed form.
 A title that differs only in case or punctuation can fall off that page.
 Search can also miss titles like `Load test` and `loading tests` that share
 words only after removing endings.
@@ -940,7 +944,7 @@ retrying a request with a value that is now invalid, such as
 original issue before trying again. Changing or removing the value changes
 the request and can cause `idempotency_mismatch`.
 
-List and inspect:
+### List and inspect
 
 ```sh
 kata list [--status open|closed|all] [--sort oldest|created] [--limit N]
@@ -962,11 +966,18 @@ kata search <query> [--lexical [--cursor CURSOR] | --hybrid | --semantic]
 kata search <query> [--status open|closed|all] [--label LABEL] [--no-label LABEL]
 ```
 
+In `kata list`, `ready`, `next` and `search`, a `--label` or `--no-label` value
+can list several labels separated by commas, and Kata ignores spaces around each
+one. An invalid label fails with a validation error.
+
 Use `kata brief abc4 --agent` to hand an issue to someone without the
 conversation history. It adds the parent specification, blocker status and
 owners, related titles, a [reading list](metadata.md#reading-lists), and
 close and handoff guidance to the issue. It follows links one level and
-marks failed lookups as `unavailable`. It never changes the issue.
+marks failed lookups as `unavailable`. If `context.paths` or `context.urls`
+isn't an array of strings, the brief leaves that list out and prints a
+`warning=` row naming the key; with `--json`, the message is in
+`context.warnings`. It never changes the issue.
 
 With `--json`, the usual `show` fields stay at the top level. The extra
 `context` object identifies open findings by comment UID. These are root
@@ -1170,14 +1181,16 @@ On PostgreSQL, a part of a path or dotted name may not be found after 256 occurr
 
 On PostgreSQL, only words in the first 100,000 characters of a close message are guaranteed to match.
 
-Lexical search finds Chinese, Japanese, and Korean words inside unspaced text:
-`kata search 登录` finds `修复登录页面崩溃问题`. These limits apply:
+Lexical search finds Chinese, Japanese, Korean, Thai, Lao, Khmer, and Burmese
+words, and words with full-width digits, inside unspaced text: `kata search 登录`
+finds `修复登录页面崩溃问题`. These limits apply:
 
 - An English word joined to such text isn't found on its own. `API超时` and
   `超时` find `修复API超时`, but `API` doesn't.
 - In a query word that contains such text, commas, semicolons, and Chinese or
   Japanese sentence punctuation separate words. `注册，api` searches for `注册`
-  and the whole word `api`. The comma in `1,000元` doesn't separate it.
+  and the whole word `api`. Khmer (`។`, `៕`) and Burmese (`၊`, `။`) punctuation
+  also separates words. The comma in `1,000元` doesn't separate it.
 - Quotes, brackets, and closing punctuation around a query word are ignored.
   Other punctuation must match as typed within unspaced text: `C#中` finds
   `学习C#中文`. Between separate words it is ignored, so
@@ -1264,7 +1277,7 @@ requires API 0.21.0 or newer. Against an older daemon, the command fails before
 running the query with `daemon_api_too_old` and an upgrade message. See
 [HTTP API compatibility](http-api.md#detecting-the-api-version).
 
-Edit:
+### Edit
 
 ```sh
 kata edit <issue-ref> \
@@ -1289,6 +1302,9 @@ most one. An empty file or stdin is rejected; pass `--body ""` to clear the body
 
 Use `--expected-content-revision N` with the `content_revision` from `kata show --json`, or the `Content-Revision:` line from `kata show --agent` (omitted when an older daemon sends none), to prevent overwriting a newer title or body. Zero is valid. A stale revision rejects the entire edit; omitting the flag leaves the edit unconditional. This guard requires daemon API 0.53.0 or newer. A stale revision returns `revision_conflict` (exit 6); re-read and compare before retrying, since a previous attempt may have succeeded even if its response was lost.
 
+`--owner` makes a timed claim permanent, even if the owner is unchanged. To
+restore the time limit, claim the issue again with `--ttl`.
+
 Link flags (`--parent`, `--blocks`, `--blocked-by`, `--related`, and their
 `--remove-*` counterparts) accept a same-project `short_id`, a
 `project#short_id`, or a full ULID. Cross-project peers appear as
@@ -1299,7 +1315,7 @@ ULID. Adding a link to an archived project fails with a hint to unarchive the
 project first. The `--remove-*` flags work against archived or soft-deleted
 peers.
 
-Move between projects:
+### Move between projects
 
 ```sh
 kata move <issue-ref> <project> [--single] [--dry-run] [--comment TEXT]
@@ -1677,8 +1693,10 @@ claiming again with `--ttl`, without `--if-unowned`. A new claim leaves the
 attention state and message unchanged.
 
 To make an existing temporary assignment permanent, run
-`kata assign <ref> <owner>`. Closing an issue also removes the expiry while
-keeping its owner, and reopening does not restart the timer.
+`kata assign <ref> <owner>`. `kata edit <ref> --owner <owner>` does the same.
+Closing an issue also removes the expiry while keeping its owner, and reopening
+does not restart the timer. The `reopen` result shows the owner and that the
+assignment has no expiry.
 
 On a push-enabled federated spoke, timed claims use the enrollment's bound actor
 as the owner. People sharing that enrollment share one claim identity, and their
@@ -3107,6 +3125,10 @@ pages. Leaving the job detail drops them, so reopening it reads the newest page.
 Run details distinguish the recorded definition revision from the current job or
 workflow, including definitions that have changed or disappeared.
 
+When a look-alike stops a new issue, press `Ctrl+f` in the form to create it
+anyway. If you change the title or body, the warning goes away and Kata checks
+the issue again when you save it.
+
 In the detail **Comments** tab, press `R` to reply to the selected comment.
 Press `Ctrl+r` to change the reply kind and `Ctrl+o` to submit. After a
 duplicate-reply refusal, press `Ctrl+f` to enable a forced retry. Use `[` and
@@ -3179,9 +3201,9 @@ TUI cannot read the jobs, it reopens the issue without a prompt.
 In the issue list or detail view, press `u` to undo the latest eligible issue
 edit from this TUI session. Repeated presses walk back through up to 20 edits,
 including close, reopen, owner, priority, label, body, dates, delete, and newly
-added parent, blocker, or related links. Undo follows the recorded issue across
-navigation and projects rather than targeting whichever row is currently
-selected. It makes a new attributed change, so the original audit event remains.
+added parent, blocker, or related links. Undoing a parent swap restores the
+previous parent. Undo follows the recorded issue across navigation and projects
+rather than targeting whichever row is currently selected. It makes a new attributed change, so the original audit event remains.
 Undoing a reopen may open the normal completion form when the daemon requires
 evidence. There is no redo. If you undo by mistake, repeat the action manually.
 Issue edits run one at a time, and quick successive edits wait for the current

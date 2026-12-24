@@ -162,6 +162,7 @@ func (lm listModel) applyNavKey(
 		if ok {
 			return next, cmd
 		}
+		lm = next
 	}
 	if next, ok := lm.applyCursorKey(msg, km); ok {
 		return next, nil
@@ -210,7 +211,8 @@ func (lm listModel) applyMutationKey(msg tea.KeyPressMsg, km keymap) (listModel,
 // armPendingPriority flips the listModel into priority-pending mode and
 // drops a status hint so the user can see what kata is waiting for.
 // Empty list / no target row is a quiet no-op so `!` on the empty-state
-// banner does nothing.
+// banner does nothing. The named issue becomes the selection, so a
+// refetch follows it.
 func (lm listModel) armPendingPriority() listModel {
 	iss, ok := lm.targetRow()
 	if !ok {
@@ -218,7 +220,7 @@ func (lm listModel) armPendingPriority() listModel {
 	}
 	lm.pendingPriority = true
 	lm.status = fmt.Sprintf("set priority of #%s (0-4 to set, - to clear, esc to cancel)", iss.ShortID)
-	return lm
+	return lm.syncSelection(lm.visibleRows())
 }
 
 // cancelPriorityPrompt drops an armed `!` prompt and its hint, and leaves any
@@ -953,13 +955,6 @@ func (lm listModel) refreshDay() listModel {
 	lm.filter = lm.filter.stampDay()
 	lm = lm.expandAncestorsOfSelection()
 	rows := lm.visibleRows()
-	if len(rows) == 0 {
-		lm.cursor = 0
-		lm.windowStart = 0
-		lm.selectedUID = ""
-		lm.selectedProjectID = 0
-		return lm
-	}
 	if lm.selectedUID != "" {
 		for i, row := range rows {
 			if row.issue.UID == lm.selectedUID &&
@@ -972,6 +967,14 @@ func (lm listModel) refreshDay() listModel {
 	// Selection lost — clamp the prior index into the new visible range
 	// and re-record the issue under it so the next refetch tries to
 	// follow that one instead.
+	lm = lm.cancelPriorityPrompt()
+	if len(rows) == 0 {
+		lm.cursor = 0
+		lm.windowStart = 0
+		lm.selectedUID = ""
+		lm.selectedProjectID = 0
+		return lm
+	}
 	if lm.cursor >= len(rows) {
 		lm.cursor = len(rows) - 1
 	}

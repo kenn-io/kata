@@ -339,6 +339,11 @@ func modalHelpRows(kind modalKind, step moveStep) [][]helplayout.HelpItem {
 			{Key: "y", Description: "unlink"},
 			{Key: "n/esc", Description: "cancel"},
 		}}
+	case modalReplaceParent:
+		return [][]helplayout.HelpItem{{
+			{Key: "y", Description: "replace"},
+			{Key: "n/esc", Description: "cancel"},
+		}}
 	case modalReopenBacklog:
 		return [][]helplayout.HelpItem{{
 			{Key: "y", Description: "reopen"},

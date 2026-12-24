@@ -219,3 +219,12 @@ func NormalizeRecurrenceLabels(labels []string) ([]string, error) {
 	sort.Strings(normalized)
 	return normalized, nil
 }
+
+// RecurrenceSchedulePayload returns the issue change for replicas that don't run the recurrence.
+func RecurrenceSchedulePayload(before, after jsontext.Value, revision int64, updatedAt string) ([]byte, error) {
+	diff, err := metadata.Diff(before, after)
+	if err != nil || len(diff) == 0 {
+		return nil, err
+	}
+	return MarshalIssueMetadataUpdatePayload(diff, revision, updatedAt)
+}

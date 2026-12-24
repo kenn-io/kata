@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-22
+last_edited: 2026-12-23
 ---
 
 # Model Context Protocol server
@@ -511,6 +511,8 @@ supersede reply among the returned comments,
 [reading lists](metadata.md#reading-lists), and completion guidance. The
 server leaves paths as supplied and never checks its own filesystem. These
 comment UIDs are reading hints, distinct from the verification verdict.
+If `context.paths` or `context.urls` isn't an array of strings, the result
+leaves that list out and names the key in `context.warnings`.
 Check `comments_truncated` for an incomplete window, including on older pages.
 The daemon redacts the reply link when its target is invisible to the caller,
 so the visible reply can appear as an open finding. `kata_brief` requires
@@ -536,6 +538,8 @@ send it as `If-Match`. Create calls do not use a revision.
 `kata_create` supports `force_new`, and `lookalike_body: "ignore"` for a body
 that is fixed client text: the [look-alike check](cli.md#issue-lifecycle) then
 compares titles only. `lookalike_body` needs daemon API `0.152.0` or newer.
+When a look-alike stops the create, the error names up to five existing issues
+by qualified reference, status, and title, best match first.
 `kata_claim` supports `force`,
 `if_unowned`, and an optional `ttl_seconds` from 60 through 86400; a timed
 claim renews when the same actor repeats it, and the result includes the
@@ -771,11 +775,15 @@ unrelated content. Malformed, reversed, orphaned, or duplicate markers require
 conflict resolution.
 
 The edit plan preserves file permissions, compares the preimage before
-writing, and checks readback afterward. Complete Beads integration blocks
-leave the original file untouched and write an exclusive-create
-`.kata-proposed` sidecar without overwriting existing sidecars. If the local
-editor cannot enforce those rules, the caller returns a proposal; receiving
-content alone is never reported as a successful file installation.
+writing, and checks readback afterward. If the local editor cannot enforce
+those rules, the caller returns a proposal; receiving content alone is never
+reported as a successful file installation.
+
+If a file has a complete Beads integration or Codex setup block, the caller
+leaves the original untouched and proposes a `<file>.kata-proposed` sidecar,
+never overwriting an existing one. The sidecar has every complete Beads block
+removed and Kata's block added. The caller tells you which of its lines still
+mention `bd`.
 
 For local CLI installation and switching back to CLI guidance, see
 [workspace initialization](cli.md#workspace-initialization).

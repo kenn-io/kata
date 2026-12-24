@@ -58,10 +58,10 @@ func (d *Store) createRecurrenceTx(
 		}
 		return rec, event, err
 	}
-	if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, in.ProjectID); err != nil {
+	if err := ensureProjectWritableTx(ctx, tx, in.ProjectID); err != nil {
 		return rec, event, err
 	}
-	if err := ensureProjectWritableTx(ctx, tx, in.ProjectID); err != nil {
+	if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, in.ProjectID); err != nil {
 		return rec, event, err
 	}
 
@@ -179,6 +179,9 @@ func (d *Store) createRecurrenceForIssue(
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, in.Recurrence.ProjectID); err != nil {
+		return out, err
+	}
 	var issueUID, status, metadataJSON, projectName string
 	var recurrenceID *int64
 	var revision int64
@@ -235,6 +238,22 @@ func (d *Store) createRecurrenceForIssue(
 		WHERE id = ?`, next, issueUID, updatedAt, rec.ID); err != nil {
 		return out, err
 	}
+	events := []db.Event{created}
+	schedule, err := db.RecurrenceSchedulePayload(jsontext.Value(metadataJSON), updatedMetadata, revision+1, updatedAt)
+	if err != nil {
+		return out, err
+	}
+	if len(schedule) > 0 {
+		event, err := d.insertEventTx(ctx, tx, eventInsert{
+			ProjectID: in.Recurrence.ProjectID, ProjectName: projectName,
+			IssueID: &in.IssueID, IssueUID: &issueUID, Type: "issue.metadata_updated",
+			Actor: in.Recurrence.Actor, Payload: string(schedule),
+		})
+		if err != nil {
+			return out, err
+		}
+		events = append(events, event)
+	}
 	payload, err := json.Marshal(map[string]string{
 		"recurrence_uid": rec.UID, "occurrence_key": *requireFirst, "issue_uid": issueUID,
 	})
@@ -257,7 +276,7 @@ func (d *Store) createRecurrenceForIssue(
 		return out, err
 	}
 	out.Recurrence = rec
-	out.Events = []db.Event{created, materialized}
+	out.Events = append(events, materialized)
 	return out, nil
 }
 
@@ -299,10 +318,10 @@ func (d *Store) patchRecurrence(ctx context.Context, in db.PatchRecurrenceIn) (d
 		}
 		return out, err
 	}
-	if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, cur.ProjectID); err != nil {
+	if err := ensureProjectWritableTx(ctx, tx, cur.ProjectID); err != nil {
 		return out, err
 	}
-	if err := ensureProjectWritableTx(ctx, tx, cur.ProjectID); err != nil {
+	if err := ensureFederatedSpokeUnsupportedTx(ctx, tx, cur.ProjectID); err != nil {
 		return out, err
 	}
 	if in.IfMatchRev != cur.Revision {

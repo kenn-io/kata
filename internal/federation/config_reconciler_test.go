@@ -18,10 +18,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federation"
@@ -644,7 +645,7 @@ func TestReconcileMappingSuppressedLeaveToleratesFailedRevocation(t *testing.T) 
 		require.NoError(t, err)
 		prepared := make(chan error, 1)
 		go func() {
-			_, prepareErr := daemon.PrepareFederationReplicaLeave(
+			_, prepareErr := replica.PrepareFederationReplicaLeave(
 				ctx, store, credentials, localProject.ID, "",
 			)
 			prepared <- prepareErr
@@ -1091,7 +1092,7 @@ func TestReconcileMappingManualH2JoinWinsBeforeH1ReservationWithoutEnrollment(t 
 		}
 	}
 
-	manualParams := daemon.EnsureFederationReplicaParams{
+	manualParams := replica.EnsureFederationReplicaParams{
 		HubURL:               "https://hub.example",
 		HubProjectID:         43,
 		HubProjectUID:        recreatedProjectUID,
@@ -1106,7 +1107,7 @@ func TestReconcileMappingManualH2JoinWinsBeforeH1ReservationWithoutEnrollment(t 
 	}
 	manualResult := make(chan error, 1)
 	go func() {
-		_, callErr := daemon.EnsureFederationReplica(
+		_, callErr := replica.EnsureFederationReplica(
 			context.WithValue(ctx, replicaCallKindContextKey{}, manualCall),
 			store, credentials, nil, manualParams,
 		)
@@ -1192,7 +1193,7 @@ func TestReconcileMappingRacesManualJoinWithoutManagedOverwrite(t *testing.T) {
 	reserved, ok := credentials.Get(hubProjectUID)
 	require.True(t, ok)
 	assert.True(t, reserved.ManagedByConfig)
-	manualParams := daemon.EnsureFederationReplicaParams{
+	manualParams := replica.EnsureFederationReplicaParams{
 		HubURL:               "https://hub.example",
 		HubProjectID:         43,
 		HubProjectUID:        recreatedProjectUID,
@@ -1205,10 +1206,10 @@ func TestReconcileMappingRacesManualJoinWithoutManagedOverwrite(t *testing.T) {
 		},
 		PushEnabled: true, AdoptExisting: true,
 	}
-	_, manualErr := daemon.EnsureFederationReplica(
+	_, manualErr := replica.EnsureFederationReplica(
 		ctx, store, credentials, nil, manualParams,
 	)
-	require.ErrorIs(t, manualErr, daemon.ErrFederationReplicaCredentialConflict)
+	require.ErrorIs(t, manualErr, replica.ErrFederationReplicaCredentialConflict)
 	stillReserved, ok := credentials.Get(hubProjectUID)
 	require.True(t, ok)
 	assert.Equal(t, reserved, stillReserved)
@@ -1556,7 +1557,7 @@ func TestPrepareLeaveDrainsPendingEnrollmentRecovery(t *testing.T) {
 	}
 	prepared := make(chan error, 1)
 	go func() {
-		_, prepareErr := daemon.PrepareFederationReplicaLeave(
+		_, prepareErr := replica.PrepareFederationReplicaLeave(
 			ctx, store, credentials, localProject.ID, "",
 		)
 		prepared <- prepareErr
@@ -1613,7 +1614,7 @@ func TestReconcileMappingLeaveDuringEnrollmentDoesNotResurrectCredential(t *test
 		require.NoError(t, err)
 		prepared := make(chan error, 1)
 		go func() {
-			_, prepareErr := daemon.PrepareFederationReplicaLeave(
+			_, prepareErr := replica.PrepareFederationReplicaLeave(
 				ctx, store, credentials, localProject.ID, "",
 			)
 			prepared <- prepareErr
@@ -1635,7 +1636,7 @@ func TestReconcileMappingLeaveDuringEnrollmentDoesNotResurrectCredential(t *test
 		require.NoError(t, err)
 		require.NoError(t, preparedDone())
 		assert.Equal(t, []int64{hub.enrollment.ID}, hub.revokeCalls)
-		_, err = daemon.LeaveFederationReplica(
+		_, err = replica.LeaveFederationReplica(
 			ctx, store, credentials, nil, localProject.ID,
 		)
 		require.NoError(t, err)
@@ -1688,7 +1689,7 @@ func TestReconcileMappingLeaveDuringRotationDoesNotResurrectCredential(t *testin
 		}
 		prepared := make(chan error, 1)
 		go func() {
-			_, prepareErr := daemon.PrepareFederationReplicaLeave(
+			_, prepareErr := replica.PrepareFederationReplicaLeave(
 				ctx, store, credentials, localProject.ID, "",
 			)
 			prepared <- prepareErr
@@ -1711,7 +1712,7 @@ func TestReconcileMappingLeaveDuringRotationDoesNotResurrectCredential(t *testin
 		require.NoError(t, err)
 		require.NoError(t, preparedDone())
 		assert.Equal(t, []int64{hub.enrollment.ID}, hub.revokeCalls)
-		_, err = daemon.LeaveFederationReplica(
+		_, err = replica.LeaveFederationReplica(
 			ctx, store, credentials, nil, localProject.ID,
 		)
 		require.NoError(t, err)
