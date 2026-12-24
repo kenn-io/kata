@@ -248,7 +248,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 				return nil, httpd.InternalAPIError(err)
 			}
 			out.Body.Results = append(out.Body.Results, api.GlobalSearchHit{
-				SearchHit:   api.SearchHit{Issue: hit.Issue, Successor: successor, WebURL: httpd.IssueWebURL(cfg, hit.Issue.UID), Score: hit.Score, MatchedIn: hit.MatchedIn},
+				Issue: hit.Issue, Successor: successor, WebURL: httpd.IssueWebURL(cfg, hit.Issue.UID), Score: hit.Score, MatchedIn: hit.MatchedIn,
 				ProjectName: name, QualifiedID: httpd.QualifiedID(name, hit.Issue.ShortID),
 			})
 		}
