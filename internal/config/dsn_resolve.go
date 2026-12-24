@@ -36,7 +36,7 @@ func KataDSN(ctx context.Context) (string, error) {
 	if v, err := ExplicitKataDSN(); err != nil || v != "" {
 		return v, err
 	}
-	storage, err := readStorageConfig()
+	storage, path, err := readStorageConfig()
 	if err != nil {
 		return "", err
 	}
@@ -46,10 +46,6 @@ func KataDSN(ctx context.Context) (string, error) {
 		}
 		dsn, err := configuredDSN(v)
 		if err != nil {
-			path, pathErr := DaemonConfigPath()
-			if pathErr != nil {
-				return "", pathErr
-			}
 			return "", fmt.Errorf("%s: %w", path, err)
 		}
 		return dsn, nil
@@ -82,7 +78,7 @@ func ExplicitKataDSN() (string, error) {
 // direct storage operation.
 func KataPostgresStorageConfig(ctx context.Context) (PostgresStorageConfig, error) {
 	_ = ctx
-	storage, err := readStorageConfig()
+	storage, _, err := readStorageConfig()
 	if err != nil {
 		return PostgresStorageConfig{}, err
 	}
@@ -156,8 +152,12 @@ func firstPGOnlyQueryParam(dsn string) (string, bool) {
 	return "", false
 }
 
+func isPostgresDSN(dsn string) bool {
+	return strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://")
+}
+
 func configuredDSN(dsn string) (string, error) {
-	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+	if isPostgresDSN(dsn) {
 		return dsn, nil
 	}
 	path, sqlite := strings.CutPrefix(dsn, "sqlite://")

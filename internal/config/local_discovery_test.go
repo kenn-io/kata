@@ -354,3 +354,18 @@ func TestFindLocalConfigMissingStart(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, file, path)
 }
+
+func TestFindLocalConfigGitDiscoveryError(t *testing.T) {
+	sub := filepath.Join(initLocalDiscoveryGitRepo(t), "sub")
+	require.NoError(t, os.Mkdir(sub, 0o700))
+	dir := t.TempDir()
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(sub, link); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+	marker := filepath.Join(dir, ".git")
+	require.NoError(t, os.Symlink(marker, marker))
+	_, _, ok, err := FindLocalConfig(t.Context(), link)
+	require.ErrorContains(t, err, marker)
+	assert.False(t, ok)
+}

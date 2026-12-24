@@ -85,7 +85,7 @@ func ResolveLocalProfileForClient(entry CatalogDaemonConfig, clientToken string)
 		return LocalProfileConfig{}, fmt.Errorf("daemon %q: %w", entry.Name, err)
 	}
 	storageID := DBHash(dsn)
-	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+	if isPostgresDSN(dsn) {
 		schema := cfg.Storage.Postgres.Schema
 		if schema == "" {
 			schema = "kata"
@@ -99,7 +99,7 @@ func ResolveLocalProfileForClient(entry CatalogDaemonConfig, clientToken string)
 // Explicit single-target URLs allow identity inspection and child startup to
 // agree without reparsing a credential-free URL through ambient libpq settings.
 func localProfileStorageIdentity(dsn string) (string, error) {
-	if !strings.HasPrefix(dsn, "postgres://") && !strings.HasPrefix(dsn, "postgresql://") {
+	if !isPostgresDSN(dsn) {
 		return strings.TrimPrefix(dsn, "sqlite://"), nil
 	}
 	u, err := url.Parse(dsn)
@@ -252,7 +252,7 @@ func LocalProfileEnvironment(profile LocalProfileConfig, autostart bool) ([]stri
 	values["KATA_HOME"] = profile.Home
 	if profile.DSN != "" {
 		values["KATA_DSN"] = profile.DSN
-		if strings.HasPrefix(profile.DSN, "postgres://") || strings.HasPrefix(profile.DSN, "postgresql://") {
+		if isPostgresDSN(profile.DSN) {
 			schema := profile.Config.Storage.Postgres.Schema
 			if schema == "" {
 				schema = "kata"

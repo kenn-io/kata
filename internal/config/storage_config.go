@@ -11,7 +11,7 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// readStorageConfig returns the [storage] block from <KATA_HOME>/config.toml
+// readStorageConfig returns the [storage] block and its source path
 // using a narrow pre-pass that extracts only [storage] (and [storage.*])
 // section lines before decoding. The narrowing is deliberate: KataDSN runs
 // on every legacy KATA_DB call site, and routing those through the full
@@ -26,11 +26,16 @@ import (
 // string containing a leading "[" on its own line could confuse the
 // extractor. Operators carrying multi-line DSNs are not a real population;
 // the env path remains authoritative in that case.
-func readStorageConfig() (StorageConfig, error) {
+func readStorageConfig() (StorageConfig, string, error) {
 	path, err := DaemonConfigPath()
 	if err != nil {
-		return StorageConfig{}, err
+		return StorageConfig{}, "", err
 	}
+	storage, err := readStorageConfigAt(path)
+	return storage, path, err
+}
+
+func readStorageConfigAt(path string) (StorageConfig, error) {
 	data, err := os.ReadFile(path) //nolint:gosec // path derived from KATA_HOME
 	switch {
 	case errors.Is(err, os.ErrNotExist):

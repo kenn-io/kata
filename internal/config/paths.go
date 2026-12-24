@@ -29,16 +29,8 @@ func KataHome() (string, error) {
 	return filepath.Join(home, ".kata"), nil
 }
 
-// KataDB returns the effective database DSN. It now delegates to KataDSN so
-// existing callers pick up the full precedence chain (KATA_DSN env >
-// [storage].dsn in config.toml > legacy KATA_DB env > default
-// <KataHome>/kata.db). The returned value is whatever the user supplied: a
-// bare filesystem path (default and KATA_DB cases) or a sqlite/postgres DSN
-// (KATA_DSN / [storage].dsn cases).
-//
-// Kept under the old name so call sites and external scripts that spell it
-// the older way continue to resolve through the same path; new code should
-// prefer KataDSN.
+// KataDB delegates to KataDSN, which expands ~/ in configured SQLite paths.
+// New callers should use KataDSN.
 func KataDB() (string, error) { return KataDSN(context.Background()) }
 
 // DBHash returns the first 12 lower-hex chars of sha256 of the resolved database path.
@@ -53,7 +45,7 @@ func KataDB() (string, error) { return KataDSN(context.Background()) }
 // normalization the two forms produce different hashes and the second one
 // could start a duplicate daemon against the same database.
 func DBHash(dbPath string) string {
-	if strings.HasPrefix(dbPath, "postgres://") || strings.HasPrefix(dbPath, "postgresql://") {
+	if isPostgresDSN(dbPath) {
 		identity, err := postgresTargetIdentity(dbPath)
 		if err != nil {
 			// Never hash a raw postgres DSN — it may carry credentials. Fall
@@ -94,7 +86,7 @@ func StorageHash(dsn, postgresSchema string) string {
 // unparsable DSN, the hash then falls back to the redacted DSN, which does not
 // match the daemon's runtime namespace.
 func storageHash(dsn, postgresSchema string) (string, error) {
-	if !strings.HasPrefix(dsn, "postgres://") && !strings.HasPrefix(dsn, "postgresql://") {
+	if !isPostgresDSN(dsn) {
 		return DBHash(dsn), nil
 	}
 	schema := strings.TrimSpace(postgresSchema)
