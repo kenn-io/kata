@@ -4900,11 +4900,13 @@ type ImportIssueInput struct {
 	ClosedReason *ImportIssueInputClosedReason `json:"closed_reason,omitempty"`
 	Comments     []ImportCommentInput          `json:"comments,omitempty"`
 	CreatedAt    time.Time                     `json:"created_at" validate:"required"`
+	DeadlineOn   *string                       `json:"deadline_on,omitempty"`
 	ExternalID   string                        `json:"external_id" validate:"required"`
 	Labels       []string                      `json:"labels,omitempty"`
 	Links        []ImportLinkInput             `json:"links,omitempty"`
 	Owner        *string                       `json:"owner,omitempty"`
 	Priority     *int64                        `json:"priority,omitempty"`
+	ScheduledOn  *string                       `json:"scheduled_on,omitempty"`
 	Status       ImportIssueInputStatus        `json:"status" validate:"required"`
 	Title        string                        `json:"title" validate:"required"`
 	UpdatedAt    time.Time                     `json:"updated_at" validate:"required"`

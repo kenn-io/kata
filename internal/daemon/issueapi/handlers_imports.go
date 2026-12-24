@@ -40,6 +40,8 @@ func registerImportsHandlers(humaAPI huma.API, cfg httpd.Config) {
 				ExternalID:   src.ExternalID,
 				Title:        src.Title,
 				Body:         src.Body,
+				ScheduledOn:  src.ScheduledOn,
+				DeadlineOn:   src.DeadlineOn,
 				SourceBody:   db.BeadsSourceBody(in.Body.Source, src.Body),
 				Author:       src.Author,
 				Owner:        src.Owner,
@@ -198,6 +200,7 @@ func importItemFederatedClaimState(
 		return importClaimItemState{}, httpd.InternalAPIError(err)
 	}
 	incoming := db.SnapshotImport(params, item)
+	dates, _ := db.ImportedDates(mapping, issue, item)
 	sourceNewer := db.ImportSourceNewer(mapping, issue, item, incoming)
 	return importClaimItemState{
 		item:          item,
@@ -205,7 +208,7 @@ func importItemFederatedClaimState(
 		issue:         issue,
 		mapped:        true,
 		sourceNewer:   sourceNewer,
-		needsClaim: sourceNewer || item.CreatedAt.Before(issue.CreatedAt) ||
+		needsClaim: len(dates) > 0 || sourceNewer || item.CreatedAt.Before(issue.CreatedAt) ||
 			db.ImportClosesPublished(mapping, issue, item) || db.ImportPresentationTitle(mapping, issue, item, incoming),
 	}, nil
 }

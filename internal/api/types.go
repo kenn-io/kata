@@ -1631,6 +1631,8 @@ type ImportRequest struct {
 
 // ImportIssueInput is one normalized issue in an import request.
 type ImportIssueInput struct {
+	ScheduledOn  *string              `json:"scheduled_on,omitempty"`
+	DeadlineOn   *string              `json:"deadline_on,omitempty"`
 	ExternalID   string               `json:"external_id" required:"true"`
 	Title        string               `json:"title" required:"true"`
 	Body         string               `json:"body,omitempty"`

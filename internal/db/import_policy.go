@@ -2,12 +2,15 @@ package db
 
 import (
 	"database/sql/driver"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
+
+	"go.kenn.io/kata/internal/metadata"
 )
 
 // ValidateImportBatch validates backend-neutral import shape and timestamp rules.
@@ -54,6 +57,11 @@ func ValidateImportBatch(params ImportBatchParams) error {
 		}
 		if item.Priority != nil && (*item.Priority < 0 || *item.Priority > 4) {
 			return fmt.Errorf("%w: priority must be between 0 and 4", ErrImportValidation)
+		}
+		for key, value := range item.ImportDateMetadata() {
+			if err := metadata.Validate(metadata.IssueRegistry, key, value); err != nil {
+				return fmt.Errorf("%w: %s: %v", ErrImportValidation, key, err)
+			}
 		}
 		for _, label := range item.Labels {
 			if !ValidLabel(label) {
@@ -209,6 +217,8 @@ func ImportedCreatedAtHealedPayload(source, externalID string, existing Issue, i
 // SourceSnapshot records the last observed values, including an empty assignee
 // for unassigned issues. Labels omit the provider's own presentation labels.
 type SourceSnapshot struct {
+	ScheduledOn *string `json:"scheduled_on,omitzero"`
+	DeadlineOn  *string `json:"deadline_on,omitzero"`
 	// KeepPublishedOwner retains the native owner until the tracker assigns someone.
 	KeepPublishedOwner bool `json:"keep_published_owner,omitzero"`
 	// ClosedBeforeAttach marks an object that was closed upstream before its
@@ -265,7 +275,70 @@ func SnapshotImport(params ImportBatchParams, item ImportItem) *SourceSnapshot {
 	if item.SourceBody == nil {
 		item.SourceBody = &item.Body
 	}
-	return &SourceSnapshot{Title: item.SourceTitle, ImportedTitle: &item.Title, Body: item.SourceBody, State: &state, Assignee: owner, Priority: item.Priority, Labels: slices.Compact(labels)}
+	return &SourceSnapshot{
+		Title: item.SourceTitle, ImportedTitle: &item.Title, Body: item.SourceBody, State: &state,
+		Assignee: owner, Priority: item.Priority, Labels: slices.Compact(labels),
+		ScheduledOn: item.ScheduledOn, DeadlineOn: item.DeadlineOn,
+	}
+}
+
+// ImportDateMetadata returns only the dates present at creation.
+func (item ImportItem) ImportDateMetadata() map[string]jsontext.Value {
+	values := make(map[string]jsontext.Value)
+	for key, date := range map[string]*string{"scheduled_on": item.ScheduledOn, "deadline_on": item.DeadlineOn} {
+		if date != nil && *date != "" {
+			values[key], _ = json.Marshal(*date)
+		}
+	}
+	return values
+}
+
+// ImportedDates compares dates independently of the source content version.
+// A changed observation must be saved even when a local edit prevents a patch.
+func ImportedDates(mapping ImportMapping, existing Issue, item ImportItem) (map[string]jsontext.Value, *SourceSnapshot) {
+	if existing.DeletedAt != nil || (mapping.SourceUpdatedAt != nil && item.UpdatedAt.Before(*mapping.SourceUpdatedAt)) {
+		return nil, nil
+	}
+	var next SourceSnapshot
+	if mapping.SourceSnapshot != nil {
+		next = *mapping.SourceSnapshot
+	}
+	var current, patch map[string]jsontext.Value
+	observe := func(key string, previous, incoming *string) *string {
+		if incoming == nil || equalImportOptionalString(incoming, previous) {
+			return previous
+		}
+		if patch == nil {
+			current = parseRawObject(jsontext.Value(existing.Metadata))
+			patch = make(map[string]jsontext.Value)
+		}
+		local := scheduledString(current[key])
+		if local == *incoming {
+			return incoming
+		}
+		if *incoming == "" {
+			if previous != nil && local == *previous {
+				patch[key] = jsontext.Value(`null`)
+			}
+		} else if previous != nil || local == "" {
+			patch[key], _ = json.Marshal(*incoming)
+		}
+		return incoming
+	}
+	next.ScheduledOn = observe("scheduled_on", next.ScheduledOn, item.ScheduledOn)
+	next.DeadlineOn = observe("deadline_on", next.DeadlineOn, item.DeadlineOn)
+	if patch == nil {
+		return nil, nil
+	}
+	return patch, &next
+}
+
+// Mapped dates are reconciled separately, before any content changes.
+func (s *SourceSnapshot) keepImportedDates(previous *SourceSnapshot) {
+	s.ScheduledOn, s.DeadlineOn = nil, nil
+	if previous != nil {
+		s.ScheduledOn, s.DeadlineOn = previous.ScheduledOn, previous.DeadlineOn
+	}
 }
 
 // ImportChangedLabels lists the labels the source added or removed since the
@@ -322,6 +395,7 @@ func ImportBaseline(mapping ImportMapping, item ImportItem, incoming *SourceSnap
 		return nil
 	}
 	baseline := *incoming
+	baseline.keepImportedDates(previous)
 	if previous != nil {
 		baseline.KeepPublishedOwner = previous.KeepPublishedOwner
 	}
@@ -391,6 +465,7 @@ func ImportedContent(params ImportBatchParams, mapping ImportMapping, existing I
 	if equalImportOptionalString(previous.State, incoming.State) || (item.Status == "closed" && reopenedAt.After(*item.ClosedAt)) {
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 	}
+	incoming.keepImportedDates(previous)
 	incoming.KeepPublishedOwner = previous.KeepPublishedOwner && *incoming.Assignee == ""
 	if incoming.KeepPublishedOwner || !params.SourceOwnsOwner && (equalImportOptionalString(previous.Assignee, incoming.Assignee) || (previous.Assignee == nil && *incoming.Assignee == "")) {
 		item.Owner = existing.Owner

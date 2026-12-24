@@ -32,12 +32,12 @@ type beadsIssue struct {
 	Title       string `json:"title"`
 	Description string `json:"description"`
 
-	Design             string `json:"design"`
-	AcceptanceCriteria string `json:"acceptance_criteria"`
-	Notes              string `json:"notes"`
-	ExternalRef        string `json:"external_ref"`
-	DueAt              string `json:"due_at"`
-	DeferUntil         string `json:"defer_until"`
+	Design             string     `json:"design"`
+	AcceptanceCriteria string     `json:"acceptance_criteria"`
+	Notes              string     `json:"notes"`
+	ExternalRef        string     `json:"external_ref"`
+	DueAt              *time.Time `json:"due_at"`
+	DeferUntil         *time.Time `json:"defer_until"`
 
 	Status       string            `json:"status"`
 	Priority     int               `json:"priority"`
@@ -103,6 +103,9 @@ type beadsImportRequest struct {
 }
 
 type beadsImportIssueInput struct {
+	// Send empty dates explicitly so a reimport can clear them.
+	ScheduledOn  string                    `json:"scheduled_on"`
+	DeadlineOn   string                    `json:"deadline_on"`
 	ExternalID   string                    `json:"external_id"`
 	Title        string                    `json:"title"`
 	Body         string                    `json:"body"`
@@ -448,6 +451,8 @@ func buildBeadsImportRequest(r io.Reader, comments map[string][]beadsComment, ac
 		}
 		item := beadsImportIssueInput{
 			ExternalID:   b.ID,
+			ScheduledOn:  beadsDate(b.DeferUntil),
+			DeadlineOn:   beadsDate(b.DueAt),
 			Title:        b.Title,
 			Body:         beadsBody(b, commentCount),
 			Author:       author,
@@ -593,13 +598,14 @@ func beadsFooter(b beadsIssue, commentCount int) string {
 	if ref := strings.TrimSpace(b.ExternalRef); ref != "" {
 		footer += "beads_external_ref: " + ref + "\n"
 	}
-	if due := strings.TrimSpace(b.DueAt); due != "" {
-		footer += "beads_due_at: " + due + "\n"
-	}
-	if deferUntil := strings.TrimSpace(b.DeferUntil); deferUntil != "" {
-		footer += "beads_defer_until: " + deferUntil + "\n"
-	}
 	return footer
+}
+
+func beadsDate(date *time.Time) string {
+	if date == nil {
+		return ""
+	}
+	return date.UTC().Format(time.RFC3339Nano)
 }
 
 // mapBeadsPriority maps the beads priority integer (0-N) to a kata

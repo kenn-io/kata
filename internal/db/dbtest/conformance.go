@@ -1434,6 +1434,11 @@ var storageScenarios = []scenario{
 		run: checkExternalImportEdgeCases,
 	},
 	{
+		name:    "beads import dates",
+		methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "ReadyIssues", "PatchIssueMetadata", "SoftDeleteIssue", "RestoreIssue"},
+		run:     checkBeadsImportDates,
+	},
+	{
 		name:    "beads reimport expanded body",
 		methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "EditIssue", "IssueByID"},
 		run:     checkBeadsReimportExpandedBody,

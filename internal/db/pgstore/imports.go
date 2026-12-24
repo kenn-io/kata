@@ -3,7 +3,6 @@ package pgstore
 import (
 	"context"
 	"database/sql"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -71,9 +70,15 @@ func (s *Store) ImportBatch(
 		bumpedRevisions := map[int64]struct{}{}
 		pendingRevisions := map[int64]struct{}{}
 		for _, item := range attemptParams.Items {
-			state, event, err := s.importIssue(ctx, tx, attemptParams, item, project)
+			var dateEvent db.Event
+			state, event, err := s.importIssue(ctx, tx, attemptParams, item, project, &dateEvent)
 			if err != nil {
 				return err
+			}
+			if dateEvent.ID != 0 {
+				events = append(events, dateEvent)
+				state.revisionBumped = true
+				state.presentationUpdated = true
 			}
 			if event != nil {
 				events = append(events, *event)
@@ -319,6 +324,7 @@ func (s *Store) importIssue(
 	params db.ImportBatchParams,
 	item db.ImportItem,
 	project db.Project,
+	dateEvent *db.Event,
 ) (*importIssueState, *db.Event, error) {
 	mapping, found, err := adoptImportMappingTx(
 		ctx, tx, params.ProjectID, params.Source, "issue", item.ExternalID, item.LegacyExternalIDs,
@@ -361,6 +367,27 @@ func (s *Store) importIssue(
 	existing, reopenedAt, err := importTarget(ctx, tx, *mapping.IssueID, db.ImportNeedsReopenTime(mapping, item, incoming))
 	if err != nil {
 		return nil, nil, err
+	}
+	if patch, snapshot := db.ImportedDates(mapping, existing, item); snapshot != nil {
+		if len(patch) > 0 {
+			input := db.PatchIssueMetadataIn{IssueID: existing.ID, Actor: params.Actor, Patch: patch}
+			out, err := s.patchIssueMetadata(ctx, input, func(_ context.Context, run transactionFunc) error { return run(tx) })
+			if err != nil {
+				return nil, nil, err
+			}
+			if out.Changed {
+				existing = out.Issue
+				*dateEvent = out.Event
+			}
+		}
+		// Leave the source version for content reconciliation below.
+		mapping, err = upsertImportMappingTx(ctx, tx, db.ImportMappingParams{
+			ProjectID: params.ProjectID, Source: params.Source, ObjectType: "issue", ExternalID: item.ExternalID,
+			IssueID: mapping.IssueID, SourceUpdatedAt: mapping.SourceUpdatedAt, SourceSnapshot: snapshot,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	if params.ManageStatusSeparately {
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
@@ -465,6 +492,10 @@ func (s *Store) insertImportedIssue(
 	item db.ImportItem,
 	project db.Project,
 ) (db.Issue, db.Event, error) {
+	dates, err := composeCreateMetadata(item.ImportDateMetadata())
+	if err != nil {
+		return db.Issue{}, db.Event{}, err
+	}
 	issueUID, err := katauid.New()
 	if err != nil {
 		return db.Issue{}, db.Event{}, fmt.Errorf("generate issue uid: %w", err)
@@ -485,10 +516,10 @@ func (s *Store) insertImportedIssue(
 	var issueID int64
 	err = tx.QueryRowContext(ctx, `INSERT INTO issues(
 uid,project_id,short_id,title,body,status,closed_reason,owner,author,
-created_at,updated_at,closed_at,priority
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+created_at,updated_at,closed_at,priority,metadata
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
 		issueUID, params.ProjectID, shortID, item.Title, item.Body, item.Status, item.ClosedReason,
-		db.NormalizeImportOwner(item.Owner), item.Author, createdAt, updatedAt, closedAt, item.Priority).Scan(&issueID)
+		db.NormalizeImportOwner(item.Owner), item.Author, createdAt, updatedAt, closedAt, item.Priority, string(dates)).Scan(&issueID)
 	if err != nil {
 		return db.Issue{}, db.Event{}, fmt.Errorf("insert imported issue: %w", mapSQLError(err, nil))
 	}
@@ -496,7 +527,7 @@ created_at,updated_at,closed_at,priority
 		UID: issueUID, ShortID: shortID, Title: item.Title, Body: item.Body,
 		Author: item.Author, Owner: db.NormalizeImportOwner(item.Owner), Priority: item.Priority,
 		Status: item.Status, ClosedReason: item.ClosedReason, ClosedAt: optionalStoredTime(item.ClosedAt),
-		Metadata: jsontext.Value(`{}`), CreatedAt: createdAt, UpdatedAt: updatedAt,
+		Metadata: dates, CreatedAt: createdAt, UpdatedAt: updatedAt,
 		Source: params.Source, ExternalID: item.ExternalID,
 	})
 	if err != nil {

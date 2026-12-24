@@ -13,11 +13,13 @@ export interface ImportIssueInput {
   closed_reason?: ImportIssueInputClosedReason
   comments?: ImportCommentInput[]
   created_at: string
+  deadline_on?: string
   external_id: string
   labels?: string[]
   links?: ImportLinkInput[]
   owner?: string
   priority?: number
+  scheduled_on?: string
   status: ImportIssueInputStatus
   title: string
   updated_at: string
