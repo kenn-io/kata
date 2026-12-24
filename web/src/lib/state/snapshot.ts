@@ -333,10 +333,10 @@ export function reuseOpenSnapshotIntent(
   request: UISnapshotIntent,
   loaded?: UISnapshotIntent,
 ): UISnapshotIntent {
-  // Only the default open rows have the same membership in the browser and
-  // on the server. Keep the smaller server view on cold entry.
+  // Reuse default open rows for clicks, but refresh a selected task in its smaller view.
   if (
     loaded?.view === 'all-open' &&
+    (!request.selectedIssueUID || request.selectedIssueUID !== loaded.selectedIssueUID) &&
     isOpenSubview(request.view) &&
     !request.text &&
     request.closedLimit === undefined &&

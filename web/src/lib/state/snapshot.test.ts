@@ -559,6 +559,46 @@ describe('projectUISnapshot', () => {
 })
 
 describe('createUISnapshotRequest', () => {
+  it('reuses All open for a Today click, then refreshes Today after a change', async () => {
+    const route = parseRoute(new URL('https://daemon.example/kata?view=today'))
+    if (route.kind === 'route-error') throw new Error('expected a Kata route')
+    const today = snapshotIntentForRoute(route)
+    const open = { ...today, view: 'all-open' }
+    delete open.localDate
+    const selected = {
+      ...today,
+      selectedIssueUID: '01J00000000000000000000001',
+      includeHistory: true,
+    }
+    const transport = vi.fn(async () => ({
+      status: 200 as const,
+      headers: new Headers(),
+      data: { list_reused: true, capabilities: { writable: true, updates: 'poll' } } as UISnapshot,
+    }))
+    const held = { list_version: 'v1', collection: [] } as unknown as UISnapshot
+    const click = reuseOpenSnapshotIntent(selected, open)
+    const result = await createUISnapshotRequest(transport)(
+      click,
+      { signal: new AbortController().signal, full: false },
+      held,
+    )
+    expect(transport).toHaveBeenCalledWith(
+      expect.objectContaining({
+        view: 'all-open',
+        list_version: 'v1',
+        selected_issue_uid: selected.selectedIssueUID,
+      }),
+      expect.anything(),
+    )
+    if (result.status !== 200) throw new Error('expected a snapshot')
+    expect(result.snapshot.collection).toBe(held.collection)
+    const refresh = reuseOpenSnapshotIntent(selected, click)
+    expect(refresh).toEqual(selected)
+    const dismissed = reuseOpenSnapshotIntent(today, refresh)
+    expect(dismissed).toEqual(today)
+    expect(reuseOpenSnapshotIntent(open, dismissed)).toEqual(open)
+  })
+
   it('keeps the current list and closed count when dismissing a task', async () => {
     const current = {
       list_version: 'v1',

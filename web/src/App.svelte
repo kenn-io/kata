@@ -666,7 +666,7 @@
       !next.link &&
       !isDaemonView(next.view) &&
       accepted !== undefined &&
-      collectionIntentKey(accepted) === collectionIntentKey(requestIntentForRoute(next))
+      collectionIntentKey(accepted) === collectionIntentKey(requestIntentForRoute(next, accepted))
     )
   }
 
@@ -688,7 +688,7 @@
     return route
   }
 
-  function requestIntentForRoute(next: AppRoute): UISnapshotIntent {
+  function requestIntentForRoute(next: AppRoute, loaded?: UISnapshotIntent): UISnapshotIntent {
     const intent = snapshotRequestIntent(
       snapshotIntentForRoute(next, undefined, undefined, {
         closedLimit: boardClosedLimit,
@@ -696,7 +696,7 @@
       }),
     )
     const request = activeDaemonID ? { ...intent, daemonID: activeDaemonID } : intent
-    return reuseOpenSnapshotIntent(request, snapshots.state.intent)
+    return reuseOpenSnapshotIntent(request, loaded)
   }
 
   async function createProject(name: string, makeInbox = false): Promise<KataCreatedProject> {
@@ -1878,21 +1878,21 @@
     }
     const snapshotRoute = currentRoute()
     if (snapshotRoute.kind === 'route-error') return false
-    const accepted = await snapshots.load(requestIntentForRoute(snapshotRoute), { full })
+    const loaded = snapshots.state.intent
+    const accepted = await snapshots.load(requestIntentForRoute(snapshotRoute, loaded), { full })
     if (snapshots.state.authenticationRequired) {
       requireAuthentication()
       return false
     }
-    // The route may have changed while this request ran. The snapshot serves
-    // the current route when that route requests the same snapshot, such as
-    // another project's list.
+    // Compare both routes against the list held before the load. Otherwise
+    // the click we just accepted looks like a refresh of the same task.
     const current = currentRoute()
     if (
       current.kind !== 'route-error' &&
       snapshots.state.snapshot &&
       snapshots.state.intent &&
       uiSnapshotIntentKey(snapshots.state.intent) ===
-        uiSnapshotIntentKey(requestIntentForRoute(current))
+        uiSnapshotIntentKey(requestIntentForRoute(current, loaded))
     ) {
       acceptedRoute = current
       return accepted
