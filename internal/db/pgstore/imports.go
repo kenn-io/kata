@@ -270,6 +270,7 @@ func normalizeBoundFederationImportActorTx(
 func acknowledgeImportStatusObservationTx(
 	ctx context.Context,
 	tx *sql.Tx,
+	batch db.ImportBatchParams,
 	mappingID int64,
 	incoming db.IssueStatusObservation,
 ) (bool, error) {
@@ -281,15 +282,15 @@ func acknowledgeImportStatusObservationTx(
 	if err != nil {
 		return false, err
 	}
-	newer, err := db.IsNewImportStatusObservation(state.Observed, incoming)
-	if err != nil || !newer {
+	save, apply, err := batch.PlanImportStatusObservation(state.Observed, &incoming)
+	if err != nil || !save {
 		return false, err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE import_mappings SET observed_status=$1,observed_status_at=$2 WHERE id=$3`, incoming.Raw, incoming.Version.UTC().Format(time.RFC3339Nano), mappingID)
 	if err != nil {
 		return false, mapSQLError(err, nil)
 	}
-	return true, nil
+	return apply, nil
 }
 
 func (s *Store) importIssue(
@@ -318,7 +319,7 @@ func (s *Store) importIssue(
 			return nil, nil, err
 		}
 		if observation, ok := params.ImportStatusObservations[item.ExternalID]; ok {
-			if _, err := acknowledgeImportStatusObservationTx(ctx, tx, createdMapping.ID, observation); err != nil {
+			if _, err := acknowledgeImportStatusObservationTx(ctx, tx, params, createdMapping.ID, observation); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -330,7 +331,7 @@ func (s *Store) importIssue(
 	newStatusObservation := false
 	observation, hasStatusObservation := params.ImportStatusObservations[item.ExternalID]
 	if hasStatusObservation {
-		newStatusObservation, err = acknowledgeImportStatusObservationTx(ctx, tx, mapping.ID, observation)
+		newStatusObservation, err = acknowledgeImportStatusObservationTx(ctx, tx, params, mapping.ID, observation)
 		if err != nil {
 			return nil, nil, err
 		}

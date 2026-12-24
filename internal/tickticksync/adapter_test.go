@@ -1231,19 +1231,19 @@ func TestRepeatOccurrence(t *testing.T) {
 	for _, mode := range []string{"one-way", "two-way"} {
 		for _, tc := range []struct{ name, rule, day string }{
 			{"earlier", "RRULE:FREQ=DAILY;INTERVAL=3;X-TICKTICK-REPEAT-TYPE=COMPLETION", "13"},
-			{"final", "RRULE:FREQ=DAILY;COUNT=2", "21"},
+			{"ordinary", "RRULE:FREQ=DAILY;COUNT=2", "21"},
 			{"missed", "RRULE:FREQ=DAILY", "21"},
 			{"close-after-import", "RRULE:FREQ=DAILY", "21"},
 			{"failed-import", "RRULE:FREQ=DAILY", "21"},
 		} {
-			if mode == "one-way" && tc.name != "earlier" && tc.name != "final" {
+			if mode == "one-way" && tc.name != "earlier" && tc.name != "ordinary" {
 				continue
 			}
 			t.Run(mode+"/"+tc.name, func(t *testing.T) {
 				ctx := t.Context()
 				s, b := adapterDBWithMode(t, mode)
 				const id = "task-1"
-				day, rule := "20", tc.rule
+				day, rule, title := "20", tc.rule, "Task"
 				timePart := "T09:00:00+0000"
 				fail, failImport := false, false
 				client, now := testClient(t, func(req *http.Request) (*http.Response, error) {
@@ -1252,7 +1252,7 @@ func TestRepeatOccurrence(t *testing.T) {
 					if day != "" {
 						due = "2026-03-" + day + timePart
 					}
-					task := fmt.Sprintf(`{"id":%q,"projectId":"project-1","title":"Task","status":0,"repeatFlag":%q,"dueDate":%q}`, id, rule, due)
+					task := fmt.Sprintf(`{"id":%q,"projectId":"project-1","title":%q,"status":0,"repeatFlag":%q,"dueDate":%q}`, id, title, rule, due)
 					if failImport && strings.HasSuffix(req.URL.Path, "/data") {
 						return reply(403, ""), nil
 					}
@@ -1286,6 +1286,23 @@ func TestRepeatOccurrence(t *testing.T) {
 					require.NoError(t, s.QueryRowContext(ctx, "SELECT pending_event_uid FROM import_mappings WHERE issue_id=?", first.ID).Scan(&uid))
 					return uid != nil
 				}
+				if tc.name == "ordinary" {
+					rule = ""
+					poll(false)
+					closeLocal()
+					day = tc.day
+					if mode == "one-way" {
+						poll(false)
+					} else {
+						fail = true
+						poll(true)
+					}
+					require.Equal(t, "closed", mappedIssue(t, s, b, id).Status)
+					var raw string
+					require.NoError(t, s.QueryRowContext(ctx, "SELECT observed_status FROM import_mappings WHERE issue_id=?", first.ID).Scan(&raw))
+					require.Equal(t, "0", raw)
+					return
+				}
 				day = tc.day
 				if tc.name == "close-after-import" {
 					fail = true
@@ -1293,14 +1310,11 @@ func TestRepeatOccurrence(t *testing.T) {
 					fail = false
 					require.Contains(t, mappedIssue(t, s, b, id).Body, "2026-03-21")
 					closeLocal()
+					title = "Renamed"
 					poll(true)
 					require.Equal(t, "closed", mappedIssue(t, s, b, id).Status)
 					require.True(t, pending())
 					return
-				}
-				closeLocal()
-				if tc.name == "final" {
-					rule = ""
 				}
 				if tc.name == "failed-import" {
 					failImport = true
@@ -1311,17 +1325,17 @@ func TestRepeatOccurrence(t *testing.T) {
 					require.Equal(t, "open", next.Status)
 					require.Contains(t, next.Body, "2026-03-20")
 					failImport = false
-					closeLocal()
-					poll(true)
-					require.Equal(t, "closed", mappedIssue(t, s, b, id).Status)
-					require.True(t, pending())
-					return
 				}
+				closeLocal()
 				*now = time.Now().UTC()
 				if tc.name == "missed" {
 					fail = true
 					poll(true)
 					fail = false
+					poll(true)
+					require.True(t, pending())
+					require.Equal(t, "closed", mappedIssue(t, s, b, id).Status)
+					return
 				}
 				poll(false)
 				next := mappedIssue(t, s, b, id)
@@ -1334,9 +1348,7 @@ func TestRepeatOccurrence(t *testing.T) {
 				issues, err := s.ListIssues(ctx, db.ListIssuesParams{ProjectID: b.ProjectID})
 				require.NoError(t, err)
 				require.Len(t, issues, 1)
-				if tc.name == "final" {
-					return
-				}
+
 				closeLocal()
 				timePart = "T01:00:00-0800" // Same instant in another offset.
 				poll(mode == "two-way")
@@ -1357,7 +1369,7 @@ func checkClearedDate(t *testing.T, mode string, poll func(bool), status func() 
 	if mode == "one-way" {
 		*day = "22"
 		poll(false)
-		require.Equal(t, "open", status())
+		require.Equal(t, "closed", status())
 	}
 }
 
@@ -1396,25 +1408,19 @@ func TestRepeatCloseBeforeDateVisible(t *testing.T) {
 				return err
 			}
 			require.NoError(t, poll())
-			closeLocal := func() int64 {
+			closeLocal := func() {
 				issue := mappedIssue(t, s, b, "task-1")
 				require.Contains(t, issue.Body, "2026-03-20")
-				_, events, _, err := s.CloseIssueWithEvents(ctx, issue.ID, "done", "worker", "Completed task", nil)
+				_, _, _, err := s.CloseIssueWithEvents(ctx, issue.ID, "done", "worker", "Completed task", nil)
 				require.NoError(t, err)
-				require.NotEmpty(t, events)
-				return events[0].ID
 			}
 			nextDay = "21"
 			if timing == "during-import" {
-				store.before = func() {
-					eventID := closeLocal()
-					// The runner clock trails SQLite by an hour. Put the close after
-					// the staged version but before SQLite records the import.
-					closedAt := now.Add(time.Second)
-					_, err := s.ExecContext(ctx, `UPDATE events SET created_at=? WHERE id=?`, closedAt.Format("2006-01-02T15:04:05.000Z"), eventID)
-					require.NoError(t, err)
-				}
+				store.before = closeLocal
 				require.NoError(t, poll())
+				require.True(t, issuesync.IsBlockedStatusWarning(poll()))
+				require.Equal(t, "closed", mappedIssue(t, s, b, "task-1").Status)
+				return
 			} else {
 				store.failNext = true
 				require.ErrorContains(t, poll(), "injected final content import failure")

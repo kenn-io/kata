@@ -118,19 +118,11 @@ func buildImportBatchWithLimit(c Config, data ProjectData, old Checkpoint, at ti
 		if !exists {
 			v.FirstSeen = taskAt
 		}
-		if v.FirstDue.IsZero() && *task.Status == 0 && task.RepeatFlag != "" {
-			v.FirstDue = taskDue(task)
-		}
 		advance := !exists || v.Hash != contentHash
-		statusOnly := false
-		// One-way sends the current status every run. The store ignores a repeat of
-		// the recorded observation, so local changes stay until TickTick changes,
-		// even when another mode already saved this status in the checkpoint.
-		if c.StatusSync == "one-way" {
-			statusOnly = !advance
-			rawStatus := v.oneWayStatusRaw(task)
-			batch.ImportStatusObservations["task:"+task.ID] = db.IssueStatusObservation{Raw: &rawStatus, Version: taskAt}
-		}
+		statusOnly := c.StatusSync == "one-way" && !advance
+		// Only the content transaction can advance the imported occurrence.
+		rawStatus := taskStatusRaw(task, occurrenceDate(task))
+		batch.ImportStatusObservations["task:"+task.ID] = db.IssueStatusObservation{Raw: &rawStatus, Version: taskAt}
 		v.Hash, v.Status, v.CompletedTime = contentHash, *task.Status, task.CompletedTime
 		v.PendingRecovery = false
 		if advance {
@@ -217,40 +209,28 @@ func buildImportBatchWithLimit(c Config, data ProjectData, old Checkpoint, at ti
 	return batch, cp, nil
 }
 
-func taskDue(task Task) time.Time {
+func occurrenceDate(task Task) string {
+	if task.RepeatFlag == "" {
+		return ""
+	}
 	date := task.DueDate
 	if date == "" {
 		date = task.StartDate
 	}
 	due, err := time.Parse("2006-01-02T15:04:05-0700", date)
 	if err != nil {
-		return time.Time{}
+		return ""
 	}
-	return due.UTC()
+	return due.UTC().Format(time.RFC3339Nano)
 }
 
-func (v *TaskVersion) oneWayStatusRaw(task Task) string {
-	if due := taskDue(task); !v.FirstDue.IsZero() && !due.IsZero() {
-		v.LastDue = due
-	}
-	return taskStatusRaw(task, v.FirstDue, v.LastDue)
-}
-
-// taskStatusRaw is the observed_status value for one TickTick status. Both the
-// one-way import and the two-way status pass record it, so a retry of the same
-// observation is idempotent while a new completion time, or a date that differs
-// from firstDue, is a new observation.
-func taskStatusRaw(task Task, firstDue, due time.Time) string {
+func taskStatusRaw(task Task, importedDate string) string {
 	raw := strconv.Itoa(*task.Status)
 	if task.CompletedTime != "" {
 		raw += "@" + task.CompletedTime
 	}
-	// Omit the baseline date so the value matches what older builds recorded;
-	// otherwise the first sync after an upgrade would reopen closed issues.
-	if *task.Status == 0 && !firstDue.IsZero() {
-		if !due.IsZero() && !due.Equal(firstDue) {
-			raw += "#" + due.Format(time.RFC3339)
-		}
+	if importedDate != "" {
+		raw += "#" + importedDate
 	}
 	return raw
 }

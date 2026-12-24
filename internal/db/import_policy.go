@@ -80,33 +80,48 @@ func ValidateImportBatch(params ImportBatchParams) error {
 		if _, ok := seenItems[externalID]; !ok || observation.Version.IsZero() {
 			return fmt.Errorf("%w: status observation acknowledgement requires a matching import item", ErrImportValidation)
 		}
-		if params.ManageStatusSeparately {
+		if params.ManageStatusSeparately && params.IssueSyncGuard.Provider != "ticktick" {
 			return fmt.Errorf("%w: separately managed status cannot be acknowledged by an import", ErrImportValidation)
 		}
 	}
 	return nil
 }
 
-// IsNewImportStatusObservation reports whether incoming advances the durable
-// provider observation. Replaying the same raw value is idempotent even when
-// a retry has a later local observation timestamp.
-func IsNewImportStatusObservation(current *IssueStatusObservation, incoming IssueStatusObservation) (bool, error) {
+// PlanImportStatusObservation separates recording provider state from applying
+// a workflow change. TickTick status reads can share a millisecond with the
+// following content import, which alone owns the occurrence suffix.
+func (p ImportBatchParams) PlanImportStatusObservation(current, incoming *IssueStatusObservation) (save, apply bool, err error) {
 	if incoming.Version.IsZero() {
-		return false, fmt.Errorf("%w: status observation timestamp is required", ErrImportValidation)
+		return false, false, fmt.Errorf("%w: status observation timestamp is required", ErrImportValidation)
 	}
 	if current == nil {
-		return true, nil
+		return true, true, nil
 	}
-	if equalImportOptionalString(current.Raw, incoming.Raw) {
-		return false, nil
+	if equalImportOptionalString(current.Raw, incoming.Raw) || incoming.Version.Before(current.Version) {
+		return false, false, nil
 	}
-	if incoming.Version.Before(current.Version) {
-		return false, nil
+	if strings.HasPrefix(p.Source, "ticktick:") && current.Raw != nil && incoming.Raw != nil {
+		before, _, hadDate := strings.Cut(*current.Raw, "#")
+		after, date, hasDate := strings.Cut(*incoming.Raw, "#")
+		if p.ManageStatusSeparately {
+			// A content fetch must not acknowledge a completion the status
+			// pass missed: a later switch to one-way still needs to apply it.
+			raw := before
+			if hasDate {
+				raw += "#" + date
+			}
+			incoming.Raw = &raw
+			return raw != *current.Raw, false, nil
+		}
+		if before == after {
+			// Learning or forgetting a date doesn't identify a new occurrence.
+			return true, hadDate && hasDate, nil
+		}
 	}
 	if incoming.Version.Equal(current.Version) {
-		return false, fmt.Errorf("%w: status observation changed at the same timestamp", ErrImportValidation)
+		return false, false, fmt.Errorf("%w: status observation changed at the same timestamp", ErrImportValidation)
 	}
-	return true, nil
+	return true, true, nil
 }
 
 // ImportKeepsNativeWorkflow reports whether an import with a status

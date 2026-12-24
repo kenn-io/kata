@@ -1,6 +1,7 @@
 package tickticksync
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -201,12 +202,27 @@ func TestOccurrenceBaseline(t *testing.T) {
 	task.DueDate = "2026-03-02T09:00:00+0000"
 	check("0")
 	task.RepeatFlag = "RRULE:FREQ=DAILY"
-	check("0")
+	check("0#2026-03-02T09:00:00Z")
 	task.DueDate = "2026-03-02T01:00:00.000-0800"
-	check("0")
+	check("0#2026-03-02T09:00:00Z")
 	task.DueDate = ""
 	check("0")
-	task.RepeatFlag = ""
 	task.StartDate = "2026-03-03T01:00:00-0800"
 	check("0#2026-03-03T09:00:00Z")
+	task.RepeatFlag = ""
+	check("0")
+}
+
+func TestRepeatCheckpointCapacity(t *testing.T) {
+	data := sourceData().data
+	task := data.Tasks[0]
+	task.RepeatFlag = "RRULE:FREQ=DAILY"
+	task.DueDate = "2026-03-01T09:00:00+0000"
+	data.Tasks = make([]Task, maxTasks)
+	for i := range data.Tasks {
+		task.ID = fmt.Sprintf("%024x", i)
+		data.Tasks[i] = task
+	}
+	_, _, err := BuildImportBatch(Config{ProjectID: task.ProjectID, StatusSync: "one-way"}, data, Checkpoint{}, time.Now())
+	require.NoError(t, err)
 }

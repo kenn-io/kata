@@ -305,6 +305,7 @@ func (d *Store) normalizeBoundFederationImportActorTx(ctx context.Context, tx *s
 func acknowledgeImportStatusObservationTx(
 	ctx context.Context,
 	tx *sql.Tx,
+	batch db.ImportBatchParams,
 	mappingID int64,
 	incoming db.IssueStatusObservation,
 ) (bool, error) {
@@ -316,14 +317,14 @@ func acknowledgeImportStatusObservationTx(
 	if err != nil {
 		return false, err
 	}
-	newer, err := db.IsNewImportStatusObservation(state.Observed, incoming)
-	if err != nil || !newer {
+	save, apply, err := batch.PlanImportStatusObservation(state.Observed, &incoming)
+	if err != nil || !save {
 		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE import_mappings SET observed_status=?,observed_status_at=? WHERE id=?`, incoming.Raw, incoming.Version.UTC().Format(time.RFC3339Nano), mappingID); err != nil {
 		return false, fmt.Errorf("save import status observation: %w", err)
 	}
-	return true, nil
+	return apply, nil
 }
 
 func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, item db.ImportItem, projectName, projectUID string) (*importIssueState, *db.Event, error) {
@@ -341,7 +342,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 			return nil, nil, err
 		}
 		if observation, ok := p.ImportStatusObservations[item.ExternalID]; ok {
-			if _, err := acknowledgeImportStatusObservationTx(ctx, tx, createdMapping.ID, observation); err != nil {
+			if _, err := acknowledgeImportStatusObservationTx(ctx, tx, p, createdMapping.ID, observation); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -360,7 +361,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 	newStatusObservation := false
 	observation, hasStatusObservation := p.ImportStatusObservations[item.ExternalID]
 	if hasStatusObservation {
-		newStatusObservation, err = acknowledgeImportStatusObservationTx(ctx, tx, mapping.ID, observation)
+		newStatusObservation, err = acknowledgeImportStatusObservationTx(ctx, tx, p, mapping.ID, observation)
 		if err != nil {
 			return nil, nil, err
 		}
