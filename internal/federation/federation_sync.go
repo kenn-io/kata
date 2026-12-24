@@ -2979,11 +2979,10 @@ func retryPendingClaimsOnceWithFence(
 	}
 	due := make([]db.PendingClaimRequest, 0, min(len(pending), pendingClaimRetryPageLimit))
 	for _, req := range pending {
-		delay := refusedRetryMaxDelay
-		if req.LastError != nil {
-			delay = pendingClaimRetryDelay(*req.LastError)
+		if req.LastAttemptAt != nil && req.LastError != nil && time.Since(*req.LastAttemptAt) < pendingClaimRetryDelay(*req.LastError) {
+			continue
 		}
-		if req.LastAttemptAt != nil && time.Since(*req.LastAttemptAt) < delay {
+		if req.LastAttemptAt != nil && time.Since(*req.LastAttemptAt) < refusedRetryMaxDelay {
 			continue
 		}
 		if len(due) < pendingClaimRetryPageLimit {
@@ -3055,19 +3054,15 @@ func retryPendingClaimsOnceWithFence(
 }
 
 const pendingClaimRetryPrefix = "claim retry after "
-const pendingClaimNoAnswerPrefix = "no answer from hub: "
 
 func pendingClaimRetryDelay(message string) time.Duration {
-	if strings.HasPrefix(message, pendingClaimNoAnswerPrefix) {
-		return noAnswerRetryMaxDelay
-	}
 	if value, ok := strings.CutPrefix(message, pendingClaimRetryPrefix); ok {
 		if delay, _, found := strings.Cut(value, ": "); found {
 			parsed, _ := time.ParseDuration(delay)
-			return max(parsed, refusedRetryMaxDelay)
+			return parsed
 		}
 	}
-	return refusedRetryMaxDelay
+	return 0
 }
 
 func recordFederationSyncError(ctx context.Context, store db.Storage, projectID int64, syncErr error) error {
@@ -3165,9 +3160,6 @@ func retryPendingClaim(
 			if otherRefusal {
 				return false, errors.Join(statusErr, store.MarkPendingClaimAttempt(ctx, pending.RequestUID, message, now))
 			}
-		}
-		if noAnswer(err) {
-			message = pendingClaimNoAnswerPrefix + message
 		}
 		if markErr := store.MarkPendingClaimAttempt(ctx, pending.RequestUID, message, now); markErr != nil {
 			return false, markErr
@@ -3456,9 +3448,15 @@ func (e *spokeListingError) Unwrap() error { return e.err }
 func (r *Runner) awaitPass(ctx context.Context, tick <-chan time.Time, polls *hubLongPolls, debounce time.Duration) (only map[int64]bool, woken bool, err error) {
 	for {
 		now := r.refusalNow()
-		due, next := polls.retries.noAnswerRetries(now)
+		due, next := polls.retries.reconnectRetries(now)
 		if len(due) > 0 {
-			return due, false, nil
+			// Slow retries must not starve the regular pass for other projects.
+			select {
+			case <-tick:
+				return nil, false, nil
+			default:
+				return due, false, nil
+			}
 		}
 		var retry <-chan time.Time
 		if !next.IsZero() {

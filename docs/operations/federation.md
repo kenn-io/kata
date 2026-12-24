@@ -801,8 +801,8 @@ for each one on every interval and every local write:
 | Hub response | First wait | Longest wait | Retries at once when |
 | --- | --- | --- | --- |
 | `401` or `403`, the credential was refused | 1 minute | 15 minutes | the credential, binding, or enabled state changes, or another sync of the project succeeds |
-| No answer, including a dropped connection or timeout | the sync interval | 30 seconds, or the sync interval if longer | the credential, binding, or enabled state changes, or another sync of the project succeeds |
-| `429`, `500`, `502`, `503`, or `504`, the hub is throttling or unavailable | the sync interval | 5 minutes, or longer when the hub sends `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
+| No answer, `502`, or `504` | the sync interval | 30 seconds, or the sync interval if longer | the credential, binding, or enabled state changes, or another sync of the project succeeds |
+| `429`, `500`, or `503`, the hub is throttling or unavailable | the sync interval | 5 minutes, or longer when the hub sends `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
 
 Each per-project wait doubles after a failure of the same kind, and Kata
 subtracts up to a quarter at random so spokes spread out their retries. A
@@ -813,9 +813,8 @@ schedule. A wait never shortens the sync interval, and a wake from a local write
 does not bring a waiting project forward. A refused move of one pushed issue,
 `403 federation_project_not_enrolled`, does not count as a refused credential.
 
-Queued lease requests become eligible for retry after 30 seconds when the hub
-gives no answer. They wait 15 minutes after a credential refusal, a `404`, a
-pending response, or a hub error response. A
+Queued lease requests retry at most once every 15 minutes after a credential
+refusal, a `404`, a pending response, or a hub or connection failure. A
 credential or hub fix normally takes up to 15 minutes to take effect. A failed lease
 request leaves the project's pull running. A hub's `Retry-After` pauses that
 lease request for up to one hour. A fresh `401`,

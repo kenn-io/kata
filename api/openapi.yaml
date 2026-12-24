@@ -4199,7 +4199,7 @@ components:
           format: date-time
           type: string
         reason:
-          description: "refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: the runner waits up to 30 seconds after no answer or up to 5 minutes after a 429, 500, 502, 503, or 504 response. A longer sync interval or Retry-After takes precedence. relay_cross_project_links: a relay hub refused the project's cross-project issue links."
+          description: "refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: the runner waits up to 30 seconds after no answer, a 502, or a 504, and up to 5 minutes after a 429, 500, or 503 response. A longer sync interval or Retry-After takes precedence. relay_cross_project_links: a relay hub refused the project's cross-project issue links."
           enum:
             - refused
             - unavailable

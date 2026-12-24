@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -196,11 +197,17 @@ func TestSpokeRetriesWithinThirtySecondsAfterTenMinuteOutage(t *testing.T) {
 
 	// The regular tick falls just before the retry deadline.
 	now = back.Add(30*time.Second - time.Millisecond)
-	due, next := retries.noAnswerRetries(now)
-	require.Empty(t, due)
-	require.Equal(t, back.Add(30*time.Second), next)
-	now = next
-	due, _ = retries.noAnswerRetries(now)
+	var due map[int64]bool
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		runner.refusalClock = func() time.Time { return now.Add(time.Since(start)) }
+		defer func() { runner.refusalClock = func() time.Time { return now } }()
+		var err error
+		due, _, err = runner.awaitPass(t.Context(), time.After(30*time.Second), &hubLongPolls{retries: retries}, 0)
+		require.NoError(t, err)
+		require.Equal(t, time.Millisecond, time.Since(start))
+		now = runner.refusalNow()
+	})
 	require.True(t, due[spoke.project.ID])
 	_, _, _, err = runner.runOnce(ctx, nil, due, retries)
 	require.NoError(t, err)
@@ -208,6 +215,28 @@ func TestSpokeRetriesWithinThirtySecondsAfterTenMinuteOutage(t *testing.T) {
 	require.NoError(t, err)
 	_, err = spoke.store.IssueByUID(ctx, remote.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
+}
+
+func TestGatewayRetryYieldsToPendingTick(t *testing.T) {
+	for _, code := range []int{http.StatusBadGateway, http.StatusGatewayTimeout} {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			now := time.Now()
+			runner := &Runner{refusalClock: func() time.Time { return now }}
+			retries := newSyncRetries(noJitter)
+			for range 2 {
+				retries.record(1, [32]byte{}, &HubStatusError{StatusCode: code}, 30*time.Second, now)
+				now = now.Add(30 * time.Second)
+			}
+			tick := make(chan time.Time, 1)
+			tick <- now
+			only, _, err := runner.awaitPass(t.Context(), tick, &hubLongPolls{retries: retries}, 0)
+			require.NoError(t, err)
+			require.Empty(t, only)
+			due, next := retries.reconnectRetries(now)
+			require.Empty(t, due)
+			require.Zero(t, next)
+		})
+	}
 }
 
 func TestUnavailableFleetRetryAndRecovery(t *testing.T) {
@@ -464,12 +493,6 @@ func TestDisconnectedClaimStopsBatchButPulls(t *testing.T) {
 	pending, err := fleet.store.ListPendingClaimRequests(ctx, project.ID, 10)
 	require.NoError(t, err)
 	require.Len(t, pending, 2)
-	for _, claim := range pending {
-		if claim.LastAttemptAt != nil {
-			require.NotNil(t, claim.LastError)
-			require.Equal(t, 30*time.Second, pendingClaimRetryDelay(*claim.LastError))
-		}
-	}
 	status, err := fleet.store.FederationSyncStatusByProject(ctx, project.ID)
 	require.NoError(t, err)
 	require.NotNil(t, status.LastPullSuccessAt)
