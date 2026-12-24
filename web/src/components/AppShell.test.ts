@@ -4832,7 +4832,7 @@ describe('AppShell task selection', () => {
     expect(screen.queryByRole('status', { name: 'Loading comments' })).toBeNull()
   })
 
-  test('keeps an unsaved description while another task is open, until authority renews', async () => {
+  test('keeps an unsaved description while another task is open and after authority renews', async () => {
     const props = {
       route: { ...listRoute, issueUID: firstUID },
       snapshot: twoTaskSnapshot(),
@@ -4868,8 +4868,43 @@ describe('AppShell task selection', () => {
     new TaskDrafts().renewed()
     await rerender({ draftFenceGeneration: 1 })
     await rerender({ ...props, draftFenceGeneration: 1 })
-    expect(description()).toBeNull()
+    expect(description()?.value).toBe('Half typed')
   })
+
+  test.each([
+    { account: 'ada', login: 'second', kept: 'Half typed' },
+    { account: 'grace', login: 'first', kept: undefined },
+    { account: undefined, login: 'first', kept: 'Half typed' },
+    { account: undefined, login: 'second', kept: undefined },
+  ])(
+    'offers a stored description to account $account under the $login login: $kept',
+    async ({ account, login, kept }) => {
+      const props = (owner: string | undefined) => {
+        const current = twoTaskSnapshot()
+        current.capabilities = { ...current.capabilities, ...(owner && { account: owner }) }
+        return {
+          route: { ...listRoute, issueUID: firstUID },
+          snapshot: current,
+          loading: false,
+          ...mutationProps(),
+          onNavigate: vi.fn(),
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+        }
+      }
+      sessionStorage.setItem('kata.web.login-id.v1', 'first')
+      const first = render(AppShell, { props: props(account && 'ada') })
+      await fireEvent.click(screen.getByRole('button', { name: 'Edit description' }))
+      await fireEvent.input(screen.getByLabelText('Edit description'), {
+        target: { value: 'Half typed' },
+      })
+      first.unmount()
+      sessionStorage.setItem('kata.web.login-id.v1', login)
+      render(AppShell, { props: props(account) })
+      expect(
+        screen.queryByRole<HTMLTextAreaElement>('textbox', { name: 'Edit description' })?.value,
+      ).toBe(kept)
+    },
+  )
 
   test('keeps a half-typed comment when the open task moves from the board to the list', async () => {
     const props = {

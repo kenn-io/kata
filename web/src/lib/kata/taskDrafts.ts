@@ -136,7 +136,7 @@ export class TaskDrafts {
 
   constructor(
     private scope: () => string[] = () => [],
-    private loginID: () => string | undefined = () => undefined,
+    private owner: () => string | undefined = () => undefined,
   ) {}
 
   sync(kind: 'body' | 'comment', uid: string, value: object | undefined): void {
@@ -153,7 +153,7 @@ export class TaskDrafts {
   }
 
   private stamp(value: object): string {
-    return JSON.stringify({ ...value, login: this.loginID() ?? null, epoch: this.epoch() })
+    return JSON.stringify({ ...value, login: this.owner() ?? null, epoch: this.epoch() })
   }
 
   // Counts session renewals in storage, so a reload still tells which drafts predate one.
@@ -174,11 +174,7 @@ export class TaskDrafts {
     try {
       const v = JSON.parse(raw) as Stored | null
       const renewed = !v || v.epoch !== this.epoch()
-      if (
-        !checked(kind, v) ||
-        v.login !== (this.loginID() ?? null) ||
-        (kind === 'body' && renewed)
-      ) {
+      if (!checked(kind, v) || v.login !== (this.owner() ?? null)) {
         this.storage.discard(key)
         return undefined
       }

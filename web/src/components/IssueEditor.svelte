@@ -107,6 +107,7 @@
   let bodyRevision = $state<number | undefined>()
   let titleConflict = $state(false)
   let bodyConflict = $state(false)
+  let bodyRenewed = $state(false)
   let titleStart = $state('')
   let titleBodyStart = $state('')
   let bodyTitleStart = $state('')
@@ -249,6 +250,7 @@
       titleConflict = false
       editingBody = false
       bodyConflict = false
+      bodyRenewed = false
       savingTitle = false
       savingBody = false
       cancelingTitle = false
@@ -288,8 +290,15 @@
     if (nextGeneration === lastDraftFenceGeneration) return
     lastDraftFenceGeneration = nextGeneration
     resetTitleDraft()
-    resetBodyDraft()
+    bodyRenewed = true
     recurrenceDialogs?.closeAll()
+  })
+
+  // A description kept through a sign-in renewal is checked against the task as
+  // it reloads, unless this editor's own save is what changed it.
+  $effect(() => {
+    if (!bodyRenewed || !editingBody || savingBody || pendingBodyResetValue !== undefined) return
+    checkBodyConflict(issue.issue.uid)
   })
 
   $effect(() => {
@@ -482,6 +491,7 @@
     bodyTitleStart = issue.issue.title
     bodyRevision = issue.issue.content_revision
     bodyConflict = false
+    bodyRenewed = false
     editingBody = true
     queueMicrotask(() => bodyTextarea?.focus())
   }
@@ -1087,6 +1097,10 @@
     font: inherit;
     font-size: var(--font-size-md);
     padding: 6px 8px;
+  }
+  /* Without this the field's upward pull covers the warning above it. */
+  :global(.detail-conflict + .body-edit) {
+    margin-top: 8px;
   }
   .body-edit-actions {
     display: flex;

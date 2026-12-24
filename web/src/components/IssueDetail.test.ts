@@ -457,7 +457,7 @@ describe('IssueDetail', () => {
     ).toBe('Draft on the newer task')
   })
 
-  it('resets title and description drafts after authentication authority changes', async () => {
+  it('resets the title draft but keeps the description after authentication renews', async () => {
     const view = renderDetail({ draftFenceGeneration: 0 })
 
     await fireEvent.click(screen.getByRole('button', { name: 'Edit title' }))
@@ -472,7 +472,13 @@ describe('IssueDetail', () => {
     await view.rerender({ draftFenceGeneration: 1 })
 
     expect(screen.queryByRole('textbox', { name: 'Edit title' })).toBeNull()
-    expect(screen.queryByRole('textbox', { name: 'Edit description' })).toBeNull()
+    expect(editor()?.value).toBe('Old authority body')
+    expect(screen.queryByText(/Someone changed this task/)).toBeNull()
+
+    await view.rerender({ issue: makeIssue({ body: 'Theirs', content_revision: 2 }) })
+
+    expect(editor()?.value).toBe('Old authority body')
+    expect(screen.getByText(/Someone changed this task/)).toBeTruthy()
   })
 
   it('moves the issue from its project property', async () => {

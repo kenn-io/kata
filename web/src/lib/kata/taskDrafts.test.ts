@@ -18,7 +18,7 @@ describe('task draft storage', () => {
     expect(() => drafts.comments.settle('task', token, true)).not.toThrow()
   })
 
-  it('clears body drafts and marks comment drafts stale across a reload after renewal', () => {
+  it('keeps body drafts and marks comment drafts stale across a reload after renewal', () => {
     const drafts = new TaskDrafts(scope, login)
     drafts.sync('body', 'task', {
       text: 'edit',
@@ -29,7 +29,7 @@ describe('task draft storage', () => {
     drafts.sync('comment', 'task', encodeComment({ text: 'reply', fence: 1 }, 1))
     drafts.renewed()
     const reloaded = new TaskDrafts(scope, login)
-    expect(reloaded.bodies.take('task', take)).toBeUndefined()
+    expect(reloaded.bodies.take('task', take)?.text).toBe('edit')
     expect(reloaded.comments.take('task', take)).toMatchObject({ text: 'reply', fence: -1 })
     drafts.sync('body', 'new-task', {
       text: 'new body',

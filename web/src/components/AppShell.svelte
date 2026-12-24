@@ -826,16 +826,14 @@
     githubRepository = ''
     githubError = ''
   })
-  // Unsaved description and comment text outlives a task view and a reload; a
-  // new login never sees it. A renewal clears descriptions here, while comments
-  // stay and the composer blocks posting them until edited.
-  const taskDrafts = new TaskDrafts(() => [activeDaemonID ?? 'direct'], loadLoginID)
-  let lastTaskDraftFence: number | null = null
-  $effect(() => {
-    const generation = draftFenceGeneration
-    if (lastTaskDraftFence !== null && generation !== lastTaskDraftFence) taskDrafts.bodies.clear()
-    lastTaskDraftFence = generation
-  })
+  // Unsaved description and comment text outlives a task view, a reload, and a
+  // sign-in renewal; another account never sees it. Without a reported account,
+  // only the same login does. After a renewal, the composer blocks posting a
+  // kept comment until it's edited.
+  const taskDrafts = new TaskDrafts(
+    () => [activeDaemonID ?? 'direct'],
+    () => snapshot.capabilities.account || loadLoginID(),
+  )
   let firstDraft = $state('')
   let firstDraftKey: string | undefined
   function firstTaskDraftKey(): string {
