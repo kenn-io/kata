@@ -783,6 +783,26 @@ func TestUIReferencesHostHydrationConcealsUnavailableUID(t *testing.T) {
 	require.Empty(t, access.requests)
 }
 
+func TestUIReferencesStatus(t *testing.T) {
+	store := &countingUIStore{cursor: 7, snapshotCursor: 7}
+	ts := newUISnapshotServer(t, store, false)
+
+	for _, status := range []string{"unknown", ""} {
+		resp, body := getUIReferences(t, ts, url.Values{"status": {status}}, "")
+		require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
+		require.Zero(t, store.referenceReads)
+	}
+
+	resp, body := getUIReferences(t, ts, url.Values{}, "")
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	etag := resp.Header.Get("ETag")
+	require.NotEmpty(t, etag)
+	resp, body = getUIReferences(t, ts, url.Values{"status": {"open"}}, etag)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	require.NotEqual(t, etag, resp.Header.Get("ETag"))
+	require.Equal(t, "open", store.lastReferences.Status)
+}
+
 func TestUIReferencesRejectsMalformedIssueUIDFilter(t *testing.T) {
 	store := &countingUIStore{cursor: 7, snapshotCursor: 7}
 	ts := newUISnapshotServer(t, store, false)

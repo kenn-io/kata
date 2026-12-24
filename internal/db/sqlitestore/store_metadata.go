@@ -13,31 +13,6 @@ import (
 	"go.kenn.io/kata/internal/metadata"
 )
 
-type metadataKeyDiffPayload struct {
-	From jsontext.Value `json:"from"`
-	To   jsontext.Value `json:"to"`
-}
-
-type issueMetadataUpdatePayload struct {
-	Diff        map[string]metadataKeyDiffPayload `json:"diff"`
-	RevisionNew int64                             `json:"revision_new"`
-	UpdatedAt   string                            `json:"updated_at"`
-}
-
-func marshalIssueMetadataUpdatePayload(
-	diff map[string]metadata.KeyDiff,
-	revision int64,
-	updatedAt string,
-) ([]byte, error) {
-	payloadDiff := make(map[string]metadataKeyDiffPayload, len(diff))
-	for key, value := range diff {
-		payloadDiff[key] = metadataKeyDiffPayload{From: value.From, To: value.To}
-	}
-	return json.Marshal(issueMetadataUpdatePayload{
-		Diff: payloadDiff, RevisionNew: revision, UpdatedAt: updatedAt,
-	})
-}
-
 // PatchIssueMetadata applies a per-key patch to issues.metadata inside a single
 // transaction. It validates all patch keys against metadata.IssueRegistry before
 // opening a transaction, enforces If-Match (revision gate), and emits an
@@ -170,7 +145,7 @@ func (d *Store) patchIssueMetadataTx(ctx context.Context, tx *sql.Tx, in db.Patc
 		return out, fmt.Errorf("update issue metadata: %w", err)
 	}
 
-	payload, err := marshalIssueMetadataUpdatePayload(diff, newRev, ts)
+	payload, err := db.MarshalIssueMetadataUpdatePayload(diff, newRev, ts)
 	if err != nil {
 		return out, fmt.Errorf("marshal event payload: %w", err)
 	}

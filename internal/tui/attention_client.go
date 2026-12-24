@@ -56,6 +56,7 @@ func (c *Client) ListAttentionRequests(ctx context.Context, projectID *int64, re
 	var list struct {
 		Issues []struct {
 			Issue
+			Blocked  bool                      `json:"blocked"`
 			Metadata map[string]jsontext.Value `json:"metadata"`
 		} `json:"issues"`
 	}
@@ -66,7 +67,7 @@ func (c *Client) ListAttentionRequests(ctx context.Context, projectID *int64, re
 	skipped := 0
 	for _, row := range list.Issues {
 		raw, ok := row.Metadata[key]
-		if !ok || row.Status != "open" {
+		if !ok || row.Status != "open" || notification.StaleUnblock(row.Blocked, key, raw) {
 			continue
 		}
 		value, _, err := notification.DecodeValue(raw)
