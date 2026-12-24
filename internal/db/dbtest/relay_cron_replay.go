@@ -57,7 +57,7 @@ func RunRelayIngestValidatesCronReplay(t *testing.T, store db.Storage) {
 		}
 		payload, err := json.Marshal(document)
 		require.NoError(t, err)
-		return newRemoteEvent(t, target, nil, kind, "source-assistant", downstream, 310, jsontext.Value(payload))
+		return NewRemoteEvent(t, target, nil, kind, "source-assistant", downstream, 310, jsontext.Value(payload))
 	}
 
 	cronEvent := func(target db.Project, kind, jobUID string, versionEventUID string) db.RemoteEvent {
@@ -66,7 +66,7 @@ func RunRelayIngestValidatesCronReplay(t *testing.T, store db.Storage) {
 
 	issueUID, err := uid.New()
 	require.NoError(t, err)
-	issue := newRemoteEvent(t, project, &issueUID, "issue.created", "source-assistant", downstream, 300, IssueDocument(t, issueUID, jsontext.Value(`{"uid":"`+issueUID+`","title":"Relayed task","author":"source-assistant","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`)))
+	issue := NewRemoteEvent(t, project, &issueUID, "issue.created", "source-assistant", downstream, 300, IssueDocument(t, issueUID, jsontext.Value(`{"uid":"`+issueUID+`","title":"Relayed task","author":"source-assistant","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`)))
 	accepted, err := store.AcceptRelayDeliveries(ctx, binding, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: []db.RelayEnvelope{seal(issue, 1)}})
 	require.NoError(t, err)
 	require.Equal(t, int64(1), accepted.Through)
@@ -140,7 +140,7 @@ func RunRelayIngestValidatesCronReplay(t *testing.T, store db.Storage) {
 	run := db.CronRun{UID: runUID, JobUID: &jobUID, DefinitionEventUID: &legacyJob.EventUID, Actor: "source-assistant", Status: "running", Summary: cron.Summary{Version: 1}, Revision: 1, CreatedAt: now, UpdatedAt: now}
 	body, err := json.Marshal(db.NewCronRunObservation(run, legacy.UID))
 	require.NoError(t, err)
-	observation := newRemoteEvent(t, legacy, nil, "cron.run.observed", "source-assistant", downstream, 320, body)
+	observation := NewRemoteEvent(t, legacy, nil, "cron.run.observed", "source-assistant", downstream, 320, body)
 	_, err = store.InsertRemoteEvent(ctx, legacy.ID, observation)
 	require.NoError(t, err)
 	_, err = store.CronRun(ctx, legacy.ID, runUID)
@@ -148,7 +148,7 @@ func RunRelayIngestValidatesCronReplay(t *testing.T, store db.Storage) {
 	run.Actor = "other-assistant"
 	body, err = json.Marshal(db.NewCronRunObservation(run, legacy.UID))
 	require.NoError(t, err)
-	changed := newRemoteEvent(t, legacy, nil, "cron.run.observed", "source-assistant", downstream, 321, body)
+	changed := NewRemoteEvent(t, legacy, nil, "cron.run.observed", "source-assistant", downstream, 321, body)
 	_, err = store.InsertRemoteEvent(ctx, legacy.ID, changed)
 	require.ErrorIs(t, err, db.ErrFederationIngestValidation)
 	_, err = store.EventsByUIDs(ctx, legacy.ID, []string{changed.EventUID})
@@ -171,7 +171,7 @@ func RunRelayIngestValidatesCronReplay(t *testing.T, store db.Storage) {
 	observe := func(clock int64) db.RemoteEvent {
 		payload, err := json.Marshal(db.NewCronRunObservation(run, project.UID))
 		require.NoError(t, err)
-		return newRemoteEvent(t, project, nil, "cron.run.observed", "source-assistant", downstream, clock, payload)
+		return NewRemoteEvent(t, project, nil, "cron.run.observed", "source-assistant", downstream, clock, payload)
 	}
 	assertSummary := func(want cron.Summary) {
 		got, err := store.CronRun(ctx, project.ID, runUID)
@@ -198,7 +198,7 @@ func RunRelayIngestValidatesCronReplay(t *testing.T, store db.Storage) {
 	snapshot.ObservationHLC = &db.CronDefinitionHLC{Version: 1, PhysicalMS: 450, OriginInstanceUID: downstream}
 	payload, err := json.Marshal(snapshot)
 	require.NoError(t, err)
-	deliver(newRemoteEvent(t, project, nil, "cron.run.snapshot", "source-assistant", downstream, 700, payload))
+	deliver(NewRemoteEvent(t, project, nil, "cron.run.snapshot", "source-assistant", downstream, 700, payload))
 	assertSummary(sessionSummary)
 
 	run.Summary = cron.Summary{Version: 1, Message: "later update"}

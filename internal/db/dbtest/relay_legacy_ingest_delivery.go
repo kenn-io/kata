@@ -31,7 +31,7 @@ func RunRelayCrossProjectRemoval(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	_, _, err = store.CreateLinkAndEvent(ctx, db.CreateLinkParams{FromIssueID: child.ID, ToIssueID: peer.ID, Type: "parent", Author: "member"}, db.LinkEventParams{EventType: "issue.linked", EventIssueID: child.ID, Actor: "member", FromUID: child.UID, ToUID: peer.UID, FromShortID: child.ShortID, ToShortID: peer.ShortID})
 	require.NoError(t, err)
-	event := newRemoteEvent(t, fixture.project, &child.UID, "issue.links_changed", "member", instance, time.Now().UnixMilli()+10, jsontext.Value(`{"parent_removed_uid":"`+peer.UID+`"}`))
+	event := NewRemoteEvent(t, fixture.project, &child.UID, "issue.links_changed", "member", instance, time.Now().UnixMilli()+10, jsontext.Value(`{"parent_removed_uid":"`+peer.UID+`"}`))
 	body, err := db.EncodeRelaySourceEvent(event)
 	require.NoError(t, err)
 	envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID, ProjectUID: fixture.project.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: instance, ReceiverInstanceUID: store.InstanceUID(), Epoch: grant.Enrollment.RelayResetEpoch, Sequence: 1, Stream: db.RelayStreamEvent, Path: []string{instance}, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body})
@@ -59,7 +59,7 @@ func RunRelayOffersLegacyIngestedEvents(t *testing.T, store db.Storage) {
 		require.NoError(t, err)
 		issueUID, err := uid.New()
 		require.NoError(t, err)
-		created := newRemoteEvent(t, fixture.project, &issueUID, "issue.created", "spoke", spoke, 700, IssueDocument(t, issueUID, jsontext.Value(`{"uid":"`+issueUID+`","title":"Pushed by a direct spoke","body":"","author":"spoke","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`)))
+		created := NewRemoteEvent(t, fixture.project, &issueUID, "issue.created", "spoke", spoke, 700, IssueDocument(t, issueUID, jsontext.Value(`{"uid":"`+issueUID+`","title":"Pushed by a direct spoke","body":"","author":"spoke","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`)))
 		push := db.FederationIngestParams{
 			ProjectID: fixture.project.ID, SpokeInstanceUID: spoke, BoundActor: "spoke",
 			Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: created}},
@@ -208,12 +208,12 @@ func RunLegacyRelayAdmission(t *testing.T, store db.Storage) {
 				}
 				spoke, err := uid.New()
 				require.NoError(t, err)
-				event := newRemoteEvent(t, fixture.project, &primary.UID, eventType, "member", spoke, 900, jsontext.Value(payload))
+				event := NewRemoteEvent(t, fixture.project, &primary.UID, eventType, "member", spoke, 900, jsontext.Value(payload))
 				push := db.FederationIngestParams{ProjectID: fixture.project.ID, SpokeInstanceUID: spoke, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}}
 				var precedingUID string
 				if kind == "creation" && mode == "sibling" {
 					precedingUID = nextIssueUID()
-					valid := newRemoteEvent(t, fixture.project, &precedingUID, "issue.created", "member", spoke, 899, IssueDocument(t, precedingUID, jsontext.Value(`{"uid":"`+precedingUID+`","title":"Earlier valid creation","author":"member","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`)))
+					valid := NewRemoteEvent(t, fixture.project, &precedingUID, "issue.created", "member", spoke, 899, IssueDocument(t, precedingUID, jsontext.Value(`{"uid":"`+precedingUID+`","title":"Earlier valid creation","author":"member","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`)))
 					push.Events = []db.FederationIngestEvent{{SourceEventID: 1, Event: valid}, {SourceEventID: 2, Event: event}}
 				}
 				authorizedProjects := []string{fixture.project.UID}
@@ -286,11 +286,11 @@ func RunLegacyRelayParentUIDCollision(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	_, err = store.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{ProjectID: fixture.project.ID, ParentTokenID: fixture.parentTokenID, SpokeInstanceUID: spoke, ProtocolVersion: db.RelayProtocolVersion})
 	require.NoError(t, err)
-	closed := newRemoteEvent(t, fixture.project, &child.UID, "issue.closed", "member", spoke, 702, jsontext.Value(`{"reason":"done","parent_uid":"`+parent.UID+`","parent_short_id":"d4ex"}`))
+	closed := NewRemoteEvent(t, fixture.project, &child.UID, "issue.closed", "member", spoke, 702, jsontext.Value(`{"reason":"done","parent_uid":"`+parent.UID+`","parent_short_id":"d4ex"}`))
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: fixture.project.ID, SpokeInstanceUID: spoke, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: closed}}})
 	require.ErrorIs(t, err, db.ErrFederationCrossProjectBoundary)
 
-	closed = newRemoteEvent(t, fixture.project, &child.UID, "issue.closed", "member", spoke, 703, jsontext.Value(`{"reason":"done","parent_short_id":"d4ex"}`))
+	closed = NewRemoteEvent(t, fixture.project, &child.UID, "issue.closed", "member", spoke, 703, jsontext.Value(`{"reason":"done","parent_short_id":"d4ex"}`))
 	result, err := store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: fixture.project.ID, SpokeInstanceUID: spoke, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: closed}}})
 	require.NoError(t, err, "an ambiguous short ID does not establish a crossing")
 	require.Equal(t, 1, result.Accepted)

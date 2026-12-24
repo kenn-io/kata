@@ -23,7 +23,7 @@ func RunRelayCrossLinkResetHistory(t *testing.T, root db.Storage, backend Backen
 	fixture := NewRelaySharedAccessFixture(t, root)
 	projects, issues, signer := fixture.Projects, fixture.Issues, fixture.Signer
 	spokeUID := "00000000000000000000000008"
-	unlink := newRemoteEvent(t, projects[0], &issues[0].UID, "issue.unlinked", "member", spokeUID, time.Now().Add(time.Second).UnixMilli(), jsontext.Value(`{"issue_uid":"`+issues[0].UID+`","from_uid":"`+issues[0].UID+`","to_uid":"`+issues[1].UID+`","link_from_uid":"`+issues[0].UID+`","link_to_uid":"`+issues[1].UID+`","type":"blocks"}`))
+	unlink := NewRemoteEvent(t, projects[0], &issues[0].UID, "issue.unlinked", "member", spokeUID, time.Now().Add(time.Second).UnixMilli(), jsontext.Value(`{"issue_uid":"`+issues[0].UID+`","from_uid":"`+issues[0].UID+`","to_uid":"`+issues[1].UID+`","link_from_uid":"`+issues[0].UID+`","link_to_uid":"`+issues[1].UID+`","type":"blocks"}`))
 	unlink.RelatedIssueUID = &issues[1].UID
 	unlink.ContentHash = remoteEventHash(t, unlink)
 	_, err := root.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: projects[0].ID, SpokeInstanceUID: spokeUID, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: unlink}}})

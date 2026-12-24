@@ -44,7 +44,7 @@ func checkAdoptionSessionFeatures(t *testing.T, store db.Storage) error {
 			require.NoError(t, err)
 			_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: project.ID, IfMatchRev: issue.Revision, Actor: "worker"})
 			require.NoError(t, err)
-			job, _ := nativeFederationDefinitions(t, store, project)
+			job, _ := NativeFederationDefinitions(t, store, project)
 			runUID, err := uid.New()
 			require.NoError(t, err)
 			sessions := []cron.Session{{Agent: "claude", SessionID: "00000000-0000-4000-8000-000000000001"}}
@@ -117,7 +117,7 @@ func checkAdoptionSessionFeatures(t *testing.T, store db.Storage) error {
 	t.Run("session-free-prepared-baseline", func(t *testing.T) {
 		project, err := store.CreateProject(ctx, "prepared-baseline-example")
 		require.NoError(t, err)
-		job, _ := nativeFederationDefinitions(t, store, project)
+		job, _ := NativeFederationDefinitions(t, store, project)
 		runUID, err := uid.New()
 		require.NoError(t, err)
 		summary := cron.Summary{Version: 1, Message: "sessions are described here but none were recorded"}

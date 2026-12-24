@@ -57,7 +57,7 @@ func checkFederatedMoveSnapshotCommentFromRepeatedImport(t *testing.T, store db.
 		"comments": []any{copied}, "updated_at": editedAt.Format(time.RFC3339Nano),
 	})
 	require.NoError(t, err)
-	restated := newRemoteEvent(t, source, &issue.UID, db.RepeatedImportEventType, "worker", origin, editedAt.UnixMilli(), jsontext.Value(restatedPayload))
+	restated := NewRemoteEvent(t, source, &issue.UID, db.RepeatedImportEventType, "worker", origin, editedAt.UnixMilli(), jsontext.Value(restatedPayload))
 	restated.CreatedAt = editedAt
 	restated.ContentHash = remoteEventHash(t, restated)
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
@@ -86,7 +86,7 @@ func checkFederatedMoveSnapshotCommentFromRepeatedImport(t *testing.T, store db.
 	})
 	require.NoError(t, err)
 	moveAt := editedAt.Add(2 * time.Second)
-	move := newRemoteEvent(t, target, &issue.UID, "issue.moved", "worker", origin, moveAt.UnixMilli(), jsontext.Value(movePayload))
+	move := NewRemoteEvent(t, target, &issue.UID, "issue.moved", "worker", origin, moveAt.UnixMilli(), jsontext.Value(movePayload))
 	move.CreatedAt = moveAt
 	move.ContentHash = remoteEventHash(t, move)
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{

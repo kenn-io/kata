@@ -133,7 +133,7 @@ func checkFederatedCompetingPulledMoveApplyReset(t *testing.T, store db.Storage)
 			"snapshot": map[string]string{"uid": issue.UID, "short_id": issue.ShortID, "title": issue.Title, "author": "worker", "status": "open"},
 		})
 		require.NoError(t, err)
-		return newRemoteEvent(t, projects[to], &issue.UID, "issue.moved", "worker", origin, clock, payload)
+		return NewRemoteEvent(t, projects[to], &issue.UID, "issue.moved", "worker", origin, clock, payload)
 	}
 	first := move(1, created.HLCPhysicalMS+1)
 	_, err = store.InsertRemoteEvents(ctx, projects[1].ID, []db.RemoteEvent{first})

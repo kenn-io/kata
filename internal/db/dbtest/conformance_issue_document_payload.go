@@ -61,7 +61,7 @@ func incompleteIssueDocuments(t *testing.T, project db.Project, actor, origin st
 			delete(fields, field)
 			events = append(events, incompleteIssueDocument{
 				name: kind + " without " + field, missing: field,
-				event: newRemoteEvent(t, project, &issueUID, kind, actor, origin, 700, marshalIssueDocument(t, fields)),
+				event: NewRemoteEvent(t, project, &issueUID, kind, actor, origin, 700, marshalIssueDocument(t, fields)),
 			})
 		}
 	}
@@ -99,11 +99,11 @@ func checkIssueDocumentsRequireEveryField(t *testing.T, store db.Storage) error 
 	for i, kind := range []string{"issue.created", "issue.snapshot"} {
 		pushedUID, err := uid.New()
 		require.NoError(t, err)
-		pushed := newRemoteEvent(t, project, &pushedUID, kind, "worker", origin, 800, marshalIssueDocument(t, issueDocumentFields(pushedUID, "worker")))
+		pushed := NewRemoteEvent(t, project, &pushedUID, kind, "worker", origin, 800, marshalIssueDocument(t, issueDocumentFields(pushedUID, "worker")))
 		require.NoError(t, push(int64(i+1), pushed), "push accepts a complete %s", kind)
 		pulledUID, err := uid.New()
 		require.NoError(t, err)
-		pulled := newRemoteEvent(t, project, &pulledUID, kind, "worker", origin, 801, marshalIssueDocument(t, issueDocumentFields(pulledUID, "worker")))
+		pulled := NewRemoteEvent(t, project, &pulledUID, kind, "worker", origin, 801, marshalIssueDocument(t, issueDocumentFields(pulledUID, "worker")))
 		inserted, err := store.InsertRemoteEvents(ctx, project.ID, []db.RemoteEvent{pulled})
 		require.NoError(t, err, "pull accepts a complete %s", kind)
 		require.Equal(t, []bool{true}, inserted)
@@ -130,7 +130,7 @@ func RunRelayRejectsIncompleteIssueDocuments(t *testing.T, store db.Storage) {
 	for i, kind := range []string{"issue.created", "issue.snapshot"} {
 		issueUID, err := uid.New()
 		require.NoError(t, err)
-		event := newRemoteEvent(t, project, &issueUID, kind, "relay-member", peer, 800, marshalIssueDocument(t, issueDocumentFields(issueUID, "relay-member")))
+		event := NewRemoteEvent(t, project, &issueUID, kind, "relay-member", peer, 800, marshalIssueDocument(t, issueDocumentFields(issueUID, "relay-member")))
 		_, offerErr := offer(int64(i+1), event)
 		require.NoError(t, offerErr, "relay accepts a complete %s", kind)
 		_, err = store.EventsByUIDs(ctx, project.ID, []string{event.EventUID})

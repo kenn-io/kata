@@ -201,7 +201,7 @@ func argvCompatRemoteWorkflow(t *testing.T, project db.Project, origin, definiti
 	at := time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
 	payload, err := json.Marshal(db.CronDefinitionEvent{UID: workflowUID, ProjectUID: project.UID, Name: "Example workflow", Definition: jsontext.Value(definition), Author: "worker", CreatedAt: at, UpdatedAt: at})
 	require.NoError(t, err)
-	return newRemoteEvent(t, project, nil, "cron.workflow.created", "worker", origin, at.UnixMilli(), payload)
+	return NewRemoteEvent(t, project, nil, "cron.workflow.created", "worker", origin, at.UnixMilli(), payload)
 }
 
 // A reserved kind cannot enter through decode-only historical acceptance or

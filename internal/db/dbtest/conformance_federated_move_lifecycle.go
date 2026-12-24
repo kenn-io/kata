@@ -27,7 +27,7 @@ func checkFederatedMoveSourceReset(t *testing.T, store db.Storage) error {
 			at := time.UnixMilli(move.HLCPhysicalMS + 1000).UTC()
 			raw, err := json.Marshal(map[string]string{"comment_uid": commentUID, "author": "worker", "body": "delayed source comment", "created_at": at.Format(time.RFC3339Nano)})
 			require.NoError(t, err)
-			comment := newRemoteEvent(t, source, &issue.UID, "issue.commented", "worker", move.OriginInstanceUID, at.UnixMilli(), jsontext.Value(raw))
+			comment := NewRemoteEvent(t, source, &issue.UID, "issue.commented", "worker", move.OriginInstanceUID, at.UnixMilli(), jsontext.Value(raw))
 			_, err = store.InsertRemoteEvents(ctx, target.ID, []db.RemoteEvent{comment})
 			require.NoError(t, err)
 			require.NoError(t, store.MaterializeFederatedProject(ctx, target.ID))
@@ -161,11 +161,11 @@ func checkFederatedMovePurgeFormerStreams(t *testing.T, store db.Storage) error 
 		require.NoError(t, err)
 		origin, err := uid.New()
 		require.NoError(t, err)
-		lateSource := newRemoteEvent(t, source, &issue.UID, "issue.updated", "worker", origin,
+		lateSource := NewRemoteEvent(t, source, &issue.UID, "issue.updated", "worker", origin,
 			time.Now().Add(time.Hour).UnixMilli(), jsontext.Value(`{"title":"late source edit"}`))
 		_, err = store.InsertRemoteEvents(ctx, source.ID, []db.RemoteEvent{lateSource})
 		require.NoError(t, err)
-		lateOther := newRemoteEvent(t, lateStream, &issue.UID, "issue.updated", "worker", origin,
+		lateOther := NewRemoteEvent(t, lateStream, &issue.UID, "issue.updated", "worker", origin,
 			time.Now().Add(2*time.Hour).UnixMilli(), jsontext.Value(`{"title":"late stream edit"}`))
 		_, err = store.InsertRemoteEvents(ctx, lateStream.ID, []db.RemoteEvent{lateOther})
 		require.NoError(t, err)
@@ -204,7 +204,7 @@ func checkFederatedMovePurgeFormerStreams(t *testing.T, store db.Storage) error 
 		require.NoError(t, err)
 		unrelatedUID, err := uid.New()
 		require.NoError(t, err)
-		unrelated := newRemoteEvent(t, source, &unrelatedUID, "issue.created", "worker", origin,
+		unrelated := NewRemoteEvent(t, source, &unrelatedUID, "issue.created", "worker", origin,
 			time.Now().Add(2*time.Hour).UnixMilli(), IssueDocument(t, unrelatedUID, jsontext.Value(`{"uid":"`+unrelatedUID+`","title":"unrelated issue","author":"worker","status":"open","metadata":{}}`)))
 		_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
 			ProjectID: source.ID, SpokeInstanceUID: origin, BoundActor: "worker",

@@ -17,7 +17,7 @@ func checkFederatedCronRunIssueAuthority(t *testing.T, store db.Storage) error {
 			t.Run(eventType+"/"+kind, func(t *testing.T) {
 				ctx := t.Context()
 				source, target, issue, _ := federatedRehomeFixture(t, store, "cron-auth-"+eventType+"-"+kind)
-				job, _ := nativeFederationDefinitions(t, store, source)
+				job, _ := NativeFederationDefinitions(t, store, source)
 				if kind != "same-project" {
 					_, err := store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "worker"})
 					require.NoError(t, err)
@@ -54,7 +54,7 @@ func checkFederatedCronRunIssueAuthority(t *testing.T, store db.Storage) error {
 				}
 				payload, err := json.Marshal(body)
 				require.NoError(t, err)
-				event := newRemoteEvent(t, source, nil, eventType, "worker", origin, at.UnixMilli(), payload)
+				event := NewRemoteEvent(t, source, nil, eventType, "worker", origin, at.UnixMilli(), payload)
 				params := db.FederationIngestParams{ProjectID: source.ID, FederationEnrollmentID: routeGrant.Enrollment.ID, SpokeInstanceUID: origin, BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}}
 				if kind != "moved-missing-proof" && kind != "unreferenced-run" {
 					params.MoveSourceEnrollmentIDs = map[string]int64{target.UID: targetGrant.Enrollment.ID}

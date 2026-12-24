@@ -149,10 +149,10 @@ func checkDueNotificationFederatedClear(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	key := notification.MetadataKey("worker-a")
 	value := `{"from":"system","message":"Scheduled date reached: 2026-09-16"}`
-	created := newRemoteEvent(t, hub, &issueUID, "issue.created", "worker-a", spokeUID, 300,
+	created := NewRemoteEvent(t, hub, &issueUID, "issue.created", "worker-a", spokeUID, 300,
 		IssueDocument(t, issueUID, jsontext.Value(`{"uid":"`+issueUID+`","title":"Scheduled work","author":"worker-a","status":"open",`+
 			`"metadata":{"scheduled_on":"2026-09-16","`+key+`":`+value+`},"created_at":"2026-09-16T00:00:00Z"}`)))
-	cleared := newRemoteEvent(t, hub, &issueUID, "issue.metadata_updated", "worker-a", spokeUID, 301,
+	cleared := NewRemoteEvent(t, hub, &issueUID, "issue.metadata_updated", "worker-a", spokeUID, 301,
 		jsontext.Value(`{"diff":{"`+key+`":{"from":`+value+`,"to":null}},"revision_new":2,"updated_at":"2026-09-16T01:00:00Z"}`))
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: hub.ID, SpokeInstanceUID: spokeUID, BoundActor: "worker-a",
@@ -478,7 +478,7 @@ func checkScheduledReachedFloor(t *testing.T, store db.Storage) error {
 		Patch: map[string]jsontext.Value{"scheduled_on": jsontext.Value(`"2020-02-03"`)},
 	})
 	require.NoError(t, err)
-	delayed := newRemoteEvent(t, delayedProject, &delayedIssue.UID, "issue.metadata_updated", "peer-agent",
+	delayed := NewRemoteEvent(t, delayedProject, &delayedIssue.UID, "issue.metadata_updated", "peer-agent",
 		"00000000000000000000000077", olderEdit.Event.HLCPhysicalMS, jsontext.Value(olderEdit.Event.Payload))
 	delayed.HLCCounter = olderEdit.Event.HLCCounter
 	delayed.CreatedAt = olderEdit.Event.CreatedAt
@@ -976,7 +976,7 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	remoteShort := strings.ToLower(remoteUID[len(remoteUID)-4:])
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: hubProject.ID, SpokeInstanceUID: spokeUID, BoundActor: "member",
-		Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: newRemoteEvent(
+		Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: NewRemoteEvent(
 			t, hubProject, &remoteUID, "issue.created", "member", spokeUID, 300,
 			jsontext.Value(`{"uid":"`+remoteUID+`","short_id":"`+remoteShort+`","title":"remote blocker","body":"","author":"member","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`),
 		)}},
@@ -989,7 +989,7 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 	assert.False(t, reconcile(hubBlocked).Changed)
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: hubProject.ID, SpokeInstanceUID: spokeUID, BoundActor: "member",
-		Events: []db.FederationIngestEvent{{SourceEventID: 2, Event: newRemoteEvent(
+		Events: []db.FederationIngestEvent{{SourceEventID: 2, Event: NewRemoteEvent(
 			t, hubProject, &remoteUID, "issue.closed", "member", spokeUID, 301,
 			jsontext.Value(`{"reason":"done","closed_at":"2026-05-23T12:02:00.000Z"}`),
 		)}},
@@ -1014,7 +1014,7 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 		_, err := store.IngestFederationEvents(ctx, db.FederationIngestParams{
 			ProjectID: hubProject.ID, SpokeInstanceUID: spokeUID, BoundActor: "member",
 			FederationEnrollmentID: grant.Enrollment.ID, EventFeatures: db.SupportedEventFeatures,
-			Events: []db.FederationIngestEvent{{SourceEventID: sourceEventID, Event: newRemoteEvent(
+			Events: []db.FederationIngestEvent{{SourceEventID: sourceEventID, Event: NewRemoteEvent(
 				t, hubProject, &restatedUID, eventType, "member", spokeUID, hlc, jsontext.Value(payload),
 			)}},
 		})

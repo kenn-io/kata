@@ -467,6 +467,7 @@ jobs:
           POSTGRES_PACKAGES: &postgres-packages >-
             .
             ./internal/daemon/storetest
+            ./internal/db/dbtest/crontest
             ./internal/db/pgstore
             ./internal/db/pgstore/pgstoretest
             ./internal/db/storeopen

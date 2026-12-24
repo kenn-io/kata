@@ -19,7 +19,7 @@ func checkPushedDefinitionAuthorship(t *testing.T, hub db.Storage) error {
 	require.NoError(t, err)
 	_, err = hub.EnableProjectFederation(ctx, project.ID, "hub-user")
 	require.NoError(t, err)
-	_, workflow := nativeFederationDefinitionsAs(t, hub, project, "hub-user")
+	_, workflow := NativeFederationDefinitionsAs(t, hub, project, "hub-user")
 	events, err := hub.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
 	require.NoError(t, err)
 	var created db.Event
@@ -38,7 +38,7 @@ func checkPushedDefinitionAuthorship(t *testing.T, hub db.Storage) error {
 		edit(&payload)
 		raw, err := json.Marshal(payload)
 		require.NoError(t, err)
-		event := portableNativeEvent(created)
+		event := PortableNativeEvent(created)
 		event.EventUID, err = uid.New()
 		require.NoError(t, err)
 		event.Type = kind

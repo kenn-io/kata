@@ -76,7 +76,7 @@ func checkIssueStatusFederationIntent(t *testing.T, store db.Storage) error {
 		if kind == "issue.reopened" {
 			body = jsontext.Value(`{"reopened_at":"2026-09-29T12:00:00Z"}`)
 		}
-		return newRemoteEvent(t, fixture.Project, &fixture.Issue.UID, kind, "worker", spoke, base+offset, body)
+		return NewRemoteEvent(t, fixture.Project, &fixture.Issue.UID, kind, "worker", spoke, base+offset, body)
 	}
 	var sourceID int64
 	ingest := func(batch ...db.RemoteEvent) db.FederationIngestResult {
@@ -106,7 +106,7 @@ func checkIssueStatusFederationIntent(t *testing.T, store db.Storage) error {
 	// Historical opposite intent loses to the previously effective restatement.
 	ingest(event("issue.reopened", "open", 15))
 	require.Equal(t, closed.EventUID, read().State.PendingEventUID)
-	reopened := newRemoteEvent(t, fixture.Project, &fixture.Issue.UID, "issue.reopened", "worker", spoke,
+	reopened := NewRemoteEvent(t, fixture.Project, &fixture.Issue.UID, "issue.reopened", "worker", spoke,
 		base+30, nil)
 	ingest(reopened)
 	require.Equal(t, reopened.EventUID, read().State.PendingEventUID)

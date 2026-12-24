@@ -498,9 +498,9 @@ func checkIssuePublishFederatedIntent(t *testing.T, store db.Storage, _ Backend)
 		}
 	}
 	spoke := "01ARZ3NDEKTSV4RRFFQ69G5FAV"
-	closeEvent := newRemoteEvent(t, project, &claim.Issue.UID, "issue.closed", "worker", spoke, base+10, []byte(`{"reason":"done","closed_at":"2026-10-18T12:00:00Z"}`))
-	restate := newRemoteEvent(t, project, &claim.Issue.UID, "issue.updated", "worker", spoke, base+30, []byte(`{"status":"closed","closed_reason":"done","closed_at":"2026-10-18T12:00:00Z"}`))
-	historical := newRemoteEvent(t, project, &claim.Issue.UID, "issue.reopened", "worker", spoke, base+20, []byte(`{"reopened_at":"2026-10-18T12:00:00Z"}`))
+	closeEvent := NewRemoteEvent(t, project, &claim.Issue.UID, "issue.closed", "worker", spoke, base+10, []byte(`{"reason":"done","closed_at":"2026-10-18T12:00:00Z"}`))
+	restate := NewRemoteEvent(t, project, &claim.Issue.UID, "issue.updated", "worker", spoke, base+30, []byte(`{"status":"closed","closed_reason":"done","closed_at":"2026-10-18T12:00:00Z"}`))
+	historical := NewRemoteEvent(t, project, &claim.Issue.UID, "issue.reopened", "worker", spoke, base+20, []byte(`{"reopened_at":"2026-10-18T12:00:00Z"}`))
 	for index, e := range []db.RemoteEvent{closeEvent, restate, historical} {
 		_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: project.ID, SpokeInstanceUID: spoke, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: int64(index + 1), Event: e}}})
 		require.NoError(t, err, "ingest event %d", index)
@@ -615,7 +615,7 @@ func checkIssuePublishUnrelatedFederatedEdit(t *testing.T, store db.Storage, _ B
 	require.NoError(t, err)
 	payload, err := json.Marshal(map[string]any{"uid": other.UID, "title": "Edited by a spoke"})
 	require.NoError(t, err)
-	edit := newRemoteEvent(t, f.Project, &other.UID, "issue.updated", "worker", origin, time.Now().Add(time.Hour).UnixMilli(), jsontext.Value(payload))
+	edit := NewRemoteEvent(t, f.Project, &other.UID, "issue.updated", "worker", origin, time.Now().Add(time.Hour).UnixMilli(), jsontext.Value(payload))
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: f.Project.ID, SpokeInstanceUID: origin, BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: edit}}})
 	require.NoError(t, err, "an unrelated issue's edit must not wait for the pending publication")
 	got, err := store.IssueByID(ctx, other.ID)

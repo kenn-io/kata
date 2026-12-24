@@ -883,72 +883,72 @@ func checkActiveProjectionExports(t *testing.T, store db.Storage) error {
 	}
 
 	filter := db.ExportFilter{ProjectID: &project.ID}
-	meta, err := collectExport(store.ExportMeta(ctx))
+	meta, err := CollectExport(store.ExportMeta(ctx))
 	if err != nil {
 		return fmt.Errorf("export meta: %w", err)
 	}
 	assert.NotEmpty(t, meta)
-	projects, err := collectExport(store.ExportProjects(ctx, filter))
+	projects, err := CollectExport(store.ExportProjects(ctx, filter))
 	if err != nil {
 		return fmt.Errorf("export projects: %w", err)
 	}
 	require.Len(t, projects, 1)
 	assert.Equal(t, project.UID, projects[0].UID)
-	issues, err := collectExport(store.ExportIssues(ctx, filter))
+	issues, err := CollectExport(store.ExportIssues(ctx, filter))
 	if err != nil {
 		return fmt.Errorf("export issues: %w", err)
 	}
 	require.Len(t, issues, 1)
 	assert.Equal(t, issue.UID, issues[0].UID)
-	comments, err := collectExport(store.ExportComments(ctx, filter))
+	comments, err := CollectExport(store.ExportComments(ctx, filter))
 	if err != nil {
 		return fmt.Errorf("export comments: %w", err)
 	}
 	require.Len(t, comments, 1)
 	assert.Equal(t, comment.UID, comments[0].UID)
-	labels, err := collectExport(store.ExportIssueLabels(ctx, filter))
+	labels, err := CollectExport(store.ExportIssueLabels(ctx, filter))
 	if err != nil {
 		return fmt.Errorf("export labels: %w", err)
 	}
 	require.Len(t, labels, 1)
 	assert.Equal(t, "exported", labels[0].Label)
-	links, err := collectExport(store.ExportLinks(ctx, filter))
+	links, err := CollectExport(store.ExportLinks(ctx, filter))
 	if err != nil {
 		return fmt.Errorf("export links: %w", err)
 	}
 	assert.Empty(t, links)
-	aliases, err := collectExport(store.ExportProjectAliases(ctx, filter))
+	aliases, err := CollectExport(store.ExportProjectAliases(ctx, filter))
 	if err != nil {
 		return fmt.Errorf("export aliases: %w", err)
 	}
 	require.Len(t, aliases, 1)
 	assert.Equal(t, alias.ID, aliases[0].ID)
-	recurrences, err := collectExport(store.ExportRecurrences(ctx, filter))
+	recurrences, err := CollectExport(store.ExportRecurrences(ctx, filter))
 	if err != nil {
 		return fmt.Errorf("export recurrences: %w", err)
 	}
 	require.Len(t, recurrences, 1)
 	assert.Equal(t, recurrence.UID, recurrences[0].UID)
-	mappings, err := collectExport(store.ExportImportMappings(ctx, filter))
+	mappings, err := CollectExport(store.ExportImportMappings(ctx, filter))
 	if err != nil {
 		return fmt.Errorf("export mappings: %w", err)
 	}
 	require.Len(t, mappings, 1)
 	assert.Equal(t, mapping.ID, mappings[0].ID)
-	bindings, err := collectExport(store.ExportIssueSyncBindings(ctx, filter))
+	bindings, err := CollectExport(store.ExportIssueSyncBindings(ctx, filter))
 	if err != nil {
 		return fmt.Errorf("export sync bindings: %w", err)
 	}
 	require.Len(t, bindings, 1)
 	assert.Equal(t, binding.ID, bindings[0].ID)
 	assert.True(t, bindings[0].Enabled)
-	statuses, err := collectExport(store.ExportIssueSyncStatus(ctx, filter))
+	statuses, err := CollectExport(store.ExportIssueSyncStatus(ctx, filter))
 	if err != nil {
 		return fmt.Errorf("export sync status: %w", err)
 	}
 	require.Len(t, statuses, 1)
 	assert.Equal(t, binding.ID, statuses[0].BindingID)
-	events, err := collectExport(store.ExportEvents(ctx, filter))
+	events, err := CollectExport(store.ExportEvents(ctx, filter))
 	if err != nil {
 		return fmt.Errorf("export events: %w", err)
 	}
@@ -960,12 +960,12 @@ func checkActiveProjectionExports(t *testing.T, store db.Storage) error {
 	}
 
 	withDeleted := db.ExportFilter{ProjectID: &project.ID, IncludeDeleted: true}
-	issues, err = collectExport(store.ExportIssues(ctx, withDeleted))
+	issues, err = CollectExport(store.ExportIssues(ctx, withDeleted))
 	if err != nil {
 		return err
 	}
 	assert.Len(t, issues, 2)
-	links, err = collectExport(store.ExportLinks(ctx, withDeleted))
+	links, err = CollectExport(store.ExportLinks(ctx, withDeleted))
 	if err != nil {
 		return err
 	}

@@ -63,7 +63,7 @@ func newRepeatedImportHub(t *testing.T, source db.Storage, backend Backend) repe
 	require.NoError(t, err)
 	batch := make([]db.RemoteEvent, 0, len(events))
 	for _, event := range events {
-		batch = append(batch, portableNativeEvent(event))
+		batch = append(batch, PortableNativeEvent(event))
 	}
 	result, err := pushRepeatedImportBaseline(t, hub, target.ID, enrollment.Enrollment.ID, source.InstanceUID(), batch)
 	require.NoError(t, err)
@@ -114,7 +114,7 @@ func (h repeatedImportHub) repeatedImportCopy(t *testing.T, target db.Project, e
 		if source.Type != "issue.snapshot" {
 			continue
 		}
-		event := portableNativeEvent(source)
+		event := PortableNativeEvent(source)
 		event.EventUID, err = uid.New()
 		require.NoError(t, err)
 		event.OriginInstanceUID = origin
@@ -125,7 +125,7 @@ func (h repeatedImportHub) repeatedImportCopy(t *testing.T, target db.Project, e
 		payload := map[string]any{}
 		require.NoError(t, json.Unmarshal(event.Payload, &payload))
 		edit(*event.IssueUID, payload)
-		event.Payload = mustNativeJSON(t, payload)
+		event.Payload = MustNativeJSON(t, payload)
 		resignNativeEvent(t, &event)
 		copied = append(copied, event)
 	}
@@ -194,7 +194,7 @@ func checkFederationRepeatedImport(t *testing.T, source db.Storage, backend Back
 	extra.EventUID, err = uid.New()
 	require.NoError(t, err)
 	extra.IssueUID = &newIssueUID
-	extra.Payload = mustNativeJSON(t, map[string]any{
+	extra.Payload = MustNativeJSON(t, map[string]any{
 		"uid": newIssueUID, "short_id": strings.ToLower(newIssueUID[len(newIssueUID)-4:]), "title": "Only in the current copy", "body": "", "author": "carol",
 		"status": "open", "metadata": map[string]any{}, "created_at": laterComment, "updated_at": laterComment,
 	})
@@ -403,10 +403,10 @@ func checkFederationRepeatedImport(t *testing.T, source db.Storage, backend Back
 
 	// Outside an adoption baseline the create-only guard still applies.
 	for _, eventType := range []string{"issue.snapshot", "issue.created"} {
-		fresh := portableNativeEvent(h.first[0])
+		fresh := PortableNativeEvent(h.first[0])
 		for _, event := range h.first {
 			if event.Type == "issue.snapshot" && *event.IssueUID == h.issueUID {
-				fresh = portableNativeEvent(event)
+				fresh = PortableNativeEvent(event)
 			}
 		}
 		fresh.EventUID, err = uid.New()
@@ -418,7 +418,7 @@ func checkFederationRepeatedImport(t *testing.T, source db.Storage, backend Back
 		require.NoError(t, json.Unmarshal(fresh.Payload, &payload))
 		payload["author"] = "operator"
 		delete(payload, "comments")
-		fresh.Payload = mustNativeJSON(t, payload)
+		fresh.Payload = MustNativeJSON(t, payload)
 		resignNativeEvent(t, &fresh)
 		_, err = hub.IngestFederationEvents(ctx, db.FederationIngestParams{
 			EventFeatures: db.SupportedEventFeatures, ProjectID: h.target.ID, FederationEnrollmentID: h.firstID,
@@ -599,12 +599,12 @@ func checkFederationAcknowledgePush(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	foreignUID, err := uid.New()
 	require.NoError(t, err)
-	remote := portableNativeEvent(held)
+	remote := PortableNativeEvent(held)
 	remote.EventUID, remote.OriginInstanceUID = foreignUID, otherHome
 	payload := map[string]any{}
 	require.NoError(t, json.Unmarshal(remote.Payload, &payload))
 	payload["title"] = "hub copy"
-	remote.Payload = mustNativeJSON(t, payload)
+	remote.Payload = MustNativeJSON(t, payload)
 	resignNativeEvent(t, &remote)
 	_, err = store.InsertRemoteEvents(ctx, project.ID, []db.RemoteEvent{remote})
 	require.NoError(t, err)
@@ -650,7 +650,7 @@ func checkFederationAcknowledgePush(t *testing.T, store db.Storage) error {
 	// The hub's history of an issue is not always another home's creation.
 	// When this home adopted the issue before, the hub returns the home's own
 	// earlier creation, and that is enough to let the newer snapshot go.
-	earlier := portableNativeEvent(waiting)
+	earlier := PortableNativeEvent(waiting)
 	earlier.EventUID, err = uid.New()
 	require.NoError(t, err)
 	earlier.HLCPhysicalMS -= 60_000

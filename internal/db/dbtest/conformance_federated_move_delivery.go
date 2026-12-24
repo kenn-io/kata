@@ -31,7 +31,7 @@ func checkFederatedMoveDelivery(t *testing.T, store db.Storage) error {
 		t.Helper()
 		payload, err := json.Marshal(map[string]any{"issue_uid": issue.UID, "from_project_uid": projects[from].UID, "from_short_id": issue.ShortID, "to_project_uid": projects[to].UID, "to_short_id": issue.ShortID, "updated_at": time.UnixMilli(physical).UTC().Format(time.RFC3339Nano), "snapshot": map[string]string{"uid": issue.UID, "short_id": issue.ShortID, "title": issue.Title, "author": "worker", "status": "open"}})
 		require.NoError(t, err)
-		return newRemoteEvent(t, projects[to], &issue.UID, "issue.moved", "worker", origin, physical, jsontext.Value(payload))
+		return NewRemoteEvent(t, projects[to], &issue.UID, "issue.moved", "worker", origin, physical, jsontext.Value(payload))
 	}
 	t.Run("fresh push requires move snapshot", func(t *testing.T) {
 		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projects[0].ID, Title: "fresh snapshot required", Author: "worker"})
@@ -41,7 +41,7 @@ func checkFederatedMoveDelivery(t *testing.T, store db.Storage) error {
 		delete(payload, "snapshot")
 		raw, err := json.Marshal(payload)
 		require.NoError(t, err)
-		event = newRemoteEvent(t, projects[1], &issue.UID, "issue.moved", "worker", origin, event.HLCPhysicalMS, raw)
+		event = NewRemoteEvent(t, projects[1], &issue.UID, "issue.moved", "worker", origin, event.HLCPhysicalMS, raw)
 		before, err := store.MaxEventID(ctx)
 		require.NoError(t, err)
 		_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: projects[1].ID, SpokeInstanceUID: origin, BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}})
@@ -88,7 +88,7 @@ func checkFederatedMoveDelivery(t *testing.T, store db.Storage) error {
 		physical := time.Now().UnixMilli()
 		payload, err := json.Marshal(map[string]string{"uid": issueUID, "short_id": issue.ShortID, "title": issue.Title, "author": "worker", "status": "open"})
 		require.NoError(t, err)
-		creation := newRemoteEvent(t, projects[0], &issueUID, "issue.created", "worker", origin, physical, IssueDocument(t, issueUID, payload))
+		creation := NewRemoteEvent(t, projects[0], &issueUID, "issue.created", "worker", origin, physical, IssueDocument(t, issueUID, payload))
 		returned := moveEvent(issue, 1, 0, physical+2)
 		result, err := store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: projects[0].ID, SpokeInstanceUID: origin, BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: creation}, {SourceEventID: 3, Event: returned}}})
 		require.NoError(t, err)
@@ -139,7 +139,7 @@ func checkFederatedMoveDelivery(t *testing.T, store db.Storage) error {
 			require.NoError(t, err)
 			editPayload, err := json.Marshal(map[string]string{"uid": issue.UID, "title": "after concurrent branch"})
 			require.NoError(t, err)
-			edit := newRemoteEvent(t, projects[2], &issue.UID, "issue.updated", "worker", origin, physical+2, editPayload)
+			edit := NewRemoteEvent(t, projects[2], &issue.UID, "issue.updated", "worker", origin, physical+2, editPayload)
 			batch := []db.FederationIngestEvent{{SourceEventID: 11, Event: second}}
 			if kind == "later branch wins" {
 				batch = append(batch, db.FederationIngestEvent{SourceEventID: 12, Event: edit})
@@ -198,7 +198,7 @@ func checkFederatedMoveDelivery(t *testing.T, store db.Storage) error {
 			makeMove := func(to int, at int64) db.RemoteEvent {
 				payload, err := json.Marshal(map[string]any{"issue_uid": issue.UID, "from_project_uid": local[0].UID, "from_short_id": issue.ShortID, "to_project_uid": local[to].UID, "to_short_id": issue.ShortID, "snapshot": map[string]string{"uid": issue.UID, "short_id": issue.ShortID, "title": issue.Title, "author": "worker", "status": "open"}})
 				require.NoError(t, err)
-				return newRemoteEvent(t, local[to], &issue.UID, "issue.moved", "worker", origin, at, payload)
+				return NewRemoteEvent(t, local[to], &issue.UID, "issue.moved", "worker", origin, at, payload)
 			}
 			at := time.Now().Add(time.Second).UnixMilli()
 			_, err = store.InsertRemoteEvents(ctx, local[1].ID, []db.RemoteEvent{makeMove(1, at)})
@@ -217,7 +217,7 @@ func checkFederatedMoveDelivery(t *testing.T, store db.Storage) error {
 			if kind == "ordinary replay" {
 				payload, err := json.Marshal(map[string]string{"uid": issue.UID, "title": "later ordinary history"})
 				require.NoError(t, err)
-				_, err = store.InsertRemoteEvents(ctx, local[0].ID, []db.RemoteEvent{newRemoteEvent(t, local[0], &issue.UID, "issue.updated", "worker", origin, at+2, payload)})
+				_, err = store.InsertRemoteEvents(ctx, local[0].ID, []db.RemoteEvent{NewRemoteEvent(t, local[0], &issue.UID, "issue.updated", "worker", origin, at+2, payload)})
 				require.NoError(t, err)
 			}
 			seen, err := store.MaxEventID(ctx)

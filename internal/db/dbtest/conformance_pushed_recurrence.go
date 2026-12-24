@@ -35,9 +35,9 @@ func checkPushedRecurrence(t *testing.T, store db.Storage) error {
 	event := func(issue db.Issue, reason string) db.RemoteEvent {
 		clock++
 		if reason == "open" {
-			return newRemoteEvent(t, p, &issue.UID, "issue.reopened", "worker", peer, clock, jsontext.Value(`{"reopened_at":"2026-10-19T12:00:00Z"}`))
+			return NewRemoteEvent(t, p, &issue.UID, "issue.reopened", "worker", peer, clock, jsontext.Value(`{"reopened_at":"2026-10-19T12:00:00Z"}`))
 		}
-		return newRemoteEvent(t, p, &issue.UID, "issue.closed", "worker", peer, clock, jsontext.Value(`{"reason":"`+reason+`","closed_at":"2026-10-19T12:00:00Z"}`))
+		return NewRemoteEvent(t, p, &issue.UID, "issue.closed", "worker", peer, clock, jsontext.Value(`{"reason":"`+reason+`","closed_at":"2026-10-19T12:00:00Z"}`))
 	}
 	var seq int64
 	push := func(events ...db.RemoteEvent) db.FederationIngestResult {
@@ -53,7 +53,7 @@ func checkPushedRecurrence(t *testing.T, store db.Storage) error {
 	}
 	require.Len(t, push(event(first, "done"), event(first, "open")).Events, 2)
 	done := event(first, "done")
-	winner := newRemoteEvent(t, p, &first.UID, "issue.closed", "winner", peer, clock+1, done.Payload)
+	winner := NewRemoteEvent(t, p, &first.UID, "issue.closed", "winner", peer, clock+1, done.Payload)
 	clock++
 	result := push(winner, done)
 	require.EqualValues(t, 2, result.Accepted)
@@ -125,7 +125,7 @@ func checkPushedCloseBeforeSnapshot(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	peer, err := uid.New()
 	require.NoError(t, err)
-	late := newRemoteEvent(t, p, &task.UID, "issue.closed", "worker", peer, closed[0].HLCPhysicalMS, jsontext.Value(`{"reason":"wontfix","closed_at":"2026-10-19T12:00:00Z"}`))
+	late := NewRemoteEvent(t, p, &task.UID, "issue.closed", "worker", peer, closed[0].HLCPhysicalMS, jsontext.Value(`{"reason":"wontfix","closed_at":"2026-10-19T12:00:00Z"}`))
 	late.HLCCounter = closed[0].HLCCounter + 1
 	late.ContentHash = remoteEventHash(t, late)
 	result, err := store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: p.ID, SpokeInstanceUID: peer, Events: []db.FederationIngestEvent{{Event: late, SourceEventID: 1}}})
@@ -164,7 +164,7 @@ func checkAdoptedRecurrence(t *testing.T, store db.Storage) error {
 func checkRelayedRecurrence(t *testing.T, store db.Storage) error {
 	project, peer, offer := relayOffers(t, store, "relay-weekly")
 	issue := weeklyTask(t, store, project)
-	event := newRemoteEvent(t, project, &issue.UID, "issue.closed", "relay-member", peer, time.Now().UnixMilli()+1000, jsontext.Value(`{"reason":"done","closed_at":"2026-10-19T12:00:00Z"}`))
+	event := NewRemoteEvent(t, project, &issue.UID, "issue.closed", "relay-member", peer, time.Now().UnixMilli()+1000, jsontext.Value(`{"reason":"done","closed_at":"2026-10-19T12:00:00Z"}`))
 	accepted, err := offer(1, event)
 	require.NoError(t, err)
 	require.Len(t, accepted.InsertedEvents, 3)
@@ -180,7 +180,7 @@ func checkRelayedRecurrence(t *testing.T, store db.Storage) error {
 	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: middle.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 42, HubProjectUID: middle.UID, Actor: "relay-member", PushEnabled: true, Enabled: true})
 	require.NoError(t, err)
 	child, forward := relayChildOffers(t, store, middle, root, binding)
-	closeEvent := newRemoteEvent(t, middle, &local.UID, "issue.closed", "relay-member", child, time.Now().UnixMilli()+1000, event.Payload)
+	closeEvent := NewRemoteEvent(t, middle, &local.UID, "issue.closed", "relay-member", child, time.Now().UnixMilli()+1000, event.Payload)
 	result, err := forward(1, closeEvent)
 	require.NoError(t, err)
 	require.Equal(t, []string{closeEvent.EventUID}, result.InsertedEventUIDs)

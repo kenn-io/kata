@@ -43,7 +43,7 @@ func checkFederatedScopedMoveApply(t *testing.T, hub db.Storage, backend Backend
 	origin, err := uid.New()
 	require.NoError(t, err)
 	baseClock := time.Now().Add(time.Hour).UnixMilli()
-	colliderEv := newRemoteEvent(t, target, &colliderUID, "issue.created", "worker", origin, baseClock,
+	colliderEv := NewRemoteEvent(t, target, &colliderUID, "issue.created", "worker", origin, baseClock,
 		IssueDocument(t, colliderUID, jsontext.Value(`{"uid":"`+colliderUID+`","short_id":"`+movedSuffix+`","title":"collider","author":"worker","status":"open"}`)))
 	_, err = hub.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: target.ID, SpokeInstanceUID: origin, BoundActor: "worker",
@@ -59,10 +59,10 @@ func checkFederatedScopedMoveApply(t *testing.T, hub db.Storage, backend Backend
 		"snapshot": map[string]string{"uid": moved.UID, "short_id": movedSuffix, "title": moved.Title, "author": "worker", "status": "open"},
 	})
 	require.NoError(t, err)
-	moveEv := newRemoteEvent(t, target, &moved.UID, "issue.moved", "worker", origin, baseClock+10, movePayload)
+	moveEv := NewRemoteEvent(t, target, &moved.UID, "issue.moved", "worker", origin, baseClock+10, movePayload)
 	siblingPayload, err := json.Marshal(map[string]any{"issue_uid": batchSibling.UID, "title": "sibling after"})
 	require.NoError(t, err)
-	siblingEv := newRemoteEvent(t, target, &batchSibling.UID, "issue.updated", "worker", origin, baseClock+11, siblingPayload)
+	siblingEv := NewRemoteEvent(t, target, &batchSibling.UID, "issue.updated", "worker", origin, baseClock+11, siblingPayload)
 
 	res, err := hub.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: target.ID, SpokeInstanceUID: origin, BoundActor: "worker",
@@ -94,7 +94,7 @@ func checkFederatedScopedMoveApply(t *testing.T, hub db.Storage, backend Backend
 	// Follow-up edit on the previously moved issue in target must apply cleanly.
 	editPayload, err := json.Marshal(map[string]any{"issue_uid": moved.UID, "title": "moved edited"})
 	require.NoError(t, err)
-	editEv := newRemoteEvent(t, target, &moved.UID, "issue.updated", "worker", origin, baseClock+20, editPayload)
+	editEv := NewRemoteEvent(t, target, &moved.UID, "issue.updated", "worker", origin, baseClock+20, editPayload)
 	res, err = hub.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: target.ID, SpokeInstanceUID: origin, BoundActor: "worker",
 		EventFeatures: db.SupportedEventFeatures,
@@ -160,7 +160,7 @@ func checkFederatedScopedMoveApply(t *testing.T, hub db.Storage, backend Backend
 		"snapshot": map[string]string{"uid": moved.UID, "short_id": movedSuffix, "title": "moved edited", "author": "worker", "status": "open"},
 	})
 	require.NoError(t, err)
-	competingEv := newRemoteEvent(t, winner, &moved.UID, "issue.moved", "worker", origin, baseClock+30, competingPayload)
+	competingEv := NewRemoteEvent(t, winner, &moved.UID, "issue.moved", "worker", origin, baseClock+30, competingPayload)
 	_, err = spoke.InsertRemoteEvents(ctx, locals[winner.UID].ID, []db.RemoteEvent{competingEv})
 	require.NoError(t, err)
 	beforeCompete, err := spoke.MaxEventID(ctx)

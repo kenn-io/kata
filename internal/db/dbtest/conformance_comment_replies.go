@@ -118,7 +118,7 @@ func checkCommentReplyFederation(t *testing.T, store db.Storage) error {
 	const targetUID = "01BBBBBBBBBBBBBBBBBBBBBBBB"
 	const editedAt = "2026-10-07T12:00:00.123456789Z"
 	issueUIDValue := issueUID
-	snapshot := newRemoteEvent(t, p, &issueUIDValue, "issue.snapshot", "worker", "01DDDDDDDDDDDDDDDDDDDDDDDD", 1, IssueDocument(t, issueUID, jsontext.Value(`{"uid":"`+issueUID+`","title":"Task","author":"worker","status":"open","created_at":"2026-10-07T11:00:00Z","comments":[{"comment_uid":"`+commentUID+`","author":"worker","body":"Reply","created_at":"2026-10-07T11:00:00Z","reply_to_uid":"`+targetUID+`","reply_kind":"confirm","edited_at":"`+editedAt+`"}]}`)))
+	snapshot := NewRemoteEvent(t, p, &issueUIDValue, "issue.snapshot", "worker", "01DDDDDDDDDDDDDDDDDDDDDDDD", 1, IssueDocument(t, issueUID, jsontext.Value(`{"uid":"`+issueUID+`","title":"Task","author":"worker","status":"open","created_at":"2026-10-07T11:00:00Z","comments":[{"comment_uid":"`+commentUID+`","author":"worker","body":"Reply","created_at":"2026-10-07T11:00:00Z","reply_to_uid":"`+targetUID+`","reply_kind":"confirm","edited_at":"`+editedAt+`"}]}`)))
 	_, err = store.InsertRemoteEvent(ctx, p.ID, snapshot)
 	require.NoError(t, err)
 	require.NoError(t, store.MaterializeFederatedProject(ctx, p.ID))
@@ -134,7 +134,7 @@ func checkCommentReplyFederation(t *testing.T, store db.Storage) error {
 		require.Equal(t, editedAt, comments[0].EditedAt.UTC().Format(time.RFC3339Nano))
 	}
 	assertReply()
-	target := newRemoteEvent(t, p, &issue.UID, "issue.commented", "worker", snapshot.OriginInstanceUID, 2, jsontext.Value(`{"comment_uid":"`+targetUID+`","author":"worker","body":"Finding","created_at":"2026-10-07T11:01:00Z"}`))
+	target := NewRemoteEvent(t, p, &issue.UID, "issue.commented", "worker", snapshot.OriginInstanceUID, 2, jsontext.Value(`{"comment_uid":"`+targetUID+`","author":"worker","body":"Finding","created_at":"2026-10-07T11:01:00Z"}`))
 	_, err = store.InsertRemoteEvent(ctx, p.ID, target)
 	require.NoError(t, err)
 	require.NoError(t, store.MaterializeFederatedProject(ctx, p.ID))
@@ -143,7 +143,7 @@ func checkCommentReplyFederation(t *testing.T, store db.Storage) error {
 		require.NoError(t, store.MaterializeFederatedProject(ctx, p.ID))
 		assertReply()
 	}
-	edit := newRemoteEvent(t, p, &issue.UID, "issue.comment_edited", "worker", snapshot.OriginInstanceUID, 3, jsontext.Value(`{"comment_uid":"`+commentUID+`","body":"Updated reply","edited_at":"2026-10-07T13:00:00.987654321Z"}`))
+	edit := NewRemoteEvent(t, p, &issue.UID, "issue.comment_edited", "worker", snapshot.OriginInstanceUID, 3, jsontext.Value(`{"comment_uid":"`+commentUID+`","body":"Updated reply","edited_at":"2026-10-07T13:00:00.987654321Z"}`))
 	_, err = store.InsertRemoteEvent(ctx, p.ID, edit)
 	require.NoError(t, err)
 	require.NoError(t, store.MaterializeFederatedProject(ctx, p.ID))

@@ -44,7 +44,7 @@ func checkFederatedMoveSnapshotRetainedCommentEdit(t *testing.T, store db.Storag
 		"body":        "edited discussion", "edited_at": editedAt.Format(time.RFC3339Nano),
 	})
 	require.NoError(t, err)
-	edit := newRemoteEvent(t, target, &issue.UID, "issue.comment_edited", "worker", origin, editedAt.UnixMilli(), jsontext.Value(editPayload))
+	edit := NewRemoteEvent(t, target, &issue.UID, "issue.comment_edited", "worker", origin, editedAt.UnixMilli(), jsontext.Value(editPayload))
 	edit.CreatedAt = editedAt
 	edit.ContentHash = remoteEventHash(t, edit)
 
@@ -64,7 +64,7 @@ func checkFederatedMoveSnapshotRetainedCommentEdit(t *testing.T, store db.Storag
 	})
 	require.NoError(t, err)
 	moveAt := editedAt.Add(2 * time.Second)
-	move := newRemoteEvent(t, target, &issue.UID, "issue.moved", "worker", origin, moveAt.UnixMilli(), jsontext.Value(movePayload))
+	move := NewRemoteEvent(t, target, &issue.UID, "issue.moved", "worker", origin, moveAt.UnixMilli(), jsontext.Value(movePayload))
 	move.CreatedAt = moveAt
 	move.ContentHash = remoteEventHash(t, move)
 
@@ -91,7 +91,7 @@ func checkFederatedMoveSnapshotRetainedCommentEdit(t *testing.T, store db.Storag
 		"body":        "newer discussion", "edited_at": newerEditedAt.Format(time.RFC3339Nano),
 	})
 	require.NoError(t, err)
-	newerEdit := newRemoteEvent(t, target, &issue.UID, "issue.comment_edited", "worker", origin,
+	newerEdit := NewRemoteEvent(t, target, &issue.UID, "issue.comment_edited", "worker", origin,
 		newerEditedAt.UnixMilli(), jsontext.Value(newerEditPayload))
 	newerEdit.CreatedAt = newerEditedAt
 	newerEdit.ContentHash = remoteEventHash(t, newerEdit)

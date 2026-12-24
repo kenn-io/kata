@@ -60,11 +60,11 @@ func runRelayFreshEnrollmentRecoversOwnHistory(t *testing.T, root db.Storage, ba
 	spokeIssueUID, err := uid.New()
 	require.NoError(t, err)
 	createdAt := time.Now().UTC().Add(-2 * time.Second)
-	createEvent := newRemoteEvent(t, project, &spokeIssueUID, "issue.created", "member", spokeUID, createdAt.UnixMilli(),
+	createEvent := NewRemoteEvent(t, project, &spokeIssueUID, "issue.created", "member", spokeUID, createdAt.UnixMilli(),
 		IssueDocument(t, spokeIssueUID, jsontext.Value(`{"uid":"`+spokeIssueUID+`","title":"Spoke direct issue","body":"created as direct spoke","author":"member","status":"open","metadata":{},"created_at":"`+createdAt.Format(time.RFC3339Nano)+`"}`)))
 	commentUID, err := uid.New()
 	require.NoError(t, err)
-	commentEvent := newRemoteEvent(t, project, &rootIssue.UID, "issue.commented", "member", spokeUID, createdAt.Add(100*time.Millisecond).UnixMilli(),
+	commentEvent := NewRemoteEvent(t, project, &rootIssue.UID, "issue.commented", "member", spokeUID, createdAt.Add(100*time.Millisecond).UnixMilli(),
 		jsontext.Value(`{"comment_uid":"`+commentUID+`","author":"member","body":"spoke comment on root issue"}`))
 	_, err = root.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID:        project.ID,
@@ -201,7 +201,7 @@ func runRelayDirectSpokePeerLinkInterop(t *testing.T, backend Backend) {
 	require.NoError(t, err)
 
 	// Root-authored cross-project link pulled by direct spoke-a.
-	initialLink := newRemoteEvent(t, projA, &issueA.UID, "issue.linked", "member", rootUID, time.Now().UTC().UnixMilli(),
+	initialLink := NewRemoteEvent(t, projA, &issueA.UID, "issue.linked", "member", rootUID, time.Now().UTC().UnixMilli(),
 		jsontext.Value(`{"issue_uid":"`+issueA.UID+`","from_uid":"`+issueA.UID+`","to_uid":"`+issueB.UID+`","type":"related"}`))
 	initialLink.RelatedIssueUID = &issueB.UID
 	initialLink.ContentHash = remoteEventHash(t, initialLink)
@@ -243,7 +243,7 @@ func runRelayDirectSpokePeerLinkInterop(t *testing.T, backend Backend) {
 	require.ErrorIs(t, err, db.ErrFederationCrossProjectBoundary, "spokes must still refuse local cross-project link writes")
 
 	// AcceptRelayDeliveries accepts a root-authored link targeting spoke-b while spoke-b is still a direct spoke.
-	blocksLink := newRemoteEvent(t, projA, &issueA.UID, "issue.linked", "member", rootUID, time.Now().UTC().Add(time.Second).UnixMilli(),
+	blocksLink := NewRemoteEvent(t, projA, &issueA.UID, "issue.linked", "member", rootUID, time.Now().UTC().Add(time.Second).UnixMilli(),
 		jsontext.Value(`{"issue_uid":"`+issueA.UID+`","from_uid":"`+issueA.UID+`","to_uid":"`+issueB.UID+`","type":"blocks"}`))
 	blocksLink.RelatedIssueUID = &issueB.UID
 	blocksLink.ContentHash = remoteEventHash(t, blocksLink)
@@ -265,7 +265,7 @@ func runRelayDirectSpokePeerLinkInterop(t *testing.T, backend Backend) {
 	require.Len(t, linkTargetUIDs(t, spoke, issueA.ID), 2)
 
 	// Non-root-authored link targeting spoke-b must still be rejected.
-	forged := newRemoteEvent(t, projA, &issueA.UID, "issue.linked", "member", otherPeerUID, time.Now().UTC().Add(2*time.Second).UnixMilli(),
+	forged := NewRemoteEvent(t, projA, &issueA.UID, "issue.linked", "member", otherPeerUID, time.Now().UTC().Add(2*time.Second).UnixMilli(),
 		jsontext.Value(`{"issue_uid":"`+issueA.UID+`","from_uid":"`+issueA.UID+`","to_uid":"`+issueB.UID+`","type":"parent"}`))
 	forged.RelatedIssueUID = &issueB.UID
 	forged.ContentHash = remoteEventHash(t, forged)
@@ -288,7 +288,7 @@ func runRelayDirectSpokePeerLinkInterop(t *testing.T, backend Backend) {
 	// Root-authored links targeting a different hub or a local-only project must still be rejected.
 	for name, target := range map[string]db.Issue{"other hub": issueOtherHub, "local only": issueLocal} {
 		t.Run("rejects root link to "+name, func(t *testing.T) {
-			bad := newRemoteEvent(t, projA, &issueA.UID, "issue.linked", "member", rootUID, time.Now().UTC().Add(3*time.Second).UnixMilli(),
+			bad := NewRemoteEvent(t, projA, &issueA.UID, "issue.linked", "member", rootUID, time.Now().UTC().Add(3*time.Second).UnixMilli(),
 				jsontext.Value(`{"issue_uid":"`+issueA.UID+`","from_uid":"`+issueA.UID+`","to_uid":"`+target.UID+`","type":"related"}`))
 			bad.RelatedIssueUID = &target.UID
 			bad.ContentHash = remoteEventHash(t, bad)
