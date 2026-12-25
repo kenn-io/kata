@@ -271,6 +271,22 @@ func TestPollProjectEventsIssueReturnsEffectiveCloseEvent(t *testing.T) {
 	})
 }
 
+func TestAuditClosesDeletedIssueWithoutRestoreAccess(t *testing.T) {
+	env, project, issue := daemontest.SetupClaimGateIssue(t, true)
+	_, _, _, err := env.DB.CloseIssueWithEvents(t.Context(), issue.ID, "done", "closer", "Completed the work.", nil)
+	require.NoError(t, err)
+	daemontest.AcquireClaimGateIssue(t, env, project, issue, "holder")
+	_, _, _, err = env.DB.SoftDeleteIssue(t.Context(), issue.ID, "holder", "")
+	require.NoError(t, err)
+	path := fmt.Sprintf("/api/v1/audit/closes?project_id=%d&issue=%s", project.ID, issue.UID)
+	resp, body := daemontest.EnvGetRaw(t, env, path+"&actor=closer")
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	var audit api.AuditClosesResponse
+	require.NoError(t, json.Unmarshal(body, &audit.Body))
+	require.Len(t, audit.Body.Rows, 1)
+	require.Equal(t, "closer", audit.Body.Rows[0].Actor)
+}
+
 // A soft-deleted issue's history is readable by callers the restore action
 // would accept, and stays a 404 for callers it would refuse.
 func TestPollProjectEventsIssueReadsSoftDeletedHistoryForRestoreCaller(t *testing.T) {

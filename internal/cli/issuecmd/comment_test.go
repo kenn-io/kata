@@ -103,8 +103,8 @@ func TestCommentOutput(t *testing.T) {
 		changed      bool
 		human, agent string
 	}{
-		{true, "comment appended\n", "OK comment abc4\nIssue: abc4 \"Review task\"\nStatus: open\nComment: appended\n"},
-		{false, "existing comment reused\n", "OK comment abc4 changed=false\nIssue: abc4 \"Review task\"\nStatus: open\nComment: existing comment reused\n"},
+		{true, "comment appended\n", "OK comment example-project#abc4\nIssue: example-project#abc4 \"Review task\"\nStatus: open\nComment: appended\n"},
+		{false, "existing comment reused\n", "OK comment example-project#abc4 changed=false\nIssue: example-project#abc4 \"Review task\"\nStatus: open\nComment: existing comment reused\n"},
 	} {
 		t.Run(fmt.Sprintf("changed=%t", tc.changed), func(t *testing.T) {
 			d := newBoundFakeDaemon(t)
@@ -139,6 +139,6 @@ func TestCommentEditSendsTheNewBody(t *testing.T) {
 	d.Request(http.MethodPatch, path).Decode(t, &got.Body)
 	assert.Equal(t, "worker", got.Body.Actor)
 	assert.Equal(t, "final", got.Body.Body)
-	assert.Equal(t, "OK comment abc4\nIssue: abc4 \"Review task\"\nStatus: open\nComment: edited\n",
+	assert.Equal(t, "OK comment example-project#abc4\nIssue: example-project#abc4 \"Review task\"\nStatus: open\nComment: edited\n",
 		d.Output("--agent", "comment", "edit", "abc4", fakeCommentUID, "--body", "final"))
 }

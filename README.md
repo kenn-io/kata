@@ -132,7 +132,7 @@ attention signals, and scheduling.
 ```sh
 cd your-repo
 kata init                              # bind this workspace to a kata project
-kata create "fix login race"           # prints a short id, e.g. abc4
+kata create "fix login race"           # prints its ref, e.g. your-repo#abc4
 kata list                              # see open work
 kata show abc4                         # inspect by short id
 kata tui                               # browse and triage interactively
@@ -140,7 +140,7 @@ kata tui abc4                          # open an issue directly in the TUI
 kata ui                                # open the same ledger in a browser
 ```
 
-`kata create` prints each issue's short id; use it in later commands. Close only
+`kata create` prints each issue's ref; use it, or just its short id, in later commands. Close only
 when the work is complete and verified:
 
 ```sh

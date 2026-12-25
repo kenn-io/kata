@@ -572,6 +572,9 @@ func defaultLaunchDetachedDaemon(
 		return ok, nil
 	})
 	if err != nil {
+		if !childExited.Load() {
+			logStart = -1
+		}
 		return daemonStartOutput{}, cli.DaemonTargetError(client.WithDaemonLog(err, dataDir, logStart))
 	}
 	action := "started"
@@ -965,6 +968,25 @@ func unsupportedDaemonRestartError(rec kitdaemon.RuntimeRecord) error {
 	return fmt.Errorf("daemon pid %d %s run 'kata daemon stop', then 'kata daemon start' in its original host shell or service with its original startup options%s", rec.PID, reason, note)
 }
 
+func checkRestartHome(ctx context.Context) error {
+	_, profile, err := client.InspectStorageSelection(ctx, cli.WorkspaceStartForRemote())
+	if err != nil || profile == "" {
+		return nil
+	}
+	home, err := config.KataHome()
+	if err != nil {
+		return err
+	}
+	current, err := os.Stat(home)
+	selected, profileErr := os.Stat(profile)
+	if err == nil && profileErr == nil && os.SameFile(current, selected) {
+		return nil
+	}
+	message := "no daemon is running in the current home, and the selected profile uses a different one: " + profile +
+		"; run kata daemon diagnose with the profile selected and follow its next step; restart in that home only if it reports ready: set KATA_HOME to that path and " + cli.ProfileEnvAdvice
+	return &cli.Error{Message: message, Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+}
+
 func daemonRestartCmd() *cobra.Command {
 	var (
 		listen           string
@@ -1007,6 +1029,9 @@ func daemonRestartCmd() *cobra.Command {
 			var out daemonStartOutput
 			allowDevMigration := allowDevMigrationFromEnv(false)
 			if len(running) == 0 {
+				if err := checkRestartHome(cmd.Context()); err != nil {
+					return err
+				}
 				if err := checkDaemonStartupAndMigration(cmd.Context(), listen, insecureReadonly, noAutoToken, allowDevMigration); err != nil {
 					return fmt.Errorf("restart: validate replacement: %w", err)
 				}
@@ -1991,7 +2016,7 @@ func runDaemonProcess(
 		slog.Warn(warning)
 	}
 	localSetup := &localEmbeddingsSetup{
-		dsn: dbPath, embeddings: dcfg.Search.Embeddings, embedder: embedder, idle: idleAdmission, bindings: store.ListFederationBindings,
+		dataDir: ns.DataDir, dsn: dbPath, embeddings: dcfg.Search.Embeddings, embedder: embedder, idle: idleAdmission, bindings: store.ListFederationBindings,
 		start: func(work func(context.Context)) bool { return workers.Go(func() { work(ctx) }) },
 	}
 	if restart != nil {
@@ -2008,10 +2033,11 @@ func runDaemonProcess(
 					if err == nil {
 						return
 					}
-					exited(fmt.Errorf("restart failed: %w: %s", err, strings.TrimSpace(output.String())))
+					exited(commandError("restart failed", err, output.Bytes()))
 				},
 			})
 		}
+		settings.dataDir = ns.DataDir
 		settings.generation = restartGeneration(rec)
 		settings.startHelper = func(exited func(err error, output string), args ...string) error {
 			var output bytes.Buffer

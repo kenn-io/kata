@@ -82,7 +82,7 @@ func (s *Store) ReadUISnapshot(ctx context.Context, query db.UISnapshotQuery) (d
 		}
 	}
 	if query.SelectedIssueUID != "" {
-		selected, err := readUIIssueByUID(ctx, tx, query.SelectedIssueUID, projectNames, query.AllowedIssueIDs)
+		selected, recurrenceTimezone, err := readUIIssueByUID(ctx, tx, query.SelectedIssueUID, projectNames, query.AllowedIssueIDs)
 		if err != nil {
 			if !errors.Is(err, db.ErrNotFound) {
 				return db.UISnapshotData{}, err
@@ -96,7 +96,7 @@ func (s *Store) ReadUISnapshot(ctx context.Context, query db.UISnapshotQuery) (d
 				}
 			}
 		} else {
-			if err := db.ProjectUIPlanningDates(&selected, query); err != nil {
+			if err := db.ProjectUIPlanningDates(&selected, query, scheduleDefaultTimezone(recurrenceTimezone, query.DefaultTimezone)); err != nil {
 				return db.UISnapshotData{}, fmt.Errorf(
 					"read UI selected issue %s dates: %w", selected.UID, err,
 				)
@@ -935,19 +935,19 @@ func uiPostgresArgs(args *[]any, values []string) string {
 
 func readUIIssueByUID(ctx context.Context, tx *sql.Tx, issueUID string,
 	projectNames map[int64]string, allowedIssueIDs []int64,
-) (db.UIIssue, error) {
-	statement := issueSelect + ` WHERE i.uid = $1 AND i.deleted_at IS NULL AND p.deleted_at IS NULL AND p.name <> $2`
+) (db.UIIssue, string, error) {
+	statement := scheduledIssueSelect + ` WHERE i.uid = $1 AND i.deleted_at IS NULL AND p.deleted_at IS NULL AND p.name <> $2`
 	statement, args := appendUIReferenceIssueScopePostgres(statement, []any{issueUID, db.SystemProjectName}, allowedIssueIDs)
 	statement += " AND " + authorizedProjectPredicate(ctx, "p.uid", &args)
-	issue, err := scanIssue(ctx, tx.QueryRowContext(ctx, statement, args...))
+	issue, recurrenceTimezone, err := scanScheduledIssue(ctx, tx.QueryRowContext(ctx, statement, args...))
 	if err != nil {
-		return db.UIIssue{}, err
+		return db.UIIssue{}, "", err
 	}
 	labels, err := readUILabelStrings(ctx, tx, issue.ID)
 	if err != nil {
-		return db.UIIssue{}, err
+		return db.UIIssue{}, "", err
 	}
-	return makeUIIssue(issue, projectNames[issue.ProjectID], labels), nil
+	return makeUIIssue(issue, projectNames[issue.ProjectID], labels), recurrenceTimezone, nil
 }
 
 func readUISelectedState(ctx context.Context, tx *sql.Tx, issueUID string) (string, error) {
@@ -1429,10 +1429,9 @@ func readUIReferenceIssues(ctx context.Context, tx *sql.Tx, query db.UIReference
 		statement += ` AND i.uid IN (` + strings.Join(placeholders, ",") + `)` // #nosec G202 -- only SQL placeholders are constructed.
 	}
 	if query.Query != "" {
-		needle := "%" + strings.ToLower(query.Query) + "%"
-		args = append(args, needle, needle, needle, needle)
-		statement += fmt.Sprintf(` AND (LOWER(i.title) LIKE $%d OR LOWER(i.short_id) LIKE $%d OR LOWER(p.name) LIKE $%d OR LOWER(p.name || '#' || i.short_id) LIKE $%d)`,
-			len(args)-3, len(args)-2, len(args)-1, len(args))
+		args = append(args, strings.ToLower(query.Query))
+		statement += fmt.Sprintf(` AND (strpos(LOWER(i.title), $%[1]d) > 0
+			OR strpos(LOWER(p.name || '#' || i.short_id), $%[1]d) > 0)`, len(args))
 	}
 	args = append(args, limit)
 	statement += fmt.Sprintf(` ORDER BY p.name, i.short_id LIMIT $%d`, len(args)) // #nosec G202 -- only a generated placeholder number is interpolated.

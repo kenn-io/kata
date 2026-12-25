@@ -1,12 +1,10 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import type { UIIssueReference } from '../lib/api/generated'
 import type { KataTaskDetail } from '../lib/kata/types'
 import { TaskDrafts } from '../lib/kata/taskDrafts'
+import { reference } from '../test/reference'
 import Comments from './Comments.svelte'
-
-type Reference = UIIssueReference
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -257,17 +255,10 @@ describe('Comments', () => {
   })
 
   it('inserts short references and qualifies duplicate names', async () => {
-    const searchReferences = vi.fn(
-      async (): Promise<Reference[]> => [
-        reference({ uid: 'issue-a', project_name: 'example-project' }),
-        reference({
-          uid: 'issue-b',
-          project_uid: 'project-b',
-          project_name: 'example-workspace',
-          title: 'Second shared issue',
-        }),
-      ],
-    )
+    const searchReferences = vi.fn(async () => [
+      reference('example-project', 'shared-1', 'Shared issue'),
+      { ...reference('example-workspace', 'shared-1', 'Second shared issue'), uid: 'issue-b' },
+    ])
     renderComments({ searchReferences })
 
     const composer = screen.getByLabelText<HTMLTextAreaElement>('Comment')
@@ -342,6 +333,24 @@ describe('Comments', () => {
     const comment = screen.getByRole('article')
     expect(comment.querySelector('.author')?.textContent).toBe('Ana / worker')
     expect(comment.textContent).not.toContain('member:')
+  })
+
+  it('shows a whole first character in the avatar', () => {
+    const detail = issue()
+    detail.comments = [
+      {
+        id: 3,
+        issue_id: 1,
+        author: '𠮷野',
+        body: 'Comment',
+        created_at: '2026-08-01T13:00:00Z',
+      },
+    ]
+    renderComments({ issue: detail })
+
+    expect(screen.getByRole('article').querySelector('.kit-avatar__initials')?.textContent).toBe(
+      '𠮷',
+    )
   })
 
   it('offers force only for the draft that received a duplicate refusal', async () => {
@@ -438,19 +447,6 @@ function issue(): KataTaskDetail {
     ],
     labels: [],
     links: [],
-  }
-}
-
-function reference(overrides: Partial<Reference> = {}): Reference {
-  return {
-    uid: 'issue-a',
-    project_uid: 'project-a',
-    project_name: 'example-project',
-    short_id: 'shared-1',
-    qualified_id: 'example-project#shared-1',
-    title: 'Shared issue',
-    status: 'open',
-    ...overrides,
   }
 }
 

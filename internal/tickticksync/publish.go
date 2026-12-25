@@ -126,7 +126,7 @@ func (s *ticktickPublishSession) observation(task Task) (db.IssuePublicationRemo
 	if err := validateTaskIdentity(s.session.config, task); err != nil {
 		return zero, err
 	}
-	obs, err := statusObservation(task, s.session.client.cfg.Now())
+	obs, err := statusObservation(task, "", s.session.client.cfg.Now())
 	if err != nil {
 		return zero, err
 	}

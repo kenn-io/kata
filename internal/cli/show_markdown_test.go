@@ -17,9 +17,9 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/processtree"
 
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/processtree"
 	"go.kenn.io/kata/internal/textsafe"
 )
 

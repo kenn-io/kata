@@ -248,6 +248,7 @@ func TestToolSearchTaskRanking(t *testing.T) {
 		{"find unblocked issues", "kata_ready"},
 		{"find issues about a bug", "kata_search"},
 		{"set an issue deadline", "kata_set_deadline"},
+		{"add a checklist item", "kata_checklist"},
 		{"patch issue metadata", "kata_set_metadata"},
 		{"read recorded cron run", "kata_cron_run"},
 		{"read the agent workflow guide", "kata_skills"},

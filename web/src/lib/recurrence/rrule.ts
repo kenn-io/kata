@@ -1,3 +1,5 @@
+import { truncate } from '@kenn-io/kit-ui/utils/time'
+
 import { formatDay } from '../kata/dates'
 
 // Parse/serialize RRULE strings into a Common/Advanced/Invalid tri-state.
@@ -601,9 +603,8 @@ export function formatRRule(input: string): string {
   const parsed = parseRRule(input)
   if (parsed.kind === 'invalid') return 'Invalid recurrence'
   if (parsed.kind === 'advanced') {
-    const raw = parsed.raw
-    if (raw.length <= 40) return `Advanced: ${raw}`
-    return `Advanced: ${raw.slice(0, 40)}…`
+    // 41 counts the "…".
+    return `Advanced: ${truncate(parsed.raw, 41)}`
   }
   return formatCommon(parsed.rrule)
 }

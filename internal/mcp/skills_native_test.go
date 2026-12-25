@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/jsonschema-go/jsonschema"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/agentguide"
@@ -88,10 +87,7 @@ func TestNativeGuideExamplesMatchCatalog(t *testing.T) {
 			for _, example := range examples {
 				tool := byName[example.Tool]
 				require.NotNil(t, tool, example.Tool)
-				var schema jsonschema.Schema
-				require.NoError(t, json.Unmarshal(mustJSON(t, tool.InputSchema), &schema))
-				resolved, err := schema.Resolve(nil)
-				require.NoError(t, err)
+				resolved := resolveToolInputSchema(t, tool.InputSchema)
 				require.NoError(t, resolved.Validate(example.Arguments), "%s: %s", example.Tool, mustJSON(t, example.Arguments))
 			}
 		})

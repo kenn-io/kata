@@ -40,6 +40,7 @@ type IssueDocumentPayload struct {
 	OccurrenceKey          string                 `json:"occurrence_key,omitempty"`
 	Source                 string                 `json:"source,omitempty"`
 	ExternalID             string                 `json:"external_id,omitempty"`
+	ImportMappings         []AdoptionMapping      `json:"import_mappings,omitempty"`
 }
 
 // IssueDocumentLink is one link in an IssueDocumentPayload.
@@ -54,11 +55,12 @@ type IssueDocumentLink struct {
 
 // AdoptionSnapshotPayload publishes parent links only from the child's
 // snapshot, since the child's project grants authority to set its parent.
-func AdoptionSnapshotPayload(payload string) (string, error) {
+func AdoptionSnapshotPayload(payload string, mappings []AdoptionMapping) (string, error) {
 	var document IssueDocumentPayload
 	if err := json.Unmarshal([]byte(payload), &document); err != nil {
 		return "", fmt.Errorf("decode adoption snapshot: %w", err)
 	}
+	document.ImportMappings = mappings
 	document.Links = slices.DeleteFunc(document.Links, func(link IssueDocumentLink) bool {
 		return link.Incoming && link.Type == "parent"
 	})

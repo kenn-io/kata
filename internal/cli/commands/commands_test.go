@@ -120,6 +120,12 @@ func TestRunEEntered_FalseOnUnknownCommand(t *testing.T) {
 	assert.Equal(t, cli.ExitUsage, cli.ExitCodeFor(err, cli.RunEEntered))
 }
 
+func TestUnknownCommandIsNamedBeforeItsFlags(t *testing.T) {
+	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "lst", "--limit", "3")
+	require.Error(t, err)
+	assert.Contains(t, stderr, `unknown command "lst" for "kata"`)
+}
+
 // TestRunEEntered_FalseOnNoArgsViolation confirms the cobra.NoArgs validator
 // on whoami short-circuits before PersistentPreRunE.
 func TestRunEEntered_FalseOnNoArgsViolation(t *testing.T) {
@@ -743,7 +749,7 @@ func FuzzRootActorOverride(f *testing.F) {
 }
 
 func TestRoot_CommandGroupArguments(t *testing.T) {
-	for _, group := range []string{"label", "projects", "tokens", "teams members", "completion"} {
+	for _, group := range []string{"checklist", "label", "projects", "tokens", "teams members", "completion"} {
 		t.Run(group, func(t *testing.T) {
 			args := strings.Fields(group)
 			out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), append(args, "delete", "demo")...)
@@ -760,8 +766,20 @@ func TestRoot_CommandGroupArguments(t *testing.T) {
 	}
 }
 
+// The commands are only validated, not run, so a regression cannot stop a real
+// daemon or write an export.
+func TestRoot_CommandsWithoutArgsRefuseExtraWords(t *testing.T) {
+	for _, path := range []string{"daemon stop", "export", "list"} {
+		cmd, rest, err := clitest.NewRootCmd().Find(strings.Fields(path))
+		require.NoError(t, err)
+		require.Empty(t, rest)
+		assert.Error(t, cmd.ValidateArgs([]string{"extra"}), path)
+	}
+}
+
 func TestRoot_CommandGroupSuggestions(t *testing.T) {
 	for _, tc := range []struct{ group, typo, suggestion string }{
+		{"checklist", "remvoe", "remove"},
 		{"projects", "remvoe", "remove"},
 		{"agent-hook attention", "strt", "start"},
 	} {

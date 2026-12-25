@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"path/filepath"
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/client"
@@ -51,12 +52,17 @@ func (s *doctorState) resolveDoctorDaemon(ctx context.Context) (client.ResolvedD
 // states, so neither is a failure. A
 // local profile directory with loose permissions is a failure because ordinary
 // commands reject it without repair.
-func doctorDiscoveryCheck(err error) diagnostics.Check {
+func doctorDiscoveryCheck(ctx context.Context, resolved client.ResolvedDaemon, err error) diagnostics.Check {
 	if errors.Is(err, errDoctorWorkspaceUnavailable) {
 		return skippedDoctorCheck("Workspace resolution failed")
 	}
 	if errors.Is(err, errDoctorNoRunningDaemon) {
-		return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: "No local daemon is running", Fix: "Run kata daemon start, or when autostart is disabled start it through its service manager; then rerun kata doctor."}
+		var home string
+		if resolved.LocalProfile != nil {
+			home = resolved.LocalProfile.Home
+		}
+		fix := cli.StoppedHomeAdvice(ctx, home, "Run kata daemon start, or when autostart is disabled start it through its service manager")
+		return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: "No local daemon is running", Fix: fix + "; then rerun kata doctor."}
 	}
 	if _, ok := errors.AsType[*client.LocalProfileDirError](err); ok {
 		return diagnostics.Check{Status: diagnostics.StatusFail, Summary: "Selected local profile's runtime directory is not private", Fix: "Restrict the profile's directory under <profile home>/runtime to its owner, for example with chmod 700 on Unix. Kata does not repair local profile directories."}
@@ -64,7 +70,21 @@ func doctorDiscoveryCheck(err error) diagnostics.Check {
 	if _, ok := errors.AsType[*client.PrivateDirError](err); ok {
 		return diagnostics.Check{Status: diagnostics.StatusWarn, Summary: "Local runtime directory is not private; doctor did not inspect it", Fix: "Run any kata command, such as kata list, to restore owner-only permissions. If the warning remains, check the ownership of <KATA_HOME>/runtime and that it is not a symlink."}
 	}
-	return diagnostics.Check{Status: diagnostics.StatusFail, Summary: "Selected daemon is unavailable or its target configuration is invalid", Fix: "Check --daemon, KATA_SERVER, .kata.local.toml and active_daemon; for an unreachable local daemon, inspect kata daemon status and its logs."}
+	return diagnostics.Check{Status: diagnostics.StatusFail, Summary: "Selected daemon is unavailable or its target configuration is invalid", Fix: "Check --daemon, KATA_SERVER, .kata.local.toml and active_daemon. For an unreachable local daemon, run kata daemon status and inspect " + doctorDaemonLog(resolved)}
+}
+
+// doctorDaemonLog is the daemon.log a fix names: the file itself for a local
+// daemon, and where to find it on a remote daemon's host.
+func doctorDaemonLog(resolved client.ResolvedDaemon) string {
+	if resolved.LocalProfile != nil {
+		return filepath.Join(resolved.LocalProfile.DataDir, "daemon.log")
+	}
+	if !resolved.ConfiguredRemote() {
+		if dir, err := config.RuntimeDir(); err == nil {
+			return filepath.Join(dir, "daemon.log")
+		}
+	}
+	return "<KATA_HOME>/runtime/<storage-hash>/daemon.log"
 }
 
 func (s *doctorState) connectDoctorDaemon(ctx context.Context) (*kataapi.Client, bool, diagnostics.Check) {
@@ -75,8 +95,9 @@ func (s *doctorState) connectDoctorDaemon(ctx context.Context) (*kataapi.Client,
 		err = errors.New("resolved daemon has no base URL")
 	}
 	if err != nil {
-		return nil, false, doctorDiscoveryCheck(err)
+		return nil, false, doctorDiscoveryCheck(ctx, resolved, err)
 	}
+	s.daemonLog = doctorDaemonLog(resolved)
 	hc, err := client.NewHTTPClientForResolved(probe, resolved, client.Opts{Timeout: doctorRequestTimeout})
 	if err != nil {
 		return nil, false, diagnostics.Check{Status: diagnostics.StatusFail, Summary: "Cannot construct a client for the selected daemon", Fix: "Check the selected daemon's credential and transport configuration."}

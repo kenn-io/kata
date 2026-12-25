@@ -113,22 +113,24 @@ func newProjectScopeEventIssueLookup(ctx context.Context, store db.Storage) *db.
 
 // ScopedMutationEvents is the multi-event form of ScopedMutationEvent for
 // responses that carry an ordered batch (e.g. the atomic edit response).
-// The second return reports whether the caller is issue-scoped: unscoped
-// callers get their slice back untouched so raw responses never change.
+// Return the allowed issue IDs for other projections, or nil for unrestricted callers.
 func ScopedMutationEvents(
 	ctx context.Context, store db.Storage, events []db.Event,
-) ([]db.Event, bool, error) {
+) ([]db.Event, map[int64]struct{}, error) {
 	scope := IssueScopeFromContext(ctx)
-	if scope == nil || len(events) == 0 {
-		return events, false, nil
+	if scope == nil {
+		return events, nil, nil
+	}
+	if len(events) == 0 {
+		return events, map[int64]struct{}{}, nil
 	}
 	allowed, _, err := IssueScopedAllowedIDSet(ctx, store)
 	if err != nil {
-		return nil, true, err
+		return nil, nil, err
 	}
 	projected, visible, err := ProjectIssueScopedEvents(ctx, store, events, allowed, scope.ProjectUID)
 	if err != nil {
-		return nil, true, InternalAPIError(err)
+		return nil, nil, InternalAPIError(err)
 	}
 	projectedEvents := make([]db.Event, 0, len(events))
 	for index := range events {
@@ -137,22 +139,22 @@ func ScopedMutationEvents(
 		}
 		projectedEvents = append(projectedEvents, projected[index])
 	}
-	return projectedEvents, true, nil
+	return projectedEvents, allowed, nil
 }
 
 // IssueScopedEventMembership returns the issue IDs and UIDs inside scope.
 func IssueScopedEventMembership(
 	ctx context.Context, store db.Storage, scope db.APITokenScope,
-) (map[int64]struct{}, map[string]struct{}, error) {
+) (map[int64]struct{}, map[string]int64, error) {
 	members, err := store.IssueScopedMembers(ctx, scope)
 	if err != nil {
 		return nil, nil, InternalAPIError(err)
 	}
 	ids := make(map[int64]struct{}, len(members))
-	uids := make(map[string]struct{}, len(members))
+	uids := make(map[string]int64, len(members))
 	for _, issue := range members {
 		ids[issue.ID] = struct{}{}
-		uids[issue.UID] = struct{}{}
+		uids[issue.UID] = issue.ID
 	}
 	return ids, uids, nil
 }

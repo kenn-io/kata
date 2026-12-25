@@ -30,8 +30,8 @@ func TestShow_AgentOutputRendersIssueBodyLabelsAndComments(t *testing.T) {
 
 	out := realdaemon.RunCLI(t, env, dir, "--agent", "show", created.Issue.ShortID)
 
-	assert.Contains(t, out, "OK show "+created.Issue.ShortID+"\n")
-	assert.Contains(t, out, "Issue: "+created.Issue.ShortID+" \"Safari callback\"\n")
+	assert.Contains(t, out, "OK show kata#"+created.Issue.ShortID+"\n")
+	assert.Contains(t, out, "Issue: kata#"+created.Issue.ShortID+" \"Safari callback\"\n")
 	assert.Contains(t, out, "Status: open\n")
 	assert.Contains(t, out, "Labels: bug,safari\n")
 	assert.Contains(t, out, "Priority: 2\n")
@@ -58,6 +58,7 @@ func TestBriefIncludesParentBodyAndBlockerState(t *testing.T) {
 
 	assert.Contains(t, out, "Parent body:")
 	assert.Contains(t, out, "parent specification")
-	assert.Contains(t, out, "kind=blocked-by")
+	assert.Contains(t, out, "kind=parent ref=kata#"+parent+" ")
+	assert.Contains(t, out, "kind=blocked-by ref=kata#"+blocker+" ")
 	assert.Contains(t, out, "status=open")
 }

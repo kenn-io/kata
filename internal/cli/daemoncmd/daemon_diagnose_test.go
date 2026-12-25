@@ -561,25 +561,120 @@ func TestHealthRespondingUnhealthyRemote(t *testing.T) {
 	assert.Equal(t, server.URL, result.Selected.Endpoint)
 }
 
-func TestDaemonDiagnoseLiveVersionMismatchDoesNotStop(t *testing.T) {
-	home, _, uid, _ := realdaemon.StoppedProfileCLI(t)
+func serveEarlierDaemon(t *testing.T, home, uid string) string {
+	t.Helper()
+	return serveProfileVersion(t, home, uid, "earlier-test-version")
+}
+
+func serveProfileVersion(t *testing.T, home, uid, v string) string {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/instance" {
 			_, _ = fmt.Fprintf(w, `{"instance_uid":%q}`, uid)
 			return
 		}
-		_, _ = fmt.Fprintf(w, `{"ok":true,"service":"kata","version":"earlier-test-version","pid":%d}`, os.Getpid())
+		_, _ = fmt.Fprintf(w, `{"ok":true,"service":"kata","version":%q,"pid":%d}`, v, os.Getpid())
 	}))
-	defer server.Close()
+	t.Cleanup(server.Close)
 	ns, err := daemonruntime.NewNamespaceForHome(home, config.DBHash(filepath.Join(home, "kata.db")))
 	require.NoError(t, err)
 	require.NoError(t, ns.EnsureDirs())
 	_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(kitdaemon.RuntimeRecord{PID: os.Getpid(), Network: "tcp", Address: strings.TrimPrefix(server.URL, "http://")})
 	require.NoError(t, err)
+	return server.URL
+}
+
+func olderProfile(t *testing.T) (string, string) {
+	t.Helper()
+	home, _, uid, _ := realdaemon.StoppedProfileCLI(t)
+	setSQLiteSchemaVersion(t, filepath.Join(home, "kata.db"), db.CurrentSchemaVersion()-1)
+	return home, uid
+}
+
+func setSQLiteSchemaVersion(t *testing.T, path string, version int) {
+	t.Helper()
+	store, err := sqlitestore.Open(t.Context(), path)
+	require.NoError(t, err)
+	_, err = store.ExecContext(t.Context(), "PRAGMA journal_mode=WAL")
+	require.NoError(t, err)
+	_, err = store.ExecContext(t.Context(), "UPDATE meta SET value=? WHERE key='schema_version'", fmt.Sprint(version))
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+}
+
+func TestDaemonDiagnoseOlderProfileSocketAdviceAfterTimeout(t *testing.T) {
+	home, uid := olderProfile(t)
+	var instanceRequested atomic.Bool
+	supervisedProfileDaemon(t, home, uid, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/instance" {
+			instanceRequested.Store(true)
+			<-r.Context().Done()
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"ok":true,"service":"kata","version":"earlier-test-version","pid":%d}`, os.Getpid())
+	})
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = 'systemd'\n"), 0600))
+	t.Setenv("KATA_HTTP_TIMEOUT", "200ms")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+	require.NoError(t, err)
+	require.True(t, instanceRequested.Load())
+	assertDiagnosticState(t, out, "version_mismatch")
+	assert.Contains(t, out, "stop the systemd socket and service units that run this home's daemon, set the service unit to run this kata binary, reload systemd (systemctl daemon-reload, with --user for user units), and start both units again")
+	assert.NotContains(t, out, "kata daemon stop")
+	assert.NotContains(t, out, "kata daemon start")
+}
+
+func TestDaemonDiagnoseOlderProfileSchema(t *testing.T) {
+	t.Run("stopped SQLite with leftover Postgres settings", func(t *testing.T) {
+		home, _ := olderProfile(t)
+		require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[storage.postgres]\nmode = 'validate'\n"), 0600))
+		out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+		require.NoError(t, err)
+		assertDiagnosticState(t, out, "version_mismatch")
+		assert.NotContains(t, out, "kata storage postgres migrate")
+	})
+	t.Run("running", func(t *testing.T) {
+		home, uid := olderProfile(t)
+		path := filepath.Join(home, "kata.db")
+		older := db.CurrentSchemaVersion() - 1
+		serveEarlierDaemon(t, home, uid)
+		for _, mode := range []string{"--json", "--agent", "--format=human"} {
+			out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", mode)
+			require.NoError(t, err)
+			assert.Contains(t, out, "version_mismatch")
+			assert.Contains(t, out, "earlier-test-version")
+			if mode == "--json" {
+				var result cli.DaemonDiagnosis
+				require.NoError(t, json.Unmarshal([]byte(out), &result))
+				assert.Equal(t, os.Getpid(), result.PID)
+				assert.Equal(t, home, result.Home)
+				assert.Contains(t, result.NextAction, home)
+				assert.Contains(t, result.NextAction, "unset every KATA_* variable except KATA_HOME and the credential variables the profile's config.toml and credentials.toml use")
+				assert.Contains(t, result.NextAction, "kata daemon stop")
+				assert.Contains(t, result.NextAction, "kata daemon start")
+				continue
+			}
+			assert.Contains(t, out, fmt.Sprintf("pid=%d", os.Getpid()))
+			for _, want := range []string{home, "kata daemon stop", "kata daemon start"} {
+				if mode == "--agent" {
+					want = strings.Trim(cli.AgentValue(want), "\"")
+				}
+				assert.Contains(t, out, want)
+			}
+		}
+		got, err := sqlitestore.PeekSchemaVersion(t.Context(), path)
+		require.NoError(t, err)
+		assert.Equal(t, older, got)
+	})
+}
+
+func TestDaemonDiagnoseLiveVersionMismatchDoesNotStop(t *testing.T) {
+	home, _, uid, _ := realdaemon.StoppedProfileCLI(t)
+	url := serveEarlierDaemon(t, home, uid)
 	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "version_mismatch")
-	req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/api/v1/ping", nil)
+	req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, url+"/api/v1/ping", nil)
 	require.NoError(t, reqErr)
 	response, err := http.DefaultClient.Do(req)
 	require.NoError(t, err)
@@ -588,27 +683,25 @@ func TestDaemonDiagnoseLiveVersionMismatchDoesNotStop(t *testing.T) {
 }
 
 func TestDaemonDiagnoseWrongLiveDatabaseReportsLiveUID(t *testing.T) {
-	home, _, _, _ := realdaemon.StoppedProfileCLI(t)
-	observed := "01HZZZZZZZZZZZZZZZZZZZZZ01"
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/instance" {
-			_, _ = fmt.Fprintf(w, `{"instance_uid":%q}`, observed)
-			return
-		}
-		_, _ = fmt.Fprintf(w, `{"ok":true,"service":"kata","version":%q,"pid":%d}`, version.Version, os.Getpid())
-	}))
-	defer server.Close()
-	ns, err := daemonruntime.NewNamespaceForHome(home, config.DBHash(filepath.Join(home, "kata.db")))
-	require.NoError(t, err)
-	require.NoError(t, ns.EnsureDirs())
-	_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(kitdaemon.RuntimeRecord{PID: os.Getpid(), Network: "tcp", Address: strings.TrimPrefix(server.URL, "http://")})
-	require.NoError(t, err)
-	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
-	require.NoError(t, err)
-	assertDiagnosticState(t, out, "wrong_database")
-	var result map[string]any
-	require.NoError(t, json.Unmarshal([]byte(out), &result))
-	assert.Equal(t, observed, result["observed_instance_uid"])
+	const observed = "01HZZZZZZZZZZZZZZZZZZZZZ01"
+	for _, schema := range []string{"current", "older"} {
+		t.Run(schema, func(t *testing.T) {
+			if schema == "older" {
+				home, _ := olderProfile(t)
+				serveEarlierDaemon(t, home, observed)
+			} else {
+				home, _, _, _ := realdaemon.StoppedProfileCLI(t)
+				serveProfileVersion(t, home, observed, version.Version)
+			}
+			out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+			require.NoError(t, err)
+			var result cli.DaemonDiagnosis
+			require.NoError(t, json.Unmarshal([]byte(out), &result))
+			assert.Equal(t, "wrong_database", result.State)
+			assert.Equal(t, observed, result.ObservedInstanceUID)
+			assert.NotContains(t, out, "kata daemon stop")
+		})
+	}
 }
 
 func TestDaemonInspectionDoesNotRepairCurrentHomeRuntimePermissions(t *testing.T) {
@@ -926,15 +1019,8 @@ func TestDaemonDiagnoseSecondPing(t *testing.T) {
 }
 
 func TestDaemonDiagnoseStorageBusy(t *testing.T) {
-	home, _, _, _ := realdaemon.StoppedProfileCLI(t)
+	home, _ := olderProfile(t)
 	path := filepath.Join(home, "kata.db")
-	store, err := sqlitestore.Open(t.Context(), path)
-	require.NoError(t, err)
-	_, err = store.ExecContext(t.Context(), "PRAGMA journal_mode=WAL")
-	require.NoError(t, err)
-	_, err = store.ExecContext(t.Context(), "UPDATE meta SET value=? WHERE key='schema_version'", fmt.Sprint(db.CurrentSchemaVersion()-1))
-	require.NoError(t, err)
-	require.NoError(t, store.Close())
 	lock := flock.New(path + ".import.lock")
 	locked, err := lock.TryLock()
 	require.NoError(t, err)
@@ -1132,4 +1218,67 @@ func TestDaemonDiagnoseAndStatusDuringInitialStartup(t *testing.T) {
 	out, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "unreadable_storage")
+}
+
+func TestDaemonDiagnoseRenamedWorkspace(t *testing.T) {
+	home, dir, _, uid := realdaemon.StoppedProfileCLI(t)
+	store, err := sqlitestore.Open(t.Context(), filepath.Join(home, "kata.db"))
+	require.NoError(t, err)
+	project, err := store.ProjectByName(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	_, err = store.AttachAlias(t.Context(), project.ID, "local://"+dir, "local")
+	require.NoError(t, err)
+	_, err = store.RenameProject(t.Context(), project.ID, "garden")
+	require.NoError(t, err)
+	replacement, err := store.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+	before, err := os.ReadFile(".kata.toml")
+	require.NoError(t, err)
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--expect-project-uid", uid, "--json")
+	require.NoError(t, err)
+	assertDiagnosticState(t, out, "stopped_local_profile")
+	assert.Contains(t, out, "garden")
+	out, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--expect-project-uid", replacement.UID, "--json")
+	require.NoError(t, err)
+	assertDiagnosticState(t, out, "wrong_project")
+	after, err := os.ReadFile(".kata.toml")
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+}
+
+func TestDaemonDiagnoseGitAliasWithoutProjectFile(t *testing.T) {
+	home, dir, _, uid := realdaemon.StoppedProfileCLI(t)
+	require.NoError(t, os.Remove(".kata.toml"))
+	clitest.RunGit(t, dir, "init", "--quiet")
+	clitest.RunGit(t, dir, "remote", "add", "origin", "https://github.com/example-org/spoke-project.git")
+	store, err := sqlitestore.Open(t.Context(), filepath.Join(home, "kata.db"))
+	require.NoError(t, err)
+	project, err := store.ProjectByName(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	disc, err := config.DiscoverPaths(dir)
+	require.NoError(t, err)
+	info, err := config.ComputeAliasIdentity(t.Context(), disc)
+	require.NoError(t, err)
+	_, err = store.AttachAlias(t.Context(), project.ID, info.Identity, "git")
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--expect-project-uid", uid, "--json")
+	require.NoError(t, err)
+	assertDiagnosticState(t, out, "stopped_local_profile")
+	assert.NoFileExists(t, ".kata.toml")
+}
+
+func TestDaemonStatusCurrentHomeOlderSchemaSaysRestart(t *testing.T) {
+	home := clitest.DeploymentHome(t)
+	t.Chdir(t.TempDir())
+	setSQLiteSchemaVersion(t, filepath.Join(home, "kata.db"), db.CurrentSchemaVersion()-1)
+	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status")
+	require.ErrorContains(t, err, "version_mismatch: your database still has the schema of an older kata version; to upgrade it, run kata daemon restart with this binary; if a service manager runs this daemon, use it to restart the daemon instead; if the restart fails, see https://katatracker.com/docs/operations/backup-restore/#slow-or-interrupted-upgrade-startup")
+
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = 'systemd'\n"), 0600))
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status")
+	require.ErrorContains(t, err, "stop the systemd socket and service units")
+	assert.NotContains(t, err.Error(), "kata daemon restart")
 }

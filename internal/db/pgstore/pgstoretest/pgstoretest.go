@@ -4,7 +4,7 @@
 // once per server.
 //
 // Tests that exercise schema installation itself, need an empty database, or
-// need optional extensions keep using testenv.NewPostgresContainer.
+// need optional extensions keep using pgenv.NewPostgresContainer.
 package pgstoretest
 
 import (
@@ -16,7 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 var standard = NewTemplate(pgstore.DefaultSchema)
@@ -35,8 +35,8 @@ func NewDatabase(t testing.TB, ctx context.Context) (string, func()) {
 // NewTemplate returns a template whose clones hold the schema under the
 // named PostgreSQL schema. Callers should create one per schema name and
 // reuse it, because each template is built once per server.
-func NewTemplate(schema string) *testenv.PostgresTemplate {
-	return testenv.NewPostgresTemplate(func(ctx context.Context, dsn string) error {
+func NewTemplate(schema string) *pgenv.PostgresTemplate {
+	return pgenv.NewPostgresTemplate(func(ctx context.Context, dsn string) error {
 		config := pgstore.DefaultConfig()
 		config.Schema = schema
 		store, err := pgstore.OpenWithConfig(ctx, dsn, config)

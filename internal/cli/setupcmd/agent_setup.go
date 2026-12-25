@@ -391,6 +391,9 @@ func checkAgentSetupInWorkspace(ctx context.Context, name, workspace string) (ag
 	return items[0].Check(ctx)
 }
 
+// checkAgentHook is a variable so that tests can replace the agent.
+var checkAgentHook = agenthook.Check
+
 func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opts nativeAgentHookOptions, kinds []agentHookKind) (agentsetup.Status, error) {
 	status := agentsetup.Status{State: agentsetup.StateOK}
 	var missingKinds, outdatedKinds, foreignKinds []agentHookKind
@@ -399,7 +402,7 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 	for _, kind := range kinds {
 		probe := ctx
 		cancel := func() {}
-		// Kit v0.64.1 bounds each Codex check at 28 seconds.
+		// Kit bounds each Codex check itself, because its first start is slow.
 		if agenthook.Agent(name) != agenthook.AgentCodex {
 			probe, cancel = context.WithTimeout(ctx, 5*time.Second)
 		}
@@ -407,7 +410,7 @@ func checkAgentSetupWithOptions(ctx context.Context, name, workspace string, opt
 		if executable, ok := portable[kind]; ok {
 			checkOpts.Executable = executable
 		}
-		result, err := agenthook.Check(probe, agenthook.Agent(name), setupHookRegistration(checkOpts, kind, workspace))
+		result, err := checkAgentHook(probe, agenthook.Agent(name), setupHookRegistration(checkOpts, kind, workspace))
 		cancel()
 		if err != nil {
 			return agentsetup.Status{}, err
@@ -807,7 +810,7 @@ func validateAgentSetupMCPWorkspace(workspace string) error {
 
 func newAgentSetupCmd() *cobra.Command {
 	var check, mcp bool
-	cmd := &cobra.Command{Use: "setup [<harness>...]", Short: "Install and check agent hooks and optional MCP server", RunE: func(cmd *cobra.Command, args []string) error {
+	cmd := &cobra.Command{Use: "setup [<harness>...]", Short: "Install and check agent hooks and optional MCP server", Args: cobra.ArbitraryArgs, RunE: func(cmd *cobra.Command, args []string) error {
 		workspace, err := agentHookWorkspacePath()
 		if err != nil {
 			return err

@@ -75,14 +75,15 @@ func tokensCreateCmd() *cobra.Command {
 			if actor == "" {
 				return &cli.Error{Message: "actor is required", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
-			scoped := strings.TrimSpace(issue) != "" || strings.TrimSpace(tokenFile) != ""
-			if scoped {
+			// An explicitly empty flag must not widen the token: it stays scoped
+			// or expiring, and fails validation.
+			if cmd.Flags().Changed("issue") || cmd.Flags().Changed("token-file") {
 				return createScopedToken(cmd, actor, name, issue, expiresIn, tokenFile, readOnly, teamNames)
 			}
 
 			var lifetimeSeconds *int64
-			if expiresIn = strings.TrimSpace(expiresIn); expiresIn != "" {
-				duration, err := time.ParseDuration(expiresIn)
+			if cmd.Flags().Changed("expires-in") {
+				duration, err := time.ParseDuration(strings.TrimSpace(expiresIn))
 				if err != nil || duration <= 0 || duration < time.Second || duration%time.Second != 0 {
 					return &cli.Error{Message: "--expires-in must be a positive whole-second duration", Kind: cli.KindValidation, Code: "invalid_token_expiration", ExitCode: cli.ExitValidation}
 				}
@@ -319,11 +320,7 @@ func resolveScopedTokenIssue(cmd *cobra.Command, a cli.DaemonAPI, raw string) (t
 }
 
 func lookupScopedTokenIssue(a cli.DaemonAPI, start, raw string) (int64, cli.ResolvedIssueRef, error) {
-	fallback := strings.TrimSpace(cli.Flags.Project)
-	if fallback == "" {
-		fallback = cli.WorkspaceProjectName(start)
-	}
-	parsed, err := cli.ResolveRef(raw, fallback)
+	parsed, workspaceBound, err := cli.ParseCommandRef(start, raw)
 	if err != nil {
 		return 0, cli.ResolvedIssueRef{}, cli.RefError(err)
 	}
@@ -334,6 +331,9 @@ func lookupScopedTokenIssue(a cli.DaemonAPI, start, raw string) (int64, cli.Reso
 			Code:     "conflicting_project_selector",
 			ExitCode: cli.ExitValidation,
 		}
+	}
+	if workspaceBound {
+		parsed.ProjectName = ""
 	}
 	projectID, projectName, err := cli.ResolveProjectIDAndNameForRef(a, start, parsed.ProjectName, false)
 	if err != nil {

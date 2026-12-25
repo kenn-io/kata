@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 )
 
 func checkIssueStatusClaimRecovery(t *testing.T, store db.Storage) error {
@@ -51,9 +52,9 @@ func checkIssueStatusClaimRecovery(t *testing.T, store db.Storage) error {
 	admittedGuard := guard
 	admittedAt := updated.UpdatedAt
 	admittedGuard.BindingUpdatedAt = &admittedAt
-	_, err = store.DisableIssueSyncBinding(ctx, fixture.Project.ID)
+	_, err = syncfixture.DisableSingleIssueSyncBinding(ctx, store, fixture.Project.ID)
 	require.NoError(t, err)
-	status, err := store.IssueSyncStatusByProject(ctx, fixture.Project.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(ctx, store, fixture.Project.ID)
 	require.NoError(t, err)
 	require.Equal(t, &base, status.SyncStartedAt, "disable must retain the retiring writer's claim")
 	params.Config = jsontext.Value(`{"status_sync":"two-way","title_prefix":false}`)
@@ -107,7 +108,7 @@ func checkIssueStatusClaimRecovery(t *testing.T, store db.Storage) error {
 		require.NoError(t, err)
 		actual, err := db.DecodeIssueStatusScan(restored.Config)
 		require.NoError(t, err)
-		restoredStatus, err := store.IssueSyncStatusByProject(ctx, fixture.Project.ID)
+		restoredStatus, err := syncfixture.SingleIssueSyncStatus(ctx, store, fixture.Project.ID)
 		require.NoError(t, err)
 		if trusted {
 			require.Equal(t, new(base.Add(31*time.Minute)), restoredStatus.SyncStartedAt)

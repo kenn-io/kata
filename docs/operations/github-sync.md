@@ -1,7 +1,7 @@
 ---
 title: GitHub sync
 description: Configure GitHub issue synchronization, optional two-way status, credentials, mappings, and operational recovery.
-last_edited: 2026-12-22
+last_edited: 2026-12-24
 ---
 
 # GitHub sync
@@ -17,6 +17,9 @@ described below.
 Use GitHub sync when GitHub Issues is your public or upstream tracker and you
 want Kata issues for agent planning, local triage, offline review, or a
 federation hub that distributes GitHub-origin work to spokes.
+
+A Kata project can have one GitHub binding alongside bindings for other
+providers.
 
 ## Publish a native issue
 
@@ -464,6 +467,27 @@ GitHub Issues -> kata hub project -> federation spokes
 In this setup, the hub imports GitHub issues as normal Kata events, and
 federation replicates those events to spokes. Enable GitHub sync on the hub
 project, not on each spoke.
+
+If you already sync the repository on a laptop, upgrade the hub first.
+With two-way status sync, let pending closes and reopens reach GitHub before
+disabling sync; any still pending are never sent.
+Disable GitHub sync on the laptop, join directly with `--adopt-existing`, and
+wait for the initial push to finish before enabling sync on the hub.
+The hub uses the GitHub IDs to match existing issues and comments.
+It also removes synced labels when GitHub removes them. With
+two-way status sync, closing the original task also closes the GitHub issue.
+
+The hub keeps its existing links and imports links for issues it hasn't
+seen, including their comments and labels. If both computers imported the
+same issue independently, future syncs update the hub's copy.
+
+GitHub parent links that come over with the join become local links. Changing
+or removing the parent on GitHub later doesn't update them.
+
+From the time you disable laptop sync until the hub finishes its first
+sync, avoid closing or reopening synced tasks. GitHub's status can undo
+those changes. If that happens, close or reopen the task again after the
+sync finishes.
 
 Kata rejects direct GitHub sync on federation spokes. Because spokes are
 replicas of hub state, letting each spoke poll GitHub directly would create

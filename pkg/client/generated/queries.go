@@ -16,7 +16,15 @@ type AuditClosesQuery struct {
 
 	// Until RFC3339 timestamp (default: now)
 	Until *string `json:"until,omitempty"`
+
+	// Actor Filter by the actor who closed the issue
 	Actor *string `json:"actor,omitempty"`
+
+	// Issue Issue reference in the audited project
+	Issue *string `json:"issue,omitempty"`
+
+	// Session Exact session_id recorded on the close
+	Session *string `json:"session,omitempty"`
 
 	// Parent filter to closes of children of parent <ref>
 	Parent     *string `json:"parent,omitempty"`
@@ -870,6 +878,8 @@ func (r ReadUIReferencesQuery) Validate() error {
 }
 
 type ReadUISnapshotQuery struct {
+	// ListVersion Version of the list held by the browser when selecting an issue.
+	ListVersion      *string                           `json:"list_version,omitempty"`
 	View             *string                           `json:"view,omitempty"`
 	ProjectUID       *string                           `json:"project_uid,omitempty"`
 	Status           []string                          `json:"status,omitempty"`
