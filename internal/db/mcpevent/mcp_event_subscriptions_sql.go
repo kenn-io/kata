@@ -1,4 +1,6 @@
-package db
+// Package mcpevent holds the SQL for MCP event subscriptions that both stores
+// share. The subscription types stay in package db, with the storage contract.
+package mcpevent
 
 import (
 	"context"
@@ -10,13 +12,15 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"go.kenn.io/kata/internal/db"
 )
 
-// MCPEventSQL shares the MCP Events subscription statements across backends.
+// SQL shares the MCP Events subscription statements across backends.
 // Each backend supplies its transaction runner and, where the database needs
 // it, a quota lock. SQL uses numbered placeholders supported by SQLite and
 // PostgreSQL, numbered in order of first appearance.
-type MCPEventSQL struct {
+type SQL struct {
 	Query interface {
 		QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 		QueryRowContext(context.Context, string, ...any) *sql.Row
@@ -85,7 +89,7 @@ func mcpEventParseTimePtr(s sql.NullString) (*time.Time, error) {
 	return &t, nil
 }
 
-func mcpEventInsertArgs(s MCPEventSubscription) []any {
+func mcpEventInsertArgs(s db.MCPEventSubscription) []any {
 	return []any{
 		s.ID, s.PrincipalAuthority, s.PrincipalSubject, s.PrincipalKey, s.Actor, s.EventName, string(s.Arguments), s.CallbackURL,
 		s.SecretEnc, mcpEventNullBytes(s.PreviousSecretEnc), mcpEventTimePtr(s.PreviousSecretUntil), mcpEventTimePtr(s.VerifiedAt),
@@ -110,8 +114,8 @@ func mcpEventPlaceholdersFrom(start, n int) string {
 	return strings.Join(parts, ",")
 }
 
-func scanMCPEvent(row interface{ Scan(...any) error }) (MCPEventSubscription, error) {
-	var s MCPEventSubscription
+func scanMCPEvent(row interface{ Scan(...any) error }) (db.MCPEventSubscription, error) {
+	var s db.MCPEventSubscription
 	var arguments, state, pendingKind, pendingMessage, claimToken sql.NullString
 	var prevUntil, verified, expires, nextAttempt, claimUntil, failedSince, lastDelivery, ended sql.NullString
 	var dirty, attempts, failedAttempts, deadLetters int64
@@ -125,13 +129,13 @@ func scanMCPEvent(row interface{ Scan(...any) error }) (MCPEventSubscription, er
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return s, ErrNotFound
+			return s, db.ErrNotFound
 		}
 		return s, err
 	}
 	s.Arguments = []byte(arguments.String)
-	s.State = MCPEventState(state.String)
-	s.PendingKind = MCPEventPendingKind(pendingKind.String)
+	s.State = db.MCPEventState(state.String)
+	s.PendingKind = db.MCPEventPendingKind(pendingKind.String)
 	s.PendingMessageID = pendingMessage.String
 	s.ClaimToken = claimToken.String
 	s.Dirty = dirty != 0
@@ -161,29 +165,29 @@ func scanMCPEvent(row interface{ Scan(...any) error }) (MCPEventSubscription, er
 	return s, err
 }
 
-func (a MCPEventSQL) lockQuota(ctx context.Context, tx *sql.Tx) error {
+func (a SQL) lockQuota(ctx context.Context, tx *sql.Tx) error {
 	if a.LockQuota == nil {
 		return nil
 	}
 	return a.LockQuota(ctx, tx)
 }
 
-func mcpEventGetTx(ctx context.Context, tx *sql.Tx, id string) (MCPEventSubscription, error) {
+func mcpEventGetTx(ctx context.Context, tx *sql.Tx, id string) (db.MCPEventSubscription, error) {
 	return scanMCPEvent(tx.QueryRowContext(ctx, "SELECT "+mcpEventColumns+" FROM mcp_event_subscriptions WHERE id=$1", id))
 }
 
 // Get reads one subscription by id.
-func (a MCPEventSQL) Get(ctx context.Context, id string) (MCPEventSubscription, error) {
+func (a SQL) Get(ctx context.Context, id string) (db.MCPEventSubscription, error) {
 	return scanMCPEvent(a.Query.QueryRowContext(ctx, "SELECT "+mcpEventColumns+" FROM mcp_event_subscriptions WHERE id=$1", id))
 }
 
-func (a MCPEventSQL) list(ctx context.Context, query string, args ...any) ([]MCPEventSubscription, error) {
+func (a SQL) list(ctx context.Context, query string, args ...any) ([]db.MCPEventSubscription, error) {
 	rows, err := a.Query.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	var out []MCPEventSubscription
+	var out []db.MCPEventSubscription
 	for rows.Next() {
 		s, err := scanMCPEvent(rows)
 		if err != nil {
@@ -195,12 +199,12 @@ func (a MCPEventSQL) list(ctx context.Context, query string, args ...any) ([]MCP
 }
 
 // List returns one principal's subscriptions in creation order.
-func (a MCPEventSQL) List(ctx context.Context, principalKey string) ([]MCPEventSubscription, error) {
+func (a SQL) List(ctx context.Context, principalKey string) ([]db.MCPEventSubscription, error) {
 	return a.list(ctx, "SELECT "+mcpEventColumns+" FROM mcp_event_subscriptions WHERE principal_key=$1 ORDER BY created_at, id", principalKey)
 }
 
 // ConsentExists reports whether a verified row exists for the principal and URL.
-func (a MCPEventSQL) ConsentExists(ctx context.Context, principalKey, callbackURL string) (bool, error) {
+func (a SQL) ConsentExists(ctx context.Context, principalKey, callbackURL string) (bool, error) {
 	var one int
 	err := a.Query.QueryRowContext(ctx, `SELECT 1 FROM mcp_event_subscriptions WHERE principal_key=$1 AND callback_url=$2 AND verified_at IS NOT NULL LIMIT 1`, principalKey, callbackURL).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -210,7 +214,7 @@ func (a MCPEventSQL) ConsentExists(ctx context.Context, principalKey, callbackUR
 }
 
 // CountActive counts active rows daemon-wide.
-func (a MCPEventSQL) CountActive(ctx context.Context) (int, error) {
+func (a SQL) CountActive(ctx context.Context) (int, error) {
 	var n int
 	err := a.Query.QueryRowContext(ctx, `SELECT COUNT(*) FROM mcp_event_subscriptions WHERE state='active'`).Scan(&n)
 	return n, err
@@ -219,7 +223,7 @@ func (a MCPEventSQL) CountActive(ctx context.Context) (int, error) {
 // ListDue returns unclaimed rows with work due: active rows that are dirty
 // or hold a pending ping, and ended rows holding a pending notice. A row
 // waiting for its next retry is not due until next_attempt_at arrives.
-func (a MCPEventSQL) ListDue(ctx context.Context, now time.Time, limit int) ([]MCPEventSubscription, error) {
+func (a SQL) ListDue(ctx context.Context, now time.Time, limit int) ([]db.MCPEventSubscription, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
@@ -234,7 +238,7 @@ ORDER BY COALESCE(next_attempt_at,''), updated_at, id LIMIT $3`, at, at, limit)
 // MarkDirty records that new changes concern the given active subscriptions.
 // It leaves updated_at alone, so it never conflicts with an activation that
 // fences on it, and it is idempotent: marking a dirty row changes nothing.
-func (a MCPEventSQL) MarkDirty(ctx context.Context, ids []string) error {
+func (a SQL) MarkDirty(ctx context.Context, ids []string) error {
 	if len(ids) == 0 {
 		return nil
 	}
@@ -254,14 +258,14 @@ func (a MCPEventSQL) MarkDirty(ctx context.Context, ids []string) error {
 	})
 }
 
-// MCPEventCatalogUnknown is the fingerprint of a subscription whose visible
+// CatalogUnknown is the fingerprint of a subscription whose visible
 // projects may have changed unseen. It matches no computed fingerprint.
-const MCPEventCatalogUnknown = "unknown"
+const CatalogUnknown = "unknown"
 
-// ForgetCatalogs stores MCPEventCatalogUnknown for active subscriptions. It
+// ForgetCatalogs stores CatalogUnknown for active subscriptions. It
 // is never fenced: an unknown fingerprint can cost a redundant ping but never
 // hides a change. Like MarkDirty it leaves updated_at alone.
-func (a MCPEventSQL) ForgetCatalogs(ctx context.Context, ids []string) error {
+func (a SQL) ForgetCatalogs(ctx context.Context, ids []string) error {
 	if len(ids) == 0 {
 		return nil
 	}
@@ -269,7 +273,7 @@ func (a MCPEventSQL) ForgetCatalogs(ctx context.Context, ids []string) error {
 	return a.Transact(ctx, func(tx *sql.Tx) error {
 		for start := 0; start < len(ids); start += chunk {
 			part := ids[start:min(start+chunk, len(ids))]
-			args := []any{MCPEventCatalogUnknown}
+			args := []any{CatalogUnknown}
 			for _, id := range part {
 				args = append(args, id)
 			}
@@ -299,7 +303,7 @@ var errMCPEventCatalogsStale = errors.New("mcp event catalogs are stale")
 // Nothing is stored then: the change lies ahead of the scan position, so a
 // later scan computes the fingerprints again. The check runs after the
 // updates lock their rows, so a writer that commits later has seen this one.
-func (a MCPEventSQL) UpdateCatalogs(ctx context.Context, versions map[string]string, observedThrough int64) (bool, error) {
+func (a SQL) UpdateCatalogs(ctx context.Context, versions map[string]string, observedThrough int64) (bool, error) {
 	if len(versions) == 0 {
 		return true, nil
 	}
@@ -312,7 +316,7 @@ func (a MCPEventSQL) UpdateCatalogs(ctx context.Context, versions map[string]str
 				return err
 			}
 		}
-		args := []any{SystemProjectUID, observedThrough}
+		args := []any{db.SystemProjectUID, observedThrough}
 		for _, kind := range MCPEventsCatalogEventTypes {
 			args = append(args, kind)
 		}
@@ -338,9 +342,9 @@ func (a MCPEventSQL) UpdateCatalogs(ctx context.Context, versions map[string]str
 }
 
 // ScanPosition reads the delivery worker's daemon-wide scan position.
-func (a MCPEventSQL) ScanPosition(ctx context.Context) (int64, bool, error) {
+func (a SQL) ScanPosition(ctx context.Context) (int64, bool, error) {
 	var value string
-	err := a.Query.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, MetaKeyMCPEventsScanPosition).Scan(&value)
+	err := a.Query.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, db.MetaKeyMCPEventsScanPosition).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
 	}
@@ -358,14 +362,14 @@ func (a MCPEventSQL) ScanPosition(ctx context.Context) (int64, bool, error) {
 // and, in the same transaction, marks every active subscription dirty. That
 // covers a fresh database and a restored one, whose subscribers may have
 // missed changes the backup rolled back. It reports whether it initialized.
-func (a MCPEventSQL) InitializeScanPosition(ctx context.Context, head int64) (bool, error) {
+func (a SQL) InitializeScanPosition(ctx context.Context, head int64) (bool, error) {
 	if head < 0 {
 		return false, errors.New("mcp events scan position must not be negative")
 	}
 	var initialized bool
 	err := a.Transact(ctx, func(tx *sql.Tx) error {
 		initialized = false
-		res, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO NOTHING`, MetaKeyMCPEventsScanPosition, strconv.FormatInt(head, 10))
+		res, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO NOTHING`, db.MetaKeyMCPEventsScanPosition, strconv.FormatInt(head, 10))
 		if err != nil {
 			return err
 		}
@@ -386,29 +390,29 @@ func (a MCPEventSQL) InitializeScanPosition(ctx context.Context, head int64) (bo
 
 // AdvanceScanPosition moves the scan position from from to to. It reports
 // false when another worker moved it first, as when daemons share a database.
-func (a MCPEventSQL) AdvanceScanPosition(ctx context.Context, from, to int64) (bool, error) {
+func (a SQL) AdvanceScanPosition(ctx context.Context, from, to int64) (bool, error) {
 	if to < from {
 		return false, errors.New("mcp events scan position cannot move backwards")
 	}
 	return a.execOne(ctx, `UPDATE meta SET value=$1 WHERE key=$2 AND value=$3`,
-		strconv.FormatInt(to, 10), MetaKeyMCPEventsScanPosition, strconv.FormatInt(from, 10))
+		strconv.FormatInt(to, 10), db.MetaKeyMCPEventsScanPosition, strconv.FormatInt(from, 10))
 }
 
 // AccessChangesAfter reads the access audit events that can change what a
 // principal sees. The ordinary event stream excludes the system project that
 // records them.
-func (a MCPEventSQL) AccessChangesAfter(ctx context.Context, after, through int64, limit int) ([]Event, error) {
+func (a SQL) AccessChangesAfter(ctx context.Context, after, through int64, limit int) ([]db.Event, error) {
 	rows, err := a.Query.QueryContext(ctx, `SELECT e.id, e.uid, e.type, e.payload FROM events e JOIN projects p ON p.id = e.project_id
 		WHERE p.uid = $1 AND e.id > $2 AND e.id <= $3
 		AND e.type IN ('project.access_changed', 'team.membership_changed', 'team.actor_migrated', 'team.deleted')
-		ORDER BY e.id LIMIT $4`, SystemProjectUID, after, through, limit)
+		ORDER BY e.id LIMIT $4`, db.SystemProjectUID, after, through, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	var out []Event
+	var out []db.Event
 	for rows.Next() {
-		e := Event{ProjectUID: SystemProjectUID}
+		e := db.Event{ProjectUID: db.SystemProjectUID}
 		if err := rows.Scan(&e.ID, &e.UID, &e.Type, &e.Payload); err != nil {
 			return nil, err
 		}
@@ -418,8 +422,8 @@ func (a MCPEventSQL) AccessChangesAfter(ctx context.Context, after, through int6
 }
 
 // Import validates and inserts or replaces one subscription.
-func (a MCPEventSQL) Import(ctx context.Context, s MCPEventSubscription) error {
-	if err := ValidateMCPEventSubscription(s); err != nil {
+func (a SQL) Import(ctx context.Context, s db.MCPEventSubscription) error {
+	if err := db.ValidateMCPEventSubscription(s); err != nil {
 		return err
 	}
 	return a.Transact(ctx, func(tx *sql.Tx) error {
@@ -427,7 +431,7 @@ func (a MCPEventSQL) Import(ctx context.Context, s MCPEventSubscription) error {
 	})
 }
 
-func mcpEventUpsertTx(ctx context.Context, tx *sql.Tx, s MCPEventSubscription) error {
+func mcpEventUpsertTx(ctx context.Context, tx *sql.Tx, s db.MCPEventSubscription) error {
 	cols := strings.Split(strings.ReplaceAll(mcpEventColumns, "\n", ""), ",")
 	sets := make([]string, 0, len(cols)-1)
 	for _, c := range cols[1:] {
@@ -439,56 +443,56 @@ func mcpEventUpsertTx(ctx context.Context, tx *sql.Tx, s MCPEventSubscription) e
 
 // Activate creates the row or replaces the one Expect names, enforcing the
 // active-row quotas in the same transaction.
-func (a MCPEventSQL) Activate(ctx context.Context, in MCPEventActivation) (MCPEventSubscription, error) {
+func (a SQL) Activate(ctx context.Context, in db.MCPEventActivation) (db.MCPEventSubscription, error) {
 	s := in.Subscription
-	if err := ValidateMCPEventSubscription(s); err != nil {
-		return MCPEventSubscription{}, err
+	if err := db.ValidateMCPEventSubscription(s); err != nil {
+		return db.MCPEventSubscription{}, err
 	}
-	if s.State != MCPEventStateActive {
-		return MCPEventSubscription{}, errors.New("mcp event activation needs an active subscription")
+	if s.State != db.MCPEventStateActive {
+		return db.MCPEventSubscription{}, errors.New("mcp event activation needs an active subscription")
 	}
 	if s.Incarnation == "" {
-		return MCPEventSubscription{}, errors.New("mcp event activation needs an incarnation")
+		return db.MCPEventSubscription{}, errors.New("mcp event activation needs an incarnation")
 	}
 	principalMax, daemonMax := in.PrincipalMax, in.DaemonMax
 	if principalMax <= 0 {
-		principalMax = MCPEventPrincipalActiveMax
+		principalMax = db.MCPEventPrincipalActiveMax
 	}
 	if daemonMax <= 0 {
-		daemonMax = MCPEventDaemonActiveMax
+		daemonMax = db.MCPEventDaemonActiveMax
 	}
-	var out MCPEventSubscription
+	var out db.MCPEventSubscription
 	err := a.Transact(ctx, func(tx *sql.Tx) error {
 		if err := a.lockQuota(ctx, tx); err != nil {
 			return err
 		}
 		current, err := mcpEventGetTx(ctx, tx, s.ID)
 		exists := err == nil
-		if err != nil && !errors.Is(err, ErrNotFound) {
+		if err != nil && !errors.Is(err, db.ErrNotFound) {
 			return err
 		}
 		switch {
 		case !exists && in.Expect != nil, exists && in.Expect == nil:
-			return ErrMCPEventConflict
+			return db.ErrMCPEventConflict
 		case exists && (current.Incarnation != in.Expect.Incarnation || current.Generation != in.Expect.Generation || !current.UpdatedAt.Equal(in.Expect.UpdatedAt)):
-			return ErrMCPEventConflict
+			return db.ErrMCPEventConflict
 		}
 		if exists && s.Incarnation != current.Incarnation {
 			return errors.New("mcp event activation keeps the incarnation it replaces")
 		}
-		if !exists || current.State != MCPEventStateActive {
+		if !exists || current.State != db.MCPEventStateActive {
 			var principalCount, daemonCount int
 			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM mcp_event_subscriptions WHERE state='active' AND principal_key=$1`, s.PrincipalKey).Scan(&principalCount); err != nil {
 				return err
 			}
 			if principalCount >= principalMax {
-				return ErrMCPEventQuota{Limit: MCPEventQuotaPrincipal, Max: principalMax}
+				return db.ErrMCPEventQuota{Limit: db.MCPEventQuotaPrincipal, Max: principalMax}
 			}
 			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM mcp_event_subscriptions WHERE state='active'`).Scan(&daemonCount); err != nil {
 				return err
 			}
 			if daemonCount >= daemonMax {
-				return ErrMCPEventQuota{Limit: MCPEventQuotaDaemon, Max: daemonMax}
+				return db.ErrMCPEventQuota{Limit: db.MCPEventQuotaDaemon, Max: daemonMax}
 			}
 		}
 		if exists {
@@ -506,7 +510,7 @@ func (a MCPEventSQL) Activate(ctx context.Context, in MCPEventActivation) (MCPEv
 		return err
 	})
 	if err != nil {
-		return MCPEventSubscription{}, err
+		return db.MCPEventSubscription{}, err
 	}
 	return out, nil
 }
@@ -514,7 +518,7 @@ func (a MCPEventSQL) Activate(ctx context.Context, in MCPEventActivation) (MCPEv
 // mcpEventWriteActivationTx inserts a new row, or replaces the row expect
 // names only while its incarnation, generation and update time still match.
 // A write committed after the caller's read is never overwritten.
-func mcpEventWriteActivationTx(ctx context.Context, tx *sql.Tx, s MCPEventSubscription, expect *MCPEventExpect) error {
+func mcpEventWriteActivationTx(ctx context.Context, tx *sql.Tx, s db.MCPEventSubscription, expect *db.MCPEventExpect) error {
 	cols := strings.Split(strings.ReplaceAll(mcpEventColumns, "\n", ""), ",")
 	args := mcpEventInsertArgs(s)
 	var res sql.Result
@@ -535,7 +539,7 @@ func mcpEventWriteActivationTx(ctx context.Context, tx *sql.Tx, s MCPEventSubscr
 	if n, err := res.RowsAffected(); err != nil {
 		return err
 	} else if n != 1 {
-		return ErrMCPEventConflict
+		return db.ErrMCPEventConflict
 	}
 	return nil
 }
@@ -557,20 +561,20 @@ func (b *mcpEventSetter) set(column string, v any) {
 
 func (b *mcpEventSetter) raw(expr string) { b.parts = append(b.parts, expr) }
 
-func (a MCPEventSQL) missingOrConflict(ctx context.Context, id string) error {
+func (a SQL) missingOrConflict(ctx context.Context, id string) error {
 	var one int
 	err := a.Query.QueryRowContext(ctx, `SELECT 1 FROM mcp_event_subscriptions WHERE id=$1`, id).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
-		return ErrNotFound
+		return db.ErrNotFound
 	}
 	if err != nil {
 		return err
 	}
-	return ErrMCPEventConflict
+	return db.ErrMCPEventConflict
 }
 
 // Refresh updates TTL, actor, secret columns and gap flag of an active row.
-func (a MCPEventSQL) Refresh(ctx context.Context, in MCPEventRefresh) (MCPEventSubscription, error) {
+func (a SQL) Refresh(ctx context.Context, in db.MCPEventRefresh) (db.MCPEventSubscription, error) {
 	var b mcpEventSetter
 	b.set("expires_at", mcpEventTimePtr(in.ExpiresAt))
 	if in.Actor != "" {
@@ -578,7 +582,7 @@ func (a MCPEventSQL) Refresh(ctx context.Context, in MCPEventRefresh) (MCPEventS
 	}
 	if in.ReplaceSecret {
 		if len(in.SecretEnc) == 0 {
-			return MCPEventSubscription{}, errors.New("mcp event refresh needs a secret to replace")
+			return db.MCPEventSubscription{}, errors.New("mcp event refresh needs a secret to replace")
 		}
 		b.set("secret_enc", in.SecretEnc)
 		b.set("previous_secret_enc", mcpEventNullBytes(in.PreviousSecretEnc))
@@ -593,7 +597,7 @@ func (a MCPEventSQL) Refresh(ctx context.Context, in MCPEventRefresh) (MCPEventS
 	if in.ExpectedSecretEnc != nil {
 		where += " AND secret_enc=" + b.arg(in.ExpectedSecretEnc)
 	}
-	var out MCPEventSubscription
+	var out db.MCPEventSubscription
 	var missing error
 	err := a.Transact(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, "UPDATE mcp_event_subscriptions SET "+strings.Join(b.parts, ",")+where, b.args...) //nolint:gosec // Setter emits fixed column names and placeholders; all values are bound.
@@ -603,22 +607,22 @@ func (a MCPEventSQL) Refresh(ctx context.Context, in MCPEventRefresh) (MCPEventS
 		if n, err := res.RowsAffected(); err != nil {
 			return err
 		} else if n == 0 {
-			missing = ErrMCPEventConflict
+			missing = db.ErrMCPEventConflict
 			return nil
 		}
 		out, err = mcpEventGetTx(ctx, tx, in.ID)
 		return err
 	})
 	if err != nil {
-		return MCPEventSubscription{}, err
+		return db.MCPEventSubscription{}, err
 	}
 	if missing != nil {
-		return MCPEventSubscription{}, a.missingOrConflict(ctx, in.ID)
+		return db.MCPEventSubscription{}, a.missingOrConflict(ctx, in.ID)
 	}
 	return out, nil
 }
 
-func (a MCPEventSQL) execOne(ctx context.Context, query string, args ...any) (bool, error) {
+func (a SQL) execOne(ctx context.Context, query string, args ...any) (bool, error) {
 	var matched bool
 	err := a.Transact(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, query, args...)
@@ -633,7 +637,7 @@ func (a MCPEventSQL) execOne(ctx context.Context, query string, args ...any) (bo
 }
 
 // Claim acquires the delivery claim with a conditional update.
-func (a MCPEventSQL) Claim(ctx context.Context, in MCPEventClaim) (bool, error) {
+func (a SQL) Claim(ctx context.Context, in db.MCPEventClaim) (bool, error) {
 	if in.Token == "" {
 		return false, errors.New("mcp event claim needs a token")
 	}
@@ -646,7 +650,7 @@ AND (next_attempt_at IS NULL OR next_attempt_at <= $7)`,
 }
 
 // Renew extends a claim the caller still holds.
-func (a MCPEventSQL) Renew(ctx context.Context, id, incarnation string, generation int64, token string, until time.Time) (bool, error) {
+func (a SQL) Renew(ctx context.Context, id, incarnation string, generation int64, token string, until time.Time) (bool, error) {
 	if token == "" {
 		return false, errors.New("mcp event claim renewal needs a token")
 	}
@@ -655,7 +659,7 @@ func (a MCPEventSQL) Renew(ctx context.Context, id, incarnation string, generati
 }
 
 // UpdateDelivery applies one delivery-state transition fenced by the claim.
-func (a MCPEventSQL) UpdateDelivery(ctx context.Context, in MCPEventDeliveryUpdate) (bool, error) {
+func (a SQL) UpdateDelivery(ctx context.Context, in db.MCPEventDeliveryUpdate) (bool, error) {
 	if in.ID == "" || in.Incarnation == "" || in.ClaimToken == "" {
 		return false, errors.New("mcp event delivery update needs an id, incarnation and claim token")
 	}
@@ -674,7 +678,7 @@ func (a MCPEventSQL) UpdateDelivery(ctx context.Context, in MCPEventDeliveryUpda
 	if in.Pending != nil {
 		p := in.Pending
 		switch p.Kind {
-		case MCPEventPendingEvent, MCPEventPendingTerminated:
+		case db.MCPEventPendingEvent, db.MCPEventPendingTerminated:
 		default:
 			return false, fmt.Errorf("mcp event pending kind %q is not recognized", p.Kind)
 		}
@@ -770,30 +774,30 @@ func (a MCPEventSQL) UpdateDelivery(ctx context.Context, in MCPEventDeliveryUpda
 }
 
 // End ends an active row outside a claim. Ending an ended row changes nothing.
-func (a MCPEventSQL) End(ctx context.Context, in MCPEventEnd) (MCPEventSubscription, error) {
+func (a SQL) End(ctx context.Context, in db.MCPEventEnd) (db.MCPEventSubscription, error) {
 	if in.ID == "" || in.Reason == "" {
-		return MCPEventSubscription{}, errors.New("mcp event end needs an id and reason")
+		return db.MCPEventSubscription{}, errors.New("mcp event end needs an id and reason")
 	}
 	if p := in.Terminated; p != nil {
-		if p.Kind != MCPEventPendingTerminated || p.MessageID == "" || len(p.Body) == 0 {
-			return MCPEventSubscription{}, errors.New("mcp event end control must be a terminated delivery with a message id and body")
+		if p.Kind != db.MCPEventPendingTerminated || p.MessageID == "" || len(p.Body) == 0 {
+			return db.MCPEventSubscription{}, errors.New("mcp event end control must be a terminated delivery with a message id and body")
 		}
 	}
-	var out MCPEventSubscription
+	var out db.MCPEventSubscription
 	err := a.Transact(ctx, func(tx *sql.Tx) error {
 		current, err := mcpEventGetTx(ctx, tx, in.ID)
 		if err != nil {
 			return err
 		}
 		if in.Incarnation != "" && in.Incarnation != current.Incarnation {
-			return ErrMCPEventConflict
+			return db.ErrMCPEventConflict
 		}
-		if current.State != MCPEventStateActive {
+		if current.State != db.MCPEventStateActive {
 			out = current
 			return nil
 		}
 		if in.Actor != nil && current.Actor != *in.Actor {
-			return ErrMCPEventConflict
+			return db.ErrMCPEventConflict
 		}
 		var b mcpEventSetter
 		b.raw("state='ended'")
@@ -834,8 +838,8 @@ func (a MCPEventSQL) End(ctx context.Context, in MCPEventEnd) (MCPEventSubscript
 			if err != nil {
 				return err
 			}
-			if latest.Incarnation != current.Incarnation || latest.State == MCPEventStateActive {
-				return ErrMCPEventConflict
+			if latest.Incarnation != current.Incarnation || latest.State == db.MCPEventStateActive {
+				return db.ErrMCPEventConflict
 			}
 			out = latest
 			return nil
@@ -844,7 +848,7 @@ func (a MCPEventSQL) End(ctx context.Context, in MCPEventEnd) (MCPEventSubscript
 		return err
 	})
 	if err != nil {
-		return MCPEventSubscription{}, err
+		return db.MCPEventSubscription{}, err
 	}
 	return out, nil
 }
@@ -853,7 +857,7 @@ func (a MCPEventSQL) End(ctx context.Context, in MCPEventEnd) (MCPEventSubscript
 // backoff or claims. The expiry predicate is checked by the write itself so a
 // concurrent refresh that extends the TTL wins safely. Bumping generation and
 // clearing claims fence workers that still hold the expired grant's snapshot.
-func (a MCPEventSQL) Expire(ctx context.Context, now time.Time) (int, error) {
+func (a SQL) Expire(ctx context.Context, now time.Time) (int, error) {
 	var expired int
 	err := a.Transact(ctx, func(tx *sql.Tx) error {
 		expired = 0
@@ -884,15 +888,15 @@ type mcpEventEndedRef struct {
 // Prune deletes ended rows past retention, then enforces the per-principal and
 // per-daemon ended-row caps oldest first. A row with a pending control is
 // never deleted.
-func (a MCPEventSQL) Prune(ctx context.Context, now time.Time, caps MCPEventRetention) (int, error) {
+func (a SQL) Prune(ctx context.Context, now time.Time, caps db.MCPEventRetention) (int, error) {
 	if caps.MaxAge <= 0 {
-		caps.MaxAge = MCPEventEndedRetention
+		caps.MaxAge = db.MCPEventEndedRetention
 	}
 	if caps.PerPrincipal <= 0 {
-		caps.PerPrincipal = MCPEventEndedPrincipalMax
+		caps.PerPrincipal = db.MCPEventEndedPrincipalMax
 	}
 	if caps.Daemon <= 0 {
-		caps.Daemon = MCPEventEndedDaemonMax
+		caps.Daemon = db.MCPEventEndedDaemonMax
 	}
 	removed := 0
 	err := a.Transact(ctx, func(tx *sql.Tx) error {
@@ -959,9 +963,9 @@ func (a MCPEventSQL) Prune(ctx context.Context, now time.Time, caps MCPEventRete
 }
 
 // KeyCheck reads the events key check value.
-func (a MCPEventSQL) KeyCheck(ctx context.Context) (string, bool, error) {
+func (a SQL) KeyCheck(ctx context.Context) (string, bool, error) {
 	var value string
-	err := a.Query.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, MetaKeyMCPEventsKeyCheck).Scan(&value)
+	err := a.Query.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, db.MetaKeyMCPEventsKeyCheck).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -973,16 +977,16 @@ func (a MCPEventSQL) KeyCheck(ctx context.Context) (string, bool, error) {
 
 // PutKeyCheckIfAbsent stores value unless a value exists, and returns the
 // stored value.
-func (a MCPEventSQL) PutKeyCheckIfAbsent(ctx context.Context, value string) (string, error) {
+func (a SQL) PutKeyCheckIfAbsent(ctx context.Context, value string) (string, error) {
 	if value == "" {
 		return "", errors.New("mcp events key check value is required")
 	}
 	var stored string
 	err := a.Transact(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO NOTHING`, MetaKeyMCPEventsKeyCheck, value); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO NOTHING`, db.MetaKeyMCPEventsKeyCheck, value); err != nil {
 			return err
 		}
-		return tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, MetaKeyMCPEventsKeyCheck).Scan(&stored)
+		return tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, db.MetaKeyMCPEventsKeyCheck).Scan(&stored)
 	})
 	return stored, err
 }
