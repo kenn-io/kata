@@ -40,8 +40,8 @@ func RunRelayIngressAtomicity(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	commentUID, err := uid.New()
 	require.NoError(t, err)
-	created := newRemoteEvent(t, project, &issueUID, "issue.created", "source-assistant", leaf, 300, IssueDocument(t, issueUID, jsontext.Value(`{"uid":"`+issueUID+`","title":"Relayed source task","body":"source body","author":"source-assistant","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`)))
-	commented := newRemoteEvent(t, project, &issueUID, "issue.commented", "comment-assistant", leaf, 301, jsontext.Value(`{"comment_uid":"`+commentUID+`","author":"comment-assistant","teammate":"reviewer","body":"Original comment","created_at":"2026-05-23T12:01:00.000Z"}`))
+	created := NewRemoteEvent(t, project, &issueUID, "issue.created", "source-assistant", leaf, 300, IssueDocument(t, issueUID, jsontext.Value(`{"uid":"`+issueUID+`","title":"Relayed source task","body":"source body","author":"source-assistant","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`)))
+	commented := NewRemoteEvent(t, project, &issueUID, "issue.commented", "comment-assistant", leaf, 301, jsontext.Value(`{"comment_uid":"`+commentUID+`","author":"comment-assistant","teammate":"reviewer","body":"Original comment","created_at":"2026-05-23T12:01:00.000Z"}`))
 	seal := func(event db.RemoteEvent, sequence int64) db.RelayEnvelope {
 		body, err := db.EncodeRelaySourceEvent(event)
 		require.NoError(t, err)
@@ -116,7 +116,7 @@ func RunRelayIngressAtomicity(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	failedUID, err := uid.New()
 	require.NoError(t, err)
-	failed := newRemoteEvent(t, project, &failedUID, "issue.created", "assistant", leaf, 302, IssueDocument(t, failedUID, jsontext.Value(`{"uid":"`+failedUID+`","title":"Must roll back","author":"assistant","metadata":{}}`)))
+	failed := NewRemoteEvent(t, project, &failedUID, "issue.created", "assistant", leaf, 302, IssueDocument(t, failedUID, jsontext.Value(`{"uid":"`+failedUID+`","title":"Must roll back","author":"assistant","metadata":{}}`)))
 	failedBatch := db.RelayBatch{Stream: db.RelayStreamEvent, After: 40, Envelopes: []db.RelayEnvelope{seal(failed, 51)}}
 	_, err = store.AcceptRelayDeliveries(db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: wrongPrivate}, "company-member"), grant.Enrollment.RelayBindingUID, failedBatch)
 	require.Error(t, err)
@@ -199,7 +199,7 @@ func RunRelayIngressRejectsCrossProjectLinks(t *testing.T, store db.Storage) {
 				relatedUID = &peerUID
 				payload = jsontext.Value(`{"issue_uid":"` + source.UID + `","from_uid":"` + source.UID + `","to_uid":"` + peerUID + `","type":"blocks"}`)
 			}
-			event := newRemoteEvent(t, project, &sourceUID, eventType, "relay-member", leafInstanceUID, 500, payload)
+			event := NewRemoteEvent(t, project, &sourceUID, eventType, "relay-member", leafInstanceUID, 500, payload)
 			event.RelatedIssueUID = relatedUID
 			event.ContentHash = remoteEventHash(t, event)
 			body, err := db.EncodeRelaySourceEvent(event)
@@ -277,7 +277,7 @@ func RunRelayIngressClaimLifecycle(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	issueUID, err := uid.New()
 	require.NoError(t, err)
-	created := newRemoteEvent(t, project, &issueUID, "issue.created", "leaf-member", leafUID, 300,
+	created := NewRemoteEvent(t, project, &issueUID, "issue.created", "leaf-member", leafUID, 300,
 		jsontext.Value(`{"uid":"`+issueUID+`","short_id":"`+strings.ToLower(issueUID[len(issueUID)-4:])+`","title":"Relayed task","body":"","author":"leaf-member","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`))
 	seal := func(enrollment db.FederationEnrollment, senderUID string, event db.RemoteEvent, sequence int64) db.RelayEnvelope {
 		t.Helper()
@@ -312,7 +312,7 @@ func RunRelayIngressClaimLifecycle(t *testing.T, store db.Storage) {
 		ClaimKind: "hard", Now: time.Now().UTC(),
 	})
 	require.NoError(t, err)
-	closed := newRemoteEvent(t, project, &issueUID, "issue.closed", "leaf-member", leafUID, 301,
+	closed := NewRemoteEvent(t, project, &issueUID, "issue.closed", "leaf-member", leafUID, 301,
 		jsontext.Value(`{"issue_uid":"`+issueUID+`","reason":"done","closed_at":"2026-05-23T12:01:00.000Z"}`))
 	closedAcceptance := accept(grant.Enrollment, peerUID, closed, 2, 1)
 	closedTypes := map[string]bool{}
@@ -347,7 +347,7 @@ func RunRelayIngressClaimLifecycle(t *testing.T, store db.Storage) {
 	})
 	require.NoError(t, err)
 
-	updated := newRemoteEvent(t, project, &issueUID, "issue.updated", "leaf-member", leafUID, 302,
+	updated := NewRemoteEvent(t, project, &issueUID, "issue.updated", "leaf-member", leafUID, 302,
 		jsontext.Value(`{"issue_uid":"`+issueUID+`","title":"Offline update"}`))
 	updatedAcceptance := accept(grant.Enrollment, peerUID, updated, 3, 2)
 	updatedTypes := map[string]bool{}
@@ -380,7 +380,7 @@ func RunRelayIngressClaimLifecycle(t *testing.T, store db.Storage) {
 		ClaimKind: "hard", Now: time.Now().UTC(),
 	})
 	require.NoError(t, err)
-	validRelayUpdate := newRemoteEvent(t, project, &issueUID, "issue.updated", "leaf-member", leafUID, 303,
+	validRelayUpdate := NewRemoteEvent(t, project, &issueUID, "issue.updated", "leaf-member", leafUID, 303,
 		jsontext.Value(`{"issue_uid":"`+issueUID+`","title":"Valid relayed update"}`))
 	validRelayAcceptance := accept(grant.Enrollment, peerUID, validRelayUpdate, 4, 3)
 	for _, event := range validRelayAcceptance.InsertedEvents {
@@ -431,9 +431,9 @@ func runRelayIngressDuplicateClosePreservesLease(t *testing.T, store db.Storage)
 	require.NoError(t, err)
 	issueUID, err := uid.New()
 	require.NoError(t, err)
-	created := newRemoteEvent(t, project, &issueUID, "issue.created", "leaf-member", leafUID, 410,
+	created := NewRemoteEvent(t, project, &issueUID, "issue.created", "leaf-member", leafUID, 410,
 		jsontext.Value(`{"uid":"`+issueUID+`","short_id":"`+strings.ToLower(issueUID[len(issueUID)-4:])+`","title":"Duplicate close task","body":"","author":"leaf-member","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`))
-	closed := newRemoteEvent(t, project, &issueUID, "issue.closed", "leaf-member", leafUID, 411,
+	closed := NewRemoteEvent(t, project, &issueUID, "issue.closed", "leaf-member", leafUID, 411,
 		jsontext.Value(`{"issue_uid":"`+issueUID+`","reason":"done","closed_at":"2026-05-23T12:01:00.000Z"}`))
 	seal := func(enrollment db.FederationEnrollment, senderUID string, event db.RemoteEvent, sequence int64) db.RelayEnvelope {
 		t.Helper()

@@ -38,7 +38,7 @@ func checkFederatedParentWithoutReferenceController(t *testing.T, store db.Stora
 	require.NoError(t, err)
 	payload, err := json.Marshal(map[string]string{"type": "parent", "from_uid": child.UID, "to_uid": queued.UID})
 	require.NoError(t, err)
-	stale := newRemoteEvent(t, route, &child.UID, "issue.unlinked", "worker", origin, linkEvent.HLCPhysicalMS-1, payload)
+	stale := NewRemoteEvent(t, route, &child.UID, "issue.unlinked", "worker", origin, linkEvent.HLCPhysicalMS-1, payload)
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: route.ID, SpokeInstanceUID: origin, BoundActor: "worker", FederationEnrollmentID: grant.Enrollment.ID, EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 2, Event: stale}}})
 	require.ErrorIs(t, err, db.ErrFederationIngestValidation)
 	require.ErrorContains(t, err, "no longer has")
@@ -91,13 +91,13 @@ func checkFederatedFreshCurrentProjectAuthority(t *testing.T, store db.Storage) 
 			}
 			payload, err := json.Marshal(map[string]any{"uid": issue.UID, "title": "Fresh former-project update"})
 			require.NoError(t, err)
-			event := newRemoteEvent(t, source, &issue.UID, "issue.updated", "worker", origin, time.Now().Add(time.Hour).UnixMilli(), jsontext.Value(payload))
+			event := NewRemoteEvent(t, source, &issue.UID, "issue.updated", "worker", origin, time.Now().Add(time.Hour).UnixMilli(), jsontext.Value(payload))
 			if kind == "link-peer" {
 				primary, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "Source primary", Author: "worker"})
 				require.NoError(t, err)
 				payload, err = json.Marshal(map[string]any{"from_uid": primary.UID, "to_uid": issue.UID, "type": "related"})
 				require.NoError(t, err)
-				event = newRemoteEvent(t, source, &primary.UID, "issue.linked", "worker", origin, time.Now().Add(time.Hour).UnixMilli(), jsontext.Value(payload))
+				event = NewRemoteEvent(t, source, &primary.UID, "issue.linked", "worker", origin, time.Now().Add(time.Hour).UnixMilli(), jsontext.Value(payload))
 				event.RelatedIssueUID = &issue.UID
 				event.ContentHash, err = db.RemoteEventContentHash(event)
 				require.NoError(t, err)
@@ -182,13 +182,13 @@ func checkFederatedReferenceBatchAuthority(t *testing.T, store db.Storage) error
 	at := move.HLCPhysicalMS
 	payload, err := json.Marshal(map[string]string{"parent_set_uid": peer.UID, "updated_at": time.UnixMilli(at).UTC().Format(time.RFC3339Nano)})
 	require.NoError(t, err)
-	link := newRemoteEvent(t, route, &child.UID, "issue.links_changed", "worker", origin, at, payload)
+	link := NewRemoteEvent(t, route, &child.UID, "issue.links_changed", "worker", origin, at, payload)
 	// The route retains history for the delayed edit after the issue moves away.
 	delayed, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: route.ID, Title: "Former route issue", Author: "worker"})
 	require.NoError(t, err)
 	_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: delayed.ID, FromProjectID: route.ID, ToProjectID: source.ID, IfMatchRev: delayed.Revision, Actor: "worker"})
 	require.NoError(t, err)
-	edit := newRemoteEvent(t, route, &delayed.UID, "issue.updated", "worker", origin, at+1, jsontext.Value(`{"title":"Delayed edit"}`))
+	edit := NewRemoteEvent(t, route, &delayed.UID, "issue.updated", "worker", origin, at+1, jsontext.Value(`{"title":"Delayed edit"}`))
 	params := db.FederationIngestParams{ProjectID: route.ID, FederationEnrollmentID: routeGrant.Enrollment.ID, SpokeInstanceUID: origin, BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, MoveSourceEnrollmentIDs: map[string]int64{source.UID: peerGrant.Enrollment.ID}, AuthorizeReference: func(_ context.Context, _ db.Transaction, grant db.FederationEnrollment, project db.Project) error {
 		require.Equal(t, peerGrant.Enrollment.ID, grant.ID)
 		require.Equal(t, source.UID, project.UID)
@@ -216,7 +216,7 @@ func checkFederatedReferenceBatchAuthority(t *testing.T, store db.Storage) error
 	require.NoError(t, err)
 	directPayload, err := json.Marshal(map[string]string{"from_uid": directChild.UID, "to_uid": peer.UID, "type": "parent"})
 	require.NoError(t, err)
-	direct := newRemoteEvent(t, route, &directChild.UID, "issue.linked", "worker", origin, at+1, directPayload)
+	direct := NewRemoteEvent(t, route, &directChild.UID, "issue.linked", "worker", origin, at+1, directPayload)
 	direct.RelatedIssueUID = &peer.UID
 	direct.ContentHash, err = db.RemoteEventContentHash(direct)
 	require.NoError(t, err)
@@ -231,7 +231,7 @@ func checkFederatedReferenceBatchAuthority(t *testing.T, store db.Storage) error
 	require.NoError(t, err)
 	forgedPayload, err := json.Marshal(map[string]string{"from_uid": peerChild.UID, "to_uid": directChild.UID, "type": "parent"})
 	require.NoError(t, err)
-	forged := newRemoteEvent(t, route, &directChild.UID, "issue.linked", "worker", origin, at+2, forgedPayload)
+	forged := NewRemoteEvent(t, route, &directChild.UID, "issue.linked", "worker", origin, at+2, forgedPayload)
 	forged.RelatedIssueUID = &peerChild.UID
 	forged.ContentHash, err = db.RemoteEventContentHash(forged)
 	require.NoError(t, err)
@@ -249,7 +249,7 @@ func checkFederatedReferenceBatchAuthority(t *testing.T, store db.Storage) error
 	parentUnlink, err := json.Marshal(map[string]string{"from_uid": directChild.UID, "to_uid": peerChild.UID, "link_from_uid": peerChild.UID, "link_to_uid": directChild.UID, "type": "parent"})
 	require.NoError(t, err)
 	// The unlink must follow the local link even when setup takes over a second.
-	params.Events = []db.FederationIngestEvent{{SourceEventID: 3, Event: newRemoteEvent(t, route, &directChild.UID, "issue.unlinked", "worker", origin, localLinkEvent.HLCPhysicalMS+1, parentUnlink)}}
+	params.Events = []db.FederationIngestEvent{{SourceEventID: 3, Event: NewRemoteEvent(t, route, &directChild.UID, "issue.unlinked", "worker", origin, localLinkEvent.HLCPhysicalMS+1, parentUnlink)}}
 	_, err = store.IngestFederationEvents(ctx, params)
 	require.NoError(t, err)
 	_, err = store.ParentOf(ctx, peerChild.ID)
@@ -258,7 +258,7 @@ func checkFederatedReferenceBatchAuthority(t *testing.T, store db.Storage) error
 	// Both operations name the same peer and allow reference approval.
 	mixedChild, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: route.ID, Title: "Mixed child", Author: "worker"})
 	require.NoError(t, err)
-	params.Events = []db.FederationIngestEvent{{SourceEventID: 3, Event: newRemoteEvent(t, route, &mixedChild.UID, "issue.links_changed", "worker", origin, at+1, payload)}}
+	params.Events = []db.FederationIngestEvent{{SourceEventID: 3, Event: NewRemoteEvent(t, route, &mixedChild.UID, "issue.links_changed", "worker", origin, at+1, payload)}}
 	_, err = store.IngestFederationEvents(ctx, params)
 	require.NoError(t, err)
 	parent, err = store.ParentOf(ctx, mixedChild.ID)
@@ -266,7 +266,7 @@ func checkFederatedReferenceBatchAuthority(t *testing.T, store db.Storage) error
 	require.Equal(t, peer.ID, parent.ToIssueID)
 	combinedPayload, err := json.Marshal(map[string]any{"parent_removed_uid": peer.UID, "related_added_uids": []string{peer.UID}})
 	require.NoError(t, err)
-	combined := newRemoteEvent(t, route, &mixedChild.UID, "issue.links_changed", "worker", origin, at+2, combinedPayload)
+	combined := NewRemoteEvent(t, route, &mixedChild.UID, "issue.links_changed", "worker", origin, at+2, combinedPayload)
 	params.Events = []db.FederationIngestEvent{{SourceEventID: 3, Event: combined}}
 	_, err = store.IngestFederationEvents(ctx, params)
 	require.NoError(t, err)
@@ -279,7 +279,7 @@ func checkFederatedReferenceBatchAuthority(t *testing.T, store db.Storage) error
 	require.NoError(t, err)
 	setSecond, err := json.Marshal(map[string]string{"parent_set_uid": second.UID})
 	require.NoError(t, err)
-	replacement := newRemoteEvent(t, route, &child.UID, "issue.links_changed", "worker", origin, at+3, setSecond)
+	replacement := NewRemoteEvent(t, route, &child.UID, "issue.links_changed", "worker", origin, at+3, setSecond)
 	params.Events = []db.FederationIngestEvent{{SourceEventID: 4, Event: replacement}}
 	before, err = store.MaxEventID(ctx)
 	require.NoError(t, err)
@@ -297,8 +297,8 @@ func checkFederatedReferenceBatchAuthority(t *testing.T, store db.Storage) error
 	// Two queued sets for a previously unparented child also displace a parent.
 	other, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: route.ID, Title: "Other child", Author: "worker"})
 	require.NoError(t, err)
-	firstSet := newRemoteEvent(t, route, &other.UID, "issue.links_changed", "worker", origin, at+4, payload)
-	lastSet := newRemoteEvent(t, route, &other.UID, "issue.links_changed", "worker", origin, at+5, setSecond)
+	firstSet := NewRemoteEvent(t, route, &other.UID, "issue.links_changed", "worker", origin, at+4, payload)
+	lastSet := NewRemoteEvent(t, route, &other.UID, "issue.links_changed", "worker", origin, at+5, setSecond)
 	params.Events = []db.FederationIngestEvent{{SourceEventID: 4, Event: firstSet}, {SourceEventID: 5, Event: lastSet}}
 	_, err = store.IngestFederationEvents(ctx, params)
 	require.ErrorIs(t, err, db.ErrFederationMoveSourceUnauthorized)
@@ -312,8 +312,8 @@ func checkFederatedReferenceBatchAuthority(t *testing.T, store db.Storage) error
 	clearLocal, err := json.Marshal(map[string]any{"parent_removed_uid": other.UID, "related_added_uids": []string{peer.UID}})
 	require.NoError(t, err)
 	params.Events = []db.FederationIngestEvent{
-		{SourceEventID: 4, Event: newRemoteEvent(t, route, &child.UID, "issue.links_changed", "worker", origin, at+6, setLocal)},
-		{SourceEventID: 5, Event: newRemoteEvent(t, route, &child.UID, "issue.links_changed", "worker", origin, at+7, clearLocal)},
+		{SourceEventID: 4, Event: NewRemoteEvent(t, route, &child.UID, "issue.links_changed", "worker", origin, at+6, setLocal)},
+		{SourceEventID: 5, Event: NewRemoteEvent(t, route, &child.UID, "issue.links_changed", "worker", origin, at+7, clearLocal)},
 	}
 	_, err = store.IngestFederationEvents(ctx, params)
 	require.ErrorIs(t, err, db.ErrFederationMoveSourceUnauthorized)
@@ -323,7 +323,7 @@ func checkFederatedReferenceBatchAuthority(t *testing.T, store db.Storage) error
 	t.Run("combined-parent-and-blocks-removal", func(t *testing.T) {
 		payload, err := json.Marshal(map[string]any{"parent_removed_uid": peer.UID, "blocks_removed_uids": []string{peer.UID}})
 		require.NoError(t, err)
-		params.Events = []db.FederationIngestEvent{{SourceEventID: 4, Event: newRemoteEvent(t, route, &child.UID, "issue.links_changed", "worker", origin, at+7, payload)}}
+		params.Events = []db.FederationIngestEvent{{SourceEventID: 4, Event: NewRemoteEvent(t, route, &child.UID, "issue.links_changed", "worker", origin, at+7, payload)}}
 		_, err = store.IngestFederationEvents(ctx, params)
 		require.ErrorIs(t, err, db.ErrFederationMoveSourceUnauthorized)
 		parent, err := store.ParentOf(ctx, child.ID)
@@ -333,7 +333,7 @@ func checkFederatedReferenceBatchAuthority(t *testing.T, store db.Storage) error
 	// A reference proof for a peer does not authorize removing a blocks link.
 	blocksUnlink, err := json.Marshal(map[string]string{"from_uid": child.UID, "to_uid": peer.UID, "link_from_uid": child.UID, "link_to_uid": peer.UID, "type": "blocks"})
 	require.NoError(t, err)
-	params.Events = []db.FederationIngestEvent{{SourceEventID: 4, Event: newRemoteEvent(t, route, &child.UID, "issue.unlinked", "worker", origin, at+7, blocksUnlink)}}
+	params.Events = []db.FederationIngestEvent{{SourceEventID: 4, Event: NewRemoteEvent(t, route, &child.UID, "issue.unlinked", "worker", origin, at+7, blocksUnlink)}}
 	_, err = store.IngestFederationEvents(ctx, params)
 	require.ErrorIs(t, err, db.ErrFederationMoveSourceUnauthorized)
 	unlinked, err := json.Marshal(map[string]string{"from_uid": child.UID, "to_uid": peer.UID, "link_from_uid": child.UID, "link_to_uid": peer.UID, "type": "parent"})
@@ -341,8 +341,8 @@ func checkFederatedReferenceBatchAuthority(t *testing.T, store db.Storage) error
 	linked, err := json.Marshal(map[string]string{"from_uid": child.UID, "to_uid": second.UID, "type": "parent"})
 	require.NoError(t, err)
 	params.Events = []db.FederationIngestEvent{
-		{SourceEventID: 7, Event: newRemoteEvent(t, route, &child.UID, "issue.unlinked", "worker", origin, at+9, unlinked)},
-		{SourceEventID: 8, Event: newRemoteEvent(t, route, &child.UID, "issue.linked", "worker", origin, at+10, linked)},
+		{SourceEventID: 7, Event: NewRemoteEvent(t, route, &child.UID, "issue.unlinked", "worker", origin, at+9, unlinked)},
+		{SourceEventID: 8, Event: NewRemoteEvent(t, route, &child.UID, "issue.linked", "worker", origin, at+10, linked)},
 	}
 	_, err = store.IngestFederationEvents(ctx, params)
 	require.NoError(t, err)
@@ -380,9 +380,9 @@ func checkFederatedPartialNotEnrolledIngest(t *testing.T, store db.Storage) erro
 	at := time.Now().Add(time.Hour).UnixMilli()
 
 	// Mixed batch: [before, stuck, after] accepts before and after while refusing stuck.
-	beforeEv := newRemoteEvent(t, source, &stayingA.UID, "issue.updated", "worker", origin, at+1, jsontext.Value(`{"title":"Staying A updated"}`))
-	stuckEv := newRemoteEvent(t, source, &moved.UID, "issue.updated", "worker", origin, at+2, jsontext.Value(`{"title":"Should stay refused"}`))
-	afterEv := newRemoteEvent(t, source, &stayingB.UID, "issue.updated", "worker", origin, at+3, jsontext.Value(`{"title":"Staying B updated"}`))
+	beforeEv := NewRemoteEvent(t, source, &stayingA.UID, "issue.updated", "worker", origin, at+1, jsontext.Value(`{"title":"Staying A updated"}`))
+	stuckEv := NewRemoteEvent(t, source, &moved.UID, "issue.updated", "worker", origin, at+2, jsontext.Value(`{"title":"Should stay refused"}`))
+	afterEv := NewRemoteEvent(t, source, &stayingB.UID, "issue.updated", "worker", origin, at+3, jsontext.Value(`{"title":"Staying B updated"}`))
 	baseParams := db.FederationIngestParams{
 		ProjectID:               source.ID,
 		FederationEnrollmentID:  grant.Enrollment.ID,
@@ -419,7 +419,7 @@ func checkFederatedPartialNotEnrolledIngest(t *testing.T, store db.Storage) erro
 
 	// All-refused batch returns 0 accepted, 0 cursor, and lists every refused event when opted in,
 	// and returns FederationProjectNotEnrolledError when AllowPartialNotEnrolled is false.
-	stuck2 := newRemoteEvent(t, source, &moved.UID, "issue.updated", "worker", origin, at+4, jsontext.Value(`{"title":"Second stuck"}`))
+	stuck2 := NewRemoteEvent(t, source, &moved.UID, "issue.updated", "worker", origin, at+4, jsontext.Value(`{"title":"Second stuck"}`))
 	params = baseParams
 	params.Events = []db.FederationIngestEvent{
 		{SourceEventID: 20, Event: stuckEv},
@@ -443,13 +443,13 @@ func checkFederatedPartialNotEnrolledIngest(t *testing.T, store db.Storage) erro
 	require.Equal(t, moved.UID, notEnrolled.IssueUID)
 
 	// Close history must fail the whole upload even when partial acceptance is requested.
-	snapshot := newRemoteEvent(t, source, &moved.UID, "issue.close_history", "worker", origin, at+4, adoption.HistoryPayload(t, "worker", at, `{"reason":"done"}`))
+	snapshot := NewRemoteEvent(t, source, &moved.UID, "issue.close_history", "worker", origin, at+4, adoption.HistoryPayload(t, "worker", at, `{"reason":"done"}`))
 	params.Events = []db.FederationIngestEvent{{SourceEventID: 22, Event: snapshot}}
 	_, err = store.IngestFederationEvents(ctx, params)
 	require.ErrorAs(t, err, &notEnrolled)
 
 	// In-batch duplicate of a refused event is refused (not counted as duplicate).
-	okAfterDup := newRemoteEvent(t, source, &stayingA.UID, "issue.updated", "worker", origin, at+5, jsontext.Value(`{"title":"After dup"}`))
+	okAfterDup := NewRemoteEvent(t, source, &stayingA.UID, "issue.updated", "worker", origin, at+5, jsontext.Value(`{"title":"After dup"}`))
 	params = baseParams
 	params.Events = []db.FederationIngestEvent{
 		{SourceEventID: 22, Event: stuckEv},
@@ -473,9 +473,9 @@ func checkFederatedPartialNotEnrolledIngest(t *testing.T, store db.Storage) erro
 		"links":    []map[string]any{{"type": "blocks", "to_issue_uid": moved.UID}},
 	})
 	require.NoError(t, err)
-	createLinked := newRemoteEvent(t, source, &createdUID, "issue.created", "worker", origin, at+6, jsontext.Value(createdPayload))
-	editCreated := newRemoteEvent(t, source, &createdUID, "issue.updated", "worker", origin, at+7, jsontext.Value(`{"title":"Follow-up edit"}`))
-	unrelated := newRemoteEvent(t, source, &stayingB.UID, "issue.updated", "worker", origin, at+8, jsontext.Value(`{"title":"Unrelated after dep"}`))
+	createLinked := NewRemoteEvent(t, source, &createdUID, "issue.created", "worker", origin, at+6, jsontext.Value(createdPayload))
+	editCreated := NewRemoteEvent(t, source, &createdUID, "issue.updated", "worker", origin, at+7, jsontext.Value(`{"title":"Follow-up edit"}`))
+	unrelated := NewRemoteEvent(t, source, &stayingB.UID, "issue.updated", "worker", origin, at+8, jsontext.Value(`{"title":"Unrelated after dep"}`))
 	params = baseParams
 	params.Events = []db.FederationIngestEvent{
 		{SourceEventID: 30, Event: createLinked},
@@ -504,14 +504,14 @@ func checkFederatedPartialNotEnrolledIngest(t *testing.T, store db.Storage) erro
 		"reply_to_uid": movedComment.UID, "reply_kind": "reply",
 	})
 	require.NoError(t, err)
-	replyEv := newRemoteEvent(t, source, &stayingA.UID, "issue.commented", "worker", origin, at+9, jsontext.Value(replyPayload))
+	replyEv := NewRemoteEvent(t, source, &stayingA.UID, "issue.commented", "worker", origin, at+9, jsontext.Value(replyPayload))
 	replyEv.RelatedIssueUID = &moved.UID
 	replyEv.ContentHash, err = db.RemoteEventContentHash(replyEv)
 	require.NoError(t, err)
 	editReplyPayload, err := json.Marshal(map[string]any{"comment_uid": replyCommentUID, "body": "edited reply"})
 	require.NoError(t, err)
-	editReplyEv := newRemoteEvent(t, source, &stayingA.UID, "issue.comment_edited", "worker", origin, at+10, jsontext.Value(editReplyPayload))
-	unrelated2 := newRemoteEvent(t, source, &stayingB.UID, "issue.updated", "worker", origin, at+11, jsontext.Value(`{"title":"Unrelated after reply"}`))
+	editReplyEv := NewRemoteEvent(t, source, &stayingA.UID, "issue.comment_edited", "worker", origin, at+10, jsontext.Value(editReplyPayload))
+	unrelated2 := NewRemoteEvent(t, source, &stayingB.UID, "issue.updated", "worker", origin, at+11, jsontext.Value(`{"title":"Unrelated after reply"}`))
 	params = baseParams
 	params.Events = []db.FederationIngestEvent{
 		{SourceEventID: 40, Event: replyEv},
@@ -561,12 +561,12 @@ func checkFederatedPartialNotEnrolledIngest(t *testing.T, store db.Storage) erro
 		"author": "worker", "status": "open", "created_at": rtCreatedAt, "metadata": map[string]any{},
 	})
 	require.NoError(t, err)
-	rtCreateEv := newRemoteEvent(t, source, &rtUID, "issue.created", "worker", origin, at+100, jsontext.Value(rtCreatePayload))
+	rtCreateEv := NewRemoteEvent(t, source, &rtUID, "issue.created", "worker", origin, at+100, jsontext.Value(rtCreatePayload))
 	rtCommentPayload, err := json.Marshal(map[string]any{
 		"comment_uid": rtCommentUID, "body": "created before refused move", "author": "worker",
 	})
 	require.NoError(t, err)
-	rtCommentEv := newRemoteEvent(t, source, &rtUID, "issue.commented", "worker", origin, at+101, jsontext.Value(rtCommentPayload))
+	rtCommentEv := NewRemoteEvent(t, source, &rtUID, "issue.commented", "worker", origin, at+101, jsontext.Value(rtCommentPayload))
 	rtMovePayload, err := json.Marshal(map[string]any{
 		"issue_uid": rtUID, "from_project_uid": rtPeer.UID, "from_short_id": rtShortID,
 		"to_project_uid": source.UID, "to_short_id": rtShortID, "updated_at": time.UnixMilli(at + 102).UTC().Format(time.RFC3339Nano),
@@ -581,8 +581,8 @@ func checkFederatedPartialNotEnrolledIngest(t *testing.T, store db.Storage) erro
 		},
 	})
 	require.NoError(t, err)
-	rtMoveEv := newRemoteEvent(t, source, &rtUID, "issue.moved", "worker", origin, at+102, jsontext.Value(rtMovePayload))
-	hubBeforeMoveEv := newRemoteEvent(t, source, &hubExistingIssue.UID, "issue.updated", "worker", origin, at+103, jsontext.Value(`{"title":"Hub existing edited before move"}`))
+	rtMoveEv := NewRemoteEvent(t, source, &rtUID, "issue.moved", "worker", origin, at+102, jsontext.Value(rtMovePayload))
+	hubBeforeMoveEv := NewRemoteEvent(t, source, &hubExistingIssue.UID, "issue.updated", "worker", origin, at+103, jsontext.Value(`{"title":"Hub existing edited before move"}`))
 	hubMovePayload, err := json.Marshal(map[string]any{
 		"issue_uid": hubExistingIssue.UID, "from_project_uid": rtPeer.UID, "from_short_id": hubExistingIssue.ShortID,
 		"to_project_uid": source.UID, "to_short_id": hubExistingIssue.ShortID, "updated_at": time.UnixMilli(at + 104).UTC().Format(time.RFC3339Nano),
@@ -596,26 +596,26 @@ func checkFederatedPartialNotEnrolledIngest(t *testing.T, store db.Storage) erro
 		},
 	})
 	require.NoError(t, err)
-	hubMoveEv := newRemoteEvent(t, source, &hubExistingIssue.UID, "issue.moved", "worker", origin, at+104, jsontext.Value(hubMovePayload))
+	hubMoveEv := NewRemoteEvent(t, source, &hubExistingIssue.UID, "issue.moved", "worker", origin, at+104, jsontext.Value(hubMovePayload))
 	replySurvivingPayload, err := json.Marshal(map[string]any{
 		"comment_uid": replySurvivingUID, "body": "reply to surviving comment", "author": "worker",
 		"reply_to_uid": rtCommentUID, "reply_kind": "reply",
 	})
 	require.NoError(t, err)
-	replySurvivingEv := newRemoteEvent(t, source, &stayingA.UID, "issue.commented", "worker", origin, at+105, jsontext.Value(replySurvivingPayload))
+	replySurvivingEv := NewRemoteEvent(t, source, &stayingA.UID, "issue.commented", "worker", origin, at+105, jsontext.Value(replySurvivingPayload))
 	replyHubExistingPayload, err := json.Marshal(map[string]any{
 		"comment_uid": replyHubExistingUID, "body": "reply to hub existing comment", "author": "worker",
 		"reply_to_uid": hubExistingComment.UID, "reply_kind": "reply",
 	})
 	require.NoError(t, err)
-	replyHubExistingEv := newRemoteEvent(t, source, &stayingA.UID, "issue.commented", "worker", origin, at+106, jsontext.Value(replyHubExistingPayload))
+	replyHubExistingEv := NewRemoteEvent(t, source, &stayingA.UID, "issue.commented", "worker", origin, at+106, jsontext.Value(replyHubExistingPayload))
 	replyMoveOnlyPayload, err := json.Marshal(map[string]any{
 		"comment_uid": replyMoveOnlyUID, "body": "reply to move-only comment", "author": "worker",
 		"reply_to_uid": moveOnlyCommentUID, "reply_kind": "reply",
 	})
 	require.NoError(t, err)
-	replyMoveOnlyEv := newRemoteEvent(t, source, &stayingA.UID, "issue.commented", "worker", origin, at+107, jsontext.Value(replyMoveOnlyPayload))
-	rtAfterMoveEv := newRemoteEvent(t, source, &rtUID, "issue.updated", "worker", origin, at+108, jsontext.Value(`{"title":"After refused move"}`))
+	replyMoveOnlyEv := NewRemoteEvent(t, source, &stayingA.UID, "issue.commented", "worker", origin, at+107, jsontext.Value(replyMoveOnlyPayload))
+	rtAfterMoveEv := NewRemoteEvent(t, source, &rtUID, "issue.updated", "worker", origin, at+108, jsontext.Value(`{"title":"After refused move"}`))
 
 	params = baseParams
 	params.MoveSourceEnrollmentIDs = map[string]int64{rtPeer.UID: rtPeerGrant.Enrollment.ID}
@@ -674,8 +674,8 @@ func checkFederatedPartialNotEnrolledIngest(t *testing.T, store db.Storage) erro
 	require.NoError(t, err)
 	displacePayload, err := json.Marshal(map[string]string{"parent_set_uid": newParent.UID})
 	require.NoError(t, err)
-	displaceEv := newRemoteEvent(t, source, &childIssue.UID, "issue.links_changed", "worker", origin, at+11, jsontext.Value(displacePayload))
-	unrelatedAfterDisplace := newRemoteEvent(t, source, &stayingB.UID, "issue.updated", "worker", origin, at+11, jsontext.Value(`{"title":"Unrelated after displace"}`))
+	displaceEv := NewRemoteEvent(t, source, &childIssue.UID, "issue.links_changed", "worker", origin, at+11, jsontext.Value(displacePayload))
+	unrelatedAfterDisplace := NewRemoteEvent(t, source, &stayingB.UID, "issue.updated", "worker", origin, at+11, jsontext.Value(`{"title":"Unrelated after displace"}`))
 	params = baseParams
 	params.MoveSourceEnrollmentIDs = map[string]int64{target.UID: peerGrant.Enrollment.ID}
 	params.AuthorizeReference = func(_ context.Context, _ db.Transaction, _ db.FederationEnrollment, _ db.Project) error {
@@ -708,8 +708,8 @@ func checkFederatedPartialNotEnrolledIngest(t *testing.T, store db.Storage) erro
 	require.NoError(t, err)
 	setLocalParentPayload, err := json.Marshal(map[string]string{"parent_set_uid": newParent.UID})
 	require.NoError(t, err)
-	setMovedParentEv := newRemoteEvent(t, source, &parentlessChild.UID, "issue.links_changed", "worker", origin, at+110, jsontext.Value(setMovedParentPayload))
-	setLocalParentEv := newRemoteEvent(t, source, &parentlessChild.UID, "issue.links_changed", "worker", origin, at+111, jsontext.Value(setLocalParentPayload))
+	setMovedParentEv := NewRemoteEvent(t, source, &parentlessChild.UID, "issue.links_changed", "worker", origin, at+110, jsontext.Value(setMovedParentPayload))
+	setLocalParentEv := NewRemoteEvent(t, source, &parentlessChild.UID, "issue.links_changed", "worker", origin, at+111, jsontext.Value(setLocalParentPayload))
 	params = baseParams
 	params.AuthorizeReference = func(_ context.Context, _ db.Transaction, _ db.FederationEnrollment, _ db.Project) error {
 		return nil
@@ -736,8 +736,8 @@ func checkFederatedPartialNotEnrolledIngest(t *testing.T, store db.Storage) erro
 	require.NoError(t, err)
 	setLocalParentB, err := json.Marshal(map[string]string{"parent_set_uid": stayingB.UID})
 	require.NoError(t, err)
-	displaceHubEv1 := newRemoteEvent(t, source, &childIssue.UID, "issue.links_changed", "worker", origin, at+112, jsontext.Value(setLocalParentA))
-	displaceHubEv2 := newRemoteEvent(t, source, &childIssue.UID, "issue.links_changed", "worker", origin, at+113, jsontext.Value(setLocalParentB))
+	displaceHubEv1 := NewRemoteEvent(t, source, &childIssue.UID, "issue.links_changed", "worker", origin, at+112, jsontext.Value(setLocalParentA))
+	displaceHubEv2 := NewRemoteEvent(t, source, &childIssue.UID, "issue.links_changed", "worker", origin, at+113, jsontext.Value(setLocalParentB))
 	params = baseParams
 	params.MoveSourceEnrollmentIDs = map[string]int64{target.UID: peerGrant.Enrollment.ID}
 	params.AuthorizeReference = func(_ context.Context, _ db.Transaction, _ db.FederationEnrollment, _ db.Project) error {
@@ -776,8 +776,8 @@ func checkFederatedPartialNotEnrolledIngest(t *testing.T, store db.Storage) erro
 		SpokeInstanceUID: origin, ProjectID: &otherTarget.ID, Capabilities: "push,pull", Actor: "worker",
 	})
 	require.NoError(t, err)
-	beforeHard := newRemoteEvent(t, source, &stayingA.UID, "issue.updated", "worker", origin, at+12, jsontext.Value(`{"title":"Must roll back"}`))
-	hardEv := newRemoteEvent(t, source, &otherIssue.UID, "issue.updated", "worker", origin, at+13, jsontext.Value(`{"title":"Host denied"}`))
+	beforeHard := NewRemoteEvent(t, source, &stayingA.UID, "issue.updated", "worker", origin, at+12, jsontext.Value(`{"title":"Must roll back"}`))
+	hardEv := NewRemoteEvent(t, source, &otherIssue.UID, "issue.updated", "worker", origin, at+13, jsontext.Value(`{"title":"Host denied"}`))
 	params = baseParams
 	params.MoveSourceEnrollmentIDs = map[string]int64{otherTarget.UID: otherGrant.Enrollment.ID}
 	params.AuthorizeMove = func(_ context.Context, _ db.Transaction, _ db.FederationEnrollment, project db.Project) error {
@@ -801,7 +801,7 @@ func checkFederatedPartialNotEnrolledIngest(t *testing.T, store db.Storage) erro
 	// issue must still fail validation and roll back the whole batch, while a
 	// valid cron run referencing an unenrolled issue is refused without blocking
 	// unrelated edits.
-	cronJob, _ := nativeFederationDefinitions(t, store, source)
+	cronJob, _ := NativeFederationDefinitions(t, store, source)
 	existingRunUID, err := uid.New()
 	require.NoError(t, err)
 	_, err = store.ObserveCronRun(ctx, db.ObserveCronRun{
@@ -830,8 +830,8 @@ func checkFederatedPartialNotEnrolledIngest(t *testing.T, store db.Storage) erro
 		UpdatedAt:          obsTime,
 	})
 	require.NoError(t, err)
-	badCronEv := newRemoteEvent(t, source, nil, "cron.run.observed", "worker", origin, at+120, jsontext.Value(badRunPayload))
-	beforeBadCron := newRemoteEvent(t, source, &stayingB.UID, "issue.updated", "worker", origin, at+121, jsontext.Value(`{"title":"Must roll back on bad cron identity"}`))
+	badCronEv := NewRemoteEvent(t, source, nil, "cron.run.observed", "worker", origin, at+120, jsontext.Value(badRunPayload))
+	beforeBadCron := NewRemoteEvent(t, source, &stayingB.UID, "issue.updated", "worker", origin, at+121, jsontext.Value(`{"title":"Must roll back on bad cron identity"}`))
 	params = baseParams
 	params.Events = []db.FederationIngestEvent{
 		{SourceEventID: 120, Event: beforeBadCron},
@@ -859,8 +859,8 @@ func checkFederatedPartialNotEnrolledIngest(t *testing.T, store db.Storage) erro
 		UpdatedAt:          obsTime,
 	})
 	require.NoError(t, err)
-	validMovedCronEv := newRemoteEvent(t, source, nil, "cron.run.observed", "worker", origin, at+122, jsontext.Value(validRunPayload))
-	unrelatedAfterCron := newRemoteEvent(t, source, &stayingB.UID, "issue.updated", "worker", origin, at+123, jsontext.Value(`{"title":"Unrelated after valid cron refusal"}`))
+	validMovedCronEv := NewRemoteEvent(t, source, nil, "cron.run.observed", "worker", origin, at+122, jsontext.Value(validRunPayload))
+	unrelatedAfterCron := NewRemoteEvent(t, source, &stayingB.UID, "issue.updated", "worker", origin, at+123, jsontext.Value(`{"title":"Unrelated after valid cron refusal"}`))
 	params = baseParams
 	params.Events = []db.FederationIngestEvent{
 		{SourceEventID: 122, Event: validMovedCronEv},

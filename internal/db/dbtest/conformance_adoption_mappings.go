@@ -10,7 +10,7 @@ import (
 func adoptionHelpers(backend Backend) adoption.Helpers {
 	return adoption.Helpers{
 		Open:          backend.Open,
-		PortableEvent: portableNativeEvent,
+		PortableEvent: PortableNativeEvent,
 		PushBaseline:  pushRepeatedImportBaseline,
 		LabelNames:    importLabelNames,
 	}

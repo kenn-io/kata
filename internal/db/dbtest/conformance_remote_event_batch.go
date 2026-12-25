@@ -18,7 +18,7 @@ func checkRemoteEventBatchInsert(t *testing.T, source db.Storage, backend Backen
 	ctx := t.Context()
 	project, err := source.CreateProject(ctx, "hub-project")
 	require.NoError(t, err)
-	job, _ := nativeFederationDefinitions(t, source, project)
+	job, _ := NativeFederationDefinitions(t, source, project)
 	occurrence := "daily:2026-10-06"
 	for range 3 {
 		runUID, err := uid.New()
@@ -34,7 +34,7 @@ func checkRemoteEventBatchInsert(t *testing.T, source db.Storage, backend Backen
 		if db.EventRequiredFeatures(event.Type) == "" {
 			continue
 		}
-		page = append(page, portableNativeEvent(event))
+		page = append(page, PortableNativeEvent(event))
 		if event.Type == "cron.run.observed" {
 			lastRun = event
 		}
@@ -57,7 +57,7 @@ func checkRemoteEventBatchInsert(t *testing.T, source db.Storage, backend Backen
 	contradicted.Revision = 2
 	raw, err := json.Marshal(contradicted)
 	require.NoError(t, err)
-	conflict := portableNativeEvent(lastRun)
+	conflict := PortableNativeEvent(lastRun)
 	conflict.EventUID, err = uid.New()
 	require.NoError(t, err)
 	conflict.HLCPhysicalMS++

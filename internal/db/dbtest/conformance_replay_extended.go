@@ -147,21 +147,21 @@ func checkSnapshotReplayExtendedState(t *testing.T, store db.Storage) error {
 	require.Len(t, pending, 1)
 	assert.Equal(t, replayPendingUID, pending[0].RequestUID)
 
-	mappings, err := collectExport(store.ExportImportMappings(ctx, db.ExportFilter{}))
+	mappings, err := CollectExport(store.ExportImportMappings(ctx, db.ExportFilter{}))
 	if err != nil {
 		return err
 	}
 	require.Len(t, mappings, 1)
 	assert.Equal(t, int64(131), mappings[0].ID)
 	assert.Equal(t, "external-42", mappings[0].ExternalID)
-	externalMappingExports, err := collectExport(store.ExportExternalFieldMappings(ctx, db.ExportFilter{}))
+	externalMappingExports, err := CollectExport(store.ExportExternalFieldMappings(ctx, db.ExportFilter{}))
 	if err != nil {
 		return err
 	}
 	require.Len(t, externalMappingExports, 1)
 	assert.Equal(t, "schedule-one", externalMappingExports[0].ExternalFieldID)
 	assert.Equal(t, time.Date(2026, 7, 15, 12, 0, 0, 123456789, time.UTC), externalMappingExports[0].CreatedAt)
-	externalBindingExports, err := collectExport(store.ExportExternalRootBindings(ctx, db.ExportFilter{}))
+	externalBindingExports, err := CollectExport(store.ExportExternalRootBindings(ctx, db.ExportFilter{}))
 	if err != nil {
 		return err
 	}
@@ -173,7 +173,7 @@ func checkSnapshotReplayExtendedState(t *testing.T, store db.Storage) error {
 	assert.Equal(t, time.Date(2026, 7, 15, 12, 1, 0, 123900000, time.UTC), *externalBindingExports[0].ReceiveCommentsAfter)
 	require.NotNil(t, externalBindingExports[0].PublishCommentsAfter)
 	assert.Equal(t, time.Date(2026, 7, 15, 12, 2, 0, 456700000, time.UTC), *externalBindingExports[0].PublishCommentsAfter)
-	externalStateExports, err := collectExport(store.ExportExternalFieldStates(ctx, db.ExportFilter{}))
+	externalStateExports, err := CollectExport(store.ExportExternalFieldStates(ctx, db.ExportFilter{}))
 	if err != nil {
 		return err
 	}
@@ -181,20 +181,20 @@ func checkSnapshotReplayExtendedState(t *testing.T, store db.Storage) error {
 	assert.Equal(t, replayBindingUID, externalStateExports[0].BindingUID)
 	assert.Equal(t, externalMappingExports[0].CreatedAt, externalStateExports[0].MappingCreatedAt)
 	assert.JSONEq(t, `"2026-08-20"`, string(externalStateExports[0].Baseline))
-	purges, err := collectExport(store.ExportPurgeLog(ctx, db.ExportFilter{}))
+	purges, err := CollectExport(store.ExportPurgeLog(ctx, db.ExportFilter{}))
 	if err != nil {
 		return err
 	}
 	require.Len(t, purges, 1)
 	assert.Equal(t, replayPurgeUID, purges[0].UID)
-	projectPurges, err := collectExport(store.ExportProjectPurgeLog(ctx, db.ExportFilter{}))
+	projectPurges, err := CollectExport(store.ExportProjectPurgeLog(ctx, db.ExportFilter{}))
 	if err != nil {
 		return err
 	}
 	require.Len(t, projectPurges, 1)
 	assert.Equal(t, replayProjectPurge, projectPurges[0].UID)
 
-	sequences, err := collectExport(store.ExportSequences(ctx))
+	sequences, err := CollectExport(store.ExportSequences(ctx))
 	if err != nil {
 		return err
 	}

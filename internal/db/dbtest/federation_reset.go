@@ -192,7 +192,7 @@ func RunFederationResetKeepsRecurrence(t *testing.T, store db.Storage) {
 	require.ErrorIs(t, err, db.ErrNotFound)
 	hub, err := uid.New()
 	require.NoError(t, err)
-	event := newRemoteEvent(t, project, &issue.UID, "issue.created", "member", hub, 300, jsontext.Value(created.Payload))
+	event := NewRemoteEvent(t, project, &issue.UID, "issue.created", "member", hub, 300, jsontext.Value(created.Payload))
 	_, err = store.InsertRemoteEvent(ctx, project.ID, event)
 	require.NoError(t, err)
 	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))
@@ -203,7 +203,7 @@ func RunFederationResetKeepsRecurrence(t *testing.T, store db.Storage) {
 
 	// Closing the first standup during replay fills the next date before the hub does.
 	replacement := closeAndCreateNext(after.ID)
-	event = newRemoteEvent(t, project, original.IssueUID, "issue.created", "member", hub, 301, jsontext.Value(original.Payload))
+	event = NewRemoteEvent(t, project, original.IssueUID, "issue.created", "member", hub, 301, jsontext.Value(original.Payload))
 	_, err = store.InsertRemoteEvent(ctx, project.ID, event)
 	require.NoError(t, err)
 	require.NoError(t, store.MaterializeFederatedProject(ctx, project.ID))

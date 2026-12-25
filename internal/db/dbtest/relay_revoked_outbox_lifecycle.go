@@ -132,7 +132,7 @@ func prepareRevokedRelayOutbox(t *testing.T, store db.Storage, suffix string) (d
 	require.NoError(t, err)
 	issueUID, err := uid.New()
 	require.NoError(t, err)
-	source := newRemoteEvent(t, project, &issueUID, "issue.created", "source-assistant", rootUID, 300,
+	source := NewRemoteEvent(t, project, &issueUID, "issue.created", "source-assistant", rootUID, 300,
 		IssueDocument(t, issueUID, jsontext.Value(`{"uid":"`+issueUID+`","title":"Incoming source","author":"source-assistant","metadata":{}}`)))
 	body, err := db.EncodeRelaySourceEvent(source)
 	require.NoError(t, err)

@@ -454,7 +454,7 @@ func checkExternalRootContentOwnership(t *testing.T, store db.Storage, backend B
 		require.NoError(t, readErr)
 		assert.Equal(t, beforeEventID, afterEventID)
 
-		remoteCommentEdit := newRemoteEvent(
+		remoteCommentEdit := NewRemoteEvent(
 			t, hubProject, &hubIssue.UID, "issue.comment_edited", "tester", spoke.InstanceUID(), 303,
 			[]byte(`{"comment_uid":"`+providerComment.UID+`","body":"Forbidden federated comment","edited_at":"2026-08-20T09:10:00.000Z"}`),
 		)
@@ -469,7 +469,7 @@ func checkExternalRootContentOwnership(t *testing.T, store db.Storage, backend B
 		require.Len(t, comments, 1)
 		assert.Equal(t, providerComment.Body, comments[0].Body)
 
-		sameBodyCommentEdit := newRemoteEvent(
+		sameBodyCommentEdit := NewRemoteEvent(
 			t, hubProject, &hubIssue.UID, "issue.comment_edited", "tester", spoke.InstanceUID(), 304,
 			[]byte(`{"comment_uid":"`+providerComment.UID+`","body":"`+providerComment.Body+`","edited_at":"2026-08-20T09:15:00.000Z"}`),
 		)

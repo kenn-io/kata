@@ -62,7 +62,7 @@ func RunRelayRootCheckpointLaterBoundary(t *testing.T, store db.Storage, openRep
 	issueUID, err := uid.New()
 	require.NoError(t, err)
 	payload := jsontext.Value(`{"uid":"` + issueUID + `","title":"Later legacy creation","body":"","author":"member","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z","links":[{"type":"blocks","to_issue_uid":"` + private.UID + `","author":"member"}]}`)
-	event := newRemoteEvent(t, fixture.project, &issueUID, "issue.created", "member", store.InstanceUID(), 600, payload)
+	event := NewRemoteEvent(t, fixture.project, &issueUID, "issue.created", "member", store.InstanceUID(), 600, payload)
 	seedHistory(t, fixture.project, event)
 	issue, err := store.IssueByUID(ctx, issueUID, db.IncludeDeletedYes)
 	require.NoError(t, err)

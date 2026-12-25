@@ -93,7 +93,7 @@ func checkFederationMetadataRunSessions(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	_, err = store.EnableProjectFederation(ctx, project.ID, "worker")
 	require.NoError(t, err)
-	job, _ := nativeFederationDefinitionsAs(t, store, project, "worker")
+	job, _ := NativeFederationDefinitionsAs(t, store, project, "worker")
 	runUID, err := uid.New()
 	require.NoError(t, err)
 	incomplete := true

@@ -37,11 +37,11 @@ func RunRelayResetCarriesCronDefinitions(t *testing.T, root db.Storage, openDown
 	// Restore history from before these keys were reserved, then repair both
 	// scopes through the guarded API. The immutable old event must survive reset.
 	legacyPayload := jsontext.Value(`{"diff":{"cron.pause":{"from":null,"to":false},"cron.request.legacy":{"from":null,"to":{"note":"legacy"}},"cron.passover":{"from":null,"to":false},"cron.passover.` + job.UID + `":{"from":null,"to":false}}}`)
-	legacy := newRemoteEvent(t, project, nil, "project.metadata_updated", "worker", root.InstanceUID(), time.Now().Add(-time.Second).UnixMilli(), legacyPayload)
+	legacy := NewRemoteEvent(t, project, nil, "project.metadata_updated", "worker", root.InstanceUID(), time.Now().Add(-time.Second).UnixMilli(), legacyPayload)
 	inserted, err := root.InsertRemoteEvent(ctx, project.ID, legacy)
 	require.NoError(t, err)
 	require.True(t, inserted)
-	seedPassover(t, root, project.ID, map[string]jsontext.Value{"cron.pause": jsontext.Value(`false`), "cron.request.legacy": jsontext.Value(`{"note":"legacy"}`), "cron.passover": jsontext.Value(`false`), "cron.passover." + job.UID: jsontext.Value(`false`)})
+	SeedPassover(t, root, project.ID, map[string]jsontext.Value{"cron.pause": jsontext.Value(`false`), "cron.request.legacy": jsontext.Value(`{"note":"legacy"}`), "cron.passover": jsontext.Value(`false`), "cron.passover." + job.UID: jsontext.Value(`false`)})
 	revision, err := root.ProjectByID(ctx, project.ID)
 	require.NoError(t, err)
 	_, err = root.SetCronProjectPause(db.WithRootAttribution(ctx, signer, "worker"), db.SetCronProjectPauseIn{ProjectID: project.ID, Actor: "worker", ExpectedRevision: &revision.Revision, DiscardMissed: true})
@@ -79,7 +79,7 @@ func RunRelayResetCarriesCronDefinitions(t *testing.T, root db.Storage, openDown
 		t.Fatal("expected retained root metadata object")
 	}
 	rootMetadata["cron.pause"] = jsontext.Value("null")
-	seedPassover(t, root, project.ID, rootMetadata)
+	SeedPassover(t, root, project.ID, rootMetadata)
 	rootProject, err = root.ProjectByID(ctx, project.ID)
 	require.NoError(t, err)
 	require.Nil(t, db.CronProjectPauseFromMetadata(rootProject.Metadata))
@@ -157,7 +157,7 @@ func RunRelayResetCarriesCronDefinitions(t *testing.T, root db.Storage, openDown
 			require.NoError(t, json.Unmarshal(bodies, &sources))
 			raw, e := json.Marshal(map[string]any{"project_uid": project.UID, "diff": map[string]any{key: map[string]any{"from": nil, "to": false}}})
 			require.NoError(t, e)
-			event := newRemoteEvent(t, project, nil, "project.metadata_updated", "operator", root.InstanceUID(), time.Now().UnixMilli(), raw)
+			event := NewRemoteEvent(t, project, nil, "project.metadata_updated", "operator", root.InstanceUID(), time.Now().UnixMilli(), raw)
 			body, e := db.EncodeRelaySourceEvent(event)
 			require.NoError(t, e)
 			bodies, e = json.Marshal(append(sources, body))

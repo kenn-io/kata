@@ -48,7 +48,7 @@ func RunRelayDeferredLinkGuardOutlivesBinding(t *testing.T, store db.Storage) {
 	var sequence int64
 	for _, peer := range []string{foreignPeer, localPeer} {
 		sequence++
-		event := newRemoteEvent(t, project, &source.UID, "issue.linked", "relay-member", peerInstanceUID, 500+sequence, jsontext.Value(`{"issue_uid":"`+source.UID+`","from_uid":"`+source.UID+`","to_uid":"`+peer+`","type":"blocks"}`))
+		event := NewRemoteEvent(t, project, &source.UID, "issue.linked", "relay-member", peerInstanceUID, 500+sequence, jsontext.Value(`{"issue_uid":"`+source.UID+`","from_uid":"`+source.UID+`","to_uid":"`+peer+`","type":"blocks"}`))
 		event.RelatedIssueUID = &peer
 		event.ContentHash = remoteEventHash(t, event)
 		body, err := db.EncodeRelaySourceEvent(event)
@@ -84,7 +84,7 @@ func RunRelayDeferredLinkGuardOutlivesBinding(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	other, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Ordinary link source", Author: "relay-member"})
 	require.NoError(t, err)
-	legacyLink := newRemoteEvent(t, project, &other.UID, "issue.linked", "legacy-member", legacyPeer, 900, jsontext.Value(`{"issue_uid":"`+other.UID+`","from_uid":"`+other.UID+`","to_uid":"`+localPeer+`","type":"related"}`))
+	legacyLink := NewRemoteEvent(t, project, &other.UID, "issue.linked", "legacy-member", legacyPeer, 900, jsontext.Value(`{"issue_uid":"`+other.UID+`","from_uid":"`+other.UID+`","to_uid":"`+localPeer+`","type":"related"}`))
 	legacyLink.RelatedIssueUID = &localPeer
 	legacyLink.ContentHash = remoteEventHash(t, legacyLink)
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: project.ID, SpokeInstanceUID: legacyPeer, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: legacyLink}}})

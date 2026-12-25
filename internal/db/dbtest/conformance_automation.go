@@ -115,7 +115,8 @@ func eventTypeNames(events []db.Event) []string {
 	return types
 }
 
-func collectExport[T any](sequence iter.Seq2[T, error]) ([]T, error) {
+// CollectExport returns every value of an export, or its first error.
+func CollectExport[T any](sequence iter.Seq2[T, error]) ([]T, error) {
 	var values []T
 	for value, err := range sequence {
 		if err != nil {

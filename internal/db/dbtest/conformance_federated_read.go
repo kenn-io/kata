@@ -50,7 +50,7 @@ func checkFederatedReadPages(t *testing.T, store db.Storage, backend Backend) {
 	want := []int64{history.ID}
 	for range 2 {
 		gap()
-		event := newRemoteEvent(t, busy, &incoming.UID, "issue.updated", "tester", store.InstanceUID(), time.Now().UnixMilli(), jsontext.Value(`{"title":"Remote history"}`))
+		event := NewRemoteEvent(t, busy, &incoming.UID, "issue.updated", "tester", store.InstanceUID(), time.Now().UnixMilli(), jsontext.Value(`{"title":"Remote history"}`))
 		_, err = store.InsertRemoteEvents(ctx, busy.ID, []db.RemoteEvent{event})
 		require.NoError(t, err)
 		stored, err := store.EventsByUIDs(ctx, busy.ID, []string{event.EventUID})

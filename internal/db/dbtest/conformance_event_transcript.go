@@ -23,7 +23,7 @@ func CheckEventTranscript(t *testing.T, store db.Storage, backend Backend) error
 	check := func(event db.Event) {
 		t.Helper()
 		require.Contains(t, event.Payload, `"session_id":"one"`, event.Type)
-		_, _, err := db.ValidateRemoteEventContentHash(portableNativeEvent(event))
+		_, _, err := db.ValidateRemoteEventContentHash(PortableNativeEvent(event))
 		require.NoError(t, err)
 	}
 	edit, err := store.EditIssueAtomic(ctx, db.EditIssueAtomicParams{IssueID: issue.ID, Actor: "worker", Title: new("Updated"), AddRelated: []int64{peer.ID}})

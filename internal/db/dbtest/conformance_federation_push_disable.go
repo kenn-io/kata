@@ -119,7 +119,7 @@ func checkFederationBoundActorReplacementWaitsForWork(t *testing.T, store db.Sto
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
-	job, _ := nativeFederationDefinitionsAs(t, store, project, "first-actor")
+	job, _ := NativeFederationDefinitionsAs(t, store, project, "first-actor")
 	runUID, err := uid.New()
 	require.NoError(t, err)
 	started, err := store.ObserveCronRun(ctx, db.ObserveCronRun{ProjectID: project.ID, UID: runUID, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "first-actor", Status: "running", Summary: cron.Summary{Version: 1}})

@@ -41,7 +41,7 @@ func checkFederatedOvertakenMoveSourceLeave(t *testing.T, _ db.Storage, backend 
 			issue, creation, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: remote[0].ID, Title: title, Author: "worker"})
 			require.NoError(t, err)
 			issues = append(issues, issue)
-			_, err = spoke.InsertRemoteEvents(ctx, local[0].ID, []db.RemoteEvent{portableNativeEvent(creation)})
+			_, err = spoke.InsertRemoteEvents(ctx, local[0].ID, []db.RemoteEvent{PortableNativeEvent(creation)})
 			require.NoError(t, err)
 		}
 		require.NoError(t, spoke.MaterializeFederatedProject(ctx, local[0].ID))
@@ -59,7 +59,7 @@ func checkFederatedOvertakenMoveSourceLeave(t *testing.T, _ db.Storage, backend 
 		for _, issue := range issues {
 			away, err := hub.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: remote[0].ID, ToProjectID: remote[2].ID, IfMatchRev: issue.Revision, Actor: "worker"})
 			require.NoError(t, err)
-			event := portableNativeEvent(*away.Event)
+			event := PortableNativeEvent(*away.Event)
 			event.HLCPhysicalMS, event.HLCCounter = move.Event.HLCPhysicalMS, move.Event.HLCCounter+1
 			event.ContentHash, err = db.RemoteEventContentHash(event)
 			require.NoError(t, err)
@@ -83,7 +83,7 @@ func checkFederatedOvertakenMoveSourceLeave(t *testing.T, _ db.Storage, backend 
 			issue, creation, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: remote[0].ID, Title: title, Author: "worker"})
 			require.NoError(t, err)
 			issues = append(issues, issue)
-			_, err = spoke.InsertRemoteEvents(ctx, local[0].ID, []db.RemoteEvent{portableNativeEvent(creation)})
+			_, err = spoke.InsertRemoteEvents(ctx, local[0].ID, []db.RemoteEvent{PortableNativeEvent(creation)})
 			require.NoError(t, err)
 		}
 		require.NoError(t, spoke.MaterializeFederatedProject(ctx, local[0].ID))
@@ -100,7 +100,7 @@ func checkFederatedOvertakenMoveSourceLeave(t *testing.T, _ db.Storage, backend 
 		require.NoError(t, err)
 		away, err := hub.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issues[1].ID, FromProjectID: remote[0].ID, ToProjectID: remote[1].ID, IfMatchRev: issues[1].Revision, Actor: "worker"})
 		require.NoError(t, err)
-		_, err = spoke.InsertRemoteEvents(ctx, local[0].ID, []db.RemoteEvent{portableNativeEvent(*away.Event)})
+		_, err = spoke.InsertRemoteEvents(ctx, local[0].ID, []db.RemoteEvent{PortableNativeEvent(*away.Event)})
 		require.NoError(t, err)
 		require.NoError(t, spoke.MaterializeFederatedProject(ctx, local[0].ID))
 		require.NoError(t, spoke.ResetFederatedProjectIfNoPendingPush(ctx, local[0].ID, 0, 0, spoke.InstanceUID(), 0))
@@ -120,7 +120,7 @@ func checkFederatedOvertakenMoveSourceLeave(t *testing.T, _ db.Storage, backend 
 			issue, created, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: remote[0].ID, Title: title, Author: "worker"})
 			require.NoError(t, err)
 			issues = append(issues, issue)
-			creations = append(creations, portableNativeEvent(created))
+			creations = append(creations, PortableNativeEvent(created))
 		}
 		_, err := spoke.InsertRemoteEvents(ctx, local[0].ID, creations)
 		require.NoError(t, err)
@@ -138,7 +138,7 @@ func checkFederatedOvertakenMoveSourceLeave(t *testing.T, _ db.Storage, backend 
 		require.NoError(t, err)
 		away, err := hub.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issues[1].ID, FromProjectID: remote[0].ID, ToProjectID: remote[1].ID, IfMatchRev: issues[1].Revision, Actor: "worker"})
 		require.NoError(t, err)
-		_, err = spoke.InsertRemoteEvents(ctx, local[1].ID, []db.RemoteEvent{portableNativeEvent(*away.Event)})
+		_, err = spoke.InsertRemoteEvents(ctx, local[1].ID, []db.RemoteEvent{PortableNativeEvent(*away.Event)})
 		require.NoError(t, err)
 		require.NoError(t, spoke.MaterializeFederatedProject(ctx, local[1].ID))
 		require.NoError(t, spoke.ResetFederatedProjectIfNoPendingPush(ctx, local[1].ID, 0, 0, spoke.InstanceUID(), 0))
@@ -166,7 +166,7 @@ func checkFederatedOvertakenMoveSourceLeave(t *testing.T, _ db.Storage, backend 
 		destination, err := restored.ProjectByUID(ctx, local[1].UID)
 		require.NoError(t, err)
 		require.NoError(t, restored.ResetFederatedProjectIfNoPendingPush(ctx, destination.ID, 0, 0, restored.InstanceUID(), 0))
-		_, err = restored.InsertRemoteEvents(ctx, destination.ID, []db.RemoteEvent{portableNativeEvent(*away.Event)})
+		_, err = restored.InsertRemoteEvents(ctx, destination.ID, []db.RemoteEvent{PortableNativeEvent(*away.Event)})
 		require.NoError(t, err)
 		require.NoError(t, restored.MaterializeFederatedProject(ctx, destination.ID))
 		_, err = restored.InsertRemoteEvents(ctx, project.ID, creations)
@@ -189,7 +189,7 @@ func checkFederatedOvertakenMoveSourceLeave(t *testing.T, _ db.Storage, backend 
 			hub, spoke, remote, local := overtakenMoveSpoke(t, 2, "reset-source", "reset-destination", "reset-absent")
 			issue, creation, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: remote[0].ID, Title: "held edit", Author: "worker"})
 			require.NoError(t, err)
-			_, err = spoke.InsertRemoteEvents(ctx, local[0].ID, []db.RemoteEvent{portableNativeEvent(creation)})
+			_, err = spoke.InsertRemoteEvents(ctx, local[0].ID, []db.RemoteEvent{PortableNativeEvent(creation)})
 			require.NoError(t, err)
 			require.NoError(t, spoke.MaterializeFederatedProject(ctx, local[0].ID))
 			localIssue, err := spoke.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
@@ -198,7 +198,7 @@ func checkFederatedOvertakenMoveSourceLeave(t *testing.T, _ db.Storage, backend 
 			require.NoError(t, err)
 			away, err := hub.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: remote[0].ID, ToProjectID: remote[2].ID, IfMatchRev: issue.Revision, Actor: "worker"})
 			require.NoError(t, err)
-			_, err = spoke.InsertRemoteEvents(ctx, local[0].ID, []db.RemoteEvent{portableNativeEvent(*away.Event)})
+			_, err = spoke.InsertRemoteEvents(ctx, local[0].ID, []db.RemoteEvent{PortableNativeEvent(*away.Event)})
 			require.NoError(t, err)
 			require.NoError(t, spoke.MaterializeFederatedProject(ctx, local[0].ID))
 			back, err := hub.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: remote[2].ID, ToProjectID: remote[1].ID, IfMatchRev: away.Issue.Revision, Actor: "worker"})
@@ -216,7 +216,7 @@ func checkFederatedOvertakenMoveSourceLeave(t *testing.T, _ db.Storage, backend 
 				resetDestination()
 				resetSource()
 			}
-			_, err = spoke.InsertRemoteEvents(ctx, local[1].ID, []db.RemoteEvent{portableNativeEvent(creation), portableNativeEvent(*away.Event), portableNativeEvent(*back.Event)})
+			_, err = spoke.InsertRemoteEvents(ctx, local[1].ID, []db.RemoteEvent{PortableNativeEvent(creation), PortableNativeEvent(*away.Event), PortableNativeEvent(*back.Event)})
 			require.NoError(t, err)
 			require.NoError(t, spoke.MaterializeFederatedProject(ctx, local[1].ID))
 			replayed, err := spoke.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
@@ -239,7 +239,7 @@ func checkFederatedOvertakenMoveSourceLeave(t *testing.T, _ db.Storage, backend 
 			hub, spoke, remote, local := overtakenMoveSpoke(t, 2, "fence-source", "fence-destination", "fence-absent")
 			issue, created, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: remote[0].ID, Title: "prepared leave", Author: "worker"})
 			require.NoError(t, err)
-			_, err = spoke.InsertRemoteEvents(ctx, local[0].ID, []db.RemoteEvent{portableNativeEvent(created)})
+			_, err = spoke.InsertRemoteEvents(ctx, local[0].ID, []db.RemoteEvent{PortableNativeEvent(created)})
 			require.NoError(t, err)
 			require.NoError(t, spoke.MaterializeFederatedProject(ctx, local[0].ID))
 			localIssue, err := spoke.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
@@ -250,7 +250,7 @@ func checkFederatedOvertakenMoveSourceLeave(t *testing.T, _ db.Storage, backend 
 			require.NoError(t, err)
 			away, err := hub.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: remote[0].ID, ToProjectID: remote[2].ID, IfMatchRev: issue.Revision, Actor: "worker"})
 			require.NoError(t, err)
-			awayEvent := portableNativeEvent(*away.Event)
+			awayEvent := PortableNativeEvent(*away.Event)
 			awayEvent.HLCPhysicalMS, awayEvent.HLCCounter = move.Event.HLCPhysicalMS, move.Event.HLCCounter+1
 			awayEvent.ContentHash, err = db.RemoteEventContentHash(awayEvent)
 			require.NoError(t, err)
@@ -268,7 +268,7 @@ func checkFederatedOvertakenMoveSourceLeave(t *testing.T, _ db.Storage, backend 
 			}
 			back, err := hub.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: remote[2].ID, ToProjectID: remote[1].ID, IfMatchRev: away.Issue.Revision, Actor: "worker"})
 			require.NoError(t, err)
-			backEvent := portableNativeEvent(*back.Event)
+			backEvent := PortableNativeEvent(*back.Event)
 			backEvent.HLCPhysicalMS, backEvent.HLCCounter = awayEvent.HLCPhysicalMS, awayEvent.HLCCounter+1
 			backEvent.ContentHash, err = db.RemoteEventContentHash(backEvent)
 			require.NoError(t, err)
@@ -313,7 +313,7 @@ func checkFederatedOvertakenMoveSourceLeave(t *testing.T, _ db.Storage, backend 
 		hub, spoke, remote, local := overtakenMoveSpoke(t, 2, "source", "joined", "absent")
 		issue, creation, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: remote[0].ID, Title: "overtaken", Author: "worker"})
 		require.NoError(t, err)
-		_, err = spoke.InsertRemoteEvents(ctx, local[0].ID, []db.RemoteEvent{portableNativeEvent(creation)})
+		_, err = spoke.InsertRemoteEvents(ctx, local[0].ID, []db.RemoteEvent{PortableNativeEvent(creation)})
 		require.NoError(t, err)
 		require.NoError(t, spoke.MaterializeFederatedProject(ctx, local[0].ID))
 		localIssue, err := spoke.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
@@ -327,7 +327,7 @@ func checkFederatedOvertakenMoveSourceLeave(t *testing.T, _ db.Storage, backend 
 		}
 		move, err := hub.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: remote[0].ID, ToProjectID: remote[2].ID, IfMatchRev: issue.Revision, Actor: "worker"})
 		require.NoError(t, err)
-		remoteEvent := portableNativeEvent(*move.Event)
+		remoteEvent := PortableNativeEvent(*move.Event)
 		if localMove.Event != nil {
 			// Give the remote event a deterministic clock relative to the local move.
 			remoteEvent.HLCPhysicalMS = localMove.Event.HLCPhysicalMS
@@ -449,7 +449,7 @@ func checkFederatedOvertakenMoveSourceLeave(t *testing.T, _ db.Storage, backend 
 		hub, spoke, remote, local := overtakenMoveSpoke(t, 3, "source", "middle", "final", "hub-target")
 		issue, creation, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: remote[0].ID, Title: "chained", Author: "worker"})
 		require.NoError(t, err)
-		_, err = spoke.InsertRemoteEvents(ctx, local[0].ID, []db.RemoteEvent{portableNativeEvent(creation)})
+		_, err = spoke.InsertRemoteEvents(ctx, local[0].ID, []db.RemoteEvent{PortableNativeEvent(creation)})
 		require.NoError(t, err)
 		require.NoError(t, spoke.MaterializeFederatedProject(ctx, local[0].ID))
 		localIssue, err := spoke.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
@@ -460,7 +460,7 @@ func checkFederatedOvertakenMoveSourceLeave(t *testing.T, _ db.Storage, backend 
 		require.NoError(t, err)
 		// Receiving the hub move before the offline B to C advances the spoke's
 		// clock, so B to C is the newest move on both sides.
-		_, err = spoke.InsertRemoteEvents(ctx, local[0].ID, []db.RemoteEvent{portableNativeEvent(*hubMove.Event)})
+		_, err = spoke.InsertRemoteEvents(ctx, local[0].ID, []db.RemoteEvent{PortableNativeEvent(*hubMove.Event)})
 		require.NoError(t, err)
 		second, err := spoke.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: localIssue.ID, FromProjectID: local[1].ID, ToProjectID: local[2].ID, IfMatchRev: first.Issue.Revision, Actor: "worker"})
 		require.NoError(t, err)

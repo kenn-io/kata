@@ -34,7 +34,7 @@ func checkFederationIngestActorRebindRetry(t *testing.T, store db.Storage) error
 		{"issue.closed", `{"reason":"done","closed_at":"2026-05-23T12:02:00.000Z"}`},
 	} {
 		history = append(history, db.FederationIngestEvent{SourceEventID: int64(10 + i),
-			Event: newRemoteEvent(t, project, &issueUID, input.kind, "earlier-worker", spokeUID,
+			Event: NewRemoteEvent(t, project, &issueUID, input.kind, "earlier-worker", spokeUID,
 				int64(300+i), jsontext.Value(input.payload))})
 	}
 	params := db.FederationIngestParams{ProjectID: project.ID, SpokeInstanceUID: spokeUID,
@@ -62,7 +62,7 @@ func checkFederationIngestActorRebindRetry(t *testing.T, store db.Storage) error
 	params.BoundActor = "current-worker"
 	params.Events = append(append([]db.FederationIngestEvent{}, history...),
 		db.FederationIngestEvent{SourceEventID: 15, Event: history[1].Event})
-	reopened := newRemoteEvent(t, project, &issueUID, "issue.reopened", "current-worker", spokeUID, 400,
+	reopened := NewRemoteEvent(t, project, &issueUID, "issue.reopened", "current-worker", spokeUID, 400,
 		jsontext.Value(`{"reopened_at":"2026-05-23T12:03:00.000Z"}`))
 	params.Events = append(params.Events, db.FederationIngestEvent{SourceEventID: 20, Event: reopened})
 	replayed, err := store.IngestFederationEvents(ctx, params)
@@ -113,7 +113,7 @@ func checkFederationIngestActorRebindRetry(t *testing.T, store db.Storage) error
 			if name == "invalid hash" {
 				invalid.ContentHash = strings.Repeat("0", 64)
 			}
-			fresh := newRemoteEvent(t, project, &issueUID, "issue.updated", "current-worker", spokeUID, 500,
+			fresh := NewRemoteEvent(t, project, &issueUID, "issue.updated", "current-worker", spokeUID, 500,
 				jsontext.Value(`{"title":"must roll back"}`))
 			maxBefore, err := store.MaxEventID(ctx)
 			require.NoError(t, err)
@@ -134,7 +134,7 @@ func checkFederationIngestActorRebindRetry(t *testing.T, store db.Storage) error
 		// payload into that retained hash under the new enrollment's actor.
 		snapshotIssueUID, err := uid.New()
 		require.NoError(t, err)
-		snapshot := newRemoteEvent(t, project, &snapshotIssueUID, "issue.snapshot", "earlier-worker", spokeUID, 600,
+		snapshot := NewRemoteEvent(t, project, &snapshotIssueUID, "issue.snapshot", "earlier-worker", spokeUID, 600,
 			IssueDocument(t, snapshotIssueUID, jsontext.Value(`{"uid":"`+snapshotIssueUID+`","title":"snapshot","author":"current-worker","status":"open","metadata":{}}`)))
 		inserted, err := store.InsertRemoteEvent(ctx, project.ID, snapshot)
 		require.NoError(t, err)

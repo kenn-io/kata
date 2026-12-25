@@ -73,7 +73,7 @@ func RunRelayRejectsIssueMoves(t *testing.T, store db.Storage) {
 		ProtocolVersion: db.RelayProtocolVersion, Token: childToken,
 	})
 	require.NoError(t, err)
-	move := newRemoteEvent(t, source, &issue.UID, "issue.moved", "personal-member", downstream,
+	move := NewRemoteEvent(t, source, &issue.UID, "issue.moved", "personal-member", downstream,
 		time.Now().UTC().UnixMilli()+1000, jsontext.Value(rawMove))
 	body, err := db.EncodeRelaySourceEvent(move)
 	require.NoError(t, err)

@@ -16,11 +16,13 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-func nativeFederationDefinitions(t *testing.T, store db.Storage, project db.Project) (db.CronJob, db.CronWorkflow) {
-	return nativeFederationDefinitionsAs(t, store, project, "worker")
+// NativeFederationDefinitions is NativeFederationDefinitionsAs for the actor "worker".
+func NativeFederationDefinitions(t *testing.T, store db.Storage, project db.Project) (db.CronJob, db.CronWorkflow) {
+	return NativeFederationDefinitionsAs(t, store, project, "worker")
 }
 
-func nativeFederationDefinitionsAs(t *testing.T, store db.Storage, project db.Project, actor string) (db.CronJob, db.CronWorkflow) {
+// NativeFederationDefinitionsAs creates a job and a workflow in the project.
+func NativeFederationDefinitionsAs(t *testing.T, store db.Storage, project db.Project, actor string) (db.CronJob, db.CronWorkflow) {
 	t.Helper()
 	workflow, _, err := store.PutCronWorkflow(t.Context(), db.PutCronWorkflow{ProjectID: project.ID, Name: "Review workflow", Actor: actor, Definition: cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "inspect", Kind: "command", Command: "git status"}}}})
 	require.NoError(t, err)
@@ -29,7 +31,8 @@ func nativeFederationDefinitionsAs(t *testing.T, store db.Storage, project db.Pr
 	return job, workflow
 }
 
-func portableNativeEvent(event db.Event) db.RemoteEvent {
+// PortableNativeEvent returns a stored event as another instance sends it.
+func PortableNativeEvent(event db.Event) db.RemoteEvent {
 	return db.RemoteEvent{EventUID: event.UID, OriginInstanceUID: event.OriginInstanceUID, ProjectUID: event.ProjectUID, ProjectName: event.ProjectName, Type: event.Type, Actor: event.Actor, HLCPhysicalMS: event.HLCPhysicalMS, HLCCounter: event.HLCCounter, CreatedAt: event.CreatedAt, Payload: jsontext.Value(event.Payload), ContentHash: event.ContentHash, IssueUID: event.IssueUID, RelatedIssueUID: event.RelatedIssueUID}
 }
 
@@ -37,7 +40,7 @@ func checkNativeCronFederation(t *testing.T, hub db.Storage, backend Backend) er
 	ctx := t.Context()
 	project, err := hub.CreateProject(ctx, "hub-project")
 	require.NoError(t, err)
-	job, workflow := nativeFederationDefinitions(t, hub, project)
+	job, workflow := NativeFederationDefinitions(t, hub, project)
 	binding, err := hub.EnableProjectFederation(ctx, project.ID, "worker")
 	require.NoError(t, err)
 	baseline, err := hub.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, AfterID: binding.ReplayHorizonEventID - 1, Limit: 100})
@@ -74,7 +77,7 @@ func checkNativeCronFederation(t *testing.T, hub db.Storage, backend Backend) er
 				}
 			}
 			for _, event := range []db.Event{jobEvent, workflowEvent} {
-				inserted, err := peer.InsertRemoteEvent(ctx, local.ID, portableNativeEvent(event))
+				inserted, err := peer.InsertRemoteEvent(ctx, local.ID, PortableNativeEvent(event))
 				require.NoError(t, err)
 				require.True(t, inserted)
 				if err := peer.MaterializeFederatedProject(ctx, local.ID); err != nil {
@@ -92,7 +95,7 @@ func checkNativeCronFederation(t *testing.T, hub db.Storage, backend Backend) er
 				} else {
 					require.NoError(t, dependencyErr)
 				}
-				inserted, err = peer.InsertRemoteEvent(ctx, local.ID, portableNativeEvent(event))
+				inserted, err = peer.InsertRemoteEvent(ctx, local.ID, PortableNativeEvent(event))
 				require.NoError(t, err)
 				require.False(t, inserted)
 			}
@@ -106,9 +109,9 @@ func checkNativeCronFederation(t *testing.T, hub db.Storage, backend Backend) er
 			require.Equal(t, workflow.Definition, actualWorkflow.Definition)
 			deleted := actualWorkflow
 			deleted.DeletedAt = new(time.Now().UTC())
-			payload, err := json.Marshal(db.CronDefinitionEvent{UID: deleted.UID, ProjectUID: project.UID, Name: deleted.Name, Definition: mustNativeJSON(t, deleted.Definition), Author: deleted.Author, CreatedAt: deleted.CreatedAt, UpdatedAt: deleted.UpdatedAt, DeletedAt: deleted.DeletedAt})
+			payload, err := json.Marshal(db.CronDefinitionEvent{UID: deleted.UID, ProjectUID: project.UID, Name: deleted.Name, Definition: MustNativeJSON(t, deleted.Definition), Author: deleted.Author, CreatedAt: deleted.CreatedAt, UpdatedAt: deleted.UpdatedAt, DeletedAt: deleted.DeletedAt})
 			require.NoError(t, err)
-			deleteEvent := portableNativeEvent(workflowEvent)
+			deleteEvent := PortableNativeEvent(workflowEvent)
 			deleteEvent.Type = "cron.workflow.deleted"
 			deleteEvent.EventUID, err = uid.New()
 			require.NoError(t, err)
@@ -134,7 +137,8 @@ func checkNativeCronFederation(t *testing.T, hub db.Storage, backend Backend) er
 	return nil
 }
 
-func mustNativeJSON(t *testing.T, value any) jsontext.Value {
+// MustNativeJSON encodes value.
+func MustNativeJSON(t *testing.T, value any) jsontext.Value {
 	t.Helper()
 	raw, err := json.Marshal(value)
 	require.NoError(t, err)
@@ -162,7 +166,7 @@ func checkNativeCronPush(t *testing.T, store db.Storage, backend Backend) error 
 	require.NoError(t, err)
 	_, err = spoke.EnableFederationPush(ctx, local.ID, adopted.Binding.PushCursorEventID)
 	require.NoError(t, err)
-	job, workflow := nativeFederationDefinitionsAs(t, spoke, adopted.Project, "requester")
+	job, workflow := NativeFederationDefinitionsAs(t, spoke, adopted.Project, "requester")
 	require.Equal(t, "worker", job.Author)
 	require.Equal(t, "worker", workflow.Author)
 	events, err := spoke.PendingFederationPushEvents(ctx, local.ID, spoke.InstanceUID(), adopted.Binding.PushCursorEventID, 100)
@@ -170,14 +174,14 @@ func checkNativeCronPush(t *testing.T, store db.Storage, backend Backend) error 
 	require.Len(t, events, 2, "both cron definitions must be push eligible")
 	batch := make([]db.FederationIngestEvent, 0, len(events))
 	for _, event := range events {
-		batch = append(batch, db.FederationIngestEvent{SourceEventID: event.ID, Event: portableNativeEvent(event)})
+		batch = append(batch, db.FederationIngestEvent{SourceEventID: event.ID, Event: PortableNativeEvent(event)})
 	}
 	t.Run("created definition author is enrolled actor", func(t *testing.T) {
 		invalid := batch[0]
 		var payload db.CronDefinitionEvent
 		require.NoError(t, json.Unmarshal(invalid.Event.Payload, &payload))
 		payload.Author = "different-author"
-		invalid.Event.Payload = mustNativeJSON(t, payload)
+		invalid.Event.Payload = MustNativeJSON(t, payload)
 		resignNativeEvent(t, &invalid.Event)
 		_, err := store.IngestFederationEvents(ctx, db.FederationIngestParams{EventFeatures: db.CronEventFeature, ProjectID: project.ID, SpokeInstanceUID: spoke.InstanceUID(), BoundActor: "worker", Events: []db.FederationIngestEvent{invalid}})
 		require.ErrorIs(t, err, db.ErrFederationIngestValidation)
@@ -207,7 +211,7 @@ func checkNativeCronPush(t *testing.T, store db.Storage, backend Backend) error 
 	}
 	require.NoError(t, json.Unmarshal([]byte(observed.Events[0].Payload), &runPayload))
 	require.Equal(t, observed.Events[0].Actor, runPayload.Actor)
-	runBatch := []db.FederationIngestEvent{{SourceEventID: observed.Events[0].ID, Event: portableNativeEvent(observed.Events[0])}}
+	runBatch := []db.FederationIngestEvent{{SourceEventID: observed.Events[0].ID, Event: PortableNativeEvent(observed.Events[0])}}
 	runIngest, err := store.IngestFederationEvents(ctx, db.FederationIngestParams{EventFeatures: db.CronEventFeature, ProjectID: project.ID, SpokeInstanceUID: spoke.InstanceUID(), BoundActor: "worker", Events: runBatch})
 	require.NoError(t, err)
 	require.Equal(t, 1, runIngest.Accepted)
@@ -221,7 +225,7 @@ func checkNativeCronAdoptionAuthor(t *testing.T, spoke db.Storage, backend Backe
 	ctx := t.Context()
 	project, err := spoke.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
-	job, workflow := nativeFederationDefinitions(t, spoke, project)
+	job, workflow := NativeFederationDefinitions(t, spoke, project)
 	runs := []db.CronRun{}
 	occurrence := "daily:2026-10-06"
 	// Run actors are observation history, so adoption keeps them even after
@@ -248,10 +252,10 @@ func checkNativeCronAdoptionAuthor(t *testing.T, spoke db.Storage, backend Backe
 	require.NoError(t, err)
 	batch := []db.FederationIngestEvent{}
 	for _, event := range events {
-		batch = append(batch, db.FederationIngestEvent{SourceEventID: event.ID, Event: portableNativeEvent(event)})
+		batch = append(batch, db.FederationIngestEvent{SourceEventID: event.ID, Event: PortableNativeEvent(event)})
 	}
 	// An approved baseline installs history despite restrictive local use grants.
-	localPolicy := cronAccessRestricted(t, hub, target)
+	localPolicy := CronAccessRestricted(t, hub, target)
 	params := db.FederationIngestParams{EventFeatures: db.CronEventFeature, ProjectID: target.ID, FederationEnrollmentID: enrollment.Enrollment.ID, SpokeInstanceUID: spoke.InstanceUID(), BoundActor: "operator", AllowSnapshotAuthorPreservation: true, AdoptionBaseline: db.FederationAdoptionBaselineOpen, AdoptionBaselineEndSourceEventID: events[len(events)-1].ID, Events: batch[:1]}
 	_, err = hub.IngestFederationEvents(ctx, params)
 	require.NoError(t, err)
@@ -297,7 +301,7 @@ func checkNativeCronAdoptionAuthor(t *testing.T, spoke db.Storage, backend Backe
 			EventFeatures: db.CronEventFeature, ProjectID: target.ID,
 			FederationEnrollmentID: enrollment.Enrollment.ID, SpokeInstanceUID: spoke.InstanceUID(),
 			BoundActor: "operator", Events: []db.FederationIngestEvent{{
-				SourceEventID: edit.ID, Event: portableNativeEvent(edit),
+				SourceEventID: edit.ID, Event: PortableNativeEvent(edit),
 			}},
 		})
 		require.NoError(t, err)
@@ -312,7 +316,7 @@ func checkNativeCronAdoptionAuthor(t *testing.T, spoke db.Storage, backend Backe
 	for _, source := range events {
 		canonical, err := hub.EventsByUIDs(ctx, target.ID, []string{source.UID})
 		require.NoError(t, err)
-		_, err = spoke.ReconcileLocalFederationEcho(ctx, project.ID, portableNativeEvent(canonical[0]))
+		_, err = spoke.ReconcileLocalFederationEcho(ctx, project.ID, PortableNativeEvent(canonical[0]))
 		require.NoError(t, err)
 	}
 	if err := spoke.MaterializeFederatedProject(ctx, project.ID); err != nil {
@@ -337,7 +341,7 @@ func checkNativeCronAdoptionAuthor(t *testing.T, spoke db.Storage, backend Backe
 		if source.Type != "cron.run.snapshot" || !strings.Contains(source.Payload, `"actor":"worker-1"`) {
 			continue
 		}
-		stray := portableNativeEvent(source)
+		stray := PortableNativeEvent(source)
 		stray.Payload = jsontext.Value(strings.Replace(string(stray.Payload), `"actor":"worker-1"`, `"actor":"intruder"`, 1))
 		stray.EventUID, err = uid.New()
 		require.NoError(t, err)
@@ -356,7 +360,7 @@ func checkNativeCronValidation(t *testing.T, store db.Storage, backend Backend) 
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "hub-project")
 	require.NoError(t, err)
-	nativeFederationDefinitions(t, store, project)
+	NativeFederationDefinitions(t, store, project)
 	events, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
 	require.NoError(t, err)
 	var original db.Event
@@ -380,7 +384,7 @@ func checkNativeCronValidation(t *testing.T, store db.Storage, backend Backend) 
 		{"wrong project", func(e *db.RemoteEvent) { e.ProjectUID = "01ARZ3NDEKTSV4RRFFQ69G5FAA" }},
 	} {
 		t.Run(mutate.name, func(t *testing.T) {
-			event := portableNativeEvent(original)
+			event := PortableNativeEvent(original)
 			event.EventUID, err = uid.New()
 			require.NoError(t, err)
 			mutate.change(&event)

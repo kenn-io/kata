@@ -53,8 +53,8 @@ func checkFederatedParkedMoveRecovery(t *testing.T, _ db.Storage, backend Backen
 	moved, err := hub.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: edited.Revision, Actor: "worker"})
 	require.NoError(t, err)
 	u := issue.UID
-	creations := []db.RemoteEvent{portableNativeEvent(created), portableNativeEvent(*inbound.Event), portableNativeEvent(blockerCreated), portableNativeEvent(linked), portableNativeEvent(oldParentCreated), portableNativeEvent(newParentCreated), portableNativeEvent(parented)}
-	moves := []db.RemoteEvent{portableNativeEvent(unlinked), portableNativeEvent(reparented.UnlinkedEvent), portableNativeEvent(reparented.LinkedEvent), portableNativeEvent(*editEvent), portableNativeEvent(*moved.Event)}
+	creations := []db.RemoteEvent{PortableNativeEvent(created), PortableNativeEvent(*inbound.Event), PortableNativeEvent(blockerCreated), PortableNativeEvent(linked), PortableNativeEvent(oldParentCreated), PortableNativeEvent(newParentCreated), PortableNativeEvent(parented)}
+	moves := []db.RemoteEvent{PortableNativeEvent(unlinked), PortableNativeEvent(reparented.UnlinkedEvent), PortableNativeEvent(reparented.LinkedEvent), PortableNativeEvent(*editEvent), PortableNativeEvent(*moved.Event)}
 	spoke := backend.Open(t)
 	t.Cleanup(func() { require.NoError(t, spoke.Close()) })
 	route, err := spoke.CreateProjectWithUID(ctx, "source", source.UID)
@@ -161,7 +161,7 @@ func checkFederatedParkedMoveRecovery(t *testing.T, _ db.Storage, backend Backen
 							require.NoError(t, err)
 							require.Equal(t, beforeRepeat, afterRepeat)
 							require.NoError(t, spoke.ResetFederatedProject(ctx, parked.ID, 0, 0))
-							replay := append(slices.Clone(creations), portableNativeEvent(comment))
+							replay := append(slices.Clone(creations), PortableNativeEvent(comment))
 							_, err = spoke.InsertRemoteEvents(ctx, parked.ID, append(replay, moves...))
 							require.NoError(t, err)
 							require.NoError(t, spoke.MaterializeFederatedProject(ctx, parked.ID))
@@ -178,7 +178,7 @@ func checkFederatedParkedMoveRecovery(t *testing.T, _ db.Storage, backend Backen
 								require.NoError(t, err)
 								returned, err := hub.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: hubIssue.ID, FromProjectID: target.ID, ToProjectID: source.ID, IfMatchRev: hubIssue.Revision, Actor: "worker"})
 								require.NoError(t, err)
-								_, err = spoke.InsertRemoteEvents(ctx, route.ID, []db.RemoteEvent{portableNativeEvent(*returned.Event)})
+								_, err = spoke.InsertRemoteEvents(ctx, route.ID, []db.RemoteEvent{PortableNativeEvent(*returned.Event)})
 								require.NoError(t, err)
 								require.NoError(t, spoke.MaterializeFederatedProject(ctx, route.ID))
 								localU, err = spoke.IssueByUID(ctx, u, db.IncludeDeletedNo)

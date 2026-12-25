@@ -14,7 +14,7 @@ import (
 
 func checkFederatedMoveCronMetadata(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
-	source, _, job, progress := recurringFixture(t, store, "latest")
+	source, _, job, progress := RecurringFixture(t, store, "latest")
 	target, err := store.CreateProject(ctx, "cron-move-target")
 	require.NoError(t, err)
 	for _, project := range []db.Project{source, target} {
@@ -58,7 +58,7 @@ func checkFederatedMoveCronMetadata(t *testing.T, store db.Storage) error {
 			snapshot := map[string]any{"uid": issue.UID, "short_id": issue.ShortID, "title": issue.Title, "author": issue.Author, "status": issue.Status, "metadata": metadata}
 			payload, err := json.Marshal(map[string]any{"issue_uid": issue.UID, "from_project_uid": source.UID, "from_short_id": issue.ShortID, "to_project_uid": target.UID, "to_short_id": issue.ShortID, "snapshot": snapshot})
 			require.NoError(t, err)
-			event := newRemoteEvent(t, target, &issue.UID, "issue.moved", "operator", origin, time.Now().Add(time.Minute).UnixMilli()+int64(index), payload)
+			event := NewRemoteEvent(t, target, &issue.UID, "issue.moved", "operator", origin, time.Now().Add(time.Minute).UnixMilli()+int64(index), payload)
 			before, err := store.MaxEventID(ctx)
 			require.NoError(t, err)
 			result, ingestErr := store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: target.ID, SpokeInstanceUID: origin, BoundActor: "operator", FederationEnrollmentID: grants[target.UID], EventFeatures: db.SupportedEventFeatures, MoveSourceEnrollmentIDs: map[string]int64{source.UID: grants[source.UID]}, Events: []db.FederationIngestEvent{{SourceEventID: int64(index + 1), Event: event}}})

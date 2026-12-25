@@ -83,7 +83,7 @@ func checkFederatedFormerProjectIdentityCleanup(t *testing.T, store db.Storage) 
 				"snapshot": map[string]string{"uid": current.UID, "short_id": current.ShortID, "title": current.Title, "body": current.Body, "author": current.Author, "status": current.Status},
 			})
 			require.NoError(t, err)
-			second := newRemoteEvent(t, target, &issue.UID, "issue.moved", "worker", first.OriginInstanceUID, first.HLCPhysicalMS+1000, jsontext.Value(raw))
+			second := NewRemoteEvent(t, target, &issue.UID, "issue.moved", "worker", first.OriginInstanceUID, first.HLCPhysicalMS+1000, jsontext.Value(raw))
 			replayFederatedRehome(t, store, target, second, "pull")
 			for _, project := range []db.Project{transit, target} {
 				_, err = store.LeaveFederationReplica(ctx, project.ID)

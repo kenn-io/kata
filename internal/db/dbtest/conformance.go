@@ -6,6 +6,7 @@ package dbtest
 import (
 	"context"
 	"encoding/json/jsontext"
+	"slices"
 	"testing"
 	"time"
 
@@ -59,35 +60,33 @@ type Backend struct {
 	Parallel int
 }
 
-type scenario struct {
+// Scenario is one check of store behavior that every backend must pass.
+type Scenario struct {
 	name           string
 	methods        []string
 	run            func(t *testing.T, store db.Storage) error
 	runWithBackend func(t *testing.T, store db.Storage, backend Backend) error
 }
 
-var storageScenarios = []scenario{
+// Check is a scenario that needs only a store. It names the Storage methods that
+// it covers.
+func Check(name string, run func(*testing.T, db.Storage) error, methods ...string) Scenario {
+	return Scenario{name: name, run: run, methods: methods}
+}
+
+// CheckWithBackend is a scenario that also needs the backend, for example to
+// open a second store.
+func CheckWithBackend(name string, run func(*testing.T, db.Storage, Backend) error, methods ...string) Scenario {
+	return Scenario{name: name, runWithBackend: run, methods: methods}
+}
+
+var storageScenarios = []Scenario{
 	{name: "live claims by issues", methods: []string{"CreateProject", "CreateIssue", "AcquireClaim", "ReleaseClaim", "LiveClaimsByIssues"}, run: checkLiveClaimsByIssues},
 	{name: "effective close messages", methods: []string{"CreateProject", "CreateIssue", "CloseIssue", "ReopenIssue", "MoveIssueProject", "UpsertIssueSyncBinding", "UpsertImportMapping", "ClaimIssueSyncBinding", "InsertRemoteEvent", "EffectiveCloseMessages"}, run: checkEffectiveCloseMessages},
 	{name: "comment display", run: checkCommentDisplay},
 	{name: "comment display moved export", runWithBackend: checkCommentDisplayMovedExport},
 	{name: "event teammate", runWithBackend: checkEventTeammate},
 	{name: "event transcript", runWithBackend: CheckEventTranscript},
-	{name: "cron access backup", runWithBackend: checkCronAccessBackup},
-	{name: "cron access export snapshot", methods: []string{"ExportProjectAccess", "MergeProjects", "SetCronAccessPolicy"}, runWithBackend: checkCronAccessExportSnapshot},
-	{name: "cron access merge caller", methods: []string{"MergeProjects"}, run: checkCronAccessMergeCaller},
-	{name: "cron access team deletion", run: checkCronAccessTeamDeletion},
-	{name: "cron access project lifecycle", run: checkCronAccessProjectLifecycle},
-	{name: "cron access adoption local", run: checkCronAccessAdoptionLocal},
-	{name: "cron access legacy ingest", run: checkCronAccessLegacyIngest},
-	{name: "cron access relay ingest", run: checkCronAccessRelayIngest},
-	{name: "cron access policy", methods: []string{"CronAccessPolicy", "SetCronAccessPolicy", "CronActorAccess"}, run: checkCronAccessPolicy},
-	{name: "cron access concurrent CAS", run: checkCronAccessConcurrentCAS},
-	{name: "cron access corruption", run: checkCronAccessCorruption},
-	{name: "cron access mutations", run: checkCronAccessMutations},
-	{name: "cron definition editors", methods: []string{"AdoptProjectIntoFederation", "PutCronJob", "PutCronWorkflow", "CronJob", "CronWorkflow", "ListCronJobs", "ListCronWorkflows", "CronJobControlRead", "ListCronJobControlReads"}, run: checkCronDefinitionEditors},
-	{name: "cron definition editor retained history", methods: []string{"InsertRemoteEvent", "MaterializeFederatedProject", "CronJob", "CronWorkflow"}, runWithBackend: checkCronDefinitionEditorHistory},
-	{name: "cron fleet reads", methods: []string{"CreateProject", "PutCronJob", "ObserveCronRun", "ListCronRuns", "ListAllCronJobs", "RemoveProject"}, run: checkCronFleetReads},
 	{name: "former instance identities", methods: []string{"ImportReplay", "FormerInstanceUIDs", "ExportMeta", "ExportEvents"}, runWithBackend: checkFormerInstanceIdentities},
 	{name: "argv compatibility stored reads", methods: []string{"CreateProject", "PutCronWorkflow", "CronWorkflow", "CronWorkflowMetadata", "ListCronWorkflows", "ListCronWorkflowCatalog", "PutCronJob", "ObserveCronRun"}, runWithBackend: checkArgvCompatStoredReads},
 	{name: "argv retained materialization", methods: []string{"CreateProject"}, runWithBackend: checkArgvCompatRetainedMaterialization},
@@ -98,34 +97,12 @@ var storageScenarios = []scenario{
 	{name: "argv snapshot held revision", methods: []string{"CreateProject", "PutCronWorkflow", "PutCronJob", "ObserveCronRun", "EventsByUIDs", "CronWorkflow", "ListCronWorkflows", "ListCronWorkflowCatalog"}, runWithBackend: checkArgvSnapshotHeldRevision},
 	{name: "argv projection repair", methods: []string{"CreateProject"}, runWithBackend: checkArgvProjectionRepair},
 	{name: "argv federation negotiation and reset protection", methods: []string{"CreateProject", "EnableProjectFederation", "PutCronWorkflow", "PutCronJob", "ReadFederation", "IngestFederationEvents", "ResetFederatedProject", "ResetFederatedProjectIfNoPendingPush"}, runWithBackend: checkArgvNegotiationAndResetProtection},
-	{name: "restored unsupported workflow catalog", methods: []string{"CreateProject", "PutCronWorkflow", "ImportReplay", "ProjectByUID", "CronWorkflow", "EventsByUIDs", "ListCronWorkflows", "ListCronWorkflowCatalog"}, runWithBackend: checkRestoredUnsupportedWorkflowCatalog},
-	{name: "recurring delivery durable scan", run: checkRecurringDeliveryDurableScan},
-	{name: "recurring delivery status", methods: []string{"RecurringCronDelivery"}, run: checkRecurringDeliveryStatus},
-	{name: "recurring delivery evidence", runWithBackend: checkRecurringDeliveryEvidence},
 	{name: "attachment close evidence", methods: []string{"CloseIssueGuarded", "PatchIssueMetadata", "EventsByUIDs"}, run: checkAttachmentCloseEvidence},
 	{name: "opposite closes commit once", methods: []string{"CloseIssueGuarded"}, run: closeloop.CheckOppositeCloses},
 	{name: "close verification fence", methods: []string{"CloseIssueGuarded", "PatchIssueMetadata", "CreateComment", "SoftDeleteIssue", "PurgeIssue", "PurgeResetCheck", "MoveIssueProject", "RewriteAuthorIdentity", "CreateLinkAndEvent", "AddLabel", "EnableProjectFederation", "IngestFederationEvents"}, run: checkCloseVerificationFence},
 	{name: "search paths", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "SearchFTS", "SearchFTSAny"}, run: checkSearchPaths},
 	{name: "search CJK", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "CloseIssue", "SearchFTS"}, runWithBackend: checkSearchCJK},
 	{name: "search tokenizer words", methods: []string{"CreateProject", "CreateIssue", "SearchFTS", "SearchFTSAny", "SearchComments"}, runWithBackend: checkSearchTokenizerWords},
-	{name: "cron definition versions", methods: []string{"ListCronJobVersions", "ListCronWorkflowVersions"}, run: checkCronDefinitionVersions},
-	{name: "cron definition versions snapshots", run: checkCronDefinitionVersionsSnapshots},
-	{name: "cron definition versions corruption merge", run: checkCronDefinitionVersionsCorruptionMerge},
-	{name: "cron definition versions without current row", methods: []string{"PutCronWorkflow", "ListCronJobVersions", "ListCronWorkflowVersions"}, run: checkCronDefinitionVersionsWithoutCurrentRow},
-	{name: "cron request reads", methods: []string{"ListCronRequests"}, run: checkCronRequestReads},
-	{name: "cron request sweep", methods: []string{"ListCronRequestProjects", "SweepCronRequests"}, run: checkCronRequestSweep},
-	{name: "cron requests", methods: []string{"RequestCron"}, runWithBackend: checkCronRequests},
-	{name: "cron control reads", methods: []string{"CronJobControlRead", "ListCronJobControlReads", "ResumeCronJob", "PutCronJob", "CreateProject", "CreateIssue"}, runWithBackend: checkCronControlReads},
-	{name: "cron job last run", methods: []string{"CronJobControlRead", "ListCronJobControlReads", "ListAllCronJobs", "ObserveCronRun", "PutCronJob", "CreateProject"}, run: checkCronJobLastRun},
-	{name: "cron enabled deleted parent", run: checkCronEnabledDeletedParent},
-	{name: "cron enabled adapter target", methods: []string{"CreateIssue", "CreateProject", "CronJob", "MoveIssueProject", "PutCronJob"}, run: checkCronEnabledAdapterTarget},
-	{name: "cron project pause", methods: []string{"SetCronProjectPause", "PatchProjectMetadata", "DispatchRecurringCron", "ObserveCronRun", "AdoptProjectIntoFederation", "FederationBindingByProject", "MaxEventID", "ProjectByID"}, runWithBackend: checkCronProjectPause},
-	{name: "cron passover import", methods: []string{"ImportReplay", "CronJobControlRead", "DispatchRecurringCron", "CreateProject", "CreateIssue", "PutCronJob", "IssueByUID", "ProjectByUID"}, runWithBackend: checkCronPassoverImport},
-	{name: "cron passover", methods: []string{"DispatchRecurringCron", "CreateProject", "CreateIssue", "PutCronJob", "IssueByID", "ListIssues", "ChildrenOfIssue"}, runWithBackend: checkCronPassover},
-	{name: "cron discard resume", methods: []string{"ResumeCronJob", "SetCronProjectPause", "PutCronJob", "CronJob", "ProjectByID", "CreateProject"}, runWithBackend: checkCronDiscardResume},
-	{name: "cron discard relay", methods: []string{"ResumeCronJob", "PutCronJob", "PutCronWorkflow", "CreateProject", "CreateProjectWithUID", "EnableProjectFederation", "PinRootAuthority", "UpsertFederationBinding", "CreateAPIToken", "CreateRelayEnrollment", "SetRelayBindingConfig", "PendingRelayDeliveries", "AcceptRelayDeliveries", "AckRelayDeliveries", "CronJob", "ProjectByID"}, runWithBackend: checkCronDiscardRelay},
-	{name: "cron passover merge", methods: []string{"DispatchRecurringCron", "CreateProject", "CreateIssue", "PutCronJob", "IssueByID", "ProjectByID", "CloseIssue", "ReopenIssue", "ResumeCronJob", "MergeProjects", "ChildrenOfIssue", "CronJob"}, runWithBackend: checkCronPassoverMerge},
-	{name: "cron control ingress", methods: []string{"CreateProject", "UpsertFederationBinding", "IngestFederationEvents", "ProjectByID", "PinRootAuthority", "SetRelayBindingConfig", "CreateAPIToken", "CreateRelayEnrollment", "AcceptRelayDeliveries"}, run: checkCronControlIngress},
 	{name: "setup finished delivery", methods: []string{"PrepareSetupFinished", "CompleteSetupFinished", "SystemProject", "CloseIssue", "SoftDeleteIssue", "RemoveProject"}, runWithBackend: checkSetupFinishedDelivery},
 	{name: "IssuePublishPendingDetails", runWithBackend: checkIssuePublishPendingDetails},
 	{name: "IssuePublishFederatedLifecycle", runWithBackend: checkIssuePublishFederatedLifecycle},
@@ -168,31 +145,10 @@ var storageScenarios = []scenario{
 	{name: "IssuePublishRejectsUnobservedRemote", runWithBackend: checkIssuePublishRejectsUnobservedRemote},
 	{name: "IssuePublishTransitions", runWithBackend: checkIssuePublishTransitions},
 	{name: "comment graph project access", methods: []string{"CreateProject", "CreateIssue", "CreateComment", "MoveIssueProject", "ReadCommentGraph"}, run: checkCommentGraphProjectAccess},
-	{name: "recurring adoption snapshots", run: checkRecurringAdoptionSnapshots},
-	{name: "recurring tombstone adoption", run: checkRecurringTombstoneAdoption},
-	{name: "recurring adoption refusal", run: checkRecurringAdoptionRefusal},
-	{name: "recurring moved child adoption refusal", methods: []string{"CreateProject", "CreateIssue", "PutCronJob", "DispatchRecurringCron", "IssueByUID", "MoveIssueProject", "AdoptProjectIntoFederation", "EnableProjectFederation", "ReadFederation", "MaxEventID", "ProjectByUID"}, run: checkRecurringMovedChildAdoptionRefusal},
-	{name: "recurring template protection", run: checkRecurringTemplateProtection},
-	{name: "recurring feature probe candidates", runWithBackend: checkRecurringFeatureProbeCandidates},
-	{name: "recurring recovery", runWithBackend: checkRecurringRecovery},
-	{name: "recurring parent project move", methods: []string{"CreateProject", "CreateIssue", "PutCronJob", "IssueByID", "IssueByUID", "CronJob", "MaxEventID", "MoveIssueProject"}, run: checkRecurringParentProjectMove},
 	{name: "adopted recurrence", methods: []string{"UpsertFederationBinding", "CloseIssueWithEvents", "SoftDeleteRecurrence"}, run: checkAdoptedRecurrence},
 	{name: "relayed recurrence", methods: []string{"AcceptRelayDeliveries", "CreateRelayEnrollment"}, run: checkRelayedRecurrence},
 	{name: "pushed recurrence", methods: []string{"IngestFederationEvents", "MaterializeNext"}, run: checkPushedRecurrence},
 	{name: "pushed recurrence close before snapshot", methods: []string{"IngestFederationEvents", "EnableProjectFederation"}, run: checkPushedCloseBeforeSnapshot},
-	{name: "recurring metadata attachment", methods: []string{"CreateProject", "CreateIssue", "PutCronJob", "IssueByID", "IssueByUID", "DispatchRecurringCron", "CreateRecurrenceForIssue"}, runWithBackend: checkRecurringMetadataAttachment},
-	{name: "recurring owner race and fence", runWithBackend: checkRecurringOwnerRaceAndFence},
-	{name: "recurring spoke authority", run: checkRecurringSpokeAuthority},
-	{name: "recurring federation", runWithBackend: checkRecurringFederation},
-	{name: "recurring atomic rollback", runWithBackend: checkRecurringAtomicRollback},
-	{name: "recurring lifecycle", run: checkRecurringLifecycle},
-	{name: "recurring metadata protection", run: checkRecurringMetadataProtection},
-	{name: "recurring project metadata keys", run: checkRecurringProjectMetadataKeys},
-	{name: "recurring backlog matches delivery", methods: []string{"CloseIssue", "ReopenIssue", "DispatchRecurringCron"}, run: checkRecurringBacklogMatchesDelivery},
-	{name: "recurring dispatch decisions", methods: []string{"ExplainRecurringCron", "DispatchRecurringCron"}, run: checkRecurringDispatchDecisions},
-	{name: "recurring explain archived binding", methods: []string{"ExplainRecurringCron"}, run: checkRecurringExplainArchivedBinding},
-	{name: "recurring explain", methods: []string{"ExplainRecurringCron"}, run: checkRecurringExplain},
-	{name: "recurring cron", methods: []string{"ListRecurringCronJobs", "DispatchRecurringCron"}, runWithBackend: checkRecurringCron},
 	{name: "close transcript", run: checkCloseTranscript},
 	{name: "close removes needs review", methods: []string{"CreateProject", "CreateIssue", "AddLabelAndEvent", "CloseIssueWithEvents", "HasLabel", "EventsAfter"}, run: checkCloseRemovesNeedsReview},
 	{name: "comment notifications", methods: []string{"CreateComment", "PatchIssueMetadata"}, run: checkCommentNotifications},
@@ -371,8 +327,6 @@ var storageScenarios = []scenario{
 	{name: "run actor survives push enablement", methods: []string{"ObserveCronRun", "AdoptProjectIntoFederation", "EnableFederationPush"}, run: checkRunActorSurvivesPushEnablement},
 	{name: "old spoke run session race", run: checkOldSpokeRunSessionRace},
 	{name: "hub accepts known run actor", methods: []string{"ObserveCronRun", "IngestFederationEvents"}, run: checkHubAcceptsKnownRunActor},
-	{name: "cron reads tolerate tightened rules", methods: []string{"PutCronJob", "CronJob", "ListCronJobs", "ExportCronJobs"}, run: checkCronReadsTolerateTightenedRules},
-	{name: "cron rejects impossible schedules", methods: []string{"PutCronJob", "CronJob", "ListCronJobs", "DispatchRecurringCron"}, run: checkCronRejectsImpossibleSchedules},
 	{name: "federation metadata requires enabled hub", methods: []string{"CreateProject", "AdoptProjectIntoFederation", "ReadFederation"}, run: checkFederationMetadataRequiresEnabledHub},
 	{name: "federation metadata run sessions", run: checkFederationMetadataRunSessions},
 	{name: "federation metadata zoned date after purge", methods: []string{"CreateProject", "CreateIssue", "EnableProjectFederation", "PurgeIssue", "ReadFederation", "FederationBindingByProject"}, run: checkFederationMetadataZonedDateAfterPurge},
@@ -388,31 +342,19 @@ var storageScenarios = []scenario{
 		RunRelayRejectsIncompleteIssueDocuments(t, store)
 		return nil
 	}},
-	{name: "cron run reap", methods: []string{"ReapCronRun", "ObserveCronRun", "CronRun"}, run: checkCronRunReap},
-	{name: "cron run reap feature admission", methods: []string{"ReapCronRun", "ObserveCronRun", "CronRun", "UpsertFederationBinding"}, run: checkCronRunReapFeatureAdmission},
-	{name: "cron run reap restored deadline", methods: []string{"ReapCronRun", "ObserveCronRun", "CronRun", "ImportReplay"}, runWithBackend: checkCronRunReapRestoredDeadline},
 	{name: "independent run observations", methods: []string{"ObserveCronRun", "CronRun", "ListCronRuns", "ExportCronJobs", "ExportCronWorkflows", "ExportCronRuns"}, run: checkIndependentRunObservations},
-	{name: "cron definition export deleted filter", methods: []string{"CreateProject", "PutCronJob", "PutCronWorkflow", "ObserveCronRun", "ExportCronJobs", "ExportCronWorkflows", "ExportCronRuns"}, run: checkCronDefinitionExportDeletedFilter},
-	{name: "cron data blocks orphan cleanup", methods: []string{"CreateProject", "HardDeleteProject", "PutCronJob", "ObserveCronRun", "CronJob", "CronRun", "ProjectByID"}, run: checkCronDataBlocksOrphanCleanup},
 	{name: "cron run revision after remote winner", methods: []string{"CreateProject", "PutCronJob", "ObserveCronRun", "EnableProjectFederation", "InsertRemoteEvent", "MaterializeFederatedProject", "CronRun"}, run: checkCronRunRevisionAfterRemoteWinner},
 	{name: "run history instants", methods: []string{"ObserveCronRun", "ListCronRuns"}, run: checkRunHistoryInstants},
-	{name: "skipped run round trip", methods: []string{"CreateProject", "PutCronJob", "ObserveCronRun", "CronRun"}, run: checkSkippedRunRoundTrip},
 	{name: "run names", methods: []string{"ObserveCronRun", "ListCronRuns", "CronRun", "SoftDeleteIssue"}, run: checkRunNames},
 	{name: "cron run stats", methods: []string{"CronRunStats"}, run: checkCronRunStats},
 	{name: "cron run stats skipped", methods: []string{"CreateProject", "PutCronJob", "ObserveCronRun", "CronRunStats"}, run: checkCronRunStatsSkipped},
 	{name: "cron run prune", methods: []string{"CreateProject", "PutCronJob", "PutCronWorkflow", "ObserveCronRun", "PruneCronRuns", "CronRun", "ListCronRuns"}, run: checkCronRunPrune},
 	{name: "cron run prune relay reset", methods: []string{"CreateProject", "PutCronJob", "ObserveCronRun", "PruneCronRuns", "CreateRelayEnrollment"}, runWithBackend: checkCronPruneRelayReset},
-	{name: "cron backup tombstone round trip", methods: []string{"CreateProject", "PutCronJob", "PutCronWorkflow", "ObserveCronRun", "ImportReplay", "CronJob", "CronWorkflow", "CronRun", "ListCronJobs", "ListCronWorkflows"}, runWithBackend: checkCronBackupTombstoneRoundTrip},
-	{name: "cron summary step controls", methods: []string{"ObserveCronRun", "CronRun", "ListCronRuns"}, run: checkCronSummaryStepControls},
-	{name: "cron run reasons", methods: []string{"ObserveCronRun", "ListCronRuns"}, run: checkCronRunReasons},
 	{name: "cron summary admission", methods: []string{"ObserveCronRun"}, run: checkCronSummaryAdmission},
 	{name: "cron summary probe candidates", methods: []string{"ObserveCronRun"}, runWithBackend: checkCronSummaryProbeCandidates},
-	{name: "cron summary escaped members", methods: []string{"ObserveCronRun"}, runWithBackend: checkCronSummaryEscapedMembers},
-	{name: "cron summary last evidence removal", methods: []string{"ObserveCronRun"}, runWithBackend: checkCronSummaryLastEvidenceRemoval},
 	{name: "cron summary features", methods: []string{"ObserveCronRun", "ReadFederation", "ImportReplay"}, runWithBackend: checkCronSummaryFeatures},
 	{name: "cron summary relay acceptance", methods: []string{"AcceptRelayDeliveries", "CronRun"}, run: checkCronSummaryRelayAcceptance},
 	{name: "cron summary relay skew", methods: []string{"ObserveCronRun", "PendingRelayDeliveries", "CreateRelayEnrollment"}, runWithBackend: checkCronSummaryRelaySkew},
-	{name: "cron project purge", methods: []string{"CreateProject", "PutCronJob", "PutCronWorkflow", "ObserveCronRun", "RemoveProject", "PurgeProject", "CronJob", "CronWorkflow", "CronRun"}, run: checkCronProjectPurge},
 	{name: "run observation validation", methods: []string{"CreateProject", "PutCronJob", "PutCronWorkflow", "CreateIssue", "ObserveCronRun", "CronRun"}, run: checkRunObservationValidation},
 	{name: "run reference restore", methods: []string{"ImportReplay"}, runWithBackend: checkRunReferenceRestore},
 	{name: "run reference federation", methods: []string{"InsertRemoteEvent", "IngestFederationEvents"}, run: checkRunReferenceFederation},
@@ -440,17 +382,6 @@ var storageScenarios = []scenario{
 	{name: "native cron federation", methods: []string{"ReadFederation"}, runWithBackend: checkNativeCronFederation},
 	{name: "native cron push", methods: []string{}, runWithBackend: checkNativeCronPush},
 	{name: "native cron definitions", methods: []string{"PutCronJob", "PutCronWorkflow", "CronJob", "CronWorkflow", "ListCronJobs", "ListCronWorkflows"}, run: checkNativeCronDefinitions},
-	{name: "cron validate", methods: []string{"ValidateCronJob", "ValidateCronWorkflow"}, run: checkCronValidate},
-	{name: "cron validate native", methods: []string{}, run: checkCronValidateNative},
-	{name: "cron validate dependencies", methods: []string{}, run: checkCronValidateDependencies},
-	{name: "cron validate collisions", methods: []string{}, run: checkCronValidateCollisions},
-	{name: "cron validate native collisions", methods: []string{}, run: checkCronValidateNativeCollisions},
-	{name: "cron validate read-only spoke", methods: []string{}, run: checkCronValidateReadOnlySpoke},
-	{name: "cron validate fresh native collisions", methods: []string{}, run: checkCronValidateFreshNativeCollision},
-	{name: "cron validate collision read bounds", methods: []string{}, run: checkCronValidateCollisionReadBounds},
-	{name: "native cron constraints", methods: []string{}, run: checkNativeCronConstraints},
-	{name: "native cron dormant storage", methods: []string{}, run: checkNativeCronDormancy},
-	{name: "cron project merge restore", methods: []string{"CreateProject", "PutCronJob", "PutCronWorkflow", "ObserveCronRun", "MergeProjects", "ImportReplay"}, runWithBackend: checkCronProjectMergeRestore},
 	{name: "mcp events activate", methods: []string{"ActivateMCPEventSubscription", "GetMCPEventSubscription", "ListMCPEventSubscriptions", "ImportMCPEventSubscription"}, run: checkMCPEventsActivate},
 	{name: "mcp events consent", methods: []string{"ImportMCPEventSubscription", "MCPEventConsentExists", "CountActiveMCPEventSubscriptions"}, run: checkMCPEventsConsent},
 	{name: "mcp events nullable round trip", methods: []string{"ImportMCPEventSubscription", "GetMCPEventSubscription", "ListDueMCPEventSubscriptions"}, run: checkMCPEventsNullableRoundTrip},
@@ -1637,10 +1568,10 @@ type issueFixture struct {
 // scenarios expected to pass for the supplied backend. The list is checked
 // against pgstore's mechanical implementation inventory so replacing a
 // sentinel stub requires observable backend-neutral coverage in the same
-// change.
-func CoveredStorageMethods(expectedFailures map[string]error) map[string]struct{} {
+// change. Areas in their own package pass their scenarios.
+func CoveredStorageMethods(expectedFailures map[string]error, areas ...[]Scenario) map[string]struct{} {
 	covered := map[string]struct{}{"Close": {}}
-	for _, test := range storageScenarios {
+	for _, test := range slices.Concat(append(areas, storageScenarios)...) {
 		if _, expectedToFail := expectedFailures[test.name]; expectedToFail {
 			continue
 		}
@@ -1656,11 +1587,17 @@ func CoveredStorageMethods(expectedFailures map[string]error) map[string]struct{
 // being hidden behind interface satisfaction or schema-presence checks.
 func RunStorageConformance(t *testing.T, backend Backend) {
 	t.Helper()
+	RunScenarios(t, backend, storageScenarios)
+}
+
+// RunScenarios is RunStorageConformance for the scenarios of one area.
+func RunScenarios(t *testing.T, backend Backend, scenarios []Scenario) {
+	t.Helper()
 	require.NotEmpty(t, backend.Name)
 	require.NotNil(t, backend.Open)
 
-	scenarioNames := make(map[string]struct{}, len(storageScenarios))
-	for _, test := range storageScenarios {
+	scenarioNames := make(map[string]struct{}, len(scenarios))
+	for _, test := range scenarios {
 		scenarioNames[test.name] = struct{}{}
 	}
 	for name, want := range backend.ExpectedFailures {
@@ -1673,7 +1610,7 @@ func RunStorageConformance(t *testing.T, backend Backend) {
 	if backend.Parallel > 1 {
 		slots = make(chan struct{}, backend.Parallel)
 	}
-	for _, test := range storageScenarios {
+	for _, test := range scenarios {
 		t.Run(test.name, func(t *testing.T) {
 			if slots != nil {
 				t.Parallel()

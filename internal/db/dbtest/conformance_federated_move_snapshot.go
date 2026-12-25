@@ -105,7 +105,7 @@ func checkFederatedMoveSnapshotAuthority(t *testing.T, store db.Storage) error {
 			}
 			raw, err := json.Marshal(map[string]any{"issue_uid": issue.UID, "from_project_uid": projects[0].UID, "to_project_uid": projects[1].UID, "to_short_id": issue.ShortID, "snapshot": snapshot})
 			require.NoError(t, err)
-			event := newRemoteEvent(t, projects[1], &issue.UID, "issue.moved", "worker", origin, time.Now().Add(time.Minute).UnixMilli(), raw)
+			event := NewRemoteEvent(t, projects[1], &issue.UID, "issue.moved", "worker", origin, time.Now().Add(time.Minute).UnixMilli(), raw)
 			params := db.FederationIngestParams{ProjectID: projects[1].ID, SpokeInstanceUID: origin, BoundActor: "worker", FederationEnrollmentID: grants[1].Enrollment.ID, EventFeatures: db.SupportedEventFeatures, MoveSourceEnrollmentIDs: map[string]int64{projects[0].UID: grants[0].Enrollment.ID}, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}}
 			if !strings.HasPrefix(kind, "missing-") && !archived && kind != "historical-authors" && kind != "fallback-later-historical" {
 				params.MoveSourceEnrollmentIDs[projects[2].UID] = grants[2].Enrollment.ID

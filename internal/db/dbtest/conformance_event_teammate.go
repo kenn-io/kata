@@ -190,7 +190,7 @@ func checkEventTeammate(t *testing.T, store db.Storage, backend Backend) error {
 	require.NoError(t, err)
 	spokeUID, err := uid.New()
 	require.NoError(t, err)
-	remoteClosed := newRemoteEvent(t, claimProject, &claimedIssue.UID, "issue.closed", "sync-worker", spokeUID, 100,
+	remoteClosed := NewRemoteEvent(t, claimProject, &claimedIssue.UID, "issue.closed", "sync-worker", spokeUID, 100,
 		jsontext.Value(`{"issue_uid":"`+claimedIssue.UID+`","reason":"done","closed_at":"2026-05-23T12:01:00.000Z"}`))
 	ingested, err := store.IngestFederationEvents(selection.WithRequest(t.Context(), "sync-worker"), db.FederationIngestParams{
 		ProjectID: claimProject.ID, SpokeInstanceUID: spokeUID, BoundActor: "sync-worker",

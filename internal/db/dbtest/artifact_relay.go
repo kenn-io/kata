@@ -559,7 +559,7 @@ func RunArtifactResetInstallation(t *testing.T, store db.Storage) {
 	missing := makeArtifact(missingUID, "Manifest only")
 	entities := [][]byte{}
 	for _, item := range []struct{ uid, title string }{{targetUID, "Reset target"}, {missingUID, "Manifest only"}} {
-		source := newRemoteEvent(t, project, &item.uid, "issue.snapshot", "source-assistant", rootUID, 400, IssueDocument(t, item.uid, jsontext.Value(`{"uid":"`+item.uid+`","title":"`+item.title+`","author":"source-assistant","metadata":{},"comments":[],"labels":[],"links":[]}`)))
+		source := NewRemoteEvent(t, project, &item.uid, "issue.snapshot", "source-assistant", rootUID, 400, IssueDocument(t, item.uid, jsontext.Value(`{"uid":"`+item.uid+`","title":"`+item.title+`","author":"source-assistant","metadata":{},"comments":[],"labels":[],"links":[]}`)))
 		raw, err := db.EncodeRelaySourceEvent(source)
 		require.NoError(t, err)
 		entities = append(entities, raw)
@@ -806,7 +806,7 @@ func RunEmbeddingProducerIngressOwnership(t *testing.T, store db.Storage) {
 			replacement, err := json.Marshal(producer)
 			require.NoError(t, err)
 			payload := jsontext.Value(`{"project_uid":"` + project.UID + `","diff":{"federation_embedding":{"from":` + string(raw) + `,"to":` + string(replacement) + `}}}`)
-			source := newRemoteEvent(t, project, nil, "project.metadata_updated", "member", peer, 300, payload)
+			source := NewRemoteEvent(t, project, nil, "project.metadata_updated", "member", peer, 300, payload)
 			if transport == "legacy" {
 				_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: project.ID, SpokeInstanceUID: peer, BoundActor: "member", Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: source}}})
 			} else {
@@ -871,7 +871,7 @@ func RunDownstreamCannotForgeRootEmbeddingProducer(t *testing.T, store db.Storag
 
 	producer, err := json.Marshal(projectProducerTestConfig(peer))
 	require.NoError(t, err)
-	source := newRemoteEvent(t, project, nil, "project.metadata_updated", "root-admin", rootUID, 500,
+	source := NewRemoteEvent(t, project, nil, "project.metadata_updated", "root-admin", rootUID, 500,
 		jsontext.Value(`{"project_uid":"`+project.UID+`","diff":{"federation_embedding":{"from":null,"to":`+string(producer)+`}}}`))
 	body, err := db.EncodeRelaySourceEvent(source)
 	require.NoError(t, err)
@@ -917,7 +917,7 @@ func RunEmbeddingProducerRootPropagation(t *testing.T, store db.Storage) {
 	producer := projectProducerTestConfig(rootUID)
 	raw, err := json.Marshal(producer)
 	require.NoError(t, err)
-	source := newRemoteEvent(t, project, nil, "project.metadata_updated", "root-member", rootUID, 300, jsontext.Value(`{"project_uid":"`+project.UID+`","diff":{"federation_embedding":{"from":null,"to":`+string(raw)+`}}}`))
+	source := NewRemoteEvent(t, project, nil, "project.metadata_updated", "root-member", rootUID, 300, jsontext.Value(`{"project_uid":"`+project.UID+`","diff":{"federation_embedding":{"from":null,"to":`+string(raw)+`}}}`))
 	body, err := db.EncodeRelaySourceEvent(source)
 	require.NoError(t, err)
 	envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: bindingUID, ProjectUID: project.UID, AuthorityUID: rootUID, SenderInstanceUID: rootUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: 1, Stream: db.RelayStreamEvent, Path: []string{rootUID}, SourceUID: source.EventUID, SourceHash: source.ContentHash, Body: body})
@@ -1131,7 +1131,7 @@ func RunEmbeddingArtifactPruning(t *testing.T, store db.Storage) {
 		ackAll(t, ctx, enrollment, db.RelayStreamArtifact)
 		editAndRetain(project, issue, "Content B")
 		ackAll(t, ctx, enrollment, db.RelayStreamArtifact)
-		revert := newRemoteEvent(t, project, &issue.UID, "issue.updated", "member", enrollment.SpokeInstanceUID, time.Now().UnixMilli()+1000,
+		revert := NewRemoteEvent(t, project, &issue.UID, "issue.updated", "member", enrollment.SpokeInstanceUID, time.Now().UnixMilli()+1000,
 			jsontext.Value(`{"issue_uid":"`+issue.UID+`","body":"Content A"}`))
 		body, err := db.EncodeRelaySourceEvent(revert)
 		require.NoError(t, err)
@@ -1180,7 +1180,7 @@ func RunEmbeddingArtifactPruning(t *testing.T, store db.Storage) {
 		restateAndRetain := func(sequence int64, body string) embedding.EmbeddingArtifact {
 			t.Helper()
 			updatedAt := time.Now().Add(time.Duration(sequence) * time.Hour).UTC().Format("2006-01-02T15:04:05.000Z")
-			restated := newRemoteEvent(t, project, &issue.UID, db.RepeatedImportEventType, "member", enrollment.SpokeInstanceUID, time.Now().UnixMilli()+sequence*1000,
+			restated := NewRemoteEvent(t, project, &issue.UID, db.RepeatedImportEventType, "member", enrollment.SpokeInstanceUID, time.Now().UnixMilli()+sequence*1000,
 				jsontext.Value(`{"title":"Copy reverted vectors","body":"`+body+`","status":"open","updated_at":"`+updatedAt+`"}`))
 			// A hub writes this event when it accepts the copy, so it carries
 			// that moment and not an earlier one.

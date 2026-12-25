@@ -19,7 +19,7 @@ func RunRelayNamedEvidenceCache(t *testing.T, store db.Storage, backend Backend)
 	require.NoError(t, err)
 	closed, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Legacy close", Author: "member"})
 	require.NoError(t, err)
-	closeEvent := newRemoteEvent(t, project, &closed.UID, "issue.closed", "member", store.InstanceUID(), 600,
+	closeEvent := NewRemoteEvent(t, project, &closed.UID, "issue.closed", "member", store.InstanceUID(), 600,
 		jsontext.Value(fmt.Sprintf(`{"reason":"duplicate","evidence":[{"type":"duplicate-of","issue_ref":%q}]}`, project.Name+"#"+target.ShortID)))
 	_, err = store.InsertRemoteEvents(ctx, project.ID, []db.RemoteEvent{closeEvent})
 	require.NoError(t, err)
