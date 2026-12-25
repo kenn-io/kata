@@ -175,6 +175,8 @@ func DiagnoseDaemonSelection(
 			return result, selection, err
 		}
 	}
+	backend, _ := storeopen.BackendForDSN(dsn)
+	result.Postgres = backend == storeopen.BackendPostgres
 	postgresLockCanAnnotate := func(state string) bool {
 		switch state {
 		case "ready", "wrong_database", "wrong_project", "missing_project":
@@ -247,8 +249,6 @@ func DiagnoseDaemonSelection(
 		}
 		if result.SchemaVersion != db.CurrentSchemaVersion() {
 			result.State = "version_mismatch"
-			backend, _ := storeopen.BackendForDSN(dsn)
-			result.Postgres = backend == storeopen.BackendPostgres
 			if live, _, err := ProbeDaemonSelection(ctx, result, selection); err == nil {
 				switch live.State {
 				case "wrong_database":
@@ -273,8 +273,6 @@ func DiagnoseDaemonSelection(
 			return result, selection, err
 		}
 		result.StorageID = ns.DBHash
-		backend, _ := storeopen.BackendForDSN(dsn)
-		result.Postgres = backend == storeopen.BackendPostgres
 		if client.SQLiteCutoverLockedForDSN(dsn) {
 			return sqliteBusy()
 		}
@@ -287,7 +285,7 @@ func DiagnoseDaemonSelection(
 			if err != nil && !absentBeforeOpen && !currentHomeStorageIsAbsent(dsn, err) &&
 				!currentHomeStorageInitializing(dsn, ownerLocks) {
 				if ctx.Err() == nil {
-					if backend, bErr := storeopen.BackendForDSN(dsn); bErr == nil && backend == storeopen.BackendPostgres {
+					if result.Postgres {
 						if version, peekErr := storeopen.PeekSchemaVersion(ctx, dsn); peekErr == nil && version > 0 && version != db.CurrentSchemaVersion() {
 							result.SchemaVersion = version
 							result.State = "version_mismatch"
@@ -644,7 +642,7 @@ func WithDiagnosisAction(ctx context.Context, result DaemonDiagnosis) DaemonDiag
 				break
 			}
 			if !profile && !result.Postgres {
-				result.NextAction += "run kata daemon restart with this binary; if a service manager runs this daemon, use it to restart the daemon instead"
+				result.NextAction += "run kata daemon restart with this binary; if a service manager runs this daemon, use it to restart the daemon instead; if it reports that another kata daemon owns this store, end the old kata process yourself (kata daemon stop can't find it), then run kata daemon restart again"
 				break
 			}
 			result.NextAction += "run kata daemon stop"
