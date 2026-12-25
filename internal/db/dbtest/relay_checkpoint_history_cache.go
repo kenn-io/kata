@@ -17,20 +17,20 @@ import (
 // and retain the existing identity-change, purge and live-authority fences.
 func RunRelayCheckpointHistoryValidationCache(t *testing.T, store db.Storage, backend Backend) {
 	ctx := t.Context()
-	fixture := newRelayLinkBoundaryFixture(t, store, "checkpoint-cache")
-	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: fixture.project.ID, Title: "Cached root issue", Author: "member"})
+	fixture := NewRelayLinkBoundaryFixture(t, store, "checkpoint-cache")
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: fixture.Project.ID, Title: "Cached root issue", Author: "member"})
 	require.NoError(t, err)
 	var grants [2]db.FederationEnrollment
 	for i := range grants {
 		peer, err := uid.New()
 		require.NoError(t, err)
 		created, err := store.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{
-			ProjectID: fixture.project.ID, ParentTokenID: fixture.parentTokenID,
+			ProjectID: fixture.Project.ID, ParentTokenID: fixture.ParentTokenID,
 			SpokeInstanceUID: peer, ProtocolVersion: db.RelayProtocolVersion,
 		})
 		require.NoError(t, err)
 		grant := created.Enrollment
-		checkpoint, err := store.(db.RelayResetStore).CreateRelayReset(ctx, grant.RelayBindingUID, fixture.signer)
+		checkpoint, err := store.(db.RelayResetStore).CreateRelayReset(ctx, grant.RelayBindingUID, fixture.Signer)
 		require.NoError(t, err)
 		_, err = store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, checkpoint.Translation.Authority.Epoch), grant.RelayBindingUID, db.RelayStreamEvent, 100)
 		require.NoError(t, err)
@@ -89,18 +89,18 @@ func RunRelayCheckpointHistoryValidationCache(t *testing.T, store db.Storage, ba
 
 	// A snapshot in the checkpoints' own project requires fresh validation.
 	snapshotIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
-		ProjectID: fixture.project.ID, Title: "Checkpoint snapshot issue", Author: "member",
+		ProjectID: fixture.Project.ID, Title: "Checkpoint snapshot issue", Author: "member",
 	})
 	require.NoError(t, err)
 	check()
 	require.Equal(t, 4, fullScans, "same-project snapshot issue creation preserves checkpoint validations")
-	snapshot := NewRemoteEvent(t, fixture.project, &snapshotIssue.UID, "issue.snapshot", "member", grants[0].SpokeInstanceUID, 700,
+	snapshot := NewRemoteEvent(t, fixture.Project, &snapshotIssue.UID, "issue.snapshot", "member", grants[0].SpokeInstanceUID, 700,
 		IssueDocument(t, snapshotIssue.UID, jsontext.Value(fmt.Sprintf(`{"uid":%q,"title":"Checkpoint snapshot issue","author":"member","status":"open","metadata":{},"comments":[],"labels":[],"links":[]}`, snapshotIssue.UID))))
-	_, err = store.InsertRemoteEvents(ctx, fixture.project.ID, []db.RemoteEvent{snapshot})
+	_, err = store.InsertRemoteEvents(ctx, fixture.Project.ID, []db.RemoteEvent{snapshot})
 	require.NoError(t, err)
 	bootstrap := store.(db.RelayResetBootstrapStore)
-	_, _, err = requireWriteDuringRelayScan(t, store, backend, fixture.sibling.ID, func() (bool, error) {
-		_, err := store.(db.RelayResetStore).CreateRelayReset(ctx, grants[1].RelayBindingUID, fixture.signer)
+	_, _, err = requireWriteDuringRelayScan(t, store, backend, fixture.Sibling.ID, func() (bool, error) {
+		_, err := store.(db.RelayResetStore).CreateRelayReset(ctx, grants[1].RelayBindingUID, fixture.Signer)
 		return false, err
 	}, func() {
 		otherKeyCtx, cancel := context.WithTimeout(ctx, 2*time.Second)

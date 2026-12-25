@@ -161,8 +161,6 @@ var storageScenarios = []Scenario{
 	{name: "move snapshot project scope", methods: []string{"CreateIssue", "CreateProject", "CreateLink", "EnableProjectFederation", "MoveIssueProject", "EventsAfter"}, run: checkMoveSnapshotProjectScope},
 	{name: "move snapshot reply project scope", methods: []string{"CreateIssue", "CreateProject", "CreateComment", "CreateLink", "EnableProjectFederation", "MoveIssueProject", "EventsAfter", "PurgeIssue"}, run: checkMoveSnapshotReplyProjectScope},
 	{name: "move returns committed event", methods: []string{"CreateIssue", "CreateProject", "EventsAfter", "MaxEventID", "MoveIssueProject"}, run: checkMoveReturnsCommittedEvent},
-	{name: "moved issue ordinary purge resets", methods: []string{"MoveIssueProject", "PurgeIssue", "PurgeResetCheck"}, run: checkMovedIssueOrdinaryPurgeResets},
-	{name: "moved issue adoption resets", methods: []string{"CreateProject", "CreateIssue", "MaxEventID", "MoveIssueProject", "EventsAfter", "AdoptProjectIntoFederation", "PurgeResetCheck"}, run: checkMovedIssueAdoptionResets},
 	{name: "comment reply project purge lineage", methods: []string{"CreateComment", "CreateIssue", "CreateProject", "EventsByUIDs", "ExportPurgeLog", "MoveIssueProject", "PurgeProject", "ReadCommentGraph", "RemoveProject"}, run: checkCommentReplyProjectPurgeLineage},
 	{name: "comment reply purge", methods: []string{"PurgeIssue", "CommentsByIssue"}, run: checkCommentReplyPurge},
 	{name: "reply-only purge advances snapshot cursor", methods: []string{"CreateComment", "CreateIssue", "ImportReplay", "IssueByUID", "ProjectByUID", "PurgeIssue"}, run: checkReplyOnlyPurgeAdvancesSnapshotCursor},
@@ -181,39 +179,6 @@ var storageScenarios = []Scenario{
 	{name: "list exact title", methods: []string{"ListIssues"}, run: checkListExactTitle},
 	{name: "list pagination", methods: []string{"ListIssues", "ListAllIssues", "CountIssues", "CountAllIssues"}, run: checkListPagination},
 	{name: "search pagination", methods: []string{"SearchFTS", "SearchFTSAny"}, run: checkSearchPagination},
-	{name: "relay ingress", methods: []string{"AcceptRelayDeliveries", "CreateAPIToken", "CreateIssue", "CreateProject", "CreateRelayEnrollment", "IssueByUID", "LinksByIssue", "MaterializeFederatedProject", "PinRootAuthority", "SetRelayBindingConfig", "UpsertFederationBinding"}, run: func(t *testing.T, store db.Storage) error {
-		RunRelayIngressAtomicity(t, store)
-		RunRelayRejectsIssueMoves(t, store)
-		return nil
-	}},
-	{name: "relay topology", methods: []string{"SetRelayBindingConfig"}, run: func(t *testing.T, store db.Storage) error { RunRelayTopology(t, store); return nil }},
-	{name: "relay enrollment", methods: []string{"CreateRelayEnrollment"}, run: func(t *testing.T, store db.Storage) error { RunRelayEnrollmentScope(t, store); return nil }},
-	{name: "relay cross-project boundary", methods: []string{"AcceptRelayDeliveries", "AckRelayDeliveries", "AdoptProjectIntoFederation", "AuthorizeFederationToken", "CheckRelayProjectLinks", "CloseIssueWithEvents", "CreateAPIToken", "CreateIssue", "CreateLink", "CreateLinkAndEvent", "CreateProject", "CreateProjectWithUID", "CreateRelayEnrollment", "CreateTeam", "DeleteLinkAndEvent", "EditIssueAtomic", "EventsAfter", "FederationBindingByProject", "InstanceUID", "IssueByID", "IssueByUID", "LinkByID", "LinksByIssue", "MoveIssueProject", "ParentOf", "PendingRelayDeliveries", "PinRootAuthority", "ProjectAccessPolicy", "ProjectByID", "ProjectByUID", "RemoveProject", "RootAuthority", "SetProjectAccessPolicy", "SetRelayBindingConfig", "UpsertFederationBinding"}, runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
-		RunRelayCrossProjectBoundary(t, store, backend)
-		return nil
-	}},
-	{name: "relay archived source restoration", runWithBackend: checkRelayArchivedSourceRestoration},
-	{name: "relay archived peer reconnect", run: checkRelayArchivedPeerReconnect},
-	{name: "relay cross-link reset history", runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
-		RunRelayCrossLinkResetHistory(t, store, backend)
-		return nil
-	}},
-	{name: "relay direct spoke migration", runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
-		RunRelayDirectSpokeMigration(t, store, backend)
-		return nil
-	}},
-	{name: "relay checkpoint capacity", methods: []string{"CreateAPIToken", "CreateIssue", "CreateProject", "CreateRelayEnrollment", "ListFederationEnrollments", "PinRootAuthority", "UpsertFederationBinding"}, runWithBackend: func(t *testing.T, _ db.Storage, backend Backend) error {
-		RunRelayCheckpointCapacity(t, backend)
-		return nil
-	}},
-	{name: "relay checkpoint status bounds encoded actor", methods: []string{"AckRelayDeliveries", "CreateAPIToken", "CreateIssue", "CreateProject", "CreateRelayEnrollment", "PendingRelayDeliveries", "PinRootAuthority", "UpsertFederationBinding"}, run: func(t *testing.T, store db.Storage) error {
-		RunRelayCheckpointStatusBoundsEncodedActor(t, store)
-		return nil
-	}},
-	{name: "relay checkpoint admission matches reset", methods: []string{"AckRelayDeliveries", "CreateAPIToken", "CreateIssue", "CreateProject", "CreateRelayEnrollment", "PendingRelayDeliveries", "PinRootAuthority", "UpsertFederationBinding"}, runWithBackend: func(t *testing.T, _ db.Storage, backend Backend) error {
-		RunRelayCheckpointAdmissionMatchesReset(t, backend)
-		return nil
-	}},
 	{name: "relay enrollment history validation cache", methods: []string{"InsertRemoteEvents", "CreateAPIToken", "CreateIssue", "CreateProject", "CreateRelayEnrollment", "CreateComment", "ProjectAccessTransactionFence", "RemoveProject", "PurgeProject", "PinRootAuthority", "RevokeFederationEnrollment", "UpsertFederationBinding"}, runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
 		RunRelayEnrollmentHistoryValidationCache(t, store, backend)
 		return nil
@@ -226,70 +191,8 @@ var storageScenarios = []Scenario{
 		RunRelayUnrelatedCheckpointCache(t, backend)
 		return nil
 	}},
-	{name: "relay named evidence cache", methods: []string{"CreateAPIToken", "CreateIssue", "CreateProject", "CreateRelayEnrollment", "InsertRemoteEvents", "PinRootAuthority", "RenameProject", "UpsertFederationBinding"}, runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
-		RunRelayNamedEvidenceCache(t, store, backend)
-		return nil
-	}},
-	{name: "relay ingest returns local issue ids", methods: []string{"AcceptRelayDeliveries", "CreateAPIToken", "CreateProject", "CreateRelayEnrollment", "IssueByUID", "PinRootAuthority", "UpsertFederationBinding"}, run: func(t *testing.T, store db.Storage) error {
-		RunRelayIngestReturnsLocalIssueIDs(t, store)
-		return nil
-	}},
-	{name: "legacy relay admission", methods: []string{"IngestFederationEvents", "CreateRelayEnrollment", "RevokeFederationEnrollment"}, run: func(t *testing.T, store db.Storage) error {
-		RunLegacyRelayAdmission(t, store)
-		RunLegacyRelayParentUIDCollision(t, store)
-		return nil
-	}},
-	{name: "relay cross project removal", run: func(t *testing.T, store db.Storage) error { RunRelayCrossProjectRemoval(t, store); return nil }},
-	{name: "relay event release peer access", runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
-		RunRelayEventReleasePeerAccess(t, store, backend)
-		return nil
-	}},
-	{name: "relay offers legacy ingested events", methods: []string{"IngestFederationEvents", "PendingRelayDeliveries", "PatchIssueMetadata"}, run: func(t *testing.T, store db.Storage) error {
-		RunRelayOffersLegacyIngestedEvents(t, store)
-		return nil
-	}},
-	{name: "relay receipt replacement", methods: []string{"AcceptRelayDeliveries", "ApplyUpstreamAttribution"}, run: func(t *testing.T, store db.Storage) error {
-		RunRelayReceiptReplacement(t, store)
-		return nil
-	}},
-	{name: "relay rewind", methods: []string{"RelayAcknowledgedThrough", "RewindRelayDeliveries", "FederationBindingByProject", "PendingRelayDeliveries", "AckRelayDeliveries"}, run: func(t *testing.T, store db.Storage) error {
-		RunRelayRewind(t, store)
-		return nil
-	}},
-	{name: "relay delivery", methods: []string{"PendingRelayDeliveries", "AckRelayDeliveries", "ExportRelayState"}, run: func(t *testing.T, store db.Storage) error {
-		RunRelayOutboxAtomicity(t, store)
-		seen := 0
-		for record, err := range store.ExportRelayState(t.Context()) {
-			require.NoError(t, err)
-			require.NoError(t, db.ValidateRelayDeliveryRecord(record))
-			seen++
-		}
-		require.Positive(t, seen)
-		return nil
-	}},
-	{name: "relay link boundary keeps same-project effects", methods: []string{"AcceptRelayDeliveries", "CreateAPIToken", "CreateIssue", "CreateProject", "CreateRelayEnrollment", "DeleteLinkAndEvent", "IngestFederationEvents", "IssueByUID", "LinksByIssue", "MaterializeFederatedProject", "PinRootAuthority", "RevokeFederationEnrollment", "UpsertFederationBinding"}, run: func(t *testing.T, store db.Storage) error {
-		RunRelayLinkBoundaryKeepsSameProjectEffects(t, store)
-		return nil
-	}},
-	{name: "link server boundary", methods: []string{"CreateProject", "CreateIssue", "CreateLinkAndEvent", "EditIssueAtomic", "EventsAfter", "IssueByID", "LinksByIssue", "UpsertFederationBinding"}, run: func(t *testing.T, store db.Storage) error {
-		RunLinkServerBoundary(t, store)
-		return nil
-	}},
-	{name: "relay link boundary follows active grants", methods: []string{"CreateAPIToken", "CreateIssue", "CreateLinkAndEvent", "CreateProject", "CreateRelayEnrollment", "IngestFederationEvents", "LinksByIssue", "MaterializeFederatedProject", "PinRootAuthority", "RevokeFederationEnrollment", "UpsertFederationBinding"}, run: func(t *testing.T, store db.Storage) error {
-		RunRelayLinkBoundaryFollowsActiveGrants(t, store)
-		return nil
-	}},
-	{name: "relay deferred link guard outlives binding", methods: []string{"AcceptRelayDeliveries", "CreateAPIToken", "CreateIssue", "CreateProject", "CreateRelayEnrollment", "LinksByIssue", "MaterializeFederatedProject", "PinRootAuthority", "RevokeFederationEnrollment", "UpsertFederationBinding"}, run: func(t *testing.T, store db.Storage) error {
-		RunRelayDeferredLinkGuardOutlivesBinding(t, store)
-		return nil
-	}},
 	{name: "relay acknowledgement touches only unacknowledged rows", methods: []string{"PendingRelayDeliveries", "AckRelayDeliveries", "ExportRelayState"}, runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
 		RunRelayAckTouchesOnlyUnacknowledgedRows(t, store, backend)
-		return nil
-	}},
-
-	{name: "root key rotation", methods: []string{"RotateRootAuthority", "RootAuthorityKey", "RootKeyTransitions"}, run: func(t *testing.T, store db.Storage) error {
-		RunRootKeyRotation(t, store)
 		return nil
 	}},
 
@@ -417,8 +320,6 @@ var storageScenarios = []Scenario{
 	{name: "issue status archive fence", methods: []string{"CreateProject", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding", "RemoveProject", "RestoreProject", "IssueSyncStatusByBinding"}, run: checkIssueStatusArchiveFence},
 	{name: "issue status locator", methods: []string{"CreateIssue", "CreateProject", "CloseIssue", "ClaimIssueSyncBinding", "SoftDeleteIssue", "UpsertIssueSyncBinding", "UpsertImportMapping"}, runWithBackend: checkIssueStatusLocator},
 	{name: "issue status locator providers", methods: []string{"CreateIssue", "CreateProject", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding", "UpsertImportMapping"}, run: checkIssueStatusLocatorProviders},
-	{name: "federated pulled move apply reset", methods: []string{"InsertRemoteEvents", "MaterializeFederatedProject", "PurgeResetCheck", "IssueByShortID"}, runWithBackend: checkFederatedPulledMoveApplyReset},
-	{name: "federated move reset after acknowledged source leave", methods: []string{"CreateIssue", "CreateComment", "MoveIssueProject", "AdvanceFederationPushCursor", "LeaveFederationReplica", "ResetFederatedProject", "ResetFederatedProjectIfNoPendingPush", "EventsByUIDs"}, run: checkFederatedMoveResetAfterAcknowledgedSourceLeave},
 	{name: "issue move old refs", methods: []string{"MoveIssueProject"}, run: checkMoveOldRefs},
 	{name: "issue move reused old refs", methods: []string{"CreateProject", "CreateIssue", "MoveIssueProject", "IssueByShortID", "IssueByUID", "SoftDeleteIssue", "RestoreIssue", "PurgeIssue"}, run: checkMoveReusedOldRefs},
 	{name: "issue move tree external claim", methods: []string{"MoveIssueProject"}, run: checkMoveTreeExternalClaim},
@@ -606,51 +507,6 @@ var storageScenarios = []Scenario{
 		},
 		runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
 			RunLiveOnlyBackupPreservesSignedSoftDeletedPeer(t, store, backend)
-			return nil
-		},
-	},
-	{
-		name: "project purge removes relay metadata",
-		methods: []string{
-			"CreateProject", "ExportAttribution", "ExportMeta", "ExportProjects", "ExportEvents",
-			"ImportReplay", "LeaveFederationReplica", "PinRootAuthority",
-			"PurgeProject", "RemoveProject", "RotateRootAuthority", "SetRelayBindingConfig",
-			"UpsertFederationBinding",
-		},
-		runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
-			RunProjectPurgeRemovesRelayMetadata(t, store, backend)
-			return nil
-		},
-	},
-	{
-		name: "project merge removes relay metadata",
-		methods: []string{
-			"CreateProject", "ExportAttribution", "ExportMeta", "ExportProjects", "ExportEvents",
-			"ImportReplay", "LeaveFederationReplica", "MergeProjects",
-			"PinRootAuthority", "RotateRootAuthority", "SetRelayBindingConfig", "UpsertFederationBinding",
-		},
-		runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
-			RunProjectMergeRemovesRelayMetadata(t, store, backend)
-			return nil
-		},
-	},
-	{
-		name: "archived detached relay metadata retains root keys",
-		methods: []string{
-			"CreateProject", "ExportAttribution", "LeaveFederationReplica",
-			"PinRootAuthority", "RemoveProject", "RotateRootAuthority", "SetRelayBindingConfig",
-			"UpsertFederationBinding",
-		},
-		run: func(t *testing.T, store db.Storage) error {
-			RunArchivedDetachedRelayMetadataRetainsRootKeys(t, store)
-			return nil
-		},
-	},
-	{
-		name:    "archived detached receipt export retains root keys",
-		methods: []string{"ApplyUpstreamAttribution", "CreateIssue", "CreateProject", "ExportAttribution", "ImportReplay", "LeaveFederationReplica", "PinRootAuthority", "RemoveProject", "UpsertFederationBinding"},
-		runWithBackend: func(t *testing.T, store db.Storage, backend Backend) error {
-			RunArchivedDetachedReceiptExport(t, store, backend)
 			return nil
 		},
 	},

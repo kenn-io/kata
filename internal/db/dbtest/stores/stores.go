@@ -32,6 +32,13 @@ func RunSQLite(t *testing.T, scenarios []dbtest.Scenario) {
 			})
 			return store
 		},
+		OpenWithRelayCheckpointCapacity: func(t *testing.T, capacity int64) db.Storage {
+			t.Helper()
+			store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"), db.WithRelayCheckpointCapacity(capacity))
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = store.Close() })
+			return store
+		},
 		OpenSame: func(t *testing.T, existing db.Storage) db.Storage {
 			t.Helper()
 			other, err := sqlitestore.Open(t.Context(), existing.(*sqlitestore.Store).Path())
@@ -56,9 +63,9 @@ func RunPostgres(t *testing.T, scenarios []dbtest.Scenario) {
 	config := pgstore.DefaultConfig()
 	config.Schema = schema
 	var dsns sync.Map
-	open := func(t *testing.T, dsn string) *pgstore.Store {
+	open := func(t *testing.T, dsn string, opts ...db.OpenOption) *pgstore.Store {
 		t.Helper()
-		store, err := pgstore.OpenWithConfig(t.Context(), dsn, config)
+		store, err := pgstore.OpenWithConfig(t.Context(), dsn, config, opts...)
 		require.NoError(t, err)
 		return store
 	}
@@ -71,6 +78,14 @@ func RunPostgres(t *testing.T, scenarios []dbtest.Scenario) {
 			t.Cleanup(cleanup)
 			store := open(t, dsn)
 			dsns.Store(store, dsn)
+			return store
+		},
+		OpenWithRelayCheckpointCapacity: func(t *testing.T, capacity int64) db.Storage {
+			t.Helper()
+			dsn, cleanup := template.NewDatabase(t, t.Context())
+			t.Cleanup(cleanup)
+			store := open(t, dsn, db.WithRelayCheckpointCapacity(capacity))
+			t.Cleanup(func() { _ = store.Close() })
 			return store
 		},
 		OpenSame: func(t *testing.T, existing db.Storage) db.Storage {
