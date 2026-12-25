@@ -950,8 +950,6 @@ type AdoptProjectIntoFederationParams struct {
 	RelayProtocolVersion int
 	// EmptyOnly attaches an empty project without importing its local history.
 	EmptyOnly bool
-	// LocalCloses keeps closing records on this computer; relays can't carry them.
-	LocalCloses bool
 }
 
 // AdoptProjectIntoFederationResult describes the adopted project, binding, and

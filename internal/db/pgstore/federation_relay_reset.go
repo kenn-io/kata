@@ -89,11 +89,7 @@ func (b relayResetBackend) InsertRelayResetEvent(ctx context.Context, projectID 
 }
 
 func (b relayResetBackend) MaterializeFederatedProject(ctx context.Context, projectID int64) error {
-	if err := b.d.materializeFederatedProjectTx(ctx, b.tx, projectID, true, nil, nil); err != nil {
-		return err
-	}
-	_, err := b.tx.ExecContext(ctx, db.DeletePurgedRelayHistorySQL, projectID)
-	return mapSQLError(err, nil)
+	return b.d.materializeFederatedProjectTx(ctx, b.tx, projectID, true, nil, nil)
 }
 
 func (b relayResetBackend) DeleteOrphanRelayArtifacts(ctx context.Context, projectUID string) error {

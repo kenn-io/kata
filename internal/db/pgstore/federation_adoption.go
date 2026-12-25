@@ -145,7 +145,7 @@ func (s *Store) AdoptProjectIntoFederation(
 		if err := clearProjectClaimStateTx(ctx, tx, project.ID); err != nil {
 			return err
 		}
-		history, err := db.AdoptionCloses(ctx, tx, params)
+		history, err := db.AdoptionCloses(ctx, tx, project.ID, params.HubEventFeatures)
 		if err != nil {
 			return err
 		}

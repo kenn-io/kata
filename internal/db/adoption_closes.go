@@ -36,31 +36,6 @@ const AdoptionRetainedEventIDsSQL = `SELECT id FROM events WHERE project_id=$1 A
 // DeleteAdoptionEventsSQL retains original closes even if the spoke leaves before uploading.
 const DeleteAdoptionEventsSQL = `DELETE FROM events WHERE project_id=$1 AND NOT ` + retainedAdoptionEventSQL
 
-// RelayEventSQL selects the events a relay may pass on.
-func RelayEventSQL(e string) string {
-	return fmt.Sprintf(`%s.type IN (%s) AND NOT %s`, e, FederationPushEventTypesSQL(), relayLocalHistorySQL(e))
-}
-
-// History from before a join stays local: it has no introduction before it,
-// and is a historical close or belongs to a task that moved out.
-func relayLocalHistorySQL(e string) string {
-	return fmt.Sprintf(`(%[1]s.type IN ('issue.closed','issue.reopened','issue.updated','issue.restated')
- AND ((%[1]s.type='issue.closed' AND %[1]s.hlc_physical_ms>=%[2]d AND %[1]s.hlc_physical_ms<%[3]d)
-  OR NOT EXISTS (SELECT 1 FROM issues o WHERE o.uid=%[1]s.issue_uid AND o.project_id=%[1]s.project_id))
- AND NOT EXISTS (SELECT 1 FROM events n WHERE n.project_id=%[1]s.project_id AND n.issue_uid=%[1]s.issue_uid
-  AND n.type IN ('issue.created','issue.snapshot') AND n.id<%[1]s.id))`,
-		e, int64(importedCloseClockFloor), int64(ImportedCloseClockLimit))
-}
-
-// A relay reset keeps catalog and local history, which no receipt can restore.
-var (
-	DeleteRelayResetEventsSQL = `DELETE FROM events WHERE project_id=$1 AND NOT (((type IN (` + RelayResetRetainedEventTypesSQL() + `) AND issue_uid IS NULL AND issue_id IS NULL)
-		OR ` + relayLocalHistorySQL("events") + `) AND NOT EXISTS(SELECT 1 FROM federation_event_provenance p WHERE p.project_uid=$2 AND p.event_uid=events.uid))`
-	DetachRelayResetEventsSQL = `UPDATE events SET issue_id=NULL,related_issue_id=NULL WHERE project_id=$1 AND issue_id IN (SELECT id FROM issues WHERE project_id=$1)`
-	// A purged task leaves no issue in any project, so its local history goes too.
-	DeletePurgedRelayHistorySQL = `DELETE FROM events WHERE project_id=$1 AND ` + relayLocalHistorySQL("events") + ` AND NOT EXISTS (SELECT 1 FROM issues WHERE uid=events.issue_uid)`
-)
-
 // MarkAdoptionClosesSQL turns retained closes into history, as on the hub.
 var MarkAdoptionClosesSQL = fmt.Sprintf(`UPDATE events SET hlc_physical_ms=hlc_physical_ms/1000 WHERE project_id=$1 AND `+adoptionCloseSQL+` AND hlc_physical_ms>=%d`, int64(ImportedCloseClockLimit))
 
@@ -96,11 +71,8 @@ func AdoptionCloseFeatures(ctx context.Context, tx Transaction, projectID int64)
 }
 
 // AdoptionCloses includes earlier closes even if the issue was reopened.
-func AdoptionCloses(ctx context.Context, tx projectStreamResetQuery, p AdoptProjectIntoFederationParams) ([]AdoptionClose, error) {
-	if p.LocalCloses {
-		return nil, nil
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT (SELECT id FROM issues WHERE uid=events.issue_uid),issue_uid,uid,actor,created_at,hlc_physical_ms,hlc_counter,payload FROM events WHERE `+adoptionCloseSQL+` ORDER BY events.id`, p.ProjectID)
+func AdoptionCloses(ctx context.Context, tx projectStreamResetQuery, projectID int64, hubFeatures string) ([]AdoptionClose, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT (SELECT id FROM issues WHERE uid=events.issue_uid),issue_uid,uid,actor,created_at,hlc_physical_ms,hlc_counter,payload FROM events WHERE `+adoptionCloseSQL+` ORDER BY events.id`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +92,7 @@ func AdoptionCloses(ctx context.Context, tx projectStreamResetQuery, p AdoptProj
 		if err != nil {
 			return nil, err
 		}
-		if err := RequireEventFeatures(p.HubEventFeatures, required); err != nil {
+		if err := RequireEventFeatures(hubFeatures, required); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(payload), &c.Payload); err != nil {

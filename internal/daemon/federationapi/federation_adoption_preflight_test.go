@@ -120,9 +120,6 @@ func TestAdoptionLateSessionRefusesAndCompatibleRetry(t *testing.T) {
 
 func TestAdoptionRelaySessionsRefusedWithoutHubProbe(t *testing.T) {
 	for _, tc := range adoptionPreflightCases {
-		if tc.feature == db.AdoptionClosesEventFeature {
-			continue // closing records stay local, so a relay join succeeds
-		}
 		t.Run(tc.feature, func(t *testing.T) {
 			store := daemontest.OpenReplicaServiceStore(t)
 			project, err := store.CreateProject(t.Context(), "spoke-project")
@@ -144,25 +141,6 @@ func TestAdoptionRelaySessionsRefusedWithoutHubProbe(t *testing.T) {
 			require.ErrorIs(t, err, db.ErrNotFound)
 		})
 	}
-}
-
-func TestAdoptionRelayKeepsClosingRecordsLocal(t *testing.T) {
-	store := daemontest.OpenReplicaServiceStore(t)
-	project, err := store.CreateProject(t.Context(), "spoke-project")
-	require.NoError(t, err)
-	setupClosedAdoption(t, store, project)
-	params := daemontest.RelayReplicaParams(t, store)
-	params.ProjectName = project.Name
-	params.AdoptExisting = true
-	result, err := replica.EnsureFederationReplica(t.Context(), store, daemontest.NewReplicaCredentialStore(), nil, params)
-	require.NoError(t, err)
-	require.True(t, result.Adopted)
-	closes, err := store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Types: []string{"issue.closed"}, Limit: 100})
-	require.NoError(t, err)
-	require.Len(t, closes, 1)
-	messages, err := store.EffectiveCloseMessages(t.Context(), project.ID, []string{*closes[0].IssueUID})
-	require.NoError(t, err)
-	require.Equal(t, "Fixed", messages[*closes[0].IssueUID])
 }
 
 func TestAdoptionPreflightUsesEffectiveSigningAndChecksIdentity(t *testing.T) {

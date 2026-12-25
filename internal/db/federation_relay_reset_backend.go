@@ -124,7 +124,7 @@ type RelayResetBackend interface {
 	// over the decoded checkpoint events as a complete project replacement.
 	ValidateRelayResetEvents(projectUID string, events []RemoteEvent) error
 	// ReplaceRelayHistory deletes every project event except daemon-local
-	// catalog and local history (DeleteRelayResetEventsSQL) and clears the
+	// catalog history (RelayResetRetainedEventTypesSQL) and clears the
 	// federated projection. PostgreSQL serializes the event sequence first.
 	ReplaceRelayHistory(ctx context.Context, projectID int64, projectUID string) error
 	// DeleteProjectProvenance removes the project's event and entity
