@@ -28,7 +28,7 @@
 
   import type { TokenOut, UIFoldersResponseBody, UIIssueReference } from '../lib/api/generated'
   import { applicationRoutePath } from '../lib/applicationBase'
-  import { loadLoginID, loadSessionCredentials } from '../lib/auth/session'
+  import { loadLoginID } from '../lib/auth/session'
   import type { WebDaemonInfo } from '../lib/daemons/client'
   import {
     serializeRoute,
@@ -45,7 +45,7 @@
   } from '../lib/kata/authority'
   import { type BoardColumnID, type BoardMovePlan } from '../lib/kata/board'
   import { attentionViewer } from '../lib/kata/attention'
-  import { TaskDrafts } from '../lib/kata/taskDrafts'
+  import { TaskDrafts, type ChildParent } from '../lib/kata/taskDrafts'
   import { createKataLinkFilters, type KataLinkFilters } from '../lib/kata/linkFilters'
   import {
     normalizeKataUIList,
@@ -57,6 +57,7 @@
     KataCreatedProject,
     KataCommentReplyIntent,
     KataTaskCloseRequest,
+    KataTaskCloseResult,
     KataTaskEditPatch,
     KataTaskSearchFilters,
     KataTaskDetail,
@@ -102,7 +103,6 @@
   import SplitLayout from './SplitLayout.svelte'
 
   type AppRoute = Exclude<KataRoute, { kind: 'route-error' }>
-  type ChildParent = { projectID: number; projectUID: string; issueUID: string }
 
   interface Props {
     syncRefreshGeneration?: number
@@ -186,7 +186,9 @@
     onSetPriority: (uid: string, priority: number | null) => boolean | Promise<boolean>
     onAddLabel: (uid: string, label: string) => boolean | Promise<boolean>
     onRemoveLabel: (uid: string, label: string) => void | Promise<void>
-    onCloseIssue: (request: KataTaskCloseRequest) => boolean | Promise<boolean>
+    onCloseIssue: (
+      request: KataTaskCloseRequest,
+    ) => KataTaskCloseResult | Promise<KataTaskCloseResult>
     onReopenIssue: () => void | Promise<void>
     recurrenceRevision?: number
     onCreateRecurrence: (
@@ -507,6 +509,11 @@
       : projection.issues,
   )
   let projectView = $derived(Boolean(route.projectUID && !route.view))
+  let defaultProjectUID = $derived(
+    (projectView && !searchFilters.query.trim() ? selectedProject?.uid : undefined) ??
+      inboxProject?.uid ??
+      (projection.projects.length === 1 ? projection.projects[0]?.uid : undefined),
+  )
   let selectedCommentUID = $state<string | undefined>()
   let returnComment = $state<{ issueUID: string; commentUID: string } | undefined>()
   let selectedIssueUID = $derived(route.issueUID ?? null)
@@ -847,12 +854,12 @@
     githubRepository = ''
     githubError = ''
   })
-  // Unsaved description and comment text outlives a task view, a reload, and a
-  // sign-in renewal; another account never sees it. Without a reported account,
-  // any sign-in with the shared token does, and otherwise only the same login. A
-  // remote daemon reports its configured token's account, so there both must
-  // match. After a renewal, the composer blocks posting a kept comment until
-  // it's edited.
+  // Unsaved descriptions, comments, titles, completion notes, and new tasks
+  // outlive a task view, a reload, and a sign-in renewal; another account never
+  // sees them. Without a reported account, any sign-in with the shared token
+  // does, and otherwise only the same login. A remote daemon reports its
+  // configured token's account, so there both must match. After a renewal, the
+  // composer blocks posting a kept comment until it's edited.
   const taskDrafts = new TaskDrafts(
     // Installations mounted under other paths on this address share tab storage.
     () => [applicationRoutePath(), activeDaemonID ?? 'direct'],
@@ -864,11 +871,28 @@
           account || (snapshot.capabilities.auth_kind === 'static_token' ? ' ' : loadLoginID())
     },
   )
+  // New task stays open with its text through a restart or sign-in renewal.
+  const keptTask = untrack(() => taskDrafts.form('task'))
+  let captureDraft = $state(keptTask?.text ?? '')
+  let captureProjectUID = $state(keptTask?.projectUID)
+  if (keptTask) captureOpen = true
+  // A kept draft keeps its parent task, or none, whatever credential it returns to.
+  let captureParent = $state(keptTask?.parent)
+  let unsentTask = $derived(
+    captureOpen && captureDraft
+      ? {
+          text: captureDraft,
+          projectUID: captureProjectUID ?? defaultProjectUID,
+          parent: captureParent,
+        }
+      : undefined,
+  )
+  $effect(() => {
+    const task = unsentTask
+    untrack(() => taskDrafts.keepForm('task', '', task))
+  })
+
   let firstDraft = $state('')
-  let firstDraftKey: string | undefined
-  function firstTaskDraftKey(): string {
-    return `kata.web.first-task.${JSON.stringify([loadSessionCredentials()?.session ?? '', activeDaemonID ?? 'direct'])}`
-  }
   let workspaceEmpty = $derived(
     snapshot.catalog.every(({ stats }) => (stats?.Open ?? 0) + (stats?.Closed ?? 0) === 0),
   )
@@ -888,26 +912,14 @@
       !scopedAuthority &&
       (((!loading || canMutate) && emptyInbox) || firstDraft.trim() !== ''),
   )
-  let lastFirstDraftFence: number | undefined
+  // Kept like the New task dialog's text, for each server.
   $effect(() => {
-    const generation = draftFenceGeneration
-    const key = firstTaskDraftKey()
-    if (lastFirstDraftFence !== undefined && generation !== lastFirstDraftFence) {
-      if (firstDraftKey) sessionStorage.removeItem(firstDraftKey)
-      firstDraft = ''
-    } else if (firstDraftKey !== key) {
-      firstDraft = sessionStorage.getItem(key) ?? ''
-    }
-    firstDraftKey = key
-    lastFirstDraftFence = generation
+    void activeDaemonID
+    firstDraft = untrack(() => taskDrafts.form('task', 'first'))?.text ?? ''
   })
   $effect(() => {
     const draft = firstDraft
-    const key = untrack(() => firstDraftKey && firstTaskDraftKey())
-    if (!key) return
-    firstDraftKey = key
-    if (draft) sessionStorage.setItem(key, draft)
-    else sessionStorage.removeItem(key)
+    untrack(() => taskDrafts.keepForm('task', 'first', draft ? { text: draft } : undefined))
   })
 
   async function importGitHub(): Promise<void> {
@@ -929,16 +941,15 @@
   ): Promise<void> {
     const created = inboxProject ? undefined : (await onCreateProject('Inbox', true)).project
     await onCreateIssue(title, undefined, created, forceNew)
+    // This shell may be gone by now; an added task must not return as unsent.
+    taskDrafts.saved('task', 'first', title)
   }
 
   async function beginNewTask(): Promise<void> {
     if (newTaskBlockedReason) return
     closeNavigation()
-    if (scopedAuthority) {
-      captureOpen = true
-      return
-    }
-    if (projection.projects.length === 0) {
+    captureParent = scopedAuthority ? childParent : undefined
+    if (!scopedAuthority && projection.projects.length === 0) {
       // A task needs no project: the Inbox's first-task field saves it there.
       openView('inbox')
       await tick()
@@ -971,14 +982,15 @@
     openProject(projectUID)
   }
 
-  function submitCapture(
+  async function submitCapture(
     title: string,
     projectUID?: string,
     forceNew?: boolean,
-  ): void | Promise<void> {
-    return scopedAuthority && childParent
-      ? onCreateIssue(title, childParent, undefined, forceNew)
-      : onCreateIssue(title, undefined, projectUID, forceNew)
+  ): Promise<void> {
+    await (captureParent
+      ? onCreateIssue(title, captureParent, undefined, forceNew)
+      : onCreateIssue(title, undefined, projectUID, forceNew))
+    taskDrafts.saved('task', '', title)
   }
 
   function viewNameForRoute(current: AppRoute): KataTaskViewName {
@@ -1791,6 +1803,7 @@
         onOpenMatch={selectIssue}
         onMoveIssue={onMoveBoardIssue}
         onCompleteIssue={onCompleteBoardIssue}
+        drafts={taskDrafts}
         {searchReferences}
         onAskIssue={onAskBoardIssue}
         {viewer}
@@ -1911,14 +1924,14 @@
 
 <QuickCapture
   open={captureOpen}
+  bind:draft={captureDraft}
+  bind:projectUID={captureProjectUID}
   disabled={newTaskBlockedReason !== undefined}
   {draftFenceGeneration}
-  projects={projectWideMutationAllowed
+  projects={projectWideMutationAllowed && !captureParent
     ? projection.projects.map((project) => ({ uid: project.uid, name: project.name }))
     : undefined}
-  defaultProjectUID={(projectView && !searchFilters.query.trim()
-    ? selectedProject?.uid
-    : undefined) ?? inboxProject?.uid}
+  {defaultProjectUID}
   onClose={() => {
     captureOpen = false
   }}

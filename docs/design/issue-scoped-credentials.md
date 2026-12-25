@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-11-18
+last_edited: 2026-12-24
 ---
 
 # Issue-scoped credentials
@@ -339,13 +339,14 @@ revalidate the live token on requests and streaming frames. Preserve cookie plus
 tab-header authority, CSRF checks, per-tab isolation, and rejection handling.
 On expiry or revocation the browser drops its authority and requires fresh
 authentication; it must not silently acquire owner-local authority. It clears
-unsaved edits except description and comment drafts, which stay in the tab's
-session storage. They come back only for the same account, whichever token it
-signs in with. A shared token names no account, so drafts typed under one come
-back to anyone who signs in with the server's shared token in that tab. On a
-remote daemon, no new token sign-in brings them back, even for the same
-account. After a session is rejected, a kept comment
-can't be posted until it's edited.
+unsaved edits except description, comment, title, completion note, and new task
+drafts, which stay in the tab's session storage. Drafts typed under an account
+come back only for that account, whichever token it signs in with. A shared token
+names no account, so drafts typed under one come back to anyone who signs in with
+the server's shared token in that tab, until the server switches to per-person
+tokens. On a remote daemon, no new token sign-in brings drafts back, even for the
+same account. After a session is rejected, a kept comment can't be posted until
+it's edited.
 
 Expose the effective root/project and fixed allowed actions through existing
 caller capability metadata, so TUI, browser, CLI, and MCP can present the same
