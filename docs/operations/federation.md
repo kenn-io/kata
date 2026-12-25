@@ -2175,6 +2175,9 @@ pre-adoption local events, queues fresh snapshots for the hub with each issue's
 links embedded in the snapshot payloads, and reports how many snapshots it
 queued.
 
+If the project has synced issues, upgrade the hub and join it directly, not through a relay.
+See [GitHub sync](github-sync.md) for the steps.
+
 The hub stores a cross-project link event even when its peer issue has not
 arrived yet, and materializes the edge after both endpoint projects reach the
 same hub. Until then, the edge stays absent. Spoke projects that share links must use the same hub URL origin; different DNS names
