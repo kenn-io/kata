@@ -294,7 +294,8 @@
       const draft = drafts.bodies.take(uid, bodyFailed(uid))
       if (draft) restoreBody(draft)
       const title = drafts.form('title', uid)
-      if (title) restoreTitle(title)
+      // A title saved just before its reply was lost isn't an unsent edit.
+      if (title && title.text.trim() !== issue.issue.title) restoreTitle(title)
     })
   })
 

@@ -206,8 +206,9 @@ export class TaskDrafts {
   // Discards what a write sent, unless the text changed meanwhile.
   saved(kind: Kind, uid: string, text: string): void {
     const key = this.key(kind, uid)
-    const raw = this.storage.get(key)
-    if (raw !== undefined && parse(raw)?.text === text) this.storage.discard(key)
+    const kept = parse(this.storage.get(key) ?? 'null')?.text
+    // Some forms send their text trimmed.
+    if (typeof kept === 'string' && kept.trim() === text.trim()) this.storage.discard(key)
   }
 
   private stamp(value: object): string {

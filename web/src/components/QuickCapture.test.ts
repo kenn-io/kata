@@ -68,6 +68,33 @@ describe('QuickCapture', () => {
     expect(add.disabled).toBe(true)
   })
 
+  it('never moves a task to another project when the picked one goes away', async () => {
+    const onSubmit = vi.fn().mockResolvedValue(undefined)
+    const alpha = { uid: 'a', name: 'Alpha' }
+    const view = render(QuickCapture, {
+      props: {
+        open: true,
+        defaultProjectUID: 'a',
+        projects: [alpha, { uid: 'b', name: 'Beta' }],
+        onClose: vi.fn(),
+        onSubmit,
+        taskHref,
+        onOpenIssue: vi.fn(),
+      },
+    })
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Draft task' },
+    })
+    await fireEvent.click(screen.getByRole('combobox', { name: 'Project: Alpha' }))
+    await fireEvent.click(screen.getByRole('option', { name: 'Beta' }))
+
+    // The parent binds the pick, so it hands it back with each update.
+    await view.rerender({ projects: [alpha], projectUID: 'b' })
+
+    expect(screen.getByRole('combobox', { name: 'Project: Choose a project' })).toBeTruthy()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add' }).disabled).toBe(true)
+  })
+
   it('selects a project and falls back to the Inbox', async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined)
     const view = render(QuickCapture, {

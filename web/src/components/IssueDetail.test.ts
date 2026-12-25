@@ -784,6 +784,24 @@ describe('IssueDetail drafts kept while away', () => {
     expect(screen.getByText(/Someone changed this task/)).toBeTruthy()
   })
 
+  it('drops a title that was saved although its reply was lost', async () => {
+    const first = renderDetail({
+      issue: taskA(),
+      drafts: new TaskDrafts(),
+      onEditIssue: async () => false,
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit title' }))
+    await fireEvent.input(screen.getByLabelText('Edit title'), { target: { value: 'New title ' } })
+    await fireEvent.keyDown(screen.getByLabelText('Edit title'), { key: 'Enter' })
+    await settle()
+    first.unmount()
+    const drafts = new TaskDrafts()
+    renderDetail({ issue: taskA({ title: 'New title', content_revision: 2 }), drafts })
+    await settle()
+    expect(screen.queryByRole('textbox', { name: 'Edit title' })).toBeNull()
+    expect(drafts.form('title', 'issue-1')).toBeUndefined()
+  })
+
   it.each(['Cancel', 'Escape'])('forgets a description closed with %s', async (how) => {
     const drafts = new TaskDrafts()
     const view = renderDetail({ issue: taskA(), drafts })

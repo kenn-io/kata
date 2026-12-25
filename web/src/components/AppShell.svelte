@@ -905,12 +905,6 @@
     untrack(() => taskDrafts.keepForm('task', 'first', draft ? { text: draft } : undefined))
   })
 
-  // This shell may be gone by the time a task is added; it must not return as unsent.
-  function forgetAddedTask(slot: string, title: string): void {
-    if (taskDrafts.form('task', slot)?.text.trim() === title)
-      taskDrafts.keepForm('task', slot, undefined)
-  }
-
   async function importGitHub(): Promise<void> {
     githubError = ''
     importing = true
@@ -930,7 +924,8 @@
   ): Promise<void> {
     const created = inboxProject ? undefined : (await onCreateProject('Inbox', true)).project
     await onCreateIssue(title, undefined, created, forceNew)
-    forgetAddedTask('first', title)
+    // This shell may be gone by now; an added task must not return as unsent.
+    taskDrafts.saved('task', 'first', title)
   }
 
   async function beginNewTask(): Promise<void> {
@@ -981,7 +976,7 @@
     await (scopedAuthority && childParent
       ? onCreateIssue(title, childParent, undefined, forceNew)
       : onCreateIssue(title, undefined, projectUID, forceNew))
-    forgetAddedTask('', title)
+    taskDrafts.saved('task', '', title)
   }
 
   function viewNameForRoute(current: AppRoute): KataTaskViewName {

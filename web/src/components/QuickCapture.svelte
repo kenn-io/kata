@@ -46,14 +46,13 @@
     undefined,
   )
   let lastDraftFenceGeneration = $state<number | null>(null)
+  // A picked project that's gone is never swapped for another.
   const effectiveProjectUID = $derived(
-    projects?.some((project) => project.uid === selectedProjectUID)
-      ? selectedProjectUID
-      : projects?.some((project) => project.uid === defaultProjectUID)
-        ? defaultProjectUID
-        : !selectedProjectUID && projects?.length === 1
-          ? (projects[0]?.uid ?? '')
-          : '',
+    projects?.some((project) => project.uid === (selectedProjectUID || defaultProjectUID))
+      ? selectedProjectUID || defaultProjectUID
+      : !selectedProjectUID && projects?.length === 1
+        ? (projects[0]?.uid ?? '')
+        : '',
   )
   const projectReady = $derived(!projects || !!effectiveProjectUID)
 
