@@ -209,7 +209,7 @@ func validateFederationTeammate(raw jsontext.Value, eventUID, eventType string) 
 // embedded authors to its bound actor and recomputes the portable hash.
 func CanonicalizeFederationSnapshotAuthors(event RemoteEvent, boundActor string) (RemoteEvent, error) {
 	boundActor = strings.TrimSpace(boundActor)
-	if (event.Type != "issue.snapshot" && event.Type != "cron.job.snapshot" && event.Type != "cron.workflow.snapshot") || boundActor == "" {
+	if (event.Type != "issue.close_history" && event.Type != "issue.snapshot" && event.Type != "cron.job.snapshot" && event.Type != "cron.workflow.snapshot") || boundActor == "" {
 		return event, nil
 	}
 	var payload map[string]jsontext.Value

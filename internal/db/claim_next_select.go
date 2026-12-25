@@ -55,14 +55,14 @@ func SelectReady[P any](ctx context.Context, p ClaimNextReadyParams, hub bool,
 
 // ReadNextClaim loads the current issue for a recorded claim.
 func ReadNextClaim(row *sql.Row, lookup func(string) (Issue, error)) (ClaimResult, error) {
-	var uid, fingerprint string
-	if err := row.Scan(&uid, &fingerprint); err != nil {
+	var uid string
+	var result ClaimResult
+	if err := row.Scan(&uid, &result.ReplayActor, &result.ReplayOrigin, &result.ReplayFingerprint); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return ClaimResult{}, nil
 		}
 		return ClaimResult{}, err
 	}
-	result := ClaimResult{ReplayFingerprint: fingerprint}
 	issue, err := lookup(uid)
 	if errors.Is(err, ErrNotFound) || issue.DeletedAt != nil {
 		return result, nil
