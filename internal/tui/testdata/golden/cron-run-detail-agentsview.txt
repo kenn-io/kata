@@ -8,6 +8,7 @@
   Actor:      worker
   Executor:   executor-a
   Issue:      #a1b2
+  Live cost:  no sessions
 
   Usage
   Tokens:     30 input, 10 output
@@ -25,6 +26,5 @@
 
   Recorded with
   Job: Daily summary · current definition changed since this run
-  Workflow: Summary flow
 
  j/k move▕ ↵/l follow▕ h/esc back▕ r refresh▕ 1-4 tabs▕ ? help▕ q quit

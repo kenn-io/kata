@@ -103,6 +103,7 @@ type attentionAPI interface {
 }
 
 type cronAPI interface {
+	CronRunUsage(context.Context, int64, string) (generated.RunUsage, error)
 	ListCronJobs(ctx context.Context, projectID int64, includeDeleted bool) (tuiclient.CronJobsRead, error)
 	ShowCronJob(ctx context.Context, projectID int64, uid string) (tuiclient.CronJobRead, error)
 	PutCronJob(ctx context.Context, projectID int64, uid string, write kataapi.PutCronJobBody) error
