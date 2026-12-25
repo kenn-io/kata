@@ -10,7 +10,8 @@ documented.
 | --- | --- |
 | `cmd/kata` | The main package. It only starts the CLI. |
 | `internal/cli` | What every command shares: global flags, output and error formats, the daemon client, and project and issue lookup. |
-| `internal/cli/setupcmd` | The commands that set up and check a folder and its agents: `init`, `agent`, `agent-hook`, `doctor`, and `quickstart`. |
+| `internal/cli/setupcmd` | The commands that set up and check a folder and its agents: `init`, `agent`, `agent-hook`, and `quickstart`. |
+| `internal/cli/doctorcmd` | `doctor`, which checks the configuration, the agents, and the daemon. |
 | `internal/cli/issuecmd` | The commands that read and change issues, from `create` and `list` to `inbox` and `wait`. |
 | `internal/cli/daemoncmd` | The commands that run and look after the daemon: `daemon`, `update`, and embedding setup. |
 | `internal/cli/mcpcmd` | `kata mcp`, and the MCP endpoint and events that the daemon serves. |

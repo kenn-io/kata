@@ -1,56 +1,16 @@
 package setupcmd
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/diagnostics"
 )
-
-func TestDoctorSelectedWorkspace(t *testing.T) {
-	isolateAgentHookHomes(t)
-	_, workspace := doctorTestEnv(t)
-	t.Setenv("KATA_SERVER", "http://127.0.0.1:1")
-	binary := realdaemon.Program(t, "kata")
-	installCodexAgentFixture(t, "normal")
-	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, executableName("claude")), []byte("fixture"), 0700)) //nolint:gosec // Executable fixture in a temporary directory.
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	claudeOutput, err := runHookSetup(t, "install", "claude", "--executable", binary)
-	require.NoError(t, err)
-	require.Contains(t, claudeOutput, "installed")
-	codexOutput, err := runHookSetup(t, "install", "codex", "--executable", binary)
-	require.NoError(t, err)
-	require.Contains(t, codexOutput, "installed")
-	t.Setenv("TEST_HOOK_TRUST", "trusted")
-	t.Setenv("KATA_TEST_EXPECT_WORKSPACE", workspace)
-	writeAgentHookConfig(t, filepath.Join(workspace, ".claude", "settings.local.json"), map[string]any{"disableAllHooks": true})
-	cmd := exec.CommandContext(t.Context(), binary, "doctor", "--workspace", workspace, "--json") //nolint:gosec // Runs the test binary against isolated fixture state.
-	output, _ := cmd.Output()
-	var report diagnostics.Report
-	require.NoError(t, json.Unmarshal(output, &report), string(output))
-	seen := map[string]bool{}
-	for _, check := range report.Checks {
-		if check.ID == "agent.claude" {
-			require.Equal(t, "warn", string(check.Status), check.Summary)
-			require.Contains(t, check.Fix, "disableAllHooks")
-			seen[check.ID] = true
-		}
-		if check.ID == "agent.codex" {
-			require.Equal(t, "ok", string(check.Status), check.Summary)
-			seen[check.ID] = true
-		}
-	}
-	require.Len(t, seen, 2)
-}
 
 func TestDoctorBareCodexExecutable(t *testing.T) {
 	home := isolateAgentHookHomes(t)
@@ -205,7 +165,7 @@ func TestDoctorListsPiAndOpenCodeAndSkipsUnconfiguredPrimaryWarnings(t *testing.
 		_, err = runHookSetup(t, "install", "opencode", "--api", "v2", "--executable", os.Args[0])
 		require.NoError(t, err)
 
-		report := collectDoctor(t.Context())
+		report := diagnostics.NewReport(AgentChecks(t.Context(), ""))
 		checks := map[string]diagnostics.Check{}
 		for _, check := range report.Checks {
 			checks[check.ID] = check
@@ -228,7 +188,7 @@ func TestDoctorListsPiAndOpenCodeAndSkipsUnconfiguredPrimaryWarnings(t *testing.
 		_, err := runHookSetup(t, "install", "pi", "--executable", os.Args[0])
 		require.NoError(t, err)
 
-		report := collectDoctor(t.Context())
+		report := diagnostics.NewReport(AgentChecks(t.Context(), ""))
 		checks := map[string]diagnostics.Check{}
 		for _, check := range report.Checks {
 			checks[check.ID] = check
@@ -244,7 +204,7 @@ func TestDoctorListsPiAndOpenCodeAndSkipsUnconfiguredPrimaryWarnings(t *testing.
 		_, err := runHookSetup(t, "install", "pi", "--contract-only", "--executable", os.Args[0])
 		require.NoError(t, err)
 
-		report := collectDoctor(t.Context())
+		report := diagnostics.NewReport(AgentChecks(t.Context(), ""))
 		checks := map[string]diagnostics.Check{}
 		for _, check := range report.Checks {
 			checks[check.ID] = check
@@ -301,7 +261,7 @@ func TestDoctorListsPiAndOpenCodeAndSkipsUnconfiguredPrimaryWarnings(t *testing.
 		require.NoError(t, os.MkdirAll(filepath.Dir(openCodeCfg), 0o700))
 		require.NoError(t, os.WriteFile(openCodeCfg, []byte("{invalid"), 0o600))
 
-		report := collectDoctor(t.Context())
+		report := diagnostics.NewReport(AgentChecks(t.Context(), ""))
 		checks := map[string]diagnostics.Check{}
 		for _, check := range report.Checks {
 			checks[check.ID] = check
@@ -319,7 +279,7 @@ func TestDoctorListsPiAndOpenCodeAndSkipsUnconfiguredPrimaryWarnings(t *testing.
 
 		// Replacing Pi's file with an unrelated user-authored extension omits agent.pi.
 		require.NoError(t, os.WriteFile(piPath, []byte("// user-authored extension\n"), 0o600)) //nolint:gosec // G703: isolated test home under TempDir.
-		afterReport := collectDoctor(t.Context())
+		afterReport := diagnostics.NewReport(AgentChecks(t.Context(), ""))
 		for _, check := range afterReport.Checks {
 			require.NotEqual(t, "agent.pi", check.ID, "unrelated user-authored Pi script should stay omitted")
 		}

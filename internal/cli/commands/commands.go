@@ -7,6 +7,7 @@ import (
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/croncmd"
 	"go.kenn.io/kata/internal/cli/daemoncmd"
+	"go.kenn.io/kata/internal/cli/doctorcmd"
 	"go.kenn.io/kata/internal/cli/fedcmd"
 	"go.kenn.io/kata/internal/cli/issuecmd"
 	"go.kenn.io/kata/internal/cli/mcpcmd"
@@ -73,7 +74,7 @@ func commands() []*cobra.Command {
 		setupcmd.NewQuickstartCmd(),
 		newWhoamiCmd(),
 		daemoncmd.NewHealthCmd(),
-		setupcmd.NewDoctorCmd(),
+		doctorcmd.NewDoctorCmd(),
 		newOpenAPICmd(),
 		projectcmd.NewProjectsCmd(),
 		projectcmd.NewTokensCmd(),

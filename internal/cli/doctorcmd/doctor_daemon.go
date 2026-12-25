@@ -1,4 +1,4 @@
-package setupcmd
+package doctorcmd
 
 import (
 	"compress/gzip"
