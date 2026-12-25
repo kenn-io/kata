@@ -222,10 +222,11 @@ func PlanDueNotification(
 // A person's clear survives a later system withdrawal in merged history.
 // Otherwise the system can withdraw or replace an unread request. A reply notice
 // written into the slot leaves it unread, even when a synced copy that hadn't
-// received the reminder records an empty old value. Any other non-system change
-// of the reminder acknowledges it.
+// received the reminder records an empty old value, unless a whole copy had
+// already removed the reminder. Any other non-system change of the reminder
+// acknowledges it.
 func dueNotificationDelivered(history []Event, key string, desired jsontext.Value) bool {
-	delivered := false
+	delivered, removed := false, false
 	for _, event := range history {
 		var payload map[string]jsontext.Value
 		if json.Unmarshal([]byte(event.Payload), &payload) != nil {
@@ -234,8 +235,9 @@ func dueNotificationDelivered(history []Event, key string, desired jsontext.Valu
 		switch event.Type {
 		case "issue.created", "issue.snapshot", RepeatedImportEventType:
 			var values map[string]jsontext.Value
-			if json.Unmarshal(payload["metadata"], &values) == nil && equalNotificationValue(values[key], desired) {
-				delivered = true
+			if json.Unmarshal(payload["metadata"], &values) == nil && !notification.IsReplyNotice(values[key]) {
+				removed = !equalNotificationValue(values[key], desired)
+				delivered = delivered || !removed
 			}
 		case "issue.metadata_updated":
 			var diff map[string]struct {
@@ -245,14 +247,11 @@ func dueNotificationDelivered(history []Event, key string, desired jsontext.Valu
 			if json.Unmarshal(payload["diff"], &diff) != nil {
 				continue
 			}
-			change, ok := diff[key]
-			if !ok {
-				continue
-			}
+			change := diff[key] // An absent key matches no branch below.
 			if equalNotificationValue(change.To, desired) {
-				delivered = true
+				delivered, removed = true, false
 			} else if notification.IsReplyNotice(change.To) {
-				delivered = false
+				delivered = delivered && removed
 			} else if equalNotificationValue(change.From, desired) {
 				if event.Actor != SystemActor {
 					return true
