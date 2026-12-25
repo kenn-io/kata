@@ -44,6 +44,27 @@ describe('IssueLinks', () => {
     )
   })
 
+  it('clears earlier choices when a search fails', async () => {
+    const result = {
+      uid: 'peer',
+      qualified_id: 'example-workspace#shared-1',
+      title: 'Shared task',
+    }
+    const searchReferences = vi.fn(async (query: string) => {
+      if (query === 'broken') throw new Error('task search failed')
+      return query === 'Shared' ? [result] : []
+    })
+    renderLinks({ searchReferences })
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Search tasks: Find task' }))
+    const input = screen.getByPlaceholderText('Search tasks')
+    await fireEvent.input(input, { target: { value: 'Shared' } })
+    await screen.findByRole('option', { name: /Shared task/ })
+
+    await fireEvent.input(input, { target: { value: 'broken' } })
+    await waitFor(() => expect(screen.queryByRole('option', { name: /Shared task/ })).toBeNull())
+  })
+
   it('navigates resolved peers by their stable identity', async () => {
     const onSelectIssue = vi.fn()
     renderLinks({ onSelectIssue })
