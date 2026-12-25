@@ -769,9 +769,9 @@ func WithDaemonLog(err error, dataDir string, start int64) error {
 	if readErr != nil {
 		return err
 	}
-	err = fmt.Errorf("%w; inspect %s", err, path)
+	unexplained := fmt.Errorf("%w; inspect %s", err, path)
 	if start < 0 || start > int64(len(body)) {
-		return err
+		return unexplained
 	}
 	body = body[start:]
 	const maxTail = 4096
@@ -780,12 +780,12 @@ func WithDaemonLog(err error, dataDir string, start int64) error {
 	}
 	tail := strings.TrimSpace(string(body))
 	if tail == "" {
-		return err
+		return unexplained
 	}
 	newline := strings.LastIndexByte(tail, '\n')
 	last := strings.TrimPrefix(strings.TrimSpace(tail[newline+1:]), "kata: ")
 	if newline < 0 {
-		return fmt.Errorf("%w: %s", err, last)
+		return fmt.Errorf("%w: %s; inspect %s", err, last, path)
 	}
-	return fmt.Errorf("%w: %s\n%s", err, last, tail)
+	return fmt.Errorf("%w: %s; inspect %s\n%s", err, last, path, tail)
 }

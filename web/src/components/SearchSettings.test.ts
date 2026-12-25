@@ -437,7 +437,7 @@ describe('SearchSettings', () => {
             ...waiting,
             job: {
               ...waiting.job,
-              error: 'The restart helper failed. Check the server logs for details.',
+              error: 'storage is read-only; inspect /srv/kata/daemon.log',
             },
           }),
         ),
@@ -460,9 +460,7 @@ describe('SearchSettings', () => {
     expect(details?.open).toBe(false)
     await fireEvent.click(screen.getByText('Details'))
     expect(details?.open).toBe(true)
-    expect(
-      screen.getByText('The restart helper failed. Check the server logs for details.'),
-    ).not.toBeNull()
+    expect(screen.getByText('storage is read-only; inspect /srv/kata/daemon.log')).not.toBeNull()
     await fireEvent.click(screen.getByRole('button', { name: 'Restart Kata…' }))
     expect(postFetch).toHaveBeenCalledTimes(2)
   })

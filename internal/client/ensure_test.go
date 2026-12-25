@@ -593,7 +593,7 @@ func TestWithDaemonLogNamesTheLog(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("kata: earlier\nkata: reason\n"), 0o600))
 	assert.Equal(t, "start failed; inspect "+path, WithDaemonLog(failed, dataDir, -1).Error())
 	got := WithDaemonLog(failed, dataDir, int64(len("kata: earlier\n")))
-	assert.Equal(t, "start failed; inspect "+path+": reason", got.Error())
+	assert.Equal(t, "start failed: reason; inspect "+path, got.Error())
 	assert.ErrorIs(t, got, failed)
 }
 

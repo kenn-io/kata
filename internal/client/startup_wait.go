@@ -113,7 +113,7 @@ func waitForDaemonStartupWithProbe(
 			}
 			continue
 		case <-ctx.Done():
-			return fmt.Errorf("stopped waiting for daemon readiness; detached daemon was left running: %w", ctx.Err())
+			return fmt.Errorf("stopped waiting for daemon readiness without stopping the daemon: %w", ctx.Err())
 		case <-deadline.C:
 			// The lock can be released after this iteration's probe.
 			cutoverActive, released := observeCutover()
@@ -148,7 +148,7 @@ func waitForDaemonStartupWithProbe(
 				deadline.Reset(wait)
 				continue
 			}
-			return fmt.Errorf("%w: daemon startup is still in progress after %s; detached daemon was left running; run kata daemon status", ErrLocalDaemonUnreachable, wait)
+			return fmt.Errorf("%w: daemon startup is still in progress after %s; detached daemon was left running; run kata daemon status to check whether it's ready", ErrLocalDaemonUnreachable, wait)
 		case <-tick.C:
 		}
 	}
