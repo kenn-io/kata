@@ -9,6 +9,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Keep your completion note on screen when someone else closes the task first.
+  Kata says the task was already completed, so you can copy the note into a
+  comment. It used to close the form and save the note nowhere.
 - Keep a task description, title edit, completion note, or new task you're typing
   in the browser when Kata restarts or your sign-in renews. You still save it
   yourself. If you have to sign in again, it comes back only for the same account,

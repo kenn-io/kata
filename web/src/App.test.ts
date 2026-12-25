@@ -154,6 +154,39 @@ describe('App', () => {
     },
   )
 
+  it('keeps the completion note when someone else already closed the task', async () => {
+    history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
+    const data = snapshot()
+    stubShortLink(shortLinkResolved, daemonRoster(), data)
+    const respond = vi.mocked(fetch).getMockImplementation()!
+    let closes = 0
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      const { pathname } = new URL(requestOf(input, init).url)
+      if (!pathname.endsWith('/actions/close')) return respond(input, init)
+      closes += 1
+      const issue = data.collection[0]!
+      issue.status = 'closed'
+      // How the daemon answers a repeat close: success, with nothing saved.
+      return Promise.resolve(Response.json({ issue, changed: false }))
+    })
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Complete…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Complete task' })
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Evidence value' }), {
+      target: { value: 'make test' },
+    })
+    const note = within(dialog).getByRole<HTMLTextAreaElement>('textbox', {
+      name: /Completion note/,
+    })
+    const typed = 'Published, but finance still needs to hear about the price change.'
+    await fireEvent.input(note, { target: { value: typed } })
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
+
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('already completed')
+    expect(note.value).toBe(typed)
+    expect(closes).toBe(1)
+  })
+
   it('opens a qualified short link with one selected snapshot', async () => {
     history.replaceState(null, '', '/kata?issue=example-project%23abc4')
     let resolution: URL | undefined

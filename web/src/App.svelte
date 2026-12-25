@@ -1259,13 +1259,18 @@
     const selected = selectedIssue()
     const target = selected ? selectedMutationTarget(selected.uid) : undefined
     if (!target) return false
-    return runMutation({ draft: request, actionKind: 'issue_closed' }, (context) =>
-      closeIssueRequest(
+    // A repeat close answers success with changed=false and keeps none of this note.
+    let repeated = false
+    const ok = await runMutation({ draft: request, actionKind: 'issue_closed' }, async (context) => {
+      const result = await closeIssueRequest(
         { projectId: target.project_id, ref: target.ref },
         context.body({ ...request }, requestActor),
         { headers: { 'X-Kata-Surface': 'web' } },
-      ),
-    )
+      )
+      repeated = (result.data as { changed?: boolean } | undefined)?.changed === false
+      return result
+    })
+    return ok && !repeated
   }
 
   async function reopenIssue(): Promise<void> {
