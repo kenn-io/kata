@@ -192,7 +192,6 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	// displayProject is "" when the issue's current project could not be shown
 	// and the ref fell back to the full UID.
 	var displayProject string
-	subjectProject := ref.ProjectName
 	if agentOperation == "brief" {
 		var identity struct {
 			Issue cli.IssueIdentityForOutput `json:"issue"`
@@ -204,10 +203,7 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 		if err != nil {
 			return err
 		}
-		if displayProject != "" {
-			subjectProject = displayProject
-		}
-		packet, err = buildBrief(ctx, apiClient, bs, displayProject, ref.ProjectName)
+		packet, err = buildBrief(ctx, apiClient, bs, displayProject)
 		if err != nil {
 			return err
 		}
@@ -248,9 +244,6 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 			cli.IssueIdentityForOutput{ProjectID: b.Issue.ProjectID, UID: b.Issue.UID, ShortID: b.Issue.ShortID})
 		if err != nil {
 			return err
-		}
-		if displayProject != "" {
-			subjectProject = displayProject
 		}
 	}
 	b.Recurrence = recurrence
@@ -307,7 +300,7 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 			return err
 		}
 		view.trailing = trailing.Len()
-		if err := printShowAgent(cmd.OutOrStdout(), b, subjectProject, agentOperation, view); err != nil {
+		if err := printShowAgent(cmd.OutOrStdout(), b, agentOperation, view); err != nil {
 			return err
 		}
 		_, err = trailing.WriteTo(cmd.OutOrStdout())
@@ -316,7 +309,7 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	out := cmd.OutOrStdout()
 	terminal, shouldRender := cli.OutputTerminal(out)
 	if !opts.Render || !shouldRender {
-		if err := printShowHuman(out, b, subjectProject, nil, view); err != nil {
+		if err := printShowHuman(out, b, nil, view); err != nil {
 			return err
 		}
 		return printBrief(out, packet, view.agent.LineWidth)
@@ -330,7 +323,7 @@ func runShow(cmd *cobra.Command, issueRef, agentOperation string, opts showRunOp
 	width := cli.TerminalWidth(terminal)
 	renderer := cli.ConfiguredShowMarkdownRenderer(display, rows)
 	return renderAndPrintShowHuman(
-		cmd.Context(), rows.Downsample(out), b, subjectProject, renderer, width, view,
+		cmd.Context(), rows.Downsample(out), b, renderer, width, view,
 	)
 }
 
@@ -388,13 +381,12 @@ func threadNextSince(b showResponseForCLI, project, thread string) string {
 func printShowHuman(
 	out io.Writer,
 	b showResponseForCLI,
-	subjectProject string,
 	rendered *renderedShowFields,
 	view showView,
 ) error {
 	status := b.Issue.Status
 	if status == "closed" {
-		status = cli.ClosedStatusLabel(b.Issue.ClosedReason, cli.SuccessorDisplay(b.Issue.Successor, subjectProject))
+		status = cli.ClosedStatusLabel(b.Issue.ClosedReason, cli.SuccessorDisplay(b.Issue.Successor, ""))
 	}
 	if _, err := fmt.Fprintf(out, "%s  %s  [%s]  by %s\n",
 		b.Issue.ShortID,
@@ -505,7 +497,7 @@ func printShowHuman(
 			return err
 		}
 		for _, l := range b.Links {
-			label, other := linkLabelFromPOV(l.Type, b.Issue.UID, subjectProject, l.From, l.To)
+			label, other := linkLabelFromPOV(l.Type, b.Issue.UID, l.From, l.To)
 			if _, err := fmt.Fprintf(out, "%s: %s\n", label, other); err != nil {
 				return err
 			}
@@ -755,7 +747,6 @@ func renderAndPrintShowHuman(
 	ctx context.Context,
 	out io.Writer,
 	response showResponseForCLI,
-	subjectProject string,
 	renderer cli.ShowMarkdownRenderer,
 	width int,
 	view showView,
@@ -764,7 +755,7 @@ func renderAndPrintShowHuman(
 	if err != nil {
 		return err
 	}
-	return printShowHuman(out, response, subjectProject, &rendered, view)
+	return printShowHuman(out, response, &rendered, view)
 }
 
 func showCommentPrefix(uid, author, teammate string) string {
@@ -803,7 +794,7 @@ func commentAttribution(author, teammate string) string {
 // printShowAgent writes the agent record. The fields and body go to head and
 // everything after them to tail, so the comment index can go between them
 // once the whole record's size is known.
-func printShowAgent(out io.Writer, b showResponseForCLI, subjectProject, operation string, view showView) error {
+func printShowAgent(out io.Writer, b showResponseForCLI, operation string, view showView) error {
 	var head, tail bytes.Buffer
 	var w io.Writer = &head
 	if _, err := fmt.Fprintf(w, "OK %s %s\n", operation, cli.AgentValue(b.Issue.ShortID)); err != nil {
@@ -822,7 +813,7 @@ func printShowAgent(out io.Writer, b showResponseForCLI, subjectProject, operati
 			return err
 		}
 	}
-	if successor := cli.SuccessorDisplay(b.Issue.Successor, subjectProject); successor != "" {
+	if successor := cli.SuccessorDisplay(b.Issue.Successor, ""); successor != "" {
 		if err := cli.WriteAgentField(w, "Successor", cli.AgentValue(successor)); err != nil {
 			return err
 		}
@@ -991,7 +982,7 @@ func printShowAgent(out io.Writer, b showResponseForCLI, subjectProject, operati
 			return err
 		}
 		for _, l := range b.Links {
-			label, other := linkLabelFromPOV(l.Type, b.Issue.UID, subjectProject, l.From, l.To)
+			label, other := linkLabelFromPOV(l.Type, b.Issue.UID, l.From, l.To)
 			if err := cli.WriteAgentKVRow(w,
 				cli.AgentRowField("type", label),
 				cli.AgentRowField("issue", other),
@@ -1201,32 +1192,18 @@ func formatClaimTimeLeft(d time.Duration) string {
 // framed from the viewing issue's point of view. The display matches the
 // relationship-flag vocabulary on `kata create` / `kata edit`: "parent" /
 // "child" for the parent slot, "blocks" / "blocked-by" for the directed
-// blocks edge, and "related" for the symmetric one. subjectProject is the
-// project name of the issue being shown; it is used to render foreign peers
-// qualified while same-project peers stay bare.
-func linkLabelFromPOV(linkType, viewerUID, subjectProject string, from, to cli.LinkPeerForCLI) (label, other string) {
+// blocks edge, and "related" for the symmetric one.
+func linkLabelFromPOV(linkType, viewerUID string, from, to cli.LinkPeerForCLI) (label, other string) {
 	if from.UID == viewerUID {
-		switch linkType {
-		case "parent":
-			return "parent", cli.PeerRefForDisplay(to, subjectProject)
-		case "blocks":
-			return "blocks", cli.PeerRefForDisplay(to, subjectProject)
-		case "related":
-			return "related", cli.PeerRefForDisplay(to, subjectProject)
-		default:
-			return linkType, cli.PeerRefForDisplay(to, subjectProject)
-		}
+		return linkType, cli.PeerRefForDisplay(to, "")
 	}
 	switch linkType {
 	case "parent":
-		return "child", cli.PeerRefForDisplay(from, subjectProject)
+		linkType = "child"
 	case "blocks":
-		return "blocked-by", cli.PeerRefForDisplay(from, subjectProject)
-	case "related":
-		return "related", cli.PeerRefForDisplay(from, subjectProject)
-	default:
-		return linkType, cli.PeerRefForDisplay(from, subjectProject)
+		linkType = "blocked-by"
 	}
+	return linkType, cli.PeerRefForDisplay(from, "")
 }
 
 func verificationSummary(v db.Verification) string {

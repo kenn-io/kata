@@ -141,7 +141,7 @@ func TestPrintShowHumanIndentsRenderedCommentWithANSIWidth(t *testing.T) {
 	}
 	var out bytes.Buffer
 
-	require.NoError(t, printShowHuman(&out, response, "example-workspace", fields, showView{}))
+	require.NoError(t, printShowHuman(&out, response, fields, showView{}))
 	plain := textsafe.StripANSI(out.String())
 	prefix := "01COMMENT user-b: "
 	assert.Contains(t, plain, prefix+"first\n"+strings.Repeat(" ", ansi.StringWidth(prefix))+"second\n")
@@ -160,12 +160,12 @@ func TestShowCommentTeammatesRemainSeparateAndVisible(t *testing.T) {
     }`), &response))
 
 	var human bytes.Buffer
-	require.NoError(t, printShowHuman(&human, response, "example-workspace", nil, showView{}))
+	require.NoError(t, printShowHuman(&human, response, nil, showView{}))
 	assert.Contains(t, human.String(), "01COMMENT1 coordinator / teammate-1: first")
 	assert.Contains(t, human.String(), "01COMMENT2 coordinator / teammate-2: second")
 
 	var agent bytes.Buffer
-	require.NoError(t, printShowAgent(&agent, response, "example-workspace", "show", showView{}))
+	require.NoError(t, printShowAgent(&agent, response, "show", showView{}))
 	assert.Contains(t, agent.String(), "author=coordinator teammate=teammate-1 created_at=2026-09-13T12:00:00Z")
 	assert.Contains(t, agent.String(), "author=coordinator teammate=teammate-2 created_at=2026-09-13T12:01:00Z")
 }
@@ -180,7 +180,7 @@ func TestRenderAndPrintShowHumanDoesNotPrintPartialRecord(t *testing.T) {
 	var out bytes.Buffer
 
 	err := renderAndPrintShowHuman(
-		t.Context(), &out, response, "example-workspace", renderer, 80, showView{},
+		t.Context(), &out, response, renderer, 80, showView{},
 	)
 	require.Error(t, err)
 	assert.Empty(t, out.String())
@@ -246,13 +246,13 @@ func TestShowOutput(t *testing.T) {
 		{"full", nil, full, "example-project#abc4  full issue  [open]  by tester\nowner: worker until 2026-05-24T12:00:00Z\n" +
 			"\nTwo\nlines.\n" +
 			"\n--- labels ---\narea:ui, bug\n" +
-			"\n--- links ---\nparent: aaa1\nchild: bbb2\nblocks: ccc3\nblocked-by: ddd4\nrelated: target-project#eee5\n" +
+			"\n--- links ---\nparent: example-project#aaa1\nchild: example-project#bbb2\nblocks: example-project#ccc3\nblocked-by: example-project#ddd4\nrelated: target-project#eee5\n" +
 			"\n--- metadata ---\nwork.attention = \"stuck\"\nwork.branch = \"feature/x\"\n"},
 		{"full for agents", []string{"--agent"}, full, "OK show example-project#abc4\nIssue: example-project#abc4 \"full issue\"\nStatus: open\nOwner: worker\n" +
 			"Assignment-Expires-On: 2026-05-24T12:00:00Z\nLabels: area:ui,bug\nPriority: 2\nRevision: 5\nContent-Revision: 3\n" +
 			"Metadata:\n" + `- key=work.attention value="\"stuck\""` + "\n" + `- key=work.branch value="\"feature/x\""` + "\n" +
 			"Body:\n```text\nTwo\nlines.\n```\n" +
-			"Links:\n- type=parent issue=aaa1\n- type=child issue=bbb2\n- type=blocks issue=ccc3\n- type=blocked-by issue=ddd4\n- type=related issue=target-project#eee5\n"},
+			"Links:\n- type=parent issue=example-project#aaa1\n- type=child issue=example-project#bbb2\n- type=blocks issue=example-project#ccc3\n- type=blocked-by issue=example-project#ddd4\n- type=related issue=target-project#eee5\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newBoundFakeDaemon(t)
@@ -432,7 +432,7 @@ func TestShow_AgentOutputOmitsMissingContentRevision(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(`{"issue":{"short_id":"abc4","revision":2}}`), &response))
 
 	var out bytes.Buffer
-	require.NoError(t, printShowAgent(&out, response, "example-workspace", "show", showView{}))
+	require.NoError(t, printShowAgent(&out, response, "show", showView{}))
 	assert.Contains(t, out.String(), "Revision: 2\n")
 	assert.NotContains(t, out.String(), "Content-Revision:")
 }

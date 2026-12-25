@@ -229,12 +229,12 @@ func TestEditOutput(t *testing.T) {
 	}
 }
 
-// A link is stored once, so show names it from the side of the shown issue. Only
-// an issue in another project needs its project name.
+// A link is stored once, so show names it from the side of the shown issue, with
+// the project of the issue at the other end.
 func TestShowNamesLinksFromTheShownIssue(t *testing.T) {
 	shown := fakeIssue("abc4", "subject")
 	self := api.LinkPeer{UID: shown.UID, ShortID: "abc4", Project: fakeProjectName}
-	local := api.LinkPeer{UID: fakePeerUID, ShortID: "d4ex", Project: fakeProjectName}
+	local := api.LinkPeer{UID: fakePeerUID, ShortID: "d4ex", Project: fakeProjectName, QualifiedID: fakeProjectName + "#d4ex"}
 	foreign := api.LinkPeer{UID: "01HZNQ7VFPK1XGD8R5MABCF5GH", ShortID: "f5gh", Project: "hub-project", QualifiedID: "hub-project#f5gh"}
 	d := newBoundFakeDaemon(t)
 	d.Respond("GET "+fakeIssuePath("abc4", ""), fakeShow(shown, func(b *api.ShowIssueResponseBody) {
@@ -246,5 +246,5 @@ func TestShowNamesLinksFromTheShownIssue(t *testing.T) {
 			links = append(links, strings.TrimSpace(line))
 		}
 	}
-	assert.Equal(t, []string{"blocks: hub-project#f5gh", "blocked-by: hub-project#f5gh", "related: d4ex"}, links)
+	assert.Equal(t, []string{"blocks: hub-project#f5gh", "blocked-by: hub-project#f5gh", "related: example-project#d4ex"}, links)
 }
