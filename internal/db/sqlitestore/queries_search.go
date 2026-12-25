@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/searchexcerpt"
 	"go.kenn.io/kata/internal/similarity"
 	"go.kenn.io/kit/search/lexical"
+	"go.kenn.io/kit/search/textmatch"
 )
 
 // SearchFTS finds terms across issues, comments, and close messages.
@@ -68,7 +69,7 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 	fields, runs := searchexcerpt.SearchWords(q, r.mode != searchAny)
 	for _, words := range [][]string{fields, runs} {
 		for i := range words {
-			words[i] = foldText(words[i])
+			words[i] = textmatch.Fold(words[i])
 		}
 	}
 	phrases, substrings, err := searchablePhrases(ctx, fields, runs)
@@ -452,7 +453,7 @@ func pageMatchedIn(ctx context.Context, match, cjk string, page []db.SearchCandi
 	}
 	defer func() { _ = tx.Rollback() }()
 	for _, c := range page {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO page_fts(rowid, title, body) VALUES (?, ?, ?)`, c.Issue.ID, foldText(c.Issue.Title), foldText(c.Issue.Body)); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO page_fts(rowid, title, body) VALUES (?, ?, ?)`, c.Issue.ID, textmatch.Fold(c.Issue.Title), textmatch.Fold(c.Issue.Body)); err != nil {
 			return err
 		}
 	}
@@ -564,7 +565,7 @@ func searchablePhrases(ctx context.Context, fields, runs []string) ([]string, ma
 			return nil, nil, err
 		}
 		phrase, word := phrases[doc-1], words[doc-1]
-		isRun := doc > len(fields)
+		isRun := slices.Contains(runs, word)
 		if isRun {
 			normalized += "\x00" + folded
 		}
@@ -644,7 +645,7 @@ func (d *Store) lookalikeMatch(ctx context.Context, p db.SearchFTSParams, colPhr
 			return "", true, nil
 		}
 		for i, token := range titles {
-			titles[i] = `{title} : "` + foldText(token) + `"*`
+			titles[i] = `{title} : "` + textmatch.Fold(token) + `"*`
 		}
 	}
 	words, err := json.Marshal(titles)

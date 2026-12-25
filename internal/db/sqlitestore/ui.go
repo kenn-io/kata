@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/metadata"
@@ -29,57 +28,14 @@ func init() {
 		if !ok {
 			return nil, nil
 		}
-		return foldText(text), nil
+		return textmatch.Fold(text), nil
 	})
 	// kata_contains folds the stored text. The caller passes a folded word.
 	sqlite.MustRegisterDeterministicScalarFunction("kata_contains", 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 		text, textOK := args[0].(string)
 		word, wordOK := args[1].(string)
-		return textOK && wordOK && strings.Contains(foldText(text), word), nil
+		return textOK && wordOK && strings.Contains(textmatch.Fold(text), word), nil
 	})
-}
-
-// foldText is textmatch.Fold, which only lowercases ASCII text, so just the
-// text around other characters goes through it.
-func foldText(text string) string {
-	start, end := foldSpan(text)
-	switch {
-	case start == len(text):
-		return strings.ToLower(text)
-	case end-start > len(text)/2:
-		// Mostly accented: one call costs less than joining parts.
-		return textmatch.Fold(text)
-	}
-	var out strings.Builder
-	out.Grow(len(text))
-	for start < len(text) {
-		out.WriteString(strings.ToLower(text[:start]))
-		out.WriteString(textmatch.Fold(text[start:end]))
-		text = text[end:]
-		start, end = foldSpan(text)
-	}
-	out.WriteString(strings.ToLower(text))
-	return out.String()
-}
-
-// foldSpan bounds the next part of text that needs textmatch.Fold, or returns
-// the length twice. It starts at the ASCII byte before a non-ASCII one, which a
-// separately stored accent joins. Short ASCII stretches stay inside, so mostly
-// accented text takes few calls.
-func foldSpan(text string) (start, end int) {
-	for start < len(text) && text[start] < utf8.RuneSelf {
-		start++
-	}
-	if start == len(text) {
-		return start, start
-	}
-	end = start
-	for i := start; i < len(text) && i-end < 64; i++ {
-		if text[i] >= utf8.RuneSelf {
-			end = i + 1
-		}
-	}
-	return max(start-1, 0), end
 }
 
 // UIEventCursor returns the cheap durable high-water mark used for validators.
@@ -804,7 +760,7 @@ func readUIIssues(
 	}
 	if words := strings.Fields(query.Text); len(words) > 0 {
 		for i := range words {
-			words[i] = foldText(words[i])
+			words[i] = textmatch.Fold(words[i])
 		}
 		slices.Sort(words)
 		words = slices.Compact(words)
@@ -1600,7 +1556,7 @@ func readUIReferenceIssues(
 		}
 	}
 	if query.Query != "" {
-		needle := foldText(query.Query)
+		needle := textmatch.Fold(query.Query)
 		statement += ` AND (kata_contains(i.title, ?)
 			OR kata_contains(p.name || '#' || i.short_id, ?))`
 		args = append(args, needle, needle)

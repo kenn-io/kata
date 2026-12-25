@@ -4,7 +4,6 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"path/filepath"
-	"strings"
 	"testing"
 	"unicode"
 	"unicode/utf8"
@@ -32,32 +31,6 @@ func TestFoldDigestIsPinned(t *testing.T) {
 		}
 	}
 	require.Equal(t, "9135bf44d2eccd5ad60aed72d13061339542fb51d7c9a74c40db975017b66437", fmt.Sprintf("%x", digest.Sum(nil)))
-}
-
-// Contract: kata_fold, which folds only the parts of a text that need it,
-// returns exactly what textmatch.Fold returns for the whole text.
-func TestSQLiteFoldMatchesTextmatchOnMixedText(t *testing.T) {
-	d, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = d.Close() })
-	// Long plain stretches put the other characters in separate parts.
-	plain := strings.Repeat("Plain Text ", 8)
-	texts := []string{
-		"", plain, "ОТЧЁТ Straße", "\u0301" + plain,
-		plain + "É" + plain,
-		plain + "e\u0301" + plain, // a separate accent joins the ASCII letter
-		plain + "İ" + plain + "ß" + plain + "Σ\u0345" + plain + "е\u0308",
-		plain + "Ａ" + plain + "か\u3099" + plain + "\u1100\u1161" + plain + "季",
-	}
-	// Stretches around the length that ends a part.
-	for _, gap := range []int{62, 63, 64, 65} {
-		texts = append(texts, plain+"é"+strings.Repeat("A", gap)+"\u0308"+plain+"é"+strings.Repeat("A", gap)+"ü"+plain)
-	}
-	for _, text := range texts {
-		var folded string
-		require.NoError(t, d.QueryRowContext(t.Context(), `SELECT kata_fold(?)`, text).Scan(&folded))
-		require.Equal(t, textmatch.Fold(text), folded, "%q", text)
-	}
 }
 
 // Contract: schema 73 upgrades to 74 in place by rebuilding search from folded
