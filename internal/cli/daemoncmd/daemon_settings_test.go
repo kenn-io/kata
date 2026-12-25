@@ -230,10 +230,11 @@ func TestDaemonSettingsRequireTokenIdentityRefuses(t *testing.T) {
 		cannotRestart bool
 		restartErr    error
 		message       string
+		details       any    // the reason behind message, when there is one
 		config        string // config.toml before the save; original when empty
 		source        string // how the running token was loaded
 	}{
-		{name: "restart check fails", restartErr: errors.New("check replacement startup: exit status 1: kata: storage is read-only"), message: "Nothing changed, because Kata can't restart with per-person tokens: storage is read-only"},
+		{name: "restart check fails", restartErr: errors.New("check replacement startup: exit status 1: kata: storage is read-only"), message: "Nothing changed, because Kata can't restart with per-person tokens.", details: "storage is read-only"},
 		{name: "cannot restart itself", cannotRestart: true, message: noRestart},
 		{name: "with a time zone", input: api.DaemonSettingsInput{Timezone: &paris}, message: "switch to per-person tokens on its own"},
 		{name: "with a backup", input: api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{}}, message: "switch to per-person tokens on its own"},
@@ -265,6 +266,7 @@ func TestDaemonSettingsRequireTokenIdentityRefuses(t *testing.T) {
 			require.ErrorAs(t, err, &refusal)
 			require.Equal(t, 422, refusal.Status)
 			require.Contains(t, refusal.Message, tc.message)
+			require.Equal(t, tc.details, refusal.Data["details"])
 			data, _, err := cli.ReadDaemonConfig(path)
 			require.NoError(t, err)
 			require.Equal(t, text, string(data))

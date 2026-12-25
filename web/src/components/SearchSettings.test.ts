@@ -460,7 +460,7 @@ describe('SearchSettings', () => {
     expect(details?.open).toBe(false)
     await fireEvent.click(screen.getByText('Details'))
     expect(details?.open).toBe(true)
-    expect(screen.getByText('storage is read-only; inspect /srv/kata/daemon.log')).not.toBeNull()
+    expect(details?.textContent).toContain('storage is read-only; inspect /srv/kata/daemon.log')
     await fireEvent.click(screen.getByRole('button', { name: 'Restart Kata…' }))
     expect(postFetch).toHaveBeenCalledTimes(2)
   })

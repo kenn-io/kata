@@ -12,6 +12,7 @@
   import { untrack } from 'svelte'
 
   import { orvalFetch } from '../lib/api/client'
+  import PathText from './PathText.svelte'
   import {
     getLocalEmbeddings,
     getRestartLocalEmbeddingsUrl,
@@ -365,7 +366,7 @@
           />
           {#if setupDetails}
             <Disclosure variant="plain" title="Details" class="search-details">
-              <p class="settings-note">{setupDetails}</p>
+              <p class="settings-note"><PathText text={setupDetails} /></p>
             </Disclosure>
           {/if}
         {/if}

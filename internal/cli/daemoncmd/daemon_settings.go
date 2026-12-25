@@ -176,7 +176,9 @@ func (s *daemonSettings) switchTokenIdentity(ctx context.Context, next config.Da
 	}
 	if err := s.restart(ctx); err != nil {
 		slog.Warn("switch to per-person tokens failed", "err", err)
-		return settingsValidationError("require_token_identity", "Nothing changed, because Kata can't restart with per-person tokens: "+webRestartFailure(s.dataDir, err))
+		// The web UI shows the message and puts details under a disclosure.
+		return api.NewError(422, "validation", "Nothing changed, because Kata can't restart with per-person tokens.", "",
+			map[string]any{"field": "require_token_identity", "details": webRestartFailure(s.dataDir, err)})
 	}
 	return nil
 }

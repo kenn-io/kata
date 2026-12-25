@@ -193,6 +193,23 @@ describe('CredentialAudit', () => {
       expect(requests).toHaveLength(2)
     })
 
+    it('keeps the reason for a refusal under Details', async () => {
+      const message = "Nothing changed, because Kata can't restart with per-person tokens."
+      const details = 'storage is read-only; inspect /srv/kata/daemon.log'
+      await confirmSwitch(async () =>
+        Response.json(
+          { status: 422, error: { code: 'validation', message, data: { details } } },
+          { status: 400 },
+        ),
+      )
+      await vi.advanceTimersByTimeAsync(0)
+      expect(screen.getByRole('alert').textContent).toContain(message)
+      expect(screen.getByRole('alert').textContent).not.toContain(details)
+      const disclosure = screen.getByText('Details').closest('details')
+      expect(disclosure?.open).toBe(false)
+      expect(disclosure?.textContent).toContain(details)
+    })
+
     it('says the switch may already be saved when Kata does not come back in two minutes', async () => {
       await confirmSwitch(async () => {
         throw new TypeError('Failed to fetch')
