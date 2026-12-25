@@ -854,11 +854,12 @@
     githubRepository = ''
     githubError = ''
   })
-  // Unsaved description and comment text outlives a task view, a reload, and a
-  // sign-in renewal; another account never sees it. Without a reported account,
-  // only the same login does. A remote daemon reports its configured token's
-  // account, so there both must match. After a renewal, the composer blocks
-  // posting a kept comment until it's edited.
+  // Unsaved descriptions, comments, titles, completion notes, and new tasks
+  // outlive a task view, a reload, and a sign-in renewal; another account never
+  // sees them. Without a reported account, any sign-in with the shared token
+  // does, and otherwise only the same login. A remote daemon reports its
+  // configured token's account, so there both must match. After a renewal, the
+  // composer blocks posting a kept comment until it's edited.
   const taskDrafts = new TaskDrafts(
     // Installations mounted under other paths on this address share tab storage.
     () => [applicationRoutePath(), activeDaemonID ?? 'direct'],
@@ -866,7 +867,8 @@
       const account = snapshot.capabilities.account
       return daemons.find((daemon) => daemon.id === activeDaemonID)?.local === false
         ? JSON.stringify([account, loadLoginID()])
-        : account || loadLoginID()
+        : // Account names are never blank, so ' ' can stand for the shared token.
+          account || (snapshot.capabilities.auth_kind === 'static_token' ? ' ' : loadLoginID())
     },
   )
   // New task stays open with its text through a restart or sign-in renewal.

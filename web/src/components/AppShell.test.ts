@@ -5075,12 +5075,18 @@ describe('AppShell task selection', () => {
     { account: 'ada', login: 'second', remote: true, kept: undefined },
     { account: 'ada', login: 'first', remote: true, kept: 'Half typed' },
     { account: 'grace', login: 'first', remote: true, kept: undefined },
+    // A shared token reports no account, so its drafts outlast the login.
+    { account: undefined, login: 'second', authKind: 'static_token', kept: 'Half typed' },
   ])(
-    'offers a stored description to account $account under the $login login (remote $remote): $kept',
-    async ({ account, login, remote, kept }) => {
+    'offers a stored description to account $account under the $login login (remote $remote, $authKind): $kept',
+    async ({ account, login, remote, authKind, kept }) => {
       const props = (owner: string | undefined) => {
         const current = twoTaskSnapshot()
-        current.capabilities = { ...current.capabilities, ...(owner && { account: owner }) }
+        current.capabilities = {
+          ...current.capabilities,
+          ...(owner && { account: owner }),
+          ...(authKind && { auth_kind: authKind }),
+        }
         return {
           route: { ...listRoute, issueUID: firstUID },
           snapshot: current,
