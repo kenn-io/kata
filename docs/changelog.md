@@ -11,6 +11,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 - Wait less for `kata sync linear once` on a two-way sync. It no longer waits
   1.5 seconds per linked issue to check status.
+- Read a task with many links faster over MCP from a remote daemon. `kata_show`
+  and `kata_brief` now load linked tasks in one graph request instead of one
+  request per link.
 - Open more than six Kata tabs over plain HTTP. In Chromium, a seventh tab used to
   stay blank, and the others stopped loading tasks. A hidden tab now pauses live
   updates and catches up when you show it. Each visible window still uses one of
