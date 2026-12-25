@@ -9,6 +9,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Open more than six Kata tabs over plain HTTP. In Chromium, a seventh tab used to
+  stay blank, and the others stopped loading tasks. A hidden tab now pauses live
+  updates and catches up when you show it. Each visible window still uses one of
+  the connections, commonly six, that a browser allows per address over HTTP/1.1.
 - See how to upgrade your database after you update kata. If the default database
   still needs upgrading, `kata daemon status` now says to run
   `kata daemon restart`, or gives the steps for PostgreSQL or a service manager.

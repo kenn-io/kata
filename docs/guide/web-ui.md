@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-22
+last_edited: 2026-12-24
 ---
 
 # Web UI
@@ -52,6 +52,11 @@ state changes. `kata daemon status` prints the same browser origin. See the
 Show, list, ready, and search results also include browser links when the
 daemon serves a web UI. CLI JSON exposes `web_url`, and MCP includes the link
 in issue summaries. Daemons without a browser UI omit it.
+
+A hidden tab pauses live updates, so its title can be out of date until you show
+it again. Over plain HTTP (HTTP/1.1), browsers commonly allow six connections per
+address, and each visible Kata window holds one. In Chromium, with six windows
+visible, a seventh can't load until you hide or close one.
 
 Release binaries contain the browser assets. A binary installed with
 `go install` does not, because that path skips the browser build; use a
