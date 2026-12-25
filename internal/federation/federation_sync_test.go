@@ -3876,7 +3876,7 @@ func TestStaleClaimSweepWaitsForDrainAdmission(t *testing.T) {
 		}
 		return nil, false, retry
 	}}
-	wait, denied, _, err := runner.runOnce(ctx, nil, nil, nil)
+	wait, denied, _, err := runner.runOnce(ctx, nil, nil, nil, true)
 	require.NoError(t, err)
 	require.True(t, denied)
 	require.Equal(t, (<-chan struct{})(retry), wait)
@@ -3900,7 +3900,7 @@ func TestTargetedSweepOnlySelectedSpoke(t *testing.T) {
 		require.NoError(t, err)
 	}
 	runner := &Runner{DB: spoke.DB, Credentials: newMoveCredentialStore()}
-	_, _, _, err := runner.runOnce(ctx, nil, map[int64]bool{selected.ID: true}, nil)
+	_, _, _, err := runner.runOnce(ctx, nil, map[int64]bool{selected.ID: true}, nil, false)
 	require.Error(t, err)
 	selectedCount, err := spoke.DB.CountPendingClaims(ctx, selected.ID)
 	require.NoError(t, err)

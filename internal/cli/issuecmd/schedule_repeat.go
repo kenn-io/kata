@@ -1,7 +1,6 @@
 package issuecmd
 
 import (
-	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -14,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/metadata/metadataclient"
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -41,7 +41,7 @@ func recurrenceLine(r *recurrenceView, uid, status string, reason *string) strin
 // setRestoreCommand sets rec's RestoreCommand when the series stopped because
 // its latest task, not the shown one, was deleted. It is best effort: if that
 // task cannot be read or named, rec stays as it is.
-func setRestoreCommand(cmd *cobra.Command, a cli.DaemonAPI, api *kataclient.Client, rec *recurrenceView, shown cli.MetaIssueWire, requestedPID int64, requestedProject string) {
+func setRestoreCommand(cmd *cobra.Command, a cli.DaemonAPI, api *kataclient.Client, rec *recurrenceView, shown metadataclient.MetaIssueWire, requestedPID int64, requestedProject string) {
 	if rec == nil || rec.NextOccurrenceKey == nil || rec.LastMaterializedUID == nil || *rec.LastMaterializedUID == shown.UID {
 		return
 	}
@@ -92,7 +92,7 @@ func errNoActiveRecurrence() error {
 }
 
 func errRevisionConflict(message string) error {
-	return &cli.Error{HTTPStatus: http.StatusPreconditionFailed, Message: message, Kind: cli.KindConfirm, ExitCode: cli.ExitConfirm}
+	return &cli.Error{Code: "revision_conflict", HTTPStatus: http.StatusPreconditionFailed, Message: message, Kind: cli.KindConfirm, ExitCode: cli.ExitConfirm}
 }
 
 func runScheduleRepeat(cmd *cobra.Command, args []string, opts scheduleRepeatOptions) error {
@@ -311,17 +311,28 @@ func recurrenceConflict(ctx context.Context, api *kataclient.Client, pid int64, 
 	return errRevisionConflict(message + " (the recurrence was stopped meanwhile)")
 }
 
-func printScheduleRepeat(cmd *cobra.Command, r scheduleRepeatResult, issue cli.MetaIssueWire) error {
-	out := cmd.OutOrStdout()
-	switch cli.CurrentOutputMode() {
-	case cli.OutputJSON:
-		r.Recurrence = recurrenceForJSON(r.Recurrence, issue)
-		var buf bytes.Buffer
-		if err := cli.EmitJSON(&buf, r); err != nil {
+func printScheduleRepeat(cmd *cobra.Command, r scheduleRepeatResult, issue metadataclient.MetaIssueWire) error {
+	mode := cli.CurrentOutputMode()
+	var body []byte
+	var err error
+	if mode == cli.OutputJSON {
+		jsonResult := r
+		jsonResult.Recurrence = recurrenceForJSON(r.Recurrence, issue)
+		body, err = json.Marshal(jsonResult)
+		if err != nil {
 			return err
 		}
-		_, err := fmt.Fprint(out, buf.String())
-		return err
+	}
+	if r.Action == repeatStarted {
+		body, err = scheduleSomedayHint(cmd, body, issue)
+		if err != nil {
+			return err
+		}
+	}
+	out := cmd.OutOrStdout()
+	switch mode {
+	case cli.OutputJSON:
+		return cli.EmitJSON(out, jsontext.Value(body))
 	case cli.OutputAgent:
 		if cli.Flags.Quiet {
 			return nil
@@ -368,13 +379,13 @@ func printScheduleRepeat(cmd *cobra.Command, r scheduleRepeatResult, issue cli.M
 	if r.Recurrence == nil {
 		return nil
 	}
-	_, err := fmt.Fprintln(out, recurrenceLine(r.Recurrence, issue.UID, issue.Status, issue.ClosedReason))
+	_, err = fmt.Fprintln(out, recurrenceLine(r.Recurrence, issue.UID, issue.Status, issue.ClosedReason))
 	return err
 }
 
 // recurrenceForJSON drops the next date when the series stopped, because of the
 // issue's close or because the latest task was deleted.
-func recurrenceForJSON(rec *recurrenceView, issue cli.MetaIssueWire) *recurrenceView {
+func recurrenceForJSON(rec *recurrenceView, issue metadataclient.MetaIssueWire) *recurrenceView {
 	if rec == nil || rec.RestoreCommand == "" && !rec.Stopped(issue.UID, issue.Status, issue.ClosedReason) {
 		return rec
 	}

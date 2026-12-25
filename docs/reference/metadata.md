@@ -72,7 +72,7 @@ values of the wrong shape. Everything else is stored verbatim.
 | `scheduled_on` | Issue | Date, local date-time, or UTC timestamp |
 | `deadline_on` | Issue | Date, local date-time, or UTC timestamp |
 | `someday` | Issue | Boolean |
-| `checklist` | Issue | Checklist structure |
+| `checklist` | Issue | Array of steps with a ULID `id`, string `text`, and boolean `done`. Edit individual steps with [`kata checklist`](cli.md#issue-checklists) or [`kata_checklist`](mcp.md#issue-checklists). |
 | `timezone` | Issue | Portable IANA timezone name or `UTC` |
 | `notify_on_unblock` | Issue | Boolean |
 | `work.attention` | Issue | `ok`, `needs-human`, or `stuck` |
@@ -357,6 +357,11 @@ key starts with `notify.` followed by the unpadded base64url encoding of the
 trimmed, case-sensitive recipient handle. Its value is an object containing
 `from` and `message` strings, plus an optional `teammate` string identifying
 the sender participant. These keys remain opaque to the daemon.
+
+If a recipient's own request is answered while another request fills their key,
+Kata saves a link to the answer under the same key plus `.answer`, for
+`kata wait --until reply` to read. A later answer replaces it. `kata inbox`
+doesn't list it, and `--clear` doesn't remove it.
 
 To read requests on open issues in the selected project, run
 `kata inbox --for <actor>[/<teammate>]`. Add `--all` to read across the

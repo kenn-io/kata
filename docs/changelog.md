@@ -218,6 +218,15 @@ All notable changes to kata, grouped by release. Versioned releases start with
   extra words. `kata export --project ""` no longer exports every project, and
   `kata tokens create` refuses an empty `--expires-in`, `--issue`, or
   `--token-file` instead of creating a token with no expiry or issue limit.
+- Use Kata in repositories whose remote path contains `&` or parentheses, such
+  as an Azure DevOps project named `R&D` or `Web (Legacy)`. `kata init` used to
+  stop with `identity contains disallowed characters`. Upgrade a shared daemon
+  as well. See
+  [Workspaces and projects](guide/workspaces-projects.md#initialize).
+- See why Kata refuses a project name such as `c#`. `kata init --project`,
+  `kata projects create`, `kata projects rename`, and
+  `kata projects merge --rename-target` now say that names cannot contain `#`
+  instead of showing a database error.
 
 ## 0.28.0
 <small>2026-12-23</small>
