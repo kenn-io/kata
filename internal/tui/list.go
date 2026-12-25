@@ -1154,7 +1154,7 @@ func matchesFilter(iss Issue, f ListFilter) bool {
 		return false
 	}
 	if f.Owner != "" {
-		if iss.Owner == nil || *iss.Owner != f.Owner {
+		if iss.Owner == nil || textmatch.Fold(*iss.Owner) != textmatch.Fold(f.Owner) {
 			return false
 		}
 	}

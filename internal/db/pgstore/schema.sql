@@ -715,6 +715,8 @@ BEGIN
     'ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺａｂｃｄｅｆｇｈｉｊｋｌｍｎｏｐｑｒｓｔｕｖｗｘｙｚ０１２３４５６７８９',
     'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789');
   folded := translate(lower(folded COLLATE pg_catalog.pg_c_utf8), 'øđłςſµϐϑϕϖϰϱϵᲀᲁᲂᲃᲄᲅᲆᲇᲈ', 'odlσsμβθφπκρεвдосттъѣꙋ');
+  folded := replace(replace(replace(folded, 'և', 'եւ'), 'ﬓ', 'մն'), 'ﬔ', 'մե');
+  folded := replace(replace(replace(folded, 'ﬕ', 'մի'), 'ﬖ', 'վն'), 'ﬗ', 'մխ');
   folded := replace(replace(replace(folded, 'ß', 'ss'), 'ﬀ', 'ff'), 'ﬁ', 'fi');
   folded := replace(replace(replace(folded, 'ﬂ', 'fl'), 'ﬃ', 'ffi'), 'ﬄ', 'ffl');
   RETURN replace(replace(folded, 'ﬅ', 'st'), 'ﬆ', 'st');

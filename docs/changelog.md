@@ -237,9 +237,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
   instead of showing a database error.
 - Find text without matching its letter case or accents. `muller` already found
   `Müller` in `kata search`; now it does in the TUI's filters and the browser's
-  search and pickers too. `kata search` also finds `Straße` from `strasse` and
-  `ОТЧЁТ` from `отчет`, with the same results on SQLite and PostgreSQL. Marks
-  outside Latin and Greek still count, so `и` doesn't find `й`. Schema 74 rebuilds
+  search, pickers, and Owner filter too. `kata search` also finds `Straße` from
+  `strasse` and `ОТЧЁТ` from `отчет`, on SQLite and PostgreSQL alike. One
+  difference remains: in scripts such as Hindi, `kata search` can find part of a
+  word on SQLite (`नमस` in `नमस्ते`) but not on PostgreSQL. Marks outside Latin
+  and Greek still count, so `и` doesn't find `й`. Schema 74 rebuilds
   SQLite's search indexes in place at startup. For PostgreSQL, run
   `kata storage postgres migrate` before starting the new binary. See
   [Case and accents](reference/cli.md#case-and-accents) and

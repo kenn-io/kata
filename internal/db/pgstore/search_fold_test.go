@@ -7,8 +7,8 @@ import (
 	"go.kenn.io/kit/search/textmatch"
 )
 
-// Contract: kata_fold folds the Latin, Greek, Cyrillic, and full-width blocks
-// as textmatch.Fold does, so both backends match the same text.
+// Contract: kata_fold folds the Latin, Greek, Cyrillic, Armenian, and
+// full-width blocks as textmatch.Fold does, so both backends match the same text.
 func TestKataFoldMatchesGoFold(t *testing.T) {
 	ParallelTestSlot(t)
 	ctx := t.Context()
@@ -21,8 +21,8 @@ func TestKataFoldMatchesGoFold(t *testing.T) {
 		0xa7ce: true, 0xa7d2: true, 0xa7d4: true, 0xa7da: true, 0xa7dc: true,
 	}
 	for _, block := range [][2]rune{
-		{0x0001, 0x052f}, {0x1c80, 0x1c8f}, {0x1d00, 0x1fff}, {0x2100, 0x214f}, {0x2c60, 0x2c7f},
-		{0xa640, 0xa7ff}, {0xab30, 0xab6f}, {0xfb00, 0xfb06}, {0xff00, 0xff65},
+		{0x0001, 0x058f}, {0x1c80, 0x1c8f}, {0x1d00, 0x1fff}, {0x2100, 0x214f}, {0x2c60, 0x2c7f},
+		{0xa640, 0xa7ff}, {0xab30, 0xab6f}, {0xfb00, 0xfb06}, {0xfb13, 0xfb17}, {0xff00, 0xff65},
 	} {
 		rows, err := store.QueryContext(ctx, `SELECT code, kata_fold(chr(code)), kata_fold('a' || chr(code))
 			FROM generate_series($1::int, $2::int) AS code`, block[0], block[1])

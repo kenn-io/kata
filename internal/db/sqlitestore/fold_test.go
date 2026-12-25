@@ -23,10 +23,14 @@ func TestFoldDigestIsPinned(t *testing.T) {
 		if !utf8.ValidRune(r) {
 			continue
 		}
-		_, err := fmt.Fprintf(digest, "%s\x00", textmatch.Fold(string(r)))
-		require.NoError(t, err)
+		// Folding depends on the letter before a mark, so hash each code point
+		// alone and after a Latin, a Greek, and a Cyrillic letter.
+		for _, before := range []string{"", "a", "α", "е"} {
+			_, err := fmt.Fprintf(digest, "%s\x00", textmatch.Fold(before+string(r)))
+			require.NoError(t, err)
+		}
 	}
-	require.Equal(t, "af33cb652742fc42d9ccce2697b06b5e8ba1f611957dfc5cd9bc8792c2658fef", fmt.Sprintf("%x", digest.Sum(nil)))
+	require.Equal(t, "9135bf44d2eccd5ad60aed72d13061339542fb51d7c9a74c40db975017b66437", fmt.Sprintf("%x", digest.Sum(nil)))
 }
 
 // Contract: schema 73 upgrades to 74 in place by rebuilding search from folded

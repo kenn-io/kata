@@ -665,7 +665,8 @@ func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 	}
 	owners := uiFilterValues(query.Owners, query.Owner)
 	if len(owners) > 0 {
-		statement += ` AND i.owner IN (` + uiPostgresArgs(&args, owners) + `)`
+		args = append(args, owners)
+		statement += fmt.Sprintf(` AND kata_fold(i.owner) IN (SELECT kata_fold(typed) FROM unnest($%d::text[]) AS typed)`, len(args))
 		if readyRequested {
 			args = append(args, formatStoredTime(readyAt))
 			statement += fmt.Sprintf(` AND (i.assignment_expires_on IS NULL OR i.assignment_expires_on > $%d)`, len(args))

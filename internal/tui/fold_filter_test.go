@@ -14,6 +14,11 @@ func TestTerminalFiltersFoldAccents(t *testing.T) {
 	assert.True(t, matchesSearchTerm(issue, "muller"))
 	assert.False(t, matchesSearchTerm(issue, "и"))
 
+	owner := "Müller"
+	issue.Owner = &owner
+	assert.True(t, matchesFilter(issue, ListFilter{Owner: "muller"}))
+	assert.False(t, matchesFilter(issue, ListFilter{Owner: "mull"}))
+
 	assert.True(t, cronMatches("Müller Зайка", "muller"))
 	assert.False(t, cronMatches("Müller Зайка", "и"))
 
