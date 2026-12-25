@@ -203,27 +203,6 @@ func TestCronJobDetailLocalCron(t *testing.T) {
 	require.Regexp(t, `Triggers:\s+unavailable`, got)
 }
 
-func TestCronScheduleNamesDeadlineLead(t *testing.T) {
-	for _, tc := range []struct {
-		seconds int64
-		want    string
-	}{
-		{172800, "2 days"},
-		{86400, "1 day"},
-		{3600, "1 hour"},
-		{90000, "25 hours"},
-		{5400, "90 minutes"},
-		{60, "1 minute"},
-		{61, "61 seconds"},
-		{1, "1 second"},
-	} {
-		t.Run(tc.want, func(t *testing.T) {
-			require.Equal(t, "issue-deadline, "+tc.want+" before", cronSchedule(generated.TriggerResponse{Kind: "issue-deadline", LeadSeconds: &tc.seconds}))
-		})
-	}
-	require.Equal(t, "issue-deadline", cronSchedule(generated.TriggerResponse{Kind: "issue-deadline"}))
-}
-
 type cronProgressTestAPI struct {
 	cronReadTestAPI
 	progress map[string]cron.RecurringProgress

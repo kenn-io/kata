@@ -1,4 +1,4 @@
-package tui
+package cron
 
 import (
 	"fmt"
@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"hegel.dev/go/hegel"
 
-	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -23,7 +22,7 @@ func TestCronScheduleLabels(t *testing.T) {
 		{"@midnight", "Daily 00:00"}, {"@weekly", "Sundays 00:00"},
 	} {
 		t.Run(tc.expr, func(t *testing.T) {
-			require.Equal(t, tc.want, cronSchedule(generated.TriggerResponse{Kind: "cron", Cron: new(tc.expr)}))
+			require.Equal(t, tc.want, FormatTrigger(generated.TriggerResponse{Kind: "cron", Cron: new(tc.expr)}, false))
 		})
 	}
 	for _, expr := range []string{
@@ -38,7 +37,7 @@ func TestCronScheduleLabels(t *testing.T) {
 		"0 9 * * *\x00", "0 9 * * * extra",
 	} {
 		t.Run(expr+" raw", func(t *testing.T) {
-			require.Equal(t, expr, cronSchedule(generated.TriggerResponse{Kind: "cron", Cron: new(expr)}))
+			require.Equal(t, expr, FormatTrigger(generated.TriggerResponse{Kind: "cron", Cron: new(expr)}, false))
 		})
 	}
 }
@@ -57,8 +56,8 @@ func TestCronScheduleZonesAndDetail(t *testing.T) {
 			if zone != "" {
 				trigger.Timezone = new(zone)
 			}
-			require.Equal(t, tc.list+suffix, cronSchedule(trigger))
-			require.Equal(t, tc.detail+suffix, cronScheduleDetail(trigger))
+			require.Equal(t, tc.list+suffix, FormatTrigger(trigger, false))
+			require.Equal(t, tc.detail+suffix, FormatTrigger(trigger, true))
 		}
 	}
 }
@@ -104,7 +103,7 @@ func TestCronScheduleSupportedGrammar(t *testing.T) {
 	})
 	hegel.Test(t, func(ht *hegel.T) {
 		tc := hegel.Draw(ht, hegel.OneOf(grammar, arbitrary))
-		got := cronSchedule(generated.TriggerResponse{Kind: "cron", Cron: new(tc.expr)})
+		got := FormatTrigger(generated.TriggerResponse{Kind: "cron", Cron: new(tc.expr)}, false)
 		if tc.want != "" {
 			require.Equal(ht, tc.want, got)
 		}
@@ -117,7 +116,7 @@ func TestCronScheduleSupportedGrammar(t *testing.T) {
 // Interpret the displayed promise, independently of the cron recognizer. Exact
 // next instants detect both missing fires and extra fires (e.g. Monday vs weekdays).
 func assertCronLabelOccurrences(ht *hegel.T, expr, label string) {
-	schedule, err := cron.ParseCron(expr)
+	schedule, err := ParseCron(expr)
 	require.NoError(ht, err)
 	fields := strings.Fields(label)
 	hour, minute := 0, 0
@@ -162,4 +161,25 @@ func assertCronLabelOccurrences(ht *hegel.T, expr, label string) {
 		require.True(ht, got.After(at))
 		at = got
 	}
+}
+
+func TestCronScheduleNamesDeadlineLead(t *testing.T) {
+	for _, tc := range []struct {
+		seconds int64
+		want    string
+	}{
+		{172800, "2 days"},
+		{86400, "1 day"},
+		{3600, "1 hour"},
+		{90000, "25 hours"},
+		{5400, "90 minutes"},
+		{60, "1 minute"},
+		{61, "61 seconds"},
+		{1, "1 second"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			require.Equal(t, "issue-deadline, "+tc.want+" before", FormatTrigger(generated.TriggerResponse{Kind: "issue-deadline", LeadSeconds: &tc.seconds}, false))
+		})
+	}
+	require.Equal(t, "issue-deadline", FormatTrigger(generated.TriggerResponse{Kind: "issue-deadline"}, false))
 }
