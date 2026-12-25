@@ -4292,12 +4292,15 @@ type FederationProjectStatus struct {
 	EnrollmentCount       int64                         `json:"enrollment_count"`
 
 	// HasSyncError True when a sync error was recorded and omit_errors removed its text.
-	HasSyncError  *bool      `json:"has_sync_error,omitempty"`
-	HubProjectID  *int64     `json:"hub_project_id,omitempty"`
-	HubProjectUID *string    `json:"hub_project_uid,omitempty"`
-	HubURL        *string    `json:"hub_url,omitempty"`
-	LastError     *string    `json:"last_error,omitempty"`
-	LastErrorAt   *time.Time `json:"last_error_at,omitempty"`
+	HasSyncError *bool `json:"has_sync_error,omitempty"`
+
+	// HistoryStartsAt When this spoke's copy of the project's history starts. The hub may have older history. Omitted for hubs, relay spokes, and spokes that have not pulled the project yet.
+	HistoryStartsAt *time.Time `json:"history_starts_at,omitempty"`
+	HubProjectID    *int64     `json:"hub_project_id,omitempty"`
+	HubProjectUID   *string    `json:"hub_project_uid,omitempty"`
+	HubURL          *string    `json:"hub_url,omitempty"`
+	LastError       *string    `json:"last_error,omitempty"`
+	LastErrorAt     *time.Time `json:"last_error_at,omitempty"`
 
 	// LastHubErrors Hub error responses in the last sync error, in order, with the code, message, hint, and data each hub sent. Absent when that error holds no hub error response or when omit_errors removed the error text.
 	LastHubErrors               []ErrorBody                           `json:"last_hub_errors,omitempty"`
@@ -4554,10 +4557,10 @@ type FederationSyncRetry struct {
 	// HTTPStatus Hub response status of the last attempt, or 0 when no answer arrived. When failures is 0, the status of the refusal that set the current hub-wide pause deadline.
 	HTTPStatus int64 `json:"http_status"`
 
-	// NextAttemptAt Earliest time of the next attempt. The attempt happens on the runner's first pass at or after this time. When failures is 0, a hub-wide pause holds only downloads, and uploads may continue before it.
+	// NextAttemptAt When the current wait ends. The next attempt is on the runner's first pass at or after this time, except that after a refused or reset connection, or a 502 without Retry-After, the next scheduled pass tries even if it comes earlier. When failures is 0, a hub-wide pause holds only downloads, and uploads may continue before it.
 	NextAttemptAt time.Time `json:"next_attempt_at" validate:"required"`
 
-	// Reason refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: the hub throttled the request, was unavailable (429, 500, 502, 503, or 504), or gave no answer; it waits up to 5 minutes, or longer when the hub sent Retry-After. relay_cross_project_links: a relay hub refused the project's cross-project issue links.
+	// Reason refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: the hub gave no answer or returned 429, 500, 502, 503, or 504; it waits one sync interval after a refused or reset connection or a 502. After anything else, including a timeout or a 504, the wait grows up to 5 minutes. Either wait is longer when the sync interval or the hub's Retry-After is longer. relay_cross_project_links: a relay hub refused the project's cross-project issue links.
 	Reason FederationSyncRetryReason `json:"reason" validate:"required"`
 }
 
@@ -7242,6 +7245,9 @@ func (p ProjectEmbeddingProducer) Validate() error {
 
 type ProjectFederationBody struct {
 	BaselineThroughEventID int64 `json:"baseline_through_event_id"`
+
+	// ClaimNextReady Supports claiming the next ready issue from a spoke.
+	ClaimNextReady *bool `json:"claim_next_ready,omitempty"`
 
 	// NativeCronWrites Supports native recurring job writes using direct project-scoped push enrollments.
 	NativeCronWrites *bool           `json:"native_cron_writes,omitempty"`

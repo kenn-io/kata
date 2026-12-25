@@ -589,12 +589,14 @@ test('the task list and pane stay aligned beside an open task', async ({ page, k
 
   const toolbar = right(await page.locator('.kata-search-toolbar').boundingBox())
   const displayRight = right(await page.getByRole('button', { name: 'Display' }).boundingBox())
-  const selection = right(await row.boundingBox())
   expect(Math.abs(displayRight - toolbar)).toBeLessThan(1)
-  expect(Math.abs(selection - toolbar)).toBeLessThan(1)
+  const button = (await row.boundingBox())!
+  const frame = (await page.locator('.row-frame').filter({ has: row }).boundingBox())!
+  expect(Math.abs(button.x - frame.x)).toBeLessThan(1)
+  expect(Math.abs(right(button) - right(frame))).toBeLessThan(1)
   const priority = right(await row.locator('.pri-pill').boundingBox())
   const heading = right(await page.locator('.column-heading-priority .col').boundingBox())
-  expect(selection - priority).toBeGreaterThanOrEqual(8)
+  expect(toolbar - priority).toBeGreaterThanOrEqual(8)
   expect(Math.abs(heading - right(await row.locator('.cell-priority').boundingBox()))).toBeLessThan(
     1,
   )
@@ -607,7 +609,7 @@ test('the task list and pane stay aligned beside an open task', async ({ page, k
       ? bounds.right
       : bounds.right - inset
   })
-  expect(Math.abs(headerRight - selection)).toBeLessThan(1)
+  expect(Math.abs(headerRight - right(frame))).toBeLessThan(1)
 })
 
 test('a narrow list names the Updated sort its hidden column applies', async ({ page, kata }) => {
@@ -658,15 +660,27 @@ test('the navigation sidebar resizes and collapses, and keeps both across reload
   kata,
 }) => {
   await page.setViewportSize({ width: 1440, height: 800 })
-  await kata.launch(page)
+  const credentials = await kata.launch(page)
+  await kata.seedIssue(page, credentials, { title: 'Divider example task' })
+  await page.goto(`${kata.origin}/kata?view=all-open`)
   const sidebar = page.locator('.kata-sidebar')
   const handle = page.getByRole('separator', { name: 'Resize sidebar' })
+  const header = page.locator('.table-header')
+  await expect(header).toBeVisible()
   const startWidth = (await sidebar.boundingBox())!.width
 
   const grip = (await handle.boundingBox())!
   await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
   await page.mouse.down()
   await page.mouse.move(grip.x + grip.width / 2 + 120, grip.y + grip.height / 2, { steps: 5 })
+  // The lit divider spills 1px into the list, which the column header must not cover.
+  const seam = (await handle.boundingBox())!
+  const row = (await header.boundingBox())!
+  const onTop = await page.evaluate(
+    ([x, y]) => document.elementFromPoint(x!, y!)?.getAttribute('aria-label'),
+    [seam.x + 1.5, row.y + row.height / 2],
+  )
+  expect(onTop).toBe('Resize sidebar')
   await page.mouse.up()
   await expect.poll(async () => (await sidebar.boundingBox())!.width).toBe(startWidth + 120)
 

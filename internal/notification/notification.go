@@ -263,3 +263,6 @@ func AttentionOnlyDiff(payload jsontext.Value) bool {
 	}
 	return true
 }
+
+// AnswerKey stores the latest answer when another request occupies the slot.
+func AnswerKey(slotKey string) string { return slotKey + ".answer" }

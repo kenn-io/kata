@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/teammate"
@@ -45,6 +46,7 @@ the matching refs and their status (conflict, exit 5); pass --force-new only
 after reading them.
 Relationship flags take refs. --parent groups work and does not gate
 readiness; --blocked-by does. --meta key=value stores a string.
+--someday parks the new issue with no date, so ready and next skip it.
 When --priority is omitted, [create].default_priority in the invoking client's
 <KATA_HOME>/config.toml supplies the priority. Without either setting, priority
 stays unset.
@@ -55,7 +57,7 @@ stays unset.
 		Args: cobra.ExactArgs(1),
 	}
 	var idempotencyKey string
-	var forceNew, boilerplateBody bool
+	var forceNew, boilerplateBody, someday bool
 	var lookalikeExcludeLabels []string
 	var lookalikes string
 	cmd.Flags().StringVar(&src.Body, "body", "", "issue body")
@@ -79,6 +81,7 @@ stays unset.
 	cmd.Flags().StringArrayVar(&meta, "meta", nil,
 		"initial metadata key=value (repeatable; value stored as a JSON string)")
 	cmd.Flags().StringVar(&idempotencyKey, "idempotency-key", "", "send Idempotency-Key header for safe retry")
+	cmd.Flags().BoolVar(&someday, "someday", false, "park the new issue with no date, out of ready and next")
 	cmd.Flags().BoolVar(&forceNew, "force-new", false, "bypass look-alike soft-block (idempotency still wins)")
 	cmd.Flags().BoolVar(&boilerplateBody, "boilerplate-body", false, "the body is fixed client text: compare titles only when checking for look-alikes")
 	cmd.Flags().StringSliceVar(&lookalikeExcludeLabels, "lookalike-exclude-label", nil, "leave issues with this label out of the look-alike check (repeatable)")
@@ -138,6 +141,9 @@ stays unset.
 		initialMetadata, err := teammate.Stamp(metaMap, handle)
 		if err != nil {
 			return &cli.Error{Message: err.Error(), Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+		}
+		if _, exists := initialMetadata[api.MetadataKeySomeday]; someday && !exists {
+			initialMetadata[api.MetadataKeySomeday] = true
 		}
 		ctx := cmd.Context()
 		start, err := cli.ResolveStartPath(cli.Flags.Workspace)

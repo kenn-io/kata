@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # HTTP API schema
@@ -585,7 +585,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 | Version | Change |
 | --- | --- |
 | `0.158.0` | `GET /api/v1/doctor` reports `agentsview.state` as `unsupported_version` when AgentsView is older than Kata supports, with the version it reported in `agentsview.api_version`. AgentsView API versions from 15 up are accepted, not only 15 and 29. See [AgentsView usage](configuration.md#agentsview-usage). |
-| `0.157.0` | Claim the next ready issue in one request. See [Claim the next ready issue](#claim-the-next-ready-issue). |
+| `0.157.0` | Claim the next ready issue in one request. See [Claim the next ready issue](#claim-the-next-ready-issue). Federation status can also report `history_starts_at`, when a direct spoke's copy of the project's history starts. |
 | `0.156.0` | Issue edits can report open blocking cycles through newly added links in `blocking_cycles`. |
 | `0.155.0` | Filter issue references by status before applying the result limit. |
 | `0.154.0` | Filter event polls and streams by repeatable `type` and `exclude_type` prefixes. Older daemons ignore these parameters. See [Event type filters](#event-type-filters). |
@@ -777,6 +777,11 @@ estimated size of the signed reset checkpoint the root would build now and the
 capacity limit that refuses new relay enrollments and resets once exceeded. If
 the measurement fails, the project includes `relay_checkpoint_error` instead of
 the size fields, and the rest of the response is unaffected.
+
+A project pulled directly from a hub includes
+`history_starts_at`, the time the spoke's copy of the project's history starts.
+The field is absent for hubs, relay spokes, and spokes that have not pulled the
+project yet.
 
 A spoke's `last_error` is display text: each hub error response in it reads
 `code: message`. Starting with API 0.87.0, `last_hub_errors` lists those hub
@@ -1080,10 +1085,32 @@ each run.
 
 The daemon returns HTTP 409 if:
 
-- the key was already used with a different actor or options
+- the key was already used with a different actor or options, or from another
+  spoke
 - the issue claimed with the key was deleted or moved, or the caller can't
   access it
-- the project is on a spoke; send the request to its hub
+- the project is on a read-only spoke (`federated_read_only`)
+- the project is on a spoke that can't send the claim to its hub
+  (`federated_claim_next_unsupported`)
+
+A writable spoke sends its unsent changes and then the claim to its hub. It
+returns the issue after syncing the assignment, or `issue: null` if the hub has
+no ready issue. The owner is the enrollment's actor, whatever `actor` the
+request names. The spoke never picks an issue itself.
+
+After leaving the hub, a spoke can still replay the claims it sent, even with a
+different local actor. It can't replay claims made on the hub or another spoke.
+
+If the spoke gets no confirmed result, it returns one of these errors:
+
+| Status and code | `error.data` | What to do |
+| --- | --- | --- |
+| `503 federation_offline` | `sent: false` | This attempt sent no claim. Send the request again with the same `Idempotency-Key`. |
+| `504 claim_pending` | `sent: true`, `pending: true` | The hub may have assigned an issue. Repeat the request with the same `Idempotency-Key`. If you sent no key, check current assignments first. |
+
+See [Claiming the next issue from a spoke](../operations/federation.md#claiming-the-next-issue-from-a-spoke)
+for the requirements, and [Claim from a spoke](cli.md#claim-from-a-spoke) for
+retries after the spoke leaves its hub.
 
 ## Temporary assignments
 

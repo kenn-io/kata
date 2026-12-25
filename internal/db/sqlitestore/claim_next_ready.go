@@ -87,4 +87,4 @@ func (d *Store) selectAndClaimTx(ctx context.Context, tx *sql.Tx, projectID int6
 	})
 }
 
-const nextClaimQuery = `SELECT issue_uid, json_extract(payload, '$.idempotency_fingerprint') FROM events WHERE project_id = $1 AND type = 'issue.assigned' AND json_extract(payload, '$.idempotency_key') = $2 ORDER BY (json_extract(payload, '$.idempotency_fingerprint') = $3) DESC NULLS LAST, id DESC LIMIT 1`
+const nextClaimQuery = `SELECT issue_uid, actor, origin_instance_uid, json_extract(payload, '$.idempotency_fingerprint') FROM events WHERE project_id = $1 AND type = 'issue.assigned' AND json_extract(payload, '$.idempotency_key') = $2 ORDER BY (json_extract(payload, '$.idempotency_fingerprint') = $3) DESC NULLS LAST, id DESC LIMIT 1`
