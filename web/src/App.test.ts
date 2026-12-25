@@ -187,9 +187,46 @@ describe('App', () => {
     await fireEvent.input(note, { target: { value: typed } })
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
 
-    expect((await within(dialog).findByRole('alert')).textContent).toContain('already completed')
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert.textContent).toContain('already completed')
+    expect(alert.textContent).toContain('Copy your note')
+    expect(screen.queryByText(/already_closed/)).toBeNull()
+    const complete = await within(dialog).findByRole<HTMLButtonElement>('button', {
+      name: 'Complete',
+    })
+    expect(complete.disabled).toBe(true)
     expect(note.value).toBe(typed)
     expect(closes).toBe(1)
+  })
+
+  it("shows a kept target task's title after a reload", async () => {
+    history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
+    stubShortLink(
+      () =>
+        Response.json({
+          issue: {
+            uid: '01J0000000000000000000BBBB',
+            project_uid: '01J00000000000000000000002',
+          },
+        }),
+      daemonRoster(),
+      snapshot(),
+      () => Response.json({ issues: [reference('demo', 'bbbb', 'Login fails on retry')] }),
+    )
+    const first = render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Complete…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Complete task' })
+    await fireEvent.click(within(dialog).getByRole('radio', { name: /Duplicate/ }))
+    await fireEvent.click(within(dialog).getByRole('button', { name: /^Target issue/ }))
+    await fireEvent.mouseDown(
+      await within(dialog).findByRole('option', { name: /Login fails on retry/ }),
+    )
+    const chosen = 'Target issue: demo#bbbb Login fails on retry'
+    await within(dialog).findByRole('button', { name: chosen })
+    first.unmount()
+
+    render(App)
+    expect(await screen.findByRole('button', { name: chosen })).not.toBeNull()
   })
 
   it('opens a qualified short link with one selected snapshot', async () => {

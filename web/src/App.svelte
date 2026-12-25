@@ -104,6 +104,7 @@
     KataPatchRecurrenceInput,
     KataRecurrence,
     KataTaskCloseRequest,
+    KataTaskCloseResult,
     KataTaskEditPatch,
   } from './lib/kata/types'
   import {
@@ -911,8 +912,7 @@
 
   async function loadReferences(): Promise<void> {
     if (destroyed) return
-    const generation = referenceGeneration + 1
-    referenceGeneration = generation
+    const generation = referenceGeneration
     referenceAbort?.abort()
     const abort = new AbortController()
     referenceAbort = abort
@@ -1255,7 +1255,7 @@
     )
   }
 
-  async function closeIssue(request: KataTaskCloseRequest): Promise<boolean> {
+  async function closeIssue(request: KataTaskCloseRequest): Promise<KataTaskCloseResult> {
     const selected = selectedIssue()
     const target = selected ? selectedMutationTarget(selected.uid) : undefined
     if (!target) return false
@@ -1273,14 +1273,8 @@
         return result
       },
     )
-    // The refreshed task also says so, but that refresh can fail.
-    if (ok && repeated)
-      mutationState = {
-        kind: 'domain-error',
-        code: 'already_closed',
-        detail: 'This task was already completed.',
-      }
-    return ok && !repeated
+    // The form says so itself, since the refreshed task can't when that refresh fails.
+    return ok && repeated ? 'already-closed' : ok
   }
 
   async function reopenIssue(): Promise<void> {

@@ -57,6 +57,7 @@
     KataCreatedProject,
     KataCommentReplyIntent,
     KataTaskCloseRequest,
+    KataTaskCloseResult,
     KataTaskEditPatch,
     KataTaskSearchFilters,
     KataTaskDetail,
@@ -186,7 +187,9 @@
     onSetPriority: (uid: string, priority: number | null) => boolean | Promise<boolean>
     onAddLabel: (uid: string, label: string) => boolean | Promise<boolean>
     onRemoveLabel: (uid: string, label: string) => void | Promise<void>
-    onCloseIssue: (request: KataTaskCloseRequest) => boolean | Promise<boolean>
+    onCloseIssue: (
+      request: KataTaskCloseRequest,
+    ) => KataTaskCloseResult | Promise<KataTaskCloseResult>
     onReopenIssue: () => void | Promise<void>
     recurrenceRevision?: number
     onCreateRecurrence: (
