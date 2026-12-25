@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"go.kenn.io/kit/tui/screen"
 )
 
 // modalKind names which centered confirm/info modal is active.
@@ -81,11 +82,10 @@ func renderConfirmModal(kind modalKind, reopen *reopenPrompt) string {
 // lines, compute centering, splice the modal into the right offset.
 //
 // ANSI handling: the bg lines may carry escape sequences (lipgloss
-// styled chrome), so we use ansiAwareSlice to skip past escapes
-// when measuring width and to preserve them when slicing. Without
-// ANSI awareness the splice would either count escape bytes toward
-// visible width (modal misalignment) or cut a sequence mid-escape
-// (terminal control mangling) — see roborev #111 finding 2.
+// styled chrome), so screen.Splice measures and cuts them by cell
+// width. Without ANSI awareness the splice would either count escape
+// bytes toward visible width (modal misalignment) or cut a sequence
+// mid-escape (terminal control mangling) — see roborev #111 finding 2.
 //
 // width / height come from Model.width / Model.height. background
 // is the already-rendered sub-view (list, detail, help, empty).
@@ -113,7 +113,7 @@ func overlayModal(background, modal string, width, height int) string {
 		if idx >= len(bgLines) {
 			break
 		}
-		bgLines[idx] = spliceRow(bgLines[idx], mLine, leftPad, modalW)
+		bgLines[idx] = screen.Splice(bgLines[idx], mLine, leftPad, modalW)
 	}
 	return strings.Join(bgLines, "\n")
 }

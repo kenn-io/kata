@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
+	"github.com/clipperhouse/uax29/v2/graphemes"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
@@ -206,7 +206,7 @@ func startsMarkdownBlock(s string) bool {
 }
 
 // hardSplitLine writes line in pieces of at most width bytes, marker included,
-// without splitting a UTF-8 character.
+// without splitting a character.
 func hardSplitLine(b *strings.Builder, line string, width int) {
 	for len(line) > width {
 		n := RuneFloor(line, width-len(agentWrapMarker))
@@ -221,14 +221,11 @@ func hardSplitLine(b *strings.Builder, line string, width int) {
 // RuneFloor returns the largest n <= limit that ends on a character boundary
 // of s, and at least one whole character so splitting always progresses.
 func RuneFloor(s string, limit int) int {
-	if limit >= len(s) {
-		return len(s)
-	}
-	for n := limit; n > 0; n-- {
-		if utf8.RuneStart(s[n]) {
-			return n
+	end := 0
+	for chars := graphemes.FromString(s); chars.Next(); end = chars.End() {
+		if chars.End() > limit && end > 0 {
+			break
 		}
 	}
-	_, size := utf8.DecodeRuneInString(s)
-	return size
+	return end
 }

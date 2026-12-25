@@ -5,9 +5,9 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
 	"go.kenn.io/kata/internal/textsafe"
+	"go.kenn.io/kit/tui/screen"
 )
 
 // suggestMenuMaxRows caps the menu's visible-entry budget. The
@@ -183,9 +183,9 @@ func suggestMenuHeight(s inputState, suggestions []LabelCount, entry labelCacheE
 // overlayAtCorner splices a panel onto bg at (anchorRow, anchorCol).
 // Mirrors quit_modal.go::overlayModal but with explicit placement
 // instead of centering — the suggestion menu is right-anchored above
-// the info line, not centered. ANSI-aware row splicing uses the
-// same helpers as overlayModal so styled bg lines (lipgloss output)
-// don't get mis-counted by escape bytes.
+// the info line, not centered. Rows are spliced by cell width, as in
+// overlayModal, so styled bg lines (lipgloss output) don't get
+// mis-counted by escape bytes.
 //
 // width / height are for the underlying terminal; bg is the already-
 // rendered view. anchorRow / anchorCol are the panel's top-left
@@ -221,39 +221,7 @@ func overlayAtCorner(
 		if idx < 0 || idx >= len(bgLines) {
 			continue
 		}
-		bgLines[idx] = spliceRow(bgLines[idx], pLine, col, panelW)
+		bgLines[idx] = screen.Splice(bgLines[idx], pLine, col, panelW)
 	}
 	return strings.Join(bgLines, "\n")
-}
-
-// spliceRow places `panelLine` onto `bg` starting at column `col`
-// (cell-aware). The bg cells under the panel are replaced; cells to
-// the right (after col+panelW) are preserved. ANSI escapes in the
-// bg string are passed through verbatim so styling carries past the
-// splice point.
-func spliceRow(bg, panelLine string, col, panelW int) string {
-	var b strings.Builder
-	if col > 0 {
-		left := ansi.Truncate(bg, col, "")
-		b.WriteString(left)
-		if leftWidth := ansi.StringWidth(left); leftWidth < col {
-			b.WriteString(strings.Repeat(" ", col-leftWidth))
-		}
-	}
-	b.WriteString(panelLine)
-	rightStart := col + panelW
-	b.WriteString(textAfterColumn(bg, rightStart))
-	return b.String()
-}
-
-// textAfterColumn returns what s shows after its first skip columns, keeping
-// the styling in effect there. A character straddling the edge becomes a space,
-// so the rest stays in its column.
-func textAfterColumn(s string, skip int) string {
-	want := max(ansi.StringWidth(s)-skip, 0)
-	rest := ansi.TruncateLeft(s, skip, "")
-	if ansi.StringWidth(rest) > want {
-		rest = ansi.TruncateLeft(s, skip+1, "")
-	}
-	return strings.Repeat(" ", want-ansi.StringWidth(rest)) + rest
 }

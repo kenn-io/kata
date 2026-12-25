@@ -1,7 +1,3 @@
-<script module lang="ts">
-  const graphemes = new Intl.Segmenter()
-</script>
-
 <script lang="ts">
   import { tick } from 'svelte'
   import CommentRelations from './CommentRelations.svelte'
@@ -12,7 +8,7 @@
   } from '@kenn-io/kit-ui/utils/time'
 
   import CreationAttribution from './CreationAttribution.svelte'
-  import { authorName } from '../authorName.js'
+  import { authorInitial, authorName } from '../authorName.js'
   import type {
     KataIssueDetailModel,
     KataIssueDetailProps,
@@ -99,7 +95,7 @@
             {#if comment.handle}<span class="handle">{comment.handle}</span>{/if}
             {#if comment.editedAt}<span title={localDateTimeLabel(comment.editedAt)}>(edited)</span
               >{/if}
-            <Avatar name={author} initials={graphemes.segment(author).containing(0)?.segment.toUpperCase()} tone="neutral" decorative size={20} />
+            <Avatar name={author} initials={authorInitial(author)} tone="neutral" decorative size={20} />
             <strong>{contribution ? `${author} / ${contribution}` : author}</strong>
             <time datetime={comment.createdAt} title={localDateTimeLabel(comment.createdAt)}
               >{timeAgo(comment.createdAt)}</time

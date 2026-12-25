@@ -1,13 +1,15 @@
-<script module lang="ts">
-  const graphemes = new Intl.Segmenter()
-</script>
-
 <script lang="ts">
   import DetailSection from './DetailSection.svelte'
   import { tick, untrack } from 'svelte'
   /* eslint-disable svelte/prefer-svelte-reactivity -- reference counts are a transient search-result lookup. */
   import { commentEvidenceLength, trimCommentEvidence } from '../lib/kata/commentEvidence'
-  import { CommentRelations, CreationAttribution, authorName, creationFor } from '@kenn-io/kata-ui'
+  import {
+    CommentRelations,
+    CreationAttribution,
+    authorInitial,
+    authorName,
+    creationFor,
+  } from '@kenn-io/kata-ui'
   import {
     Avatar,
     Button,
@@ -432,7 +434,7 @@
             <div class="comment-meta">
               <Avatar
                 name={author}
-                initials={graphemes.segment(author).containing(0)?.segment.toUpperCase()}
+                initials={authorInitial(author)}
                 tone="neutral"
                 decorative
                 size={20}
