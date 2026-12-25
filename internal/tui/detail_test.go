@@ -2329,3 +2329,86 @@ func TestDetail_Open_AdvancesGenAcrossReopens(t *testing.T) {
 			first, m.detail.gen)
 	}
 }
+
+func TestDetail_OpenPreservesLoadedBodyWhenSameUIDOmitted(t *testing.T) {
+	t.Run("preserves non-empty body", func(t *testing.T) {
+		m := newDetailHostModel(Options{}, 7)
+		m.detail.issue = &tuiclient.Issue{
+			ProjectID:   7,
+			UID:         "01TEST-aaa1",
+			ShortID:     "aaa1",
+			Title:       "previewed",
+			Body:        "loaded description",
+			BodyOmitted: false,
+		}
+
+		out, _ := m.handleOpenDetail(openDetailMsg{issue: tuiclient.Issue{
+			ProjectID:   7,
+			UID:         "01TEST-aaa1",
+			ShortID:     "aaa1",
+			Title:       "previewed",
+			BodyOmitted: true,
+		}})
+		next := out.(Model)
+		if next.detail.issue.Body != "loaded description" {
+			t.Fatalf("Body = %q, want %q", next.detail.issue.Body, "loaded description")
+		}
+		if next.detail.issue.BodyOmitted {
+			t.Fatalf("BodyOmitted = true, want false")
+		}
+	})
+
+	t.Run("preserves empty loaded body", func(t *testing.T) {
+		m := newDetailHostModel(Options{}, 7)
+		m.detail.issue = &tuiclient.Issue{
+			ProjectID:   7,
+			UID:         "01TEST-aaa1",
+			ShortID:     "aaa1",
+			Title:       "empty body",
+			Body:        "",
+			BodyOmitted: false,
+		}
+
+		out, _ := m.handleOpenDetail(openDetailMsg{issue: tuiclient.Issue{
+			ProjectID:   7,
+			UID:         "01TEST-aaa1",
+			ShortID:     "aaa1",
+			Title:       "empty body",
+			BodyOmitted: true,
+		}})
+		next := out.(Model)
+		if next.detail.issue.Body != "" {
+			t.Fatalf("Body = %q, want empty", next.detail.issue.Body)
+		}
+		if next.detail.issue.BodyOmitted {
+			t.Fatalf("BodyOmitted = true, want false")
+		}
+	})
+
+	t.Run("different UID keeps BodyOmitted true", func(t *testing.T) {
+		m := newDetailHostModel(Options{}, 7)
+		m.detail.issue = &tuiclient.Issue{
+			ProjectID:   7,
+			UID:         "01TEST-aaa1",
+			ShortID:     "aaa1",
+			Title:       "previewed",
+			Body:        "loaded description",
+			BodyOmitted: false,
+		}
+
+		out, _ := m.handleOpenDetail(openDetailMsg{issue: tuiclient.Issue{
+			ProjectID:   7,
+			UID:         "01TEST-bbb2",
+			ShortID:     "bbb2",
+			Title:       "other task",
+			BodyOmitted: true,
+		}})
+		next := out.(Model)
+		if next.detail.issue.Body != "" {
+			t.Fatalf("Body = %q, want empty", next.detail.issue.Body)
+		}
+		if !next.detail.issue.BodyOmitted {
+			t.Fatalf("BodyOmitted = false, want true")
+		}
+	})
+}

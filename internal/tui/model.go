@@ -3612,6 +3612,9 @@ func (m Model) handleOpenDetail(msg openDetailMsg) (tea.Model, tea.Cmd) {
 
 func (m Model) seedOpenDetail(iss tuiclient.Issue) Model {
 	m.detail.cancelReads()
+	if prev := m.detail.issue; iss.BodyOmitted && prev != nil && iss.UID != "" && prev.UID == iss.UID {
+		iss.Body, iss.BodyOmitted = prev.Body, prev.BodyOmitted
+	}
 	pid := detailProjectID(iss, m.scope)
 	m.nextGen++
 	// Reset on open is the spec — no per-issue scroll memory.
