@@ -229,7 +229,10 @@ func validateDaemonReplacement(ctx context.Context, executable string, flags []s
 	ctx, cancel := context.WithTimeout(ctx, daemonReplacementCheckTimeout)
 	defer cancel()
 	if output, err := runReplacementCheck(ctx, executable, daemonArgs(append(flags, "--check-startup")...)); err != nil {
-		return fmt.Errorf("check replacement startup: %w: %s", err, bytes.TrimSpace(output))
+		if output = bytes.TrimSpace(output); len(output) == 0 {
+			return fmt.Errorf("check replacement startup: %w", err)
+		}
+		return fmt.Errorf("check replacement startup: %w: %s", err, output)
 	}
 	return nil
 }

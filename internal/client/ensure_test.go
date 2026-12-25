@@ -595,6 +595,7 @@ func TestWithDaemonLogNamesTheLog(t *testing.T) {
 	got := WithDaemonLog(failed, dataDir, int64(len("kata: earlier\n")))
 	assert.Equal(t, "start failed: reason; inspect "+path, got.Error())
 	assert.ErrorIs(t, got, failed)
+	assert.Equal(t, "start failed: reason; inspect "+path+"\nkata: earlier", WithDaemonLog(failed, dataDir, 0).Error())
 }
 
 func TestAutoStartReportsRestrictedStateDirectoryBeforeSpawn(t *testing.T) {

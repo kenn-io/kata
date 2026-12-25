@@ -2,6 +2,7 @@ package daemoncmd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -114,7 +115,9 @@ func (s *daemonSettings) docbankSetupExited(err error, output string) {
 		s.startDocbankHelperLocked(s.docbankRestartExited, "daemon", "restart", "--generation", s.generation)
 		return
 	}
-	s.docbankConnecting, s.docbankError = false, helperError(err, output)
+	slog.Warn("docbank helper failed", "err", err, "output", output)
+	s.docbankConnecting = false
+	s.docbankError = webRestartFailure(s.dataDir, errors.New(cmp.Or(strings.TrimSpace(output), err.Error())))
 }
 
 func (s *daemonSettings) docbankRestartExited(err error, output string) {
@@ -122,18 +125,9 @@ func (s *daemonSettings) docbankRestartExited(err error, output string) {
 	defer s.mu.Unlock()
 	s.docbankConnecting = false
 	if err != nil {
-		s.docbankError = helperError(err, output)
+		slog.Warn("docbank helper failed", "err", err, "output", output)
+		s.docbankError = webRestartFailure(s.dataDir, errors.New(cmp.Or(strings.TrimSpace(output), err.Error())))
 	}
-}
-
-// helperError is the command's last output line, which is its error.
-func helperError(err error, output string) string {
-	slog.Warn("docbank helper failed", "err", err, "output", output)
-	lines := strings.Split(strings.TrimSpace(output), "\n")
-	if line := strings.TrimPrefix(strings.TrimSpace(lines[len(lines)-1]), "kata: "); line != "" {
-		return line
-	}
-	return err.Error()
 }
 
 func (s *daemonSettings) statusLocked() api.DaemonSettings {

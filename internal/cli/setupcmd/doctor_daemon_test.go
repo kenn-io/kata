@@ -67,6 +67,22 @@ func doctorTestServer(t *testing.T, replies map[string]string, statuses map[stri
 	return ts
 }
 
+// A local daemon's fix names its log file; a remote daemon's is on its host.
+func TestDoctorFixNamesTheDaemonLog(t *testing.T) {
+	_, workspace := doctorTestEnv(t)
+	cli.Flags = cli.GlobalFlags{Workspace: workspace, Project: "example-project"}
+	ts := doctorTestServer(t, map[string]string{"/api/v1/health": `{"ok":false}`}, nil)
+	dir, err := config.RuntimeDir()
+	require.NoError(t, err)
+
+	local := collectDoctor(context.WithValue(t.Context(), client.BaseURLKey{}, ts.URL))
+	require.Contains(t, doctorFinding(t, local, "daemon.health").Fix, filepath.Join(dir, "daemon.log"))
+
+	t.Setenv("KATA_SERVER", ts.URL)
+	remote := collectDoctor(t.Context())
+	require.Contains(t, doctorFinding(t, remote, "daemon.health").Fix, "<KATA_HOME>/runtime/<storage-hash>/daemon.log")
+}
+
 func TestDoctorRejectsOversizedResponses(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if _, err := fmt.Fprintf(w, `{"ok":true,"service":"kata","version":"test","padding":%q}`, strings.Repeat("x", (8<<20)+1)); err != nil {

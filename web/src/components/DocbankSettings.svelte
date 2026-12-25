@@ -273,6 +273,10 @@
     margin-inline-start: 6px;
   }
 
+  :global(.docbank-details p) {
+    overflow-wrap: anywhere;
+  }
+
   .settings-actions {
     display: flex;
     align-items: center;

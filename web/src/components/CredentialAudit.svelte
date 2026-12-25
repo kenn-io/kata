@@ -29,7 +29,6 @@
   } from '../lib/api/generated'
   import type { MutationContext, MutationResult } from '../lib/mutations/controller'
   import { formatDay } from '../lib/kata/dates'
-  import PathText from './PathText.svelte'
 
   type StateFilter = 'all' | TokenOut['state']
   type ScopeFilter = 'all' | 'scoped' | 'unscoped'
@@ -349,7 +348,7 @@
       <Notice variant="inline" live tone="error" icon={errorIcon} message={switchError.message} />
       {#if switchError.details}
         <Disclosure variant="plain" title="Details" class="switch-details">
-          <p><PathText text={switchError.details} /></p>
+          <p>{switchError.details}</p>
         </Disclosure>
       {/if}
     {/if}
@@ -503,6 +502,7 @@
     color: var(--text-secondary);
     font-size: var(--font-size-xs);
     line-height: 1.45;
+    overflow-wrap: anywhere;
   }
 
   .token-secret {

@@ -496,12 +496,16 @@ func TestDaemonSettingsConnectDocbankRestartsWhenSetupLeavesDaemonRunning(t *tes
 	require.Empty(t, status.Docbank.Error)
 	require.Equal(t, [][]string{{"docbank", "setup", "--yes"}, {"daemon", "restart", "--generation", "4242.1700000000000000000"}}, runs)
 
-	exits[1](errors.New("exit status 1"), "restarting\nkata: another restart is running\n")
+	settings.dataDir = t.TempDir()
+	logPath := filepath.Join(settings.dataDir, "daemon.log")
+	require.NoError(t, os.WriteFile(logPath, nil, 0o600))
+	exits[1](errors.New("exit status 1"),
+		"restarting\nkata: another restart is running\nhint: run \"kata daemon restart --help\"\n")
 
 	status, err = settings.Status(t.Context())
 	require.NoError(t, err)
 	require.False(t, status.Docbank.Connecting)
-	require.Equal(t, "another restart is running", status.Docbank.Error)
+	require.Equal(t, "another restart is running; inspect "+logPath, status.Docbank.Error)
 }
 
 func TestDaemonSettingsConnectDocbankCannotStart(t *testing.T) {

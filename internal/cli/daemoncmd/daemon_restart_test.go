@@ -306,6 +306,11 @@ func TestValidateDaemonReplacementTrimsCheckOutput(t *testing.T) {
 	err := validateDaemonReplacement(t.Context(), "kata", nil)
 
 	require.EqualError(t, err, "check replacement startup: exit status 1: kata: storage is read-only")
+
+	runReplacementCheck = func(context.Context, string, []string) ([]byte, error) {
+		return nil, errors.New("signal: killed")
+	}
+	require.EqualError(t, validateDaemonReplacement(t.Context(), "kata", nil), "check replacement startup: signal: killed")
 }
 
 func TestDaemonRestartAccept_WaitsForSlowReplacementCheck(t *testing.T) {

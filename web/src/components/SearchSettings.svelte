@@ -12,7 +12,6 @@
   import { untrack } from 'svelte'
 
   import { orvalFetch } from '../lib/api/client'
-  import PathText from './PathText.svelte'
   import {
     getLocalEmbeddings,
     getRestartLocalEmbeddingsUrl,
@@ -366,7 +365,7 @@
           />
           {#if setupDetails}
             <Disclosure variant="plain" title="Details" class="search-details">
-              <p class="settings-note"><PathText text={setupDetails} /></p>
+              <p class="settings-note">{setupDetails}</p>
             </Disclosure>
           {/if}
         {/if}
@@ -408,6 +407,10 @@
 
   .search-row :global(.search-details) {
     margin-inline-start: 6px;
+  }
+
+  .search-row :global(.search-details p) {
+    overflow-wrap: anywhere;
   }
 
   /* The title's line sets the first row's height in every state, so the

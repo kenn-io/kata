@@ -760,17 +760,23 @@ func DaemonLogWriter(dataDir string) *os.File {
 // WithDaemonLog names dataDir's daemon.log, if there is one, on a failed or
 // unfinished start and adds what the daemon wrote there after byte offset
 // start, so output from earlier runs is left out. The last line, normally the
-// daemon's own error, joins err's first line because agent output shows only
-// that. A negative start adds no output: the daemon could not write to the log
+// daemon's own error, moves to err's first line because agent output shows
+// only that. A negative start adds no output: the daemon could not write to the log
 // or has not exited.
 func WithDaemonLog(err error, dataDir string, start int64) error {
 	path := filepath.Join(dataDir, "daemon.log")
+	unexplained := fmt.Errorf("%w; inspect %s", err, path)
+	if start < 0 {
+		if _, statErr := os.Stat(path); statErr != nil {
+			return err
+		}
+		return unexplained
+	}
 	body, readErr := os.ReadFile(path) //nolint:gosec // G304: dataDir is the daemon namespace, filename is fixed.
 	if readErr != nil {
 		return err
 	}
-	unexplained := fmt.Errorf("%w; inspect %s", err, path)
-	if start < 0 || start > int64(len(body)) {
+	if start > int64(len(body)) {
 		return unexplained
 	}
 	body = body[start:]
@@ -787,5 +793,5 @@ func WithDaemonLog(err error, dataDir string, start int64) error {
 	if newline < 0 {
 		return fmt.Errorf("%w: %s; inspect %s", err, last, path)
 	}
-	return fmt.Errorf("%w: %s; inspect %s\n%s", err, last, path, tail)
+	return fmt.Errorf("%w: %s; inspect %s\n%s", err, last, path, tail[:newline])
 }
