@@ -404,15 +404,17 @@ func runActionWithHeaders(
 					hints = append(hints, cli.Hint{Code: "dependent_unblocked", Message: fmt.Sprintf("this close unblocks %s; %s doesn't block it", dep.QualifiedID, body.Successor.QualifiedID)})
 				}
 			}
-		}
-		// A repeat close succeeds but saves nothing. A replayed receipt saved
-		// the first time, and a dry run never saves.
-		if result := response.JSON200; result != nil && !result.Changed && (result.Reused == nil || !*result.Reused) && extra["dry_run"] != true {
-			hint, err := alreadyClosedHint(cmd, raw)
-			if err != nil {
-				return err
+			// A repeat close succeeds but saves nothing. A replayed receipt saved
+			// the first time, and a dry run never saves.
+			if !body.Changed && (body.Reused == nil || !*body.Reused) && extra["dry_run"] != true {
+				message, _ := extra["message"].(string)
+				evidence, _ := extra["evidence"].([]api.Evidence)
+				hint, err := alreadyClosedHint(cmd, raw, message, len(evidence) > 0)
+				if err != nil {
+					return err
+				}
+				hints = append(hints, hint)
 			}
-			hints = append(hints, hint)
 		}
 		if result := response.JSON200; result != nil && result.Changed {
 			closed := result.Issue
@@ -504,16 +506,35 @@ func recurrenceStoppedHint(cmd *cobra.Command, raw string, rec *recurrenceView, 
 	return cli.Hint{Code: "recurrence_stopped", Message: fmt.Sprintf("no next task was created for %s, because only closing as done continues the series. To resume it, run `%s`, then close the task with --done and evidence (such as --commit, --pr, or --reviewed) when the work is finished", textsafe.Line(*rec.NextOccurrenceKey), command)}, true
 }
 
-func alreadyClosedHint(cmd *cobra.Command, raw string) (cli.Hint, error) {
-	commands, err := cli.RetryCommandArgs(cmd, "comment", []string{"--body", "<message>"}, []string{"as"}, []string{raw})
-	if err != nil {
-		return cli.Hint{}, err
+// alreadyClosedHint names only what the caller passed as unsaved.
+func alreadyClosedHint(cmd *cobra.Command, raw, message string, hasEvidence bool) (cli.Hint, error) {
+	lost := "this close changed nothing"
+	switch {
+	case message != "" && hasEvidence:
+		lost = "the message and evidence from this command were not saved"
+	case message != "":
+		lost = "the message from this command was not saved"
+	case hasEvidence:
+		lost = "the evidence from this command was not saved"
 	}
-	command := commands.POSIX
-	if runtime.GOOS == "windows" {
-		command = commands.PowerShell
+	text := fmt.Sprintf("%s was already closed, so %s", textsafe.Line(raw), lost)
+	// --docbank links its files before the close, so they outlast it.
+	if cmd.Flags().Changed("docbank") {
+		text += ". Files linked with --docbank stay attached"
 	}
-	return cli.Hint{Code: "already_closed", Message: fmt.Sprintf("%s was already closed, so the message and evidence from this command were not saved. To keep the message, run `%s`", textsafe.Line(raw), command)}, nil
+	if message != "" {
+		commands, err := cli.RetryCommandArgs(cmd, "comment", []string{"--body", "<message>"}, []string{"as", "teammate"}, []string{raw})
+		if err != nil {
+			return cli.Hint{}, err
+		}
+		command := commands.POSIX
+		if runtime.GOOS == "windows" {
+			command = commands.PowerShell
+		}
+		// An earlier close whose reply was lost may have saved it.
+		text += fmt.Sprintf(". If an earlier close didn't save the message, keep it with `%s`", command)
+	}
+	return cli.Hint{Code: "already_closed", Message: text}, nil
 }
 
 func parentReadyHint(ref string) cli.Hint {

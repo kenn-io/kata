@@ -224,17 +224,33 @@ func TestCloseDryRun(t *testing.T) {
 }
 
 func TestCloseOfAClosedIssueSaysNothingWasSaved(t *testing.T) {
-	d := newBoundFakeDaemon(t)
-	repeat := fakeClosed(t)
-	repeat.Body.Changed, repeat.Body.Event = false, nil
-	d.Respond("POST "+closePath, repeat)
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{
+			"message and evidence",
+			[]string{"--teammate", "rex", "close", "abc4", "--done", "-m", closeMessage, "--test", "true"},
+			"the message and evidence from this command were not saved. If an earlier close didn't save the message, keep it with `" +
+				printedCommand("kata comment --body '<message>' --as worker --teammate rex -- abc4",
+					"& 'kata' 'comment' '--body' '<message>' '--as' 'worker' '--teammate' 'rex' '--' 'abc4'") + "`\n",
+		},
+		{"neither", []string{"close", "abc4", "--wontfix"}, "this close changed nothing\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			repeat := fakeClosed(t)
+			repeat.Body.Changed, repeat.Body.Event = false, nil
+			d.Respond("POST "+closePath, repeat)
 
-	stdout, stderr, err := d.Run("--as", "worker", "close", "abc4", "--done", "-m", closeMessage, "--test", "true")
+			stdout, stderr, err := d.Run(append([]string{"--as", "worker"}, tc.args...)...)
 
-	require.NoError(t, err)
-	assert.Equal(t, "example-project#abc4 test issue [closed]\n", stdout)
-	assert.Contains(t, stderr, "Hint: abc4 was already closed, so the message and evidence from this command were not saved. "+
-		"To keep the message, run `kata comment --body '<message>' --as worker -- abc4`")
+			require.NoError(t, err)
+			assert.Equal(t, "example-project#abc4 test issue [closed]\n", stdout)
+			assert.Equal(t, "Hint: abc4 was already closed, so "+tc.want, stderr)
+		})
+	}
 }
 
 func TestClosePrintsARefusal(t *testing.T) {

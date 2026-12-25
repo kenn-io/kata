@@ -582,7 +582,7 @@ func TestReadOnlyConnectionListIgnoresChildAndPriorityKeys(t *testing.T) {
 	assert.Equal(t, inputNone, m.input.kind)
 }
 
-func TestCloseFormKeepsTheMessageWhenTheTaskWasAlreadyCompleted(t *testing.T) {
+func TestCloseFormKeepsTheMessageWhenTheTaskWasAlreadyClosed(t *testing.T) {
 	m := initialModel(Options{})
 	m = m.openCloseForm(formTarget{projectID: 7, issueShortID: "abc4", origin: "list"}, nil)
 	m.input.field(fieldCloseMessage).area.SetValue("Implemented the scoped worker flow and verified its behavior.")
@@ -597,5 +597,5 @@ func TestCloseFormKeepsTheMessageWhenTheTaskWasAlreadyCompleted(t *testing.T) {
 	require.Equal(t, inputCloseForm, got.kind)
 	assert.False(t, got.saving)
 	assert.Equal(t, "Implemented the scoped worker flow and verified its behavior.", got.fieldValue(fieldCloseMessage))
-	assert.Contains(t, got.err, "already completed")
+	assert.Contains(t, got.err, "already closed")
 }

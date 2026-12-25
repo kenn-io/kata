@@ -2551,9 +2551,9 @@ func dispatchFormAddComment(
 	}
 }
 
-// closeRepeatedMessage is what the close form shows when someone else completed
+// closeRepeatedMessage is what the close form shows when someone else closed
 // the task first. The typed text stays in the form so it can be copied out.
-const closeRepeatedMessage = "This task was already completed; nothing was saved. Copy your text, press esc, and add it as a comment if the task doesn't show it."
+const closeRepeatedMessage = "This task was already closed; nothing was saved. Copy your text, press esc, and add it as a comment if the task doesn't show it."
 
 // bodyEditConflictMessage is what the body editor shows when the daemon
 // refuses a save because the title or body changed after the editor opened.
