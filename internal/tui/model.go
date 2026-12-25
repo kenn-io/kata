@@ -596,13 +596,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, toastExpireCmd(toastNoBindingTTL)
 		}
 		// Rows sort by latest activity, so remember the highlighted project
-		// before the new data moves it. With none highlighted and the current
-		// project not loaded yet, highlight that one when it arrives.
+		// before the new data moves it.
 		highlightedID, _, highlighted := m.selectedProjectsViewProject()
-		oldRows := projectsRows(m.projectsByID, m.projectIdentByID, m.projectStats)
-		if !highlighted && m.view == viewProjects && cursorForScope(oldRows, m.scope) == 0 {
-			highlightedID, highlighted = m.scope.projectID, true
-		}
 		if pl.projects != nil {
 			m.projectsByID = pl.projects
 		}

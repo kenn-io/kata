@@ -422,16 +422,19 @@ func TestProjectsView_HighlightStaysOnProjectWhenRowsReorder(t *testing.T) {
 	assert.Zero(t, m.projectsCursor, "a vanished project falls back to All projects")
 }
 
-// P can beat the project list, so the current project is highlighted once
-// its row arrives.
-func TestProjectsView_HighlightsCurrentProjectWhenListArrivesAfterP(t *testing.T) {
-	m := setupProjectsView()
+// Choosing All projects before the list arrives must survive it, so Enter
+// doesn't open the current project instead.
+func TestProjectsView_AllProjectsChoiceSurvivesLateList(t *testing.T) {
+	m := setupProjectsView(mockProject{ID: 2, Name: "billing", Ident: "..."})
 	m.view = viewList
 	m.scope = homedScope(1, "alpha")
-	m, _ = m.transitionToProjects()
 
+	m, _ = updateModel(m, keyRune('P'))
+	m, _ = updateModel(m, keyRune('j'))
+	m, _ = updateModel(m, keyRune('g'))
 	m, _ = updateModel(m, projectsLoadedMsg{projects: map[int64]string{1: "alpha", 2: "billing"}})
-	assert.Equal(t, cursorForTestProject(t, m, 1), m.projectsCursor)
+
+	assert.Zero(t, m.projectsCursor)
 }
 
 // TestProjectsView_PWhileInputFocusedRoutesToPrompt pins spec §1.4: P
