@@ -772,6 +772,10 @@ func readUIIssues(
 					WHERE c.issue_id = i.id AND kata_contains(c.body, word.value)
 				)
 		)`
+		if folded := textmatch.Fold(strings.TrimSpace(query.Text)); strings.Contains(folded, "#") {
+			predicate += ` OR kata_contains(p.name || '#' || i.short_id, ?)`
+			args = append(args, folded)
+		}
 		if len(query.TextMatchIDs) > 0 {
 			matchPredicate, matchArgs := uiSQLiteIssueAllowlist(`i.id`, query.TextMatchIDs)
 			predicate += ` OR ` + matchPredicate

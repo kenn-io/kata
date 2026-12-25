@@ -694,6 +694,10 @@ func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 					WHERE c.issue_id = i.id AND strpos(c.body_fold, word) > 0
 				)
 		)`, len(args))
+		if folded := textmatch.Fold(strings.TrimSpace(query.Text)); strings.Contains(folded, "#") {
+			args = append(args, folded)
+			predicate += fmt.Sprintf(` OR strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), $%d) > 0`, len(args))
+		}
 		if len(query.TextMatchIDs) > 0 {
 			args = append(args, query.TextMatchIDs)
 			predicate += fmt.Sprintf(` OR i.id = ANY($%d::bigint[])`, len(args))

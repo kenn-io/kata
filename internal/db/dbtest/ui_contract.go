@@ -504,6 +504,7 @@ func RunUISnapshotCollectionContract(t *testing.T, open func(*testing.T) db.Stor
 	for _, text := range []string{
 		"Équipe#" + searchTarget.ShortID,
 		"equipe#" + strings.ToUpper(searchTarget.ShortID),
+		"Équipe#" + searchTarget.ShortID + " alpha",
 		"#" + searchTarget.ShortID,
 		searchTarget.ShortID,
 	} {
@@ -514,6 +515,22 @@ func RunUISnapshotCollectionContract(t *testing.T, open func(*testing.T) db.Stor
 	bareProject, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Text: "equipe"})
 	require.NoError(t, err)
 	require.Empty(t, bareProject.Issues, "bare project name must not match qualified IDs")
+
+	spacedProject, err := store.CreateProject(ctx, "North Team")
+	require.NoError(t, err)
+	spacedTarget := createCursorIssue(ctx, t, store, spacedProject.ID, "Gamma task")
+	createCursorIssue(ctx, t, store, spacedProject.ID, "Delta task")
+	for _, text := range []string{
+		"North Team#" + spacedTarget.ShortID,
+		"north team#" + strings.ToUpper(spacedTarget.ShortID),
+	} {
+		found, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Text: text})
+		require.NoError(t, err)
+		require.Equal(t, []string{spacedTarget.UID}, uiIssueUIDs(found.Issues), "text %q", text)
+	}
+	bareSpacedProject, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Text: "north team"})
+	require.NoError(t, err)
+	require.Empty(t, bareSpacedProject.Issues, "bare spaced project name must not match qualified IDs")
 
 	addCursorLabel(ctx, t, store, searchTarget, "ui")
 	for _, query := range []db.UISnapshotQuery{
