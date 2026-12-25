@@ -10,6 +10,7 @@ import (
 	"math"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 	kitvec "go.kenn.io/kit/vector"
 )
@@ -18,7 +19,7 @@ import (
 // reconciler lease and backend revision fence. Portable bytes stay canonical;
 // SaveVectors performs the backend-specific index conversion.
 func (ix *Index) ImportArtifact(ctx context.Context, key string, artifact embedding.EmbeddingArtifact, expected embedding.ArtifactIdentity, revision any) error {
-	if !db.ProjectAttributionVisible(ctx, artifact.ProjectUID) {
+	if !feddb.ProjectAttributionVisible(ctx, artifact.ProjectUID) {
 		return db.ErrNotFound
 	}
 	received := artifact.ArtifactIdentity

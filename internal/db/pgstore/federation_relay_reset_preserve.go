@@ -4,9 +4,10 @@ import (
 	"context"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
-func (b relayResetBackend) RelayPostCheckpointReceipts(ctx context.Context, projectID int64, projectUID string, _, _ int64) ([]db.RelayRetainedReceiptRow, error) {
+func (b relayResetBackend) RelayPostCheckpointReceipts(ctx context.Context, projectID int64, projectUID string, _, _ int64) ([]feddb.RelayRetainedReceiptRow, error) {
 	rows, err := b.tx.QueryContext(ctx, `SELECT COALESCE(e.id,0),p.receipt,p.content_hash,p.reset_epoch,p.sequence,p.key_id
 FROM federation_event_provenance p LEFT JOIN events e ON e.project_id=$2 AND e.uid=p.event_uid
 WHERE p.project_uid=$1 AND (e.id IS NOT NULL OR EXISTS (SELECT 1 FROM federation_entity_provenance ep WHERE ep.project_uid=p.project_uid AND ep.event_uid=p.event_uid))
@@ -15,9 +16,9 @@ ORDER BY p.reset_epoch,p.sequence,p.event_uid`, projectUID, projectID)
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	var retained []db.RelayRetainedReceiptRow
+	var retained []feddb.RelayRetainedReceiptRow
 	for rows.Next() {
-		var row db.RelayRetainedReceiptRow
+		var row feddb.RelayRetainedReceiptRow
 		if err := rows.Scan(&row.EventID, &row.Receipt, &row.ContentHash, &row.ResetEpoch, &row.Sequence, &row.KeyID); err != nil {
 			return nil, err
 		}
@@ -33,6 +34,6 @@ func (b relayResetBackend) StoredEvent(ctx context.Context, eventID int64) (db.E
 	return scanEvent(b.tx.QueryRowContext(ctx, eventSelect+` WHERE e.id=$1`, eventID))
 }
 
-func (b relayResetBackend) DisplacedRelayReceiptAlive(ctx context.Context, witness db.DisplacedRelayReceipt) (bool, error) {
-	return db.DisplacedRelayReceiptAlive(ctx, b.tx, witness)
+func (b relayResetBackend) DisplacedRelayReceiptAlive(ctx context.Context, witness feddb.DisplacedRelayReceipt) (bool, error) {
+	return feddb.DisplacedRelayReceiptAlive(ctx, b.tx, witness)
 }

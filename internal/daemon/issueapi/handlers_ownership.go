@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/claimapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/httpurl"
 )
 
@@ -531,7 +532,7 @@ func forwardTimedAssignmentClaim(
 			return nil, true, httpd.InternalAPIError(err)
 		}
 		if !kept {
-			targetID, err := db.PendingFederationMaterializingEventID(claimCtx, cfg.DB, binding.ProjectID, binding.PushCursorEventID, issue.UID)
+			targetID, err := feddb.PendingFederationMaterializingEventID(claimCtx, cfg.DB, binding.ProjectID, binding.PushCursorEventID, issue.UID)
 			if err != nil {
 				if ctx.Err() != nil {
 					return nil, true, ctx.Err()
@@ -546,7 +547,7 @@ func forwardTimedAssignmentClaim(
 				// target, and shares this claim's single deadline.
 				pushDetail := fmt.Sprintf("waiting on hub %s to ingest pending events for project %s", hubHost, projectName)
 				httpd.SetRequestProgress(ctx, "claimIssue", "push_pending", pushDetail, projectName, hubHost)
-				pushErr := cfg.FederationPushPending(db.WithFederationPushThrough(claimCtx, targetID), binding, cred)
+				pushErr := cfg.FederationPushPending(feddb.WithFederationPushThrough(claimCtx, targetID), binding, cred)
 				if err := ctx.Err(); err != nil {
 					return nil, true, err
 				}

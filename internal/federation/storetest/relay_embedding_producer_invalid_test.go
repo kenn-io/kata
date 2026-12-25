@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/embedding"
@@ -49,7 +50,7 @@ func TestMalformedProducerRelayContinues(t *testing.T) {
 					_, err = root.Store.(*sqlitestore.Store).ExecContext(ctx, `UPDATE projects SET metadata=? WHERE id=?`, string(metadata), project.ID)
 				}
 				require.NoError(t, err)
-				issue, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: "Content survives invalid embedding configuration", Author: "assistant"})
+				issue, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: "Content survives invalid embedding configuration", Author: "assistant"})
 				require.NoError(t, err)
 				if mode == "new_enrollment" {
 					federationtest.EnrollRelayMatrixReplica(t, root, relay, "new-relay", true)

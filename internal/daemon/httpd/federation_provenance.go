@@ -3,7 +3,7 @@ package httpd
 import (
 	"github.com/danielgtaylor/huma/v2"
 
-	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // Attribution is bound after bearer/proxy/host authentication. Source labels and
@@ -16,9 +16,9 @@ func withRootAttribution(humaAPI huma.API, signing *RootSigning) {
 		request := ctx.Context()
 		principal, ok := PrincipalFromContext(request)
 		if ok && principal.Actor != "" {
-			request = db.WithRootAttribution(request, signing.Signer(), principal.Actor)
+			request = feddb.WithRootAttribution(request, signing.Signer(), principal.Actor)
 		} else if ProjectOwnerAuthority(request) && EnsureAttributedWriteAllowed(request) == nil {
-			request = db.WithOwnerRootAttribution(request, signing.Signer())
+			request = feddb.WithOwnerRootAttribution(request, signing.Signer())
 		}
 		next(huma.WithContext(ctx, request))
 	})

@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -45,7 +46,7 @@ func checkFederatedPulledMoveApplyResetCase(t *testing.T, store db.Storage, back
 		require.NoError(t, err)
 		locals[project.UID] = local
 	}
-	initial, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: source.ID, Limit: 100, Features: db.SupportedEventFeatures})
+	initial, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: source.ID, Limit: 100, Features: feddb.SupportedEventFeatures})
 	require.NoError(t, err)
 	var history []db.RemoteEvent
 	for _, event := range initial.Events {
@@ -62,7 +63,7 @@ func checkFederatedPulledMoveApplyResetCase(t *testing.T, store db.Storage, back
 	atomicCursor, err := store.MaxEventID(ctx)
 	require.NoError(t, err)
 	require.Equal(t, atomic.Event.ID, atomicCursor, "atomic moves publish their own cursor without extra apply controls")
-	moved, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: target.ID, Limit: 100, Features: db.SupportedEventFeatures})
+	moved, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: target.ID, Limit: 100, Features: feddb.SupportedEventFeatures})
 	require.NoError(t, err)
 	var move db.RemoteEvent
 	for _, event := range moved.Events {
@@ -82,8 +83,8 @@ func checkFederatedPulledMoveApplyResetCase(t *testing.T, store db.Storage, back
 	} else {
 		require.ErrorIs(t, err, db.ErrNotFound, "a cold projection may be empty at the append cursor")
 	}
-	applyCtx, capture := db.WithFederationMoveResetCapture(ctx)
-	applyCtx = db.WithFederationPulledEventUIDs(applyCtx, []string{move.EventUID})
+	applyCtx, capture := feddb.WithFederationMoveResetCapture(ctx)
+	applyCtx = feddb.WithFederationPulledEventUIDs(applyCtx, []string{move.EventUID})
 	require.NoError(t, cold.MaterializeFederatedProject(applyCtx, locals[target.UID].ID))
 	current, err := cold.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
@@ -96,7 +97,7 @@ func checkFederatedPulledMoveApplyResetCase(t *testing.T, store db.Storage, back
 		acknowledged, err := cold.PurgeResetCheck(ctx, reset, project.ID)
 		require.NoError(t, err)
 		require.Zero(t, acknowledged, "acknowledged resets must not loop on reconnect")
-		feed, err := cold.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Limit: 100, Features: db.SupportedEventFeatures})
+		feed, err := cold.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Limit: 100, Features: feddb.SupportedEventFeatures})
 		require.NoError(t, err)
 		require.Zero(t, feed.ResetAfterID, "UI invalidation must retain portable history")
 	}
@@ -151,8 +152,8 @@ func checkFederatedCompetingPulledMoveApplyReset(t *testing.T, store db.Storage)
 	before, err := store.ListIssues(ctx, db.ListIssuesParams{ProjectID: projects[2].ID})
 	require.NoError(t, err)
 	require.Empty(t, before, "the winning destination may be observed empty at its append cursor")
-	applyCtx, capture := db.WithFederationMoveResetCapture(ctx)
-	applyCtx = db.WithFederationPulledEventUIDs(applyCtx, []string{winner.EventUID})
+	applyCtx, capture := feddb.WithFederationMoveResetCapture(ctx)
+	applyCtx = feddb.WithFederationPulledEventUIDs(applyCtx, []string{winner.EventUID})
 	require.NoError(t, store.MaterializeFederatedProject(applyCtx, projects[2].ID))
 	current, err = store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
@@ -164,14 +165,14 @@ func checkFederatedCompetingPulledMoveApplyReset(t *testing.T, store db.Storage)
 	require.NoError(t, err)
 	require.Greater(t, displacedReset, seen)
 	require.Contains(t, capture.Resets, db.FederationProjectReset{ProjectID: projects[1].ID, EventID: displacedReset})
-	displacedFeed, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: projects[1].ID, AfterID: seen, Limit: 100, Features: db.SupportedEventFeatures})
+	displacedFeed, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: projects[1].ID, AfterID: seen, Limit: 100, Features: feddb.SupportedEventFeatures})
 	require.NoError(t, err)
 	require.Equal(t, displacedReset, displacedFeed.ResetAfterID, "the displaced branch retains its existing portable reset")
 	destinationReset, err := store.PurgeResetCheck(ctx, seen, projects[2].ID)
 	require.NoError(t, err)
 	require.Greater(t, destinationReset, seen, "the winning destination needs a fresh UI cursor after append")
 	require.Contains(t, capture.Resets, db.FederationProjectReset{ProjectID: projects[2].ID, EventID: destinationReset})
-	feed, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: projects[2].ID, Limit: 100, Features: db.SupportedEventFeatures})
+	feed, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: projects[2].ID, Limit: 100, Features: feddb.SupportedEventFeatures})
 	require.NoError(t, err)
 	require.Zero(t, feed.ResetAfterID, "winning-destination UI invalidation must preserve portable history")
 	retained, err := store.EventsByUIDs(ctx, projects[2].ID, []string{winner.EventUID})

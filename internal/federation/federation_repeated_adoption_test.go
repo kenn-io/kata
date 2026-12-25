@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 	"go.kenn.io/kata/internal/testenv"
@@ -217,7 +218,7 @@ func TestSyncFederationRepeatedAdoptionKeepsItsSnapshotUntilTheHubHistoryArrives
 	require.NoError(t, err)
 	client, err := NewClient(ctx, home.creds.HubURL, home.creds.Token, clientpkg.Opts{})
 	require.NoError(t, err)
-	require.ErrorIs(t, PushDirectSpoke(ctx, home.env.DB, binding, hubProject.ID, client), db.ErrFederationPushAwaitsPull)
+	require.ErrorIs(t, PushDirectSpoke(ctx, home.env.DB, binding, hubProject.ID, client), feddb.ErrFederationPushAwaitsPull)
 	require.Len(t, home.ownSnapshots(t, seed.UID), 1, "the home keeps its snapshot while it has no other history of the issue")
 	title, _ := repeatedAdoptionState(t, home.env.DB, seed.UID)
 	require.Equal(t, "older copy", title)
@@ -285,7 +286,7 @@ func testDirectSpokePushPendingPublishesAdoptionReset(t *testing.T, early bool) 
 		events, err := home.env.DB.PendingFederationPushEvents(ctx, home.projectID, home.env.DB.InstanceUID(), binding.PushCursorEventID, 1000)
 		require.NoError(t, err)
 		require.NotEmpty(t, events)
-		ctx = db.WithFederationPushThrough(ctx, events[0].ID)
+		ctx = feddb.WithFederationPushThrough(ctx, events[0].ID)
 		require.NoError(t, push(ctx, binding, home.creds))
 	} else {
 		require.ErrorContains(t, push(ctx, binding, home.creds), "push status unavailable")

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -26,11 +27,11 @@ func RunRelayRevokedOutboxLifecycle(t *testing.T, store db.Storage) {
 			require.NotEmpty(t, outbox)
 			require.Equal(t, source.EventUID, outbox[0].SourceUID)
 			require.False(t, outbox[0].Acknowledged)
-			validator, ok := store.(db.RelayLifecycleStore)
+			validator, ok := store.(feddb.RelayLifecycleStore)
 			require.True(t, ok)
 			require.ErrorIs(t, validator.ValidateRelayLifecycle(ctx, project.ID), db.ErrFederationResetBlockedByPendingPush)
 
-			revoker, ok := store.(db.RelaySelfRevoker)
+			revoker, ok := store.(feddb.RelaySelfRevoker)
 			require.True(t, ok)
 			require.NoError(t, revoker.RevokeOwnRelayEnrollment(ctx, child.Token, project.ID, child.Enrollment.SpokeInstanceUID))
 			require.Empty(t, dbtest.RelayStateForBinding(t, store, child.Enrollment.RelayBindingUID), "self-revocation removes the grant's delivery rows")
@@ -47,12 +48,12 @@ func RunRelayRevokedOutboxLifecycle(t *testing.T, store db.Storage) {
 				require.NotEmpty(t, dbtest.RelayStateForBinding(t, store, config.BindingUID), "archiving keeps the bridge binding's rows for restore")
 			case "reset":
 				require.NoError(t, validator.ValidateRelayLifecycle(ctx, project.ID))
-				installer, ok := store.(db.RelayResetStore)
+				installer, ok := store.(feddb.RelayResetStore)
 				require.True(t, ok)
 				snapshot := emptyRelayResetSnapshot(t, pin)
 				snapshotUID, err := uid.New()
 				require.NoError(t, err)
-				manifest, err := db.SignRootResetManifest(db.RootResetManifest{
+				manifest, err := feddb.SignRootResetManifest(db.RootResetManifest{
 					Version: 1, ProjectUID: project.UID, AuthorityUID: pin.AuthorityUID,
 					KeyID: pin.KeyID, ResetEpoch: 2, SnapshotUID: snapshotUID,
 				}, snapshot, private)
@@ -78,7 +79,7 @@ func RunRelayRevokedOutboxLifecycle(t *testing.T, store db.Storage) {
 				require.ErrorIs(t, validator.ValidateRelayLifecycle(ctx, project.ID), db.ErrFederationResetBlockedByPendingPush)
 				nextUID, err := uid.New()
 				require.NoError(t, err)
-				nextManifest, err := db.SignRootResetManifest(db.RootResetManifest{
+				nextManifest, err := feddb.SignRootResetManifest(db.RootResetManifest{
 					Version: 1, ProjectUID: project.UID, AuthorityUID: pin.AuthorityUID,
 					KeyID: pin.KeyID, ResetEpoch: 3, SnapshotUID: nextUID,
 				}, snapshot, private)
@@ -135,9 +136,9 @@ func prepareRevokedRelayOutbox(t *testing.T, store db.Storage, suffix string) (d
 	require.NoError(t, err)
 	source := dbtest.NewRemoteEvent(t, project, &issueUID, "issue.created", "source-assistant", rootUID, 300,
 		dbtest.IssueDocument(t, issueUID, jsontext.Value(`{"uid":"`+issueUID+`","title":"Incoming source","author":"source-assistant","metadata":{}}`)))
-	body, err := db.EncodeRelaySourceEvent(source)
+	body, err := feddb.EncodeRelaySourceEvent(source)
 	require.NoError(t, err)
-	envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{
+	envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{
 		Version: db.RelayProtocolVersion, BindingUID: config.BindingUID,
 		ProjectUID: project.UID, AuthorityUID: rootUID,
 		SenderInstanceUID: rootUID, ReceiverInstanceUID: store.InstanceUID(),

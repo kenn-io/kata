@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -577,7 +578,7 @@ func checkIssuePublishFederatedMove(t *testing.T, store db.Storage, _ Backend) e
 	pending, err := p.BeginIssuePublication(ctx, claim.Guard, "01ARZ3NDEKTSV4RRFFQ69G5FAV")
 	require.NoError(t, err)
 
-	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: target.ID, SpokeInstanceUID: move.OriginInstanceUID, BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: move}}})
+	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: target.ID, SpokeInstanceUID: move.OriginInstanceUID, BoundActor: "worker", EventFeatures: feddb.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: move}}})
 	pendingErr, ok := errors.AsType[*db.IssuePublicationPendingError](err)
 	require.True(t, ok, "a pushed move of the pending issue must be refused: %v", err)
 	require.NotNil(t, pendingErr)
@@ -616,7 +617,7 @@ func checkIssuePublishUnrelatedFederatedEdit(t *testing.T, store db.Storage, _ B
 	payload, err := json.Marshal(map[string]any{"uid": other.UID, "title": "Edited by a spoke"})
 	require.NoError(t, err)
 	edit := NewRemoteEvent(t, f.Project, &other.UID, "issue.updated", "worker", origin, time.Now().Add(time.Hour).UnixMilli(), jsontext.Value(payload))
-	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: f.Project.ID, SpokeInstanceUID: origin, BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: edit}}})
+	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: f.Project.ID, SpokeInstanceUID: origin, BoundActor: "worker", EventFeatures: feddb.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: edit}}})
 	require.NoError(t, err, "an unrelated issue's edit must not wait for the pending publication")
 	got, err := store.IssueByID(ctx, other.ID)
 	require.NoError(t, err)

@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // RunRelayOutboxAtomicity exercises relay outbox atomicity on the supplied native store.
@@ -26,7 +27,7 @@ func RunRelayOutboxAtomicity(t *testing.T, store db.Storage) {
 	//nolint:gosec // This is a deterministic fixture credential, never an operational secret.
 	grant, err := store.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{ProjectID: project.ID, ParentTokenID: parent.ID, SpokeInstanceUID: "00000000000000000000000006", ProtocolVersion: db.RelayProtocolVersion, Token: "outbox-relay-test-token"})
 	require.NoError(t, err)
-	writeCtx := db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}, "member")
+	writeCtx := feddb.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}, "member")
 	issue, creation, err := store.CreateIssue(writeCtx, db.CreateIssueParams{ProjectID: project.ID, Title: "Queued with source", Author: "assistant"})
 	require.NoError(t, err)
 	comment, commentEvent, err := store.CreateComment(writeCtx, db.CreateCommentParams{IssueID: issue.ID, Author: "comment-assistant", Body: "Queued comment", Teammate: "reviewer"})
@@ -39,7 +40,7 @@ func RunRelayOutboxAtomicity(t *testing.T, store db.Storage) {
 	require.Equal(t, creation.ContentHash, first[0].SourceHash)
 	source, err := db.DecodeRelaySourceEvent(first[0].Body)
 	require.NoError(t, err)
-	require.Equal(t, db.RemoteEventFromStored(creation), source)
+	require.Equal(t, feddb.RemoteEventFromStored(creation), source)
 	retry, err := store.PendingRelayDeliveries(ctx, grant.Enrollment.RelayBindingUID, db.RelayStreamEvent, 1)
 	require.NoError(t, err)
 	require.Equal(t, first, retry)
@@ -73,7 +74,7 @@ func RunRelayOutboxAtomicity(t *testing.T, store db.Storage) {
 	// A source/proof failure must not leave either a projection or queued intent.
 	_, wrongPrivate, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
-	_, _, err = store.CreateIssue(db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: wrongPrivate}, "member"), db.CreateIssueParams{ProjectID: project.ID, Title: "Must roll back", Author: "assistant"})
+	_, _, err = store.CreateIssue(feddb.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: wrongPrivate}, "member"), db.CreateIssueParams{ProjectID: project.ID, Title: "Must roll back", Author: "assistant"})
 	require.Error(t, err)
 	empty, err = store.PendingRelayDeliveries(ctx, grant.Enrollment.RelayBindingUID, db.RelayStreamEvent, 10)
 	require.NoError(t, err)

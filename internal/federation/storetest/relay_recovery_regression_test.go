@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federation/federationtest"
 )
@@ -57,7 +58,7 @@ func TestRelayMembershipRegrantCatchup(t *testing.T) {
 				ProjectUID: root.Project.UID, AuthorityUID: oldPin.AuthorityUID,
 				KeyID: db.RootPublicKeyID(nextPublic), PublicKey: nextPublic,
 			}
-			transition, err := db.SignRootKeyTransition(oldPin, nextPin, root.Signer.PrivateKey)
+			transition, err := feddb.SignRootKeyTransition(oldPin, nextPin, root.Signer.PrivateKey)
 			require.NoError(t, err)
 			require.NoError(t, root.Store.RotateRootAuthority(t.Context(), transition))
 			root.UseRootKey(t, nextPrivate)
@@ -140,7 +141,7 @@ func TestRelayRegrantResetRecovery(t *testing.T) {
 				require.NoError(t, err)
 				_, _, err = root.Store.SetProjectAccessPolicy(ctx, db.ProjectAccessPolicy{ProjectUID: root.Project.UID, Visibility: "teams", TeamUIDs: []string{team.UID}}, "admin")
 				require.NoError(t, err)
-				original, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Compacted original", Author: "source-agent"})
+				original, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Compacted original", Author: "source-agent"})
 				require.NoError(t, err)
 				executor := root.Store.(interface {
 					ExecContext(context.Context, string, ...any) (sql.Result, error)

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -38,7 +39,7 @@ func RunArchivedDetachedReceiptExport(t *testing.T, store db.Storage, backend db
 		ProjectID: project.ID, Title: "Retained source issue", Author: "example-assistant",
 	})
 	require.NoError(t, err)
-	receipt, err := db.SignRootReceipt(db.AttributionReceipt{
+	receipt, err := feddb.SignRootReceipt(db.AttributionReceipt{
 		Version: 1, ProjectUID: project.UID, AuthorityUID: pin.AuthorityUID, KeyID: pin.KeyID,
 		EventUID: event.UID, ContentHash: event.ContentHash,
 		AccountableActor: "example-account", SourceActor: event.Actor,
@@ -60,7 +61,7 @@ func RunArchivedDetachedReceiptExport(t *testing.T, store db.Storage, backend db
 	records, err := dbtest.CollectImportRecords(ctx, store, filter)
 	require.NoError(t, err)
 	var exportedPin, exportedReceipt bool
-	for record, exportErr := range store.(db.AttributionStorage).ExportAttribution(ctx, filter) {
+	for record, exportErr := range store.(feddb.AttributionStorage).ExportAttribution(ctx, filter) {
 		require.NoError(t, exportErr)
 		switch value := record.(type) {
 		case *db.RootKeyPin:
@@ -76,7 +77,7 @@ func RunArchivedDetachedReceiptExport(t *testing.T, store db.Storage, backend db
 	backup := backend.Open(t)
 	t.Cleanup(func() { require.NoError(t, backup.Close()) })
 	require.NoError(t, backup.ImportReplay(ctx, records, db.ImportOptions{}))
-	restored, err := backup.(db.AttributionStorage).EntityAttribution(ctx, project.UID, "issue", issue.UID)
+	restored, err := backup.(feddb.AttributionStorage).EntityAttribution(ctx, project.UID, "issue", issue.UID)
 	require.NoError(t, err)
 	require.NoError(t, db.VerifyRootReceipt(pin, restored))
 }
@@ -122,7 +123,7 @@ func RunArchivedDetachedRelayMetadataRetainsRootKeys(t *testing.T, store db.Stor
 	t.Helper()
 	ctx := t.Context()
 	project := detachedResetProject(t, store)
-	attribution, ok := store.(db.AttributionStorage)
+	attribution, ok := store.(feddb.AttributionStorage)
 	require.True(t, ok)
 	want := make(map[string]db.RootKeyPin)
 	for record, err := range attribution.ExportAttribution(ctx, db.ExportFilter{IncludeDeleted: true}) {
@@ -185,7 +186,7 @@ func detachedResetProject(t *testing.T, store db.Storage) db.Project {
 	}
 	snapshotUID, err := uid.New()
 	require.NoError(t, err)
-	manifest, err := db.SignRootResetManifest(db.RootResetManifest{
+	manifest, err := feddb.SignRootResetManifest(db.RootResetManifest{
 		Version: 1, ProjectUID: project.UID, AuthorityUID: rootUID,
 		KeyID: pin.KeyID, ResetEpoch: 1, SnapshotUID: snapshotUID,
 	}, snapshot, privateKey)
@@ -210,7 +211,7 @@ func detachedResetProject(t *testing.T, store db.Storage) db.Project {
 		ProjectUID: project.UID, AuthorityUID: rootUID,
 		KeyID: db.RootPublicKeyID(nextPublic), PublicKey: nextPublic,
 	}
-	transition, err := db.SignRootKeyTransition(pin, nextPin, privateKey)
+	transition, err := feddb.SignRootKeyTransition(pin, nextPin, privateKey)
 	require.NoError(t, err)
 	require.NoError(t, store.RotateRootAuthority(ctx, transition))
 	return project
@@ -236,13 +237,13 @@ func seedDisplacedReceiptMetadata(t *testing.T, store db.Storage, projectUID str
 	execer := store.(interface {
 		ExecContext(context.Context, string, ...any) (sql.Result, error)
 	})
-	_, err := execer.ExecContext(t.Context(), `INSERT INTO meta(key,value) VALUES($1,$2)`, db.DisplacedRelayReceiptKey(projectUID, "00000000000000000000000006"), "retired proof")
+	_, err := execer.ExecContext(t.Context(), `INSERT INTO meta(key,value) VALUES($1,$2)`, feddb.DisplacedRelayReceiptKey(projectUID, "00000000000000000000000006"), "retired proof")
 	require.NoError(t, err)
 }
 
 func requireDisplacedReceiptMetadata(t *testing.T, store db.Storage, projectUID string, want bool) {
 	t.Helper()
-	key := db.DisplacedRelayReceiptKey(projectUID, "00000000000000000000000006")
+	key := feddb.DisplacedRelayReceiptKey(projectUID, "00000000000000000000000006")
 	found := false
 	for record, err := range store.ExportMeta(t.Context()) {
 		require.NoError(t, err)

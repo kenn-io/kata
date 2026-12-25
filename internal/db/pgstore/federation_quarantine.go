@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 const federationQuarantineSelect = `SELECT id, project_id, direction,
@@ -21,7 +22,7 @@ func (s *Store) RecordFederationQuarantine(
 	ctx context.Context,
 	input db.RecordFederationQuarantineParams,
 ) (db.FederationQuarantine, error) {
-	if err := db.ValidateFederationQuarantine(input); err != nil {
+	if err := feddb.ValidateFederationQuarantine(input); err != nil {
 		return db.FederationQuarantine{}, err
 	}
 	eventUIDs, err := encodeStringList(input.EventUIDs)

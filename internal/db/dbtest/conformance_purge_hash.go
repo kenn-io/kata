@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // RunPurgePreservesSignedPeerEvent verifies a full backup remains replayable
@@ -45,7 +46,7 @@ func RunPurgePreservesSignedPeerEvent(t *testing.T, store db.Storage, backend Ba
 		HubProjectID: 42, HubProjectUID: project.UID, Actor: "example-actor", Enabled: true,
 	})
 	require.NoError(t, err)
-	receipt, err := db.SignRootReceipt(db.AttributionReceipt{
+	receipt, err := feddb.SignRootReceipt(db.AttributionReceipt{
 		Version: 1, ProjectUID: project.UID, AuthorityUID: pin.AuthorityUID,
 		KeyID: pin.KeyID, EventUID: linkEvent.UID, ContentHash: linkEvent.ContentHash,
 		AccountableActor: "example-actor", SourceActor: linkEvent.Actor,
@@ -61,7 +62,7 @@ func RunPurgePreservesSignedPeerEvent(t *testing.T, store db.Storage, backend Ba
 
 	records, err := CollectImportRecords(ctx, store, db.ExportFilter{IncludeDeleted: true})
 	require.NoError(t, err)
-	attribution, ok := store.(db.AttributionStorage)
+	attribution, ok := store.(feddb.AttributionStorage)
 	require.True(t, ok)
 	for record, err := range attribution.ExportAttribution(ctx, db.ExportFilter{IncludeDeleted: true}) {
 		require.NoError(t, err)
@@ -111,7 +112,7 @@ func RunProjectPurgePreservesSignedPeerEvent(t *testing.T, store db.Storage, bac
 		HubProjectID: 42, HubProjectUID: sourceProject.UID, Actor: "example-actor", Enabled: true,
 	})
 	require.NoError(t, err)
-	receipt, err := db.SignRootReceipt(db.AttributionReceipt{
+	receipt, err := feddb.SignRootReceipt(db.AttributionReceipt{
 		Version: 1, ProjectUID: sourceProject.UID, AuthorityUID: pin.AuthorityUID,
 		KeyID: pin.KeyID, EventUID: linkEvent.UID, ContentHash: linkEvent.ContentHash,
 		AccountableActor: "example-actor", SourceActor: linkEvent.Actor,
@@ -133,7 +134,7 @@ func RunProjectPurgePreservesSignedPeerEvent(t *testing.T, store db.Storage, bac
 
 	records, err := CollectImportRecords(ctx, store, db.ExportFilter{IncludeDeleted: true})
 	require.NoError(t, err)
-	attribution, ok := store.(db.AttributionStorage)
+	attribution, ok := store.(feddb.AttributionStorage)
 	require.True(t, ok)
 	for record, err := range attribution.ExportAttribution(ctx, db.ExportFilter{IncludeDeleted: true}) {
 		require.NoError(t, err)
@@ -181,7 +182,7 @@ func RunLiveOnlyBackupPreservesSignedSoftDeletedPeer(t *testing.T, store db.Stor
 		HubProjectID: 42, HubProjectUID: project.UID, Actor: "example-actor", Enabled: true,
 	})
 	require.NoError(t, err)
-	receipt, err := db.SignRootReceipt(db.AttributionReceipt{
+	receipt, err := feddb.SignRootReceipt(db.AttributionReceipt{
 		Version: 1, ProjectUID: project.UID, AuthorityUID: pin.AuthorityUID,
 		KeyID: pin.KeyID, EventUID: linkEvent.UID, ContentHash: linkEvent.ContentHash,
 		AccountableActor: "example-actor", SourceActor: linkEvent.Actor,
@@ -199,7 +200,7 @@ func RunLiveOnlyBackupPreservesSignedSoftDeletedPeer(t *testing.T, store db.Stor
 	filter := db.ExportFilter{IncludeDeleted: false}
 	records, err := CollectImportRecords(ctx, store, filter)
 	require.NoError(t, err)
-	attribution, ok := store.(db.AttributionStorage)
+	attribution, ok := store.(feddb.AttributionStorage)
 	require.True(t, ok)
 	for record, err := range attribution.ExportAttribution(ctx, filter) {
 		require.NoError(t, err)

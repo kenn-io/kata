@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federation/federationtest"
 )
@@ -51,7 +52,7 @@ func TestRelayLateEnrollmentAfterPurgeBeforeInitialSync(t *testing.T) {
 			public := root.Signer.PrivateKey.Public().(ed25519.PublicKey)
 			pin := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: root.Store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}
 			require.NoError(t, root.Store.PinRootAuthority(t.Context(), pin))
-			writeContext := db.WithRootAttribution(t.Context(), root.Signer, root.Account)
+			writeContext := feddb.WithRootAttribution(t.Context(), root.Signer, root.Account)
 			purged, _, err := root.Store.CreateIssue(writeContext, db.CreateIssueParams{ProjectID: project.ID, Author: "source-agent", Title: "Purged history"})
 			require.NoError(t, err)
 			retained, _, err := root.Store.CreateIssue(writeContext, db.CreateIssueParams{ProjectID: project.ID, Author: "source-agent", Title: "Current shared issue"})
@@ -64,7 +65,7 @@ func TestRelayLateEnrollmentAfterPurgeBeforeInitialSync(t *testing.T) {
 			require.NoError(t, err)
 			binding, err := replica.Store.FederationBindingByProject(t.Context(), replica.Project.ID)
 			require.NoError(t, err)
-			bootstrap := root.Store.(db.RelayResetBootstrapStore)
+			bootstrap := root.Store.(feddb.RelayResetBootstrapStore)
 			required, err := bootstrap.RelayEnrollmentNeedsReset(t.Context(), binding.RelayConfig.BindingUID)
 			require.NoError(t, err)
 			require.True(t, required, "the purged history requires a signed baseline")
@@ -129,7 +130,7 @@ func TestRelayLeafRecoversLateSnapshot(t *testing.T) {
 			federationtest.EnrollRelayMatrixReplica(t, relay, leaf, "leaf-alias", false)
 			binding, err := leaf.Store.FederationBindingByProject(ctx, leaf.Project.ID)
 			require.NoError(t, err)
-			required, err := relay.Store.(db.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, binding.RelayConfig.BindingUID)
+			required, err := relay.Store.(feddb.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, binding.RelayConfig.BindingUID)
 			require.NoError(t, err)
 			require.True(t, required, "a retained late snapshot must select signed reset")
 
@@ -156,12 +157,12 @@ func runRelayLateEnrollment(t *testing.T, backend string, compact, rotate bool) 
 	public := root.Signer.PrivateKey.Public().(ed25519.PublicKey)
 	pin := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: root.Store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}
 	require.NoError(t, root.Store.PinRootAuthority(t.Context(), pin))
-	issue, _, err := root.Store.CreateIssue(db.WithRootAttribution(t.Context(), root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Author: "source-agent", Title: "Content before enrollment"})
+	issue, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(t.Context(), root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Author: "source-agent", Title: "Content before enrollment"})
 	require.NoError(t, err)
 	var comment db.Comment
 	var legacy db.Issue
 	if compact {
-		signed := db.WithRootAttribution(t.Context(), root.Signer, root.Account)
+		signed := feddb.WithRootAttribution(t.Context(), root.Signer, root.Account)
 		comment, _, err = root.Store.CreateComment(signed, db.CreateCommentParams{IssueID: issue.ID, Author: "source-agent", Teammate: "writer", Body: "Original reply"})
 		require.NoError(t, err)
 		title := "Current state after history compaction"
@@ -185,7 +186,7 @@ func runRelayLateEnrollment(t *testing.T, backend string, compact, rotate bool) 
 		nextPublic, nextPrivate, err := ed25519.GenerateKey(nil)
 		require.NoError(t, err)
 		next := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: pin.AuthorityUID, KeyID: db.RootPublicKeyID(nextPublic), PublicKey: nextPublic}
-		transition, err := db.SignRootKeyTransition(pin, next, root.Signer.PrivateKey)
+		transition, err := feddb.SignRootKeyTransition(pin, next, root.Signer.PrivateKey)
 		require.NoError(t, err)
 		require.NoError(t, root.Store.RotateRootAuthority(t.Context(), transition))
 		root.UseRootKey(t, nextPrivate)
@@ -202,7 +203,7 @@ func runRelayLateEnrollment(t *testing.T, backend string, compact, rotate bool) 
 	if compact {
 		leafBinding, err := leaf.Store.FederationBindingByProject(t.Context(), leaf.Project.ID)
 		require.NoError(t, err)
-		bootstrap := personal.Store.(db.RelayResetBootstrapStore)
+		bootstrap := personal.Store.(feddb.RelayResetBootstrapStore)
 		resetRequired, err := bootstrap.RelayEnrollmentNeedsReset(t.Context(), leafBinding.RelayConfig.BindingUID)
 		require.NoError(t, err)
 		require.True(t, resetRequired, "the intermediate relay advertises its forwarded compacted checkpoint")

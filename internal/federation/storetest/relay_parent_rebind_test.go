@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation/federationtest"
 )
 
@@ -71,7 +72,7 @@ func TestRelayExplicitParentCredentialRebind(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, response.Body.Close())
 			t.Logf("same-account enrollment retry with retained bridge token: HTTP %d %s", response.StatusCode, raw)
-			lifecycle := personal.Store.(db.RelayLifecycleStore)
+			lifecycle := personal.Store.(feddb.RelayLifecycleStore)
 			t.Logf("disconnect/reset lifecycle with retained offline intent: %v", lifecycle.ValidateRelayLifecycle(t.Context(), personal.Project.ID))
 			require.Equal(t, 200, response.StatusCode, "same-account explicit parent replacement must preserve retained relay state")
 			after, err := root.Store.AuthorizeFederationToken(t.Context(), personal.Credential.Token, root.Project.ID, "pull")

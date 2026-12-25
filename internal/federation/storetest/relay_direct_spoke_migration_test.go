@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federation/federationtest"
 )
@@ -203,7 +204,7 @@ func TestDirectSpokeWithCrossProjectLinksMigratesToBridgeConnect(t *testing.T) {
 				}))
 			}
 
-			rootCtx := db.WithRootAttribution(ctx, hub.Signer, "member")
+			rootCtx := feddb.WithRootAttribution(ctx, hub.Signer, "member")
 			issueAX, _, err := hub.Store.CreateIssue(rootCtx, db.CreateIssueParams{ProjectID: projA.ID, Title: "Hub A issue", Author: "member"})
 			require.NoError(t, err)
 			issueBY, _, err := hub.Store.CreateIssue(rootCtx, db.CreateIssueParams{ProjectID: projB.ID, Title: "Hub B issue", Author: "member"})

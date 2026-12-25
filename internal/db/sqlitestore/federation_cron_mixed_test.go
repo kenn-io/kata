@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // Cron state is independent of issue state. A cron-containing push or pull
@@ -162,7 +163,7 @@ func TestCronMixedMaterializationMatchesFullFold(t *testing.T) {
 					for i, ev := range page {
 						inputs[i] = db.FederationIngestEvent{SourceEventID: int64(i + 1), Event: ev}
 					}
-					params := db.FederationIngestParams{ProjectID: p.ID, SpokeInstanceUID: page[0].OriginInstanceUID, EventFeatures: db.SupportedEventFeatures, Events: inputs}
+					params := db.FederationIngestParams{ProjectID: p.ID, SpokeInstanceUID: page[0].OriginInstanceUID, EventFeatures: feddb.SupportedEventFeatures, Events: inputs}
 					result, err := d.IngestFederationEvents(ctx, params)
 					require.NoError(t, err)
 					require.Equal(t, len(page), result.Accepted)

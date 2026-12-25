@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/httpurl"
 	katauid "go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kata/pkg/federationprovider"
@@ -1170,7 +1171,7 @@ func preflightMapping(
 	}
 
 	if !credentialState.found {
-		token, tokenErr := db.NewFederationToken()
+		token, tokenErr := feddb.NewFederationToken()
 		if tokenErr != nil {
 			return preflight,
 				reconcileError(ErrCredentialIO, "generate federation enrollment credential")

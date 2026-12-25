@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/projectscope"
 )
 
@@ -50,8 +51,8 @@ func TestRequestProjectScopeRevalidatesOwnerStream(t *testing.T) {
 	ctx := context.WithValue(t.Context(), ProjectAccessContextKey{}, decision)
 	revalidated, err := RevalidateEventStream(ctx, store, true)
 	require.NoError(t, err)
-	require.True(t, db.ProjectAttributionVisible(revalidated, "01HAAAAAAAAAAAAAAAAAAAAAAA"), "the original project remains admitted")
-	require.False(t, db.ProjectAttributionVisible(revalidated, "01HBBBBBBBBBBBBBBBBBBBBBBB"), "owner stream revalidation must exclude projects outside its explicit scope")
+	require.True(t, feddb.ProjectAttributionVisible(revalidated, "01HAAAAAAAAAAAAAAAAAAAAAAA"), "the original project remains admitted")
+	require.False(t, feddb.ProjectAttributionVisible(revalidated, "01HBBBBBBBBBBBBBBBBBBBBBBB"), "owner stream revalidation must exclude projects outside its explicit scope")
 }
 
 type requestScopeLookupStore struct {

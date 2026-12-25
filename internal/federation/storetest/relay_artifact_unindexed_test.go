@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/federation/federationtest"
@@ -49,7 +50,7 @@ func checkPostgresRelayArtifact(t *testing.T, dims int, wantState string) {
 	require.NoError(t, root.Store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: root.Store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}))
 	federationtest.EnrollRelayMatrixReplica(t, root, relay, "unindexed-relay", true)
 	federationtest.EnrollRelayMatrixReplica(t, relay, leaf, "unindexed-leaf", false)
-	issue, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: "Portable large vector", Author: "assistant"})
+	issue, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: "Portable large vector", Author: "assistant"})
 	require.NoError(t, err)
 	federationtest.SyncRelayMatrixNode(t, relay)
 	federationtest.SyncRelayMatrixNode(t, leaf)

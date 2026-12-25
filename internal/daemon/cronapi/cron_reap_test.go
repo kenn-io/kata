@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -192,14 +193,14 @@ func TestCronReapFederationFeatureAdmission(t *testing.T) {
 		{
 			name:       "summary v2 blocked when hub lacks summary v2",
 			summary:    v2Summary,
-			hubSupport: db.CronEventFeature + "," + db.CronRunSessionsEventFeature,
+			hubSupport: db.CronEventFeature + "," + feddb.CronRunSessionsEventFeature,
 			wantStatus: http.StatusConflict,
 			wantCode:   "unsupported_event_features",
 		},
 		{
 			name:       "combined blocked when hub lacks summary v2",
 			summary:    bothSummary,
-			hubSupport: db.CronEventFeature + "," + db.CronRunSessionsEventFeature,
+			hubSupport: db.CronEventFeature + "," + feddb.CronRunSessionsEventFeature,
 			wantStatus: http.StatusConflict,
 			wantCode:   "unsupported_event_features",
 		},
@@ -220,7 +221,7 @@ func TestCronReapFederationFeatureAdmission(t *testing.T) {
 		{
 			name:       "combined succeeds when hub supports both",
 			summary:    bothSummary,
-			hubSupport: db.SupportedEventFeatures,
+			hubSupport: feddb.SupportedEventFeatures,
 			wantStatus: http.StatusOK,
 		},
 	}
@@ -243,7 +244,7 @@ func TestCronReapFederationFeatureAdmission(t *testing.T) {
 						}
 						resp, err := transport.RoundTrip(r)
 						if err == nil && strings.HasSuffix(r.URL.Path, "/federation/metadata") {
-							resp.Header.Set(db.EventFeaturesHeader, tc.hubSupport)
+							resp.Header.Set(feddb.EventFeaturesHeader, tc.hubSupport)
 						}
 						return resp, err
 					})

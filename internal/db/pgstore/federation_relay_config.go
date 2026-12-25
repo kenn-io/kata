@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // SetRelayBindingConfig installs bounded, pinned topology on a single existing
@@ -37,7 +38,7 @@ func (d *Store) SetRelayBindingConfig(ctx context.Context, projectID int64, conf
 		}
 		var projectUID string
 		if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1 AND deleted_at IS NULL FOR SHARE`, projectID).Scan(&projectUID); err != nil {
-			return db.RelayProjectLookupError(err)
+			return feddb.RelayProjectLookupError(err)
 		}
 		if projectUID != binding.HubProjectUID {
 			return errors.New("relay requires the pinned project UID")
@@ -45,7 +46,7 @@ func (d *Store) SetRelayBindingConfig(ctx context.Context, projectID int64, conf
 		if err := d.ProjectAccessTransactionFence(config.LocalActor, []string{projectUID})(ctx, tx); err != nil {
 			return err
 		}
-		if !db.ProjectAttributionVisible(ctx, projectUID) {
+		if !feddb.ProjectAttributionVisible(ctx, projectUID) {
 			return db.ErrNotFound
 		}
 		pin, err := rootPinTx(ctx, tx, projectUID, "")
@@ -82,7 +83,7 @@ func (d *Store) SetRelayBindingConfig(ctx context.Context, projectID int64, conf
 			if err = rows.Scan(&raw); err != nil {
 				break
 			}
-			other, e := db.DecodeRelayBindingConfig(raw)
+			other, e := feddb.DecodeRelayBindingConfig(raw)
 			if e != nil {
 				err = e
 				break
@@ -128,7 +129,7 @@ func (d *Store) relayServingBindingTx(ctx context.Context, tx db.Transaction, pr
 	}
 	var projectUID string
 	if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1 AND deleted_at IS NULL FOR SHARE`, projectID).Scan(&projectUID); err != nil {
-		return binding, "", db.RelayProjectLookupError(err)
+		return binding, "", feddb.RelayProjectLookupError(err)
 	}
 	if !binding.Enabled {
 		return binding, "", db.ErrNotFound
@@ -199,7 +200,7 @@ func (d *Store) upstreamRelayGrantTx(ctx context.Context, tx *sql.Tx, bindingUID
 	}
 	var projectUID string
 	if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1 AND deleted_at IS NULL FOR SHARE`, b.ProjectID).Scan(&projectUID); err != nil {
-		return db.FederationEnrollment{}, db.RelayProjectLookupError(err)
+		return db.FederationEnrollment{}, feddb.RelayProjectLookupError(err)
 	}
 	if projectUID != b.HubProjectUID {
 		return db.FederationEnrollment{}, db.ErrNotFound

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func checkFederatedReceiverDepartingReferences(t *testing.T, hub db.Storage, backend dbtest.Backend) error {
@@ -50,7 +51,7 @@ func checkFederatedReceiverDepartingReferenceCase(t *testing.T, hub db.Storage, 
 	blocker, _, err := receiver.CreateIssue(ctx, db.CreateIssueParams{ProjectID: locals[source.UID].ID, UID: fmt.Sprintf("01ARZ3NDEKTSV4RRFFQ69BAA%s", suffix), Title: "Existing receiver suffix", Author: "worker"})
 	require.NoError(t, err)
 	require.Equal(t, issue.ShortID, blocker.ShortID)
-	page, err := hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: source.ID, Limit: 100, Features: db.SupportedEventFeatures})
+	page, err := hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: source.ID, Limit: 100, Features: feddb.SupportedEventFeatures})
 	require.NoError(t, err)
 	var initial []db.RemoteEvent
 	for _, event := range page.Events {
@@ -71,7 +72,7 @@ func checkFederatedReceiverDepartingReferenceCase(t *testing.T, hub db.Storage, 
 			_, err = receiver.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: local.ID, Role: db.FederationRoleHub, HubProjectUID: local.UID, Enabled: true})
 			require.NoError(t, err)
 		}
-		_, err = receiver.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: locals[target.UID].ID, SpokeInstanceUID: remote.OriginInstanceUID, BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: moved.Event.ID, Event: remote}}})
+		_, err = receiver.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: locals[target.UID].ID, SpokeInstanceUID: remote.OriginInstanceUID, BoundActor: "worker", EventFeatures: feddb.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: moved.Event.ID, Event: remote}}})
 		require.NoError(t, err)
 	} else {
 		_, err = receiver.InsertRemoteEvents(ctx, locals[target.UID].ID, []db.RemoteEvent{remote})
@@ -99,7 +100,7 @@ func checkFederatedReceiverDepartingReferenceCase(t *testing.T, hub db.Storage, 
 	require.Equal(t, remote.ContentHash, retained[0].ContentHash)
 	require.Equal(t, string(remote.Payload), retained[0].Payload, "receiver aliases cannot rewrite a signed move")
 	for _, local := range locals {
-		feed, err := receiver.ReadFederation(ctx, db.FederationReadParams{ProjectID: local.ID, Limit: 100, Features: db.SupportedEventFeatures})
+		feed, err := receiver.ReadFederation(ctx, db.FederationReadParams{ProjectID: local.ID, Limit: 100, Features: feddb.SupportedEventFeatures})
 		require.NoError(t, err)
 		for _, event := range feed.Events {
 			require.NotEqual(t, db.ProjectScopeResetEventType, event.Type, "receiver references must remain local controls")

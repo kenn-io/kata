@@ -8,6 +8,7 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -22,7 +23,7 @@ func checkFederationMetadataRequiresEnabledHub(t *testing.T, store db.Storage) e
 	_, err = store.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project.ID, HubURL: "https://daemon.example", HubProjectID: 1, HubProjectUID: hubUID, Actor: "worker"})
 	require.NoError(t, err)
 	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: db.CronEventFeature})
-	require.ErrorIs(t, err, db.ErrFederationNotEnabled)
+	require.ErrorIs(t, err, feddb.ErrFederationNotEnabled)
 	return nil
 }
 
@@ -43,7 +44,7 @@ func checkFederationMetadataZonedDateAfterPurge(t *testing.T, store db.Storage) 
 	after, err := store.FederationBindingByProject(ctx, project.ID)
 	require.NoError(t, err)
 	require.Equal(t, binding.ReplayHorizonEventID, after.ReplayHorizonEventID)
-	result, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: db.CronEventFeature + "," + db.IssueDateZoneEventFeature})
+	result, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: db.CronEventFeature + "," + feddb.IssueDateZoneEventFeature})
 	require.NoError(t, err)
 	require.Greater(t, result.Binding.ReplayHorizonEventID, binding.ReplayHorizonEventID)
 	return nil
@@ -69,8 +70,8 @@ func checkFederationMetadataMovedZonedDateHistory(t *testing.T, store db.Storage
 		features := db.CronEventFeature + "," + db.IssueMoveEventFeature
 		_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: destination.ID, Metadata: true, Features: features})
 		require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-		require.Contains(t, err.Error(), db.IssueDateZoneEventFeature)
-		_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: destination.ID, Metadata: true, Features: features + "," + db.IssueDateZoneEventFeature})
+		require.Contains(t, err.Error(), feddb.IssueDateZoneEventFeature)
+		_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: destination.ID, Metadata: true, Features: features + "," + feddb.IssueDateZoneEventFeature})
 		require.NoError(t, err)
 	})
 	t.Run("cleared before enrollment", func(t *testing.T) {
@@ -101,18 +102,18 @@ func checkFederationMetadataRunSessions(t *testing.T, store db.Storage) error {
 	in := db.ObserveCronRun{ProjectID: project.ID, UID: runUID, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: "running", Summary: cron.Summary{Version: 1, SessionsIncomplete: &incomplete}}
 	observed, err := store.ObserveCronRun(ctx, in)
 	require.NoError(t, err)
-	old := db.CronEventFeature + "," + db.IssueDateZoneEventFeature
+	old := db.CronEventFeature + "," + feddb.IssueDateZoneEventFeature
 	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: old})
 	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: db.SupportedEventFeatures})
+	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: feddb.SupportedEventFeatures})
 	require.NoError(t, err)
 	before := observed.Events[0].ID - 1
 	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: before, Limit: 1, Features: old})
 	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-	page, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: before, Limit: 1, Features: db.SupportedEventFeatures})
+	page, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: before, Limit: 1, Features: feddb.SupportedEventFeatures})
 	require.NoError(t, err)
 	require.Equal(t, observed.Events[0].ID, page.NextAfterID)
-	require.Contains(t, page.RequiredFeatures, db.CronRunSessionsEventFeature)
+	require.Contains(t, page.RequiredFeatures, feddb.CronRunSessionsEventFeature)
 	quiet, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: page.NextAfterID, Limit: 1, Features: old})
 	require.NoError(t, err)
 	require.Empty(t, quiet.Events)

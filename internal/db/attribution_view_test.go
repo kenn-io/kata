@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // Structured verification is derived from pinned signature bytes, never a
@@ -17,7 +18,7 @@ func TestAttributionViewVerification(t *testing.T) {
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	pin := db.RootKeyPin{ProjectUID: "00000000000000000000000001", AuthorityUID: "00000000000000000000000002", KeyID: db.RootPublicKeyID(public), PublicKey: public}
-	receipt, err := db.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: pin.ProjectUID, EventUID: "00000000000000000000000003", ContentHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", AuthorityUID: pin.AuthorityUID, AccountableActor: "member", SourceActor: "assistant", Teammate: "researcher", IngressInstanceUID: "00000000000000000000000004", AcceptedAt: time.Now().UTC(), ResetEpoch: 1, Sequence: 1, KeyID: pin.KeyID}, private)
+	receipt, err := feddb.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: pin.ProjectUID, EventUID: "00000000000000000000000003", ContentHash: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", AuthorityUID: pin.AuthorityUID, AccountableActor: "member", SourceActor: "assistant", Teammate: "researcher", IngressInstanceUID: "00000000000000000000000004", AcceptedAt: time.Now().UTC(), ResetEpoch: 1, Sequence: 1, KeyID: pin.KeyID}, private)
 	require.NoError(t, err)
 	bytes, err := json.Marshal(map[string]any{"pin": pin, "receipt": receipt})
 	require.NoError(t, err)

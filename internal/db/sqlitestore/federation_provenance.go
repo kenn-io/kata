@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func scanRootPin(row rowScanner) (db.RootKeyPin, error) {
@@ -49,7 +50,7 @@ func (d *Store) PinRootAuthority(ctx context.Context, pin db.RootKeyPin) error {
 	if err := db.ValidateRootKeyPin(pin); err != nil {
 		return err
 	}
-	if !db.ProjectAttributionVisible(ctx, pin.ProjectUID) {
+	if !feddb.ProjectAttributionVisible(ctx, pin.ProjectUID) {
 		return db.ErrNotFound
 	}
 	return d.withProjectAccessTx(ctx, func(tx *sql.Tx) error {
@@ -77,7 +78,7 @@ func (d *Store) PinRootAuthority(ctx context.Context, pin db.RootKeyPin) error {
 
 // RootAuthority reads the active public root pin for a project.
 func (d *Store) RootAuthority(ctx context.Context, projectUID string) (db.RootKeyPin, error) {
-	if !db.ProjectAttributionVisible(ctx, projectUID) {
+	if !feddb.ProjectAttributionVisible(ctx, projectUID) {
 		return db.RootKeyPin{}, db.ErrNotFound
 	}
 	return scanRootPin(d.QueryRowContext(ctx, `SELECT project_uid,authority_uid,key_id,public_key,active FROM federation_root_keys WHERE project_uid=? AND active=1`, projectUID))
@@ -85,7 +86,7 @@ func (d *Store) RootAuthority(ctx context.Context, projectUID string) (db.RootKe
 
 // RootAuthorityKey reads a retained public root key for a project.
 func (d *Store) RootAuthorityKey(ctx context.Context, projectUID, keyID string) (db.RootKeyPin, error) {
-	if !db.ProjectAttributionVisible(ctx, projectUID) {
+	if !feddb.ProjectAttributionVisible(ctx, projectUID) {
 		return db.RootKeyPin{}, db.ErrNotFound
 	}
 	return scanRootPin(d.QueryRowContext(ctx, `SELECT project_uid,authority_uid,key_id,public_key,active FROM federation_root_keys WHERE project_uid=? AND key_id=?`, projectUID, keyID))
@@ -116,7 +117,7 @@ func (d *Store) RecordRootAttribution(ctx context.Context, enrollmentID int64, e
 }
 
 func (d *Store) recordRootAttributionTx(ctx context.Context, tx *sql.Tx, enrollmentID int64, event db.RemoteEvent, signer db.RootAttributionSigner) (db.AttributionReceipt, error) {
-	if !db.ProjectAttributionVisible(ctx, event.ProjectUID) {
+	if !feddb.ProjectAttributionVisible(ctx, event.ProjectUID) {
 		return db.AttributionReceipt{}, db.ErrNotFound
 	}
 	if _, _, err := db.ValidateRemoteEventContentHash(event); err != nil {
@@ -155,7 +156,7 @@ func rootSigningKeyErrorTx(ctx context.Context, tx *sql.Tx, projectID int64) err
 	if err := tx.QueryRowContext(ctx, `SELECT name FROM projects WHERE id=?`, projectID).Scan(&name); err != nil {
 		return fmt.Errorf("read project for root signing key error: %w", err)
 	}
-	return &db.RootSigningKeyError{ProjectID: projectID, Project: name}
+	return &feddb.RootSigningKeyError{ProjectID: projectID, Project: name}
 }
 
 func issueRootReceiptTx(ctx context.Context, tx *sql.Tx, projectID int64, event db.RemoteEvent, signer db.RootAttributionSigner, actor, ingress string, notifyUI bool) (db.AttributionReceipt, error) {
@@ -166,7 +167,7 @@ func issueRootReceiptTx(ctx context.Context, tx *sql.Tx, projectID int64, event 
 	if pin.AuthorityUID != signer.AuthorityUID {
 		return db.AttributionReceipt{}, errors.New("signer does not match root authority")
 	}
-	if !db.RootSignerMatches(pin, signer) {
+	if !feddb.RootSignerMatches(pin, signer) {
 		return db.AttributionReceipt{}, rootSigningKeyErrorTx(ctx, tx, projectID)
 	}
 	var storedHash string
@@ -197,7 +198,7 @@ func issueRootReceiptTx(ctx context.Context, tx *sql.Tx, projectID int64, event 
 	if err != nil {
 		return db.AttributionReceipt{}, err
 	}
-	receipt, err := db.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: event.ProjectUID, EventUID: event.EventUID, ContentHash: event.ContentHash, AuthorityUID: pin.AuthorityUID, AccountableActor: actor, SourceActor: event.Actor, Teammate: handle, IngressInstanceUID: ingress, AcceptedAt: time.Now().UTC(), ResetEpoch: epoch, Sequence: sequence, KeyID: pin.KeyID}, signer.PrivateKey)
+	receipt, err := feddb.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: event.ProjectUID, EventUID: event.EventUID, ContentHash: event.ContentHash, AuthorityUID: pin.AuthorityUID, AccountableActor: actor, SourceActor: event.Actor, Teammate: handle, IngressInstanceUID: ingress, AcceptedAt: time.Now().UTC(), ResetEpoch: epoch, Sequence: sequence, KeyID: pin.KeyID}, signer.PrivateKey)
 	if err != nil {
 		return db.AttributionReceipt{}, err
 	}
@@ -211,7 +212,7 @@ func issueRootReceiptTx(ctx context.Context, tx *sql.Tx, projectID int64, event 
 }
 
 func persistReceiptTx(ctx context.Context, tx db.Transaction, receipt db.AttributionReceipt, refs []db.EntityProvenance, notifyUI bool) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=?`, db.DisplacedRelayReceiptKey(receipt.ProjectUID, receipt.EventUID)); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=?`, feddb.DisplacedRelayReceiptKey(receipt.ProjectUID, receipt.EventUID)); err != nil {
 		return err
 	}
 	previous, err := readReceipt(tx.QueryRowContext(ctx, `SELECT receipt FROM federation_event_provenance WHERE project_uid=? AND event_uid=?`, receipt.ProjectUID, receipt.EventUID))
@@ -272,7 +273,7 @@ func persistReceiptTx(ctx context.Context, tx db.Transaction, receipt db.Attribu
 
 // ApplyUpstreamAttribution verifies and retains receipts received from the pinned upstream.
 func (d *Store) ApplyUpstreamAttribution(ctx context.Context, pin db.RootKeyPin, receipt db.AttributionReceipt) error {
-	if !db.ProjectAttributionVisible(ctx, receipt.ProjectUID) {
+	if !feddb.ProjectAttributionVisible(ctx, receipt.ProjectUID) {
 		return db.ErrNotFound
 	}
 	return d.withProjectAccessTx(ctx, func(tx *sql.Tx) error {
@@ -334,7 +335,7 @@ func (d *Store) ApplyUpstreamAttribution(ctx context.Context, pin db.RootKeyPin,
 
 // EntityAttribution reads an entity’s retained creation receipt.
 func (d *Store) EntityAttribution(ctx context.Context, projectUID, kind, entityUID string) (db.AttributionReceipt, error) {
-	if !db.ProjectAttributionVisible(ctx, projectUID) {
+	if !feddb.ProjectAttributionVisible(ctx, projectUID) {
 		return db.AttributionReceipt{}, db.ErrNotFound
 	}
 	return readReceipt(d.QueryRowContext(ctx, `SELECT p.receipt FROM federation_entity_provenance e JOIN federation_event_provenance p ON p.project_uid=e.project_uid AND p.event_uid=e.event_uid WHERE e.project_uid=? AND e.kind=? AND e.entity_uid=?`, projectUID, kind, entityUID))
@@ -343,7 +344,7 @@ func (d *Store) EntityAttribution(ctx context.Context, projectUID, kind, entityU
 // AttributionReceiptsAfter reads the next bounded prefix of retained attribution receipts.
 func (d *Store) AttributionReceiptsAfter(ctx context.Context, projectUID string, epoch, after int64, limit int) ([]db.AttributionReceipt, error) {
 	result := make([]db.AttributionReceipt, 0)
-	if !db.ProjectAttributionVisible(ctx, projectUID) {
+	if !feddb.ProjectAttributionVisible(ctx, projectUID) {
 		return result, nil
 	}
 	if epoch <= 0 || after < 0 || limit <= 0 || limit > 1000 {
@@ -473,12 +474,12 @@ func (d *Store) ExportAttribution(ctx context.Context, filter db.ExportFilter) i
 	}
 }
 
-var _ db.AttributionStorage = (*Store)(nil)
+var _ feddb.AttributionStorage = (*Store)(nil)
 
 // Native root writes carry trusted request authority. Replica/relay writes stay
 // pending for their enrolled root; no descendant may issue root proof locally.
 func (d *Store) recordNativeRootAttributionTx(ctx context.Context, tx *sql.Tx, event db.Event) error {
-	signer, actor, ok := db.RootAttributionFromContext(ctx)
+	signer, actor, ok := feddb.RootAttributionFromContext(ctx)
 	if !ok || event.OriginInstanceUID != d.instanceUID {
 		return nil
 	}
@@ -502,7 +503,7 @@ func (d *Store) recordNativeRootAttributionTx(ctx context.Context, tx *sql.Tx, e
 		return errors.New("native signing authority does not match local root")
 	}
 	if errors.Is(err, db.ErrNotFound) {
-		if db.RootSignerKeyID(signer) == "" {
+		if feddb.RootSignerKeyID(signer) == "" {
 			return rootSigningKeyErrorTx(ctx, tx, event.ProjectID)
 		}
 		public := signer.PrivateKey.Public().(ed25519.PublicKey)
@@ -515,12 +516,12 @@ func (d *Store) recordNativeRootAttributionTx(ctx context.Context, tx *sql.Tx, e
 	if err != nil {
 		return err
 	}
-	if db.RootAttributionOwner(ctx) {
+	if feddb.RootAttributionOwner(ctx) {
 		actor = event.Actor // Existing actor convention on an admitted owner boundary.
 	} else if err := d.ProjectAccessTransactionFence(actor, []string{event.ProjectUID})(ctx, tx); err != nil {
 		return err
 	}
-	_, err = issueRootReceiptTx(ctx, tx, event.ProjectID, db.RemoteEventFromStored(event), signer, actor, d.instanceUID, false)
+	_, err = issueRootReceiptTx(ctx, tx, event.ProjectID, feddb.RemoteEventFromStored(event), signer, actor, d.instanceUID, false)
 	return err
 }
 
@@ -535,7 +536,7 @@ func (d *Store) attachStoredRootReceiptTx(ctx context.Context, tx *sql.Tx, event
 	if err != nil {
 		return err
 	}
-	if !db.ProjectAttributionVisible(ctx, event.ProjectUID) {
+	if !feddb.ProjectAttributionVisible(ctx, event.ProjectUID) {
 		return db.ErrNotFound
 	}
 	pin, err := rootPinTx(ctx, tx, event.ProjectUID, receipt.KeyID)
@@ -573,7 +574,7 @@ func (d *Store) attachStoredRootReceiptTx(ctx context.Context, tx *sql.Tx, event
 			return err
 		}
 	}
-	handle, refs, err := db.EventCreationProvenance(db.RemoteEventFromStored(event))
+	handle, refs, err := db.EventCreationProvenance(feddb.RemoteEventFromStored(event))
 	if err != nil {
 		return err
 	}

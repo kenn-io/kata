@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federation/federationtest"
 	"go.kenn.io/kata/internal/uid"
@@ -52,7 +53,7 @@ func TestRelayUnknownEventQuarantine(t *testing.T) {
 				_, created, err := sourceNode.Store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: sourceNode.Project.ID, Title: "Future data", Author: sourceNode.Account})
 				require.NoError(t, err)
 				federationtest.SyncRelayMatrixNode(t, personal)
-				source := db.RemoteEventFromStored(created)
+				source := feddb.RemoteEventFromStored(created)
 				source.EventUID, err = uid.New()
 				require.NoError(t, err)
 				source.Type = "issue.future_operation"

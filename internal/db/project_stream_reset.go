@@ -11,14 +11,15 @@ import (
 // project. It contains no issue history; it is retired with the project UID.
 const ProjectStreamResetMetadataPrefix = "project_stream_reset."
 
-type projectStreamResetQuery interface {
+// ProjectStreamResetQuery is a transaction that can also read rows.
+type ProjectStreamResetQuery interface {
 	Transaction
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
 // PurgeResetProjects finds streams whose retained events will disappear.
 // Move payloads also identify former streams when their creation was compacted.
-func PurgeResetProjects(ctx context.Context, tx projectStreamResetQuery, issue Issue) ([]string, error) {
+func PurgeResetProjects(ctx context.Context, tx ProjectStreamResetQuery, issue Issue) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT p.uid,e.type,e.payload FROM events e
  JOIN projects p ON p.id=e.project_id
  WHERE e.issue_id=$1 OR e.issue_uid=$2 OR ((e.related_issue_id=$1 OR e.related_issue_uid=$2)
@@ -118,7 +119,7 @@ func projectMetaResetAfter(ctx context.Context, query interface {
 // ProjectStreamResetProjectIDs captures the exact streams invalidated by this
 // transaction's unique reserved cursor, before post-commit publication can fail.
 // These internal project IDs are not part of the portable purge audit record.
-func ProjectStreamResetProjectIDs(ctx context.Context, query projectStreamResetQuery, projectID, cursor int64) ([]int64, error) {
+func ProjectStreamResetProjectIDs(ctx context.Context, query ProjectStreamResetQuery, projectID, cursor int64) ([]int64, error) {
 	rows, err := query.QueryContext(ctx, `SELECT p.id FROM projects p JOIN meta m ON m.key=$1||p.uid
  WHERE CASE WHEN m.key=$1||p.uid THEN CAST(m.value AS BIGINT) END=$2`, ProjectStreamResetMetadataPrefix, cursor)
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func TestRelaySessionFeatureBoundaries(t *testing.T) {
@@ -15,31 +16,31 @@ func TestRelaySessionFeatureBoundaries(t *testing.T) {
 	hash, err := db.EventContentHash(db.EventHashInput{UID: event.EventUID, OriginInstanceUID: event.OriginInstanceUID, ProjectUID: event.ProjectUID, Type: event.Type, Actor: event.Actor, HLCPhysicalMS: event.HLCPhysicalMS, CreatedAt: event.CreatedAt.Format(db.EventTimestampFormat), Payload: event.Payload})
 	require.NoError(t, err)
 	event.ContentHash = hash
-	body, err := db.EncodeRelaySourceEvent(event)
+	body, err := feddb.EncodeRelaySourceEvent(event)
 	require.NoError(t, err)
 	batch := db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: []db.RelayEnvelope{{Body: body}}}
-	required, err := db.RelayBatchRequiredFeatures(batch)
+	required, err := feddb.RelayBatchRequiredFeatures(batch)
 	require.NoError(t, err)
-	require.Equal(t, db.CronRunSessionsEventFeature, required)
+	require.Equal(t, feddb.CronRunSessionsEventFeature, required)
 	batch.Stream = db.RelayStreamReceipt
-	required, err = db.RelayBatchRequiredFeatures(batch)
+	required, err = feddb.RelayBatchRequiredFeatures(batch)
 	require.NoError(t, err)
 	require.Empty(t, required)
 	section, err := json.Marshal([][]byte{body})
 	require.NoError(t, err)
-	required, err = db.RelayResetRequiredFeatures(db.RootResetSnapshot{Events: section})
+	required, err = feddb.RelayResetRequiredFeatures(db.RootResetSnapshot{Events: section})
 	require.NoError(t, err)
-	require.Equal(t, db.CronRunSessionsEventFeature, required)
-	required, err = db.RelayResetRequiredFeatures(db.RootResetSnapshot{Entities: section})
+	require.Equal(t, feddb.CronRunSessionsEventFeature, required)
+	required, err = feddb.RelayResetRequiredFeatures(db.RootResetSnapshot{Entities: section})
 	require.NoError(t, err)
-	require.Equal(t, db.CronRunSessionsEventFeature, required)
-	count, err := db.AuthorizeRelayReleasePrefix(db.WithRelayPeerEventFeatures(t.Context(), db.CronEventFeature), nil, nil, "", []db.RemoteEvent{event})
+	require.Equal(t, feddb.CronRunSessionsEventFeature, required)
+	count, err := feddb.AuthorizeRelayReleasePrefix(feddb.WithRelayPeerEventFeatures(t.Context(), db.CronEventFeature), nil, nil, "", []db.RemoteEvent{event})
 	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
 	require.Zero(t, count)
-	count, err = db.AuthorizeRelayReleasePrefix(db.WithRelayPeerEventFeatures(t.Context(), db.SupportedEventFeatures), nil, nil, "", []db.RemoteEvent{event})
+	count, err = feddb.AuthorizeRelayReleasePrefix(feddb.WithRelayPeerEventFeatures(t.Context(), feddb.SupportedEventFeatures), nil, nil, "", []db.RemoteEvent{event})
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
-	count, err = db.AuthorizeRelayReleasePrefix(t.Context(), nil, nil, "", []db.RemoteEvent{event})
+	count, err = feddb.AuthorizeRelayReleasePrefix(t.Context(), nil, nil, "", []db.RemoteEvent{event})
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
 }

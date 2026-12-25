@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
@@ -24,16 +25,16 @@ func TestFederationAcknowledgmentMetadataProjectExport(t *testing.T) {
 		issue, event, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "issue", Author: "worker"})
 		require.NoError(t, err)
 		require.NotEmpty(t, issue.UID)
-		key := db.FederationAcknowledgedEventPrefix + project.UID + "." + event.UID
+		key := feddb.FederationAcknowledgedEventPrefix + project.UID + "." + event.UID
 		query := `INSERT INTO meta(key,value) VALUES(?,?)`
 		_, err = store.ExecContext(ctx, query, key, "1")
 		require.NoError(t, err)
 		keys = append(keys, key)
-		fence := db.FederationLeaveFencePrefix + project.UID
+		fence := feddb.FederationLeaveFencePrefix + project.UID
 		_, err = store.ExecContext(ctx, query, fence, "{}")
 		require.NoError(t, err)
 		keys = append(keys, fence)
-		recurrence := db.FederationRecurrenceMetadataPrefix + project.UID + "." + issue.UID
+		recurrence := feddb.FederationRecurrenceMetadataPrefix + project.UID + "." + issue.UID
 		_, err = store.ExecContext(ctx, query, recurrence, "1")
 		require.NoError(t, err)
 		keys = append(keys, recurrence)

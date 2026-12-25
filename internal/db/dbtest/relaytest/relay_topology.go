@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // RunRelayTopology exercises relay topology on the supplied native store.
@@ -57,7 +58,7 @@ func RunRelayTopology(t *testing.T, store db.Storage) {
 	require.Equal(t, event.ContentHash, offered[0].SourceHash)
 	decoded, err := db.DecodeRelaySourceEvent(offered[0].Body)
 	require.NoError(t, err)
-	require.Equal(t, db.RemoteEventFromStored(event), decoded)
+	require.Equal(t, feddb.RemoteEventFromStored(event), decoded)
 	// R4/A8: destructive replica purge cannot discard projection state while
 	// its immutable source intent is still awaiting the root.
 	_, err = store.PurgeIssue(ctx, issue.ID, "personal-member", nil)

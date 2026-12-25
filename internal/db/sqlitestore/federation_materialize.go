@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // Scoped preparation uses an optimistic transaction. Full-history pulls fold
@@ -70,7 +71,7 @@ func prepareFederationMaterializationTx(ctx context.Context, tx *sql.Tx, project
 		ev := input.Event
 		// Cron rows replay their complete history separately, so cron events do
 		// not widen the issue scope.
-		if db.EventRequiredFeatures(ev.Type) == db.CronEventFeature {
+		if feddb.EventRequiredFeatures(ev.Type) == db.CronEventFeature {
 			continue
 		}
 		uid := db.EventIssueUID(ev.IssueUID)
@@ -117,8 +118,8 @@ func foldFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID in
 		}
 		fresh = append(fresh, event)
 		accepted = append(accepted, event.UID)
-		linksAffected = linksAffected || db.FederationEventAffectsLinks(ev.Type)
-		cronOnly = cronOnly && db.EventRequiredFeatures(ev.Type) == db.CronEventFeature
+		linksAffected = linksAffected || feddb.FederationEventAffectsLinks(ev.Type)
+		cronOnly = cronOnly && feddb.EventRequiredFeatures(ev.Type) == db.CronEventFeature
 		if !alreadyStored && event.IssueUID != "" {
 			if _, ok := seenHistory[event.IssueUID]; !ok {
 				seenHistory[event.IssueUID] = struct{}{}
@@ -164,13 +165,13 @@ func foldFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID in
 		return federationMaterialization{}, err
 	}
 	if len(issueScope) > 0 && slices.ContainsFunc(fresh, func(event db.FoldEvent) bool {
-		return db.EventRequiredFeatures(event.Type) == db.CronEventFeature
+		return feddb.EventRequiredFeatures(event.Type) == db.CronEventFeature
 	}) {
 		// Scoped history can include observations referencing a touched issue.
 		// Folding them twice is harmless but wasted work, so replace them with
 		// the complete project cron history.
 		events = slices.DeleteFunc(events, func(event db.FoldEvent) bool {
-			return db.EventRequiredFeatures(event.Type) == db.CronEventFeature
+			return feddb.EventRequiredFeatures(event.Type) == db.CronEventFeature
 		})
 		cronEvents, err := federationCronFoldEvents(ctx, tx, projectID)
 		if err != nil {
@@ -181,7 +182,7 @@ func foldFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID in
 	if !alreadyStored {
 		events = append(events, fresh...)
 		if len(issueScope) > 0 {
-			events = db.FederationMoveBaselineEvents(events)
+			events = feddb.FederationMoveBaselineEvents(events)
 		}
 	}
 	hasMove := slices.ContainsFunc(events, func(event db.FoldEvent) bool {
@@ -212,7 +213,7 @@ func foldFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID in
 		return federationMaterialization{fullReplay: true}, nil
 	}
 	if len(issueScope) > 0 && (hasMove || rehome) {
-		cronAffected := db.CronMaterializationNeeded(events, accepted)
+		cronAffected := feddb.CronMaterializationNeeded(events, accepted)
 		if hasFreshMove || rehome {
 			return federationMaterialization{
 				scopedMoves:         true,
@@ -222,7 +223,7 @@ func foldFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID in
 				cronAffected:        cronAffected,
 			}, nil
 		}
-		var decisions []db.FederatedMoveDecision
+		var decisions []feddb.FederatedMoveDecision
 		var destinations []int64
 		events, m.projection, _, decisions, destinations, err = planFederatedMaterialization(ctx, tx, projectID, events)
 		if err != nil {
@@ -241,7 +242,7 @@ func foldFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID in
 		if err != nil {
 			return federationMaterialization{}, err
 		}
-		db.RestrictFoldProject(&m.projection, projectUID)
+		feddb.RestrictFoldProject(&m.projection, projectUID)
 	}
 	if deferRows && len(issueScope) == 0 {
 		if err := m.prepareFullHistory(ctx, tx, projectID, events, linksAffected); err != nil {
@@ -253,7 +254,7 @@ func foldFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID in
 		// page must not reconcile unrelated project metadata.
 		m.projection.ProjectMetadata = nil
 	}
-	m.cronAffected = db.CronMaterializationNeeded(events, accepted)
+	m.cronAffected = feddb.CronMaterializationNeeded(events, accepted)
 	// Provider status intent is enqueued by hub ingest, not spoke pulls.
 	if !alreadyStored {
 		m.status, err = prepareFederatedStatusIntentTx(ctx, tx, projectID, events, accepted, m.projection)
@@ -330,7 +331,7 @@ func (m *federationMaterialization) foldLinks(ctx context.Context, tx *sql.Tx, f
 		}
 	} else {
 		for _, id := range m.linkProjects {
-			history, err := federationFoldEventsOfTypes(ctx, tx, id, db.FederationLinkAffectingEventTypes())
+			history, err := federationFoldEventsOfTypes(ctx, tx, id, feddb.FederationLinkAffectingEventTypes())
 			if err != nil {
 				return err
 			}
@@ -356,7 +357,7 @@ func (m *federationMaterialization) foldLinks(ctx context.Context, tx *sql.Tx, f
 	}
 	if !alreadyStored {
 		for _, event := range fresh {
-			if db.FederationEventAffectsLinks(event.Type) {
+			if feddb.FederationEventAffectsLinks(event.Type) {
 				events = append(events, event)
 			}
 		}
@@ -485,7 +486,7 @@ func (m *federationMaterialization) stampFullHistoryLinks(ctx context.Context, t
 		if id == projectID {
 			continue
 		}
-		stamp, err := federationEventStamp(ctx, tx, id, db.FederationLinkAffectingEventTypes(), nil)
+		stamp, err := federationEventStamp(ctx, tx, id, feddb.FederationLinkAffectingEventTypes(), nil)
 		if err != nil {
 			return err
 		}
@@ -541,7 +542,7 @@ func (m *federationMaterialization) apply(ctx context.Context, tx *sql.Tx, proje
 
 func (m *federationMaterialization) applyWithBumped(ctx context.Context, tx *sql.Tx, projectID int64, validator *db.CronReplayValidator, bumped map[int64]struct{}) error {
 	if m.cronAffected {
-		if err := db.MaterializeCronDefinitions(ctx, tx, projectID, m.binding.HubProjectUID, m.projection, validator); err != nil {
+		if err := feddb.MaterializeCronDefinitions(ctx, tx, projectID, m.binding.HubProjectUID, m.projection, validator); err != nil {
 			return err
 		}
 	}
@@ -585,7 +586,7 @@ func applyUnjoinedMovedIssue(ctx context.Context, tx *sql.Tx, projectID int64, i
 	view.Issues = map[string]db.FoldIssue{issue.UID: issue}
 	view.Comments = maps.Clone(projection.Comments)
 	view.Labels = maps.Clone(projection.Labels)
-	db.RestrictFoldProject(&view, issue.ProjectUID)
+	feddb.RestrictFoldProject(&view, issue.ProjectUID)
 	m := federationMaterialization{projection: view}
 	if err := m.prepareRows(ctx, tx, projectID, []string{issue.UID}); err != nil {
 		return err

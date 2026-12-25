@@ -9,6 +9,7 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -32,7 +33,7 @@ func checkRemoteEventBatchInsert(t *testing.T, source db.Storage, backend dbtest
 	page := []db.RemoteEvent{}
 	var lastRun db.Event
 	for _, event := range events {
-		if db.EventRequiredFeatures(event.Type) == "" {
+		if feddb.EventRequiredFeatures(event.Type) == "" {
 			continue
 		}
 		page = append(page, dbtest.PortableNativeEvent(event))
@@ -69,7 +70,7 @@ func checkRemoteEventBatchInsert(t *testing.T, source db.Storage, backend dbtest
 	stored, err := target.EventsAfter(ctx, db.EventsAfterParams{ProjectID: local.ID, Limit: 100})
 	require.NoError(t, err)
 	for _, event := range stored {
-		require.Empty(t, db.EventRequiredFeatures(event.Type), "a refused page inserts nothing")
+		require.Empty(t, feddb.EventRequiredFeatures(event.Type), "a refused page inserts nothing")
 	}
 
 	inserted, err := target.InsertRemoteEvents(ctx, local.ID, page)

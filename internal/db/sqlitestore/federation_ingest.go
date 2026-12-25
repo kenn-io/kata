@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	katauid "go.kenn.io/kata/internal/uid"
 )
 
@@ -86,28 +87,28 @@ func (d *Store) ingestFederationEventsOnce(
 			return db.FederationIngestResult{}, err
 		}
 	}
-	required, err := db.ProjectRequiredEventFeatures(ctx, tx, projectUID, false)
+	required, err := feddb.ProjectRequiredEventFeatures(ctx, tx, projectUID, false)
 	if err != nil {
 		return db.FederationIngestResult{}, err
 	}
-	if err := db.RequireEventFeatures(p.EventFeatures, required); err != nil {
+	if err := feddb.RequireEventFeatures(p.EventFeatures, required); err != nil {
 		return db.FederationIngestResult{}, err
 	}
 	result := db.FederationIngestResult{RequiredEventFeatures: required}
-	ctx, resets := db.WithFederationMoveResetCapture(ctx)
+	ctx, resets := feddb.WithFederationMoveResetCapture(ctx)
 	for _, input := range p.Events {
-		feature, err := db.PayloadRequiredFeatures(input.Event.Type, string(input.Event.Payload))
+		feature, err := feddb.PayloadRequiredFeatures(input.Event.Type, string(input.Event.Payload))
 		if err != nil {
 			return db.FederationIngestResult{}, err
 		}
 		if err := db.CheckRecurringSpokeEvent(ctx, tx, input.Event); err != nil {
 			return db.FederationIngestResult{}, err
 		}
-		if err := db.RequireEventFeatures(p.EventFeatures, feature); err != nil {
+		if err := feddb.RequireEventFeatures(p.EventFeatures, feature); err != nil {
 			return db.FederationIngestResult{}, err
 		}
 		if feature != "" {
-			result.RequiredEventFeatures = db.MergeEventFeatures(result.RequiredEventFeatures, feature)
+			result.RequiredEventFeatures = feddb.MergeEventFeatures(result.RequiredEventFeatures, feature)
 		}
 	}
 	knownIssueUIDs, err := federationIngestKnownIssueUIDSet(ctx, tx, p.ProjectID, p.Events)
@@ -125,13 +126,13 @@ func (d *Store) ingestFederationEventsOnce(
 	// Projection writes happen after validation; later moves can depend on
 	// fully validated creations earlier in this batch.
 	batchIssueProjects := map[string]int64{}
-	moveSnapshots := db.NewFederationMoveSnapshotValidator(tx)
+	moveSnapshots := feddb.NewFederationMoveSnapshotValidator(tx)
 	freshSnapshotSeen := false
 	boundActor := strings.TrimSpace(p.BoundActor)
 	var history []db.RemoteEvent
 	var repeatedWinners []repeatedAdoptionSnapshot
 	repeatedSkipped := 0
-	repeatedLookups := db.RepeatedSnapshotSQLLookups(ctx, tx, p.Events)
+	repeatedLookups := feddb.RepeatedSnapshotSQLLookups(ctx, tx, p.Events)
 	repeatedSeen := map[string]bool{}
 	for _, in := range p.Events {
 		if in.SourceEventID <= 0 {
@@ -143,7 +144,7 @@ func (d *Store) ingestFederationEventsOnce(
 			ev.Payload = jsontext.Value(`{}`)
 		}
 		if ev.Type == "issue.close_history" && adoptionSnapshotAuthorState.duplicateOnly {
-			if err := db.ValidateAdoptionCloseRetry(ctx, tx, ev); err != nil {
+			if err := feddb.ValidateAdoptionCloseRetry(ctx, tx, ev); err != nil {
 				return db.FederationIngestResult{}, err
 			}
 			result.Duplicates++
@@ -214,7 +215,7 @@ func (d *Store) ingestFederationEventsOnce(
 		var moveFrom, moveTo int64
 		if ev.Type == "issue.moved" {
 			var err error
-			moveFrom, moveTo, err = db.FederationMoveProjects(ctx, tx, p.ProjectID, ev)
+			moveFrom, moveTo, err = feddb.FederationMoveProjects(ctx, tx, p.ProjectID, ev)
 			if err != nil {
 				return db.FederationIngestResult{}, err
 			}
@@ -235,7 +236,7 @@ func (d *Store) ingestFederationEventsOnce(
 			}
 			if current != moveFrom && current != moveTo {
 				fromUID, _ := db.StringValue(db.PayloadMap(ev.Payload)["from_project_uid"])
-				observed, err := db.FederationMoveSourceObserved(ctx, tx, *ev.IssueUID, fromUID)
+				observed, err := feddb.FederationMoveSourceObserved(ctx, tx, *ev.IssueUID, fromUID)
 				if err != nil {
 					return db.FederationIngestResult{}, err
 				}
@@ -247,7 +248,7 @@ func (d *Store) ingestFederationEventsOnce(
 		// An adoption snapshot of an issue this project already holds is never
 		// stored. A copy that is not newer than the hub's is acknowledged and
 		// changes nothing; that includes the retry of a consumed baseline.
-		repeated, err := repeatedAdoptionSnapshotIssueTx(ctx, tx, p.ProjectID, ev, db.AllowsRepeatedIssueSnapshot(ev.Type,
+		repeated, err := repeatedAdoptionSnapshotIssueTx(ctx, tx, p.ProjectID, ev, feddb.AllowsRepeatedIssueSnapshot(ev.Type,
 			adoptionSnapshotAuthorState.allowAuthorPreservation || adoptionSnapshotAuthorState.overrideSnapshotAuthors ||
 				adoptionSnapshotAuthorState.duplicateOnly, p.EventFeatures))
 		if err != nil {
@@ -263,7 +264,7 @@ func (d *Store) ingestFederationEventsOnce(
 		}
 		// A retry of a consumed adoption decided each copy the first time. The
 		// issue's updated_at can have moved since, so it is not asked again.
-		wins := repeated != nil && !adoptionSnapshotAuthorState.duplicateOnly && db.RepeatedSnapshotWins(ev.Payload, repeated.UpdatedAt)
+		wins := repeated != nil && !adoptionSnapshotAuthorState.duplicateOnly && feddb.RepeatedSnapshotWins(ev.Payload, repeated.UpdatedAt)
 		if repeated != nil && !wins {
 			result.Duplicates++
 			repeatedSkipped++
@@ -271,7 +272,7 @@ func (d *Store) ingestFederationEventsOnce(
 			continue
 		}
 		if adoptionSnapshotAuthorState.duplicateOnly {
-			return db.FederationIngestResult{}, db.FreshAdoptionRetryError(ev)
+			return db.FederationIngestResult{}, feddb.FreshAdoptionRetryError(ev)
 		}
 		if adoptionSnapshotAuthorState.overrideSnapshotAuthors {
 			var err error
@@ -283,7 +284,7 @@ func (d *Store) ingestFederationEventsOnce(
 		if err := validateLegacyRelayAdmissionTx(ctx, tx, p.ProjectID, ev); err != nil {
 			return db.FederationIngestResult{}, err
 		}
-		if err := db.ValidateFederationBoundActorPayload(ctx, ev, db.FederationBoundActorCheck{
+		if err := feddb.ValidateFederationBoundActorPayload(ctx, ev, feddb.FederationBoundActorCheck{
 			// Only cron events reach this callback. The write lock it takes
 			// is held through commit, so a concurrent grant revocation waits.
 			CronAccess: func(ctx context.Context, event db.RemoteEvent) error {
@@ -295,7 +296,7 @@ func (d *Store) ingestFederationEventsOnce(
 			BoundActor:                      boundActor,
 			AllowSnapshotAuthorPreservation: adoptionSnapshotAuthorState.allowAuthorPreservation,
 			AdoptionBaseline:                adoptionSnapshotAuthorState.allowAuthorPreservation || adoptionSnapshotAuthorState.overrideSnapshotAuthors,
-			Known:                           db.FederationAttributionSQL{Tx: tx, ProjectID: p.ProjectID},
+			Known:                           feddb.FederationAttributionSQL{Tx: tx, ProjectID: p.ProjectID},
 		}); err != nil {
 			return db.FederationIngestResult{}, err
 		}
@@ -313,7 +314,7 @@ func (d *Store) ingestFederationEventsOnce(
 			if err != nil {
 				return db.FederationIngestResult{}, err
 			}
-			deltas, err := db.RepeatedSnapshotDeltas(ev.Actor, jsontext.Value(current), ev.Payload, repeatedLookups)
+			deltas, err := feddb.RepeatedSnapshotDeltas(ev.Actor, jsontext.Value(current), ev.Payload, repeatedLookups)
 			if err != nil {
 				return db.FederationIngestResult{}, err
 			}
@@ -388,11 +389,11 @@ func (d *Store) ingestFederationEventsOnce(
 	if err != nil {
 		return db.FederationIngestResult{}, db.FinishTransactionRollback(ctx, err, tx.Rollback())
 	}
-	sessionRefused, err := db.RefusedCurrentRunSessionEvents(ctx, tx, p.ProjectID, p.EventFeatures, freshEvents, allowPartial, false)
+	sessionRefused, err := feddb.RefusedCurrentRunSessionEvents(ctx, tx, p.ProjectID, p.EventFeatures, freshEvents, allowPartial, false)
 	if err != nil {
 		return db.FederationIngestResult{}, err
 	}
-	refused := db.MergeFederationIngestRefusals(notEnrolled, sessionRefused)
+	refused := feddb.MergeFederationIngestRefusals(notEnrolled, sessionRefused)
 	if len(refused) > 0 {
 		for _, in := range prepared {
 			if in.Duplicate {
@@ -402,7 +403,7 @@ func (d *Store) ingestFederationEventsOnce(
 				return db.FederationIngestResult{}, err
 			}
 		}
-		result.RefusedEvents, result.PushCursorEventID = db.SummarizeRefusedFederationIngestEvents(p.Events, refused)
+		result.RefusedEvents, result.PushCursorEventID = feddb.SummarizeRefusedFederationIngestEvents(p.Events, refused)
 		filteredPrepared := make([]preparedFederationIngestEvent, 0, len(prepared))
 		filteredFresh := make([]db.RemoteEvent, 0, len(freshEvents))
 		result.RequiredEventFeatures = required
@@ -417,12 +418,12 @@ func (d *Store) ingestFederationEventsOnce(
 			if !in.Duplicate {
 				filteredFresh = append(filteredFresh, in.Event)
 			}
-			feature, featureErr := db.PayloadRequiredFeatures(in.Event.Type, string(in.Event.Payload))
+			feature, featureErr := feddb.PayloadRequiredFeatures(in.Event.Type, string(in.Event.Payload))
 			if featureErr != nil {
 				return db.FederationIngestResult{}, featureErr
 			}
 			if feature != "" {
-				result.RequiredEventFeatures = db.MergeEventFeatures(result.RequiredEventFeatures, feature)
+				result.RequiredEventFeatures = feddb.MergeEventFeatures(result.RequiredEventFeatures, feature)
 			}
 		}
 		prepared = filteredPrepared
@@ -474,7 +475,7 @@ func (d *Store) ingestFederationEventsOnce(
 		}
 	}
 	for _, winner := range repeatedWinners {
-		clock, err := db.RepeatedImportClock(ctx, tx, winner.issue.UID, db.EventHLCTimestamp{PhysicalMS: winner.event.HLCPhysicalMS, Counter: winner.event.HLCCounter})
+		clock, err := feddb.RepeatedImportClock(ctx, tx, winner.issue.UID, db.EventHLCTimestamp{PhysicalMS: winner.event.HLCPhysicalMS, Counter: winner.event.HLCCounter})
 		if err != nil {
 			return db.FederationIngestResult{}, err
 		}
@@ -542,7 +543,7 @@ func (d *Store) ingestFederationEventsOnce(
 						scope = append(scope, winner.issue.UID)
 					}
 					for _, delta := range winner.deltas {
-						linksAffected = linksAffected || db.FederationEventAffectsLinks(delta.Type)
+						linksAffected = linksAffected || feddb.FederationEventAffectsLinks(delta.Type)
 					}
 				}
 			}
@@ -564,7 +565,7 @@ func (d *Store) ingestFederationEventsOnce(
 			return db.FederationIngestResult{}, err
 		}
 	}
-	if err := db.ImportAdoptionCloses(ctx, tx, history, &result, func(event db.RemoteEvent) (bool, error) {
+	if err := feddb.ImportAdoptionCloses(ctx, tx, history, &result, func(event db.RemoteEvent) (bool, error) {
 		return insertFederationEventTx(ctx, tx, p.ProjectID, projectName, event, cronValidator)
 	}); err != nil {
 		return db.FederationIngestResult{}, err
@@ -573,7 +574,7 @@ func (d *Store) ingestFederationEventsOnce(
 	// The retry of a consumed baseline has nothing left to advance.
 	if result.Accepted > 0 || len(history) > 0 || (repeatedSkipped > 0 && !adoptionSnapshotAuthorState.duplicateOnly) {
 		if adoptionSnapshotAuthorState.allowAuthorPreservation || adoptionSnapshotAuthorState.overrideSnapshotAuthors {
-			if err := db.ApplyAdoptionMappings(ctx, tx, p.ProjectID, p.Events); err != nil {
+			if err := feddb.ApplyAdoptionMappings(ctx, tx, p.ProjectID, p.Events); err != nil {
 				return db.FederationIngestResult{}, err
 			}
 		}
@@ -610,7 +611,7 @@ func (d *Store) ingestFederationEventsOnce(
 			return db.FederationIngestResult{}, err
 		}
 	}
-	if err := db.RecordFederationCurrentProjectResets(ctx, tx, result.InsertedEventUIDs, nil); err != nil {
+	if err := feddb.RecordFederationCurrentProjectResets(ctx, tx, result.InsertedEventUIDs, nil); err != nil {
 		return db.FederationIngestResult{}, err
 	}
 	if err := federationFailpoint("before_federation_ingest_commit"); err != nil {
@@ -918,7 +919,7 @@ func validateFederationIngestAdoptionBaselineBoundary(
 		  FROM events
 		 WHERE project_id = ?
 		   AND origin_instance_uid = ?
-		   AND type IN ('project.metadata_updated',`+db.FederationSnapshotEventTypesSQL()+`)
+		   AND type IN ('project.metadata_updated',`+feddb.FederationSnapshotEventTypesSQL()+`)
 		 ORDER BY id ASC
 		 LIMIT 1`,
 		projectID, spokeInstanceUID).Scan(&hlcPhysicalMS, &hlcCounter)
@@ -926,7 +927,7 @@ func validateFederationIngestAdoptionBaselineBoundary(
 		// Earlier chunks held only issues this project already had, so the
 		// hub stored none of their snapshots and has no boundary to compare
 		// with. The chunk must still be one baseline.
-		return db.ValidateAdoptionBaselineSingleClock(events)
+		return feddb.ValidateAdoptionBaselineSingleClock(events)
 	}
 	if err != nil {
 		return fmt.Errorf("lookup adoption baseline boundary: %w", err)
@@ -1082,7 +1083,7 @@ func federationEventHashMatches(
 }
 
 func canonicalizeFederationSnapshotAuthors(ev db.RemoteEvent, boundActor string) (db.RemoteEvent, error) {
-	return db.CanonicalizeFederationSnapshotAuthors(ev, boundActor)
+	return feddb.CanonicalizeFederationSnapshotAuthors(ev, boundActor)
 }
 
 func insertFederationEventTx(
@@ -1144,11 +1145,11 @@ func (d *Store) negotiateEmptyFederationIngest(ctx context.Context, p db.Federat
 	if err != nil {
 		return db.FederationIngestResult{}, err
 	}
-	required, err := db.ProjectRequiredEventFeatures(ctx, d, projectUID, false)
+	required, err := feddb.ProjectRequiredEventFeatures(ctx, d, projectUID, false)
 	if err != nil {
 		return db.FederationIngestResult{}, err
 	}
-	if err := db.RequireEventFeatures(p.EventFeatures, required); err != nil {
+	if err := feddb.RequireEventFeatures(p.EventFeatures, required); err != nil {
 		return db.FederationIngestResult{}, err
 	}
 	return db.FederationIngestResult{RequiredEventFeatures: required}, nil
@@ -1312,7 +1313,7 @@ func validateFederationProjectEvent(
 type repeatedAdoptionSnapshot struct {
 	issue  db.Issue
 	event  db.RemoteEvent
-	deltas []db.RepeatedSnapshotDelta
+	deltas []feddb.RepeatedSnapshotDelta
 }
 
 // repeatedAdoptionSnapshotIssueTx returns the issue an adoption snapshot
@@ -1326,7 +1327,7 @@ func repeatedAdoptionSnapshotIssueTx(ctx context.Context, tx *sql.Tx, projectID 
 	if issueUID == "" {
 		return nil, nil
 	}
-	if err := db.CheckFederationFreshIssueHolder(ctx, tx, projectID, ev.Type, issueUID); err != nil {
+	if err := feddb.CheckFederationFreshIssueHolder(ctx, tx, projectID, ev.Type, issueUID); err != nil {
 		return nil, err
 	}
 	issue, err := eventIssueByUID(ctx, tx, issueUID)
@@ -1349,7 +1350,7 @@ func rejectFreshCreateSnapshotForKnownIssue(ctx context.Context, tx *sql.Tx, pro
 		return nil
 	}
 	issueUID := db.EventIssueUID(ev.IssueUID)
-	if err := db.CheckFederationFreshIssueHolder(ctx, tx, projectID, ev.Type, issueUID); err != nil {
+	if err := feddb.CheckFederationFreshIssueHolder(ctx, tx, projectID, ev.Type, issueUID); err != nil {
 		return err
 	}
 	if _, ok := knownIssueUIDs[issueUID]; ok {
@@ -1458,7 +1459,7 @@ func payloadDeferredLinkIssueUIDs(
 		if err := validateFederationLinkPeer(primaryIssueUID, peerUID); err != nil {
 			return nil, err
 		}
-		if err := db.ValidateUnlinkStorageEndpoints(ev, payload, linkType, primaryIssueUID, fromUID, toUID); err != nil {
+		if err := feddb.ValidateUnlinkStorageEndpoints(ev, payload, linkType, primaryIssueUID, fromUID, toUID); err != nil {
 			return nil, err
 		}
 		add(peerUID)
@@ -1697,7 +1698,7 @@ func (d *Store) authorizeFederationMoveTx(ctx context.Context, tx *sql.Tx, p db.
 	fromUID, _ := db.StringValue(m["from_project_uid"])
 	toUID, _ := db.StringValue(m["to_project_uid"])
 	if p.FederationEnrollmentID == 0 {
-		if !db.ProjectAttributionVisible(ctx, fromUID) || !db.ProjectAttributionVisible(ctx, toUID) {
+		if !feddb.ProjectAttributionVisible(ctx, fromUID) || !feddb.ProjectAttributionVisible(ctx, toUID) {
 			return db.ErrNotFound
 		}
 	} else {
@@ -1729,10 +1730,10 @@ func (d *Store) authorizeFederationCurrentIssuesTx(
 	tx *sql.Tx,
 	p db.FederationIngestParams,
 	events []db.RemoteEvent,
-	moveSnapshots *db.FederationMoveSnapshotValidator,
+	moveSnapshots *feddb.FederationMoveSnapshotValidator,
 	allowPartial bool,
 ) (map[string]*db.FederationProjectNotEnrolledError, error) {
-	return db.AuthorizeFederationCurrentIssuesTx(
+	return feddb.AuthorizeFederationCurrentIssuesTx(
 		ctx, tx, p, events, moveSnapshots, allowPartial,
 		func(event db.RemoteEvent) ([]string, error) {
 			return payloadReferencedIssueUIDs(event, db.PayloadMap(event.Payload))
@@ -1750,7 +1751,7 @@ func (d *Store) authorizeFederationAffectedProjectTx(ctx context.Context, tx *sq
 	var grant db.FederationEnrollment
 	actor := p.BoundActor
 	if p.FederationEnrollmentID == 0 {
-		if !db.ProjectAttributionVisible(ctx, projectUID) {
+		if !feddb.ProjectAttributionVisible(ctx, projectUID) {
 			return db.ErrNotFound
 		}
 	} else {

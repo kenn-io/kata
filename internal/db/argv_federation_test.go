@@ -7,11 +7,12 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func TestArgvRelayEnvelopeBatchAndCheckpointNegotiation(t *testing.T) {
 	const argvPayload = `{"uid":"01ARZ3NDEKTSV4RRFFQ69G5FAW","project_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAA","name":"Literal","definition":{"version":1,"steps":[{"key":"run","kind":"argv","argv":["/usr/bin/env","","a b"]}]},"author":"worker","created_at":"2026-12-01T00:00:00Z","updated_at":"2026-12-01T00:00:00Z"}`
-	summaryOnlyPeer := db.MergeEventFeatures(db.CronEventFeature, db.CronRunSummaryV2Feature, db.CronRunSessionsEventFeature, db.CronRunSkippedEventFeature, db.DocbankOriginEventFeature)
+	summaryOnlyPeer := feddb.MergeEventFeatures(db.CronEventFeature, feddb.CronRunSummaryV2Feature, feddb.CronRunSessionsEventFeature, feddb.CronRunSkippedEventFeature, feddb.DocbankOriginEventFeature)
 
 	for _, kind := range []string{"cron.workflow.created", "cron.workflow.updated", "cron.workflow.deleted", "cron.workflow.snapshot"} {
 		t.Run(kind, func(t *testing.T) {
@@ -19,22 +20,22 @@ func TestArgvRelayEnvelopeBatchAndCheckpointNegotiation(t *testing.T) {
 			var err error
 			event.ContentHash, err = db.RemoteEventContentHash(event)
 			require.NoError(t, err)
-			body, err := db.EncodeRelaySourceEvent(event)
+			body, err := feddb.EncodeRelaySourceEvent(event)
 			require.NoError(t, err)
 			envelope := db.RelayEnvelope{Stream: db.RelayStreamEvent, Body: body}
 
-			required, err := db.RelayEnvelopeRequiredFeatures(envelope)
+			required, err := feddb.RelayEnvelopeRequiredFeatures(envelope)
 			require.NoError(t, err)
-			require.Equal(t, db.MergeEventFeatures(db.CronEventFeature, db.CronWorkflowArgvEventFeature), required)
+			require.Equal(t, feddb.MergeEventFeatures(db.CronEventFeature, feddb.CronWorkflowArgvEventFeature), required)
 
 			// A peer on pre-argv main (has summary_v2 + sessions, lacks argv) must be refused.
-			require.ErrorIs(t, db.RequireRelayEnvelopeFeatures(db.WithRelayPeerEventFeatures(t.Context(), summaryOnlyPeer), envelope), db.ErrUnsupportedEventFeatures)
-			require.NoError(t, db.RequireRelayEnvelopeFeatures(db.WithRelayPeerEventFeatures(t.Context(), db.SupportedEventFeatures), envelope))
-			require.NoError(t, db.RequireRelayEnvelopeFeatures(t.Context(), envelope))
+			require.ErrorIs(t, feddb.RequireRelayEnvelopeFeatures(feddb.WithRelayPeerEventFeatures(t.Context(), summaryOnlyPeer), envelope), db.ErrUnsupportedEventFeatures)
+			require.NoError(t, feddb.RequireRelayEnvelopeFeatures(feddb.WithRelayPeerEventFeatures(t.Context(), feddb.SupportedEventFeatures), envelope))
+			require.NoError(t, feddb.RequireRelayEnvelopeFeatures(t.Context(), envelope))
 
-			batchRequired, err := db.RelayBatchRequiredFeatures(db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: []db.RelayEnvelope{envelope}})
+			batchRequired, err := feddb.RelayBatchRequiredFeatures(db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: []db.RelayEnvelope{envelope}})
 			require.NoError(t, err)
-			require.Equal(t, db.CronWorkflowArgvEventFeature, batchRequired)
+			require.Equal(t, feddb.CronWorkflowArgvEventFeature, batchRequired)
 
 			records, err := json.Marshal([][]byte{body})
 			require.NoError(t, err)
@@ -42,13 +43,13 @@ func TestArgvRelayEnvelopeBatchAndCheckpointNegotiation(t *testing.T) {
 				{Events: records, Entities: []byte(`[]`)},
 				{Events: []byte(`[]`), Entities: records},
 			} {
-				resetRequired, err := db.RelayResetRequiredFeatures(snapshot)
+				resetRequired, err := feddb.RelayResetRequiredFeatures(snapshot)
 				require.NoError(t, err)
-				require.Equal(t, db.CronWorkflowArgvEventFeature, resetRequired)
+				require.Equal(t, feddb.CronWorkflowArgvEventFeature, resetRequired)
 
-				require.ErrorIs(t, db.RequireRelayCheckpointFeatures(db.WithRelayPeerEventFeatures(t.Context(), summaryOnlyPeer), snapshot), db.ErrUnsupportedEventFeatures)
-				require.NoError(t, db.RequireRelayCheckpointFeatures(db.WithRelayPeerEventFeatures(t.Context(), db.SupportedEventFeatures), snapshot))
-				require.NoError(t, db.RequireRepresentableCheckpoint(snapshot))
+				require.ErrorIs(t, feddb.RequireRelayCheckpointFeatures(feddb.WithRelayPeerEventFeatures(t.Context(), summaryOnlyPeer), snapshot), db.ErrUnsupportedEventFeatures)
+				require.NoError(t, feddb.RequireRelayCheckpointFeatures(feddb.WithRelayPeerEventFeatures(t.Context(), feddb.SupportedEventFeatures), snapshot))
+				require.NoError(t, feddb.RequireRepresentableCheckpoint(snapshot))
 			}
 		})
 	}
@@ -60,7 +61,7 @@ func TestRequireRepresentableCheckpointRejectsHeldWorkflow(t *testing.T) {
 	var err error
 	event.ContentHash, err = db.RemoteEventContentHash(event)
 	require.NoError(t, err)
-	body, err := db.EncodeRelaySourceEvent(event)
+	body, err := feddb.EncodeRelaySourceEvent(event)
 	require.NoError(t, err)
 	records, err := json.Marshal([][]byte{body})
 	require.NoError(t, err)
@@ -69,6 +70,6 @@ func TestRequireRepresentableCheckpointRejectsHeldWorkflow(t *testing.T) {
 		{Events: records, Entities: []byte(`[]`)},
 		{Events: []byte(`[]`), Entities: records},
 	} {
-		require.ErrorIs(t, db.RequireRepresentableCheckpoint(snapshot), db.ErrFederationIngestValidation)
+		require.ErrorIs(t, feddb.RequireRepresentableCheckpoint(snapshot), db.ErrFederationIngestValidation)
 	}
 }

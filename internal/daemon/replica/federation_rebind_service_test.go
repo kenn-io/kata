@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federationcoord"
 )
@@ -63,7 +64,7 @@ func (s *rebindLeaveValidationBarrierStore) ValidateFederationLeave(
 	ctx context.Context,
 	projectID int64,
 ) error {
-	validator := s.Storage.(db.RelayLifecycleStore)
+	validator := s.Storage.(feddb.RelayLifecycleStore)
 	if err := validator.ValidateFederationLeave(ctx, projectID); err != nil {
 		return err
 	}
@@ -77,19 +78,19 @@ func (s *rebindLeaveValidationBarrierStore) ValidateFederationLeave(
 }
 
 func (s *rebindLeaveValidationBarrierStore) ValidateRelayLifecycle(ctx context.Context, projectID int64) error {
-	return s.Storage.(db.RelayLifecycleStore).ValidateRelayLifecycle(ctx, projectID)
+	return s.Storage.(feddb.RelayLifecycleStore).ValidateRelayLifecycle(ctx, projectID)
 }
 
 func (s *rebindLeaveValidationBarrierStore) FenceFederationLeave(ctx context.Context, projectID int64) error {
-	return s.Storage.(db.RelayDisconnectFenceStore).FenceFederationLeave(ctx, projectID)
+	return s.Storage.(feddb.RelayDisconnectFenceStore).FenceFederationLeave(ctx, projectID)
 }
 
 func (s *rebindLeaveValidationBarrierStore) FenceRelayDisconnect(ctx context.Context, projectID int64) error {
-	return s.Storage.(db.RelayDisconnectFenceStore).FenceRelayDisconnect(ctx, projectID)
+	return s.Storage.(feddb.RelayDisconnectFenceStore).FenceRelayDisconnect(ctx, projectID)
 }
 
 func (s *rebindFailingLeaveFenceStore) FenceRelayDisconnect(ctx context.Context, projectID int64) error {
-	return s.Storage.(db.RelayDisconnectFenceStore).FenceRelayDisconnect(ctx, projectID)
+	return s.Storage.(feddb.RelayDisconnectFenceStore).FenceRelayDisconnect(ctx, projectID)
 }
 
 func (s rebindFailingStore) RebindFederationBinding(context.Context, db.RebindFederationBindingParams) (db.FederationBinding, error) {

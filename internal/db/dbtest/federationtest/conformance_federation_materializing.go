@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // The issue-keyed lookup must pick the same latest create, move or snapshot a
@@ -65,7 +66,7 @@ func checkFederationMaterializingEvent(t *testing.T, store db.Storage) error {
 		}
 		require.NotEmpty(t, want)
 		for len(want) > 0 {
-			got, err := db.PendingFederationMaterializingEventID(ctx, store, project.ID, 0, issue.UID)
+			got, err := feddb.PendingFederationMaterializingEventID(ctx, store, project.ID, 0, issue.UID)
 			if err != nil {
 				return err
 			}
@@ -73,7 +74,7 @@ func checkFederationMaterializingEvent(t *testing.T, store db.Storage) error {
 			require.NoError(t, store.AcknowledgeFederationPushEvents(ctx, project.ID, []string{want[len(want)-1].UID}))
 			want = want[:len(want)-1]
 		}
-		got, err := db.PendingFederationMaterializingEventID(ctx, store, project.ID, 0, issue.UID)
+		got, err := feddb.PendingFederationMaterializingEventID(ctx, store, project.ID, 0, issue.UID)
 		if err != nil {
 			return err
 		}
@@ -100,18 +101,18 @@ func checkFederationMaterializingEvent(t *testing.T, store db.Storage) error {
 	if _, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projects[0].ID, Title: "later unrelated", Author: "tester"}); err != nil {
 		return err
 	}
-	matID, err := db.PendingFederationMaterializingEventID(ctx, store, projects[0].ID, 0, editedIssue.UID)
+	matID, err := feddb.PendingFederationMaterializingEventID(ctx, store, projects[0].ID, 0, editedIssue.UID)
 	if err != nil {
 		return err
 	}
 	require.Zero(t, matID, "comment edit does not materialize an already-acknowledged issue")
-	srcID, err := db.PendingFederationMoveSourceEventID(ctx, store, projects[0].ID, 0, editedIssue.UID)
+	srcID, err := feddb.PendingFederationMoveSourceEventID(ctx, store, projects[0].ID, 0, editedIssue.UID)
 	if err != nil {
 		return err
 	}
 	require.Equal(t, editEvent.ID, srcID)
 	require.NoError(t, store.AcknowledgeFederationPushEvents(ctx, projects[0].ID, []string{editEvent.UID}))
-	srcID, err = db.PendingFederationMoveSourceEventID(ctx, store, projects[0].ID, 0, editedIssue.UID)
+	srcID, err = feddb.PendingFederationMoveSourceEventID(ctx, store, projects[0].ID, 0, editedIssue.UID)
 	if err != nil {
 		return err
 	}
@@ -138,12 +139,12 @@ func checkFederationMaterializingEvent(t *testing.T, store db.Storage) error {
 		return err
 	}
 	tracked := db.WithAuthorizedProjects(db.WithExposedIssues(ctx), []string{projects[1].UID})
-	gotLink, err := db.PendingFederationMoveSourceEventID(tracked, store, projects[0].ID, 0, editedIssue.UID)
+	gotLink, err := feddb.PendingFederationMoveSourceEventID(tracked, store, projects[0].ID, 0, editedIssue.UID)
 	if err != nil {
 		return err
 	}
 	require.Equal(t, linkEvent.ID, gotLink)
-	_, err = db.PendingFederationMaterializingEventID(tracked, store, projects[0].ID, 0, editedIssue.UID)
+	_, err = feddb.PendingFederationMaterializingEventID(tracked, store, projects[0].ID, 0, editedIssue.UID)
 	if err != nil {
 		return err
 	}

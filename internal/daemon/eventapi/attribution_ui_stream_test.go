@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
@@ -44,7 +45,7 @@ func TestAttributionReceiptLiveHeartbeatReset(t *testing.T) {
 			defer close(done)
 			runLivePhase(ctx, livePhaseDeps{w: response, flusher: response, cfg: httpd.Config{DB: store}, ch: messages}, project.ID, before)
 		}()
-		proof, err := db.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: project.UID, AuthorityUID: pin.AuthorityUID, KeyID: pin.KeyID, EventUID: event.UID, ContentHash: event.ContentHash, AccountableActor: "company-member", SourceActor: event.Actor, IngressInstanceUID: "00000000000000000000000002", AcceptedAt: time.Now().UTC(), ResetEpoch: 1, Sequence: 1}, private)
+		proof, err := feddb.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: project.UID, AuthorityUID: pin.AuthorityUID, KeyID: pin.KeyID, EventUID: event.UID, ContentHash: event.ContentHash, AccountableActor: "company-member", SourceActor: event.Actor, IngressInstanceUID: "00000000000000000000000002", AcceptedAt: time.Now().UTC(), ResetEpoch: 1, Sequence: 1}, private)
 		require.NoError(t, err)
 		require.NoError(t, store.ApplyUpstreamAttribution(t.Context(), pin, proof))
 		after, err := store.UIEventCursor(t.Context())

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/shortid"
 	katauid "go.kenn.io/kata/internal/uid"
 )
@@ -116,9 +117,9 @@ func TestPGMaterializeFederatedEventsScopedMoveAndForeignEnvelopeLeavesSiblingsA
 	require.NoError(t, err)
 
 	pulledUIDs := []string{createdEv.EventUID, moveEv.EventUID, updateEv.EventUID}
-	applyCtx, resets := db.WithFederationMoveResetCapture(ctx)
-	applyCtx = db.WithFederationPulledEventUIDs(applyCtx, pulledUIDs)
-	require.NoError(t, db.MaterializeFederatedEvents(applyCtx, store, dest.ID, pulledUIDs))
+	applyCtx, resets := feddb.WithFederationMoveResetCapture(ctx)
+	applyCtx = feddb.WithFederationPulledEventUIDs(applyCtx, pulledUIDs)
+	require.NoError(t, feddb.MaterializeFederatedEvents(applyCtx, store, dest.ID, pulledUIDs))
 
 	gotMoved, err := store.IssueByUID(ctx, movedUID, db.IncludeDeletedYes)
 	require.NoError(t, err)
@@ -178,9 +179,9 @@ func TestPGMaterializeFederatedEventsScopedSnapshotRelocationAndCronLeavesSiblin
 	_, err = store.InsertRemoteEvents(ctx, dest.ID, []db.RemoteEvent{snapEv})
 	require.NoError(t, err)
 
-	applyCtx, resets := db.WithFederationMoveResetCapture(ctx)
-	applyCtx = db.WithFederationPulledEventUIDs(applyCtx, []string{snapEv.EventUID})
-	require.NoError(t, db.MaterializeFederatedEvents(applyCtx, store, dest.ID, []string{snapEv.EventUID}))
+	applyCtx, resets := feddb.WithFederationMoveResetCapture(ctx)
+	applyCtx = feddb.WithFederationPulledEventUIDs(applyCtx, []string{snapEv.EventUID})
+	require.NoError(t, feddb.MaterializeFederatedEvents(applyCtx, store, dest.ID, []string{snapEv.EventUID}))
 
 	gotHeld, err := store.IssueByUID(ctx, held.UID, db.IncludeDeletedYes)
 	require.NoError(t, err)
@@ -207,7 +208,7 @@ func TestPGMaterializeFederatedEventsScopedSnapshotRelocationAndCronLeavesSiblin
 		9_000_000_000_020)
 	_, err = store.InsertRemoteEvents(ctx, dest.ID, []db.RemoteEvent{jobEv})
 	require.NoError(t, err)
-	require.NoError(t, db.MaterializeFederatedEvents(ctx, store, dest.ID, []string{jobEv.EventUID}))
+	require.NoError(t, feddb.MaterializeFederatedEvents(ctx, store, dest.ID, []string{jobEv.EventUID}))
 
 	job, err := (db.CronSQL{Query: store}).Job(ctx, dest.ID, jobUID)
 	require.NoError(t, err)
@@ -325,13 +326,13 @@ func TestPGIngestAckAndRelayStayScoped(t *testing.T) {
 		require.NoError(t, err)
 
 		err = store.AcknowledgeFederationPush(ctx, project.ID, editEv.ID, []string{waitingSnap.UID, heldSnap.UID})
-		require.ErrorIs(t, err, db.ErrFederationPushAwaitsPull)
+		require.ErrorIs(t, err, feddb.ErrFederationPushAwaitsPull)
 		binding, err := store.FederationBindingByProject(ctx, project.ID)
 		require.NoError(t, err)
 		require.Equal(t, adopted.Binding.PushCursorEventID, binding.PushCursorEventID)
 
 		for round := range 2 {
-			publishCtx, published := db.WithFederationMoveResetCapture(ctx)
+			publishCtx, published := feddb.WithFederationMoveResetCapture(ctx)
 			require.NoError(t, store.AcknowledgeFederationPush(publishCtx, project.ID, editEv.ID, []string{heldSnap.UID, editEv.UID}))
 			if round == 0 {
 				require.Len(t, published.Resets, 1)
@@ -381,9 +382,9 @@ func TestPGIngestAckAndRelayStayScoped(t *testing.T) {
 
 		seal := func(event db.RemoteEvent, seq int64) db.RelayEnvelope {
 			t.Helper()
-			body, err := db.EncodeRelaySourceEvent(event)
+			body, err := feddb.EncodeRelaySourceEvent(event)
 			require.NoError(t, err)
-			env, err := db.SealRelayEnvelope(db.RelayEnvelope{
+			env, err := feddb.SealRelayEnvelope(db.RelayEnvelope{
 				Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID,
 				ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: peer,
 				ReceiverInstanceUID: store.InstanceUID(), Epoch: grant.Enrollment.RelayResetEpoch,
@@ -394,7 +395,7 @@ func TestPGIngestAckAndRelayStayScoped(t *testing.T) {
 			return env
 		}
 
-		writeCtx := db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}, "relay-member")
+		writeCtx := feddb.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}, "relay-member")
 		relayedUID, err := katauid.New()
 		require.NoError(t, err)
 		relayedShort, err := shortid.Derive(relayedUID, shortid.MinLength)
@@ -570,7 +571,7 @@ func TestPGMaterializeFederatedEventsParkedMoveAndRepeatedAdoptionStayScoped(t *
 
 		_, err = store.InsertRemoteEvents(ctx, source.ID, []db.RemoteEvent{moveEv})
 		require.NoError(t, err)
-		applyCtx := db.WithFederationPulledEventUIDs(ctx, []string{moveEv.EventUID})
+		applyCtx := feddb.WithFederationPulledEventUIDs(ctx, []string{moveEv.EventUID})
 		require.NoError(t, store.MaterializeFederatedEvents(applyCtx, source.ID, []string{moveEv.EventUID}))
 
 		placeholder, err := store.ProjectByUID(ctx, unjoinedDest.UID)
@@ -623,7 +624,7 @@ func TestPGMaterializeFederatedEventsParkedMoveAndRepeatedAdoptionStayScoped(t *
 			9_000_000_000_100)
 
 		res, err := store.IngestFederationEvents(ctx, db.FederationIngestParams{
-			EventFeatures:                    db.SupportedEventFeatures,
+			EventFeatures:                    feddb.SupportedEventFeatures,
 			ProjectID:                        project.ID,
 			FederationEnrollmentID:           enrollment.Enrollment.ID,
 			SpokeInstanceUID:                 spokeUID,
@@ -767,7 +768,7 @@ func TestPGScopedMoveUpgradeLockConcurrencyDoesNotDeadlock(t *testing.T) {
 	errs := make(chan error, 2)
 	runRelocation := func(pair relocationPair, calls *atomic.Int32) {
 		wg.Go(func() {
-			applyCtx := db.WithFederationPulledEventUIDs(ctx, []string{pair.snap.EventUID})
+			applyCtx := feddb.WithFederationPulledEventUIDs(ctx, []string{pair.snap.EventUID})
 			applyCtx = db.WithTransactionFence(applyCtx, barrierFence(calls))
 			errs <- store.MaterializeFederatedEvents(applyCtx, pair.dest.ID, []string{pair.snap.EventUID})
 		})
@@ -819,7 +820,7 @@ func TestPGMaterializeFederatedEventsRematchConsistentAcrossPulledSubsets(t *tes
 	require.NoError(t, store.QueryRowContext(ctx, `SELECT id FROM events WHERE uid = $1`, updateEv.EventUID).Scan(&pulledID))
 	require.Less(t, echoEventID, pulledID)
 
-	applyCtx := db.WithFederationPulledEventUIDs(ctx, []string{updateEv.EventUID})
+	applyCtx := feddb.WithFederationPulledEventUIDs(ctx, []string{updateEv.EventUID})
 	require.NoError(t, store.MaterializeFederatedEvents(applyCtx, project.ID, []string{echoEventUID, updateEv.EventUID}))
 
 	from, through, _, ok, err := store.MCPEventsRematch(ctx)
@@ -852,13 +853,13 @@ func TestPGAcknowledgeSupersededFederationSnapshotsReturnsAffectedIssueUIDs(t *t
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
 
-	res, err := db.AcknowledgeSupersededFederationSnapshots(ctx, tx, project.ID, store.InstanceUID(), []string{snap1.EventUID, snap2.EventUID, "missing-event-uid"})
+	res, err := feddb.AcknowledgeSupersededFederationSnapshots(ctx, tx, project.ID, store.InstanceUID(), []string{snap1.EventUID, snap2.EventUID, "missing-event-uid"})
 	require.NoError(t, err)
 	require.Equal(t, int64(2), res.Deleted)
 	require.False(t, res.FullScope)
 	require.ElementsMatch(t, []string{first.UID, second.UID}, res.IssueUIDs)
 
-	again, err := db.AcknowledgeSupersededFederationSnapshots(ctx, tx, project.ID, store.InstanceUID(), []string{snap1.EventUID, snap2.EventUID})
+	again, err := feddb.AcknowledgeSupersededFederationSnapshots(ctx, tx, project.ID, store.InstanceUID(), []string{snap1.EventUID, snap2.EventUID})
 	require.NoError(t, err)
 	require.Zero(t, again.Deleted)
 	require.False(t, again.FullScope)

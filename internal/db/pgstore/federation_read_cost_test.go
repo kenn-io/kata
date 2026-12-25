@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kit/search/sqlquery"
 )
@@ -61,7 +62,7 @@ func TestReadFederationQuietPageBudget(t *testing.T) {
 				require.NoError(t, err)
 				defer func() { _ = tx.Rollback() }()
 				var visited float64
-				events, err := db.ReadFederationEventPage(t.Context(), tx, project, subject, after, 200, true, explainedEventPage(t, tx, &visited))
+				events, err := feddb.ReadFederationEventPage(t.Context(), tx, project, subject, after, 200, true, explainedEventPage(t, tx, &visited))
 				require.NoError(t, err)
 				require.Empty(t, events)
 				t.Logf("%.0f event rows visited", visited)
@@ -79,7 +80,7 @@ func BenchmarkReadFederationQuiet(b *testing.B) {
 		b.Run(fmt.Sprintf("issue=%t", subject != ""), func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				result, err := store.ReadFederation(b.Context(), db.FederationReadParams{ProjectID: project.ID, IssueUID: subject, AfterID: after, Limit: 1000, Features: db.SupportedEventFeatures})
+				result, err := store.ReadFederation(b.Context(), db.FederationReadParams{ProjectID: project.ID, IssueUID: subject, AfterID: after, Limit: 1000, Features: feddb.SupportedEventFeatures})
 				require.NoError(b, err)
 				require.Empty(b, result.Events)
 			}
@@ -243,7 +244,7 @@ func TestFederationFoldEventsBudget(t *testing.T) {
 			_, err = store.ExecContext(ctx, `ANALYZE`)
 			require.NoError(t, err)
 		}
-		for _, types := range [][]string{nil, db.FederationLinkAffectingEventTypes()} {
+		for _, types := range [][]string{nil, feddb.FederationLinkAffectingEventTypes()} {
 			t.Run(fmt.Sprintf("analyzed=%t/types=%d", analyzed, len(types)), func(t *testing.T) {
 				query, args := pgstore.FederationFoldEventsQueryForTest(hub.ID, types)
 				var raw []byte
@@ -272,7 +273,7 @@ func TestReadFederationBulkMovePageBudget(t *testing.T) {
 			require.NoError(t, err)
 			defer func() { _ = tx.Rollback() }()
 			var visited float64
-			events, err := db.ReadFederationEventPage(t.Context(), tx, project, "", after, 1, true, explainedEventPage(t, tx, &visited))
+			events, err := feddb.ReadFederationEventPage(t.Context(), tx, project, "", after, 1, true, explainedEventPage(t, tx, &visited))
 			require.NoError(t, err)
 			require.Len(t, events, 1)
 			stride := int64(1)

@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -183,7 +184,7 @@ func checkCronProjectPause(t *testing.T, s db.Storage, b dbtest.Backend) error {
 				adopted, e := s.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: p.ID, HubURL: "https://daemon.example", HubProjectID: 42, HubProjectUID: hub, ReplayHorizonEventID: 1, Actor: "operator"})
 				require.NoError(t, e)
 				require.JSONEq(t, `{"ordinary":"kept"}`, string(adopted.Project.Metadata))
-				baseline, e := db.ProjectMetadataAdoptionPayload(adopted.Project.Metadata)
+				baseline, e := feddb.ProjectMetadataAdoptionPayload(adopted.Project.Metadata)
 				require.NoError(t, e)
 				require.NoError(t, db.ValidateCronControlEvent(db.RemoteEvent{Type: "project.metadata_updated", OriginInstanceUID: s.InstanceUID(), Payload: jsontext.Value(baseline)}, ""))
 			}
@@ -217,7 +218,7 @@ func checkCronProjectPause(t *testing.T, s db.Storage, b dbtest.Backend) error {
 			adopted, e := s.AdoptProjectIntoFederation(ctx, in)
 			require.NoError(t, e)
 			require.Equal(t, hub, adopted.Project.UID)
-			baseline, e := db.ProjectMetadataAdoptionPayload(adopted.Project.Metadata)
+			baseline, e := feddb.ProjectMetadataAdoptionPayload(adopted.Project.Metadata)
 			require.NoError(t, e)
 			require.JSONEq(t, `{"diff":{"ordinary":{"from":null,"to":null}}}`, baseline)
 			require.NoError(t, db.ValidateCronControlEvent(db.RemoteEvent{Type: "project.metadata_updated", OriginInstanceUID: s.InstanceUID(), Payload: jsontext.Value(baseline)}, "root"))

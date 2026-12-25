@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // RunRelayLegacyCachedResetPrivacy checks that a root rebuilds a retained reset
@@ -49,12 +50,12 @@ func RunRelayLegacyCachedResetPrivacy(t *testing.T, store db.Storage) {
 	})
 	require.NoError(t, err)
 	binding := admitted.Enrollment.RelayBindingUID
-	resets, ok := store.(db.RelayResetStore)
+	resets, ok := store.(feddb.RelayResetStore)
 	require.True(t, ok)
 	signer := db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: signingKey}
 	checkpoint, err := resets.CreateRelayReset(ctx, binding, signer)
 	require.NoError(t, err)
-	_, err = store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, checkpoint.Translation.Authority.Epoch), binding, db.RelayStreamEvent, 1024)
+	_, err = store.PendingRelayDeliveries(feddb.WithRelayRequestedEpoch(ctx, checkpoint.Translation.Authority.Epoch), binding, db.RelayStreamEvent, 1024)
 	require.NoError(t, err, "the spoke activates the prepared checkpoint")
 
 	legacy := legacyCheckpointWithEvent(t, checkpoint, pin, signingKey, dbtest.RemoteEventFromStored(unlinkEvent))
@@ -72,7 +73,7 @@ func legacyCheckpointWithEvent(t *testing.T, checkpoint db.RelayResetCheckpoint,
 	t.Helper()
 	var sources [][]byte
 	require.NoError(t, json.Unmarshal(checkpoint.Snapshot.Events, &sources))
-	historical, err := db.EncodeRelaySourceEvent(event)
+	historical, err := feddb.EncodeRelaySourceEvent(event)
 	require.NoError(t, err)
 	sources = append(sources, historical)
 	checkpoint.Snapshot.Events, err = json.Marshal(sources)
@@ -80,7 +81,7 @@ func legacyCheckpointWithEvent(t *testing.T, checkpoint db.RelayResetCheckpoint,
 	checkpoint.Translation.SnapshotDigest, err = db.RootResetSnapshotDigest(checkpoint.Snapshot)
 	require.NoError(t, err)
 	checkpoint.Manifest.HistoryEventID = 0
-	checkpoint.Manifest, err = db.SignRootResetManifest(checkpoint.Manifest, checkpoint.Snapshot, signingKey)
+	checkpoint.Manifest, err = feddb.SignRootResetManifest(checkpoint.Manifest, checkpoint.Snapshot, signingKey)
 	require.NoError(t, err)
 	require.NoError(t, db.VerifyRootResetManifest(pin, checkpoint.Manifest, checkpoint.Snapshot))
 	return checkpoint

@@ -249,7 +249,7 @@ func TestCronMaterializeReferenceWork(t *testing.T) {
 				run.UID = fmt.Sprintf("01M6%022d", i+10)
 				projection.CronRuns[run.UID] = FoldCronRun{CronRun: run, ProjectUID: event.ProjectUID}
 			}
-			require.NoError(t, materializeCronRuns(t.Context(), tx, 1, event.ProjectUID, projection, NewCronReplayValidator(tx, false)))
+			require.NoError(t, MaterializeCronRuns(t.Context(), tx, 1, event.ProjectUID, projection, NewCronReplayValidator(tx, false)))
 			t.Logf("history=%d materialize=32 queries=%d rows=%d", history, w.queries, w.rows)
 			require.LessOrEqual(t, w.queries, 40)
 			require.LessOrEqual(t, w.rows, 8)

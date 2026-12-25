@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 type rowQueryer interface {
@@ -38,7 +39,7 @@ func ensureFederatedMoveAllowedTx(ctx context.Context, query rowQueryer, project
 	if projectIDs == nil || len(projectIDs) != 2 {
 		return fmt.Errorf("issue move requires source and target projects, got %d", len(projectIDs))
 	}
-	return db.CheckFederatedIssueMove(ctx, query, projectIDs[0], projectIDs[1])
+	return feddb.CheckFederatedIssueMove(ctx, query, projectIDs[0], projectIDs[1])
 }
 
 // ensureFederatedSpokeUnsupportedTx rejects operations whose projection

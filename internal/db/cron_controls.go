@@ -72,8 +72,8 @@ func CronProjectPauseFromMetadata(blob JSONBlob) *CronProjectPause {
 	return &value
 }
 
-// cronControlKey identifies metadata reserved for root-owned cron controls.
-func cronControlKey(key string) bool {
+// CronControlKey identifies metadata reserved for root-owned cron controls.
+func CronControlKey(key string) bool {
 	return key == CronProjectPauseMetadataKey || strings.HasPrefix(key, CronRequestMetadataPrefix) || cronPassoverKey(key)
 }
 
@@ -90,7 +90,7 @@ func PrepareCronControlAdoption(ctx context.Context, tx *sql.Tx, project Project
 	}
 	var passovers []string
 	for key, value := range values {
-		if !cronControlKey(key) || value.Kind() == jsontext.KindNull {
+		if !CronControlKey(key) || value.Kind() == jsontext.KindNull {
 			continue
 		}
 		switch {
@@ -147,7 +147,7 @@ func checkCronPassoversApplied(ctx context.Context, tx *sql.Tx, project Project)
 // cron-prefixed project metadata remains ordinary user metadata.
 func CheckCronProjectMetadataWrite(values map[string]jsontext.Value) error {
 	for key := range values {
-		if cronControlKey(key) {
+		if CronControlKey(key) {
 			return fmt.Errorf("%w: %s requires the typed cron control API", metadata.ErrInvalidValue, key)
 		}
 	}
@@ -171,7 +171,7 @@ func ValidateCronControlEvent(event RemoteEvent, authorityUID string) error {
 		return fmt.Errorf("%w: invalid cron control diff", ErrFederationIngestValidation)
 	}
 	for key, change := range payload.Diff {
-		if !cronControlKey(key) {
+		if !CronControlKey(key) {
 			continue
 		}
 		if authorityUID == "" || event.OriginInstanceUID != authorityUID {

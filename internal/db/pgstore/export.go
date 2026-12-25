@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func streamExportRows[T any](
@@ -646,7 +647,7 @@ func (s *Store) ExportFederationBindings(ctx context.Context, filter db.ExportFi
 				return db.FederationBindingExport{}, pgExportScanError("federation_binding", err)
 			}
 			var err error
-			record.RelayConfig, err = db.DecodeRelayBindingConfig(relayConfig)
+			record.RelayConfig, err = feddb.DecodeRelayBindingConfig(relayConfig)
 			if err != nil {
 				return db.FederationBindingExport{}, err
 			}
@@ -806,7 +807,7 @@ func (s *Store) ExportEvents(ctx context.Context, filter db.ExportFilter) iter.S
 	if filter.ProjectID == nil {
 		relatedUIDScrub += ` AND NOT (events.type IN ('issue.linked','issue.unlinked')
  AND events.origin_instance_uid=(SELECT value FROM meta WHERE key='instance_uid')
- AND (` + db.FederationHeldEventSQL("events") + ` OR (EXISTS (SELECT 1 FROM federation_bindings b WHERE b.project_id=events.project_id AND events.id>b.push_cursor_event_id) AND ` + db.FederationEventReferencesMovedIssueSQL("events", true) + `)))`
+ AND (` + feddb.FederationHeldEventSQL("events") + ` OR (EXISTS (SELECT 1 FROM federation_bindings b WHERE b.project_id=events.project_id AND events.id>b.push_cursor_event_id) AND ` + feddb.FederationEventReferencesMovedIssueSQL("events", true) + `)))`
 	}
 	var args []any
 	if filter.ProjectID != nil {

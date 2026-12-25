@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // FederationReadProbe wraps a hub store to count the ReadFederation calls that
@@ -31,7 +32,7 @@ func NewFederationReadProbe(store db.Storage) *FederationReadProbe {
 // PollWakeSecretBus is the wake bus a store shared by several hub processes
 // implements.
 type PollWakeSecretBus interface {
-	db.FederationPollWakeBus
+	feddb.FederationPollWakeBus
 	FederationPollWakeSecret(context.Context) ([]byte, error)
 }
 

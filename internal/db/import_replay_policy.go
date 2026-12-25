@@ -69,7 +69,7 @@ func ValidateImportReplay(records []ImportRecord, opts ImportOptions) error {
 // payloads, malformed comment and event entries, and inconsistent mappings.
 func ValidateImportRecords(records []ImportRecord) error {
 	for i, record := range records {
-		if err := validateImportRecord(record); err != nil {
+		if err := ValidateImportRecord(record); err != nil {
 			return fmt.Errorf("import record %d: %w", i, err)
 		}
 	}
@@ -279,7 +279,8 @@ func validateReplayBindingScopedMappings(records []ImportRecord) error {
 	return nil
 }
 
-func validateImportRecord(record ImportRecord) error {
+// ValidateImportRecord checks one record of an export before a store writes it.
+func ValidateImportRecord(record ImportRecord) error {
 	switch rec := record.(type) {
 	case *CronJobExport, *CronWorkflowExport, *CronRunExport:
 		return ValidateCronRecord(record)
@@ -322,7 +323,7 @@ func validateImportRecord(record ImportRecord) error {
 		if err := requireImportPayload(rec, "federation_event_provenance"); err != nil {
 			return err
 		}
-		_, err := receiptSigningBytes(*rec)
+		_, err := ReceiptSigningBytes(*rec)
 		return err
 	case *EntityProvenance:
 		if rec == nil || !uid.Valid(rec.ProjectUID) || !uid.Valid(rec.EventUID) || !uid.Valid(rec.EntityUID) || (rec.Kind != "issue" && rec.Kind != "comment") {

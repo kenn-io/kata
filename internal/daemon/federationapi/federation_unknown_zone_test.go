@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -30,7 +31,7 @@ func TestFederationUnknownZoneSender(t *testing.T) {
 	ev.ContentHash, err = db.RemoteEventContentHash(ev)
 	require.NoError(t, err)
 	headers := daemontest.Bearer(created.Token)
-	headers[db.EventFeaturesHeader] = db.SupportedEventFeatures
+	headers[feddb.EventFeaturesHeader] = feddb.SupportedEventFeatures
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(project.ID)+"/federation/events:ingest", daemontest.FederationIngestBody(daemontest.FederationIngestEnvelope(t, 1, ev)), headers)
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(raw))
 	require.Contains(t, string(raw), "Example/SenderOnly")

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"hegel.dev/go/hegel"
 )
 
@@ -25,14 +26,14 @@ func TestArgvCompatPayloadFeatures(t *testing.T) {
 		for _, step := range []string{`{"kind":"argv","argv":["printf","%s",""]}`, `{"kind":"argv"}`, `{"kind":"argv","argv":null}`} {
 			t.Run(kind+"/"+step, func(t *testing.T) {
 				payload := `{"definition":{"version":1,"steps":[` + step + `]}}`
-				features, err := db.PayloadRequiredFeatures(kind, payload)
+				features, err := feddb.PayloadRequiredFeatures(kind, payload)
 				require.NoError(t, err)
-				require.Equal(t, db.MergeEventFeatures(db.CronEventFeature, argvCompatFeature), features)
-				version, outbound, err := db.FederationEventPayloadWireVersion(kind, jsontext.Value(payload))
+				require.Equal(t, feddb.MergeEventFeatures(db.CronEventFeature, argvCompatFeature), features)
+				version, outbound, err := feddb.FederationEventPayloadWireVersion(kind, jsontext.Value(payload))
 				require.NoError(t, err)
 				require.Equal(t, 31, version)
 				require.Equal(t, features, outbound)
-				require.ErrorIs(t, db.RequireEventFeatures(db.CronEventFeature, features), db.ErrUnsupportedEventFeatures)
+				require.ErrorIs(t, feddb.RequireEventFeatures(db.CronEventFeature, features), db.ErrUnsupportedEventFeatures)
 			})
 		}
 	}
@@ -41,20 +42,20 @@ func TestArgvCompatPayloadFeatures(t *testing.T) {
 	for _, size := range []int{cron.DefinitionLimit - 1, cron.DefinitionLimit, cron.DefinitionLimit + 1} {
 		padded := definition[:len(definition)-1] + strings.Repeat(" ", size-len(definition)) + `}`
 		require.Len(t, padded, size)
-		features, err := db.PayloadRequiredFeatures("cron.workflow.updated", `{"definition":`+padded+`}`)
+		features, err := feddb.PayloadRequiredFeatures("cron.workflow.updated", `{"definition":`+padded+`}`)
 		require.NoError(t, err)
-		require.Equal(t, db.MergeEventFeatures(db.CronEventFeature, argvCompatFeature), features)
+		require.Equal(t, feddb.MergeEventFeatures(db.CronEventFeature, argvCompatFeature), features)
 	}
-	require.NoError(t, db.RequireEventFeatures(db.SupportedEventFeatures, argvCompatFeature), "supported features must advertise literal argv workflows")
+	require.NoError(t, feddb.RequireEventFeatures(feddb.SupportedEventFeatures, argvCompatFeature), "supported features must advertise literal argv workflows")
 }
 
 func TestArgvCompatMalformedPayload(t *testing.T) {
 	for _, payload := range []string{`{`, `[]`, `null`, `{} {}`, `{"definition":null}`, `{"definition":[]}`, `{"definition":"argv"}`, `{"definition":{"steps":null}}`, `{"definition":{"steps":"argv"}}`, `{"definition":{"steps":[false]}}`, `{"definition":{"steps":[null]}}`, `{"definition":{"steps":[{"kind":42}]}}`, `{"definition":{"steps":[{"kind":null}]}}`, `{"definition":{"steps":[{"kind":"argv"},false]}}`, `{"definition":{"steps":[{"kind":"command","kind":"argv"}]}}`, `{"definition":{"steps":[{"kind":"command","\u006bind":"argv"}]}}`} {
 		for _, kind := range argvCompatEvents {
 			t.Run(kind+"/"+payload, func(t *testing.T) {
-				_, err := db.PayloadRequiredFeatures(kind, payload)
+				_, err := feddb.PayloadRequiredFeatures(kind, payload)
 				require.Error(t, err)
-				_, _, err = db.FederationEventPayloadWireVersion(kind, jsontext.Value(payload))
+				_, _, err = feddb.FederationEventPayloadWireVersion(kind, jsontext.Value(payload))
 				require.Error(t, err)
 			})
 		}
@@ -76,7 +77,7 @@ func TestArgvCompatNonReservedPayloads(t *testing.T) {
 		{"cron.workflow.updated", `{"definition":{"steps":[{"kind":"prompt","prompt":"argv"}],"options":{"steps":[{"kind":"argv"}]}}}`, db.CronEventFeature},
 		{"project.metadata_updated", `{"definition":{"steps":[{"kind":"argv"}]}}`, ""},
 	} {
-		features, err := db.PayloadRequiredFeatures(tc.kind, tc.payload)
+		features, err := feddb.PayloadRequiredFeatures(tc.kind, tc.payload)
 		require.NoError(t, err)
 		require.Equal(t, tc.want, features)
 	}
@@ -105,12 +106,12 @@ func TestArgvCompatEscapingProperty(t *testing.T) {
 			payload = strings.ReplaceAll(payload, `"`+word+`"`, `"`+argvCompatEscape(word, mask)+`"`)
 			mask = mask>>8 | mask<<56
 		}
-		want := db.MergeEventFeatures(db.CronEventFeature, argvCompatFeature)
-		features, err := db.PayloadRequiredFeatures(kind, payload)
+		want := feddb.MergeEventFeatures(db.CronEventFeature, argvCompatFeature)
+		features, err := feddb.PayloadRequiredFeatures(kind, payload)
 		if err != nil || features != want {
 			ht.Fatalf("escaped payload classified as %q, %v; want %q: %s", features, err, want, payload)
 		}
-		_, features, err = db.FederationEventPayloadWireVersion(kind, jsontext.Value(payload))
+		_, features, err = feddb.FederationEventPayloadWireVersion(kind, jsontext.Value(payload))
 		if err != nil || features != want {
 			ht.Fatalf("outbound escaped payload classified as %q, %v; want %q", features, err, want)
 		}
@@ -125,7 +126,7 @@ func TestArgvCompatOpaqueTextProperty(t *testing.T) {
 		if err != nil {
 			ht.Fatalf("marshal valid Unicode: %v", err)
 		}
-		features, err := db.PayloadRequiredFeatures(kind, string(payload))
+		features, err := feddb.PayloadRequiredFeatures(kind, string(payload))
 		if err != nil || features != db.CronEventFeature {
 			ht.Fatalf("opaque text affected workflow capability: %q, %v", features, err)
 		}
@@ -151,8 +152,8 @@ func TestArgvCompatStepPositionProperty(t *testing.T) {
 			ht.Fatalf("marshal steps: %v", err)
 		}
 		for _, kind := range argvCompatEvents {
-			features, err := db.PayloadRequiredFeatures(kind, string(payload))
-			want := db.MergeEventFeatures(db.CronEventFeature, argvCompatFeature)
+			features, err := feddb.PayloadRequiredFeatures(kind, string(payload))
+			want := feddb.MergeEventFeatures(db.CronEventFeature, argvCompatFeature)
 			if err != nil || features != want {
 				ht.Fatalf("argv at position %d of %d classified as %q, %v", position, len(steps), features, err)
 			}

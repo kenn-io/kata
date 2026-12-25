@@ -7,6 +7,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // addFederationRelayCapacityStatus reports, for each hub project this daemon
@@ -16,7 +17,7 @@ import (
 // never relay are not measured. A failed measurement is reported on that
 // project instead of failing the status response.
 func addFederationRelayCapacityStatus(ctx context.Context, cfg httpd.Config, body *api.FederationStatusBody) error {
-	measurer, ok := cfg.DB.(db.RelayCheckpointMeasurer)
+	measurer, ok := cfg.DB.(feddb.RelayCheckpointMeasurer)
 	if !ok {
 		return nil
 	}

@@ -18,6 +18,7 @@ import (
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/testfix"
 )
 
@@ -267,7 +268,7 @@ func TestDirectSpokePushFlightCoalescing(t *testing.T) {
 		waiterDone := make(chan error, 1)
 		pushPending := DirectSpokePushPending(store, nil)
 		go func() {
-			waiterDone <- pushPending(db.WithFederationPushThrough(ctx, firstEvent.ID), binding, cred)
+			waiterDone <- pushPending(feddb.WithFederationPushThrough(ctx, firstEvent.ID), binding, cred)
 		}()
 
 		// Wait until the targeted claim push has joined the active leader flight
@@ -328,7 +329,7 @@ func TestDirectSpokePushFlightCoalescing(t *testing.T) {
 					RefusedEvents: []api.FederationIngestRefusedEvent{{
 						EventUID: req.Events[0].EventUID,
 						EventID:  req.Events[0].EventID,
-						Code:     db.UnsupportedEventFeaturesCode,
+						Code:     feddb.UnsupportedEventFeaturesCode,
 						Message:  "unrelated event refused",
 					}},
 				})
@@ -373,7 +374,7 @@ func TestDirectSpokePushFlightCoalescing(t *testing.T) {
 		waiterDone := make(chan error, 1)
 		pushPending := DirectSpokePushPending(store, nil)
 		go func() {
-			waiterDone <- pushPending(db.WithFederationPushThrough(ctx, targetEvent.ID), binding, cred)
+			waiterDone <- pushPending(feddb.WithFederationPushThrough(ctx, targetEvent.ID), binding, cred)
 		}()
 		require.NoError(t, WaitDirectPushWaiterForTest(ctx, store.InstanceUID(), binding.ProjectID))
 
@@ -387,7 +388,7 @@ func TestDirectSpokePushFlightCoalescing(t *testing.T) {
 		require.NoError(t, <-waiterDone)
 
 		// Target issue is no longer pending push, while refusedEvent stays unacked.
-		pendingTarget, err := db.PendingFederationMaterializingEventID(ctx, store, project.ID, 0, targetIssue.UID)
+		pendingTarget, err := feddb.PendingFederationMaterializingEventID(ctx, store, project.ID, 0, targetIssue.UID)
 		require.NoError(t, err)
 		require.Zero(t, pendingTarget)
 		pendingEvents, err := store.PendingFederationPushEvents(ctx, project.ID, store.InstanceUID(), 0, 10)

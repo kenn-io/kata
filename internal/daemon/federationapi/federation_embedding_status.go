@@ -7,6 +7,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 )
 
@@ -28,7 +29,7 @@ func addFederationEmbeddingStatus(ctx context.Context, cfg httpd.Config, body *a
 }
 
 func federationEmbeddingStatus(ctx context.Context, cfg httpd.Config, project db.Project) (*api.FederationEmbeddingStatus, error) {
-	if !db.ProjectAttributionVisible(ctx, project.UID) {
+	if !feddb.ProjectAttributionVisible(ctx, project.UID) {
 		return nil, db.ErrNotFound
 	}
 	status := &api.FederationEmbeddingStatus{State: "unconfigured", ArtifactLimit: federationArtifactStatusLimit, Artifacts: []api.FederationEmbeddingArtifactStatus{}}

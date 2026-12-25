@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/federation"
@@ -101,7 +102,7 @@ func TestPendingOfferWaitRestartsAfterSyncDrains(t *testing.T) {
 				return worker
 			}
 
-			first, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: "First episode", Author: "assistant"})
+			first, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: "First episode", Author: "assistant"})
 			require.NoError(t, err)
 			syncRelayMatrixNode(t, relay)
 			retainAtRoot(first)
@@ -118,7 +119,7 @@ func TestPendingOfferWaitRestartsAfterSyncDrains(t *testing.T) {
 			t.Cleanup(federation.SetEmbeddingProducerClockForTest(func() time.Time {
 				return time.Now().Add(federation.EmbeddingProducerPendingArtifactWait + time.Second)
 			}))
-			second, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: "Second episode", Author: "assistant"})
+			second, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: "Second episode", Author: "assistant"})
 			require.NoError(t, err)
 			syncRelayMatrixNode(t, relay)
 			retainAtRoot(second)

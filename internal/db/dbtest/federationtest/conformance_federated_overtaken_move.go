@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func checkFederatedOvertakenMoveSourceLeave(t *testing.T, _ db.Storage, backend dbtest.Backend) error {
@@ -260,7 +261,7 @@ func checkFederatedOvertakenMoveSourceLeave(t *testing.T, _ db.Storage, backend 
 			require.NoError(t, spoke.MaterializeFederatedProject(ctx, local[0].ID))
 			binding, err := spoke.FederationBindingByProject(ctx, local[0].ID)
 			require.NoError(t, err)
-			require.NoError(t, spoke.(db.RelayDisconnectFenceStore).FenceFederationLeave(ctx, local[0].ID))
+			require.NoError(t, spoke.(feddb.RelayDisconnectFenceStore).FenceFederationLeave(ctx, local[0].ID))
 			if !abort {
 				stopped := binding
 				stopped.Enabled, stopped.PushEnabled = false, false
@@ -276,15 +277,15 @@ func checkFederatedOvertakenMoveSourceLeave(t *testing.T, _ db.Storage, backend 
 			_, err = spoke.InsertRemoteEvents(ctx, local[1].ID, []db.RemoteEvent{backEvent})
 			require.NoError(t, err)
 			require.NoError(t, spoke.MaterializeFederatedProject(ctx, local[1].ID))
-			require.NoError(t, spoke.(db.RelayLifecycleStore).ValidateFederationLeave(ctx, local[0].ID))
-			require.ErrorIs(t, spoke.(db.RelayLifecycleStore).ValidateRelayLifecycle(ctx, local[0].ID), db.ErrFederationResetBlockedByPendingPush)
+			require.NoError(t, spoke.(feddb.RelayLifecycleStore).ValidateFederationLeave(ctx, local[0].ID))
+			require.ErrorIs(t, spoke.(feddb.RelayLifecycleStore).ValidateRelayLifecycle(ctx, local[0].ID), db.ErrFederationResetBlockedByPendingPush)
 			if abort {
 				_, err = spoke.UpsertFederationBinding(ctx, binding)
 				require.NoError(t, err)
-				require.ErrorIs(t, spoke.(db.RelayLifecycleStore).ValidateFederationLeave(ctx, local[0].ID), db.ErrFederationResetBlockedByPendingPush)
+				require.ErrorIs(t, spoke.(feddb.RelayLifecycleStore).ValidateFederationLeave(ctx, local[0].ID), db.ErrFederationResetBlockedByPendingPush)
 				return
 			}
-			require.NoError(t, spoke.(db.RelayDisconnectFenceStore).FenceFederationLeave(ctx, local[0].ID))
+			require.NoError(t, spoke.(feddb.RelayDisconnectFenceStore).FenceFederationLeave(ctx, local[0].ID))
 			stopped, err := spoke.FederationBindingByProject(ctx, local[0].ID)
 			require.NoError(t, err)
 			require.False(t, stopped.Enabled)
@@ -374,7 +375,7 @@ func checkFederatedOvertakenMoveSourceLeave(t *testing.T, _ db.Storage, backend 
 				require.ErrorIs(t, err, db.ErrFederationResetBlockedByPendingPush)
 				_, err = f.spoke.ReplaceFederationBoundActorWhenSettled(ctx, f.local[0].ID, f.spoke.InstanceUID(), "worker", "other-worker")
 				require.ErrorIs(t, err, db.ErrFederationResetBlockedByPendingPush)
-				require.ErrorIs(t, f.spoke.(db.RelayDisconnectFenceStore).FenceRelayDisconnect(ctx, f.local[0].ID), db.ErrFederationResetBlockedByPendingPush)
+				require.ErrorIs(t, f.spoke.(feddb.RelayDisconnectFenceStore).FenceRelayDisconnect(ctx, f.local[0].ID), db.ErrFederationResetBlockedByPendingPush)
 				return
 			}
 			_, err := f.spoke.LeaveFederationReplica(ctx, f.local[0].ID)

@@ -27,6 +27,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/testenv"
@@ -1530,13 +1531,13 @@ func TestFederationStatusHistoryStartsAt(t *testing.T) {
 					ProjectName: spoke.Name, Type: "project.renamed", Actor: "tester",
 					Payload: jsontext.Value(`{}`), HLCPhysicalMS: first.Add(-time.Hour).UnixMilli(),
 				}, first.Add(-time.Hour))
-				insert(db.RemoteEventFromStored(events[0]), first)
+				insert(feddb.RemoteEventFromStored(events[0]), first)
 			}
 			if tc.reset {
 				require.NoError(t, env.DB.ResetFederatedProject(ctx, spoke.ID, 20, 19))
 			}
 			if tc.second {
-				insert(db.RemoteEventFromStored(events[1]), next)
+				insert(feddb.RemoteEventFromStored(events[1]), next)
 			}
 			var got api.FederationStatusBody
 			daemontest.EnvGetJSON(t, env, "/api/v1/federation/status", &got)
@@ -2952,20 +2953,20 @@ func TestFederationPullRequiresZonedDateFeature(t *testing.T) {
 	})
 	require.NoError(t, err)
 	headers := daemontest.Bearer(created.Token)
-	headers[db.EventFeaturesHeader] = db.IssueDateZoneEventFeature
+	headers[feddb.EventFeaturesHeader] = feddb.IssueDateZoneEventFeature
 	path := daemontest.ProjectPath(project.ID) + "/federation/events?after_id=0&limit=100"
 	first, firstRaw := daemontest.EnvDoRaw(t, env, http.MethodGet, daemontest.ProjectPath(project.ID)+"/federation/events?after_id=0&limit=1", nil, daemontest.Bearer(created.Token))
 	require.Equal(t, http.StatusOK, first.StatusCode, string(firstRaw))
-	assert.Empty(t, first.Header.Get(db.RequiredEventFeaturesHeader))
+	assert.Empty(t, first.Header.Get(feddb.RequiredEventFeaturesHeader))
 	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, daemontest.Bearer(created.Token))
 	require.Equal(t, http.StatusConflict, resp.StatusCode, string(raw))
 	assert.Contains(t, string(raw), "unsupported_event_features")
-	assert.Contains(t, string(raw), db.IssueDateZoneEventFeature)
+	assert.Contains(t, string(raw), feddb.IssueDateZoneEventFeature)
 	assert.NotContains(t, string(raw), "2026-09-02[Europe/Paris]")
 
 	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodGet, path, nil, headers)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
-	assert.Contains(t, resp.Header.Get(db.RequiredEventFeaturesHeader), db.IssueDateZoneEventFeature)
+	assert.Contains(t, resp.Header.Get(feddb.RequiredEventFeaturesHeader), feddb.IssueDateZoneEventFeature)
 	assert.Contains(t, string(raw), "2026-09-02[Europe/Paris]")
 }
 
@@ -3717,7 +3718,7 @@ func TestLeaveFederationReplicaRouteAbortReleasesPreparedLeave(t *testing.T) {
 	})
 	require.NoError(t, err, "writes must resume after the hub revoke fails and the leave is aborted")
 	page, err := env.DB.ReadFederation(t.Context(), db.FederationReadParams{
-		ProjectID: project.ID, AfterID: binding.PushCursorEventID, Limit: 100, Features: db.SupportedEventFeatures,
+		ProjectID: project.ID, AfterID: binding.PushCursorEventID, Limit: 100, Features: feddb.SupportedEventFeatures,
 	})
 	require.NoError(t, err)
 	foundPushEvent := false

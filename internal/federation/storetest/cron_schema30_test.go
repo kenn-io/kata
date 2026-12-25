@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -99,7 +100,7 @@ func TestCronSchema30ExecutableCompatibility(t *testing.T) {
 	var oldPolls atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handler.ServeHTTP(w, r)
-		if strings.HasSuffix(r.URL.Path, "/federation/events") && r.Header.Get(db.EventFeaturesHeader) == "" {
+		if strings.HasSuffix(r.URL.Path, "/federation/events") && r.Header.Get(feddb.EventFeaturesHeader) == "" {
 			oldPolls.Add(1)
 		}
 	}))

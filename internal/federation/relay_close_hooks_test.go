@@ -9,6 +9,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation"
 )
 
@@ -24,11 +25,11 @@ func TestRelayLateEnrollmentCloseHooks(t *testing.T) {
 	require.NoError(t, err)
 	grant, err := root.Store.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{SpokeInstanceUID: source.InstanceUID(), ProjectID: &root.Project.ID, Capabilities: "pull,push", Actor: "tester", AllowAdoptionSnapshotAuthors: true})
 	require.NoError(t, err)
-	adopted, err := source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project.ID, HubURL: root.HTTP.URL, HubProjectID: root.Project.ID, HubProjectUID: root.Project.UID, HubEventFeatures: db.SupportedEventFeatures, ReplayHorizonEventID: 1, Actor: "tester"})
+	adopted, err := source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project.ID, HubURL: root.HTTP.URL, HubProjectID: root.Project.ID, HubProjectUID: root.Project.UID, HubEventFeatures: feddb.SupportedEventFeatures, ReplayHorizonEventID: 1, Actor: "tester"})
 	require.NoError(t, err)
 	require.NoError(t, federation.SyncFederationOnce(ctx, source, adopted.Binding, config.FederationCredential{HubURL: root.HTTP.URL, HubProjectID: root.Project.ID, Token: grant.Token}))
 
-	write := db.WithRootAttribution(ctx, root.Signer, root.Account)
+	write := feddb.WithRootAttribution(ctx, root.Signer, root.Account)
 	current, _, err := root.Store.CreateIssue(write, db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Current", Author: "tester"})
 	require.NoError(t, err)
 	_, ordinary, _, err := root.Store.CloseIssue(write, current.ID, "done", "tester", "Verified", []db.Evidence{{Type: "commit", SHA: "def1234"}})

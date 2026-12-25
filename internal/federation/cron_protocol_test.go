@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation"
 )
 
@@ -17,7 +18,7 @@ func TestCronClientRejectsUnknownRequirementsBeforeReset(t *testing.T) {
 	for _, required := range []string{"future_v2", "cron_notify_children_v1"} {
 		t.Run(required, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				require.Equal(t, db.SupportedEventFeatures, r.Header.Get(db.EventFeaturesHeader))
+				require.Equal(t, feddb.SupportedEventFeatures, r.Header.Get(feddb.EventFeaturesHeader))
 				w.Header().Set("Content-Type", "application/json")
 				w.Header().Set("X-Kata-Required-Event-Features", required)
 				_, _ = w.Write([]byte(`{"reset_required":true,"reset_after_id":90,"next_after_id":90,"events":[]}`))
@@ -89,7 +90,7 @@ func TestPublicationRequiresEventFeatures(t *testing.T) {
 			posts := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
-				w.Header().Set(db.EventFeaturesHeader, db.CronEventFeature)
+				w.Header().Set(feddb.EventFeaturesHeader, db.CronEventFeature)
 				if r.Method == http.MethodPost {
 					posts++
 					_, _ = w.Write([]byte(`{"accepted":2,"push_cursor_event_id":2}`))

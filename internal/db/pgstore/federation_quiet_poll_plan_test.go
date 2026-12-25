@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 )
 
@@ -86,7 +87,7 @@ FROM generate_series(1, $6::int) AS n(x)`, offset, store.InstanceUID(), busy.ID,
 	for {
 		out, err := store.ReadFederation(ctx, db.FederationReadParams{
 			ProjectID: quiet.ID,
-			Features:  db.SupportedEventFeatures,
+			Features:  feddb.SupportedEventFeatures,
 			AfterID:   cursor,
 			Limit:     1000,
 		})
@@ -192,7 +193,7 @@ func TestQuietFederationPollPlan(t *testing.T) {
 			store, quiet, cursor, maxID := seedQuietPollPlanStore(t, tc.quietIssues, tc.priorUnrelated, tc.gapUnrelated)
 			in := db.FederationReadParams{
 				ProjectID: quiet.ID,
-				Features:  db.SupportedEventFeatures,
+				Features:  feddb.SupportedEventFeatures,
 				AfterID:   cursor,
 				Limit:     1000,
 			}
@@ -203,7 +204,7 @@ func TestQuietFederationPollPlan(t *testing.T) {
 					require.NoError(t, err)
 				}
 				capture := &quietPollQueryCapture{store: store}
-				out, ok, err := db.QuietFederationPoll(ctx, capture, in, true)
+				out, ok, err := feddb.QuietFederationPoll(ctx, capture, in, true)
 				require.NoError(t, err)
 				require.True(t, ok, "quiet poll should take the fast path")
 				require.Empty(t, out.Events)
@@ -252,7 +253,7 @@ func TestResumedFederationPollPlan(t *testing.T) {
 	store, quiet, cursor, maxID := seedQuietPollPlanStore(t, quietIssues, 0, unrelatedGap)
 	in := db.FederationReadParams{
 		ProjectID: quiet.ID,
-		Features:  db.SupportedEventFeatures,
+		Features:  feddb.SupportedEventFeatures,
 		AfterID:   cursor,
 		Limit:     1000,
 	}
@@ -270,7 +271,7 @@ func TestResumedFederationPollPlan(t *testing.T) {
 			require.NoError(t, err)
 		}
 		capture := &quietPollQueryCapture{store: store}
-		out, ok, err := db.QuietFederationPoll(ctx, capture, in, true)
+		out, ok, err := feddb.QuietFederationPoll(ctx, capture, in, true)
 		require.NoError(t, err)
 		require.True(t, ok, "resumed empty poll should stay on QuietFederationPoll")
 		require.Empty(t, out.Events)

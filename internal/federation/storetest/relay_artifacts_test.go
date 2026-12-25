@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federation/federationtest"
@@ -60,7 +61,7 @@ func TestRelayArtifactsThroughShortURLProxy(t *testing.T) {
 			federationtest.EnrollRelayMatrixReplica(t, root, replica, "replica", true)
 			federationtest.SyncRelayMatrixNode(t, replica)
 			retain := func(i int) embedding.EmbeddingArtifact {
-				issue, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: fmt.Sprintf("Search item %d", i), Author: root.Account})
+				issue, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: fmt.Sprintf("Search item %d", i), Author: root.Account})
 				require.NoError(t, err)
 				artifact := relayBackupArtifact(t, root, issue)
 				durable, err := root.Store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artifact)
@@ -148,7 +149,7 @@ func TestArtifactManifestRetryAndRevocation(t *testing.T) {
 						require.NoError(t, err)
 						require.Len(t, grants, 1)
 						if mode == "self_revoke_before_download" {
-							revoker, ok := root.Store.(db.RelaySelfRevoker)
+							revoker, ok := root.Store.(feddb.RelaySelfRevoker)
 							require.True(t, ok)
 							require.NoError(t, revoker.RevokeOwnRelayEnrollment(ctx, personal.Credential.Token, project.ID, personal.Store.InstanceUID()))
 						} else {
@@ -175,7 +176,7 @@ func TestArtifactManifestRetryAndRevocation(t *testing.T) {
 				t.Cleanup(proxy.Close)
 				root.HTTP = proxy
 				federationtest.EnrollRelayMatrixReplica(t, root, personal, "artifact-fault-replica", true)
-				issue, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: "Artifact fault recovery", Author: "source-assistant"})
+				issue, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: "Artifact fault recovery", Author: "source-assistant"})
 				require.NoError(t, err)
 				federationtest.SyncRelayMatrixNode(t, personal)
 				producer := personal
@@ -260,7 +261,7 @@ func TestArtifactManifestTransfer(t *testing.T) {
 			t.Cleanup(proxy.Close)
 			root.HTTP = proxy
 			federationtest.EnrollRelayMatrixReplica(t, root, personal, "artifact-replica", true)
-			issue, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: "Shared original vectors", Body: strings.Repeat("界", 2100), Author: "source-assistant"})
+			issue, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: "Shared original vectors", Body: strings.Repeat("界", 2100), Author: "source-assistant"})
 			require.NoError(t, err)
 			federationtest.SyncRelayMatrixNode(t, personal)
 			identity := embedding.ArtifactIdentity{ProjectUID: project.UID, IssueUID: issue.UID, ProducerInstanceUID: root.Store.InstanceUID(), Provider: "openai-compatible", Model: "example-model", Dimensions: 2, InputType: "none", Normalization: "none", Preprocessing: "kata.issue/v2", RecipeVersion: 2, SplitMaxRunes: 2000, SplitOverlap: 200, RecipeFingerprint: strings.Repeat("a", 64)}

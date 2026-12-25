@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation/federationtest"
 )
 
@@ -33,7 +34,7 @@ func relayResetHierarchy(t *testing.T, backend string) (root, relay, device *fed
 
 func createRootIssue(t *testing.T, root *federationtest.RelayMatrixNode, title string) db.Issue {
 	t.Helper()
-	issue, _, err := root.Store.CreateIssue(db.WithRootAttribution(t.Context(), root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Author: "source-agent", Title: title})
+	issue, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(t.Context(), root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Author: "source-agent", Title: title})
 	require.NoError(t, err)
 	return issue
 }
@@ -77,7 +78,7 @@ func TestRelayRootResetKeepsDownstreamHierarchy(t *testing.T) {
 			requireRootIssueSet(t, relay, root.Project.UID, pin, []db.Issue{kept}, []db.Issue{purged})
 			deviceBinding, err := device.Store.FederationBindingByProject(t.Context(), device.Project.ID)
 			require.NoError(t, err)
-			bootstrap := relay.Store.(db.RelayResetBootstrapStore)
+			bootstrap := relay.Store.(feddb.RelayResetBootstrapStore)
 			required, err := bootstrap.RelayEnrollmentNeedsReset(t.Context(), deviceBinding.RelayConfig.BindingUID)
 			require.NoError(t, err)
 			require.True(t, required, "the relay advertises the forwarded reset to its downstream")

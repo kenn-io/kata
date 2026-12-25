@@ -20,6 +20,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/testfix"
 )
 
@@ -62,10 +63,10 @@ func TestRelayReceiptRevisionOfferRequiresFeature(t *testing.T) {
 		status, _, raw = f.Request(t, http.MethodGet, path, "", nil, headers)
 		require.Equal(t, http.StatusConflict, status, string(raw))
 		require.Contains(t, string(raw), "unsupported_event_features")
-		headers[db.EventFeaturesHeader] = "relay_receipt_revision_v1"
+		headers[feddb.EventFeaturesHeader] = "relay_receipt_revision_v1"
 		status, responseHeaders, raw := f.Request(t, http.MethodGet, path, "", nil, headers)
 		require.Equal(t, http.StatusOK, status, string(raw))
-		require.Contains(t, responseHeaders.Get(db.RequiredEventFeaturesHeader), "relay_receipt_revision_v1")
+		require.Contains(t, responseHeaders.Get(feddb.RequiredEventFeaturesHeader), "relay_receipt_revision_v1")
 	})
 }
 
@@ -281,9 +282,9 @@ func TestRelayHTTPTransportPrefixAndRevocation(t *testing.T) {
 		require.NoError(t, json.Unmarshal(raw, &offer))
 		require.Empty(t, offer.Envelopes)
 		event := daemontest.FederationRemoteIssueCreatedEvent(t, f.Private, "00000000000000000000000007")
-		body, err := db.EncodeRelaySourceEvent(event)
+		body, err := feddb.EncodeRelaySourceEvent(event)
 		require.NoError(t, err)
-		envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: 1, BindingUID: grant.Enrollment.RelayBindingUID, ProjectUID: f.Private.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: grant.Enrollment.SpokeInstanceUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: 15, Stream: db.RelayStreamEvent, Path: []string{event.OriginInstanceUID, grant.Enrollment.SpokeInstanceUID}, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body})
+		envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: 1, BindingUID: grant.Enrollment.RelayBindingUID, ProjectUID: f.Private.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: grant.Enrollment.SpokeInstanceUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: 15, Stream: db.RelayStreamEvent, Path: []string{event.OriginInstanceUID, grant.Enrollment.SpokeInstanceUID}, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body})
 		require.NoError(t, err)
 		batch := db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: []db.RelayEnvelope{envelope}}
 		status, _, raw = f.Request(t, http.MethodPost, base+":accept", "", batch, headers)
@@ -354,9 +355,9 @@ func TestRelayHTTPPublishesAcceptedEventsAfterCommitWithoutLookup(t *testing.T) 
 
 		const peer = "00000000000000000000000007"
 		event := daemontest.FederationRemoteIssueCreatedEvent(t, f.Private, peer)
-		body, err := db.EncodeRelaySourceEvent(event)
+		body, err := feddb.EncodeRelaySourceEvent(event)
 		require.NoError(t, err)
-		envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{
+		envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{
 			Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID,
 			ProjectUID: f.Private.UID, AuthorityUID: store.InstanceUID(),
 			SenderInstanceUID: grant.Enrollment.SpokeInstanceUID, ReceiverInstanceUID: store.InstanceUID(),

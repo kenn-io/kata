@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -127,11 +128,11 @@ func checkFederatedMoveAuthoringGates(t *testing.T, store db.Storage, backend db
 				destination = replica
 			}
 		}
-		page, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: target.ID, Limit: 100, Features: db.SupportedEventFeatures})
+		page, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: target.ID, Limit: 100, Features: feddb.SupportedEventFeatures})
 		require.NoError(t, err)
 		remote := make([]db.RemoteEvent, len(page.Events))
 		for i, event := range page.Events {
-			remote[i] = db.RemoteEventFromStored(event)
+			remote[i] = feddb.RemoteEventFromStored(event)
 		}
 		_, err = spoke.InsertRemoteEvents(ctx, destination.ID, remote)
 		require.NoError(t, err, "hub-authorized history is independent of local per-project accounts")

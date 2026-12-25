@@ -8,6 +8,7 @@ import (
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/httpurl"
 )
@@ -33,12 +34,12 @@ func (p *directPush) push(ctx context.Context, binding *db.FederationBinding, cr
 	}
 	p.active[binding.ProjectID] = true
 	defer delete(p.active, binding.ProjectID)
-	baseThrough := db.FederationPushThrough(ctx)
+	baseThrough := feddb.FederationPushThrough(ctx)
 	pushThrough := func(through int64) error {
 		before := binding.PushCursorEventID
 		pushCtx := ctx
 		if through > 0 {
-			pushCtx = db.WithFederationPushThrough(ctx, through)
+			pushCtx = feddb.WithFederationPushThrough(ctx, through)
 		}
 		client, err := NewClient(pushCtx, credential.HubURL, credential.Token, clientpkg.Opts{AllowInsecure: credential.AllowInsecure, FederationSigning: credential.Signing})
 		if err != nil {
@@ -91,7 +92,7 @@ func (p *directPush) commitMovePrefix(
 	binding *db.FederationBinding,
 	pushThrough func(through int64) error,
 ) (bool, error) {
-	through := db.FederationPushThrough(ctx)
+	through := feddb.FederationPushThrough(ctx)
 	pending, err := p.store.PendingFederationPushEvents(ctx, binding.ProjectID, p.store.InstanceUID(), binding.PushCursorEventID, federationPushPageLimit)
 	if err != nil {
 		return false, err
@@ -164,7 +165,7 @@ func isOnlyMovePushRefusal(err error) bool {
 // context's target when it has one. Moves from one source share a single push
 // through the latest pending event any of them needs.
 func (p *directPush) deliverMoveSources(ctx context.Context, destination db.FederationBinding) error {
-	through := db.FederationPushThrough(ctx)
+	through := feddb.FederationPushThrough(ctx)
 	pending, err := p.store.PendingFederationPushEvents(ctx, destination.ProjectID, p.store.InstanceUID(), destination.PushCursorEventID, federationPushPageLimit)
 	if err != nil {
 		return err
@@ -232,7 +233,7 @@ func (p *directPush) deliverSource(ctx context.Context, destination db.Federatio
 	}
 	var target int64
 	for _, issueUID := range issueUIDs {
-		id, err := db.PendingFederationMoveSourceEventID(ctx, p.store, source.ProjectID, source.PushCursorEventID, issueUID)
+		id, err := feddb.PendingFederationMoveSourceEventID(ctx, p.store, source.ProjectID, source.PushCursorEventID, issueUID)
 		if err != nil {
 			return err
 		}
@@ -241,7 +242,7 @@ func (p *directPush) deliverSource(ctx context.Context, destination db.Federatio
 	if target == 0 {
 		return nil
 	}
-	return p.push(db.WithFederationPushThrough(ctx, target), &source, config.FederationTransportCredential(source.HubURL, source.HubProjectID, source.AllowInsecure, credential))
+	return p.push(feddb.WithFederationPushThrough(ctx, target), &source, config.FederationTransportCredential(source.HubURL, source.HubProjectID, source.AllowInsecure, credential))
 }
 
 // sameOriginSourceCredential admits a source whose binding and stored credential

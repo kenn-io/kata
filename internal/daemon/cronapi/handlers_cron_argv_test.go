@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -153,9 +154,9 @@ func TestCronWorkflowArgvSpokeAdmission(t *testing.T) {
 		wantStatus  int
 		wantCode    string
 	}{
-		{"compatible direct hub", db.SupportedEventFeatures, true, http.StatusCreated, ""},
-		{"old hub without argv", db.MergeEventFeatures(db.CronEventFeature, db.CronRunSummaryV2Feature, db.CronRunSessionsEventFeature), true, http.StatusConflict, "unsupported_event_features"},
-		{"push disabled spoke", db.SupportedEventFeatures, false, http.StatusConflict, "federated_read_only"},
+		{"compatible direct hub", feddb.SupportedEventFeatures, true, http.StatusCreated, ""},
+		{"old hub without argv", feddb.MergeEventFeatures(db.CronEventFeature, feddb.CronRunSummaryV2Feature, feddb.CronRunSessionsEventFeature), true, http.StatusConflict, "unsupported_event_features"},
+		{"push disabled spoke", feddb.SupportedEventFeatures, false, http.StatusConflict, "federated_read_only"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			credStore := daemontest.NewReplicaCredentialStore()
@@ -166,7 +167,7 @@ func TestCronWorkflowArgvSpokeAdmission(t *testing.T) {
 			project := daemontest.SeedProject(t, env, "spoke-project")
 			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
-				w.Header().Set(db.EventFeaturesHeader, tc.hubFeatures)
+				w.Header().Set(feddb.EventFeaturesHeader, tc.hubFeatures)
 				_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q,"replay_horizon_event_id":1,"baseline_through_event_id":1}`, project.UID)
 			}))
 			t.Cleanup(hub.Close)
@@ -230,7 +231,7 @@ func TestAdoptionAndRejoinPreflightWithArgvWorkflow(t *testing.T) {
 		require.NoError(t, err)
 
 		hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set(db.EventFeaturesHeader, db.MergeEventFeatures(db.CronEventFeature, db.CronRunSessionsEventFeature))
+			w.Header().Set(feddb.EventFeaturesHeader, feddb.MergeEventFeatures(db.CronEventFeature, feddb.CronRunSessionsEventFeature))
 			_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, daemontest.ReplicaHubProjectUID)
 		}))
 		t.Cleanup(hub.Close)
@@ -241,7 +242,7 @@ func TestAdoptionAndRejoinPreflightWithArgvWorkflow(t *testing.T) {
 		}
 		_, err = replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
 		require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-		require.Contains(t, err.Error(), db.CronWorkflowArgvEventFeature)
+		require.Contains(t, err.Error(), feddb.CronWorkflowArgvEventFeature)
 		current, err := store.ProjectByID(t.Context(), project.ID)
 		require.NoError(t, err)
 		require.Equal(t, daemontest.ReplicaLocalProjectUID, current.UID)
@@ -257,7 +258,7 @@ func TestAdoptionAndRejoinPreflightWithArgvWorkflow(t *testing.T) {
 		require.NoError(t, err)
 
 		hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
+			w.Header().Set(feddb.EventFeaturesHeader, feddb.SupportedEventFeatures)
 			_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, daemontest.ReplicaHubProjectUID)
 		}))
 		t.Cleanup(hub.Close)
@@ -281,7 +282,7 @@ func TestAdoptionAndRejoinPreflightWithArgvWorkflow(t *testing.T) {
 		require.NoError(t, err)
 
 		hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set(db.EventFeaturesHeader, db.MergeEventFeatures(db.CronEventFeature, db.CronRunSessionsEventFeature))
+			w.Header().Set(feddb.EventFeaturesHeader, feddb.MergeEventFeatures(db.CronEventFeature, feddb.CronRunSessionsEventFeature))
 			_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, daemontest.ReplicaHubProjectUID)
 		}))
 		t.Cleanup(hub.Close)
@@ -294,7 +295,7 @@ func TestAdoptionAndRejoinPreflightWithArgvWorkflow(t *testing.T) {
 		}
 		_, err = replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
 		require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-		require.Contains(t, err.Error(), db.CronWorkflowArgvEventFeature)
+		require.Contains(t, err.Error(), feddb.CronWorkflowArgvEventFeature)
 		_, err = store.FederationBindingByProject(t.Context(), project.ID)
 		require.ErrorIs(t, err, db.ErrNotFound)
 	})

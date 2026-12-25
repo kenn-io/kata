@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -35,12 +36,12 @@ func RunRelayUnrelatedCheckpointCache(t *testing.T, backend Backend) {
 				grants[i] = grant.Enrollment
 			}
 			if retained {
-				checkpoint, err := store.(db.RelayResetStore).CreateRelayReset(ctx, grants[0].RelayBindingUID, fixtures[0].Signer)
+				checkpoint, err := store.(feddb.RelayResetStore).CreateRelayReset(ctx, grants[0].RelayBindingUID, fixtures[0].Signer)
 				require.NoError(t, err)
-				_, err = store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, checkpoint.Translation.Authority.Epoch), grants[0].RelayBindingUID, db.RelayStreamEvent, 100)
+				_, err = store.PendingRelayDeliveries(feddb.WithRelayRequestedEpoch(ctx, checkpoint.Translation.Authority.Epoch), grants[0].RelayBindingUID, db.RelayStreamEvent, 100)
 				require.NoError(t, err)
 			}
-			bootstrap := store.(db.RelayResetBootstrapStore)
+			bootstrap := store.(feddb.RelayResetBootstrapStore)
 			cached, err := bootstrap.RelayEnrollmentNeedsReset(ctx, grants[0].RelayBindingUID)
 			require.NoError(t, err)
 			require.False(t, cached)
@@ -48,11 +49,11 @@ func RunRelayUnrelatedCheckpointCache(t *testing.T, backend Backend) {
 			defer backend.InstallRelayHistoryFullScanObserver(store, func() { fullScans++ })()
 
 			// This already-federated project has no checkpoint for its binding.
-			_, err = store.(db.RelayResetStore).CreateRelayReset(ctx, grants[1].RelayBindingUID, fixtures[1].Signer)
+			_, err = store.(feddb.RelayResetStore).CreateRelayReset(ctx, grants[1].RelayBindingUID, fixtures[1].Signer)
 			require.NoError(t, err)
 			cached, err = bootstrap.RelayEnrollmentNeedsReset(ctx, grants[0].RelayBindingUID)
 			require.NoError(t, err)
-			fresh, err := backend.OpenSame(t, store).(db.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, grants[0].RelayBindingUID)
+			fresh, err := backend.OpenSame(t, store).(feddb.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, grants[0].RelayBindingUID)
 			require.NoError(t, err)
 			require.False(t, fresh)
 			require.Equal(t, fresh, cached, "checkpoint capture elsewhere preserves the reset decision")

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func checkExpiredAssignmentFederationReplay(t *testing.T, hub db.Storage, backend dbtest.Backend) error {
@@ -30,7 +31,7 @@ func checkExpiredAssignmentFederationReplay(t *testing.T, hub db.Storage, backen
 	_, err = spoke.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: local.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: project.ID, HubProjectUID: project.UID, Enabled: true, PushEnabled: true, Actor: "worker"})
 	require.NoError(t, err)
 	pull := func(after int64) int64 {
-		page, err := hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: after, Limit: 100, Features: db.SupportedEventFeatures})
+		page, err := hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: after, Limit: 100, Features: feddb.SupportedEventFeatures})
 		require.NoError(t, err)
 		var events []db.RemoteEvent
 		for _, event := range page.Events {

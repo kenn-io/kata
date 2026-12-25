@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/mcpevent"
 )
 
@@ -279,7 +280,7 @@ func (s *Store) importReplayRecord(
 		_, err := tx.ExecContext(ctx, `INSERT INTO federation_root_keys(project_uid,authority_uid,key_id,public_key,active) VALUES($1,$2,$3,$4,$5)`, rec.ProjectUID, rec.AuthorityUID, rec.KeyID, base64.StdEncoding.EncodeToString(rec.PublicKey), active)
 		return replayLinkInserted, err
 	case *db.AttributionReceipt:
-		return replayLinkInserted, persistReceiptTx(db.WithRelayStateCapture(ctx), tx, *rec, nil, false)
+		return replayLinkInserted, persistReceiptTx(feddb.WithRelayStateCapture(ctx), tx, *rec, nil, false)
 	case *db.EntityProvenance:
 		_, err := tx.ExecContext(ctx, `INSERT INTO federation_entity_provenance(project_uid,kind,entity_uid,event_uid) VALUES($1,$2,$3,$4)`, rec.ProjectUID, rec.Kind, rec.EntityUID, rec.EventUID)
 		return replayLinkInserted, err

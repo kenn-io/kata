@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
@@ -149,7 +150,7 @@ func seedRotatedCheckpointAfterCompaction(t *testing.T, store *sqlitestore.Store
 	signer := db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}
 	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Historical legacy issue", Author: "legacy-author"})
 	require.NoError(t, err)
-	_, _, err = store.CreateIssue(db.WithRootAttribution(ctx, signer, "company-member"), db.CreateIssueParams{ProjectID: project.ID, Title: "Current title", Author: "source-assistant"})
+	_, _, err = store.CreateIssue(feddb.WithRootAttribution(ctx, signer, "company-member"), db.CreateIssueParams{ProjectID: project.ID, Title: "Current title", Author: "source-assistant"})
 	require.NoError(t, err)
 	parent, _, err := store.CreateAPIToken(ctx, db.CreateAPITokenParams{
 		Actor: "company-member", AdminActor: "admin",
@@ -180,7 +181,7 @@ func seedRotatedCheckpointAfterCompaction(t *testing.T, store *sqlitestore.Store
 	nextPublic, _, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
 	next := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), KeyID: db.RootPublicKeyID(nextPublic), PublicKey: nextPublic}
-	transition, err := db.SignRootKeyTransition(pin, next, private)
+	transition, err := feddb.SignRootKeyTransition(pin, next, private)
 	require.NoError(t, err)
 	require.NoError(t, store.RotateRootAuthority(ctx, transition))
 	return project

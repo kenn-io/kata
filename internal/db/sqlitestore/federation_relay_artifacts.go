@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 )
 
@@ -17,7 +18,7 @@ import (
 // A durable hit after a miss is retained, but cannot skip that pending offer.
 func (d *Store) acceptRelayArtifacts(ctx context.Context, bindingUID string, batch db.RelayBatch) (db.RelayAcceptance, error) {
 	if len(batch.Envelopes) > 0 {
-		ctx = db.WithRelayRequestedEpoch(ctx, batch.Envelopes[0].Epoch)
+		ctx = feddb.WithRelayRequestedEpoch(ctx, batch.Envelopes[0].Epoch)
 	}
 	if batch.After < 0 || len(batch.Envelopes) > 32 || len(batch.Artifacts) > len(batch.Envelopes) {
 		return db.RelayAcceptance{}, db.ErrFederationIngestValidation
@@ -31,9 +32,9 @@ func (d *Store) acceptRelayArtifacts(ctx context.Context, bindingUID string, bat
 		}
 		var projectUID string
 		if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=? AND deleted_at IS NULL`, *grant.ProjectID).Scan(&projectUID); err != nil {
-			return db.RelayProjectLookupError(err)
+			return feddb.RelayProjectLookupError(err)
 		}
-		if !db.ProjectAttributionVisible(ctx, projectUID) {
+		if !feddb.ProjectAttributionVisible(ctx, projectUID) {
 			return db.ErrNotFound
 		}
 		pin, err := rootPinTx(ctx, tx, projectUID, "")
@@ -131,7 +132,7 @@ func (d *Store) acceptRelayArtifacts(ctx context.Context, bindingUID string, bat
 				if !reflect.DeepEqual(artifact.Manifest(), manifest) {
 					return db.ErrFederationIngestValidation
 				}
-				ingressCtx := db.WithRelayArtifactSourceUID(db.WithRelayForwardPath(ctx, append(slices.Clone(envelope.Path), d.instanceUID)), envelope.SourceUID)
+				ingressCtx := feddb.WithRelayArtifactSourceUID(feddb.WithRelayForwardPath(ctx, append(slices.Clone(envelope.Path), d.instanceUID)), envelope.SourceUID)
 				if !retired {
 					durable, err = d.retainEmbeddingArtifactTx(ingressCtx, tx, artifact, true)
 				}
@@ -149,7 +150,7 @@ func (d *Store) acceptRelayArtifacts(ctx context.Context, bindingUID string, bat
 					}
 					// Reuse exact retained bytes under the same live issue/project
 					// fence. Staging becomes durable only after content exists.
-					ingressCtx := db.WithRelayArtifactSourceUID(db.WithRelayForwardPath(ctx, append(slices.Clone(envelope.Path), d.instanceUID)), envelope.SourceUID)
+					ingressCtx := feddb.WithRelayArtifactSourceUID(feddb.WithRelayForwardPath(ctx, append(slices.Clone(envelope.Path), d.instanceUID)), envelope.SourceUID)
 					durable, err = d.retainEmbeddingArtifactTx(ingressCtx, tx, artifact, true)
 					if err != nil && !errors.Is(err, db.ErrEmbeddingArtifactMiss) {
 						return err

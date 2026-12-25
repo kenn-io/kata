@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/uid"
@@ -106,7 +107,7 @@ func RunArtifactManifestAcknowledgedPrefix(t *testing.T, store db.Storage) {
 	for i, sequence := range []int64{7, 13, 21} {
 		body, err := json.Marshal(sets[i].Manifest())
 		require.NoError(t, err)
-		envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID, ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: grant.Enrollment.SpokeInstanceUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: grant.Enrollment.RelayResetEpoch, Sequence: sequence, Stream: db.RelayStreamArtifact, Path: []string{grant.Enrollment.SpokeInstanceUID}, SourceUID: sets[i].Digest, SourceHash: sets[i].Digest, Body: body})
+		envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID, ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: grant.Enrollment.SpokeInstanceUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: grant.Enrollment.RelayResetEpoch, Sequence: sequence, Stream: db.RelayStreamArtifact, Path: []string{grant.Enrollment.SpokeInstanceUID}, SourceUID: sets[i].Digest, SourceHash: sets[i].Digest, Body: body})
 		require.NoError(t, err)
 		batch.Envelopes = append(batch.Envelopes, envelope)
 	}
@@ -131,7 +132,7 @@ func RunArtifactManifestAcknowledgedPrefix(t *testing.T, store db.Storage) {
 	original := batch.Envelopes[2]
 	broken := original
 	broken.Body = []byte(`{"invalid":"manifest"}`)
-	broken, err = db.SealRelayEnvelope(broken)
+	broken, err = feddb.SealRelayEnvelope(broken)
 	require.NoError(t, err)
 	batch.Envelopes[2] = broken
 	_, err = store.AcceptRelayDeliveries(ctx, grant.Enrollment.RelayBindingUID, batch)
@@ -151,7 +152,7 @@ func RunArtifactManifestAcknowledgedPrefix(t *testing.T, store db.Storage) {
 	require.Empty(t, accepted.MissingDigests)
 	duplicateSource := batch.Envelopes[0]
 	duplicateSource.Sequence = 30
-	duplicateSource, err = db.SealRelayEnvelope(duplicateSource)
+	duplicateSource, err = feddb.SealRelayEnvelope(duplicateSource)
 	require.NoError(t, err)
 	_, err = store.AcceptRelayDeliveries(ctx, grant.Enrollment.RelayBindingUID, db.RelayBatch{
 		Stream: db.RelayStreamArtifact, After: 21, Envelopes: []db.RelayEnvelope{duplicateSource},
@@ -195,7 +196,7 @@ func RunArtifactManifestStaging(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	body, err := json.Marshal(artifact.Manifest())
 	require.NoError(t, err)
-	envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID, ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: grant.Enrollment.SpokeInstanceUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: grant.Enrollment.RelayResetEpoch, Sequence: 7, Stream: db.RelayStreamArtifact, Path: []string{grant.Enrollment.SpokeInstanceUID}, SourceUID: artifact.Digest, SourceHash: artifact.Digest, Body: body})
+	envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID, ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: grant.Enrollment.SpokeInstanceUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: grant.Enrollment.RelayResetEpoch, Sequence: 7, Stream: db.RelayStreamArtifact, Path: []string{grant.Enrollment.SpokeInstanceUID}, SourceUID: artifact.Digest, SourceHash: artifact.Digest, Body: body})
 	require.NoError(t, err)
 	batch := db.RelayBatch{Stream: db.RelayStreamArtifact, Envelopes: []db.RelayEnvelope{envelope}}
 	for _, bytes := range []bool{false, true, false} {
@@ -465,7 +466,7 @@ func RunArtifactSignedResetManifests(t *testing.T, store db.Storage) {
 		}
 	}
 	require.NoError(t, compactHistory(ctx, store, project.ID))
-	checkpoint, err := store.(db.RelayResetStore).CreateRelayReset(ctx, grant.Enrollment.RelayBindingUID, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private})
+	checkpoint, err := store.(feddb.RelayResetStore).CreateRelayReset(ctx, grant.Enrollment.RelayBindingUID, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private})
 	require.NoError(t, err)
 	var manifests []embedding.ArtifactManifest
 	require.NoError(t, json.Unmarshal(checkpoint.Snapshot.Artifacts, &manifests, json.RejectUnknownMembers(true)))
@@ -495,16 +496,16 @@ func RunArtifactSignedResetManifests(t *testing.T, store db.Storage) {
 		})
 	}
 
-	_, err = store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, checkpoint.Translation.Authority.Epoch+1), grant.Enrollment.RelayBindingUID, db.RelayStreamArtifact, 32)
+	_, err = store.PendingRelayDeliveries(feddb.WithRelayRequestedEpoch(ctx, checkpoint.Translation.Authority.Epoch+1), grant.Enrollment.RelayBindingUID, db.RelayStreamArtifact, 32)
 	require.ErrorIs(t, err, db.ErrFederationIngestValidation, "an arbitrary epoch cannot activate a prepared reset")
-	_, err = store.PendingRelayDeliveries(db.WithAuthorizedProjects(db.WithRelayRequestedEpoch(ctx, checkpoint.Translation.Authority.Epoch), []string{}), grant.Enrollment.RelayBindingUID, db.RelayStreamArtifact, 32)
+	_, err = store.PendingRelayDeliveries(db.WithAuthorizedProjects(feddb.WithRelayRequestedEpoch(ctx, checkpoint.Translation.Authority.Epoch), []string{}), grant.Enrollment.RelayBindingUID, db.RelayStreamArtifact, 32)
 	require.Error(t, err, "a prepared checkpoint does not confer project access")
-	pending, err := store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, checkpoint.Translation.Authority.Epoch), grant.Enrollment.RelayBindingUID, db.RelayStreamArtifact, 32)
+	pending, err := store.PendingRelayDeliveries(feddb.WithRelayRequestedEpoch(ctx, checkpoint.Translation.Authority.Epoch), grant.Enrollment.RelayBindingUID, db.RelayStreamArtifact, 32)
 	require.NoError(t, err)
 	require.Len(t, pending, 1)
 	require.True(t, db.ValidRelayArtifactSourceUID(pending[0].SourceUID, artifact.Digest))
 	require.Equal(t, checkpoint.Translation.Authority.Epoch, pending[0].Epoch)
-	_, err = store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, grant.Enrollment.RelayResetEpoch), grant.Enrollment.RelayBindingUID, db.RelayStreamArtifact, 32)
+	_, err = store.PendingRelayDeliveries(feddb.WithRelayRequestedEpoch(ctx, grant.Enrollment.RelayResetEpoch), grant.Enrollment.RelayBindingUID, db.RelayStreamArtifact, 32)
 	require.ErrorIs(t, err, db.ErrFederationIngestValidation, "the activated namespace rejects retired epoch requests")
 }
 
@@ -561,7 +562,7 @@ func RunArtifactResetInstallation(t *testing.T, store db.Storage) {
 	entities := [][]byte{}
 	for _, item := range []struct{ uid, title string }{{targetUID, "Reset target"}, {missingUID, "Manifest only"}} {
 		source := dbtest.NewRemoteEvent(t, project, &item.uid, "issue.snapshot", "source-assistant", rootUID, 400, dbtest.IssueDocument(t, item.uid, jsontext.Value(`{"uid":"`+item.uid+`","title":"`+item.title+`","author":"source-assistant","metadata":{},"comments":[],"labels":[],"links":[]}`)))
-		raw, err := db.EncodeRelaySourceEvent(source)
+		raw, err := feddb.EncodeRelaySourceEvent(source)
 		require.NoError(t, err)
 		entities = append(entities, raw)
 	}
@@ -574,10 +575,10 @@ func RunArtifactResetInstallation(t *testing.T, store db.Storage) {
 	snapshot := db.RootResetSnapshot{Events: []byte(`[]`), Entities: entityBytes, Provenance: provenance, Artifacts: manifests}
 	snapshotUID, err := uid.New()
 	require.NoError(t, err)
-	manifest, err := db.SignRootResetManifest(db.RootResetManifest{Version: 1, ProjectUID: project.UID, AuthorityUID: rootUID, KeyID: pin.KeyID, ResetEpoch: 2, SnapshotUID: snapshotUID}, snapshot, private)
+	manifest, err := feddb.SignRootResetManifest(db.RootResetManifest{Version: 1, ProjectUID: project.UID, AuthorityUID: rootUID, KeyID: pin.KeyID, ResetEpoch: 2, SnapshotUID: snapshotUID}, snapshot, private)
 	require.NoError(t, err)
 	translation := db.RelayResetTranslation{Authority: db.RelayHopAuthority{BindingUID: bindingUID, ProjectUID: project.UID, AuthorityUID: rootUID, SenderInstanceUID: rootUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: 2}, SnapshotUID: snapshotUID, SnapshotDigest: manifest.SnapshotDigest}
-	installer := store.(db.RelayResetStore)
+	installer := store.(feddb.RelayResetStore)
 	require.ErrorIs(t, installer.InstallRelayReset(db.WithAuthorizedProjects(ctx, []string{}), bindingUID, manifest, snapshot, translation), db.ErrNotFound)
 	unchanged, err := artifacts.StoredEmbeddingArtifact(ctx, project.UID, removedArtifact.Digest)
 	require.NoError(t, err)
@@ -726,13 +727,13 @@ func RunArtifactIssuePurge(t *testing.T, store db.Storage) {
 		}
 	}
 
-	checkpoint, err := store.(db.RelayResetStore).CreateRelayReset(ctx, grant.Enrollment.RelayBindingUID, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private})
+	checkpoint, err := store.(feddb.RelayResetStore).CreateRelayReset(ctx, grant.Enrollment.RelayBindingUID, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private})
 	require.NoError(t, err)
 	_, err = store.PurgeIssue(ctx, issue.ID, "member", nil)
 	require.ErrorIs(t, err, db.ErrFederationResetBlockedByPendingPush, "a prepared checkpoint is owed even before new-epoch vectors are emitted")
 	for _, stream := range []string{db.RelayStreamEvent, db.RelayStreamReceipt, db.RelayStreamArtifact} {
 		for {
-			pending, err := store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, checkpoint.Translation.Authority.Epoch), grant.Enrollment.RelayBindingUID, stream, 32)
+			pending, err := store.PendingRelayDeliveries(feddb.WithRelayRequestedEpoch(ctx, checkpoint.Translation.Authority.Epoch), grant.Enrollment.RelayBindingUID, stream, 32)
 			require.NoError(t, err)
 			if len(pending) == 0 {
 				break
@@ -811,11 +812,11 @@ func RunEmbeddingProducerIngressOwnership(t *testing.T, store db.Storage) {
 			if transport == "legacy" {
 				_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: project.ID, SpokeInstanceUID: peer, BoundActor: "member", Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: source}}})
 			} else {
-				body, encodeErr := db.EncodeRelaySourceEvent(source)
+				body, encodeErr := feddb.EncodeRelaySourceEvent(source)
 				require.NoError(t, encodeErr)
-				envelope, sealErr := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID, ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: peer, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: 1, Stream: db.RelayStreamEvent, Path: []string{peer}, SourceUID: source.EventUID, SourceHash: source.ContentHash, Body: body})
+				envelope, sealErr := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID, ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: peer, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: 1, Stream: db.RelayStreamEvent, Path: []string{peer}, SourceUID: source.EventUID, SourceHash: source.ContentHash, Body: body})
 				require.NoError(t, sealErr)
-				_, err = store.AcceptRelayDeliveries(db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}, "member"), grant.Enrollment.RelayBindingUID, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: []db.RelayEnvelope{envelope}})
+				_, err = store.AcceptRelayDeliveries(feddb.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}, "member"), grant.Enrollment.RelayBindingUID, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: []db.RelayEnvelope{envelope}})
 			}
 			require.ErrorIs(t, err, db.ErrFederationIngestValidation)
 			current, err := store.ProjectByID(ctx, project.ID)
@@ -874,9 +875,9 @@ func RunDownstreamCannotForgeRootEmbeddingProducer(t *testing.T, store db.Storag
 	require.NoError(t, err)
 	source := dbtest.NewRemoteEvent(t, project, nil, "project.metadata_updated", "root-admin", rootUID, 500,
 		jsontext.Value(`{"project_uid":"`+project.UID+`","diff":{"federation_embedding":{"from":null,"to":`+string(producer)+`}}}`))
-	body, err := db.EncodeRelaySourceEvent(source)
+	body, err := feddb.EncodeRelaySourceEvent(source)
 	require.NoError(t, err)
-	envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{
+	envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{
 		Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID,
 		ProjectUID: project.UID, AuthorityUID: rootUID,
 		SenderInstanceUID: peer, ReceiverInstanceUID: store.InstanceUID(),
@@ -919,9 +920,9 @@ func RunEmbeddingProducerRootPropagation(t *testing.T, store db.Storage) {
 	raw, err := json.Marshal(producer)
 	require.NoError(t, err)
 	source := dbtest.NewRemoteEvent(t, project, nil, "project.metadata_updated", "root-member", rootUID, 300, jsontext.Value(`{"project_uid":"`+project.UID+`","diff":{"federation_embedding":{"from":null,"to":`+string(raw)+`}}}`))
-	body, err := db.EncodeRelaySourceEvent(source)
+	body, err := feddb.EncodeRelaySourceEvent(source)
 	require.NoError(t, err)
-	envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: bindingUID, ProjectUID: project.UID, AuthorityUID: rootUID, SenderInstanceUID: rootUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: 1, Stream: db.RelayStreamEvent, Path: []string{rootUID}, SourceUID: source.EventUID, SourceHash: source.ContentHash, Body: body})
+	envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: bindingUID, ProjectUID: project.UID, AuthorityUID: rootUID, SenderInstanceUID: rootUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: 1, Stream: db.RelayStreamEvent, Path: []string{rootUID}, SourceUID: source.EventUID, SourceHash: source.ContentHash, Body: body})
 	require.NoError(t, err)
 	_, err = store.AcceptRelayDeliveries(ctx, bindingUID, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: []db.RelayEnvelope{envelope}})
 	require.NoError(t, err)
@@ -1087,12 +1088,12 @@ func RunEmbeddingArtifactPruning(t *testing.T, store db.Storage) {
 		require.NoError(t, err)
 		checkpointed := editAndRetain(project, issue, "Checkpoint body")
 		ackAll(t, ctx, enrollment, db.RelayStreamEvent, db.RelayStreamReceipt, db.RelayStreamArtifact)
-		checkpoint, err := store.(db.RelayResetStore).CreateRelayReset(ctx, enrollment.RelayBindingUID, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private})
+		checkpoint, err := store.(feddb.RelayResetStore).CreateRelayReset(ctx, enrollment.RelayBindingUID, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private})
 		require.NoError(t, err)
 		editAndRetain(project, issue, "Edited before activation")
 		_, err = artifacts.StoredEmbeddingArtifact(ctx, project.UID, checkpointed.Digest)
 		require.NoError(t, err, "the prepared checkpoint still offers this artifact")
-		pending, err := store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, checkpoint.Translation.Authority.Epoch), enrollment.RelayBindingUID, db.RelayStreamArtifact, 32)
+		pending, err := store.PendingRelayDeliveries(feddb.WithRelayRequestedEpoch(ctx, checkpoint.Translation.Authority.Epoch), enrollment.RelayBindingUID, db.RelayStreamArtifact, 32)
 		require.NoError(t, err)
 		require.NotEmpty(t, pending)
 		require.Equal(t, checkpointed.Digest, pending[0].SourceHash)
@@ -1134,9 +1135,9 @@ func RunEmbeddingArtifactPruning(t *testing.T, store db.Storage) {
 		ackAll(t, ctx, enrollment, db.RelayStreamArtifact)
 		revert := dbtest.NewRemoteEvent(t, project, &issue.UID, "issue.updated", "member", enrollment.SpokeInstanceUID, time.Now().UnixMilli()+1000,
 			jsontext.Value(`{"issue_uid":"`+issue.UID+`","body":"Content A"}`))
-		body, err := db.EncodeRelaySourceEvent(revert)
+		body, err := feddb.EncodeRelaySourceEvent(revert)
 		require.NoError(t, err)
-		envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{
+		envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{
 			Version: db.RelayProtocolVersion, BindingUID: enrollment.RelayBindingUID,
 			ProjectUID: project.UID, AuthorityUID: store.InstanceUID(),
 			SenderInstanceUID: enrollment.SpokeInstanceUID, ReceiverInstanceUID: store.InstanceUID(),
@@ -1145,7 +1146,7 @@ func RunEmbeddingArtifactPruning(t *testing.T, store db.Storage) {
 			SourceHash: revert.ContentHash, Body: body,
 		})
 		require.NoError(t, err)
-		writeCtx := db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}, "member")
+		writeCtx := feddb.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}, "member")
 		accepted, err := store.AcceptRelayDeliveries(writeCtx, enrollment.RelayBindingUID, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: []db.RelayEnvelope{envelope}})
 		require.NoError(t, err)
 		require.Len(t, accepted.InsertedEvents, 1, "the peer's revert is accepted as content")
@@ -1177,7 +1178,7 @@ func RunEmbeddingArtifactPruning(t *testing.T, store db.Storage) {
 		require.NoError(t, err)
 		first := editAndRetain(project, issue, "Content A")
 		ackAll(t, ctx, enrollment, db.RelayStreamArtifact)
-		writeCtx := db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}, "member")
+		writeCtx := feddb.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}, "member")
 		restateAndRetain := func(sequence int64, body string) embedding.EmbeddingArtifact {
 			t.Helper()
 			updatedAt := time.Now().Add(time.Duration(sequence) * time.Hour).UTC().Format("2006-01-02T15:04:05.000Z")
@@ -1187,9 +1188,9 @@ func RunEmbeddingArtifactPruning(t *testing.T, store db.Storage) {
 			// that moment and not an earlier one.
 			restated.CreatedAt = time.Now().UTC()
 			restated.ContentHash = dbtest.RemoteEventHash(t, restated)
-			encoded, err := db.EncodeRelaySourceEvent(restated)
+			encoded, err := feddb.EncodeRelaySourceEvent(restated)
 			require.NoError(t, err)
-			envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{
+			envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{
 				Version: db.RelayProtocolVersion, BindingUID: enrollment.RelayBindingUID,
 				ProjectUID: project.UID, AuthorityUID: store.InstanceUID(),
 				SenderInstanceUID: enrollment.SpokeInstanceUID, ReceiverInstanceUID: store.InstanceUID(),

@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 )
 
@@ -37,7 +38,7 @@ func (d *Store) seedRelayEnrollmentTx(ctx context.Context, tx *sql.Tx, grant db.
 		if hasSpokeOrigin {
 			// Self-origin events cannot be emitted in the relay event stream
 			// without violating path cycle checks; bootstrap via signed reset.
-			if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,'1') ON CONFLICT(key) DO UPDATE SET value=excluded.value`, db.RelayResetBootstrapMetadataKey(projectUID, grant.RelayBindingUID)); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,'1') ON CONFLICT(key) DO UPDATE SET value=excluded.value`, feddb.RelayResetBootstrapMetadataKey(projectUID, grant.RelayBindingUID)); err != nil {
 				return mapSQLError(err, nil)
 			}
 			return nil
@@ -73,7 +74,7 @@ func (d *Store) seedRelayEnrollmentTx(ctx context.Context, tx *sql.Tx, grant db.
 			if err != nil {
 				return err
 			}
-			body, err := db.EncodeRelaySourceEvent(db.RemoteEventFromStored(event))
+			body, err := feddb.EncodeRelaySourceEvent(feddb.RemoteEventFromStored(event))
 			if err != nil {
 				return err
 			}
@@ -164,7 +165,7 @@ func (d *Store) seedRelayLocalEventsTx(ctx context.Context, tx *sql.Tx, grant db
 			if err != nil {
 				return err
 			}
-			crossing, err := relayEventCrossesProjectTx(ctx, tx, projectID, db.RemoteEventFromStored(event))
+			crossing, err := relayEventCrossesProjectTx(ctx, tx, projectID, feddb.RemoteEventFromStored(event))
 			if err != nil {
 				return err
 			}
@@ -172,7 +173,7 @@ func (d *Store) seedRelayLocalEventsTx(ctx context.Context, tx *sql.Tx, grant db
 				// Retain the original hashed event locally without replaying private issue data.
 				continue
 			}
-			body, err := db.EncodeRelaySourceEvent(db.RemoteEventFromStored(event))
+			body, err := feddb.EncodeRelaySourceEvent(feddb.RemoteEventFromStored(event))
 			if err != nil {
 				return err
 			}
@@ -200,7 +201,7 @@ func (d *Store) RelayEnrollmentNeedsReset(ctx context.Context, bindingUID string
 		if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1`, *grant.ProjectID).Scan(&projectUID); err != nil {
 			return err
 		}
-		if !db.ProjectAttributionVisible(ctx, projectUID) {
+		if !feddb.ProjectAttributionVisible(ctx, projectUID) {
 			return db.ErrNotFound
 		}
 		var raw string
@@ -225,7 +226,7 @@ func (d *Store) RelayEnrollmentNeedsReset(ctx context.Context, bindingUID string
 		// A relay also records local adoption resets with complete history.
 		if pin.AuthorityUID == d.instanceUID {
 			var bootstrapRequired bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key=$1)`, db.RelayResetBootstrapMetadataKey(projectUID, bindingUID)).Scan(&bootstrapRequired); err != nil || bootstrapRequired {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key=$1)`, feddb.RelayResetBootstrapMetadataKey(projectUID, bindingUID)).Scan(&bootstrapRequired); err != nil || bootstrapRequired {
 				required = bootstrapRequired
 				return mapSQLError(err, nil)
 			}

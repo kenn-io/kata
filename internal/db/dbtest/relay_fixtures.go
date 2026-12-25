@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -312,13 +313,13 @@ func AcceptRelayedIssueCreation(t *testing.T, store db.Storage) RelayedIssueCrea
 	commented := NewRemoteEvent(t, project, &issueUID, "issue.commented", "relay-member", peer, 501, jsontext.Value(`{"comment_uid":"`+commentUID+`","author":"relay-member","body":"Relayed comment","created_at":"2026-05-23T12:01:00.000Z"}`))
 	envelopes := []db.RelayEnvelope{}
 	for sequence, event := range []db.RemoteEvent{created, commented} {
-		body, err := db.EncodeRelaySourceEvent(event)
+		body, err := feddb.EncodeRelaySourceEvent(event)
 		require.NoError(t, err)
-		envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID, ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: peer, ReceiverInstanceUID: store.InstanceUID(), Epoch: grant.Enrollment.RelayResetEpoch, Sequence: int64(sequence + 1), Stream: db.RelayStreamEvent, Path: []string{peer}, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body})
+		envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID, ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: peer, ReceiverInstanceUID: store.InstanceUID(), Epoch: grant.Enrollment.RelayResetEpoch, Sequence: int64(sequence + 1), Stream: db.RelayStreamEvent, Path: []string{peer}, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body})
 		require.NoError(t, err)
 		envelopes = append(envelopes, envelope)
 	}
-	writeCtx := db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}, "relay-member")
+	writeCtx := feddb.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}, "relay-member")
 	accepted, err := store.AcceptRelayDeliveries(writeCtx, grant.Enrollment.RelayBindingUID, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: envelopes})
 	require.NoError(t, err)
 	return RelayedIssueCreation{Project: project, IssueUID: issueUID, Accepted: accepted}

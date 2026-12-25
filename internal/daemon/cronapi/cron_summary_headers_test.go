@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -55,8 +56,8 @@ func TestCronSummaryRequiredFeatureHeadersAreExact(t *testing.T) {
 	peers := []struct{ name, features string }{
 		{"no feature header", ""},
 		{"cron_v1", db.CronEventFeature},
-		{"cron_v1 and moves", db.MergeEventFeatures(db.CronEventFeature, db.IssueMoveEventFeature)},
-		{"current", db.SupportedEventFeatures},
+		{"cron_v1 and moves", feddb.MergeEventFeatures(db.CronEventFeature, db.IssueMoveEventFeature)},
+		{"current", feddb.SupportedEventFeatures},
 	}
 	// refused lists the peers each history must refuse; every other peer reads
 	// the exact requirement.
@@ -67,7 +68,7 @@ func TestCronSummaryRequiredFeatureHeadersAreExact(t *testing.T) {
 				t.Run(r.name+"/"+peer.name, func(t *testing.T) {
 					headers := daemontest.Bearer(enrollment.Token)
 					if peer.features != "" {
-						headers[db.EventFeaturesHeader] = peer.features
+						headers[feddb.EventFeaturesHeader] = peer.features
 					}
 					before, err := env.DB.MaxEventID(ctx)
 					require.NoError(t, err)
@@ -82,7 +83,7 @@ func TestCronSummaryRequiredFeatureHeadersAreExact(t *testing.T) {
 						return
 					}
 					require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
-					require.Equal(t, required, resp.Header.Get(db.RequiredEventFeaturesHeader))
+					require.Equal(t, required, resp.Header.Get(feddb.RequiredEventFeaturesHeader))
 				})
 			}
 		}
@@ -91,6 +92,6 @@ func TestCronSummaryRequiredFeatureHeadersAreExact(t *testing.T) {
 	t.Run("v1 history", func(t *testing.T) { check(t, db.CronEventFeature, "no feature header") })
 	observe(cron.Summary{Version: 1, Reason: "agent_quota"})
 	t.Run("structured history", func(t *testing.T) {
-		check(t, db.MergeEventFeatures(db.CronRunSummaryV2Feature, db.CronEventFeature), "no feature header", "cron_v1", "cron_v1 and moves")
+		check(t, feddb.MergeEventFeatures(feddb.CronRunSummaryV2Feature, db.CronEventFeature), "no feature header", "cron_v1", "cron_v1 and moves")
 	})
 }

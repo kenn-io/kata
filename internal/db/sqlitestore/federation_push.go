@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // KeepFederationEventLocal records a refused old-actor event.
@@ -16,7 +17,7 @@ func (d *Store) KeepFederationEventLocal(ctx context.Context, projectID, eventID
 	var kept bool
 	err := d.relayTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		kept, err = db.KeepFederationEventLocalTx(ctx, tx, projectID, eventID, d.InstanceUID())
+		kept, err = feddb.KeepFederationEventLocalTx(ctx, tx, projectID, eventID, d.InstanceUID())
 		return err
 	})
 	return kept, err
@@ -27,7 +28,7 @@ func (d *Store) KeepFederationDependentLocal(ctx context.Context, projectID, eve
 	var kept bool
 	err := d.relayTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		kept, err = db.KeepFederationDependentLocalTx(ctx, tx, projectID, eventID, d.InstanceUID(), false)
+		kept, err = feddb.KeepFederationDependentLocalTx(ctx, tx, projectID, eventID, d.InstanceUID(), false)
 		return err
 	})
 	return kept, err
@@ -35,7 +36,7 @@ func (d *Store) KeepFederationDependentLocal(ctx context.Context, projectID, eve
 
 // HasKeptFederationEvents reports whether a project has retained events.
 func (d *Store) HasKeptFederationEvents(ctx context.Context, projectID int64) (bool, error) {
-	return db.HasKeptFederationEvents(ctx, d, projectID)
+	return feddb.HasKeptFederationEvents(ctx, d, projectID)
 }
 
 // KeepFederationCommentDependentLocal retains edits and replies to local comments.
@@ -43,7 +44,7 @@ func (d *Store) KeepFederationCommentDependentLocal(ctx context.Context, project
 	var kept bool
 	err := d.relayTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		kept, err = db.KeepFederationCommentDependentLocalTx(ctx, tx, projectID, eventID, d.InstanceUID(), false)
+		kept, err = feddb.KeepFederationCommentDependentLocalTx(ctx, tx, projectID, eventID, d.InstanceUID(), false)
 		return err
 	})
 	return kept, err
@@ -51,7 +52,7 @@ func (d *Store) KeepFederationCommentDependentLocal(ctx context.Context, project
 
 // FederationKeptIssue reports whether a task's creation is retained locally.
 func (d *Store) FederationKeptIssue(ctx context.Context, projectID int64, issueUID string) (bool, error) {
-	return db.FederationKeptIssue(ctx, d, projectID, issueUID)
+	return feddb.FederationKeptIssue(ctx, d, projectID, issueUID)
 }
 
 // PendingFederationPushEvents returns local-origin events that have not yet
@@ -70,7 +71,7 @@ func (d *Store) PendingFederationPushEvents(
 		WHERE e.project_id = ?
 		  AND e.origin_instance_uid = ?
 		  AND e.id > ?
-		  AND `+db.FederationUnresolvedEventSQL("e")+`
+		  AND `+feddb.FederationUnresolvedEventSQL("e")+`
 		ORDER BY e.id ASC
 		LIMIT ?`, projectID, originInstanceUID, afterID, limit)
 	if err != nil {
@@ -88,16 +89,16 @@ func (d *Store) PendingFederationPushEvents(
 			WHERE e.project_id = ?
 			  AND e.origin_instance_uid = ?
 			  AND e.id > ?
-			  AND e.type IN (`+db.FederationSnapshotEventTypesSQL()+`)
-			  AND `+db.FederationUnresolvedEventSQL("e")+`
+			  AND e.type IN (`+feddb.FederationSnapshotEventTypesSQL()+`)
+			  AND `+feddb.FederationUnresolvedEventSQL("e")+`
 			  AND e.id <= COALESCE((
 			    SELECT MIN(barrier.id)
 			      FROM events barrier
 			     WHERE barrier.project_id = ?
 			       AND barrier.origin_instance_uid = ?
 			       AND barrier.id > ?
-			       AND `+db.FederationUnresolvedEventSQL("barrier")+`
-			       AND barrier.type NOT IN (`+db.FederationSnapshotEventTypesSQL()+`)
+			       AND `+feddb.FederationUnresolvedEventSQL("barrier")+`
+			       AND barrier.type NOT IN (`+feddb.FederationSnapshotEventTypesSQL()+`)
 			  ), 9223372036854775807)
 			ORDER BY e.id ASC`, projectID, originInstanceUID, out[len(out)-1].ID, projectID, originInstanceUID, runStartAfterID)
 		if err != nil {
@@ -163,7 +164,7 @@ func (d *Store) PendingFederationPushStats(
 		 WHERE e.project_id = ?
 		   AND e.origin_instance_uid = ?
 		   AND e.id > ?
-		   AND `+db.FederationUnresolvedEventSQL("e"),
+		   AND `+feddb.FederationUnresolvedEventSQL("e"),
 		projectID, originInstanceUID, afterID).Scan(&count, &maxID); err != nil {
 		return 0, 0, fmt.Errorf("count pending federation push: %w", err)
 	}
@@ -174,7 +175,7 @@ func (d *Store) PendingFederationPushStats(
 }
 
 func federationPushEventTypeCondition(column string) string {
-	return column + " IN (" + db.FederationPushEventTypesSQL() + ")"
+	return column + " IN (" + feddb.FederationPushEventTypesSQL() + ")"
 }
 
 // AcknowledgeFederationPush advances the push cursor. When the hub named
@@ -188,20 +189,20 @@ func (d *Store) AcknowledgeFederationPush(ctx context.Context, projectID, nextCu
 			if err := advanceFederationPushCursor(ctx, tx, projectID, nextCursor); err != nil {
 				return err
 			}
-			return db.FoldFederationAcknowledgedEvents(ctx, tx, projectID, d.InstanceUID())
+			return feddb.FoldFederationAcknowledgedEvents(ctx, tx, projectID, d.InstanceUID())
 		})
 	}
 	ctx = withOwnershipFence(ctx)
 	return d.RetryTransient(ctx, func() error {
 		return d.withFederationMaterialization(ctx, func(ctx context.Context, tx *sql.Tx) error {
-			ack, err := db.AcknowledgeSupersededFederationSnapshots(ctx, tx, projectID, d.instanceUID, supersededEventUIDs)
+			ack, err := feddb.AcknowledgeSupersededFederationSnapshots(ctx, tx, projectID, d.instanceUID, supersededEventUIDs)
 			if err != nil {
 				return err
 			}
 			if err := advanceFederationPushCursor(ctx, tx, projectID, nextCursor); err != nil {
 				return err
 			}
-			if err := db.FoldFederationAcknowledgedEvents(ctx, tx, projectID, d.InstanceUID()); err != nil {
+			if err := feddb.FoldFederationAcknowledgedEvents(ctx, tx, projectID, d.InstanceUID()); err != nil {
 				return err
 			}
 			if ack.Deleted == 0 {
@@ -223,7 +224,7 @@ func (d *Store) AcknowledgeFederationPush(ctx context.Context, projectID, nextCu
 			}
 			// Open stream clients learn of the reset from the caller after commit,
 			// and from the stored cursor on their next heartbeat.
-			if err := db.RecordFederationProjectUIReset(ctx, tx, db.Project{ID: projectID, UID: projectUID, Name: projectName}, reset.ID); err != nil {
+			if err := feddb.RecordFederationProjectUIReset(ctx, tx, db.Project{ID: projectID, UID: projectUID, Name: projectName}, reset.ID); err != nil {
 				return err
 			}
 			if ack.FullScope || len(ack.IssueUIDs) == 0 {
@@ -257,17 +258,17 @@ func (d *Store) AcknowledgeFederationPushEvents(ctx context.Context, projectID i
 		if n == 0 {
 			return db.ErrNotFound
 		}
-		if err := db.RecordFederationAcknowledgedEvents(ctx, tx, projectID, eventUIDs); err != nil {
+		if err := feddb.RecordFederationAcknowledgedEvents(ctx, tx, projectID, eventUIDs); err != nil {
 			return err
 		}
-		return db.FoldFederationAcknowledgedEvents(ctx, tx, projectID, d.InstanceUID())
+		return feddb.FoldFederationAcknowledgedEvents(ctx, tx, projectID, d.InstanceUID())
 	})
 }
 
 // IsFederationEventAcknowledged reports whether an event in projectID is
 // already accepted on the hub.
 func (d *Store) IsFederationEventAcknowledged(ctx context.Context, projectID int64, eventUID string) (bool, error) {
-	return db.IsFederationEventAcknowledged(ctx, d, projectID, eventUID, d.InstanceUID())
+	return feddb.IsFederationEventAcknowledged(ctx, d, projectID, eventUID, d.InstanceUID())
 }
 
 // AdvanceFederationPushCursor records the highest local events.id accepted by
@@ -331,7 +332,7 @@ func (d *Store) enableFederationPush(ctx context.Context, projectID int64, curso
 	}
 	next := existing
 	next.PushEnabled = true
-	nextCursor, err := db.RestoreFederationPushCursor(ctx, tx, projectID, max(cursor, existing.PushCursorEventID), existing.PushCursorEventID)
+	nextCursor, err := feddb.RestoreFederationPushCursor(ctx, tx, projectID, max(cursor, existing.PushCursorEventID), existing.PushCursorEventID)
 	if err != nil {
 		return db.FederationBinding{}, err
 	}
@@ -433,7 +434,7 @@ func (d *Store) disableFederationPushWhenSettled(ctx context.Context, projectID 
 func federationReplicaSettledTx(ctx context.Context, tx *sql.Tx, binding db.FederationBinding, originInstanceUID string) error {
 	// A destination that still owes a move out of this project needs this
 	// project's current credential and actor to deliver it.
-	if err := db.CheckFederationMoveSourceLifecycle(ctx, tx, binding.ProjectID, originInstanceUID, false); err != nil {
+	if err := feddb.CheckFederationMoveSourceLifecycle(ctx, tx, binding.ProjectID, originInstanceUID, false); err != nil {
 		return err
 	}
 	if binding.PushEnabled {
@@ -444,7 +445,7 @@ func federationReplicaSettledTx(ctx context.Context, tx *sql.Tx, binding db.Fede
 			   WHERE e.project_id = ?
 			     AND e.origin_instance_uid = ?
 			     AND e.id > ?
-			     AND `+db.FederationUnresolvedEventSQL("e")+`)`,
+			     AND `+feddb.FederationUnresolvedEventSQL("e")+`)`,
 			binding.ProjectID, originInstanceUID, binding.PushCursorEventID).Scan(&pending); err != nil {
 			return fmt.Errorf("check pending federation push: %w", err)
 		}
@@ -587,7 +588,7 @@ func (d *Store) resetFederatedProjectIfNoPendingPush(
 		        WHERE e.project_id = ?
 		          AND e.origin_instance_uid = ?
 		          AND e.id > ?
-		          AND `+db.FederationResetOwedEventSQL("e", false)+`
+		          AND `+feddb.FederationResetOwedEventSQL("e", false)+`
 		   )
 		   AND NOT EXISTS (
 		       SELECT 1
@@ -626,10 +627,10 @@ func (d *Store) resetFederatedProjectIfNoPendingPush(
 	if err := reserveFederationResetTx(ctx, tx, projectID); err != nil {
 		return err
 	}
-	if err := db.ClearFederatedMovedIssueHistory(ctx, tx, projectID, d.instanceUID, false); err != nil {
+	if err := feddb.ClearFederatedMovedIssueHistory(ctx, tx, projectID, d.instanceUID, false); err != nil {
 		return err
 	}
-	if err := db.ClearFederatedProjectEvents(ctx, tx, projectID, d.instanceUID, false); err != nil {
+	if err := feddb.ClearFederatedProjectEvents(ctx, tx, projectID, d.instanceUID, false); err != nil {
 		return fmt.Errorf("clear federated events: %w", err)
 	}
 	if err := clearFederatedProjection(ctx, tx, projectID); err != nil {

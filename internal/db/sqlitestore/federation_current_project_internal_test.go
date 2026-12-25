@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func TestFederationIngestRechecksCurrentProjectAfterConcurrentMove(t *testing.T) {
@@ -25,7 +26,7 @@ func TestFederationIngestRechecksCurrentProjectAfterConcurrentMove(t *testing.T)
 			require.NoError(t, err, "optimistic preparation must release the writer for a competing move")
 		}
 	}
-	_, err = d.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: source.ID, SpokeInstanceUID: event.OriginInstanceUID, BoundActor: "tester", FederationEnrollmentID: grant.Enrollment.ID, EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}})
+	_, err = d.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: source.ID, SpokeInstanceUID: event.OriginInstanceUID, BoundActor: "tester", FederationEnrollmentID: grant.Enrollment.ID, EventFeatures: feddb.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}})
 	require.ErrorIs(t, err, db.ErrFederationMoveSourceUnauthorized)
 	require.Equal(t, 2, attempts, "retry must resolve the newly committed current owner")
 	got, err := d.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)

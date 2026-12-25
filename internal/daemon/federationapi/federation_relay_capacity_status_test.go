@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -29,7 +30,7 @@ import (
 // and can make one measurement fail.
 type countingCheckpointMeasurer struct {
 	db.Storage
-	measurer db.RelayCheckpointMeasurer
+	measurer feddb.RelayCheckpointMeasurer
 	mu       sync.Mutex
 	measured map[int64]int
 	failFor  int64
@@ -37,12 +38,12 @@ type countingCheckpointMeasurer struct {
 
 var errMeasurementBroken = errors.New("retained artifact manifest is malformed")
 
-func (m *countingCheckpointMeasurer) RelayCheckpointSize(ctx context.Context, projectID int64) (db.RelayCheckpointSize, error) {
+func (m *countingCheckpointMeasurer) RelayCheckpointSize(ctx context.Context, projectID int64) (feddb.RelayCheckpointSize, error) {
 	m.mu.Lock()
 	m.measured[projectID]++
 	m.mu.Unlock()
 	if projectID == m.failFor {
-		return db.RelayCheckpointSize{}, errMeasurementBroken
+		return feddb.RelayCheckpointSize{}, errMeasurementBroken
 	}
 	return m.measurer.RelayCheckpointSize(ctx, projectID)
 }
@@ -117,7 +118,7 @@ func TestFederationStatusRelayMeasurementAndCompactRead(t *testing.T) {
 	require.Zero(t, statuses[plain.ID].RelayCheckpointCapacity)
 	require.Zero(t, statuses[rootedIdle.ID].RelayCheckpointCapacity)
 	require.Positive(t, statuses[relayed.ID].RelayCheckpointBytes)
-	require.EqualValues(t, db.RelayCheckpointCapacityBytes, statuses[relayed.ID].RelayCheckpointCapacity)
+	require.EqualValues(t, feddb.RelayCheckpointCapacityBytes, statuses[relayed.ID].RelayCheckpointCapacity)
 	require.Empty(t, statuses[relayed.ID].RelayCheckpointError)
 	require.Equal(t, 1, wrapped.count(broken.ID))
 	require.Zero(t, statuses[broken.ID].RelayCheckpointBytes, "a failed measurement reports no size")
@@ -147,7 +148,7 @@ func TestFederationStatusRelayMeasurementAndCompactRead(t *testing.T) {
 	full, _ := readProject(relayed.ID, "")
 	require.Equal(t, 2, wrapped.count(relayed.ID))
 	require.Positive(t, full.RelayCheckpointBytes)
-	require.EqualValues(t, db.RelayCheckpointCapacityBytes, full.RelayCheckpointCapacity)
+	require.EqualValues(t, feddb.RelayCheckpointCapacityBytes, full.RelayCheckpointCapacity)
 	compact, _ := readProject(relayed.ID, "?compact=true")
 	require.Equal(t, 2, wrapped.count(relayed.ID), "compact status must skip checkpoint measurement")
 	full.RelayCheckpointBytes = 0

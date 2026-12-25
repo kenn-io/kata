@@ -8,13 +8,14 @@ import (
 	"reflect"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 )
 
 // RelayArtifactPayloads downloads complete misses, never index approximations.
 // Emission is a prerequisite, not authority: every download rechecks the grant.
 func (d *Store) RelayArtifactPayloads(ctx context.Context, bindingUID string, epoch int64, digests []string) ([]embedding.EmbeddingArtifact, error) {
-	ctx = db.WithRelayRequestedEpoch(ctx, epoch)
+	ctx = feddb.WithRelayRequestedEpoch(ctx, epoch)
 	if len(digests) < 1 || len(digests) > 32 {
 		return nil, db.ErrFederationIngestValidation
 	}
@@ -32,7 +33,7 @@ func (d *Store) RelayArtifactPayloads(ctx context.Context, bindingUID string, ep
 		if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=? AND deleted_at IS NULL`, *grant.ProjectID).Scan(&projectUID); err != nil {
 			return db.ErrNotFound
 		}
-		if !db.ProjectAttributionVisible(ctx, projectUID) {
+		if !feddb.ProjectAttributionVisible(ctx, projectUID) {
 			return db.ErrNotFound
 		}
 		seen := make(map[string]bool, len(digests))

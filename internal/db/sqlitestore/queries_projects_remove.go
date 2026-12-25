@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // RemoveProject archives a project: sets projects.deleted_at, hard-deletes
@@ -177,7 +178,7 @@ func (d *Store) restoreProject(ctx context.Context, projectID int64, actor strin
 		return updated, nil, false, nil
 	}
 
-	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ? AND EXISTS (SELECT 1 FROM federation_bindings WHERE project_id = ?)`, db.FederationRetainedProjectPrefix+project.UID, project.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = ? AND EXISTS (SELECT 1 FROM federation_bindings WHERE project_id = ?)`, feddb.FederationRetainedProjectPrefix+project.UID, project.ID); err != nil {
 		return db.Project{}, nil, false, err
 	}
 

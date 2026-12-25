@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // errMovePreview rolls back provisional validation updates on a successful preview.
@@ -79,7 +80,7 @@ func (s *Store) moveIssueProjectTx(ctx context.Context, tx *sql.Tx, input db.Mov
 		if input.IfMatchRev != current.Revision {
 			return &db.RevisionConflictError{CurrentRevision: current.Revision}
 		}
-		if err := db.CheckFederationKeptIssueMove(ctx, tx, input.FromProjectID, input.ToProjectID); err != nil {
+		if err := feddb.CheckFederationKeptIssueMove(ctx, tx, input.FromProjectID, input.ToProjectID); err != nil {
 			return err
 		}
 		if current.RecurrenceID != nil {

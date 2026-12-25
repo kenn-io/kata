@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	kitvec "go.kenn.io/kit/vector"
 )
 
@@ -96,7 +97,7 @@ func (s *commentFillStore) checkBatch(ctx context.Context, texts []string) error
 	var scope []string
 	for _, uid := range ids {
 		owner, found := owners[uid]
-		if !found || !db.ProjectAttributionVisible(ctx, owner.projectUID) {
+		if !found || !feddb.ProjectAttributionVisible(ctx, owner.projectUID) {
 			return errDispatchDeferred
 		}
 		if !projects[owner.projectUID] {

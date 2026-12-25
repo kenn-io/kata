@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -36,7 +37,7 @@ func RunFederationClaimCleanupUpdatesSnapshot(t *testing.T, store db.Storage) {
 	before, err := ui.UIEventCursor(ctx)
 	require.NoError(t, err)
 	require.NoError(t, store.RejectPendingClaim(ctx, pending.RequestUID, "denied", time.Now().UTC()))
-	applyCtx, capture := db.WithFederationMoveResetCapture(ctx)
+	applyCtx, capture := feddb.WithFederationMoveResetCapture(ctx)
 	require.NoError(t, store.MaterializeFederatedProject(applyCtx, project.ID))
 	_, err = store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
 	require.ErrorIs(t, err, db.ErrNotFound)
@@ -58,7 +59,7 @@ func RunFederationClaimCleanupUpdatesSnapshot(t *testing.T, store db.Storage) {
 	require.NoError(t, store.RejectPendingClaim(ctx, request.RequestUID, "denied", time.Now().UTC()))
 	before, err = ui.UIEventCursor(ctx)
 	require.NoError(t, err)
-	applyCtx, capture = db.WithFederationMoveResetCapture(ctx)
+	applyCtx, capture = feddb.WithFederationMoveResetCapture(ctx)
 	require.NoError(t, store.MaterializeFederatedProject(applyCtx, project.ID))
 	_, err = store.IssueByUID(ctx, retained.UID, db.IncludeDeletedYes)
 	require.NoError(t, err)
@@ -90,7 +91,7 @@ func RunFederationClaimCleanupUpdatesSnapshot(t *testing.T, store db.Storage) {
 	require.NoError(t, store.RejectPendingClaim(ctx, first.RequestUID, "denied", time.Now().UTC()))
 	before, err = ui.UIEventCursor(ctx)
 	require.NoError(t, err)
-	applyCtx, capture = db.WithFederationMoveResetCapture(ctx)
+	applyCtx, capture = feddb.WithFederationMoveResetCapture(ctx)
 	require.NoError(t, store.MaterializeFederatedProject(applyCtx, otherProject.ID))
 	_, err = store.IssueByUID(ctx, shared.UID, db.IncludeDeletedYes)
 	require.NoError(t, err)
@@ -221,7 +222,7 @@ func RunFederationResetKeepsRecurrence(t *testing.T, store db.Storage) {
 		t.Helper()
 		for row, err := range store.ExportMeta(ctx) {
 			require.NoError(t, err)
-			if row.Key == db.FederationRecurrenceMetadataPrefix+project.UID+"."+issue.UID {
+			if row.Key == feddb.FederationRecurrenceMetadataPrefix+project.UID+"."+issue.UID {
 				return true
 			}
 		}

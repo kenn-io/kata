@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/federation"
@@ -74,7 +75,7 @@ func TestEmbeddingSelectedRelayProducer(t *testing.T) {
 				_, err = root.Store.PatchProjectMetadata(ctx, db.PatchProjectMetadataIn{ProjectID: project.ID, Actor: "owner", Patch: map[string]jsontext.Value{db.ProjectEmbeddingMetadataKey: raw}})
 				require.NoError(t, err)
 				enrollRelayMatrixReplica(t, root, relay, "relay-producer-alias", true)
-				issue, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: "Relay generated chunks", Body: strings.Repeat("界", 2100), Author: "assistant"})
+				issue, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: "Relay generated chunks", Body: strings.Repeat("界", 2100), Author: "assistant"})
 				require.NoError(t, err)
 				syncRelayMatrixNode(t, relay)
 				current, err := relay.Store.ProjectByID(ctx, relay.Project.ID)

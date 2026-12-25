@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -297,12 +298,12 @@ func checkCronPruneRelayReset(t *testing.T, store db.Storage, backend Backend) e
 	require.ErrorIs(t, err, db.ErrFederationResetBlockedByPendingPush)
 
 	DrainRelayGrant(t, store, grant0.Enrollment.RelayBindingUID, grant0.Enrollment.RelayResetEpoch)
-	initial, err := store.(db.RelayResetStore).CreateRelayReset(ctx, grant0.Enrollment.RelayBindingUID, fixture.Signer)
+	initial, err := store.(feddb.RelayResetStore).CreateRelayReset(ctx, grant0.Enrollment.RelayBindingUID, fixture.Signer)
 	require.NoError(t, err)
 	// Prepared reset blocks pruning until activated.
 	_, err = store.PruneCronRuns(ctx, db.PruneCronRuns{ProjectID: fixture.Project.ID, Actor: "operator", Before: cutoff, Keep: 1})
 	require.ErrorIs(t, err, db.ErrFederationResetBlockedByPendingPush)
-	_, err = store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, initial.Translation.Authority.Epoch), grant0.Enrollment.RelayBindingUID, db.RelayStreamEvent, 100)
+	_, err = store.PendingRelayDeliveries(feddb.WithRelayRequestedEpoch(ctx, initial.Translation.Authority.Epoch), grant0.Enrollment.RelayBindingUID, db.RelayStreamEvent, 100)
 	require.NoError(t, err)
 	DrainRelayGrant(t, store, grant0.Enrollment.RelayBindingUID, initial.Translation.Authority.Epoch)
 
@@ -323,7 +324,7 @@ func checkCronPruneRelayReset(t *testing.T, store db.Storage, backend Backend) e
 		HubPath: []string{pin.AuthorityUID, replica.InstanceUID()}, LocalActor: "relay-member", ServeDownstream: true, ResetEpoch: 1,
 	})
 	require.NoError(t, err)
-	require.NoError(t, replica.(db.RelayResetStore).InstallRelayReset(ctx, grant0.Enrollment.RelayBindingUID, initial.Manifest, initial.Snapshot, initial.Translation))
+	require.NoError(t, replica.(feddb.RelayResetStore).InstallRelayReset(ctx, grant0.Enrollment.RelayBindingUID, initial.Manifest, initial.Snapshot, initial.Translation))
 
 	_, err = replica.PruneCronRuns(ctx, db.PruneCronRuns{ProjectID: replicaProject.ID, Actor: "operator", Before: cutoff, Keep: 1, DryRun: true})
 	require.ErrorIs(t, err, db.ErrFederatedSpokeUnsupported)
@@ -347,7 +348,7 @@ func checkCronPruneRelayReset(t *testing.T, store db.Storage, backend Backend) e
 	require.NoError(t, err)
 	DrainRelayGrant(t, store, grant1.Enrollment.RelayBindingUID, grant1.Enrollment.RelayResetEpoch)
 
-	bootstrap := store.(db.RelayResetBootstrapStore)
+	bootstrap := store.(feddb.RelayResetBootstrapStore)
 	needs0, err := bootstrap.RelayEnrollmentNeedsReset(ctx, grant0.Enrollment.RelayBindingUID)
 	require.NoError(t, err)
 	require.False(t, needs0)

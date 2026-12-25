@@ -9,6 +9,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federationcoord"
 )
 
@@ -19,7 +20,7 @@ import (
 func admitCronSessions(ctx context.Context, cfg httpd.Config, projectID int64, requireSummaryV2 bool) (context.Context, func(), error) {
 	return admitCronSpokeFeature(
 		ctx, cfg, projectID,
-		db.CronRunSessionsEventFeature,
+		feddb.CronRunSessionsEventFeature,
 		"run sessions cannot be recorded on this spoke: its federation binding is disabled, has push turned off, or uses a relay, so Kata cannot confirm the hub supports them",
 		"Record the run without sessions, or run the command against the project's owning hub.",
 		requireSummaryV2,
@@ -32,7 +33,7 @@ func admitCronSessions(ctx context.Context, cfg httpd.Config, projectID int64, r
 func admitCronWorkflowArgv(ctx context.Context, cfg httpd.Config, projectID int64) (context.Context, func(), error) {
 	return admitCronSpokeFeature(
 		ctx, cfg, projectID,
-		db.CronWorkflowArgvEventFeature,
+		feddb.CronWorkflowArgvEventFeature,
 		"argv workflows cannot be saved on this spoke: its federation binding is disabled, has push turned off, or uses a relay, so Kata cannot confirm the hub supports them",
 		"Use command or prompt steps, or run the command against the project's owning hub.",
 		false,
@@ -82,11 +83,11 @@ func admitCronSpokeFeature(ctx context.Context, cfg httpd.Config, projectID int6
 	if metadata.ProjectID != binding.HubProjectID || metadata.ProjectUID != binding.HubProjectUID {
 		return fail(replica.FederationReplicaAPIError(replica.NewFederationReplicaError(replica.ErrFederationReplicaBindingConflict, "hub metadata identifies a different federation project", "use federation leave and join to repair the project binding")))
 	}
-	if err := db.RequireEventFeatures(features, feature); err != nil {
+	if err := feddb.RequireEventFeatures(features, feature); err != nil {
 		return fail(replica.FederationFeatureError(err))
 	}
 	if requireSummaryV2 {
-		if err := db.RequireEventFeatures(features, db.CronRunSummaryV2Feature); err != nil {
+		if err := feddb.RequireEventFeatures(features, feddb.CronRunSummaryV2Feature); err != nil {
 			return fail(cronSummaryUnsupported())
 		}
 	}

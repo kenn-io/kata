@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -33,9 +34,9 @@ func checkSkippedRunRoundTrip(t *testing.T, store db.Storage) error {
 	require.NotNil(t, result.Run.EndedAt)
 	require.True(t, decided.Equal(*result.Run.EndedAt))
 	require.Len(t, result.Events, 1)
-	required, err := db.PayloadRequiredFeatures(result.Events[0].Type, result.Events[0].Payload)
+	required, err := feddb.PayloadRequiredFeatures(result.Events[0].Type, result.Events[0].Payload)
 	require.NoError(t, err)
-	require.Contains(t, required, db.CronRunSkippedEventFeature)
+	require.Contains(t, required, feddb.CronRunSkippedEventFeature)
 
 	got, err := store.CronRun(ctx, project.ID, runUID)
 	require.NoError(t, err)
@@ -96,16 +97,16 @@ func checkSkippedRunRoundTrip(t *testing.T, store db.Storage) error {
 
 	// The project probe reports the feature while a skipped run exists.
 	postgres := strings.Contains(fmt.Sprintf("%T", store), "pgstore")
-	features, err := db.ProjectRequiredEventFeatures(ctx, store.(dbtest.RecurringProbeQuerier), project.UID, postgres)
+	features, err := feddb.ProjectRequiredEventFeatures(ctx, store.(dbtest.RecurringProbeQuerier), project.UID, postgres)
 	require.NoError(t, err)
-	require.Contains(t, features, db.CronRunSkippedEventFeature)
+	require.Contains(t, features, feddb.CronRunSkippedEventFeature)
 	other, err := store.CreateProject(ctx, "no-skipped-project")
 	require.NoError(t, err)
 	otherJob, _ := dbtest.NativeFederationDefinitions(t, store, other)
 	_, err = store.ObserveCronRun(ctx, db.ObserveCronRun{ProjectID: other.ID, UID: dbtest.MustUID(t), JobUID: &otherJob.UID, DefinitionEventUID: &otherJob.DefinitionEventUID, Actor: "worker", Status: "succeeded", Summary: cron.Summary{Version: 1}, StartedAt: &started, EndedAt: &decided})
 	require.NoError(t, err)
-	features, err = db.ProjectRequiredEventFeatures(ctx, store.(dbtest.RecurringProbeQuerier), other.UID, postgres)
+	features, err = feddb.ProjectRequiredEventFeatures(ctx, store.(dbtest.RecurringProbeQuerier), other.UID, postgres)
 	require.NoError(t, err)
-	require.NotContains(t, features, db.CronRunSkippedEventFeature)
+	require.NotContains(t, features, feddb.CronRunSkippedEventFeature)
 	return nil
 }

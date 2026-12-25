@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // RunRelayReceiptReplacement exercises root receipts that reuse positions after a restore.
@@ -38,22 +39,22 @@ func RunRelayReceiptReplacement(t *testing.T, store db.Storage) {
 		require.True(t, changed)
 		require.NotNil(t, edited)
 		proof := db.AttributionReceipt{Version: 1, ProjectUID: project.UID, EventUID: created.UID, ContentHash: created.ContentHash, AuthorityUID: root, KeyID: pin.KeyID, AccountableActor: "member", SourceActor: created.Actor, IngressInstanceUID: store.InstanceUID(), AcceptedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), ResetEpoch: 1, Sequence: 1}
-		proof, err = db.SignRootReceipt(proof, private)
+		proof, err = feddb.SignRootReceipt(proof, private)
 		require.NoError(t, err)
 		require.NoError(t, store.ApplyUpstreamAttribution(ctx, pin, proof))
 		got, err := store.EntityAttribution(ctx, project.UID, "issue", issue.UID)
 		require.NoError(t, err)
 		require.Equal(t, proof, got)
 		proof.EventUID, proof.ContentHash, proof.SourceActor = edited.UID, edited.ContentHash, edited.Actor
-		proof, err = db.SignRootReceipt(proof, private)
+		proof, err = feddb.SignRootReceipt(proof, private)
 		require.NoError(t, err)
 		body, err := json.Marshal(proof)
 		require.NoError(t, err)
-		envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: 1, BindingUID: config.BindingUID, ProjectUID: project.UID, AuthorityUID: root, SenderInstanceUID: root, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: 1, Stream: db.RelayStreamReceipt, Path: []string{root}, SourceUID: proof.EventUID, SourceHash: proof.ContentHash, Body: body})
+		envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: 1, BindingUID: config.BindingUID, ProjectUID: project.UID, AuthorityUID: root, SenderInstanceUID: root, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: 1, Stream: db.RelayStreamReceipt, Path: []string{root}, SourceUID: proof.EventUID, SourceHash: proof.ContentHash, Body: body})
 		require.NoError(t, err)
 		bad := envelope
 		bad.SourceUID = proof.EventUID + ":" + strings.Repeat("0", 64)
-		bad, err = db.SealRelayEnvelope(bad)
+		bad, err = feddb.SealRelayEnvelope(bad)
 		require.NoError(t, err)
 		_, err = store.AcceptRelayDeliveries(ctx, config.BindingUID, db.RelayBatch{Stream: db.RelayStreamReceipt, Envelopes: []db.RelayEnvelope{bad}})
 		require.ErrorIs(t, err, db.ErrFederationIngestValidation)
@@ -124,7 +125,7 @@ func RunRelayReceiptReplacement(t *testing.T, store db.Storage) {
 				if i == 1 {
 					acceptedAt = acceptedAt.Add(tc.otherWhen)
 				}
-				proof, err := db.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: project.UID, EventUID: event.UID, ContentHash: event.ContentHash, AuthorityUID: root, KeyID: pin.KeyID, AccountableActor: "member", SourceActor: event.Actor, IngressInstanceUID: store.InstanceUID(), AcceptedAt: acceptedAt, ResetEpoch: 1, Sequence: int64(i + 1)}, private)
+				proof, err := feddb.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: project.UID, EventUID: event.UID, ContentHash: event.ContentHash, AuthorityUID: root, KeyID: pin.KeyID, AccountableActor: "member", SourceActor: event.Actor, IngressInstanceUID: store.InstanceUID(), AcceptedAt: acceptedAt, ResetEpoch: 1, Sequence: int64(i + 1)}, private)
 				require.NoError(t, err)
 				if !tc.unacked || i != 2 {
 					require.NoError(t, store.ApplyUpstreamAttribution(ctx, pin, proof))
@@ -177,14 +178,14 @@ func RunRelayReceiptReplacement(t *testing.T, store db.Storage) {
 			if tc.name == "same event different hash" {
 				incoming.ContentHash = strings.Repeat("a", 64)
 			}
-			incoming, err = db.SignRootReceipt(incoming, private)
+			incoming, err = feddb.SignRootReceipt(incoming, private)
 			require.NoError(t, err)
 			if !tc.reopened {
 				require.ErrorContains(t, store.ApplyUpstreamAttribution(ctx, pin, incoming), "conflicting immutable root receipt")
 			}
 			body, err := json.Marshal(incoming)
 			require.NoError(t, err)
-			envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: 1, BindingUID: config.BindingUID, ProjectUID: project.UID, AuthorityUID: root, SenderInstanceUID: root, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: 1, Stream: db.RelayStreamReceipt, Path: []string{root}, SourceUID: incoming.EventUID, SourceHash: incoming.ContentHash, Body: body})
+			envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: 1, BindingUID: config.BindingUID, ProjectUID: project.UID, AuthorityUID: root, SenderInstanceUID: root, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: 1, Stream: db.RelayStreamReceipt, Path: []string{root}, SourceUID: incoming.EventUID, SourceHash: incoming.ContentHash, Body: body})
 			require.NoError(t, err)
 			_, err = store.AcceptRelayDeliveries(ctx, config.BindingUID, db.RelayBatch{Stream: db.RelayStreamReceipt, Envelopes: []db.RelayEnvelope{envelope}})
 			if tc.wantError {
@@ -215,7 +216,7 @@ func RunRelayReceiptReplacement(t *testing.T, store db.Storage) {
 			if tc.sequence == 2 {
 				_, err = store.EntityAttribution(ctx, project.UID, "issue", issues[1].UID)
 				require.Error(t, err)
-				key := db.DisplacedRelayReceiptKey(project.UID, proofs[1].EventUID)
+				key := feddb.DisplacedRelayReceiptKey(project.UID, proofs[1].EventUID)
 				var witness string
 				for meta, err := range store.ExportMeta(ctx) {
 					require.NoError(t, err)
@@ -228,7 +229,7 @@ func RunRelayReceiptReplacement(t *testing.T, store db.Storage) {
 					return
 				}
 				require.NotEmpty(t, witness)
-				var displaced db.DisplacedRelayReceipt
+				var displaced feddb.DisplacedRelayReceipt
 				require.NoError(t, json.Unmarshal([]byte(witness), &displaced))
 				require.Equal(t, proofs[1], displaced.Receipt)
 				require.Equal(t, issues[1].UID, displaced.EntityUID)
@@ -237,11 +238,11 @@ func RunRelayReceiptReplacement(t *testing.T, store db.Storage) {
 				}
 				reissued := proofs[1]
 				reissued.Sequence = 9
-				reissued, err = db.SignRootReceipt(reissued, private)
+				reissued, err = feddb.SignRootReceipt(reissued, private)
 				require.NoError(t, err)
 				body, err := json.Marshal(reissued)
 				require.NoError(t, err)
-				envelope, err = db.SealRelayEnvelope(db.RelayEnvelope{Version: 1, BindingUID: config.BindingUID, ProjectUID: project.UID, AuthorityUID: root, SenderInstanceUID: root, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: 2, Stream: db.RelayStreamReceipt, Path: []string{root}, SourceUID: reissued.EventUID, SourceHash: reissued.ContentHash, Body: body})
+				envelope, err = feddb.SealRelayEnvelope(db.RelayEnvelope{Version: 1, BindingUID: config.BindingUID, ProjectUID: project.UID, AuthorityUID: root, SenderInstanceUID: root, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: 2, Stream: db.RelayStreamReceipt, Path: []string{root}, SourceUID: reissued.EventUID, SourceHash: reissued.ContentHash, Body: body})
 				require.NoError(t, err)
 				_, err = store.AcceptRelayDeliveries(ctx, config.BindingUID, db.RelayBatch{Stream: db.RelayStreamReceipt, Envelopes: []db.RelayEnvelope{envelope}})
 				require.NoError(t, err)

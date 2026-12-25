@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
-	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation"
 )
 
@@ -33,11 +33,11 @@ func TestArgvCompatLegacyPublication(t *testing.T) {
 					require.NoError(t, json.UnmarshalRead(r.Body, &body))
 					require.Equal(t, 31, body.SchemaVersion)
 					require.Len(t, body.Events, 2)
-					require.Equal(t, db.SupportedEventFeatures, r.Header.Get(db.EventFeaturesHeader))
+					require.Equal(t, feddb.SupportedEventFeatures, r.Header.Get(feddb.EventFeaturesHeader))
 					_, _ = w.Write([]byte(`{"accepted":2,"push_cursor_event_id":11}`))
 					return
 				}
-				w.Header().Set(db.EventFeaturesHeader, tc.supported)
+				w.Header().Set(feddb.EventFeaturesHeader, tc.supported)
 				_, _ = w.Write([]byte(`{"project_id":1,"project_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAA","replay_horizon_event_id":1,"baseline_through_event_id":1}`))
 			}))
 			t.Cleanup(server.Close)

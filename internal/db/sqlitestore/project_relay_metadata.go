@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 type contextExecer interface {
@@ -21,11 +22,11 @@ func deleteProjectRelayMetadata(ctx context.Context, execer contextExecer, proje
 	resetPrefix := resetKey + "."
 	transitionPrefix := db.RootKeyTransitionMetadataPrefix + projectUID + "."
 	pendingPrefix := db.PendingCreationMetadataPrefix + projectUID + "."
-	supersededPrefix := db.RelayResetSupersededMetadataPrefix + projectUID + "."
-	bootstrapPrefix := db.RelayResetBootstrapMetadataPrefix + projectUID + "."
-	identityDependencyPrefix := db.FederationProjectIdentityDependencyPrefix + projectUID + "."
-	ackPrefix := db.FederationAcknowledgedEventPrefix + projectUID + "."
-	recurrencePrefix := db.FederationRecurrenceMetadataPrefix + projectUID + "."
+	supersededPrefix := feddb.RelayResetSupersededMetadataPrefix + projectUID + "."
+	bootstrapPrefix := feddb.RelayResetBootstrapMetadataPrefix + projectUID + "."
+	identityDependencyPrefix := feddb.FederationProjectIdentityDependencyPrefix + projectUID + "."
+	ackPrefix := feddb.FederationAcknowledgedEventPrefix + projectUID + "."
+	recurrencePrefix := feddb.FederationRecurrenceMetadataPrefix + projectUID + "."
 	prunedCronPrefix := db.CronPrunedEventMetadataPrefix + projectUID + "."
 	_, err := execer.ExecContext(ctx, `DELETE FROM meta
 		WHERE key = ?
@@ -48,7 +49,7 @@ func deleteProjectRelayMetadata(ctx context.Context, execer contextExecer, proje
 	if err != nil {
 		return err
 	}
-	return db.ClearDisplacedRelayReceipts(ctx, execer, projectUID)
+	return feddb.ClearDisplacedRelayReceipts(ctx, execer, projectUID)
 }
 
 func retireProjectFederationUIDStateTx(ctx context.Context, tx *sql.Tx, projectUID string) error {

@@ -11,6 +11,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 )
@@ -295,7 +296,7 @@ func evaluateRelaySelfRevocation(
 	if token == "" {
 		return FederationAuthorization{}, api.NewError(http.StatusUnauthorized, "auth_required", "Authorization bearer required", "", nil)
 	}
-	resolver, ok := cfg.DB.(db.RelaySelfRevocationAuthenticator)
+	resolver, ok := cfg.DB.(feddb.RelaySelfRevocationAuthenticator)
 	if !ok {
 		return FederationAuthorization{}, api.NewError(http.StatusServiceUnavailable,
 			"access_unavailable", "relay cleanup authentication unavailable", "", nil)

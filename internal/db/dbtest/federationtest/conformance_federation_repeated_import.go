@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -56,7 +57,7 @@ func newRepeatedImportHub(t *testing.T, source db.Storage, backend dbtest.Backen
 // the shape a migrate or adoption push uses.
 func pushRepeatedImportBaseline(t *testing.T, hub db.Storage, projectID, enrollmentID int64, spokeUID string, events []db.RemoteEvent) (db.FederationIngestResult, error) {
 	t.Helper()
-	return pushRepeatedImportBaselineWithFeatures(t.Context(), t, hub, projectID, enrollmentID, spokeUID, events, db.SupportedEventFeatures)
+	return pushRepeatedImportBaselineWithFeatures(t.Context(), t, hub, projectID, enrollmentID, spokeUID, events, feddb.SupportedEventFeatures)
 }
 
 func pushRepeatedImportBaselineWithFeatures(ctx context.Context, t *testing.T, hub db.Storage, projectID, enrollmentID int64, spokeUID string, events []db.RemoteEvent, features string) (db.FederationIngestResult, error) {
@@ -323,7 +324,7 @@ func checkFederationRepeatedImport(t *testing.T, source db.Storage, backend dbte
 			batch = append(batch, db.FederationIngestEvent{SourceEventID: int64(index + 1), Event: split[index]})
 		}
 		return hub.IngestFederationEvents(ctx, db.FederationIngestParams{
-			EventFeatures: db.SupportedEventFeatures, ProjectID: h.target.ID, FederationEnrollmentID: splitEnrollment,
+			EventFeatures: feddb.SupportedEventFeatures, ProjectID: h.target.ID, FederationEnrollmentID: splitEnrollment,
 			SpokeInstanceUID: splitOrigin, BoundActor: "operator", AllowSnapshotAuthorPreservation: true,
 			AdoptionBaseline: mode, AdoptionBaselineEndSourceEventID: int64(len(split)), Events: batch,
 		})
@@ -404,7 +405,7 @@ func checkFederationRepeatedImport(t *testing.T, source db.Storage, backend dbte
 		fresh.Payload = dbtest.MustNativeJSON(t, payload)
 		dbtest.ResignNativeEvent(t, &fresh)
 		_, err = hub.IngestFederationEvents(ctx, db.FederationIngestParams{
-			EventFeatures: db.SupportedEventFeatures, ProjectID: h.target.ID, FederationEnrollmentID: h.firstID,
+			EventFeatures: feddb.SupportedEventFeatures, ProjectID: h.target.ID, FederationEnrollmentID: h.firstID,
 			SpokeInstanceUID: h.firstUID, BoundActor: "operator",
 			Events: []db.FederationIngestEvent{{SourceEventID: 1000, Event: fresh}},
 		})
@@ -441,7 +442,7 @@ func checkFederationRepeatedImportPlacement(t *testing.T, source db.Storage, bac
 	older := db.CronEventFeature + "," + db.IssueMoveEventFeature
 	_, err = hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: h.target.ID, Features: older, Limit: 100})
 	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-	_, err = hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: h.target.ID, Features: db.SupportedEventFeatures, Limit: 100})
+	_, err = hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: h.target.ID, Features: feddb.SupportedEventFeatures, Limit: 100})
 	require.NoError(t, err)
 
 	// Neither issue has a parent on the hub. The newer copy makes one the
@@ -456,7 +457,7 @@ func checkFederationRepeatedImportPlacement(t *testing.T, source db.Storage, bac
 	})
 	// The push carries a request teammate, but the link the hub rebuilds
 	// from the copy is the pushing home's history, not that teammate's work.
-	pushed, err := pushRepeatedImportBaselineWithFeatures(selection.WithRequest(ctx, "worker-1"), t, hub, h.target.ID, enrollment, origin, copied, db.SupportedEventFeatures)
+	pushed, err := pushRepeatedImportBaselineWithFeatures(selection.WithRequest(ctx, "worker-1"), t, hub, h.target.ID, enrollment, origin, copied, feddb.SupportedEventFeatures)
 	require.NoError(t, err)
 	var linked []db.Event
 	for _, event := range pushed.Events {
@@ -595,7 +596,7 @@ func checkFederationAcknowledgePush(t *testing.T, store db.Storage) error {
 	// The first snapshot is the home's only record of its issue, so nothing
 	// is acknowledged.
 	err = store.AcknowledgeFederationPush(ctx, project.ID, edit.ID, []string{waiting.UID, held.UID})
-	require.ErrorIs(t, err, db.ErrFederationPushAwaitsPull)
+	require.ErrorIs(t, err, feddb.ErrFederationPushAwaitsPull)
 	require.ElementsMatch(t, []string{waiting.UID, held.UID, foreignUID}, listSnapshots())
 	binding, err := store.FederationBindingByProject(ctx, project.ID)
 	require.NoError(t, err)
@@ -604,7 +605,7 @@ func checkFederationAcknowledgePush(t *testing.T, store db.Storage) error {
 	shown, err := store.MaxEventID(ctx)
 	require.NoError(t, err)
 	for round := range 2 {
-		publishCtx, published := db.WithFederationMoveResetCapture(ctx)
+		publishCtx, published := feddb.WithFederationMoveResetCapture(ctx)
 		require.NoError(t, store.AcknowledgeFederationPush(publishCtx, project.ID, edit.ID, []string{held.UID, edit.UID, foreignUID}))
 		cursor, err := store.MaxEventID(ctx)
 		require.NoError(t, err)

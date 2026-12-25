@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // ValidateRelayLifecycle checks retained federation work before lifecycle changes.
@@ -47,19 +48,19 @@ func (d *Store) fenceRelayDisconnect(ctx context.Context, projectID int64, leavi
 	})
 	return d.relayTx(ctx, func(tx *sql.Tx) error {
 		if !ended {
-			if err := db.CheckFederationMoveSourceLifecycle(ctx, tx, projectID, d.InstanceUID(), leaving); err != nil {
+			if err := feddb.CheckFederationMoveSourceLifecycle(ctx, tx, projectID, d.InstanceUID(), leaving); err != nil {
 				return err
 			}
 		}
 		if leaving {
-			fenced, err := db.FederationLeaveFenceExists(ctx, tx, projectID)
+			fenced, err := feddb.FederationLeaveFenceExists(ctx, tx, projectID)
 			if err != nil {
 				return err
 			}
 			if fenced {
 				return d.relayReset(tx).ValidateLifecycle(ctx, projectID)
 			}
-			if err := db.PrepareFederationLeaveFence(ctx, tx, projectID, d.InstanceUID()); err != nil {
+			if err := feddb.PrepareFederationLeaveFence(ctx, tx, projectID, d.InstanceUID()); err != nil {
 				return err
 			}
 		}
@@ -68,7 +69,7 @@ func (d *Store) fenceRelayDisconnect(ctx context.Context, projectID int64, leavi
 }
 
 func (d *Store) validateRelayLifecycleTx(ctx context.Context, tx *sql.Tx, projectID int64, leaving bool) error {
-	if err := db.CheckFederationMoveSourceLifecycle(ctx, tx, projectID, d.InstanceUID(), leaving); err != nil {
+	if err := feddb.CheckFederationMoveSourceLifecycle(ctx, tx, projectID, d.InstanceUID(), leaving); err != nil {
 		return err
 	}
 	return d.relayReset(tx).ValidateLifecycle(ctx, projectID)
@@ -115,7 +116,7 @@ WHERE o.project_uid=? AND o.binding_uid=? AND o.acknowledged=0)`, projectUID, bi
 	return owed, err
 }
 
-func (b relayResetBackend) RelayLocalEventsAwaitingReceipt(ctx context.Context, projectUID, bindingUID string, epoch int64, originUID string) ([]db.RelayEventRef, error) {
+func (b relayResetBackend) RelayLocalEventsAwaitingReceipt(ctx context.Context, projectUID, bindingUID string, epoch int64, originUID string) ([]feddb.RelayEventRef, error) {
 	rows, err := b.tx.QueryContext(ctx, `SELECT o.source_uid,o.source_hash FROM federation_relay_outbox o
 WHERE o.project_uid=? AND o.binding_uid=? AND o.reset_epoch=? AND o.stream='events'
   AND json_extract(o.envelope,'$.path[0]')=?
@@ -125,9 +126,9 @@ ORDER BY o.id`, projectUID, bindingUID, epoch, originUID)
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	var refs []db.RelayEventRef
+	var refs []feddb.RelayEventRef
 	for rows.Next() {
-		var ref db.RelayEventRef
+		var ref feddb.RelayEventRef
 		if err := rows.Scan(&ref.EventUID, &ref.ContentHash); err != nil {
 			return nil, err
 		}

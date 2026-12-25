@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -66,7 +67,7 @@ func TestFederationSupplementalAuthorityPreservesRequestScope(t *testing.T) {
 					body := daemontest.FederationIngestBody(daemontest.FederationIngestEnvelope(t, 1, remote))
 					body["move_source_tokens"] = map[string]string{supplemental.UID: supplementalToken}
 					headers := daemontest.Bearer(routeToken)
-					headers[db.EventFeaturesHeader] = db.SupportedEventFeatures
+					headers[feddb.EventFeaturesHeader] = feddb.SupportedEventFeatures
 					switch scope {
 					case "both-projects":
 						headers[daemontest.RequestProjectScopeHeader] = daemontest.RequestScopeValue(t, source.UID, target.UID)

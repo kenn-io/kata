@@ -438,7 +438,7 @@ func writeCronRunRow(ctx context.Context, tx *sql.Tx, value CronRun, fresh bool,
 	if err != nil {
 		return err
 	}
-	changed, err := tx.ExecContext(ctx, `UPDATE cron_runs SET status=$1,summary_json=$2,started_at=$3,ended_at=$4,updated_at=$5,revision=$6 WHERE uid=$7 AND project_id=$8 AND revision=$9`, value.Status, string(summary), cronTimeValue(value.StartedAt), cronTimeValue(value.EndedAt), now.Format(time.RFC3339Nano), value.Revision, value.UID, value.ProjectID, expectedRevision)
+	changed, err := tx.ExecContext(ctx, `UPDATE cron_runs SET status=$1,summary_json=$2,started_at=$3,ended_at=$4,updated_at=$5,revision=$6 WHERE uid=$7 AND project_id=$8 AND revision=$9`, value.Status, string(summary), CronTimeValue(value.StartedAt), CronTimeValue(value.EndedAt), now.Format(time.RFC3339Nano), value.Revision, value.UID, value.ProjectID, expectedRevision)
 	if err != nil {
 		return err
 	}
@@ -483,7 +483,7 @@ func (a CronSQL) RunStats(ctx context.Context, in CronRunStatsQuery) ([]cron.Run
 	if !in.Since.Before(in.Until) {
 		return nil, false, fmt.Errorf("%w: invalid window", cron.ErrInvalid)
 	}
-	// Normalizes UTC time.RFC3339Nano values written by cronTimeValue (with a
+	// Normalizes UTC time.RFC3339Nano values written by CronTimeValue (with a
 	// 4-digit UTC year enforced by validateCronRun) to CronRunCreatedAtFormat width.
 	const instant = "CASE WHEN started_at IS NULL THEN created_at ELSE substr(started_at,1,19)||'.'||substr(rtrim(substr(started_at,21),'Z')||'000000000',1,9)||'Z' END"
 	var query strings.Builder
@@ -509,7 +509,7 @@ func (a CronSQL) RunStats(ctx context.Context, in CronRunStatsQuery) ([]cron.Run
 	result := []cron.RunStatRow{}
 	for rows.Next() {
 		var row cron.RunStatRow
-		if err := rows.Scan(&row.Status, cronTime{&row.CreatedAt}, cronOptionalTime{&row.StartedAt}, cronOptionalTime{&row.EndedAt}); err != nil {
+		if err := rows.Scan(&row.Status, CronTime{&row.CreatedAt}, cronOptionalTime{&row.StartedAt}, cronOptionalTime{&row.EndedAt}); err != nil {
 			return nil, false, err
 		}
 		result = append(result, row)

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
@@ -104,12 +105,12 @@ func seedRootKeyRotation(t *testing.T, store *sqlitestore.Store) db.Project {
 	pin := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}
 	require.NoError(t, store.PinRootAuthority(ctx, pin))
 	signer := db.RootAttributionSigner{AuthorityUID: pin.AuthorityUID, PrivateKey: private}
-	_, _, err = store.CreateIssue(db.WithRootAttribution(ctx, signer, "root-member"), db.CreateIssueParams{ProjectID: project.ID, Author: "source-agent", Title: "Keep historical proof"})
+	_, _, err = store.CreateIssue(feddb.WithRootAttribution(ctx, signer, "root-member"), db.CreateIssueParams{ProjectID: project.ID, Author: "source-agent", Title: "Keep historical proof"})
 	require.NoError(t, err)
 	nextPublic, _, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
 	next := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: pin.AuthorityUID, KeyID: db.RootPublicKeyID(nextPublic), PublicKey: nextPublic}
-	transition, err := db.SignRootKeyTransition(pin, next, private)
+	transition, err := feddb.SignRootKeyTransition(pin, next, private)
 	require.NoError(t, err)
 	require.NoError(t, store.RotateRootAuthority(ctx, transition))
 	return project

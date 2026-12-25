@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testenv/sqlcount"
 )
@@ -43,7 +44,7 @@ func TestQuietFederationPollRetriesBusyRead(t *testing.T) {
 	releaseSQLiteWriteLockAfter(t.Context(), t, conn, 100*time.Millisecond)
 
 	reader := &sqlitestore.Store{DB: raw}
-	page, err := reader.ReadFederation(t.Context(), db.FederationReadParams{ProjectID: project.ID, Features: db.SupportedEventFeatures, AfterID: cursor, Limit: 100})
+	page, err := reader.ReadFederation(t.Context(), db.FederationReadParams{ProjectID: project.ID, Features: feddb.SupportedEventFeatures, AfterID: cursor, Limit: 100})
 	require.NoError(t, err)
 	require.Empty(t, page.Events)
 	require.Equal(t, cursor, page.NextAfterID)
@@ -62,7 +63,7 @@ func TestQuietFederationPollTransactions(t *testing.T) {
 	require.NoError(t, err)
 	var count sqlcount.Counter
 	ctx := count.Context(t.Context())
-	in := db.FederationReadParams{ProjectID: quiet.ID, Features: db.SupportedEventFeatures, AfterID: cursor, Limit: 100}
+	in := db.FederationReadParams{ProjectID: quiet.ID, Features: feddb.SupportedEventFeatures, AfterID: cursor, Limit: 100}
 	page, err := s.ReadFederation(ctx, in)
 	require.NoError(t, err)
 	require.Empty(t, page.Events)

@@ -45,13 +45,15 @@ func CheckRecurringMetadataWrite(ctx context.Context, values map[string]jsontext
 		return nil
 	}
 	for key := range values {
-		if recurringMetadataKey(key) {
+		if RecurringMetadataKey(key) {
 			return fmt.Errorf("%w: %s is system delivery state", cron.ErrInvalid, key)
 		}
 	}
 	return nil
 }
-func recurringMetadataKey(key string) bool {
+
+// RecurringMetadataKey reports whether only recurring jobs write this key.
+func RecurringMetadataKey(key string) bool {
 	return key == "cron.occurrence" || strings.HasPrefix(key, "cron.progress.")
 }
 func recurringWriteContext(ctx context.Context) context.Context {
@@ -343,7 +345,7 @@ func (a CronSQL) DispatchRecurring(ctx context.Context, in DispatchRecurringCron
 // CheckRecurringSpokeEvent prevents replicas from rewriting hub-owned delivery state.
 // Already accepted events may be retried without becoming a new mutation.
 func CheckRecurringSpokeEvent(ctx context.Context, tx *sql.Tx, event RemoteEvent) error {
-	protected, err := payloadHasNativeRecurringState(event.Type, string(event.Payload))
+	protected, err := PayloadHasNativeRecurringState(event.Type, string(event.Payload))
 	if err != nil {
 		return err
 	}
@@ -410,7 +412,7 @@ func checkRecurringMoveSnapshot(ctx context.Context, tx *sql.Tx, event RemoteEve
 		return err
 	}
 	for key, value := range trusted {
-		if !recurringMetadataKey(key) {
+		if !RecurringMetadataKey(key) {
 			continue
 		}
 		other, present := proposed[key]
@@ -419,7 +421,7 @@ func checkRecurringMoveSnapshot(ctx context.Context, tx *sql.Tx, event RemoteEve
 		}
 	}
 	for key := range proposed {
-		if !recurringMetadataKey(key) {
+		if !RecurringMetadataKey(key) {
 			continue
 		}
 		if _, present := trusted[key]; !present {

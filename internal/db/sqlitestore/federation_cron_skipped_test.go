@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func cronPullStatusRun(t testing.TB, p db.Project, workflow db.RemoteEvent, uid, status string, revision int64, clock int64) db.RemoteEvent {
@@ -81,7 +82,7 @@ func TestCronMaterializeRefusesSkippedStatusChange(t *testing.T) {
 			fold := db.FoldEvents([]db.FoldEvent{{UID: changed.EventUID, ProjectUID: p.UID, OriginInstanceUID: changed.OriginInstanceUID, Type: changed.Type, HLCPhysicalMS: changed.HLCPhysicalMS, HLCCounter: changed.HLCCounter, Payload: changed.Payload}})
 			tx, err := d.BeginTx(ctx, nil)
 			require.NoError(t, err)
-			err = db.MaterializeCronDefinitions(ctx, tx, p.ID, p.UID, fold, db.NewCronReplayValidator(tx, false))
+			err = feddb.MaterializeCronDefinitions(ctx, tx, p.ID, p.UID, fold, db.NewCronReplayValidator(tx, false))
 			require.ErrorIs(t, err, db.ErrFederationIngestValidation)
 			require.ErrorContains(t, err, "skipped run status changed")
 			require.NoError(t, tx.Rollback())

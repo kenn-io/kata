@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
@@ -541,7 +542,7 @@ func FetchFederationRebindMetadata(
 	if err != nil {
 		return api.ProjectFederationBody{}, NewFederationReplicaError(ErrFederationReplicaInvalidInput, "build replacement hub metadata request", "")
 	}
-	features := db.SupportedEventFeatures
+	features := feddb.SupportedEventFeatures
 	result, callErr := apiClient.GetFederationProjectMetadataWithResponse(ctx, &generated.GetFederationProjectMetadataRequestOptions{PathParams: &generated.GetFederationProjectMetadataPath{ProjectID: hubProjectID}, Header: &generated.GetFederationProjectMetadataHeaders{XKataEventFeatures: &features}})
 	if busy := httpd.ForwardedHubBusy(callErr); busy != nil {
 		return api.ProjectFederationBody{}, busy

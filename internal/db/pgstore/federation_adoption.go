@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	katauid "go.kenn.io/kata/internal/uid"
 )
 
@@ -47,7 +48,7 @@ func (s *Store) AdoptProjectIntoFederation(
 			if params.RelayProtocolVersion != db.RelayProtocolVersion {
 				return db.ErrFederationIngestValidation
 			}
-			if !db.ProjectAttributionVisible(ctx, project.UID) {
+			if !feddb.ProjectAttributionVisible(ctx, project.UID) {
 				return db.ErrNotFound
 			}
 			if err := rejectRelayProjectLinksTx(ctx, tx, project.ID); err != nil {
@@ -91,20 +92,20 @@ func (s *Store) AdoptProjectIntoFederation(
 		}
 
 		if project.UID == params.HubProjectUID {
-			if err := db.RetainFederationAdoptedComments(ctx, tx, project.ID, project.UID, s.InstanceUID(), true); err != nil {
+			if err := feddb.RetainFederationAdoptedComments(ctx, tx, project.ID, project.UID, s.InstanceUID(), true); err != nil {
 				return err
 			}
 		}
 		if project.UID != params.HubProjectUID {
-			if err := db.CheckFederationProjectIdentityRetirement(ctx, tx, project); err != nil {
+			if err := feddb.CheckFederationProjectIdentityRetirement(ctx, tx, project); err != nil {
 				return err
 			}
 		}
-		cron, err := db.PrepareCronAdoption(ctx, tx, project, params.HubProjectUID, params.EmptyOnly)
+		cron, err := feddb.PrepareCronAdoption(ctx, tx, project, params.HubProjectUID, params.EmptyOnly)
 		if err != nil {
 			return err
 		}
-		formerProjects, err := db.AdoptionFormerProjects(ctx, tx, project)
+		formerProjects, err := feddb.AdoptionFormerProjects(ctx, tx, project)
 		if err != nil {
 			return err
 		}
@@ -112,11 +113,11 @@ func (s *Store) AdoptProjectIntoFederation(
 		if err != nil {
 			return err
 		}
-		mappings, err := db.AdoptionMappings(ctx, tx, project.ID, params.HubEventFeatures)
+		mappings, err := feddb.AdoptionMappings(ctx, tx, project.ID, params.HubEventFeatures)
 		if err != nil {
 			return err
 		}
-		if err := db.RequireAdoptionEventFeatures(params.HubEventFeatures, cron); err != nil {
+		if err := feddb.RequireAdoptionEventFeatures(params.HubEventFeatures, cron); err != nil {
 			return err
 		}
 
@@ -145,14 +146,14 @@ func (s *Store) AdoptProjectIntoFederation(
 		if err := clearProjectClaimStateTx(ctx, tx, project.ID); err != nil {
 			return err
 		}
-		history, err := db.AdoptionCloses(ctx, tx, project.ID, params.HubEventFeatures)
+		history, err := feddb.AdoptionCloses(ctx, tx, project.ID, params.HubEventFeatures)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, db.MarkAdoptionClosesSQL, project.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, feddb.MarkAdoptionClosesSQL, project.ID); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, db.AdoptionRetainedEventIDsSQL, project.ID)
+		rows, err := tx.QueryContext(ctx, feddb.AdoptionRetainedEventIDsSQL, project.ID)
 		if err != nil {
 			return err
 		}
@@ -175,7 +176,7 @@ func (s *Store) AdoptProjectIntoFederation(
 			}
 		}
 		// Old catalog events also carry a hash made with the local UID.
-		if _, err := tx.ExecContext(ctx, db.DeleteAdoptionEventsSQL, project.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, feddb.DeleteAdoptionEventsSQL, project.ID); err != nil {
 			return fmt.Errorf("delete pre-adoption local events: %w", mapSQLError(err, nil))
 		}
 
@@ -204,7 +205,7 @@ push_cursor_event_id,bound_actor,allow_insecure,enabled
 			emitMetadataBaseline = true
 		}
 		if emitMetadataBaseline {
-			payload, err := db.ProjectMetadataAdoptionPayload(project.Metadata)
+			payload, err := feddb.ProjectMetadataAdoptionPayload(project.Metadata)
 			if err != nil {
 				return err
 			}

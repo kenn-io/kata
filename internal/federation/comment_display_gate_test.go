@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func TestCommentDisplayClientWaitsForPeerUpgrade(t *testing.T) {
@@ -17,7 +18,7 @@ func TestCommentDisplayClientWaitsForPeerUpgrade(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
 			if upgraded {
-				w.Header().Set(db.EventFeaturesHeader, db.CommentDisplayEventFeature)
+				w.Header().Set(feddb.EventFeaturesHeader, feddb.CommentDisplayEventFeature)
 			}
 			_, _ = w.Write([]byte(`{}`))
 			return

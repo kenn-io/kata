@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/httpurl"
@@ -85,7 +86,7 @@ func registerFederationBridgeDisconnect(humaAPI huma.API, cfg httpd.Config) {
 			}
 			project = currentProject
 			validateLifecycle := func() error {
-				lifecycle, ok := cfg.DB.(db.RelayLifecycleStore)
+				lifecycle, ok := cfg.DB.(feddb.RelayLifecycleStore)
 				if !ok {
 					return db.ErrTransactionFinalizationFailed
 				}
@@ -154,7 +155,7 @@ func registerFederationBridgeDisconnect(humaAPI huma.API, cfg httpd.Config) {
 		replica.EnsureFederationReplicaMu.Lock()
 		err = validate()
 		if err == nil && project.ID != 0 {
-			fencer, ok := cfg.DB.(db.RelayDisconnectFenceStore)
+			fencer, ok := cfg.DB.(feddb.RelayDisconnectFenceStore)
 			if !ok {
 				err = db.ErrTransactionFinalizationFailed
 			} else {

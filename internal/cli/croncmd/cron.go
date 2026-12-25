@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/cronread"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	mcpserver "go.kenn.io/kata/internal/mcp"
 	"go.kenn.io/kata/internal/timeparse"
 	"go.kenn.io/kata/internal/uid"
@@ -1181,7 +1182,7 @@ func cronCapabilitiesCLIResponse(raw []byte, header string) ([]byte, error) {
 		return nil, err
 	}
 	body["event_features"] = encoded
-	body["cli_features"] = jsontext.Value(`["` + db.CronRunSummaryV2Feature + `","` + db.CronRunSessionsEventFeature + `"]`)
+	body["cli_features"] = jsontext.Value(`["` + feddb.CronRunSummaryV2Feature + `","` + feddb.CronRunSessionsEventFeature + `"]`)
 	return json.Marshal(body)
 }
 

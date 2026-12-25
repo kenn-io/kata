@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
@@ -47,7 +48,7 @@ func concurrentMoveDisplacementFixture(t *testing.T) (*testenv.Env, []db.Project
 	}
 	at := time.Now().UTC().Add(time.Second).Truncate(time.Millisecond)
 	first, second := move(1, at), move(2, at.Add(time.Millisecond))
-	_, err = env.DB.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: projects[1].ID, SpokeInstanceUID: origin, BoundActor: "tester", FederationEnrollmentID: grant.Enrollment.ID, EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: first}}})
+	_, err = env.DB.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: projects[1].ID, SpokeInstanceUID: origin, BoundActor: "tester", FederationEnrollmentID: grant.Enrollment.ID, EventFeatures: feddb.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: first}}})
 	require.NoError(t, err)
 	_, sentinel, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projects[1].ID, Title: "Live displaced project sentinel", Author: "tester"})
 	require.NoError(t, err)
@@ -74,7 +75,7 @@ func TestFederationConcurrentMoveResetsActualDeparture(t *testing.T) {
 				require.Equal(t, strconv.FormatInt(before, 10), frame.ID)
 			}
 			headers := daemontest.Bearer(token)
-			headers[db.EventFeaturesHeader] = db.SupportedEventFeatures
+			headers[feddb.EventFeaturesHeader] = feddb.SupportedEventFeatures
 			response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(projects[2].ID)+"/federation/events:ingest", daemontest.FederationIngestBody(daemontest.FederationIngestEnvelope(t, 2, move)), headers)
 			require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 			stored, err := env.DB.EventsByUIDs(t.Context(), projects[2].ID, []string{move.EventUID})
@@ -159,7 +160,7 @@ func TestFederationPulledConcurrentMoveResetsActualDeparture(t *testing.T) {
 				require.Equal(t, strconv.FormatInt(before, 10), frame.ID)
 			}
 			headers := daemontest.Bearer(token)
-			headers[db.EventFeaturesHeader] = db.SupportedEventFeatures
+			headers[feddb.EventFeaturesHeader] = feddb.SupportedEventFeatures
 			response, raw := daemontest.EnvDoRaw(t, hub, http.MethodPost, daemontest.ProjectPath(projects[2].ID)+"/federation/events:ingest", daemontest.FederationIngestBody(daemontest.FederationIngestEnvelope(t, 2, move)), headers)
 			require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 			sync(2)

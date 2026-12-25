@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -37,7 +38,7 @@ func RunRelayRewind(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	require.Len(t, offered, 2)
 	require.NoError(t, store.AckRelayDeliveries(ctx, bindingUID, 1, db.RelayStreamEvent, offered[1].Sequence, offered[1].Digest))
-	receipt, err := db.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: project.UID, EventUID: event.UID, ContentHash: event.ContentHash, AuthorityUID: rootUID, KeyID: pin.KeyID, AccountableActor: "member", SourceActor: event.Actor, IngressInstanceUID: store.InstanceUID(), AcceptedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), ResetEpoch: 1, Sequence: 1}, private)
+	receipt, err := feddb.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: project.UID, EventUID: event.UID, ContentHash: event.ContentHash, AuthorityUID: rootUID, KeyID: pin.KeyID, AccountableActor: "member", SourceActor: event.Actor, IngressInstanceUID: store.InstanceUID(), AcceptedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), ResetEpoch: 1, Sequence: 1}, private)
 	require.NoError(t, err)
 	require.NoError(t, store.ApplyUpstreamAttribution(ctx, pin, receipt))
 	creator, err := store.EntityAttribution(ctx, project.UID, "issue", issue.UID)
@@ -47,7 +48,7 @@ func RunRelayRewind(t *testing.T, store db.Storage) {
 		ExecContext(context.Context, string, ...any) (sql.Result, error)
 		QueryRowContext(context.Context, string, ...any) *sql.Row
 	})
-	key := db.DisplacedRelayReceiptKey(project.UID, offered[1].SourceUID)
+	key := feddb.DisplacedRelayReceiptKey(project.UID, offered[1].SourceUID)
 	rawReceipt, err := json.Marshal(receipt)
 	require.NoError(t, err)
 	_, err = execer.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2)`, key, string(rawReceipt))
@@ -74,7 +75,7 @@ func RunRelayRewind(t *testing.T, store db.Storage) {
 	binding, err := store.FederationBindingByProject(ctx, project.ID)
 	require.NoError(t, err)
 	binding.RelayConfig.ResetEpoch = 3
-	rawConfig, err := db.EncodeRelayBindingConfig(binding.RelayConfig)
+	rawConfig, err := feddb.EncodeRelayBindingConfig(binding.RelayConfig)
 	require.NoError(t, err)
 	if rawConfig == nil {
 		t.Fatal("relay binding config is missing")
@@ -85,7 +86,7 @@ func RunRelayRewind(t *testing.T, store db.Storage) {
 	count, err = store.RewindRelayDeliveries(ctx, bindingUID, 1, 0)
 	require.NoError(t, err)
 	require.Equal(t, 2, count)
-	reopened, err = store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, 1), bindingUID, db.RelayStreamEvent, 10)
+	reopened, err = store.PendingRelayDeliveries(feddb.WithRelayRequestedEpoch(ctx, 1), bindingUID, db.RelayStreamEvent, 10)
 	require.NoError(t, err)
 	require.Equal(t, offered, reopened)
 	require.NoError(t, store.AckRelayDeliveries(ctx, bindingUID, 1, db.RelayStreamEvent, offered[1].Sequence, offered[1].Digest))
@@ -93,7 +94,7 @@ func RunRelayRewind(t *testing.T, store db.Storage) {
 		_, err := store.RewindRelayDeliveries(ctx, bindingUID, epoch, 0)
 		require.Error(t, err)
 		require.Error(t, store.AckRelayDeliveries(ctx, bindingUID, epoch, db.RelayStreamEvent, offered[1].Sequence, offered[1].Digest))
-		pending, err := store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, epoch), bindingUID, db.RelayStreamEvent, 10)
+		pending, err := store.PendingRelayDeliveries(feddb.WithRelayRequestedEpoch(ctx, epoch), bindingUID, db.RelayStreamEvent, 10)
 		require.NoError(t, err)
 		require.Empty(t, pending)
 	}

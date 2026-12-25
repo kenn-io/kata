@@ -80,7 +80,7 @@ func cronRunReferences(projectID int64, run CronRun) ([]cronDefinitionReference,
 // Snapshots retain the original event identity; their new envelope UID is not
 // a definition version. Ordinary unrelated event UIDs cannot serve as versions.
 func (idx *cronReferenceIndex) event(projectID int64, e FoldEvent) ([]cronDefinitionReference, error) {
-	if isCronDefinitionEvent(e.Type) {
+	if IsCronDefinitionEvent(e.Type) {
 		body, value, err := parseCronDefinitionEvent(e)
 		if err != nil {
 			return nil, invalidCronReference(err)
@@ -114,7 +114,7 @@ func (idx *cronReferenceIndex) event(projectID int64, e FoldEvent) ([]cronDefini
 		return nil, invalidCronReference(err)
 	}
 	e.ProjectUID = body.ProjectUID
-	value, err := parseCronRunObservation(e)
+	value, err := ParseCronRunObservation(e)
 	if err != nil {
 		return nil, invalidCronReference(err)
 	}
@@ -283,7 +283,7 @@ func (v *CronReplayValidator) PrepareEvents(ctx context.Context, projectID int64
 	refs := []cronDefinitionReference{}
 	for _, event := range events {
 		e := FoldEvent{UID: event.EventUID, ProjectUID: event.ProjectUID, OriginInstanceUID: event.OriginInstanceUID, HLCPhysicalMS: event.HLCPhysicalMS, HLCCounter: event.HLCCounter, Payload: event.Payload, Type: event.Type}
-		if isCronDefinitionEvent(event.Type) {
+		if IsCronDefinitionEvent(event.Type) {
 			_, value, err := parseCronDefinitionEvent(e)
 			if err != nil {
 				return fmt.Errorf("%w: %v", ErrFederationIngestValidation, err)
@@ -294,7 +294,7 @@ func (v *CronReplayValidator) PrepareEvents(ctx context.Context, projectID int64
 			}
 			refs = append(refs, cronDefinitionReference{projectID: projectID, kind: kind, uid: value.UID, event: value.DefinitionEventUID})
 		} else if event.Type == "cron.run.observed" || event.Type == "cron.run.snapshot" {
-			value, err := parseCronRunObservation(e)
+			value, err := ParseCronRunObservation(e)
 			if err != nil {
 				return fmt.Errorf("%w: %v", ErrFederationIngestValidation, err)
 			}
@@ -467,10 +467,10 @@ UNION ALL ` + columns + ` WHERE project_id=$1 AND type LIKE 'cron.%' AND type IN
 
 func cronWorkflowEventTypesSQL() string {
 	var names []string
-	for _, declared := range federationEventTypes {
-		if workflowDefinitionEvent(declared.name) {
-			names = append(names, declared.name)
+	for _, declared := range FederationEventTypes {
+		if WorkflowDefinitionEvent(declared.Name) {
+			names = append(names, declared.Name)
 		}
 	}
-	return sqlStringList(names)
+	return SQLStringList(names)
 }

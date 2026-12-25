@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 )
 
@@ -49,7 +50,7 @@ func (s *bridgeDisconnectPartialSetupStore) SetRelayBindingConfig(ctx context.Co
 }
 
 func (s *bridgeDisconnectPartialSetupStore) ValidateRelayLifecycle(ctx context.Context, projectID int64) error {
-	lifecycle, ok := s.Storage.(db.RelayLifecycleStore)
+	lifecycle, ok := s.Storage.(feddb.RelayLifecycleStore)
 	if !ok {
 		return db.ErrTransactionFinalizationFailed
 	}
@@ -63,15 +64,15 @@ func (s *bridgeDisconnectPartialSetupStore) ValidateRelayLifecycle(ctx context.C
 }
 
 func (s *bridgeDisconnectPartialSetupStore) ValidateFederationLeave(ctx context.Context, projectID int64) error {
-	return s.Storage.(db.RelayLifecycleStore).ValidateFederationLeave(ctx, projectID)
+	return s.Storage.(feddb.RelayLifecycleStore).ValidateFederationLeave(ctx, projectID)
 }
 
 func (s *bridgeDisconnectPartialSetupStore) FenceFederationLeave(ctx context.Context, projectID int64) error {
-	return s.Storage.(db.RelayDisconnectFenceStore).FenceFederationLeave(ctx, projectID)
+	return s.Storage.(feddb.RelayDisconnectFenceStore).FenceFederationLeave(ctx, projectID)
 }
 
 func (s *bridgeDisconnectPartialSetupStore) FenceRelayDisconnect(ctx context.Context, projectID int64) error {
-	fencer, ok := s.Storage.(db.RelayDisconnectFenceStore)
+	fencer, ok := s.Storage.(feddb.RelayDisconnectFenceStore)
 	if !ok {
 		return db.ErrTransactionFinalizationFailed
 	}
@@ -349,7 +350,7 @@ func TestFederationBridgeDisconnectLifecycle(t *testing.T) {
 					if mode == "archived" {
 						// Owner replay restores an already committed archive without
 						// creating new ordinary deliveries. Keep binding + credential.
-						archiveContext = db.WithRelayStateCapture(archiveContext)
+						archiveContext = feddb.WithRelayStateCapture(archiveContext)
 					}
 					_, _, err = store.RemoveProject(archiveContext, db.RemoveProjectParams{ProjectID: project.ID, Actor: "local-member", Force: true})
 					require.NoError(t, err)

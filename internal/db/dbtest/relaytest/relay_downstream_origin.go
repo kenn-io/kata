@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -39,9 +40,9 @@ func RunRelayDownstreamOrigin(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	binding := child.Enrollment.RelayBindingUID
 	seal := func(event db.RemoteEvent, sequence int64, path []string) db.RelayEnvelope {
-		body, err := db.EncodeRelaySourceEvent(event)
+		body, err := feddb.EncodeRelaySourceEvent(event)
 		require.NoError(t, err)
-		envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: binding, ProjectUID: project.UID, AuthorityUID: root, SenderInstanceUID: downstream, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: sequence, Stream: db.RelayStreamEvent, Path: path, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body})
+		envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: binding, ProjectUID: project.UID, AuthorityUID: root, SenderInstanceUID: downstream, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: sequence, Stream: db.RelayStreamEvent, Path: path, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body})
 		require.NoError(t, err)
 		return envelope
 	}

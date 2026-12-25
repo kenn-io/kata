@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func TestDirectLinkPeersRequiresOrdinaryAuthorityForIncomingSnapshotParent(t *testing.T) {
@@ -21,7 +22,7 @@ func TestDirectLinkPeersRequiresOrdinaryAuthorityForIncomingSnapshotParent(t *te
 			{"type":"related","to_issue_uid":"peer"}
 		]}`),
 	}
-	peers, err := db.DirectLinkPeers(event)
+	peers, err := feddb.DirectLinkPeers(event)
 	require.NoError(t, err)
 	require.Equal(t, map[string]bool{"parent": true, "blocker": true, "peer": true}, peers)
 }

@@ -50,11 +50,13 @@ func cronExport[T any](ctx context.Context, query CronQuery, filter ExportFilter
 	}
 }
 
-type cronTime struct{ target *time.Time }
+// CronTime scans a stored timestamp from either store into Target.
+type CronTime struct{ Target *time.Time }
 
-func (s cronTime) Scan(value any) error {
+// Scan accepts the timestamp forms of both stores.
+func (s CronTime) Scan(value any) error {
 	if v, ok := value.(time.Time); ok {
-		*s.target = v.UTC()
+		*s.Target = v.UTC()
 		return nil
 	}
 	var raw string
@@ -68,7 +70,7 @@ func (s cronTime) Scan(value any) error {
 	}
 	v, err := time.Parse(time.RFC3339Nano, raw)
 	if err == nil {
-		*s.target = v
+		*s.Target = v
 	}
 	return err
 }
@@ -81,16 +83,17 @@ func (s cronOptionalTime) Scan(value any) error {
 		return nil
 	}
 	var parsed time.Time
-	if err := (cronTime{&parsed}).Scan(value); err != nil {
+	if err := (CronTime{&parsed}).Scan(value); err != nil {
 		return err
 	}
 	*s.target = &parsed
 	return nil
 }
-// cronTimeValue formats optional run timestamps as UTC time.RFC3339Nano.
+
+// CronTimeValue formats optional run timestamps as UTC time.RFC3339Nano.
 // CronSQL.RunStats relies on this exact UTC format and the 4-digit UTC year
 // enforced by validateCronRun when padding started_at in SQL.
-func cronTimeValue(t *time.Time) any {
+func CronTimeValue(t *time.Time) any {
 	if t == nil {
 		return nil
 	}
@@ -131,7 +134,7 @@ func scanCronRunNamedRow(row interface{ Scan(...any) error }) (CronRunView, erro
 // scanCronRunInto scans the cronRunColumns fields, then any extra columns.
 func scanCronRunInto(row interface{ Scan(...any) error }, value *CronRunExport, extra ...any) error {
 	var summary string
-	dest := append([]any{&value.ID, &value.UID, &value.ProjectID, &value.JobUID, &value.DefinitionEventUID, &value.WorkflowUID, &value.WorkflowDefinitionEventUID, &value.OccurrenceKey, &value.IssueUID, &value.Actor, &value.Teammate, &value.ExecutorLabel, &value.Status, &summary, &value.Revision, cronTime{&value.CreatedAt}, cronOptionalTime{&value.StartedAt}, cronOptionalTime{&value.EndedAt}, cronTime{&value.UpdatedAt}}, extra...)
+	dest := append([]any{&value.ID, &value.UID, &value.ProjectID, &value.JobUID, &value.DefinitionEventUID, &value.WorkflowUID, &value.WorkflowDefinitionEventUID, &value.OccurrenceKey, &value.IssueUID, &value.Actor, &value.Teammate, &value.ExecutorLabel, &value.Status, &summary, &value.Revision, CronTime{&value.CreatedAt}, cronOptionalTime{&value.StartedAt}, cronOptionalTime{&value.EndedAt}, CronTime{&value.UpdatedAt}}, extra...)
 	if err := row.Scan(dest...); err != nil {
 		return err
 	}
@@ -148,7 +151,7 @@ func insertCronRun(ctx context.Context, tx *sql.Tx, value CronRun, postgres, wit
 		return err
 	}
 	columns := cronRunColumns
-	args := []any{value.ID, value.UID, value.ProjectID, value.JobUID, value.DefinitionEventUID, value.WorkflowUID, value.WorkflowDefinitionEventUID, value.OccurrenceKey, value.IssueUID, value.Actor, value.Teammate, value.ExecutorLabel, value.Status, string(summary), value.Revision, value.CreatedAt.UTC().Format(CronRunCreatedAtFormat), cronTimeValue(value.StartedAt), cronTimeValue(value.EndedAt), value.UpdatedAt.UTC().Format(time.RFC3339Nano)}
+	args := []any{value.ID, value.UID, value.ProjectID, value.JobUID, value.DefinitionEventUID, value.WorkflowUID, value.WorkflowDefinitionEventUID, value.OccurrenceKey, value.IssueUID, value.Actor, value.Teammate, value.ExecutorLabel, value.Status, string(summary), value.Revision, value.CreatedAt.UTC().Format(CronRunCreatedAtFormat), CronTimeValue(value.StartedAt), CronTimeValue(value.EndedAt), value.UpdatedAt.UTC().Format(time.RFC3339Nano)}
 	override := ""
 	if !withID {
 		columns = strings.TrimPrefix(columns, "id,")
@@ -236,7 +239,7 @@ func ReplayCronRecord(ctx context.Context, tx *sql.Tx, record ImportRecord, post
 	}
 }
 func replayCronDefinition(ctx context.Context, tx *sql.Tx, value CronDefinition, definition any, job bool, postgres bool) error {
-	document, err := cronDefinitionJSON(definition)
+	document, err := CronDefinitionJSON(definition)
 	if err != nil {
 		return err
 	}
@@ -245,7 +248,7 @@ func replayCronDefinition(ctx context.Context, tx *sql.Tx, value CronDefinition,
 		return err
 	}
 	columns := cronDefinitionColumns
-	args := []any{value.ID, value.UID, value.ProjectID, value.Name, string(document), value.DefinitionEventUID, string(clock), value.Author, value.Revision, value.CreatedAt.UTC().Format(time.RFC3339Nano), value.UpdatedAt.UTC().Format(time.RFC3339Nano), cronTimeValue(value.DeletedAt)}
+	args := []any{value.ID, value.UID, value.ProjectID, value.Name, string(document), value.DefinitionEventUID, string(clock), value.Author, value.Revision, value.CreatedAt.UTC().Format(time.RFC3339Nano), value.UpdatedAt.UTC().Format(time.RFC3339Nano), CronTimeValue(value.DeletedAt)}
 	slots := make([]string, len(args))
 	for i := range slots {
 		slots[i] = fmt.Sprintf("$%d", i+1)
@@ -254,11 +257,12 @@ func replayCronDefinition(ctx context.Context, tx *sql.Tx, value CronDefinition,
 	if postgres {
 		override = " OVERRIDING SYSTEM VALUE"
 	}
-	_, err = tx.ExecContext(ctx, "INSERT INTO "+cronTable(job)+"("+columns+")"+override+" VALUES("+strings.Join(slots, ",")+")", args...) //nolint:gosec // Only fixed schema columns, Boolean-selected tables/identity syntax and generated placeholders enter SQL; row values are bound.
+	_, err = tx.ExecContext(ctx, "INSERT INTO "+CronTable(job)+"("+columns+")"+override+" VALUES("+strings.Join(slots, ",")+")", args...) //nolint:gosec // Only fixed schema columns, Boolean-selected tables/identity syntax and generated placeholders enter SQL; row values are bound.
 	return err
 }
 
-func cronDefinitionJSON(definition any) ([]byte, error) {
+// CronDefinitionJSON encodes a definition. It keeps raw JSON as it is.
+func CronDefinitionJSON(definition any) ([]byte, error) {
 	if raw, ok := definition.(jsontext.Value); ok {
 		return raw, nil
 	}

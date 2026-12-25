@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -65,7 +66,7 @@ func TestFederationFreshCurrentProjectHostAuthority(t *testing.T) {
 				return err
 			}
 			headers := daemontest.Bearer(routeGrant.Token)
-			headers[db.EventFeaturesHeader] = db.SupportedEventFeatures
+			headers[feddb.EventFeaturesHeader] = feddb.SupportedEventFeatures
 			response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(source.ID)+"/federation/events:ingest", body, headers)
 			require.Equalf(t, tc.status, response.StatusCode, "%s", raw)
 			if tc.mode == "missing-proof" {
@@ -151,7 +152,7 @@ func TestFederationIngestPartialNotEnrolledHTTP(t *testing.T) {
 	evAfter := makeEnvelope(3, stayingB.UID, "After moved", 3*time.Second)
 
 	headers := daemontest.Bearer(routeGrant.Token)
-	headers[db.EventFeaturesHeader] = db.SupportedEventFeatures
+	headers[feddb.EventFeaturesHeader] = feddb.SupportedEventFeatures
 	mixedBody := api.FederationIngestEventsRequestBody{
 		SchemaVersion: db.CurrentSchemaVersion(),
 		Events:        []api.FederationIngestEventEnvelope{evBefore, evMoved, evAfter},

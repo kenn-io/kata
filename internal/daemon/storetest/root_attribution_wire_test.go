@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // R5 exposes server-derived creation attribution while preserving raw source
@@ -28,7 +29,7 @@ func TestAttributionEntityWireProjection(t *testing.T) {
 		_, key, err := ed25519.GenerateKey(rand.Reader)
 		require.NoError(t, err)
 		signer := db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: key}
-		ctx := db.WithRootAttribution(t.Context(), signer, "member")
+		ctx := feddb.WithRootAttribution(t.Context(), signer, "member")
 		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.Private.ID, Title: "Attributed root task", Author: "assistant"})
 		require.NoError(t, err)
 		comment, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "comment-agent", Body: "Original comment", Teammate: "researcher"})

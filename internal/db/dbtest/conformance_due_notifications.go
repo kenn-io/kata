@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/uid"
@@ -1013,7 +1014,7 @@ func checkDueNotificationUnblocked(t *testing.T, store db.Storage) error {
 		t.Helper()
 		_, err := store.IngestFederationEvents(ctx, db.FederationIngestParams{
 			ProjectID: hubProject.ID, SpokeInstanceUID: spokeUID, BoundActor: "member",
-			FederationEnrollmentID: grant.Enrollment.ID, EventFeatures: db.SupportedEventFeatures,
+			FederationEnrollmentID: grant.Enrollment.ID, EventFeatures: feddb.SupportedEventFeatures,
 			Events: []db.FederationIngestEvent{{SourceEventID: sourceEventID, Event: NewRemoteEvent(
 				t, hubProject, &restatedUID, eventType, "member", spokeUID, hlc, jsontext.Value(payload),
 			)}},

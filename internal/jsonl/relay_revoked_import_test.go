@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
@@ -38,7 +39,7 @@ func TestImportSkipsRevokedRelayBindingRows(t *testing.T) {
 	//nolint:gosec // This is a deterministic fixture credential, never an operational secret.
 	live, err := source.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{ProjectID: project.ID, ParentTokenID: parent.ID, SpokeInstanceUID: "00000000000000000000000007", ProtocolVersion: db.RelayProtocolVersion, Token: "backup-live-test-token"})
 	require.NoError(t, err)
-	writeCtx := db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: source.InstanceUID(), PrivateKey: private}, "company-member")
+	writeCtx := feddb.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: source.InstanceUID(), PrivateKey: private}, "company-member")
 	_, _, err = source.CreateIssue(writeCtx, db.CreateIssueParams{ProjectID: project.ID, Title: "Delivered everywhere", Author: "source-assistant"})
 	require.NoError(t, err)
 	for _, binding := range []string{revoked.Enrollment.RelayBindingUID, live.Enrollment.RelayBindingUID} {

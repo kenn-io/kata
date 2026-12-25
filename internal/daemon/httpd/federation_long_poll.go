@@ -16,6 +16,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 const (
@@ -341,7 +342,7 @@ type federationPollWakeSecretStore interface {
 	FederationPollWakeSecret(context.Context) ([]byte, error)
 }
 
-func loadFederationPollWakeSecret(ctx context.Context, bus db.FederationPollWakeBus, waits *federationPollWaits) {
+func loadFederationPollWakeSecret(ctx context.Context, bus feddb.FederationPollWakeBus, waits *federationPollWaits) {
 	waits.remote.mu.Lock()
 	hasSecret := len(waits.remote.secret) > 0
 	waits.remote.mu.Unlock()
@@ -355,7 +356,7 @@ func loadFederationPollWakeSecret(ctx context.Context, bus db.FederationPollWake
 // runFederationPollWakeBridge publishes this process's committed events to the
 // other hub processes on the database and wakes local held polls for theirs,
 // until ctx ends.
-func runFederationPollWakeBridge(ctx context.Context, bus db.FederationPollWakeBus, broadcaster *EventBroadcaster, waits *federationPollWaits, logger *slog.Logger) {
+func runFederationPollWakeBridge(ctx context.Context, bus feddb.FederationPollWakeBus, broadcaster *EventBroadcaster, waits *federationPollWaits, logger *slog.Logger) {
 	// Both halves stop once the store closes; a server that is never closed
 	// must not retry against it.
 	ctx, stop := context.WithCancel(ctx)
@@ -368,7 +369,7 @@ func runFederationPollWakeBridge(ctx context.Context, bus db.FederationPollWakeB
 }
 
 // publishFederationPollWakes signals other processes after each committed event.
-func publishFederationPollWakes(ctx context.Context, bus db.FederationPollWakeBus, broadcaster *EventBroadcaster, waits *federationPollWaits, logger *slog.Logger) {
+func publishFederationPollWakes(ctx context.Context, bus feddb.FederationPollWakeBus, broadcaster *EventBroadcaster, waits *federationPollWaits, logger *slog.Logger) {
 	sub := broadcaster.Subscribe(SubFilter{})
 	defer func() { sub.Unsub() }()
 	for {
@@ -383,7 +384,7 @@ func publishFederationPollWakes(ctx context.Context, bus db.FederationPollWakeBu
 			}
 		}
 		err := bus.PublishFederationPollWake(ctx, message)
-		if errors.Is(err, db.ErrFederationPollWakeClosed) {
+		if errors.Is(err, feddb.ErrFederationPollWakeClosed) {
 			return
 		}
 		if err != nil && ctx.Err() == nil {
@@ -392,7 +393,7 @@ func publishFederationPollWakes(ctx context.Context, bus db.FederationPollWakeBu
 	}
 }
 
-func listenFederationPollWakes(ctx context.Context, bus db.FederationPollWakeBus, waits *federationPollWaits, logger *slog.Logger) {
+func listenFederationPollWakes(ctx context.Context, bus feddb.FederationPollWakeBus, waits *federationPollWaits, logger *slog.Logger) {
 	const maxBackoff = 30 * time.Second
 	backoff := time.Second
 	for {
@@ -403,7 +404,7 @@ func listenFederationPollWakes(ctx context.Context, bus db.FederationPollWakeBus
 			// Notifications sent while no listener was connected are lost.
 			waits.remote.wake()
 		}, waits.receive)
-		if ctx.Err() != nil || errors.Is(err, db.ErrFederationPollWakeClosed) {
+		if ctx.Err() != nil || errors.Is(err, feddb.ErrFederationPollWakeClosed) {
 			return
 		}
 		if connected {
@@ -425,7 +426,7 @@ func listenFederationPollWakes(ctx context.Context, bus db.FederationPollWakeBus
 // shared by several hub processes, for the lifetime of the server. The
 // returned function stops it and is safe to call more than once.
 func startFederationPollBridge(cfg Config) func() {
-	bus, ok := cfg.DB.(db.FederationPollWakeBus)
+	bus, ok := cfg.DB.(feddb.FederationPollWakeBus)
 	if !ok {
 		return func() {}
 	}

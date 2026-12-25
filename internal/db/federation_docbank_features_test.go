@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func TestDocbankOriginPayloadRequiresFeature(t *testing.T) {
@@ -31,7 +31,7 @@ func TestDocbankOriginPayloadRequiresFeature(t *testing.T) {
 		{"project.metadata_updated", `{"metadata":{"attachment.id":` + ref + `}}`, ""},
 		{"issue.created", `{"metadata":{"attachment.id":` + strings.ReplaceAll(ref, `"origin":"01ARZ3NDEKTSV4RRFFQ69G5FAV",`, "") + `}}`, ""},
 	} {
-		got, err := db.PayloadRequiredFeatures(tc.kind, tc.payload)
+		got, err := feddb.PayloadRequiredFeatures(tc.kind, tc.payload)
 		require.NoError(t, err)
 		require.Equal(t, tc.required, got, tc.payload)
 	}

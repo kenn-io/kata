@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 )
@@ -82,10 +83,10 @@ func TestFederationClientSignsRelayBatchAbovePreviousBodyLimit(t *testing.T) {
 	event := db.RemoteEvent{EventUID: "01HZNQ7VFPK1XGD8R5MABCD4EF", OriginInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4ED", ProjectUID: "01HZNQ7VFPK1XGD8R5MABCD4EB", ProjectName: "shared-project", IssueUID: &issueUID, Type: "issue.created", Actor: "member", HLCPhysicalMS: 1000, CreatedAt: time.Unix(1, 0).UTC(), Payload: payload}
 	event.ContentHash, err = db.RemoteEventContentHash(event)
 	require.NoError(t, err)
-	body, err := db.EncodeRelaySourceEvent(event)
+	body, err := feddb.EncodeRelaySourceEvent(event)
 	require.NoError(t, err)
 	require.LessOrEqual(t, len(body), db.MaxRelayEnvelopeBytes)
-	envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{
+	envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{
 		Version: 1, BindingUID: "01HZNQ7VFPK1XGD8R5MABCD4EA",
 		ProjectUID: event.ProjectUID, AuthorityUID: "01HZNQ7VFPK1XGD8R5MABCD4EC",
 		SenderInstanceUID: event.OriginInstanceUID, ReceiverInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EE",

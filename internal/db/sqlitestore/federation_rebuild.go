@@ -7,24 +7,25 @@ import (
 	"slices"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 type preparedFederationRebuildProject struct {
 	id              int64
 	uid             string
 	events          []db.FoldEvent
-	moveEvents      db.FederatedMoveIndex
+	moveEvents      feddb.FederatedMoveIndex
 	projection      db.FoldProjection
 	moveProjection  db.FoldProjection
 	moved           db.FoldProjection
-	decisions       []db.FederatedMoveDecision
+	decisions       []feddb.FederatedMoveDecision
 	linkEvents      []db.FoldEvent
 	materialization federationMaterialization
 }
 
 type preparedFederationRebuild struct {
 	projects  []preparedFederationRebuildProject
-	moved     map[string]db.FederatedMoveDecision
+	moved     map[string]feddb.FederatedMoveDecision
 	moveStamp [32]byte
 	moveUIDs  []string
 }
@@ -35,7 +36,7 @@ func (d *Store) prepareFederationRebuild(ctx context.Context, projectID int64) (
 		return preparedFederationRebuild{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	result := preparedFederationRebuild{moved: map[string]db.FederatedMoveDecision{}}
+	result := preparedFederationRebuild{moved: map[string]feddb.FederatedMoveDecision{}}
 	moveOwners := map[string]string{}
 	prepare := func(id int64) ([]int64, error) {
 		events, err := federationFoldEvents(ctx, tx, id)
@@ -50,7 +51,7 @@ func (d *Store) prepareFederationRebuild(ctx context.Context, projectID int64) (
 		planCtx := ctx
 		if id != projectID {
 			// Only the rebuilt project's own pull relocates snapshot issues.
-			planCtx = db.WithMovedProjectPass(ctx)
+			planCtx = feddb.WithMovedProjectPass(ctx)
 		}
 		events, projection, moveEvents, decisions, destinations, err := planFederatedMaterialization(planCtx, tx, id, events)
 		if err != nil {
@@ -111,11 +112,11 @@ func (d *Store) prepareFederationRebuild(ctx context.Context, projectID int64) (
 		p.moved.Issues = maps.Clone(p.projection.Issues)
 		p.moved.Comments = maps.Clone(p.projection.Comments)
 		p.moved.Labels = maps.Clone(p.projection.Labels)
-		db.RestrictFoldProjectWhere(&p.projection, projectUID, func(uid string) bool {
+		feddb.RestrictFoldProjectWhere(&p.projection, projectUID, func(uid string) bool {
 			decision, ok := result.moved[uid]
 			return !ok || (decision.Joined && (decision.Active || decision.Exists) && !isFederationRehome(decision))
 		})
-		db.RestrictFoldProjectWhere(&p.moved, projectUID, func(uid string) bool {
+		feddb.RestrictFoldProjectWhere(&p.moved, projectUID, func(uid string) bool {
 			decision, ok := result.moved[uid]
 			return ok && isFederationRehome(decision)
 		})
@@ -212,9 +213,9 @@ func (d *Store) applyFederationRebuildRematch(ctx context.Context, prepared prep
 		for _, p := range prepared.projects {
 			planCtx := ctx
 			if p.id != prepared.projects[0].id {
-				planCtx = db.WithMovedProjectPass(ctx)
+				planCtx = feddb.WithMovedProjectPass(ctx)
 			}
-			decisions, _, err := db.PlanFederatedMovedIssues(planCtx, tx, p.moveEvents, p.moveProjection, p.id)
+			decisions, _, err := feddb.PlanFederatedMovedIssues(planCtx, tx, p.moveEvents, p.moveProjection, p.id)
 			if err != nil {
 				return err
 			}
@@ -287,6 +288,6 @@ func (d *Store) applyFederationRebuildRematch(ctx context.Context, prepared prep
 	})
 }
 
-func isFederationRehome(decision db.FederatedMoveDecision) bool {
+func isFederationRehome(decision feddb.FederatedMoveDecision) bool {
 	return decision.Exists && decision.SourceID != decision.TargetID && (decision.Park || decision.Joined && decision.Active)
 }

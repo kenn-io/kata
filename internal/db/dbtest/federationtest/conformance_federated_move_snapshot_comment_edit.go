@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -81,7 +82,7 @@ func checkFederatedMoveSnapshotRetainedCommentEdit(t *testing.T, store db.Storag
 		ProjectID: target.ID, SpokeInstanceUID: origin, BoundActor: "worker",
 		FederationEnrollmentID:  grants[target.UID],
 		MoveSourceEnrollmentIDs: map[string]int64{source.UID: grants[source.UID]},
-		EventFeatures:           db.SupportedEventFeatures,
+		EventFeatures:           feddb.SupportedEventFeatures,
 		Events:                  []db.FederationIngestEvent{{SourceEventID: 1, Event: edit}},
 	})
 	require.NoError(t, err, "accept the comment edit before the move batch")
@@ -100,7 +101,7 @@ func checkFederatedMoveSnapshotRetainedCommentEdit(t *testing.T, store db.Storag
 		ProjectID: target.ID, SpokeInstanceUID: origin, BoundActor: "worker",
 		FederationEnrollmentID:  grants[target.UID],
 		MoveSourceEnrollmentIDs: map[string]int64{source.UID: grants[source.UID]},
-		EventFeatures:           db.SupportedEventFeatures,
+		EventFeatures:           feddb.SupportedEventFeatures,
 		Events:                  []db.FederationIngestEvent{{SourceEventID: 2, Event: newerEdit}},
 	})
 	require.NoError(t, err, "a later edit may replace the current comment version")
@@ -108,7 +109,7 @@ func checkFederatedMoveSnapshotRetainedCommentEdit(t *testing.T, store db.Storag
 		ProjectID: target.ID, SpokeInstanceUID: origin, BoundActor: "worker",
 		FederationEnrollmentID:  grants[target.UID],
 		MoveSourceEnrollmentIDs: map[string]int64{source.UID: grants[source.UID]},
-		EventFeatures:           db.SupportedEventFeatures,
+		EventFeatures:           feddb.SupportedEventFeatures,
 		Events:                  []db.FederationIngestEvent{{SourceEventID: 3, Event: move}},
 	})
 	require.NoError(t, err, "the move snapshot may use an earlier retained comment edit")

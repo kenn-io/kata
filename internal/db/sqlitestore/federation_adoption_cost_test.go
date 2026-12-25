@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func seedFederationAdoptionSiblings(t testing.TB, siblingCount, eventsPerSibling int) (*Store, db.Project, []int64) {
@@ -88,7 +89,7 @@ func TestFederationAdoptionIdentityCheckPageBudget(t *testing.T) {
 			require.NoError(t, err)
 			defer func() { require.NoError(t, tx.Rollback()) }()
 			cronPullPageFetches(t, conn, true)
-			require.NoError(t, db.CheckFederationProjectIdentityRetirement(t.Context(), tx, local))
+			require.NoError(t, feddb.CheckFederationProjectIdentityRetirement(t.Context(), tx, local))
 			pages := cronPullPageFetches(t, conn, false)
 			t.Logf("CheckFederationProjectIdentityRetirement: %d page fetches", pages)
 			require.LessOrEqual(t, pages, 150, "identity retirement check must not full-scan events across unrelated projects")

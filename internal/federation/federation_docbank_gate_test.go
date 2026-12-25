@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // A new sender must not expose an origin reference to a receiver that predates
@@ -22,11 +23,11 @@ func TestDocbankOriginClientPreflight(t *testing.T) {
 			t.Run(map[bool]string{false: "direct", true: "relay"}[relay]+map[bool]string{false: "/old", true: "/aware"}[capable], func(t *testing.T) {
 				writes := 0
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					assert.Contains(t, r.Header.Get(db.EventFeaturesHeader), "docbank_origin_v1")
+					assert.Contains(t, r.Header.Get(feddb.EventFeaturesHeader), "docbank_origin_v1")
 					if r.Method == http.MethodGet {
 						assert.Equal(t, "/api/v1/projects/42/federation/metadata", r.URL.Path)
 						if capable {
-							w.Header().Set(db.EventFeaturesHeader, "docbank_origin_v1")
+							w.Header().Set(feddb.EventFeaturesHeader, "docbank_origin_v1")
 						}
 						_, _ = w.Write([]byte(`{}`))
 						return
@@ -43,9 +44,9 @@ func TestDocbankOriginClientPreflight(t *testing.T) {
 					event.ContentHash, err = db.EventContentHash(db.EventHashInput{UID: event.EventUID, OriginInstanceUID: event.OriginInstanceUID, ProjectUID: event.ProjectUID, Type: event.Type, Actor: event.Actor, HLCPhysicalMS: event.HLCPhysicalMS, CreatedAt: event.CreatedAt.Format(db.EventTimestampFormat), Payload: event.Payload})
 					require.NoError(t, err)
 					var body []byte
-					body, err = db.EncodeRelaySourceEvent(event)
+					body, err = feddb.EncodeRelaySourceEvent(event)
 					require.NoError(t, err)
-					envelope, sealErr := db.SealRelayEnvelope(db.RelayEnvelope{
+					envelope, sealErr := feddb.SealRelayEnvelope(db.RelayEnvelope{
 						Version: 1, BindingUID: "01HZNQ7VFPK1XGD8R5MABCD4EA", ProjectUID: event.ProjectUID,
 						AuthorityUID: "01HZNQ7VFPK1XGD8R5MABCD4EC", SenderInstanceUID: event.OriginInstanceUID,
 						ReceiverInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EE", Epoch: 1, Sequence: 1,

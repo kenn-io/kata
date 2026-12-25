@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // MaxEventID returns the highest events.id, or 0 when the table is empty. The
@@ -473,7 +474,7 @@ func (d *Store) MaxFederationBaselineEventID(ctx context.Context, projectID, sin
 		SELECT MAX(id)
 		  FROM events
 		 WHERE project_id = ?
-		   AND type IN (`+db.FederationSnapshotEventTypesSQL()+`)
+		   AND type IN (`+feddb.FederationSnapshotEventTypesSQL()+`)
 		   AND id >= ?`,
 		projectID, sinceEventID).Scan(&n); err != nil {
 		return 0, fmt.Errorf("max federation baseline event id: %w", err)

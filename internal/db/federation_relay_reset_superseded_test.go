@@ -5,13 +5,14 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // The boundary applies to event and artifact reads of the superseded epoch and
 // to the activation that leaves it, never to receipts, a different epoch or an
 // unrelated transition.
 func TestRelayResetSupersededDeliveriesBoundaryFor(t *testing.T) {
-	record := db.RelayResetSupersededDeliveries{Epoch: 4, NextEpoch: 5, ThroughID: 120}
+	record := feddb.RelayResetSupersededDeliveries{Epoch: 4, NextEpoch: 5, ThroughID: 120}
 	cases := []struct {
 		name             string
 		stream           string
@@ -30,5 +31,5 @@ func TestRelayResetSupersededDeliveriesBoundaryFor(t *testing.T) {
 			require.Equal(t, tc.want, record.BoundaryFor(tc.stream, tc.epoch, tc.requested))
 		})
 	}
-	require.Zero(t, db.RelayResetSupersededDeliveries{}.BoundaryFor(db.RelayStreamEvent, 0, 0), "a missing record never hides rows")
+	require.Zero(t, feddb.RelayResetSupersededDeliveries{}.BoundaryFor(db.RelayStreamEvent, 0, 0), "a missing record never hides rows")
 }

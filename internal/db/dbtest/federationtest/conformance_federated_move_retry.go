@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -21,7 +22,7 @@ func checkFederatedMoveAcknowledgementRetry(t *testing.T, store db.Storage) erro
 			require.NoError(t, err)
 			targetGrant, err := store.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{SpokeInstanceUID: event.OriginInstanceUID, ProjectID: &target.ID, Capabilities: "push,pull", Actor: "worker"})
 			require.NoError(t, err)
-			params := db.FederationIngestParams{ProjectID: target.ID, FederationEnrollmentID: targetGrant.Enrollment.ID, SpokeInstanceUID: event.OriginInstanceUID, BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, MoveSourceEnrollmentIDs: map[string]int64{source.UID: sourceGrant.Enrollment.ID}, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}}
+			params := db.FederationIngestParams{ProjectID: target.ID, FederationEnrollmentID: targetGrant.Enrollment.ID, SpokeInstanceUID: event.OriginInstanceUID, BoundActor: "worker", EventFeatures: feddb.SupportedEventFeatures, MoveSourceEnrollmentIDs: map[string]int64{source.UID: sourceGrant.Enrollment.ID}, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}}
 			authCtx := db.WithTransactionFence(ctx, store.FederationEnrollmentTransactionFence(targetGrant.Enrollment, target.ID, "push"))
 			accepted, err := store.IngestFederationEvents(authCtx, params)
 			require.NoError(t, err)

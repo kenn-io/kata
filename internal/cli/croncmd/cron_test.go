@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -349,7 +350,7 @@ func TestCronCLICapabilitiesAdvertisementsAndFailures(t *testing.T) {
 					return
 				}
 				require.Equal(t, "/api/v1/projects/7/cron/capabilities", r.URL.Path)
-				w.Header().Set(db.EventFeaturesHeader, tc.header)
+				w.Header().Set(feddb.EventFeaturesHeader, tc.header)
 				w.WriteHeader(tc.status)
 				if tc.status != 200 {
 					_, _ = io.WriteString(w, `{"error":{"code":"unavailable","message":"discovery refused"}}`) // The owned HTTP fixture may be closed by transport-failure tests.

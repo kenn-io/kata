@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // RunRelayCrossProjectBoundary exercises relay cross project boundary on the supplied native store.
@@ -18,7 +19,7 @@ func RunRelayCrossProjectBoundary(t *testing.T, store db.Storage, backend dbtest
 	fixture := dbtest.NewRelaySharedAccessFixture(t, store)
 	replica := backend.Open(t)
 	t.Cleanup(func() { require.NoError(t, replica.Close()) })
-	features := db.WithRelayPeerEventFeatures(ctx, db.SupportedEventFeatures)
+	features := feddb.WithRelayPeerEventFeatures(ctx, feddb.SupportedEventFeatures)
 	peerBinding, peerEpoch := setupRelayHop(t, store, replica, fixture.Projects[1], "boundary-peer", false)
 	sourceBinding, sourceEpoch := setupRelayHop(t, store, replica, fixture.Projects[0], "boundary-source", true)
 	syncRelayHop(features, t, store, replica, peerBinding, peerEpoch, db.RelayStreamEvent, db.RelayStreamReceipt, db.RelayStreamArtifact)
@@ -124,7 +125,7 @@ func RunRelayCrossProjectBoundary(t *testing.T, store db.Storage, backend dbtest
 	require.NoError(t, store.CheckRelayProjectLinks(ctx, first.ID), "historical links do not block admission after unlinking")
 	admitted, err := store.CreateRelayEnrollment(ctx, params)
 	require.NoError(t, err, "explicitly removing the boundary allows enrollment")
-	bootstrap, ok := store.(db.RelayResetBootstrapStore)
+	bootstrap, ok := store.(feddb.RelayResetBootstrapStore)
 	require.True(t, ok)
 	reset, err := bootstrap.RelayEnrollmentNeedsReset(ctx, admitted.Enrollment.RelayBindingUID)
 	require.NoError(t, err)
@@ -132,7 +133,7 @@ func RunRelayCrossProjectBoundary(t *testing.T, store db.Storage, backend dbtest
 	history, err := store.PendingRelayDeliveries(ctx, admitted.Enrollment.RelayBindingUID, db.RelayStreamEvent, 1024)
 	require.NoError(t, err)
 	require.Empty(t, history, "private historical endpoints cannot leave in original event bodies")
-	resets, ok := store.(db.RelayResetStore)
+	resets, ok := store.(feddb.RelayResetStore)
 	require.True(t, ok)
 	checkpoint, err := resets.CreateRelayReset(ctx, admitted.Enrollment.RelayBindingUID, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: signingKey})
 	require.NoError(t, err)
@@ -313,12 +314,12 @@ func RunRelayCrossProjectBoundary(t *testing.T, store db.Storage, backend dbtest
 		ProtocolVersion: db.RelayProtocolVersion, Token: "boundary-evidence-test-token", // #nosec G101 -- synthetic relay token used only in this test.
 	})
 	require.NoError(t, err)
-	evidenceReset, ok := store.(db.RelayResetBootstrapStore)
+	evidenceReset, ok := store.(feddb.RelayResetBootstrapStore)
 	require.True(t, ok)
 	resetRequired, err := evidenceReset.RelayEnrollmentNeedsReset(ctx, evidenceGrant.Enrollment.RelayBindingUID)
 	require.NoError(t, err)
 	require.True(t, resetRequired, "foreign close evidence requires a safe current-state reset")
-	evidenceResets, ok := store.(db.RelayResetStore)
+	evidenceResets, ok := store.(feddb.RelayResetStore)
 	require.True(t, ok)
 	evidenceCheckpoint, err := evidenceResets.CreateRelayReset(ctx, evidenceGrant.Enrollment.RelayBindingUID, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: signingKey})
 	require.NoError(t, err)

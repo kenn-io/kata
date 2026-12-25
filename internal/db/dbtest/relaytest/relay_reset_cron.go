@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -19,7 +20,7 @@ import (
 // checkpoint, and a fresh downstream that installs it must end up with the same
 // job, workflow and run that the root holds.
 func RunRelayResetCarriesCronDefinitions(t *testing.T, root db.Storage, backend dbtest.Backend) {
-	resetter, ok := root.(db.RelayResetStore)
+	resetter, ok := root.(feddb.RelayResetStore)
 	require.True(t, ok, "native root checkpoint generation is required")
 	ctx := t.Context()
 	project, err := root.CreateProject(ctx, "hub-project")
@@ -45,12 +46,12 @@ func RunRelayResetCarriesCronDefinitions(t *testing.T, root db.Storage, backend 
 	dbtest.SeedPassover(t, root, project.ID, map[string]jsontext.Value{"cron.pause": jsontext.Value(`false`), "cron.request.legacy": jsontext.Value(`{"note":"legacy"}`), "cron.passover": jsontext.Value(`false`), "cron.passover." + job.UID: jsontext.Value(`false`)})
 	revision, err := root.ProjectByID(ctx, project.ID)
 	require.NoError(t, err)
-	_, err = root.SetCronProjectPause(db.WithRootAttribution(ctx, signer, "worker"), db.SetCronProjectPauseIn{ProjectID: project.ID, Actor: "worker", ExpectedRevision: &revision.Revision, DiscardMissed: true})
+	_, err = root.SetCronProjectPause(feddb.WithRootAttribution(ctx, signer, "worker"), db.SetCronProjectPauseIn{ProjectID: project.ID, Actor: "worker", ExpectedRevision: &revision.Revision, DiscardMissed: true})
 	require.NoError(t, err)
-	cleanup, cleanupErr := root.SweepCronRequests(db.WithRootAttribution(ctx, signer, "worker"), project.ID, time.Now().UTC())
+	cleanup, cleanupErr := root.SweepCronRequests(feddb.WithRootAttribution(ctx, signer, "worker"), project.ID, time.Now().UTC())
 	require.Error(t, cleanupErr, "legacy request is reported once")
 	require.NotNil(t, cleanup, "legacy request deletion must be retained for signed reset")
-	resumed, err := root.ResumeCronJob(db.WithRootAttribution(ctx, signer, "worker"), db.ResumeCronJobIn{ProjectID: project.ID, UID: job.UID, Actor: "worker", DiscardMissed: true, ExpectedEventUID: job.DefinitionEventUID})
+	resumed, err := root.ResumeCronJob(feddb.WithRootAttribution(ctx, signer, "worker"), db.ResumeCronJobIn{ProjectID: project.ID, UID: job.UID, Actor: "worker", DiscardMissed: true, ExpectedEventUID: job.DefinitionEventUID})
 	require.NoError(t, err)
 	job = resumed.Job
 	jobDefinition = job.Definition
@@ -101,8 +102,8 @@ func RunRelayResetCarriesCronDefinitions(t *testing.T, root db.Storage, backend 
 		}
 		return records
 	}
-	older := db.WithRelayPeerEventFeatures(ctx, db.CronEventFeature)
-	capable := db.WithRelayPeerEventFeatures(ctx, db.SupportedEventFeatures)
+	older := feddb.WithRelayPeerEventFeatures(ctx, db.CronEventFeature)
+	capable := feddb.WithRelayPeerEventFeatures(ctx, feddb.SupportedEventFeatures)
 	before := relayState()
 	_, err = resetter.CreateRelayReset(older, bindingUID, signer)
 	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
@@ -135,7 +136,7 @@ func RunRelayResetCarriesCronDefinitions(t *testing.T, root db.Storage, backend 
 	require.Equal(t, 1, kinds["cron.workflow.snapshot"])
 	require.Equal(t, 1, kinds["cron.run.snapshot"])
 
-	installer, ok := downstream.(db.RelayResetStore)
+	installer, ok := downstream.(feddb.RelayResetStore)
 	require.True(t, ok, "native atomic signed reset installation is required")
 	replica, err := downstream.CreateProjectWithUID(ctx, "spoke-project", project.UID)
 	require.NoError(t, err)
@@ -160,7 +161,7 @@ func RunRelayResetCarriesCronDefinitions(t *testing.T, root db.Storage, backend 
 			raw, e := json.Marshal(map[string]any{"project_uid": project.UID, "diff": map[string]any{key: map[string]any{"from": nil, "to": false}}})
 			require.NoError(t, e)
 			event := dbtest.NewRemoteEvent(t, project, nil, "project.metadata_updated", "operator", root.InstanceUID(), time.Now().UnixMilli(), raw)
-			body, e := db.EncodeRelaySourceEvent(event)
+			body, e := feddb.EncodeRelaySourceEvent(event)
 			require.NoError(t, e)
 			bodies, e = json.Marshal(append(sources, body))
 			require.NoError(t, e)
@@ -169,7 +170,7 @@ func RunRelayResetCarriesCronDefinitions(t *testing.T, root db.Storage, backend 
 			} else {
 				badSnapshot.Events = bodies
 			}
-			manifest, e := db.SignRootResetManifest(checkpoint.Manifest, badSnapshot, private)
+			manifest, e := feddb.SignRootResetManifest(checkpoint.Manifest, badSnapshot, private)
 			require.NoError(t, e)
 			translation := checkpoint.Translation
 			translation.SnapshotDigest = manifest.SnapshotDigest
@@ -216,7 +217,7 @@ func RunRelayResetCarriesCronDefinitions(t *testing.T, root db.Storage, backend 
 			event.Payload, err = json.Marshal(payload)
 			require.NoError(t, err)
 			dbtest.ResignNativeEvent(t, &event)
-			sources[i], err = db.EncodeRelaySourceEvent(event)
+			sources[i], err = feddb.EncodeRelaySourceEvent(event)
 			require.NoError(t, err)
 			changed = true
 		}
@@ -228,7 +229,7 @@ func RunRelayResetCarriesCronDefinitions(t *testing.T, root db.Storage, backend 
 		} else {
 			broken.Events = raw
 		}
-		manifest, err := db.SignRootResetManifest(checkpoint.Manifest, broken, private)
+		manifest, err := feddb.SignRootResetManifest(checkpoint.Manifest, broken, private)
 		require.NoError(t, err)
 		require.NoError(t, db.VerifyRootResetManifest(pin, manifest, broken))
 		translation := checkpoint.Translation

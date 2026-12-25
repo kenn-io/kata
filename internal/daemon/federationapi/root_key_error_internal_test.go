@@ -9,11 +9,12 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/testfix"
 )
 
 func TestRootKeyRepinUsesProjectID(t *testing.T) {
-	err := httpd.RootSigningKeyAPIError(&db.RootSigningKeyError{ProjectID: 42, Project: "review notes"})
+	err := httpd.RootSigningKeyAPIError(&feddb.RootSigningKeyError{ProjectID: 42, Project: "review notes"})
 	var got *api.APIError
 	require.ErrorAs(t, err, &got)
 	const command = `kata federation root-key repin --project id:42`

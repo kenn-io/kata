@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -49,7 +50,7 @@ func TestAdoptionPreflightEmptyTokenUsesSavedCredential(t *testing.T) {
 					case "removed during probe":
 						_ = credentials.DeleteFederationCredential(t.Context(), hubUID)
 					}
-					w.Header().Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
+					w.Header().Set(feddb.EventFeaturesHeader, feddb.SupportedEventFeatures)
 					_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, hubUID)
 				}))
 				t.Cleanup(server.Close)

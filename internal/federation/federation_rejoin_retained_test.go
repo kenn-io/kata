@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -31,7 +32,7 @@ func checkRejoinBatchesAlreadyAcceptedOldEvents(t *testing.T) {
 	for range 5 {
 		_, event, err := spoke.env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "accepted task", Author: "old-actor"})
 		require.NoError(t, err)
-		inserted, err := hub.DB.InsertRemoteEvent(ctx, projects[0].ID, db.RemoteEventFromStored(event))
+		inserted, err := hub.DB.InsertRemoteEvent(ctx, projects[0].ID, feddb.RemoteEventFromStored(event))
 		require.NoError(t, err)
 		require.True(t, inserted)
 	}

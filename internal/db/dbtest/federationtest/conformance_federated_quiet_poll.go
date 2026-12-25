@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // checkFederatedQuietPollFeed follows one spoke's cursor through polls of a
@@ -54,7 +55,7 @@ func checkFederatedQuietPollFeedWith(t *testing.T, store db.Storage, backend dbt
 	require.NoError(t, err)
 	newest, err := writer.MaxEventID(ctx)
 	require.NoError(t, err)
-	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: unbound.ID, Features: db.SupportedEventFeatures, AfterID: newest, Limit: 1000})
+	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: unbound.ID, Features: feddb.SupportedEventFeatures, AfterID: newest, Limit: 1000})
 	require.ErrorIs(t, err, db.ErrNotFound)
 	for _, p := range []db.Project{quiet, busy} {
 		_, err = writer.EnableProjectFederation(ctx, p.ID, "tester")
@@ -78,7 +79,7 @@ func checkFederatedQuietPollFeedWith(t *testing.T, store db.Storage, backend dbt
 	// says, and requires the page to hold want.
 	poll := func(want ...int64) db.FederationReadResult {
 		t.Helper()
-		out, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: quiet.ID, Features: db.SupportedEventFeatures, AfterID: cursor, Limit: 1000})
+		out, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: quiet.ID, Features: feddb.SupportedEventFeatures, AfterID: cursor, Limit: 1000})
 		require.NoError(t, err)
 		got := make([]int64, 0, len(out.Events))
 		for _, event := range out.Events {
@@ -132,7 +133,7 @@ func checkFederatedQuietPollFeedWith(t *testing.T, store db.Storage, backend dbt
 	require.NoError(t, err)
 	require.Empty(t, poll().Events)
 	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: quiet.ID, AfterID: cursor + 100, Limit: 1000})
-	require.ErrorIs(t, err, db.ErrFederationCursorAhead)
+	require.ErrorIs(t, err, feddb.ErrFederationCursorAhead)
 
 	// An event stamped to another project about an issue the project owns,
 	// arriving after the hub wrote more than one page window past the cursor.
@@ -158,7 +159,7 @@ func checkFederatedQuietPollFeedWith(t *testing.T, store db.Storage, backend dbt
 	moveIn, err := writer.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: incoming.ID, FromProjectID: busy.ID, ToProjectID: quiet.ID, IfMatchRev: incoming.Revision, Actor: "tester"})
 	require.NoError(t, err)
 	poll(moveIn.EventID)
-	issueHistory, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: quiet.ID, Features: db.SupportedEventFeatures, IssueUID: incoming.UID, Limit: 1000})
+	issueHistory, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: quiet.ID, Features: feddb.SupportedEventFeatures, IssueUID: incoming.UID, Limit: 1000})
 	require.NoError(t, err)
 	require.True(t, slices.ContainsFunc(issueHistory.Events, func(e db.Event) bool { return e.ID == history.ID }), "the moved issue's history holds the comment filed before the move")
 
@@ -208,7 +209,7 @@ func checkFederatedQuietPollFeedWith(t *testing.T, store db.Storage, backend dbt
 	delivered = moveInDelivered()
 	_, err = writer.PurgeIssue(ctx, delivered.ID, "tester", nil)
 	require.NoError(t, err)
-	out, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: quiet.ID, Features: db.SupportedEventFeatures, AfterID: cursor, Limit: 1000})
+	out, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: quiet.ID, Features: feddb.SupportedEventFeatures, AfterID: cursor, Limit: 1000})
 	require.NoError(t, err)
 	require.NotContains(t, out.RequiredFeatures, db.CronEventFeature)
 	require.Greater(t, out.ResetAfterID, cursor)

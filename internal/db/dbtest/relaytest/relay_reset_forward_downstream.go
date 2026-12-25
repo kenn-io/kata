@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -56,7 +57,7 @@ func (f *rootResetFixture) created(title string, physicalMS, sequence int64) roo
 
 func (f *rootResetFixture) receipt(event db.RemoteEvent, sequence int64) db.AttributionReceipt {
 	f.t.Helper()
-	receipt, err := db.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: f.project.UID, EventUID: event.EventUID, ContentHash: event.ContentHash, AuthorityUID: f.rootUID, AccountableActor: "root-member", SourceActor: event.Actor, IngressInstanceUID: f.rootUID, AcceptedAt: time.Now().UTC(), ResetEpoch: 1, Sequence: sequence, KeyID: f.pin.KeyID}, f.private)
+	receipt, err := feddb.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: f.project.UID, EventUID: event.EventUID, ContentHash: event.ContentHash, AuthorityUID: f.rootUID, AccountableActor: "root-member", SourceActor: event.Actor, IngressInstanceUID: f.rootUID, AcceptedAt: time.Now().UTC(), ResetEpoch: 1, Sequence: sequence, KeyID: f.pin.KeyID}, f.private)
 	require.NoError(f.t, err)
 	f.receipts = append(f.receipts, receipt)
 	return receipt
@@ -69,7 +70,7 @@ func (f *rootResetFixture) checkpoint(rootEpoch, hopEpoch int64, issues ...rootF
 	sources := [][]byte{}
 	provenance := db.RootResetProvenance{Keys: []db.RootKeyPin{f.pin}, Receipts: append([]db.AttributionReceipt{}, f.receipts...), Entities: []db.EntityProvenance{}}
 	for _, issue := range issues {
-		body, err := db.EncodeRelaySourceEvent(issue.event)
+		body, err := feddb.EncodeRelaySourceEvent(issue.event)
 		require.NoError(f.t, err)
 		sources = append(sources, body)
 		provenance.Entities = append(provenance.Entities, issue.entity)
@@ -85,7 +86,7 @@ func (f *rootResetFixture) checkpoint(rootEpoch, hopEpoch int64, issues ...rootF
 	snapshot.Artifacts = []byte(`[]`)
 	snapshotUID, err := uid.New()
 	require.NoError(f.t, err)
-	manifest, err := db.SignRootResetManifest(db.RootResetManifest{Version: 1, ProjectUID: f.project.UID, AuthorityUID: f.rootUID, KeyID: f.pin.KeyID, ResetEpoch: rootEpoch, SnapshotUID: snapshotUID, HistoryEventID: f.boundary()}, snapshot, f.private)
+	manifest, err := feddb.SignRootResetManifest(db.RootResetManifest{Version: 1, ProjectUID: f.project.UID, AuthorityUID: f.rootUID, KeyID: f.pin.KeyID, ResetEpoch: rootEpoch, SnapshotUID: snapshotUID, HistoryEventID: f.boundary()}, snapshot, f.private)
 	require.NoError(f.t, err)
 	translation := db.RelayResetTranslation{Authority: db.RelayHopAuthority{BindingUID: f.binding, ProjectUID: f.project.UID, AuthorityUID: f.rootUID, SenderInstanceUID: f.rootUID, ReceiverInstanceUID: f.relayUID, Epoch: hopEpoch}, SnapshotUID: snapshotUID, SnapshotDigest: manifest.SnapshotDigest}
 	return manifest, snapshot, translation
@@ -94,7 +95,7 @@ func (f *rootResetFixture) checkpoint(rootEpoch, hopEpoch int64, issues ...rootF
 // deliver pushes one root-origin envelope over the relay's upstream hop.
 func (f *rootResetFixture) deliver(ctx context.Context, store db.Storage, stream string, hopEpoch, sequence int64, sourceUID, sourceHash string, body []byte) {
 	f.t.Helper()
-	envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: f.binding, ProjectUID: f.project.UID, AuthorityUID: f.rootUID, SenderInstanceUID: f.rootUID, ReceiverInstanceUID: f.relayUID, Epoch: hopEpoch, Sequence: sequence, Stream: stream, Path: []string{f.rootUID}, SourceUID: sourceUID, SourceHash: sourceHash, Body: body})
+	envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: f.binding, ProjectUID: f.project.UID, AuthorityUID: f.rootUID, SenderInstanceUID: f.rootUID, ReceiverInstanceUID: f.relayUID, Epoch: hopEpoch, Sequence: sequence, Stream: stream, Path: []string{f.rootUID}, SourceUID: sourceUID, SourceHash: sourceHash, Body: body})
 	require.NoError(f.t, err)
 	_, err = store.AcceptRelayDeliveries(ctx, f.binding, db.RelayBatch{Stream: stream, Envelopes: []db.RelayEnvelope{envelope}})
 	require.NoError(f.t, err)
@@ -102,7 +103,7 @@ func (f *rootResetFixture) deliver(ctx context.Context, store db.Storage, stream
 
 func (f *rootResetFixture) deliverIssue(ctx context.Context, store db.Storage, issue rootFixtureIssue, hopEpoch, sequence int64) {
 	f.t.Helper()
-	body, err := db.EncodeRelaySourceEvent(issue.event)
+	body, err := feddb.EncodeRelaySourceEvent(issue.event)
 	require.NoError(f.t, err)
 	f.deliver(ctx, store, db.RelayStreamEvent, hopEpoch, sequence, issue.event.EventUID, issue.event.ContentHash, body)
 	f.deliverReceipt(ctx, store, issue.receipt, hopEpoch, sequence)
@@ -141,19 +142,19 @@ func pendingSourceUIDs(ctx context.Context, t *testing.T, store db.Storage, bind
 	return uids
 }
 
-func supersededRecord(t *testing.T, store db.Storage, projectUID, bindingUID string) (db.RelayResetSupersededDeliveries, bool) {
+func supersededRecord(t *testing.T, store db.Storage, projectUID, bindingUID string) (feddb.RelayResetSupersededDeliveries, bool) {
 	t.Helper()
-	key := db.RelayResetSupersededMetadataKey(projectUID, bindingUID)
+	key := feddb.RelayResetSupersededMetadataKey(projectUID, bindingUID)
 	for record, err := range store.ExportMeta(t.Context()) {
 		require.NoError(t, err)
 		if record.Key != key {
 			continue
 		}
-		var superseded db.RelayResetSupersededDeliveries
+		var superseded feddb.RelayResetSupersededDeliveries
 		require.NoError(t, json.Unmarshal([]byte(record.Value), &superseded, json.RejectUnknownMembers(true)))
 		return superseded, true
 	}
-	return db.RelayResetSupersededDeliveries{}, false
+	return feddb.RelayResetSupersededDeliveries{}, false
 }
 
 // RunRelayResetForwardsToActiveDownstream checks that a relay with live
@@ -163,9 +164,9 @@ func supersededRecord(t *testing.T, store db.Storage, projectUID, bindingUID str
 // work the root has not accepted still blocks installation.
 func RunRelayResetForwardsToActiveDownstream(t *testing.T, store db.Storage) {
 	ctx := t.Context()
-	installer, ok := store.(db.RelayResetStore)
+	installer, ok := store.(feddb.RelayResetStore)
 	require.True(t, ok, "native relay reset installation is required")
-	bootstrap, ok := store.(db.RelayResetBootstrapStore)
+	bootstrap, ok := store.(feddb.RelayResetBootstrapStore)
 	require.True(t, ok, "native reset detection is required")
 	project, err := store.CreateProject(ctx, "relay-project")
 	require.NoError(t, err)
@@ -208,7 +209,7 @@ func RunRelayResetForwardsToActiveDownstream(t *testing.T, store db.Storage) {
 	require.Equal(t, snapshot, forwarded.Snapshot)
 	require.Equal(t, db.RelayHopAuthority{BindingUID: deviceBinding, ProjectUID: project.UID, AuthorityUID: rootUID, SenderInstanceUID: store.InstanceUID(), ReceiverInstanceUID: deviceUID, Epoch: 2}, forwarded.Translation.Authority)
 	require.Equal(t, db.RelayStreamCursors{}, forwarded.Translation.HopBaselines)
-	deviceEpoch2 := db.WithRelayRequestedEpoch(ctx, 2)
+	deviceEpoch2 := feddb.WithRelayRequestedEpoch(ctx, 2)
 	require.Empty(t, pendingSourceUIDs(deviceEpoch2, t, store, deviceBinding, db.RelayStreamEvent), "the snapshot carries the state; nothing is owed in the new epoch")
 	required, err = bootstrap.RelayEnrollmentNeedsReset(ctx, deviceBinding)
 	require.NoError(t, err)
@@ -234,7 +235,7 @@ func RunRelayResetForwardsToActiveDownstream(t *testing.T, store db.Storage) {
 	}
 	record, found := supersededRecord(t, store, project.UID, deviceBinding)
 	require.True(t, found, "installation records what it superseded")
-	require.Equal(t, db.RelayResetSupersededDeliveries{Epoch: 2, NextEpoch: 3, SnapshotUID: manifest.SnapshotUID, ThroughID: throughID, Events: 1}, record)
+	require.Equal(t, feddb.RelayResetSupersededDeliveries{Epoch: 2, NextEpoch: 3, SnapshotUID: manifest.SnapshotUID, ThroughID: throughID, Events: 1}, record)
 	require.Empty(t, pendingSourceUIDs(ctx, t, store, deviceBinding, db.RelayStreamEvent), "a superseded event is not offered again in the old epoch either")
 	require.Equal(t, []string{transient.event.EventUID}, pendingSourceUIDs(ctx, t, store, deviceBinding, db.RelayStreamReceipt), "a receipt is root proof the downstream may still need before it can install; it stays owed")
 
@@ -253,7 +254,7 @@ func RunRelayResetForwardsToActiveDownstream(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	require.Equal(t, manifest, forwarded.Manifest)
 	require.Equal(t, int64(3), forwarded.Translation.Authority.Epoch)
-	deviceEpoch3 := db.WithRelayRequestedEpoch(ctx, 3)
+	deviceEpoch3 := feddb.WithRelayRequestedEpoch(ctx, 3)
 	require.Empty(t, pendingSourceUIDs(deviceEpoch3, t, store, deviceBinding, db.RelayStreamEvent), "a superseded event is never reoffered in the new epoch")
 	require.Equal(t, []string{transient.event.EventUID, afterInstall.event.EventUID}, pendingSourceUIDs(deviceEpoch3, t, store, deviceBinding, db.RelayStreamReceipt), "unacknowledged receipts follow the grant into the new epoch")
 	_, found = supersededRecord(t, store, project.UID, deviceBinding)
@@ -268,9 +269,9 @@ func RunRelayResetForwardsToActiveDownstream(t *testing.T, store db.Storage) {
 	siblingIssueUID, err := uid.New()
 	require.NoError(t, err)
 	siblingEvent := dbtest.NewRemoteEvent(t, project, &siblingIssueUID, "issue.created", "sibling-agent", siblingUID, 303, dbtest.IssueDocument(t, siblingIssueUID, jsontext.Value(`{"uid":"`+siblingIssueUID+`","title":"Sibling ingress","author":"sibling-agent","metadata":{}}`)))
-	siblingBody, err := db.EncodeRelaySourceEvent(siblingEvent)
+	siblingBody, err := feddb.EncodeRelaySourceEvent(siblingEvent)
 	require.NoError(t, err)
-	pushed, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: siblingBinding, ProjectUID: project.UID, AuthorityUID: rootUID, SenderInstanceUID: siblingUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: sibling.Enrollment.RelayResetEpoch, Sequence: 1, Stream: db.RelayStreamEvent, Path: []string{siblingUID}, SourceUID: siblingEvent.EventUID, SourceHash: siblingEvent.ContentHash, Body: siblingBody})
+	pushed, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: siblingBinding, ProjectUID: project.UID, AuthorityUID: rootUID, SenderInstanceUID: siblingUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: sibling.Enrollment.RelayResetEpoch, Sequence: 1, Stream: db.RelayStreamEvent, Path: []string{siblingUID}, SourceUID: siblingEvent.EventUID, SourceHash: siblingEvent.ContentHash, Body: siblingBody})
 	require.NoError(t, err)
 	_, err = store.AcceptRelayDeliveries(ctx, siblingBinding, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: []db.RelayEnvelope{pushed}})
 	require.NoError(t, err)
@@ -295,13 +296,13 @@ func RunRelayResetForwardsToActiveDownstream(t *testing.T, store db.Storage) {
 	forwarded, err = installer.CreateRelayReset(ctx, deviceBinding, db.RootAttributionSigner{})
 	require.NoError(t, err)
 	require.Equal(t, int64(4), forwarded.Translation.Authority.Epoch)
-	deviceEpoch4 := db.WithRelayRequestedEpoch(ctx, 4)
+	deviceEpoch4 := feddb.WithRelayRequestedEpoch(ctx, 4)
 	require.Equal(t, []string{siblingEvent.EventUID}, pendingSourceUIDs(deviceEpoch4, t, store, deviceBinding, db.RelayStreamEvent), "root-accepted work newer than the checkpoint follows it into the new epoch")
 	require.Contains(t, pendingSourceUIDs(deviceEpoch4, t, store, deviceBinding, db.RelayStreamReceipt), siblingEvent.EventUID)
 	forwarded, err = installer.CreateRelayReset(ctx, siblingBinding, db.RootAttributionSigner{})
 	require.NoError(t, err)
 	require.Equal(t, sibling.Enrollment.RelayResetEpoch+1, forwarded.Translation.Authority.Epoch)
-	siblingNext := db.WithRelayRequestedEpoch(ctx, forwarded.Translation.Authority.Epoch)
+	siblingNext := feddb.WithRelayRequestedEpoch(ctx, forwarded.Translation.Authority.Epoch)
 	require.Empty(t, pendingSourceUIDs(siblingNext, t, store, siblingBinding, db.RelayStreamEvent), "an origin never receives its own event back")
 	require.Contains(t, pendingSourceUIDs(siblingNext, t, store, siblingBinding, db.RelayStreamReceipt), siblingEvent.EventUID, "the origin still receives its root proof")
 }

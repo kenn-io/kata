@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func relayMeasurementTestStore(t *testing.T) (*Store, db.Project) {
@@ -48,7 +49,7 @@ func TestRelayCheckpointMeasurementsLeaveWritesRunning(t *testing.T) {
 		}
 	}
 	type result struct {
-		size db.RelayCheckpointSize
+		size feddb.RelayCheckpointSize
 		err  error
 	}
 	held := make(chan result, 1)

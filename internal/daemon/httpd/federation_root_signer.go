@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // RootSigning holds this daemon's owner-only root signing key. A missing or
@@ -72,7 +73,7 @@ func (r *RootSigning) Signer() db.RootAttributionSigner {
 func (r *RootSigning) EnsureKey(authorityUID string, apply bool) (signer db.RootAttributionSigner, created bool, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if db.RootSignerKeyID(r.signer) != "" {
+	if feddb.RootSignerKeyID(r.signer) != "" {
 		return r.signer, false, nil
 	}
 	if r.Path == "" {
@@ -106,7 +107,7 @@ func (r *RootSigning) Health(ctx context.Context, store db.Storage) (*api.RootSi
 	r.mu.RLock()
 	signer, problem, path := r.signer, r.problem, r.Path
 	r.mu.RUnlock()
-	keyID := db.RootSignerKeyID(signer)
+	keyID := feddb.RootSignerKeyID(signer)
 	health := &api.RootSigningHealth{KeyFile: path, KeyLoaded: keyID != "", KeyProblem: problem, Projects: []string{}}
 	for _, pin := range pins {
 		if pin.KeyID == keyID {
@@ -153,7 +154,7 @@ func AddFederationRootSigningStatus(ctx context.Context, cfg Config, body *api.F
 	if cfg.RootSigning == nil {
 		return nil
 	}
-	keyID := db.RootSignerKeyID(cfg.RootSigning.Signer())
+	keyID := feddb.RootSignerKeyID(cfg.RootSigning.Signer())
 	for i := range body.Statuses {
 		status := &body.Statuses[i]
 		if status.Role != string(db.FederationRoleHub) {

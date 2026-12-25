@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -91,7 +92,7 @@ func relayChildOffers(t *testing.T, store db.Storage, project db.Project, author
 	require.NoError(t, err)
 	writeCtx := ctx
 	if authority == store.InstanceUID() {
-		writeCtx = db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: authority, PrivateKey: private}, "relay-member")
+		writeCtx = feddb.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: authority, PrivateKey: private}, "relay-member")
 	} else {
 		_, err = store.SetRelayBindingConfig(ctx, project.ID, db.RelayBindingConfig{ProtocolVersion: db.RelayProtocolVersion, BindingUID: upstreamBinding, UpstreamInstanceUID: authority, AuthorityUID: authority, HubPath: []string{authority, store.InstanceUID()}, LocalActor: parent.Actor, ServeDownstream: true, ResetEpoch: 1})
 		require.NoError(t, err)
@@ -102,9 +103,9 @@ func relayChildOffers(t *testing.T, store db.Storage, project db.Project, author
 	grant, err := store.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{ProjectID: project.ID, ParentTokenID: parent.ID, SpokeInstanceUID: peer, ProtocolVersion: db.RelayProtocolVersion, Token: name + "-relay-test-token"})
 	require.NoError(t, err)
 	offer := func(sequence int64, event db.RemoteEvent) (db.RelayAcceptance, error) {
-		body, err := db.EncodeRelaySourceEvent(event)
+		body, err := feddb.EncodeRelaySourceEvent(event)
 		require.NoError(t, err)
-		envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID, ProjectUID: project.UID, AuthorityUID: authority, SenderInstanceUID: peer, ReceiverInstanceUID: store.InstanceUID(), Epoch: grant.Enrollment.RelayResetEpoch, Sequence: sequence, Stream: db.RelayStreamEvent, Path: []string{peer}, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body})
+		envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID, ProjectUID: project.UID, AuthorityUID: authority, SenderInstanceUID: peer, ReceiverInstanceUID: store.InstanceUID(), Epoch: grant.Enrollment.RelayResetEpoch, Sequence: sequence, Stream: db.RelayStreamEvent, Path: []string{peer}, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body})
 		require.NoError(t, err)
 		return store.AcceptRelayDeliveries(writeCtx, grant.Enrollment.RelayBindingUID, db.RelayBatch{Stream: db.RelayStreamEvent, After: sequence - 1, Envelopes: []db.RelayEnvelope{envelope}})
 	}

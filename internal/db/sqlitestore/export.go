@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // streamRows runs query against readQ and yields each row scanned via scan.
@@ -548,7 +549,7 @@ func (d *Store) ExportFederationBindings(ctx context.Context, f db.ExportFilter)
 				return db.FederationBindingExport{}, scanError("federation_binding", err)
 			}
 			var err error
-			rec.RelayConfig, err = db.DecodeRelayBindingConfig(relayConfig)
+			rec.RelayConfig, err = feddb.DecodeRelayBindingConfig(relayConfig)
 			if err != nil {
 				return db.FederationBindingExport{}, err
 			}
@@ -778,7 +779,7 @@ func (d *Store) ExportEvents(ctx context.Context, f db.ExportFilter) iter.Seq2[d
 	if f.ProjectID == nil {
 		relatedUIDScrub += ` AND NOT (events.type IN ('issue.linked','issue.unlinked')
  AND events.origin_instance_uid=(SELECT value FROM meta WHERE key='instance_uid')
- AND (` + db.FederationHeldEventSQL("events") + ` OR (EXISTS (SELECT 1 FROM federation_bindings b WHERE b.project_id=events.project_id AND events.id>b.push_cursor_event_id) AND ` + db.FederationEventReferencesMovedIssueSQL("events", false) + `)))`
+ AND (` + feddb.FederationHeldEventSQL("events") + ` OR (EXISTS (SELECT 1 FROM federation_bindings b WHERE b.project_id=events.project_id AND events.id>b.push_cursor_event_id) AND ` + feddb.FederationEventReferencesMovedIssueSQL("events", false) + `)))`
 	}
 	// SELECT-list args precede every WHERE-clause arg. Each expression binds
 	// its own project filter when the peer is in an omitted project.

@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/jsonl"
@@ -129,9 +130,9 @@ func TestOwnerBackupKeepsConcurrentRelayIngressOutsideItsSnapshot(t *testing.T) 
 				Payload: event.Payload,
 			})
 			require.NoError(t, err)
-			body, err := db.EncodeRelaySourceEvent(event)
+			body, err := feddb.EncodeRelaySourceEvent(event)
 			require.NoError(t, err)
-			envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{
+			envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{
 				Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID,
 				ProjectUID: project.UID, AuthorityUID: source.InstanceUID(),
 				SenderInstanceUID: grant.Enrollment.SpokeInstanceUID, ReceiverInstanceUID: source.InstanceUID(),
@@ -141,7 +142,7 @@ func TestOwnerBackupKeepsConcurrentRelayIngressOutsideItsSnapshot(t *testing.T) 
 			})
 			require.NoError(t, err)
 			batch := db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: []db.RelayEnvelope{envelope}}
-			writeCtx := db.WithRootAttribution(ctx, db.RootAttributionSigner{
+			writeCtx := feddb.WithRootAttribution(ctx, db.RootAttributionSigner{
 				AuthorityUID: source.InstanceUID(), PrivateKey: privateKey,
 			}, "member")
 			accept := func(_ context.Context) error {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	katauid "go.kenn.io/kata/internal/uid"
 )
 
@@ -228,7 +229,7 @@ func ingestFullRebuildReference(ctx context.Context, d *Store, p db.FederationIn
 		for _, ev := range audit {
 			result.InsertedEventUIDs = append(result.InsertedEventUIDs, ev.UID)
 		}
-		links = links || db.FederationEventAffectsLinks(in.Event.Type)
+		links = links || feddb.FederationEventAffectsLinks(in.Event.Type)
 	}
 	if result.Accepted > 0 {
 		if err := d.materializeFederatedProjectTx(ctx, tx, p.ProjectID, links, result.InsertedEventUIDs, validator); err != nil {

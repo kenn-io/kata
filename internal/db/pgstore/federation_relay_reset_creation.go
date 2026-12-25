@@ -5,16 +5,17 @@ import (
 	"database/sql"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // CreateRelayReset builds or forwards a signed checkpoint for one downstream
-// enrollment under the relay transaction; db.RelayResetProtocol decides what
+// enrollment under the relay transaction; feddb.RelayResetProtocol decides what
 // the checkpoint carries and when a retained one is disclosed again.
 func (d *Store) CreateRelayReset(ctx context.Context, bindingUID string, signer db.RootAttributionSigner) (db.RelayResetCheckpoint, error) {
 	var result db.RelayResetCheckpoint
 	err := d.relayTxFilled(ctx, func(tx *sql.Tx, scan bool) error {
 		var err error
-		protocol := db.RelayResetProtocol{Backend: relayResetBackend{d: d, tx: tx, scanRelayHistory: scan}, InstanceUID: d.instanceUID}
+		protocol := feddb.RelayResetProtocol{Backend: relayResetBackend{d: d, tx: tx, scanRelayHistory: scan}, InstanceUID: d.instanceUID}
 		result, err = protocol.CreateReset(ctx, bindingUID, signer)
 		return err
 	})
@@ -25,11 +26,11 @@ func (d *Store) CreateRelayReset(ctx context.Context, bindingUID string, signer 
 }
 
 func (b relayResetBackend) RequireProjectEventFeatures(ctx context.Context, projectUID string) error {
-	return db.RequireProjectEventFeatures(ctx, b.tx, projectUID, true)
+	return feddb.RequireProjectEventFeatures(ctx, b.tx, projectUID, true)
 }
 
 func (b relayResetBackend) RequireRepresentableWorkflows(ctx context.Context, projectID int64) error {
-	return db.RequireRepresentableWorkflows(ctx, b.tx, projectID)
+	return feddb.RequireRepresentableWorkflows(ctx, b.tx, projectID)
 }
 
 func (b relayResetBackend) relayReleaseLookup(ctx context.Context) *db.EventIssueLookup {
@@ -37,11 +38,11 @@ func (b relayResetBackend) relayReleaseLookup(ctx context.Context) *db.EventIssu
 }
 
 func (b relayResetBackend) AuthorizeRelayRelease(ctx context.Context, projectUID string, events []db.RemoteEvent) error {
-	return db.AuthorizeRelayRelease(ctx, b.tx, b.relayReleaseLookup(ctx), projectUID, events)
+	return feddb.AuthorizeRelayRelease(ctx, b.tx, b.relayReleaseLookup(ctx), projectUID, events)
 }
 
 func (b relayResetBackend) AuthorizeRelayReleasePrefix(ctx context.Context, projectUID string, events []db.RemoteEvent) (int, error) {
-	return db.AuthorizeRelayReleasePrefix(ctx, b.tx, b.relayReleaseLookup(ctx), projectUID, events)
+	return feddb.AuthorizeRelayReleasePrefix(ctx, b.tx, b.relayReleaseLookup(ctx), projectUID, events)
 }
 
 func (b relayResetBackend) Project(ctx context.Context, projectID int64) (db.Project, error) {
@@ -62,12 +63,12 @@ func (b relayResetBackend) InsertFederationBaselineEvents(ctx context.Context, p
 	return b.d.insertFederationBaselineEventsTx(ctx, b.tx, project, actor)
 }
 
-func (b relayResetBackend) InsertRelayCheckpointStateEvent(ctx context.Context, state db.RelayCheckpointStateEvent) error {
+func (b relayResetBackend) InsertRelayCheckpointStateEvent(ctx context.Context, state feddb.RelayCheckpointStateEvent) error {
 	_, err := b.d.insertEventTx(ctx, b.tx, eventInsert{ProjectID: state.Project.ID, ProjectUID: state.Project.UID, ProjectName: state.Project.Name, Type: state.Type, Actor: state.Actor, Payload: state.Payload, HLC: &state.Clock, CreatedAt: state.CreatedAt.UTC().Format(db.EventTimestampFormat)})
 	return err
 }
 
-func (b relayResetBackend) RelayCheckpointRecords(ctx context.Context, project db.Project, boundaryID int64) (db.RelayCheckpointRecords, error) {
+func (b relayResetBackend) RelayCheckpointRecords(ctx context.Context, project db.Project, boundaryID int64) (feddb.RelayCheckpointRecords, error) {
 	return b.d.relayCheckpointRecordsTx(ctx, b.tx, project, boundaryID)
 }
 

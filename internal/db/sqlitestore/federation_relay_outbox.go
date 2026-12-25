@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 )
 
@@ -25,7 +26,7 @@ func (d *Store) RelayAcknowledgedThrough(ctx context.Context, bindingUID string,
 
 // RewindRelayDeliveries reopens the suffix lost by the upstream.
 func (d *Store) RewindRelayDeliveries(ctx context.Context, bindingUID string, epoch int64, through int64) (int, error) {
-	ctx = db.WithRelayRequestedEpoch(ctx, epoch)
+	ctx = feddb.WithRelayRequestedEpoch(ctx, epoch)
 	stream := db.RelayStreamEvent
 	var count int
 	err := d.relayTx(ctx, func(tx *sql.Tx) error {
@@ -33,7 +34,7 @@ func (d *Store) RewindRelayDeliveries(ctx context.Context, bindingUID string, ep
 		if err != nil {
 			return err
 		}
-		if grant.ID != 0 || (grant.RelayResetEpoch != epoch && !db.RelayUpstreamEarlierEpoch(grant, stream, epoch)) || epoch <= 0 || through < 0 {
+		if grant.ID != 0 || (grant.RelayResetEpoch != epoch && !feddb.RelayUpstreamEarlierEpoch(grant, stream, epoch)) || epoch <= 0 || through < 0 {
 			return db.ErrFederationIngestValidation
 		}
 		var acknowledged int64
@@ -73,15 +74,15 @@ func (d *Store) PendingRelayDeliveries(ctx context.Context, bindingUID, stream s
 		if err != nil {
 			return err
 		}
-		requested := db.RelayRequestedEpoch(ctx)
-		if db.RelayUpstreamEarlierEpoch(grant, stream, requested) {
+		requested := feddb.RelayRequestedEpoch(ctx)
+		if feddb.RelayUpstreamEarlierEpoch(grant, stream, requested) {
 			grant.RelayResetEpoch = requested
 		}
 		var projectUID string
 		if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=?`, *grant.ProjectID).Scan(&projectUID); err != nil {
 			return err
 		}
-		if err := db.RequireProjectEventFeatures(ctx, tx, projectUID, false); err != nil {
+		if err := feddb.RequireProjectEventFeatures(ctx, tx, projectUID, false); err != nil {
 			return err
 		}
 		// Event and artifact rows a forwarded root reset superseded stay as
@@ -111,7 +112,7 @@ func (d *Store) PendingRelayDeliveries(ctx context.Context, bindingUID, stream s
 			if err = json.Unmarshal([]byte(raw), &e); err != nil {
 				break
 			}
-			if err = db.RequireRelayEnvelopeFeatures(ctx, e); err != nil {
+			if err = feddb.RequireRelayEnvelopeFeatures(ctx, e); err != nil {
 				break
 			}
 			if total+len(e.Body) > manifestLimit {
@@ -140,7 +141,7 @@ func (d *Store) PendingRelayDeliveries(ctx context.Context, bindingUID, stream s
 			return err
 		}
 		if stream == db.RelayStreamEvent {
-			events, err := db.RelayEventFeaturePrefix(ctx, relayResetBackend{tx: tx}, projectUID, output)
+			events, err := feddb.RelayEventFeaturePrefix(ctx, relayResetBackend{tx: tx}, projectUID, output)
 			if err != nil {
 				return err
 			}
@@ -176,13 +177,13 @@ const relayAckUnemittedCountSQL = `SELECT COUNT(*) FROM federation_relay_outbox 
 // binding's acknowledged cursor were settled by an earlier acknowledgement, so
 // only the interval above that cursor is checked and updated.
 func (d *Store) AckRelayDeliveries(ctx context.Context, bindingUID string, epoch int64, stream string, through int64, digest string) error {
-	ctx = db.WithRelayRequestedEpoch(ctx, epoch)
+	ctx = feddb.WithRelayRequestedEpoch(ctx, epoch)
 	return d.relayTx(ctx, func(tx *sql.Tx) error {
 		grant, err := d.relayGrantTx(ctx, tx, bindingUID, "pull")
 		if err != nil {
 			return err
 		}
-		previousEpoch := db.RelayUpstreamEarlierEpoch(grant, stream, epoch)
+		previousEpoch := feddb.RelayUpstreamEarlierEpoch(grant, stream, epoch)
 		if (epoch != grant.RelayResetEpoch && !previousEpoch) || through <= 0 {
 			return fmt.Errorf("%w: invalid relay ack epoch or endpoint", db.ErrFederationIngestValidation)
 		}
@@ -261,13 +262,13 @@ func (d *Store) relayGrantTx(ctx context.Context, tx *sql.Tx, bindingUID, capabi
 func (d *Store) queueRelaySourceTx(ctx context.Context, tx *sql.Tx, event db.Event) error {
 	// Local catalog, transport and claim audits are not shared content.
 	// Unknown data events still retain delivery intent for quarantine handling.
-	if db.RelayEventIsLocalAudit(event.Type) {
+	if feddb.RelayEventIsLocalAudit(event.Type) {
 		return nil
 	}
 	if err := d.retainPendingCreationTx(ctx, tx, event); err != nil {
 		return err
 	}
-	body, err := db.EncodeRelaySourceEvent(db.RemoteEventFromStored(event))
+	body, err := feddb.EncodeRelaySourceEvent(feddb.RemoteEventFromStored(event))
 	if err != nil {
 		return err
 	}
@@ -309,12 +310,12 @@ func (o artifactReoffer) sourceUIDFor(ctx context.Context, tx db.Transaction) (s
 // queueRelayBodyTx retains immutable bodies even after acknowledgment, so event
 // compaction and lost replies cannot change retry identity or creation history.
 func queueRelayBodyTx(ctx context.Context, tx db.Transaction, projectID int64, projectUID, stream, sourceUID, sourceHash string, body []byte, instanceUID string, selected ...db.FederationEnrollment) error {
-	if db.RelayStateCapture(ctx) {
+	if feddb.RelayStateCapture(ctx) {
 		return nil
 	}
 	var reoffer *artifactReoffer
 	if stream == db.RelayStreamArtifact {
-		if forwarded := db.RelayArtifactSourceUID(ctx); forwarded != "" {
+		if forwarded := feddb.RelayArtifactSourceUID(ctx); forwarded != "" {
 			sourceUID = forwarded
 		} else if sourceUID == sourceHash {
 			var manifest embedding.ArtifactManifest
@@ -372,7 +373,7 @@ func queueRelayBodyTx(ctx context.Context, tx db.Transaction, projectID int64, p
 	if err != nil {
 		return err
 	}
-	path := db.RelayForwardPath(ctx)
+	path := feddb.RelayForwardPath(ctx)
 	if len(path) == 0 {
 		path = []string{instanceUID}
 		if stream == db.RelayStreamEvent {
@@ -432,7 +433,7 @@ grantLoop:
 			if err := json.Unmarshal(body, &receipt); err != nil {
 				return err
 			}
-			revisionUID, err := db.RelayReceiptRevisionUID(receipt)
+			revisionUID, err := feddb.RelayReceiptRevisionUID(receipt)
 			if err != nil {
 				return err
 			}
@@ -442,7 +443,7 @@ grantLoop:
 			sourceUID = revisionUID
 		}
 		authority := db.RelayHopAuthority{BindingUID: grant.RelayBindingUID, ProjectUID: projectUID, AuthorityUID: pin.AuthorityUID, SenderInstanceUID: instanceUID, ReceiverInstanceUID: grant.SpokeInstanceUID, Epoch: grant.RelayResetEpoch}
-		envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: authority.BindingUID, ProjectUID: authority.ProjectUID, AuthorityUID: authority.AuthorityUID, SenderInstanceUID: authority.SenderInstanceUID, ReceiverInstanceUID: authority.ReceiverInstanceUID, Epoch: authority.Epoch, Sequence: id, Stream: stream, Path: path, SourceUID: sourceUID, SourceHash: sourceHash, Body: body})
+		envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: authority.BindingUID, ProjectUID: authority.ProjectUID, AuthorityUID: authority.AuthorityUID, SenderInstanceUID: authority.SenderInstanceUID, ReceiverInstanceUID: authority.ReceiverInstanceUID, Epoch: authority.Epoch, Sequence: id, Stream: stream, Path: path, SourceUID: sourceUID, SourceHash: sourceHash, Body: body})
 		if err != nil {
 			return err
 		}

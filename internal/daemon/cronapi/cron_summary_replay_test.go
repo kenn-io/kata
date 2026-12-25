@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federationcoord"
 )
 
@@ -34,11 +35,11 @@ func TestCronSummaryReplaySurvivesUnavailableUpstream(t *testing.T) {
 						if !available && mode == "offline" {
 							return nil, errors.New("fixture offline")
 						}
-						features := db.SupportedEventFeatures
+						features := feddb.SupportedEventFeatures
 						if !available {
 							features = db.CronEventFeature
 						}
-						return &http.Response{StatusCode: 200, Header: http.Header{db.EventFeaturesHeader: []string{features}}, Body: io.NopCloser(strings.NewReader(`{}`)), Request: r}, nil
+						return &http.Response{StatusCode: 200, Header: http.Header{feddb.EventFeaturesHeader: []string{features}}, Body: io.NopCloser(strings.NewReader(`{}`)), Request: r}, nil
 					})}, nil
 				}
 			})
@@ -131,7 +132,7 @@ func TestCronSummaryConcurrentEvidenceBetweenAdmissionPasses(t *testing.T) {
 				if inject != nil {
 					inject()
 				}
-				return &http.Response{StatusCode: 200, Header: http.Header{db.EventFeaturesHeader: []string{db.SupportedEventFeatures}}, Body: io.NopCloser(strings.NewReader(`{}`)), Request: r}, nil
+				return &http.Response{StatusCode: 200, Header: http.Header{feddb.EventFeaturesHeader: []string{feddb.SupportedEventFeatures}}, Body: io.NopCloser(strings.NewReader(`{}`)), Request: r}, nil
 			})}, nil
 		}
 	})
@@ -263,8 +264,8 @@ func TestCronSummaryAndSessionsCombinedAdmission(t *testing.T) {
 		hubSupport string
 		wantStatus int
 	}{
-		{"hub supports both", db.SupportedEventFeatures, http.StatusOK},
-		{"hub lacks summary v2", db.CronEventFeature + "," + db.CronRunSessionsEventFeature, http.StatusConflict},
+		{"hub supports both", feddb.SupportedEventFeatures, http.StatusOK},
+		{"hub lacks summary v2", db.CronEventFeature + "," + feddb.CronRunSessionsEventFeature, http.StatusConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := daemontest.NewCronForwardFixture(t, func(_ *daemontest.CronForwardFixture, cfg *httpd.Config) {
@@ -282,7 +283,7 @@ func TestCronSummaryAndSessionsCombinedAdmission(t *testing.T) {
 					client.Transport = daemontest.OutcomeTransport(func(r *http.Request) (*http.Response, error) {
 						resp, err := transport.RoundTrip(r)
 						if err == nil && strings.HasSuffix(r.URL.Path, "/federation/metadata") {
-							resp.Header.Set(db.EventFeaturesHeader, tc.hubSupport)
+							resp.Header.Set(feddb.EventFeaturesHeader, tc.hubSupport)
 						}
 						return resp, err
 					})

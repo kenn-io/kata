@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 type federationIngestAdoptionSnapshotAuthorState struct {
@@ -300,13 +301,13 @@ func validateFederationIngestAdoptionBaselineBoundary(
 	var physicalMS, counter int64
 	err := tx.QueryRowContext(ctx, `SELECT hlc_physical_ms,hlc_counter FROM events
 WHERE project_id=$1 AND origin_instance_uid=$2
-  AND type IN ('project.metadata_updated',`+db.FederationSnapshotEventTypesSQL()+`)
+  AND type IN ('project.metadata_updated',`+feddb.FederationSnapshotEventTypesSQL()+`)
 ORDER BY id ASC LIMIT 1`, projectID, spokeInstanceUID).Scan(&physicalMS, &counter)
 	if errors.Is(err, sql.ErrNoRows) {
 		// Earlier chunks held only issues this project already had, so the
 		// hub stored none of their snapshots and has no boundary to compare
 		// with. The chunk must still be one baseline.
-		return db.ValidateAdoptionBaselineSingleClock(events)
+		return feddb.ValidateAdoptionBaselineSingleClock(events)
 	}
 	if err != nil {
 		return mapSQLError(err, nil)
@@ -415,7 +416,7 @@ func federationEventHashMatches(
 	if !allowCanonicalSnapshotAuthors || event.Actor != boundActor {
 		return false, nil
 	}
-	canonical, err := db.CanonicalizeFederationSnapshotAuthors(event, boundActor)
+	canonical, err := feddb.CanonicalizeFederationSnapshotAuthors(event, boundActor)
 	if err != nil {
 		return false, err
 	}

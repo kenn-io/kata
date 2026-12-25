@@ -26,6 +26,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
@@ -1307,7 +1308,7 @@ func ApplyForwardedAssignmentClaim(
 		}
 	}
 	for _, group := range groups {
-		if err := db.MaterializeFederatedEvents(ctx, cfg.DB, group.projectID, group.eventUIDs); err != nil {
+		if err := feddb.MaterializeFederatedEvents(ctx, cfg.DB, group.projectID, group.eventUIDs); err != nil {
 			return nil, err
 		}
 	}

@@ -124,7 +124,7 @@ func (a CronSQL) Validate(ctx context.Context, in CronValidationInput, job bool)
 			}
 		}
 		// Look up globally to detect collisions, but never expose another project's revision.
-		current, readErr := scanCron(tx.QueryRowContext(ctx, "SELECT "+cronDefinitionColumns+" FROM "+cronTable(job)+" WHERE uid=$1", in.UID))
+		current, readErr := scanCron(tx.QueryRowContext(ctx, "SELECT "+cronDefinitionColumns+" FROM "+CronTable(job)+" WHERE uid=$1", in.UID))
 		fresh := errors.Is(readErr, ErrNotFound)
 		if readErr != nil && !fresh {
 			return readErr

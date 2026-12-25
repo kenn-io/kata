@@ -10,6 +10,7 @@ import (
 
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 )
 
@@ -36,7 +37,7 @@ func BenchmarkProjectSummaryFeatureScan(b *testing.B) {
 		name, runPrefix, eventPrefix, summary, features string
 	}{
 		{"v1", "0", "E", `{"version":1,"message":"` + strings.Repeat("x", 1024) + `","input_tokens":100,"output_tokens":20}`, db.CronEventFeature},
-		{"structured", "1", "F", `{"version":1,"reason":"agent_quota","message":"` + strings.Repeat("x", 1024) + `","input_tokens":100,"output_tokens":20}`, db.MergeEventFeatures(db.CronEventFeature, db.CronRunSummaryV2Feature)},
+		{"structured", "1", "F", `{"version":1,"reason":"agent_quota","message":"` + strings.Repeat("x", 1024) + `","input_tokens":100,"output_tokens":20}`, feddb.MergeEventFeatures(db.CronEventFeature, feddb.CronRunSummaryV2Feature)},
 	} {
 		b.Run("summary="+kind.name, func(b *testing.B) {
 			benchmarkSummaryFeatureHistory(b, store, admin, "summary-bench-"+kind.name, kind.runPrefix, kind.eventPrefix, kind.summary, kind.features)
@@ -75,7 +76,7 @@ func benchmarkSummaryFeatureHistory(b *testing.B, store *pgstore.Store, admin *s
 
 		measure := func(b *testing.B) {
 			for b.Loop() {
-				got, err := db.ProjectRequiredEventFeatures(ctx, store, project.UID, true)
+				got, err := feddb.ProjectRequiredEventFeatures(ctx, store, project.UID, true)
 				require.NoError(b, err)
 				require.Equal(b, features, got)
 			}

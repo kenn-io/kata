@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // RunRelayCheckpointAdmissionMatchesReset proves that a relay enrollment the
@@ -32,7 +33,7 @@ func RunRelayCheckpointAdmissionMatchesReset(t *testing.T, backend dbtest.Backen
 		_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleHub, HubProjectID: project.ID, HubProjectUID: project.UID, Enabled: true})
 		require.NoError(t, err)
 		require.NoError(t, store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}))
-		attributed := db.WithRootAttribution(ctx, signer, actor)
+		attributed := feddb.WithRootAttribution(ctx, signer, actor)
 		for _, title := range []string{"First retained issue", "Second retained issue"} {
 			_, _, err := store.CreateIssue(attributed, db.CreateIssueParams{ProjectID: project.ID, Title: title, Body: strings.Repeat("y", 1500), Author: "assistant"})
 			require.NoError(t, err)
@@ -52,7 +53,7 @@ func RunRelayCheckpointAdmissionMatchesReset(t *testing.T, backend dbtest.Backen
 	// The status measurement bounds the actor by the project's live relay
 	// enrollments, so enroll the same account before taking the reference.
 	enroll(reference, project, parentID)
-	measurer, ok := reference.(db.RelayCheckpointMeasurer)
+	measurer, ok := reference.(feddb.RelayCheckpointMeasurer)
 	require.True(t, ok, "native checkpoint measurement is required")
 	estimate, err := measurer.RelayCheckpointSize(t.Context(), project.ID)
 	require.NoError(t, err)
@@ -63,9 +64,9 @@ func RunRelayCheckpointAdmissionMatchesReset(t *testing.T, backend dbtest.Backen
 	// with its own store's estimate and allows no slack.
 	const rebuildVariation = 16
 	bounded := backend.OpenWithRelayCheckpointCapacity(t, estimate.Bytes+rebuildVariation)
-	creator, ok := bounded.(db.RelayResetStore)
+	creator, ok := bounded.(feddb.RelayResetStore)
 	require.True(t, ok, "native root checkpoint generation is required")
-	boundedMeasurer, ok := bounded.(db.RelayCheckpointMeasurer)
+	boundedMeasurer, ok := bounded.(feddb.RelayCheckpointMeasurer)
 	require.True(t, ok)
 	project, signer, parentID := build(bounded)
 	ctx := t.Context()
@@ -75,9 +76,9 @@ func RunRelayCheckpointAdmissionMatchesReset(t *testing.T, backend dbtest.Backen
 	// it; the reset then writes its own records and receipts.
 	preReset, err := boundedMeasurer.RelayCheckpointSize(ctx, project.ID)
 	require.NoError(t, err)
-	checkpoint, err := creator.CreateRelayReset(db.WithRootAttribution(ctx, signer, actor), grant.Enrollment.RelayBindingUID, signer)
+	checkpoint, err := creator.CreateRelayReset(feddb.WithRootAttribution(ctx, signer, actor), grant.Enrollment.RelayBindingUID, signer)
 	require.NoError(t, err, "a reset the admission promised must fit the same capacity")
-	require.GreaterOrEqual(t, preReset.Bytes, db.RootResetSnapshotBytes(checkpoint.Snapshot), "the estimate bounds the signed checkpoint from above")
+	require.GreaterOrEqual(t, preReset.Bytes, feddb.RootResetSnapshotBytes(checkpoint.Snapshot), "the estimate bounds the signed checkpoint from above")
 	_, provenance, err := db.DecodeRootResetPayload(db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: bounded.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}, checkpoint.Snapshot)
 	require.NoError(t, err)
 	require.Greater(t, len(provenance.Receipts), 2, "capture signs receipts for the records it writes")

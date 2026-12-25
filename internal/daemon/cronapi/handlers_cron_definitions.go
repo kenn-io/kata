@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // Register adds the routes for cron jobs, runs, and runtimes.
@@ -187,17 +188,17 @@ func attachCronRootAttribution(ctx context.Context, cfg httpd.Config, principal 
 	if cfg.RootSigning == nil {
 		return ctx
 	}
-	if _, _, ok := db.RootAttributionFromContext(ctx); ok {
+	if _, _, ok := feddb.RootAttributionFromContext(ctx); ok {
 		return ctx
 	}
 	signer := cfg.RootSigning.Signer()
 	switch {
 	case principal.Enrollment && principal.Federation != nil:
-		return db.WithRootAttribution(ctx, signer, principal.Federation.Actor)
+		return feddb.WithRootAttribution(ctx, signer, principal.Federation.Actor)
 	case principal.RequestPrincipal != nil && principal.RequestPrincipal.Actor != "":
-		return db.WithRootAttribution(ctx, signer, principal.RequestPrincipal.Actor)
+		return feddb.WithRootAttribution(ctx, signer, principal.RequestPrincipal.Actor)
 	case principal.OwnerAuthority:
-		return db.WithOwnerRootAttribution(ctx, signer)
+		return feddb.WithOwnerRootAttribution(ctx, signer)
 	}
 	return ctx
 }

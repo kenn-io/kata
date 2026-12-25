@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func pgReplayFederationBinding(
@@ -19,7 +20,7 @@ func pgReplayFederationBinding(
 	if binding.Role == string(db.FederationRoleSpoke) && pushEnabled && actor == "" {
 		pushEnabled = false
 	}
-	raw, err := db.EncodeRelayBindingConfig(binding.RelayConfig)
+	raw, err := feddb.EncodeRelayBindingConfig(binding.RelayConfig)
 	if err != nil {
 		return err
 	}

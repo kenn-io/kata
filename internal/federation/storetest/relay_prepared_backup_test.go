@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/embedding"
@@ -34,7 +35,7 @@ func TestRelayPreparedArtifactBackupRoundTrip(t *testing.T) {
 			require.NoError(t, err)
 			public := root.Signer.PrivateKey.Public().(ed25519.PublicKey)
 			require.NoError(t, root.Store.PinRootAuthority(t.Context(), db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: root.Store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}))
-			issue, _, err := root.Store.CreateIssue(db.WithRootAttribution(t.Context(), root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Author: "source-agent", Title: "Retained artifact source"})
+			issue, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(t.Context(), root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Author: "source-agent", Title: "Retained artifact source"})
 			require.NoError(t, err)
 			identity := embedding.ArtifactIdentity{ProjectUID: project.UID, IssueUID: issue.UID, ProducerInstanceUID: root.Store.InstanceUID(), Provider: "openai-compatible", Model: "example-model", Dimensions: 2, InputType: "none", Normalization: "none", Preprocessing: "kata.issue/v2", RecipeVersion: 2, SplitMaxRunes: 2000, SplitOverlap: 200, RecipeFingerprint: strings.Repeat("a", 64)}
 			artifact, err := embedding.NewArtifact(identity, embedding.EmbedText(issue.Title, issue.Body), [][]float32{{1, 0}})
@@ -61,7 +62,7 @@ func TestRelayPreparedArtifactBackupRoundTrip(t *testing.T) {
 			require.NoError(t, err)
 			federationtest.SyncRelayMatrixNode(t, personal)
 
-			postCheckpoint, _, err := root.Store.CreateIssue(db.WithRootAttribution(t.Context(), root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Author: "source-agent", Title: "Post-checkpoint artifact source"})
+			postCheckpoint, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(t.Context(), root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Author: "source-agent", Title: "Post-checkpoint artifact source"})
 			require.NoError(t, err)
 			postCheckpointArtifact := relayBackupArtifact(t, root, postCheckpoint)
 			_, err = root.Store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(t.Context(), postCheckpointArtifact)

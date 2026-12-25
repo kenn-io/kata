@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -45,7 +46,7 @@ func checkFederatedMoveDelivery(t *testing.T, store db.Storage) error {
 		event = dbtest.NewRemoteEvent(t, projects[1], &issue.UID, "issue.moved", "worker", origin, event.HLCPhysicalMS, raw)
 		before, err := store.MaxEventID(ctx)
 		require.NoError(t, err)
-		_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: projects[1].ID, SpokeInstanceUID: origin, BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}})
+		_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: projects[1].ID, SpokeInstanceUID: origin, BoundActor: "worker", EventFeatures: feddb.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}})
 		require.ErrorIs(t, err, db.ErrFederationIngestValidation)
 		after, err := store.MaxEventID(ctx)
 		require.NoError(t, err)
@@ -72,7 +73,7 @@ func checkFederatedMoveDelivery(t *testing.T, store db.Storage) error {
 		_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: baseline.ID, ToProjectID: projects[2].ID, IfMatchRev: issue.Revision, Actor: "worker"})
 		require.NoError(t, err)
 		for _, subject := range []string{"", issue.UID} {
-			page, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: projects[2].ID, IssueUID: subject, AfterID: cursor, Limit: 1, Features: db.SupportedEventFeatures})
+			page, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: projects[2].ID, IssueUID: subject, AfterID: cursor, Limit: 1, Features: feddb.SupportedEventFeatures})
 			require.NoError(t, err)
 			require.Len(t, page.Events, 1)
 			require.Equal(t, "issue.snapshot", page.Events[0].Type, "baseline exclusion must happen before pagination")
@@ -91,7 +92,7 @@ func checkFederatedMoveDelivery(t *testing.T, store db.Storage) error {
 		require.NoError(t, err)
 		creation := dbtest.NewRemoteEvent(t, projects[0], &issueUID, "issue.created", "worker", origin, physical, dbtest.IssueDocument(t, issueUID, payload))
 		returned := moveEvent(issue, 1, 0, physical+2)
-		result, err := store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: projects[0].ID, SpokeInstanceUID: origin, BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: creation}, {SourceEventID: 3, Event: returned}}})
+		result, err := store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: projects[0].ID, SpokeInstanceUID: origin, BoundActor: "worker", EventFeatures: feddb.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: creation}, {SourceEventID: 3, Event: returned}}})
 		require.NoError(t, err)
 		require.Equal(t, 2, result.Accepted)
 		got, err := store.IssueByUID(ctx, issueUID, db.IncludeDeletedNo)
@@ -103,10 +104,10 @@ func checkFederatedMoveDelivery(t *testing.T, store db.Storage) error {
 		require.NoError(t, err)
 		physical := time.Now().Add(time.Second).UnixMilli()
 		first, last := moveEvent(issue, 0, 1, physical), moveEvent(issue, 1, 2, physical+1)
-		lastParams := db.FederationIngestParams{ProjectID: projects[2].ID, SpokeInstanceUID: origin, BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 5, Event: last}}}
+		lastParams := db.FederationIngestParams{ProjectID: projects[2].ID, SpokeInstanceUID: origin, BoundActor: "worker", EventFeatures: feddb.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 5, Event: last}}}
 		_, err = store.IngestFederationEvents(ctx, lastParams)
 		require.ErrorIs(t, err, db.ErrNotFound, "the predecessor is not an invalid move")
-		_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: projects[1].ID, SpokeInstanceUID: origin, BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 4, Event: first}}})
+		_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: projects[1].ID, SpokeInstanceUID: origin, BoundActor: "worker", EventFeatures: feddb.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 4, Event: first}}})
 		require.NoError(t, err)
 		_, err = store.IngestFederationEvents(ctx, lastParams)
 		require.NoError(t, err)
@@ -129,7 +130,7 @@ func checkFederatedMoveDelivery(t *testing.T, store db.Storage) error {
 				require.NoError(t, err)
 			}
 			first := moveEvent(issue, 0, 1, firstClock)
-			_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: projects[1].ID, SpokeInstanceUID: origin, BoundActor: "worker", FederationEnrollmentID: grants[1].Enrollment.ID, MoveSourceEnrollmentIDs: map[string]int64{projects[0].UID: grants[0].Enrollment.ID}, EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 10, Event: first}}})
+			_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: projects[1].ID, SpokeInstanceUID: origin, BoundActor: "worker", FederationEnrollmentID: grants[1].Enrollment.ID, MoveSourceEnrollmentIDs: map[string]int64{projects[0].UID: grants[0].Enrollment.ID}, EventFeatures: feddb.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 10, Event: first}}})
 			require.NoError(t, err)
 			second := moveEvent(issue, 0, 2, secondClock)
 			proofs := map[string]int64{projects[0].UID: grants[0].Enrollment.ID}
@@ -145,7 +146,7 @@ func checkFederatedMoveDelivery(t *testing.T, store db.Storage) error {
 			if kind == "later branch wins" {
 				batch = append(batch, db.FederationIngestEvent{SourceEventID: 12, Event: edit})
 			}
-			_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: projects[2].ID, SpokeInstanceUID: origin, BoundActor: "worker", FederationEnrollmentID: grants[2].Enrollment.ID, MoveSourceEnrollmentIDs: proofs, EventFeatures: db.SupportedEventFeatures, Events: batch})
+			_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: projects[2].ID, SpokeInstanceUID: origin, BoundActor: "worker", FederationEnrollmentID: grants[2].Enrollment.ID, MoveSourceEnrollmentIDs: proofs, EventFeatures: feddb.SupportedEventFeatures, Events: batch})
 			if kind == "current owner proof required" {
 				require.ErrorIs(t, err, db.ErrFederationMoveSourceUnauthorized)
 				after, readErr := store.MaxEventID(ctx)
@@ -167,7 +168,7 @@ func checkFederatedMoveDelivery(t *testing.T, store db.Storage) error {
 			require.Equal(t, second.ContentHash, stored[0].ContentHash, "departure notification cannot rewrite the move envelope")
 			reset, err := store.PurgeResetCheck(ctx, before, projects[1].ID)
 			require.NoError(t, err)
-			page, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: projects[1].ID, AfterID: before, Limit: 10, Features: db.SupportedEventFeatures})
+			page, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: projects[1].ID, AfterID: before, Limit: 10, Features: feddb.SupportedEventFeatures})
 			require.NoError(t, err)
 			if kind == "later branch wins" {
 				require.Equal(t, stored[0].ID, reset, "actual displaced project resets at the winning move, not the later edit")
@@ -254,7 +255,7 @@ func checkFederatedMoveDelivery(t *testing.T, store db.Storage) error {
 			// cannot export local control rows as federated source events.
 			_, err = query.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, db.ProjectStreamResetMetadataPrefix+local[1].UID)
 			require.NoError(t, err)
-			page, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: local[1].ID, AfterID: seen, Limit: 10, Features: db.SupportedEventFeatures})
+			page, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: local[1].ID, AfterID: seen, Limit: 10, Features: feddb.SupportedEventFeatures})
 			require.NoError(t, err)
 			require.Empty(t, page.Events, "native read never exports local reset controls")
 			beforeRepeat, err := store.MaxEventID(ctx)
@@ -314,7 +315,7 @@ func checkFederatedMoveReenrollmentBaseline(t *testing.T, store db.Storage) erro
 	_, err = store.EnableProjectFederation(ctx, retained.ID, "worker")
 	require.NoError(t, err)
 	baseline, err := store.ReadFederation(ctx, db.FederationReadParams{
-		ProjectID: retained.ID, IssueUID: issue.UID, Limit: 100, Features: db.SupportedEventFeatures,
+		ProjectID: retained.ID, IssueUID: issue.UID, Limit: 100, Features: feddb.SupportedEventFeatures,
 	})
 	require.NoError(t, err)
 	for _, event := range baseline.Events {
@@ -334,7 +335,7 @@ func checkFederatedMoveReenrollmentBaseline(t *testing.T, store db.Storage) erro
 	require.NotNil(t, secondMove.Event)
 
 	page, err := store.ReadFederation(ctx, db.FederationReadParams{
-		ProjectID: newTarget.ID, IssueUID: issue.UID, Limit: 100, Features: db.SupportedEventFeatures,
+		ProjectID: newTarget.ID, IssueUID: issue.UID, Limit: 100, Features: feddb.SupportedEventFeatures,
 	})
 	require.NoError(t, err)
 	for _, event := range page.Events {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -38,7 +39,7 @@ func RunRelayEnrollmentHistoryValidationCache(t *testing.T, store db.Storage, ba
 		ProjectID: project.ID, Title: "Original relay history", Author: "example-assistant",
 	})
 	require.NoError(t, err)
-	parentToken, err := db.NewFederationToken()
+	parentToken, err := feddb.NewFederationToken()
 	require.NoError(t, err)
 	parent, _, err := store.CreateAPIToken(ctx, db.CreateAPITokenParams{
 		Actor: "example-account", AdminActor: "admin", PlaintextToken: parentToken,
@@ -46,7 +47,7 @@ func RunRelayEnrollmentHistoryValidationCache(t *testing.T, store db.Storage, ba
 	require.NoError(t, err)
 	peerUID, err := uid.New()
 	require.NoError(t, err)
-	grantToken, err := db.NewFederationToken()
+	grantToken, err := feddb.NewFederationToken()
 	require.NoError(t, err)
 	grant, err := store.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{
 		ProjectID: project.ID, ParentTokenID: parent.ID, SpokeInstanceUID: peerUID,
@@ -56,7 +57,7 @@ func RunRelayEnrollmentHistoryValidationCache(t *testing.T, store db.Storage, ba
 
 	// A cold handshake must release the writer before scanning history.
 	cold := backend.OpenSame(t, store)
-	bootstrap := cold.(db.RelayResetBootstrapStore)
+	bootstrap := cold.(feddb.RelayResetBootstrapStore)
 	_, required, err := requireWriteDuringRelayScan(t, cold, backend, project.ID, func() (bool, error) {
 		return bootstrap.RelayEnrollmentNeedsReset(ctx, grant.Enrollment.RelayBindingUID)
 	}, nil)
@@ -67,7 +68,7 @@ func RunRelayEnrollmentHistoryValidationCache(t *testing.T, store db.Storage, ba
 	require.NotNil(t, backend.InstallRelayHistoryFullScanObserver)
 	resetObserver := backend.InstallRelayHistoryFullScanObserver(store, func() { fullScans++ })
 	t.Cleanup(resetObserver)
-	bootstrap = store.(db.RelayResetBootstrapStore)
+	bootstrap = store.(feddb.RelayResetBootstrapStore)
 	for range 2 {
 		required, err := bootstrap.RelayEnrollmentNeedsReset(ctx, grant.Enrollment.RelayBindingUID)
 		require.NoError(t, err)
@@ -169,7 +170,7 @@ func RunRelayEnrollmentHistoryValidationCache(t *testing.T, store db.Storage, ba
 
 	// The cold handle's entry predates the purge, so its next check fills.
 	_, _, err = requireWriteDuringRelayScan(t, cold, backend, collision.ID, func() (bool, error) {
-		return cold.(db.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, grant.Enrollment.RelayBindingUID)
+		return cold.(feddb.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, grant.Enrollment.RelayBindingUID)
 	}, func() {
 		require.NoError(t, store.RevokeFederationEnrollment(ctx, grant.Enrollment.ID))
 	})

@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 	"go.kenn.io/kata/internal/federation"
@@ -407,7 +408,7 @@ func testAdoptionWithProjectScopedActors(t *testing.T, postgres bool) {
 					require.NoError(t, err)
 					adopted, err := spoke.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{
 						ProjectID: local[i].ID, HubURL: server.URL, HubProjectID: project.ID, HubProjectUID: project.UID,
-						ReplayHorizonEventID: hubBinding.ReplayHorizonEventID, Actor: actors[i], HubEventFeatures: db.SupportedEventFeatures,
+						ReplayHorizonEventID: hubBinding.ReplayHorizonEventID, Actor: actors[i], HubEventFeatures: feddb.SupportedEventFeatures,
 					})
 					require.NoError(t, err)
 					require.NoError(t, credentials.store.StoreFederationCredential(ctx, project.UID, FederationCredential{

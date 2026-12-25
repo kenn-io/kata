@@ -33,13 +33,6 @@ func sqliteCronPlan(t *testing.T, query string, args ...any) string {
 	return strings.Join(plan, "\n")
 }
 
-// Snapshot capture runs inside federation write transactions. It must read
-// only the project's cron events, not its whole issue and comment history.
-func TestRetainedWorkflowSnapshotCheckReadsOnlyCronEvents(t *testing.T) {
-	plan := sqliteCronPlan(t, retainedWorkflowSnapshotSQL, 1)
-	require.Contains(t, plan, "USING INDEX idx_events_project_cron", "plan: %s", plan)
-}
-
 // Workflow reads check exact revisions. They must look those revisions up by
 // key instead of reading every cron event, including run observations.
 func TestWorkflowRevisionSupportLooksUpRevisions(t *testing.T) {

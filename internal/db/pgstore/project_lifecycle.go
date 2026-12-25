@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	katauid "go.kenn.io/kata/internal/uid"
 )
 
@@ -144,7 +145,7 @@ func (s *Store) restoreProject(
 		if _, err := tx.ExecContext(ctx, `UPDATE projects SET deleted_at = NULL WHERE id = $1`, project.ID); err != nil {
 			return mapSQLError(err, nil)
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = $1 AND EXISTS (SELECT 1 FROM federation_bindings WHERE project_id = $2)`, db.FederationRetainedProjectPrefix+project.UID, project.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key = $1 AND EXISTS (SELECT 1 FROM federation_bindings WHERE project_id = $2)`, feddb.FederationRetainedProjectPrefix+project.UID, project.ID); err != nil {
 			return err
 		}
 		created, err := s.insertEventTx(ctx, tx, eventInsert{
@@ -289,10 +290,10 @@ func (s *Store) PurgeProject(ctx context.Context, params db.PurgeProjectParams) 
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return mapSQLError(err, nil)
 		}
-		if err := db.CheckFederationProjectIdentityRetirement(ctx, tx, project); err != nil {
+		if err := feddb.CheckFederationProjectIdentityRetirement(ctx, tx, project); err != nil {
 			return err
 		}
-		if err := db.ClearFederationRetainedProject(ctx, tx, project.UID); err != nil {
+		if err := feddb.ClearFederationRetainedProject(ctx, tx, project.UID); err != nil {
 			return err
 		}
 		if err := rejectActiveExternalRootProjectPurge(ctx, tx, project.ID); err != nil {

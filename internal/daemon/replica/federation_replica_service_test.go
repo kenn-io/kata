@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federationcoord"
 )
@@ -760,7 +761,7 @@ func TestEnsureFederationReplicaRetainedProjectDoesNotSnapshotLocalComments(t *t
 			require.NoError(t, err)
 			_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: project.ID, Actor: "worker", Force: true})
 			require.NoError(t, err)
-			_, err = store.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES(?, '1')`, db.FederationRetainedProjectPrefix+project.UID)
+			_, err = store.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES(?, '1')`, feddb.FederationRetainedProjectPrefix+project.UID)
 			require.NoError(t, err)
 			params := daemontest.ReplicaServiceParams()
 			params.AdoptExisting = true

@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func TestRecurringHintPreservesOtherFederationErrors(t *testing.T) {
@@ -40,7 +41,7 @@ func TestRecurringSpokeHubHintSurvivesWrapping(t *testing.T) {
 
 // A peer without cron support needs an actionable upgrade hint.
 func TestRecurringFederationFeatureRecoveryHint(t *testing.T) {
-	err := FederationFeatureError(db.RequireEventFeatures("", "cron_v1"))
+	err := FederationFeatureError(feddb.RequireEventFeatures("", "cron_v1"))
 	var response *api.APIError
 	require.ErrorAs(t, err, &response)
 	require.Equal(t, http.StatusConflict, response.Status)
@@ -50,12 +51,12 @@ func TestRecurringFederationFeatureRecoveryHint(t *testing.T) {
 }
 
 func TestReplicaUnsupportedEventFeaturesMapping(t *testing.T) {
-	original := fmt.Errorf("preflight: %w", db.RequireEventFeatures("", db.CronRunSessionsEventFeature))
+	original := fmt.Errorf("preflight: %w", feddb.RequireEventFeatures("", feddb.CronRunSessionsEventFeature))
 	var response *api.APIError
 	require.ErrorAs(t, FederationReplicaAPIError(original), &response)
 	require.Equal(t, http.StatusConflict, response.Status)
 	require.Equal(t, "unsupported_event_features", response.Code)
-	require.Contains(t, response.Message, db.CronRunSessionsEventFeature)
+	require.Contains(t, response.Message, feddb.CronRunSessionsEventFeature)
 	require.Contains(t, response.Hint, "required event features")
 }
 

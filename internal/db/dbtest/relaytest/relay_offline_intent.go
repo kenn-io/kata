@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -211,7 +212,7 @@ func RunRelayReconnectOfflineIntent(t *testing.T, store db.Storage) {
 			require.NoError(t, err)
 			snapshotUID, err := uid.New()
 			require.NoError(t, err)
-			manifest, err := db.SignRootResetManifest(db.RootResetManifest{
+			manifest, err := feddb.SignRootResetManifest(db.RootResetManifest{
 				Version: 1, ProjectUID: project.UID, AuthorityUID: rootUID,
 				KeyID: pin.KeyID, ResetEpoch: 1, SnapshotUID: snapshotUID,
 			}, snapshot, rootPrivate)

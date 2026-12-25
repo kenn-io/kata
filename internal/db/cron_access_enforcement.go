@@ -193,9 +193,9 @@ func RequireFederationCronGrant(ctx context.Context, tx Transaction, projectID i
 	switch {
 	case event.Type == "cron.run.observed" || event.Type == "cron.run.snapshot":
 		grant = "observe"
-	case strings.HasPrefix(event.Type, "cron.workflow.") && isCronDefinitionEvent(event.Type):
+	case strings.HasPrefix(event.Type, "cron.workflow.") && IsCronDefinitionEvent(event.Type):
 		grant = "define"
-	case strings.HasPrefix(event.Type, "cron.job.") && isCronDefinitionEvent(event.Type):
+	case strings.HasPrefix(event.Type, "cron.job.") && IsCronDefinitionEvent(event.Type):
 		var incoming CronDefinitionEvent
 		if err := json.Unmarshal(event.Payload, &incoming, json.RejectUnknownMembers(true)); err != nil {
 			return fmt.Errorf("%w: %v", ErrFederationIngestValidation, err)
@@ -235,8 +235,10 @@ func RequireFederationCronGrant(ctx context.Context, tx Transaction, projectID i
 	return nil
 }
 
-func federationEventNeedsCronGrant(kind string) bool {
-	return kind == "cron.run.observed" || kind == "cron.run.snapshot" || isCronDefinitionEvent(kind)
+// FederationEventNeedsCronGrant reports whether a pushed event of this kind
+// changes recurring jobs or their runs.
+func FederationEventNeedsCronGrant(kind string) bool {
+	return kind == "cron.run.observed" || kind == "cron.run.snapshot" || IsCronDefinitionEvent(kind)
 }
 
 var _ cronAccessRowQuerier = (*sql.Tx)(nil)

@@ -25,6 +25,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -234,13 +235,13 @@ func (c *Client) IngestProjectEventsWithOptions(
 	schemaVersion := 30
 	requiredFeatures := ""
 	for _, event := range events {
-		version, required, err := db.FederationEventPayloadWireVersion(event.Type, event.Payload)
+		version, required, err := feddb.FederationEventPayloadWireVersion(event.Type, event.Payload)
 		if err != nil {
 			return api.FederationIngestEventsBody{}, err
 		}
 		schemaVersion = max(schemaVersion, version)
 		if required != "" {
-			requiredFeatures = db.MergeEventFeatures(requiredFeatures, required)
+			requiredFeatures = feddb.MergeEventFeatures(requiredFeatures, required)
 		}
 	}
 	if requiredFeatures != "" {
@@ -248,7 +249,7 @@ func (c *Client) IngestProjectEventsWithOptions(
 		if err != nil {
 			return api.FederationIngestEventsBody{}, err
 		}
-		if err := db.RequireEventFeatures(supported, requiredFeatures); err != nil {
+		if err := feddb.RequireEventFeatures(supported, requiredFeatures); err != nil {
 			return api.FederationIngestEventsBody{}, fmt.Errorf("%w: %w", errFederationPushAwaitsHubUpgrade, err)
 		}
 	}
@@ -296,7 +297,7 @@ func (c *Client) projectFederationFeatures(ctx context.Context, hubProjectID int
 		return body, "", callErr
 	}
 	err = decodeReplicationResponse(response.HTTPResponse, response.Body, &body)
-	return body, response.HTTPResponse.Header.Get(db.EventFeaturesHeader), err
+	return body, response.HTTPResponse.Header.Get(feddb.EventFeaturesHeader), err
 }
 
 // OfferRootKeyTransitions returns signed rotations to a restored root.
@@ -363,7 +364,7 @@ func (c *Client) OfferRelayDeliveries(ctx context.Context, projectID int64, stre
 
 // AcceptRelayDeliveries submits an authenticated hop batch and returns its accepted prefix.
 func (c *Client) AcceptRelayDeliveries(ctx context.Context, projectID int64, batch db.RelayBatch) (db.RelayAcceptance, error) {
-	required, err := db.RelayBatchRequiredFeatures(batch)
+	required, err := feddb.RelayBatchRequiredFeatures(batch)
 	if err != nil {
 		return db.RelayAcceptance{}, err
 	}
@@ -372,7 +373,7 @@ func (c *Client) AcceptRelayDeliveries(ctx context.Context, projectID int64, bat
 		if err != nil {
 			return db.RelayAcceptance{}, err
 		}
-		if err := db.RequireEventFeatures(supported, required); err != nil {
+		if err := feddb.RequireEventFeatures(supported, required); err != nil {
 			return db.RelayAcceptance{}, err
 		}
 	}
@@ -455,7 +456,7 @@ func (b replicationBody) Read(p []byte) (int, error) {
 }
 
 func (d replicationDoer) Do(ctx context.Context, req *http.Request) (*http.Response, error) {
-	req.Header.Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
+	req.Header.Set(feddb.EventFeaturesHeader, feddb.SupportedEventFeatures)
 	var sent atomic.Bool
 	trace := &httptrace.ClientTrace{
 		GotConn:              func(httptrace.GotConnInfo) { sent.Store(true) },
@@ -482,7 +483,7 @@ func (d replicationDoer) Do(ctx context.Context, req *http.Request) (*http.Respo
 		}
 		return nil, failure
 	}
-	if err := db.RequireEventFeatures(db.SupportedEventFeatures, resp.Header.Get(db.RequiredEventFeaturesHeader)); err != nil {
+	if err := feddb.RequireEventFeatures(feddb.SupportedEventFeatures, resp.Header.Get(feddb.RequiredEventFeaturesHeader)); err != nil {
 		_ = resp.Body.Close()
 		return nil, err
 	}

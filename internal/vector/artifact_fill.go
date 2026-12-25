@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 	kitvec "go.kenn.io/kit/vector"
 )
@@ -318,7 +319,7 @@ func (s *artifactCaptureStore) checkPendingContents(ctx context.Context, docs []
 		// Eligibility may pull new content after the mirror scan. Narrow the
 		// native read to the admitted project and defer stale input before
 		// paid dispatch.
-		if !db.ProjectAttributionVisible(ctx, projectUID) {
+		if !feddb.ProjectAttributionVisible(ctx, projectUID) {
 			deferAll()
 			continue
 		}

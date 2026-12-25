@@ -14,7 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
-	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // PostgreSQL permits every connected role to listen and notify on any channel.
@@ -32,7 +32,7 @@ const (
 	pollWakeMaxNotifyBytes = 7999
 )
 
-var _ db.FederationPollWakeBus = (*Store)(nil)
+var _ feddb.FederationPollWakeBus = (*Store)(nil)
 
 // pollWakeClosed reports whether Close has run.
 func (s *Store) pollWakeClosed() bool {
@@ -81,7 +81,7 @@ func (s *Store) FederationPollWakeSecret(ctx context.Context) ([]byte, error) {
 // database and schema.
 func (s *Store) PublishFederationPollWake(ctx context.Context, payload string) error {
 	if s.pollWakeDB == nil || s.pollWakeClosed() {
-		return db.ErrFederationPollWakeClosed
+		return feddb.ErrFederationPollWakeClosed
 	}
 	channel, err := s.pollWakeChannel()
 	if err != nil {
@@ -100,10 +100,10 @@ func (s *Store) PublishFederationPollWake(ctx context.Context, payload string) e
 // ends or the connection fails.
 func (s *Store) ListenFederationPollWake(ctx context.Context, listening func(), deliver func(payload string)) error {
 	if s.pollWakeDB == nil {
-		return db.ErrFederationPollWakeClosed
+		return feddb.ErrFederationPollWakeClosed
 	}
 	if s.pollWakeClosed() {
-		return db.ErrFederationPollWakeClosed
+		return feddb.ErrFederationPollWakeClosed
 	}
 	// Closing the pool does not interrupt a connection in use, so Close ends
 	// the listener through its context.
@@ -133,7 +133,7 @@ func (s *Store) pollWakeError(action string, err error) error {
 		return nil
 	}
 	if s.pollWakeClosed() {
-		return errors.Join(db.ErrFederationPollWakeClosed, err)
+		return errors.Join(feddb.ErrFederationPollWakeClosed, err)
 	}
 	return fmt.Errorf("%s: %w", action, err)
 }

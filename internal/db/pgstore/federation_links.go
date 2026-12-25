@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 type federatedLinkRow struct {
@@ -249,7 +250,7 @@ func federationGroupFoldProjection(
 	for _, projectID := range m.groupProjectIDs {
 		if cached, ok := m.events[projectID]; ok {
 			for _, event := range cached {
-				if db.FederationEventAffectsLinks(event.Type) {
+				if feddb.FederationEventAffectsLinks(event.Type) {
 					events = append(events, event)
 				}
 			}
@@ -264,7 +265,7 @@ func federationGroupFoldProjection(
 			}
 		}
 		fetched, err := federationFoldEventsForProjects(
-			ctx, tx, uncached, db.FederationLinkAffectingEventTypes(),
+			ctx, tx, uncached, feddb.FederationLinkAffectingEventTypes(),
 		)
 		if err != nil {
 			return db.FoldProjection{}, err
@@ -356,7 +357,7 @@ e.related_issue_uid,e.type,e.actor,e.payload,e.hlc_physical_ms,e.hlc_counter,e.c
 	//nolint:gosec // Only fixed SQL and registered event types are concatenated; values stay bound.
 	query := `SELECT uid,origin_instance_uid,project_uid,issue_uid,related_issue_uid,
 type,actor,payload,hlc_physical_ms,hlc_counter,created_at FROM (
-SELECT e.id,` + columns + source + `e.type LIKE 'cron.%' AND e.type IN (` + db.CronDefinitionEventTypesSQL() + `)
+SELECT e.id,` + columns + source + `e.type LIKE 'cron.%' AND e.type IN (` + feddb.CronDefinitionEventTypesSQL() + `)
 UNION ALL
 SELECT e.id,` + columns + source + db.CronRunHistoryPredicateSQL(true) + `) combined ORDER BY id ASC`
 	rows, err := tx.QueryContext(ctx, query, projectID, string(runJSON))
@@ -388,7 +389,7 @@ func scanFederationFoldEvents(rows *sql.Rows) ([]db.FoldEvent, error) {
 		event.CreatedAt = createdAt
 		output = append(output, event)
 	}
-	return db.FederationMoveBaselineEvents(output), mapSQLError(rows.Err(), nil)
+	return feddb.FederationMoveBaselineEvents(output), mapSQLError(rows.Err(), nil)
 }
 
 // federationFoldEventsQuery builds the full-project fold query. PostgreSQL

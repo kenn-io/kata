@@ -8,13 +8,14 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // RunRelayEventReleasePeerAccess checks access before offering events.
 func RunRelayEventReleasePeerAccess(t *testing.T, store db.Storage, backend dbtest.Backend) {
 	ctx := t.Context()
 	fixture := dbtest.NewRelaySharedAccessFixture(t, store)
-	features := db.WithRelayPeerEventFeatures(ctx, db.SupportedEventFeatures)
+	features := feddb.WithRelayPeerEventFeatures(ctx, feddb.SupportedEventFeatures)
 	denied := errors.New("peer denied")
 	rejectPeer := db.WithProjectAccessTransactionCheck(features, func(_ context.Context, _ db.Transaction, uid string) error {
 		if uid == fixture.Projects[1].UID {
@@ -22,7 +23,7 @@ func RunRelayEventReleasePeerAccess(t *testing.T, store db.Storage, backend dbte
 		}
 		return nil
 	})
-	_, _, err := store.CreateLinkAndEvent(db.WithRootAttribution(ctx, fixture.Signer, "member"), db.CreateLinkParams{FromIssueID: fixture.Issues[0].ID, ToIssueID: fixture.Issues[1].ID, Type: "parent", Author: "member"}, db.LinkEventParams{EventType: "issue.linked", EventIssueID: fixture.Issues[0].ID, Actor: "member", FromUID: fixture.Issues[0].UID, ToUID: fixture.Issues[1].UID})
+	_, _, err := store.CreateLinkAndEvent(feddb.WithRootAttribution(ctx, fixture.Signer, "member"), db.CreateLinkParams{FromIssueID: fixture.Issues[0].ID, ToIssueID: fixture.Issues[1].ID, Type: "parent", Author: "member"}, db.LinkEventParams{EventType: "issue.linked", EventIssueID: fixture.Issues[0].ID, Actor: "member", FromUID: fixture.Issues[0].UID, ToUID: fixture.Issues[1].UID})
 	require.NoError(t, err)
 	binding := fixture.Grant.Enrollment.RelayBindingUID
 	before := dbtest.RelayStateForBinding(t, store, binding)
@@ -48,7 +49,7 @@ func RunRelayEventReleasePeerAccess(t *testing.T, store db.Storage, backend dbte
 	require.NoError(t, store.AckRelayDeliveries(ctx, binding, 1, db.RelayStreamEvent, last.Sequence, last.Digest))
 	peerComment, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: fixture.Issues[1].ID, Author: "member", Body: "Peer comment"})
 	require.NoError(t, err)
-	_, reply, err := store.CreateComment(db.WithRootAttribution(ctx, fixture.Signer, "member"), db.CreateCommentParams{IssueID: fixture.Issues[0].ID, Author: "member", Body: "Cross-project reply", ReplyToUID: peerComment.UID, ReplyKind: "reply"})
+	_, reply, err := store.CreateComment(feddb.WithRootAttribution(ctx, fixture.Signer, "member"), db.CreateCommentParams{IssueID: fixture.Issues[0].ID, Author: "member", Body: "Cross-project reply", ReplyToUID: peerComment.UID, ReplyKind: "reply"})
 	require.NoError(t, err)
 	rejectOlder := db.WithProjectAccessTransactionCheck(ctx, func(_ context.Context, _ db.Transaction, uid string) error {
 		if uid == fixture.Projects[1].UID {
@@ -60,7 +61,7 @@ func RunRelayEventReleasePeerAccess(t *testing.T, store db.Storage, backend dbte
 	require.ErrorIs(t, err, denied)
 	_, ordinary, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: fixture.Projects[0].ID, Author: "member", Title: "Before crossing"})
 	require.NoError(t, err)
-	_, crossing, err := store.CreateLinkAndEvent(db.WithRootAttribution(ctx, fixture.Signer, "member"), db.CreateLinkParams{FromIssueID: fixture.Issues[0].ID, ToIssueID: fixture.Issues[1].ID, Type: "related", Author: "member"}, db.LinkEventParams{EventType: "issue.linked", EventIssueID: fixture.Issues[0].ID, Actor: "member", FromUID: fixture.Issues[0].UID, ToUID: fixture.Issues[1].UID})
+	_, crossing, err := store.CreateLinkAndEvent(feddb.WithRootAttribution(ctx, fixture.Signer, "member"), db.CreateLinkParams{FromIssueID: fixture.Issues[0].ID, ToIssueID: fixture.Issues[1].ID, Type: "related", Author: "member"}, db.LinkEventParams{EventType: "issue.linked", EventIssueID: fixture.Issues[0].ID, Actor: "member", FromUID: fixture.Issues[0].UID, ToUID: fixture.Issues[1].UID})
 	require.NoError(t, err)
 	checks = 0
 	olderPeer := db.WithProjectAccessTransactionCheck(ctx, func(_ context.Context, _ db.Transaction, uid string) error {

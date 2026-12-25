@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/teammate"
 	"go.kenn.io/kata/internal/transcript"
@@ -196,7 +197,7 @@ func (d *Store) HardDeleteProject(ctx context.Context, id int64) (int64, error) 
 
 // IsFederationRetainedProject reports whether a project is a retained placeholder.
 func (d *Store) IsFederationRetainedProject(ctx context.Context, uid string) (bool, error) {
-	return db.IsFederationRetainedProject(ctx, d, uid)
+	return feddb.IsFederationRetainedProject(ctx, d, uid)
 }
 
 // projectNameError names a taken project name in place of the raw constraint

@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/federation"
@@ -95,7 +96,7 @@ func TestEmbeddingProjectSingleProducerBackendMatrix(t *testing.T) {
 						selectProducer := func(producer db.ProjectEmbeddingProducer) {
 							raw, err := json.Marshal(producer)
 							require.NoError(t, err)
-							_, err = root.Store.PatchProjectMetadata(db.WithRootAttribution(ctx, root.Signer, root.Account), db.PatchProjectMetadataIn{ProjectID: project.ID, Actor: root.Account, Patch: map[string]jsontext.Value{db.ProjectEmbeddingMetadataKey: raw}})
+							_, err = root.Store.PatchProjectMetadata(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.PatchProjectMetadataIn{ProjectID: project.ID, Actor: root.Account, Patch: map[string]jsontext.Value{db.ProjectEmbeddingMetadataKey: raw}})
 							require.NoError(t, err)
 						}
 						selectProducer(producer)
@@ -110,7 +111,7 @@ func TestEmbeddingProjectSingleProducerBackendMatrix(t *testing.T) {
 								}
 							}
 						}
-						first, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: "Single shared chunk", Author: "assistant"})
+						first, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: "Single shared chunk", Author: "assistant"})
 						require.NoError(t, err)
 						syncAll()
 						indexes := make([]*vector.Index, len(nodes))
@@ -194,7 +195,7 @@ func TestEmbeddingProjectSingleProducerBackendMatrix(t *testing.T) {
 						waitAll(1)
 						checkSpend(1)
 						require.EqualValues(t, 1, inputs[producerIndex].Load(), "single chunk uses one local worker request")
-						secondIssue, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: "Complete shared chunks", Body: strings.Repeat("界", 2500), Author: "assistant"})
+						secondIssue, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: "Complete shared chunks", Body: strings.Repeat("界", 2500), Author: "assistant"})
 						require.NoError(t, err)
 						syncAll()
 						for _, worker := range workers {
@@ -221,7 +222,7 @@ func TestEmbeddingProjectSingleProducerBackendMatrix(t *testing.T) {
 							require.Equal(t, 1, hits[0].ChunkIndex)
 							require.EqualValues(t, 1, queries[i].Load())
 						}
-						_, err = root.Store.PatchProjectMetadata(db.WithRootAttribution(ctx, root.Signer, root.Account), db.PatchProjectMetadataIn{ProjectID: project.ID, Actor: root.Account, Patch: map[string]jsontext.Value{"area": jsontext.Value(`"example-area"`)}})
+						_, err = root.Store.PatchProjectMetadata(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.PatchProjectMetadataIn{ProjectID: project.ID, Actor: root.Account, Patch: map[string]jsontext.Value{"area": jsontext.Value(`"example-area"`)}})
 						require.NoError(t, err)
 						waitAll(2)
 						checkSpend(2)

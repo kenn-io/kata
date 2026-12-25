@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 )
 
@@ -40,7 +41,7 @@ SELECT lpad(x::text,26,'0'),'00000000000000000000000000',$1,'shared-project',lpa
 		require.NoError(t, err)
 		defer func() { _ = tx.Rollback() }()
 		var plan []string
-		_, err = db.ReadFederationEventPage(t.Context(), tx, f.Public, f.Visible.UID, 0, 100, postgres, func(where string, args ...any) ([]db.Event, error) {
+		_, err = feddb.ReadFederationEventPage(t.Context(), tx, f.Public, f.Visible.UID, 0, 100, postgres, func(where string, args ...any) ([]db.Event, error) {
 			rows, err := tx.QueryContext(t.Context(), explain+"SELECT e.id FROM events e"+where, args...)
 			require.NoError(t, err)
 			defer func() { require.NoError(t, rows.Close()) }()

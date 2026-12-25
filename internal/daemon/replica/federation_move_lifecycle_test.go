@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -172,7 +173,7 @@ func overtakenLeaveFixture(t *testing.T, store db.Storage) db.Project {
 	}
 	issue, creation, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: remote[0].ID, Title: "overtaken", Author: "worker"})
 	require.NoError(t, err)
-	_, err = store.InsertRemoteEvents(ctx, local[0].ID, []db.RemoteEvent{db.RemoteEventFromStored(creation)})
+	_, err = store.InsertRemoteEvents(ctx, local[0].ID, []db.RemoteEvent{feddb.RemoteEventFromStored(creation)})
 	require.NoError(t, err)
 	require.NoError(t, store.MaterializeFederatedProject(ctx, local[0].ID))
 	localIssue, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
@@ -183,7 +184,7 @@ func overtakenLeaveFixture(t *testing.T, store db.Storage) db.Project {
 	require.NoError(t, err)
 	away, err := hub.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: remote[0].ID, ToProjectID: remote[2].ID, IfMatchRev: issue.Revision, Actor: "worker"})
 	require.NoError(t, err)
-	event := db.RemoteEventFromStored(*away.Event)
+	event := feddb.RemoteEventFromStored(*away.Event)
 	event.HLCPhysicalMS, event.HLCCounter = move.Event.HLCPhysicalMS, move.Event.HLCCounter+1
 	event.ContentHash, err = db.RemoteEventContentHash(event)
 	require.NoError(t, err)

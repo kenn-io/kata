@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -377,7 +378,7 @@ func checkCloseVerificationFence(t *testing.T, store db.Storage) error {
 		ProjectID:        fedProject.ID,
 		SpokeInstanceUID: origin,
 		BoundActor:       "carol",
-		EventFeatures:    db.SupportedEventFeatures,
+		EventFeatures:    feddb.SupportedEventFeatures,
 		Events:           []db.FederationIngestEvent{{SourceEventID: 1, Event: remoteCreated}},
 	})
 	require.NoError(t, err)
@@ -460,7 +461,7 @@ func checkCloseVerificationFence(t *testing.T, store db.Storage) error {
 		ProjectID:        fedProject.ID,
 		SpokeInstanceUID: editOrigin,
 		BoundActor:       "alice",
-		EventFeatures:    db.SupportedEventFeatures,
+		EventFeatures:    feddb.SupportedEventFeatures,
 		Events:           []db.FederationIngestEvent{{SourceEventID: 1, Event: delayedEdit}},
 	})
 	require.NoError(t, err)

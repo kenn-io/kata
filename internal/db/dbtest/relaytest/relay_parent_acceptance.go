@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // RunRelayRootAcceptanceParent exercises relay root acceptance parent on the supplied native store.
@@ -28,14 +29,14 @@ func RunRelayRootAcceptanceParent(t *testing.T, store db.Storage) {
 	_, first, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "Accepted before revoke", Author: "assistant"})
 	require.NoError(t, err)
 	signer := db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: key}
-	proof, err := store.RecordRootAttribution(ctx, grant.Enrollment.ID, db.RemoteEventFromStored(first), signer)
+	proof, err := store.RecordRootAttribution(ctx, grant.Enrollment.ID, feddb.RemoteEventFromStored(first), signer)
 	require.NoError(t, err)
 	require.Equal(t, "member", proof.AccountableActor)
 	issue, pending, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "Pending root acceptance", Author: "assistant"})
 	require.NoError(t, err)
 	_, _, err = store.RevokeAPIToken(ctx, parent.ID, "admin")
 	require.NoError(t, err)
-	_, err = store.RecordRootAttribution(ctx, grant.Enrollment.ID, db.RemoteEventFromStored(pending), signer)
+	_, err = store.RecordRootAttribution(ctx, grant.Enrollment.ID, feddb.RemoteEventFromStored(pending), signer)
 	require.Error(t, err, "revoked parent must stop root proof issuance")
 	_, err = store.EntityAttribution(ctx, p.UID, "issue", issue.UID)
 	require.ErrorIs(t, err, db.ErrNotFound)

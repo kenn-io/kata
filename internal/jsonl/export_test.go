@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/jsonl"
 	"go.kenn.io/kata/internal/uid"
@@ -937,7 +938,7 @@ func TestExportV33LiveOnlyPreservesSignedSoftDeletedPeerOnRestore(t *testing.T) 
 				HubProjectID: 42, HubProjectUID: project.UID, Actor: "example-actor", Enabled: true,
 			})
 			require.NoError(t, err)
-			receipt, err := db.SignRootReceipt(db.AttributionReceipt{
+			receipt, err := feddb.SignRootReceipt(db.AttributionReceipt{
 				Version: 1, ProjectUID: project.UID, AuthorityUID: pin.AuthorityUID,
 				KeyID: pin.KeyID, EventUID: event.UID, ContentHash: event.ContentHash,
 				AccountableActor: "example-actor", SourceActor: event.Actor,

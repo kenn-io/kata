@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // RunRelayCheckpointStatusBoundsEncodedActor proves that a status estimate
@@ -16,9 +17,9 @@ import (
 // ASCII one.
 func RunRelayCheckpointStatusBoundsEncodedActor(t *testing.T, store db.Storage) {
 	ctx := t.Context()
-	measurer, ok := store.(db.RelayCheckpointMeasurer)
+	measurer, ok := store.(feddb.RelayCheckpointMeasurer)
 	require.True(t, ok, "native checkpoint measurement is required")
-	creator, ok := store.(db.RelayResetStore)
+	creator, ok := store.(feddb.RelayResetStore)
 	require.True(t, ok, "native root checkpoint generation is required")
 	public, private, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
@@ -47,7 +48,7 @@ func RunRelayCheckpointStatusBoundsEncodedActor(t *testing.T, store db.Storage) 
 	drainRelayDeliveries(t, store, binding)
 	estimate, err := measurer.RelayCheckpointSize(ctx, project.ID)
 	require.NoError(t, err)
-	checkpoint, err := creator.CreateRelayReset(db.WithRootAttribution(ctx, signer, wide), binding, signer)
+	checkpoint, err := creator.CreateRelayReset(feddb.WithRootAttribution(ctx, signer, wide), binding, signer)
 	require.NoError(t, err)
-	require.GreaterOrEqual(t, estimate.Bytes, db.RootResetSnapshotBytes(checkpoint.Snapshot), "status bounds the reset of the relay whose actor encodes largest")
+	require.GreaterOrEqual(t, estimate.Bytes, feddb.RootResetSnapshotBytes(checkpoint.Snapshot), "status bounds the reset of the relay whose actor encodes largest")
 }

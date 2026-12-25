@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/pkg/federationprovider"
 )
@@ -28,7 +29,7 @@ type providerLeaveStore struct {
 }
 
 func (s *providerLeaveStore) FenceFederationLeave(ctx context.Context, projectID int64) error {
-	if err := s.Storage.(db.RelayDisconnectFenceStore).FenceFederationLeave(ctx, projectID); err != nil {
+	if err := s.Storage.(feddb.RelayDisconnectFenceStore).FenceFederationLeave(ctx, projectID); err != nil {
 		return err
 	}
 	s.fenced = true
@@ -36,7 +37,7 @@ func (s *providerLeaveStore) FenceFederationLeave(ctx context.Context, projectID
 }
 
 func (s *providerLeaveStore) FenceRelayDisconnect(ctx context.Context, projectID int64) error {
-	return s.Storage.(db.RelayDisconnectFenceStore).FenceRelayDisconnect(ctx, projectID)
+	return s.Storage.(feddb.RelayDisconnectFenceStore).FenceRelayDisconnect(ctx, projectID)
 }
 
 func providerMapping(t *testing.T) (config.CatalogDaemonConfig, config.FederationProjectConfig) {
@@ -168,7 +169,7 @@ func testProviderLeaveChangedDuringDrain(t *testing.T) {
 		t.Fatalf("wait for leave preparation: %v", ctx.Err())
 	}
 	var fenced bool
-	require.NoError(t, store.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key=?)`, db.FederationLeaveFencePrefix+f.source.UID).Scan(&fenced))
+	require.NoError(t, store.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key=?)`, feddb.FederationLeaveFencePrefix+f.source.UID).Scan(&fenced))
 	require.False(t, fenced, "a changed reservation must not receive the confirmed leave fence")
 }
 

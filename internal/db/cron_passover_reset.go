@@ -57,7 +57,7 @@ func cronResetCurrent(entities []RemoteEvent, authority string) map[string]bool 
 	for _, event := range entities {
 		for key, change := range cronResetChanges(event) {
 			if !cronPassoverKey(key) {
-				current[key] = current[key] || (cronControlKey(key) && len(change.To) > 0 && change.To.Kind() != jsontext.KindNull)
+				current[key] = current[key] || (CronControlKey(key) && len(change.To) > 0 && change.To.Kind() != jsontext.KindNull)
 			} else if event.OriginInstanceUID == authority && ValidateCronPassoverChange(key, nil, change.To) == nil {
 				current[key] = true
 			}
@@ -80,7 +80,7 @@ func cronResetRepairs(history []RemoteEvent, authority string) map[cronRepairKey
 			}
 			id := cronRepairKey{key, string(canonicalJSON(change.From))}
 			clock := cronResetClock(event)
-			if before, ok := repairs[id]; !ok || compareClock(before, clock) < 0 {
+			if before, ok := repairs[id]; !ok || CompareClock(before, clock) < 0 {
 				repairs[id] = clock
 			}
 		}
@@ -89,7 +89,7 @@ func cronResetRepairs(history []RemoteEvent, authority string) map[cronRepairKey
 }
 
 func cronResetRepair(key string, change cronResetChange) bool {
-	if len(change.From) == 0 || !cronControlKey(key) {
+	if len(change.From) == 0 || !CronControlKey(key) {
 		return false
 	}
 	if !cronPassoverKey(key) {
@@ -107,7 +107,7 @@ func cronResetRepair(key string, change cronResetChange) bool {
 // and be absent now, so mutations of complete values never qualify.
 func cronResetRepaired(key string, change cronResetChange, clock FoldClock, current map[string]bool, repairs map[cronRepairKey]FoldClock) error {
 	err := validateCronControlChange(key, change.From, change.To)
-	if err == nil || !cronControlKey(key) {
+	if err == nil || !CronControlKey(key) {
 		return nil
 	}
 	repair, ok := repairs[cronRepairKey{key, string(canonicalJSON(change.To))}]
@@ -118,7 +118,7 @@ func cronResetRepaired(key string, change cronResetChange, clock FoldClock, curr
 	} else {
 		ok = ok && (len(change.From) == 0 || change.From.Kind() == jsontext.KindNull) && !current[key]
 	}
-	if !ok || compareClock(clock, repair) >= 0 {
+	if !ok || CompareClock(clock, repair) >= 0 {
 		return err
 	}
 	return nil

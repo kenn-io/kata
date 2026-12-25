@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/docbank/docbanktest"
 	"go.kenn.io/kata/internal/federation"
@@ -230,7 +231,7 @@ func TestRelayDocbankContentAfterDetach(t *testing.T) {
 	status, raw = relayDocbankRequest(t, leaf, http.MethodGet, endpoint+"/"+out.ID+"/content", "", "")
 	require.Equal(t, http.StatusOK, status, string(raw))
 	require.Equal(t, "root document", string(raw))
-	detacher, ok := leaf.Store.(db.RelayLocalDetacher)
+	detacher, ok := leaf.Store.(feddb.RelayLocalDetacher)
 	require.True(t, ok)
 	_, err := detacher.DetachRelayReplicaLocally(t.Context(), leaf.Project.ID)
 	require.NoError(t, err)

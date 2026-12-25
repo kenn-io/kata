@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // R4 binds all four snapshot sections and named ROOT baselines. Immediate hop
@@ -19,7 +20,7 @@ func TestSignedRelayResetCommitments(t *testing.T) {
 	pin := db.RootKeyPin{ProjectUID: "00000000000000000000000002", AuthorityUID: "00000000000000000000000003", KeyID: db.RootPublicKeyID(public), PublicKey: public}
 	snapshot := db.RootResetSnapshot{Events: []byte("events\n"), Entities: []byte("entities\n"), Provenance: []byte("receipts and creators\n"), Artifacts: []byte("complete artifact manifests\n")}
 	manifest := db.RootResetManifest{Version: 1, ProjectUID: pin.ProjectUID, AuthorityUID: pin.AuthorityUID, KeyID: pin.KeyID, ResetEpoch: 3, SnapshotUID: "00000000000000000000000007", RootBaselines: db.RelayStreamCursors{Events: 101, Receipts: 33, Artifacts: 7}}
-	signed, err := db.SignRootResetManifest(manifest, snapshot, private)
+	signed, err := feddb.SignRootResetManifest(manifest, snapshot, private)
 	require.NoError(t, err)
 	require.NoError(t, db.VerifyRootResetManifest(pin, signed, snapshot))
 	require.Empty(t, manifest.Signature)
@@ -68,7 +69,7 @@ func TestSignedRelayResetCommitments(t *testing.T) {
 	translation.Authority.Epoch--
 	require.Error(t, db.ValidateRelayResetTranslation(grant, signed, translation))
 	snapshot.Artifacts = nil
-	_, err = db.SignRootResetManifest(manifest, snapshot, private)
+	_, err = feddb.SignRootResetManifest(manifest, snapshot, private)
 	require.Error(t, err, "cannot omit a committed section")
 }
 
@@ -85,7 +86,7 @@ func FuzzRootResetExactCommitment(f *testing.F) {
 		chosen := sections[int(kind)%len(sections)]
 		*chosen = append([]byte{}, section...)
 		manifest := db.RootResetManifest{Version: 1, ProjectUID: pin.ProjectUID, AuthorityUID: pin.AuthorityUID, KeyID: pin.KeyID, ResetEpoch: 1, SnapshotUID: "00000000000000000000000007", RootBaselines: db.RelayStreamCursors{Events: int64(sequence & math.MaxInt64)}}
-		signed, err := db.SignRootResetManifest(manifest, snapshot, private)
+		signed, err := feddb.SignRootResetManifest(manifest, snapshot, private)
 		require.NoError(t, err)
 		require.NoError(t, db.VerifyRootResetManifest(pin, signed, snapshot))
 		*chosen = append(bytes.Clone(*chosen), 0)

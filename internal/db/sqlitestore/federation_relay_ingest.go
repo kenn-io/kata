@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // AcceptRelayDeliveries retains source and hop identities in the transaction
@@ -17,7 +18,7 @@ import (
 // comes from storage; none of the envelope's labels establish authority.
 func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, batch db.RelayBatch) (db.RelayAcceptance, error) {
 	if len(batch.Envelopes) > 0 {
-		ctx = db.WithRelayRequestedEpoch(ctx, batch.Envelopes[0].Epoch)
+		ctx = feddb.WithRelayRequestedEpoch(ctx, batch.Envelopes[0].Epoch)
 	}
 	if batch.Stream == db.RelayStreamArtifact {
 		return d.acceptRelayArtifacts(ctx, bindingUID, batch)
@@ -47,9 +48,9 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 		projectID := *grant.ProjectID
 		var projectUID, projectName string
 		if err := tx.QueryRowContext(ctx, `SELECT uid,name FROM projects WHERE id=? AND deleted_at IS NULL `, projectID).Scan(&projectUID, &projectName); err != nil {
-			return db.RelayProjectLookupError(err)
+			return feddb.RelayProjectLookupError(err)
 		}
-		if !db.ProjectAttributionVisible(ctx, projectUID) {
+		if !feddb.ProjectAttributionVisible(ctx, projectUID) {
 			return db.ErrNotFound
 		}
 		pin, err := rootPinTx(ctx, tx, projectUID, "")
@@ -71,12 +72,12 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 			return fmt.Errorf("%w: relay offer skips the accepted prefix", db.ErrFederationIngestValidation)
 		}
 		if grant.ID == 0 {
-			divergence, err := db.RelayIncomingConflict(ctx, tx, bindingUID, batch, grant.RelayResetEpoch, result.Through)
+			divergence, err := feddb.RelayIncomingConflict(ctx, tx, bindingUID, batch, grant.RelayResetEpoch, result.Through)
 			if err != nil {
 				return err
 			}
 			if divergence > 0 {
-				if err := db.RewindRelayIncoming(ctx, tx, bindingUID, batch.Stream, grant.RelayResetEpoch, divergence); err != nil {
+				if err := feddb.RewindRelayIncoming(ctx, tx, bindingUID, batch.Stream, grant.RelayResetEpoch, divergence); err != nil {
 					return err
 				}
 				result.Through = divergence - 1
@@ -95,7 +96,7 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 				if err != nil {
 					return err
 				}
-				if _, err := d.insertFederationBaselineEventsTx(db.WithRelayStateCapture(ctx), tx, project, grant.Actor); err != nil {
+				if _, err := d.insertFederationBaselineEventsTx(feddb.WithRelayStateCapture(ctx), tx, project, grant.Actor); err != nil {
 					return err
 				}
 			}
@@ -133,14 +134,14 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 				return err
 			}
 			path := append(slices.Clone(envelope.Path), d.instanceUID)
-			ingressCtx := db.WithRelayForwardPath(ctx, path)
+			ingressCtx := feddb.WithRelayForwardPath(ctx, path)
 			switch batch.Stream {
 			case db.RelayStreamEvent:
 				source, err := db.DecodeRelaySourceEvent(envelope.Body)
 				if err != nil {
 					return err
 				}
-				if err := db.ValidateRelaySourceEventType(source.Type); err != nil {
+				if err := feddb.ValidateRelaySourceEventType(source.Type); err != nil {
 					return err
 				}
 				if source.EventUID != envelope.SourceUID || source.ContentHash != envelope.SourceHash || source.ProjectUID != projectUID || source.OriginInstanceUID != envelope.Path[0] {
@@ -204,18 +205,18 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 					}
 					result.InsertedEventUIDs = append(result.InsertedEventUIDs, source.EventUID)
 					result.InsertedEvents = append(result.InsertedEvents, insertedEvent)
-					linksAffected = linksAffected || db.FederationEventAffectsLinks(source.Type)
+					linksAffected = linksAffected || feddb.FederationEventAffectsLinks(source.Type)
 					sourceInserted = true
 				}
 				rememberIngestIssueUIDs(source, known)
 				if pin.AuthorityUID == d.instanceUID {
-					signer, _, ok := db.RootAttributionFromContext(ctx)
+					signer, _, ok := feddb.RootAttributionFromContext(ctx)
 					if !ok {
 						return errors.New("root relay acceptance requires local signing authority")
 					}
 					// Root receipts start a new root-origin path, so the accepted source's
 					// ingress receives its proof while its own event is never echoed back.
-					if _, err := d.recordRootAttributionTx(db.WithRelayForwardPath(ctx, nil), tx, grant.ID, source, signer); err != nil {
+					if _, err := d.recordRootAttributionTx(feddb.WithRelayForwardPath(ctx, nil), tx, grant.ID, source, signer); err != nil {
 						return err
 					}
 					if sourceInserted {
@@ -237,7 +238,7 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 				if err := json.Unmarshal(envelope.Body, &receipt, json.RejectUnknownMembers(true)); err != nil {
 					return fmt.Errorf("%w: invalid relay receipt", db.ErrFederationIngestValidation)
 				}
-				if receipt.ProjectUID != projectUID || !db.ValidRelayReceiptSourceUID(envelope.SourceUID, receipt) || receipt.ContentHash != envelope.SourceHash {
+				if receipt.ProjectUID != projectUID || !feddb.ValidRelayReceiptSourceUID(envelope.SourceUID, receipt) || receipt.ContentHash != envelope.SourceHash {
 					return fmt.Errorf("%w: relay receipt differs from hop commitment", db.ErrFederationIngestValidation)
 				}
 				historical, err := rootPinTx(ctx, tx, projectUID, receipt.KeyID)
@@ -259,7 +260,7 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 					}
 					refs = creation
 				} else if errors.Is(err, sql.ErrNoRows) {
-					refs, err = db.RelayReceiptCreationRefs(ctx, tx, receipt)
+					refs, err = feddb.RelayReceiptCreationRefs(ctx, tx, receipt)
 					if err != nil {
 						return err
 					}
@@ -390,7 +391,7 @@ func (d *Store) materializeRelayAcceptedEventsTx(
 	cronAffected := false
 	full := false
 	for _, ev := range insertedEvents {
-		if db.EventRequiredFeatures(ev.Type) == db.CronEventFeature {
+		if feddb.EventRequiredFeatures(ev.Type) == db.CronEventFeature {
 			cronAffected = true
 			continue
 		}
@@ -445,7 +446,7 @@ func relayPushPathCheckTx(ctx context.Context, tx *sql.Tx, grant db.FederationEn
 	if err == nil && binding.Role == db.FederationRoleSpoke {
 		upstream = binding.RelayConfig
 	}
-	return func(path []string) error { return db.ValidateRelayDownstreamPath(authorityUID, upstream, path) }, nil
+	return func(path []string) error { return feddb.ValidateRelayDownstreamPath(authorityUID, upstream, path) }, nil
 }
 
 // resolveEventIssueIDsTx fills the local issue IDs of events stored by issue
@@ -491,7 +492,7 @@ func scanIssueIDsByUID(rows *sql.Rows) (map[string]int64, error) {
 }
 
 func replaceRelayReceiptsTx(ctx context.Context, tx *sql.Tx, receipt db.AttributionReceipt) error {
-	removed, err := db.ReplaceRelayReceipts(ctx, tx, receipt)
+	removed, err := feddb.ReplaceRelayReceipts(ctx, tx, receipt)
 	if err != nil {
 		return err
 	}

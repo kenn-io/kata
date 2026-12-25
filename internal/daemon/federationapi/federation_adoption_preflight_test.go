@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 )
@@ -24,7 +25,7 @@ var adoptionPreflightCases = []struct {
 	{"cron_run_sessions_v1", func(t *testing.T, store db.Storage, project db.Project) {
 		daemontest.AdoptionRun(t, store, project, true)
 	}},
-	{db.AdoptionMappingsFeature, setupMappedAdoption},
+	{feddb.AdoptionMappingsFeature, setupMappedAdoption},
 	{db.AdoptionClosesEventFeature, setupClosedAdoption},
 }
 
@@ -40,7 +41,7 @@ func TestAdoptionPreflightBeforeRekeyRefusesUnsupportedHub(t *testing.T) {
 			gets := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				gets++
-				w.Header().Set(db.EventFeaturesHeader, db.CronEventFeature)
+				w.Header().Set(feddb.EventFeaturesHeader, db.CronEventFeature)
 				_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, daemontest.ReplicaHubProjectUID)
 			}))
 			t.Cleanup(server.Close)
@@ -95,7 +96,7 @@ func TestAdoptionLateSessionRefusesAndCompatibleRetry(t *testing.T) {
 	project, err := store.CreateProjectWithUID(t.Context(), "spoke-project", daemontest.ReplicaLocalProjectUID)
 	require.NoError(t, err)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
+		w.Header().Set(feddb.EventFeaturesHeader, feddb.SupportedEventFeatures)
 		_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, daemontest.ReplicaHubProjectUID)
 	}))
 	t.Cleanup(server.Close)
@@ -149,7 +150,7 @@ func TestAdoptionPreflightUsesEffectiveSigningAndChecksIdentity(t *testing.T) {
 	require.NoError(t, err)
 	daemontest.AdoptionRun(t, store, project, true)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
+		w.Header().Set(feddb.EventFeaturesHeader, feddb.SupportedEventFeatures)
 		_, _ = fmt.Fprint(w, `{"project_id":42,"project_uid":"wrong"}`)
 	}))
 	t.Cleanup(server.Close)
@@ -181,7 +182,7 @@ func TestAdoptionSameUIDSessionBaselineAndBoundRejoin(t *testing.T) {
 	gets := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		gets++
-		w.Header().Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
+		w.Header().Set(feddb.EventFeaturesHeader, feddb.SupportedEventFeatures)
 		_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, daemontest.ReplicaHubProjectUID)
 	}))
 	t.Cleanup(server.Close)

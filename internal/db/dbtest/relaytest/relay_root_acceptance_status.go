@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // RunRelayRootAcceptanceStatus exercises relay root acceptance status on the supplied native store.
@@ -61,12 +62,12 @@ func RunRelayRootAcceptanceStatus(t *testing.T, store db.Storage) {
 			require.Equal(t, "pending", pendingView.Verification, "root-pending creation survives source compaction")
 			_, err = store.LeaveFederationReplica(ctx, project.ID)
 			require.ErrorIs(t, err, db.ErrFederationResetBlockedByPendingPush, "hop delivery cannot discard root-pending intent during detach")
-			proof, err := db.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: project.UID, EventUID: event.UID, ContentHash: event.ContentHash, AuthorityUID: rootUID, KeyID: pin.KeyID, AccountableActor: "company-member", SourceActor: event.Actor, IngressInstanceUID: store.InstanceUID(), AcceptedAt: time.Now().UTC(), ResetEpoch: 1, Sequence: 1}, private)
+			proof, err := feddb.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: project.UID, EventUID: event.UID, ContentHash: event.ContentHash, AuthorityUID: rootUID, KeyID: pin.KeyID, AccountableActor: "company-member", SourceActor: event.Actor, IngressInstanceUID: store.InstanceUID(), AcceptedAt: time.Now().UTC(), ResetEpoch: 1, Sequence: 1}, private)
 			require.NoError(t, err)
 			if scenario.relay {
 				body, err := json.Marshal(proof)
 				require.NoError(t, err)
-				envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: config.BindingUID, ProjectUID: project.UID, AuthorityUID: pin.AuthorityUID, SenderInstanceUID: rootUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: config.ResetEpoch, Sequence: 71, Stream: db.RelayStreamReceipt, Path: []string{rootUID}, SourceUID: event.UID, SourceHash: event.ContentHash, Body: body})
+				envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: config.BindingUID, ProjectUID: project.UID, AuthorityUID: pin.AuthorityUID, SenderInstanceUID: rootUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: config.ResetEpoch, Sequence: 71, Stream: db.RelayStreamReceipt, Path: []string{rootUID}, SourceUID: event.UID, SourceHash: event.ContentHash, Body: body})
 				require.NoError(t, err)
 				_, err = store.AcceptRelayDeliveries(ctx, config.BindingUID, db.RelayBatch{Stream: db.RelayStreamReceipt, Envelopes: []db.RelayEnvelope{envelope}})
 				require.NoError(t, err)

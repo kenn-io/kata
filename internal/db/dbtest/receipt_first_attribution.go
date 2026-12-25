@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -44,7 +45,7 @@ func RunAttributionReceiptBeforeEvent(t *testing.T, store db.Storage) {
 	source.ContentHash = hash(source)
 	_, _, err = db.ValidateRemoteEventContentHash(source)
 	require.NoError(t, err, "source fixture must satisfy the released millisecond-hash contract")
-	receipt, err := db.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: project.UID, EventUID: source.EventUID, ContentHash: source.ContentHash, AuthorityUID: pin.AuthorityUID, KeyID: pin.KeyID, AccountableActor: "company-member", SourceActor: source.Actor, IngressInstanceUID: "00000000000000000000000002", AcceptedAt: now, ResetEpoch: 1, Sequence: 1}, private)
+	receipt, err := feddb.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: project.UID, EventUID: source.EventUID, ContentHash: source.ContentHash, AuthorityUID: pin.AuthorityUID, KeyID: pin.KeyID, AccountableActor: "company-member", SourceActor: source.Actor, IngressInstanceUID: "00000000000000000000000002", AcceptedAt: now, ResetEpoch: 1, Sequence: 1}, private)
 	require.NoError(t, err)
 	require.NoError(t, store.ApplyUpstreamAttribution(ctx, pin, receipt))
 	page, err := store.AttributionReceiptsAfter(ctx, project.UID, 1, 0, 10)
@@ -94,7 +95,7 @@ func RunAttributionReceiptBeforeEvent(t *testing.T, store db.Storage) {
 		next.ContentHash = hash(next)
 		nextReceipt := receipt
 		nextReceipt.EventUID, nextReceipt.ContentHash, nextReceipt.Sequence = next.EventUID, next.ContentHash, int64(index+2)
-		nextReceipt, err = db.SignRootReceipt(nextReceipt, private)
+		nextReceipt, err = feddb.SignRootReceipt(nextReceipt, private)
 		require.NoError(t, err)
 		start := make(chan struct{})
 		var wait sync.WaitGroup
@@ -121,7 +122,7 @@ func RunAttributionReceiptBeforeEvent(t *testing.T, store db.Storage) {
 	held.ContentHash = hash(held)
 	heldReceipt := receipt
 	heldReceipt.EventUID, heldReceipt.ContentHash, heldReceipt.Sequence = held.EventUID, held.ContentHash, 12
-	heldReceipt, err = db.SignRootReceipt(heldReceipt, private)
+	heldReceipt, err = feddb.SignRootReceipt(heldReceipt, private)
 	require.NoError(t, err)
 	require.NoError(t, store.ApplyUpstreamAttribution(ctx, pin, heldReceipt))
 	team, _, err := store.CreateTeam(ctx, "replica-team", "admin")

@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // Contract: each one-event relay page exposes the cutoff before enable.
@@ -55,7 +56,7 @@ func checkCronDiscardRelay(t *testing.T, root db.Storage, b dbtest.Backend) erro
 	copied, err := peer.CronJob(ctx, replica.ID, job.UID)
 	require.NoError(t, err)
 	require.False(t, copied.Definition.Enabled)
-	writeCtx := db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: root.InstanceUID(), PrivateKey: private}, "operator")
+	writeCtx := feddb.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: root.InstanceUID(), PrivateKey: private}, "operator")
 	resumed, err := root.ResumeCronJob(writeCtx, db.ResumeCronJobIn{ProjectID: project.ID, UID: job.UID, Actor: "operator", DiscardMissed: true, ExpectedEventUID: job.DefinitionEventUID})
 	require.NoError(t, err)
 	require.Len(t, resumed.Events, 2)

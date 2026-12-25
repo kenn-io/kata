@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // RunRelayAckTouchesOnlyUnacknowledgedRows proves that acknowledging a batch
@@ -38,7 +39,7 @@ func RunRelayAckTouchesOnlyUnacknowledgedRows(t *testing.T, store db.Storage, ba
 	grant, err := store.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{ProjectID: project.ID, ParentTokenID: parent.ID, SpokeInstanceUID: "00000000000000000000000006", ProtocolVersion: db.RelayProtocolVersion, Token: "ack-bound-relay-test-token"})
 	require.NoError(t, err)
 	binding := grant.Enrollment.RelayBindingUID
-	writeCtx := db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}, "member")
+	writeCtx := feddb.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}, "member")
 	for i := range deliveries {
 		_, _, err := store.CreateIssue(writeCtx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("Delivery %d", i), Author: "assistant"})
 		require.NoError(t, err)

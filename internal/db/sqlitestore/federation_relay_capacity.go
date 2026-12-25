@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 )
 
@@ -23,14 +24,14 @@ type relayMeasureFlight struct {
 	done    chan struct{}
 	cancel  context.CancelFunc
 	waiters int
-	size    db.RelayCheckpointSize
+	size    feddb.RelayCheckpointSize
 	err     error
 }
 
 // RelayCheckpointSize measures the signed checkpoint this root would build for
 // the project now, from the same records and serialization as creation,
 // without writing baseline events or a checkpoint.
-func (d *Store) RelayCheckpointSize(ctx context.Context, projectID int64) (db.RelayCheckpointSize, error) {
+func (d *Store) RelayCheckpointSize(ctx context.Context, projectID int64) (feddb.RelayCheckpointSize, error) {
 	flights := d.relayMeasureFlights
 	flights.mu.Lock()
 	if flights.byProject == nil {
@@ -68,17 +69,17 @@ func (d *Store) RelayCheckpointSize(ctx context.Context, projectID int64) (db.Re
 			flight.cancel()
 		}
 		flights.mu.Unlock()
-		return db.RelayCheckpointSize{}, ctx.Err()
+		return feddb.RelayCheckpointSize{}, ctx.Err()
 	}
 }
 
-func (d *Store) relayCheckpointSize(ctx context.Context, projectID int64) (db.RelayCheckpointSize, error) {
+func (d *Store) relayCheckpointSize(ctx context.Context, projectID int64) (feddb.RelayCheckpointSize, error) {
 	// Each measurement holds one of four pool connections; one turn leaves room for writes.
 	if err := d.relayMeasureTurn.acquire(ctx); err != nil {
-		return db.RelayCheckpointSize{}, err
+		return feddb.RelayCheckpointSize{}, err
 	}
 	defer d.relayMeasureTurn.release()
-	var size db.RelayCheckpointSize
+	var size feddb.RelayCheckpointSize
 	err := d.RetryTransient(ctx, func() error {
 		tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 		if err != nil {
@@ -102,13 +103,13 @@ func (d *Store) relayCheckpointSize(ctx context.Context, projectID int64) (db.Re
 		return err
 	})
 	if err != nil {
-		return db.RelayCheckpointSize{}, err
+		return feddb.RelayCheckpointSize{}, err
 	}
 	return size, nil
 }
 
 func (d *Store) relayCheckpointCapacity() int64 {
-	return db.RelayCheckpointCapacity(d.relayCheckpointCapacityBytes)
+	return feddb.RelayCheckpointCapacity(d.relayCheckpointCapacityBytes)
 }
 
 // relayCheckpointActorBoundTx returns the live relay account on the project
@@ -131,49 +132,49 @@ func relayCheckpointActorBoundTx(ctx context.Context, tx *sql.Tx, projectID int6
 	if err := rows.Err(); err != nil {
 		return "", err
 	}
-	return db.RelayCheckpointActorBound(actors)
+	return feddb.RelayCheckpointActorBound(actors)
 }
 
 // relayCheckpointSizeTx serializes retained history plus the baseline a
 // capture would add and measures the result against the capacity.
-func (d *Store) relayCheckpointSizeTx(ctx context.Context, tx *sql.Tx, project db.Project, actor string) (db.RelayCheckpointSize, error) {
+func (d *Store) relayCheckpointSizeTx(ctx context.Context, tx *sql.Tx, project db.Project, actor string) (feddb.RelayCheckpointSize, error) {
 	records, err := d.relayCheckpointRecordsTx(ctx, tx, project, math.MaxInt64)
 	if err != nil {
-		return db.RelayCheckpointSize{}, err
+		return feddb.RelayCheckpointSize{}, err
 	}
 	issues, err := d.relayCheckpointIssuesTx(ctx, tx, project.ID)
 	if err != nil {
-		return db.RelayCheckpointSize{}, err
+		return feddb.RelayCheckpointSize{}, err
 	}
-	cron, err := db.CronDefinitionSnapshots(ctx, tx, project)
+	cron, err := feddb.CronDefinitionSnapshots(ctx, tx, project)
 	if err != nil {
-		return db.RelayCheckpointSize{}, err
+		return feddb.RelayCheckpointSize{}, err
 	}
-	baseline, err := db.RelayCheckpointBaselineRecords(project, d.instanceUID, actor, issues, cron)
+	baseline, err := feddb.RelayCheckpointBaselineRecords(project, d.instanceUID, actor, issues, cron)
 	if err != nil {
-		return db.RelayCheckpointSize{}, err
+		return feddb.RelayCheckpointSize{}, err
 	}
 	records.Entities = baseline.Entities
 	records.Provenance.Receipts = append(records.Provenance.Receipts, baseline.Receipts...)
 	snapshot, err := records.Snapshot()
 	if err != nil {
-		return db.RelayCheckpointSize{}, err
+		return feddb.RelayCheckpointSize{}, err
 	}
-	return db.RelayCheckpointSize{Bytes: db.RootResetSnapshotBytes(snapshot), Capacity: d.relayCheckpointCapacity()}, nil
+	return feddb.RelayCheckpointSize{Bytes: feddb.RootResetSnapshotBytes(snapshot), Capacity: d.relayCheckpointCapacity()}, nil
 }
 
-func (d *Store) relayCheckpointIssuesTx(ctx context.Context, tx *sql.Tx, projectID int64) ([]db.RelayCheckpointIssue, error) {
+func (d *Store) relayCheckpointIssuesTx(ctx context.Context, tx *sql.Tx, projectID int64) ([]feddb.RelayCheckpointIssue, error) {
 	issues, err := federationIssuesForSnapshot(ctx, tx, projectID)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]db.RelayCheckpointIssue, 0, len(issues))
+	out := make([]feddb.RelayCheckpointIssue, 0, len(issues))
 	for _, issue := range issues {
 		payload, err := d.federationIssueSnapshotPayload(ctx, tx, issue)
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, db.RelayCheckpointIssue{IssueUID: issue.UID, Payload: payload})
+		out = append(out, feddb.RelayCheckpointIssue{IssueUID: issue.UID, Payload: payload})
 	}
 	return out, nil
 }
@@ -181,8 +182,8 @@ func (d *Store) relayCheckpointIssuesTx(ctx context.Context, tx *sql.Tx, project
 // relayCheckpointRecordsTx loads every record a root checkpoint for project
 // serializes. Portable events below boundaryID are retained history; events at
 // or above it are the current-state records a checkpoint creation just wrote.
-func (d *Store) relayCheckpointRecordsTx(ctx context.Context, tx *sql.Tx, project db.Project, boundaryID int64) (db.RelayCheckpointRecords, error) {
-	var records db.RelayCheckpointRecords
+func (d *Store) relayCheckpointRecordsTx(ctx context.Context, tx *sql.Tx, project db.Project, boundaryID int64) (feddb.RelayCheckpointRecords, error) {
+	var records feddb.RelayCheckpointRecords
 	ownIssues := make(map[string]bool)
 	crosses := func(event db.RemoteEvent) (bool, error) {
 		return relayEventCrossesProjectCachedTx(ctx, tx, project.ID, event, ownIssues)
@@ -211,8 +212,8 @@ func (d *Store) relayCheckpointRecordsTx(ctx context.Context, tx *sql.Tx, projec
 
 // relayOmittedIssueClocksTx finds the issue events a checkpoint of this
 // project leaves out because they point into another project.
-func relayOmittedIssueClocksTx(ctx context.Context, tx *sql.Tx, projectID int64) (db.RelayOmittedIssueClocks, error) {
-	omitted := db.RelayOmittedIssueClocks{}
+func relayOmittedIssueClocksTx(ctx context.Context, tx *sql.Tx, projectID int64) (feddb.RelayOmittedIssueClocks, error) {
+	omitted := feddb.RelayOmittedIssueClocks{}
 	ownIssues := make(map[string]bool)
 	for after := int64(0); ; {
 		events, err := relayCheckpointEventPageTx(ctx, tx, projectID, after)
@@ -223,7 +224,7 @@ func relayOmittedIssueClocksTx(ctx context.Context, tx *sql.Tx, projectID int64)
 			return omitted, nil
 		}
 		for _, event := range events {
-			crossing, err := relayEventCrossesProjectCachedTx(ctx, tx, projectID, db.RemoteEventFromStored(event), ownIssues)
+			crossing, err := relayEventCrossesProjectCachedTx(ctx, tx, projectID, feddb.RemoteEventFromStored(event), ownIssues)
 			if err != nil {
 				return nil, err
 			}
@@ -332,7 +333,7 @@ func relayCheckpointArtifactsTx(ctx context.Context, tx *sql.Tx, project db.Proj
 		if err := rows.Scan(&digest, &raw, &title, &body); err != nil {
 			return nil, err
 		}
-		manifest, current, err := db.RelayCheckpointArtifact(project.UID, digest, raw, title, body)
+		manifest, current, err := feddb.RelayCheckpointArtifact(project.UID, digest, raw, title, body)
 		if err != nil {
 			return nil, err
 		}

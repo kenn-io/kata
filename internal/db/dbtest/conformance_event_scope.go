@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest/adoption"
 	"go.kenn.io/kata/internal/db/dbtest/eventwindow"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // RunArchivedFederationPinExport ensures the live-only export filter still
@@ -35,7 +36,7 @@ func RunArchivedFederationPinExport(t *testing.T, store db.Storage) {
 	_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: project.ID, Actor: "operator"})
 	require.NoError(t, err)
 
-	attribution, ok := store.(db.AttributionStorage)
+	attribution, ok := store.(feddb.AttributionStorage)
 	require.True(t, ok)
 	found := false
 	for record, err := range attribution.ExportAttribution(ctx, db.ExportFilter{IncludeDeleted: false}) {

@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -49,7 +50,7 @@ func checkFederationAdoptionAfterDisconnect(t *testing.T, store db.Storage) erro
 		ProjectID: project.ID, Title: "Relay source", Author: "example-actor",
 	})
 	require.NoError(t, err)
-	proof, err := db.SignRootReceipt(db.AttributionReceipt{
+	proof, err := feddb.SignRootReceipt(db.AttributionReceipt{
 		Version: 1, ProjectUID: project.UID, AuthorityUID: rootUID, KeyID: pin.KeyID,
 		EventUID: event.UID, ContentHash: event.ContentHash,
 		AccountableActor: "example-actor", SourceActor: event.Actor,
@@ -82,7 +83,7 @@ func checkFederationAdoptionAfterDisconnect(t *testing.T, store db.Storage) erro
 		ProjectUID: project.UID, AuthorityUID: rootUID,
 		KeyID: db.RootPublicKeyID(nextPublic), PublicKey: nextPublic,
 	}
-	transition, err := db.SignRootKeyTransition(pin, nextPin, private)
+	transition, err := feddb.SignRootKeyTransition(pin, nextPin, private)
 	require.NoError(t, err)
 	require.NoError(t, store.RotateRootAuthority(ctx, transition))
 	var retainedProofs int
@@ -110,13 +111,13 @@ func checkFederationAdoptionAfterDisconnect(t *testing.T, store db.Storage) erro
 	uidMetadataKeys := []string{
 		db.AttributionUIResetMetadataPrefix + project.UID,
 		db.PendingCreationMetadataPrefix + project.UID + ".issue." + issue.UID,
-		db.DisplacedRelayReceiptKey(project.UID, proof.EventUID),
+		feddb.DisplacedRelayReceiptKey(project.UID, proof.EventUID),
 		db.RelayResetMetadataPrefix + project.UID,
 		db.RootKeyTransitionMetadataKey(transition),
 	}
 	for _, key := range []string{
 		db.PendingCreationMetadataPrefix + project.UID + ".issue." + issue.UID,
-		db.DisplacedRelayReceiptKey(project.UID, proof.EventUID),
+		feddb.DisplacedRelayReceiptKey(project.UID, proof.EventUID),
 		db.RelayResetMetadataPrefix + project.UID,
 	} {
 		quotedKey := "'" + strings.ReplaceAll(key, "'", "''") + "'"

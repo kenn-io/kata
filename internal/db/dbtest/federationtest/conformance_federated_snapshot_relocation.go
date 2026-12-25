@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -61,7 +62,7 @@ func checkFederatedSnapshotRelocationLifecycle(t *testing.T, hub db.Storage, bac
 	}
 	pull := func(project, local db.Project, after int64) {
 		t.Helper()
-		page, err := hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: after, Limit: 100, Features: db.SupportedEventFeatures})
+		page, err := hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: after, Limit: 100, Features: feddb.SupportedEventFeatures})
 		require.NoError(t, err)
 		var events []db.RemoteEvent
 		for _, event := range page.Events {
@@ -200,7 +201,7 @@ func checkFederatedSnapshotRelocationLifecycle(t *testing.T, hub db.Storage, bac
 			_, err := spoke.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: mapped.ProjectID, Source: "connector", ExternalID: "same-task", ObjectType: "issue", IssueID: &mapped.ID})
 			require.NoError(t, err)
 		}
-		page, err := hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: source.ID, AfterID: sourceBaseline.ReplayHorizonEventID - 1, Limit: 100, Features: db.SupportedEventFeatures})
+		page, err := hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: source.ID, AfterID: sourceBaseline.ReplayHorizonEventID - 1, Limit: 100, Features: feddb.SupportedEventFeatures})
 		require.NoError(t, err)
 		var events []db.RemoteEvent
 		for _, event := range page.Events {

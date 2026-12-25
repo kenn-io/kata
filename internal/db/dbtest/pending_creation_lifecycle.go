@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -67,7 +68,7 @@ func RunPendingCreationLifecycle(t *testing.T, store db.Storage) {
 	accept := func(event db.Event, teammate string) {
 		t.Helper()
 		sequence++
-		receipt, err := db.SignRootReceipt(db.AttributionReceipt{
+		receipt, err := feddb.SignRootReceipt(db.AttributionReceipt{
 			Version: 1, ProjectUID: project.UID, AuthorityUID: rootUID, KeyID: pin.KeyID,
 			EventUID: event.UID, ContentHash: event.ContentHash,
 			AccountableActor: "example-account", SourceActor: event.Actor, Teammate: teammate,
@@ -235,7 +236,7 @@ func RunRelayResetDropsOrphanPendingCreations(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	kept := NewRemoteEvent(t, project, &keptUID, "issue.snapshot", "example-actor", rootUID, 400,
 		IssueDocument(t, keptUID, jsontext.Value(`{"uid":"`+keptUID+`","title":"Kept by the root","author":"example-actor","metadata":{},"comments":[],"labels":[],"links":[]}`)))
-	raw, err := db.EncodeRelaySourceEvent(kept)
+	raw, err := feddb.EncodeRelaySourceEvent(kept)
 	require.NoError(t, err)
 	entities, err := json.Marshal([][]byte{raw})
 	require.NoError(t, err)
@@ -244,13 +245,13 @@ func RunRelayResetDropsOrphanPendingCreations(t *testing.T, store db.Storage) {
 	snapshot := db.RootResetSnapshot{Events: []byte(`[]`), Entities: entities, Provenance: provenance, Artifacts: []byte(`[]`)}
 	snapshotUID, err := uid.New()
 	require.NoError(t, err)
-	manifest, err := db.SignRootResetManifest(db.RootResetManifest{Version: 1, ProjectUID: project.UID, AuthorityUID: rootUID, KeyID: pin.KeyID, ResetEpoch: 2, SnapshotUID: snapshotUID}, snapshot, private)
+	manifest, err := feddb.SignRootResetManifest(db.RootResetManifest{Version: 1, ProjectUID: project.UID, AuthorityUID: rootUID, KeyID: pin.KeyID, ResetEpoch: 2, SnapshotUID: snapshotUID}, snapshot, private)
 	require.NoError(t, err)
 	translation := db.RelayResetTranslation{
 		Authority:   db.RelayHopAuthority{BindingUID: bindingUID, ProjectUID: project.UID, AuthorityUID: rootUID, SenderInstanceUID: rootUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: 2},
 		SnapshotUID: snapshotUID, SnapshotDigest: manifest.SnapshotDigest,
 	}
-	installer, ok := store.(db.RelayResetStore)
+	installer, ok := store.(feddb.RelayResetStore)
 	require.True(t, ok)
 	require.NoError(t, installer.InstallRelayReset(ctx, bindingUID, manifest, snapshot, translation))
 

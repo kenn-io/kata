@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -20,7 +21,7 @@ func (d *Store) CreateRelayEnrollment(ctx context.Context, p db.CreateRelayEnrol
 	explicit := p.Token != ""
 	if !explicit {
 		var err error
-		p.Token, err = db.NewFederationToken()
+		p.Token, err = feddb.NewFederationToken()
 		if err != nil {
 			return db.CreatedFederationEnrollment{}, err
 		}
@@ -49,7 +50,7 @@ func (d *Store) CreateRelayEnrollment(ctx context.Context, p db.CreateRelayEnrol
 		if err := d.ProjectAccessTransactionFence(parent.Actor, []string{projectUID})(ctx, tx); err != nil {
 			return err
 		}
-		if !db.ProjectAttributionVisible(ctx, projectUID) {
+		if !feddb.ProjectAttributionVisible(ctx, projectUID) {
 			return db.ErrNotFound
 		}
 		pin, err := rootPinTx(ctx, tx, projectUID, "")
@@ -150,7 +151,7 @@ func (d *Store) checkRelayParentTx(ctx context.Context, tx db.Transaction, e db.
 	}
 	var projectUID string
 	if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=? AND deleted_at IS NULL`, projectID).Scan(&projectUID); err != nil {
-		return db.RelayProjectLookupError(err)
+		return feddb.RelayProjectLookupError(err)
 	}
 	return d.ProjectAccessTransactionFence(parent.Actor, []string{projectUID})(ctx, tx)
 }

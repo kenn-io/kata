@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -18,7 +19,7 @@ import (
 // old offer is history like any other superseded delivery.
 func RunRelayResetSupersedesArtifactOffers(t *testing.T, store db.Storage) {
 	ctx := t.Context()
-	installer, ok := store.(db.RelayResetStore)
+	installer, ok := store.(feddb.RelayResetStore)
 	require.True(t, ok, "native relay reset installation is required")
 	artifacts, ok := store.(db.EmbeddingArtifactStorage)
 	require.True(t, ok, "native artifact retention is required")
@@ -73,7 +74,7 @@ func RunRelayResetSupersedesArtifactOffers(t *testing.T, store db.Storage) {
 	require.Equal(t, 1, record.Artifacts)
 	forwarded, err := installer.CreateRelayReset(ctx, deviceBinding, db.RootAttributionSigner{})
 	require.NoError(t, err)
-	reseeded, err := store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, forwarded.Translation.Authority.Epoch), deviceBinding, db.RelayStreamArtifact, 32)
+	reseeded, err := store.PendingRelayDeliveries(feddb.WithRelayRequestedEpoch(ctx, forwarded.Translation.Authority.Epoch), deviceBinding, db.RelayStreamArtifact, 32)
 	require.NoError(t, err)
 	require.Len(t, reseeded, 1, "the new epoch reoffers the retained manifest from the installed projection")
 	require.Equal(t, artifact.Digest, reseeded[0].SourceHash)
