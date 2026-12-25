@@ -22,7 +22,7 @@ func githubSyncPrintAgentDetails(w io.Writer, status githubSyncStatusOut, bindin
 		return err
 	}
 	if pending := status.PendingPublication; pending != nil {
-		if _, err := fmt.Fprintf(w, " publication_attempt=%s publication_issue=%s publication_phase=%s", cli.AgentValue(pending.AttemptUID), cli.AgentValue(pending.IssueUID), cli.AgentValue(pending.Phase)); err != nil {
+		if _, err := fmt.Fprintf(w, " publication_attempt=%s publication_issue=%s publication_phase=%s publication_provider=%s", cli.AgentValue(pending.AttemptUID), cli.AgentValue(pending.IssueUID), cli.AgentValue(pending.Phase), cli.AgentValue(pending.Provider)); err != nil {
 			return err
 		}
 	}
@@ -61,7 +61,7 @@ func githubSyncPrintHumanDetails(w io.Writer, body githubSyncBindingBody) error 
 		return err
 	}
 	if pending := body.Status.PendingPublication; pending != nil {
-		if _, err := fmt.Fprintf(w, "Pending publication: %s (%s), issue %s\n", textsafe.Line(pending.AttemptUID), textsafe.Line(pending.Phase), textsafe.Line(pending.IssueUID)); err != nil {
+		if _, err := fmt.Fprintf(w, "Pending publication: %s (%s), issue %s, provider %s\n", textsafe.Line(pending.AttemptUID), textsafe.Line(pending.Phase), textsafe.Line(pending.IssueUID), textsafe.Line(pending.Provider)); err != nil {
 			return err
 		}
 	}

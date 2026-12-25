@@ -14,10 +14,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
-	kitdaemon "go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/textcut"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
@@ -1093,7 +1094,7 @@ func newClaimHubHTTPClient(ctx context.Context, baseURL string, timeout time.Dur
 	if err != nil {
 		return nil, err
 	}
-	recs, err := (kitdaemon.RuntimeStore{Dir: ns.DataDir}).List()
+	recs, err := daemonruntime.ListRuntimeRecords(ns.DataDir)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrClaimHubTransportUnavailable, err)
 	}
@@ -1500,8 +1501,8 @@ func (d claimHubDoer) Do(ctx context.Context, req *http.Request) (*http.Response
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		defer func() { _ = resp.Body.Close() }()
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, &ClaimHubStatusError{Path: req.URL.Path, StatusCode: resp.StatusCode, Body: strings.TrimSpace(string(body))}
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096+utf8.UTFMax))
+		return nil, &ClaimHubStatusError{Path: req.URL.Path, StatusCode: resp.StatusCode, Body: strings.TrimSpace(textcut.PrefixBytes(string(body), 4096))}
 	}
 	return resp, nil
 }
@@ -1851,4 +1852,12 @@ func issueClaimOut(claim *db.IssueClaim) *api.IssueClaimOut {
 		Revision:          claim.Revision,
 		UpdatedAt:         claim.UpdatedAt,
 	}
+}
+
+// ForwardClient uses the hub's pinned credentials and project scope.
+func (c *ClaimHubClient) ForwardClient() (*generated.Client, error) {
+	if c.TransportErr != nil {
+		return nil, c.TransportErr
+	}
+	return generated.NewDefaultClient(c.BaseURL, runtime.WithHTTPClient(claimHubDoer{c.Client, c.BaseURL}))
 }

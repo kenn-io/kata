@@ -119,8 +119,8 @@ A mutation starts with a header line naming the action and the affected issue,
 with `changed=` and `reused=` flags where they apply, followed by block lines:
 
 ```text
-OK create abc4
-Issue: abc4 "Fix login race"
+OK create example-project#abc4
+Issue: example-project#abc4 "Fix login race"
 Status: open
 ```
 
@@ -129,26 +129,26 @@ existing issue the look-alike check matched, in the format the refusal line
 uses:
 
 ```text
-OK create abc5
-Issue: abc5 "Fix login race"
+OK create example-project#abc5
+Issue: example-project#abc5 "Fix login race"
 Status: open
 Lookalike: example-project#abc4 (closed: done)
 ```
 
 ```text
-OK close abc4
-Issue: abc4 "Fix login race"
+OK close example-project#abc4
+Issue: example-project#abc4 "Fix login race"
 Status: closed
 Reason: done
 Evidence: commit:3a401a8
 ```
 
 ```text
-OK delete abc4
-Issue: abc4 "Fix login race"
+OK delete example-project#abc4
+Issue: example-project#abc4 "Fix login race"
 Status: deleted
 Deleted: true
-Undo: kata restore abc4 --agent
+Undo: kata restore example-project#abc4 --agent
 ```
 
 An edit lists the fields it changed under `Changes:`, using `title`, `body`,
@@ -262,13 +262,38 @@ OK search count=1 query="auth redirect duplicates" mode=hybrid
 ```
 
 Search rows append owner, priority, revision, and a body excerpt when present.
-Each excerpt is at most 160 characters and centers the first query match when
+The body `excerpt` is at most 160 characters and centers the first query match when
 possible, folding case and diacritics the same way lexical search does.
+
+When only comments match the words locally, even if the issue also matches by meaning, the row gives
+the same comment handle as `kata show` and up to 160 characters of plain
+text from the newest matching comment. The excerpt starts at the beginning
+when it can’t locate the term. Terms spread across comments still give one row with the original body excerpt.
+
+```text
+OK search count=1 query=zephyr mode=lexical complete=true
+- issue=abc4 score=1.20 status=open matched=comments title="Packing list" revision=2 excerpt="Order blue boxes" comment=c:7xk2qd comment_excerpt="Use amber crates for the zephyr batch"
+```
+
 `kata show <ref> --agent` remains the complete record and prints `Revision:`
 after `Priority:`, while list rows append revision after title. Existing fields
 keep their names, positions, and meanings, so `agent_format` stays `1`. A
 daemon without `[search.embeddings]` reports `mode=lexical`, omits
 `degraded=`, and includes the same added issue context.
+
+#### Checklist items
+
+`kata show --agent` and `kata next --full --agent` keep the raw
+`key=checklist` row under `Metadata:`, including an empty array. When the
+checklist has items, both commands also list them in order under `Checklist:`.
+
+```text
+Checklist:
+- id=01ARZ3NDEKTSV4RRFFQ69G5FAV done=false text="Review logs"
+```
+
+`kata checklist <action> --agent` prints one `OK` line with `ref`, `item_id`,
+`revision`, and `changed`.
 
 #### Teams, project access, bridges and root keys
 
@@ -323,8 +348,8 @@ When you pass `--full`, the success header identifies the selected ref and is
 followed by the same detail fields and sections as `kata show --agent`:
 
 ````text
-OK next abc4
-Issue: abc4 "Fix callback race"
+OK next example-project#abc4
+Issue: example-project#abc4 "Fix callback race"
 Status: open
 Owner: agent-a
 Labels: bug
@@ -347,7 +372,7 @@ following their existing ordering and omission rules.
 lease state on one line while keeping them separate:
 
 ```text
-OK status issue=abc4 project=example-project issue_status=open revision=4 actor=agent-a actor_source=daemon auth=db_token instance=01HZNQ7VFPK1XGD8R5MABCD4AB owner=agent-a assignment_expires_on=2026-09-02T12:30:00Z hold=assigned
+OK status issue=example-project#abc4 project=example-project issue_status=open revision=4 actor=agent-a actor_source=daemon auth=db_token instance=01HZNQ7VFPK1XGD8R5MABCD4AB owner=agent-a assignment_expires_on=2026-09-02T12:30:00Z hold=assigned
 ```
 
 The fixed field order is `issue`, `project`, `issue_status`, `revision`,
@@ -403,8 +428,8 @@ multi-line blocks. When a live stream resets, it emits
 Bodies and comments appear inside fenced `text` blocks:
 
 ````text
-OK show abc4
-Issue: abc4 "Fix login race"
+OK show example-project#abc4
+Issue: example-project#abc4 "Fix login race"
 Status: open
 Revision: 4
 Content-Revision: 0

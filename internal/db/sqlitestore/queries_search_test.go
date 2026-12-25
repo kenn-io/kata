@@ -7,12 +7,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
 func TestSearchFTS_NormalizedDuplicateScores(t *testing.T) {
 	t.Parallel()
 	d, ctx, p := setupTestProject(t)
-	issue := createTesterIssueWithBody(ctx, t, d, p.ID, "login cafe pull request", "")
+	issue := createTesterIssueWithBody(ctx, t, d, p.ID, "login cafe pull request 2024", "")
 	for name, search := range map[string]func(context.Context, db.SearchFTSParams) ([]db.SearchCandidate, error){
 		"all": d.SearchFTS, "any": d.SearchFTSAny,
 	} {
@@ -21,6 +23,7 @@ func TestSearchFTS_NormalizedDuplicateScores(t *testing.T) {
 				{"login", "Login login"},
 				{"cafe", "café cafe"},
 				{"login", "login, login"},
+				{"2024", "2024 ２０２４"},
 				{"pull-request", "pull-request pull.request"},
 			} {
 				t.Run(tc.repeated, func(t *testing.T) {
@@ -395,4 +398,10 @@ func TestSearchFTS_SeparateCommentDocuments(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	require.Equal(t, []string{"comments"}, got[0].MatchedIn)
+}
+
+func TestSearchCommentPage(t *testing.T) {
+	t.Cleanup(sqlitestore.CountStatementsForTest())
+	store := openTestDB(t)
+	dbtest.CheckSearchCommentPage(t, store)
 }

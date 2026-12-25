@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # HTTP API schema
@@ -289,16 +289,22 @@ The response includes three version fields that answer different questions:
 
 | Field | Meaning |
 | --- | --- |
-| `api_schema_version` | The HTTP API contract version; match this against the schema you generated your client from. |
+| `api_schema_version` | The HTTP API contract version. It changes for breaking changes and for features that clients must check for. Daemons on the same version can still have different optional fields and endpoints. |
 | `schema_version` | The database/storage schema version (`meta.schema_version`), an internal storage concern. |
 | `version` | The daemon build version. |
 
-You can read `api_schema_version` before using a versioned request feature.
-Because versions increase in semantic-version order, your client can compare the
-daemon's version against the first version that added the feature. That check
-confirms the request field exists, not that every part of a generated client
-matches a different schema version. Generate clients from the schema of your
-target release.
+Some request features have a minimum API version, such as the filters listed
+below. Read `api_schema_version` before using one. Because versions increase in
+semantic-version order, your client can compare the daemon's version against
+that minimum. The check confirms that the daemon supports the feature, not that
+every part of a generated client matches the daemon.
+
+[Additive changes](#compatibility-expectations) don't get a version of their
+own, so `api_schema_version` can't tell you whether the daemon has one. Accept
+missing optional response fields, and handle errors from daemons that lack a
+newer endpoint or request body field. An older daemon ignores a query parameter
+it doesn't know, so you get a normal response. Generate clients from the schema
+of your target release.
 
 The first-party CLI checks `api_schema_version` before sending requests where an
 older daemon could ignore a filter and return unfiltered rows. Status-filtered
@@ -347,6 +353,23 @@ and the object stays intact in scoped responses and history. Automatic capture
 is a [CLI client preference](configuration.md#closing-session-transcripts), not
 daemon-side session discovery; see that reference for AgentsView compatibility.
 
+From API `0.158.0`, `GET /api/v1/audit/closes` returns the stored `transcript`
+on each close that recorded one. Supply `project_id` and optionally `issue`
+(a short ID, qualified ref in that project, or issue UID) or `session`
+(the exact, case-sensitive `session_id`). Encode `#` as `%23` in a query.
+All filters apply together. The session filter matches across agents.
+A malformed transcript is omitted and cannot match `session`.
+
+A close stays in the project that recorded it. With `issue`, the response
+includes the issue's closes from every project it has been in that the caller
+can access. With `session`, it includes the session's closes from every project
+the caller can access. Without either filter, it includes only closes recorded
+in `project_id`. If the issue now belongs to a project other than `project_id`,
+the row's `issue` field contains its current `project#short_id`.
+
+The `actor` filter selects who closed the issue. Check the daemon version
+before using these filters because older daemons can silently ignore them.
+
 Starting in API `0.52.0`, close requests accept `transcript_selection` with
 `project_id` and a required `record` flag. A recorded selection requires a
 candidate `transcript`, while an opt-out can omit it. When you supply a
@@ -367,6 +390,14 @@ Starting in API `0.69.0`, a successful close can include
 `parent_ready`, an issue reference for an open parent with no open children.
 The field is omitted for retries, dry runs, unchanged closes, inaccessible
 parents, and when the advisory lookup fails.
+
+Closing an issue as a duplicate or superseded, or
+previewing that close with `dry_run`, can include `successor` and `unblocked`.
+`successor` is an issue reference for the replacement, which is still open.
+`unblocked` lists references for the other open issues left with no open blocker.
+The two fields always appear together. They are omitted for retries, unchanged
+closes, and inaccessible issues, and when no issue is left without an open
+blocker or the advisory lookup fails.
 
 Starting in API `0.156.0`, a successful issue PATCH can include
 `blocking_cycles`, which lists cycles of open issues completed by newly added
@@ -570,6 +601,8 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.158.0` | Close audit rows include recorded transcripts and accept `issue` and `session` filters. |
+| `0.157.0` | Claim the next ready issue in one request. See [Claim the next ready issue](#claim-the-next-ready-issue). Federation status can also report `history_starts_at`, when a direct spoke's copy of the project's history starts. |
 | `0.156.0` | Issue edits can report open blocking cycles through newly added links in `blocking_cycles`. |
 | `0.155.0` | Filter issue references by status before applying the result limit. |
 | `0.154.0` | Filter event polls and streams by repeatable `type` and `exclude_type` prefixes. Older daemons ignore these parameters. See [Event type filters](#event-type-filters). |
@@ -761,6 +794,11 @@ estimated size of the signed reset checkpoint the root would build now and the
 capacity limit that refuses new relay enrollments and resets once exceeded. If
 the measurement fails, the project includes `relay_checkpoint_error` instead of
 the size fields, and the rest of the response is unaffected.
+
+A project pulled directly from a hub includes
+`history_starts_at`, the time the spoke's copy of the project's history starts.
+The field is absent for hubs, relay spokes, and spokes that have not pulled the
+project yet.
 
 A spoke's `last_error` is display text: each hub error response in it reads
 `code: message`. Starting with API 0.87.0, `last_hub_errors` lists those hub
@@ -1036,6 +1074,61 @@ To fetch the highest-priority due issue, combine `sort=priority` with
 check the API version first; against older daemons, they fall back to fetching
 the full queue and selecting on the client.
 
+## Claim the next ready issue
+
+`POST /api/v1/projects/{project_id}/ready/actions/claim` takes `ttl_seconds`
+(60 to 86400), optional `actor`, and optional `labels` and `exclude_labels`
+arrays. The daemon picks the highest-priority ready issue that has no owner and
+assigns it to the caller in one transaction, so two callers can't take the same
+issue.
+
+The response has three fields:
+
+- `issue` is the claimed issue, or `null` if no issue is ready.
+- `changed` is `true` if this request assigned the issue.
+- `held` is `true` if the issue is open, the caller's actor name owns it, and that
+  ownership hasn't expired. Start work only when it is `true`.
+
+To retry safely, send an `Idempotency-Key` header (up to 256 characters). Within
+a project, repeating a request with the same key returns the same issue, with
+its current details. If no issue was ready, the key stays unused and you can send
+it again. Purging the issue also removes its key, so the same key can then claim
+another issue.
+
+`held` compares actor names, not claims. A retry also reports `true` if the issue
+was released or expired and then claimed again under the same actor name. If
+concurrent runs need to tell their claims apart, use a different actor name for
+each run.
+
+The daemon returns HTTP 409 if:
+
+- the key was already used with a different actor or options, or from another
+  spoke
+- the issue claimed with the key was deleted or moved, or the caller can't
+  access it
+- the project is on a read-only spoke (`federated_read_only`)
+- the project is on a spoke that can't send the claim to its hub
+  (`federated_claim_next_unsupported`)
+
+A writable spoke sends its unsent changes and then the claim to its hub. It
+returns the issue after syncing the assignment, or `issue: null` if the hub has
+no ready issue. The owner is the enrollment's actor, whatever `actor` the
+request names. The spoke never picks an issue itself.
+
+After leaving the hub, a spoke can still replay the claims it sent, even with a
+different local actor. It can't replay claims made on the hub or another spoke.
+
+If the spoke gets no confirmed result, it returns one of these errors:
+
+| Status and code | `error.data` | What to do |
+| --- | --- | --- |
+| `503 federation_offline` | `sent: false` | This attempt sent no claim. Send the request again with the same `Idempotency-Key`. |
+| `504 claim_pending` | `sent: true`, `pending: true` | The hub may have assigned an issue. Repeat the request with the same `Idempotency-Key`. If you sent no key, check current assignments first. |
+
+See [Claiming the next issue from a spoke](../operations/federation.md#claiming-the-next-issue-from-a-spoke)
+for the requirements, and [Claim from a spoke](cli.md#claim-from-a-spoke) for
+retries after the spoke leaves its hub.
+
 ## Temporary assignments
 
 `POST /api/v1/projects/{project_id}/issues/{ref}/actions/claim` accepts an
@@ -1195,9 +1288,10 @@ candidate window as the whole matching set.
 
 These are the current intentions, not a contractual guarantee:
 
-- **Contract changes bump `api_schema_version`.** New endpoints and schema
-  fields, including optional response fields, get a new version, while
-  documentation-only edits keep the existing version. Response objects use
+- **Additive changes keep `api_schema_version`.** New endpoints, optional
+  response fields, and optional request inputs can arrive without a new
+  version, so two daemons that report the same version can differ by them.
+  Clients must accept a missing optional field. Response objects use
   `additionalProperties: true`, so older clients accept unknown optional
   response fields. Request schemas stay strict by default and reject unknown
   fields unless a type explicitly opts in. The OpenAPI 3.0 flavor
@@ -1209,6 +1303,10 @@ These are the current intentions, not a contractual guarantee:
   bumps `api_schema_version`. A client that pins or checks the version it was
   generated against can catch the mismatch upfront instead of failing at an
   arbitrary call site.
+- **Features that clients must check for bump `api_schema_version`.** If an
+  older daemon could ignore a new filter and return unfiltered rows, the filter
+  gets a new version. Clients can then
+  [check the version](#detecting-the-api-version) and refuse an older daemon.
 - **Regeneration stays honest.** A committed golden test fails if
   `api/openapi.yaml` drifts from the routes, so the published schema cannot
   silently fall out of date with the daemon it describes.
@@ -1326,6 +1424,21 @@ If a snapshot request sends a matching `If-None-Match`, the daemon returns
 daemon captures the response cursor in the same consistent storage read.
 Browser events act as invalidations: the SPA refreshes the snapshot instead of
 building a second state store from event payloads.
+
+To load another issue without downloading the same list again, pass the
+`list_version` from an earlier snapshot, unchanged, as the `list_version` query
+parameter. If the list is still current, the response has `list_reused: true`
+and empty `catalog`, `collection`, and `collection_links` arrays; keep those
+three from the snapshot that supplied the version. Keep its `closed_total` too,
+because a reused response can omit it even when you pass `closed_limit`.
+`selected` and the other fields are returned as usual.
+
+Changing `selected_issue_uid` or `include_history` keeps the version valid. A
+new event cursor, or a change to the view, filters, limits, or the caller's
+access, returns the full list with a new `list_version` and no `list_reused`.
+Requests with the Ready filter, requests with `include_descendants=true`, and text searches that report the
+`search_by_meaning` capability never reuse the list and omit both fields.
+Older daemons ignore the parameter and also omit both.
 
 An `issue.closed` event includes `actor_subject` when an embedding host supplies
 a nonempty closing principal subject that is valid UTF-8 without NUL bytes.
@@ -1682,7 +1795,7 @@ discarding the reachable graph.
 Issue sync endpoints are project-scoped and provider-qualified, configuring
 one-way external issue sync into a Kata project. The `github` and `notion`
 providers back the `kata sync github ...` and `kata sync notion ...` commands.
-Each project can have only one external issue-sync binding.
+Each project can have one external issue-sync binding per provider.
 
 The daemon handles all GitHub access itself. For the `github` provider, v1
 accepts `github.com` and exact GitHub Enterprise hostnames listed in

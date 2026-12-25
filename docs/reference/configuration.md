@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # Configuration
@@ -250,7 +250,7 @@ none.
 | `KATA_POSTGRES_SCHEMA_OWNER` | Trusted owner role for the selected schema. Required in `validate` mode. |
 | `KATA_POSTGRES_ALLOW_INSECURE` | Set to `1` only to permit a non-loopback Postgres connection without server-identity-verified TLS. |
 | `KATA_AUTHOR` | Default actor for mutations. |
-| `KATA_TEAMMATE` | Optional contributor for requested CLI issue mutations. See [request contribution](http-api.md#request-contribution) for flag overrides and empty suppression. |
+| `KATA_TEAMMATE` | Default teammate for CLI issue writes. `--teammate` overrides it. Leave it unset to infer Claude Code or Codex for display only, or set `KATA_TEAMMATE=` to opt out of [session attribution](cli.md#session-attribution). |
 | `KATA_CLOSE_TRANSCRIPT_ENABLED` | Overrides `[close.transcript].enabled` for the process that runs `kata close`. Takes `true`, `false` or `auto`; `false` also ignores the file's other transcript settings. An invalid value warns and the close proceeds without a transcript. Set it again when retrying a keyed close that used it. |
 | `KATA_TRANSCRIPT_AGENT` | Agent name for an explicit `KATA_TRANSCRIPT_SESSION_ID`, using the token rules above; setting it skips variable discovery, and an agent alone warns and skips attachment. Preserves the original agent when replaying a keyed close from another shell. |
 | `KATA_TRANSCRIPT_SESSION_ID` | Explicit current closing session ID. Used only when close transcript attachment is enabled; overrides the configured session variables. |
@@ -275,6 +275,7 @@ none.
 | `KATA_SEARCH_EMBEDDINGS_DIMS` | Overrides `[search.embeddings].dims`. Must be a non-negative integer; `0` keeps the default dimensionality. |
 | `KATA_SEARCH_EMBEDDINGS_API_KEY_FILE` | Overrides `[search.embeddings].api_key_file`; the existing credential precedence and file restrictions apply. |
 | `KATA_SEARCH_EMBEDDINGS_DOCUMENT_PREFIX`, `KATA_SEARCH_EMBEDDINGS_DOCUMENT_SUFFIX`, `KATA_SEARCH_EMBEDDINGS_QUERY_PREFIX`, `KATA_SEARCH_EMBEDDINGS_QUERY_SUFFIX` | Override the matching `[search.embeddings]` affix. Kata keeps the value's leading and trailing spaces; a blank value leaves the file setting in place. |
+| `KATA_SEARCH_EMBEDDINGS_COMMENTS` | Overrides `[search.embeddings].comments`. Set to `true` to send comment bodies to the provider or `false` to disable. Restart the daemon after changes. |
 | `KATA_SEARCH_EMBEDDINGS_REQUEST_DIMENSIONS` | Overrides `[search.embeddings].request_dimensions`. Accepts `true` or `false` (also `1`/`0`); any other value stops startup. |
 | `KATA_BACKUP_DIR` | Destination for [scheduled full JSONL backups](../operations/backup-restore.md#scheduled-backups); overrides `[backup].dir`. |
 | `KATA_BACKUP_INTERVAL` | Overrides `[backup].interval`. Positive duration; defaults to `24h` when a backup directory is configured. |
@@ -315,6 +316,41 @@ dedicated `kata` schema, prepares it under an advisory lock, and never uses
 `public` for Kata tables. `KATA_DB` stays ahead of `[storage].dsn` so existing
 shells and scripts keep using their explicit database path after the
 config-file key is introduced.
+
+In `config.toml`, write a SQLite `dsn` as an absolute path or start it with
+`~/`, which means your home folder. Both forms also work after `sqlite://`:
+
+```toml
+[storage]
+dsn = "~/kata-data/kata.db"
+```
+
+Kata refuses a relative path such as `kata.db`, because it would name a
+different file depending on the folder you start the daemon from. If an older
+version accepted your relative path, your database is in the folder that daemon
+was started from. Set `dsn` to the full path of that file, such as
+`/home/ana/work/kata.db`. This rule doesn't apply to `KATA_DSN` or `KATA_DB`,
+which still accept relative paths.
+
+### Moving a database behind a link
+
+The path to your SQLite database can go through a link. Kata names the daemon's
+folder, `<KATA_HOME>/runtime/<storage-id>/`, after the database's real location,
+so pointing the link somewhere else changes the storage ID. That folder holds
+the database's key files, which Kata doesn't move for you.
+
+To move a database and keep its keys:
+
+1. Run `kata daemon diagnose --json` and note `storage_id`.
+2. Stop the daemon with `kata daemon stop`.
+3. Move the database file, along with its `-wal` and `-shm` files if they exist,
+   and point the link at the new location.
+4. Run `kata daemon diagnose --json` again and note the new `storage_id`.
+5. Copy `mcp-events.key` and `federation-root.key`, if you have them, from
+   `<KATA_HOME>/runtime/<old storage_id>/` to
+   `<KATA_HOME>/runtime/<new storage_id>/`. Create the new folder if it doesn't
+   exist, and keep the folder and keys readable only by you.
+6. Start the daemon with `kata daemon start`.
 
 ### SQLite writer waiting
 
@@ -851,6 +887,12 @@ for its full lifetime. Scheduled backups keep an auto-started daemon running
 until backups are disabled. If GitHub, GitLab, Notion, Plane, Linear, Twenty, or
 TickTick sync, federation, or timed-claim maintenance must stay continuously scheduled
 without a client present, run an explicit daemon service.
+
+A hidden browser tab closes its live update connection, so it doesn't keep the
+daemon running. With `autostart_idle_timeout` on, an auto-started daemon can exit
+while all your Kata tabs are hidden. Run `kata ui` to start it again. By default,
+it opens at a new address and the old tab stays disconnected, so copy any unsaved
+text from the old tab.
 
 The optional top-level `timezone` supplies the default for date-only and local
 date-time schedules and deadlines without an explicit zone or issue timezone.
@@ -1488,6 +1530,9 @@ matching. This overrides saved, environment, and shared providers while keeping
 their settings. Turn on search by meaning to remove `off` and restore the
 provider. Older Kata releases reject the `off` key.
 
+Set `comments = true` to [find decisions in comments](../guide/semantic-search.md#find-decisions-in-comments).
+The default is `false`. Restart the daemon after changing this setting.
+
 With embeddings disabled, search matches words only. To use an external
 OpenAI-compatible provider, set `local = false` and configure its endpoint and
 model:
@@ -1505,6 +1550,7 @@ model    = "nomic-embed-text"
 # document_suffix = ""
 # query_prefix = ""             # literal affix applied to each search query
 # query_suffix = ""
+# comments = false              # true sends comment bodies to the provider
 # request_dimensions = false    # send dims only if the provider supports it
 # dims                          # expected vector dimensionality (default 768)
 # batch_size                    # inputs per request (default 64; built-in server 8)

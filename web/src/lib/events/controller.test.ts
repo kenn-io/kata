@@ -194,7 +194,7 @@ describe('snapshot refresh scheduling', () => {
 
   it('ignores focus until authority scheduling starts', async () => {
     const refresh = vi.fn(async () => undefined)
-    const scheduler = new RefreshScheduler({ refresh, openEvents: vi.fn() })
+    const scheduler = new RefreshScheduler({ refresh, openEvents: vi.fn(), closeEvents: vi.fn() })
 
     scheduler.focused()
     await Promise.resolve()
@@ -211,6 +211,7 @@ describe('snapshot refresh scheduling', () => {
         seen.push(intent)
       },
       openEvents,
+      closeEvents: vi.fn(),
       now: () => new Date('2026-08-01T12:00:00'),
     })
     scheduler.start('poll')
@@ -230,6 +231,7 @@ describe('snapshot refresh scheduling', () => {
     const scheduler = new RefreshScheduler({
       refresh,
       openEvents,
+      closeEvents: vi.fn(),
       wallClockSensitive: () => wallClockSensitive,
     })
     scheduler.start('sse')
@@ -250,12 +252,42 @@ describe('snapshot refresh scheduling', () => {
     expect(refresh).toHaveBeenCalledOnce()
   })
 
+  it('closes SSE while hidden, only while scheduling over SSE', () => {
+    const openEvents = vi.fn()
+    const closeEvents = vi.fn()
+    const scheduler = new RefreshScheduler({ refresh: vi.fn(), openEvents, closeEvents })
+    scheduler.start('sse')
+
+    scheduler.visibilityChanged(false)
+    expect(closeEvents).toHaveBeenCalledOnce()
+    scheduler.visibilityChanged(true)
+    expect(openEvents).toHaveBeenCalledTimes(2)
+
+    scheduler.stop()
+    scheduler.visibilityChanged(false)
+    scheduler.visibilityChanged(true)
+    scheduler.start('poll')
+    scheduler.visibilityChanged(false)
+    scheduler.visibilityChanged(true)
+    expect(openEvents).toHaveBeenCalledTimes(2)
+    expect(closeEvents).toHaveBeenCalledOnce()
+
+    // A tab that loads hidden waits until it is shown.
+    scheduler.visibilityChanged(false)
+    scheduler.start('sse')
+    expect(openEvents).toHaveBeenCalledTimes(2)
+    scheduler.visibilityChanged(true)
+    expect(openEvents).toHaveBeenCalledTimes(3)
+    scheduler.stop()
+  })
+
   it('refreshes on visibility, focus, timezone change, and local midnight', async () => {
     const refresh = vi.fn(async () => undefined)
     let zone = 'America/Chicago'
     const scheduler = new RefreshScheduler({
       refresh,
       openEvents: vi.fn(),
+      closeEvents: vi.fn(),
       now: () => new Date('2026-08-01T23:59:59.500'),
       timeZone: () => zone,
     })

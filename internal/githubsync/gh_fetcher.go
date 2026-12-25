@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"go.kenn.io/kit/consolewindow"
+	"go.kenn.io/kit/pathenv"
 )
 
 const repositoryCommentsPageLimit = 300
@@ -116,7 +117,7 @@ func (execCommandRunner) Run(ctx context.Context, name string, args ...string) (
 	if name != "gh" {
 		return nil, nil, fmt.Errorf("unsupported command %q", name)
 	}
-	path, err := exec.LookPath("gh")
+	path, err := pathenv.LookPath("gh")
 	if err != nil {
 		programFiles := os.Getenv("ProgramFiles")
 		if runtime.GOOS != "windows" || programFiles == "" {

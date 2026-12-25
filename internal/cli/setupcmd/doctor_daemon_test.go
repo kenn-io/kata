@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -64,6 +65,22 @@ func doctorTestServer(t *testing.T, replies map[string]string, statuses map[stri
 	}))
 	t.Cleanup(ts.Close)
 	return ts
+}
+
+// A local daemon's fix names its log file; a remote daemon's is on its host.
+func TestDoctorFixNamesTheDaemonLog(t *testing.T) {
+	_, workspace := doctorTestEnv(t)
+	cli.Flags = cli.GlobalFlags{Workspace: workspace, Project: "example-project"}
+	ts := doctorTestServer(t, map[string]string{"/api/v1/health": `{"ok":false}`}, nil)
+	dir, err := config.RuntimeDir()
+	require.NoError(t, err)
+
+	local := collectDoctor(context.WithValue(t.Context(), client.BaseURLKey{}, ts.URL))
+	require.Contains(t, doctorFinding(t, local, "daemon.health").Fix, filepath.Join(dir, "daemon.log"))
+
+	t.Setenv("KATA_SERVER", ts.URL)
+	remote := collectDoctor(t.Context())
+	require.Contains(t, doctorFinding(t, remote, "daemon.health").Fix, "<KATA_HOME>/runtime/<storage-hash>/daemon.log")
 }
 
 func TestDoctorRejectsOversizedResponses(t *testing.T) {
@@ -298,26 +315,27 @@ func TestDoctorProbeOutlastsDaemonDocbankTimeout(t *testing.T) {
 	cli.Flags = cli.GlobalFlags{Workspace: workspace, Project: "example-project"}
 	health := `{"ok":true,"schema_version":28,"db_path":"/data/kata.db","docbank":{"credential":"ok"},"api_schema_version":"0.54.0"}`
 	ts := doctorTestServer(t, map[string]string{"/api/v1/health": health}, nil)
-	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/docbank/probe" {
-			select {
-			// Longer than the daemon's own five-second Docbank limit.
-			case <-time.After(5500 * time.Millisecond):
-			case <-r.Context().Done():
+	synctest.Test(t, func(t *testing.T) {
+		slow := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/api/v1/docbank/probe" {
+				select {
+				// Longer than the daemon's own five-second Docbank limit.
+				case <-time.After(5500 * time.Millisecond):
+				case <-r.Context().Done():
+					return
+				}
+				_, _ = fmt.Fprint(w, `{"reachable":false,"key_accepted":false}`)
 				return
 			}
-			_, _ = fmt.Fprint(w, `{"reachable":false,"key_accepted":false}`)
-			return
-		}
-		ts.Config.Handler.ServeHTTP(w, r)
-	}))
-	t.Cleanup(slow.Close)
-	ctx := context.WithValue(t.Context(), client.BaseURLKey{}, slow.URL)
+			ts.Config.Handler.ServeHTTP(w, r)
+		}))
+		ctx := context.WithValue(t.Context(), client.BaseURLKey{}, slow.URL)
 
-	finding := doctorFinding(t, collectDoctor(ctx), "daemon.docbank")
+		finding := doctorFinding(t, collectDoctor(ctx), "daemon.docbank")
 
-	require.EqualValues(t, "warn", finding.Status)
-	require.Contains(t, finding.Summary, "Daemon cannot reach Docbank")
+		require.EqualValues(t, "warn", finding.Status)
+		require.Contains(t, finding.Summary, "Daemon cannot reach Docbank")
+	})
 }
 
 // One pass-through case against a real daemon; the daemon tests own the
@@ -578,8 +596,10 @@ func TestDoctorFailsWhenLiveLocalRuntimeIsUnreachable(t *testing.T) {
 	require.NoError(t, err)
 	cli.Flags = cli.GlobalFlags{Workspace: workspace}
 
-	require.EqualValues(t, "fail", doctorFinding(t, collectDoctor(t.Context()), "daemon.connection").Status,
+	finding := doctorFinding(t, collectDoctor(t.Context()), "daemon.connection")
+	require.EqualValues(t, "fail", finding.Status,
 		"a live runtime record whose endpoint does not answer is a real failure, not a stopped daemon")
+	require.Contains(t, finding.Fix, filepath.Join(ns.DataDir, "daemon.log"))
 }
 
 func TestDoctorDiscoveryRejectsRedirects(t *testing.T) {

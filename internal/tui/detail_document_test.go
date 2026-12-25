@@ -8,6 +8,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/mattn/go-runewidth"
 	"github.com/stretchr/testify/assert"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 func TestDetailDocumentPage80x50LayoutSignals(t *testing.T) {
@@ -154,7 +155,7 @@ func TestDetailDocument_NarrowStacksMetadata(t *testing.T) {
 	dm := snapDetailFixture()
 	dm.issue.Owner = new("alice")
 	dm.issue.Labels = []string{"bug", "prio-1"}
-	dm.parent = &IssueRef{ShortID: "12pp", Title: "workspace polish", Status: "open"}
+	dm.parent = &tuiclient.IssueRef{ShortID: "12pp", Title: "workspace polish", Status: "open"}
 
 	got := stripANSI(dm.View(72, 40, viewChrome{}))
 	assertLinesFitWidth(t, got, 72)
@@ -168,7 +169,7 @@ func TestDetailDocument_NarrowStacksMetadata(t *testing.T) {
 
 func TestDetailDocument_EmptyBodyAndActivityOmitted(t *testing.T) {
 	defer snapshotInit(t)()
-	iss := Issue{ProjectID: 7, UID: "01TEST-99", ShortID: "99zz", Title: "empty issue", Status: "open"}
+	iss := tuiclient.Issue{ProjectID: 7, UID: "01TEST-99", ShortID: "99zz", Title: "empty issue", Status: "open"}
 	dm := detailModel{issue: &iss}
 
 	got := stripANSI(dm.View(80, 32, viewChrome{}))
@@ -181,7 +182,7 @@ func TestDetailDocument_EmptyBodyAndActivityOmitted(t *testing.T) {
 func TestDetailDocument_LongTitleKeepsStatusVisible(t *testing.T) {
 	defer snapshotInit(t)()
 	title := "this is a very long issue title that should truncate before it can collide with the status pill"
-	iss := Issue{ProjectID: 7, UID: "01TEST-77", ShortID: "77yy", Title: title, Status: "closed"}
+	iss := tuiclient.Issue{ProjectID: 7, UID: "01TEST-77", ShortID: "77yy", Title: title, Status: "closed"}
 	dm := detailModel{issue: &iss}
 
 	got := stripANSI(dm.View(80, 32, viewChrome{}))
@@ -194,7 +195,7 @@ func TestDetailDocument_LongTitleKeepsStatusVisible(t *testing.T) {
 
 func TestDetailDocument_MarkdownRenderingDropsSourceFences(t *testing.T) {
 	defer snapshotInit(t)()
-	iss := Issue{
+	iss := tuiclient.Issue{
 		ProjectID: 7,
 		UID:       "01TEST-55",
 		ShortID:   "55ww",
@@ -222,7 +223,7 @@ func TestDetailDocument_MarkdownRenderingDropsSourceFences(t *testing.T) {
 func TestDetailDocument_CommentAuthorsAlignTimestamps(t *testing.T) {
 	defer snapshotInit(t)()
 	when := time.Date(2026, 4, 30, 10, 0, 0, 0, time.UTC)
-	comments := []CommentEntry{
+	comments := []tuiclient.CommentEntry{
 		{Author: "alice", Body: "first", CreatedAt: when},
 		{Author: "bob", Body: "second", CreatedAt: when.Add(time.Hour)},
 	}
@@ -235,7 +236,7 @@ func TestDetailDocument_CommentAuthorsAlignTimestamps(t *testing.T) {
 func TestDetailDocument_CommentTeammatesAlignTimestamps(t *testing.T) {
 	defer snapshotInit(t)()
 	when := time.Date(2026, 9, 13, 12, 0, 0, 0, time.UTC)
-	comments := []CommentEntry{
+	comments := []tuiclient.CommentEntry{
 		{Author: "coordinator", Teammate: "teammate-1", Body: "first", CreatedAt: when},
 		{Author: "coordinator", Teammate: "teammate-2", Body: "second", CreatedAt: when.Add(time.Minute)},
 	}
@@ -248,12 +249,12 @@ func TestDetailDocument_CommentTeammatesAlignTimestamps(t *testing.T) {
 func TestDetailDocument_NarrowCommentTeammatePreservesTimestamp(t *testing.T) {
 	defer snapshotInit(t)()
 	when := time.Date(2026, 9, 13, 12, 0, 0, 0, time.UTC)
-	comment := CommentEntry{
+	comment := tuiclient.CommentEntry{
 		Author: "coordinator-with-a-long-name", Teammate: "teammate-with-a-long-name",
 		Body: "checked", CreatedAt: when,
 	}
 
-	got := stripANSI(renderCommentsTab([]CommentEntry{comment}, 32, 5, 0, tabState{}))
+	got := stripANSI(renderCommentsTab([]tuiclient.CommentEntry{comment}, 32, 5, 0, tabState{}))
 	assertStringContains(t, got, "Sep 13 12:00")
 	assert.NotContains(t, got, "teammate-with-a-long-name")
 	assert.LessOrEqual(t, runewidth.StringWidth(strings.Split(got, "\n")[0]), 32)
@@ -261,19 +262,19 @@ func TestDetailDocument_NarrowCommentTeammatePreservesTimestamp(t *testing.T) {
 
 func TestDetailDocument_CommentAuthorWithoutTeammateStaysCompact(t *testing.T) {
 	defer snapshotInit(t)()
-	comment := CommentEntry{
+	comment := tuiclient.CommentEntry{
 		Author: "coordinator-with-a-long-name", Body: "checked",
 		CreatedAt: time.Date(2026, 9, 13, 12, 0, 0, 0, time.UTC),
 	}
 	for _, width := range []int{32, 80, 160} {
-		got := stripANSI(renderCommentsTab([]CommentEntry{comment}, width, 5, 0, tabState{}))
+		got := stripANSI(renderCommentsTab([]tuiclient.CommentEntry{comment}, width, 5, 0, tabState{}))
 		assert.Contains(t, got, "coordinator-wit…  Sep 13 12:00")
 	}
 }
 
 func TestDetailDocument_MarkdownPreservesPlaceholders(t *testing.T) {
 	defer snapshotInit(t)()
-	issue := Issue{Body: "Use Vec<u8> and set <API_KEY>."}
+	issue := tuiclient.Issue{Body: "Use Vec<u8> and set <API_KEY>."}
 	dm := detailModel{issue: &issue}
 	assertStringContains(t, stripANSI(dm.View(80, 40, viewChrome{})), issue.Body)
 }

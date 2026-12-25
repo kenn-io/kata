@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/issuesync"
@@ -188,7 +189,7 @@ func (f *HTTPFetcher) fetchParentGraphQLPageOnce(ctx context.Context, client *ht
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxGitHubErrorBodySize))
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxGitHubErrorBodySize+utf8.UTFMax))
 		if readErr != nil {
 			return parentGraphQLIssues{}, gitHubRetry{}, fmt.Errorf("%s request failed: %s: read response body: %w",
 				parentGraphQLResource, resp.Status, readErr)

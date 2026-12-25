@@ -107,7 +107,8 @@ func searchCandidateIDs(candidates []db.SearchCandidate) []int64 {
 	return ids
 }
 
-func eventTypeNames(events []db.Event) []string {
+// EventTypeNames returns the types of the events, in order.
+func EventTypeNames(events []db.Event) []string {
 	types := make([]string, 0, len(events))
 	for _, event := range events {
 		types = append(types, event.Type)
@@ -115,7 +116,8 @@ func eventTypeNames(events []db.Event) []string {
 	return types
 }
 
-func collectExport[T any](sequence iter.Seq2[T, error]) ([]T, error) {
+// CollectExport returns every value of an export, or its first error.
+func CollectExport[T any](sequence iter.Seq2[T, error]) ([]T, error) {
 	var values []T
 	for value, err := range sequence {
 		if err != nil {
@@ -446,7 +448,7 @@ func checkRecurrences(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return fmt.Errorf("attach initial recurrence issue: %w", err)
 	}
-	assert.Equal(t, []string{"recurrence.created", "issue.metadata_updated", "recurrence.materialized"}, eventTypeNames(attached.Events))
+	assert.Equal(t, []string{"recurrence.created", "issue.metadata_updated", "recurrence.materialized"}, EventTypeNames(attached.Events))
 	linkedIssue, err := store.IssueByID(ctx, initialIssue.ID)
 	if err != nil {
 		return fmt.Errorf("load attached recurrence issue: %w", err)
@@ -667,7 +669,7 @@ func checkRecurrences(t *testing.T, store db.Storage) error {
 	assert.Equal(t, "closed", closedIssue.Status)
 	require.NotEmpty(t, closeEvents)
 	assert.Equal(t, []string{"issue.closed", "issue.created", "recurrence.materialized"},
-		eventTypeNames(closeEvents))
+		EventTypeNames(closeEvents))
 	assert.Contains(t, closeEvents[0].Payload, `"attributed_teammate":"worker"`)
 	assert.NotContains(t, closeEvents[1].Payload, "attributed_teammate")
 	assert.NotContains(t, closeEvents[2].Payload, "attributed_teammate")
@@ -832,19 +834,19 @@ func checkCloseAuditQueries(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return fmt.Errorf("create close audit project: %w", err)
 	}
-	parent, err := createFixtureIssue(ctx, store, primary.ID, "parent", "author", nil)
+	parent, err := CreateFixtureIssue(ctx, store, primary.ID, "parent", "author", nil)
 	if err != nil {
 		return err
 	}
-	first, err := createFixtureIssue(ctx, store, primary.ID, "first sibling", "agent", nil)
+	first, err := CreateFixtureIssue(ctx, store, primary.ID, "first sibling", "agent", nil)
 	if err != nil {
 		return err
 	}
-	second, err := createFixtureIssue(ctx, store, primary.ID, "second sibling", "agent", nil)
+	second, err := CreateFixtureIssue(ctx, store, primary.ID, "second sibling", "agent", nil)
 	if err != nil {
 		return err
 	}
-	refused, err := createFixtureIssue(ctx, store, primary.ID, "refused sibling", "agent", nil)
+	refused, err := CreateFixtureIssue(ctx, store, primary.ID, "refused sibling", "agent", nil)
 	if err != nil {
 		return err
 	}
@@ -870,7 +872,7 @@ func checkCloseAuditQueries(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return fmt.Errorf("create archived sibling project: %w", err)
 	}
-	archivedSibling, err := createFixtureIssue(ctx, store, archivedProject.ID, "archived sibling", "agent", nil)
+	archivedSibling, err := CreateFixtureIssue(ctx, store, archivedProject.ID, "archived sibling", "agent", nil)
 	if err != nil {
 		return err
 	}

@@ -6,14 +6,10 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/commentref"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 const maxCommentDepth = 4
-
-type commentLeaf struct {
-	link  commentref.Link
-	depth int
-}
 
 func compareCommentLinks(a, b commentref.Link) int {
 	return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.UID, b.UID))
@@ -21,7 +17,7 @@ func compareCommentLinks(a, b commentref.Link) int {
 
 // threadOrder nests foreign leaves first, then local replies, each group in time
 // order, keeping roots in input order and retaining malformed cycles once.
-func threadOrder(cs []CommentEntry) []CommentEntry {
+func threadOrder(cs []tuiclient.CommentEntry) []tuiclient.CommentEntry {
 	byUID := make(map[string]int, len(cs))
 	children := make(map[string][]commentref.Link, len(cs))
 	for i, c := range cs {
@@ -55,7 +51,7 @@ func threadOrder(cs []CommentEntry) []CommentEntry {
 	for _, links := range children {
 		slices.SortStableFunc(links, compareCommentLinks)
 	}
-	ordered := make([]CommentEntry, 0, len(cs))
+	ordered := make([]tuiclient.CommentEntry, 0, len(cs))
 	visited := make([]bool, len(cs))
 	var visit func(int, int)
 	visit = func(i, depth int) {
@@ -64,7 +60,7 @@ func threadOrder(cs []CommentEntry) []CommentEntry {
 		}
 		visited[i] = true
 		c, parentIdx := cs[i], len(ordered)
-		c.depth, c.leaves = depth, nil
+		c.Depth, c.Leaves = depth, nil
 		ordered = append(ordered, c)
 		if c.UID == "" {
 			return
@@ -74,7 +70,7 @@ func threadOrder(cs []CommentEntry) []CommentEntry {
 			if child, local := byUID[link.UID]; local {
 				visit(child, childDepth)
 			} else {
-				ordered[parentIdx].leaves = append(ordered[parentIdx].leaves, commentLeaf{link: link, depth: childDepth})
+				ordered[parentIdx].Leaves = append(ordered[parentIdx].Leaves, tuiclient.CommentLeaf{Link: link, Depth: childDepth})
 			}
 		}
 	}

@@ -21,6 +21,7 @@ import (
 
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 func TestRunQuitReportsSessionWhileDeliveryIsStalled(t *testing.T) {
@@ -118,7 +119,7 @@ func TestBoot_ResolvesProject(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"issues": []map[string]any{}})
 		},
 	})
-	c := NewClient(srv.URL, srv.Client())
+	c := tuiclient.NewClient(srv.URL, srv.Client())
 	bi, err := bootResolveScope(t.Context(), c, "/tmp/x")
 	if err != nil {
 		t.Fatal(err)
@@ -140,7 +141,7 @@ func TestBoot_ResolvesProject(t *testing.T) {
 	if sc.homeProjectID != 7 || sc.homeProjectName != "kata" {
 		t.Fatalf("home* not seeded: id=%d name=%q", sc.homeProjectID, sc.homeProjectName)
 	}
-	if _, err := c.ListIssues(t.Context(), sc.projectID, ListFilter{}); err != nil {
+	if _, err := c.ListIssues(t.Context(), sc.projectID, tuiclient.ListFilter{}); err != nil {
 		t.Fatal(err)
 	}
 	if !sawList {
@@ -162,7 +163,7 @@ func TestBoot_EmptyState_NoProjectsRegistered(t *testing.T) {
 			_, _ = w.Write([]byte(`{"projects":[]}`))
 		},
 	})
-	c := NewClient(srv.URL, srv.Client())
+	c := tuiclient.NewClient(srv.URL, srv.Client())
 	bi, err := bootResolveScope(t.Context(), c, "/tmp/empty")
 	if err != nil {
 		t.Fatal(err)
@@ -185,16 +186,16 @@ func TestBoot_NonResolveErrorPropagates(t *testing.T) {
 			_, _ = w.Write([]byte(`{"status":500,"error":{"code":"internal","message":"db down"}}`))
 		},
 	})
-	c := NewClient(srv.URL, srv.Client())
+	c := tuiclient.NewClient(srv.URL, srv.Client())
 	if _, err := bootResolveScope(t.Context(), c, "/tmp/x"); err == nil {
 		t.Fatal("expected error to propagate, got nil")
 	}
 }
 
 type fakeInitialIssueAPI struct {
-	detail       *IssueDetail
+	detail       *tuiclient.IssueDetail
 	err          error
-	projects     []ProjectSummary
+	projects     []tuiclient.ProjectSummary
 	listErr      error
 	listProjects int
 	projectID    int64
@@ -203,21 +204,21 @@ type fakeInitialIssueAPI struct {
 
 func (f *fakeInitialIssueAPI) GetIssueDetail(
 	_ context.Context, projectID int64, ref string,
-) (*IssueDetail, error) {
+) (*tuiclient.IssueDetail, error) {
 	f.projectID = projectID
 	f.ref = ref
 	return f.detail, f.err
 }
 
-func (f *fakeInitialIssueAPI) ListProjects(context.Context) ([]ProjectSummary, error) {
+func (f *fakeInitialIssueAPI) ListProjects(context.Context) ([]tuiclient.ProjectSummary, error) {
 	f.listProjects++
 	return f.projects, f.listErr
 }
 
 func TestResolveInitialIssue_FetchesBareRefInWorkspaceProject(t *testing.T) {
 	api := &fakeInitialIssueAPI{
-		detail: &IssueDetail{
-			Issue: &Issue{
+		detail: &tuiclient.IssueDetail{
+			Issue: &tuiclient.Issue{
 				ProjectID: 7,
 				UID:       "01TEST00000000000000000001",
 				ShortID:   "abc4",
@@ -238,12 +239,12 @@ func TestResolveInitialIssue_FetchesBareRefInWorkspaceProject(t *testing.T) {
 
 func TestResolveInitialIssue_QualifiedRefSelectsNamedProject(t *testing.T) {
 	api := &fakeInitialIssueAPI{
-		projects: []ProjectSummary{
+		projects: []tuiclient.ProjectSummary{
 			{ID: 7, Name: "workspace"},
 			{ID: 9, Name: "other-project", UID: "01TARGETPROJECT000000000000"},
 		},
-		detail: &IssueDetail{
-			Issue: &Issue{
+		detail: &tuiclient.IssueDetail{
+			Issue: &tuiclient.Issue{
 				ProjectID: 9,
 				UID:       "01TEST00000000000000000001",
 				ShortID:   "abc4",
@@ -272,9 +273,9 @@ func TestResolveInitialIssue_QualifiedRefSelectsNamedProject(t *testing.T) {
 
 func TestResolveInitialIssue_QualifiedRefDoesNotRequireWorkspaceScope(t *testing.T) {
 	api := &fakeInitialIssueAPI{
-		projects: []ProjectSummary{{ID: 9, Name: "other-project"}},
-		detail: &IssueDetail{
-			Issue: &Issue{
+		projects: []tuiclient.ProjectSummary{{ID: 9, Name: "other-project"}},
+		detail: &tuiclient.IssueDetail{
+			Issue: &tuiclient.Issue{
 				ProjectID: 9,
 				UID:       "01TEST00000000000000000001",
 				ShortID:   "abc4",
@@ -386,7 +387,7 @@ func TestBootClient_QualifiedRefUsesNamedProjectOverWorkspace(t *testing.T) {
 			})
 		},
 	})
-	client := NewClient(srv.URL, srv.Client())
+	client := tuiclient.NewClient(srv.URL, srv.Client())
 	old := bootDaemonConnectionForTUI
 	bootDaemonConnectionForTUI = func(context.Context, Options) (daemonConnection, error) {
 		return daemonConnection{
@@ -434,7 +435,7 @@ func TestBootClient_ProjectSelectorScopesBareRef(t *testing.T) {
 			})
 		},
 	})
-	client := NewClient(srv.URL, srv.Client())
+	client := tuiclient.NewClient(srv.URL, srv.Client())
 	old := bootDaemonConnectionForTUI
 	bootDaemonConnectionForTUI = func(context.Context, Options) (daemonConnection, error) {
 		return daemonConnection{
@@ -469,7 +470,7 @@ func TestBootClient_WorkspaceSelectorScopesBareRef(t *testing.T) {
 			})
 		},
 	})
-	client := NewClient(srv.URL, srv.Client())
+	client := tuiclient.NewClient(srv.URL, srv.Client())
 	old := bootDaemonConnectionForTUI
 	bootDaemonConnectionForTUI = func(context.Context, Options) (daemonConnection, error) {
 		return daemonConnection{
@@ -508,7 +509,7 @@ func TestBootClient_QualifiedRefWorksFromUnboundWorkspace(t *testing.T) {
 			})
 		},
 	})
-	client := NewClient(srv.URL, srv.Client())
+	client := tuiclient.NewClient(srv.URL, srv.Client())
 	old := bootDaemonConnectionForTUI
 	bootDaemonConnectionForTUI = func(context.Context, Options) (daemonConnection, error) {
 		return daemonConnection{
@@ -636,7 +637,7 @@ func TestBoot_UnresolvedWithProjects_LandsViewProjects(t *testing.T) {
 			]}`))
 		},
 	})
-	c := NewClient(srv.URL, srv.Client())
+	c := tuiclient.NewClient(srv.URL, srv.Client())
 
 	bi, err := bootResolveScope(t.Context(), c, "/tmp/unbound")
 	require.NoError(t, err)
@@ -656,7 +657,7 @@ func TestBootRemoteUnboundPathLandsOnProjects(t *testing.T) {
 			_, _ = w.Write([]byte(`{"projects":[{"id":7,"name":"example-workspace"}]}`))
 		},
 	})
-	c := NewClient(srv.URL, srv.Client())
+	c := tuiclient.NewClient(srv.URL, srv.Client())
 
 	bi, err := bootResolveScopePathFree(t.Context(), c, t.TempDir())
 
@@ -699,14 +700,14 @@ func TestBuildRunModel_SeedsViewProjectsCacheFromBoot(t *testing.T) {
 	bi := bootInit{
 		view:  viewProjects,
 		scope: scope{},
-		projects: []ProjectSummaryWithStats{
+		projects: []tuiclient.ProjectSummaryWithStats{
 			{
 				ID: 7, Name: "kata",
-				Stats: &ProjectStatsSummary{Open: 3, Closed: 1, LastEventAt: &t1},
+				Stats: &tuiclient.ProjectStatsSummary{Open: 3, Closed: 1, LastEventAt: &t1},
 			},
 		},
 	}
-	m := buildRunModel(Options{}, NewClient("http://daemon.example", nil), bi)
+	m := buildRunModel(Options{}, tuiclient.NewClient("http://daemon.example", nil), bi)
 	assert.Equal(t, viewProjects, m.view)
 	assert.Equal(t, "kata", m.projectsByID[7])
 	assert.Equal(t, "kata", m.projectIdentByID[7])
@@ -719,7 +720,7 @@ func TestBuildRunModel_SeedsInitialIssue(t *testing.T) {
 	bi := bootInit{
 		scope: scope{projectID: 7, projectName: "example-project"},
 		view:  viewList,
-		initialIssue: &Issue{
+		initialIssue: &tuiclient.Issue{
 			ProjectID: 7,
 			UID:       "01TEST00000000000000000001",
 			ShortID:   "abc4",
@@ -727,7 +728,7 @@ func TestBuildRunModel_SeedsInitialIssue(t *testing.T) {
 		},
 	}
 
-	m := buildRunModel(Options{InitialIssueRef: "abc4"}, NewClient("http://daemon.example", nil), bi)
+	m := buildRunModel(Options{InitialIssueRef: "abc4"}, tuiclient.NewClient("http://daemon.example", nil), bi)
 
 	assert.Equal(t, viewDetail, m.view)
 	require.NotNil(t, m.detail.issue)
@@ -742,17 +743,17 @@ func TestInitialDetail_InitAddsFourDetailFetches(t *testing.T) {
 		view:  viewList,
 	}
 	directInit := baseInit
-	directInit.initialIssue = &Issue{
+	directInit.initialIssue = &tuiclient.Issue{
 		ProjectID: 7,
 		UID:       "01TEST00000000000000000001",
 		ShortID:   "abc4",
 		Title:     "Target",
 	}
 
-	baseBatch, ok := buildRunModel(Options{}, NewClient("http://daemon.example", nil), baseInit).Init()().(tea.BatchMsg)
+	baseBatch, ok := buildRunModel(Options{}, tuiclient.NewClient("http://daemon.example", nil), baseInit).Init()().(tea.BatchMsg)
 	require.True(t, ok)
 	directBatch, ok := buildRunModel(
-		Options{InitialIssueRef: "abc4"}, NewClient("http://daemon.example", nil), directInit,
+		Options{InitialIssueRef: "abc4"}, tuiclient.NewClient("http://daemon.example", nil), directInit,
 	).Init()().(tea.BatchMsg)
 	require.True(t, ok)
 	require.Len(t, directBatch, len(baseBatch)+1)

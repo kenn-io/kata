@@ -36,6 +36,7 @@ import (
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/telemetry"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 	kataapi "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -103,8 +104,15 @@ func TestLocalEmbeddingsRestart(t *testing.T) {
 	previous := localEmbeddingsInspect
 	localEmbeddingsInspect = func(context.Context, embedlocal.Options) (embedlocal.Status, error) { return embedlocal.Status{}, nil }
 	t.Cleanup(func() { localEmbeddingsInspect = previous })
-	startErr := errors.New("run kata daemon restart")
-	exitErr := errors.New("set KATA_HOME and retry")
+	startErr := errors.New("fork/exec /opt/kata: no such file or directory")
+	dataDir := t.TempDir()
+	logPath := filepath.Join(dataDir, "daemon.log")
+	require.NoError(t, os.WriteFile(logPath, []byte("kata-daemon: restart: request refused\n"), 0o600))
+	// What the restart helper prints when the replacement check fails.
+	exitErr := errors.New("restart failed: exit status 1: kata: restart failed: check replacement startup: " +
+		"exit status 1: kata-daemon: AgentsView usage: off\n" +
+		"kata: parse /home/dana/.kata/config.toml: unknown key(s): timezon; inspect " + logPath + "\n" +
+		"hint: run \"kata daemon restart --help\"")
 	for _, tc := range []struct {
 		name              string
 		callback          bool
@@ -121,7 +129,7 @@ func TestLocalEmbeddingsRestart(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			logs.Reset()
 			calls := 0
-			setup := &localEmbeddingsSetup{job: &api.LocalEmbeddingsJob{State: "restart"}}
+			setup := &localEmbeddingsSetup{dataDir: dataDir, job: &api.LocalEmbeddingsJob{State: "restart"}}
 			if tc.callback {
 				setup.restart = func() error { calls++; return tc.startErr }
 			}
@@ -140,13 +148,12 @@ func TestLocalEmbeddingsRestart(t *testing.T) {
 			require.Equal(t, tc.canRestart, status.CanRestart)
 			require.Equal(t, tc.calls, calls)
 			if tc.startErr != nil || tc.exitErr != nil {
-				require.Equal(t, "The restart helper failed. Check the server logs for details.", status.Job.Error)
-				rawErr := tc.startErr
-				if rawErr == nil {
-					rawErr = tc.exitErr
+				reason, rawErr := "parse /home/dana/.kata/config.toml: unknown key(s): timezon", tc.exitErr
+				if tc.startErr != nil {
+					reason, rawErr = tc.startErr.Error(), tc.startErr
 				}
-				require.Contains(t, logs.String(), rawErr.Error())
-				require.NotContains(t, status.Job.Error, rawErr.Error())
+				require.Equal(t, reason+"; inspect "+logPath, status.Job.Error)
+				require.Contains(t, logs.String(), strings.Split(rawErr.Error(), "\n")[0])
 			}
 		})
 	}
@@ -179,8 +186,8 @@ func TestLocalEmbeddingsSetupSavesUntilManualRestart(t *testing.T) {
 		ready    bool
 	}{
 		{"SQLite", nil, true},
-		{"Postgres without pgvector", testenv.NewPlainPostgresContainer, false},
-		{"Postgres with pgvector", testenv.NewPostgresWithPgvectorContainer, true},
+		{"Postgres without pgvector", pgenv.NewPlainPostgresContainer, false},
+		{"Postgres with pgvector", pgenv.NewPostgresWithPgvectorContainer, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clitest.ClearLocalEmbeddingsEnv(t)

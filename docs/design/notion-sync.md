@@ -224,9 +224,10 @@ interval cannot overwrite a concurrent interval change with a stale value.
 A stale enable returns 409 without overwriting accepted mappings or scheduling. This is no
 schema change. GitHub callers omit it and retain their current behavior.
 
-One project still has at most one external issue source, including disabled
-bindings. A GitHub binding cannot be replaced with Notion, nor can a Notion
-binding be retargeted to a different source. Use another Kata project. `once`
+A project can have one binding per provider, including disabled bindings, so
+Notion can sync alongside other providers. A Notion binding cannot be
+retargeted to a different source; use another Kata project for a second Notion
+source. `once`
 requires an enabled binding. Disable preserves imports, mappings, cursor, and
 history while fencing further writes. Enabled federation spokes are rejected;
 a hub may import and replicate native Kata events to spokes.

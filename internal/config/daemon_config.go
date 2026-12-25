@@ -207,6 +207,8 @@ type EmbeddingsConfig struct {
 	DocumentSuffix string `toml:"document_suffix"`
 	QueryPrefix    string `toml:"query_prefix"`
 	QuerySuffix    string `toml:"query_suffix"`
+	// Comments permits sending live comment bodies to the embedding provider.
+	Comments bool `toml:"comments"`
 	// RequestDimensions sends dims to a provider supporting explicit widths.
 	RequestDimensions bool `toml:"request_dimensions"`
 	// Dims is the expected vector dimensionality. 0 means use the client

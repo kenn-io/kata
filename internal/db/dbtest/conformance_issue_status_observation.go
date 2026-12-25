@@ -15,7 +15,7 @@ import (
 
 func checkIssueStatusObservation(t *testing.T, store db.Storage, backend Backend) error {
 	ctx := t.Context()
-	fixture, err := createIssueFixture(ctx, store, "example-project", "Original title", "worker", nil)
+	fixture, err := CreateIssueFixture(ctx, store, "example-project", "Original title", "worker", nil)
 	require.NoError(t, err)
 	title := "Locally edited title"
 	issue, _, _, err := store.EditIssue(ctx, db.EditIssueParams{IssueID: fixture.Issue.ID, Title: &title, Actor: "worker"})

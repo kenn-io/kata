@@ -12,8 +12,6 @@ export interface BodyDraft {
   titleStart: string
   revision?: number | undefined
   conflict: boolean
-  // True when a save was sending this text; the conflict check reruns on restore.
-  fromWrite: boolean
 }
 
 export interface CommentDraft {
@@ -24,6 +22,46 @@ export interface CommentDraft {
   // The authority generation the text was last edited under.
   fence?: number | undefined
 }
+
+export interface TitleDraft {
+  text: string
+  start: string
+  bodyStart: string
+  revision?: number | undefined
+  conflict: boolean
+}
+
+export interface NoteDraft {
+  text: string
+  reason: string
+  evidenceType: string
+  evidenceValue: string
+  targetIssue: string
+  // The user closed the form, so it waits for them to open it again.
+  dismissed?: boolean | undefined
+}
+
+export interface ChildParent {
+  projectID: number
+  projectUID: string
+  issueUID: string
+}
+
+export interface NewTaskDraft {
+  text: string
+  projectUID?: string | undefined
+  // Set when the text was typed as a subtask.
+  parent?: ChildParent | undefined
+}
+
+// Forms with one unsent value: a title edit, a completion note, and a new task.
+interface Forms {
+  title: TitleDraft
+  note: NoteDraft
+  task: NewTaskDraft
+}
+
+type Kind = 'body' | 'comment' | keyof Forms
 
 interface Entry<T> {
   value: T
@@ -81,10 +119,6 @@ class DraftMap<T> {
   discard(uid: string): void {
     this.entries.delete(uid)
   }
-
-  clear(): void {
-    this.entries.clear()
-  }
 }
 
 type Stored = Record<string, unknown>
@@ -101,8 +135,25 @@ function parse(raw: string): Stored | null {
 
 const replyKinds: unknown[] = Object.values(CommentRequestBodyKind)
 
-function checked(kind: 'body' | 'comment', v: Stored | null): v is Checked {
+function fitsNewTask(v: Stored): boolean {
+  const parent = v.parent as Partial<ChildParent> | undefined
+  return (
+    (v.projectUID === undefined || typeof v.projectUID === 'string') &&
+    (!parent ||
+      (typeof parent.projectID === 'number' &&
+        typeof parent.projectUID === 'string' &&
+        typeof parent.issueUID === 'string'))
+  )
+}
+
+function checked(kind: Kind, v: Stored | null): v is Checked {
   if (!v || typeof v.text !== 'string') return false
+  const strings = (...keys: string[]) => keys.every((key) => typeof v[key] === 'string')
+  const revision = () => v.revision === undefined || typeof v.revision === 'number'
+  if (kind === 'task') return fitsNewTask(v)
+  if (kind === 'note') return strings('reason', 'evidenceType', 'evidenceValue', 'targetIssue')
+  if (kind === 'title')
+    return strings('start', 'bodyStart') && revision() && typeof v.conflict === 'boolean'
   if (kind === 'comment') {
     const r = v.reply as Partial<KataCommentReplyIntent> | undefined
     return !r || (typeof r.replyTo === 'string' && replyKinds.includes(r.kind))
@@ -110,7 +161,7 @@ function checked(kind: 'body' | 'comment', v: Stored | null): v is Checked {
   return (
     typeof v.start === 'string' &&
     typeof v.titleStart === 'string' &&
-    (v.revision === undefined || typeof v.revision === 'number') &&
+    revision() &&
     typeof v.conflict === 'boolean'
   )
 }
@@ -136,24 +187,53 @@ export class TaskDrafts {
 
   constructor(
     private scope: () => string[] = () => [],
-    private loginID: () => string | undefined = () => undefined,
+    private owner: () => string | undefined = () => undefined,
   ) {}
 
+  // Keyed by owner, so another account never reads, overwrites, or discards a draft.
+  private key(kind: Kind, uid: string): string {
+    return draftKey(...this.scope(), this.owner() ?? '', kind, uid)
+  }
+
   sync(kind: 'body' | 'comment', uid: string, value: object | undefined): void {
-    const key = draftKey(...this.scope(), kind, uid)
+    const key = this.key(kind, uid)
     if (value) this.storage.set(key, this.stamp(value))
     else if (!(kind === 'body' ? this.bodies : this.comments).pending(uid))
       this.storage.discard(key)
   }
 
-  private saved(kind: 'body' | 'comment', uid: string, text: string): void {
-    const key = draftKey(...this.scope(), kind, uid)
+  // Returns only to the same owner, like a description or comment.
+  form<K extends keyof Forms>(kind: K, uid = ''): Forms[K] | undefined {
+    return this.stored(kind, uid) as unknown as Forms[K] | undefined
+  }
+
+  // A draft that no longer fits its kind is dropped.
+  private stored(kind: Kind, uid: string): Checked | undefined {
+    const key = this.key(kind, uid)
     const raw = this.storage.get(key)
-    if (raw !== undefined && parse(raw)?.text === text) this.storage.discard(key)
+    if (raw === undefined) return undefined
+    const v = parse(raw)
+    if (checked(kind, v)) return v
+    this.storage.discard(key)
+    return undefined
+  }
+
+  keepForm<K extends keyof Forms>(kind: K, uid: string, value: Forms[K] | undefined): void {
+    const key = this.key(kind, uid)
+    if (value) this.storage.set(key, JSON.stringify(value))
+    else this.storage.discard(key)
+  }
+
+  // Discards what a write sent, unless the text changed meanwhile.
+  saved(kind: Kind, uid: string, text: string): void {
+    const key = this.key(kind, uid)
+    const kept = parse(this.storage.get(key) ?? 'null')?.text
+    // Some forms send their text trimmed.
+    if (typeof kept === 'string' && kept.trim() === text.trim()) this.storage.discard(key)
   }
 
   private stamp(value: object): string {
-    return JSON.stringify({ ...value, login: this.loginID() ?? null, epoch: this.epoch() })
+    return JSON.stringify({ ...value, epoch: this.epoch() })
   }
 
   // Counts session renewals in storage, so a reload still tells which drafts predate one.
@@ -168,24 +248,10 @@ export class TaskDrafts {
   private read(kind: 'body', uid: string): BodyDraft | undefined
   private read(kind: 'comment', uid: string): CommentDraft | undefined
   private read(kind: 'body' | 'comment', uid: string): BodyDraft | CommentDraft | undefined {
-    const key = draftKey(...this.scope(), kind, uid)
-    const raw = this.storage.get(key)
-    if (raw === undefined) return undefined
-    try {
-      const v = JSON.parse(raw) as Stored | null
-      const renewed = !v || v.epoch !== this.epoch()
-      if (
-        !checked(kind, v) ||
-        v.login !== (this.loginID() ?? null) ||
-        (kind === 'body' && renewed)
-      ) {
-        this.storage.discard(key)
-        return undefined
-      }
-      if (kind === 'body') return { ...v, fromWrite: true } as BodyDraft
-      return { text: v.text, reply: v.reply, fence: renewed || v.stale ? -1 : undefined }
-    } catch {
-      return undefined
-    }
+    const v = this.stored(kind, uid)
+    if (!v) return undefined
+    if (kind === 'body') return v as unknown as BodyDraft
+    const renewed = v.epoch !== this.epoch()
+    return { text: v.text, reply: v.reply, fence: renewed || v.stale ? -1 : undefined }
   }
 }

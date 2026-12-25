@@ -9,6 +9,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 func attentionSnapshot(t *testing.T) Model {
@@ -16,12 +17,12 @@ func attentionSnapshot(t *testing.T) Model {
 	m, a := attentionFixture(t)
 	m, cmd := m.transitionToAttention()
 	m = loadAttention(m, cmd)
-	a.rows = append(a.rows, attentionRequest{issue: testIssue("ghi6"), from: "system", teammate: "cron", message: "Weekly review ready"}, attentionRequest{issue: testIssue("jkl7"), from: "sam", teammate: "worker", message: "Please check"})
+	a.rows = append(a.rows, tuiclient.AttentionRequest{Issue: testIssue("ghi6"), From: "system", Teammate: "cron", Message: "Weekly review ready"}, tuiclient.AttentionRequest{Issue: testIssue("jkl7"), From: "sam", Teammate: "worker", Message: "Please check"})
 	m.attention.rows = a.rows
-	m.attention.rows[0].message = strings.Repeat("Please review the retry behavior before the next run. ", 12)
-	m.attention.rows[0].workAttention = "needs-human"
-	m.attention.rows[1].workAttention = "stuck"
-	m.attention.rows[2].workAttention = "ok"
+	m.attention.rows[0].Message = strings.Repeat("Please review the retry behavior before the next run. ", 12)
+	m.attention.rows[0].WorkAttention = "needs-human"
+	m.attention.rows[1].WorkAttention = "stuck"
+	m.attention.rows[2].WorkAttention = "ok"
 	m.attention.skipped = 1
 	return m
 }
@@ -37,7 +38,7 @@ func TestAttentionThemeRoles(t *testing.T) {
 			m := attentionSnapshot(t)
 			applyColorMode(mode, mode == colorDark)
 			// Keep every semantic value off the cursor, then move onto it.
-			m.attention.rows = append(m.attention.rows, attentionRequest{issue: testIssue("mno8")})
+			m.attention.rows = append(m.attention.rows, tuiclient.AttentionRequest{Issue: testIssue("mno8")})
 			m.attention.cursor = 4
 			lines := renderAttentionRows(m.attention, 120, 30)
 			for i, cell := range []struct {
@@ -99,8 +100,8 @@ func TestAttentionColumnsAlignSelectionMarker(t *testing.T) {
 	m.attention.allProjects = false
 	rows := renderAttentionRows(m.attention, m.width, 30)
 
-	selectedID := "#" + m.attention.rows[0].issue.ShortID
-	unselectedID := "#" + m.attention.rows[1].issue.ShortID
+	selectedID := "#" + m.attention.rows[0].Issue.ShortID
+	unselectedID := "#" + m.attention.rows[1].Issue.ShortID
 	selectedLine, unselectedLine := "", ""
 	for _, line := range rows {
 		plain := stripANSI(line)
@@ -113,8 +114,8 @@ func TestAttentionColumnsAlignSelectionMarker(t *testing.T) {
 	}
 	require.NotEmpty(t, selectedLine)
 	require.NotEmpty(t, unselectedLine)
-	selectedCells := []string{selectedID, m.attention.rows[0].issue.Title, "sam", "needs-human"}
-	unselectedCells := []string{unselectedID, m.attention.rows[1].issue.Title, "system", "stuck"}
+	selectedCells := []string{selectedID, m.attention.rows[0].Issue.Title, "sam", "needs-human"}
+	unselectedCells := []string{unselectedID, m.attention.rows[1].Issue.Title, "system", "stuck"}
 	for i := range selectedCells {
 		selectedIndex := strings.Index(selectedLine, selectedCells[i])
 		unselectedIndex := strings.Index(unselectedLine, unselectedCells[i])
@@ -141,7 +142,7 @@ func TestSnapshot_Attention_Error(t *testing.T) {
 func TestAttentionRenderBounds(t *testing.T) {
 	defer snapshotInit(t)()
 	m := attentionSnapshot(t)
-	m.attention.rows[0].message = "\x1b[2J" + strings.Repeat("review ", 300)
+	m.attention.rows[0].Message = "\x1b[2J" + strings.Repeat("review ", 300)
 	for _, size := range [][2]int{{120, 40}, {80, 24}, {80, 8}} {
 		m.width, m.height = size[0], size[1]
 		out := renderAttention(m)
@@ -169,7 +170,7 @@ func TestAttentionRenderBounds(t *testing.T) {
 func TestAttentionMessageTabs(t *testing.T) {
 	defer snapshotInit(t)()
 	m := attentionSnapshot(t)
-	m.attention.rows[0].message = "Review\tthis\trequest"
+	m.attention.rows[0].Message = "Review\tthis\trequest"
 	out := renderAttention(m)
 	require.NotContains(t, out, "\t")
 	require.Contains(t, stripANSI(out), "Review    this    request")
@@ -247,9 +248,9 @@ func TestAttentionFullWidthBandsAndPlainCells(t *testing.T) {
 		for _, width := range []int{80, 120} {
 			t.Run(fmt.Sprintf("%s/%d", theme.name, width), func(t *testing.T) {
 				m := attentionSnapshot(t)
-				m.attention.rows[0].from = "casey"
-				m.attention.rows[1].from = "system"
-				m.attention.rows[1].teammate = "cron"
+				m.attention.rows[0].From = "casey"
+				m.attention.rows[1].From = "system"
+				m.attention.rows[1].Teammate = "cron"
 				applyColorMode(theme.mode, theme.mode == colorDark)
 				for cursor := range m.attention.rows {
 					m.attention.cursor = cursor
@@ -270,9 +271,9 @@ func TestAttentionFullWidthBandsAndPlainCells(t *testing.T) {
 							require.Equal(t, expected.background, cell.background, "row %d column %d must retain its band", i, x)
 							require.Equal(t, expected.reverse, cell.reverse, "row %d column %d must retain reverse selection", i, x)
 							if x < attentionStart || x >= titleStart {
-								require.Empty(t, cell.foreground, "attention %q must not color row %d column %d", m.attention.rows[i].workAttention, i, x)
-								require.False(t, cell.faint, "attention %q must not dim row %d column %d", m.attention.rows[i].workAttention, i, x)
-								require.False(t, cell.bold, "attention %q must not bold row %d column %d", m.attention.rows[i].workAttention, i, x)
+								require.Empty(t, cell.foreground, "attention %q must not color row %d column %d", m.attention.rows[i].WorkAttention, i, x)
+								require.False(t, cell.faint, "attention %q must not dim row %d column %d", m.attention.rows[i].WorkAttention, i, x)
+								require.False(t, cell.bold, "attention %q must not bold row %d column %d", m.attention.rows[i].WorkAttention, i, x)
 							}
 						}
 					}

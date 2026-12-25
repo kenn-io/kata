@@ -8,8 +8,8 @@ import (
 	"os/exec"
 	"strings"
 
-	"go.kenn.io/kata/internal/processtree"
 	"go.kenn.io/kit/consolewindow"
+	"go.kenn.io/kit/processtree"
 )
 
 // Exchange runs a trusted, configured executable with explicit arguments, not a

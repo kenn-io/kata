@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -18,7 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
-	clientpkg "go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 const newAttachmentID = "01KATTACH0000000000000AAAA"
@@ -30,7 +29,7 @@ func enterPath(t *testing.T, m Model, key rune, path string) (Model, tea.Cmd) {
 	return updateModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
 }
 
-func uploadServer(t *testing.T, rec *recorder) *Client {
+func uploadServer(t *testing.T, rec *recorder) *tuiclient.Client {
 	t.Helper()
 	return newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		rec.record(r)
@@ -56,7 +55,7 @@ func TestAttachmentActionsReachTheDaemonThroughTheUndoClient(t *testing.T) {
 	require.NoError(t, os.WriteFile(src, []byte("hello"), 0o600))
 
 	t.Run("upload clears undo history", func(t *testing.T) {
-		m := seed(attachmentModel(t, c, 2048, true, AuthInfo{}))
+		m := seed(attachmentModel(t, c, 2048, true, tuiclient.AuthInfo{}))
 		_, isUndo := m.api.(*undoClient)
 		require.True(t, isUndo, "tests run the production client chain")
 		m, cmd := enterPath(t, m, 'U', src)
@@ -66,7 +65,7 @@ func TestAttachmentActionsReachTheDaemonThroughTheUndoClient(t *testing.T) {
 		assert.Empty(t, m.api.(*undoClient).pending, "the write's attempt is completed")
 	})
 	t.Run("unlink clears undo history", func(t *testing.T) {
-		m := seed(attachmentModel(t, c, 2048, true, AuthInfo{}))
+		m := seed(attachmentModel(t, c, 2048, true, tuiclient.AuthInfo{}))
 		m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyTab})
 		m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyDelete})
 		m, cmd := updateModel(m, keyRune('y'))
@@ -75,7 +74,7 @@ func TestAttachmentActionsReachTheDaemonThroughTheUndoClient(t *testing.T) {
 		assert.Empty(t, m.undoHistory.entries)
 	})
 	t.Run("save keeps undo history", func(t *testing.T) {
-		m := seed(attachmentModel(t, c, 2048, true, AuthInfo{}))
+		m := seed(attachmentModel(t, c, 2048, true, tuiclient.AuthInfo{}))
 		m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyTab})
 		m, cmd := enterPath(t, m, 'w', filepath.Join(t.TempDir(), "saved"))
 		m = runTransfer(t, m, cmd)
@@ -86,7 +85,7 @@ func TestAttachmentActionsReachTheDaemonThroughTheUndoClient(t *testing.T) {
 
 // stallingSaveServer streams a few bytes of a larger attachment, then holds the
 // response open until the client gives up.
-func stallingSaveServer(t *testing.T, started chan<- struct{}) *Client {
+func stallingSaveServer(t *testing.T, started chan<- struct{}) *tuiclient.Client {
 	t.Helper()
 	return newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("part"))
@@ -102,7 +101,7 @@ func stallingSaveServer(t *testing.T, started chan<- struct{}) *Client {
 func startStalledSave(t *testing.T) (m Model, dir string, finished <-chan tea.Msg) {
 	t.Helper()
 	started := make(chan struct{}, 1)
-	m = attachmentModel(t, stallingSaveServer(t, started), 2048, true, AuthInfo{})
+	m = attachmentModel(t, stallingSaveServer(t, started), 2048, true, tuiclient.AuthInfo{})
 	m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyTab})
 	dir = t.TempDir()
 	m, cmd := enterPath(t, m, 'w', filepath.Join(dir, "saved"))
@@ -177,7 +176,7 @@ func TestQuitKeysStayReachableDuringARunningTransfer(t *testing.T) {
 
 // stallingUploadServer reads the whole upload body, then holds the response
 // open until the client gives up, as a daemon still finishing its write does.
-func stallingUploadServer(t *testing.T, started chan<- struct{}) *Client {
+func stallingUploadServer(t *testing.T, started chan<- struct{}) *tuiclient.Client {
 	t.Helper()
 	return newTestClient(t, func(_ http.ResponseWriter, r *http.Request) {
 		_, _ = io.Copy(io.Discard, r.Body)
@@ -194,7 +193,7 @@ func stallingUploadServer(t *testing.T, started chan<- struct{}) *Client {
 func startStalledUpload(t *testing.T) (m Model, finished <-chan tea.Msg) {
 	t.Helper()
 	started := make(chan struct{}, 1)
-	m = attachmentModel(t, stallingUploadServer(t, started), 2048, true, AuthInfo{})
+	m = attachmentModel(t, stallingUploadServer(t, started), 2048, true, tuiclient.AuthInfo{})
 	m.undoHistory.entries = []undoEntry{{id: 1, uid: "01TEST-abc4"}}
 	src := filepath.Join(t.TempDir(), "notes.txt")
 	require.NoError(t, os.WriteFile(src, []byte("hello"), 0o600))
@@ -314,7 +313,7 @@ func TestEscAfterAnUploadBodyWasSentReportsAnUnknownOutcome(t *testing.T) {
 func TestTransferResultThatBeatsTheCancelStillReports(t *testing.T) {
 	t.Run("upload success shows status and refetches", func(t *testing.T) {
 		rec := &recorder{}
-		m := attachmentModel(t, uploadServer(t, rec), 2048, true, AuthInfo{})
+		m := attachmentModel(t, uploadServer(t, rec), 2048, true, tuiclient.AuthInfo{})
 		src := filepath.Join(t.TempDir(), "notes.txt")
 		require.NoError(t, os.WriteFile(src, []byte("hello"), 0o600))
 		m, cmd := enterPath(t, m, 'U', src)
@@ -331,7 +330,7 @@ func TestTransferResultThatBeatsTheCancelStillReports(t *testing.T) {
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			respondJSON(t, w, map[string]any{"status": 413, "error": map[string]any{"code": "attachment_too_large", "message": "too big"}})
 		})
-		m := attachmentModel(t, c, 2048, true, AuthInfo{})
+		m := attachmentModel(t, c, 2048, true, tuiclient.AuthInfo{})
 		src := filepath.Join(t.TempDir(), "notes.txt")
 		require.NoError(t, os.WriteFile(src, []byte("hello"), 0o600))
 		m, cmd := enterPath(t, m, 'U', src)
@@ -352,7 +351,7 @@ func TestUploadUndoHistoryByWhereItFailed(t *testing.T) {
 	}
 	t.Run("a missing file sends nothing and keeps the history", func(t *testing.T) {
 		rec := &recorder{}
-		m := seed(attachmentModel(t, uploadServer(t, rec), 2048, true, AuthInfo{}))
+		m := seed(attachmentModel(t, uploadServer(t, rec), 2048, true, tuiclient.AuthInfo{}))
 		m, cmd := enterPath(t, m, 'U', filepath.Join(t.TempDir(), "missing.txt"))
 		m = runTransfer(t, m, cmd)
 
@@ -367,7 +366,7 @@ func TestUploadUndoHistoryByWhereItFailed(t *testing.T) {
 			w.WriteHeader(http.StatusInternalServerError)
 			respondJSON(t, w, map[string]any{"status": 500, "error": map[string]any{"code": "internal", "message": "boom"}})
 		})
-		m := seed(attachmentModel(t, c, 2048, true, AuthInfo{}))
+		m := seed(attachmentModel(t, c, 2048, true, tuiclient.AuthInfo{}))
 		src := filepath.Join(t.TempDir(), "notes.txt")
 		require.NoError(t, os.WriteFile(src, []byte("hello"), 0o600))
 		m, cmd := enterPath(t, m, 'U', src)
@@ -379,7 +378,7 @@ func TestUploadUndoHistoryByWhereItFailed(t *testing.T) {
 }
 
 func TestSavePromptShrinksALongNameBeforeTheTypedPath(t *testing.T) {
-	m := attachmentModel(t, nil, 2048, true, AuthInfo{})
+	m := attachmentModel(t, nil, 2048, true, tuiclient.AuthInfo{})
 	issue := listedAttachmentsIssue(t, 2048)
 	long := strings.Repeat("n", 200) + ".pdf"
 	issue.Metadata.Attachments["attachment."+logAttachmentID] = []byte(
@@ -410,7 +409,7 @@ func TestSavingPromptHintsAtEscAndShowsCancelling(t *testing.T) {
 // heldCleanupAPI is a client whose save writes a temp file beside dest, then
 // on cancellation holds its cleanup until the test releases it.
 type heldCleanupAPI struct {
-	*Client
+	*tuiclient.Client
 	started chan struct{}
 	release chan struct{}
 }
@@ -435,7 +434,7 @@ func TestTransferTrackerShutdownWaitsForCleanup(t *testing.T) {
 		defer cancelLife()
 		tracker := newTransferTracker(lifeCtx)
 		api := heldCleanupAPI{started: make(chan struct{}), release: make(chan struct{})}
-		m := attachmentModel(t, api, 2048, true, AuthInfo{})
+		m := attachmentModel(t, api, 2048, true, tuiclient.AuthInfo{})
 		m.transfers = tracker
 		m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyTab})
 		dir := t.TempDir()
@@ -478,7 +477,7 @@ func TestTransferTrackerShutdownWaitsForCleanup(t *testing.T) {
 }
 
 func TestAttachmentRowStaysOnOneLineWhenMediaTypeHasNewline(t *testing.T) {
-	m := attachmentModel(t, nil, 2048, true, AuthInfo{})
+	m := attachmentModel(t, nil, 2048, true, tuiclient.AuthInfo{})
 	issue := listedAttachmentsIssue(t, 2048)
 	issue.Metadata.Attachments["attachment."+logAttachmentID] = []byte(
 		`{"name":"run.log","media_type":"text/\nplain","size":12,"docbank_version":"` + attachmentVersion + `"}`)
@@ -491,82 +490,11 @@ func TestAttachmentRowStaysOnOneLineWhenMediaTypeHasNewline(t *testing.T) {
 	assert.Contains(t, second, "report.pdf", "the next row follows at the next line")
 }
 
-func TestUploadRequiresA2xxResponseNamingTheAttachment(t *testing.T) {
-	src := filepath.Join(t.TempDir(), "notes.txt")
-	require.NoError(t, os.WriteFile(src, []byte("hello"), 0o600))
-	tests := []struct {
-		name    string
-		handler http.HandlerFunc
-		wantErr string
-	}{
-		{"redirect", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusSeeOther) }, "303"},
-		{"empty body", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{}`)) }, "no attachment"},
-		{"not json", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`ok`)) }, "decode"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := newTestClient(t, tt.handler)
-			_, err := c.UploadAttachment(t.Context(), 7, "abc4", "tester", src)
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), tt.wantErr)
-		})
-	}
-}
-
-func recoveryClient(t *testing.T, refreshed *atomic.Bool, recovered http.RoundTripper) *Client {
-	t.Helper()
-	logPath := filepath.Join(t.TempDir(), "tui.log")
-	c := NewClient(clientpkg.UnixBase, &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
-		return nil, errors.New("dial unix /tmp/missing.sock: connect: no such file or directory")
-	})})
-	c.tuiClientLogPath = func() (string, error) { return logPath, nil }
-	c.setLocalHTTPClientRefresh(func(context.Context) (*http.Client, error) {
-		refreshed.Store(true)
-		return &http.Client{Timeout: time.Second, Transport: recovered}, nil
-	})
-	return c
-}
-
-func TestSaveRecoversFromALocalDaemonRestart(t *testing.T) {
-	var refreshed atomic.Bool
-	c := recoveryClient(t, &refreshed, roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		assert.Equal(t, http.MethodGet, r.Method)
-		resp := jsonResponse(t, nil)
-		resp.Body = http.NoBody
-		return resp, nil
-	}))
-	dest := filepath.Join(t.TempDir(), "saved")
-
-	err := c.SaveAttachment(t.Context(), 7, "abc4", logAttachmentID, 0, dest)
-
-	require.NoError(t, err)
-	assert.True(t, refreshed.Load(), "the local client is refreshed and the GET replayed")
-	assert.FileExists(t, dest)
-}
-
-func TestUploadNeitherReplaysNorLeaksItsQueryOnTransportFailure(t *testing.T) {
-	var refreshed atomic.Bool
-	c := recoveryClient(t, &refreshed, roundTripFunc(func(*http.Request) (*http.Response, error) {
-		t.Error("an upload body must not be replayed")
-		return nil, errors.New("unreachable")
-	}))
-	src := filepath.Join(t.TempDir(), "secret-name.txt")
-	require.NoError(t, os.WriteFile(src, []byte("hello"), 0o600))
-
-	_, err := c.UploadAttachment(t.Context(), 7, "abc4", "tester-actor", src)
-
-	require.Error(t, err)
-	assert.True(t, refreshed.Load())
-	assert.Contains(t, err.Error(), "local kata daemon connection failed")
-	assert.NotContains(t, err.Error(), "secret-name")
-	assert.NotContains(t, err.Error(), "tester-actor")
-}
-
 func TestAttachmentCursorFollowsTheAttachmentAcrossRefetch(t *testing.T) {
-	m := attachmentModel(t, nil, 2048, true, AuthInfo{})
+	m := attachmentModel(t, nil, 2048, true, tuiclient.AuthInfo{})
 	m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyTab})
 	m, _ = updateModel(m, keyRune('j'))
-	require.Equal(t, "report.pdf", func() string { r, _ := m.detail.focusedAttachment(); return r.ref.Name }())
+	require.Equal(t, "report.pdf", func() string { r, _ := m.detail.focusedAttachment(); return r.Ref.Name }())
 
 	grown := listedAttachmentsIssue(t, 2048)
 	grown.Metadata.Attachments["attachment."+newAttachmentID] = []byte(
@@ -575,16 +503,16 @@ func TestAttachmentCursorFollowsTheAttachmentAcrossRefetch(t *testing.T) {
 
 	row, ok := m.detail.focusedAttachment()
 	require.True(t, ok)
-	assert.Equal(t, "report.pdf", row.ref.Name, "an earlier row appearing does not move the selection")
+	assert.Equal(t, "report.pdf", row.Ref.Name, "an earlier row appearing does not move the selection")
 
 	m, _ = updateModel(m, keyRune('w'))
 	assert.Contains(t, m.input.title, "report.pdf", "the save prompt names the file")
 }
 
 func TestSearchCancelRestoresTheAttachmentCursor(t *testing.T) {
-	m := attachmentModel(t, NewClient("http://daemon.example", nil), 2048, true, AuthInfo{})
+	m := attachmentModel(t, tuiclient.NewClient("http://daemon.example", nil), 2048, true, tuiclient.AuthInfo{})
 	m.scope = scope{projectID: 7, projectName: "kata"}
-	m.list.issues = []Issue{*m.detail.issue}
+	m.list.issues = []tuiclient.Issue{*m.detail.issue}
 	m.list.cursor = 0
 	m.list.selectedUID = m.detail.issue.UID
 	m.list.selectedProjectID = 7
@@ -601,8 +529,8 @@ func TestSearchCancelRestoresTheAttachmentCursor(t *testing.T) {
 }
 
 func TestTabVisitsAttachmentsBeforeChildrenWithoutActivity(t *testing.T) {
-	m := attachmentModel(t, nil, 2048, true, AuthInfo{})
-	m.detail.children = []Issue{{ProjectID: 7, UID: "01TEST-ccc3", ShortID: "ccc3", Title: "child", Status: "open"}}
+	m := attachmentModel(t, nil, 2048, true, tuiclient.AuthInfo{})
+	m.detail.children = []tuiclient.Issue{{ProjectID: 7, UID: "01TEST-ccc3", ShortID: "ccc3", Title: "child", Status: "open"}}
 	require.False(t, m.detail.hasActivity())
 
 	m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyTab})
@@ -612,7 +540,7 @@ func TestTabVisitsAttachmentsBeforeChildrenWithoutActivity(t *testing.T) {
 }
 
 func TestUnlinkConfirmClosesWhenPermissionIsLost(t *testing.T) {
-	readOnlyScoped := AuthInfo{
+	readOnlyScoped := tuiclient.AuthInfo{
 		Kind:           "db_token",
 		Scope:          &api.TokenScopeOut{Kind: "issue_subtree", ProjectUID: "01HZNQ7VFPK1XGD8R5MABCD4EX", RootIssueUID: "01HZNQ7VFPK1XGD8R5MABCD5YZ"},
 		AllowedActions: []string{"issue.read"},
@@ -622,7 +550,7 @@ func TestUnlinkConfirmClosesWhenPermissionIsLost(t *testing.T) {
 			rec.record(r)
 			respondJSON(t, w, map[string]any{"changed": true})
 		})
-		m := attachmentModel(t, c, 2048, true, AuthInfo{})
+		m := attachmentModel(t, c, 2048, true, tuiclient.AuthInfo{})
 		m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyTab})
 		m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyDelete})
 		require.Equal(t, modalUnlinkAttachment, m.modal)
@@ -652,7 +580,7 @@ func TestUnlinkConfirmClosesWhenPermissionIsLost(t *testing.T) {
 	})
 	t.Run("daemon switch", func(t *testing.T) {
 		m := open(t, &recorder{})
-		m, _ = m.installDaemonConnection(daemonConnection{api: NewClient("http://other.example", nil)})
+		m, _ = m.installDaemonConnection(daemonConnection{api: tuiclient.NewClient("http://other.example", nil)})
 		assert.Nil(t, m.unlinkPrompt)
 		assert.Equal(t, modalNone, m.modal)
 	})
@@ -660,17 +588,17 @@ func TestUnlinkConfirmClosesWhenPermissionIsLost(t *testing.T) {
 
 func TestAttachmentsSectionDisappearsWhenCapabilityTurnsOff(t *testing.T) {
 	t.Run("daemon switch", func(t *testing.T) {
-		m := attachmentModel(t, nil, 2048, true, AuthInfo{})
+		m := attachmentModel(t, nil, 2048, true, tuiclient.AuthInfo{})
 		require.Contains(t, stripANSI(m.detail.View(100, 30, m.chrome())), "Attachments")
 		issue := listedAttachmentsIssue(t, 2048)
-		m, _ = m.installDaemonConnection(daemonConnection{api: NewClient("http://other.example", nil)})
+		m, _ = m.installDaemonConnection(daemonConnection{api: tuiclient.NewClient("http://other.example", nil)})
 		m.detail.issue = &issue
 		m, _ = updateModel(m, tea.WindowSizeMsg{Width: 100, Height: 30})
 		assert.False(t, m.detail.attachmentsEnabled)
 		assert.NotContains(t, stripANSI(m.detail.View(100, 30, m.chrome())), "Attachments")
 	})
 	t.Run("capability error", func(t *testing.T) {
-		m := attachmentModel(t, nil, 2048, true, AuthInfo{})
+		m := attachmentModel(t, nil, 2048, true, tuiclient.AuthInfo{})
 		m, _ = updateModel(m, authCapabilitiesMsg{connGen: m.connGen, err: errors.New("daemon unavailable")})
 		assert.False(t, m.detail.attachmentsEnabled)
 		assert.NotContains(t, stripANSI(m.detail.View(100, 30, m.chrome())), "Attachments")
@@ -685,7 +613,7 @@ func TestAttachmentPromptPathForms(t *testing.T) {
 	upload := func(t *testing.T, path string) (Model, *recorder) {
 		t.Helper()
 		rec := &recorder{}
-		m := attachmentModel(t, uploadServer(t, rec), 2048, true, AuthInfo{})
+		m := attachmentModel(t, uploadServer(t, rec), 2048, true, tuiclient.AuthInfo{})
 		m, cmd := enterPath(t, m, 'U', path)
 		if cmd == nil {
 			return m, rec
@@ -734,7 +662,7 @@ func TestUnlinkRevisionConflictShowsOnTheStatusLine(t *testing.T) {
 		w.WriteHeader(http.StatusPreconditionFailed)
 		respondJSON(t, w, map[string]any{"status": 412, "error": map[string]any{"code": "revision_conflict", "message": "issue changed"}})
 	})
-	m := attachmentModel(t, c, 2048, true, AuthInfo{})
+	m := attachmentModel(t, c, 2048, true, tuiclient.AuthInfo{})
 	m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyTab})
 	m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyDelete})
 	m, cmd := updateModel(m, keyRune('y'))
@@ -754,7 +682,7 @@ func TestUploadKeyRetriesCapabilityDiscoveryWhenUnknown(t *testing.T) {
 			"web_ui_capabilities": map[string]any{"attachments": true, "writable": true, "updates": "sse", "actor_policy": "x"},
 		})
 	})
-	m := attachmentModel(t, c, 2048, false, AuthInfo{})
+	m := attachmentModel(t, c, 2048, false, tuiclient.AuthInfo{})
 	// Simulate a timed-out startup capability probe: capabilities are required
 	// but not yet known.
 	m, _ = updateModel(m, authCapabilitiesMsg{connGen: m.connGen, err: errors.New("timeout")})

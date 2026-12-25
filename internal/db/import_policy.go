@@ -48,7 +48,7 @@ func ValidateImportBatch(params ImportBatchParams) error {
 		if item.Status == "closed" && item.ClosedAt == nil {
 			return fmt.Errorf("%w: closed issues require closed_at", ErrImportValidation)
 		}
-		if item.ClosedReason != nil && !validImportClosedReason(*item.ClosedReason) {
+		if item.ClosedReason != nil && !ValidClosedReason(*item.ClosedReason) {
 			return fmt.Errorf("%w: closed_reason must be one of done, wontfix, duplicate, superseded, audit-no-change", ErrImportValidation)
 		}
 		if item.Priority != nil && (*item.Priority < 0 || *item.Priority > 4) {
@@ -82,33 +82,72 @@ func ValidateImportBatch(params ImportBatchParams) error {
 		if _, ok := seenItems[externalID]; !ok || observation.Version.IsZero() {
 			return fmt.Errorf("%w: status observation acknowledgement requires a matching import item", ErrImportValidation)
 		}
-		if params.ManageStatusSeparately {
+		if params.ManageStatusSeparately && !params.isTickTickImport() {
 			return fmt.Errorf("%w: separately managed status cannot be acknowledged by an import", ErrImportValidation)
 		}
 	}
 	return nil
 }
 
-// IsNewImportStatusObservation reports whether incoming advances the durable
-// provider observation. Replaying the same raw value is idempotent even when
-// a retry has a later local observation timestamp.
-func IsNewImportStatusObservation(current *IssueStatusObservation, incoming IssueStatusObservation) (bool, error) {
-	if incoming.Version.IsZero() {
-		return false, fmt.Errorf("%w: status observation timestamp is required", ErrImportValidation)
+func (p ImportBatchParams) isTickTickImport() bool {
+	if p.IssueSyncGuard != nil {
+		return p.IssueSyncGuard.Provider == "ticktick"
 	}
+	return strings.HasPrefix(p.Source, "ticktick:")
+}
+
+// ImportStatusPlan specifies whether to save a provider observation, apply its status, or clear the issue's close details.
+type ImportStatusPlan struct {
+	Save       bool
+	Apply      bool
+	ClearClose bool
+}
+
+// PlanImportStatusObservation separates recording provider state from applying
+// a workflow change. TickTick status reads can share a millisecond with the
+// following content import, which alone owns the occurrence suffix.
+func (p ImportBatchParams) PlanImportStatusObservation(current, incoming *IssueStatusObservation) (plan ImportStatusPlan, err error) {
 	if current == nil {
-		return true, nil
+		if p.ManageStatusSeparately {
+			// Only the status pass can acknowledge the initial completion.
+			raw := ""
+			if incoming.Raw != nil {
+				if i := strings.IndexByte(*incoming.Raw, '#'); i >= 0 {
+					raw = (*incoming.Raw)[i:]
+				}
+			}
+			incoming.Raw = &raw
+			return ImportStatusPlan{Save: true}, nil
+		}
+		return ImportStatusPlan{Save: true, Apply: true}, nil
 	}
-	if equalImportOptionalString(current.Raw, incoming.Raw) {
-		return false, nil
+	if equalImportOptionalString(current.Raw, incoming.Raw) || incoming.Version.Before(current.Version) {
+		return plan, nil
 	}
-	if incoming.Version.Before(current.Version) {
-		return false, nil
+	if p.isTickTickImport() && current.Raw != nil && incoming.Raw != nil {
+		before, oldDate, _ := strings.Cut(*current.Raw, "#")
+		after, date, hasDate := strings.Cut(*incoming.Raw, "#")
+		status, _, _ := strings.Cut(after, "@")
+		rollover := oldDate != "" && date != "" && oldDate != date && status == "0"
+		if p.ManageStatusSeparately && !rollover {
+			// A content fetch must not acknowledge a completion the status
+			// pass missed: a later switch to one-way still needs to apply it.
+			raw := before
+			if hasDate {
+				raw += "#" + date
+			}
+			incoming.Raw = &raw
+			return ImportStatusPlan{Save: raw != *current.Raw}, nil
+		}
+		if before == after || rollover {
+			// Learning or forgetting a date doesn't identify a new occurrence.
+			return ImportStatusPlan{Save: true, Apply: rollover, ClearClose: rollover}, nil
+		}
 	}
 	if incoming.Version.Equal(current.Version) {
-		return false, fmt.Errorf("%w: status observation changed at the same timestamp", ErrImportValidation)
+		return plan, fmt.Errorf("%w: status observation changed at the same timestamp", ErrImportValidation)
 	}
-	return true, nil
+	return ImportStatusPlan{Save: true, Apply: true}, nil
 }
 
 // ImportKeepsNativeWorkflow reports whether an import with a status
@@ -494,19 +533,40 @@ func ImportSourceCurrent(previous *time.Time, updated time.Time) bool {
 // ImportLinkCanPrune limits an unchanged Beads issue to replacing the blockers
 // older imports made from other dependency types. The importer can't add every
 // link an unchanged issue gained, so removing more would lose relationships.
+// Beads records a dependency on the issue that waits, so an outdated copy of
+// that issue cannot end it, even when the blocker is newer.
 // peer returns a batch item and whether this export is current for it.
 func ImportLinkCanPrune(source string, newer bool, issueID, linkID string, peer func(string) (ImportItem, bool)) bool {
-	if source != "beads" || newer {
+	if source != "beads" {
 		return true
 	}
-	target, ok := strings.CutPrefix(linkID, issueID+":blocks:")
-	if !ok {
-		return false
+	target, blocks := strings.CutPrefix(linkID, issueID+":blocks:")
+	if !blocks {
+		return newer
 	}
 	item, current := peer(target)
+	if newer {
+		return current || item.ExternalID == ""
+	}
 	return current && slices.ContainsFunc(item.Links, func(link ImportLink) bool {
 		return link.Type != "blocks" && link.TargetExternalID == issueID
 	})
+}
+
+// ImportRelatedLinkHeir returns the batch item that still lists a relation which
+// issueID dropped, and its identity for the link. Both issues can list the same
+// relation, but only one of them owns the stored link.
+func ImportRelatedLinkHeir(issueID, linkID string, peer func(string) (ImportItem, bool)) (heir, heirLinkID string, ok bool) {
+	target, related := strings.CutPrefix(linkID, issueID+":related:")
+	if !related {
+		return "", "", false
+	}
+	item, _ := peer(target)
+	link := ImportLink{Type: "related", TargetExternalID: issueID}
+	if !slices.Contains(item.Links, link) {
+		return "", "", false
+	}
+	return target, ImportLinkExternalID(target, link), true
 }
 
 // ImportLinkReconcileFilter selects link types eligible for this import pass.
@@ -557,7 +617,11 @@ func SameImportTimestamp(left, right time.Time) bool {
 	return left.UTC().Format(EventTimestampFormat) == right.UTC().Format(EventTimestampFormat)
 }
 
-func validImportClosedReason(reason string) bool {
+// InvalidClosedReasonMessage lists the reasons accepted by ValidClosedReason.
+const InvalidClosedReasonMessage = "reason must be one of done, wontfix, duplicate, superseded, or audit-no-change"
+
+// ValidClosedReason reports whether reason identifies a supported issue closure.
+func ValidClosedReason(reason string) bool {
 	switch reason {
 	case "done", "wontfix", "duplicate", "superseded", "audit-no-change":
 		return true

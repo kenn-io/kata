@@ -151,8 +151,9 @@ An account token cannot mint a legacy enrollment that would outlive its authorit
 [the direct-spoke setup](../operations/federation.md#hub-setup).
 
 Adopting an existing project is a current-state cutover, not a history merge. It preserves
-current issues, comments, labels and links through fresh snapshot events and replaces the
-pre-adoption event timeline. A direct-spoke enrollment's historical-author permission spans the
+current issues, comments, labels and links through fresh snapshot events that replace the
+pre-adoption event timeline, except for closing records. Those stay on the spoke and are sent
+to the hub on sync. A direct-spoke enrollment's historical-author permission spans the
 entire initial baseline, including retries, and is consumed only after its terminal chunk
 commits. Negotiated relay adoption accepts links within the same group and root authority. Export the old timeline before
 adoption when it is needed for audit. The
@@ -680,9 +681,17 @@ JSON-pointer paths and resolves each leaf as an LWW register. Deletion keys off
 **structural absence, never off JSON `null`**: a path present in `from` but
 absent in `to` is a tombstone (covering the whole subtree if it was an object),
 while a leaf whose value is `null` in `to` is a real null value and is preserved.
-Arrays are atomic leaves, with no element-level array CRDT, so a checklist is
-replaced wholesale. The only place `null` acts as a marker is the top-level
-"clear this key" convention, which surfaces as structural absence anyway.
+Arrays are atomic leaves, except an issue's `checklist`, which merges by item ID:
+concurrent additions are kept, edits to one item merge by field, and a stale edit
+cannot restore a removed item. A reorder is kept only when nothing else changed
+the list first. A checklist with missing or duplicate item IDs is replaced
+wholesale. A change merges this way only when its diff entry says
+`"merge":"item_id"`. Changes recorded before upgrading carry no mark and still
+replace the whole list. Older builds ignore the mark and replace every checklist
+wholesale, so copies on mixed versions can disagree until the older one is
+upgraded and then receives a later change to that task. The only place `null`
+acts as a marker is the top-level "clear this key" convention, which surfaces as
+structural absence anyway.
 
 ### Why Leases Are Optional Coordination, Not An Edit Gate
 
@@ -729,7 +738,7 @@ authority. Moves across different hubs, paused bindings, and mixed
 local/federated projects remain unsupported. Source leave and archive refuse
 known pending moves until the destination acknowledges them, retaining the
 source credential needed for delivery. Deferred work includes
-element-level array CRDTs for metadata,
+element-level merging of metadata arrays other than `checklist`,
 HLC skew-guard thresholds, a snapshot fast-path for very large projects, and
 starting or changing recurrences from spokes.
 

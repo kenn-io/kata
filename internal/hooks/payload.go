@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/kit/textcut"
+
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -162,7 +164,7 @@ func marshalWithFallback(env map[string]any) ([]byte, bool) {
 
 // truncStringField puts (possibly truncated) value at key, marking the
 // parent block with _truncated/_full_size when the byte length exceeds
-// limit. Cuts on a rune boundary so the truncated string is always
+// limit. Cuts between characters so the truncated string is always
 // valid UTF-8 — important for downstream JSON consumers that may treat
 // fields as Unicode-text rather than opaque bytes.
 func truncStringField(parent map[string]any, key, value string, limit int) {
@@ -170,13 +172,7 @@ func truncStringField(parent map[string]any, key, value string, limit int) {
 		parent[key] = value
 		return
 	}
-	end := limit
-	// UTF-8 continuation bytes have the bit pattern 10xxxxxx (0x80-0xBF).
-	// Walk back to find the start of the rune that straddles `limit`.
-	for end > 0 && (value[end]&0xC0) == 0x80 {
-		end--
-	}
-	parent[key] = value[:end]
+	parent[key] = textcut.PrefixBytes(value, limit)
 	parent["_truncated"] = true
 	parent["_full_size"] = len(value)
 }

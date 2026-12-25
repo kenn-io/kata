@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -19,20 +20,24 @@ import (
 )
 
 func TestWaitReplyDiscoveryTimeoutUsesWaitDeadline(t *testing.T) {
-	stdout, err := runWaitReplyDiscoveryUntilContextDone(t, time.Second, 0)
-	_ = clitest.RequireCLIError(t, err, ExitWaitTimeout)
+	synctest.Test(t, func(t *testing.T) {
+		stdout, err := runWaitReplyDiscoveryUntilContextDone(t, time.Second, 0)
+		_ = clitest.RequireCLIError(t, err, ExitWaitTimeout)
 
-	result := parseWaitJSON(t, stdout)
-	require.True(t, result.TimedOut)
-	require.Equal(t, []string{"example-project#abcd"}, result.Pending)
+		result := parseWaitJSON(t, stdout)
+		require.True(t, result.TimedOut)
+		require.Equal(t, []string{"example-project#abcd"}, result.Pending)
+	})
 }
 
 func TestWaitReplyDiscoveryParentDeadlineIsNotWaitTimeout(t *testing.T) {
-	_, err := runWaitReplyDiscoveryUntilContextDone(t, 4*time.Second, 2*time.Second)
-	require.Error(t, err)
-	if cliErr, ok := errors.AsType[*cli.Error](err); ok {
-		require.NotEqual(t, ExitWaitTimeout, cliErr.ExitCode)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		_, err := runWaitReplyDiscoveryUntilContextDone(t, 4*time.Second, 2*time.Second)
+		require.Error(t, err)
+		if cliErr, ok := errors.AsType[*cli.Error](err); ok {
+			require.NotEqual(t, ExitWaitTimeout, cliErr.ExitCode)
+		}
+	})
 }
 
 func runWaitReplyDiscoveryUntilContextDone(t *testing.T, waitTimeout, parentTimeout time.Duration) (string, error) {
@@ -130,7 +135,6 @@ func TestWaitReplyExplicitActorOverridesAuthenticatedActor(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	t.Setenv("KATA_INBOX_USER", "")
-	t.Setenv("KATA_TEAMMATE", "")
 	t.Setenv("KATA_AUTHOR", "")
 	t.Setenv("KATA_HTTP_TIMEOUT", "")
 	clitest.ResetFlags(t)
@@ -195,4 +199,17 @@ func TestWaitReplyInfersNormalizedTeammateInbox(t *testing.T) {
 	result := parseWaitJSON(t, stdout)
 	require.Len(t, result.Results, 1)
 	require.Equal(t, "reply", result.Results[0].Reason)
+}
+
+func TestWaitReplyAutomatic(t *testing.T) {
+	deadline, err := notification.MarshalSystem(notification.Deadline, "2026-09-16")
+	require.NoError(t, err)
+	target := &waitTarget{arg: "abc1", replyKey: notification.MetadataKey("reader")}
+	run := waitRun{mode: waitReply, start: time.Now()}
+	require.False(t, evalTarget(run, target, issueState{}, ""))
+	require.True(t, evalTarget(run, target, issueState{reply: deadline}, ""))
+	var out strings.Builder
+	reporter := waitReporter{w: &out}
+	require.NoError(t, reporter.reportAgent(target))
+	require.Equal(t, "OK wait abc1 reason=reply from=system automatic=deadline_on\n", out.String())
 }

@@ -7,13 +7,13 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func TestCommentSearchMigrationUpgradesVersion39(t *testing.T) {
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
@@ -36,10 +36,15 @@ func TestCommentSearchMigrationUpgradesVersion39(t *testing.T) {
  INSERT INTO comments(uid,issue_id,author,body) SELECT '00000000000000000000000003',id,'tester','safari web/src/App.svelte' FROM issues;`)
 	require.NoError(t, err)
 	seedLargeSearchDocuments(t, tx)
+	seedAccentedSearchDocuments(t, tx)
 	require.NoError(t, tx.Commit())
 	upgraded, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: "search_upgrade", SchemaMode: pgstore.SchemaModeBootstrap})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = upgraded.Close() })
+	var version int
+	require.NoError(t, upgraded.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='schema_version'`).Scan(&version))
+	require.Equal(t, db.CurrentSchemaVersion(), version)
+	require.GreaterOrEqual(t, version, 74)
 	p, err := upgraded.ProjectByName(ctx, "example-project")
 	require.NoError(t, err)
 	hits, err := upgraded.SearchFTSAny(ctx, db.SearchFTSParams{ProjectID: p.ID, Query: "safari"})
@@ -47,6 +52,7 @@ func TestCommentSearchMigrationUpgradesVersion39(t *testing.T) {
 	require.Empty(t, hits, "the migration must remove comment text from the issue search document")
 	checkCommentIndex(t, admin)
 	checkSearchFields(t, upgraded, p.ID)
+	checkAccentedSearchBackfill(t, upgraded, p.UID)
 }
 
 func checkSearchFields(t *testing.T, upgraded *pgstore.Store, projectID int64) {
@@ -82,4 +88,37 @@ func seedLargeSearchDocuments(t *testing.T, tx *sql.Tx) {
  SELECT '00000000000000000000000005',id,'tester',
    (SELECT string_agg('lib/' || repeat('a',1400) || n || '.go', E'\n') || E'\nlib/file.go' FROM generate_series(100,599) n) FROM issues WHERE short_id='0002';`)
 	require.NoError(t, err)
+}
+
+func seedAccentedSearchDocuments(t *testing.T, tx *sql.Tx) {
+	t.Helper()
+	_, err := tx.ExecContext(t.Context(), `
+ INSERT INTO issues(uid,project_id,short_id,title,author,body)
+ SELECT '00000000000000000000000006',id,'0006','Café naïve','tester','' FROM projects;
+ INSERT INTO issues(uid,project_id,short_id,title,author,body)
+ SELECT '00000000000000000000000007',id,'0007','plain-body-task','tester','Résumé notes' FROM projects;
+ INSERT INTO issues(uid,project_id,short_id,title,author,body)
+ SELECT '00000000000000000000000008',id,'0008','plain-comment-task','tester','' FROM projects;
+ INSERT INTO comments(uid,issue_id,author,body)
+ SELECT '00000000000000000000000009',id,'tester','Crème brûlée' FROM issues WHERE short_id='0008';`)
+	require.NoError(t, err)
+}
+
+func checkAccentedSearchBackfill(t *testing.T, upgraded *pgstore.Store, projectUID string) {
+	t.Helper()
+	ctx := t.Context()
+	for query, wantUID := range map[string]string{
+		"cafe":   "00000000000000000000000006",
+		"resume": "00000000000000000000000007",
+		"brulee": "00000000000000000000000008",
+	} {
+		snapshot, err := upgraded.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", ProjectUID: projectUID, Text: query})
+		require.NoError(t, err, query)
+		require.Len(t, snapshot.Issues, 1, query)
+		require.Equal(t, wantUID, snapshot.Issues[0].UID, query)
+	}
+	references, err := upgraded.ReadUIReferences(ctx, db.UIReferencesQuery{ProjectUID: projectUID, Query: "cafe", Limit: 20})
+	require.NoError(t, err)
+	require.Len(t, references.Issues, 1)
+	require.Equal(t, "00000000000000000000000006", references.Issues[0].UID)
 }

@@ -112,6 +112,10 @@ func TestQuickstartExplainsTeammateFlow(t *testing.T) {
 	out := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "quickstart"))
 	for _, text := range []string{
 		"KATA_TEAMMATE=teammate-1",
+		"alice / claude",
+		"alice / codex",
+		"KATA_TEAMMATE= to opt out",
+		"send requests to alice, not alice/codex",
 		"KATA_INBOX_USER=coordinator/teammate-1",
 		"metadata.teammate",
 		"kata comment abc4 --body-stdin <<-'EOF'\n\tThe retry path reuses the original export ID.\n\tEOF\n",
@@ -268,5 +272,8 @@ func TestQuickstartLocalProfileRecoveryGuidance(t *testing.T) {
 		assert.Contains(t, out, "kata daemon diagnose")
 		assert.Contains(t, out, "kata daemon recover")
 		assert.Contains(t, out, "Never remove a workspace override to repair a stopped daemon")
+		if len(args) == 1 {
+			assert.Contains(t, out, "For stopped_local_profile, follow next_action")
+		}
 	}
 }

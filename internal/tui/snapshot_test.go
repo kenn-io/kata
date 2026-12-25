@@ -14,6 +14,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/splitlayout"
 )
 
@@ -119,7 +120,7 @@ func snapViewChrome() viewChrome {
 // snapListModel returns a listModel pre-loaded with the given issues
 // and loading flipped off — the universal starting point for every
 // TestSnapshot_List_* fixture.
-func snapListModel(issues []Issue) listModel {
+func snapListModel(issues []tuiclient.Issue) listModel {
 	lm := newListModel()
 	lm.loading = false
 	lm.issues = issues
@@ -129,8 +130,8 @@ func snapListModel(issues []Issue) listModel {
 // snapListFixture mirrors listFixture but pegs every UpdatedAt at a
 // known offset from snapshotFixedNow so humanizeRelative renders
 // deterministic deltas. The deleted row also has a fixed DeletedAt.
-func snapListFixture() []Issue {
-	return []Issue{
+func snapListFixture() []tuiclient.Issue {
+	return []tuiclient.Issue{
 		{
 			UID: "01TEST-aaa1", ShortID: "aaa1", Title: "fix login bug on Safari",
 			Status: "open", Owner: new("claude-4.7"),
@@ -151,30 +152,30 @@ func snapListFixture() []Issue {
 	}
 }
 
-func snapTreeFixture() []Issue {
+func snapTreeFixture() []tuiclient.Issue {
 	parentSID := "p010"
 	childSID := "c011"
-	return []Issue{
+	return []tuiclient.Issue{
 		{
 			ProjectID: 7, UID: "01TEST-p010", ShortID: parentSID, Title: "professional workspace polish",
 			Status: "open", Owner: new("wesm"),
 			UpdatedAt:   snapshotFixedNow.Add(-30 * time.Minute),
-			ChildCounts: &ChildCounts{Open: 1, Total: 2},
+			ChildCounts: &tuiclient.ChildCounts{Open: 1, Total: 2},
 		},
 		{
-			ProjectID: 7, UID: "01TEST-c011", ShortID: childSID, Parent: &LinkPeer{UID: "01TEST-" + parentSID, ShortID: parentSID},
+			ProjectID: 7, UID: "01TEST-c011", ShortID: childSID, Parent: &tuiclient.LinkPeer{UID: "01TEST-" + parentSID, ShortID: parentSID},
 			Title: "detail hint bars incomplete", Status: "open",
 			Owner:       new("claude"),
 			UpdatedAt:   snapshotFixedNow.Add(-45 * time.Minute),
-			ChildCounts: &ChildCounts{Open: 1, Total: 1},
+			ChildCounts: &tuiclient.ChildCounts{Open: 1, Total: 1},
 		},
 		{
-			ProjectID: 7, UID: "01TEST-c012", ShortID: "c012", Parent: &LinkPeer{UID: "01TEST-" + parentSID, ShortID: parentSID},
+			ProjectID: 7, UID: "01TEST-c012", ShortID: "c012", Parent: &tuiclient.LinkPeer{UID: "01TEST-" + parentSID, ShortID: parentSID},
 			Title: "new issue form parent field", Status: "closed",
 			UpdatedAt: snapshotFixedNow.Add(-2 * time.Hour),
 		},
 		{
-			ProjectID: 7, UID: "01TEST-g013", ShortID: "g013", Parent: &LinkPeer{UID: "01TEST-" + childSID, ShortID: childSID},
+			ProjectID: 7, UID: "01TEST-g013", ShortID: "g013", Parent: &tuiclient.LinkPeer{UID: "01TEST-" + childSID, ShortID: childSID},
 			Title: "child detail jump target", Status: "open",
 			UpdatedAt: snapshotFixedNow.Add(-3 * time.Hour),
 		},
@@ -190,7 +191,7 @@ func snapTreeFixture() []Issue {
 // are absolute so fmtTime produces the same output every run.
 func snapDetailFixture() detailModel {
 	when := time.Date(2026, 4, 30, 10, 0, 0, 0, time.UTC)
-	iss := Issue{
+	iss := tuiclient.Issue{
 		ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Title: "fix login bug on Safari",
 		Status: "open", Author: "wesm",
 		Body: "Reproduces in Safari 17 only.\nClick the login button twice.",
@@ -198,19 +199,19 @@ func snapDetailFixture() detailModel {
 	return detailModel{
 		issue:    &iss,
 		scopePID: 7,
-		comments: []CommentEntry{
+		comments: []tuiclient.CommentEntry{
 			{ID: 1, Author: "alice", Body: "I can repro on macOS.", CreatedAt: when},
 			{ID: 2, Author: "bob", Body: "Looks like a race in oauth.", CreatedAt: when.Add(time.Hour)},
 		},
-		events: []EventLogEntry{
+		events: []tuiclient.EventLogEntry{
 			{ID: 9, Type: "issue.created", Actor: "alice", CreatedAt: when},
 			{ID: 10, Type: "issue.commented", Actor: "bob", CreatedAt: when.Add(time.Hour)},
 		},
-		links: []LinkEntry{
+		links: []tuiclient.LinkEntry{
 			{
 				ID: 100, Type: "blocks",
-				From:   LinkPeer{UID: "01TEST-42aa", ShortID: "42aa"},
-				To:     LinkPeer{UID: "01TEST-7bb", ShortID: "7bb"},
+				From:   tuiclient.LinkPeer{UID: "01TEST-42aa", ShortID: "42aa"},
+				To:     tuiclient.LinkPeer{UID: "01TEST-7bb", ShortID: "7bb"},
 				Author: "wesm", CreatedAt: when,
 			},
 		},
@@ -219,8 +220,8 @@ func snapDetailFixture() detailModel {
 
 func snapDetailHierarchyFixture() detailModel {
 	dm := snapDetailFixture()
-	dm.parent = &IssueRef{UID: "01TEST-c012", ShortID: "c012", Title: "workspace polish parent", Status: "open"}
-	dm.children = []Issue{
+	dm.parent = &tuiclient.IssueRef{UID: "01TEST-c012", ShortID: "c012", Title: "workspace polish parent", Status: "open"}
+	dm.children = []tuiclient.Issue{
 		{
 			ProjectID: 7, UID: "01TEST-c043", ShortID: "c043", Title: "detail hint bars incomplete",
 			Status: "open", Owner: new("alice"),
@@ -261,7 +262,7 @@ func TestSnapshot_List_DefaultMixedStatus(t *testing.T) {
 func TestSnapshot_List_EmptyAfterFilter(t *testing.T) {
 	defer snapshotInit(t)()
 	lm := snapListModel(snapListFixture())
-	lm.filter = ListFilter{Search: "no-match-anywhere"}
+	lm.filter = tuiclient.ListFilter{Search: "no-match-anywhere"}
 	got := lm.View(120, 30, snapViewChrome())
 	assertGolden(t, "list-empty-after-filter", got)
 }
@@ -325,7 +326,7 @@ func TestSnapshot_List_SearchBarActive(t *testing.T) {
 	defer snapshotInit(t)()
 	lm := snapListModel(snapListFixture())
 	chrome := snapViewChrome()
-	chrome.input = newSearchBar(ListFilter{Search: "login"})
+	chrome.input = newSearchBar(tuiclient.ListFilter{Search: "login"})
 	got := lm.View(120, 30, chrome)
 	assertGolden(t, "list-search-bar-active", got)
 }
@@ -334,7 +335,7 @@ func TestSnapshot_List_SearchResultsFocused(t *testing.T) {
 	defer snapshotInit(t)()
 	lm := snapListModel(snapListFixture())
 	chrome := snapViewChrome()
-	chrome.input = newSearchBar(ListFilter{Search: "login"})
+	chrome.input = newSearchBar(tuiclient.ListFilter{Search: "login"})
 	chrome.input.searchFocus = searchFocusResults
 	got := lm.View(120, 30, chrome)
 	assertGolden(t, "list-search-results-focused", got)
@@ -346,10 +347,10 @@ func TestSnapshot_List_SearchResultsFocused(t *testing.T) {
 // indicator surfaces as `[start-end of N issues]` aligned right.
 func TestSnapshot_List_ScrollIndicator(t *testing.T) {
 	defer snapshotInit(t)()
-	issues := make([]Issue, 50)
+	issues := make([]tuiclient.Issue, 50)
 	for i := range issues {
 		sid := fmt.Sprintf("s%03d", i+1)
-		issues[i] = Issue{
+		issues[i] = tuiclient.Issue{
 			UID:     "01TEST-" + sid,
 			ShortID: sid,
 			Title:   "issue " + sid,
@@ -373,7 +374,7 @@ func ptrFormat(n int64) string {
 
 func TestSnapshot_List_WithFilterChips(t *testing.T) {
 	defer snapshotInit(t)()
-	lm := snapListModel([]Issue{{
+	lm := snapListModel([]tuiclient.Issue{{
 		UID:       "01TEST-aaa1",
 		ShortID:   "aaa1",
 		Title:     "narrowed by chips",
@@ -381,7 +382,7 @@ func TestSnapshot_List_WithFilterChips(t *testing.T) {
 		Owner:     new("alice"),
 		UpdatedAt: snapshotFixedNow.Add(-30 * time.Minute),
 	}})
-	lm.filter = ListFilter{Status: "open", Owner: "alice"}
+	lm.filter = tuiclient.ListFilter{Status: "open", Owner: "alice"}
 	got := lm.View(120, 30, snapViewChrome())
 	assertGolden(t, "list-with-filter-chips", got)
 }
@@ -404,7 +405,7 @@ func TestSnapshot_List_TreeExpanded(t *testing.T) {
 func TestSnapshot_List_TreeAutoExpandedMatch(t *testing.T) {
 	defer snapshotInit(t)()
 	lm := snapListModel(snapTreeFixture())
-	lm.filter = ListFilter{Search: "jump target"}
+	lm.filter = tuiclient.ListFilter{Search: "jump target"}
 	got := lm.View(120, 22, snapViewChrome())
 	assertGolden(t, "list-tree-auto-expanded-match", got)
 }
@@ -412,7 +413,7 @@ func TestSnapshot_List_TreeAutoExpandedMatch(t *testing.T) {
 func TestSnapshot_List_TreeContextRow(t *testing.T) {
 	defer snapshotInit(t)()
 	lm := snapListModel(snapTreeFixture())
-	lm.filter = ListFilter{Search: "hint bars"}
+	lm.filter = tuiclient.ListFilter{Search: "hint bars"}
 	got := lm.View(120, 22, snapViewChrome())
 	assertGolden(t, "list-tree-context-row", got)
 }
@@ -421,7 +422,7 @@ func TestSnapshot_List_TreeNoColor(t *testing.T) {
 	defer snapshotInit(t)()
 	lm := snapListModel(snapTreeFixture())
 	lm.expanded = expansionSet{{projectID: 7, shortID: "p010"}: true}
-	lm.filter = ListFilter{Search: "hint bars"}
+	lm.filter = tuiclient.ListFilter{Search: "hint bars"}
 	got := lm.View(120, 22, snapViewChrome())
 	if !strings.Contains(got, "-") || !strings.Contains(got, "~") {
 		t.Fatalf("no-color tree snapshot missing fallback disclosure or context marker:\n%s", got)
@@ -467,9 +468,9 @@ func TestSnapshot_Detail_LongCommentsList(t *testing.T) {
 	defer snapshotInit(t)()
 	dm := snapDetailFixture()
 	when := time.Date(2026, 4, 30, 10, 0, 0, 0, time.UTC)
-	cs := make([]CommentEntry, 30)
+	cs := make([]tuiclient.CommentEntry, 30)
 	for i := range cs {
-		cs[i] = CommentEntry{
+		cs[i] = tuiclient.CommentEntry{
 			ID:        int64(i + 1),
 			Author:    "actor-" + ptrFormat(int64(i+1)),
 			Body:      "comment body " + ptrFormat(int64(i+1)),
@@ -548,7 +549,7 @@ func TestSnapshot_Detail_DocumentPage80x50(t *testing.T) {
 // of an empty Comments tab.
 func TestSnapshot_Detail_DocumentWide160x32(t *testing.T) {
 	defer snapshotInit(t)()
-	iss := Issue{
+	iss := tuiclient.Issue{
 		ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1",
 		Title: "fix the tui to be less shitty", Status: "open",
 		Author:    "anonymous",
@@ -557,7 +558,7 @@ func TestSnapshot_Detail_DocumentWide160x32(t *testing.T) {
 		UpdatedAt: snapshotFixedNow.Add(-21 * time.Hour),
 	}
 	dm := detailModel{issue: &iss, scopePID: 7}
-	dm = seedActivity(dm, nil, []EventLogEntry{
+	dm = seedActivity(dm, nil, []tuiclient.EventLogEntry{
 		{
 			ID: 1, Type: "issue.created", Actor: "anonymous",
 			CreatedAt: time.Date(2026, 5, 2, 19, 16, 0, 0, time.UTC),
@@ -575,14 +576,14 @@ func TestSnapshot_Detail_DocumentNarrow(t *testing.T) {
 	dm := snapDetailFixture()
 	dm.issue.Owner = new("alice")
 	dm.issue.Labels = []string{"bug", "prio-1"}
-	dm.parent = &IssueRef{UID: "01TEST-c012", ShortID: "c012", Title: "workspace polish", Status: "open"}
+	dm.parent = &tuiclient.IssueRef{UID: "01TEST-c012", ShortID: "c012", Title: "workspace polish", Status: "open"}
 	got := dm.View(72, 40, viewChrome{})
 	assertGolden(t, "detail-document-narrow", got)
 }
 
 func TestSnapshot_Detail_DocumentEmpty(t *testing.T) {
 	defer snapshotInit(t)()
-	iss := Issue{ProjectID: 7, UID: "01TEST-99zz", ShortID: "99zz", Title: "empty issue", Status: "open"}
+	iss := tuiclient.Issue{ProjectID: 7, UID: "01TEST-99zz", ShortID: "99zz", Title: "empty issue", Status: "open"}
 	dm := detailModel{issue: &iss}
 	got := dm.View(80, 32, viewChrome{})
 	assertGolden(t, "detail-document-empty", got)
@@ -590,7 +591,7 @@ func TestSnapshot_Detail_DocumentEmpty(t *testing.T) {
 
 func TestSnapshot_Detail_DocumentMarkdown(t *testing.T) {
 	defer snapshotInit(t)()
-	iss := Issue{
+	iss := tuiclient.Issue{
 		ProjectID: 7,
 		UID:       "01TEST-mm55",
 		ShortID:   "mm55",
@@ -641,7 +642,7 @@ func TestSnapshot_Detail_LabelsNarrow_OverflowAndDegrade(t *testing.T) {
 // Sections stack vertically.
 func TestSnapshot_Help_Narrow(t *testing.T) {
 	defer snapshotInit(t)()
-	got := renderHelp(newKeymap(), 60, ListFilter{})
+	got := renderHelp(newKeymap(), 60, tuiclient.ListFilter{})
 	assertGolden(t, "help-narrow", got)
 }
 
@@ -649,7 +650,7 @@ func TestSnapshot_Help_Narrow(t *testing.T) {
 // Sections lay out side-by-side.
 func TestSnapshot_Help_Wide(t *testing.T) {
 	defer snapshotInit(t)()
-	got := renderHelp(newKeymap(), 120, ListFilter{})
+	got := renderHelp(newKeymap(), 120, tuiclient.ListFilter{})
 	assertGolden(t, "help-wide", got)
 }
 
@@ -678,7 +679,7 @@ func TestSnapshot_LabelPrompt_MenuOpen(t *testing.T) {
 	m := snapLabelPromptModel()
 	m.projectLabels.byProject[7] = labelCacheEntry{
 		pid: 7, gen: 1,
-		labels: []LabelCount{
+		labels: []tuiclient.LabelCount{
 			{Label: "alpha", Count: 5},
 			{Label: "beta", Count: 4},
 			{Label: "gamma", Count: 3},
@@ -732,9 +733,9 @@ func TestSnapshot_LabelPrompt_Empty(t *testing.T) {
 func TestSnapshot_LabelPrompt_Scroll(t *testing.T) {
 	defer snapshotInit(t)()
 	m := snapLabelPromptModel()
-	suggestions := make([]LabelCount, 12)
+	suggestions := make([]tuiclient.LabelCount, 12)
 	for i := range suggestions {
-		suggestions[i] = LabelCount{
+		suggestions[i] = tuiclient.LabelCount{
 			Label: "lbl-" + ptrFormat(int64(i+1)),
 			Count: int64(20 - i),
 		}
@@ -826,7 +827,7 @@ func TestListPersistentSearch(t *testing.T) {
 				for _, editing := range []bool{false, true} {
 					m := resizeModel(newTestModel(), size[0], size[1])
 					m.authCapabilitiesRequired, m.authCapabilitiesReady = true, true
-					m.activeAuth = AuthInfo{Kind: "none"}
+					m.activeAuth = tuiclient.AuthInfo{Kind: "none"}
 					m.list.issues = makeTestIssues(30)
 					m.list.filter.Search = query
 					m.list.loading = state == "loading"
@@ -873,7 +874,7 @@ func TestListPersistentSearch(t *testing.T) {
 	for _, initialSize := range [][2]int{{80, 9}, {160, 40}} {
 		m := resizeModel(newTestModel(), initialSize[0], initialSize[1])
 		m.authCapabilitiesRequired, m.authCapabilitiesReady = true, true
-		m.activeAuth = AuthInfo{Kind: "none"}
+		m.activeAuth = tuiclient.AuthInfo{Kind: "none"}
 		m.list.filter.Search = strings.Repeat("a", 70) + "TAIL"
 		m, cmd := updateModel(m, keyRune('/'))
 		require.NotNil(t, cmd)
