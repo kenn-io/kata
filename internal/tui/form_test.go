@@ -236,19 +236,26 @@ func TestDetail_EditBodyIgnoredWhileBodyOmitted(t *testing.T) {
 	m.detail.gen = 1
 	m.detail.issue = &tuiclient.Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", BodyOmitted: true}
 
-	// During initial load or split-pane debounce (reads nil, BodyOmitted true): e is ignored.
+	// During initial load or split-pane debounce (reads nil, BodyOmitted true): e is ignored with a status message.
 	out, _ := m.Update(runeKey('e'))
 	nm := out.(Model)
 	if nm.input.kind != inputNone {
 		t.Fatalf("e opened body editor while body omitted: %v", nm.input.kind)
 	}
+	wantStatus := statusStyle.Render("description not loaded yet")
+	if nm.detail.status != wantStatus {
+		t.Fatalf("detail.status = %q, want %q", nm.detail.status, wantStatus)
+	}
 
-	// After a failed detail read (err set, BodyOmitted still true): e is still ignored.
+	// After a failed detail read (err set, BodyOmitted still true): e is still ignored with a status message.
 	m.detail.err = errStub("context deadline exceeded")
 	out, _ = m.Update(runeKey('e'))
 	nm = out.(Model)
 	if nm.input.kind != inputNone {
 		t.Fatalf("e opened body editor after failed detail read: %v", nm.input.kind)
+	}
+	if nm.detail.status != wantStatus {
+		t.Fatalf("detail.status = %q, want %q", nm.detail.status, wantStatus)
 	}
 
 	// Once the full issue arrives, BodyOmitted clears and e opens with its description.

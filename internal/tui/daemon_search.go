@@ -249,7 +249,7 @@ func (m Model) askDaemonIfStale() (Model, tea.Cmd) {
 	ask := tuiclient.SearchQuery{Query: query, Limit: daemonSearchLimit}
 	api, pid, connGen := m.api, m.scope.projectID, m.connGen
 	return m, func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), daemonSearchTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), max(daemonSearchTimeout, tuiclient.RequestTimeoutFor(api)))
 		defer cancel()
 		answer, err := api.SearchIssues(ctx, pid, ask)
 		return daemonSearchDoneMsg{req: req, connGen: connGen, query: ask, answer: answer, err: err}

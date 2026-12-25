@@ -1381,7 +1381,11 @@ func (m Model) dispatchLabelFetchIfNeeded(pid int64) (Model, tea.Cmd) {
 // not m.scope.projectID — the latter is 0 in all-projects scope and
 // would route the save to /api/v1/projects/0/...
 func (m Model) openBodyEditForm() Model {
-	if m.detail.issue == nil || (m.detail.issue.BodyOmitted && m.detail.issue.Body == "") {
+	if m.detail.issue == nil {
+		return m
+	}
+	if m.detail.issue.BodyOmitted && m.detail.issue.Body == "" {
+		m.detail.status = statusStyle.Render("description not loaded yet")
 		return m
 	}
 	target := formTarget{

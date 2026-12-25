@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
+	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/helplayout"
 	"go.kenn.io/kit/tui/splitlayout"
@@ -640,6 +642,64 @@ func TestDaemonSearch_RendersCompletelyAtEverySize(t *testing.T) {
 			for _, line := range lines {
 				require.LessOrEqual(t, ansi.StringWidth(line), tc.width, line)
 			}
+		})
+	}
+}
+
+type searchDeadlineAPI struct {
+	KataAPI
+	gotRemaining time.Duration
+	hasDeadline  bool
+}
+
+func (a *searchDeadlineAPI) SearchIssues(ctx context.Context, _ int64, _ tuiclient.SearchQuery) (*tuiclient.SearchAnswer, error) {
+	if dl, ok := ctx.Deadline(); ok {
+		a.hasDeadline = true
+		a.gotRemaining = time.Until(dl)
+	}
+	return &tuiclient.SearchAnswer{Mode: "hybrid"}, nil
+}
+
+func TestDaemonSearch_TimeoutHonorsKATAHTTPTimeout(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		env     string
+		wantMin time.Duration
+		wantMax time.Duration
+	}{
+		{
+			name:    "unset keeps daemonSearchTimeout",
+			env:     "",
+			wantMin: daemonSearchTimeout - 2*time.Second,
+			wantMax: daemonSearchTimeout + time.Second,
+		},
+		{
+			name:    "shorter keeps daemonSearchTimeout",
+			env:     "2s",
+			wantMin: daemonSearchTimeout - 2*time.Second,
+			wantMax: daemonSearchTimeout + time.Second,
+		},
+		{
+			name:    "longer extends search timeout",
+			env:     "45s",
+			wantMin: 43 * time.Second,
+			wantMax: 46 * time.Second,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(clientpkg.HTTPTimeoutEnvVar, tc.env)
+			m, _ := daemonSearchFixture(t)
+			api := &searchDeadlineAPI{}
+			m.api = api
+
+			m = openBarFromCmd(t, m, '/')
+			m, _ = stepModel(m, ctrlT)
+			m, cmds := typeText(m, "payments")
+			_ = settleSearch(m, cmds...)
+
+			require.True(t, api.hasDeadline)
+			require.Greater(t, api.gotRemaining, tc.wantMin)
+			require.LessOrEqual(t, api.gotRemaining, tc.wantMax)
 		})
 	}
 }
