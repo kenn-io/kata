@@ -9,6 +9,8 @@
     open: boolean
     inline?: boolean | undefined
     draft?: string | undefined
+    /** The project the user picked, if any. */
+    projectUID?: string | undefined
     mutationMessage?: string | undefined
     disabled?: boolean | undefined
     draftFenceGeneration?: number | undefined
@@ -24,6 +26,7 @@
     open,
     inline = false,
     draft: title = $bindable(''),
+    projectUID: selectedProjectUID = $bindable(),
     mutationMessage = undefined,
     disabled = false,
     draftFenceGeneration = 0,
@@ -43,15 +46,11 @@
     undefined,
   )
   let lastDraftFenceGeneration = $state<number | null>(null)
-  let selectedProjectUID = $state<string | undefined>(undefined)
+  // A picked project that's gone is never swapped for another.
   const effectiveProjectUID = $derived(
-    projects?.some((project) => project.uid === selectedProjectUID)
-      ? selectedProjectUID
-      : projects?.some((project) => project.uid === defaultProjectUID)
-        ? defaultProjectUID
-        : !selectedProjectUID && projects?.length === 1
-          ? (projects[0]?.uid ?? '')
-          : '',
+    projects?.some((project) => project.uid === (selectedProjectUID || defaultProjectUID))
+      ? selectedProjectUID || defaultProjectUID
+      : '',
   )
   const projectReady = $derived(!projects || !!effectiveProjectUID)
 
@@ -87,7 +86,6 @@
     }
     if (nextGeneration === lastDraftFenceGeneration) return
     lastDraftFenceGeneration = nextGeneration
-    title = ''
     pending = false
   })
 

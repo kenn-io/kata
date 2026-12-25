@@ -66,7 +66,7 @@ func checkSnapshotReplayPreservesPublishedRevision(t *testing.T, store db.Storag
 		Metadata: jsontext.Value(`{}`), Revision: 2, ContentRevision: 2,
 	}
 	records := []db.ImportRecord{
-		&db.ProjectExport{ID: projectID, UID: replayProjectUID, Name: "replay-project", CreatedAt: importedAt, Metadata: jsontext.Value(`{}`), Revision: 1},
+		&db.ProjectExport{ID: projectID, UID: ReplayProjectUID, Name: "replay-project", CreatedAt: importedAt, Metadata: jsontext.Value(`{}`), Revision: 1},
 		issue,
 		&db.IssueSyncBindingExport{
 			ID: bindingID, ProjectID: projectID, Provider: "ticktick", SourceKey: "ticktick:project-1", RemoteID: "project-1",

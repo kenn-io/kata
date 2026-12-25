@@ -126,6 +126,9 @@ func TestDaemonDiagnosePostgresMigrationLock(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(out), &mismatchResult))
 		assert.Equal(t, "version_mismatch", mismatchResult.State)
 		assert.Equal(t, oldVersion, mismatchResult.SchemaVersion)
+		assert.Contains(t, mismatchResult.NextAction, "run kata daemon stop, stop every other daemon and import using this database")
+		assert.Contains(t, mismatchResult.NextAction, "kata storage postgres migrate")
+		assert.NotContains(t, mismatchResult.NextAction, "unset every KATA_*")
 	})
 
 	ns, err := daemonruntime.NewNamespace()

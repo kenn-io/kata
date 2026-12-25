@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest/adoption"
+	"go.kenn.io/kata/internal/db/dbtest/eventwindow"
 )
 
 // RunArchivedFederationPinExport ensures the live-only export filter still
@@ -93,7 +94,7 @@ func RunEventReferenceProjectScope(t *testing.T, store db.Storage) {
 			`{"reason":"done","parent_uid":"` + peer.UID + `"}`,
 			`{"reason":"done","evidence":[{"type":"duplicate-of","issue_ref":"` + peer.UID + `"}]}`,
 		} {
-			snapshot := newRemoteEvent(t, visibleProject, &visiblePeer.UID, "issue.close_history", "member", store.InstanceUID(), 699, adoption.HistoryPayload(t, "member", 699, closePayload))
+			snapshot := NewRemoteEvent(t, visibleProject, &visiblePeer.UID, "issue.close_history", "member", store.InstanceUID(), 699, adoption.HistoryPayload(t, "member", 699, closePayload))
 			_, err = store.InsertRemoteEvent(ctx, visibleProject.ID, snapshot)
 			require.NoError(t, err)
 			if peer.UID == hiddenPeer.UID {
@@ -103,7 +104,7 @@ func RunEventReferenceProjectScope(t *testing.T, store db.Storage) {
 			}
 		}
 	}
-	hiddenSnapshot := newRemoteEvent(t, visibleProject, &createdWithHiddenLink.UID,
+	hiddenSnapshot := NewRemoteEvent(t, visibleProject, &createdWithHiddenLink.UID,
 		"issue.snapshot", "member", store.InstanceUID(), 700,
 		IssueDocument(t, createdWithHiddenLink.UID, jsontext.Value(`{"uid":"`+createdWithHiddenLink.UID+`","short_id":"`+
 			createdWithHiddenLink.ShortID+`","title":"Linked task","links":[{"type":"related","to_issue_uid":"`+
@@ -113,7 +114,7 @@ func RunEventReferenceProjectScope(t *testing.T, store db.Storage) {
 	hiddenSnapshotRows, err := store.EventsByUIDs(ctx, visibleProject.ID, []string{hiddenSnapshot.EventUID})
 	require.NoError(t, err)
 	require.Len(t, hiddenSnapshotRows, 1)
-	visibleSnapshot := newRemoteEvent(t, visibleProject, &createdWithVisibleLink.UID,
+	visibleSnapshot := NewRemoteEvent(t, visibleProject, &createdWithVisibleLink.UID,
 		"issue.snapshot", "member", store.InstanceUID(), 701,
 		IssueDocument(t, createdWithVisibleLink.UID, jsontext.Value(`{"uid":"`+createdWithVisibleLink.UID+`","short_id":"`+
 			createdWithVisibleLink.ShortID+`","title":"Visible linked task","links":[{"type":"related","to_issue_uid":"`+
@@ -353,7 +354,7 @@ func RunEventReleaseExposure(t *testing.T, store db.Storage) {
 		ProjectID: visibleProject.ID, Title: "Relayed subject", Author: "member",
 	})
 	require.NoError(t, err)
-	snapshot := newRemoteEvent(t, visibleProject, &relayed.UID, "issue.snapshot", "member",
+	snapshot := NewRemoteEvent(t, visibleProject, &relayed.UID, "issue.snapshot", "member",
 		store.InstanceUID(), 801, IssueDocument(t, relayed.UID, jsontext.Value(`{"uid":"`+relayed.UID+`","short_id":"`+
 			relayed.ShortID+`","title":"Relayed subject"}`)))
 	_, err = store.InsertRemoteEvent(ctx, visibleProject.ID, snapshot)
@@ -384,6 +385,8 @@ func RunEventReleaseExposure(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []int64{subject.ID, peer.ID, relayed.ID}, db.ExposedIssues(window),
 		"a digest window registers the issues it names and nothing moved out of reach")
+
+	eventwindow.CheckSelection(scoped(), t, store, visibleProject.ID, subject)
 
 	ui, ok := store.(db.UIStore)
 	require.True(t, ok, "native storage must implement coherent UI snapshots")

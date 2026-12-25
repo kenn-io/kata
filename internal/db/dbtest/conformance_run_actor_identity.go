@@ -21,7 +21,7 @@ func checkRunActorSurvivesPushEnablement(t *testing.T, spoke db.Storage) error {
 	ctx := t.Context()
 	local, err := spoke.CreateProject(ctx, "spoke-project")
 	require.NoError(t, err)
-	job, _ := nativeFederationDefinitionsAs(t, spoke, local, "requester")
+	job, _ := NativeFederationDefinitionsAs(t, spoke, local, "requester")
 	runUID, err := uid.New()
 	require.NoError(t, err)
 	started, err := spoke.ObserveCronRun(ctx, db.ObserveCronRun{ProjectID: local.ID, UID: runUID, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "requester", Status: "running", Summary: cron.Summary{Version: 1}})
@@ -61,7 +61,7 @@ func checkHubAcceptsKnownRunActor(t *testing.T, hub db.Storage) error {
 	require.NoError(t, err)
 	_, err = hub.EnableProjectFederation(ctx, project.ID, "operator")
 	require.NoError(t, err)
-	job, _ := nativeFederationDefinitionsAs(t, hub, project, "requester")
+	job, _ := NativeFederationDefinitionsAs(t, hub, project, "requester")
 	runUID, err := uid.New()
 	require.NoError(t, err)
 	started, err := hub.ObserveCronRun(ctx, db.ObserveCronRun{ProjectID: project.ID, UID: runUID, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "requester", Status: "running", Summary: cron.Summary{Version: 1}})
@@ -75,7 +75,7 @@ func checkHubAcceptsKnownRunActor(t *testing.T, hub db.Storage) error {
 		require.NoError(t, err)
 		at := run.UpdatedAt.Add(time.Minute)
 		event := db.RemoteEvent{EventUID: eventUID, OriginInstanceUID: spokeUID, ProjectUID: project.UID, ProjectName: project.Name, Type: "cron.run.observed", Actor: "worker", CreatedAt: at, HLCPhysicalMS: at.UnixMilli(), Payload: jsontext.Value(payload)}
-		resignNativeEvent(t, &event)
+		ResignNativeEvent(t, &event)
 		_, err = hub.IngestFederationEvents(ctx, db.FederationIngestParams{EventFeatures: db.CronEventFeature, ProjectID: project.ID, SpokeInstanceUID: spokeUID, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: sourceEventID, Event: event}}})
 		return err
 	}
@@ -112,7 +112,7 @@ func checkOldSpokeRunSessionRace(t *testing.T, hub db.Storage) error {
 	require.NoError(t, err)
 	_, err = hub.EnableProjectFederation(ctx, project.ID, "worker")
 	require.NoError(t, err)
-	job, _ := nativeFederationDefinitionsAs(t, hub, project, "worker")
+	job, _ := NativeFederationDefinitionsAs(t, hub, project, "worker")
 	runUID, err := uid.New()
 	require.NoError(t, err)
 	in := db.ObserveCronRun{ProjectID: project.ID, UID: runUID, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: "running", Summary: cron.Summary{Version: 1}}
@@ -128,7 +128,7 @@ func checkOldSpokeRunSessionRace(t *testing.T, hub db.Storage) error {
 	require.NoError(t, err)
 	priorAt := started.Run.CreatedAt.Add(-time.Minute)
 	prior := db.RemoteEvent{EventUID: priorUID, OriginInstanceUID: spokeUID, ProjectUID: project.UID, ProjectName: project.Name, Type: "cron.run.observed", Actor: "worker", CreatedAt: priorAt, HLCPhysicalMS: priorAt.UnixMilli(), Payload: jsontext.Value(priorPayload)}
-	resignNativeEvent(t, &prior)
+	ResignNativeEvent(t, &prior)
 	priorPush := db.FederationIngestParams{EventFeatures: db.CronEventFeature, ProjectID: project.ID, SpokeInstanceUID: spokeUID, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: prior}}}
 	_, err = hub.IngestFederationEvents(ctx, priorPush)
 	require.NoError(t, err)
@@ -151,7 +151,7 @@ func checkOldSpokeRunSessionRace(t *testing.T, hub db.Storage) error {
 	require.NoError(t, err)
 	losingAt := started.Run.CreatedAt.Add(-30 * time.Second)
 	losing := db.RemoteEvent{EventUID: losingUID, OriginInstanceUID: spokeUID, ProjectUID: project.UID, ProjectName: project.Name, Type: "cron.run.observed", Actor: "worker", CreatedAt: losingAt, HLCPhysicalMS: losingAt.UnixMilli(), Payload: jsontext.Value(priorPayload)}
-	resignNativeEvent(t, &losing)
+	ResignNativeEvent(t, &losing)
 	losingResult, err := hub.IngestFederationEvents(ctx, db.FederationIngestParams{EventFeatures: db.CronEventFeature, ProjectID: project.ID, SpokeInstanceUID: spokeUID, BoundActor: "worker", AllowPartialNotEnrolled: true, Events: []db.FederationIngestEvent{{SourceEventID: 2, Event: losing}}})
 	require.NoError(t, err, "LWW-losing observation from an older spoke must not be refused")
 	require.Equal(t, 1, losingResult.Accepted)
@@ -166,7 +166,7 @@ func checkOldSpokeRunSessionRace(t *testing.T, hub db.Storage) error {
 	require.NoError(t, err)
 	at := oldUpdate.UpdatedAt.Add(time.Minute)
 	event := db.RemoteEvent{EventUID: eventUID, OriginInstanceUID: spokeUID, ProjectUID: project.UID, ProjectName: project.Name, Type: "cron.run.observed", Actor: "worker", CreatedAt: at, HLCPhysicalMS: at.UnixMilli(), Payload: jsontext.Value(payload)}
-	resignNativeEvent(t, &event)
+	ResignNativeEvent(t, &event)
 
 	// Without partial refusal (e.g. adoption or legacy non-partial push), a
 	// winning observation fails with ErrUnsupportedEventFeatures.
@@ -191,7 +191,7 @@ func checkOldSpokeRunSessionRace(t *testing.T, hub db.Storage) error {
 	})
 	require.NoError(t, err)
 	issueEvent := db.RemoteEvent{EventUID: issueEventUID, IssueUID: &issueUID, OriginInstanceUID: spokeUID, ProjectUID: project.UID, ProjectName: project.Name, Type: "issue.created", Actor: "worker", CreatedAt: at, HLCPhysicalMS: at.UnixMilli(), Payload: jsontext.Value(issuePayload)}
-	resignNativeEvent(t, &issueEvent)
+	ResignNativeEvent(t, &issueEvent)
 	partial, err := hub.IngestFederationEvents(ctx, db.FederationIngestParams{
 		EventFeatures:           db.CronEventFeature,
 		ProjectID:               project.ID,

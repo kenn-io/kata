@@ -121,7 +121,7 @@ func RefuseForeignStoreOwner(ctx context.Context, dataDir string, ownerLocks []s
 // foreignRuntimeRecord returns a record in dataDir for a live process in
 // another PID namespace.
 func foreignRuntimeRecord(dataDir string) (kitdaemon.RuntimeRecord, bool) {
-	records, err := (kitdaemon.RuntimeStore{Dir: dataDir}).List()
+	records, err := ListRuntimeRecords(dataDir)
 	if err != nil {
 		return kitdaemon.RuntimeRecord{}, false
 	}

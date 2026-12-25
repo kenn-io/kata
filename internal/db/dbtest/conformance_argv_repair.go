@@ -20,7 +20,7 @@ func checkArgvProjectionRepair(t *testing.T, store db.Storage, backend Backend) 
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
-	job, workflow := nativeFederationDefinitions(t, store, project)
+	job, workflow := NativeFederationDefinitions(t, store, project)
 	q := store.(interface {
 		ExecContext(context.Context, string, ...any) (sql.Result, error)
 		QueryRowContext(context.Context, string, ...any) *sql.Row
@@ -179,7 +179,7 @@ func checkArgvJobWorkflowAdmission(t *testing.T, source db.Storage, backend Back
 	t.Run("historical run admission", func(t *testing.T) {
 		project, err := source.CreateProject(t.Context(), "held-project")
 		require.NoError(t, err)
-		job, workflow := nativeFederationDefinitions(t, source, project)
+		job, workflow := NativeFederationDefinitions(t, source, project)
 		runningUID, err := uid.New()
 		require.NoError(t, err)
 		running := db.ObserveCronRun{ProjectID: project.ID, UID: runningUID, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: "running", Summary: cron.Summary{Version: 1}}
@@ -234,7 +234,7 @@ func checkArgvJobWorkflowAdmission(t *testing.T, source db.Storage, backend Back
 	ctx := t.Context()
 	project, err := source.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
-	job, workflow := nativeFederationDefinitions(t, source, project)
+	job, workflow := NativeFederationDefinitions(t, source, project)
 	records, err := CollectImportRecords(ctx, source, db.ExportFilter{IncludeDeleted: true})
 	require.NoError(t, err)
 	for _, state := range []string{"missing after restore", "held projection", "retained raw"} {
@@ -298,7 +298,7 @@ func checkArgvSnapshotHeldRevision(t *testing.T, store db.Storage, backend Backe
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
-	job, workflow := nativeFederationDefinitions(t, store, project)
+	job, workflow := NativeFederationDefinitions(t, store, project)
 	historicalWorkflowEvent := workflow.DefinitionEventUID
 	historicalClock := workflow.DefinitionHLC
 	workflow, _, err = store.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: project.ID, UID: workflow.UID, ExpectedEventUID: historicalWorkflowEvent, Name: "Edited workflow", Actor: "worker", Definition: workflow.Definition})
@@ -388,7 +388,7 @@ func checkArgvSnapshotHeldRevision(t *testing.T, store db.Storage, backend Backe
 	events, err := store.EventsByUIDs(ctx, project.ID, []string{workflow.DefinitionEventUID})
 	require.NoError(t, err)
 	require.Len(t, events, 1)
-	snapshot := portableNativeEvent(events[0])
+	snapshot := PortableNativeEvent(events[0])
 	var body db.CronDefinitionEvent
 	require.NoError(t, json.Unmarshal(snapshot.Payload, &body))
 	body.DefinitionEventUID = workflow.DefinitionEventUID
@@ -403,7 +403,7 @@ func checkArgvSnapshotHeldRevision(t *testing.T, store db.Storage, backend Backe
 	snapshot.EventUID, err = uid.New()
 	require.NoError(t, err)
 	snapshot.Type = "cron.workflow.snapshot"
-	resignNativeEvent(t, &snapshot)
+	ResignNativeEvent(t, &snapshot)
 	q := store.(interface {
 		ExecContext(context.Context, string, ...any) (sql.Result, error)
 		QueryRowContext(context.Context, string, ...any) *sql.Row

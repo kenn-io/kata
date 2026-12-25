@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # Configuration
@@ -250,7 +250,7 @@ none.
 | `KATA_POSTGRES_SCHEMA_OWNER` | Trusted owner role for the selected schema. Required in `validate` mode. |
 | `KATA_POSTGRES_ALLOW_INSECURE` | Set to `1` only to permit a non-loopback Postgres connection without server-identity-verified TLS. |
 | `KATA_AUTHOR` | Default actor for mutations. |
-| `KATA_TEAMMATE` | Optional contributor for requested CLI issue mutations. See [request contribution](http-api.md#request-contribution) for flag overrides and empty suppression. |
+| `KATA_TEAMMATE` | Default teammate for CLI issue writes. `--teammate` overrides it. Leave it unset to infer Claude Code or Codex for display only, or set `KATA_TEAMMATE=` to opt out of [session attribution](cli.md#session-attribution). |
 | `KATA_CLOSE_TRANSCRIPT_ENABLED` | Overrides `[close.transcript].enabled` for the process that runs `kata close`. Takes `true`, `false` or `auto`; `false` also ignores the file's other transcript settings. An invalid value warns and the close proceeds without a transcript. Set it again when retrying a keyed close that used it. |
 | `KATA_TRANSCRIPT_AGENT` | Agent name for an explicit `KATA_TRANSCRIPT_SESSION_ID`, using the token rules above; setting it skips variable discovery, and an agent alone warns and skips attachment. Preserves the original agent when replaying a keyed close from another shell. |
 | `KATA_TRANSCRIPT_SESSION_ID` | Explicit current closing session ID. Used only when close transcript attachment is enabled; overrides the configured session variables. |
@@ -887,6 +887,12 @@ for its full lifetime. Scheduled backups keep an auto-started daemon running
 until backups are disabled. If GitHub, GitLab, Notion, Plane, Linear, Twenty, or
 TickTick sync, federation, or timed-claim maintenance must stay continuously scheduled
 without a client present, run an explicit daemon service.
+
+A hidden browser tab closes its live update connection, so it doesn't keep the
+daemon running. With `autostart_idle_timeout` on, an auto-started daemon can exit
+while all your Kata tabs are hidden. Run `kata ui` to start it again. By default,
+it opens at a new address and the old tab stays disconnected, so copy any unsaved
+text from the old tab.
 
 The optional top-level `timezone` supplies the default for date-only and local
 date-time schedules and deadlines without an explicit zone or issue timezone.

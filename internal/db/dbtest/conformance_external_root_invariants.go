@@ -1614,7 +1614,7 @@ func checkExternalRootSafetyInvariants(t *testing.T, store db.Storage, backend B
 
 		ingested, err := hub.IngestFederationEvents(ctx, db.FederationIngestParams{
 			ProjectID: hubProject.ID, SpokeInstanceUID: store.InstanceUID(), BoundActor: "bound-agent",
-			Events: []db.FederationIngestEvent{{SourceEventID: event.ID, Event: remoteEventFromStored(*event)}},
+			Events: []db.FederationIngestEvent{{SourceEventID: event.ID, Event: RemoteEventFromStored(*event)}},
 		})
 		require.NoError(t, err)
 		assert.Equal(t, 1, ingested.Accepted)
@@ -1663,7 +1663,7 @@ func checkExternalRootSafetyInvariants(t *testing.T, store db.Storage, backend B
 		})
 		require.NoError(t, err)
 		require.Len(t, baseline, 1)
-		inserted, err := store.InsertRemoteEvent(ctx, spokeProject.ID, remoteEventFromStored(baseline[0]))
+		inserted, err := store.InsertRemoteEvent(ctx, spokeProject.ID, RemoteEventFromStored(baseline[0]))
 		require.NoError(t, err)
 		require.True(t, inserted)
 		if err := store.MaterializeFederatedProject(ctx, spokeProject.ID); err != nil {
@@ -1745,7 +1745,7 @@ func checkExternalRootSafetyInvariants(t *testing.T, store db.Storage, backend B
 		transport := make([]db.FederationIngestEvent, 0, len(events))
 		for _, event := range events {
 			transport = append(transport, db.FederationIngestEvent{
-				SourceEventID: event.ID, Event: remoteEventFromStored(event),
+				SourceEventID: event.ID, Event: RemoteEventFromStored(event),
 			})
 		}
 		ingested, err := hub.IngestFederationEvents(ctx, db.FederationIngestParams{

@@ -124,3 +124,13 @@ func TestCronGuideLinksResolve(t *testing.T) {
 		require.True(t, urls[link], "no embedded page or section for %s", link)
 	}
 }
+
+func TestDocExcerptKeepsAccentedLettersWholeAtBothEnds(t *testing.T) {
+	// Each "é" is a letter and a combining accent, two code points.
+	accented := func(n int) string { return strings.Repeat("e\u0301", n) }
+
+	end := "a" + accented(200)
+	require.Equal(t, "a"+accented(119), docExcerpt(end, end, nil), "end")
+	start := "x" + accented(100) + " needle"
+	require.Equal(t, accented(40)+" needle", docExcerpt(start, start, []string{"needle"}), "start")
+}

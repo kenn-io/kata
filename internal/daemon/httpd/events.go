@@ -145,16 +145,16 @@ func ScopedMutationEvents(
 // IssueScopedEventMembership returns the issue IDs and UIDs inside scope.
 func IssueScopedEventMembership(
 	ctx context.Context, store db.Storage, scope db.APITokenScope,
-) (map[int64]struct{}, map[string]struct{}, error) {
+) (map[int64]struct{}, map[string]int64, error) {
 	members, err := store.IssueScopedMembers(ctx, scope)
 	if err != nil {
 		return nil, nil, InternalAPIError(err)
 	}
 	ids := make(map[int64]struct{}, len(members))
-	uids := make(map[string]struct{}, len(members))
+	uids := make(map[string]int64, len(members))
 	for _, issue := range members {
 		ids[issue.ID] = struct{}{}
-		uids[issue.UID] = struct{}{}
+		uids[issue.UID] = issue.ID
 	}
 	return ids, uids, nil
 }

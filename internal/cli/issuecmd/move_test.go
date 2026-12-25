@@ -95,12 +95,12 @@ func TestShowAndBriefOfAMovedIssueUseItsCurrentProject(t *testing.T) {
 			d := setup(t, fakeProjectName)
 			human := d.Output(command, "example-project#abc4")
 			assert.Contains(t, human, "target-project#gabc4  misfiled issue")
-			assert.Contains(t, human, "\nrelated: ppp1\nrelated: example-project#sss2\n")
+			assert.Contains(t, human, "\nrelated: target-project#ppp1\nrelated: example-project#sss2\n")
 			agent := d.Output(command, "example-project#abc4", "--agent")
 			assert.Contains(t, agent, "OK "+command+" target-project#gabc4\n")
-			assert.Contains(t, agent, "\n- type=related issue=ppp1\n- type=related issue=example-project#sss2\n")
+			assert.Contains(t, agent, "\n- type=related issue=target-project#ppp1\n- type=related issue=example-project#sss2\n")
 			if command == "brief" {
-				assert.Contains(t, agent, "\n- kind=related ref=ppp1 title=\"related target\" status=open\n- kind=related ref=example-project#sss2 title=\"related source\" status=open\n")
+				assert.Contains(t, agent, "\n- kind=related ref=target-project#ppp1 title=\"related target\" status=open\n- kind=related ref=example-project#sss2 title=\"related source\" status=open\n")
 			}
 		})
 	}

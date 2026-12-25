@@ -467,6 +467,9 @@ jobs:
           POSTGRES_PACKAGES: &postgres-packages >-
             .
             ./internal/daemon/storetest
+            ./internal/db/dbtest/crontest
+            ./internal/db/dbtest/federationtest
+            ./internal/db/dbtest/relaytest
             ./internal/db/pgstore
             ./internal/db/pgstore/pgstoretest
             ./internal/db/storeopen
@@ -757,10 +760,14 @@ jobs:
           POSTGRES_IMAGE: pgvector/pgvector:1.0.0-pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
         run: |
           kit-retry 3 5 docker pull "$POSTGRES_IMAGE"
+          # Every test package shares this server. Together their serializable
+          # transactions need more predicate locks than the default of 64 allows.
+          # Keep this in line with internal/testenv/pgenv.
           docker run -d --name kata-postgres --tmpfs /pgdata -p 5432:5432 \
             -e POSTGRES_DB=kata_test -e POSTGRES_USER=kata -e POSTGRES_PASSWORD=kata \
             -e PGDATA=/pgdata/data "$POSTGRES_IMAGE" \
-            -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+            -c fsync=off -c synchronous_commit=off -c full_page_writes=off \
+            -c max_pred_locks_per_transaction=256
           # TCP skips the socket-only server used during image initialization.
           for attempt in {1..60}; do
             if docker exec kata-postgres pg_isready -h 127.0.0.1 -U kata -d kata_test; then

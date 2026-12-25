@@ -2,6 +2,7 @@ package issueapi
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"net/http"
@@ -14,14 +15,15 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/shortid"
+	"go.kenn.io/kata/internal/transcript"
 )
 
 // registerAuditHandlers installs /api/v1/audit/closes, a read-only
 // projection of issue.closed events that surfaces per-close audit rows
 // with derived flags. The endpoint is project-scoped via ?project_id;
 // callers identify the project the same way `kata list` does. The
-// handler reuses EventsInWindow for the time / actor filter, then
-// applies in-process filters for reason, parent, and no-evidence.
+// handler reads the requested time window and applies row
+// filters after accounting for throttle markers.
 // Close.throttled events in the same window decorate the matching
 // close rows with the "throttled" flag so reviewers can see which
 // closes the agent retried past a refusal.
@@ -47,7 +49,14 @@ func doAuditCloses(
 	if err != nil {
 		return nil, err
 	}
-	if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
+	var issueUID string
+	if in.Issue != "" {
+		issue, err := httpd.ActiveIssueByRef(ctx, cfg.DB, in.ProjectID, in.Issue, db.IncludeDeletedYes)
+		if err != nil {
+			return nil, err
+		}
+		issueUID = issue.UID
+	} else if _, err := httpd.ActiveProjectByID(ctx, cfg.DB, in.ProjectID); err != nil {
 		return nil, err
 	}
 	if httpd.IssueScopeFromContext(ctx) != nil && in.Parent != "" {
@@ -64,23 +73,21 @@ func doAuditCloses(
 	if err != nil {
 		return nil, err
 	}
-	// --actor is intentionally NOT pushed down to EventsInWindow. The
-	// throttle-marker pass needs to observe every close of the issue
-	// to end a cycle: if agent-b closes the issue between agent-a's
-	// throttle event and agent-a's later close, agent-b's close ends
-	// the cycle and agent-a's later close starts fresh. Filtering at
-	// SQL would hide agent-b's close and incorrectly carry the marker
-	// forward. The actor filter is applied at row-emit time below.
-	params := db.EventsInWindowParams{
-		ProjectID: in.ProjectID,
-		Since:     since,
-		Until:     until,
+	// Issues can move and sessions can span projects. Storage still
+	// limits historical events to projects the caller may access.
+	projectID := in.ProjectID
+	if issueUID != "" || in.Session != "" {
+		projectID = 0
 	}
-	events, err := cfg.DB.EventsInWindow(ctx, params)
+	// Every close ends a throttle cycle, even if a row filter hides it.
+	events, err := cfg.DB.EventsInWindow(ctx, db.EventsInWindowParams{
+		ProjectID: projectID, Since: since, Until: until,
+		IssueUID: issueUID, Types: []string{"issue.closed", "close.throttled"},
+	})
 	if err != nil {
 		return nil, httpd.InternalAPIError(err)
 	}
-	events, allowedUIDs, err := httpd.FilterIssueScopedReportEvents(ctx, cfg.DB, events)
+	events, allowedUIDs, err := httpd.FilterIssueScopedReportEvents(ctx, cfg.DB, events, true)
 	if err != nil {
 		return nil, err
 	}
@@ -149,24 +156,77 @@ type closeEventPayload struct {
 	Evidence []struct {
 		Type api.EvidenceType `json:"type"`
 	} `json:"evidence,omitempty"`
-	ParentUID     *string `json:"parent_uid,omitempty"`
-	ParentShortID *string `json:"parent_short_id,omitempty"`
+	Transcript    jsontext.Value `json:"transcript,omitempty"`
+	ParentUID     *string        `json:"parent_uid,omitempty"`
+	ParentShortID *string        `json:"parent_short_id,omitempty"`
+}
+
+type auditClose struct {
+	event      *db.Event
+	payload    closeEventPayload
+	transcript *transcript.Transcript
+	throttled  bool
+}
+
+// selectAuditCloses consumes throttle markers before filtering rows, then
+// batches only matching closes for parent lookup.
+func selectAuditCloses(in *api.AuditClosesRequest, events []db.Event) []auditClose {
+	var closes []auditClose
+	// pendingThrottle maps issue UID -> set of actors with a
+	// pending throttle marker. Any close of the issue clears the set;
+	// the closing actor is flagged only if it was in the set.
+	pendingThrottle := map[string]map[string]struct{}{}
+	for i := range events {
+		ev := &events[i]
+		key := db.EventIssueUID(ev.IssueUID)
+		if key == "" && ev.IssueShortID != nil {
+			key = *ev.IssueShortID // Legacy event without a UID.
+		}
+		if ev.Type == "close.throttled" && key != "" {
+			actors := pendingThrottle[key]
+			if actors == nil {
+				actors = map[string]struct{}{}
+				pendingThrottle[key] = actors
+			}
+			actors[ev.Actor] = struct{}{}
+			continue
+		}
+		if ev.Type != "issue.closed" {
+			continue
+		}
+		_, throttled := pendingThrottle[key][ev.Actor]
+		delete(pendingThrottle, key)
+		if in.Actor != "" && ev.Actor != in.Actor {
+			continue
+		}
+		var p closeEventPayload
+		_ = json.Unmarshal([]byte(ev.Payload), &p)
+		if in.Reason != "" && p.Reason != in.Reason {
+			continue
+		}
+		// Decode provenance separately so a malformed transcript cannot
+		// truncate the evidence or change the close reason.
+		var tr *transcript.Transcript
+		if len(p.Transcript) != 0 {
+			if err := json.Unmarshal(p.Transcript, &tr); err != nil || (tr != nil && tr.Validate() != nil) {
+				tr = nil
+			}
+		}
+		if in.Session != "" && (tr == nil || tr.SessionID != in.Session) {
+			continue
+		}
+		closes = append(closes, auditClose{event: ev, payload: p, transcript: tr, throttled: throttled})
+	}
+	return closes
 }
 
 // buildAuditRows projects close events into AuditCloseRow shape and
-// applies the reason / parent / no-evidence filters. Parent context
+// applies the requested filters. Parent context
 // comes from the close event's frozen parent_uid (resolved to the
 // CURRENT short_id at read time so a project-merge collision rewrite
 // is reflected) with parent_short_id as a fallback when the UID has
 // since been purged. Legacy events that predate both fields fall
 // back to a live links lookup — the best we can do for that subset.
-//
-// The throttled flag is decorated via a single chronological pass: a
-// close.throttled event arms a pending marker for that (issue, actor)
-// pair. Any subsequent close of the issue — by any actor — ENDS the
-// pending cycle for that issue, but the flag is applied only when the
-// closing actor was the one whose retry tripped the guard. Subsequent
-// reopen → close cycles start fresh.
 func buildAuditRows(
 	ctx context.Context, cfg httpd.Config,
 	in *api.AuditClosesRequest, events []db.Event,
@@ -175,78 +235,40 @@ func buildAuditRows(
 	if err != nil {
 		return nil, err
 	}
-	parsed := make([]closeEventPayload, len(events))
-	for i, ev := range events {
-		if ev.Type != "issue.closed" {
-			continue
-		}
-		_ = json.Unmarshal([]byte(ev.Payload), &parsed[i])
-	}
-	parentQualifiers, err := resolveParentQualifiers(ctx, cfg, parsed)
+	closes := selectAuditCloses(in, events)
+	qualifiers, err := resolveAuditQualifiers(ctx, cfg, closes)
 	if err != nil {
 		return nil, err
 	}
-	legacyParents, err := loadLegacyParentsForCloseEvents(ctx, cfg, events, parsed)
+	legacyParents, err := loadLegacyParentsForCloseEvents(ctx, cfg, closes)
 	if err != nil {
 		return nil, err
 	}
-	rows := make([]api.AuditCloseRow, 0, len(events))
-	// pendingThrottle maps issue short_id -> set of actors with a
-	// pending throttle marker. Any close of the issue clears the set;
-	// the closing actor is flagged only if it was in the set.
-	pendingThrottle := map[string]map[string]struct{}{}
-	for i, ev := range events {
-		// close.throttled markers arm a pending flag for the next
-		// matching issue.closed; consume happens below. Skip the rest
-		// of the loop body for non-close events so the throttle path
-		// doesn't accidentally produce a row.
-		if ev.Type == "close.throttled" && ev.IssueShortID != nil {
-			actors := pendingThrottle[*ev.IssueShortID]
-			if actors == nil {
-				actors = map[string]struct{}{}
-				pendingThrottle[*ev.IssueShortID] = actors
-			}
-			actors[ev.Actor] = struct{}{}
-			continue
-		}
-		if ev.Type != "issue.closed" {
-			continue
-		}
-		// End the throttle cycle for this issue BEFORE applying output
-		// filters (--reason, --parent). Any close, by any actor, ends
-		// the cycle — an intervening close means the pending throttle
-		// is no longer the "next" close in the same cycle. The flag is
-		// applied only when the closing actor was the throttled one.
-		p := parsed[i]
-		var throttledNow bool
-		if ev.IssueShortID != nil {
-			if actors, ok := pendingThrottle[*ev.IssueShortID]; ok {
-				if _, has := actors[ev.Actor]; has {
-					throttledNow = true
-				}
-				delete(pendingThrottle, *ev.IssueShortID)
-			}
-		}
-		if in.Actor != "" && ev.Actor != in.Actor {
-			continue
-		}
-		if in.Reason != "" && p.Reason != in.Reason {
-			continue
-		}
+	rows := make([]api.AuditCloseRow, 0, len(closes))
+	for _, selected := range closes {
+		ev, p := selected.event, selected.payload
 		row := api.AuditCloseRow{
-			Time:    ev.CreatedAt.UTC().Format(time.RFC3339),
-			Actor:   ev.Actor,
-			Reason:  p.Reason,
-			Message: p.Message,
-			EventID: ev.ID,
+			Time:       ev.CreatedAt.UTC().Format(time.RFC3339),
+			Actor:      ev.Actor,
+			Reason:     p.Reason,
+			Message:    p.Message,
+			Transcript: selected.transcript,
+			EventID:    ev.ID,
 		}
-		if ev.IssueShortID != nil {
+		// A moved subject's live suffix can name a different issue here.
+		uid := db.EventIssueUID(ev.IssueUID)
+		if q, ok := qualifiers[uid]; ok {
+			row.Issue = q.ShortID
+			if q.ProjectID != in.ProjectID {
+				row.Issue = httpd.QualifiedID(q.ProjectName, q.ShortID)
+			}
+		} else if ev.IssueShortID != nil {
 			row.Issue = *ev.IssueShortID
 		}
 		switch {
 		case p.ParentUID != nil && *p.ParentUID != "":
 			row.ParentUID = *p.ParentUID
-			if q, ok := parentQualifiers[*p.ParentUID]; ok {
+			if q, ok := qualifiers[*p.ParentUID]; ok {
 				// Same-project parent renders bare; a foreign parent
 				// renders qualified ("project#short_id") so the ref is
 				// unambiguous and round-trips as a --parent filter.
@@ -286,11 +308,16 @@ func buildAuditRows(
 		if len(p.Evidence) == 0 && p.Reason != "wontfix" {
 			row.Flags = append(row.Flags, "no-evidence")
 		}
-		if throttledNow {
+		if selected.throttled {
 			row.Flags = append(row.Flags, "throttled")
 		}
 		if in.NoEvidence && !auditFlagsContain(row.Flags, "no-evidence") {
 			continue
+		}
+		// Session searches can expose subjects that were never resolved by
+		// ref. Recheck their subtree membership before releasing the response.
+		if ev.IssueID != nil {
+			db.RecordIssueScopeTarget(ctx, *ev.IssueID)
 		}
 		rows = append(rows, row)
 	}
@@ -429,15 +456,13 @@ func (f auditParentFilter) matches(rowParent string, payloadParentUID *string) b
 // parent for legacy events.
 func loadLegacyParentsForCloseEvents(
 	ctx context.Context, cfg httpd.Config,
-	events []db.Event, parsed []closeEventPayload,
+	closes []auditClose,
 ) (map[int64]string, error) {
-	ids := make([]int64, 0, len(events))
+	ids := make([]int64, 0, len(closes))
 	seen := map[int64]struct{}{}
-	for i, ev := range events {
-		if ev.Type != "issue.closed" || ev.IssueID == nil {
-			continue
-		}
-		if parsed[i].ParentUID != nil || parsed[i].ParentShortID != nil {
+	for _, selected := range closes {
+		ev, p := selected.event, selected.payload
+		if ev.IssueID == nil || p.ParentUID != nil || p.ParentShortID != nil {
 			continue
 		}
 		if _, ok := seen[*ev.IssueID]; ok {
@@ -456,31 +481,34 @@ func loadLegacyParentsForCloseEvents(
 	return parents, nil
 }
 
-// resolveParentQualifiers gathers every distinct, non-empty parent_uid
-// across the parsed close payloads and asks the db to resolve them to
-// their current project + short_id. Unrestricted callers resolve across
-// projects and fall back to the close-time parent_short_id for purged parents.
-// Scoped callers read identities and membership together and reject the
-// response if a parent has left the authorized subtree.
-func resolveParentQualifiers(
-	ctx context.Context, cfg httpd.Config, parsed []closeEventPayload,
+// resolveAuditQualifiers batches subjects and frozen parents together. An
+// issue-scoped subject already belongs to the scoped project, so only its
+// parents need the additional membership check.
+func resolveAuditQualifiers(
+	ctx context.Context, cfg httpd.Config, closes []auditClose,
 ) (map[string]db.IssueQualifier, error) {
+	scope := httpd.IssueScopeFromContext(ctx)
 	seen := map[string]struct{}{}
-	uids := make([]string, 0, len(parsed))
-	for _, p := range parsed {
-		if p.ParentUID == nil || *p.ParentUID == "" {
-			continue
+	uids := make([]string, 0, len(closes))
+	add := func(uid *string) {
+		if uid == nil || *uid == "" {
+			return
 		}
-		if _, ok := seen[*p.ParentUID]; ok {
-			continue
+		if _, ok := seen[*uid]; !ok {
+			seen[*uid] = struct{}{}
+			uids = append(uids, *uid)
 		}
-		seen[*p.ParentUID] = struct{}{}
-		uids = append(uids, *p.ParentUID)
+	}
+	for _, selected := range closes {
+		add(selected.payload.ParentUID)
+		if scope == nil {
+			add(selected.event.IssueUID)
+		}
 	}
 	if len(uids) == 0 {
 		return map[string]db.IssueQualifier{}, nil
 	}
-	if scope := httpd.IssueScopeFromContext(ctx); scope != nil {
+	if scope != nil {
 		members, err := cfg.DB.IssueScopedMembers(ctx, *scope)
 		if err != nil {
 			return nil, httpd.InternalAPIError(err)

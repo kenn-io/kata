@@ -46,12 +46,6 @@ func TestStorageConformance(t *testing.T) {
 		InstallRelayHistoryFullScanObserver: func(store db.Storage, observe func()) func() {
 			return pgstore.InstallRelayHistoryFullScanObserverForTest(store.(*pgstore.Store), observe)
 		},
-		OpenWithRelayCheckpointCapacity: func(t *testing.T, capacity int64) db.Storage {
-			t.Helper()
-			store, _ := openConformanceStore(t, db.WithRelayCheckpointCapacity(capacity))
-			t.Cleanup(func() { _ = store.Close() })
-			return store
-		},
 		BackdateCommentCreated: backdateCommentCreated,
 		SeedLegacyPendingClaim: func(ctx context.Context, store db.Storage, requestUID string) error {
 			postgresStore := store.(*pgstore.Store)

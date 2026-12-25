@@ -140,7 +140,7 @@ them.
 | `wrong_database` | Check the home and pinned instance UID. |
 | `missing_project` / `wrong_project` | Check the workspace binding and project UID in this database. |
 | `project_unverifiable` | Restore readable local storage or select its pinned profile to check the project UID assertion. |
-| `version_mismatch` | If the database has an older schema than your Kata binary, upgrade it with the steps below this table. If its schema is newer, use a compatible binary. |
+| `version_mismatch` | If the database has an older schema than your Kata binary, upgrade it: for a profile, follow the steps below this table; for the current home, follow `next_action`. If its schema is newer, use a compatible binary. |
 | `unknown_loopback_endpoint` | Restore the configured server or tunnel; retain the URL. |
 | `unavailable_remote` | Restore the configured remote connection. |
 

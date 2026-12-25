@@ -70,14 +70,24 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: 'Edit description' })).not.toBeNull()
   })
 
-  it.each([
-    { method: 'login', account: 'grace', kept: undefined },
-    { method: 'login', account: 'ada', kept: 'Half typed' },
-    { method: 'proxy', account: 'grace', kept: undefined },
-    { method: 'proxy', account: 'ada', kept: 'Half typed' },
-  ])(
-    'shows nothing after a $method sign-in until the $account data arrives',
-    async ({ method, account, kept }) => {
+  const typedForms = {
+    description: { open: 'Edit description', field: 'Edit description' },
+    title: { open: 'Edit title', field: 'Edit title' },
+    'completion note': { open: 'Complete…', field: /Completion note/ },
+    'new task': { open: 'New task', field: 'Quick capture' },
+  }
+
+  it.each(
+    (Object.keys(typedForms) as (keyof typeof typedForms)[]).flatMap((form) =>
+      (['login', 'proxy'] as const).flatMap((method) => [
+        { form, method, account: 'grace', kept: undefined },
+        { form, method, account: 'ada', kept: 'Half typed' },
+      ]),
+    ),
+  )(
+    'returns a typed $form after a $method sign-in only to its account ($account: $kept)',
+    async ({ form, method, account, kept }) => {
+      const { open, field } = typedForms[form]
       history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
       const data = snapshot()
       Object.assign(data.capabilities, { account: 'ada' })
@@ -115,8 +125,8 @@ describe('App', () => {
         return respond(input, init)
       })
       render(App)
-      await fireEvent.click(await screen.findByRole('button', { name: 'Edit description' }))
-      await fireEvent.input(screen.getByRole('textbox', { name: 'Edit description' }), {
+      await fireEvent.click((await screen.findAllByRole('button', { name: open }))[0]!)
+      await fireEvent.input(await screen.findByRole('textbox', { name: field }), {
         target: { value: 'Half typed' },
       })
 
@@ -136,15 +146,167 @@ describe('App', () => {
       await waitFor(() =>
         expect(screen.queryByRole('region', { name: 'Kata workspace' })).toBeNull(),
       )
-      expect(screen.queryByRole('textbox', { name: 'Edit description' })).toBeNull()
+      expect(screen.queryByRole('textbox', { name: field })).toBeNull()
 
       release()
       expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
-      expect(
-        screen.queryByRole<HTMLTextAreaElement>('textbox', { name: 'Edit description' })?.value,
-      ).toBe(kept)
+      expect(screen.queryByRole<HTMLInputElement>('textbox', { name: field })?.value).toBe(kept)
     },
   )
+
+  it('adds a kept subtask under its task after signing in with an unrestricted token', async () => {
+    const issueUID = '01J00000000000000000000001'
+    const projectUID = '01J00000000000000000000002'
+    history.replaceState(null, '', `/kata?issue=${issueUID}`)
+    const data = snapshot()
+    const unrestricted = { ...data.capabilities, account: 'ada' }
+    Object.assign(data.capabilities, unrestricted, {
+      scope: { kind: 'issue_subtree', project_uid: projectUID, root_issue_uid: issueUID },
+      allowed_actions: ['issue.read', 'issue.create_child'],
+      actor_policy: 'token',
+      token_audit_read: false,
+      expires_at: '2099-01-01T00:00:00Z',
+      close_requires_evidence: true,
+    })
+    const roster = daemonRoster()
+    Object.assign(roster.daemons[0]!, { local: true })
+    stubShortLink(shortLinkResolved, roster, data)
+    const respond = vi.mocked(fetch).getMockImplementation()!
+    let expired = false
+    let created: unknown
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const request = requestOf(input, init)
+      const { pathname } = new URL(request.url)
+      if (pathname === '/api/v1/ui/session/login') {
+        data.capabilities = unrestricted
+        expired = false
+        return Response.json({
+          session: 'new-session',
+          csrf: 'new-csrf',
+          return_path: `/kata?issue=${issueUID}`,
+          writable: true,
+          updates: 'poll',
+          actor_policy: 'identity',
+        })
+      }
+      if (expired && pathname.endsWith('/api/v1/ui/snapshot'))
+        return new Response('', {
+          status: 401,
+          headers: { 'X-Kata-Web-Authentication': 'login' },
+        })
+      if (request.method === 'POST' && pathname.endsWith('/projects/7/issues')) {
+        created = await request.json()
+        return Response.json({ issue: data.collection[0], changed: true })
+      }
+      return respond(input, init)
+    })
+    render(App)
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'New task' }).getAttribute('aria-disabled'),
+      ).toBeNull(),
+    )
+    await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Half typed' },
+    })
+
+    expired = true
+    window.dispatchEvent(new Event('pagehide'))
+    window.dispatchEvent(new Event('focus'))
+    await fireEvent.input(await screen.findByLabelText('Token'), {
+      target: { value: 'example-token' },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'New task' })
+    const picker = within(dialog).queryByRole('button', { name: /^Project/ })
+    const add = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Add' })
+    await waitFor(() => expect(add.disabled).toBe(false))
+    await fireEvent.click(add)
+
+    await waitFor(() => expect(created).toBeDefined())
+    expect(created).toMatchObject({
+      title: 'Half typed',
+      links: [{ type: 'parent', to_ref: issueUID, to_project_uid: projectUID }],
+    })
+    expect(picker).toBeNull()
+  })
+
+  it.each([
+    { refresh: 'succeeds', status: 200 },
+    { refresh: 'fails', status: 503 },
+  ])('keeps the note on an already closed task when the refresh $refresh', async ({ status }) => {
+    history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
+    const data = snapshot()
+    stubShortLink(shortLinkResolved, daemonRoster(), data)
+    const respond = vi.mocked(fetch).getMockImplementation()!
+    let closes = 0
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      const { pathname } = new URL(requestOf(input, init).url)
+      if (closes > 0 && status !== 200 && pathname.endsWith('/api/v1/ui/snapshot'))
+        return Promise.resolve(new Response('', { status }))
+      if (!pathname.endsWith('/actions/close')) return respond(input, init)
+      closes += 1
+      const issue = data.collection[0]!
+      issue.status = 'closed'
+      // How the daemon answers a repeat close: success, with nothing saved.
+      return Promise.resolve(Response.json({ issue, changed: false }))
+    })
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Complete…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Complete task' })
+    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Evidence value' }), {
+      target: { value: 'make test' },
+    })
+    const note = within(dialog).getByRole<HTMLTextAreaElement>('textbox', {
+      name: /Completion note/,
+    })
+    const typed = 'Published, but finance still needs to hear about the price change.'
+    await fireEvent.input(note, { target: { value: typed } })
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
+
+    const alert = await within(dialog).findByRole('alert')
+    expect(alert.textContent).toContain('already completed')
+    expect(alert.textContent).toContain('Copy your note')
+    expect(screen.queryByText(/already_closed/)).toBeNull()
+    const complete = await within(dialog).findByRole<HTMLButtonElement>('button', {
+      name: 'Complete',
+    })
+    expect(complete.disabled).toBe(true)
+    expect(note.value).toBe(typed)
+    expect(closes).toBe(1)
+  })
+
+  it("shows a kept target task's title after a reload", async () => {
+    history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
+    stubShortLink(
+      () =>
+        Response.json({
+          issue: {
+            uid: '01J0000000000000000000BBBB',
+            project_uid: '01J00000000000000000000002',
+          },
+        }),
+      daemonRoster(),
+      snapshot(),
+      () => Response.json({ issues: [reference('demo', 'bbbb', 'Login fails on retry')] }),
+    )
+    const first = render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Complete…' }))
+    const dialog = screen.getByRole('dialog', { name: 'Complete task' })
+    await fireEvent.click(within(dialog).getByRole('radio', { name: /Duplicate/ }))
+    await fireEvent.click(within(dialog).getByRole('button', { name: /^Target issue/ }))
+    await fireEvent.mouseDown(
+      await within(dialog).findByRole('option', { name: /Login fails on retry/ }),
+    )
+    const chosen = 'Target issue: demo#bbbb Login fails on retry'
+    await within(dialog).findByRole('button', { name: chosen })
+    first.unmount()
+
+    render(App)
+    expect(await screen.findByRole('button', { name: chosen })).not.toBeNull()
+  })
 
   it('opens a qualified short link with one selected snapshot', async () => {
     history.replaceState(null, '', '/kata?issue=example-project%23abc4')
@@ -3106,6 +3268,68 @@ describe('App', () => {
     await vi.advanceTimersByTimeAsync(0)
     await tick()
     expect(screen.getByText('3 to sync')).not.toBeNull()
+  })
+
+  it('holds the live event stream only while the tab is visible', async () => {
+    vi.useFakeTimers()
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    history.replaceState(null, '', '/kata?view=all-open#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const streams: Request[] = []
+    let openStream: ((response: Response) => void) | undefined
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const path = new URL(request.url).pathname
+        if (path === '/api/v1/events/stream') {
+          streams.push(request)
+          if (streams.length === 1) return new Response('', { status: 503 })
+          return new Promise<Response>((resolve) => {
+            openStream = resolve
+          })
+        }
+        if (path === '/api/v1/ui/telemetry') return telemetryAccepted()
+        if (path === '/api/v1/ui/daemons') return Response.json(daemonRoster())
+        if (path.endsWith('/references'))
+          return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+        const result = snapshot()
+        result.capabilities.updates = 'sse'
+        return Response.json(result, { headers: { ETag: '"snapshot"' } })
+      }),
+    )
+    const setHidden = async (value: boolean) => {
+      hidden.mockReturnValue(value)
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(0)
+      await tick()
+    }
+    render(App)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(streams).toHaveLength(0)
+
+    await setHidden(false)
+    expect(streams).toHaveLength(1)
+    expect(screen.queryByText('Reconnecting…')).not.toBeNull()
+
+    await setHidden(true)
+    await setHidden(false)
+    expect(streams).toHaveLength(2)
+    expect(screen.queryByText('Reconnecting…')).not.toBeNull()
+
+    openStream?.(
+      new Response(new ReadableStream(), { headers: { 'Content-Type': 'text/event-stream' } }),
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    await tick()
+    expect(screen.queryByText('Reconnecting…')).toBeNull()
+    expect(streams[1]?.signal.aborted).toBe(false)
+
+    await setHidden(true)
+    expect(streams[1]?.signal.aborted).toBe(true)
   })
 
   it('refreshes credential metadata periodically only while the page is visible', async () => {
@@ -7118,6 +7342,7 @@ describe('App', () => {
     const projects = new Set<string | null>()
     const limits = new Set<string | null>()
     const queries = new Set<string | null>()
+    const scopes = new Set<string | null>()
     stubShortLink(
       (target) => {
         const ref = target.searchParams.get('ref') ?? ''
@@ -7130,6 +7355,7 @@ describe('App', () => {
       snapshot(),
       (target) => {
         limits.add(target.searchParams.get('limit'))
+        scopes.add(target.searchParams.get('project_uid'))
         if (target.searchParams.get('issue_uid') === uid)
           return Response.json(match('bbbb', 'Login fails on retry', 'closed'))
         const q = target.searchParams.get('q')
@@ -7172,12 +7398,14 @@ describe('App', () => {
     expect([...projects]).toEqual(['01J00000000000000000000002'])
     expect([...limits]).toEqual(['200'])
 
-    // Link search keeps the short list.
+    // Link search lists the open task's project first too.
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     limits.clear()
+    scopes.clear()
     await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     await fireEvent.click(screen.getByRole('button', { name: 'Search tasks: Find task' }))
-    await waitFor(() => expect([...limits]).toEqual(['20']))
+    await waitFor(() => expect([...scopes]).toEqual(['01J00000000000000000000002', null]))
+    expect([...limits]).toEqual(['200'])
   })
 
   it("lists the closing task's project first, and open tasks before closed ones", async () => {
