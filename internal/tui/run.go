@@ -13,6 +13,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/tui/tuiclient"
@@ -111,6 +112,7 @@ func Run(ctx context.Context, opts Options) error {
 	if !isTerminal(os.Stdin) || !outputIsTerminal(opts.Stdout) {
 		return errNotATTY
 	}
+	warnInvalidHTTPTimeout(opts.Stderr)
 	c, _, bi, _, conn, err := bootClient(ctx, opts)
 	if err != nil {
 		return err
@@ -125,6 +127,18 @@ func Run(ctx context.Context, opts Options) error {
 	elapsed := time.Since(started)
 	c.ReportSessionEnded(elapsed)
 	return err
+}
+
+func warnInvalidHTTPTimeout(w io.Writer) {
+	v := os.Getenv(clientpkg.HTTPTimeoutEnvVar)
+	if _, err := clientpkg.ParseHTTPTimeout(v, tuiclient.DefaultHTTPTimeout); err != nil {
+		if w == nil {
+			w = os.Stderr
+		}
+		fmt.Fprintf(w,
+			"kata: ignoring invalid KATA_HTTP_TIMEOUT=%q (expected a Go duration like 30s or 2m); using default %s\n",
+			v, tuiclient.DefaultHTTPTimeout)
+	}
 }
 
 func startRunSSE(ctx context.Context, conn daemonConnection, ch chan tea.Msg, gen uint64) *sseRestartState {

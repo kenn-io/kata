@@ -650,7 +650,7 @@ func childrenCountSummary(children []tuiclient.Issue) string {
 // children / activity sections were merged into one scrollable column.
 func (dm detailModel) renderBodyFull(width int) string {
 	if dm.issue.BodyOmitted && dm.issue.Body == "" {
-		if dm.err != nil {
+		if dm.bodyLoadErr {
 			return statusStyle.Render("(description not loaded)")
 		}
 		return statusStyle.Render("(loading…)")

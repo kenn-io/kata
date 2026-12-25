@@ -81,10 +81,10 @@ func TestDetailCompactSheet_UsesDenseRhythmAndNoDecorativeRules(t *testing.T) {
 func TestDetailRenderBodyFull_OmittedStates(t *testing.T) {
 	useNoColor(t)
 	cases := []struct {
-		name  string
-		issue tuiclient.Issue
-		err   error
-		want  string
+		name        string
+		issue       tuiclient.Issue
+		bodyLoadErr bool
+		want        string
 	}{
 		{
 			name:  "waiting for full task",
@@ -92,10 +92,10 @@ func TestDetailRenderBodyFull_OmittedStates(t *testing.T) {
 			want:  "(loading…)",
 		},
 		{
-			name:  "task read failed",
-			issue: tuiclient.Issue{ShortID: "42aa", BodyOmitted: true},
-			err:   errStub("context deadline exceeded"),
-			want:  "(description not loaded)",
+			name:        "task read failed",
+			issue:       tuiclient.Issue{ShortID: "42aa", BodyOmitted: true},
+			bodyLoadErr: true,
+			want:        "(description not loaded)",
 		},
 		{
 			name:  "older daemon already sent body",
@@ -111,11 +111,35 @@ func TestDetailRenderBodyFull_OmittedStates(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			iss := tc.issue
-			dm := detailModel{issue: &iss, err: tc.err}
+			dm := detailModel{issue: &iss, bodyLoadErr: tc.bodyLoadErr}
 			got := stripANSI(dm.renderBodyFull(80))
 			assert.Contains(t, got, tc.want)
 		})
 	}
+}
+
+func TestDetailRenderBodyFull_MutationErrorDoesNotClaimBodyLoadFailed(t *testing.T) {
+	useNoColor(t)
+	iss := tuiclient.Issue{ProjectID: 7, ShortID: "42aa", Title: "omitted body", BodyOmitted: true}
+	dm := newDetailModel()
+	dm.issue = &iss
+	dm.gen = 3
+	dm.loading = true
+
+	dm, _ = dm.Update(mutationDoneMsg{
+		origin: "detail",
+		gen:    3,
+		kind:   "close",
+		err:    errStub("permission denied"),
+	}, newKeymap(), nil)
+	assert.Error(t, dm.err)
+	assert.Contains(t, stripANSI(dm.renderBodyFull(80)), "(loading…)")
+
+	dm, _ = dm.Update(detailFetchedMsg{
+		gen: 3,
+		err: errStub("context deadline exceeded"),
+	}, newKeymap(), nil)
+	assert.Contains(t, stripANSI(dm.renderBodyFull(80)), "(description not loaded)")
 }
 
 // TestDetailCompactSheet_AdaptiveSurfaces locks down the redesigned

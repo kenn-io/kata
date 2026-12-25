@@ -18,7 +18,7 @@ const (
 	// the daemon per burst of keystrokes.
 	daemonSearchDebounce = 250 * time.Millisecond
 	// A meaning search embeds the query first, which is slower than a list read.
-	daemonSearchTimeout = 15 * time.Second
+	daemonSearchTimeout = tuiclient.SearchIssuesTimeout
 )
 
 // rankedSearch is the daemon's ranked answer to the search bar's query and the

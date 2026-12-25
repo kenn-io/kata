@@ -35,6 +35,10 @@ import (
 // DefaultHTTPTimeout is the budget for one request to a daemon on this machine.
 const DefaultHTTPTimeout = 5 * time.Second
 
+// SearchIssuesTimeout bounds a daemon search request, which may embed the query
+// before ranking results.
+const SearchIssuesTimeout = 15 * time.Second
+
 // Client is the typed adapter the TUI uses to talk to the daemon. Errors
 // include the request method+path so toast messages stay actionable.
 type Client struct {
@@ -323,7 +327,10 @@ func (c *Client) listIssuesAt(ctx context.Context, projectID *int64, f ListFilte
 // SearchIssues asks the daemon to rank one project's issues for q.Query. The
 // daemon picks words or words and meaning itself.
 func (c *Client) SearchIssues(ctx context.Context, projectID int64, q SearchQuery) (*SearchAnswer, error) {
-	apiClient, err := c.GeneratedClient()
+	apiClient, err := generated.NewDefaultClient(c.BaseURL, runtime.WithHTTPClient(tuiRequestDoer{
+		client:  c,
+		timeout: max(SearchIssuesTimeout, c.RequestTimeout()),
+	}))
 	if err != nil {
 		return nil, err
 	}
