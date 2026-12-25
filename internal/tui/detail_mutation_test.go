@@ -210,7 +210,7 @@ func TestDetail_AddLink_Parent(t *testing.T) {
 }
 
 // TestDetail_AddLink_Blocks: 'b' opens an inputBlockerPrompt;
-// commit of "xyz4" calls api.AddLink({Type:blocks, ToRef:"xyz4"}).
+// commit of "xyz4" calls api.AddLink with xyz4 as the incoming blocker.
 func TestDetail_AddLink_Blocks(t *testing.T) {
 	api, dm, km := setupMutationTest(t)
 
@@ -220,8 +220,8 @@ func TestDetail_AddLink_Blocks(t *testing.T) {
 	if api.addLinkCalls != 1 {
 		t.Fatalf("addLinkCalls = %d, want 1", api.addLinkCalls)
 	}
-	if api.lastLinkBody.Type != "blocks" || api.lastLinkBody.ToRef != "xyz4" {
-		t.Fatalf("lastLinkBody = %+v, want {blocks xyz4}", api.lastLinkBody)
+	if api.lastLinkBody.Type != "blocks" || api.lastLinkBody.ToRef != "xyz4" || !api.lastLinkBody.Incoming {
+		t.Fatalf("lastLinkBody = %+v, want {blocks xyz4 incoming}", api.lastLinkBody)
 	}
 }
 
