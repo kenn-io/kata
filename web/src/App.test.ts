@@ -7280,6 +7280,7 @@ describe('App', () => {
     const projects = new Set<string | null>()
     const limits = new Set<string | null>()
     const queries = new Set<string | null>()
+    const scopes = new Set<string | null>()
     stubShortLink(
       (target) => {
         const ref = target.searchParams.get('ref') ?? ''
@@ -7292,6 +7293,7 @@ describe('App', () => {
       snapshot(),
       (target) => {
         limits.add(target.searchParams.get('limit'))
+        scopes.add(target.searchParams.get('project_uid'))
         if (target.searchParams.get('issue_uid') === uid)
           return Response.json(match('bbbb', 'Login fails on retry', 'closed'))
         const q = target.searchParams.get('q')
@@ -7334,12 +7336,14 @@ describe('App', () => {
     expect([...projects]).toEqual(['01J00000000000000000000002'])
     expect([...limits]).toEqual(['200'])
 
-    // Link search keeps the short list.
+    // Link search lists the open task's project first too.
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     limits.clear()
+    scopes.clear()
     await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     await fireEvent.click(screen.getByRole('button', { name: 'Search tasks: Find task' }))
-    await waitFor(() => expect([...limits]).toEqual(['20']))
+    await waitFor(() => expect([...scopes]).toEqual(['01J00000000000000000000002', null]))
+    expect([...limits]).toEqual(['200'])
   })
 
   it("lists the closing task's project first, and open tasks before closed ones", async () => {
