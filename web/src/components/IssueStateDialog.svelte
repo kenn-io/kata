@@ -2,6 +2,7 @@
   import { Button } from '@kenn-io/kit-ui'
   import CheckIcon from '@lucide/svelte/icons/check'
   import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw'
+  import { untrack } from 'svelte'
   import type { UIIssueReference } from '../lib/api/generated'
   import type { TaskDrafts } from '../lib/kata/taskDrafts'
   import type { KataTaskCloseRequest, KataTaskDetail } from '../lib/kata/types'
@@ -33,11 +34,11 @@
     onReopenIssue,
   }: Props = $props()
 
-  let completeOpen = $state(false)
+  // The parent rebuilds this per task, so a kept form is looked up once.
+  let completeOpen = $state(untrack(() => drafts?.form('note', issue.issue.uid) !== undefined))
   let pending = $state(false)
   // Set once this opening's close is refused, so an earlier error never shows.
   let refused = $state(false)
-  let trackedUID = $state<string | null>(null)
   // Someone else's close, not the one this form is sending.
   const alreadyClosed = $derived(completeOpen && !pending && issue.issue.status === 'closed')
   const blockedPreview = $derived(
@@ -46,14 +47,6 @@
         link.type === 'blocks' && link.from.uid === issue.issue.uid && link.to.status === 'open',
     ).length,
   )
-
-  $effect(() => {
-    if (issue.issue.uid === trackedUID) return
-    trackedUID = issue.issue.uid
-    completeOpen = drafts?.form('note', trackedUID) !== undefined
-    pending = false
-    refused = false
-  })
 
   function openCompleteDialog(): void {
     if (disabled || pending) return

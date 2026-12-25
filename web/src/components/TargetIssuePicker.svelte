@@ -69,7 +69,7 @@
     {disabled}
     remote
     placeholder="Target issue"
-    fallbackLabel="Search tasks or paste an ID"
+    fallbackLabel={value || 'Search tasks or paste an ID'}
     emptyLabel="No matching tasks"
     onquery={(next) => void search(next)}
     onselect={select}

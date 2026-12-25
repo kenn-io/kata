@@ -457,6 +457,27 @@ describe('IssueDetail', () => {
     ).toBe('Draft on the newer task')
   })
 
+  it('shows each task only its own completion note', async () => {
+    const drafts = new TaskDrafts()
+    const note = (text: string) => ({
+      text,
+      reason: 'done',
+      evidenceType: 'test',
+      evidenceValue: '',
+      targetIssue: '',
+    })
+    drafts.keepForm('note', 'issue-1', note('Note for the first task'))
+    drafts.keepForm('note', 'issue-2', note('Note for the second task'))
+    const view = renderDetail({ issue: makeIssue({ uid: 'issue-1' }), drafts })
+    const field = () =>
+      screen.getByRole<HTMLTextAreaElement>('textbox', { name: /Completion note/ })
+    expect(field().value).toBe('Note for the first task')
+
+    await view.rerender({ issue: makeIssue({ uid: 'issue-2' }) })
+
+    expect(field().value).toBe('Note for the second task')
+  })
+
   it('keeps the title and description drafts after authentication renews', async () => {
     const onEditIssue = vi.fn(async () => false)
     const view = renderDetail({

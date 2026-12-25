@@ -36,6 +36,7 @@ export interface NoteDraft {
   reason: string
   evidenceType: string
   evidenceValue: string
+  targetIssue: string
 }
 
 export interface NewTaskDraft {
@@ -129,7 +130,7 @@ function checked(kind: Kind, v: Stored | null): v is Checked {
   const strings = (...keys: string[]) => keys.every((key) => typeof v[key] === 'string')
   const revision = () => v.revision === undefined || typeof v.revision === 'number'
   if (kind === 'task') return v.projectUID === undefined || strings('projectUID')
-  if (kind === 'note') return strings('reason', 'evidenceType', 'evidenceValue')
+  if (kind === 'note') return strings('reason', 'evidenceType', 'evidenceValue', 'targetIssue')
   if (kind === 'title')
     return strings('start', 'bodyStart') && revision() && typeof v.conflict === 'boolean'
   if (kind === 'comment') {
@@ -182,11 +183,16 @@ export class TaskDrafts {
 
   // Returns only to the same owner, like a description or comment.
   form<K extends keyof Forms>(kind: K, uid = ''): Forms[K] | undefined {
+    return this.stored(kind, uid) as unknown as Forms[K] | undefined
+  }
+
+  // A draft that no longer fits its kind is dropped.
+  private stored(kind: Kind, uid: string): Checked | undefined {
     const key = this.key(kind, uid)
     const raw = this.storage.get(key)
     if (raw === undefined) return undefined
     const v = parse(raw)
-    if (checked(kind, v)) return v as unknown as Forms[K]
+    if (checked(kind, v)) return v
     this.storage.discard(key)
     return undefined
   }
@@ -220,20 +226,10 @@ export class TaskDrafts {
   private read(kind: 'body', uid: string): BodyDraft | undefined
   private read(kind: 'comment', uid: string): CommentDraft | undefined
   private read(kind: 'body' | 'comment', uid: string): BodyDraft | CommentDraft | undefined {
-    const key = this.key(kind, uid)
-    const raw = this.storage.get(key)
-    if (raw === undefined) return undefined
-    try {
-      const v = JSON.parse(raw) as Stored | null
-      const renewed = !v || v.epoch !== this.epoch()
-      if (!checked(kind, v)) {
-        this.storage.discard(key)
-        return undefined
-      }
-      if (kind === 'body') return v as unknown as BodyDraft
-      return { text: v.text, reply: v.reply, fence: renewed || v.stale ? -1 : undefined }
-    } catch {
-      return undefined
-    }
+    const v = this.stored(kind, uid)
+    if (!v) return undefined
+    if (kind === 'body') return v as unknown as BodyDraft
+    const renewed = v.epoch !== this.epoch()
+    return { text: v.text, reply: v.reply, fence: renewed || v.stale ? -1 : undefined }
   }
 }

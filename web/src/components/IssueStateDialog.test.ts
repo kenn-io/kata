@@ -411,6 +411,34 @@ describe('IssueStateDialog', () => {
     expect(within(dialog).getByRole('button', { name: chosen })).toBeTruthy()
   })
 
+  it('keeps the chosen target task in a kept form', async () => {
+    const onCloseIssue = vi.fn(async () => true)
+    const props = {
+      issue: makeIssue(),
+      drafts: new TaskDrafts(),
+      searchReferences: async () => [reference('demo', 'bbbb', 'Login fails on retry')],
+      onCloseIssue,
+      onReopenIssue: vi.fn(),
+    }
+    const view = render(IssueStateDialog, { props })
+    await fireEvent.click(screen.getByRole('button', { name: 'Complete…' }))
+    await fireEvent.click(screen.getByRole('radio', { name: /Superseded/ }))
+    await fireEvent.input(screen.getByLabelText(/Completion note/), {
+      target: { value: targetNote },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: /^Target issue/ }))
+    await fireEvent.mouseDown(await screen.findByRole('option'))
+    await screen.findByRole('button', { name: /^Target issue: demo#bbbb/ })
+    view.unmount()
+
+    render(IssueStateDialog, { props })
+    expect(screen.getByRole('button', { name: 'Target issue: demo#bbbb' })).toBeTruthy()
+    await fireEvent.click(screen.getByRole('button', { name: 'Complete' }))
+    expect(onCloseIssue).toHaveBeenCalledWith(
+      expect.objectContaining({ evidence: [{ type: 'superseded-by', issue_ref: 'demo#bbbb' }] }),
+    )
+  })
+
   it('retries a failed search from the list without leaving the form', async () => {
     const searchReferences = vi.fn(async () => [reference('demo', 'bbbb', 'Login fails on retry')])
     searchReferences.mockRejectedValueOnce(new Error('offline'))

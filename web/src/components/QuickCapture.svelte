@@ -1,7 +1,6 @@
 <script lang="ts">
   import { Button, SelectDropdown } from '@kenn-io/kit-ui'
   import PlusIcon from '@lucide/svelte/icons/plus'
-  import { untrack } from 'svelte'
 
   import MatchingTasks, { type MatchingTask } from './MatchingTasks.svelte'
   import Modal from './Modal.svelte'
@@ -10,9 +9,8 @@
     open: boolean
     inline?: boolean | undefined
     draft?: string | undefined
-    /** A project picked before this form was last lost, and each pick since. */
-    keptProjectUID?: string | undefined
-    onPickProject?: ((uid: string) => void) | undefined
+    /** The project the user picked, if any. */
+    projectUID?: string | undefined
     mutationMessage?: string | undefined
     disabled?: boolean | undefined
     draftFenceGeneration?: number | undefined
@@ -28,8 +26,7 @@
     open,
     inline = false,
     draft: title = $bindable(''),
-    keptProjectUID = undefined,
-    onPickProject = undefined,
+    projectUID: selectedProjectUID = $bindable(),
     mutationMessage = undefined,
     disabled = false,
     draftFenceGeneration = 0,
@@ -49,7 +46,6 @@
     undefined,
   )
   let lastDraftFenceGeneration = $state<number | null>(null)
-  let selectedProjectUID = $state(untrack(() => keptProjectUID))
   const effectiveProjectUID = $derived(
     projects?.some((project) => project.uid === selectedProjectUID)
       ? selectedProjectUID
@@ -170,10 +166,7 @@
             { value: '', label: 'Choose a project', disabled: true },
             ...projects.map((project) => ({ value: project.uid, label: project.name })),
           ]}
-          onchange={(uid) => {
-            selectedProjectUID = uid
-            onPickProject?.(uid)
-          }}
+          onchange={(uid) => (selectedProjectUID = uid)}
           disabled={pending || disabled}
         />
       </div>

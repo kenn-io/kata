@@ -62,7 +62,8 @@ describe('QuickCapture', () => {
     await view.rerender({ projects })
     await fireEvent.click(screen.getByRole('combobox', { name: 'Project: Choose a project' }))
     await fireEvent.click(screen.getByRole('option', { name: 'Beta' }))
-    await view.rerender({ projects: [{ uid: 'a', name: 'Alpha' }] })
+    // The parent binds the pick, so it hands it back with each update.
+    await view.rerender({ projects: [{ uid: 'a', name: 'Alpha' }], projectUID: 'b' })
     expect(screen.getByRole('combobox', { name: 'Project: Choose a project' })).toBeTruthy()
     expect(add.disabled).toBe(true)
   })

@@ -28,7 +28,7 @@
 
   import type { TokenOut, UIFoldersResponseBody, UIIssueReference } from '../lib/api/generated'
   import { applicationRoutePath } from '../lib/applicationBase'
-  import { loadLoginID, loadSessionCredentials } from '../lib/auth/session'
+  import { loadLoginID } from '../lib/auth/session'
   import type { WebDaemonInfo } from '../lib/daemons/client'
   import {
     serializeRoute,
@@ -868,7 +868,6 @@
   let captureProjectUID = $state(keptTask?.projectUID)
   if (keptTask) captureOpen = true
   $effect(() => {
-    if (!captureOpen) captureProjectUID = undefined
     const task =
       captureOpen && captureDraft
         ? { text: captureDraft, projectUID: captureProjectUID }
@@ -877,10 +876,6 @@
   })
 
   let firstDraft = $state('')
-  let firstDraftKey: string | undefined
-  function firstTaskDraftKey(): string {
-    return `kata.web.first-task.${JSON.stringify([loadSessionCredentials()?.session ?? '', activeDaemonID ?? 'direct'])}`
-  }
   let workspaceEmpty = $derived(
     snapshot.catalog.every(({ stats }) => (stats?.Open ?? 0) + (stats?.Closed ?? 0) === 0),
   )
@@ -900,27 +895,21 @@
       !scopedAuthority &&
       (((!loading || canMutate) && emptyInbox) || firstDraft.trim() !== ''),
   )
-  let lastFirstDraftFence: number | undefined
+  // Kept like the New task dialog's text, for each server.
   $effect(() => {
-    const generation = draftFenceGeneration
-    const key = firstTaskDraftKey()
-    if (lastFirstDraftFence !== undefined && generation !== lastFirstDraftFence) {
-      if (firstDraftKey) sessionStorage.removeItem(firstDraftKey)
-      firstDraft = ''
-    } else if (firstDraftKey !== key) {
-      firstDraft = sessionStorage.getItem(key) ?? ''
-    }
-    firstDraftKey = key
-    lastFirstDraftFence = generation
+    void activeDaemonID
+    firstDraft = untrack(() => taskDrafts.form('task', 'first'))?.text ?? ''
   })
   $effect(() => {
     const draft = firstDraft
-    const key = untrack(() => firstDraftKey && firstTaskDraftKey())
-    if (!key) return
-    firstDraftKey = key
-    if (draft) sessionStorage.setItem(key, draft)
-    else sessionStorage.removeItem(key)
+    untrack(() => taskDrafts.keepForm('task', 'first', draft ? { text: draft } : undefined))
   })
+
+  // This shell may be gone by the time a task is added; it must not return as unsent.
+  function forgetAddedTask(slot: string, title: string): void {
+    if (taskDrafts.form('task', slot)?.text.trim() === title)
+      taskDrafts.keepForm('task', slot, undefined)
+  }
 
   async function importGitHub(): Promise<void> {
     githubError = ''
@@ -941,6 +930,7 @@
   ): Promise<void> {
     const created = inboxProject ? undefined : (await onCreateProject('Inbox', true)).project
     await onCreateIssue(title, undefined, created, forceNew)
+    forgetAddedTask('first', title)
   }
 
   async function beginNewTask(): Promise<void> {
@@ -991,8 +981,7 @@
     await (scopedAuthority && childParent
       ? onCreateIssue(title, childParent, undefined, forceNew)
       : onCreateIssue(title, undefined, projectUID, forceNew))
-    // This shell may be gone by now; an added task must not return as unsent.
-    if (taskDrafts.form('task')?.text.trim() === title) taskDrafts.keepForm('task', '', undefined)
+    forgetAddedTask('', title)
   }
 
   function viewNameForRoute(current: AppRoute): KataTaskViewName {
@@ -1927,8 +1916,7 @@
 <QuickCapture
   open={captureOpen}
   bind:draft={captureDraft}
-  keptProjectUID={keptTask?.projectUID}
-  onPickProject={(uid: string) => (captureProjectUID = uid)}
+  bind:projectUID={captureProjectUID}
   disabled={newTaskBlockedReason !== undefined}
   {draftFenceGeneration}
   projects={projectWideMutationAllowed

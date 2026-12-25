@@ -599,17 +599,17 @@
                 ><NetworkIcon size={14} strokeWidth={1.9} aria-hidden="true" />Graph</button
               >
             {/if}
-            <IssueStateDialog
-              bind:this={stateDialog}
-              {issue}
-              {drafts}
-              {searchReferences}
-              disabled={actionsDisabled || detailInert}
-              {onCloseIssue}
-              {onReopenIssue}
-              {evidenceOptional}
-              error={mutationError}
-            />
+            {#key issue.issue.uid}<IssueStateDialog
+                bind:this={stateDialog}
+                {issue}
+                {drafts}
+                {searchReferences}
+                disabled={actionsDisabled || detailInert}
+                {onCloseIssue}
+                {onReopenIssue}
+                {evidenceOptional}
+                error={mutationError}
+              />{/key}
           </div>
         </div>
         <h2 aria-label={issue.issue.title}>

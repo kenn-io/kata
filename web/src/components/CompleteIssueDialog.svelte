@@ -100,17 +100,14 @@
 
   // Each opening starts with the note focused, and a fresh form unless one was kept.
   let wasOpen = false
-  // The task this opening is for: the task shown can change before the form closes.
-  let openedUID = ''
   $effect(() => {
     if (open && !wasOpen) {
-      openedUID = untrack(() => taskUid)
-      const kept = untrack(() => drafts?.form('note', openedUID))
+      const kept = untrack(() => drafts?.form('note', taskUid))
       completeReason = (kept?.reason ?? 'done') as CloseReason
       completeMessage = kept?.text ?? ''
       evidenceType = (kept?.evidenceType ?? 'test') as DoneEvidence
       evidenceValue = kept?.evidenceValue ?? ''
-      targetIssue = ''
+      targetIssue = kept?.targetIssue ?? ''
       pending = false
       queueMicrotask(() => {
         completeMessageInput?.focus()
@@ -120,17 +117,23 @@
   })
 
   $effect(() => {
-    if (!open || taskUid !== openedUID) return
+    if (!open) return
     const form =
-      completeMessage || evidenceValue
-        ? { text: completeMessage, reason: completeReason, evidenceType, evidenceValue }
+      completeMessage || evidenceValue || targetIssue
+        ? {
+            text: completeMessage,
+            reason: completeReason,
+            evidenceType,
+            evidenceValue,
+            targetIssue,
+          }
         : undefined
-    untrack(() => drafts?.keepForm('note', openedUID, form))
+    untrack(() => drafts?.keepForm('note', taskUid, form))
   })
 
   function closeCompleteDialog(): void {
     if (pending) return
-    drafts?.keepForm('note', openedUID, undefined)
+    drafts?.keepForm('note', taskUid, undefined)
     onCancel()
   }
 
@@ -138,7 +141,7 @@
     // Cmd/Ctrl+Enter reaches here without the button, so honour disabled too.
     if (pending || disabled || alreadyClosed || !canComplete()) return
     pending = true
-    const uid = openedUID
+    const uid = taskUid
     const sent = completeMessage
     try {
       // This form may be gone by now; a sent note must not return as unsent.
