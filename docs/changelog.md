@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-24
+last_edited: 2026-12-25
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,6 +9,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Wait less for `kata sync linear once` on a two-way sync. It no longer waits
+  1.5 seconds per linked issue to check status.
 - Open more than six Kata tabs over plain HTTP. In Chromium, a seventh tab used to
   stay blank, and the others stopped loading tasks. A hidden tab now pauses live
   updates and catches up when you show it. Each visible window still uses one of

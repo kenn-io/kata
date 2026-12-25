@@ -1,7 +1,7 @@
 ---
 title: Linear sync
 description: "Mirror one Linear team or project into Kata and optionally synchronize completion and reopen."
-last_edited: 2026-12-23
+last_edited: 2026-12-25
 ---
 
 # Linear sync
@@ -194,10 +194,16 @@ Individual requests time out after 30 seconds, and an entire run has a 20-minute
 budget. Each two-way sweep handles at most 100 pending mappings and 100 other
 mappings per pass, so larger collections take multiple passes.
 
-To save quota, a two-way sweep reuses the status from the previous run's content
-read whenever it is current. It fetches the issue from Linear only when that run
-did not return the issue or the stored status is newer. A close or reopen made
-in Linear can therefore take one extra polling interval to show up in Kata.
+To save quota, an automatic two-way sync reuses the status from the previous
+run's content read whenever it is current. A close or reopen made in Linear can
+therefore take one extra polling interval to show up in Kata. To pick it up
+sooner, run `kata sync linear once`, which reads current status from Linear.
+
+When the previous run did not return an issue, or the stored status is newer,
+Kata fetches the status from Linear, with up to 100 issues per request. It then
+reads an issue individually only if that answer omits it or has no usable status
+for it. If the whole request fails, Kata reads each of those issues individually.
+Issues with a pending close or reopen in Kata are always checked individually.
 
 Two-way status sync runs independently of the content cutoff and can keep
 working even when content reads fail. In one-way mode, status updates arrive
