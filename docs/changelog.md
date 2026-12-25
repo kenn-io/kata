@@ -261,6 +261,19 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `kata projects create`, `kata projects rename`, and
   `kata projects merge --rename-target` now say that names cannot contain `#`
   instead of showing a database error.
+- Find text without matching its letter case or accents. `muller` already found
+  `Müller` in `kata search`; now it does in the browser's board search and task
+  pickers and the TUI's `/` filter too. On SQLite, `kata search` uses the same
+  rule, so `strasse` finds `Straße` and `отчет` finds `ОТЧЁТ`, while marks
+  outside Latin and Greek still count (`и` doesn't find `й`). `kata search`
+  still matches whole words, except in the unspaced scripts it already searched
+  inside text, while the browser's search and pickers and the TUI's `/` filter
+  also match part of a word. Schema 74 rebuilds SQLite's search indexes in place
+  at startup. On PostgreSQL, the database must use `UTF8` encoding with ICU
+  support; run `kata storage postgres migrate` before starting the new binary
+  (PostgreSQL `kata search` keeps using `unaccent`). See
+  [Case and accents](reference/cli.md#case-and-accents) and
+  [schema 74](development/postgres-migrations.md#schema-74-search-folding).
 - Keep a working Kata when an update can't start on your computer. `kata update`
   now runs the new version before installing it. If that fails, it leaves the
   installed version in place and shows the reason. It used to replace the

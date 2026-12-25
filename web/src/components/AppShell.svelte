@@ -18,6 +18,7 @@
     Tooltip,
     TopBar,
     type TypeaheadOption,
+    foldText,
   } from '@kenn-io/kit-ui'
   import KanbanIcon from '@lucide/svelte/icons/square-kanban'
   import ListIcon from '@lucide/svelte/icons/list'
@@ -665,14 +666,14 @@
   // relationship filter, hides it, and so does a search its title does not
   // match.
   function filtersHideNewCard(filters: ShareableFilters, title: string): boolean {
-    const words = filters.text?.toLowerCase().split(/\s+/) ?? []
-    const lowerTitle = title.toLowerCase()
+    const words = filters.text?.split(/\s+/) ?? []
+    const foldedTitle = foldText(title)
     return (
       (filters.status.length > 0 && filters.status.every((status) => status === 'closed')) ||
       filters.owner.length > 0 ||
       filters.label.length > 0 ||
       filters.relationship.length > 0 ||
-      words.some((word) => !lowerTitle.includes(word))
+      words.some((word) => !foldedTitle.includes(foldText(word)))
     )
   }
 
