@@ -78,25 +78,29 @@ func New() Context {
 }
 
 // AddLink follows immutable UIDs so same-suffix issues in other projects
-// cannot be mistaken for one another. An already authorized response is reused.
-func (b *Context) AddLink(ctx context.Context, client *kataclient.Client, kind, ref, uid string, response *generated.ShowIssueByUIDResponse) error {
+// cannot be mistaken for one another. A preloaded graph node is reused.
+func (b *Context) AddLink(ctx context.Context, client *kataclient.Client, kind, ref, uid string, peer *generated.ReachableGraphNode) error {
 	if kind != "parent" && kind != "blocked-by" && kind != "related" {
 		return nil
 	}
 	item := Issue{Kind: kind, Ref: ref, Status: "unavailable"}
-	var err error
-	if response == nil {
-		response, err = client.ShowIssueByUID(ctx, &generated.ShowIssueByUIDRequestOptions{PathParams: &generated.ShowIssueByUIDPath{UID: uid}})
-	}
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-	} else {
-		peer := response.Issue
+	if peer != nil {
 		item.Title, item.Status, item.Owner = peer.Title, peer.Status, peer.Owner
 		if kind == "parent" {
 			item.Body = peer.Body
+		}
+	} else {
+		response, err := client.ShowIssueByUID(ctx, &generated.ShowIssueByUIDRequestOptions{PathParams: &generated.ShowIssueByUIDPath{UID: uid}})
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+		} else {
+			issue := response.Issue
+			item.Title, item.Status, item.Owner = issue.Title, issue.Status, issue.Owner
+			if kind == "parent" {
+				item.Body = issue.Body
+			}
 		}
 	}
 	b.Issues = append(b.Issues, item)

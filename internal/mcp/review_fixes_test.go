@@ -1324,10 +1324,11 @@ func TestShowFiltersLinksOutsideFixedProjectScope(t *testing.T) {
 				showLinkPeerJSON("spoke-project", "in1", "01HCCCCCCCCCCCCCCCCCCCCCCC"),
 				showLinkPeerJSON("other-project", "out1", "01HDDDDDDDDDDDDDDDDDDDDDDD"),
 			))
-		case "/api/v1/issues/01HCCCCCCCCCCCCCCCCCCCCCCC":
-			writeJSON(writer, showByUIDJSON(1, "spoke-project", "in1", "01HCCCCCCCCCCCCCCCCCCCCCCC"))
-		case "/api/v1/issues/01HDDDDDDDDDDDDDDDDDDDDDDD":
-			writeJSON(writer, showByUIDJSON(2, "other-project", "out1", "01HDDDDDDDDDDDDDDDDDDDDDDD"))
+		case "/api/v1/projects/1/issues/01ARZ3NDEKTSV4RRFFQ69G5FAV/graph":
+			writeJSON(writer, showGraphJSON(
+				graphNodeJSON(1, "spoke-project", "in1", "01HCCCCCCCCCCCCCCCCCCCCCCC"),
+				graphNodeJSON(2, "other-project", "out1", "01HDDDDDDDDDDDDDDDDDDDDDDD"),
+			))
 		default:
 			http.NotFound(writer, request)
 		}
@@ -1363,10 +1364,11 @@ func TestShowAuthorizesLinkPeersByImmutableProjectIdentity(t *testing.T) {
 				showLinkPeerJSON("spoke-project", "out1", reusedNamePeer),
 				showLinkPeerJSON("renamed-project", "in1", renamedScopePeer),
 			))
-		case "/api/v1/issues/" + reusedNamePeer:
-			writeJSON(writer, showByUIDJSON(2, "spoke-project", "out1", reusedNamePeer))
-		case "/api/v1/issues/" + renamedScopePeer:
-			writeJSON(writer, showByUIDJSON(1, "renamed-project", "in1", renamedScopePeer))
+		case "/api/v1/projects/1/issues/01ARZ3NDEKTSV4RRFFQ69G5FAV/graph":
+			writeJSON(writer, showGraphJSON(
+				graphNodeJSON(2, "spoke-project", "out1", reusedNamePeer),
+				graphNodeJSON(1, "renamed-project", "in1", renamedScopePeer),
+			))
 		default:
 			http.NotFound(writer, request)
 		}
@@ -1433,6 +1435,26 @@ func showByUIDJSON(projectID int64, projectName, shortID, uid string) map[string
 	issue := issueJSON(projectID, projectName, shortID)
 	issue["uid"] = uid
 	return map[string]any{"issue": issue, "labels": []any{}, "comments": []any{}, "links": []any{}}
+}
+
+func graphNodeJSON(projectID int64, projectName, shortID, uid string) map[string]any {
+	node := issueJSON(projectID, projectName, shortID)
+	node["uid"] = uid
+	return node
+}
+
+func showGraphJSON(nodes ...map[string]any) map[string]any {
+	items := make([]any, 0, len(nodes))
+	for _, node := range nodes {
+		items = append(items, node)
+	}
+	return map[string]any{
+		"source_uid": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+		"depth":      "1",
+		"hide_done":  false,
+		"nodes":      items,
+		"edges":      []any{},
+	}
 }
 
 func TestTokenAdministrationRequiresDaemonWideScope(t *testing.T) {
