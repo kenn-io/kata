@@ -508,7 +508,7 @@ func recurrenceStoppedHint(cmd *cobra.Command, raw string, rec *recurrenceView, 
 
 // alreadyClosedHint names only what the caller passed as unsaved.
 func alreadyClosedHint(cmd *cobra.Command, raw, message string, hasEvidence bool) (cli.Hint, error) {
-	lost := "this close changed nothing"
+	lost := "this command did not close it"
 	switch {
 	case message != "" && hasEvidence:
 		lost = "the message and evidence from this command were not saved"

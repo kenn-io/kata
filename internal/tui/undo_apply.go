@@ -31,6 +31,10 @@ func undoBacklogLookupBudget(ctx context.Context) time.Duration {
 	return max(budget, 0)
 }
 
+// undoStatusConflict refuses to undo a close or reopen whose issue has since
+// taken another status or close reason.
+const undoStatusConflict = "issue status changed since the action"
+
 type undoOutcome struct {
 	attempt       *undoAttempt
 	resp          *MutationResp
@@ -104,7 +108,7 @@ func (c *undoClient) undo(ctx context.Context, entry undoEntry, opts undoOptions
 			return out
 		}
 		if !sameStatus(current, &entry.after) {
-			out.conflict = "issue status changed since the action"
+			out.conflict = undoStatusConflict
 			return out
 		}
 		if current.Revision != entry.revision {

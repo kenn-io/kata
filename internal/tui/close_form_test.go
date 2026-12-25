@@ -599,3 +599,51 @@ func TestCloseFormKeepsTheMessageWhenTheTaskWasAlreadyClosed(t *testing.T) {
 	assert.Equal(t, "Implemented the scoped worker flow and verified its behavior.", got.fieldValue(fieldCloseMessage))
 	assert.Contains(t, got.err, "already closed")
 }
+
+// The undo-close form is another way into the same close, so a task someone else
+// closed must not take the typed message with it.
+func TestUndoCloseFormKeepsTheMessageWhenTheTaskWasAlreadyClosed(t *testing.T) {
+	const message = "Implemented the scoped worker flow and verified its behavior."
+	done, wontfix, uid := "done", "wontfix", "01JZ0000000000000000000001"
+	open := Issue{UID: uid, ProjectID: 7, ShortID: "abc4", Status: "open", Revision: 5}
+	closedAs := func(reason *string) Issue {
+		issue := open
+		issue.Status, issue.ClosedReason, issue.Revision = "closed", reason, 6
+		return issue
+	}
+	for name, tc := range map[string]struct {
+		current    Issue
+		closeAfter *Issue
+		closeCalls int
+	}{
+		"closed before the submit":                   {current: closedAs(&done)},
+		"closed for another reason":                  {current: closedAs(&wontfix)},
+		"closed while the close was being submitted": {current: open, closeAfter: new(closedAs(&done)), closeCalls: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := &undoTestAPI{issue: tc.current, closeAfter: tc.closeAfter, closeResp: &MutationResp{Changed: false}}
+			m := initialModel(Options{})
+			m.api = newConnectedUndoClient(t, f)
+			m.view = viewList
+			m.undoHistory.push(undoEntry{kind: "reopen", uid: uid, projectID: 7, instanceUID: "instance-1", actor: "bob",
+				before: closedAs(&done), after: open, revision: 5})
+			m = m.openUndoCloseForm()
+			m.input.field(fieldCloseMessage).area.SetValue(message)
+			m.input.field(fieldEvidenceValue).input.SetValue("abc1234")
+
+			m, cmd := m.commitFormInput(inputCloseForm)
+			require.NotNil(t, cmd, m.input.err)
+			m, _ = updateModel(m, cmd())
+
+			require.Equal(t, inputCloseForm, m.input.kind)
+			assert.False(t, m.input.saving)
+			assert.Equal(t, message, m.input.fieldValue(fieldCloseMessage))
+			assert.Equal(t, closeRepeatedMessage, m.input.err)
+			assert.Empty(t, m.undoHistory.entries)
+			assert.Equal(t, tc.closeCalls, f.evidenceCalls)
+
+			m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEscape})
+			assert.Equal(t, inputNone, m.input.kind)
+		})
+	}
+}

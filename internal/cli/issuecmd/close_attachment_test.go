@@ -60,9 +60,7 @@ func TestCloseDocbankLinksThenCitesEachFileOnce(t *testing.T) {
 func TestCloseDocbankOfAClosedIssueSaysTheFilesStayAttached(t *testing.T) {
 	d := newBoundFakeDaemon(t)
 	respondAttachmentLink(d)
-	repeat := fakeClosed(t)
-	repeat.Body.Changed, repeat.Body.Event = false, nil
-	d.Respond("POST "+closePath, repeat)
+	d.Respond("POST "+closePath, fakeRepeatClosed(t))
 
 	_, stderr, err := d.Run(append(closeAttachmentArgs, "--docbank", "42")...)
 
