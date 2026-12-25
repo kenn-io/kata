@@ -890,7 +890,11 @@ without a client present, run an explicit daemon service.
 
 A hidden browser tab closes its live update connection, so it doesn't keep the
 daemon running. With `autostart_idle_timeout` on, an auto-started daemon can exit
-while all your Kata tabs are hidden. Run `kata ui` to start it again.
+while all your Kata tabs are hidden. Run `kata ui` to start it again. By default,
+it opens at a new address and the old tab stays disconnected, so copy any unsaved
+text from the old tab. To keep the same address, set `[web].listen` with a
+nonzero port, such as `"127.0.0.1:27777"`. On Windows, or if you set a top-level
+TCP `listen`, set the port in the top-level `listen` instead.
 
 The optional top-level `timezone` supplies the default for date-only and local
 date-time schedules and deadlines without an explicit zone or issue timezone.
