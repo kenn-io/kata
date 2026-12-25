@@ -229,6 +229,7 @@ export class EventStreamController {
 interface RefreshSchedulerOptions {
   refresh: () => Promise<void> | void
   openEvents: () => void
+  closeEvents: () => void
   now?: () => Date
   timeZone?: () => string
   wallClockSensitive?: () => boolean
@@ -237,6 +238,7 @@ interface RefreshSchedulerOptions {
 export class RefreshScheduler {
   readonly #refresh: () => Promise<void> | void
   readonly #openEvents: () => void
+  readonly #closeEvents: () => void
   readonly #now: () => Date
   readonly #timeZone: () => string
   readonly #wallClockSensitive: () => boolean
@@ -251,6 +253,7 @@ export class RefreshScheduler {
   constructor(options: RefreshSchedulerOptions) {
     this.#refresh = options.refresh
     this.#openEvents = options.openEvents
+    this.#closeEvents = options.closeEvents
     this.#now = options.now ?? (() => new Date())
     this.#timeZone = options.timeZone ?? (() => Intl.DateTimeFormat().resolvedOptions().timeZone)
     this.#wallClockSensitive = options.wallClockSensitive ?? (() => false)
@@ -283,6 +286,10 @@ export class RefreshScheduler {
     if (this.#updates === 'poll') {
       if (this.#pollTimer !== undefined) clearTimeout(this.#pollTimer)
       this.#schedulePoll()
+    } else if (!this.#stopped) {
+      // A browser allows six HTTP/1.1 connections per address, so a hidden tab gives its back.
+      if (visible) this.#openEvents()
+      else this.#closeEvents()
     }
     if (visible) this.#refreshNow()
   }

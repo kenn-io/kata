@@ -3108,6 +3108,58 @@ describe('App', () => {
     expect(screen.getByText('3 to sync')).not.toBeNull()
   })
 
+  it('holds the live event stream only while the tab is visible', async () => {
+    vi.useFakeTimers()
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    history.replaceState(null, '', '/kata?status=ready#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const streams: Request[] = []
+    let snapshotReads = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const path = new URL(request.url).pathname
+        if (path === '/api/v1/events/stream') {
+          streams.push(request)
+          return new Response(new ReadableStream(), {
+            headers: { 'Content-Type': 'text/event-stream' },
+          })
+        }
+        if (path === '/api/v1/ui/telemetry') return telemetryAccepted()
+        if (path === '/api/v1/ui/daemons') return Response.json(daemonRoster())
+        if (path.endsWith('/references'))
+          return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+        if (path === '/api/v1/ui/snapshot') snapshotReads++
+        const result = snapshot()
+        result.capabilities.updates = 'sse'
+        return Response.json(result, { headers: { ETag: '"snapshot"' } })
+      }),
+    )
+    render(App)
+    await vi.advanceTimersByTimeAsync(0)
+    await tick()
+    const loadedReads = snapshotReads
+    expect(loadedReads).toBeGreaterThan(0)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(streams).toHaveLength(0)
+    expect(snapshotReads).toBe(loadedReads)
+
+    hidden.mockReturnValue(false)
+    document.dispatchEvent(new Event('visibilitychange'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(streams).toHaveLength(1)
+    expect(streams[0]?.signal.aborted).toBe(false)
+    expect(snapshotReads).toBeGreaterThan(loadedReads)
+
+    hidden.mockReturnValue(true)
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(streams[0]?.signal.aborted).toBe(true)
+  })
+
   it('refreshes credential metadata periodically only while the page is visible', async () => {
     vi.useFakeTimers()
     history.replaceState(null, '', '/kata?view=credentials#direct=1')

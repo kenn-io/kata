@@ -420,8 +420,9 @@
   const scheduler = new RefreshScheduler({
     refresh: () => invalidations.refresh(),
     openEvents: () => {
-      if (authority?.snapshot) stream.start(authority.cursor)
+      if (!document.hidden && authority?.snapshot) stream.start(authority.cursor)
     },
+    closeEvents: () => stream.stop(),
     wallClockSensitive: () =>
       route.kind !== 'route-error' && route.filters.status.includes('ready'),
   })
@@ -510,6 +511,8 @@
       mode = authority?.snapshot && !next.link ? 'ready' : 'loading'
       loadRoute()
     }
+    // A tab opened in the background has no change event to report that it is hidden.
+    scheduler.visibilityChanged(!document.hidden)
     document.addEventListener('visibilitychange', visibility)
     window.addEventListener('focus', focus)
     window.addEventListener('pageshow', environment)

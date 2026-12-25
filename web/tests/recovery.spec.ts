@@ -1,3 +1,5 @@
+import type { Page } from '@playwright/test'
+
 import { expect, storedCredentials, test } from './fixtures'
 
 test.use({ trace: 'off' })
@@ -18,6 +20,44 @@ test('SSE disruption surfaces reconnecting state and resumes authority', async (
   expect(connectedHeader?.height).toBe(reconnectingHeader?.height)
   expect(connectedHeader?.y).toBe(0)
   expect(connectedLayout!.y).toBeLessThan(reconnectingLayout!.y)
+})
+
+// Playwright reports every tab as visible, so the test reports the change itself.
+async function setTabHidden(page: Page, hidden: boolean): Promise<void> {
+  await page.evaluate((hidden) => {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
+    Object.defineProperty(document, 'visibilityState', {
+      configurable: true,
+      get: () => (hidden ? 'hidden' : 'visible'),
+    })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, hidden)
+}
+
+test('hidden tabs leave connections free for the tab in use', async ({ page, context, kata }) => {
+  // A browser allows six HTTP/1.1 connections to one address.
+  const hiddenTabs = [page]
+  while (hiddenTabs.length < 6) hiddenTabs.push(await context.newPage())
+  for (const tab of hiddenTabs) {
+    const streaming = tab.waitForResponse((response) =>
+      response.url().includes('/api/v1/events/stream'),
+    )
+    await kata.launch(tab)
+    await streaming
+    await setTabHidden(tab, true)
+  }
+
+  const current = await context.newPage()
+  await kata.launch(current)
+  await current.getByRole('button', { name: 'New task' }).first().click()
+  const dialog = current.getByRole('dialog', { name: 'New task' })
+  await dialog.getByRole('textbox', { name: 'Quick capture' }).fill('Seventh tab task')
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(current.getByRole('button', { name: /Seventh tab task/ })).toBeVisible()
+
+  await setTabHidden(page, false)
+  await page.getByRole('button', { name: /Seventh tab task/ }).click()
+  await expect(page.getByRole('button', { name: 'Edit title' })).toBeVisible()
 })
 
 test('a 412 refresh preserves the current checklist draft for explicit retry', async ({
