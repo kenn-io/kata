@@ -131,7 +131,7 @@ func TestSettlePatchPreservesRequestsAndSkipsNotices(t *testing.T) {
 	request := jsontext.Value(`{"from":"lead","teammate":"plan","message":"respond","re":"original"}`)
 
 	patch := SettlePatch(map[string]jsontext.Value{key: request, MetadataKey("lead/plan"): jsontext.Value(`{"from":"other","message":"human"}`)}, sender, "original", link)
-	require.Equal(t, map[string]jsontext.Value{key: jsontext.Value("null")}, patch, "the requester's own request is preserved")
+	require.Equal(t, map[string]jsontext.Value{key: jsontext.Value("null"), MetadataKey("lead/plan") + ".answer": link}, patch, "the requester's own request is preserved")
 
 	notice := jsontext.Value(`{"from":"lead","message":"latest: reply","re":"original","kind":"reply"}`)
 	patch = SettlePatch(map[string]jsontext.Value{key: notice}, sender, "original", link)
@@ -173,4 +173,29 @@ func TestLinkPatchUnaddressableAuthorsAreNotSelf(t *testing.T) {
 	patch, err = LinkPatch(LinkInput{Sender: self, Target: self, ReplyUID: "new", TargetUID: "target", Kind: "confirm", Owner: "owner"})
 	require.NoError(t, err)
 	require.Empty(t, patch, "confirming your own comment fans out to nobody")
+}
+
+// A reminder the daemon wrote is nobody's request, so a reply takes its slot.
+func TestReplyNoticesReplaceAutomaticReminders(t *testing.T) {
+	key := MetadataKey("reader")
+	for kind, source := range map[Kind]string{
+		Scheduled: "2026-09-16",
+		Deadline:  "2026-09-16",
+		Unblocked: OtherProjectBlocker,
+	} {
+		reminder, err := MarshalSystem(kind, source)
+		require.NoError(t, err)
+		current := map[string]jsontext.Value{key: reminder}
+
+		patch, err := LinkPatch(LinkInput{Sender: Identity{Actor: "worker"}, Target: Identity{Actor: "reader"}, ReplyUID: "new", TargetUID: "target", Kind: "reply", Current: current})
+		require.NoError(t, err)
+		require.Contains(t, patch, key, kind)
+
+		sender := Identity{Actor: "worker"}
+		link, err := LinkValue(sender, "new", "reply")
+		require.NoError(t, err)
+		request := jsontext.Value(`{"from":"reader","message":"respond","re":"target"}`)
+		settled := SettlePatch(map[string]jsontext.Value{MetadataKey("worker"): request, key: reminder}, sender, "target", link)
+		require.Equal(t, map[string]jsontext.Value{MetadataKey("worker"): jsontext.Value("null"), key: link}, settled, kind)
+	}
 }

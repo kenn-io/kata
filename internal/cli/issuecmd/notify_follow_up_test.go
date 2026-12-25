@@ -23,8 +23,8 @@ func TestNotifyFollowUpSendsTheDateAndPrintsTheStoredOne(t *testing.T) {
 	assert.Equal(t, "alex-outside", body.To)
 	assert.Equal(t, "Please decide", body.Message)
 
-	assert.Equal(t, "OK notify aaa1 to=alex-outside changed=false scheduled_on=2099-11-10\n", d.Output(append([]string{"--agent"}, notify...)...))
-	assert.Equal(t, "notified aaa1 for alex-outside scheduled_on=2099-11-10\n", d.Output(notify...))
+	assert.Equal(t, "OK notify example-project#aaa1 to=alex-outside changed=false scheduled_on=2099-11-10\n", d.Output(append([]string{"--agent"}, notify...)...))
+	assert.Equal(t, "notified example-project#aaa1 for alex-outside scheduled_on=2099-11-10\n", d.Output(notify...))
 	out := d.Output(append([]string{"--json"}, notify...)...)
 	assert.Contains(t, out, `"metadata":{"scheduled_on":"2099-11-10"}`)
 	assert.Contains(t, out, `"changed":false`)
@@ -33,11 +33,11 @@ func TestNotifyFollowUpSendsTheDateAndPrintsTheStoredOne(t *testing.T) {
 // Commands without --follow-up leave the date alone and do not print it.
 func TestNotifyWithoutFollowUpIgnoresTheDate(t *testing.T) {
 	d := newNotifyDaemon(t, notifiedIssue(`{"scheduled_on":"2099-11-10"}`))
-	assert.Equal(t, "OK notify aaa1 to=reviewer changed=true\n", d.Output("--as", "agent-a", "--agent", "notify", "aaa1", "--to", "reviewer", "--message", "Again"))
+	assert.Equal(t, "OK notify example-project#aaa1 to=reviewer changed=true\n", d.Output("--as", "agent-a", "--agent", "notify", "aaa1", "--to", "reviewer", "--message", "Again"))
 	requireSlotPatch(t, d, clitest.InboxReviewerKey, `{"from":"agent-a","message":"Again"}`)
 
 	d = newNotifyDaemon(t, notifiedIssue(`{"scheduled_on":"2099-11-10"}`))
-	assert.Equal(t, "cleared aaa1 for reviewer\n", d.Output("notify", "aaa1", "--to", "reviewer", "--clear"))
+	assert.Equal(t, "cleared example-project#aaa1 for reviewer\n", d.Output("notify", "aaa1", "--to", "reviewer", "--clear"))
 	requireSlotPatch(t, d, clitest.InboxReviewerKey, `null`)
 }
 

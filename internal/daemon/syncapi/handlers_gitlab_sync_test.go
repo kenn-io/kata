@@ -2,14 +2,20 @@ package syncapi_test
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/gitlabsync"
@@ -148,4 +154,38 @@ func TestGitLabSyncLifecycle(t *testing.T) {
 	resp, rawOnce = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "gitlab", "once"), map[string]any{})
 	require.Equal(t, 400, resp.StatusCode)
 	require.Contains(t, string(rawOnce), "disabled")
+}
+
+func TestGitLabSyncStatusReadsAfterLongNonEnglishError(t *testing.T) {
+	gitlab := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/issues") {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"message":"GitLab: `+strings.Repeat("アクセス権限がありません。", 20)+`"}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"id":4242,"path_with_namespace":"example-group/example-project"}`)
+	}))
+	t.Cleanup(gitlab.Close)
+	u, err := url.Parse(gitlab.URL)
+	require.NoError(t, err)
+	t.Setenv(gitlabsync.AllowedHostsEnv, u.Host)
+	t.Setenv("EXAMPLE_GITLAB_TOKEN", "example-token")
+	credentials := gitlabsync.NewCredentialResolver(config.GitLabSyncConfig{TokenEnv: "EXAMPLE_GITLAB_TOKEN", TokenHost: u.Host}, nil) //nolint:gosec // G101: env var name and host selector, not credentials.
+	fetcher := gitlabsync.NewHTTPFetcher(gitlabsync.HTTPFetcherConfig{Client: gitlab.Client(), Credentials: credentials})
+
+	d := daemontest.OpenTestDB(t)
+	p, err := d.Db.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	server := daemontest.StartTestServer(t, httpd.Config{DB: d.Db, StartedAt: d.Now, GitLabSyncFetcher: fetcher, GitLabSyncWake: func() {}})
+	resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "gitlab", "enable"),
+		map[string]any{"config": map[string]any{"host": u.Host, "project_path": "example-group/example-project"}})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	resp, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "gitlab", "once"), map[string]any{})
+	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+	assert.Contains(t, string(raw), "アクセス権限…")
+	var out issueSyncResponseBody
+	decodeJSON(t, []byte(daemontest.GetBody(t, server, issueSyncEndpoint(p.ID, "gitlab", "status"))), &out)
+	assert.Contains(t, out.Status.LastError, "HTTP 403")
+	assert.True(t, strings.HasSuffix(out.Status.LastError, "アクセス権限…"), out.Status.LastError)
 }

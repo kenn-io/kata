@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -857,4 +860,15 @@ func TestHTTPFetcherRepositoryCommentsCompletenessAndMalformedURL(t *testing.T) 
 			})
 		}
 	})
+}
+
+func TestLongNonEnglishGitHubErrorStaysReadable(t *testing.T) {
+	// The body limit lands inside a character.
+	resp := &http.Response{Status: "403 Forbidden", StatusCode: http.StatusForbidden, Header: http.Header{},
+		Body: io.NopCloser(strings.NewReader("a" + strings.Repeat("界", 4000)))}
+
+	statusErr, _, err := gitHubHTTPStatusError("GitHub issues", resp)
+
+	require.NoError(t, err)
+	assert.True(t, utf8.ValidString(statusErr.Error()))
 }

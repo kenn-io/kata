@@ -572,6 +572,9 @@ func defaultLaunchDetachedDaemon(
 		return ok, nil
 	})
 	if err != nil {
+		if !childExited.Load() {
+			logStart = -1
+		}
 		return daemonStartOutput{}, cli.DaemonTargetError(client.WithDaemonLog(err, dataDir, logStart))
 	}
 	action := "started"
@@ -2013,7 +2016,7 @@ func runDaemonProcess(
 		slog.Warn(warning)
 	}
 	localSetup := &localEmbeddingsSetup{
-		dsn: dbPath, embeddings: dcfg.Search.Embeddings, embedder: embedder, idle: idleAdmission, bindings: store.ListFederationBindings,
+		dataDir: ns.DataDir, dsn: dbPath, embeddings: dcfg.Search.Embeddings, embedder: embedder, idle: idleAdmission, bindings: store.ListFederationBindings,
 		start: func(work func(context.Context)) bool { return workers.Go(func() { work(ctx) }) },
 	}
 	if restart != nil {
@@ -2030,10 +2033,11 @@ func runDaemonProcess(
 					if err == nil {
 						return
 					}
-					exited(fmt.Errorf("restart failed: %w: %s", err, strings.TrimSpace(output.String())))
+					exited(commandError("restart failed", err, output.Bytes()))
 				},
 			})
 		}
+		settings.dataDir = ns.DataDir
 		settings.generation = restartGeneration(rec)
 		settings.startHelper = func(exited func(err error, output string), args ...string) error {
 			var output bytes.Buffer

@@ -32,12 +32,12 @@ func TestAssignmentOutput(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"assign", "abc4", "alice"}, "abc4 assigned to alice\n"},
+		{[]string{"assign", "abc4", "alice"}, "example-project#abc4 assigned to alice\n"},
 		{[]string{"--quiet", "assign", "abc4", "alice"}, ""},
-		{[]string{"--agent", "assign", "abc4", "alice"}, "OK assign abc4 changed=true\nIssue: abc4 \"fix login\"\nStatus: open\nOwner: alice\n"},
-		{[]string{"unassign", "abc4"}, "abc4 unassigned\n"},
+		{[]string{"--agent", "assign", "abc4", "alice"}, "OK assign example-project#abc4 changed=true\nIssue: example-project#abc4 \"fix login\"\nStatus: open\nOwner: alice\n"},
+		{[]string{"unassign", "abc4"}, "example-project#abc4 unassigned\n"},
 		{[]string{"--quiet", "unassign", "abc4"}, ""},
-		{[]string{"--agent", "unassign", "abc4"}, "OK unassign abc4 changed=true\nIssue: abc4 \"fix login\"\nStatus: open\nOwner-Cleared: true\n"},
+		{[]string{"--agent", "unassign", "abc4"}, "OK unassign example-project#abc4 changed=true\nIssue: example-project#abc4 \"fix login\"\nStatus: open\nOwner-Cleared: true\n"},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			assert.Equal(t, tc.want, newOwnershipDaemon(t).Output(tc.args...))

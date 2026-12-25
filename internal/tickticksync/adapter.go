@@ -485,19 +485,27 @@ func (a *Adapter) OpenStatus(ctx context.Context, b db.IssueSyncBinding, _ time.
 
 type statusRun struct{ session StatusSession }
 
+func statusTarget(id string, m db.IssueStatusMapping) StatusTarget {
+	target := StatusTarget{ID: id}
+	if obs := m.State.Observed; obs != nil && obs.Raw != nil {
+		_, target.ImportedDate, _ = strings.Cut(*obs.Raw, "#")
+	}
+	return target
+}
+
 func (r *statusRun) ReadStatus(ctx context.Context, m db.IssueStatusMapping) (issuesync.StatusObservation, error) {
 	id, err := mappingTaskID(m.Mapping.ExternalID)
 	if err != nil {
 		return issuesync.StatusObservation{}, statusReadError(err)
 	}
-	return r.session.ReadStatus(ctx, id)
+	return r.session.ReadStatus(ctx, statusTarget(id, m))
 }
 func (r *statusRun) WriteStatus(ctx context.Context, m db.IssueStatusMapping, desired string, admit func() error) (issuesync.StatusObservation, error) {
 	id, err := mappingTaskID(m.Mapping.ExternalID)
 	if err != nil {
 		return issuesync.StatusObservation{}, statusReadError(err)
 	}
-	return r.session.WriteStatus(ctx, id, desired, admit)
+	return r.session.WriteStatus(ctx, statusTarget(id, m), desired, admit)
 }
 
 // RunnerConfig reuses daemon scheduling, event delivery, and drain authority.
