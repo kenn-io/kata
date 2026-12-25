@@ -230,6 +230,59 @@ func TestDetail_FormKeys_NoIssue_NoOp(t *testing.T) {
 	}
 }
 
+func TestDetail_EditBodyIgnoredWhileBodyOmitted(t *testing.T) {
+	t.Run("blocks edit while omitted and clears notice when detail arrives", func(t *testing.T) {
+		m := formFixture()
+		m.view = viewDetail
+		m.detail.gen = 1
+		m.detail.issue = &tuiclient.Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Title: "fix bug", BodyOmitted: true}
+
+		out, _ := m.Update(runeKey('e'))
+		nm := out.(Model)
+		if nm.input.kind != inputNone {
+			t.Fatalf("e opened body editor while body omitted: %v", nm.input.kind)
+		}
+		if got := stripANSI(nm.detail.status); got != "description not loaded yet" {
+			t.Fatalf("detail.status = %q, want %q", got, "description not loaded yet")
+		}
+
+		out, _ = nm.Update(detailFetchedMsg{
+			gen:   1,
+			issue: &tuiclient.Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Title: "fix bug", Body: "real description"},
+		})
+		nm = out.(Model)
+		if nm.detail.status != "" {
+			t.Fatalf("detail.status = %q, want empty after full detail arrives", stripANSI(nm.detail.status))
+		}
+
+		out, _ = nm.Update(runeKey('e'))
+		nm = out.(Model)
+		if nm.input.kind != inputBodyEditForm {
+			t.Fatalf("e did not open body editor after full issue arrived: %v", nm.input.kind)
+		}
+		if got := nm.input.activeField().value(); got != "real description" {
+			t.Fatalf("body editor value = %q, want %q", got, "real description")
+		}
+	})
+
+	t.Run("preserves unrelated status message", func(t *testing.T) {
+		m := formFixture()
+		m.view = viewDetail
+		m.detail.gen = 1
+		m.detail.issue = &tuiclient.Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Title: "fix bug", BodyOmitted: true}
+		m.detail.status = statusStyle.Render("closed #42aa")
+
+		out, _ := m.Update(detailFetchedMsg{
+			gen:   1,
+			issue: &tuiclient.Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Title: "fix bug", Body: "real description"},
+		})
+		nm := out.(Model)
+		if got := stripANSI(nm.detail.status); got != "closed #42aa" {
+			t.Fatalf("detail.status = %q, want %q preserved", got, "closed #42aa")
+		}
+	})
+}
+
 // TestRouteFormMutation_Success_ClosesFormAndDispatchesToDetail: a
 // successful form-side mutationDoneMsg closes the form (input clears)
 // and re-classifies as origin=detail so the existing detail

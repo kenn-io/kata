@@ -11626,6 +11626,13 @@ paths:
           schema:
             description: Leave out issue bodies and keep only the metadata keys meta filters name, so a large issue cannot make the page too large to read
             type: boolean
+        - description: Leave out issue bodies while keeping metadata whole
+          explode: false
+          in: query
+          name: omit_body
+          schema:
+            description: Leave out issue bodies while keeping metadata whole
+            type: boolean
         - explode: false
           in: query
           name: project_id
@@ -14827,6 +14834,13 @@ paths:
           name: compact
           schema:
             description: Leave out issue bodies and keep only the metadata keys meta filters name, so a large issue cannot make the page too large to read
+            type: boolean
+        - description: Leave out issue bodies while keeping metadata whole
+          explode: false
+          in: query
+          name: omit_body
+          schema:
+            description: Leave out issue bodies while keeping metadata whole
             type: boolean
         - in: path
           name: project_id

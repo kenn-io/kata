@@ -9,6 +9,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Open `kata tui` over slower connections and transfer less on every refresh.
+  The task list now loads without descriptions, `KATA_HTTP_TIMEOUT` lengthens
+  the TUI's request wait, and the header shows `loading…` or `issues not loaded`
+  instead of `no issues` while loading or after a load fails.
 - Wait less for `kata sync linear once` on a two-way sync. It no longer waits
   1.5 seconds per linked issue to check status.
 - Read a task with many links faster over MCP from a remote daemon. `kata_show`
