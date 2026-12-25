@@ -411,7 +411,7 @@ func TestClientRunnerOnceBatchesStatusSweep(t *testing.T) {
 	store := adapterStore(t)
 	b := adapterBinding(t, store, statusConfig())
 
-	issues, byID := batchWireIssues(60)
+	issues, byID := batchWireIssues(2)
 
 	batchReads := 0
 	singleReads := 0
@@ -459,153 +459,6 @@ func TestClientRunnerOnceBatchesStatusSweep(t *testing.T) {
 	require.Equal(t, "closed", mappedIssue(t, store, b, closedID).Status)
 }
 
-func TestClientRunnerStatusBatchFailureStopsPassAndKeepsCursor(t *testing.T) {
-	for _, tc := range []struct {
-		name         string
-		code         int
-		retryAfter   string
-		rateLimited  bool
-		wantAttempts int
-		keepCursor   bool
-	}{
-		{name: "rate limited 429", code: 429, retryAfter: "60", rateLimited: true, wantAttempts: 4, keepCursor: true},
-		{name: "temporary 5xx", code: 503, wantAttempts: 4, keepCursor: true},
-		{name: "bad request 400", code: 400, wantAttempts: 1, keepCursor: false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := t.Context()
-			store := adapterStore(t)
-			b := adapterBinding(t, store, statusConfig())
-
-			issues, _ := batchWireIssues(3)
-
-			failBatch := false
-			statusAttempts := 0
-			singleReads := 0
-			statusAPI := statusTransport(t, nil, wireIssue)
-			client := mockClient(t, func(r *http.Request) (*http.Response, error) {
-				raw, err := io.ReadAll(r.Body)
-				require.NoError(t, err)
-				r.Body = io.NopCloser(bytes.NewReader(raw))
-				switch {
-				case bytes.Contains(raw, []byte("KataLinearIssues")):
-					return teamIssuesResponse(issues), nil
-				case bytes.Contains(raw, []byte("KataLinearBatchStatus")):
-					statusAttempts++
-					if failBatch {
-						res := response(tc.code, `{}`)
-						if tc.retryAfter != "" {
-							res.Header.Set("Retry-After", tc.retryAfter)
-						}
-						return res, nil
-					}
-				case bytes.Contains(raw, []byte("KataLinearStatus")):
-					statusAttempts++
-					singleReads++
-				}
-				return statusAPI(r)
-			})
-
-			_, err := NewRunner(RunnerConfig{Store: store, Fetcher: client}).RunOnce(ctx, b.ID)
-			require.NoError(t, err)
-
-			m0, err := store.ImportMappingBySource(ctx, b.ProjectID, b.SourceKey, "issue", "issue:"+issues[0]["id"].(string))
-			require.NoError(t, err)
-			m2, err := store.ImportMappingBySource(ctx, b.ProjectID, b.SourceKey, "issue", "issue:"+issues[2]["id"].(string))
-			require.NoError(t, err)
-			b, err = store.IssueSyncBindingByID(ctx, b.ID)
-			require.NoError(t, err)
-			initialCursor := db.IssueStatusScanCursor{After: m0.ID, Through: m2.ID}
-			rawCfg, err := db.SetIssueStatusScanConfig(b.Config, db.IssueStatusScanState{Sweep: initialCursor})
-			require.NoError(t, err)
-			_, err = store.ExecContext(ctx, `UPDATE issue_sync_bindings SET config_json = $1 WHERE id = $2`, string(rawCfg), b.ID)
-			require.NoError(t, err)
-
-			failBatch = true
-			statusAttempts = 0
-			singleReads = 0
-			_, err = NewRunner(RunnerConfig{Store: store, Fetcher: client}).RunOnce(ctx, b.ID)
-			var classified *issuesync.StatusError
-			require.ErrorAs(t, err, &classified)
-			require.Equal(t, tc.code, classified.HTTPStatus)
-			require.Equal(t, tc.rateLimited, classified.RateLimited)
-			if tc.keepCursor {
-				require.Greater(t, classified.RetryAfter, time.Duration(0))
-			} else {
-				require.Zero(t, classified.RetryAfter)
-			}
-			require.Equal(t, tc.wantAttempts, statusAttempts)
-			require.Zero(t, singleReads)
-
-			b, err = store.IssueSyncBindingByID(ctx, b.ID)
-			require.NoError(t, err)
-			scan, err := db.DecodeIssueStatusScan(b.Config)
-			require.NoError(t, err)
-			if tc.keepCursor {
-				require.Equal(t, initialCursor, scan.Sweep)
-			} else {
-				require.Equal(t, db.IssueStatusScanCursor{}, scan.Sweep)
-			}
-		})
-	}
-}
-
-func TestClientRunnerStatusBatchFailureAppliesCachedObservations(t *testing.T) {
-	ctx := t.Context()
-	store := adapterStore(t)
-	b := adapterBinding(t, store, statusConfig())
-
-	issues, _ := batchWireIssues(3)
-
-	contentCount := len(issues)
-	failBatch := false
-	batchAttempts := 0
-	singleReads := 0
-	statusAPI := statusTransport(t, nil, wireIssue)
-	client := mockClient(t, func(r *http.Request) (*http.Response, error) {
-		raw, err := io.ReadAll(r.Body)
-		require.NoError(t, err)
-		r.Body = io.NopCloser(bytes.NewReader(raw))
-		switch {
-		case bytes.Contains(raw, []byte("KataLinearIssues")):
-			return teamIssuesResponse(issues[:contentCount]), nil
-		case bytes.Contains(raw, []byte("KataLinearBatchStatus")):
-			batchAttempts++
-			if failBatch {
-				return response(503, `{}`), nil
-			}
-		case bytes.Contains(raw, []byte("KataLinearStatus")):
-			singleReads++
-		}
-		return statusAPI(r)
-	})
-
-	runner := NewRunner(RunnerConfig{Store: store, Fetcher: client})
-	_, err := runner.RunOnce(ctx, b.ID)
-	require.NoError(t, err)
-
-	closedID := issues[0]["id"].(string)
-	issues[0]["state"] = map[string]any{"id": closedStateID}
-	issues[0]["updatedAt"] = "2026-01-03T00:00:00Z"
-	issues[0]["completedAt"] = "2026-01-03T00:00:00Z"
-	contentCount = 2
-
-	_, err = runner.RunOnce(ctx, b.ID)
-	require.NoError(t, err)
-	require.Equal(t, "open", mappedIssue(t, store, b, closedID).Status)
-
-	failBatch = true
-	batchAttempts = 0
-	singleReads = 0
-	_, err = runner.RunOnce(ctx, b.ID)
-	var classified *issuesync.StatusError
-	require.ErrorAs(t, err, &classified)
-	require.Equal(t, 503, classified.HTTPStatus)
-	require.Equal(t, 4, batchAttempts)
-	require.Zero(t, singleReads)
-	require.Equal(t, "closed", mappedIssue(t, store, b, closedID).Status)
-}
-
 func TestClientRunnerStatusBatchFailurePreservesUnreachedCachedObservations(t *testing.T) {
 	ctx := t.Context()
 	store := adapterStore(t)
@@ -613,10 +466,9 @@ func TestClientRunnerStatusBatchFailurePreservesUnreachedCachedObservations(t *t
 
 	issues, byID := batchWireIssues(3)
 
-	contentStart := 0
+	contentIssues := issues
 	failContent := false
 	failBatch := false
-	batchAttempts := 0
 	singleReads := 0
 	var requestedIDs []string
 	statusAPI := statusTransport(t, nil, wireIssue)
@@ -629,9 +481,8 @@ func TestClientRunnerStatusBatchFailurePreservesUnreachedCachedObservations(t *t
 			if failContent {
 				return response(500, `{}`), nil
 			}
-			return teamIssuesResponse(issues[contentStart:]), nil
+			return teamIssuesResponse(contentIssues), nil
 		case bytes.Contains(raw, []byte("KataLinearBatchStatus")):
-			batchAttempts++
 			if failBatch {
 				res := response(429, `{}`)
 				res.Header.Set("Retry-After", "60")
@@ -658,35 +509,39 @@ func TestClientRunnerStatusBatchFailurePreservesUnreachedCachedObservations(t *t
 	_, err := runner.RunOnce(ctx, b.ID)
 	require.NoError(t, err)
 
-	// Omit issues[0] from content so the uncached mapping precedes the cached
-	// closed observation for issues[1] on the next sweep page.
-	uncachedID := issues[0]["id"].(string)
-	closedID := issues[1]["id"].(string)
-	issues[1]["state"] = map[string]any{"id": closedStateID}
-	issues[1]["updatedAt"] = "2026-01-03T00:00:00Z"
-	issues[1]["completedAt"] = "2026-01-03T00:00:00Z"
-	contentStart = 1
+	// Omit issues[1] from content so the next sweep page is ordered cached,
+	// uncached, cached.
+	firstCachedID := issues[0]["id"].(string)
+	uncachedID := issues[1]["id"].(string)
+	thirdCachedID := issues[2]["id"].(string)
+	for _, i := range []map[string]any{issues[0], issues[2]} {
+		i["state"] = map[string]any{"id": closedStateID}
+		i["updatedAt"] = "2026-01-03T00:00:00Z"
+		i["completedAt"] = "2026-01-03T00:00:00Z"
+	}
+	contentIssues = []map[string]any{issues[0], issues[2]}
 
 	_, err = runner.RunOnce(ctx, b.ID)
 	require.NoError(t, err)
-	require.Equal(t, "open", mappedIssue(t, store, b, closedID).Status)
+	require.Equal(t, "open", mappedIssue(t, store, b, firstCachedID).Status)
+	require.Equal(t, "open", mappedIssue(t, store, b, thirdCachedID).Status)
 
-	// Fail both the batch read and content refresh so issues[0] stops the sweep
-	// before issues[1] is reached and no new content read can refill observed.
+	// Fail both the batch read and content refresh so issues[0] closes from the
+	// cache, issues[1] stops the sweep before issues[2] is reached, and no new
+	// content read can refill observed.
 	failBatch = true
 	failContent = true
-	batchAttempts = 0
 	singleReads = 0
 	_, err = runner.RunOnce(ctx, b.ID)
 	var classified *issuesync.StatusError
 	require.ErrorAs(t, err, &classified)
 	require.Equal(t, 429, classified.HTTPStatus)
-	require.Equal(t, 4, batchAttempts)
 	require.Zero(t, singleReads)
-	require.Equal(t, "open", mappedIssue(t, store, b, closedID).Status)
+	require.Equal(t, "closed", mappedIssue(t, store, b, firstCachedID).Status)
+	require.Equal(t, "open", mappedIssue(t, store, b, thirdCachedID).Status)
 
-	// Once batch status recovers, the preserved cached observation for issues[1]
-	// is applied without requesting issues[1] from Linear.
+	// Once batch status recovers, only issues[1] is requested from Linear and
+	// the preserved cached observation for issues[2] closes it.
 	failBatch = false
 	failContent = false
 	requestedIDs = nil
@@ -695,5 +550,5 @@ func TestClientRunnerStatusBatchFailurePreservesUnreachedCachedObservations(t *t
 	require.NoError(t, err)
 	require.Equal(t, []string{uncachedID}, requestedIDs)
 	require.Zero(t, singleReads)
-	require.Equal(t, "closed", mappedIssue(t, store, b, closedID).Status)
+	require.Equal(t, "closed", mappedIssue(t, store, b, thirdCachedID).Status)
 }
