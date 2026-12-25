@@ -21,14 +21,16 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	kitdaemon "go.kenn.io/kit/daemon"
+
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
-	kitdaemon "go.kenn.io/kit/daemon"
 )
 
 func TestDiscoveryReplacesPlaceholderOnlyWithReleaseAssets(t *testing.T) {
@@ -601,6 +603,10 @@ func TestWithDaemonLogNamesTheLog(t *testing.T) {
 	assert.Equal(t, "start failed: reason; inspect "+path, got.Error())
 	assert.ErrorIs(t, got, failed)
 	assert.Equal(t, "start failed: reason; inspect "+path+"\nkata: earlier", WithDaemonLog(failed, dataDir, 0).Error())
+
+	// The last 4096 bytes of this log start inside a character.
+	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("界", 2000)+"\nkata: reason\n"), 0o600))
+	assert.True(t, utf8.ValidString(WithDaemonLog(failed, dataDir, 0).Error()))
 }
 
 func TestAutoStartReportsRestrictedStateDirectoryBeforeSpawn(t *testing.T) {

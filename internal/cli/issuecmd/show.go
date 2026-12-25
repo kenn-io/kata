@@ -19,6 +19,7 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/spf13/cobra"
+	"go.kenn.io/kit/textcut"
 	"go.kenn.io/kit/tui/markdownrender"
 
 	"go.kenn.io/kata/internal/authorname"
@@ -1042,7 +1043,7 @@ func writeAgentCommentIndex(w io.Writer, b showResponseForCLI, newest string) er
 func commentExcerpt(body string) string {
 	line, _, _ := strings.Cut(textsafe.Block(body), "\n")
 	line = strings.TrimSpace(line)
-	return line[:cli.RuneFloor(line, 80)]
+	return textcut.PrefixBytes(line, 80)
 }
 
 func assignmentExpiryTimeSuffix(expiresOn *time.Time) string {

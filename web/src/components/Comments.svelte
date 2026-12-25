@@ -428,7 +428,7 @@
             <div class="comment-meta">
               <Avatar
                 name={author}
-                initials={author.slice(0, 1).toUpperCase()}
+                initials={new Intl.Segmenter().segment(author).containing(0)?.segment.toUpperCase()}
                 tone="neutral"
                 decorative
                 size={20}

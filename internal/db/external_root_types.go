@@ -11,7 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
+
+	"go.kenn.io/kit/textcut"
 
 	katauid "go.kenn.io/kata/internal/uid"
 )
@@ -852,11 +853,7 @@ func SafeExternalRootError(message string) string {
 	if len(message) <= limit {
 		return message
 	}
-	message = message[:limit]
-	for !utf8.ValidString(message) {
-		message = message[:len(message)-1]
-	}
-	return message
+	return strings.ToValidUTF8(textcut.PrefixBytes(message, limit), "")
 }
 
 // IsExternalRootAuditEvent reports whether an event is a bridge audit mutation.

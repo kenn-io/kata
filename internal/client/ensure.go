@@ -12,12 +12,14 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
+
+	kitdaemon "go.kenn.io/kit/daemon"
+	"golang.org/x/mod/semver"
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/version"
-	kitdaemon "go.kenn.io/kit/daemon"
-	"golang.org/x/mod/semver"
 )
 
 // DiscoveredWebRuntime is the validated browser launch metadata for one live
@@ -801,6 +803,9 @@ func WithDaemonLog(err error, dataDir string, start int64) error {
 	const maxTail = 4096
 	if len(body) > maxTail {
 		body = body[len(body)-maxTail:]
+		for len(body) > 0 && !utf8.RuneStart(body[0]) {
+			body = body[1:]
+		}
 	}
 	tail := strings.TrimSpace(string(body))
 	if tail == "" {
