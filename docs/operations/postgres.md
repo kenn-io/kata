@@ -561,8 +561,8 @@ If other applications use the database, leave its name alone:
    `<KATA_HOME>/runtime/<new storage_id>/`. Create the new folder if it doesn't
    exist. Run `chmod 700` on the folder and `chmod 600` on the copied files.
 
-To undo, restore the daemon's original DSN, with its original `client_encoding`
-or none, and start the previous Kata version.
+To undo, stop the daemon, then restore its original DSN, with its original
+`client_encoding` or none, and start the previous Kata version.
 
 ## Failure and rollback
 
