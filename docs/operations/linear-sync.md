@@ -197,12 +197,16 @@ mappings per pass, so larger collections take multiple passes.
 To save quota, an automatic two-way sync reuses the status from the previous
 run's content read whenever it is current. A close or reopen made in Linear can
 therefore take one extra polling interval to show up in Kata. To pick it up
-sooner, run `kata sync linear once`, which reads current status from Linear.
+sooner, run `kata sync linear once`, which reads current status from Linear for
+up to 100 linked issues per run. With more than 100 linked issues, each run
+checks the next 100 in rotation, so you may need to run it again to reach a
+particular issue.
 
 When the previous run did not return an issue, or the stored status is newer,
 Kata fetches the status from Linear, with up to 100 issues per request. It then
 reads an issue individually only if that answer omits it or has no usable status
-for it. If the whole request fails, Kata reads each of those issues individually.
+for it. If the whole request or the workflow state lookup fails, Kata stops that
+status check, reports the error, and starts from the same place on the next run.
 Issues with a pending close or reopen in Kata are always checked individually.
 
 Two-way status sync runs independently of the content cutoff and can keep
