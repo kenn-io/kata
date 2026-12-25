@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -57,11 +58,7 @@ func (s *Store) EventsAfter(ctx context.Context, params db.EventsAfterParams) ([
 	args := []any{params.AfterID, db.SystemProjectName}
 	conditions = append(conditions, authorizedEventStreamPredicate(ctx, &args))
 	if params.ProjectID != 0 {
-		args = append(args, params.ProjectID)
-		projectPosition := len(args)
-		args = append(args, params.ProjectID)
-		conditions = append(conditions, fmt.Sprintf(`(e.project_id = $%d OR (e.type='issue.moved' AND
-            e.payload::jsonb->>'from_project_uid' = (SELECT uid FROM projects WHERE id = $%d)))`, projectPosition, len(args)))
+		conditions = append(conditions, projectEventsPredicate(params, &args))
 	}
 	if params.ThroughID != 0 {
 		args = append(args, params.ThroughID)
@@ -132,6 +129,19 @@ func (s *Store) EventsAfter(ctx context.Context, params db.EventsAfterParams) ([
 		projected = append(projected, event)
 	}
 	return projected, nil
+}
+
+// projectEventsPredicate matches a project's events and, unless the requested
+// types rule them out, moves out of it. Leaving out the move branch lets
+// PostgreSQL use the project index instead of reading other projects' events.
+func projectEventsPredicate(params db.EventsAfterParams, args *[]any) string {
+	bind := numberedArg(args)
+	own := "e.project_id = " + bind(params.ProjectID)
+	if len(params.Types) > 0 && !slices.Contains(params.Types, "issue.moved") {
+		return own
+	}
+	return "(" + own + ` OR (e.type='issue.moved' AND e.payload::jsonb->>'from_project_uid' =
+            (SELECT uid FROM projects WHERE id = ` + bind(params.ProjectID) + `)))`
 }
 
 func eventsAfterTx(ctx context.Context, tx *sql.Tx, afterID int64) ([]db.Event, error) {

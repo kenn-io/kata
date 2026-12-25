@@ -119,6 +119,7 @@ type FederationProjectMetadataRequest struct {
 // ProjectFederationBody is the hub metadata a trusted spoke needs before it
 // begins project-scoped event polling.
 type ProjectFederationBody struct {
+	ClaimNextReady         bool            `json:"claim_next_ready,omitempty" doc:"Supports claiming the next ready issue from a spoke."`
 	NativeCronWrites       bool            `json:"native_cron_writes,omitempty" doc:"Supports native recurring job writes using direct project-scoped push enrollments."`
 	Relay                  *RelayHandshake `json:"relay,omitempty"`
 	ProjectID              int64           `json:"project_id"`
@@ -187,6 +188,7 @@ type FederationProjectStatus struct {
 	UnresolvedViolationCount    int64                                 `json:"unresolved_violation_count"`
 	RecentViolationCount        int64                                 `json:"recent_violation_count"`
 	RecentViolations            []FederationViolationSummary          `json:"recent_violations"`
+	HistoryStartsAt             *time.Time                            `json:"history_starts_at,omitempty" doc:"When this spoke's copy of the project's history starts. The hub may have older history. Omitted for hubs, relay spokes, and spokes that have not pulled the project yet."`
 	LastSyncAt                  *time.Time                            `json:"last_sync_at,omitempty"`
 	LastSuccessfulSyncAt        *time.Time                            `json:"last_successful_sync_at,omitempty"`
 	LastPullStartedAt           *time.Time                            `json:"last_pull_started_at,omitempty"`

@@ -811,6 +811,7 @@ kata create <title> \
   [--blocked-by <ref>] \
   [--related <ref>] \
   [--meta key=value] \
+  [--someday] \
   [--idempotency-key KEY] \
   [--force-new] \
   [--boilerplate-body] \
@@ -825,6 +826,8 @@ changing your configured default, pass `--priority none`. Without a flag or a
 configured default, priority stays unset.
 
 You can repeat `--meta` to set string-valued metadata when you create an issue.
+Pass `--someday` to park the issue with no date as it is created, so `ready`
+and `next` skip it from the start.
 
 Before creating an issue, the daemon compares it with the project's existing
 non-deleted issues, closed ones included, over the first 500 Unicode code
@@ -2237,8 +2240,9 @@ sets how long you keep the issue, from 1 minute to 24 hours. You can filter with
 `--label` and `--no-label`, but you can't combine `--claim` with `--owner`,
 `--all`, or `--full`.
 
-`--claim` needs daemon API 0.157.0 or newer. It fails on a spoke, which holds a
-synced copy of a hub's project, so run it on the hub.
+`--claim` needs daemon API 0.157.0 or newer. To run it on a spoke, which holds a
+synced copy of a hub's project, see
+[Claim from a spoke](#claim-from-a-spoke).
 
 If you don't get a reply, run the command again with the same options and the
 same `--idempotency-key` to get the same issue. Without a key, running it again
@@ -2260,6 +2264,39 @@ different actor name with `--as`.
 
 If no issue is ready, the command still succeeds. With `--quiet`, it prints only
 the issue's reference, and prints nothing if you don't hold an issue.
+
+#### Claim from a spoke
+
+On a writable spoke, run the same command. The spoke sends its unsent changes to
+the hub, the hub picks and claims the issue, and the spoke syncs the result
+before printing it. An issue you just closed on the spoke is therefore not
+handed out again.
+
+The hub must advertise `claim_next_ready: true`, and the spoke
+must [meet the enrollment requirements](../operations/federation.md#claiming-the-next-issue-from-a-spoke).
+Otherwise the command fails and claims nothing.
+
+The hub assigns the issue to the name the spoke is enrolled under and ignores
+`--as`. Agents on the same spoke share that name, so `held` can't tell their
+claims apart. Give each run its own `--idempotency-key`.
+
+If the hub can't confirm the claim, the command exits with code 7:
+
+- `federation_offline` means this attempt sent no claim. An earlier `claim_pending`
+  attempt may have claimed an issue. Check `kata federation status`, then retry
+  with the same options and key.
+- `claim_pending` means the hub may have assigned an issue. Run the command again
+  with the same options and key. If you didn't use a key, check which issues you
+  own first, because running it again can claim a second issue.
+
+The command waits up to 15 seconds by default. Raise `KATA_HTTP_TIMEOUT` if the hub needs
+more time.
+
+After the spoke leaves the hub, the same key still returns the same issue from
+the spoke's own copy. `held` is then `true` only if your actor name matches the
+name the spoke was enrolled under. If the reply was lost and the spoke left
+before it synced the claim, or a replica reset removed the claim's event, a retry
+after leaving can claim a second issue.
 
 ## External sync
 
@@ -3945,14 +3982,21 @@ fields use `claim`.
 
 `--adopt-existing` performs a current-state cutover. It removes the spoke
 project's pre-adoption event history from the live event stream and queues fresh
-snapshots for federation. If you need to keep that local event timeline, run
+snapshots for federation. Closing records (message, evidence, who closed the
+issue, and when) stay on the spoke, including after it leaves and rejoins, and
+reach the hub on sync. If the hub is too old to store them, the join is refused
+before anything changes. If you need to keep the full local event timeline, run
 `kata --project <project> export --output <path>.jsonl` first.
+
+Upgrade teammates already on the hub project before you join. Otherwise, their
+`issue.closed` hooks fire once for each of your old closes.
 
 Before you enroll a project, `kata projects rewrite-author <project>
 --from <old-author> --to <new-author>` rewrites exact matches in the current
 issue author, issue owner, comment author, and link author fields. The command
 is project-scoped and idempotent. Use it for current-state identity hygiene
-before federation emits snapshots, not as a historical event redaction tool.
+before federation emits snapshots, not as a historical event redaction tool. It
+does not rewrite who closed an issue.
 
 After you change a hub's named `[[daemon]]` entry to a new HTTPS address, use
 `kata federation rebind` to move an existing spoke without reenrollment or a

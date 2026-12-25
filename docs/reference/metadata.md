@@ -317,8 +317,9 @@ kata create "wire up the widget" --meta work.branch=agent/task-slug
 ```
 
 You can repeat `--meta`, and it accepts **string values only** (`key=value`).
-For non-string values, create the issue first and then run
-`kata meta set` with `--json-value`.
+To store `someday` as boolean `true`, pass `--someday`. For other non-string
+values, create the issue first and then run `kata meta set` with
+`--json-value`.
 
 ### `kata list --meta`
 
