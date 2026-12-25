@@ -254,32 +254,47 @@ func TestLabelPrompt_ShorterMenuHighlightsTabCompletion(t *testing.T) {
 }
 
 // TestLabelPrompt_EnterAppliesArrowedSuggestion: Enter submits the
-// label the arrows moved to. An edit, or an arrow pressed before the
-// labels loaded, leaves Enter submitting the typed text.
+// label the arrows moved to, and the highlight follows that label when
+// the list reorders. An edit, or an arrow pressed before the labels
+// loaded, leaves Enter submitting the typed text.
 func TestLabelPrompt_EnterAppliesArrowedSuggestion(t *testing.T) {
 	down := tea.KeyPressMsg{Code: tea.KeyDown}
 	for _, tc := range []struct {
 		name    string
 		kind    inputKind
 		loading bool
-		keys    []tea.Msg
+		msgs    []tea.Msg
+		row     int    // highlighted row before Enter, 0 to skip
 		want    string // request sent on Enter, "" for none
 	}{
-		{name: "add", kind: inputLabelPrompt, keys: []tea.Msg{down},
+		{name: "add", kind: inputLabelPrompt, msgs: []tea.Msg{down},
 			want: `POST /api/v1/projects/7/issues/42aa/labels {"actor":"","label":"beta"}`},
-		{name: "remove", kind: inputRemoveLabelPrompt, keys: []tea.Msg{down},
+		{name: "remove", kind: inputRemoveLabelPrompt, msgs: []tea.Msg{down},
 			want: `DELETE /api/v1/projects/7/issues/42aa/labels/beta`},
 		{name: "typed after arrow", kind: inputLabelPrompt,
-			keys: []tea.Msg{down, tea.PasteMsg{Content: "al"}},
+			msgs: []tea.Msg{down, tea.PasteMsg{Content: "al"}},
 			want: `POST /api/v1/projects/7/issues/42aa/labels {"actor":"","label":"al"}`},
 		{name: "edited and erased back", kind: inputLabelPrompt,
-			keys: []tea.Msg{
+			msgs: []tea.Msg{
 				tea.PasteMsg{Content: "al"}, down, keyRune('x'),
 				tea.KeyPressMsg{Code: tea.KeyBackspace},
 			},
 			want: `POST /api/v1/projects/7/issues/42aa/labels {"actor":"","label":"al"}`},
+		{name: "add after labels reorder", kind: inputLabelPrompt,
+			msgs: []tea.Msg{down, labelsFetchedMsg{pid: 7, gen: 1, labels: []LabelCount{
+				{Label: "gamma", Count: 9}, {Label: "alpha", Count: 5}, {Label: "beta", Count: 3},
+			}}},
+			row:  2,
+			want: `POST /api/v1/projects/7/issues/42aa/labels {"actor":"","label":"beta"}`},
+		{name: "remove after task gains a label", kind: inputRemoveLabelPrompt,
+			msgs: []tea.Msg{down, detailFetchedMsg{gen: 1, issue: &Issue{
+				ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Status: "open",
+				Labels: []string{"aaa", "alpha", "beta"},
+			}}},
+			row:  2,
+			want: `DELETE /api/v1/projects/7/issues/42aa/labels/beta`},
 		{name: "arrow while loading", kind: inputLabelPrompt, loading: true,
-			keys: []tea.Msg{down}},
+			msgs: []tea.Msg{down}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rec := &recorder{}
@@ -294,10 +309,15 @@ func TestLabelPrompt_EnterAppliesArrowedSuggestion(t *testing.T) {
 			if tc.loading {
 				m.projectLabels.byProject[7] = labelCacheEntry{pid: 7, fetching: true}
 			}
-			for _, key := range tc.keys {
+			for _, key := range tc.msgs {
 				m, _ = updateModel(m, key)
 			}
-			m.projectLabels.byProject[7] = loaded
+			if tc.loading {
+				m.projectLabels.byProject[7] = loaded
+			}
+			if tc.row > 0 {
+				assert.Equal(t, tc.row, m.input.suggestHighlight)
+			}
 			_, cmd := updateModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
 			if tc.want == "" {
 				assert.Nil(t, cmd)

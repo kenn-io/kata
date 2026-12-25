@@ -409,9 +409,9 @@ type inputState struct {
 	recurrence       recurrenceFormState
 	suggestHighlight int
 	suggestScroll    int
-	// suggestArrowed is set when ↑/↓ picks a listed suggestion and
-	// cleared when the buffer changes. While set, Enter submits it.
-	suggestArrowed bool
+	// suggestPicked is the label ↑/↓ moved to, cleared when the buffer
+	// changes. While set, Enter submits it and the highlight follows it.
+	suggestPicked string
 }
 
 type listSelectionSnapshot struct {
@@ -537,7 +537,7 @@ func (s inputState) Update(msg tea.KeyPressMsg) (inputState, inputAction) {
 		if f := s.activeField(); f != nil {
 			f.setValue("")
 		}
-		s.suggestArrowed = false
+		s.suggestPicked = ""
 		return s, actionNone
 	}
 	if isLabelPromptKind(s.kind) {
@@ -833,7 +833,7 @@ func (s inputState) delegateToField(msg tea.Msg) (inputState, inputAction) {
 		f.input, cmd = f.input.Update(msg)
 		_ = cmd
 		if f.input.Value() != before {
-			s.suggestArrowed = false
+			s.suggestPicked = ""
 		}
 	}
 	s.fields[s.active] = *f
