@@ -2173,8 +2173,8 @@ soft-deleted issues, comments, labels, metadata, priority, owner, and links. It
 also keeps each issue's closing records: the message, evidence, who closed it,
 and when. They stay on the spoke, including after it leaves and rejoins. On a
 direct join, the hub receives them when the project syncs. On a relay join, they
-stay only on the joining computer: the hub receives the issues as closed, without
-their old closing records. If someone later purges an issue on the hub, the
+stay only on the joining computer: the hub receives each issue's current status
+without its old closing records. If someone later purges an issue on the hub, the
 resulting [reset](#purge-and-reset) deletes the project's closing
 records from the spoke, including those of other issues. Servers connected to
 that hub as relays do not receive the restored old closing records live.
