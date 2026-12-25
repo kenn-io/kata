@@ -390,8 +390,13 @@ func TestDiscoverFindsOlderDaemonBehindLinkedHome(t *testing.T) {
 	initProject(t, server.Client(t), "spoke-project")
 	namespace, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)
-	publishRuntime(t, typedPathNamespace(t, namespace, home), server.Endpoint, nil)
+	typed := typedPathNamespace(t, namespace, home)
 
+	_, err = client.Discover(t.Context(), client.DiscoverOptions{})
+	require.ErrorIs(t, err, client.ErrDaemonUnavailable)
+	assert.NoDirExists(t, typed.DataDir)
+
+	publishRuntime(t, typed, server.Endpoint, nil)
 	api, err := client.Discover(t.Context(), client.DiscoverOptions{})
 	require.NoError(t, err)
 
@@ -414,17 +419,6 @@ func TestDiscoverFindsOlderPinnedProfileDaemonBehindLinkedHome(t *testing.T) {
 	projects := listProjects(t, api)
 	require.Len(t, projects, 1)
 	assert.Equal(t, "work-project", projects[0].Name)
-}
-
-func TestDiscoverLinkedHomeWithoutDaemonCreatesNoTypedPathFolder(t *testing.T) {
-	home := linkedKataHome(t)
-	namespace, err := daemonruntime.NewNamespace()
-	require.NoError(t, err)
-	typed := typedPathNamespace(t, namespace, home)
-
-	_, err = client.Discover(t.Context(), client.DiscoverOptions{})
-	require.ErrorIs(t, err, client.ErrDaemonUnavailable)
-	assert.NoDirExists(t, typed.DataDir)
 }
 
 // A link in KATA_DB can be repointed while a daemon still serves the database it

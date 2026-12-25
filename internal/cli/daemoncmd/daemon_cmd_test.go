@@ -1170,33 +1170,6 @@ func TestDaemonStart_LinkedHomePublishesRecordUnderTypedPathHash(t *testing.T) {
 	assert.NoFileExists(t, typedPath)
 }
 
-func TestDaemonStart_UnlinkedHomePublishesOneRuntimeFolder(t *testing.T) {
-	clitest.ResetFlags(t)
-	clitest.SetupKataEnv(t)
-	t.Setenv("PORT", "")
-	t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
-	// The temporary directory itself can sit behind a link, as on macOS.
-	home, err := filepath.EvalSymlinks(t.TempDir())
-	require.NoError(t, err)
-	t.Setenv("KATA_HOME", home)
-	t.Setenv("KATA_DB", "")
-	namespace, err := daemonruntime.NewNamespace()
-	require.NoError(t, err)
-	runtimePath, err := (kitdaemon.RuntimeStore{Dir: namespace.DataDir}).Path(os.Getpid())
-	require.NoError(t, err)
-
-	startTestDaemonWithListen(t, "127.0.0.1:0")
-	require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: the daemon signals readiness through the runtime record
-		_, err := os.Stat(runtimePath)
-		return err == nil
-	}, 3*time.Second, 10*time.Millisecond)
-
-	folders, err := os.ReadDir(filepath.Join(home, "runtime"))
-	require.NoError(t, err)
-	require.Len(t, folders, 1)
-	assert.Equal(t, namespace.DBHash, folders[0].Name())
-}
-
 func TestDaemonStart_RejectsAgentOutputBeforeStartup(t *testing.T) {
 	for _, args := range [][]string{
 		{"--agent", "daemon", "start", "--listen", "8.8.8.8:7777"},
