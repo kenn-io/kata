@@ -25,7 +25,7 @@ const InitOfferPrompt = "No Kata project here. Run kata init now? [y/N] "
 func initFixes(err error) bool {
 	ce, ok := errors.AsType[*Error](err)
 	return ok && ce.Code == "project_not_initialized" && strings.Contains(ce.Hint, "kata init") &&
-		!restoreHint(ce) && !strings.HasSuffix(ce.Message, " points at an archived project")
+		!restoreHint(ce) && !ReleasedName(ce) && !strings.HasSuffix(ce.Message, " points at an archived project")
 }
 
 // ReleasedName reports whether err says a rename or merge released the project

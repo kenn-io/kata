@@ -183,21 +183,28 @@ func TestInitOfferDeclineKeepsTodaysError(t *testing.T) {
 	require.ErrorIs(t, err, db.ErrNotFound)
 }
 
-func TestInitOfferSkipsRenamedProjectForBareID(t *testing.T) {
-	env, dir := offerEnv(t)
-	project, err := env.DB.CreateProject(t.Context(), "shop")
-	require.NoError(t, err)
-	_, _, _, err = env.DB.RenameProjectAndEvent(t.Context(), project.ID, "store", "tester")
-	require.NoError(t, err)
-	testfix.WriteKataToml(t, dir, "shop")
+func TestInitOfferSkipsRenamedProject(t *testing.T) {
+	// The hint repeats the new name, even one that reads like the command.
+	for _, renamed := range []string{"store", "kata initiatives"} {
+		for _, args := range [][]string{{"close", "abc4", "--wontfix", "-m", closeReason}, {"create", "fix login"}} {
+			t.Run(renamed+"/"+args[0], func(t *testing.T) {
+				env, dir := offerEnv(t)
+				project, err := env.DB.CreateProject(t.Context(), "shop")
+				require.NoError(t, err)
+				_, _, _, err = env.DB.RenameProjectAndEvent(t.Context(), project.ID, renamed, "tester")
+				require.NoError(t, err)
+				testfix.WriteKataToml(t, dir, "shop")
 
-	_, stderr, err := realdaemon.RunAtTerminal(t, env, dir, "y\n", "close", "abc4", "--wontfix", "-m", closeReason)
+				_, stderr, err := realdaemon.RunAtTerminal(t, env, dir, "y\n", args...)
 
-	got := clitest.RequireCLIError(t, err, cli.ExitNotFound)
-	assert.Equal(t, "project shop was renamed to store", got.Message)
-	assert.NotContains(t, stderr, cli.InitOfferPrompt)
-	_, err = env.DB.ProjectByName(t.Context(), "shop")
-	require.ErrorIs(t, err, db.ErrNotFound)
+				got := clitest.RequireCLIError(t, err, cli.ExitNotFound)
+				assert.Equal(t, "project shop was renamed to "+renamed, got.Message)
+				assert.NotContains(t, stderr, cli.InitOfferPrompt)
+				_, err = env.DB.ProjectByName(t.Context(), "shop")
+				require.ErrorIs(t, err, db.ErrNotFound)
+			})
+		}
+	}
 }
 
 func TestInitOfferTypedBodyIsKeptExactly(t *testing.T) {

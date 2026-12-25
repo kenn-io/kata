@@ -57,5 +57,13 @@ func Check(t *testing.T, store db.Storage) error {
 		assert.NotContains(t, []string{"project.renamed", "project.merged"}, event.Type)
 	}
 	assert.NotEqual(t, shop.UID, adopted.Project.UID)
+
+	// A resync replaces pulled history but keeps the released names.
+	require.NoError(t, store.ResetFederatedProject(ctx, shop.ID, 0, 0))
+	for _, name := range []string{"former-shop", "former-docs"} {
+		current, _, err := store.ProjectByFormerName(ctx, name)
+		require.NoError(t, err, name)
+		assert.Equal(t, "former-depot", current.Name, name)
+	}
 	return nil
 }
