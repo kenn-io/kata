@@ -273,6 +273,8 @@ func DiagnoseDaemonSelection(
 			return result, selection, err
 		}
 		result.StorageID = ns.DBHash
+		backend, _ := storeopen.BackendForDSN(dsn)
+		result.Postgres = backend == storeopen.BackendPostgres
 		if client.SQLiteCutoverLockedForDSN(dsn) {
 			return sqliteBusy()
 		}
@@ -625,8 +627,13 @@ func WithDiagnosisAction(ctx context.Context, result DaemonDiagnosis) DaemonDiag
 	case "project_unverifiable":
 		result.NextAction = "project UID assertion requires readable local storage; restore it or select its pinned local profile"
 	case "version_mismatch":
-		if result.Kind == "local_profile" && result.SchemaVersion > 0 && result.SchemaVersion < db.CurrentSchemaVersion() {
-			result.NextAction = "this profile's database has an older schema; to upgrade it, set KATA_HOME to " + result.Home + " and " + ProfileEnvAdvice + ", then "
+		profile := result.Kind == "local_profile"
+		if (profile || result.Kind == "local") && result.SchemaVersion > 0 && result.SchemaVersion < db.CurrentSchemaVersion() {
+			if profile {
+				result.NextAction = "this profile's database has an older schema; to upgrade it, set KATA_HOME to " + result.Home + " and " + ProfileEnvAdvice + ", then "
+			} else {
+				result.NextAction = "this database has an older schema; to upgrade it, "
+			}
 			if mode, _ := config.ReadSocketActivationForHome(ctx, result.Home); mode == "systemd" {
 				result.NextAction += "stop the systemd socket and service units that run this home's daemon"
 				if result.Postgres {
@@ -634,6 +641,10 @@ func WithDiagnosisAction(ctx context.Context, result DaemonDiagnosis) DaemonDiag
 					break
 				}
 				result.NextAction += ", set the service unit to run this kata binary, reload systemd (systemctl daemon-reload, with --user for user units), and start both units again"
+				break
+			}
+			if !profile && !result.Postgres {
+				result.NextAction += "run kata daemon restart with this binary; if a service manager runs this daemon, use it to restart the daemon instead"
 				break
 			}
 			result.NextAction += "run kata daemon stop"
@@ -646,7 +657,7 @@ func WithDiagnosisAction(ctx context.Context, result DaemonDiagnosis) DaemonDiag
 			break
 		}
 		result.NextAction = "use a binary compatible with the storage schema"
-		if result.Kind == "local_profile" {
+		if profile {
 			result.NextAction += "; recover may replace a compatible profile process"
 		}
 	case "selection_error":

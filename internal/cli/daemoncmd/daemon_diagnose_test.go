@@ -1266,3 +1266,38 @@ func TestDaemonDiagnoseGitAliasWithoutProjectFile(t *testing.T) {
 	assertDiagnosticState(t, out, "stopped_local_profile")
 	assert.NoFileExists(t, ".kata.toml")
 }
+
+func TestDaemonStatusCurrentHomeOlderSchemaSaysRestart(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("KATA_HOME", home)
+	t.Setenv("KATA_DB", "")
+	t.Setenv("KATA_DSN", "")
+	t.Setenv("KATA_SERVER", "")
+	t.Chdir(t.TempDir())
+	setSchema := func(version int) {
+		store, err := sqlitestore.Open(t.Context(), filepath.Join(home, "kata.db"))
+		require.NoError(t, err)
+		_, err = store.ExecContext(t.Context(), "UPDATE meta SET value=? WHERE key='schema_version'", fmt.Sprint(version))
+		require.NoError(t, err)
+		require.NoError(t, store.Close())
+	}
+
+	setSchema(db.CurrentSchemaVersion() - 1)
+	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status")
+	require.ErrorContains(t, err, "version_mismatch: this database has an older schema; to upgrade it, run kata daemon restart with this binary")
+
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = 'systemd'\n"), 0600))
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status")
+	require.ErrorContains(t, err, "stop the systemd socket and service units")
+	assert.NotContains(t, err.Error(), "kata daemon restart")
+}
+
+func TestDaemonDiagnoseCurrentHomeOlderPostgresSchema(t *testing.T) {
+	result := cli.WithDiagnosisAction(t.Context(), cli.DaemonDiagnosis{
+		State: "version_mismatch", Kind: "local", Home: t.TempDir(), Postgres: true,
+		SchemaVersion: db.CurrentSchemaVersion() - 1,
+	})
+	assert.Contains(t, result.NextAction, "run kata daemon stop, stop every other daemon and import using this database")
+	assert.Contains(t, result.NextAction, "kata storage postgres migrate")
+	assert.NotContains(t, result.NextAction, "unset every KATA_*")
+}

@@ -9,6 +9,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Get the step that upgrades your database after you update kata. `kata daemon
+  status` now says to run `kata daemon restart`, with the extra steps for
+  PostgreSQL and service managers, instead of telling you to use a compatible
+  binary.
 - Know when your completion note wasn't saved. If someone else closed the task
   first, `kata close` now says the message and evidence weren't saved and how to
   keep the message as a comment. The **V** form in `kata tui` stays open with your
