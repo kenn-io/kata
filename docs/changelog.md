@@ -235,6 +235,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `kata projects create`, `kata projects rename`, and
   `kata projects merge --rename-target` now say that names cannot contain `#`
   instead of showing a database error.
+- Keep a working Kata when an update can't start on your computer. `kata update`
+  now runs the new version before installing it. If that fails, it leaves the
+  installed version in place and shows the reason. It used to replace the
+  working version without checking the new one.
 
 ## 0.28.0
 <small>2026-12-23</small>
