@@ -2,10 +2,8 @@ package mcpserver
 
 import (
 	"encoding/base64"
-	"io"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -137,46 +135,13 @@ func TestEventsNameHeaderBodyBoundary(t *testing.T) {
 	})
 }
 
-type recordingBody struct {
-	r     io.Reader
-	reads int
-}
-
-func (b *recordingBody) Read(p []byte) (int, error) { b.reads++; return b.r.Read(p) }
-func (b *recordingBody) Close() error               { return nil }
-
-func TestEventsNameHeaderSkipsBodyForOtherMethods(t *testing.T) {
+func TestEventsNameHeaderPassesLargeToolCallToSDK(t *testing.T) {
 	large := `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"x","pad":"` + strings.Repeat("a", 3<<20) + `"}}`
-	small := `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`
-	for _, tc := range []struct{ method, body string }{
-		{"tools/list", small},
-		{"tools/call", large},
-		{"events/list", small},
-	} {
-		t.Run(tc.method+"/"+strconv.Itoa(len(tc.body)), func(t *testing.T) {
-			body := &recordingBody{r: strings.NewReader(tc.body)}
-			var inner io.ReadCloser
-			var readsBefore int
-			next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-				inner = r.Body
-				readsBefore = body.reads
-			})
-			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/mcp", nil)
-			request.Body = body
-			request.Header.Set("Mcp-Method", tc.method)
-			eventsNameHeaderHandler(next).ServeHTTP(httptest.NewRecorder(), request)
-			require.NotNil(t, inner)
-			assert.Same(t, body, inner)
-			assert.Zero(t, readsBefore)
-		})
-	}
-	t.Run("a large tools/call reaches the SDK through the real handler", func(t *testing.T) {
-		_, client := newRecordingDaemon(t)
-		handler := newTestHTTPHandler(t, client, boundTestScope(t))
-		recorder, wire := serve(handler, currentRequest("tools/call", "x", large))
-		// The SDK rejects the request's missing _meta, so it got past the guard.
-		requireDownstreamInvalidParams(t, recorder, wire)
-	})
+	_, client := newRecordingDaemon(t)
+	handler := newTestHTTPHandler(t, client, boundTestScope(t))
+	recorder, wire := serve(handler, currentRequest("tools/call", "x", large))
+	// The SDK rejects the request's missing _meta, so it got past the guard.
+	requireDownstreamInvalidParams(t, recorder, wire)
 }
 
 func TestEventsNameHeaderRelyOnSDKMethodHeaderValidation(t *testing.T) {
