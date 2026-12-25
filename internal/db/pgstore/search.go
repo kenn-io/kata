@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/searchexcerpt"
+	"go.kenn.io/kit/search/textmatch"
 )
 
 // SearchFTS returns issues that contain all normalized query terms.
@@ -74,7 +75,7 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 	} else if limit > 200 && !request.params.StableOrder {
 		limit = 200
 	}
-	fields, runs := searchexcerpt.SearchWords(queryText, !request.any)
+	fields, runs := searchexcerpt.SearchWords(textmatch.Fold(queryText), !request.any)
 	words, err := json.Marshal(fields)
 	if err != nil {
 		return nil, fmt.Errorf("search fts: %w", err)

@@ -1199,11 +1199,10 @@ and Greek letters, in both the query and the text: `muller` finds `Müller`, and
 Marks in other scripts still count, so `и` doesn't find `й` and `か` doesn't
 find `が`. On PostgreSQL, `kata search` uses PostgreSQL's `unaccent` dictionary.
 
-Lexical search matches whole words: `mull` doesn't find `Müller`, though the
-browser's search and pickers and the TUI's `/` filter match part of a word. On
-SQLite, a number typed in full-width digits matches only whole words; on
-PostgreSQL, it can also match inside unspaced text. Lexical search looks inside
-text for the [scripts listed below](#unspaced-text). On SQLite, it can also find
+Lexical search matches whole words: `mull` doesn't find `Müller`, and a number
+typed in full-width digits matches only whole words, though the browser's search
+and pickers and the TUI's `/` filter match part of a word. It looks inside text
+only for the [scripts listed below](#unspaced-text). On SQLite, it can also find
 part of a word in scripts such as Hindi: `नमस` finds `नमस्ते`.
 
 In a lexical search, an issue scores zero if any query word appears only in its
@@ -1231,8 +1230,8 @@ On PostgreSQL, only words in the first 100,000 characters of a close message are
 
 <a id="unspaced-text"></a>
 Lexical search finds Chinese, Japanese, Korean, Thai, Lao, Khmer, and Burmese
-words (and on PostgreSQL, words with full-width digits) inside unspaced text:
-`kata search 登录` finds `修复登录页面崩溃问题`. These limits apply:
+words inside unspaced text: `kata search 登录` finds `修复登录页面崩溃问题`.
+These limits apply:
 
 - An English word joined to such text isn't found on its own. `API超时` and
   `超时` find `修复API超时`, but `API` doesn't.

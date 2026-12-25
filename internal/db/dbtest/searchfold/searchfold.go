@@ -12,9 +12,10 @@ import (
 )
 
 // Run checks kit's matching examples against the board text box, the task
-// pickers, and (when checkFTS is true) full-text search and whole-word
-// full-width digits. partWords holds the queries whose match lies inside a
-// word, which full-text search doesn't find.
+// pickers, and (when checkFTS is true) full-text search, and checks that
+// full-width digits match only whole words in full-text search. partWords
+// holds the queries whose match lies inside a word, which full-text search
+// doesn't find.
 func Run(t *testing.T, open func(*testing.T) db.Storage, checkFTS bool, partWords map[string]bool) {
 	t.Helper()
 	store := open(t)
@@ -86,9 +87,6 @@ func Run(t *testing.T, open func(*testing.T) db.Storage, checkFTS bool, partWord
 		}
 	}
 
-	if !checkFTS {
-		return
-	}
 	// Full-width digits match whole words only, including matched-in flags.
 	project, err := store.CreateProject(ctx, "fullwidth-digits")
 	require.NoError(t, err)
