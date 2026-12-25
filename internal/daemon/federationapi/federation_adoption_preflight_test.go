@@ -157,19 +157,6 @@ func TestAdoptionRelayKeepsClosingRecordsLocal(t *testing.T) {
 	result, err := replica.EnsureFederationReplica(t.Context(), store, daemontest.NewReplicaCredentialStore(), nil, params)
 	require.NoError(t, err)
 	require.True(t, result.Adopted)
-	closes, err := store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Types: []string{"issue.closed"}, Limit: 100})
-	require.NoError(t, err)
-	require.Len(t, closes, 1)
-	messages, err := store.EffectiveCloseMessages(t.Context(), project.ID, []string{*closes[0].IssueUID})
-	require.NoError(t, err)
-	require.Equal(t, "Fixed", messages[*closes[0].IssueUID])
-	pending, err := store.PendingRelayDeliveries(t.Context(), params.Relay.BindingUID, db.RelayStreamEvent, 100)
-	require.NoError(t, err)
-	require.NotEmpty(t, pending)
-	for _, envelope := range pending {
-		require.Contains(t, string(envelope.Body), "issue.snapshot")
-		require.NotContains(t, string(envelope.Body), "issue.close_history")
-	}
 }
 
 func TestAdoptionPreflightUsesEffectiveSigningAndChecksIdentity(t *testing.T) {

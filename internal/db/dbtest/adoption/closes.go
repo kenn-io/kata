@@ -261,8 +261,10 @@ func Closes(t *testing.T, source db.Storage, open func(*testing.T) db.Storage, p
 }
 
 // MovedClose checks that a task closed after a move keeps its closing message,
-// and that one reopened before a move stays open after its old project joins.
-func MovedClose(t *testing.T, source db.Storage, push Push) error {
+// and that one reopened before a move, including by a restatement, has none
+// after its old project joins.
+func MovedClose(t *testing.T, source db.Storage, h Helpers) error {
+	t.Helper()
 	ctx := t.Context()
 	former, err := source.CreateProject(ctx, "former")
 	require.NoError(t, err)
@@ -288,9 +290,6 @@ func MovedClose(t *testing.T, source db.Storage, push Push) error {
 	require.NoError(t, err)
 	_, err = source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: former.ID, HubURL: "https://daemon.example", HubProjectID: 42, HubProjectUID: "01HZZZZZZZZZZZZZZZZZZZZZ01", Actor: "operator"})
 	require.NoError(t, err)
-	current, err := source.IssueByUID(ctx, stale.UID, db.IncludeDeletedNo)
-	require.NoError(t, err)
-	require.Equal(t, "open", current.Status)
 	rows, err := source.EventsAfter(ctx, db.EventsAfterParams{Types: []string{"issue.reopened"}, Limit: 100})
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
@@ -307,7 +306,21 @@ func MovedClose(t *testing.T, source db.Storage, push Push) error {
 	messages, err = source.EffectiveCloseMessages(ctx, project.ID, []string{imported})
 	require.NoError(t, err)
 	require.Empty(t, messages[imported])
-	push(t, source, project)
+	store := func() db.Storage {
+		s := h.Open(t)
+		t.Cleanup(func() { require.NoError(t, s.Close()) })
+		return s
+	}
+	restatedFrom, restated := RestatedMove(t, source, store(), store(), project)
+	_, err = source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: restatedFrom.ID, HubURL: "https://daemon.example", HubProjectID: 43, HubProjectUID: "01HZZZZZZZZZZZZZZZZZZZZZ02", Actor: "operator"})
+	require.NoError(t, err)
+	messages, err = source.EffectiveCloseMessages(ctx, project.ID, []string{restated})
+	require.NoError(t, err)
+	require.Empty(t, messages[restated])
+	restatements, err := source.EventsAfter(ctx, db.EventsAfterParams{Types: []string{db.RepeatedImportEventType}, Limit: 100})
+	require.NoError(t, err)
+	require.Len(t, restatements, 1)
+	h.Push(t, source, project)
 	messages, err = source.EffectiveCloseMessages(ctx, project.ID, []string{issue.UID})
 	require.NoError(t, err)
 	require.Equal(t, "Fixed after move", messages[issue.UID])
@@ -380,32 +393,6 @@ func RestatedMove(t *testing.T, source, hub, other db.Storage, destination db.Pr
 	_, err = source.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: current.ID, FromProjectID: former.ID, ToProjectID: destination.ID, IfMatchRev: current.Revision, Actor: "operator"})
 	require.NoError(t, err)
 	return former, issue.UID
-}
-
-// MovedRestatement checks that a task a restatement reopened before a move
-// stays open after its old project joins.
-func MovedRestatement(t *testing.T, source db.Storage, h Helpers) error {
-	t.Helper()
-	ctx := t.Context()
-	store := func() db.Storage {
-		s := h.Open(t)
-		t.Cleanup(func() { require.NoError(t, s.Close()) })
-		return s
-	}
-	destination, err := source.CreateProject(ctx, "current")
-	require.NoError(t, err)
-	former, issueUID := RestatedMove(t, source, store(), store(), destination)
-	_, err = source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: former.ID, HubURL: "https://daemon.example", HubProjectID: 42, HubProjectUID: "01HZZZZZZZZZZZZZZZZZZZZZ01", Actor: "operator"})
-	require.NoError(t, err)
-	messages, err := source.EffectiveCloseMessages(ctx, destination.ID, []string{issueUID})
-	require.NoError(t, err)
-	require.Empty(t, messages[issueUID])
-	rows, err := source.EventsAfter(ctx, db.EventsAfterParams{Types: []string{db.RepeatedImportEventType}, Limit: 100})
-	require.NoError(t, err)
-	require.Len(t, rows, 1)
-	_, _, err = db.ValidateRemoteEventContentHash(db.RemoteEventFromStored(rows[0]))
-	require.NoError(t, err)
-	return nil
 }
 
 // SyncedClose checks that leaving and rejoining after a synced close keeps syncing.

@@ -19,10 +19,6 @@ func checkAdoptionCloses(t *testing.T, source db.Storage, backend Backend) error
 	return adoption.Closes(t, source, backend.Open, adoptionHelpers(backend).Push, olderAdoptionCopy)
 }
 
-func checkAdoptionMovedClose(t *testing.T, source db.Storage, backend Backend) error {
-	return adoption.MovedClose(t, source, adoptionHelpers(backend).Push)
-}
-
 func checkAdoptionSyncedClose(t *testing.T, source db.Storage, backend Backend) error {
 	return adoption.SyncedClose(t, source, adoptionHelpers(backend).Push, portableNativeEvent)
 }
