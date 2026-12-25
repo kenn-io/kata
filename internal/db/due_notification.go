@@ -234,8 +234,8 @@ func dueNotificationDelivered(history []Event, key string, desired jsontext.Valu
 		switch event.Type {
 		case "issue.created", "issue.snapshot", RepeatedImportEventType:
 			var values map[string]jsontext.Value
-			if json.Unmarshal(payload["metadata"], &values) == nil && equalNotificationValue(values[key], desired) {
-				delivered = true
+			if json.Unmarshal(payload["metadata"], &values) == nil {
+				delivered = equalNotificationValue(values[key], desired) || delivered && !notification.IsReplyNotice(values[key])
 			}
 		case "issue.metadata_updated":
 			var diff map[string]struct {
