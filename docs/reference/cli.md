@@ -60,7 +60,7 @@ flag names compactly, and `kata --help` has their full descriptions.
 | `--project <name-or-id>` | Select a project by name; `show` and `comment` also accept a numeric project ID for bare UID refs. Otherwise resolve `.kata.toml` at or above `--workspace`. Qualified refs select their project by exact name. |
 | `--daemon <name>` | Target a named daemon catalog entry. Without it, select `KATA_SERVER`, workspace config, `active_daemon`, then local. |
 | `--as <actor>` | Override the actor for this command. An explicitly empty value is a validation error; actor fallback applies only when the flag is absent. |
-| `--teammate <handle>` | Attribute native issue actions, supported comments, new issues, and cron run observations to one teammate under the accountable actor. An explicit empty value suppresses `KATA_TEAMMATE`. |
+| `--teammate <handle>` | Attribute native issue actions, supported comments, new issues, and cron run observations to one teammate under the accountable actor. Overrides `KATA_TEAMMATE`. An empty value also disables [automatic session attribution](#session-attribution). |
 | `--agent` | Emit an `OK` or `ERR` status line, then command-specific details. Use in agent sessions. |
 | `--json` | Emit the full JSON envelope for scripts. |
 | `--format <mode>` | Select an output mode explicitly. General commands accept `human`, `json`, or `agent`; `quickstart` also accepts `contract`. |
@@ -78,6 +78,39 @@ To select projects across the chosen daemon in `list`, `ready`, `next`, `inbox`,
 project-scoped by default, and you cannot combine `--all` with an explicit
 `--project` or `--workspace`. Update scripts and MCP launch configurations that
 still use `--all-projects` to `--all`; Kata no longer accepts the old spelling.
+
+### Session attribution
+
+When you write to an issue with the CLI from Claude Code or Codex, history can
+show `alice / claude` or `alice / codex` in the CLI, TUI, and web app. Writes
+through MCP or the TUI don't get an inferred name. The inferred name
+is for display only. It leaves the actor, comment teammate, issue metadata,
+notification sender and reply address unchanged.
+That name is not an inbox: send requests to `alice`, not `alice/codex`.
+
+Cron run observations use only an explicitly supplied teammate; session
+attribution does not fill their teammate field.
+
+`--teammate` takes precedence over `KATA_TEAMMATE`. Use `export KATA_TEAMMATE=`
+to opt out for a shell or pass `--teammate=''` for one command. Only when both
+are absent does the CLI check `CLAUDE_CODE_SESSION_ID` for Claude Code or
+`CODEX_THREAD_ID` and `CODEX_SESSION_ID` for Codex. All nonempty values must
+be UUIDs from one harness. Two different Codex IDs still identify Codex.
+With no markers, mixed harnesses or an invalid ID, the actor appears alone.
+
+When Codex runs from inside Claude Code, or the reverse, the inner agent
+usually inherits the outer one's ID, so history shows `alice` alone. To name the
+inner agent, set `KATA_TEAMMATE`, for example `KATA_TEAMMATE=codex`. Unlike an
+inferred name, this also sets the teammate on comments and new issues.
+
+When `PI_SESSION_ID` is nonempty, including in pi or oh-my-pi sessions that
+inherit Claude Code or Codex markers, Kata also skips inference. Explicit
+teammate selection still applies.
+The CLI never reads session files for attribution. Daemon commands,
+`agent-hook`, `agent-contract-hook`, `attention-hook`, MCP and the TUI skip
+inference. Kata strips inherited session IDs from hook processes, so a hook
+shows the actor alone unless its configuration, or an agent it launches, sets
+one.
 
 ## Exit codes
 
@@ -1503,7 +1536,7 @@ from the accountable author. On `kata create`, the same default writes the strin
 to the new issue's initial `metadata.teammate`. Commenting on an existing issue
 never changes that issue metadata.
 
-Native issue actions also carry this selection as optional request
+Native issue actions also carry this selection, or the [inferred session name](#session-attribution), as optional request
 contribution in raw event history. It does not change the accountable actor
 or comment addressing. Older daemons may ignore this header without refusing
 the write. See [Request contribution](http-api.md#request-contribution).
