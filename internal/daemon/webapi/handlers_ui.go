@@ -831,7 +831,7 @@ func normalizeUISnapshotIntent(in *api.UISnapshotRequest) (normalizedUISnapshotI
 		View: view, ProjectUID: projectUID,
 		Statuses:      normalizedUIValues(in.Status, true),
 		Owners:        normalizedUIValues(in.Owner, false),
-		Labels:        normalizedUIValues(in.Label, true),
+		Labels:        normalizedUIValues(in.Label, false),
 		Relationships: normalizedUIValues(in.Relationship, true),
 		Text:          strings.TrimSpace(in.Text), SelectedIssueUID: selectedUID,
 		IncludeGraph: in.IncludeGraph, IncludeHistory: in.IncludeHistory,

@@ -168,17 +168,15 @@ func TestUISnapshotETagFastPath(t *testing.T) {
 	require.NotEmpty(t, etag)
 	require.Equal(t, []string{"backend", "urgent"}, store.lastSnapshot.Labels)
 
-	for _, labels := range [][]string{{"urgent", "backend"}, {"URGENT", "Backend"}} {
-		store.cursorReads = 0
-		store.snapshotReads = 0
-		second, body := getUISnapshot(t, ts, url.Values{
-			"view": {"inbox"}, "label": labels,
-		}, etag)
-		require.Equal(t, http.StatusNotModified, second.StatusCode, "labels=%v body=%s", labels, string(body))
-		require.Empty(t, body)
-		require.Equal(t, 1, store.cursorReads)
-		require.Zero(t, store.snapshotReads, "matching ETag must not build the projection")
-	}
+	store.cursorReads = 0
+	store.snapshotReads = 0
+	second, body := getUISnapshot(t, ts, url.Values{
+		"view": {"inbox"}, "label": {"urgent", "backend"},
+	}, etag)
+	require.Equal(t, http.StatusNotModified, second.StatusCode, string(body))
+	require.Empty(t, body)
+	require.Equal(t, 1, store.cursorReads)
+	require.Zero(t, store.snapshotReads, "matching ETag must not build the projection")
 }
 
 func TestUISnapshotRefreshesAfterPendingClaimExpiry(t *testing.T) {
