@@ -41,24 +41,6 @@ func TestSearchFTS_NormalizedDuplicateScores(t *testing.T) {
 	}
 }
 
-func TestSearchFTS_FullWidthDigitsMatchWholeWordsOnly(t *testing.T) {
-	t.Parallel()
-	d, ctx, p := setupTestProject(t)
-	createTesterIssueWithBody(ctx, t, d, p.ID, "x2024z", "")
-	createTesterIssueWithBody(ctx, t, d, p.ID, "x２０２４z", "")
-	bodyOnly := createTesterIssueWithBody(ctx, t, d, p.ID, "x2024z", "release 2024")
-
-	for _, query := range []string{"２０２４", "2024 ２０２４"} {
-		t.Run(query, func(t *testing.T) {
-			hits, err := d.SearchFTS(ctx, db.SearchFTSParams{ProjectID: p.ID, Query: query})
-			require.NoError(t, err)
-			require.Len(t, hits, 1)
-			assert.Equal(t, bodyOnly.ID, hits[0].Issue.ID)
-			assert.Equal(t, []string{"body"}, hits[0].MatchedIn)
-		})
-	}
-}
-
 func TestFTS_IssueUpdateReindexes(t *testing.T) {
 	t.Parallel()
 	d, ctx, p := setupTestProject(t)

@@ -11,23 +11,8 @@ BEGIN
 END
 $$;
 
-CREATE OR REPLACE FUNCTION kata_search_vector(value text) RETURNS tsvector
-LANGUAGE plpgsql COST 10000 IMMUTABLE STRICT SET search_path FROM CURRENT AS $$
-DECLARE
-  folded text := kata_fold(value);
-BEGIN
-  RETURN to_tsvector('pg_catalog.simple', kata_search_text(folded)) || strip(to_tsvector('pg_catalog.simple', folded));
-EXCEPTION WHEN program_limit_exceeded THEN
-  -- Keep documents that fit before schema 68 searchable by their original words.
-  RETURN to_tsvector('pg_catalog.simple', folded);
-END $$;
-
--- The index holds vectors of unfolded text.
-DROP INDEX idx_events_close_message_search;
-
 ALTER TABLE issues_search ADD COLUMN title_fold TEXT, ADD COLUMN body_fold TEXT;
-UPDATE issues_search s SET tsv = kata_search_vector(i.title || ' ' || coalesce(i.body, '')),
-    title_fold = kata_fold(i.title), body_fold = kata_fold(coalesce(i.body, ''))
+UPDATE issues_search s SET title_fold = kata_fold(i.title), body_fold = kata_fold(coalesce(i.body, ''))
   FROM issues i WHERE i.id = s.issue_id;
 ALTER TABLE issues_search ALTER COLUMN title_fold SET NOT NULL, ALTER COLUMN body_fold SET NOT NULL;
 
@@ -40,14 +25,8 @@ BEGIN
       SET tsv = EXCLUDED.tsv, title_fold = EXCLUDED.title_fold, body_fold = EXCLUDED.body_fold;
 END $$;
 
--- One statement, so the table is rewritten once.
 ALTER TABLE comments
-  ADD COLUMN body_fold TEXT GENERATED ALWAYS AS (kata_fold(body)) STORED,
-  ALTER COLUMN tsv SET EXPRESSION AS (kata_search_vector(body));
+  ADD COLUMN body_fold TEXT GENERATED ALWAYS AS (kata_fold(body)) STORED;
 
-CREATE INDEX idx_events_close_message_search ON events
-  USING GIN (kata_search_vector(regexp_replace(left((payload::jsonb ->> 'message') || ' ', 100001), '[^[:space:][:punct:]]*$', '')))
-  WHERE type = 'issue.closed' AND jsonb_typeof(payload::jsonb -> 'message') = 'string';
 ANALYZE comments;
 ANALYZE issues_search;
-ANALYZE events;

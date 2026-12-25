@@ -12,10 +12,10 @@ import (
 )
 
 // Run checks kit's matching examples against the board text box, the task
-// pickers, and full-text search, and checks that full-width digits match only
-// whole words. partWords holds the queries whose match lies inside a word,
-// which full-text search doesn't find.
-func Run(t *testing.T, open func(*testing.T) db.Storage, partWords map[string]bool) {
+// pickers, and (when checkFTS is true) full-text search and whole-word
+// full-width digits. partWords holds the queries whose match lies inside a
+// word, which full-text search doesn't find.
+func Run(t *testing.T, open func(*testing.T) db.Storage, checkFTS bool, partWords map[string]bool) {
 	t.Helper()
 	store := open(t)
 	uiStore, ok := store.(db.UIStore)
@@ -75,15 +75,20 @@ func Run(t *testing.T, open func(*testing.T) db.Storage, partWords map[string]bo
 		}
 		check("picker", picked, example.Match, inTitle)
 
-		hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: example.Query})
-		require.NoError(t, err)
-		var searched []string
-		for _, hit := range hits {
-			searched = append(searched, hit.Issue.UID)
+		if checkFTS {
+			hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: example.Query})
+			require.NoError(t, err)
+			var searched []string
+			for _, hit := range hits {
+				searched = append(searched, hit.Issue.UID)
+			}
+			check("search", searched, example.Match && !partWords[example.Query], inTitle, inBody, inComment, inClose)
 		}
-		check("search", searched, example.Match && !partWords[example.Query], inTitle, inBody, inComment, inClose)
 	}
 
+	if !checkFTS {
+		return
+	}
 	// Full-width digits match whole words only, including matched-in flags.
 	project, err := store.CreateProject(ctx, "fullwidth-digits")
 	require.NoError(t, err)

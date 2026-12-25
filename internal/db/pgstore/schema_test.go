@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"fmt"
 	"net/url"
+	"os"
 	"sort"
 	"testing"
+	"time"
 
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 
@@ -306,15 +308,16 @@ func TestPostgresRejectsNonUTF8Database(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = admin.Close() })
 
-	_, err = admin.ExecContext(ctx, `CREATE DATABASE ascii_test ENCODING 'SQL_ASCII' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0`)
+	dbName := fmt.Sprintf("ascii_test_%d_%d", os.Getpid(), time.Now().UnixNano())
+	_, err = admin.ExecContext(ctx, fmt.Sprintf(`CREATE DATABASE %s ENCODING 'SQL_ASCII' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0`, dbName)) // #nosec G201 -- identifier contains only ascii_test_ and digits.
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		_, _ = admin.ExecContext(context.WithoutCancel(t.Context()), `DROP DATABASE IF EXISTS ascii_test WITH (FORCE)`)
+		_, _ = admin.ExecContext(context.WithoutCancel(t.Context()), fmt.Sprintf(`DROP DATABASE IF EXISTS %s WITH (FORCE)`, dbName)) // #nosec G201 -- identifier contains only ascii_test_ and digits.
 	})
 
 	u, err := url.Parse(dsn)
 	require.NoError(t, err)
-	u.Path = "/ascii_test"
+	u.Path = "/" + dbName
 	asciiDSN := u.String()
 
 	_, err = pgstore.OpenWithConfig(ctx, asciiDSN, pgstore.Config{

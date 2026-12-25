@@ -543,7 +543,7 @@ func searchablePhrases(ctx context.Context, fields, runs []string) ([]string, ma
 	rows, err := tx.QueryContext(ctx, `WITH tokens AS (
  SELECT doc, group_concat(term, ' ' ORDER BY offset) AS phrase FROM query_vocab GROUP BY doc
  )
- SELECT q.rowid, lower(q.text), coalesce(tokens.phrase, '')
+ SELECT q.rowid, q.text, coalesce(tokens.phrase, '')
  FROM query_fts q LEFT JOIN tokens ON tokens.doc = q.rowid ORDER BY q.rowid`)
 	if err != nil {
 		return nil, nil, err

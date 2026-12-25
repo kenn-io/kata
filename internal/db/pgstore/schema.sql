@@ -18,14 +18,6 @@
 -- Table order is FK-dependency: parents before children. recurrences appears
 -- before issues because issues references recurrences.
 
-DO $$
-BEGIN
-  IF current_setting('server_encoding') <> 'UTF8' THEN
-    RAISE EXCEPTION 'Kata needs a UTF8 database (got %)', current_setting('server_encoding');
-  END IF;
-END
-$$;
-
 CREATE EXTENSION IF NOT EXISTS unaccent WITH SCHEMA public;
 DO $$
 DECLARE
@@ -721,13 +713,11 @@ $$;
 
 CREATE OR REPLACE FUNCTION kata_search_vector(value text) RETURNS tsvector
 LANGUAGE plpgsql COST 10000 IMMUTABLE STRICT SET search_path FROM CURRENT AS $$
-DECLARE
-  folded text := kata_fold(value);
 BEGIN
-  RETURN to_tsvector('pg_catalog.simple', kata_search_text(folded)) || strip(to_tsvector('pg_catalog.simple', folded));
+  RETURN to_tsvector('kata_simple_unaccent', kata_search_text(value)) || strip(to_tsvector('kata_simple_unaccent', value));
 EXCEPTION WHEN program_limit_exceeded THEN
   -- Keep documents that fit before schema 68 searchable by their original words.
-  RETURN to_tsvector('pg_catalog.simple', folded);
+  RETURN to_tsvector('kata_simple_unaccent', value);
 END $$;
 
 CREATE OR REPLACE FUNCTION rebuild_issue_search(p_issue_id BIGINT) RETURNS void LANGUAGE plpgsql AS $$
