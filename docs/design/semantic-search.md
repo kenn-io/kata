@@ -410,8 +410,9 @@ vectors indexed before v0.19.0 and not re-embedded since or too large for an
 artifact are left out and embedded again. Comment vectors are also left out,
 and embedded again after a restore only when comment embeddings are enabled.
 JSONL export dropped the `issue_embedding` record kind kata's earlier
-single-table embeddings design used to emit; the sidecar is treated the same as SQLite's FTS index: cheap, trigger- or
-reconciler-rebuilt derived state that does not earn export cost. Import
+single-table embeddings design used to emit; the sidecar is treated the same
+as SQLite's FTS index: cheap, trigger- or reconciler-rebuilt derived state that
+does not earn export cost. Import
 still recognizes the `issue_embedding` kind for archives written by older
 kata versions: it acknowledges and drops each such record without error, and
 the reconciler re-embeds the affected issues on the next cycle from live
