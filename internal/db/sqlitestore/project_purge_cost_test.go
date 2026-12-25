@@ -2,8 +2,6 @@ package sqlitestore
 
 import (
 	"fmt"
-	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -12,20 +10,13 @@ import (
 
 func seedPurgeProjectWithEvents(t testing.TB, quietIssues, busyEvents int) (*Store, db.Project) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "test.db")
-	d, err := Open(t.Context(), path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	d := openCostStore(t)
 	ctx := t.Context()
 	project, err := d.CreateProject(ctx, "purge-project")
 	require.NoError(t, err)
 	busyIssue, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Busy issue", Author: "tester"})
 	require.NoError(t, err)
-	_, err = d.ExecContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<?)
- INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_id,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
- SELECT printf('%026d',x),?,?,'purge-project',?,?,'issue.updated','tester',json_object('title',printf('Update %d',x)),1,0,? FROM n`,
-		busyEvents, d.InstanceUID(), project.ID, busyIssue.ID, busyIssue.UID, strings.Repeat("a", 64))
-	require.NoError(t, err)
+	seedProjectUpdateEvents(t, d, project, busyIssue, busyEvents)
 	for i := range quietIssues {
 		_, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("Quiet issue %d", i), Author: "tester"})
 		require.NoError(t, err)

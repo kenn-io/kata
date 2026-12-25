@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -422,4 +423,23 @@ func TestMoveBatchReportsAFailedWrite(t *testing.T) {
 			assert.Contains(t, stderr.String(), tc.want)
 		})
 	}
+}
+
+func TestMoveBatchAllowsLongRunningRequest(t *testing.T) {
+	first, second := fakeStoredIssue("aaa1", "first"), fakeStoredIssue("bbb2", "second")
+	slowMove := func(issue db.Issue, newShortID string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			time.Sleep(300 * time.Millisecond)
+			clitest.WriteJSON(w, http.StatusOK, movedReply(issue, newShortID).Body)
+		}
+	}
+	d := newBatchFakeDaemon(t, map[string]http.HandlerFunc{
+		"POST " + movePath("aaa1"): slowMove(first, "gaaa1"),
+		"POST " + movePath("bbb2"): slowMove(second, "gbbb2"),
+	}, first, second)
+	t.Setenv("KATA_HTTP_TIMEOUT", "100ms")
+
+	reply, _, err := runMoveBatchJSON(t, d, fakeProjectName+"#aaa1", fakeProjectName+"#bbb2", fakeTargetName)
+	require.NoError(t, err)
+	assert.Equal(t, moveBatchSummary{Moved: 2}, reply.Summary)
 }

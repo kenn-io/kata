@@ -10,12 +10,26 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-func seedMergeProjectsWithUnrelatedEvents(t testing.TB, sourceIssues, unrelatedEvents int) (*Store, db.Project, db.Project) {
+func openCostStore(t testing.TB) *Store {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "test.db")
-	d, err := Open(t.Context(), path)
+	d, err := Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, d.Close()) })
+	return d
+}
+
+func seedProjectUpdateEvents(t testing.TB, d *Store, project db.Project, issue db.Issue, count int) {
+	t.Helper()
+	_, err := d.ExecContext(t.Context(), `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<?)
+ INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_id,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
+ SELECT printf('%026d',x),?,?,?,?,?,'issue.updated','tester',json_object('title',printf('Update %d',x)),1,0,? FROM n`,
+		count, d.InstanceUID(), project.ID, project.Name, issue.ID, issue.UID, strings.Repeat("a", 64))
+	require.NoError(t, err)
+}
+
+func seedMergeProjectsWithUnrelatedEvents(t testing.TB, sourceIssues, unrelatedEvents int) (*Store, db.Project, db.Project) {
+	t.Helper()
+	d := openCostStore(t)
 	ctx := t.Context()
 	source, err := d.CreateProject(ctx, "merge-source")
 	require.NoError(t, err)
@@ -23,11 +37,7 @@ func seedMergeProjectsWithUnrelatedEvents(t testing.TB, sourceIssues, unrelatedE
 	require.NoError(t, err)
 	targetIssue, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: target.ID, Title: "Target issue", Author: "tester"})
 	require.NoError(t, err)
-	_, err = d.ExecContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<?)
- INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_id,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
- SELECT printf('%026d',x),?,?,'merge-target',?,?,'issue.updated','tester',json_object('title',printf('Update %d',x)),1,0,? FROM n`,
-		unrelatedEvents, d.InstanceUID(), target.ID, targetIssue.ID, targetIssue.UID, strings.Repeat("a", 64))
-	require.NoError(t, err)
+	seedProjectUpdateEvents(t, d, target, targetIssue, unrelatedEvents)
 	for i := range sourceIssues {
 		_, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: fmt.Sprintf("Source issue %d", i), Author: "tester"})
 		require.NoError(t, err)
