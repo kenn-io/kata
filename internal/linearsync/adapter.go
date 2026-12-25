@@ -56,6 +56,19 @@ func (a *Adapter) recordObservations(bindingID int64, sourceKey string, states [
 	return nil
 }
 
+// hasObservation reports whether a usable content observation is cached for id
+// without consuming it.
+func (a *Adapter) hasObservation(bindingID int64, sourceKey, id string, stored *db.IssueStatusObservation) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	observed, ok := a.observed[bindingID]
+	if !ok || observed.sourceKey != sourceKey {
+		return false
+	}
+	obs, ok := observed.byID[id]
+	return ok && (stored == nil || !obs.Version.Before(stored.Version))
+}
+
 // takeObservation serves each content observation to at most one sweep, and
 // only when it is not older than the status already stored for the mapping.
 func (a *Adapter) takeObservation(bindingID int64, sourceKey, id string, stored *db.IssueStatusObservation) (issuesync.StatusObservation, bool) {

@@ -60,11 +60,8 @@ func (r *linearStatusRun) PrefetchStatuses(ctx context.Context, mappings []db.Is
 		if err != nil {
 			continue
 		}
-		if r.adapter != nil {
-			if obs, ok := r.adapter.takeObservation(r.bindingID, r.config.SourceKey(), id, m.State.Observed); ok {
-				r.prefetched[id] = obs
-				continue
-			}
+		if r.adapter != nil && r.adapter.hasObservation(r.bindingID, r.config.SourceKey(), id, m.State.Observed) {
+			continue
 		}
 		missing = append(missing, id)
 	}
@@ -86,6 +83,11 @@ func (r *linearStatusRun) ReadStatus(ctx context.Context, m db.IssueStatusMappin
 	id, err := mappingID(m)
 	if err != nil {
 		return issuesync.StatusObservation{}, err
+	}
+	if r.adapter != nil {
+		if obs, ok := r.adapter.takeObservation(r.bindingID, r.config.SourceKey(), id, m.State.Observed); ok {
+			return obs, nil
+		}
 	}
 	if obs, ok := r.prefetched[id]; ok {
 		return obs, nil
