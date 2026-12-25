@@ -459,14 +459,18 @@ UTF-8 text labeled as another encoding. `kata export` reads the text back the
 same way Kata wrote it.
 
 These steps rename the old database and give its name to the new one, so the
-daemon's DSN and key files stay valid, except for any `client_encoding` in the
-DSN, which you remove in step 7. If other applications use the database, follow
-[Convert a shared database](#convert-a-shared-database) where it differs.
+daemon's DSN and key files stay valid, except for the DSN's `client_encoding`,
+which you set to `UTF8` in step 7. If other applications use the database,
+follow [Convert a shared database](#convert-a-shared-database) where it differs.
 
 If your hub uses one role in `bootstrap` mode, use that role wherever the steps
-name `kata_schema_owner` or `kata_runtime`. Skip step 6, and in step 7 start the
-daemon as before, without `KATA_POSTGRES_SCHEMA_MODE` and
-`KATA_POSTGRES_SCHEMA_OWNER`.
+name `kata_schema_owner` or `kata_runtime`, and skip step 6. In step 7, don't
+export `KATA_POSTGRES_SCHEMA_MODE` or `KATA_POSTGRES_SCHEMA_OWNER`. Name your
+role for the `status` command alone, then start the daemon as before:
+
+```sh
+KATA_POSTGRES_SCHEMA_OWNER=<your role> kata storage postgres status
+```
 
 1. Resolve any
    [pending issue publications](../reference/cli.md#recover-an-uncertain-result),
@@ -474,7 +478,8 @@ daemon as before, without `KATA_POSTGRES_SCHEMA_MODE` and
 2. Stop every daemon and import, then take a database-native snapshot.
 3. With the **previous** Kata version, export using the same DSN and environment
    as the daemon. Find a title with an accent in the file and check that it reads
-   correctly before you go on:
+   correctly. If it is garbled or missing, stop here: don't rename the database,
+   and restart the previous Kata version.
 
     ```sh
     kata export --output kata-before-utf8.jsonl
@@ -501,24 +506,25 @@ daemon as before, without `KATA_POSTGRES_SCHEMA_MODE` and
     `CREATE DATABASE`.
 
     Reapply any database-level settings and `REVOKE`s the old database had, such
-    as `REVOKE CONNECT ON DATABASE kata FROM PUBLIC`, but leave out a
-    `client_encoding` setting.
-5. With the **new** Kata version, import as the schema owner. Leave
-   `client_encoding` out of this DSN. If you set `KATA_POSTGRES_SCHEMA`, keep it
+    as `REVOKE CONNECT ON DATABASE kata FROM PUBLIC`.
+5. With the **new** Kata version, import as the schema owner. Keep
+   `client_encoding=UTF8` in the DSN, because a role or server default of another
+   encoding would garble the text. If you set `KATA_POSTGRES_SCHEMA`, keep it
    set, and change the schema name `kata` in the step 6 grants to match. The
    import installs the current schema, so you don't need to run `migrate`:
 
     ```sh
     kata import --input kata-before-utf8.jsonl \
-      --target 'postgres://kata_schema_owner@db.example/kata?sslmode=verify-full&sslrootcert=system'
+      --target 'postgres://kata_schema_owner@db.example/kata?sslmode=verify-full&sslrootcert=system&client_encoding=UTF8'
     ```
 
 6. Apply the runtime grants from [Prepare the schema](#prepare-the-schema).
-7. Remove `client_encoding` from the daemon's DSN wherever it is set. Check the
-   database with that DSN and the daemon's environment, then start the daemon:
+7. Set `client_encoding=UTF8` in the daemon's DSN, replacing any other value, and
+   keep it there. Check the database with that DSN and the daemon's environment,
+   then start the daemon:
 
     ```sh
-    export KATA_DSN='postgres://kata_runtime@db.example/kata?sslmode=verify-full&sslrootcert=system'
+    export KATA_DSN='postgres://kata_runtime@db.example/kata?sslmode=verify-full&sslrootcert=system&client_encoding=UTF8'
     export KATA_POSTGRES_SCHEMA_MODE=validate
     export KATA_POSTGRES_SCHEMA_OWNER=kata_schema_owner
     kata storage postgres status
@@ -533,10 +539,12 @@ daemon as before, without `KATA_POSTGRES_SCHEMA_MODE` and
    including [spokes of this hub](backup-restore.md#reconnect-spokes-after-restoring-a-hub).
 
 To undo the conversion, stop the daemon, rename `kata` to another name, rename
-`kata_before_utf8` back to `kata`, restore any `client_encoding` you removed from
-the daemon's DSN, and start the previous Kata version. The old database does not
-have changes made after the export. Once you're satisfied with the new database,
-drop `kata_before_utf8`.
+`kata_before_utf8` back to `kata`, put the daemon's DSN back to its original
+`client_encoding`, or remove the one you added, and start the previous Kata
+version. The old database does not have changes made after the export.
+
+Before you drop `kata_before_utf8`, run `kata search` for the title you checked
+in step 3 and check that it still reads correctly.
 
 ### Convert a shared database
 
@@ -553,8 +561,8 @@ If other applications use the database, leave its name alone:
    `<KATA_HOME>/runtime/<new storage_id>/`. Create the new folder if it doesn't
    exist.
 
-To undo, restore the daemon's original DSN, including any `client_encoding`, and
-start the previous Kata version.
+To undo, restore the daemon's original DSN, with its original `client_encoding`
+or none, and start the previous Kata version.
 
 ## Failure and rollback
 
