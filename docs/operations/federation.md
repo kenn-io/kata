@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # Federation
@@ -486,8 +486,8 @@ managed with `kata tokens ...`.
 Federation enrollment tokens authorize spoke-to-hub transport routes and are
 created by bridge connection or direct enrollment. The hub stores them hashed,
 and only spoke federation credentials store them in plaintext. They authorize
-pull, push, join metadata fetches, forwarded lease actions, and native
-recurring job writes.
+pull, push, join metadata fetches, forwarded lease actions, forwarded issue
+claims, and native recurring job writes.
 
 Each enrollment is bound to one account. Direct-spoke transport authors local
 events and lease requests as that account, and the hub rejects any different
@@ -2707,6 +2707,26 @@ Ingest audits current lease state, not authority at the time an offline edit
 was made. An edit covered by a lease locally can arrive after another holder
 acquires a lease and be recorded as a violation.
 
+### Claiming the next issue from a spoke
+
+`kata next --claim` on a writable spoke asks the hub to pick and claim the next
+ready issue, so agents on different computers can't take the same one. It needs:
+
+- a hub that
+  reports `claim_next_ready: true` in project federation metadata
+- a spoke connected directly to the project's root hub, not through a relay
+- push enabled on the spoke, and an enrollment with the `pull`, `push`, and
+  `lease` capabilities
+- a caller with access to the whole project, not only one issue and its
+  children
+
+If any of these is missing, or the hub is offline, the command fails. The spoke
+doesn't claim from its own copy instead. The issue's owner is the enrollment's
+actor.
+
+See [Claim from a spoke](../reference/cli.md#claim-from-a-spoke) for errors and
+retries.
+
 ## Root signing key
 
 A hub signs a root receipt for every attributed write to a project it roots.
@@ -2842,6 +2862,16 @@ daemon can sign root receipts for each hub project it roots. Run
 `kata federation quarantine show <id>` to see its complete retained event UID
 list and error. The TUI shows the same retained errors in a spoke row's detail
 view.
+
+For a project pulled directly from a hub, a line such as `history on this spoke
+starts on 2026-11-14 UTC` gives the date when this computer's copy of the
+project's history begins. The date can be earlier than the day you joined.
+Look on the hub for older changes, though a purge there may have deleted them.
+The date marks only the start, so a spoke that left and later rejoined can be
+missing changes after it. A spoke joined with a `--replay-horizon` lower than the
+hub's may hold changes older than the date shown. Hubs, relay spokes, and spokes
+that have not pulled the project yet show no date. `--agent` and `--json` output
+give the full time as `history_starts_at`.
 
 Pass `--project <name>` to show only that project's status. If the project has
 no federation status entry, the command exits with a not-found error. This

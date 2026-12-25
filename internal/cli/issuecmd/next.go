@@ -39,8 +39,11 @@ filters. An empty queue succeeds (exit 0): --agent prints "OK next found=false",
 take the same one. It skips issues that already have an owner. Set how long
 you keep the issue with --ttl (1m to 24h). If you don't get a reply, run the
 same command again with the same --idempotency-key to get the same issue. Start
-work only if the output says held=true. On a spoke (a synced copy of a hub's
-project), --claim fails, so run it on the hub.`,
+work only if the output says held=true.
+
+On a spoke (a synced copy of a hub's project), the hub picks the issue and
+assigns it to the name the spoke is enrolled under, not --as. A read-only spoke
+can't claim.`,
 		Example: `  kata next --unowned --agent
   kata next --label bug --full --json
   kata next --claim --ttl 2h --idempotency-key run-123 --agent`,
@@ -107,6 +110,10 @@ func runNextClaim(cmd *cobra.Command, options readyOptions, ttl time.Duration, k
 		return err
 	}
 	project, err := cli.PrepareProjectMutation(cmd, a, start, true)
+	if err != nil {
+		return err
+	}
+	project.API.Client, err = cli.HTTPClientWithTimeout(a.Ctx, a.BaseURL, cli.EnvHTTPTimeout(claimHTTPTimeout))
 	if err != nil {
 		return err
 	}
