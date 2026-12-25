@@ -2171,11 +2171,9 @@ with the hub selector.
 Adoption preserves the current state of your local issues, including closed and
 soft-deleted issues, comments, labels, metadata, priority, owner, and links. It
 also keeps each issue's closing records: the message, evidence, who closed it,
-and when. They stay on the spoke, including after it leaves and rejoins. On a
-direct join, the hub receives them when the project syncs. On a relay join, they
-stay only on the joining computer: the hub receives each issue's current status
-without its old closing records. If someone later purges an issue on the hub, the
-resulting [reset](#purge-and-reset) deletes the project's closing
+and when. They stay on the spoke, including after it leaves and rejoins, and the
+hub receives them when the project syncs. If someone later purges an issue on the
+hub, the resulting [reset](#purge-and-reset) deletes the project's closing
 records from the spoke, including those of other issues. Servers connected to
 that hub as relays do not receive the restored old closing records live.
 
@@ -2184,14 +2182,13 @@ the hub with each issue's links embedded in the snapshot payloads, and reports
 how many snapshots it queued.
 
 If the project has closing records and the hub is too old to store them, Kata
-refuses a direct join before anything changes. Upgrade the hub, then join again.
-A relay join does not need the hub to store them.
+refuses the join before anything changes. Upgrade the hub, then join again.
 
-Before a direct join, upgrade Kata for teammates already on the hub project.
+Before you join, upgrade Kata for teammates already on the hub project.
 Otherwise, their `issue.closed` hooks fire once for each of your old closes.
 
 `kata projects rewrite-author` does not rewrite who closed an issue, so the
-original names in closing records reach the hub on a direct join.
+original names in closing records reach the hub.
 
 If the project has synced issues, upgrade the hub and join it directly, not through a relay.
 See [GitHub sync](github-sync.md) for the steps.
