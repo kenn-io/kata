@@ -919,14 +919,17 @@ func gitNameCandidates(info config.AliasInfo) []string {
 
 // derivedInitName is the name init uses for an unattached alias when the
 // caller named none: the first valid candidate no project holds, or whose
-// live project has no alias yet.
+// live project has no alias yet. A candidate a rename or merge released is an
+// error naming the project that took over.
 // A git remote may take an archived project's name, so init reports that project for restore; a local path, which a removed project no longer records, skips it.
 // It returns "" without candidates.
 func derivedInitName(ctx context.Context, store db.Storage, info config.AliasInfo, candidates []string) (string, error) {
 	available := func(name string) (bool, error) {
 		project, err := store.ProjectByNameIncludingArchived(ctx, name)
 		if errors.Is(err, db.ErrNotFound) {
-			return true, nil
+			return true, releasedNameError(ctx, store, name, func(current string) string {
+				return fmt.Sprintf(`run "kata init" with --project set to %q`, current)
+			})
 		}
 		if err != nil {
 			return false, httpd.InternalAPIError(err)
@@ -960,29 +963,37 @@ func derivedInitName(ctx context.Context, store db.Storage, info config.AliasInf
 }
 
 // namedProjectNotInitialized is projectNotInitialized for a name the caller
-// gave. When a rename or merge released the name, it reports the project that
-// took over, with no hint that would create the former name again.
+// gave. A released name gets releasedNameError instead.
 func namedProjectNotInitialized(ctx context.Context, store db.Storage, message, name, initCommand string) error {
-	data := map[string]any{"project": name}
 	holder, err := projectHoldingName(ctx, store, name)
 	if err != nil {
 		return err
 	}
 	if holder == nil {
-		current, released, err := httpd.ReleasedProjectName(ctx, store, name)
-		if err != nil {
+		if err := releasedNameError(ctx, store, name, func(current string) string {
+			return fmt.Sprintf(`replace %q with %q in --project and .kata.toml`, name, current)
+		}); err != nil {
 			return err
 		}
-		if released != "" {
-			hint := fmt.Sprintf(`replace %q with %q in --project and .kata.toml`, name, current.Name)
-			if current.DeletedAt != nil {
-				hint = fmt.Sprintf(`project %q is archived: run "kata projects restore id:%d", then `, current.Name, current.ID) + hint
-			}
-			data["current_project"] = current.Name
-			return api.NewError(404, "project_not_initialized", released, hint, data)
-		}
 	}
-	return uninitializedProjectError(ctx, holder, message, name, initCommand, data)
+	return uninitializedProjectError(ctx, holder, message, name, initCommand, map[string]any{"project": name})
+}
+
+// releasedNameError reports the project that took over name when a rename or
+// merge released it, with no hint that would create the former name again. It
+// returns nil when nothing released name. remedy says how to use the new name.
+// Call it only for a name that no project holds.
+func releasedNameError(ctx context.Context, store db.Storage, name string, remedy func(current string) string) error {
+	current, released, err := httpd.ReleasedProjectName(ctx, store, name)
+	if err != nil || released == "" {
+		return err
+	}
+	hint := remedy(current.Name)
+	if current.DeletedAt != nil {
+		hint = fmt.Sprintf(`project %q is archived: run "kata projects restore id:%d", then `, current.Name, current.ID) + hint
+	}
+	return api.NewError(404, "project_not_initialized", released, hint,
+		map[string]any{"project": name, "current_project": current.Name})
 }
 
 func projectNotInitialized(ctx context.Context, store db.Storage, message, name, initCommand string, data map[string]any) error {

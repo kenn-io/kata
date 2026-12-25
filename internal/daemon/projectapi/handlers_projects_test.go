@@ -370,6 +370,44 @@ func TestResolve_ReleasedProjectName(t *testing.T) {
 	}
 }
 
+// TestResolve_ReleasedDerivedName covers a checkout with no .kata.toml whose
+// repository or folder still has a released project name: neither resolve nor
+// init may create that name again.
+func TestResolve_ReleasedDerivedName(t *testing.T) {
+	h := daemontest.NewServerWithGitWorkspace(t, "https://github.com/example/shop.git")
+	ts := h.Ts.(*httptest.Server)
+	ctx := t.Context()
+	shop, err := h.DB().CreateProject(ctx, "shop")
+	require.NoError(t, err)
+	_, _, _, err = h.DB().RenameProjectAndEvent(ctx, shop.ID, "store", "tester")
+	require.NoError(t, err)
+
+	remote := map[string]any{"identity": "github.com/example/shop", "kind": "git"}
+	local := map[string]any{"identity": "local:///example/shop", "kind": "local"}
+	for _, tc := range []struct {
+		name, path string
+		request    map[string]any
+	}{
+		{"resolve path", "/api/v1/projects/resolve", map[string]any{"start_path": h.Dir}},
+		{"resolve alias", "/api/v1/projects/resolve", map[string]any{"alias": remote}},
+		{"init path", "/api/v1/projects", map[string]any{"actor": "tester", "start_path": h.Dir}},
+		{"init remote alias", "/api/v1/projects", map[string]any{"actor": "tester", "alias": remote}},
+		{"init local alias", "/api/v1/projects", map[string]any{
+			"actor": "tester", "alias": local, "name_candidates": []string{"shop"},
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, bs := daemontest.PostJSON(t, ts, tc.path, tc.request)
+			envelope := daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
+			assert.Equal(t, "project shop was renamed to store", envelope.Error.Message)
+			assert.Equal(t, `run "kata init" with --project set to "store"`, envelope.Error.Hint)
+			assert.Equal(t, map[string]any{"project": "shop", "current_project": "store"}, map[string]any(envelope.Error.Data))
+			_, err := h.DB().ProjectByName(ctx, "shop")
+			require.ErrorIs(t, err, db.ErrNotFound)
+		})
+	}
+}
+
 // TestResolve_NeitherFieldSet rejects a request that supplies neither
 // name nor start_path.
 func TestResolve_NeitherFieldSet(t *testing.T) {

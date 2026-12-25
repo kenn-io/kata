@@ -142,6 +142,10 @@ Kata can't trace a merge made before it recorded source names. The error then
 reports an earlier rename of that name if there is one, and otherwise says the
 name is not registered.
 
+A workspace without `.kata.toml` gets the same error when the project name
+derived from its Git remote or folder was renamed or merged. The hint says to run
+`kata init` with `--project` set to the new name.
+
 An unregistered Git alias whose derived project name is invalid returns HTTP
 400 with error code `validation`.
 

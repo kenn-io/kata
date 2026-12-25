@@ -139,7 +139,9 @@ panics keep diagnostic traces.
 When a Git remote isn't attached, the hint names the project that `kata init`
 will attach or create. If that project is archived and visible to you, the hint
 gives its restore command. With an explicit `--project`, the hint gives a create
-or restore command for that project.
+or restore command for that project. If the name was renamed or merged into
+another project, the error names that project, and `kata init` doesn't create the
+former name unless you pass it with `--project` or `.kata.toml` holds it.
 
 When you pass `--json`, a `project_not_initialized` error names the alias or
 project Kata looked up in `error.data`. For an unattached Git remote,
