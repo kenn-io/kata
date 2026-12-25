@@ -290,6 +290,9 @@ func registerProjectsHandlers(humaAPI huma.API, cfg httpd.Config) {
 		targetName := strings.TrimSpace(in.Body.TargetName)
 		var namePtr *string
 		if targetName != "" {
+			if err := config.ValidateProjectName(targetName); err != nil {
+				return nil, api.NewError(400, "validation", err.Error(), "", nil)
+			}
 			namePtr = &targetName
 		}
 		merged, err := cfg.DB.MergeProjects(ctx, db.MergeProjectsParams{

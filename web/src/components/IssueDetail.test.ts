@@ -460,8 +460,13 @@ describe('IssueDetail', () => {
     ).toBe('Draft on the newer task')
   })
 
-  it('resets title and description drafts after authentication authority changes', async () => {
-    const view = renderDetail({ draftFenceGeneration: 0 })
+  it('resets the title draft but keeps the description after authentication renews', async () => {
+    const onEditIssue = vi.fn(async () => false)
+    const view = renderDetail({
+      issue: makeIssue({ content_revision: 1 }),
+      draftFenceGeneration: 0,
+      onEditIssue,
+    })
 
     await fireEvent.click(screen.getByRole('button', { name: 'Edit title' }))
     await fireEvent.input(screen.getByLabelText('Edit title'), {
@@ -475,7 +480,21 @@ describe('IssueDetail', () => {
     await view.rerender({ draftFenceGeneration: 1 })
 
     expect(screen.queryByRole('textbox', { name: 'Edit title' })).toBeNull()
-    expect(screen.queryByRole('textbox', { name: 'Edit description' })).toBeNull()
+    expect(editor()?.value).toBe('Old authority body')
+    expect(screen.queryByText(/Someone changed this task/)).toBeNull()
+
+    await view.rerender({ issue: makeIssue({ body: 'Theirs', content_revision: 2 }) })
+
+    await view.rerender({ issue: makeIssue({ body: 'Theirs again', content_revision: 3 }) })
+    await fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await settle()
+
+    expect(onEditIssue).toHaveBeenLastCalledWith('issue-1', {
+      body: 'Old authority body',
+      expected_content_revision: 1,
+    })
+    expect(editor()?.value).toBe('Old authority body')
+    expect(screen.getByText(/Someone changed this task/)).toBeTruthy()
   })
 
   it('moves the issue from its project property', async () => {
@@ -524,6 +543,18 @@ describe('IssueDetail', () => {
     expect(within(dialog).getByRole('combobox', { name: 'Priority: P2' })).toBeTruthy()
     expect(within(dialog).getByLabelText<HTMLInputElement>('Labels').value).toBe('review')
     expect(within(dialog).getByLabelText<HTMLTextAreaElement>('Metadata').value).toBe('')
+  })
+
+  it('prefills only the checklist with every item unticked', async () => {
+    const item = { id: 'build', text: 'Build', done: true }
+    renderDetail({
+      issue: makeIssue({ metadata: { checklist: [item], area: 'work' } }),
+      selectedRecurrences: [],
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Repeats…' }))
+    const dialog = screen.getByRole('dialog')
+    const metadata = within(dialog).getByLabelText<HTMLTextAreaElement>('Metadata')
+    expect(JSON.parse(metadata.value)).toEqual({ checklist: [{ ...item, done: false }] })
   })
 
   it('shows only the attached rule in the Repeats row', async () => {
@@ -721,6 +752,16 @@ describe('IssueDetail drafts kept while away', () => {
       body: 'My edit',
       expected_content_revision: 2,
     })
+  })
+
+  it('warns on returning to a draft when the task changed while it was away', async () => {
+    const view = renderDetail({ issue: taskA(), drafts: new TaskDrafts() })
+    await typeBody('My edit')
+    await view.rerender({ issue: taskB() })
+    await view.rerender({ issue: taskA({ body: 'Theirs', content_revision: 2 }) })
+    await settle()
+    expect(editor()?.value).toBe('My edit')
+    expect(screen.getByText(/Someone changed this task/)).toBeTruthy()
   })
 
   it.each(['Cancel', 'Escape'])('forgets a description closed with %s', async (how) => {

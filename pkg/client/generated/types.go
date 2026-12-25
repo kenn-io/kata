@@ -729,6 +729,40 @@ func (c ClaimActionResponseBody) Validate() error {
 	return errors
 }
 
+type ClaimNextReadyIssueRequestBody struct {
+	Actor         *string  `json:"actor,omitempty"`
+	ExcludeLabels []string `json:"exclude_labels,omitempty"`
+	Labels        []string `json:"labels,omitempty"`
+	TTLSeconds    int64    `json:"ttl_seconds" validate:"gte=60,lte=86400"`
+}
+
+func (c ClaimNextReadyIssueRequestBody) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(c))
+}
+
+type ClaimNextReadyIssueResponseBody struct {
+	Changed bool `json:"changed"`
+
+	// Held True if the issue was open and its unexpired owner was the caller's actor name when the daemon answered, even if it was released or expired and claimed again under that name. Concurrent runs that need to tell their claims apart should use different actor names. Start work only when it is true. The issue can still be reassigned before the reply arrives.
+	Held  bool      `json:"held"`
+	Issue *IssueOut `json:"issue"`
+}
+
+func (c ClaimNextReadyIssueResponseBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if c.Issue != nil {
+		if v, ok := any(c.Issue).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Issue", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type ClaimPrincipalOut struct {
 	ClientKind        string `json:"client_kind" validate:"required"`
 	Holder            string `json:"holder" validate:"required"`
@@ -4519,10 +4553,10 @@ type FederationSyncRetry struct {
 	// HTTPStatus Hub response status of the last attempt, or 0 when no answer arrived. When failures is 0, the status of the refusal that set the current hub-wide pause deadline.
 	HTTPStatus int64 `json:"http_status"`
 
-	// NextAttemptAt Earliest time of the next attempt. The attempt happens on the runner's first pass at or after this time. When failures is 0, a hub-wide pause holds only downloads, and uploads may continue before it.
+	// NextAttemptAt When the current wait ends. The next attempt is on the runner's first pass at or after this time, except that after a refused or reset connection, or a 502 without Retry-After, the next scheduled pass tries even if it comes earlier. When failures is 0, a hub-wide pause holds only downloads, and uploads may continue before it.
 	NextAttemptAt time.Time `json:"next_attempt_at" validate:"required"`
 
-	// Reason refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: the hub throttled the request, was unavailable (429, 500, 502, 503, or 504), or gave no answer; it waits up to 5 minutes, or longer when the hub sent Retry-After. relay_cross_project_links: a relay hub refused the project's cross-project issue links.
+	// Reason refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: the hub gave no answer or returned 429, 500, 502, 503, or 504; it waits one sync interval after a refused or reset connection or a 502. After anything else, including a timeout or a 504, the wait grows up to 5 minutes. Either wait is longer when the sync interval or the hub's Retry-After is longer. relay_cross_project_links: a relay hub refused the project's cross-project issue links.
 	Reason FederationSyncRetryReason `json:"reason" validate:"required"`
 }
 
@@ -6699,6 +6733,10 @@ type MutationResponseBody struct {
 	OriginalEvent *Event               `json:"original_event,omitempty"`
 	ParentReady   *IssueRef            `json:"parent_ready,omitempty"`
 	Reused        *bool                `json:"reused,omitempty"`
+	Successor     *IssueRef            `json:"successor,omitempty"`
+
+	// Unblocked Other open issues this close leaves with no open blocker; set only by a close or close preview.
+	Unblocked []IssueRef `json:"unblocked,omitempty"`
 }
 
 func (m MutationResponseBody) Validate() error {
@@ -6731,6 +6769,20 @@ func (m MutationResponseBody) Validate() error {
 		if v, ok := any(m.ParentReady).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("ParentReady", err)
+			}
+		}
+	}
+	if m.Successor != nil {
+		if v, ok := any(m.Successor).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Successor", err)
+			}
+		}
+	}
+	for i, item := range m.Unblocked {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Unblocked[%d]", i), err)
 			}
 		}
 	}
@@ -9083,11 +9135,24 @@ func (s SchedulePreview) Validate() error {
 	return errors
 }
 
+type SearchComment struct {
+	// Excerpt Plain text around a matched term, limited to 160 characters.
+	Excerpt string `json:"excerpt" validate:"required"`
+
+	// Handle Comment handle as shown by kata show (c: followed by a unique suffix).
+	Handle string `json:"handle" validate:"required"`
+}
+
+func (s SearchComment) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(s))
+}
+
 type SearchHit struct {
-	Issue     Issue     `json:"issue"`
-	MatchedIn []string  `json:"matched_in" validate:"required"`
-	Score     float64   `json:"score"`
-	Successor *IssueRef `json:"successor,omitempty"`
+	Issue          Issue          `json:"issue"`
+	MatchedComment *SearchComment `json:"matched_comment,omitempty"`
+	MatchedIn      []string       `json:"matched_in" validate:"required"`
+	Score          float64        `json:"score"`
+	Successor      *IssueRef      `json:"successor,omitempty"`
 
 	// WebURL Browser URL for this issue in the owning daemon.
 	WebURL *string `json:"web_url,omitempty"`
@@ -9098,6 +9163,13 @@ func (s SearchHit) Validate() error {
 	if v, ok := any(s.Issue).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("Issue", err)
+		}
+	}
+	if s.MatchedComment != nil {
+		if v, ok := any(s.MatchedComment).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("MatchedComment", err)
+			}
 		}
 	}
 	if err := typesValidator.Var(s.MatchedIn, "required"); err != nil {
@@ -10567,14 +10639,20 @@ type UISnapshotResponseBody struct {
 	Collection  []UIIssue `json:"collection" validate:"required"`
 
 	// CollectionLinks Every link between two issues the principal can read (non-deleted issues in non-archived projects) that has at least one endpoint in collection, regardless of the collection's view, project_uid, status, owner, label, relationship, text, local_date, time_zone, or limit parameters. Count parent links whose to_issue_uid is a collection issue to get its children: from_status gives each child's status, and the open and total counts equal child_counts from GET /api/v1/issues for the same principal at the same cursor (an absent child_counts means zero).
-	CollectionLinks []UILink             `json:"collection_links" validate:"required"`
-	ContractVersion string               `json:"contract_version" validate:"required"`
-	Cursor          int64                `json:"cursor"`
-	Descendants     *UIDescendants       `json:"descendants,omitempty"`
-	Graph           *UIGraph             `json:"graph,omitempty"`
-	Origin          string               `json:"origin" validate:"required"`
-	OriginStable    bool                 `json:"origin_stable"`
-	Selected        *UISelectedAuthority `json:"selected,omitempty"`
+	CollectionLinks []UILink       `json:"collection_links" validate:"required"`
+	ContractVersion string         `json:"contract_version" validate:"required"`
+	Cursor          int64          `json:"cursor"`
+	Descendants     *UIDescendants `json:"descendants,omitempty"`
+	Graph           *UIGraph       `json:"graph,omitempty"`
+
+	// ListReused When true, catalog, collection, and collection_links are empty arrays. Keep those fields from the matching list.
+	ListReused *bool `json:"list_reused,omitempty"`
+
+	// ListVersion Opaque validator for this list across issue selections.
+	ListVersion  *string              `json:"list_version,omitempty"`
+	Origin       string               `json:"origin" validate:"required"`
+	OriginStable bool                 `json:"origin_stable"`
+	Selected     *UISelectedAuthority `json:"selected,omitempty"`
 }
 
 func (u UISnapshotResponseBody) Validate() error {

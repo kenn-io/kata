@@ -118,19 +118,109 @@ describe('IssueProperties', () => {
         metadata: { scheduled_on: '2026-12-10T09:00[Europe/Paris]' },
       }),
     })
-    expect(screen.getByRole('button', { name: 'Edit scheduled' }).textContent).toContain('Dec 9')
+    expect(screen.getByRole('button', { name: /^Edit scheduled:/ }).textContent).toContain('Dec 9')
   })
 
-  it('shows the saved time for a bare timed schedule', () => {
+  it.each([
+    ['deadline_on', 'Edit due date', '2025-01-15T17:00', 'Jan 15, 2025, 17:00'],
+    ['deadline_on', 'Edit due date', '2025-01-15T17:00:30', 'Jan 15, 2025, 17:00:30'],
+    [
+      'scheduled_on',
+      'Edit scheduled',
+      '2025-01-15T17:00[Europe/Paris]',
+      'Jan 15, 2025, 17:00 Europe/Paris',
+    ],
+    ['scheduled_on', 'Edit scheduled', '2025-01-15T17:00', 'Jan 15, 2025, 17:00'],
+    ['deadline_on', 'Edit due date', '2025-01-15T17:00:00Z', 'Jan 15, 2025, 17:00 UTC'],
+    ['deadline_on', 'Edit due date', '2025-01-15T17:00:00,5', 'Jan 15, 2025, 17:00:00,5'],
+  ])('shows the saved time of %s, %s %s', (key, edit, raw, label) => {
     renderProperties({
-      issue: makeIssue({ metadata: { scheduled_on: '2026-09-01T09:00' } }),
+      issue: makeIssue({ [`${key}_date`]: '2025-01-15', metadata: { [key]: raw } }),
     })
-    expect(screen.getByRole('button', { name: 'Edit scheduled' }).textContent).toContain(
-      '2026-09-01T09:00',
+    expect(screen.getByRole('button', { name: `${edit}: ${label}` }).textContent?.trim()).toBe(
+      label,
     )
   })
 
-  it('opens a bare timed schedule on its saved day', async () => {
+  it("names the task's zone for a time saved without one", () => {
+    renderProperties({
+      issue: makeIssue({
+        deadline_on_date: '2025-01-16',
+        metadata: { deadline_on: '2025-01-15T23:00', timezone: 'America/Chicago' },
+      }),
+    })
+    expect(screen.getByRole('button', { name: /^Edit due date:/ }).textContent?.trim()).toBe(
+      'Jan 16, 2025 (Jan 15, 2025, 23:00 America/Chicago)',
+    )
+  })
+
+  it.each([
+    ['2025-01-15T00:30:00Z', 'Jan 14, 2025 (Jan 15, 2025, 00:30 UTC)'],
+    ['2025-01-15T09:00[Asia/Tokyo]', 'Jan 14, 2025 (Jan 15, 2025, 09:00 Asia/Tokyo)'],
+  ])('names both days when %s falls on another day here', (raw, label) => {
+    renderProperties({
+      issue: makeIssue({ deadline_on_date: '2025-01-14', metadata: { deadline_on: raw } }),
+    })
+    expect(screen.getByRole('button', { name: /^Edit due date:/ }).textContent?.trim()).toBe(label)
+  })
+
+  it.each([
+    ['deadline_on', 'Edit due date', '2027-01-15T17:00', '2027-01-15', '2027-01-22T17:00'],
+    ['scheduled_on', 'Edit scheduled', '2027-01-15T17:00', '2027-01-15', '2027-01-22T17:00'],
+    ['deadline_on', 'Edit due date', '2027-01-15T17:00:30', '2027-01-15', '2027-01-22T17:00:30'],
+    [
+      'scheduled_on',
+      'Edit scheduled',
+      '2027-01-15[Asia/Tokyo]',
+      '2027-01-15',
+      '2027-01-22[Asia/Tokyo]',
+    ],
+    // Picking January 22 in the viewer’s zone moves the saved day to January 23.
+    [
+      'deadline_on',
+      'Edit due date',
+      '2027-01-15T09:00[Asia/Tokyo]',
+      '2027-01-14',
+      '2027-01-23T09:00[Asia/Tokyo]',
+    ],
+    ['deadline_on', 'Edit due date', '2027-01-15T00:30:00Z', '2027-01-14', '2027-01-23T00:30:00Z'],
+    [
+      'scheduled_on',
+      'Edit scheduled',
+      '2027-01-15T00:30:00.5Z',
+      '2027-01-14',
+      '2027-01-23T00:30:00.5Z',
+    ],
+    ['deadline_on', 'Edit due date', '2027-01-15T9:00', '2027-01-15', '2027-01-22T9:00'],
+  ])('keeps the time of %s, %s %s, on a new day', async (key, edit, raw, shown, saved) => {
+    const onPatchMetadata = vi.fn(async () => true)
+    renderProperties({
+      issue: makeIssue({ [`${key}_date`]: shown, metadata: { [key]: raw } }),
+      onPatchMetadata,
+    })
+    await fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${edit}:`) }))
+    await fireEvent.click(screen.getByRole('gridcell', { name: /January 22, 2027/ }))
+    expect(onPatchMetadata).toHaveBeenCalledWith('issue-1', { [key]: saved })
+  })
+
+  // The server sends no day for a value whose time or zone it can't read.
+  it.each([
+    ['deadline_on', 'Edit due date', '2027-01-15 17:00', 22],
+    ['deadline_on', 'Edit due date', '2027-01-15Tbad', 22],
+    ['deadline_on', 'Edit due date', '2027-01-15T99:00', 22],
+    ['scheduled_on', 'Edit scheduled', '2027-01-15[Bad/Zone]', 22],
+    ['scheduled_on', 'Edit scheduled', '2027-01-15Tbad', 15],
+  ])('replaces the unreadable %s, %s %s, with January %i', async (key, edit, raw, day) => {
+    const onPatchMetadata = vi.fn(async () => true)
+    renderProperties({ issue: makeIssue({ metadata: { [key]: raw } }), onPatchMetadata })
+    await fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${edit}:`) }))
+    await fireEvent.click(
+      screen.getByRole('gridcell', { name: new RegExp(`January ${day}, 2027`) }),
+    )
+    expect(onPatchMetadata).toHaveBeenCalledWith('issue-1', { [key]: `2027-01-${day}` })
+  })
+
+  it('opens a timed schedule on the day the lists show and leaves a repick unchanged', async () => {
     const onPatchMetadata = vi.fn(async () => true)
     renderProperties({
       issue: makeIssue({
@@ -139,10 +229,10 @@ describe('IssueProperties', () => {
       }),
       onPatchMetadata,
     })
-    await fireEvent.click(screen.getByRole('button', { name: 'Edit scheduled' }))
-    expect(screen.getByRole('button', { name: /Scheduled:/ }).textContent).toContain('Sep 1')
-    await fireEvent.click(screen.getByRole('gridcell', { name: /September 1, 2026/ }))
-    expect(onPatchMetadata).toHaveBeenCalledWith('issue-1', { scheduled_on: '2026-09-01' })
+    await fireEvent.click(screen.getByRole('button', { name: /^Edit scheduled:/ }))
+    expect(screen.getByRole('button', { name: /^Scheduled:/ }).textContent).toContain('Aug 31')
+    await fireEvent.click(screen.getByRole('gridcell', { name: /August 31, 2026/ }))
+    expect(onPatchMetadata).not.toHaveBeenCalled()
   })
 
   it('adds and removes labels', async () => {
@@ -277,8 +367,8 @@ describe('IssueProperties', () => {
         onPatchMetadata,
       })
 
-      await fireEvent.click(screen.getByRole('button', { name: edit }))
-      expect(screen.getByRole('button', { name: new RegExp(`${picker}: Aug 31`) })).toBeTruthy()
+      await fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${edit}:`) }))
+      expect(screen.getByRole('button', { name: new RegExp(`^${picker}: Aug 31`) })).toBeTruthy()
       await fireEvent.click(screen.getByRole('gridcell', { name: /August 31, 2026/ }))
       expect(onPatchMetadata).not.toHaveBeenCalled()
     },
@@ -296,20 +386,22 @@ describe('IssueProperties', () => {
       }),
       onPatchMetadata,
     })
-    await fireEvent.click(screen.getByRole('button', { name: edit }))
+    await fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${edit}:`) }))
     await fireEvent.click(screen.getByRole('gridcell', { name: /June 10, 2026/ }))
-    expect(onPatchMetadata).toHaveBeenCalledWith('issue-1', { [key]: '2026-06-10[Europe/Paris]' })
+    expect(onPatchMetadata).toHaveBeenCalledWith('issue-1', {
+      [key]: '2026-06-10T09:00[Europe/Paris]',
+    })
   })
 
   it('patches scheduled and due dates and closes editors on accepted replacement', async () => {
     const onPatchMetadata = vi.fn(async () => true)
     const view = renderProperties({ onPatchMetadata, draftResetGeneration: 0 })
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Edit scheduled' }))
+    await fireEvent.click(screen.getByRole('button', { name: /^Edit scheduled:/ }))
     await fireEvent.click(screen.getByRole('gridcell', { name: /June 10, 2026/ }))
 
     expect(onPatchMetadata).toHaveBeenCalledWith('issue-1', { scheduled_on: '2026-06-10' })
-    expect(screen.getByRole('button', { name: /Scheduled: Jun 10/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^Scheduled: Jun 10/ })).toBeTruthy()
     await view.rerender({
       draftResetGeneration: 1,
       issue: makeIssue({
@@ -317,13 +409,13 @@ describe('IssueProperties', () => {
         metadata: { scheduled_on: '2026-06-10', deadline_on: '2026-06-05' },
       }),
     })
-    expect(screen.queryByRole('button', { name: /Scheduled:/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Scheduled:/ })).toBeNull()
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Edit due date' }))
+    await fireEvent.click(screen.getByRole('button', { name: /^Edit due date:/ }))
     await fireEvent.click(screen.getByRole('gridcell', { name: /June 8, 2026/ }))
 
     expect(onPatchMetadata).toHaveBeenCalledWith('issue-1', { deadline_on: '2026-06-08' })
-    expect(screen.getByRole('button', { name: /Due: Jun 8/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^Due: Jun 8/ })).toBeTruthy()
     await view.rerender({
       draftResetGeneration: 2,
       issue: makeIssue({
@@ -331,7 +423,7 @@ describe('IssueProperties', () => {
         metadata: { scheduled_on: '2026-06-10', deadline_on: '2026-06-08' },
       }),
     })
-    expect(screen.queryByRole('button', { name: /Due:/ })).toBeNull()
+    expect(screen.queryByRole('button', { name: /^Due:/ })).toBeNull()
 
     await fireEvent.click(screen.getByRole('button', { name: 'Priority' }))
     await fireEvent.click(await screen.findByRole('menuitemradio', { name: 'P1' }))
@@ -356,36 +448,36 @@ describe('IssueProperties', () => {
     const onPatchMetadata = vi.fn(async () => true)
     renderProperties({ onPatchMetadata })
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Edit scheduled' }))
-    const scheduled = screen.getByRole('button', { name: /Scheduled: Jun 1/ })
+    await fireEvent.click(screen.getByRole('button', { name: /^Edit scheduled:/ }))
+    const scheduled = screen.getByRole('button', { name: /^Scheduled: Jun 1/ })
     await fireEvent.keyDown(scheduled, { key: 'Escape' })
 
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: /Scheduled:/ })).toBeNull()
+      expect(screen.queryByRole('button', { name: /^Scheduled:/ })).toBeNull()
       expect(
-        within(screen.getByRole('button', { name: 'Edit scheduled' })).getByText('Jun 1'),
+        within(screen.getByRole('button', { name: /^Edit scheduled:/ })).getByText('Jun 1'),
       ).toBeTruthy()
     })
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Edit scheduled' }))
+    await fireEvent.click(screen.getByRole('button', { name: /^Edit scheduled:/ }))
     await fireEvent.click(screen.getByRole('button', { name: 'Clear scheduled' }))
 
     expect(onPatchMetadata).toHaveBeenCalledWith('issue-1', { scheduled_on: null })
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Edit due date' }))
-    expect(screen.getByRole('button', { name: /Due: Jun 5/ })).toBeTruthy()
+    await fireEvent.click(screen.getByRole('button', { name: /^Edit due date:/ }))
+    expect(screen.getByRole('button', { name: /^Due: Jun 5/ })).toBeTruthy()
     await fireEvent.keyDown(screen.getByRole('button', { name: 'Clear due date' }), {
       key: 'Escape',
     })
 
     await waitFor(() => {
-      expect(screen.queryByRole('button', { name: /Due:/ })).toBeNull()
+      expect(screen.queryByRole('button', { name: /^Due:/ })).toBeNull()
       expect(
-        within(screen.getByRole('button', { name: 'Edit due date' })).getByText('Jun 5'),
+        within(screen.getByRole('button', { name: /^Edit due date:/ })).getByText('Jun 5'),
       ).toBeTruthy()
     })
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Edit due date' }))
+    await fireEvent.click(screen.getByRole('button', { name: /^Edit due date:/ }))
     await fireEvent.click(screen.getByRole('button', { name: 'Clear due date' }))
 
     expect(onPatchMetadata).toHaveBeenCalledWith('issue-1', { deadline_on: null })
@@ -430,17 +522,17 @@ describe('IssueProperties', () => {
   )
 
   it.each([
-    ['Edit scheduled', /Scheduled: Jun 1/],
-    ['Edit due date', /Due: Jun 5/],
+    ['Edit scheduled', /^Scheduled: Jun 1/],
+    ['Edit due date', /^Due: Jun 5/],
   ])('returns to %s on an outside click with a saved date', async (edit, picker) => {
     renderProperties()
 
-    await fireEvent.click(screen.getByRole('button', { name: edit }))
+    await fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${edit}:`) }))
     await pressOutside(picker)
     await fireEvent.click(document.body)
 
     expect(screen.queryByRole('button', { name: picker })).toBeNull()
-    expect(screen.getByRole('button', { name: edit })).toBeTruthy()
+    expect(screen.getByRole('button', { name: new RegExp(`^${edit}:`) })).toBeTruthy()
   })
 
   it('switches from an empty Scheduled row to the owner editor on one click', async () => {
@@ -479,12 +571,12 @@ describe('IssueProperties', () => {
       onPatchMetadata,
     })
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Edit scheduled' }))
+    await fireEvent.click(screen.getByRole('button', { name: /^Edit scheduled:/ }))
     await fireEvent.click(screen.getByRole('gridcell', { name: /June 10, 2026/ }))
     expect(onPatchMetadata).toHaveBeenCalledWith('issue-1', { scheduled_on: '2026-06-10' })
 
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Scheduled: Jun 10/ })).toBeTruthy()
+      expect(screen.getByRole('button', { name: /^Scheduled: Jun 10/ })).toBeTruthy()
     })
     await view.rerender({
       draftResetGeneration: 1,
@@ -493,7 +585,7 @@ describe('IssueProperties', () => {
         metadata: { scheduled_on: '2026-06-01', deadline_on: '2026-06-05' },
       }),
     })
-    expect(screen.getByRole('button', { name: /Scheduled: Jun 10/ })).toBeTruthy()
+    expect(screen.getByRole('button', { name: /^Scheduled: Jun 10/ })).toBeTruthy()
   })
 
   it('assigns highlighted, custom, and unassigned owners', async () => {
@@ -598,14 +690,14 @@ describe('IssueProperties', () => {
 
     await view.rerender({ actionsDisabled: false })
     await fireEvent.keyDown(ownerInput, { key: 'Escape' })
-    await fireEvent.click(screen.getByRole('button', { name: 'Edit scheduled' }))
+    await fireEvent.click(screen.getByRole('button', { name: /^Edit scheduled:/ }))
     await view.rerender({ actionsDisabled: true })
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: /Scheduled:/ }).disabled).toBe(
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: /^Scheduled:/ }).disabled).toBe(
       true,
     )
 
     await view.rerender({ actionsDisabled: false })
-    await fireEvent.keyDown(screen.getByRole('button', { name: /Scheduled:/ }), { key: 'Escape' })
+    await fireEvent.keyDown(screen.getByRole('button', { name: /^Scheduled:/ }), { key: 'Escape' })
     await fireEvent.click(screen.getByRole('button', { name: 'Priority' }))
     await view.rerender({ actionsDisabled: true })
     expect(screen.getByRole<HTMLButtonElement>('button', { name: /^Priority: / }).disabled).toBe(

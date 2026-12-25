@@ -858,8 +858,9 @@ An inbox slot's `re` field holds the comment UID the recipient should open. Any
 typed answer to that comment (`--reply`, `--confirm`, `--refute`, or
 `--supersede`) clears the matching slot in the same transaction on whichever
 issue it was requested, and you can post the answer on any issue in the project.
-The requester's slot on the requested issue then reports the answer, waking a
-`wait --until reply` there. Only slots with `re` auto-clear; ordinary human
+The requester's slot on the requested issue then reports the answer, unless
+another request fills it. Either way, the answer wakes a `wait --until reply`
+there. Only slots with `re` auto-clear; ordinary human
 requests still require explicit `notify --clear` after handling. To point one
 worker at a specific comment, run:
 
@@ -889,9 +890,16 @@ kata show abc4 --inbound=coordinator
 its first poll. Use the same actor and teammate identity as the intended
 recipient; `KATA_INBOX_USER` selects an inbox read rather than comment
 attribution. A notification already present at the first poll does not satisfy
-the wait, while a later slot replacement or clear can satisfy it, so check the
-inbox and linked comments to see what changed. Fast replies can arrive before
-the first poll, so inspect the inbox both before waiting and after a timeout.
+the wait, while a later slot replacement or clear can satisfy it. An answer to a
+request you sent with `--re` also satisfies it while another request fills your
+slot. `kata inbox` doesn't list that answer, so read the comment whose UID
+appears as `re` in the `--json` or `--agent` result. There, `kind` marks a comment reply,
+`automatic` identifies a date reminder (`scheduled_on` or `deadline_on`) or a
+notice that no open blockers remain (`unblocked`), and
+`cleared=true` means the slot was emptied. Fast replies can arrive before the
+first poll, so inspect the inbox and the issue's comments both before waiting and
+after a timeout. Upgrade the daemon that saves the reply for these answers to
+wake the wait.
 Latest-wins slots can also replace a reply between polls, and this wait has no
 comment-target filter.
 
@@ -1005,7 +1013,10 @@ kata create "fix login race" \
 ```
 
 Search results include owner, priority, revision, and a short body excerpt when
-present. Run `kata show <ref> --agent` for the full record. Both `list` and
+present. For a local hit found only in comments, read `comment_excerpt`
+and use the `comment=c:…` handle to locate the matching comment. In JSON,
+look for `matched_comment.handle` and `matched_comment.excerpt`.
+Run `kata show <ref> --agent` for the full record. Both `list` and
 `show` also report the revision needed for guarded writes.
 
 If creation reports `create_outcome_unknown`, check whether the issue exists

@@ -15,7 +15,7 @@ import (
 func checkIssuePublishFederationAdoption(t *testing.T, store db.Storage, _ Backend) error {
 	ctx := t.Context()
 	p, claim, pending := publicationFixture(t, store, `{}`)
-	_, err := store.DisableIssueSyncBinding(ctx, claim.Guard.ProjectID)
+	_, err := store.DisableIssueSyncBindingByID(ctx, claim.Binding.ID)
 	require.NoError(t, err)
 	for _, action := range []string{"adopt", "spoke"} {
 		t.Run(action, func(t *testing.T) {
@@ -245,7 +245,7 @@ func checkIssuePublishEditDuringCreate(t *testing.T, store db.Storage, _ Backend
 			require.NoError(t, err)
 			if observationOnly {
 				require.Nil(t, mapping.SourceUpdatedAt, "an observation-only provider has no source clock to date")
-				saved, err := store.IssueSyncBindingByProject(ctx, f.Project.ID)
+				saved, err := store.IssueSyncBindingByID(ctx, binding.ID)
 				require.NoError(t, err)
 				var config struct {
 					Checkpoint struct {

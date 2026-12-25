@@ -794,22 +794,32 @@ reset checkpoint; a later turn does.
 
 ### Refused and unavailable hubs
 
-In Kata 0.24.0 and later, the runner backs off a project whose hub keeps
-turning it away, so a spoke with many projects stops sending the hub a request
-for each one on every interval and every local write:
+In Kata 0.24.0 and later, a project whose hub turns it away or doesn't answer
+waits before it tries again:
 
 | Hub response | First wait | Longest wait | Retries at once when |
 | --- | --- | --- | --- |
 | `401` or `403`, the credential was refused | 1 minute | 15 minutes | the credential, binding, or enabled state changes, or another sync of the project succeeds |
-| `429`, `500`, `502`, `503`, `504`, or no answer, the hub is throttling or unavailable | the sync interval | 5 minutes, or longer when the hub sends `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
+| `502` or a refused or reset connection | the sync interval | the sync interval, or longer when the hub sends `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
+| `429`, `500`, `503`, `504`, a timeout, or any other missing answer | the sync interval | 5 minutes, or longer when the hub sends `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
 
-Each per-project wait doubles after a failure of the same kind, and Kata
-subtracts up to a quarter at random so spokes spread out their retries. A
-`Retry-After` hint, in seconds or as an HTTP date, sets the shortest wait and is
-capped at one hour. When a turn gets several hints, the longest one counts, even
-when a refusal in the same turn sets the reason. A success clears the
-schedule. A wait never shortens the sync interval, and a wake from a local write
-does not bring a waiting project forward. A refused move of one pushed issue,
+After a refused or reset connection, or a `502` without `Retry-After`, every
+scheduled pass tries again, so sync resumes within about one interval of the
+hub's return. With 50 projects and the default 30-second interval, that's up to
+about 6,000 tries an hour while the hub is down.
+
+Other waits double after each failure of the same kind, minus up to a quarter
+at random so spokes spread out their retries. A frozen hub causes
+these waits, whether the try times out or a gateway in front of the hub answers
+`504`. Projects sync one at a time, so each try that times out holds up the rest
+for a full request timeout (60 seconds by default). After a long freeze, a
+project can take up to 5 minutes to try again.
+
+A `Retry-After` hint, in seconds or as an HTTP date, sets the shortest wait and
+is capped at one hour. When a turn gets several hints, the longest one counts,
+even when a refusal in the same turn sets the reason. A success clears the
+schedule. No wait is set shorter than the sync interval, and a local write does
+not bring a waiting project forward. A refused move of one pushed issue,
 `403 federation_project_not_enrolled`, does not count as a refused credential.
 
 Queued lease requests retry at most once every 15 minutes after a credential
@@ -2164,6 +2174,9 @@ does not preserve the old local event history. Instead, Kata removes those
 pre-adoption local events, queues fresh snapshots for the hub with each issue's
 links embedded in the snapshot payloads, and reports how many snapshots it
 queued.
+
+If the project has synced issues, upgrade the hub and join it directly, not through a relay.
+See [GitHub sync](github-sync.md) for the steps.
 
 The hub stores a cross-project link event even when its peer issue has not
 arrived yet, and materializes the edge after both endpoint projects reach the

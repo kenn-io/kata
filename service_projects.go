@@ -279,7 +279,7 @@ func validateProjectSpec(spec ProjectSpec) error {
 	if !katauid.Valid(spec.UID) || spec.UID == db.SystemProjectUID {
 		return fmt.Errorf("kata: invalid project UID")
 	}
-	if spec.Name == db.SystemProjectName || strings.Contains(spec.Name, "#") {
+	if spec.Name == db.SystemProjectName {
 		return fmt.Errorf("kata: invalid project name")
 	}
 	if err := config.ValidateProjectName(spec.Name); err != nil {

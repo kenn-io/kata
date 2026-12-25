@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"sort"
 	"time"
+
+	"go.kenn.io/kata/internal/metadata"
 )
 
 // FoldEvents applies events in deterministic HLC order and returns the resulting
@@ -114,7 +116,7 @@ func (p *FoldProjection) apply(e FoldEvent) {
 	case "issue.metadata_updated":
 		uid := e.IssueUID
 		if uid != "" {
-			p.IssueMetadata[uid] = applyMetadataDiff(p.IssueMetadata[uid], payload["diff"])
+			p.IssueMetadata[uid] = applyMetadataDiff(p.IssueMetadata[uid], payload["diff"], metadata.IssueRegistry)
 			p.touchIssue(uid, issueUpdatedAt(e, payload))
 		}
 	case "project.metadata_updated":
@@ -883,7 +885,7 @@ func StringSlice(raw jsontext.Value) []string {
 // stringSlice is the internal alias for fold.go's existing callers.
 func stringSlice(raw jsontext.Value) []string { return StringSlice(raw) }
 
-func applyMetadataDiff(current jsontext.Value, diffRaw jsontext.Value) jsontext.Value {
+func applyMetadataDiff(current, diffRaw jsontext.Value, registry map[string]metadata.Entry) jsontext.Value {
 	var currentMap map[string]jsontext.Value
 	if len(current) > 0 && string(current) != "null" {
 		_ = json.Unmarshal(current, &currentMap)
@@ -892,11 +894,15 @@ func applyMetadataDiff(current jsontext.Value, diffRaw jsontext.Value) jsontext.
 		currentMap = map[string]jsontext.Value{}
 	}
 	var diff map[string]struct {
-		From jsontext.Value `json:"from"`
-		To   jsontext.Value `json:"to"`
+		From  jsontext.Value `json:"from"`
+		To    jsontext.Value `json:"to"`
+		Merge string         `json:"merge"`
 	}
 	_ = json.Unmarshal(diffRaw, &diff)
 	for key, d := range diff {
+		if d.Merge == checklistMergeByItemID && registry[key].Type == metadata.TypeChecklist {
+			d.To = mergeChecklist(currentMap[key], d.From, d.To)
+		}
 		if len(d.To) == 0 || string(d.To) == "null" {
 			delete(currentMap, key)
 			continue
@@ -906,6 +912,93 @@ func applyMetadataDiff(current jsontext.Value, diffRaw jsontext.Value) jsontext.
 	out, err := json.Marshal(currentMap, json.Deterministic(true))
 	if err != nil {
 		return jsontext.Value(`{}`)
+	}
+	return out
+}
+
+// Index only unambiguous lists. Replay older or malformed values atomically.
+func checklistItems(raw jsontext.Value) ([]string, map[string]jsontext.Value, bool) {
+	var items []jsontext.Value
+	if len(raw) > 0 && json.Unmarshal(raw, &items) != nil {
+		return nil, nil, false
+	}
+	ids := make([]string, 0, len(items))
+	byID := make(map[string]jsontext.Value, len(items))
+	for _, item := range items {
+		var entry struct {
+			ID string `json:"id"`
+		}
+		if json.Unmarshal(item, &entry) != nil || entry.ID == "" || byID[entry.ID] != nil {
+			return nil, nil, false
+		}
+		ids = append(ids, entry.ID)
+		byID[entry.ID] = item
+	}
+	return ids, byID, true
+}
+
+func mergeChecklist(current, from, to jsontext.Value) jsontext.Value {
+	if jsonRawEqual(current, from) || (len(current) == 0 && string(from) == "null") {
+		return to
+	}
+	order, live, ok := checklistItems(current)
+	if !ok {
+		return to
+	}
+	_, before, ok := checklistItems(from)
+	if !ok {
+		return to
+	}
+	incoming, after, ok := checklistItems(to)
+	if !ok {
+		return to
+	}
+
+	// A stale edit can't restore a removed item.
+	for id := range before {
+		if after[id] == nil {
+			delete(live, id)
+		}
+	}
+	// Place additions before the next surviving original item.
+	var pending []string
+	insertions := make(map[string][]string)
+	for _, id := range incoming {
+		if before[id] == nil {
+			if live[id] == nil {
+				pending = append(pending, id)
+			}
+			live[id] = after[id]
+		} else if live[id] != nil {
+			if len(pending) > 0 {
+				insertions[id] = pending
+				pending = nil
+			}
+			live[id] = applyMetadataValueDiff(live[id], before[id], after[id])
+		}
+	}
+	if len(live) == 0 && (len(current) == 0 || len(to) == 0 || string(to) == "null") {
+		return nil
+	}
+	if len(insertions) > 0 {
+		merged := make([]string, 0, len(live))
+		for _, id := range order {
+			merged = append(merged, insertions[id]...)
+			merged = append(merged, id)
+		}
+		order = append(merged, pending...)
+	} else {
+		order = append(order, pending...)
+	}
+	items := make([]jsontext.Value, 0, len(live))
+	for _, id := range order {
+		if item := live[id]; item != nil {
+			items = append(items, item)
+		}
+	}
+	out, err := json.Marshal(items)
+	if err != nil {
+		return to
 	}
 	return out
 }
@@ -947,7 +1040,10 @@ func mergeMetadataObject(
 	for key, fromVal := range from {
 		seen[key] = struct{}{}
 		toVal, ok := to[key]
-		if !ok || string(toVal) == "null" {
+		if ok && jsonRawEqual(fromVal, toVal) {
+			continue
+		}
+		if !ok {
 			delete(current, key)
 			continue
 		}
@@ -955,16 +1051,10 @@ func mergeMetadataObject(
 			current[key] = mustMarshalRawObject(mergeMetadataObject(parseRawObject(current[key]), parseRawObject(fromVal), parseRawObject(toVal)))
 			continue
 		}
-		if !jsonRawEqual(fromVal, toVal) {
-			current[key] = canonicalJSON(toVal)
-		}
+		current[key] = canonicalJSON(toVal)
 	}
 	for key, toVal := range to {
 		if _, ok := seen[key]; ok {
-			continue
-		}
-		if string(toVal) == "null" {
-			delete(current, key)
 			continue
 		}
 		if rawJSONObject(toVal) && metadataObjectMergeable(current[key], nil, toVal) {

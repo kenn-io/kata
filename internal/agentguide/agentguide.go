@@ -217,6 +217,13 @@ const fragSearchCreateUpdate = `3. Search before creating:
    kata label add abc4 safari --agent
    kata edit abc4 --blocks d4ex --agent
 
+   Use kata checklist for small steps in one issue. For an owner, claim or
+   close evidence, use a child issue.
+
+   kata checklist add abc4 "Review logs"
+   kata show abc4 --agent
+   kata checklist done abc4 <item-id>
+
    Answer a specific comment with a typed reply, using the handle shown
    by kata show. --confirm and --refute take evidence in the body. Use
    --reply, --confirm, --refute, or --supersede the same way:
@@ -440,8 +447,9 @@ const fragDaemonRecovery = `# Selected daemon recovery
 Never remove a workspace override to repair a stopped daemon. Start
 with kata daemon diagnose --json. A registered local profile uses
 [server].daemon in .kata.local.toml and pins an existing home/instance_uid.
-For stopped_local_profile, run kata daemon recover; optionally add
---expect-project-uid <uid>. Recovery never initializes storage or projects.
+For stopped_local_profile, follow next_action. If it names
+kata daemon recover, optionally add --expect-project-uid <uid>.
+Recovery never initializes storage or projects.
 Explicit server URLs stay pinned; restore their server or tunnel.
 Daemon start/stop/restart/reload/logs administer the current KATA_HOME and
 reject --daemon. Set KATA_HOME explicitly for those operations.

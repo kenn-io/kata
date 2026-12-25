@@ -3,6 +3,7 @@ package dbtest
 import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -399,6 +400,22 @@ func checkExternalRootSafetyInvariants(t *testing.T, store db.Storage, backend B
 		assert.Equal(t, "open", reopened.Status)
 	})
 
+	t.Run("resume clears the previous failure", func(t *testing.T) {
+		f := newExternalRootSafetyFixture(t, store, "resume-error")
+		failed, err := store.RecordExternalRootError(ctx, db.ExternalRootErrorParams{
+			BindingID: f.binding.ID, ClaimToken: f.token, At: f.now, NextAttemptAt: f.now.Add(time.Hour), Error: "authentication failed",
+		})
+		require.NoError(t, err)
+		require.NotEmpty(t, failed.LastError)
+		_, _, err = store.PauseExternalRootBinding(ctx, db.ExternalRootActionParams{BindingID: f.binding.ID, Actor: "operator", Reason: "operator_pause"})
+		require.NoError(t, err)
+		resumed, _, err := store.ResumeExternalRootBinding(ctx, db.ExternalRootActionParams{BindingID: f.binding.ID, Actor: "operator"})
+		require.NoError(t, err)
+		assert.Empty(t, resumed.LastError)
+		assert.Nil(t, resumed.LastErrorAt)
+		assert.Zero(t, resumed.ConsecutiveFailures)
+	})
+
 	t.Run("an external root cannot be rebound to a different issue", func(t *testing.T) {
 		project, err := store.CreateProject(ctx, "external-root-rebind-safety")
 		require.NoError(t, err)
@@ -411,12 +428,17 @@ func checkExternalRootSafetyInvariants(t *testing.T, store db.Storage, backend B
 		})
 		require.NoError(t, err)
 		at := time.Date(2026, 8, 20, 9, 0, 0, 0, time.UTC)
-		binding, _, err := store.CreateExternalRootBinding(ctx, db.CreateExternalRootBindingParams{
+		params := db.CreateExternalRootBindingParams{
 			ProjectID: project.ID, IssueID: first.ID,
 			ConnectorInstance: "notes", ExternalRootKey: "root-rebind-safety",
 			ExternalAccountKey: "opaque-account-key", Actor: "tester", ReceiveCommentsAfter: at,
-		})
+		}
+		binding, _, err := store.CreateExternalRootBinding(ctx, params)
 		require.NoError(t, err)
+		_, _, err = store.CreateExternalRootBinding(ctx, params)
+		require.True(t, errors.Is(err, db.ErrExternalRootAlreadyBound) || errors.Is(err, db.ErrExternalRootIssueAlreadyBound), "%v", err)
+		var holder *db.ExternalRootHolderError
+		assert.False(t, errors.As(err, &holder))
 		_, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{
 			Source: "connector:notes", ExternalID: "root-rebind-safety", ObjectType: "issue",
 			ProjectID: project.ID, IssueID: &second.ID,
@@ -440,6 +462,8 @@ func checkExternalRootSafetyInvariants(t *testing.T, store db.Storage, backend B
 			ExternalAccountKey: "opaque-account-key", Actor: "tester", ReceiveCommentsAfter: at,
 		})
 		assert.ErrorIs(t, err, db.ErrExternalRootAlreadyBound)
+		require.ErrorAs(t, err, &holder)
+		assert.Equal(t, first.ID, holder.IssueID)
 		otherProject, err := store.CreateProject(ctx, "external-root-rebind-other-project")
 		require.NoError(t, err)
 		otherIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{

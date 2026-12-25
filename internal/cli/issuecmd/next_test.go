@@ -165,4 +165,36 @@ func TestNextRejectsInvalidFlags(t *testing.T) {
 	}
 	_, _, err := clitest.NewFakeDaemon(t).Run("next", "--limit", "1")
 	assert.ErrorContains(t, err, "unknown flag: --limit")
+	for _, flag := range []string{"--label", "--no-label"} {
+		t.Run(flag, func(t *testing.T) {
+			d := newBoundFakeDaemon(t, withAPIVersion("0.156.0"))
+			_, _, err := d.Run("next", "--claim", "--ttl", "2h", flag, "")
+			require.ErrorContains(t, err, flag+" must not be empty")
+		})
+	}
+}
+
+func TestNextClaimOldDaemon(t *testing.T) {
+	d := newBoundFakeDaemon(t, withAPIVersion("0.156.0"))
+	_, _, err := d.Run("next", "--claim", "--ttl", "2h")
+	require.ErrorContains(t, err, "0.157.0")
+}
+
+func TestNextClaimResponse(t *testing.T) {
+	d := newBoundFakeDaemon(t)
+	const path = "/api/v1/projects/7/ready/actions/claim"
+	d.Respond("POST "+path, api.ClaimNextReadyIssueResponseBody{Issue: &nextFixture, Held: true, Changed: true})
+	require.Equal(t, "bbb2\n", d.Output("next", "--claim", "--ttl", "2h", "--label", " bug", "--quiet", "--agent", "--idempotency-key", "run"))
+	req := d.Request("POST", path)
+	require.Equal(t, "run", req.Header.Get("Idempotency-Key"))
+	var body api.ClaimNextReadyIssueRequestBody
+	req.Decode(t, &body)
+	require.Equal(t, []string{"bug"}, body.Labels)
+	require.Equal(t, int64(7200), body.TTLSeconds)
+
+	d = newBoundFakeDaemon(t)
+	d.Respond("POST "+path, api.ClaimNextReadyIssueResponseBody{Issue: &nextFixture})
+	stdout, _, err := d.Run("next", "--claim", "--ttl", "2h", "--idempotency-key", "run", "--agent")
+	require.ErrorContains(t, err, "no longer hold")
+	require.Contains(t, stdout, "changed=false held=false")
 }

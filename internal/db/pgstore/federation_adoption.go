@@ -112,6 +112,10 @@ func (s *Store) AdoptProjectIntoFederation(
 		if err != nil {
 			return err
 		}
+		mappings, err := db.AdoptionMappings(ctx, tx, project.ID, params.HubEventFeatures)
+		if err != nil {
+			return err
+		}
 		if err := db.RequireAdoptionEventFeatures(params.HubEventFeatures, cron); err != nil {
 			return err
 		}
@@ -147,7 +151,7 @@ func (s *Store) AdoptProjectIntoFederation(
 			if err != nil {
 				return err
 			}
-			snapshotPayloads[i], err = db.AdoptionSnapshotPayload(payload)
+			snapshotPayloads[i], err = db.AdoptionSnapshotPayload(payload, mappings[issue.ID])
 			if err != nil {
 				return err
 			}
