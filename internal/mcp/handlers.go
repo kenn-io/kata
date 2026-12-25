@@ -551,7 +551,7 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, output *Br
 			if h.options.Scope.Mode() != ScopeAll {
 				return nil, ShowOutput{}, errors.New("resolve scoped issue reference: daemon request failed")
 			}
-		} else if graph != nil {
+		} else {
 			graphNodes = make(map[string]generated.ReachableGraphNode, len(graph.Nodes))
 			for _, node := range graph.Nodes {
 				graphNodes[node.UID] = node
