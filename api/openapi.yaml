@@ -274,6 +274,8 @@ components:
           type: string
         time:
           type: string
+        transcript:
+          $ref: "#/components/schemas/TranscriptResponse"
       required:
         - time
         - actor
@@ -9692,6 +9694,23 @@ components:
         - agent
         - session_id
       type: object
+    TranscriptResponse:
+      additionalProperties: true
+      properties:
+        agent:
+          maxLength: 32
+          pattern: ^[a-z0-9][a-z0-9-]*$
+          type: string
+        session_id:
+          maxLength: 128
+          pattern: ^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$
+          type: string
+        url:
+          type: string
+      required:
+        - agent
+        - session_id
+      type: object
     TranscriptSelection:
       additionalProperties: false
       properties:
@@ -10417,7 +10436,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.158.0
+  version: 0.159.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:
@@ -10445,10 +10464,26 @@ paths:
           schema:
             description: "RFC3339 timestamp (default: now)"
             type: string
-        - explode: false
+        - description: Filter by the actor who closed the issue
+          explode: false
           in: query
           name: actor
           schema:
+            description: Filter by the actor who closed the issue
+            type: string
+        - description: Issue reference in the audited project
+          explode: false
+          in: query
+          name: issue
+          schema:
+            description: Issue reference in the audited project
+            type: string
+        - description: Exact session_id recorded on the close
+          explode: false
+          in: query
+          name: session
+          schema:
+            description: Exact session_id recorded on the close
             type: string
         - description: filter to closes of children of parent <ref>
           explode: false

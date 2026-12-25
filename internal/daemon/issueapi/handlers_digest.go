@@ -77,7 +77,7 @@ func doDigest(
 	if err != nil {
 		return nil, httpd.InternalAPIError(err)
 	}
-	rows, _, err = httpd.FilterIssueScopedReportEvents(ctx, cfg.DB, rows)
+	rows, _, err = httpd.FilterIssueScopedReportEvents(ctx, cfg.DB, rows, false)
 	if err != nil {
 		return nil, err
 	}

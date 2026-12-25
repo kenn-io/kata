@@ -137,7 +137,9 @@ Errors go to stderr.
 Exit codes: 0 ok, 1 internal, 2 usage, 3 validation, 4 not found, 5 conflict,
 6 confirmation required, 7 daemon unavailable, 8 wait timeout.
 CLI panics exit 1 as internal errors; daemon and background task panics keep diagnostic traces.
-Environment: KATA_AUTHOR actor; KATA_TEAMMATE teammate attribution;
+Environment: KATA_AUTHOR actor; KATA_TEAMMATE teammate attribution.
+History shows actor / claude or actor / codex for CLI writes in detected sessions.
+Set KATA_TEAMMATE= to opt out. Inference never changes reply routing.
 KATA_INBOX_USER inbox address (actor or actor/teammate); KATA_SERVER remote
 daemon URL; KATA_HOME local daemon state; KATA_AUTH_TOKEN daemon bearer token.`
 

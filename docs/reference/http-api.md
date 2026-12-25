@@ -353,6 +353,23 @@ and the object stays intact in scoped responses and history. Automatic capture
 is a [CLI client preference](configuration.md#closing-session-transcripts), not
 daemon-side session discovery; see that reference for AgentsView compatibility.
 
+From API `0.158.0`, `GET /api/v1/audit/closes` returns the stored `transcript`
+on each close that recorded one. Supply `project_id` and optionally `issue`
+(a short ID, qualified ref in that project, or issue UID) or `session`
+(the exact, case-sensitive `session_id`). Encode `#` as `%23` in a query.
+All filters apply together. The session filter matches across agents.
+A malformed transcript is omitted and cannot match `session`.
+
+A close stays in the project that recorded it. With `issue`, the response
+includes the issue's closes from every project it has been in that the caller
+can access. With `session`, it includes the session's closes from every project
+the caller can access. Without either filter, it includes only closes recorded
+in `project_id`. If the issue now belongs to a project other than `project_id`,
+the row's `issue` field contains its current `project#short_id`.
+
+The `actor` filter selects who closed the issue. Check the daemon version
+before using these filters because older daemons can silently ignore them.
+
 Starting in API `0.52.0`, close requests accept `transcript_selection` with
 `project_id` and a required `record` flag. A recorded selection requires a
 candidate `transcript`, while an opt-out can omit it. When you supply a
@@ -584,7 +601,8 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.158.0` | `GET /api/v1/doctor` reports `agentsview.state` as `unsupported_version` when AgentsView is older than Kata supports, with the version it reported in `agentsview.api_version`. AgentsView API versions from 15 up are accepted, not only 15 and 29. See [AgentsView usage](configuration.md#agentsview-usage). |
+| `0.159.0` | `GET /api/v1/doctor` reports `agentsview.state` as `unsupported_version` when AgentsView is older than Kata supports, with the version it reported in `agentsview.api_version`. AgentsView API versions from 15 up are accepted, not only 15 and 29. See [AgentsView usage](configuration.md#agentsview-usage). |
+| `0.158.0` | Close audit rows include recorded transcripts and accept `issue` and `session` filters. |
 | `0.157.0` | Claim the next ready issue in one request. See [Claim the next ready issue](#claim-the-next-ready-issue). Federation status can also report `history_starts_at`, when a direct spoke's copy of the project's history starts. |
 | `0.156.0` | Issue edits can report open blocking cycles through newly added links in `blocking_cycles`. |
 | `0.155.0` | Filter issue references by status before applying the result limit. |

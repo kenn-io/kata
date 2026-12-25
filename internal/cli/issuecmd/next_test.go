@@ -87,7 +87,7 @@ func TestNextFull(t *testing.T) {
 		args = append([]string{"next", "--full"}, args[1:]...)
 
 		human := d.Output(args...)
-		assert.Contains(t, human, "bbb2  urgent fix  [open]  by tester\n")
+		assert.Contains(t, human, "example-project#bbb2  urgent fix  [open]  by tester\n")
 		assert.Contains(t, human, "Detailed issue context.\n")
 		assert.Contains(t, human, "--- comments ---\n")
 		assert.Contains(t, human, "Detailed comment record.\n")
@@ -97,8 +97,8 @@ func TestNextFull(t *testing.T) {
 		assert.NotContains(t, human, "• P0", "--full replaces the row")
 
 		agent := d.Output(append(args, "--agent")...)
-		assert.True(t, strings.HasPrefix(agent, "OK next bbb2\n"), agent)
-		assert.Contains(t, agent, "Issue: bbb2 \"urgent fix\"\n")
+		assert.True(t, strings.HasPrefix(agent, "OK next example-project#bbb2\n"), agent)
+		assert.Contains(t, agent, "Issue: example-project#bbb2 \"urgent fix\"\n")
 		assert.Contains(t, agent, "Status: open\n")
 		assert.Contains(t, agent, "Labels: bug,ready\n")
 		assert.Contains(t, agent, "Priority: 0\n")

@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/kata/internal/jsonl"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testfix"
+	"go.kenn.io/kata/internal/transcript"
 )
 
 func TestIssueScopedRestoredLinkResetsPollAndSSE(t *testing.T) {
@@ -504,10 +505,8 @@ func TestIssueScopedTimedAssignmentEventsRemainVisible(t *testing.T) {
 	require.NotEmpty(t, payload["assignment_expires_on"])
 }
 
-// Claim 4: scoped reports (digest, audit) must keep the typed safe
-// projection, preserve only authorized link context (in-scope peers), and
-// never surface hidden peer identities.
-func TestIssueScopedReportsPreserveAuthorizedLinkContext(t *testing.T) {
+func newScopedReportFixture(t *testing.T) (*testenv.Env, db.Project, db.Issue, db.Issue, db.Issue) {
+	t.Helper()
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
@@ -515,6 +514,14 @@ func TestIssueScopedReportsPreserveAuthorizedLinkContext(t *testing.T) {
 	child := testfix.CreateIssue(t, env.DB, project.ID, "Child", &root)
 	outside := testfix.CreateIssue(t, env.DB, project.ID, "Outside peer", nil)
 	daemontest.NewScopedTokens(t, env, project, root)
+	return env, project, root, child, outside
+}
+
+// Claim 4: scoped reports (digest, audit) must keep the typed safe
+// projection, preserve only authorized link context (in-scope peers), and
+// never surface hidden peer identities.
+func TestIssueScopedReportsPreserveAuthorizedLinkContext(t *testing.T) {
+	env, project, root, child, outside := newScopedReportFixture(t)
 	coordinatorHeaders := map[string]string{"Authorization": "Bearer coordinator-token"}
 
 	// Compound link edit mixing an authorized edge (child→root) with a hidden
@@ -607,4 +614,38 @@ func TestIssueScopedReportsPreserveAuthorizedLinkContext(t *testing.T) {
 		"audit must preserve the authorized (in-scope) parent context")
 	require.Equal(t, root.UID, closedRow.ParentUID)
 	require.Equal(t, []string{"test"}, closedRow.EvidenceTypes)
+}
+
+func TestIssueScopedAuditClosesTranscriptFilters(t *testing.T) {
+	env, project, _, child, outside := newScopedReportFixture(t)
+	headers := map[string]string{"Authorization": "Bearer worker-token"}
+	session := transcript.Transcript{Agent: "pi", SessionID: "Example-1"}
+	for _, issue := range []db.Issue{child, outside} {
+		_, _, _, err := env.DB.CloseIssueGuarded(t.Context(), db.CloseIssueParams{
+			IssueID: issue.ID, Actor: "operator", Reason: "done", Transcript: &session,
+		})
+		require.NoError(t, err)
+	}
+	path := "/api/v1/audit/closes?project_id=" + strconv.FormatInt(project.ID, 10)
+	for _, query := range []string{"&issue=", "&session=", "&issue=%20", "&session=%20"} {
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path+query, nil, headers)
+		require.Equalf(t, http.StatusBadRequest, resp.StatusCode, "%s", body)
+		require.Contains(t, string(body), "validation")
+	}
+	for _, query := range []string{"&session=Example-1", "&issue=" + child.UID, "&issue=example-project%23" + child.ShortID} {
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path+query, nil, headers)
+		require.Equalf(t, http.StatusOK, resp.StatusCode, "%s", body)
+		var audit api.AuditClosesResponse
+		require.NoError(t, json.Unmarshal(body, &audit.Body))
+		require.Len(t, audit.Body.Rows, 1)
+		require.Equal(t, child.ShortID, audit.Body.Rows[0].Issue)
+		require.Equal(t, &session, audit.Body.Rows[0].Transcript)
+	}
+	for _, ref := range []string{outside.ShortID, outside.UID, "other-project%23" + child.ShortID} {
+		resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path+"&issue="+ref, nil, headers)
+		require.Equalf(t, http.StatusNotFound, resp.StatusCode, "%s", body)
+	}
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodGet, path+"&session=example-1", nil, headers)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.JSONEq(t, `{"rows":[]}`, string(body))
 }

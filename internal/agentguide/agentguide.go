@@ -345,6 +345,13 @@ const fragTeammates = `9. Attribute swarm contributions and request attention wi
    kata inbox --for coordinator/teammate-1
    kata notify abc4 --to coordinator/teammate-1 --clear
 
+   For CLI writes from Claude Code or Codex, issue history can show
+   alice / claude or alice / codex. If one runs inside the other, it shows
+   alice alone; set KATA_TEAMMATE to name the inner agent.
+   Set KATA_TEAMMATE= to opt out. Inference
+   never changes the accountable actor, reply routing or inbox address.
+   That name is not an inbox: send requests to alice, not alice/codex.
+
    Comment creation stores the teammate in its dedicated field. New issue
    creation stores metadata.teammate. The author remains the accountable
    actor. --teammate overrides KATA_TEAMMATE, including an explicit empty

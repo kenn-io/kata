@@ -114,7 +114,7 @@ func NewRootCmd(build func() []*cobra.Command) *cobra.Command {
 	cmd.PersistentFlags().BoolVar(&Flags.Sel.JSON, "json", false, "full JSON envelope for scripts")
 	cmd.PersistentFlags().BoolVar(&Flags.Sel.Agent, "agent", false, "agent output: an OK or ERR status line, then command-specific details (use in agent sessions)")
 	cmd.PersistentFlags().BoolVarP(&Flags.Quiet, "quiet", "q", false, "suppress non-essential output")
-	cmd.PersistentFlags().String("teammate", "", "teammate attribution (default: $KATA_TEAMMATE; empty suppresses inheritance)")
+	cmd.PersistentFlags().String("teammate", "", "override $KATA_TEAMMATE or inferred Claude Code or Codex attribution (empty disables both)")
 	cmd.PersistentFlags().StringVar(&Flags.As, "as", "", "override actor (default: $KATA_AUTHOR > $USER > git > anonymous)")
 	cmd.PersistentFlags().StringVar(&Flags.Workspace, "workspace", "", "path used for project resolution (default: cwd)")
 	cmd.PersistentFlags().StringVar(&Flags.Project, "project", "", "project name (show and comment also accept project ID for bare UID refs; default: from .kata.toml at or above --workspace)")

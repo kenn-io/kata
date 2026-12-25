@@ -185,18 +185,18 @@ func TestCloseAndReopenOutput(t *testing.T) {
 	d.Respond("POST "+reopenPath, fakeMutationWith(t, fakeIssue("abc4", "test issue"), nil))
 	args := []string{"close", "abc4", "--done", "-m", closeMessage, "--commit", "abc1234"}
 
-	assert.Equal(t, "abc4 test issue [closed]\nReminder: "+closeReminder+"\n", d.Output(args...))
-	assert.Equal(t, "OK close abc4\nIssue: abc4 \"test issue\"\nStatus: closed\nReason: done\n"+
+	assert.Equal(t, "example-project#abc4 test issue [closed]\nReminder: "+closeReminder+"\n", d.Output(args...))
+	assert.Equal(t, "OK close example-project#abc4\nIssue: example-project#abc4 \"test issue\"\nStatus: closed\nReason: done\n"+
 		"Evidence: commit:abc1234\nEvidence: \"external:arranged by email; calendar hold sent\"\nReminder: \""+closeReminder+"\"\n",
 		d.Output(append([]string{"--agent"}, args...)...))
-	assert.Equal(t, "abc4 test issue [open]\n", d.Output("reopen", "abc4"))
-	assert.Equal(t, "OK reopen abc4\nIssue: abc4 \"test issue\"\nStatus: open\n", d.Output("--agent", "reopen", "abc4"))
+	assert.Equal(t, "example-project#abc4 test issue [open]\n", d.Output("reopen", "abc4"))
+	assert.Equal(t, "OK reopen example-project#abc4\nIssue: example-project#abc4 \"test issue\"\nStatus: open\n", d.Output("--agent", "reopen", "abc4"))
 
 	// A reopened issue keeps its owner, so the output names it.
 	d = newBoundFakeDaemon(t)
 	d.Respond("POST "+reopenPath, fakeMutationWith(t, fakeIssue("abc4", "test issue", func(i *api.IssueOut) { i.Owner = new("worker") }), nil))
-	assert.Equal(t, "abc4 test issue [open] assigned to worker (no expiry)\n", d.Output("reopen", "abc4"))
-	assert.Equal(t, "OK reopen abc4\nIssue: abc4 \"test issue\"\nStatus: open\nOwner: worker\nAssignment-Expires-On: never\n", d.Output("--agent", "reopen", "abc4"))
+	assert.Equal(t, "example-project#abc4 test issue [open] assigned to worker (no expiry)\n", d.Output("reopen", "abc4"))
+	assert.Equal(t, "OK reopen example-project#abc4\nIssue: example-project#abc4 \"test issue\"\nStatus: open\nOwner: worker\nAssignment-Expires-On: never\n", d.Output("--agent", "reopen", "abc4"))
 }
 
 // A dry run changes nothing, so it must not leave its comment either. The fake
@@ -208,8 +208,8 @@ func TestCloseDryRun(t *testing.T) {
 			var response api.MutationResponse
 			response.Body.Issue = fakeIssue("abc4", "test issue").Issue
 			for _, tc := range []struct{ mode, stdout, stderr string }{
-				{"human", "abc4 test issue [open]\n", "close: dry-run (no mutations will occur)\n"},
-				{"agent", "OK close abc4 changed=false\nIssue: abc4 \"test issue\"\nStatus: open\n", ""},
+				{"human", "example-project#abc4 test issue [open]\n", "close: dry-run (no mutations will occur)\n"},
+				{"agent", "OK close example-project#abc4 changed=false\nIssue: example-project#abc4 \"test issue\"\nStatus: open\n", ""},
 			} {
 				d := newBoundFakeDaemon(t)
 				d.Respond("POST "+closePath, response)
@@ -274,7 +274,7 @@ func TestCloseRetrySendsItsHeadersAndPrintsTheReceipt(t *testing.T) {
 	assert.True(t, got.Body.Reused)
 	assert.Equal(t, receipt.Body.OriginalEvent, got.Body.OriginalEvent)
 
-	assert.Equal(t, "OK close abc4 reused=true changed=false\nIssue: abc4 \"test issue\"\nStatus: closed\nReason: done\n",
+	assert.Equal(t, "OK close example-project#abc4 reused=true changed=false\nIssue: example-project#abc4 \"test issue\"\nStatus: closed\nReason: done\n",
 		d.Output(append([]string{"--agent"}, args...)...))
 }
 

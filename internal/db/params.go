@@ -583,10 +583,9 @@ type EventsAfterParams struct {
 }
 
 // EventsInWindowParams selects events whose created_at lies in the closed
-// window [Since, Until]. ProjectID = 0 disables the project filter; an empty
-// Actors slice disables actor filtering. Results are ordered by id ASC so the
-// digest aggregator can rely on chronological ordering for per-issue
-// "actions" sequencing.
+// window [Since, Until]. Zero or empty filters place no restriction on
+// their field. Results are ordered by id ASC so the digest aggregator can
+// rely on chronological ordering for per-issue "actions" sequencing.
 //
 // Both bounds are inclusive. The storage contract persists created_at at
 // millisecond precision; an exclusive upper bound silently excludes events emitted in the
@@ -597,6 +596,8 @@ type EventsInWindowParams struct {
 	Since     string // string, inclusive lower bound on created_at
 	Until     string // string, inclusive upper bound on created_at
 	ProjectID int64  // 0 = cross-project
+	IssueUID  string
+	Types     []string
 	Actors    []string
 }
 
