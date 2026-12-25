@@ -9,6 +9,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Move an issue with many descendants, merge or purge a large project, or import
+  a large Beads project without raising `KATA_HTTP_TIMEOUT`. `kata move`,
+  `kata projects merge`, `kata projects purge`, and `kata import beads` now wait
+  for the work to finish. They used to give up after 5 seconds by default without
+  saying whether the change was saved. On SQLite, moves, merges, and purges are
+  also faster in projects with a long history. Moving several issues in one
+  command still limits each request. See
+  [Environment variables](reference/configuration.md#environment-variables).
 - Open `kata tui` over slower connections and transfer less on every refresh.
   The task list now loads without descriptions, `KATA_HTTP_TIMEOUT` lengthens
   the TUI's request wait, and the header shows `loading…` or `issues not loaded`
