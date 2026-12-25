@@ -10,7 +10,7 @@
 
   interface Props {
     issue: KataTaskDetail
-    /** Keeps the completion form through a restart or sign-in renewal. */
+    /** Keeps the unsent completion form, also through a restart or sign-in renewal. */
     drafts?: TaskDrafts | undefined
     searchReferences?:
       | ((query: string, projectUID?: string) => Promise<UIIssueReference[]>)
@@ -34,8 +34,10 @@
     onReopenIssue,
   }: Props = $props()
 
-  // The parent rebuilds this per task, so a kept form is looked up once.
-  let completeOpen = $state(untrack(() => drafts?.form('note', issue.issue.uid) !== undefined))
+  // The parent rebuilds this per task, so a kept form is looked up once. It
+  // reopens by itself unless the user closed it.
+  const kept = untrack(() => drafts?.form('note', issue.issue.uid))
+  let completeOpen = $state(kept !== undefined && !kept.dismissed)
   let pending = $state(false)
   // Set once this opening's close is refused, so an earlier error never shows.
   let refused = $state(false)

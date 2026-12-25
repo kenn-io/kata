@@ -37,6 +37,8 @@ export interface NoteDraft {
   evidenceType: string
   evidenceValue: string
   targetIssue: string
+  // The user closed the form, so it waits for them to open it again.
+  dismissed?: boolean | undefined
 }
 
 export interface NewTaskDraft {

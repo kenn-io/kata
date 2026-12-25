@@ -5,14 +5,14 @@
   import { Button, Card, isComposingKey, RadioGroup } from '@kenn-io/kit-ui'
   import { untrack } from 'svelte'
   import type { UIIssueReference } from '../lib/api/generated'
-  import type { TaskDrafts } from '../lib/kata/taskDrafts'
+  import type { NoteDraft, TaskDrafts } from '../lib/kata/taskDrafts'
   import type { KataTaskCloseRequest } from '../lib/kata/types'
   import Modal from './Modal.svelte'
   import TargetIssuePicker from './TargetIssuePicker.svelte'
 
   interface Props {
     open: boolean
-    /** Keeps the form for this task until it is sent or cancelled. */
+    /** Keeps the form for this task until its close is sent. */
     drafts?: TaskDrafts | undefined
     taskUid?: string | undefined
     title: string
@@ -116,24 +116,27 @@
     wasOpen = open
   })
 
+  function typedForm(): NoteDraft | undefined {
+    if (!completeMessage && !evidenceValue && !targetIssue) return undefined
+    return {
+      text: completeMessage,
+      reason: completeReason,
+      evidenceType,
+      evidenceValue,
+      targetIssue,
+    }
+  }
+
   $effect(() => {
     if (!open) return
-    const form =
-      completeMessage || evidenceValue || targetIssue
-        ? {
-            text: completeMessage,
-            reason: completeReason,
-            evidenceType,
-            evidenceValue,
-            targetIssue,
-          }
-        : undefined
+    const form = typedForm()
     untrack(() => drafts?.keepForm('note', taskUid, form))
   })
 
   function closeCompleteDialog(): void {
     if (pending) return
-    drafts?.keepForm('note', taskUid, undefined)
+    const form = typedForm()
+    drafts?.keepForm('note', taskUid, form && { ...form, dismissed: true })
     onCancel()
   }
 

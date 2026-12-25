@@ -69,7 +69,7 @@ describe('IssueStateDialog', () => {
     cleanup()
   })
 
-  it('reopens a kept completion form until the user cancels it', async () => {
+  it('reopens a kept completion form until the user closes it', async () => {
     const drafts = new TaskDrafts()
     const props = { issue: makeIssue(), drafts, onCloseIssue: vi.fn(), onReopenIssue: vi.fn() }
     const view = render(IssueStateDialog, { props })
@@ -84,9 +84,53 @@ describe('IssueStateDialog', () => {
     expect(screen.getByRole<HTMLInputElement>('radio', { name: /Duplicate/ }).checked).toBe(true)
     expect(screen.getByLabelText<HTMLTextAreaElement>(/Completion note/).value).toBe(targetNote)
     expect(props.onCloseIssue).not.toHaveBeenCalled()
+  })
 
-    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    expect(drafts.form('note', 'issue-1')).toBeUndefined()
+  it.each(['Escape', 'Cancel'])(
+    'keeps the note of a form closed with %s for the next opening',
+    async (leave) => {
+      const drafts = new TaskDrafts()
+      const props = { issue: makeIssue(), drafts, onCloseIssue: vi.fn(), onReopenIssue: vi.fn() }
+      const view = render(IssueStateDialog, { props })
+      await fireEvent.click(screen.getByRole('button', { name: 'Complete…' }))
+      const note = () => screen.getByLabelText<HTMLTextAreaElement>(/Completion note/)
+      await fireEvent.input(note(), { target: { value: targetNote } })
+      if (leave === 'Cancel') await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      else await fireEvent.keyDown(note(), { key: 'Escape' })
+      expect(screen.queryByRole('dialog', { name: 'Complete task' })).toBeNull()
+
+      // Coming back to the task, or reloading, leaves the form closed.
+      view.unmount()
+      render(IssueStateDialog, { props })
+      expect(screen.queryByRole('dialog', { name: 'Complete task' })).toBeNull()
+      await fireEvent.click(screen.getByRole('button', { name: 'Complete…' }))
+      expect(note().value).toBe(targetNote)
+    },
+  )
+
+  it.each([
+    { outcome: 'an accepted', ok: true, kept: undefined },
+    { outcome: 'a refused', ok: false, kept: targetNote },
+  ])('after $outcome close, keeps the right note', async ({ ok, kept }) => {
+    const drafts = new TaskDrafts()
+    const onCloseIssue = vi.fn(async () => ok)
+    render(IssueStateDialog, {
+      props: {
+        issue: makeIssue(),
+        drafts,
+        evidenceOptional: true,
+        onCloseIssue,
+        onReopenIssue: vi.fn(),
+      },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Complete…' }))
+    await fireEvent.input(screen.getByLabelText(/Completion note/), {
+      target: { value: targetNote },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Complete' }))
+
+    expect(onCloseIssue).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(drafts.form('note', 'issue-1')?.text).toBe(kept))
   })
 
   async function openCompletePreview(blockedUIDs: string[]): Promise<HTMLElement> {
