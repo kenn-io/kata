@@ -552,9 +552,10 @@ If other applications use the database, leave its name alone:
 1. In step 4, skip the rename and create the new database under another name,
    such as `kata_utf8`. Use that name in the grants, `\connect`, and every later
    DSN.
-2. Before you stop the daemon in step 2, run `kata daemon diagnose --json` and
-   note `storage_id`. Before you start the daemon in step 7, set its DSN to the
-   new database and run the command again.
+2. Before you stop the daemon in step 2, run `kata daemon diagnose --json` using
+   the same DSN and environment as the daemon, and note `storage_id`. Before you
+   start the daemon in step 7, set its DSN to the new database and run the
+   command again.
 3. Copy `federation-root.key` and `mcp-events.key`, if you have them, from
    `<KATA_HOME>/runtime/<old storage_id>/` to
    `<KATA_HOME>/runtime/<new storage_id>/`. Create the new folder if it doesn't
