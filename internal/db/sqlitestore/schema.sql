@@ -245,6 +245,7 @@ CREATE INDEX idx_events_moved_from ON events(json_extract(payload, '$.from_proje
 CREATE INDEX idx_events_moved_from_id ON events(json_extract(payload, '$.from_project_uid'), id) WHERE type = 'issue.moved';
 CREATE INDEX idx_events_claim_violated ON events(project_id, id) WHERE type = 'claim.violated';
 CREATE INDEX idx_events_project_moves ON events(project_id, id) WHERE type = 'issue.moved';
+CREATE INDEX idx_events_project_names ON events(id) WHERE type IN ('project.renamed', 'project.merged');
 CREATE INDEX idx_events_reset_from ON events(json_extract(payload, '$.from_project_uid'), json_extract(payload, '$.from_short_id')) WHERE type = 'sync.reset_required';
 CREATE INDEX idx_events_reply_to ON events(json_extract(payload, '$.reply_to_uid')) WHERE type = 'issue.commented' AND json_extract(payload, '$.reply_to_uid') IS NOT NULL;
 CREATE INDEX idx_events_related_issue_uid ON events(related_issue_uid) WHERE related_issue_uid IS NOT NULL;

@@ -338,6 +338,7 @@ func indexOnlySource(t *testing.T, version int) string {
 		{65, []string{"idx_issue_claims_issue", "idx_pending_claim_requests_issue"}, nil},
 		{70, []string{"idx_events_link_history"}, nil},
 		{73, []string{"idx_events_next_claim"}, nil},
+		{74, []string{"idx_events_project_names"}, nil},
 	} {
 		if step.to > version {
 			for _, name := range step.indexes {
@@ -363,7 +364,7 @@ func TestAutoCutoverIndexesHistoricalCloseMessages(t *testing.T) {
 	source, err := sqlitestore.Open(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = source.Close() })
-	_, err = source.ExecContext(ctx, testfix.DropCloseMessageSearchSQL+`DROP INDEX idx_events_link_history; DROP INDEX idx_events_next_claim; UPDATE meta SET value='68' WHERE key='schema_version'`)
+	_, err = source.ExecContext(ctx, testfix.DropCloseMessageSearchSQL+`DROP INDEX idx_events_link_history; DROP INDEX idx_events_next_claim; DROP INDEX idx_events_project_names; UPDATE meta SET value='68' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	project, err := source.CreateProject(ctx, "example-project")
 	require.NoError(t, err)

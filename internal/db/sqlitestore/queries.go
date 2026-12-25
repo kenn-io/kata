@@ -176,8 +176,8 @@ func (d *Store) ProjectByFormerName(ctx context.Context, name string) (db.Projec
 	)
 	err := d.QueryRowContext(ctx,
 		`SELECT project_id, COALESCE(json_extract(payload, '$.source_name') = ?, 0) FROM events
-		 WHERE (type = 'project.renamed' AND json_extract(payload, '$.from') = ?)
-		    OR (type = 'project.merged' AND ? IN (json_extract(payload, '$.source_name'), json_extract(payload, '$.target_name_from')))
+		 WHERE type IN ('project.renamed', 'project.merged') AND ((type = 'project.renamed' AND json_extract(payload, '$.from') = ?)
+		    OR (type = 'project.merged' AND ? IN (json_extract(payload, '$.source_name'), json_extract(payload, '$.target_name_from'))))
 		 ORDER BY id DESC LIMIT 1`, name, name, name).Scan(&id, &merged)
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.Project{}, false, db.ErrNotFound

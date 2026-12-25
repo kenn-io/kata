@@ -146,6 +146,9 @@ var commentVectorTablesMigrationSQL string
 //go:embed migrations/000073_next_claim.up.sql
 var nextClaimMigrationSQL string
 
+//go:embed migrations/000074_project_name_events_index.up.sql
+var projectNameEventsIndexMigrationSQL string
+
 // Migration is one immutable Postgres schema transition. Assets form an exact
 // version chain; callers applying them externally must stamp ToVersion only
 // after SQL succeeds in the same transaction.
@@ -230,6 +233,7 @@ var migrationAssets = []Migration{
 	{FromVersion: 70, ToVersion: 71, Name: "000071_issue_sync_binding_identity.up.sql", SQL: issueSyncBindingIdentityMigrationSQL},
 	{FromVersion: 71, ToVersion: 72, Name: "000072_comment_vector_tables.up.sql", SQL: commentVectorTablesMigrationSQL},
 	{FromVersion: 72, ToVersion: 73, Name: "000073_next_claim.up.sql", SQL: nextClaimMigrationSQL},
+	{FromVersion: 73, ToVersion: 74, Name: "000074_project_name_events_index.up.sql", SQL: projectNameEventsIndexMigrationSQL},
 }
 
 // Migrations returns forward migrations from previously released Postgres
