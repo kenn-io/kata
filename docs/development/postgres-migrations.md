@@ -806,3 +806,16 @@ alone. Preparing the schema after installing pgvector creates both catalogs.
 Apply the [runtime role grants](../operations/postgres.md) to the new tables
 and sequence before restarting. Older binaries cannot open schema 72.
 Rollback requires the pre-upgrade backup and matching older binary.
+
+## Schema 74: search folding
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Allow a stopped window
+that grows with the amount of issue, comment, and close message text: the
+migration folds stored titles, bodies, and comments into new columns, rewrites
+the comment search column, and rebuilds the close message index. It adds the
+function `kata_fold(text)` and needs no new grants unless you revoked the
+default `EXECUTE` privilege on functions. Older binaries cannot open schema 74.
+Rollback requires the pre-upgrade backup and matching older binary.
+
+SQLite rebuilds its full-text tables in one transaction on first start.

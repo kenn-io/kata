@@ -9,6 +9,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"go.kenn.io/kit/search/textmatch"
 )
 
 // listAPI is the subset of *Client the list-view Update path needs.
@@ -1212,19 +1213,19 @@ func matchesDate(iss Issue, f ListFilter) bool {
 	return false
 }
 
-// matchesSearchTerm runs the `/` filter as case-insensitive contains
-// across the issue's user-visible identifiers: title, short_id, and
+// matchesSearchTerm runs the `/` filter as contains, ignoring case and
+// accents, across the issue's user-visible identifiers: title, short_id, and
 // the qualified `<project>#<short_id>` form. Returning true on any
 // match keeps the search forgiving — pasting a bare or qualified id
 // surfaces the issue without forcing users to know which form the
 // list row currently displays.
 func matchesSearchTerm(iss Issue, term string) bool {
-	needle := strings.ToLower(term)
+	needle := textmatch.Fold(term)
 	for _, field := range [...]string{iss.Title, iss.ShortID, iss.QualifiedID} {
 		if field == "" {
 			continue
 		}
-		if strings.Contains(strings.ToLower(field), needle) {
+		if strings.Contains(textmatch.Fold(field), needle) {
 			return true
 		}
 	}

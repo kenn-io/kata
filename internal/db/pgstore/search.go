@@ -49,19 +49,19 @@ const closeWordHits = `
 // substringHits matches words inside unspaced text. Titles rank above bodies and comments.
 const substringHits = `
  UNION ALL
- SELECT i.id, terms.word, CASE WHEN strpos(lower(public.unaccent(i.title)), terms.needle) > 0 THEN 1e-9 ELSE 1e-12 END, NULL, false
- FROM terms CROSS JOIN issues i
- WHERE terms.needle IS NOT NULL AND (strpos(lower(public.unaccent(i.title)), terms.needle) > 0
-    OR strpos(lower(public.unaccent(i.body)), terms.needle) > 0) AND %[1]s
+ SELECT i.id, terms.word, CASE WHEN strpos(h.title_fold, terms.needle) > 0 THEN 1e-9 ELSE 1e-12 END, NULL, false
+ FROM terms CROSS JOIN issues_search h JOIN issues i ON i.id = h.issue_id
+ WHERE terms.needle IS NOT NULL AND (strpos(h.title_fold, terms.needle) > 0
+    OR strpos(h.body_fold, terms.needle) > 0) AND %[1]s
  UNION ALL
  SELECT i.id, terms.word, 1e-12, c.id, false
  FROM terms CROSS JOIN comments c JOIN issues i ON i.id = c.issue_id
- WHERE terms.needle IS NOT NULL AND strpos(lower(public.unaccent(c.body)), terms.needle) > 0 AND %[1]s
+ WHERE terms.needle IS NOT NULL AND strpos(c.body_fold, terms.needle) > 0 AND %[1]s
  UNION ALL
  SELECT i.id, terms.word, NULL, NULL, true
  FROM terms` + closeMessages + `
    AND terms.needle IS NOT NULL
-   AND strpos(lower(public.unaccent(e.payload::jsonb ->> 'message')), terms.needle) > 0`
+   AND strpos(kata_fold(e.payload::jsonb ->> 'message'), terms.needle) > 0`
 
 func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.SearchCandidate, error) {
 	queryText := strings.TrimSpace(request.params.Query)
@@ -140,8 +140,8 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 			}
 			phraseTerms = `
  UNION ALL
- SELECT DISTINCT lower(value), phraseto_tsquery('kata_simple_unaccent', kata_search_text(value)) || phraseto_tsquery('kata_simple_unaccent', value), lower(public.unaccent(value))
- FROM jsonb_array_elements_text(` + bind(string(input)) + `::jsonb)`
+ SELECT DISTINCT value, phraseto_tsquery('kata_simple_unaccent', kata_search_text(value)) || phraseto_tsquery('kata_simple_unaccent', value), value
+ FROM (SELECT kata_fold(value) AS value FROM jsonb_array_elements_text(` + bind(string(input)) + `::jsonb)) AS runs`
 			historyHits += fmt.Sprintf(substringHits, rowFilter.String(), eventFilter)
 		}
 	}
@@ -155,7 +155,7 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 	// Keep NULL until after sorting: a body match can rank zero past the position limit.
 	query := fmt.Sprintf(`WITH words AS (
  SELECT %s AS q
- FROM jsonb_array_elements_text($1::jsonb)
+ FROM (SELECT kata_fold(value) AS value FROM jsonb_array_elements_text($1::jsonb)) AS typed
 ), terms AS (
  SELECT DISTINCT q::text AS word, q, NULL::text AS needle FROM words WHERE numnode(q) > 0%s
 ), hits AS (
@@ -176,11 +176,12 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 )
 SELECT `+issueColumns+`,
        coalesce(candidates.score, 0),
-       EXISTS (SELECT 1 FROM terms WHERE kata_search_vector(i.title) @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.title)), terms.needle) > 0)) AS in_title,
-       EXISTS (SELECT 1 FROM terms WHERE kata_search_vector(i.body) @@ terms.q OR (terms.needle IS NOT NULL AND strpos(lower(public.unaccent(i.body)), terms.needle) > 0)) AS in_body,
+       EXISTS (SELECT 1 FROM terms WHERE kata_search_vector(i.title) @@ terms.q OR (terms.needle IS NOT NULL AND strpos(h.title_fold, terms.needle) > 0)) AS in_title,
+       EXISTS (SELECT 1 FROM terms WHERE kata_search_vector(i.body) @@ terms.q OR (terms.needle IS NOT NULL AND strpos(h.body_fold, terms.needle) > 0)) AS in_body,
        coalesce(matched.id,0), coalesce(matched.body,''), candidates.in_close
  FROM page AS candidates
- JOIN issues i ON i.id = candidates.doc_key`+db.SearchCommentJoin+`
+ JOIN issues i ON i.id = candidates.doc_key
+ JOIN issues_search h ON h.issue_id = i.id`+db.SearchCommentJoin+`
  JOIN projects p ON p.id = i.project_id
  ORDER BY %s`, termQuery, phraseTerms, rowFilter.String(), historyHits, minimum, pageOrder, bind(limit), instantKeySQL("c", "created_at"), order)
 	rows, err := s.QueryContext(ctx, query, predicateArgs...)

@@ -1189,8 +1189,6 @@ finds `修复登录页面崩溃问题`. These limits apply:
   Other punctuation must match as typed within unspaced text: `C#中` finds
   `学习C#中文`. Between separate words it is ignored, so
   `C#中` also finds `C 中`.
-- On SQLite, type accents and the case of non-ASCII letters as they appear in
-  the unspaced text. PostgreSQL ignores both.
 - The duplicate check in `kata create` doesn't look inside unspaced text.
 
 `--status` takes `open`, `closed` or `all`. When you omit it, `kata search` uses

@@ -287,6 +287,11 @@ PostgreSQL comment vector tables and advances only the version in the main
 SQLite database. Older binaries refuse to open that database after the
 upgrade. The SQLite vector sidecar adds its comment tables in place.
 
+Schema 74 makes search ignore letter case in any script and accents on Latin and
+Greek letters. SQLite rebuilds the three full-text tables and their triggers from
+folded text in one transaction on first start. PostgreSQL adds `kata_fold`,
+stores folded titles, bodies, and comments, and rebuilds its search vectors.
+
 Other changes to existing tables, triggers, or FTS indexes generally use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL
 into a fresh database at the binary's current schema, applies deterministic fill

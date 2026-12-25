@@ -63,7 +63,14 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 		limit = 200
 	}
 
+	// Fold each word after splitting: folding first would turn a full-width
+	// "２０２４", which matches inside words, into a whole word.
 	fields, runs := searchexcerpt.SearchWords(q, r.mode != searchAny)
+	for _, words := range [][]string{fields, runs} {
+		for i := range words {
+			words[i] = foldText(words[i])
+		}
+	}
 	phrases, substrings, err := searchablePhrases(ctx, fields, runs)
 	if err != nil {
 		return nil, fmt.Errorf("search fts: %w", err)
@@ -333,15 +340,15 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
    SELECT 1 FROM issues i WHERE i.id = c.issue_id AND i.project_id = ? %s
   )
   UNION ALL
-  SELECT i.id, phrase.key, CASE WHEN instr(lower(i.title), lower(phrase.value)) > 0 THEN 1e-9 ELSE 1e-12 END, 0, 0
+  SELECT i.id, phrase.key, CASE WHEN kata_contains(i.title, phrase.value) THEN 1e-9 ELSE 1e-12 END, 0, 0
   FROM json_each(?) phrase CROSS JOIN issues i
   WHERE i.project_id = ? %s AND (
-   instr(lower(i.title), lower(phrase.value)) > 0 OR instr(lower(i.body), lower(phrase.value)) > 0
+   kata_contains(i.title, phrase.value) OR kata_contains(i.body, phrase.value)
   )
   UNION ALL
   SELECT i.id, phrase.key, 1e-12, c.id, 0
   FROM json_each(?) phrase CROSS JOIN issues i CROSS JOIN comments c ON c.issue_id = i.id
-  WHERE i.project_id = ? %s AND instr(lower(c.body), lower(phrase.value)) > 0
+  WHERE i.project_id = ? %s AND kata_contains(c.body, phrase.value)
   UNION ALL
   SELECT i.id, terms.word, NULL, 0, 1
   FROM terms CROSS JOIN close_messages_fts
@@ -354,7 +361,7 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
   CROSS JOIN events e ON e.issue_id = i.id OR (e.issue_id IS NULL AND e.issue_uid = i.uid)
   CROSS JOIN projects p ON p.id = e.project_id
   WHERE e.type = 'issue.closed' AND json_type(e.payload, '$.message') = 'text'
-   AND instr(lower(json_extract(e.payload, '$.message')), lower(phrase.value)) > 0 AND %s
+   AND kata_contains(json_extract(e.payload, '$.message'), phrase.value) AND %s
  ), word_hits AS (
   SELECT issue_id, word, max(score) AS score, max(in_close) AS in_close
   FROM hits GROUP BY issue_id, word
@@ -445,7 +452,7 @@ func pageMatchedIn(ctx context.Context, match, cjk string, page []db.SearchCandi
 	}
 	defer func() { _ = tx.Rollback() }()
 	for _, c := range page {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO page_fts(rowid, title, body) VALUES (?, ?, ?)`, c.Issue.ID, c.Issue.Title, c.Issue.Body); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO page_fts(rowid, title, body) VALUES (?, ?, ?)`, c.Issue.ID, foldText(c.Issue.Title), foldText(c.Issue.Body)); err != nil {
 			return err
 		}
 	}
@@ -454,7 +461,7 @@ func pageMatchedIn(ctx context.Context, match, cjk string, page []db.SearchCandi
 		//nolint:gosec // Only the fixed column names above enter the query; values are bound.
 		query := fmt.Sprintf(`SELECT rowid FROM page_fts WHERE %[1]s MATCH ?
  UNION SELECT page_fts.rowid FROM json_each(?) phrase
- CROSS JOIN page_fts WHERE instr(lower(page_fts.%[1]s), lower(phrase.value)) > 0`, column)
+ CROSS JOIN page_fts WHERE instr(page_fts.%[1]s, phrase.value) > 0`, column)
 		rows, err := tx.QueryContext(ctx, query, match, cjk)
 		if err != nil {
 			return err
@@ -500,7 +507,7 @@ func initializedSearchProbe(ctx context.Context) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	const ftsConfig = "unicode61 remove_diacritics 2"
+	const ftsConfig = "unicode61 remove_diacritics 0"
 	if _, err := probe.ExecContext(ctx, `CREATE VIRTUAL TABLE IF NOT EXISTS query_fts USING fts5(text, tokenize='`+ftsConfig+`');
  CREATE VIRTUAL TABLE IF NOT EXISTS query_vocab USING fts5vocab(query_fts, instance);
  CREATE VIRTUAL TABLE IF NOT EXISTS page_fts USING fts5(title, body, tokenize='`+ftsConfig+`')`); err != nil {
@@ -557,7 +564,7 @@ func searchablePhrases(ctx context.Context, fields, runs []string) ([]string, ma
 			return nil, nil, err
 		}
 		phrase, word := phrases[doc-1], words[doc-1]
-		isRun := slices.Contains(runs, word)
+		isRun := doc > len(fields)
 		if isRun {
 			normalized += "\x00" + folded
 		}
@@ -637,7 +644,7 @@ func (d *Store) lookalikeMatch(ctx context.Context, p db.SearchFTSParams, colPhr
 			return "", true, nil
 		}
 		for i, token := range titles {
-			titles[i] = `{title} : "` + token + `"*`
+			titles[i] = `{title} : "` + foldText(token) + `"*`
 		}
 	}
 	words, err := json.Marshal(titles)

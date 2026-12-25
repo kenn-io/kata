@@ -11,21 +11,43 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/metadata"
+	"go.kenn.io/kit/search/textmatch"
 	"modernc.org/sqlite"
 )
 
 var _ db.UIStore = (*Store)(nil)
 
 func init() {
-	// SQLite's built-in lower only handles ASCII. Search words are already lowercase.
-	sqlite.MustRegisterDeterministicScalarFunction("kata_contains_lower", 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+	// The full-text triggers in schema.sql call kata_fold, so every connection
+	// that writes issues, comments, or events needs it.
+	sqlite.MustRegisterDeterministicScalarFunction("kata_fold", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		text, ok := args[0].(string)
+		if !ok {
+			return nil, nil
+		}
+		return foldText(text), nil
+	})
+	// kata_contains folds the stored text. The caller passes a folded word.
+	sqlite.MustRegisterDeterministicScalarFunction("kata_contains", 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 		text, textOK := args[0].(string)
 		word, wordOK := args[1].(string)
-		return textOK && wordOK && strings.Contains(strings.ToLower(text), word), nil
+		return textOK && wordOK && strings.Contains(foldText(text), word), nil
 	})
+}
+
+// foldText is textmatch.Fold with a faster path for ASCII text, which folding
+// only lowercases.
+func foldText(text string) string {
+	for i := range len(text) {
+		if text[i] >= utf8.RuneSelf {
+			return textmatch.Fold(text)
+		}
+	}
+	return strings.ToLower(text)
 }
 
 // UIEventCursor returns the cheap durable high-water mark used for validators.
@@ -748,19 +770,22 @@ func readUIIssues(
 			args = append(args, label)
 		}
 	}
-	if words := strings.Fields(strings.ToLower(query.Text)); len(words) > 0 {
+	if words := strings.Fields(query.Text); len(words) > 0 {
+		for i := range words {
+			words[i] = foldText(words[i])
+		}
 		slices.Sort(words)
 		words = slices.Compact(words)
 		encoded, _ := json.Marshal(words)
 		args = append(args, string(encoded))
 		predicate := `NOT EXISTS (
 			SELECT 1 FROM json_each(?) AS word
-			WHERE NOT kata_contains_lower(i.title, word.value)
-				AND NOT kata_contains_lower(i.body, word.value)
-				AND NOT kata_contains_lower(i.short_id, word.value)
+			WHERE NOT kata_contains(i.title, word.value)
+				AND NOT kata_contains(i.body, word.value)
+				AND NOT kata_contains(i.short_id, word.value)
 				AND NOT EXISTS (
 					SELECT 1 FROM comments c
-					WHERE c.issue_id = i.id AND kata_contains_lower(c.body, word.value)
+					WHERE c.issue_id = i.id AND kata_contains(c.body, word.value)
 				)
 		)`
 		if len(query.TextMatchIDs) > 0 {
@@ -1543,9 +1568,9 @@ func readUIReferenceIssues(
 		}
 	}
 	if query.Query != "" {
-		needle := strings.ToLower(query.Query)
-		statement += ` AND (kata_contains_lower(i.title, ?)
-			OR kata_contains_lower(p.name || '#' || i.short_id, ?))`
+		needle := foldText(query.Query)
+		statement += ` AND (kata_contains(i.title, ?)
+			OR kata_contains(p.name || '#' || i.short_id, ?))`
 		args = append(args, needle, needle)
 	}
 	statement += ` ORDER BY p.name, i.short_id LIMIT ?`

@@ -11,15 +11,15 @@ import (
 )
 
 const (
-	canonicalColumnFingerprint     = "9bc90ef24af6117a04ea5de95634d345bcc7489243b6b0259a3da09e7e693874"
+	canonicalColumnFingerprint     = "1a377184b35cacf763eed30854ca8d874a73919bef08511acd72268f7334aab1"
 	canonicalConstraintFingerprint = "213ea92fe4e18e8bdf05dcbe43fa780c4a8ca7b9a3eca319a077ff6aa37b0ed5"
 	canonicalIndexFingerprint      = "23c162ec6af6e8263b92e8e84d792e48767a76b2878952c1518a09810de5c4c5"
 	vectorColumnFingerprint        = "79c45b237bd5c3ebde5b5e3ebeac7434c9716c22cbe93be8930bcf8cafcd4dbf"
 	vectorConstraintFingerprint    = "21720245303bd7899f306e54e014699f5581ef805b6dbe91feef0aa2ab2e2248"
 	vectorIndexFingerprint         = "c568673c94b3f004651c07a692e705a10a8c011b855caefdbf94672ec864577a"
 	canonicalTriggerFingerprint    = "d027a602b31936d09dee01e5182c092c9245faf34edb2c0445ac36795a4a3b46"
-	canonicalFunctionFingerprint   = "db938e2b9ac50a4b272f5c6b3c934c60dd015f9bcac8ee04517aa593644fc586"
-	canonicalTextSearchFingerprint = "1206eb613d5e4cf9c00c447998c337ece326819f8b3261668f7a8c685571db06"
+	canonicalFunctionFingerprint   = "2d503c76902c69c0539a3c85cada96596c6a6654058cec2c4778baff2bce0b26"
+	canonicalTextSearchFingerprint = "45f610a89f735969681b50cd24cc2b08afaf6b9dbeafae49ee2462cf6d293fb7"
 )
 
 //nolint:gosec // This manifest lists canonical schema columns, including credential column names, not secret values.
@@ -42,7 +42,7 @@ var canonicalTableColumns = map[string]string{
 	"cron_access_policies":           "project_uid,define_mode,observe_mode,revision",
 	"cron_access_teams":              "project_uid,grant_kind,team_uid",
 	"api_tokens":                     "id,token_hash,actor,name,scope_kind,scope_project_uid,scope_root_issue_uid,expires_at,created_at,last_used_at,revoked_at,access",
-	"comments":                       "id,uid,issue_id,author,body,created_at,teammate,reply_to_uid,reply_kind,edited_at,tsv",
+	"comments":                       "id,uid,issue_id,author,body,created_at,teammate,reply_to_uid,reply_kind,edited_at,tsv,body_fold",
 	"events":                         "id,uid,origin_instance_uid,project_id,project_name,issue_id,issue_uid,related_issue_id,related_issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash,created_at",
 	"external_field_mappings":        "id,connector_instance,kata_field,external_field_id,external_field_name,accepted_kinds_json,nullable,writable,schema_revision,active,created_at,updated_at",
 	"external_field_states":          "binding_id,mapping_id,baseline_json,conflicted,conflict_kata,conflict_external,conflict_at,updated_at",
@@ -57,7 +57,7 @@ var canonicalTableColumns = map[string]string{
 	"issue_sync_bindings":            "id,project_id,provider,source_key,remote_id,display_name,config_json,enabled,interval_seconds,last_cursor_at,created_at,updated_at",
 	"issue_sync_status":              "binding_id,project_id,sync_started_at,last_attempt_at,last_success_at,last_error_at,last_error,last_created,last_updated,last_unchanged,last_comments",
 	"issues":                         "id,uid,project_id,short_id,title,body,status,closed_reason,owner,assignment_expires_on,priority,author,created_at,updated_at,closed_at,deleted_at,metadata,revision,content_revision,recurrence_id,occurrence_key",
-	"issues_search":                  "issue_id,tsv",
+	"issues_search":                  "issue_id,tsv,title_fold,body_fold",
 	"links":                          "id,from_issue_id,to_issue_id,from_issue_uid,to_issue_uid,type,author,created_at",
 	"meta":                           "key,value",
 	"pending_claim_requests":         "id,request_uid,project_id,issue_id,issue_uid,holder,holder_instance_uid,client_kind,claim_kind,ttl_seconds,purpose,requested_at,last_attempt_at,last_error,rejected_at,resolved_at,accepted_upstream",
@@ -121,6 +121,7 @@ enforce_uid_immutable()
 rewrite_project_uid_for_adoption(bigint,text)
 enforce_issue_sync_binding_immutable()
 kata_search_text(text)
+kata_fold(text)
 kata_search_vector(text)
 rebuild_issue_search(bigint)
 issues_search_trigger_on_issue()`)

@@ -15,6 +15,7 @@
     SettingsSection,
     Spinner,
     type SelectDropdownOption,
+    foldText,
   } from '@kenn-io/kit-ui'
   import { formatRelativeTime as ago } from '@kenn-io/kit-ui/utils/time'
 
@@ -170,15 +171,15 @@
   let scopeFilter = $state<ScopeFilter>('all')
   let search = $state('')
   let visibleTokens = $derived.by(() => {
-    const query = search.trim().toLocaleLowerCase()
+    const query = foldText(search.trim())
     return tokens.filter((token) => {
       if (stateFilter !== 'all' && token.state !== stateFilter) return false
       if (scopeFilter === 'scoped' && !token.scope) return false
       if (scopeFilter === 'unscoped' && token.scope) return false
       return (
         !query ||
-        token.actor.toLocaleLowerCase().includes(query) ||
-        (token.name ?? '').toLocaleLowerCase().includes(query)
+        foldText(token.actor).includes(query) ||
+        foldText(token.name ?? '').includes(query)
       )
     })
   })

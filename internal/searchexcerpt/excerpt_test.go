@@ -54,3 +54,10 @@ func TestExcerptSplitsQueryListsLikeSearch(t *testing.T) {
 		assert.Contains(t, Excerpt(query, body), "amber useful context")
 	}
 }
+
+func TestExcerptFoldsLettersLikeSearch(t *testing.T) {
+	prefix := strings.Repeat("prefix ", 30)
+
+	assert.Contains(t, Excerpt("strasse", prefix+"Straße useful context"), "Straße useful context")
+	assert.NotContains(t, Excerpt("заика", prefix+"Зайка useful context"), "Зайка")
+}

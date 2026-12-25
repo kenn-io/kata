@@ -15,6 +15,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/uid"
+	"go.kenn.io/kit/search/textmatch"
 	"go.kenn.io/kit/tui/splitlayout"
 )
 
@@ -1809,14 +1810,14 @@ func (m Model) suggestionsForPrompt(s inputState) []LabelCount {
 }
 
 // filterSuggestions returns a copy of all sorted by count desc, then
-// label asc, with a case-insensitive prefix filter applied. For `-`
+// label asc, with a prefix filter applied that ignores case and accents. For `-`
 // where counts are 0, the count tie reduces the order to label asc
 // — the secondary sort is the effective one.
 func filterSuggestions(all []LabelCount, prefix string) []LabelCount {
 	out := make([]LabelCount, 0, len(all))
-	pfx := strings.ToLower(strings.TrimSpace(prefix))
+	pfx := textmatch.Fold(strings.TrimSpace(prefix))
 	for _, lc := range all {
-		if pfx == "" || strings.HasPrefix(strings.ToLower(lc.Label), pfx) {
+		if pfx == "" || strings.HasPrefix(textmatch.Fold(lc.Label), pfx) {
 			out = append(out, lc)
 		}
 	}

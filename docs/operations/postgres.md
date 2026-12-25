@@ -263,6 +263,9 @@ Schema 72 adds four optional comment vector tables and a sequence. Apply the
 runtime grants below if default privileges did not cover the new objects.
 See [schema 72 migration requirements](../development/postgres-migrations.md#schema-72-comment-vectors).
 
+Schema 74 rewrites stored search text and adds the function `kata_fold(text)`.
+See [schema 74 migration requirements](../development/postgres-migrations.md#schema-74-search-folding).
+
 Once the schema is prepared, grant the runtime role DML access and set default
 privileges for objects that future migrations create:
 

@@ -352,6 +352,21 @@ describe('CredentialAudit', () => {
     expect(screen.queryByText('Build worker')).toBeNull()
   })
 
+  it('ignores accents when searching credentials', async () => {
+    const named = [
+      { ...tokens[0]!, id: 1, name: 'Müller worker' },
+      { ...tokens[0]!, id: 2, name: 'Зайка worker' },
+    ]
+    render(CredentialAudit, { props: auditProps({ tokens: named }) })
+    const search = screen.getByRole('searchbox', { name: 'Search credentials' })
+
+    await fireEvent.input(search, { target: { value: 'muller' } })
+    expect(screen.getByText('Müller worker')).not.toBeNull()
+    expect(screen.queryByText('Зайка worker')).toBeNull()
+    await fireEvent.input(search, { target: { value: 'и' } })
+    expect(screen.queryByText('Зайка worker')).toBeNull()
+  })
+
   it('refreshes, and shows loading, empty, and error states', async () => {
     const onRefresh = vi.fn()
     const view = render(CredentialAudit, { props: auditProps({ onRefresh }) })

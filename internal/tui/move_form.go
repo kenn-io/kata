@@ -10,6 +10,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"go.kenn.io/kit/search/textmatch"
 	"go.kenn.io/kit/tui/termtext"
 )
 
@@ -246,14 +247,14 @@ func moveDestinationContexts(projects []ProjectSummary) map[string]string {
 }
 
 // choices are the projects whose name or context contains the filter text,
-// in any case.
+// ignoring case and accents.
 func (s moveState) choices() []moveChoice {
-	query := strings.ToLower(strings.TrimSpace(s.filter.Value()))
+	query := textmatch.Fold(strings.TrimSpace(s.filter.Value()))
 	var out []moveChoice
 	for _, p := range s.projects {
 		extra := s.nameContext[p.UID]
-		if query != "" && !strings.Contains(strings.ToLower(p.Name), query) &&
-			!strings.Contains(strings.ToLower(extra), query) {
+		if query != "" && !strings.Contains(textmatch.Fold(p.Name), query) &&
+			!strings.Contains(textmatch.Fold(extra), query) {
 			continue
 		}
 		label := p.Name

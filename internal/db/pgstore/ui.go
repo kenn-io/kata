@@ -681,13 +681,15 @@ func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 		words = slices.Compact(words)
 		args = append(args, words)
 		predicate := fmt.Sprintf(`NOT EXISTS (
-			SELECT 1 FROM unnest($%d::text[]) AS word
-			WHERE strpos(LOWER(i.title), LOWER(word)) = 0
-				AND strpos(LOWER(i.body), LOWER(word)) = 0
-				AND strpos(LOWER(i.short_id), LOWER(word)) = 0
+			SELECT 1 FROM unnest(ARRAY(SELECT kata_fold(typed) FROM unnest($%d::text[]) AS typed)) AS word
+			WHERE NOT EXISTS (
+					SELECT 1 FROM issues_search s
+					WHERE s.issue_id = i.id AND (strpos(s.title_fold, word) > 0 OR strpos(s.body_fold, word) > 0)
+				)
+				AND strpos(kata_fold(i.short_id), word) = 0
 				AND NOT EXISTS (
 					SELECT 1 FROM comments c
-					WHERE c.issue_id = i.id AND strpos(LOWER(c.body), LOWER(word)) > 0
+					WHERE c.issue_id = i.id AND strpos(c.body_fold, word) > 0
 				)
 		)`, len(args))
 		if len(query.TextMatchIDs) > 0 {
@@ -1429,9 +1431,9 @@ func readUIReferenceIssues(ctx context.Context, tx *sql.Tx, query db.UIReference
 		statement += ` AND i.uid IN (` + strings.Join(placeholders, ",") + `)` // #nosec G202 -- only SQL placeholders are constructed.
 	}
 	if query.Query != "" {
-		args = append(args, strings.ToLower(query.Query))
-		statement += fmt.Sprintf(` AND (strpos(LOWER(i.title), $%[1]d) > 0
-			OR strpos(LOWER(p.name || '#' || i.short_id), $%[1]d) > 0)`, len(args))
+		args = append(args, query.Query)
+		statement += fmt.Sprintf(` AND (strpos(kata_fold(i.title), kata_fold($%[1]d)) > 0
+			OR strpos(kata_fold(p.name || '#' || i.short_id), kata_fold($%[1]d)) > 0)`, len(args))
 	}
 	args = append(args, limit)
 	statement += fmt.Sprintf(` ORDER BY p.name, i.short_id LIMIT $%d`, len(args)) // #nosec G202 -- only a generated placeholder number is interpolated.
