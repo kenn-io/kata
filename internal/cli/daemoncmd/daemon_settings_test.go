@@ -41,7 +41,7 @@ func settingsHome(t *testing.T, original string) (string, string) {
 }
 
 func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
-	home, _ := settingsHome(t, "timezone = 'UTC'\n[backup]\ndir = '/old'\nretain = '720h'\n")
+	home, _ := settingsHome(t, "timezone = 'UTC'\n[backup]\ndir = '~/old'\nretain = '720h'\n")
 	initial, err := config.ReadDaemonConfig()
 	require.NoError(t, err)
 	var applied []config.BackupConfig
@@ -78,7 +78,7 @@ func TestDaemonSettingsSaveAppliesWithoutRestart(t *testing.T) {
 }
 
 func TestDaemonSettingsSaveLeavesOtherFileEditsPending(t *testing.T) {
-	_, path := settingsHome(t, "timezone = 'UTC'\n[backup]\ndir = '/running'\ninterval = '1h'\n")
+	home, path := settingsHome(t, "timezone = 'UTC'\n[backup]\ndir = '~/running'\ninterval = '1h'\n")
 	initial, err := config.ReadDaemonConfig()
 	require.NoError(t, err)
 	var applied []config.BackupConfig
@@ -86,11 +86,11 @@ func TestDaemonSettingsSaveLeavesOtherFileEditsPending(t *testing.T) {
 		applied = append(applied, cfg)
 		return nil
 	})
-	require.NoError(t, os.WriteFile(path, []byte("timezone = 'Asia/Tokyo'\n[backup]\ndir = '/pending'\ninterval = '6h'\n"), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte("timezone = 'Asia/Tokyo'\n[backup]\ndir = '~/pending'\ninterval = '6h'\n"), 0o600))
 	zone := "Europe/Paris"
 	status, err := settings.Save(t.Context(), api.DaemonSettingsInput{Timezone: &zone})
 	require.NoError(t, err)
-	require.Equal(t, "/running", status.Backup.Dir)
+	require.Equal(t, filepath.Join(home, "running"), status.Backup.Dir)
 	require.Empty(t, applied)
 
 	require.NoError(t, os.WriteFile(path, []byte("timezone = 'Asia/Tokyo'\n[backup]\ninterval = '6h'\n"), 0o600))
