@@ -12,11 +12,12 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 type authCapabilitiesMsg struct {
 	connGen     uint64
-	auth        AuthInfo
+	auth        tuiclient.AuthInfo
 	instanceUID string
 	attachments bool
 	err         error
@@ -26,7 +27,7 @@ func (m Model) fetchAuthCapabilities() tea.Cmd {
 	apiClient := m.api
 	connGen := m.connGen
 	return func() tea.Msg {
-		ctx, cancel := requestContext(apiClient)
+		ctx, cancel := tuiclient.RequestContext(apiClient)
 		defer cancel()
 		instance, err := apiClient.GetInstance(ctx)
 		return authCapabilitiesMsg{connGen: connGen, auth: instance.Auth, instanceUID: instance.InstanceUID, attachments: instance.WebUICapabilities.Attachments, err: err}
@@ -43,9 +44,9 @@ func (m Model) handleAuthCapabilities(msg authCapabilitiesMsg) (Model, tea.Cmd) 
 	if msg.err != nil {
 		m.authCapabilitiesReady = false
 		m.attachmentsEnabled = false
-		m.activeAuth = AuthInfo{}
+		m.activeAuth = tuiclient.AuthInfo{}
 		m.activeAuthError = msg.err.Error()
-		var apiError *APIError
+		var apiError *tuiclient.APIError
 		m.activeAuthRejected = errors.As(msg.err, &apiError) && apiError != nil && apiError.Status == http.StatusUnauthorized
 		m.input = inputState{}
 		m = m.closeMoveForm().closeUnlinkConfirm().closeReplaceParentConfirm()
@@ -77,7 +78,7 @@ func (m Model) handleAuthCapabilities(msg authCapabilitiesMsg) (Model, tea.Cmd) 
 	}
 	if client, ok := m.api.(*undoClient); ok {
 		client.mu.Lock()
-		client.instance = InstanceInfo{InstanceUID: msg.instanceUID, Auth: msg.auth}
+		client.instance = tuiclient.InstanceInfo{InstanceUID: msg.instanceUID, Auth: msg.auth}
 		client.mu.Unlock()
 	}
 	m.authCapabilitiesReady = true
@@ -152,7 +153,7 @@ func readOnlyAuthKind(kind string) bool {
 }
 
 type evidenceCloseAPI interface {
-	CloseWithEvidence(context.Context, int64, string, CloseInput) (*MutationResp, error)
+	CloseWithEvidence(context.Context, int64, string, tuiclient.CloseInput) (*tuiclient.MutationResp, error)
 }
 
 // routeCloseKey closes the issue under the cursor. x closes at once unless
@@ -168,17 +169,17 @@ func (m Model) routeCloseKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	}
 	m.list = m.list.cancelPriorityPrompt()
 	if withEvidence || m.closeRequiresEvidence {
-		return m.openCloseForm(target, issue.attachments()), nil, true
+		return m.openCloseForm(target, issue.Attachments()), nil, true
 	}
 	return m, dispatchLegacyClose(m.api, target, m.list.actor), true
 }
 
 // activeIssueTarget is the issue a list or detail action key acts on: the open
 // detail's issue, else the list row under the cursor.
-func (m Model) activeIssueTarget() (formTarget, Issue, bool) {
+func (m Model) activeIssueTarget() (formTarget, tuiclient.Issue, bool) {
 	if m.detailIsActive() {
 		if m.detail.issue == nil {
-			return formTarget{}, Issue{}, false
+			return formTarget{}, tuiclient.Issue{}, false
 		}
 		return formTarget{
 			projectID: m.detail.scopePID, issueShortID: m.detail.issue.ShortID,
@@ -186,11 +187,11 @@ func (m Model) activeIssueTarget() (formTarget, Issue, bool) {
 		}, *m.detail.issue, true
 	}
 	if !m.listIsActive() {
-		return formTarget{}, Issue{}, false
+		return formTarget{}, tuiclient.Issue{}, false
 	}
 	issue, ok := m.list.targetRow()
 	if !ok {
-		return formTarget{}, Issue{}, false
+		return formTarget{}, tuiclient.Issue{}, false
 	}
 	return formTarget{
 		projectID: projectIDForRow(issue, m.scope), issueShortID: issue.ShortID,
@@ -198,7 +199,7 @@ func (m Model) activeIssueTarget() (formTarget, Issue, bool) {
 	}, issue, true
 }
 
-func (m Model) openCloseForm(target formTarget, attachments []closeAttachment) Model {
+func (m Model) openCloseForm(target formTarget, attachments []tuiclient.CloseAttachment) Model {
 	m.nextFormGen++
 	form := newCloseForm(target, attachments)
 	form.formGen = m.nextFormGen
@@ -208,7 +209,7 @@ func (m Model) openCloseForm(target formTarget, attachments []closeAttachment) M
 
 func dispatchLegacyClose(apiClient KataAPI, target formTarget, actor string) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := requestContext(apiClient)
+		ctx, cancel := tuiclient.RequestContext(apiClient)
 		defer cancel()
 		resp, err := apiClient.Close(ctx, target.projectID, target.issueShortID, actor)
 		return mutationDoneMsg{
@@ -231,7 +232,7 @@ func (s inputState) syncCloseAttachmentField() inputState {
 	case offered && idx < 0:
 		choices := []string{"none"}
 		for _, a := range s.attachments {
-			choices = append(choices, a.label())
+			choices = append(choices, a.Label())
 		}
 		s.fields = append(slices.Clone(s.fields), inputField{
 			id: fieldCloseAttachment, label: "Attachment evidence", kind: fieldRadio,
@@ -246,40 +247,40 @@ func (s inputState) syncCloseAttachmentField() inputState {
 
 // closeAttachmentChoice is the attachment picked on the form, if any. Only
 // done offers the field; a reason change drops it via syncCloseAttachmentField.
-func closeAttachmentChoice(form inputState, reason string) (closeAttachment, bool) {
+func closeAttachmentChoice(form inputState, reason string) (tuiclient.CloseAttachment, bool) {
 	f := form.field(fieldCloseAttachment)
 	if reason != "done" || f == nil || f.radio.index <= 0 || f.radio.index > len(form.attachments) {
-		return closeAttachment{}, false
+		return tuiclient.CloseAttachment{}, false
 	}
 	return form.attachments[f.radio.index-1], true
 }
 
-func closeInputFromForm(form inputState, actor string) (CloseInput, error) {
+func closeInputFromForm(form inputState, actor string) (tuiclient.CloseInput, error) {
 	reason := strings.TrimSpace(form.fieldValue(fieldCloseReason))
 	message := strings.TrimSpace(form.fieldValue(fieldCloseMessage))
 	if message == "" {
-		return CloseInput{}, fmt.Errorf("completion message is required")
+		return tuiclient.CloseInput{}, fmt.Errorf("completion message is required")
 	}
 	value := strings.TrimSpace(form.fieldValue(fieldEvidenceValue))
 	if reason == "wontfix" && value == "" {
-		return CloseInput{Actor: actor, Reason: reason, Message: message}, nil
+		return tuiclient.CloseInput{Actor: actor, Reason: reason, Message: message}, nil
 	}
 	cited, hasCited := closeAttachmentChoice(form, reason)
 	if value == "" && !hasCited {
-		return CloseInput{}, fmt.Errorf("evidence value is required")
+		return tuiclient.CloseInput{}, fmt.Errorf("evidence value is required")
 	}
 	var items []api.Evidence
 	if value != "" {
 		typed, err := typedCloseEvidence(api.EvidenceType(form.fieldValue(fieldEvidenceType)), value)
 		if err != nil {
-			return CloseInput{}, err
+			return tuiclient.CloseInput{}, err
 		}
 		items = append(items, typed)
 	}
 	if hasCited {
-		items = append(items, api.Evidence{Type: api.EvidenceAttachment, AttachmentID: cited.id})
+		items = append(items, api.Evidence{Type: api.EvidenceAttachment, AttachmentID: cited.ID})
 	}
-	return CloseInput{Actor: actor, Reason: reason, Message: message, Evidence: items}, nil
+	return tuiclient.CloseInput{Actor: actor, Reason: reason, Message: message, Evidence: items}, nil
 }
 
 // typedCloseEvidence builds the evidence item for the form's type and value.
@@ -314,7 +315,7 @@ func typedCloseEvidence(typ api.EvidenceType, value string) (api.Evidence, error
 }
 
 func dispatchFormClose(
-	apiClient any, target formTarget, in CloseInput, formGen int64,
+	apiClient any, target formTarget, in tuiclient.CloseInput, formGen int64,
 ) tea.Cmd {
 	return func() tea.Msg {
 		closer, ok := apiClient.(evidenceCloseAPI)
@@ -324,7 +325,7 @@ func dispatchFormClose(
 				err: fmt.Errorf("TUI client does not support evidence-bearing close"),
 			}
 		}
-		ctx, cancel := requestContext(closer)
+		ctx, cancel := tuiclient.RequestContext(closer)
 		defer cancel()
 		resp, err := closer.CloseWithEvidence(ctx, target.projectID, target.issueShortID, in)
 		return mutationDoneMsg{

@@ -3,6 +3,8 @@ package tui
 import (
 	"context"
 	"testing"
+
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // buildModelWithLabelCache returns a minimal Model with the label-
@@ -31,12 +33,12 @@ func setupScopedModel(t *testing.T, pid int64) Model {
 // test exercises the rejection path with a real (non-empty) response,
 // not the nil-api synthetic-empty fallback.
 type fakeLabelLister struct {
-	labels []LabelCount
+	labels []tuiclient.LabelCount
 	err    error
 	calls  int
 }
 
-func (f *fakeLabelLister) ListLabels(_ context.Context, _ int64) ([]LabelCount, error) {
+func (f *fakeLabelLister) ListLabels(_ context.Context, _ int64) ([]tuiclient.LabelCount, error) {
 	f.calls++
 	return f.labels, f.err
 }
@@ -57,7 +59,7 @@ func (f *fakeLabelLister) ListLabels(_ context.Context, _ int64) ([]LabelCount, 
 func TestLabelCache_DispatchStampsGenBeforeResponse(t *testing.T) {
 	pid := int64(7)
 	m := setupScopedModel(t, pid)
-	fake := &fakeLabelLister{labels: []LabelCount{{Label: "from-first", Count: 1}}}
+	fake := &fakeLabelLister{labels: []tuiclient.LabelCount{{Label: "from-first", Count: 1}}}
 	// First dispatch — gen stamped to 1, fetching=true. Capture the
 	// cmd; do NOT run it yet so the second dispatch can bump gen.
 	m, _ = m.dispatchLabelFetch(pid)
@@ -98,7 +100,7 @@ func TestLabelCache_StaleGenResponseDropped(t *testing.T) {
 	m, _ = m.dispatchLabelFetch(pid) // gen=1
 	m, _ = m.dispatchLabelFetch(pid) // gen=2 (newer)
 	nm, _ := updateModel(m, labelsFetchedMsg{
-		pid: pid, gen: 1, labels: []LabelCount{{Label: "old", Count: 1}},
+		pid: pid, gen: 1, labels: []tuiclient.LabelCount{{Label: "old", Count: 1}},
 	})
 	entry := nm.projectLabels.byProject[pid]
 	if len(entry.labels) != 0 {
@@ -131,7 +133,7 @@ func TestLabelCache_InactiveProjectResponseStillPopulatesCache(t *testing.T) {
 	// message's pid, so the data goes in the right slot.
 	nm, _ := updateModel(m, labelsFetchedMsg{
 		pid: 7, gen: 1,
-		labels: []LabelCount{{Label: "from7", Count: 1}},
+		labels: []tuiclient.LabelCount{{Label: "from7", Count: 1}},
 	})
 	entry := nm.projectLabels.byProject[7]
 	if len(entry.labels) != 1 || entry.labels[0].Label != "from7" {
@@ -157,7 +159,7 @@ func TestBatchLabelRefresh_GatesOnCacheExistence(t *testing.T) {
 	// No cache entry for pid=7 — the user never opened the menu.
 	mut := mutationDoneMsg{
 		kind: "label.add",
-		resp: &MutationResp{Issue: &Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa"}},
+		resp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa"}},
 	}
 	out, cmd := batchLabelRefresh(m, nil, mut)
 	nm := out.(Model)
@@ -180,11 +182,11 @@ func TestBatchLabelRefresh_DispatchesWhenEntryExists(t *testing.T) {
 	// Prime an entry as if the user had previously opened the menu.
 	m.projectLabels.byProject[7] = labelCacheEntry{
 		pid: 7, gen: 1,
-		labels: []LabelCount{{Label: "bug", Count: 2}},
+		labels: []tuiclient.LabelCount{{Label: "bug", Count: 2}},
 	}
 	mut := mutationDoneMsg{
 		kind: "label.add",
-		resp: &MutationResp{Issue: &Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa"}},
+		resp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa"}},
 	}
 	out, cmd := batchLabelRefresh(m, nil, mut)
 	nm := out.(Model)
@@ -233,7 +235,7 @@ func TestLabelCache_SSEEventInvalidatesSuggestionCacheOnly(t *testing.T) {
 	m.sseCh = nil // no SSE bridge to re-arm
 	m.nextLabelsGen = 5
 	m.projectLabels.byProject[pid] = labelCacheEntry{
-		labels: []LabelCount{{Label: "stale", Count: 1}},
+		labels: []tuiclient.LabelCount{{Label: "stale", Count: 1}},
 		gen:    5, pid: pid,
 	}
 	nm, _ := updateModel(m, eventReceivedMsg{

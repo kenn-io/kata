@@ -834,19 +834,19 @@ func checkCloseAuditQueries(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return fmt.Errorf("create close audit project: %w", err)
 	}
-	parent, err := createFixtureIssue(ctx, store, primary.ID, "parent", "author", nil)
+	parent, err := CreateFixtureIssue(ctx, store, primary.ID, "parent", "author", nil)
 	if err != nil {
 		return err
 	}
-	first, err := createFixtureIssue(ctx, store, primary.ID, "first sibling", "agent", nil)
+	first, err := CreateFixtureIssue(ctx, store, primary.ID, "first sibling", "agent", nil)
 	if err != nil {
 		return err
 	}
-	second, err := createFixtureIssue(ctx, store, primary.ID, "second sibling", "agent", nil)
+	second, err := CreateFixtureIssue(ctx, store, primary.ID, "second sibling", "agent", nil)
 	if err != nil {
 		return err
 	}
-	refused, err := createFixtureIssue(ctx, store, primary.ID, "refused sibling", "agent", nil)
+	refused, err := CreateFixtureIssue(ctx, store, primary.ID, "refused sibling", "agent", nil)
 	if err != nil {
 		return err
 	}
@@ -872,7 +872,7 @@ func checkCloseAuditQueries(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return fmt.Errorf("create archived sibling project: %w", err)
 	}
-	archivedSibling, err := createFixtureIssue(ctx, store, archivedProject.ID, "archived sibling", "agent", nil)
+	archivedSibling, err := CreateFixtureIssue(ctx, store, archivedProject.ID, "archived sibling", "agent", nil)
 	if err != nil {
 		return err
 	}

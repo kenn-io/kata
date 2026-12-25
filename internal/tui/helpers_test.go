@@ -11,6 +11,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // testIssueProjectID is the ProjectID used by the testIssue builder. It
@@ -20,13 +21,13 @@ const testIssueProjectID int64 = 7
 
 // issueOpt mutates an Issue built by testIssue. Use the with* helpers
 // below rather than constructing issueOpt values directly.
-type issueOpt func(*Issue)
+type issueOpt func(*tuiclient.Issue)
 
 // testIssue builds an Issue with ProjectID=7, a synthetic UID derived
 // from shortID, and a default title of "issue <shortID>". Tests that
 // care about the title set it explicitly via withTitle.
-func testIssue(shortID string, opts ...issueOpt) Issue {
-	i := Issue{
+func testIssue(shortID string, opts ...issueOpt) tuiclient.Issue {
+	i := tuiclient.Issue{
 		ProjectID: testIssueProjectID,
 		UID:       "01TEST-" + shortID,
 		ShortID:   shortID,
@@ -39,62 +40,62 @@ func testIssue(shortID string, opts ...issueOpt) Issue {
 }
 
 func withTitle(title string) issueOpt {
-	return func(i *Issue) { i.Title = title }
+	return func(i *tuiclient.Issue) { i.Title = title }
 }
 
 func withParent(parentShortID string) issueOpt {
-	return func(i *Issue) {
-		i.Parent = &LinkPeer{UID: "01TEST-" + parentShortID, ShortID: parentShortID}
+	return func(i *tuiclient.Issue) {
+		i.Parent = &tuiclient.LinkPeer{UID: "01TEST-" + parentShortID, ShortID: parentShortID}
 	}
 }
 
 // withParentPeer points the issue's parent at a specific issue, carrying the
 // peer's real UID — the form the daemon emits for cross-project parents.
-func withParentPeer(parent Issue) issueOpt {
-	return func(i *Issue) {
-		i.Parent = &LinkPeer{UID: parent.UID, ShortID: parent.ShortID}
+func withParentPeer(parent tuiclient.Issue) issueOpt {
+	return func(i *tuiclient.Issue) {
+		i.Parent = &tuiclient.LinkPeer{UID: parent.UID, ShortID: parent.ShortID}
 	}
 }
 
 // withBlocksPeer appends a blocks edge to a specific issue, carrying the
 // peer's real UID — the form the daemon emits for cross-project blockers.
-func withBlocksPeer(blocked Issue) issueOpt {
-	return func(i *Issue) {
-		i.Blocks = append(i.Blocks, LinkPeer{UID: blocked.UID, ShortID: blocked.ShortID})
+func withBlocksPeer(blocked tuiclient.Issue) issueOpt {
+	return func(i *tuiclient.Issue) {
+		i.Blocks = append(i.Blocks, tuiclient.LinkPeer{UID: blocked.UID, ShortID: blocked.ShortID})
 	}
 }
 
 func inProject(projectID int64) issueOpt {
-	return func(i *Issue) { i.ProjectID = projectID }
+	return func(i *tuiclient.Issue) { i.ProjectID = projectID }
 }
 
 // withUID overrides the builder's shortID-derived UID. Needed when a test
 // reuses one short_id across projects: short_ids are project-scoped, UIDs
 // are global.
 func withUID(uid string) issueOpt {
-	return func(i *Issue) { i.UID = uid }
+	return func(i *tuiclient.Issue) { i.UID = uid }
 }
 
 func withCounts(open, total int) issueOpt {
-	return func(i *Issue) { i.ChildCounts = &ChildCounts{Open: open, Total: total} }
+	return func(i *tuiclient.Issue) { i.ChildCounts = &tuiclient.ChildCounts{Open: open, Total: total} }
 }
 
 func withBlocks(blocks ...string) issueOpt {
-	return func(i *Issue) {
-		peers := make([]LinkPeer, len(blocks))
+	return func(i *tuiclient.Issue) {
+		peers := make([]tuiclient.LinkPeer, len(blocks))
 		for j, b := range blocks {
-			peers[j] = LinkPeer{UID: "01TEST-" + b, ShortID: b}
+			peers[j] = tuiclient.LinkPeer{UID: "01TEST-" + b, ShortID: b}
 		}
 		i.Blocks = peers
 	}
 }
 
 func withStatus(status string) issueOpt {
-	return func(i *Issue) { i.Status = status }
+	return func(i *tuiclient.Issue) { i.Status = status }
 }
 
 func withLabels(labels ...string) issueOpt {
-	return func(i *Issue) { i.Labels = labels }
+	return func(i *tuiclient.Issue) { i.Labels = labels }
 }
 
 // mockDaemon builds an httptest.Server that dispatches by URL path. The
@@ -144,7 +145,7 @@ func renderBodyNoColor(lm listModel, width, height int, chrome viewChrome) strin
 // most state-machine tests in this package.
 func newTestModel() Model {
 	m := initialModel(Options{})
-	m.api = NewClient("http://daemon.example", nil)
+	m.api = tuiclient.NewClient("http://daemon.example", nil)
 	m.scope = scope{projectID: 7}
 	m.list.loading = false
 	return m
@@ -200,11 +201,11 @@ func resizeModel(m Model, width, height int) Model {
 // makeTestIssues returns count Issues with stable "row" titles and
 // deterministic UID/ShortID fields, suitable for pagination and viewport
 // boundary tests.
-func makeTestIssues(count int) []Issue {
-	issues := make([]Issue, count)
+func makeTestIssues(count int) []tuiclient.Issue {
+	issues := make([]tuiclient.Issue, count)
 	for i := range issues {
 		sid := fmt.Sprintf("r%03d", i+1)
-		issues[i] = Issue{
+		issues[i] = tuiclient.Issue{
 			ProjectID: testIssueProjectID,
 			UID:       "01TEST-" + sid,
 			ShortID:   sid,
@@ -221,7 +222,7 @@ type mockProject struct {
 	ID    int64
 	Name  string
 	Ident string
-	Stats ProjectStatsSummary
+	Stats tuiclient.ProjectStatsSummary
 }
 
 // injectProjects populates the model's three parallel project maps from

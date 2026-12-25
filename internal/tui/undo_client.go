@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -20,6 +21,12 @@ type undoAttempt struct {
 	entry    *undoEntry
 	boundary string
 	unknown  bool
+}
+
+// undoAttemptOf returns the attempt that an undoClient left on resp, or nil.
+func undoAttemptOf(resp *tuiclient.MutationResp) *undoAttempt {
+	attempt, _ := resp.Undo.(*undoAttempt)
+	return attempt
 }
 
 func (a *undoAttempt) complete() {
@@ -44,7 +51,7 @@ type undoClient struct {
 	KataAPI
 	mu       sync.Mutex
 	pending  []*undoAttempt
-	instance InstanceInfo
+	instance tuiclient.InstanceInfo
 	epoch    uint64
 }
 
@@ -65,7 +72,7 @@ func (m *Model) advanceMutationEpoch() {
 
 func newUndoClient(base KataAPI) *undoClient { return &undoClient{KataAPI: base} }
 
-func (c *undoClient) requestTimeout() time.Duration { return requestTimeoutFor(c.KataAPI) }
+func (c *undoClient) RequestTimeout() time.Duration { return tuiclient.RequestTimeoutFor(c.KataAPI) }
 
 func (c *undoClient) ListCronRuntimes(ctx context.Context, projectID int64) (*generated.RuntimeInventory, error) {
 	reader, ok := c.KataAPI.(cronRuntimeAPI)
@@ -83,7 +90,7 @@ func (c *undoClient) CheckDateFilter(ctx context.Context) error {
 	return api.CheckDateFilter(ctx)
 }
 
-func (c *undoClient) ListTokens(ctx context.Context) ([]TokenInfo, time.Time, error) {
+func (c *undoClient) ListTokens(ctx context.Context) ([]tuiclient.TokenInfo, time.Time, error) {
 	audit, ok := c.KataAPI.(credentialAuditAPI)
 	if !ok {
 		return nil, time.Time{}, errors.New("credential audit client unavailable")
@@ -131,8 +138,8 @@ func (c *undoClient) begin(ctx context.Context, wait bool) (*undoAttempt, error)
 }
 
 func (c *undoClient) edit(ctx context.Context, projectID int64, ref, actor, kind string,
-	write func(string) (*MutationResp, error),
-) (*MutationResp, error) {
+	write func(string) (*tuiclient.MutationResp, error),
+) (*tuiclient.MutationResp, error) {
 	attempt, err := c.begin(ctx, true)
 	if err != nil {
 		return nil, err
@@ -141,24 +148,24 @@ func (c *undoClient) edit(ctx context.Context, projectID int64, ref, actor, kind
 	instance := c.instance
 	c.mu.Unlock()
 	if instance.InstanceUID == "" {
-		return &MutationResp{undo: attempt}, errors.New("daemon instance identity is unavailable")
+		return &tuiclient.MutationResp{Undo: attempt}, errors.New("daemon instance identity is unavailable")
 	}
-	before, err := c.readIssue(ctx, projectID, ref)
+	before, err := c.ReadIssue(ctx, projectID, ref)
 	if err != nil || before == nil || before.Issue == nil {
 		if err == nil {
 			err = errors.New("issue preflight returned no issue")
 		}
-		return &MutationResp{undo: attempt}, err
+		return &tuiclient.MutationResp{Undo: attempt}, err
 	}
 	issue := *before.Issue
 	if issue.UID == "" {
-		return &MutationResp{undo: attempt}, errors.New("issue preflight returned no UID")
+		return &tuiclient.MutationResp{Undo: attempt}, errors.New("issue preflight returned no UID")
 	}
 	resp, err := write(issue.UID)
 	if resp == nil {
-		resp = &MutationResp{}
+		resp = &tuiclient.MutationResp{}
 	}
-	resp.undo = attempt
+	resp.Undo = attempt
 	if err != nil {
 		// A write may have committed before transport or server failure.
 		attempt.unknown = ambiguousWriteError(err)
@@ -215,18 +222,18 @@ func (c *undoClient) edit(ctx context.Context, projectID int64, ref, actor, kind
 	return resp, nil
 }
 
-func (c *undoClient) Close(ctx context.Context, projectID int64, ref, actor string) (*MutationResp, error) {
-	return c.edit(ctx, projectID, ref, actor, "close", func(uid string) (*MutationResp, error) {
+func (c *undoClient) Close(ctx context.Context, projectID int64, ref, actor string) (*tuiclient.MutationResp, error) {
+	return c.edit(ctx, projectID, ref, actor, "close", func(uid string) (*tuiclient.MutationResp, error) {
 		return c.KataAPI.Close(ctx, projectID, uid, actor)
 	})
 }
 
-func (c *undoClient) AddLink(ctx context.Context, projectID int64, ref string, body LinkBody, actor string) (*MutationResp, error) {
-	resp, err := c.edit(ctx, projectID, ref, actor, "link.add", func(uid string) (*MutationResp, error) {
+func (c *undoClient) AddLink(ctx context.Context, projectID int64, ref string, body tuiclient.LinkBody, actor string) (*tuiclient.MutationResp, error) {
+	resp, err := c.edit(ctx, projectID, ref, actor, "link.add", func(uid string) (*tuiclient.MutationResp, error) {
 		return c.KataAPI.AddLink(ctx, projectID, uid, body, actor)
 	})
-	if resp != nil && resp.undo != nil && resp.undo.entry != nil {
-		entry := resp.undo.entry
+	if resp != nil && undoAttemptOf(resp) != nil && undoAttemptOf(resp).entry != nil {
+		entry := undoAttemptOf(resp).entry
 		link := entry.link
 		if !body.Replace {
 			// A parent seen in preflight was removed by someone else.
@@ -244,68 +251,68 @@ func (c *undoClient) AddLink(ctx context.Context, projectID int64, ref string, b
 			}
 		}
 		if link == nil || link.Type != body.Type || !validEndpoint {
-			resp.undo.entry = nil
-			resp.undo.boundary = "link response did not match the created link"
+			undoAttemptOf(resp).entry = nil
+			undoAttemptOf(resp).boundary = "link response did not match the created link"
 		}
 	}
 	return resp, err
 }
 
-func (c *undoClient) Reopen(ctx context.Context, projectID int64, ref, actor string) (*MutationResp, error) {
-	return c.edit(ctx, projectID, ref, actor, "reopen", func(uid string) (*MutationResp, error) {
+func (c *undoClient) Reopen(ctx context.Context, projectID int64, ref, actor string) (*tuiclient.MutationResp, error) {
+	return c.edit(ctx, projectID, ref, actor, "reopen", func(uid string) (*tuiclient.MutationResp, error) {
 		return c.KataAPI.Reopen(ctx, projectID, uid, actor)
 	})
 }
 
-func (c *undoClient) Assign(ctx context.Context, projectID int64, ref, owner, actor string) (*MutationResp, error) {
-	return c.edit(ctx, projectID, ref, actor, "owner.assign", func(uid string) (*MutationResp, error) {
+func (c *undoClient) Assign(ctx context.Context, projectID int64, ref, owner, actor string) (*tuiclient.MutationResp, error) {
+	return c.edit(ctx, projectID, ref, actor, "owner.assign", func(uid string) (*tuiclient.MutationResp, error) {
 		return c.KataAPI.Assign(ctx, projectID, uid, owner, actor)
 	})
 }
 
-func (c *undoClient) SetPriority(ctx context.Context, projectID int64, ref string, priority *int64, actor string) (*MutationResp, error) {
-	return c.edit(ctx, projectID, ref, actor, "priority.set", func(uid string) (*MutationResp, error) {
+func (c *undoClient) SetPriority(ctx context.Context, projectID int64, ref string, priority *int64, actor string) (*tuiclient.MutationResp, error) {
+	return c.edit(ctx, projectID, ref, actor, "priority.set", func(uid string) (*tuiclient.MutationResp, error) {
 		return c.KataAPI.SetPriority(ctx, projectID, uid, priority, actor)
 	})
 }
 
-func (c *undoClient) AddLabel(ctx context.Context, projectID int64, ref, label, actor string) (*MutationResp, error) {
-	resp, err := c.edit(ctx, projectID, ref, actor, "label.add", func(uid string) (*MutationResp, error) {
+func (c *undoClient) AddLabel(ctx context.Context, projectID int64, ref, label, actor string) (*tuiclient.MutationResp, error) {
+	resp, err := c.edit(ctx, projectID, ref, actor, "label.add", func(uid string) (*tuiclient.MutationResp, error) {
 		return c.KataAPI.AddLabel(ctx, projectID, uid, label, actor)
 	})
-	if resp != nil && resp.undo != nil && resp.undo.entry != nil {
-		resp.undo.entry.label = label
+	if resp != nil && undoAttemptOf(resp) != nil && undoAttemptOf(resp).entry != nil {
+		undoAttemptOf(resp).entry.label = label
 	}
 	return resp, err
 }
 
-func (c *undoClient) RemoveLabel(ctx context.Context, projectID int64, ref, label, actor string) (*MutationResp, error) {
-	resp, err := c.edit(ctx, projectID, ref, actor, "label.remove", func(uid string) (*MutationResp, error) {
+func (c *undoClient) RemoveLabel(ctx context.Context, projectID int64, ref, label, actor string) (*tuiclient.MutationResp, error) {
+	resp, err := c.edit(ctx, projectID, ref, actor, "label.remove", func(uid string) (*tuiclient.MutationResp, error) {
 		return c.KataAPI.RemoveLabel(ctx, projectID, uid, label, actor)
 	})
-	if resp != nil && resp.undo != nil && resp.undo.entry != nil {
+	if resp != nil && undoAttemptOf(resp) != nil && undoAttemptOf(resp).entry != nil {
 		if db.IsPriorityLabel(label) {
-			resp.undo.entry = nil
-			resp.undo.boundary = "removing a priority label cannot be undone"
+			undoAttemptOf(resp).entry = nil
+			undoAttemptOf(resp).boundary = "removing a priority label cannot be undone"
 		} else {
-			resp.undo.entry.label = label
+			undoAttemptOf(resp).entry.label = label
 		}
 	}
 	return resp, err
 }
 
-func (c *undoClient) EditBody(ctx context.Context, projectID int64, ref, body, actor string, expectedContentRevision *int64) (*MutationResp, error) {
-	return c.edit(ctx, projectID, ref, actor, "body.edit", func(uid string) (*MutationResp, error) {
+func (c *undoClient) EditBody(ctx context.Context, projectID int64, ref, body, actor string, expectedContentRevision *int64) (*tuiclient.MutationResp, error) {
+	return c.edit(ctx, projectID, ref, actor, "body.edit", func(uid string) (*tuiclient.MutationResp, error) {
 		return c.KataAPI.EditBody(ctx, projectID, uid, body, actor, expectedContentRevision)
 	})
 }
 
-func (c *undoClient) SetDates(ctx context.Context, projectID int64, ref string, in DatesInput) (*MutationResp, error) {
+func (c *undoClient) SetDates(ctx context.Context, projectID int64, ref string, in tuiclient.DatesInput) (*tuiclient.MutationResp, error) {
 	writer, ok := c.KataAPI.(datesAPI)
 	if !ok {
 		return nil, errors.New("connected client cannot edit dates")
 	}
-	return c.edit(ctx, projectID, ref, in.Actor, "dates", func(uid string) (*MutationResp, error) {
+	return c.edit(ctx, projectID, ref, in.Actor, "dates", func(uid string) (*tuiclient.MutationResp, error) {
 		return writer.SetDates(ctx, projectID, uid, in)
 	})
 }
@@ -313,7 +320,7 @@ func (c *undoClient) SetDates(ctx context.Context, projectID int64, ref string, 
 // MoveIssue previews through to the daemon untouched; a real move is a
 // boundary, because the issue's project-qualified reference changes (and its
 // short id can too) and earlier edits can no longer be written back to it.
-func (c *undoClient) MoveIssue(ctx context.Context, projectID int64, ref string, in MoveInput) (*MutationResp, error) {
+func (c *undoClient) MoveIssue(ctx context.Context, projectID int64, ref string, in tuiclient.MoveInput) (*tuiclient.MutationResp, error) {
 	mover, ok := c.KataAPI.(moveAPI)
 	if !ok {
 		return nil, errors.New("connected client cannot move issues")
@@ -321,41 +328,41 @@ func (c *undoClient) MoveIssue(ctx context.Context, projectID int64, ref string,
 	if in.DryRun {
 		return mover.MoveIssue(ctx, projectID, ref, in)
 	}
-	return c.boundaryWrite(ctx, "moving an issue cannot be undone", func() (*MutationResp, error) {
+	return c.boundaryWrite(ctx, "moving an issue cannot be undone", func() (*tuiclient.MutationResp, error) {
 		return mover.MoveIssue(ctx, projectID, ref, in)
 	})
 }
 
-func (c *undoClient) SaveRecurrence(ctx context.Context, projectID int64, ref string, in RecurrenceInput) (*MutationResp, error) {
+func (c *undoClient) SaveRecurrence(ctx context.Context, projectID int64, ref string, in tuiclient.RecurrenceInput) (*tuiclient.MutationResp, error) {
 	writer, ok := c.KataAPI.(recurrenceAPI)
 	if !ok {
 		return nil, errors.New("connected client cannot edit recurrences")
 	}
-	return c.boundaryWrite(ctx, "changing a recurrence cannot be undone", func() (*MutationResp, error) {
+	return c.boundaryWrite(ctx, "changing a recurrence cannot be undone", func() (*tuiclient.MutationResp, error) {
 		return writer.SaveRecurrence(ctx, projectID, ref, in)
 	})
 }
 
-func (c *undoClient) CloseWithEvidence(ctx context.Context, projectID int64, ref string, in CloseInput) (*MutationResp, error) {
+func (c *undoClient) CloseWithEvidence(ctx context.Context, projectID int64, ref string, in tuiclient.CloseInput) (*tuiclient.MutationResp, error) {
 	closer, ok := c.KataAPI.(evidenceCloseAPI)
 	if !ok {
 		return nil, errors.New("connected client cannot close with evidence")
 	}
-	return c.edit(ctx, projectID, ref, in.Actor, "close", func(uid string) (*MutationResp, error) {
+	return c.edit(ctx, projectID, ref, in.Actor, "close", func(uid string) (*tuiclient.MutationResp, error) {
 		return closer.CloseWithEvidence(ctx, projectID, uid, in)
 	})
 }
 
-func (c *undoClient) boundaryWrite(ctx context.Context, reason string, write func() (*MutationResp, error)) (*MutationResp, error) {
+func (c *undoClient) boundaryWrite(ctx context.Context, reason string, write func() (*tuiclient.MutationResp, error)) (*tuiclient.MutationResp, error) {
 	attempt, err := c.begin(ctx, true)
 	if err != nil {
 		return nil, err
 	}
 	resp, err := write()
 	if resp == nil {
-		resp = &MutationResp{}
+		resp = &tuiclient.MutationResp{}
 	}
-	resp.undo = attempt
+	resp.Undo = attempt
 	if err != nil {
 		attempt.unknown = ambiguousWriteError(err)
 	} else if resp.Changed {
@@ -364,20 +371,20 @@ func (c *undoClient) boundaryWrite(ctx context.Context, reason string, write fun
 	return resp, err
 }
 
-func (c *undoClient) CreateIssue(ctx context.Context, projectID int64, body CreateIssueBody) (*MutationResp, error) {
-	return c.boundaryWrite(ctx, "issue creation cannot be undone", func() (*MutationResp, error) {
+func (c *undoClient) CreateIssue(ctx context.Context, projectID int64, body tuiclient.CreateIssueBody) (*tuiclient.MutationResp, error) {
+	return c.boundaryWrite(ctx, "issue creation cannot be undone", func() (*tuiclient.MutationResp, error) {
 		return c.KataAPI.CreateIssue(ctx, projectID, body)
 	})
 }
 
-func (c *undoClient) AddComment(ctx context.Context, projectID int64, ref, body, actor string) (*MutationResp, error) {
-	return c.boundaryWrite(ctx, "comment addition cannot be undone", func() (*MutationResp, error) {
+func (c *undoClient) AddComment(ctx context.Context, projectID int64, ref, body, actor string) (*tuiclient.MutationResp, error) {
+	return c.boundaryWrite(ctx, "comment addition cannot be undone", func() (*tuiclient.MutationResp, error) {
 		return c.KataAPI.AddComment(ctx, projectID, ref, body, actor)
 	})
 }
 
-func (c *undoClient) ClaimTimedAssignment(ctx context.Context, projectID int64, ref, actor string, ttl time.Duration) (*MutationResp, error) {
-	return c.boundaryWrite(ctx, "timed assignment cannot be undone", func() (*MutationResp, error) {
+func (c *undoClient) ClaimTimedAssignment(ctx context.Context, projectID int64, ref, actor string, ttl time.Duration) (*tuiclient.MutationResp, error) {
+	return c.boundaryWrite(ctx, "timed assignment cannot be undone", func() (*tuiclient.MutationResp, error) {
 		return c.KataAPI.ClaimTimedAssignment(ctx, projectID, ref, actor, ttl)
 	})
 }
@@ -385,12 +392,12 @@ func (c *undoClient) ClaimTimedAssignment(ctx context.Context, projectID int64, 
 // UploadAttachment and UnlinkAttachment change the issue's metadata and
 // revision, so earlier edits can no longer be written back: both are undo
 // boundaries. SaveAttachment only reads the daemon and passes straight through.
-func (c *undoClient) UploadAttachment(ctx context.Context, projectID int64, ref, actor, path string) (*MutationResp, error) {
+func (c *undoClient) UploadAttachment(ctx context.Context, projectID int64, ref, actor, path string) (*tuiclient.MutationResp, error) {
 	api, ok := c.KataAPI.(attachmentAPI)
 	if !ok {
 		return nil, errors.New("connected client cannot upload attachments")
 	}
-	return c.boundaryWrite(ctx, "attaching a file cannot be undone", func() (*MutationResp, error) {
+	return c.boundaryWrite(ctx, "attaching a file cannot be undone", func() (*tuiclient.MutationResp, error) {
 		return api.UploadAttachment(ctx, projectID, ref, actor, path)
 	})
 }
@@ -403,12 +410,12 @@ func (c *undoClient) SaveAttachment(ctx context.Context, projectID int64, ref, a
 	return api.SaveAttachment(ctx, projectID, ref, attachmentID, size, dest)
 }
 
-func (c *undoClient) UnlinkAttachment(ctx context.Context, projectID int64, ref, attachmentID, actor string, ifMatchRevision int64) (*MutationResp, error) {
+func (c *undoClient) UnlinkAttachment(ctx context.Context, projectID int64, ref, attachmentID, actor string, ifMatchRevision int64) (*tuiclient.MutationResp, error) {
 	api, ok := c.KataAPI.(attachmentAPI)
 	if !ok {
 		return nil, errors.New("connected client cannot unlink attachments")
 	}
-	return c.boundaryWrite(ctx, "unlinking an attachment cannot be undone", func() (*MutationResp, error) {
+	return c.boundaryWrite(ctx, "unlinking an attachment cannot be undone", func() (*tuiclient.MutationResp, error) {
 		return api.UnlinkAttachment(ctx, projectID, ref, attachmentID, actor, ifMatchRevision)
 	})
 }
@@ -421,12 +428,12 @@ func (c *undoClient) ReportScreenViewed(ctx context.Context, screen string) erro
 	return reporter.ReportScreenViewed(ctx, screen)
 }
 
-func (c *undoClient) AddCommentReply(ctx context.Context, pid int64, ref, body, actor, target, kind string, force bool, key string) (*MutationResp, error) {
+func (c *undoClient) AddCommentReply(ctx context.Context, pid int64, ref, body, actor, target, kind string, force bool, key string) (*tuiclient.MutationResp, error) {
 	client, ok := c.KataAPI.(typedCommentAPI)
 	if !ok {
 		return nil, errors.New("client does not support typed comment replies")
 	}
-	return c.boundaryWrite(ctx, "comment addition cannot be undone", func() (*MutationResp, error) {
+	return c.boundaryWrite(ctx, "comment addition cannot be undone", func() (*tuiclient.MutationResp, error) {
 		return client.AddCommentReply(ctx, pid, ref, body, actor, target, kind, force, key)
 	})
 }
@@ -438,7 +445,7 @@ func (c *undoClient) ReportOutcome(ctx context.Context, event, kind string) erro
 	return nil
 }
 
-func (c *undoClient) ListAttentionRequests(ctx context.Context, projectID *int64, recipient string) ([]attentionRequest, int, error) {
+func (c *undoClient) ListAttentionRequests(ctx context.Context, projectID *int64, recipient string) ([]tuiclient.AttentionRequest, int, error) {
 	api, ok := c.KataAPI.(attentionAPI)
 	if !ok {
 		return nil, 0, errors.New("attention client unavailable")
@@ -451,4 +458,26 @@ func (c *undoClient) ClearAttentionRequest(ctx context.Context, projectID int64,
 		return errors.New("attention client unavailable")
 	}
 	return api.ClearAttentionRequest(ctx, projectID, ref, key, raw, actor)
+}
+
+func (c *undoClient) DeleteIssue(ctx context.Context, projectID int64, ref, qualifiedID, actor string) (*tuiclient.MutationResp, error) {
+	writer, ok := c.KataAPI.(deleteAPI)
+	if !ok {
+		return nil, errors.New("connected client cannot delete issues")
+	}
+	resp, err := c.edit(ctx, projectID, ref, actor, "delete", func(uid string) (*tuiclient.MutationResp, error) {
+		return writer.DeleteIssue(ctx, projectID, uid, qualifiedID, actor)
+	})
+	if resp != nil && undoAttemptOf(resp) != nil && undoAttemptOf(resp).entry != nil {
+		undoAttemptOf(resp).entry.before.QualifiedID = qualifiedID
+	}
+	return resp, err
+}
+
+func (c *undoClient) RestoreIssue(ctx context.Context, projectID int64, ref, actor string) (*tuiclient.MutationResp, error) {
+	restorer, ok := c.KataAPI.(deleteAPI)
+	if !ok {
+		return nil, errors.New("connected client cannot restore issues")
+	}
+	return restorer.RestoreIssue(ctx, projectID, ref, actor)
 }

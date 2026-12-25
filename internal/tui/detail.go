@@ -8,6 +8,7 @@ import (
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 
 	tea "charm.land/bubbletea/v2"
 )
@@ -50,35 +51,35 @@ const (
 // short_id, qualified short_id, or 26-char ULID — the daemon's path
 // resolver and issue-filtered history query accept all three.
 type detailAPI interface {
-	GetIssueDetail(ctx context.Context, projectID int64, ref string) (*IssueDetail, error)
-	ListComments(ctx context.Context, projectID int64, ref string) ([]CommentEntry, error)
-	ListEvents(ctx context.Context, projectID int64, ref string) ([]EventLogEntry, error)
-	ListLinks(ctx context.Context, projectID int64, ref string) ([]LinkEntry, error)
-	Close(ctx context.Context, projectID int64, ref, actor string) (*MutationResp, error)
+	GetIssueDetail(ctx context.Context, projectID int64, ref string) (*tuiclient.IssueDetail, error)
+	ListComments(ctx context.Context, projectID int64, ref string) ([]tuiclient.CommentEntry, error)
+	ListEvents(ctx context.Context, projectID int64, ref string) ([]tuiclient.EventLogEntry, error)
+	ListLinks(ctx context.Context, projectID int64, ref string) ([]tuiclient.LinkEntry, error)
+	Close(ctx context.Context, projectID int64, ref, actor string) (*tuiclient.MutationResp, error)
 	AddLabel(
 		ctx context.Context, projectID int64, ref, label, actor string,
-	) (*MutationResp, error)
+	) (*tuiclient.MutationResp, error)
 	RemoveLabel(
 		ctx context.Context, projectID int64, ref, label, actor string,
-	) (*MutationResp, error)
+	) (*tuiclient.MutationResp, error)
 	Assign(
 		ctx context.Context, projectID int64, ref, owner, actor string,
-	) (*MutationResp, error)
+	) (*tuiclient.MutationResp, error)
 	ClaimTimedAssignment(
 		ctx context.Context, projectID int64, ref, actor string, ttl time.Duration,
-	) (*MutationResp, error)
+	) (*tuiclient.MutationResp, error)
 	SetPriority(
 		ctx context.Context, projectID int64, ref string, priority *int64, actor string,
-	) (*MutationResp, error)
+	) (*tuiclient.MutationResp, error)
 	AddLink(
-		ctx context.Context, projectID int64, ref string, body LinkBody, actor string,
-	) (*MutationResp, error)
+		ctx context.Context, projectID int64, ref string, body tuiclient.LinkBody, actor string,
+	) (*tuiclient.MutationResp, error)
 	EditBody(
 		ctx context.Context, projectID int64, ref, body, actor string, expectedContentRevision *int64,
-	) (*MutationResp, error)
+	) (*tuiclient.MutationResp, error)
 	AddComment(
 		ctx context.Context, projectID int64, ref, body, actor string,
-	) (*MutationResp, error)
+	) (*tuiclient.MutationResp, error)
 }
 
 // detailModel owns detail-view state. activeTab + tabCursor address
@@ -104,9 +105,9 @@ type detailModel struct {
 	// readRef is the ref the current reads target. It lets a pane restart
 	// reads before its first issue response, such as a pending link jump.
 	readRef       string
-	issue         *Issue
-	parent        *IssueRef
-	children      []Issue
+	issue         *tuiclient.Issue
+	parent        *tuiclient.IssueRef
+	children      []tuiclient.Issue
 	recurrence    *recurrenceclient.View
 	recurrenceErr error
 	detailFocus   detailFocus
@@ -122,11 +123,11 @@ type detailModel struct {
 	// false the Attachments section does not exist for this model.
 	attachmentsEnabled bool
 	attachmentCursor   int
-	comments           []CommentEntry
+	comments           []tuiclient.CommentEntry
 	commentLinkCursor  int
 	selectedCommentUID string
-	events             []EventLogEntry
-	links              []LinkEntry
+	events             []tuiclient.EventLogEntry
+	links              []tuiclient.LinkEntry
 	commentsLoading    bool
 	eventsLoading      bool
 	linksLoading       bool
@@ -190,9 +191,9 @@ func cloneDetailModel(dm detailModel) detailModel {
 		cloned.parent = &parent
 	}
 	cloned.children = cloneIssues(dm.children)
-	cloned.comments = append([]CommentEntry(nil), dm.comments...)
+	cloned.comments = append([]tuiclient.CommentEntry(nil), dm.comments...)
 	cloned.events = cloneEventLogEntries(dm.events)
-	cloned.links = append([]LinkEntry(nil), dm.links...)
+	cloned.links = append([]tuiclient.LinkEntry(nil), dm.links...)
 	if dm.navStack != nil {
 		cloned.navStack = make([]detailModel, len(dm.navStack))
 		for i := range dm.navStack {
@@ -213,7 +214,7 @@ func (dm detailModel) invalidated() detailModel {
 	return dm
 }
 
-func cloneIssue(issue *Issue) *Issue {
+func cloneIssue(issue *tuiclient.Issue) *tuiclient.Issue {
 	if issue == nil {
 		return nil
 	}
@@ -231,9 +232,9 @@ func cloneIssue(issue *Issue) *Issue {
 		counts := *issue.ChildCounts
 		cloned.ChildCounts = &counts
 	}
-	cloned.Blocks = append([]LinkPeer(nil), issue.Blocks...)
-	cloned.BlockedBy = append([]LinkPeer(nil), issue.BlockedBy...)
-	cloned.Related = append([]LinkPeer(nil), issue.Related...)
+	cloned.Blocks = append([]tuiclient.LinkPeer(nil), issue.Blocks...)
+	cloned.BlockedBy = append([]tuiclient.LinkPeer(nil), issue.BlockedBy...)
+	cloned.Related = append([]tuiclient.LinkPeer(nil), issue.Related...)
 	if issue.Priority != nil {
 		priority := *issue.Priority
 		cloned.Priority = &priority
@@ -241,22 +242,22 @@ func cloneIssue(issue *Issue) *Issue {
 	return &cloned
 }
 
-func cloneIssues(issues []Issue) []Issue {
+func cloneIssues(issues []tuiclient.Issue) []tuiclient.Issue {
 	if issues == nil {
 		return nil
 	}
-	cloned := make([]Issue, len(issues))
+	cloned := make([]tuiclient.Issue, len(issues))
 	for i := range issues {
 		cloned[i] = *cloneIssue(&issues[i])
 	}
 	return cloned
 }
 
-func cloneEventLogEntries(events []EventLogEntry) []EventLogEntry {
+func cloneEventLogEntries(events []tuiclient.EventLogEntry) []tuiclient.EventLogEntry {
 	if events == nil {
 		return nil
 	}
-	cloned := make([]EventLogEntry, len(events))
+	cloned := make([]tuiclient.EventLogEntry, len(events))
 	for i, event := range events {
 		cloned[i] = event
 		cloned[i].IssueShortID = cloneString(event.IssueShortID)
@@ -388,7 +389,7 @@ func (dm detailModel) applyFetchedIfFresh(msg tea.Msg) (detailModel, bool) {
 		dm.comments = threadOrder(m.comments)
 		selectedFound := false
 		if selectedUID != "" && m.err == nil {
-			if index := slices.IndexFunc(dm.comments, func(c CommentEntry) bool { return c.UID == selectedUID }); index >= 0 {
+			if index := slices.IndexFunc(dm.comments, func(c tuiclient.CommentEntry) bool { return c.UID == selectedUID }); index >= 0 {
 				dm.tabCursor = index
 				selectedFound = true
 			}
@@ -845,7 +846,7 @@ func (dm detailModel) cycleDetailFocus(delta int) detailModel {
 // would silently disappear (roborev #17131 finding 4).
 func (dm detailModel) detailFocusSlots() []detailFocusSlot {
 	slots := make([]detailFocusSlot, 0, 5)
-	if dm.hasAttachments() {
+	if dm.HasAttachments() {
 		slots = append(slots, detailFocusSlot{focus: focusAttachments})
 	}
 	if len(dm.children) > 0 {
@@ -1009,7 +1010,7 @@ func popDetailCmd() tea.Cmd {
 // scope, we use issue.ProjectID (the issue carries it on the wire); in
 // single-project scope we use sc.projectID. Zero issue.ProjectID falls
 // back to sc so fixtures that omit ProjectID still work.
-func detailProjectID(iss Issue, sc scope) int64 {
+func detailProjectID(iss tuiclient.Issue, sc scope) int64 {
 	if sc.allProjects && iss.ProjectID != 0 {
 		return iss.ProjectID
 	}
@@ -1039,5 +1040,5 @@ func (dm detailModel) currentAttachments() map[string]metadata.Attachment {
 	if dm.issue == nil {
 		return nil
 	}
-	return dm.issue.attachmentRefs()
+	return dm.issue.AttachmentRefs()
 }

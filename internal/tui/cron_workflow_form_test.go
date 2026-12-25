@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	katauid "go.kenn.io/kata/internal/uid"
 )
 
@@ -82,7 +83,7 @@ func TestWorkflowConflictKeepsDraftAndGuardsReplacement(t *testing.T) {
 	api.workflowShown.DefinitionEventUID = "01ARZ3NDEKTSV4RRFFQ69G5FB8"
 	api.workflowShown.Definition.Steps[0].Prompt = "Current prompt"
 	api.showErr = errors.New("use the conflict response")
-	api.putErrs = []error{&APIError{Status: http.StatusConflict, Code: "cron_conflict"}, nil}
+	api.putErrs = []error{&tuiclient.APIError{Status: http.StatusConflict, Code: "cron_conflict"}, nil}
 	m, cmd := press(m, ctrlKey('o'))
 	m = settle(t, m, cmd)
 	require.NotNil(t, m.cron.form.conflict)
@@ -92,7 +93,7 @@ func TestWorkflowConflictKeepsDraftAndGuardsReplacement(t *testing.T) {
 	m, _ = press(m, tea.KeyPressMsg{Code: tea.KeyEsc})
 	require.Nil(t, m.cron.form.conflict)
 	require.Equal(t, draft, m.cron.form.val[cfDefinition])
-	api.putErrs = []error{&APIError{Status: http.StatusConflict, Code: "cron_conflict"}, nil}
+	api.putErrs = []error{&tuiclient.APIError{Status: http.StatusConflict, Code: "cron_conflict"}, nil}
 	m, cmd = press(m, ctrlKey('o'))
 	m = settle(t, m, cmd)
 	m, cmd = press(m, ctrlKey('o'))
@@ -112,7 +113,7 @@ func TestWorkflowRefusesArchivedAndFutureRecords(t *testing.T) {
 
 		m, api := openWorkflow(t, workflowRecord(), false)
 		api.workflowShown = rec
-		api.putErrs = []error{&APIError{Status: http.StatusConflict, Code: "cron_conflict"}}
+		api.putErrs = []error{&tuiclient.APIError{Status: http.StatusConflict, Code: "cron_conflict"}}
 		m, cmd := press(m, ctrlKey('o'))
 		m = settle(t, m, cmd)
 		require.NotNil(t, m.cron.form.conflict)
@@ -131,7 +132,7 @@ func TestWorkflowRefusesArchivedAndFutureRecords(t *testing.T) {
 		m, api := openWorkflow(t, workflowRecord(), false)
 		draft, expected := m.cron.form.val[cfDefinition], m.cron.form.expected
 		api.workflowShown = rec
-		api.putErrs = []error{&APIError{Status: http.StatusConflict, Code: "cron_conflict"}}
+		api.putErrs = []error{&tuiclient.APIError{Status: http.StatusConflict, Code: "cron_conflict"}}
 		m, cmd := press(m, ctrlKey('o'))
 		m = settle(t, m, cmd)
 		require.NotNil(t, m.cron.form)
@@ -167,7 +168,7 @@ func TestWorkflowEditResponseNeedsItsContext(t *testing.T) {
 
 func TestWorkflowFormRoundTripsThroughDaemon(t *testing.T) {
 	env := testenv.New(t)
-	c := NewClient(env.URL, env.HTTP)
+	c := tuiclient.NewClient(env.URL, env.HTTP)
 	project, err := c.EnsureProject(t.Context(), "workflow-example", "alice")
 	require.NoError(t, err)
 	m, _ := cronWriteFixture(t)
@@ -194,7 +195,7 @@ func TestWorkflowFormRoundTripsThroughDaemon(t *testing.T) {
 
 func TestWorkflowArgvFormAndDetailView(t *testing.T) {
 	env := testenv.New(t)
-	c := NewClient(env.URL, env.HTTP)
+	c := tuiclient.NewClient(env.URL, env.HTTP)
 	project, err := c.EnsureProject(t.Context(), "workflow-argv", "alice")
 	require.NoError(t, err)
 	m, _ := cronWriteFixture(t)

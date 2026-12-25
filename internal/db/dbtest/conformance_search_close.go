@@ -132,7 +132,7 @@ func checkCloseMessageRanking(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	create := func(title string) db.Issue {
 		t.Helper()
-		i, err := createFixtureIssue(ctx, store, project.ID, title, "tester", nil)
+		i, err := CreateFixtureIssue(ctx, store, project.ID, title, "tester", nil)
 		require.NoError(t, err)
 		return i
 	}

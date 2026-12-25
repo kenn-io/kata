@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // TestProjectsView_RendersWithoutPanic confirms the view renders a
@@ -37,7 +38,7 @@ func TestProjectsRows_SentinelSumsAndPinsFirst(t *testing.T) {
 	t2 := time.Date(2026, 5, 4, 12, 0, 0, 0, time.UTC) // newer
 	byID := map[int64]string{1: "kata", 2: "roborev", 3: "msgvault"}
 	idents := map[int64]string{1: "github.com/wesm/kata", 2: "...", 3: "..."}
-	stats := map[int64]ProjectStatsSummary{
+	stats := map[int64]tuiclient.ProjectStatsSummary{
 		1: {Open: 5, Closed: 2, LastEventAt: &t2},
 		2: {Open: 3, Closed: 1, LastEventAt: &t1},
 		3: {Open: 0, Closed: 0, LastEventAt: nil},
@@ -59,7 +60,7 @@ func TestProjectsRows_SortByLastEventDesc(t *testing.T) {
 	t2 := time.Date(2026, 5, 4, 12, 0, 0, 0, time.UTC)
 	byID := map[int64]string{1: "older", 2: "newer", 3: "noevents"}
 	idents := map[int64]string{1: "...", 2: "...", 3: "..."}
-	stats := map[int64]ProjectStatsSummary{
+	stats := map[int64]tuiclient.ProjectStatsSummary{
 		1: {LastEventAt: &t1},
 		2: {LastEventAt: &t2},
 		3: {LastEventAt: nil},
@@ -84,7 +85,7 @@ func TestProjectsRows_StableTiebreakerOnEqualNamesAndTimes(t *testing.T) {
 		50:  "kata", // same fold
 	}
 	idents := map[int64]string{100: "github.com/wesm/kata-100", 50: "github.com/wesm/kata-50"}
-	stats := map[int64]ProjectStatsSummary{
+	stats := map[int64]tuiclient.ProjectStatsSummary{
 		100: {LastEventAt: &t1},
 		50:  {LastEventAt: &t1},
 	}
@@ -102,8 +103,8 @@ func TestProjectsRows_StableTiebreakerOnEqualNamesAndTimes(t *testing.T) {
 func TestProjectsView_RendersTable(t *testing.T) {
 	t1 := time.Date(2026, 5, 4, 12, 0, 0, 0, time.UTC)
 	m := setupProjectsView(
-		mockProject{ID: 1, Name: "kata", Ident: "github.com/wesm/kata", Stats: ProjectStatsSummary{Open: 12, Closed: 3, LastEventAt: &t1}},
-		mockProject{ID: 2, Name: "roborev", Ident: "github.com/wesm/roborev", Stats: ProjectStatsSummary{Open: 7, Closed: 2, LastEventAt: &t1}},
+		mockProject{ID: 1, Name: "kata", Ident: "github.com/wesm/kata", Stats: tuiclient.ProjectStatsSummary{Open: 12, Closed: 3, LastEventAt: &t1}},
+		mockProject{ID: 2, Name: "roborev", Ident: "github.com/wesm/roborev", Stats: tuiclient.ProjectStatsSummary{Open: 7, Closed: 2, LastEventAt: &t1}},
 	)
 
 	out := m.viewContent()
@@ -277,7 +278,7 @@ func TestProjectsView_EnterOnProjectTransitions(t *testing.T) {
 	)
 	// Prime the cache so isStale() can register invalidation
 	// (isStale requires cache.set==true; see cache.go:51-52).
-	m.cache.put(cacheKey{allProjects: true}, []Issue{{UID: "01TEST-aaa1", ShortID: "aaa1"}})
+	m.cache.put(cacheKey{allProjects: true}, []tuiclient.Issue{{UID: "01TEST-aaa1", ShortID: "aaa1"}})
 	// Cursor on the first real project (sentinel + sorted rows; see
 	// projectsRows for ordering — alpha tiebreak means 'kata' first).
 	m.projectsCursor = 1
@@ -301,7 +302,7 @@ func TestProjectsView_EnterOnSentinelTransitions(t *testing.T) {
 	)
 	// Prime the cache so isStale() can register invalidation
 	// (isStale requires cache.set==true; see cache.go:51-52).
-	m.cache.put(cacheKey{projectID: 1}, []Issue{{UID: "01TEST-aaa1", ShortID: "aaa1"}})
+	m.cache.put(cacheKey{projectID: 1}, []tuiclient.Issue{{UID: "01TEST-aaa1", ShortID: "aaa1"}})
 	m.projectsCursor = 0 // sentinel
 
 	out, cmd := m.routeProjectsViewKey(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -372,7 +373,7 @@ func TestProjectsView_PFromListTransitions(t *testing.T) {
 	m.scope = homedScope(7, "kata")
 	// Need a stub api so the cmd can be dispatched without crashing —
 	// the cmd doesn't run to completion in this test.
-	m.api = NewClient("http://daemon.example", nil)
+	m.api = tuiclient.NewClient("http://daemon.example", nil)
 
 	nm, cmd := updateModel(m, keyRune('P'))
 	assert.Equal(t, viewProjects, nm.view)
@@ -393,10 +394,10 @@ func TestProjectsView_HighlightStaysOnProjectWhenRowsReorder(t *testing.T) {
 	m, _ = m.transitionToProjects()
 
 	load := func(activityOrder ...int64) {
-		stats := map[int64]ProjectStatsSummary{}
+		stats := map[int64]tuiclient.ProjectStatsSummary{}
 		for i, id := range activityOrder {
 			at := time.Date(2026, 1, 1, 0, len(activityOrder)-i, 0, 0, time.UTC)
-			stats[id] = ProjectStatsSummary{LastEventAt: &at}
+			stats[id] = tuiclient.ProjectStatsSummary{LastEventAt: &at}
 		}
 		m, _ = updateModel(m, projectsLoadedMsg{stats: stats, gen: m.projectsGen})
 	}
@@ -444,7 +445,7 @@ func TestProjectsView_PWhileInputFocusedRoutesToPrompt(t *testing.T) {
 	m := initialModel(Options{})
 	m.view = viewList
 	m.scope = scope{projectID: 7, projectName: "kata"}
-	m.input = newSearchBar(ListFilter{})
+	m.input = newSearchBar(tuiclient.ListFilter{})
 
 	nm, _ := updateModel(m, keyRune('P'))
 	assert.Equal(t, viewList, nm.view, "view must not transition while input is focused")
@@ -458,13 +459,13 @@ func TestProjectsView_PWhileInputFocusedRoutesToPrompt(t *testing.T) {
 // on the Inbox project's issue (the pane a split user sees while
 // browsing). Returns the model plus the seeded issue so tests can
 // assert on exactly that stale state.
-func inboxSplitWithOpenDetail(t *testing.T) (Model, Issue) {
+func inboxSplitWithOpenDetail(t *testing.T) (Model, tuiclient.Issue) {
 	t.Helper()
-	inbox := ProjectSummary{ID: 2, Name: "capture-project"}
+	inbox := tuiclient.ProjectSummary{ID: 2, Name: "capture-project"}
 	inbox.Metadata.Role = jsontext.Value(`"inbox"`)
 	api := &inboxTestAPI{
-		projects: []ProjectSummary{{ID: 7, Name: "example-project"}, inbox},
-		issues: []Issue{
+		projects: []tuiclient.ProjectSummary{{ID: 7, Name: "example-project"}, inbox},
+		issues: []tuiclient.Issue{
 			{UID: "01TEST-inbox", ProjectID: 2, ShortID: "inbox", Title: "Capture task", Status: "open"},
 		},
 	}
@@ -482,7 +483,7 @@ func inboxSplitWithOpenDetail(t *testing.T) (Model, Issue) {
 	// The split detail pane is open on the Inbox project's issue with a
 	// generation from that open (unit fixture for the pane a user sees
 	// before pressing P).
-	oldIssue := Issue{ProjectID: 2, UID: "01TEST-old9", ShortID: "old9", Title: "Old inbox issue", Status: "open"}
+	oldIssue := tuiclient.Issue{ProjectID: 2, UID: "01TEST-old9", ShortID: "old9", Title: "Old inbox issue", Status: "open"}
 	m.detail = detailModel{issue: &oldIssue, scopePID: 2, gen: 41, loading: true}
 	m.nextGen = 41
 	return m, oldIssue
@@ -607,8 +608,8 @@ func TestProjectsView_SelectionBootstrapsDetailFromFreshList(t *testing.T) {
 			m, selectFetch := updateModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
 			require.Nil(t, m.detail.issue)
 
-			fresh := Issue{ProjectID: 5, UID: "01TEST-nnp1", ShortID: "nnp1", Title: "Fresh row", Status: "open"}
-			api.issues = []Issue{fresh}
+			fresh := tuiclient.Issue{ProjectID: 5, UID: "01TEST-nnp1", ShortID: "nnp1", Title: "Fresh row", Status: "open"}
+			api.issues = []tuiclient.Issue{fresh}
 			selectMsg, ok := selectFetch().(initialFetchMsg)
 			require.True(t, ok, "selection fetch must be an initialFetchMsg")
 			m, _ = updateModel(m, selectMsg)
@@ -627,11 +628,11 @@ func TestProjectsView_SelectionBootstrapsDetailFromFreshList(t *testing.T) {
 // Reselecting a project after visiting Inbox must reject old list replies
 // from before Inbox entry, even when they name the same project.
 func TestProjectsViewSelectionDropsPreInboxFetchForSameProject(t *testing.T) {
-	inbox := ProjectSummary{ID: 2, Name: "capture-project"}
+	inbox := tuiclient.ProjectSummary{ID: 2, Name: "capture-project"}
 	inbox.Metadata.Role = jsontext.Value(`"inbox"`)
 	api := &inboxTestAPI{
-		projects: []ProjectSummary{{ID: 7, Name: "example-project"}, inbox},
-		issues: []Issue{
+		projects: []tuiclient.ProjectSummary{{ID: 7, Name: "example-project"}, inbox},
+		issues: []tuiclient.Issue{
 			{UID: "01TEST-stale", ProjectID: 7, ShortID: "stale", Title: "Stale queue task", Status: "open"},
 		},
 	}
@@ -651,7 +652,7 @@ func TestProjectsViewSelectionDropsPreInboxFetchForSameProject(t *testing.T) {
 
 	// Enter the Inbox, then open the projects view and select the same
 	// ordinary project the user came from.
-	api.issues = []Issue{
+	api.issues = []tuiclient.Issue{
 		{UID: "01TEST-inbox", ProjectID: 2, ShortID: "inbox", Title: "Capture task", Status: "open"},
 	}
 	m, lookup := updateModel(m, keyRune('I'))
@@ -673,7 +674,7 @@ func TestProjectsViewSelectionDropsPreInboxFetchForSameProject(t *testing.T) {
 	require.Equal(t, int64(7), m.scope.projectID)
 
 	// The fresh selection fetch lands first.
-	api.issues = []Issue{
+	api.issues = []tuiclient.Issue{
 		{UID: "01TEST-fresh", ProjectID: 7, ShortID: "fresh", Title: "Fresh queue task", Status: "open"},
 	}
 	m, _ = updateModel(m, selectFetch())
@@ -693,11 +694,11 @@ func TestProjectsViewSelectionDropsPreInboxFetchForSameProject(t *testing.T) {
 // Selecting All projects after visiting Inbox must reject all-projects
 // replies from before Inbox entry.
 func TestProjectsViewSelectionDropsPreInboxFetchForAllProjectsScope(t *testing.T) {
-	inbox := ProjectSummary{ID: 2, Name: "capture-project"}
+	inbox := tuiclient.ProjectSummary{ID: 2, Name: "capture-project"}
 	inbox.Metadata.Role = jsontext.Value(`"inbox"`)
 	api := &inboxTestAPI{
-		projects: []ProjectSummary{{ID: 7, Name: "example-project"}, inbox},
-		issues: []Issue{
+		projects: []tuiclient.ProjectSummary{{ID: 7, Name: "example-project"}, inbox},
+		issues: []tuiclient.Issue{
 			{UID: "01TEST-stale", ProjectID: 7, ShortID: "stale", Title: "Stale queue task", Status: "open"},
 		},
 	}
@@ -717,7 +718,7 @@ func TestProjectsViewSelectionDropsPreInboxFetchForAllProjectsScope(t *testing.T
 
 	// Enter the Inbox, then open the projects view and select the
 	// All-projects sentinel.
-	api.issues = []Issue{
+	api.issues = []tuiclient.Issue{
 		{UID: "01TEST-inbox", ProjectID: 2, ShortID: "inbox", Title: "Capture task", Status: "open"},
 	}
 	m, lookup := updateModel(m, keyRune('I'))
@@ -737,7 +738,7 @@ func TestProjectsViewSelectionDropsPreInboxFetchForAllProjectsScope(t *testing.T
 	require.True(t, m.scope.allProjects)
 
 	// The fresh selection fetch lands first.
-	api.issues = []Issue{
+	api.issues = []tuiclient.Issue{
 		{UID: "01TEST-fresh", ProjectID: 7, ShortID: "fresh", Title: "Fresh queue task", Status: "open"},
 	}
 	m, _ = updateModel(m, selectFetch())
