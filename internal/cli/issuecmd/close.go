@@ -405,6 +405,15 @@ func runActionWithHeaders(
 				}
 			}
 		}
+		// A repeat close succeeds but saves nothing. A replayed receipt saved
+		// the first time, and a dry run never saves.
+		if result := response.JSON200; result != nil && !result.Changed && (result.Reused == nil || !*result.Reused) && extra["dry_run"] != true {
+			hint, err := alreadyClosedHint(cmd, raw)
+			if err != nil {
+				return err
+			}
+			hints = append(hints, hint)
+		}
 		if result := response.JSON200; result != nil && result.Changed {
 			closed := result.Issue
 			if closed.RecurrenceID != nil && closed.ClosedReason != nil && *closed.ClosedReason != "done" {
@@ -493,6 +502,18 @@ func recurrenceStoppedHint(cmd *cobra.Command, raw string, rec *recurrenceView, 
 		command = commands.PowerShell
 	}
 	return cli.Hint{Code: "recurrence_stopped", Message: fmt.Sprintf("no next task was created for %s, because only closing as done continues the series. To resume it, run `%s`, then close the task with --done and evidence (such as --commit, --pr, or --reviewed) when the work is finished", textsafe.Line(*rec.NextOccurrenceKey), command)}, true
+}
+
+func alreadyClosedHint(cmd *cobra.Command, raw string) (cli.Hint, error) {
+	commands, err := cli.RetryCommandArgs(cmd, "comment", []string{"--body", "<message>"}, []string{"as"}, []string{raw})
+	if err != nil {
+		return cli.Hint{}, err
+	}
+	command := commands.POSIX
+	if runtime.GOOS == "windows" {
+		command = commands.PowerShell
+	}
+	return cli.Hint{Code: "already_closed", Message: fmt.Sprintf("%s was already closed, so the message and evidence from this command were not saved. To keep the message, run `%s`", textsafe.Line(raw), command)}, nil
 }
 
 func parentReadyHint(ref string) cli.Hint {

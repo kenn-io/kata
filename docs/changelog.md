@@ -9,6 +9,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Know when your completion note wasn't saved. If someone else closed the task
+  first, `kata close` now says the message and evidence weren't saved and how to
+  keep the message as a comment. The **V** form in `kata tui` stays open with your
+  text so you can copy it.
 - Keep a task description you're typing in the browser when Kata restarts or your
   sign-in renews. If you have to sign in again, it comes back only for the same
   account, and not with a shared token or on a remote daemon. Unposted comments and
