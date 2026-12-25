@@ -11,7 +11,9 @@ import (
 
 const piAgentHookMetadataPrefix = "// kata-native-pi "
 
-type piAgentHookMetadata struct {
+// extensionAgentHookMetadata is the ownership header of a single-file
+// extension that Kata generates for a Pi-family host.
+type extensionAgentHookMetadata struct {
 	Format     string `json:"format"`
 	Version    int    `json:"version"`
 	Scope      string `json:"scope"`
@@ -23,10 +25,57 @@ type piAgentHookMetadata struct {
 	Attention  bool   `json:"attention"`
 }
 
+// extensionAgentHookHost describes a Pi-family host that auto-discovers the
+// single-file extension Kata generates and owns in its extensions directory.
+type extensionAgentHookHost struct {
+	product    string // native product name in user-facing errors
+	format     string // ownership metadata format
+	prefix     string // first-line ownership metadata prefix
+	projectDir string // workspace-relative native root
+	filename   string // extension file under <root>/extensions
+	userRoot   func(home string) (string, error)
+	// authoredHint extends the authored-collision diagnostic.
+	authoredHint string
+	warnings     []string
+	code         string
+}
+
+var piExtensionHost = extensionAgentHookHost{
+	product: "Pi", format: "kata-pi", prefix: piAgentHookMetadataPrefix, projectDir: ".pi", filename: "kata.js",
+	userRoot:     piAgentHookUserRoot,
+	authoredHint: "; if PI_CODING_AGENT_DIR is shared by pi and omp, unset it for one harness",
+	warnings:     []string{"Requires Pi 0.99.1 or newer; reload extensions or restart Pi after installation. Offline status reports configured files, not runtime loading.", "Project extensions require native Pi project trust; --no-extensions or authored resource settings can prevent loading.", "A later authored whole-system-prompt override retains Pi precedence and can suppress Kata context. Native quit handles graceful exits; crashes and SIGKILL need launcher cleanup."},
+	code:         piAgentHookJS,
+}
+
+func piAgentHookUserRoot(home string) (string, error) {
+	root := os.Getenv("PI_CODING_AGENT_DIR")
+	if root == "" {
+		root = filepath.Join(home, ".pi", "agent")
+	} else if root == "~" || strings.HasPrefix(root, "~/") {
+		root = filepath.Join(home, strings.TrimPrefix(root, "~/"))
+		if os.Getenv("PI_CODING_AGENT_DIR") == "~" {
+			root = home
+		}
+	}
+	if !filepath.IsAbs(root) {
+		return "", fmt.Errorf("PI_CODING_AGENT_DIR must resolve to an absolute path")
+	}
+	return root, nil
+}
+
 func planPiAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgentHookPlan, error) {
+	return planExtensionAgentHooks(piExtensionHost, opts, remove)
+}
+
+func parsePiAgentHookMetadata(data []byte) (extensionAgentHookMetadata, error) {
+	return parseExtensionAgentHookMetadata(piExtensionHost, data)
+}
+
+func planExtensionAgentHooks(host extensionAgentHookHost, opts nativeAgentHookOptions, remove bool) (nativeAgentHookPlan, error) {
 	plan := nativeAgentHookPlan{}
 	if opts.ConfigPath != "" {
-		return plan, fmt.Errorf("Pi uses an auto-discovered extension; --config is unsupported") //nolint:staticcheck // ST1005: preserve the native product name in this user-facing payload error.
+		return plan, fmt.Errorf("%s uses an auto-discovered extension; --config is unsupported", host.product)
 	}
 	scope := opts.Scope
 	if scope == "" {
@@ -35,17 +84,10 @@ func planPiAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgentHook
 	var root, workspace string
 	switch scope {
 	case "user":
-		root = os.Getenv("PI_CODING_AGENT_DIR")
-		if root == "" {
-			root = filepath.Join(opts.Home, ".pi", "agent")
-		} else if root == "~" || strings.HasPrefix(root, "~/") {
-			root = filepath.Join(opts.Home, strings.TrimPrefix(root, "~/"))
-			if os.Getenv("PI_CODING_AGENT_DIR") == "~" {
-				root = opts.Home
-			}
-		}
-		if !filepath.IsAbs(root) {
-			return plan, fmt.Errorf("PI_CODING_AGENT_DIR must resolve to an absolute path")
+		var err error
+		root, err = host.userRoot(opts.Home)
+		if err != nil {
+			return plan, err
 		}
 	case "project":
 		var err error
@@ -53,34 +95,35 @@ func planPiAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgentHook
 		if err != nil {
 			return plan, err
 		}
-		root = filepath.Join(workspace, ".pi")
+		root = filepath.Join(workspace, host.projectDir)
 	default:
-		return plan, fmt.Errorf("unsupported Pi scope %q", scope)
+		return plan, fmt.Errorf("unsupported %s scope %q", host.product, scope)
 	}
-	plan.Path = filepath.Join(root, "extensions", "kata.js")
-	plan.Warnings = []string{"Requires Pi 0.99.1 or newer; reload extensions or restart Pi after installation. Offline status reports configured files, not runtime loading.", "Project extensions require native Pi project trust; --no-extensions or authored resource settings can prevent loading.", "A later authored whole-system-prompt override retains Pi precedence and can suppress Kata context. Native quit handles graceful exits; crashes and SIGKILL need launcher cleanup."}
+	plan.Path = filepath.Join(root, "extensions", host.filename)
+	plan.Warnings = host.warnings
 	if !remove {
-		if _, siblingExists, err := readNativeAgentHookFile(filepath.Join(root, "extensions", "kata.ts")); err != nil {
+		sibling := strings.TrimSuffix(host.filename, ".js") + ".ts"
+		if _, siblingExists, err := readNativeAgentHookFile(filepath.Join(root, "extensions", sibling)); err != nil {
 			return plan, err
 		} else if siblingExists {
-			return plan, fmt.Errorf("preserving native Pi kata.ts extension; move it aside before installing kata.js")
+			return plan, fmt.Errorf("preserving native %s %s extension; move it aside before installing %s", host.product, sibling, host.filename)
 		}
 	}
 	data, exists, err := readNativeAgentHookFile(plan.Path)
 	if err != nil {
 		return plan, err
 	}
-	meta := piAgentHookMetadata{Format: "kata-pi", Version: 1, Scope: scope, Workspace: workspace, Executable: opts.Executable, Source: opts.Source, SourceSet: opts.SourceSet}
+	meta := extensionAgentHookMetadata{Format: host.format, Version: 1, Scope: scope, Workspace: workspace, Executable: opts.Executable, Source: opts.Source, SourceSet: opts.SourceSet}
 	if exists {
-		if bytes.HasPrefix(data, []byte(piAgentHookMetadataPrefix)) {
+		if bytes.HasPrefix(data, []byte(host.prefix)) {
 			plan.CurrentOwnedArtifact = true
 		}
-		previous, err := parsePiAgentHookMetadata(data)
+		previous, err := parseExtensionAgentHookMetadata(host, data)
 		if err != nil {
-			return plan, fmt.Errorf("preserving Pi extension %q: %w", plan.Path, err)
+			return plan, fmt.Errorf("preserving %s extension %q: %w", host.product, plan.Path, err)
 		}
 		if previous.Scope != scope || previous.Workspace != workspace {
-			return plan, fmt.Errorf("preserving Pi extension %q: generated scope or workspace differs", plan.Path)
+			return plan, fmt.Errorf("preserving %s extension %q: generated scope or workspace differs", host.product, plan.Path)
 		}
 		meta = previous
 		plan.CurrentContract = meta.Contract
@@ -134,7 +177,7 @@ func planPiAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgentHook
 		}
 		return plan, nil
 	}
-	change.Content, err = generatePiAgentHooks(meta)
+	change.Content, err = generateExtensionAgentHooks(host, meta)
 	if err != nil {
 		return plan, err
 	}
@@ -142,16 +185,16 @@ func planPiAgentHooks(opts nativeAgentHookOptions, remove bool) (nativeAgentHook
 	return plan, nil
 }
 
-func parsePiAgentHookMetadata(data []byte) (piAgentHookMetadata, error) {
-	var meta piAgentHookMetadata
+func parseExtensionAgentHookMetadata(host extensionAgentHookHost, data []byte) (extensionAgentHookMetadata, error) {
+	var meta extensionAgentHookMetadata
 	first, _, ok := bytes.Cut(data, []byte("\n"))
-	if !ok || !bytes.HasPrefix(first, []byte(piAgentHookMetadataPrefix)) {
-		return meta, fmt.Errorf("authored or unrecognized adapter; move it aside before installing; if PI_CODING_AGENT_DIR is shared by pi and omp, unset it for one harness")
+	if !ok || !bytes.HasPrefix(first, []byte(host.prefix)) {
+		return meta, fmt.Errorf("authored or unrecognized adapter; move it aside before installing%s", host.authoredHint)
 	}
-	if err := json.Unmarshal(bytes.TrimPrefix(first, []byte(piAgentHookMetadataPrefix)), &meta, json.RejectUnknownMembers(true)); err != nil {
+	if err := json.Unmarshal(bytes.TrimPrefix(first, []byte(host.prefix)), &meta, json.RejectUnknownMembers(true)); err != nil {
 		return meta, fmt.Errorf("invalid ownership metadata: %w", err)
 	}
-	if meta.Format != "kata-pi" || meta.Version != 1 || (meta.Scope != "user" && meta.Scope != "project") || meta.Executable == "" {
+	if meta.Format != host.format || meta.Version != 1 || (meta.Scope != "user" && meta.Scope != "project") || meta.Executable == "" {
 		return meta, fmt.Errorf("unrecognized generated adapter version or options")
 	}
 	if !nativeAgentHookCodeUnedited(data) {
@@ -160,12 +203,12 @@ func parsePiAgentHookMetadata(data []byte) (piAgentHookMetadata, error) {
 	return meta, nil
 }
 
-func generatePiAgentHooks(meta piAgentHookMetadata) ([]byte, error) {
+func generateExtensionAgentHooks(host extensionAgentHookHost, meta extensionAgentHookMetadata) ([]byte, error) {
 	options, err := json.Marshal(meta, nativeAgentHookOwnedJSONOptions)
 	if err != nil {
 		return nil, err
 	}
-	return sealNativeAgentHookCode([]byte(piAgentHookMetadataPrefix + string(options) + "\n" + "const options = " + string(options) + ";\n" + nativeAttentionHostGuardJS + piAgentHookJS)), nil
+	return sealNativeAgentHookCode([]byte(host.prefix + string(options) + "\n" + "const options = " + string(options) + ";\n" + nativeAttentionHostGuardJS + host.code)), nil
 }
 
 const piAgentHookJS = `import path from "node:path";

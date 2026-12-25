@@ -246,6 +246,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   comma split the name in two. Scripts that pass two people as `--actor a,b`
   must now use `--actor a --actor b`, and scripts that kept a name whole with
   `--actor '"Lee, Morgan"'` must drop the inner quotes.
+- `kata agent setup` now also detects oh-my-pi (`omp`) and OpenCode on PATH
+  and installs their Kata extensions. oh-my-pi gets a native extension that
+  adds the contract to the system prompt and tracks attention
+  (`kata agent-hook install omp`, `kata init --agent-hooks=omp`). `kata init`
+  names the agents it found when it suggests running setup. See
+  [Contract in every session](workflows/agents.md#contract-in-every-session).
 - Commands no longer do more than you asked when a word is misplaced or a shell
   variable is unset. `kata list closed`, `kata daemon stop other-profile`, and
   every other command that takes no arguments now exit 2 instead of ignoring the

@@ -120,7 +120,7 @@ KATA_SERVER selects a remote one) and act on the project bound to the
 current directory.
 
 Agent workflow (add --agent to each command):
-  kata agent setup                                      # connect Claude Code or Codex
+  kata agent setup                                      # connect Claude Code, Codex, oh-my-pi or OpenCode
   kata search "<one or two distinctive words>" --agent  # 1. reuse an existing issue first
   kata create "<title>" --body "<context>" --idempotency-key <stable-key> --agent
   kata claim <ref> --ttl 2h --agent                     # 2. take ownership; renew the same way, without --if-unowned

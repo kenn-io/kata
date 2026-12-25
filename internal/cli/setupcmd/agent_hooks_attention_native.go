@@ -134,7 +134,7 @@ func canonicalNativeAttentionTarget(name string) (string, error) {
 		name = "antigravity"
 	}
 	switch name {
-	case "claude", "codex", "gemini", "copilot", "cursor", "qwen", "hermes", "droid", "antigravity", "amp", "opencode", "pi", "openclaw", "kimi-code", "kimi", "muse", "grok", "zcode":
+	case "claude", "codex", "gemini", "copilot", "cursor", "qwen", "hermes", "droid", "antigravity", "amp", "opencode", "pi", "omp", "openclaw", "kimi-code", "kimi", "muse", "grok", "zcode":
 		return name, nil
 	}
 	return "", agentHookUsage(fmt.Sprintf("unknown harness %q", name))
