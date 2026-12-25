@@ -1,4 +1,4 @@
-package dbtest
+package projecttest
 
 import (
 	"encoding/json/jsontext"
@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
 )
 
 func checkProjectRelocation(t *testing.T, store db.Storage) error {
@@ -38,7 +39,7 @@ func checkProjectRelocation(t *testing.T, store db.Storage) error {
 	}
 	assert.Equal(t, "d4ex", targetCollision.ShortID)
 	assert.Equal(t, "d4ex", moving.ShortID)
-	peer, err := CreateFixtureIssue(ctx, store, source.ID, "linked peer", "mover", nil)
+	peer, err := dbtest.CreateFixtureIssue(ctx, store, source.ID, "linked peer", "mover", nil)
 	if err != nil {
 		return err
 	}
@@ -328,11 +329,11 @@ func checkProjectRelocation(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
-	collisionMoving, err := CreateFixtureIssue(ctx, store, collisionSource.ID, "collision moving", "mover", nil)
+	collisionMoving, err := dbtest.CreateFixtureIssue(ctx, store, collisionSource.ID, "collision moving", "mover", nil)
 	if err != nil {
 		return err
 	}
-	collisionTargetIssue, err := CreateFixtureIssue(ctx, store, collisionTarget.ID, "collision target", "mover", nil)
+	collisionTargetIssue, err := dbtest.CreateFixtureIssue(ctx, store, collisionTarget.ID, "collision target", "mover", nil)
 	if err != nil {
 		return err
 	}
@@ -407,7 +408,7 @@ func checkProjectRelocation(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
-	syncMoving, err := CreateFixtureIssue(ctx, store, syncMoveSource.ID, "sync-owned move", "mover", nil)
+	syncMoving, err := dbtest.CreateFixtureIssue(ctx, store, syncMoveSource.ID, "sync-owned move", "mover", nil)
 	if err != nil {
 		return err
 	}
@@ -512,7 +513,7 @@ func checkProjectMerge(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return fmt.Errorf("create merge source issue: %w", err)
 	}
-	sourcePeer, err := CreateFixtureIssue(ctx, store, source.ID, "source peer", "merger", nil)
+	sourcePeer, err := dbtest.CreateFixtureIssue(ctx, store, source.ID, "source peer", "merger", nil)
 	if err != nil {
 		return err
 	}
@@ -669,7 +670,7 @@ func checkProjectMerge(t *testing.T, store db.Storage) error {
 	require.Len(t, events, 8)
 	assert.Equal(t, "project.merged", events[len(events)-1].Type)
 	for _, event := range events {
-		if _, _, err := db.ValidateRemoteEventContentHash(RemoteEventFromStored(event)); err != nil {
+		if _, _, err := db.ValidateRemoteEventContentHash(dbtest.RemoteEventFromStored(event)); err != nil {
 			return fmt.Errorf("validate merged event %s for federation: %w", event.UID, err)
 		}
 	}
@@ -682,11 +683,11 @@ func checkProjectMerge(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
-	collisionSourceIssue, err := CreateFixtureIssue(ctx, store, collisionSource.ID, "source mapping", "merger", nil)
+	collisionSourceIssue, err := dbtest.CreateFixtureIssue(ctx, store, collisionSource.ID, "source mapping", "merger", nil)
 	if err != nil {
 		return err
 	}
-	collisionTargetIssue, err := CreateFixtureIssue(ctx, store, collisionTarget.ID, "target mapping", "merger", nil)
+	collisionTargetIssue, err := dbtest.CreateFixtureIssue(ctx, store, collisionTarget.ID, "target mapping", "merger", nil)
 	if err != nil {
 		return err
 	}
@@ -883,72 +884,72 @@ func checkActiveProjectionExports(t *testing.T, store db.Storage) error {
 	}
 
 	filter := db.ExportFilter{ProjectID: &project.ID}
-	meta, err := CollectExport(store.ExportMeta(ctx))
+	meta, err := dbtest.CollectExport(store.ExportMeta(ctx))
 	if err != nil {
 		return fmt.Errorf("export meta: %w", err)
 	}
 	assert.NotEmpty(t, meta)
-	projects, err := CollectExport(store.ExportProjects(ctx, filter))
+	projects, err := dbtest.CollectExport(store.ExportProjects(ctx, filter))
 	if err != nil {
 		return fmt.Errorf("export projects: %w", err)
 	}
 	require.Len(t, projects, 1)
 	assert.Equal(t, project.UID, projects[0].UID)
-	issues, err := CollectExport(store.ExportIssues(ctx, filter))
+	issues, err := dbtest.CollectExport(store.ExportIssues(ctx, filter))
 	if err != nil {
 		return fmt.Errorf("export issues: %w", err)
 	}
 	require.Len(t, issues, 1)
 	assert.Equal(t, issue.UID, issues[0].UID)
-	comments, err := CollectExport(store.ExportComments(ctx, filter))
+	comments, err := dbtest.CollectExport(store.ExportComments(ctx, filter))
 	if err != nil {
 		return fmt.Errorf("export comments: %w", err)
 	}
 	require.Len(t, comments, 1)
 	assert.Equal(t, comment.UID, comments[0].UID)
-	labels, err := CollectExport(store.ExportIssueLabels(ctx, filter))
+	labels, err := dbtest.CollectExport(store.ExportIssueLabels(ctx, filter))
 	if err != nil {
 		return fmt.Errorf("export labels: %w", err)
 	}
 	require.Len(t, labels, 1)
 	assert.Equal(t, "exported", labels[0].Label)
-	links, err := CollectExport(store.ExportLinks(ctx, filter))
+	links, err := dbtest.CollectExport(store.ExportLinks(ctx, filter))
 	if err != nil {
 		return fmt.Errorf("export links: %w", err)
 	}
 	assert.Empty(t, links)
-	aliases, err := CollectExport(store.ExportProjectAliases(ctx, filter))
+	aliases, err := dbtest.CollectExport(store.ExportProjectAliases(ctx, filter))
 	if err != nil {
 		return fmt.Errorf("export aliases: %w", err)
 	}
 	require.Len(t, aliases, 1)
 	assert.Equal(t, alias.ID, aliases[0].ID)
-	recurrences, err := CollectExport(store.ExportRecurrences(ctx, filter))
+	recurrences, err := dbtest.CollectExport(store.ExportRecurrences(ctx, filter))
 	if err != nil {
 		return fmt.Errorf("export recurrences: %w", err)
 	}
 	require.Len(t, recurrences, 1)
 	assert.Equal(t, recurrence.UID, recurrences[0].UID)
-	mappings, err := CollectExport(store.ExportImportMappings(ctx, filter))
+	mappings, err := dbtest.CollectExport(store.ExportImportMappings(ctx, filter))
 	if err != nil {
 		return fmt.Errorf("export mappings: %w", err)
 	}
 	require.Len(t, mappings, 1)
 	assert.Equal(t, mapping.ID, mappings[0].ID)
-	bindings, err := CollectExport(store.ExportIssueSyncBindings(ctx, filter))
+	bindings, err := dbtest.CollectExport(store.ExportIssueSyncBindings(ctx, filter))
 	if err != nil {
 		return fmt.Errorf("export sync bindings: %w", err)
 	}
 	require.Len(t, bindings, 1)
 	assert.Equal(t, binding.ID, bindings[0].ID)
 	assert.True(t, bindings[0].Enabled)
-	statuses, err := CollectExport(store.ExportIssueSyncStatus(ctx, filter))
+	statuses, err := dbtest.CollectExport(store.ExportIssueSyncStatus(ctx, filter))
 	if err != nil {
 		return fmt.Errorf("export sync status: %w", err)
 	}
 	require.Len(t, statuses, 1)
 	assert.Equal(t, binding.ID, statuses[0].BindingID)
-	events, err := CollectExport(store.ExportEvents(ctx, filter))
+	events, err := dbtest.CollectExport(store.ExportEvents(ctx, filter))
 	if err != nil {
 		return fmt.Errorf("export events: %w", err)
 	}
@@ -960,12 +961,12 @@ func checkActiveProjectionExports(t *testing.T, store db.Storage) error {
 	}
 
 	withDeleted := db.ExportFilter{ProjectID: &project.ID, IncludeDeleted: true}
-	issues, err = CollectExport(store.ExportIssues(ctx, withDeleted))
+	issues, err = dbtest.CollectExport(store.ExportIssues(ctx, withDeleted))
 	if err != nil {
 		return err
 	}
 	assert.Len(t, issues, 2)
-	links, err = CollectExport(store.ExportLinks(ctx, withDeleted))
+	links, err = dbtest.CollectExport(store.ExportLinks(ctx, withDeleted))
 	if err != nil {
 		return err
 	}
