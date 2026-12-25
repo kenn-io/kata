@@ -1,4 +1,4 @@
-package dbtest
+package projecttest
 
 import (
 	"testing"
