@@ -562,7 +562,8 @@ If other applications use the database, leave its name alone:
    exist. Run `chmod 700` on the folder and `chmod 600` on the copied files.
 
 To undo, stop the daemon, then restore its original DSN, with its original
-`client_encoding` or none, and start the previous Kata version.
+`client_encoding` or none, and start the previous Kata version. The old
+database does not have changes made after the export.
 
 ## Failure and rollback
 
