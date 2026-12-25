@@ -1,7 +1,7 @@
 ---
 title: Agent output format
 description: Reference Kata's compact, stable agent output format and its command-specific response contracts.
-last_edited: 2026-12-22
+last_edited: 2026-12-25
 ---
 
 # Agent output format
@@ -195,15 +195,14 @@ as opaque and pass the same filters on the next request. See the
 [CLI reference](cli.md) for the CLI flags and
 [HTTP listing](http-api.md#listing-issues) for the scan contract.
 
-In a search header, the field that accompanies `complete=false` tells you what
-to do next:
+When a search header says `complete=false`, check for a cursor:
 
-- `next_cursor=<cursor>`: more matches follow. Repeat the same query and
+- With `next_cursor=<cursor>`, more matches follow. Repeat the same query and
   filters with `--lexical --cursor <cursor>`.
-- `reason=unstable-order`: ranked results that may omit matches and have no next
+- Without a cursor, the results are ranked, may omit matches, and have no next
   page. If `count` equals `--limit`, raise it to see more, up to 200 matches by
-  words and 200 by meaning. To page through every issue on this daemon with all
-  the query words, use `--lexical`, which does not match by meaning.
+  words and 200 by meaning. To page through every issue in this project that has
+  all the query words, use `--lexical`, which does not match by meaning.
 
 When a read matches nothing, Kata emits the header with `count=0` and no rows:
 
@@ -267,14 +266,13 @@ contributing FTS column names, and add `semantic` to that list when the vector
 leg matched the row:
 
 ```text
-OK search count=1 query="login safari" mode=hybrid complete=false reason=unstable-order
-- issue=abc4 score=0.03 status=open matched=semantic,title title="Login callback double-submits on Safari" owner=agent-a priority=1 revision=4 excerpt="The callback can submit twice after the auth redirect." relative=1.00
+OK search count=1 query="login safari" mode=hybrid complete=false
+- issue=abc4 score=0.0328 status=open matched=semantic,title title="Login callback double-submits on Safari" owner=agent-a priority=1 revision=4 excerpt="The callback can submit twice after the auth redirect."
 ```
 
-Hybrid rows end with `relative=`, the row's score divided by the first hit's
-score. Use it to compare hits whose rounded `score=` values are equal:
-`relative=0.98` means 98% of the first hit's score. It is not the probability of
-a match. Semantic and lexical rows omit it.
+Hybrid and semantic scores have four decimals, because they often differ only in
+the third or fourth. Compare them within one result page. A score is not the
+probability of a match.
 
 Search rows append owner, priority, revision, and a body excerpt when present.
 The body `excerpt` is at most 160 characters and centers the first query match when
