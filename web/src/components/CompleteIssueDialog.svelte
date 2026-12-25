@@ -195,7 +195,7 @@
   const missing = $derived(pending || disabled || alreadyClosed ? undefined : missingReason())
   const shownError = $derived(
     alreadyClosed
-      ? "This task was already completed. Copy your note before closing this form."
+      ? 'This task was already completed. Copy your note before closing this form.'
       : error,
   )
 
