@@ -9,6 +9,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Open more than six Kata tabs over plain HTTP. In Chromium, a seventh tab used to
+  stay blank, and the others stopped loading tasks. A hidden tab now pauses live
+  updates and catches up when you show it. Each visible window still uses one of
+  the connections, commonly six, that a browser allows per address over HTTP/1.1.
+- See how to upgrade your database after you update kata. If the default database
+  still needs upgrading, `kata daemon status` now says to run
+  `kata daemon restart`, or gives the steps for PostgreSQL or a service manager.
+  For that database, it used to say only to use a compatible binary.
 - Know when your completion note wasn't saved. If someone else closed the task
   first, `kata close` now says the message and evidence weren't saved and how to
   keep the message as a comment. The **V** form in `kata tui` stays open with your
@@ -51,7 +59,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
   [Database selection](reference/configuration.md#database-selection).
 - Reach a running daemon when `KATA_HOME` is a link to its real folder.
   `kata daemon status` used to say the daemon was stopped, and
-  `kata daemon start` failed because the database was in use.
+  `kata daemon start` failed because the database was in use. Apps that connect
+  to Kata still find the daemon.
 
     **Before you upgrade**, check whether this applies to you. The daemon's
     storage ID, which names its folder under `<KATA_HOME>/runtime/`, changes if
@@ -60,8 +69,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
     differently from the name on disk, such as in different letter case. If so:
 
     1. Run `kata daemon diagnose --json` and note `storage_id`.
-    2. Stop the daemon with `kata daemon stop`. The new version can't find a
-       daemon that the old version started.
+    2. Stop the daemon with `kata daemon stop`. The new version's `kata`
+       commands can't find a daemon that the old version started.
     3. If `dsn` starts with `~/` or `sqlite://~/`, look for a folder literally
        named `~` in the folder the daemon was started from. Older versions put
        the database there, so both `~/kata.db` and `sqlite://~/kata.db` opened

@@ -30,19 +30,51 @@ describe('IssueLinks', () => {
       title: 'Shared task',
       status: 'open',
     }
-    renderLinks({
-      onEditIssue,
-      searchReferences: vi.fn(async () => (query === 'Shared' ? [result] : [])),
-    })
+    const searchReferences = vi.fn(async () => (query === 'Shared' ? [result] : []))
+    renderLinks({ onEditIssue, searchReferences })
     await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     await fireEvent.click(screen.getByRole('button', { name: 'Search tasks: Find task' }))
     await fireEvent.input(screen.getByPlaceholderText('Search tasks'), { target: { value: query } })
     await fireEvent.mouseDown(await screen.findByRole('option', { name: option }))
+    expect(searchReferences).toHaveBeenCalledWith(query, 'project-a')
     await waitFor(() =>
       expect(onEditIssue).toHaveBeenCalledWith('issue-selected', {
         links_delta: { add_related: [ref] },
       }),
     )
+  })
+
+  it('shows loading, then a failure with a retry, instead of earlier choices', async () => {
+    const result = {
+      uid: 'peer',
+      qualified_id: 'example-workspace#shared-1',
+      title: 'Shared task',
+    }
+    let fail: (reason: Error) => void = () => {}
+    const searchReferences = vi.fn(async (query: string) => (query === 'Shared' ? [result] : []))
+    const onEditIssue = vi.fn(async () => true)
+    renderLinks({ searchReferences, onEditIssue })
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Search tasks: Find task' }))
+    const input = screen.getByPlaceholderText('Search tasks')
+    await fireEvent.input(input, { target: { value: 'Shared' } })
+    await screen.findByRole('option', { name: /Shared task/ })
+
+    searchReferences.mockImplementationOnce(
+      () => new Promise((_resolve, reject) => (fail = reject)),
+    )
+    await fireEvent.input(input, { target: { value: 'broken' } })
+    await screen.findByText('Loading…')
+    expect(screen.queryByRole('option', { name: /Shared task/ })).toBeNull()
+
+    fail(new Error('task search failed'))
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not search tasks.')
+    expect(screen.queryByText('No matches')).toBeNull()
+
+    await fireEvent.mouseDown(screen.getByRole('option', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(searchReferences).toHaveBeenLastCalledWith('broken', 'project-a')
+    expect(onEditIssue).not.toHaveBeenCalled()
   })
 
   it('navigates resolved peers by their stable identity', async () => {

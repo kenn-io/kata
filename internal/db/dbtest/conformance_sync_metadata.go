@@ -300,7 +300,7 @@ func checkIssueSyncLifecycleProvider(t *testing.T, store db.Storage, provider st
 func checkMetadataAndAtomicEdit(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
-	fixture, err := createIssueFixture(ctx, store, "metadata-atomic", "original", "author", nil)
+	fixture, err := CreateIssueFixture(ctx, store, "metadata-atomic", "original", "author", nil)
 	if err != nil {
 		return err
 	}
@@ -755,7 +755,7 @@ func checkMetadataAndAtomicEdit(t *testing.T, store db.Storage) error {
 func checkImportMappings(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
-	fixture, err := createIssueFixture(ctx, store, "mapping-project", "mapped issue", "importer", nil)
+	fixture, err := CreateIssueFixture(ctx, store, "mapping-project", "mapped issue", "importer", nil)
 	if err != nil {
 		return err
 	}

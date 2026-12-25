@@ -12,7 +12,7 @@
       "name": "@kenn-io/kata-ui",
       "version": "0.1.0",
       "dependencies": {
-        "@kenn-io/kit-ui": "github:kenn-io/kit-ui#6d35f77b7dd1f0eeba6f4810b698ce0048b8ff9c",
+        "@kenn-io/kit-ui": "github:kenn-io/kit-ui#ad72577cd463312edd8c454238b59b36c5aab7a6",
       },
       "devDependencies": {
         "@eslint/js": "9.39.2",
@@ -40,7 +40,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@kenn-io/kata-ui": "workspace:*",
-        "@kenn-io/kit-ui": "github:kenn-io/kit-ui#6d35f77b7dd1f0eeba6f4810b698ce0048b8ff9c",
+        "@kenn-io/kit-ui": "github:kenn-io/kit-ui#ad72577cd463312edd8c454238b59b36c5aab7a6",
         "@lucide/svelte": "1.21.0",
         "@xyflow/svelte": "1.6.1",
         "elkjs": "0.11.1",
@@ -227,7 +227,7 @@
 
     "@kenn-io/kata-web": ["@kenn-io/kata-web@workspace:web"],
 
-    "@kenn-io/kit-ui": ["@kenn-io/kit-ui@github:kenn-io/kit-ui#6d35f77", { "dependencies": { "github-slugger": "^2.0.0" }, "peerDependencies": { "@lucide/svelte": ">=1.0.0", "@pierre/diffs": "^1.6.0", "@playwright/test": ">=1.45.0", "@videojs/html": "^10.1.0", "dompurify": "^3.2.0", "marked": "^18.0.0", "mermaid": "12.3.0", "shiki": "^4.0.0", "svelte": "^5.29.0" }, "optionalPeers": ["@pierre/diffs", "@playwright/test", "mermaid"], "bin": { "kit-ui-check": "./bin/kit-ui-check.mjs" } }, "kenn-io-kit-ui-6d35f77", "sha512-a5XgtZLTspuUaPFdk8JPeF6/Sr3nZgJ0ucDrUA/PFwmevDHAEHbPYlkl74Eaim+F4pkeVp03ctW+X6KRKbZ4sw=="],
+    "@kenn-io/kit-ui": ["@kenn-io/kit-ui@github:kenn-io/kit-ui#ad72577", { "dependencies": { "github-slugger": "^2.0.0" }, "peerDependencies": { "@lucide/svelte": ">=1.0.0", "@pierre/diffs": "^1.6.0", "@playwright/test": ">=1.45.0", "@videojs/html": "^10.1.0", "dompurify": "^3.2.0", "marked": "^18.0.0", "mermaid": "12.3.0", "shiki": "^4.0.0", "svelte": "^5.29.0" }, "optionalPeers": ["@pierre/diffs", "@playwright/test", "mermaid"], "bin": { "kit-ui-check": "./bin/kit-ui-check.mjs" } }, "kenn-io-kit-ui-ad72577", "sha512-PZ3B4LF2LPL/k02W3hScHv2ECO6kg56Siw06WNboNcByXfH682eqU+TWHmuo5BI3my1GiZosec7xMHFKvKSrPw=="],
 
     "@lit-labs/ssr-dom-shim": ["@lit-labs/ssr-dom-shim@1.6.0", "", {}, "sha512-VHb0ALPMTlgKjM6yIxxoQNnpKyUKLD04VzeQdsiXkMqkvYlAHxq9glGLmgbb889/1GsohSOAjvQYoiBppXFqrQ=="],
 

@@ -46,6 +46,10 @@ if errors.Is(err, client.ErrDaemonUnavailable) {
    profile.
 4. The running default local daemon.
 
+Only `Discover` also finds a local daemon from before Kata followed links, one
+that an older Kata started with `KATA_HOME` or the database path reached through
+a link. `kata daemon locate` and other `kata` commands don't find it.
+
 The bearer token comes from the selected source, as it does in the CLI.
 The default local daemon uses `KATA_AUTH_TOKEN`, then the current home's
 `[auth].token`. A pinned local profile uses its own auth configuration, and its

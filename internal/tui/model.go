@@ -14,6 +14,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/textsafe"
 	"go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kit/tui/splitlayout"
 )
@@ -444,7 +445,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	previousConn, previousScope := m.connGen, m.scopeGen
 	m.detail.footer = m.detailFooter()
 	next, cmd := m.update(msg)
-	m = next.(Model).syncDaemonSearch()
+	m = next.(Model).syncDaemonSearch().followPickedSuggestion()
 	m.cancelOrphanedTransfer()
 	m.detail.footer = m.detailFooter()
 	if m.detail.attachmentsEnabled != m.attachmentsEnabled {
@@ -595,6 +596,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, toastExpireCmd(toastNoBindingTTL)
 		}
+		// Rows sort by latest activity, so remember the highlighted project
+		// before the new data moves it.
+		highlightedID, _, highlighted := m.selectedProjectsViewProject()
 		if pl.projects != nil {
 			m.projectsByID = pl.projects
 		}
@@ -613,16 +617,11 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// flag.
 			m.projectsStale = false
 		}
-		// A shrinking refetch (e.g. archive on another client) may leave
-		// m.projectsCursor past the end of the row list. Clamp here so
-		// Enter on the visually-highlighted row doesn't no-op against an
-		// out-of-range cursor in applyProjectsViewSelection.
-		rowCount := len(projectsRows(m.projectsByID, m.projectIdentByID, m.projectStats))
-		if m.projectsCursor >= rowCount {
-			m.projectsCursor = rowCount - 1
-		}
-		if m.projectsCursor < 0 {
-			m.projectsCursor = 0
+		// A project that is gone (e.g. archived on another client) puts the
+		// highlight on "All projects", so Enter can't open its neighbor.
+		if highlighted {
+			rows := projectsRows(m.projectsByID, m.projectIdentByID, m.projectStats)
+			m.projectsCursor = cursorForScope(rows, scope{projectID: highlightedID})
 		}
 		return m, nil
 	}
@@ -1753,31 +1752,49 @@ func (m Model) followHighlightedIssueIfNeeded(prior tea.Cmd) (Model, tea.Cmd) {
 // input layer signals "handled" for ↑/↓/⇥ but doesn't have the
 // suggestion list in scope; this is where the wrap + completion run.
 func (m Model) applyLabelPromptKey(msg tea.KeyPressMsg) Model {
-	all := m.suggestionsForPrompt(m.input)
-	buf := ""
-	if f := m.input.activeField(); f != nil {
-		buf = f.value()
-	}
-	visible := filterSuggestions(all, buf)
+	key := msg.String()
+	visible := filterSuggestions(m.suggestionsForPrompt(m.input), m.activeBuffer())
 	n := len(visible)
-	if n > 0 {
-		m.input.suggestHighlight = ((m.input.suggestHighlight % n) + n) % n
-	} else {
+	if n == 0 {
 		m.input.suggestHighlight = 0
+		return m
 	}
-	if msg.String() == "tab" && n > 0 {
-		picked := visible[m.input.suggestHighlight].Label
-		if f := m.input.activeField(); f != nil {
-			f.setValue(picked)
-			// SetCursor takes a rune index (clamped against the
-			// bubbles textinput's internal []rune buffer); use
-			// utf8.RuneCountInString so multi-byte labels position
-			// the cursor at the end visually rather than past it.
-			f.input.SetCursor(utf8.RuneCountInString(picked))
-			m.input.fields[m.input.active] = *f
-		}
+	m.input.suggestHighlight = ((m.input.suggestHighlight % n) + n) % n
+	picked := visible[m.input.suggestHighlight].Label
+	if key == "up" || key == "down" {
+		m.input.suggestPicked = picked
+	} else if f := m.input.activeField(); key == "tab" && f != nil {
+		f.setValue(picked)
+		// SetCursor takes a rune index (clamped against the
+		// bubbles textinput's internal []rune buffer); use
+		// utf8.RuneCountInString so multi-byte labels position
+		// the cursor at the end visually rather than past it.
+		f.input.SetCursor(utf8.RuneCountInString(picked))
+		m.input.fields[m.input.active] = *f
+		m.input.suggestPicked = ""
 	}
 	return m
+}
+
+// followPickedSuggestion moves the highlight back to the picked label
+// after an update reorders the menu.
+func (m Model) followPickedSuggestion() Model {
+	if i := m.pickedSuggestionRow(); i >= 0 {
+		m.input.suggestHighlight = i
+	}
+	return m
+}
+
+// pickedSuggestionRow is the menu row of the picked label, or -1 when
+// nothing is picked or the menu no longer lists it.
+func (m Model) pickedSuggestionRow() int {
+	if m.input.suggestPicked == "" {
+		return -1
+	}
+	visible := filterSuggestions(m.suggestionsForPrompt(m.input), m.activeBuffer())
+	return slices.IndexFunc(visible, func(lc LabelCount) bool {
+		return lc.Label == m.input.suggestPicked
+	})
 }
 
 // suggestionsForPrompt returns the suggestion source for an open
@@ -2166,6 +2183,13 @@ func (m Model) commitInput() (Model, tea.Cmd) {
 		return m.commitFormInput(kind)
 	}
 	trimmed := strings.TrimSpace(rawBuf)
+	if picked := m.input.suggestPicked; picked != "" {
+		if m.pickedSuggestionRow() < 0 {
+			m.input.err = textsafe.Line(picked) + " is no longer listed"
+			return m, nil
+		}
+		trimmed = picked
+	}
 	if kind.isPanelPrompt() && trimmed != "" {
 		if isAttachmentPrompt(kind) {
 			return m.commitAttachmentPrompt(trimmed)
@@ -3014,9 +3038,9 @@ func cacheKeysEqual(a, b cacheKey) bool {
 // always re-arms the SSE bridge so the next frame is awaited.
 //
 // Affects-view: in single-project scope an event is interesting only
-// when it carries our projectID; in all-projects scope every event is
-// interesting. Cross-project (projectID == 0) events fall through as
-// "ignore" so an unscoped daemon push cannot churn an unrelated view.
+// when it carries our projectID or is a move; in all-projects scope every
+// event is interesting. Cross-project (projectID == 0) events fall through
+// as "ignore" so an unscoped daemon push cannot churn an unrelated view.
 //
 // Label-cache invalidation runs alongside the list/detail refetch
 // path: a label add/remove on the daemon side may have changed the
@@ -3102,7 +3126,9 @@ func (m Model) eventAffectsView(msg eventReceivedMsg) bool {
 	if m.scope.allProjects {
 		return true
 	}
-	return msg.projectID == m.scope.projectID
+	// A move is recorded under its destination, so an issue leaving the
+	// scoped project arrives with another projectID.
+	return msg.projectID == m.scope.projectID || msg.eventType == "issue.moved"
 }
 
 // maybeRefetchOpenDetail dispatches the four detail fetches (issue +

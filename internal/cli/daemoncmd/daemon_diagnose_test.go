@@ -587,16 +587,19 @@ func serveProfileVersion(t *testing.T, home, uid, v string) string {
 func olderProfile(t *testing.T) (string, string) {
 	t.Helper()
 	home, _, uid, _ := realdaemon.StoppedProfileCLI(t)
-	path := filepath.Join(home, "kata.db")
+	setSQLiteSchemaVersion(t, filepath.Join(home, "kata.db"), db.CurrentSchemaVersion()-1)
+	return home, uid
+}
+
+func setSQLiteSchemaVersion(t *testing.T, path string, version int) {
+	t.Helper()
 	store, err := sqlitestore.Open(t.Context(), path)
 	require.NoError(t, err)
 	_, err = store.ExecContext(t.Context(), "PRAGMA journal_mode=WAL")
 	require.NoError(t, err)
-	older := db.CurrentSchemaVersion() - 1
-	_, err = store.ExecContext(t.Context(), "UPDATE meta SET value=? WHERE key='schema_version'", fmt.Sprint(older))
+	_, err = store.ExecContext(t.Context(), "UPDATE meta SET value=? WHERE key='schema_version'", fmt.Sprint(version))
 	require.NoError(t, err)
 	require.NoError(t, store.Close())
-	return home, uid
 }
 
 func TestDaemonDiagnoseOlderProfileSocketAdviceAfterTimeout(t *testing.T) {
@@ -1265,4 +1268,17 @@ func TestDaemonDiagnoseGitAliasWithoutProjectFile(t *testing.T) {
 	require.NoError(t, err)
 	assertDiagnosticState(t, out, "stopped_local_profile")
 	assert.NoFileExists(t, ".kata.toml")
+}
+
+func TestDaemonStatusCurrentHomeOlderSchemaSaysRestart(t *testing.T) {
+	home := clitest.DeploymentHome(t)
+	t.Chdir(t.TempDir())
+	setSQLiteSchemaVersion(t, filepath.Join(home, "kata.db"), db.CurrentSchemaVersion()-1)
+	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status")
+	require.ErrorContains(t, err, "version_mismatch: your database still has the schema of an older kata version; to upgrade it, run kata daemon restart with this binary; if a service manager runs this daemon, use it to restart the daemon instead; if the restart fails, see https://katatracker.com/docs/operations/backup-restore/#slow-or-interrupted-upgrade-startup")
+
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = 'systemd'\n"), 0600))
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status")
+	require.ErrorContains(t, err, "stop the systemd socket and service units")
+	assert.NotContains(t, err.Error(), "kata daemon restart")
 }

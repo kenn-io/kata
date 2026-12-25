@@ -19,4 +19,23 @@ describe('searchTaskReferences', () => {
     await expect(searchTaskReferences('abc123', () => stale, 'project-a')).resolves.toEqual([])
     expect(readUIReferences).not.toHaveBeenCalled()
   })
+
+  it('keeps the text matches when the named task is deleted during the search', async () => {
+    vi.mocked(resolveUIIssueReference).mockResolvedValue({
+      status: 200,
+      data: { issue: { uid: 'deleted' } },
+    } as Awaited<ReturnType<typeof resolveUIIssueReference>>)
+    vi.mocked(readUIReferences).mockImplementation(
+      async (params) =>
+        (params?.issue_uid
+          ? { status: 404 }
+          : { status: 200, data: { issues: [{ uid: 'match' }] } }) as Awaited<
+          ReturnType<typeof readUIReferences>
+        >,
+    )
+
+    await expect(searchTaskReferences('abc123', () => false, 'project-a')).resolves.toEqual([
+      { uid: 'match' },
+    ])
+  })
 })

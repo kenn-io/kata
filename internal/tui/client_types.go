@@ -300,14 +300,16 @@ type CreateIssueBody struct {
 	IdempotencyKey string                  `json:"-"`
 }
 
-// LinkBody is the request projection for POST /links. ToRef accepts any
-// shape the daemon's resolver understands (short_id, qualified, or
-// 26-char ULID).
+// LinkBody describes a link to add. ToRef accepts any shape the daemon's
+// resolver understands (short_id, qualified, or 26-char ULID).
 type LinkBody struct {
 	Type  string `json:"type"`
 	ToRef string `json:"to_ref"`
 	// Replace swaps an existing parent (type=parent only).
 	Replace bool `json:"replace,omitempty"`
+	// Incoming points the link from ToRef to the issue, so ToRef blocks it
+	// (type=blocks only).
+	Incoming bool `json:"-"`
 	// IfMatchRevision refuses the write if the issue has since changed.
 	IfMatchRevision int64 `json:"-"`
 }

@@ -3270,6 +3270,68 @@ describe('App', () => {
     expect(screen.getByText('3 to sync')).not.toBeNull()
   })
 
+  it('holds the live event stream only while the tab is visible', async () => {
+    vi.useFakeTimers()
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+    history.replaceState(null, '', '/kata?view=all-open#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const streams: Request[] = []
+    let openStream: ((response: Response) => void) | undefined
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const request = requestOf(input, init)
+        const path = new URL(request.url).pathname
+        if (path === '/api/v1/events/stream') {
+          streams.push(request)
+          if (streams.length === 1) return new Response('', { status: 503 })
+          return new Promise<Response>((resolve) => {
+            openStream = resolve
+          })
+        }
+        if (path === '/api/v1/ui/telemetry') return telemetryAccepted()
+        if (path === '/api/v1/ui/daemons') return Response.json(daemonRoster())
+        if (path.endsWith('/references'))
+          return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+        const result = snapshot()
+        result.capabilities.updates = 'sse'
+        return Response.json(result, { headers: { ETag: '"snapshot"' } })
+      }),
+    )
+    const setHidden = async (value: boolean) => {
+      hidden.mockReturnValue(value)
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(0)
+      await tick()
+    }
+    render(App)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(streams).toHaveLength(0)
+
+    await setHidden(false)
+    expect(streams).toHaveLength(1)
+    expect(screen.queryByText('Reconnecting…')).not.toBeNull()
+
+    await setHidden(true)
+    await setHidden(false)
+    expect(streams).toHaveLength(2)
+    expect(screen.queryByText('Reconnecting…')).not.toBeNull()
+
+    openStream?.(
+      new Response(new ReadableStream(), { headers: { 'Content-Type': 'text/event-stream' } }),
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    await tick()
+    expect(screen.queryByText('Reconnecting…')).toBeNull()
+    expect(streams[1]?.signal.aborted).toBe(false)
+
+    await setHidden(true)
+    expect(streams[1]?.signal.aborted).toBe(true)
+  })
+
   it('refreshes credential metadata periodically only while the page is visible', async () => {
     vi.useFakeTimers()
     history.replaceState(null, '', '/kata?view=credentials#direct=1')
@@ -7280,6 +7342,7 @@ describe('App', () => {
     const projects = new Set<string | null>()
     const limits = new Set<string | null>()
     const queries = new Set<string | null>()
+    const scopes = new Set<string | null>()
     stubShortLink(
       (target) => {
         const ref = target.searchParams.get('ref') ?? ''
@@ -7292,6 +7355,7 @@ describe('App', () => {
       snapshot(),
       (target) => {
         limits.add(target.searchParams.get('limit'))
+        scopes.add(target.searchParams.get('project_uid'))
         if (target.searchParams.get('issue_uid') === uid)
           return Response.json(match('bbbb', 'Login fails on retry', 'closed'))
         const q = target.searchParams.get('q')
@@ -7334,12 +7398,14 @@ describe('App', () => {
     expect([...projects]).toEqual(['01J00000000000000000000002'])
     expect([...limits]).toEqual(['200'])
 
-    // Link search keeps the short list.
+    // Link search lists the open task's project first too.
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     limits.clear()
+    scopes.clear()
     await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     await fireEvent.click(screen.getByRole('button', { name: 'Search tasks: Find task' }))
-    await waitFor(() => expect([...limits]).toEqual(['20']))
+    await waitFor(() => expect([...scopes]).toEqual(['01J00000000000000000000002', null]))
+    expect([...limits]).toEqual(['200'])
   })
 
   it("lists the closing task's project first, and open tasks before closed ones", async () => {

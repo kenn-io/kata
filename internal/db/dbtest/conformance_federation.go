@@ -721,24 +721,24 @@ func checkFederationControlLifecycle(t *testing.T, store db.Storage) error {
 	}
 	assert.Zero(t, noBindingQuarantine.ID)
 
-	bindingExports, err := collectExport(store.ExportFederationBindings(ctx, db.ExportFilter{ProjectID: &spoke.ID}))
+	bindingExports, err := CollectExport(store.ExportFederationBindings(ctx, db.ExportFilter{ProjectID: &spoke.ID}))
 	if err != nil {
 		return err
 	}
 	require.Len(t, bindingExports, 1)
 	assert.True(t, bindingExports[0].AllowInsecure)
 	assert.True(t, bindingExports[0].PushEnabled)
-	statusExports, err := collectExport(store.ExportFederationSyncStatus(ctx, db.ExportFilter{ProjectID: &spoke.ID}))
+	statusExports, err := CollectExport(store.ExportFederationSyncStatus(ctx, db.ExportFilter{ProjectID: &spoke.ID}))
 	if err != nil {
 		return err
 	}
 	require.Len(t, statusExports, 1)
-	quarantineExports, err := collectExport(store.ExportFederationQuarantine(ctx, db.ExportFilter{ProjectID: &spoke.ID}))
+	quarantineExports, err := CollectExport(store.ExportFederationQuarantine(ctx, db.ExportFilter{ProjectID: &spoke.ID}))
 	if err != nil {
 		return err
 	}
 	assert.Len(t, quarantineExports, 3)
-	enrollmentExports, err := collectExport(store.ExportFederationEnrollments(ctx, db.ExportFilter{ProjectID: &hub.ID}))
+	enrollmentExports, err := CollectExport(store.ExportFederationEnrollments(ctx, db.ExportFilter{ProjectID: &hub.ID}))
 	if err != nil {
 		return err
 	}
@@ -1169,11 +1169,11 @@ func checkFederationEventTransport(t *testing.T, store db.Storage, backend Backe
 	require.NoError(t, json.Unmarshal([]byte(commented.Payload), &localCommentPayload))
 	assert.Equal(t, "reviewer-7", localCommentPayload.Teammate)
 
-	remote := newRemoteEvent(t, project, &issue.UID, "issue.updated", "remote-agent",
+	remote := NewRemoteEvent(t, project, &issue.UID, "issue.updated", "remote-agent",
 		"01HZNQ7VFPK1XGD8R5MABCD4EF", 100,
 		jsontext.Value(`{"title":"remote title","updated_at":"2026-05-23T12:00:00.000Z"}`))
 	remote.ProjectName = "remote-project-name"
-	remote.ContentHash = remoteEventHash(t, remote)
+	remote.ContentHash = RemoteEventHash(t, remote)
 	inserted, err := store.InsertRemoteEvent(ctx, project.ID, remote)
 	if err != nil {
 		return fmt.Errorf("insert remote event: %w", err)
@@ -1203,11 +1203,11 @@ func checkFederationEventTransport(t *testing.T, store db.Storage, backend Backe
 	assert.False(t, inserted)
 	conflict := remote
 	conflict.Actor = "different-remote-agent"
-	conflict.ContentHash = remoteEventHash(t, conflict)
+	conflict.ContentHash = RemoteEventHash(t, conflict)
 	inserted, err = store.InsertRemoteEvent(ctx, project.ID, conflict)
 	assert.False(t, inserted)
 	assert.ErrorIs(t, err, db.ErrRemoteEventConflict)
-	badHash := newRemoteEvent(t, project, &issue.UID, "issue.updated", "remote-agent",
+	badHash := NewRemoteEvent(t, project, &issue.UID, "issue.updated", "remote-agent",
 		remote.OriginInstanceUID, 101, jsontext.Value(`{"title":"bad hash"}`))
 	badHash.ContentHash = strings.Repeat("0", 64)
 	inserted, err = store.InsertRemoteEvent(ctx, project.ID, badHash)
@@ -1276,7 +1276,7 @@ func checkFederationEventTransport(t *testing.T, store db.Storage, backend Backe
 	require.NoError(t, json.Unmarshal([]byte(boundEvent.Payload), &commentPayload))
 	assert.Equal(t, "bound-agent", commentPayload.Author)
 	assert.Equal(t, "reviewer-7", commentPayload.Teammate)
-	if _, _, err := db.ValidateRemoteEventContentHash(remoteEventFromStored(boundEvent)); err != nil {
+	if _, _, err := db.ValidateRemoteEventContentHash(RemoteEventFromStored(boundEvent)); err != nil {
 		return fmt.Errorf("bound local event content hash: %w", err)
 	}
 	pending, err = store.PendingFederationPushEvents(ctx, project.ID, store.InstanceUID(), commented.ID, 10)
@@ -1300,8 +1300,8 @@ func checkFederationEventTransport(t *testing.T, store db.Storage, backend Backe
 	ingested, err := hubStore.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: hubProject.ID, SpokeInstanceUID: store.InstanceUID(), BoundActor: "bound-agent",
 		Events: []db.FederationIngestEvent{
-			{SourceEventID: boundCreated.ID, Event: remoteEventFromStored(boundCreated)},
-			{SourceEventID: boundEvent.ID, Event: remoteEventFromStored(boundEvent)},
+			{SourceEventID: boundCreated.ID, Event: RemoteEventFromStored(boundCreated)},
+			{SourceEventID: boundEvent.ID, Event: RemoteEventFromStored(boundEvent)},
 		},
 	})
 	if err != nil {
@@ -1379,7 +1379,7 @@ func checkFederationEventTransport(t *testing.T, store db.Storage, backend Backe
 	require.Len(t, atomicResult.Events, 1)
 	assert.Equal(t, "bound-agent", atomicResult.Events[0].Actor)
 
-	localEcho := remoteEventFromStored(created)
+	localEcho := RemoteEventFromStored(created)
 	found, err := store.ReconcileLocalFederationEcho(ctx, project.ID, localEcho)
 	if err != nil {
 		return err
@@ -1387,11 +1387,11 @@ func checkFederationEventTransport(t *testing.T, store db.Storage, backend Backe
 	assert.True(t, found)
 	conflictingEcho := localEcho
 	conflictingEcho.Actor = "unexpected-actor"
-	conflictingEcho.ContentHash = remoteEventHash(t, conflictingEcho)
+	conflictingEcho.ContentHash = RemoteEventHash(t, conflictingEcho)
 	found, err = store.ReconcileLocalFederationEcho(ctx, project.ID, conflictingEcho)
 	assert.True(t, found)
 	assert.ErrorIs(t, err, db.ErrRemoteEventConflict)
-	missingEcho := newRemoteEvent(t, project, &issue.UID, "issue.updated", "local-agent",
+	missingEcho := NewRemoteEvent(t, project, &issue.UID, "issue.updated", "local-agent",
 		store.InstanceUID(), 102, jsontext.Value(`{"title":"missing"}`))
 	found, err = store.ReconcileLocalFederationEcho(ctx, project.ID, missingEcho)
 	if err != nil {
@@ -1401,7 +1401,8 @@ func checkFederationEventTransport(t *testing.T, store db.Storage, backend Backe
 	return nil
 }
 
-func newRemoteEvent(
+// NewRemoteEvent returns a valid event as another instance sends it.
+func NewRemoteEvent(
 	t *testing.T,
 	project db.Project,
 	issueUID *string,
@@ -1420,11 +1421,12 @@ func newRemoteEvent(
 		Type: eventType, Actor: actor, HLCPhysicalMS: physicalMS, HLCCounter: 2,
 		Payload: payload, CreatedAt: time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC),
 	}
-	event.ContentHash = remoteEventHash(t, event)
+	event.ContentHash = RemoteEventHash(t, event)
 	return event
 }
 
-func remoteEventFromStored(event db.Event) db.RemoteEvent {
+// RemoteEventFromStored returns a stored event as another instance sends it.
+func RemoteEventFromStored(event db.Event) db.RemoteEvent {
 	return db.RemoteEvent{
 		EventUID: event.UID, OriginInstanceUID: event.OriginInstanceUID,
 		ProjectUID: event.ProjectUID, ProjectName: event.ProjectName,
@@ -1435,7 +1437,8 @@ func remoteEventFromStored(event db.Event) db.RemoteEvent {
 	}
 }
 
-func remoteEventHash(t *testing.T, event db.RemoteEvent) string {
+// RemoteEventHash returns the content hash of the event.
+func RemoteEventHash(t *testing.T, event db.RemoteEvent) string {
 	t.Helper()
 	hash, err := db.EventContentHash(db.EventHashInput{
 		UID: event.EventUID, OriginInstanceUID: event.OriginInstanceUID,
@@ -1876,7 +1879,7 @@ func checkFederationProjectionLifecycle(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
-	projectEvent := newRemoteEvent(t, spoke, nil, "project.federation_enabled", "remote-agent",
+	projectEvent := NewRemoteEvent(t, spoke, nil, "project.federation_enabled", "remote-agent",
 		"01HZNQ7VFPK1XGD8R5MABCD4EF", 200,
 		jsontext.Value(`{"project_uid":"`+spoke.UID+`","project_name":"remote-project","metadata":{"tier":"shared"}}`))
 	inserted, err := store.InsertRemoteEvent(ctx, spoke.ID, projectEvent)
@@ -1897,7 +1900,7 @@ func checkFederationProjectionLifecycle(t *testing.T, store db.Storage) error {
 		return err
 	}
 	snapshotPayload := IssueDocument(t, remoteIssueUID, jsontext.Value(`{"uid":"`+remoteIssueUID+`","title":"remote issue","body":"remote body","author":"remote-agent","status":"open","metadata":{"source":"federation"},"labels":["remote"],"comments":[{"comment_uid":"`+remoteCommentUID+`","author":"remote-reviewer","teammate":"reviewer-7","body":"remote comment","created_at":"2026-05-23T12:00:00.000Z"},{"comment_uid":"`+remoteLegacyCommentUID+`","author":"remote-reviewer","body":"legacy remote comment","created_at":"2026-05-23T12:00:01.000Z"}],"created_at":"2026-05-23T12:00:00.000Z","updated_at":"2026-05-23T12:00:00.000Z"}`))
-	snapshotRemote := newRemoteEvent(t, spoke, &remoteIssueUID, "issue.snapshot", "remote-agent",
+	snapshotRemote := NewRemoteEvent(t, spoke, &remoteIssueUID, "issue.snapshot", "remote-agent",
 		projectEvent.OriginInstanceUID, 201, snapshotPayload)
 	inserted, err = store.InsertRemoteEvent(ctx, spoke.ID, snapshotRemote)
 	if err != nil {
@@ -1946,7 +1949,7 @@ func checkFederationProjectionLifecycle(t *testing.T, store db.Storage) error {
 		return err
 	}
 	assert.Equal(t, materialized.Revision, idempotentMaterialized.Revision)
-	updatedRemote := newRemoteEvent(t, spoke, &remoteIssueUID, "issue.updated", "remote-agent",
+	updatedRemote := NewRemoteEvent(t, spoke, &remoteIssueUID, "issue.updated", "remote-agent",
 		projectEvent.OriginInstanceUID, 202,
 		jsontext.Value(`{"title":"remote issue revised","updated_at":"2026-05-23T12:01:00.000Z"}`))
 	inserted, err = store.InsertRemoteEvent(ctx, spoke.ID, updatedRemote)
@@ -1963,7 +1966,7 @@ func checkFederationProjectionLifecycle(t *testing.T, store db.Storage) error {
 	}
 	assert.Equal(t, "remote issue revised", revised.Title)
 	assert.Greater(t, revised.Revision, materialized.Revision)
-	commentEdited := newRemoteEvent(t, spoke, &remoteIssueUID, "issue.comment_edited", "remote-editor",
+	commentEdited := NewRemoteEvent(t, spoke, &remoteIssueUID, "issue.comment_edited", "remote-editor",
 		projectEvent.OriginInstanceUID, 203,
 		jsontext.Value(`{"comment_uid":"`+remoteCommentUID+`","body":"remote comment revised","edited_at":"2026-05-23T12:02:00.000Z"}`))
 	inserted, err = store.InsertRemoteEvent(ctx, spoke.ID, commentEdited)
@@ -2039,13 +2042,13 @@ func checkFederationIngestLifecycle(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
-	created := newRemoteEvent(t, hub, &issueUID, "issue.created", "sync-agent", spokeUID, 300,
+	created := NewRemoteEvent(t, hub, &issueUID, "issue.created", "sync-agent", spokeUID, 300,
 		IssueDocument(t, issueUID, jsontext.Value(`{"uid":"`+issueUID+`","title":"pushed issue","body":"from spoke","author":"sync-agent","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`)))
 	commentUID, err := uid.New()
 	if err != nil {
 		return err
 	}
-	commented := newRemoteEvent(t, hub, &issueUID, "issue.commented", "sync-agent", spokeUID, 301,
+	commented := NewRemoteEvent(t, hub, &issueUID, "issue.commented", "sync-agent", spokeUID, 301,
 		jsontext.Value(`{"comment_uid":"`+commentUID+`","author":"sync-agent","body":"pushed comment","created_at":"2026-05-23T12:01:00.000Z"}`))
 	params := db.FederationIngestParams{
 		ProjectID: hub.ID, SpokeInstanceUID: spokeUID, BoundActor: "sync-agent",
@@ -2093,7 +2096,7 @@ func checkFederationIngestLifecycle(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
-	invalidCreated := newRemoteEvent(t, hub, &invalidCreatedIssueUID, "issue.created", "sync-agent", spokeUID, 302,
+	invalidCreated := NewRemoteEvent(t, hub, &invalidCreatedIssueUID, "issue.created", "sync-agent", spokeUID, 302,
 		IssueDocument(t, invalidCreatedIssueUID, jsontext.Value(`{"uid":"`+invalidCreatedIssueUID+`","title":"invalid embedded teammate","body":"","author":"sync-agent","status":"open","metadata":{},"comments":[{"comment_uid":"`+invalidCreatedCommentUID+`","author":"sync-agent","teammate":"@invalid","body":"invalid","created_at":"2026-05-23T12:02:00.000Z"}],"created_at":"2026-05-23T12:02:00.000Z"}`)))
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: hub.ID, SpokeInstanceUID: spokeUID, BoundActor: "sync-agent",
@@ -2113,14 +2116,14 @@ func checkFederationIngestLifecycle(t *testing.T, store db.Storage) error {
 		if uidErr != nil {
 			return uidErr
 		}
-		invalidCreated := newRemoteEvent(t, hub, &invalidIssueUID, "issue.created", "sync-agent", spokeUID,
+		invalidCreated := NewRemoteEvent(t, hub, &invalidIssueUID, "issue.created", "sync-agent", spokeUID,
 			int64(302+index*2),
 			IssueDocument(t, invalidIssueUID, jsontext.Value(`{"uid":"`+invalidIssueUID+`","title":"invalid teammate rollback","body":"","author":"sync-agent","status":"open","metadata":{},"created_at":"2026-05-23T12:02:00.000Z"}`)))
 		invalidCommentUID, uidErr := uid.New()
 		if uidErr != nil {
 			return uidErr
 		}
-		invalidComment := newRemoteEvent(t, hub, &invalidIssueUID, "issue.commented", "sync-agent", spokeUID,
+		invalidComment := NewRemoteEvent(t, hub, &invalidIssueUID, "issue.commented", "sync-agent", spokeUID,
 			int64(303+index*2),
 			jsontext.Value(`{"comment_uid":"`+invalidCommentUID+`","author":"sync-agent","teammate":`+rawTeammate+`,"body":"invalid","created_at":"2026-05-23T12:03:00.000Z"}`))
 		_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
@@ -2154,7 +2157,7 @@ func checkFederationIngestLifecycle(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return fmt.Errorf("acquire original issue claim after rejected teammates: %w", err)
 	}
-	updated := newRemoteEvent(t, hub, &issueUID, "issue.updated", "sync-agent", spokeUID, 302,
+	updated := NewRemoteEvent(t, hub, &issueUID, "issue.updated", "sync-agent", spokeUID, 302,
 		jsontext.Value(`{"title":"uncovered update","updated_at":"2026-05-23T12:02:00.000Z"}`))
 	audited, err := store.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: hub.ID, SpokeInstanceUID: spokeUID, BoundActor: "sync-agent",
@@ -2183,9 +2186,9 @@ func checkFederationIngestLifecycle(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
-	rollbackCreated := newRemoteEvent(t, hub, &rollbackIssueUID, "issue.created", "sync-agent", spokeUID, 302,
+	rollbackCreated := NewRemoteEvent(t, hub, &rollbackIssueUID, "issue.created", "sync-agent", spokeUID, 302,
 		IssueDocument(t, rollbackIssueUID, jsontext.Value(`{"uid":"`+rollbackIssueUID+`","title":"rolled back","body":"","author":"sync-agent","status":"open","metadata":{},"created_at":"2026-05-23T12:02:00.000Z"}`)))
-	badHash := newRemoteEvent(t, hub, &rollbackIssueUID, "issue.updated", "sync-agent", spokeUID, 303,
+	badHash := NewRemoteEvent(t, hub, &rollbackIssueUID, "issue.updated", "sync-agent", spokeUID, 303,
 		jsontext.Value(`{"title":"invalid","updated_at":"2026-05-23T12:03:00.000Z"}`))
 	badHash.ContentHash = strings.Repeat("0", 64)
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
@@ -2204,7 +2207,7 @@ func checkFederationIngestLifecycle(t *testing.T, store db.Storage) error {
 	}
 	assert.Len(t, stored, 2)
 
-	actorMismatch := newRemoteEvent(t, hub, &issueUID, "issue.updated", "other-agent", spokeUID, 304,
+	actorMismatch := NewRemoteEvent(t, hub, &issueUID, "issue.updated", "other-agent", spokeUID, 304,
 		jsontext.Value(`{"title":"wrong actor","updated_at":"2026-05-23T12:04:00.000Z"}`))
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: hub.ID, SpokeInstanceUID: spokeUID, BoundActor: "sync-agent",
@@ -2214,7 +2217,7 @@ func checkFederationIngestLifecycle(t *testing.T, store db.Storage) error {
 	wrongOrigin := actorMismatch
 	wrongOrigin.Actor = "sync-agent"
 	wrongOrigin.OriginInstanceUID = store.InstanceUID()
-	wrongOrigin.ContentHash = remoteEventHash(t, wrongOrigin)
+	wrongOrigin.ContentHash = RemoteEventHash(t, wrongOrigin)
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: hub.ID, SpokeInstanceUID: spokeUID, BoundActor: "sync-agent",
 		Events: []db.FederationIngestEvent{{SourceEventID: 15, Event: wrongOrigin}},
@@ -2224,7 +2227,7 @@ func checkFederationIngestLifecycle(t *testing.T, store db.Storage) error {
 	// Assignment expirations are work mutations: an uncovered spoke expiry
 	// against a live hub lease must audit a violation like every other
 	// uncovered work event.
-	expired := newRemoteEvent(t, hub, &issueUID, "issue.assignment_expired", "sync-agent", spokeUID, 305,
+	expired := NewRemoteEvent(t, hub, &issueUID, "issue.assignment_expired", "sync-agent", spokeUID, 305,
 		jsontext.Value(`{"issue_uid":"`+issueUID+`","previous_owner":"other-worker","owner":null,`+
 			`"assignment_expires_on":"2026-05-23T12:05:00.000Z","updated_at":"2026-05-23T12:05:00.000Z"}`))
 	expiredAudited, err := store.IngestFederationEvents(ctx, db.FederationIngestParams{
@@ -2253,10 +2256,10 @@ func checkFederationIngestLifecycle(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
-	reply := newRemoteEvent(t, hub, &issueUID, "issue.commented", "sync-agent", spokeUID, 306,
+	reply := NewRemoteEvent(t, hub, &issueUID, "issue.commented", "sync-agent", spokeUID, 306,
 		jsontext.Value(`{"comment_uid":"`+replyUID+`","author":"sync-agent","body":"answer","reply_to_uid":"`+commentUID+`","reply_kind":"reply","created_at":"2026-05-23T12:06:00.000Z"}`))
 	slot := `{"from":"sync-agent","message":"latest: reply by sync-agent","re":"` + replyUID + `","kind":"reply"}`
-	replyNotice := newRemoteEvent(t, hub, &issueUID, "issue.metadata_updated", "sync-agent", spokeUID, 307,
+	replyNotice := NewRemoteEvent(t, hub, &issueUID, "issue.metadata_updated", "sync-agent", spokeUID, 307,
 		jsontext.Value(`{"diff":{"`+notification.MetadataKey("other-worker")+`":{"from":null,"to":`+slot+`}},"revision_new":7,"updated_at":"2026-05-23T12:06:00.000Z"}`))
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: hub.ID, SpokeInstanceUID: spokeUID, BoundActor: "sync-agent",
@@ -2272,7 +2275,7 @@ func checkFederationIngestLifecycle(t *testing.T, store db.Storage) error {
 	assert.Equal(t, int64(2), violationCount, "reply notification slots are not leased work")
 
 	// Other metadata in the same diff is still work and still needs the lease.
-	mixed := newRemoteEvent(t, hub, &issueUID, "issue.metadata_updated", "sync-agent", spokeUID, 308,
+	mixed := NewRemoteEvent(t, hub, &issueUID, "issue.metadata_updated", "sync-agent", spokeUID, 308,
 		jsontext.Value(`{"diff":{"`+notification.MetadataKey("third-worker")+`":{"from":null,"to":`+slot+`},"review.state":{"from":null,"to":"ready"}},"revision_new":8,"updated_at":"2026-05-23T12:07:00.000Z"}`))
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: hub.ID, SpokeInstanceUID: spokeUID, BoundActor: "sync-agent",
@@ -2310,7 +2313,7 @@ func checkFederationTeammateRemoteValidation(t *testing.T, store db.Storage) err
 			events: func(t *testing.T, project db.Project, issueUID string) []db.RemoteEvent {
 				commentUID, err := uid.New()
 				require.NoError(t, err)
-				created := newRemoteEvent(t, project, &issueUID, "issue.created", "remote-agent", originUID, 503,
+				created := NewRemoteEvent(t, project, &issueUID, "issue.created", "remote-agent", originUID, 503,
 					IssueDocument(t, issueUID, jsontext.Value(`{"uid":"`+issueUID+`","title":"invalid created teammate","body":"","author":"remote-agent","status":"open","metadata":{},"comments":[{"comment_uid":"`+commentUID+`","author":"remote-agent","teammate":42,"body":"invalid","created_at":"2026-05-23T12:00:00.000Z"}],"created_at":"2026-05-23T12:00:00.000Z"}`)))
 				return []db.RemoteEvent{created}
 			},
@@ -2318,11 +2321,11 @@ func checkFederationTeammateRemoteValidation(t *testing.T, store db.Storage) err
 		{
 			name: "commented non-string teammate",
 			events: func(t *testing.T, project db.Project, issueUID string) []db.RemoteEvent {
-				created := newRemoteEvent(t, project, &issueUID, "issue.created", "remote-agent", originUID, 500,
+				created := NewRemoteEvent(t, project, &issueUID, "issue.created", "remote-agent", originUID, 500,
 					IssueDocument(t, issueUID, jsontext.Value(`{"uid":"`+issueUID+`","title":"invalid comment teammate","body":"","author":"remote-agent","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`)))
 				commentUID, err := uid.New()
 				require.NoError(t, err)
-				commented := newRemoteEvent(t, project, &issueUID, "issue.commented", "remote-agent", originUID, 501,
+				commented := NewRemoteEvent(t, project, &issueUID, "issue.commented", "remote-agent", originUID, 501,
 					jsontext.Value(`{"comment_uid":"`+commentUID+`","author":"remote-agent","teammate":42,"body":"invalid","created_at":"2026-05-23T12:01:00.000Z"}`))
 				return []db.RemoteEvent{created, commented}
 			},
@@ -2332,7 +2335,7 @@ func checkFederationTeammateRemoteValidation(t *testing.T, store db.Storage) err
 			events: func(t *testing.T, project db.Project, issueUID string) []db.RemoteEvent {
 				commentUID, err := uid.New()
 				require.NoError(t, err)
-				snapshot := newRemoteEvent(t, project, &issueUID, "issue.snapshot", "remote-agent", originUID, 502,
+				snapshot := NewRemoteEvent(t, project, &issueUID, "issue.snapshot", "remote-agent", originUID, 502,
 					IssueDocument(t, issueUID, jsontext.Value(`{"uid":"`+issueUID+`","title":"invalid snapshot teammate","body":"","author":"remote-agent","status":"open","metadata":{},"comments":[{"comment_uid":"`+commentUID+`","author":"remote-agent","teammate":"@invalid","body":"invalid","created_at":"2026-05-23T12:00:00.000Z"}],"created_at":"2026-05-23T12:00:00.000Z"}`)))
 				return []db.RemoteEvent{snapshot}
 			},
@@ -2458,7 +2461,7 @@ func checkFederationAdoptionIngestLifecycle(t *testing.T, store db.Storage) erro
 	if err != nil {
 		return err
 	}
-	metadata := newRemoteEvent(t, project, nil, "project.metadata_updated", "adoption-agent",
+	metadata := NewRemoteEvent(t, project, nil, "project.metadata_updated", "adoption-agent",
 		spokeUID, 400, jsontext.Value(`{"project_uid":"`+project.UID+`","metadata":{"adopted":true}}`))
 	first, err := store.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: project.ID, FederationEnrollmentID: created.Enrollment.ID,
@@ -2492,7 +2495,7 @@ func checkFederationAdoptionIngestLifecycle(t *testing.T, store db.Storage) erro
 	if err != nil {
 		return err
 	}
-	invalidSnapshot := newRemoteEvent(t, project, &invalidSnapshotIssueUID, "issue.snapshot", "adoption-agent",
+	invalidSnapshot := NewRemoteEvent(t, project, &invalidSnapshotIssueUID, "issue.snapshot", "adoption-agent",
 		spokeUID, 400, IssueDocument(t, invalidSnapshotIssueUID, jsontext.Value(`{"uid":"`+invalidSnapshotIssueUID+`","title":"invalid snapshot","body":"","author":"historical-author","status":"open","metadata":{},"comments":[{"comment_uid":"`+invalidSnapshotCommentUID+`","author":"historical-reviewer","teammate":"@invalid","body":"invalid","created_at":"2026-05-23T12:00:00.000Z"}],"created_at":"2026-05-23T12:00:00.000Z"}`)))
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: project.ID, FederationEnrollmentID: created.Enrollment.ID,
@@ -2511,7 +2514,7 @@ func checkFederationAdoptionIngestLifecycle(t *testing.T, store db.Storage) erro
 	}
 	assert.Equal(t, int64(11), enrollment.AdoptionBaselineNextSourceEventID,
 		"invalid snapshot must roll back adoption progress")
-	firstSnapshot := newRemoteEvent(t, project, &firstIssueUID, "issue.snapshot", "adoption-agent",
+	firstSnapshot := NewRemoteEvent(t, project, &firstIssueUID, "issue.snapshot", "adoption-agent",
 		spokeUID, 400, IssueDocument(t, firstIssueUID, jsontext.Value(`{"uid":"`+firstIssueUID+`","title":"historical first","body":"","author":"historical-author","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`)))
 	second, err := store.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: project.ID, FederationEnrollmentID: created.Enrollment.ID,
@@ -2545,7 +2548,7 @@ func checkFederationAdoptionIngestLifecycle(t *testing.T, store db.Storage) erro
 	if err != nil {
 		return err
 	}
-	secondSnapshot := newRemoteEvent(t, project, &secondIssueUID, "issue.snapshot", "adoption-agent",
+	secondSnapshot := NewRemoteEvent(t, project, &secondIssueUID, "issue.snapshot", "adoption-agent",
 		spokeUID, 400, IssueDocument(t, secondIssueUID, jsontext.Value(`{"uid":"`+secondIssueUID+`","title":"historical second","body":"","author":"another-historical-author","status":"open","metadata":{},"comments":[{"comment_uid":"`+commentUID+`","author":"historical-reviewer","body":"original comment","created_at":"2026-05-23T12:00:00.000Z"}],"links":[{"type":"related","to_issue_uid":"`+firstIssueUID+`","author":"historical-linker","created_at":"2026-04-01T09:10:11.123456789Z"},{"type":"blocks","to_issue_uid":"`+firstIssueUID+`","author":"historical-linker"}],"created_at":"2026-05-23T12:00:00.000Z"}`)))
 	terminalParams := db.FederationIngestParams{
 		ProjectID: project.ID, FederationEnrollmentID: created.Enrollment.ID,

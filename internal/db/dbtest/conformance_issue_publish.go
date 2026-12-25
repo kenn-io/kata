@@ -54,7 +54,7 @@ func checkIssuePublishTransitions(t *testing.T, store db.Storage, backend Backen
 func publicationClaimFixture(t *testing.T, store db.Storage, config string) (db.IssuePublicationStore, db.IssuePublicationClaim) {
 	t.Helper()
 	ctx := t.Context()
-	f, err := createIssueFixture(ctx, store, "example-project", "Native title", "native-author", nil)
+	f, err := CreateIssueFixture(ctx, store, "example-project", "Native title", "native-author", nil)
 	require.NoError(t, err)
 	// Publishing must select Notion even when another provider was bound first.
 	_, err = store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: f.Project.ID, Provider: "github", SourceKey: "github:example", RemoteID: "example", DisplayName: "Example", Config: []byte("{}"), IntervalSeconds: 60})
@@ -202,7 +202,7 @@ func checkIssuePublishRemoteClose(t *testing.T, _ db.Storage, backend Backend) e
 
 func checkIssuePublishLegacyAliasCollision(t *testing.T, store db.Storage, _ Backend) error {
 	ctx := t.Context()
-	fixture, err := createIssueFixture(ctx, store, "example-project", "Existing mapped issue", "worker", nil)
+	fixture, err := CreateIssueFixture(ctx, store, "example-project", "Existing mapped issue", "worker", nil)
 	require.NoError(t, err)
 	target, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: fixture.Project.ID, Title: "Adoption target", Author: "worker"})
 	require.NoError(t, err)
@@ -498,9 +498,9 @@ func checkIssuePublishFederatedIntent(t *testing.T, store db.Storage, _ Backend)
 		}
 	}
 	spoke := "01ARZ3NDEKTSV4RRFFQ69G5FAV"
-	closeEvent := newRemoteEvent(t, project, &claim.Issue.UID, "issue.closed", "worker", spoke, base+10, []byte(`{"reason":"done","closed_at":"2026-10-18T12:00:00Z"}`))
-	restate := newRemoteEvent(t, project, &claim.Issue.UID, "issue.updated", "worker", spoke, base+30, []byte(`{"status":"closed","closed_reason":"done","closed_at":"2026-10-18T12:00:00Z"}`))
-	historical := newRemoteEvent(t, project, &claim.Issue.UID, "issue.reopened", "worker", spoke, base+20, []byte(`{"reopened_at":"2026-10-18T12:00:00Z"}`))
+	closeEvent := NewRemoteEvent(t, project, &claim.Issue.UID, "issue.closed", "worker", spoke, base+10, []byte(`{"reason":"done","closed_at":"2026-10-18T12:00:00Z"}`))
+	restate := NewRemoteEvent(t, project, &claim.Issue.UID, "issue.updated", "worker", spoke, base+30, []byte(`{"status":"closed","closed_reason":"done","closed_at":"2026-10-18T12:00:00Z"}`))
+	historical := NewRemoteEvent(t, project, &claim.Issue.UID, "issue.reopened", "worker", spoke, base+20, []byte(`{"reopened_at":"2026-10-18T12:00:00Z"}`))
 	for index, e := range []db.RemoteEvent{closeEvent, restate, historical} {
 		_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: project.ID, SpokeInstanceUID: spoke, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: int64(index + 1), Event: e}}})
 		require.NoError(t, err, "ingest event %d", index)
@@ -567,7 +567,7 @@ func checkIssuePublishModeChangeDiscardsIntent(t *testing.T, store db.Storage, _
 // local move: the pending issue keeps its project and its recovery record.
 func checkIssuePublishFederatedMove(t *testing.T, store db.Storage, _ Backend) error {
 	ctx := t.Context()
-	source, target, issue, move := federatedRehomeFixture(t, store, "publication")
+	source, target, issue, move := FederatedRehomeFixture(t, store, "publication")
 	_, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: source.ID, Provider: "notion", SourceKey: "notion:example-source", RemoteID: "example-source", DisplayName: "Example", Config: []byte(`{}`), IntervalSeconds: 60})
 	require.NoError(t, err)
 	p := store.(db.IssuePublicationStore)
@@ -596,7 +596,7 @@ func checkIssuePublishFederatedMove(t *testing.T, store db.Storage, _ Backend) e
 // to an unrelated issue in the same project still applies.
 func checkIssuePublishUnrelatedFederatedEdit(t *testing.T, store db.Storage, _ Backend) error {
 	ctx := t.Context()
-	f, err := createIssueFixture(ctx, store, "publication-hub", "Pending publication", "worker", nil)
+	f, err := CreateIssueFixture(ctx, store, "publication-hub", "Pending publication", "worker", nil)
 	require.NoError(t, err)
 	other, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: f.Project.ID, Title: "Unrelated", Author: "worker"})
 	require.NoError(t, err)
@@ -615,7 +615,7 @@ func checkIssuePublishUnrelatedFederatedEdit(t *testing.T, store db.Storage, _ B
 	require.NoError(t, err)
 	payload, err := json.Marshal(map[string]any{"uid": other.UID, "title": "Edited by a spoke"})
 	require.NoError(t, err)
-	edit := newRemoteEvent(t, f.Project, &other.UID, "issue.updated", "worker", origin, time.Now().Add(time.Hour).UnixMilli(), jsontext.Value(payload))
+	edit := NewRemoteEvent(t, f.Project, &other.UID, "issue.updated", "worker", origin, time.Now().Add(time.Hour).UnixMilli(), jsontext.Value(payload))
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: f.Project.ID, SpokeInstanceUID: origin, BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: edit}}})
 	require.NoError(t, err, "an unrelated issue's edit must not wait for the pending publication")
 	got, err := store.IssueByID(ctx, other.ID)

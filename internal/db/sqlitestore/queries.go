@@ -1809,7 +1809,7 @@ func (d *Store) closeIssueGuarded(
 	} else if hasOpen {
 		return db.Issue{}, nil, false, db.ErrOpenChildren
 	}
-	if err := db.CheckEvidenceTargetsTx(ctx, tx, p.Evidence); err != nil {
+	if err := db.CheckEvidenceTargetsTx(ctx, tx, p.Evidence, p.EvidenceChain); err != nil {
 		return db.Issue{}, nil, false, err
 	}
 	evidence, err := db.ResolveAttachmentEvidence(issue, p.Evidence)

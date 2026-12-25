@@ -409,13 +409,11 @@
     },
     onAuthenticationRequired: requireAuthentication,
     onState: (state) => {
-      const wasReconnecting = liveUpdatesReconnecting
+      if (state === 'connecting' || (state === 'stopped' && document.hidden)) return
+      const reconnect = state === 'reconnecting' || (state === 'online' && liveUpdatesReconnecting)
       liveUpdatesReconnecting = state === 'reconnecting'
-      if (state === 'reconnecting' || (state === 'online' && wasReconnecting)) {
-        invalidations.reconnect()
-      } else if (state === 'online') {
-        invalidations.refresh()
-      }
+      if (reconnect) invalidations.reconnect()
+      else if (state === 'online') invalidations.refresh()
     },
   })
   const scheduler = new RefreshScheduler({
@@ -423,6 +421,7 @@
     openEvents: () => {
       if (authority?.snapshot) stream.start(authority.cursor)
     },
+    closeEvents: () => stream.stop(),
     wallClockSensitive: () =>
       route.kind !== 'route-error' && route.filters.status.includes('ready'),
   })
@@ -511,6 +510,8 @@
       mode = authority?.snapshot && !next.link ? 'ready' : 'loading'
       loadRoute()
     }
+    // A tab opened in the background has no change event to report that it is hidden.
+    scheduler.visibilityChanged(!document.hidden)
     document.addEventListener('visibilitychange', visibility)
     window.addEventListener('focus', focus)
     window.addEventListener('pageshow', environment)

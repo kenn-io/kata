@@ -374,4 +374,12 @@ func TestDBHashLinkedHome(t *testing.T) {
 	require.NoError(t, os.WriteFile(db, nil, 0o600))
 	assert.Equal(t, want, config.DBHash(db))
 	assert.Equal(t, want, config.DBHash(alias))
+	assert.NotEqual(t, want, config.TypedDBHash(alias))
+
+	// The temporary directory itself can sit behind a link, as on macOS.
+	dir, err := filepath.EvalSymlinks(home)
+	require.NoError(t, err)
+	plain := filepath.Join(dir, "kata.db")
+	assert.Equal(t, want, config.TypedDBHash(plain))
+	assert.Equal(t, want, config.TypedDBHash("sqlite://"+plain))
 }
