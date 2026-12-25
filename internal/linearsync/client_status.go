@@ -108,9 +108,6 @@ func statusObservation(i Issue, typ string) (issuesync.StatusObservation, error)
 	return obs, nil
 }
 func (s *clientSession) ReadStatuses(ctx context.Context, c Config, ids []string, cache *statusSchema) (map[string]issuesync.StatusObservation, error) {
-	if err := s.validate(c); err != nil {
-		return nil, statusReadError(err)
-	}
 	schema, err := s.ensureStatusSchema(ctx, c, cache)
 	if err != nil {
 		return nil, err

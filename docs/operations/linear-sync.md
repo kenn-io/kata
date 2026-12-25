@@ -198,20 +198,17 @@ To save quota, an automatic two-way sync reuses the status from the previous
 run's content read whenever it is current. A close or reopen made in Linear can
 therefore take one extra polling interval to show up in Kata. To pick it up
 sooner, run `kata sync linear once`, which reads current status from Linear for
-up to 100 linked issues per run. With more than 100 linked issues, each run
-checks the next 100 in rotation, so you may need to run it again to reach a
-particular issue.
+up to 100 linked issues per run.
 
-When the previous run did not return an issue, or the stored status is newer,
-Kata fetches the status from Linear, with up to 100 issues per request. It then
-reads an issue individually only if that answer omits it or has no usable status
-for it. If the whole request or the workflow state lookup fails, Kata reports the
-error and doesn't retry those issues individually. Statuses it already has from
-the previous run's content read still apply. After a rate limit or a 5xx
-response from Linear, the status check stops, and the next run resumes at the
-first issue it couldn't check. After other errors, Kata moves on and tries the
-failed issues again when their turn comes back around. Issues with a pending
-close or reopen in Kata are always checked individually.
+Kata fetches statuses missing from the previous content read, or older than the
+stored ones, with up to 100 issues per request. It then reads an issue individually only if the answer omits it or has no
+usable status for it. If the whole request or the workflow state lookup fails,
+Kata reports the error and doesn't retry those issues individually. If a rate
+limit or 5xx response leaves a wait before the next request, the status check
+stops at the first issue it couldn't check, and the next run resumes there.
+Statuses Kata already has are applied up to that point, and later ones wait for
+the next run. After other errors, Kata applies every status it already has and
+tries the failed issues again when their turn comes back around.
 
 Two-way status sync runs independently of the content cutoff and can keep
 working even when content reads fail. In one-way mode, status updates arrive
