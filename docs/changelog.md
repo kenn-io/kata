@@ -9,9 +9,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
-- Open as many Kata tabs as you like over plain HTTP. A hidden tab now pauses
-  live updates and catches up when you show it, so a seventh tab no longer stays
-  blank and the other tabs keep loading tasks.
+- Open more than six Kata tabs over plain HTTP. A seventh tab used to stay blank,
+  and the others stopped loading tasks. A hidden tab now pauses live updates and
+  catches up when you show it. Each visible window still uses one of the six
+  connections a browser allows per address.
 - Know when your completion note wasn't saved. If someone else closed the task
   first, `kata close` now says the message and evidence weren't saved and how to
   keep the message as a comment. The **V** form in `kata tui` stays open with your

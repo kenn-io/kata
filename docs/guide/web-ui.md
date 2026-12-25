@@ -53,9 +53,10 @@ Show, list, ready, and search results also include browser links when the
 daemon serves a web UI. CLI JSON exposes `web_url`, and MCP includes the link
 in issue summaries. Daemons without a browser UI omit it.
 
-A hidden tab pauses live updates, including changes to its title, and catches up
-when you show it again. Over plain HTTP, a browser allows six connections to one
-address, so six Kata windows that are all visible can still use every one.
+A hidden tab pauses live updates, so its title can be out of date until you show
+it again. Over plain HTTP, a browser allows six connections per address, and each
+visible Kata window holds one. With six windows visible, a seventh can't load
+until you hide or close one.
 
 Release binaries contain the browser assets. A binary installed with
 `go install` does not, because that path skips the browser build; use a

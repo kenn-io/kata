@@ -887,8 +887,10 @@ for its full lifetime. Scheduled backups keep an auto-started daemon running
 until backups are disabled. If GitHub, GitLab, Notion, Plane, Linear, Twenty, or
 TickTick sync, federation, or timed-claim maintenance must stay continuously scheduled
 without a client present, run an explicit daemon service.
+
 A hidden browser tab closes its live update connection, so it doesn't keep the
-daemon running.
+daemon running. With `autostart_idle_timeout` on, an auto-started daemon can exit
+while all your Kata tabs are hidden. Run `kata ui` to start it again.
 
 The optional top-level `timezone` supplies the default for date-only and local
 date-time schedules and deadlines without an explicit zone or issue timezone.
