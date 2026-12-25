@@ -8,6 +8,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/helplayout"
 )
 
@@ -36,11 +37,11 @@ type rankedSearch struct {
 
 	hasAnswer bool
 	// answered is the query the hits answer.
-	answered SearchQuery
+	answered tuiclient.SearchQuery
 	// all is the answer's issues in the daemon's order. hits are those among
 	// the loaded rows, each the list's own copy, rebuilt from all on every
 	// fetch so a hit enters or leaves as the loaded rows change.
-	all, hits []Issue
+	all, hits []tuiclient.Issue
 	// beyond counts the answer's hits that are not among the loaded rows.
 	beyond  int
 	lexical bool
@@ -49,12 +50,12 @@ type rankedSearch struct {
 // loadedOnly rebuilds hits from all: the ones the loaded issues hold, in the
 // daemon's order, each as the list's own copy. The route's hits carry no labels or planning dates and
 // may be stale; the loaded rows are what every other list filter reads.
-func (r rankedSearch) loadedOnly(issues []Issue) rankedSearch {
-	byUID := make(map[string]Issue, len(issues))
+func (r rankedSearch) loadedOnly(issues []tuiclient.Issue) rankedSearch {
+	byUID := make(map[string]tuiclient.Issue, len(issues))
 	for _, iss := range issues {
 		byUID[iss.UID] = iss
 	}
-	r.hits = make([]Issue, 0, len(r.all))
+	r.hits = make([]tuiclient.Issue, 0, len(r.all))
 	for _, hit := range r.all {
 		if cur, ok := byUID[hit.UID]; ok {
 			r.hits = append(r.hits, cur)
@@ -245,7 +246,7 @@ func (m Model) askDaemonIfStale() (Model, tea.Cmd) {
 	req := m.nextSearchReq
 	m.searchTickGen++
 	m.list.ranked.req, m.list.ranked.asked, m.list.ranked.pending = req, query, true
-	ask := SearchQuery{Query: query, Limit: daemonSearchLimit}
+	ask := tuiclient.SearchQuery{Query: query, Limit: daemonSearchLimit}
 	api, pid, connGen := m.api, m.scope.projectID, m.connGen
 	return m, func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), daemonSearchTimeout)
@@ -257,7 +258,7 @@ func (m Model) askDaemonIfStale() (Model, tea.Cmd) {
 
 // guardAnswer decides whether an answer for req, asked for query,
 // may change the rows now. A refusal also settles what the ask leaves behind.
-func (m Model) guardAnswer(connGen uint64, req int64, query SearchQuery) (Model, bool) {
+func (m Model) guardAnswer(connGen uint64, req int64, query tuiclient.SearchQuery) (Model, bool) {
 	r := m.list.ranked
 	if m.staleConnMsg(connGen) || req == 0 || req != r.req {
 		return m, false
@@ -306,7 +307,7 @@ func (m Model) handleDaemonSearchDone(msg daemonSearchDoneMsg) (Model, tea.Cmd) 
 }
 
 // applyAnswer shows the daemon's hits, starting at the first one.
-func (m Model) applyAnswer(query SearchQuery, answer *SearchAnswer) (Model, tea.Cmd) {
+func (m Model) applyAnswer(query tuiclient.SearchQuery, answer *tuiclient.SearchAnswer) (Model, tea.Cmd) {
 	r := m.list.ranked
 	r.pending = false
 	if r.err != nil {
@@ -347,7 +348,7 @@ type daemonSearchTickMsg struct{ gen int64 }
 type daemonSearchDoneMsg struct {
 	req     int64
 	connGen uint64
-	query   SearchQuery
-	answer  *SearchAnswer
+	query   tuiclient.SearchQuery
+	answer  *tuiclient.SearchAnswer
 	err     error
 }

@@ -7,9 +7,10 @@ import (
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	hubfederation "go.kenn.io/kata/internal/federation"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
-func newHubAdminClient(ctx context.Context, target daemonTarget) (*Client, daemonTarget, error) {
+func newHubAdminClient(ctx context.Context, target daemonTarget) (*tuiclient.Client, daemonTarget, error) {
 	hubToken, err := federationHubTargetToken(target)
 	if err != nil {
 		return nil, daemonTarget{}, err
@@ -62,11 +63,11 @@ func newHubAdminClient(ctx context.Context, target daemonTarget) (*Client, daemo
 	if err != nil {
 		return nil, daemonTarget{}, err
 	}
-	c := NewClient(endpoint, hc)
+	c := tuiclient.NewClient(endpoint, hc)
 	if target.Local && endpoint == clientpkg.UnixBase {
-		c.setLocalHTTPClientRefresh(localHTTPClientRefreshForTarget(endpoint, target))
+		c.SetReconnect(localHTTPClientRefreshForTarget(endpoint, target))
 	} else {
-		c.setLocalHTTPClientRefresh(nil)
+		c.SetReconnect(nil)
 	}
 	return c, target, nil
 }
@@ -97,5 +98,5 @@ func newHubEnrollmentClient(
 		return nil, err
 	}
 	return hubfederation.NewClient(ctx, endpoint, token,
-		clientpkg.Opts{Timeout: defaultHTTPTimeout, AllowInsecure: allowInsecure})
+		clientpkg.Opts{Timeout: tuiclient.DefaultHTTPTimeout, AllowInsecure: allowInsecure})
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 const (
@@ -23,21 +24,21 @@ const (
 
 // attachmentIssue is an issue with two valid attachment references and one
 // broken one, which the section must not list.
-func listedAttachmentsIssue(t *testing.T, size int64) Issue {
+func listedAttachmentsIssue(t *testing.T, size int64) tuiclient.Issue {
 	t.Helper()
 	raw := `{"project_id":7,"uid":"01HZNQ7VFPK1XGD8R5MABCD5YZ","short_id":"abc4","title":"ship it","status":"open","revision":` +
 		strconv.Itoa(attachmentRevision) + `,"metadata":{
 		"attachment.` + reportAttachmentID + `":{"name":"report.pdf","media_type":"application/pdf","size":` + strconv.FormatInt(size, 10) + `,"docbank_version":"` + attachmentVersion + `"},
 		"attachment.` + logAttachmentID + `":{"name":"run.log","media_type":"text/plain","size":12,"docbank_version":"` + attachmentVersion + `"},
 		"attachment.01KBROKEN":{"name":"no-size.txt"}}}`
-	var issue Issue
+	var issue tuiclient.Issue
 	require.NoError(t, json.Unmarshal([]byte(raw), &issue))
 	return issue
 }
 
 // attachmentModel opens the detail of an issue with attachments against client
 // api, after the daemon reported its capabilities.
-func attachmentModel(t *testing.T, apiClient KataAPI, size int64, attachments bool, auth AuthInfo) Model {
+func attachmentModel(t *testing.T, apiClient KataAPI, size int64, attachments bool, auth tuiclient.AuthInfo) Model {
 	t.Helper()
 	m := initialModel(Options{})
 	m.api = newUndoClient(apiClient)
@@ -100,7 +101,7 @@ func (r *recorder) all() []recordedRequest {
 }
 
 func TestAttachmentsSectionHiddenWithoutCapability(t *testing.T) {
-	m := attachmentModel(t, nil, 2048, false, AuthInfo{})
+	m := attachmentModel(t, nil, 2048, false, tuiclient.AuthInfo{})
 
 	assert.NotContains(t, stripANSI(m.detail.View(100, 30, m.chrome())), "Attachments")
 	for _, key := range []tea.KeyPressMsg{keyRune('U'), {Code: tea.KeyDelete}, keyRune('w')} {
@@ -113,7 +114,7 @@ func TestAttachmentsSectionHiddenWithoutCapability(t *testing.T) {
 }
 
 func TestAttachmentsSectionListsValidReferencesAndTakesFocus(t *testing.T) {
-	m := attachmentModel(t, nil, 2048, true, AuthInfo{})
+	m := attachmentModel(t, nil, 2048, true, tuiclient.AuthInfo{})
 
 	view := stripANSI(m.detail.View(100, 30, m.chrome()))
 	assert.Contains(t, view, "Attachments")
@@ -138,8 +139,8 @@ func TestAttachmentsSectionListsValidReferencesAndTakesFocus(t *testing.T) {
 }
 
 func TestAttachmentsWithoutReferencesStillOffersUpload(t *testing.T) {
-	m := attachmentModel(t, nil, 2048, true, AuthInfo{})
-	bare := Issue{ProjectID: 7, ShortID: "abc4", Status: "open"}
+	m := attachmentModel(t, nil, 2048, true, tuiclient.AuthInfo{})
+	bare := tuiclient.Issue{ProjectID: 7, ShortID: "abc4", Status: "open"}
 	m.detail.issue = &bare
 
 	assert.NotContains(t, stripANSI(m.detail.View(100, 30, m.chrome())), "Attachments")
@@ -155,7 +156,7 @@ func TestAttachmentUploadPromptSendsNamedFileBytes(t *testing.T) {
 		rec.record(r)
 		respondJSON(t, w, map[string]any{"attachment_id": "01KNEWATTACH0000000000000A"})
 	})
-	m := attachmentModel(t, c, 2048, true, AuthInfo{})
+	m := attachmentModel(t, c, 2048, true, tuiclient.AuthInfo{})
 	src := filepath.Join(t.TempDir(), "notes.txt")
 	require.NoError(t, os.WriteFile(src, []byte("hello attachment"), 0o600))
 
@@ -183,7 +184,7 @@ func TestAttachmentUploadShowsDaemonError(t *testing.T) {
 		w.WriteHeader(http.StatusRequestEntityTooLarge)
 		respondJSON(t, w, map[string]any{"status": 413, "error": map[string]any{"code": "attachment_too_large", "message": "attachment exceeds the size limit"}})
 	})
-	m := attachmentModel(t, c, 2048, true, AuthInfo{})
+	m := attachmentModel(t, c, 2048, true, tuiclient.AuthInfo{})
 	src := filepath.Join(t.TempDir(), "big.bin")
 	require.NoError(t, os.WriteFile(src, []byte("x"), 0o600))
 
@@ -203,7 +204,7 @@ func TestAttachmentSaveWritesContentAndRefusesExistingFile(t *testing.T) {
 		rec.record(r)
 		_, _ = w.Write([]byte(content))
 	})
-	m := attachmentModel(t, c, 2048, true, AuthInfo{})
+	m := attachmentModel(t, c, 2048, true, tuiclient.AuthInfo{})
 	m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyTab})
 	require.Equal(t, focusAttachments, m.detail.detailFocus)
 
@@ -249,7 +250,7 @@ func TestAttachmentSaveRejectsContentOfWrongSize(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(tc.body)) })
-			m := attachmentModel(t, c, 2048, true, AuthInfo{})
+			m := attachmentModel(t, c, 2048, true, tuiclient.AuthInfo{})
 			m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyTab})
 			dir := t.TempDir()
 			dest := filepath.Join(dir, "saved.pdf")
@@ -273,7 +274,7 @@ func TestAttachmentUnlinkAsksThenPatchesWithIfMatch(t *testing.T) {
 		rec.record(r)
 		respondJSON(t, w, map[string]any{"changed": true})
 	})
-	m := attachmentModel(t, c, 2048, true, AuthInfo{})
+	m := attachmentModel(t, c, 2048, true, tuiclient.AuthInfo{})
 	m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyTab})
 
 	m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyDelete})
@@ -306,7 +307,7 @@ func TestAttachmentUnlinkAsksThenPatchesWithIfMatch(t *testing.T) {
 }
 
 func TestBackspaceStillNavigatesBackOutsideAttachmentsFocus(t *testing.T) {
-	m := attachmentModel(t, nil, 2048, true, AuthInfo{})
+	m := attachmentModel(t, nil, 2048, true, tuiclient.AuthInfo{})
 	require.NotEqual(t, focusAttachments, m.detail.detailFocus)
 
 	next, cmd := updateModel(m, tea.KeyPressMsg{Code: tea.KeyBackspace})
@@ -320,7 +321,7 @@ func TestIssueScopedCredentialsHonorWritablePermissionForAttachments(t *testing.
 	scope := &api.TokenScopeOut{Kind: "issue_subtree", ProjectUID: "01HZNQ7VFPK1XGD8R5MABCD4EX", RootIssueUID: "01HZNQ7VFPK1XGD8R5MABCD5YZ"}
 
 	t.Run("read-only scoped credential blocks add and unlink but allows save", func(t *testing.T) {
-		readOnly := AuthInfo{Kind: "db_token", Scope: scope, AllowedActions: []string{"issue.read"}}
+		readOnly := tuiclient.AuthInfo{Kind: "db_token", Scope: scope, AllowedActions: []string{"issue.read"}}
 		m := attachmentModel(t, nil, 2048, true, readOnly)
 		m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyTab})
 		require.Equal(t, focusAttachments, m.detail.detailFocus)
@@ -337,7 +338,7 @@ func TestIssueScopedCredentialsHonorWritablePermissionForAttachments(t *testing.
 	})
 
 	t.Run("writable scoped credential allows add, unlink, and save", func(t *testing.T) {
-		writable := AuthInfo{Kind: "db_token", Scope: scope, AllowedActions: []string{"issue.read", "issue.edit"}}
+		writable := tuiclient.AuthInfo{Kind: "db_token", Scope: scope, AllowedActions: []string{"issue.read", "issue.edit"}}
 		m := attachmentModel(t, nil, 2048, true, writable)
 		m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyTab})
 		require.Equal(t, focusAttachments, m.detail.detailFocus)

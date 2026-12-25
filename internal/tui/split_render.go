@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/splitlayout"
 )
 
@@ -207,10 +208,10 @@ func (dm detailModel) ViewSplit(width, height int, chrome viewChrome) string {
 // the list cursor in the filtered slice, or false when the list is
 // empty. Used by the M6 detail-follows-cursor path to retarget
 // dm.issue immediately as the cursor moves.
-func pickHighlightedIssue(lm listModel) (Issue, bool) {
+func pickHighlightedIssue(lm listModel) (tuiclient.Issue, bool) {
 	rows := lm.visibleRows()
 	if len(rows) == 0 {
-		return Issue{}, false
+		return tuiclient.Issue{}, false
 	}
 	idx := lm.cursor
 	if idx >= len(rows) {

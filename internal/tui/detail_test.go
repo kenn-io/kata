@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/mattn/go-runewidth"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // newDetailHostModel builds a Model wired with a stub API client and a
@@ -17,7 +18,7 @@ import (
 // Model.Update without re-typing the boilerplate.
 func newDetailHostModel(opts Options, projectID int64) Model {
 	m := initialModel(opts)
-	m.api = NewClient("http://daemon.example", nil)
+	m.api = tuiclient.NewClient("http://daemon.example", nil)
 	m.scope = scope{projectID: projectID}
 	return m
 }
@@ -43,7 +44,7 @@ func assertJumpDetailCmd(t *testing.T, cmd tea.Cmd, want string) {
 // events, and one link so every per-tab renderer has data to render.
 // The body has many lines so j scrolling has somewhere to go.
 func detailFixture() detailModel {
-	iss := Issue{
+	iss := tuiclient.Issue{
 		ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa",
 		Title: "fix login bug on Safari", Status: "open", Author: "wesm",
 	}
@@ -52,19 +53,19 @@ func detailFixture() detailModel {
 	return detailModel{
 		issue:    &iss,
 		scopePID: 7,
-		comments: []CommentEntry{
+		comments: []tuiclient.CommentEntry{
 			{ID: 1, Author: "alice", Body: "first"},
 			{ID: 2, Author: "bob", Body: "second"},
 		},
-		events: []EventLogEntry{
+		events: []tuiclient.EventLogEntry{
 			{ID: 9, Type: "issue.created", Actor: "alice"},
 			{ID: 10, Type: "issue.commented", Actor: "bob"},
 		},
-		links: []LinkEntry{
+		links: []tuiclient.LinkEntry{
 			{
 				ID: 100, Type: "blocks",
-				From:   LinkPeer{UID: "01TEST-42aa", ShortID: "42aa"},
-				To:     LinkPeer{UID: "01TEST-7bb", ShortID: "7bb"},
+				From:   tuiclient.LinkPeer{UID: "01TEST-42aa", ShortID: "42aa"},
+				To:     tuiclient.LinkPeer{UID: "01TEST-7bb", ShortID: "7bb"},
 				Author: "wesm",
 			},
 		},
@@ -118,7 +119,7 @@ func TestDetail_RenderUIDFullFormat(t *testing.T) {
 
 func TestDetail_OpenCopiesConfiguredUIDFormat(t *testing.T) {
 	m := initialModel(Options{DisplayUIDFormat: "short"})
-	out, _ := m.handleOpenDetail(openDetailMsg{issue: Issue{
+	out, _ := m.handleOpenDetail(openDetailMsg{issue: tuiclient.Issue{
 		ProjectID: 7,
 		UID:       "01JZ0000000000000000000001",
 		ShortID:   "42aa",
@@ -136,7 +137,7 @@ func TestDetail_OpenCopiesConfiguredUIDFormat(t *testing.T) {
 }
 
 func TestDetail_CompactSheetDoesNotRenderUID(t *testing.T) {
-	iss := Issue{
+	iss := tuiclient.Issue{
 		UID:     "01JZ0000000000000000000001",
 		ShortID: "42aa",
 		Title:   "compact",
@@ -151,8 +152,8 @@ func TestDetail_CompactSheetDoesNotRenderUID(t *testing.T) {
 }
 
 func TestRenderHierarchySummary_FormatsParentAndChildren(t *testing.T) {
-	parent := &IssueRef{ShortID: "12pp", Title: "workspace polish parent", Status: "open"}
-	children := []Issue{
+	parent := &tuiclient.IssueRef{ShortID: "12pp", Title: "workspace polish parent", Status: "open"}
+	children := []tuiclient.Issue{
 		{UID: "01TEST-43cc", ShortID: "43cc", Status: "open"},
 		{UID: "01TEST-44dd", ShortID: "44dd", Status: "closed"},
 	}
@@ -164,7 +165,7 @@ func TestRenderHierarchySummary_FormatsParentAndChildren(t *testing.T) {
 		t.Fatalf("children summary missing:\n%s", got)
 	}
 
-	longParent := &IssueRef{ShortID: "99zz", Title: strings.Repeat("very long ", 20), Status: "open"}
+	longParent := &tuiclient.IssueRef{ShortID: "99zz", Title: strings.Repeat("very long ", 20), Status: "open"}
 	got = renderHierarchySummary(50, longParent, children)
 	if runewidth.StringWidth(stripANSI(got)) > 50 {
 		t.Fatalf("summary width overflowed: width=%d text=%q",
@@ -174,8 +175,8 @@ func TestRenderHierarchySummary_FormatsParentAndChildren(t *testing.T) {
 
 func TestDetail_RenderHierarchySections(t *testing.T) {
 	dm := detailFixture()
-	dm.parent = &IssueRef{ShortID: "12pp", Title: "workspace polish parent", Status: "open"}
-	dm.children = []Issue{
+	dm.parent = &tuiclient.IssueRef{ShortID: "12pp", Title: "workspace polish parent", Status: "open"}
+	dm.children = []tuiclient.Issue{
 		{UID: "01TEST-43cc", ShortID: "43cc", Title: "detail hint bars incomplete", Status: "open", Owner: new("alice")},
 		{UID: "01TEST-44dd", ShortID: "44dd", Title: "new issue form parent field", Status: "closed"},
 	}
@@ -249,7 +250,7 @@ func TestDetail_TabRender_ActiveContent(t *testing.T) {
 // TestDetail_Scroll_BoundsAtTop: with no comments, k at scroll==0 must
 // clamp at zero. The fixture HAS comments so we use a body-only model.
 func TestDetail_Scroll_BoundsAtTop(t *testing.T) {
-	dm := detailModel{issue: &Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Body: "x\ny"}}
+	dm := detailModel{issue: &tuiclient.Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Body: "x\ny"}}
 	km := newKeymap()
 	dm, _ = dm.Update(runeKey('k'), km, nil)
 	if dm.scroll != 0 {
@@ -261,7 +262,7 @@ func TestDetail_Scroll_BoundsAtTop(t *testing.T) {
 // active tab has no rows. The fixture comments would steal j, so
 // build a tab-empty model for the body-scroll path.
 func TestDetail_Scroll_DownIncreases(t *testing.T) {
-	dm := detailModel{issue: &Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Body: "x\ny"}}
+	dm := detailModel{issue: &tuiclient.Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Body: "x\ny"}}
 	km := newKeymap()
 	dm, _ = dm.Update(runeKey('j'), km, nil)
 	dm, _ = dm.Update(runeKey('j'), km, nil)
@@ -299,7 +300,7 @@ func TestEmacsDetailNavigationScrollsDocument(t *testing.T) {
 	dm.issue.Body = strings.Repeat("line\n", 79) + "tail"
 	dm.lastTermWidth, dm.lastTermHeight = 120, 30
 	dm.detailFocus = focusChildren
-	dm.children = []Issue{{UID: "01TEST-child", ShortID: "child", Title: "child"}}
+	dm.children = []tuiclient.Issue{{UID: "01TEST-child", ShortID: "child", Title: "child"}}
 	km := newKeymap()
 	forward := tea.KeyPressMsg{Code: 'v', Mod: tea.ModCtrl, Text: "v"}
 	back := tea.KeyPressMsg{Code: 'v', Mod: tea.ModMeta, Text: "v"}
@@ -352,7 +353,7 @@ func TestEmacsVerticalDetailMovement(t *testing.T) {
 	if dm.scroll != 0 || dm.tabCursor != 0 {
 		t.Fatalf("C-p: scroll=%d tab cursor=%d, want top of viewport", dm.scroll, dm.tabCursor)
 	}
-	dm.children = []Issue{{UID: "01TEST-child1"}, {UID: "01TEST-child2"}}
+	dm.children = []tuiclient.Issue{{UID: "01TEST-child1"}, {UID: "01TEST-child2"}}
 	dm.detailFocus = focusChildren
 	dm, _ = dm.Update(tea.KeyPressMsg{Code: 'n', Mod: tea.ModCtrl, Text: "n"}, km, nil)
 	if dm.scroll != 1 || dm.childCursor != 0 {
@@ -366,7 +367,7 @@ func TestEmacsVerticalDetailMovement(t *testing.T) {
 
 func TestEmacsSectionDetailCycling(t *testing.T) {
 	dm := detailFixture()
-	dm.children = []Issue{{UID: "01TEST-child"}}
+	dm.children = []tuiclient.Issue{{UID: "01TEST-child"}}
 	km := newKeymap()
 	prev := tea.KeyPressMsg{Code: 'k', Mod: tea.ModCtrl, Text: "k"}
 	next := tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl, Text: "j"}
@@ -407,7 +408,7 @@ func TestDetail_Scroll_PageUpClampsAtTop(t *testing.T) {
 // children list.
 func TestDetail_Scroll_PageDownWorksOnChildrenFocus(t *testing.T) {
 	dm := detailFixture()
-	dm.children = []Issue{{UID: "01TEST-99zz", ShortID: "99zz", Title: "child", Status: "open"}}
+	dm.children = []tuiclient.Issue{{UID: "01TEST-99zz", ShortID: "99zz", Title: "child", Status: "open"}}
 	dm.detailFocus = focusChildren
 	km := newKeymap()
 	dm, _ = dm.Update(tea.KeyPressMsg{Code: tea.KeyPgDown}, km, nil)
@@ -646,7 +647,7 @@ func TestDetail_OpenFromList_DispatchesBatch(t *testing.T) {
 	m := newDetailHostModel(Options{}, 7)
 	m.connGen = 9
 	m.list.loading = false
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "first"},
 		{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "second"},
 	}
@@ -688,8 +689,8 @@ func TestDetail_PopReturnsToListPreservingState(t *testing.T) {
 	m.scope = scope{projectID: 7}
 	m.list.loading = false
 	m.list.cursor = 1
-	m.list.filter = ListFilter{Status: "open", Search: "bug"}
-	m.list.issues = []Issue{
+	m.list.filter = tuiclient.ListFilter{Status: "open", Search: "bug"}
+	m.list.issues = []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "first bug"},
 		{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "second bug"},
 	}
@@ -720,22 +721,22 @@ func TestDetail_Loading_Renders(t *testing.T) {
 // TestDetail_FetchedMsgs_Populate: the three tab fetch messages seed
 // the corresponding slices on dm.
 func TestDetail_FetchedMsgs_Populate(t *testing.T) {
-	dm := detailModel{issue: &Issue{UID: "01TEST-aaa1", ShortID: "aaa1"}}
+	dm := detailModel{issue: &tuiclient.Issue{UID: "01TEST-aaa1", ShortID: "aaa1"}}
 	km := newKeymap()
 	dm, _ = dm.Update(commentsFetchedMsg{
-		comments: []CommentEntry{{ID: 1, Author: "a", Body: "x"}},
+		comments: []tuiclient.CommentEntry{{ID: 1, Author: "a", Body: "x"}},
 	}, km, nil)
 	if len(dm.comments) != 1 {
 		t.Fatalf("comments not populated: %+v", dm.comments)
 	}
 	dm, _ = dm.Update(eventsFetchedMsg{
-		events: []EventLogEntry{{ID: 1, Type: "issue.created"}},
+		events: []tuiclient.EventLogEntry{{ID: 1, Type: "issue.created"}},
 	}, km, nil)
 	if len(dm.events) != 1 {
 		t.Fatalf("events not populated: %+v", dm.events)
 	}
 	dm, _ = dm.Update(linksFetchedMsg{
-		links: []LinkEntry{{ID: 1, Type: "blocks"}},
+		links: []tuiclient.LinkEntry{{ID: 1, Type: "blocks"}},
 	}, km, nil)
 	if len(dm.links) != 1 {
 		t.Fatalf("links not populated: %+v", dm.links)
@@ -747,7 +748,7 @@ func TestDetail_FetchedMsgs_Populate(t *testing.T) {
 // The detail-issue dm.err remains a separate signal because it gates
 // the entire view rather than one tab.
 func TestDetail_FetchedMsgs_ErrorRecorded(t *testing.T) {
-	dm := detailModel{issue: &Issue{UID: "01TEST-aaa1", ShortID: "aaa1"}}
+	dm := detailModel{issue: &tuiclient.Issue{UID: "01TEST-aaa1", ShortID: "aaa1"}}
 	km := newKeymap()
 	dm, _ = dm.Update(commentsFetchedMsg{err: errors.New("boom")}, km, nil)
 	if dm.commentsErr == nil || dm.commentsErr.Error() != "boom" {
@@ -790,9 +791,9 @@ func TestDetail_TabPlaceholder_ErrorRendered(t *testing.T) {
 // the children aren't actually run against the real *Client.
 func TestHandleOpenDetail_DispatchesFetchIssue(t *testing.T) {
 	m := initialModel(Options{})
-	m.api = NewClient("http://kata.invalid", nil)
+	m.api = tuiclient.NewClient("http://kata.invalid", nil)
 	m.scope = scope{projectID: 7}
-	iss := Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Title: "x"}
+	iss := tuiclient.Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Title: "x"}
 	_, cmd := m.Update(openDetailMsg{issue: iss})
 	if cmd == nil {
 		t.Fatal("expected batch cmd from openDetailMsg")
@@ -815,11 +816,11 @@ func TestHandleOpenDetail_DispatchesFetchIssue(t *testing.T) {
 func TestDetailFetch_PopulatesIssueLabelsOnOpen(t *testing.T) {
 	dm := detailModel{
 		gen:   1,
-		issue: &Issue{UID: "01TEST-42aa", ShortID: "42aa", Title: "seed (no labels)"},
+		issue: &tuiclient.Issue{UID: "01TEST-42aa", ShortID: "42aa", Title: "seed (no labels)"},
 	}
 	msg := detailFetchedMsg{
 		gen: 1,
-		issue: &Issue{
+		issue: &tuiclient.Issue{
 			UID:     "01TEST-42aa",
 			ShortID: "42aa",
 			Title:   "fetched",
@@ -839,9 +840,9 @@ func TestDetailApplyFetched_PopulatesParentAndChildren(t *testing.T) {
 	dm := detailModel{gen: 1}
 	msg := detailFetchedMsg{
 		gen:      1,
-		issue:    &Issue{UID: "01TEST-42aa", ShortID: "42aa", Title: "parented"},
-		parent:   &IssueRef{UID: "01TEST-7bb", ShortID: "7bb", Title: "workspace", Status: "open"},
-		children: []Issue{{UID: "01TEST-43cc", ShortID: "43cc", Title: "child"}},
+		issue:    &tuiclient.Issue{UID: "01TEST-42aa", ShortID: "42aa", Title: "parented"},
+		parent:   &tuiclient.IssueRef{UID: "01TEST-7bb", ShortID: "7bb", Title: "workspace", Status: "open"},
+		children: []tuiclient.Issue{{UID: "01TEST-43cc", ShortID: "43cc", Title: "child"}},
 	}
 
 	out := dm.applyFetched(msg)
@@ -858,7 +859,7 @@ func TestDetailApplyFetched_PopulatesParentAndChildren(t *testing.T) {
 // initial render shows "(loading…)" until the tab fetches return.
 func TestDetail_OpenDetail_SeedsLoadingFlags(t *testing.T) {
 	m := newDetailHostModel(Options{}, 7)
-	iss := Issue{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "x"}
+	iss := tuiclient.Issue{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "x"}
 	out, _ := m.Update(openDetailMsg{issue: iss})
 	m = out.(Model)
 	if !m.detail.commentsLoading {
@@ -876,7 +877,7 @@ func TestDetail_OpenDetail_SeedsLoadingFlags(t *testing.T) {
 // scope, detailProjectID prefers the issue's ProjectID field over the
 // (zero) sc.projectID so the URL is correct.
 func TestDetail_ProjectID_AllProjectsUsesIssueProjectID(t *testing.T) {
-	iss := Issue{ProjectID: 42, UID: "01TEST-aaa1", ShortID: "aaa1"}
+	iss := tuiclient.Issue{ProjectID: 42, UID: "01TEST-aaa1", ShortID: "aaa1"}
 	got := detailProjectID(iss, scope{allProjects: true})
 	if got != 42 {
 		t.Fatalf("detailProjectID = %d, want 42", got)
@@ -887,7 +888,7 @@ func TestDetail_ProjectID_AllProjectsUsesIssueProjectID(t *testing.T) {
 // detailProjectID always uses sc.projectID even when the issue carries
 // its own (they should match anyway).
 func TestDetail_ProjectID_SingleProjectUsesScope(t *testing.T) {
-	iss := Issue{ProjectID: 99, UID: "01TEST-aaa1", ShortID: "aaa1"}
+	iss := tuiclient.Issue{ProjectID: 99, UID: "01TEST-aaa1", ShortID: "aaa1"}
 	got := detailProjectID(iss, scope{projectID: 7})
 	if got != 7 {
 		t.Fatalf("detailProjectID = %d, want 7", got)
@@ -923,14 +924,14 @@ func TestDetail_HardWrap_OversizeRune(t *testing.T) {
 // jump tests can assert on the issue number that was fetched. The
 // mutation counters/last-* fields support the Task 9 mutation tests.
 type fakeDetailAPI struct {
-	commentsResult []CommentEntry
-	eventsResult   []EventLogEntry
-	linksResult    []LinkEntry
+	commentsResult []tuiclient.CommentEntry
+	eventsResult   []tuiclient.EventLogEntry
+	linksResult    []tuiclient.LinkEntry
 	commentsErr    error
 	eventsErr      error
 	linksErr       error
 
-	getIssueResult *Issue
+	getIssueResult *tuiclient.Issue
 	getIssueErr    error
 	lastGetIssue   string
 
@@ -951,44 +952,44 @@ type fakeDetailAPI struct {
 	lastOwner         string
 	lastAssignmentTTL time.Duration
 	lastBody          string
-	lastLinkBody      LinkBody
+	lastLinkBody      tuiclient.LinkBody
 	lastPriority      *int64
 
-	mutationResult *MutationResp
+	mutationResult *tuiclient.MutationResp
 	mutationErr    error
 }
 
 func (f *fakeDetailAPI) GetIssueDetail(
 	_ context.Context, _ int64, ref string,
-) (*IssueDetail, error) {
+) (*tuiclient.IssueDetail, error) {
 	f.lastGetIssue = ref
 	if f.getIssueResult == nil {
 		return nil, f.getIssueErr
 	}
-	return &IssueDetail{Issue: f.getIssueResult}, f.getIssueErr
+	return &tuiclient.IssueDetail{Issue: f.getIssueResult}, f.getIssueErr
 }
 
 func (f *fakeDetailAPI) ListComments(
 	_ context.Context, _ int64, _ string,
-) ([]CommentEntry, error) {
+) ([]tuiclient.CommentEntry, error) {
 	return f.commentsResult, f.commentsErr
 }
 
 func (f *fakeDetailAPI) ListEvents(
 	_ context.Context, _ int64, _ string,
-) ([]EventLogEntry, error) {
+) ([]tuiclient.EventLogEntry, error) {
 	return f.eventsResult, f.eventsErr
 }
 
 func (f *fakeDetailAPI) ListLinks(
 	_ context.Context, _ int64, _ string,
-) ([]LinkEntry, error) {
+) ([]tuiclient.LinkEntry, error) {
 	return f.linksResult, f.linksErr
 }
 
 func (f *fakeDetailAPI) Close(
 	_ context.Context, projectID int64, ref, actor string,
-) (*MutationResp, error) {
+) (*tuiclient.MutationResp, error) {
 	f.closeCalls++
 	f.lastProjectID = projectID
 	f.lastRef = ref
@@ -998,7 +999,7 @@ func (f *fakeDetailAPI) Close(
 
 func (f *fakeDetailAPI) AddLabel(
 	_ context.Context, projectID int64, ref, label, actor string,
-) (*MutationResp, error) {
+) (*tuiclient.MutationResp, error) {
 	f.addLabelCalls++
 	f.lastProjectID = projectID
 	f.lastRef = ref
@@ -1009,7 +1010,7 @@ func (f *fakeDetailAPI) AddLabel(
 
 func (f *fakeDetailAPI) RemoveLabel(
 	_ context.Context, projectID int64, ref, label, actor string,
-) (*MutationResp, error) {
+) (*tuiclient.MutationResp, error) {
 	f.removeLabelCalls++
 	f.lastProjectID = projectID
 	f.lastRef = ref
@@ -1020,7 +1021,7 @@ func (f *fakeDetailAPI) RemoveLabel(
 
 func (f *fakeDetailAPI) Assign(
 	_ context.Context, projectID int64, ref, owner, actor string,
-) (*MutationResp, error) {
+) (*tuiclient.MutationResp, error) {
 	f.assignCalls++
 	f.lastProjectID = projectID
 	f.lastRef = ref
@@ -1031,7 +1032,7 @@ func (f *fakeDetailAPI) Assign(
 
 func (f *fakeDetailAPI) ClaimTimedAssignment(
 	_ context.Context, projectID int64, ref, actor string, ttl time.Duration,
-) (*MutationResp, error) {
+) (*tuiclient.MutationResp, error) {
 	f.claimTimedCalls++
 	f.lastProjectID = projectID
 	f.lastRef = ref
@@ -1042,7 +1043,7 @@ func (f *fakeDetailAPI) ClaimTimedAssignment(
 
 func (f *fakeDetailAPI) SetPriority(
 	_ context.Context, projectID int64, ref string, priority *int64, actor string,
-) (*MutationResp, error) {
+) (*tuiclient.MutationResp, error) {
 	f.setPriorityCalls++
 	f.lastProjectID = projectID
 	f.lastRef = ref
@@ -1052,8 +1053,8 @@ func (f *fakeDetailAPI) SetPriority(
 }
 
 func (f *fakeDetailAPI) AddLink(
-	_ context.Context, projectID int64, ref string, body LinkBody, actor string,
-) (*MutationResp, error) {
+	_ context.Context, projectID int64, ref string, body tuiclient.LinkBody, actor string,
+) (*tuiclient.MutationResp, error) {
 	f.addLinkCalls++
 	f.lastProjectID = projectID
 	f.lastRef = ref
@@ -1064,7 +1065,7 @@ func (f *fakeDetailAPI) AddLink(
 
 func (f *fakeDetailAPI) EditBody(
 	_ context.Context, projectID int64, ref, body, actor string, _ *int64,
-) (*MutationResp, error) {
+) (*tuiclient.MutationResp, error) {
 	f.editBodyCalls++
 	f.lastProjectID = projectID
 	f.lastRef = ref
@@ -1075,7 +1076,7 @@ func (f *fakeDetailAPI) EditBody(
 
 func (f *fakeDetailAPI) AddComment(
 	_ context.Context, projectID int64, ref, body, actor string,
-) (*MutationResp, error) {
+) (*tuiclient.MutationResp, error) {
 	f.addCommentCalls++
 	f.lastProjectID = projectID
 	f.lastRef = ref
@@ -1088,9 +1089,9 @@ func (f *fakeDetailAPI) AddComment(
 // through their tea.Cmd contracts.
 func TestDetail_FetchCommands_RoundTrip(t *testing.T) {
 	api := &fakeDetailAPI{
-		commentsResult: []CommentEntry{{ID: 1, Author: "a"}},
-		eventsResult:   []EventLogEntry{{ID: 2, Type: "issue.created"}},
-		linksResult:    []LinkEntry{{ID: 3, Type: "blocks"}},
+		commentsResult: []tuiclient.CommentEntry{{ID: 1, Author: "a"}},
+		eventsResult:   []tuiclient.EventLogEntry{{ID: 2, Type: "issue.created"}},
+		linksResult:    []tuiclient.LinkEntry{{ID: 3, Type: "blocks"}},
 	}
 	cm, ok := fetchComments(api, 7, "42aa", 1)().(commentsFetchedMsg)
 	if !ok {
@@ -1157,9 +1158,9 @@ func TestDetail_Viewport_ScrollClampsAtEOF(t *testing.T) {
 // project_id (not the scope's, which is zero in all-projects mode).
 func TestDetail_OpenInAllProjectsScope_UsesIssueProjectID(t *testing.T) {
 	m := initialModel(Options{})
-	m.api = NewClient("http://daemon.example", nil)
+	m.api = tuiclient.NewClient("http://daemon.example", nil)
 	m.scope = scope{allProjects: true}
-	iss := Issue{ProjectID: 99, UID: "01TEST-eee5", ShortID: "eee5", Title: "cross-project"}
+	iss := tuiclient.Issue{ProjectID: 99, UID: "01TEST-eee5", ShortID: "eee5", Title: "cross-project"}
 	out, _ := m.Update(openDetailMsg{issue: iss})
 	m = out.(Model)
 	if m.view != viewDetail {
@@ -1179,7 +1180,7 @@ func TestDetail_OpenInAllProjectsScope_UsesIssueProjectID(t *testing.T) {
 func TestDetail_OpenWithNilAPI_NoCrash(t *testing.T) {
 	m := initialModel(Options{})
 	m.api = nil
-	out, cmd := m.Update(openDetailMsg{issue: Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "x"}})
+	out, cmd := m.Update(openDetailMsg{issue: tuiclient.Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "x"}})
 	if cmd != nil {
 		t.Fatalf("expected nil cmd when api is nil, got %T", cmd)
 	}
@@ -1201,7 +1202,7 @@ func TestDetail_TinyTerminal_RendersWithoutPanic(t *testing.T) {
 }
 
 func TestDetailTinyViewportCanReachDocumentEnd(t *testing.T) {
-	issue := Issue{
+	issue := tuiclient.Issue{
 		UID: "01TEST-tiny", ShortID: "tiny", Title: "tiny detail", Status: "open",
 		Body: strings.Repeat("body line\n", 12) + "tiny-end-marker",
 	}
@@ -1218,7 +1219,7 @@ func TestDetailTinyViewportCanReachDocumentEnd(t *testing.T) {
 // per-comment header uses an author + compact timestamp and body lines
 // are indented by 2 spaces under the header.
 func TestDetail_RenderCommentsTab_FormatsAuthorAndIndentsBody(t *testing.T) {
-	cs := []CommentEntry{
+	cs := []tuiclient.CommentEntry{
 		{
 			ID: 1, Author: "alice",
 			Body:      "hello there\nthis is line two",
@@ -1254,7 +1255,7 @@ func TestDetail_RenderCommentsTab_EmptyShowsHint(t *testing.T) {
 func TestDetail_RenderEventsTab_FormatsCommonEventTypes(t *testing.T) {
 	when := time.Date(2025, 1, 2, 15, 4, 0, 0, time.UTC)
 	toShort := "k1l1"
-	es := []EventLogEntry{
+	es := []tuiclient.EventLogEntry{
 		{Type: "issue.created", Actor: "a", CreatedAt: when},
 		{Type: "issue.closed", Actor: "a", CreatedAt: when,
 			Payload: map[string]any{"reason": "wontfix"}},
@@ -1291,7 +1292,7 @@ func TestDetail_RenderEventsTab_FormatsCommonEventTypes(t *testing.T) {
 // type renders with the "issue." prefix stripped so the row still says
 // something coherent.
 func TestDetail_RenderEventsTab_UnknownTypeFallback(t *testing.T) {
-	es := []EventLogEntry{{Type: "issue.future_thing", Actor: "a"}}
+	es := []tuiclient.EventLogEntry{{Type: "issue.future_thing", Actor: "a"}}
 	out := renderEventsTab(es, 80, 5, -1, tabState{})
 	if !strings.Contains(out, "future_thing") {
 		t.Fatalf("expected fallback description:\n%s", out)
@@ -1301,11 +1302,11 @@ func TestDetail_RenderEventsTab_UnknownTypeFallback(t *testing.T) {
 // TestDetail_RenderLinksTab_FormatsLinkLine confirms the link line shape.
 func TestDetail_RenderLinksTab_FormatsLinkLine(t *testing.T) {
 	when := time.Date(2025, 1, 2, 15, 4, 0, 0, time.UTC)
-	ls := []LinkEntry{
+	ls := []tuiclient.LinkEntry{
 		{
 			ID: 1, Type: "blocks",
-			From:   LinkPeer{UID: "01TEST-42aa", ShortID: "42aa"},
-			To:     LinkPeer{UID: "01TEST-7bb", ShortID: "7bb"},
+			From:   tuiclient.LinkPeer{UID: "01TEST-42aa", ShortID: "42aa"},
+			To:     tuiclient.LinkPeer{UID: "01TEST-7bb", ShortID: "7bb"},
 			Author: "wesm", CreatedAt: when,
 		},
 	}
@@ -1364,7 +1365,7 @@ func TestDetail_TabSwitch_ResetsCursor(t *testing.T) {
 
 func TestDetailFocus_TabCyclesChildrenCommentsEventsLinks(t *testing.T) {
 	dm := detailFixture()
-	dm.children = []Issue{{UID: "01TEST-43cc", ShortID: "43cc"}}
+	dm.children = []tuiclient.Issue{{UID: "01TEST-43cc", ShortID: "43cc"}}
 	km := newKeymap()
 
 	dm, _ = dm.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}, km, nil)
@@ -1405,7 +1406,7 @@ func TestDetailFocus_SkipsChildrenWhenEmpty(t *testing.T) {
 
 func TestDetailChildren_JKMovesChildCursor(t *testing.T) {
 	dm := detailFixture()
-	dm.children = []Issue{{UID: "01TEST-43cc", ShortID: "43cc"}, {UID: "01TEST-44dd", ShortID: "44dd"}}
+	dm.children = []tuiclient.Issue{{UID: "01TEST-43cc", ShortID: "43cc"}, {UID: "01TEST-44dd", ShortID: "44dd"}}
 	dm.detailFocus = focusChildren
 	km := newKeymap()
 
@@ -1425,7 +1426,7 @@ func TestDetailChildren_JKMovesChildCursor(t *testing.T) {
 
 func TestDetailChildren_EnterJumpsToChild(t *testing.T) {
 	dm := detailFixture()
-	dm.children = []Issue{{UID: "01TEST-43cc", ShortID: "43cc"}, {UID: "01TEST-44dd", ShortID: "44dd"}}
+	dm.children = []tuiclient.Issue{{UID: "01TEST-43cc", ShortID: "43cc"}, {UID: "01TEST-44dd", ShortID: "44dd"}}
 	dm.detailFocus = focusChildren
 	dm.childCursor = 1
 	km := newKeymap()
@@ -1455,7 +1456,7 @@ func jumpMsgFromCmd(t *testing.T, cmd tea.Cmd) jumpDetailMsg {
 // child's project rather than the parent's.
 func TestDetail_EnterOnChild_CarriesChildProjectID(t *testing.T) {
 	dm := detailFixture()
-	dm.children = []Issue{
+	dm.children = []tuiclient.Issue{
 		{UID: "01TEST-43cc", ShortID: "43cc", ProjectID: 7},
 		{UID: "01TEST-44dd", ShortID: "44dd", ProjectID: 9},
 	}
@@ -1478,7 +1479,7 @@ func TestHandleJumpDetail_ResolvesForeignProjectByName(t *testing.T) {
 	m.view = viewDetail
 	m.projectsByID = map[int64]string{7: "alpha", 9: "beta"}
 	m.detail = detailModel{
-		issue:    &Issue{UID: "01TEST-42aa", ShortID: "42aa"},
+		issue:    &tuiclient.Issue{UID: "01TEST-42aa", ShortID: "42aa"},
 		scopePID: 7,
 		gen:      1,
 	}
@@ -1496,7 +1497,7 @@ func TestHandleJumpDetail_ChildProjectIDWins(t *testing.T) {
 	m := newTestModel()
 	m.view = viewDetail
 	m.detail = detailModel{
-		issue:    &Issue{UID: "01TEST-42aa", ShortID: "42aa"},
+		issue:    &tuiclient.Issue{UID: "01TEST-42aa", ShortID: "42aa"},
 		scopePID: 7,
 		gen:      1,
 	}
@@ -1516,7 +1517,7 @@ func TestHandleJumpDetail_SameProjectNameResolvesToCurrent(t *testing.T) {
 	m.view = viewDetail
 	m.projectsByID = map[int64]string{7: "alpha"}
 	m.detail = detailModel{
-		issue:    &Issue{UID: "01TEST-42aa", ShortID: "42aa"},
+		issue:    &tuiclient.Issue{UID: "01TEST-42aa", ShortID: "42aa"},
 		scopePID: 7,
 		gen:      1,
 	}
@@ -1537,7 +1538,7 @@ func TestHandleJumpDetail_UnresolvableProjectNoOps(t *testing.T) {
 	m := newTestModel()
 	m.view = viewDetail
 	m.projectsByID = map[int64]string{7: "alpha"}
-	current := &Issue{UID: "01TEST-42aa", ShortID: "42aa"}
+	current := &tuiclient.Issue{UID: "01TEST-42aa", ShortID: "42aa"}
 	m.detail = detailModel{issue: current, scopePID: 7, gen: 1}
 	m.nextGen = 1
 
@@ -1580,11 +1581,11 @@ func runBatch(cmd tea.Cmd) {
 // from the monotonic m.nextGen counter.
 func TestDetail_EnterOnEventWithIssueRef_JumpsAndStacks(t *testing.T) {
 	api := &fakeDetailAPI{
-		getIssueResult: &Issue{UID: "01TEST-l1l1", ShortID: "l1l1", Title: "linked target"},
+		getIssueResult: &tuiclient.Issue{UID: "01TEST-l1l1", ShortID: "l1l1", Title: "linked target"},
 	}
 	dm := detailFixture()
 	dm.activeTab = tabEvents
-	dm.events = []EventLogEntry{
+	dm.events = []tuiclient.EventLogEntry{
 		{Type: "issue.linked", Actor: "wesm",
 			Payload: map[string]any{
 				"type": "blocks", "to_short_id": "l1l1",
@@ -1604,11 +1605,11 @@ func TestDetail_EnterOnEventWithIssueRef_JumpsAndStacks(t *testing.T) {
 // closed (issue_not_found) for a foreign peer rather than the wrong issue.
 func TestDetail_EnterOnLinkEvent_PrefersPeerUID(t *testing.T) {
 	api := &fakeDetailAPI{
-		getIssueResult: &Issue{UID: "01TESTPEERUID0000000000000", ShortID: "l1l1"},
+		getIssueResult: &tuiclient.Issue{UID: "01TESTPEERUID0000000000000", ShortID: "l1l1"},
 	}
 	dm := detailFixture()
 	dm.activeTab = tabEvents
-	dm.events = []EventLogEntry{
+	dm.events = []tuiclient.EventLogEntry{
 		{Type: "issue.linked", Actor: "wesm",
 			Payload: map[string]any{
 				"type":        "blocks",
@@ -1626,7 +1627,7 @@ func TestDetail_EnterOnCurrentIssueEventDoesNotSelfJump(t *testing.T) {
 	dm := detailFixture()
 	dm.activeTab = tabEvents
 	dm.tabCursor = 0
-	dm.events = []EventLogEntry{
+	dm.events = []tuiclient.EventLogEntry{
 		{Type: "issue.created", Actor: "wesm",
 			Payload: map[string]any{"issue_short_id": dm.issue.ShortID}},
 	}
@@ -1641,7 +1642,7 @@ func TestDetail_EnterOnCurrentIssueEventDoesNotSelfJump(t *testing.T) {
 // row emits a jumpDetailMsg targeting the link's To.ShortID.
 func TestDetail_EnterOnLinkEntry_JumpsToTarget(t *testing.T) {
 	api := &fakeDetailAPI{
-		getIssueResult: &Issue{UID: "01TEST-7bb", ShortID: "7bb", Title: "target"},
+		getIssueResult: &tuiclient.Issue{UID: "01TEST-7bb", ShortID: "7bb", Title: "target"},
 	}
 	dm := detailFixture()
 	dm.activeTab = tabLinks
@@ -1657,19 +1658,19 @@ func TestDetail_EnterOnLinkEntry_JumpsToTarget(t *testing.T) {
 // From.ShortID rather than re-opening the current issue.
 func TestDetail_EnterOnIncomingLink_JumpsToFromShortID(t *testing.T) {
 	api := &fakeDetailAPI{
-		getIssueResult: &Issue{UID: "01TEST-99zz", ShortID: "99zz", Title: "from"},
+		getIssueResult: &tuiclient.Issue{UID: "01TEST-99zz", ShortID: "99zz", Title: "from"},
 	}
 	dm := detailModel{
-		issue:     &Issue{UID: "01TEST-42aa", ShortID: "42aa", Title: "current"},
+		issue:     &tuiclient.Issue{UID: "01TEST-42aa", ShortID: "42aa", Title: "current"},
 		scopePID:  7,
 		activeTab: tabLinks,
 		tabCursor: 0,
-		links: []LinkEntry{
+		links: []tuiclient.LinkEntry{
 			// Incoming: someone else (#99zz) blocks the current issue (#42aa).
 			{
 				ID: 1, Type: "blocks",
-				From: LinkPeer{UID: "01TEST-99zz", ShortID: "99zz"},
-				To:   LinkPeer{UID: "01TEST-42aa", ShortID: "42aa"},
+				From: tuiclient.LinkPeer{UID: "01TEST-99zz", ShortID: "99zz"},
+				To:   tuiclient.LinkPeer{UID: "01TEST-42aa", ShortID: "42aa"},
 			},
 		},
 	}
@@ -1682,10 +1683,10 @@ func TestDetail_EnterOnIncomingLink_JumpsToFromShortID(t *testing.T) {
 // current issue, the helper returns the To peer. Pure unit test
 // for the scoping logic.
 func TestLinkJumpTarget_OutgoingPicksTo(t *testing.T) {
-	links := []LinkEntry{{
+	links := []tuiclient.LinkEntry{{
 		ID: 1, Type: "blocks",
-		From: LinkPeer{UID: "01TEST-42aa", ShortID: "42aa"},
-		To:   LinkPeer{UID: "01TEST-7bb", ShortID: "7bb"},
+		From: tuiclient.LinkPeer{UID: "01TEST-42aa", ShortID: "42aa"},
+		To:   tuiclient.LinkPeer{UID: "01TEST-7bb", ShortID: "7bb"},
 	}}
 	got, ok := linkJumpTarget(links, 0, "42aa", "01TEST-42aa")
 	if !ok || got.ref != "7bb" {
@@ -1696,10 +1697,10 @@ func TestLinkJumpTarget_OutgoingPicksTo(t *testing.T) {
 // TestLinkJumpTarget_IncomingPicksFrom: when To matches the current
 // issue, the helper picks From.
 func TestLinkJumpTarget_IncomingPicksFrom(t *testing.T) {
-	links := []LinkEntry{{
+	links := []tuiclient.LinkEntry{{
 		ID: 1, Type: "blocks",
-		From: LinkPeer{UID: "01TEST-99zz", ShortID: "99zz"},
-		To:   LinkPeer{UID: "01TEST-42aa", ShortID: "42aa"},
+		From: tuiclient.LinkPeer{UID: "01TEST-99zz", ShortID: "99zz"},
+		To:   tuiclient.LinkPeer{UID: "01TEST-42aa", ShortID: "42aa"},
 	}}
 	got, ok := linkJumpTarget(links, 0, "42aa", "01TEST-42aa")
 	if !ok || got.ref != "99zz" {
@@ -1711,10 +1712,10 @@ func TestLinkJumpTarget_IncomingPicksFrom(t *testing.T) {
 // peer in another project carries that peer's project name so the jump
 // fetches under the peer's own project, not the current one.
 func TestLinkJumpTarget_CrossProjectCarriesPeerProject(t *testing.T) {
-	links := []LinkEntry{{
+	links := []tuiclient.LinkEntry{{
 		ID: 1, Type: "blocks",
-		From: LinkPeer{UID: "01TEST-42aa", ShortID: "42aa", Project: "alpha"},
-		To:   LinkPeer{UID: "01TEST-7bb", ShortID: "7bb", Project: "beta"},
+		From: tuiclient.LinkPeer{UID: "01TEST-42aa", ShortID: "42aa", Project: "alpha"},
+		To:   tuiclient.LinkPeer{UID: "01TEST-7bb", ShortID: "7bb", Project: "beta"},
 	}}
 	got, ok := linkJumpTarget(links, 0, "42aa", "01TEST-42aa")
 	if !ok || got.ref != "7bb" || got.projectName != "beta" {
@@ -1730,10 +1731,10 @@ func TestLinkJumpTarget_IncomingMatchesByUID(t *testing.T) {
 	// Current issue is alpha#42aa. The To side is a DIFFERENT issue in
 	// beta that also happens to carry short_id "42aa". A short_id-only
 	// check would treat To as "current" and wrongly pick From.
-	links := []LinkEntry{{
+	links := []tuiclient.LinkEntry{{
 		ID: 1, Type: "blocks",
-		From: LinkPeer{UID: "01TEST-99zz", ShortID: "99zz", Project: "alpha"},
-		To:   LinkPeer{UID: "01TEST-BETA42", ShortID: "42aa", Project: "beta"},
+		From: tuiclient.LinkPeer{UID: "01TEST-99zz", ShortID: "99zz", Project: "alpha"},
+		To:   tuiclient.LinkPeer{UID: "01TEST-BETA42", ShortID: "42aa", Project: "beta"},
 	}}
 	got, ok := linkJumpTarget(links, 0, "42aa", "01TEST-42aa")
 	if !ok || got.ref != "42aa" || got.projectName != "beta" {
@@ -1745,9 +1746,9 @@ func TestLinkJumpTarget_IncomingMatchesByUID(t *testing.T) {
 // height must still produce output that contains the cursor entry. The
 // fixture has 10 events; a budget of 4 lines forces windowing.
 func TestDetail_TabWindow_KeepsCursorVisible(t *testing.T) {
-	events := make([]EventLogEntry, 10)
+	events := make([]tuiclient.EventLogEntry, 10)
 	for i := range events {
-		events[i] = EventLogEntry{
+		events[i] = tuiclient.EventLogEntry{
 			Type: "issue.commented", Actor: fmt.Sprintf("user-%d", i),
 		}
 	}
@@ -1766,7 +1767,7 @@ func TestDetail_TabWindow_KeepsCursorVisible(t *testing.T) {
 // renders them without windowing — defensive against the windowing
 // path firing when it shouldn't.
 func TestDetail_TabWindow_NarrowFitsAll(t *testing.T) {
-	events := []EventLogEntry{
+	events := []tuiclient.EventLogEntry{
 		{Type: "issue.commented", Actor: "alice"},
 		{Type: "issue.commented", Actor: "bob"},
 	}
@@ -1780,9 +1781,9 @@ func TestDetail_TabWindow_NarrowFitsAll(t *testing.T) {
 // multi-line chunks; the windower must still keep the cursor entry
 // visible by sliding entry-by-entry.
 func TestDetail_CommentsTabWindow_KeepsCursorVisible(t *testing.T) {
-	cs := make([]CommentEntry, 6)
+	cs := make([]tuiclient.CommentEntry, 6)
 	for i := range cs {
-		cs[i] = CommentEntry{
+		cs[i] = tuiclient.CommentEntry{
 			ID: int64(i + 1), Author: fmt.Sprintf("user-%d", i),
 			Body: fmt.Sprintf("body-%d", i),
 		}
@@ -1801,13 +1802,13 @@ func TestDetail_CommentsTabWindow_KeepsCursorVisible(t *testing.T) {
 // TestDetail_LinksTabWindow_KeepsCursorVisible mirrors the events test
 // for the links tab. Each link is one line, so the math is the same.
 func TestDetail_LinksTabWindow_KeepsCursorVisible(t *testing.T) {
-	ls := make([]LinkEntry, 10)
+	ls := make([]tuiclient.LinkEntry, 10)
 	for i := range ls {
 		toSID := fmt.Sprintf("t%03d", i+1)
-		ls[i] = LinkEntry{
+		ls[i] = tuiclient.LinkEntry{
 			ID: int64(i + 1), Type: "blocks",
-			From:   LinkPeer{UID: "01TEST-42aa", ShortID: "42aa"},
-			To:     LinkPeer{UID: "01TEST-" + toSID, ShortID: toSID},
+			From:   tuiclient.LinkPeer{UID: "01TEST-42aa", ShortID: "42aa"},
+			To:     tuiclient.LinkPeer{UID: "01TEST-" + toSID, ShortID: toSID},
 			Author: fmt.Sprintf("u%d", i),
 		}
 	}
@@ -1853,12 +1854,12 @@ func TestDetail_EnterOnComment_NoJump(t *testing.T) {
 // pops the nav stack, restoring the prior detailModel verbatim.
 func TestDetail_EscFromStackedDetail_PopsToPrior(t *testing.T) {
 	prior := detailModel{
-		issue:     &Issue{UID: "01TEST-42aa", ShortID: "42aa", Title: "prior"},
+		issue:     &tuiclient.Issue{UID: "01TEST-42aa", ShortID: "42aa", Title: "prior"},
 		activeTab: tabEvents,
 		tabCursor: 1,
 	}
 	current := detailModel{
-		issue:    &Issue{UID: "01TEST-11bb", ShortID: "11bb", Title: "stacked"},
+		issue:    &tuiclient.Issue{UID: "01TEST-11bb", ShortID: "11bb", Title: "stacked"},
 		navStack: []detailModel{prior},
 	}
 	km := newKeymap()
@@ -1883,7 +1884,7 @@ func TestDetail_EscFromStackedDetail_PopsToPrior(t *testing.T) {
 func TestModel_LinkedDetailEscRefreshesViewportAfterConnectionBanner(t *testing.T) {
 	const finalLine = "restored-detail-final-line"
 	m := setupDetailScenario(t, 80, 24, strings.Repeat("body line\n", 40)+finalLine)
-	m.api = NewClient("http://daemon.example", nil)
+	m.api = tuiclient.NewClient("http://daemon.example", nil)
 	m.sseStatus = sseConnected
 	m.connectionRows = m.connectionHeaderRows()
 	m.detail = m.applyDetailViewportCache(m.detail)
@@ -1944,15 +1945,15 @@ func TestDetail_EscFromTopLevelDetail_ReturnsToList(t *testing.T) {
 // TestDetail_NavStackCappedAtOne: trying to jump from a level-2 detail
 // no-ops because the stack is at cap. Esc still pops as expected.
 func TestDetail_NavStackCappedAtOne(t *testing.T) {
-	api := &fakeDetailAPI{getIssueResult: &Issue{UID: "01TEST-99zz", ShortID: "99zz"}}
-	prior := detailModel{issue: &Issue{UID: "01TEST-42aa", ShortID: "42aa"}, activeTab: tabLinks}
+	api := &fakeDetailAPI{getIssueResult: &tuiclient.Issue{UID: "01TEST-99zz", ShortID: "99zz"}}
+	prior := detailModel{issue: &tuiclient.Issue{UID: "01TEST-42aa", ShortID: "42aa"}, activeTab: tabLinks}
 	dm := detailModel{
-		issue:     &Issue{UID: "01TEST-11bb", ShortID: "11bb"},
+		issue:     &tuiclient.Issue{UID: "01TEST-11bb", ShortID: "11bb"},
 		activeTab: tabLinks,
-		links: []LinkEntry{{
+		links: []tuiclient.LinkEntry{{
 			ID: 1, Type: "blocks",
-			From: LinkPeer{UID: "01TEST-11bb", ShortID: "11bb"},
-			To:   LinkPeer{UID: "01TEST-99zz", ShortID: "99zz"},
+			From: tuiclient.LinkPeer{UID: "01TEST-11bb", ShortID: "11bb"},
+			To:   tuiclient.LinkPeer{UID: "01TEST-99zz", ShortID: "99zz"},
 		}},
 		navStack: []detailModel{prior}, // already at cap
 	}
@@ -1972,11 +1973,11 @@ func TestDetail_NavStackCappedAtOne(t *testing.T) {
 // TestDetail_EnterOnEventWithoutPayload_NoOp: an event whose payload
 // has no to_number/issue_number is not jumpable.
 func TestDetail_EnterOnEventWithoutPayload_NoOp(t *testing.T) {
-	api := &fakeDetailAPI{getIssueResult: &Issue{UID: "01TEST-aaa1", ShortID: "aaa1"}}
+	api := &fakeDetailAPI{getIssueResult: &tuiclient.Issue{UID: "01TEST-aaa1", ShortID: "aaa1"}}
 	dm := detailModel{
-		issue:     &Issue{UID: "01TEST-11bb", ShortID: "11bb"},
+		issue:     &tuiclient.Issue{UID: "01TEST-11bb", ShortID: "11bb"},
 		activeTab: tabEvents,
-		events:    []EventLogEntry{{Type: "issue.created"}},
+		events:    []tuiclient.EventLogEntry{{Type: "issue.created"}},
 	}
 	km := newKeymap()
 	_, cmd := dm.Update(tea.KeyPressMsg{Code: tea.KeyEnter}, km, api)
@@ -2004,7 +2005,7 @@ func TestDetail_ApplyActivityCursor_UsesTextMarker(t *testing.T) {
 func TestDetail_StaleFetch_DroppedAcrossOpen(t *testing.T) {
 	m := newDetailHostModel(Options{}, 7)
 	m.list.loading = false
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "A"},
 		{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "B"},
 	}
@@ -2024,7 +2025,7 @@ func TestDetail_StaleFetch_DroppedAcrossOpen(t *testing.T) {
 	// A stale fetch from A's gen lands.
 	staleComments := commentsFetchedMsg{
 		gen:      genA,
-		comments: []CommentEntry{{ID: 99, Body: "from A"}},
+		comments: []tuiclient.CommentEntry{{ID: 99, Body: "from A"}},
 	}
 	out, _ = m.Update(staleComments)
 	m = out.(Model)
@@ -2033,7 +2034,7 @@ func TestDetail_StaleFetch_DroppedAcrossOpen(t *testing.T) {
 	}
 	staleIssue := detailFetchedMsg{
 		gen:   genA,
-		issue: &Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "A clobbered"},
+		issue: &tuiclient.Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "A clobbered"},
 	}
 	out, _ = m.Update(staleIssue)
 	m = out.(Model)
@@ -2073,7 +2074,7 @@ func TestDetail_StaleFetch_DroppedAcrossJump(t *testing.T) {
 	// Stale comments from the prior gen arrive after the jump.
 	stale := commentsFetchedMsg{
 		gen:      priorGen,
-		comments: []CommentEntry{{ID: 99, Body: "stale"}},
+		comments: []tuiclient.CommentEntry{{ID: 99, Body: "stale"}},
 	}
 	out, _ = m.Update(stale)
 	m = out.(Model)
@@ -2096,7 +2097,7 @@ func TestModel_GenMonotonicAcrossJumpBackOpen(t *testing.T) {
 	m := newDetailHostModel(Options{}, 7)
 	// List has issues A (#1) and C (#3); B (#2) is the jump target.
 	m.list.loading = false
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "A"},
 		{ProjectID: 7, UID: "01TEST-ccc3", ShortID: "ccc3", Title: "C"},
 	}
@@ -2109,7 +2110,7 @@ func TestModel_GenMonotonicAcrossJumpBackOpen(t *testing.T) {
 		t.Fatal("genA should be non-zero after open")
 	}
 	// Hydrate A so the snapshot in navStack carries a non-nil issue.
-	out, _ = m.Update(detailFetchedMsg{gen: genA, issue: &Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "A"}})
+	out, _ = m.Update(detailFetchedMsg{gen: genA, issue: &tuiclient.Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "A"}})
 	m = out.(Model)
 
 	// Jump to B (#bbb2). genB allocated from m.nextGen.
@@ -2160,7 +2161,7 @@ func TestModel_GenMonotonicAcrossJumpBackOpen(t *testing.T) {
 	// C's view.
 	staleB := detailFetchedMsg{
 		gen:   genB,
-		issue: &Issue{UID: "01TEST-bbb2", ShortID: "bbb2", Title: "B clobbered"},
+		issue: &tuiclient.Issue{UID: "01TEST-bbb2", ShortID: "bbb2", Title: "B clobbered"},
 	}
 	out, _ = m.Update(staleB)
 	m = out.(Model)
@@ -2180,7 +2181,7 @@ func TestDetail_MutationResp_FromListIgnored(t *testing.T) {
 	listDone := mutationDoneMsg{
 		origin: "list",
 		kind:   "close",
-		resp:   &MutationResp{Issue: &Issue{UID: "01TEST-99zz", ShortID: "99zz"}},
+		resp:   &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-99zz", ShortID: "99zz"}},
 	}
 	out, cmd := dm.Update(listDone, km, api)
 	if cmd != nil {
@@ -2203,7 +2204,7 @@ func TestDetail_StaleMutationResp_DroppedAcrossJump(t *testing.T) {
 		origin: "detail",
 		gen:    1, // older than dm.gen
 		kind:   "close",
-		resp:   &MutationResp{Issue: &Issue{UID: "01TEST-aaa1", ShortID: "aaa1"}},
+		resp:   &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-aaa1", ShortID: "aaa1"}},
 	}
 	out, cmd := dm.Update(stale, km, api)
 	if cmd != nil {
@@ -2226,7 +2227,7 @@ func TestList_DetailMutation_Ignored(t *testing.T) {
 		origin: "detail",
 		gen:    1,
 		kind:   "close",
-		resp:   &MutationResp{Issue: &Issue{UID: "01TEST-99zz", ShortID: "99zz"}},
+		resp:   &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-99zz", ShortID: "99zz"}},
 	}
 	out, cmd := lm.Update(detailDone, km, api, sc)
 	if cmd != nil {
@@ -2244,7 +2245,7 @@ func TestList_DetailMutation_Ignored(t *testing.T) {
 func TestDetail_Open_SeedsActorFromList(t *testing.T) {
 	t.Setenv("KATA_AUTHOR", "wes")
 	m := newDetailHostModel(Options{}, 7)
-	iss := Issue{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "x"}
+	iss := tuiclient.Issue{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "x"}
 	out, _ := m.Update(openDetailMsg{issue: iss})
 	m = out.(Model)
 	if m.detail.actor != "wes" {
@@ -2261,9 +2262,9 @@ func TestDetail_Mutation_ThroughModelCarriesActor(t *testing.T) {
 	m := initialModel(Options{})
 	m.scope = scope{projectID: 7}
 	api := &fakeDetailAPI{
-		mutationResult: &MutationResp{Issue: &Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Status: "closed"}},
+		mutationResult: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Status: "closed"}},
 	}
-	iss := Issue{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "x"}
+	iss := tuiclient.Issue{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "x"}
 	// We can't pass api through Model.Update directly; thread it via
 	// the detail sub-model so handleOpenDetail's actor seeding lands
 	// before the close dispatch.
@@ -2294,7 +2295,7 @@ func TestDetail_Mutation_ThroughModelCarriesActor(t *testing.T) {
 // mutation in the post-jump view still carries the resolved identity.
 func TestDetail_Jump_PreservesActor(t *testing.T) {
 	api := &fakeDetailAPI{
-		getIssueResult: &Issue{UID: "01TEST-11bb", ShortID: "11bb", Title: "linked"},
+		getIssueResult: &tuiclient.Issue{UID: "01TEST-11bb", ShortID: "11bb", Title: "linked"},
 	}
 	dm := detailFixture()
 	dm.actor = "wes"
@@ -2315,7 +2316,7 @@ func TestDetail_Jump_PreservesActor(t *testing.T) {
 // the first open is dropped on the second.
 func TestDetail_Open_AdvancesGenAcrossReopens(t *testing.T) {
 	m := newDetailHostModel(Options{}, 7)
-	iss := Issue{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "x"}
+	iss := tuiclient.Issue{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "x"}
 	out, _ := m.Update(openDetailMsg{issue: iss})
 	m = out.(Model)
 	first := m.detail.gen

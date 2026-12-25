@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // TestLinksChangedDesc covers the TUI describer for the aggregated
@@ -74,7 +75,7 @@ func TestLinksChangedDesc(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			e := EventLogEntry{Type: "issue.links_changed", Payload: tc.payload}
+			e := tuiclient.EventLogEntry{Type: "issue.links_changed", Payload: tc.payload}
 			got := eventDescription(e)
 			assert.Equal(t, tc.want, got)
 		})

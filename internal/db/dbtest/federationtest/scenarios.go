@@ -100,7 +100,7 @@ var Scenarios = []dbtest.Scenario{
 	dbtest.CheckWithBackend("federation enrollment project export", checkProjectScopedRelayEnrollmentExportRoundTrip, "CreateAPIToken", "CreateProject", "CreateRelayEnrollment", "ExportFederationEnrollments", "ImportReplay", "PinRootAuthority", "UpsertFederationBinding"),
 	dbtest.CheckWithBackend("adoption conflicting mappings", withAdoptionHelpers(adoption.ConflictingMappings), "ImportBatch", "IngestFederationEvents"),
 	dbtest.CheckWithBackend("adoption sync mappings", withAdoptionHelpers(adoption.SyncMappings), "AdoptProjectIntoFederation", "IngestFederationEvents", "ImportBatch"),
-	dbtest.CheckWithBackend("federation adoption moved close", checkAdoptionMovedClose, "MoveIssueProject", "EffectiveCloseMessages"),
+	dbtest.CheckWithBackend("federation adoption moved close", withAdoptionHelpers(adoption.MovedClose), "MoveIssueProject", "EffectiveCloseMessages"),
 	dbtest.CheckWithBackend("federation adoption synced close", checkAdoptionSyncedClose, "LeaveFederationReplica", "InsertRemoteEvents"),
 	dbtest.CheckWithBackend("federation adoption rejoin reopened", checkAdoptionRejoin(true), "LeaveFederationReplica"),
 	dbtest.CheckWithBackend("federation adoption rejoin reclosed", checkAdoptionRejoin(false), "LeaveFederationReplica"),
