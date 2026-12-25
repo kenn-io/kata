@@ -41,3 +41,18 @@ func TestKataFoldMatchesGoFold(t *testing.T) {
 		require.NoError(t, rows.Close())
 	}
 }
+
+// Contract: U+0308 is dropped after U+0435 wherever it lands among that
+// letter's marks, as textmatch.Fold does.
+func TestKataFoldDropsDiaeresisAmongOtherMarks(t *testing.T) {
+	ParallelTestSlot(t)
+	ctx := t.Context()
+	store := openUIStore(t)
+	for _, text := range []string{
+		"\u0451\u0323", "\u0401\u0323", "\u0435\u0301\u0308", "\u0435\u0308\u0308", "\u0435\u0483\u0308",
+	} {
+		var folded string
+		require.NoError(t, store.QueryRowContext(ctx, `SELECT kata_fold($1)`, text).Scan(&folded))
+		require.Equal(t, textmatch.Fold(text), folded, "%+q", text)
+	}
+}

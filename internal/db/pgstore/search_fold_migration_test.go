@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/url"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -98,4 +99,51 @@ func TestSearchFoldMigrationUpgradesVersion73(t *testing.T) {
 	for _, query := range []string{"replaced", "lodz", "fixed"} {
 		require.Zero(t, found(query), query)
 	}
+}
+
+// Contract: a database that can't hold every character is refused by name,
+// before PostgreSQL fails on an encoding conversion.
+func TestOpenRefusesNonUTF8Database(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
+	ctx := t.Context()
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
+	t.Cleanup(cleanup)
+	admin, err := sql.Open("pgx", dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = admin.Close() })
+	_, err = admin.ExecContext(ctx,
+		`CREATE DATABASE kata_latin1 ENCODING 'LATIN1' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0`)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = admin.ExecContext(context.WithoutCancel(ctx), `DROP DATABASE kata_latin1 WITH (FORCE)`)
+	})
+	latin1, err := url.Parse(dsn)
+	require.NoError(t, err)
+	latin1.Path = "/kata_latin1"
+
+	store, err := pgstore.OpenWithConfig(ctx, latin1.String(),
+		pgstore.Config{Schema: "kata", SchemaMode: pgstore.SchemaModeBootstrap})
+
+	if err == nil {
+		_ = store.Close()
+	}
+	require.ErrorContains(t, err, "Kata needs a UTF8 database")
+}
+
+// Contract: PostgreSQL doesn't spend more time compiling a search than running
+// it, whatever it estimates the search to cost.
+func TestOpenTurnsJITOff(t *testing.T) {
+	pgstore.ParallelTestSlot(t)
+	ctx := t.Context()
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
+	t.Cleanup(cleanup)
+	store, err := pgstore.OpenWithConfig(ctx, dsn,
+		pgstore.Config{Schema: "kata", SchemaMode: pgstore.SchemaModeBootstrap})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = store.Close() })
+
+	var jit string
+	require.NoError(t, store.QueryRowContext(ctx, `SHOW jit`).Scan(&jit))
+
+	require.Equal(t, "off", jit)
 }

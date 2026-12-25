@@ -692,7 +692,9 @@ BEGIN
   folded := regexp_replace(normalize(value, NFD),
     '([A-Za-z\u00aa\u00ba\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u02af\u0370-\u0373\u0376\u0377\u037a-\u037d\u037f\u0386\u0388-\u03ff\u1d00-\u1dbf\u1e00-\u1fbc\u1fbe\u1fc2-\u1fcc\u1fd0-\u1fdb\u1fe0-\u1fec\u1ff2-\u1ffc\u2c60-\u2c7f\ua720-\ua7ff\uab30-\uab6f\uff21-\uff3a\uff41-\uff5a])[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20dc\u20e1\u20e5-\u20f0\ufe00-\ufe0f\ufe20-\ufe2f\u0483-\u0487\ua66f\ua674-\ua67d\ua69e\ua69f\ua6f0\ua6f1]+',
     '\1', 'g');
-  folded := normalize(replace(replace(folded, U&'\0435\0308', U&'\0435'), U&'\0415\0308', U&'\0415'), NFC);
+  folded := normalize(regexp_replace(folded,
+    '([\u0415\u0435][\u0300-\u0307\u0309-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20dc\u20e1\u20e5-\u20f0\ufe00-\ufe0f\ufe20-\ufe2f\u0483-\u0487\ua66f\ua674-\ua67d\ua69e\ua69f\ua6f0\ua6f1]*)\u0308+',
+    '\1', 'g'), NFC);
   folded := translate(folded,
     'ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺａｂｃｄｅｆｇｈｉｊｋｌｍｎｏｐｑｒｓｔｕｖｗｘｙｚ０１２３４５６７８９',
     'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789');
