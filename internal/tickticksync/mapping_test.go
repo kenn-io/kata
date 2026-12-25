@@ -1,6 +1,7 @@
 package tickticksync
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -180,4 +181,48 @@ func TestTickTickLabelReconciliationFollowsTitlePrefixMode(t *testing.T) {
 			require.Equal(t, []string{"ticktick"}, batch.ReconcileLabelsForUnchanged[batch.Items[0].ExternalID])
 		})
 	}
+}
+
+func TestOccurrenceBaseline(t *testing.T) {
+	data := sourceData().data
+	task := &data.Tasks[0]
+	c := Config{ProjectID: task.ProjectID, StatusSync: "one-way"}
+	at := time.Now().UTC()
+	cp := Checkpoint{}
+	check := func(want string) {
+		t.Helper()
+		at = at.Add(time.Minute)
+		batch, next, err := BuildImportBatch(c, data, cp, at)
+		require.NoError(t, err)
+		require.Equal(t, want, *batch.ImportStatusObservations["task:"+task.ID].Raw)
+		cp = next
+	}
+	task.DueDate = "2026-03-01T09:00:00+0000"
+	check("0")
+	task.DueDate = "2026-03-02T09:00:00+0000"
+	check("0")
+	task.RepeatFlag = "RRULE:FREQ=DAILY"
+	check("0#2026-03-02T09:00:00Z")
+	task.DueDate = "2026-03-02T01:00:00.000-0800"
+	check("0#2026-03-02T09:00:00Z")
+	task.DueDate = ""
+	check("0")
+	task.StartDate = "2026-03-03T01:00:00-0800"
+	check("0#2026-03-03T09:00:00Z")
+	task.RepeatFlag = ""
+	check("0")
+}
+
+func TestRepeatCheckpointCapacity(t *testing.T) {
+	data := sourceData().data
+	task := data.Tasks[0]
+	task.RepeatFlag = "RRULE:FREQ=DAILY"
+	task.DueDate = "2026-03-01T09:00:00+0000"
+	data.Tasks = make([]Task, maxTasks)
+	for i := range data.Tasks {
+		task.ID = fmt.Sprintf("%024x", i)
+		data.Tasks[i] = task
+	}
+	_, _, err := BuildImportBatch(Config{ProjectID: task.ProjectID, StatusSync: "one-way"}, data, Checkpoint{}, time.Now())
+	require.NoError(t, err)
 }

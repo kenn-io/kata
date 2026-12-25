@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -201,6 +202,7 @@ func TestWaitParseModeRejectsUnknown(t *testing.T) {
 type waitStep struct {
 	status, attention, message string
 	missing                    bool // the daemon answers 404
+	named                      bool // the miss names the project, as a real daemon does
 }
 
 var (
@@ -223,7 +225,14 @@ func newWaitDaemon(t *testing.T, issues map[string][]waitStep) (d *clitest.FakeD
 			step = steps[min(reads(ref), len(steps))-1]
 		}
 		if step.missing {
-			writeError(w, http.StatusNotFound, "issue_not_found", "issue not found")
+			if !step.named {
+				writeError(w, http.StatusNotFound, "issue_not_found", "issue not found")
+				return
+			}
+			clitest.WriteJSON(w, http.StatusNotFound, api.ErrorEnvelope{Status: http.StatusNotFound, Error: api.ErrorBody{
+				Code: "issue_not_found", Message: "issue " + ref + " not found in project " + fakeProjectName,
+				Hint: "Use project#id to target another project.",
+			}})
 			return
 		}
 		issue := fakeIssue(ref, "example work", func(i *api.IssueOut) { i.Status = step.status })
@@ -614,7 +623,10 @@ func TestWaitAnyInitialPassStopsAfterJoinMet(t *testing.T) {
 }
 
 func TestWaitBatchIdentifiesBadRefs(t *testing.T) {
-	d, _ := newWaitDaemon(t, map[string][]waitStep{"aaa1": {stepOpen}, "bbb2": {stepOpen}})
+	unknown := []waitStep{{missing: true, named: true}}
+	d, _ := newWaitDaemon(t, map[string][]waitStep{
+		"aaa1": {stepOpen}, "bbb2": {stepOpen}, "zzzz": unknown, "zzzy": unknown, "y2ta": unknown,
+	})
 	run := func(missing string, extra ...string) string {
 		t.Helper()
 		_, stderr, err := clitest.ExecuteRootCapture(t, d.Context(), append([]string{"wait", "aaa1", missing, "bbb2", "--all"}, extra...)...)
@@ -622,14 +634,15 @@ func TestWaitBatchIdentifiesBadRefs(t *testing.T) {
 		return stderr
 	}
 
-	assert.Equal(t, "kata: zzzz: issue not found\n", run("zzzz"))
-	assert.Equal(t, "ERR wait not_found: zzzz: issue not found\n", run("zzzz", "--agent"))
-	assert.JSONEq(t, `{"error":{"kind":"not_found","code":"issue_not_found","message":"zzzz: issue not found","exit_code":4}}`, run("zzzz", "--json"))
-	assert.Equal(t, "ERR wait not_found: \"kata\\n#zzzz\": issue not found\n", run("kata\n#zzzz", "--agent"))
-	assert.Equal(t, "ERR wait not_found: cannot resolve refs: \"kata\\n#zzzz\", zzzy\n", run("kata\n#zzzz", "zzzy", "--agent"))
-	assert.JSONEq(t, `{"error":{"kind":"not_found","code":"issue_not_found","message":"kata\r#zzzz: issue not found","exit_code":4}}`,
+	assert.Contains(t, run("zzzz"), "kata: issue zzzz not found in project example-project")
+	assert.Contains(t, run("zzzz", "--agent"), "ERR wait not_found: issue zzzz not found in project example-project")
+	assert.JSONEq(t, `{"error":{"kind":"not_found","code":"issue_not_found","message":"issue zzzz not found in project example-project","hint":"Use project#id to target another project.","exit_code":4}}`, run("zzzz", "--json"))
+	assert.Equal(t, "ERR wait not_found: issue \"kata\\n#zzzz\" not found in project example-project\nHint: Use project#id to target another project.\n", run("kata\n#zzzz", "--agent"))
+	assert.Equal(t, "kata: cannot resolve refs: issue y2ta not found in project example-project, issue zzzy not found in project example-project\nhint: Use project#id to target another project.\n", run("y2ta", "zzzy"))
+	assert.Equal(t, "ERR wait not_found: cannot resolve refs: issue \"kata\\n#zzzz\" not found in project example-project, issue zzzy not found in project example-project\nHint: Use project#id to target another project.\n", run("kata\n#zzzz", "zzzy", "--agent"))
+	assert.JSONEq(t, `{"error":{"kind":"not_found","code":"issue_not_found","message":"issue kata\r#zzzz not found in project example-project","hint":"Use project#id to target another project.","exit_code":4}}`,
 		run("kata\r#zzzz", "--json"))
-	assert.JSONEq(t, `{"error":{"kind":"not_found","message":"cannot resolve refs: kata\r#zzzz, zzzy","exit_code":4}}`,
+	assert.JSONEq(t, `{"error":{"kind":"not_found","message":"cannot resolve refs: issue kata\r#zzzz not found in project example-project, issue zzzy not found in project example-project","hint":"Use project#id to target another project.","exit_code":4}}`,
 		run("kata\r#zzzz", "zzzy", "--json"))
 }
 
@@ -643,3 +656,30 @@ func parseWaitJSON(t *testing.T, stdout string) waitJSONOutput {
 		"wait --json output must be parseable; got %q", stdout)
 	return obj
 }
+
+func TestWaitRecheckReopenedStaysPending(t *testing.T) {
+	t.Run("reopened stays pending", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			targets := waitStateTargets(targetSatisfied, targetPending)
+			for _, target := range targets {
+				target.refForAPI = target.arg
+			}
+			client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				status := "closed"
+				if strings.HasSuffix(req.URL.Path, "/a") {
+					status = "open"
+				}
+				body := fmt.Sprintf(`{"issue":{"status":%q}}`, status)
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})}
+			run := waitRun{mode: waitClosed, recheck: true, poll: time.Second, deadline: time.Now().Add(2 * time.Second)}
+			require.NoError(t, waitPollLoop(t.Context(), client, "http://daemon.example", run, targets, &waitReporter{hold: true}))
+			assert.Equal(t, []string{"a"}, pendingRefs(targets))
+			assert.Equal(t, []string{"b"}, waitResultRefs(collectResults(targets)))
+		})
+	})
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }

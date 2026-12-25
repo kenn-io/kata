@@ -5,6 +5,8 @@ import (
 	"cmp"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/transcript"
@@ -1395,6 +1397,43 @@ type ClaimResponseBody struct {
 	ReplayEvents  []db.Event `json:"replay_events,omitempty"`
 	Changed       bool       `json:"changed"`
 	PreviousOwner *string    `json:"previous_owner,omitempty"`
+}
+
+// NextClaimAPIVersion is the first daemon API with atomic ready claims.
+const NextClaimAPIVersion = "0.157.0"
+
+// ClaimNextReadyIssueRequest selects and assigns one ready issue in the project.
+type ClaimNextReadyIssueRequest struct {
+	ProjectID      int64  `path:"project_id" required:"true"`
+	Authorization  string `header:"Authorization"`
+	IdempotencyKey string `header:"Idempotency-Key" maxLength:"256"`
+	Body           ClaimNextReadyIssueRequestBody
+}
+
+// ClaimNextReadyIssueRequestBody filters the unowned queue before selection.
+type ClaimNextReadyIssueRequestBody struct {
+	Actor         string   `json:"actor,omitempty"`
+	TTLSeconds    int64    `json:"ttl_seconds" minimum:"60" maximum:"86400"`
+	Labels        []string `json:"labels,omitempty"`
+	ExcludeLabels []string `json:"exclude_labels,omitempty"`
+}
+
+// ClaimNextReadyIssueResponse contains the selected issue or an empty result.
+type ClaimNextReadyIssueResponse struct {
+	Body ClaimNextReadyIssueResponseBody
+}
+
+// ClaimNextReadyIssueResponseBody reports the current assignment.
+type ClaimNextReadyIssueResponseBody struct {
+	Held    bool      `json:"held" doc:"True if the issue was open and its unexpired owner was the caller's actor name when the daemon answered, even if it was released or expired and claimed again under that name. Concurrent runs that need to tell their claims apart should use different actor names. Start work only when it is true. The issue can still be reassigned before the reply arrives."`
+	Issue   *IssueOut `json:"issue"`
+	Changed bool      `json:"changed"`
+}
+
+// TransformSchema preserves the required null value for an empty queue.
+func (ClaimNextReadyIssueResponseBody) TransformSchema(registry huma.Registry, schema *huma.Schema) *huma.Schema {
+	schema.Properties["issue"] = requiredNullableObjectSchema[IssueOut](registry)
+	return schema
 }
 
 // ReadyRequest is GET /api/v1/projects/{id}/ready.

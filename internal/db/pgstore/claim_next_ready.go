@@ -1,0 +1,78 @@
+package pgstore
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"go.kenn.io/kata/internal/db"
+)
+
+// ClaimNextReady retries selection and assignment together on serialization conflicts.
+func (s *Store) ClaimNextReady(ctx context.Context, projectID int64, p db.ClaimNextReadyParams) (db.ClaimResult, error) {
+	if p.TTL < 0 {
+		return db.ClaimResult{}, fmt.Errorf("assignment timeout must not be negative")
+	}
+	var result db.ClaimResult
+	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		result, err = s.claimNextReadyTx(ctx, tx, projectID, p)
+		return err
+	})
+	if err != nil {
+		return db.ClaimResult{}, err
+	}
+	return result, nil
+}
+
+func (s *Store) claimNextReadyTx(ctx context.Context, tx *sql.Tx, projectID int64, p db.ClaimNextReadyParams) (db.ClaimResult, error) {
+	// Check authority even when there are no ready issues to lock.
+	project, err := scanProject(tx.QueryRowContext(ctx,
+		projectSelect+` WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`, projectID))
+	if err != nil {
+		return db.ClaimResult{}, err
+	}
+	if err := db.CheckProjectAccessTransaction(ctx, tx, project.UID); err != nil {
+		return db.ClaimResult{}, err
+	}
+	binding, err := scanFederationBinding(tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id=$1`, projectID))
+	if err != nil && !errors.Is(err, db.ErrNotFound) {
+		return db.ClaimResult{}, err
+	}
+	if binding.Enabled {
+		if binding.Role != db.FederationRoleHub {
+			if err := ensureProjectWritableTx(ctx, tx, projectID); err != nil {
+				return db.ClaimResult{}, err
+			}
+			return db.ClaimResult{}, db.ErrFederatedSpokeUnsupported
+		}
+		if err := db.ValidateClaimPrincipal(p.Principal); err != nil {
+			return db.ClaimResult{}, err
+		}
+	}
+
+	if p.IdempotencyKey != "" {
+		row := tx.QueryRowContext(ctx, nextClaimQuery, projectID, p.IdempotencyKey, p.IdempotencyFingerprint)
+		replay, err := db.ReadNextClaim(row, func(uid string) (db.Issue, error) { return eventIssueByUID(ctx, tx, uid) })
+		if err != nil || replay.ReplayFingerprint != "" {
+			return replay, err
+		}
+	}
+	return s.selectAndClaimTx(ctx, tx, projectID, p, binding.Enabled)
+}
+
+func (s *Store) selectAndClaimTx(ctx context.Context, tx *sql.Tx, projectID int64, p db.ClaimNextReadyParams, hub bool) (db.ClaimResult, error) {
+	return db.SelectReady(ctx, p, hub, func(limit int, filter db.ReadyIssuesFilter) ([]db.Issue, error) {
+		return readyIssues(ctx, tx, projectID, limit, filter)
+	}, func(id int64) (db.Issue, db.Project, error) {
+		return lockedIssueTx(ctx, tx, id, false)
+	}, func(uid string, principal db.ClaimPrincipal, now time.Time) error {
+		return checkClaimGateTx(ctx, tx, uid, principal, now)
+	}, func(params db.ClaimOwnerParams, issue db.Issue, project db.Project) (db.ClaimResult, error) {
+		return s.claimOwnerTx(ctx, tx, params, issue, project)
+	})
+}
+
+const nextClaimQuery = `SELECT issue_uid, payload::jsonb ->> 'idempotency_fingerprint' FROM events WHERE project_id = $1 AND type = 'issue.assigned' AND left(payload::jsonb ->> 'idempotency_key', 256) = $2 ORDER BY (payload::jsonb ->> 'idempotency_fingerprint' = $3) DESC NULLS LAST, id DESC LIMIT 1`

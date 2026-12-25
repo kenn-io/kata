@@ -1682,8 +1682,8 @@
        media query would miss that. */
     container-type: inline-size;
     container-name: list;
-    /* The toolbar, headings, and selected row all end this far inside the
-       pane; cells stop a further --row-inset inside the selection. */
+    /* The toolbar and headings sit this far inside the pane, and cells a
+       further --row-inset; row highlights and the heading line span it. */
     --list-inset: 12px;
     --row-inset: 10px;
   }
@@ -1784,7 +1784,7 @@
 
   .table-header::after {
     position: absolute;
-    right: var(--list-inset);
+    right: 0;
     bottom: 0;
     left: 0;
     height: 1px;
@@ -1901,6 +1901,8 @@
   }
 
   .table-body {
+    /* Keeps the sticky header's z-index below the sidebar resize handle. */
+    isolation: isolate;
     flex: 1;
     overflow: auto;
     padding: 0 0 12px;
@@ -1951,9 +1953,10 @@
     margin-left: -5px;
   }
 
-  /* The selection reaches past the cells to the list's shared right edge. */
+  /* Highlights reach both edges of the row; padding keeps cells in place. */
   .row {
-    width: calc(100% + var(--row-inset));
+    width: calc(100% + 2 * var(--list-inset) + var(--row-inset));
+    margin-left: calc(-1 * var(--list-inset));
     min-width: 0;
     grid-column: 1 / -1;
     grid-row: 1;
@@ -1964,7 +1967,7 @@
     height: 36px;
     min-height: 36px;
     box-sizing: border-box;
-    padding: 0 var(--row-inset) 0 0;
+    padding: 0 calc(var(--list-inset) + var(--row-inset)) 0 var(--list-inset);
     border-radius: 0;
     text-align: left;
     border: 0;
@@ -2162,12 +2165,6 @@
     pointer-events: none;
   }
 
-  .row-frame:hover .id-hover,
-  .row-frame:focus-within .id-hover {
-    opacity: 1;
-    pointer-events: auto;
-  }
-
   /* The ID covers the row's tail, so it carries the row's own fill. */
   .row-frame:hover .id-hover {
     background: var(--bg-surface-hover);
@@ -2201,8 +2198,7 @@
     cursor: pointer;
   }
 
-  .row-frame:hover .graph-action,
-  .row-frame:focus-within .graph-action,
+  .id-hover:focus-within,
   .graph-action:focus-visible {
     opacity: 1;
     pointer-events: auto;
@@ -2213,6 +2209,20 @@
     background: var(--bg-inset);
     color: var(--accent-blue);
     outline: none;
+  }
+
+  /* On a touch screen, tapping a row triggers :hover and focuses it, so
+     revealing on either would put these controls under the finger, where they
+     take the tap meant to open the task. Without hover they appear only when
+     focused themselves; they stay in the tab order either way. */
+  @media (hover: hover) {
+    .row-frame:hover .id-hover,
+    .row-frame:focus-within .id-hover,
+    .row-frame:hover .graph-action,
+    .row-frame:focus-within .graph-action {
+      opacity: 1;
+      pointer-events: auto;
+    }
   }
 
   .cell-priority {

@@ -3598,9 +3598,14 @@ func TestDaemonWithoutConnectorsStartsExternalRootRunnerForDurableBindings(t *te
 	require.NoError(t, err)
 	require.NoError(t, seed.Close())
 
+	inspect := realdaemon.OpenKataTestDB(t, dbPath)
+	t.Cleanup(func() { require.NoError(t, inspect.Close()) })
+
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- runDaemonWithListen(ctx, "127.0.0.1:0", false, false) }()
+	// Cleanups run in reverse order: join the daemon before closing the
+	// inspection store so their truncating WAL checkpoints cannot race.
 	t.Cleanup(func() {
 		cancel()
 		select {
@@ -3622,8 +3627,6 @@ func TestDaemonWithoutConnectorsStartsExternalRootRunnerForDurableBindings(t *te
 		return statErr == nil
 	}, 3*time.Second, 10*time.Millisecond)
 
-	inspect := realdaemon.OpenKataTestDB(t, dbPath)
-	t.Cleanup(func() { require.NoError(t, inspect.Close()) })
 	require.Eventually(t, func() bool {
 		stored, readErr := inspect.ExternalRootBindingByID(t.Context(), binding.ID)
 		return readErr == nil && stored.Active && !stored.Enabled &&

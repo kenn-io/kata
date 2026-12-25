@@ -143,8 +143,13 @@ func TestUIIssueReferenceHistoricalCurrentProject(t *testing.T) {
 					require.NoError(t, err)
 					if state != "active" && state != "host-active" && state != "host-source-allowed" {
 						require.Equal(t, http.StatusNotFound, response.StatusCode, string(body))
-						require.NotContains(t, string(body), issue.UID)
+						if ref != issue.UID {
+							require.NotContains(t, string(body), issue.UID)
+						}
 						require.NotContains(t, string(body), target.UID)
+						if state != "archived" {
+							require.NotContains(t, string(body), target.Name)
+						}
 						return
 					}
 					require.Equal(t, http.StatusOK, response.StatusCode, string(body))

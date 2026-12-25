@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/notification"
 )
 
 // --- pure condition-evaluation unit tests -------------------------------
@@ -40,7 +41,7 @@ func TestWaitEvalCondition(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			var evaluator Evaluator
-			sat, reason := evaluator.Eval(c.mode, c.st.status, c.st.attention, nil)
+			sat, reason, _ := evaluator.Eval(c.mode, c.st.status, c.st.attention, "", nil, nil)
 			assert.Equal(t, c.wantSat, sat)
 			assert.Equal(t, c.wantReason, reason)
 		})
@@ -49,18 +50,28 @@ func TestWaitEvalCondition(t *testing.T) {
 
 func TestWaitReplySlotTransition(t *testing.T) {
 	var evaluator Evaluator
-	matched, _ := evaluator.Eval("reply", "open", "", jsontext.Value(`{"message":"old","re":"finding"}`))
+	matched, _, _ := evaluator.Eval("reply", "open", "", "", jsontext.Value(`{"message":"old","re":"finding"}`), nil)
 	require.False(t, matched)
-	matched, _ = evaluator.Eval("reply", "open", "", jsontext.Value(`{ "re": "finding", "message": "old" }`))
+	matched, _, _ = evaluator.Eval("reply", "open", "", "", jsontext.Value(`{ "re": "finding", "message": "old" }`), nil)
 	require.False(t, matched)
-	matched, reason := evaluator.Eval("reply", "open", "", nil)
+	matched, reason, change := evaluator.Eval("reply", "open", "", "", nil, nil)
 	require.True(t, matched)
 	require.Equal(t, "reply", reason)
+	require.True(t, change.Cleared)
 	evaluator = Evaluator{}
-	matched, _ = evaluator.Eval("reply", "open", "", nil)
+	matched, _, _ = evaluator.Eval("reply", "open", "", "", nil, nil)
 	require.False(t, matched)
-	matched, _ = evaluator.Eval("reply", "open", "", jsontext.Value(`"new"`))
+	matched, _, change = evaluator.Eval("reply", "open", "", notification.MetadataKey("reader"), jsontext.Value(`{"from":"system","message":"Please review"}`), nil)
 	require.True(t, matched)
+	require.Equal(t, &Change{From: "system"}, change)
+
+	evaluator = Evaluator{}
+	matched, reason, _ = evaluator.Eval("reply", "closed", "", "", nil, nil)
+	require.True(t, matched)
+	require.Equal(t, "closed", reason)
+	matched, reason, _ = evaluator.Eval("reply", "open", "", "", jsontext.Value(`"new"`), nil)
+	require.True(t, matched)
+	require.Equal(t, "reply", reason)
 }
 
 func FuzzWaitReplyFirstPollBaseline(f *testing.F) {
@@ -78,9 +89,37 @@ func FuzzWaitReplyFirstPollBaseline(f *testing.F) {
 		if e != nil {
 			return
 		}
-		matched, _ := evaluator.Eval("reply", "open", "", rawOld)
+		matched, _, _ := evaluator.Eval("reply", "open", "", "", rawOld, nil)
 		require.False(t, matched)
-		matched, _ = evaluator.Eval("reply", "open", "", rawNew)
+		matched, _, _ = evaluator.Eval("reply", "open", "", "", rawNew, nil)
 		require.Equal(t, old != next, matched)
 	})
+}
+
+func TestWaitReplyAnswer(t *testing.T) {
+	old := jsontext.Value(`{"from":"worker","message":"answer","re":"01HBBBBBBBBBBBBBBBBBBBBBBB","kind":"reply"}`)
+	request := jsontext.Value(`{"from":"reader","message":"question"}`)
+	for _, slot := range []jsontext.Value{nil, request} {
+		var e Evaluator
+		for range 2 {
+			matched, _, _ := e.Eval("reply", "open", "", "", request, old)
+			require.False(t, matched)
+		}
+		matched, reason, change := e.Eval("reply", "open", "", "", slot, jsontext.Value(`{"from":"worker","teammate":"reader","message":"answer","kind":"reply","re":"01HAAAAAAAAAAAAAAAAAAAAAAA"}`))
+		require.True(t, matched)
+		require.Equal(t, "reply", reason)
+		require.Equal(t, &Change{From: "worker", Teammate: "reader", Kind: "reply", Re: "01HAAAAAAAAAAAAAAAAAAAAAAA"}, change)
+	}
+	var e Evaluator
+	e.Eval("reply", "open", "", "", nil, nil)
+	for _, raw := range []jsontext.Value{
+		request,
+		jsontext.Value(`{"from":"reader","message":"answer","kind":"reply","re":"bad"}`),
+		jsontext.Value(`{"from":"reader","message":"answer","kind":"other","re":"01HAAAAAAAAAAAAAAAAAAAAAAA"}`),
+	} {
+		matched, _, _ := e.Eval("reply", "open", "", "", nil, raw)
+		require.False(t, matched, string(raw))
+	}
+	_, _, change := e.Eval("reply", "open", "", "", request, request)
+	require.Equal(t, &Change{From: "reader"}, change)
 }
