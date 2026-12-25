@@ -438,7 +438,7 @@ func mappingTarget(m db.IssueStatusMapping) (StatusTarget, error) {
 	return StatusTarget{IssueID: id, IID: iid}, nil
 }
 
-func (r *statusRun) PrefetchStatuses(ctx context.Context, mappings []db.IssueStatusMapping) error {
+func (r *statusRun) PrefetchStatuses(ctx context.Context, mappings []db.IssueStatusMapping) {
 	targets := make([]StatusTarget, 0, len(mappings))
 	for _, m := range mappings {
 		if t, err := mappingTarget(m); err == nil {
@@ -446,7 +446,6 @@ func (r *statusRun) PrefetchStatuses(ctx context.Context, mappings []db.IssueSta
 		}
 	}
 	r.prefetched = r.session.ReadStatuses(ctx, r.config, targets)
-	return nil
 }
 
 func (r *statusRun) ReadStatus(ctx context.Context, m db.IssueStatusMapping) (issuesync.StatusObservation, error) {

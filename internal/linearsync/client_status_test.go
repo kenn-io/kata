@@ -322,7 +322,7 @@ func TestStatusPrefetchHandlesArchivedAndTrashedFallback(t *testing.T) {
 	archivedMapping := db.IssueStatusMapping{Mapping: db.ImportMapping{ExternalID: "issue:" + issueID}}
 	trashedMapping := db.IssueStatusMapping{Mapping: db.ImportMapping{ExternalID: "issue:" + trashedID}}
 
-	require.NoError(t, run.PrefetchStatuses(t.Context(), []db.IssueStatusMapping{archivedMapping, trashedMapping}))
+	run.PrefetchStatuses(t.Context(), []db.IssueStatusMapping{archivedMapping, trashedMapping})
 
 	got, err := run.ReadStatus(t.Context(), archivedMapping)
 	require.NoError(t, err)
@@ -374,10 +374,13 @@ func TestStatusPrefetchReturnsBatchAndSchemaErrors(t *testing.T) {
 			first := db.IssueStatusMapping{Mapping: db.ImportMapping{ExternalID: "issue:" + issueID}}
 			second := db.IssueStatusMapping{Mapping: db.ImportMapping{ExternalID: "issue:" + secondID}}
 
-			err = run.PrefetchStatuses(t.Context(), []db.IssueStatusMapping{first, second})
-			var classified *issuesync.StatusError
-			require.ErrorAs(t, err, &classified)
-			require.True(t, classified.Blocked)
+			run.PrefetchStatuses(t.Context(), []db.IssueStatusMapping{first, second})
+			for _, m := range []db.IssueStatusMapping{first, second} {
+				_, err = run.ReadStatus(t.Context(), m)
+				var classified *issuesync.StatusError
+				require.ErrorAs(t, err, &classified)
+				require.True(t, classified.Blocked)
+			}
 			require.Equal(t, tc.wantBatchReads, batchReads)
 			require.Zero(t, singleReads)
 		})

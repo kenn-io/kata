@@ -383,12 +383,7 @@ func TestStatusSweepReusesPreviousContentRead(t *testing.T) {
 	require.Equal(t, 1, source.statusReads)
 }
 
-func TestClientRunnerOnceBatchesStatusSweep(t *testing.T) {
-	ctx := t.Context()
-	store := adapterStore(t)
-	b := adapterBinding(t, store, statusConfig())
-
-	const total = 60
+func batchWireIssues(total int) ([]map[string]any, map[string]map[string]any) {
 	issues := make([]map[string]any, total)
 	byID := make(map[string]map[string]any, total)
 	for n := range total {
@@ -400,6 +395,23 @@ func TestClientRunnerOnceBatchesStatusSweep(t *testing.T) {
 		issues[n] = i
 		byID[id] = i
 	}
+	return issues, byID
+}
+
+func teamIssuesResponse(issues []map[string]any) *http.Response {
+	nodes := make([]any, len(issues))
+	for n, i := range issues {
+		nodes[n] = i
+	}
+	return dataResponse(map[string]any{"team": map[string]any{"issues": map[string]any{"nodes": nodes, "pageInfo": map[string]any{"hasNextPage": false}}}})
+}
+
+func TestClientRunnerOnceBatchesStatusSweep(t *testing.T) {
+	ctx := t.Context()
+	store := adapterStore(t)
+	b := adapterBinding(t, store, statusConfig())
+
+	issues, byID := batchWireIssues(60)
 
 	batchReads := 0
 	singleReads := 0
@@ -410,11 +422,7 @@ func TestClientRunnerOnceBatchesStatusSweep(t *testing.T) {
 		r.Body = io.NopCloser(bytes.NewReader(raw))
 		switch {
 		case bytes.Contains(raw, []byte("KataLinearIssues")):
-			nodes := make([]any, len(issues))
-			for n, i := range issues {
-				nodes[n] = i
-			}
-			return dataResponse(map[string]any{"team": map[string]any{"issues": map[string]any{"nodes": nodes, "pageInfo": map[string]any{"hasNextPage": false}}}}), nil
+			return teamIssuesResponse(issues), nil
 		case bytes.Contains(raw, []byte("KataLinearBatchStatus")):
 			_, v := requestBody(t, r)
 			batchReads++
@@ -453,27 +461,23 @@ func TestClientRunnerOnceBatchesStatusSweep(t *testing.T) {
 
 func TestClientRunnerStatusBatchFailureStopsPassAndKeepsCursor(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		code        int
-		retryAfter  string
-		rateLimited bool
+		name         string
+		code         int
+		retryAfter   string
+		rateLimited  bool
+		wantAttempts int
+		keepCursor   bool
 	}{
-		{name: "rate limited 429", code: 429, retryAfter: "60", rateLimited: true},
-		{name: "temporary 5xx", code: 503},
+		{name: "rate limited 429", code: 429, retryAfter: "60", rateLimited: true, wantAttempts: 4, keepCursor: true},
+		{name: "temporary 5xx", code: 503, wantAttempts: 4, keepCursor: true},
+		{name: "bad request 400", code: 400, wantAttempts: 1, keepCursor: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
 			store := adapterStore(t)
 			b := adapterBinding(t, store, statusConfig())
 
-			issues := make([]map[string]any, 3)
-			for n := range issues {
-				i := wireIssue()
-				i["id"] = fmt.Sprintf("%08x-1111-4111-8111-111111111111", n+1)
-				i["identifier"] = fmt.Sprintf("EX-%d", n+1)
-				i["title"] = fmt.Sprintf("Example task %d", n+1)
-				issues[n] = i
-			}
+			issues, _ := batchWireIssues(3)
 
 			failBatch := false
 			statusAttempts := 0
@@ -485,11 +489,7 @@ func TestClientRunnerStatusBatchFailureStopsPassAndKeepsCursor(t *testing.T) {
 				r.Body = io.NopCloser(bytes.NewReader(raw))
 				switch {
 				case bytes.Contains(raw, []byte("KataLinearIssues")):
-					nodes := make([]any, len(issues))
-					for n, i := range issues {
-						nodes[n] = i
-					}
-					return dataResponse(map[string]any{"team": map[string]any{"issues": map[string]any{"nodes": nodes, "pageInfo": map[string]any{"hasNextPage": false}}}}), nil
+					return teamIssuesResponse(issues), nil
 				case bytes.Contains(raw, []byte("KataLinearBatchStatus")):
 					statusAttempts++
 					if failBatch {
@@ -515,8 +515,8 @@ func TestClientRunnerStatusBatchFailureStopsPassAndKeepsCursor(t *testing.T) {
 			require.NoError(t, err)
 			b, err = store.IssueSyncBindingByID(ctx, b.ID)
 			require.NoError(t, err)
-			wantCursor := db.IssueStatusScanCursor{After: m0.ID, Through: m2.ID}
-			rawCfg, err := db.SetIssueStatusScanConfig(b.Config, db.IssueStatusScanState{Sweep: wantCursor})
+			initialCursor := db.IssueStatusScanCursor{After: m0.ID, Through: m2.ID}
+			rawCfg, err := db.SetIssueStatusScanConfig(b.Config, db.IssueStatusScanState{Sweep: initialCursor})
 			require.NoError(t, err)
 			_, err = store.ExecContext(ctx, `UPDATE issue_sync_bindings SET config_json = $1 WHERE id = $2`, string(rawCfg), b.ID)
 			require.NoError(t, err)
@@ -529,17 +529,79 @@ func TestClientRunnerStatusBatchFailureStopsPassAndKeepsCursor(t *testing.T) {
 			require.ErrorAs(t, err, &classified)
 			require.Equal(t, tc.code, classified.HTTPStatus)
 			require.Equal(t, tc.rateLimited, classified.RateLimited)
-			if tc.rateLimited {
+			if tc.keepCursor {
 				require.Greater(t, classified.RetryAfter, time.Duration(0))
+			} else {
+				require.Zero(t, classified.RetryAfter)
 			}
-			require.Equal(t, 4, statusAttempts)
+			require.Equal(t, tc.wantAttempts, statusAttempts)
 			require.Zero(t, singleReads)
 
 			b, err = store.IssueSyncBindingByID(ctx, b.ID)
 			require.NoError(t, err)
 			scan, err := db.DecodeIssueStatusScan(b.Config)
 			require.NoError(t, err)
-			require.Equal(t, wantCursor, scan.Sweep)
+			if tc.keepCursor {
+				require.Equal(t, initialCursor, scan.Sweep)
+			} else {
+				require.Equal(t, db.IssueStatusScanCursor{}, scan.Sweep)
+			}
 		})
 	}
+}
+
+func TestClientRunnerStatusBatchFailureAppliesCachedObservations(t *testing.T) {
+	ctx := t.Context()
+	store := adapterStore(t)
+	b := adapterBinding(t, store, statusConfig())
+
+	issues, _ := batchWireIssues(3)
+
+	contentCount := len(issues)
+	failBatch := false
+	batchAttempts := 0
+	singleReads := 0
+	statusAPI := statusTransport(t, nil, wireIssue)
+	client := mockClient(t, func(r *http.Request) (*http.Response, error) {
+		raw, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		switch {
+		case bytes.Contains(raw, []byte("KataLinearIssues")):
+			return teamIssuesResponse(issues[:contentCount]), nil
+		case bytes.Contains(raw, []byte("KataLinearBatchStatus")):
+			batchAttempts++
+			if failBatch {
+				return response(503, `{}`), nil
+			}
+		case bytes.Contains(raw, []byte("KataLinearStatus")):
+			singleReads++
+		}
+		return statusAPI(r)
+	})
+
+	runner := NewRunner(RunnerConfig{Store: store, Fetcher: client})
+	_, err := runner.RunOnce(ctx, b.ID)
+	require.NoError(t, err)
+
+	closedID := issues[0]["id"].(string)
+	issues[0]["state"] = map[string]any{"id": closedStateID}
+	issues[0]["updatedAt"] = "2026-01-03T00:00:00Z"
+	issues[0]["completedAt"] = "2026-01-03T00:00:00Z"
+	contentCount = 2
+
+	_, err = runner.RunOnce(ctx, b.ID)
+	require.NoError(t, err)
+	require.Equal(t, "open", mappedIssue(t, store, b, closedID).Status)
+
+	failBatch = true
+	batchAttempts = 0
+	singleReads = 0
+	_, err = runner.RunOnce(ctx, b.ID)
+	var classified *issuesync.StatusError
+	require.ErrorAs(t, err, &classified)
+	require.Equal(t, 503, classified.HTTPStatus)
+	require.Equal(t, 4, batchAttempts)
+	require.Zero(t, singleReads)
+	require.Equal(t, "closed", mappedIssue(t, store, b, closedID).Status)
 }

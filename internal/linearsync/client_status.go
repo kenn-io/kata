@@ -115,10 +115,6 @@ func (s *clientSession) ReadStatuses(ctx context.Context, c Config, ids []string
 	if err != nil {
 		return nil, err
 	}
-	requested := make(map[string]bool, len(ids))
-	for _, id := range ids {
-		requested[id] = true
-	}
 	rows, err := readCollection(ctx, s, statusBatchQuery, map[string]any{"filter": map[string]any{"id": map[string]any{"in": ids}}}, "issues")
 	if err != nil {
 		return nil, statusReadError(err)
@@ -126,7 +122,7 @@ func (s *clientSession) ReadStatuses(ctx context.Context, c Config, ids []string
 	out := make(map[string]issuesync.StatusObservation, len(rows))
 	for _, raw := range rows {
 		i, err := decodeIssue(raw, c, false)
-		if err != nil || i.Trashed || !requested[i.ID] {
+		if err != nil || i.Trashed {
 			continue
 		}
 		typ, ok := schema.types[i.StateID]

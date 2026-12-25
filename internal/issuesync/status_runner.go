@@ -26,7 +26,7 @@ type StatusRun interface {
 
 // StatusPrefetchRun optionally batches the reads for one sweep page.
 type StatusPrefetchRun interface {
-	PrefetchStatuses(context.Context, []db.IssueStatusMapping) error
+	PrefetchStatuses(context.Context, []db.IssueStatusMapping)
 }
 
 const statusPageSize = 100
@@ -204,9 +204,7 @@ func (p *statusPass) lap(pending bool, attempted map[int64]bool, failures *[]err
 			}
 		}
 		if len(eligible) > 0 {
-			if err := prefetch.PrefetchStatuses(p.statusCtx, eligible); err != nil {
-				return true, err
-			}
+			prefetch.PrefetchStatuses(p.statusCtx, eligible)
 		}
 	}
 	for _, m := range page.Mappings {

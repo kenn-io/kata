@@ -34,13 +34,14 @@ func (a *Adapter) OpenStatus(ctx context.Context, b db.IssueSyncBinding, _ time.
 }
 
 type linearStatusRun struct {
-	session    Session
-	status     StatusSession
-	config     Config
-	cache      statusSchema
-	adapter    *Adapter
-	bindingID  int64
-	prefetched map[string]issuesync.StatusObservation
+	session     Session
+	status      StatusSession
+	config      Config
+	cache       statusSchema
+	adapter     *Adapter
+	bindingID   int64
+	prefetched  map[string]issuesync.StatusObservation
+	prefetchErr error
 }
 
 func mappingID(m db.IssueStatusMapping) (string, error) {
@@ -50,10 +51,10 @@ func mappingID(m db.IssueStatusMapping) (string, error) {
 	id, err := CanonicalID(strings.TrimPrefix(m.Mapping.ExternalID, "issue:"))
 	return id, statusReadError(err)
 }
-func (r *linearStatusRun) PrefetchStatuses(ctx context.Context, mappings []db.IssueStatusMapping) error {
+func (r *linearStatusRun) PrefetchStatuses(ctx context.Context, mappings []db.IssueStatusMapping) {
 	r.prefetched = make(map[string]issuesync.StatusObservation, len(mappings))
+	r.prefetchErr = nil
 	var missing []string
-	seen := make(map[string]bool, len(mappings))
 	for _, m := range mappings {
 		id, err := mappingID(m)
 		if err != nil {
@@ -65,25 +66,21 @@ func (r *linearStatusRun) PrefetchStatuses(ctx context.Context, mappings []db.Is
 				continue
 			}
 		}
-		if seen[id] {
-			continue
-		}
-		seen[id] = true
 		missing = append(missing, id)
 	}
 	if len(missing) == 0 {
-		return nil
+		return
 	}
 	s, ok := r.session.(*clientSession)
 	if !ok {
-		return nil
+		return
 	}
 	batch, err := s.ReadStatuses(ctx, r.config, missing, &r.cache)
 	if err != nil {
-		return err
+		r.prefetchErr = err
+		return
 	}
 	maps.Copy(r.prefetched, batch)
-	return nil
 }
 func (r *linearStatusRun) ReadStatus(ctx context.Context, m db.IssueStatusMapping) (issuesync.StatusObservation, error) {
 	id, err := mappingID(m)
@@ -92,6 +89,9 @@ func (r *linearStatusRun) ReadStatus(ctx context.Context, m db.IssueStatusMappin
 	}
 	if obs, ok := r.prefetched[id]; ok {
 		return obs, nil
+	}
+	if r.prefetchErr != nil {
+		return issuesync.StatusObservation{}, r.prefetchErr
 	}
 	if s, ok := r.session.(*clientSession); ok {
 		obs, _, err := s.readStatusCached(ctx, r.config, id, &r.cache)
