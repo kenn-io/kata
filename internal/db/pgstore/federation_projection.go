@@ -857,7 +857,7 @@ func (s *Store) materializeFederatedProjectScopedTx(
 			if err := publications.EnsureNoPending(ctx, tx, source, id); err != nil {
 				return err
 			}
-			if err := publications.EnsureMoveAllowed(ctx, tx, id, source, target); err != nil {
+			if err := publications.EnsureReplayedMoveAllowed(ctx, tx, id, source, target); err != nil {
 				return err
 			}
 			collisions, err := issueMoveImportMappingCollisionsTx(ctx, tx, id, source, target)
@@ -1141,6 +1141,9 @@ created_at,updated_at,closed_at,deleted_at,metadata,revision
 			optionalFederationString(issue.DeletedAt), string(metadata)).Scan(&issueID)
 		if err != nil {
 			return nil, mapSQLError(err, nil)
+		}
+		if err := db.RestoreFederationRecurrence(ctx, tx, projectID, issueID, issue.UID); err != nil {
+			return nil, err
 		}
 		m.markRevisionBumped(issueID)
 		output[issueUID] = issueID

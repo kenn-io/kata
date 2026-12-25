@@ -138,7 +138,7 @@ func (a *Adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, star
 	}
 	issuesync.ReportProgress(ctx, "pages", len(pages), 0)
 	issuesync.ReportProgress(ctx, "content", 0, len(eligible))
-	batch := db.ImportBatchParams{ProjectID: binding.ProjectID, Source: binding.SourceKey, Actor: "notion-sync", ReconcileLabelsForUnchanged: map[string][]string{}, Items: make([]db.ImportItem, 0, len(eligible))}
+	batch := db.ImportBatchParams{ProjectID: binding.ProjectID, Source: binding.SourceKey, Actor: "notion-sync", SourceOwnsContent: true, ReconcileLabelsForUnchanged: map[string][]string{}, Items: make([]db.ImportItem, 0, len(eligible))}
 	serializedBytes := 0
 	for _, page := range eligible {
 		content, err := session.Content(ctx, config, page)

@@ -2,11 +2,15 @@
   import { Button } from '@kenn-io/kit-ui'
   import CheckIcon from '@lucide/svelte/icons/check'
   import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw'
+  import type { UIIssueReference } from '../lib/api/generated'
   import type { KataTaskCloseRequest, KataTaskDetail } from '../lib/kata/types'
   import CompleteIssueDialog from './CompleteIssueDialog.svelte'
 
   interface Props {
     issue: KataTaskDetail
+    searchReferences?:
+      | ((query: string, projectUID?: string) => Promise<UIIssueReference[]>)
+      | undefined
     disabled?: boolean | undefined
     evidenceOptional?: boolean | undefined
     /** The latest failed mutation's message; the form shows it for its own close. */
@@ -17,6 +21,7 @@
 
   let {
     issue,
+    searchReferences = undefined,
     disabled = false,
     evidenceOptional = false,
     error = undefined,
@@ -106,6 +111,8 @@
   open={completeOpen}
   title={issue.issue.title}
   qualifiedId={issue.issue.qualified_id}
+  projectUid={issue.issue.project_uid}
+  {searchReferences}
   {blockedPreview}
   {evidenceOptional}
   error={refused ? error : undefined}

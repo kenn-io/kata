@@ -109,8 +109,13 @@ func (d DigestGlobalQuery) Validate() error {
 }
 
 type PollEventsQuery struct {
-	AfterID *int64 `json:"after_id,omitempty"`
-	Limit   *int64 `json:"limit,omitempty"`
+	// Type Include event types starting with any of these literal, case-sensitive prefixes. Repeat for multiple prefixes.
+	Type []string `json:"type,omitempty"`
+
+	// ExcludeType Exclude event types starting with any of these literal, case-sensitive prefixes. Exclusions win. Reset signals always pass.
+	ExcludeType []string `json:"exclude_type,omitempty"`
+	AfterID     *int64   `json:"after_id,omitempty"`
+	Limit       *int64   `json:"limit,omitempty"`
 }
 
 type StreamEventsQuery struct {
@@ -119,6 +124,12 @@ type StreamEventsQuery struct {
 
 	// ProjectID Optional project ID filter. Omit to stream all visible project events.
 	ProjectID *int64 `json:"project_id,omitempty"`
+
+	// Type Include event types starting with any of these literal, case-sensitive prefixes. Repeat for multiple prefixes.
+	Type []string `json:"type,omitempty"`
+
+	// ExcludeType Exclude event types starting with any of these literal, case-sensitive prefixes. Exclusions win. Reset signals always pass.
+	ExcludeType []string `json:"exclude_type,omitempty"`
 }
 
 type GetFederationStatusQuery struct {
@@ -389,6 +400,12 @@ func (d DigestProjectQuery) Validate() error {
 }
 
 type PollProjectEventsQuery struct {
+	// Type Include event types starting with any of these literal, case-sensitive prefixes. Repeat for multiple prefixes.
+	Type []string `json:"type,omitempty"`
+
+	// ExcludeType Exclude event types starting with any of these literal, case-sensitive prefixes. Exclusions win. Reset signals always pass.
+	ExcludeType []string `json:"exclude_type,omitempty"`
+
 	// Issue Filter subject history by issue short ID, qualified ref, or UID.
 	Issue   *string `json:"issue,omitempty"`
 	AfterID *int64  `json:"after_id,omitempty"`
@@ -828,13 +845,33 @@ func (r ReadUILaunchTargetQuery) Validate() error {
 }
 
 type ReadUIReferencesQuery struct {
-	Q          *string  `json:"q,omitempty"`
-	ProjectUID *string  `json:"project_uid,omitempty"`
-	IssueUID   []string `json:"issue_uid,omitempty"`
-	Limit      *int64   `json:"limit,omitempty"`
+	Q *string `json:"q,omitempty"`
+
+	// Status Issue status; omit to search open and closed issues
+	Status     *ReadUIReferencesQueryStatus `json:"status,omitempty"`
+	ProjectUID *string                      `json:"project_uid,omitempty"`
+	IssueUID   []string                     `json:"issue_uid,omitempty"`
+	Limit      *int64                       `json:"limit,omitempty"`
+}
+
+func (r ReadUIReferencesQuery) Validate() error {
+	var errors runtime.ValidationErrors
+	if r.Status != nil {
+		if v, ok := any(r.Status).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Status", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type ReadUISnapshotQuery struct {
+	// ListVersion Version of the list held by the browser when selecting an issue.
+	ListVersion      *string                           `json:"list_version,omitempty"`
 	View             *string                           `json:"view,omitempty"`
 	ProjectUID       *string                           `json:"project_uid,omitempty"`
 	Status           []string                          `json:"status,omitempty"`

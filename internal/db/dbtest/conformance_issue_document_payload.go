@@ -121,7 +121,8 @@ func RunRelayRejectsIncompleteIssueDocuments(t *testing.T, store db.Storage) {
 	project, peer, offer := relayOffers(t, store, "relay-document-project")
 
 	for _, doc := range incompleteIssueDocuments(t, project, "relay-member", peer) {
-		doc.rejectsMissing(t, offer(1, doc.event), "relay")
+		_, offerErr := offer(1, doc.event)
+		doc.rejectsMissing(t, offerErr, "relay")
 		_, err := store.EventsByUIDs(ctx, project.ID, []string{doc.event.EventUID})
 		require.ErrorIs(t, err, db.ErrNotFound, "a rejected %s must not be stored", doc.name)
 	}
@@ -130,7 +131,8 @@ func RunRelayRejectsIncompleteIssueDocuments(t *testing.T, store db.Storage) {
 		issueUID, err := uid.New()
 		require.NoError(t, err)
 		event := newRemoteEvent(t, project, &issueUID, kind, "relay-member", peer, 800, marshalIssueDocument(t, issueDocumentFields(issueUID, "relay-member")))
-		require.NoError(t, offer(int64(i+1), event), "relay accepts a complete %s", kind)
+		_, offerErr := offer(int64(i+1), event)
+		require.NoError(t, offerErr, "relay accepts a complete %s", kind)
 		_, err = store.EventsByUIDs(ctx, project.ID, []string{event.EventUID})
 		require.NoError(t, err)
 	}

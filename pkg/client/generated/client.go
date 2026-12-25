@@ -12960,6 +12960,7 @@ func (c *Client) ReadUIReferences(ctx context.Context, options *ReadUIReferences
 		"limit":       {Style: "form", Explode: &[]bool{false}[0]},
 		"project_uid": {Style: "form", Explode: &[]bool{false}[0]},
 		"q":           {Style: "form", Explode: &[]bool{false}[0]},
+		"status":      {Style: "form", Explode: &[]bool{false}[0]},
 	}
 	reqParams := runtime.RequestOptionsParameters{
 		RequestURL:    c.apiClient.GetBaseURL() + "/api/v1/ui/references",
@@ -13014,6 +13015,7 @@ func (c *Client) ReadUISnapshot(ctx context.Context, options *ReadUISnapshotRequ
 		"include_graph":       {Style: "form", Explode: &[]bool{false}[0]},
 		"include_history":     {Style: "form", Explode: &[]bool{false}[0]},
 		"limit":               {Style: "form", Explode: &[]bool{false}[0]},
+		"list_version":        {Style: "form", Explode: &[]bool{false}[0]},
 		"local_date":          {Style: "form", Explode: &[]bool{false}[0]},
 		"project_uid":         {Style: "form", Explode: &[]bool{false}[0]},
 		"selected_issue_uid":  {Style: "form", Explode: &[]bool{false}[0]},

@@ -54,9 +54,15 @@ test('daemon restart keeps an old draft visible but unsubmittable', async ({ pag
   await page.goto(`${kata.origin}/kata?issue=${issue.uid}`)
   await page.getByRole('button', { name: 'Add comment' }).click()
   await page.getByRole('textbox', { name: 'Comment' }).fill('Draft survives process restart')
+  // The controls can stay enabled throughout a reload. Wait for a snapshot
+  // fetched with the new session before checking the old draft.
+  const renewedSnapshot = page.waitForResponse(async (response) => {
+    if (!response.url().includes('/api/v1/ui/snapshot') || !response.ok()) return false
+    const session = response.request().headers()['x-kata-web-session']
+    return session !== credentials.session && session === (await storedCredentials(page)).session
+  })
   await kata.restart()
-  // Wait for the renewed session to restore writable authority, so the comment
-  // box is editable again and only the draft fence can keep the old draft back.
+  await renewedSnapshot
   await expect(page.getByRole('button', { name: 'New task' })).toBeEnabled()
   await expect(page.getByRole('textbox', { name: 'Comment' })).toBeEnabled()
   await expect(page.getByRole('textbox', { name: 'Comment' })).toHaveValue(

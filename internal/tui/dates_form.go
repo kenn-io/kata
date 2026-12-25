@@ -114,6 +114,7 @@ func (m Model) routeDatesKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	if !ok {
 		return m, nil, true
 	}
+	m.list = m.list.cancelPriorityPrompt()
 	m.nextFormGen++
 	m.input = newDatesForm(target, issue)
 	m.input.formGen = m.nextFormGen
@@ -197,6 +198,9 @@ func (m Model) reloadDatesForm(current Issue) Model {
 
 // withCurrentIssue refreshes conflict-owned fields while keeping list projections.
 func (lm listModel) withCurrentIssue(current Issue) listModel {
+	if lm.rows != nil {
+		lm.rows.rows = nil
+	}
 	for _, issues := range [][]Issue{lm.issues, lm.ranked.hits} {
 		for i := range issues {
 			if issues[i].UID == current.UID {

@@ -12,13 +12,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+	kitvec "go.kenn.io/kit/vector"
+
+	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 	"go.kenn.io/kata/internal/vector"
-	kitvec "go.kenn.io/kit/vector"
 )
 
 func TestPostgresPgvectorIndexesAndRanksSemanticIssue(t *testing.T) {
@@ -26,7 +28,7 @@ func TestPostgresPgvectorIndexesAndRanksSemanticIssue(t *testing.T) {
 		t.Skip("requires pgvector testcontainer")
 	}
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresWithPgvectorContainer(t, ctx)
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(ctx, dsn)
 	require.NoError(t, err)
@@ -52,7 +54,7 @@ func TestPostgresPgvectorIndexesAndRanksSemanticIssue(t *testing.T) {
 		return []float32{0, 1}
 	})
 	reconcileCtx, cancel := context.WithCancel(ctx)
-	reconciler := daemon.NewReconciler(store, idx, embedder, daemon.ReconcilerConfig{
+	reconciler := search.NewReconciler(store, idx, embedder, search.ReconcilerConfig{
 		BatchSize: 64, SweepEvery: time.Hour,
 	})
 	done := make(chan error, 1)
@@ -92,7 +94,7 @@ func TestPostgresSemanticSearchReportsUnavailableWithoutPgvector(t *testing.T) {
 		t.Skip("requires postgres testcontainer")
 	}
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPlainPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPlainPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(ctx, dsn)
 	require.NoError(t, err)
@@ -124,7 +126,7 @@ func TestPostgresReconcilersElectOneLeaderPerSchema(t *testing.T) {
 		t.Skip("requires pgvector testcontainer")
 	}
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresWithPgvectorContainer(t, ctx)
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(ctx, dsn)
 	require.NoError(t, err)
@@ -143,10 +145,10 @@ func TestPostgresReconcilersElectOneLeaderPerSchema(t *testing.T) {
 	var firstCalls, secondCalls atomic.Int64
 	firstEmbedder := countedEmbedder(t, "leader-model", &firstCalls)
 	secondEmbedder := countedEmbedder(t, "standby-model", &secondCalls)
-	first := daemon.NewReconciler(store, firstIndex, firstEmbedder, daemon.ReconcilerConfig{
+	first := search.NewReconciler(store, firstIndex, firstEmbedder, search.ReconcilerConfig{
 		BatchSize: 64, SweepEvery: time.Hour,
 	})
-	second := daemon.NewReconciler(store, secondIndex, secondEmbedder, daemon.ReconcilerConfig{
+	second := search.NewReconciler(store, secondIndex, secondEmbedder, search.ReconcilerConfig{
 		BatchSize: 64, SweepEvery: time.Hour,
 	})
 

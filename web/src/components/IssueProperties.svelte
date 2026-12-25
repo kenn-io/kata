@@ -17,7 +17,7 @@
     type TypeaheadOption,
   } from '@kenn-io/kit-ui'
   import { formatTimestamp } from '@kenn-io/kit-ui/utils/time'
-  import { formatDay } from '../lib/kata/dates'
+  import { formatDay, planningLabel, redate } from '../lib/kata/dates'
   import { markColor } from '../lib/marks'
   import type { KataTaskDetail } from '../lib/kata/types'
   import { deadlineDate, httpURL, scheduledDate } from '../lib/kata/view'
@@ -210,14 +210,17 @@
   }
 
   function scheduledLabel(): string {
-    const saved = issue.issue.metadata.scheduled_on
-    const value = dateZone(saved) ? scheduledDate(issue.issue) : saved
-    return value ? (value.includes('T') ? value : formatDay(value)) : ''
+    const day = scheduledDate(issue.issue)
+    return day
+      ? planningLabel(issue.issue.metadata.scheduled_on, day, issue.issue.metadata.timezone)
+      : ''
   }
 
   function dueLabel(): string {
-    const value = deadlineDate(issue.issue)
-    return value ? formatDay(value) : ''
+    const day = deadlineDate(issue.issue)
+    return day
+      ? planningLabel(issue.issue.metadata.deadline_on, day, issue.issue.metadata.timezone)
+      : ''
   }
 
   const hasPriority = $derived(issue.issue.priority !== undefined && issue.issue.priority !== null)
@@ -291,8 +294,7 @@
     if (actionsDisabled) return
     activeProperty = property
     if (property === 'scheduled') {
-      const saved = issue.issue.metadata.scheduled_on
-      scheduledDraft = (dateZone(saved) ? scheduledDate(issue.issue) : saved?.slice(0, 10)) ?? ''
+      scheduledDraft = scheduledDate(issue.issue) ?? ''
     } else if (property === 'due') {
       dueDraft = deadlineDate(issue.issue) ?? ''
     } else {
@@ -303,43 +305,21 @@
     }
   }
 
-  function dateZone(saved: unknown): string {
-    return typeof saved === 'string' ? (saved.match(/\[[^\]]+\]$/)?.[0] ?? '') : ''
-  }
-
-  async function patchScheduled(value: string): Promise<void> {
+  async function patchDate(property: 'scheduled' | 'due', value: string): Promise<void> {
     if (actionsDisabled) return
-    const property = 'scheduled'
-    scheduledDraft = value
-    if (
-      dateZone(issue.issue.metadata.scheduled_on) &&
-      value !== '' &&
-      value === (scheduledDate(issue.issue) ?? '')
-    ) {
+    const scheduled = property === 'scheduled'
+    const key = scheduled ? 'scheduled_on' : 'deadline_on'
+    const shown = (scheduled ? issue.issue.scheduled_on_date : issue.issue.deadline_on_date) ?? ''
+    if (scheduled) scheduledDraft = value
+    else dueDraft = value
+    const next = value === '' ? null : redate(issue.issue.metadata[key], shown, value)
+    if (next === issue.issue.metadata[key]) {
       resetDraft(property)
       return
     }
     const mutationUID = uid()
     const generation = draftResetGeneration
-    const ok = await onPatchMetadata(mutationUID, {
-      scheduled_on: value === '' ? null : value + dateZone(issue.issue.metadata?.scheduled_on),
-    })
-    if (ok) scheduleAcceptedReset(property, mutationUID, generation)
-  }
-
-  async function patchDue(value: string): Promise<void> {
-    if (actionsDisabled) return
-    const property = 'due'
-    dueDraft = value
-    if (value !== '' && value === (deadlineDate(issue.issue) ?? '')) {
-      resetDraft(property)
-      return
-    }
-    const mutationUID = uid()
-    const generation = draftResetGeneration
-    const ok = await onPatchMetadata(mutationUID, {
-      deadline_on: value === '' ? null : value + dateZone(issue.issue.metadata?.deadline_on),
-    })
+    const ok = await onPatchMetadata(mutationUID, { [key]: next })
     if (ok) scheduleAcceptedReset(property, mutationUID, generation)
   }
 
@@ -565,15 +545,15 @@
           disabled={actionsDisabled}
           clearable
           initiallyOpen
-          onEscape={() => {
+          onDismiss={() => {
             activeProperty = null
           }}
-          onchange={(value: string) => void patchScheduled(value)}
+          onchange={(value: string) => void patchDate('scheduled', value)}
         />
       {:else}<button
           type="button"
           class="value-button"
-          aria-label="Edit scheduled"
+          aria-label={`Edit scheduled: ${scheduledLabel()}`}
           disabled={actionsDisabled}
           onclick={() => openProperty('scheduled')}>{scheduledLabel()}</button
         >{/if}
@@ -590,15 +570,15 @@
           disabled={actionsDisabled}
           clearable
           initiallyOpen
-          onEscape={() => {
+          onDismiss={() => {
             activeProperty = null
           }}
-          onchange={(value: string) => void patchDue(value)}
+          onchange={(value: string) => void patchDate('due', value)}
         />
       {:else}<button
           type="button"
           class="value-button"
-          aria-label="Edit due date"
+          aria-label={`Edit due date: ${dueLabel()}`}
           disabled={actionsDisabled}
           onclick={() => openProperty('due')}>{dueLabel()}</button
         >{/if}

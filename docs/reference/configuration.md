@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-22
+last_edited: 2026-12-24
 ---
 
 # Configuration
@@ -185,7 +185,7 @@ when the candidate session is unchanged. Retrying from another chat with
 different automatic context conflicts; set `KATA_TRANSCRIPT_SESSION_ID` to the
 original session ID and `KATA_TRANSCRIPT_AGENT` to the original agent. If the
 original close turned attachment on with `KATA_CLOSE_TRANSCRIPT_ENABLED`, set
-it again for the retry. Passing `--dry-run` (`--dry` on Kata 0.27.0) validates without writing an event or
+it again for the retry. Passing `--dry-run` (or `--dry`) validates without writing an event or
 attaching persistent provenance.
 
 You can open the session link in the web issue's **Events** history, or
@@ -201,6 +201,40 @@ For a larger history, continue with `next_after_id` until you find the event. A
 saved close receipt also contains `event.payload` encoded as a JSON string, and
 a keyed retry uses `original_event.payload`. Both contain the same `transcript`
 object as the parsed event stream.
+
+### Sessions on other issue events
+
+The same settings also record the session on the content events an agent
+writes: `issue.updated`, `issue.metadata_updated`, `issue.labeled`,
+`issue.unlabeled`, `issue.priority_set`, `issue.priority_cleared`,
+`issue.linked`, `issue.unlinked`, `issue.links_changed`, `issue.reopened`,
+`issue.soft_deleted`, `issue.restored`, and `issue.moved`. A command that writes
+several of these events records the session on each one.
+
+Kata records it when a `kata` command, a hook command, or a standalone MCP server
+runs in a named agent session found by the rules above. Over stdio, `kata mcp serve`
+[reads its session once at startup](mcp.md#project-scope). Over HTTP, only a
+`transcript` supplied by the caller records a session. Each project's
+`enabled` and `agentsview_url` apply, along with
+`KATA_CLOSE_TRANSCRIPT_ENABLED`. A move is judged by its destination project,
+and each row of a batch by its own project. When the file has project entries
+and Kata cannot tell the project, it records nothing. With project entries, the
+client picks the setting by the project name it knows when it sends the write.
+A workspace still bound to a project's former name after a rename or merge
+records no session on that write, and the write repairs the binding so later
+writes are recorded. The web UI, a person in
+the TUI or a shell with no session, the daemon's own writes, assignment and
+claim events, and imported or replicated history get no session.
+
+This is silent: no output, warning, or extra request, and a missing, invalid,
+or ambiguous session simply records nothing. Write responses, including
+`--json` output, omit `transcript` from the events they return; read it from
+`kata events --json` or the events API. `kata close --json` still returns its
+transcript.
+
+A recorded session stays in the issue's history and replicates with it,
+including after a move. Turning attachment off stops new records and removes
+none.
 
 ## Environment variables
 
@@ -241,6 +275,7 @@ object as the parsed event stream.
 | `KATA_SEARCH_EMBEDDINGS_DIMS` | Overrides `[search.embeddings].dims`. Must be a non-negative integer; `0` keeps the default dimensionality. |
 | `KATA_SEARCH_EMBEDDINGS_API_KEY_FILE` | Overrides `[search.embeddings].api_key_file`; the existing credential precedence and file restrictions apply. |
 | `KATA_SEARCH_EMBEDDINGS_DOCUMENT_PREFIX`, `KATA_SEARCH_EMBEDDINGS_DOCUMENT_SUFFIX`, `KATA_SEARCH_EMBEDDINGS_QUERY_PREFIX`, `KATA_SEARCH_EMBEDDINGS_QUERY_SUFFIX` | Override the matching `[search.embeddings]` affix. Kata keeps the value's leading and trailing spaces; a blank value leaves the file setting in place. |
+| `KATA_SEARCH_EMBEDDINGS_COMMENTS` | Overrides `[search.embeddings].comments`. Set to `true` to send comment bodies to the provider or `false` to disable. Restart the daemon after changes. |
 | `KATA_SEARCH_EMBEDDINGS_REQUEST_DIMENSIONS` | Overrides `[search.embeddings].request_dimensions`. Accepts `true` or `false` (also `1`/`0`); any other value stops startup. |
 | `KATA_BACKUP_DIR` | Destination for [scheduled full JSONL backups](../operations/backup-restore.md#scheduled-backups); overrides `[backup].dir`. |
 | `KATA_BACKUP_INTERVAL` | Overrides `[backup].interval`. Positive duration; defaults to `24h` when a backup directory is configured. |
@@ -264,7 +299,7 @@ object as the parsed event stream.
 | `KATA_GITHUB_SYNC_ALLOWED_HOSTS` | Comma-separated exact GitHub Enterprise hostnames trusted for GitHub sync and git-remote inference. `github.com` is always trusted. |
 | `KATA_FEDERATION_PULL_INTERVAL_MS` | Federation runner poll interval for tests or latency-sensitive private deployments. |
 | `PORT` | Hosted-mode listener port when no explicit listener is configured and the daemon is not an auto-start child. |
-| `XDG_RUNTIME_DIR` | Runtime socket parent on Unix when applicable. |
+| `XDG_RUNTIME_DIR` | Runtime socket parent on Unix when applicable; `TMPDIR` is used when unset. Set it to a short directory if the daemon reports that its socket path is too long. |
 
 ## Database selection
 
@@ -281,6 +316,41 @@ dedicated `kata` schema, prepares it under an advisory lock, and never uses
 `public` for Kata tables. `KATA_DB` stays ahead of `[storage].dsn` so existing
 shells and scripts keep using their explicit database path after the
 config-file key is introduced.
+
+In `config.toml`, write a SQLite `dsn` as an absolute path or start it with
+`~/`, which means your home folder. Both forms also work after `sqlite://`:
+
+```toml
+[storage]
+dsn = "~/kata-data/kata.db"
+```
+
+Kata refuses a relative path such as `kata.db`, because it would name a
+different file depending on the folder you start the daemon from. If an older
+version accepted your relative path, your database is in the folder that daemon
+was started from. Set `dsn` to the full path of that file, such as
+`/home/ana/work/kata.db`. This rule doesn't apply to `KATA_DSN` or `KATA_DB`,
+which still accept relative paths.
+
+### Moving a database behind a link
+
+The path to your SQLite database can go through a link. Kata names the daemon's
+folder, `<KATA_HOME>/runtime/<storage-id>/`, after the database's real location,
+so pointing the link somewhere else changes the storage ID. That folder holds
+the database's key files, which Kata doesn't move for you.
+
+To move a database and keep its keys:
+
+1. Run `kata daemon diagnose --json` and note `storage_id`.
+2. Stop the daemon with `kata daemon stop`.
+3. Move the database file, along with its `-wal` and `-shm` files if they exist,
+   and point the link at the new location.
+4. Run `kata daemon diagnose --json` again and note the new `storage_id`.
+5. Copy `mcp-events.key` and `federation-root.key`, if you have them, from
+   `<KATA_HOME>/runtime/<old storage_id>/` to
+   `<KATA_HOME>/runtime/<new storage_id>/`. Create the new folder if it doesn't
+   exist, and keep the folder and keys readable only by you.
+6. Start the daemon with `kata daemon start`.
 
 ### SQLite writer waiting
 
@@ -793,6 +863,10 @@ Kata trims whitespace and a trailing newline. An unusable selected file or
 named environment variable fails loudly without falling back. For example,
 mount a `0600` secret file owned by the daemon user and set
 `KATA_AUTH_TOKEN_FILE=/run/secrets/daemon-token`.
+
+An auto-started daemon checks its Kata home and local SQLite database every
+five seconds. It exits if either disappears or is replaced, even when idle
+shutdown is off. Explicitly started daemons skip this check.
 
 `autostart_idle_timeout` lets an implicitly started, owner-local daemon exit
 after a period without client activity. It is off by default. Kata ignores this
@@ -1450,6 +1524,9 @@ matching. This overrides saved, environment, and shared providers while keeping
 their settings. Turn on search by meaning to remove `off` and restore the
 provider. Older Kata releases reject the `off` key.
 
+Set `comments = true` to [find decisions in comments](../guide/semantic-search.md#find-decisions-in-comments).
+The default is `false`. Restart the daemon after changing this setting.
+
 With embeddings disabled, search matches words only. To use an external
 OpenAI-compatible provider, set `local = false` and configure its endpoint and
 model:
@@ -1467,6 +1544,7 @@ model    = "nomic-embed-text"
 # document_suffix = ""
 # query_prefix = ""             # literal affix applied to each search query
 # query_suffix = ""
+# comments = false              # true sends comment bodies to the provider
 # request_dimensions = false    # send dims only if the provider supports it
 # dims                          # expected vector dimensionality (default 768)
 # batch_size                    # inputs per request (default 64; built-in server 8)
@@ -1681,7 +1759,7 @@ authorizes the data flow. For sensitive projects, prefer a local endpoint (for
 example Ollama on loopback) so issue text never leaves the host. Each daemon
 embeds its own private, unshared projects. Direct spokes use their hub to
 search shared projects and do not embed those projects locally. A shared
-project can use one producer whose vectors are reused; see
+project can use one producer whose issue vectors are reused; see
 [Sharing embedding vectors](../operations/federation.md#sharing-embedding-vectors).
 
 ### Index freshness
@@ -1705,13 +1783,13 @@ PostgreSQL, they live in `halfvec` tables in the selected Kata schema when the
 optional pgvector extension is installed; core PostgreSQL storage works without
 pgvector. See [PostgreSQL operations](../operations/postgres.md) for extension
 and role requirements. Both forms are derived state. The only vectors in
-JSONL exports are retained embedding artifacts. Vectors indexed before v0.19.0 and not
-re-embedded since, or too large for an artifact, are left out and embedded
-again after a restore.
+JSONL exports are retained embedding artifacts. Comment vectors, and issue
+vectors indexed before v0.19.0 and not re-embedded since or too large for an
+artifact, are left out and embedded again after a restore.
 
 When you upgrade to a Kata version that resets the SQLite sidecar, Kata rebuilds
-the index on the first daemon start after the upgrade, re-embedding only issues
-without a matching embedding artifact.
+the index on the first daemon start after the upgrade, re-embedding issues
+without a matching embedding artifact and, when enabled, all comments.
 The rebuilt index starts serving immediately, so search returns partial
 semantic results while the backfill drains; the `embeddings` backlog in
 `/health` reports the remaining coverage. An ordinary reconciler backlog with

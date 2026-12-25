@@ -32,6 +32,7 @@ type UICapabilities struct {
 // UISnapshotRequest is the normalized route and projection intent accepted by
 // GET /api/v1/ui/snapshot.
 type UISnapshotRequest struct {
+	ListVersion        string      `query:"list_version" doc:"Version of the list held by the browser when selecting an issue."`
 	IfNoneMatch        string      `header:"If-None-Match"`
 	View               string      `query:"view"`
 	ProjectUID         string      `query:"project_uid"`
@@ -105,6 +106,8 @@ type UIProject struct {
 
 // UISnapshotResponseBody is the coherent browser read envelope.
 type UISnapshotResponseBody struct {
+	ListVersion     string               `json:"list_version,omitempty" doc:"Opaque validator for this list across issue selections."`
+	ListReused      bool                 `json:"list_reused,omitempty" doc:"When true, catalog, collection, and collection_links are empty arrays. Keep those fields from the matching list."`
 	ContractVersion string               `json:"contract_version"`
 	Cursor          int64                `json:"cursor"`
 	Capabilities    UICapabilities       `json:"capabilities"`
@@ -130,16 +133,18 @@ type UISnapshotResponse struct {
 type UIReferencesRequest struct {
 	IfNoneMatch string      `header:"If-None-Match"`
 	Query       string      `query:"q"`
+	Status      string      `query:"status,omitempty" enum:"open,closed" doc:"Issue status; omit to search open and closed issues"`
 	ProjectUID  string      `query:"project_uid"`
 	IssueUID    []string    `query:"issue_uid"`
 	Limit       OptionalInt `query:"limit"`
 }
 
-// Resolve preserves every repeated stable issue identifier.
+// Resolve preserves repeated issue identifiers and rejects an empty status.
 func (in *UIReferencesRequest) Resolve(ctx huma.Context) []error {
 	requestURL := ctx.URL()
-	in.IssueUID = append([]string(nil), requestURL.Query()["issue_uid"]...)
-	return nil
+	query := requestURL.Query()
+	in.IssueUID = append([]string(nil), query["issue_uid"]...)
+	return validateIssueStatusQuery(query)
 }
 
 // UIReferencesResponseBody contains bounded, coherent reference choices.

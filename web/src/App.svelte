@@ -10,6 +10,7 @@
     KataCreatedProject,
     KataTaskSummary,
   } from './lib/kata/types'
+  import { searchTaskReferences } from './lib/kata/referenceSearch'
   import { webActor } from './lib/kata/attention'
   import { defaultDoneLimit, maxDoneLimit, type BoardMovePlan } from './lib/kata/board'
   import { logbookPageSize } from './lib/kata/doneLimits'
@@ -72,7 +73,12 @@
     type WebDaemonInfo,
     type WebDaemonRoster,
   } from './lib/daemons/client'
-  import { loadDaemonRoute, saveDaemonRoute } from './lib/daemons/state'
+  import {
+    loadDaemonRoute,
+    loadDaemonSelection,
+    saveDaemonRoute,
+    saveDaemonSelection,
+  } from './lib/daemons/state'
   import {
     AuthenticationRequiredError,
     clearSessionCredentials,
@@ -110,7 +116,7 @@
     collectionIntentKey,
     createUISnapshotRequest,
     projectUISnapshot,
-    selectsInSameList,
+    keepsEditingEnabled,
     SnapshotController,
     isOpenSubview,
     reuseOpenSnapshotIntent,
@@ -137,7 +143,8 @@
     history.replaceState(null, '', `/kata${window.location.search}${window.location.hash}`)
   }
   const launch = consumeLaunchFragment(window.location, history.replaceState.bind(history))
-  const launchDaemonID = launch.daemonID
+  if (launch.daemonID) saveDaemonSelection(launch.daemonID)
+  const launchDaemonID = launch.daemonID ?? loadDaemonSelection()
   const directDaemonTarget = launch.directTarget === true || mountedApplication
   const selectedAuthentication = selectAuthenticationMode(launch)
   const initialRoute = parseRoute(new URL(window.location.href))
@@ -153,13 +160,20 @@
   let shownSnapshot:
     | { source: UISnapshot; projectUID: string | undefined; listOnly: boolean; value: UISnapshot }
     | undefined
+  const sourceRows = $derived(authority?.snapshot?.collection)
+  const sourceLinks = $derived(authority?.snapshot?.collection_links)
+  const projectUID = $derived(acceptedRoute?.projectUID)
+  const projectList = $derived(
+    projectUID && sourceRows && sourceLinks
+      ? projectUISnapshot({ collection: sourceRows, collection_links: sourceLinks }, projectUID)
+      : undefined,
+  )
   // The daemon sends every project's tasks; the shell shows the accepted route's
   // share of them. The same inputs keep the same object, so an unchanged
   // revalidation does not re-render the list.
   const shellSnapshot = $derived.by(() => {
     const source = authority?.snapshot
     if (!source) return undefined
-    const projectUID = acceptedRoute?.projectUID
     // A list shown from a task's snapshot leaves that task's detail behind.
     const listOnly = acceptedRoute !== undefined && acceptedRoute === listFromLoadedSnapshot
     if (
@@ -169,7 +183,7 @@
     ) {
       return shownSnapshot.value
     }
-    let value = projectUID ? projectUISnapshot(source, projectUID) : source
+    let value = projectList ? { ...source, ...projectList } : source
     if (listOnly && (value.selected || value.graph)) {
       value = { ...value }
       delete value.selected
@@ -326,7 +340,7 @@
   const snapshots = new SnapshotController(
     createUISnapshotRequest(),
     uiSnapshotIntentKey,
-    selectsInSameList,
+    keepsEditingEnabled,
   )
   const mutations = new MutationController({
     authority: () => ({
@@ -653,7 +667,7 @@
       !next.link &&
       !isDaemonView(next.view) &&
       accepted !== undefined &&
-      collectionIntentKey(accepted) === collectionIntentKey(requestIntentForRoute(next))
+      collectionIntentKey(accepted) === collectionIntentKey(requestIntentForRoute(next, accepted))
     )
   }
 
@@ -675,7 +689,7 @@
     return route
   }
 
-  function requestIntentForRoute(next: AppRoute): UISnapshotIntent {
+  function requestIntentForRoute(next: AppRoute, loaded?: UISnapshotIntent): UISnapshotIntent {
     const intent = snapshotRequestIntent(
       snapshotIntentForRoute(next, undefined, undefined, {
         closedLimit: boardClosedLimit,
@@ -683,7 +697,7 @@
       }),
     )
     const request = activeDaemonID ? { ...intent, daemonID: activeDaemonID } : intent
-    return reuseOpenSnapshotIntent(request, usableAcceptedIntent())
+    return reuseOpenSnapshotIntent(request, loaded)
   }
 
   async function createProject(name: string, makeInbox = false): Promise<KataCreatedProject> {
@@ -743,15 +757,16 @@
   }
 
   async function importGitHubIssues(repository: string): Promise<void> {
-    const accepted = await runMutation({}, (context) =>
+    const result = await mutations.execute({}, (context) =>
       importGitHubProject(context.body({ repository }, requestActor)),
     )
-    if (!accepted)
+    if (result === false)
       throw new Error(
         actionFailure(
           (detail) => detail.includes('no GitHub credentials for '),
           'Install GitHub CLI and run gh auth login on the computer that runs Kata, then try again. If you just installed GitHub CLI and it still fails, restart Kata.',
           'Could not import GitHub issues.',
+          mutations.state,
         ),
       )
   }
@@ -909,11 +924,14 @@
     }
   }
 
-  async function searchReferences(query: string): Promise<UIIssueReference[]> {
+  async function searchReferences(query: string, projectUID?: string): Promise<UIIssueReference[]> {
     const generation = referenceGeneration
     const daemonID = activeDaemonID
+    const stale = () =>
+      destroyed || generation !== referenceGeneration || daemonID !== activeDaemonID
+    if (projectUID) return searchTaskReferences(query, stale, projectUID)
     const result = await readUIReferences({ q: query, limit: 20 })
-    if (destroyed || generation !== referenceGeneration || daemonID !== activeDaemonID) return []
+    if (stale()) return []
     return result.status === 200 ? (result.data.issues ?? []) : []
   }
 
@@ -1487,15 +1505,20 @@
     return accepted && authority?.stale === false && authority.canMutate
   }
 
+  function takeMutationState(): MutationState {
+    const state = mutationState
+    mutationState = { kind: 'idle' }
+    return state
+  }
+
   // The form or dialog that started the write shows its error, so the banner
   // stays quiet. A known validation detail becomes a next step for people.
   function actionFailure(
     recognises: (detail: string) => boolean,
     plain: string,
     fallback: string,
+    state = takeMutationState(),
   ): string {
-    const state = mutationState
-    mutationState = { kind: 'idle' }
     if (state.kind === 'domain-error' && state.code === 'validation' && recognises(state.detail))
       return plain
     return mutationMessage(state) ?? fallback
@@ -1763,6 +1786,7 @@
     referenceAbort?.abort()
     references = undefined
     activeDaemonID = id
+    saveDaemonSelection(id)
     explicitDaemonID = id
     linkUpgradeRequired = false
     route = restored
@@ -1797,6 +1821,7 @@
     daemonError = `Could not connect to ${id}`
     if (sourceDaemon && sourceRoute) {
       activeDaemonID = sourceDaemon
+      saveDaemonSelection(sourceExplicitDaemon ?? '')
       explicitDaemonID = sourceExplicitDaemon
       route = sourceRoute
       acceptedRoute = undefined
@@ -1857,21 +1882,21 @@
     }
     const snapshotRoute = currentRoute()
     if (snapshotRoute.kind === 'route-error') return false
-    const accepted = await snapshots.load(requestIntentForRoute(snapshotRoute), { full })
+    const loaded = snapshots.state.intent
+    const accepted = await snapshots.load(requestIntentForRoute(snapshotRoute, loaded), { full })
     if (snapshots.state.authenticationRequired) {
       requireAuthentication()
       return false
     }
-    // The route may have changed while this request ran. The snapshot serves
-    // the current route when that route requests the same snapshot, such as
-    // another project's list.
+    // Compare both routes against the list held before the load. Otherwise
+    // the click we just accepted looks like a refresh of the same task.
     const current = currentRoute()
     if (
       current.kind !== 'route-error' &&
       snapshots.state.snapshot &&
       snapshots.state.intent &&
       uiSnapshotIntentKey(snapshots.state.intent) ===
-        uiSnapshotIntentKey(requestIntentForRoute(current))
+        uiSnapshotIntentKey(requestIntentForRoute(current, loaded))
     ) {
       acceptedRoute = current
       return accepted

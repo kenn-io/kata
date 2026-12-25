@@ -1,7 +1,7 @@
 ---
 title: Plane sync
 description: Mirror a Plane project into native Kata issues with daemon-owned API credentials and optional two-way status sync.
-last_edited: 2026-12-10
+last_edited: 2026-12-23
 ---
 
 # Plane sync
@@ -25,7 +25,7 @@ kata sync plane status
 The binding must be enabled for a new publication. Only the initial title and
 body are sent. Plane then owns the imported content: the next ordinary sync
 updates the same Kata issue UID, with the existing source formatting and
-source-newer rules. Upstream changes normally replace local edits; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Publishing preserves
+source-newer rules. The first newer Plane version can replace local edits unless a sync has already read the issue unchanged; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Publishing preserves
 the binding's one-way or two-way status setting and adds no second binding.
 
 The daemon API key needs work-item create access to the bound project. Publishing selects an open workflow state and sends the Markdown body as escaped readable HTML; it does not execute embedded HTML.
@@ -120,9 +120,9 @@ cutoff locally, so workflow schema changes and items missed during concurrent
 pagination can arrive on a later pass. This is eventual polling rather than an
 atomic Plane snapshot.
 
-Each native project has at most one external issue-sync binding. GitHub, Notion,
-and Plane bindings cannot replace one another, even after you disable them. A
-Plane binding's API origin, workspace, and project identity stay fixed. Changing
+A native Kata project can have one binding per provider, so Plane can sync alongside
+GitHub and Notion. A Plane binding's API origin, workspace, and project identity
+stay fixed, even after you disable the binding. Changing
 the daemon's API origin causes existing bindings to fail before credentials are
 resolved; use a separate Kata project for another source. Re-enabling can
 refresh the binding's web origin for links. Federation spokes receive imports
@@ -147,13 +147,13 @@ ownership protections apply to managed issues.
 Kata does not map external UUID identities to local users automatically. State
 names, colors, and ordering do not affect completion, and unknown state groups
 or references fail preparation. Upstream dates, labels, comments, relationships,
-cycles, and modules are outside this import. Priority follows Plane on strictly
-newer imports, and an explicit `none` clears it.
+cycles, and modules are outside this import.
 
-Source scalar edits apply only when their updated timestamp is strictly newer
-than the native issue. Newer local edits stay in place until Plane has a later
-source edit, while equal or older observations preserve title, body, owner, and
-priority. A state-group edit can leave a work item's timestamp unchanged, and
+Kata compares the title, body, owner, priority, and one-way status with the last values it saw in Plane. A field you changed only in Kata keeps your value. A local comment or label doesn't block a Plane edit or close. If both sides change the same field, Plane wins, except that a reopen in Kata made after Plane closed the issue keeps the issue open. Changing a Plane priority to `none` clears it in Kata. In one-way mode, editing a completed work item in Plane after you reopen its issue in Kata leaves the issue open, unless the work item moves between the completed and cancelled groups.
+
+After upgrading to schema 67, one sync that finds an issue unchanged saves Plane's current values, so the next Plane update keeps your edits to fields it didn't change. If the first sync already finds a newer version, that version supplies the title, body, owner, priority, and one-way status, and can replace local edits to them. If it has no priority, Kata keeps the issue's current priority.
+
+A state-group edit can leave a work item's timestamp unchanged, and
 status alone reconciles through independent workflow observations. Those
 observations do not depend on the content cutoff or the native issue update
 time, and they preserve local title, body, owner, and priority edits.

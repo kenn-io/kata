@@ -65,6 +65,15 @@ func checkMoveTree(t *testing.T, store db.Storage) error {
 		}
 		require.Equal(t, 1, count)
 	}
+	root, err = store.IssueByID(ctx, root.ID)
+	require.NoError(t, err)
+	_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: root.ID, FromProjectID: target.ID, ToProjectID: source.ID, IfMatchRev: root.Revision, Actor: "worker", Single: true})
+	require.NoError(t, err)
+	for id, want := range map[int64]int64{root.ID: source.ID, child.ID: target.ID, leaf.ID: target.ID} {
+		got, err := store.IssueByID(ctx, id)
+		require.NoError(t, err)
+		require.Equal(t, want, got.ProjectID, "a single move must leave descendants behind")
+	}
 	return nil
 }
 

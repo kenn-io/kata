@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"go.kenn.io/kata/internal/config"
@@ -245,6 +246,10 @@ func waitForSupervisedDaemon(
 	var running RunningDaemon
 	var unreachable error
 	err := waitForDaemonStartup(ctx, nil, daemonStartupWait, nil, func(ctx context.Context) (bool, error) {
+		// A pending tick can win after expiry. Preserve the last probe failure.
+		if ctx.Err() != nil {
+			return false, nil
+		}
 		found, err := scan(ctx)
 		if err != nil && !errors.Is(err, ErrLocalDaemonUnreachable) {
 			return false, err
@@ -299,6 +304,12 @@ func waitForSupervisedDaemon(
 			}
 			message = &supervisedWaitError{message: message.Error() + ": " + e.Summary(), cause: errors.Join(message, unreachable)}
 		} else {
+			if timeout, ok := errors.AsType[*profileIdentityTimeout](unreachable); ok && !errors.Is(caller.Err(), context.Canceled) {
+				if advice != "" {
+					advice += ". "
+				}
+				advice += timeout.RecoveryAdvice()
+			}
 			message = fmt.Errorf("%w: %w", message, unreachable)
 		}
 	}
@@ -340,12 +351,17 @@ func restartLocalDaemon(ctx context.Context, ns *daemonruntime.Namespace, previo
 	return runningDaemonForLive(liveDaemon{Record: record, BaseURL: baseURL}), nil
 }
 
+// StoppedSocketAdvice explains how to start a stopped systemd-managed home. It
+// names the service as well as the socket so the daemon is discovered without
+// KATA_SERVER, which would override a selected profile.
+const StoppedSocketAdvice = "systemd starts this home's daemon; start its socket and service units, for example `systemctl --user start kata-managed.socket kata-managed.service`"
+
 func stoppedActivatedHomeError(ctx context.Context, home string) error {
 	mode, err := config.ReadSocketActivationForHome(ctx, home)
 	if err != nil || mode == "" {
 		return err
 	}
-	return fmt.Errorf("%w; socket_activation=%q and no daemon is running: only its activation socket can start it; select that socket with KATA_SERVER=unix:///path/to/api.sock", ErrDaemonManagedExternally, mode)
+	return fmt.Errorf("%w; socket_activation=%q and no daemon is running: %s", ErrDaemonManagedExternally, mode, StoppedSocketAdvice)
 }
 
 func requireUnmanagedEnsureHome(ctx context.Context, record kitdaemon.RuntimeRecord) error {
@@ -410,7 +426,7 @@ func checkDaemonReplaceable(ctx context.Context, live PingInfo) error {
 		return fmt.Errorf("%w: kata daemon %s uses PostgreSQL schema_version %d, but validate mode starts only on binary schema %d of this kata binary %s; stop the daemon and run this binary's kata storage postgres migrate first",
 			ErrDaemonNotReplaceable, daemonVersionLabel(live), storage.Version, binarySchema, currentVersionForEnsure())
 	case storage.Version > 0 && storage.Version < binarySchema && version.IsDevelopmentVersion(currentVersionForEnsure()) && os.Getenv("KATA_ALLOW_DEV_MIGRATION") != "1":
-		if dsn, err := config.KataDSN(ctx); err == nil && !isPostgresDSN(dsn) {
+		if dsn, err := config.KataDSN(ctx); err == nil && !config.IsPostgresDSN(dsn) {
 			home, _ := config.KataHome()
 			return fmt.Errorf("%w: development build %s refuses to migrate SQLite database %s (schema %d -> %d) in KATA_HOME %s; use a temporary KATA_HOME and KATA_DB, or explicitly opt in with --allow-dev-migration or KATA_ALLOW_DEV_MIGRATION=1",
 				ErrDaemonNotReplaceable, currentVersionForEnsure(), strings.TrimPrefix(dsn, "sqlite://"), storage.Version, binarySchema, home)
@@ -628,11 +644,15 @@ func autoStartWithEnvironment(ctx context.Context, dataDir string, ownerLocks, e
 
 func autoStartWithMigration(ctx context.Context, dataDir string, ownerLocks, env []string, migrationAllowed bool) (RunningDaemon, error) {
 	exited := make(chan error, 1)
+	var childExited atomic.Bool
 	opts := kitdaemon.StartDetachedOptions{
 		Args:            []string{"daemon", "start", "--foreground"},
 		Env:             env,
 		RefuseEphemeral: true,
-		Exited:          func(err error) { exited <- err },
+		Exited: func(err error) {
+			childExited.Store(true)
+			exited <- err
+		},
 	}
 	// The auto-started daemon outlives this process, so it must not inherit
 	// our stdio. Inheriting the caller's stderr keeps that handle open after
@@ -651,8 +671,12 @@ func autoStartWithMigration(ctx context.Context, dataDir string, ownerLocks, env
 		}
 		return RunningDaemon{}, fmt.Errorf("auto-start daemon: cannot write Kata state directory %s: %w", dataDir, err)
 	}
+	logStart := int64(-1)
 	if logw := daemonLogWriter(dataDir); logw != nil {
 		defer func() { _ = logw.Close() }() // child keeps its own handle after Start
+		if info, err := logw.Stat(); err == nil {
+			logStart = info.Size()
+		}
 		opts.Stdout = logw
 		opts.Stderr = logw
 	}
@@ -680,6 +704,9 @@ func autoStartWithMigration(ctx context.Context, dataDir string, ownerLocks, env
 	}, migrationAllowed)
 	if err != nil && errors.Is(err, ErrLocalDaemonUnreachable) && unreachable != nil {
 		return RunningDaemon{}, unreachable
+	}
+	if err != nil && childExited.Load() {
+		err = WithDaemonLog(err, dataDir, logStart)
 	}
 	return running, err
 }
@@ -725,4 +752,30 @@ func daemonLogWriter(dataDir string) *os.File {
 // stdout/stderr. It returns nil when the log cannot be opened.
 func DaemonLogWriter(dataDir string) *os.File {
 	return daemonLogWriter(dataDir)
+}
+
+// WithDaemonLog adds what a failed daemon wrote to daemon.log after byte offset
+// start, so output from earlier runs is left out. The last line, normally the
+// daemon's own error, joins err's first line because agent output shows only
+// that. A negative start means the daemon could not write to the log.
+func WithDaemonLog(err error, dataDir string, start int64) error {
+	body, readErr := os.ReadFile(filepath.Join(dataDir, "daemon.log")) //nolint:gosec // G304: dataDir is the daemon namespace, filename is fixed.
+	if readErr != nil || start < 0 || start > int64(len(body)) {
+		return err
+	}
+	body = body[start:]
+	const maxTail = 4096
+	if len(body) > maxTail {
+		body = body[len(body)-maxTail:]
+	}
+	tail := strings.TrimSpace(string(body))
+	if tail == "" {
+		return err
+	}
+	newline := strings.LastIndexByte(tail, '\n')
+	last := strings.TrimPrefix(strings.TrimSpace(tail[newline+1:]), "kata: ")
+	if newline < 0 {
+		return fmt.Errorf("%w: %s", err, last)
+	}
+	return fmt.Errorf("%w: %s\n%s", err, last, tail)
 }

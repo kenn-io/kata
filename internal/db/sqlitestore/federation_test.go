@@ -627,6 +627,12 @@ func TestResetFederatedProjectIfNoPendingPushRejectsPendingLocalEvents(t *testin
 	assert.Equal(t, evt.ID, events[1].ID)
 }
 
+func TestResetFederatedProjectKeepsRecurrence(t *testing.T) {
+	t.Parallel()
+	d := openTestDB(t)
+	dbtest.RunFederationResetKeepsRecurrence(t, d)
+}
+
 func TestResetFederatedProjectIgnoresRejectedPendingClaims(t *testing.T) {
 	t.Parallel()
 	d := openTestDB(t)
@@ -5154,6 +5160,29 @@ func TestFederatedSpokeWriteGatePushDisabledRejectsAndPushEnabledPermits(t *test
 	})
 }
 
+func TestFederatedSpokeRestartStoppedRecurrence(t *testing.T) {
+	t.Parallel()
+	d, ctx, p := setupTestProject(t)
+	issue, _, err := d.CreateIssue(ctx, db.CreateIssueParams{ProjectID: p.ID, Title: "review", Author: "tester"})
+	require.NoError(t, err)
+	in := db.CreateRecurrenceForIssueIn{
+		IssueID: issue.ID,
+		Recurrence: db.CreateRecurrenceIn{
+			ProjectID: p.ID, Actor: "tester", Rule: "FREQ=WEEKLY", DTStart: "2027-02-01", Timezone: "UTC",
+			Template: db.RecurrenceTemplate{Title: issue.Title},
+		},
+	}
+	out, err := d.CreateRecurrenceForIssue(ctx, in)
+	require.NoError(t, err)
+	upsertTestSpokeFederationBindingWithPush(ctx, t, d, p, true, true)
+	_, err = d.SoftDeleteRecurrence(ctx, db.SoftDeleteRecurrenceIn{
+		RecurrenceID: out.Recurrence.ID, IfMatchRev: out.Recurrence.Revision, Actor: "tester",
+	})
+	require.NoError(t, err)
+	_, err = d.CreateRecurrenceForIssue(ctx, in)
+	require.ErrorIs(t, err, db.ErrFederatedSpokeUnsupported)
+}
+
 func TestFederatedSpokeRejectsRecurrence(t *testing.T) {
 	t.Parallel()
 	cases := map[string]func(context.Context, *sqlitestore.Store, db.Project, db.Recurrence) error{
@@ -5192,6 +5221,7 @@ func TestFederatedSpokeRejectsRecurrence(t *testing.T) {
 		},
 	}
 
+	cases["patch pull-only recurrence"] = cases["patch recurrence"]
 	for name, run := range cases {
 		t.Run(name, func(t *testing.T) {
 			d, ctx, p := setupTestProject(t)
@@ -5210,13 +5240,14 @@ func TestFederatedSpokeRejectsRecurrence(t *testing.T) {
 				})
 				require.NoError(t, err)
 			}
-			upsertTestSpokeFederationBindingWithPush(ctx, t, d, p, true, true)
+			unsupported := name == "create recurrence" || name == "patch recurrence"
+			upsertTestSpokeFederationBindingWithPush(ctx, t, d, p, true, unsupported)
 
 			err = run(ctx, d, p, rec)
 
 			require.Error(t, err)
 			assert.ErrorIs(t, err, db.ErrFederatedReadOnly)
-			assert.ErrorIs(t, err, db.ErrFederatedSpokeUnsupported)
+			assert.Equal(t, unsupported, errors.Is(err, db.ErrFederatedSpokeUnsupported))
 		})
 	}
 }

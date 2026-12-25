@@ -591,10 +591,9 @@ scheduler or process launcher.
 
 ## Recurrences, Merge, And Other Boundaries
 
-Recurrences remain hub-owned for federated projects. Spoke recurrence mutation
-is blocked rather than partially synchronized. Project merge refuses projects
-with federation bindings because local integer identities, remote UIDs, and
-federation cursors would otherwise become ambiguous.
+[Recurrence rules stay local](../operations/federation.md). Project merge refuses
+projects with federation bindings because local integer identities, remote UIDs,
+and federation cursors would otherwise become ambiguous.
 
 Federation does not add a global user registry. Actor strings remain audit
 metadata. Origin instance UIDs disambiguate daemon identity.
@@ -681,9 +680,17 @@ JSON-pointer paths and resolves each leaf as an LWW register. Deletion keys off
 **structural absence, never off JSON `null`**: a path present in `from` but
 absent in `to` is a tombstone (covering the whole subtree if it was an object),
 while a leaf whose value is `null` in `to` is a real null value and is preserved.
-Arrays are atomic leaves, with no element-level array CRDT, so a checklist is
-replaced wholesale. The only place `null` acts as a marker is the top-level
-"clear this key" convention, which surfaces as structural absence anyway.
+Arrays are atomic leaves, except an issue's `checklist`, which merges by item ID:
+concurrent additions are kept, edits to one item merge by field, and a stale edit
+cannot restore a removed item. A reorder is kept only when nothing else changed
+the list first. A checklist with missing or duplicate item IDs is replaced
+wholesale. A change merges this way only when its diff entry says
+`"merge":"item_id"`. Changes recorded before upgrading carry no mark and still
+replace the whole list. Older builds ignore the mark and replace every checklist
+wholesale, so copies on mixed versions can disagree until the older one is
+upgraded and then receives a later change to that task. The only place `null`
+acts as a marker is the top-level "clear this key" convention, which surfaces as
+structural absence anyway.
 
 ### Why Leases Are Optional Coordination, Not An Edit Gate
 
@@ -715,9 +722,9 @@ exclusivity, never as proof that exclusivity still holds.
 
 Hard purge of federated history is hub-admin-only and establishes a reset
 boundary rather than being routine, because deleting replay history fights
-event-truth. Recurrence materialization stays hub-only: running the scheduler on
-multiple spokes would each materialize duplicate occurrences, since the
-occurrence-uniqueness constraint is per-database and UIDs differ across nodes.
+event-truth. Only the daemon holding a recurrence rule materializes its
+occurrences: running one rule on several daemons would create duplicates, since
+the occurrence-uniqueness constraint is per-database and UIDs differ across nodes.
 Cross-project issue moves are supported within one active hub federation group.
 Spokes join both projects and use their existing project credentials to prove
 push authority at both endpoints. Fresh events authored under a former project
@@ -730,9 +737,9 @@ authority. Moves across different hubs, paused bindings, and mixed
 local/federated projects remain unsupported. Source leave and archive refuse
 known pending moves until the destination acknowledges them, retaining the
 source credential needed for delivery. Deferred work includes
-element-level array CRDTs for metadata,
+element-level merging of metadata arrays other than `checklist`,
 HLC skew-guard thresholds, a snapshot fast-path for very large projects, and
-federated authoring of recurrences from spokes.
+starting or changing recurrences from spokes.
 
 ## Consistency Limitations
 
@@ -825,7 +832,7 @@ When triaging security findings against this boundary:
   For example, a hub "forging" a project UID it already knows is not a defended
   attack—UIDs are unguessable ULIDs, so UID equality means the same project.
   Document the boundary inline where reviews re-flag it (see the rejoin note in
-  `internal/daemon/federation_replica_service.go`).
+  `internal/daemon/replica/federation_replica_service.go`).
 - **In scope (fix these): credential misrouting and partial/stranded state.**
   A bearer token must reach only the origin it was configured for: the local
   daemon's global token must never go to a hub, and a catalog entry's admin

@@ -10,7 +10,7 @@ import (
 )
 
 const importMappingSelect = `SELECT id, source, external_id, object_type, project_id,
-       issue_id, comment_id, link_id, label, source_updated_at, imported_at
+       issue_id, comment_id, link_id, label, source_updated_at, imported_at, source_snapshot
   FROM import_mappings`
 
 // UpsertImportMapping records the current local projection for one external
@@ -59,8 +59,8 @@ func upsertImportMappingTxWithExternalRootAccess(
 	}
 	mapping, err := scanImportMapping(query.QueryRowContext(ctx, `INSERT INTO import_mappings(
   source, external_id, object_type, project_id,
-  issue_id, comment_id, link_id, label, source_updated_at
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+  issue_id, comment_id, link_id, label, source_updated_at, source_snapshot
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 ON CONFLICT(source, external_id, object_type, project_id) DO UPDATE SET
   observed_status=CASE WHEN import_mappings.issue_id IS NOT DISTINCT FROM excluded.issue_id AND import_mappings.comment_id IS NOT DISTINCT FROM excluded.comment_id AND import_mappings.link_id IS NOT DISTINCT FROM excluded.link_id AND import_mappings.label IS NOT DISTINCT FROM excluded.label THEN import_mappings.observed_status ELSE NULL END,
   observed_status_at=CASE WHEN import_mappings.issue_id IS NOT DISTINCT FROM excluded.issue_id AND import_mappings.comment_id IS NOT DISTINCT FROM excluded.comment_id AND import_mappings.link_id IS NOT DISTINCT FROM excluded.link_id AND import_mappings.label IS NOT DISTINCT FROM excluded.label THEN import_mappings.observed_status_at ELSE NULL END,
@@ -71,11 +71,12 @@ ON CONFLICT(source, external_id, object_type, project_id) DO UPDATE SET
   link_id=excluded.link_id,
   label=excluded.label,
   source_updated_at=excluded.source_updated_at,
+  source_snapshot=COALESCE(excluded.source_snapshot, CASE WHEN import_mappings.issue_id = excluded.issue_id THEN import_mappings.source_snapshot END),
   imported_at=to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
 RETURNING id, source, external_id, object_type, project_id,
-          issue_id, comment_id, link_id, label, source_updated_at, imported_at`,
+          issue_id, comment_id, link_id, label, source_updated_at, imported_at, source_snapshot`,
 		params.Source, params.ExternalID, params.ObjectType, params.ProjectID,
-		params.IssueID, params.CommentID, params.LinkID, params.Label, sourceUpdatedAt))
+		params.IssueID, params.CommentID, params.LinkID, params.Label, sourceUpdatedAt, params.SourceSnapshot))
 	return mapping, mapSQLError(err, nil)
 }
 
@@ -287,7 +288,7 @@ func scanImportMapping(row rowScanner) (db.ImportMapping, error) {
 	var importedAt string
 	err := row.Scan(
 		&mapping.ID, &mapping.Source, &mapping.ExternalID, &mapping.ObjectType, &mapping.ProjectID,
-		&issueID, &commentID, &linkID, &label, &sourceUpdatedAt, &importedAt,
+		&issueID, &commentID, &linkID, &label, &sourceUpdatedAt, &importedAt, &mapping.SourceSnapshot,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return db.ImportMapping{}, db.ErrNotFound

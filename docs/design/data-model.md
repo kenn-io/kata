@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-22
+last_edited: 2026-12-23
 ---
 
 # Data model and durability
@@ -268,8 +268,26 @@ plain SHA-256 of its plaintext as `token_hash`; a restricted token (currently
 plus the plaintext), so a daemon from before schema 64 cannot authenticate it
 and future token restrictions can share the same two-branch lookup. Schema 65
 adds `idx_issue_claims_issue` and `idx_pending_claim_requests_issue`.
+Schema 68 splits PostgreSQL search text at ASCII punctuation and rebuilds
+issue and comment search data. SQLite needs only the version change.
 
-Changes to existing tables, triggers, or FTS use JSONL cutover. Kata exports the current
+Schema 69 adds the independent FTS5 index `close_messages_fts` for close
+messages. SQLite creates the index and its insert and delete triggers, then
+backfills it from existing `issue.closed` events in the same transaction. The
+index keys each message by event ID, so earlier close messages stay searchable
+after a reopen.
+
+Schema 70 adds `idx_events_link_history` to SQLite for federation link replay.
+
+Schema 71 rebuilds `issue_sync_bindings` in place to allow different
+providers on a project while preserving binding IDs and status rows.
+
+SQLite and PostgreSQL share one schema version. Schema 72 adds the optional
+PostgreSQL comment vector tables and advances only the version in the main
+SQLite database. Older binaries refuse to open that database after the
+upgrade. The SQLite vector sidecar adds its comment tables in place.
+
+Other changes to existing tables, triggers, or FTS indexes generally use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL
 into a fresh database at the binary's current schema, applies deterministic fill
 rules for anything an older export version lacked, validates, and atomically

@@ -1,7 +1,7 @@
 ---
 title: TickTick sync
 description: Import a scoped TickTick task project into Kata and send ordinary task completion back through the public API.
-last_edited: 2026-12-10
+last_edited: 2026-12-23
 ---
 
 # TickTick sync
@@ -33,8 +33,10 @@ you edit either one in Kata after publishing and before that first sync, your
 text stays until TickTick next changes the task. Publishing preserves the
 binding's one-way or two-way status setting and adds no second binding.
 
-Let one ordinary sync complete before moving the issue to another project.
-Kata blocks that move until the first import has run.
+You can't move a published or imported issue to another Kata project, even after
+its first import or after you disable sync. TickTick sync tracks the issue in
+the project where you enabled it. The refusal still applies after the task is
+deleted, abandoned, turned into a note, or moved to another project in TickTick.
 
 The daemon token needs write access to the bound TASK project. NOTE projects, closed projects, and read-only or comment-only projects cannot receive publications.
 
@@ -99,9 +101,9 @@ kata sync ticktick disable
 
 Use Kata's global `--project` flag to select the native Kata project.
 Re-enabling without options keeps your source, title presentation, interval,
-mode, and private content checkpoint. Each native Kata project can have only one
-external binding, even after you disable it; use another Kata project for
-another source. Federation spokes receive imports through their hub, and you
+mode, and private content checkpoint. A Kata project can have one binding per
+provider, including a disabled binding. Use another Kata project for a second
+TickTick source. Federation spokes receive imports through their hub, and you
 enable sync on the hub. Disabling sync pauses polling while keeping your
 mappings and pending intent.
 

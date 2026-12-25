@@ -1,7 +1,7 @@
 ---
 title: Local daemon profiles
 description: Keep personal and work spokes separate and recover a stopped spoke without changing its database identity.
-last_edited: 2026-12-07
+last_edited: 2026-12-24
 ---
 
 # Local daemon profiles
@@ -110,6 +110,11 @@ enables fallback or recovery of another home. Storage and live identity checks
 use the normal `KATA_HTTP_TIMEOUT` budget (five seconds by default), so an
 unavailable database cannot stall diagnosis indefinitely.
 
+If ping succeeds but the profile identity check times out, commands such as
+`kata search` exit with code 7. Follow the hint in agent output or JSON
+(`error.hint`) to inspect the selected profile. For example, run
+`kata --daemon work daemon diagnose` for the `work` profile.
+
 For the default local daemon, different `binary_version` and `runtime_version`
 values are informational and do not change a reachable daemon's `ready` state.
 Profile recovery still checks binary and schema compatibility.
@@ -124,8 +129,8 @@ them.
 | State | Action |
 | --- | --- |
 | `ready` | Continue using the selected daemon. |
-| `stopped_local_profile` | Run `daemon recover` to check and reach that existing profile. If autostart is disabled, start it through its service manager. |
-| `local_stopped` | Start the current home explicitly. It is not a pinned profile. |
+| `stopped_local_profile` | Run `daemon recover` to check and reach that existing profile. If autostart is disabled, start it through its service manager. If systemd starts it through a socket, start its socket and service units instead. |
+| `local_stopped` | Start the current home explicitly, or its socket and service units if systemd starts it through a socket. It is not a pinned profile. |
 | `local_unreachable` | Check the process evidence in `message` and follow any recovery guidance in `next_action`. If no process evidence is available, inspect transport and credentials. |
 | `selection_error` | Repair routing with `daemon diagnose`; status retains the current-home process list. |
 | `missing_profile_storage` | Restore access to the profile's existing storage. |
@@ -135,17 +140,44 @@ them.
 | `wrong_database` | Check the home and pinned instance UID. |
 | `missing_project` / `wrong_project` | Check the workspace binding and project UID in this database. |
 | `project_unverifiable` | Restore readable local storage or select its pinned profile to check the project UID assertion. |
-| `version_mismatch` | Use a compatible binary and schema before recovery. |
+| `version_mismatch` | If the database has an older schema than your Kata binary, upgrade it with the steps below this table. If its schema is newer, use a compatible binary. |
 | `unknown_loopback_endpoint` | Restore the configured server or tunnel; retain the URL. |
 | `unavailable_remote` | Restore the configured remote connection. |
 
 Before replacing any process, recovery inspects the existing storage in
 read-only mode. It never bootstraps, migrates, or cuts over profile storage, and
-it requires the current binary's exact schema version. When the schema differs,
-follow the normal upgrade procedure in that home explicitly. If a running
-process has a compatible schema and a different binary version, recovery can
-replace it after identity checks pass. Missing storage, a wrong database
-identity, or a failed explicit project UID assertion stops recovery before
+it requires the current binary's exact schema version.
+
+To upgrade a profile whose database has an older schema:
+
+1. Set `KATA_HOME` to the profile's home. Unset every `KATA_*`
+   variable except `KATA_HOME` and the credential variables the profile's
+   `config.toml` and `credentials.toml` use. The others can point Kata at a
+   different database or give the daemon the wrong token.
+2. Run `kata daemon stop` with the new binary. If the path to your SQLite
+   database goes through a link, if `dsn` in `config.toml` starts with `~/` or
+   `sqlite://~/`, or if, on Windows, the path is spelled differently from the
+   name on disk, the new binary can't find the old daemon. Instead of steps 2
+   to 4, follow the [storage ID upgrade steps](../changelog.md#unreleased),
+   using the old binary until they tell you to upgrade. If the profile uses
+   PostgreSQL, also stop every other daemon and import using that database,
+   because the upgrade changes it for all of them.
+3. In PostgreSQL validate mode, run `kata storage postgres migrate`. If the
+   daemon uses a separate runtime role, set `KATA_DSN` to the schema-owner URL
+   for this command only. See [PostgreSQL operations](postgres.md).
+4. Run `kata daemon start` with the new binary, and restart any other daemons you
+   stopped with it too.
+
+If a service manager runs the daemon, use it to stop and start the daemon
+instead. If systemd starts the daemon through a socket, stop both the socket and
+service units, stop the other daemons and imports as in step 2 and run the
+migration in step 3 if they apply, set the service unit to run the new binary,
+reload systemd (`systemctl daemon-reload`, with `--user` for user units), start
+both units again, and restart any other daemons with the new binary.
+
+If a running process has a compatible schema and a different binary version,
+recovery can replace it after identity checks pass. Missing storage, a wrong
+database identity, or a failed explicit project UID assertion stops recovery before
 startup, and no recovery path creates a replacement project.
 
 An explicit `server.url`, including a loopback tunnel, stays a URL target. Kata
@@ -180,8 +212,12 @@ credential, the client resolves the profile's own token. For a profile that Kata
 launches, use a neutral, non-reserved environment name for any referenced
 credential.
 
-SQLite storage paths must be absolute, and PostgreSQL profiles require a
-complete single-host URL with an explicit port, database, and user. Service
+In the selected home's `config.toml`, a SQLite `[storage].dsn` must be an
+absolute path or start with `~/`. If you have a relative path there, replace it
+with the full path of the database file, which is in the folder the daemon was
+started from. See [Database selection](../reference/configuration.md#database-selection).
+
+PostgreSQL profiles require a complete single-host URL with an explicit port, database, and user. Service
 routing, multiple hosts, and query overrides for host, port, database, or user
 are unsupported. Unset `PGSERVICE`; put any ambient PostgreSQL connection option
 explicitly in the URL, or profile inspection rejects it before dialing. Keep
@@ -203,8 +239,9 @@ KATA_HOME=/absolute/work-home kata daemon stop
 If the selected home's `socket_activation`
 setting delegates ownership to a service manager, neither implicit startup nor
 profile recovery may replace it. Use the manager to start or restart that home.
-For cold activation without a runtime record, select its explicit Unix address
-instead. See [Unix socket activation](socket-activation.md).
+For a stopped profile, start both the socket and service units, so Kata can find
+the daemon while the profile stays selected. See
+[Unix socket activation](socket-activation.md).
 
 These home administration commands, along with restart, reload, and logs, reject
 `--daemon`. Clear inherited storage overrides whenever you administer a home.

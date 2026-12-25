@@ -11,7 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func TestSchemaBootstrapRejectsExtensionsOutsidePublic(t *testing.T) {
@@ -22,7 +22,7 @@ func TestSchemaBootstrapRejectsExtensionsOutsidePublic(t *testing.T) {
 	for _, extension := range []string{"unaccent", "vector"} {
 		t.Run(extension, func(t *testing.T) {
 			ctx := t.Context()
-			dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+			dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 			t.Cleanup(cleanup)
 
 			admin, err := sql.Open("pgx", dsn)
@@ -181,7 +181,7 @@ func TestSchema_BaselineMatchesExpectedSurface(t *testing.T) {
 		 WHERE table_schema = current_schema()
 		   AND table_name = 'comments'
 		 ORDER BY ordinal_position`)
-	assert.Equal(t, []string{"id", "uid", "issue_id", "author", "body", "created_at", "teammate", "reply_to_uid", "reply_kind", "edited_at"}, commentColumns)
+	assert.Equal(t, []string{"id", "uid", "issue_id", "author", "body", "created_at", "teammate", "reply_to_uid", "reply_kind", "edited_at", "tsv"}, commentColumns)
 	var teammateNullable string
 	require.NoError(t, s.QueryRowContext(ctx, `
 		SELECT is_nullable
@@ -233,7 +233,7 @@ func TestSchema_BaselineMatchesExpectedSurface(t *testing.T) {
 		   AND tablename = 'comments'
 		   AND indexname = 'idx_comments_search'`).Scan(&commentGinIndex)
 	require.NoError(t, err)
-	assert.Contains(t, commentGinIndex, "USING gin (to_tsvector('kata_simple_unaccent'::regconfig, body))")
+	assert.Contains(t, commentGinIndex, "USING gin (tsv)")
 
 	// --- text search config ---
 	var textSearchConfig string

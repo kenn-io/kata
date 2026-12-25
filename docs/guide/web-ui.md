@@ -87,7 +87,7 @@ The sidebar lists **Inbox**, **Needs attention**, **Scheduled**, **Delegated**, 
   panel clears once the workspace has a task. A direct local session links a
   repository with **Add repository**, which opens the folder picker; other
   local pages show `kata init` to run in the repository's folder.
-  Choose **Bring in GitHub issues** and enter `owner/repo` to import open issues and keep them in sync. Kata uses a GitHub credential available to the daemon.
+  Choose **Bring in GitHub issues** and enter `owner/repo` to import open issues and keep them in sync. Kata uses a GitHub credential available to the daemon. If GitHub sync fails, the selected project's header shows **GitHub sync failed** until a sync succeeds; choose it to see the error and when the last successful sync ran.
   This is separate from `kata inbox`,
   which reads
   [attention requests](../reference/cli.md#teammate-requests) for an actor or
@@ -98,11 +98,12 @@ The sidebar lists **Inbox**, **Needs attention**, **Scheduled**, **Delegated**, 
 - **Delegated** groups open teammate work by its `author/teammate` attribution.
 - **All open** and **Logbook** are bookmarkable views for
   active and completed work. Logbook starts with the 100 most recently closed
-  tasks. Choose **Show more** to load another 100 at a time. After 1,000,
+  tasks. It always lists the last one closed first, under a heading for each
+  day, and can't be re-sorted. Choose **Show more** to
+  load another 100 at a time. After 1,000,
   choose **Load all** to reach the rest of the matching history.
   Open an older child directly from its parent's **Child** links in the detail
-  panel. To expand it inline, use **Show more** or **Load all** until both rows
-  are loaded in the same group.
+  panel. A loaded subtask has its own row in Logbook.
 - **Projects.** Project entries scope the collection to one project, and
   projects without an `area` appear under **Projects**. Select **New project**
   to create a daemon project without changing any workspace files. In a direct
@@ -162,6 +163,12 @@ Filter menu omits Project. The **Display** menu controls which columns appear
 and whether an issue opens beside or below the list. Collection, scope, filter,
 and selected-issue state stays in the URL, so you can bookmark the current view.
 
+Search lists tasks that have every word you type in the title, description,
+short ID, or comments, in any order and in capital or small letters. You may
+need to type a Greek word ending in sigma in the same case as the task's text.
+On PostgreSQL, ignoring case for non-English letters needs a database with a
+UTF-8 locale.
+
 With **Search by meaning** on, when the words you type in this computer's
 browser match no task, the search box lists tasks that match what you describe,
 up to 20 from each project on this computer. Typing there widens the list to all
@@ -183,10 +190,13 @@ left out, and the column hides at narrow list widths.
 
 At narrow window widths the task list stays primary: at 760px and below the menu button opens the sidebar
 in a drawer, and filter controls wrap to fit the list pane, including
-side-by-side detail layouts. On wider windows, drag the sidebar edge to resize
-it between 180px and 600px, or use the collapse button beside **New task** to
-fold it into a thin strip. Kata saves the width and collapsed state with your
-other browser preferences.
+side-by-side detail layouts. When a task list is 440px wide or less, on a phone
+or in a narrow side pane, it shows each task's project as its color without the
+name, hides the ID and owner columns, and keeps the other columns at fixed
+widths, so the title takes the remaining space.
+On wider windows, drag the sidebar edge to resize it between 180px and 600px, or
+use the collapse button beside **New task** to fold it into a thin strip. Kata
+saves the width and collapsed state with your other browser preferences.
 
 ## Work on a board
 
@@ -310,8 +320,18 @@ linked issue references open the referenced issue. The panel also supports:
 - completing, reopening, and moving issues; and
 - making an issue repeat. A repeated task shows its rule in **Repeats**.
 
+If an issue's **Scheduled** or **Due** date has a time, the panel shows it
+after the day, such as **Dec 28, 09:00 America/New_York**. Picking another day
+keeps that time and any named timezone. Clearing the field removes the date,
+time, and timezone.
+
 The project header lists its repeating tasks. Open the count to edit a rule or
 select **Stop repeating**. Tasks the rule already created stay in the project.
+
+Kata creates the next task only when you complete the latest one as **Done**.
+If you choose another reason, such as **Won't do**, no next task appears, and
+**Repeats** on that task says the series has stopped. To continue, reopen the
+task and complete it as **Done**.
 
 When a close saves a
 [closing-session reference](../reference/configuration.md#closing-session-transcripts),

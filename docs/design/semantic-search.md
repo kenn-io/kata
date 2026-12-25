@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-22
+last_edited: 2026-12-24
 ---
 
 # Semantic search technical notes
@@ -11,8 +11,8 @@ rationale; for current operator-facing behavior see the
 "Storage" section reflects the backend-native indexes: a kit-based SQLite
 sidecar and optional pgvector tables for PostgreSQL.
 
-kata's search is lexical: SQLite FTS5 with BM25 ranking and PostgreSQL tsvector
-ranking over title, body, and comments. Lexical search misses
+Kata's lexical search matches titles, bodies, comments, and close messages
+using SQLite FTS5 or PostgreSQL full-text search. Lexical search misses
 issues that describe the same problem in different words, which is the exact
 case that matters for agents running search-before-create. This note describes the
 design for semantic search: embedding-based vector retrieval fused with the
@@ -39,9 +39,6 @@ Non-goals for v1 (future levers, in rough order of expected value):
   soft-block keeps its lexical retrieval + Jaccard gate
   (`internal/similarity/`); a follow-up can add a cosine gate over the same
   vectors this design stores.
-- Comment vectors (see "Text recipe" for the implications). Chunked
-  title+body embeddings already ship (see "Storage"); comments remain
-  untouched.
 - LLM reranking and query expansion (qmd-style stages; they need a
   generation model, which this design deliberately does not require).
 - TUI affordances beyond what arrives transparently through the API.
@@ -51,7 +48,7 @@ Federated projects do not each embed everything they store:
 - A direct spoke does not embed shared projects. It sends each search over them
   to its hub, which ranks them with its own index and embedding provider.
 - The root and daemons joined with `kata federation bridge connect` reuse
-  vectors from one selected producer when the input and recipe match; only that
+  issue vectors from one selected producer when the input and recipe match; only that
   producer generates missing shared vectors. See
   [sharing embedding vectors](../operations/federation.md#sharing-embedding-vectors).
 - Local-only projects embed locally.
@@ -62,6 +59,7 @@ Configuring an embedding endpoint sends issue titles and bodies to that
 endpoint. That is the consent boundary: the operator who writes the config
 section is authorizing that data flow. The docs recommend a local endpoint
 (for example Ollama on loopback) for sensitive projects.
+Sending comment bodies also requires `[search.embeddings].comments = true`.
 
 Credential handling follows the existing bearer-token trust model:
 
@@ -107,8 +105,11 @@ Components:
 - `internal/vector`: owns the mirror, generation lifecycle, fill, and query
   over a SQLite/sqlite-vec sidecar or canonical PostgreSQL/pgvector tables.
   Both use the `go.kenn.io/kit/vector` fill contract. See "Storage" below.
-  `internal/db` contributes one read method, `ListIssueContent`, that feeds
-  the mirror; it has no per-vector write or search path of its own.
+  `internal/db` feeds the mirrors through `ListIssueContent` and
+  `ListCommentContent`. The worker uses `CommentContentByUIDs` to recheck
+  comments before encoding. A newly opened index ignores stored comment
+  vectors until the host enables them with `SetCommentEmbeddings`.
+  `NewConfiguredEmbeddingReconciler` applies the daemon setting at startup.
 - `internal/daemon`: the reconciler goroutine (started only when
   configured), which refreshes the mirror and drives the generation fill,
   and the hybrid orchestrator inside the search handler. The RRF merge is a
@@ -144,14 +145,43 @@ model    = "nomic-embed-text"
 kata embeds `title + "\n\n" + body` per issue, chunked via kit's
 `vector.Split` (2000 runes per chunk, 200-rune overlap) instead of truncated
 to a fixed cap, so long issues get full semantic coverage rather than losing
-everything past the old ~8k-character cutoff. Comments are deliberately not
-embedded:
+everything past the old ~8k-character cutoff. Comments always remain
+searchable by word. With `comments = true`, each live comment body is also a
+separate document with the same chunking and its own mirror, stamps, chunks
+and generations. The mirror hashes the parent issue UID and body into a
+revision, so a project move alone keeps the vector usable. Each refresh
+reads the live comment bodies once and compares revisions without reading
+the stored bodies again. This catches edits with the same timestamp.
+Unchanged comments keep their vectors. The worker rereads each comment's
+full body for every encoder batch containing one of its chunks. Small
+batches can therefore increase database reads for long comments.
 
-- A new comment is findable immediately through the per-comment full-text index; it
-  never creates embedding staleness or an embedding API call.
-- The named gap: comment-only *conceptual* matches (paraphrase that lives
-  solely in comments) will not vector-match. Lexical comment matches still
-  hit.
+Spoke bindings, including relays, are excluded from the comment feed.
+An issue can be deleted or a comment edited during a long backfill. Before
+each encoder call, including retries that isolate individual documents, the
+worker rechecks project authority, the live parent and the exact body.
+The check applies to the encoder call. Kit can retry or split that call
+internally after a timeout, HTTP 413, a server batch hint or a provider
+input limit. Those requests reuse the original check.
+Kit passes the encoder only chunk text. If identical text in a prepared page
+could belong to a revoked project, the worker defers those documents until
+the next refresh removes the revoked rows.
+
+The setting stays out of the generation fingerprint because comment vectors
+have separate storage. Toggling it preserves issue vectors and portable
+issue artifacts. With comments disabled, the worker removes their mirror
+text and vectors before checking project eligibility for issues. An issue
+admission or fill failure cannot delay that cleanup. If the comment mirror refresh
+fails, the worker still indexes issues, skips the comment fill and reports
+the failure for retry. SQLite cannot reopen a retired key, so the worker
+retains the empty generation for reuse.
+
+Each cycle fills issues first. Only once the configured issue key is active
+can the worker activate its comment generation and reclaim older ones. This
+preserves the previous comment key if a model switch stops before issue
+cutover. The worker then streams pending comments in bounded pages and
+encoder batches until the pass finishes or is interrupted. Each saved batch
+is searchable. The worker checks for new and edited issues between batches of up to 128 comments.
 
 The generation fingerprint is `kitvec.Generation{Model, Dimensions,
 Params}.Fingerprint()` over `{model, dims, recipe_version,
@@ -208,7 +238,7 @@ metadata optimistic-concurrency semantics. So this design adds a dedicated
 `issues.content_revision`, monotonic, bumped by every writer that actually
 changes title or body and by nothing else. Today those writers are
 `EditIssue`, `EditIssueAtomic` (the active PATCH route,
-`internal/daemon/handlers_issues.go`), and issue import
+`internal/daemon/issueapi/handlers_issues.go`), and issue import
 (`updateImportedIssue`, `internal/db/sqlitestore/imports.go`). The two
 interactive paths already funnel field changes through
 `issueFieldUpdatePlan`, which is the natural bump site (it must distinguish
@@ -236,7 +266,7 @@ The embedding client batches up to `batch_size` (default 8 for the built-in serv
 per request; kit's `Fill` drives how many chunks go into a batch and upserts
 each chunk's coverage independently, so partial progress survives a crash or
 error mid-fill. Because `content_revision` moves only on real content
-change, status flips and comment adds never enter the queue, so there is no
+change, status flips and comment adds never enter the issue queue, so there is no
 hash-recompute or no-op-touch step. The one inefficiency is a title/body edit
 that reverts to a prior value (`A→B→A`): the counter advances both times, so
 the unchanged content can be re-embedded once. That is rare and harmless, and
@@ -261,15 +291,21 @@ Failure classes:
   extending the delay. An explicit credential reload retries immediately.
 - 429: honor `Retry-After` when present, otherwise normal backoff.
 - 5xx / timeouts / connection errors: exponential backoff, 1s doubling to a
-  5m cap. The backlog gauge is published before each fill starts, decreases
-  after every successfully persisted document, and is refreshed when a fill
-  fails partway and after success. `/health` therefore exposes live progress
-  during a long backfill without reporting stale zero across an outage.
+  5m cap. The backlog gauge is published before each issue fill starts, decreases
+  after each successfully persisted issue document, and is refreshed on
+  failure or success. `/health` therefore exposes live progress during a long
+  issue backfill without reporting stale zero across an outage.
 
 Reconciler health includes current-generation embedded, skipped, and pending
 coverage plus progress timing and ETA alongside provider status. It joins the
 `/health` payload (following the `api_schema_version` reporting precedent) and
 is the operator's view of index freshness.
+
+During comment indexing, the health backlog includes pending comments. The embedded and skipped counts, rate, and ETA describe issues. A rejected comment is
+stamped without vectors for its current revision and generation and does not
+increase the issue skip count. A successful cycle updates `last_success_at`
+after the optional comment pass. An error in that pass fails the cycle even if
+issue coverage is complete.
 
 ### Freshness contract
 
@@ -298,8 +334,8 @@ share sidecar state. It is derived state, rebuildable from
 `kata.db` at any time: a structural mismatch in the mirror schema version
 (`vector_meta`) deletes and recreates the file rather than migrating it in
 place, and an operator can delete it outright; the reconciler rebuilds it
-on the next cycle, re-embedding only issues without a matching embedding
-artifact. It is therefore excluded from backup
+on the next cycle, re-embedding issues without a matching embedding
+artifact and, when enabled, all comments. It is therefore excluded from backup
 guidance and not part of the JSONL export contract (see "JSONL export/import"
 below).
 
@@ -316,6 +352,12 @@ issue UIDs; kata never writes chunk rows directly. `kitvec.Fill` chunks
 content (`vector.Split`, 2000 runes with 200-rune overlap) and writes chunks,
 stamps, and vec0 rows together.
 
+Comment embeddings add a third kata table, `comment_mirror(comment_uid TEXT
+PRIMARY KEY, issue_uid TEXT, project_uid TEXT, content TEXT, content_revision
+INTEGER, embed_gen TEXT)`, whose `content` is the comment body, and a second
+kit store prefixed `comment_vectors` with the same table layout. Its doc keys
+are comment UIDs.
+
 When pgvector 0.7 or later is available in `public`, PostgreSQL keeps the
 corresponding mirror, generation, stamp, and chunk rows in its selected Kata
 schema. The schema-owner ceremony creates these optional derived tables; the
@@ -324,8 +366,8 @@ daemon's runtime role needs DML only. Generations carry `id`, `gen_key`,
 and `doc_key`. The mirror has no `embed_gen` column. Chunk embeddings use
 unbounded `public.halfvec` so model dimensions can change without runtime DDL.
 Both forms are derived state, and portable JSONL restore deliberately rebuilds
-them from issue content and any matching embedding artifacts (see "JSONL
-export/import" below).
+them from issues, any matching embedding artifacts (see "JSONL export/import"
+below) and, when enabled, comments.
 
 Every PostgreSQL reconciler polls for a database/schema-scoped advisory lease
 on a dedicated connection before touching this derived state and holds it for
@@ -357,14 +399,15 @@ upgrade that reset it), the reconciler cuts the new generation over
 immediately, before the fill, so search serves partial results during the
 initial backfill and the health backlog explains the coverage. `Index.Query`
 reads only the active generation, never a building one, so a model swap
-never exposes a partially-filled index to queries.
+keeps the new issue index hidden until cutover. Comment hits can appear
+incrementally after that cutover.
 
 ### JSONL export/import
 
 The only vectors in JSONL exports are retained embedding artifacts, which the
-reconciler reuses after a restore when the input and recipe match. Vectors
-indexed before v0.19.0 and not re-embedded since, or too large for an artifact, are left out
-and embedded again. JSONL export dropped the `issue_embedding` record
+reconciler reuses after a restore when the input and recipe match. Comment
+vectors, and issue vectors indexed before v0.19.0 and not re-embedded since or
+too large for an artifact, are left out and embedded again. JSONL export dropped the `issue_embedding` record
 kind kata's earlier single-table embeddings design used to emit; the
 sidecar is treated the same as SQLite's FTS index: cheap, trigger- or
 reconciler-rebuilt derived state that does not earn export cost. Import
@@ -384,7 +427,7 @@ sqlite-vec extension through `modernc.org/sqlite`'s pure-Go `vec_f32(?)`
 literal path, so kata's no-cgo build carries no native extension dependency.
 `Index.Query` (`internal/vector/query.go`) issues the KNN query, then
 `kitvec.RollupByDocument` collapses per-chunk hits to one score per issue
-(best chunk wins). The search handler (`internal/daemon/hybrid_search.go`)
+(best chunk wins). The search handler (`internal/daemon/search/hybrid_search.go`)
 resolves each hit's issue UID against the live `issues` table before
 returning it: project scope, `deleted_at` filtering, and all returned
 fields come from that query, so sidecar staleness can affect ranking only,
@@ -433,6 +476,17 @@ cost.
 
 ### Execution
 
+The vector leg reuses one query embedding for the issue and optional comment
+windows. Both windows use the same depth, project scope and revision checks.
+Kata maps comment hits to issue UIDs and keeps the highest similarity for
+each issue across both windows. It loads live issues in score order in
+batches, skipping hits below the similarity floor. A full comment window
+with no extra chunk to probe needs no deeper search on its own.
+Kata retries at 1,000 chunks per source if the next chunk in either window
+meets the similarity floor and either the result is short or the chunk outranks
+the last retained issue. Only status or
+label filters can trigger the candidate ceiling warning.
+
 Both legs start concurrently; the FTS leg never waits on the embedder.
 Per-leg output depth is `max(limit*3, 50)`, capped at 200. The vector leg
 first checks that the active generation's fingerprint matches the configured
@@ -441,8 +495,7 @@ is unavailable (degraded / 503) rather than scoring a query against vectors
 from the previous embedding configuration. The leg then embeds the raw query
 text (3s timeout, unchunked, with any configured query affixes), queries the active generation for
 `fetchCap = 200` raw KNN hits (over-fetched ahead of the project/liveness
-hydration in "Storage", with one bounded deep retry at `knnDeepLimit` when a
-full batch filters down short), and drops hits below cosine 0.3 so weak
+hydration in "Storage", with the single retry described above), and drops hits below cosine 0.3 so weak
 vectors do not pad results. Serving only the fingerprint-matching active
 generation makes cross-model comparison structurally impossible: rows still
 in a building generation are invisible to the vector leg until that
@@ -473,9 +526,11 @@ between a soft delete and the refresh that removes its stale vectors.
 
 `SearchResponse` gains `mode` (always present), `degraded` and
 `degraded_reason` (omitempty). `score` semantics are mode-scoped, documented
-at `SearchHit` (`internal/api/types.go`): lexical → backend-native lexical
-relevance, normalized so higher is better (negated FTS5 BM25 on SQLite and
-`ts_rank_cd` on PostgreSQL); hybrid → RRF score; semantic → cosine similarity.
+at `SearchHit` (`internal/api/types.go`). Lexical scores use negated FTS5 BM25
+on SQLite and `ts_rank_cd` on PostgreSQL. A lexical hit that needs a close
+message for any word scores zero. A positive score with `close_message` in
+`matched_in` means the issue matched without a close message. Hybrid
+search uses the RRF score and semantic search uses cosine similarity.
 
 This is explicit API evolution, not strict invisibility: `api_schema_version`
 takes a minor bump, the compatibility doc records that *ranking and score
@@ -490,9 +545,9 @@ unconfigured-default response shape and score semantics.
 The CLI has three output surfaces, each handled to a precise shape:
 
 - `--json`: the response envelope is passed through unchanged
-  (`printSearchResults` JSON branch, `cmd/kata/search.go`), so `mode`,
+  (`printSearchResults` JSON branch, `internal/cli/issuecmd/search.go`), so `mode`,
   `degraded`, and `degraded_reason` appear automatically.
-- Agent mode (`cmd/kata/search.go:116`) is a machine surface governed by
+- Agent mode (`internal/cli/issuecmd/search.go:116`) is a machine surface governed by
   `docs/reference/agent-output.md`, where field order is part of the
   contract and new fields may be *appended* without an `agent_format`
   version bump. So `mode` is appended after the existing header fields, in
@@ -505,7 +560,7 @@ The CLI has three output surfaces, each handled to a precise shape:
   takes the `api_schema_version` bump, since its JSON envelope always carries
   `mode`. The compatibility test pins the appended field order, `mode=lexical`
   on an unconfigured daemon, and unchanged lexical score semantics.
-- Human mode (`%-8s  %.2f  %-8s  %s  (%s)` per row, `cmd/kata/search.go:142`)
+- Human mode (`%-8s  %.2f  %-8s  %s  (%s)` per row, `internal/cli/issuecmd/search.go:142`)
   is an ergonomic surface. The header rule is keyed on whether the output is
   the plain baseline, not on the effective mode alone: a leading
   `# mode=<mode>` line (carrying a `degraded: <reason>` note when present)
@@ -600,6 +655,6 @@ version-mismatch handling.
 ## Future work
 
 In rough order of expected value: embedding-assisted duplicate detection
-(cosine gate beside Jaccard in the look-alike soft-block); comment vectors;
+(cosine gate beside Jaccard in the look-alike soft-block);
 TUI degraded-state affordance in the search bar; LLM rerank and query
 expansion; quantization (int8) if vector storage size ever matters.

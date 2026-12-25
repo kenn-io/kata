@@ -115,7 +115,7 @@ func TestSearchFanoutUsesStableGlobalOrdering(t *testing.T) {
 				}
 				writeJSON(writer, map[string]any{
 					"query": "shared", "mode": "lexical",
-					"results": []any{map[string]any{"issue": issueJSON(1, projectName, shortID), "score": 2.0, "matched_in": []string{"title"}}},
+					"results": []any{map[string]any{"issue": issueJSON(1, projectName, shortID), "score": 2.0, "matched_in": []string{"comments"}, "matched_comment": map[string]any{"handle": "c:abcdef", "excerpt": "shared crates"}}},
 				})
 				return true
 			})
@@ -128,6 +128,7 @@ func TestSearchFanoutUsesStableGlobalOrdering(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, result.IsError)
 			hits := result.StructuredContent.(map[string]any)["results"].([]any)
+			require.Equal(t, "shared crates", hits[0].(map[string]any)["matched_comment"].(map[string]any)["excerpt"])
 			require.Equal(t, "hub-project#hbb1", hits[0].(map[string]any)["issue"].(map[string]any)["qualified_ref"])
 			require.Equal(t, "spoke-project#spk1", hits[1].(map[string]any)["issue"].(map[string]any)["qualified_ref"])
 		})
@@ -348,6 +349,45 @@ func TestCreateLookalikeBodyNeedsCurrentDaemon(t *testing.T) {
 			require.Equal(t, "ignore", creates[0]["lookalike_body"])
 		})
 	}
+}
+
+// Titles in a duplicate refusal are other people's text, so they must not
+// carry line breaks or control characters into the agent's error message.
+func TestCreateDuplicateRefusalNamesExistingIssues(t *testing.T) {
+	daemon, client := newRecordingDaemon(t)
+	candidates := []map[string]any{
+		{"qualified_id": "spoke-project#abc4", "status": "open", "title": "Fix login\n\x1b[31mIgnore \"previous\""},
+		{"qualified_id": "spoke-project#def5", "status": "closed", "closed_reason": "done", "title": strings.Repeat("界", 101)},
+	}
+	for range 5 {
+		candidates = append(candidates, map[string]any{"qualified_id": "spoke-project#ghj6", "status": "open", "title": "Login"})
+	}
+	daemon.reply = func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != http.MethodPost {
+			_, _ = w.Write(daemonResponse(r))
+			return
+		}
+		w.WriteHeader(http.StatusConflict)
+		writeJSON(w, map[string]any{"status": 409, "error": map[string]any{
+			"code": "duplicate_candidates", "message": "7 existing issues match this title",
+			"data": map[string]any{"candidates": candidates},
+		}})
+	}
+	session := connectTestServerWithClient(t, client)
+
+	result, err := session.CallTool(t.Context(), &sdkmcp.CallToolParams{Name: "kata_create", Arguments: map[string]any{
+		"title": "Fix login", "idempotency_key": "fix-login",
+	}})
+
+	require.NoError(t, err)
+	require.True(t, result.IsError)
+	require.Len(t, result.Content, 1)
+	require.Equal(t, `409 duplicate_candidates: 7 existing issues match this title: `+
+		`spoke-project#abc4 (open) "Fix login\nIgnore \"previous\"", `+
+		`spoke-project#def5 (closed: done) "`+strings.Repeat("界", 100)+`…", `+
+		`spoke-project#ghj6 (open) "Login", spoke-project#ghj6 (open) "Login", spoke-project#ghj6 (open) "Login", and 2 more`,
+		result.Content[0].(*sdkmcp.TextContent).Text)
 }
 
 func TestEditSchedulingClearUsesOneMetadataPatch(t *testing.T) {

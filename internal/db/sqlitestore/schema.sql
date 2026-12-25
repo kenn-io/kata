@@ -233,6 +233,10 @@ CREATE TABLE events (
   CHECK (length(content_hash) = 64)
 );
 CREATE INDEX idx_events_project ON events(project_id, id);
+CREATE INDEX idx_events_link_history ON events(
+  project_id, id, uid, origin_instance_uid, issue_uid, related_issue_uid, type, actor,
+  hlc_physical_ms, hlc_counter, created_at
+) WHERE type IN ('issue.created','issue.linked','issue.links_changed','issue.moved','issue.restored','issue.snapshot','issue.soft_deleted','issue.unlinked','project.author_rewritten');
 CREATE INDEX idx_events_issue   ON events(issue_id, id) WHERE issue_id IS NOT NULL;
 CREATE INDEX idx_events_related ON events(related_issue_id, id) WHERE related_issue_id IS NOT NULL;
 CREATE INDEX idx_events_issue_uid ON events(issue_uid) WHERE issue_uid IS NOT NULL;
@@ -393,7 +397,7 @@ CREATE TABLE federation_sync_status (
 
 CREATE TABLE issue_sync_bindings (
   id               INTEGER PRIMARY KEY AUTOINCREMENT,
-  project_id       INTEGER NOT NULL UNIQUE REFERENCES projects(id) ON DELETE CASCADE,
+  project_id       INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   provider         TEXT NOT NULL,
   source_key       TEXT NOT NULL,
   remote_id        TEXT NOT NULL,
@@ -410,6 +414,10 @@ CREATE TABLE issue_sync_bindings (
   CHECK (length(trim(display_name)) > 0),
   CHECK (interval_seconds > 0)
 );
+CREATE UNIQUE INDEX idx_issue_sync_bindings_identity
+  ON issue_sync_bindings(project_id, source_key);
+CREATE UNIQUE INDEX idx_issue_sync_bindings_provider
+  ON issue_sync_bindings(project_id, provider);
 CREATE INDEX idx_issue_sync_bindings_due
   ON issue_sync_bindings(enabled, project_id, interval_seconds);
 
@@ -559,13 +567,18 @@ CREATE TABLE meta (
 );
 INSERT INTO meta(key, value) VALUES ('created_by_version', '0.1.0');
 
--- Index each issue and comment independently so writes only touch their document.
+-- Index each issue, comment, and close message independently so writes only touch their document.
 CREATE VIRTUAL TABLE issues_fts USING fts5(
   title, body,
   content='', tokenize='unicode61 remove_diacritics 2'
 );
 CREATE VIRTUAL TABLE comments_fts USING fts5(
   body,
+  content='', tokenize='unicode61 remove_diacritics 2'
+);
+
+CREATE VIRTUAL TABLE close_messages_fts USING fts5(
+  message,
   content='', tokenize='unicode61 remove_diacritics 2'
 );
 
@@ -592,6 +605,20 @@ CREATE TRIGGER comments_ad_fts AFTER DELETE ON comments BEGIN
   INSERT INTO comments_fts(comments_fts, rowid, body) VALUES ('delete', OLD.id, OLD.body);
 END;
 
+CREATE TRIGGER events_ai_close_fts AFTER INSERT ON events
+WHEN NEW.type = 'issue.closed' AND json_type(NEW.payload, '$.message') = 'text'
+  AND json_extract(NEW.payload, '$.message') <> ''
+BEGIN
+  INSERT INTO close_messages_fts(rowid, message) VALUES (NEW.id, json_extract(NEW.payload, '$.message'));
+END;
+CREATE TRIGGER events_ad_close_fts AFTER DELETE ON events
+WHEN OLD.type = 'issue.closed' AND json_type(OLD.payload, '$.message') = 'text'
+  AND json_extract(OLD.payload, '$.message') <> ''
+BEGIN
+  INSERT INTO close_messages_fts(close_messages_fts, rowid, message)
+    VALUES ('delete', OLD.id, json_extract(OLD.payload, '$.message'));
+END;
+
 CREATE TABLE import_mappings (
   id                INTEGER PRIMARY KEY AUTOINCREMENT,
   source            TEXT NOT NULL,
@@ -608,6 +635,7 @@ CREATE TABLE import_mappings (
   observed_status_at DATETIME,
   pending_event_uid  TEXT,
   remote_locator     TEXT,
+  source_snapshot       TEXT,
   UNIQUE(source, external_id, object_type, project_id),
   CHECK (length(trim(source)) > 0),
   CHECK (length(trim(external_id)) > 0),
