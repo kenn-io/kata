@@ -2088,7 +2088,9 @@ doesn't restore the reminder. These requests come from `system`, keep the planni
 field and its original value in the message, and work with the same inbox and
 clear commands. Clearing a generated request acknowledges that exact field value
 for that recipient, while changing the date or recipient makes the new
-combination eligible. No reminder object or separate delivery queue is involved.
+combination eligible. A reply notice or request that replaces one doesn't
+acknowledge it, so it returns once the slot is cleared. No reminder object or
+separate delivery queue is involved.
 
 Normal inbox output includes every matching request and supports `--json` and
 `--agent`. With `--all`, JSON adds `all_projects: true` and a `project` field on

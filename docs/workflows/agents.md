@@ -555,7 +555,8 @@ continues excluding the issue while it has that label.
 The reminder uses the owner's ordinary inbox slot and waits if another request
 occupies it. Clear a handled reminder with `kata notify abc4 --to <owner> --clear`;
 clearing alex's request is separate. A reminder already delivered and cleared
-for the same recipient and date is not sent again. On federated projects, the
+for the same recipient and date is not sent again. One that a reply or request
+replaced was not cleared, so it returns once the slot is empty. On federated projects, the
 hub generates reminders and replication delivers them; a disconnected spoke does
 not generate its own reminders.
 
@@ -846,9 +847,11 @@ Every linked comment notifies the target's author and teammate, except that
 replies to your own comments do not notify you. Each issue has one
 `notify.<recipient>` slot per exact recipient, and later link notifications
 replace earlier ones. The inbox shows the latest kind and comment handle; its
-count, if present, is only a hint. A link replaces only an earlier link
-notification and never replaces a request (with or without a `re` comment
-pointer). When a request takes precedence, the reply still appears in `show`.
+count, if present, is only a hint. A link replaces an earlier link notification
+or an automatic reminder (a reached date, or no open blockers), and never
+replaces a request from a person or agent (with or without a `re` comment
+pointer). When a request takes precedence, the reply still appears in `show`. A
+replaced reminder returns once the slot is cleared, if it still applies.
 
 A `confirm` also notifies the issue owner, the parent owner's address for a
 child issue, and up to 8 earlier linkers of the same target, newest first. Any

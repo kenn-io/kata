@@ -137,6 +137,26 @@ func TestPlanDueNotificationSkipsTheWebUsersScheduledDate(t *testing.T) {
 	}
 }
 
+// Only a clear acknowledges a reminder. One that a reply or request replaced
+// comes back once the slot is empty again.
+func TestPlanDueNotificationRewritesAReplacedReminder(t *testing.T) {
+	now := time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC)
+	key := notification.MetadataKey("worker-a")
+	value := `{"from":"system","message":"Scheduled date reached: 2026-09-16"}`
+	reply := `{"from":"bob","message":"latest: reply","re":"original","kind":"reply"}`
+	history := []Event{
+		{Type: "issue.metadata_updated", Actor: SystemActor, Payload: `{"diff":{"` + key + `":{"to":` + value + `}}}`},
+		{Type: "issue.metadata_updated", Actor: "bob", Payload: `{"diff":{"` + key + `":{"from":` + value + `,"to":` + reply + `}}}`},
+		{Type: "issue.metadata_updated", Actor: "worker-a", Payload: `{"diff":{"` + key + `":{"from":` + reply + `,"to":null}}}`},
+	}
+	patch, err := PlanDueNotification(
+		json.RawMessage(`{"scheduled_on":"2026-09-16"}`),
+		"worker-a", "coordinator", now, "UTC", "UTC", history, Unblocked{},
+	)
+	require.NoError(t, err)
+	assert.JSONEq(t, value, string(patch[key]))
+}
+
 func TestPlanDueNotificationTreatsWrittenAndClearedValuesAsDelivered(t *testing.T) {
 	now := time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC)
 	key := notification.MetadataKey("worker-a")

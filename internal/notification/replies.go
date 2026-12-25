@@ -132,13 +132,17 @@ func SettlePatch(slots map[string]jsontext.Value, sender Identity, answeredUID s
 	return patch
 }
 
-// linkSlotWritable reports whether a reply notice may replace a slot. Only an
-// earlier reply notice, which always has a kind, is replaced. Requests, with
-// or without a comment reference, and malformed values are preserved: do not
-// silently destroy them.
+// linkSlotWritable reports whether a reply notice may replace a slot. An
+// earlier reply notice, which always has a kind, and an automatic reminder,
+// which the daemon writes again once the slot is empty, are replaced. Requests
+// from a person or agent, with or without a comment reference, and malformed
+// values are preserved: do not silently destroy them.
 func linkSlotWritable(slots map[string]jsontext.Value, key string) bool {
 	raw, ok := slots[key]
 	if !ok || string(raw) == "null" {
+		return true
+	}
+	if _, automatic := ParseAutomatic(key, raw); automatic {
 		return true
 	}
 	var pending Value
