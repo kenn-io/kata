@@ -1,10 +1,19 @@
 package daemoncmd
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -54,6 +63,53 @@ func stubUpdateClient(t *testing.T, client updateClient) {
 		return client, nil
 	}
 	t.Cleanup(func() { newSelfUpdateClient = orig })
+}
+
+func TestUpdate_KeepsInstalledKataWhenNewOneCannotStart(t *testing.T) {
+	name := "kata"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	var archive bytes.Buffer
+	gz := gzip.NewWriter(&archive)
+	tw := tar.NewWriter(gz)
+	broken := []byte("not a program")
+	require.NoError(t, tw.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(broken))}))
+	_, err := tw.Write(broken)
+	require.NoError(t, err)
+	require.NoError(t, tw.Close())
+	require.NoError(t, gz.Close())
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(archive.Bytes())
+	}))
+	t.Cleanup(server.Close)
+
+	client := &fakeUpdateClient{checkResults: []*selfupdate.Info{{
+		CurrentVersion: "v0.1.0", LatestVersion: "v0.2.0",
+		AssetName:   "kata.tar.gz",
+		DownloadURL: server.URL + "/kata.tar.gz",
+		Checksum:    fmt.Sprintf("%x", sha256.Sum256(archive.Bytes())),
+	}}}
+	stubUpdateClient(t, client)
+	installed := filepath.Join(t.TempDir(), name)
+	require.NoError(t, os.WriteFile(installed, []byte("working kata"), 0o700)) //nolint:gosec // G306: stands for an executable.
+	stubDaemonExecutable(t, func() (string, error) { return installed, nil })
+	client.install = func(opts selfupdate.InstallOptions) error {
+		return selfupdate.Client{
+			BinaryName:             "kata",
+			HTTPClient:             server.Client(),
+			AllowUnsignedChecksums: true,
+		}.Install(t.Context(), client.installed[0], opts)
+	}
+
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "update", "--yes")
+
+	cliErr := clitest.RequireCLIError(t, err, cli.ExitInternal)
+	assert.Contains(t, cliErr.Message, "install update: ")
+	assert.Contains(t, cliErr.Message, "new binary")
+	got, err := os.ReadFile(installed) //nolint:gosec // G304: path created by this test.
+	require.NoError(t, err)
+	assert.Equal(t, "working kata", string(got))
 }
 
 func TestUpdate_IsWiredOnRoot(t *testing.T) {
