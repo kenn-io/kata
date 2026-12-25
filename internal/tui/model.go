@@ -595,6 +595,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, toastExpireCmd(toastNoBindingTTL)
 		}
+		// Rows sort by latest activity, so remember which project is
+		// highlighted before the new data can move it to another row.
+		highlightedID, _, highlighted := m.selectedProjectsViewProject()
 		if pl.projects != nil {
 			m.projectsByID = pl.projects
 		}
@@ -617,12 +620,17 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// m.projectsCursor past the end of the row list. Clamp here so
 		// Enter on the visually-highlighted row doesn't no-op against an
 		// out-of-range cursor in applyProjectsViewSelection.
-		rowCount := len(projectsRows(m.projectsByID, m.projectIdentByID, m.projectStats))
-		if m.projectsCursor >= rowCount {
-			m.projectsCursor = rowCount - 1
+		rows := projectsRows(m.projectsByID, m.projectIdentByID, m.projectStats)
+		if m.projectsCursor >= len(rows) {
+			m.projectsCursor = len(rows) - 1
 		}
 		if m.projectsCursor < 0 {
 			m.projectsCursor = 0
+		}
+		if highlighted {
+			if i := slices.IndexFunc(rows, func(r projectsRow) bool { return r.projectID == highlightedID }); i >= 0 {
+				m.projectsCursor = i
+			}
 		}
 		return m, nil
 	}
