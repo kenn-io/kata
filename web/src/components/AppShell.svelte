@@ -45,7 +45,7 @@
   } from '../lib/kata/authority'
   import { type BoardColumnID, type BoardMovePlan } from '../lib/kata/board'
   import { attentionViewer } from '../lib/kata/attention'
-  import { TaskDrafts } from '../lib/kata/taskDrafts'
+  import { TaskDrafts, type ChildParent } from '../lib/kata/taskDrafts'
   import { createKataLinkFilters, type KataLinkFilters } from '../lib/kata/linkFilters'
   import {
     normalizeKataUIList,
@@ -103,7 +103,6 @@
   import SplitLayout from './SplitLayout.svelte'
 
   type AppRoute = Exclude<KataRoute, { kind: 'route-error' }>
-  type ChildParent = { projectID: number; projectUID: string; issueUID: string }
 
   interface Props {
     syncRefreshGeneration?: number
@@ -875,11 +874,23 @@
   let captureDraft = $state(keptTask?.text ?? '')
   let captureProjectUID = $state(keptTask?.projectUID)
   if (keptTask) captureOpen = true
+  // A subtask draft keeps its parent task, whatever credential it returns to.
+  let captureParent = $state(keptTask?.parent)
   $effect(() => {
-    const task =
-      captureOpen && captureDraft
-        ? { text: captureDraft, projectUID: captureProjectUID ?? defaultProjectUID }
-        : undefined
+    if (!captureOpen) captureParent = undefined
+    else if (captureDraft && scopedAuthority) captureParent ??= childParent
+  })
+  let unsentTask = $derived(
+    captureOpen && captureDraft
+      ? {
+          text: captureDraft,
+          projectUID: captureProjectUID ?? defaultProjectUID,
+          parent: captureParent,
+        }
+      : undefined,
+  )
+  $effect(() => {
+    const task = unsentTask
     untrack(() => taskDrafts.keepForm('task', '', task))
   })
 
@@ -981,8 +992,8 @@
     projectUID?: string,
     forceNew?: boolean,
   ): Promise<void> {
-    await (scopedAuthority && childParent
-      ? onCreateIssue(title, childParent, undefined, forceNew)
+    await (captureParent
+      ? onCreateIssue(title, captureParent, undefined, forceNew)
       : onCreateIssue(title, undefined, projectUID, forceNew))
     taskDrafts.saved('task', '', title)
   }
@@ -1922,7 +1933,7 @@
   bind:projectUID={captureProjectUID}
   disabled={newTaskBlockedReason !== undefined}
   {draftFenceGeneration}
-  projects={projectWideMutationAllowed
+  projects={projectWideMutationAllowed && !captureParent
     ? projection.projects.map((project) => ({ uid: project.uid, name: project.name }))
     : undefined}
   {defaultProjectUID}

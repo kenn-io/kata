@@ -154,6 +154,85 @@ describe('App', () => {
     },
   )
 
+  it('adds a kept subtask under its task after signing in with an unrestricted token', async () => {
+    const issueUID = '01J00000000000000000000001'
+    const projectUID = '01J00000000000000000000002'
+    history.replaceState(null, '', `/kata?issue=${issueUID}`)
+    const data = snapshot()
+    const unrestricted = { ...data.capabilities, account: 'ada' }
+    Object.assign(data.capabilities, unrestricted, {
+      scope: { kind: 'issue_subtree', project_uid: projectUID, root_issue_uid: issueUID },
+      allowed_actions: ['issue.read', 'issue.create_child'],
+      actor_policy: 'token',
+      token_audit_read: false,
+      expires_at: '2099-01-01T00:00:00Z',
+      close_requires_evidence: true,
+    })
+    const roster = daemonRoster()
+    Object.assign(roster.daemons[0]!, { local: true })
+    stubShortLink(shortLinkResolved, roster, data)
+    const respond = vi.mocked(fetch).getMockImplementation()!
+    let expired = false
+    let created: unknown
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const request = requestOf(input, init)
+      const { pathname } = new URL(request.url)
+      if (pathname === '/api/v1/ui/session/login') {
+        data.capabilities = unrestricted
+        expired = false
+        return Response.json({
+          session: 'new-session',
+          csrf: 'new-csrf',
+          return_path: `/kata?issue=${issueUID}`,
+          writable: true,
+          updates: 'poll',
+          actor_policy: 'identity',
+        })
+      }
+      if (expired && pathname.endsWith('/api/v1/ui/snapshot'))
+        return new Response('', {
+          status: 401,
+          headers: { 'X-Kata-Web-Authentication': 'login' },
+        })
+      if (request.method === 'POST' && pathname.endsWith('/projects/7/issues')) {
+        created = await request.json()
+        return Response.json({ issue: data.collection[0], changed: true })
+      }
+      return respond(input, init)
+    })
+    render(App)
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'New task' }).getAttribute('aria-disabled'),
+      ).toBeNull(),
+    )
+    await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Half typed' },
+    })
+
+    expired = true
+    window.dispatchEvent(new Event('pagehide'))
+    window.dispatchEvent(new Event('focus'))
+    await fireEvent.input(await screen.findByLabelText('Token'), {
+      target: { value: 'example-token' },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Log in' }))
+
+    const dialog = await screen.findByRole('dialog', { name: 'New task' })
+    const picker = within(dialog).queryByRole('button', { name: /^Project/ })
+    const add = within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Add' })
+    await waitFor(() => expect(add.disabled).toBe(false))
+    await fireEvent.click(add)
+
+    await waitFor(() => expect(created).toBeDefined())
+    expect(created).toMatchObject({
+      title: 'Half typed',
+      links: [{ type: 'parent', to_ref: issueUID, to_project_uid: projectUID }],
+    })
+    expect(picker).toBeNull()
+  })
+
   it.each([
     { refresh: 'succeeds', status: 200 },
     { refresh: 'fails', status: 503 },

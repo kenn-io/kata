@@ -41,9 +41,17 @@ export interface NoteDraft {
   dismissed?: boolean | undefined
 }
 
+export interface ChildParent {
+  projectID: number
+  projectUID: string
+  issueUID: string
+}
+
 export interface NewTaskDraft {
   text: string
   projectUID?: string | undefined
+  // Set when the text was typed as a subtask.
+  parent?: ChildParent | undefined
 }
 
 // Forms with one unsent value: a title edit, a completion note, and a new task.
@@ -127,11 +135,22 @@ function parse(raw: string): Stored | null {
 
 const replyKinds: unknown[] = Object.values(CommentRequestBodyKind)
 
+function fitsNewTask(v: Stored): boolean {
+  const parent = v.parent as Partial<ChildParent> | undefined
+  return (
+    (v.projectUID === undefined || typeof v.projectUID === 'string') &&
+    (!parent ||
+      (typeof parent.projectID === 'number' &&
+        typeof parent.projectUID === 'string' &&
+        typeof parent.issueUID === 'string'))
+  )
+}
+
 function checked(kind: Kind, v: Stored | null): v is Checked {
   if (!v || typeof v.text !== 'string') return false
   const strings = (...keys: string[]) => keys.every((key) => typeof v[key] === 'string')
   const revision = () => v.revision === undefined || typeof v.revision === 'number'
-  if (kind === 'task') return v.projectUID === undefined || strings('projectUID')
+  if (kind === 'task') return fitsNewTask(v)
   if (kind === 'note') return strings('reason', 'evidenceType', 'evidenceValue', 'targetIssue')
   if (kind === 'title')
     return strings('start', 'bodyStart') && revision() && typeof v.conflict === 'boolean'
