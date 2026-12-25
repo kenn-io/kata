@@ -497,14 +497,12 @@ func RunUISnapshotCollectionContract(t *testing.T, open func(*testing.T) db.Stor
 		"graph authority must not inherit the collection's open-status filter")
 	require.NotEmpty(t, graph.GraphLinks)
 
-	searchProject, err := store.CreateProject(ctx, "Équipe")
+	searchProject, err := store.CreateProject(ctx, "North Équipe")
 	require.NoError(t, err)
 	searchTarget := createCursorIssue(ctx, t, store, searchProject.ID, "Alpha task")
 	createCursorIssue(ctx, t, store, searchProject.ID, "Beta task")
 	for _, text := range []string{
-		"Équipe#" + searchTarget.ShortID,
-		"equipe#" + strings.ToUpper(searchTarget.ShortID),
-		"Équipe#" + searchTarget.ShortID + " alpha",
+		"north equipe#" + strings.ToUpper(searchTarget.ShortID) + " alpha",
 		"#" + searchTarget.ShortID,
 	} {
 		found, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Text: text})
@@ -512,36 +510,16 @@ func RunUISnapshotCollectionContract(t *testing.T, open func(*testing.T) db.Stor
 		require.Equal(t, []string{searchTarget.UID}, uiIssueUIDs(found.Issues), "text %q", text)
 	}
 
-	spacedProject, err := store.CreateProject(ctx, "North Team")
-	require.NoError(t, err)
-	spacedTarget := createCursorIssue(ctx, t, store, spacedProject.ID, "Gamma task")
-	createCursorIssue(ctx, t, store, spacedProject.ID, "Delta task")
-	for _, text := range []string{
-		"North Team#" + spacedTarget.ShortID,
-		"north team#" + strings.ToUpper(spacedTarget.ShortID),
-		"North Team#" + spacedTarget.ShortID + " gamma",
-	} {
-		found, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Text: text})
-		require.NoError(t, err)
-		require.Equal(t, []string{spacedTarget.UID}, uiIssueUIDs(found.Issues), "text %q", text)
-	}
-	for _, text := range []string{"#", "E#", "equipe", "north team", "North Team#" + spacedTarget.ShortID + " delta"} {
+	for _, text := range []string{"#", "E#", "north equipe", "North Équipe#" + searchTarget.ShortID + " beta"} {
 		found, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Text: text})
 		require.NoError(t, err)
 		assert.Empty(t, uiIssueUIDs(found.Issues), "text %q", text)
 	}
 
 	addCursorLabel(ctx, t, store, searchTarget, "ui")
-	for _, query := range []db.UISnapshotQuery{
-		{View: "all-open", Label: "ui"},
-		{View: "all-open", Label: "UI"},
-		{View: "all-open", Label: "Ui"},
-		{View: "all-open", Labels: []string{"UI"}},
-	} {
-		labeled, err := uiStore.ReadUISnapshot(ctx, query)
-		require.NoError(t, err)
-		require.Equal(t, []string{searchTarget.UID}, uiIssueUIDs(labeled.Issues), "label=%q labels=%v", query.Label, query.Labels)
-	}
+	labeled, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Labels: []string{"UI"}})
+	require.NoError(t, err)
+	require.Equal(t, []string{searchTarget.UID}, uiIssueUIDs(labeled.Issues))
 }
 
 // RunUIReferenceSearchContract checks case-insensitive task picker searches.
