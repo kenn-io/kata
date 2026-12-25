@@ -50,9 +50,7 @@
   const effectiveProjectUID = $derived(
     projects?.some((project) => project.uid === (selectedProjectUID || defaultProjectUID))
       ? selectedProjectUID || defaultProjectUID
-      : !selectedProjectUID && projects?.length === 1
-        ? (projects[0]?.uid ?? '')
-        : '',
+      : '',
   )
   const projectReady = $derived(!projects || !!effectiveProjectUID)
 

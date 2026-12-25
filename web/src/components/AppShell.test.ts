@@ -3864,6 +3864,49 @@ describe('AppShell', () => {
     )
   })
 
+  test('keeps a restored new task in the only project once an Inbox appears', async () => {
+    const onCreateIssue = vi.fn(async () => {})
+    const props = {
+      route: inboxRoute(),
+      snapshot: snapshot(),
+      loading: false,
+      ...mutationProps({ onCreateIssue }),
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+    }
+    const first = render(AppShell, { props })
+    await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Renew passport' },
+    })
+    first.unmount()
+
+    const later = snapshot()
+    later.catalog.push({
+      ...later.catalog[0]!,
+      project: {
+        ...later.catalog[0]!.project,
+        id: 8,
+        uid: 'inbox',
+        name: 'Inbox',
+        metadata: { role: 'inbox' },
+      },
+    })
+    render(AppShell, { props: { ...props, snapshot: later } })
+    await fireEvent.keyDown(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      key: 'Enter',
+    })
+
+    await waitFor(() =>
+      expect(onCreateIssue).toHaveBeenCalledWith(
+        'Renew passport',
+        undefined,
+        props.snapshot.catalog[0]!.project.uid,
+        undefined,
+      ),
+    )
+  })
+
   test('keeps first task drafts by server and account through a sign-in renewal', async () => {
     sessionStorage.setItem(sessionStorageKey, JSON.stringify({ session: 'one', csrf: 'csrf' }))
     const empty = snapshot()

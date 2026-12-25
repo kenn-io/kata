@@ -512,7 +512,8 @@
   let projectView = $derived(Boolean(route.projectUID && !route.view))
   let defaultProjectUID = $derived(
     (projectView && !searchFilters.query.trim() ? selectedProject?.uid : undefined) ??
-      inboxProject?.uid,
+      inboxProject?.uid ??
+      (projection.projects.length === 1 ? projection.projects[0]?.uid : undefined),
   )
   let selectedCommentUID = $state<string | undefined>()
   let returnComment = $state<{ issueUID: string; commentUID: string } | undefined>()
