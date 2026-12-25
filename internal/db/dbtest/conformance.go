@@ -425,7 +425,7 @@ var storageScenarios = []scenario{
 	{name: "federation adoption rejoin reopened", methods: []string{"LeaveFederationReplica"}, runWithBackend: checkAdoptionRejoin(true)},
 	{name: "federation adoption rejoin reclosed", methods: []string{"LeaveFederationReplica"}, runWithBackend: checkAdoptionRejoin(false)},
 	{name: "federation adoption close rejoin", methods: []string{"AdoptProjectIntoFederation", "IngestFederationEvents", "LeaveFederationReplica"}, runWithBackend: func(t *testing.T, source db.Storage, backend Backend) error {
-		return adoption.CloseRejoin(t, source, backend.pushAdoption)
+		return adoption.CloseRejoin(t, source, adoptionHelpers(backend).Push)
 	}},
 	{name: "federation adoption closes", methods: []string{"IngestFederationEvents", "AdoptProjectIntoFederation", "InsertRemoteEvents", "SearchFTS"}, runWithBackend: checkAdoptionCloses},
 	{name: "federation repeated import", methods: []string{"IngestFederationEvents", "AdoptProjectIntoFederation", "CommentsByIssue", "LabelsByIssue"}, runWithBackend: checkFederationRepeatedImport},

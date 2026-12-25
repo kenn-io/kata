@@ -43,7 +43,7 @@ func newRepeatedImportHub(t *testing.T, source db.Storage, backend Backend) repe
 	comment, _, err := source.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "alice", Body: "first"})
 	require.NoError(t, err)
 
-	hub, target, enrollment, events := backend.pushAdoption(t, source, project)
+	hub, target, enrollment, events := adoptionHelpers(backend).Push(t, source, project)
 	return repeatedImportHub{
 		hub: hub, target: target, first: events, firstUID: source.InstanceUID(),
 		firstID: enrollment, issueUID: issue.UID, otherUID: other.UID,
@@ -642,38 +642,4 @@ func checkFederationAcknowledgePush(t *testing.T, store db.Storage) error {
 	require.NoError(t, store.AcknowledgeFederationPush(ctx, project.ID, edit.ID, []string{waiting.UID}))
 	require.ElementsMatch(t, []string{earlier.EventUID, foreignUID}, listSnapshots())
 	return nil
-}
-
-func (backend Backend) pushAdoption(t *testing.T, source db.Storage, project db.Project) (db.Storage, db.Project, int64, []db.Event) {
-	t.Helper()
-	ctx := t.Context()
-	hub := backend.Open(t)
-	t.Cleanup(func() { require.NoError(t, hub.Close()) })
-	target, err := hub.CreateProject(ctx, "hub-project")
-	require.NoError(t, err)
-	_, err = hub.EnableProjectFederation(ctx, target.ID, "operator")
-	require.NoError(t, err)
-	enrollment, err := hub.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
-		SpokeInstanceUID: source.InstanceUID(), ProjectID: &target.ID, Actor: "operator",
-		Capabilities: "pull,push", AllowAdoptionSnapshotAuthors: true,
-	})
-	require.NoError(t, err)
-	adopted, err := source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{
-		ProjectID: project.ID, HubURL: "https://daemon.example", HubProjectID: target.ID,
-		HubProjectUID: target.UID, HubEventFeatures: db.SupportedEventFeatures, Actor: "operator",
-	})
-	require.NoError(t, err)
-	events, err := source.PendingFederationPushEvents(ctx, project.ID, source.InstanceUID(), adopted.Binding.PushCursorEventID, 100)
-	require.NoError(t, err)
-	batch := make([]db.RemoteEvent, 0, len(events))
-	for _, event := range events {
-		batch = append(batch, portableNativeEvent(event))
-	}
-	result, err := pushRepeatedImportBaseline(t, hub, target.ID, enrollment.Enrollment.ID, source.InstanceUID(), batch)
-	require.NoError(t, err)
-	require.Equal(t, len(events), result.Accepted)
-	for _, event := range result.Events {
-		require.NotEqual(t, "issue.closed", event.Type)
-	}
-	return hub, target, enrollment.Enrollment.ID, events
 }

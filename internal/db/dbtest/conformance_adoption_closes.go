@@ -16,15 +16,15 @@ func olderAdoptionCopy(t *testing.T, hub db.Storage, target db.Project, snapshot
 }
 
 func checkAdoptionCloses(t *testing.T, source db.Storage, backend Backend) error {
-	return adoption.Closes(t, source, backend.Open, backend.pushAdoption, olderAdoptionCopy)
+	return adoption.Closes(t, source, backend.Open, adoptionHelpers(backend).Push, olderAdoptionCopy)
 }
 
 func checkAdoptionMovedClose(t *testing.T, source db.Storage, backend Backend) error {
-	return adoption.MovedClose(t, source, backend.pushAdoption)
+	return adoption.MovedClose(t, source, adoptionHelpers(backend).Push)
 }
 
 func checkAdoptionSyncedClose(t *testing.T, source db.Storage, backend Backend) error {
-	return adoption.SyncedClose(t, source, backend.pushAdoption, portableNativeEvent)
+	return adoption.SyncedClose(t, source, adoptionHelpers(backend).Push, portableNativeEvent)
 }
 
 func checkAdoptionRejoin(reopened bool) func(*testing.T, db.Storage, Backend) error {

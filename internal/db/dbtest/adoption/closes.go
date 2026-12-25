@@ -18,6 +18,41 @@ import (
 // Push adopts a project and sends its baseline to a fresh hub.
 type Push func(*testing.T, db.Storage, db.Project) (db.Storage, db.Project, int64, []db.Event)
 
+// Push joins source's project to a new hub and uploads the adoption baseline.
+func (h Helpers) Push(t *testing.T, source db.Storage, project db.Project) (db.Storage, db.Project, int64, []db.Event) {
+	t.Helper()
+	ctx := t.Context()
+	hub := h.Open(t)
+	t.Cleanup(func() { require.NoError(t, hub.Close()) })
+	target, err := hub.CreateProject(ctx, "hub-project")
+	require.NoError(t, err)
+	_, err = hub.EnableProjectFederation(ctx, target.ID, "operator")
+	require.NoError(t, err)
+	enrollment, err := hub.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
+		SpokeInstanceUID: source.InstanceUID(), ProjectID: &target.ID, Actor: "operator",
+		Capabilities: "pull,push", AllowAdoptionSnapshotAuthors: true,
+	})
+	require.NoError(t, err)
+	adopted, err := source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{
+		ProjectID: project.ID, HubURL: "https://daemon.example", HubProjectID: target.ID,
+		HubProjectUID: target.UID, HubEventFeatures: db.SupportedEventFeatures, Actor: "operator",
+	})
+	require.NoError(t, err)
+	events, err := source.PendingFederationPushEvents(ctx, project.ID, source.InstanceUID(), adopted.Binding.PushCursorEventID, 100)
+	require.NoError(t, err)
+	batch := make([]db.RemoteEvent, 0, len(events))
+	for _, event := range events {
+		batch = append(batch, h.PortableEvent(event))
+	}
+	result, err := h.PushBaseline(t, hub, target.ID, enrollment.Enrollment.ID, source.InstanceUID(), batch)
+	require.NoError(t, err)
+	require.Equal(t, len(events), result.Accepted)
+	for _, event := range result.Events {
+		require.NotEqual(t, "issue.closed", event.Type)
+	}
+	return hub, target, enrollment.Enrollment.ID, events
+}
+
 // OlderCopy enrolls a second spoke with older copies of the same issues.
 type OlderCopy func(*testing.T, db.Storage, db.Project, []db.Event) (string, int64, []db.RemoteEvent)
 
