@@ -6,9 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -17,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/helplayout"
 	"go.kenn.io/kit/tui/splitlayout"
 )
@@ -24,31 +23,31 @@ import (
 // moveTestAPI answers the project list and move requests of the Move form
 // and records every move request it receives.
 type moveTestAPI struct {
-	*Client
-	projects []ProjectSummary
-	calls    []MoveInput
+	*tuiclient.Client
+	projects []tuiclient.ProjectSummary
+	calls    []tuiclient.MoveInput
 	// preview and move answer the dry run and the real move; nil means a
 	// preview of the issue alone at revision 5 and a move to "new1".
-	preview func(call int, in MoveInput) (*MutationResp, error)
-	move    func(call int, in MoveInput) (*MutationResp, error)
+	preview func(call int, in tuiclient.MoveInput) (*tuiclient.MutationResp, error)
+	move    func(call int, in tuiclient.MoveInput) (*tuiclient.MutationResp, error)
 }
 
-func (a *moveTestAPI) ListProjects(context.Context) ([]ProjectSummary, error) {
+func (a *moveTestAPI) ListProjects(context.Context) ([]tuiclient.ProjectSummary, error) {
 	return a.projects, nil
 }
 
-func (a *moveTestAPI) MoveIssue(_ context.Context, _ int64, _ string, in MoveInput) (*MutationResp, error) {
+func (a *moveTestAPI) MoveIssue(_ context.Context, _ int64, _ string, in tuiclient.MoveInput) (*tuiclient.MutationResp, error) {
 	a.calls = append(a.calls, in)
 	if in.DryRun {
 		if a.preview != nil {
 			return a.preview(len(a.calls), in)
 		}
-		return &MutationResp{Issue: &Issue{UID: "issue-b", ShortID: "bbbb"}, Revision: 5}, nil
+		return &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "issue-b", ShortID: "bbbb"}, Revision: 5}, nil
 	}
 	if a.move != nil {
 		return a.move(len(a.calls), in)
 	}
-	return &MutationResp{Issue: &Issue{UID: "issue-b", ShortID: "new1"}, NewShortID: "new1", Changed: true}, nil
+	return &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "issue-b", ShortID: "new1"}, NewShortID: "new1", Changed: true}, nil
 }
 
 func (a *moveTestAPI) dryRuns() int {
@@ -61,8 +60,8 @@ func (a *moveTestAPI) dryRuns() int {
 	return n
 }
 
-func moveProject(id int64, name, role, area string) ProjectSummary {
-	p := ProjectSummary{ID: id, Name: name, UID: fmt.Sprintf("uid-%d", id)}
+func moveProject(id int64, name, role, area string) tuiclient.ProjectSummary {
+	p := tuiclient.ProjectSummary{ID: id, Name: name, UID: fmt.Sprintf("uid-%d", id)}
 	if role != "" {
 		p.Metadata.Role = jsontext.Value(`"` + role + `"`)
 	}
@@ -78,7 +77,7 @@ func moveModel(t *testing.T, api *moveTestAPI) Model {
 	m.api = newUndoClient(api)
 	m.view = viewList
 	m.list.actor = "alice"
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		{UID: "issue-a", ProjectID: 7, ProjectUID: "uid-7", ShortID: "aaaa", QualifiedID: "source#aaaa", Title: "First", Revision: 3},
 		{UID: "issue-b", ProjectID: 7, ProjectUID: "uid-7", ShortID: "bbbb", QualifiedID: "source#bbbb", Title: "Second", Revision: 4},
 		{UID: "issue-c", ProjectID: 7, ProjectUID: "uid-7", ShortID: "cccc", QualifiedID: "source#cccc", Title: "Third", Revision: 5},
@@ -135,7 +134,7 @@ func moveLabels(m Model) []string {
 }
 
 func TestMovePickerOffersOnlyProjectsAnIssueCanMoveTo(t *testing.T) {
-	api := &moveTestAPI{projects: []ProjectSummary{
+	api := &moveTestAPI{projects: []tuiclient.ProjectSummary{
 		moveProject(7, "own-project", "", ""),
 		moveProject(1, "inbox", "inbox", ""),
 		moveProject(2, "hub-project", "", ""),
@@ -145,7 +144,7 @@ func TestMovePickerOffersOnlyProjectsAnIssueCanMoveTo(t *testing.T) {
 }
 
 func TestMovePickerShowsAreaToTellSameNamedProjectsApart(t *testing.T) {
-	api := &moveTestAPI{projects: []ProjectSummary{
+	api := &moveTestAPI{projects: []tuiclient.ProjectSummary{
 		moveProject(2, "docs", "", "work"),
 		moveProject(3, "Docs", "", "home"),
 		moveProject(4, "DOCS", "", "home"),
@@ -176,31 +175,31 @@ func TestMovePickerShowsAreaToTellSameNamedProjectsApart(t *testing.T) {
 }
 
 func TestMovePreviewNamesTheMoveAndListsDescendants(t *testing.T) {
-	family := func(kids ...Issue) func(int, MoveInput) (*MutationResp, error) {
-		return func(int, MoveInput) (*MutationResp, error) {
-			return &MutationResp{
-				Issue:    &Issue{UID: "issue-b", ShortID: "bbbb", ProjectID: 7},
-				Issues:   append([]Issue{{UID: "issue-b", ShortID: "bbbb", Title: "Second", ProjectID: 7}}, kids...),
+	family := func(kids ...tuiclient.Issue) func(int, tuiclient.MoveInput) (*tuiclient.MutationResp, error) {
+		return func(int, tuiclient.MoveInput) (*tuiclient.MutationResp, error) {
+			return &tuiclient.MutationResp{
+				Issue:    &tuiclient.Issue{UID: "issue-b", ShortID: "bbbb", ProjectID: 7},
+				Issues:   append([]tuiclient.Issue{{UID: "issue-b", ShortID: "bbbb", Title: "Second", ProjectID: 7}}, kids...),
 				Revision: 4,
 			}, nil
 		}
 	}
 	for _, tc := range []struct {
 		name    string
-		preview func(int, MoveInput) (*MutationResp, error)
+		preview func(int, tuiclient.MoveInput) (*tuiclient.MutationResp, error)
 		want    []string
 		notWant string
 	}{
 		{"lone issue", nil, []string{"has no descendants, so it moves alone"}, "This issue and its"},
-		{"one descendant", family(Issue{UID: "kid-1", ShortID: "k001", Title: "Child one", ProjectID: 7}),
+		{"one descendant", family(tuiclient.Issue{UID: "kid-1", ShortID: "k001", Title: "Child one", ProjectID: 7}),
 			[]string{"This issue and its 1 descendant move", "#k001 Child one"}, "1 descendants"},
 		{"several descendants", family(
-			Issue{UID: "kid-1", ShortID: "k001", Title: "Child one", ProjectID: 7},
-			Issue{UID: "kid-2", ShortID: "k002", Title: "Child two", ProjectID: 9}),
+			tuiclient.Issue{UID: "kid-1", ShortID: "k001", Title: "Child one", ProjectID: 7},
+			tuiclient.Issue{UID: "kid-2", ShortID: "k002", Title: "Child two", ProjectID: 9}),
 			[]string{"This issue and its 2 descendants move", "#k001 Child one", "#k002 Child two"}, "moves alone"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			api := &moveTestAPI{projects: []ProjectSummary{moveProject(2, "hub-project", "", "")}, preview: tc.preview}
+			api := &moveTestAPI{projects: []tuiclient.ProjectSummary{moveProject(2, "hub-project", "", "")}, preview: tc.preview}
 			m := openMove(t, moveModel(t, api))
 			m, cmd := enter(m)
 			m, _ = deliver(t, m, cmd)
@@ -220,9 +219,9 @@ func TestMovePreviewNamesTheMoveAndListsDescendants(t *testing.T) {
 
 func TestMoveRefusedPreviewShowsDaemonWordsAndWritesNothing(t *testing.T) {
 	api := &moveTestAPI{
-		projects: []ProjectSummary{moveProject(2, "hub-project", "", "")},
-		preview: func(int, MoveInput) (*MutationResp, error) {
-			return nil, &APIError{Status: 409, Code: "recurrence_pinned",
+		projects: []tuiclient.ProjectSummary{moveProject(2, "hub-project", "", "")},
+		preview: func(int, tuiclient.MoveInput) (*tuiclient.MutationResp, error) {
+			return nil, &tuiclient.APIError{Status: 409, Code: "recurrence_pinned",
 				Message: "issue belongs to a recurrence", Hint: "unpin the issue from its recurrence before moving"}
 		},
 	}
@@ -245,19 +244,19 @@ func TestMoveRefusedPreviewShowsDaemonWordsAndWritesNothing(t *testing.T) {
 
 func TestMoveConflictPreviewsAgainAtCurrentRevision(t *testing.T) {
 	api := &moveTestAPI{
-		projects: []ProjectSummary{moveProject(2, "hub-project", "", "")},
-		preview: func(call int, _ MoveInput) (*MutationResp, error) {
+		projects: []tuiclient.ProjectSummary{moveProject(2, "hub-project", "", "")},
+		preview: func(call int, _ tuiclient.MoveInput) (*tuiclient.MutationResp, error) {
 			revision := int64(5)
 			if call > 2 {
 				revision = 9
 			}
-			return &MutationResp{Issue: &Issue{UID: "issue-b", ShortID: "bbbb"}, Revision: revision}, nil
+			return &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "issue-b", ShortID: "bbbb"}, Revision: revision}, nil
 		},
-		move: func(_ int, in MoveInput) (*MutationResp, error) {
+		move: func(_ int, in tuiclient.MoveInput) (*tuiclient.MutationResp, error) {
 			if in.IfMatchRevision != 9 {
-				return nil, &APIError{Status: http.StatusPreconditionFailed, Code: "revision_conflict", Message: "issue revision is 9"}
+				return nil, &tuiclient.APIError{Status: http.StatusPreconditionFailed, Code: "revision_conflict", Message: "issue revision is 9"}
 			}
-			return &MutationResp{Issue: &Issue{UID: "issue-b"}, NewShortID: "new1", Changed: true}, nil
+			return &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "issue-b"}, NewShortID: "new1", Changed: true}, nil
 		},
 	}
 	m := openMove(t, moveModel(t, api))
@@ -297,11 +296,11 @@ func TestMoveSelectsNeighbourRowAndNamesNewRef(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api := &moveTestAPI{
-				projects: []ProjectSummary{moveProject(2, "hub-project", "", "")},
-				preview: func(int, MoveInput) (*MutationResp, error) {
-					resp := &MutationResp{Issue: &Issue{UID: tc.moved[0]}, Revision: 5}
+				projects: []tuiclient.ProjectSummary{moveProject(2, "hub-project", "", "")},
+				preview: func(int, tuiclient.MoveInput) (*tuiclient.MutationResp, error) {
+					resp := &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: tc.moved[0]}, Revision: 5}
 					for _, uid := range tc.moved {
-						resp.Issues = append(resp.Issues, Issue{UID: uid, ShortID: "x"})
+						resp.Issues = append(resp.Issues, tuiclient.Issue{UID: uid, ShortID: "x"})
 					}
 					return resp, nil
 				},
@@ -330,11 +329,11 @@ func TestMoveSelectsNeighbourRowAndNamesNewRef(t *testing.T) {
 func moveThrough(t *testing.T, m Model, previewed ...string) (Model, tea.Cmd) {
 	t.Helper()
 	api := &moveTestAPI{
-		projects: []ProjectSummary{moveProject(2, "hub-project", "", "")},
-		preview: func(int, MoveInput) (*MutationResp, error) {
-			resp := &MutationResp{Issue: &Issue{UID: "issue-b"}, Revision: 5}
+		projects: []tuiclient.ProjectSummary{moveProject(2, "hub-project", "", "")},
+		preview: func(int, tuiclient.MoveInput) (*tuiclient.MutationResp, error) {
+			resp := &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "issue-b"}, Revision: 5}
 			for _, uid := range previewed {
-				resp.Issues = append(resp.Issues, Issue{UID: uid, ShortID: "x"})
+				resp.Issues = append(resp.Issues, tuiclient.Issue{UID: uid, ShortID: "x"})
 			}
 			return resp, nil
 		},
@@ -360,7 +359,7 @@ func TestMoveLeavesASplitDetailOnTheSameTerms(t *testing.T) {
 			}
 		}
 		for _, uid := range back {
-			m.detail.navStack = append(m.detail.navStack, detailModel{issue: &Issue{UID: uid}})
+			m.detail.navStack = append(m.detail.navStack, detailModel{issue: &tuiclient.Issue{UID: uid}})
 		}
 		return m
 	}
@@ -387,7 +386,7 @@ func TestMoveLeavesASplitDetailOnTheSameTerms(t *testing.T) {
 }
 
 func TestMoveClearsUndoHistory(t *testing.T) {
-	api := &moveTestAPI{projects: []ProjectSummary{moveProject(2, "hub-project", "", "")}}
+	api := &moveTestAPI{projects: []tuiclient.ProjectSummary{moveProject(2, "hub-project", "", "")}}
 	m := moveModel(t, api)
 	m.undoHistory.push(undoEntry{kind: "priority.set", uid: "issue-a"})
 	m = openMove(t, m)
@@ -399,28 +398,10 @@ func TestMoveClearsUndoHistory(t *testing.T) {
 	require.Empty(t, m.undoHistory.entries, "a move changes the issue's qualified reference, so earlier edits can no longer be undone")
 }
 
-func TestMoveIssueNeedsDaemonWithSubtreeMoves(t *testing.T) {
-	var posts atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/api/v1/health" {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = fmt.Fprint(w, `{"ok":true,"api_schema_version":"0.34.0"}`)
-			return
-		}
-		posts.Add(1)
-	}))
-	defer srv.Close()
-	_, err := NewClient(srv.URL, srv.Client()).MoveIssue(t.Context(), 7, "bbbb",
-		MoveInput{Actor: "alice", ToProjectUID: "uid-2", DryRun: true})
-	require.ErrorContains(t, err, "0.35.0")
-	require.ErrorContains(t, err, "upgrade the daemon")
-	require.Zero(t, posts.Load(), "an old daemon is never sent a move it would run as a single-issue move")
-}
-
 func TestMoveIsRefusedWhenTheIssueChangedAfterThePreviewAgainstDaemon(t *testing.T) {
 	ctx := t.Context()
 	env := testenv.New(t)
-	base := NewClient(env.URL, env.HTTP)
+	base := tuiclient.NewClient(env.URL, env.HTTP)
 	source, err := env.DB.CreateProject(ctx, "example-workspace")
 	require.NoError(t, err)
 	_, err = env.DB.CreateProject(ctx, "spoke-project")
@@ -436,14 +417,14 @@ func TestMoveIsRefusedWhenTheIssueChangedAfterThePreviewAgainstDaemon(t *testing
 	m.scope = scope{projectID: source.ID}
 	detail, err := client.GetIssueDetail(ctx, source.ID, issue.UID)
 	require.NoError(t, err)
-	m.list.issues = []Issue{*detail.Issue}
+	m.list.issues = []tuiclient.Issue{*detail.Issue}
 	m = selectListUID(t, m, issue.UID)
 
 	m = openMove(t, m)
 	m, cmd := enter(m)
 	m, _ = deliver(t, m, cmd)
 	// A dates edit advances the issue revision the move is guarded on.
-	_, err = base.SetDates(ctx, source.ID, issue.UID, DatesInput{
+	_, err = base.SetDates(ctx, source.ID, issue.UID, tuiclient.DatesInput{
 		Actor: "alice", IfMatchRevision: issue.Revision, Set: map[string]*string{"scheduled": new("2030-01-01")},
 	})
 	require.NoError(t, err)
@@ -460,7 +441,7 @@ func TestMoveIsRefusedWhenTheIssueChangedAfterThePreviewAgainstDaemon(t *testing
 }
 
 func TestMoveFooterNamesWhatEnterDoesAtEachStep(t *testing.T) {
-	api := &moveTestAPI{projects: []ProjectSummary{moveProject(2, "hub-project", "", "")}}
+	api := &moveTestAPI{projects: []tuiclient.ProjectSummary{moveProject(2, "hub-project", "", "")}}
 	enterAction := func(m Model) string {
 		for _, item := range flattenHelpRows(m.helpRows()) {
 			if item.Key == "enter" {
@@ -486,17 +467,17 @@ func TestMoveFooterNamesWhatEnterDoesAtEachStep(t *testing.T) {
 func TestMoveFormRendersCompletelyAtEveryTerminalSize(t *testing.T) {
 	defer snapshotInit(t)()
 	longName := strings.Repeat("example-destination-", 5) + "project"
-	kids := []Issue{
+	kids := []tuiclient.Issue{
 		{UID: "kid-1", ShortID: "k001", Title: "Child one", ProjectID: 7},
 		{UID: "kid-2", ShortID: "k002", Title: "Child two", ProjectID: 7},
 		{UID: "kid-3", ShortID: "k003", Title: "Child three", ProjectID: 7},
 		{UID: "kid-4", ShortID: "k004", Title: "Child four", ProjectID: 7},
 	}
 	api := &moveTestAPI{
-		projects: []ProjectSummary{moveProject(2, longName, "", "")},
-		preview: func(int, MoveInput) (*MutationResp, error) {
-			return &MutationResp{
-				Issues:   append([]Issue{{UID: "issue-b", ShortID: "bbbb", Title: "Second", ProjectID: 7}}, kids...),
+		projects: []tuiclient.ProjectSummary{moveProject(2, longName, "", "")},
+		preview: func(int, tuiclient.MoveInput) (*tuiclient.MutationResp, error) {
+			return &tuiclient.MutationResp{
+				Issues:   append([]tuiclient.Issue{{UID: "issue-b", ShortID: "bbbb", Title: "Second", ProjectID: 7}}, kids...),
 				Revision: 4,
 			}, nil
 		},
@@ -510,14 +491,14 @@ func TestMoveFormRendersCompletelyAtEveryTerminalSize(t *testing.T) {
 	// of several lines, with no preview and no conflict note, under a long name.
 	crowdedAPI := &moveTestAPI{
 		projects: api.projects,
-		preview: func(call int, in MoveInput) (*MutationResp, error) {
+		preview: func(call int, in tuiclient.MoveInput) (*tuiclient.MutationResp, error) {
 			if call > 2 {
 				return nil, errors.New("descendant example-destination#abcd: issue_move_descendant_archived\nrestore its project or remove its parent link\nbefore moving the subtree")
 			}
 			return api.preview(call, in)
 		},
-		move: func(int, MoveInput) (*MutationResp, error) {
-			return nil, &APIError{Status: http.StatusPreconditionFailed, Code: "revision_conflict", Message: "issue revision is 9"}
+		move: func(int, tuiclient.MoveInput) (*tuiclient.MutationResp, error) {
+			return nil, &tuiclient.APIError{Status: http.StatusPreconditionFailed, Code: "revision_conflict", Message: "issue revision is 9"}
 		},
 	}
 	crowded := openMove(t, moveModel(t, crowdedAPI))
@@ -530,11 +511,11 @@ func TestMoveFormRendersCompletelyAtEveryTerminalSize(t *testing.T) {
 	require.Empty(t, crowded.move.note, "no current preview is shown, so the note goes")
 	conflicted := openMove(t, moveModel(t, &moveTestAPI{
 		projects: api.projects, preview: api.preview,
-		move: func(call int, _ MoveInput) (*MutationResp, error) {
+		move: func(call int, _ tuiclient.MoveInput) (*tuiclient.MutationResp, error) {
 			if call == 2 {
-				return nil, &APIError{Status: http.StatusPreconditionFailed, Code: "revision_conflict", Message: "issue revision is 9"}
+				return nil, &tuiclient.APIError{Status: http.StatusPreconditionFailed, Code: "revision_conflict", Message: "issue revision is 9"}
 			}
-			return &MutationResp{}, nil
+			return &tuiclient.MutationResp{}, nil
 		},
 	}))
 	conflicted, cmd = enter(conflicted)
@@ -606,10 +587,10 @@ func TestMoveFormRendersCompletelyAtEveryTerminalSize(t *testing.T) {
 func TestMoveDropsEveryIssueTheDaemonReportsMoved(t *testing.T) {
 	// issue-c became a child of the moved issue after the preview was read.
 	api := &moveTestAPI{
-		projects: []ProjectSummary{moveProject(2, "hub-project", "", "")},
-		move: func(int, MoveInput) (*MutationResp, error) {
-			return &MutationResp{
-				Issues:     []Issue{{UID: "issue-b"}, {UID: "issue-c"}},
+		projects: []tuiclient.ProjectSummary{moveProject(2, "hub-project", "", "")},
+		move: func(int, tuiclient.MoveInput) (*tuiclient.MutationResp, error) {
+			return &tuiclient.MutationResp{
+				Issues:     []tuiclient.Issue{{UID: "issue-b"}, {UID: "issue-c"}},
 				NewShortID: "new1", Changed: true,
 			}, nil
 		},
@@ -617,7 +598,7 @@ func TestMoveDropsEveryIssueTheDaemonReportsMoved(t *testing.T) {
 	m := moveModel(t, api)
 	m.layout, m.focus = splitlayout.Split, focusList
 	child := m.list.issues[2]
-	m.detail = detailModel{scopePID: 7, issue: &child, navStack: []detailModel{{issue: &Issue{UID: "issue-x"}}}}
+	m.detail = detailModel{scopePID: 7, issue: &child, navStack: []detailModel{{issue: &tuiclient.Issue{UID: "issue-x"}}}}
 
 	m = openMove(t, m)
 	m, cmd := enter(m)
@@ -635,9 +616,9 @@ func TestMoveDropsEveryIssueTheDaemonReportsMoved(t *testing.T) {
 }
 
 func TestMoveFormClosesWhenCredentialsNoLongerAllowAWholeProjectWrite(t *testing.T) {
-	m := openMove(t, moveModel(t, &moveTestAPI{projects: []ProjectSummary{moveProject(2, "hub-project", "", "")}}))
+	m := openMove(t, moveModel(t, &moveTestAPI{projects: []tuiclient.ProjectSummary{moveProject(2, "hub-project", "", "")}}))
 	// Issue-scoped credentials may edit within their subtree but cannot move.
-	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: tuiclient.AuthInfo{
 		Kind: "token", Actor: "member", AllowedActions: []string{"issue.read", "issue.edit"},
 		Scope: &api.TokenScopeOut{},
 	}})
@@ -648,10 +629,10 @@ func TestMoveRefreshesEveryCachedProjectsLabelCounts(t *testing.T) {
 	// A labeled child from project 9 joined the subtree after the preview, so the
 	// preview never named project 9.
 	api := &moveTestAPI{
-		projects: []ProjectSummary{moveProject(2, "hub-project", "", "")},
-		move: func(int, MoveInput) (*MutationResp, error) {
-			return &MutationResp{
-				Issues:     []Issue{{UID: "issue-b", ProjectID: 2}, {UID: "late-kid", ProjectID: 2}},
+		projects: []tuiclient.ProjectSummary{moveProject(2, "hub-project", "", "")},
+		move: func(int, tuiclient.MoveInput) (*tuiclient.MutationResp, error) {
+			return &tuiclient.MutationResp{
+				Issues:     []tuiclient.Issue{{UID: "issue-b", ProjectID: 2}, {UID: "late-kid", ProjectID: 2}},
 				NewShortID: "new1", Changed: true,
 			}, nil
 		},
@@ -674,7 +655,7 @@ func TestMoveRefreshesEveryCachedProjectsLabelCounts(t *testing.T) {
 }
 
 func TestMoveCancelsAnArmedPriorityPrompt(t *testing.T) {
-	m := moveModel(t, &moveTestAPI{projects: []ProjectSummary{moveProject(2, "hub-project", "", "")}})
+	m := moveModel(t, &moveTestAPI{projects: []tuiclient.ProjectSummary{moveProject(2, "hub-project", "", "")}})
 	m, _ = updateModel(m, runeKey('!'))
 	require.True(t, m.list.pendingPriority)
 	m = openMove(t, m)
@@ -683,7 +664,7 @@ func TestMoveCancelsAnArmedPriorityPrompt(t *testing.T) {
 }
 
 func TestMoveKeepsAnUnrelatedListStatusWhenNoPriorityPromptIsArmed(t *testing.T) {
-	m := moveModel(t, &moveTestAPI{projects: []ProjectSummary{moveProject(2, "hub-project", "", "")}})
+	m := moveModel(t, &moveTestAPI{projects: []tuiclient.ProjectSummary{moveProject(2, "hub-project", "", "")}})
 	m.list.status = "filter: 3 of 9"
 	m = openMove(t, m)
 	require.Equal(t, "filter: 3 of 9", m.list.status)
@@ -701,9 +682,9 @@ func (quietMoveAPI) ReportScreenViewed(context.Context, string) error { return n
 // highlighted row must leave that pane, its scroll and its tab alone.
 func TestMoveKeepsAnUnrelatedSplitPaneWithNoBackHistory(t *testing.T) {
 	api := &moveTestAPI{
-		projects: []ProjectSummary{moveProject(2, "hub-project", "", "")},
-		preview: func(int, MoveInput) (*MutationResp, error) {
-			return &MutationResp{Issue: &Issue{UID: "issue-b", ShortID: "bbbb"}, Revision: 5}, nil
+		projects: []tuiclient.ProjectSummary{moveProject(2, "hub-project", "", "")},
+		preview: func(int, tuiclient.MoveInput) (*tuiclient.MutationResp, error) {
+			return &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "issue-b", ShortID: "bbbb"}, Revision: 5}, nil
 		},
 	}
 	m := moveModel(t, api)

@@ -13,25 +13,26 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"go.kenn.io/kata/internal/metadata"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // attachmentRows lists the issue's valid attachment references for the
 // Attachments section. It is empty while the daemon does not offer
 // attachments, so every consumer treats the section as absent.
-func (dm detailModel) attachmentRows() []closeAttachment {
+func (dm detailModel) attachmentRows() []tuiclient.CloseAttachment {
 	if !dm.attachmentsEnabled || dm.issue == nil {
 		return nil
 	}
-	return dm.issue.attachments()
+	return dm.issue.Attachments()
 }
 
-// hasAttachments reports whether the section has a row, stopping at the first
+// HasAttachments reports whether the section has a row, stopping at the first
 // valid reference instead of building and sorting the whole list.
-func (dm detailModel) hasAttachments() bool {
+func (dm detailModel) HasAttachments() bool {
 	if !dm.attachmentsEnabled || dm.issue == nil {
 		return false
 	}
-	return dm.issue.hasAttachments()
+	return dm.issue.HasAttachments()
 }
 
 // selectedAttachmentID is the ID of the row under the cursor, "" when the
@@ -41,7 +42,7 @@ func (dm detailModel) selectedAttachmentID() string {
 	if len(rows) == 0 {
 		return ""
 	}
-	return rows[clampInt(dm.attachmentCursor, 0, len(rows)-1)].id
+	return rows[clampInt(dm.attachmentCursor, 0, len(rows)-1)].ID
 }
 
 // keepAttachmentCursor moves the cursor to the row with the given ID, as the
@@ -49,7 +50,7 @@ func (dm detailModel) selectedAttachmentID() string {
 // gone the cursor keeps its index, clamped to the remaining rows.
 func (dm detailModel) keepAttachmentCursor(id string) detailModel {
 	if id != "" {
-		if i := slices.IndexFunc(dm.attachmentRows(), func(r closeAttachment) bool { return r.id == id }); i >= 0 {
+		if i := slices.IndexFunc(dm.attachmentRows(), func(r tuiclient.CloseAttachment) bool { return r.ID == id }); i >= 0 {
 			dm.attachmentCursor = i
 		}
 	}
@@ -79,19 +80,19 @@ func (dm detailModel) clampAttachmentFocus() detailModel {
 }
 
 // focusedAttachment is the row under the cursor while the section has focus.
-func (dm detailModel) focusedAttachment() (closeAttachment, bool) {
+func (dm detailModel) focusedAttachment() (tuiclient.CloseAttachment, bool) {
 	if dm.detailFocus != focusAttachments {
-		return closeAttachment{}, false
+		return tuiclient.CloseAttachment{}, false
 	}
 	rows := dm.attachmentRows()
 	if len(rows) == 0 {
-		return closeAttachment{}, false
+		return tuiclient.CloseAttachment{}, false
 	}
 	return rows[clampInt(dm.attachmentCursor, 0, len(rows)-1)], true
 }
 
 // renderAttachmentsFull draws one row per attachment: name, media type, size.
-func (dm detailModel) renderAttachmentsFull(rows []closeAttachment, width int) string {
+func (dm detailModel) renderAttachmentsFull(rows []tuiclient.CloseAttachment, width int) string {
 	const (
 		markerW = 2
 		typeW   = 28
@@ -108,9 +109,9 @@ func (dm detailModel) renderAttachmentsFull(rows []closeAttachment, width int) s
 		}
 		line := strings.Join([]string{
 			padToWidth(marker, markerW),
-			padToWidth(truncate(sanitizeForLine(row.ref.Name), nameW-1), nameW),
-			padToWidth(truncate(sanitizeForLine(row.ref.MediaType), typeW-1), typeW),
-			padToWidth(formatAttachmentSize(row.ref.Size), sizeW),
+			padToWidth(truncate(sanitizeForLine(row.Ref.Name), nameW-1), nameW),
+			padToWidth(truncate(sanitizeForLine(row.Ref.MediaType), typeW-1), typeW),
+			padToWidth(formatAttachmentSize(row.Ref.Size), sizeW),
 		}, "")
 		switch {
 		case selected:
@@ -167,7 +168,7 @@ func (dm detailModel) dispatchAttachmentPrompt(
 		return nil
 	}
 	pid, ref, actor, gen := dm.scopePID, dm.issue.ShortID, dm.actor, dm.gen
-	done := func(kind string, resp *MutationResp, err error) tea.Msg {
+	done := func(kind string, resp *tuiclient.MutationResp, err error) tea.Msg {
 		if err != nil && errors.Is(ctx.Err(), context.Canceled) {
 			err = context.Canceled
 		}
@@ -191,7 +192,7 @@ func (dm detailModel) dispatchAttachmentPrompt(
 		var entry metadata.Attachment
 		var found bool
 		if dm.issue != nil {
-			entry, found = dm.issue.attachmentRefs()[target.attachmentID]
+			entry, found = dm.issue.AttachmentRefs()[target.attachmentID]
 		}
 		return func() tea.Msg {
 			switch {
@@ -232,7 +233,7 @@ func (m Model) routeAttachmentKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 			return m, nil, false
 		}
 		m.detail.status = ""
-		return m.openAttachmentPrompt(inputAttachmentSavePrompt, entry.id, entry.ref.Name), nil, true
+		return m.openAttachmentPrompt(inputAttachmentSavePrompt, entry.ID, entry.Ref.Name), nil, true
 	case m.keymap.UnlinkAttachment.matches(msg):
 		entry, ok := m.detail.focusedAttachment()
 		if !ok {
@@ -240,7 +241,7 @@ func (m Model) routeAttachmentKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 		}
 		m.detail.status = ""
 		target, _, _ := m.activeIssueTarget()
-		m.unlinkPrompt = &unlinkPrompt{target: target, id: entry.id, name: entry.ref.Name, revision: m.detail.issue.Revision}
+		m.unlinkPrompt = &unlinkPrompt{target: target, id: entry.ID, name: entry.Ref.Name, revision: m.detail.issue.Revision}
 		m.modal = modalUnlinkAttachment
 		return m, nil, true
 	}
@@ -272,14 +273,14 @@ func (m Model) confirmUnlinkAttachment() (Model, tea.Cmd) {
 	}
 	apiClient, actor := m.api, m.detail.actor
 	return m, withConnGen(func() tea.Msg {
-		done := func(resp *MutationResp, err error) tea.Msg {
+		done := func(resp *tuiclient.MutationResp, err error) tea.Msg {
 			return mutationDoneMsg{origin: prompt.target.origin, gen: prompt.target.detailGen, kind: "attachment.unlink", resp: resp, err: err}
 		}
 		writer, ok := apiClient.(attachmentAPI)
 		if !ok {
 			return done(nil, errors.New("connected client cannot unlink attachments"))
 		}
-		ctx, cancel := requestContext(writer)
+		ctx, cancel := tuiclient.RequestContext(writer)
 		defer cancel()
 		resp, err := writer.UnlinkAttachment(ctx, prompt.target.projectID, prompt.target.issueShortID, prompt.id, actor, prompt.revision)
 		return done(resp, err)

@@ -15,6 +15,7 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/time/rate"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/brief"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/config"
@@ -210,7 +211,16 @@ func projectSchemaMiddleware(options Options) sdkmcp.Middleware {
 				}
 				copyTool := *tool
 				copySchema := *schema
-				copySchema.Required = append(slices.Clone(schema.Required), "project")
+				if tool.Name == "kata_audit_closes" {
+					// A qualified issue selects its project within the startup scope.
+					copySchema.If = &jsonschema.Schema{
+						Required:   []string{"issue"},
+						Properties: map[string]*jsonschema.Schema{"issue": {Pattern: `^.+#.+$`}},
+					}
+					copySchema.Else = &jsonschema.Schema{Required: []string{"project"}}
+				} else {
+					copySchema.Required = append(slices.Clone(schema.Required), "project")
+				}
 				copyTool.InputSchema = &copySchema
 				copyResult.Tools[i] = &copyTool
 			}
@@ -308,7 +318,7 @@ func registerIssueLifecycleTools(server *sdkmcp.Server, handlers toolHandlers) {
 	additive := toolHints(false, false, false)
 	mutating := toolHints(false, true, false)
 	addTool(server, "kata.file_evidence", "Read file evidence", "Retrieve or verify bytes referenced by a visible close event. Select a zero-based file-only index.", read, handlers.fileEvidence)
-	addTool(server, "kata.audit_closes", "Audit closes", "List close records with bounded project and time filters.", read, handlers.auditCloses)
+	addTool(server, "kata.audit_closes", "Audit closes", "List closes and recorded session details. Filter by issue or session with daemon API "+api.AuditClosesFiltersAPIVersion+" or newer.", read, handlers.auditCloses)
 	registerCloseTool(server, handlers)
 	addContributionTool(server, handlers, "kata.delete", "Delete issue", "Soft-delete an issue after exact confirmation.", mutating, handlers.deleteIssue)
 	addTool(server, "kata.purge", "Purge issue", "Irreversibly purge a soft-deleted issue after exact confirmation.", mutating, handlers.purgeIssue)
@@ -642,6 +652,8 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 	case "kata.reopen":
 		setStringBounds("ref", 1, 256)
 	case "kata.audit_closes":
+		setStringBounds("issue", 1, 256)
+		setStringBounds("session", 1, 128)
 		setNumberBounds("limit", 1, maximumResultLimit)
 		setStringBounds("cursor", 1, 64)
 	case "kata.assign":

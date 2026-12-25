@@ -120,6 +120,12 @@ func TestRunEEntered_FalseOnUnknownCommand(t *testing.T) {
 	assert.Equal(t, cli.ExitUsage, cli.ExitCodeFor(err, cli.RunEEntered))
 }
 
+func TestUnknownCommandIsNamedBeforeItsFlags(t *testing.T) {
+	_, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "lst", "--limit", "3")
+	require.Error(t, err)
+	assert.Contains(t, stderr, `unknown command "lst" for "kata"`)
+}
+
 // TestRunEEntered_FalseOnNoArgsViolation confirms the cobra.NoArgs validator
 // on whoami short-circuits before PersistentPreRunE.
 func TestRunEEntered_FalseOnNoArgsViolation(t *testing.T) {

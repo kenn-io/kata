@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/danielgtaylor/huma/v2"
+	"go.kenn.io/kit/textcut"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/commentref"
@@ -2043,7 +2044,7 @@ func lookalikeCandidates(ctx context.Context, cfg httpd.Config, projectID int64,
 		if issueLabels := labels[m.issue.ID]; issueLabels != nil {
 			candidate.Labels = issueLabels
 		}
-		candidate.CloseMessage = similarity.RunePrefix(closeMessages[m.issue.UID], lookalikeCloseMessageRunes)
+		candidate.CloseMessage = textcut.PrefixRunes(closeMessages[m.issue.UID], lookalikeCloseMessageRunes)
 		// The read does not expire timed leases; one past its expiry is not held.
 		if claim, ok := claims[m.issue.ID]; ok && (claim.ClaimKind != "timed" || claim.ExpiresAt == nil || claim.ExpiresAt.After(now)) {
 			candidate.Holder = claim.Holder

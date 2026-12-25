@@ -14,7 +14,7 @@ import (
 // must never transfer provider write authority to a different local issue.
 func checkIssueStatusMappingStorage(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
-	fixture, err := createIssueFixture(ctx, store, "example-project", "Mapped task", "worker", nil)
+	fixture, err := CreateIssueFixture(ctx, store, "example-project", "Mapped task", "worker", nil)
 	if err != nil {
 		return err
 	}
@@ -79,7 +79,7 @@ func checkIssueStatusMappingStorage(t *testing.T, store db.Storage) error {
 	populated.ObservedStatus = &rawStatus
 	populated.PendingEventUID = &pending
 	require.Equal(t, populated, read(), "same-target upsert preserves all four columns")
-	peer, err := createFixtureIssue(ctx, store, fixture.Project.ID, "Different task", "worker", nil)
+	peer, err := CreateFixtureIssue(ctx, store, fixture.Project.ID, "Different task", "worker", nil)
 	require.NoError(t, err)
 	p.IssueID = &peer.ID
 	_, err = store.UpsertImportMapping(ctx, p)

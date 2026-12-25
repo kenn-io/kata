@@ -142,7 +142,7 @@ func TestScheduleRepeatStartSendsTheIssueAsTemplate(t *testing.T) {
 	before := repeatState{issue: repeatIssue(`{}`), labels: []string{"p2", "routine"}}
 	before.issue.Body, before.issue.Priority, before.issue.Owner = "front room first", new(int64(2)), new("worker")
 	d := newRepeatDaemon(t, before, weeklyInParis())
-	assert.Equal(t, "aaa1 repeat started\nscheduled_on: 2026-11-02\ntimezone: Europe/Paris\n"+
+	assert.Equal(t, "example-project#aaa1 repeat started\nscheduled_on: 2026-11-02\ntimezone: Europe/Paris\n"+
 		"repeat: FREQ=WEEKLY, start 2026-11-02, timezone Europe/Paris, next 2026-11-09 once the latest task is done\n",
 		d.Output("--as", "worker", "schedule", "aaa1", "2026-11-02", "--repeat", "FREQ=WEEKLY", "--timezone", "Europe/Paris"))
 	request := d.Request(http.MethodPost, fakeRecurrencesPath)
@@ -226,7 +226,7 @@ func dailyInTokyo() repeatState {
 // output must say so.
 func TestScheduleRepeatChangesAnExistingRecurrence(t *testing.T) {
 	d := newRepeatDaemon(t, weeklyInParis(), dailyInTokyo())
-	assert.Equal(t, "aaa1 repeat changed\n"+
+	assert.Equal(t, "example-project#aaa1 repeat changed\n"+
 		"repeat: FREQ=DAILY, start 2026-11-09, timezone Asia/Tokyo, next 2026-11-10 once the latest task is done\n"+
 		"scheduled_on: 2026-11-02 (this issue's date did not move)\n"+
 		"timezone: Europe/Paris (this issue's zone did not change)\n",
@@ -246,7 +246,7 @@ func TestScheduleRepeatChangesAnExistingRecurrence(t *testing.T) {
 
 func TestScheduleRepeatStopEndsTheRecurrence(t *testing.T) {
 	d := newRepeatDaemon(t, weeklyInParis(), repeatState{issue: weeklyInParis().issue})
-	assert.Equal(t, "aaa1 repeat stopped\nscheduled_on: 2026-11-02\ntimezone: Europe/Paris\n", d.Output("--as", "worker", "schedule", "aaa1", "--repeat", "-"))
+	assert.Equal(t, "example-project#aaa1 repeat stopped\nscheduled_on: 2026-11-02\ntimezone: Europe/Paris\n", d.Output("--as", "worker", "schedule", "aaa1", "--repeat", "-"))
 	request := d.Request(http.MethodDelete, fakeRecurrencesPath+"/"+fakeSeriesUID)
 	assert.Equal(t, url.Values{"actor": {"worker"}}, request.Query)
 	assert.Equal(t, `"rev-3"`, request.Header.Get("If-Match"))
@@ -407,8 +407,8 @@ func TestScheduleRepeatStructuredOutput(t *testing.T) {
 			run := func(mode string) string {
 				return newRepeatDaemon(t, tc.before, tc.after).Output(append([]string{mode, "schedule", "aaa1"}, tc.args...)...)
 			}
-			assert.Equal(t, "OK schedule ref=aaa1 repeat="+tc.action+" scheduled_on=2026-11-02 timezone=Europe/Paris"+tc.agent+"\n", run("--agent"))
-			assert.JSONEq(t, `{"kata_api_version":1,"ref":"aaa1","action":"`+tc.action+`","scheduled_on":"2026-11-02","timezone":"Europe/Paris"`+tc.json+`}`, run("--json"))
+			assert.Equal(t, "OK schedule ref=example-project#aaa1 repeat="+tc.action+" scheduled_on=2026-11-02 timezone=Europe/Paris"+tc.agent+"\n", run("--agent"))
+			assert.JSONEq(t, `{"kata_api_version":1,"ref":"example-project#aaa1","action":"`+tc.action+`","scheduled_on":"2026-11-02","timezone":"Europe/Paris"`+tc.json+`}`, run("--json"))
 		})
 	}
 }

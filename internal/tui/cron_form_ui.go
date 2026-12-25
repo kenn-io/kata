@@ -13,6 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	kataapi "go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/helplayout"
 	"go.kenn.io/kit/tui/termtext"
 )
@@ -115,7 +116,7 @@ type cronSavedMsg struct {
 func (m Model) cronOpenEdit(uid string, seq uint64) tea.Cmd {
 	api, pid, conn, scope := m.api, m.scope.projectID, m.connGen, m.scopeGen
 	return func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		read, err := api.ShowCronJob(ctx, pid, uid)
 		return cronEditOpenedMsg{conn: conn, scope: scope, seq: seq, uid: uid, record: read.Job, err: err}
@@ -164,15 +165,15 @@ func (m Model) cronSaveCmd(f cronForm) tea.Cmd {
 	api, pid, actor := m.api, m.scope.projectID, m.list.actor
 	conn, scope := m.connGen, m.scopeGen
 	return func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		fail := func(err error) tea.Msg { return cronSavedMsg{conn: conn, scope: scope, err: err} }
 		resolved := map[string]string{}
 		for _, r := range f.issueRefs() {
-			detail, err := api.readIssue(ctx, pid, r.ref)
+			detail, err := api.ReadIssue(ctx, pid, r.ref)
 			if err != nil || detail == nil || detail.Issue == nil || detail.Issue.UID == "" {
 				text := fmt.Sprintf("no issue %q in this project", r.ref)
-				var apiErr *APIError
+				var apiErr *tuiclient.APIError
 				if err != nil && (!errors.As(err, &apiErr) || apiErr == nil || apiErr.Status != http.StatusNotFound) {
 					text = err.Error()
 				}
@@ -193,8 +194,8 @@ func (m Model) cronSaveCmd(f cronForm) tea.Cmd {
 			write.ExpectedEventUID, notice = f.expected, "Saved "+name
 		}
 		if err := api.PutCronJob(ctx, pid, f.uid, write); err != nil {
-			if raw, ok := cronConflictCurrent(err); ok {
-				current, readErr := decodeCronJob(raw)
+			if raw, ok := tuiclient.CronConflictCurrent(err); ok {
+				current, readErr := tuiclient.DecodeCronJob(raw)
 				if readErr == nil {
 					_, readErr = cronFormFor(current, f.workflows)
 				}

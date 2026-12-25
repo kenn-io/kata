@@ -266,13 +266,13 @@ func TestCreateOutput(t *testing.T) {
 		args     []string
 		want     string
 	}{
-		{"human", created, nil, "abc4 fix login [open]" + summary + "\n"},
-		{"quiet", created, []string{"--quiet"}, "abc4\n"},
-		{"agent", created, []string{"--agent"}, "OK create abc4\nIssue: abc4 \"fix login\"\nStatus: open\n"},
+		{"human", created, nil, "example-project#abc4 fix login [open]" + summary + "\n"},
+		{"quiet", created, []string{"--quiet"}, "example-project#abc4\n"},
+		{"agent", created, []string{"--agent"}, "OK create example-project#abc4\nIssue: example-project#abc4 \"fix login\"\nStatus: open\n"},
 		// A reused issue got no links from this call, so none are reported.
-		{"human reused", reused, nil, "abc4 fix login [open]\n"},
-		{"quiet reused", reused, []string{"--quiet"}, "abc4\n"},
-		{"agent reused", reused, []string{"--agent"}, "OK create abc4 reused=true changed=false\nIssue: abc4 \"fix login\"\nStatus: open\n"},
+		{"human reused", reused, nil, "example-project#abc4 fix login [open]\n"},
+		{"quiet reused", reused, []string{"--quiet"}, "example-project#abc4\n"},
+		{"agent reused", reused, []string{"--agent"}, "OK create example-project#abc4 reused=true changed=false\nIssue: example-project#abc4 \"fix login\"\nStatus: open\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newBoundFakeDaemon(t)
@@ -318,7 +318,7 @@ func TestCreateSendsEveryField(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newBoundFakeDaemon(t)
 			d.Respond("POST "+tc.path, fakeMutation(fakeIssue("abc4", "fix login")))
-			assert.Equal(t, "abc4 fix login [open]"+tc.echo+"\n", d.Output(append([]string{"--as", "tester", "create", "fix login"}, tc.args...)...))
+			assert.Equal(t, "example-project#abc4 fix login [open]"+tc.echo+"\n", d.Output(append([]string{"--as", "tester", "create", "fix login"}, tc.args...)...))
 			request := d.Request("POST", tc.path)
 			assert.Empty(t, request.Header.Values("Idempotency-Key"))
 			var body map[string]any
@@ -709,14 +709,14 @@ func TestCreate_LookalikeOptions(t *testing.T) {
 		"--lookalike-exclude-label", "kata-plan", "--lookalike-exclude-label", "wip",
 	}
 
-	assert.Equal(t, "abc4 fix login race [open]\nlook-alikes: example-project#aaa1 (open), example-project#bbb2 (closed: done)\n", d.Output(args...))
+	assert.Equal(t, "example-project#abc4 fix login race [open]\nlook-alikes: example-project#aaa1 (open), example-project#bbb2 (closed: done)\n", d.Output(args...))
 	var sent api.CreateIssueRequest
 	d.Request("POST", createPath).Decode(t, &sent.Body)
 	assert.Equal(t, "report", sent.Body.Lookalikes)
 	assert.Equal(t, "ignore", sent.Body.LookalikeBody)
 	assert.Equal(t, []string{"kata-plan", "wip"}, sent.Body.LookalikeExcludeLabels)
 
-	assert.Equal(t, "OK create abc4\nIssue: abc4 \"fix login race\"\nStatus: open\n"+
+	assert.Equal(t, "OK create example-project#abc4\nIssue: example-project#abc4 \"fix login race\"\nStatus: open\n"+
 		"Lookalike: example-project#aaa1 (open)\nLookalike: example-project#bbb2 (closed: done)\n", d.Output(append(args, "--agent")...))
 }
 

@@ -12,7 +12,7 @@ import (
 // APISchemaVersion is the version stamped into the daemon's OpenAPI document
 // (info.version). Bump it for breaking changes or when clients must check
 // whether the daemon supports a feature.
-const APISchemaVersion = "0.157.0"
+const APISchemaVersion = "0.158.0"
 
 // DocumentOperations returns every operation defined across the document's paths.
 func DocumentOperations(doc *huma.OpenAPI) []*huma.Operation {

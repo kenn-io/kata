@@ -135,7 +135,6 @@ func TestWaitReplyExplicitActorOverridesAuthenticatedActor(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	t.Setenv("KATA_INBOX_USER", "")
-	t.Setenv("KATA_TEAMMATE", "")
 	t.Setenv("KATA_AUTHOR", "")
 	t.Setenv("KATA_HTTP_TIMEOUT", "")
 	clitest.ResetFlags(t)

@@ -25,7 +25,6 @@ var (
 		"go.kenn.io/kata/internal/httpurl",
 		"go.kenn.io/kata/internal/lazyre",
 		"go.kenn.io/kata/internal/linkpath",
-		"go.kenn.io/kata/internal/processtree",
 		"go.kenn.io/kata/internal/projectscope",
 		"go.kenn.io/kata/internal/shellquote",
 		"go.kenn.io/kata/internal/tokenactor",
@@ -40,6 +39,7 @@ var (
 	allowedModules = []string{
 		"github.com/BurntSushi/toml",
 		"github.com/cenkalti/backoff/v7",
+		"github.com/clipperhouse/uax29/v2",
 		"github.com/doordash-oss/oapi-codegen-dd/v3",
 		"github.com/ebitengine/purego",
 		"github.com/gabriel-vasile/mimetype",

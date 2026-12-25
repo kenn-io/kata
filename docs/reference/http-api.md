@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # HTTP API schema
@@ -342,6 +342,23 @@ and the object stays intact in scoped responses and history. Automatic capture
 is a [CLI client preference](configuration.md#closing-session-transcripts), not
 daemon-side session discovery; see that reference for AgentsView compatibility.
 
+From API `0.158.0`, `GET /api/v1/audit/closes` returns the stored `transcript`
+on each close that recorded one. Supply `project_id` and optionally `issue`
+(a short ID, qualified ref in that project, or issue UID) or `session`
+(the exact, case-sensitive `session_id`). Encode `#` as `%23` in a query.
+All filters apply together. The session filter matches across agents.
+A malformed transcript is omitted and cannot match `session`.
+
+A close stays in the project that recorded it. With `issue`, the response
+includes the issue's closes from every project it has been in that the caller
+can access. With `session`, it includes the session's closes from every project
+the caller can access. Without either filter, it includes only closes recorded
+in `project_id`. If the issue now belongs to a project other than `project_id`,
+the row's `issue` field contains its current `project#short_id`.
+
+The `actor` filter selects who closed the issue. Check the daemon version
+before using these filters because older daemons can silently ignore them.
+
 Starting in API `0.52.0`, close requests accept `transcript_selection` with
 `project_id` and a required `record` flag. A recorded selection requires a
 candidate `transcript`, while an opt-out can omit it. When you supply a
@@ -573,7 +590,8 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
-| `0.157.0` | Claim the next ready issue in one request. See [Claim the next ready issue](#claim-the-next-ready-issue). |
+| `0.158.0` | Close audit rows include recorded transcripts and accept `issue` and `session` filters. |
+| `0.157.0` | Claim the next ready issue in one request. See [Claim the next ready issue](#claim-the-next-ready-issue). Federation status can also report `history_starts_at`, when a direct spoke's copy of the project's history starts. |
 | `0.156.0` | Issue edits can report open blocking cycles through newly added links in `blocking_cycles`. |
 | `0.155.0` | Filter issue references by status before applying the result limit. |
 | `0.154.0` | Filter event polls and streams by repeatable `type` and `exclude_type` prefixes. Older daemons ignore these parameters. See [Event type filters](#event-type-filters). |
@@ -765,6 +783,11 @@ estimated size of the signed reset checkpoint the root would build now and the
 capacity limit that refuses new relay enrollments and resets once exceeded. If
 the measurement fails, the project includes `relay_checkpoint_error` instead of
 the size fields, and the rest of the response is unaffected.
+
+A project pulled directly from a hub includes
+`history_starts_at`, the time the spoke's copy of the project's history starts.
+The field is absent for hubs, relay spokes, and spokes that have not pulled the
+project yet.
 
 A spoke's `last_error` is display text: each hub error response in it reads
 `code: message`. Starting with API 0.87.0, `last_hub_errors` lists those hub
@@ -1068,10 +1091,32 @@ each run.
 
 The daemon returns HTTP 409 if:
 
-- the key was already used with a different actor or options
+- the key was already used with a different actor or options, or from another
+  spoke
 - the issue claimed with the key was deleted or moved, or the caller can't
   access it
-- the project is on a spoke; send the request to its hub
+- the project is on a read-only spoke (`federated_read_only`)
+- the project is on a spoke that can't send the claim to its hub
+  (`federated_claim_next_unsupported`)
+
+A writable spoke sends its unsent changes and then the claim to its hub. It
+returns the issue after syncing the assignment, or `issue: null` if the hub has
+no ready issue. The owner is the enrollment's actor, whatever `actor` the
+request names. The spoke never picks an issue itself.
+
+After leaving the hub, a spoke can still replay the claims it sent, even with a
+different local actor. It can't replay claims made on the hub or another spoke.
+
+If the spoke gets no confirmed result, it returns one of these errors:
+
+| Status and code | `error.data` | What to do |
+| --- | --- | --- |
+| `503 federation_offline` | `sent: false` | This attempt sent no claim. Send the request again with the same `Idempotency-Key`. |
+| `504 claim_pending` | `sent: true`, `pending: true` | The hub may have assigned an issue. Repeat the request with the same `Idempotency-Key`. If you sent no key, check current assignments first. |
+
+See [Claiming the next issue from a spoke](../operations/federation.md#claiming-the-next-issue-from-a-spoke)
+for the requirements, and [Claim from a spoke](cli.md#claim-from-a-spoke) for
+retries after the spoke leaves its hub.
 
 ## Temporary assignments
 

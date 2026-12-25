@@ -16,12 +16,12 @@ import (
 // One patch of one slot, without a revision, cannot undo that or fail on it.
 func TestNotifySendsOneNarrowPatch(t *testing.T) {
 	d := newNotifyDaemon(t, notifiedIssue(`{"notify.b3Bz":{"from":"agent-b","message":"check rollout"}}`))
-	assert.Equal(t, "OK notify aaa1 to=reviewer changed=true\n",
+	assert.Equal(t, "OK notify example-project#aaa1 to=reviewer changed=true\n",
 		d.Output("--as", "agent-a", "--agent", "notify", "aaa1", "--to", " reviewer ", "--message", "review it"))
 	patch := requireSlotPatch(t, d, clitest.InboxReviewerKey, `{"from":"agent-a","message":"review it"}`)
 	assert.Equal(t, "agent-a", patch.Body.Actor)
 	assert.Nil(t, patch.Body.Guard)
-	assert.Equal(t, "notified aaa1 for reviewer\n", d.Output("notify", "aaa1", "--to", "reviewer", "--message", "review it"))
+	assert.Equal(t, "notified example-project#aaa1 for reviewer\n", d.Output("notify", "aaa1", "--to", "reviewer", "--message", "review it"))
 }
 
 // The daemon records the owner of the token as the actor. The stored sender
@@ -50,7 +50,7 @@ func TestNotifyRejectsClosedButClearIsAllowed(t *testing.T) {
 
 	for _, guard := range [][]string{nil, {"--if-from", "agent-a"}} {
 		d := newNotifyDaemon(t, closed)
-		assert.Equal(t, "cleared aaa1 for reviewer\n", d.Output(append([]string{"notify", "aaa1", "--to", "reviewer", "--clear"}, guard...)...))
+		assert.Equal(t, "cleared example-project#aaa1 for reviewer\n", d.Output(append([]string{"notify", "aaa1", "--to", "reviewer", "--clear"}, guard...)...))
 		requireSlotPatch(t, d, clitest.InboxReviewerKey, `null`)
 	}
 }

@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # Agent workflows
@@ -453,8 +453,10 @@ export KATA_TEAMMATE=teammate-1
 export KATA_INBOX_USER=coordinator/teammate-1
 ```
 
-`KATA_TEAMMATE` selects request contribution for CLI issue mutations; see
-[request contribution](../reference/http-api.md#request-contribution).
+Without an explicit teammate, issue history can show `coordinator / claude`
+or `coordinator / codex` for CLI writes. If Codex runs inside Claude Code, or
+the reverse, it shows `coordinator` alone unless you set `KATA_TEAMMATE`. This [session attribution](../reference/cli.md#session-attribution)
+never moves replies to a different inbox. Set `KATA_TEAMMATE=` to opt out.
 `KATA_INBOX_USER` only selects the exact inbox to read. It does not change the
 actor or set attribution.
 
@@ -553,9 +555,11 @@ continues excluding the issue while it has that label.
 The reminder uses the owner's ordinary inbox slot and waits if another request
 occupies it. Clear a handled reminder with `kata notify abc4 --to <owner> --clear`;
 clearing alex's request is separate. A reminder already delivered and cleared
-for the same recipient and date is not sent again. On federated projects, the
-hub generates reminders and replication delivers them; a disconnected spoke does
-not generate its own reminders.
+for the same recipient and date is not sent again. One that a reply replaced
+returns once the slot is empty. On federated projects, the hub generates
+reminders and replication delivers them; a disconnected spoke does not generate
+its own reminders. Upgrade the hub before its spokes, because an older hub never restores
+a date reminder that an upgraded spoke's reply replaced.
 
 Every follow-up replaces the issue's single shared schedule, while requests to
 other people remain. Clearing or answering an ask leaves the date in place, so
@@ -844,9 +848,11 @@ Every linked comment notifies the target's author and teammate, except that
 replies to your own comments do not notify you. Each issue has one
 `notify.<recipient>` slot per exact recipient, and later link notifications
 replace earlier ones. The inbox shows the latest kind and comment handle; its
-count, if present, is only a hint. A link replaces only an earlier link
-notification and never replaces a request (with or without a `re` comment
-pointer). When a request takes precedence, the reply still appears in `show`.
+count, if present, is only a hint. A link replaces an earlier link notification
+or an automatic reminder (a reached date, or no open blockers), and never
+replaces a request from a person or agent (with or without a `re` comment
+pointer). When a request takes precedence, the reply still appears in `show`. A
+replaced reminder returns once the slot is cleared, if it still applies.
 
 A `confirm` also notifies the issue owner, the parent owner's address for a
 child issue, and up to 8 earlier linkers of the same target, newest first. Any
@@ -858,9 +864,9 @@ An inbox slot's `re` field holds the comment UID the recipient should open. Any
 typed answer to that comment (`--reply`, `--confirm`, `--refute`, or
 `--supersede`) clears the matching slot in the same transaction on whichever
 issue it was requested, and you can post the answer on any issue in the project.
-The requester's slot on the requested issue then reports the answer, unless
-another request fills it. Either way, the answer wakes a `wait --until reply`
-there. Only slots with `re` auto-clear; ordinary human
+The requester's slot on the requested issue then reports the answer, unless a
+request from a person or agent fills it. Either way, the answer wakes a
+`wait --until reply` there. Only slots with `re` auto-clear; ordinary human
 requests still require explicit `notify --clear` after handling. To point one
 worker at a specific comment, run:
 
@@ -891,9 +897,9 @@ its first poll. Use the same actor and teammate identity as the intended
 recipient; `KATA_INBOX_USER` selects an inbox read rather than comment
 attribution. A notification already present at the first poll does not satisfy
 the wait, while a later slot replacement or clear can satisfy it. An answer to a
-request you sent with `--re` also satisfies it while another request fills your
-slot. `kata inbox` doesn't list that answer, so read the comment whose UID
-appears as `re` in the `--json` or `--agent` result. There, `kind` marks a comment reply,
+request you sent with `--re` also satisfies it while a request from a person or
+agent fills your slot. `kata inbox` doesn't list that answer, so read the comment
+whose UID appears as `re` in the `--json` or `--agent` result. There, `kind` marks a comment reply,
 `automatic` identifies a date reminder (`scheduled_on` or `deadline_on`) or a
 notice that no open blockers remain (`unblocked`), and
 `cleared=true` means the slot was emptied. Fast replies can arrive before the

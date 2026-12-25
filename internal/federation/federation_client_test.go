@@ -10,9 +10,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/db"
@@ -265,4 +267,20 @@ func TestFederationClientIngestDeclaresCommentReplyWireVersion(t *testing.T) {
 			assert.Equal(t, tc.want, gotBody.SchemaVersion)
 		})
 	}
+}
+
+func TestLongNonEnglishHubErrorStaysReadable(t *testing.T) {
+	// The body limit lands inside a character.
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, strings.Repeat("界", 2000))
+	}))
+	t.Cleanup(hub.Close)
+	client, err := NewClient(t.Context(), hub.URL, "hub-token", clientpkg.Opts{})
+	require.NoError(t, err)
+
+	_, err = client.PollProjectEvents(t.Context(), 1, 0, 1)
+
+	require.Error(t, err)
+	assert.True(t, utf8.ValidString(err.Error()))
 }
