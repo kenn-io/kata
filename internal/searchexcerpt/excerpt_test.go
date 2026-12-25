@@ -56,3 +56,11 @@ func TestExcerptSplitsQueryListsLikeSearch(t *testing.T) {
 		assert.Contains(t, Excerpt(query, body), "amber useful context")
 	}
 }
+
+func TestExcerptKeepsAccentedLettersWholeAtBothEnds(t *testing.T) {
+	// Each "é" is a letter and a combining accent, two code points.
+	accented := func(n int) string { return strings.Repeat("e\u0301", n) }
+
+	assert.Equal(t, "a"+accented(77)+" …", Excerpt("", "a"+accented(120)), "end")
+	assert.Equal(t, "… "+accented(74)+"-needle", Excerpt("needle", "x"+accented(150)+"-needle"), "start")
+}

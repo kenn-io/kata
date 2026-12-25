@@ -2318,7 +2318,7 @@ func TestSplit_DetailMutation_LandsOnDetailWhileFocusList(t *testing.T) {
 //
 // To still cover the helper's clamp logic, we drive overlayAtCorner
 // with an out-of-range anchorCol and assert the column-clamping
-// path in spliceRow keeps the panel inside the visible width. This
+// path in overlayAtCorner keeps the panel inside the visible width. This
 // is the underlying primitive overlaySuggestMenu's split-mode minCol
 // guards against (anchor too far left); together with the comment
 // in overlaySuggestMenu it documents that the M6 minCol is

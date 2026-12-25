@@ -355,6 +355,9 @@ export interface KataTaskCloseRequest {
   evidence: import('../api/generated').Evidence[]
 }
 
+/** 'already-closed': someone else closed the task first, so nothing was saved. */
+export type KataTaskCloseResult = boolean | 'already-closed'
+
 export interface KataTaskMutationResponse {
   changed: boolean
 }

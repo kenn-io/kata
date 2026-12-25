@@ -2014,6 +2014,12 @@ func (m Model) routeFormMutation(mut mutationDoneMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.reportShownError(mut.kind)
 	}
+	// A repeat close succeeds but saves nothing, so keep what was typed.
+	if m.input.kind == inputCloseForm && mut.resp != nil && !mut.resp.Changed {
+		m.input.saving = false
+		m.input.err = closeRepeatedMessage
+		return m, nil
+	}
 	if m.input.kind == inputNewIssueForm {
 		m.input = inputState{}
 		var cmd tea.Cmd
@@ -2545,6 +2551,10 @@ func dispatchFormAddComment(
 		}
 	}
 }
+
+// closeRepeatedMessage is what the close form shows when someone else closed
+// the task first. The typed text stays in the form so it can be copied out.
+const closeRepeatedMessage = "This task was already closed; nothing was saved. Copy your text, press esc, and add it as a comment if the task doesn't show it."
 
 // bodyEditConflictMessage is what the body editor shows when the daemon
 // refuses a save because the title or body changed after the editor opened.

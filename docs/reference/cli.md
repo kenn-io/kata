@@ -1338,10 +1338,10 @@ kata edit <issue-ref> \
 most one. An empty file or stdin is rejected; pass `--body ""` to clear the body.
 
 On `kata create`, `kata edit`, `kata comment`, and `kata comment edit`,
-`--body-file` and `--body-stdin` accept only UTF-8 text. In Windows PowerShell
-5.1, `>` writes UTF-16, so convert that file to UTF-8 first. Pass the converted
-file with `--body-file`, because piping it in PowerShell 5.1 replaces non-ASCII
-characters with `?`.
+`--body-file` and `--body-stdin` accept only UTF-8 text and drop a leading
+byte order mark. In Windows PowerShell 5.1, `>` writes UTF-16, so convert
+that file to UTF-8 first. Pass the converted file with `--body-file`, because
+piping it in PowerShell 5.1 replaces non-ASCII characters with `?`.
 
 Use `--expected-content-revision N` with the `content_revision` from `kata show --json`, or the `Content-Revision:` line from `kata show --agent` (omitted when an older daemon sends none), to prevent overwriting a newer title or body. Zero is valid. A stale revision rejects the entire edit; omitting the flag leaves the edit unconditional. This guard requires daemon API 0.53.0 or newer. A stale revision returns `revision_conflict` (exit 6); re-read and compare before retrying, since a previous attempt may have succeeded even if its response was lost.
 
@@ -1580,6 +1580,11 @@ kata close <ref> --done --message <text> \
 ```
 
 `kata close` removes the issue's `needs-review` label; reopening does not restore it.
+
+Closing an issue that's already closed succeeds, but saves neither the message nor
+the evidence, and `kata close` says so. Use `kata comment` to keep the message.
+With `--idempotency-key`, it fails with a conflict instead, unless it's an exact
+retry of the close that closed the issue.
 
 You can repeat `--commit`, `--pr`, `--test`, `--reviewed`, `--file`, or `--evidence` to
 record more than one item, for example when a fix landed in two pull requests.
@@ -2093,7 +2098,9 @@ doesn't restore the reminder. These requests come from `system`, keep the planni
 field and its original value in the message, and work with the same inbox and
 clear commands. Clearing a generated request acknowledges that exact field value
 for that recipient, while changing the date or recipient makes the new
-combination eligible. No reminder object or separate delivery queue is involved.
+combination eligible. A reply notice that replaces one doesn't acknowledge it, so
+it returns once the slot is cleared. No reminder object or separate delivery
+queue is involved.
 
 Normal inbox output includes every matching request and supports `--json` and
 `--agent`. With `--all`, JSON adds `all_projects: true` and a `project` field on
@@ -2195,9 +2202,9 @@ successful poll, using any existing request as the baseline. `KATA_INBOX_USER`
 selects the inbox address; otherwise, Kata uses your actor and teammate.
 
 The wait also returns when someone answers a request you sent on that issue with
-`notify --re` while another request fills your slot. The other request stays in
-your inbox, and `kata inbox` doesn't list the answer. Upgrade the daemon that
-saves the reply too; an older one doesn't record the answer for the wait.
+`notify --re` while a request from a person or agent fills your slot. That
+request stays in your inbox, and `kata inbox` doesn't list the answer. Upgrade
+the daemon that saves the reply too; an older one doesn't record the answer for the wait.
 
 When `reason` is `reply`, `--json` and `--agent` output say what woke the wait:
 

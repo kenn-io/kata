@@ -9,9 +9,20 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
-- Keep a task description you're typing in the browser when Kata restarts or your
-  sign-in renews. If you have to sign in again, it comes back only for the same
-  account, and not with a shared token or on a remote daemon. Unposted comments and
+- Know when your completion note wasn't saved. If someone else closed the task
+  first, `kata close` now says the message and evidence weren't saved and how to
+  keep the message as a comment. The **V** form in `kata tui` stays open with your
+  text so you can copy it.
+- Keep your completion note on screen when someone else closes the task first.
+  Kata says the task was already completed, so you can copy the note into a
+  comment. It used to close the form and save the note nowhere.
+- Keep the note in the **Complete task** form when you close the form, switch
+  tasks, or reload the tab. It's there when you choose **Complete…** on that task
+  again, and completing the task clears it. **Cancel** used to discard it.
+- Keep a task description, comment, title edit, completion note, or new task you're
+  typing in the browser when Kata restarts or your sign-in renews. You still save
+  it yourself. If you have to sign in again, it comes back for the same account or
+  with the server's shared token, but not on a remote daemon. Unposted comments and
   unsaved descriptions from earlier releases don't carry over.
 - When you close an issue as a duplicate or superseded, or preview that close,
   `kata close` names each issue left with no open blocker while the replacement

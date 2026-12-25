@@ -203,10 +203,6 @@ export function loadLoginID(storage: Storage = sessionStorage): string | undefin
 
 export function clearSessionCredentials(storage: Storage = sessionStorage): void {
   storage.removeItem(sessionStorageKey)
-  for (let index = storage.length - 1; index >= 0; index--) {
-    const key = storage.key(index)
-    if (key?.startsWith('kata.web.first-task.')) storage.removeItem(key)
-  }
 }
 
 const newLoginID = () => crypto.getRandomValues(new Uint32Array(4)).join()

@@ -66,6 +66,22 @@ func TestResolveBody(t *testing.T) {
 			want: "from `stdin`",
 		},
 		{
+			name: "file with a UTF-8 byte order mark",
+			setup: func(t *testing.T) (cli.BodySources, io.Reader) {
+				path := t.TempDir() + "/b.md"
+				clitest.WriteStringFile(t, path, "\ufeff# Heading\n")
+				return cli.BodySources{File: path, FileSet: true}, nil
+			},
+			want: "# Heading",
+		},
+		{
+			name: "stdin with a UTF-8 byte order mark",
+			setup: func(*testing.T) (cli.BodySources, io.Reader) {
+				return cli.BodySources{Stdin: true}, bytes.NewBufferString("\ufeff# Heading\n")
+			},
+			want: "# Heading",
+		},
+		{
 			name: "UTF-16 file",
 			setup: func(t *testing.T) (cli.BodySources, io.Reader) {
 				path := t.TempDir() + "/notes.md"

@@ -10,8 +10,10 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf8"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"go.kenn.io/kit/textcut"
 
 	katadocs "go.kenn.io/kata/docs"
 )
@@ -158,11 +160,9 @@ func docExcerpt(content, lower string, terms []string) string {
 		}
 	}
 	// Lowercasing can change byte lengths, so map the offset through runes.
-	runes := []rune(content)
-	position := min(len([]rune(lower[:start])), len(runes))
-	from := max(0, position-docExcerptRunes/3)
-	to := min(len(runes), from+docExcerptRunes)
-	return strings.Join(strings.Fields(string(runes[from:to])), " ")
+	position := utf8.RuneCountInString(lower[:start])
+	head := len(textcut.PrefixRunes(content, max(0, position-docExcerptRunes/3)))
+	return strings.Join(strings.Fields(textcut.PrefixRunes(content[head:], docExcerptRunes)), " ")
 }
 
 // loadDocSections splits each page at its level 1-3 headings, skipping

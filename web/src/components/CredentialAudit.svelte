@@ -9,6 +9,7 @@
     Checkbox,
     Chip,
     CopyCommand,
+    Disclosure,
     Notice,
     SearchInput,
     SelectDropdown,
@@ -29,6 +30,7 @@
   } from '../lib/api/generated'
   import type { MutationContext, MutationResult } from '../lib/mutations/controller'
   import { formatDay } from '../lib/kata/dates'
+  import SlashWrap from './SlashWrap.svelte'
 
   type StateFilter = 'all' | TokenOut['state']
   type ScopeFilter = 'all' | 'scoped' | 'unscoped'
@@ -80,7 +82,7 @@
   const restartWaitMs = 120_000
   // Stalled means Kata didn't come back in time; Refresh or a page reload leaves it.
   let switchStep = $state<'idle' | 'confirming' | 'restarting' | 'stalled'>('idle')
-  let switchError = $state<string>()
+  let switchError = $state<{ message: string; details?: string | undefined }>()
   // A failed credential load while Kata restarts repeats what the switch status says.
   let serverAway = $derived(switchStep === 'restarting' || switchStep === 'stalled')
   let page: AbortController | undefined
@@ -116,8 +118,13 @@
     }
     if (signal.aborted || !response || response.status === 200) return
     clearTimeout(timer)
-    const failure = response.data as { error?: { message?: string } } | undefined
-    switchError = failure?.error?.message || "Couldn't switch. Try again."
+    const failure = response.data as
+      | { error?: { message?: string; data?: { details?: string } } }
+      | undefined
+    switchError = {
+      message: failure?.error?.message || "Couldn't switch. Try again.",
+      details: failure?.error?.data?.details,
+    }
     switchStep = 'idle'
   }
 
@@ -340,7 +347,12 @@
       {/if}
     {/if}
     {#if switchError}
-      <Notice variant="inline" live tone="error" icon={errorIcon} message={switchError} />
+      <Notice variant="inline" live tone="error" icon={errorIcon} message={switchError.message} />
+      {#if switchError.details}
+        <Disclosure variant="plain" title="Details" class="switch-details">
+          <p><SlashWrap text={switchError.details} /></p>
+        </Disclosure>
+      {/if}
     {/if}
     {#if issuedToken}
       <Notice variant="inline" icon={infoIcon}>
@@ -481,6 +493,18 @@
 
   .switch-confirm .switch-actions {
     margin-top: var(--space-1);
+  }
+
+  .credential-audit :global(.switch-details) {
+    margin-inline-start: 6px;
+  }
+
+  .credential-audit :global(.switch-details p) {
+    margin: 0;
+    color: var(--text-secondary);
+    font-size: var(--font-size-xs);
+    line-height: 1.45;
+    overflow-wrap: anywhere;
   }
 
   .token-secret {
