@@ -1,4 +1,4 @@
-package dbtest
+package importtest
 
 import (
 	"encoding/json/v2"
@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
 )
 
 // checkImportStatusCloseClearsAssignmentExpiry models the status-only update
@@ -59,7 +60,7 @@ func checkImportStatusCloseClearsAssignmentExpiry(t *testing.T, store db.Storage
 	require.Equal(t, "closed", closed.Status)
 	require.Equal(t, new("worker"), closed.Owner)
 	require.Nil(t, closed.AssignmentExpiresOn)
-	folded, err := FoldProjectIssues(ctx, store, project.ID)
+	folded, err := dbtest.FoldProjectIssues(ctx, store, project.ID)
 	require.NoError(t, err)
 	replayed := folded.Issues[closed.UID]
 	require.Equal(t, closed.Status, replayed.Status)

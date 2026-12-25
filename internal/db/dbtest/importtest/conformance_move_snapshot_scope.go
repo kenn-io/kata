@@ -1,4 +1,4 @@
-package dbtest
+package importtest
 
 import (
 	"context"

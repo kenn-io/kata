@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/db/dbtest/crontest"
 	"go.kenn.io/kata/internal/db/dbtest/externaltest"
 	"go.kenn.io/kata/internal/db/dbtest/federationtest"
+	"go.kenn.io/kata/internal/db/dbtest/importtest"
 	"go.kenn.io/kata/internal/db/dbtest/relaytest"
 	"go.kenn.io/kata/internal/db/pgstore"
 )
@@ -94,7 +95,7 @@ func TestImplementedStorageMethodsHaveConformanceCoverage(t *testing.T) {
 	methods, err := CollectStorageMethodInventory("../../storage.go")
 	require.NoError(t, err)
 
-	covered := dbtest.CoveredStorageMethods(pgstore.ExpectedConformanceFailures(), crontest.Scenarios, externaltest.Scenarios, federationtest.Scenarios, relaytest.Scenarios)
+	covered := dbtest.CoveredStorageMethods(pgstore.ExpectedConformanceFailures(), crontest.Scenarios, externaltest.Scenarios, federationtest.Scenarios, importtest.Scenarios, relaytest.Scenarios)
 	declared := make(map[string]struct{}, len(methods))
 	for _, method := range methods {
 		declared[method.Name] = struct{}{}
