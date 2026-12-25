@@ -1,4 +1,6 @@
-package setupcmd
+// Package doctorcmd is the doctor command, which checks the configuration, the
+// agents and the daemon.
+package doctorcmd
 
 import (
 	"context"
@@ -9,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/setupcmd"
 	"go.kenn.io/kata/internal/diagnostics"
 	"go.kenn.io/kata/internal/textsafe"
 )
@@ -44,7 +47,7 @@ func NewDoctorCmd() *cobra.Command {
 func collectDoctor(ctx context.Context) diagnostics.Report {
 	s := &doctorState{}
 	s.localChecks(ctx)
-	s.agentChecks(ctx)
+	s.checks = append(s.checks, setupcmd.AgentChecks(ctx, s.workspace)...)
 	s.daemonChecks(ctx)
 	return diagnostics.NewReport(s.checks)
 }

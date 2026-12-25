@@ -1,4 +1,4 @@
-package setupcmd
+package guidecmd
 
 import (
 	"bytes"
@@ -89,7 +89,7 @@ The managed contract format stays static.
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if cli.CurrentOutputMode() == cli.OutputContract {
-				_, err := fmt.Fprint(cmd.OutOrStdout(), agentContractText)
+				_, err := fmt.Fprint(cmd.OutOrStdout(), agentguide.Contract)
 				return err
 			}
 			full := agentguide.Quickstart() + optionalSetupText

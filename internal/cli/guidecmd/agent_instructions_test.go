@@ -1,4 +1,4 @@
-package setupcmd
+package guidecmd
 
 import (
 	"encoding/json"
@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/kit/atomicfile"
 	"gopkg.in/yaml.v3"
 
+	"go.kenn.io/kata/internal/agentguide"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 )
@@ -205,7 +206,7 @@ func TestAgentInstructionsMuseLifecycle(t *testing.T) {
 	require.NotContains(t, out, "secret-must-not-appear")
 	for _, a := range report.Artifacts {
 		if filepath.Base(a.Path) != "skill.yaml" {
-			require.Contains(t, a.Content, agentContractText)
+			require.Contains(t, a.Content, agentguide.Contract)
 		}
 		require.True(t, a.Changed)
 	}
@@ -434,7 +435,7 @@ func TestAgentInstructionsUsageAndQuickstartHelp(t *testing.T) {
 	// Setup must never change the native briefing bytes.
 	out, stderr, err = clitest.ExecuteAgentHook(t, unreadableHookInput{}, "quickstart", "--format", "contract")
 	require.NoError(t, err, stderr)
-	require.Equal(t, agentContractText, out)
+	require.Equal(t, agentguide.Contract, out)
 }
 
 // Editors and checkouts may strip the final newline or convert line endings.
@@ -1163,3 +1164,7 @@ func TestAgentInstructionsLegacySpellingIsNotMigratedOntoItself(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(data), "BEGIN KATA HOOKLESS MUSE")
 }
+
+type unreadableHookInput struct{}
+
+func (unreadableHookInput) Read([]byte) (int, error) { panic("stdin must not be read") }
