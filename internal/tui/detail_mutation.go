@@ -8,6 +8,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // handleMutationKey dispatches the mutation bindings. Close/reopen and
@@ -195,7 +196,7 @@ var successTemplates = map[string]struct{ success, failure string }{
 // carry it (the daemon's mutation envelope embeds the issue, but the
 // test fakes don't always populate that — and dm.issue is
 // authoritative).
-func mutationSuccessText(m mutationDoneMsg, iss *Issue) string {
+func mutationSuccessText(m mutationDoneMsg, iss *tuiclient.Issue) string {
 	ref := ""
 	if iss != nil {
 		ref = iss.ShortID
@@ -233,7 +234,7 @@ func (dm detailModel) dispatchClose(api detailAPI) tea.Cmd {
 	}
 	pid, ref, actor, gen := dm.scopePID, dm.issue.ShortID, dm.actor, dm.gen
 	return func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		resp, err := api.Close(ctx, pid, ref, actor)
 		return mutationDoneMsg{
@@ -251,10 +252,10 @@ func (dm detailModel) dispatchLabel(
 	}
 	pid, ref, actor, gen := dm.scopePID, dm.issue.ShortID, dm.actor, dm.gen
 	return func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		var (
-			resp *MutationResp
+			resp *tuiclient.MutationResp
 			err  error
 			kind string
 		)
@@ -283,7 +284,7 @@ func (dm detailModel) dispatchAssign(api detailAPI, owner string) tea.Cmd {
 		kind = "owner.clear"
 	}
 	return func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		resp, err := api.Assign(ctx, pid, ref, owner, actor)
 		return mutationDoneMsg{
@@ -307,7 +308,7 @@ func (dm detailModel) dispatchTimedAssignment(api detailAPI, value string) tea.C
 	}
 	pid, ref, actor, gen := dm.scopePID, dm.issue.ShortID, dm.actor, dm.gen
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), claimTimedAssignmentTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), tuiclient.ClaimTimedAssignmentTimeout)
 		defer cancel()
 		resp, err := api.ClaimTimedAssignment(ctx, pid, ref, actor, timeout)
 		return mutationDoneMsg{
@@ -339,10 +340,10 @@ func (dm detailModel) dispatchLink(
 	}
 	// A non-zero replaceRevision is a parent swap the user confirmed.
 	// The typed issue is the blocker of the open one, not the other way round.
-	body := LinkBody{Type: linkType, ToRef: toRef, Incoming: linkType == "blocks",
+	body := tuiclient.LinkBody{Type: linkType, ToRef: toRef, Incoming: linkType == "blocks",
 		Replace: replaceRevision != 0, IfMatchRevision: replaceRevision}
 	return func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		resp, err := api.AddLink(ctx, pid, ref, body, actor)
 		return mutationDoneMsg{
@@ -353,7 +354,7 @@ func (dm detailModel) dispatchLink(
 
 // changesParent reports whether typed names something other than the current
 // parent. A bare "#" names nothing.
-func changesParent(childProject string, parent *IssueRef, typed string) bool {
+func changesParent(childProject string, parent *tuiclient.IssueRef, typed string) bool {
 	if parent == nil {
 		return false
 	}
@@ -363,7 +364,7 @@ func changesParent(childProject string, parent *IssueRef, typed string) bool {
 
 // parentRefFrom names parent as a ref typed on child resolves it: a bare
 // short ID means child's project, so a parent elsewhere stays qualified.
-func parentRefFrom(childProject string, parent *IssueRef) string {
+func parentRefFrom(childProject string, parent *tuiclient.IssueRef) string {
 	parentProject, _, _ := strings.Cut(parent.QualifiedID, "#")
 	if parentProject == childProject {
 		return parent.ShortID
@@ -397,7 +398,7 @@ func (dm detailModel) dispatchSetPriority(
 	}
 	pid, ref, actor, gen := dm.scopePID, dm.issue.ShortID, dm.actor, dm.gen
 	return func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		resp, err := api.SetPriority(ctx, pid, ref, priority, actor)
 		return mutationDoneMsg{

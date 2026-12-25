@@ -1,4 +1,4 @@
-package tui
+package tuiclient
 
 import (
 	"encoding/json/v2"

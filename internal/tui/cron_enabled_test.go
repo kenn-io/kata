@@ -14,6 +14,7 @@ import (
 	kataapi "go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -23,17 +24,17 @@ type enabledCall struct {
 }
 type cronEnabledTestAPI struct {
 	*cronWriteTestAPI
-	parent                cronParent
+	parent                tuiclient.CronParent
 	parentErr, errorWrite error
 	passover              *db.CronPassoverState
 	enabledCalls          []enabledCall
 	mutationDeadline      time.Time
 }
 
-func (a *cronEnabledTestAPI) ShowCronJob(context.Context, int64, string) (CronJobRead, error) {
-	return CronJobRead{Job: a.shown, Passover: a.passover}, a.showErr
+func (a *cronEnabledTestAPI) ShowCronJob(context.Context, int64, string) (tuiclient.CronJobRead, error) {
+	return tuiclient.CronJobRead{Job: a.shown, Passover: a.passover}, a.showErr
 }
-func (a *cronEnabledTestAPI) readCronParent(context.Context, int64, string) (cronParent, error) {
+func (a *cronEnabledTestAPI) ReadCronParent(context.Context, int64, string) (tuiclient.CronParent, error) {
 	return a.parent, a.parentErr
 }
 func (a *cronEnabledTestAPI) CronJobEnabled(ctx context.Context, _ int64, id, expected, actor string, enabled, discard bool) (db.CronJob, error) {
@@ -50,7 +51,7 @@ func enabledFixture(t *testing.T, record db.CronJob) (Model, *cronEnabledTestAPI
 	var wire generated.CronJob
 	require.NoError(t, json.Unmarshal(raw, &wire))
 	m.cron.data.jobs = []generated.CronJob{wire}
-	m.cron.data.project.controls = []string{"job_pause"}
+	m.cron.data.project.Controls = []string{"job_pause"}
 	api := &cronEnabledTestAPI{cronWriteTestAPI: base}
 	m.api = api
 	m.list.actor = "operator"
@@ -72,7 +73,7 @@ func pausedNative() db.CronJob {
 }
 func withEnabledBacklog(api *cronEnabledTestAPI) {
 	anchor := time.Now().UTC().Add(-5 * time.Minute)
-	api.parent = cronParent{open: true, progress: map[string]cron.RecurringProgress{api.shown.UID: {Version: 1, Anchor: anchor, Through: anchor}}}
+	api.parent = tuiclient.CronParent{Open: true, Progress: map[string]cron.RecurringProgress{api.shown.UID: {Version: 1, Anchor: anchor, Through: anchor}}}
 }
 
 func TestCronPauseWritesSelectedRevision(t *testing.T) {
@@ -100,7 +101,7 @@ func TestCronResumeConfirmation(t *testing.T) {
 			t.Run(string(key)+"/"+fence, func(t *testing.T) {
 				m, api := enabledFixture(t, pausedNative())
 				withEnabledBacklog(api)
-				m.cron.data.project.controls = []string{"job_pause", "resume_discard_missed"}
+				m.cron.data.project.Controls = []string{"job_pause", "resume_discard_missed"}
 				m, lookup := press(m, keyRune('p'))
 				m, cmd := deliverEnabled(t, m, lookup)
 				require.Nil(t, cmd)
@@ -175,9 +176,9 @@ func TestCronResumeLookupFences(t *testing.T) {
 			case "count-error":
 				api.parentErr = errors.New("count unavailable")
 			case "missing-progress":
-				api.parent.progress = nil
+				api.parent.Progress = nil
 			case "closed-parent":
-				api.parent.open = false
+				api.parent.Open = false
 			case "read-only":
 				m.issueScoped = true
 				m.scopedWritable = false
@@ -253,8 +254,8 @@ func TestCronEnabledWriteErrorRefreshes(t *testing.T) {
 		name, want string
 		err        error
 	}{
-		{"conflict", "Could not change the job: cron_conflict: changed", &APIError{Status: http.StatusConflict, Code: "cron_conflict", Message: "changed"}},
-		{"server error", "The job may have changed", &APIError{Status: http.StatusBadGateway, Code: "upstream", Message: "lost"}},
+		{"conflict", "Could not change the job: cron_conflict: changed", &tuiclient.APIError{Status: http.StatusConflict, Code: "cron_conflict", Message: "changed"}},
+		{"server error", "The job may have changed", &tuiclient.APIError{Status: http.StatusBadGateway, Code: "upstream", Message: "lost"}},
 		{"no response", "The job may have changed", errors.New("connection reset")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -325,7 +326,7 @@ func TestCronPauseRejectsChangedSelection(t *testing.T) {
 // sends a request nor appears in the key help.
 func TestCronPauseNeedsJobPauseControl(t *testing.T) {
 	m, api := enabledFixture(t, executeRecord(`{}`))
-	m.cron.data.project.controls = nil
+	m.cron.data.project.Controls = nil
 	m, cmd := press(m, keyRune('p'))
 	require.Nil(t, cmd)
 	require.Nil(t, m.cron.action)

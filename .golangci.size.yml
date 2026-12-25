@@ -25,4 +25,4 @@ linters:
               - go.kenn.io/kata/internal/db/dbtest=41200
               - go.kenn.io/kata/internal/db/pgstore=44000
               - go.kenn.io/kata/internal/db/sqlitestore=50000
-              - go.kenn.io/kata/internal/tui=87000
+              - go.kenn.io/kata/internal/tui=81500

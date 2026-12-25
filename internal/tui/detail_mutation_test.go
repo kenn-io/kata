@@ -7,13 +7,14 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // dmFixture seeds a minimal detailModel suitable for mutation tests:
 // a single issue and a known scope/actor so the asserts are direct.
 // No comments/events/links; the mutation paths don't touch those.
 func dmFixture() detailModel {
-	iss := Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Title: "fix bug", Status: "open"}
+	iss := tuiclient.Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Title: "fix bug", Status: "open"}
 	return detailModel{issue: &iss, scopePID: 7, actor: "tester"}
 }
 
@@ -23,7 +24,7 @@ func dmFixture() detailModel {
 func setupMutationTest(t *testing.T) (*fakeDetailAPI, detailModel, keymap) {
 	t.Helper()
 	api := &fakeDetailAPI{
-		mutationResult: &MutationResp{Issue: &Issue{UID: "01TEST-42aa", ShortID: "42aa"}},
+		mutationResult: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-42aa", ShortID: "42aa"}},
 	}
 	return api, dmFixture(), newKeymap()
 }
@@ -320,7 +321,7 @@ func TestDetail_AddLink_EmptyTrimmedFails(t *testing.T) {
 // error's Code/Message.
 func TestDetail_MutationError_SurfacesStatus(t *testing.T) {
 	api := &fakeDetailAPI{
-		mutationErr: &APIError{Code: "validation_error", Message: "bad label"},
+		mutationErr: &tuiclient.APIError{Code: "validation_error", Message: "bad label"},
 	}
 	km := newKeymap()
 	dm := dmFixture()
@@ -359,7 +360,7 @@ func TestDetail_MutationError_PlainError(t *testing.T) {
 // call landed by inspecting api.lastGetIssue after running the batch.
 func TestDetail_MutationSuccess_DispatchesRefetch(t *testing.T) {
 	api, dm, km := setupMutationTest(t)
-	api.getIssueResult = &Issue{UID: "01TEST-42aa", ShortID: "42aa", Status: "closed"}
+	api.getIssueResult = &tuiclient.Issue{UID: "01TEST-42aa", ShortID: "42aa", Status: "closed"}
 
 	out, cmd := dm.Update(runeKey('x'), km, api)
 	if cmd == nil {
@@ -388,7 +389,7 @@ func TestDetail_QuitGate_RoutesToBuffer(t *testing.T) {
 	m := initialModel(Options{})
 	m.scope = scope{projectID: 7}
 	m.list.loading = false
-	iss := Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Title: "fix bug", Status: "open"}
+	iss := tuiclient.Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Title: "fix bug", Status: "open"}
 	m.detail.issue = &iss
 	m.detail.scopePID = 7
 	m.detail.actor = "tester"

@@ -1,4 +1,4 @@
-package tui
+package tuiclient
 
 import (
 	"context"
@@ -22,26 +22,11 @@ import (
 // any file that is not tiny.
 const attachmentTransferTimeout = 75 * time.Minute
 
-// attachmentAPI is the optional client surface behind the Attachments section.
-// Paths are local filesystem paths: the transfer streams between the file and
-// the daemon without holding the content in memory.
-type attachmentAPI interface {
-	// UploadAttachment sends the file at path as an attachment named after its
-	// base name.
-	UploadAttachment(ctx context.Context, projectID int64, ref, actor, path string) (*MutationResp, error)
-	// SaveAttachment writes the attachment's content to dest, which must not
-	// exist. size is the byte count the issue's reference records.
-	SaveAttachment(ctx context.Context, projectID int64, ref, attachmentID string, size int64, dest string) error
-	// UnlinkAttachment clears the issue's reference to the attachment, guarded
-	// by If-Match on the revision the caller read.
-	UnlinkAttachment(ctx context.Context, projectID int64, ref, attachmentID, actor string, ifMatchRevision int64) (*MutationResp, error)
-}
-
 // transferClient is the daemon client without its overall request timeout: a
 // large body outlives the TUI's 5s default. It shares the transport, so the
 // target and credential are the ones the TUI already uses.
 func (c *Client) transferClient() (*http.Client, error) {
-	hc := c.httpClient()
+	hc := c.HTTPClient()
 	if hc == nil {
 		return nil, errors.New("daemon client is not initialized")
 	}
@@ -63,7 +48,7 @@ func (c *Client) doTransfer(ctx context.Context, hc *http.Client, req *http.Requ
 	if urlErr, ok := errors.AsType[*url.Error](err); ok {
 		err = urlErr.Err
 	}
-	if _, profileTransport := hc.Transport.(localProfileTransport); profileTransport {
+	if _, profileTransport := hc.Transport.(selfRecoveringTransport); profileTransport {
 		return nil, fmt.Errorf("%s %s: %w", req.Method, req.URL.Path, err)
 	}
 	bare := req.Clone(ctx)
@@ -72,41 +57,41 @@ func (c *Client) doTransfer(ctx context.Context, hc *http.Client, req *http.Requ
 }
 
 func (c *Client) attachmentsURL(projectID int64, ref string) string {
-	return fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/attachments", c.base, projectID, url.PathEscape(ref))
+	return fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/attachments", c.BaseURL, projectID, url.PathEscape(ref))
 }
 
 // UploadAttachment streams the file to the daemon with its Content-Length set.
 func (c *Client) UploadAttachment(ctx context.Context, projectID int64, ref, actor, path string) (*MutationResp, error) {
-	// Every check before the request goes out is a mutationPreflightError: a
+	// Every check before the request goes out is a MutationPreflightError: a
 	// local failure sends nothing, so the undo history stays.
 	// Stat before opening: opening a FIFO blocks until a writer appears.
 	if info, err := os.Stat(path); err != nil {
-		return nil, &mutationPreflightError{err}
+		return nil, &MutationPreflightError{err}
 	} else if !info.Mode().IsRegular() {
-		return nil, &mutationPreflightError{fmt.Errorf("%s is not a regular file", path)}
+		return nil, &MutationPreflightError{fmt.Errorf("%s is not a regular file", path)}
 	}
 	file, err := os.Open(path) //nolint:gosec // The operator selects the source file.
 	if err != nil {
-		return nil, &mutationPreflightError{err}
+		return nil, &MutationPreflightError{err}
 	}
 	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
-		return nil, &mutationPreflightError{err}
+		return nil, &MutationPreflightError{err}
 	}
 	if !info.Mode().IsRegular() {
-		return nil, &mutationPreflightError{fmt.Errorf("%s is not a regular file", path)}
+		return nil, &MutationPreflightError{fmt.Errorf("%s is not a regular file", path)}
 	}
 	hc, err := c.transferClient()
 	if err != nil {
-		return nil, &mutationPreflightError{err}
+		return nil, &MutationPreflightError{err}
 	}
 	ctx, cancel := context.WithTimeout(ctx, attachmentTransferTimeout)
 	defer cancel()
 	query := url.Values{"name": {filepath.Base(path)}, "actor": {actor}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.attachmentsURL(projectID, ref)+"?"+query.Encode(), file)
 	if err != nil {
-		return nil, &mutationPreflightError{err}
+		return nil, &MutationPreflightError{err}
 	}
 	req.ContentLength = info.Size()
 	req.Header.Set("Content-Type", "application/octet-stream")
@@ -187,7 +172,7 @@ func (c *Client) SaveAttachment(ctx context.Context, projectID int64, ref, attac
 // request guarded by If-Match. A stale revision comes back as a 412 *APIError
 // and changes nothing.
 func (c *Client) UnlinkAttachment(ctx context.Context, projectID int64, ref, attachmentID, actor string, ifMatchRevision int64) (*MutationResp, error) {
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}

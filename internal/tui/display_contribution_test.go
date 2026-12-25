@@ -8,10 +8,11 @@ import (
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 func TestCommentDisplayContribution(t *testing.T) {
-	var comment CommentEntry
+	var comment tuiclient.CommentEntry
 	require.NoError(t, json.Unmarshal([]byte(`{"author":"actor","teammate":"route","attributed_teammate":"writer","body":"Hello"}`), &comment))
 	require.Equal(t, "actor / writer", commentAttribution(comment))
 }
@@ -20,13 +21,13 @@ func TestDisplayContributionRendering(t *testing.T) {
 	defer snapshotInit(t)()
 	when := time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)
 	renderNow = func() time.Time { return when.Add(time.Hour) }
-	issue := Issue{UID: "01EXAMPLE", ShortID: "abcd", Title: "Review display contribution", Status: "open", Author: "coordinator", Body: "Read the original contributor after edits and refreshes."}
-	comments := []CommentEntry{
+	issue := tuiclient.Issue{UID: "01EXAMPLE", ShortID: "abcd", Title: "Review display contribution", Status: "open", Author: "coordinator", Body: "Read the original contributor after edits and refreshes."}
+	comments := []tuiclient.CommentEntry{
 		{ID: 1, UID: "comment-1", Handle: "c:000001", Author: "coordinator", Teammate: "route", AttributedTeammate: new("writer"), Body: "Revised evidence from the original contributor.", CreatedAt: when, EditedAt: new(when.Add(time.Minute))},
 		{ID: 2, UID: "comment-2", Handle: "c:000002", Author: "reviewer", Teammate: "legacy", Body: "Legacy explicit teammate remains readable.", CreatedAt: when},
 		{ID: 3, UID: "comment-3", Handle: "c:000003", Author: "coordinator", Teammate: "route", AttributedTeammate: new(""), Body: "Empty display has no contributor suffix.", CreatedAt: when},
 	}
-	events := []EventLogEntry{
+	events := []tuiclient.EventLogEntry{
 		{ID: 1, Type: "issue.created", Actor: "coordinator", AttributedTeammate: "planner", CreatedAt: when},
 		{ID: 2, Type: "issue.commented", Actor: "coordinator", AttributedTeammate: "writer", CreatedAt: when},
 		{ID: 3, Type: "issue.comment_edited", Actor: "editor", AttributedTeammate: "editor", CreatedAt: when},

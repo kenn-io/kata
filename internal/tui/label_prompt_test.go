@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // labelPromptFixture builds a Model with an open label prompt and a
@@ -25,10 +26,10 @@ func labelPromptFixture() Model {
 	}
 	m.detail.scopePID = pid
 	m.detail.gen = 1
-	m.detail.issue = &Issue{ProjectID: pid, UID: "01TEST-42aa", ShortID: "42aa", Status: "open"}
+	m.detail.issue = &tuiclient.Issue{ProjectID: pid, UID: "01TEST-42aa", ShortID: "42aa", Status: "open"}
 	m.projectLabels.byProject[pid] = labelCacheEntry{
 		pid: pid, gen: 1,
-		labels: []LabelCount{
+		labels: []tuiclient.LabelCount{
 			{Label: "alpha", Count: 5},
 			{Label: "beta", Count: 3},
 			{Label: "gamma", Count: 1},
@@ -186,7 +187,7 @@ func TestSuggestMenu_BodyKeepsFullHeight_AndChromeStaysAtBottom(t *testing.T) {
 	defer snapshotInit(t)()
 	m := labelPromptFixture()
 	dm := m.detail
-	dm.comments = []CommentEntry{
+	dm.comments = []tuiclient.CommentEntry{
 		{ID: 1, Author: "a", Body: "x"},
 		{ID: 2, Author: "b", Body: "y"},
 		{ID: 3, Author: "c", Body: "z"},
@@ -226,7 +227,7 @@ func indexOf(lines []string, prefix string) int {
 func TestLabelPrompt_ShorterMenuHighlightsTabCompletion(t *testing.T) {
 	applyColorMode(colorDark, true)
 	defer applyDefaultColorMode()
-	labels := []LabelCount{{Label: "apple"}, {Label: "apricot"}, {Label: "berry"}, {Label: "pear"}}
+	labels := []tuiclient.LabelCount{{Label: "apple"}, {Label: "apricot"}, {Label: "berry"}, {Label: "pear"}}
 
 	for _, tc := range []struct {
 		name string
@@ -282,13 +283,13 @@ func TestLabelPrompt_EnterAppliesArrowedSuggestion(t *testing.T) {
 			},
 			want: `POST /api/v1/projects/7/issues/42aa/labels {"actor":"","label":"al"}`},
 		{name: "add after labels reorder", kind: inputLabelPrompt,
-			msgs: []tea.Msg{down, labelsFetchedMsg{pid: 7, gen: 1, labels: []LabelCount{
+			msgs: []tea.Msg{down, labelsFetchedMsg{pid: 7, gen: 1, labels: []tuiclient.LabelCount{
 				{Label: "gamma", Count: 9}, {Label: "alpha", Count: 5}, {Label: "beta", Count: 3},
 			}}},
 			row:  2,
 			want: `POST /api/v1/projects/7/issues/42aa/labels {"actor":"","label":"beta"}`},
 		{name: "remove after task gains a label", kind: inputRemoveLabelPrompt,
-			msgs: []tea.Msg{down, detailFetchedMsg{gen: 1, issue: &Issue{
+			msgs: []tea.Msg{down, detailFetchedMsg{gen: 1, issue: &tuiclient.Issue{
 				ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Status: "open",
 				Labels: []string{"aaa", "alpha", "beta"},
 			}}},
@@ -340,11 +341,11 @@ func TestLabelPrompt_EnterAppliesArrowedSuggestion(t *testing.T) {
 // leaves the list, Enter sends nothing and the prompt stays open.
 func TestLabelPrompt_EnterRefusesVanishedPick(t *testing.T) {
 	down := tea.KeyPressMsg{Code: tea.KeyDown}
-	listed := func(labels ...LabelCount) tea.Msg {
+	listed := func(labels ...tuiclient.LabelCount) tea.Msg {
 		return labelsFetchedMsg{pid: 7, gen: 1, labels: labels}
 	}
 	attached := func(labels ...string) tea.Msg {
-		return detailFetchedMsg{gen: 1, issue: &Issue{
+		return detailFetchedMsg{gen: 1, issue: &tuiclient.Issue{
 			ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Status: "open",
 			Labels: labels,
 		}}
@@ -355,7 +356,7 @@ func TestLabelPrompt_EnterRefusesVanishedPick(t *testing.T) {
 		msgs []tea.Msg
 	}{
 		{name: "add, label gone", kind: inputLabelPrompt, msgs: []tea.Msg{
-			tea.PasteMsg{Content: "b"}, down, listed(LabelCount{Label: "bravo", Count: 1}),
+			tea.PasteMsg{Content: "b"}, down, listed(tuiclient.LabelCount{Label: "bravo", Count: 1}),
 		}},
 		{name: "add, empty refresh", kind: inputLabelPrompt, msgs: []tea.Msg{down, listed()}},
 		{name: "add, failed refresh", kind: inputLabelPrompt, msgs: []tea.Msg{

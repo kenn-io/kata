@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
 	"go.kenn.io/kata/internal/textsafe"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // viewChrome carries the cross-cutting render inputs that lm.View
@@ -239,7 +240,7 @@ func titleBarInnerWidth(width int) int {
 // SSE state and the actor used to live here in M1; both are gone
 // (SSE surfaces as a flash on the info line when degraded; actor
 // stays in lm.actor for mutation dispatch but isn't surfaced).
-func renderStatsLine(width int, c issueCounts, f ListFilter, input inputState, note string) string {
+func renderStatsLine(width int, c issueCounts, f tuiclient.ListFilter, input inputState, note string) string {
 	left := "/ search"
 	if f.Search != "" {
 		left = "/" + sanitizeForLine(f.Search)
@@ -729,7 +730,7 @@ func renderToast(t *toast) string {
 // "search" chip prefix changed from `q:` to `search:` in M3.5: the
 // `q` letter collided with the global Quit binding and read as if
 // the chip itself was bound to q.
-func renderChips(f ListFilter) string {
+func renderChips(f tuiclient.ListFilter) string {
 	chips := []string{}
 	if f.Status != "" {
 		chips = append(chips, chipActive.Render("status:"+f.Status))
@@ -921,12 +922,12 @@ func buildRows(queueRows []queueRow, cursor, titleW int, narrow bool, chrome vie
 //
 // In single-project scope the prefix is omitted — every row belongs to
 // the same project so repeating the name on every line is noise.
-func titleForRow(iss Issue, chrome viewChrome, titleW int) string {
+func titleForRow(iss tuiclient.Issue, chrome viewChrome, titleW int) string {
 	clean := sanitizeForDisplay(iss.Title)
 	if chrome.scope.allProjects {
 		clean = projectPrefix(iss.ProjectID, chrome.projectsByID) + clean
 	}
-	if iss.marksRowForAttention() {
+	if iss.MarksRowForAttention() {
 		clean = "! " + clean
 	}
 	dates := rowDatesText(iss)
@@ -945,7 +946,7 @@ const rowDatesMinTitle = 15
 // rowDatesText renders an issue's resolved dates as "s:MM-DD d:MM-DD",
 // dropping the year for dates in the current year. A missing date is
 // omitted, and an issue with neither renders "".
-func rowDatesText(iss Issue) string {
+func rowDatesText(iss tuiclient.Issue) string {
 	year := renderNow().Format("2006") + "-"
 	short := func(d string) string { return strings.TrimPrefix(d, year) }
 	var parts []string
@@ -1132,7 +1133,7 @@ func disclosureGlyph(hasChildren, expanded bool) string {
 	return "▸"
 }
 
-func childCountCell(counts *ChildCounts) string {
+func childCountCell(counts *tuiclient.ChildCounts) string {
 	if counts == nil || counts.Total == 0 {
 		return ""
 	}
@@ -1151,7 +1152,7 @@ func priorityCell(p *int64) string {
 
 // statusChip picks the right colored chip text for the issue.
 // Soft-deleted rows win over closed.
-func statusChip(iss Issue) string {
+func statusChip(iss tuiclient.Issue) string {
 	switch {
 	case iss.DeletedAt != nil:
 		return deletedStyle.Render("[deleted]")

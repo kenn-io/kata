@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/termtext"
 )
 
@@ -20,7 +21,7 @@ type recurrenceFormState struct {
 	rec           *recurrenceclient.View
 }
 
-func newRecurrenceForm(target formTarget, issue Issue, rec *recurrenceclient.View) inputState {
+func newRecurrenceForm(target formTarget, issue tuiclient.Issue, rec *recurrenceclient.View) inputState {
 	s := inputState{
 		kind:   inputRecurrenceForm,
 		title:  fmt.Sprintf("repeat #%s", target.issueShortID),
@@ -46,8 +47,8 @@ func newRecurrenceForm(target formTarget, issue Issue, rec *recurrenceclient.Vie
 	if rec != nil {
 		rule, start, zone = rec.RRule, rec.DTStart, rec.Timezone
 	} else {
-		start = cmp.Or(issue.ScheduledOnDate, issue.scheduledOn())
-		zone = issue.timezone()
+		start = cmp.Or(issue.ScheduledOnDate, issue.ScheduledOn())
+		zone = issue.Timezone()
 	}
 	s.recurrence, s.target.projectID = state, issue.ProjectID
 	for i := range s.fields {
@@ -100,7 +101,7 @@ func (m Model) commitRecurrenceForm() (Model, tea.Cmd) {
 	state := m.input.recurrence
 	rule, zone := strings.TrimSpace(m.input.fieldValue(fieldRule)), m.input.fieldValue(fieldZone)
 	if state.rec != nil && rule == "" {
-		return m.saveRecurrence(RecurrenceInput{Stop: true, Recurrence: state.rec, Actor: m.list.actor})
+		return m.saveRecurrence(tuiclient.RecurrenceInput{Stop: true, Recurrence: state.rec, Actor: m.list.actor})
 	}
 	start, err := resolveDateInput(m.input.fieldValue(fieldStart), m.toastNow())
 	if err == nil && start == "" {
@@ -111,19 +112,19 @@ func (m Model) commitRecurrenceForm() (Model, tea.Cmd) {
 		m.input.err = "Start must be YYYY-MM-DD, today, tomorrow, +Nd or +Nw."
 		return m, nil
 	}
-	return m.saveRecurrence(RecurrenceInput{
+	return m.saveRecurrence(tuiclient.RecurrenceInput{
 		Rule: rule, Start: start, Zone: zone, Actor: m.list.actor,
 		IssueRevision: state.issueRevision, Recurrence: state.rec,
 	})
 }
 
-func (m Model) saveRecurrence(in RecurrenceInput) (Model, tea.Cmd) {
+func (m Model) saveRecurrence(in tuiclient.RecurrenceInput) (Model, tea.Cmd) {
 	m.input.saving = true
 	m.input.err = ""
 	return m, withConnGen(dispatchFormSaveRecurrence(m.api.(recurrenceAPI), m.input.target, in, m.input.formGen), m.connGen)
 }
 
-func dispatchFormSaveRecurrence(apiClient recurrenceAPI, target formTarget, in RecurrenceInput, formGen int64) tea.Cmd {
+func dispatchFormSaveRecurrence(apiClient recurrenceAPI, target formTarget, in tuiclient.RecurrenceInput, formGen int64) tea.Cmd {
 	kind := "recurrence.change"
 	if in.Recurrence == nil {
 		kind = "recurrence.start"
@@ -131,7 +132,7 @@ func dispatchFormSaveRecurrence(apiClient recurrenceAPI, target formTarget, in R
 		kind = "recurrence.stop"
 	}
 	return func() tea.Msg {
-		ctx, cancel := requestContext(apiClient)
+		ctx, cancel := tuiclient.RequestContext(apiClient)
 		defer cancel()
 		resp, err := apiClient.SaveRecurrence(ctx, target.projectID, target.issueUID, in)
 		return mutationDoneMsg{
@@ -143,7 +144,7 @@ func dispatchFormSaveRecurrence(apiClient recurrenceAPI, target formTarget, in R
 
 // renderRecurrenceRows shows the schedule for a recurring issue: its rule,
 // when the series continues, and the zone.
-func renderRecurrenceRows(rec *recurrenceclient.View, issue Issue, width int) []string {
+func renderRecurrenceRows(rec *recurrenceclient.View, issue tuiclient.Issue, width int) []string {
 	next := rec.NextText(issue.UID, issue.Status, issue.ClosedReason)
 	right := next + " · " + sanitizeForDisplay(rec.Timezone)
 	rows := joinMetadataRow(metadataLabel("repeats:")+" "+sanitizeForDisplay(rec.RRule), right, width)

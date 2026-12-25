@@ -1,4 +1,5 @@
-package tui
+// Package tuiclient is the daemon client of the terminal interface.
+package tuiclient
 
 import (
 	"context"
@@ -31,22 +32,31 @@ import (
 	"golang.org/x/mod/semver"
 )
 
+// DefaultHTTPTimeout is the budget for one request to a daemon on this machine.
+const DefaultHTTPTimeout = 5 * time.Second
+
 // Client is the typed adapter the TUI uses to talk to the daemon. Errors
 // include the request method+path so toast messages stay actionable.
 type Client struct {
-	base                   string
+	BaseURL                string
 	hc                     *http.Client
 	refreshLocalHTTPClient func(context.Context) (*http.Client, error)
 	tuiClientLogPath       func() (string, error)
 	mu                     sync.RWMutex
-	telemetry              *telemetryGate
-	telemetryTarget        string
+	Telemetry              *TelemetryGate
+	TelemetryTarget        string
 	apiVersion             string // daemon API version, learned once per connection
 }
 
+// selfRecoveringTransport reconnects to a restarted daemon by itself, so the
+// client does not retry its failures.
+type selfRecoveringTransport interface{ RecoversConnection() }
+
 type suppressIssueActionTelemetryKey struct{}
 
-func suppressIssueActionTelemetry(ctx context.Context) context.Context {
+// SuppressIssueActionTelemetry marks requests that do not count as a user's own
+// action, such as an undo.
+func SuppressIssueActionTelemetry(ctx context.Context) context.Context {
 	return context.WithValue(ctx, suppressIssueActionTelemetryKey{}, true)
 }
 
@@ -61,40 +71,43 @@ func issueActionSurface(ctx context.Context) *string {
 // base is the daemon URL — "http://kata.invalid" for unix-socket transport.
 func NewClient(base string, hc *http.Client) *Client {
 	return &Client{
-		base:                   base,
-		telemetry:              newTelemetryGate(),
-		telemetryTarget:        base,
+		BaseURL:                base,
+		Telemetry:              NewTelemetryGate(),
+		TelemetryTarget:        base,
 		hc:                     hc,
-		refreshLocalHTTPClient: refreshLocalHTTPClientForTUI,
+		refreshLocalHTTPClient: RefreshLocalHTTPClient,
 		tuiClientLogPath:       defaultTUIClientLogPath,
 	}
 }
 
-func (c *Client) requestTimeout() time.Duration {
+// RequestTimeout is the budget for one request to this daemon.
+func (c *Client) RequestTimeout() time.Duration {
 	if c == nil {
-		return defaultHTTPTimeout
+		return DefaultHTTPTimeout
 	}
-	return httpurl.TimeoutFor(c.base, defaultHTTPTimeout)
+	return httpurl.TimeoutFor(c.BaseURL, DefaultHTTPTimeout)
 }
 
-// requestTimeoutFor is the budget for one request through api. A daemon on
+// RequestTimeoutFor is the budget for one request through api. A daemon on
 // another host gets the remote minimum so a dial can move past an address that
-// never answers; the local daemon keeps defaultHTTPTimeout.
-func requestTimeoutFor(api any) time.Duration {
-	if c, ok := api.(interface{ requestTimeout() time.Duration }); ok {
-		return c.requestTimeout()
+// never answers; the local daemon keeps DefaultHTTPTimeout.
+func RequestTimeoutFor(api any) time.Duration {
+	if c, ok := api.(interface{ RequestTimeout() time.Duration }); ok {
+		return c.RequestTimeout()
 	}
-	return defaultHTTPTimeout
+	return DefaultHTTPTimeout
 }
 
-// requestContext bounds one request through api. Bubble Tea commands own their
+// RequestContext bounds one request through api. Bubble Tea commands own their
 // request lifetime; the framework supplies no context.
-func requestContext(api any) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.Background(), requestTimeoutFor(api))
+func RequestContext(api any) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), RequestTimeoutFor(api))
 }
 
-func (c *Client) generatedClient() (*generated.Client, error) {
-	return generated.NewDefaultClient(c.base, runtime.WithHTTPClient(tuiRequestDoer{client: c}))
+// GeneratedClient returns the generated API client on this connection. It shares
+// the connection's timeout and reconnect behavior.
+func (c *Client) GeneratedClient() (*generated.Client, error) {
+	return generated.NewDefaultClient(c.BaseURL, runtime.WithHTTPClient(tuiRequestDoer{client: c}))
 }
 
 type tuiRequestDoer struct {
@@ -107,7 +120,7 @@ func (d tuiRequestDoer) Do(ctx context.Context, req *http.Request) (*http.Respon
 }
 
 func (c *Client) sendRequest(ctx context.Context, req *http.Request, timeout time.Duration) (*http.Response, error) {
-	hc := c.httpClient()
+	hc := c.HTTPClient()
 	if hc == nil {
 		return nil, fmt.Errorf("%s %s: daemon client is not initialized", req.Method, req.URL.RequestURI())
 	}
@@ -118,8 +131,8 @@ func (c *Client) sendRequest(ctx context.Context, req *http.Request, timeout tim
 		hc = &clone
 	}
 	resp, err := hc.Do(req) //nolint:gosec // G704: generated requests use the daemon selected by the local TUI.
-	_, profileTransport := hc.Transport.(localProfileTransport)
-	if err != nil && !profileTransport && !isTelemetryRequest(ctx) {
+	_, profileTransport := hc.Transport.(selfRecoveringTransport)
+	if err != nil && !profileTransport && !IsTelemetryRequest(ctx) {
 		resp, err = c.retryLocalTransportFailure(ctx, req, err, false)
 	}
 	if resp != nil && resp.Request == nil {
@@ -141,12 +154,14 @@ func decodeGeneratedResponse(resp *http.Response, body []byte, callErr error, ou
 	return json.Unmarshal(body, out)
 }
 
-var refreshLocalHTTPClientForTUI = func(ctx context.Context) (*http.Client, error) {
+// RefreshLocalHTTPClient finds or starts the local daemon and connects to it.
+// Tests replace it.
+var RefreshLocalHTTPClient = func(ctx context.Context) (*http.Client, error) {
 	endpoint, err := clientpkg.EnsureLocalRunning(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return clientpkg.NewHTTPClient(ctx, endpoint, clientpkg.Opts{Timeout: defaultHTTPTimeout})
+	return clientpkg.NewHTTPClient(ctx, endpoint, clientpkg.Opts{Timeout: DefaultHTTPTimeout})
 }
 
 func defaultTUIClientLogPath() (string, error) {
@@ -160,7 +175,7 @@ func defaultTUIClientLogPath() (string, error) {
 // GetInstance returns the daemon instance identity and schema version.
 func (c *Client) GetInstance(ctx context.Context) (InstanceInfo, error) {
 	var resp InstanceInfo
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return resp, err
 	}
@@ -184,7 +199,7 @@ func (c *Client) GetInstance(ctx context.Context) (InstanceInfo, error) {
 // ReportAppOpened sends app_opened with surface=tui to the connected daemon,
 // which applies its own allowlist and opt-out before anything leaves the machine.
 func (c *Client) ReportAppOpened(ctx context.Context) error {
-	return c.reportUsage(ctx, "app_opened", map[string]any{"surface": "tui"})
+	return c.ReportUsage(ctx, "app_opened", map[string]any{"surface": "tui"})
 }
 
 // ReportSessionEnded queues the terminal lifetime with a one-second request deadline
@@ -194,18 +209,20 @@ func (c *Client) ReportSessionEnded(elapsed time.Duration) {
 	sends.Go(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		_ = c.reportUsage(ctx, "session_ended", map[string]any{"surface": "tui", "duration_bucket": telemetry.DurationBucket(elapsed)})
+		_ = c.ReportUsage(ctx, "session_ended", map[string]any{"surface": "tui", "duration_bucket": telemetry.DurationBucket(elapsed)})
 	})
 	sends.Wait(telemetry.ExitWait)
 }
 
-func (c *Client) reportUsage(ctx context.Context, event string, properties map[string]any) error {
+// ReportUsage sends one usage event through the daemon. It does nothing when
+// telemetry is off.
+func (c *Client) ReportUsage(ctx context.Context, event string, properties map[string]any) error {
 	if !telemetry.Eligible() {
 		return nil
 	}
 	screen, _ := properties["screen"].(string)
-	return c.telemetry.report(ctx, telemetryClaimKey{target: c.telemetryTarget, event: event, screen: screen}, func(ctx context.Context) (*generated.CaptureTelemetryEventResponse, error) {
-		apiClient, err := c.generatedClient()
+	return c.Telemetry.report(ctx, telemetryClaimKey{target: c.TelemetryTarget, event: event, screen: screen}, func(ctx context.Context) (*generated.CaptureTelemetryEventResponse, error) {
+		apiClient, err := c.GeneratedClient()
 		if err != nil {
 			return nil, err
 		}
@@ -217,7 +234,7 @@ func (c *Client) reportUsage(ctx context.Context, event string, properties map[s
 
 // ReportScreenViewed sends each visible screen once per daemon and UTC day.
 func (c *Client) ReportScreenViewed(ctx context.Context, screen string) error {
-	return c.reportUsage(ctx, "screen_viewed", map[string]any{"surface": "tui", "screen": screen})
+	return c.ReportUsage(ctx, "screen_viewed", map[string]any{"surface": "tui", "screen": screen})
 }
 
 // ListTokens returns the daemon's redacted credential audit inventory and
@@ -227,7 +244,7 @@ func (c *Client) ListTokens(ctx context.Context) ([]TokenInfo, time.Time, error)
 		Tokens     []TokenInfo `json:"tokens"`
 		ObservedAt time.Time   `json:"observed_at"`
 	}
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, time.Time{}, err
 	}
@@ -254,7 +271,7 @@ func (c *Client) ListAllIssues(ctx context.Context, f ListFilter) ([]Issue, erro
 }
 
 func (c *Client) listIssuesAt(ctx context.Context, projectID *int64, f ListFilter) ([]Issue, error) {
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +310,7 @@ func (c *Client) listIssuesAt(ctx context.Context, projectID *int64, f ListFilte
 // SearchIssues asks the daemon to rank one project's issues for q.Query. The
 // daemon picks words or words and meaning itself.
 func (c *Client) SearchIssues(ctx context.Context, projectID int64, q SearchQuery) (*SearchAnswer, error) {
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
@@ -327,7 +344,7 @@ func (c *Client) SearchIssues(ctx context.Context, projectID int64, q SearchQuer
 // ref is a short_id, qualified short_id, or UID — the daemon's path
 // resolver picks the matching column.
 func (c *Client) GetIssueDetail(ctx context.Context, projectID int64, ref string) (*IssueDetail, error) {
-	detail, err := c.readIssue(ctx, projectID, ref)
+	detail, err := c.ReadIssue(ctx, projectID, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -335,9 +352,9 @@ func (c *Client) GetIssueDetail(ctx context.Context, projectID int64, ref string
 	return detail, nil
 }
 
-// readIssue is GetIssueDetail without the recurrence read, for callers that
+// ReadIssue is GetIssueDetail without the recurrence read, for callers that
 // read the recurrence themselves or do not need it.
-func (c *Client) readIssue(ctx context.Context, projectID int64, ref string) (*IssueDetail, error) {
+func (c *Client) ReadIssue(ctx context.Context, projectID int64, ref string) (*IssueDetail, error) {
 	body, err := c.showIssue(ctx, projectID, ref)
 	if err != nil {
 		return nil, err
@@ -357,7 +374,7 @@ func (c *Client) readIssue(ctx context.Context, projectID int64, ref string) (*I
 
 // readRecurrence reads the live recurrence while preserving a daemon refusal.
 func (c *Client) readRecurrence(ctx context.Context, projectID int64, id *int64) (*recurrenceclient.View, error) {
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
@@ -392,7 +409,7 @@ func (c *Client) CreateIssue(ctx context.Context, projectID int64, body CreateIs
 	if body.IdempotencyKey != "" {
 		options.Header.IdempotencyKey = &body.IdempotencyKey
 	}
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
@@ -414,7 +431,7 @@ func (c *Client) CreateIssue(ctx context.Context, projectID int64, body CreateIs
 // repeated-message) still apply.
 func (c *Client) Close(ctx context.Context, projectID int64, ref, actor string) (*MutationResp, error) {
 
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
@@ -446,7 +463,7 @@ func (c *Client) CloseWithEvidence(
 	if err := json.Unmarshal(encoded, &payload); err != nil {
 		return nil, err
 	}
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
@@ -467,7 +484,7 @@ func (c *Client) CloseWithEvidence(
 // Reopen transitions the issue back to status=open.
 func (c *Client) Reopen(ctx context.Context, projectID int64, ref, actor string) (*MutationResp, error) {
 
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
@@ -485,7 +502,7 @@ func (c *Client) Reopen(ctx context.Context, projectID int64, ref, actor string)
 // AddComment appends a new comment to the issue.
 func (c *Client) AddComment(ctx context.Context, projectID int64, ref, body, actor string) (*MutationResp, error) {
 
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
@@ -503,7 +520,7 @@ func (c *Client) AddComment(ctx context.Context, projectID int64, ref, body, act
 // AddLabel attaches a label to the issue.
 func (c *Client) AddLabel(ctx context.Context, projectID int64, ref, label, actor string) (*MutationResp, error) {
 
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
@@ -522,7 +539,7 @@ func (c *Client) AddLabel(ctx context.Context, projectID int64, ref, label, acto
 // non-portable; the label is path-escaped to survive '/' and similar.
 func (c *Client) RemoveLabel(ctx context.Context, projectID int64, ref, label, actor string) (*MutationResp, error) {
 
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
@@ -541,7 +558,7 @@ func (c *Client) RemoveLabel(ctx context.Context, projectID int64, ref, label, a
 // because the daemon's PATCH endpoint cannot represent the clear case
 // (string vs null) and /actions/assign rejects empty owners with 400.
 func (c *Client) Assign(ctx context.Context, projectID int64, ref, owner, actor string) (*MutationResp, error) {
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
@@ -565,17 +582,17 @@ func (c *Client) Assign(ctx context.Context, projectID int64, ref, owner, actor 
 	return &resp, nil
 }
 
-// claimTimedAssignmentTimeout bounds a timed claim. On a spoke the daemon
+// ClaimTimedAssignmentTimeout bounds a timed claim. On a spoke the daemon
 // forwards it to the hub for up to 15 s, since the TUI sends no request budget;
 // this allows that forward plus response overhead.
-const claimTimedAssignmentTimeout = 20 * time.Second
+const ClaimTimedAssignmentTimeout = 20 * time.Second
 
 // ClaimTimedAssignment assigns the issue to actor for a bounded duration or
 // renews actor's current timed assignment.
 func (c *Client) ClaimTimedAssignment(
 	ctx context.Context, projectID int64, ref, actor string, ttl time.Duration,
 ) (*MutationResp, error) {
-	apiClient, err := generated.NewDefaultClient(c.base, runtime.WithHTTPClient(tuiRequestDoer{client: c, timeout: claimTimedAssignmentTimeout}))
+	apiClient, err := generated.NewDefaultClient(c.BaseURL, runtime.WithHTTPClient(tuiRequestDoer{client: c, timeout: ClaimTimedAssignmentTimeout}))
 	if err != nil {
 		return nil, err
 	}
@@ -602,7 +619,7 @@ func (c *Client) ClaimTimedAssignment(
 // field; the daemon distinguishes set-vs-clear from the JSON shape.
 func (c *Client) SetPriority(ctx context.Context, projectID int64, ref string, priority *int64, actor string) (*MutationResp, error) {
 
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
@@ -621,7 +638,7 @@ func (c *Client) SetPriority(ctx context.Context, projectID int64, ref string, p
 // guarded by If-Match on the revision the caller read. A nil value clears
 // its key. A stale revision comes back as a 412 *APIError and writes nothing.
 func (c *Client) SetDates(ctx context.Context, projectID int64, ref string, in DatesInput) (*MutationResp, error) {
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
@@ -660,7 +677,7 @@ const moveSubtreeAPIVersion = "0.35.0"
 // nothing. A preview first checks the daemon is new enough to answer with the
 // subtree, so an old daemon is refused before any move request is sent.
 func (c *Client) MoveIssue(ctx context.Context, projectID int64, ref string, in MoveInput) (*MutationResp, error) {
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
@@ -704,7 +721,7 @@ func (c *Client) AddLink(ctx context.Context, projectID int64, ref string, body 
 		return c.addBlocker(ctx, projectID, ref, body.ToRef, actor)
 	}
 
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
@@ -728,7 +745,7 @@ func (c *Client) AddLink(ctx context.Context, projectID int64, ref string, body 
 // from the URL issue, so this edits the issue's blocked_by links and reads back
 // the created link, which undo removes by id.
 func (c *Client) addBlocker(ctx context.Context, projectID int64, ref, blocker, actor string) (*MutationResp, error) {
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
@@ -771,7 +788,7 @@ func (c *Client) addBlocker(ctx context.Context, projectID int64, ref, blocker, 
 // DELETE-body portability convention.
 func (c *Client) RemoveLink(ctx context.Context, projectID int64, ref string, linkID int64, actor string) (*MutationResp, error) {
 
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
@@ -786,32 +803,32 @@ func (c *Client) RemoveLink(ctx context.Context, projectID int64, ref string, li
 	return &resp, nil
 }
 
-// contentRevisionAPIVersion is the first daemon API that accepts
+// ContentRevisionAPIVersion is the first daemon API that accepts
 // expected_content_revision on an issue edit.
-const contentRevisionAPIVersion = "0.53.0"
+const ContentRevisionAPIVersion = "0.53.0"
 
 // EditBody replaces issue.body via PATCH. v1 only supports body edits
 // from the TUI; title edits would reuse the same endpoint. A non-nil
 // expectedContentRevision is the content_revision the caller read the body
 // at; the daemon refuses the write with 412 revision_conflict when a title
 // or body edit has landed since. nil writes unconditionally, and so does a
-// daemon older than contentRevisionAPIVersion, which would reject the field.
+// daemon older than ContentRevisionAPIVersion, which would reject the field.
 // A daemon whose version cannot be read fails the save with a
-// mutationPreflightError: the write is never sent without a guard the caller
+// MutationPreflightError: the write is never sent without a guard the caller
 // asked for, and nothing was written.
 func (c *Client) EditBody(ctx context.Context, projectID int64, ref, body, actor string, expectedContentRevision *int64) (*MutationResp, error) {
 
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
-		return nil, &mutationPreflightError{err}
+		return nil, &MutationPreflightError{err}
 	}
 	if expectedContentRevision != nil {
-		requirement := "guarded body edits require daemon API " + contentRevisionAPIVersion + " or newer"
+		requirement := "guarded body edits require daemon API " + ContentRevisionAPIVersion + " or newer"
 		reported, err := daemonAPIVersion(ctx, apiClient, requirement)
 		if err != nil {
-			return nil, &mutationPreflightError{err}
+			return nil, &MutationPreflightError{err}
 		}
-		if semver.Compare(reported, "v"+contentRevisionAPIVersion) < 0 {
+		if semver.Compare(reported, "v"+ContentRevisionAPIVersion) < 0 {
 			expectedContentRevision = nil
 		}
 	}
@@ -838,7 +855,9 @@ func (c *Client) ResolveProject(ctx context.Context, startPath string) (*Resolve
 	return c.resolveProject(ctx, startPath, true)
 }
 
-var errPathFreeProjectNotInitialized = errors.New("project not initialized in client workspace")
+// ErrPathFreeProjectNotInitialized reports a workspace with nothing that a daemon
+// on another host could resolve to a project.
+var ErrPathFreeProjectNotInitialized = errors.New("project not initialized in client workspace")
 
 // ResolveProjectPathFree resolves only wire shapes that a daemon on another
 // host can understand. Client filesystem paths, whether represented as
@@ -869,7 +888,7 @@ func (c *Client) resolveProject(
 	if err := json.Unmarshal(encoded, &payload); err != nil {
 		return nil, err
 	}
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
@@ -891,7 +910,7 @@ func (c *Client) resolveProject(
 
 func makeResolveRequestPathFree(req map[string]any) error {
 	if _, ok := req["start_path"]; ok {
-		return errPathFreeProjectNotInitialized
+		return ErrPathFreeProjectNotInitialized
 	}
 	rawAlias, ok := req["alias"]
 	if !ok {
@@ -909,7 +928,7 @@ func makeResolveRequestPathFree(req map[string]any) error {
 			delete(req, "alias")
 			return nil
 		}
-		return errPathFreeProjectNotInitialized
+		return ErrPathFreeProjectNotInitialized
 	default:
 		return fmt.Errorf("build path-free resolve request: invalid alias kind %q", alias["kind"])
 	}
@@ -1004,7 +1023,7 @@ func (c *Client) ListLabels(ctx context.Context, projectID int64) ([]LabelCount,
 	var resp struct {
 		Labels []LabelCount `json:"labels"`
 	}
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
@@ -1023,7 +1042,7 @@ func (c *Client) ListProjects(ctx context.Context) ([]ProjectSummary, error) {
 	var resp struct {
 		Projects []ProjectSummary `json:"projects"`
 	}
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
@@ -1043,7 +1062,7 @@ func (c *Client) EnsureProject(ctx context.Context, name, actor string) (Project
 		Project ProjectSummary `json:"project"`
 	}
 
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return resp.Project, err
 	}
@@ -1060,7 +1079,7 @@ func (c *Client) EnsureProject(ctx context.Context, name, actor string) (Project
 // FederationStatus returns redacted federation status for all local bindings.
 func (c *Client) FederationStatus(ctx context.Context) (FederationStatusBody, error) {
 	var resp FederationStatusBody
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return resp, err
 	}
@@ -1078,7 +1097,7 @@ func (c *Client) FederationStatus(ctx context.Context) (FederationStatusBody, er
 func (c *Client) EnableFederation(ctx context.Context, projectID int64, actor string) (ProjectFederationMetadata, error) {
 	var resp ProjectFederationMetadata
 
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return resp, err
 	}
@@ -1103,7 +1122,7 @@ func (c *Client) CreateFederationEnrollment(ctx context.Context, body CreateFede
 	if err := json.Unmarshal(encoded, &payload); err != nil {
 		return resp, err
 	}
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return resp, err
 	}
@@ -1128,7 +1147,7 @@ func (c *Client) CreateFederationReplica(ctx context.Context, body CreateFederat
 	if err := json.Unmarshal(encoded, &payload); err != nil {
 		return resp, err
 	}
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return resp, err
 	}
@@ -1149,7 +1168,7 @@ func (c *Client) ListFederationEnrollments(ctx context.Context) ([]FederationEnr
 	var resp struct {
 		Enrollments []FederationEnrollment `json:"enrollments"`
 	}
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
@@ -1165,7 +1184,7 @@ func (c *Client) ListFederationEnrollments(ctx context.Context) ([]FederationEnr
 
 // NameFederationSpoke sets a hub-local name, or clears it when name is empty.
 func (c *Client) NameFederationSpoke(ctx context.Context, instanceUID, name string) (string, error) {
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return "", err
 	}
@@ -1196,7 +1215,7 @@ func (c *Client) NameFederationSpoke(ctx context.Context, instanceUID, name stri
 // RevokeFederationEnrollment revokes one hub enrollment by ID. Revocation is
 // idempotent at the daemon; an already-revoked row still reports revoked.
 func (c *Client) RevokeFederationEnrollment(ctx context.Context, enrollmentID int64) error {
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return err
 	}
@@ -1207,7 +1226,9 @@ func (c *Client) RevokeFederationEnrollment(ctx context.Context, enrollmentID in
 	return decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil)
 }
 
-const federationLeaveRequestTimeout = 2*federationprovider.AttemptTimeout + 15*time.Second
+// FederationLeaveRequestTimeout leaves room for the daemon's own attempts to
+// reach the hub.
+const FederationLeaveRequestTimeout = 2*federationprovider.AttemptTimeout + 15*time.Second
 
 // LeaveFederationReplica tears down a local spoke replica (detach or archive).
 // This is the local-only daemon primitive; the hub revoke is composed by the
@@ -1222,7 +1243,7 @@ func (c *Client) LeaveFederationReplica(ctx context.Context, projectID int64, bo
 	if err := json.Unmarshal(encoded, &payload); err != nil {
 		return resp, err
 	}
-	apiClient, err := generated.NewDefaultClient(c.base, runtime.WithHTTPClient(tuiRequestDoer{client: c, timeout: federationLeaveRequestTimeout}))
+	apiClient, err := generated.NewDefaultClient(c.BaseURL, runtime.WithHTTPClient(tuiRequestDoer{client: c, timeout: FederationLeaveRequestTimeout}))
 	if err != nil {
 		return resp, err
 	}
@@ -1243,7 +1264,7 @@ func (c *Client) ListProjectsWithStats(ctx context.Context) ([]ProjectSummaryWit
 	var resp struct {
 		Projects []ProjectSummaryWithStats `json:"projects"`
 	}
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
@@ -1329,8 +1350,8 @@ func (c *Client) listIssueEvents(ctx context.Context, projectID int64, ref strin
 
 // A poll beyond the event head returns the daemon's durable reset cursor
 // without reading history. If the probe fails, replay from zero as usual.
-func (c *Client) currentEventID(ctx context.Context) int64 {
-	apiClient, err := c.generatedClient()
+func (c *Client) CurrentEventID(ctx context.Context) int64 {
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return 0
 	}
@@ -1356,7 +1377,7 @@ type eventsPageResp struct {
 
 func (c *Client) listEventsPage(ctx context.Context, projectID, afterID int64, ref string, effectiveClose bool) (eventsPageResp, error) {
 	var resp eventsPageResp
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return resp, err
 	}
@@ -1387,9 +1408,9 @@ func (c *Client) ListLinks(ctx context.Context, projectID int64, ref string) ([]
 	return body.Links, nil
 }
 
-func (c *Client) showIssue(ctx context.Context, projectID int64, ref string) (*showIssueBody, error) {
-	var resp showIssueBody
-	apiClient, err := c.generatedClient()
+func (c *Client) showIssue(ctx context.Context, projectID int64, ref string) (*ShowIssueBody, error) {
+	var resp ShowIssueBody
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
@@ -1419,26 +1440,31 @@ func (c *Client) showIssue(ctx context.Context, projectID int64, ref string) (*s
 	return &resp, nil
 }
 
-func (c *Client) httpClient() *http.Client {
+// HTTPClient returns the current HTTP client. A reconnect replaces it.
+func (c *Client) HTTPClient() *http.Client {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.hc
 }
 
-func (c *Client) setHTTPClient(hc *http.Client) {
+// SetHTTPClient replaces the HTTP client and forgets the daemon's API version.
+func (c *Client) SetHTTPClient(hc *http.Client) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.hc = hc
 	c.apiVersion = ""
 }
 
-func (c *Client) setLocalHTTPClientRefresh(fn func(context.Context) (*http.Client, error)) {
+// SetReconnect sets how the client reconnects after a transport failure. Nil
+// turns reconnecting off.
+func (c *Client) SetReconnect(fn func(context.Context) (*http.Client, error)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.refreshLocalHTTPClient = fn
 }
 
-func (c *Client) localHTTPClientRefresh() func(context.Context) (*http.Client, error) {
+// Reconnect returns the function that SetReconnect set.
+func (c *Client) Reconnect() func(context.Context) (*http.Client, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.refreshLocalHTTPClient
@@ -1449,28 +1475,28 @@ func (c *Client) localHTTPClientRefresh() func(context.Context) (*http.Client, e
 // without the client's overall timeout, which would cut off a long body.
 func (c *Client) retryLocalTransportFailure(ctx context.Context, original *http.Request, err error, streaming bool) (*http.Response, error) {
 	method, path := original.Method, original.URL.RequestURI()
-	refresh := c.localHTTPClientRefresh()
-	canReplay := canRetryLocalTransport(method, map[string]string{"Idempotency-Key": original.Header.Get("Idempotency-Key")})
+	refresh := c.Reconnect()
+	canReplay := CanRetryLocalTransport(method, map[string]string{"Idempotency-Key": original.Header.Get("Idempotency-Key")})
 	phase := "request failed"
-	if c.base == clientpkg.UnixBase && refresh != nil && ctx.Err() == nil {
+	if c.BaseURL == clientpkg.UnixBase && refresh != nil && ctx.Err() == nil {
 		if canReplay {
 			phase = "request failed; retrying local daemon"
 		} else {
 			phase = "request failed; retry skipped for non-idempotent request"
 		}
 	}
-	c.logTUIClientTransport(phase, method, path, c.base, err)
-	if c.base != clientpkg.UnixBase || refresh == nil || ctx.Err() != nil {
-		return nil, transportError(method, path, c.base, err)
+	c.logTUIClientTransport(phase, method, path, c.BaseURL, err)
+	if c.BaseURL != clientpkg.UnixBase || refresh == nil || ctx.Err() != nil {
+		return nil, transportError(method, path, c.BaseURL, err)
 	}
 	hc, refreshErr := refresh(ctx)
 	if refreshErr != nil {
-		c.logTUIClientTransport("retry refresh failed", method, path, c.base, refreshErr)
-		return nil, transportError(method, path, c.base, err)
+		c.logTUIClientTransport("retry refresh failed", method, path, c.BaseURL, refreshErr)
+		return nil, transportError(method, path, c.BaseURL, err)
 	}
-	c.setHTTPClient(hc)
+	c.SetHTTPClient(hc)
 	if !canReplay {
-		return nil, transportError(method, path, c.base, err)
+		return nil, transportError(method, path, c.BaseURL, err)
 	}
 	req := original.Clone(ctx)
 	if original.GetBody != nil {
@@ -1487,14 +1513,15 @@ func (c *Client) retryLocalTransportFailure(ctx context.Context, original *http.
 	}
 	resp, retryErr := hc.Do(req) //nolint:gosec // G704: c.base built from our own daemon discovery
 	if retryErr != nil {
-		c.logTUIClientTransport("retry failed", method, path, c.base, retryErr)
-		return nil, transportError(method, path, c.base, retryErr)
+		c.logTUIClientTransport("retry failed", method, path, c.BaseURL, retryErr)
+		return nil, transportError(method, path, c.BaseURL, retryErr)
 	}
-	c.logTUIClientTransport("retry succeeded", method, path, c.base, nil)
+	c.logTUIClientTransport("retry succeeded", method, path, c.BaseURL, nil)
 	return resp, nil
 }
 
-func canRetryLocalTransport(method string, headers map[string]string) bool {
+// CanRetryLocalTransport reports whether a request is safe to send twice.
+func CanRetryLocalTransport(method string, headers map[string]string) bool {
 	switch method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return true
@@ -1598,14 +1625,19 @@ func decodeError(body []byte, status int, method, path string) error {
 	}
 }
 
-// mutationPreflightError identifies a failure before a write request was sent.
-type mutationPreflightError struct{ error }
+// MutationPreflightError identifies a failure before a write request was sent.
+type MutationPreflightError struct{ error }
 
-func (e *mutationPreflightError) Unwrap() error { return e.error }
+// NewMutationPreflightError marks err as a failure before the write request.
+func NewMutationPreflightError(err error) *MutationPreflightError {
+	return &MutationPreflightError{err}
+}
+
+func (e *MutationPreflightError) Unwrap() error { return e.error }
 
 // CheckDateFilter verifies that list rows include resolved planning dates.
 func (c *Client) CheckDateFilter(ctx context.Context) error {
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return err
 	}
@@ -1618,16 +1650,16 @@ func requireAPIVersion(ctx context.Context, apiClient *generated.Client, minimum
 		return err
 	}
 	if semver.Compare(reported, "v"+minimum) < 0 {
-		return apiVersionError{requirement}
+		return APIVersionError{Requirement: requirement}
 	}
 	return nil
 }
 
-// apiVersionError reports a daemon older than an operation requires, as
+// APIVersionError reports a daemon older than an operation requires, as
 // distinct from a failed version check.
-type apiVersionError struct{ requirement string }
+type APIVersionError struct{ Requirement string }
 
-func (e apiVersionError) Error() string { return e.requirement + "; upgrade the daemon" }
+func (e APIVersionError) Error() string { return e.Requirement + "; upgrade the daemon" }
 
 // daemonAPIVersion returns the daemon's API schema version as a semver
 // string with the "v" prefix. It errors, naming requirement, when the health
@@ -1642,19 +1674,19 @@ func daemonAPIVersion(ctx context.Context, apiClient *generated.Client, requirem
 		reported = *health.APISchemaVersion
 	}
 	if !semver.IsValid("v" + reported) {
-		return "", apiVersionError{requirement}
+		return "", APIVersionError{Requirement: requirement}
 	}
 	return "v" + reported, nil
 }
 
 // AddCommentReply sends an attributed typed reply with a retry-stable key.
 func (c *Client) AddCommentReply(ctx context.Context, projectID int64, ref, body, actor, target, kind string, force bool, key string) (*MutationResp, error) {
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
-		return nil, &mutationPreflightError{err}
+		return nil, &MutationPreflightError{err}
 	}
 	if err := requireAPIVersion(ctx, apiClient, "0.28.0", "typed replies require daemon API 0.28.0 or newer"); err != nil {
-		return nil, &mutationPreflightError{err}
+		return nil, &MutationPreflightError{err}
 	}
 	replyKind := generated.CommentRequestBodyKind(kind)
 	wire, callErr := apiClient.CreateCommentWithResponse(ctx, &generated.CreateCommentRequestOptions{PathParams: &generated.CreateCommentPath{ProjectID: fmt.Sprint(projectID), Ref: ref}, Body: &generated.CreateCommentBody{Actor: &actor, Body: body, ReplyTo: &target, Kind: &replyKind, Force: &force}, Header: &generated.CreateCommentHeaders{IdempotencyKey: &key}})
@@ -1674,5 +1706,50 @@ func (c *Client) ReportOutcome(ctx context.Context, event, kind string) error {
 	if kind != "" {
 		properties["kind"] = kind
 	}
-	return c.reportUsage(ctx, event, properties)
+	return c.ReportUsage(ctx, event, properties)
+}
+
+// DeleteIssue soft-deletes the issue. The daemon only accepts the delete when
+// X-Kata-Confirm reads "DELETE <project>#<short_id>"; qualifiedID is that
+// "<project>#<short_id>".
+func (c *Client) DeleteIssue(ctx context.Context, projectID int64, ref, qualifiedID, actor string) (*MutationResp, error) {
+	apiClient, err := c.GeneratedClient()
+	if err != nil {
+		return nil, err
+	}
+	confirm := "DELETE " + qualifiedID
+	wire, callErr := apiClient.DeleteIssueWithResponse(ctx, &generated.DeleteIssueRequestOptions{
+		PathParams: &generated.DeleteIssuePath{ProjectID: projectID, Ref: ref},
+		Body:       &generated.DeleteIssueBody{Actor: actor},
+		Header:     &generated.DeleteIssueHeaders{XKataConfirm: &confirm},
+	})
+	if wire == nil {
+		return nil, callErr
+	}
+	var resp MutationResp
+	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// RestoreIssue clears a soft delete. The daemon answers changed=false when the
+// issue is not deleted.
+func (c *Client) RestoreIssue(ctx context.Context, projectID int64, ref, actor string) (*MutationResp, error) {
+	apiClient, err := c.GeneratedClient()
+	if err != nil {
+		return nil, err
+	}
+	wire, callErr := apiClient.RestoreIssueWithResponse(ctx, &generated.RestoreIssueRequestOptions{
+		PathParams: &generated.RestoreIssuePath{ProjectID: projectID, Ref: ref},
+		Body:       &generated.RestoreIssueBody{Actor: actor},
+	})
+	if wire == nil {
+		return nil, callErr
+	}
+	var resp MutationResp
+	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
 }

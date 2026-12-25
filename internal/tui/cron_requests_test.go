@@ -13,6 +13,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -45,7 +46,7 @@ func runtimeFixture(t *testing.T, cancel bool) (Model, *cronRuntimeTestAPI) {
 	m, base := enabledFixture(t, executeRecord(`{}`))
 	api := &cronRuntimeTestAPI{cronEnabledTestAPI: base}
 	m.api = api
-	m.cron.data.project.controls = []string{"job_pause", "project_pause", "run_request", "cancel_request"}
+	m.cron.data.project.Controls = []string{"job_pause", "project_pause", "run_request", "cancel_request"}
 	if cancel {
 		m.cron.tab = cronRuns
 		m.cron.data.runs[0].Status = "running"
@@ -133,7 +134,7 @@ func TestCronRuntimeRequestConfirmAndRetry(t *testing.T) {
 						m.cron.data.runs[0].Status = "succeeded"
 					}
 				} else {
-					m.cron.data.project.pause = &db.CronProjectPause{Invalid: true}
+					m.cron.data.project.Pause = &db.CronProjectPause{Invalid: true}
 					m.cron.data.jobs[0].Definition.Enabled = false
 				}
 				m, cmd = m.routeModalKey(keyRune('y'))
@@ -169,7 +170,7 @@ func TestCronRuntimeRequestFirstSubmitFences(t *testing.T) {
 					m.issueScoped = true
 					m.scopedWritable = false
 				case "capability":
-					m.cron.data.project.controls = nil
+					m.cron.data.project.Controls = nil
 				}
 				_, cmd := m.routeModalKey(keyRune('y'))
 				require.Nil(t, cmd)
@@ -209,11 +210,11 @@ func TestCronRuntimeRequestEligibility(t *testing.T) {
 			case "deleted":
 				m.cron.data.jobs[0].DeletedAt = new(time.Now())
 			case "paused":
-				m.cron.data.project.pause = &db.CronProjectPause{Invalid: true}
+				m.cron.data.project.Pause = &db.CronProjectPause{Invalid: true}
 			case "project error":
 				m.cron.data.projectErr = errors.New("unavailable")
 			case "unsupported":
-				m.cron.data.project.controls = nil
+				m.cron.data.project.Controls = nil
 			case "jobs error":
 				m.cron.data.jobsErr = errors.New("unavailable")
 			case "pending":
@@ -232,7 +233,7 @@ func TestCronRuntimeRequestEligibility(t *testing.T) {
 	}
 	// Cancellation stays available while the project is paused, but only for a running run.
 	m, api := runtimeFixture(t, true)
-	m.cron.data.project.pause = &db.CronProjectPause{Invalid: true}
+	m.cron.data.project.Pause = &db.CronProjectPause{Invalid: true}
 	m = runtimeDialog(t, m, 'X')
 	m, cmd := m.routeModalKey(keyRune('y'))
 	m = runtimeDone(t, m, cmd)
@@ -254,7 +255,7 @@ func TestCronRuntimeRequestStaleCompletionAndDefinitiveError(t *testing.T) {
 	next, _, _ := m.routeTopLevel(msg)
 	require.Nil(t, next.(Model).cron.action)
 	m, api := runtimeFixture(t, false)
-	api.errs = []error{&APIError{Status: http.StatusGone, Code: "request_expired", Message: "Use a fresh UID"}}
+	api.errs = []error{&tuiclient.APIError{Status: http.StatusGone, Code: "request_expired", Message: "Use a fresh UID"}}
 	m = runtimeDialog(t, m, 'R')
 	m, cmd = m.routeModalKey(keyRune('y'))
 	m = runtimeDone(t, m, cmd)

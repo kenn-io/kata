@@ -1,4 +1,4 @@
-package tui
+package tuiclient
 
 import (
 	"encoding/json/jsontext"
@@ -54,16 +54,16 @@ type Issue struct {
 	Revision            int64         `json:"revision"`
 	ContentRevision     int64         `json:"content_revision"`
 	RecurrenceID        *int64        `json:"recurrence_id,omitempty"`
-	Metadata            issueMetadata `json:"metadata,omitzero"`
+	Metadata            IssueMetadata `json:"metadata,omitzero"`
 	// Resolved YYYY-MM-DD planning dates from the daemon.
 	ScheduledOnDate string `json:"scheduled_on_date,omitempty"`
 	DeadlineOnDate  string `json:"deadline_on_date,omitempty"`
 }
 
-// issueMetadata keeps the two planning-date keys, the timezone, the work
+// IssueMetadata keeps the two planning-date keys, the timezone, the work
 // attention pair and the attachment references of an issue's metadata as the
 // daemon stores them. Other keys are not read by the TUI.
-type issueMetadata struct {
+type IssueMetadata struct {
 	ScheduledOn      jsontext.Value `json:"scheduled_on,omitzero"`
 	DeadlineOn       jsontext.Value `json:"deadline_on,omitzero"`
 	Timezone         jsontext.Value `json:"timezone,omitzero"`
@@ -76,12 +76,12 @@ type issueMetadata struct {
 
 // UnmarshalJSON keeps the known keys and only the attachment references
 // among the rest, so list rows do not carry every metadata key.
-func (m *issueMetadata) UnmarshalJSON(data []byte) error {
+func (m *IssueMetadata) UnmarshalJSON(data []byte) error {
 	var members map[string]jsontext.Value
 	if err := json.Unmarshal(data, &members); err != nil {
 		return err
 	}
-	*m = issueMetadata{
+	*m = IssueMetadata{
 		ScheduledOn: members["scheduled_on"], DeadlineOn: members["deadline_on"], Timezone: members["timezone"],
 		WorkAttention: members["work.attention"], WorkAttentionMsg: members["work.attention_msg"],
 	}
@@ -96,22 +96,22 @@ func (m *issueMetadata) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// closeAttachment is one valid attachment reference. id is the reference's
+// CloseAttachment is one valid attachment reference. id is the reference's
 // metadata key suffix, which the close action accepts as attachment_id.
-type closeAttachment struct {
-	id  string
-	ref metadata.Attachment
+type CloseAttachment struct {
+	ID  string
+	Ref metadata.Attachment
 }
 
 // label names the file as the CLI does, "report.pdf · 2048 bytes".
-func (a closeAttachment) label() string {
-	return fmt.Sprintf("%s · %d bytes", a.ref.Name, a.ref.Size)
+func (a CloseAttachment) Label() string {
+	return fmt.Sprintf("%s · %d bytes", a.Ref.Name, a.Ref.Size)
 }
 
-// attachmentRefs maps the issue's valid attachment references by ID. Invalid
+// AttachmentRefs maps the issue's valid attachment references by ID. Invalid
 // references are skipped, as the CLI does when it resolves attachment IDs.
 // The map is never nil, so an issue without references reads as "none".
-func (i Issue) attachmentRefs() map[string]metadata.Attachment {
+func (i Issue) AttachmentRefs() map[string]metadata.Attachment {
 	out := map[string]metadata.Attachment{}
 	for key, raw := range i.Metadata.Attachments {
 		if id, ref, ok := validAttachmentRef(key, raw); ok {
@@ -129,9 +129,9 @@ func validAttachmentRef(key string, raw jsontext.Value) (string, metadata.Attach
 	return id, ref, ok && id != ""
 }
 
-// hasAttachments reports whether any reference is usable, stopping at the first
+// HasAttachments reports whether any reference is usable, stopping at the first
 // instead of building the whole map.
-func (i Issue) hasAttachments() bool {
+func (i Issue) HasAttachments() bool {
 	for key, raw := range i.Metadata.Attachments {
 		if _, _, ok := validAttachmentRef(key, raw); ok {
 			return true
@@ -141,44 +141,47 @@ func (i Issue) hasAttachments() bool {
 }
 
 // attachments lists the valid references by ID.
-func (i Issue) attachments() []closeAttachment {
-	var out []closeAttachment
-	for id, ref := range i.attachmentRefs() {
-		out = append(out, closeAttachment{id: id, ref: ref})
+func (i Issue) Attachments() []CloseAttachment {
+	var out []CloseAttachment
+	for id, ref := range i.AttachmentRefs() {
+		out = append(out, CloseAttachment{ID: id, Ref: ref})
 	}
-	slices.SortFunc(out, func(a, b closeAttachment) int { return strings.Compare(a.id, b.id) })
+	slices.SortFunc(out, func(a, b CloseAttachment) int { return strings.Compare(a.ID, b.ID) })
 	return out
 }
 
-// scheduledOn, deadlineOn and timezone are the raw stored values, "" when
-// absent.
-func (i Issue) scheduledOn() string { return rawString(i.Metadata.ScheduledOn) }
-func (i Issue) deadlineOn() string  { return rawString(i.Metadata.DeadlineOn) }
-func (i Issue) timezone() string    { return rawString(i.Metadata.Timezone) }
+// ScheduledOn is the raw stored value, "" when absent.
+func (i Issue) ScheduledOn() string { return rawString(i.Metadata.ScheduledOn) }
+
+// DeadlineOn is the raw stored value, "" when absent.
+func (i Issue) DeadlineOn() string { return rawString(i.Metadata.DeadlineOn) }
+
+// Timezone is the raw stored value, "" when absent.
+func (i Issue) Timezone() string { return rawString(i.Metadata.Timezone) }
 
 // The work.attention levels the TUI shows, in the issue list, the issue
 // detail and the Attention view. internal/cli/setupcmd keeps its own copy.
 const (
 	workAttentionOK         = "ok"
-	workAttentionStuck      = "stuck"
-	workAttentionNeedsHuman = "needs-human"
+	WorkAttentionStuck      = "stuck"
+	WorkAttentionNeedsHuman = "needs-human"
 )
 
 // knownWorkAttention returns level when it is one of the documented
 // work.attention levels and "" otherwise, so third-party values show nothing.
 func knownWorkAttention(level string) string {
 	switch level {
-	case workAttentionOK, workAttentionStuck, workAttentionNeedsHuman:
+	case workAttentionOK, WorkAttentionStuck, WorkAttentionNeedsHuman:
 		return level
 	default:
 		return ""
 	}
 }
 
-// workAttention returns the agent-set work.attention level and its message.
+// WorkAttention returns the agent-set work.attention level and its message.
 // Closed and deleted issues, and values outside ok, stuck and needs-human,
 // report no level: work.* is meaningful only while an issue is open.
-func (i Issue) workAttention() (level, msg string) {
+func (i Issue) WorkAttention() (level, msg string) {
 	if i.Status == "closed" || i.DeletedAt != nil {
 		return "", ""
 	}
@@ -188,11 +191,11 @@ func (i Issue) workAttention() (level, msg string) {
 	return level, rawString(i.Metadata.WorkAttentionMsg)
 }
 
-// marksRowForAttention decides the list-row marker: only stuck and needs-human
+// MarksRowForAttention decides the list-row marker: only stuck and needs-human
 // get one; ok shows in the detail line alone.
-func (i Issue) marksRowForAttention() bool {
-	level, _ := i.workAttention()
-	return level == workAttentionStuck || level == workAttentionNeedsHuman
+func (i Issue) MarksRowForAttention() bool {
+	level, _ := i.WorkAttention()
+	return level == WorkAttentionStuck || level == WorkAttentionNeedsHuman
 }
 
 func rawString(v jsontext.Value) string {
@@ -327,7 +330,8 @@ type MutationResp struct {
 	NewShortID string  `json:"new_short_id,omitempty"`
 	// Revision is the issue revision the daemon reported in its ETag.
 	Revision int64 `json:"-"`
-	undo     *undoAttempt
+	// Undo is for the caller that wraps the client. The client never sets it.
+	Undo any `json:"-"`
 }
 
 // MoveInput is one move request. A DryRun validates and previews without
@@ -480,9 +484,9 @@ type ProjectSummaryWithStats struct {
 
 // CommentEntry is the per-comment projection rendered in the comments tab.
 type CommentEntry struct {
-	depth              int
-	leaves             []commentLeaf
-	AttributedTeammate *string `json:"attributed_teammate,omitempty"`
+	Depth              int           `json:"-"`
+	Leaves             []CommentLeaf `json:"-"`
+	AttributedTeammate *string       `json:"attributed_teammate,omitempty"`
 	db.AttributionView
 	UID                string            `json:"uid"`
 	Handle             string            `json:"handle"`
@@ -552,10 +556,10 @@ func (e *APIError) Error() string {
 	return strings.Join(parts, ": ")
 }
 
-// showIssueBody mirrors the daemon's GET /issues/{ref} envelope.
+// ShowIssueBody mirrors the daemon's GET /issues/{ref} envelope.
 // The daemon ships labels as a sibling slice (one IssueLabel per row);
 // showIssueLabel keeps decode tight to the fields the TUI needs.
-type showIssueBody struct {
+type ShowIssueBody struct {
 	Issue    Issue              `json:"issue"`
 	Comments []CommentEntry     `json:"comments"`
 	Links    []LinkEntry        `json:"links"`
@@ -583,4 +587,26 @@ type IssueDetail struct {
 // created_at) — only label is used for rendering.
 type showIssueLabel struct {
 	Label string `json:"label"`
+}
+
+// DatesInput is one dates save: the keys to write and the revision the form
+// read. A nil value clears its key.
+type DatesInput struct {
+	Actor           string
+	IfMatchRevision int64
+	Set             map[string]*string
+}
+
+// LabelCount mirrors the daemon's LabelsListResponse.Body.Labels wire
+// shape (db.LabelCount). Local definition keeps the TUI free of an
+// internal/db import — the package boundary stays at the wire layer.
+type LabelCount struct {
+	Label string `json:"label"`
+	Count int64  `json:"count"`
+}
+
+// CommentLeaf is a reply that is not among this issue's own comments.
+type CommentLeaf struct {
+	Link  commentref.Link
+	Depth int
 }

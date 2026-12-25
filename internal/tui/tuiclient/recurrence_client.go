@@ -1,4 +1,4 @@
-package tui
+package tuiclient
 
 import (
 	"context"
@@ -22,30 +22,26 @@ type RecurrenceInput struct {
 	Stop          bool
 }
 
-type recurrenceAPI interface {
-	SaveRecurrence(ctx context.Context, projectID int64, ref string, in RecurrenceInput) (*MutationResp, error)
-}
-
 // SaveRecurrence starts, changes, or stops the recurrence of an issue through
 // the same shared logic as kata schedule --repeat. The daemon validates the
 // rule; its refusal comes back as the error.
 func (c *Client) SaveRecurrence(ctx context.Context, projectID int64, ref string, in RecurrenceInput) (*MutationResp, error) {
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
-		return nil, &mutationPreflightError{err}
+		return nil, &MutationPreflightError{err}
 	}
 	wire, callErr := apiClient.ShowIssueWithResponse(ctx, &generated.ShowIssueRequestOptions{
 		PathParams: &generated.ShowIssuePath{ProjectID: projectID, Ref: ref},
 	})
 	if wire == nil {
-		return nil, &mutationPreflightError{callErr}
+		return nil, &MutationPreflightError{callErr}
 	}
 	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil); err != nil {
-		return nil, &mutationPreflightError{err}
+		return nil, &MutationPreflightError{err}
 	}
 	issue := wire.JSON200.Issue
 	if recurrenceclient.ParentsCronJob(issue.Metadata) {
-		return nil, &mutationPreflightError{errCronParent()}
+		return nil, &MutationPreflightError{errCronParent()}
 	}
 	changed := true
 	if in.Stop {
@@ -56,12 +52,12 @@ func (c *Client) SaveRecurrence(ctx context.Context, projectID int64, ref string
 		if strings.TrimSpace(in.Zone) == "" && in.Recurrence.Zone() == "" && issueZone == "" {
 			daemonZone, err = recurrenceclient.DaemonZone(ctx, apiClient)
 			if err != nil {
-				return nil, &mutationPreflightError{err}
+				return nil, &MutationPreflightError{err}
 			}
 		}
 		zone, zoneErr := recurrenceclient.ResolveZone(in.Zone, in.Recurrence.Zone(), issueZone, daemonZone, localZone)
 		if errors.Is(zoneErr, recurrenceclient.ErrLocalZone) {
-			return nil, &mutationPreflightError{errors.New(`"Local" is not an IANA zone; enter a name like Europe/Paris`)}
+			return nil, &MutationPreflightError{errors.New(`"Local" is not an IANA zone; enter a name like Europe/Paris`)}
 		}
 		terms := in.Terms
 		terms.Zone = zone
@@ -90,11 +86,11 @@ func errCronParent() error {
 // or other metadata, guarded on the revision the form read.
 func startRecurrence(ctx context.Context, apiClient *generated.Client, projectID int64, ref string, shown *generated.ShowIssueResp, in RecurrenceInput, terms recurrenceclient.Terms) error {
 	if err := requireAPIVersion(ctx, apiClient, recurrenceclient.APIVersionIfMatch, "starting a recurrence requires daemon API "+recurrenceclient.APIVersionIfMatch+" or newer"); err != nil {
-		return &mutationPreflightError{err}
+		return &MutationPreflightError{err}
 	}
 	tpl, err := recurrenceclient.TemplateFromShow(shown.Body)
 	if err != nil {
-		return &mutationPreflightError{err}
+		return &MutationPreflightError{err}
 	}
 	tag := recurrenceclient.ETag(in.IssueRevision)
 	return recurrenceclient.Start(ctx, apiClient, projectID, ref, tpl, terms, &tag)

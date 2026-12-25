@@ -156,8 +156,8 @@ func renderAttachmentSelector(s inputState, idx, innerW int) string {
 	row := "none"
 	if i := f.radio.index; i > 0 && i <= len(s.attachments) {
 		a := s.attachments[i-1]
-		tail := fmt.Sprintf(" · %d bytes (%d of %d)", a.ref.Size, i, len(s.attachments))
-		row = runewidth.Truncate(a.ref.Name, max(rowW-runewidth.StringWidth(tail), 1), "…") + tail
+		tail := fmt.Sprintf(" · %d bytes (%d of %d)", a.Ref.Size, i, len(s.attachments))
+		row = runewidth.Truncate(a.Ref.Name, max(rowW-runewidth.StringWidth(tail), 1), "…") + tail
 	}
 	return label + "\n" + runewidth.Truncate(row, rowW, "…")
 }

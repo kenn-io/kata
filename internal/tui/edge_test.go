@@ -7,6 +7,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // TestEdge_WindowResize_NoPanic feeds a wide-then-narrow WindowSizeMsg
@@ -68,7 +69,7 @@ func TestEdge_WindowResize_NoPanic(t *testing.T) {
 // Status filter changes still dispatch a refetch (covered separately).
 func TestEdge_SSEDuringSearchPrompt(t *testing.T) {
 	m := newTestModel()
-	m.list.issues = []Issue{{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "x"}}
+	m.list.issues = []tuiclient.Issue{{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "x"}}
 
 	// Open the search bar with '/'.
 	m = openBarFromCmd(t, m, '/')
@@ -132,7 +133,7 @@ func TestEdge_SSEDuringSearchPrompt(t *testing.T) {
 // same issue rather than the same index.
 func TestEdge_IdentitySelection_FollowsIssueAcrossReorder(t *testing.T) {
 	m := newTestModel()
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "alpha"},
 		{UID: "01TEST-bbb2", ShortID: "bbb2", Title: "beta"},
 		{UID: "01TEST-ccc3", ShortID: "ccc3", Title: "gamma"},
@@ -146,7 +147,7 @@ func TestEdge_IdentitySelection_FollowsIssueAcrossReorder(t *testing.T) {
 	// what the user sees as selected.
 	nm, _ := updateModel(m, refetchedMsg{
 		dispatchKey: m.currentCacheKey(),
-		issues: []Issue{
+		issues: []tuiclient.Issue{
 			{UID: "01TEST-bbb2", ShortID: "bbb2", Title: "beta"},
 			{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "alpha"},
 			{UID: "01TEST-ccc3", ShortID: "ccc3", Title: "gamma"},
@@ -162,7 +163,7 @@ func TestEdge_IdentitySelection_FollowsIssueAcrossReorder(t *testing.T) {
 // issue under it.
 func TestEdge_IdentitySelection_FallsBackWhenIssueDisappears(t *testing.T) {
 	m := newTestModel()
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "alpha"},
 		{UID: "01TEST-bbb2", ShortID: "bbb2", Title: "beta"},
 		{UID: "01TEST-ccc3", ShortID: "ccc3", Title: "gamma"},
@@ -172,7 +173,7 @@ func TestEdge_IdentitySelection_FallsBackWhenIssueDisappears(t *testing.T) {
 
 	nm, _ := updateModel(m, refetchedMsg{
 		dispatchKey: m.currentCacheKey(),
-		issues: []Issue{
+		issues: []tuiclient.Issue{
 			{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "alpha"},
 			// bbb2 disappeared.
 			{UID: "01TEST-ccc3", ShortID: "ccc3", Title: "gamma"},
@@ -230,7 +231,7 @@ func TestEmacsListNavigationUsesFilteredRows(t *testing.T) {
 			m.list.issues[i].Status = "closed"
 		}
 	}
-	m.list.filter = ListFilter{Status: "open"}
+	m.list.filter = tuiclient.ListFilter{Status: "open"}
 	m, _ = updateModel(m, tea.WindowSizeMsg{Width: 120, Height: 30})
 
 	forward := tea.KeyPressMsg{Code: 'v', Mod: tea.ModCtrl, Text: "v"}
@@ -328,10 +329,10 @@ func TestEdge_PageDown_ClampsAtEnd(t *testing.T) {
 func TestEdge_ListViewport_KeepsCursorVisible(t *testing.T) {
 	lm := newListModel()
 	lm.loading = false
-	issues := make([]Issue, 100)
+	issues := make([]tuiclient.Issue, 100)
 	for i := range issues {
 		sid := fmt.Sprintf("v%03d", i+1)
-		issues[i] = Issue{
+		issues[i] = tuiclient.Issue{
 			UID:     "01TEST-" + sid,
 			ShortID: sid,
 			Title:   rowTitleFor(i + 1),
@@ -380,12 +381,12 @@ func numToTag(n int) string {
 // full list; filteredIssues narrows what renders afterward.
 func TestEdge_RefetchAfterRenderFilterChangeKeepsWorkingSet(t *testing.T) {
 	m := newTestModel()
-	m.list.issues = []Issue{{UID: "01TEST-99zz", ShortID: "99zz", Title: "current-filter row"}}
-	m.list.filter = ListFilter{Status: "open"}
+	m.list.issues = []tuiclient.Issue{{UID: "01TEST-99zz", ShortID: "99zz", Title: "current-filter row"}}
+	m.list.filter = tuiclient.ListFilter{Status: "open"}
 
 	fetched := refetchedMsg{
 		dispatchKey: cacheKey{projectID: 7, limit: queueFetchLimit},
-		issues: []Issue{
+		issues: []tuiclient.Issue{
 			{UID: "01TEST-aaa1", ShortID: "aaa1", Status: "closed", Title: "closed row"},
 			{UID: "01TEST-bbb2", ShortID: "bbb2", Status: "open", Title: "open row"},
 		},
@@ -407,15 +408,15 @@ func TestEdge_RefetchAfterRenderFilterChangeKeepsWorkingSet(t *testing.T) {
 // project rows.
 func TestEdge_StaleRefetch_DroppedAcrossScopeToggle(t *testing.T) {
 	m := initialModel(Options{})
-	m.api = NewClient("http://daemon.example", nil)
+	m.api = tuiclient.NewClient("http://daemon.example", nil)
 	// Currently in all-projects scope.
 	m.scope = scope{allProjects: true}
 	m.list.loading = false
-	m.list.issues = []Issue{{UID: "01TEST-99zz", ShortID: "99zz", Title: "all-projects row"}}
+	m.list.issues = []tuiclient.Issue{{UID: "01TEST-99zz", ShortID: "99zz", Title: "all-projects row"}}
 
 	stale := refetchedMsg{
 		dispatchKey: cacheKey{projectID: 7}, // single-project at dispatch
-		issues:      []Issue{{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "single-project row"}},
+		issues:      []tuiclient.Issue{{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "single-project row"}},
 	}
 	nm, _ := updateModel(m, stale)
 	if len(nm.list.issues) != 1 || nm.list.issues[0].ShortID != "99zz" {
@@ -571,17 +572,17 @@ func TestEdge_DetailMutation_StaleGen_MarksCacheStale(t *testing.T) {
 	m.view = viewDetail
 	// Pretend the user is now on issue #99 (gen=10) after jumping
 	// from issue #42 (gen=5).
-	m.detail.issue = &Issue{ProjectID: 7, UID: "01TEST-99zz", ShortID: "99zz"}
+	m.detail.issue = &tuiclient.Issue{ProjectID: 7, UID: "01TEST-99zz", ShortID: "99zz"}
 	m.detail.gen = 10
 	// Prime the cache so isStale() can detect the stale mark.
-	m.cache.put(cacheKey{projectID: 7}, []Issue{
+	m.cache.put(cacheKey{projectID: 7}, []tuiclient.Issue{
 		{UID: "01TEST-42aa", ShortID: "42aa"},
 		{UID: "01TEST-99zz", ShortID: "99zz"},
 	})
 
 	mut := mutationDoneMsg{
 		origin: "detail", gen: 5, kind: "close",
-		resp: &MutationResp{Issue: &Issue{UID: "01TEST-42aa", ShortID: "42aa"}},
+		resp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-42aa", ShortID: "42aa"}},
 	}
 	nm, _ := updateModel(m, mut)
 	if !nm.cache.isStale() {
@@ -602,7 +603,7 @@ func TestEdge_JumpDetail_ViewGuard(t *testing.T) {
 	m := newTestModel()
 	// User left detail view between the keypress and the jump msg.
 	m.view = viewList
-	m.detail.issue = &Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa"}
+	m.detail.issue = &tuiclient.Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa"}
 	m.detail.scopePID = 7
 	m.detail.gen = 5
 	priorGen := m.detail.gen
@@ -630,7 +631,7 @@ func TestEdge_JumpDetail_ViewGuard(t *testing.T) {
 // the filter" intent. Regression for roborev #90 finding 1.
 func TestEdge_FilterChange_ClearsSelectedUID(t *testing.T) {
 	m := newTestModel()
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "alpha", Status: "open"},
 		{UID: "01TEST-bbb2", ShortID: "bbb2", Title: "beta", Status: "open"},
 		{UID: "01TEST-ccc3", ShortID: "ccc3", Title: "gamma", Status: "open"},
@@ -652,8 +653,8 @@ func TestEdge_FilterChange_ClearsSelectedUID(t *testing.T) {
 // (clear filters).
 func TestEdge_ClearFilters_ClearsSelectedUID(t *testing.T) {
 	m := newTestModel()
-	m.list.filter = ListFilter{Status: "open", Owner: "alice"}
-	m.list.issues = []Issue{
+	m.list.filter = tuiclient.ListFilter{Status: "open", Owner: "alice"}
+	m.list.issues = []tuiclient.Issue{
 		{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "alpha", Status: "open", Owner: new("alice")},
 	}
 	m.list.cursor = 0
@@ -677,13 +678,13 @@ func TestEdge_ClearFilters_ClearsSelectedUID(t *testing.T) {
 func TestEdge_ListMutation_CompletesAfterDetailOpen(t *testing.T) {
 	m := newTestModel()
 	m.list.actor = "tester"
-	m.list.issues = []Issue{{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "x"}}
+	m.list.issues = []tuiclient.Issue{{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "x"}}
 	// Simulate having opened detail view after dispatching the close.
 	m.view = viewDetail
-	m.detail.issue = &Issue{ProjectID: 7, UID: "01TEST-99zz", ShortID: "99zz", Title: "other"}
+	m.detail.issue = &tuiclient.Issue{ProjectID: 7, UID: "01TEST-99zz", ShortID: "99zz", Title: "other"}
 
 	mut := mutationDoneMsg{origin: "list", kind: "close",
-		resp: &MutationResp{Issue: &Issue{UID: "01TEST-aaa1", ShortID: "aaa1"}}}
+		resp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-aaa1", ShortID: "aaa1"}}}
 	nm, _ := updateModel(m, mut)
 	if nm.list.status == "" {
 		t.Fatal("list mutation completion was dropped while detail was active")
@@ -705,13 +706,13 @@ func TestEdge_DetailMutation_CompletesAfterPopToList(t *testing.T) {
 	// Detail is initialized with a current issue and gen=5 from a recent
 	// open; after popping, m.view is viewList but m.detail still holds
 	// the prior state until the next open.
-	m.detail.issue = &Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Title: "to close"}
+	m.detail.issue = &tuiclient.Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Title: "to close"}
 	m.detail.scopePID = 7
 	m.detail.gen = 5
 	m.view = viewList
 
 	mut := mutationDoneMsg{origin: "detail", gen: 5, kind: "close",
-		resp: &MutationResp{Issue: &Issue{UID: "01TEST-42aa", ShortID: "42aa"}}}
+		resp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-42aa", ShortID: "42aa"}}}
 	nm, _ := updateModel(m, mut)
 	if nm.detail.status == "" {
 		t.Fatal("detail mutation completion was dropped while list was active")
@@ -736,16 +737,16 @@ func TestEdge_DetailJumpBack(t *testing.T) {
 	// Build A with one link to issue #7. We seed activeTab=tabLinks and
 	// tabCursor=0 so Enter has a jump target on the first row.
 	original := detailModel{
-		issue:     &Issue{UID: "01TEST-42aa", ShortID: "42aa", Title: "current", Status: "open"},
+		issue:     &tuiclient.Issue{UID: "01TEST-42aa", ShortID: "42aa", Title: "current", Status: "open"},
 		scopePID:  7,
 		activeTab: tabLinks,
 		tabCursor: 0,
 		gen:       1,
-		links: []LinkEntry{
+		links: []tuiclient.LinkEntry{
 			{
 				ID: 1, Type: "blocks",
-				From:   LinkPeer{UID: "01TEST-42aa", ShortID: "42aa"},
-				To:     LinkPeer{UID: "01TEST-7bb", ShortID: "7bb"},
+				From:   tuiclient.LinkPeer{UID: "01TEST-42aa", ShortID: "42aa"},
+				To:     tuiclient.LinkPeer{UID: "01TEST-7bb", ShortID: "7bb"},
 				Author: "wesm",
 			},
 		},
@@ -783,7 +784,7 @@ func TestEdge_DetailJumpBack(t *testing.T) {
 	// Apply the in-flight detailFetchedMsg so the stacked view has data.
 	m, _ = updateModel(m, detailFetchedMsg{
 		gen:   m.detail.gen,
-		issue: &Issue{UID: "01TEST-7bb", ShortID: "7bb", Title: "linked target"},
+		issue: &tuiclient.Issue{UID: "01TEST-7bb", ShortID: "7bb", Title: "linked target"},
 	})
 	if m.detail.issue == nil || m.detail.issue.ShortID != "7bb" {
 		t.Fatalf("post-fetch dm.issue.ShortID = %v, want 7bb", m.detail.issue)
@@ -845,13 +846,13 @@ func TestOverlayModal_PadsShortBackground(t *testing.T) {
 // units (not per-tab entry units, which the legacy detail view used
 // before the unified-viewport refactor).
 func TestDetail_ScrollIndicator_ViewportCoversWholeDocument(t *testing.T) {
-	cs := make([]CommentEntry, 6)
+	cs := make([]tuiclient.CommentEntry, 6)
 	body := "wrapped body content that takes a few lines"
 	for i := range cs {
-		cs[i] = CommentEntry{Author: "actor", Body: body}
+		cs[i] = tuiclient.CommentEntry{Author: "actor", Body: body}
 	}
 	dm := detailModel{
-		issue: &Issue{
+		issue: &tuiclient.Issue{
 			UID:     "01TEST-aaa1",
 			ShortID: "aaa1",
 			Title:   "x",

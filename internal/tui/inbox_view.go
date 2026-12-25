@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 
 	tea "charm.land/bubbletea/v2"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/splitlayout"
 )
 
@@ -19,7 +20,7 @@ type inboxReturnState struct {
 type inboxProjectLoadedMsg struct {
 	connGen uint64
 	attempt uint64
-	project ProjectSummary
+	project tuiclient.ProjectSummary
 	found   bool
 	err     error
 }
@@ -41,7 +42,7 @@ func (m Model) lookupInboxProject() (Model, tea.Cmd) {
 	m.inboxPending = true
 	api, connGen, attempt := m.api, m.connGen, m.inboxAttempt
 	return m, func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		projects, err := api.ListProjects(ctx)
 		project, found := designatedInboxProject(projects)
@@ -60,17 +61,17 @@ func jsonString(raw []byte) string {
 
 // isInboxProject reports whether the project's role metadata designates it as
 // the Inbox, the way the Inbox lookup reads it.
-func isInboxProject(p ProjectSummary) bool {
+func isInboxProject(p tuiclient.ProjectSummary) bool {
 	return jsonString(p.Metadata.Role) == "inbox"
 }
 
-func designatedInboxProject(projects []ProjectSummary) (ProjectSummary, bool) {
+func designatedInboxProject(projects []tuiclient.ProjectSummary) (tuiclient.ProjectSummary, bool) {
 	for _, project := range projects {
 		if project.ID > 0 && isInboxProject(project) {
 			return project, true
 		}
 	}
-	return ProjectSummary{}, false
+	return tuiclient.ProjectSummary{}, false
 }
 
 func (m Model) handleInboxProjectLoaded(msg inboxProjectLoadedMsg) (Model, tea.Cmd) {

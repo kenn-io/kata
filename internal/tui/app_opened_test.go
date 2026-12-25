@@ -25,7 +25,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/telemetry"
 	"go.kenn.io/kata/internal/testenv"
-	"go.kenn.io/kata/internal/version"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 type recordingTelemetry struct {
@@ -58,62 +58,6 @@ func (r *recordingTelemetry) Capture(event string, properties map[string]any) er
 		close(r.finished)
 	}
 	return nil
-}
-
-func TestTaggedGoInstallDoesNotSendTUIUsage(t *testing.T) {
-	oldVersion, oldCommit := version.Version, version.Commit
-	version.Version, version.Commit = "v0.23.0", "unknown"
-	t.Cleanup(func() { version.Version, version.Commit = oldVersion, oldCommit })
-	t.Setenv("TELEMETRY_ENABLED", "1")
-	t.Setenv("KATA_HOME", t.TempDir())
-	var requests atomic.Int32
-	hc := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		requests.Add(1)
-		return &http.Response{StatusCode: http.StatusAccepted, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"status":"queued"}`)), Request: r}, nil
-	})}
-	c := NewClient("http://127.0.0.1:27123", hc)
-	require.NoError(t, c.ReportAppOpened(t.Context()))
-	assert.Nil(t, issueActionSurface(t.Context()))
-	assert.Zero(t, requests.Load())
-	version.Commit = "1234567"
-	require.NoError(t, c.ReportAppOpened(t.Context()))
-	assert.EqualValues(t, 1, requests.Load())
-}
-
-func TestReportAppOpenedReachesDaemonCapture(t *testing.T) {
-	t.Setenv("KATA_HOME", t.TempDir())
-	recorder := &recordingTelemetry{finished: make(chan struct{})}
-	env := testenv.New(t, func(cfg *httpd.Config) { cfg.Telemetry = recorder })
-
-	c := NewClient(env.URL, env.HTTP)
-	require.NoError(t, c.ReportAppOpened(t.Context()))
-	c.ReportSessionEnded(2 * time.Minute)
-	select {
-	case <-recorder.finished:
-	case <-t.Context().Done():
-		t.Fatal("session_ended delivery did not finish")
-	}
-
-	recorder.mu.Lock()
-	defer recorder.mu.Unlock()
-	assert.Equal(t, []string{"app_opened", "session_ended"}, recorder.events)
-	assert.Equal(t, []map[string]any{{"surface": "tui"}, {"surface": "tui", "duration_bucket": "1_to_5m"}}, recorder.captured)
-}
-
-func TestReportSessionEndedBoundsDelivery(t *testing.T) {
-	t.Setenv("KATA_HOME", t.TempDir())
-	synctest.Test(t, func(t *testing.T) {
-		hc := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-			<-req.Context().Done()
-			return nil, req.Context().Err()
-		})}
-		c := NewClient("http://127.0.0.1:7777", hc)
-		started := time.Now()
-		c.ReportSessionEnded(time.Minute)
-		assert.Equal(t, 50*time.Millisecond, time.Since(started))
-		time.Sleep(time.Second)
-		synctest.Wait()
-	})
 }
 
 // runCmd runs cmd and every command a batch result carries, like Bubble Tea would.
@@ -151,7 +95,7 @@ func TestInitReportsAppOpenedOncePerLaunch(t *testing.T) {
 	switched := httptest.NewServer(handler)
 	t.Cleanup(switched.Close)
 	init := bootInit{scope: scope{projectID: 7, projectName: "example-project"}, view: viewList}
-	m := buildRunModel(Options{}, NewClient(srv.URL, srv.Client()), init)
+	m := buildRunModel(Options{}, tuiclient.NewClient(srv.URL, srv.Client()), init)
 
 	batch, ok := m.Init()().(tea.BatchMsg)
 	require.True(t, ok)
@@ -160,7 +104,7 @@ func TestInitReportsAppOpenedOncePerLaunch(t *testing.T) {
 	}
 	assert.Equal(t, int32(1), reports.Load())
 
-	m, cmd := m.installDaemonConnection(daemonConnection{api: NewClient(switched.URL, switched.Client()), init: init})
+	m, cmd := m.installDaemonConnection(daemonConnection{api: tuiclient.NewClient(switched.URL, switched.Client()), init: init})
 	runCmd(cmd)
 	m, cmd = m.handleAuthCapabilities(authCapabilitiesMsg{connGen: m.connGen})
 	runCmd(cmd)
@@ -176,25 +120,25 @@ func TestReportAppOpenedFailureIsSilent(t *testing.T) {
 	readOnly := testenv.New(t, testenv.WithInsecureReadonly())
 	for _, test := range []struct {
 		name   string
-		client *Client
+		client *tuiclient.Client
 	}{
-		{name: "insecure readonly daemon", client: NewClient(readOnly.URL, readOnly.HTTP)},
-		{name: "daemon without the route", client: NewClient(notFound.URL, notFound.Client())},
+		{name: "insecure readonly daemon", client: tuiclient.NewClient(readOnly.URL, readOnly.HTTP)},
+		{name: "daemon without the route", client: tuiclient.NewClient(notFound.URL, notFound.Client())},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			transport := test.client.hc.Transport
+			transport := test.client.HTTPClient().Transport
 			if transport == nil {
 				transport = http.DefaultTransport
 			}
 			var requests atomic.Int32
-			hc := *test.client.hc
+			hc := *test.client.HTTPClient()
 			hc.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 				if r.URL.Path == "/api/v1/ui/telemetry" {
 					requests.Add(1)
 				}
 				return transport.RoundTrip(r)
 			})
-			m := buildRunModel(Options{}, NewClient(test.client.base, &hc), bootInit{})
+			m := buildRunModel(Options{}, tuiclient.NewClient(test.client.BaseURL, &hc), bootInit{})
 
 			cmd := m.reportAppOpened()
 			require.NotNil(t, cmd)
@@ -214,7 +158,7 @@ func TestScreenViewsThroughModelAndDaemon(t *testing.T) {
 	t.Setenv("KATA_HOME", home)
 	recorder := &recordingTelemetry{}
 	env := testenv.New(t, func(cfg *httpd.Config) { cfg.Telemetry = recorder })
-	m := buildRunModel(Options{}, NewClient(env.URL, env.HTTP), bootInit{view: viewList})
+	m := buildRunModel(Options{}, tuiclient.NewClient(env.URL, env.HTTP), bootInit{view: viewList})
 	m.width = 100
 	m.scope.inbox = true
 	_, cmd := m.Update(nil)
@@ -236,7 +180,7 @@ func TestAttentionScreenViewsThroughModelAndDaemon(t *testing.T) {
 			recorder := &recordingTelemetry{}
 			env := testenv.New(t, func(cfg *httpd.Config) { cfg.Telemetry = recorder })
 			m := initialModel(Options{})
-			m.api = newUndoClient(NewClient(env.URL, env.HTTP))
+			m.api = newUndoClient(tuiclient.NewClient(env.URL, env.HTTP))
 			m.width, m.view, m.layout = 160, viewAttention, layout
 			m.focus = focusDetail
 			_, cmd := m.Update(nil)
@@ -269,7 +213,7 @@ func TestScreenViewsLayoutAndDaemonSwitch(t *testing.T) {
 		_, _ = w.Write([]byte(`{"status":"queued"}`))
 	}))
 	defer srv.Close()
-	m := buildRunModel(Options{}, NewClient(srv.URL, srv.Client()), bootInit{view: viewList})
+	m := buildRunModel(Options{}, tuiclient.NewClient(srv.URL, srv.Client()), bootInit{view: viewList})
 	require.True(t, m.View().ReportFocus)
 	m.width = 70
 	next, cmd := m.Update(nil)
@@ -287,7 +231,7 @@ func TestScreenViewsLayoutAndDaemonSwitch(t *testing.T) {
 	m = next.(Model)
 	runCmd(cmd)
 	require.Equal(t, []string{"issues", "issue"}, screens)
-	next, cmd = m.Update(daemonSwitchResultMsg{conn: daemonConnection{api: NewClient(srv.URL, srv.Client()), init: bootInit{view: viewEmpty}}})
+	next, cmd = m.Update(daemonSwitchResultMsg{conn: daemonConnection{api: tuiclient.NewClient(srv.URL, srv.Client()), init: bootInit{view: viewEmpty}}})
 	m = next.(Model)
 	runCmd(cmd)
 	require.Equal(t, "empty", screens[len(screens)-1])
@@ -346,84 +290,11 @@ func (r *recordingTelemetry) SanitizeProperties(event string, properties map[str
 	return properties, nil
 }
 
-// Accepted daily claims survive a restart on the same daemon.
-func TestTelemetryDailyScreens(t *testing.T) {
-	for _, event := range []string{"screen_viewed", "app_opened"} {
-		t.Run(event, func(t *testing.T) {
-			t.Setenv("KATA_HOME", t.TempDir())
-			synctest.Test(t, func(t *testing.T) {
-				var requests int
-				hc := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-					requests++
-					return &http.Response{StatusCode: 202, Body: io.NopCloser(strings.NewReader(`{"status":"queued"}`)), Header: make(http.Header), Request: r}, nil
-				})}
-				report := func(c *Client, screen string) {
-					if event == "app_opened" {
-						require.NoError(t, c.ReportAppOpened(t.Context()))
-					} else {
-						require.NoError(t, c.ReportScreenViewed(t.Context(), screen))
-					}
-				}
-				c := NewClient("http://daemon.example", hc)
-				report(c, "issues")
-				if event == "screen_viewed" {
-					report(c, "help")
-				}
-				report(NewClient(c.base, hc), "issues")
-				if event == "screen_viewed" {
-					require.Equal(t, 2, requests, "Issues, Help, restart, Issues reports two screens")
-				} else {
-					require.Equal(t, 1, requests)
-				}
-				time.Sleep(24 * time.Hour)
-				report(c, "issues")
-				report(NewClient(c.base, hc), "issues")
-				if event == "screen_viewed" {
-					require.Equal(t, 3, requests)
-				} else {
-					require.Equal(t, 2, requests)
-				}
-			})
-		})
-	}
-}
-
-func TestTelemetryDisabledSerializesConcurrentReports(t *testing.T) {
-	t.Setenv("KATA_HOME", t.TempDir())
-	synctest.Test(t, func(t *testing.T) {
-		var requests atomic.Int32
-		first, release := make(chan struct{}), make(chan struct{})
-		c := NewClient("http://daemon.example", &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-			if requests.Add(1) == 1 {
-				close(first)
-			}
-			<-release
-			return &http.Response{StatusCode: 202, Body: io.NopCloser(strings.NewReader(`{"status":"disabled"}`)), Header: make(http.Header), Request: r}, nil
-		})})
-		var wg sync.WaitGroup
-		wg.Go(func() { assert.NoError(t, c.ReportAppOpened(t.Context())) })
-		<-first
-		wg.Go(func() { assert.NoError(t, c.ReportScreenViewed(t.Context(), "issues")) })
-		synctest.Wait()
-		assert.Equal(t, int32(1), requests.Load())
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
-		assert.ErrorIs(t, c.ReportScreenViewed(ctx, "issues"), context.Canceled)
-		close(release)
-		wg.Wait()
-		synctest.Wait()
-		require.Equal(t, int32(1), requests.Load())
-		time.Sleep(24 * time.Hour)
-		require.NoError(t, c.ReportScreenViewed(t.Context(), "help"))
-		require.Equal(t, int32(2), requests.Load())
-	})
-}
-
 func TestTelemetryGateAcrossDaemonSwitches(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	requests := map[string]int{}
-	client := func(target string) *Client {
-		return NewClient("http://"+target+".example", &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+	client := func(target string) *tuiclient.Client {
+		return tuiclient.NewClient("http://"+target+".example", &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			requests[target]++
 			responseStatus := "disabled"
 			if target == "b" {
@@ -439,25 +310,13 @@ func TestTelemetryGateAcrossDaemonSwitches(t *testing.T) {
 	m, _ = m.installDaemonConnection(daemonConnection{api: b})
 	require.NoError(t, b.ReportScreenViewed(t.Context(), "issues"))
 	// Another terminal caller can receive an opt-out after this gate's first check.
-	clientpkg.RecordTelemetryDayMarker(clientpkg.TelemetryDisabledMarkerPath(b.telemetryTarget), time.Now().UTC().Format(time.DateOnly))
-	require.NoError(t, b.reportUsage(t.Context(), "session_ended", map[string]any{"surface": "tui", "duration_bucket": "1_to_5m"}))
-	require.NoError(t, os.Remove(clientpkg.TelemetryDisabledMarkerPath(a.telemetryTarget)))
+	clientpkg.RecordTelemetryDayMarker(clientpkg.TelemetryDisabledMarkerPath(b.TelemetryTarget), time.Now().UTC().Format(time.DateOnly))
+	require.NoError(t, b.ReportUsage(t.Context(), "session_ended", map[string]any{"surface": "tui", "duration_bucket": "1_to_5m"}))
+	require.NoError(t, os.Remove(clientpkg.TelemetryDisabledMarkerPath(a.TelemetryTarget)))
 	again := client("a")
 	_, _ = m.installDaemonConnection(daemonConnection{api: again})
-	require.NoError(t, again.reportUsage(t.Context(), "session_ended", map[string]any{"surface": "tui", "duration_bucket": "1_to_5m"}))
+	require.NoError(t, again.ReportUsage(t.Context(), "session_ended", map[string]any{"surface": "tui", "duration_bucket": "1_to_5m"}))
 	require.Equal(t, map[string]int{"a": 1, "b": 1}, requests)
-}
-
-func TestTelemetryRejectsInvalidReceipts(t *testing.T) {
-	t.Setenv("KATA_HOME", t.TempDir())
-	for _, receipt := range []string{`{}`, `{"status":"unexpected"}`} {
-		t.Run(receipt, func(t *testing.T) {
-			c := NewClient("http://daemon.example", &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-				return &http.Response{StatusCode: 202, Body: io.NopCloser(strings.NewReader(receipt)), Header: make(http.Header), Request: r}, nil
-			})})
-			require.Error(t, c.ReportScreenViewed(t.Context(), "issues"))
-		})
-	}
 }
 
 func TestOutcomesSubmittedEmptySearch(t *testing.T) {
@@ -480,7 +339,7 @@ func TestOutcomesSubmittedEmptySearch(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			recorder.captured, recorder.events = nil, nil
 			m := mFixtureForBar()
-			m.api = newUndoClient(NewClient(env.URL, env.HTTP))
+			m.api = newUndoClient(tuiclient.NewClient(env.URL, env.HTTP))
 			m.list.loading = tc.loading
 			m = openBarFromCmd(t, m, '/')
 			for _, r := range "missing" {
@@ -498,7 +357,7 @@ func TestOutcomesSubmittedEmptySearch(t *testing.T) {
 				require.Empty(t, recorder.captured)
 				load := initialFetchMsg{dispatchKey: m.currentCacheKey()}
 				if tc.match {
-					load.issues = []Issue{{UID: "example-issue", Title: "missing"}}
+					load.issues = []tuiclient.Issue{{UID: "example-issue", Title: "missing"}}
 				}
 				m, cmd = stepModel(m, load)
 				runCmd(cmd)
@@ -560,8 +419,8 @@ func TestOutcomesShownFormErrors(t *testing.T) {
 			recorder := &recordingTelemetry{}
 			env := testenv.New(t, func(cfg *httpd.Config) { cfg.Telemetry = recorder })
 			m := mFixtureForBar()
-			m.api = newUndoClient(NewClient(env.URL, env.HTTP))
-			m.detail.issue = &Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "Example task", Status: "open"}
+			m.api = newUndoClient(tuiclient.NewClient(env.URL, env.HTTP))
+			m.detail.issue = &tuiclient.Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "Example task", Status: "open"}
 			m.detail.loading, m.list.loading = false, false
 			m.detail.gen, m.connGen = 2, 2
 			if tc.origin == "form" && !tc.discarded {
@@ -612,7 +471,7 @@ func TestOutcomesShownFormErrors(t *testing.T) {
 			recorder := &recordingTelemetry{}
 			env := testenv.New(t, func(cfg *httpd.Config) { cfg.Telemetry = recorder })
 			m := mFixtureForBar()
-			m.api = newUndoClient(NewClient(env.URL, env.HTTP))
+			m.api = newUndoClient(tuiclient.NewClient(env.URL, env.HTTP))
 			m.input = newNewIssueForm()
 			expected := "issue_created"
 			if kind == inputCloseForm {

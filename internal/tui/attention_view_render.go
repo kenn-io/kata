@@ -6,6 +6,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"charm.land/lipgloss/v2/table"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/helplayout"
 )
 
@@ -58,16 +59,16 @@ func attentionBodyBudget(m Model) int {
 func attentionMessageViewport(s attentionState, width, budget int) ([]string, int) {
 	row := s.rows[min(s.cursor, len(s.rows)-1)]
 	var context []string
-	if row.broadcast {
+	if row.Broadcast {
 		context = append(context, "broadcast")
 	}
-	if row.kind != "" {
-		context = append(context, sanitizeForLine(row.kind))
+	if row.Kind != "" {
+		context = append(context, sanitizeForLine(row.Kind))
 	}
-	if row.re != "" {
-		context = append(context, "re "+sanitizeForLine(row.re))
+	if row.Regarding != "" {
+		context = append(context, "re "+sanitizeForLine(row.Regarding))
 	}
-	text := row.message
+	text := row.Message
 	if len(context) > 0 {
 		text = strings.Join(context, " · ") + "\n" + text
 	}
@@ -94,15 +95,15 @@ func renderAttentionRows(s attentionState, width, budget int) []string {
 	rows := make([][]string, 0, end-start)
 	for i := start; i < end; i++ {
 		r := s.rows[i]
-		ref := "#" + r.issue.ShortID
+		ref := "#" + r.Issue.ShortID
 		if s.allProjects {
-			ref = r.issue.QualifiedID
+			ref = r.Issue.QualifiedID
 		}
-		owner := sanitizeForLine(r.from)
-		if r.teammate != "" {
-			owner += " / " + sanitizeForLine(r.teammate)
+		owner := sanitizeForLine(r.From)
+		if r.Teammate != "" {
+			owner += " / " + sanitizeForLine(r.Teammate)
 		}
-		attention := r.workAttention
+		attention := r.WorkAttention
 		if attention == "" {
 			attention = "—"
 		}
@@ -110,7 +111,7 @@ func renderAttentionRows(s attentionState, width, budget int) []string {
 		if i == s.cursor {
 			nav = "▶"
 		}
-		rows = append(rows, []string{nav, truncate(sanitizeForLine(ref), issueWidth), truncate(sanitizeForLine(attention), attentionWidth), truncate(sanitizeForLine(r.issue.Title), titleWidth), truncate(owner, ownerWidth)})
+		rows = append(rows, []string{nav, truncate(sanitizeForLine(ref), issueWidth), truncate(sanitizeForLine(attention), attentionWidth), truncate(sanitizeForLine(r.Issue.Title), titleWidth), truncate(owner, ownerWidth)})
 	}
 	// Match the issue list's table cells, row backgrounds, and plain ref,
 	// title, and owner styling. Only attention has a semantic foreground.
@@ -136,10 +137,10 @@ func renderAttentionRows(s attentionState, width, budget int) []string {
 				rowStyle = altRowStyle
 			}
 			if col == 2 {
-				switch s.rows[index].workAttention {
-				case workAttentionStuck:
+				switch s.rows[index].WorkAttention {
+				case tuiclient.WorkAttentionStuck:
 					cell = cell.Inherit(errorStyle)
-				case workAttentionNeedsHuman:
+				case tuiclient.WorkAttentionNeedsHuman:
 					cell = cell.Inherit(chipActive)
 				default:
 					cell = cell.Inherit(subtleStyle)

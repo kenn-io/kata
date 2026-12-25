@@ -1,4 +1,4 @@
-package tui
+package tuiclient
 
 import (
 	"context"
@@ -12,20 +12,15 @@ import (
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
-const cronProgressPrefix = "cron.progress."
-
-// reopenBacklogAPI reports how many recurring children reopening an issue
-// would deliver. Clients that cannot answer simply reopen without a prompt.
-type reopenBacklogAPI interface {
-	ReopenBacklog(ctx context.Context, projectID int64, ref string) (int, error)
-}
+// CronProgressPrefix starts the metadata key that holds a recurring job's progress.
+const CronProgressPrefix = "cron.progress."
 
 // ReopenBacklog sums, over every native recurring job whose progress is stored
 // on the issue, the children the daemon would create once the issue is open
 // again. Jobs that cannot be read or planned count as zero: the figure is a
 // courtesy and must never block a reopen.
 func (c *Client) ReopenBacklog(ctx context.Context, projectID int64, ref string) (int, error) {
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return 0, err
 	}
@@ -46,14 +41,14 @@ func (c *Client) ReopenBacklog(ctx context.Context, projectID int64, ref string)
 	now := time.Now().UTC()
 	total := 0
 	for key, raw := range body.Issue.Metadata {
-		if !strings.HasPrefix(key, cronProgressPrefix) {
+		if !strings.HasPrefix(key, CronProgressPrefix) {
 			continue
 		}
 		var progress cron.RecurringProgress
 		if json.Unmarshal(raw, &progress) != nil {
 			continue
 		}
-		job, err := c.ShowCronJob(ctx, projectID, strings.TrimPrefix(key, cronProgressPrefix))
+		job, err := c.ShowCronJob(ctx, projectID, strings.TrimPrefix(key, CronProgressPrefix))
 		if err != nil || job.Job.DeletedAt != nil {
 			continue
 		}

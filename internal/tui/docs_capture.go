@@ -10,6 +10,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 const (
@@ -373,7 +374,7 @@ func drainDocsCmds(ctx context.Context, m Model, initial tea.Cmd) (Model, error)
 	return m, nil
 }
 
-func newestIssueTime(issues []Issue) time.Time {
+func newestIssueTime(issues []tuiclient.Issue) time.Time {
 	var newest time.Time
 	for _, iss := range issues {
 		if iss.UpdatedAt.After(newest) {

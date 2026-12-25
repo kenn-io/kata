@@ -1,4 +1,4 @@
-package tui
+package tuiclient
 
 import (
 	"context"
@@ -10,25 +10,21 @@ import (
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
-type attentionRequest struct {
-	issue                                       Issue
-	from, teammate, message, workAttention, key string
-	re, kind                                    string
-	broadcast                                   bool
-	raw                                         jsontext.Value
-}
-
-type attentionAPI interface {
-	ListAttentionRequests(context.Context, *int64, string) ([]attentionRequest, int, error)
-	ClearAttentionRequest(context.Context, int64, string, string, jsontext.Value, string) error
+// AttentionRequest is one open request for a teammate, with the issue it is on.
+type AttentionRequest struct {
+	Issue                                       Issue
+	From, Teammate, Message, WorkAttention, Key string
+	Regarding, Kind                             string
+	Broadcast                                   bool
+	Raw                                         jsontext.Value
 }
 
 // ListAttentionRequests uses a separate projection so attention metadata never
 // enters the ordinary list cache. Filter again for older daemons ignoring queries.
 //
 //nolint:revive // The optional TUI-only interface deliberately keeps its request projection private.
-func (c *Client) ListAttentionRequests(ctx context.Context, projectID *int64, recipient string) ([]attentionRequest, int, error) {
-	apiClient, err := c.generatedClient()
+func (c *Client) ListAttentionRequests(ctx context.Context, projectID *int64, recipient string) ([]AttentionRequest, int, error) {
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, 0, err
 	}
@@ -63,7 +59,7 @@ func (c *Client) ListAttentionRequests(ctx context.Context, projectID *int64, re
 	if err := json.Unmarshal(body, &list); err != nil {
 		return nil, 0, err
 	}
-	rows := make([]attentionRequest, 0, len(list.Issues))
+	rows := make([]AttentionRequest, 0, len(list.Issues))
 	skipped := 0
 	for _, row := range list.Issues {
 		raw, ok := row.Metadata[key]
@@ -76,37 +72,37 @@ func (c *Client) ListAttentionRequests(ctx context.Context, projectID *int64, re
 			continue
 		}
 		value = notification.DisplayValue(value)
-		rows = append(rows, attentionRequest{
-			issue: row.Issue, from: value.From, teammate: value.Teammate, message: value.Message,
-			re: value.Re, kind: value.Kind, broadcast: value.Broadcast,
-			workAttention: knownWorkAttention(rawString(row.Metadata["work.attention"])), key: key, raw: raw,
+		rows = append(rows, AttentionRequest{
+			Issue: row.Issue, From: value.From, Teammate: value.Teammate, Message: value.Message,
+			Regarding: value.Re, Kind: value.Kind, Broadcast: value.Broadcast,
+			WorkAttention: knownWorkAttention(rawString(row.Metadata["work.attention"])), Key: key, Raw: raw,
 		})
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		if projectID == nil {
-			return rows[i].issue.QualifiedID < rows[j].issue.QualifiedID
+			return rows[i].Issue.QualifiedID < rows[j].Issue.QualifiedID
 		}
-		return rows[i].issue.ShortID < rows[j].issue.ShortID
+		return rows[i].Issue.ShortID < rows[j].Issue.ShortID
 	})
 	return rows, skipped, nil
 }
 
 // ClearAttentionRequest acknowledges precisely the value the operator saw.
 func (c *Client) ClearAttentionRequest(ctx context.Context, projectID int64, ref, key string, ifValue jsontext.Value, actor string) error {
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
-		return &mutationPreflightError{err}
+		return &MutationPreflightError{err}
 	}
 	if err := requireAPIVersion(ctx, apiClient, "0.13.0", "clearing attention requires daemon API 0.13.0 or newer"); err != nil {
-		return &mutationPreflightError{err}
+		return &MutationPreflightError{err}
 	}
 	encoded, err := json.Marshal(map[string]string{"key": key, "if_value": string(ifValue)})
 	if err != nil {
-		return &mutationPreflightError{err}
+		return &MutationPreflightError{err}
 	}
 	var guard generated.MetadataPatchGuard
 	if err := json.Unmarshal(encoded, &guard); err != nil {
-		return &mutationPreflightError{err}
+		return &MutationPreflightError{err}
 	}
 	wire, callErr := apiClient.PatchIssueMetadataWithResponse(ctx, &generated.PatchIssueMetadataRequestOptions{PathParams: &generated.PatchIssueMetadataPath{ProjectID: projectID, Ref: ref}, Body: &generated.PatchIssueMetadataBody{Actor: &actor, Patch: map[string]any{key: nil}, Guard: &guard}})
 	if wire == nil {
