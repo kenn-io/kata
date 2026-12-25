@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -596,14 +595,6 @@ const ProfileEnvAdvice = "unset every KATA_* variable except KATA_HOME and the c
 
 const postgresUpgradeAdvice = "stop every other daemon and import using this database; in PostgreSQL validate mode, run kata storage postgres migrate (if the daemon uses a separate runtime role, set KATA_DSN to the schema-owner URL for this command only)"
 
-// sqliteKeyAdvice covers upgrades that rename the runtime folder, such as when
-// the database path goes through a link. Kata never moves the keys itself.
-func sqliteKeyAdvice(result DaemonDiagnosis) string {
-	runtimeDir := filepath.Join(result.Home, "runtime")
-	return "; before that, if the old daemon kept mcp-events.key or federation-root.key in another folder under " + runtimeDir +
-		", copy them to " + filepath.Join(runtimeDir, result.StorageID) + ", creating it if needed and keeping it and the keys readable only by you"
-}
-
 // WithDiagnosisAction adds the next step for the diagnosed state.
 func WithDiagnosisAction(ctx context.Context, result DaemonDiagnosis) DaemonDiagnosis {
 	switch result.State {
@@ -647,18 +638,18 @@ func WithDiagnosisAction(ctx context.Context, result DaemonDiagnosis) DaemonDiag
 					result.NextAction += ", " + postgresUpgradeAdvice + "; then set the service unit to run this kata binary, reload systemd (systemctl daemon-reload, with --user for user units), start both units again, and restart the other daemons with this binary"
 					break
 				}
-				result.NextAction += ", set the service unit to run this kata binary, reload systemd (systemctl daemon-reload, with --user for user units), and start both units again" + sqliteKeyAdvice(result)
+				result.NextAction += ", set the service unit to run this kata binary, reload systemd (systemctl daemon-reload, with --user for user units), and start both units again"
 				break
 			}
 			if !profile && !result.Postgres {
-				result.NextAction += "run kata daemon restart with this binary" + sqliteKeyAdvice(result) + "; if a service manager runs this daemon, use it to restart the daemon instead; if the restart fails because another kata daemon owns this store, the old daemon is still running where kata daemon stop can't find it, so end its process yourself, then run kata daemon restart again"
+				result.NextAction += "run kata daemon restart with this binary; if a service manager runs this daemon, use it to restart the daemon instead; if the restart fails, see https://katatracker.com/docs/operations/backup-restore/#slow-or-interrupted-upgrade-startup"
 				break
 			}
 			result.NextAction += "run kata daemon stop"
 			if result.Postgres {
 				result.NextAction += ", " + postgresUpgradeAdvice + "; then run kata daemon start with this binary, and restart the other daemons with it too"
 			} else {
-				result.NextAction += " and kata daemon start with this binary" + sqliteKeyAdvice(result)
+				result.NextAction += " and kata daemon start with this binary"
 			}
 			result.NextAction += "; if a service manager runs this daemon, use it to stop and start the daemon instead"
 			break
