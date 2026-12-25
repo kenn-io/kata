@@ -50,8 +50,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
     differently from the name on disk, such as in different letter case. If so:
 
     1. Run `kata daemon diagnose --json` and note `storage_id`.
-    2. Stop the daemon with `kata daemon stop`. The new version's
-       `kata daemon stop` can't find a daemon that the old version started.
+    2. Stop the daemon with `kata daemon stop`. The new version's `kata`
+       commands can't find a daemon that the old version started.
     3. If `dsn` starts with `~/` or `sqlite://~/`, look for a folder literally
        named `~` in the folder the daemon was started from. Older versions put
        the database there, so both `~/kata.db` and `sqlite://~/kata.db` opened

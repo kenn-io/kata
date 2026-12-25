@@ -688,7 +688,16 @@ func daemonStatusCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			recs, err := currentHomeRecords(cmd.Context(), ns.DataDir)
+			var recs []kitdaemon.RuntimeRecord
+			if _, statErr := os.Stat(ns.DataDir); statErr == nil {
+				// Never read runtime records from an unsafe directory. Diagnose below
+				// reports the current home as local_unreachable.
+				if validationErr := safefileio.ValidatePrivateDir(ns.DataDir); validationErr == nil {
+					recs, err = daemonruntime.ListRuntimeRecords(ns.DataDir)
+				}
+			} else if !errors.Is(statErr, os.ErrNotExist) {
+				return statErr
+			}
 			if err != nil {
 				return err
 			}
@@ -814,38 +823,6 @@ func daemonStatusAddress(address string) string {
 		return address
 	}
 	return "http://" + address
-}
-
-// currentHomeRecords lists the runtime records status reports: those in
-// dataDir or, when it has none worth probing, those of an older daemon under
-// the database path as typed. It creates no folder.
-func currentHomeRecords(ctx context.Context, dataDir string) ([]kitdaemon.RuntimeRecord, error) {
-	dirs := []string{dataDir}
-	// Diagnosis reports a database setting that can't be read.
-	if dsn, err := config.KataDSN(ctx); err == nil {
-		if typed := daemonruntime.TypedDataDir(dataDir, dsn); typed != "" {
-			dirs = append(dirs, typed)
-		}
-	}
-	var records []kitdaemon.RuntimeRecord
-	for _, dir := range dirs {
-		if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
-			continue
-		} else if err != nil {
-			return nil, err
-		}
-		// Never read runtime records from an unsafe directory. Diagnosis
-		// reports the current home as local_unreachable.
-		if safefileio.ValidatePrivateDir(dir) != nil {
-			break
-		}
-		var err error
-		records, err = daemonruntime.ListRuntimeRecords(dir)
-		if err != nil || slices.ContainsFunc(records, daemonruntime.RuntimeRecordWorthProbing) {
-			return records, err
-		}
-	}
-	return records, nil
 }
 
 type daemonStatusOutput struct {
