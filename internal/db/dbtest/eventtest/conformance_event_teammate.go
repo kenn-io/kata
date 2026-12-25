@@ -1,4 +1,4 @@
-package dbtest
+package eventtest
 
 import (
 	"encoding/json/jsontext"
@@ -9,13 +9,14 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/uid"
 )
 
 // The contribution is request display data: native writes hash it, while
 // system events and replay retain their own bytes and identities.
-func checkEventTeammate(t *testing.T, store db.Storage, backend Backend) error {
+func checkEventTeammate(t *testing.T, store db.Storage, backend dbtest.Backend) error {
 	ctx := selection.WithRequest(t.Context(), "worker-1")
 	project, err := store.CreateProject(ctx, "contribution-project")
 	require.NoError(t, err)
@@ -190,7 +191,7 @@ func checkEventTeammate(t *testing.T, store db.Storage, backend Backend) error {
 	require.NoError(t, err)
 	spokeUID, err := uid.New()
 	require.NoError(t, err)
-	remoteClosed := NewRemoteEvent(t, claimProject, &claimedIssue.UID, "issue.closed", "sync-worker", spokeUID, 100,
+	remoteClosed := dbtest.NewRemoteEvent(t, claimProject, &claimedIssue.UID, "issue.closed", "sync-worker", spokeUID, 100,
 		jsontext.Value(`{"issue_uid":"`+claimedIssue.UID+`","reason":"done","closed_at":"2026-05-23T12:01:00.000Z"}`))
 	ingested, err := store.IngestFederationEvents(selection.WithRequest(t.Context(), "sync-worker"), db.FederationIngestParams{
 		ProjectID: claimProject.ID, SpokeInstanceUID: spokeUID, BoundActor: "sync-worker",
@@ -208,7 +209,7 @@ func checkEventTeammate(t *testing.T, store db.Storage, backend Backend) error {
 	require.True(t, auditTypes["claim.violated"], "accepted non-holder close must record a claim violation")
 	require.True(t, auditTypes["claim.released"], "accepted close must release the live claim")
 
-	records, err := CollectImportRecords(t.Context(), store, db.ExportFilter{})
+	records, err := dbtest.CollectImportRecords(t.Context(), store, db.ExportFilter{})
 	require.NoError(t, err)
 	target := backend.Open(t)
 	t.Cleanup(func() { require.NoError(t, target.Close()) })
