@@ -4056,8 +4056,9 @@ project's pre-adoption event history from the live event stream and queues fresh
 snapshots for federation. Closing records (message, evidence, who closed the
 issue, and when) stay on the spoke, including after it leaves and rejoins, and
 reach the hub on sync. If the hub is too old to store them, the join is refused
-before anything changes. Project rename and merge records also stay on the spoke
-and aren't sent to the hub. If you need to keep the full local event timeline, run
+before anything changes. Project rename and merge records also stay on the spoke,
+so errors can still say where an old project name went, but they aren't sent to
+the hub. If you need to keep the full local event timeline, run
 `kata --project <project> export --output <path>.jsonl` first.
 
 Upgrade teammates already on the hub project before you join. Otherwise, their

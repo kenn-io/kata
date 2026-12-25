@@ -974,7 +974,7 @@ func namedProjectNotInitialized(ctx context.Context, store db.Storage, message, 
 			return err
 		}
 		if released != "" {
-			hint := fmt.Sprintf(`replace %q with %q in --project and .kata.toml`, name, current.Name)
+			hint := fmt.Sprintf(`replace %q with %q in --project, .kata.toml, and issue refs; a merge can change issue IDs, so check refs with "kata show" before using them`, name, current.Name)
 			if current.DeletedAt != nil {
 				hint = fmt.Sprintf(`project %q is archived: run "kata projects restore id:%d", then `, current.Name, current.ID) + hint
 			}

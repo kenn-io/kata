@@ -136,11 +136,12 @@ the project the hint names.
 
 If the project was renamed or merged into another, the message says where it
 went, such as `project shop was renamed to store`. `data` adds the new name as
-`current_project`, and the hint says to use that name in `--project` and
-`.kata.toml`. If that project is archived, the hint also says how to restore it.
-A merge made before Kata recorded source names isn't traced: the error reports
-an earlier rename of that name if there is one, and otherwise says the name is
-not registered.
+`current_project`, and the hint says to use that name in `--project`,
+`.kata.toml`, and issue refs. A merge can change issue IDs, so the hint also says
+to check refs with `kata show`. If that project is archived, the hint says how to
+restore it. Kata can't trace a merge made before it recorded source names. The
+error then reports an earlier rename of that name if there is one, and otherwise
+says the name is not registered.
 
 An unregistered Git alias whose derived project name is invalid returns HTTP
 400 with error code `validation`.
