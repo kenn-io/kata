@@ -34,6 +34,8 @@ func TestExcerptFoldsDiacriticsLikeSearch(t *testing.T) {
 
 	assert.Contains(t, Excerpt("cafe", prefix+"café useful context"), "café useful context")
 	assert.Contains(t, Excerpt("café", prefix+"cafe useful context"), "cafe useful context")
+	assert.Contains(t, Excerpt("strasse", prefix+"Straße useful context"), "Straße useful context")
+	assert.NotContains(t, Excerpt("заика", prefix+"Зайка useful context"), "Зайка")
 }
 
 func TestExcerptMixedCaseUnspaced(t *testing.T) {
@@ -53,11 +55,4 @@ func TestExcerptSplitsQueryListsLikeSearch(t *testing.T) {
 	for _, query := range []string{"amber,zephyr", "amber，zephyr", "amber;zephyr"} {
 		assert.Contains(t, Excerpt(query, body), "amber useful context")
 	}
-}
-
-func TestExcerptFoldsLettersLikeSearch(t *testing.T) {
-	prefix := strings.Repeat("prefix ", 30)
-
-	assert.Contains(t, Excerpt("strasse", prefix+"Straße useful context"), "Straße useful context")
-	assert.NotContains(t, Excerpt("заика", prefix+"Зайка useful context"), "Зайка")
 }

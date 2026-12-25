@@ -21,13 +21,19 @@ func Run(t *testing.T, open func(*testing.T) db.Storage, partWords map[string]bo
 	require.True(t, ok)
 	ctx := t.Context()
 
+	// The picker and board also match project names and short IDs, so both are
+	// spelled so that no example query is found in them.
+	issues := 0
 	for n, example := range textmatchtest.Examples() {
-		project, err := store.CreateProject(ctx, fmt.Sprintf("fold-%d", n))
+		project, err := store.CreateProject(ctx, fmt.Sprintf("p%d", n))
 		require.NoError(t, err)
 		// "0" is a title no example query finds.
 		create := func(title, body string) db.Issue {
+			issues++
+			uid := fmt.Sprintf("01ARZ3NDEKTSV4RR%010d", issues)
 			issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
-				ProjectID: project.ID, Title: title, Body: body, Author: "user-a",
+				ProjectID: project.ID, UID: uid, ShortIDOverride: uid[len(uid)-4:],
+				Title: title, Body: body, Author: "user-a",
 			})
 			require.NoError(t, err)
 			return issue

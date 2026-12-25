@@ -802,7 +802,7 @@ func TestRestrictedRuntimeRoleCanAdoptExistingProject(t *testing.T) {
 	require.Error(t, err, "runtime role must remain unable to alter schema objects")
 }
 
-func TestBootstrapMultipleSchemasSharesUnaccent(t *testing.T) {
+func TestBootstrapMultipleSchemas(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
@@ -821,7 +821,7 @@ func TestBootstrapMultipleSchemasSharesUnaccent(t *testing.T) {
 		_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{
 			ProjectID: project.ID, Title: "résumé search", Author: "conformance-agent",
 		})
-		require.NoError(t, err, "search triggers must resolve the shared unaccent dictionary")
+		require.NoError(t, err, "search triggers must work in every schema")
 		require.NoError(t, store.Close())
 	}
 }

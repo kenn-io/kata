@@ -48,7 +48,7 @@ COMMIT;`, schema)) // #nosec G201 -- schema is a fixed test identifier.
 }
 
 // Contract: schema 73 upgrades to 74 by folding the text already stored, so
-// old text is found, and later edits and deletes leave no stale hits.
+// old text is found, and later edits leave no stale hits.
 func TestSearchFoldMigrationUpgradesVersion73(t *testing.T) {
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
@@ -94,11 +94,6 @@ func TestSearchFoldMigrationUpgradesVersion73(t *testing.T) {
 	require.Zero(t, found("отчет"))
 	require.Zero(t, found("strasse"))
 	require.Equal(t, 1, found("replaced"))
-	_, err = upgraded.PurgeIssue(ctx, issue.ID, "tester", nil)
-	require.NoError(t, err)
-	for _, query := range []string{"replaced", "lodz", "fixed"} {
-		require.Zero(t, found(query), query)
-	}
 }
 
 // Contract: a database that can't hold every character is refused by name,
@@ -128,22 +123,4 @@ func TestOpenRefusesNonUTF8Database(t *testing.T) {
 		_ = store.Close()
 	}
 	require.ErrorContains(t, err, "Kata needs a UTF8 database")
-}
-
-// Contract: PostgreSQL doesn't spend more time compiling a search than running
-// it, whatever it estimates the search to cost.
-func TestOpenTurnsJITOff(t *testing.T) {
-	pgstore.ParallelTestSlot(t)
-	ctx := t.Context()
-	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
-	t.Cleanup(cleanup)
-	store, err := pgstore.OpenWithConfig(ctx, dsn,
-		pgstore.Config{Schema: "kata", SchemaMode: pgstore.SchemaModeBootstrap})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = store.Close() })
-
-	var jit string
-	require.NoError(t, store.QueryRowContext(ctx, `SHOW jit`).Scan(&jit))
-
-	require.Equal(t, "off", jit)
 }

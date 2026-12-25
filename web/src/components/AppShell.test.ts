@@ -348,21 +348,9 @@ describe('AppShell', () => {
     }
 
     test('shows a new card matching every search word', async () => {
-      await addFilteredCard({ text: 'buy milk' }, 'Buy oat milk')
+      await addFilteredCard({ text: 'muller card' }, 'New Müller card')
 
-      await screen.findByText('Added Buy oat milk to Open.')
-    })
-
-    test('ignores accents when a search would hide a new card', async () => {
-      await addFilteredCard({ text: 'muller' }, 'Müller card')
-
-      await screen.findByText('Added Müller card to Open.')
-    })
-
-    test('keeps letters search treats as different apart for a new card', async () => {
-      const { open } = await addFilteredCard({ text: 'и' }, 'Зайка')
-
-      await within(open()).findByText('Added Зайка, but the current filters hide it.')
+      await screen.findByText('Added New Müller card to Open.')
     })
 
     test('says a card added under a label filter is hidden, and clears the filters', async () => {

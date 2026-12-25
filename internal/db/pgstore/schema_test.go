@@ -156,6 +156,12 @@ func TestSchema_BaselineMatchesExpectedSurface(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.Close() })
 
+	// PostgreSQL mustn't spend more time compiling a search than running it,
+	// whatever it estimates the search to cost.
+	var jit string
+	require.NoError(t, s.QueryRowContext(ctx, `SHOW jit`).Scan(&jit))
+	assert.Equal(t, "off", jit)
+
 	// --- tables ---
 	got := queryStrings(t, s, `
 		SELECT table_name

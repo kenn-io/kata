@@ -40,14 +40,7 @@ func TestKataFoldMatchesGoFold(t *testing.T) {
 		require.NoError(t, rows.Err())
 		require.NoError(t, rows.Close())
 	}
-}
-
-// Contract: U+0308 is dropped after U+0435 wherever it lands among that
-// letter's marks, as textmatch.Fold does.
-func TestKataFoldDropsDiaeresisAmongOtherMarks(t *testing.T) {
-	ParallelTestSlot(t)
-	ctx := t.Context()
-	store := openUIStore(t)
+	// U+0308 is dropped after U+0435 wherever it lands among that letter's marks.
 	for _, text := range []string{
 		"\u0451\u0323", "\u0401\u0323", "\u0435\u0301\u0308", "\u0435\u0308\u0308", "\u0435\u0483\u0308",
 	} {
