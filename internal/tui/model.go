@@ -3014,9 +3014,9 @@ func cacheKeysEqual(a, b cacheKey) bool {
 // always re-arms the SSE bridge so the next frame is awaited.
 //
 // Affects-view: in single-project scope an event is interesting only
-// when it carries our projectID; in all-projects scope every event is
-// interesting. Cross-project (projectID == 0) events fall through as
-// "ignore" so an unscoped daemon push cannot churn an unrelated view.
+// when it carries our projectID or is a move; in all-projects scope every
+// event is interesting. Cross-project (projectID == 0) events fall through
+// as "ignore" so an unscoped daemon push cannot churn an unrelated view.
 //
 // Label-cache invalidation runs alongside the list/detail refetch
 // path: a label add/remove on the daemon side may have changed the
@@ -3102,7 +3102,9 @@ func (m Model) eventAffectsView(msg eventReceivedMsg) bool {
 	if m.scope.allProjects {
 		return true
 	}
-	return msg.projectID == m.scope.projectID
+	// A move is recorded under its destination, so an issue leaving the
+	// scoped project arrives with another projectID.
+	return msg.projectID == m.scope.projectID || msg.eventType == "issue.moved"
 }
 
 // maybeRefetchOpenDetail dispatches the four detail fetches (issue +
