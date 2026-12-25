@@ -14,10 +14,9 @@ func TestKataFoldMatchesGoFold(t *testing.T) {
 	ctx := t.Context()
 	store := openUIStore(t)
 	// Characters the two fold differently, none of them in ordinary text:
-	// apostrophe and half-ring letters, a lone iota subscript, and letters
-	// added after PostgreSQL 17's Unicode version.
+	// a half-ring letter, a lone iota subscript, and letters added after PostgreSQL 17's Unicode version.
 	differences := map[rune]bool{
-		0x0149: true, 0x0345: true, 0x1c89: true, 0x1e9a: true, 0xa7cb: true, 0xa7cc: true,
+		0x0345: true, 0x1c89: true, 0x1e9a: true, 0xa7cb: true, 0xa7cc: true,
 		0xa7ce: true, 0xa7d2: true, 0xa7d4: true, 0xa7da: true, 0xa7dc: true,
 	}
 	for _, block := range [][2]rune{

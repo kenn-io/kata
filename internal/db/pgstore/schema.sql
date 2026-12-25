@@ -703,7 +703,7 @@ BEGIN
   folded := replace(replace(replace(folded, 'ﬕ', 'մի'), 'ﬖ', 'վն'), 'ﬗ', 'մխ');
   folded := replace(replace(replace(folded, 'ß', 'ss'), 'ﬀ', 'ff'), 'ﬁ', 'fi');
   folded := replace(replace(replace(folded, 'ﬂ', 'fl'), 'ﬃ', 'ffi'), 'ﬄ', 'ffl');
-  RETURN replace(replace(folded, 'ﬅ', 'st'), 'ﬆ', 'st');
+  RETURN replace(replace(replace(folded, 'ﬅ', 'st'), 'ﬆ', 'st'), 'ŉ', 'ʼn');
 END $$;
 
 CREATE OR REPLACE FUNCTION kata_search_vector(value text) RETURNS tsvector
