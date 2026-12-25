@@ -403,7 +403,7 @@ func checkArgvSnapshotHeldRevision(t *testing.T, store db.Storage, backend Backe
 	snapshot.EventUID, err = uid.New()
 	require.NoError(t, err)
 	snapshot.Type = "cron.workflow.snapshot"
-	resignNativeEvent(t, &snapshot)
+	ResignNativeEvent(t, &snapshot)
 	q := store.(interface {
 		ExecContext(context.Context, string, ...any) (sql.Result, error)
 		QueryRowContext(context.Context, string, ...any) *sql.Row

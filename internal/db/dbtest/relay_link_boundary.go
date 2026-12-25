@@ -186,7 +186,7 @@ func RunRelayLinkBoundaryFollowsActiveGrants(t *testing.T, store db.Storage) {
 	// be the later writer for the fold to apply it.
 	unlink := NewRemoteEvent(t, fixture.project, &source.UID, "issue.unlinked", "spoke", spokeInstanceUID, time.Now().Add(time.Second).UnixMilli(), jsontext.Value(`{"issue_uid":"`+source.UID+`","from_uid":"`+source.UID+`","to_uid":"`+target.UID+`","link_from_uid":"`+source.UID+`","link_to_uid":"`+target.UID+`","type":"blocks"}`))
 	unlink.RelatedIssueUID = &target.UID
-	unlink.ContentHash = remoteEventHash(t, unlink)
+	unlink.ContentHash = RemoteEventHash(t, unlink)
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: fixture.project.ID, SpokeInstanceUID: spokeInstanceUID, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: unlink}}})
 	require.NoError(t, err)
 	require.Empty(t, linkTargetUIDs(t, store, source.ID), "a legacy peer's unlink of the allowed cross-project link is applied")

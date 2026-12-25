@@ -468,6 +468,7 @@ jobs:
             .
             ./internal/daemon/storetest
             ./internal/db/dbtest/crontest
+            ./internal/db/dbtest/federationtest
             ./internal/db/pgstore
             ./internal/db/pgstore/pgstoretest
             ./internal/db/storeopen

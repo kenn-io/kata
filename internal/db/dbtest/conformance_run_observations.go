@@ -409,7 +409,7 @@ func checkCronRunRevisionAfterRemoteWinner(t *testing.T, store db.Storage) error
 		CreatedAt: remoteRun.UpdatedAt, HLCPhysicalMS: remoteRun.UpdatedAt.UnixMilli(),
 		Payload: jsontext.Value(payload),
 	}
-	resignNativeEvent(t, &remoteEvent)
+	ResignNativeEvent(t, &remoteEvent)
 	inserted, err := store.InsertRemoteEvent(ctx, project.ID, remoteEvent)
 	require.NoError(t, err)
 	require.True(t, inserted)

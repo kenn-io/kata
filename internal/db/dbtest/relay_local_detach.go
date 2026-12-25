@@ -17,7 +17,7 @@ func RunRelayLocalDetach(t *testing.T, store db.Storage) {
 		revoker, ok := store.(db.RelaySelfRevoker)
 		require.True(t, ok)
 		require.NoError(t, revoker.RevokeOwnRelayEnrollment(ctx, child.Token, project.ID, child.Enrollment.SpokeInstanceUID))
-		require.Empty(t, relayStateForBinding(t, store, child.Enrollment.RelayBindingUID), "self-revocation removes the downstream grant's rows")
+		require.Empty(t, RelayStateForBinding(t, store, child.Enrollment.RelayBindingUID), "self-revocation removes the downstream grant's rows")
 		local, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Never delivered upstream", Author: "local-member"})
 		require.NoError(t, err)
 		pending, err := store.PendingRelayDeliveries(ctx, config.BindingUID, db.RelayStreamEvent, 10)
@@ -25,7 +25,7 @@ func RunRelayLocalDetach(t *testing.T, store db.Storage) {
 		require.NotEmpty(t, pending)
 		_, err = store.LeaveFederationReplica(ctx, project.ID)
 		require.ErrorIs(t, err, db.ErrFederationResetBlockedByPendingPush, "an ordinary leave still waits for delivery")
-		require.NotEmpty(t, relayStateForBinding(t, store, config.BindingUID))
+		require.NotEmpty(t, RelayStateForBinding(t, store, config.BindingUID))
 
 		detacher, ok := store.(db.RelayLocalDetacher)
 		require.True(t, ok)
@@ -36,7 +36,7 @@ func RunRelayLocalDetach(t *testing.T, store db.Storage) {
 
 		_, err = store.FederationBindingByProject(ctx, project.ID)
 		require.ErrorIs(t, err, db.ErrNotFound)
-		require.Empty(t, relayStateForBinding(t, store, config.BindingUID))
+		require.Empty(t, RelayStateForBinding(t, store, config.BindingUID))
 		kept, err := store.IssueByID(ctx, local.ID)
 		require.NoError(t, err)
 		require.Equal(t, "Never delivered upstream", kept.Title)
@@ -50,7 +50,7 @@ func RunRelayLocalDetach(t *testing.T, store db.Storage) {
 	t.Run("refuses active downstream enrollments", func(t *testing.T) {
 		ctx := t.Context()
 		project, config, _, _, _, _ := prepareRevokedRelayOutbox(t, store, "local-detach-downstream")
-		before := relayStateForBinding(t, store, config.BindingUID)
+		before := RelayStateForBinding(t, store, config.BindingUID)
 		require.NotEmpty(t, before)
 		detacher, ok := store.(db.RelayLocalDetacher)
 		require.True(t, ok)
@@ -59,13 +59,13 @@ func RunRelayLocalDetach(t *testing.T, store db.Storage) {
 		binding, err := store.FederationBindingByProject(ctx, project.ID)
 		require.NoError(t, err)
 		require.NotNil(t, binding.RelayConfig)
-		require.Equal(t, before, relayStateForBinding(t, store, config.BindingUID))
+		require.Equal(t, before, RelayStateForBinding(t, store, config.BindingUID))
 	})
 }
 
-// relayStateForBinding returns every exported outbox, inbox and cursor record
+// RelayStateForBinding returns every exported outbox, inbox and cursor record
 // that belongs to one relay binding.
-func relayStateForBinding(t *testing.T, store db.Storage, bindingUID string) []db.ImportRecord {
+func RelayStateForBinding(t *testing.T, store db.Storage, bindingUID string) []db.ImportRecord {
 	t.Helper()
 	records := []db.ImportRecord{}
 	for record, err := range store.ExportRelayState(t.Context()) {

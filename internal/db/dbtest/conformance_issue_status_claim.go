@@ -13,7 +13,7 @@ import (
 
 func checkIssueStatusClaimRecovery(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
-	fixture, err := createIssueFixture(ctx, store, "example-project", "Mapped task", "worker", nil)
+	fixture, err := CreateIssueFixture(ctx, store, "example-project", "Mapped task", "worker", nil)
 	require.NoError(t, err)
 	params := db.UpsertIssueSyncBindingParams{ProjectID: fixture.Project.ID, Provider: "notion", SourceKey: "notion:example-source", RemoteID: "example-source", DisplayName: "Example tasks", Config: jsontext.Value(`{"status_sync":"two-way","title_prefix":true}`), IntervalSeconds: 60}
 	binding, err := store.UpsertIssueSyncBinding(ctx, params)

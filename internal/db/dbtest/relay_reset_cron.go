@@ -213,7 +213,7 @@ func RunRelayResetCarriesCronDefinitions(t *testing.T, root db.Storage, openDown
 			require.NoError(t, err)
 			event.Payload, err = json.Marshal(payload)
 			require.NoError(t, err)
-			resignNativeEvent(t, &event)
+			ResignNativeEvent(t, &event)
 			sources[i], err = db.EncodeRelaySourceEvent(event)
 			require.NoError(t, err)
 			changed = true

@@ -63,20 +63,20 @@ func RunRelayRevocationPrunesBindingState(t *testing.T, store db.Storage, compac
 	drainRelayBinding(t, store, liveBinding, 1)
 
 	kinds := map[string]int{}
-	for _, record := range relayStateForBinding(t, store, revokedBinding) {
+	for _, record := range RelayStateForBinding(t, store, revokedBinding) {
 		kinds[record.ImportKind()]++
 	}
 	require.Positive(t, kinds["federation_relay_outbox"], "the revoked binding has emitted rows")
 	require.Positive(t, kinds["federation_relay_inbox"], "the revoked binding has accepted rows")
 	require.Positive(t, kinds["federation_relay_cursors"], "the revoked binding has cursor rows")
-	before := relayStateForBinding(t, store, liveBinding)
+	before := RelayStateForBinding(t, store, liveBinding)
 	require.NotEmpty(t, before)
 
 	require.NoError(t, store.RevokeFederationEnrollment(ctx, revoked.Enrollment.ID))
-	require.Empty(t, relayStateForBinding(t, store, revokedBinding), "revocation removes the binding's outbox, inbox and cursor rows")
-	require.Equal(t, before, relayStateForBinding(t, store, liveBinding), "a live sibling binding keeps every row")
+	require.Empty(t, RelayStateForBinding(t, store, revokedBinding), "revocation removes the binding's outbox, inbox and cursor rows")
+	require.Equal(t, before, RelayStateForBinding(t, store, liveBinding), "a live sibling binding keeps every row")
 	require.NoError(t, store.RevokeFederationEnrollment(ctx, revoked.Enrollment.ID), "repeated revocation stays idempotent")
-	require.Equal(t, before, relayStateForBinding(t, store, liveBinding))
+	require.Equal(t, before, RelayStateForBinding(t, store, liveBinding))
 	_, err = store.PendingRelayDeliveries(ctx, revokedBinding, db.RelayStreamEvent, 10)
 	require.Error(t, err, "a revoked binding no longer delivers")
 
@@ -85,7 +85,7 @@ func RunRelayRevocationPrunesBindingState(t *testing.T, store db.Storage, compac
 	pending, err := store.PendingRelayDeliveries(ctx, liveBinding, db.RelayStreamEvent, 10)
 	require.NoError(t, err)
 	require.Len(t, pending, 1, "the live binding keeps receiving new work")
-	require.Empty(t, relayStateForBinding(t, store, revokedBinding), "new work is not queued for a revoked binding")
+	require.Empty(t, RelayStateForBinding(t, store, revokedBinding), "new work is not queued for a revoked binding")
 	drainRelayBinding(t, store, liveBinding, 1)
 
 	require.NoError(t, compact(ctx, project.ID))

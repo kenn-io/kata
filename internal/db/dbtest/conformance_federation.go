@@ -1173,7 +1173,7 @@ func checkFederationEventTransport(t *testing.T, store db.Storage, backend Backe
 		"01HZNQ7VFPK1XGD8R5MABCD4EF", 100,
 		jsontext.Value(`{"title":"remote title","updated_at":"2026-05-23T12:00:00.000Z"}`))
 	remote.ProjectName = "remote-project-name"
-	remote.ContentHash = remoteEventHash(t, remote)
+	remote.ContentHash = RemoteEventHash(t, remote)
 	inserted, err := store.InsertRemoteEvent(ctx, project.ID, remote)
 	if err != nil {
 		return fmt.Errorf("insert remote event: %w", err)
@@ -1203,7 +1203,7 @@ func checkFederationEventTransport(t *testing.T, store db.Storage, backend Backe
 	assert.False(t, inserted)
 	conflict := remote
 	conflict.Actor = "different-remote-agent"
-	conflict.ContentHash = remoteEventHash(t, conflict)
+	conflict.ContentHash = RemoteEventHash(t, conflict)
 	inserted, err = store.InsertRemoteEvent(ctx, project.ID, conflict)
 	assert.False(t, inserted)
 	assert.ErrorIs(t, err, db.ErrRemoteEventConflict)
@@ -1276,7 +1276,7 @@ func checkFederationEventTransport(t *testing.T, store db.Storage, backend Backe
 	require.NoError(t, json.Unmarshal([]byte(boundEvent.Payload), &commentPayload))
 	assert.Equal(t, "bound-agent", commentPayload.Author)
 	assert.Equal(t, "reviewer-7", commentPayload.Teammate)
-	if _, _, err := db.ValidateRemoteEventContentHash(remoteEventFromStored(boundEvent)); err != nil {
+	if _, _, err := db.ValidateRemoteEventContentHash(RemoteEventFromStored(boundEvent)); err != nil {
 		return fmt.Errorf("bound local event content hash: %w", err)
 	}
 	pending, err = store.PendingFederationPushEvents(ctx, project.ID, store.InstanceUID(), commented.ID, 10)
@@ -1300,8 +1300,8 @@ func checkFederationEventTransport(t *testing.T, store db.Storage, backend Backe
 	ingested, err := hubStore.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: hubProject.ID, SpokeInstanceUID: store.InstanceUID(), BoundActor: "bound-agent",
 		Events: []db.FederationIngestEvent{
-			{SourceEventID: boundCreated.ID, Event: remoteEventFromStored(boundCreated)},
-			{SourceEventID: boundEvent.ID, Event: remoteEventFromStored(boundEvent)},
+			{SourceEventID: boundCreated.ID, Event: RemoteEventFromStored(boundCreated)},
+			{SourceEventID: boundEvent.ID, Event: RemoteEventFromStored(boundEvent)},
 		},
 	})
 	if err != nil {
@@ -1379,7 +1379,7 @@ func checkFederationEventTransport(t *testing.T, store db.Storage, backend Backe
 	require.Len(t, atomicResult.Events, 1)
 	assert.Equal(t, "bound-agent", atomicResult.Events[0].Actor)
 
-	localEcho := remoteEventFromStored(created)
+	localEcho := RemoteEventFromStored(created)
 	found, err := store.ReconcileLocalFederationEcho(ctx, project.ID, localEcho)
 	if err != nil {
 		return err
@@ -1387,7 +1387,7 @@ func checkFederationEventTransport(t *testing.T, store db.Storage, backend Backe
 	assert.True(t, found)
 	conflictingEcho := localEcho
 	conflictingEcho.Actor = "unexpected-actor"
-	conflictingEcho.ContentHash = remoteEventHash(t, conflictingEcho)
+	conflictingEcho.ContentHash = RemoteEventHash(t, conflictingEcho)
 	found, err = store.ReconcileLocalFederationEcho(ctx, project.ID, conflictingEcho)
 	assert.True(t, found)
 	assert.ErrorIs(t, err, db.ErrRemoteEventConflict)
@@ -1421,11 +1421,12 @@ func NewRemoteEvent(
 		Type: eventType, Actor: actor, HLCPhysicalMS: physicalMS, HLCCounter: 2,
 		Payload: payload, CreatedAt: time.Date(2026, 5, 23, 12, 0, 0, 0, time.UTC),
 	}
-	event.ContentHash = remoteEventHash(t, event)
+	event.ContentHash = RemoteEventHash(t, event)
 	return event
 }
 
-func remoteEventFromStored(event db.Event) db.RemoteEvent {
+// RemoteEventFromStored returns a stored event as another instance sends it.
+func RemoteEventFromStored(event db.Event) db.RemoteEvent {
 	return db.RemoteEvent{
 		EventUID: event.UID, OriginInstanceUID: event.OriginInstanceUID,
 		ProjectUID: event.ProjectUID, ProjectName: event.ProjectName,
@@ -1436,7 +1437,8 @@ func remoteEventFromStored(event db.Event) db.RemoteEvent {
 	}
 }
 
-func remoteEventHash(t *testing.T, event db.RemoteEvent) string {
+// RemoteEventHash returns the content hash of the event.
+func RemoteEventHash(t *testing.T, event db.RemoteEvent) string {
 	t.Helper()
 	hash, err := db.EventContentHash(db.EventHashInput{
 		UID: event.EventUID, OriginInstanceUID: event.OriginInstanceUID,
@@ -2215,7 +2217,7 @@ func checkFederationIngestLifecycle(t *testing.T, store db.Storage) error {
 	wrongOrigin := actorMismatch
 	wrongOrigin.Actor = "sync-agent"
 	wrongOrigin.OriginInstanceUID = store.InstanceUID()
-	wrongOrigin.ContentHash = remoteEventHash(t, wrongOrigin)
+	wrongOrigin.ContentHash = RemoteEventHash(t, wrongOrigin)
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: hub.ID, SpokeInstanceUID: spokeUID, BoundActor: "sync-agent",
 		Events: []db.FederationIngestEvent{{SourceEventID: 15, Event: wrongOrigin}},

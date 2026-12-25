@@ -1185,7 +1185,7 @@ func RunEmbeddingArtifactPruning(t *testing.T, store db.Storage) {
 			// A hub writes this event when it accepts the copy, so it carries
 			// that moment and not an earlier one.
 			restated.CreatedAt = time.Now().UTC()
-			restated.ContentHash = remoteEventHash(t, restated)
+			restated.ContentHash = RemoteEventHash(t, restated)
 			encoded, err := db.EncodeRelaySourceEvent(restated)
 			require.NoError(t, err)
 			envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{

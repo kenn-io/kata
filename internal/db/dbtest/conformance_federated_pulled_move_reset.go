@@ -48,7 +48,7 @@ func checkFederatedPulledMoveApplyResetCase(t *testing.T, store db.Storage, back
 	require.NoError(t, err)
 	var history []db.RemoteEvent
 	for _, event := range initial.Events {
-		history = append(history, remoteMoveEvent(event))
+		history = append(history, RemoteMoveEvent(event))
 	}
 	_, err = cold.InsertRemoteEvents(ctx, locals[source.UID].ID, history)
 	require.NoError(t, err)
@@ -66,7 +66,7 @@ func checkFederatedPulledMoveApplyResetCase(t *testing.T, store db.Storage, back
 	var move db.RemoteEvent
 	for _, event := range moved.Events {
 		if event.Type == "issue.moved" {
-			move = remoteMoveEvent(event)
+			move = RemoteMoveEvent(event)
 		}
 	}
 	require.NotEmpty(t, move.EventUID)

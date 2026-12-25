@@ -50,7 +50,7 @@ func RunRelayDeferredLinkGuardOutlivesBinding(t *testing.T, store db.Storage) {
 		sequence++
 		event := NewRemoteEvent(t, project, &source.UID, "issue.linked", "relay-member", peerInstanceUID, 500+sequence, jsontext.Value(`{"issue_uid":"`+source.UID+`","from_uid":"`+source.UID+`","to_uid":"`+peer+`","type":"blocks"}`))
 		event.RelatedIssueUID = &peer
-		event.ContentHash = remoteEventHash(t, event)
+		event.ContentHash = RemoteEventHash(t, event)
 		body, err := db.EncodeRelaySourceEvent(event)
 		require.NoError(t, err)
 		envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID, ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: peerInstanceUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: grant.Enrollment.RelayResetEpoch, Sequence: sequence, Stream: db.RelayStreamEvent, Path: []string{peerInstanceUID}, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body})
@@ -86,7 +86,7 @@ func RunRelayDeferredLinkGuardOutlivesBinding(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	legacyLink := NewRemoteEvent(t, project, &other.UID, "issue.linked", "legacy-member", legacyPeer, 900, jsontext.Value(`{"issue_uid":"`+other.UID+`","from_uid":"`+other.UID+`","to_uid":"`+localPeer+`","type":"related"}`))
 	legacyLink.RelatedIssueUID = &localPeer
-	legacyLink.ContentHash = remoteEventHash(t, legacyLink)
+	legacyLink.ContentHash = RemoteEventHash(t, legacyLink)
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: project.ID, SpokeInstanceUID: legacyPeer, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: legacyLink}}})
 	require.NoError(t, err)
 	require.Equal(t, []string{localPeer}, linkTargets(), "an incremental ingest does not resolve the sibling-project peer either")

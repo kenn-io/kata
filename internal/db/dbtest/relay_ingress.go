@@ -109,7 +109,7 @@ func RunRelayIngressAtomicity(t *testing.T, store db.Storage) {
 	require.Error(t, err, "cannot skip a receiver's accepted prefix")
 	tampered := created
 	tampered.Actor = "impostor"
-	tampered.ContentHash = remoteEventHash(t, tampered)
+	tampered.ContentHash = RemoteEventHash(t, tampered)
 	_, err = store.AcceptRelayDeliveries(writeCtx, grant.Enrollment.RelayBindingUID, db.RelayBatch{Stream: db.RelayStreamEvent, After: 40, Envelopes: []db.RelayEnvelope{seal(tampered, 50)}})
 	require.Error(t, err)
 	_, wrongPrivate, err := ed25519.GenerateKey(nil)
@@ -201,7 +201,7 @@ func RunRelayIngressRejectsCrossProjectLinks(t *testing.T, store db.Storage) {
 			}
 			event := NewRemoteEvent(t, project, &sourceUID, eventType, "relay-member", leafInstanceUID, 500, payload)
 			event.RelatedIssueUID = relatedUID
-			event.ContentHash = remoteEventHash(t, event)
+			event.ContentHash = RemoteEventHash(t, event)
 			body, err := db.EncodeRelaySourceEvent(event)
 			require.NoError(t, err)
 			envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{

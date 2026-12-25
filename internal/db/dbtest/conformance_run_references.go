@@ -127,7 +127,7 @@ func checkRunReferenceFederation(t *testing.T, store db.Storage) error {
 				eventUID, err := uid.New()
 				require.NoError(t, err)
 				event := db.RemoteEvent{EventUID: eventUID, OriginInstanceUID: origin, ProjectUID: project.UID, ProjectName: project.Name, Actor: "worker", Type: "cron.run.observed", Payload: payload, CreatedAt: at, HLCPhysicalMS: at.UnixMilli()}
-				resignNativeEvent(t, &event)
+				ResignNativeEvent(t, &event)
 				before, err := store.MaxEventID(t.Context())
 				require.NoError(t, err)
 				if path == "pull" {

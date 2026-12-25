@@ -149,6 +149,7 @@ func checkCommentReplyFederation(t *testing.T, store db.Storage) error {
 	require.NoError(t, store.MaterializeFederatedProject(ctx, p.ID))
 	comments, err := store.CommentsByIssue(ctx, issue.ID)
 	require.NoError(t, err)
+	require.NotEmpty(t, comments)
 	require.Equal(t, "Updated reply", comments[0].Body)
 	require.Equal(t, "2026-10-07T13:00:00.987654321Z", comments[0].EditedAt.UTC().Format(time.RFC3339Nano))
 	require.Equal(t, targetUID, comments[0].ReplyToUID)

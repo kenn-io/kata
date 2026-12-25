@@ -82,7 +82,7 @@ func checkRelayArchivedPeerReconnect(t *testing.T, store db.Storage) error {
 	grant := fixture.Grant
 	features := db.WithRelayPeerEventFeatures(ctx, db.SupportedEventFeatures)
 	syncRelayHop(features, t, store, nil, grant.Enrollment.RelayBindingUID, grant.Enrollment.RelayResetEpoch, db.RelayStreamEvent)
-	before := relayStateForBinding(t, store, grant.Enrollment.RelayBindingUID)
+	before := RelayStateForBinding(t, store, grant.Enrollment.RelayBindingUID)
 	_, _, err := store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: fixture.Projects[1].ID, Actor: "member", Force: true})
 	require.NoError(t, err)
 	_, _, err = store.RevokeAPIToken(ctx, *grant.Enrollment.ParentTokenID, "admin")
@@ -97,7 +97,7 @@ func checkRelayArchivedPeerReconnect(t *testing.T, store db.Storage) error {
 		require.NoError(t, err)
 		require.Equal(t, grant.Enrollment.RelayBindingUID, rebound.Enrollment.RelayBindingUID)
 		require.Equal(t, grant.Enrollment.RelayResetEpoch, rebound.Enrollment.RelayResetEpoch)
-		require.Equal(t, before, relayStateForBinding(t, store, grant.Enrollment.RelayBindingUID))
+		require.Equal(t, before, RelayStateForBinding(t, store, grant.Enrollment.RelayBindingUID))
 		_, err = store.AuthorizeFederationToken(ctx, grant.Token, fixture.Projects[0].ID, "pull")
 		require.NoError(t, err)
 	})
