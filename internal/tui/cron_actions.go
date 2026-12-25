@@ -13,6 +13,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kit/tui/termtext"
 )
@@ -102,10 +103,10 @@ func (m Model) cronActionCurrent(a cronPending) bool {
 	case cronPause, cronResume:
 		return m.cronJobsScope() && data.jobsErr == nil && job != nil && job.DeletedAt == nil && job.DefinitionEventUID == a.expected
 	case db.CronRequestKindRun:
-		return ref.kind == cronJobs && data.projectErr == nil && data.jobsErr == nil && slices.Contains(data.project.controls, "run_request") && data.project.pause == nil &&
+		return ref.kind == cronJobs && data.projectErr == nil && data.jobsErr == nil && slices.Contains(data.project.Controls, "run_request") && data.project.Pause == nil &&
 			job != nil && job.DeletedAt == nil && job.Definition.Enabled && job.Definition.Action.Kind == "execute" && job.DefinitionEventUID == a.expected
 	}
-	if ref.kind != cronRuns || data.projectErr != nil || !slices.Contains(data.project.controls, "cancel_request") {
+	if ref.kind != cronRuns || data.projectErr != nil || !slices.Contains(data.project.Controls, "cancel_request") {
 		return false
 	}
 	run, ok := m.cronShownRun(a.target)
@@ -182,7 +183,7 @@ func (m Model) cronArchiveAvailable() (cronPending, bool) {
 
 // cronEnabledAvailable is whether p acts now; the hint and dispatch share it.
 func (m Model) cronEnabledAvailable() bool {
-	if m.cron.action != nil || m.cron.data == nil || m.cron.data.jobsErr != nil || !slices.Contains(m.cron.data.project.controls, "job_pause") || !m.mutationAllowed(false) {
+	if m.cron.action != nil || m.cron.data == nil || m.cron.data.jobsErr != nil || !slices.Contains(m.cron.data.project.Controls, "job_pause") || !m.mutationAllowed(false) {
 		return false
 	}
 	_, ok := m.selectedCronAction(cronPause)
@@ -262,7 +263,7 @@ func (m Model) dropCronAction() Model {
 // backlog it would deliver.
 func (m Model) routeCronEnabledKey() (Model, tea.Cmd) {
 	// A daemon without the pause routes would answer 404.
-	if !m.cronJobsScope() || m.cron.data == nil || m.cron.action != nil || m.cron.data.jobsErr != nil || !slices.Contains(m.cron.data.project.controls, "job_pause") {
+	if !m.cronJobsScope() || m.cron.data == nil || m.cron.action != nil || m.cron.data.jobsErr != nil || !slices.Contains(m.cron.data.project.Controls, "job_pause") {
 		return m, nil
 	}
 	if next, cmd, blocked := m.blockMutation(false); blocked {
@@ -280,7 +281,7 @@ func (m Model) routeCronEnabledKey() (Model, tea.Cmd) {
 			return cronActionMsg{action: a}
 		}
 		// Bubble Tea commands own their request lifetime; the framework supplies no context.
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		var err error
 		a.count, err = cronResumeBacklog(ctx, api, pid, a)
@@ -305,11 +306,11 @@ func cronResumeBacklog(ctx context.Context, api cronAPI, pid int64, a cronPendin
 	if !cron.IsRecurringIssueJob(job.Definition) {
 		return 0, nil
 	}
-	parent, err := api.readCronParent(ctx, pid, job.Definition.Issue.ParentUID)
-	if err != nil || !parent.open {
+	parent, err := api.ReadCronParent(ctx, pid, job.Definition.Issue.ParentUID)
+	if err != nil || !parent.Open {
 		return 0, err
 	}
-	progress, ok := parent.progress[job.UID]
+	progress, ok := parent.Progress[job.UID]
 	if !ok {
 		return 0, errors.New("cannot count missed runs; refresh the job before resuming")
 	}
@@ -323,7 +324,7 @@ func cronResumeBacklog(ctx context.Context, api cronAPI, pid int64, a cronPendin
 }
 
 func cronChanged(what string) error {
-	return &APIError{Status: http.StatusConflict, Code: "cron_conflict", Message: "The " + what + " changed; refresh before retrying"}
+	return &tuiclient.APIError{Status: http.StatusConflict, Code: "cron_conflict", Message: "The " + what + " changed; refresh before retrying"}
 }
 
 // routeCronRuntimeKey opens the R or X confirmation for an eligible row.
@@ -383,7 +384,7 @@ func (m Model) cronActionAnswered(msg cronActionMsg) (Model, tea.Cmd) {
 		return m.cronActionDone(msg.action, msg.err, false)
 	}
 	a := msg.action
-	a.allowDiscard = m.cron.data.projectErr == nil && slices.Contains(m.cron.data.project.controls, "resume_discard_missed")
+	a.allowDiscard = m.cron.data.projectErr == nil && slices.Contains(m.cron.data.project.Controls, "resume_discard_missed")
 	m.cron.action = &a
 	if a.count > 0 {
 		m.modal = modalCronAction
@@ -419,16 +420,16 @@ func (m Model) confirmCronAction(discard bool) (Model, tea.Cmd) {
 
 func (m Model) sendCronAction(a cronPending) tea.Cmd {
 	api, pid := m.api, m.scope.projectID
-	timeout := requestTimeoutFor(api)
+	timeout := tuiclient.RequestTimeoutFor(api)
 	if !a.request() {
-		timeout = cronEnabledTimeout
+		timeout = tuiclient.CronEnabledTimeout
 	}
 	return func() tea.Msg {
 		// Bubble Tea supplies no context; bound the independent command lifetime.
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		if a.archiving() {
-			err := api.ArchiveCronDefinition(ctx, pid, CronArchiveChange{UID: a.target, ExpectedEventUID: a.expected, Actor: a.actor, Workflow: a.workflow, Restore: a.kind == cronRestore})
+			err := api.ArchiveCronDefinition(ctx, pid, tuiclient.CronArchiveChange{UID: a.target, ExpectedEventUID: a.expected, Actor: a.actor, Workflow: a.workflow, Restore: a.kind == cronRestore})
 			return cronActionMsg{action: a, err: err, done: true}
 		}
 		if !a.request() {
@@ -469,7 +470,7 @@ func cronRequestTargetLive(ctx context.Context, api cronAPI, pid int64, a cronPe
 // A sent write that got no response or a server error has an unknown outcome:
 // the daemon may have committed it.
 func (m Model) cronActionDone(a cronPending, err error, sent bool) (Model, tea.Cmd) {
-	apiErr, known := errors.AsType[*APIError](err)
+	apiErr, known := errors.AsType[*tuiclient.APIError](err)
 	unknown := sent && err != nil && (!known || apiErr.Status >= 500)
 	if unknown && a.requestUID != "" {
 		a.inflight, a.err = false, err
@@ -541,7 +542,7 @@ func renderCronActionModal(a *cronPending) string {
 }
 
 func cronRequestDetails(d *cronDoc, data cronData, ref cronRef) {
-	if !slices.Contains(data.project.controls, "run_request") && !slices.Contains(data.project.controls, "cancel_request") {
+	if !slices.Contains(data.project.Controls, "run_request") && !slices.Contains(data.project.Controls, "cancel_request") {
 		return
 	}
 	if data.requestsErr != nil {

@@ -144,7 +144,7 @@ func checkInstanceCreatedAt(t *testing.T, store db.Storage) error {
 	// NewInstance keeps the target identity, so it keeps the target's creation time too.
 	sourceCreatedAt := "2020-01-02T03:04:05Z"
 	if err := store.ImportReplay(ctx, []db.ImportRecord{
-		&db.MetaKV{Key: "instance_uid", Value: replayInstanceUID},
+		&db.MetaKV{Key: "instance_uid", Value: ReplayInstanceUID},
 		&db.MetaKV{Key: db.MetaKeyInstanceCreatedAt, Value: sourceCreatedAt},
 	}, db.ImportOptions{NewInstance: true}); err != nil {
 		return fmt.Errorf("new-instance replay: %w", err)
@@ -157,12 +157,12 @@ func checkInstanceCreatedAt(t *testing.T, store db.Storage) error {
 
 	// A restored identity carries the source's creation time.
 	if err := store.ImportReplay(ctx, []db.ImportRecord{
-		&db.MetaKV{Key: "instance_uid", Value: replayInstanceUID},
+		&db.MetaKV{Key: "instance_uid", Value: ReplayInstanceUID},
 		&db.MetaKV{Key: db.MetaKeyInstanceCreatedAt, Value: sourceCreatedAt},
 	}, db.ImportOptions{}); err != nil {
 		return fmt.Errorf("restore replay: %w", err)
 	}
-	assert.Equal(t, replayInstanceUID, store.InstanceUID())
+	assert.Equal(t, ReplayInstanceUID, store.InstanceUID())
 	got, err = store.InstanceCreatedAt(ctx)
 	if err != nil {
 		return err
@@ -189,7 +189,7 @@ func checkInstanceCreatedAt(t *testing.T, store db.Storage) error {
 	// A target without a creation time keeps none when a new-instance replay
 	// supplies the source's.
 	if err := store.ImportReplay(ctx, []db.ImportRecord{
-		&db.MetaKV{Key: "instance_uid", Value: replayInstanceUID},
+		&db.MetaKV{Key: "instance_uid", Value: ReplayInstanceUID},
 		&db.MetaKV{Key: db.MetaKeyInstanceCreatedAt, Value: sourceCreatedAt},
 	}, db.ImportOptions{NewInstance: true}); err != nil {
 		return fmt.Errorf("legacy new-instance replay: %w", err)

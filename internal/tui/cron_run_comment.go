@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	tea "charm.land/bubbletea/v2"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -13,13 +14,13 @@ type cronRunComment struct {
 	issueUID           string
 	seq                uint64
 	out, loaded, dirty bool
-	latest             *CommentEntry
+	latest             *tuiclient.CommentEntry
 	err                error
 }
 
 type cronRunCommentMsg struct {
 	conn, scope, seq uint64
-	comments         []CommentEntry
+	comments         []tuiclient.CommentEntry
 	err              error
 }
 
@@ -49,15 +50,15 @@ func (m Model) cronSyncRunComment() (Model, tea.Cmd) {
 	reader, id := m.api, m.scope.projectID
 	msg := cronRunCommentMsg{conn: m.connGen, scope: m.scopeGen, seq: c.seq}
 	return m, func() tea.Msg {
-		detail, err := cronRead(reader, func(ctx context.Context, id int64) (*IssueDetail, error) {
-			return reader.readIssue(ctx, id, uid)
+		detail, err := cronRead(reader, func(ctx context.Context, id int64) (*tuiclient.IssueDetail, error) {
+			return reader.ReadIssue(ctx, id, uid)
 		}, id)
 		// Historical references can resolve to an issue moved to another project.
 		switch {
 		case err != nil:
 			msg.err = err
 		case detail.Issue.ProjectID != id || detail.Issue.UID != uid:
-			msg.err = &APIError{Status: http.StatusNotFound}
+			msg.err = &tuiclient.APIError{Status: http.StatusNotFound}
 		default:
 			msg.comments = detail.Comments
 		}

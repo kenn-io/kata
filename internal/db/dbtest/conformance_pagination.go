@@ -199,7 +199,7 @@ func checkListExactTitle(t *testing.T, store db.Storage) error {
 	other, err := store.CreateProject(ctx, "other-project")
 	require.NoError(t, err)
 	create := func(projectID int64, title string) db.Issue {
-		issue, err := createFixtureIssue(ctx, store, projectID, title, "tester", nil)
+		issue, err := CreateFixtureIssue(ctx, store, projectID, title, "tester", nil)
 		require.NoError(t, err)
 		return issue
 	}

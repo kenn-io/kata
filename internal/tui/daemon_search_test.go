@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/url"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/helplayout"
 	"go.kenn.io/kit/tui/splitlayout"
 )
@@ -23,16 +22,16 @@ type searchModelAPI struct {
 	fake *fakeListAPI
 }
 
-func (a searchModelAPI) SearchIssues(ctx context.Context, pid int64, q SearchQuery) (*SearchAnswer, error) {
+func (a searchModelAPI) SearchIssues(ctx context.Context, pid int64, q tuiclient.SearchQuery) (*tuiclient.SearchAnswer, error) {
 	return a.fake.SearchIssues(ctx, pid, q)
 }
 
 var ctrlT = tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl}
 
-func searchTestIssues() (alpha, beta, gamma Issue) {
-	return Issue{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "fix alpha", Status: "open"},
-		Issue{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "billing rounding", Status: "open"},
-		Issue{ProjectID: 7, UID: "01TEST-ccc3", ShortID: "ccc3", Title: "login hangs", Status: "open"}
+func searchTestIssues() (alpha, beta, gamma tuiclient.Issue) {
+	return tuiclient.Issue{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "fix alpha", Status: "open"},
+		tuiclient.Issue{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "billing rounding", Status: "open"},
+		tuiclient.Issue{ProjectID: 7, UID: "01TEST-ccc3", ShortID: "ccc3", Title: "login hangs", Status: "open"}
 }
 
 func daemonSearchFixture(t *testing.T) (Model, *fakeListAPI) {
@@ -45,7 +44,7 @@ func daemonSearchFixture(t *testing.T) (Model, *fakeListAPI) {
 	m.view = viewList
 	m.list.loading = false
 	alpha, beta, gamma := searchTestIssues()
-	m.list.issues = []Issue{alpha, beta, gamma}
+	m.list.issues = []tuiclient.Issue{alpha, beta, gamma}
 	m = resizeModel(m, 80, 24)
 	return m, api
 }
@@ -95,9 +94,9 @@ func onlyMsg(t *testing.T, cmd tea.Cmd) tea.Msg {
 	return msgs[0]
 }
 
-func answerWith(mode string, issues ...Issue) func(SearchQuery) (*SearchAnswer, error) {
-	return func(SearchQuery) (*SearchAnswer, error) {
-		return &SearchAnswer{Mode: mode, Issues: issues}, nil
+func answerWith(mode string, issues ...tuiclient.Issue) func(tuiclient.SearchQuery) (*tuiclient.SearchAnswer, error) {
+	return func(tuiclient.SearchQuery) (*tuiclient.SearchAnswer, error) {
+		return &tuiclient.SearchAnswer{Mode: mode, Issues: issues}, nil
 	}
 }
 
@@ -113,7 +112,7 @@ func TestDaemonSearch_AsksOncePerPauseAndListsHitsInDaemonOrder(t *testing.T) {
 	require.Empty(t, api.searchCalls, "typing alone must not ask the daemon")
 	m = settleSearch(m, cmds...)
 
-	require.Equal(t, []SearchQuery{{Query: "payments", Limit: 50}}, api.searchCalls)
+	require.Equal(t, []tuiclient.SearchQuery{{Query: "payments", Limit: 50}}, api.searchCalls)
 	require.Equal(t, []int64{7}, api.searchPIDs)
 	require.Equal(t, []string{"01TEST-ccc3", "01TEST-aaa1"}, visibleUIDs(m))
 	for _, row := range m.list.visibleRows() {
@@ -140,9 +139,9 @@ func TestDaemonSearch_AllProjectsKeyDoesNothing(t *testing.T) {
 func TestDaemonSearch_ErrorKeepsRowsAndShowsInStatusLine(t *testing.T) {
 	m, api := daemonSearchFixture(t)
 	alpha, _, _ := searchTestIssues()
-	api.searchFn = func(q SearchQuery) (*SearchAnswer, error) {
+	api.searchFn = func(q tuiclient.SearchQuery) (*tuiclient.SearchAnswer, error) {
 		if q.Query == "pay" {
-			return &SearchAnswer{Mode: "hybrid", Issues: []Issue{alpha}}, nil
+			return &tuiclient.SearchAnswer{Mode: "hybrid", Issues: []tuiclient.Issue{alpha}}, nil
 		}
 		return nil, errors.New("embedding service refused")
 	}
@@ -168,7 +167,9 @@ func TestDaemonSearch_FailureBeforeAnyAnswerShowsOnceAtEverySize(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, api := daemonSearchFixture(t)
-			api.searchFn = func(SearchQuery) (*SearchAnswer, error) { return nil, errors.New("embedding service refused") }
+			api.searchFn = func(tuiclient.SearchQuery) (*tuiclient.SearchAnswer, error) {
+				return nil, errors.New("embedding service refused")
+			}
 			m = resizeModel(m, tc.width, tc.height)
 			m = openBarFromCmd(t, m, '/')
 			m, _ = stepModel(m, ctrlT)
@@ -186,7 +187,9 @@ func TestDaemonSearch_FailureBeforeAnyAnswerShowsOnceAtEverySize(t *testing.T) {
 func TestDaemonSearch_EnterRetriesTheSameQueryAfterAFailure(t *testing.T) {
 	m, api := daemonSearchFixture(t)
 	alpha, _, _ := searchTestIssues()
-	api.searchFn = func(SearchQuery) (*SearchAnswer, error) { return nil, errors.New("daemon timed out") }
+	api.searchFn = func(tuiclient.SearchQuery) (*tuiclient.SearchAnswer, error) {
+		return nil, errors.New("daemon timed out")
+	}
 	m = openBarFromCmd(t, m, '/')
 	m, _ = stepModel(m, ctrlT)
 	m, cmds := typeText(m, "payments")
@@ -198,7 +201,7 @@ func TestDaemonSearch_EnterRetriesTheSameQueryAfterAFailure(t *testing.T) {
 	m, cmd := stepModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = settleSearch(m, cmd)
 
-	require.Equal(t, []SearchQuery{{Query: "payments", Limit: 50}, {Query: "payments", Limit: 50}}, api.searchCalls)
+	require.Equal(t, []tuiclient.SearchQuery{{Query: "payments", Limit: 50}, {Query: "payments", Limit: 50}}, api.searchCalls)
 	require.Equal(t, []string{"01TEST-aaa1"}, visibleUIDs(m))
 	require.Equal(t, "ranked by words and meaning", m.list.rankedNote())
 }
@@ -308,7 +311,7 @@ func TestDaemonSearch_StatusKeyNarrowsCommittedHitsAndKeepsThem(t *testing.T) {
 	m, api := daemonSearchFixture(t)
 	alpha, beta, gamma := searchTestIssues()
 	alpha.Status = "closed"
-	m.list.issues = []Issue{alpha, beta, gamma}
+	m.list.issues = []tuiclient.Issue{alpha, beta, gamma}
 	api.searchFn = answerWith("hybrid", gamma, alpha, beta)
 	m = openBarFromCmd(t, m, '/')
 	m, _ = stepModel(m, ctrlT)
@@ -362,7 +365,7 @@ func TestDaemonSearch_RefreshUpdatesHitsAndDropsMissingOnes(t *testing.T) {
 	m, _ = stepModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
 
 	alpha.Title = "fix alpha, renamed"
-	m.list = m.list.applyFetched(refetchedMsg{issues: []Issue{beta, alpha}})
+	m.list = m.list.applyFetched(refetchedMsg{issues: []tuiclient.Issue{beta, alpha}})
 
 	rows := m.list.visibleRows()
 	require.Len(t, rows, 1, "a hit the complete refresh no longer returns is gone")
@@ -373,8 +376,8 @@ func TestDaemonSearch_RefreshUpdatesHitsAndDropsMissingOnes(t *testing.T) {
 func TestDaemonSearch_AnswerBeforeFirstFetchOnATruncatedListCountsHitsBeyondAndFollowsRefetches(t *testing.T) {
 	m, api := daemonSearchFixture(t)
 	alpha, _, _ := searchTestIssues()
-	far1 := Issue{ProjectID: 7, UID: "01TEST-far1", ShortID: "far1", Status: "open"}
-	far2 := Issue{ProjectID: 7, UID: "01TEST-far2", ShortID: "far2", Status: "open"}
+	far1 := tuiclient.Issue{ProjectID: 7, UID: "01TEST-far1", ShortID: "far1", Status: "open"}
+	far2 := tuiclient.Issue{ProjectID: 7, UID: "01TEST-far2", ShortID: "far2", Status: "open"}
 	api.searchFn = answerWith("hybrid", far1, alpha, far2)
 	m.list = newListModel()
 	m = openBarFromCmd(t, m, '/')
@@ -385,16 +388,16 @@ func TestDaemonSearch_AnswerBeforeFirstFetchOnATruncatedListCountsHitsBeyondAndF
 	m, _ = stepModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
 
 	// The first fetch holds the first 2,000 issues only: alpha and fillers.
-	loaded := []Issue{alpha}
+	loaded := []tuiclient.Issue{alpha}
 	for i := len(loaded); i <= queueWorkingSetLimit; i++ {
-		loaded = append(loaded, Issue{ProjectID: 7, UID: fmt.Sprintf("01FILL-%04d", i), ShortID: fmt.Sprintf("f%04d", i), Status: "open"})
+		loaded = append(loaded, tuiclient.Issue{ProjectID: 7, UID: fmt.Sprintf("01FILL-%04d", i), ShortID: fmt.Sprintf("f%04d", i), Status: "open"})
 	}
 	m.list = m.list.applyFetched(initialFetchMsg{issues: loaded})
 	require.Equal(t, []string{"01TEST-aaa1"}, visibleUIDs(m))
 	require.Contains(t, m.list.rankedNote(), "2 hits beyond the loaded issues")
 
 	// far1 is edited and now sorts into the loaded rows.
-	m.list = m.list.applyFetched(refetchedMsg{issues: append([]Issue{far1}, loaded[:queueWorkingSetLimit]...)})
+	m.list = m.list.applyFetched(refetchedMsg{issues: append([]tuiclient.Issue{far1}, loaded[:queueWorkingSetLimit]...)})
 	require.Equal(t, []string{"01TEST-far1", "01TEST-aaa1"}, visibleUIDs(m), "the hit enters in the daemon's order")
 	require.Contains(t, m.list.rankedNote(), "1 hit beyond the loaded issues")
 }
@@ -414,7 +417,7 @@ func TestDaemonSearch_HitDroppedLikeADeleteReturnsInDaemonOrderWhenRefetchedAgai
 	require.Equal(t, []string{"01TEST-aaa1"}, visibleUIDs(m))
 
 	// An undo brings the issue back with the next fetch.
-	m.list = m.list.applyFetched(refetchedMsg{issues: append([]Issue{alpha}, gamma)})
+	m.list = m.list.applyFetched(refetchedMsg{issues: append([]tuiclient.Issue{alpha}, gamma)})
 	require.Equal(t, []string{"01TEST-ccc3", "01TEST-aaa1"}, visibleUIDs(m))
 }
 
@@ -492,7 +495,7 @@ func TestDaemonSearch_EscRestoresRankedHitsBroughtUpToDate(t *testing.T) {
 	m, _ = stepModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
 
 	m = openBarFromCmd(t, m, '/')
-	m, _ = stepModel(m, refetchedMsg{dispatchKey: m.currentCacheKey(), issues: []Issue{alpha}})
+	m, _ = stepModel(m, refetchedMsg{dispatchKey: m.currentCacheKey(), issues: []tuiclient.Issue{alpha}})
 	m, _ = stepModel(m, tea.KeyPressMsg{Code: tea.KeyEscape})
 
 	require.Equal(t, []string{"01TEST-aaa1"}, visibleUIDs(m), "the issue deleted meanwhile does not return")
@@ -546,7 +549,7 @@ func TestDaemonSearch_AnswerForEarlierTextIsDroppedAndAskedAgain(t *testing.T) {
 func TestDaemonSearch_AnswerBeforeTheFirstFetchOfASwitchedProjectKeepsHits(t *testing.T) {
 	m, api := daemonSearchFixture(t)
 	injectProjects(&m, mockProject{ID: 5, Name: "spoke-project", Ident: "..."})
-	hit := Issue{ProjectID: 5, UID: "01TEST-spk1", ShortID: "spk1", Title: "in the spoke", Status: "open"}
+	hit := tuiclient.Issue{ProjectID: 5, UID: "01TEST-spk1", ShortID: "spk1", Title: "in the spoke", Status: "open"}
 	api.searchFn = answerWith("hybrid", hit)
 	m = openBarFromCmd(t, m, '/')
 	m, _ = stepModel(m, ctrlT) // daemon search lasts for the session
@@ -561,7 +564,7 @@ func TestDaemonSearch_AnswerBeforeTheFirstFetchOfASwitchedProjectKeepsHits(t *te
 	m = settleSearch(m, cmds...)
 	require.Equal(t, []string{"01TEST-spk1"}, visibleUIDs(m), "the list has not loaded yet, so the hit is not outside it")
 
-	m, _ = stepModel(m, initialFetchMsg{dispatchKey: m.currentCacheKey(), issues: []Issue{hit}})
+	m, _ = stepModel(m, initialFetchMsg{dispatchKey: m.currentCacheKey(), issues: []tuiclient.Issue{hit}})
 	require.Equal(t, []string{"01TEST-spk1"}, visibleUIDs(m))
 }
 
@@ -577,10 +580,10 @@ func TestDaemonSearch_HitsBeyondTheLoadedIssuesAreNotShownAndTheNoteCountsThem(t
 		t.Run(tc.name, func(t *testing.T) {
 			m, api := daemonSearchFixture(t)
 			alpha, _, _ := searchTestIssues()
-			m.list.issues = []Issue{alpha}
+			m.list.issues = []tuiclient.Issue{alpha}
 			m.list.truncated = tc.truncated
-			far1 := Issue{ProjectID: 7, UID: "01TEST-far1", ShortID: "far1", Status: "open"}
-			far2 := Issue{ProjectID: 7, UID: "01TEST-far2", ShortID: "far2", Status: "open"}
+			far1 := tuiclient.Issue{ProjectID: 7, UID: "01TEST-far1", ShortID: "far1", Status: "open"}
+			far2 := tuiclient.Issue{ProjectID: 7, UID: "01TEST-far2", ShortID: "far2", Status: "open"}
 			api.searchFn = answerWith("hybrid", far1, alpha, far2)
 
 			m = openBarFromCmd(t, m, '/')
@@ -639,27 +642,4 @@ func TestDaemonSearch_RendersCompletelyAtEverySize(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestClient_SearchIssues_SendsOnlyQueryAndLimitAndDecodesHitsInOrder(t *testing.T) {
-	var path string
-	var query url.Values
-	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		path, query = r.URL.Path, r.URL.Query()
-		respondJSON(t, w, map[string]any{
-			"query": "payments", "mode": "hybrid", "complete": true, "truncated": false,
-			"results": []map[string]any{
-				{"issue": map[string]any{"uid": "u-2", "project_id": 7, "short_id": "bbb2", "title": "second"}, "matched_in": []string{"title"}},
-				{"issue": map[string]any{"uid": "u-1", "project_id": 7, "short_id": "aaa1", "title": "first"}, "matched_in": []string{"title"}},
-			},
-		})
-	})
-
-	answer, err := c.SearchIssues(t.Context(), 7, SearchQuery{Query: "payments", Limit: 50})
-	require.NoError(t, err)
-
-	require.Equal(t, "/api/v1/projects/7/search", path)
-	require.Equal(t, url.Values{"q": {"payments"}, "limit": {"50"}}, query)
-	require.Equal(t, []string{"u-2", "u-1"}, []string{answer.Issues[0].UID, answer.Issues[1].UID})
-	require.Equal(t, "hybrid", answer.Mode)
 }

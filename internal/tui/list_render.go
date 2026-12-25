@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
 	"go.kenn.io/kata/internal/textsafe"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // viewChrome carries the cross-cutting render inputs that lm.View
@@ -239,7 +240,7 @@ func titleBarInnerWidth(width int) int {
 // SSE state and the actor used to live here in M1; both are gone
 // (SSE surfaces as a flash on the info line when degraded; actor
 // stays in lm.actor for mutation dispatch but isn't surfaced).
-func renderStatsLine(width int, c issueCounts, f ListFilter, input inputState, note string) string {
+func renderStatsLine(width int, c issueCounts, f tuiclient.ListFilter, input inputState, note string) string {
 	left := "/ search"
 	if f.Search != "" {
 		left = "/" + sanitizeForLine(f.Search)
@@ -358,13 +359,13 @@ func footerPositionIndicator(cursor, totalRows int) string {
 
 // padLeftRightInside places left text on the left and right text on
 // the right of an `innerWidth`-cell-wide line, padding with spaces
-// in between. Wide-character aware via runewidth.StringWidth so the
+// in between. Wide-character aware via ansi.StringWidth so the
 // `カタ` glyphs in the title bar align correctly. When the right
 // text would overflow, it's truncated to fit (the left side wins
 // because it carries the brand/identity).
 func padLeftRightInside(left, right string, innerWidth int) string {
-	lw := runewidth.StringWidth(stripANSI(left))
-	rw := runewidth.StringWidth(stripANSI(right))
+	lw := ansi.StringWidth(left)
+	rw := ansi.StringWidth(right)
 	if lw >= innerWidth {
 		// ANSI-aware cut: renderStatsLine and several callers pass
 		// styled chips here; runewidth.Truncate would slice inside an
@@ -378,18 +379,17 @@ func padLeftRightInside(left, right string, innerWidth int) string {
 			return left + " "
 		}
 		right = ansi.Truncate(right, availableForRight, "…")
-		rw = runewidth.StringWidth(stripANSI(right))
+		rw = ansi.StringWidth(right)
 	}
 	gap := max(innerWidth-lw-rw, 1)
 	return left + strings.Repeat(" ", gap) + right
 }
 
 // rightAlignInside returns s right-aligned within innerWidth cells.
-// Used by the scroll indicator. ANSI-aware: stripANSI for measurement,
-// ansi.Truncate for the cut so escape sequences are never sliced
-// mid-byte when the indicator carries styling.
+// Used by the scroll indicator. It measures and cuts with the ansi
+// package, so escape sequences are never sliced mid-byte.
 func rightAlignInside(s string, innerWidth int) string {
-	w := runewidth.StringWidth(stripANSI(s))
+	w := ansi.StringWidth(s)
 	if w >= innerWidth {
 		return ansi.Truncate(s, innerWidth, "…")
 	}
@@ -398,14 +398,13 @@ func rightAlignInside(s string, innerWidth int) string {
 
 // padToWidth right-pads s with spaces so the rendered cell fills
 // `width` cells. Used for chrome lines that need a uniform width.
-// ANSI-aware on the truncate path: stripANSI for measurement, then
-// ansi.Truncate for the cut so escape sequences are never sliced
-// mid-byte. The previous implementation used runewidth.Truncate
+// The ansi package measures and cuts, so escape sequences are never
+// sliced mid-byte. The previous implementation used runewidth.Truncate
 // which sliced inside SGR sequences when the input carried ANSI —
 // the terminal then rendered the dangling escape fragment as a
 // stray suffix and chopped most of the title bar off the screen.
 func padToWidth(s string, width int) string {
-	w := runewidth.StringWidth(stripANSI(s))
+	w := ansi.StringWidth(s)
 	if w == width {
 		return s
 	}
@@ -731,7 +730,7 @@ func renderToast(t *toast) string {
 // "search" chip prefix changed from `q:` to `search:` in M3.5: the
 // `q` letter collided with the global Quit binding and read as if
 // the chip itself was bound to q.
-func renderChips(f ListFilter) string {
+func renderChips(f tuiclient.ListFilter) string {
 	chips := []string{}
 	if f.Status != "" {
 		chips = append(chips, chipActive.Render("status:"+f.Status))
@@ -923,12 +922,12 @@ func buildRows(queueRows []queueRow, cursor, titleW int, narrow bool, chrome vie
 //
 // In single-project scope the prefix is omitted — every row belongs to
 // the same project so repeating the name on every line is noise.
-func titleForRow(iss Issue, chrome viewChrome, titleW int) string {
+func titleForRow(iss tuiclient.Issue, chrome viewChrome, titleW int) string {
 	clean := sanitizeForDisplay(iss.Title)
 	if chrome.scope.allProjects {
 		clean = projectPrefix(iss.ProjectID, chrome.projectsByID) + clean
 	}
-	if iss.marksRowForAttention() {
+	if iss.MarksRowForAttention() {
 		clean = "! " + clean
 	}
 	dates := rowDatesText(iss)
@@ -947,7 +946,7 @@ const rowDatesMinTitle = 15
 // rowDatesText renders an issue's resolved dates as "s:MM-DD d:MM-DD",
 // dropping the year for dates in the current year. A missing date is
 // omitted, and an issue with neither renders "".
-func rowDatesText(iss Issue) string {
+func rowDatesText(iss tuiclient.Issue) string {
 	year := renderNow().Format("2006") + "-"
 	short := func(d string) string { return strings.TrimPrefix(d, year) }
 	var parts []string
@@ -1134,7 +1133,7 @@ func disclosureGlyph(hasChildren, expanded bool) string {
 	return "▸"
 }
 
-func childCountCell(counts *ChildCounts) string {
+func childCountCell(counts *tuiclient.ChildCounts) string {
 	if counts == nil || counts.Total == 0 {
 		return ""
 	}
@@ -1153,7 +1152,7 @@ func priorityCell(p *int64) string {
 
 // statusChip picks the right colored chip text for the issue.
 // Soft-deleted rows win over closed.
-func statusChip(iss Issue) string {
+func statusChip(iss tuiclient.Issue) string {
 	switch {
 	case iss.DeletedAt != nil:
 		return deletedStyle.Render("[deleted]")
@@ -1177,7 +1176,8 @@ func ownerText(owner *string) string {
 // is measured in visible cells (ANSI escape sequences and wide
 // East-Asian glyphs are handled correctly), and the cut itself is
 // ANSI-aware via ansi.Truncate so escape sequences are never sliced
-// in half. The previous implementation used runewidth.Truncate which
+// in half. The ansi package measures too: runewidth counts an emoji such
+// as a red heart as one cell, and the cut counts it as two. The previous implementation used runewidth.Truncate which
 // counted every byte of an escape sequence as a cell — passing a
 // styled string would over-count the width, then the cut would slice
 // mid-sequence, leaving the terminal to render `�` glyphs and
@@ -1187,7 +1187,7 @@ func truncate(s string, w int) string {
 	if w <= 0 {
 		return s
 	}
-	if runewidth.StringWidth(stripANSI(s)) <= w {
+	if ansi.StringWidth(s) <= w {
 		return s
 	}
 	return ansi.Truncate(s, w, "…")

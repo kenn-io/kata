@@ -25,7 +25,7 @@ func checkArchivedLinkTargets(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
-	linked, err := createFixtureIssue(ctx, store, peer.Project.ID, "already related", "link-author", nil)
+	linked, err := CreateFixtureIssue(ctx, store, peer.Project.ID, "already related", "link-author", nil)
 	if err != nil {
 		return err
 	}

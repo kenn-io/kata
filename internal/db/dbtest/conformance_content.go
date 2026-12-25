@@ -28,14 +28,15 @@ func CreateIssueFixture(
 	if err != nil {
 		return IssueFixture{}, fmt.Errorf("create fixture project: %w", err)
 	}
-	issue, err := createFixtureIssue(ctx, store, project.ID, title, author, owner)
+	issue, err := CreateFixtureIssue(ctx, store, project.ID, title, author, owner)
 	if err != nil {
 		return IssueFixture{}, err
 	}
 	return IssueFixture{Project: project, Issue: issue}, nil
 }
 
-func createFixtureIssue(
+// CreateFixtureIssue creates one issue in an existing project.
+func CreateFixtureIssue(
 	ctx context.Context,
 	store db.Storage,
 	projectID int64,
@@ -419,7 +420,7 @@ func checkLabels(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
-	second, err := createFixtureIssue(ctx, store, fixture.Project.ID, "second labeled issue", "label-author", nil)
+	second, err := CreateFixtureIssue(ctx, store, fixture.Project.ID, "second labeled issue", "label-author", nil)
 	if err != nil {
 		return err
 	}
@@ -702,23 +703,23 @@ func checkLinksAndRelationshipProjections(t *testing.T, store db.Storage) error 
 	if err != nil {
 		return err
 	}
-	closedChild, err := createFixtureIssue(ctx, store, primary.Project.ID, "closed child", "link-author", nil)
+	closedChild, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "closed child", "link-author", nil)
 	if err != nil {
 		return err
 	}
-	blocker, err := createFixtureIssue(ctx, store, primary.Project.ID, "blocker", "link-author", nil)
+	blocker, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "blocker", "link-author", nil)
 	if err != nil {
 		return err
 	}
-	relatedA, err := createFixtureIssue(ctx, store, primary.Project.ID, "related a", "link-author", nil)
+	relatedA, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "related a", "link-author", nil)
 	if err != nil {
 		return err
 	}
-	eventSource, err := createFixtureIssue(ctx, store, primary.Project.ID, "event source", "link-author", nil)
+	eventSource, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "event source", "link-author", nil)
 	if err != nil {
 		return err
 	}
-	alternateParent, err := createFixtureIssue(ctx, store, primary.Project.ID, "alternate parent", "link-author", nil)
+	alternateParent, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "alternate parent", "link-author", nil)
 	if err != nil {
 		return err
 	}
@@ -727,15 +728,15 @@ func checkLinksAndRelationshipProjections(t *testing.T, store db.Storage) error 
 	if err != nil {
 		return err
 	}
-	blocked, err := createFixtureIssue(ctx, store, other.Project.ID, "blocked issue", "link-author", nil)
+	blocked, err := CreateFixtureIssue(ctx, store, other.Project.ID, "blocked issue", "link-author", nil)
 	if err != nil {
 		return err
 	}
-	relatedB, err := createFixtureIssue(ctx, store, other.Project.ID, "related b", "link-author", nil)
+	relatedB, err := CreateFixtureIssue(ctx, store, other.Project.ID, "related b", "link-author", nil)
 	if err != nil {
 		return err
 	}
-	eventTarget, err := createFixtureIssue(ctx, store, other.Project.ID, "event target", "link-author", nil)
+	eventTarget, err := CreateFixtureIssue(ctx, store, other.Project.ID, "event target", "link-author", nil)
 	if err != nil {
 		return err
 	}
@@ -1012,11 +1013,11 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return fmt.Errorf("add discovery metadata: %w", err)
 	}
-	blocker, err := createFixtureIssue(ctx, store, primary.Project.ID, "open dependency", "discovery-author", nil)
+	blocker, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "open dependency", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
-	blocked, err := createFixtureIssue(ctx, store, primary.Project.ID, "login blocked", "discovery-author", nil)
+	blocked, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "login blocked", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
@@ -1026,7 +1027,7 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return fmt.Errorf("create readiness blocker: %w", err)
 	}
-	closed, err := createFixtureIssue(ctx, store, primary.Project.ID, "login closed", "discovery-author", nil)
+	closed, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "login closed", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
@@ -1034,7 +1035,7 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return fmt.Errorf("close discovery issue: %w", err)
 	}
-	deleted, err := createFixtureIssue(ctx, store, primary.Project.ID, "deletedtoken", "discovery-author", nil)
+	deleted, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "deletedtoken", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
@@ -1046,43 +1047,43 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
-	someday, err := createFixtureIssue(ctx, store, primary.Project.ID, "someday parked", "discovery-author", nil)
+	someday, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "someday parked", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
-	somedayFalse, err := createFixtureIssue(ctx, store, primary.Project.ID, "someday false", "discovery-author", nil)
+	somedayFalse, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "someday false", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
-	futureScheduled, err := createFixtureIssue(ctx, store, primary.Project.ID, "future scheduled", "discovery-author", nil)
+	futureScheduled, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "future scheduled", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
-	todayScheduled, err := createFixtureIssue(ctx, store, primary.Project.ID, "today scheduled", "discovery-author", nil)
+	todayScheduled, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "today scheduled", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
-	pastScheduled, err := createFixtureIssue(ctx, store, primary.Project.ID, "past scheduled", "discovery-author", nil)
+	pastScheduled, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "past scheduled", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
-	westScheduled, err := createFixtureIssue(ctx, store, primary.Project.ID, "west scheduled", "discovery-author", nil)
+	westScheduled, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "west scheduled", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
-	eastScheduled, err := createFixtureIssue(ctx, store, primary.Project.ID, "east scheduled", "discovery-author", nil)
+	eastScheduled, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "east scheduled", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
-	pastInstant, err := createFixtureIssue(ctx, store, primary.Project.ID, "past instant", "discovery-author", nil)
+	pastInstant, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "past instant", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
-	futureInstant, err := createFixtureIssue(ctx, store, primary.Project.ID, "future instant", "discovery-author", nil)
+	futureInstant, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "future instant", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
-	legacyRecurrenceIssue, err := createFixtureIssue(
+	legacyRecurrenceIssue, err := CreateFixtureIssue(
 		ctx, store, primary.Project.ID, "legacy recurrence timezone", "discovery-author", nil,
 	)
 	if err != nil {
@@ -1381,7 +1382,7 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 		distinctTerms = append(distinctTerms, fmt.Sprintf("searchterm%d", n))
 	}
 	distinctQuery := strings.Join(distinctTerms, " ")
-	distinctIssue, err := createFixtureIssue(ctx, store, primary.Project.ID, distinctQuery, "discovery-author", nil)
+	distinctIssue, err := CreateFixtureIssue(ctx, store, primary.Project.ID, distinctQuery, "discovery-author", nil)
 	if err != nil {
 		return err
 	}
@@ -1434,11 +1435,11 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	assert.Equal(t, original.ID, noiseMatches[0].Issue.ID)
 	assert.Equal(t, []string{"title", "body"}, noiseMatches[0].MatchedIn)
 
-	sparse, err := createFixtureIssue(ctx, store, primary.Project.ID, "ranktoken once", "discovery-author", nil)
+	sparse, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "ranktoken once", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
-	dense, err := createFixtureIssue(ctx, store, primary.Project.ID,
+	dense, err := CreateFixtureIssue(ctx, store, primary.Project.ID,
 		"ranktoken ranktoken ranktoken", "discovery-author", nil)
 	if err != nil {
 		return err
@@ -1479,7 +1480,7 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	// Label filters narrow FTS candidates inside the SQL, before LIMIT is
 	// applied, with the same semantics as ListIssues: AND across Labels,
 	// exclusion for ExcludeLabels, case-insensitive on both.
-	alpha, err := createFixtureIssue(ctx, store, primary.Project.ID, "alpha payment gateway", "discovery-author", nil)
+	alpha, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "alpha payment gateway", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
@@ -1489,7 +1490,7 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	if _, err := store.AddLabel(ctx, alpha.ID, "urgent", "discovery-author"); err != nil {
 		return fmt.Errorf("label alpha urgent: %w", err)
 	}
-	beta, err := createFixtureIssue(ctx, store, primary.Project.ID, "beta payment gateway", "discovery-author", nil)
+	beta, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "beta payment gateway", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
@@ -1499,7 +1500,7 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	// gamma's title is the bare query so it is the shortest matching document
 	// and therefore the top-ranked hit on both backends; the limit case below
 	// depends on the unlabeled issue ranking first.
-	gamma, err := createFixtureIssue(ctx, store, primary.Project.ID, "payment gateway", "discovery-author", nil)
+	gamma, err := CreateFixtureIssue(ctx, store, primary.Project.ID, "payment gateway", "discovery-author", nil)
 	if err != nil {
 		return err
 	}

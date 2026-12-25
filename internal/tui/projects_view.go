@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // fetchProjectsWithStats issues GET /api/v1/projects?include=stats and
@@ -27,7 +28,7 @@ func (m Model) fetchProjectsWithStats() tea.Cmd {
 	gen := m.projectsGen
 	connGen := m.connGen
 	return func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		rows, err := api.ListProjectsWithStats(ctx)
 		if err != nil {
@@ -36,7 +37,7 @@ func (m Model) fetchProjectsWithStats() tea.Cmd {
 		names := make(map[int64]string, len(rows))
 		uids := make(map[int64]string, len(rows))
 		idents := make(map[int64]string, len(rows))
-		stats := make(map[int64]ProjectStatsSummary, len(rows))
+		stats := make(map[int64]tuiclient.ProjectStatsSummary, len(rows))
 		for _, r := range rows {
 			names[r.ID] = r.Name
 			uids[r.ID] = r.UID
@@ -63,7 +64,7 @@ type projectsRow struct {
 	sentinel  bool
 	projectID int64
 	name      string
-	stats     ProjectStatsSummary
+	stats     tuiclient.ProjectStatsSummary
 }
 
 // projectsRows builds the row list rendered by viewProjects. The
@@ -74,7 +75,7 @@ type projectsRow struct {
 // §1.6) so the "All projects" Open/Closed/Total are guaranteed
 // consistent with the rows on the same frame, and last_event_at is the
 // max across rows.
-func projectsRows(byID map[int64]string, _ map[int64]string, stats map[int64]ProjectStatsSummary) []projectsRow {
+func projectsRows(byID map[int64]string, _ map[int64]string, stats map[int64]tuiclient.ProjectStatsSummary) []projectsRow {
 	rows := []projectsRow{}
 	for id, name := range byID {
 		rows = append(rows, projectsRow{

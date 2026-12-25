@@ -9,6 +9,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // listAPI is the subset of *Client the list-view Update path needs.
@@ -19,16 +20,16 @@ import (
 // ref is a short_id, qualified short_id, or 26-char ULID — the daemon's
 // path resolver accepts all three.
 type listAPI interface {
-	ListIssues(ctx context.Context, projectID int64, f ListFilter) ([]Issue, error)
-	ListAllIssues(ctx context.Context, f ListFilter) ([]Issue, error)
-	SearchIssues(ctx context.Context, projectID int64, q SearchQuery) (*SearchAnswer, error)
+	ListIssues(ctx context.Context, projectID int64, f tuiclient.ListFilter) ([]tuiclient.Issue, error)
+	ListAllIssues(ctx context.Context, f tuiclient.ListFilter) ([]tuiclient.Issue, error)
+	SearchIssues(ctx context.Context, projectID int64, q tuiclient.SearchQuery) (*tuiclient.SearchAnswer, error)
 	CreateIssue(
-		ctx context.Context, projectID int64, body CreateIssueBody,
-	) (*MutationResp, error)
-	Close(ctx context.Context, projectID int64, ref, actor string) (*MutationResp, error)
+		ctx context.Context, projectID int64, body tuiclient.CreateIssueBody,
+	) (*tuiclient.MutationResp, error)
+	Close(ctx context.Context, projectID int64, ref, actor string) (*tuiclient.MutationResp, error)
 	SetPriority(
 		ctx context.Context, projectID int64, ref string, priority *int64, actor string,
-	) (*MutationResp, error)
+	) (*tuiclient.MutationResp, error)
 }
 
 // listModel owns list-view state: the current rows, cursor, the
@@ -49,13 +50,13 @@ type listAPI interface {
 // bar (M3a) covers search/owner; the inline new-issue row (M3.5c)
 // covers `n`. All input flows now live on Model.input.
 type listModel struct {
-	issues            []Issue
+	issues            []tuiclient.Issue
 	rows              *queueRowsCache
 	inboxOnly         bool
 	cursor            int
 	selectedUID       string
 	selectedProjectID int64
-	filter            ListFilter
+	filter            tuiclient.ListFilter
 	expanded          expansionSet
 	actor             string
 	status            string
@@ -101,15 +102,15 @@ func (lm listModel) fetchLimit() int {
 	return limit + 1
 }
 
-func (lm listModel) queueFetchFilterForScope(sc scope) ListFilter {
-	filter := ListFilter{Limit: lm.fetchLimit()}
+func (lm listModel) queueFetchFilterForScope(sc scope) tuiclient.ListFilter {
+	filter := tuiclient.ListFilter{Limit: lm.fetchLimit()}
 	if sc.inbox {
 		filter.Status = "open"
 	}
 	return filter
 }
 
-func (lm listModel) trimWorkingSet(issues []Issue) ([]Issue, bool) {
+func (lm listModel) trimWorkingSet(issues []tuiclient.Issue) ([]tuiclient.Issue, bool) {
 	limit := lm.workingSetLimit()
 	if limit <= 0 || len(issues) <= limit {
 		return issues, false
@@ -278,10 +279,10 @@ func (lm listModel) dispatchListSetPriority(
 // targetRow returns the currently highlighted issue, accounting for the
 // client-side filter that hides rows the cursor still indexes. ok=false
 // when the visible list is empty.
-func (lm listModel) targetRow() (Issue, bool) {
+func (lm listModel) targetRow() (tuiclient.Issue, bool) {
 	row, ok := lm.targetQueueRow()
 	if !ok {
-		return Issue{}, false
+		return tuiclient.Issue{}, false
 	}
 	return row.issue, true
 }
@@ -301,14 +302,14 @@ func (lm listModel) targetQueueRow() (queueRow, bool) {
 // Copies of the list share a working set. Compare the filter and snapshot
 // the mutable expansion map so changes in either copy force a rebuild.
 type queueRowsCache struct {
-	filter    ListFilter
+	filter    tuiclient.ListFilter
 	expanded  expansionSet
 	childSort childSortMode
 	viewMode  issueListViewMode
 	rows      []queueRow
 }
 
-func (cache *queueRowsCache) matches(lm listModel, filter ListFilter) bool {
+func (cache *queueRowsCache) matches(lm listModel, filter tuiclient.ListFilter) bool {
 	return cache != nil && cache.rows != nil && cache.childSort == lm.childSort && cache.viewMode == lm.viewMode &&
 		reflect.DeepEqual(cache.filter, filter) && maps.Equal(cache.expanded, lm.expanded)
 }
@@ -336,7 +337,7 @@ func (lm listModel) visibleRows() []queueRow {
 // projectIDForRow picks the right project_id for the row's mutation.
 // In all-projects scope the issue carries its own ProjectID; in single-
 // project scope sc.projectID wins.
-func projectIDForRow(iss Issue, sc scope) int64 {
+func projectIDForRow(iss tuiclient.Issue, sc scope) int64 {
 	if sc.allProjects && iss.ProjectID != 0 {
 		return iss.ProjectID
 	}
@@ -354,7 +355,7 @@ func setPriorityListCmd(api listAPI, pid int64, ref string, priority *int64, act
 		kind = "priority.clear"
 	}
 	return func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		resp, err := api.SetPriority(ctx, pid, ref, priority, actor)
 		return mutationDoneMsg{origin: "list", kind: kind, resp: resp, err: err}
@@ -516,7 +517,7 @@ func (lm listModel) applyViewModeKey(msg tea.KeyPressMsg, km keymap) (listModel,
 	} else {
 		lm.viewMode = issueListViewFlat
 	}
-	lm.status = "view: " + lm.viewMode.label()
+	lm.status = "view: " + lm.viewMode.Label()
 	return lm.restoreCursorToSelection(), true
 }
 
@@ -529,7 +530,7 @@ func (lm listModel) applyChildSortKey(msg tea.KeyPressMsg, km keymap) (listModel
 	}
 	lm = lm.syncSelection(lm.visibleRows())
 	lm.childSort = lm.childSort.next()
-	lm.status = "graph order: " + lm.childSort.label()
+	lm.status = "graph order: " + lm.childSort.Label()
 	return lm.restoreCursorToSelection(), true
 }
 
@@ -568,7 +569,7 @@ func (lm listModel) nearestVisibleAncestorIndex(rows []queueRow) (int, bool) {
 	for i, row := range rows {
 		visibleByKey[row.key] = i
 	}
-	issuesByKey := make(map[issueKey]Issue, len(lm.issues))
+	issuesByKey := make(map[issueKey]tuiclient.Issue, len(lm.issues))
 	for _, iss := range lm.issues {
 		issuesByKey[issueKey{projectID: iss.ProjectID, shortID: iss.ShortID}] = iss
 	}
@@ -779,7 +780,7 @@ func (lm listModel) applyFilterKey(msg tea.KeyPressMsg, km keymap) (listModel, t
 		lm.status = ""
 		return lm, nil, true
 	case km.ClearFilters.matches(msg):
-		lm.filter = ListFilter{}
+		lm.filter = tuiclient.ListFilter{}
 		lm.cursor = 0
 		lm.windowStart = 0
 		lm.selectedUID = ""
@@ -867,7 +868,7 @@ func (lm listModel) expandAncestorsOfSelection() listModel {
 	if lm.selectedUID == "" {
 		return lm
 	}
-	byKey := make(map[issueKey]Issue, len(lm.issues))
+	byKey := make(map[issueKey]tuiclient.Issue, len(lm.issues))
 	var selectedKey issueKey
 	for _, iss := range lm.issues {
 		key := issueKey{projectID: iss.ProjectID, shortID: iss.ShortID}
@@ -952,7 +953,7 @@ func (lm listModel) storeFetched(msg tea.Msg) listModel {
 
 // refreshDay advances relative date filters and keeps selection on the same issue.
 func (lm listModel) refreshDay() listModel {
-	lm.filter = lm.filter.stampDay()
+	lm.filter = stampDay(lm.filter)
 	lm = lm.expandAncestorsOfSelection()
 	rows := lm.visibleRows()
 	if lm.selectedUID != "" {
@@ -1070,9 +1071,9 @@ func (lm listModel) dispatchCreateIssue(
 	actor := lm.actor
 	pid := sc.projectID
 	return lm, func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
-		resp, err := api.CreateIssue(ctx, pid, CreateIssueBody{
+		resp, err := api.CreateIssue(ctx, pid, tuiclient.CreateIssueBody{
 			Title: title, Body: body, Labels: labels, Owner: owner, Actor: actor,
 		})
 		return mutationDoneMsg{origin: "list", kind: "create", resp: resp, err: err}
@@ -1100,10 +1101,10 @@ func (lm listModel) refetchCmd(api listAPI, sc scope) tea.Cmd {
 		allProjects: sc.allProjects, scopeGen: sc.scopeGen, projectID: sc.projectID, limit: filter.Limit,
 	}
 	return func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		var (
-			issues []Issue
+			issues []tuiclient.Issue
 			err    error
 		)
 		if sc.allProjects {
@@ -1124,11 +1125,11 @@ func (lm listModel) refetchCmd(api listAPI, sc scope) tea.Cmd {
 // per-issue labels (api.IssueOut), the early-return condition gained a
 // len(f.Labels) == 0 check so a label-only filter no longer
 // short-circuits past matchesFilter.
-func filteredIssues(issues []Issue, f ListFilter) []Issue {
+func filteredIssues(issues []tuiclient.Issue, f tuiclient.ListFilter) []tuiclient.Issue {
 	if f.Status == "" && f.Owner == "" && f.Author == "" && f.Search == "" && f.Date == "" && len(f.Labels) == 0 {
 		return issues
 	}
-	out := make([]Issue, 0, len(issues))
+	out := make([]tuiclient.Issue, 0, len(issues))
 	for _, iss := range issues {
 		if matchesFilter(iss, f) {
 			out = append(out, iss)
@@ -1148,7 +1149,7 @@ func filteredIssues(issues []Issue, f ListFilter) []Issue {
 // when at least one of the filter's labels is attached to the issue. An
 // empty filter Labels slice (len == 0) is the no-filter case — every
 // issue passes that gate.
-func matchesFilter(iss Issue, f ListFilter) bool {
+func matchesFilter(iss tuiclient.Issue, f tuiclient.ListFilter) bool {
 	if f.Status != "" && iss.Status != f.Status {
 		return false
 	}
@@ -1174,7 +1175,7 @@ func matchesFilter(iss Issue, f ListFilter) bool {
 
 // stampDay pins the day the Date filter evaluates against to now, or
 // clears it when no Date filter is active.
-func (f ListFilter) stampDay() ListFilter {
+func stampDay(f tuiclient.ListFilter) tuiclient.ListFilter {
 	f.Day = ""
 	if f.Date != "" {
 		f.Day = renderNow().Format(time.DateOnly)
@@ -1196,7 +1197,7 @@ const (
 // zero-padded YYYY-MM-DD, so string comparison orders them. A row
 // without a date, including every row from a daemon older than API
 // 0.36.0, never matches.
-func matchesDate(iss Issue, f ListFilter) bool {
+func matchesDate(iss tuiclient.Issue, f tuiclient.ListFilter) bool {
 	if iss.Status != "open" {
 		return false
 	}
@@ -1218,7 +1219,7 @@ func matchesDate(iss Issue, f ListFilter) bool {
 // match keeps the search forgiving — pasting a bare or qualified id
 // surfaces the issue without forcing users to know which form the
 // list row currently displays.
-func matchesSearchTerm(iss Issue, term string) bool {
+func matchesSearchTerm(iss tuiclient.Issue, term string) bool {
 	needle := strings.ToLower(term)
 	for _, field := range [...]string{iss.Title, iss.ShortID, iss.QualifiedID} {
 		if field == "" {

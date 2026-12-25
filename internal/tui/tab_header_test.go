@@ -10,6 +10,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/splitlayout"
 )
 
@@ -52,7 +53,7 @@ func TestTopLevelTabKeepsContextBindings(t *testing.T) {
 		m.view = viewDetail
 		iss := testIssue("abc1")
 		m.detail.issue = &iss
-		m.detail.comments = []CommentEntry{{Body: "A comment"}}
+		m.detail.comments = []tuiclient.CommentEntry{{Body: "A comment"}}
 		before := m.detail.activeTab
 		m = sendKey(m, tea.KeyTab)
 		require.Equal(t, viewDetail, m.view)
@@ -163,7 +164,7 @@ func TestConnectionRowReservesScreenSpace(t *testing.T) {
 			}
 			iss := testIssue("abc1")
 			m.detail.issue = &iss
-			m.list.issues = []Issue{iss}
+			m.list.issues = []tuiclient.Issue{iss}
 			m.sseStatus = sseConnected
 			full := m.listRenderedDataRows()
 			m.sseStatus = sseReconnecting
@@ -234,7 +235,7 @@ func TestExpiredConnectionRowRefreshesViewportCaches(t *testing.T) {
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	m.toastNow = func() time.Time { return now }
 	expiry := now.Add(time.Minute)
-	m, _ = updateModel(m, authCapabilitiesMsg{connGen: m.connGen, auth: AuthInfo{Kind: "token", Actor: "member", ExpiresAt: &expiry}})
+	m, _ = updateModel(m, authCapabilitiesMsg{connGen: m.connGen, auth: tuiclient.AuthInfo{Kind: "token", Actor: "member", ExpiresAt: &expiry}})
 	require.Equal(t, 30, m.detail.lastTermHeight)
 	now = expiry
 	m, _ = updateModel(m, activeCredentialExpiredMsg{connGen: m.connGen, expiresAt: expiry})
@@ -259,7 +260,7 @@ func TestConnectionRowKeepsScrolledFederationMouseWindow(t *testing.T) {
 func TestCronPauseBannerKeepsFooterOnScreen(t *testing.T) {
 	m := cronFixture(t)
 	m.width, m.height = 80, 24
-	m.cron.data.project.pause = &db.CronProjectPause{PausedBy: "operator", Reason: "Maintenance"}
+	m.cron.data.project.Pause = &db.CronProjectPause{PausedBy: "operator", Reason: "Maintenance"}
 	lines := strings.Split(stripANSI(m.View().Content), "\n")
 	require.LessOrEqual(t, len(lines), m.height)
 	require.Contains(t, strings.Join(lines[len(lines)-2:], "\n"), "? help")

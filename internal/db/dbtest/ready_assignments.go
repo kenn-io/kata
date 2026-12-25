@@ -16,10 +16,10 @@ func checkReadyAssignmentExpiry(t *testing.T, store db.Storage) error {
 	fixture, err := CreateIssueFixture(ctx, store, "ready-assignment-project", "unassigned", "author", nil)
 	require.NoError(t, err)
 	owner := "worker"
-	permanent, err := createFixtureIssue(ctx, store, fixture.Project.ID, "permanent", "author", &owner)
+	permanent, err := CreateFixtureIssue(ctx, store, fixture.Project.ID, "permanent", "author", &owner)
 	require.NoError(t, err)
 	timed := func(title string, expires time.Time) db.Issue {
-		issue, err := createFixtureIssue(ctx, store, fixture.Project.ID, title, "author", nil)
+		issue, err := CreateFixtureIssue(ctx, store, fixture.Project.ID, title, "author", nil)
 		require.NoError(t, err)
 		result, err := store.ClaimOwner(ctx, db.ClaimOwnerParams{IssueID: issue.ID, Actor: owner, TTL: time.Hour, Now: expires.Add(-time.Hour)})
 		require.NoError(t, err)

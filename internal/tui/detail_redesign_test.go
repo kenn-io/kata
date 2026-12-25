@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // TestDetailRedesign_StackedHasProjectBarOnFirstLine asserts the
@@ -131,7 +133,7 @@ func TestDetailRedesign_DefaultsToFirstNonEmptyActivityTab(t *testing.T) {
 	defer snapshotInit(t)()
 	dm := simpleDetailModel()
 	when := time.Date(2026, 5, 2, 19, 16, 0, 0, time.UTC)
-	dm = seedActivity(dm, nil, []EventLogEntry{
+	dm = seedActivity(dm, nil, []tuiclient.EventLogEntry{
 		{ID: 1, Type: "issue.created", Actor: "anonymous", CreatedAt: when},
 	}, nil)
 	if dm.activeTab != tabEvents {
@@ -171,7 +173,7 @@ func TestDetailRedesign_ExplicitTabPickStaysSticky(t *testing.T) {
 	dm = dm.applyFetched(commentsFetchedMsg{gen: dm.gen, comments: nil})
 	dm = dm.applyFetched(eventsFetchedMsg{
 		gen: dm.gen,
-		events: []EventLogEntry{
+		events: []tuiclient.EventLogEntry{
 			{ID: 1, Type: "issue.created", Actor: "x", CreatedAt: when},
 		},
 	})
@@ -188,7 +190,7 @@ func TestDetailRedesign_ExplicitTabPickStaysSticky(t *testing.T) {
 // rendered width.
 func TestDetailRedesign_FooterHintsAreComprehensive(t *testing.T) {
 	dm := detailModel{
-		issue:       &Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "issue", Status: "open"},
+		issue:       &tuiclient.Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "issue", Status: "open"},
 		detailFocus: focusActivity,
 		activeTab:   tabComments,
 	}
@@ -235,14 +237,14 @@ func TestDetailRedesign_SectionHeadersHaveNoBackgroundSlab(t *testing.T) {
 // where issue contents are incidental — only the embedded *Issue
 // pointer is required to drive view and tab logic.
 func simpleDetailModel() detailModel {
-	iss := Issue{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "issue", Status: "open"}
+	iss := tuiclient.Issue{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "issue", Status: "open"}
 	return detailModel{issue: &iss}
 }
 
 // seedActivity applies the three activity-fetch messages in order so
 // tests can drive the post-fetch state in one line. Pass nil for any
 // tab that should remain empty.
-func seedActivity(dm detailModel, comments []CommentEntry, events []EventLogEntry, links []LinkEntry) detailModel {
+func seedActivity(dm detailModel, comments []tuiclient.CommentEntry, events []tuiclient.EventLogEntry, links []tuiclient.LinkEntry) detailModel {
 	dm = dm.applyFetched(commentsFetchedMsg{gen: dm.gen, comments: comments})
 	dm = dm.applyFetched(eventsFetchedMsg{gen: dm.gen, events: events})
 	dm = dm.applyFetched(linksFetchedMsg{gen: dm.gen, links: links})
