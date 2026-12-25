@@ -246,6 +246,11 @@ const fragClaiming = `6. Find and claim available work (multi-agent environments
    # Renew before it expires by claiming again with --ttl, without --if-unowned.
    kata claim <ref> --if-unowned --ttl 2h
 
+   # Or choose and claim in one step, so no other agent can take it first.
+   # Use a new key for each issue you want. If the reply is lost, run the same
+   # command again. Start work only if the output says held=true.
+   kata next --claim --ttl 2h --idempotency-key <key> --agent
+
    # Release ownership only if you still own it
    kata unassign <ref> --expect-owner <your-actor>
 

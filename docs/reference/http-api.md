@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # HTTP API schema
@@ -1079,10 +1079,32 @@ each run.
 
 The daemon returns HTTP 409 if:
 
-- the key was already used with a different actor or options
+- the key was already used with a different actor or options, or from another
+  spoke
 - the issue claimed with the key was deleted or moved, or the caller can't
   access it
-- the project is on a spoke; send the request to its hub
+- the project is on a read-only spoke (`federated_read_only`)
+- the project is on a spoke that can't send the claim to its hub
+  (`federated_claim_next_unsupported`)
+
+A writable spoke sends its unsent changes and then the claim to its hub. It
+returns the issue after syncing the assignment, or `issue: null` if the hub has
+no ready issue. The owner is the enrollment's actor, whatever `actor` the
+request names. The spoke never picks an issue itself.
+
+After leaving the hub, a spoke can still replay the claims it sent, even with a
+different local actor. It can't replay claims made on the hub or another spoke.
+
+If the spoke gets no confirmed result, it returns one of these errors:
+
+| Status and code | `error.data` | What to do |
+| --- | --- | --- |
+| `503 federation_offline` | `sent: false` | This attempt sent no claim. Send the request again with the same `Idempotency-Key`. |
+| `504 claim_pending` | `sent: true`, `pending: true` | The hub may have assigned an issue. Repeat the request with the same `Idempotency-Key`. If you sent no key, check current assignments first. |
+
+See [Claiming the next issue from a spoke](../operations/federation.md#claiming-the-next-issue-from-a-spoke)
+for the requirements, and [Claim from a spoke](cli.md#claim-from-a-spoke) for
+retries after the spoke leaves its hub.
 
 ## Temporary assignments
 
