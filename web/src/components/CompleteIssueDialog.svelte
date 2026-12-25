@@ -27,6 +27,8 @@
     error?: string | undefined
     /** Completing cannot succeed as things stand; the draft stays for reference. */
     disabled?: boolean | undefined
+    /** Closed under the open form: the note would be saved nowhere, so keep it to copy. */
+    alreadyClosed?: boolean | undefined
     /** Done needs no note or evidence, as in the owner's local session. */
     evidenceOptional?: boolean | undefined
     onComplete: (request: KataTaskCloseRequest) => boolean | Promise<boolean>
@@ -44,6 +46,7 @@
     blockedPreview = 0,
     error = undefined,
     disabled = false,
+    alreadyClosed = false,
     evidenceOptional = false,
     onComplete,
     onCancel,
@@ -133,7 +136,7 @@
 
   async function completeIssue(): Promise<void> {
     // Cmd/Ctrl+Enter reaches here without the button, so honour disabled too.
-    if (pending || disabled || !canComplete()) return
+    if (pending || disabled || alreadyClosed || !canComplete()) return
     pending = true
     const uid = openedUID
     const sent = completeMessage
@@ -183,7 +186,12 @@
     return missingReason() === undefined
   }
 
-  const missing = $derived(pending || disabled ? undefined : missingReason())
+  const missing = $derived(pending || disabled || alreadyClosed ? undefined : missingReason())
+  const shownError = $derived(
+    alreadyClosed
+      ? 'This task was already completed. To keep your note, copy it into a comment.'
+      : error,
+  )
 
   function closeRequest(): KataTaskCloseRequest {
     const message = completeMessage.trim()
@@ -304,8 +312,8 @@
         disabled={pending}
       ></textarea>
     </label>
-    {#if error}
-      <p class="complete-error" role="alert">{error}</p>
+    {#if shownError}
+      <p class="complete-error" role="alert">{shownError}</p>
     {/if}
     <Card level="inset" padding="sm">
       <div>Comments and links stay.</div>
@@ -331,7 +339,7 @@
       }}
       focusableWhenDisabled={missing !== undefined}
       ariaDescribedby={missing ? missingID : undefined}
-      disabled={pending || disabled || !canComplete()}
+      disabled={pending || disabled || alreadyClosed || !canComplete()}
     />
   {/snippet}
 </Modal>

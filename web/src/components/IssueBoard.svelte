@@ -332,6 +332,12 @@
   // Narrowing empty columns helps only when other columns have cards to show.
   let boardEmpty = $derived(board.columns.every((column) => column.total === 0))
   let issuesByUID = $derived(new Map(issues.map((issue) => [issue.uid, issue])))
+  // Someone else's close, not the one the form is sending.
+  const completingClosed = $derived(
+    completing !== null &&
+      !pending.has(completing.uid) &&
+      issuesByUID.get(completing.uid)?.status === 'closed',
+  )
 
   function columnTitle(id: BoardColumnID): string {
     return board.columns.find((column) => column.id === id)?.title ?? id
@@ -554,22 +560,16 @@
     // close keeps the reason, note, and evidence for another try.
     // The app refreshed the board before reporting a refusal.
     const latest = closed ? undefined : issuesByUID.get(issue.uid)
-    if (latest?.status === 'closed') {
-      // The close saved with its response lost, or someone else closed it
-      // first. Either way there is nothing left to complete.
-      completing = null
-      completeError = null
-      completeUnavailable = false
-      announcement = ''
-      showFlash(`${issue.title} is closed.`)
-      if (completeFollows) void followCompleted(issue.uid)
-      return true
-    }
     completeUnavailable = !closed && !latest
     if (closed) completing = null
     else if (latest) completing = latest
     completeError = closed ? null : refusedCompletionMessage()
-    announcement = closed ? `Completed ${issue.title}.` : `Could not complete ${issue.title}.`
+    // A closed task stays in the form too, so the note is not lost.
+    announcement = closed
+      ? `Completed ${issue.title}.`
+      : latest?.status === 'closed'
+        ? `${issue.title} was already completed.`
+        : `Could not complete ${issue.title}.`
     if (closed && completeFollows) void followCompleted(issue.uid)
     return closed
   }
@@ -1267,6 +1267,7 @@
   blockedPreview={completing ? (openDependents?.(completing.uid) ?? 0) : 0}
   error={completeError ?? undefined}
   disabled={completeUnavailable}
+  alreadyClosed={completingClosed}
   {evidenceOptional}
   onComplete={complete}
   onCancel={() => {

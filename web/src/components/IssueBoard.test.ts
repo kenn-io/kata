@@ -774,7 +774,7 @@ describe('IssueBoard moves', () => {
     expect(within(column('Open')).queryByRole('button', { name: 'Clear filters' })).toBeNull()
   })
 
-  it('closes the form when the refreshed board shows the task closed', async () => {
+  it('keeps the note when the refreshed board shows the task already completed', async () => {
     const board: { view?: ReturnType<typeof render> } = {}
     const onCompleteIssue = vi.fn<(issue: KataTaskSummary) => Promise<boolean>>(async () => {
       // The close saved but its response was lost, or someone else closed it first.
@@ -803,11 +803,19 @@ describe('IssueBoard moves', () => {
     await fireEvent.keyDown(cardButton('Write the parser'), { key: 'ArrowRight', altKey: true })
     const dialog = screen.getByRole('dialog', { name: 'Complete task' })
     await fillCompletion(dialog)
+    const note = within(dialog).getByRole<HTMLTextAreaElement>('textbox', {
+      name: /Completion note/,
+    }).value
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
 
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Complete task' })).toBeNull())
-    expect(await screen.findByText('Write the parser is closed.')).toBeTruthy()
-    expect(within(column('Closed')).getByText('Write the parser')).toBeTruthy()
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('already completed')
+    expect(
+      within(dialog).getByRole<HTMLTextAreaElement>('textbox', { name: /Completion note/ }).value,
+    ).toBe(note)
+    const button = await within(dialog).findByRole<HTMLButtonElement>('button', {
+      name: 'Complete',
+    })
+    expect(button.disabled).toBe(true)
     expect(onCompleteIssue).toHaveBeenCalledOnce()
   })
 

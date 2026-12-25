@@ -38,7 +38,7 @@
   // Set once this opening's close is refused, so an earlier error never shows.
   let refused = $state(false)
   let trackedUID = $state<string | null>(null)
-  // Closed under the open form: the note would be saved nowhere, so keep it to copy.
+  // Someone else's close, not the one this form is sending.
   const alreadyClosed = $derived(completeOpen && !pending && issue.issue.status === 'closed')
   const blockedPreview = $derived(
     issue.links.filter(
@@ -124,12 +124,8 @@
   {searchReferences}
   {blockedPreview}
   {evidenceOptional}
-  error={alreadyClosed
-    ? 'This task was already completed. To keep your note, copy it into a comment.'
-    : refused
-      ? error
-      : undefined}
-  disabled={alreadyClosed}
+  error={refused ? error : undefined}
+  {alreadyClosed}
   onComplete={completeIssue}
   onCancel={() => {
     completeOpen = false
