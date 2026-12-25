@@ -18,9 +18,15 @@ import (
 func claimNextReadyIssueHandler(cfg httpd.Config) func(context.Context, *api.ClaimNextReadyIssueRequest) (*api.ClaimNextReadyIssueResponse, error) {
 	return func(ctx context.Context, in *api.ClaimNextReadyIssueRequest) (*api.ClaimNextReadyIssueResponse, error) {
 		ctx, principal, err := httpd.ResolveClaimPrincipal(ctx, cfg, in.ProjectID, in.Authorization,
-			api.ClaimActionBody{Holder: in.Body.Actor}, httpd.HostFederationOperation{}, false)
+			api.ClaimActionBody{Holder: in.Body.Actor}, httpd.FederationTransportOperation("claimNextReadyIssue"), true)
 		if err != nil {
 			return nil, err
+		}
+		if principal.Enrollment {
+			caps := strings.Split(principal.Federation.Capabilities, ",")
+			if !slices.Contains(caps, "pull") || !slices.Contains(caps, "push") {
+				return nil, api.NewError(403, "auth_invalid", "this enrollment needs the pull, push, and lease (claim) capabilities to claim the next issue", "", nil)
+			}
 		}
 		ctx, err = httpd.AuthorizeHostProjectScope(ctx, []int64{in.ProjectID}, nil, false)
 		if err != nil {
@@ -51,32 +57,46 @@ func claimNextReadyIssueHandler(cfg httpd.Config) func(context.Context, *api.Cla
 			Filter: db.ReadyIssuesFilter{Labels: labels, ExcludeLabels: excluded,
 				DefaultTimezone: cfg.EffectiveTimezone(), IssueScope: httpd.IssueScopeFromContext(ctx)},
 		}
-		result, err := claimNextReady(ctx, cfg, project, params, in.IdempotencyKey)
+		var spoke string
+		if principal.Enrollment {
+			spoke = principal.HolderInstanceUID
+		}
+		result, err := claimNextReady(ctx, cfg, project, params, spoke, in.IdempotencyKey)
+		if errors.Is(err, db.ErrFederatedSpokeUnsupported) {
+			if principal.Enrollment || params.Filter.IssueScope != nil {
+				return nil, nextUnsupported()
+			}
+			return forwardNextClaim(ctx, cfg, project, in)
+		}
 		if err != nil {
 			return nil, err
 		}
 		if result.Changed {
 			cfg.Publish().EventsByProject(result.Events)
 		}
-		out := &api.ClaimNextReadyIssueResponse{}
-		out.Body.Changed = result.Changed
-		out.Body.Held = nextClaimHeld(result.Issue, actor, time.Now())
-		if result.Issue.ID != 0 {
-			issues, err := hydrateIssueOuts(ctx, cfg.DB, params.Filter.DefaultTimezone, result.Issue.ProjectID, []db.Issue{result.Issue})
-			if err != nil {
-				return nil, httpd.InternalAPIError(err)
-			}
-			addIssueWebURLs(cfg, issues)
-			out.Body.Issue = &issues[0]
-		}
-		return out, nil
+		return nextClaimResponse(ctx, cfg, result, nextClaimHeld(result.Issue, actor, time.Now()))
 	}
 }
 
-func claimNextReady(ctx context.Context, cfg httpd.Config, project db.Project, p db.ClaimNextReadyParams, key string) (db.ClaimResult, error) {
+func nextClaimResponse(ctx context.Context, cfg httpd.Config, result db.ClaimResult, held bool) (*api.ClaimNextReadyIssueResponse, error) {
+	out := &api.ClaimNextReadyIssueResponse{}
+	out.Body.Changed = result.Changed
+	out.Body.Held = held
+	if result.Issue.ID != 0 {
+		issues, err := hydrateIssueOuts(ctx, cfg.DB, cfg.EffectiveTimezone(), result.Issue.ProjectID, []db.Issue{result.Issue})
+		if err != nil {
+			return nil, httpd.InternalAPIError(err)
+		}
+		addIssueWebURLs(cfg, issues)
+		out.Body.Issue = &issues[0]
+	}
+	return out, nil
+}
+
+func claimNextReady(ctx context.Context, cfg httpd.Config, project db.Project, p db.ClaimNextReadyParams, spoke, key string) (db.ClaimResult, error) {
 	if key != "" {
 		p.IdempotencyKey = key
-		fingerprint, err := claimNextFingerprint(project.UID, p)
+		fingerprint, err := claimNextFingerprint(project.UID, spoke, p)
 		if err != nil {
 			return db.ClaimResult{}, httpd.InternalAPIError(err)
 		}
@@ -84,13 +104,22 @@ func claimNextReady(ctx context.Context, cfg httpd.Config, project db.Project, p
 	}
 	result, err := cfg.DB.ClaimNextReady(ctx, project.ID, p)
 	if errors.Is(err, db.ErrFederatedSpokeUnsupported) {
-		return db.ClaimResult{}, api.NewError(409, "federated_claim_next_unsupported", "this project is a synced copy (a spoke); claim the next ready issue on its hub", "", nil)
+		return db.ClaimResult{}, err
 	}
 	if err != nil {
 		if apiErr := httpd.FederationReadOnlyError(err); apiErr != nil {
 			return db.ClaimResult{}, apiErr
 		}
 		return db.ClaimResult{}, httpd.InternalAPIError(err)
+	}
+	// After leaving federation, only this spoke's own forwarded claims replay.
+	// The name it was enrolled under can differ from the local actor.
+	if result.ReplayFingerprint != "" && result.ReplayOrigin != cfg.DB.InstanceUID() {
+		p.Actor, p.Principal.Holder = result.ReplayActor, result.ReplayActor
+		p.IdempotencyFingerprint, err = claimNextFingerprint(project.UID, cfg.DB.InstanceUID(), p)
+		if err != nil {
+			return db.ClaimResult{}, httpd.InternalAPIError(err)
+		}
 	}
 	if err := authorizeNextClaimReplay(ctx, cfg.DB, project.ID, result, p.IdempotencyFingerprint); err != nil {
 		return db.ClaimResult{}, err
@@ -123,17 +152,20 @@ func authorizeNextClaimReplay(ctx context.Context, store db.Storage, projectID i
 		return err
 	}
 	if result.ReplayFingerprint != fingerprint {
-		return api.NewError(409, "idempotency_mismatch", "this idempotency key was already used with a different actor or options; repeat the original request or use a new key", "", nil)
+		return api.NewError(409, "idempotency_mismatch", "this idempotency key was already used with a different actor, options, or computer; repeat the original request or use a new key", "", nil)
 	}
 	return nil
 }
 
-func claimNextFingerprint(projectUID string, p db.ClaimNextReadyParams) (string, error) {
+// claimNextFingerprint identifies a request. spoke is the instance that
+// forwarded it, or empty for a claim made on this daemon.
+func claimNextFingerprint(projectUID, spoke string, p db.ClaimNextReadyParams) (string, error) {
 	encoded, err := json.Marshal(struct {
 		ProjectUID, Actor, Holder string
 		TTLSeconds                int64
 		Labels, ExcludeLabels     []string
-	}{projectUID, p.Actor, p.Principal.Holder, int64(p.TTL / time.Second), p.Filter.Labels, p.Filter.ExcludeLabels})
+		Spoke                     string `json:",omitzero"`
+	}{projectUID, p.Actor, p.Principal.Holder, int64(p.TTL / time.Second), p.Filter.Labels, p.Filter.ExcludeLabels, spoke})
 	if err != nil {
 		return "", err
 	}

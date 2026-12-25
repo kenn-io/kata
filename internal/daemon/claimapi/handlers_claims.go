@@ -1852,3 +1852,11 @@ func issueClaimOut(claim *db.IssueClaim) *api.IssueClaimOut {
 		UpdatedAt:         claim.UpdatedAt,
 	}
 }
+
+// ForwardClient uses the hub's pinned credentials and project scope.
+func (c *ClaimHubClient) ForwardClient() (*generated.Client, error) {
+	if c.TransportErr != nil {
+		return nil, c.TransportErr
+	}
+	return generated.NewDefaultClient(c.BaseURL, runtime.WithHTTPClient(claimHubDoer{c.Client, c.BaseURL}))
+}

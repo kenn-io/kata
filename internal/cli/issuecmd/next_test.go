@@ -3,6 +3,7 @@ package issuecmd
 import (
 	"encoding/json/v2"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -181,12 +182,17 @@ func TestNextClaimOldDaemon(t *testing.T) {
 }
 
 func TestNextClaimResponse(t *testing.T) {
+	t.Setenv("KATA_HTTP_TIMEOUT", "")
 	d := newBoundFakeDaemon(t)
 	const path = "/api/v1/projects/7/ready/actions/claim"
 	d.Respond("POST "+path, api.ClaimNextReadyIssueResponseBody{Issue: &nextFixture, Held: true, Changed: true})
 	require.Equal(t, "bbb2\n", d.Output("next", "--claim", "--ttl", "2h", "--label", " bug", "--quiet", "--agent", "--idempotency-key", "run"))
 	req := d.Request("POST", path)
 	require.Equal(t, "run", req.Header.Get("Idempotency-Key"))
+	budget, err := strconv.Atoi(req.Header.Get(api.RequestTimeoutHeader))
+	require.NoError(t, err)
+	assert.Greater(t, budget, int(cli.DefaultHTTPTimeout.Milliseconds()))
+	assert.LessOrEqual(t, budget, 15_000)
 	var body api.ClaimNextReadyIssueRequestBody
 	req.Decode(t, &body)
 	require.Equal(t, []string{"bug"}, body.Labels)

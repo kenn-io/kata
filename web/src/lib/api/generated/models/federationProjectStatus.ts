@@ -22,6 +22,8 @@ export interface FederationProjectStatus {
   enrollment_count: number
   /** True when a sync error was recorded and omit_errors removed its text. */
   has_sync_error?: boolean
+  /** When this spoke's copy of the project's history starts. The hub may have older history. Omitted for hubs, relay spokes, and spokes that have not pulled the project yet. */
+  history_starts_at?: string
   hub_project_id?: number
   hub_project_uid?: string
   hub_url?: string
