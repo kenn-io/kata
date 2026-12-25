@@ -48,8 +48,14 @@ const RelayReceiptRevisionFeature = "relay_receipt_revision_v1"
 // CommentDisplayEventFeature protects retained comment contributors.
 const CommentDisplayEventFeature = "comment_display_v1"
 
+// AdoptionMappingsFeature lets a hub accept sync identities during adoption.
+const AdoptionMappingsFeature = "adoption_mappings_v1"
+
+// AdoptionClosesEventFeature identifies hubs that restore historical closes during adoption.
+const AdoptionClosesEventFeature = "adoption_closes_v1"
+
 // SupportedEventFeatures lists event capabilities understood by this daemon.
-const SupportedEventFeatures = CronRunSummaryV2Feature + "," + CronEventFeature + "," + CronRunSessionsEventFeature + "," + CronWorkflowArgvEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature + "," + CronRunSkippedEventFeature + "," + RelayReceiptRevisionFeature + "," + CommentDisplayEventFeature
+const SupportedEventFeatures = CronRunSummaryV2Feature + "," + CronEventFeature + "," + CronRunSessionsEventFeature + "," + CronWorkflowArgvEventFeature + "," + DocbankOriginEventFeature + "," + IssueMoveEventFeature + "," + RepeatedAdoptionEventFeature + "," + IssueDateZoneEventFeature + "," + RelayCrossLinksEventFeature + "," + CronRunSkippedEventFeature + "," + RelayReceiptRevisionFeature + "," + CommentDisplayEventFeature + "," + AdoptionMappingsFeature + "," + AdoptionClosesEventFeature
 
 // Native cron job projections are immutable and retained as tombstones, so a
 // positive job result remains valid for that project UID's lifetime.
@@ -78,6 +84,10 @@ func MergeEventFeatures(values ...string) string {
 // features, including reserved workflow formats. Required formats need not be
 // supported.
 func PayloadRequiredFeatures(kind, payload string) (string, error) {
+	if kind == "issue.close_history" {
+		features, err := PayloadRequiredFeatures("issue.closed", payload)
+		return MergeEventFeatures(AdoptionClosesEventFeature, features), err
+	}
 	argv, argvErr := payloadHasArgvWorkflow(kind, payload)
 	native, nativeErr := payloadHasNativeRecurringState(kind, payload)
 	zone, zoneErr := payloadZonedDateFeature(kind, payload)

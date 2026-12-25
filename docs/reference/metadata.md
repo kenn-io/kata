@@ -72,7 +72,7 @@ values of the wrong shape. Everything else is stored verbatim.
 | `scheduled_on` | Issue | Date, local date-time, or UTC timestamp |
 | `deadline_on` | Issue | Date, local date-time, or UTC timestamp |
 | `someday` | Issue | Boolean |
-| `checklist` | Issue | Checklist structure |
+| `checklist` | Issue | Array of steps with a ULID `id`, string `text`, and boolean `done`. Edit individual steps with [`kata checklist`](cli.md#issue-checklists) or [`kata_checklist`](mcp.md#issue-checklists). |
 | `timezone` | Issue | IANA timezone name |
 | `notify_on_unblock` | Issue | Boolean |
 | `work.attention` | Issue | `ok`, `needs-human`, or `stuck` |

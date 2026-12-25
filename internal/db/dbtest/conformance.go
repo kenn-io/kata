@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/adoption"
 	"go.kenn.io/kata/internal/db/dbtest/beadslinks"
 	"go.kenn.io/kata/internal/db/dbtest/claimnext"
 )
@@ -418,6 +419,16 @@ var storageScenarios = []scenario{
 	{name: "issue planning dates", methods: []string{"IssuePlanningDates"}, run: checkIssuePlanningDates},
 	{name: "native cron remote validation", methods: []string{}, runWithBackend: checkNativeCronValidation},
 	{name: "native cron adoption author", methods: []string{}, runWithBackend: checkNativeCronAdoptionAuthor},
+	{name: "adoption conflicting mappings", methods: []string{"ImportBatch", "IngestFederationEvents"}, runWithBackend: withAdoptionHelpers(adoption.ConflictingMappings)},
+	{name: "adoption sync mappings", methods: []string{"AdoptProjectIntoFederation", "IngestFederationEvents", "ImportBatch"}, runWithBackend: withAdoptionHelpers(adoption.SyncMappings)},
+	{name: "federation adoption moved close", methods: []string{"MoveIssueProject", "EffectiveCloseMessages"}, runWithBackend: checkAdoptionMovedClose},
+	{name: "federation adoption synced close", methods: []string{"LeaveFederationReplica", "InsertRemoteEvents"}, runWithBackend: checkAdoptionSyncedClose},
+	{name: "federation adoption rejoin reopened", methods: []string{"LeaveFederationReplica"}, runWithBackend: checkAdoptionRejoin(true)},
+	{name: "federation adoption rejoin reclosed", methods: []string{"LeaveFederationReplica"}, runWithBackend: checkAdoptionRejoin(false)},
+	{name: "federation adoption close rejoin", methods: []string{"AdoptProjectIntoFederation", "IngestFederationEvents", "LeaveFederationReplica"}, runWithBackend: func(t *testing.T, source db.Storage, backend Backend) error {
+		return adoption.CloseRejoin(t, source, adoptionHelpers(backend).Push)
+	}},
+	{name: "federation adoption closes", methods: []string{"IngestFederationEvents", "AdoptProjectIntoFederation", "InsertRemoteEvents", "SearchFTS"}, runWithBackend: checkAdoptionCloses},
 	{name: "federation repeated import", methods: []string{"IngestFederationEvents", "AdoptProjectIntoFederation", "CommentsByIssue", "LabelsByIssue"}, runWithBackend: checkFederationRepeatedImport},
 	{name: "federation repeated import placement", methods: []string{"IngestFederationEvents", "AdoptProjectIntoFederation", "ReadFederation", "LinksByIssue"}, runWithBackend: checkFederationRepeatedImportPlacement},
 	{name: "federation acknowledge push", methods: []string{"AcknowledgeFederationPush", "AdoptProjectIntoFederation", "InsertRemoteEvents", "EventsAfter", "FederationBindingByProject", "MaxEventID"}, run: checkFederationAcknowledgePush},

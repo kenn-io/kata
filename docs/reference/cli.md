@@ -1764,6 +1764,39 @@ owner matches the expected value, returning a conflict without changing the
 issue on a mismatch. Omitting `--expect-owner` unassigns the issue
 unconditionally.
 
+## Issue checklists
+
+Use a checklist for small steps inside one issue. Create a child issue when a
+step needs its own owner, claim, or close evidence. Checklist state has no
+effect on closing an issue.
+
+```sh
+kata checklist add <ref> <text>
+kata show <ref>
+kata checklist done <ref> <item-id>
+kata checklist undone <ref> <item-id>
+kata checklist rename <ref> <item-id> <text>
+kata checklist remove <ref> <item-id>
+```
+
+Each add generates a new 26-character item ID, even when the text matches an
+existing item. If you lose the response, check `kata show <ref>` before
+retrying to avoid adding the same step twice.
+
+With `--json`, each action returns `item_id` and the updated
+`issue.metadata.checklist`. `kata show` prints each step with `[ ]` or `[x]`
+and its full ID, under the issue revision to pass to `--if-match`. If two items
+share an ID, repair the array with `kata meta set --if-match` before editing
+that ID.
+
+Each checklist command reads the current array, keeps unrecognized item
+fields, and writes only `checklist` using the issue revision it read. Add
+`--if-match <rev>` to require a revision you saw earlier. A stale edit fails
+with `revision_conflict` and changes nothing; run `kata show <ref>` and review
+the changes before retrying. On federated projects, checklist edits made on two
+daemons before they sync do not merge item by item. One checklist replaces the
+other.
+
 ## Issue metadata
 
 ```sh
@@ -3912,14 +3945,21 @@ fields use `claim`.
 
 `--adopt-existing` performs a current-state cutover. It removes the spoke
 project's pre-adoption event history from the live event stream and queues fresh
-snapshots for federation. If you need to keep that local event timeline, run
+snapshots for federation. Closing records (message, evidence, who closed the
+issue, and when) stay on the spoke, including after it leaves and rejoins, and
+reach the hub on sync. If the hub is too old to store them, the join is refused
+before anything changes. If you need to keep the full local event timeline, run
 `kata --project <project> export --output <path>.jsonl` first.
+
+Upgrade teammates already on the hub project before you join. Otherwise, their
+`issue.closed` hooks fire once for each of your old closes.
 
 Before you enroll a project, `kata projects rewrite-author <project>
 --from <old-author> --to <new-author>` rewrites exact matches in the current
 issue author, issue owner, comment author, and link author fields. The command
 is project-scoped and idempotent. Use it for current-state identity hygiene
-before federation emits snapshots, not as a historical event redaction tool.
+before federation emits snapshots, not as a historical event redaction tool. It
+does not rewrite who closed an issue.
 
 After you change a hub's named `[[daemon]]` entry to a new HTTPS address, use
 `kata federation rebind` to move an existing spoke without reenrollment or a

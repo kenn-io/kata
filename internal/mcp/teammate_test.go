@@ -307,6 +307,7 @@ func TestMCPDisplayContributionPerCall(t *testing.T) {
 		{"kata_claim", nil, 1},
 		{"kata_set_label", map[string]any{"label": "ready", "present": true}, 1},
 		{"kata_set_label", map[string]any{"label": "ready", "present": false}, 1},
+		{"kata_checklist", map[string]any{"action": "add", "text": "Read"}, 1},
 		{"kata_set_metadata", map[string]any{"patch": map[string]any{"context": "keep"}}, 1},
 		{"kata_set_deadline", map[string]any{"clear_deadline": true}, 1},
 		{"kata_set_schedule", map[string]any{"clear_schedule": true}, 1},
