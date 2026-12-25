@@ -2166,6 +2166,12 @@ func (m Model) commitInput() (Model, tea.Cmd) {
 		return m.commitFormInput(kind)
 	}
 	trimmed := strings.TrimSpace(rawBuf)
+	if isLabelPromptKind(kind) && m.input.suggestArrowed && rawBuf == m.input.suggestArrowBuf {
+		visible := filterSuggestions(m.suggestionsForPrompt(m.input), rawBuf)
+		if n := len(visible); n > 0 {
+			trimmed = visible[m.input.suggestHighlight%n].Label
+		}
+	}
 	if kind.isPanelPrompt() && trimmed != "" {
 		if isAttachmentPrompt(kind) {
 			return m.commitAttachmentPrompt(trimmed)

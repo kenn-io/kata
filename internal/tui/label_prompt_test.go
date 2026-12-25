@@ -1,11 +1,15 @@
 package tui
 
 import (
+	"encoding/json"
+	"net/http"
+	"path"
 	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/stretchr/testify/assert"
 )
 
 // labelPromptFixture builds a Model with an open label prompt and a
@@ -246,6 +250,47 @@ func TestLabelPrompt_ShorterMenuHighlightsTabCompletion(t *testing.T) {
 			if got := m.activeBuffer(); got != "apricot" {
 				t.Fatalf("buffer = %q after tab, want apricot", got)
 			}
+		})
+	}
+}
+
+// TestLabelPrompt_EnterAppliesArrowedSuggestion: Enter submits the
+// label the arrows moved to. Text typed after the arrow wins instead.
+func TestLabelPrompt_EnterAppliesArrowedSuggestion(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		kind  inputKind
+		typed string
+		want  string
+	}{
+		{name: "add", kind: inputLabelPrompt, want: "POST beta"},
+		{name: "remove", kind: inputRemoveLabelPrompt, want: "DELETE beta"},
+		{name: "typed after arrow", kind: inputLabelPrompt, typed: "al", want: "POST al"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got string
+			m := labelPromptFixture()
+			m.api = newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					Label string `json:"label"`
+				}
+				if r.Method == http.MethodDelete {
+					body.Label = path.Base(r.URL.Path)
+				} else {
+					assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+				}
+				got = r.Method + " " + body.Label
+				respondJSON(t, w, map[string]any{"changed": true})
+			})
+			m.detail.issue.Labels = []string{"alpha", "beta"}
+			m.input = newPanelPrompt(tc.kind, m.input.target)
+			m = sendKey(m, tea.KeyDown)
+			if tc.typed != "" {
+				m, _ = updateModel(m, tea.PasteMsg{Content: tc.typed})
+			}
+			_, cmd := updateModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+			unwrapMutationCmd(t, cmd)
+			assert.Equal(t, tc.want, got)
 		})
 	}
 }

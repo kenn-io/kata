@@ -409,6 +409,11 @@ type inputState struct {
 	recurrence       recurrenceFormState
 	suggestHighlight int
 	suggestScroll    int
+	// suggestArrowed records that ↑/↓ moved the highlight, and
+	// suggestArrowBuf the buffer it was moved over. While the buffer
+	// still matches, Enter submits the highlighted suggestion.
+	suggestArrowed  bool
+	suggestArrowBuf string
 }
 
 type listSelectionSnapshot struct {
@@ -566,11 +571,15 @@ func isLabelPromptKind(k inputKind) bool {
 // either way.
 func (s inputState) handleSuggestKey(msg tea.KeyPressMsg) (inputState, bool) {
 	switch msg.String() {
-	case "up":
-		s.suggestHighlight--
-		return s, true
-	case "down":
-		s.suggestHighlight++
+	case "up", "down":
+		if msg.String() == "up" {
+			s.suggestHighlight--
+		} else {
+			s.suggestHighlight++
+		}
+		if f := s.activeField(); f != nil {
+			s.suggestArrowed, s.suggestArrowBuf = true, f.value()
+		}
 		return s, true
 	case "tab":
 		// Tab completion of the buffer happens at the Model layer
