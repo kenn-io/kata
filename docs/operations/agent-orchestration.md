@@ -81,7 +81,7 @@ kata create "implement widget export" \
 ```
 
 `--meta` takes string values only, which is all `work.branch` needs. Capture the
-returned issue ref (for example `abc4`) and launch `agent-a` on the
+returned issue ref (for example `example-project#abc4`) and launch `agent-a` on the
 `agent/widget-export` branch. If the launcher creates the issue before checking
 out the branch, run `kata meta set abc4 work.branch agent/widget-export`
 afterward; it is equivalent and safe to retry.

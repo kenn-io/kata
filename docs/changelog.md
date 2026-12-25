@@ -143,6 +143,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   operating system, and that setting `XDG_RUNTIME_DIR` to a short directory
   fixes it. Commands that start the daemon automatically now show the daemon's
   own error when it exits during startup.
+- See in CLI, TUI, and web history whether Claude Code or Codex made an issue
+  change with the CLI. Changes made through MCP or the TUI don't get an inferred
+  name. If one agent runs inside the other, history shows only the actor unless
+  you set `KATA_TEAMMATE`.
+  [Session attribution](reference/cli.md#session-attribution)
+  leaves reply routing unchanged. Set `KATA_TEAMMATE=` to opt out.
 - Find Chinese, Japanese, and Korean words inside unspaced text with
   `kata search`, so `登录` finds `修复登录页面崩溃问题`. Existing issues are
   searchable without a reindex. See
@@ -246,6 +252,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `kata storage postgres migrate` before starting the new binary. See
   [Case and accents](reference/cli.md#case-and-accents) and
   [schema 74](development/postgres-migrations.md#schema-74-search-folding).
+- Keep a working Kata when an update can't start on your computer. `kata update`
+  now runs the new version before installing it. If that fails, it leaves the
+  installed version in place and shows the reason. It used to replace the
+  working version without checking the new one.
 
 ## 0.28.0
 <small>2026-12-23</small>

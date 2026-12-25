@@ -47,7 +47,6 @@ the user asked for this exact issue.`,
 			// Resolve the issue's display short_id so the X-Kata-Confirm
 			// header carries the daemon-expected "<project>#<short_id>"
 			// form even when the user passed a ULID.
-			requestedProject := issue.ProjectName
 			issue, err = cli.HydrateRefWithQualified(ctx, baseURL, pid, issue, false)
 			if err != nil {
 				return err
@@ -69,7 +68,7 @@ the user asked for this exact issue.`,
 			if err != nil {
 				return err
 			}
-			return runDestructive(ctx, cmd, baseURL, pid, issue.RefForAPI, issue.QualifiedID, requestedProject, "delete", confirm, extra)
+			return runDestructive(ctx, cmd, baseURL, pid, issue.RefForAPI, issue.QualifiedID, "delete", confirm, extra)
 		},
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "required to perform the soft delete")
@@ -89,7 +88,7 @@ the user asked for this exact issue.`,
 // a qualified ref (`other#abc4` from a workspace bound to a different
 // project) targets the project the ref names rather than the workspace's
 // project.
-func runDestructive(ctx context.Context, cmd *cobra.Command, baseURL string, pid int64, pathRef, displayRef, requestedProject, verb, confirm string,
+func runDestructive(ctx context.Context, cmd *cobra.Command, baseURL string, pid int64, pathRef, displayRef, verb, confirm string,
 	extraBody map[string]any) error {
 	actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
 	body := &generated.DestructiveActionRequestBody{Actor: actor}
@@ -133,12 +132,12 @@ func runDestructive(ctx context.Context, cmd *cobra.Command, baseURL string, pid
 	default:
 		return fmt.Errorf("unknown destructive action %q", verb)
 	}
-	return printDestructive(cmd, displayRef, requestedProject, verb, bs)
+	return printDestructive(cmd, displayRef, verb, bs)
 }
 
 // printDestructive renders the destructive-action response in the active
 // output mode (JSON envelope, quiet, or one-line human).
-func printDestructive(cmd *cobra.Command, ref, requestedProject, verb string, bs []byte) error {
+func printDestructive(cmd *cobra.Command, ref, verb string, bs []byte) error {
 	mode := cli.CurrentOutputMode()
 	if mode == cli.OutputJSON {
 		var buf bytes.Buffer
@@ -149,16 +148,12 @@ func printDestructive(cmd *cobra.Command, ref, requestedProject, verb string, bs
 		return err
 	}
 	if mode == cli.OutputAgent {
-		displayRef := ref
-		if project, shortID, qualified := strings.Cut(ref, "#"); qualified && project == requestedProject {
-			displayRef = shortID
-		}
 		if verb == "delete" {
 			var m cli.AgentIssueMutation
 			if err := json.Unmarshal(bs, &m); err != nil {
 				return err
 			}
-			m.Issue.ShortID = displayRef
+			m.Issue.ShortID = ref
 			out := cmd.OutOrStdout()
 			if !cli.Flags.Quiet {
 				if _, err := fmt.Fprintf(out, "OK delete %s", cli.AgentValue(m.Issue.ShortID)); err != nil {
@@ -195,14 +190,13 @@ func printDestructive(cmd *cobra.Command, ref, requestedProject, verb string, bs
 			if err := json.Unmarshal(bs, &b); err != nil {
 				return err
 			}
-			shortID := displayRef
 			if !cli.Flags.Quiet {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK purge %s\n", cli.AgentValue(shortID)); err != nil {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK purge %s\n", cli.AgentValue(ref)); err != nil {
 					return err
 				}
 			}
 			if b.PurgeLog.IssueTitle != "" {
-				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Issue: %s %s\n", cli.AgentValue(shortID), cli.AgentValue(b.PurgeLog.IssueTitle)); err != nil {
+				if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Issue: %s %s\n", cli.AgentValue(ref), cli.AgentValue(b.PurgeLog.IssueTitle)); err != nil {
 					return err
 				}
 			}

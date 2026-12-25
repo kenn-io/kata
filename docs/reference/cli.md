@@ -60,7 +60,7 @@ flag names compactly, and `kata --help` has their full descriptions.
 | `--project <name-or-id>` | Select a project by name; `show` and `comment` also accept a numeric project ID for bare UID refs. Otherwise resolve `.kata.toml` at or above `--workspace`. Qualified refs select their project by exact name. |
 | `--daemon <name>` | Target a named daemon catalog entry. Without it, select `KATA_SERVER`, workspace config, `active_daemon`, then local. |
 | `--as <actor>` | Override the actor for this command. An explicitly empty value is a validation error; actor fallback applies only when the flag is absent. |
-| `--teammate <handle>` | Attribute native issue actions, supported comments, new issues, and cron run observations to one teammate under the accountable actor. An explicit empty value suppresses `KATA_TEAMMATE`. |
+| `--teammate <handle>` | Attribute native issue actions, supported comments, new issues, and cron run observations to one teammate under the accountable actor. Overrides `KATA_TEAMMATE`. An empty value also disables [automatic session attribution](#session-attribution). |
 | `--agent` | Emit an `OK` or `ERR` status line, then command-specific details. Use in agent sessions. |
 | `--json` | Emit the full JSON envelope for scripts. |
 | `--format <mode>` | Select an output mode explicitly. General commands accept `human`, `json`, or `agent`; `quickstart` also accepts `contract`. |
@@ -78,6 +78,39 @@ To select projects across the chosen daemon in `list`, `ready`, `next`, `inbox`,
 project-scoped by default, and you cannot combine `--all` with an explicit
 `--project` or `--workspace`. Update scripts and MCP launch configurations that
 still use `--all-projects` to `--all`; Kata no longer accepts the old spelling.
+
+### Session attribution
+
+When you write to an issue with the CLI from Claude Code or Codex, history can
+show `alice / claude` or `alice / codex` in the CLI, TUI, and web app. Writes
+through MCP or the TUI don't get an inferred name. The inferred name
+is for display only. It leaves the actor, comment teammate, issue metadata,
+notification sender and reply address unchanged.
+That name is not an inbox: send requests to `alice`, not `alice/codex`.
+
+Cron run observations use only an explicitly supplied teammate; session
+attribution does not fill their teammate field.
+
+`--teammate` takes precedence over `KATA_TEAMMATE`. Use `export KATA_TEAMMATE=`
+to opt out for a shell or pass `--teammate=''` for one command. Only when both
+are absent does the CLI check `CLAUDE_CODE_SESSION_ID` for Claude Code or
+`CODEX_THREAD_ID` and `CODEX_SESSION_ID` for Codex. All nonempty values must
+be UUIDs from one harness. Two different Codex IDs still identify Codex.
+With no markers, mixed harnesses or an invalid ID, the actor appears alone.
+
+When Codex runs from inside Claude Code, or the reverse, the inner agent
+usually inherits the outer one's ID, so history shows `alice` alone. To name the
+inner agent, set `KATA_TEAMMATE`, for example `KATA_TEAMMATE=codex`. Unlike an
+inferred name, this also sets the teammate on comments and new issues.
+
+When `PI_SESSION_ID` is nonempty, including in pi or oh-my-pi sessions that
+inherit Claude Code or Codex markers, Kata also skips inference. Explicit
+teammate selection still applies.
+The CLI never reads session files for attribution. Daemon commands,
+`agent-hook`, `agent-contract-hook`, `attention-hook`, MCP and the TUI skip
+inference. Kata strips inherited session IDs from hook processes, so a hook
+shows the actor alone unless its configuration, or an agent it launches, sets
+one.
 
 ## Exit codes
 
@@ -1029,11 +1062,13 @@ names, but it reads RFC 3339 instants in the viewer's zone. See
 
 Closed issues show why they closed in `kata show`, `kata search` and `kata
 list`. `kata show` prints `[closed · done]` after the title, or `[closed ·
-superseded by abcd]` and `[closed · duplicate of abcd]` when the close named a
-successor. `kata search` puts the same text in its status column. `kata list`
-appends `· superseded by abcd` after a closed row's owner. A successor in the
-same project prints bare; one in another project is qualified
-(`example-project#abcd`), and `kata list --all` always qualifies it. With
+superseded by example-project#abcd]` or `[closed · duplicate of
+example-project#abcd]` when the close named a successor. `kata show`, `kata brief`, and
+`kata next --full` always include the successor's project, with or without `--agent`.
+`kata search` puts the close reason and successor in its status column. `kata
+list` appends `· superseded by abcd` after a closed row's owner. In `search` and
+`list`, a successor in the same project prints bare and one in another project
+is qualified; `kata list --all` always qualifies it. With
 `--agent`, `show` adds `Reason` and `Successor` fields, and `search` and `list`
 rows add `reason` and `successor` keys. JSON carries `closed_reason` on each
 issue, and `successor` on the issue in `show` and `list`, or on each `results[]`
@@ -1315,9 +1350,9 @@ restore the time limit, claim the issue again with `--ttl`.
 
 Link flags (`--parent`, `--blocks`, `--blocked-by`, `--related`, and their
 `--remove-*` counterparts) accept a same-project `short_id`, a
-`project#short_id`, or a full ULID. Cross-project peers appear as
-`project#short_id` in `kata show` output and in the one-line change summary from
-`kata edit`, while same-project peers stay bare. The summary from `kata create`
+`project#short_id`, or a full ULID. `kata show`, `kata brief`, and `kata next --full`
+print every peer as `project#short_id`. The one-line change summary from `kata edit`
+does so only for cross-project peers; same-project peers stay bare. The summary from `kata create`
 echoes link refs as you supplied them; for example, a ULID input echoes the
 ULID. Adding a link to an archived project fails with a hint to unarchive the
 project first. The `--remove-*` flags work against archived or soft-deleted
@@ -1506,7 +1541,7 @@ from the accountable author. On `kata create`, the same default writes the strin
 to the new issue's initial `metadata.teammate`. Commenting on an existing issue
 never changes that issue metadata.
 
-Native issue actions also carry this selection as optional request
+Native issue actions also carry this selection, or the [inferred session name](#session-attribution), as optional request
 contribution in raw event history. It does not change the accountable actor
 or comment addressing. Older daemons may ignore this header without refusing
 the write. See [Request contribution](http-api.md#request-contribution).
@@ -2698,7 +2733,7 @@ keeping the binding's history.
 kata events [--after N] [--limit N] [--project-id N | --all] [--type PREFIX ...] [--exclude-type PREFIX ...]
 kata events --tail [--last-event-id N] [--project-id N | --all] [--type PREFIX ...] [--exclude-type PREFIX ...]
 kata digest --since 24h [--until ...] [--project-id N | --all] [--actor NAME ...]
-kata audit closes [--actor NAME] [--reason done|wontfix|duplicate|superseded|audit-no-change]
+kata audit closes [--issue REF] [--session SESSION_ID] [--actor NAME] [--reason done|wontfix|duplicate|superseded|audit-no-change]
 ```
 
 Use `kata events --exclude-type cron.run.` to hide cron run events.
@@ -2728,7 +2763,36 @@ behind a purge or sits past the daemon's current head, the stream emits a reset
 signal with `reset_after_id` and reconnects from that cursor.
 
 `kata digest` groups recent activity by actor. Use `kata audit closes` to review
-close discipline and find lazy or duplicate closes.
+close discipline and find lazy or duplicate closes. Each close has its own
+row, so reopening and closing an issue again preserves earlier sessions.
+
+```sh
+kata audit closes --issue spoke-project#abc4 --json
+kata audit closes --session 00000000-0000-4000-8000-000000000001 --agent
+```
+
+Use `--issue` to find the sessions that closed an issue. A qualified ref
+selects its project. Use `--session` with the exact recorded session ID to
+find the issues it closed in every project you can access. If two agents used
+the same ID, both appear in the results. Check `agent` to tell them apart.
+Both filters require daemon API `0.158.0` or newer and combine with the
+other audit filters. Use `--actor` to filter by who closed the issue.
+
+When the close [recorded a session](configuration.md#closing-session-transcripts),
+the JSON row includes `transcript` with `agent`, `session_id`, and an optional
+`url`. The `--agent` row prints those fields directly. Kata reads only the
+stored details and never fetches the chat. If the recorded transcript fails
+validation, the close still appears without session details and cannot match
+`--session`.
+
+After an issue moves to another project, `--issue` returns its closes from
+every project it has been in that you can access. You can pass its new ref or
+its old one. `--session` also finds closes from before a move. When an issue
+now belongs to a project other than the selected one, its row shows
+`project#short_id` so you can use it with `kata show` or `--issue`.
+
+`--session` also lists closes in archived projects. `kata show` and `--issue`
+can't open those refs until you run `kata projects restore <project>`.
 
 In `--agent` output, pass an `actor_filter` from an audit row to `--actor`.
 Digest rows contain `actor_filters` as a JSON array encoded as an agent field;

@@ -299,7 +299,7 @@ same as an unset one in human and agent output. Use `--json` to see which key
 was read.
 
 This command reads from the issue's project-local metadata projection. It
-returns only the short ID, metadata, and current revision, without fetching
+returns only the issue ref, metadata, and current revision, without fetching
 comments or refreshing a federated lease. If you need the complete issue and
 its best-effort current lease state, use `kata show`.
 
