@@ -233,6 +233,19 @@ func TestHandleEventReceived_DetailViewSingleIssueRefetch(t *testing.T) {
 	}
 }
 
+// TestHandleEventReceived_MoveRefetchesOpenDetail: moving the open issue
+// out of its project arrives under the destination projectID and must still
+// refresh the detail pane.
+func TestHandleEventReceived_MoveRefetchesOpenDetail(t *testing.T) {
+	m := sseDetailFixture(7, "abc4", "01UID-OPEN")
+	cmd := m.maybeRefetchOpenDetail(eventReceivedMsg{
+		eventType: "issue.moved", projectID: 8, issueUID: "01UID-OPEN",
+	})
+	if cmd == nil {
+		t.Fatal("issue.moved for the open issue must refetch the detail pane")
+	}
+}
+
 func TestHandleEventReceived_ParentLinkInvalidatesQueue(t *testing.T) {
 	m := sseUpdateFixture()
 	m.scope = scope{projectID: 7}

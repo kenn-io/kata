@@ -3140,7 +3140,9 @@ func (m *Model) maybeRefetchOpenDetail(msg eventReceivedMsg) tea.Cmd {
 	}
 	commentMatch := msg.matchesCommentInDetail(m.detail.comments)
 	relationLifecycleMatch := msg.matchesRelationLifecycleInDetail(m.detail.comments, m.detail.scopePID)
-	if msg.projectID != m.detail.scopePID && !commentMatch && !relationLifecycleMatch {
+	// A move of the open issue arrives under its destination project.
+	if msg.projectID != m.detail.scopePID && msg.eventType != "issue.moved" &&
+		!commentMatch && !relationLifecycleMatch {
 		return nil
 	}
 	projectCommentArrival := msg.eventType == "issue.snapshot" || msg.eventType == "issue.restated" || (m.issueScoped && msg.eventType == "issue.commented")
