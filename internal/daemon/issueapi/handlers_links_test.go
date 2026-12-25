@@ -795,3 +795,21 @@ func TestCreateLink_RelayBoundaryRefusalCode(t *testing.T) {
 	require.Equal(t, http.StatusConflict, resp.StatusCode, string(raw))
 	assert.Equal(t, "relay_link_unsupported", linkErrorCode(t, raw))
 }
+
+func TestCreateLink_ReleasedProjectNameNamesNewProject(t *testing.T) {
+	env := testenv.New(t)
+	pid, child, _ := daemontest.SetupTwoIssues(t, env)
+	renamed, err := env.DB.CreateProject(t.Context(), "shop")
+	require.NoError(t, err)
+	_, _, _, err = env.DB.RenameProjectAndEvent(t.Context(), renamed.ID, "store", "tester")
+	require.NoError(t, err)
+
+	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.IssuePath(pid, child, "links"), map[string]any{
+		"actor":  "tester",
+		"type":   "parent",
+		"to_ref": "shop#abc4",
+	}, nil)
+
+	envelope := daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusNotFound, "issue_not_found")
+	assert.Equal(t, "project shop was renamed to store", envelope.Error.Message)
+}

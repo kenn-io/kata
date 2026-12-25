@@ -1205,7 +1205,7 @@ var storageScenarios = []scenario{
 		},
 		run: checkProjectMerge,
 	},
-	{name: "former project names", methods: []string{"MergeProjects", "ProjectByFormerName", "RenameProjectAndEvent"}, run: formernames.Check},
+	{name: "former project names", methods: []string{"AdoptProjectIntoFederation", "MergeProjects", "PendingFederationPushEvents", "ProjectByFormerName", "RenameProjectAndEvent"}, run: formernames.Check},
 	{
 		name: "active projection exports",
 		methods: []string{

@@ -81,6 +81,28 @@ func archivedProjectError(ctx context.Context, p db.Project) error {
 		fmt.Sprintf("project %s is archived; run 'kata projects restore id:%d' to bring it back", p.Name, p.ID), nil)
 }
 
+// ReleasedProjectName reports where name went when a rename or merge released
+// it: the project that took over, and a message saying so. The message is empty
+// when nothing released the name or the caller may not see that project. Call it
+// only for a name that no project holds.
+func ReleasedProjectName(ctx context.Context, store db.Storage, name string) (db.Project, string, error) {
+	current, merged, err := store.ProjectByFormerName(ctx, name)
+	if errors.Is(err, db.ErrNotFound) {
+		return db.Project{}, "", nil
+	}
+	if err != nil {
+		return db.Project{}, "", InternalAPIError(err)
+	}
+	if !CanSeeProject(ctx, current) {
+		return db.Project{}, "", nil
+	}
+	change := "was renamed to"
+	if merged {
+		change = "was merged into"
+	}
+	return current, "project " + name + " " + change + " " + current.Name, nil
+}
+
 // CanSeeProject reports whether the caller may read p, or could while it was
 // active.
 func CanSeeProject(ctx context.Context, p db.Project) bool {

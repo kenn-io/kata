@@ -964,41 +964,61 @@ func derivedInitName(ctx context.Context, store db.Storage, info config.AliasInf
 // took over, with no hint that would create the former name again.
 func namedProjectNotInitialized(ctx context.Context, store db.Storage, message, name, initCommand string) error {
 	data := map[string]any{"project": name}
-	_, err := store.ProjectByNameIncludingArchived(ctx, name)
-	if errors.Is(err, db.ErrNotFound) {
-		current, merged, err := store.ProjectByFormerName(ctx, name)
-		if err != nil && !errors.Is(err, db.ErrNotFound) {
-			return httpd.InternalAPIError(err)
+	holder, err := projectHoldingName(ctx, store, name)
+	if err != nil {
+		return err
+	}
+	if holder == nil {
+		current, released, err := httpd.ReleasedProjectName(ctx, store, name)
+		if err != nil {
+			return err
 		}
-		if err == nil && httpd.CanSeeProject(ctx, current) {
-			change := "was renamed to"
-			if merged {
-				change = "was merged into"
-			}
-			hint := fmt.Sprintf(`replace %q with %q in issue refs, --project, and .kata.toml`, name, current.Name)
+		if released != "" {
+			hint := fmt.Sprintf(`replace %q with %q in --project and .kata.toml`, name, current.Name)
 			if current.DeletedAt != nil {
 				hint = fmt.Sprintf(`project %q is archived: run "kata projects restore id:%d", then `, current.Name, current.ID) + hint
 			}
 			data["current_project"] = current.Name
-			return api.NewError(404, "project_not_initialized",
-				"project "+name+" "+change+" "+current.Name, hint, data)
+			return api.NewError(404, "project_not_initialized", released, hint, data)
 		}
 	}
-	return projectNotInitialized(ctx, store, message, name, initCommand, data)
+	return uninitializedProjectError(ctx, holder, message, name, initCommand, data)
 }
 
 func projectNotInitialized(ctx context.Context, store db.Storage, message, name, initCommand string, data map[string]any) error {
+	var holder *db.Project
+	if name != "" {
+		var err error
+		if holder, err = projectHoldingName(ctx, store, name); err != nil {
+			return err
+		}
+	}
+	return uninitializedProjectError(ctx, holder, message, name, initCommand, data)
+}
+
+// projectHoldingName returns the active or archived project named name, or nil
+// when no project has it.
+func projectHoldingName(ctx context.Context, store db.Storage, name string) (*db.Project, error) {
+	project, err := store.ProjectByNameIncludingArchived(ctx, name)
+	if errors.Is(err, db.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, httpd.InternalAPIError(err)
+	}
+	return &project, nil
+}
+
+// uninitializedProjectError is the project_not_initialized response. holder is
+// the project that has name, or nil.
+func uninitializedProjectError(ctx context.Context, holder *db.Project, message, name, initCommand string, data map[string]any) error {
 	hint := initCommand + " in this workspace"
 	if initCommand == "" {
 		hint = "run kata projects create -- " + shellquote.Quote(name)
 	}
 	if name != "" {
-		project, err := store.ProjectByNameIncludingArchived(ctx, name)
-		if err != nil && !errors.Is(err, db.ErrNotFound) {
-			return httpd.InternalAPIError(err)
-		}
-		if err == nil && project.DeletedAt != nil && httpd.CanSeeProject(ctx, project) {
-			hint = fmt.Sprintf(`run "kata projects restore id:%d"`, project.ID)
+		if holder != nil && holder.DeletedAt != nil && httpd.CanSeeProject(ctx, *holder) {
+			hint = fmt.Sprintf(`run "kata projects restore id:%d"`, holder.ID)
 			if initCommand != "" {
 				hint += fmt.Sprintf(`, then %s in this workspace`, initCommand)
 			}

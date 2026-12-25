@@ -1578,7 +1578,7 @@ func resolveFederationProject(
 	if projectName := strings.TrimSpace(cli.Flags.Project); projectName != "" {
 		project, err := resolveFederationProjectByName(a, projectName)
 		var cliErr *cli.Error
-		if !createMissing || !errors.As(err, &cliErr) || cliErr.HTTPStatus != http.StatusNotFound || cliErr.Code != "project_not_initialized" {
+		if !createMissing || !errors.As(err, &cliErr) || cliErr.HTTPStatus != http.StatusNotFound || cliErr.Code != "project_not_initialized" || cli.ReleasedName(err) {
 			return project, err
 		}
 		return ensureFederationProjectByName(a, projectName, actor)

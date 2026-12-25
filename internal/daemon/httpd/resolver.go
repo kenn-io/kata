@@ -121,7 +121,8 @@ func issueRefNotFound(ctx context.Context, store db.Storage, projectID int64, re
 // as an anti-fishing guard), link targets may live in any project: a bare
 // short_id resolves in the subject issue's project, a qualified
 // "project#short_id" in the named project, and a 26-char ULID globally.
-// Standalone misses use issue_not_found. Mounted misses use the same generic
+// Standalone misses use issue_not_found, naming the new project when a rename or
+// merge released the qualifier. Mounted misses use the same generic
 // not_found response as an access denial so target state is not an oracle.
 func ResolveLinkTargetRef(ctx context.Context, store db.Storage, subjectProjectID int64, ref string, include db.IncludeDeleted) (db.Issue, error) {
 	notFound := api.NewError(404, "issue_not_found", "issue not found", "", nil)
@@ -149,6 +150,16 @@ func ResolveLinkTargetRef(ctx context.Context, store db.Storage, subjectProjectI
 		// links; adds reject archived targets in RequireLinkTargetAddable.
 		project, err := store.ProjectByNameIncludingArchived(ctx, parsed.Project)
 		if errors.Is(err, db.ErrNotFound) {
+			if mounted {
+				return db.Issue{}, notFound
+			}
+			_, message, err := ReleasedProjectName(ctx, store, parsed.Project)
+			if err != nil {
+				return db.Issue{}, err
+			}
+			if message != "" {
+				return db.Issue{}, api.NewError(404, "issue_not_found", message, "", nil)
+			}
 			return db.Issue{}, notFound
 		}
 		if err != nil {

@@ -19,6 +19,22 @@ const maxProjectMergeID int64 = math.MaxInt64 / 2
 // the signed HLC range needed by later target-wide events.
 const maxProjectMergeHLCValue int64 = maxProjectMergeID
 
+// ProjectMergedPayload encodes the project.merged event. It records each name
+// the merge released: the source's, and the target's former name when the merge
+// also renamed the target.
+func ProjectMergedPayload(source, target, mergedTarget Project) (string, error) {
+	var targetNameFrom string
+	if mergedTarget.Name != target.Name {
+		targetNameFrom = target.Name
+	}
+	raw, err := json.Marshal(struct {
+		SourceUID      string `json:"source_uid"`
+		SourceName     string `json:"source_name"`
+		TargetNameFrom string `json:"target_name_from,omitempty"`
+	}{SourceUID: source.UID, SourceName: source.Name, TargetNameFrom: targetNameFrom})
+	return string(raw), err
+}
+
 // ProjectMergeOffsets reserves fresh numeric ID ranges in an existing target.
 // TargetProjectID is the exact new project ID; every other value is added to
 // source IDs from the project snapshot.

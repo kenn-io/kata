@@ -1285,6 +1285,26 @@ func TestFederationEnrollCLICreatesMissingProjectFromProjectFlag(t *testing.T) {
 	assert.Equal(t, "wesm", enrollments[0].Actor)
 }
 
+func TestFederationEnrollDoesNotRecreateRenamedProject(t *testing.T) {
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(t.Context(), "shop")
+	require.NoError(t, err)
+	_, _, _, err = env.DB.RenameProjectAndEvent(t.Context(), project.ID, "store", "tester")
+	require.NoError(t, err)
+
+	_, err = realdaemon.RunCLICapture(t, env, t.TempDir(),
+		"--project", "shop",
+		"federation", "enroll",
+		"--spoke-instance", "01HZNQ7VFPK1XGD8R5MABCD4EF",
+		"--hub-url", env.URL,
+		"--actor", "wesm")
+
+	got := clitest.RequireCLIError(t, err, cli.ExitNotFound)
+	assert.Equal(t, "project shop was renamed to store", got.Message)
+	_, err = env.DB.ProjectByName(t.Context(), "shop")
+	require.ErrorIs(t, err, db.ErrNotFound)
+}
+
 func TestFederationEnrollHTTPClientRequiresExplicitAllowInsecureForPlaintextHostname(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "")

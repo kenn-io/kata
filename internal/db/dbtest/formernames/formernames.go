@@ -39,5 +39,23 @@ func Check(t *testing.T, store db.Storage) error {
 		assert.Equal(t, "former-depot", current.Name, name)
 		assert.Equal(t, merged, wasMerged, name)
 	}
+
+	// Joining a hub keeps the released names without sending them to it.
+	adopted, err := store.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{
+		ProjectID: shop.ID, HubURL: "https://hub.example", HubProjectID: 1,
+		HubProjectUID: "01HZZZZZZZZZZZZZZZZZZZZZ01", HubEventFeatures: db.SupportedEventFeatures, Actor: "user-a",
+	})
+	require.NoError(t, err)
+	for _, name := range []string{"former-shop", "former-docs"} {
+		current, _, err := store.ProjectByFormerName(ctx, name)
+		require.NoError(t, err, name)
+		assert.Equal(t, "former-depot", current.Name, name)
+	}
+	pending, err := store.PendingFederationPushEvents(ctx, shop.ID, store.InstanceUID(), 0, 100)
+	require.NoError(t, err)
+	for _, event := range pending {
+		assert.NotContains(t, []string{"project.renamed", "project.merged"}, event.Type)
+	}
+	assert.NotEqual(t, shop.UID, adopted.Project.UID)
 	return nil
 }

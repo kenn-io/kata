@@ -26,11 +26,15 @@ type AdoptionClose struct {
 // A close follows its issue even when it was recorded in a former project.
 const adoptionCloseSQL = `type='issue.closed' AND issue_uid IN (SELECT uid FROM issues WHERE project_id=$1)`
 
-// AdoptionRetainedEventIDsSQL selects events to rehash when the project UID changes.
-const AdoptionRetainedEventIDsSQL = `SELECT id FROM events WHERE project_id=$1 AND type IN ('issue.closed','close.throttled')`
+// Closes are kept even if the spoke leaves before uploading. Rename and merge
+// records are kept so a former name still leads to this project.
+const adoptionRetainedTypesSQL = `('issue.closed','close.throttled','project.renamed','project.merged')`
 
-// DeleteAdoptionEventsSQL retains original closes even if the spoke leaves before uploading.
-const DeleteAdoptionEventsSQL = `DELETE FROM events WHERE project_id=$1 AND type NOT IN ('issue.closed','close.throttled')`
+// AdoptionRetainedEventIDsSQL selects events to rehash when the project UID changes.
+const AdoptionRetainedEventIDsSQL = `SELECT id FROM events WHERE project_id=$1 AND type IN ` + adoptionRetainedTypesSQL
+
+// DeleteAdoptionEventsSQL removes the local history that adoption replaces.
+const DeleteAdoptionEventsSQL = `DELETE FROM events WHERE project_id=$1 AND type NOT IN ` + adoptionRetainedTypesSQL
 
 // MarkAdoptionClosesSQL turns retained closes into history, as on the hub.
 var MarkAdoptionClosesSQL = fmt.Sprintf(`UPDATE events SET hlc_physical_ms=hlc_physical_ms/1000 WHERE project_id=$1 AND `+adoptionCloseSQL+` AND hlc_physical_ms>=%d`, int64(ImportedCloseClockLimit))

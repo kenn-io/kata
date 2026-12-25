@@ -364,7 +364,7 @@ func TestResolve_ReleasedProjectName(t *testing.T) {
 			resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", tc.request)
 			envelope := daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
 			assert.Equal(t, tc.message, envelope.Error.Message)
-			assert.Equal(t, fmt.Sprintf(`replace %q with "store" in issue refs, --project, and .kata.toml`, tc.former), envelope.Error.Hint)
+			assert.Equal(t, fmt.Sprintf(`replace %q with "store" in --project and .kata.toml`, tc.former), envelope.Error.Hint)
 			assert.Equal(t, map[string]any{"project": tc.former, "current_project": "store"}, map[string]any(envelope.Error.Data))
 		})
 	}
