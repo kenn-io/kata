@@ -31,8 +31,14 @@ func Publish(directory, address, token, backendURL string) (func() error, error)
 		return nil, err
 	}
 	store := kitdaemon.RuntimeStore{Dir: directory, Prefix: "mcp"}
-	rec := kitdaemon.NewRuntimeRecord(service, "", kitdaemon.Endpoint{Network: "tcp", Address: address})
-	rec.Metadata = map[string]string{"url": "http://" + address + "/mcp", "backend_url": backendURL}
+	endpoint := kitdaemon.Endpoint{Network: kitdaemon.NetworkTCP, Address: address}
+	// A client may send a wildcard address such as 0.0.0.0 to its HTTP proxy.
+	baseURL, err := endpoint.LocalBaseURL()
+	if err != nil {
+		return nil, err
+	}
+	rec := kitdaemon.NewRuntimeRecord(service, "", endpoint)
+	rec.Metadata = map[string]string{"url": baseURL + "/mcp", "backend_url": backendURL}
 	tokenPath := ""
 	if token != "" {
 		file, err := safefileio.CreatePrivateTemp(directory, "mcp-token-*")
