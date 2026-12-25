@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-22
+last_edited: 2026-12-24
 ---
 
 # Web UI
@@ -164,10 +164,9 @@ and whether an issue opens beside or below the list. Collection, scope, filter,
 and selected-issue state stays in the URL, so you can bookmark the current view.
 
 Search lists tasks that have every word you type in the title, description,
-short ID, or comments, in any order and in capital or small letters. You may
-need to type a Greek word ending in sigma in the same case as the task's text.
-On PostgreSQL, ignoring case for non-English letters needs a database with a
-UTF-8 locale.
+short ID, or comments, in any order. It ignores
+[letter case and most accents](../reference/cli.md#case-and-accents), as
+`kata search` does.
 
 With **Search by meaning** on, when the words you type in this computer's
 browser match no task, the search box lists tasks that match what you describe,

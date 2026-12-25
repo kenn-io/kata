@@ -1155,6 +1155,13 @@ to another project, close messages written before the move match only if you can
 access the project they were written in. Under a host access controller, they
 never match.
 
+<a id="case-and-accents"></a>
+Lexical search ignores letter case in every script and accents on Latin and
+Greek letters, in both the query and the text: `muller` finds `Müller`, and
+`Müller` finds `Muller`. It also treats `ø` as `o`, `đ` as `d`, `ł` as `l`, `ß`
+as `ss`, `ё` as `е`, and full-width letters and digits as ordinary ones. Marks
+in other scripts still count, so `и` doesn't find `й` and `か` doesn't find `が`.
+
 In a lexical search, an issue scores zero if any query word appears only in its
 close messages, and an extra match in a close message leaves an existing
 match's score unchanged. In ranked results for a project, issues that need a

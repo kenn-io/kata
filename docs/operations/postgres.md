@@ -1,7 +1,7 @@
 ---
 title: PostgreSQL operations
 description: Operate Kata on PostgreSQL with split migration and runtime roles, backups, upgrades, and health checks.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # PostgreSQL operations
@@ -18,7 +18,7 @@ mode and use one role. For production, use the split-role setup below.
 
 To run Kata on PostgreSQL, you need:
 
-- PostgreSQL 17 or later.
+- PostgreSQL 17 or later, with a database that uses `UTF8` encoding.
 - A database reserved for the service, or a database where you can isolate a
   dedicated Kata schema.
 - The `unaccent` extension installed in the `public` schema.
@@ -263,7 +263,9 @@ Schema 72 adds four optional comment vector tables and a sequence. Apply the
 runtime grants below if default privileges did not cover the new objects.
 See [schema 72 migration requirements](../development/postgres-migrations.md#schema-72-comment-vectors).
 
-Schema 74 rewrites stored search text and adds the function `kata_fold(text)`.
+Schema 74 adds the function `kata_fold(text)` and rebuilds search data for all
+issues, comments, and close messages, which rewrites the `comments` table. Plan
+for an offline migration.
 See [schema 74 migration requirements](../development/postgres-migrations.md#schema-74-search-folding).
 
 Once the schema is prepared, grant the runtime role DML access and set default

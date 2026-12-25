@@ -809,13 +809,23 @@ Rollback requires the pre-upgrade backup and matching older binary.
 
 ## Schema 74: search folding
 
+Search ignores the same
+[case and accent differences](../reference/cli.md#case-and-accents) on
+PostgreSQL and SQLite. The 73→74 migration adds the function `kata_fold(text)`,
+which removes those differences from text before it is indexed or compared. The
+function needs a database with `UTF8` encoding.
+
 Stop daemons and imports, back up the database, and run
 `kata storage postgres migrate` as the schema owner. Allow a stopped window
-that grows with the amount of issue, comment, and close message text: the
-migration folds stored titles, bodies, and comments into new columns, rewrites
-the comment search column, and rebuilds the close message index. It adds the
-function `kata_fold(text)` and needs no new grants unless you revoked the
-default `EXECUTE` privilege on functions. Older binaries cannot open schema 74.
-Rollback requires the pre-upgrade backup and matching older binary.
+that grows with the amount of issue, comment, and close message text. The
+migration stores folded titles, bodies, and comments in new columns, updates
+every issue search document, rewrites the comments table, and rebuilds the close
+message index.
 
-SQLite rebuilds its full-text tables in one transaction on first start.
+No new grants are needed unless you revoked the default `EXECUTE` privilege on
+functions. If you did, grant the runtime role `EXECUTE` on `kata_fold(text)`
+before restarting. Older binaries cannot open schema 74. Rollback requires the
+pre-upgrade backup and matching older binary.
+
+SQLite upgrades
+[in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
