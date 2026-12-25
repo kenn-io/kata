@@ -616,21 +616,11 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// flag.
 			m.projectsStale = false
 		}
-		// A shrinking refetch (e.g. archive on another client) may leave
-		// m.projectsCursor past the end of the row list. Clamp here so
-		// Enter on the visually-highlighted row doesn't no-op against an
-		// out-of-range cursor in applyProjectsViewSelection.
-		rows := projectsRows(m.projectsByID, m.projectIdentByID, m.projectStats)
-		if m.projectsCursor >= len(rows) {
-			m.projectsCursor = len(rows) - 1
-		}
-		if m.projectsCursor < 0 {
-			m.projectsCursor = 0
-		}
+		// A project that is gone (e.g. archived on another client) puts the
+		// highlight on "All projects", so Enter can't open its neighbor.
 		if highlighted {
-			if i := slices.IndexFunc(rows, func(r projectsRow) bool { return r.projectID == highlightedID }); i >= 0 {
-				m.projectsCursor = i
-			}
+			rows := projectsRows(m.projectsByID, m.projectIdentByID, m.projectStats)
+			m.projectsCursor = cursorForScope(rows, scope{projectID: highlightedID})
 		}
 		return m, nil
 	}

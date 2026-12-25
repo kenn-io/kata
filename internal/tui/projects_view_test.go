@@ -411,6 +411,15 @@ func TestProjectsView_HighlightStaysOnProjectWhenRowsReorder(t *testing.T) {
 	m, _ = updateModel(m, keyRune('g'))
 	load(2, 1, 3)
 	assert.Zero(t, m.projectsCursor, "All projects stays highlighted")
+
+	// Archiving the chosen project must not hand the highlight, and so
+	// Enter, to whichever project takes its row.
+	m, _ = updateModel(m, keyRune('j'))
+	m, _ = updateModel(m, projectsLoadedMsg{
+		projects: map[int64]string{1: "alpha", 3: "website"},
+		gen:      m.projectsGen,
+	})
+	assert.Zero(t, m.projectsCursor, "a vanished project falls back to All projects")
 }
 
 // TestProjectsView_PWhileInputFocusedRoutesToPrompt pins spec §1.4: P

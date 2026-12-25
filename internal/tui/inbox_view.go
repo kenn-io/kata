@@ -87,6 +87,12 @@ func (m Model) handleInboxProjectLoaded(msg inboxProjectLoadedMsg) (Model, tea.C
 	if !msg.found {
 		return m.inboxNotice("No Inbox project designated")
 	}
+	// The project list may not have loaded; the projects screen needs a row
+	// for the current project to highlight it.
+	if m.projectsByID == nil {
+		m.projectsByID = map[int64]string{}
+	}
+	m.projectsByID[msg.project.ID] = msg.project.Name
 	m.inboxReturn = &inboxReturnState{scope: m.scope, list: m.list, detail: m.detail, view: m.view, prevView: m.prevView, focus: m.focus}
 	m.scopeGen++
 	m.scope = scope{projectID: msg.project.ID, projectName: msg.project.Name, inbox: true,

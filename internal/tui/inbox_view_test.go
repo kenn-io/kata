@@ -544,6 +544,20 @@ func TestInboxFooterHidesStatusKey(t *testing.T) {
 		helplayout.HelpItem{Key: "s", Description: "status"})
 }
 
+// The Inbox lookup can answer before the project list has loaded, or after it
+// failed, so P must still find the Inbox to highlight it.
+func TestInboxProjectIsHighlightedBeforeProjectListLoads(t *testing.T) {
+	inbox := ProjectSummary{ID: 2, Name: "example-project"}
+	inbox.Metadata.Role = jsontext.Value(`"inbox"`)
+	m := newTestModel()
+	m.api = &inboxTestAPI{projects: []ProjectSummary{inbox}}
+	m.scope = homedScope(1, "spoke-project")
+	m = enterInboxForTest(t, m)
+
+	m, _ = updateModel(m, keyRune('P'))
+	require.Equal(t, cursorForTestProject(t, m, 2), m.projectsCursor)
+}
+
 // enterInboxForTest enters the Inbox scope through the real I-key path
 // and asserts the scope landed on the designated project.
 func enterInboxForTest(t *testing.T, m Model) Model {
