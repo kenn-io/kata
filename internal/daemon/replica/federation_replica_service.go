@@ -1248,9 +1248,12 @@ func preflightFederationAdoption(ctx context.Context, store db.Storage, credenti
 		if err != nil {
 			return "", nil, db.FinishTransactionRollback(ctx, err, tx.Rollback())
 		}
-		required, err = db.AdoptionCloseFeatures(ctx, tx, project.ID)
-		if err != nil {
-			return "", nil, db.FinishTransactionRollback(ctx, err, tx.Rollback())
+		// A relay join keeps closing records local, so it needs no hub feature.
+		if p.Relay == nil {
+			required, err = db.AdoptionCloseFeatures(ctx, tx, project.ID)
+			if err != nil {
+				return "", nil, db.FinishTransactionRollback(ctx, err, tx.Rollback())
+			}
 		}
 		hasMappings, err := db.HasAdoptionMappings(ctx, tx, project.ID)
 		if err != nil {
@@ -2234,6 +2237,7 @@ func adoptExistingReplica(
 					AllowInsecure:        p.Credential.AllowInsecure,
 					EmptyOnly:            p.AttachEmpty,
 					HubEventFeatures:     p.hubEventFeatures,
+					LocalCloses:          p.Relay != nil,
 				})
 				if err != nil {
 					if p.AttachEmpty && errors.Is(err, db.ErrFederationProjectNotEmpty) {
@@ -2326,6 +2330,7 @@ func adoptExistingReplica(
 		AllowInsecure:        p.Credential.AllowInsecure,
 		EmptyOnly:            p.AttachEmpty,
 		HubEventFeatures:     p.hubEventFeatures,
+		LocalCloses:          p.Relay != nil,
 	})
 	if err != nil {
 		if errors.Is(err, db.ErrIssueSyncFederationBinding) {

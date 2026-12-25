@@ -26,11 +26,14 @@ type AdoptionClose struct {
 // A close follows its issue even when it was recorded in a former project.
 const adoptionCloseSQL = `type='issue.closed' AND issue_uid IN (SELECT uid FROM issues WHERE project_id=$1)`
 
+// A task that moved out keeps its reopen here, beside the close it reversed.
+const retainedAdoptionEventSQL = `(type IN ('issue.closed','close.throttled') OR (type='issue.reopened' AND NOT EXISTS (SELECT 1 FROM issues WHERE project_id=$1 AND uid=events.issue_uid)))`
+
 // AdoptionRetainedEventIDsSQL selects events to rehash when the project UID changes.
-const AdoptionRetainedEventIDsSQL = `SELECT id FROM events WHERE project_id=$1 AND type IN ('issue.closed','close.throttled')`
+const AdoptionRetainedEventIDsSQL = `SELECT id FROM events WHERE project_id=$1 AND ` + retainedAdoptionEventSQL
 
 // DeleteAdoptionEventsSQL retains original closes even if the spoke leaves before uploading.
-const DeleteAdoptionEventsSQL = `DELETE FROM events WHERE project_id=$1 AND type NOT IN ('issue.closed','close.throttled')`
+const DeleteAdoptionEventsSQL = `DELETE FROM events WHERE project_id=$1 AND NOT ` + retainedAdoptionEventSQL
 
 // MarkAdoptionClosesSQL turns retained closes into history, as on the hub.
 var MarkAdoptionClosesSQL = fmt.Sprintf(`UPDATE events SET hlc_physical_ms=hlc_physical_ms/1000 WHERE project_id=$1 AND `+adoptionCloseSQL+` AND hlc_physical_ms>=%d`, int64(ImportedCloseClockLimit))
@@ -67,8 +70,11 @@ func AdoptionCloseFeatures(ctx context.Context, tx Transaction, projectID int64)
 }
 
 // AdoptionCloses includes earlier closes even if the issue was reopened.
-func AdoptionCloses(ctx context.Context, tx projectStreamResetQuery, projectID int64, hubFeatures string) ([]AdoptionClose, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT (SELECT id FROM issues WHERE uid=events.issue_uid),issue_uid,uid,actor,created_at,hlc_physical_ms,hlc_counter,payload FROM events WHERE `+adoptionCloseSQL+` ORDER BY events.id`, projectID)
+func AdoptionCloses(ctx context.Context, tx projectStreamResetQuery, p AdoptProjectIntoFederationParams) ([]AdoptionClose, error) {
+	if p.LocalCloses {
+		return nil, nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT (SELECT id FROM issues WHERE uid=events.issue_uid),issue_uid,uid,actor,created_at,hlc_physical_ms,hlc_counter,payload FROM events WHERE `+adoptionCloseSQL+` ORDER BY events.id`, p.ProjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +94,7 @@ func AdoptionCloses(ctx context.Context, tx projectStreamResetQuery, projectID i
 		if err != nil {
 			return nil, err
 		}
-		if err := RequireEventFeatures(hubFeatures, required); err != nil {
+		if err := RequireEventFeatures(p.HubEventFeatures, required); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(payload), &c.Payload); err != nil {

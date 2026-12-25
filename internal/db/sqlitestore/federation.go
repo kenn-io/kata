@@ -3840,7 +3840,7 @@ func (d *Store) adoptProjectIntoFederation(
 		return db.AdoptProjectIntoFederationResult{}, err
 	}
 	baselineCreatedAt := time.Now().UTC().Format(sqliteTimeFormat)
-	history, err := db.AdoptionCloses(ctx, tx, project.ID, p.HubEventFeatures)
+	history, err := db.AdoptionCloses(ctx, tx, p)
 	if err != nil {
 		return db.AdoptProjectIntoFederationResult{}, err
 	}

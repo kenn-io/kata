@@ -260,12 +260,22 @@ func Closes(t *testing.T, source db.Storage, open func(*testing.T) db.Storage, p
 	return nil
 }
 
-// MovedClose checks that a task closed after a move keeps its closing message.
+// MovedClose checks that a task closed after a move keeps its closing message,
+// and that one reopened before a move stays open after its old project joins.
 func MovedClose(t *testing.T, source db.Storage, push Push) error {
 	ctx := t.Context()
 	former, err := source.CreateProject(ctx, "former")
 	require.NoError(t, err)
 	project, err := source.CreateProject(ctx, "current")
+	require.NoError(t, err)
+	evidence := []db.Evidence{{Type: "commit", SHA: "abc1234"}}
+	stale, _, err := source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: former.ID, Title: "Reopened", Author: "operator"})
+	require.NoError(t, err)
+	_, _, _, err = source.CloseIssue(ctx, stale.ID, "done", "operator", "Stale fix", evidence)
+	require.NoError(t, err)
+	reopened, _, _, err := source.ReopenIssue(ctx, stale.ID, "operator")
+	require.NoError(t, err)
+	_, err = source.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: stale.ID, FromProjectID: former.ID, ToProjectID: project.ID, IfMatchRev: reopened.Revision, Actor: "operator"})
 	require.NoError(t, err)
 	issue, _, err := source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: former.ID, Title: "Moved", Author: "operator"})
 	require.NoError(t, err)
@@ -273,8 +283,22 @@ func MovedClose(t *testing.T, source db.Storage, push Push) error {
 	require.NoError(t, err)
 	_, _, _, err = source.CloseIssue(ctx, issue.ID, "done", "operator", "Fixed after move", []db.Evidence{{Type: "commit", SHA: "abc1234"}})
 	require.NoError(t, err)
+	_, err = source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: former.ID, HubURL: "https://daemon.example", HubProjectID: 42, HubProjectUID: "01HZZZZZZZZZZZZZZZZZZZZZ01", Actor: "operator"})
+	require.NoError(t, err)
+	current, err := source.IssueByUID(ctx, stale.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, "open", current.Status)
+	rows, err := source.EventsAfter(ctx, db.EventsAfterParams{Types: []string{"issue.reopened"}, Limit: 100})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, &stale.UID, rows[0].IssueUID)
+	_, _, err = db.ValidateRemoteEventContentHash(db.RemoteEventFromStored(rows[0]))
+	require.NoError(t, err)
+	messages, err := source.EffectiveCloseMessages(ctx, project.ID, []string{stale.UID})
+	require.NoError(t, err)
+	require.Empty(t, messages[stale.UID])
 	push(t, source, project)
-	messages, err := source.EffectiveCloseMessages(ctx, project.ID, []string{issue.UID})
+	messages, err = source.EffectiveCloseMessages(ctx, project.ID, []string{issue.UID})
 	require.NoError(t, err)
 	require.Equal(t, "Fixed after move", messages[issue.UID])
 	return nil
