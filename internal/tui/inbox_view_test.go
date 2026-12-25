@@ -544,6 +544,29 @@ func TestInboxFooterHidesStatusKey(t *testing.T) {
 		helplayout.HelpItem{Key: "s", Description: "status"})
 }
 
+// A newly designated Inbox that the list doesn't hold yet must not shift the
+// rows under the highlight the user returns to.
+func TestInboxVisitKeepsProjectsHighlight(t *testing.T) {
+	inbox := ProjectSummary{ID: 2, Name: "alpha"}
+	inbox.Metadata.Role = jsontext.Value(`"inbox"`)
+	m := setupProjectsView(mockProject{ID: 1, Name: "billing", Ident: "..."})
+	m.api = &inboxTestAPI{projects: []ProjectSummary{inbox}}
+	m.scope = homedScope(1, "billing")
+	m.projectsCursor = 1
+
+	visit := enterInboxForTest(t, m)
+	back, _ := updateModel(visit, tea.KeyPressMsg{Code: tea.KeyEsc})
+	require.Equal(t, viewProjects, back.view)
+	require.Equal(t, cursorForTestProject(t, back, 1), back.projectsCursor)
+
+	// All projects stays chosen even when the list arrives during the visit.
+	m.projectsCursor = 0
+	visit = enterInboxForTest(t, m)
+	visit, _ = updateModel(visit, projectsLoadedMsg{projects: map[int64]string{1: "billing", 2: "alpha"}})
+	back, _ = updateModel(visit, tea.KeyPressMsg{Code: tea.KeyEsc})
+	require.Zero(t, back.projectsCursor)
+}
+
 // enterInboxForTest enters the Inbox scope through the real I-key path
 // and asserts the scope landed on the designated project.
 func enterInboxForTest(t *testing.T, m Model) Model {

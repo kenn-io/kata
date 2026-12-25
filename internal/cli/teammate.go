@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/kata/internal/teammate"
 	"go.kenn.io/kata/internal/teammate/selection"
+	"go.kenn.io/kata/internal/transcript"
 )
 
 type teammateResolutionKey struct{}
@@ -16,7 +17,12 @@ type teammateResolution struct {
 	err    error
 }
 
-// ResolveTeammate keeps an explicitly empty flag distinct from inheritance.
+func inferenceAllowed(cmd *cobra.Command) bool {
+	return !isAgentFacingCommand(cmd) && cmd.Name() != "tui"
+}
+
+// ResolveTeammate returns only the explicit handle for addressing and body fields.
+// An inferred harness belongs solely to the request history.
 func ResolveTeammate(cmd *cobra.Command) (string, error) {
 	ctx := cmd.Context()
 	if ctx == nil {
@@ -30,13 +36,18 @@ func ResolveTeammate(cmd *cobra.Command) (string, error) {
 		value, _ := cmd.Flags().GetString("teammate")
 		override = &value
 	}
-	value, err := teammate.Resolve(override, os.Getenv("KATA_TEAMMATE"))
+	fallback, present := os.LookupEnv("KATA_TEAMMATE")
+	value, err := teammate.Resolve(override, fallback)
 	if err != nil {
 		err = &Error{Message: err.Error(), Kind: KindValidation, ExitCode: ExitValidation}
 	}
 	ctx = context.WithValue(ctx, teammateResolutionKey{}, teammateResolution{value, err})
 	// Keep invalid defaults in the request so mutation transport rejects them.
-	ctx = selection.WithRequest(ctx, value)
+	contribution := value
+	if override == nil && !present && inferenceAllowed(cmd) {
+		contribution = transcript.InferHarness(os.Getenv)
+	}
+	ctx = selection.WithRequest(ctx, contribution)
 	cmd.SetContext(ctx)
 	return value, err
 }

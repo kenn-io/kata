@@ -43,7 +43,7 @@ func checkIssuePublishFederationAdoption(t *testing.T, store db.Storage, _ Backe
 func checkIssuePublishPreflightContent(t *testing.T, store db.Storage, _ Backend) error {
 	ctx := t.Context()
 	for _, field := range []string{"title", "body"} {
-		f, err := createIssueFixture(ctx, store, "preflight-"+field, "Native", "worker", nil)
+		f, err := CreateIssueFixture(ctx, store, "preflight-"+field, "Native", "worker", nil)
 		require.NoError(t, err)
 		_, err = store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: f.Project.ID, Provider: "notion", SourceKey: "notion:" + field, RemoteID: field, DisplayName: "Example", Config: []byte(`{}`), IntervalSeconds: 60})
 		require.NoError(t, err)
@@ -79,7 +79,7 @@ func checkIssuePublishTickTickRecoveryStatus(t *testing.T, store db.Storage, _ B
 	ctx := t.Context()
 	for _, scenario := range []string{"remote-close", "local-intent", "local-close"} {
 		localIntent := scenario == "local-intent"
-		f, err := createIssueFixture(ctx, store, "recovery-"+scenario, "Native", "worker", nil)
+		f, err := CreateIssueFixture(ctx, store, "recovery-"+scenario, "Native", "worker", nil)
 		require.NoError(t, err)
 		config := `{"status_sync":"one-way"}`
 		if localIntent {
@@ -178,7 +178,7 @@ func checkIssuePublishMoveDestination(t *testing.T, store db.Storage, _ Backend)
 	p, claim, pending := publicationFixture(t, store, `{}`)
 	remote := publicationRemote()
 	require.NoError(t, p.RecordIssuePublicationCreated(ctx, claim.Guard, pending.AttemptUID, remote))
-	source, err := createIssueFixture(ctx, store, "source-project", "Imported issue", "worker", nil)
+	source, err := CreateIssueFixture(ctx, store, "source-project", "Imported issue", "worker", nil)
 	require.NoError(t, err)
 	_, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: source.Project.ID, Source: claim.Binding.SourceKey, ObjectType: "issue", ExternalID: remote.ExternalID, IssueID: &source.Issue.ID})
 	require.NoError(t, err)
@@ -224,7 +224,7 @@ func checkIssuePublishEditDuringCreate(t *testing.T, store db.Storage, _ Backend
 	ctx := t.Context()
 	for _, observationOnly := range []bool{false, true} {
 		t.Run(fmt.Sprintf("observation-only-%v", observationOnly), func(t *testing.T) {
-			f, err := createIssueFixture(ctx, store, fmt.Sprintf("publication-fence-%v", observationOnly), "Native title", "worker", nil)
+			f, err := CreateIssueFixture(ctx, store, fmt.Sprintf("publication-fence-%v", observationOnly), "Native title", "worker", nil)
 			require.NoError(t, err)
 			binding, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: f.Project.ID, Provider: "notion", SourceKey: fmt.Sprintf("notion:fence-%v", observationOnly), RemoteID: "example", DisplayName: "Example", Config: []byte(`{}`), IntervalSeconds: 60})
 			require.NoError(t, err)

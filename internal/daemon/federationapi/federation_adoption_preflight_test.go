@@ -25,6 +25,7 @@ var adoptionPreflightCases = []struct {
 		daemontest.AdoptionRun(t, store, project, true)
 	}},
 	{db.AdoptionMappingsFeature, setupMappedAdoption},
+	{db.AdoptionClosesEventFeature, setupClosedAdoption},
 }
 
 func TestAdoptionPreflightBeforeRekeyRefusesUnsupportedHub(t *testing.T) {
@@ -34,6 +35,8 @@ func TestAdoptionPreflightBeforeRekeyRefusesUnsupportedHub(t *testing.T) {
 			project, err := store.CreateProjectWithUID(t.Context(), "spoke-project", daemontest.ReplicaLocalProjectUID)
 			require.NoError(t, err)
 			tc.setup(t, store, project)
+			history, err := store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
+			require.NoError(t, err)
 			gets := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				gets++
@@ -55,6 +58,9 @@ func TestAdoptionPreflightBeforeRekeyRefusesUnsupportedHub(t *testing.T) {
 			require.Contains(t, err.Error(), tc.feature)
 			require.Equal(t, 1, gets)
 			require.Zero(t, credentials.RekeyCalls)
+			after, err := store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
+			require.NoError(t, err)
+			require.Equal(t, history, after)
 			current, err := store.ProjectByID(t.Context(), project.ID)
 			require.NoError(t, err)
 			require.Equal(t, project.UID, current.UID)
@@ -201,5 +207,14 @@ func setupMappedAdoption(t *testing.T, store db.Storage, project db.Project) {
 	_, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: project.ID, IssueID: &issue.ID, Source: binding.SourceKey, ExternalID: "I1", ObjectType: "issue"})
 	require.NoError(t, err)
 	_, err = store.DisableIssueSyncBindingByID(ctx, binding.ID)
+	require.NoError(t, err)
+}
+
+func setupClosedAdoption(t *testing.T, store db.Storage, project db.Project) {
+	t.Helper()
+	ctx := t.Context()
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Completed", Author: "operator"})
+	require.NoError(t, err)
+	_, _, _, err = store.CloseIssue(ctx, issue.ID, "done", "operator", "Fixed", []db.Evidence{{Type: "commit", SHA: "abc1234"}})
 	require.NoError(t, err)
 }

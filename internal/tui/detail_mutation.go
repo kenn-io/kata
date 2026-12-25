@@ -338,7 +338,9 @@ func (dm detailModel) dispatchLink(
 		kind = "link.relates"
 	}
 	// A non-zero replaceRevision is a parent swap the user confirmed.
-	body := LinkBody{Type: linkType, ToRef: toRef, Replace: replaceRevision != 0, IfMatchRevision: replaceRevision}
+	// The typed issue is the blocker of the open one, not the other way round.
+	body := LinkBody{Type: linkType, ToRef: toRef, Incoming: linkType == "blocks",
+		Replace: replaceRevision != 0, IfMatchRevision: replaceRevision}
 	return func() tea.Msg {
 		ctx, cancel := requestContext(api)
 		defer cancel()

@@ -380,6 +380,63 @@ func TestProjectsView_PFromListTransitions(t *testing.T) {
 	require.NotNil(t, cmd, "P must dispatch a stats fetch")
 }
 
+// Activity times arrive after the screen opens and change with every
+// write, so the highlight must follow its project when rows re-sort.
+func TestProjectsView_HighlightStaysOnProjectWhenRowsReorder(t *testing.T) {
+	m := setupProjectsView(
+		mockProject{ID: 1, Name: "alpha", Ident: "..."},
+		mockProject{ID: 2, Name: "billing", Ident: "..."},
+		mockProject{ID: 3, Name: "website", Ident: "..."},
+	)
+	m.view = viewList
+	m.scope = homedScope(1, "alpha")
+	m, _ = m.transitionToProjects()
+
+	load := func(activityOrder ...int64) {
+		stats := map[int64]ProjectStatsSummary{}
+		for i, id := range activityOrder {
+			at := time.Date(2026, 1, 1, 0, len(activityOrder)-i, 0, 0, time.UTC)
+			stats[id] = ProjectStatsSummary{LastEventAt: &at}
+		}
+		m, _ = updateModel(m, projectsLoadedMsg{stats: stats, gen: m.projectsGen})
+	}
+
+	load(3, 2, 1)
+	assert.Equal(t, cursorForTestProject(t, m, 1), m.projectsCursor, "first load keeps the current project")
+
+	m, _ = updateModel(m, keyRune('k'))
+	load(1, 3, 2)
+	assert.Equal(t, cursorForTestProject(t, m, 2), m.projectsCursor, "a write keeps the chosen project")
+
+	m, _ = updateModel(m, keyRune('g'))
+	load(2, 1, 3)
+	assert.Zero(t, m.projectsCursor, "All projects stays highlighted")
+
+	// Archiving the chosen project must not hand the highlight, and so
+	// Enter, to whichever project takes its row.
+	m, _ = updateModel(m, keyRune('j'))
+	m, _ = updateModel(m, projectsLoadedMsg{
+		projects: map[int64]string{1: "alpha", 3: "website"},
+		gen:      m.projectsGen,
+	})
+	assert.Zero(t, m.projectsCursor, "a vanished project falls back to All projects")
+}
+
+// Choosing All projects before the list arrives must survive it, so Enter
+// doesn't open the current project instead.
+func TestProjectsView_AllProjectsChoiceSurvivesLateList(t *testing.T) {
+	m := setupProjectsView(mockProject{ID: 2, Name: "billing", Ident: "..."})
+	m.view = viewList
+	m.scope = homedScope(1, "alpha")
+
+	m, _ = updateModel(m, keyRune('P'))
+	m, _ = updateModel(m, keyRune('j'))
+	m, _ = updateModel(m, keyRune('g'))
+	m, _ = updateModel(m, projectsLoadedMsg{projects: map[int64]string{1: "alpha", 2: "billing"}})
+
+	assert.Zero(t, m.projectsCursor)
+}
+
 // TestProjectsView_PWhileInputFocusedRoutesToPrompt pins spec §1.4: P
 // while a search bar / form is focused reaches the prompt instead of
 // transitioning the view.

@@ -12,6 +12,7 @@ import type {
   KataProjectSummary,
   KataRecurrence,
   KataTaskCloseRequest,
+  KataTaskCloseResult,
   KataTaskDetail,
   KataTaskEditPatch,
   KataTaskEvent,
@@ -76,7 +77,9 @@ export interface IssueEditorProps {
   onSetPriority: (uid: string, priority: number | null) => boolean | Promise<boolean>
   onAddLabel: (uid: string, label: string) => boolean | Promise<boolean>
   onRemoveLabel: (uid: string, label: string) => void | Promise<void>
-  onCloseIssue: (request: KataTaskCloseRequest) => boolean | Promise<boolean>
+  onCloseIssue: (
+    request: KataTaskCloseRequest,
+  ) => KataTaskCloseResult | Promise<KataTaskCloseResult>
   onReopenIssue: () => void | Promise<void>
   onSelectIssue?: ((target: IssueNavigationTarget) => void | Promise<void>) | undefined
   onCreateRecurrence?:

@@ -108,7 +108,7 @@ func checkExternalImportLifecycle(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
-	assert.Equal(t, []string{"managed", "replace-me"}, importLabelNames(labels))
+	assert.Equal(t, []string{"managed", "replace-me"}, ImportLabelNames(labels))
 	link, err := store.LinkByEndpoints(ctx, first.ID, second.ID, "blocks")
 	if err != nil {
 		return err
@@ -173,7 +173,7 @@ func checkExternalImportLifecycle(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
-	assert.Equal(t, []string{"local", "managed", "replacement"}, importLabelNames(labels))
+	assert.Equal(t, []string{"local", "managed", "replacement"}, ImportLabelNames(labels))
 	_, err = store.LinkByID(ctx, link.ID)
 	assert.ErrorIs(t, err, db.ErrNotFound)
 	_, err = store.LinkByID(ctx, localLink.ID)
@@ -1015,7 +1015,8 @@ func checkImportCommentTimestampPrecision(t *testing.T, store db.Storage) error 
 	return nil
 }
 
-func importLabelNames(labels []db.IssueLabel) []string {
+// ImportLabelNames returns the names of the labels, in order.
+func ImportLabelNames(labels []db.IssueLabel) []string {
 	output := make([]string, len(labels))
 	for index := range labels {
 		output[index] = labels[index].Label

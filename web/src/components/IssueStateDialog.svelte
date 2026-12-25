@@ -2,12 +2,16 @@
   import { Button } from '@kenn-io/kit-ui'
   import CheckIcon from '@lucide/svelte/icons/check'
   import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw'
+  import { untrack } from 'svelte'
   import type { UIIssueReference } from '../lib/api/generated'
-  import type { KataTaskCloseRequest, KataTaskDetail } from '../lib/kata/types'
+  import type { TaskDrafts } from '../lib/kata/taskDrafts'
+  import type { KataTaskCloseRequest, KataTaskCloseResult, KataTaskDetail } from '../lib/kata/types'
   import CompleteIssueDialog from './CompleteIssueDialog.svelte'
 
   interface Props {
     issue: KataTaskDetail
+    /** Keeps the unsent completion form, also through a restart or sign-in renewal. */
+    drafts?: TaskDrafts | undefined
     searchReferences?:
       | ((query: string, projectUID?: string) => Promise<UIIssueReference[]>)
       | undefined
@@ -15,12 +19,15 @@
     evidenceOptional?: boolean | undefined
     /** The latest failed mutation's message; the form shows it for its own close. */
     error?: string | undefined
-    onCloseIssue: (request: KataTaskCloseRequest) => boolean | Promise<boolean>
+    onCloseIssue: (
+      request: KataTaskCloseRequest,
+    ) => KataTaskCloseResult | Promise<KataTaskCloseResult>
     onReopenIssue: () => void | Promise<void>
   }
 
   let {
     issue,
+    drafts = undefined,
     searchReferences = undefined,
     disabled = false,
     evidenceOptional = false,
@@ -29,11 +36,17 @@
     onReopenIssue,
   }: Props = $props()
 
-  let completeOpen = $state(false)
+  // The parent rebuilds this per task, so a kept form is looked up once. It
+  // reopens by itself unless the user closed it.
+  const kept = untrack(() => drafts?.form('note', issue.issue.uid))
+  let completeOpen = $state(kept !== undefined && !kept.dismissed)
   let pending = $state(false)
-  // Set once this opening's close is refused, so an earlier error never shows.
-  let refused = $state(false)
-  let trackedUID = $state<string | null>(null)
+  // How this opening's close ended, so an earlier error never shows.
+  let result = $state<KataTaskCloseResult | undefined>()
+  // Someone else's close, not the one this form is sending.
+  const alreadyClosed = $derived(
+    completeOpen && !pending && (result === 'already-closed' || issue.issue.status === 'closed'),
+  )
   const blockedPreview = $derived(
     issue.links.filter(
       (link) =>
@@ -41,26 +54,18 @@
     ).length,
   )
 
-  $effect(() => {
-    if (issue.issue.uid === trackedUID) return
-    trackedUID = issue.issue.uid
-    completeOpen = false
-    pending = false
-  })
-
   function openCompleteDialog(): void {
     if (disabled || pending) return
-    refused = false
+    result = undefined
     completeOpen = true
   }
 
   async function completeIssue(request: KataTaskCloseRequest): Promise<boolean> {
     pending = true
     try {
-      const ok = await onCloseIssue(request)
-      refused = !ok
-      if (ok) completeOpen = false
-      return ok
+      result = await onCloseIssue(request)
+      if (result === true) completeOpen = false
+      return result === true
     } finally {
       pending = false
     }
@@ -109,13 +114,16 @@
 
 <CompleteIssueDialog
   open={completeOpen}
+  {drafts}
+  taskUid={issue.issue.uid}
   title={issue.issue.title}
   qualifiedId={issue.issue.qualified_id}
   projectUid={issue.issue.project_uid}
   {searchReferences}
   {blockedPreview}
   {evidenceOptional}
-  error={refused ? error : undefined}
+  error={result === false ? error : undefined}
+  {alreadyClosed}
   onComplete={completeIssue}
   onCancel={() => {
     completeOpen = false

@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # Model Context Protocol server
@@ -499,6 +499,14 @@ at most 100 comments. Create and comment calls require idempotency keys, while
 optional `revision` for a conditional close; an exact retry returns the
 original close event in the mutation output.
 
+Use `kata_audit_closes` with `issue` to find the sessions that closed an issue
+or with `session` to match an exact session ID across agents. In multi-project
+mode, pass `project` or a qualified `issue` within the server's scope.
+Either filter searches every project in that scope that the caller can access.
+Both filters require daemon API `0.158.0` or newer and apply before pagination.
+Each close that recorded a session returns its stored `transcript` with
+`agent`, `session_id`, and an optional `url` [as in the CLI](cli.md#events-and-audit).
+
 Call `kata_brief` with `ref` and an optional `comment_limit` (1–100, default
 20) and optional nonnegative `comment_offset` to get the `kata_show` result
 plus a `context` object for handoff. The offset skips that many newest
@@ -848,9 +856,9 @@ the baseline; a later change or clear returns
 versus null values do not wake it. Waiting never clears a request.
 
 The wait also returns when someone answers a request that recipient sent on the
-issue with `re` while another request fills the slot. `kata_inbox` doesn't list
-that answer. Upgrade the daemon that saves the reply too; an older one doesn't
-record the answer for the wait. In each state, `from` and `teammate` name the
+issue with `re` while a request from a person or agent fills the slot.
+`kata_inbox` doesn't list that answer. Upgrade the daemon that saves the reply too; an
+older one doesn't record the answer for the wait. In each state, `from` and `teammate` name the
 sender, `kind` marks a comment reply, and `re` is the linked comment's UID.
 `automatic` identifies a date reminder (`scheduled_on` or `deadline_on`) or a
 notice that no open blockers remain (`unblocked`).

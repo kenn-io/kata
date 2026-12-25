@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-22
+last_edited: 2026-12-24
 ---
 
 # Web UI
@@ -52,6 +52,11 @@ state changes. `kata daemon status` prints the same browser origin. See the
 Show, list, ready, and search results also include browser links when the
 daemon serves a web UI. CLI JSON exposes `web_url`, and MCP includes the link
 in issue summaries. Daemons without a browser UI omit it.
+
+A hidden tab pauses live updates, so its title can be out of date until you show
+it again. Over plain HTTP (HTTP/1.1), browsers commonly allow six connections per
+address, and each visible Kata window holds one. In Chromium, with six windows
+visible, a seventh can't load until you hide or close one.
 
 Release binaries contain the browser assets. A binary installed with
 `go install` does not, because that path skips the browser build; use a
@@ -478,7 +483,7 @@ A shared-token server signs everyone in with one token and can't create per-pers
 
 After the switch, agents, command lines, and browsers using the shared token can still read and manage tokens, but can't change tasks. MCP clients need their own token too. Servers already joined through [federation](../operations/federation.md) keep syncing. To join a new one with the shared token, name a hub account that has its own token with `kata federation enroll --actor`, or use a [project relay](project-relays.md). A per-person token can't create or revoke tokens, so sign in with the shared token to do either.
 
-Before it restarts, Kata checks that it can start with the new setting. If that check fails, Kata refuses the switch, tries to restore the old setting, and the server log has the reason. The restarted server can still fail after the check, for example when its database is unreachable. Kata may then leave `require_token_identity = true` in `config.toml`, so the next start uses per-person tokens. If Kata hasn't come back after two minutes, check the server log. Fix the cause and start the server, or set `require_token_identity = false` first to stay on the shared token.
+Before it restarts, Kata checks that it can start with the new setting. If that check fails, Kata refuses the switch, tries to restore the old setting, and shows the reason, with the path of the server log if there is one. The restarted server can still fail after the check, for example when its database is unreachable. Kata may then leave `require_token_identity = true` in `config.toml`, so the next start uses per-person tokens. If Kata hasn't come back after two minutes, check the server log. Fix the cause and start the server, or set `require_token_identity = false` first to stay on the shared token.
 
 If other servers share the same `config.toml`, only the one you're on restarts. The others switch the next time they restart.
 

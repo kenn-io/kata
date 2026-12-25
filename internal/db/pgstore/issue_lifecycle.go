@@ -430,7 +430,7 @@ func (s *Store) closeIssueWithEvents(
 		if hasOpenChildren {
 			return db.ErrOpenChildren
 		}
-		if err := db.CheckEvidenceTargetsTx(ctx, tx, p.Evidence); err != nil {
+		if err := db.CheckEvidenceTargetsTx(ctx, tx, p.Evidence, p.EvidenceChain); err != nil {
 			return err
 		}
 		evidence, err := db.ResolveAttachmentEvidence(current, p.Evidence)

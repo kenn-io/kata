@@ -37,7 +37,7 @@ func (s *doctorState) daemonChecks(ctx context.Context) {
 			status = response.StatusCode
 		}
 		if err != nil || response == nil || status != http.StatusOK || response.JSON200 == nil || !response.JSON200.Ok || response.JSON200.SchemaVersion <= 0 {
-			return diagnostics.Check{Status: diagnostics.StatusFail, Summary: "Selected daemon health could not be verified", Details: doctorHTTPStatus(status), Fix: "Check kata daemon logs on the daemon host and the target credentials; repair daemon/storage health before retrying."}
+			return diagnostics.Check{Status: diagnostics.StatusFail, Summary: "Selected daemon health could not be verified", Details: doctorHTTPStatus(status), Fix: "Check the target credentials and repair daemon/storage health before retrying. On the daemon host, inspect " + s.daemonLog}
 		}
 		health = response.JSON200
 		healthOK = true
@@ -78,19 +78,19 @@ func (s *doctorState) daemonChecks(ctx context.Context) {
 		if !healthOK {
 			return skippedDoctorCheck("Daemon health is unavailable")
 		}
-		return doctorEmbeddings(health)
+		return doctorEmbeddings(health, s.daemonLog)
 	})
 	s.add("daemon.docbank", "integration", func() diagnostics.Check {
 		if !healthOK {
 			return skippedDoctorCheck("Daemon health is unavailable")
 		}
-		return doctorDocbank(ctx, s.probeClient, health)
+		return doctorDocbank(ctx, s.probeClient, health, s.daemonLog)
 	})
 	s.add("daemon.federation", "integration", func() diagnostics.Check {
 		if !healthOK {
 			return skippedDoctorCheck("Daemon health is unavailable")
 		}
-		return doctorFederation(health.FederationConfig)
+		return doctorFederation(health.FederationConfig, s.daemonLog)
 	})
 	s.hookChecks(ctx, apiClient)
 }
@@ -186,7 +186,7 @@ func doctorHTTPStatus(status int) []string {
 	return []string{fmt.Sprintf("HTTP status: %d", status)}
 }
 
-func doctorEmbeddings(health *generated.HealthResponse) diagnostics.Check {
+func doctorEmbeddings(health *generated.HealthResponse, daemonLog string) diagnostics.Check {
 	h := health.Embeddings
 	if h == nil && health.DBPath == nil {
 		return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: "Selected daemon did not provide embedding health details; configuration and provider state are unknown"}
@@ -203,7 +203,7 @@ func doctorEmbeddings(health *generated.HealthResponse) diagnostics.Check {
 		status = *h.LastErrorStatus
 	}
 	if (h.ErrorPresent != nil && *h.ErrorPresent) || status != 0 || credential == "missing" || credential == "rejected" {
-		return diagnostics.Check{Status: diagnostics.StatusWarn, Summary: "Embedding reconciler reports a provider error", Details: doctorHTTPStatus(int(status)), Fix: "Check embedding model, provider availability and credentials on the daemon host; inspect kata daemon logs."}
+		return diagnostics.Check{Status: diagnostics.StatusWarn, Summary: "Embedding reconciler reports a provider error", Details: doctorHTTPStatus(int(status)), Fix: "On the daemon host, check the embedding model, provider availability, and credentials. Then inspect " + daemonLog}
 	}
 	if h.Backlog > 0 {
 		return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: "Embedding reconciler has a pending backlog", Details: []string{fmt.Sprintf("pending: %d", h.Backlog)}}
@@ -220,7 +220,7 @@ func reportedAPIVersion(health *generated.HealthResponse) string {
 	return *health.APISchemaVersion
 }
 
-func doctorDocbank(ctx context.Context, apiClient *kataapi.Client, health *generated.HealthResponse) (check diagnostics.Check) {
+func doctorDocbank(ctx context.Context, apiClient *kataapi.Client, health *generated.HealthResponse, daemonLog string) (check diagnostics.Check) {
 	if cfg := health.DocbankConfig; cfg != nil {
 		switch cfg.State {
 		case generated.Local, generated.Remote, generated.Unconfigured:
@@ -248,7 +248,7 @@ func doctorDocbank(ctx context.Context, apiClient *kataapi.Client, health *gener
 		return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: "Selected daemon has no Docbank key source to check: Docbank is not configured, or it uses the Docbank on this machine"}
 	}
 	if h.Credential == "ok" {
-		return doctorDocbankProbe(ctx, apiClient, health)
+		return doctorDocbankProbe(ctx, apiClient, health, daemonLog)
 	}
 	var details []string
 	if h.CredentialSource != nil {
@@ -269,7 +269,7 @@ func doctorDocbank(ctx context.Context, apiClient *kataapi.Client, health *gener
 // once its key resolves. A daemon older than the probe route keeps the
 // key-resolves result; a daemon that has the route but whose probe call fails
 // gets a warning.
-func doctorDocbankProbe(ctx context.Context, apiClient *kataapi.Client, health *generated.HealthResponse) diagnostics.Check {
+func doctorDocbankProbe(ctx context.Context, apiClient *kataapi.Client, health *generated.HealthResponse, daemonLog string) diagnostics.Check {
 	resolved := diagnostics.Check{Status: diagnostics.StatusOK, Summary: "Daemon resolves its Docbank API key"}
 	response, err := apiClient.ProbeDocbankWithResponse(ctx)
 	if err != nil || response == nil || response.JSON200 == nil {
@@ -282,7 +282,7 @@ func doctorDocbankProbe(ctx context.Context, apiClient *kataapi.Client, health *
 		if response != nil {
 			details = doctorHTTPStatus(response.StatusCode)
 		}
-		return diagnostics.Check{Status: diagnostics.StatusWarn, Summary: "Daemon resolves its Docbank API key, but its Docbank probe did not return a result", Details: details, Fix: "Check kata daemon logs on the daemon host and that Docbank is responding; then rerun kata doctor."}
+		return diagnostics.Check{Status: diagnostics.StatusWarn, Summary: "Daemon resolves its Docbank API key, but its Docbank probe did not return a result", Details: details, Fix: "Check that Docbank is responding and inspect " + daemonLog + " on the daemon host; then rerun kata doctor."}
 	}
 	p := response.JSON200
 	status := 0
@@ -303,7 +303,7 @@ func doctorDocbankProbe(ctx context.Context, apiClient *kataapi.Client, health *
 	}
 }
 
-func doctorFederation(h *generated.FederationConfigHealth) diagnostics.Check {
+func doctorFederation(h *generated.FederationConfigHealth, daemonLog string) diagnostics.Check {
 	if h == nil || h.Configured == 0 {
 		return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: "No declarative federation mapping health is reported; replication and hub connectivity are not probed"}
 	}
@@ -324,7 +324,7 @@ func doctorFederation(h *generated.FederationConfigHealth) diagnostics.Check {
 				details = append(details, "last error: "+trimmed)
 			}
 		}
-		return diagnostics.Check{Status: diagnostics.StatusWarn, Summary: "Declarative federation mappings are pending, conflicted or report an error", Details: details, Fix: "Inspect federation configuration and kata daemon logs on the daemon host; verify mapping and credential origins."}
+		return diagnostics.Check{Status: diagnostics.StatusWarn, Summary: "Declarative federation mappings are pending, conflicted or report an error", Details: details, Fix: "On the daemon host, check the federation configuration, mapping origins, and credential origins. Then inspect " + daemonLog}
 	}
 	return diagnostics.Check{Status: diagnostics.StatusOK, Summary: "Declarative federation mappings report convergence; replication and hub connectivity are not probed"}
 }

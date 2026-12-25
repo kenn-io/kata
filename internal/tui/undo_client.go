@@ -232,8 +232,17 @@ func (c *undoClient) AddLink(ctx context.Context, projectID int64, ref string, b
 			// A parent seen in preflight was removed by someone else.
 			entry.priorParent = ""
 		}
-		validEndpoint := link != nil && (link.From.UID == entry.uid ||
-			(body.Type == "related" && link.To.UID == entry.uid))
+		validEndpoint := link != nil
+		if validEndpoint {
+			switch {
+			case body.Incoming:
+				validEndpoint = link.To.UID == entry.uid
+			case body.Type == "related":
+				validEndpoint = link.From.UID == entry.uid || link.To.UID == entry.uid
+			default:
+				validEndpoint = link.From.UID == entry.uid
+			}
+		}
 		if link == nil || link.Type != body.Type || !validEndpoint {
 			resp.undo.entry = nil
 			resp.undo.boundary = "link response did not match the created link"

@@ -26,6 +26,8 @@ type doctorState struct {
 	workspaceValid bool
 	// probeClient talks to the selected daemon with the longer Docbank probe timeout.
 	probeClient *kataapi.Client
+	// daemonLog is the selected daemon's log as a fix names it.
+	daemonLog string
 }
 
 func (s *doctorState) add(id, category string, fn func() diagnostics.Check) {

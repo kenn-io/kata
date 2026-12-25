@@ -294,7 +294,8 @@ func startPostgresContainer(ctx context.Context, image string) sharedPostgresSer
 		postgres.WithPassword("kata"),
 		testcontainers.WithTmpfs(map[string]string{"/pgdata": "rw"}),
 		testcontainers.WithEnv(map[string]string{"PGDATA": "/pgdata/data"}),
-		testcontainers.WithCmdArgs("-c", "synchronous_commit=off", "-c", "full_page_writes=off"),
+		// Parallel serializable transactions need more predicate locks than the default allows.
+		testcontainers.WithCmdArgs("-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_pred_locks_per_transaction=256"),
 		testcontainers.WithWaitStrategy(
 			wait.ForLog("database system is ready to accept connections").
 				WithOccurrence(2).

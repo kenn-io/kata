@@ -115,6 +115,17 @@ func TestEventAffectsView_SingleProject(t *testing.T) {
 	}
 }
 
+// TestEventAffectsView_MoveOutOfProject: a move is recorded under the
+// destination project, so it arrives with another projectID and must still
+// refresh the source project's list.
+func TestEventAffectsView_MoveOutOfProject(t *testing.T) {
+	m := sseUpdateFixture()
+	m.scope = scope{projectID: 7}
+	if !m.eventAffectsView(eventReceivedMsg{eventType: "issue.moved", projectID: 8}) {
+		t.Fatal("issue.moved from another projectID must affect view")
+	}
+}
+
 // TestEventAffectsView_ZeroProjectID_SingleScope: locks in the chosen
 // behavior — projectID==0 is treated as a system-wide event we ignore
 // regardless of scope, so the daemon can broadcast unscoped frames

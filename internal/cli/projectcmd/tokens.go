@@ -320,11 +320,7 @@ func resolveScopedTokenIssue(cmd *cobra.Command, a cli.DaemonAPI, raw string) (t
 }
 
 func lookupScopedTokenIssue(a cli.DaemonAPI, start, raw string) (int64, cli.ResolvedIssueRef, error) {
-	fallback := strings.TrimSpace(cli.Flags.Project)
-	if fallback == "" {
-		fallback = cli.WorkspaceProjectName(start)
-	}
-	parsed, err := cli.ResolveRef(raw, fallback)
+	parsed, workspaceBound, err := cli.ParseCommandRef(start, raw)
 	if err != nil {
 		return 0, cli.ResolvedIssueRef{}, cli.RefError(err)
 	}
@@ -335,6 +331,9 @@ func lookupScopedTokenIssue(a cli.DaemonAPI, start, raw string) (int64, cli.Reso
 			Code:     "conflicting_project_selector",
 			ExitCode: cli.ExitValidation,
 		}
+	}
+	if workspaceBound {
+		parsed.ProjectName = ""
 	}
 	projectID, projectName, err := cli.ResolveProjectIDAndNameForRef(a, start, parsed.ProjectName, false)
 	if err != nil {

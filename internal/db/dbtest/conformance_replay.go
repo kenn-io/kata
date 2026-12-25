@@ -18,7 +18,7 @@ func checkSnapshotReplayRejectsMalformedEventEntries(t *testing.T, store db.Stor
 	ctx := t.Context()
 	const created = "2026-07-15T12:00:00.000Z"
 	project := &db.ProjectExport{
-		ID: 5, UID: replayProjectUID, Name: "replay-project", CreatedAt: created,
+		ID: 5, UID: ReplayProjectUID, Name: "replay-project", CreatedAt: created,
 		Metadata: jsontext.Value(`{}`), Revision: 1,
 	}
 	issue := &db.IssueExport{
