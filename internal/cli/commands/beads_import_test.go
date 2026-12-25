@@ -132,12 +132,12 @@ func TestImportBeadsReimportDependencies(t *testing.T) {
 	}
 	assertMissing := func(t *testing.T, env *testenv.Env, dir, formatFlag string, refs map[string]string) {
 		t.Helper()
-		out, warn, err := realdaemon.RunCLIWithErr(t, env, dir, "import", formatFlag, "beads")
+		out, warn, err := realdaemon.RunCLIWithErr(t, env, dir, "import", formatFlag, "beads", "--as", "alice")
 		require.NoError(t, err)
 		assert.Contains(t, out, "links 0")
 		assert.Contains(t, warn, "warning: Beads issue b2 ("+refs["b2"]+") depends on b1 ("+refs["b1"]+")")
 		assert.NotContains(t, warn, "--format beads")
-		assert.Regexp(t, `kata edit --blocked-by `+refs["b1"]+` --workspace .* -- `+refs["b2"]+`\s*$`, warn)
+		assert.Regexp(t, `kata edit --blocked-by `+refs["b1"]+` --workspace .* --as alice -- `+refs["b2"]+`\s*$`, warn)
 	}
 	importRefs := func(t *testing.T, env *testenv.Env, dir, export string) map[string]string {
 		t.Helper()
