@@ -12,8 +12,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
+	"github.com/clipperhouse/uax29/v2/graphemes"
 	kitdaemon "go.kenn.io/kit/daemon"
 	"golang.org/x/mod/semver"
 
@@ -802,10 +802,12 @@ func WithDaemonLog(err error, dataDir string, start int64) error {
 	body = body[start:]
 	const maxTail = 4096
 	if len(body) > maxTail {
-		body = body[len(body)-maxTail:]
-		for len(body) > 0 && !utf8.RuneStart(body[0]) {
-			body = body[1:]
+		// Start at the first whole character within the last maxTail bytes.
+		cut, head := len(body)-maxTail, 0
+		for chars := graphemes.FromBytes(body); head < cut && chars.Next(); {
+			head = chars.End()
 		}
+		body = body[head:]
 	}
 	tail := strings.TrimSpace(string(body))
 	if tail == "" {

@@ -3,10 +3,8 @@ package tui
 import (
 	"fmt"
 	"strings"
-	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
-	"github.com/mattn/go-runewidth"
 )
 
 // modalKind names which centered confirm/info modal is active.
@@ -115,103 +113,9 @@ func overlayModal(background, modal string, width, height int) string {
 		if idx >= len(bgLines) {
 			break
 		}
-		bg := bgLines[idx]
-		var b strings.Builder
-		if leftPad > 0 {
-			left, leftWidth := ansiAwarePrefix(bg, leftPad)
-			b.WriteString(left)
-			if leftWidth < leftPad {
-				b.WriteString(strings.Repeat(" ", leftPad-leftWidth))
-			}
-		}
-		b.WriteString(mLine)
-		rightStart := leftPad + modalW
-		b.WriteString(ansiAwareSuffix(bg, rightStart))
-		bgLines[idx] = b.String()
+		bgLines[idx] = spliceRow(bgLines[idx], mLine, leftPad, modalW)
 	}
 	return strings.Join(bgLines, "\n")
-}
-
-// ansiAwarePrefix returns the prefix of s whose visible width is at
-// most w. ANSI escape sequences are passed through verbatim and
-// don't contribute to width. Returns the (possibly truncated)
-// prefix and its visible width.
-func ansiAwarePrefix(s string, w int) (string, int) {
-	var b strings.Builder
-	used := 0
-	i := 0
-	for i < len(s) {
-		if s[i] == 0x1b {
-			end := min(i+ansiEscapeLen(s[i:]), len(s))
-			b.WriteString(s[i:end])
-			i = end
-			continue
-		}
-		r, sz := utf8.DecodeRuneInString(s[i:])
-		rw := runewidth.RuneWidth(r)
-		if used+rw > w {
-			break
-		}
-		b.WriteString(s[i : i+sz])
-		used += rw
-		i += sz
-	}
-	return b.String(), used
-}
-
-// ansiAwareSuffix returns the suffix of s starting after the first
-// `skip` visible cells. ANSI escape sequences encountered while
-// skipping are concatenated and prefixed onto the returned suffix
-// so styling continues correctly past the splice point.
-func ansiAwareSuffix(s string, skip int) string {
-	used := 0
-	var carried strings.Builder
-	i := 0
-	for i < len(s) && used < skip {
-		if s[i] == 0x1b {
-			end := min(i+ansiEscapeLen(s[i:]), len(s))
-			carried.WriteString(s[i:end])
-			i = end
-			continue
-		}
-		r, sz := utf8.DecodeRuneInString(s[i:])
-		used += runewidth.RuneWidth(r)
-		i += sz
-	}
-	if i >= len(s) {
-		return ""
-	}
-	return carried.String() + s[i:]
-}
-
-// ansiEscapeLen returns the byte length of an ANSI escape sequence
-// starting at s[0]. Handles CSI (`ESC [ ... <final>`) and OSC
-// (`ESC ] ... BEL or ESC \`) shapes. Falls back to 2 for
-// unrecognized escapes so the caller skips ESC + next byte rather
-// than looping forever.
-func ansiEscapeLen(s string) int {
-	if len(s) < 2 || s[0] != 0x1b {
-		return 1
-	}
-	switch s[1] {
-	case '[': // CSI: ESC [ params ... <final byte 0x40-0x7e>
-		for i := 2; i < len(s); i++ {
-			c := s[i]
-			if c >= 0x40 && c <= 0x7e {
-				return i + 1
-			}
-		}
-	case ']': // OSC: ESC ] ... (BEL | ESC \)
-		for i := 2; i < len(s); i++ {
-			if s[i] == 0x07 {
-				return i + 1
-			}
-			if s[i] == 0x1b && i+1 < len(s) && s[i+1] == '\\' {
-				return i + 2
-			}
-		}
-	}
-	return 2
 }
 
 func (m Model) renderActiveConfirmModal() string {

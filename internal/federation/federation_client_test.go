@@ -273,7 +273,7 @@ func TestLongNonEnglishHubErrorStaysReadable(t *testing.T) {
 	// The body limit lands inside a character.
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
-		_, _ = io.WriteString(w, "a"+strings.Repeat("界", 2000))
+		_, _ = io.WriteString(w, strings.Repeat("界", 2000))
 	}))
 	t.Cleanup(hub.Close)
 	client, err := NewClient(t.Context(), hub.URL, "hub-token", clientpkg.Opts{})

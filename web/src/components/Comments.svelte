@@ -1,3 +1,7 @@
+<script module lang="ts">
+  const graphemes = new Intl.Segmenter()
+</script>
+
 <script lang="ts">
   import DetailSection from './DetailSection.svelte'
   import { tick, untrack } from 'svelte'
@@ -428,7 +432,7 @@
             <div class="comment-meta">
               <Avatar
                 name={author}
-                initials={new Intl.Segmenter().segment(author).containing(0)?.segment.toUpperCase()}
+                initials={graphemes.segment(author).containing(0)?.segment.toUpperCase()}
                 tone="neutral"
                 decorative
                 size={20}

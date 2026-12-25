@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
 	"go.kenn.io/kata/internal/textsafe"
 )
@@ -233,14 +234,26 @@ func overlayAtCorner(
 func spliceRow(bg, panelLine string, col, panelW int) string {
 	var b strings.Builder
 	if col > 0 {
-		left, leftWidth := ansiAwarePrefix(bg, col)
+		left := ansi.Truncate(bg, col, "")
 		b.WriteString(left)
-		if leftWidth < col {
+		if leftWidth := ansi.StringWidth(left); leftWidth < col {
 			b.WriteString(strings.Repeat(" ", col-leftWidth))
 		}
 	}
 	b.WriteString(panelLine)
 	rightStart := col + panelW
-	b.WriteString(ansiAwareSuffix(bg, rightStart))
+	b.WriteString(textAfterColumn(bg, rightStart))
 	return b.String()
+}
+
+// textAfterColumn returns what s shows after its first skip columns, keeping
+// the styling in effect there. A character straddling the edge becomes a space,
+// so the rest stays in its column.
+func textAfterColumn(s string, skip int) string {
+	want := max(ansi.StringWidth(s)-skip, 0)
+	rest := ansi.TruncateLeft(s, skip, "")
+	if ansi.StringWidth(rest) > want {
+		rest = ansi.TruncateLeft(s, skip+1, "")
+	}
+	return strings.Repeat(" ", want-ansi.StringWidth(rest)) + rest
 }

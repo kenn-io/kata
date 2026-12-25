@@ -14,6 +14,7 @@ import (
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"go.kenn.io/kit/textcut"
 	"golang.org/x/mod/semver"
 	"golang.org/x/sync/errgroup"
 
@@ -28,7 +29,6 @@ import (
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	"go.kenn.io/kata/internal/searchhint"
 	"go.kenn.io/kata/internal/shortid"
-	"go.kenn.io/kata/internal/similarity"
 	"go.kenn.io/kata/internal/teammate"
 	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/textsafe"
@@ -678,7 +678,7 @@ func duplicateCandidatesError(err error) error {
 			ref += " (" + c.Status + ")"
 		}
 		title := textsafe.Block(c.Title)
-		if short := similarity.RunePrefix(title, duplicateCandidateTitleRunes); short != title {
+		if short := textcut.PrefixRunes(title, duplicateCandidateTitleRunes); short != title {
 			title = short + "…"
 		}
 		parts[i] = fmt.Sprintf("%s %q", textsafe.Line(ref), title)

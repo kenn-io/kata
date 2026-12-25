@@ -21,7 +21,6 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
-	"unicode/utf8"
 
 	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/assert"
@@ -604,9 +603,11 @@ func TestWithDaemonLogNamesTheLog(t *testing.T) {
 	assert.ErrorIs(t, got, failed)
 	assert.Equal(t, "start failed: reason; inspect "+path+"\nkata: earlier", WithDaemonLog(failed, dataDir, 0).Error())
 
-	// The last 4096 bytes of this log start inside a character.
-	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("界", 2000)+"\nkata: reason\n"), 0o600))
-	assert.True(t, utf8.ValidString(WithDaemonLog(failed, dataDir, 0).Error()))
+	// Each "é" is a letter and a combining accent. The last 4096 bytes of this
+	// log start at an accent.
+	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("e\u0301", 2000)+"\nkata: reason\n"), 0o600))
+	_, tail, _ := strings.Cut(WithDaemonLog(failed, dataDir, 0).Error(), "\n")
+	assert.True(t, strings.HasPrefix(tail, "e\u0301"), "tail starts %q", tail[:8])
 }
 
 func TestAutoStartReportsRestrictedStateDirectoryBeforeSpawn(t *testing.T) {
