@@ -64,18 +64,7 @@ func (s *Store) EventsAfter(ctx context.Context, params db.EventsAfterParams) ([
 		args = append(args, params.ThroughID)
 		conditions = append(conditions, fmt.Sprintf("e.id <= $%d", len(args)))
 	}
-	if params.IssueUID != "" {
-		args = append(args, params.IssueUID)
-		conditions = append(conditions, fmt.Sprintf("e.issue_uid = $%d", len(args)))
-	}
-	if len(params.Types) > 0 {
-		positions := make([]string, 0, len(params.Types))
-		for _, eventType := range params.Types {
-			args = append(args, eventType)
-			positions = append(positions, fmt.Sprintf("$%d", len(args)))
-		}
-		conditions = append(conditions, "e.type IN ("+strings.Join(positions, ",")+")")
-	}
+	conditions, args = eventSubjectAndTypeFilters(conditions, args, params.IssueUID, params.Types)
 	if params.TypeFilter.Active() {
 		bind := numberedArg(&args)
 		conditions = append(conditions, params.TypeFilter.Predicate(func(prefixes []string) string {
@@ -245,6 +234,7 @@ func (s *Store) EventsInWindow(ctx context.Context, params db.EventsInWindowPara
 		args = append(args, params.ProjectID)
 		conditions = append(conditions, fmt.Sprintf("e.project_id = $%d", len(args)))
 	}
+	conditions, args = eventSubjectAndTypeFilters(conditions, args, params.IssueUID, params.Types)
 	if len(params.Actors) > 0 {
 		positions := make([]string, 0, len(params.Actors))
 		for _, actor := range params.Actors {
@@ -663,4 +653,15 @@ func scanEvent(row rowScanner) (db.Event, error) {
 		return db.Event{}, fmt.Errorf("parse event created_at: %w", err)
 	}
 	return event, nil
+}
+
+func eventSubjectAndTypeFilters(conditions []string, args []any, issueUID string, types []string) ([]string, []any) {
+	bind := numberedArg(&args)
+	if issueUID != "" {
+		conditions = append(conditions, "e.issue_uid = "+bind(issueUID))
+	}
+	if len(types) > 0 {
+		conditions = append(conditions, "e.type = ANY("+bind(types)+"::text[])")
+	}
+	return conditions, args
 }

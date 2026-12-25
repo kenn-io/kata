@@ -2728,7 +2728,7 @@ keeping the binding's history.
 kata events [--after N] [--limit N] [--project-id N | --all] [--type PREFIX ...] [--exclude-type PREFIX ...]
 kata events --tail [--last-event-id N] [--project-id N | --all] [--type PREFIX ...] [--exclude-type PREFIX ...]
 kata digest --since 24h [--until ...] [--project-id N | --all] [--actor NAME ...]
-kata audit closes [--actor NAME] [--reason done|wontfix|duplicate|superseded|audit-no-change]
+kata audit closes [--issue REF] [--session SESSION_ID] [--actor NAME] [--reason done|wontfix|duplicate|superseded|audit-no-change]
 ```
 
 Use `kata events --exclude-type cron.run.` to hide cron run events.
@@ -2758,7 +2758,36 @@ behind a purge or sits past the daemon's current head, the stream emits a reset
 signal with `reset_after_id` and reconnects from that cursor.
 
 `kata digest` groups recent activity by actor. Use `kata audit closes` to review
-close discipline and find lazy or duplicate closes.
+close discipline and find lazy or duplicate closes. Each close has its own
+row, so reopening and closing an issue again preserves earlier sessions.
+
+```sh
+kata audit closes --issue spoke-project#abc4 --json
+kata audit closes --session 00000000-0000-4000-8000-000000000001 --agent
+```
+
+Use `--issue` to find the sessions that closed an issue. A qualified ref
+selects its project. Use `--session` with the exact recorded session ID to
+find the issues it closed in every project you can access. If two agents used
+the same ID, both appear in the results. Check `agent` to tell them apart.
+Both filters require daemon API `0.158.0` or newer and combine with the
+other audit filters. Use `--actor` to filter by who closed the issue.
+
+When the close [recorded a session](configuration.md#closing-session-transcripts),
+the JSON row includes `transcript` with `agent`, `session_id`, and an optional
+`url`. The `--agent` row prints those fields directly. Kata reads only the
+stored details and never fetches the chat. If the recorded transcript fails
+validation, the close still appears without session details and cannot match
+`--session`.
+
+After an issue moves to another project, `--issue` returns its closes from
+every project it has been in that you can access. You can pass its new ref or
+its old one. `--session` also finds closes from before a move. When an issue
+now belongs to a project other than the selected one, its row shows
+`project#short_id` so you can use it with `kata show` or `--issue`.
+
+`--session` also lists closes in archived projects. `kata show` and `--issue`
+can't open those refs until you run `kata projects restore <project>`.
 
 In `--agent` output, pass an `actor_filter` from an audit row to `--actor`.
 Digest rows contain `actor_filters` as a JSON array encoded as an agent field;

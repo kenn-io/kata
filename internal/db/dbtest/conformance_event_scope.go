@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest/adoption"
+	"go.kenn.io/kata/internal/db/dbtest/eventwindow"
 )
 
 // RunArchivedFederationPinExport ensures the live-only export filter still
@@ -384,6 +385,8 @@ func RunEventReleaseExposure(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []int64{subject.ID, peer.ID, relayed.ID}, db.ExposedIssues(window),
 		"a digest window registers the issues it names and nothing moved out of reach")
+
+	eventwindow.CheckSelection(scoped(), t, store, visibleProject.ID, subject)
 
 	ui, ok := store.(db.UIStore)
 	require.True(t, ok, "native storage must implement coherent UI snapshots")
