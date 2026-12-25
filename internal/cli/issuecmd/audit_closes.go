@@ -67,14 +67,16 @@ and optional URL. Use --json to read them as a transcript object.`,
 					return err
 				}
 			}
-			var project string
+			project := cli.Flags.Project
 			if issue != "" {
 				parsed, err := shortid.Parse(issue)
 				if err != nil {
 					return cli.RefError(err)
 				}
-				// Only an explicit qualifier overrides workspace alias resolution.
-				project = parsed.Project
+				// Only an explicit qualifier overrides --project or workspace alias resolution.
+				if parsed.Project != "" {
+					project = parsed.Project
+				}
 			}
 			pid, _, err := cli.ResolveProjectIDAndNameForRef(a, start, project, false)
 			if err != nil {

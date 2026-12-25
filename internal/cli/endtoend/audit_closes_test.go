@@ -76,6 +76,21 @@ func TestAuditCloses_BareIssueFollowsRenamedWorkspaceAlias(t *testing.T) {
 	assert.Equal(t, "current-project", cfg.Project.Name)
 }
 
+func TestAuditCloses_HonorsProjectFlag(t *testing.T) {
+	env, dir, _, _ := realdaemon.SetupWorkspaceWithIssue(t, "workspace issue")
+	other, err := env.DB.CreateProject(t.Context(), "hub-project")
+	require.NoError(t, err)
+	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: other.ID, Title: "other issue", Author: "tester"})
+	require.NoError(t, err)
+	_, _, _, err = env.DB.CloseIssueWithEvents(t.Context(), issue.ID, "done", "tester", "Other project close", nil)
+	require.NoError(t, err)
+
+	for _, selector := range [][]string{nil, {"--issue", issue.ShortID}} {
+		args := append([]string{"audit", "closes", "--project", "hub-project", "--json"}, selector...)
+		assert.Contains(t, realdaemon.RunCLI(t, env, dir, args...), "Other project close")
+	}
+}
+
 func TestAuditCloses_TranscriptFilters(t *testing.T) {
 	env, dir, pid, first := realdaemon.SetupWorkspaceWithIssue(t, "first issue")
 	second := realdaemon.CreateIssue(t, env, pid, "second issue")
