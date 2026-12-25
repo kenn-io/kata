@@ -189,9 +189,6 @@ type ImportItem struct {
 	Comments               []ImportComment
 	Links                  []ImportLink
 	LinkTypesAuthoritative map[string]bool
-	// BlockedBy lists the source IDs of the issues this one waits for. Nil
-	// means the importer did not report them. See SetBeadsBlockers.
-	BlockedBy []string `json:"-"`
 }
 
 // ImportComment is one normalized comment attached to an ImportItem. ExternalID

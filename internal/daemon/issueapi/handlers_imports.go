@@ -69,9 +69,6 @@ func registerImportsHandlers(humaAPI huma.API, cfg httpd.Config) {
 			}
 			items = append(items, item)
 		}
-		if in.Body.Source == "beads" {
-			db.SetBeadsBlockers(items)
-		}
 		params := db.ImportBatchParams{
 			ProjectID: in.ProjectID, Source: in.Body.Source, Actor: actor, Items: items,
 			SourceOwnsContent:            true,
@@ -197,9 +194,8 @@ type importClaimItemState struct {
 	mapped        bool
 	sourceNewer   bool
 	sourceCurrent bool
-	needsClaim    bool // the import would edit the issue itself
-	// recordedBlockers comes from the previous import, nil if none were recorded.
-	recordedBlockers []string
+	needsClaim    bool               // the import would edit the issue itself
+	recorded      *db.SourceSnapshot // from the previous import
 }
 
 func importItemFederatedClaimState(
@@ -227,13 +223,8 @@ func importItemFederatedClaimState(
 	}
 	incoming := db.SnapshotImport(params, item)
 	sourceNewer := db.ImportSourceNewer(mapping, issue, item, incoming)
-	var recordedBlockers []string
-	if mapping.SourceSnapshot != nil {
-		recordedBlockers = mapping.SourceSnapshot.BlockedBy
-	}
 	return importClaimItemState{
-		recordedBlockers: recordedBlockers,
-
+		recorded:      mapping.SourceSnapshot,
 		item:          item,
 		sourceCurrent: db.ImportSourceCurrent(mapping.SourceUpdatedAt, item.UpdatedAt),
 		issue:         issue,
@@ -293,7 +284,7 @@ func importItemLinkClaimPeers(
 		if source == "beads" && state.mapped && importLink.Type == "blocks" {
 			waiting, ok := states[importLink.TargetExternalID]
 			created := ok && !waiting.mapped
-			if !created && !db.ImportAddsBlock(item.ExternalID, state.sourceNewer, waiting.recordedBlockers, waiting.sourceNewer || waiting.sourceCurrent) {
+			if !created && !state.recorded.AddsBlock(importLink.TargetExternalID, state.sourceNewer, state.sourceCurrent) {
 				continue
 			}
 		} else if unchanged {

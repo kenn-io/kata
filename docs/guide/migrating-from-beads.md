@@ -186,6 +186,11 @@ A blocking link you remove in Kata stays removed even when the issues change in
 Beads. It returns only if an import sees the dependency gone from Beads and a
 later one sees it added again.
 
+Always import from an up-to-date copy of the Beads project. An import from an
+outdated copy can bring back a dependency you dropped in Beads or a blocking
+link you removed in Kata, or delay a new dependency until you import a current
+copy.
+
 A re-import adds a new blocking dependency even if nothing else changed. It can
 miss other dependency changes, because Beads doesn't update an issue's timestamp
 for them. To apply one, edit an issue's description in Beads and import again:
@@ -195,7 +200,7 @@ for them. To apply one, edit an issue's description in Beads and import again:
 - **You changed a dependency of another type:** edit the issue that has the
   dependency.
 
-If you imported the project with a Kata version that didn't record blockers
+If you imported the project with a Kata version that didn't record dependencies
 (0.28.0 or earlier), the first import after you upgrade records them. That run
 adds a blocking dependency between two issues you already imported only if the
 blocking issue changed in Beads. Later runs don't add the ones it skipped. Add

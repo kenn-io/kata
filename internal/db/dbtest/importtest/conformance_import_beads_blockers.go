@@ -25,7 +25,6 @@ func checkBeadsReimportBlockers(t *testing.T, d db.Storage) error {
 		}}
 		importAgain := func() int {
 			t.Helper()
-			db.SetBeadsBlockers(batch.Items)
 			result, _, err := d.ImportBatch(ctx, batch)
 			require.NoError(t, err)
 			return result.Links
@@ -78,12 +77,43 @@ func checkBeadsReimportBlockers(t *testing.T, d db.Storage) error {
 			batch.Items[waiting].UpdatedAt = ts.Add(change)
 			alone := batch
 			alone.Items = []db.ImportItem{batch.Items[waiting]}
-			db.SetBeadsBlockers(alone.Items)
 			result, _, err := d.ImportBatch(ctx, alone)
 			require.NoError(t, err)
 			assert.Zero(t, result.Links)
 			assert.Zero(t, importAgain(), "changed by %s", change)
 		}
+	})
+	t.Run("blocker imported alone", func(t *testing.T) {
+		batch, importAgain, link := setup(t, "blocker-alone")
+		importBlocker := func(links []db.ImportLink) int {
+			batch.Items[blocker].Links = links
+			alone := batch
+			alone.Items = []db.ImportItem{batch.Items[blocker]}
+			result, _, err := d.ImportBatch(ctx, alone)
+			require.NoError(t, err)
+			return result.Links
+		}
+		assert.Zero(t, importAgain())
+		assert.Equal(t, 1, importBlocker(blocks), "adds the dependency")
+		require.NoError(t, d.DeleteLinkByID(ctx, link().ID))
+		assert.Zero(t, importAgain(), "full import after the link was removed")
+		batch.Items[blocker].UpdatedAt = ts.Add(time.Hour)
+		assert.Zero(t, importBlocker(blocks), "blocking issue changed")
+		assert.Zero(t, importAgain())
+	})
+	t.Run("blocker imported alone drops the dependency", func(t *testing.T) {
+		batch, importAgain, link := setup(t, "blocker-drops")
+		batch.Items[blocker].Links = blocks
+		assert.Equal(t, 1, importAgain())
+		batch.Items[blocker].UpdatedAt = ts.Add(time.Hour)
+		batch.Items[blocker].Links = nil
+		alone := batch
+		alone.Items = []db.ImportItem{batch.Items[blocker]}
+		_, _, err := d.ImportBatch(ctx, alone)
+		require.NoError(t, err)
+		batch.Items[blocker].Links = blocks
+		assert.Equal(t, 1, importAgain(), "added again")
+		link()
 	})
 	t.Run("new waiting issue", func(t *testing.T) {
 		batch, importAgain, _ := setup(t, "new")
@@ -92,35 +122,85 @@ func checkBeadsReimportBlockers(t *testing.T, d db.Storage) error {
 		roof := batch.Items[waiting]
 		roof.ExternalID, roof.Title = "roof", "Roof"
 		batch.Items = append(batch.Items, roof)
-		db.SetBeadsBlockers(batch.Items)
 		result, _, err := d.ImportBatch(ctx, batch)
 		require.NoError(t, err)
 		assert.Equal(t, 1, result.Links)
 	})
-	t.Run("no recorded blockers", func(t *testing.T) {
-		batch, importAgain, link := setup(t, "upgrade")
-		batch.Items[blocker].Links = blocks
-		// Earlier versions did not record blockers.
-		_, _, err := d.ImportBatch(ctx, batch)
-		require.NoError(t, err)
-		require.NoError(t, d.DeleteLinkByID(ctx, link().ID))
+	// Versions up to 0.28.0 saved no blocks list, so the first import cannot tell
+	// a removed link from a new dependency.
+	for _, first := range []string{"full", "waiting issue only"} {
+		t.Run("upgrade then "+first+" import", func(t *testing.T) {
+			batch, importAgain, link := setup(t, "upgrade-"+first)
+			batch.Items[blocker].Links = blocks
+			assert.Equal(t, 1, importAgain())
+			require.NoError(t, d.DeleteLinkByID(ctx, link().ID))
+			for _, item := range batch.Items {
+				mapping, err := d.ImportMappingBySource(ctx, batch.ProjectID, "beads", "issue", item.ExternalID)
+				require.NoError(t, err)
+				mapping.SourceSnapshot.Blocks = nil
+				mapping, err = d.UpsertImportMapping(ctx, db.ImportMappingParams{
+					Source: "beads", ExternalID: item.ExternalID, ObjectType: "issue", ProjectID: batch.ProjectID,
+					IssueID: mapping.IssueID, SourceUpdatedAt: mapping.SourceUpdatedAt, SourceSnapshot: mapping.SourceSnapshot,
+				})
+				require.NoError(t, err)
+				require.Nil(t, mapping.SourceSnapshot.Blocks)
+			}
+			batch.Items[waiting].UpdatedAt = ts.Add(time.Hour)
+			if first != "full" {
+				alone := batch
+				alone.Items = []db.ImportItem{batch.Items[waiting]}
+				_, _, err := d.ImportBatch(ctx, alone)
+				require.NoError(t, err)
+			}
+			assert.Zero(t, importAgain())
+			batch.Items[blocker].UpdatedAt = ts.Add(time.Hour)
+			assert.Zero(t, importAgain(), "the full import recorded the dependency")
+		})
+	}
+	// Kata records a dependency on the blocker, so it can't tell that the waiting
+	// issue's copy is outdated. Its dependencies count, but nothing else does.
+	t.Run("outdated waiting issue", func(t *testing.T) {
+		batch, importAgain, link := setup(t, "outdated-waiting")
 		batch.Items[waiting].UpdatedAt = ts.Add(time.Hour)
 		assert.Zero(t, importAgain())
-		batch.Items[blocker].UpdatedAt = ts.Add(time.Hour)
-		assert.Zero(t, importAgain(), "the first import recorded the blocker")
-	})
-	t.Run("outdated copies", func(t *testing.T) {
-		batch, importAgain, link := setup(t, "outdated")
-		batch.Items[blocker].UpdatedAt = ts.Add(time.Hour)
-		batch.Items[waiting].UpdatedAt = ts.Add(time.Hour)
-		assert.Zero(t, importAgain())
+
 		batch.Items[blocker].Links = blocks
 		batch.Items[waiting].UpdatedAt = ts
-		assert.Zero(t, importAgain(), "waiting issue is outdated")
+		batch.Items[waiting].Title = "Outdated title"
+		assert.Equal(t, 1, importAgain(), "a dropped dependency comes back")
+		issue, err := d.IssueByID(ctx, link().ToIssueID)
+		require.NoError(t, err)
+		assert.Equal(t, "Walls", issue.Title)
+
+		batch.Items[blocker].Links = nil
+		assert.Zero(t, importAgain())
+		require.NoError(t, d.DeleteLinkByID(ctx, link().ID))
+		batch.Items[blocker].Links = blocks
+		assert.Equal(t, 1, importAgain(), "a removed link comes back")
+	})
+	// An outdated copy of the blocker changes no links, so a new dependency waits
+	// for a current copy.
+	t.Run("outdated blocker", func(t *testing.T) {
+		batch, importAgain, link := setup(t, "outdated-blocker")
+		batch.Items[blocker].UpdatedAt = ts.Add(time.Hour)
+		assert.Zero(t, importAgain())
+
+		batch.Items[blocker].Links = blocks
 		batch.Items[blocker].UpdatedAt = ts
-		batch.Items[waiting].UpdatedAt = ts.Add(time.Hour)
-		assert.Equal(t, 1, importAgain(), "only the blocking issue is outdated")
-		link()
+		batch.Items[blocker].Title = "Outdated title"
+		assert.Zero(t, importAgain())
+		batch.Items[blocker].UpdatedAt = ts.Add(time.Hour)
+		batch.Items[blocker].Title = "Foundation"
+		assert.Equal(t, 1, importAgain())
+
+		batch.Items[blocker].Links = nil
+		batch.Items[blocker].UpdatedAt = ts
+		batch.Items[blocker].Title = "Outdated title"
+		batch.Items[waiting].Links = []db.ImportLink{{Type: "parent", TargetExternalID: "foundation"}}
+		assert.Zero(t, importAgain())
+		issue, err := d.IssueByID(ctx, link().FromIssueID)
+		require.NoError(t, err)
+		assert.Equal(t, "Foundation", issue.Title)
 	})
 	return nil
 }

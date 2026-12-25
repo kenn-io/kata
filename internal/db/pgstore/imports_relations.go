@@ -403,7 +403,7 @@ func (s *Store) addImportLinks(
 				peer = &importIssueState{}
 			}
 			if importLink.Type == "blocks" {
-				if !peer.created && !db.ImportAddsBlock(item.ExternalID, state.sourceNewer, peer.recordedBlockers, peer.sourceNewer || peer.sourceCurrent) {
+				if !peer.created && !state.recorded.AddsBlock(importLink.TargetExternalID, state.sourceNewer, state.sourceCurrent) {
 					continue
 				}
 			} else if !state.sourceNewer && !peer.prunedBlocks[issue.ID] {

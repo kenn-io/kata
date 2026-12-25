@@ -984,10 +984,15 @@ func TestImportEndpoint_FederatedKeptRelationNeedsNoPeerClaim(t *testing.T) {
 // Beads can add a dependency without changing either issue's version. The link
 // still changes both issues, so a claim on either one stops the import.
 func TestImportEndpoint_FederatedBeadsDependencyOnlyClaim(t *testing.T) {
-	for _, tc := range []struct{ name, claimed, waiting string }{
-		{"blocker", "base", "existing"},
-		{"waiting issue", "existing", "existing"},
-		{"blocker of a new issue", "base", "new"},
+	for _, tc := range []struct {
+		name, claimed, waiting string
+		blockerOnly            bool
+	}{
+		{"blocker", "base", "existing", false},
+		{"waiting issue", "existing", "existing", false},
+		{"blocker of a new issue", "base", "new", false},
+		{"blocker imported alone", "base", "existing", true},
+		{"waiting issue left out", "existing", "existing", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := t.Context()
@@ -1006,6 +1011,9 @@ func TestImportEndpoint_FederatedBeadsDependencyOnlyClaim(t *testing.T) {
 			base["links"] = []map[string]string{{"type": "blocks", "target_external_id": tc.waiting}}
 			if tc.waiting == "new" {
 				items = append(items, daemontest.ImportEndpointItem(map[string]any{"external_id": "new"}))
+			}
+			if tc.blockerOnly {
+				items = items[:1]
 			}
 			body := map[string]any{"actor": "importer", "source": "beads", "items": items}
 			resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ImportEndpointPath(pid), body, nil)

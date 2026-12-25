@@ -33,7 +33,7 @@ var Scenarios = []dbtest.Scenario{
 	dbtest.Check("external import edge cases", checkExternalImportEdgeCases, "CommentsByIssue", "CreateLink", "CreateProject", "EditIssue", "ImportBatch", "ImportMappingBySource", "IssueByID", "LinkByEndpoints", "LinkByID", "UpsertFederationBinding"),
 	dbtest.Check("beads reimport", checkBeadsReimport, "CreateProject", "ImportBatch", "ImportMappingBySource", "CreateLink", "LinkByEndpoints", "DeleteLinkByID", "LinkByID", "ParentOf"),
 	dbtest.Check("external import parent cycle", checkImportParentCycle, "CreateLink", "CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "LinkByEndpoints", "LinkByID", "MaxEventID"),
-	dbtest.Check("beads reimport blockers", checkBeadsReimportBlockers, "CreateProject", "ImportBatch", "ImportMappingBySource", "LinkByEndpoints", "DeleteLinkByID"),
+	dbtest.Check("beads reimport blockers", checkBeadsReimportBlockers, "CreateProject", "ImportBatch", "ImportMappingBySource", "LinkByEndpoints", "DeleteLinkByID", "IssueByID", "UpsertImportMapping"),
 	dbtest.Check("external import parent swap", checkImportParentSwap, "CreateProject", "ImportBatch", "ImportMappingBySource", "LinkByEndpoints"),
 	dbtest.Check("external import comment timestamp precision", checkImportCommentTimestampPrecision, "CommentsByIssue", "CreateProject", "EventsAfter", "ImportBatch", "ImportMappingBySource"),
 	dbtest.Check("external import assignment expiry", checkExternalImportAssignmentExpiry, "ClaimOwner", "CreateProject", "EventsAfter", "ExpireAssignments", "ImportBatch", "ImportMappingBySource", "IssueByID"),
