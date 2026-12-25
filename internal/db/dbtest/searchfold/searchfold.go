@@ -13,9 +13,9 @@ import (
 
 // Run checks kit's matching examples against the board text box, the task
 // pickers, and (when checkFTS is true) full-text search, and checks that
-// full-width digits match inside unspaced text in full-text search. partWords
-// holds the queries whose match lies inside a word, which full-text search
-// doesn't find.
+// full-width digits match only whole words while still matching inside
+// unspaced script words. partWords holds the queries whose match lies inside a
+// word, which full-text search doesn't find.
 func Run(t *testing.T, open func(*testing.T) db.Storage, checkFTS bool, partWords map[string]bool) {
 	t.Helper()
 	store := open(t)
@@ -87,14 +87,35 @@ func Run(t *testing.T, open func(*testing.T) db.Storage, checkFTS bool, partWord
 		}
 	}
 
-	// Full-width digits match inside unspaced text.
+	// Full-width digits match whole words only (including matched-in flags),
+	// while digits attached to unspaced script text still match inside it.
 	project, err := store.CreateProject(ctx, "fullwidth-digits")
 	require.NoError(t, err)
+	for _, spec := range []struct{ title, body string }{
+		{"x2024z", ""},
+		{"x２０２４z", ""},
+	} {
+		_, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+			ProjectID: project.ID, Title: spec.title, Body: spec.body, Author: "user-a",
+		})
+		require.NoError(t, err)
+	}
+	bodyOnly, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: project.ID, Title: "x2024z", Body: "release 2024", Author: "user-a",
+	})
+	require.NoError(t, err)
+	for _, query := range []string{"２０２４", "2024 ２０２４"} {
+		hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query})
+		require.NoError(t, err, "query %q", query)
+		require.Len(t, hits, 1, "query %q", query)
+		require.Equal(t, bodyOnly.UID, hits[0].Issue.UID, "query %q", query)
+		require.Equal(t, []string{"body"}, hits[0].MatchedIn, "query %q", query)
+	}
 	unspaced, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
 		ProjectID: project.ID, Title: "订单１２３４５６号", Author: "user-a",
 	})
 	require.NoError(t, err)
-	hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: "１２３"})
+	hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: "订单１２３"})
 	require.NoError(t, err)
 	require.Len(t, hits, 1)
 	require.Equal(t, unspaced.UID, hits[0].Issue.UID)
