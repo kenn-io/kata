@@ -353,6 +353,12 @@ describe('AppShell', () => {
       await screen.findByText('Added New Müller card to Open.')
     })
 
+    test('keeps letters search treats as different apart for a new card', async () => {
+      const { open } = await addFilteredCard({ text: 'и' }, 'Зайка')
+
+      await within(open()).findByText('Added Зайка, but the current filters hide it.')
+    })
+
     test('says a card added under a label filter is hidden, and clears the filters', async () => {
       const { open, onNavigate } = await addFilteredCard({ label: ['bug'] }, 'Unlabelled card')
 

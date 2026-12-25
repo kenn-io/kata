@@ -332,7 +332,8 @@ describe('CredentialAudit', () => {
 
   it('filters a short credential list and says when none match', async () => {
     const muller: TokenOut = { ...tokens[2]!, id: 10, name: 'Müller worker', actor: 'agent-b' }
-    render(CredentialAudit, { props: auditProps({ tokens: [...tokens, muller] }) })
+    const hare: TokenOut = { ...muller, id: 11, name: 'Зайка worker', actor: 'agent-c' }
+    render(CredentialAudit, { props: auditProps({ tokens: [...tokens, muller, hare] }) })
 
     expect(screen.getByRole('group', { name: 'Credential filters' })).not.toBeNull()
     await fireEvent.click(screen.getByRole('combobox', { name: 'Credential state: Any state' }))
@@ -357,6 +358,10 @@ describe('CredentialAudit', () => {
     })
     expect(screen.getByText('Müller worker')).not.toBeNull()
     expect(screen.queryByText('<script>alert(1)</script>')).toBeNull()
+    await fireEvent.input(screen.getByRole('searchbox', { name: 'Search credentials' }), {
+      target: { value: 'и' },
+    })
+    expect(screen.queryByText('Зайка worker')).toBeNull()
   })
 
   it('refreshes, and shows loading, empty, and error states', async () => {
