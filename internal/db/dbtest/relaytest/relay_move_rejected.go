@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -77,9 +76,9 @@ func RunRelayRejectsIssueMoves(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	move := dbtest.NewRemoteEvent(t, source, &issue.UID, "issue.moved", "personal-member", downstream,
 		time.Now().UTC().UnixMilli()+1000, jsontext.Value(rawMove))
-	body, err := feddb.EncodeRelaySourceEvent(move)
+	body, err := db.EncodeRelaySourceEvent(move)
 	require.NoError(t, err)
-	envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{
+	envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{
 		Version: db.RelayProtocolVersion, BindingUID: child.Enrollment.RelayBindingUID,
 		ProjectUID: source.UID, AuthorityUID: root, SenderInstanceUID: downstream,
 		ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: 1,

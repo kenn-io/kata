@@ -12,7 +12,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func TestExportStopsAfterCancellation(t *testing.T) {
@@ -27,7 +26,7 @@ func TestExportStopsAfterCancellation(t *testing.T) {
 			const authority = "01HZNQ7VFPK1XGD8R5MABCD4EY"
 			const source = "01HZNQ7VFPK1XGD8R5MABCD4EX"
 			hash := strings.Repeat("a", 64)
-			envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: binding, ProjectUID: p.UID, AuthorityUID: authority, SenderInstanceUID: authority, ReceiverInstanceUID: source, Epoch: 1, Sequence: 1, Stream: db.RelayStreamEvent, Path: []string{authority}, SourceUID: source, SourceHash: hash, Body: []byte("{}")})
+			envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: binding, ProjectUID: p.UID, AuthorityUID: authority, SenderInstanceUID: authority, ReceiverInstanceUID: source, Epoch: 1, Sequence: 1, Stream: db.RelayStreamEvent, Path: []string{authority}, SourceUID: source, SourceHash: hash, Body: []byte("{}")})
 			require.NoError(t, err)
 			raw, err := json.Marshal(envelope)
 			require.NoError(t, err)

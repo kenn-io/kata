@@ -70,7 +70,7 @@ func (a CronSQL) DefinitionVersions(ctx context.Context, in CronVersionList, job
 	// event-log scan outside the selected project's cron events is needed.
 	// The one-row derived table yields the optional winner even without
 	// events, and the events even without a row.
-	query := `SELECT w.winner,e.uid,COALESCE(e.type,''),COALESCE(e.actor,''),COALESCE(e.origin_instance_uid,''),COALESCE(e.hlc_physical_ms,0),COALESCE(e.hlc_counter,0),COALESCE(e.payload,'{}') FROM (SELECT (SELECT d.definition_event_uid FROM ` + CronTable(job) + ` d WHERE d.project_id=$1 AND d.uid=$2) AS winner) w LEFT JOIN events e ON e.project_id=$1 AND e.type LIKE 'cron.%' AND e.type IN ($3,$4,$5,$6,$7) AND ` + payloadUID + `=$2`
+	query := `SELECT w.winner,e.uid,COALESCE(e.type,''),COALESCE(e.actor,''),COALESCE(e.origin_instance_uid,''),COALESCE(e.hlc_physical_ms,0),COALESCE(e.hlc_counter,0),COALESCE(e.payload,'{}') FROM (SELECT (SELECT d.definition_event_uid FROM ` + cronTable(job) + ` d WHERE d.project_id=$1 AND d.uid=$2) AS winner) w LEFT JOIN events e ON e.project_id=$1 AND e.type LIKE 'cron.%' AND e.type IN ($3,$4,$5,$6,$7) AND ` + payloadUID + `=$2`
 	rows, err := a.Query.QueryContext(ctx, query, in.ProjectID, in.UID, prefix+"created", prefix+"updated", prefix+"deleted", prefix+"restored", prefix+"snapshot")
 	if err != nil {
 		return CronVersionPage{}, err
@@ -131,7 +131,7 @@ func cronVersionCandidates(events []FoldEvent, winner string) ([]CronDefinitionV
 			continue
 		}
 		snapshot := strings.HasSuffix(event.Type, ".snapshot")
-		next := candidate{version: CronDefinitionVersion{EventUID: value.DefinitionEventUID, Operation: event.Type[strings.LastIndex(event.Type, ".")+1:], Actor: &event.Actor, DefinitionHLC: value.DefinitionHLC, Name: value.Name, Definition: in.Definition.Clone(), UpdatedAt: value.UpdatedAt, DeletedAt: value.DeletedAt, Current: value.DefinitionEventUID == winner}, clock: CronDefinitionClock(value), envelope: ClockOf(event)}
+		next := candidate{version: CronDefinitionVersion{EventUID: value.DefinitionEventUID, Operation: event.Type[strings.LastIndex(event.Type, ".")+1:], Actor: &event.Actor, DefinitionHLC: value.DefinitionHLC, Name: value.Name, Definition: in.Definition.Clone(), UpdatedAt: value.UpdatedAt, DeletedAt: value.DeletedAt, Current: value.DefinitionEventUID == winner}, clock: cronDefinitionClock(value), envelope: ClockOf(event)}
 		if snapshot {
 			next.version.Operation = "baseline"
 			next.version.Actor = nil

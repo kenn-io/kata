@@ -173,6 +173,31 @@ func TestPlanDueNotificationAfterAReplacedReminder(t *testing.T) {
 	}
 }
 
+// A newer imported copy in which a reply took the reminder's slot leaves the
+// reminder unread.
+func TestPlanDueNotificationAfterAnImportedReply(t *testing.T) {
+	now := time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC)
+	key := notification.MetadataKey("worker-a")
+	value := `{"from":"system","message":"Scheduled date reached: 2026-09-16"}`
+	reply, err := notification.LinkValue(notification.Identity{Actor: "bob"}, "original", "reply")
+	require.NoError(t, err)
+	deltas, err := RepeatedSnapshotDeltas("bob", jsontext.Value(`{}`), jsontext.Value(
+		`{"metadata":{"scheduled_on":"2026-09-16","`+key+`":`+string(reply)+`}}`), nil)
+	require.NoError(t, err)
+	require.Len(t, deltas, 1)
+	history := []Event{
+		notificationChange(key, 1, 10, SystemActor, "null", value),
+		{Type: deltas[0].Type, Payload: string(deltas[0].Payload)},
+		notificationChange(key, 3, 30, "worker-a", string(reply), "null"),
+	}
+	patch, err := PlanDueNotification(
+		json.RawMessage(`{"scheduled_on":"2026-09-16"}`),
+		"worker-a", "coordinator", now, "UTC", "UTC", history, Unblocked{},
+	)
+	require.NoError(t, err)
+	assert.JSONEq(t, value, string(patch[key]))
+}
+
 func TestPlanDueNotificationTreatsWrittenAndClearedValuesAsDelivered(t *testing.T) {
 	now := time.Date(2026, 9, 16, 10, 0, 0, 0, time.UTC)
 	key := notification.MetadataKey("worker-a")

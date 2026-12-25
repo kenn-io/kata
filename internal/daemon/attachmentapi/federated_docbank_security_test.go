@@ -20,7 +20,6 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/docbank/docbanktest"
 	"go.kenn.io/kata/internal/testenv"
@@ -98,7 +97,7 @@ func TestFederatedDocbankContentRejectsRelayLocalOrigin(t *testing.T) {
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, endpoint, nil)
 	require.NoError(t, err)
 	request.Header.Set("Authorization", "Bearer "+grant.Token)
-	request.Header.Set(feddb.EventFeaturesHeader, feddb.SupportedEventFeatures)
+	request.Header.Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
 	response, err := env.HTTP.Do(request)
 	require.NoError(t, err)
 	defer func() { _ = response.Body.Close() }()

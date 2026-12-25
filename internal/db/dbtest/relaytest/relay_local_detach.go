@@ -6,7 +6,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // RunRelayLocalDetach exercises detaching a relay replica whose upstream hub
@@ -16,7 +15,7 @@ func RunRelayLocalDetach(t *testing.T, store db.Storage) {
 	t.Run("discards undeliverable hop state", func(t *testing.T) {
 		ctx := t.Context()
 		project, config, _, _, child, _ := prepareRevokedRelayOutbox(t, store, "local-detach")
-		revoker, ok := store.(feddb.RelaySelfRevoker)
+		revoker, ok := store.(db.RelaySelfRevoker)
 		require.True(t, ok)
 		require.NoError(t, revoker.RevokeOwnRelayEnrollment(ctx, child.Token, project.ID, child.Enrollment.SpokeInstanceUID))
 		require.Empty(t, dbtest.RelayStateForBinding(t, store, child.Enrollment.RelayBindingUID), "self-revocation removes the downstream grant's rows")
@@ -29,7 +28,7 @@ func RunRelayLocalDetach(t *testing.T, store db.Storage) {
 		require.ErrorIs(t, err, db.ErrFederationResetBlockedByPendingPush, "an ordinary leave still waits for delivery")
 		require.NotEmpty(t, dbtest.RelayStateForBinding(t, store, config.BindingUID))
 
-		detacher, ok := store.(feddb.RelayLocalDetacher)
+		detacher, ok := store.(db.RelayLocalDetacher)
 		require.True(t, ok)
 		result, err := detacher.DetachRelayReplicaLocally(ctx, project.ID)
 		require.NoError(t, err)
@@ -54,7 +53,7 @@ func RunRelayLocalDetach(t *testing.T, store db.Storage) {
 		project, config, _, _, _, _ := prepareRevokedRelayOutbox(t, store, "local-detach-downstream")
 		before := dbtest.RelayStateForBinding(t, store, config.BindingUID)
 		require.NotEmpty(t, before)
-		detacher, ok := store.(feddb.RelayLocalDetacher)
+		detacher, ok := store.(db.RelayLocalDetacher)
 		require.True(t, ok)
 		_, err := detacher.DetachRelayReplicaLocally(ctx, project.ID)
 		require.ErrorIs(t, err, db.ErrFederationResetBlockedByDownstream)

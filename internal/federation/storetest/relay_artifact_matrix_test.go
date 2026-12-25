@@ -18,7 +18,6 @@ import (
 
 	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/federation/federationtest"
@@ -50,7 +49,7 @@ func TestEmbeddingArtifactRelayReuseBackendMatrix(t *testing.T) {
 					federationtest.EnrollRelayMatrixReplica(t, root, second, "second-alias", true)
 					federationtest.EnrollRelayMatrixReplica(t, personal, leaf, "leaf-alias", false)
 					federationtest.EnrollRelayMatrixReplica(t, personal, secondLeaf, "second-leaf-alias", false)
-					issue, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: "Received complete manifest chunks", Body: strings.Repeat("界", 2500), Author: "assistant"})
+					issue, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: "Received complete manifest chunks", Body: strings.Repeat("界", 2500), Author: "assistant"})
 					require.NoError(t, err)
 					nodes := []*federationtest.RelayMatrixNode{root, personal, second, leaf, secondLeaf}
 					for _, node := range nodes[1:] {

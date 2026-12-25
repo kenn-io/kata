@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func TestRelayReceiptRevisionClientPreflight(t *testing.T) {
@@ -19,7 +18,7 @@ func TestRelayReceiptRevisionClientPreflight(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodGet {
 					if capable {
-						w.Header().Set(feddb.EventFeaturesHeader, "relay_receipt_revision_v1")
+						w.Header().Set(db.EventFeaturesHeader, "relay_receipt_revision_v1")
 					}
 					_, _ = w.Write([]byte(`{}`))
 					return

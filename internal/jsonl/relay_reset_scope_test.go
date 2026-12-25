@@ -11,7 +11,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
@@ -49,7 +48,7 @@ func TestRelayResetMetadataScope(t *testing.T) {
 			if backend == "postgres" {
 				query = `INSERT INTO meta(key,value) VALUES($1,$2)`
 			}
-			_, err = store.ExecContext(t.Context(), query, feddb.DisplacedRelayReceiptKey(selected.UID, "00000000000000000000000006"), "displaced-receipt-canary")
+			_, err = store.ExecContext(t.Context(), query, db.DisplacedRelayReceiptKey(selected.UID, "00000000000000000000000006"), "displaced-receipt-canary")
 			require.NoError(t, err)
 			_, err = store.ExecContext(t.Context(), query, "relay_reset."+selected.UID, "selected-local-hop-canary")
 			require.NoError(t, err)
@@ -59,9 +58,9 @@ func TestRelayResetMetadataScope(t *testing.T) {
 			require.NoError(t, err)
 			_, err = store.ExecContext(t.Context(), query, "federation.pending_creation."+private.UID+".comment.private-uid", "private-pending-intent-canary")
 			require.NoError(t, err)
-			_, err = store.ExecContext(t.Context(), query, feddb.RelayResetSupersededMetadataKey(selected.UID, "00000000000000000000000016"), "selected-superseded-canary")
+			_, err = store.ExecContext(t.Context(), query, db.RelayResetSupersededMetadataKey(selected.UID, "00000000000000000000000016"), "selected-superseded-canary")
 			require.NoError(t, err)
-			_, err = store.ExecContext(t.Context(), query, feddb.RelayResetSupersededMetadataKey(private.UID, "00000000000000000000000017"), "private-superseded-canary")
+			_, err = store.ExecContext(t.Context(), query, db.RelayResetSupersededMetadataKey(private.UID, "00000000000000000000000017"), "private-superseded-canary")
 			require.NoError(t, err)
 			for _, cutover := range []bool{false, true} {
 				if cutover && backend == "postgres" {

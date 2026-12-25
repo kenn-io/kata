@@ -8,33 +8,6 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-// RelayLifecycleStore exposes the same native preflight used at destructive
-// commit. Call before external credential teardown; normal pause retains intent.
-type RelayLifecycleStore interface {
-	ValidateRelayLifecycle(context.Context, int64) error
-	ValidateFederationLeave(context.Context, int64) error
-}
-
-// RelayDisconnectFenceStore validates retained relay work and disables relay
-// writes in the same native transaction before upstream revocation.
-type RelayDisconnectFenceStore interface {
-	FenceRelayDisconnect(context.Context, int64) error
-	FenceFederationLeave(context.Context, int64) error
-}
-
-// EndedFederationLeaveFenceStore fences a leave after the provider confirms access ended.
-type EndedFederationLeaveFenceStore interface {
-	FenceEndedFederationLeave(context.Context, int64) error
-}
-
-// RelayLocalDetacher detaches a relay replica without its upstream hub. It
-// discards the binding's undeliverable outbox, inbox and cursor state, keeps
-// the project and its issues, and refuses while downstream enrollments remain
-// active with ErrFederationResetBlockedByDownstream.
-type RelayLocalDetacher interface {
-	DetachRelayReplicaLocally(context.Context, int64) (db.LeaveFederationResult, error)
-}
-
 // ValidateLifecycle rechecks durable relay intent in the transaction that
 // archives, removes or detaches a project. Those discard the hop, so the
 // upstream must hold everything the root has not accepted and every
@@ -82,7 +55,7 @@ func (p RelayResetProtocol) spokeConfig(ctx context.Context, projectID int64) (s
 	if err != nil {
 		return "", nil, err
 	}
-	if !ProjectAttributionVisible(ctx, projectUID) {
+	if !db.ProjectAttributionVisible(ctx, projectUID) {
 		return "", nil, db.ErrNotFound
 	}
 	return projectUID, binding.RelayConfig, nil

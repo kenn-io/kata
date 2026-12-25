@@ -19,7 +19,6 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -96,11 +95,11 @@ func TestCronSessionProbeClassifiesHubFailures(t *testing.T) {
 				if tc.wrongUID {
 					projectUID = "01HZNQ7VFPK1XGD8R5MABCD4EX"
 				}
-				advertised := feddb.SupportedEventFeatures
+				advertised := db.SupportedEventFeatures
 				if tc.features != "" {
 					advertised = tc.features
 				}
-				w.Header().Set(feddb.EventFeaturesHeader, advertised)
+				w.Header().Set(db.EventFeaturesHeader, advertised)
 				_, _ = fmt.Fprintf(w, `{"project_id":%d,"project_uid":%q}`, id, projectUID)
 			}))
 			t.Cleanup(hub.Close)
@@ -182,7 +181,7 @@ func TestCronSessionOfflineHubReplaysStoredObservation(t *testing.T) {
 	job, _, err := store.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Review", Actor: "worker", Definition: definition})
 	require.NoError(t, err)
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set(feddb.EventFeaturesHeader, feddb.SupportedEventFeatures)
+		w.Header().Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
 		_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, project.UID)
 	}))
 	t.Cleanup(hub.Close)

@@ -18,7 +18,6 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/pkg/federationprovider"
@@ -613,7 +612,7 @@ func TestReconcileProviderJoinsRestoredPlaceholder(t *testing.T) {
 			require.NoError(t, err)
 			parked, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "parked", Author: "worker"})
 			require.NoError(t, err)
-			_, err = store.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES(?, '1')`, feddb.FederationRetainedProjectPrefix+hubProjectUID)
+			_, err = store.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES(?, '1')`, db.FederationRetainedProjectPrefix+hubProjectUID)
 			require.NoError(t, err)
 			credentials := config.DefaultFederationCredentialStore()
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

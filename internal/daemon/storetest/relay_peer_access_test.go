@@ -18,7 +18,6 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 )
 
@@ -88,7 +87,7 @@ func TestRelayPeerAccessHTTP(t *testing.T) {
 			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, fmt.Sprintf("%s/api/v1/projects/%d/federation/relay%s", endpoint.URL, fixture.Projects[0].ID, path), nil)
 			require.NoError(t, err)
 			req.Header.Set("Authorization", "Bearer "+fixture.Grant.Token)
-			req.Header.Set(feddb.EventFeaturesHeader, feddb.SupportedEventFeatures)
+			req.Header.Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
 			if scoped {
 				req.Header.Set(daemontest.RequestProjectScopeHeader, daemontest.RequestScopeValue(t, fixture.Projects[0].UID))
 			}

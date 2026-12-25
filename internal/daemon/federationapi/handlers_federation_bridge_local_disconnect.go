@@ -10,7 +10,6 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federationcoord"
 )
 
@@ -25,7 +24,7 @@ func disconnectFederationBridgeLocally(ctx context.Context, cfg httpd.Config, na
 	credentials := cfg.FederationCredentialStore()
 	replacer, replaceOK := credentials.(config.FederationCredentialReplacer)
 	remover, removeOK := credentials.(config.FederationCredentialRemover)
-	detacher, detachOK := cfg.DB.(feddb.RelayLocalDetacher)
+	detacher, detachOK := cfg.DB.(db.RelayLocalDetacher)
 	if !replaceOK || !removeOK || !detachOK {
 		return nil, api.NewError(http.StatusServiceUnavailable, "federation_credentials_unavailable", "local bridge cleanup unavailable", "", nil)
 	}

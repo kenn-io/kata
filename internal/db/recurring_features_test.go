@@ -12,7 +12,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -39,11 +38,11 @@ func TestRecurringPayloadFeatures(t *testing.T) {
 		{"issue.created", `{"metadata":{"scheduled_on":"2026-01-15]"}}`, ""},
 		{"project.metadata_updated", `{"diff":{"cron.progress.custom":{"to":"value"}}}`, ""},
 	} {
-		features, e := feddb.PayloadRequiredFeatures(tc.kind, tc.payload)
+		features, e := db.PayloadRequiredFeatures(tc.kind, tc.payload)
 		require.NoError(t, e)
 		require.Equal(t, tc.required, features)
 		if tc.required != "" {
-			require.ErrorIs(t, feddb.RequireEventFeatures("", features), db.ErrUnsupportedEventFeatures)
+			require.ErrorIs(t, db.RequireEventFeatures("", features), db.ErrUnsupportedEventFeatures)
 		}
 	}
 }
@@ -57,7 +56,7 @@ func TestRecurringFeaturesCachePositiveProject(t *testing.T) {
 	projectUID, err := uid.New()
 	require.NoError(t, err)
 	for range 2 {
-		features, err := feddb.ProjectRequiredEventFeatures(t.Context(), database, projectUID, false)
+		features, err := db.ProjectRequiredEventFeatures(t.Context(), database, projectUID, false)
 		require.NoError(t, err)
 		require.Equal(t, db.CronEventFeature, features)
 	}
@@ -72,7 +71,7 @@ func TestProjectRequiredFeaturesSkippedRun(t *testing.T) {
 		state := &featureProbeState{skippedRun: skipped}
 		database := sql.OpenDB(featureProbeConnector{state: state})
 		t.Cleanup(func() { require.NoError(t, database.Close()) })
-		features, err := feddb.ProjectRequiredEventFeatures(t.Context(), database, projectUID, false)
+		features, err := db.ProjectRequiredEventFeatures(t.Context(), database, projectUID, false)
 		require.NoError(t, err)
 		if skipped {
 			require.Equal(t, "cron_run_skipped_v1,cron_v1", features)
@@ -174,10 +173,10 @@ func FuzzRecurringMetadataFeatures(f *testing.F) {
 		}
 		for _, field := range []string{"metadata", "diff"} {
 			payload := `{"` + field + `":{"` + encoded.String() + `":null}}`
-			features, err := feddb.PayloadRequiredFeatures("issue.metadata_updated", payload)
+			features, err := db.PayloadRequiredFeatures("issue.metadata_updated", payload)
 			require.NoError(t, err)
 			require.Equal(t, "cron_v1", features)
-			require.ErrorIs(t, feddb.RequireEventFeatures("", features), db.ErrUnsupportedEventFeatures)
+			require.ErrorIs(t, db.RequireEventFeatures("", features), db.ErrUnsupportedEventFeatures)
 		}
 	})
 }

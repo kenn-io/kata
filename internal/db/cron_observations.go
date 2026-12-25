@@ -56,8 +56,7 @@ type FoldCronRun struct {
 	ObservationHLC      CronDefinitionHLC
 }
 
-// ParseCronRunObservation decodes and checks the run in an observation event.
-func ParseCronRunObservation(e FoldEvent) (FoldCronRun, error) {
+func parseCronRunObservation(e FoldEvent) (FoldCronRun, error) {
 	if len(e.Payload) > CronObservationLimit {
 		return FoldCronRun{}, fmt.Errorf("run observation exceeds byte limit")
 	}
@@ -93,9 +92,7 @@ func ParseCronRunObservation(e FoldEvent) (FoldCronRun, error) {
 	value.ProjectID = 0
 	return FoldCronRun{CronRun: value, ProjectUID: in.ProjectUID, ObservationEventUID: winner, ObservationHLC: clock}, nil
 }
-
-// RunObservationClock is the clock of the observation that a run came from.
-func RunObservationClock(v FoldCronRun) FoldClock {
+func runObservationClock(v FoldCronRun) FoldClock {
 	return FoldClock{HLCPhysicalMS: v.ObservationHLC.PhysicalMS, HLCCounter: v.ObservationHLC.Counter, OriginInstanceUID: v.ObservationHLC.OriginInstanceUID, EventUID: v.ObservationEventUID}
 }
 
@@ -134,7 +131,7 @@ func (v *CronReplayValidator) Validate(ctx context.Context, projectID int64, eve
 		_, err = v.idx.event(projectID, e)
 		return classifyCronReferenceError(err, ErrFederationIngestValidation)
 	}
-	incoming, err := ParseCronRunObservation(e)
+	incoming, err := parseCronRunObservation(e)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrFederationIngestValidation, err)
 	}
@@ -171,7 +168,7 @@ func (v *CronReplayValidator) Validate(ctx context.Context, projectID int64, eve
 					return fmt.Errorf("%w: %w", ErrFederationIngestValidation, err)
 				}
 				previous.ProjectUID = body.ProjectUID
-				value, err := ParseCronRunObservation(previous)
+				value, err := parseCronRunObservation(previous)
 				if err != nil {
 					return fmt.Errorf("%w: %w", ErrFederationIngestValidation, err)
 				}
@@ -218,20 +215,18 @@ func (v *CronReplayValidator) Validate(ctx context.Context, projectID int64, eve
 	return nil
 }
 func (p *FoldProjection) applyCronRun(e FoldEvent) {
-	value, err := ParseCronRunObservation(e)
+	value, err := parseCronRunObservation(e)
 	if err != nil {
 		p.Warnings = append(p.Warnings, err.Error())
 		return
 	}
 	current, exists := p.CronRuns[value.UID]
-	if !exists || CompareClock(RunObservationClock(value), RunObservationClock(current)) > 0 {
+	if !exists || CompareClock(runObservationClock(value), runObservationClock(current)) > 0 {
 		p.CronRuns[value.UID] = value
 	}
 }
 
-// CronRunSnapshots returns the runs of a project as snapshot events. Each keeps
-// the provenance of its latest observation.
-func CronRunSnapshots(ctx context.Context, tx *sql.Tx, project Project) ([]CronEvent, error) {
+func cronRunSnapshots(ctx context.Context, tx *sql.Tx, project Project) ([]CronEvent, error) {
 	// A baseline must not invent newer provenance for an existing observation.
 	rows, err := tx.QueryContext(ctx, `SELECT uid,origin_instance_uid,type,hlc_physical_ms,hlc_counter,payload FROM events WHERE project_id=$1 AND type IN ('cron.run.observed','cron.run.snapshot')`, project.ID)
 	if err != nil {
@@ -284,8 +279,7 @@ func CronRunSnapshots(ctx context.Context, tx *sql.Tx, project Project) ([]CronE
 	return result, nil
 }
 
-// MaterializeCronRuns stores the runs of a folded project.
-func MaterializeCronRuns(ctx context.Context, tx *sql.Tx, projectID int64, projectUID string, p FoldProjection, validator *CronReplayValidator) error {
+func materializeCronRuns(ctx context.Context, tx *sql.Tx, projectID int64, projectUID string, p FoldProjection, validator *CronReplayValidator) error {
 	if len(p.CronRuns) == 0 {
 		return nil
 	}
@@ -356,7 +350,7 @@ func MaterializeCronRuns(ctx context.Context, tx *sql.Tx, projectID int64, proje
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE cron_runs SET status=$1,summary_json=$2,revision=$3,started_at=$4,ended_at=$5,updated_at=$6 WHERE uid=$7 AND project_id=$8`, run.Status, string(summary), run.Revision, CronTimeValue(run.StartedAt), CronTimeValue(run.EndedAt), run.UpdatedAt.UTC().Format(time.RFC3339Nano), run.UID, projectID)
+		_, err = tx.ExecContext(ctx, `UPDATE cron_runs SET status=$1,summary_json=$2,revision=$3,started_at=$4,ended_at=$5,updated_at=$6 WHERE uid=$7 AND project_id=$8`, run.Status, string(summary), run.Revision, cronTimeValue(run.StartedAt), cronTimeValue(run.EndedAt), run.UpdatedAt.UTC().Format(time.RFC3339Nano), run.UID, projectID)
 		if err != nil {
 			return err
 		}

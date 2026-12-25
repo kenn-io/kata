@@ -21,16 +21,16 @@ import (
 // stays refused.
 func AllowsRepeatedIssueSnapshot(eventType string, adoptionBaseline bool, eventFeatures string) bool {
 	return adoptionBaseline && eventType == "issue.snapshot" &&
-		RequireEventFeatures(eventFeatures, db.RepeatedAdoptionEventFeature) == nil
+		db.RequireEventFeatures(eventFeatures, db.RepeatedAdoptionEventFeature) == nil
 }
 
 // RepeatedSnapshotSQLLookups answers RepeatedSnapshotDeltas' questions from
 // the hub's tables and from the push itself. A fresh snapshot in the push
 // creates its issue and may give another issue a parent before the hub's rows
 // show either.
-func RepeatedSnapshotSQLLookups(ctx context.Context, tx federationHistoryQuery, events []db.FederationIngestEvent) *RepeatedSnapshotLookups {
+func RepeatedSnapshotSQLLookups(ctx context.Context, tx federationHistoryQuery, events []db.FederationIngestEvent) *db.RepeatedSnapshotLookups {
 	batch := map[string]struct{}{}
-	lookups := &RepeatedSnapshotLookups{}
+	lookups := &db.RepeatedSnapshotLookups{}
 	held := func(uid string) bool {
 		var found int
 		return tx.QueryRowContext(ctx, `SELECT 1 FROM issues WHERE uid=$1`, uid).Scan(&found) == nil
@@ -53,7 +53,7 @@ func RepeatedSnapshotSQLLookups(ctx context.Context, tx federationHistoryQuery, 
 		// RepeatedSnapshotDeltas accepts or refuses and then reserves.
 		fresh, checked := false, false
 		for _, link := range doc.Links {
-			key := snapshotLinkKey(issueUID, link)
+			key := db.SnapshotLinkKey(issueUID, link)
 			if key.Type != "parent" || link.ToIssueUID == "" {
 				continue
 			}
@@ -77,8 +77,8 @@ func RepeatedSnapshotSQLLookups(ctx context.Context, tx federationHistoryQuery, 
 		return err == nil, err
 	}
 	// A stored parent wins over one the push only proposes.
-	proposed := lookups.parents
-	lookups.parents = nil
+	proposed := lookups.Parents
+	lookups.Parents = nil
 	lookups.ParentOf = func(childUID string) (string, error) {
 		var parent string
 		err := tx.QueryRowContext(ctx, `SELECT to_issue_uid FROM links WHERE from_issue_uid=$1 AND type='parent' LIMIT 1`, childUID).Scan(&parent)
@@ -153,12 +153,6 @@ func RepeatedImportClock(ctx context.Context, q federationHistoryQuery, issueUID
 	return snapshot, nil
 }
 
-// ErrFederationPushAwaitsPull reports a push the hub accepted that this home
-// cannot acknowledge yet. The hub did not store some of the home's adoption
-// snapshots, and the home has no other history of those issues until a pull
-// brings the hub's. The next sync cycle pulls and then repeats the push.
-var ErrFederationPushAwaitsPull = errors.New("federation push waits for the hub's history of issues it already held")
-
 // SupersededFederationSnapshotsResult describes the snapshot rows deleted by
 // AcknowledgeSupersededFederationSnapshots. IssueUIDs holds the distinct
 // non-empty issue UIDs from the deleted rows unless FullScope is true (a
@@ -196,7 +190,7 @@ func AcknowledgeSupersededFederationSnapshots(ctx context.Context, tx *sql.Tx, p
  AND s.type='issue.snapshot'`+named+` AND NOT EXISTS (SELECT 1 FROM events r WHERE r.issue_uid=s.issue_uid
  AND r.id<>s.id AND r.type IN ('issue.created','issue.snapshot','issue.moved')) LIMIT 1`, args...).Scan(&waiting)
 		if err == nil {
-			return SupersededFederationSnapshotsResult{}, ErrFederationPushAwaitsPull
+			return SupersededFederationSnapshotsResult{}, db.ErrFederationPushAwaitsPull
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
 			return SupersededFederationSnapshotsResult{}, fmt.Errorf("check superseded federation snapshots: %w", err)

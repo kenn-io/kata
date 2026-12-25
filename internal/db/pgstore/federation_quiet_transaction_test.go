@@ -5,7 +5,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/testenv/sqlcount"
 )
@@ -25,7 +24,7 @@ func TestQuietFederationPollTransactions(t *testing.T) {
 	require.NoError(t, err)
 	var count sqlcount.Counter
 	ctx := count.Context(t.Context())
-	in := db.FederationReadParams{ProjectID: quiet.ID, Features: feddb.SupportedEventFeatures, AfterID: cursor, Limit: 100}
+	in := db.FederationReadParams{ProjectID: quiet.ID, Features: db.SupportedEventFeatures, AfterID: cursor, Limit: 100}
 	page, err := s.ReadFederation(ctx, in)
 	require.NoError(t, err)
 	require.Empty(t, page.Events)

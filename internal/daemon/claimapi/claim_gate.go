@@ -11,7 +11,6 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // Leave the local lease check and mutation time inside the CLI request budget.
@@ -271,7 +270,7 @@ func PendingPushMayMaterializeIssue(
 	if err != nil || kept {
 		return kept, err
 	}
-	id, err := feddb.PendingFederationMaterializingEventID(ctx, store, binding.ProjectID, binding.PushCursorEventID, issueUID)
+	id, err := db.PendingFederationMaterializingEventID(ctx, store, binding.ProjectID, binding.PushCursorEventID, issueUID)
 	return id > 0, err
 }
 

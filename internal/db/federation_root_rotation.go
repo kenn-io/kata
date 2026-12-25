@@ -15,9 +15,7 @@ type RootKeyTransition struct {
 	Signature     []byte     `json:"signature,omitzero"`
 }
 
-// RootTransitionBytes checks a key rotation and returns the bytes that its
-// signature covers.
-func RootTransitionBytes(pin RootKeyPin, transition RootKeyTransition) ([]byte, error) {
+func rootTransitionBytes(pin RootKeyPin, transition RootKeyTransition) ([]byte, error) {
 	if err := ValidateRootKeyPin(pin); err != nil {
 		return nil, err
 	}
@@ -34,9 +32,23 @@ func RootTransitionBytes(pin RootKeyPin, transition RootKeyTransition) ([]byte, 
 	}{Domain: "kata.root-key-transition.v1", Transition: transition})
 }
 
+// SignRootKeyTransition signs an exact replacement key with the currently pinned root key.
+func SignRootKeyTransition(pin, next RootKeyPin, private ed25519.PrivateKey) (RootKeyTransition, error) {
+	if len(private) != ed25519.PrivateKeySize || RootPublicKeyID(private.Public().(ed25519.PublicKey)) != pin.KeyID {
+		return RootKeyTransition{}, errors.New("rotation signing key does not match pinned root")
+	}
+	transition := RootKeyTransition{Version: 1, PreviousKeyID: pin.KeyID, Next: next}
+	canonical, err := rootTransitionBytes(pin, transition)
+	if err != nil {
+		return RootKeyTransition{}, err
+	}
+	transition.Signature = ed25519.Sign(private, canonical)
+	return transition, nil
+}
+
 // VerifyRootKeyTransition verifies replacement-key identity and the current root signature.
 func VerifyRootKeyTransition(pin RootKeyPin, transition RootKeyTransition) error {
-	canonical, err := RootTransitionBytes(pin, transition)
+	canonical, err := rootTransitionBytes(pin, transition)
 	if err != nil {
 		return err
 	}

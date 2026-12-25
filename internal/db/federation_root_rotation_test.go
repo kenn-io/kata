@@ -7,7 +7,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // R5: every signed transition must authorize the exact next root key. All
@@ -22,7 +21,7 @@ func FuzzRootKeyTransitionTampering(f *testing.F) {
 		pin := db.RootKeyPin{ProjectUID: "00000000000000000000000001", AuthorityUID: "00000000000000000000000002", KeyID: db.RootPublicKeyID(oldPublic), PublicKey: oldPublic}
 		next := pin
 		next.KeyID, next.PublicKey = db.RootPublicKeyID(nextPublic), nextPublic
-		transition, err := feddb.SignRootKeyTransition(pin, next, oldPrivate)
+		transition, err := db.SignRootKeyTransition(pin, next, oldPrivate)
 		require.NoError(t, err)
 		require.NoError(t, db.VerifyRootKeyTransition(pin, transition))
 		// Alter a next-key byte while keeping the replacement pin internally
@@ -41,6 +40,6 @@ func TestRootKeyTransitionRejectsOtherAuthority(t *testing.T) {
 	pin := db.RootKeyPin{ProjectUID: "00000000000000000000000001", AuthorityUID: "00000000000000000000000002", KeyID: db.RootPublicKeyID(public), PublicKey: public}
 	next := pin
 	next.AuthorityUID = "00000000000000000000000003"
-	_, err := feddb.SignRootKeyTransition(pin, next, private)
+	_, err := db.SignRootKeyTransition(pin, next, private)
 	require.Error(t, err)
 }

@@ -124,9 +124,9 @@ func TestRelayRetainedDeliveryCheck(t *testing.T) {
 	hash, err := db.RemoteEventContentHash(event)
 	require.NoError(t, err)
 	event.ContentHash = hash
-	body, err := feddb.EncodeRelaySourceEvent(event)
+	body, err := db.EncodeRelaySourceEvent(event)
 	require.NoError(t, err)
-	sealed, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: 1, BindingUID: authority.BindingUID, ProjectUID: authority.ProjectUID, AuthorityUID: authority.AuthorityUID, SenderInstanceUID: authority.SenderInstanceUID, ReceiverInstanceUID: authority.ReceiverInstanceUID, Epoch: authority.Epoch, Sequence: 7, Stream: db.RelayStreamEvent, Path: []string{origin, authority.SenderInstanceUID}, SourceUID: event.EventUID, SourceHash: hash, Body: body})
+	sealed, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: 1, BindingUID: authority.BindingUID, ProjectUID: authority.ProjectUID, AuthorityUID: authority.AuthorityUID, SenderInstanceUID: authority.SenderInstanceUID, ReceiverInstanceUID: authority.ReceiverInstanceUID, Epoch: authority.Epoch, Sequence: 7, Stream: db.RelayStreamEvent, Path: []string{origin, authority.SenderInstanceUID}, SourceUID: event.EventUID, SourceHash: hash, Body: body})
 	require.NoError(t, err)
 	raw, err := json.Marshal(sealed)
 	require.NoError(t, err)
@@ -164,7 +164,7 @@ func TestRelayRetainedDeliveryCheck(t *testing.T) {
 	// event's origin: fine as an upstream delivery, refused as outgoing.
 	foreign := sealed
 	foreign.Path = []string{"00000000000000000000000008", authority.SenderInstanceUID}
-	foreign, err = feddb.SealRelayEnvelope(foreign)
+	foreign, err = db.SealRelayEnvelope(foreign)
 	require.NoError(t, err)
 	raw, err = json.Marshal(foreign)
 	require.NoError(t, err)
@@ -177,7 +177,7 @@ func TestRelayRetainedDeliveryCheck(t *testing.T) {
 
 	receipt := check
 	receipt.Stream = db.RelayStreamReceipt
-	receiptSealed, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: 1, BindingUID: authority.BindingUID, ProjectUID: authority.ProjectUID, AuthorityUID: authority.AuthorityUID, SenderInstanceUID: authority.SenderInstanceUID, ReceiverInstanceUID: authority.ReceiverInstanceUID, Epoch: authority.Epoch, Sequence: 9, Stream: db.RelayStreamReceipt, Path: []string{origin, authority.SenderInstanceUID}, SourceUID: event.EventUID, SourceHash: hash, Body: []byte(`{"not":"an event"}`)})
+	receiptSealed, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: 1, BindingUID: authority.BindingUID, ProjectUID: authority.ProjectUID, AuthorityUID: authority.AuthorityUID, SenderInstanceUID: authority.SenderInstanceUID, ReceiverInstanceUID: authority.ReceiverInstanceUID, Epoch: authority.Epoch, Sequence: 9, Stream: db.RelayStreamReceipt, Path: []string{origin, authority.SenderInstanceUID}, SourceUID: event.EventUID, SourceHash: hash, Body: []byte(`{"not":"an event"}`)})
 	require.NoError(t, err)
 	raw, err = json.Marshal(receiptSealed)
 	require.NoError(t, err)

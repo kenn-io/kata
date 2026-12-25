@@ -10,7 +10,6 @@ import (
 
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -49,7 +48,7 @@ func TestCronSummaryIngestValidation(t *testing.T) {
 			before, err := env.DB.MaxEventID(ctx)
 			require.NoError(t, err)
 			headers := daemontest.Bearer(created.Token)
-			headers[feddb.EventFeaturesHeader] = feddb.SupportedEventFeatures
+			headers[db.EventFeaturesHeader] = db.SupportedEventFeatures
 			resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(project.ID)+"/federation/events:ingest", body,
 				headers)
 			require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(raw))

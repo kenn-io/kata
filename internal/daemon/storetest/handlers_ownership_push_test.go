@@ -25,7 +25,6 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 	"go.kenn.io/kata/internal/federation"
@@ -280,7 +279,7 @@ func TestClaim_TimedAssignmentPush(t *testing.T) {
 				acknowledged, err := store.IsFederationEventAcknowledged(ctx, project.ID, firstEarlierUID)
 				require.NoError(t, err)
 				require.True(t, acknowledged)
-				target, err := feddb.PendingFederationMaterializingEventID(ctx, store, project.ID, binding.PushCursorEventID, issue.UID)
+				target, err := db.PendingFederationMaterializingEventID(ctx, store, project.ID, binding.PushCursorEventID, issue.UID)
 				require.NoError(t, err)
 				require.Positive(t, target)
 				status, raw := claim(ctx, issue)
@@ -291,7 +290,7 @@ func TestClaim_TimedAssignmentPush(t *testing.T) {
 				require.Zero(t, claimCalls.Load())
 				current, err := store.FederationBindingByProject(ctx, project.ID)
 				require.NoError(t, err)
-				target, err := feddb.PendingFederationMaterializingEventID(ctx, store, project.ID, current.PushCursorEventID, issue.UID)
+				target, err := db.PendingFederationMaterializingEventID(ctx, store, project.ID, current.PushCursorEventID, issue.UID)
 				require.NoError(t, err)
 				require.Zero(t, target, "delivery finished before route changed")
 				hubIssue, err := hub.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)

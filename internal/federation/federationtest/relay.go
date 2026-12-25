@@ -20,7 +20,6 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -197,7 +196,7 @@ func NewRelayClaimChainWithSetup(t *testing.T, setup func(*RelayMatrixNode)) (*R
 		ProjectUID: project.UID, AuthorityUID: root.Store.InstanceUID(),
 		KeyID: db.RootPublicKeyID(public), PublicKey: public,
 	}))
-	issue, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(t.Context(), root.Signer, root.Account), db.CreateIssueParams{
+	issue, _, err := root.Store.CreateIssue(db.WithRootAttribution(t.Context(), root.Signer, root.Account), db.CreateIssueParams{
 		ProjectID: project.ID, Author: root.Account, Title: "claim target",
 	})
 	require.NoError(t, err)

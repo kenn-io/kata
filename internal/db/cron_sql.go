@@ -118,11 +118,10 @@ func scanCron(row interface{ Scan(...any) error }, extra ...any) (cronRow, error
 // Missing history stays NULL, including after federation baseline adoption.
 func cronDefinitionRead(job bool) string {
 	return "SELECT d." + strings.ReplaceAll(cronDefinitionColumns, ",", ",d.") +
-		",e.actor FROM " + CronTable(job) + " d LEFT JOIN events e ON e.uid=d.definition_event_uid AND e.project_id=d.project_id"
+		",e.actor FROM " + cronTable(job) + " d LEFT JOIN events e ON e.uid=d.definition_event_uid AND e.project_id=d.project_id"
 }
 
-// CronTable names the table of jobs or of workflows.
-func CronTable(job bool) string {
+func cronTable(job bool) string {
 	if job {
 		return "cron_jobs"
 	}
@@ -335,7 +334,7 @@ func (a CronSQL) restoredHeldWorkflows(ctx context.Context, in CronList) ([]stri
 			if err := json.Unmarshal([]byte(rs.clock), &row.DefinitionHLC); err != nil {
 				return nil, err
 			}
-			if CompareClock(CronDefinitionClock(row), CronDefinitionClock(latest.value)) >= 0 {
+			if CompareClock(cronDefinitionClock(row), cronDefinitionClock(latest.value)) >= 0 {
 				continue
 			}
 		}
@@ -496,7 +495,7 @@ func (a CronSQL) putTx(ctx context.Context, tx *sql.Tx, req cronPutRequest, extr
 	if err != nil {
 		return cronRow{}, Event{}, err
 	}
-	current, readErr := scanCron(tx.QueryRowContext(ctx, "SELECT "+cronDefinitionColumns+" FROM "+CronTable(req.job)+" WHERE uid=$1", req.id))
+	current, readErr := scanCron(tx.QueryRowContext(ctx, "SELECT "+cronDefinitionColumns+" FROM "+cronTable(req.job)+" WHERE uid=$1", req.id))
 	fresh := errors.Is(readErr, ErrNotFound)
 	if readErr != nil && !fresh {
 		return cronRow{}, Event{}, readErr
@@ -531,7 +530,7 @@ func (a CronSQL) putTx(ctx context.Context, tx *sql.Tx, req cronPutRequest, extr
 			return cronRow{}, Event{}, err
 		}
 	}
-	row, err := scanCron(tx.QueryRowContext(ctx, "SELECT "+cronDefinitionColumns+" FROM "+CronTable(req.job)+" WHERE uid=$1", req.id))
+	row, err := scanCron(tx.QueryRowContext(ctx, "SELECT "+cronDefinitionColumns+" FROM "+cronTable(req.job)+" WHERE uid=$1", req.id))
 	row.UpdatedBy = &event.Actor
 	return row, event, err
 }
@@ -675,10 +674,10 @@ func writeCronDefinitionRow(ctx context.Context, tx *sql.Tx, req cronPutRequest,
 		// A concurrent writer in another project may claim this UID after the
 		// existence check; DO NOTHING turns that into a conflict.
 		//nolint:gosec // Boolean selector returns one of two fixed table names; values are bound.
-		written, err = tx.ExecContext(ctx, "INSERT INTO "+CronTable(req.job)+`(uid,project_id,name,definition_json,definition_event_uid,definition_hlc_json,author,revision,created_at,updated_at,deleted_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(uid) DO NOTHING`, next.UID, next.ProjectID, next.Name, string(req.document), event.UID, string(clock), next.Author, next.Revision, next.CreatedAt.Format(time.RFC3339Nano), updatedAt, deletedValue)
+		written, err = tx.ExecContext(ctx, "INSERT INTO "+cronTable(req.job)+`(uid,project_id,name,definition_json,definition_event_uid,definition_hlc_json,author,revision,created_at,updated_at,deleted_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT(uid) DO NOTHING`, next.UID, next.ProjectID, next.Name, string(req.document), event.UID, string(clock), next.Author, next.Revision, next.CreatedAt.Format(time.RFC3339Nano), updatedAt, deletedValue)
 	} else {
 		//nolint:gosec // Boolean selector returns one of two fixed tables; values are bound.
-		written, err = tx.ExecContext(ctx, "UPDATE "+CronTable(req.job)+` SET name=$1,definition_json=$2,definition_event_uid=$3,definition_hlc_json=$4,revision=$5,updated_at=$6,deleted_at=$7 WHERE uid=$8 AND project_id=$9 AND definition_event_uid=$10`, next.Name, string(req.document), event.UID, string(clock), next.Revision, updatedAt, deletedValue, next.UID, next.ProjectID, req.expected)
+		written, err = tx.ExecContext(ctx, "UPDATE "+cronTable(req.job)+` SET name=$1,definition_json=$2,definition_event_uid=$3,definition_hlc_json=$4,revision=$5,updated_at=$6,deleted_at=$7 WHERE uid=$8 AND project_id=$9 AND definition_event_uid=$10`, next.Name, string(req.document), event.UID, string(clock), next.Revision, updatedAt, deletedValue, next.UID, next.ProjectID, req.expected)
 	}
 	if err != nil {
 		return err

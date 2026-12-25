@@ -7,7 +7,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/teammate/selection"
 )
 
@@ -38,7 +37,7 @@ func checkCommentDisplay(t *testing.T, store db.Storage) error {
 
 	_, err = store.EnableProjectFederation(ctx, project.ID, "actor")
 	require.NoError(t, err)
-	page, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Limit: 100, Features: feddb.SupportedEventFeatures})
+	page, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Limit: 100, Features: db.SupportedEventFeatures})
 	require.NoError(t, err)
 	var snapshotID int64
 	for _, event := range page.Events {
@@ -48,13 +47,13 @@ func checkCommentDisplay(t *testing.T, store db.Storage) error {
 	}
 	require.NotZero(t, snapshotID)
 	cursor := snapshotID - 1
-	oldFeatures := strings.ReplaceAll(feddb.SupportedEventFeatures, ","+feddb.CommentDisplayEventFeature, "")
+	oldFeatures := strings.ReplaceAll(db.SupportedEventFeatures, ","+db.CommentDisplayEventFeature, "")
 	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: cursor, Limit: 1, Features: oldFeatures})
 	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-	page, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: cursor, Limit: 1, Features: feddb.SupportedEventFeatures})
+	page, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: cursor, Limit: 1, Features: db.SupportedEventFeatures})
 	require.NoError(t, err)
 	require.Equal(t, snapshotID, page.NextAfterID)
-	require.Contains(t, page.RequiredFeatures, feddb.CommentDisplayEventFeature)
+	require.Contains(t, page.RequiredFeatures, db.CommentDisplayEventFeature)
 	return nil
 }
 

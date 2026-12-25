@@ -10,28 +10,13 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-// DisplacedRelayReceiptPrefix retains signed proof displaced by a reused root position.
-const DisplacedRelayReceiptPrefix = "federation.displaced_receipt."
-
-// DisplacedRelayReceiptKey identifies one retained proof on this replica.
-func DisplacedRelayReceiptKey(projectUID, eventUID string) string {
-	return DisplacedRelayReceiptPrefix + projectUID + "." + eventUID
-}
-
 // ClearDisplacedRelayReceipts removes witnesses when a replica leaves or a project retires.
 func ClearDisplacedRelayReceipts(ctx context.Context, tx interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }, projectUID string) error {
-	prefix := DisplacedRelayReceiptPrefix + projectUID + "."
+	prefix := db.DisplacedRelayReceiptPrefix + projectUID + "."
 	_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE substr(key,1,length($1))=$1`, prefix)
 	return err
-}
-
-// DisplacedRelayReceipt keeps creation identity after its receipt is replaced.
-type DisplacedRelayReceipt struct {
-	Receipt   db.AttributionReceipt `json:"receipt"`
-	Kind      string                `json:"kind"`
-	EntityUID string                `json:"entity_uid"`
 }
 
 // RelayIncomingConflict finds the first changed position in an accepted prefix.
@@ -68,7 +53,7 @@ func RewindRelayIncoming(ctx context.Context, tx *sql.Tx, bindingUID, stream str
 }
 
 // DisplacedRelayReceiptAlive checks the event and the entity it created.
-func DisplacedRelayReceiptAlive(ctx context.Context, tx db.Transaction, witness DisplacedRelayReceipt) (bool, error) {
+func DisplacedRelayReceiptAlive(ctx context.Context, tx db.Transaction, witness db.DisplacedRelayReceipt) (bool, error) {
 	var exists bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events e JOIN projects p ON p.id=e.project_id WHERE p.uid=$1 AND e.uid=$2) OR EXISTS(SELECT 1 FROM issues i JOIN projects p ON p.id=i.project_id WHERE p.uid=$1 AND $3='issue' AND i.uid=$4) OR EXISTS(SELECT 1 FROM comments c JOIN issues i ON i.id=c.issue_id JOIN projects p ON p.id=i.project_id WHERE p.uid=$1 AND $3='comment' AND c.uid=$4)`, witness.Receipt.ProjectUID, witness.Receipt.EventUID, witness.Kind, witness.EntityUID).Scan(&exists)
 	return exists, err
@@ -97,14 +82,14 @@ func RelayReceiptCreationRefs(ctx context.Context, tx *sql.Tx, receipt db.Attrib
 		return nil, err
 	}
 	var raw string
-	err = tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, DisplacedRelayReceiptKey(receipt.ProjectUID, receipt.EventUID)).Scan(&raw)
+	err = tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, db.DisplacedRelayReceiptKey(receipt.ProjectUID, receipt.EventUID)).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return refs, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	var witness DisplacedRelayReceipt
+	var witness db.DisplacedRelayReceipt
 	if err := json.Unmarshal([]byte(raw), &witness); err != nil {
 		return nil, err
 	}
@@ -121,7 +106,7 @@ func ReplaceRelayReceipts(ctx context.Context, tx *sql.Tx, receipt db.Attributio
 		return false, err
 	}
 	defer func() { _ = rows.Close() }()
-	var removed []DisplacedRelayReceipt
+	var removed []db.DisplacedRelayReceipt
 	for rows.Next() {
 		var eventUID, raw string
 		if err := rows.Scan(&eventUID, &raw); err != nil {
@@ -140,7 +125,7 @@ func ReplaceRelayReceipts(ctx context.Context, tx *sql.Tx, receipt db.Attributio
 			return false, err
 		}
 		if string(oldJSON) != string(incoming) {
-			removed = append(removed, DisplacedRelayReceipt{Receipt: old})
+			removed = append(removed, db.DisplacedRelayReceipt{Receipt: old})
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -164,7 +149,7 @@ func ReplaceRelayReceipts(ctx context.Context, tx *sql.Tx, receipt db.Attributio
 				if err != nil {
 					return false, err
 				}
-				if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO NOTHING`, DisplacedRelayReceiptKey(receipt.ProjectUID, witness.Receipt.EventUID), string(raw)); err != nil {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2) ON CONFLICT(key) DO NOTHING`, db.DisplacedRelayReceiptKey(receipt.ProjectUID, witness.Receipt.EventUID), string(raw)); err != nil {
 					return false, err
 				}
 			}
@@ -274,12 +259,12 @@ func (p RelayResetProtocol) RetainPostCheckpointEvents(ctx context.Context, proj
 	for _, candidate := range candidates {
 		knownReceipts[candidate.Receipt.EventUID] = struct{}{}
 	}
-	witnesses, err := p.Backend.MetaValuesWithPrefix(ctx, DisplacedRelayReceiptPrefix+projectUID+".")
+	witnesses, err := p.Backend.MetaValuesWithPrefix(ctx, db.DisplacedRelayReceiptPrefix+projectUID+".")
 	if err != nil {
 		return nil, err
 	}
 	for _, raw := range witnesses {
-		var witness DisplacedRelayReceipt
+		var witness db.DisplacedRelayReceipt
 		if err := json.Unmarshal([]byte(raw), &witness, json.RejectUnknownMembers(true)); err != nil {
 			return nil, fmt.Errorf("invalid displaced receipt: %w", err)
 		}
@@ -324,11 +309,11 @@ func (p RelayResetProtocol) RetainPostCheckpointEvents(ctx context.Context, proj
 		if err != nil {
 			return nil, err
 		}
-		source := RemoteEventFromStored(stored)
+		source := db.RemoteEventFromStored(stored)
 		if source.ProjectUID != projectUID || source.EventUID != receipt.EventUID || source.ContentHash != receipt.ContentHash || source.Actor != receipt.SourceActor {
 			return nil, db.ErrRemoteEventHashMismatch
 		}
-		if _, err := EncodeRelaySourceEvent(source); err != nil {
+		if _, err := db.EncodeRelaySourceEvent(source); err != nil {
 			return nil, err
 		}
 		handle, refs, err := db.EventCreationProvenance(source)

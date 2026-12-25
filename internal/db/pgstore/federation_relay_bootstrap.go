@@ -74,7 +74,7 @@ func (d *Store) seedRelayEnrollmentTx(ctx context.Context, tx *sql.Tx, grant db.
 			if err != nil {
 				return err
 			}
-			body, err := feddb.EncodeRelaySourceEvent(feddb.RemoteEventFromStored(event))
+			body, err := db.EncodeRelaySourceEvent(db.RemoteEventFromStored(event))
 			if err != nil {
 				return err
 			}
@@ -165,7 +165,7 @@ func (d *Store) seedRelayLocalEventsTx(ctx context.Context, tx *sql.Tx, grant db
 			if err != nil {
 				return err
 			}
-			crossing, err := relayEventCrossesProjectTx(ctx, tx, projectID, feddb.RemoteEventFromStored(event))
+			crossing, err := relayEventCrossesProjectTx(ctx, tx, projectID, db.RemoteEventFromStored(event))
 			if err != nil {
 				return err
 			}
@@ -173,7 +173,7 @@ func (d *Store) seedRelayLocalEventsTx(ctx context.Context, tx *sql.Tx, grant db
 				// Retain the original hashed event locally without replaying private issue data.
 				continue
 			}
-			body, err := feddb.EncodeRelaySourceEvent(feddb.RemoteEventFromStored(event))
+			body, err := db.EncodeRelaySourceEvent(db.RemoteEventFromStored(event))
 			if err != nil {
 				return err
 			}
@@ -201,7 +201,7 @@ func (d *Store) RelayEnrollmentNeedsReset(ctx context.Context, bindingUID string
 		if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1`, *grant.ProjectID).Scan(&projectUID); err != nil {
 			return err
 		}
-		if !feddb.ProjectAttributionVisible(ctx, projectUID) {
+		if !db.ProjectAttributionVisible(ctx, projectUID) {
 			return db.ErrNotFound
 		}
 		var raw string

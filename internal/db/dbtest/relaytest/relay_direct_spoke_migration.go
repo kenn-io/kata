@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -47,7 +46,7 @@ func runRelayFreshEnrollmentRecoversOwnHistory(t *testing.T, root db.Storage, ba
 		ProjectUID: project.UID, AuthorityUID: root.InstanceUID(),
 		KeyID: db.RootPublicKeyID(public), PublicKey: public,
 	}))
-	rootCtx := feddb.WithRootAttribution(ctx, signer, "member")
+	rootCtx := db.WithRootAttribution(ctx, signer, "member")
 	rootIssue, _, err := root.CreateIssue(rootCtx, db.CreateIssueParams{
 		ProjectID: project.ID, Title: "Root issue", Author: "member",
 	})
@@ -79,24 +78,24 @@ func runRelayFreshEnrollmentRecoversOwnHistory(t *testing.T, root db.Storage, ba
 	require.NoError(t, err)
 
 	bindingUID, epoch := setupRelayHop(t, root, replica, project, "fresh-spoke-replica", false)
-	bootstrap := root.(feddb.RelayResetBootstrapStore)
+	bootstrap := root.(db.RelayResetBootstrapStore)
 	needsReset, err := bootstrap.RelayEnrollmentNeedsReset(ctx, bindingUID)
 	require.NoError(t, err)
 	require.True(t, needsReset, "a fresh enrollment whose instance already authored root history must bootstrap via signed reset")
 
-	features := feddb.WithRelayPeerEventFeatures(ctx, feddb.SupportedEventFeatures)
+	features := db.WithRelayPeerEventFeatures(ctx, db.SupportedEventFeatures)
 	pending, err := root.PendingRelayDeliveries(features, bindingUID, db.RelayStreamEvent, 100)
 	require.NoError(t, err)
 	require.Empty(t, pending, "epoch 1 must not be partially seeded without the enrolling instance's own events")
 
-	checkpoint, err := root.(feddb.RelayResetStore).CreateRelayReset(features, bindingUID, signer)
+	checkpoint, err := root.(db.RelayResetStore).CreateRelayReset(features, bindingUID, signer)
 	require.NoError(t, err)
 	require.Equal(t, epoch+1, checkpoint.Translation.Authority.Epoch)
-	require.NoError(t, replica.(feddb.RelayResetStore).InstallRelayReset(ctx, bindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
+	require.NoError(t, replica.(db.RelayResetStore).InstallRelayReset(ctx, bindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
 
 	// Activating the checkpoint epoch clears the bootstrap requirement.
 	activeEpoch := checkpoint.Translation.Authority.Epoch
-	_, err = root.PendingRelayDeliveries(feddb.WithRelayRequestedEpoch(features, activeEpoch), bindingUID, db.RelayStreamEvent, 100)
+	_, err = root.PendingRelayDeliveries(db.WithRelayRequestedEpoch(features, activeEpoch), bindingUID, db.RelayStreamEvent, 100)
 	require.NoError(t, err)
 	needsReset, err = bootstrap.RelayEnrollmentNeedsReset(ctx, bindingUID)
 	require.NoError(t, err)
@@ -120,7 +119,7 @@ func runRelayFreshEnrollmentRecoversOwnHistory(t *testing.T, root db.Storage, ba
 		IssueID: rootSpokeIssue.ID, Author: "other-member", Body: "comment after reconnect",
 	})
 	require.NoError(t, err)
-	syncRelayHop(feddb.WithRelayRequestedEpoch(features, activeEpoch), t, root, replica, bindingUID, activeEpoch, db.RelayStreamEvent, db.RelayStreamReceipt)
+	syncRelayHop(db.WithRelayRequestedEpoch(features, activeEpoch), t, root, replica, bindingUID, activeEpoch, db.RelayStreamEvent, db.RelayStreamReceipt)
 	spokeComments, err := replica.CommentsByIssue(ctx, recovered.ID)
 	require.NoError(t, err)
 	require.Len(t, spokeComments, 1)
@@ -249,9 +248,9 @@ func runRelayDirectSpokePeerLinkInterop(t *testing.T, backend dbtest.Backend) {
 		jsontext.Value(`{"issue_uid":"`+issueA.UID+`","from_uid":"`+issueA.UID+`","to_uid":"`+issueB.UID+`","type":"blocks"}`))
 	blocksLink.RelatedIssueUID = &issueB.UID
 	blocksLink.ContentHash = dbtest.RemoteEventHash(t, blocksLink)
-	body, err := feddb.EncodeRelaySourceEvent(blocksLink)
+	body, err := db.EncodeRelaySourceEvent(blocksLink)
 	require.NoError(t, err)
-	env, err := feddb.SealRelayEnvelope(db.RelayEnvelope{
+	env, err := db.SealRelayEnvelope(db.RelayEnvelope{
 		Version: db.RelayProtocolVersion, BindingUID: bindingUID,
 		ProjectUID: projA.UID, AuthorityUID: rootUID,
 		SenderInstanceUID: rootUID, ReceiverInstanceUID: spoke.InstanceUID(),
@@ -271,9 +270,9 @@ func runRelayDirectSpokePeerLinkInterop(t *testing.T, backend dbtest.Backend) {
 		jsontext.Value(`{"issue_uid":"`+issueA.UID+`","from_uid":"`+issueA.UID+`","to_uid":"`+issueB.UID+`","type":"parent"}`))
 	forged.RelatedIssueUID = &issueB.UID
 	forged.ContentHash = dbtest.RemoteEventHash(t, forged)
-	forgedBody, err := feddb.EncodeRelaySourceEvent(forged)
+	forgedBody, err := db.EncodeRelaySourceEvent(forged)
 	require.NoError(t, err)
-	forgedEnv, err := feddb.SealRelayEnvelope(db.RelayEnvelope{
+	forgedEnv, err := db.SealRelayEnvelope(db.RelayEnvelope{
 		Version: db.RelayProtocolVersion, BindingUID: bindingUID,
 		ProjectUID: projA.UID, AuthorityUID: rootUID,
 		SenderInstanceUID: rootUID, ReceiverInstanceUID: spoke.InstanceUID(),
@@ -294,9 +293,9 @@ func runRelayDirectSpokePeerLinkInterop(t *testing.T, backend dbtest.Backend) {
 				jsontext.Value(`{"issue_uid":"`+issueA.UID+`","from_uid":"`+issueA.UID+`","to_uid":"`+target.UID+`","type":"related"}`))
 			bad.RelatedIssueUID = &target.UID
 			bad.ContentHash = dbtest.RemoteEventHash(t, bad)
-			badBody, err := feddb.EncodeRelaySourceEvent(bad)
+			badBody, err := db.EncodeRelaySourceEvent(bad)
 			require.NoError(t, err)
-			badEnv, err := feddb.SealRelayEnvelope(db.RelayEnvelope{
+			badEnv, err := db.SealRelayEnvelope(db.RelayEnvelope{
 				Version: db.RelayProtocolVersion, BindingUID: bindingUID,
 				ProjectUID: projA.UID, AuthorityUID: rootUID,
 				SenderInstanceUID: rootUID, ReceiverInstanceUID: spoke.InstanceUID(),

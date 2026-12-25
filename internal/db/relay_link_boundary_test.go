@@ -6,7 +6,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // A relay-sourced issue.links_changed folds without its crossing additions and
@@ -44,7 +43,7 @@ func TestStripCrossProjectLinkAdditionsFoldsMixedLinksChanged(t *testing.T) {
 		`"blocked_by_added_uids":["`+sameBlockedBy+`","`+foreignBlkBy+`"],`+
 		`"related_added_uids":["`+sameRelated+`","`+foreignRel+`"]}`)
 
-	stripped, keep, err := feddb.StripCrossProjectLinkAdditions(changed, crossProject)
+	stripped, keep, err := db.StripCrossProjectLinkAdditions(changed, crossProject)
 	require.NoError(t, err)
 	require.True(t, keep, "a links_changed with same-project effects stays in the fold")
 	projection := db.FoldEvents(append(history, stripped))

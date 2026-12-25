@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -105,20 +104,20 @@ func checkFederatedMovePurgeFormerStreams(t *testing.T, store db.Storage) error 
 
 		reset, err := store.ReadFederation(ctx, db.FederationReadParams{
 			ProjectID: target.ID, AfterID: beforeMove, Limit: 100,
-			Features: feddb.SupportedEventFeatures,
+			Features: db.SupportedEventFeatures,
 		})
 		require.NoError(t, err)
 		require.Greater(t, reset.ResetAfterID, beforeMove,
 			"the unrelated destination purge should force an ordinary baseline refresh")
 		metadata, err := store.ReadFederation(ctx, db.FederationReadParams{
-			ProjectID: target.ID, Metadata: true, Features: feddb.SupportedEventFeatures,
+			ProjectID: target.ID, Metadata: true, Features: db.SupportedEventFeatures,
 		})
 		require.NoError(t, err)
 		require.Greater(t, metadata.Binding.ReplayHorizonEventID, moved.Event.ID)
 
 		sourcePage, err := store.ReadFederation(ctx, db.FederationReadParams{
 			ProjectID: source.ID, AfterID: beforeMove, Limit: 100,
-			Features: feddb.SupportedEventFeatures,
+			Features: db.SupportedEventFeatures,
 		})
 		require.NoError(t, err)
 		foundMove := false
@@ -142,10 +141,10 @@ func checkFederatedMovePurgeFormerStreams(t *testing.T, store db.Storage) error 
 	_, err = store.PurgeIssue(ctx, issue.ID, "worker", nil)
 	require.NoError(t, err)
 	for _, project := range []db.Project{source, target} {
-		read, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: before, Limit: 100, Features: feddb.SupportedEventFeatures})
+		read, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: before, Limit: 100, Features: db.SupportedEventFeatures})
 		require.NoError(t, err)
 		require.Greater(t, read.ResetAfterID, before, "purging moved issue history must invalidate every affected project stream")
-		metadata, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: feddb.SupportedEventFeatures})
+		metadata, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: db.SupportedEventFeatures})
 		require.NoError(t, err)
 		require.Greater(t, metadata.Binding.ReplayHorizonEventID, read.ResetAfterID)
 	}
@@ -210,7 +209,7 @@ func checkFederatedMovePurgeFormerStreams(t *testing.T, store db.Storage) error 
 			time.Now().Add(2*time.Hour).UnixMilli(), dbtest.IssueDocument(t, unrelatedUID, jsontext.Value(`{"uid":"`+unrelatedUID+`","title":"unrelated issue","author":"worker","status":"open","metadata":{}}`)))
 		_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
 			ProjectID: source.ID, SpokeInstanceUID: origin, BoundActor: "worker",
-			FederationEnrollmentID: grant.Enrollment.ID, EventFeatures: feddb.SupportedEventFeatures,
+			FederationEnrollmentID: grant.Enrollment.ID, EventFeatures: db.SupportedEventFeatures,
 			Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: unrelated}},
 		})
 		require.NoError(t, err)

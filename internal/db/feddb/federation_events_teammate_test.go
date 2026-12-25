@@ -62,7 +62,7 @@ func TestCanonicalizeFederationSnapshotAuthors(t *testing.T) {
 	require.NoError(t, err)
 	canonical, err := CanonicalizeFederationSnapshotAuthors(event, "adoption-agent")
 	require.NoError(t, err)
-	closeEvent, err := AdoptionCloseEvent(canonical)
+	closeEvent, err := db.AdoptionCloseEvent(canonical)
 	require.NoError(t, err)
 	require.Equal(t, "adoption-agent", closeEvent.Actor)
 }

@@ -96,7 +96,7 @@ func (d *Store) CheckRelayProjectLinks(ctx context.Context, projectID int64) err
 	if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1 AND deleted_at IS NULL`, projectID).Scan(&projectUID); err != nil {
 		return feddb.RelayProjectLookupError(err)
 	}
-	if !feddb.ProjectAttributionVisible(ctx, projectUID) {
+	if !db.ProjectAttributionVisible(ctx, projectUID) {
 		return db.ErrNotFound
 	}
 	return rejectRelayProjectLinksTx(ctx, tx, projectID)
@@ -274,7 +274,7 @@ func relayPeerRetainedWithConfigTx(ctx context.Context, tx *sql.Tx, projectID, p
 	return false, nil
 }
 
-func relayConnectTargetPeerAllowedTx(ctx context.Context, tx *sql.Tx, projectID, peerID int64, target feddb.RelayConnectTarget) (bool, error) {
+func relayConnectTargetPeerAllowedTx(ctx context.Context, tx *sql.Tx, projectID, peerID int64, target db.RelayConnectTarget) (bool, error) {
 	targetOrigin, err := normalizedFederationHubOrigin(target.HubURL)
 	if err != nil {
 		return false, nil
@@ -540,7 +540,7 @@ func relayHistoryCrossesProjectAfterTx(ctx context.Context, tx *sql.Tx, projectI
 			return false, nil
 		}
 		for _, event := range events {
-			crossing, err := relayEventCrossesProjectTx(ctx, tx, projectID, feddb.RemoteEventFromStored(event))
+			crossing, err := relayEventCrossesProjectTx(ctx, tx, projectID, db.RemoteEventFromStored(event))
 			if err != nil || crossing {
 				return crossing, err
 			}

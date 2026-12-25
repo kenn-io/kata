@@ -158,7 +158,7 @@ func validateRecurrenceTemplateMetadataObject(object map[string]jsontext.Value, 
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		if RecurringMetadataKey(key) {
+		if recurringMetadataKey(key) {
 			return fmt.Errorf("%w: template_metadata %q is system delivery state", ErrInvalidRecurrence, key)
 		}
 	}
@@ -172,7 +172,7 @@ func validateRecurrenceIssueMetadataObject(object map[string]jsontext.Value, sou
 	}
 	sort.Strings(keys)
 	for _, key := range keys {
-		if RecurringMetadataKey(key) {
+		if recurringMetadataKey(key) {
 			continue
 		}
 		if _, reserved := metadata.IssueRegistry[key]; !reserved {

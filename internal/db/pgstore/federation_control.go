@@ -157,7 +157,7 @@ WHERE project_id=$1 AND active=1 LIMIT 1`, input.ProjectID).Scan(&externalRootBi
 			if previous != nil {
 				prior = previous.PushCursorEventID
 			}
-			input.PushCursorEventID, err = feddb.RestoreFederationPushCursor(ctx, tx, input.ProjectID, input.PushCursorEventID, prior)
+			input.PushCursorEventID, err = db.RestoreFederationPushCursor(ctx, tx, input.ProjectID, input.PushCursorEventID, prior)
 			if err != nil {
 				return err
 			}
@@ -189,12 +189,12 @@ updated_at=to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`,
 		if err := reconcileFederationBindingTransitionLinks(ctx, tx, previous, output); err != nil {
 			return err
 		}
-		if !feddb.PreserveFederationLeaveFenceOnStop(previous, input) {
-			if _, err = tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1 || (SELECT uid FROM projects WHERE id=$2)`, feddb.FederationLeaveFencePrefix, input.ProjectID); err != nil {
+		if !db.PreserveFederationLeaveFenceOnStop(previous, input) {
+			if _, err = tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1 || (SELECT uid FROM projects WHERE id=$2)`, db.FederationLeaveFencePrefix, input.ProjectID); err != nil {
 				return err
 			}
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1 || (SELECT uid FROM projects WHERE id=$2 AND deleted_at IS NULL)`, feddb.FederationRetainedProjectPrefix, input.ProjectID)
+		_, err = tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1 || (SELECT uid FROM projects WHERE id=$2 AND deleted_at IS NULL)`, db.FederationRetainedProjectPrefix, input.ProjectID)
 		return err
 	})
 	return output, err
@@ -205,7 +205,7 @@ func (s *Store) KeepFederationEventLocal(ctx context.Context, projectID, eventID
 	var kept bool
 	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		kept, err = feddb.KeepFederationEventLocalTx(ctx, tx, projectID, eventID, s.InstanceUID())
+		kept, err = db.KeepFederationEventLocalTx(ctx, tx, projectID, eventID, s.InstanceUID())
 		return err
 	})
 	return kept, err
@@ -216,7 +216,7 @@ func (s *Store) KeepFederationDependentLocal(ctx context.Context, projectID, eve
 	var kept bool
 	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		kept, err = feddb.KeepFederationDependentLocalTx(ctx, tx, projectID, eventID, s.InstanceUID(), true)
+		kept, err = db.KeepFederationDependentLocalTx(ctx, tx, projectID, eventID, s.InstanceUID(), true)
 		return err
 	})
 	return kept, err
@@ -224,7 +224,7 @@ func (s *Store) KeepFederationDependentLocal(ctx context.Context, projectID, eve
 
 // HasKeptFederationEvents reports whether a project has retained events.
 func (s *Store) HasKeptFederationEvents(ctx context.Context, projectID int64) (bool, error) {
-	return feddb.HasKeptFederationEvents(ctx, s, projectID)
+	return db.HasKeptFederationEvents(ctx, s, projectID)
 }
 
 // KeepFederationCommentDependentLocal retains edits and replies to local comments.
@@ -232,7 +232,7 @@ func (s *Store) KeepFederationCommentDependentLocal(ctx context.Context, project
 	var kept bool
 	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		kept, err = feddb.KeepFederationCommentDependentLocalTx(ctx, tx, projectID, eventID, s.InstanceUID(), true)
+		kept, err = db.KeepFederationCommentDependentLocalTx(ctx, tx, projectID, eventID, s.InstanceUID(), true)
 		return err
 	})
 	return kept, err
@@ -240,7 +240,7 @@ func (s *Store) KeepFederationCommentDependentLocal(ctx context.Context, project
 
 // FederationKeptIssue reports whether a task's creation is retained locally.
 func (s *Store) FederationKeptIssue(ctx context.Context, projectID int64, issueUID string) (bool, error) {
-	return feddb.FederationKeptIssue(ctx, s, projectID, issueUID)
+	return db.FederationKeptIssue(ctx, s, projectID, issueUID)
 }
 
 // AdvanceFederationPullCursor records the highest consumed hub event id.
@@ -259,15 +259,15 @@ func (s *Store) AcknowledgeFederationPush(ctx context.Context, projectID, nextCu
 			if err := updateFederationCursor(ctx, tx, projectID, nextCursor, true); err != nil {
 				return err
 			}
-			return feddb.FoldFederationAcknowledgedEvents(ctx, tx, projectID, s.InstanceUID())
+			return db.FoldFederationAcknowledgedEvents(ctx, tx, projectID, s.InstanceUID())
 		})
 	}
 	original := ctx
 	runCtx := withProjectAccessFence(original, true)
-	var resets *feddb.FederationMoveResetCapture
+	var resets *db.FederationMoveResetCapture
 	err := s.withSerializableTx(runCtx, func(tx *sql.Tx) error {
 		var applyCtx context.Context
-		applyCtx, resets = feddb.WithFederationMoveResetCapture(runCtx)
+		applyCtx, resets = db.WithFederationMoveResetCapture(runCtx)
 		ack, err := feddb.AcknowledgeSupersededFederationSnapshots(applyCtx, tx, projectID, s.instanceUID, supersededEventUIDs)
 		if err != nil {
 			return err
@@ -275,7 +275,7 @@ func (s *Store) AcknowledgeFederationPush(ctx context.Context, projectID, nextCu
 		if err := updateFederationCursor(applyCtx, tx, projectID, nextCursor, true); err != nil {
 			return err
 		}
-		if err := feddb.FoldFederationAcknowledgedEvents(applyCtx, tx, projectID, s.InstanceUID()); err != nil {
+		if err := db.FoldFederationAcknowledgedEvents(applyCtx, tx, projectID, s.InstanceUID()); err != nil {
 			return err
 		}
 		if ack.Deleted == 0 {
@@ -345,17 +345,17 @@ WHERE project_id=$1`, projectID)
 		if count == 0 {
 			return db.ErrNotFound
 		}
-		if err := feddb.RecordFederationAcknowledgedEvents(ctx, tx, projectID, eventUIDs); err != nil {
+		if err := db.RecordFederationAcknowledgedEvents(ctx, tx, projectID, eventUIDs); err != nil {
 			return mapSQLError(err, nil)
 		}
-		return mapSQLError(feddb.FoldFederationAcknowledgedEvents(ctx, tx, projectID, s.InstanceUID()), nil)
+		return mapSQLError(db.FoldFederationAcknowledgedEvents(ctx, tx, projectID, s.InstanceUID()), nil)
 	})
 }
 
 // IsFederationEventAcknowledged reports whether an event in projectID is
 // already accepted on the hub.
 func (s *Store) IsFederationEventAcknowledged(ctx context.Context, projectID int64, eventUID string) (bool, error) {
-	acknowledged, err := feddb.IsFederationEventAcknowledged(ctx, s, projectID, eventUID, s.InstanceUID())
+	acknowledged, err := db.IsFederationEventAcknowledged(ctx, s, projectID, eventUID, s.InstanceUID())
 	return acknowledged, mapSQLError(err, nil)
 }
 
@@ -413,7 +413,7 @@ func (s *Store) EnableFederationPush(ctx context.Context, projectID int64, curso
 		}
 		next := binding
 		next.PushEnabled = true
-		cursor, err = feddb.RestoreFederationPushCursor(ctx, tx, projectID, max(cursor, binding.PushCursorEventID), binding.PushCursorEventID)
+		cursor, err = db.RestoreFederationPushCursor(ctx, tx, projectID, max(cursor, binding.PushCursorEventID), binding.PushCursorEventID)
 		if err != nil {
 			return err
 		}
@@ -493,13 +493,13 @@ WHERE project_id=$1`, projectID); err != nil {
 func pgFederationReplicaSettledTx(ctx context.Context, tx *sql.Tx, binding db.FederationBinding, originInstanceUID string) error {
 	// A destination that still owes a move out of this project needs this
 	// project's current credential and actor to deliver it.
-	if err := feddb.CheckFederationMoveSourceLifecycle(ctx, tx, binding.ProjectID, originInstanceUID, false); err != nil {
+	if err := db.CheckFederationMoveSourceLifecycle(ctx, tx, binding.ProjectID, originInstanceUID, false); err != nil {
 		return err
 	}
 	if binding.PushEnabled {
 		var pending bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM events e
-WHERE e.project_id=$1 AND e.origin_instance_uid=$2 AND e.id>$3 AND `+feddb.FederationUnresolvedEventSQL("e")+`)`,
+WHERE e.project_id=$1 AND e.origin_instance_uid=$2 AND e.id>$3 AND `+db.FederationUnresolvedEventSQL("e")+`)`,
 			binding.ProjectID, originInstanceUID, binding.PushCursorEventID).Scan(&pending); err != nil {
 			return mapSQLError(err, nil)
 		}
@@ -1027,7 +1027,7 @@ func scanFederationBinding(row rowScanner) (db.FederationBinding, error) {
 	if err != nil {
 		return db.FederationBinding{}, mapSQLError(err, nil)
 	}
-	binding.RelayConfig, err = feddb.DecodeRelayBindingConfig(relayConfig)
+	binding.RelayConfig, err = db.DecodeRelayBindingConfig(relayConfig)
 	if err != nil {
 		return db.FederationBinding{}, err
 	}

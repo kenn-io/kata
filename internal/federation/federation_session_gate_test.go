@@ -15,7 +15,6 @@ import (
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -27,14 +26,14 @@ func TestRunSessionClientPreflight(t *testing.T) {
 			t.Run(map[bool]string{false: "direct", true: "relay"}[relay]+map[bool]string{false: "/old", true: "/aware"}[capable], func(t *testing.T) {
 				writes := 0
 				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					assert.Contains(t, r.Header.Get(feddb.EventFeaturesHeader), "cron_run_sessions_v1")
+					assert.Contains(t, r.Header.Get(db.EventFeaturesHeader), "cron_run_sessions_v1")
 					if r.Method == http.MethodGet {
 						assert.Equal(t, "/api/v1/projects/42/federation/metadata", r.URL.Path)
 						features := db.CronEventFeature
 						if capable {
-							features = feddb.MergeEventFeatures(features, feddb.CronRunSessionsEventFeature)
+							features = db.MergeEventFeatures(features, db.CronRunSessionsEventFeature)
 						}
-						w.Header().Set(feddb.EventFeaturesHeader, features)
+						w.Header().Set(db.EventFeaturesHeader, features)
 						_, _ = w.Write([]byte(`{}`))
 						return
 					}
@@ -50,9 +49,9 @@ func TestRunSessionClientPreflight(t *testing.T) {
 					event.ContentHash, err = db.EventContentHash(db.EventHashInput{UID: event.EventUID, OriginInstanceUID: event.OriginInstanceUID, ProjectUID: event.ProjectUID, Type: event.Type, Actor: event.Actor, HLCPhysicalMS: event.HLCPhysicalMS, CreatedAt: event.CreatedAt.Format(db.EventTimestampFormat), Payload: event.Payload})
 					require.NoError(t, err)
 					var body []byte
-					body, err = feddb.EncodeRelaySourceEvent(event)
+					body, err = db.EncodeRelaySourceEvent(event)
 					require.NoError(t, err)
-					envelope, sealErr := feddb.SealRelayEnvelope(db.RelayEnvelope{
+					envelope, sealErr := db.SealRelayEnvelope(db.RelayEnvelope{
 						Version: 1, BindingUID: "01HZNQ7VFPK1XGD8R5MABCD4EA", ProjectUID: event.ProjectUID,
 						AuthorityUID: "01HZNQ7VFPK1XGD8R5MABCD4EC", SenderInstanceUID: event.OriginInstanceUID,
 						ReceiverInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EE", Epoch: 1, Sequence: 1,
@@ -123,7 +122,7 @@ func TestSyncFederationOldSpokeSessionRaceRefusesWinningRunOnly(t *testing.T) {
 						next.ServeHTTP(w, r)
 						return
 					}
-					r.Header.Set(feddb.EventFeaturesHeader, strings.ReplaceAll(feddb.SupportedEventFeatures, ","+feddb.CronRunSessionsEventFeature, ""))
+					r.Header.Set(db.EventFeaturesHeader, strings.ReplaceAll(db.SupportedEventFeatures, ","+db.CronRunSessionsEventFeature, ""))
 				}
 				if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/federation/events:ingest") {
 					ingestCalls.Add(1)
@@ -171,7 +170,7 @@ func TestSyncFederationOldSpokeSessionRaceRefusesWinningRunOnly(t *testing.T) {
 			syncErr := spoke.sync(t)
 			require.GreaterOrEqual(t, ingestCalls.Load(), int32(1))
 			require.ErrorIs(t, syncErr, errFederationPushUnsupportedEventFeatures)
-			require.ErrorContains(t, syncErr, feddb.CronRunSessionsEventFeature)
+			require.ErrorContains(t, syncErr, db.CronRunSessionsEventFeature)
 			require.Greater(t, pullCalls.Load(), pullBefore, "pull must still run after partial session refusal")
 
 			// Unrelated issue uploaded to hub and acknowledged on spoke;

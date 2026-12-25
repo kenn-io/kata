@@ -18,7 +18,6 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/httpurl"
@@ -229,7 +228,7 @@ func cronHubRequest(ctx context.Context, client *http.Client, method, path strin
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(feddb.EventFeaturesHeader, feddb.SupportedEventFeatures)
+	req.Header.Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
 	response, err := client.Do(req)
 	if err != nil {
 		if busy := httpd.ForwardedHubBusy(err); busy != nil {

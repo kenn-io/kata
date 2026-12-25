@@ -9,7 +9,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federation/federationtest"
 )
@@ -87,7 +86,7 @@ func TestRelayLostResponseRetainsDeliveryIdentity(t *testing.T) {
 			retained, err := root.Store.EntityAttribution(t.Context(), project.UID, "issue", issue.UID)
 			require.NoError(t, err)
 			require.Equal(t, proof, retained, "replay does not remint the root receipt")
-			comments, commentSource, err := root.Store.CreateComment(feddb.WithRootAttribution(t.Context(), root.Signer, root.Account), db.CreateCommentParams{IssueID: mirrored.ID, Author: root.Account, Body: "Pull commit before missing ACK"})
+			comments, commentSource, err := root.Store.CreateComment(db.WithRootAttribution(t.Context(), root.Signer, root.Account), db.CreateCommentParams{IssueID: mirrored.ID, Author: root.Account, Body: "Pull commit before missing ACK"})
 			require.NoError(t, err)
 			failAck = true
 			require.Error(t, federation.SyncFederationOnce(t.Context(), personal.Store, binding, personal.Credential))

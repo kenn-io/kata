@@ -13,7 +13,6 @@ import (
 	"go.kenn.io/kata/internal/daemon/claimapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -77,7 +76,7 @@ func forwardNextClaim(ctx context.Context, cfg httpd.Config, project db.Project,
 	if err != nil {
 		return nil, nextOffline()
 	}
-	features := feddb.SupportedEventFeatures
+	features := db.SupportedEventFeatures
 	meta, err := client.GetFederationProjectMetadataWithResponse(ctx, &generated.GetFederationProjectMetadataRequestOptions{
 		PathParams: &generated.GetFederationProjectMetadataPath{ProjectID: b.HubProjectID},
 		Header:     &generated.GetFederationProjectMetadataHeaders{XKataEventFeatures: &features},
@@ -88,7 +87,7 @@ func forwardNextClaim(ctx context.Context, cfg httpd.Config, project db.Project,
 	if meta.JSON200.ClaimNextReady == nil || !*meta.JSON200.ClaimNextReady {
 		return nil, nextUnsupported()
 	}
-	ctx = feddb.WithFederationPushThrough(ctx, through)
+	ctx = db.WithFederationPushThrough(ctx, through)
 	if err := push(ctx, b, cred); err != nil {
 		return nil, nextSyncError(err)
 	}

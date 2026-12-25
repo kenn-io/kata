@@ -1,23 +1,12 @@
 package feddb
 
 import (
-	"crypto/rand"
-	"encoding/base64"
 	"fmt"
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
 	katauid "go.kenn.io/kata/internal/uid"
 )
-
-// NewFederationToken returns a cryptographically random enrollment secret.
-func NewFederationToken() (string, error) {
-	var value [32]byte
-	if _, err := rand.Read(value[:]); err != nil {
-		return "", fmt.Errorf("generate federation token: %w", err)
-	}
-	return base64.RawURLEncoding.EncodeToString(value[:]), nil
-}
 
 // PreparedFederationEnrollment preserves whether the caller supplied the
 // plaintext token while carrying normalized storage parameters.
@@ -39,7 +28,7 @@ func PrepareFederationEnrollmentParams(
 	}
 	explicitToken := input.Token != ""
 	if input.Token == "" {
-		token, err := NewFederationToken()
+		token, err := db.NewFederationToken()
 		if err != nil {
 			return PreparedFederationEnrollment{}, err
 		}

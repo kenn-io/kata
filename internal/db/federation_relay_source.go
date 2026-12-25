@@ -5,6 +5,21 @@ import (
 	"fmt"
 )
 
+// EncodeRelaySourceEvent retains payload bytes separately from JSON metadata.
+// jsontext.Value reserialization can normalize whitespace; raw bytes preserve
+// the source representation across every forwarding hop.
+func EncodeRelaySourceEvent(event RemoteEvent) ([]byte, error) {
+	if _, _, err := ValidateRemoteEventContentHash(event); err != nil {
+		return nil, err
+	}
+	payload := []byte(event.Payload)
+	event.Payload = nil
+	return json.Marshal(struct {
+		Event   RemoteEvent `json:"event"`
+		Payload []byte      `json:"payload"`
+	}{event, payload})
+}
+
 // DecodeRelaySourceEvent verifies the exact retained source body and content hash.
 func DecodeRelaySourceEvent(body []byte) (RemoteEvent, error) {
 	if len(body) > MaxRelayEnvelopeBytes {

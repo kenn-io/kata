@@ -11,7 +11,6 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -23,7 +22,7 @@ func prepareAdoptionBaseline(t *testing.T, store db.Storage, project db.Project,
 		BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
 	}).BeginTx(t.Context(), nil)
 	require.NoError(t, err)
-	baseline, err := feddb.PrepareCronAdoption(t.Context(), tx, project, hubUID, false)
+	baseline, err := db.PrepareCronAdoption(t.Context(), tx, project, hubUID, false)
 	require.NoError(t, err)
 	require.NoError(t, tx.Rollback())
 	return baseline
@@ -85,7 +84,7 @@ func checkAdoptionSessionFeatures(t *testing.T, store db.Storage) error {
 			afterCursor, err := store.MaxEventID(ctx)
 			require.NoError(t, err)
 			require.Equal(t, cursor, afterCursor)
-			params.HubEventFeatures = feddb.MergeEventFeatures(db.CronEventFeature, feddb.CronRunSessionsEventFeature)
+			params.HubEventFeatures = db.MergeEventFeatures(db.CronEventFeature, db.CronRunSessionsEventFeature)
 			adopted, err := store.AdoptProjectIntoFederation(ctx, params)
 			require.NoError(t, err)
 			require.Equal(t, hubUID, adopted.Project.UID)
@@ -108,12 +107,12 @@ func checkAdoptionSessionFeatures(t *testing.T, store db.Storage) error {
 			}
 			required := ""
 			for _, event := range events {
-				features, err := feddb.PayloadRequiredFeatures(event.Type, event.Payload)
+				features, err := db.PayloadRequiredFeatures(event.Type, event.Payload)
 				require.NoError(t, err)
-				required = feddb.MergeEventFeatures(required, features)
+				required = db.MergeEventFeatures(required, features)
 			}
 			// The moved issue's history does not demand issue_move_v1: the snapshot replaces it.
-			require.NoError(t, feddb.RequireEventFeatures(params.HubEventFeatures, required))
+			require.NoError(t, db.RequireEventFeatures(params.HubEventFeatures, required))
 		})
 	}
 	t.Run("session-free-prepared-baseline", func(t *testing.T) {

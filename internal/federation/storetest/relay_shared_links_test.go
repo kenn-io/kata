@@ -6,7 +6,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation/federationtest"
 )
 
@@ -38,13 +37,13 @@ func TestRelaySharedLinksAcrossHops(t *testing.T) {
 					federationtest.SyncRelayMatrixNode(t, hubs[i])
 					federationtest.EnrollRelayMatrixReplica(t, hubs[i], leaves[i], name+"-leaf", false)
 					federationtest.SyncRelayMatrixNode(t, leaves[i])
-					issues[i], _, err = root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Author: "assistant", Title: "Shared endpoint"})
+					issues[i], _, err = root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Author: "assistant", Title: "Shared endpoint"})
 					require.NoError(t, err)
 				}
-				_, _, err := root.Store.CreateLinkAndEvent(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateLinkParams{FromIssueID: issues[0].ID, ToIssueID: issues[1].ID, Type: "blocks", Author: root.Account},
+				_, _, err := root.Store.CreateLinkAndEvent(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateLinkParams{FromIssueID: issues[0].ID, ToIssueID: issues[1].ID, Type: "blocks", Author: root.Account},
 					db.LinkEventParams{EventType: "issue.linked", EventIssueID: issues[0].ID, Actor: root.Account, FromUID: issues[0].UID, ToUID: issues[1].UID, FromShortID: issues[0].ShortID, ToShortID: issues[1].ShortID})
 				require.NoError(t, err)
-				rootCtx := feddb.WithRootAttribution(ctx, root.Signer, root.Account)
+				rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
 				newParent, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{ProjectID: projects[0].ID, Title: "New parent", Author: root.Account})
 				require.NoError(t, err)
 				linkEvent := func(eventType string, parent db.Issue) db.LinkEventParams {

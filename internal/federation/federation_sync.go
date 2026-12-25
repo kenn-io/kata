@@ -23,7 +23,6 @@ import (
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/httpurl"
@@ -505,7 +504,7 @@ func pushDirectSpoke(
 	opts clientpkg.Opts,
 ) (retErr error) {
 	if binding.PushEnabled {
-		through := feddb.FederationPushThrough(ctx)
+		through := db.FederationPushThrough(ctx)
 		flight, finishFlight, acquired, err := acquireDirectPushFlight(ctx, store, binding, through)
 		if err != nil || !acquired || flight == nil || finishFlight == nil {
 			return err
@@ -519,7 +518,7 @@ func pushDirectSpoke(
 		stoppedEarly := false
 		hasRefused := false
 		var refusedEvents []api.FederationIngestRefusedEvent
-		refusedDeps := feddb.NewFederationRefusedDependencies()
+		refusedDeps := db.NewFederationRefusedDependencies()
 		refusedComments := newSpokeRefusedCommentChecker(store, client.baseURL)
 	pushLoop:
 		for {
@@ -752,7 +751,7 @@ func pushDirectSpoke(
 				// The hub already held some of these issues and stored no
 				// snapshot for them. Those snapshots go, and the project is
 				// rebuilt, in the same transaction that moves the cursor.
-				ackCtx, resets := feddb.WithFederationMoveResetCapture(ctx)
+				ackCtx, resets := db.WithFederationMoveResetCapture(ctx)
 				if err := store.AcknowledgeFederationPush(ackCtx, binding.ProjectID, ack.PushCursorEventID, ack.SupersededEventUIDs); err != nil {
 					// A push that waits for the hub's history is finished by the
 					// next pull and the push after it. The reason is recorded
@@ -840,7 +839,7 @@ func syncDirectSpoke(
 		// A push that waits for the hub's history is finished by the pull
 		// below, which a held poll does not replace, and the next push.
 		err := pushDirectSpoke(ctx, store, &binding, hubProjectID, client, onPulledEvents, validateLease, credentials, opts)
-		if awaited = errors.Is(err, feddb.ErrFederationPushAwaitsPull); err != nil && !awaited {
+		if awaited = errors.Is(err, db.ErrFederationPushAwaitsPull); err != nil && !awaited {
 			if !isFederationHeldPush(err) {
 				return false, err
 			}
@@ -1109,12 +1108,12 @@ func pullDirectSpoke(
 			if err := federationFailpoint("during_spoke_pull_apply_before_materialize"); err != nil {
 				return err
 			}
-			applyCtx, resets := feddb.WithFederationMoveResetCapture(ctx)
-			applyCtx = feddb.WithFederationPulledEventUIDs(applyCtx, applyUIDs)
+			applyCtx, resets := db.WithFederationMoveResetCapture(ctx)
+			applyCtx = db.WithFederationPulledEventUIDs(applyCtx, applyUIDs)
 			// Unadvanced remote duplicates remain candidates: their
 			// insertion may have committed before an interrupted materialization.
 			// Ordinary reconciled local issue echoes already have their projection.
-			if err := feddb.MaterializeFederatedEvents(applyCtx, store, binding.ProjectID, materializeUIDs); err != nil {
+			if err := db.MaterializeFederatedEvents(applyCtx, store, binding.ProjectID, materializeUIDs); err != nil {
 				return err
 			}
 			if onPulledEvents != nil {
@@ -1578,7 +1577,7 @@ func isFederationSchemaRefusal(err *HubStatusError) bool {
 }
 
 func isFederationEventFeatureRefusal(err *HubStatusError) bool {
-	return federationHubErrorCode(err.Body) == feddb.UnsupportedEventFeaturesCode
+	return federationHubErrorCode(err.Body) == db.UnsupportedEventFeaturesCode
 }
 
 func isFederationProjectNotEnrolledError(err error) bool {
@@ -1628,7 +1627,7 @@ func (c *spokeRefusedCommentChecker) recordAccepted(batch []db.Event, acceptedUI
 		if !acceptedSet[ev.UID] {
 			continue
 		}
-		for _, commentUID := range feddb.FederationEventCommentUIDs(federationDependencyEvent(ev)) {
+		for _, commentUID := range db.FederationEventCommentUIDs(federationDependencyEvent(ev)) {
 			c.acceptedComments[commentUID] = true
 		}
 	}
@@ -1639,7 +1638,7 @@ func (c *spokeRefusedCommentChecker) recordAcceptedThrough(batch []db.Event, cur
 		if ev.ID > cursor {
 			continue
 		}
-		for _, commentUID := range feddb.FederationEventCommentUIDs(federationDependencyEvent(ev)) {
+		for _, commentUID := range db.FederationEventCommentUIDs(federationDependencyEvent(ev)) {
 			c.acceptedComments[commentUID] = true
 		}
 	}
@@ -1680,7 +1679,7 @@ func recordFederationPushRefusedDependencies(
 	batch []db.Event,
 	refused []api.FederationIngestRefusedEvent,
 	checker *spokeRefusedCommentChecker,
-	deps *feddb.FederationRefusedDependencies,
+	deps *db.FederationRefusedDependencies,
 ) error {
 	byUID := make(map[string]db.Event, len(batch))
 	for _, ev := range batch {
@@ -1771,7 +1770,7 @@ func spokeIssueCommentsOnHub(
 			if !onHub {
 				continue
 			}
-			for _, commentUID := range feddb.FederationEventCommentUIDs(federationDependencyEvent(hist)) {
+			for _, commentUID := range db.FederationEventCommentUIDs(federationDependencyEvent(hist)) {
 				present[commentUID] = true
 			}
 		}
@@ -1784,7 +1783,7 @@ func spokeIssueCommentsOnHub(
 func filterFederationPushPendingDependents(
 	ctx context.Context,
 	pending []db.Event,
-	deps *feddb.FederationRefusedDependencies,
+	deps *db.FederationRefusedDependencies,
 	checker *spokeRefusedCommentChecker,
 ) ([]db.Event, []db.Event, error) {
 	// Evaluate the pending slice on a working copy so earlier surviving events
@@ -1810,7 +1809,7 @@ func filterFederationPushPendingDependents(
 			}
 			continue
 		}
-		for _, commentUID := range feddb.FederationEventCommentUIDs(remote) {
+		for _, commentUID := range db.FederationEventCommentUIDs(remote) {
 			stagedComments[commentUID] = true
 		}
 		out = append(out, ev)
@@ -1823,7 +1822,7 @@ func commitFederationPushDeferredDependencies(
 	deferred []db.Event,
 	throughEventID int64,
 	checker *spokeRefusedCommentChecker,
-	deps *feddb.FederationRefusedDependencies,
+	deps *db.FederationRefusedDependencies,
 ) error {
 	for _, ev := range deferred {
 		if ev.ID > throughEventID {
@@ -1853,7 +1852,7 @@ func validateFederationIngestRefusedEvents(batch []db.Event, refused []api.Feder
 		if !ok || id != item.EventID {
 			return nil, fmt.Errorf("federation push refused unknown event %s (%d)", item.EventUID, item.EventID)
 		}
-		if item.Code != db.FederationProjectNotEnrolledCode && item.Code != feddb.UnsupportedEventFeaturesCode {
+		if item.Code != db.FederationProjectNotEnrolledCode && item.Code != db.UnsupportedEventFeaturesCode {
 			return nil, fmt.Errorf("federation push refused event %s with unsupported code %q", item.EventUID, item.Code)
 		}
 		if refusedSet[item.EventUID] {
@@ -1881,7 +1880,7 @@ func validateFederationIngestRefusedEvents(batch []db.Event, refused []api.Feder
 }
 
 func isUnsupportedEventFeaturesRefusal(item api.FederationIngestRefusedEvent) bool {
-	if item.Code == feddb.UnsupportedEventFeaturesCode {
+	if item.Code == db.UnsupportedEventFeaturesCode {
 		return true
 	}
 	return item.Code == db.FederationProjectNotEnrolledCode &&
@@ -1922,14 +1921,14 @@ func federationPartialUnsupportedFeaturesError(hubProjectID int64, refused []api
 	envelope := api.ErrorEnvelope{
 		Status: http.StatusConflict,
 		Error: api.ErrorBody{
-			Code:    feddb.UnsupportedEventFeaturesCode,
+			Code:    db.UnsupportedEventFeaturesCode,
 			Message: message,
 			Hint:    "Upgrade the peer to support the required event features listed in this error",
 		},
 	}
 	body, err := json.Marshal(envelope)
 	if err != nil {
-		body = []byte(`{"status":409,"error":{"code":"` + feddb.UnsupportedEventFeaturesCode + `","message":` + strconv.Quote(message) + `}}`)
+		body = []byte(`{"status":409,"error":{"code":"` + db.UnsupportedEventFeaturesCode + `","message":` + strconv.Quote(message) + `}}`)
 	}
 	return fmt.Errorf("%w: %w", errFederationPushUnsupportedEventFeatures, &HubStatusError{
 		Path:       fmt.Sprintf("/api/v1/projects/%d/federation/events:ingest", hubProjectID),
@@ -2510,7 +2509,7 @@ func (r *Runner) sweepStalePendingClaims(ctx context.Context, projectID int64, v
 	if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
 		return errors.Join(err, leaseErr)
 	}
-	sweepCtx, resets := feddb.WithFederationMoveResetCapture(ctx)
+	sweepCtx, resets := db.WithFederationMoveResetCapture(ctx)
 	if rebuildErr := r.DB.MaterializeFederatedProject(sweepCtx, projectID); rebuildErr != nil {
 		return errors.Join(err, rebuildErr)
 	}
@@ -2878,7 +2877,7 @@ func (r *Runner) runSpoke(
 	}
 	retryReason, _, _ := classifySyncRetry(syncErr)
 	if !noAnswer(syncErr) && retryReason != syncRetryUnavailable {
-		claimCtx, resets := feddb.WithFederationMoveResetCapture(ctx)
+		claimCtx, resets := db.WithFederationMoveResetCapture(ctx)
 		err := retryPendingClaimsOnceWithFence(claimCtx, r.DB, binding, cred, opts, validateLease)
 		if onPulledEvents != nil {
 			for _, reset := range resets.Resets {
@@ -3630,7 +3629,7 @@ func federationMoveSourceTokens(ctx context.Context, store db.Storage, credentia
 func directLinkProjects(ctx context.Context, store db.Storage, events []db.Event) (map[int64]bool, error) {
 	peers := map[string]bool{}
 	for _, event := range events {
-		additions, err := feddb.DirectLinkPeers(db.FoldEvent{Type: event.Type, UID: event.UID, IssueUID: db.EventIssueUID(event.IssueUID), Payload: []byte(event.Payload)})
+		additions, err := db.DirectLinkPeers(db.FoldEvent{Type: event.Type, UID: event.UID, IssueUID: db.EventIssueUID(event.IssueUID), Payload: []byte(event.Payload)})
 		if err != nil {
 			return nil, err
 		}

@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/db/feddb"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 )
@@ -32,9 +32,9 @@ func TestFederationPollWakeReportsClosedAfterStoreClose(t *testing.T) {
 	}
 	require.NoError(t, store.Close())
 
-	require.ErrorIs(t, <-listened, feddb.ErrFederationPollWakeClosed)
-	require.ErrorIs(t, store.PublishFederationPollWake(ctx, "wake"), feddb.ErrFederationPollWakeClosed)
-	require.ErrorIs(t, store.ListenFederationPollWake(ctx, func() {}, func(string) {}), feddb.ErrFederationPollWakeClosed)
+	require.ErrorIs(t, <-listened, db.ErrFederationPollWakeClosed)
+	require.ErrorIs(t, store.PublishFederationPollWake(ctx, "wake"), db.ErrFederationPollWakeClosed)
+	require.ErrorIs(t, store.ListenFederationPollWake(ctx, func() {}, func(string) {}), db.ErrFederationPollWakeClosed)
 }
 
 func TestFederationPollWakeReachesAnotherProcessOnTheSameSchema(t *testing.T) {

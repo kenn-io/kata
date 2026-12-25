@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/testenv/pgenv"
 )
@@ -77,7 +76,7 @@ func TestEventProjectMovesIndexMigrationUpgradesVersion52(t *testing.T) {
 	version, err := upgraded.SchemaVersion(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, db.CurrentSchemaVersion(), version)
-	read, err := upgraded.ReadFederation(ctx, db.FederationReadParams{ProjectID: target.ID, Features: feddb.SupportedEventFeatures, Limit: 10})
+	read, err := upgraded.ReadFederation(ctx, db.FederationReadParams{ProjectID: target.ID, Features: db.SupportedEventFeatures, Limit: 10})
 	require.NoError(t, err)
 	assert.Contains(t, read.RequiredFeatures, db.IssueMoveEventFeature)
 

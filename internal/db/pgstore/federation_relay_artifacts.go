@@ -18,7 +18,7 @@ import (
 // A durable hit after a miss is retained, but cannot skip that pending offer.
 func (d *Store) acceptRelayArtifacts(ctx context.Context, bindingUID string, batch db.RelayBatch) (db.RelayAcceptance, error) {
 	if len(batch.Envelopes) > 0 {
-		ctx = feddb.WithRelayRequestedEpoch(ctx, batch.Envelopes[0].Epoch)
+		ctx = db.WithRelayRequestedEpoch(ctx, batch.Envelopes[0].Epoch)
 	}
 	if batch.After < 0 || len(batch.Envelopes) > 32 || len(batch.Artifacts) > len(batch.Envelopes) {
 		return db.RelayAcceptance{}, db.ErrFederationIngestValidation
@@ -34,7 +34,7 @@ func (d *Store) acceptRelayArtifacts(ctx context.Context, bindingUID string, bat
 		if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1 AND deleted_at IS NULL`, *grant.ProjectID).Scan(&projectUID); err != nil {
 			return feddb.RelayProjectLookupError(err)
 		}
-		if !feddb.ProjectAttributionVisible(ctx, projectUID) {
+		if !db.ProjectAttributionVisible(ctx, projectUID) {
 			return db.ErrNotFound
 		}
 		pin, err := rootPinTx(ctx, tx, projectUID, "")

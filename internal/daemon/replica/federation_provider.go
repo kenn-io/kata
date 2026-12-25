@@ -10,7 +10,6 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/pkg/federationprovider"
@@ -242,7 +241,7 @@ func prepareFederationProvider(
 		}
 		return empty, false, ErrFederationReplicaBindingConflict
 	}
-	token, err := feddb.NewFederationToken()
+	token, err := db.NewFederationToken()
 	if err != nil {
 		return empty, false, err
 	}
@@ -376,7 +375,7 @@ func replaceFederationProvider(
 	if err != nil {
 		return saved, err
 	}
-	token, err := feddb.NewFederationToken()
+	token, err := db.NewFederationToken()
 	if err != nil {
 		return saved, err
 	}

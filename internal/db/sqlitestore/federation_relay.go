@@ -21,7 +21,7 @@ func (d *Store) CreateRelayEnrollment(ctx context.Context, p db.CreateRelayEnrol
 	explicit := p.Token != ""
 	if !explicit {
 		var err error
-		p.Token, err = feddb.NewFederationToken()
+		p.Token, err = db.NewFederationToken()
 		if err != nil {
 			return db.CreatedFederationEnrollment{}, err
 		}
@@ -50,7 +50,7 @@ func (d *Store) CreateRelayEnrollment(ctx context.Context, p db.CreateRelayEnrol
 		if err := d.ProjectAccessTransactionFence(parent.Actor, []string{projectUID})(ctx, tx); err != nil {
 			return err
 		}
-		if !feddb.ProjectAttributionVisible(ctx, projectUID) {
+		if !db.ProjectAttributionVisible(ctx, projectUID) {
 			return db.ErrNotFound
 		}
 		pin, err := rootPinTx(ctx, tx, projectUID, "")

@@ -15,7 +15,6 @@ import (
 	"go.kenn.io/kata/internal/daemon/claimapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/transcript"
 )
 
@@ -518,7 +517,7 @@ func closeIdempotencyResponse(
 	}
 	// A receipt found by issue UID can predate a move. Its event stays in the
 	// former project, which this request may not be allowed to see.
-	if original != nil && !feddb.ProjectAttributionVisible(ctx, original.ProjectUID) {
+	if original != nil && !db.ProjectAttributionVisible(ctx, original.ProjectUID) {
 		original = nil
 	}
 	out := &api.MutationResponse{}

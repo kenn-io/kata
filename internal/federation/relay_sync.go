@@ -11,7 +11,6 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
 )
@@ -60,7 +59,7 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 	if err != nil {
 		return err
 	}
-	ctx = feddb.WithRelayPeerEventFeatures(ctx, features)
+	ctx = db.WithRelayPeerEventFeatures(ctx, features)
 	pin, err := store.RootAuthority(ctx, project.UID)
 	if err != nil {
 		return err
@@ -141,7 +140,7 @@ func syncRelayBinding(ctx context.Context, store db.Storage, binding db.Federati
 		}
 	}
 	if handshake.ResetRequired || handshake.ResetEpoch != c.ResetEpoch {
-		installer, ok := store.(feddb.RelayResetStore)
+		installer, ok := store.(db.RelayResetStore)
 		if !ok {
 			return ErrFederationResetRequired
 		}
@@ -266,7 +265,7 @@ func syncRelayPreviousEpoch(ctx context.Context, store db.Storage, binding db.Fe
 			return err
 		}
 	}
-	previous := feddb.WithRelayRequestedEpoch(ctx, epoch)
+	previous := db.WithRelayRequestedEpoch(ctx, epoch)
 	for batches := 1; ; batches++ {
 		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
 			return err
@@ -397,7 +396,7 @@ func syncRelayPushEvents(ctx context.Context, store db.Storage, binding db.Feder
 			}
 			// A claim must not drain writes that arrived after it started. Relay
 			// sequence numbers belong to the outbox, not the local event log.
-			if through := feddb.FederationPushThrough(ctx); stream == db.RelayStreamEvent && through > 0 && len(pending) > 0 {
+			if through := db.FederationPushThrough(ctx); stream == db.RelayStreamEvent && through > 0 && len(pending) > 0 {
 				uids := make([]string, len(pending))
 				for i, envelope := range pending {
 					uids[i] = envelope.SourceUID

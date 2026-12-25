@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -37,7 +36,7 @@ func checkFederatedMovedIssueCurrentProjectReset(t *testing.T, store db.Storage,
 		require.NoError(t, err)
 		locals[project.UID] = local
 	}
-	initial, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: target.ID, Limit: 100, Features: feddb.SupportedEventFeatures})
+	initial, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: target.ID, Limit: 100, Features: db.SupportedEventFeatures})
 	require.NoError(t, err)
 	var history []db.RemoteEvent
 	for _, event := range initial.Events {
@@ -53,7 +52,7 @@ func checkFederatedMovedIssueCurrentProjectReset(t *testing.T, store db.Storage,
 	event := dbtest.NewRemoteEvent(t, source, &issue.UID, "issue.updated", "worker", origin, time.Now().Add(time.Hour).UnixMilli(), jsontext.Value(`{"title":"delayed source title"}`))
 	before, err := store.MaxEventID(ctx)
 	require.NoError(t, err)
-	params := db.FederationIngestParams{ProjectID: source.ID, SpokeInstanceUID: origin, BoundActor: "worker", FederationEnrollmentID: grant.Enrollment.ID, EventFeatures: feddb.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}}
+	params := db.FederationIngestParams{ProjectID: source.ID, SpokeInstanceUID: origin, BoundActor: "worker", FederationEnrollmentID: grant.Enrollment.ID, EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}}
 	result, err := store.IngestFederationEvents(ctx, params)
 	require.NoError(t, err)
 	got, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
@@ -69,7 +68,7 @@ func checkFederatedMovedIssueCurrentProjectReset(t *testing.T, store db.Storage,
 	require.NoError(t, err)
 	require.Equal(t, retained[0].ID, reset, "current destination must invalidate at the delayed event cursor")
 	require.Contains(t, result.Resets, db.FederationProjectReset{ProjectID: target.ID, EventID: reset})
-	read, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: target.ID, AfterID: before, Limit: 100, Features: feddb.SupportedEventFeatures})
+	read, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: target.ID, AfterID: before, Limit: 100, Features: db.SupportedEventFeatures})
 	require.NoError(t, err)
 	require.Zero(t, read.ResetAfterID, "local view invalidation must not discard portable move history")
 	var foundEnvelope bool
@@ -93,8 +92,8 @@ func checkFederatedMovedIssueCurrentProjectReset(t *testing.T, store db.Storage,
 	require.NoError(t, err)
 	seen, err := cold.MaxEventID(ctx)
 	require.NoError(t, err)
-	applyCtx, capture := feddb.WithFederationMoveResetCapture(ctx)
-	applyCtx = feddb.WithFederationPulledEventUIDs(applyCtx, []string{event.EventUID})
+	applyCtx, capture := db.WithFederationMoveResetCapture(ctx)
+	applyCtx = db.WithFederationPulledEventUIDs(applyCtx, []string{event.EventUID})
 	require.NoError(t, cold.MaterializeFederatedProject(applyCtx, locals[source.UID].ID))
 	applied, err := cold.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
@@ -132,7 +131,7 @@ func checkFederatedMovedIssueCurrentProjectReset(t *testing.T, store db.Storage,
 		event := dbtest.NewRemoteEvent(t, source, &issue.UID, "issue.assignment_renewed", "worker", origin, time.Now().Add(time.Hour).UnixMilli(), payload)
 		before, err := store.MaxEventID(ctx)
 		require.NoError(t, err)
-		result, err := store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: source.ID, SpokeInstanceUID: origin, BoundActor: "worker", FederationEnrollmentID: grant.Enrollment.ID, EventFeatures: feddb.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 2, Event: event}}})
+		result, err := store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: source.ID, SpokeInstanceUID: origin, BoundActor: "worker", FederationEnrollmentID: grant.Enrollment.ID, EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 2, Event: event}}})
 		require.NoError(t, err)
 		got, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
 		require.NoError(t, err)

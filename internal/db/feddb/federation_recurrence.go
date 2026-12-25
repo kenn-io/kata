@@ -5,10 +5,9 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
-)
 
-// FederationRecurrenceMetadataPrefix starts the meta keys that hold saved repeat links.
-const FederationRecurrenceMetadataPrefix = "federation_recurrence."
+	"go.kenn.io/kata/internal/db"
+)
 
 // SaveFederationRecurrences keeps spoke-only links across separately committed
 // replay batches. A second reset can arrive before the first replay finishes.
@@ -18,7 +17,7 @@ func SaveFederationRecurrences(ctx context.Context, tx *sql.Tx, projectID int64)
  FROM issues i JOIN recurrences r ON r.id=i.recurrence_id
  JOIN projects p ON p.id=i.project_id
  WHERE i.project_id=$1
- ON CONFLICT(key) DO UPDATE SET value=excluded.value`, projectID, FederationRecurrenceMetadataPrefix)
+ ON CONFLICT(key) DO UPDATE SET value=excluded.value`, projectID, db.FederationRecurrenceMetadataPrefix)
 	return err
 }
 
@@ -26,7 +25,7 @@ func SaveFederationRecurrences(ctx context.Context, tx *sql.Tx, projectID int64)
 func RestoreFederationRecurrence(ctx context.Context, tx *sql.Tx, projectID, issueID int64, issueUID string) error {
 	var link string
 	err := tx.QueryRowContext(ctx, `DELETE FROM meta WHERE key=$1 || (SELECT uid FROM projects WHERE id=$2) || '.' || $3
- RETURNING value`, FederationRecurrenceMetadataPrefix, projectID, issueUID).Scan(&link)
+ RETURNING value`, db.FederationRecurrenceMetadataPrefix, projectID, issueUID).Scan(&link)
 	if err == sql.ErrNoRows {
 		return nil
 	}

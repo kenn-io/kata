@@ -51,11 +51,11 @@ func RootPublicKeyID(publicKey []byte) string {
 	return hex.EncodeToString(digest[:])
 }
 
-// ReceiptSigningBytes defines the v1 canonical transcript: the fixed domain
+// receiptSigningBytes defines the v1 canonical transcript: the fixed domain
 // followed by the ordered receipt fields with a UTC timestamp and no signature.
 // All numbers are integers. No map iteration or source payload reserialization
 // participates in signing; the immutable source content hash is the commitment.
-func ReceiptSigningBytes(receipt AttributionReceipt) ([]byte, error) {
+func receiptSigningBytes(receipt AttributionReceipt) ([]byte, error) {
 	if receipt.Version != 1 || !uid.Valid(receipt.ProjectUID) || !uid.Valid(receipt.EventUID) || !uid.Valid(receipt.AuthorityUID) || !uid.Valid(receipt.IngressInstanceUID) || receipt.ResetEpoch <= 0 || receipt.Sequence <= 0 || receipt.AcceptedAt.IsZero() {
 		return nil, errors.New("invalid root attribution identity or sequence")
 	}
@@ -82,13 +82,31 @@ func ReceiptSigningBytes(receipt AttributionReceipt) ([]byte, error) {
 	}{Domain: "kata.root-attribution.v1", Receipt: receipt})
 }
 
+// SignRootReceipt returns a signed copy. The caller must derive the accountable
+// actor from authenticated ingress before calling; source labels grant no access.
+func SignRootReceipt(receipt AttributionReceipt, privateKey ed25519.PrivateKey) (AttributionReceipt, error) {
+	if len(privateKey) != ed25519.PrivateKeySize {
+		return AttributionReceipt{}, errors.New("invalid root private key")
+	}
+	if receipt.KeyID != RootPublicKeyID(privateKey.Public().(ed25519.PublicKey)) {
+		return AttributionReceipt{}, errors.New("root signing key does not match key ID")
+	}
+	canonical, err := receiptSigningBytes(receipt)
+	if err != nil {
+		return AttributionReceipt{}, err
+	}
+	receipt.AcceptedAt = receipt.AcceptedAt.UTC()
+	receipt.Signature = ed25519.Sign(privateKey, canonical)
+	return receipt, nil
+}
+
 // VerifyRootReceipt checks the enrolled project/authority/key and every signed
 // declaration. Malformed keys and signatures reject without reaching Verify.
 func VerifyRootReceipt(pin RootKeyPin, receipt AttributionReceipt) error {
 	if len(pin.PublicKey) != ed25519.PublicKeySize || pin.KeyID != RootPublicKeyID(pin.PublicKey) || receipt.KeyID != pin.KeyID || receipt.AuthorityUID != pin.AuthorityUID || receipt.ProjectUID != pin.ProjectUID || len(receipt.Signature) != ed25519.SignatureSize {
 		return errors.New("root attribution does not match pinned authority")
 	}
-	canonical, err := ReceiptSigningBytes(receipt)
+	canonical, err := receiptSigningBytes(receipt)
 	if err != nil {
 		return err
 	}

@@ -6,7 +6,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // R5: validate the entire signed replacement before any native pin mutation.
@@ -20,9 +19,9 @@ func TestRelayRootTransitionPath(t *testing.T) {
 	first, firstPrivate := key()
 	second, secondPrivate := key()
 	third, _ := key()
-	a, err := feddb.SignRootKeyTransition(first, second, firstPrivate)
+	a, err := db.SignRootKeyTransition(first, second, firstPrivate)
 	require.NoError(t, err)
-	b, err := feddb.SignRootKeyTransition(second, third, secondPrivate)
+	b, err := db.SignRootKeyTransition(second, third, secondPrivate)
 	require.NoError(t, err)
 	path, err := relayRootTransitionPath(first, third, []db.RootKeyTransition{b, a})
 	require.NoError(t, err)
@@ -55,7 +54,7 @@ func TestRelayRootTransitionPath(t *testing.T) {
 			case "wrong-advertised-key":
 				advertised.PublicKey = first.PublicKey
 			case "cycle":
-				history[1], err = feddb.SignRootKeyTransition(second, first, secondPrivate)
+				history[1], err = db.SignRootKeyTransition(second, first, secondPrivate)
 				require.NoError(t, err)
 			}
 			path, err := relayRootTransitionPath(first, advertised, history)

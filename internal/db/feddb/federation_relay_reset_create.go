@@ -121,7 +121,7 @@ type relayResetCreate struct {
 func (p RelayResetProtocol) CreateReset(ctx context.Context, bindingUID string, signer db.RootAttributionSigner) (db.RelayResetCheckpoint, error) {
 	requestedEpoch := RelayRequestedEpoch(ctx)
 	// A reset prepares the requested epoch; grant lookup must not activate it.
-	ctx = WithRelayRequestedEpoch(ctx, 0)
+	ctx = db.WithRelayRequestedEpoch(ctx, 0)
 	grant, err := p.Backend.RelayGrant(ctx, bindingUID, "pull")
 	if err != nil {
 		return db.RelayResetCheckpoint{}, err
@@ -133,7 +133,7 @@ func (p RelayResetProtocol) CreateReset(ctx context.Context, bindingUID string, 
 	if err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}
-	if !ProjectAttributionVisible(ctx, project.UID) {
+	if !db.ProjectAttributionVisible(ctx, project.UID) {
 		return db.RelayResetCheckpoint{}, db.ErrNotFound
 	}
 	if err := p.Backend.RequireProjectEventFeatures(ctx, project.UID); err != nil {
@@ -144,7 +144,7 @@ func (p RelayResetProtocol) CreateReset(ctx context.Context, bindingUID string, 
 		return db.RelayResetCheckpoint{}, err
 	}
 	if pin.AuthorityUID == p.InstanceUID && (signer.AuthorityUID != p.InstanceUID || len(signer.PrivateKey) != ed25519.PrivateKeySize || db.RootPublicKeyID(signer.PrivateKey.Public().(ed25519.PublicKey)) != pin.KeyID) {
-		return db.RelayResetCheckpoint{}, &RootSigningKeyError{ProjectID: project.ID, Project: project.Name}
+		return db.RelayResetCheckpoint{}, &db.RootSigningKeyError{ProjectID: project.ID, Project: project.Name}
 	}
 	create := relayResetCreate{bindingUID: bindingUID, grant: grant, project: project, pin: pin, key: db.RelayResetMetadataPrefix + project.UID + "." + bindingUID}
 	cached, found, err := p.Backend.Meta(ctx, create.key)
@@ -237,7 +237,7 @@ func (p RelayResetProtocol) captureRootCheckpoint(ctx context.Context, create re
 	if err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}
-	payload, err := ProjectMetadataAdoptionPayload(project.Metadata)
+	payload, err := db.ProjectMetadataAdoptionPayload(project.Metadata)
 	if err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}
@@ -256,7 +256,7 @@ func (p RelayResetProtocol) captureRootCheckpoint(ctx context.Context, create re
 	if err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}
-	size := RelayCheckpointSize{Bytes: RootResetSnapshotBytes(snapshot), Capacity: p.Backend.RelayCheckpointCapacity()}
+	size := db.RelayCheckpointSize{Bytes: db.RootResetSnapshotBytes(snapshot), Capacity: p.Backend.RelayCheckpointCapacity()}
 	if err := size.CapacityError(project.UID); err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}
@@ -285,7 +285,7 @@ func (p RelayResetProtocol) captureRootCheckpoint(ctx context.Context, create re
 	if err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}
-	manifest, err := SignRootResetManifest(db.RootResetManifest{Version: 1, ProjectUID: project.UID, AuthorityUID: pin.AuthorityUID, KeyID: pin.KeyID, ResetEpoch: rootEpoch, SnapshotUID: snapshotUID, RootBaselines: baselines, HistoryEventID: historyID}, snapshot, signer.PrivateKey)
+	manifest, err := db.SignRootResetManifest(db.RootResetManifest{Version: 1, ProjectUID: project.UID, AuthorityUID: pin.AuthorityUID, KeyID: pin.KeyID, ResetEpoch: rootEpoch, SnapshotUID: snapshotUID, RootBaselines: baselines, HistoryEventID: historyID}, snapshot, signer.PrivateKey)
 	if err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}
@@ -306,7 +306,7 @@ func (p RelayResetProtocol) captureRootCheckpoint(ctx context.Context, create re
 	if err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}
-	covered := RelayResetSupersededDeliveries{
+	covered := db.RelayResetSupersededDeliveries{
 		Epoch: grant.RelayResetEpoch, NextEpoch: newEpoch, SnapshotUID: snapshotUID,
 		ThroughID: max(baselines.Events, baselines.Artifacts),
 		Events:    summary.UnacknowledgedEvents, Artifacts: summary.UnacknowledgedArtifacts,
@@ -318,7 +318,7 @@ func (p RelayResetProtocol) captureRootCheckpoint(ctx context.Context, create re
 	// A peer already in this epoch will not install this checkpoint, so its
 	// outstanding deliveries must follow activation instead of being hidden.
 	if requestedEpoch != newEpoch {
-		if err := p.Backend.PutMeta(ctx, RelayResetSupersededMetadataKey(project.UID, create.bindingUID), string(raw)); err != nil {
+		if err := p.Backend.PutMeta(ctx, db.RelayResetSupersededMetadataKey(project.UID, create.bindingUID), string(raw)); err != nil {
 			return db.RelayResetCheckpoint{}, err
 		}
 	}

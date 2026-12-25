@@ -7,7 +7,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 type rootRotationStorage interface {
@@ -31,14 +30,14 @@ func RunRootKeyRotation(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	pin := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}
 	require.NoError(t, store.PinRootAuthority(ctx, pin))
-	issue, _, err := store.CreateIssue(feddb.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: pin.AuthorityUID, PrivateKey: private}, "root-member"), db.CreateIssueParams{ProjectID: project.ID, Author: "source-agent", Title: "Keep historical proof"})
+	issue, _, err := store.CreateIssue(db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: pin.AuthorityUID, PrivateKey: private}, "root-member"), db.CreateIssueParams{ProjectID: project.ID, Author: "source-agent", Title: "Keep historical proof"})
 	require.NoError(t, err)
 	original, err := store.EntityAttribution(ctx, project.UID, "issue", issue.UID)
 	require.NoError(t, err)
 	nextPublic, nextPrivate, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
 	next := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: pin.AuthorityUID, KeyID: db.RootPublicKeyID(nextPublic), PublicKey: nextPublic}
-	transition, err := feddb.SignRootKeyTransition(pin, next, private)
+	transition, err := db.SignRootKeyTransition(pin, next, private)
 	require.NoError(t, err)
 	bad := transition
 	bad.Signature = append([]byte(nil), transition.Signature...)
@@ -74,7 +73,7 @@ func RunRootKeyRotation(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	require.Equal(t, original, retained)
 	require.NoError(t, db.VerifyRootReceipt(pin, retained))
-	comment, _, err := store.CreateComment(feddb.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: pin.AuthorityUID, PrivateKey: nextPrivate}, "root-member"), db.CreateCommentParams{IssueID: issue.ID, Author: "source-agent", Body: "Use the replacement key"})
+	comment, _, err := store.CreateComment(db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: pin.AuthorityUID, PrivateKey: nextPrivate}, "root-member"), db.CreateCommentParams{IssueID: issue.ID, Author: "source-agent", Body: "Use the replacement key"})
 	require.NoError(t, err)
 	proof, err := store.EntityAttribution(ctx, project.UID, "comment", comment.UID)
 	require.NoError(t, err)
@@ -85,7 +84,7 @@ func RunRootKeyRotation(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	other := next
 	other.KeyID, other.PublicKey = db.RootPublicKeyID(otherPublic), otherPublic
-	stale, err := feddb.SignRootKeyTransition(pin, other, private)
+	stale, err := db.SignRootKeyTransition(pin, other, private)
 	require.NoError(t, err)
 	require.Error(t, rotation.RotateRootAuthority(ctx, stale))
 }
@@ -112,7 +111,7 @@ func RunRootKeyRotationReplicaAuthority(t *testing.T, store db.Storage) {
 			nextPublic, _, err := ed25519.GenerateKey(nil)
 			require.NoError(t, err)
 			next := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: rootUID, KeyID: db.RootPublicKeyID(nextPublic), PublicKey: nextPublic}
-			transition, err := feddb.SignRootKeyTransition(pin, next, private)
+			transition, err := db.SignRootKeyTransition(pin, next, private)
 			require.NoError(t, err)
 			switch denial {
 			case "revoked":

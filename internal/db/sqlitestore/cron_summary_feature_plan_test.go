@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -60,7 +59,7 @@ func TestProjectSummaryFeatureProbeUsesBoundedIndexes(t *testing.T) {
 	require.NoError(t, err)
 
 	capture := &capturedSummaryProbe{store: store}
-	features, err := feddb.ProjectRequiredEventFeatures(ctx, capture, project.UID, false)
+	features, err := db.ProjectRequiredEventFeatures(ctx, capture, project.UID, false)
 	require.NoError(t, err)
 	require.Equal(t, db.CronEventFeature, features)
 

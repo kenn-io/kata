@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -63,7 +62,7 @@ func checkFederatedMoveCronMetadata(t *testing.T, store db.Storage) error {
 			event := dbtest.NewRemoteEvent(t, target, &issue.UID, "issue.moved", "operator", origin, time.Now().Add(time.Minute).UnixMilli()+int64(index), payload)
 			before, err := store.MaxEventID(ctx)
 			require.NoError(t, err)
-			result, ingestErr := store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: target.ID, SpokeInstanceUID: origin, BoundActor: "operator", FederationEnrollmentID: grants[target.UID], EventFeatures: feddb.SupportedEventFeatures, MoveSourceEnrollmentIDs: map[string]int64{source.UID: grants[source.UID]}, Events: []db.FederationIngestEvent{{SourceEventID: int64(index + 1), Event: event}}})
+			result, ingestErr := store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: target.ID, SpokeInstanceUID: origin, BoundActor: "operator", FederationEnrollmentID: grants[target.UID], EventFeatures: db.SupportedEventFeatures, MoveSourceEnrollmentIDs: map[string]int64{source.UID: grants[source.UID]}, Events: []db.FederationIngestEvent{{SourceEventID: int64(index + 1), Event: event}}})
 			got, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
 			if kind == "unchanged" {

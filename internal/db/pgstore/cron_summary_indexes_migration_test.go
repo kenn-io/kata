@@ -11,7 +11,6 @@ import (
 
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/testenv/pgenv"
 	"go.kenn.io/kata/internal/uid"
@@ -96,9 +95,9 @@ func TestCronSummaryIndexesMigrationUpgradesVersion59(t *testing.T) {
 	assert.Equal(t, db.CurrentSchemaVersion(), version)
 	for project, want := range map[db.Project]string{
 		legacy:     db.CronEventFeature,
-		structured: feddb.MergeEventFeatures(feddb.CronRunSummaryV2Feature, db.CronEventFeature),
+		structured: db.MergeEventFeatures(db.CronRunSummaryV2Feature, db.CronEventFeature),
 	} {
-		features, err := feddb.ProjectRequiredEventFeatures(ctx, upgraded, project.UID, true)
+		features, err := db.ProjectRequiredEventFeatures(ctx, upgraded, project.UID, true)
 		require.NoError(t, err)
 		assert.Equal(t, want, features, project.Name)
 	}

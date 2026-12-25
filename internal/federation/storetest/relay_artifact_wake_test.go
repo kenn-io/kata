@@ -23,7 +23,6 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/federation"
@@ -102,7 +101,7 @@ func TestEmbeddingArtifactOnlyArrivalWakesWorker(t *testing.T) {
 					t.Cleanup(root.HTTP.Close)
 				}
 				federationtest.EnrollRelayMatrixReplica(t, root, relay, "wake-relay", true)
-				issue, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: "Vector only notification", Body: strings.Repeat("界", 2100), Author: "assistant"})
+				issue, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: "Vector only notification", Body: strings.Repeat("界", 2100), Author: "assistant"})
 				require.NoError(t, err)
 				federationtest.SyncRelayMatrixNode(t, relay)
 				runCtx, cancel := context.WithCancel(ctx)

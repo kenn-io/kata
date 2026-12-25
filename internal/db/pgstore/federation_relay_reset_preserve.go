@@ -34,6 +34,6 @@ func (b relayResetBackend) StoredEvent(ctx context.Context, eventID int64) (db.E
 	return scanEvent(b.tx.QueryRowContext(ctx, eventSelect+` WHERE e.id=$1`, eventID))
 }
 
-func (b relayResetBackend) DisplacedRelayReceiptAlive(ctx context.Context, witness feddb.DisplacedRelayReceipt) (bool, error) {
+func (b relayResetBackend) DisplacedRelayReceiptAlive(ctx context.Context, witness db.DisplacedRelayReceipt) (bool, error) {
 	return feddb.DisplacedRelayReceiptAlive(ctx, b.tx, witness)
 }

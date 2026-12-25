@@ -13,7 +13,6 @@ import (
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func TestSummaryBatchFeatureUnion(t *testing.T) {
@@ -23,7 +22,7 @@ func TestSummaryBatchFeatureUnion(t *testing.T) {
 				posts := 0
 				hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if r.Method == http.MethodGet {
-						w.Header().Set(feddb.EventFeaturesHeader, support)
+						w.Header().Set(db.EventFeaturesHeader, support)
 						_, _ = fmt.Fprint(w, `{}`)
 						return
 					}
@@ -61,7 +60,7 @@ func TestSummaryRelayOutboundFeatureGate(t *testing.T) {
 			posts := 0
 			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodGet {
-					w.Header().Set(feddb.EventFeaturesHeader, support)
+					w.Header().Set(db.EventFeaturesHeader, support)
 					_, _ = fmt.Fprint(w, `{}`)
 					return
 				}
@@ -90,7 +89,7 @@ func TestSummaryRelayValidatesWholeBatch(t *testing.T) {
 	posts := 0
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet {
-			w.Header().Set(feddb.EventFeaturesHeader, feddb.SupportedEventFeatures)
+			w.Header().Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
 			_, _ = fmt.Fprint(w, `{}`)
 			return
 		}
@@ -116,7 +115,7 @@ func summaryRelaySource(t *testing.T, payload string) []byte {
 	var err error
 	event.ContentHash, err = db.RemoteEventContentHash(event)
 	require.NoError(t, err)
-	body, err := feddb.EncodeRelaySourceEvent(event)
+	body, err := db.EncodeRelaySourceEvent(event)
 	require.NoError(t, err)
 	return body
 }

@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -118,16 +117,16 @@ func checkCronSummaryRelaySkew(t *testing.T, store db.Storage, backend Backend) 
 	require.NoError(t, err)
 	_, err = store.ObserveCronRun(ctx, db.ObserveCronRun{ProjectID: fixture.Project.ID, UID: v1UID, Actor: "relay-member", JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Status: "failed", Summary: cron.Summary{Version: 1}})
 	require.NoError(t, err)
-	features, err := feddb.ProjectRequiredEventFeatures(ctx, store.(RecurringProbeQuerier), fixture.Project.UID, postgres)
+	features, err := db.ProjectRequiredEventFeatures(ctx, store.(RecurringProbeQuerier), fixture.Project.UID, postgres)
 	require.NoError(t, err)
-	require.Equal(t, feddb.MergeEventFeatures(db.CronEventFeature, db.IssueMoveEventFeature), features)
+	require.Equal(t, db.MergeEventFeatures(db.CronEventFeature, db.IssueMoveEventFeature), features)
 	for _, support := range []string{"", "cron_v1", "cron_v1,issue_move_v1"} {
-		oldCtx := feddb.WithRelayPeerEventFeatures(ctx, support)
+		oldCtx := db.WithRelayPeerEventFeatures(ctx, support)
 		_, err = store.PendingRelayDeliveries(oldCtx, grant.Enrollment.RelayBindingUID, db.RelayStreamEvent, 100)
 		require.NoError(t, err, "v1 offer to %q", support)
-		checkpoint, err := store.(feddb.RelayResetStore).CreateRelayReset(oldCtx, grant.Enrollment.RelayBindingUID, fixture.Signer)
+		checkpoint, err := store.(db.RelayResetStore).CreateRelayReset(oldCtx, grant.Enrollment.RelayBindingUID, fixture.Signer)
 		require.NoError(t, err, "v1 reset to %q", support)
-		require.NoError(t, feddb.RequireRelayCheckpointFeatures(oldCtx, checkpoint.Snapshot))
+		require.NoError(t, db.RequireRelayCheckpointFeatures(oldCtx, checkpoint.Snapshot))
 	}
 	runUID, err := uid.New()
 	require.NoError(t, err)
@@ -138,9 +137,9 @@ func checkCronSummaryRelaySkew(t *testing.T, store db.Storage, backend Backend) 
 	require.NoError(t, store.(RecurringProbeQuerier).QueryRowContext(ctx, `SELECT COUNT(*) FROM federation_relay_outbox WHERE binding_uid=$1 AND emitted=1`, binding).Scan(&emittedBefore))
 	before, err := store.MaxEventID(ctx)
 	require.NoError(t, err)
-	resetter := store.(feddb.RelayResetStore)
+	resetter := store.(db.RelayResetStore)
 	for _, support := range []string{"", "cron_v1"} {
-		oldCtx := feddb.WithRelayPeerEventFeatures(ctx, support)
+		oldCtx := db.WithRelayPeerEventFeatures(ctx, support)
 		_, err := store.PendingRelayDeliveries(oldCtx, binding, db.RelayStreamEvent, 100)
 		require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
 		_, err = resetter.CreateRelayReset(oldCtx, binding, fixture.Signer)
@@ -155,11 +154,11 @@ func checkCronSummaryRelaySkew(t *testing.T, store db.Storage, backend Backend) 
 	after, err := store.MaxEventID(ctx)
 	require.NoError(t, err)
 	require.Equal(t, before, after)
-	checkpoint, err := resetter.CreateRelayReset(feddb.WithRelayPeerEventFeatures(ctx, "cron_run_summary_v2,cron_v1"), binding, fixture.Signer)
+	checkpoint, err := resetter.CreateRelayReset(db.WithRelayPeerEventFeatures(ctx, "cron_run_summary_v2,cron_v1"), binding, fixture.Signer)
 	require.NoError(t, err)
-	features, err = feddb.ProjectRequiredEventFeatures(ctx, store.(RecurringProbeQuerier), fixture.Project.UID, postgres)
+	features, err = db.ProjectRequiredEventFeatures(ctx, store.(RecurringProbeQuerier), fixture.Project.UID, postgres)
 	require.NoError(t, err)
-	require.Equal(t, feddb.MergeEventFeatures(feddb.CronRunSummaryV2Feature, db.CronEventFeature, db.IssueMoveEventFeature), features, "exact cron, v2 and issue-move union")
+	require.Equal(t, db.MergeEventFeatures(db.CronRunSummaryV2Feature, db.CronEventFeature, db.IssueMoveEventFeature), features, "exact cron, v2 and issue-move union")
 	pin, err := store.RootAuthority(ctx, fixture.Project.UID)
 	require.NoError(t, err)
 	events, _, err := db.DecodeRootResetPayload(pin, checkpoint.Snapshot)
@@ -205,15 +204,15 @@ func checkCronSummaryRelayAcceptance(t *testing.T, store db.Storage) error {
 			payload = []byte(strings.Replace(string(payload), `"reason":"failed"`, `"reason":"INVALID"`, 1))
 		}
 		event := NewRemoteEvent(t, fixture.Project, nil, "cron.run.observed", "relay-member", peer, at.UnixMilli()+10, jsontext.Value(payload))
-		body, err := feddb.EncodeRelaySourceEvent(event)
+		body, err := db.EncodeRelaySourceEvent(event)
 		require.NoError(t, err)
-		envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID, ProjectUID: fixture.Project.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: peer, ReceiverInstanceUID: store.InstanceUID(), Epoch: grant.Enrollment.RelayResetEpoch, Sequence: int64(i + 1), Stream: db.RelayStreamEvent, Path: []string{peer}, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body})
+		envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID, ProjectUID: fixture.Project.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: peer, ReceiverInstanceUID: store.InstanceUID(), Epoch: grant.Enrollment.RelayResetEpoch, Sequence: int64(i + 1), Stream: db.RelayStreamEvent, Path: []string{peer}, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body})
 		require.NoError(t, err)
 		envelopes[i] = envelope
 	}
 	before, err := store.MaxEventID(ctx)
 	require.NoError(t, err)
-	writeCtx := feddb.WithRootAttribution(ctx, fixture.Signer, "relay-member")
+	writeCtx := db.WithRootAttribution(ctx, fixture.Signer, "relay-member")
 	_, err = store.AcceptRelayDeliveries(writeCtx, grant.Enrollment.RelayBindingUID, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: envelopes[:]})
 	require.ErrorIs(t, err, db.ErrFederationIngestValidation)
 	for _, id := range ids {
@@ -246,7 +245,7 @@ func checkCronSummaryProbeCandidates(t *testing.T, store db.Storage, backend Bac
 	_, err = store.ObserveCronRun(ctx, db.ObserveCronRun{ProjectID: project.ID, UID: id, Actor: "operator", JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Status: "failed", Summary: cron.Summary{Version: 1, Message: "reason: timeout"}})
 	require.NoError(t, err)
 	probe := &RecurringCountingProbe{RecurringProbeQuerier: store.(RecurringProbeQuerier)}
-	features, err := feddb.ProjectRequiredEventFeatures(ctx, probe, project.UID, postgres)
+	features, err := db.ProjectRequiredEventFeatures(ctx, probe, project.UID, postgres)
 	require.NoError(t, err)
 	require.Equal(t, db.CronEventFeature, features)
 	require.Equal(t, []int{0, 0, 0}, probe.Candidates, "v1 rows must not reach summary decoding")
@@ -256,9 +255,9 @@ func checkCronSummaryProbeCandidates(t *testing.T, store db.Storage, backend Bac
 	_, err = exec.ExecContext(ctx, `UPDATE cron_runs SET summary_json=$1 WHERE uid=$2`, `{"version":1,"steps":[]}`, id)
 	require.NoError(t, err)
 	probe.Candidates = nil
-	features, err = feddb.ProjectRequiredEventFeatures(ctx, probe, project.UID, postgres)
+	features, err = db.ProjectRequiredEventFeatures(ctx, probe, project.UID, postgres)
 	require.NoError(t, err)
-	require.Equal(t, feddb.MergeEventFeatures(feddb.CronRunSummaryV2Feature, db.CronEventFeature), features)
+	require.Equal(t, db.MergeEventFeatures(db.CronRunSummaryV2Feature, db.CronEventFeature), features)
 	require.Equal(t, []int{1, 0, 0}, probe.Candidates, "projection-only structured evidence remains a candidate")
 	// Retained escaped event evidence must survive a v1 projection rewrite too.
 	_, err = exec.ExecContext(ctx, `UPDATE cron_runs SET summary_json=$1 WHERE uid=$2`, `{"version":1}`, id)
@@ -266,12 +265,12 @@ func checkCronSummaryProbeCandidates(t *testing.T, store db.Storage, backend Bac
 	_, err = exec.ExecContext(ctx, `UPDATE events SET payload=$1 WHERE project_id=$2 AND type='cron.run.observed'`, `{"summary":{"version":1,"\u0073teps":[]}}`, project.ID)
 	require.NoError(t, err)
 	probe.Candidates = nil
-	features, err = feddb.ProjectRequiredEventFeatures(ctx, probe, project.UID, postgres)
+	features, err = db.ProjectRequiredEventFeatures(ctx, probe, project.UID, postgres)
 	require.NoError(t, err)
-	require.Equal(t, feddb.MergeEventFeatures(feddb.CronRunSummaryV2Feature, db.CronEventFeature), features)
+	require.Equal(t, db.MergeEventFeatures(db.CronRunSummaryV2Feature, db.CronEventFeature), features)
 	require.Equal(t, []int{1, 0, 0}, probe.Candidates)
 	probe.Candidates = nil
-	require.NoError(t, feddb.RequireProjectEventFeatures(feddb.WithRelayPeerEventFeatures(ctx, feddb.SupportedEventFeatures), probe, project.UID, postgres))
+	require.NoError(t, db.RequireProjectEventFeatures(db.WithRelayPeerEventFeatures(ctx, db.SupportedEventFeatures), probe, project.UID, postgres))
 	require.Empty(t, probe.Candidates, "a fully capable relay gate must not read candidates")
 	return nil
 }

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 )
 
@@ -19,7 +18,7 @@ import (
 // authorized issue can establish durable presence; pre-content staging is not
 // an accepted relay prefix. Index compatibility is checked by the reconciler.
 func (d *Store) RetainEmbeddingArtifact(ctx context.Context, artifact embedding.EmbeddingArtifact) (bool, error) {
-	if !feddb.ProjectAttributionVisible(ctx, artifact.ProjectUID) {
+	if !db.ProjectAttributionVisible(ctx, artifact.ProjectUID) {
 		return false, db.ErrNotFound
 	}
 	durable := false
@@ -46,7 +45,7 @@ func (d *Store) RetainEmbeddingArtifact(ctx context.Context, artifact embedding.
 
 // The receiver uses the same transaction for portable bytes and hop acceptance.
 func (d *Store) retainEmbeddingArtifactTx(ctx context.Context, tx *sql.Tx, artifact embedding.EmbeddingArtifact, enqueueRelay bool) (bool, error) {
-	if !feddb.ProjectAttributionVisible(ctx, artifact.ProjectUID) {
+	if !db.ProjectAttributionVisible(ctx, artifact.ProjectUID) {
 		return false, db.ErrNotFound
 	}
 	durable := false
@@ -177,7 +176,7 @@ func pruneSupersededArtifactsTx(ctx context.Context, tx *sql.Tx, artifact embedd
 // StoredEmbeddingArtifact reads a durably retained, validated artifact by its exact digest.
 func (d *Store) StoredEmbeddingArtifact(ctx context.Context, projectUID, digest string) (embedding.EmbeddingArtifact, error) {
 	var artifact embedding.EmbeddingArtifact
-	if !feddb.ProjectAttributionVisible(ctx, projectUID) {
+	if !db.ProjectAttributionVisible(ctx, projectUID) {
 		return artifact, db.ErrNotFound
 	}
 	err := d.relayTx(ctx, func(tx *sql.Tx) error {
@@ -201,7 +200,7 @@ func (d *Store) StoredEmbeddingArtifact(ctx context.Context, projectUID, digest 
 
 // EmbeddingArtifactManifests exposes bounded descriptors, never vector bytes.
 func (d *Store) EmbeddingArtifactManifests(ctx context.Context, projectUID string, limit int) ([]embedding.ArtifactManifest, error) {
-	if !feddb.ProjectAttributionVisible(ctx, projectUID) {
+	if !db.ProjectAttributionVisible(ctx, projectUID) {
 		return nil, db.ErrNotFound
 	}
 	if limit < 1 || limit > 32 {
@@ -238,7 +237,7 @@ func (d *Store) EmbeddingArtifactManifests(ctx context.Context, projectUID strin
 
 // EmbeddingArtifactCandidates streams durable manifests matching an issue's input and recipe fingerprint.
 func (d *Store) EmbeddingArtifactCandidates(ctx context.Context, identity embedding.ArtifactIdentity) iter.Seq2[embedding.ArtifactManifest, error] {
-	if !feddb.ProjectAttributionVisible(ctx, identity.ProjectUID) {
+	if !db.ProjectAttributionVisible(ctx, identity.ProjectUID) {
 		return func(yield func(embedding.ArtifactManifest, error) bool) {
 			yield(embedding.ArtifactManifest{}, db.ErrNotFound)
 		}

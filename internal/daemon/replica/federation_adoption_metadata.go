@@ -11,7 +11,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
-	"go.kenn.io/kata/internal/db/feddb"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -23,7 +23,7 @@ func ReadFederationHubMetadata(ctx context.Context, client *http.Client, hubURL 
 	if err != nil {
 		return api.ProjectFederationBody{}, "", NewFederationReplicaError(ErrFederationReplicaInvalidInput, "build hub metadata request", "")
 	}
-	features := feddb.SupportedEventFeatures
+	features := db.SupportedEventFeatures
 	result, callErr := apiClient.GetFederationProjectMetadataWithResponse(ctx, &generated.GetFederationProjectMetadataRequestOptions{PathParams: &generated.GetFederationProjectMetadataPath{ProjectID: hubProjectID}, Header: &generated.GetFederationProjectMetadataHeaders{XKataEventFeatures: &features}})
 	if busy := httpd.ForwardedHubBusy(callErr); busy != nil {
 		return api.ProjectFederationBody{}, "", busy
@@ -71,7 +71,7 @@ func ReadFederationHubMetadata(ctx context.Context, client *http.Client, hubURL 
 			"check the hub endpoint and retry",
 		)
 	}
-	return metadata, response.Header.Get(feddb.EventFeaturesHeader), nil
+	return metadata, response.Header.Get(db.EventFeaturesHeader), nil
 }
 
 // FederationHubClientFactory constructs an origin-pinned enrollment transport.

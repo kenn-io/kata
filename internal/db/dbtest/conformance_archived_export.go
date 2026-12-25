@@ -7,7 +7,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 )
 
@@ -30,7 +29,7 @@ func RunArchivedPortableDataExport(t *testing.T, store db.Storage, backend Backe
 		KeyID: db.RootPublicKeyID(publicKey), PublicKey: publicKey,
 	}
 	require.NoError(t, store.PinRootAuthority(ctx, pin))
-	issue, _, err := store.CreateIssue(feddb.WithRootAttribution(ctx,
+	issue, _, err := store.CreateIssue(db.WithRootAttribution(ctx,
 		db.RootAttributionSigner{AuthorityUID: pin.AuthorityUID, PrivateKey: privateKey}, "example-actor"),
 		db.CreateIssueParams{ProjectID: project.ID, Title: "Portable task", Body: "Retained content", Author: "assistant"},
 	)
@@ -59,7 +58,7 @@ func RunArchivedPortableDataExport(t *testing.T, store db.Storage, backend Backe
 	filter := db.ExportFilter{IncludeDeleted: false}
 	records, err := CollectImportRecords(ctx, store, filter)
 	require.NoError(t, err)
-	attribution, ok := store.(feddb.AttributionStorage)
+	attribution, ok := store.(db.AttributionStorage)
 	require.True(t, ok)
 	var receiptFound, entityFound bool
 	for record, exportErr := range attribution.ExportAttribution(ctx, filter) {
@@ -90,7 +89,7 @@ func RunArchivedPortableDataExport(t *testing.T, store db.Storage, backend Backe
 	target := backend.Open(t)
 	t.Cleanup(func() { require.NoError(t, target.Close()) })
 	require.NoError(t, target.ImportReplay(ctx, records, db.ImportOptions{}))
-	targetAttribution := target.(feddb.AttributionStorage)
+	targetAttribution := target.(db.AttributionStorage)
 	restoredReceipt, err := targetAttribution.EntityAttribution(ctx, project.UID, "issue", issue.UID)
 	require.NoError(t, err)
 	require.NoError(t, db.VerifyRootReceipt(pin, restoredReceipt))

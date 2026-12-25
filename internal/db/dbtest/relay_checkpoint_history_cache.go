@@ -9,7 +9,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -31,9 +30,9 @@ func RunRelayCheckpointHistoryValidationCache(t *testing.T, store db.Storage, ba
 		})
 		require.NoError(t, err)
 		grant := created.Enrollment
-		checkpoint, err := store.(feddb.RelayResetStore).CreateRelayReset(ctx, grant.RelayBindingUID, fixture.Signer)
+		checkpoint, err := store.(db.RelayResetStore).CreateRelayReset(ctx, grant.RelayBindingUID, fixture.Signer)
 		require.NoError(t, err)
-		_, err = store.PendingRelayDeliveries(feddb.WithRelayRequestedEpoch(ctx, checkpoint.Translation.Authority.Epoch), grant.RelayBindingUID, db.RelayStreamEvent, 100)
+		_, err = store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, checkpoint.Translation.Authority.Epoch), grant.RelayBindingUID, db.RelayStreamEvent, 100)
 		require.NoError(t, err)
 		grants[i] = grant
 	}
@@ -43,7 +42,7 @@ func RunRelayCheckpointHistoryValidationCache(t *testing.T, store db.Storage, ba
 	check := func() {
 		t.Helper()
 		for _, grant := range grants {
-			required, err := store.(feddb.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, grant.RelayBindingUID)
+			required, err := store.(db.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, grant.RelayBindingUID)
 			require.NoError(t, err)
 			require.False(t, required)
 		}
@@ -99,9 +98,9 @@ func RunRelayCheckpointHistoryValidationCache(t *testing.T, store db.Storage, ba
 		IssueDocument(t, snapshotIssue.UID, jsontext.Value(fmt.Sprintf(`{"uid":%q,"title":"Checkpoint snapshot issue","author":"member","status":"open","metadata":{},"comments":[],"labels":[],"links":[]}`, snapshotIssue.UID))))
 	_, err = store.InsertRemoteEvents(ctx, fixture.Project.ID, []db.RemoteEvent{snapshot})
 	require.NoError(t, err)
-	bootstrap := store.(feddb.RelayResetBootstrapStore)
+	bootstrap := store.(db.RelayResetBootstrapStore)
 	_, _, err = requireWriteDuringRelayScan(t, store, backend, fixture.Sibling.ID, func() (bool, error) {
-		_, err := store.(feddb.RelayResetStore).CreateRelayReset(ctx, grants[1].RelayBindingUID, fixture.Signer)
+		_, err := store.(db.RelayResetStore).CreateRelayReset(ctx, grants[1].RelayBindingUID, fixture.Signer)
 		return false, err
 	}, func() {
 		otherKeyCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -111,6 +110,6 @@ func RunRelayCheckpointHistoryValidationCache(t *testing.T, store db.Storage, ba
 	})
 	require.NoError(t, err)
 	require.NoError(t, store.RevokeFederationEnrollment(ctx, grants[0].ID))
-	_, err = store.(feddb.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, grants[0].RelayBindingUID)
+	_, err = store.(db.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, grants[0].RelayBindingUID)
 	require.ErrorIs(t, err, db.ErrNotFound, "cached validation cannot bypass revocation")
 }

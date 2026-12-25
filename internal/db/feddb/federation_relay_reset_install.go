@@ -94,7 +94,7 @@ type relayResetInstall struct {
 // active downstream enrollments are moved to a forwarded checkpoint epoch
 // instead.
 func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string, manifest db.RootResetManifest, snapshot db.RootResetSnapshot, translation db.RelayResetTranslation) error {
-	if RootResetSnapshotBytes(snapshot) > db.MaxRelayEnvelopeBytes {
+	if db.RootResetSnapshotBytes(snapshot) > db.MaxRelayEnvelopeBytes {
 		return fmt.Errorf("%w: reset exceeds byte limit", db.ErrFederationIngestValidation)
 	}
 	grant, err := p.Backend.RelayGrant(ctx, bindingUID, "push")
@@ -109,7 +109,7 @@ func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string,
 	if err != nil {
 		return err
 	}
-	if !ProjectAttributionVisible(ctx, install.projectUID) {
+	if !db.ProjectAttributionVisible(ctx, install.projectUID) {
 		return db.ErrNotFound
 	}
 	install.pin, err = p.Backend.RootPin(ctx, install.projectUID, "")
@@ -290,16 +290,16 @@ func (p RelayResetProtocol) applyReset(ctx context.Context, install relayResetIn
 			return err
 		}
 	}
-	witnesses, err := p.Backend.MetaValuesWithPrefix(ctx, DisplacedRelayReceiptPrefix+install.projectUID+".")
+	witnesses, err := p.Backend.MetaValuesWithPrefix(ctx, db.DisplacedRelayReceiptPrefix+install.projectUID+".")
 	if err != nil {
 		return err
 	}
 	for _, raw := range witnesses {
-		var witness DisplacedRelayReceipt
+		var witness db.DisplacedRelayReceipt
 		if err := json.Unmarshal([]byte(raw), &witness, json.RejectUnknownMembers(true)); err != nil {
 			return err
 		}
-		if err := p.Backend.DeleteMeta(ctx, DisplacedRelayReceiptKey(install.projectUID, witness.Receipt.EventUID)); err != nil {
+		if err := p.Backend.DeleteMeta(ctx, db.DisplacedRelayReceiptKey(install.projectUID, witness.Receipt.EventUID)); err != nil {
 			return err
 		}
 	}

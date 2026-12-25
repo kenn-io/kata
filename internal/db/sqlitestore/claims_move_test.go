@@ -6,7 +6,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func TestIngestMoveAuditsCompetingLease(t *testing.T) {
@@ -23,7 +22,7 @@ func TestIngestMoveAuditsCompetingLease(t *testing.T) {
 	remote.OriginInstanceUID = spokeUID
 	remote.ContentHash = remoteEventHash(t, remote)
 	params := ingestParams(target.ID, spokeUID, remote)
-	params.EventFeatures = feddb.SupportedEventFeatures
+	params.EventFeatures = db.SupportedEventFeatures
 	_, err = store.IngestFederationEvents(ctx, params)
 	require.NoError(t, err)
 	violations, count, err := store.UnresolvedClaimViolationsForIssue(ctx, target.ID, issue.UID, 10)

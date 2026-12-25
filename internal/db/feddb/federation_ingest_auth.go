@@ -1,149 +1,15 @@
 package feddb
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json/v2"
 	"errors"
-	"maps"
 	"slices"
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
 )
-
-// FederationRefusedDependencies tracks issues, comments, and cron runs whose
-// producing events were refused earlier in a push batch or pass so later
-// causally dependent events are deferred without sending them out of order.
-type FederationRefusedDependencies struct {
-	issues   map[string]*db.FederationProjectNotEnrolledError
-	comments map[string]*db.FederationProjectNotEnrolledError
-	cronRuns map[string]*db.FederationProjectNotEnrolledError
-}
-
-// NewFederationRefusedDependencies returns an initialized dependency tracker.
-func NewFederationRefusedDependencies() *FederationRefusedDependencies {
-	return &FederationRefusedDependencies{
-		issues:   map[string]*db.FederationProjectNotEnrolledError{},
-		comments: map[string]*db.FederationProjectNotEnrolledError{},
-		cronRuns: map[string]*db.FederationProjectNotEnrolledError{},
-	}
-}
-
-// Clone returns a shallow copy of d so callers can evaluate candidate batches
-// without mutating confirmed dependencies before a batch is submitted.
-func (d *FederationRefusedDependencies) Clone() *FederationRefusedDependencies {
-	return &FederationRefusedDependencies{
-		issues:   maps.Clone(d.issues),
-		comments: maps.Clone(d.comments),
-		cronRuns: maps.Clone(d.cronRuns),
-	}
-}
-
-// Record stores artifacts produced by a refused event. When commentAlreadyPresent
-// is non-nil, comments that already exist on the hub or were created by an
-// earlier surviving event are not recorded as missing.
-func (d *FederationRefusedDependencies) Record(
-	event db.RemoteEvent,
-	refusal *db.FederationProjectNotEnrolledError,
-	commentAlreadyPresent func(commentUID string) (bool, error),
-) error {
-	switch event.Type {
-	case "issue.created", "issue.snapshot", "issue.moved":
-		if uid := db.EventIssueUID(event.IssueUID); uid != "" {
-			if _, exists := d.issues[uid]; !exists {
-				d.issues[uid] = refusal
-			}
-		}
-		for _, commentUID := range federationSnapshotCommentUIDs(event) {
-			if _, exists := d.comments[commentUID]; exists {
-				continue
-			}
-			if commentAlreadyPresent != nil {
-				present, err := commentAlreadyPresent(commentUID)
-				if err != nil {
-					return err
-				}
-				if present {
-					continue
-				}
-			}
-			d.comments[commentUID] = refusal
-		}
-	case "issue.commented":
-		if commentUID := federationCommentEventUID(event); commentUID != "" {
-			if _, exists := d.comments[commentUID]; !exists {
-				if commentAlreadyPresent != nil {
-					present, err := commentAlreadyPresent(commentUID)
-					if err != nil {
-						return err
-					}
-					if present {
-						return nil
-					}
-				}
-				d.comments[commentUID] = refusal
-			}
-		}
-	case "cron.run.observed", "cron.run.snapshot":
-		var run db.CronRunObservation
-		if json.Unmarshal(event.Payload, &run) == nil && run.UID != "" {
-			if _, exists := d.cronRuns[run.UID]; !exists {
-				d.cronRuns[run.UID] = refusal
-			}
-		}
-	}
-	return nil
-}
-
-// Dependency returns the refusal of an earlier event that event causally
-// depends on, or nil if event has no refused dependency.
-func (d *FederationRefusedDependencies) Dependency(event db.RemoteEvent) *db.FederationProjectNotEnrolledError {
-	switch {
-	case strings.HasPrefix(event.Type, "issue."):
-		if primary := db.EventIssueUID(event.IssueUID); primary != "" {
-			if refusal, ok := d.issues[primary]; ok {
-				return refusal
-			}
-		}
-		switch event.Type {
-		case "issue.comment_edited":
-			if commentUID, ok := db.StringValue(db.PayloadMap(event.Payload)["comment_uid"]); ok {
-				if refusal, exists := d.comments[commentUID]; exists {
-					return refusal
-				}
-			}
-		case "issue.commented":
-			if replyTo, ok := db.StringValue(db.PayloadMap(event.Payload)["reply_to_uid"]); ok {
-				if refusal, exists := d.comments[replyTo]; exists {
-					return refusal
-				}
-			}
-		case "issue.moved":
-			for _, commentUID := range federationSnapshotCommentRefs(event) {
-				if refusal, exists := d.comments[commentUID]; exists {
-					return refusal
-				}
-			}
-		}
-	case event.Type == "cron.run.observed" || event.Type == "cron.run.snapshot":
-		var run db.CronRunObservation
-		if json.Unmarshal(event.Payload, &run) == nil {
-			if run.UID != "" {
-				if refusal, ok := d.cronRuns[run.UID]; ok {
-					return refusal
-				}
-			}
-			if run.IssueUID != nil {
-				if refusal, ok := d.issues[*run.IssueUID]; ok {
-					return refusal
-				}
-			}
-		}
-	}
-	return nil
-}
 
 // AuthorizeFederationCurrentIssuesTx checks current-project push authority for
 // every fresh event in events. Fresh events retain their authored envelope, but
@@ -237,7 +103,7 @@ func AuthorizeFederationCurrentIssuesTx(
 		}
 		// Rebuild forward-only causal dependencies in original batch order on
 		// each pass so a later refused event never blocks earlier independent work.
-		deps := NewFederationRefusedDependencies()
+		deps := db.NewFederationRefusedDependencies()
 		staged := map[string]int64{}
 		stagedComments := map[string]bool{}
 		checked := map[checkedProject]bool{}
@@ -312,7 +178,7 @@ func AuthorizeFederationCurrentIssuesTx(
 				}
 				refs = append(refs, replyIssues...)
 			}
-			peers, err := DirectLinkPeers(db.FoldEvent{Type: event.Type, UID: event.EventUID, IssueUID: db.EventIssueUID(event.IssueUID), Payload: event.Payload})
+			peers, err := db.DirectLinkPeers(db.FoldEvent{Type: event.Type, UID: event.EventUID, IssueUID: db.EventIssueUID(event.IssueUID), Payload: event.Payload})
 			if err != nil {
 				return nil, err
 			}
@@ -355,20 +221,20 @@ func AuthorizeFederationCurrentIssuesTx(
 				if _, exists := staged[primary]; !exists {
 					staged[primary] = p.ProjectID
 				}
-				for _, commentUID := range federationSnapshotCommentUIDs(event) {
+				for _, commentUID := range db.FederationSnapshotCommentUIDs(event) {
 					stagedComments[commentUID] = true
 				}
 			case "issue.moved":
-				_, to, err := FederationMoveProjects(ctx, tx, p.ProjectID, event)
+				_, to, err := db.FederationMoveProjects(ctx, tx, p.ProjectID, event)
 				if err != nil {
 					return nil, err
 				}
 				staged[primary] = to
-				for _, commentUID := range federationSnapshotCommentUIDs(event) {
+				for _, commentUID := range db.FederationSnapshotCommentUIDs(event) {
 					stagedComments[commentUID] = true
 				}
 			case "issue.commented":
-				if commentUID := federationCommentEventUID(event); commentUID != "" {
+				if commentUID := db.FederationCommentEventUID(event); commentUID != "" {
 					stagedComments[commentUID] = true
 				}
 			}
@@ -417,87 +283,6 @@ func AuthorizeFederationCurrentIssuesTx(
 			return refused, parentErr
 		}
 	}
-}
-
-// FederationEventCommentUIDs returns the comment UIDs created or embedded by
-// one federation event.
-func FederationEventCommentUIDs(event db.RemoteEvent) []string {
-	switch event.Type {
-	case "issue.commented":
-		if commentUID := federationCommentEventUID(event); commentUID != "" {
-			return []string{commentUID}
-		}
-		return nil
-	case "issue.created", "issue.snapshot", "issue.moved", db.RepeatedImportEventType:
-		return federationSnapshotCommentUIDs(event)
-	default:
-		return nil
-	}
-}
-
-func federationCommentEventUID(event db.RemoteEvent) string {
-	m := db.PayloadMap(event.Payload)
-	if commentUID, ok := db.StringValue(m["comment_uid"]); ok && commentUID != "" {
-		return commentUID
-	}
-	commentUID, _ := db.StringValue(m["uid"])
-	return commentUID
-}
-
-func federationSnapshotCommentUIDs(event db.RemoteEvent) []string {
-	snapshot := event
-	if event.Type == "issue.moved" {
-		snapshot = db.FederationMoveSnapshotEvent(event)
-	}
-	if len(snapshot.Payload) == 0 {
-		return nil
-	}
-	var doc struct {
-		Comments []struct {
-			CommentUID string `json:"comment_uid"`
-			UID        string `json:"uid"`
-		} `json:"comments"`
-	}
-	if json.Unmarshal(snapshot.Payload, &doc) != nil {
-		return nil
-	}
-	var out []string
-	for _, comment := range doc.Comments {
-		if id := cmp.Or(comment.CommentUID, comment.UID); id != "" {
-			out = append(out, id)
-		}
-	}
-	return out
-}
-
-func federationSnapshotCommentRefs(event db.RemoteEvent) []string {
-	snapshot := event
-	if event.Type == "issue.moved" {
-		snapshot = db.FederationMoveSnapshotEvent(event)
-	}
-	if len(snapshot.Payload) == 0 {
-		return nil
-	}
-	var doc struct {
-		Comments []struct {
-			CommentUID string `json:"comment_uid"`
-			UID        string `json:"uid"`
-			ReplyToUID string `json:"reply_to_uid"`
-		} `json:"comments"`
-	}
-	if json.Unmarshal(snapshot.Payload, &doc) != nil {
-		return nil
-	}
-	var out []string
-	for _, comment := range doc.Comments {
-		if id := cmp.Or(comment.CommentUID, comment.UID); id != "" {
-			out = append(out, id)
-		}
-		if comment.ReplyToUID != "" {
-			out = append(out, comment.ReplyToUID)
-		}
-	}
-	return out
 }
 
 // MergeFederationIngestRefusals combines project-enrollment refusals and

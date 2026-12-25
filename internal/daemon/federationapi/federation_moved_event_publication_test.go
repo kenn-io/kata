@@ -16,7 +16,6 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
@@ -76,7 +75,7 @@ func TestFederatedDelayedSourceEventNotifiesCurrentProject(t *testing.T) {
 				event.ContentHash, err = db.RemoteEventContentHash(event)
 				require.NoError(t, err)
 				headers := daemontest.Bearer(token)
-				headers[feddb.EventFeaturesHeader] = feddb.SupportedEventFeatures
+				headers[db.EventFeaturesHeader] = db.SupportedEventFeatures
 				response, raw := daemontest.EnvDoRaw(t, hub, http.MethodPost, daemontest.ProjectPath(projects[0].ID)+"/federation/events:ingest", daemontest.FederationIngestBody(daemontest.FederationIngestEnvelope(t, 2, event)), headers)
 				require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
 				if pull != nil {

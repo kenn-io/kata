@@ -13,7 +13,6 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/httpurl"
@@ -288,7 +287,7 @@ func PrepareFederationReplicaLeaveForProject(ctx context.Context, store db.Stora
 	// Refuse known source credential dependencies before marking leave pending
 	// or allowing the caller to revoke that credential at the hub.
 	if project.ID > 0 {
-		if lifecycle, ok := store.(feddb.RelayLifecycleStore); ok {
+		if lifecycle, ok := store.(db.RelayLifecycleStore); ok {
 			if err := ValidateFederationLeaveDisposition(ctx, lifecycle, project.ID, detach); err != nil {
 				if detach {
 					endedReservation, ended, err = ProviderAccessEnded(ctx, store, managed, project, err)
@@ -335,7 +334,7 @@ func PrepareFederationReplicaLeaveForProject(ctx context.Context, store db.Stora
 			return PrepareFederationReplicaLeaveResult{}, bindingErr
 		}
 		if bindingErr == nil && binding.Role == db.FederationRoleSpoke && binding.RelayConfig == nil {
-			fencer, ok := store.(feddb.RelayDisconnectFenceStore)
+			fencer, ok := store.(db.RelayDisconnectFenceStore)
 			if !ok {
 				EnsureFederationReplicaMu.Unlock()
 				return PrepareFederationReplicaLeaveResult{}, fmt.Errorf("native federation leave fence is unavailable")
@@ -448,13 +447,13 @@ func PrepareFederationReplicaLeaveForProject(ctx context.Context, store db.Stora
 					return fail(err)
 				}
 				if detach {
-					fencer, ok := store.(feddb.RelayDisconnectFenceStore)
+					fencer, ok := store.(db.RelayDisconnectFenceStore)
 					if !ok {
 						return fail(fmt.Errorf("federation leave fence is unavailable"))
 					}
 					var err error
 					if ended {
-						endedFencer, ok := store.(feddb.EndedFederationLeaveFenceStore)
+						endedFencer, ok := store.(db.EndedFederationLeaveFenceStore)
 						if !ok {
 							return fail(fmt.Errorf("ended federation leave fence is unavailable"))
 						}
@@ -1223,7 +1222,7 @@ func preflightFederationAdoption(ctx context.Context, store db.Storage, credenti
 		if err != nil {
 			return "", nil, err
 		}
-		pendingFeatures, err := feddb.ProjectPendingCronEventFeatures(ctx, tx, project.ID, store.InstanceUID())
+		pendingFeatures, err := db.ProjectPendingCronEventFeatures(ctx, tx, project.ID, store.InstanceUID())
 		if err != nil {
 			return "", nil, db.FinishTransactionRollback(ctx, err, tx.Rollback())
 		}
@@ -1245,25 +1244,25 @@ func preflightFederationAdoption(ctx context.Context, store db.Storage, credenti
 		if err != nil {
 			return "", nil, err
 		}
-		baseline, err = feddb.PrepareCronAdoption(ctx, tx, project, p.HubProjectUID, p.AttachEmpty)
+		baseline, err = db.PrepareCronAdoption(ctx, tx, project, p.HubProjectUID, p.AttachEmpty)
 		if err != nil {
 			return "", nil, db.FinishTransactionRollback(ctx, err, tx.Rollback())
 		}
-		required, err = feddb.AdoptionCloseFeatures(ctx, tx, project.ID)
+		required, err = db.AdoptionCloseFeatures(ctx, tx, project.ID)
 		if err != nil {
 			return "", nil, db.FinishTransactionRollback(ctx, err, tx.Rollback())
 		}
-		hasMappings, err := feddb.HasAdoptionMappings(ctx, tx, project.ID)
+		hasMappings, err := db.HasAdoptionMappings(ctx, tx, project.ID)
 		if err != nil {
 			return "", nil, db.FinishTransactionRollback(ctx, err, tx.Rollback())
 		}
 		if hasMappings {
-			required += "," + feddb.AdoptionMappingsFeature
+			required += "," + db.AdoptionMappingsFeature
 		}
 		if err = tx.Commit(); err != nil {
 			return "", nil, err
 		}
-		if required == "" && feddb.RequireAdoptionEventFeatures("", baseline) == nil {
+		if required == "" && db.RequireAdoptionEventFeatures("", baseline) == nil {
 			return "", nil, nil
 		}
 		if p.Relay != nil {
@@ -1280,10 +1279,10 @@ func preflightFederationAdoption(ctx context.Context, store db.Storage, credenti
 	if err != nil {
 		return "", nil, err
 	}
-	if err = feddb.RequireAdoptionEventFeatures(features, baseline); err != nil {
+	if err = db.RequireAdoptionEventFeatures(features, baseline); err != nil {
 		return "", nil, err
 	}
-	if err = feddb.RequireEventFeatures(features, required); err != nil {
+	if err = db.RequireEventFeatures(features, required); err != nil {
 		return "", nil, err
 	}
 	return features, &credential, nil
@@ -2611,7 +2610,7 @@ func NewFederationReplicaError(kind error, message, hint string) *FederationRepl
 	return &FederationReplicaError{kind: kind, message: message, hint: hint}
 }
 
-func fenceFederationLeaveDisposition(ctx context.Context, fencer feddb.RelayDisconnectFenceStore, projectID int64, detach bool) error {
+func fenceFederationLeaveDisposition(ctx context.Context, fencer db.RelayDisconnectFenceStore, projectID int64, detach bool) error {
 	if detach {
 		return fencer.FenceFederationLeave(ctx, projectID)
 	}
@@ -2620,7 +2619,7 @@ func fenceFederationLeaveDisposition(ctx context.Context, fencer feddb.RelayDisc
 
 // ValidateFederationLeaveDisposition checks that the project may leave now, or
 // detach when detach is set.
-func ValidateFederationLeaveDisposition(ctx context.Context, lifecycle feddb.RelayLifecycleStore, projectID int64, detach bool) error {
+func ValidateFederationLeaveDisposition(ctx context.Context, lifecycle db.RelayLifecycleStore, projectID int64, detach bool) error {
 	if detach {
 		return lifecycle.ValidateFederationLeave(ctx, projectID)
 	}

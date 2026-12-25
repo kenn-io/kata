@@ -34,9 +34,7 @@ func displayHandle(raw jsontext.Value) string {
 	return LegacyDisplayContribution(value)
 }
 
-// SnapshotDisplay is the display handle in a snapshot, or the one that older
-// snapshots imply.
-func SnapshotDisplay(raw jsontext.Value, fallback string) string {
+func snapshotDisplay(raw jsontext.Value, fallback string) string {
 	if len(raw) != 0 {
 		return displayHandle(raw)
 	}

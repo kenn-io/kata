@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -28,7 +27,7 @@ func RunRelayResetPreparesForSuspendedDownstream(t *testing.T, store db.Storage)
 
 func runRelayResetSuspendedDownstream(t *testing.T, store db.Storage, suspension string) {
 	ctx := t.Context()
-	installer, ok := store.(feddb.RelayResetStore)
+	installer, ok := store.(db.RelayResetStore)
 	require.True(t, ok, "native relay reset installation is required")
 	project, err := store.CreateProject(ctx, "relay-project-"+suspension)
 	require.NoError(t, err)
@@ -83,7 +82,7 @@ func runRelayResetSuspendedDownstream(t *testing.T, store db.Storage, suspension
 		forwarded, err := installer.CreateRelayReset(ctx, deviceBinding, db.RootAttributionSigner{})
 		require.NoError(t, err)
 		require.Equal(t, manifest, forwarded.Manifest)
-		_, err = store.PendingRelayDeliveries(feddb.WithRelayRequestedEpoch(ctx, forwarded.Translation.Authority.Epoch), deviceBinding, db.RelayStreamEvent, 10)
+		_, err = store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, forwarded.Translation.Authority.Epoch), deviceBinding, db.RelayStreamEvent, 10)
 		require.NoError(t, err, "a live child activates the prepared epoch")
 		_, found = supersededRecord(t, store, project.UID, deviceBinding)
 		require.False(t, found, "activation consumed the prepared transition")
@@ -91,7 +90,7 @@ func runRelayResetSuspendedDownstream(t *testing.T, store db.Storage, suspension
 	}
 	_, err = installer.CreateRelayReset(ctx, deviceBinding, db.RootAttributionSigner{})
 	require.Error(t, err, "a suspended child is refused when it downloads the checkpoint")
-	_, err = store.PendingRelayDeliveries(feddb.WithRelayRequestedEpoch(ctx, record.NextEpoch), deviceBinding, db.RelayStreamEvent, 10)
+	_, err = store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, record.NextEpoch), deviceBinding, db.RelayStreamEvent, 10)
 	require.Error(t, err, "a suspended child is refused when it tries to activate the checkpoint")
 	_, found = supersededRecord(t, store, project.UID, deviceBinding)
 	require.True(t, found, "a refused child keeps its prepared transition")
@@ -104,6 +103,6 @@ func runRelayResetSuspendedDownstream(t *testing.T, store db.Storage, suspension
 	require.NoError(t, err)
 	require.Equal(t, manifest, forwarded.Manifest)
 	require.Equal(t, record.NextEpoch, forwarded.Translation.Authority.Epoch)
-	_, err = store.PendingRelayDeliveries(feddb.WithRelayRequestedEpoch(ctx, forwarded.Translation.Authority.Epoch), deviceBinding, db.RelayStreamEvent, 10)
+	_, err = store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, forwarded.Translation.Authority.Epoch), deviceBinding, db.RelayStreamEvent, 10)
 	require.NoError(t, err)
 }

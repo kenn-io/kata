@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -36,7 +35,7 @@ func (h Helpers) Push(t *testing.T, source db.Storage, project db.Project) (db.S
 	require.NoError(t, err)
 	adopted, err := source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{
 		ProjectID: project.ID, HubURL: "https://daemon.example", HubProjectID: target.ID,
-		HubProjectUID: target.UID, HubEventFeatures: feddb.SupportedEventFeatures, Actor: "operator",
+		HubProjectUID: target.UID, HubEventFeatures: db.SupportedEventFeatures, Actor: "operator",
 	})
 	require.NoError(t, err)
 	events, err := source.PendingFederationPushEvents(ctx, project.ID, source.InstanceUID(), adopted.Binding.PushCursorEventID, 100)
@@ -90,7 +89,7 @@ func CloseRejoin(t *testing.T, source db.Storage, push Push) error {
 	_, err = q.ExecContext(ctx, `UPDATE events SET hlc_physical_ms=1700000000101, hlc_counter=0 WHERE uid=$1`, ev.UID)
 	require.NoError(t, err)
 
-	_, err = source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project.ID, HubURL: "https://first.example", HubProjectID: 42, HubProjectUID: "01HZZZZZZZZZZZZZZZZZZZZZ01", HubEventFeatures: feddb.SupportedEventFeatures, Actor: "operator"})
+	_, err = source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project.ID, HubURL: "https://first.example", HubProjectID: 42, HubProjectUID: "01HZZZZZZZZZZZZZZZZZZZZZ01", HubEventFeatures: db.SupportedEventFeatures, Actor: "operator"})
 	require.NoError(t, err)
 	_, err = source.LeaveFederationReplica(ctx, project.ID)
 	require.NoError(t, err)
@@ -167,10 +166,10 @@ func Closes(t *testing.T, source db.Storage, open func(*testing.T) db.Storage, p
 			require.Equal(t, original.Actor, row.Actor)
 			require.Equal(t, original.IssueUID, row.IssueUID)
 			require.True(t, original.CreatedAt.Equal(row.CreatedAt))
-			_, _, err := db.ValidateRemoteEventContentHash(feddb.RemoteEventFromStored(row))
+			_, _, err := db.ValidateRemoteEventContentHash(db.RemoteEventFromStored(row))
 			require.NoError(t, err)
 			require.JSONEq(t, original.Payload, row.Payload)
-			batch = append(batch, feddb.RemoteEventFromStored(row))
+			batch = append(batch, db.RemoteEventFromStored(row))
 		}
 		hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: id, Query: "cookie"})
 		require.NoError(t, err)
@@ -192,7 +191,7 @@ func Closes(t *testing.T, source db.Storage, open func(*testing.T) db.Storage, p
 	var item db.RemoteEvent
 	for _, event := range snapshots {
 		if event.Type == "issue.close_history" && *event.IssueUID == reopened.UID {
-			item = feddb.RemoteEventFromStored(event)
+			item = db.RemoteEventFromStored(event)
 		}
 	}
 	require.NotEmpty(t, item.EventUID)
@@ -213,7 +212,7 @@ func Closes(t *testing.T, source db.Storage, open func(*testing.T) db.Storage, p
 		require.NoError(t, err)
 	}
 	setCloseUID(&item, extra)
-	params := db.FederationIngestParams{EventFeatures: feddb.SupportedEventFeatures, ProjectID: target.ID, FederationEnrollmentID: enrollment, SpokeInstanceUID: origin, BoundActor: "operator", AllowSnapshotAuthorPreservation: true, AdoptionBaseline: db.FederationAdoptionBaselineOpen, AdoptionBaselineEndSourceEventID: int64(len(older) + 1)}
+	params := db.FederationIngestParams{EventFeatures: db.SupportedEventFeatures, ProjectID: target.ID, FederationEnrollmentID: enrollment, SpokeInstanceUID: origin, BoundActor: "operator", AllowSnapshotAuthorPreservation: true, AdoptionBaseline: db.FederationAdoptionBaselineOpen, AdoptionBaselineEndSourceEventID: int64(len(older) + 1)}
 	for i, event := range older {
 		params.Events = append(params.Events, db.FederationIngestEvent{SourceEventID: int64(i + 1), Event: event})
 	}
@@ -247,7 +246,7 @@ func Closes(t *testing.T, source db.Storage, open func(*testing.T) db.Storage, p
 	require.NoError(t, err)
 	var downloaded []db.RemoteEvent
 	for _, event := range feed {
-		downloaded = append(downloaded, feddb.RemoteEventFromStored(event))
+		downloaded = append(downloaded, db.RemoteEventFromStored(event))
 	}
 	_, err = third.InsertRemoteEvents(ctx, replica.ID, downloaded)
 	require.NoError(t, err)
@@ -299,7 +298,7 @@ func MovedClose(t *testing.T, source db.Storage, h Helpers) error {
 	require.NoError(t, err)
 	require.Len(t, updates, 1, "only the update that reopened a task is kept")
 	require.Equal(t, &imported, updates[0].IssueUID)
-	_, _, err = db.ValidateRemoteEventContentHash(feddb.RemoteEventFromStored(rows[0]))
+	_, _, err = db.ValidateRemoteEventContentHash(db.RemoteEventFromStored(rows[0]))
 	require.NoError(t, err)
 	messages, err := source.EffectiveCloseMessages(ctx, project.ID, []string{stale.UID})
 	require.NoError(t, err)
@@ -316,7 +315,7 @@ func MovedClose(t *testing.T, source db.Storage, h Helpers) error {
 	restatements, err := source.EventsAfter(ctx, db.EventsAfterParams{Types: []string{db.RepeatedImportEventType}, Limit: 100})
 	require.NoError(t, err)
 	require.Len(t, restatements, 1)
-	_, _, err = db.ValidateRemoteEventContentHash(feddb.RemoteEventFromStored(restatements[0]))
+	_, _, err = db.ValidateRemoteEventContentHash(db.RemoteEventFromStored(restatements[0]))
 	require.NoError(t, err)
 	h.Push(t, source, project)
 	messages, err = source.EffectiveCloseMessages(ctx, project.ID, []string{issue.UID})
@@ -356,7 +355,7 @@ func restatedMove(t *testing.T, source db.Storage, h Helpers, destination db.Pro
 	require.NoError(t, err)
 	enrollment, err := hub.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{SpokeInstanceUID: other.InstanceUID(), ProjectID: &target.ID, Actor: "operator", Capabilities: "pull,push", AllowAdoptionSnapshotAuthors: true})
 	require.NoError(t, err)
-	adopted, err := other.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: copied.ID, HubURL: "https://daemon.example", HubProjectID: target.ID, HubProjectUID: target.UID, HubEventFeatures: feddb.SupportedEventFeatures, ReplayHorizonEventID: 1, Actor: "operator"})
+	adopted, err := other.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: copied.ID, HubURL: "https://daemon.example", HubProjectID: target.ID, HubProjectUID: target.UID, HubEventFeatures: db.SupportedEventFeatures, ReplayHorizonEventID: 1, Actor: "operator"})
 	require.NoError(t, err)
 	events, err := other.PendingFederationPushEvents(ctx, copied.ID, other.InstanceUID(), adopted.Binding.PushCursorEventID, 100)
 	require.NoError(t, err)
@@ -397,7 +396,7 @@ func SyncedClose(t *testing.T, source db.Storage, push Push, portable func(db.Ev
 	require.NoError(t, err)
 	_, err = source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{
 		ProjectID: project.ID, HubURL: "https://daemon.example", HubProjectID: target.ID,
-		HubProjectUID: target.UID, HubEventFeatures: feddb.SupportedEventFeatures, Actor: "operator",
+		HubProjectUID: target.UID, HubEventFeatures: db.SupportedEventFeatures, Actor: "operator",
 	})
 	require.NoError(t, err)
 	later, _, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: target.ID, Title: "After rejoin", Author: "operator"})
@@ -438,7 +437,7 @@ func HistoryPayload(t *testing.T, author string, at int64, closed string) jsonte
 	t.Helper()
 	closeUID, err := uid.New()
 	require.NoError(t, err)
-	history := feddb.AdoptionClose{UID: closeUID, Author: author, CreatedAt: time.UnixMilli(at).UTC(), PhysicalMS: at, Payload: db.PayloadMap(jsontext.Value(closed))}
+	history := db.AdoptionClose{UID: closeUID, Author: author, CreatedAt: time.UnixMilli(at).UTC(), PhysicalMS: at, Payload: db.PayloadMap(jsontext.Value(closed))}
 	payload, err := history.HistoryPayload()
 	require.NoError(t, err)
 	return jsontext.Value(payload)
@@ -491,7 +490,7 @@ func Rejoin(t *testing.T, laptop db.Storage, open func(*testing.T) db.Storage, p
 	}
 	enrollment, err := hub.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{SpokeInstanceUID: laptop.InstanceUID(), ProjectID: &target.ID, Actor: "operator", Capabilities: "pull,push", AllowAdoptionSnapshotAuthors: true})
 	require.NoError(t, err)
-	adopted, err := laptop.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project, HubURL: "https://daemon.example", HubProjectID: target.ID, HubProjectUID: target.UID, HubEventFeatures: feddb.SupportedEventFeatures, ReplayHorizonEventID: 1, Actor: "operator"})
+	adopted, err := laptop.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project, HubURL: "https://daemon.example", HubProjectID: target.ID, HubProjectUID: target.UID, HubEventFeatures: db.SupportedEventFeatures, ReplayHorizonEventID: 1, Actor: "operator"})
 	require.NoError(t, err)
 	events, err := laptop.PendingFederationPushEvents(ctx, project, laptop.InstanceUID(), adopted.Binding.PushCursorEventID, 100)
 	require.NoError(t, err)
@@ -500,7 +499,7 @@ func Rejoin(t *testing.T, laptop db.Storage, open func(*testing.T) db.Storage, p
 	for _, event := range events {
 		upload = append(upload, db.FederationIngestEvent{SourceEventID: event.ID, Event: portable(event)})
 	}
-	result, err := hub.IngestFederationEvents(ctx, db.FederationIngestParams{EventFeatures: feddb.SupportedEventFeatures, ProjectID: target.ID, FederationEnrollmentID: enrollment.Enrollment.ID, SpokeInstanceUID: laptop.InstanceUID(), BoundActor: "operator", AllowSnapshotAuthorPreservation: true, AdoptionBaseline: db.FederationAdoptionBaselineComplete, AdoptionBaselineEndSourceEventID: end, Events: upload})
+	result, err := hub.IngestFederationEvents(ctx, db.FederationIngestParams{EventFeatures: db.SupportedEventFeatures, ProjectID: target.ID, FederationEnrollmentID: enrollment.Enrollment.ID, SpokeInstanceUID: laptop.InstanceUID(), BoundActor: "operator", AllowSnapshotAuthorPreservation: true, AdoptionBaseline: db.FederationAdoptionBaselineComplete, AdoptionBaselineEndSourceEventID: end, Events: upload})
 	require.NoError(t, err)
 	downloadFeed(t, hub, target.ID, laptop, project, portable)
 	require.NoError(t, laptop.AcknowledgeFederationPush(ctx, project, end, result.SupersededEventUIDs))

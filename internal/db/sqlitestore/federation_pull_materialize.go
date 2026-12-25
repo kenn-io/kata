@@ -112,7 +112,7 @@ func preparePulledFederationMaterialization(ctx context.Context, tx *sql.Tx, pro
 	for _, ev := range events {
 		uid := db.EventIssueUID(ev.IssueUID)
 		switch {
-		case feddb.EventRequiredFeatures(ev.Type) == db.CronEventFeature:
+		case db.EventRequiredFeatures(ev.Type) == db.CronEventFeature:
 			// Common preparation folds complete cron history separately.
 		case uid == "" || strings.HasPrefix(ev.Type, "project."):
 			// Project state and unidentified events affect the full project.
@@ -260,7 +260,7 @@ func checkFullPullPreparation(ctx context.Context, tx *sql.Tx, projectID int64, 
 
 func (d *Store) applyPulledFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID int64, eventUIDs []string, m federationMaterialization) error {
 	parent := ctx
-	txCtx, resets := feddb.WithFederationMoveResetCapture(ctx)
+	txCtx, resets := db.WithFederationMoveResetCapture(ctx)
 	if err := m.apply(txCtx, tx, projectID, db.NewCronReplayValidator(tx, false)); err != nil {
 		return err
 	}

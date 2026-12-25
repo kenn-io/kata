@@ -14,7 +14,6 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/db/dbtest/adoption"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -41,7 +40,7 @@ func checkFederatedParentWithoutReferenceController(t *testing.T, store db.Stora
 	payload, err := json.Marshal(map[string]string{"type": "parent", "from_uid": child.UID, "to_uid": queued.UID})
 	require.NoError(t, err)
 	stale := dbtest.NewRemoteEvent(t, route, &child.UID, "issue.unlinked", "worker", origin, linkEvent.HLCPhysicalMS-1, payload)
-	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: route.ID, SpokeInstanceUID: origin, BoundActor: "worker", FederationEnrollmentID: grant.Enrollment.ID, EventFeatures: feddb.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 2, Event: stale}}})
+	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: route.ID, SpokeInstanceUID: origin, BoundActor: "worker", FederationEnrollmentID: grant.Enrollment.ID, EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 2, Event: stale}}})
 	require.ErrorIs(t, err, db.ErrFederationIngestValidation)
 	require.ErrorContains(t, err, "no longer has")
 	parent, err := store.ParentOf(ctx, child.ID)
@@ -106,7 +105,7 @@ func checkFederatedFreshCurrentProjectAuthority(t *testing.T, store db.Storage) 
 			}
 			denied := errors.New("current host project denied")
 			currentHostChecked := false
-			params := db.FederationIngestParams{ProjectID: source.ID, FederationEnrollmentID: routeGrant.Enrollment.ID, SpokeInstanceUID: origin, BoundActor: "worker", EventFeatures: feddb.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}}
+			params := db.FederationIngestParams{ProjectID: source.ID, FederationEnrollmentID: routeGrant.Enrollment.ID, SpokeInstanceUID: origin, BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}}
 			if kind != "missing-proof" && kind != "link-peer" {
 				params.MoveSourceEnrollmentIDs = map[string]int64{target.UID: targetGrant.Enrollment.ID}
 			}
@@ -191,7 +190,7 @@ func checkFederatedReferenceBatchAuthority(t *testing.T, store db.Storage) error
 	_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: delayed.ID, FromProjectID: route.ID, ToProjectID: source.ID, IfMatchRev: delayed.Revision, Actor: "worker"})
 	require.NoError(t, err)
 	edit := dbtest.NewRemoteEvent(t, route, &delayed.UID, "issue.updated", "worker", origin, at+1, jsontext.Value(`{"title":"Delayed edit"}`))
-	params := db.FederationIngestParams{ProjectID: route.ID, FederationEnrollmentID: routeGrant.Enrollment.ID, SpokeInstanceUID: origin, BoundActor: "worker", EventFeatures: feddb.SupportedEventFeatures, MoveSourceEnrollmentIDs: map[string]int64{source.UID: peerGrant.Enrollment.ID}, AuthorizeReference: func(_ context.Context, _ db.Transaction, grant db.FederationEnrollment, project db.Project) error {
+	params := db.FederationIngestParams{ProjectID: route.ID, FederationEnrollmentID: routeGrant.Enrollment.ID, SpokeInstanceUID: origin, BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, MoveSourceEnrollmentIDs: map[string]int64{source.UID: peerGrant.Enrollment.ID}, AuthorizeReference: func(_ context.Context, _ db.Transaction, grant db.FederationEnrollment, project db.Project) error {
 		require.Equal(t, peerGrant.Enrollment.ID, grant.ID)
 		require.Equal(t, source.UID, project.UID)
 		return nil
@@ -390,7 +389,7 @@ func checkFederatedPartialNotEnrolledIngest(t *testing.T, store db.Storage) erro
 		FederationEnrollmentID:  grant.Enrollment.ID,
 		SpokeInstanceUID:        origin,
 		BoundActor:              "worker",
-		EventFeatures:           feddb.SupportedEventFeatures,
+		EventFeatures:           db.SupportedEventFeatures,
 		AllowPartialNotEnrolled: true,
 	}
 	params := baseParams

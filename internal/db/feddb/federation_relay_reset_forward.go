@@ -178,7 +178,7 @@ func (p RelayResetProtocol) AuthorizeCheckpointDownload(ctx context.Context, bin
 	if _, err := p.Backend.RelayGrant(ctx, bindingUID, "pull"); err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}
-	if err := RequireRelayCheckpointFeatures(ctx, checkpoint.Snapshot); err != nil {
+	if err := db.RequireRelayCheckpointFeatures(ctx, checkpoint.Snapshot); err != nil {
 		return db.RelayResetCheckpoint{}, err
 	}
 	pin, err := p.Backend.RootPin(ctx, checkpoint.Manifest.ProjectUID, checkpoint.Manifest.KeyID)

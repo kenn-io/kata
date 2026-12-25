@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -30,12 +29,12 @@ func RunRelayNamedEvidenceCache(t *testing.T, store db.Storage, backend dbtest.B
 		SpokeInstanceUID: "00000000000000000000000008", ProtocolVersion: db.RelayProtocolVersion,
 	})
 	require.NoError(t, err)
-	bootstrap := store.(feddb.RelayResetBootstrapStore)
+	bootstrap := store.(db.RelayResetBootstrapStore)
 	check := func(want bool) {
 		t.Helper()
 		cached, err := bootstrap.RelayEnrollmentNeedsReset(ctx, grant.Enrollment.RelayBindingUID)
 		require.NoError(t, err)
-		fresh, err := backend.OpenSame(t, store).(feddb.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, grant.Enrollment.RelayBindingUID)
+		fresh, err := backend.OpenSame(t, store).(db.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, grant.Enrollment.RelayBindingUID)
 		require.NoError(t, err)
 		require.Equal(t, want, fresh, "fresh validation resolves the stored project name")
 		require.Equal(t, fresh, cached, "cached validation must follow name resolution changes")

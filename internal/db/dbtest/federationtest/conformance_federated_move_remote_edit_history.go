@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -72,7 +71,7 @@ func checkFederatedMoveRemoteEditHistory(t *testing.T, hub db.Storage, backend d
 
 	feed, err := hub.ReadFederation(ctx, db.FederationReadParams{
 		ProjectID: target.ID, IssueUID: issue.UID, Limit: 100,
-		Features: feddb.SupportedEventFeatures,
+		Features: db.SupportedEventFeatures,
 	})
 	require.NoError(t, err)
 	foundRemoteEdit := false

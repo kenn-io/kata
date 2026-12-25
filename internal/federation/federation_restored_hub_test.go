@@ -9,7 +9,6 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func TestSyncFederationRestoredHub(t *testing.T) {
@@ -36,12 +35,12 @@ func TestSyncFederationRestoredHub(t *testing.T) {
 	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Body: "After restore", Author: "worker"})
 	require.NoError(t, err)
 	err = spoke.sync(t, 0)
-	require.ErrorContains(t, err, feddb.ErrFederationCursorAhead.Error())
+	require.ErrorContains(t, err, db.ErrFederationCursorAhead.Error())
 	after := requireFederationSyncStatus(t, spoke.env.DB, localProject.ID)
 	require.Equal(t, before.LastPullSuccessAt, after.LastPullSuccessAt)
 	require.NotNil(t, after.LastError)
-	require.Contains(t, *after.LastError, feddb.ErrFederationCursorAhead.Error())
-	require.ErrorContains(t, spoke.sync(t, 0), feddb.ErrFederationCursorAhead.Error())
+	require.Contains(t, *after.LastError, db.ErrFederationCursorAhead.Error())
+	require.ErrorContains(t, spoke.sync(t, 0), db.ErrFederationCursorAhead.Error())
 	require.Equal(t, before.LastPullSuccessAt, requireFederationSyncStatus(t, spoke.env.DB, localProject.ID).LastPullSuccessAt)
 	lostOnSpoke, err := spoke.env.DB.IssueByUID(ctx, lost.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)

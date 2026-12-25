@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -21,7 +20,7 @@ func RunRelayRootCheckpointLaterBoundary(t *testing.T, store db.Storage, backend
 	private, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: fixture.Sibling.ID, UID: "0000000000000000000000MBER", Title: "Private endpoint", Author: "member"})
 	require.NoError(t, err)
 	require.Equal(t, "mber", private.ShortID)
-	writeCtx := feddb.WithRootAttribution(ctx, fixture.Signer, "relay-member")
+	writeCtx := db.WithRootAttribution(ctx, fixture.Signer, "relay-member")
 	original, _, err := store.CreateIssue(writeCtx, db.CreateIssueParams{ProjectID: fixture.Project.ID, Title: "Original issue", Author: "member"})
 	require.NoError(t, err)
 	replica := backend.Open(t)
@@ -32,7 +31,7 @@ func RunRelayRootCheckpointLaterBoundary(t *testing.T, store db.Storage, backend
 	})
 	require.NoError(t, err)
 	bindingUID := grant.Enrollment.RelayBindingUID
-	resetter := store.(feddb.RelayResetStore)
+	resetter := store.(db.RelayResetStore)
 	initial, err := resetter.CreateRelayReset(ctx, bindingUID, fixture.Signer)
 	require.NoError(t, err)
 	pin, err := store.RootAuthority(ctx, fixture.Project.UID)
@@ -53,11 +52,11 @@ func RunRelayRootCheckpointLaterBoundary(t *testing.T, store db.Storage, backend
 		ServeDownstream: true, ResetEpoch: 1,
 	})
 	require.NoError(t, err)
-	installer := replica.(feddb.RelayResetStore)
+	installer := replica.(db.RelayResetStore)
 	require.NoError(t, installer.InstallRelayReset(ctx, bindingUID, initial.Manifest, initial.Snapshot, initial.Translation))
-	_, err = store.PendingRelayDeliveries(feddb.WithRelayRequestedEpoch(ctx, initial.Translation.Authority.Epoch), bindingUID, db.RelayStreamEvent, 100)
+	_, err = store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, initial.Translation.Authority.Epoch), bindingUID, db.RelayStreamEvent, 100)
 	require.NoError(t, err, "activate the initial checkpoint before later history arrives")
-	bootstrap := store.(feddb.RelayResetBootstrapStore)
+	bootstrap := store.(db.RelayResetBootstrapStore)
 	required, err := bootstrap.RelayEnrollmentNeedsReset(ctx, bindingUID)
 	require.NoError(t, err)
 	require.False(t, required)
@@ -163,7 +162,7 @@ func RunRelayRootCheckpointLaterBoundary(t *testing.T, store db.Storage, backend
 	}
 	_, err = replica.IssueByUID(ctx, private.UID, db.IncludeDeletedYes)
 	require.ErrorIs(t, err, db.ErrNotFound)
-	_, err = store.PendingRelayDeliveries(feddb.WithRelayRequestedEpoch(ctx, refreshed.Translation.Authority.Epoch), bindingUID, db.RelayStreamEvent, 100)
+	_, err = store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, refreshed.Translation.Authority.Epoch), bindingUID, db.RelayStreamEvent, 100)
 	require.NoError(t, err)
 	resumed, _, err := store.CreateIssue(writeCtx, db.CreateIssueParams{ProjectID: fixture.Project.ID, Title: "After recovery", Author: "member"})
 	require.NoError(t, err)

@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federation/federationtest"
 )
@@ -20,7 +19,7 @@ var errRelayPullPostCommitLookup = errors.New("post-commit event lookup failed")
 type relayPullEventLookupFailureStorage struct {
 	db.Storage
 	db.RelayArtifactStorage
-	feddb.RelayResetStore
+	db.RelayResetStore
 }
 
 func (s relayPullEventLookupFailureStorage) EventsByUIDs(context.Context, int64, []string) ([]db.Event, error) {
@@ -48,7 +47,7 @@ func TestRelayPullPublishesAcceptedEventsWithoutPostCommitLookup(t *testing.T) {
 			var published []db.Event
 			artifactStore, ok := personal.Store.(db.RelayArtifactStorage)
 			require.True(t, ok)
-			resetStore, ok := personal.Store.(feddb.RelayResetStore)
+			resetStore, ok := personal.Store.(db.RelayResetStore)
 			require.True(t, ok)
 			syncErr := federation.SyncFederationOnceWithPulledEvents(t.Context(), relayPullEventLookupFailureStorage{Storage: personal.Store, RelayArtifactStorage: artifactStore, RelayResetStore: resetStore}, binding, personal.Credential, clientpkg.Opts{}, func(projectID int64, events []db.Event) {
 				callbackProjectID = projectID
@@ -110,7 +109,7 @@ func TestRelayBidirectionalBackendMatrix(t *testing.T) {
 						require.Equal(t, source.UID, proof.EventUID)
 						require.Equal(t, source.ContentHash, proof.ContentHash)
 					}
-					_, _, err = root.Store.CreateComment(feddb.WithRootAttribution(t.Context(), root.Signer, root.Account), db.CreateCommentParams{IssueID: issueIDForRelayMatrix(t, root, issue.UID), Author: root.Account, Body: "Root-origin reply", Teammate: "reviewer"})
+					_, _, err = root.Store.CreateComment(db.WithRootAttribution(t.Context(), root.Signer, root.Account), db.CreateCommentParams{IssueID: issueIDForRelayMatrix(t, root, issue.UID), Author: root.Account, Body: "Root-origin reply", Teammate: "reviewer"})
 					require.NoError(t, err)
 					for _, node := range []*federationtest.RelayMatrixNode{personal, firstLeaf, secondLeaf, second} {
 						federationtest.SyncRelayMatrixNode(t, node)

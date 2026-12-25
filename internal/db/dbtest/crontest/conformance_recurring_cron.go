@@ -16,7 +16,6 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -390,10 +389,10 @@ func checkRecurringFederation(t *testing.T, hub db.Storage, b dbtest.Backend) er
 	require.ErrorIs(t, e, db.ErrUnsupportedEventFeatures)
 	metadata, e := hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: p.ID, Metadata: true, Features: "cron_v1"})
 	require.NoError(t, e)
-	require.NoError(t, feddb.RequireEventFeatures("cron_v1", metadata.RequiredFeatures))
+	require.NoError(t, db.RequireEventFeatures("cron_v1", metadata.RequiredFeatures))
 	page, e := hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: p.ID, AfterID: binding.ReplayHorizonEventID - 1, Features: "cron_v1", Limit: 100})
 	require.NoError(t, e)
-	require.NoError(t, feddb.RequireEventFeatures("cron_v1", page.RequiredFeatures))
+	require.NoError(t, db.RequireEventFeatures("cron_v1", page.RequiredFeatures))
 	require.Equal(t, "cron_v1", metadata.RequiredFeatures)
 	require.Equal(t, "cron_v1", page.RequiredFeatures)
 	require.NotEmpty(t, page.Events)
@@ -493,7 +492,7 @@ func checkRecurringFederation(t *testing.T, hub db.Storage, b dbtest.Backend) er
 	event := dbtest.NewRemoteEvent(t, p, &parentUID, "issue.metadata_updated", "operator", peer.InstanceUID(), 999, jsontext.Value(`{"diff":{"cron.progress.`+job.UID+`":{"to":null}},"revision_new":99,"updated_at":"2026-10-11T00:00:00Z"}`))
 	before, e := hub.MaxEventID(ctx)
 	require.NoError(t, e)
-	_, e = hub.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: p.ID, SpokeInstanceUID: peer.InstanceUID(), BoundActor: "operator", EventFeatures: feddb.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}})
+	_, e = hub.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: p.ID, SpokeInstanceUID: peer.InstanceUID(), BoundActor: "operator", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}})
 	require.ErrorIs(t, e, db.ErrFederationIngestValidation)
 	after, e := hub.MaxEventID(ctx)
 	require.NoError(t, e)
@@ -689,7 +688,7 @@ func checkRecurringFeatureProbeCandidates(t *testing.T, s db.Storage, backend db
 	_, _, err = s.PutCronJob(ctx, db.PutCronJob{ProjectID: p.ID, Name: "Adapter review", Actor: "operator", Definition: definition})
 	require.NoError(t, err)
 	probe := &dbtest.RecurringCountingProbe{RecurringProbeQuerier: s.(dbtest.RecurringProbeQuerier), NativeOnly: true}
-	features, err := feddb.ProjectRequiredEventFeatures(ctx, probe, p.UID, postgres)
+	features, err := db.ProjectRequiredEventFeatures(ctx, probe, p.UID, postgres)
 	require.NoError(t, err)
 	require.Equal(t, db.CronEventFeature, features)
 	require.Equal(t, []int{0}, probe.Candidates, "ordinary jobs must not reach JSON decoding")
@@ -705,7 +704,7 @@ func checkRecurringFeatureProbeCandidates(t *testing.T, s db.Storage, backend db
 	}).ExecContext(ctx, `UPDATE cron_jobs SET definition_json=$1 WHERE uid=$2`, escaped, job.UID)
 	require.NoError(t, err)
 	probe.Candidates = nil
-	features, err = feddb.ProjectRequiredEventFeatures(ctx, probe, p.UID, postgres)
+	features, err = db.ProjectRequiredEventFeatures(ctx, probe, p.UID, postgres)
 	require.NoError(t, err)
 	require.Equal(t, db.CronEventFeature, features)
 	require.Equal(t, []int{1}, probe.Candidates, "escaped native definition remains the only candidate")
@@ -767,7 +766,7 @@ func checkRecurringProjectMetadataKeys(t *testing.T, s db.Storage) error {
 		jsontext.Value(`{"project_uid":"`+p.UID+`","diff":{"cron.occurrence":{"from":null,"to":"spoke"}},"revision_new":3}`))
 	result, e := s.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: p.ID, FederationEnrollmentID: enrollment.Enrollment.ID, SpokeInstanceUID: spokeUID,
-		BoundActor: "operator", EventFeatures: feddb.SupportedEventFeatures,
+		BoundActor: "operator", EventFeatures: db.SupportedEventFeatures,
 		Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: pushed}},
 	})
 	require.NoError(t, e, "a spoke can push ordinary project metadata")
@@ -868,7 +867,7 @@ func checkRecurringAdoptionSnapshots(t *testing.T, s db.Storage) error {
 		require.Equal(t, beforeRead, afterRead)
 		features := db.CronEventFeature
 		if i == 2 {
-			features = feddb.MergeEventFeatures(features, db.IssueMoveEventFeature)
+			features = db.MergeEventFeatures(features, db.IssueMoveEventFeature)
 		}
 		page, err := s.ReadFederation(ctx, db.FederationReadParams{ProjectID: p.ID, AfterID: binding.ReplayHorizonEventID - 1, Features: features, Limit: 100})
 		require.NoError(t, err)

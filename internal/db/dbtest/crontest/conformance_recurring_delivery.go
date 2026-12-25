@@ -13,7 +13,6 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func deliveryExec(t *testing.T, s db.Storage, query string, args ...any) {
@@ -310,7 +309,7 @@ func checkRecurringDeliveryEvidence(t *testing.T, s db.Storage, b dbtest.Backend
 	t.Run("replica", func(t *testing.T) {
 		binding, err := s.EnableProjectFederation(ctx, p.ID, "operator")
 		require.NoError(t, err)
-		page, err := s.ReadFederation(ctx, db.FederationReadParams{ProjectID: p.ID, AfterID: binding.ReplayHorizonEventID - 1, Features: feddb.SupportedEventFeatures, Limit: 100})
+		page, err := s.ReadFederation(ctx, db.FederationReadParams{ProjectID: p.ID, AfterID: binding.ReplayHorizonEventID - 1, Features: db.SupportedEventFeatures, Limit: 100})
 		require.NoError(t, err)
 		peer := b.Open(t)
 		t.Cleanup(func() { require.NoError(t, peer.Close()) })

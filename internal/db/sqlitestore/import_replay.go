@@ -1189,7 +1189,7 @@ func importFederationBinding(ctx context.Context, tx *sql.Tx, b *db.FederationBi
 	if b.AllowInsecure {
 		allowInsecure = 1
 	}
-	raw, err := feddb.EncodeRelayBindingConfig(b.RelayConfig)
+	raw, err := db.EncodeRelayBindingConfig(b.RelayConfig)
 	if err != nil {
 		return err
 	}

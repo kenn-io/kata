@@ -17,7 +17,6 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
@@ -151,11 +150,11 @@ func TestFederationPollRemoteWakeMatchesProjectAndMoveSource(t *testing.T) {
 type closedPollWakeBus struct{}
 
 func (closedPollWakeBus) PublishFederationPollWake(context.Context, string) error {
-	return feddb.ErrFederationPollWakeClosed
+	return db.ErrFederationPollWakeClosed
 }
 
 func (closedPollWakeBus) ListenFederationPollWake(context.Context, func(), func(string)) error {
-	return feddb.ErrFederationPollWakeClosed
+	return db.ErrFederationPollWakeClosed
 }
 
 func TestFederationPollWakeBridgeStopsWhenItsStoreCloses(t *testing.T) {

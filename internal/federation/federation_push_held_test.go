@@ -14,7 +14,6 @@ import (
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -98,7 +97,7 @@ func TestSyncFederationPushHeldOlderHubStillPulls(t *testing.T) {
 			var upgraded, failPoll atomic.Bool
 			spoke.bindThrough(t, hub.URL, func(resp *http.Response) error {
 				if !upgraded.Load() && strings.HasSuffix(resp.Request.URL.Path, "/federation/metadata") {
-					resp.Header.Set(feddb.EventFeaturesHeader, db.CronEventFeature)
+					resp.Header.Set(db.EventFeaturesHeader, db.CronEventFeature)
 				}
 				return nil
 			}, func(w http.ResponseWriter, r *http.Request, next http.Handler) {
@@ -125,7 +124,7 @@ func TestSyncFederationPushHeldOlderHubStillPulls(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, status.LastError)
 			require.Contains(t, *status.LastError, "pending edits wait for the hub to upgrade")
-			require.Contains(t, *status.LastError, feddb.IssueDateZoneEventFeature)
+			require.Contains(t, *status.LastError, db.IssueDateZoneEventFeature)
 			if backend == "sqlite" {
 				failPoll.Store(true)
 				err = spoke.sync(t)
@@ -135,7 +134,7 @@ func TestSyncFederationPushHeldOlderHubStillPulls(t *testing.T) {
 				require.NoError(t, err)
 				require.NotNil(t, status.LastError)
 				require.Contains(t, *status.LastError, "pending edits wait for the hub to upgrade")
-				require.Contains(t, *status.LastError, feddb.IssueDateZoneEventFeature)
+				require.Contains(t, *status.LastError, db.IssueDateZoneEventFeature)
 				require.Contains(t, *status.LastError, "poll failed")
 				failPoll.Store(false)
 			}

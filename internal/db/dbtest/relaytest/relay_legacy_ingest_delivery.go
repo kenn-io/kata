@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -34,11 +33,11 @@ func RunRelayCrossProjectRemoval(t *testing.T, store db.Storage) {
 	_, _, err = store.CreateLinkAndEvent(ctx, db.CreateLinkParams{FromIssueID: child.ID, ToIssueID: peer.ID, Type: "parent", Author: "member"}, db.LinkEventParams{EventType: "issue.linked", EventIssueID: child.ID, Actor: "member", FromUID: child.UID, ToUID: peer.UID, FromShortID: child.ShortID, ToShortID: peer.ShortID})
 	require.NoError(t, err)
 	event := dbtest.NewRemoteEvent(t, fixture.Project, &child.UID, "issue.links_changed", "member", instance, time.Now().UnixMilli()+10, jsontext.Value(`{"parent_removed_uid":"`+peer.UID+`"}`))
-	body, err := feddb.EncodeRelaySourceEvent(event)
+	body, err := db.EncodeRelaySourceEvent(event)
 	require.NoError(t, err)
-	envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID, ProjectUID: fixture.Project.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: instance, ReceiverInstanceUID: store.InstanceUID(), Epoch: grant.Enrollment.RelayResetEpoch, Sequence: 1, Stream: db.RelayStreamEvent, Path: []string{instance}, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body})
+	envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID, ProjectUID: fixture.Project.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: instance, ReceiverInstanceUID: store.InstanceUID(), Epoch: grant.Enrollment.RelayResetEpoch, Sequence: 1, Stream: db.RelayStreamEvent, Path: []string{instance}, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body})
 	require.NoError(t, err)
-	_, err = store.AcceptRelayDeliveries(feddb.WithRootAttribution(ctx, fixture.Signer, "relay-member"), grant.Enrollment.RelayBindingUID, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: []db.RelayEnvelope{envelope}})
+	_, err = store.AcceptRelayDeliveries(db.WithRootAttribution(ctx, fixture.Signer, "relay-member"), grant.Enrollment.RelayBindingUID, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: []db.RelayEnvelope{envelope}})
 	require.NoError(t, err)
 	require.Equal(t, []string{peer.UID}, linkTargetUIDs(t, store, child.ID))
 }
@@ -66,7 +65,7 @@ func RunRelayOffersLegacyIngestedEvents(t *testing.T, store db.Storage) {
 			ProjectID: fixture.Project.ID, SpokeInstanceUID: spoke, BoundActor: "spoke",
 			Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: created}},
 		}
-		result, err := store.IngestFederationEvents(feddb.WithRootAttribution(ctx, fixture.Signer, "relay-member"), push)
+		result, err := store.IngestFederationEvents(db.WithRootAttribution(ctx, fixture.Signer, "relay-member"), push)
 		require.NoError(t, err)
 		require.Equal(t, 1, result.Accepted)
 		issue, err := store.IssueByUID(ctx, issueUID, db.IncludeDeletedYes)

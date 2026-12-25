@@ -17,7 +17,6 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -51,7 +50,7 @@ func TestDocbankOriginTransportFence(t *testing.T) {
 			directHeaders := daemontest.Bearer("docbank-direct-gate-fixture-token")
 			headers := daemontest.Bearer(grant.Token)
 			aware := daemontest.Bearer(grant.Token)
-			aware[feddb.EventFeaturesHeader] = feddb.SupportedEventFeatures
+			aware[db.EventFeaturesHeader] = db.SupportedEventFeatures
 			ref := gateAttachment
 			if !marked {
 				ref = strings.ReplaceAll(ref, `"origin":"01ARZ3NDEKTSV4RRFFQ69G5FAV",`, "")

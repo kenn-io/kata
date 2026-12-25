@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federation/federationtest"
 )
@@ -29,7 +28,7 @@ func TestRelayInitialRootPinValidation(t *testing.T) {
 					old := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: "00000000000000000000000002", KeyID: db.RootPublicKeyID(oldPublic), PublicKey: oldPublic}
 					next := old
 					next.KeyID, next.PublicKey = db.RootPublicKeyID(nextPublic), nextPublic
-					transition, err := feddb.SignRootKeyTransition(old, next, oldPrivate)
+					transition, err := db.SignRootKeyTransition(old, next, oldPrivate)
 					require.NoError(t, err)
 					old.Retired = true
 					handshake := api.RelayHandshake{ProtocolVersion: db.RelayProtocolVersion, Root: next, EnrollmentRoot: &old, RootKeyTransitions: []db.RootKeyTransition{transition}}

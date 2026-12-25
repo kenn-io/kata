@@ -30,7 +30,7 @@ import (
 // and can make one measurement fail.
 type countingCheckpointMeasurer struct {
 	db.Storage
-	measurer feddb.RelayCheckpointMeasurer
+	measurer db.RelayCheckpointMeasurer
 	mu       sync.Mutex
 	measured map[int64]int
 	failFor  int64
@@ -38,12 +38,12 @@ type countingCheckpointMeasurer struct {
 
 var errMeasurementBroken = errors.New("retained artifact manifest is malformed")
 
-func (m *countingCheckpointMeasurer) RelayCheckpointSize(ctx context.Context, projectID int64) (feddb.RelayCheckpointSize, error) {
+func (m *countingCheckpointMeasurer) RelayCheckpointSize(ctx context.Context, projectID int64) (db.RelayCheckpointSize, error) {
 	m.mu.Lock()
 	m.measured[projectID]++
 	m.mu.Unlock()
 	if projectID == m.failFor {
-		return feddb.RelayCheckpointSize{}, errMeasurementBroken
+		return db.RelayCheckpointSize{}, errMeasurementBroken
 	}
 	return m.measurer.RelayCheckpointSize(ctx, projectID)
 }

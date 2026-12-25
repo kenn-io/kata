@@ -10,23 +10,11 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-const adoptionMappingRows = ` FROM import_mappings m
- JOIN issues i ON i.id=m.issue_id AND i.project_id=m.project_id
- LEFT JOIN comments c ON c.id=m.comment_id AND c.issue_id=i.id
- WHERE m.project_id=$1 AND (m.object_type IN ('issue','label') OR (m.object_type='comment' AND c.id IS NOT NULL))
- AND EXISTS (SELECT 1 FROM issue_sync_bindings b WHERE b.project_id=m.project_id AND b.source_key=m.source)`
-
-// HasAdoptionMappings includes disabled bindings: a spoke must stop polling before joining.
-func HasAdoptionMappings(ctx context.Context, tx *sql.Tx, projectID int64) (bool, error) {
-	var found bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1`+adoptionMappingRows+`)`, projectID).Scan(&found)
-	return found, err
-}
-
 // AdoptionMappings checks the actual baseline again inside the adoption transaction.
 func AdoptionMappings(ctx context.Context, tx *sql.Tx, projectID int64, features string) (map[int64][]db.AdoptionMapping, error) {
+	//nolint:gosec // G202: the SQL fragment is a constant; values are bound.
 	rows, err := tx.QueryContext(ctx, `SELECT i.id,m.source,m.external_id,COALESCE(c.uid,''),m.label,m.source_updated_at,m.source_snapshot,
- m.observed_status,CAST(m.observed_status_at AS TEXT)`+adoptionMappingRows+` ORDER BY CASE WHEN m.object_type='issue' THEN 0 ELSE 1 END, m.id`, projectID)
+ m.observed_status,CAST(m.observed_status_at AS TEXT)`+db.AdoptionMappingRows+` ORDER BY CASE WHEN m.object_type='issue' THEN 0 ELSE 1 END, m.id`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -34,7 +22,7 @@ func AdoptionMappings(ctx context.Context, tx *sql.Tx, projectID int64, features
 	groups := make(map[int64][]db.AdoptionMapping)
 	for rows.Next() {
 		if len(groups) == 0 {
-			if err := RequireEventFeatures(features, AdoptionMappingsFeature); err != nil {
+			if err := db.RequireEventFeatures(features, db.AdoptionMappingsFeature); err != nil {
 				return nil, err
 			}
 		}

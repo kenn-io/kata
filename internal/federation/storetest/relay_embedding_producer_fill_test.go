@@ -18,7 +18,6 @@ import (
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/federation"
@@ -86,7 +85,7 @@ func TestEmbeddingProducerFillConnectionBounds(t *testing.T) {
 				require.NoError(t, err)
 				federationtest.EnrollRelayMatrixReplica(t, root, relay, "bounded-relay", true)
 				for _, title := range []string{"First pending document", "Second pending document", "Third pending document"} {
-					_, _, err = root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: title, Author: "assistant"})
+					_, _, err = root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: title, Author: "assistant"})
 					require.NoError(t, err)
 				}
 				federationtest.SyncRelayMatrixNode(t, relay)

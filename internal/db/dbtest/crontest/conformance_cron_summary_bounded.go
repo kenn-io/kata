@@ -9,11 +9,10 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
-var summaryV2Required = feddb.MergeEventFeatures(feddb.CronRunSummaryV2Feature, db.CronEventFeature)
+var summaryV2Required = db.MergeEventFeatures(db.CronRunSummaryV2Feature, db.CronEventFeature)
 
 type summaryExecer interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
@@ -50,7 +49,7 @@ func checkCronSummaryEscapedMembers(t *testing.T, store db.Storage, backend dbte
 	read := func(want string) []int {
 		t.Helper()
 		probe := &dbtest.RecurringCountingProbe{RecurringProbeQuerier: store.(dbtest.RecurringProbeQuerier)}
-		features, err := feddb.ProjectRequiredEventFeatures(ctx, probe, project.UID, postgres)
+		features, err := db.ProjectRequiredEventFeatures(ctx, probe, project.UID, postgres)
 		require.NoError(t, err)
 		require.Equal(t, want, features)
 		require.NotEmpty(t, probe.Candidates)
@@ -97,7 +96,7 @@ func checkCronSummaryLastEvidenceRemoval(t *testing.T, store db.Storage, backend
 	q := store.(dbtest.RecurringProbeQuerier)
 	required := func(q dbtest.RecurringProbeQuerier, p db.Project) string {
 		t.Helper()
-		features, err := feddb.ProjectRequiredEventFeatures(ctx, q, p.UID, postgres)
+		features, err := db.ProjectRequiredEventFeatures(ctx, q, p.UID, postgres)
 		require.NoError(t, err)
 		return features
 	}

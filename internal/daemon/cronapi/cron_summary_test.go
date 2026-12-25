@@ -17,7 +17,6 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/testenv"
@@ -83,9 +82,9 @@ func TestCronSummarySpokeAdmission(t *testing.T) {
 						}
 						require.True(t, strings.HasSuffix(r.URL.Path, "/federation/metadata"))
 						status := 200
-						h := http.Header{feddb.EventFeaturesHeader: []string{"cron_run_summary_v2,cron_v1"}}
+						h := http.Header{db.EventFeaturesHeader: []string{"cron_run_summary_v2,cron_v1"}}
 						if mode == "old" || mode == "trigger-old" {
-							h.Set(feddb.EventFeaturesHeader, "cron_v1")
+							h.Set(db.EventFeaturesHeader, "cron_v1")
 						}
 						if mode == "redirect" {
 							status = 302
@@ -150,9 +149,9 @@ func TestCronSummaryAdmissionRechecksSupportAndReleasesCoordination(t *testing.T
 				calls++
 				headers := http.Header{}
 				if support {
-					headers.Set(feddb.EventFeaturesHeader, feddb.SupportedEventFeatures)
+					headers.Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
 				} else {
-					headers.Set(feddb.EventFeaturesHeader, db.CronEventFeature)
+					headers.Set(db.EventFeaturesHeader, db.CronEventFeature)
 				}
 				return &http.Response{StatusCode: 200, Header: headers, Body: io.NopCloser(strings.NewReader(`{}`)), Request: r}, nil
 			})}, nil
@@ -189,7 +188,7 @@ func TestCronSummaryAdmissionBusyRequestsRetry(t *testing.T) {
 		cfg.FederationHubClient = func(context.Context, config.FederationCredential) (*http.Client, error) {
 			return &http.Client{Transport: daemontest.OutcomeTransport(func(r *http.Request) (*http.Response, error) {
 				calls++
-				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{feddb.EventFeaturesHeader: []string{feddb.SupportedEventFeatures}}, Body: io.NopCloser(strings.NewReader(`{}`)), Request: r}, nil
+				return &http.Response{StatusCode: http.StatusOK, Header: http.Header{db.EventFeaturesHeader: []string{db.SupportedEventFeatures}}, Body: io.NopCloser(strings.NewReader(`{}`)), Request: r}, nil
 			})}, nil
 		}
 	})

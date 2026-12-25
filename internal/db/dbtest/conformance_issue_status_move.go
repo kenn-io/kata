@@ -8,7 +8,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // A moved issue leaves its close/reopen events in the source project, so the
@@ -34,7 +33,7 @@ func checkIssueStatusMove(t *testing.T, store db.Storage) error {
 		}
 		pending := readPending()
 		require.NotEmpty(t, pending)
-		_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: target.ID, SpokeInstanceUID: event.OriginInstanceUID, BoundActor: "worker", EventFeatures: feddb.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}})
+		_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: target.ID, SpokeInstanceUID: event.OriginInstanceUID, BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}})
 		require.ErrorIs(t, err, db.ErrFederationIngestValidation)
 		require.ErrorAs(t, err, new(*db.IssueMoveSyncError))
 		retained, err := store.IssueByID(ctx, issue.ID)

@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -60,11 +59,11 @@ func RunRelayLinkBoundaryKeepsSameProjectEffects(t *testing.T, store db.Storage)
 		foreignPeer, err := uid.New()
 		require.NoError(t, err)
 		event := dbtest.NewRemoteEvent(t, fixture.Project, &createdUID, "issue.created", "relay-member", peerInstanceUID, 500, dbtest.IssueDocument(t, createdUID, jsontext.Value(`{"uid":"`+createdUID+`","title":"Relayed composite","body":"","author":"relay-member","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z","links":[{"type":"blocks","to_issue_uid":"`+localPeer+`","author":"relay-member"},{"type":"blocks","to_issue_uid":"`+foreignPeer+`","author":"relay-member"}]}`)))
-		body, err := feddb.EncodeRelaySourceEvent(event)
+		body, err := db.EncodeRelaySourceEvent(event)
 		require.NoError(t, err)
-		envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID, ProjectUID: fixture.Project.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: peerInstanceUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: grant.Enrollment.RelayResetEpoch, Sequence: 1, Stream: db.RelayStreamEvent, Path: []string{peerInstanceUID}, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body})
+		envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID, ProjectUID: fixture.Project.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: peerInstanceUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: grant.Enrollment.RelayResetEpoch, Sequence: 1, Stream: db.RelayStreamEvent, Path: []string{peerInstanceUID}, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body})
 		require.NoError(t, err)
-		writeCtx := feddb.WithRootAttribution(ctx, fixture.Signer, "relay-member")
+		writeCtx := db.WithRootAttribution(ctx, fixture.Signer, "relay-member")
 		_, err = store.AcceptRelayDeliveries(writeCtx, grant.Enrollment.RelayBindingUID, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: []db.RelayEnvelope{envelope}})
 		require.NoError(t, err, "a creation whose peers have not arrived stays deferred")
 		created, err := store.IssueByUID(ctx, createdUID, db.IncludeDeletedYes)

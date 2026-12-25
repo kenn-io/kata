@@ -10,7 +10,7 @@ import (
 
 // CheckLinkSameServer requires linked spokes to share a canonical hub base URL.
 // It permits local and hub projects.
-func CheckLinkSameServer(ctx context.Context, q moveQuery, fromProject, toProject int64) error {
+func CheckLinkSameServer(ctx context.Context, q db.MoveQuery, fromProject, toProject int64) error {
 	type project struct {
 		name, hub string
 		spoke     bool

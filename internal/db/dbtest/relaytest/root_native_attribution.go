@@ -8,7 +8,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // RunRootNativeAttribution exercises root native attribution on the supplied native store.
@@ -27,7 +26,7 @@ func RunRootNativeAttribution(t *testing.T, store db.Storage) {
 	legacy, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Existing legacy task", Author: "legacy-agent"})
 	require.NoError(t, err)
 	signer := db.RootAttributionSigner{AuthorityUID: pin.AuthorityUID, PrivateKey: private}
-	writeCtx := feddb.WithRootAttribution(ctx, signer, "company-member")
+	writeCtx := db.WithRootAttribution(ctx, signer, "company-member")
 	issue, event, err := store.CreateIssue(writeCtx, db.CreateIssueParams{ProjectID: project.ID, Title: "New root task", Author: "assistant"})
 	require.NoError(t, err)
 	receipt, err := store.EntityAttribution(ctx, project.UID, "issue", issue.UID)
@@ -55,7 +54,7 @@ func RunRootNativeAttribution(t *testing.T, store db.Storage) {
 	require.Len(t, snapshot.Comments, 1)
 	require.Equal(t, graph.Comments[0].Comment.AttributionView, snapshot.Comments[0].AttributionView)
 	title := "Edited root task"
-	_, _, _, err = store.EditIssue(feddb.WithRootAttribution(ctx, signer, "other-member"), db.EditIssueParams{IssueID: issue.ID, Actor: "editor", Title: &title})
+	_, _, _, err = store.EditIssue(db.WithRootAttribution(ctx, signer, "other-member"), db.EditIssueParams{IssueID: issue.ID, Actor: "editor", Title: &title})
 	require.NoError(t, err)
 	same, err := store.EntityAttribution(ctx, project.UID, "issue", issue.UID)
 	require.NoError(t, err)
@@ -70,7 +69,7 @@ func RunRootNativeAttribution(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	before, err := store.MaxEventID(ctx)
 	require.NoError(t, err)
-	_, _, err = store.CreateIssue(feddb.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: pin.AuthorityUID, PrivateKey: wrongPrivate}, "company-member"), db.CreateIssueParams{ProjectID: project.ID, Title: "Must roll back", Author: "assistant"})
+	_, _, err = store.CreateIssue(db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: pin.AuthorityUID, PrivateKey: wrongPrivate}, "company-member"), db.CreateIssueParams{ProjectID: project.ID, Title: "Must roll back", Author: "assistant"})
 	require.Error(t, err)
 	after, err := store.MaxEventID(ctx)
 	require.NoError(t, err)

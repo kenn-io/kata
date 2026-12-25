@@ -9,7 +9,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
@@ -34,7 +33,7 @@ func TestProjectProbeSkippedRunUsesPartialIndex(t *testing.T) {
 	project, err := store.CreateProject(ctx, "probe-plan")
 	require.NoError(t, err)
 	probe := &recordingProbe{Store: store}
-	_, err = feddb.ProjectRequiredEventFeatures(ctx, probe, project.UID, false)
+	_, err = db.ProjectRequiredEventFeatures(ctx, probe, project.UID, false)
 	require.NoError(t, err)
 	var query string
 	for _, q := range probe.queries {

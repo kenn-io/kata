@@ -62,7 +62,7 @@ func TestReadFederationQuietPageBudget(t *testing.T) {
 				require.NoError(t, err)
 				defer func() { _ = tx.Rollback() }()
 				var visited float64
-				events, err := feddb.ReadFederationEventPage(t.Context(), tx, project, subject, after, 200, true, explainedEventPage(t, tx, &visited))
+				events, err := db.ReadFederationEventPage(t.Context(), tx, project, subject, after, 200, true, explainedEventPage(t, tx, &visited))
 				require.NoError(t, err)
 				require.Empty(t, events)
 				t.Logf("%.0f event rows visited", visited)
@@ -80,7 +80,7 @@ func BenchmarkReadFederationQuiet(b *testing.B) {
 		b.Run(fmt.Sprintf("issue=%t", subject != ""), func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				result, err := store.ReadFederation(b.Context(), db.FederationReadParams{ProjectID: project.ID, IssueUID: subject, AfterID: after, Limit: 1000, Features: feddb.SupportedEventFeatures})
+				result, err := store.ReadFederation(b.Context(), db.FederationReadParams{ProjectID: project.ID, IssueUID: subject, AfterID: after, Limit: 1000, Features: db.SupportedEventFeatures})
 				require.NoError(b, err)
 				require.Empty(b, result.Events)
 			}
@@ -273,7 +273,7 @@ func TestReadFederationBulkMovePageBudget(t *testing.T) {
 			require.NoError(t, err)
 			defer func() { _ = tx.Rollback() }()
 			var visited float64
-			events, err := feddb.ReadFederationEventPage(t.Context(), tx, project, "", after, 1, true, explainedEventPage(t, tx, &visited))
+			events, err := db.ReadFederationEventPage(t.Context(), tx, project, "", after, 1, true, explainedEventPage(t, tx, &visited))
 			require.NoError(t, err)
 			require.Len(t, events, 1)
 			stride := int64(1)

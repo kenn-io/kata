@@ -9,14 +9,14 @@ import (
 
 // SupersededDeliveries loads the record of deliveries a root or forwarded reset
 // superseded for one downstream grant. Absence means nothing is hidden.
-func (p RelayResetProtocol) SupersededDeliveries(ctx context.Context, projectUID, bindingUID string) (RelayResetSupersededDeliveries, bool, error) {
-	raw, found, err := p.Backend.Meta(ctx, RelayResetSupersededMetadataKey(projectUID, bindingUID))
+func (p RelayResetProtocol) SupersededDeliveries(ctx context.Context, projectUID, bindingUID string) (db.RelayResetSupersededDeliveries, bool, error) {
+	raw, found, err := p.Backend.Meta(ctx, db.RelayResetSupersededMetadataKey(projectUID, bindingUID))
 	if err != nil || !found {
-		return RelayResetSupersededDeliveries{}, false, err
+		return db.RelayResetSupersededDeliveries{}, false, err
 	}
-	var record RelayResetSupersededDeliveries
+	var record db.RelayResetSupersededDeliveries
 	if err := json.Unmarshal([]byte(raw), &record, json.RejectUnknownMembers(true)); err != nil {
-		return RelayResetSupersededDeliveries{}, false, err
+		return db.RelayResetSupersededDeliveries{}, false, err
 	}
 	return record, true, nil
 }
@@ -49,7 +49,7 @@ func (p RelayResetProtocol) ActivateCheckpoint(ctx context.Context, grant db.Fed
 	if err != nil {
 		return grant, err
 	}
-	if !ProjectAttributionVisible(ctx, projectUID) {
+	if !db.ProjectAttributionVisible(ctx, projectUID) {
 		return grant, db.ErrNotFound
 	}
 	raw, found, err := p.Backend.Meta(ctx, db.RelayResetMetadataPrefix+projectUID+"."+grant.RelayBindingUID)
@@ -101,7 +101,7 @@ func (p RelayResetProtocol) ActivateCheckpoint(ctx context.Context, grant db.Fed
 	}
 	// The record served its purpose once the superseded epoch is left behind.
 	if recorded && superseded.Epoch == grant.RelayResetEpoch {
-		if err := p.Backend.DeleteMeta(ctx, RelayResetSupersededMetadataKey(projectUID, grant.RelayBindingUID)); err != nil {
+		if err := p.Backend.DeleteMeta(ctx, db.RelayResetSupersededMetadataKey(projectUID, grant.RelayBindingUID)); err != nil {
 			return grant, err
 		}
 	}

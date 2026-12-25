@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -62,7 +61,7 @@ func PrepareRehomePull(t *testing.T, store db.Storage, source, target db.Project
 func ReplayFederatedRehome(t *testing.T, store db.Storage, target db.Project, event db.RemoteEvent, mode string) {
 	t.Helper()
 	if mode == "push" {
-		_, err := store.IngestFederationEvents(t.Context(), db.FederationIngestParams{ProjectID: target.ID, SpokeInstanceUID: event.OriginInstanceUID, BoundActor: "worker", EventFeatures: feddb.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}})
+		_, err := store.IngestFederationEvents(t.Context(), db.FederationIngestParams{ProjectID: target.ID, SpokeInstanceUID: event.OriginInstanceUID, BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}})
 		require.NoError(t, err)
 	} else {
 		_, err := store.InsertRemoteEvents(t.Context(), target.ID, []db.RemoteEvent{event})

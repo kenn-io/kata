@@ -16,7 +16,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federation/federationtest"
 )
@@ -80,7 +79,7 @@ func TestRelayRootRestorePreservesAcknowledgedIssueEdit(t *testing.T) {
 	binding, err := relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
 	require.NoError(t, err)
 	records := collectPreparedRelayBackupRecords(t, root.Store)
-	_, err = root.Store.(feddb.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
+	_, err = root.Store.(db.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
 	require.NoError(t, err)
 	federationtest.SyncRelayMatrixNode(t, relay)
 	current, err := relay.Store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
@@ -241,7 +240,7 @@ func TestRelayRootRestorePreparedPriorEpoch(t *testing.T) {
 				federationtest.SyncRelayMatrixNode(t, relay)
 				binding, err := relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
 				require.NoError(t, err)
-				checkpoint, err := root.Store.(feddb.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
+				checkpoint, err := root.Store.(db.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
 				require.NoError(t, err)
 				records := collectPreparedRelayBackupRecords(t, root.Store)
 				first, source, err := relay.Store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.Project.ID, Title: "Earlier edit", Author: relay.Account})
@@ -331,7 +330,7 @@ func TestRelayRootRestoreBeforeResetWasRequired(t *testing.T) {
 			grant, err := restored.AuthorizeFederationToken(ctx, relay.Credential.Token, root.Project.ID, "pull")
 			require.NoError(t, err)
 			require.Equal(t, grant.RelayResetEpoch+1, binding.RelayConfig.ResetEpoch)
-			required, err := restored.(feddb.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, binding.RelayConfig.BindingUID)
+			required, err := restored.(db.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, binding.RelayConfig.BindingUID)
 			require.NoError(t, err)
 			require.False(t, required)
 			require.ErrorContains(t, federation.SyncFederationOnce(ctx, relay.Store, binding, relay.Credential), "root hub lost")
@@ -458,7 +457,7 @@ func TestRelayRewindKeepsUnlinkWithMissingForeignTarget(t *testing.T) {
 			otherRelay := &federationtest.RelayMatrixNode{Store: relay.Store, Account: relay.Account, Credentials: relay.Credentials}
 			federationtest.EnrollRelayMatrixReplica(t, otherRoot, otherRelay, "other-replica", true)
 			federationtest.SyncRelayMatrixNode(t, otherRelay)
-			rootCtx := feddb.WithRootAttribution(ctx, root.Signer, root.Account)
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
 			first, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{ProjectID: root.Project.ID, Title: "First issue", Author: root.Account})
 			require.NoError(t, err)
 			other, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{ProjectID: otherProject.ID, Title: "Other issue", Author: root.Account})
@@ -484,7 +483,7 @@ func TestRelayRewindKeepsUnlinkWithMissingForeignTarget(t *testing.T) {
 			require.NoError(t, err)
 			binding, err := relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
 			require.NoError(t, err)
-			_, err = root.Store.(feddb.RelayResetStore).CreateRelayReset(feddb.WithRelayPeerEventFeatures(ctx, feddb.SupportedEventFeatures), binding.RelayConfig.BindingUID, root.Signer)
+			_, err = root.Store.(db.RelayResetStore).CreateRelayReset(db.WithRelayPeerEventFeatures(ctx, db.SupportedEventFeatures), binding.RelayConfig.BindingUID, root.Signer)
 			require.NoError(t, err)
 			federationtest.SyncRelayMatrixNode(t, relay)
 			_, err = relay.Store.LeaveFederationReplica(ctx, otherRelay.Project.ID)
@@ -533,7 +532,7 @@ func TestRelayRootRestoreBeforePurgeCheckpoint(t *testing.T) {
 			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
 			root.Store = restored
 			root.Serve(t)
-			rootOnly, _, err := restored.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Root edit after restore", Author: root.Account})
+			rootOnly, _, err := restored.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Root edit after restore", Author: root.Account})
 			require.NoError(t, err)
 			later, _, err := relay.Store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.Project.ID, Title: "Queued edit", Author: relay.Account})
 			require.NoError(t, err)
@@ -599,7 +598,7 @@ func TestRelayRootRestoreActivatedPriorCheckpoint(t *testing.T) {
 			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
 			root.Store = restored
 			root.Serve(t)
-			rootEdit, _, err := restored.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Root edit", Author: root.Account})
+			rootEdit, _, err := restored.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Root edit", Author: root.Account})
 			require.NoError(t, err)
 			binding, err := relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
 			require.NoError(t, err)
@@ -717,7 +716,7 @@ func TestRelayRewindPreservesOtherStreams(t *testing.T) {
 			relay := federationtest.NewRelayMatrixNode(t, backend, "relay-member")
 			federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-project", true)
 			federationtest.SyncRelayMatrixNode(t, relay)
-			upstream, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Upstream edit", Author: root.Account})
+			upstream, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Upstream edit", Author: root.Account})
 			require.NoError(t, err)
 			artifact := relayBackupArtifact(t, root, upstream)
 			_, err = root.Store.(db.EmbeddingArtifactStorage).RetainEmbeddingArtifact(ctx, artifact)
@@ -916,13 +915,13 @@ func TestRelayRestoreCheckpointWaitsForCompactedCreation(t *testing.T) {
 			require.NoError(t, err)
 			restored := newRelayBackupRestoreStore(t, backend)
 			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
-			_, _, err = restored.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "New root edit", Author: root.Account})
+			_, _, err = restored.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "New root edit", Author: root.Account})
 			require.NoError(t, err)
 			binding, err := sibling.Store.FederationBindingByProject(ctx, sibling.Project.ID)
 			require.NoError(t, err)
-			checkpoint, err := restored.(feddb.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
+			checkpoint, err := restored.(db.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
 			require.NoError(t, err)
-			err = sibling.Store.(feddb.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation)
+			err = sibling.Store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation)
 			require.ErrorIs(t, err, db.ErrFederationResetBlockedByPendingPush)
 			_, err = sibling.Store.IssueByUID(ctx, first.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
@@ -950,7 +949,7 @@ func TestRelayRestoreCheckpointWaitsForOmittedReceipt(t *testing.T) {
 			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
 			root.Store = restored
 			root.Serve(t)
-			other, _, err := restored.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "New root edit", Author: root.Account})
+			other, _, err := restored.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "New root edit", Author: root.Account})
 			require.NoError(t, err)
 			binding, err := sibling.Store.FederationBindingByProject(ctx, sibling.Project.ID)
 			require.NoError(t, err)
@@ -959,7 +958,7 @@ func TestRelayRestoreCheckpointWaitsForOmittedReceipt(t *testing.T) {
 			})
 			checkpoint, err := creator.CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
 			require.NoError(t, err)
-			installer := sibling.Store.(feddb.RelayResetStore)
+			installer := sibling.Store.(db.RelayResetStore)
 			err = installer.InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation)
 			require.ErrorIs(t, err, db.ErrFederationResetBlockedByPendingPush)
 			require.ErrorContains(t, err, "checkpoint omitted retained receipt history")
@@ -1021,19 +1020,19 @@ func TestRelayRestoreSiblingCheckpointAfterReceiptCollision(t *testing.T) {
 			creator = restored.(interface {
 				CreateRelayReset(context.Context, string, db.RootAttributionSigner) (db.RelayResetCheckpoint, error)
 			})
-			second, _, err := restored.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "New root edit", Author: root.Account})
+			second, _, err := restored.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "New root edit", Author: root.Account})
 			require.NoError(t, err)
 			_, err = sibling.Store.(interface {
 				ExecContext(context.Context, string, ...any) (sql.Result, error)
 			}).ExecContext(ctx, `DELETE FROM events WHERE uid=$1`, event.UID)
 			require.NoError(t, err)
 			federationtest.SyncRelayMatrixNode(t, sibling)
-			witnessKey := feddb.DisplacedRelayReceiptKey(root.Project.UID, event.UID)
+			witnessKey := db.DisplacedRelayReceiptKey(root.Project.UID, event.UID)
 			require.NotEmpty(t, relayRestoreMeta(t, sibling.Store, witnessKey))
 			checkpoint, err := creator.CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
 			require.NoError(t, err)
 			install := func(store db.Storage, cp db.RelayResetCheckpoint) error {
-				return store.(feddb.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, cp.Manifest, cp.Snapshot, cp.Translation)
+				return store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, cp.Manifest, cp.Snapshot, cp.Translation)
 			}
 			require.ErrorIs(t, install(sibling.Store, older), db.ErrFederationResetBlockedByPendingPush)
 			err = install(sibling.Store, checkpoint)
@@ -1058,7 +1057,7 @@ func TestRelayRestoreSiblingCheckpointAfterReceiptCollision(t *testing.T) {
 			require.NoError(t, install(removed, checkpoint))
 			detached := newRelayBackupRestoreStore(t, backend)
 			require.NoError(t, detached.ImportReplay(ctx, backup, db.ImportOptions{}))
-			_, err = detached.(feddb.RelayLocalDetacher).DetachRelayReplicaLocally(ctx, sibling.Project.ID)
+			_, err = detached.(db.RelayLocalDetacher).DetachRelayReplicaLocally(ctx, sibling.Project.ID)
 			require.NoError(t, err)
 			require.Empty(t, relayRestoreMeta(t, detached, witnessKey))
 			_, err = detached.IssueByUID(ctx, first.UID, db.IncludeDeletedNo)
@@ -1129,7 +1128,7 @@ func TestRelayRestoreForwardsReissuedReceipt(t *testing.T) {
 			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
 			root.Store = restored
 			root.Serve(t)
-			_, _, err = restored.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "New root edit", Author: root.Account})
+			_, _, err = restored.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "New root edit", Author: root.Account})
 			require.NoError(t, err)
 			federationtest.SyncRelayMatrixNode(t, relay)
 			federationtest.SyncRelayMatrixNode(t, child)
@@ -1178,7 +1177,7 @@ func TestRelayRestoreReplaysExistingEventToLateChild(t *testing.T) {
 			otherAuthor := federationtest.NewRelayMatrixNode(t, backend, "other-author-member")
 			relay := federationtest.NewRelayMatrixNode(t, backend, "relay-member")
 			leaf := federationtest.NewRelayMatrixNode(t, backend, "leaf-member")
-			_, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Compacted history", Author: root.Account})
+			_, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Compacted history", Author: root.Account})
 			require.NoError(t, err)
 			executor := root.Store.(interface {
 				ExecContext(context.Context, string, ...any) (sql.Result, error)
@@ -1212,7 +1211,7 @@ func TestRelayRestoreReplaysExistingEventToLateChild(t *testing.T) {
 			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
 			root.Store = restored
 			root.Serve(t)
-			_, _, err = root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Replacement edit", Author: root.Account})
+			_, _, err = root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Replacement edit", Author: root.Account})
 			require.NoError(t, err)
 			federationtest.SyncRelayMatrixNode(t, relay)
 			_, _, err = author.Store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: author.Project.ID, Title: "Trigger recovery", Author: author.Account})
@@ -1225,7 +1224,7 @@ func TestRelayRestoreReplaysExistingEventToLateChild(t *testing.T) {
 			federationtest.EnrollRelayMatrixReplica(t, relay, leaf, "leaf-project", false)
 			binding, err = leaf.Store.FederationBindingByProject(ctx, leaf.Project.ID)
 			require.NoError(t, err)
-			needed, err := relay.Store.(feddb.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, binding.RelayConfig.BindingUID)
+			needed, err := relay.Store.(db.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, binding.RelayConfig.BindingUID)
 			require.NoError(t, err)
 			require.True(t, needed)
 			federationtest.SyncRelayMatrixNode(t, leaf)
@@ -1257,11 +1256,11 @@ func TestRelayRestoreRetainsAcceptedInboxPrefix(t *testing.T) {
 			relay := federationtest.NewRelayMatrixNode(t, backend, "relay-member")
 			federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-project", true)
 			federationtest.SyncRelayMatrixNode(t, relay)
-			_, prefixEvent, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Retained prefix", Author: root.Account})
+			_, prefixEvent, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Retained prefix", Author: root.Account})
 			require.NoError(t, err)
 			federationtest.SyncRelayMatrixNode(t, relay)
 			records := collectPreparedRelayBackupRecords(t, root.Store)
-			_, _, err = root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Replaced suffix", Author: root.Account})
+			_, _, err = root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Replaced suffix", Author: root.Account})
 			require.NoError(t, err)
 			federationtest.SyncRelayMatrixNode(t, relay)
 			binding, err := relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
@@ -1272,7 +1271,7 @@ func TestRelayRestoreRetainsAcceptedInboxPrefix(t *testing.T) {
 			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
 			root.Store = restored
 			root.Serve(t)
-			_, _, err = restored.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Reused position", Author: root.Account})
+			_, _, err = restored.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Reused position", Author: root.Account})
 			require.NoError(t, err)
 			federationtest.SyncRelayMatrixNode(t, relay)
 			after := relayDeliveryState(t, relay.Store, binding.RelayConfig.BindingUID)
@@ -1296,7 +1295,7 @@ func TestRelayRestoreLateChildKeepsReissuedReceiptOrder(t *testing.T) {
 			first := federationtest.NewRelayMatrixNode(t, backend, "first-member")
 			second := federationtest.NewRelayMatrixNode(t, backend, "second-member")
 			leaf := federationtest.NewRelayMatrixNode(t, backend, "leaf-member")
-			_, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Compacted history", Author: root.Account})
+			_, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Compacted history", Author: root.Account})
 			require.NoError(t, err)
 			executor := root.Store.(interface {
 				ExecContext(context.Context, string, ...any) (sql.Result, error)
@@ -1323,7 +1322,7 @@ func TestRelayRestoreLateChildKeepsReissuedReceiptOrder(t *testing.T) {
 			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
 			root.Store = restored
 			root.Serve(t)
-			replacement, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Replacement edit", Author: root.Account})
+			replacement, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Replacement edit", Author: root.Account})
 			require.NoError(t, err)
 			for _, node := range []*federationtest.RelayMatrixNode{first, second} {
 				federationtest.SyncRelayMatrixNode(t, node)
@@ -1339,7 +1338,7 @@ func TestRelayRestoreLateChildKeepsReissuedReceiptOrder(t *testing.T) {
 			federationtest.EnrollRelayMatrixReplica(t, second, leaf, "leaf-project", false)
 			binding, err = leaf.Store.FederationBindingByProject(ctx, leaf.Project.ID)
 			require.NoError(t, err)
-			needed, err := second.Store.(feddb.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, binding.RelayConfig.BindingUID)
+			needed, err := second.Store.(db.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, binding.RelayConfig.BindingUID)
 			require.NoError(t, err)
 			require.True(t, needed)
 			federationtest.SyncRelayMatrixNode(t, leaf)
@@ -1369,7 +1368,7 @@ func TestRelayRootRestoreResendsEditsAfterLaterRootActivity(t *testing.T) {
 			binding, err := relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
 			require.NoError(t, err)
 			records := collectPreparedRelayBackupRecords(t, root.Store)
-			_, err = root.Store.(feddb.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
+			_, err = root.Store.(db.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
 			require.NoError(t, err)
 			federationtest.SyncRelayMatrixNode(t, relay)
 			current, err := relay.Store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
@@ -1387,7 +1386,7 @@ func TestRelayRootRestoreResendsEditsAfterLaterRootActivity(t *testing.T) {
 			root.Serve(t)
 			rootIssue, err := restored.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
-			_, _, err = restored.CreateComment(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateCommentParams{IssueID: rootIssue.ID, Author: root.Account, Body: "Root follow-up"})
+			_, _, err = restored.CreateComment(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateCommentParams{IssueID: rootIssue.ID, Author: root.Account, Body: "Root follow-up"})
 			require.NoError(t, err)
 			binding, err = relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
 			require.NoError(t, err)
@@ -1417,7 +1416,7 @@ func TestRelayRootRestoreResendsEditToIssueWithoutHistory(t *testing.T) {
 			relay := federationtest.NewRelayMatrixNode(t, backend, "relay-member")
 			federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-project", true)
 			federationtest.SyncRelayMatrixNode(t, relay)
-			issue, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Original", Author: root.Account})
+			issue, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Original", Author: root.Account})
 			require.NoError(t, err)
 			federationtest.SyncRelayMatrixNode(t, relay)
 			records := slices.DeleteFunc(collectPreparedRelayBackupRecords(t, root.Store), func(record db.ImportRecord) bool {
@@ -1426,7 +1425,7 @@ func TestRelayRootRestoreResendsEditToIssueWithoutHistory(t *testing.T) {
 			})
 			binding, err := relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
 			require.NoError(t, err)
-			_, err = root.Store.(feddb.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
+			_, err = root.Store.(db.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
 			require.NoError(t, err)
 			federationtest.SyncRelayMatrixNode(t, relay)
 			current, err := relay.Store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
@@ -1474,7 +1473,7 @@ func TestRelayCheckpointKeepsCloseOmittedFromHistory(t *testing.T) {
 			relay := federationtest.NewRelayMatrixNode(t, backend, "relay-member")
 			federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-project", true)
 			federationtest.SyncRelayMatrixNode(t, relay)
-			rootCtx := feddb.WithRootAttribution(ctx, root.Signer, root.Account)
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
 			other, err := root.Store.CreateProject(ctx, "other-project")
 			require.NoError(t, err)
 			target, _, err := root.Store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: other.ID, Title: "Original report", Author: root.Account})
@@ -1490,7 +1489,7 @@ func TestRelayCheckpointKeepsCloseOmittedFromHistory(t *testing.T) {
 			federationtest.SyncRelayMatrixNode(t, relay)
 			binding, err := relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
 			require.NoError(t, err)
-			_, err = root.Store.(feddb.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
+			_, err = root.Store.(db.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
 			require.NoError(t, err)
 			for range 3 {
 				federationtest.SyncRelayMatrixNode(t, relay)
@@ -1534,9 +1533,9 @@ func TestRelayRootRestoreMultipleEpochs(t *testing.T) {
 				if i < 2 {
 					binding, err := relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
 					require.NoError(t, err)
-					checkpoint, err := root.Store.(feddb.RelayResetStore).CreateRelayReset(feddb.WithRelayRequestedEpoch(ctx, binding.RelayConfig.ResetEpoch+1), binding.RelayConfig.BindingUID, root.Signer)
+					checkpoint, err := root.Store.(db.RelayResetStore).CreateRelayReset(db.WithRelayRequestedEpoch(ctx, binding.RelayConfig.ResetEpoch+1), binding.RelayConfig.BindingUID, root.Signer)
 					require.NoError(t, err)
-					require.NoError(t, relay.Store.(feddb.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
+					require.NoError(t, relay.Store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
 					federationtest.SyncRelayMatrixNode(t, relay)
 					binding, err = relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
 					require.NoError(t, err)
@@ -1558,7 +1557,7 @@ func TestRelayRootRestoreMultipleEpochs(t *testing.T) {
 				_, _, err = relay.Store.CreateComment(ctx, db.CreateCommentParams{IssueID: first.ID, Author: relay.Account, Body: "Dependent comment"})
 				require.NoError(t, err)
 			}
-			interrupted := &failRelayRewind{Storage: relay.Store, RelayArtifactStorage: relay.Store.(db.RelayArtifactStorage), RelayResetStore: relay.Store.(feddb.RelayResetStore), epoch: initialEpoch + 2, enabled: scenario.interrupt}
+			interrupted := &failRelayRewind{Storage: relay.Store, RelayArtifactStorage: relay.Store.(db.RelayArtifactStorage), RelayResetStore: relay.Store.(db.RelayResetStore), epoch: initialEpoch + 2, enabled: scenario.interrupt}
 			for range 8 {
 				binding, err := relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
 				require.NoError(t, err)
@@ -1655,18 +1654,18 @@ func TestRelayRestoreRejectsUnrelatedStepCheckpoint(t *testing.T) {
 				records := collectPreparedRelayBackupRecords(t, root.Store)
 				binding, err := relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
 				require.NoError(t, err)
-				checkpoint, err := root.Store.(feddb.RelayResetStore).CreateRelayReset(feddb.WithRelayRequestedEpoch(ctx, binding.RelayConfig.ResetEpoch+1), binding.RelayConfig.BindingUID, root.Signer)
+				checkpoint, err := root.Store.(db.RelayResetStore).CreateRelayReset(db.WithRelayRequestedEpoch(ctx, binding.RelayConfig.ResetEpoch+1), binding.RelayConfig.BindingUID, root.Signer)
 				require.NoError(t, err)
-				require.NoError(t, relay.Store.(feddb.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
+				require.NoError(t, relay.Store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
 				federationtest.SyncRelayMatrixNode(t, relay)
 				_, _, err = relay.Store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.Project.ID, Title: "Acknowledged edit", Author: relay.Account})
 				require.NoError(t, err)
 				federationtest.SyncRelayMatrixNode(t, relay)
 				binding, err = relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
 				require.NoError(t, err)
-				checkpoint, err = root.Store.(feddb.RelayResetStore).CreateRelayReset(feddb.WithRelayRequestedEpoch(ctx, binding.RelayConfig.ResetEpoch+1), binding.RelayConfig.BindingUID, root.Signer)
+				checkpoint, err = root.Store.(db.RelayResetStore).CreateRelayReset(db.WithRelayRequestedEpoch(ctx, binding.RelayConfig.ResetEpoch+1), binding.RelayConfig.BindingUID, root.Signer)
 				require.NoError(t, err)
-				require.NoError(t, relay.Store.(feddb.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
+				require.NoError(t, relay.Store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
 				federationtest.SyncRelayMatrixNode(t, relay)
 				binding, err = relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
 				require.NoError(t, err)
@@ -1699,7 +1698,7 @@ func TestRelayRestoreRejectsUnrelatedStepCheckpoint(t *testing.T) {
 				grantBefore, err := restored.AuthorizeFederationToken(ctx, relay.Credential.Token, root.Project.ID, "pull")
 				require.NoError(t, err)
 				corrupt.Store(true)
-				counted := &failRelayRewind{Storage: relay.Store, RelayArtifactStorage: relay.Store.(db.RelayArtifactStorage), RelayResetStore: relay.Store.(feddb.RelayResetStore)}
+				counted := &failRelayRewind{Storage: relay.Store, RelayArtifactStorage: relay.Store.(db.RelayArtifactStorage), RelayResetStore: relay.Store.(db.RelayResetStore)}
 				syncErr := federation.SyncFederationOnce(ctx, counted, binding, relay.Credential)
 				if field == "authority" {
 					require.ErrorContains(t, syncErr, "root reset does not match pinned authority")
@@ -1748,7 +1747,7 @@ var errInterruptedRewind = errors.New("interrupted rewind")
 type failRelayRewind struct {
 	db.Storage
 	db.RelayArtifactStorage
-	feddb.RelayResetStore
+	db.RelayResetStore
 	epoch   int64
 	enabled bool
 	failed  bool
@@ -1767,13 +1766,13 @@ func (s *failRelayRewind) RewindRelayDeliveries(ctx context.Context, binding str
 func TestRelayCheckpointRestoresParentLinks(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
-			ctx := feddb.WithRelayPeerEventFeatures(t.Context(), feddb.SupportedEventFeatures)
+			ctx := db.WithRelayPeerEventFeatures(t.Context(), db.SupportedEventFeatures)
 			root := federationtest.NewRecoveryRoot(t, backend)
 			relay := federationtest.NewRelayMatrixNode(t, backend, "relay-member")
 			federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-parent-project", true)
 			federationtest.SyncRelayMatrixNode(t, relay)
 			parentProject := root.Project
-			rootCtx := feddb.WithRootAttribution(ctx, root.Signer, root.Account)
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
 
 			childProject, err := root.Store.CreateProject(ctx, "child-project")
 			require.NoError(t, err)
@@ -1798,9 +1797,9 @@ func TestRelayCheckpointRestoresParentLinks(t *testing.T) {
 			// received the event that set its child's parent.
 			binding, err := relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
 			require.NoError(t, err)
-			checkpoint, err := root.Store.(feddb.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
+			checkpoint, err := root.Store.(db.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
 			require.NoError(t, err)
-			require.NoError(t, relay.Store.(feddb.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
+			require.NoError(t, relay.Store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
 
 			for _, uid := range []string{child.UID, sameProjectChild.UID} {
 				localChild, err := relay.Store.IssueByUID(ctx, uid, db.IncludeDeletedNo)

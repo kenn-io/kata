@@ -20,7 +20,6 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federationcoord"
 )
@@ -248,7 +247,7 @@ func TestRootKeyRepinSignedRotation(t *testing.T) {
 		code, result, raw := f.repin(t, map[string]any{"previous_key_file": previous})
 		require.Equal(t, http.StatusOK, code, raw)
 		require.Equal(t, "rotated", result.Status)
-		require.Equal(t, feddb.RootSignerKeyID(db.RootAttributionSigner{PrivateKey: loaded}), result.KeyID)
+		require.Equal(t, db.RootSignerKeyID(db.RootAttributionSigner{PrivateKey: loaded}), result.KeyID)
 
 		pin, err := store.RootAuthority(t.Context(), f.hub.UID)
 		require.NoError(t, err)
@@ -290,10 +289,10 @@ func TestRelayEnrollmentAfterUnsignedRepin(t *testing.T) {
 			keys[i] = private
 		}
 		require.NoError(t, store.PinRootAuthority(ctx, pins[0]))
-		rotation, err := feddb.SignRootKeyTransition(pins[0], pins[1], keys[0])
+		rotation, err := db.SignRootKeyTransition(pins[0], pins[1], keys[0])
 		require.NoError(t, err)
 		require.NoError(t, store.RotateRootAuthority(ctx, rotation))
-		require.NoError(t, store.(feddb.RootRepinStorage).RepinRootAuthority(ctx, pins[1].KeyID, pins[2], true))
+		require.NoError(t, store.(db.RootRepinStorage).RepinRootAuthority(ctx, pins[1].KeyID, pins[2], true))
 
 		enroll := func(key ed25519.PrivateKey, spoke, token string) api.RelayHandshake {
 			t.Helper()
@@ -323,7 +322,7 @@ func TestRelayEnrollmentAfterUnsignedRepin(t *testing.T) {
 		require.NoError(t, existing.PinRootAuthority(ctx, pins[1]))
 		require.Error(t, federationcoord.ValidateRelayRootAuthority(ctx, existing, afterRepin), "a relay that pinned the previous key cannot re-enroll after an unsigned repin")
 
-		next, err := feddb.SignRootKeyTransition(pins[2], pins[3], keys[2])
+		next, err := db.SignRootKeyTransition(pins[2], pins[3], keys[2])
 		require.NoError(t, err)
 		require.NoError(t, store.RotateRootAuthority(ctx, next))
 		afterRotation := enroll(keys[3], "00000000000000000000000003", "second-enrollment-test-token")

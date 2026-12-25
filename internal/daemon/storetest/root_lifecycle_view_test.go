@@ -7,7 +7,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // R5 creation attribution survives soft-delete/restore and their no-op retries.
@@ -20,7 +19,7 @@ func TestAttributionLifecycleNoopProjection(t *testing.T) {
 		require.NoError(t, err)
 		_, key, err := ed25519.GenerateKey(rand.Reader)
 		require.NoError(t, err)
-		ctx = feddb.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: key}, "member")
+		ctx = db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: key}, "member")
 		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Root task", Author: "assistant"})
 		require.NoError(t, err)
 		require.Equal(t, "member", issue.AccountableActor, "creation projection prerequisite")

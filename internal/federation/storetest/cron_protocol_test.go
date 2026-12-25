@@ -21,7 +21,6 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -121,7 +120,7 @@ func TestCronFederationFeatureGate(t *testing.T) {
 			resp, data = nativeRequest(t, path+"/metadata", grant.Token, "cron_v1", http.MethodGet, nil)
 			require.Equal(t, 200, resp.StatusCode, string(data))
 			require.Equal(t, "cron_v1", resp.Header.Get("X-Kata-Required-Event-Features"))
-			require.Equal(t, feddb.SupportedEventFeatures, resp.Header.Get("X-Kata-Event-Features"))
+			require.Equal(t, db.SupportedEventFeatures, resp.Header.Get("X-Kata-Event-Features"))
 		})
 	}
 }
@@ -171,7 +170,7 @@ func TestCronOldPollRacesFirstCommit(t *testing.T) {
 					require.NoError(t, json.Unmarshal(result.raw, &body))
 					require.Less(t, body.NextAfterID, first.ID)
 					for _, event := range body.Events {
-						require.Empty(t, feddb.EventRequiredFeatures(event.Type), "old poll leaked a cron event")
+						require.Empty(t, db.EventRequiredFeatures(event.Type), "old poll leaked a cron event")
 					}
 				} else {
 					require.Equal(t, http.StatusConflict, result.status, string(result.raw))

@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -37,7 +36,7 @@ func BenchmarkProjectSummaryFeatureScan(b *testing.B) {
 			require.NoError(b, tx.Commit())
 			b.Run("requirements", func(b *testing.B) {
 				for b.Loop() {
-					features, err := feddb.ProjectRequiredEventFeatures(ctx, store, project.UID, false)
+					features, err := db.ProjectRequiredEventFeatures(ctx, store, project.UID, false)
 					require.NoError(b, err)
 					require.Equal(b, db.CronEventFeature, features)
 				}

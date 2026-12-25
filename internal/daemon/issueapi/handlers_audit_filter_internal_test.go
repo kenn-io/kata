@@ -10,7 +10,6 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
@@ -334,7 +333,7 @@ func TestAuditAdoptedClose(t *testing.T) {
 	before := h.audit(api.AuditClosesRequest{})
 	require.Len(t, before, 1)
 	require.Contains(t, before[0].Flags, "throttled")
-	_, err := h.store.AdoptProjectIntoFederation(t.Context(), db.AdoptProjectIntoFederationParams{ProjectID: h.alpha.ID, HubURL: "https://hub.example", HubProjectID: 42, HubProjectUID: "01HZZZZZZZZZZZZZZZZZZZZZ01", HubEventFeatures: feddb.SupportedEventFeatures, Actor: "operator"})
+	_, err := h.store.AdoptProjectIntoFederation(t.Context(), db.AdoptProjectIntoFederationParams{ProjectID: h.alpha.ID, HubURL: "https://hub.example", HubProjectID: 42, HubProjectUID: "01HZZZZZZZZZZZZZZZZZZZZZ01", HubEventFeatures: db.SupportedEventFeatures, Actor: "operator"})
 	require.NoError(t, err)
 	after := h.audit(api.AuditClosesRequest{})
 	require.Len(t, after, 1)

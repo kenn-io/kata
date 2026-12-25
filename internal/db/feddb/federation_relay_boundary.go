@@ -119,7 +119,7 @@ func AuthorizeRelayReleasePrefix(ctx context.Context, tx db.Transaction, lookup 
 	seen := map[string]bool{ownProjectUID: true}
 	visit := func(uid string, link bool) error {
 		if link && uid != ownProjectUID {
-			if err := RequireEventFeatures(RelayPeerEventFeatures(ctx), RelayCrossLinksEventFeature); err != nil {
+			if err := db.RequireEventFeatures(db.RelayPeerEventFeatures(ctx), db.RelayCrossLinksEventFeature); err != nil {
 				return err
 			}
 		}
@@ -134,12 +134,12 @@ func AuthorizeRelayReleasePrefix(ctx context.Context, tx db.Transaction, lookup 
 	}
 	for i, event := range events {
 		// Internal relay work without a requesting peer has no negotiation boundary.
-		if features, scoped := ctx.Value(relayPeerEventFeaturesKey{}).(string); scoped {
-			required, err := runSessionFeature(event.Type, string(event.Payload))
+		if features, scoped := ctx.Value(db.RelayPeerEventFeaturesKey{}).(string); scoped {
+			required, err := db.RunSessionFeature(event.Type, string(event.Payload))
 			if err != nil {
 				return i, err
 			}
-			if err := RequireEventFeatures(features, required); err != nil {
+			if err := db.RequireEventFeatures(features, required); err != nil {
 				return i, err
 			}
 		}

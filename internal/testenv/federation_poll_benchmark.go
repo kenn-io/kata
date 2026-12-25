@@ -17,7 +17,6 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/testenv/sqlcount"
 )
 
@@ -51,7 +50,7 @@ func BenchmarkFederationPoll(b *testing.B, store db.Storage) {
 		request.RemoteAddr = "100.64.0.9:41000"
 		request = request.WithContext(context.WithValue(request.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("100.64.0.5"), Port: 7777}))
 		request.Header.Set("Authorization", "Bearer "+federationPollTokenSecret)
-		request.Header.Set("X-Kata-Event-Features", feddb.SupportedEventFeatures)
+		request.Header.Set("X-Kata-Event-Features", db.SupportedEventFeatures)
 		recorder := httptest.NewRecorder()
 		server.Handler().ServeHTTP(recorder, request)
 		if recorder.Code != http.StatusOK {

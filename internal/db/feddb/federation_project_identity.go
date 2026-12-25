@@ -3,40 +3,16 @@ package feddb
 import (
 	"context"
 	"database/sql"
-	"strings"
 
 	"go.kenn.io/kata/internal/db"
 )
-
-// FederationProjectIdentityDependencyPrefix stores former project UIDs that a
-// joined replica still needs after a reset removes its move events.
-const FederationProjectIdentityDependencyPrefix = "federation_identity_dependency."
-
-// FederationRetainedProjectPrefix marks identities created for absent projects
-// until they are both restored and bound to their hub.
-const FederationRetainedProjectPrefix = "federation_retained_project."
-
-// FederationLeaveFencePrefix records a prepared replica leave.
-const FederationLeaveFencePrefix = "federation_leave_fence."
-
-// IsFederationLocalMetaKey identifies federation state tied to this instance.
-func IsFederationLocalMetaKey(key string) bool {
-	return strings.HasPrefix(key, db.FederationSpokeNamePrefix) ||
-		strings.HasPrefix(key, FederationHeldCursorPrefix) ||
-		strings.HasPrefix(key, FederationAcknowledgedEventPrefix) ||
-		strings.HasPrefix(key, DisplacedRelayReceiptPrefix) ||
-		strings.HasPrefix(key, FederationAcceptedCommentPrefix) ||
-		strings.HasPrefix(key, FederationLeaveFencePrefix) ||
-		strings.HasPrefix(key, FederationRecurrenceMetadataPrefix) ||
-		strings.HasPrefix(key, db.CronPrunedEventMetadataPrefix)
-}
 
 // IsFederationRetainedProject reports whether the identity is a placeholder.
 func IsFederationRetainedProject(ctx context.Context, queryer interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, uid string) (bool, error) {
 	var found bool
-	err := queryer.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key=$1)`, FederationRetainedProjectPrefix+uid).Scan(&found)
+	err := queryer.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key=$1)`, db.FederationRetainedProjectPrefix+uid).Scan(&found)
 	return found, err
 }
 
@@ -44,13 +20,13 @@ func IsFederationRetainedProject(ctx context.Context, queryer interface {
 func ClearFederationRetainedProject(ctx context.Context, tx interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }, uid string) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, FederationHeldCursorPrefix+uid); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, db.FederationHeldCursorPrefix+uid); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE substr(key,1,length($1))=$1`, FederationAcceptedCommentPrefix+uid+"."); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE substr(key,1,length($1))=$1`, db.FederationAcceptedCommentPrefix+uid+"."); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, FederationRetainedProjectPrefix+uid)
+	_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, db.FederationRetainedProjectPrefix+uid)
 	return err
 }
 
@@ -85,7 +61,7 @@ func CheckFederationProjectIdentityRetirement(ctx context.Context, tx federation
 		return nil
 	}
 	for dependentUID := range joinedUIDs {
-		key := FederationProjectIdentityDependencyPrefix + dependentUID + "." + project.UID
+		key := db.FederationProjectIdentityDependencyPrefix + dependentUID + "." + project.UID
 		var depends bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key=$1)`, key).Scan(&depends); err != nil {
 			return err
@@ -258,63 +234,10 @@ func checkOtherProjectsMoveIdentityRetirement(
 	return nil
 }
 
-// PreserveFederationProjectIdentityDependencies records native move endpoints
-// before a reset deletes their events. The dependency belongs to the joined
-// project stream and is retired when that stream leaves federation.
-func PreserveFederationProjectIdentityDependencies(ctx context.Context, tx *sql.Tx, projectID int64) error {
-	var dependentUID string
-	var role sql.NullString
-	if err := tx.QueryRowContext(ctx, `SELECT p.uid,b.role FROM projects p
- LEFT JOIN federation_bindings b ON b.project_id=p.id WHERE p.id=$1`, projectID).Scan(&dependentUID, &role); err != nil {
-		return err
-	}
-	if !role.Valid || role.String != string(db.FederationRoleSpoke) {
-		return nil
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT e.payload FROM events e
- WHERE e.type='issue.moved' AND e.issue_uid IN (SELECT uid FROM issues WHERE project_id=$1)`, projectID)
-	if err != nil {
-		return err
-	}
-	dependencies := map[string]struct{}{}
-	for rows.Next() {
-		var raw string
-		if err := rows.Scan(&raw); err != nil {
-			_ = rows.Close()
-			return err
-		}
-		payload := db.PayloadMap([]byte(raw))
-		snapshot, hasSnapshot := payload["snapshot"]
-		if !hasSnapshot || strings.TrimSpace(string(snapshot)) == "null" {
-			continue // A local snapshotless move has no portable federation lineage.
-		}
-		for _, key := range []string{"from_project_uid", "to_project_uid"} {
-			projectUID, _ := db.StringValue(payload[key])
-			if projectUID != "" && projectUID != dependentUID {
-				dependencies[projectUID] = struct{}{}
-			}
-		}
-	}
-	readErr, closeErr := rows.Err(), rows.Close()
-	if readErr != nil {
-		return readErr
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	for requiredUID := range dependencies {
-		key := FederationProjectIdentityDependencyPrefix + dependentUID + "." + requiredUID
-		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,'1') ON CONFLICT(key) DO NOTHING`, key); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // ClearFederationProjectIdentityDependencies retires the identity holds owned
 // by a replica after its federation stream has been detached.
 func ClearFederationProjectIdentityDependencies(ctx context.Context, tx *sql.Tx, dependentUID string) error {
-	prefix := FederationProjectIdentityDependencyPrefix + dependentUID + "."
+	prefix := db.FederationProjectIdentityDependencyPrefix + dependentUID + "."
 	_, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE substr(key,1,length($1))=$1`, prefix)
 	return err
 }

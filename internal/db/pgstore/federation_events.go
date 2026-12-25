@@ -13,7 +13,7 @@ import (
 	"go.kenn.io/kata/internal/db/feddb"
 )
 
-var federationPushEventTypeList = "(" + feddb.FederationPushEventTypesSQL() + ")"
+var federationPushEventTypeList = "(" + db.FederationPushEventTypesSQL() + ")"
 
 func pgFederationPushEventTypeCondition(column string) string {
 	return column + ` IN ` + federationPushEventTypeList
@@ -32,7 +32,7 @@ func (s *Store) PendingFederationPushEvents(
 	}
 	output, err := s.queryPendingFederationPushEvents(ctx, eventSelect+`
 WHERE e.project_id=$1 AND e.origin_instance_uid=$2 AND e.id>$3
-  AND `+feddb.FederationUnresolvedEventSQL("e")+`
+  AND `+db.FederationUnresolvedEventSQL("e")+`
 ORDER BY e.id ASC LIMIT $4`, projectID, originInstanceUID, afterID, limit)
 	if err != nil {
 		return nil, err
@@ -46,15 +46,15 @@ ORDER BY e.id ASC LIMIT $4`, projectID, originInstanceUID, afterID, limit)
 			}
 		}
 		extra, err := s.queryPendingFederationPushEvents(ctx, eventSelect+`
-WHERE e.project_id=$1 AND e.origin_instance_uid=$2 AND e.id>$3 AND e.type IN (`+feddb.FederationSnapshotEventTypesSQL()+`)
-  AND `+feddb.FederationUnresolvedEventSQL("e")+`
+WHERE e.project_id=$1 AND e.origin_instance_uid=$2 AND e.id>$3 AND e.type IN (`+db.FederationSnapshotEventTypesSQL()+`)
+  AND `+db.FederationUnresolvedEventSQL("e")+`
   AND e.id <= COALESCE((
     SELECT MIN(barrier.id) FROM events barrier
      WHERE barrier.project_id=$1
        AND barrier.origin_instance_uid=$2
        AND barrier.id>$4
-       AND `+feddb.FederationUnresolvedEventSQL("barrier")+`
-       AND barrier.type NOT IN (`+feddb.FederationSnapshotEventTypesSQL()+`)
+       AND `+db.FederationUnresolvedEventSQL("barrier")+`
+       AND barrier.type NOT IN (`+db.FederationSnapshotEventTypesSQL()+`)
   ), 9223372036854775807)
 ORDER BY e.id ASC`, projectID, originInstanceUID, output[len(output)-1].ID, runStartAfterID)
 		if err != nil {
@@ -107,7 +107,7 @@ func (s *Store) PendingFederationPushStats(
 	var count int64
 	var highWater sql.NullInt64
 	err := s.QueryRowContext(ctx, `SELECT COUNT(*),MAX(e.id) FROM events e
-WHERE e.project_id=$1 AND e.origin_instance_uid=$2 AND e.id>$3 AND `+feddb.FederationUnresolvedEventSQL("e"),
+WHERE e.project_id=$1 AND e.origin_instance_uid=$2 AND e.id>$3 AND `+db.FederationUnresolvedEventSQL("e"),
 		projectID, originInstanceUID, afterID).Scan(&count, &highWater)
 	if err != nil {
 		return 0, 0, mapSQLError(err, nil)
@@ -176,7 +176,7 @@ func (s *Store) insertRemoteEventTx(
 	validator *db.CronReplayValidator,
 ) (bool, error) {
 	var err error
-	projectID, err = feddb.RemoteIssueEventProject(ctx, tx, projectID, remote)
+	projectID, err = db.RemoteIssueEventProject(ctx, tx, projectID, remote)
 	if err != nil {
 		return false, err
 	}
@@ -197,7 +197,7 @@ func (s *Store) insertRemoteEventTx(
 		}
 	}
 	var existingHash string
-	if err := feddb.ReplaceRetainedClose(ctx, tx, remote); err != nil {
+	if err := db.ReplaceRetainedClose(ctx, tx, remote); err != nil {
 		return false, mapSQLError(err, nil)
 	}
 	err = tx.QueryRowContext(ctx, `SELECT content_hash FROM events WHERE uid=$1 FOR UPDATE`,
@@ -254,7 +254,7 @@ func (s *Store) ReconcileLocalFederationEcho(
 		if err != nil {
 			return err
 		}
-		if !matches && !feddb.IsRetainedCloseEcho(existing, remote) {
+		if !matches && !db.IsRetainedCloseEcho(existing, remote) {
 			return fmt.Errorf("%w: event %s", db.ErrRemoteEventConflict, remote.EventUID)
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE events SET payload=$1,content_hash=$2,hlc_physical_ms=$3 WHERE id=$4`,

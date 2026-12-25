@@ -15,7 +15,6 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/internal/uid"
@@ -42,7 +41,7 @@ func registerRelayHandlers(humaAPI huma.API, cfg httpd.Config) {
 			return nil, conflict()
 		}
 		signer := cfg.RootSigning.Signer()
-		if feddb.RootSignerKeyID(signer) == "" {
+		if db.RootSignerKeyID(signer) == "" {
 			return nil, conflict()
 		}
 		pin, err := cfg.DB.RootAuthority(ctx, project.UID)
@@ -74,7 +73,7 @@ func registerRelayHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if after, ok := strings.CutPrefix(in.Authorization, httpd.AuthBearerPrefix); ok {
 			token = after
 		}
-		revoker, ok := cfg.DB.(feddb.RelaySelfRevoker)
+		revoker, ok := cfg.DB.(db.RelaySelfRevoker)
 		if !ok {
 			return nil, relayTransportError(db.ErrTransactionFinalizationFailed)
 		}
@@ -94,7 +93,7 @@ func registerRelayHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if err != nil {
 			return nil, err
 		}
-		store, ok := cfg.DB.(feddb.RelayResetStore)
+		store, ok := cfg.DB.(db.RelayResetStore)
 		if !ok {
 			return nil, relayTransportError(db.ErrTransactionFinalizationFailed)
 		}
@@ -102,20 +101,20 @@ func registerRelayHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if cfg.RootSigning != nil {
 			signer = cfg.RootSigning.Signer()
 		}
-		ctx = feddb.WithRelayPeerEventFeatures(ctx, in.EventFeatures)
-		ctx = feddb.WithRelayRequestedEpoch(ctx, in.Epoch)
+		ctx = db.WithRelayPeerEventFeatures(ctx, in.EventFeatures)
+		ctx = db.WithRelayRequestedEpoch(ctx, in.Epoch)
 		checkpoint, err := store.CreateRelayReset(ctx, principal.RelayBindingUID, signer)
 		if err != nil {
 			return nil, relayTransportError(httpd.FinishPeerFenceRejection(ctx, err))
 		}
-		required, err := feddb.RelayResetRequiredFeatures(checkpoint.Snapshot)
+		required, err := db.RelayResetRequiredFeatures(checkpoint.Snapshot)
 		if err != nil {
 			return nil, relayTransportError(err)
 		}
-		if err := feddb.RequireEventFeatures(in.EventFeatures, required); err != nil {
+		if err := db.RequireEventFeatures(in.EventFeatures, required); err != nil {
 			return nil, replica.FederationFeatureError(err)
 		}
-		return &api.RelayResetResponse{Body: checkpoint, EventFeatures: feddb.SupportedEventFeatures, RequiredEventFeatures: required}, nil
+		return &api.RelayResetResponse{Body: checkpoint, EventFeatures: db.SupportedEventFeatures, RequiredEventFeatures: required}, nil
 	})
 	huma.Register(humaAPI, huma.Operation{OperationID: "offerRelayDeliveries", Method: http.MethodGet, Path: "/api/v1/projects/{project_id}/federation/relay"}, func(ctx context.Context, in *api.RelayOfferRequest) (*api.RelayOfferResponse, error) {
 		ctx, principal, err := authorizeRelayRequest(ctx, cfg, in.Authorization, in.ProjectID, "pull", "offerRelayDeliveries")
@@ -136,8 +135,8 @@ func registerRelayHandlers(humaAPI huma.API, cfg httpd.Config) {
 			}
 			return &api.RelayOfferResponse{Body: db.RelayBatch{Stream: db.RelayStreamArtifact, Artifacts: artifacts}}, nil
 		}
-		ctx = feddb.WithRelayPeerEventFeatures(ctx, in.EventFeatures)
-		ctx = feddb.WithRelayRequestedEpoch(ctx, in.Epoch)
+		ctx = db.WithRelayPeerEventFeatures(ctx, in.EventFeatures)
+		ctx = db.WithRelayRequestedEpoch(ctx, in.Epoch)
 		envelopes, err := cfg.DB.PendingRelayDeliveries(ctx, principal.RelayBindingUID, in.Stream, in.Limit)
 		if err != nil {
 			return nil, relayTransportError(httpd.FinishPeerFenceRejection(ctx, err))
@@ -145,14 +144,14 @@ func registerRelayHandlers(humaAPI huma.API, cfg httpd.Config) {
 		// Zero is a valid replay baseline. Durable per-hop acceptance rejects
 		// skipped prefixes and deduplicates the retained envelopes after lost ACKs.
 		batch := db.RelayBatch{Stream: in.Stream, Envelopes: envelopes}
-		required, err := feddb.RelayBatchRequiredFeatures(batch)
+		required, err := db.RelayBatchRequiredFeatures(batch)
 		if err != nil {
 			return nil, relayTransportError(err)
 		}
-		if err := feddb.RequireEventFeatures(in.EventFeatures, required); err != nil {
+		if err := db.RequireEventFeatures(in.EventFeatures, required); err != nil {
 			return nil, replica.FederationFeatureError(err)
 		}
-		return &api.RelayOfferResponse{Body: batch, EventFeatures: feddb.SupportedEventFeatures, RequiredEventFeatures: required}, nil
+		return &api.RelayOfferResponse{Body: batch, EventFeatures: db.SupportedEventFeatures, RequiredEventFeatures: required}, nil
 	})
 	huma.Register(humaAPI, huma.Operation{OperationID: "acceptRelayDeliveries", Method: http.MethodPost, Path: "/api/v1/projects/{project_id}/federation/relay:accept", MaxBodyBytes: 128 << 20}, func(ctx context.Context, in *api.RelayAcceptRequest) (*api.RelayAcceptResponse, error) {
 		ctx, principal, err := authorizeRelayRequest(ctx, cfg, in.Authorization, in.ProjectID, "push", "acceptRelayDeliveries")
@@ -160,7 +159,7 @@ func registerRelayHandlers(humaAPI huma.API, cfg httpd.Config) {
 			return nil, err
 		}
 		if cfg.RootSigning != nil {
-			ctx = feddb.WithRootAttribution(ctx, cfg.RootSigning.Signer(), principal.Actor)
+			ctx = db.WithRootAttribution(ctx, cfg.RootSigning.Signer(), principal.Actor)
 		}
 		result, err := cfg.DB.AcceptRelayDeliveries(ctx, principal.RelayBindingUID, in.Body)
 		if err != nil {
@@ -332,7 +331,7 @@ func createRelayEnrollment(ctx context.Context, cfg httpd.Config, in *api.Create
 // longer fits the relay checkpoint capacity. The size and capacity are the
 // project's own, so the enrolling operator can act on them.
 func relayProjectTooLargeAPIError(err error) error {
-	tooLarge, ok := errors.AsType[*feddb.RelayProjectTooLargeError](err)
+	tooLarge, ok := errors.AsType[*db.RelayProjectTooLargeError](err)
 	if !ok {
 		return nil
 	}
@@ -387,7 +386,7 @@ func relayHandshake(ctx context.Context, store db.Storage, signing *httpd.RootSi
 		if err == nil && (pin.AuthorityUID != expected.AuthorityUID || pin.KeyID != expected.KeyID) {
 			return nil, api.NewError(http.StatusConflict, "root_signing_key_conflict", "root pin differs from the loaded signing key", fmt.Sprintf("restore the pinned federation-root.key and restart the daemon, or run kata federation root-key repin --project id:%d", project.ID), nil)
 		}
-		if _, _, attributed := feddb.RootAttributionFromContext(ctx); attributed && errors.Is(err, db.ErrNotFound) && binding.Enabled {
+		if _, _, attributed := db.RootAttributionFromContext(ctx); attributed && errors.Is(err, db.ErrNotFound) && binding.Enabled {
 			// An authorized first enrollment may precede the project's first signed
 			// mutation. Persist the public pin; never replace a retained pin.
 			if err := store.PinRootAuthority(ctx, expected); err != nil {
@@ -481,7 +480,7 @@ func activeRootKeyChain(pin db.RootKeyPin, history []db.RootKeyTransition) ([]db
 }
 
 func relayEnrollmentNeedsReset(ctx context.Context, store db.Storage, bindingUID string) (bool, error) {
-	capability, ok := store.(feddb.RelayResetBootstrapStore)
+	capability, ok := store.(db.RelayResetBootstrapStore)
 	if !ok {
 		return false, db.ErrTransactionFinalizationFailed
 	}

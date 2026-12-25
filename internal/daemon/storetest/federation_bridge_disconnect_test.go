@@ -50,7 +50,7 @@ func (s *bridgeDisconnectPartialSetupStore) SetRelayBindingConfig(ctx context.Co
 }
 
 func (s *bridgeDisconnectPartialSetupStore) ValidateRelayLifecycle(ctx context.Context, projectID int64) error {
-	lifecycle, ok := s.Storage.(feddb.RelayLifecycleStore)
+	lifecycle, ok := s.Storage.(db.RelayLifecycleStore)
 	if !ok {
 		return db.ErrTransactionFinalizationFailed
 	}
@@ -64,15 +64,15 @@ func (s *bridgeDisconnectPartialSetupStore) ValidateRelayLifecycle(ctx context.C
 }
 
 func (s *bridgeDisconnectPartialSetupStore) ValidateFederationLeave(ctx context.Context, projectID int64) error {
-	return s.Storage.(feddb.RelayLifecycleStore).ValidateFederationLeave(ctx, projectID)
+	return s.Storage.(db.RelayLifecycleStore).ValidateFederationLeave(ctx, projectID)
 }
 
 func (s *bridgeDisconnectPartialSetupStore) FenceFederationLeave(ctx context.Context, projectID int64) error {
-	return s.Storage.(feddb.RelayDisconnectFenceStore).FenceFederationLeave(ctx, projectID)
+	return s.Storage.(db.RelayDisconnectFenceStore).FenceFederationLeave(ctx, projectID)
 }
 
 func (s *bridgeDisconnectPartialSetupStore) FenceRelayDisconnect(ctx context.Context, projectID int64) error {
-	fencer, ok := s.Storage.(feddb.RelayDisconnectFenceStore)
+	fencer, ok := s.Storage.(db.RelayDisconnectFenceStore)
 	if !ok {
 		return db.ErrTransactionFinalizationFailed
 	}

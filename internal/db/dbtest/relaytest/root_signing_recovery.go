@@ -9,7 +9,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func rootRecoveryHub(t *testing.T, store db.Storage, name string) db.Project {
@@ -45,11 +44,11 @@ func RunRootSigningKeyUnavailable(t *testing.T, store db.Storage) {
 		"mismatched": {AuthorityUID: store.InstanceUID(), PrivateKey: otherKey},
 	} {
 		t.Run(name, func(t *testing.T) {
-			writeCtx := feddb.WithRootAttribution(ctx, signer, "member")
+			writeCtx := db.WithRootAttribution(ctx, signer, "member")
 			before, err := store.MaxEventID(ctx)
 			require.NoError(t, err)
 			_, _, err = store.CreateIssue(writeCtx, db.CreateIssueParams{ProjectID: hub.ID, Title: "Needs a receipt", Author: "assistant"})
-			keyErr, ok := errors.AsType[*feddb.RootSigningKeyError](err)
+			keyErr, ok := errors.AsType[*db.RootSigningKeyError](err)
 			require.True(t, ok, "want RootSigningKeyError, got %v", err)
 			require.Equal(t, "hub-project", keyErr.Project)
 			require.ErrorContains(t, err, fmt.Sprintf("kata federation root-key repin --project id:%d", hub.ID))
@@ -61,8 +60,8 @@ func RunRootSigningKeyUnavailable(t *testing.T, store db.Storage) {
 		})
 	}
 	fresh := rootRecoveryHub(t, store, "fresh-hub-project")
-	_, _, err = store.CreateIssue(feddb.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID()}, "member"), db.CreateIssueParams{ProjectID: fresh.ID, Title: "First signed write", Author: "assistant"})
-	keyErr, ok := errors.AsType[*feddb.RootSigningKeyError](err)
+	_, _, err = store.CreateIssue(db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID()}, "member"), db.CreateIssueParams{ProjectID: fresh.ID, Title: "First signed write", Author: "assistant"})
+	keyErr, ok := errors.AsType[*db.RootSigningKeyError](err)
 	require.True(t, ok, "want RootSigningKeyError, got %v", err)
 	require.Equal(t, "fresh-hub-project", keyErr.Project)
 	_, err = store.RootAuthority(ctx, fresh.UID)
@@ -74,13 +73,13 @@ func RunRootSigningKeyUnavailable(t *testing.T, store db.Storage) {
 // historical receipts, and stale, foreign, and previously retained keys are
 // refused without changing the pin.
 func RunRootKeyRepin(t *testing.T, store db.Storage) {
-	repin, ok := store.(feddb.RootRepinStorage)
+	repin, ok := store.(db.RootRepinStorage)
 	require.True(t, ok, "native storage must support explicit root repinning")
 	ctx := t.Context()
 	hub := rootRecoveryHub(t, store, "hub-project")
 	oldPin, oldKey := rootRecoveryKey(t, store, hub.UID)
 	require.NoError(t, store.PinRootAuthority(ctx, oldPin))
-	issue, _, err := store.CreateIssue(feddb.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: oldKey}, "member"), db.CreateIssueParams{ProjectID: hub.ID, Title: "Signed before loss", Author: "assistant"})
+	issue, _, err := store.CreateIssue(db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: oldKey}, "member"), db.CreateIssueParams{ProjectID: hub.ID, Title: "Signed before loss", Author: "assistant"})
 	require.NoError(t, err)
 	historical, err := store.EntityAttribution(ctx, hub.UID, "issue", issue.UID)
 	require.NoError(t, err)
@@ -113,7 +112,7 @@ func RunRootKeyRepin(t *testing.T, store db.Storage) {
 	_, err = store.CreateRelayEnrollment(ctx, enroll)
 	require.NoError(t, err)
 	err = repin.RepinRootAuthority(ctx, oldPin.KeyID, nextPin, false)
-	strands, ok := errors.AsType[*feddb.RootRepinStrandsRelaysError](err)
+	strands, ok := errors.AsType[*db.RootRepinStrandsRelaysError](err)
 	require.True(t, ok, "want RootRepinStrandsRelaysError, got %v", err)
 	require.Equal(t, int64(1), strands.Enrollments)
 	current, err = store.RootAuthority(ctx, hub.UID)
@@ -134,7 +133,7 @@ func RunRootKeyRepin(t *testing.T, store db.Storage) {
 	require.Equal(t, historical, retained)
 	require.NoError(t, db.VerifyRootReceipt(oldPin, retained), "the retired key still verifies history")
 
-	comment, _, err := store.CreateComment(feddb.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: nextKey}, "member"), db.CreateCommentParams{IssueID: issue.ID, Author: "assistant", Body: "Signed after repin"})
+	comment, _, err := store.CreateComment(db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: nextKey}, "member"), db.CreateCommentParams{IssueID: issue.ID, Author: "assistant", Body: "Signed after repin"})
 	require.NoError(t, err)
 	proof, err := store.EntityAttribution(ctx, hub.UID, "comment", comment.UID)
 	require.NoError(t, err)

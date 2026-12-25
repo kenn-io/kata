@@ -12,7 +12,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/federation/federationtest"
 )
@@ -33,7 +32,7 @@ func TestRelaySignedResetRuntime(t *testing.T) {
 			public := root.Signer.PrivateKey.Public().(ed25519.PublicKey)
 			pin := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: root.Store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}
 			require.NoError(t, root.Store.PinRootAuthority(t.Context(), pin))
-			issue, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(t.Context(), root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Author: "source-agent", Title: "Retained signed creator"})
+			issue, _, err := root.Store.CreateIssue(db.WithRootAttribution(t.Context(), root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Author: "source-agent", Title: "Retained signed creator"})
 			require.NoError(t, err)
 			identity := embedding.ArtifactIdentity{ProjectUID: project.UID, IssueUID: issue.UID, ProducerInstanceUID: root.Store.InstanceUID(), Provider: "openai-compatible", Model: "example-model", Dimensions: 2, InputType: "none", Normalization: "none", Preprocessing: "kata.issue/v2", RecipeVersion: 2, SplitMaxRunes: 2000, SplitOverlap: 200, RecipeFingerprint: strings.Repeat("a", 64)}
 			artifact, err := embedding.NewArtifact(identity, embedding.EmbedText(issue.Title, issue.Body), [][]float32{{1, 0}})
@@ -76,7 +75,7 @@ func TestRelaySignedResetRuntime(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, checkpoint.Manifest, forwarded.Manifest)
 			require.Equal(t, checkpoint.Snapshot, forwarded.Snapshot)
-			pending, err := personal.Store.PendingRelayDeliveries(feddb.WithRelayRequestedEpoch(t.Context(), forwarded.Translation.Authority.Epoch), leafBinding.RelayConfig.BindingUID, db.RelayStreamArtifact, 32)
+			pending, err := personal.Store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(t.Context(), forwarded.Translation.Authority.Epoch), leafBinding.RelayConfig.BindingUID, db.RelayStreamArtifact, 32)
 			require.NoError(t, err)
 			require.Len(t, pending, 1, "forwarded reset must reoffer durable artifacts in the new child epoch")
 			require.True(t, db.ValidRelayArtifactSourceUID(pending[0].SourceUID, artifact.Digest))

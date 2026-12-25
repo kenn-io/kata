@@ -5,7 +5,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 )
@@ -63,7 +62,7 @@ func TestResetFederatedProjectSeqScanMetaCast(t *testing.T) {
 
 	_, err = store.ReadFederation(ctx, db.FederationReadParams{
 		ProjectID: target.ID,
-		Features:  feddb.SupportedEventFeatures,
+		Features:  db.SupportedEventFeatures,
 		AfterID:   0,
 		Limit:     10,
 	})

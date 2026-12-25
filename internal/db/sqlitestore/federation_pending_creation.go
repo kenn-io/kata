@@ -16,7 +16,7 @@ func (d *Store) retainPendingCreationTx(ctx context.Context, tx *sql.Tx, event d
 	if feddb.RelayStateCapture(ctx) || event.OriginInstanceUID != d.instanceUID {
 		return nil
 	}
-	_, refs, err := db.EventCreationProvenance(feddb.RemoteEventFromStored(event))
+	_, refs, err := db.EventCreationProvenance(db.RemoteEventFromStored(event))
 	if err != nil || len(refs) == 0 {
 		return err
 	}

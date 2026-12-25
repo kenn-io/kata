@@ -15,7 +15,6 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/sweep"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation/federationtest"
 	"go.kenn.io/kata/internal/notification"
 )
@@ -26,7 +25,7 @@ func TestNotifyFollowUpRelayDelivery(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
 		t.Run(backend, func(t *testing.T) {
 			root := federationtest.NewRecoveryRoot(t, backend)
-			issue, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(t.Context(), root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Await decision", Author: root.Account, Owner: new("waiting-owner")})
+			issue, _, err := root.Store.CreateIssue(db.WithRootAttribution(t.Context(), root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Await decision", Author: root.Account, Owner: new("waiting-owner")})
 			require.NoError(t, err)
 			relay := federationtest.NewRelayMatrixNode(t, backend, "relay-member")
 			leaf := federationtest.NewRelayMatrixNode(t, backend, "leaf-member")

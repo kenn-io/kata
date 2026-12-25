@@ -44,7 +44,7 @@ func materializeCronOnlyTx(ctx context.Context, tx *sql.Tx, projectID int64, val
 	if validator == nil {
 		validator = db.NewCronReplayValidator(tx, false)
 	}
-	return feddb.MaterializeCronDefinitions(ctx, tx, projectID, m.binding.HubProjectUID, m.projection, validator)
+	return db.MaterializeCronDefinitions(ctx, tx, projectID, m.binding.HubProjectUID, m.projection, validator)
 }
 
 func federationCronFoldEvents(ctx context.Context, tx *sql.Tx, projectID int64) ([]db.FoldEvent, error) {

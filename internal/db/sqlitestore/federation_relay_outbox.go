@@ -26,7 +26,7 @@ func (d *Store) RelayAcknowledgedThrough(ctx context.Context, bindingUID string,
 
 // RewindRelayDeliveries reopens the suffix lost by the upstream.
 func (d *Store) RewindRelayDeliveries(ctx context.Context, bindingUID string, epoch int64, through int64) (int, error) {
-	ctx = feddb.WithRelayRequestedEpoch(ctx, epoch)
+	ctx = db.WithRelayRequestedEpoch(ctx, epoch)
 	stream := db.RelayStreamEvent
 	var count int
 	err := d.relayTx(ctx, func(tx *sql.Tx) error {
@@ -82,7 +82,7 @@ func (d *Store) PendingRelayDeliveries(ctx context.Context, bindingUID, stream s
 		if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=?`, *grant.ProjectID).Scan(&projectUID); err != nil {
 			return err
 		}
-		if err := feddb.RequireProjectEventFeatures(ctx, tx, projectUID, false); err != nil {
+		if err := db.RequireProjectEventFeatures(ctx, tx, projectUID, false); err != nil {
 			return err
 		}
 		// Event and artifact rows a forwarded root reset superseded stay as
@@ -141,7 +141,7 @@ func (d *Store) PendingRelayDeliveries(ctx context.Context, bindingUID, stream s
 			return err
 		}
 		if stream == db.RelayStreamEvent {
-			events, err := feddb.RelayEventFeaturePrefix(ctx, relayResetBackend{tx: tx}, projectUID, output)
+			events, err := db.RelayEventFeaturePrefix(ctx, relayResetBackend{tx: tx}, projectUID, output)
 			if err != nil {
 				return err
 			}
@@ -177,7 +177,7 @@ const relayAckUnemittedCountSQL = `SELECT COUNT(*) FROM federation_relay_outbox 
 // binding's acknowledged cursor were settled by an earlier acknowledgement, so
 // only the interval above that cursor is checked and updated.
 func (d *Store) AckRelayDeliveries(ctx context.Context, bindingUID string, epoch int64, stream string, through int64, digest string) error {
-	ctx = feddb.WithRelayRequestedEpoch(ctx, epoch)
+	ctx = db.WithRelayRequestedEpoch(ctx, epoch)
 	return d.relayTx(ctx, func(tx *sql.Tx) error {
 		grant, err := d.relayGrantTx(ctx, tx, bindingUID, "pull")
 		if err != nil {
@@ -262,13 +262,13 @@ func (d *Store) relayGrantTx(ctx context.Context, tx *sql.Tx, bindingUID, capabi
 func (d *Store) queueRelaySourceTx(ctx context.Context, tx *sql.Tx, event db.Event) error {
 	// Local catalog, transport and claim audits are not shared content.
 	// Unknown data events still retain delivery intent for quarantine handling.
-	if feddb.RelayEventIsLocalAudit(event.Type) {
+	if db.RelayEventIsLocalAudit(event.Type) {
 		return nil
 	}
 	if err := d.retainPendingCreationTx(ctx, tx, event); err != nil {
 		return err
 	}
-	body, err := feddb.EncodeRelaySourceEvent(feddb.RemoteEventFromStored(event))
+	body, err := db.EncodeRelaySourceEvent(db.RemoteEventFromStored(event))
 	if err != nil {
 		return err
 	}
@@ -443,7 +443,7 @@ grantLoop:
 			sourceUID = revisionUID
 		}
 		authority := db.RelayHopAuthority{BindingUID: grant.RelayBindingUID, ProjectUID: projectUID, AuthorityUID: pin.AuthorityUID, SenderInstanceUID: instanceUID, ReceiverInstanceUID: grant.SpokeInstanceUID, Epoch: grant.RelayResetEpoch}
-		envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: authority.BindingUID, ProjectUID: authority.ProjectUID, AuthorityUID: authority.AuthorityUID, SenderInstanceUID: authority.SenderInstanceUID, ReceiverInstanceUID: authority.ReceiverInstanceUID, Epoch: authority.Epoch, Sequence: id, Stream: stream, Path: path, SourceUID: sourceUID, SourceHash: sourceHash, Body: body})
+		envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: authority.BindingUID, ProjectUID: authority.ProjectUID, AuthorityUID: authority.AuthorityUID, SenderInstanceUID: authority.SenderInstanceUID, ReceiverInstanceUID: authority.ReceiverInstanceUID, Epoch: authority.Epoch, Sequence: id, Stream: stream, Path: path, SourceUID: sourceUID, SourceHash: sourceHash, Body: body})
 		if err != nil {
 			return err
 		}

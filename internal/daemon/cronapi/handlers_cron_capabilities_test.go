@@ -20,7 +20,6 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -32,12 +31,12 @@ func TestCronCapabilitiesEmptyProjectReadOnly(t *testing.T) {
 	require.NoError(t, err)
 	response, raw := daemontest.EnvDoRaw(t, env, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/cron/capabilities", project.ID), nil, nil)
 	require.Equalf(t, 200, response.StatusCode, "%s", raw)
-	require.Equal(t, feddb.SupportedEventFeatures, response.Header.Get(feddb.EventFeaturesHeader))
+	require.Equal(t, db.SupportedEventFeatures, response.Header.Get(db.EventFeaturesHeader))
 	var body struct {
 		EventFeatures []string `json:"event_features"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &body))
-	require.ElementsMatch(t, []string{feddb.CronRunSummaryV2Feature, db.CronEventFeature, feddb.CronRunSkippedEventFeature, feddb.CronRunSessionsEventFeature, feddb.CronWorkflowArgvEventFeature}, body.EventFeatures)
+	require.ElementsMatch(t, []string{db.CronRunSummaryV2Feature, db.CronEventFeature, db.CronRunSkippedEventFeature, db.CronRunSessionsEventFeature, db.CronWorkflowArgvEventFeature}, body.EventFeatures)
 	require.Contains(t, string(raw), project.UID)
 	var capabilities api.CronCapabilitiesResponse
 	require.NoError(t, json.Unmarshal(raw, &capabilities.Body))

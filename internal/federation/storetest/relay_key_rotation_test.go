@@ -21,7 +21,6 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federation/federationtest"
 	"go.kenn.io/kata/internal/federationsigning"
@@ -65,16 +64,16 @@ func TestRelayRecoveryUsesCheckpointSigningKey(t *testing.T) {
 			federationtest.SyncRelayMatrixNode(t, relay)
 			binding, err := relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
 			require.NoError(t, err)
-			checkpoint, err := root.Store.(feddb.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
+			checkpoint, err := root.Store.(db.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
 			require.NoError(t, err)
 			records := collectPreparedRelayBackupRecords(t, root.Store)
-			require.NoError(t, relay.Store.(feddb.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
+			require.NoError(t, relay.Store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
 			federationtest.SyncRelayMatrixNode(t, relay)
 			binding, err = relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
 			require.NoError(t, err)
-			later, err := root.Store.(feddb.RelayResetStore).CreateRelayReset(feddb.WithRelayRequestedEpoch(ctx, binding.RelayConfig.ResetEpoch+1), binding.RelayConfig.BindingUID, root.Signer)
+			later, err := root.Store.(db.RelayResetStore).CreateRelayReset(db.WithRelayRequestedEpoch(ctx, binding.RelayConfig.ResetEpoch+1), binding.RelayConfig.BindingUID, root.Signer)
 			require.NoError(t, err)
-			require.NoError(t, relay.Store.(feddb.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, later.Manifest, later.Snapshot, later.Translation))
+			require.NoError(t, relay.Store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, later.Manifest, later.Snapshot, later.Translation))
 			federationtest.SyncRelayMatrixNode(t, relay)
 			restored := newRelayBackupRestoreStore(t, backend)
 			require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))
@@ -86,7 +85,7 @@ func TestRelayRecoveryUsesCheckpointSigningKey(t *testing.T) {
 			public, private, err := ed25519.GenerateKey(nil)
 			require.NoError(t, err)
 			next := db.RootKeyPin{ProjectUID: old.ProjectUID, AuthorityUID: old.AuthorityUID, KeyID: db.RootPublicKeyID(public), PublicKey: public}
-			transition, err := feddb.SignRootKeyTransition(old, next, root.Signer.PrivateKey)
+			transition, err := db.SignRootKeyTransition(old, next, root.Signer.PrivateKey)
 			require.NoError(t, err)
 			require.NoError(t, root.Store.RotateRootAuthority(ctx, transition))
 			root.UseRootKey(t, private)
@@ -126,7 +125,7 @@ func TestRelaySignedKeyRotationPropagates(t *testing.T) {
 			require.NoError(t, root.Store.PinRootAuthority(t.Context(), original))
 			federationtest.EnrollRelayMatrixReplica(t, root, personal, "personal-alias", true)
 			federationtest.EnrollRelayMatrixReplica(t, personal, leaf, "leaf-alias", false)
-			issue, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(t.Context(), root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Author: "source-agent", Title: "Keep the first key's creation proof"})
+			issue, _, err := root.Store.CreateIssue(db.WithRootAttribution(t.Context(), root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Author: "source-agent", Title: "Keep the first key's creation proof"})
 			require.NoError(t, err)
 			federationtest.SyncRelayMatrixNode(t, personal)
 			federationtest.SyncRelayMatrixNode(t, leaf)
@@ -135,11 +134,11 @@ func TestRelaySignedKeyRotationPropagates(t *testing.T) {
 			nextPublic, nextPrivate, err := ed25519.GenerateKey(nil)
 			require.NoError(t, err)
 			next := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: original.AuthorityUID, KeyID: db.RootPublicKeyID(nextPublic), PublicKey: nextPublic}
-			transition, err := feddb.SignRootKeyTransition(original, next, root.Signer.PrivateKey)
+			transition, err := db.SignRootKeyTransition(original, next, root.Signer.PrivateKey)
 			require.NoError(t, err)
 			require.NoError(t, root.Store.RotateRootAuthority(t.Context(), transition))
 			root.UseRootKey(t, nextPrivate)
-			comment, _, err := root.Store.CreateComment(feddb.WithRootAttribution(t.Context(), db.RootAttributionSigner{AuthorityUID: original.AuthorityUID, PrivateKey: nextPrivate}, root.Account), db.CreateCommentParams{IssueID: issue.ID, Author: "source-agent", Body: "Proof issued by the replacement key"})
+			comment, _, err := root.Store.CreateComment(db.WithRootAttribution(t.Context(), db.RootAttributionSigner{AuthorityUID: original.AuthorityUID, PrivateKey: nextPrivate}, root.Account), db.CreateCommentParams{IssueID: issue.ID, Author: "source-agent", Body: "Proof issued by the replacement key"})
 			require.NoError(t, err)
 			federationtest.SyncRelayMatrixNode(t, personal)
 			federationtest.SyncRelayMatrixNode(t, leaf)
@@ -182,7 +181,7 @@ func TestRelayRecoversRootRestoredBeforeKeyRotation(t *testing.T) {
 			public, private, err := ed25519.GenerateKey(nil)
 			require.NoError(t, err)
 			next := db.RootKeyPin{ProjectUID: root.Project.UID, AuthorityUID: original.AuthorityUID, KeyID: db.RootPublicKeyID(public), PublicKey: public}
-			transition, err := feddb.SignRootKeyTransition(original, next, root.Signer.PrivateKey)
+			transition, err := db.SignRootKeyTransition(original, next, root.Signer.PrivateKey)
 			require.NoError(t, err)
 			require.NoError(t, root.Store.RotateRootAuthority(ctx, transition))
 			root.UseRootKey(t, private)
@@ -190,7 +189,7 @@ func TestRelayRecoversRootRestoredBeforeKeyRotation(t *testing.T) {
 			lastPublic, lastPrivate, err := ed25519.GenerateKey(nil)
 			require.NoError(t, err)
 			last := db.RootKeyPin{ProjectUID: root.Project.UID, AuthorityUID: original.AuthorityUID, KeyID: db.RootPublicKeyID(lastPublic), PublicKey: lastPublic}
-			secondTransition, err := feddb.SignRootKeyTransition(next, last, private)
+			secondTransition, err := db.SignRootKeyTransition(next, last, private)
 			require.NoError(t, err)
 			require.NoError(t, root.Store.RotateRootAuthority(ctx, secondTransition))
 			root.UseRootKey(t, lastPrivate)
@@ -360,12 +359,12 @@ func TestRelayRootKeyTransitionOfferRejectsInvalidRecovery(t *testing.T) {
 			public, private, err := ed25519.GenerateKey(nil)
 			require.NoError(t, err)
 			next := db.RootKeyPin{ProjectUID: original.ProjectUID, AuthorityUID: original.AuthorityUID, KeyID: db.RootPublicKeyID(public), PublicKey: public}
-			valid, err := feddb.SignRootKeyTransition(original, next, root.Signer.PrivateKey)
+			valid, err := db.SignRootKeyTransition(original, next, root.Signer.PrivateKey)
 			require.NoError(t, err)
 			otherPublic, _, err := ed25519.GenerateKey(nil)
 			require.NoError(t, err)
 			other := db.RootKeyPin{ProjectUID: original.ProjectUID, AuthorityUID: original.AuthorityUID, KeyID: db.RootPublicKeyID(otherPublic), PublicKey: otherPublic}
-			short, err := feddb.SignRootKeyTransition(original, other, root.Signer.PrivateKey)
+			short, err := db.SignRootKeyTransition(original, other, root.Signer.PrivateKey)
 			require.NoError(t, err)
 			forged := valid
 			forged.Signature = append([]byte(nil), valid.Signature...)
@@ -454,7 +453,7 @@ func TestRelayRootKeyTransitionSignedOffer(t *testing.T) {
 		public, private, err := ed25519.GenerateKey(nil)
 		require.NoError(t, err)
 		next := db.RootKeyPin{ProjectUID: pin.ProjectUID, AuthorityUID: pin.AuthorityUID, KeyID: db.RootPublicKeyID(public), PublicKey: public}
-		transition, err := feddb.SignRootKeyTransition(pin, next, root.Signer.PrivateKey)
+		transition, err := db.SignRootKeyTransition(pin, next, root.Signer.PrivateKey)
 		require.NoError(t, err)
 		history := []db.RootKeyTransition{transition}
 		pin = next

@@ -46,7 +46,7 @@ func (d *Store) SetRelayBindingConfig(ctx context.Context, projectID int64, conf
 		if err := d.ProjectAccessTransactionFence(config.LocalActor, []string{projectUID})(ctx, tx); err != nil {
 			return err
 		}
-		if !feddb.ProjectAttributionVisible(ctx, projectUID) {
+		if !db.ProjectAttributionVisible(ctx, projectUID) {
 			return db.ErrNotFound
 		}
 		pin, err := rootPinTx(ctx, tx, projectUID, "")
@@ -83,7 +83,7 @@ func (d *Store) SetRelayBindingConfig(ctx context.Context, projectID int64, conf
 			if err = rows.Scan(&raw); err != nil {
 				break
 			}
-			other, e := feddb.DecodeRelayBindingConfig(raw)
+			other, e := db.DecodeRelayBindingConfig(raw)
 			if e != nil {
 				err = e
 				break

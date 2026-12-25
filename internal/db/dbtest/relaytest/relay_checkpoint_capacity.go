@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // RunRelayCheckpointCapacity exercises the relay checkpoint capacity contract
@@ -19,9 +18,9 @@ func RunRelayCheckpointCapacity(t *testing.T, backend dbtest.Backend) {
 	require.NotNil(t, backend.OpenWithRelayCheckpointCapacity, "backend must open a store with a lowered capacity")
 	const capacity = 8192
 	store := backend.OpenWithRelayCheckpointCapacity(t, capacity)
-	measurer, ok := store.(feddb.RelayCheckpointMeasurer)
+	measurer, ok := store.(db.RelayCheckpointMeasurer)
 	require.True(t, ok, "native checkpoint measurement is required")
-	creator, ok := store.(feddb.RelayResetStore)
+	creator, ok := store.(db.RelayResetStore)
 	require.True(t, ok, "native root checkpoint generation is required")
 	ctx := t.Context()
 	public, private, err := ed25519.GenerateKey(nil)
@@ -66,7 +65,7 @@ func RunRelayCheckpointCapacity(t *testing.T, backend dbtest.Backend) {
 	require.Greater(t, largeSize.Bytes, int64(capacity))
 
 	_, err = enroll(large, "00000000000000000000000009", "capacity-large-late-test-token")
-	var tooLarge *feddb.RelayProjectTooLargeError
+	var tooLarge *db.RelayProjectTooLargeError
 	require.ErrorAs(t, err, &tooLarge, "a project over capacity cannot enroll a new relay")
 	require.NotNil(t, tooLarge)
 	require.Equal(t, large.UID, tooLarge.ProjectUID)
@@ -84,7 +83,7 @@ func RunRelayCheckpointCapacity(t *testing.T, backend dbtest.Backend) {
 	require.NoError(t, err, "a project under capacity still enrolls")
 	checkpoint, err := creator.CreateRelayReset(ctx, smallGrant.Enrollment.RelayBindingUID, signer)
 	require.NoError(t, err)
-	require.LessOrEqual(t, feddb.RootResetSnapshotBytes(checkpoint.Snapshot), int64(capacity))
+	require.LessOrEqual(t, db.RootResetSnapshotBytes(checkpoint.Snapshot), int64(capacity))
 
 	// Purging the issue is the documented remedy: its history and current-state
 	// record leave the checkpoint. Pending deliveries to the early relay are

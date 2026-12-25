@@ -6,7 +6,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func checkRelayArchivedSourceRestoration(t *testing.T, root db.Storage, backend dbtest.Backend) error {
@@ -14,7 +13,7 @@ func checkRelayArchivedSourceRestoration(t *testing.T, root db.Storage, backend 
 	fixture := dbtest.NewRelaySharedAccessFixture(t, root)
 	replica := backend.Open(t)
 	t.Cleanup(func() { require.NoError(t, replica.Close()) })
-	features := feddb.WithRelayPeerEventFeatures(ctx, feddb.SupportedEventFeatures)
+	features := db.WithRelayPeerEventFeatures(ctx, db.SupportedEventFeatures)
 	peerBinding, peerEpoch := setupRelayHop(t, root, replica, fixture.Projects[1], "archive-peer", false)
 	sourceBinding, sourceEpoch := setupRelayHop(t, root, replica, fixture.Projects[0], "archive-source", false)
 	syncRelayHop(features, t, root, replica, peerBinding, peerEpoch, db.RelayStreamEvent, db.RelayStreamReceipt, db.RelayStreamArtifact)
@@ -28,7 +27,7 @@ func checkRelayArchivedSourceRestoration(t *testing.T, root db.Storage, backend 
 	require.Len(t, snapshot.SelectedLinks, 1)
 	_, _, err = replica.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: source.ID, Actor: "member", Force: true})
 	require.NoError(t, err)
-	_, _, err = root.CreateIssue(feddb.WithRootAttribution(ctx, fixture.Signer, "member"), db.CreateIssueParams{ProjectID: fixture.Projects[1].ID, Author: "member", Title: "Peer update"})
+	_, _, err = root.CreateIssue(db.WithRootAttribution(ctx, fixture.Signer, "member"), db.CreateIssueParams{ProjectID: fixture.Projects[1].ID, Author: "member", Title: "Peer update"})
 	require.NoError(t, err)
 	syncRelayHop(features, t, root, replica, peerBinding, peerEpoch, db.RelayStreamEvent, db.RelayStreamReceipt, db.RelayStreamArtifact)
 	_, _, changed, err := replica.RestoreProject(ctx, source.ID, "member")
@@ -45,13 +44,13 @@ func checkRelayArchivedSourceRestoration(t *testing.T, root db.Storage, backend 
 	snapshot, err = ui.ReadUISnapshot(ctx, query)
 	require.NoError(t, err)
 	require.Empty(t, snapshot.SelectedLinks)
-	other, _, err := root.CreateIssue(feddb.WithRootAttribution(ctx, fixture.Signer, "member"), db.CreateIssueParams{ProjectID: fixture.Projects[0].ID, Author: "member", Title: "Other issue"})
+	other, _, err := root.CreateIssue(db.WithRootAttribution(ctx, fixture.Signer, "member"), db.CreateIssueParams{ProjectID: fixture.Projects[0].ID, Author: "member", Title: "Other issue"})
 	require.NoError(t, err)
-	_, _, err = root.CreateLinkAndEvent(feddb.WithRootAttribution(ctx, fixture.Signer, "member"), db.CreateLinkParams{FromIssueID: fixture.Issues[0].ID, ToIssueID: other.ID, Type: "blocks", Author: "member"}, db.LinkEventParams{EventType: "issue.linked", EventIssueID: fixture.Issues[0].ID, Actor: "member", FromUID: fixture.Issues[0].UID, ToUID: other.UID, FromShortID: fixture.Issues[0].ShortID, ToShortID: other.ShortID})
+	_, _, err = root.CreateLinkAndEvent(db.WithRootAttribution(ctx, fixture.Signer, "member"), db.CreateLinkParams{FromIssueID: fixture.Issues[0].ID, ToIssueID: other.ID, Type: "blocks", Author: "member"}, db.LinkEventParams{EventType: "issue.linked", EventIssueID: fixture.Issues[0].ID, Actor: "member", FromUID: fixture.Issues[0].UID, ToUID: other.UID, FromShortID: fixture.Issues[0].ShortID, ToShortID: other.ShortID})
 	require.NoError(t, err)
-	newIssue, _, err := root.CreateIssue(feddb.WithRootAttribution(ctx, fixture.Signer, "member"), db.CreateIssueParams{ProjectID: fixture.Projects[0].ID, Author: "member", Title: "After archive"})
+	newIssue, _, err := root.CreateIssue(db.WithRootAttribution(ctx, fixture.Signer, "member"), db.CreateIssueParams{ProjectID: fixture.Projects[0].ID, Author: "member", Title: "After archive"})
 	require.NoError(t, err)
-	_, _, err = root.CreateLinkAndEvent(feddb.WithRootAttribution(ctx, fixture.Signer, "member"), db.CreateLinkParams{FromIssueID: newIssue.ID, ToIssueID: fixture.Issues[1].ID, Type: "blocks", Author: "member"}, db.LinkEventParams{EventType: "issue.linked", EventIssueID: newIssue.ID, Actor: "member", FromUID: newIssue.UID, ToUID: fixture.Issues[1].UID, FromShortID: newIssue.ShortID, ToShortID: fixture.Issues[1].ShortID})
+	_, _, err = root.CreateLinkAndEvent(db.WithRootAttribution(ctx, fixture.Signer, "member"), db.CreateLinkParams{FromIssueID: newIssue.ID, ToIssueID: fixture.Issues[1].ID, Type: "blocks", Author: "member"}, db.LinkEventParams{EventType: "issue.linked", EventIssueID: newIssue.ID, Actor: "member", FromUID: newIssue.UID, ToUID: fixture.Issues[1].UID, FromShortID: newIssue.ShortID, ToShortID: fixture.Issues[1].ShortID})
 	require.NoError(t, err)
 	syncRelayHop(features, t, root, replica, sourceBinding, sourceEpoch, db.RelayStreamEvent, db.RelayStreamReceipt, db.RelayStreamArtifact)
 	binding, err := replica.FederationBindingByProject(ctx, source.ID)
@@ -82,7 +81,7 @@ func checkRelayArchivedPeerReconnect(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	fixture := dbtest.NewRelaySharedAccessFixture(t, store)
 	grant := fixture.Grant
-	features := feddb.WithRelayPeerEventFeatures(ctx, feddb.SupportedEventFeatures)
+	features := db.WithRelayPeerEventFeatures(ctx, db.SupportedEventFeatures)
 	syncRelayHop(features, t, store, nil, grant.Enrollment.RelayBindingUID, grant.Enrollment.RelayResetEpoch, db.RelayStreamEvent)
 	before := dbtest.RelayStateForBinding(t, store, grant.Enrollment.RelayBindingUID)
 	_, _, err := store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: fixture.Projects[1].ID, Actor: "member", Force: true})

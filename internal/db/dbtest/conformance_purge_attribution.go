@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // RunPurgeAttributionAndGate checks what an issue purge leaves behind on a
@@ -24,7 +23,7 @@ func RunPurgeAttributionAndGate(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	pin := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}
 	require.NoError(t, store.PinRootAuthority(ctx, pin))
-	writeCtx := feddb.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: pin.AuthorityUID, PrivateKey: private}, "member")
+	writeCtx := db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: pin.AuthorityUID, PrivateKey: private}, "member")
 	purged, _, err := store.CreateIssue(writeCtx, db.CreateIssueParams{ProjectID: project.ID, Title: "Purged task", Author: "assistant"})
 	require.NoError(t, err)
 	comment, _, err := store.CreateComment(writeCtx, db.CreateCommentParams{IssueID: purged.ID, Author: "assistant", Body: "Purged comment"})

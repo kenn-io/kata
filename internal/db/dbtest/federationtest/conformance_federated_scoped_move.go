@@ -9,13 +9,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/uid"
 )
 
 // Contract: mixed hub ingest move batches and pulled move / foreign-envelope
-// pages applied through feddb.MaterializeFederatedEvents preserve local issue IDs,
+// pages applied through db.MaterializeFederatedEvents preserve local issue IDs,
 // comments, short-ID collision extension, post-move edits, and displacement resets.
 func checkFederatedScopedMoveApply(t *testing.T, hub db.Storage, backend dbtest.Backend) error {
 	ctx := t.Context()
@@ -49,7 +48,7 @@ func checkFederatedScopedMoveApply(t *testing.T, hub db.Storage, backend dbtest.
 		dbtest.IssueDocument(t, colliderUID, jsontext.Value(`{"uid":"`+colliderUID+`","short_id":"`+movedSuffix+`","title":"collider","author":"worker","status":"open"}`)))
 	_, err = hub.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: target.ID, SpokeInstanceUID: origin, BoundActor: "worker",
-		EventFeatures: feddb.SupportedEventFeatures,
+		EventFeatures: db.SupportedEventFeatures,
 		Events:        []db.FederationIngestEvent{{SourceEventID: 1, Event: colliderEv}},
 	})
 	require.NoError(t, err)
@@ -68,7 +67,7 @@ func checkFederatedScopedMoveApply(t *testing.T, hub db.Storage, backend dbtest.
 
 	res, err := hub.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: target.ID, SpokeInstanceUID: origin, BoundActor: "worker",
-		EventFeatures: feddb.SupportedEventFeatures,
+		EventFeatures: db.SupportedEventFeatures,
 		Events: []db.FederationIngestEvent{
 			{SourceEventID: 2, Event: moveEv},
 			{SourceEventID: 3, Event: siblingEv},
@@ -99,7 +98,7 @@ func checkFederatedScopedMoveApply(t *testing.T, hub db.Storage, backend dbtest.
 	editEv := dbtest.NewRemoteEvent(t, target, &moved.UID, "issue.updated", "worker", origin, baseClock+20, editPayload)
 	res, err = hub.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: target.ID, SpokeInstanceUID: origin, BoundActor: "worker",
-		EventFeatures: feddb.SupportedEventFeatures,
+		EventFeatures: db.SupportedEventFeatures,
 		Events:        []db.FederationIngestEvent{{SourceEventID: 4, Event: editEv}},
 	})
 	require.NoError(t, err)
@@ -109,7 +108,7 @@ func checkFederatedScopedMoveApply(t *testing.T, hub db.Storage, backend dbtest.
 	require.Equal(t, "moved edited", gotMoved.Title)
 
 	// Pull target's stream (carrying foreign-project source history alongside the
-	// move) onto a cold spoke and apply through feddb.MaterializeFederatedEvents.
+	// move) onto a cold spoke and apply through db.MaterializeFederatedEvents.
 	spoke := backend.Open(t)
 	t.Cleanup(func() { require.NoError(t, spoke.Close()) })
 	locals := map[string]db.Project{}
@@ -124,7 +123,7 @@ func checkFederatedScopedMoveApply(t *testing.T, hub db.Storage, backend dbtest.
 		locals[project.UID] = local
 	}
 
-	read, err := hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: target.ID, Limit: 200, Features: feddb.SupportedEventFeatures})
+	read, err := hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: target.ID, Limit: 200, Features: db.SupportedEventFeatures})
 	require.NoError(t, err)
 	pulled := make([]db.RemoteEvent, 0, len(read.Events))
 	pulledUIDs := make([]string, 0, len(read.Events))
@@ -137,9 +136,9 @@ func checkFederatedScopedMoveApply(t *testing.T, hub db.Storage, backend dbtest.
 	beforeApply, err := spoke.MaxEventID(ctx)
 	require.NoError(t, err)
 
-	applyCtx, capture := feddb.WithFederationMoveResetCapture(ctx)
-	applyCtx = feddb.WithFederationPulledEventUIDs(applyCtx, pulledUIDs)
-	require.NoError(t, feddb.MaterializeFederatedEvents(applyCtx, spoke, locals[target.UID].ID, pulledUIDs))
+	applyCtx, capture := db.WithFederationMoveResetCapture(ctx)
+	applyCtx = db.WithFederationPulledEventUIDs(applyCtx, pulledUIDs)
+	require.NoError(t, db.MaterializeFederatedEvents(applyCtx, spoke, locals[target.UID].ID, pulledUIDs))
 
 	spokeMoved, err := spoke.IssueByUID(ctx, moved.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
@@ -168,9 +167,9 @@ func checkFederatedScopedMoveApply(t *testing.T, hub db.Storage, backend dbtest.
 	beforeCompete, err := spoke.MaxEventID(ctx)
 	require.NoError(t, err)
 
-	competeCtx, competeCapture := feddb.WithFederationMoveResetCapture(ctx)
-	competeCtx = feddb.WithFederationPulledEventUIDs(competeCtx, []string{competingEv.EventUID})
-	require.NoError(t, feddb.MaterializeFederatedEvents(competeCtx, spoke, locals[winner.UID].ID, []string{competingEv.EventUID}))
+	competeCtx, competeCapture := db.WithFederationMoveResetCapture(ctx)
+	competeCtx = db.WithFederationPulledEventUIDs(competeCtx, []string{competingEv.EventUID})
+	require.NoError(t, db.MaterializeFederatedEvents(competeCtx, spoke, locals[winner.UID].ID, []string{competingEv.EventUID}))
 
 	spokeMoved, err = spoke.IssueByUID(ctx, moved.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
@@ -179,7 +178,7 @@ func checkFederatedScopedMoveApply(t *testing.T, hub db.Storage, backend dbtest.
 	require.NoError(t, err)
 	require.Greater(t, displacedReset, beforeCompete)
 	require.Contains(t, competeCapture.Resets, db.FederationProjectReset{ProjectID: locals[target.UID].ID, EventID: displacedReset})
-	winnerFeed, err := spoke.ReadFederation(ctx, db.FederationReadParams{ProjectID: locals[winner.UID].ID, Limit: 100, Features: feddb.SupportedEventFeatures})
+	winnerFeed, err := spoke.ReadFederation(ctx, db.FederationReadParams{ProjectID: locals[winner.UID].ID, Limit: 100, Features: db.SupportedEventFeatures})
 	require.NoError(t, err)
 	require.Zero(t, winnerFeed.ResetAfterID, "winning-destination UI invalidation must preserve portable history")
 	return nil

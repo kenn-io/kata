@@ -23,7 +23,7 @@ func MergeProjectMetadata(source, target JSONBlob) (copied, dropped map[string]j
 		switch {
 		case change.From == nil || cronPassoverKey(key):
 			continue
-		case change.To != nil || CronControlKey(key) || key == ProjectEmbeddingMetadataKey:
+		case change.To != nil || cronControlKey(key) || key == ProjectEmbeddingMetadataKey:
 			dropped[key] = change.From
 		default:
 			copied[key] = change.From

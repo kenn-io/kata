@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -43,20 +42,20 @@ func RunSignedRelayResetCommitments(t *testing.T, store db.Storage) {
 	issueUID, err := uid.New()
 	require.NoError(t, err)
 	source := dbtest.NewRemoteEvent(t, project, &issueUID, "issue.created", "source-assistant", rootUID, 300, dbtest.IssueDocument(t, issueUID, jsontext.Value(`{"uid":"`+issueUID+`","title":"Before snapshot","author":"source-assistant","metadata":{}}`)))
-	sourceBytes, err := feddb.EncodeRelaySourceEvent(source)
+	sourceBytes, err := db.EncodeRelaySourceEvent(source)
 	require.NoError(t, err)
-	proof, err := feddb.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: project.UID, EventUID: source.EventUID, ContentHash: source.ContentHash, AuthorityUID: rootUID, KeyID: pin.KeyID, AccountableActor: "company-member", SourceActor: source.Actor, IngressInstanceUID: rootUID, AcceptedAt: time.Now().UTC(), ResetEpoch: 1, Sequence: 1}, private)
+	proof, err := db.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: project.UID, EventUID: source.EventUID, ContentHash: source.ContentHash, AuthorityUID: rootUID, KeyID: pin.KeyID, AccountableActor: "company-member", SourceActor: source.Actor, IngressInstanceUID: rootUID, AcceptedAt: time.Now().UTC(), ResetEpoch: 1, Sequence: 1}, private)
 	require.NoError(t, err)
 	// Snapshots describe current state but are not original creation events.
 	entity := dbtest.NewRemoteEvent(t, project, &issueUID, "issue.snapshot", "source-assistant", rootUID, 400, dbtest.IssueDocument(t, issueUID, jsontext.Value(`{"uid":"`+issueUID+`","title":"After snapshot","author":"source-assistant","metadata":{},"comments":[],"labels":[],"links":[]}`)))
-	entityBytes, err := feddb.EncodeRelaySourceEvent(entity)
+	entityBytes, err := db.EncodeRelaySourceEvent(entity)
 	require.NoError(t, err)
 	events, err := json.Marshal([][]byte{sourceBytes})
 	require.NoError(t, err)
 	legacyUID, err := uid.New()
 	require.NoError(t, err)
 	legacy := dbtest.NewRemoteEvent(t, project, &legacyUID, "issue.snapshot", "historical-author", rootUID, 400, dbtest.IssueDocument(t, legacyUID, jsontext.Value(`{"uid":"`+legacyUID+`","title":"Legacy snapshot","author":"historical-author","metadata":{},"comments":[],"labels":[],"links":[]}`)))
-	legacyBytes, err := feddb.EncodeRelaySourceEvent(legacy)
+	legacyBytes, err := db.EncodeRelaySourceEvent(legacy)
 	require.NoError(t, err)
 	entities, err := json.Marshal([][]byte{entityBytes, legacyBytes})
 	require.NoError(t, err)
@@ -78,7 +77,7 @@ func RunSignedRelayResetCommitments(t *testing.T, store db.Storage) {
 	})
 	require.NoError(t, err)
 	move := dbtest.NewRemoteEvent(t, project, &issueUID, "issue.moved", "source-assistant", rootUID, 500, jsontext.Value(movePayload))
-	moveBytes, err := feddb.EncodeRelaySourceEvent(move)
+	moveBytes, err := db.EncodeRelaySourceEvent(move)
 	require.NoError(t, err)
 	moveEvents, err := json.Marshal([][]byte{sourceBytes, moveBytes})
 	require.NoError(t, err)
@@ -86,7 +85,7 @@ func RunSignedRelayResetCommitments(t *testing.T, store db.Storage) {
 	moveSnapshot.Events = moveEvents
 	moveSnapshotUID, err := uid.New()
 	require.NoError(t, err)
-	moveManifest, err := feddb.SignRootResetManifest(db.RootResetManifest{
+	moveManifest, err := db.SignRootResetManifest(db.RootResetManifest{
 		Version: 1, ProjectUID: project.UID, AuthorityUID: rootUID,
 		KeyID: pin.KeyID, ResetEpoch: 3, SnapshotUID: moveSnapshotUID,
 		RootBaselines: db.RelayStreamCursors{Events: 11, Receipts: 13, Artifacts: 17},
@@ -104,7 +103,7 @@ func RunSignedRelayResetCommitments(t *testing.T, store db.Storage) {
 		"relay reset must reject cross-project issue moves")
 	snapshotUID, err := uid.New()
 	require.NoError(t, err)
-	manifest, err := feddb.SignRootResetManifest(db.RootResetManifest{Version: 1, ProjectUID: project.UID, AuthorityUID: rootUID, KeyID: pin.KeyID, ResetEpoch: 3, SnapshotUID: snapshotUID, RootBaselines: db.RelayStreamCursors{Events: 11, Receipts: 13, Artifacts: 17}}, snapshot, private)
+	manifest, err := db.SignRootResetManifest(db.RootResetManifest{Version: 1, ProjectUID: project.UID, AuthorityUID: rootUID, KeyID: pin.KeyID, ResetEpoch: 3, SnapshotUID: snapshotUID, RootBaselines: db.RelayStreamCursors{Events: 11, Receipts: 13, Artifacts: 17}}, snapshot, private)
 	require.NoError(t, err)
 	translation := db.RelayResetTranslation{Authority: db.RelayHopAuthority{BindingUID: bindingUID, ProjectUID: project.UID, AuthorityUID: rootUID, SenderInstanceUID: rootUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: 19}, SnapshotUID: snapshotUID, SnapshotDigest: manifest.SnapshotDigest, HopBaselines: db.RelayStreamCursors{Events: 101, Receipts: 113, Artifacts: 117}}
 	for _, name := range []string{"signature", "snapshot", "hop", "hidden"} {
@@ -136,7 +135,7 @@ func RunSignedRelayResetCommitments(t *testing.T, store db.Storage) {
 	// An active downstream enrollment follows the relay into the new epoch
 	// instead of blocking the root reset.
 	require.NoError(t, installer.InstallRelayReset(ctx, bindingUID, manifest, snapshot, translation))
-	childRequired, err := store.(feddb.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, child.Enrollment.RelayBindingUID)
+	childRequired, err := store.(db.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, child.Enrollment.RelayBindingUID)
 	require.NoError(t, err)
 	require.True(t, childRequired, "the downstream grant is moved to the forwarded checkpoint")
 	require.NoError(t, store.RevokeFederationEnrollment(ctx, child.Enrollment.ID))
@@ -167,7 +166,7 @@ func RunSignedRelayResetCommitments(t *testing.T, store db.Storage) {
 	received, err := store.EventsByUIDs(ctx, project.ID, []string{source.EventUID})
 	require.NoError(t, err)
 	require.Len(t, received, 1)
-	require.Equal(t, source, feddb.RemoteEventFromStored(received[0]))
+	require.Equal(t, source, db.RemoteEventFromStored(received[0]))
 	emitted, err := store.PendingRelayDeliveries(ctx, bindingUID, db.RelayStreamEvent, 10)
 	require.NoError(t, err)
 	require.Empty(t, emitted, "snapshot installation cannot echo imported source as local intent")
@@ -220,7 +219,7 @@ func RunSignedRelayResetCommitments(t *testing.T, store db.Storage) {
 	conflicting := manifest
 	conflicting.SnapshotUID, err = uid.New()
 	require.NoError(t, err)
-	conflicting, err = feddb.SignRootResetManifest(conflicting, snapshot, private)
+	conflicting, err = db.SignRootResetManifest(conflicting, snapshot, private)
 	require.NoError(t, err)
 	conflictingHop := retranslated
 	conflictingHop.Authority.Epoch = 21
@@ -240,7 +239,7 @@ func RunSignedRelayResetCommitments(t *testing.T, store db.Storage) {
 	collision.EventUID = foreignEvent.UID
 	collision.ContentHash, err = db.EventContentHash(db.EventHashInput{UID: collision.EventUID, OriginInstanceUID: collision.OriginInstanceUID, ProjectUID: collision.ProjectUID, ProjectName: collision.ProjectName, IssueUID: collision.IssueUID, Type: collision.Type, Actor: collision.Actor, HLCPhysicalMS: collision.HLCPhysicalMS, HLCCounter: collision.HLCCounter, CreatedAt: collision.CreatedAt.UTC().Format(db.EventTimestampFormat), Payload: collision.Payload})
 	require.NoError(t, err)
-	collisionBytes, err := feddb.EncodeRelaySourceEvent(collision)
+	collisionBytes, err := db.EncodeRelaySourceEvent(collision)
 	require.NoError(t, err)
 	interruptedSnapshot := snapshot
 	interruptedSnapshot.Events, err = json.Marshal([][]byte{sourceBytes, collisionBytes})
@@ -249,7 +248,7 @@ func RunSignedRelayResetCommitments(t *testing.T, store db.Storage) {
 	interruptedManifest.ResetEpoch = 4
 	interruptedManifest.SnapshotUID, err = uid.New()
 	require.NoError(t, err)
-	interruptedManifest, err = feddb.SignRootResetManifest(interruptedManifest, interruptedSnapshot, private)
+	interruptedManifest, err = db.SignRootResetManifest(interruptedManifest, interruptedSnapshot, private)
 	require.NoError(t, err)
 	interruptedHop := retranslated
 	interruptedHop.Authority.Epoch = 21
@@ -275,7 +274,7 @@ func RunSignedRelayResetCommitments(t *testing.T, store db.Storage) {
 	nextManifest := manifest
 	nextManifest.SnapshotUID = nextUID
 	nextManifest.ResetEpoch = 4
-	nextManifest, err = feddb.SignRootResetManifest(nextManifest, snapshot, private)
+	nextManifest, err = db.SignRootResetManifest(nextManifest, snapshot, private)
 	require.NoError(t, err)
 	nextTranslation := translation
 	nextTranslation.Authority.Epoch = 21
@@ -294,7 +293,7 @@ func RunSignedRelayResetCommitments(t *testing.T, store db.Storage) {
 	newPublic, _, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
 	nextPin := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: rootUID, KeyID: db.RootPublicKeyID(newPublic), PublicKey: newPublic}
-	transition, err := feddb.SignRootKeyTransition(pin, nextPin, private)
+	transition, err := db.SignRootKeyTransition(pin, nextPin, private)
 	require.NoError(t, err)
 	require.NoError(t, store.RotateRootAuthority(ctx, transition))
 	require.NoError(t, installer.InstallRelayReset(ctx, bindingUID, manifest, snapshot, retranslated), "pinned historical root signatures remain valid after signed rotation")

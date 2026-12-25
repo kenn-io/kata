@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -18,7 +17,7 @@ import (
 // otherwise reach the downstream once it activates.
 func RunRelayResetRepeatedBeforeDownstreamActivation(t *testing.T, store db.Storage) {
 	ctx := t.Context()
-	installer, ok := store.(feddb.RelayResetStore)
+	installer, ok := store.(db.RelayResetStore)
 	require.True(t, ok, "native relay reset installation is required")
 	project, err := store.CreateProject(ctx, "relay-project")
 	require.NoError(t, err)
@@ -71,9 +70,9 @@ func RunRelayResetRepeatedBeforeDownstreamActivation(t *testing.T, store db.Stor
 	retry, err := installer.CreateRelayReset(ctx, deviceBinding, db.RootAttributionSigner{})
 	require.NoError(t, err)
 	require.Equal(t, forwarded, retry)
-	activated := feddb.WithRelayRequestedEpoch(ctx, forwarded.Translation.Authority.Epoch)
+	activated := db.WithRelayRequestedEpoch(ctx, forwarded.Translation.Authority.Epoch)
 	require.Empty(t, pendingSourceUIDs(activated, t, store, deviceBinding, db.RelayStreamEvent), "the first forward's rows for the purged issue must not survive the second checkpoint")
-	required, err := store.(feddb.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, deviceBinding)
+	required, err := store.(db.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, deviceBinding)
 	require.NoError(t, err)
 	require.False(t, required)
 }

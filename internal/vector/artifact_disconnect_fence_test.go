@@ -126,7 +126,7 @@ func TestEmbeddingArtifactFinishingAfterDisconnectFence(t *testing.T) {
 				t.Fatal("embedding request did not become in flight")
 			}
 
-			fencer, ok := source.(feddb.RelayDisconnectFenceStore)
+			fencer, ok := source.(db.RelayDisconnectFenceStore)
 			require.True(t, ok, "native store must expose the atomic disconnect fence")
 			require.NoError(t, fencer.FenceRelayDisconnect(ctx, project.ID))
 			release()
@@ -137,7 +137,7 @@ func TestEmbeddingArtifactFinishingAfterDisconnectFence(t *testing.T) {
 				t.Fatal("embedding fill did not finish after the encoder was released")
 			}
 
-			lifecycle, ok := source.(feddb.RelayLifecycleStore)
+			lifecycle, ok := source.(db.RelayLifecycleStore)
 			require.True(t, ok)
 			require.NoError(t, lifecycle.ValidateRelayLifecycle(ctx, project.ID), "post-fence embedding must not enqueue undrainable relay artifact work")
 		})

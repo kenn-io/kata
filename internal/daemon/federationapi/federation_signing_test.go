@@ -28,7 +28,6 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federationsigning"
@@ -180,7 +179,7 @@ func TestSignedFederationRestrictedIngressRoundTrip(t *testing.T) {
 		mainRequest, err := http.NewRequestWithContext(t.Context(), http.MethodPost, base+mainPath, bytes.NewReader(mainPayload))
 		require.NoError(t, err)
 		mainRequest.Header.Set("Authorization", "Bearer "+enrollment.Token)
-		mainRequest.Header.Set(feddb.EventFeaturesHeader, db.CronEventFeature)
+		mainRequest.Header.Set(db.EventFeaturesHeader, db.CronEventFeature)
 		require.NoError(t, federationsigning.Sign(mainRequest, source))
 		mainRequest.URL.Path = mainPath
 		before := len(access.Snapshot())

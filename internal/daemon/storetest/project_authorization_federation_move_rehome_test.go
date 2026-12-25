@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -61,7 +60,7 @@ func TestProjectAccessRechecksCompletedReadAfterFederationMoveReplay(t *testing.
 		var replayErr error
 		wrapped := &projectAccessAfterClaimReadStore{Storage: store, issueUID: f.Issue.UID}
 		wrapped.afterRead = func() error {
-			_, err := store.IngestFederationEvents(t.Context(), db.FederationIngestParams{ProjectID: hidden.ID, SpokeInstanceUID: origin, BoundActor: "other-member", EventFeatures: feddb.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}})
+			_, err := store.IngestFederationEvents(t.Context(), db.FederationIngestParams{ProjectID: hidden.ID, SpokeInstanceUID: origin, BoundActor: "other-member", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: event}}})
 			replayErr = err
 			replayed = err == nil
 			return err

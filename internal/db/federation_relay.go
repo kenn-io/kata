@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"go.kenn.io/kata/internal/uid"
@@ -90,9 +91,7 @@ func validateRelayHop(authority RelayHopAuthority) error {
 func envelopeAuthority(e RelayEnvelope) RelayHopAuthority {
 	return RelayHopAuthority{BindingUID: e.BindingUID, ProjectUID: e.ProjectUID, AuthorityUID: e.AuthorityUID, SenderInstanceUID: e.SenderInstanceUID, ReceiverInstanceUID: e.ReceiverInstanceUID, Epoch: e.Epoch}
 }
-
-// RelayEnvelopeDigest checks an envelope and returns its digest.
-func RelayEnvelopeDigest(envelope RelayEnvelope) (string, error) {
+func relayEnvelopeDigest(envelope RelayEnvelope) (string, error) {
 	if err := validateRelayHop(envelopeAuthority(envelope)); err != nil {
 		return "", err
 	}
@@ -139,6 +138,18 @@ func RelayEnvelopeDigest(envelope RelayEnvelope) (string, error) {
 	return hex.EncodeToString(digest[:]), nil
 }
 
+// SealRelayEnvelope computes the immutable hop commitment.
+func SealRelayEnvelope(envelope RelayEnvelope) (RelayEnvelope, error) {
+	digest, err := relayEnvelopeDigest(envelope)
+	if err != nil {
+		return RelayEnvelope{}, fmt.Errorf("%w: %v", ErrFederationIngestValidation, err)
+	}
+	envelope.Body = slices.Clone(envelope.Body)
+	envelope.Path = slices.Clone(envelope.Path)
+	envelope.Digest = digest
+	return envelope, nil
+}
+
 // ValidateRelayEnvelope checks the live hop identity, path bounds and source digest.
 func ValidateRelayEnvelope(authority RelayHopAuthority, envelope RelayEnvelope) error {
 	if err := validateRelayHop(authority); err != nil {
@@ -147,7 +158,7 @@ func ValidateRelayEnvelope(authority RelayHopAuthority, envelope RelayEnvelope) 
 	if envelopeAuthority(envelope) != authority {
 		return fmt.Errorf("%w: relay envelope does not match authenticated hop", ErrFederationIngestValidation)
 	}
-	digest, err := RelayEnvelopeDigest(envelope)
+	digest, err := relayEnvelopeDigest(envelope)
 	if err != nil || !validRelayDigest(envelope.Digest) || digest != envelope.Digest {
 		return fmt.Errorf("%w: invalid relay envelope digest or content", ErrFederationIngestValidation)
 	}

@@ -47,7 +47,7 @@ func (b relayResetBackend) SeedRetainedRelayEvents(ctx context.Context, grant db
 			if _, ok := covered[event.UID]; ok {
 				continue
 			}
-			source := feddb.RemoteEventFromStored(event)
+			source := db.RemoteEventFromStored(event)
 			crossing, err := relayEventCrossesProjectTx(ctx, b.tx, projectID, source)
 			if err != nil {
 				return err
@@ -56,7 +56,7 @@ func (b relayResetBackend) SeedRetainedRelayEvents(ctx context.Context, grant db
 				continue
 			}
 			if stream == db.RelayStreamEvent {
-				body, err := feddb.EncodeRelaySourceEvent(source)
+				body, err := db.EncodeRelaySourceEvent(source)
 				if err != nil {
 					return err
 				}

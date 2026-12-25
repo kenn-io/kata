@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -27,7 +26,7 @@ func TestSyncFederationPushSkippedRunAwaitsHubUpgrade(t *testing.T) {
 			var upgraded atomic.Bool
 			spoke.bindThrough(t, hub.URL, func(resp *http.Response) error {
 				if !upgraded.Load() && strings.HasSuffix(resp.Request.URL.Path, "/federation/metadata") {
-					resp.Header.Set(feddb.EventFeaturesHeader, strings.ReplaceAll(feddb.SupportedEventFeatures, ","+feddb.CronRunSkippedEventFeature, ""))
+					resp.Header.Set(db.EventFeaturesHeader, strings.ReplaceAll(db.SupportedEventFeatures, ","+db.CronRunSkippedEventFeature, ""))
 				}
 				return nil
 			}, func(w http.ResponseWriter, r *http.Request, next http.Handler) { next.ServeHTTP(w, r) })
@@ -45,7 +44,7 @@ func TestSyncFederationPushSkippedRunAwaitsHubUpgrade(t *testing.T) {
 
 			err = spoke.sync(t)
 			require.ErrorIs(t, err, errFederationPushAwaitsHubUpgrade)
-			require.ErrorContains(t, err, feddb.CronRunSkippedEventFeature)
+			require.ErrorContains(t, err, db.CronRunSkippedEventFeature)
 			after, err := spoke.store.FederationBindingByProject(ctx, spoke.project.ID)
 			require.NoError(t, err)
 			require.Equal(t, before.PushCursorEventID, after.PushCursorEventID)

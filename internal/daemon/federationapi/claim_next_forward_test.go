@@ -20,7 +20,6 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federation/federationtest"
 	"go.kenn.io/kata/internal/testenv"
@@ -42,7 +41,7 @@ func TestClaimNextReadyFederation(t *testing.T) {
 			if relay {
 				root := federationtest.NewRecoveryRoot(t, "sqlite")
 				node := federationtest.NewRelayMatrixNode(t, "sqlite", "local-member")
-				i, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(t.Context(), root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Author: root.Account, Title: "claim target"})
+				i, _, err := root.Store.CreateIssue(db.WithRootAttribution(t.Context(), root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Author: root.Account, Title: "claim target"})
 				require.NoError(t, err)
 				federationtest.EnrollRelayMatrixReplica(t, root, node, "relay-project", false)
 				federationtest.SyncRelayMatrixNode(t, node)

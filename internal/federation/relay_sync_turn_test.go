@@ -19,7 +19,6 @@ import (
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation"
 )
 
@@ -43,7 +42,7 @@ func TestRunnerDefersRelayOutcomesUntilCatchUpCompletes(t *testing.T) {
 			t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(1, 2))
 
 			for i := range 5 {
-				_, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("Backlog issue %d", i), Author: "assistant"})
+				_, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("Backlog issue %d", i), Author: "assistant"})
 				require.NoError(t, err)
 			}
 			mirrored := func() int {
@@ -68,7 +67,7 @@ func TestRunnerDefersRelayOutcomesUntilCatchUpCompletes(t *testing.T) {
 			require.Equal(t, []error{nil}, results, "only a full pass reports recovery")
 
 			for i := range 5 {
-				_, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("Second backlog issue %d", i), Author: "assistant"})
+				_, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("Second backlog issue %d", i), Author: "assistant"})
 				require.NoError(t, err)
 			}
 			runner := &federation.Runner{DB: relay.Store, Credentials: relay.Credentials, Interval: time.Hour}
@@ -117,7 +116,7 @@ func TestRunnerRepollsOnlySpokesWithRemainingWork(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(1, 2))
 			for i := range 7 {
-				_, _, err := busy.Store.CreateIssue(feddb.WithRootAttribution(ctx, busy.Signer, busy.Account), db.CreateIssueParams{ProjectID: busy.Project.ID, Title: fmt.Sprintf("Busy backlog %d", i), Author: "assistant"})
+				_, _, err := busy.Store.CreateIssue(db.WithRootAttribution(ctx, busy.Signer, busy.Account), db.CreateIssueParams{ProjectID: busy.Project.ID, Title: fmt.Sprintf("Busy backlog %d", i), Author: "assistant"})
 				require.NoError(t, err)
 			}
 			runner := &federation.Runner{DB: relay.Store, Credentials: relay.Credentials, Interval: time.Hour}
@@ -157,7 +156,7 @@ func TestOnDemandSyncRecoversRevokedUpstreamAcrossTurns(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(1, 2))
 			for i := range 5 {
-				_, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: fmt.Sprintf("Backlog after regrant %d", i), Author: "assistant"})
+				_, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: fmt.Sprintf("Backlog after regrant %d", i), Author: "assistant"})
 				require.NoError(t, err)
 			}
 			require.NoError(t, federation.SyncFederationOnce(ctx, relay.Store, binding, relay.Credential), "turn two must not retry the recovery with the stale revoked config")
@@ -193,7 +192,7 @@ func TestRunnerLeavesFailedTurnsOnTheInterval(t *testing.T) {
 			enrollRelayMatrixReplica(t, root, relay, "failing-alias", false)
 			t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(1, 2))
 			for i := range 5 {
-				_, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: fmt.Sprintf("Backlog before outage %d", i), Author: "assistant"})
+				_, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: fmt.Sprintf("Backlog before outage %d", i), Author: "assistant"})
 				require.NoError(t, err)
 			}
 			failed := make(chan error, 1)
@@ -262,7 +261,7 @@ func TestRunnerCatchUpIgnoresWakesFromItsOwnPulls(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(1, 2))
 			for i := range 7 {
-				_, _, err := busy.Store.CreateIssue(feddb.WithRootAttribution(ctx, busy.Signer, busy.Account), db.CreateIssueParams{ProjectID: busy.Project.ID, Title: fmt.Sprintf("Busy backlog %d", i), Author: "assistant"})
+				_, _, err := busy.Store.CreateIssue(db.WithRootAttribution(ctx, busy.Signer, busy.Account), db.CreateIssueParams{ProjectID: busy.Project.ID, Title: fmt.Sprintf("Busy backlog %d", i), Author: "assistant"})
 				require.NoError(t, err)
 			}
 			broadcaster := httpd.NewEventBroadcaster()
@@ -303,7 +302,7 @@ func TestRunnerRelayRefusalBackoff(t *testing.T) {
 	ctx := t.Context()
 	root := newRecoveryRoot(t, "sqlite")
 	relay := newRelayMatrixNode(t, "sqlite", "relay-member")
-	_, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Retained before compaction", Author: root.Account})
+	_, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Retained before compaction", Author: root.Account})
 	require.NoError(t, err)
 	// Use the existing compacted-history bootstrap fixture, rather than merely
 	// assuming that an enrolled relay will need a checkpoint.
@@ -496,7 +495,7 @@ func TestRunnerDeliversHeldPollAnswersDuringARelayBacklog(t *testing.T) {
 	t.Cleanup(federation.SetRelaySyncTurnBudgetForTest(1, 2))
 	const backlog = 400
 	for i := range backlog {
-		_, _, err := busy.Store.CreateIssue(feddb.WithRootAttribution(ctx, busy.Signer, busy.Account), db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("Busy backlog %d", i), Author: "assistant"})
+		_, _, err := busy.Store.CreateIssue(db.WithRootAttribution(ctx, busy.Signer, busy.Account), db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("Busy backlog %d", i), Author: "assistant"})
 		require.NoError(t, err)
 	}
 	mirrored := func() int {

@@ -17,7 +17,6 @@ import (
 	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation/joincommand"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/httpurl"
@@ -368,14 +367,14 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 			}
 			handshake.PendingArtifactOffers = len(pendingArtifacts) > 0
 			body.Relay = handshake
-			return &api.ProjectFederationResponse{Body: body, EventFeatures: feddb.SupportedEventFeatures}, nil
+			return &api.ProjectFederationResponse{Body: body, EventFeatures: db.SupportedEventFeatures}, nil
 		}
 		result, err := cfg.DB.ReadFederation(ctx, db.FederationReadParams{ProjectID: in.ProjectID, Features: in.EventFeatures, Metadata: true})
 		if err != nil {
 			return nil, replica.FederationFeatureError(err)
 		}
 		body := api.ProjectFederationBody{ClaimNextReady: result.Binding.Role == db.FederationRoleHub && result.Binding.Enabled, NativeCronWrites: result.Binding.Role == db.FederationRoleHub && result.Binding.Enabled, ProjectID: result.Project.ID, ProjectUID: result.Project.UID, ProjectName: result.Project.Name, ReplayHorizonEventID: result.Binding.ReplayHorizonEventID, BaselineThroughEventID: result.BaselineThroughEventID}
-		return &api.ProjectFederationResponse{Body: body, EventFeatures: feddb.SupportedEventFeatures, RequiredEventFeatures: result.RequiredFeatures}, nil
+		return &api.ProjectFederationResponse{Body: body, EventFeatures: db.SupportedEventFeatures, RequiredEventFeatures: result.RequiredFeatures}, nil
 	})
 
 	huma.Register(humaAPI, huma.Operation{
@@ -789,7 +788,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 				}
 				skipLifecycle = found && saved.Credential.Provider != nil
 			}
-			if lifecycle, ok := cfg.DB.(feddb.RelayLifecycleStore); ok && !skipLifecycle {
+			if lifecycle, ok := cfg.DB.(db.RelayLifecycleStore); ok && !skipLifecycle {
 				if err := replica.ValidateFederationLeaveDisposition(ctx, lifecycle, in.ProjectID, disposition == "detach"); err != nil {
 					ended := false
 					if disposition == "detach" {
@@ -1059,7 +1058,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 			}
 		}
 		return &api.FederationPollEventsResponse{
-			EventFeatures: feddb.SupportedEventFeatures, RequiredEventFeatures: result.RequiredFeatures,
+			EventFeatures: db.SupportedEventFeatures, RequiredEventFeatures: result.RequiredFeatures,
 			PollWaitMax: int(httpd.FederationPollWaitMax / time.Second), WatchMax: federationWatchAdvertised(cfg),
 			Body: api.PollEventsBody{Events: httpd.ToEnvelopes(result.Events), NextAfterID: result.NextAfterID, ResetRequired: result.ResetAfterID > 0, ResetAfterID: result.ResetAfterID},
 		}, nil
@@ -1086,11 +1085,11 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 			return nil, err
 		}
 		for _, event := range in.Body.Events {
-			required, err := feddb.PayloadRequiredFeatures(event.Type, string(event.Payload))
+			required, err := db.PayloadRequiredFeatures(event.Type, string(event.Payload))
 			if err != nil {
 				return nil, federationIngestError(fmt.Errorf("%w: %w", db.ErrFederationIngestValidation, err))
 			}
-			if err := feddb.RequireEventFeatures(in.EventFeatures, required); err != nil {
+			if err := db.RequireEventFeatures(in.EventFeatures, required); err != nil {
 				return nil, replica.FederationFeatureError(err)
 			}
 		}
@@ -1149,7 +1148,7 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 				})
 			}
 		}
-		return &api.FederationIngestEventsResponse{EventFeatures: feddb.SupportedEventFeatures, RequiredEventFeatures: result.RequiredEventFeatures, Body: api.FederationIngestEventsBody{
+		return &api.FederationIngestEventsResponse{EventFeatures: db.SupportedEventFeatures, RequiredEventFeatures: result.RequiredEventFeatures, Body: api.FederationIngestEventsBody{
 			Accepted:            result.Accepted,
 			Duplicates:          result.Duplicates,
 			PushCursorEventID:   result.PushCursorEventID,

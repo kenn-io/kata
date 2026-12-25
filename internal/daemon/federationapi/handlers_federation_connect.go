@@ -19,7 +19,6 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/uid"
@@ -127,7 +126,7 @@ func registerFederationBridgeConnect(humaAPI huma.API, cfg httpd.Config) {
 			return nil, err
 		}
 		if localProject.ID != 0 {
-			checkCtx := feddb.WithRelayConnectTarget(ctx, feddb.RelayConnectTarget{HubURL: hubURL, UpstreamInstanceUID: peer.InstanceUID})
+			checkCtx := db.WithRelayConnectTarget(ctx, db.RelayConnectTarget{HubURL: hubURL, UpstreamInstanceUID: peer.InstanceUID})
 			if err := cfg.DB.CheckRelayProjectLinks(checkCtx, localProject.ID); err != nil {
 				return nil, relayProjectLinksCheckError(err)
 			}

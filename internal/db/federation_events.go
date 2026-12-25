@@ -13,6 +13,35 @@ import (
 // EventTimestampFormat is the millisecond UTC representation covered by portable event hashes.
 const EventTimestampFormat = "2006-01-02T15:04:05.000Z"
 
+// ProjectMetadataAdoptionPayload encodes existing project metadata as a
+// synthetic from-empty diff for a federation adoption baseline.
+func ProjectMetadataAdoptionPayload(metadata JSONBlob) (string, error) {
+	current := map[string]jsontext.Value{}
+	if len(metadata) > 0 {
+		if err := json.Unmarshal([]byte(metadata), &current); err != nil {
+			return "", fmt.Errorf("decode adopted project metadata: %w", err)
+		}
+	}
+	type diffEntry struct {
+		From any            `json:"from"`
+		To   jsontext.Value `json:"to"`
+	}
+	diff := make(map[string]diffEntry, len(current))
+	for key, value := range current {
+		if cronControlKey(key) && value.Kind() == jsontext.KindNull {
+			continue
+		}
+		diff[key] = diffEntry{From: nil, To: value}
+	}
+	payload, err := json.Marshal(struct {
+		Diff map[string]diffEntry `json:"diff"`
+	}{Diff: diff})
+	if err != nil {
+		return "", fmt.Errorf("marshal adopted project metadata event: %w", err)
+	}
+	return string(payload), nil
+}
+
 // ValidateRemoteEventContentHash canonicalizes an incoming payload and verifies
 // the portable event hash before a backend persists it.
 func ValidateRemoteEventContentHash(event RemoteEvent) (jsontext.Value, string, error) {
@@ -169,4 +198,146 @@ func validateFederationTeammate(raw jsontext.Value, eventUID, eventType string) 
 			ErrFederationIngestValidation, eventUID, eventType, err)
 	}
 	return nil
+}
+
+// StringPointersEqual reports whether both values are unset or equal.
+func StringPointersEqual(left, right *string) bool {
+	if left == nil || right == nil {
+		return left == nil && right == nil
+	}
+	return *left == *right
+}
+
+// DirectLinkPeers returns explicit link endpoints eligible for
+// a supplemental direct-spoke proof. It never modifies the event payload.
+func DirectLinkPeers(event FoldEvent) (map[string]bool, error) {
+	if event.Type != "issue.unlinked" && !directLinkAdditionEligible(event) {
+		return nil, nil
+	}
+	var peers map[string]bool
+	add := func(uid string) {
+		if uid != "" {
+			if peers == nil {
+				peers = make(map[string]bool)
+			}
+			peers[uid] = true
+		}
+	}
+	_, _, err := StripCrossProjectLinkAdditions(event, func(uid string) bool {
+		add(uid)
+		return false
+	})
+	if err != nil {
+		return nil, err
+	}
+	if event.Type == "issue.snapshot" {
+		parents, err := DirectParentAssignments(event)
+		if err != nil {
+			return nil, err
+		}
+		for _, parent := range parents {
+			if parent.ToUID == event.IssueUID {
+				// A snapshot with an incoming parent link sets the child's
+				// parent. That needs ordinary authority over the child,
+				// even when another link in the snapshot names the child.
+				delete(peers, parent.FromUID)
+			}
+		}
+	}
+	if event.Type == "issue.links_changed" || event.Type == "issue.unlinked" {
+		payload := PayloadMap(event.Payload)
+		if event.Type == "issue.links_changed" {
+			uid, _ := StringValue(payload["parent_removed_uid"])
+			add(uid)
+			for _, key := range []string{"blocks_removed_uids", "blocked_by_removed_uids", "related_removed_uids"} {
+				for _, uid := range StringSlice(payload[key]) {
+					delete(peers, uid)
+				}
+			}
+		} else if kind, _ := StringValue(payload["type"]); kind == "parent" {
+			child, parent := ParentRemovalEndpoints(event, payload)
+			add(map[string]string{child: parent, parent: child}[event.IssueUID])
+		}
+	}
+	return peers, nil
+}
+
+// directLinkAdditionEligible requires standalone parent links to name the child
+// as the primary issue. Otherwise, the event needs ordinary authority for the child.
+func directLinkAdditionEligible(event FoldEvent) bool {
+	switch event.Type {
+	case "issue.created", "issue.links_changed", "issue.snapshot":
+		return true
+	case "issue.linked":
+	default:
+		return false
+	}
+	payload := PayloadMap(event.Payload)
+	if kind, _ := StringValue(payload["type"]); kind != "parent" {
+		return true
+	}
+	child, _ := StringValue(payload["from_uid"])
+	return child != "" && child == event.IssueUID
+}
+
+// ParentRemovalEndpoints returns the child-to-parent storage endpoints removed
+// by event. Old parent unlinks without storage endpoints are read as
+// from_uid -> to_uid only when the event's primary issue is the child.
+func ParentRemovalEndpoints(event FoldEvent, payload map[string]jsontext.Value) (string, string) {
+	if event.Type == "issue.links_changed" {
+		to, _ := StringValue(payload["parent_removed_uid"])
+		return event.IssueUID, to
+	}
+	if kind, _ := StringValue(payload["type"]); kind != "parent" {
+		return "", ""
+	}
+	_, fromPresent := payload["link_from_uid"]
+	_, toPresent := payload["link_to_uid"]
+	if !fromPresent && !toPresent {
+		from, _ := StringValue(payload["from_uid"])
+		to, _ := StringValue(payload["to_uid"])
+		if from != event.IssueUID {
+			return "", ""
+		}
+		return from, to
+	}
+	from, _ := StringValue(payload["link_from_uid"])
+	to, _ := StringValue(payload["link_to_uid"])
+	return from, to
+}
+
+// DirectParentAssignments returns the parent links that an event sets.
+func DirectParentAssignments(event FoldEvent) ([]FoldLinkKey, error) {
+	switch event.Type {
+	case "issue.links_changed":
+		parent, _ := StringValue(PayloadMap(event.Payload)["parent_set_uid"])
+		if parent != "" {
+			return []FoldLinkKey{{FromUID: event.IssueUID, ToUID: parent, Type: "parent"}}, nil
+		}
+	case "issue.linked":
+		payload := PayloadMap(event.Payload)
+		kind, _ := StringValue(payload["type"])
+		if kind == "parent" {
+			from, _ := StringValue(payload["from_uid"])
+			to, _ := StringValue(payload["to_uid"])
+			if from != "" && to != "" {
+				return []FoldLinkKey{{FromUID: from, ToUID: to, Type: kind}}, nil
+			}
+		}
+	case "issue.created", "issue.snapshot":
+		var doc struct {
+			Links []IssueDocumentLink `json:"links"`
+		}
+		if err := json.Unmarshal(event.Payload, &doc); err != nil {
+			return nil, fmt.Errorf("%w: decode parent links: %v", ErrFederationIngestValidation, err)
+		}
+		var parents []FoldLinkKey
+		for _, link := range doc.Links {
+			if link.Type == "parent" && link.ToIssueUID != "" {
+				parents = append(parents, SnapshotLinkKey(event.IssueUID, link))
+			}
+		}
+		return parents, nil
+	}
+	return nil, nil
 }

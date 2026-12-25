@@ -234,7 +234,7 @@ func filterRelayLinkEvents(ctx context.Context, tx *sql.Tx, events []db.FoldEven
 			}
 			return !allowed
 		}
-		stripped, keep, err := feddb.StripCrossProjectLinkAdditions(event, crosses)
+		stripped, keep, err := db.StripCrossProjectLinkAdditions(event, crosses)
 		if err != nil {
 			return nil, err
 		}

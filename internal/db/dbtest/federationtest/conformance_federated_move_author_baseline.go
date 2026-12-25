@@ -6,7 +6,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func checkFederatedMoveAuthorBaseline(t *testing.T, hub db.Storage, backend dbtest.Backend) error {
@@ -39,7 +38,7 @@ func checkFederatedMoveAuthorBaseline(t *testing.T, hub db.Storage, backend dbte
 			_, _, err = hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, Title: "unrelated source content", Author: "renamed-author"})
 			require.NoError(t, err)
 
-			read, err := hub.ReadFederation(db.WithAuthorizedProjects(ctx, []string{target.UID}), db.FederationReadParams{ProjectID: target.ID, IssueUID: issue.UID, Limit: 100, Features: feddb.SupportedEventFeatures})
+			read, err := hub.ReadFederation(db.WithAuthorizedProjects(ctx, []string{target.UID}), db.FederationReadParams{ProjectID: target.ID, IssueUID: issue.UID, Limit: 100, Features: db.SupportedEventFeatures})
 			require.NoError(t, err)
 			require.NotEmpty(t, read.Events)
 			for _, event := range read.Events {

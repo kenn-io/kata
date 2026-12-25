@@ -8,7 +8,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federation/federationtest"
 )
@@ -32,7 +31,7 @@ func TestRelayPendingClaimRetriesDuringBacklog(t *testing.T) {
 	credential.HubURL = relay.HTTP.URL
 	require.NoError(t, leaf.Credentials.StoreFederationCredential(ctx, leaf.Project.UID, credential))
 	for i := range 6 {
-		_, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Author: root.Account, Title: fmt.Sprintf("backlog %d", i)})
+		_, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Author: root.Account, Title: fmt.Sprintf("backlog %d", i)})
 		require.NoError(t, err)
 	}
 	syncRelayMatrixNode(t, relay)
@@ -62,7 +61,7 @@ func TestClaimNextReadyRelayPushBoundary(t *testing.T) {
 	require.NoError(t, err)
 	binding, err := node.Store.FederationBindingByProject(ctx, node.Project.ID)
 	require.NoError(t, err)
-	require.NoError(t, federation.SyncFederationOnce(feddb.WithFederationPushThrough(ctx, first.ID), node.Store, binding, node.Credential))
+	require.NoError(t, federation.SyncFederationOnce(db.WithFederationPushThrough(ctx, first.ID), node.Store, binding, node.Credential))
 	events, err := root.Store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: root.Project.ID, Types: []string{"issue.created"}, Limit: 2})
 	require.NoError(t, err)
 	require.Len(t, events, 1)

@@ -7,7 +7,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // Helpers supplies the shared conformance fixtures for two-store checks.
@@ -56,7 +55,7 @@ func SyncMappings(t *testing.T, source db.Storage, h Helpers) error {
 	enrollment, err := hub.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{SpokeInstanceUID: source.InstanceUID(), ProjectID: &target.ID, Actor: "operator", Capabilities: "pull,push", AllowAdoptionSnapshotAuthors: true})
 	require.NoError(t, err)
 
-	adopted, err := source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project.ID, HubURL: "https://daemon.example", HubProjectID: target.ID, HubProjectUID: target.UID, Actor: "operator", HubEventFeatures: feddb.SupportedEventFeatures})
+	adopted, err := source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project.ID, HubURL: "https://daemon.example", HubProjectID: target.ID, HubProjectUID: target.UID, Actor: "operator", HubEventFeatures: db.SupportedEventFeatures})
 	require.NoError(t, err)
 	events, err := source.PendingFederationPushEvents(ctx, project.ID, source.InstanceUID(), adopted.Binding.PushCursorEventID, 100)
 	require.NoError(t, err)
@@ -145,7 +144,7 @@ func ConflictingMappings(t *testing.T, source db.Storage, h Helpers) error {
 	require.NoError(t, err)
 	enrollment, err := hub.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{SpokeInstanceUID: source.InstanceUID(), ProjectID: &target.ID, Actor: "operator", Capabilities: "pull,push", AllowAdoptionSnapshotAuthors: true})
 	require.NoError(t, err)
-	adopted, err := source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project.ID, HubURL: "https://daemon.example", HubProjectID: target.ID, HubProjectUID: target.UID, Actor: "operator", HubEventFeatures: feddb.SupportedEventFeatures})
+	adopted, err := source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project.ID, HubURL: "https://daemon.example", HubProjectID: target.ID, HubProjectUID: target.UID, Actor: "operator", HubEventFeatures: db.SupportedEventFeatures})
 	require.NoError(t, err)
 	events, err := source.PendingFederationPushEvents(ctx, project.ID, source.InstanceUID(), adopted.Binding.PushCursorEventID, 100)
 	require.NoError(t, err)

@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // RunRelayCrossLinkResetHistory checks reset gating, peer-denial rollback, and unlink history across hops.
@@ -33,7 +32,7 @@ func RunRelayCrossLinkResetHistory(t *testing.T, root db.Storage, backend dbtest
 	peerBinding, peerEpoch := setupRelayHop(t, root, hub, projects[1], "reset-peer-hub", true)
 	binding, bindingEpoch := setupRelayHop(t, root, hub, projects[0], "reset-hub", true)
 	require.NoError(t, root.MaterializeFederatedProject(ctx, projects[0].ID))
-	features := feddb.WithRelayPeerEventFeatures(ctx, feddb.SupportedEventFeatures)
+	features := db.WithRelayPeerEventFeatures(ctx, db.SupportedEventFeatures)
 	denied := errors.New("peer denied")
 	rejectPeer := db.WithProjectAccessTransactionCheck(features, func(_ context.Context, _ db.Transaction, uid string) error {
 		if uid == projects[1].UID {
@@ -47,9 +46,9 @@ func RunRelayCrossLinkResetHistory(t *testing.T, root db.Storage, backend dbtest
 	require.NoError(t, err)
 	require.Empty(t, linkTargetUIDs(t, hub, hubIssue.ID), "forwarded events preserve the direct unlink")
 	require.Empty(t, linkTargetUIDs(t, root, issues[0].ID))
-	_, _, err = root.CreateLinkAndEvent(feddb.WithRootAttribution(ctx, signer, "member"), db.CreateLinkParams{FromIssueID: issues[0].ID, ToIssueID: issues[1].ID, Type: "parent", Author: "member"}, db.LinkEventParams{EventType: "issue.linked", EventIssueID: issues[0].ID, Actor: "member", FromUID: issues[0].UID, ToUID: issues[1].UID, FromShortID: issues[0].ShortID, ToShortID: issues[1].ShortID})
+	_, _, err = root.CreateLinkAndEvent(db.WithRootAttribution(ctx, signer, "member"), db.CreateLinkParams{FromIssueID: issues[0].ID, ToIssueID: issues[1].ID, Type: "parent", Author: "member"}, db.LinkEventParams{EventType: "issue.linked", EventIssueID: issues[0].ID, Actor: "member", FromUID: issues[0].UID, ToUID: issues[1].UID, FromShortID: issues[0].ShortID, ToShortID: issues[1].ShortID})
 	require.NoError(t, err)
-	rootResets := root.(feddb.RelayResetStore)
+	rootResets := root.(db.RelayResetStore)
 	relayState := func(store db.Storage) []db.ImportRecord {
 		var records []db.ImportRecord
 		for record, err := range store.ExportRelayState(ctx) {
@@ -117,7 +116,7 @@ func RunRelayCrossLinkResetHistory(t *testing.T, root db.Storage, backend dbtest
 	retry, err := rootResets.CreateRelayReset(features, binding, signer)
 	require.NoError(t, err)
 	require.Equal(t, checkpoint, retry)
-	hubResets := hub.(feddb.RelayResetStore)
+	hubResets := hub.(db.RelayResetStore)
 	require.NoError(t, hubResets.InstallRelayReset(ctx, binding, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
 	peerCheckpoint, err := rootResets.CreateRelayReset(features, peerBinding, signer)
 	require.NoError(t, err)
@@ -149,7 +148,7 @@ func RunRelayCrossLinkResetHistory(t *testing.T, root db.Storage, backend dbtest
 	syncRelayHop(features, t, hub, nil, peerDownstream, peerDownstreamEpoch, streams...)
 	peerForwarded, err := hubResets.CreateRelayReset(features, peerDownstream, db.RootAttributionSigner{})
 	require.NoError(t, err)
-	leafResets := leaf.(feddb.RelayResetStore)
+	leafResets := leaf.(db.RelayResetStore)
 	require.NoError(t, leafResets.InstallRelayReset(ctx, peerDownstream, peerForwarded.Manifest, peerForwarded.Snapshot, peerForwarded.Translation))
 	require.NoError(t, leafResets.InstallRelayReset(ctx, downstream, forwarded.Manifest, forwarded.Snapshot, forwarded.Translation))
 	leafIssue, err := leaf.IssueByUID(ctx, issues[0].UID, db.IncludeDeletedYes)

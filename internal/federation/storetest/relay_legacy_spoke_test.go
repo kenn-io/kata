@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation/federationtest"
 )
 
@@ -51,7 +50,7 @@ func TestRelayLegacySpokeDelivery(t *testing.T) {
 			federationtest.SyncRelayMatrixNode(t, direct)
 			rootIssue, err := root.Store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
 			require.NoError(t, err)
-			_, err = root.Store.PatchIssueMetadata(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.PatchIssueMetadataIn{
+			_, err = root.Store.PatchIssueMetadata(db.WithRootAttribution(ctx, root.Signer, root.Account), db.PatchIssueMetadataIn{
 				IssueID: rootIssue.ID, Actor: "system", Patch: map[string]jsontext.Value{"notify.member": jsontext.Value(`"Scheduled date reached"`)},
 			})
 			require.NoError(t, err)

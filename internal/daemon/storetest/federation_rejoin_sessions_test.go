@@ -15,7 +15,6 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -49,7 +48,7 @@ func TestRejoinRetainedSessionFeatures(t *testing.T) {
 		var gets atomic.Int32
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			gets.Add(1)
-			w.Header().Set(feddb.EventFeaturesHeader, features.Load().(string))
+			w.Header().Set(db.EventFeaturesHeader, features.Load().(string))
 			_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, project.UID)
 		}))
 		t.Cleanup(server.Close)
@@ -61,7 +60,7 @@ func TestRejoinRetainedSessionFeatures(t *testing.T) {
 		_, err = replica.EnsureFederationReplica(t.Context(), counted, credentials, nil, params)
 		require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
 		require.Zero(t, counted.calls, "rejoin preflight must query cron.run.* in SQL instead of paging all pending events")
-		require.Contains(t, err.Error(), feddb.CronRunSessionsEventFeature)
+		require.Contains(t, err.Error(), db.CronRunSessionsEventFeature)
 		require.EqualValues(t, 1, gets.Load())
 		current, err := store.ProjectByID(t.Context(), project.ID)
 		require.NoError(t, err)
@@ -77,7 +76,7 @@ func TestRejoinRetainedSessionFeatures(t *testing.T) {
 		after, err := store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
 		require.NoError(t, err)
 		require.Equal(t, before, after)
-		features.Store(feddb.SupportedEventFeatures)
+		features.Store(db.SupportedEventFeatures)
 		result, err := replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
 		require.NoError(t, err)
 		require.Equal(t, project.UID, result.Project.UID)

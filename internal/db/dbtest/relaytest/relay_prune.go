@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -20,7 +19,7 @@ import (
 // history is compacted, because creation proofs live in the provenance tables
 // rather than in the revoked binding's rows.
 func RunRelayRevocationPrunesBindingState(t *testing.T, store db.Storage) {
-	creator, ok := store.(feddb.RelayResetStore)
+	creator, ok := store.(db.RelayResetStore)
 	require.True(t, ok, "native root checkpoint generation is required")
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "prune-root-project")
@@ -32,7 +31,7 @@ func RunRelayRevocationPrunesBindingState(t *testing.T, store db.Storage) {
 	pin := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}
 	require.NoError(t, store.PinRootAuthority(ctx, pin))
 	signer := db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}
-	writeCtx := feddb.WithRootAttribution(ctx, signer, "company-member")
+	writeCtx := db.WithRootAttribution(ctx, signer, "company-member")
 	//nolint:gosec // This is a deterministic fixture credential, never an operational secret.
 	parent, _, err := store.CreateAPIToken(ctx, db.CreateAPITokenParams{PlaintextToken: "prune-parent-test-token", Actor: "company-member", AdminActor: "admin"})
 	require.NoError(t, err)
@@ -50,9 +49,9 @@ func RunRelayRevocationPrunesBindingState(t *testing.T, store db.Storage) {
 	pushedUID, err := uid.New()
 	require.NoError(t, err)
 	pushed := dbtest.NewRemoteEvent(t, project, &pushedUID, "issue.created", "source-assistant", revokedPeer, 300, dbtest.IssueDocument(t, pushedUID, jsontext.Value(`{"uid":"`+pushedUID+`","title":"Pushed by the revoked peer","author":"source-assistant","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`)))
-	body, err := feddb.EncodeRelaySourceEvent(pushed)
+	body, err := db.EncodeRelaySourceEvent(pushed)
 	require.NoError(t, err)
-	envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: revokedBinding, ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: revokedPeer, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: 1, Stream: db.RelayStreamEvent, Path: []string{revokedPeer}, SourceUID: pushed.EventUID, SourceHash: pushed.ContentHash, Body: body})
+	envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: revokedBinding, ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: revokedPeer, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: 1, Stream: db.RelayStreamEvent, Path: []string{revokedPeer}, SourceUID: pushed.EventUID, SourceHash: pushed.ContentHash, Body: body})
 	require.NoError(t, err)
 	_, err = store.AcceptRelayDeliveries(writeCtx, revokedBinding, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: []db.RelayEnvelope{envelope}})
 	require.NoError(t, err)

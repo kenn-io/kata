@@ -26,7 +26,7 @@ func (d *Store) CreateRelayReset(ctx context.Context, bindingUID string, signer 
 }
 
 func (b relayResetBackend) RequireProjectEventFeatures(ctx context.Context, projectUID string) error {
-	return feddb.RequireProjectEventFeatures(ctx, b.tx, projectUID, false)
+	return db.RequireProjectEventFeatures(ctx, b.tx, projectUID, false)
 }
 
 func (b relayResetBackend) RequireRepresentableWorkflows(ctx context.Context, projectID int64) error {

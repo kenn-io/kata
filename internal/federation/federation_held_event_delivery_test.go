@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -136,14 +135,14 @@ func TestSyncAfterApprovedMoveReturnsBeforeLeave(t *testing.T) {
 			}
 			away, err := hub.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: projects[0].ID, ToProjectID: projects[2].ID, IfMatchRev: issue.Revision, Actor: "worker"})
 			require.NoError(t, err)
-			remote := feddb.RemoteEventFromStored(*away.Event)
+			remote := db.RemoteEventFromStored(*away.Event)
 			_, err = spoke.InsertRemoteEvents(ctx, local[0].ID, []db.RemoteEvent{remote})
 			require.NoError(t, err)
 			require.NoError(t, spoke.MaterializeFederatedProject(ctx, local[0].ID))
-			require.NoError(t, spoke.(feddb.RelayDisconnectFenceStore).FenceFederationLeave(ctx, local[0].ID))
+			require.NoError(t, spoke.(db.RelayDisconnectFenceStore).FenceFederationLeave(ctx, local[0].ID))
 			returned, err := hub.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: projects[2].ID, ToProjectID: projects[1].ID, IfMatchRev: away.Issue.Revision, Actor: "worker"})
 			require.NoError(t, err)
-			remote = feddb.RemoteEventFromStored(*returned.Event)
+			remote = db.RemoteEventFromStored(*returned.Event)
 			_, err = spoke.InsertRemoteEvents(ctx, local[1].ID, []db.RemoteEvent{remote})
 			require.NoError(t, err)
 			require.NoError(t, spoke.MaterializeFederatedProject(ctx, local[1].ID))

@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federation/federationtest"
 )
@@ -37,21 +36,21 @@ func TestRelayRecoveryUsesInstalledCheckpointAfterRootGrowth(t *testing.T) {
 				federationtest.SyncRelayMatrixNode(t, relay)
 				binding, err := relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
 				require.NoError(t, err)
-				checkpoint, err := root.Store.(feddb.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
+				checkpoint, err := root.Store.(db.RelayResetStore).CreateRelayReset(ctx, binding.RelayConfig.BindingUID, root.Signer)
 				require.NoError(t, err)
 				checkpointKey := db.RelayResetMetadataPrefix + project.UID + "." + binding.RelayConfig.BindingUID
 				prepared := relayRestoreMeta(t, root.Store, checkpointKey)
 				records := collectPreparedRelayBackupRecords(t, root.Store)
-				require.NoError(t, relay.Store.(feddb.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
+				require.NoError(t, relay.Store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, checkpoint.Manifest, checkpoint.Snapshot, checkpoint.Translation))
 				acknowledged, _, err := relay.Store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.Project.ID, Title: "Acknowledged edit", Author: relay.Account})
 				require.NoError(t, err)
 				federationtest.SyncRelayMatrixNode(t, relay)
 				if scenario == "two-resets-behind" {
 					binding, err = relay.Store.FederationBindingByProject(ctx, relay.Project.ID)
 					require.NoError(t, err)
-					later, err := root.Store.(feddb.RelayResetStore).CreateRelayReset(feddb.WithRelayRequestedEpoch(ctx, binding.RelayConfig.ResetEpoch+1), binding.RelayConfig.BindingUID, root.Signer)
+					later, err := root.Store.(db.RelayResetStore).CreateRelayReset(db.WithRelayRequestedEpoch(ctx, binding.RelayConfig.ResetEpoch+1), binding.RelayConfig.BindingUID, root.Signer)
 					require.NoError(t, err)
-					require.NoError(t, relay.Store.(feddb.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, later.Manifest, later.Snapshot, later.Translation))
+					require.NoError(t, relay.Store.(db.RelayResetStore).InstallRelayReset(ctx, binding.RelayConfig.BindingUID, later.Manifest, later.Snapshot, later.Translation))
 				}
 				restored := federationtest.OpenRelayMatrixStore(t, backend, false, db.WithRelayCheckpointCapacity(capacity))
 				require.NoError(t, restored.ImportReplay(ctx, records, db.ImportOptions{}))

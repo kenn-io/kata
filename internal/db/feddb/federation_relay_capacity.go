@@ -1,7 +1,6 @@
 package feddb
 
 import (
-	"context"
 	"crypto/ed25519"
 	"encoding/json/v2"
 	"errors"
@@ -29,39 +28,6 @@ func RelayCheckpointCapacity(override int64) int64 {
 	return RelayCheckpointCapacityBytes
 }
 
-// RelayProjectTooLargeError reports a project whose signed checkpoint would
-// exceed the relay checkpoint capacity.
-type RelayProjectTooLargeError struct {
-	ProjectUID string
-	Bytes      int64
-	Capacity   int64
-}
-
-func (e *RelayProjectTooLargeError) Error() string {
-	return fmt.Sprintf("relay project %s checkpoint is %d bytes; the capacity is %d bytes", e.ProjectUID, e.Bytes, e.Capacity)
-}
-
-// RelayCheckpointSize is the measured checkpoint size of one project against
-// the capacity that applies to it.
-type RelayCheckpointSize struct {
-	Bytes    int64
-	Capacity int64
-}
-
-// CapacityError returns the refusal for a size above capacity, or nil.
-func (s RelayCheckpointSize) CapacityError(projectUID string) error {
-	if s.Bytes > s.Capacity {
-		return &RelayProjectTooLargeError{ProjectUID: projectUID, Bytes: s.Bytes, Capacity: s.Capacity}
-	}
-	return nil
-}
-
-// RelayCheckpointMeasurer reports the checkpoint size a root would build for a
-// project right now, without creating a checkpoint.
-type RelayCheckpointMeasurer interface {
-	RelayCheckpointSize(ctx context.Context, projectID int64) (RelayCheckpointSize, error)
-}
-
 // RelayCheckpointRecords are the loaded records one signed checkpoint
 // serializes: retained portable history, current-state records, creation
 // proofs and complete artifact manifests.
@@ -85,7 +51,7 @@ type RelayCheckpointIssue struct {
 // records a checkpoint creation just wrote.
 func (r *RelayCheckpointRecords) AppendEvents(events []db.Event, boundaryID int64, crosses func(db.RemoteEvent) (bool, error)) error {
 	for _, event := range events {
-		remote := RemoteEventFromStored(event)
+		remote := db.RemoteEventFromStored(event)
 		crossing, err := crosses(remote)
 		if err != nil {
 			return err
@@ -100,7 +66,7 @@ func (r *RelayCheckpointRecords) AppendEvents(events []db.Event, boundaryID int6
 			// to remove a private historical endpoint from this checkpoint.
 			continue
 		}
-		raw, err := EncodeRelaySourceEvent(remote)
+		raw, err := db.EncodeRelaySourceEvent(remote)
 		if err != nil {
 			return err
 		}
@@ -151,11 +117,6 @@ func (r RelayCheckpointRecords) Snapshot() (db.RootResetSnapshot, error) {
 	return snapshot, nil
 }
 
-// RootResetSnapshotBytes is the size a checkpoint counts against the capacity.
-func RootResetSnapshotBytes(snapshot db.RootResetSnapshot) int64 {
-	return int64(len(snapshot.Events) + len(snapshot.Entities) + len(snapshot.Provenance) + len(snapshot.Artifacts))
-}
-
 // Representative identity for a measured current-state record and its receipt.
 // Checkpoint creation writes fresh event UIDs, hashes, clocks and sequence
 // numbers; measurement needs values at least as long as the real ones, and the
@@ -193,7 +154,7 @@ type RelayCheckpointBaseline struct {
 // enable marker that capture writes but history does not carry. actor is the
 // account the capture writes with; a longer actor only enlarges the estimate.
 func RelayCheckpointBaselineRecords(project db.Project, instanceUID, actor string, issues []RelayCheckpointIssue, cron []db.CronEvent) (RelayCheckpointBaseline, error) {
-	metadata, err := ProjectMetadataAdoptionPayload(project.Metadata)
+	metadata, err := db.ProjectMetadataAdoptionPayload(project.Metadata)
 	if err != nil {
 		return RelayCheckpointBaseline{}, err
 	}
@@ -286,5 +247,5 @@ func relayCheckpointEntityRecord(project db.Project, instanceUID, actor, eventTy
 		return nil, err
 	}
 	event.ContentHash = hash
-	return EncodeRelaySourceEvent(event)
+	return db.EncodeRelaySourceEvent(event)
 }

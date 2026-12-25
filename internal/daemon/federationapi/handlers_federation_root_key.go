@@ -15,7 +15,6 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 const (
@@ -130,7 +129,7 @@ func repinRootKey(ctx context.Context, cfg httpd.Config, in *api.RepinFederation
 	if result.Status == "current" {
 		return result, nil
 	}
-	result.KeyID = feddb.RootSignerKeyID(signer)
+	result.KeyID = db.RootSignerKeyID(signer)
 	next := db.RootKeyPin{ProjectUID: target.project.UID, AuthorityUID: signer.AuthorityUID, KeyID: result.KeyID, PublicKey: signer.PrivateKey.Public().(ed25519.PublicKey)}
 	switch result.Method {
 	case "pin":
@@ -138,20 +137,20 @@ func repinRootKey(ctx context.Context, cfg httpd.Config, in *api.RepinFederation
 		result.Status = "pinned"
 	case "signed_rotation":
 		var transition db.RootKeyTransition
-		transition, err = feddb.SignRootKeyTransition(target.pin, next, previous.PrivateKey)
+		transition, err = db.SignRootKeyTransition(target.pin, next, previous.PrivateKey)
 		if err == nil {
 			err = cfg.DB.RotateRootAuthority(ctx, transition)
 		}
 		result.Status = "rotated"
 	default:
-		repinner, ok := cfg.DB.(feddb.RootRepinStorage)
+		repinner, ok := cfg.DB.(db.RootRepinStorage)
 		if !ok {
 			return api.FederationRootKeyRepinResult{}, api.NewError(http.StatusServiceUnavailable, "root_repin_unavailable", "storage cannot repin root keys", "", nil)
 		}
 		err = repinner.RepinRootAuthority(ctx, target.pin.KeyID, next, in.Body.StrandRelays)
 		result.Status = "repinned"
 	}
-	if strands, ok := errors.AsType[*feddb.RootRepinStrandsRelaysError](err); ok {
+	if strands, ok := errors.AsType[*db.RootRepinStrandsRelaysError](err); ok {
 		return api.FederationRootKeyRepinResult{}, rootRepinStrandsRelaysError(target.project.Name, strands.Enrollments)
 	}
 	if err != nil {
@@ -189,14 +188,14 @@ func rootRepinPreviousSigner(target rootRepinTarget, previousKeyFile string) (db
 		return db.RootAttributionSigner{}, api.NewError(http.StatusConflict, "root_signing_key_invalid", fmt.Sprintf("previous key file %s: %v", previousKeyFile, err), "", nil)
 	}
 	previous := db.RootAttributionSigner{AuthorityUID: target.pin.AuthorityUID, PrivateKey: key}
-	if !feddb.RootSignerMatches(target.pin, previous) {
+	if !db.RootSignerMatches(target.pin, previous) {
 		return db.RootAttributionSigner{}, api.NewError(http.StatusConflict, "root_signing_key_mismatch", "previous key file does not match the project's root pin", "", nil)
 	}
 	return previous, nil
 }
 
 func rootRepinPlan(target rootRepinTarget, signer db.RootAttributionSigner, created bool, previous db.RootAttributionSigner) api.FederationRootKeyRepinResult {
-	result := api.FederationRootKeyRepinResult{ProjectName: target.project.Name, ProjectUID: target.project.UID, Status: "ready", CreatesKeyFile: created, KeyID: feddb.RootSignerKeyID(signer), PreviousKeyID: target.pin.KeyID, ActiveRelayEnrollments: target.relays}
+	result := api.FederationRootKeyRepinResult{ProjectName: target.project.Name, ProjectUID: target.project.UID, Status: "ready", CreatesKeyFile: created, KeyID: db.RootSignerKeyID(signer), PreviousKeyID: target.pin.KeyID, ActiveRelayEnrollments: target.relays}
 	var consequences []string
 	if created {
 		consequences = append(consequences, rootRepinConsequenceNewKey)

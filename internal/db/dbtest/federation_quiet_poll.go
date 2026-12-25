@@ -8,7 +8,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kit/growthtest"
 )
 
@@ -122,7 +121,7 @@ func (h *quietPollHub) catchUp(minEvents int) {
 // does.
 func (h *quietPollHub) poll() db.FederationReadResult {
 	h.t.Helper()
-	out, err := h.store.ReadFederation(h.t.Context(), db.FederationReadParams{ProjectID: h.quiet.ID, Features: feddb.SupportedEventFeatures, AfterID: h.cursor, Limit: 1000})
+	out, err := h.store.ReadFederation(h.t.Context(), db.FederationReadParams{ProjectID: h.quiet.ID, Features: db.SupportedEventFeatures, AfterID: h.cursor, Limit: 1000})
 	require.NoError(h.t, err)
 	h.cursor = out.NextAfterID
 	return out

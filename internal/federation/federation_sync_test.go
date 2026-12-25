@@ -27,7 +27,6 @@ import (
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/testenv"
@@ -1647,7 +1646,7 @@ func TestSyncAdoptionCloseHistoryDoesNotDeliverHooks(t *testing.T) {
 	require.NoError(t, err)
 	_, err = spoke.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: former.ID, ToProjectID: project.ID, IfMatchRev: issue.Revision, Actor: "tester"})
 	require.NoError(t, err)
-	adopted, err := spoke.DB.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project.ID, HubURL: hub.URL, HubProjectID: target.ID, HubProjectUID: target.UID, HubEventFeatures: feddb.SupportedEventFeatures, ReplayHorizonEventID: 1, Actor: "tester"})
+	adopted, err := spoke.DB.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: project.ID, HubURL: hub.URL, HubProjectID: target.ID, HubProjectUID: target.UID, HubEventFeatures: db.SupportedEventFeatures, ReplayHorizonEventID: 1, Actor: "tester"})
 	require.NoError(t, err)
 	err = SyncFederationOnceWithPulledEvents(ctx, spoke.DB, adopted.Binding, config.FederationCredential{HubURL: hub.URL, HubProjectID: target.ID, Token: enrollment.Token}, clientpkg.Opts{}, func(_ int64, events []db.Event) {
 		for _, event := range events {
@@ -4214,7 +4213,7 @@ func TestAcceptedClaimRetainsIssueDuringRefusal(t *testing.T) {
 			t.Cleanup(hub.Close)
 			client, err := NewClient(ctx, hub.URL, "token", clientOptsWithDefault(clientpkg.Opts{}))
 			require.NoError(t, err)
-			applyCtx, resets := feddb.WithFederationMoveResetCapture(ctx)
+			applyCtx, resets := db.WithFederationMoveResetCapture(ctx)
 			_, err = retryPendingClaim(applyCtx, spoke.DB, client, 42, binding, pendingList[0], nil)
 			if status != http.StatusNotFound {
 				require.Error(t, err)
@@ -4882,7 +4881,7 @@ func matrixAdoptProject(
 		HubProjectID:         project.hub.ID,
 		HubProjectUID:        project.hub.UID,
 		ReplayHorizonEventID: hubBinding.ReplayHorizonEventID,
-		HubEventFeatures:     feddb.SupportedEventFeatures,
+		HubEventFeatures:     db.SupportedEventFeatures,
 		Actor:                "tester",
 	})
 	require.NoError(t, err)

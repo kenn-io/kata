@@ -8,7 +8,6 @@ import (
 	"errors"
 
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // RotateRootAuthority applies only a transition signed by the currently pinned
@@ -20,7 +19,7 @@ func (d *Store) RotateRootAuthority(ctx context.Context, transition db.RootKeyTr
 	if err := db.ValidateRootKeyPin(transition.Next); err != nil {
 		return err
 	}
-	if !feddb.ProjectAttributionVisible(ctx, transition.Next.ProjectUID) {
+	if !db.ProjectAttributionVisible(ctx, transition.Next.ProjectUID) {
 		return db.ErrNotFound
 	}
 	raw, err := json.Marshal(transition)
@@ -102,7 +101,7 @@ func (d *Store) RepinRootAuthority(ctx context.Context, previousKeyID string, ne
 	if next.AuthorityUID != d.instanceUID {
 		return errors.New("only this daemon's own root projects can be repinned")
 	}
-	if !feddb.ProjectAttributionVisible(ctx, next.ProjectUID) {
+	if !db.ProjectAttributionVisible(ctx, next.ProjectUID) {
 		return db.ErrNotFound
 	}
 	return d.withProjectAccessTx(ctx, func(tx *sql.Tx) error {
@@ -132,7 +131,7 @@ func (d *Store) RepinRootAuthority(ctx context.Context, previousKeyID string, ne
 				return err
 			}
 			if enrollments > 0 {
-				return &feddb.RootRepinStrandsRelaysError{Enrollments: enrollments}
+				return &db.RootRepinStrandsRelaysError{Enrollments: enrollments}
 			}
 		}
 		// Retired keys are historical verification material, never a fallback.
@@ -153,7 +152,7 @@ func (d *Store) RepinRootAuthority(ctx context.Context, previousKeyID string, ne
 
 // RootKeyTransitions reads a project’s retained public root-key transition history.
 func (d *Store) RootKeyTransitions(ctx context.Context, projectUID string) ([]db.RootKeyTransition, error) {
-	if !feddb.ProjectAttributionVisible(ctx, projectUID) {
+	if !db.ProjectAttributionVisible(ctx, projectUID) {
 		return nil, db.ErrNotFound
 	}
 	if _, err := d.RootAuthority(ctx, projectUID); err != nil {

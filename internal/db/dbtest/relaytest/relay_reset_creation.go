@@ -7,7 +7,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // RunCreateRelayResetAfterCompaction exercises create relay reset after compaction on the supplied native store.
@@ -30,7 +29,7 @@ func RunCreateRelayResetAfterCompaction(t *testing.T, store db.Storage) {
 	signer := db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}
 	legacy, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Historical legacy issue", Author: "legacy-author"})
 	require.NoError(t, err)
-	writeCtx := feddb.WithRootAttribution(ctx, signer, "company-member")
+	writeCtx := db.WithRootAttribution(ctx, signer, "company-member")
 	issue, _, err := store.CreateIssue(writeCtx, db.CreateIssueParams{ProjectID: project.ID, Title: "Original title", Author: "source-assistant"})
 	require.NoError(t, err)
 	comment, _, err := store.CreateComment(writeCtx, db.CreateCommentParams{IssueID: issue.ID, Author: "comment-assistant", Teammate: "reviewer", Body: "Original comment"})
@@ -102,7 +101,7 @@ func RunCreateRelayResetAfterCompaction(t *testing.T, store db.Storage) {
 	newPublic, newPrivate, err := ed25519.GenerateKey(nil)
 	require.NoError(t, err)
 	nextPin := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), KeyID: db.RootPublicKeyID(newPublic), PublicKey: newPublic}
-	transition, err := feddb.SignRootKeyTransition(pin, nextPin, private)
+	transition, err := db.SignRootKeyTransition(pin, nextPin, private)
 	require.NoError(t, err)
 	require.NoError(t, store.RotateRootAuthority(ctx, transition))
 	rotatedRetry, err := creator.CreateRelayReset(ctx, bindingUID, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: newPrivate})

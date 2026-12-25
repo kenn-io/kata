@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -82,9 +81,9 @@ func checkCronControlIngressValue(t *testing.T, store db.Storage, name, key, val
 			}
 			deliver := func(sequence int64, raw string) error {
 				source := dbtest.NewRemoteEvent(t, p, nil, "project.metadata_updated", "operator", root, 300+sequence, jsontext.Value(`{"project_uid":"`+p.UID+`","diff":{"`+key+`":{"from":null,"to":`+raw+`}}}`))
-				body, e := feddb.EncodeRelaySourceEvent(source)
+				body, e := db.EncodeRelaySourceEvent(source)
 				require.NoError(t, e)
-				envelope, e := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: binding, ProjectUID: p.UID, AuthorityUID: root, SenderInstanceUID: sender, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: sequence, Stream: db.RelayStreamEvent, Path: path, SourceUID: source.EventUID, SourceHash: source.ContentHash, Body: body})
+				envelope, e := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: binding, ProjectUID: p.UID, AuthorityUID: root, SenderInstanceUID: sender, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: sequence, Stream: db.RelayStreamEvent, Path: path, SourceUID: source.EventUID, SourceHash: source.ContentHash, Body: body})
 				require.NoError(t, e)
 				_, e = store.AcceptRelayDeliveries(ctx, binding, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: []db.RelayEnvelope{envelope}})
 				return e

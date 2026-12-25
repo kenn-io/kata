@@ -13,7 +13,6 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/httpurl"
 )
@@ -209,7 +208,7 @@ func federationRebindTestBearerClient(
 
 func TestFederationRebindPreflightAdvertisesNativeProtocol(t *testing.T) {
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := feddb.RequireEventFeatures(r.Header.Get(feddb.EventFeaturesHeader), db.CronEventFeature); err != nil {
+		if err := db.RequireEventFeatures(r.Header.Get(db.EventFeaturesHeader), db.CronEventFeature); err != nil {
 			http.Error(w, "native protocol support required", http.StatusConflict)
 			return
 		}

@@ -12,7 +12,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federation/federationtest"
 )
@@ -39,7 +38,7 @@ func TestRelayResetPreservesIntentArrivingAfterDrain(t *testing.T) {
 			t.Run(backend+"/"+boundary, func(t *testing.T) {
 				root, replica := relayResetRecoveryRoot(t, backend)
 				ctx := t.Context()
-				_, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Author: "source-agent", Title: "Compacted original"})
+				_, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Author: "source-agent", Title: "Compacted original"})
 				require.NoError(t, err)
 				executor := root.Store.(interface {
 					ExecContext(context.Context, string, ...any) (sql.Result, error)
@@ -62,7 +61,7 @@ func TestRelayResetPreservesIntentArrivingAfterDrain(t *testing.T) {
 				proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					if strings.HasSuffix(r.URL.Path, "/federation/relay") && r.URL.Query().Get("epoch") == "2" && !rootArrived {
 						rootArrived = true
-						lateRoot, lateRootSource, lateRootErr = root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Author: "source-agent", Title: "Root write after checkpoint capture"})
+						lateRoot, lateRootSource, lateRootErr = root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Author: "source-agent", Title: "Root write after checkpoint capture"})
 						if boundary == "lost_activation" {
 							w.WriteHeader(http.StatusServiceUnavailable)
 							return
@@ -142,7 +141,7 @@ func TestRelayResetDrainsPending(t *testing.T) {
 		t.Run(backend, func(t *testing.T) {
 			root, replica := relayResetRecoveryRoot(t, backend)
 			ctx := t.Context()
-			original, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Author: "source-agent", Title: "Compacted original"})
+			original, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Author: "source-agent", Title: "Compacted original"})
 			require.NoError(t, err)
 			executor := root.Store.(interface {
 				ExecContext(context.Context, string, ...any) (sql.Result, error)
@@ -156,7 +155,7 @@ func TestRelayResetDrainsPending(t *testing.T) {
 			federationtest.EnrollRelayMatrixReplica(t, root, replica, "replica-project", false)
 			local, _, err := replica.Store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: replica.Project.ID, Author: "offline-agent", Title: "Offline work before first sync"})
 			require.NoError(t, err)
-			inbound, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Author: "root-agent", Title: "Delivery owed before reset"})
+			inbound, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Author: "root-agent", Title: "Delivery owed before reset"})
 			require.NoError(t, err)
 			federationtest.SyncRelayMatrixNode(t, replica)
 			for _, uid := range []string{original.UID, local.UID, inbound.UID} {
@@ -183,7 +182,7 @@ func TestRelayRepeatedPurgeReset(t *testing.T) {
 			ctx := t.Context()
 			var issues []db.Issue
 			for _, title := range []string{"First purge", "Second purge", "Retained content"} {
-				issue, _, err := root.Store.CreateIssue(feddb.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Author: "source-agent", Title: title})
+				issue, _, err := root.Store.CreateIssue(db.WithRootAttribution(ctx, root.Signer, root.Account), db.CreateIssueParams{ProjectID: root.Project.ID, Author: "source-agent", Title: title})
 				require.NoError(t, err)
 				issues = append(issues, issue)
 			}

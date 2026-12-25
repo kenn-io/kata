@@ -10,7 +10,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
@@ -37,7 +36,7 @@ func TestRelayOwnerBackupRetainsDeliveryState(t *testing.T) {
 			//nolint:gosec // This is a deterministic fixture credential, never an operational secret.
 			grant, err := source.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{ProjectID: project.ID, ParentTokenID: parent.ID, SpokeInstanceUID: "00000000000000000000000006", ProtocolVersion: db.RelayProtocolVersion, Token: "backup-relay-test-token"})
 			require.NoError(t, err)
-			writeCtx := feddb.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: source.InstanceUID(), PrivateKey: private}, "member")
+			writeCtx := db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: source.InstanceUID(), PrivateKey: private}, "member")
 			_, _, err = source.CreateIssue(writeCtx, db.CreateIssueParams{ProjectID: project.ID, Title: "First", Author: "assistant"})
 			require.NoError(t, err)
 			_, _, err = source.CreateIssue(writeCtx, db.CreateIssueParams{ProjectID: project.ID, Title: "Second", Author: "assistant"})

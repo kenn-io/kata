@@ -11,7 +11,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/shortid"
 )
 
@@ -85,7 +84,7 @@ func checkFederationLinkHistory(t *testing.T, store db.Storage) error {
 			payload = fmt.Sprintf(`{"issue_uid":%[1]q,"from_uid":%[1]q,"to_uid":%[2]q,"link_from_uid":%[1]q,"link_to_uid":%[2]q,"type":%[3]q}`, from, to, typ)
 		}
 		event := NewRemoteEvent(t, hub, &from, kind, "member", origin, clock, jsontext.Value(payload))
-		result, err := store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: hub.ID, SpokeInstanceUID: origin, EventFeatures: feddb.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: clock, Event: event}}})
+		result, err := store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: hub.ID, SpokeInstanceUID: origin, EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: clock, Event: event}}})
 		require.NoError(t, err)
 		require.EqualValues(t, 1, result.Accepted)
 	}

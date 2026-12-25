@@ -18,7 +18,7 @@ import (
 // comes from storage; none of the envelope's labels establish authority.
 func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, batch db.RelayBatch) (db.RelayAcceptance, error) {
 	if len(batch.Envelopes) > 0 {
-		ctx = feddb.WithRelayRequestedEpoch(ctx, batch.Envelopes[0].Epoch)
+		ctx = db.WithRelayRequestedEpoch(ctx, batch.Envelopes[0].Epoch)
 	}
 	if batch.Stream == db.RelayStreamArtifact {
 		return d.acceptRelayArtifacts(ctx, bindingUID, batch)
@@ -60,7 +60,7 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 			if err := tx.QueryRowContext(ctx, `SELECT uid,name FROM projects WHERE id=$1 AND deleted_at IS NULL FOR SHARE`, projectID).Scan(&projectUID, &projectName); err != nil {
 				return feddb.RelayProjectLookupError(err)
 			}
-			if !feddb.ProjectAttributionVisible(ctx, projectUID) {
+			if !db.ProjectAttributionVisible(ctx, projectUID) {
 				return db.ErrNotFound
 			}
 			pin, err := rootPinTx(ctx, tx, projectUID, "")
@@ -220,7 +220,7 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 					}
 					rememberIngestIssueUIDs(source, known)
 					if pin.AuthorityUID == d.instanceUID {
-						signer, _, ok := feddb.RootAttributionFromContext(ctx)
+						signer, _, ok := db.RootAttributionFromContext(ctx)
 						if !ok {
 							return errors.New("root relay acceptance requires local signing authority")
 						}
@@ -406,7 +406,7 @@ func (d *Store) materializeRelayAcceptedEventsTx(
 	cronAffected := false
 	full := false
 	for _, ev := range insertedEvents {
-		if feddb.EventRequiredFeatures(ev.Type) == db.CronEventFeature {
+		if db.EventRequiredFeatures(ev.Type) == db.CronEventFeature {
 			cronAffected = true
 			continue
 		}

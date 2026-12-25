@@ -35,9 +35,7 @@ type foldCronAuthorCandidate struct {
 	clock    FoldClock
 }
 
-// CronDefinitionClock is the clock of the event that last defined a job or a
-// workflow.
-func CronDefinitionClock(value CronDefinition) FoldClock {
+func cronDefinitionClock(value CronDefinition) FoldClock {
 	return FoldClock{HLCPhysicalMS: value.DefinitionHLC.PhysicalMS, HLCCounter: value.DefinitionHLC.Counter, OriginInstanceUID: value.DefinitionHLC.OriginInstanceUID, EventUID: value.DefinitionEventUID}
 }
 
@@ -46,7 +44,7 @@ func CronDefinitionClock(value CronDefinition) FoldClock {
 // original definition clock. Whole-document edits, including backdated ones,
 // cannot replace that author from their payload.
 func (p *FoldProjection) cronDefinitionAuthor(key string, event FoldEvent, definition CronDefinition) string {
-	candidate := foldCronAuthorCandidate{author: definition.Author, clock: CronDefinitionClock(definition)}
+	candidate := foldCronAuthorCandidate{author: definition.Author, clock: cronDefinitionClock(definition)}
 	candidate.fallback = !strings.HasSuffix(event.Type, ".created") && !strings.HasSuffix(event.Type, ".snapshot")
 	if strings.HasSuffix(event.Type, ".snapshot") {
 		candidate.snapshot = true
@@ -150,7 +148,7 @@ func (p *FoldProjection) applyCronDefinition(e FoldEvent) {
 		}
 		value.Author = p.cronDefinitionAuthor("job:"+in.UID, e, value)
 		current, exists := p.CronJobs[in.UID]
-		if !exists || CompareClock(CronDefinitionClock(value), CronDefinitionClock(current.CronDefinition)) > 0 {
+		if !exists || CompareClock(cronDefinitionClock(value), cronDefinitionClock(current.CronDefinition)) > 0 {
 			p.CronJobs[in.UID] = FoldCronJob{CronDefinition: value, Definition: definition, ProjectUID: in.ProjectUID}
 		} else {
 			current.Author = value.Author
@@ -172,7 +170,7 @@ func (p *FoldProjection) applyCronDefinition(e FoldEvent) {
 		}
 		value.Author = p.cronDefinitionAuthor("workflow:"+in.UID, e, value)
 		current, exists := p.CronWorkflows[in.UID]
-		if !exists || CompareClock(CronDefinitionClock(value), CronDefinitionClock(current.CronDefinition)) > 0 {
+		if !exists || CompareClock(cronDefinitionClock(value), cronDefinitionClock(current.CronDefinition)) > 0 {
 			var workflow FoldCronWorkflow
 			workflow.ProjectUID = in.ProjectUID
 			workflow.CronWorkflow = CronWorkflow{CronDefinition: value, Definition: definition}
@@ -188,10 +186,10 @@ func (p *FoldProjection) applyCronDefinition(e FoldEvent) {
 }
 
 func (p *FoldProjection) blockCronProject(projectUID string, err error) {
-	if p.CronBlockedProjects == nil {
-		p.CronBlockedProjects = make(map[string]error)
+	if p.cronBlockedProjects == nil {
+		p.cronBlockedProjects = make(map[string]error)
 	}
-	p.CronBlockedProjects[projectUID] = err
+	p.cronBlockedProjects[projectUID] = err
 }
 
 // ValidateCronFederationEvent checks a cron event a spoke pushes to its hub:
@@ -214,7 +212,7 @@ func validateCronEvent(event RemoteEvent, applyRules, historical bool) error {
 		return fmt.Errorf("%w: invalid cron envelope", ErrFederationIngestValidation)
 	}
 	if event.Type == "cron.run.observed" || event.Type == "cron.run.snapshot" {
-		_, err := ParseCronRunObservation(FoldEvent{UID: event.EventUID, ProjectUID: event.ProjectUID, OriginInstanceUID: event.OriginInstanceUID, HLCPhysicalMS: event.HLCPhysicalMS, HLCCounter: event.HLCCounter, Payload: event.Payload, Type: event.Type})
+		_, err := parseCronRunObservation(FoldEvent{UID: event.EventUID, ProjectUID: event.ProjectUID, OriginInstanceUID: event.OriginInstanceUID, HLCPhysicalMS: event.HLCPhysicalMS, HLCCounter: event.HLCCounter, Payload: event.Payload, Type: event.Type})
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrFederationIngestValidation, err)
 		}

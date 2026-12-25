@@ -10,17 +10,9 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
-type federationPulledEventUIDsKey struct{}
-
-// WithFederationPulledEventUIDs limits apply-time invalidation to newly pulled
-// events or an unfinished pull's recovery. Acknowledged history stays silent.
-func WithFederationPulledEventUIDs(ctx context.Context, uids []string) context.Context {
-	return context.WithValue(ctx, federationPulledEventUIDsKey{}, uids)
-}
-
 // FederationPulledEventUIDs returns this pull's publication candidates.
 func FederationPulledEventUIDs(ctx context.Context) []string {
-	uids, _ := ctx.Value(federationPulledEventUIDsKey{}).([]string)
+	uids, _ := ctx.Value(db.FederationPulledEventUIDsKey{}).([]string)
 	return uids
 }
 
@@ -92,8 +84,8 @@ func RecordFederationCurrentProjectResets(ctx context.Context, tx *sql.Tx, uids 
  WHERE CAST(meta.value AS BIGINT)<CAST(excluded.value AS BIGINT)`, db.AttributionUIResetMetadataPrefix+project.UID, strconv.FormatInt(cursor, 10)); err != nil {
 			return err
 		}
-		if capture, ok := ctx.Value(federationMoveResetCaptureKey{}).(*FederationMoveResetCapture); ok {
-			capture.add(db.FederationProjectReset{ProjectID: id, EventID: cursor})
+		if capture, ok := ctx.Value(db.FederationMoveResetCaptureKey{}).(*db.FederationMoveResetCapture); ok {
+			capture.Add(db.FederationProjectReset{ProjectID: id, EventID: cursor})
 		}
 	}
 	return nil

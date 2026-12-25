@@ -6,7 +6,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/federation/federationtest"
 )
@@ -29,7 +28,7 @@ func TestRelayArtifactRevertIsOfferedAgain(t *testing.T) {
 			public := root.Signer.PrivateKey.Public().(ed25519.PublicKey)
 			require.NoError(t, root.Store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: root.Store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}))
 			federationtest.EnrollRelayMatrixReplica(t, root, relay, "reverted-relay", false)
-			signed := feddb.WithRootAttribution(ctx, root.Signer, root.Account)
+			signed := db.WithRootAttribution(ctx, root.Signer, root.Account)
 			issue, _, err := root.Store.CreateIssue(signed, db.CreateIssueParams{ProjectID: project.ID, Title: "Content A", Author: "assistant"})
 			require.NoError(t, err)
 			client, err := embedding.New(embedding.Config{BaseURL: "http://127.0.0.1:1", Model: "example-model", Dims: 2})

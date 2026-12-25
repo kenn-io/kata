@@ -212,7 +212,7 @@ func (p *FoldProjection) applyIssueCreated(e FoldEvent) {
 		p.setLink(from, to, link.Type, true, ClockOf(e), author, link.CreatedAt)
 	}
 	for _, comment := range in.Comments {
-		p.setComment(comment.CommentUID, uid, comment.Author, comment.Teammate, SnapshotDisplay(comment.AttributedTeammate, comment.Teammate), comment.Body, comment.CreatedAt, comment.ReplyToUID, comment.ReplyKind, comment.EditedAt, ClockOf(e))
+		p.setComment(comment.CommentUID, uid, comment.Author, comment.Teammate, snapshotDisplay(comment.AttributedTeammate, comment.Teammate), comment.Body, comment.CreatedAt, comment.ReplyToUID, comment.ReplyKind, comment.EditedAt, ClockOf(e))
 	}
 }
 
@@ -272,7 +272,7 @@ func (p *FoldProjection) applyIssueUpdated(e FoldEvent, payload map[string]jsont
 // issue's, and its comments merge by UID.
 func (p *FoldProjection) applyIssueRestated(e FoldEvent) {
 	uid := e.IssueUID
-	var in RepeatedImportPayload
+	var in repeatedImportPayload
 	if uid == "" || json.Unmarshal(e.Payload, &in) != nil {
 		return
 	}
@@ -309,7 +309,7 @@ func (p *FoldProjection) applyIssueRestated(e FoldEvent) {
 		}
 		existing, known := p.Comments[comment.CommentUID]
 		if !known || existing.CreatedAt == "" {
-			p.setComment(comment.CommentUID, uid, comment.Author, comment.Teammate, SnapshotDisplay(comment.AttributedTeammate, comment.Teammate), comment.Body, comment.CreatedAt,
+			p.setComment(comment.CommentUID, uid, comment.Author, comment.Teammate, snapshotDisplay(comment.AttributedTeammate, comment.Teammate), comment.Body, comment.CreatedAt,
 				comment.ReplyToUID, comment.ReplyKind, comment.EditedAt, clock)
 			continue
 		}
@@ -324,13 +324,13 @@ func (p *FoldProjection) applyIssueRestated(e FoldEvent) {
 // keeping only the recurrence keys of current, which the hub's scheduler owns.
 func replaceOrdinaryMetadata(current, replacement jsontext.Value) jsontext.Value {
 	out := map[string]jsontext.Value{}
-	for key, value := range ParseRawObject(replacement) {
-		if !RecurringMetadataKey(key) {
+	for key, value := range parseRawObject(replacement) {
+		if !recurringMetadataKey(key) {
 			out[key] = canonicalJSON(value)
 		}
 	}
-	for key, value := range ParseRawObject(current) {
-		if RecurringMetadataKey(key) {
+	for key, value := range parseRawObject(current) {
+		if recurringMetadataKey(key) {
 			out[key] = value
 		}
 	}
@@ -1029,9 +1029,9 @@ func applyMetadataValueDiff(current, from, to jsontext.Value) jsontext.Value {
 	if !metadataObjectMergeable(current, from, to) {
 		return canonicalJSON(to)
 	}
-	currentObj := ParseRawObject(current)
-	fromObj := ParseRawObject(from)
-	toObj := ParseRawObject(to)
+	currentObj := parseRawObject(current)
+	fromObj := parseRawObject(from)
+	toObj := parseRawObject(to)
 	merged := mergeMetadataObject(currentObj, fromObj, toObj)
 	out, err := json.Marshal(merged, json.Deterministic(true))
 	if err != nil {
@@ -1070,7 +1070,7 @@ func mergeMetadataObject(
 			continue
 		}
 		if rawJSONObject(fromVal) && rawJSONObject(toVal) && metadataObjectMergeable(current[key], fromVal, toVal) {
-			current[key] = mustMarshalRawObject(mergeMetadataObject(ParseRawObject(current[key]), ParseRawObject(fromVal), ParseRawObject(toVal)))
+			current[key] = mustMarshalRawObject(mergeMetadataObject(parseRawObject(current[key]), parseRawObject(fromVal), parseRawObject(toVal)))
 			continue
 		}
 		current[key] = canonicalJSON(toVal)
@@ -1080,7 +1080,7 @@ func mergeMetadataObject(
 			continue
 		}
 		if rawJSONObject(toVal) && metadataObjectMergeable(current[key], nil, toVal) {
-			current[key] = mustMarshalRawObject(mergeMetadataObject(ParseRawObject(current[key]), nil, ParseRawObject(toVal)))
+			current[key] = mustMarshalRawObject(mergeMetadataObject(parseRawObject(current[key]), nil, parseRawObject(toVal)))
 			continue
 		}
 		current[key] = canonicalJSON(toVal)
@@ -1088,8 +1088,7 @@ func mergeMetadataObject(
 	return current
 }
 
-// ParseRawObject decodes a JSON object. It returns an empty map for no object.
-func ParseRawObject(raw jsontext.Value) map[string]jsontext.Value {
+func parseRawObject(raw jsontext.Value) map[string]jsontext.Value {
 	out := map[string]jsontext.Value{}
 	if len(raw) == 0 || string(raw) == "null" {
 		return out

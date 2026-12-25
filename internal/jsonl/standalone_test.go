@@ -35,7 +35,7 @@ func TestStandaloneCopyCanPinItsNewRootAuthority(t *testing.T) {
 	require.NoError(t, err)
 	nextPin := pin
 	nextPin.KeyID, nextPin.PublicKey = db.RootPublicKeyID(nextPublic), nextPublic
-	transition, err := feddb.SignRootKeyTransition(pin, nextPin, private)
+	transition, err := db.SignRootKeyTransition(pin, nextPin, private)
 	require.NoError(t, err)
 	require.NoError(t, source.RotateRootAuthority(ctx, transition))
 
@@ -53,18 +53,18 @@ func TestStandaloneCopyCanPinItsNewRootAuthority(t *testing.T) {
 		ProtocolVersion: db.RelayProtocolVersion, Token: "standalone-relay-token",
 	})
 	require.NoError(t, err)
-	writeCtx := feddb.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: rootAuthorityUID, PrivateKey: nextPrivate}, "project-member")
+	writeCtx := db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: rootAuthorityUID, PrivateKey: nextPrivate}, "project-member")
 	issue, created, err := source.CreateIssue(writeCtx, db.CreateIssueParams{ProjectID: project.ID, Title: "Pinned source issue", Author: "assistant"})
 	require.NoError(t, err)
 	for _, key := range []string{
 		db.RelayResetMetadataPrefix + project.UID,
-		feddb.FederationHeldCursorPrefix + project.UID,
-		feddb.FederationAcknowledgedEventPrefix + project.UID + "." + created.UID,
-		feddb.DisplacedRelayReceiptKey(project.UID, created.UID),
-		feddb.FederationLeaveFencePrefix + project.UID,
+		db.FederationHeldCursorPrefix + project.UID,
+		db.FederationAcknowledgedEventPrefix + project.UID + "." + created.UID,
+		db.DisplacedRelayReceiptKey(project.UID, created.UID),
+		db.FederationLeaveFencePrefix + project.UID,
 		db.AttributionUIResetMetadataPrefix + project.UID,
 		db.PendingCreationMetadataPrefix + project.UID + ".issue." + issue.UID,
-		feddb.RelayResetSupersededMetadataKey(project.UID, "00000000000000000000000016"),
+		db.RelayResetSupersededMetadataKey(project.UID, "00000000000000000000000016"),
 		feddb.RelayResetBootstrapMetadataKey(project.UID, "00000000000000000000000016"),
 	} {
 		_, err = source.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?)`, key, "source-federation-state")
@@ -94,7 +94,7 @@ func TestStandaloneCopyCanPinItsNewRootAuthority(t *testing.T) {
 		require.True(t, inputKinds[kind], "source export should contain %s", kind)
 	}
 	require.True(t, rootTransitionFound, "source export should contain a root-key transition")
-	for _, prefix := range []string{db.RelayResetMetadataPrefix, feddb.FederationHeldCursorPrefix, feddb.FederationAcknowledgedEventPrefix, feddb.DisplacedRelayReceiptPrefix, feddb.FederationLeaveFencePrefix, db.AttributionUIResetMetadataPrefix, db.PendingCreationMetadataPrefix, feddb.RelayResetSupersededMetadataPrefix, feddb.RelayResetBootstrapMetadataPrefix, db.ProjectStreamResetMetadataPrefix} {
+	for _, prefix := range []string{db.RelayResetMetadataPrefix, db.FederationHeldCursorPrefix, db.FederationAcknowledgedEventPrefix, db.DisplacedRelayReceiptPrefix, db.FederationLeaveFencePrefix, db.AttributionUIResetMetadataPrefix, db.PendingCreationMetadataPrefix, db.RelayResetSupersededMetadataPrefix, db.RelayResetBootstrapMetadataPrefix, db.ProjectStreamResetMetadataPrefix} {
 		found := false
 		for key := range inputMetaKeys {
 			found = found || strings.HasPrefix(key, prefix)
@@ -119,9 +119,9 @@ func TestStandaloneCopyCanPinItsNewRootAuthority(t *testing.T) {
 			var metadata db.MetaKV
 			require.NoError(t, json.Unmarshal(record.Data, &metadata))
 			for _, prefix := range []string{
-				db.RootKeyTransitionMetadataPrefix, db.RelayResetMetadataPrefix, feddb.FederationHeldCursorPrefix, feddb.FederationAcknowledgedEventPrefix, feddb.FederationLeaveFencePrefix,
-				db.AttributionUIResetMetadataPrefix, db.PendingCreationMetadataPrefix, feddb.DisplacedRelayReceiptPrefix,
-				feddb.RelayResetSupersededMetadataPrefix, feddb.RelayResetBootstrapMetadataPrefix, db.ProjectStreamResetMetadataPrefix,
+				db.RootKeyTransitionMetadataPrefix, db.RelayResetMetadataPrefix, db.FederationHeldCursorPrefix, db.FederationAcknowledgedEventPrefix, db.FederationLeaveFencePrefix,
+				db.AttributionUIResetMetadataPrefix, db.PendingCreationMetadataPrefix, db.DisplacedRelayReceiptPrefix,
+				db.RelayResetSupersededMetadataPrefix, db.RelayResetBootstrapMetadataPrefix, db.ProjectStreamResetMetadataPrefix,
 			} {
 				assert.False(t, strings.HasPrefix(metadata.Key, prefix), "standalone copy retained source metadata %q", metadata.Key)
 			}

@@ -7,7 +7,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // R5/A5: corrupt owner backup checkpoints must fail validation before either
@@ -20,7 +19,7 @@ func TestRelayResetReplayVerifiesRootCheckpoint(t *testing.T) {
 	provenance, err := json.Marshal(db.RootResetProvenance{Keys: []db.RootKeyPin{*pin}, Receipts: []db.AttributionReceipt{}, Entities: []db.EntityProvenance{}})
 	require.NoError(t, err)
 	snapshot := db.RootResetSnapshot{Events: []byte(`[]`), Entities: []byte(`[]`), Provenance: provenance, Artifacts: []byte(`[]`)}
-	manifest, err := feddb.SignRootResetManifest(db.RootResetManifest{Version: 1, ProjectUID: project.UID, AuthorityUID: pin.AuthorityUID, KeyID: pin.KeyID, ResetEpoch: 3, SnapshotUID: "00000000000000000000000003"}, snapshot, private)
+	manifest, err := db.SignRootResetManifest(db.RootResetManifest{Version: 1, ProjectUID: project.UID, AuthorityUID: pin.AuthorityUID, KeyID: pin.KeyID, ResetEpoch: 3, SnapshotUID: "00000000000000000000000003"}, snapshot, private)
 	require.NoError(t, err)
 	checkpoint := db.RelayResetCheckpoint{Manifest: manifest, Snapshot: snapshot, Translation: db.RelayResetTranslation{Authority: db.RelayHopAuthority{BindingUID: "00000000000000000000000004", ProjectUID: project.UID, AuthorityUID: pin.AuthorityUID, SenderInstanceUID: pin.AuthorityUID, ReceiverInstanceUID: "00000000000000000000000005", Epoch: 19}, SnapshotUID: manifest.SnapshotUID, SnapshotDigest: manifest.SnapshotDigest}}
 	for _, name := range []string{"valid", "valid-served", "signature", "snapshot", "translation", "foreign-key", "no-pin"} {

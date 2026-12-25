@@ -18,11 +18,11 @@ func deleteProjectRelayMetadataTx(ctx context.Context, tx *sql.Tx, projectUID st
 	resetPrefix := resetKey + "."
 	transitionPrefix := db.RootKeyTransitionMetadataPrefix + projectUID + "."
 	pendingPrefix := db.PendingCreationMetadataPrefix + projectUID + "."
-	supersededPrefix := feddb.RelayResetSupersededMetadataPrefix + projectUID + "."
-	bootstrapPrefix := feddb.RelayResetBootstrapMetadataPrefix + projectUID + "."
-	identityDependencyPrefix := feddb.FederationProjectIdentityDependencyPrefix + projectUID + "."
-	ackPrefix := feddb.FederationAcknowledgedEventPrefix + projectUID + "."
-	recurrencePrefix := feddb.FederationRecurrenceMetadataPrefix + projectUID + "."
+	supersededPrefix := db.RelayResetSupersededMetadataPrefix + projectUID + "."
+	bootstrapPrefix := db.RelayResetBootstrapMetadataPrefix + projectUID + "."
+	identityDependencyPrefix := db.FederationProjectIdentityDependencyPrefix + projectUID + "."
+	ackPrefix := db.FederationAcknowledgedEventPrefix + projectUID + "."
+	recurrencePrefix := db.FederationRecurrenceMetadataPrefix + projectUID + "."
 	prunedCronPrefix := db.CronPrunedEventMetadataPrefix + projectUID + "."
 	_, err := tx.ExecContext(ctx, `DELETE FROM meta
 		WHERE key = $1

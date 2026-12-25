@@ -47,6 +47,31 @@ func (c RelayBindingConfig) Validate(instanceUID string) error {
 	return nil
 }
 
+// DecodeRelayBindingConfig parses and validates retained binding configuration.
+func DecodeRelayBindingConfig(raw *string) (*RelayBindingConfig, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	var config RelayBindingConfig
+	if err := json.Unmarshal([]byte(*raw), &config, json.RejectUnknownMembers(true)); err != nil {
+		return nil, err
+	}
+	return &config, nil
+}
+
+// EncodeRelayBindingConfig validates and serializes the retained relay binding configuration.
+func EncodeRelayBindingConfig(config *RelayBindingConfig) (*string, error) {
+	if config == nil {
+		return nil, nil
+	}
+	raw, err := json.Marshal(config)
+	if err != nil {
+		return nil, err
+	}
+	value := string(raw)
+	return &value, nil
+}
+
 // Full owner restores validate negotiated topology against the retained source
 // instance, project and root pin before either native backend clears its target.
 func validateRelayConfigurationReplay(records []ImportRecord) error {

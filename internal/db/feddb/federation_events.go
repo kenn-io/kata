@@ -14,35 +14,6 @@ import (
 	katauid "go.kenn.io/kata/internal/uid"
 )
 
-// ProjectMetadataAdoptionPayload encodes existing project metadata as a
-// synthetic from-empty diff for a federation adoption baseline.
-func ProjectMetadataAdoptionPayload(metadata db.JSONBlob) (string, error) {
-	current := map[string]jsontext.Value{}
-	if len(metadata) > 0 {
-		if err := json.Unmarshal([]byte(metadata), &current); err != nil {
-			return "", fmt.Errorf("decode adopted project metadata: %w", err)
-		}
-	}
-	type diffEntry struct {
-		From any            `json:"from"`
-		To   jsontext.Value `json:"to"`
-	}
-	diff := make(map[string]diffEntry, len(current))
-	for key, value := range current {
-		if db.CronControlKey(key) && value.Kind() == jsontext.KindNull {
-			continue
-		}
-		diff[key] = diffEntry{From: nil, To: value}
-	}
-	payload, err := json.Marshal(struct {
-		Diff map[string]diffEntry `json:"diff"`
-	}{Diff: diff})
-	if err != nil {
-		return "", fmt.Errorf("marshal adopted project metadata event: %w", err)
-	}
-	return string(payload), nil
-}
-
 // CanonicalizeFederationSnapshotAuthors rewrites an adoption snapshot's
 // embedded authors to its bound actor and recomputes the portable hash.
 func CanonicalizeFederationSnapshotAuthors(event db.RemoteEvent, boundActor string) (db.RemoteEvent, error) {
@@ -115,8 +86,8 @@ func LocalEchoMatchesCanonicalSnapshot(existing db.Event, remote db.RemoteEvent)
 	if existing.UID != remote.EventUID ||
 		existing.OriginInstanceUID != remote.OriginInstanceUID ||
 		existing.ProjectUID != remote.ProjectUID ||
-		!stringPointersEqual(existing.IssueUID, remote.IssueUID) ||
-		!stringPointersEqual(existing.RelatedIssueUID, remote.RelatedIssueUID) ||
+		!db.StringPointersEqual(existing.IssueUID, remote.IssueUID) ||
+		!db.StringPointersEqual(existing.RelatedIssueUID, remote.RelatedIssueUID) ||
 		existing.Actor != remote.Actor ||
 		existing.HLCPhysicalMS != remote.HLCPhysicalMS ||
 		existing.HLCCounter != remote.HLCCounter ||
@@ -138,85 +109,6 @@ func LocalEchoMatchesCanonicalSnapshot(existing db.Event, remote db.RemoteEvent)
 	return canonical.ContentHash == remote.ContentHash, nil
 }
 
-func stringPointersEqual(left, right *string) bool {
-	if left == nil || right == nil {
-		return left == nil && right == nil
-	}
-	return *left == *right
-}
-
-// DirectLinkPeers returns explicit link endpoints eligible for
-// a supplemental direct-spoke proof. It never modifies the event payload.
-func DirectLinkPeers(event db.FoldEvent) (map[string]bool, error) {
-	if event.Type != "issue.unlinked" && !directLinkAdditionEligible(event) {
-		return nil, nil
-	}
-	var peers map[string]bool
-	add := func(uid string) {
-		if uid != "" {
-			if peers == nil {
-				peers = make(map[string]bool)
-			}
-			peers[uid] = true
-		}
-	}
-	_, _, err := StripCrossProjectLinkAdditions(event, func(uid string) bool {
-		add(uid)
-		return false
-	})
-	if err != nil {
-		return nil, err
-	}
-	if event.Type == "issue.snapshot" {
-		parents, err := directParentAssignments(event)
-		if err != nil {
-			return nil, err
-		}
-		for _, parent := range parents {
-			if parent.ToUID == event.IssueUID {
-				// A snapshot with an incoming parent link sets the child's
-				// parent. That needs ordinary authority over the child,
-				// even when another link in the snapshot names the child.
-				delete(peers, parent.FromUID)
-			}
-		}
-	}
-	if event.Type == "issue.links_changed" || event.Type == "issue.unlinked" {
-		payload := db.PayloadMap(event.Payload)
-		if event.Type == "issue.links_changed" {
-			uid, _ := db.StringValue(payload["parent_removed_uid"])
-			add(uid)
-			for _, key := range []string{"blocks_removed_uids", "blocked_by_removed_uids", "related_removed_uids"} {
-				for _, uid := range db.StringSlice(payload[key]) {
-					delete(peers, uid)
-				}
-			}
-		} else if kind, _ := db.StringValue(payload["type"]); kind == "parent" {
-			child, parent := parentRemovalEndpoints(event, payload)
-			add(map[string]string{child: parent, parent: child}[event.IssueUID])
-		}
-	}
-	return peers, nil
-}
-
-// directLinkAdditionEligible requires standalone parent links to name the child
-// as the primary issue. Otherwise, the event needs ordinary authority for the child.
-func directLinkAdditionEligible(event db.FoldEvent) bool {
-	switch event.Type {
-	case "issue.created", "issue.links_changed", "issue.snapshot":
-		return true
-	case "issue.linked":
-	default:
-		return false
-	}
-	payload := db.PayloadMap(event.Payload)
-	if kind, _ := db.StringValue(payload["type"]); kind != "parent" {
-		return true
-	}
-	child, _ := db.StringValue(payload["from_uid"])
-	return child != "" && child == event.IssueUID
-}
-
 // DirectParentRemovals tracks parent operations only when needed for
 // reference authorization or validation of an older child-primary unlink.
 func DirectParentRemovals(ctx context.Context, tx federationHistoryQuery, events []db.RemoteEvent, authorizeReference bool) (map[string][]string, error) {
@@ -229,7 +121,7 @@ func DirectParentRemovals(ctx context.Context, tx federationHistoryQuery, events
 			payload := db.PayloadMap(event.Payload)
 			_, hasFrom := payload["link_from_uid"]
 			_, hasTo := payload["link_to_uid"]
-			child, parent := parentRemovalEndpoints(moveSnapshotFoldEvent(event), payload)
+			child, parent := db.ParentRemovalEndpoints(moveSnapshotFoldEvent(event), payload)
 			if !hasFrom && !hasTo && child != "" && parent != "" {
 				needed = true
 				break
@@ -260,7 +152,7 @@ func DirectParentRemovals(ctx context.Context, tx federationHistoryQuery, events
 	}
 	for _, event := range ordered {
 		if event.Type == "issue.unlinked" || event.Type == "issue.links_changed" {
-			from, to := parentRemovalEndpoints(event, db.PayloadMap(event.Payload))
+			from, to := db.ParentRemovalEndpoints(event, db.PayloadMap(event.Payload))
 			if from != "" && to != "" {
 				parent, err := parentOf(from)
 				if err != nil {
@@ -276,7 +168,7 @@ func DirectParentRemovals(ctx context.Context, tx federationHistoryQuery, events
 				}
 			}
 		}
-		assignments, err := directParentAssignments(event)
+		assignments, err := db.DirectParentAssignments(event)
 		if err != nil {
 			return nil, err
 		}
@@ -292,32 +184,6 @@ func DirectParentRemovals(ctx context.Context, tx federationHistoryQuery, events
 		}
 	}
 	return removed, nil
-}
-
-// parentRemovalEndpoints returns the child-to-parent storage endpoints removed
-// by event. Old parent unlinks without storage endpoints are read as
-// from_uid -> to_uid only when the event's primary issue is the child.
-func parentRemovalEndpoints(event db.FoldEvent, payload map[string]jsontext.Value) (string, string) {
-	if event.Type == "issue.links_changed" {
-		to, _ := db.StringValue(payload["parent_removed_uid"])
-		return event.IssueUID, to
-	}
-	if kind, _ := db.StringValue(payload["type"]); kind != "parent" {
-		return "", ""
-	}
-	_, fromPresent := payload["link_from_uid"]
-	_, toPresent := payload["link_to_uid"]
-	if !fromPresent && !toPresent {
-		from, _ := db.StringValue(payload["from_uid"])
-		to, _ := db.StringValue(payload["to_uid"])
-		if from != event.IssueUID {
-			return "", ""
-		}
-		return from, to
-	}
-	from, _ := db.StringValue(payload["link_from_uid"])
-	to, _ := db.StringValue(payload["link_to_uid"])
-	return from, to
 }
 
 // ValidateUnlinkStorageEndpoints checks the optional directional storage
@@ -357,39 +223,4 @@ func ValidateUnlinkStorageEndpoints(
 		return fmt.Errorf("%w: issue.unlinked storage endpoints disagree with payload endpoints", db.ErrFederationIngestValidation)
 	}
 	return nil
-}
-
-func directParentAssignments(event db.FoldEvent) ([]db.FoldLinkKey, error) {
-	switch event.Type {
-	case "issue.links_changed":
-		parent, _ := db.StringValue(db.PayloadMap(event.Payload)["parent_set_uid"])
-		if parent != "" {
-			return []db.FoldLinkKey{{FromUID: event.IssueUID, ToUID: parent, Type: "parent"}}, nil
-		}
-	case "issue.linked":
-		payload := db.PayloadMap(event.Payload)
-		kind, _ := db.StringValue(payload["type"])
-		if kind == "parent" {
-			from, _ := db.StringValue(payload["from_uid"])
-			to, _ := db.StringValue(payload["to_uid"])
-			if from != "" && to != "" {
-				return []db.FoldLinkKey{{FromUID: from, ToUID: to, Type: kind}}, nil
-			}
-		}
-	case "issue.created", "issue.snapshot":
-		var doc struct {
-			Links []db.IssueDocumentLink `json:"links"`
-		}
-		if err := json.Unmarshal(event.Payload, &doc); err != nil {
-			return nil, fmt.Errorf("%w: decode parent links: %v", db.ErrFederationIngestValidation, err)
-		}
-		var parents []db.FoldLinkKey
-		for _, link := range doc.Links {
-			if link.Type == "parent" && link.ToIssueUID != "" {
-				parents = append(parents, snapshotLinkKey(event.IssueUID, link))
-			}
-		}
-		return parents, nil
-	}
-	return nil, nil
 }

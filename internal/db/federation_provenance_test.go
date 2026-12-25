@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // R5 requires root proof bound to the immutable source identity and authenticated
@@ -21,13 +20,13 @@ func TestRootAttributionSignature(t *testing.T) {
 	require.NoError(t, err)
 	pin := db.RootKeyPin{ProjectUID: "00000000000000000000000001", AuthorityUID: "00000000000000000000000002", KeyID: db.RootPublicKeyID(public), PublicKey: public}
 	receipt := db.AttributionReceipt{Version: 1, ProjectUID: pin.ProjectUID, AuthorityUID: pin.AuthorityUID, KeyID: pin.KeyID, EventUID: "00000000000000000000000003", ContentHash: strings.Repeat("a", 64), AccountableActor: "member", SourceActor: "assistant", Teammate: "researcher", IngressInstanceUID: "00000000000000000000000004", AcceptedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), ResetEpoch: 1, Sequence: 1}
-	signed, err := feddb.SignRootReceipt(receipt, private)
+	signed, err := db.SignRootReceipt(receipt, private)
 	require.NoError(t, err)
 	require.NoError(t, db.VerifyRootReceipt(pin, signed))
 	assert.Empty(t, receipt.Signature, "signing must leave source declaration intact")
 	assert.Equal(t, receipt.SourceActor, signed.SourceActor)
 	assert.Equal(t, receipt.ContentHash, signed.ContentHash)
-	again, err := feddb.SignRootReceipt(receipt, private)
+	again, err := db.SignRootReceipt(receipt, private)
 	require.NoError(t, err)
 	assert.Equal(t, signed, again, "canonical signatures must be deterministic")
 	for _, tc := range []struct {
@@ -59,7 +58,7 @@ func TestRootAttributionSignature(t *testing.T) {
 	}
 	otherPublic, otherPrivate, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
-	_, err = feddb.SignRootReceipt(receipt, otherPrivate)
+	_, err = db.SignRootReceipt(receipt, otherPrivate)
 	assert.Error(t, err, "wrong private key cannot issue under a pinned key ID")
 	otherPin := pin
 	otherPin.PublicKey = otherPublic

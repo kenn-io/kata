@@ -9,7 +9,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 )
 
@@ -26,7 +25,7 @@ func RunRelayEnrollmentBootstrap(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	pin := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}
 	require.NoError(t, store.PinRootAuthority(ctx, pin))
-	writeCtx := feddb.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}, "root-member")
+	writeCtx := db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}, "root-member")
 	issue, _, err := store.CreateIssue(writeCtx, db.CreateIssueParams{ProjectID: project.ID, Title: "Seed all history", Author: "source-agent"})
 	require.NoError(t, err)
 	for range 101 {
@@ -109,7 +108,7 @@ func RunRelayEnrollmentBootstrapCompactedArtifacts(t *testing.T, store db.Storag
 	grant, err := store.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{ProjectID: project.ID, ParentTokenID: parent.ID, SpokeInstanceUID: "00000000000000000000000005", ProtocolVersion: db.RelayProtocolVersion, Token: "compacted-bootstrap-child-token"})
 	require.NoError(t, err)
 
-	bootstrap := store.(feddb.RelayResetBootstrapStore)
+	bootstrap := store.(db.RelayResetBootstrapStore)
 	required, err := bootstrap.RelayEnrollmentNeedsReset(ctx, grant.Enrollment.RelayBindingUID)
 	require.NoError(t, err)
 	require.True(t, required, "compacted source history requires a signed snapshot")
@@ -123,7 +122,7 @@ func RunRelayEnrollmentBootstrapCompactedArtifacts(t *testing.T, store db.Storag
 	require.NoError(t, json.Unmarshal(checkpoint.Snapshot.Artifacts, &snapshotManifests, json.RejectUnknownMembers(true)))
 	require.Equal(t, []embedding.ArtifactManifest{artifact.Manifest()}, snapshotManifests)
 
-	installedCtx := feddb.WithRelayRequestedEpoch(ctx, checkpoint.Translation.Authority.Epoch)
+	installedCtx := db.WithRelayRequestedEpoch(ctx, checkpoint.Translation.Authority.Epoch)
 	offers, err := store.PendingRelayDeliveries(installedCtx, grant.Enrollment.RelayBindingUID, db.RelayStreamArtifact, 32)
 	require.NoError(t, err)
 	require.Len(t, offers, 1)

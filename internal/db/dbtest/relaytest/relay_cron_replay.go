@@ -11,7 +11,6 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -42,9 +41,9 @@ func RunRelayIngestValidatesCronReplay(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	binding := child.Enrollment.RelayBindingUID
 	seal := func(event db.RemoteEvent, sequence int64) db.RelayEnvelope {
-		body, err := feddb.EncodeRelaySourceEvent(event)
+		body, err := db.EncodeRelaySourceEvent(event)
 		require.NoError(t, err)
-		envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: binding, ProjectUID: project.UID, AuthorityUID: root, SenderInstanceUID: downstream, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: sequence, Stream: db.RelayStreamEvent, Path: []string{downstream}, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body})
+		envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: binding, ProjectUID: project.UID, AuthorityUID: root, SenderInstanceUID: downstream, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: sequence, Stream: db.RelayStreamEvent, Path: []string{downstream}, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body})
 		require.NoError(t, err)
 		return envelope
 	}

@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kit/search/sqlquery"
 )
@@ -57,7 +56,7 @@ func TestReadFederationQuietPageBudget(t *testing.T) {
 				require.NoError(t, err)
 				sqlitePageFetches(t, conn, true)
 				require.NoError(t, conn.Close())
-				result, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, IssueUID: subject, AfterID: after, Limit: 100, Features: feddb.SupportedEventFeatures})
+				result, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, IssueUID: subject, AfterID: after, Limit: 100, Features: db.SupportedEventFeatures})
 				require.NoError(t, err)
 				require.Empty(t, result.Events)
 				// An empty project poll moves the cursor past everything it
@@ -87,7 +86,7 @@ func BenchmarkReadFederationQuiet(b *testing.B) {
 		b.Run(fmt.Sprintf("issue=%t", subject != ""), func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				result, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, IssueUID: subject, AfterID: after, Limit: 100, Features: feddb.SupportedEventFeatures})
+				result, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, IssueUID: subject, AfterID: after, Limit: 100, Features: db.SupportedEventFeatures})
 				require.NoError(b, err)
 				require.Empty(b, result.Events)
 			}
@@ -110,7 +109,7 @@ func TestReadFederationBulkMovePageBudget(t *testing.T) {
 			require.NoError(t, conn.Close())
 			tx, err := raw.BeginTx(t.Context(), nil)
 			require.NoError(t, err)
-			events, err := feddb.ReadFederationEventPage(t.Context(), tx, project, "", after, 1, false, func(where string, args ...any) ([]db.Event, error) {
+			events, err := db.ReadFederationEventPage(t.Context(), tx, project, "", after, 1, false, func(where string, args ...any) ([]db.Event, error) {
 				return (sqlquery.Query{SQL: sqlitestore.EventSelectForTest + where, Args: args}).All(t.Context(), tx, func(rows *sql.Rows) (db.Event, error) { return sqlitestore.ScanEventForTest(rows) })
 			})
 			require.NoError(t, err)
@@ -166,7 +165,7 @@ func TestReadFederationSparseCatchupPageBudget(t *testing.T) {
 		windows++
 		return (sqlquery.Query{SQL: sqlitestore.EventSelectForTest + where, Args: args}).All(ctx, tx, func(rows *sql.Rows) (db.Event, error) { return sqlitestore.ScanEventForTest(rows) })
 	}
-	events, err := feddb.ReadFederationEventPage(ctx, tx, project, "", after, limit, false, query)
+	events, err := db.ReadFederationEventPage(ctx, tx, project, "", after, limit, false, query)
 	require.NoError(t, err)
 	require.Len(t, events, limit)
 	for i, event := range events {

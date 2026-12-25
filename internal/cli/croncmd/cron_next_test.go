@@ -16,7 +16,6 @@ import (
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -78,7 +77,7 @@ func TestCronNextSavedSchedules(t *testing.T) {
 				case r.URL.Path == "/api/v1/projects/1":
 					_, _ = fmt.Fprint(w, `{"project":{"id":1,"name":"spoke-project"},"aliases":[]}`)
 				case strings.HasSuffix(r.URL.Path, "/cron/capabilities"):
-					w.Header().Set(feddb.EventFeaturesHeader, db.CronEventFeature)
+					w.Header().Set(db.EventFeaturesHeader, db.CronEventFeature)
 					_, _ = fmt.Fprint(w, `{}`)
 				case strings.Contains(r.URL.Path, "/cron/jobs/"):
 					deleted := ""
@@ -263,7 +262,7 @@ func TestCronNextRequiresCapability(t *testing.T) {
 				case "/api/v1/projects/1":
 					_, _ = fmt.Fprint(w, `{"project":{"id":1,"name":"spoke-project"},"aliases":[]}`)
 				case "/api/v1/projects/1/cron/capabilities":
-					w.Header().Set(feddb.EventFeaturesHeader, tc.feature)
+					w.Header().Set(db.EventFeaturesHeader, tc.feature)
 					w.WriteHeader(tc.status)
 					if tc.status == 200 {
 						_, _ = fmt.Fprint(w, `{}`)

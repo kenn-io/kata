@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -49,14 +48,14 @@ func RunRelayUpstreamLocalAuthority(t *testing.T, store db.Storage) {
 			require.NoError(t, err)
 			leafUID := "00000000000000000000000007"
 			source := dbtest.NewRemoteEvent(t, project, &issueUID, "issue.created", "source-assistant", leafUID, 300, dbtest.IssueDocument(t, issueUID, jsontext.Value(`{"uid":"`+issueUID+`","title":"Shared source task","author":"source-assistant","metadata":{}}`)))
-			receipt, err := feddb.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: project.UID, EventUID: source.EventUID, ContentHash: source.ContentHash, AuthorityUID: rootUID, AccountableActor: "company-member", SourceActor: source.Actor, IngressInstanceUID: leafUID, AcceptedAt: time.Now().UTC(), ResetEpoch: 1, Sequence: 1, KeyID: pin.KeyID}, private)
+			receipt, err := db.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: project.UID, EventUID: source.EventUID, ContentHash: source.ContentHash, AuthorityUID: rootUID, AccountableActor: "company-member", SourceActor: source.Actor, IngressInstanceUID: leafUID, AcceptedAt: time.Now().UTC(), ResetEpoch: 1, Sequence: 1, KeyID: pin.KeyID}, private)
 			require.NoError(t, err)
-			sourceBody, err := feddb.EncodeRelaySourceEvent(source)
+			sourceBody, err := db.EncodeRelaySourceEvent(source)
 			require.NoError(t, err)
 			receiptBody, err := json.Marshal(receipt)
 			require.NoError(t, err)
 			seal := func(stream string, body []byte, path []string) db.RelayBatch {
-				envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: bindingUID, ProjectUID: project.UID, AuthorityUID: rootUID, SenderInstanceUID: rootUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: 31, Stream: stream, Path: path, SourceUID: source.EventUID, SourceHash: source.ContentHash, Body: body})
+				envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: bindingUID, ProjectUID: project.UID, AuthorityUID: rootUID, SenderInstanceUID: rootUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: 31, Stream: stream, Path: path, SourceUID: source.EventUID, SourceHash: source.ContentHash, Body: body})
 				require.NoError(t, err)
 				return db.RelayBatch{Stream: stream, Envelopes: []db.RelayEnvelope{envelope}}
 			}

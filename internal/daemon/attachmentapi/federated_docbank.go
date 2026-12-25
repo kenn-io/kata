@@ -20,7 +20,6 @@ import (
 	"go.kenn.io/kata/internal/daemon/claimapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/metadata"
 	katauid "go.kenn.io/kata/internal/uid"
@@ -153,7 +152,7 @@ func docbankForwardRequest(ctx context.Context, cfg httpd.Config, binding db.Fed
 			req.Header.Set("Content-Type", "application/octet-stream")
 		}
 	}
-	req.Header.Set(feddb.EventFeaturesHeader, feddb.SupportedEventFeatures)
+	req.Header.Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
 	if err := claimapi.AddClaimForwardProjectScope(ctx, req); err != nil {
 		return nil, err
 	}

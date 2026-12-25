@@ -11,7 +11,6 @@ import (
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/httpurl"
 )
@@ -224,11 +223,11 @@ func (p producerCheck) stillLocal(ctx context.Context) (bool, error) {
 	if err != nil || !current.Enabled || !current.PushEnabled || current.RelayConfig == nil || current.RelayConfig.UpstreamRevoked || current.HubURL != binding.HubURL || current.HubProjectID != binding.HubProjectID || current.Actor != binding.Actor {
 		return false, ctx.Err()
 	}
-	before, err := feddb.EncodeRelayBindingConfig(c)
+	before, err := db.EncodeRelayBindingConfig(c)
 	if err != nil {
 		return false, err
 	}
-	after, err := feddb.EncodeRelayBindingConfig(current.RelayConfig)
+	after, err := db.EncodeRelayBindingConfig(current.RelayConfig)
 	if err != nil {
 		return false, err
 	}

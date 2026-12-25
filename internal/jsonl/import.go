@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/teammate"
 	katauid "go.kenn.io/kata/internal/uid"
 )
@@ -137,12 +136,12 @@ func convertEnvelopes(envs []Envelope, exportVersion int, localInstanceUID strin
 				*db.MCPEventSubscriptionExport:
 				continue
 			case *db.MetaKV:
-				if feddb.IsFederationLocalMetaKey(record.Key) ||
+				if db.IsFederationLocalMetaKey(record.Key) ||
 					record.Key == db.MetaKeyMCPEventsKeyCheck ||
 					strings.HasPrefix(record.Key, db.RootKeyTransitionMetadataPrefix) ||
 					strings.HasPrefix(record.Key, db.RelayResetMetadataPrefix) ||
-					strings.HasPrefix(record.Key, feddb.RelayResetSupersededMetadataPrefix) ||
-					strings.HasPrefix(record.Key, feddb.RelayResetBootstrapMetadataPrefix) ||
+					strings.HasPrefix(record.Key, db.RelayResetSupersededMetadataPrefix) ||
+					strings.HasPrefix(record.Key, db.RelayResetBootstrapMetadataPrefix) ||
 					strings.HasPrefix(record.Key, db.AttributionUIResetMetadataPrefix) ||
 					strings.HasPrefix(record.Key, db.ProjectStreamResetMetadataPrefix) ||
 					strings.HasPrefix(record.Key, db.PendingCreationMetadataPrefix) {

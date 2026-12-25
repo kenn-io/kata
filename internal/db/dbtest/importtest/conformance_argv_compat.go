@@ -12,7 +12,6 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -59,7 +58,7 @@ func checkArgvCompatStoredReads(t *testing.T, store db.Storage, backend dbtest.B
 			}
 			tx, err := q.BeginTx(ctx, nil)
 			require.NoError(t, err)
-			snapshot, snapshotErr := feddb.CronDefinitionSnapshots(ctx, tx, project)
+			snapshot, snapshotErr := db.CronDefinitionSnapshots(ctx, tx, project)
 			require.NoError(t, tx.Rollback())
 			require.Error(t, snapshotErr)
 			require.Empty(t, snapshot)
@@ -86,7 +85,7 @@ func checkArgvCompatStoredReads(t *testing.T, store db.Storage, backend dbtest.B
 	projection := db.FoldEvents([]db.FoldEvent{{UID: olderUID, ProjectUID: project.UID, OriginInstanceUID: originUID, Type: "cron.workflow.created", HLCPhysicalMS: 1, Payload: payload}})
 	tx, err := q.BeginTx(ctx, nil)
 	require.NoError(t, err)
-	require.NoError(t, feddb.MaterializeCronDefinitions(ctx, tx, project.ID, project.UID, projection, db.NewCronReplayValidator(tx, backend.Name == "postgres")))
+	require.NoError(t, db.MaterializeCronDefinitions(ctx, tx, project.ID, project.UID, projection, db.NewCronReplayValidator(tx, backend.Name == "postgres")))
 	require.NoError(t, tx.Commit())
 	_, err = store.CronWorkflow(ctx, project.ID, workflow.UID)
 	require.Error(t, err, "replay of older history must not replace a held projection")
@@ -124,9 +123,9 @@ func checkArgvCompatStoredReads(t *testing.T, store db.Storage, backend dbtest.B
 		require.NoError(t, err)
 		tx, err := q.BeginTx(ctx, nil)
 		require.NoError(t, err)
-		_, err = feddb.CronDefinitionSnapshots(ctx, tx, project)
+		_, err = db.CronDefinitionSnapshots(ctx, tx, project)
 		require.Error(t, err, "snapshot must refuse retained %s", document)
-		_, err = feddb.PrepareCronAdoption(ctx, tx, project, project.UID, false)
+		_, err = db.PrepareCronAdoption(ctx, tx, project, project.UID, false)
 		require.Error(t, err, "adoption must refuse retained %s", document)
 		require.NoError(t, tx.Rollback())
 		var retained string
@@ -152,7 +151,7 @@ func checkArgvCompatRetainedMaterialization(t *testing.T, store db.Storage, back
 	})
 	tx, err := q.BeginTx(ctx, nil)
 	require.NoError(t, err)
-	require.NoError(t, feddb.MaterializeCronDefinitions(ctx, tx, project.ID, project.UID, validFold, db.NewCronReplayValidator(tx, backend.Name == "postgres")))
+	require.NoError(t, db.MaterializeCronDefinitions(ctx, tx, project.ID, project.UID, validFold, db.NewCronReplayValidator(tx, backend.Name == "postgres")))
 	require.NoError(t, tx.Commit())
 
 	// Undecodable future workflow fields still block materialization for that project only.
@@ -160,11 +159,11 @@ func checkArgvCompatRetainedMaterialization(t *testing.T, store db.Storage, back
 	fold := db.FoldEvents([]db.FoldEvent{{UID: event.EventUID, ProjectUID: project.UID, OriginInstanceUID: origin, Type: event.Type, HLCPhysicalMS: event.HLCPhysicalMS, Payload: event.Payload}})
 	tx, err = q.BeginTx(ctx, nil)
 	require.NoError(t, err)
-	require.Error(t, feddb.MaterializeCronDefinitions(ctx, tx, project.ID, project.UID, fold, db.NewCronReplayValidator(tx, backend.Name == "postgres")))
+	require.Error(t, db.MaterializeCronDefinitions(ctx, tx, project.ID, project.UID, fold, db.NewCronReplayValidator(tx, backend.Name == "postgres")))
 	require.NoError(t, tx.Rollback())
 	tx, err = q.BeginTx(ctx, nil)
 	require.NoError(t, err)
-	require.NoError(t, feddb.MaterializeCronDefinitions(ctx, tx, other.ID, other.UID, fold, db.NewCronReplayValidator(tx, backend.Name == "postgres")), "another project's history does not block this project")
+	require.NoError(t, db.MaterializeCronDefinitions(ctx, tx, other.ID, other.UID, fold, db.NewCronReplayValidator(tx, backend.Name == "postgres")), "another project's history does not block this project")
 	require.NoError(t, tx.Rollback())
 	// A future field on an update or deletion cannot make the earlier
 	// runnable definition eligible for materialization.
@@ -181,7 +180,7 @@ func checkArgvCompatRetainedMaterialization(t *testing.T, store db.Storage, back
 		fold := db.FoldEvents([]db.FoldEvent{{UID: bad.EventUID, ProjectUID: project.UID, OriginInstanceUID: origin, Type: kind, HLCPhysicalMS: bad.HLCPhysicalMS, Payload: bad.Payload}})
 		tx, err = q.BeginTx(ctx, nil)
 		require.NoError(t, err)
-		require.ErrorIs(t, feddb.MaterializeCronDefinitions(ctx, tx, project.ID, project.UID, fold, db.NewCronReplayValidator(tx, backend.Name == "postgres")), db.ErrFederationIngestValidation)
+		require.ErrorIs(t, db.MaterializeCronDefinitions(ctx, tx, project.ID, project.UID, fold, db.NewCronReplayValidator(tx, backend.Name == "postgres")), db.ErrFederationIngestValidation)
 		require.NoError(t, tx.Rollback())
 	}
 	for _, document := range []string{`null`, `{"steps":[]}`, `{"version":1,"steps":[{"kind":"command","future":true}]}`} {
@@ -189,7 +188,7 @@ func checkArgvCompatRetainedMaterialization(t *testing.T, store db.Storage, back
 		projection := db.FoldEvents([]db.FoldEvent{{UID: bad.EventUID, ProjectUID: project.UID, OriginInstanceUID: origin, Type: bad.Type, HLCPhysicalMS: bad.HLCPhysicalMS, Payload: bad.Payload}})
 		tx, err = q.BeginTx(ctx, nil)
 		require.NoError(t, err)
-		err = feddb.MaterializeCronDefinitions(ctx, tx, project.ID, project.UID, projection, db.NewCronReplayValidator(tx, backend.Name == "postgres"))
+		err = db.MaterializeCronDefinitions(ctx, tx, project.ID, project.UID, projection, db.NewCronReplayValidator(tx, backend.Name == "postgres"))
 		require.ErrorIs(t, err, db.ErrFederationIngestValidation, "unrepresentable historical document %s must fence replay before SQL", document)
 		require.NoError(t, tx.Rollback())
 	}
@@ -245,7 +244,7 @@ func checkArgvCompatRemoteRollback(t *testing.T, store db.Storage) error {
 
 	before, err = store.MaxEventID(ctx)
 	require.NoError(t, err)
-	params := db.FederationIngestParams{ProjectID: project.ID, SpokeInstanceUID: origin, BoundActor: "worker", EventFeatures: feddb.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: good}, {SourceEventID: 2, Event: reserved}}}
+	params := db.FederationIngestParams{ProjectID: project.ID, SpokeInstanceUID: origin, BoundActor: "worker", EventFeatures: db.SupportedEventFeatures, Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: good}, {SourceEventID: 2, Event: reserved}}}
 	_, err = store.IngestFederationEvents(ctx, params)
 	require.Error(t, err)
 	after, err = store.MaxEventID(ctx)
@@ -285,7 +284,7 @@ func checkArgvCompatPullNullShape(t *testing.T, store db.Storage) error {
 		ExecContext(context.Context, string, ...any) (sql.Result, error)
 	}).ExecContext(ctx, `UPDATE events SET payload=$1 WHERE uid=$2`, string(raw), event.UID)
 	require.NoError(t, err)
-	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: event.ID - 1, Limit: 100, Features: feddb.SupportedEventFeatures})
+	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: event.ID - 1, Limit: 100, Features: db.SupportedEventFeatures})
 	require.ErrorIs(t, err, db.ErrFederationIngestValidation)
 	return nil
 }
@@ -313,7 +312,7 @@ func checkArgvNegotiationAndResetProtection(t *testing.T, store db.Storage, back
 	_, _, err = store.PutCronJob(ctx, db.PutCronJob{ProjectID: project.ID, Name: "Native", Actor: "worker", Definition: nativeJob})
 	require.NoError(t, err)
 
-	preArgvFeatures := feddb.MergeEventFeatures(db.CronEventFeature, feddb.CronRunSummaryV2Feature, feddb.CronRunSessionsEventFeature, feddb.CronRunSkippedEventFeature, feddb.IssueDateZoneEventFeature, db.IssueMoveEventFeature, db.RepeatedAdoptionEventFeature)
+	preArgvFeatures := db.MergeEventFeatures(db.CronEventFeature, db.CronRunSummaryV2Feature, db.CronRunSessionsEventFeature, db.CronRunSkippedEventFeature, db.IssueDateZoneEventFeature, db.IssueMoveEventFeature, db.RepeatedAdoptionEventFeature)
 	// Populate the native cache before adding any argv workflow.
 	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: preArgvFeatures})
 	require.NoError(t, err)
@@ -325,22 +324,22 @@ func checkArgvNegotiationAndResetProtection(t *testing.T, store db.Storage, back
 	// Live argv workflow fences old direct peers and old relay peers.
 	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: preArgvFeatures})
 	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-	read, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: feddb.SupportedEventFeatures})
+	read, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: db.SupportedEventFeatures})
 	require.NoError(t, err)
-	require.Contains(t, read.RequiredFeatures, feddb.CronWorkflowArgvEventFeature)
+	require.Contains(t, read.RequiredFeatures, db.CronWorkflowArgvEventFeature)
 
 	q := store.(interface {
 		QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 		ExecContext(context.Context, string, ...any) (sql.Result, error)
 	})
 	postgres := backend.Name == "postgres"
-	require.ErrorIs(t, feddb.RequireProjectEventFeatures(feddb.WithRelayPeerEventFeatures(ctx, preArgvFeatures), q, project.UID, postgres), db.ErrUnsupportedEventFeatures)
-	require.NoError(t, feddb.RequireProjectEventFeatures(feddb.WithRelayPeerEventFeatures(ctx, feddb.SupportedEventFeatures), q, project.UID, postgres))
+	require.ErrorIs(t, db.RequireProjectEventFeatures(db.WithRelayPeerEventFeatures(ctx, preArgvFeatures), q, project.UID, postgres), db.ErrUnsupportedEventFeatures)
+	require.NoError(t, db.RequireProjectEventFeatures(db.WithRelayPeerEventFeatures(ctx, db.SupportedEventFeatures), q, project.UID, postgres))
 
 	// Tombstoned argv workflow still fences old peers.
 	tombstone, _, err := store.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: project.ID, UID: wf.UID, ExpectedEventUID: wf.DefinitionEventUID, Name: wf.Name, Actor: "worker", Definition: argvDef, Deleted: true})
 	require.NoError(t, err)
-	require.ErrorIs(t, feddb.RequireProjectEventFeatures(feddb.WithRelayPeerEventFeatures(ctx, preArgvFeatures), q, project.UID, postgres), db.ErrUnsupportedEventFeatures)
+	require.ErrorIs(t, db.RequireProjectEventFeatures(db.WithRelayPeerEventFeatures(ctx, preArgvFeatures), q, project.UID, postgres), db.ErrUnsupportedEventFeatures)
 
 	// Restoring and editing the row back to command leaves argv only in retained events;
 	// metadata negotiation must still fence a peer lacking cron_workflow_argv_v1.
@@ -358,14 +357,14 @@ func checkArgvNegotiationAndResetProtection(t *testing.T, store db.Storage, back
 	validRemote := argvCompatRemoteWorkflow(t, project, origin, `{"version":1,"steps":[{"key":"run","kind":"argv","argv":["/bin/echo","","hi"]}]}`)
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: project.ID, SpokeInstanceUID: origin, BoundActor: "worker",
-		EventFeatures: feddb.SupportedEventFeatures,
+		EventFeatures: db.SupportedEventFeatures,
 		Events:        []db.FederationIngestEvent{{SourceEventID: 1, Event: validRemote}},
 	})
 	require.NoError(t, err)
 	heldRemote := argvCompatRemoteWorkflow(t, project, origin, `{"version":1,"steps":[{"key":"legacy","kind":"argv"}]}`)
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: project.ID, SpokeInstanceUID: origin, BoundActor: "worker",
-		EventFeatures: feddb.SupportedEventFeatures,
+		EventFeatures: db.SupportedEventFeatures,
 		Events:        []db.FederationIngestEvent{{SourceEventID: 2, Event: heldRemote}},
 	})
 	require.ErrorIs(t, err, db.ErrFederationIngestValidation)

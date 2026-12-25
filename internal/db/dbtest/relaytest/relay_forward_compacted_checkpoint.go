@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -38,9 +37,9 @@ func RunForwardCompactedRelayCheckpointPostCheckpointIngress(t *testing.T, store
 	issueUID, err := uid.New()
 	require.NoError(t, err)
 	initial := dbtest.NewRemoteEvent(t, project, &issueUID, "issue.created", "source-agent", rootUID, 300, dbtest.IssueDocument(t, issueUID, jsontext.Value(`{"uid":"`+issueUID+`","title":"Checkpoint title","author":"source-agent","metadata":{}}`)))
-	initialBytes, err := feddb.EncodeRelaySourceEvent(initial)
+	initialBytes, err := db.EncodeRelaySourceEvent(initial)
 	require.NoError(t, err)
-	initialReceipt, err := feddb.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: project.UID, EventUID: initial.EventUID, ContentHash: initial.ContentHash, AuthorityUID: rootUID, AccountableActor: "root-member", SourceActor: initial.Actor, IngressInstanceUID: rootUID, AcceptedAt: time.Now().UTC(), ResetEpoch: 1, Sequence: 1, KeyID: pin.KeyID}, rootPrivate)
+	initialReceipt, err := db.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: project.UID, EventUID: initial.EventUID, ContentHash: initial.ContentHash, AuthorityUID: rootUID, AccountableActor: "root-member", SourceActor: initial.Actor, IngressInstanceUID: rootUID, AcceptedAt: time.Now().UTC(), ResetEpoch: 1, Sequence: 1, KeyID: pin.KeyID}, rootPrivate)
 	require.NoError(t, err)
 	eventBytes, err := json.Marshal([][]byte{initialBytes})
 	require.NoError(t, err)
@@ -55,7 +54,7 @@ func RunForwardCompactedRelayCheckpointPostCheckpointIngress(t *testing.T, store
 	snapshot := db.RootResetSnapshot{Events: eventBytes, Entities: entityBytes, Provenance: provenanceBytes, Artifacts: []byte(`[]`)}
 	snapshotUID, err := uid.New()
 	require.NoError(t, err)
-	manifest, err := feddb.SignRootResetManifest(db.RootResetManifest{
+	manifest, err := db.SignRootResetManifest(db.RootResetManifest{
 		Version: 1, ProjectUID: project.UID, AuthorityUID: rootUID, KeyID: pin.KeyID,
 		ResetEpoch: 3, SnapshotUID: snapshotUID,
 		RootBaselines: db.RelayStreamCursors{Events: 12, Receipts: 22}, HistoryEventID: 100,
@@ -76,19 +75,19 @@ func RunForwardCompactedRelayCheckpointPostCheckpointIngress(t *testing.T, store
 	updated := dbtest.NewRemoteEvent(t, project, &issueUID, "issue.updated", "root-editor", rootUID, 301, jsontext.Value(`{"title":"Synchronized update","updated_at":"2026-05-23T12:00:00.000Z"}`))
 	created := dbtest.NewRemoteEvent(t, project, &postIssueUID, "issue.created", "source-agent", rootUID, 302, dbtest.IssueDocument(t, postIssueUID, jsontext.Value(`{"uid":"`+postIssueUID+`","title":"Synchronized creation","author":"source-agent","metadata":{}}`)))
 	sealEvent := func(source db.RemoteEvent, sequence int64) db.RelayEnvelope {
-		body, err := feddb.EncodeRelaySourceEvent(source)
+		body, err := db.EncodeRelaySourceEvent(source)
 		require.NoError(t, err)
-		envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: bindingUID, ProjectUID: project.UID, AuthorityUID: rootUID, SenderInstanceUID: rootUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: config.ResetEpoch + 1, Sequence: sequence, Stream: db.RelayStreamEvent, Path: []string{rootUID}, SourceUID: source.EventUID, SourceHash: source.ContentHash, Body: body})
+		envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: bindingUID, ProjectUID: project.UID, AuthorityUID: rootUID, SenderInstanceUID: rootUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: config.ResetEpoch + 1, Sequence: sequence, Stream: db.RelayStreamEvent, Path: []string{rootUID}, SourceUID: source.EventUID, SourceHash: source.ContentHash, Body: body})
 		require.NoError(t, err)
 		return envelope
 	}
 	_, err = store.AcceptRelayDeliveries(ctx, bindingUID, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: []db.RelayEnvelope{sealEvent(updated, 41), sealEvent(created, 42)}})
 	require.NoError(t, err)
-	postReceipt, err := feddb.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: project.UID, EventUID: created.EventUID, ContentHash: created.ContentHash, AuthorityUID: rootUID, AccountableActor: "root-member", SourceActor: created.Actor, IngressInstanceUID: rootUID, AcceptedAt: time.Now().UTC(), ResetEpoch: 3, Sequence: 2, KeyID: pin.KeyID}, rootPrivate)
+	postReceipt, err := db.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: project.UID, EventUID: created.EventUID, ContentHash: created.ContentHash, AuthorityUID: rootUID, AccountableActor: "root-member", SourceActor: created.Actor, IngressInstanceUID: rootUID, AcceptedAt: time.Now().UTC(), ResetEpoch: 3, Sequence: 2, KeyID: pin.KeyID}, rootPrivate)
 	require.NoError(t, err)
 	receiptBytes, err := json.Marshal(postReceipt)
 	require.NoError(t, err)
-	receiptEnvelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: bindingUID, ProjectUID: project.UID, AuthorityUID: rootUID, SenderInstanceUID: rootUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: config.ResetEpoch + 1, Sequence: 51, Stream: db.RelayStreamReceipt, Path: []string{rootUID}, SourceUID: created.EventUID, SourceHash: created.ContentHash, Body: receiptBytes})
+	receiptEnvelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: bindingUID, ProjectUID: project.UID, AuthorityUID: rootUID, SenderInstanceUID: rootUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: config.ResetEpoch + 1, Sequence: 51, Stream: db.RelayStreamReceipt, Path: []string{rootUID}, SourceUID: created.EventUID, SourceHash: created.ContentHash, Body: receiptBytes})
 	require.NoError(t, err)
 	_, err = store.AcceptRelayDeliveries(ctx, bindingUID, db.RelayBatch{Stream: db.RelayStreamReceipt, Envelopes: []db.RelayEnvelope{receiptEnvelope}})
 	require.NoError(t, err)
@@ -101,13 +100,13 @@ func RunForwardCompactedRelayCheckpointPostCheckpointIngress(t *testing.T, store
 
 	_, localEvent, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Locally produced", Author: "relay-member"})
 	require.NoError(t, err)
-	localSource := feddb.RemoteEventFromStored(localEvent)
+	localSource := db.RemoteEventFromStored(localEvent)
 	downstreamIssueUID, err := uid.New()
 	require.NoError(t, err)
 	downstreamSource := dbtest.NewRemoteEvent(t, project, &downstreamIssueUID, "issue.created", "downstream-agent", downstreamUID, 303, dbtest.IssueDocument(t, downstreamIssueUID, jsontext.Value(`{"uid":"`+downstreamIssueUID+`","title":"Downstream ingress","author":"downstream-agent","metadata":{}}`)))
-	downstreamBody, err := feddb.EncodeRelaySourceEvent(downstreamSource)
+	downstreamBody, err := db.EncodeRelaySourceEvent(downstreamSource)
 	require.NoError(t, err)
-	downstreamEnvelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: downstream.Enrollment.RelayBindingUID, ProjectUID: project.UID, AuthorityUID: rootUID, SenderInstanceUID: downstreamUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: downstream.Enrollment.RelayResetEpoch, Sequence: 1, Stream: db.RelayStreamEvent, Path: []string{downstreamUID}, SourceUID: downstreamSource.EventUID, SourceHash: downstreamSource.ContentHash, Body: downstreamBody})
+	downstreamEnvelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: downstream.Enrollment.RelayBindingUID, ProjectUID: project.UID, AuthorityUID: rootUID, SenderInstanceUID: downstreamUID, ReceiverInstanceUID: store.InstanceUID(), Epoch: downstream.Enrollment.RelayResetEpoch, Sequence: 1, Stream: db.RelayStreamEvent, Path: []string{downstreamUID}, SourceUID: downstreamSource.EventUID, SourceHash: downstreamSource.ContentHash, Body: downstreamBody})
 	require.NoError(t, err)
 	_, err = store.AcceptRelayDeliveries(ctx, downstream.Enrollment.RelayBindingUID, db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: []db.RelayEnvelope{downstreamEnvelope}})
 	require.NoError(t, err)
@@ -115,7 +114,7 @@ func RunForwardCompactedRelayCheckpointPostCheckpointIngress(t *testing.T, store
 
 	child, err := store.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{ProjectID: project.ID, ParentTokenID: parent.ID, SpokeInstanceUID: "00000000000000000000000009", ProtocolVersion: db.RelayProtocolVersion, Token: "forwarded-checkpoint-child-test-token"})
 	require.NoError(t, err)
-	bootstrap := store.(feddb.RelayResetBootstrapStore)
+	bootstrap := store.(db.RelayResetBootstrapStore)
 	required, err := bootstrap.RelayEnrollmentNeedsReset(ctx, child.Enrollment.RelayBindingUID)
 	require.NoError(t, err)
 	require.True(t, required, "compacted source history requires a forwarded checkpoint")
@@ -128,7 +127,7 @@ func RunForwardCompactedRelayCheckpointPostCheckpointIngress(t *testing.T, store
 	require.Equal(t, snapshot, forwarded.Snapshot, "forwarding preserves the signed root snapshot")
 	require.Equal(t, db.RelayStreamCursors{}, forwarded.Translation.HopBaselines, "the new child hop starts at its own baselines")
 
-	childCtx := feddb.WithRelayRequestedEpoch(ctx, forwarded.Translation.Authority.Epoch)
+	childCtx := db.WithRelayRequestedEpoch(ctx, forwarded.Translation.Authority.Epoch)
 	events, err := store.PendingRelayDeliveries(childCtx, child.Enrollment.RelayBindingUID, db.RelayStreamEvent, 10)
 	require.NoError(t, err)
 	require.Len(t, events, 4, "all retained post-checkpoint source events enter the child's new namespace")
@@ -161,7 +160,7 @@ func RunForwardCompactedRelayCheckpointPostCheckpointIngress(t *testing.T, store
 
 func mustEncodeRelaySourceEvent(t *testing.T, event db.RemoteEvent) []byte {
 	t.Helper()
-	body, err := feddb.EncodeRelaySourceEvent(event)
+	body, err := db.EncodeRelaySourceEvent(event)
 	require.NoError(t, err)
 	return body
 }

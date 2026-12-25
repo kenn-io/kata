@@ -3,6 +3,8 @@ package feddb
 import (
 	"context"
 	"slices"
+
+	"go.kenn.io/kata/internal/db"
 )
 
 type relayForwardPathKey struct{}
@@ -49,23 +51,8 @@ func RelayArtifactSourceUID(ctx context.Context) string {
 	return sourceUID
 }
 
-// RelayConnectTarget identifies the upstream hub selected by an in-progress
-// bridge connect call so CheckRelayProjectLinks can recognize links to sibling
-// spokes already bound to that same root hub.
-type RelayConnectTarget struct {
-	HubURL              string
-	UpstreamInstanceUID string
-}
-
-type relayConnectTargetKey struct{}
-
-// WithRelayConnectTarget attaches the selected bridge connect target to ctx.
-func WithRelayConnectTarget(ctx context.Context, target RelayConnectTarget) context.Context {
-	return context.WithValue(ctx, relayConnectTargetKey{}, target)
-}
-
 // RelayConnectTargetFromContext returns the bridge connect target, if set.
-func RelayConnectTargetFromContext(ctx context.Context) (RelayConnectTarget, bool) {
-	target, ok := ctx.Value(relayConnectTargetKey{}).(RelayConnectTarget)
+func RelayConnectTargetFromContext(ctx context.Context) (db.RelayConnectTarget, bool) {
+	target, ok := ctx.Value(db.RelayConnectTargetKey{}).(db.RelayConnectTarget)
 	return target, ok && target.HubURL != "" && target.UpstreamInstanceUID != ""
 }

@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -64,7 +63,7 @@ func checkFederatedMoveSnapshotCommentFromRepeatedImport(t *testing.T, store db.
 	restated.ContentHash = dbtest.RemoteEventHash(t, restated)
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: source.ID, SpokeInstanceUID: origin, BoundActor: "worker",
-		FederationEnrollmentID: grants[source.UID], EventFeatures: feddb.SupportedEventFeatures,
+		FederationEnrollmentID: grants[source.UID], EventFeatures: db.SupportedEventFeatures,
 		Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: restated}},
 	})
 	require.NoError(t, err)
@@ -95,7 +94,7 @@ func checkFederatedMoveSnapshotCommentFromRepeatedImport(t *testing.T, store db.
 		ProjectID: target.ID, SpokeInstanceUID: origin, BoundActor: "worker",
 		FederationEnrollmentID:  grants[target.UID],
 		MoveSourceEnrollmentIDs: map[string]int64{source.UID: grants[source.UID]},
-		EventFeatures:           feddb.SupportedEventFeatures,
+		EventFeatures:           db.SupportedEventFeatures,
 		Events:                  []db.FederationIngestEvent{{SourceEventID: 2, Event: move}},
 	})
 	require.NoError(t, err, "the move snapshot may use a comment version a repeated import carried")

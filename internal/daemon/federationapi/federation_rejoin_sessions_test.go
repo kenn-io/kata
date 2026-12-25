@@ -16,7 +16,6 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federationcoord"
 )
@@ -137,7 +136,7 @@ func TestFederationReplicaProbeHoldsAdmissionOutsideReplicaMutex(t *testing.T) {
 			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				close(entered)
 				<-resume
-				w.Header().Set(feddb.EventFeaturesHeader, feddb.SupportedEventFeatures)
+				w.Header().Set(db.EventFeaturesHeader, db.SupportedEventFeatures)
 				_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, daemontest.ReplicaHubProjectUID)
 			}))
 			t.Cleanup(hub.Close)

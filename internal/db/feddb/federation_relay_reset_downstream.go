@@ -85,7 +85,7 @@ func (p RelayResetProtocol) ForwardToDownstream(ctx context.Context, grant db.Fe
 	if err != nil {
 		return fmt.Errorf("count superseded relay deliveries: %w", err)
 	}
-	record := RelayResetSupersededDeliveries{Epoch: grant.RelayResetEpoch, ThroughID: summary.ThroughID, Events: summary.UnacknowledgedEvents, Artifacts: summary.UnacknowledgedArtifacts}
+	record := db.RelayResetSupersededDeliveries{Epoch: grant.RelayResetEpoch, ThroughID: summary.ThroughID, Events: summary.UnacknowledgedEvents, Artifacts: summary.UnacknowledgedArtifacts}
 	// An earlier installation may already have seeded the next epoch from a
 	// checkpoint that is now obsolete. Nothing in it was emitted, because the
 	// first new-epoch request would have activated the grant, so replace it
@@ -103,12 +103,12 @@ func (p RelayResetProtocol) ForwardToDownstream(ctx context.Context, grant db.Fe
 	if err != nil {
 		return err
 	}
-	if err := p.Backend.PutMeta(ctx, RelayResetSupersededMetadataKey(pin.ProjectUID, grant.RelayBindingUID), string(raw)); err != nil {
+	if err := p.Backend.PutMeta(ctx, db.RelayResetSupersededMetadataKey(pin.ProjectUID, grant.RelayBindingUID), string(raw)); err != nil {
 		return fmt.Errorf("record superseded relay deliveries: %w", err)
 	}
 	grant.RelayResetEpoch = record.NextEpoch
 	for _, event := range retained.Events {
-		body, err := EncodeRelaySourceEvent(event)
+		body, err := db.EncodeRelaySourceEvent(event)
 		if err != nil {
 			return err
 		}

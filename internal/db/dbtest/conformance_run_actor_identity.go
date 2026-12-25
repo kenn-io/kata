@@ -10,7 +10,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -119,7 +118,7 @@ func checkOldSpokeRunSessionRace(t *testing.T, hub db.Storage) error {
 	in := db.ObserveCronRun{ProjectID: project.ID, UID: runUID, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: "running", Summary: cron.Summary{Version: 1}}
 	started, err := hub.ObserveCronRun(ctx, in)
 	require.NoError(t, err)
-	_, err = hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: db.CronEventFeature + "," + feddb.IssueDateZoneEventFeature})
+	_, err = hub.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, Metadata: true, Features: db.CronEventFeature + "," + db.IssueDateZoneEventFeature})
 	require.NoError(t, err)
 	spokeUID, err := uid.New()
 	require.NoError(t, err)
@@ -211,14 +210,14 @@ func checkOldSpokeRunSessionRace(t *testing.T, hub db.Storage) error {
 	require.Equal(t, int64(3), partial.RefusedEvents[0].SourceEventID)
 	require.Equal(t, event.EventUID, partial.RefusedEvents[0].EventUID)
 	require.Equal(t, db.FederationProjectNotEnrolledCode, partial.RefusedEvents[0].Code)
-	require.Contains(t, partial.RefusedEvents[0].Message, feddb.CronRunSessionsEventFeature)
+	require.Contains(t, partial.RefusedEvents[0].Message, db.CronRunSessionsEventFeature)
 	_, err = hub.IssueByUID(ctx, issueUID, db.IncludeDeletedNo)
 	require.NoError(t, err, "unrelated issue must be materialized on the hub")
 	current, err = hub.CronRun(ctx, project.ID, runUID)
 	require.NoError(t, err)
 	require.True(t, current.Summary.HasSessions())
 
-	params := db.FederationIngestParams{EventFeatures: feddb.SupportedEventFeatures, ProjectID: project.ID, SpokeInstanceUID: spokeUID, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: 3, Event: event}}}
+	params := db.FederationIngestParams{EventFeatures: db.SupportedEventFeatures, ProjectID: project.ID, SpokeInstanceUID: spokeUID, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: 3, Event: event}}}
 	_, err = hub.IngestFederationEvents(ctx, params)
 	require.NoError(t, err, "capable peers may clear evidence")
 	current, err = hub.CronRun(ctx, project.ID, runUID)

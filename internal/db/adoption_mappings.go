@@ -19,6 +19,20 @@ type AdoptionMapping struct {
 	Observed        *IssueStatusObservation `json:"observed,omitzero"`
 }
 
+// AdoptionMappingRows selects the stored mappings that an adoption carries.
+const AdoptionMappingRows = ` FROM import_mappings m
+ JOIN issues i ON i.id=m.issue_id AND i.project_id=m.project_id
+ LEFT JOIN comments c ON c.id=m.comment_id AND c.issue_id=i.id
+ WHERE m.project_id=$1 AND (m.object_type IN ('issue','label') OR (m.object_type='comment' AND c.id IS NOT NULL))
+ AND EXISTS (SELECT 1 FROM issue_sync_bindings b WHERE b.project_id=m.project_id AND b.source_key=m.source)`
+
+// HasAdoptionMappings includes disabled bindings: a spoke must stop polling before joining.
+func HasAdoptionMappings(ctx context.Context, tx *sql.Tx, projectID int64) (bool, error) {
+	var found bool
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1`+AdoptionMappingRows+`)`, projectID).Scan(&found)
+	return found, err
+}
+
 // Apply stores the mapping for an adopted issue, label or comment.
 func (m AdoptionMapping) Apply(ctx context.Context, tx *sql.Tx, projectID, issueID int64) error {
 	kind := "issue"

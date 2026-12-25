@@ -48,19 +48,19 @@ func (d *Store) fenceRelayDisconnect(ctx context.Context, projectID int64, leavi
 	})
 	return d.relayTx(ctx, func(tx *sql.Tx) error {
 		if !ended {
-			if err := feddb.CheckFederationMoveSourceLifecycle(ctx, tx, projectID, d.InstanceUID(), leaving); err != nil {
+			if err := db.CheckFederationMoveSourceLifecycle(ctx, tx, projectID, d.InstanceUID(), leaving); err != nil {
 				return err
 			}
 		}
 		if leaving {
-			fenced, err := feddb.FederationLeaveFenceExists(ctx, tx, projectID)
+			fenced, err := db.FederationLeaveFenceExists(ctx, tx, projectID)
 			if err != nil {
 				return err
 			}
 			if fenced {
 				return d.relayReset(tx).ValidateLifecycle(ctx, projectID)
 			}
-			if err := feddb.PrepareFederationLeaveFence(ctx, tx, projectID, d.InstanceUID()); err != nil {
+			if err := db.PrepareFederationLeaveFence(ctx, tx, projectID, d.InstanceUID()); err != nil {
 				return err
 			}
 		}
@@ -69,7 +69,7 @@ func (d *Store) fenceRelayDisconnect(ctx context.Context, projectID int64, leavi
 }
 
 func (d *Store) validateRelayLifecycleTx(ctx context.Context, tx *sql.Tx, projectID int64, leaving bool) error {
-	if err := feddb.CheckFederationMoveSourceLifecycle(ctx, tx, projectID, d.InstanceUID(), leaving); err != nil {
+	if err := db.CheckFederationMoveSourceLifecycle(ctx, tx, projectID, d.InstanceUID(), leaving); err != nil {
 		return err
 	}
 	return d.relayReset(tx).ValidateLifecycle(ctx, projectID)

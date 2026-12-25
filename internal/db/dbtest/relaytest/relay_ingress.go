@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -45,15 +44,15 @@ func RunRelayIngressAtomicity(t *testing.T, store db.Storage) {
 	created := dbtest.NewRemoteEvent(t, project, &issueUID, "issue.created", "source-assistant", leaf, 300, dbtest.IssueDocument(t, issueUID, jsontext.Value(`{"uid":"`+issueUID+`","title":"Relayed source task","body":"source body","author":"source-assistant","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`)))
 	commented := dbtest.NewRemoteEvent(t, project, &issueUID, "issue.commented", "comment-assistant", leaf, 301, jsontext.Value(`{"comment_uid":"`+commentUID+`","author":"comment-assistant","teammate":"reviewer","body":"Original comment","created_at":"2026-05-23T12:01:00.000Z"}`))
 	seal := func(event db.RemoteEvent, sequence int64) db.RelayEnvelope {
-		body, err := feddb.EncodeRelaySourceEvent(event)
+		body, err := db.EncodeRelaySourceEvent(event)
 		require.NoError(t, err)
-		envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID, ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: peer, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: sequence, Stream: db.RelayStreamEvent, Path: []string{leaf, peer}, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body})
+		envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID, ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), SenderInstanceUID: peer, ReceiverInstanceUID: store.InstanceUID(), Epoch: 1, Sequence: sequence, Stream: db.RelayStreamEvent, Path: []string{leaf, peer}, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body})
 		require.NoError(t, err)
 		return envelope
 	}
 	batch := db.RelayBatch{Stream: db.RelayStreamEvent, After: 0, Envelopes: []db.RelayEnvelope{seal(created, 31), seal(commented, 40)}}
 	signer := db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}
-	writeCtx := feddb.WithRootAttribution(ctx, signer, "body-label-does-not-grant-authority")
+	writeCtx := db.WithRootAttribution(ctx, signer, "body-label-does-not-grant-authority")
 	accepted, err := store.AcceptRelayDeliveries(writeCtx, grant.Enrollment.RelayBindingUID, batch)
 	require.NoError(t, err)
 	require.Equal(t, int64(40), accepted.Through)
@@ -120,7 +119,7 @@ func RunRelayIngressAtomicity(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	failed := dbtest.NewRemoteEvent(t, project, &failedUID, "issue.created", "assistant", leaf, 302, dbtest.IssueDocument(t, failedUID, jsontext.Value(`{"uid":"`+failedUID+`","title":"Must roll back","author":"assistant","metadata":{}}`)))
 	failedBatch := db.RelayBatch{Stream: db.RelayStreamEvent, After: 40, Envelopes: []db.RelayEnvelope{seal(failed, 51)}}
-	_, err = store.AcceptRelayDeliveries(feddb.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: wrongPrivate}, "company-member"), grant.Enrollment.RelayBindingUID, failedBatch)
+	_, err = store.AcceptRelayDeliveries(db.WithRootAttribution(ctx, db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: wrongPrivate}, "company-member"), grant.Enrollment.RelayBindingUID, failedBatch)
 	require.Error(t, err)
 	_, err = store.IssueByUID(ctx, failedUID, db.IncludeDeletedYes)
 	require.ErrorIs(t, err, db.ErrNotFound)
@@ -204,9 +203,9 @@ func RunRelayIngressRejectsCrossProjectLinks(t *testing.T, store db.Storage) {
 			event := dbtest.NewRemoteEvent(t, project, &sourceUID, eventType, "relay-member", leafInstanceUID, 500, payload)
 			event.RelatedIssueUID = relatedUID
 			event.ContentHash = dbtest.RemoteEventHash(t, event)
-			body, err := feddb.EncodeRelaySourceEvent(event)
+			body, err := db.EncodeRelaySourceEvent(event)
 			require.NoError(t, err)
-			envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{
+			envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{
 				Version: db.RelayProtocolVersion, BindingUID: grant.Enrollment.RelayBindingUID,
 				ProjectUID: project.UID, AuthorityUID: store.InstanceUID(),
 				SenderInstanceUID: peerInstanceUID, ReceiverInstanceUID: store.InstanceUID(),
@@ -215,7 +214,7 @@ func RunRelayIngressRejectsCrossProjectLinks(t *testing.T, store db.Storage) {
 				SourceHash: event.ContentHash, Body: body,
 			})
 			require.NoError(t, err)
-			writeCtx := feddb.WithRootAttribution(ctx, db.RootAttributionSigner{
+			writeCtx := db.WithRootAttribution(ctx, db.RootAttributionSigner{
 				AuthorityUID: store.InstanceUID(), PrivateKey: privateKey,
 			}, "relay-member")
 			_, err = store.AcceptRelayDeliveries(writeCtx, grant.Enrollment.RelayBindingUID,
@@ -283,9 +282,9 @@ func RunRelayIngressClaimLifecycle(t *testing.T, store db.Storage) {
 		jsontext.Value(`{"uid":"`+issueUID+`","short_id":"`+strings.ToLower(issueUID[len(issueUID)-4:])+`","title":"Relayed task","body":"","author":"leaf-member","status":"open","metadata":{},"created_at":"2026-05-23T12:00:00.000Z"}`))
 	seal := func(enrollment db.FederationEnrollment, senderUID string, event db.RemoteEvent, sequence int64) db.RelayEnvelope {
 		t.Helper()
-		body, err := feddb.EncodeRelaySourceEvent(event)
+		body, err := db.EncodeRelaySourceEvent(event)
 		require.NoError(t, err)
-		envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{
+		envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{
 			Version: db.RelayProtocolVersion, BindingUID: enrollment.RelayBindingUID,
 			ProjectUID: project.UID, AuthorityUID: store.InstanceUID(),
 			SenderInstanceUID: senderUID, ReceiverInstanceUID: store.InstanceUID(),
@@ -297,7 +296,7 @@ func RunRelayIngressClaimLifecycle(t *testing.T, store db.Storage) {
 		return envelope
 	}
 	signer := db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}
-	writeCtx := feddb.WithRootAttribution(ctx, signer, "root-member")
+	writeCtx := db.WithRootAttribution(ctx, signer, "root-member")
 	accept := func(enrollment db.FederationEnrollment, senderUID string, event db.RemoteEvent, sequence, after int64) db.RelayAcceptance {
 		t.Helper()
 		accepted, err := store.AcceptRelayDeliveries(writeCtx, enrollment.RelayBindingUID, db.RelayBatch{
@@ -439,9 +438,9 @@ func runRelayIngressDuplicateClosePreservesLease(t *testing.T, store db.Storage)
 		jsontext.Value(`{"issue_uid":"`+issueUID+`","reason":"done","closed_at":"2026-05-23T12:01:00.000Z"}`))
 	seal := func(enrollment db.FederationEnrollment, senderUID string, event db.RemoteEvent, sequence int64) db.RelayEnvelope {
 		t.Helper()
-		body, err := feddb.EncodeRelaySourceEvent(event)
+		body, err := db.EncodeRelaySourceEvent(event)
 		require.NoError(t, err)
-		envelope, err := feddb.SealRelayEnvelope(db.RelayEnvelope{
+		envelope, err := db.SealRelayEnvelope(db.RelayEnvelope{
 			Version: db.RelayProtocolVersion, BindingUID: enrollment.RelayBindingUID,
 			ProjectUID: project.UID, AuthorityUID: store.InstanceUID(),
 			SenderInstanceUID: senderUID, ReceiverInstanceUID: store.InstanceUID(),
@@ -452,7 +451,7 @@ func runRelayIngressDuplicateClosePreservesLease(t *testing.T, store db.Storage)
 		require.NoError(t, err)
 		return envelope
 	}
-	writeCtx := feddb.WithRootAttribution(ctx,
+	writeCtx := db.WithRootAttribution(ctx,
 		db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: private}, "root-member")
 	accept := func(enrollment db.FederationEnrollment, senderUID string, event db.RemoteEvent, sequence, after int64) db.RelayAcceptance {
 		t.Helper()

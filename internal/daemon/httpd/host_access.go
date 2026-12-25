@@ -13,7 +13,6 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // ErrHostAccessDenied is the private adapter sentinel for a host decision that
@@ -469,7 +468,7 @@ func InternalAPIError(err error) error {
 // RootSigningKeyAPIError keeps the project and recovery command when a write
 // needs a root receipt this daemon cannot sign. It returns nil otherwise.
 func RootSigningKeyAPIError(err error) error {
-	keyErr, ok := errors.AsType[*feddb.RootSigningKeyError](err)
+	keyErr, ok := errors.AsType[*db.RootSigningKeyError](err)
 	if !ok {
 		return nil
 	}

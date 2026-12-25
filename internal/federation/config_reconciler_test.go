@@ -24,7 +24,6 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/uid"
@@ -869,7 +868,7 @@ func TestReconcileMappingAdoptsRetainedProject(t *testing.T) {
 			require.NoError(t, err)
 			_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: project.ID, Actor: "worker", Force: true})
 			require.NoError(t, err)
-			_, err = store.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES(?, '1')`, feddb.FederationRetainedProjectPrefix+hubProjectUID)
+			_, err = store.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES(?, '1')`, db.FederationRetainedProjectPrefix+hubProjectUID)
 			require.NoError(t, err)
 			if tc.restored {
 				_, _, _, err = store.RestoreProject(ctx, project.ID, "worker")
@@ -901,7 +900,7 @@ func TestReconcileMappingRejectsRetainedProjectCollisions(t *testing.T) {
 			_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: project.ID, Actor: "worker"})
 			require.NoError(t, err)
 			if tc.retained {
-				_, err = store.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES(?, '1')`, feddb.FederationRetainedProjectPrefix+hubProjectUID)
+				_, err = store.ExecContext(ctx, `INSERT INTO meta(key, value) VALUES(?, '1')`, db.FederationRetainedProjectPrefix+hubProjectUID)
 				require.NoError(t, err)
 			}
 			if tc.collision {
@@ -3297,7 +3296,7 @@ func TestReconcileMappingSessionAdoptionMissingFeatureReturnsBindingConflict(t *
 
 	hubServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set(feddb.EventFeaturesHeader, db.CronEventFeature)
+		w.Header().Set(db.EventFeaturesHeader, db.CronEventFeature)
 		_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, hubProjectUID)
 	}))
 	t.Cleanup(hubServer.Close)
@@ -3312,5 +3311,5 @@ func TestReconcileMappingSessionAdoptionMissingFeatureReturnsBindingConflict(t *
 	)
 	require.ErrorIs(t, err, federation.ErrBindingConflict)
 	require.NotErrorIs(t, err, federation.ErrLocalStorage)
-	require.Contains(t, err.Error(), feddb.CronRunSessionsEventFeature)
+	require.Contains(t, err.Error(), db.CronRunSessionsEventFeature)
 }

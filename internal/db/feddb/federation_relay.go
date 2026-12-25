@@ -41,18 +41,6 @@ func ValidRelayReceiptSourceUID(sourceUID string, receipt db.AttributionReceipt)
 	return err == nil && sourceUID == revisionUID
 }
 
-// SealRelayEnvelope computes the immutable hop commitment.
-func SealRelayEnvelope(envelope db.RelayEnvelope) (db.RelayEnvelope, error) {
-	digest, err := db.RelayEnvelopeDigest(envelope)
-	if err != nil {
-		return db.RelayEnvelope{}, fmt.Errorf("%w: %v", db.ErrFederationIngestValidation, err)
-	}
-	envelope.Body = slices.Clone(envelope.Body)
-	envelope.Path = slices.Clone(envelope.Path)
-	envelope.Digest = digest
-	return envelope, nil
-}
-
 // RelayProjectLookupError classifies a failed project row read inside a relay
 // transaction. Only a missing or deleted project is a denial; a lock wait,
 // serialization failure or cancelled context keeps its cause so the relay

@@ -14,7 +14,6 @@ import (
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federation"
 )
 
@@ -53,7 +52,7 @@ func TestArgvCompatPushRetainsStoredCursor(t *testing.T) {
 					_, _ = fmt.Fprintf(w, `{"accepted":2,"push_cursor_event_id":%d}`, event.ID)
 					return
 				}
-				w.Header().Set(feddb.EventFeaturesHeader, db.CronEventFeature)
+				w.Header().Set(db.EventFeaturesHeader, db.CronEventFeature)
 				_, _ = fmt.Fprintf(w, `{"project_id":1,"project_uid":%q,"replay_horizon_event_id":1,"baseline_through_event_id":1}`, project.UID)
 			}))
 			t.Cleanup(server.Close)

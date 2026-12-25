@@ -17,7 +17,6 @@ import (
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -145,7 +144,7 @@ func TestFederationMoveSourceHostAuthority(t *testing.T) {
 				request["move_source_tokens"] = map[string]string{source.UID: proof}
 			}
 			headers := daemontest.Bearer(targetGrant.Token)
-			headers[feddb.EventFeaturesHeader] = feddb.SupportedEventFeatures
+			headers[db.EventFeaturesHeader] = db.SupportedEventFeatures
 			response, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ProjectPath(target.ID)+"/federation/events:ingest", request, headers)
 			require.Equalf(t, tc.status, response.StatusCode, "%s", raw)
 			if tc.mode != "missing-proof" && tc.mode != "invalid-proof" && !strings.HasPrefix(tc.mode, "proof-") {

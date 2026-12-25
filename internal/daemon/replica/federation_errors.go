@@ -7,7 +7,6 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 var errFederationReplicaSigningRequired = errors.New("hub requires signed federation requests")
@@ -122,7 +121,7 @@ func FederationError(err error) error {
 	if errors.Is(err, db.ErrIssueSyncFederationBinding) {
 		return httpd.IssueSyncFederationConflict()
 	}
-	if errors.Is(err, feddb.ErrFederationNotEnabled) {
+	if errors.Is(err, db.ErrFederationNotEnabled) {
 		return api.NewError(http.StatusConflict, "federation_not_enabled", err.Error(), "", nil)
 	}
 	return httpd.InternalAPIError(err)
@@ -131,7 +130,7 @@ func FederationError(err error) error {
 // FederationFeatureError maps a federation failure to an API error, with
 // advice for hub restores and peers that need an upgrade.
 func FederationFeatureError(err error) error {
-	if errors.Is(err, feddb.ErrFederationCursorAhead) {
+	if errors.Is(err, db.ErrFederationCursorAhead) {
 		return api.NewError(http.StatusConflict, "federation_cursor_ahead", err.Error(), "If the administrator restored a backup, run `kata federation leave <project>` on this computer. Get a fresh `kata federation join` command from the hub administrator and run it without `--adopt-existing`. Changes the backup lost stay on this computer and aren't sent back. If the administrator is rebuilding the hub's local project copy, wait for its next successful sync, then retry. Ask the administrator which operation ran if you're unsure. Restore guide: https://katatracker.com/docs/operations/backup-restore/", nil)
 	}
 	if errors.Is(err, db.ErrUnsupportedEventFeatures) {

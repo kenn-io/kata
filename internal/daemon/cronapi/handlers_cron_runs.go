@@ -14,7 +14,6 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func cronRunAPIError(ctx context.Context, cfg httpd.Config, err error, projectID int64, id string) error {
@@ -40,10 +39,10 @@ func registerCronRunHandlers(h huma.API, cfg httpd.Config) {
 		if err != nil {
 			return nil, err
 		}
-		out := &api.CronCapabilitiesResponse{EventFeatures: feddb.SupportedEventFeatures}
+		out := &api.CronCapabilitiesResponse{EventFeatures: db.SupportedEventFeatures}
 		out.Body.ProjectUID = project.UID
 		out.Body.ProjectRevision = project.Revision
-		out.Body.EventFeatures = []string{feddb.CronRunSummaryV2Feature, db.CronEventFeature, feddb.CronRunSkippedEventFeature, feddb.CronRunSessionsEventFeature, feddb.CronWorkflowArgvEventFeature}
+		out.Body.EventFeatures = []string{db.CronRunSummaryV2Feature, db.CronEventFeature, db.CronRunSkippedEventFeature, db.CronRunSessionsEventFeature, db.CronWorkflowArgvEventFeature}
 		out.Body.Usage = &api.CronUsageSource{Source: "none"}
 		if cfg.AgentsView != nil && cfg.AgentsView.Enabled() {
 			out.Body.Usage.Source = "agentsview"

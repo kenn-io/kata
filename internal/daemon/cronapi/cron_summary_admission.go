@@ -13,7 +13,6 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -77,9 +76,9 @@ func cronHubAdvertisesSummary(ctx context.Context, client *http.Client, origin s
 	if err != nil {
 		return false
 	}
-	features := feddb.SupportedEventFeatures
+	features := db.SupportedEventFeatures
 	result, _ := apiClient.GetFederationProjectMetadataWithResponse(ctx, &generated.GetFederationProjectMetadataRequestOptions{PathParams: &generated.GetFederationProjectMetadataPath{ProjectID: hubProjectID}, Header: &generated.GetFederationProjectMetadataHeaders{XKataEventFeatures: &features}})
 	return result != nil && result.StatusCode >= 200 && result.StatusCode < 300 && len(result.Body) <= federationsigning.MaxBodyBytes &&
 		json.Unmarshal(result.Body, new(jsontext.Value)) == nil &&
-		feddb.RequireEventFeatures(result.HTTPResponse.Header.Get(feddb.EventFeaturesHeader), feddb.CronRunSummaryV2Feature) == nil
+		db.RequireEventFeatures(result.HTTPResponse.Header.Get(db.EventFeaturesHeader), db.CronRunSummaryV2Feature) == nil
 }

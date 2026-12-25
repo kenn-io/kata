@@ -301,7 +301,7 @@ func validateFederationIngestAdoptionBaselineBoundary(
 	var physicalMS, counter int64
 	err := tx.QueryRowContext(ctx, `SELECT hlc_physical_ms,hlc_counter FROM events
 WHERE project_id=$1 AND origin_instance_uid=$2
-  AND type IN ('project.metadata_updated',`+feddb.FederationSnapshotEventTypesSQL()+`)
+  AND type IN ('project.metadata_updated',`+db.FederationSnapshotEventTypesSQL()+`)
 ORDER BY id ASC LIMIT 1`, projectID, spokeInstanceUID).Scan(&physicalMS, &counter)
 	if errors.Is(err, sql.ErrNoRows) {
 		// Earlier chunks held only issues this project already had, so the

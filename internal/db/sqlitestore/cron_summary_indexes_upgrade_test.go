@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -74,9 +73,9 @@ func TestCronSummaryIndexesUpgradeVersion59InPlace(t *testing.T) {
 	require.Equal(t, fresh, definitions(d), "migrated and fresh schemas must agree")
 	for project, want := range map[db.Project]string{
 		legacy:     db.CronEventFeature,
-		structured: feddb.MergeEventFeatures(feddb.CronRunSummaryV2Feature, db.CronEventFeature),
+		structured: db.MergeEventFeatures(db.CronRunSummaryV2Feature, db.CronEventFeature),
 	} {
-		features, err := feddb.ProjectRequiredEventFeatures(ctx, d, project.UID, false)
+		features, err := db.ProjectRequiredEventFeatures(ctx, d, project.UID, false)
 		require.NoError(t, err)
 		require.Equal(t, want, features, project.Name)
 	}

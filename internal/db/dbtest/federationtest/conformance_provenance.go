@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
-	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // RunRelayAttribution exercises relay attribution on the supplied native store.
@@ -20,7 +19,7 @@ import (
 func RunRelayAttribution(t *testing.T, store db.Storage) {
 	t.Helper()
 	ctx := t.Context()
-	provenance, ok := store.(feddb.AttributionStorage)
+	provenance, ok := store.(db.AttributionStorage)
 	require.True(t, ok, "native storage must persist root provenance")
 	project, err := store.CreateProject(ctx, "shared-project")
 	require.NoError(t, err)
@@ -153,7 +152,7 @@ func RunUpstreamAttribution(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	pin := db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: "00000000000000000000000001", KeyID: db.RootPublicKeyID(public), PublicKey: public}
 	require.NoError(t, store.PinRootAuthority(ctx, pin))
-	proof, err := feddb.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: project.UID, AuthorityUID: pin.AuthorityUID, KeyID: pin.KeyID, EventUID: event.UID, ContentHash: event.ContentHash, AccountableActor: "company-member", SourceActor: event.Actor, IngressInstanceUID: "00000000000000000000000002", AcceptedAt: time.Now().UTC(), ResetEpoch: 1, Sequence: 1}, private)
+	proof, err := db.SignRootReceipt(db.AttributionReceipt{Version: 1, ProjectUID: project.UID, AuthorityUID: pin.AuthorityUID, KeyID: pin.KeyID, EventUID: event.UID, ContentHash: event.ContentHash, AccountableActor: "company-member", SourceActor: event.Actor, IngressInstanceUID: "00000000000000000000000002", AcceptedAt: time.Now().UTC(), ResetEpoch: 1, Sequence: 1}, private)
 	require.NoError(t, err)
 	ui, ok := store.(db.UIStore)
 	require.True(t, ok)
@@ -186,7 +185,7 @@ func RunUpstreamAttribution(t *testing.T, store db.Storage) {
 	assert.Equal(t, proof, creator)
 	altered := proof
 	altered.AccountableActor = "personal-member"
-	altered, err = feddb.SignRootReceipt(altered, private)
+	altered, err = db.SignRootReceipt(altered, private)
 	require.NoError(t, err)
 	require.Error(t, store.ApplyUpstreamAttribution(ctx, pin, altered), "even another valid proof cannot overwrite accepted attribution")
 	forgedPin := pin
