@@ -185,6 +185,32 @@ func TestBriefAllScopeUsesDirectAndGraphLookups(t *testing.T) {
 	deletedEntry := byRef[source.Name+"#"+deleted.ShortID]
 	require.Equal(t, "unavailable", deletedEntry["status"])
 	require.NotContains(t, deletedEntry, "title")
+
+	// Two brief links to the same peer UID: switch to one /graph request and return both entries.
+	samePeerIssue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "same peer host", Author: "worker"})
+	require.NoError(t, err)
+	_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: related.ID, ToIssueID: samePeerIssue.ID, Type: "blocks", Author: "worker"})
+	require.NoError(t, err)
+	_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: related.ID, ToIssueID: samePeerIssue.ID, Type: "related", Author: "worker"})
+	require.NoError(t, err)
+	samePeerGraphPath := fmt.Sprintf("GET /api/v1/projects/%d/issues/%s/graph?depth=1", source.ID, samePeerIssue.UID)
+	takeRequests(wrapped)
+	packet = callWorkflowTool(t, session, "kata_brief", map[string]any{"ref": source.Name + "#" + samePeerIssue.ShortID})
+	assertGraphRequests(t, takeRequests(wrapped), samePeerGraphPath, 1)
+	issues = packet["context"].(map[string]any)["issues"].([]any)
+	require.Len(t, issues, 2)
+	byKind := map[string]map[string]any{}
+	for _, item := range issues {
+		entry := item.(map[string]any)
+		byKind[entry["kind"].(string)] = entry
+	}
+	for _, kind := range []string{"blocked-by", "related"} {
+		entry := byKind[kind]
+		require.NotNil(t, entry, "missing %s entry in %v", kind, issues)
+		require.Equal(t, source.Name+"#"+related.ShortID, entry["ref"])
+		require.Equal(t, "related spec", entry["title"])
+		require.Equal(t, "open", entry["status"])
+	}
 }
 
 func takeRequests(wrapped *mcpMoveBeforeWriteStore) []string {

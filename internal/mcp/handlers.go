@@ -524,15 +524,14 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, output *Br
 	var graphNodes map[string]generated.ReachableGraphNode
 	needGraph := len(response.Links) > 0 && h.options.Scope.Mode() != ScopeAll
 	if !needGraph && output != nil {
-		firstPeerUID := ""
+		briefLinks := 0
 		for _, link := range response.Links {
-			peer, kind := linkPeerAndType(response.Issue.UID, link)
+			_, kind := linkPeerAndType(response.Issue.UID, link)
 			if !brief.IncludesLinkKind(strings.ReplaceAll(kind, "_", "-")) {
 				continue
 			}
-			if firstPeerUID == "" {
-				firstPeerUID = peer.UID
-			} else if peer.UID != firstPeerUID {
+			briefLinks++
+			if briefLinks > 1 {
 				needGraph = true
 				break
 			}
