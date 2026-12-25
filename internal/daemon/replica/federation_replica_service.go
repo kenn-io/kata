@@ -1248,15 +1248,26 @@ func preflightFederationAdoption(ctx context.Context, store db.Storage, credenti
 		if err != nil {
 			return "", nil, db.FinishTransactionRollback(ctx, err, tx.Rollback())
 		}
+		required, err = db.AdoptionCloseFeatures(ctx, tx, project.ID)
+		if err != nil {
+			return "", nil, db.FinishTransactionRollback(ctx, err, tx.Rollback())
+		}
+		hasMappings, err := db.HasAdoptionMappings(ctx, tx, project.ID)
+		if err != nil {
+			return "", nil, db.FinishTransactionRollback(ctx, err, tx.Rollback())
+		}
+		if hasMappings {
+			required += "," + db.AdoptionMappingsFeature
+		}
 		if err = tx.Commit(); err != nil {
 			return "", nil, err
 		}
-		if db.RequireAdoptionEventFeatures("", baseline) == nil {
+		if required == "" && db.RequireAdoptionEventFeatures("", baseline) == nil {
 			return "", nil, nil
 		}
 		if p.Relay != nil {
 			return "", nil, NewFederationReplicaError(ErrFederationReplicaBindingConflict,
-				"adoption baseline contains session evidence or argv workflows and cannot be adopted through a relay",
+				"adoption baseline contains sync mappings, session evidence, or argv workflows and cannot be adopted through a relay",
 				"adopt the project through a compatible direct hub")
 		}
 	}

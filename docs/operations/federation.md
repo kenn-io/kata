@@ -794,22 +794,32 @@ reset checkpoint; a later turn does.
 
 ### Refused and unavailable hubs
 
-In Kata 0.24.0 and later, the runner backs off a project whose hub keeps
-turning it away, so a spoke with many projects stops sending the hub a request
-for each one on every interval and every local write:
+In Kata 0.24.0 and later, a project whose hub turns it away or doesn't answer
+waits before it tries again:
 
 | Hub response | First wait | Longest wait | Retries at once when |
 | --- | --- | --- | --- |
 | `401` or `403`, the credential was refused | 1 minute | 15 minutes | the credential, binding, or enabled state changes, or another sync of the project succeeds |
-| `429`, `500`, `502`, `503`, `504`, or no answer, the hub is throttling or unavailable | the sync interval | 5 minutes, or longer when the hub sends `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
+| `502` or a refused or reset connection | the sync interval | the sync interval, or longer when the hub sends `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
+| `429`, `500`, `503`, `504`, a timeout, or any other missing answer | the sync interval | 5 minutes, or longer when the hub sends `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
 
-Each per-project wait doubles after a failure of the same kind, and Kata
-subtracts up to a quarter at random so spokes spread out their retries. A
-`Retry-After` hint, in seconds or as an HTTP date, sets the shortest wait and is
-capped at one hour. When a turn gets several hints, the longest one counts, even
-when a refusal in the same turn sets the reason. A success clears the
-schedule. A wait never shortens the sync interval, and a wake from a local write
-does not bring a waiting project forward. A refused move of one pushed issue,
+After a refused or reset connection, or a `502` without `Retry-After`, every
+scheduled pass tries again, so sync resumes within about one interval of the
+hub's return. With 50 projects and the default 30-second interval, that's up to
+about 6,000 tries an hour while the hub is down.
+
+Other waits double after each failure of the same kind, minus up to a quarter
+at random so spokes spread out their retries. A frozen hub causes
+these waits, whether the try times out or a gateway in front of the hub answers
+`504`. Projects sync one at a time, so each try that times out holds up the rest
+for a full request timeout (60 seconds by default). After a long freeze, a
+project can take up to 5 minutes to try again.
+
+A `Retry-After` hint, in seconds or as an HTTP date, sets the shortest wait and
+is capped at one hour. When a turn gets several hints, the longest one counts,
+even when a refusal in the same turn sets the reason. A success clears the
+schedule. No wait is set shorter than the sync interval, and a local write does
+not bring a waiting project forward. A refused move of one pushed issue,
 `403 federation_project_not_enrolled`, does not count as a refused credential.
 
 Queued lease requests retry at most once every 15 minutes after a credential
@@ -2160,10 +2170,28 @@ with the hub selector.
 
 Adoption preserves the current state of your local issues, including closed and
 soft-deleted issues, comments, labels, metadata, priority, owner, and links. It
-does not preserve the old local event history. Instead, Kata removes those
-pre-adoption local events, queues fresh snapshots for the hub with each issue's
-links embedded in the snapshot payloads, and reports how many snapshots it
-queued.
+also keeps each issue's closing records: the message, evidence, who closed it,
+and when. They stay on the spoke, including after it leaves and rejoins, and the
+hub receives them when the project syncs. If someone later purges an issue on the
+hub, the resulting [reset](#purge-and-reset) deletes the project's closing
+records from the spoke, including those of other issues. Servers connected to
+that hub as relays do not receive the restored old closing records live.
+
+Kata removes the rest of the old local event history, queues fresh snapshots for
+the hub with each issue's links embedded in the snapshot payloads, and reports
+how many snapshots it queued.
+
+If the project has closing records and the hub is too old to store them, Kata
+refuses the join before anything changes. Upgrade the hub, then join again.
+
+Before you join, upgrade Kata for teammates already on the hub project.
+Otherwise, their `issue.closed` hooks fire once for each of your old closes.
+
+`kata projects rewrite-author` does not rewrite who closed an issue, so the
+original names in closing records reach the hub.
+
+If the project has synced issues, upgrade the hub and join it directly, not through a relay.
+See [GitHub sync](github-sync.md) for the steps.
 
 The hub stores a cross-project link event even when its peer issue has not
 arrived yet, and materializes the edge after both endpoint projects reach the
@@ -2192,7 +2220,7 @@ comments so they do not delay unrelated writes by rewriting the same rows.
 > in-place history merge. If you need the old local event timeline for audit or
 > rollback context, run `kata --project <project> export --output <path>.jsonl`
 > before `kata federation join --adopt-existing`. kata does not currently keep
-> a separate in-product archive of pre-adoption events.
+> a separate in-product archive of the events it removes.
 
 After adoption, the issues become ordinary federated spoke issues. You can keep
 editing them locally, and acquire a hub lease only when you want exclusive

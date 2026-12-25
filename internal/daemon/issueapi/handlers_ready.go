@@ -12,6 +12,9 @@ import (
 
 func registerReadyHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
+		OperationID: "claimNextReadyIssue", Method: "POST", Path: "/api/v1/projects/{project_id}/ready/actions/claim",
+	}, claimNextReadyIssueHandler(cfg))
+	huma.Register(humaAPI, huma.Operation{
 		OperationID: "readyIssues",
 		Method:      "GET",
 		Path:        "/api/v1/projects/{project_id}/ready",

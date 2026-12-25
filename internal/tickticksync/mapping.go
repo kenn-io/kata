@@ -119,15 +119,10 @@ func buildImportBatchWithLimit(c Config, data ProjectData, old Checkpoint, at ti
 			v.FirstSeen = taskAt
 		}
 		advance := !exists || v.Hash != contentHash
-		statusOnly := false
-		// One-way sends the current status every run. The store ignores a repeat of
-		// the recorded observation, so local changes stay until TickTick changes,
-		// even when another mode already saved this status in the checkpoint.
-		if c.StatusSync == "one-way" {
-			statusOnly = !advance
-			rawStatus := taskStatusRaw(task)
-			batch.ImportStatusObservations["task:"+task.ID] = db.IssueStatusObservation{Raw: &rawStatus, Version: taskAt}
-		}
+		statusOnly := c.StatusSync == "one-way" && !advance
+		// Only the content transaction can advance the imported occurrence.
+		rawStatus := taskStatusRaw(task, occurrenceDate(task))
+		batch.ImportStatusObservations["task:"+task.ID] = db.IssueStatusObservation{Raw: &rawStatus, Version: taskAt}
 		v.Hash, v.Status, v.CompletedTime = contentHash, *task.Status, task.CompletedTime
 		v.PendingRecovery = false
 		if advance {
@@ -214,14 +209,30 @@ func buildImportBatchWithLimit(c Config, data ProjectData, old Checkpoint, at ti
 	return batch, cp, nil
 }
 
-// taskStatusRaw is the observed_status value for one TickTick status. Both the
-// one-way import and the two-way status pass record it, so a retry of the same
-// observation is idempotent while a new completion time is a new observation.
-func taskStatusRaw(task Task) string {
-	if task.CompletedTime == "" {
-		return strconv.Itoa(*task.Status)
+func occurrenceDate(task Task) string {
+	if task.RepeatFlag == "" {
+		return ""
 	}
-	return strconv.Itoa(*task.Status) + "@" + task.CompletedTime
+	date := task.DueDate
+	if date == "" {
+		date = task.StartDate
+	}
+	due, err := time.Parse("2006-01-02T15:04:05-0700", date)
+	if err != nil {
+		return ""
+	}
+	return due.UTC().Format(time.RFC3339Nano)
+}
+
+func taskStatusRaw(task Task, importedDate string) string {
+	raw := strconv.Itoa(*task.Status)
+	if task.CompletedTime != "" {
+		raw += "@" + task.CompletedTime
+	}
+	if importedDate != "" {
+		raw += "#" + importedDate
+	}
+	return raw
 }
 
 // taskContentHash covers imported content only. Status, completion time, and

@@ -43,34 +43,10 @@ func newRepeatedImportHub(t *testing.T, source db.Storage, backend Backend) repe
 	comment, _, err := source.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "alice", Body: "first"})
 	require.NoError(t, err)
 
-	hub := backend.Open(t)
-	t.Cleanup(func() { require.NoError(t, hub.Close()) })
-	target, err := hub.CreateProject(ctx, "hub-project")
-	require.NoError(t, err)
-	_, err = hub.EnableProjectFederation(ctx, target.ID, "operator")
-	require.NoError(t, err)
-	enrollment, err := hub.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{
-		SpokeInstanceUID: source.InstanceUID(), ProjectID: &target.ID, Actor: "operator",
-		Capabilities: "pull,push", AllowAdoptionSnapshotAuthors: true,
-	})
-	require.NoError(t, err)
-	adopted, err := source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{
-		ProjectID: project.ID, HubURL: "https://daemon.example", HubProjectID: target.ID,
-		HubProjectUID: target.UID, Actor: "operator",
-	})
-	require.NoError(t, err)
-	events, err := source.PendingFederationPushEvents(ctx, project.ID, source.InstanceUID(), adopted.Binding.PushCursorEventID, 100)
-	require.NoError(t, err)
-	batch := make([]db.RemoteEvent, 0, len(events))
-	for _, event := range events {
-		batch = append(batch, PortableNativeEvent(event))
-	}
-	result, err := pushRepeatedImportBaseline(t, hub, target.ID, enrollment.Enrollment.ID, source.InstanceUID(), batch)
-	require.NoError(t, err)
-	require.Equal(t, len(events), result.Accepted)
+	hub, target, enrollment, events := adoptionHelpers(backend).Push(t, source, project)
 	return repeatedImportHub{
 		hub: hub, target: target, first: events, firstUID: source.InstanceUID(),
-		firstID: enrollment.Enrollment.ID, issueUID: issue.UID, otherUID: other.UID,
+		firstID: enrollment, issueUID: issue.UID, otherUID: other.UID,
 		commentAt: comment.CreatedAt,
 	}
 }
@@ -298,7 +274,10 @@ func checkFederationRepeatedImport(t *testing.T, source db.Storage, backend Back
 	require.Equal(t, issue.Revision, again.Revision)
 
 	// An older copy must not overwrite the newer hub state.
-	olderOrigin, olderEnrollment, older := h.repeatedImportCopy(t, h.target, func(_ string, payload map[string]any) {
+	olderOrigin, olderEnrollment, older := h.repeatedImportCopy(t, h.target, func(issueUID string, payload map[string]any) {
+		if issueUID == h.issueUID {
+			payload["import_mappings"] = []any{map[string]any{"source": "github:R", "external_id": "I1"}}
+		}
 		repeatedImportShiftUpdatedAt(t, payload, -time.Hour)
 		payload["title"] = "Stale copy"
 		payload["labels"] = []string{"ancient"}
@@ -312,6 +291,9 @@ func checkFederationRepeatedImport(t *testing.T, source db.Storage, backend Back
 	result, err = pushRepeatedImportBaseline(t, hub, h.target.ID, olderEnrollment, olderOrigin, older)
 	require.NoError(t, err, "an older copy is accepted and skipped")
 	require.Len(t, result.SupersededEventUIDs, len(older))
+	mapped, err := hub.ImportMappingBySource(ctx, h.target.ID, "github:R", "issue", "I1")
+	require.NoError(t, err)
+	require.Equal(t, &issue.ID, mapped.IssueID)
 	afterStale, err := hub.MaxEventID(ctx)
 	require.NoError(t, err)
 	require.Equal(t, lastEvent, afterStale, "an older copy writes no event")

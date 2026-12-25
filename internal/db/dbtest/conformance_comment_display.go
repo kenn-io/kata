@@ -47,7 +47,7 @@ func checkCommentDisplay(t *testing.T, store db.Storage) error {
 	}
 	require.NotZero(t, snapshotID)
 	cursor := snapshotID - 1
-	oldFeatures := strings.TrimSuffix(db.SupportedEventFeatures, ","+db.CommentDisplayEventFeature)
+	oldFeatures := strings.ReplaceAll(db.SupportedEventFeatures, ","+db.CommentDisplayEventFeature, "")
 	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: cursor, Limit: 1, Features: oldFeatures})
 	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
 	page, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: cursor, Limit: 1, Features: db.SupportedEventFeatures})

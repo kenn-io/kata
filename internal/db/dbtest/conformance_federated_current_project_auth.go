@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/adoption"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -440,6 +441,12 @@ func checkFederatedPartialNotEnrolledIngest(t *testing.T, store db.Storage) erro
 	require.True(t, ok)
 	require.NotNil(t, notEnrolled)
 	require.Equal(t, moved.UID, notEnrolled.IssueUID)
+
+	// Close history must fail the whole upload even when partial acceptance is requested.
+	snapshot := NewRemoteEvent(t, source, &moved.UID, "issue.close_history", "worker", origin, at+4, adoption.HistoryPayload(t, "worker", at, `{"reason":"done"}`))
+	params.Events = []db.FederationIngestEvent{{SourceEventID: 22, Event: snapshot}}
+	_, err = store.IngestFederationEvents(ctx, params)
+	require.ErrorAs(t, err, &notEnrolled)
 
 	// In-batch duplicate of a refused event is refused (not counted as duplicate).
 	okAfterDup := NewRemoteEvent(t, source, &stayingA.UID, "issue.updated", "worker", origin, at+5, jsontext.Value(`{"title":"After dup"}`))

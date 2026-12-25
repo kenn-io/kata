@@ -85,10 +85,10 @@ func DeriveProjectName(ctx context.Context, d DiscoveredPaths) (string, error) {
 			}
 			return lastSegment(id), nil
 		}
-		return filepath.Base(d.GitRoot), nil
+		return printablePathComponent(filepath.Base(d.GitRoot)), nil
 	}
 	if d.WorkspaceRoot != "" {
-		return filepath.Base(d.WorkspaceRoot), nil
+		return printablePathComponent(filepath.Base(d.WorkspaceRoot)), nil
 	}
 	return "", ErrNoNameSource
 }
@@ -305,7 +305,7 @@ func NormalizeRemoteURL(raw string) (string, error) {
 	return result, nil
 }
 
-var identityCharsetRE = lazyre.New(`^[\p{L}\p{M}\p{Nd}._:/~\-]+$`)
+var identityCharsetRE = lazyre.New(`^[\p{L}\p{M}\p{Nd}._:/~&()\-]+$`)
 
 // ValidateIdentity enforces the spec §2.4 charset and forbids whitespace and
 // embedded URL credentials.

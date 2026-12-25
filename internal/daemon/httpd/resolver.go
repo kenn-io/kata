@@ -33,7 +33,7 @@ func ResolveIssueRef(ctx context.Context, store db.Storage, projectID int64, ref
 	if parsed.ULID != "" {
 		issue, err := store.IssueByUID(ctx, parsed.ULID, include)
 		if errors.Is(err, db.ErrNotFound) {
-			return db.Issue{}, api.NewError(404, "issue_not_found", "issue not found", "", nil)
+			return db.Issue{}, issueRefNotFound(ctx, store, projectID, ref)
 		}
 		if err != nil {
 			return db.Issue{}, InternalAPIError(err)
@@ -41,13 +41,13 @@ func ResolveIssueRef(ctx context.Context, store db.Storage, projectID int64, ref
 		if issue.ProjectID != projectID {
 			historical, err := store.IssueByShortID(ctx, projectID, parsed.ULID, include)
 			if errors.Is(err, db.ErrNotFound) {
-				return db.Issue{}, api.NewError(404, "issue_not_found", "issue not found", "", nil)
+				return db.Issue{}, issueRefNotFound(ctx, store, projectID, ref)
 			}
 			if err != nil {
 				return db.Issue{}, InternalAPIError(err)
 			}
 			if historical.UID != issue.UID {
-				return db.Issue{}, api.NewError(404, "issue_not_found", "issue not found", "", nil)
+				return db.Issue{}, issueRefNotFound(ctx, store, projectID, ref)
 			}
 		}
 		return issue, nil
@@ -66,7 +66,7 @@ func ResolveIssueRef(ctx context.Context, store db.Storage, projectID int64, ref
 	}
 	issue, err := store.IssueByShortID(ctx, projectID, parsed.ShortID, include)
 	if errors.Is(err, db.ErrNotFound) {
-		return db.Issue{}, api.NewError(404, "issue_not_found", "issue not found", "", nil)
+		return db.Issue{}, issueRefNotFound(ctx, store, projectID, ref)
 	}
 	if err != nil {
 		return db.Issue{}, InternalAPIError(err)
@@ -107,16 +107,26 @@ func QualifiedID(projectName, shortID string) string {
 	return projectName + "#" + shortID
 }
 
+func issueRefNotFound(ctx context.Context, store db.Storage, projectID int64, ref string) error {
+	project, err := store.ProjectByID(ctx, projectID)
+	if err != nil || !CanSeeProject(ctx, project) {
+		return api.NewError(404, "issue_not_found", "issue not found", "", nil)
+	}
+	const hint = "Use project#id to target another project."
+	return api.NewError(404, "issue_not_found", fmt.Sprintf("issue %s not found in project %s", ref, project.Name), hint, nil)
+}
+
 // ResolveLinkTargetRef resolves a link-target ref. Unlike ResolveIssueRef
 // (the URL-subject resolver, which scopes every ref form to the URL project
 // as an anti-fishing guard), link targets may live in any project: a bare
 // short_id resolves in the subject issue's project, a qualified
-// "project#short_id" in the named project, and a 26-char ULID globally. A
+// "project#short_id" in the named project, and a 26-char ULID globally.
 // Standalone misses use issue_not_found. Mounted misses use the same generic
 // not_found response as an access denial so target state is not an oracle.
 func ResolveLinkTargetRef(ctx context.Context, store db.Storage, subjectProjectID int64, ref string, include db.IncludeDeleted) (db.Issue, error) {
 	notFound := api.NewError(404, "issue_not_found", "issue not found", "", nil)
-	if _, mounted := ctx.Value(HostAccessStateContextKey{}).(*HostAccessState); mounted {
+	_, mounted := ctx.Value(HostAccessStateContextKey{}).(*HostAccessState)
+	if mounted {
 		notFound = api.NewError(404, "not_found", "resource not found", "", nil)
 	}
 	parsed, err := shortid.Parse(ref)
@@ -148,7 +158,10 @@ func ResolveLinkTargetRef(ctx context.Context, store db.Storage, subjectProjectI
 	}
 	issue, err := store.IssueByShortID(ctx, projectID, parsed.ShortID, include)
 	if errors.Is(err, db.ErrNotFound) {
-		return db.Issue{}, notFound
+		if mounted {
+			return db.Issue{}, notFound
+		}
+		return db.Issue{}, issueRefNotFound(ctx, store, projectID, ref)
 	}
 	if err != nil {
 		return db.Issue{}, InternalAPIError(err)

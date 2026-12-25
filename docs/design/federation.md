@@ -151,8 +151,9 @@ An account token cannot mint a legacy enrollment that would outlive its authorit
 [the direct-spoke setup](../operations/federation.md#hub-setup).
 
 Adopting an existing project is a current-state cutover, not a history merge. It preserves
-current issues, comments, labels and links through fresh snapshot events and replaces the
-pre-adoption event timeline. A direct-spoke enrollment's historical-author permission spans the
+current issues, comments, labels and links through fresh snapshot events that replace the
+pre-adoption event timeline, except for closing records. Those stay on the spoke and are sent
+to the hub on sync. A direct-spoke enrollment's historical-author permission spans the
 entire initial baseline, including retries, and is consumed only after its terminal chunk
 commits. Negotiated relay adoption accepts links within the same group and root authority. Export the old timeline before
 adoption when it is needed for audit. The
