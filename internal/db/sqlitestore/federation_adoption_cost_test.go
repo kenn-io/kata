@@ -11,7 +11,7 @@ import (
 	"go.kenn.io/kata/internal/db/dbtest"
 )
 
-func seedFederationAdoptionSiblings(t testing.TB, siblingCount, eventsPerSibling int) (*Store, db.Project, []int64) {
+func seedFederationAdoptionSiblings(t testing.TB, siblingCount, eventsPerSibling, noiseEvents int) (*Store, db.Project, []int64) {
 	t.Helper()
 	d, err := Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
 	require.NoError(t, err)
@@ -58,7 +58,7 @@ SELECT printf('01J%023d',x),printf('%08d',x),$1,'local noise issue','tester' FRO
 INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
 SELECT printf('01N%023d',x),$2,$3,$4,printf('01J%023d',1+(x%10)),'issue.updated','tester',
 json_object('issue_uid',printf('01J%023d',1+(x%10)),'title','local noise'),x+900000,0,$5 FROM n`,
-		1000, d.InstanceUID(), noise.ID, noise.Name, strings.Repeat("b", 64))
+		noiseEvents, d.InstanceUID(), noise.ID, noise.Name, strings.Repeat("b", 64))
 	require.NoError(t, err)
 
 	local, err := d.CreateProject(ctx, "adopting-project")
@@ -75,29 +75,36 @@ json_object('issue_uid',printf('01J%023d',1+(x%10)),'title','local noise'),x+900
 	return d, local, groupIDs
 }
 
+// The check reads each project's moves through an index. Events that are not
+// moves must not add to its cost.
 func TestFederationAdoptionIdentityCheckPageBudget(t *testing.T) {
-	d, local, _ := seedFederationAdoptionSiblings(t, 21, 100)
-	conn := pageCountingConn(t, d)
-	for _, analyzed := range []bool{false, true} {
-		if analyzed {
-			_, err := conn.ExecContext(t.Context(), "ANALYZE")
-			require.NoError(t, err)
-		}
-		t.Run(fmt.Sprintf("analyzed=%t", analyzed), func(t *testing.T) {
+	pages := func(events int) (unanalyzed, analyzed int) {
+		d, local, _ := seedFederationAdoptionSiblings(t, 3, events, events)
+		conn := pageCountingConn(t, d)
+		check := func() int {
 			tx, err := conn.BeginTx(t.Context(), nil)
 			require.NoError(t, err)
 			defer func() { require.NoError(t, tx.Rollback()) }()
 			cronPullPageFetches(t, conn, true)
 			require.NoError(t, db.CheckFederationProjectIdentityRetirement(t.Context(), tx, local))
-			pages := cronPullPageFetches(t, conn, false)
-			t.Logf("CheckFederationProjectIdentityRetirement: %d page fetches", pages)
-			require.LessOrEqual(t, pages, 150, "identity retirement check must not full-scan events across unrelated projects")
-		})
+			return cronPullPageFetches(t, conn, false)
+		}
+		unanalyzed = check()
+		_, err := conn.ExecContext(t.Context(), "ANALYZE")
+		require.NoError(t, err)
+		return unanalyzed, check()
 	}
+	smallUnanalyzed, smallAnalyzed := pages(10)
+	largeUnanalyzed, largeAnalyzed := pages(100)
+	t.Logf("page fetches with 10 and with 100 events in each other project: %d and %d, analyzed %d and %d",
+		smallUnanalyzed, largeUnanalyzed, smallAnalyzed, largeAnalyzed)
+	const message = "the identity check must not read events that are not moves"
+	require.LessOrEqual(t, largeUnanalyzed, smallUnanalyzed+15, message)
+	require.LessOrEqual(t, largeAnalyzed, smallAnalyzed+15, message)
 }
 
 func TestFederationGroupFoldProjectionPageBudget(t *testing.T) {
-	d, _, groupIDs := seedFederationAdoptionSiblings(t, 21, 100)
+	d, _, groupIDs := seedFederationAdoptionSiblings(t, 21, 100, 1000)
 	conn := pageCountingConn(t, d)
 	for _, analyzed := range []bool{false, true} {
 		if analyzed {
@@ -139,7 +146,7 @@ func TestFederationGroupFoldProjectionPageBudget(t *testing.T) {
 }
 
 func TestLinkHistoryPayload(t *testing.T) {
-	d, _, _ := seedFederationAdoptionSiblings(t, 0, 0)
+	d, _, _ := seedFederationAdoptionSiblings(t, 0, 0, 0)
 	dbtest.CheckLinkHistoryPayload(t, d, func(id int64) (string, []any) {
 		return federationFoldEventsForProjectsQuery([]int64{id}, nil, true)
 	})
