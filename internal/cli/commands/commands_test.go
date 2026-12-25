@@ -743,7 +743,7 @@ func FuzzRootActorOverride(f *testing.F) {
 }
 
 func TestRoot_CommandGroupArguments(t *testing.T) {
-	for _, group := range []string{"label", "projects", "tokens", "teams members", "completion"} {
+	for _, group := range []string{"checklist", "label", "projects", "tokens", "teams members", "completion"} {
 		t.Run(group, func(t *testing.T) {
 			args := strings.Fields(group)
 			out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), append(args, "delete", "demo")...)
@@ -773,6 +773,7 @@ func TestRoot_CommandsWithoutArgsRefuseExtraWords(t *testing.T) {
 
 func TestRoot_CommandGroupSuggestions(t *testing.T) {
 	for _, tc := range []struct{ group, typo, suggestion string }{
+		{"checklist", "remvoe", "remove"},
 		{"projects", "remvoe", "remove"},
 		{"agent-hook attention", "strt", "start"},
 	} {

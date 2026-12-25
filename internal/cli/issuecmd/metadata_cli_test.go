@@ -20,19 +20,32 @@ func TestCreateSendsMetadata(t *testing.T) {
 	var created api.MutationResponse
 	created.Body.Issue, created.Body.Changed = fakeStoredIssue("abc4", "meta issue"), true
 	d.Respond("POST "+fakeCreatePath, created)
-	assert.Equal(t, "abc4\n", d.Output("--quiet", "create", "meta issue", "--meta", "work.branch=feature/x", "--meta", "work.attention=stuck"))
+	assert.Equal(t, "abc4\n", d.Output("--quiet", "create", "meta issue", "--someday", "--meta", "tier=true", "--meta", "work.attention=stuck"))
 	var sent api.CreateIssueRequest
 	d.Request("POST", fakeCreatePath).Decode(t, &sent.Body)
 	assert.Equal(t, "meta issue", sent.Body.Title)
-	assert.Equal(t, api.JSONRawMap{"work.branch": []byte(`"feature/x"`), "work.attention": []byte(`"stuck"`)}, sent.Body.Metadata)
+	assert.Equal(t, api.JSONRawMap{"someday": []byte(`true`), "tier": []byte(`"true"`), "work.attention": []byte(`"stuck"`)}, sent.Body.Metadata)
 }
 
 func TestCreateReportsRefusedMetadata(t *testing.T) {
-	d := newBoundFakeDaemon(t)
-	const message = "work.pr_state must be one of: open, merged, closed"
-	d.RespondStatus("POST "+fakeCreatePath, http.StatusBadRequest, fakeError(http.StatusBadRequest, "invalid_metadata_value", message))
-	_, _, err := d.Run("create", "invalid state", "--meta", "work.pr_state=approved")
-	assert.Contains(t, clitest.RequireCLIError(t, err, cli.ExitValidation).Message, message)
+	for _, tc := range []struct {
+		args    []string
+		message string
+		want    api.JSONRawMap
+	}{
+		{[]string{"--meta", "work.pr_state=approved"}, "work.pr_state must be one of: open, merged, closed", api.JSONRawMap{"work.pr_state": []byte(`"approved"`)}},
+		{[]string{"--someday", "--meta", "someday=false"}, "someday must be a JSON boolean", api.JSONRawMap{"someday": []byte(`"false"`)}},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			d.RespondStatus("POST "+fakeCreatePath, http.StatusBadRequest, fakeError(http.StatusBadRequest, "invalid_metadata_value", tc.message))
+			_, _, err := d.Run(append([]string{"create", "invalid metadata"}, tc.args...)...)
+			assert.Contains(t, clitest.RequireCLIError(t, err, cli.ExitValidation).Message, tc.message)
+			var sent api.CreateIssueRequest
+			d.Request("POST", fakeCreatePath).Decode(t, &sent.Body)
+			assert.Equal(t, tc.want, sent.Body.Metadata)
+		})
+	}
 }
 
 func TestCreateRejectsMetadataWithoutAValue(t *testing.T) {

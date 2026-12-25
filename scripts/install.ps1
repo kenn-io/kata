@@ -178,12 +178,32 @@ function Install-kata {
               & $source '_web-assets-check' *> $null
               if ($LASTEXITCODE -ne 0) { throw 'Web assets check failed' }
           } catch {
-              throw 'Downloaded release does not contain the validated Kata web UI'
+              throw 'The downloaded kata cannot run on this computer or is missing its web UI'
           }
       }
 
         $staged = Join-Path $installDirectory ".kata-$([guid]::NewGuid().ToString('N').Substring(0, 8))"
         Copy-Item -LiteralPath $source -Destination $staged
+        # Launch directly because short staging names have no .exe suffix.
+        $probe = [Diagnostics.ProcessStartInfo]::new($staged, '--help')
+        $probe.UseShellExecute = $false
+        $probe.RedirectStandardInput = $true
+        $probe.RedirectStandardOutput = $true
+        try {
+            $process = [Diagnostics.Process]::Start($probe)
+            try {
+                $process.StandardInput.Close()
+                # A child may keep stdout open after --help exits.
+                [void]$process.StandardOutput.BaseStream.CopyToAsync([IO.Stream]::Null)
+                $process.WaitForExit()
+                $process.StandardOutput.Close()
+                if ($process.ExitCode -ne 0) { throw "Exit code $($process.ExitCode)" }
+            } finally {
+                $process.Dispose()
+            }
+        } catch {
+            throw "The downloaded kata cannot run on this computer, so it was not installed. Any version you already had is unchanged. Reason: $_"
+        }
         # Windows can rename a running executable but can't overwrite it.
         $previous = $null
         try {

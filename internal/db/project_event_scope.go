@@ -218,7 +218,7 @@ func walkEventProjectReferences(event Event, issueIsPrivate, linkIsPrivate func(
 			return true, nil
 		}
 		return checkSnapshotReferences(payload)
-	case "issue.closed":
+	case "issue.closed", "issue.close_history":
 		var payload struct {
 			ParentUID     *string    `json:"parent_uid"`
 			ParentShortID *string    `json:"parent_short_id"`

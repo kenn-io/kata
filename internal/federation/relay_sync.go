@@ -394,6 +394,21 @@ func syncRelayPushEvents(ctx context.Context, store db.Storage, binding db.Feder
 			if err != nil {
 				return err
 			}
+			// A claim must not drain writes that arrived after it started. Relay
+			// sequence numbers belong to the outbox, not the local event log.
+			if through := db.FederationPushThrough(ctx); stream == db.RelayStreamEvent && through > 0 && len(pending) > 0 {
+				uids := make([]string, len(pending))
+				for i, envelope := range pending {
+					uids[i] = envelope.SourceUID
+				}
+				events, err := store.EventsByUIDs(ctx, binding.ProjectID, uids)
+				if err != nil {
+					return err
+				}
+				if i := slices.IndexFunc(events, func(event db.Event) bool { return event.ID > through }); i >= 0 {
+					pending = pending[:i]
+				}
+			}
 			if len(pending) == 0 {
 				break
 			}

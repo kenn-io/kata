@@ -5,17 +5,21 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"net/http"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/metadata"
+	"go.kenn.io/kata/internal/metadata/metadataclient"
 	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -144,8 +148,8 @@ func newMetaGetCmd() *cobra.Command {
 }
 
 type metaPatchResponse struct {
-	Issue   cli.MetaIssueWire `json:"issue"`
-	Changed bool              `json:"changed"`
+	Issue   metadataclient.MetaIssueWire `json:"issue"`
+	Changed bool                         `json:"changed"`
 }
 
 // metaGetWholeJSON is the CLI-composed --json envelope for `kata meta get
@@ -266,19 +270,15 @@ func runMetaPatchGuarded(
 	// Without --if-match the patch is deliberately unconditional:
 	// last-write-wins is the intended default for convention keys like
 	// work.attention, so no revision is fetched and no If-Match is sent.
-	options := &generated.PatchIssueMetadataRequestOptions{
-		PathParams: &generated.PatchIssueMetadataPath{ProjectID: pid, Ref: ref.RefForAPI},
-		Body:       &generated.PatchIssueMetadataBody{Patch: map[string]any{key: value}},
-	}
+	var etag string
 	if strings.TrimSpace(ifMatch) != "" {
-		etag, err := cli.NormalizeMetaIfMatch(ifMatch)
+		etag, err = cli.NormalizeMetaIfMatch(ifMatch)
 		if err != nil {
 			return err
 		}
-		options.Header = &generated.PatchIssueMetadataHeaders{IfMatch: &etag}
 	}
-	actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
-	options.Body.Actor = &actor
+	options := metadataclient.PatchOptions(pid, ref.RefForAPI, map[string]any{key: value}, etag)
+
 	if guard != nil {
 		encoded, err := json.Marshal(guard)
 		if err != nil {
@@ -289,56 +289,56 @@ func runMetaPatchGuarded(
 			return err
 		}
 	}
-	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
+	bs, err := sendMetaPatch(ctx, client, baseURL, options)
 	if err != nil {
-		return err
-	}
-	response, callErr := apiClient.PatchIssueMetadataWithResponse(ctx, options)
-	if response == nil {
-		return callErr
-	}
-	if response.StatusCode >= 400 {
-		err := metaAPIError(response.StatusCode, response.Body)
-		if err.Code == "invalid_metadata_value" && metadata.IssueRegistry[key].Type == metadata.TypeBool && value.Kind() == '"' {
-			err.Hint = "use true --json-value or false --json-value"
+		var apiErr *cli.Error
+		if errors.As(err, &apiErr) && apiErr.Code == "invalid_metadata_value" && metadata.IssueRegistry[key].Type == metadata.TypeBool && value.Kind() == '"' {
+			apiErr.Hint = "use true --json-value or false --json-value"
 		}
 		return err
 	}
-	if callErr != nil {
-		return callErr
-	}
-	bs := response.Body
 	return printMetaPatch(cmd, bs, verb, key, ref.ProjectName)
 }
 
-func fetchIssueMetadata(ctx context.Context, client *http.Client, baseURL string, pid int64, ref string) (cli.MetaIssueWire, error) {
+func sendMetaPatch(ctx context.Context, client *http.Client, baseURL string, options *generated.PatchIssueMetadataRequestOptions) ([]byte, error) {
+	actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
+	options.Body.Actor = &actor
 	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
 	if err != nil {
-		return cli.MetaIssueWire{}, err
+		return nil, err
 	}
-	response, callErr := apiClient.GetIssueMetadataWithResponse(ctx, &generated.GetIssueMetadataRequestOptions{
-		PathParams: &generated.GetIssueMetadataPath{ProjectID: pid, Ref: ref},
-	})
+	response, callErr := apiClient.PatchIssueMetadataWithResponse(ctx, options)
 	if response == nil {
-		return cli.MetaIssueWire{}, cli.ExternalCLITransportError(response, callErr)
+		return nil, callErr
 	}
-	if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
-		return cli.MetaIssueWire{}, err
+	if response.StatusCode >= 400 {
+		return nil, metaAPIError(response.StatusCode, response.Body)
 	}
-	var out cli.MetaShowResponse
-	if err := json.Unmarshal(response.Body, &out); err != nil {
-		return cli.MetaIssueWire{}, err
-	}
-	if out.Issue.Metadata == nil {
-		out.Issue.Metadata = map[string]jsontext.Value{}
-	}
-	return out.Issue, nil
+	return response.Body, callErr
 }
 
-func fetchMetaIssue(ctx context.Context, client *http.Client, baseURL string, pid int64, ref string, selectors ...commentref.Options) (cli.MetaIssueWire, []byte, error) {
+func fetchIssueMetadata(ctx context.Context, client *http.Client, baseURL string, pid int64, ref string) (metadataclient.MetaIssueWire, error) {
 	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
 	if err != nil {
-		return cli.MetaIssueWire{}, nil, err
+		return metadataclient.MetaIssueWire{}, err
+	}
+	issue, response, callErr := metadataclient.Fetch(ctx, apiClient, pid, ref)
+	if response == nil {
+		return metadataclient.MetaIssueWire{}, cli.ExternalCLITransportError(response, callErr)
+	}
+	if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+		return metadataclient.MetaIssueWire{}, err
+	}
+	if issue.Metadata == nil {
+		issue.Metadata = map[string]jsontext.Value{}
+	}
+	return issue, nil
+}
+
+func fetchMetaIssue(ctx context.Context, client *http.Client, baseURL string, pid int64, ref string, selectors ...commentref.Options) (metadataclient.MetaIssueWire, []byte, error) {
+	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
+	if err != nil {
+		return metadataclient.MetaIssueWire{}, nil, err
 	}
 	opts := commentref.Options{}
 	if len(selectors) > 0 {
@@ -349,15 +349,15 @@ func fetchMetaIssue(ctx context.Context, client *http.Client, baseURL string, pi
 		PathParams: &generated.ShowIssuePath{ProjectID: pid, Ref: ref},
 	})
 	if response == nil {
-		return cli.MetaIssueWire{}, nil, cli.ExternalCLITransportError(response, callErr)
+		return metadataclient.MetaIssueWire{}, nil, cli.ExternalCLITransportError(response, callErr)
 	}
 	if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
-		return cli.MetaIssueWire{}, nil, err
+		return metadataclient.MetaIssueWire{}, nil, err
 	}
 	bs := response.Body
 	var out cli.MetaShowResponse
 	if err := json.Unmarshal(bs, &out); err != nil {
-		return cli.MetaIssueWire{}, nil, err
+		return metadataclient.MetaIssueWire{}, nil, err
 	}
 	if out.Issue.Metadata == nil {
 		out.Issue.Metadata = map[string]jsontext.Value{}
@@ -376,50 +376,68 @@ func metaAPIError(status int, bs []byte) *cli.Error {
 	return err
 }
 
+func scheduleSomedayHint(cmd *cobra.Command, body []byte, issue metadataclient.MetaIssueWire) ([]byte, error) {
+	if issue.Status == "closed" || issue.Metadata[api.MetadataKeySomeday].Kind() != 't' {
+		return body, nil
+	}
+	commands, err := cli.RetryCommandArgs(cmd, "meta", []string{"unset"}, nil, []string{cmd.Flags().Arg(0), api.MetadataKeySomeday})
+	if err != nil {
+		return body, err
+	}
+	next := commands.POSIX
+	if runtime.GOOS == "windows" {
+		next = commands.PowerShell
+	}
+	return cli.ReportHint(cmd, body, cli.Hint{
+		Code:    api.MetadataKeySomeday,
+		Next:    next,
+		Message: "Someday keeps this issue out of ready even after the scheduled date. To remove the hold, run " + next,
+	})
+}
+
 func printMetaPatch(cmd *cobra.Command, bs []byte, verb, key, requestedProject string) error {
 	mode := cli.CurrentOutputMode()
-	if mode == cli.OutputJSON {
-		var buf bytes.Buffer
-		if err := cli.EmitJSON(&buf, jsontext.Value(bs)); err != nil {
+	if cmd.Name() == "schedule" && verb == "set" {
+		var out metaPatchResponse
+		if err := json.Unmarshal(bs, &out); err != nil {
 			return err
 		}
-		_, err := fmt.Fprint(cmd.OutOrStdout(), buf.String())
-		return err
+		var err error
+		if bs, err = scheduleSomedayHint(cmd, bs, out.Issue); err != nil {
+			return err
+		}
 	}
-	var out metaPatchResponse
-	if err := json.Unmarshal(bs, &out); err != nil {
-		return err
+	if mode == cli.OutputJSON {
+		return cli.EmitJSON(cmd.OutOrStdout(), jsontext.Value(bs))
 	}
-	displayRef, err := cli.MutationIssueRefForOutput(cmd, bs, requestedProject)
+	display, rev, changed, err := metaPatchForOutput(cmd, bs, requestedProject)
 	if err != nil {
 		return err
 	}
-	out.Issue.ShortID = displayRef
-	rev := fmt.Sprintf("rev-%d", out.Issue.Revision)
 	if mode == cli.OutputAgent {
 		if cli.Flags.Quiet {
 			return nil
 		}
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK meta %s %s key=%s revision=%s changed=%t\n",
-			textsafe.Line(verb), cli.AgentValue(out.Issue.ShortID), cli.AgentValue(key), rev, out.Changed); err != nil {
+			textsafe.Line(verb), cli.AgentValue(display), cli.AgentValue(key), rev, changed); err != nil {
 			return err
 		}
 		return cli.WriteAgentKVRow(cmd.OutOrStdout(),
-			cli.AgentRowField("ref", out.Issue.ShortID),
+			cli.AgentRowField("ref", display),
 			cli.AgentRowField("key", key),
 			cli.AgentRowField("revision", rev),
-			cli.AgentRowField("changed", strconv.FormatBool(out.Changed)),
+			cli.AgentRowField("changed", strconv.FormatBool(changed)),
 		)
 	}
 	if cli.Flags.Quiet {
 		return nil
 	}
 	_, err = fmt.Fprintf(cmd.OutOrStdout(), "meta %s %s %s %s\n",
-		textsafe.Line(verb), textsafe.Line(out.Issue.ShortID), textsafe.Line(key), textsafe.Line(rev))
+		textsafe.Line(verb), textsafe.Line(display), textsafe.Line(key), textsafe.Line(rev))
 	return err
 }
 
-func printMetaGet(cmd *cobra.Command, issue cli.MetaIssueWire, key string) error {
+func printMetaGet(cmd *cobra.Command, issue metadataclient.MetaIssueWire, key string) error {
 	mode := cli.CurrentOutputMode()
 	if key != "" {
 		value, ok := issue.Metadata[key]
@@ -473,7 +491,7 @@ func printMetaGet(cmd *cobra.Command, issue cli.MetaIssueWire, key string) error
 	return nil
 }
 
-func printMetaValue(cmd *cobra.Command, key string, value jsontext.Value, issue cli.MetaIssueWire, mode cli.OutputMode) error {
+func printMetaValue(cmd *cobra.Command, key string, value jsontext.Value, issue metadataclient.MetaIssueWire, mode cli.OutputMode) error {
 	compact := cli.CompactRaw(value)
 	if mode == cli.OutputJSON {
 		var buf bytes.Buffer
@@ -497,7 +515,7 @@ func printMetaValue(cmd *cobra.Command, key string, value jsontext.Value, issue 
 	return cli.PrintMetaTextValue(cmd, compact)
 }
 
-func printMetaAgentSummary(cmd *cobra.Command, issue cli.MetaIssueWire, count int) error {
+func printMetaAgentSummary(cmd *cobra.Command, issue metadataclient.MetaIssueWire, count int) error {
 	_, err := fmt.Fprintf(cmd.OutOrStdout(), "OK meta get %s count=%d revision=rev-%d\n", cli.AgentValue(issue.ShortID), count, issue.Revision)
 	return err
 }
@@ -525,4 +543,13 @@ func nonemptyStringPointer(s string) *string {
 		return nil
 	}
 	return &s
+}
+
+func metaPatchForOutput(cmd *cobra.Command, bs []byte, project string) (string, string, bool, error) {
+	var out metaPatchResponse
+	if err := json.Unmarshal(bs, &out); err != nil {
+		return "", "", false, err
+	}
+	display, err := cli.MutationIssueRefForOutput(cmd, bs, project)
+	return display, fmt.Sprintf("rev-%d", out.Issue.Revision), out.Changed, err
 }

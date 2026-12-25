@@ -126,6 +126,8 @@ func SettlePatch(slots map[string]jsontext.Value, sender Identity, answeredUID s
 	}
 	if requesterKey := MetadataKey(requester); linkSlotWritable(slots, requesterKey) {
 		patch[requesterKey] = link
+	} else {
+		patch[AnswerKey(requesterKey)] = link
 	}
 	return patch
 }

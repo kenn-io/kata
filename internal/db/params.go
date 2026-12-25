@@ -294,6 +294,8 @@ type ClaimNextReadyParams struct {
 // final event for compatibility; Events preserves an expiry+assignment batch.
 type ClaimResult struct {
 	ReplayFingerprint string
+	ReplayActor       string
+	ReplayOrigin      string
 	Issue             Issue
 	Event             *Event
 	Events            []Event

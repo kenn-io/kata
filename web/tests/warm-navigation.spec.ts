@@ -82,9 +82,11 @@ test.describe('calendar and teammate rows', () => {
       }
     })
     const beforeMidnight = new Date('2026-08-01T06:59:00Z')
-    await page.clock.install({ time: beforeMidnight })
-    // Pause scheduled refreshes while checking navigation.
+    // Hold the date fixed until timers are paused so the pause target cannot pass.
+    await page.clock.setFixedTime(beforeMidnight)
     await page.clock.pauseAt(beforeMidnight)
+    // Restore the advancing date for runFor and resume; timers remain paused here.
+    await page.clock.setSystemTime(beforeMidnight)
     const views: (string | null)[] = []
     page.on('request', (request) => {
       const url = new URL(request.url())

@@ -117,7 +117,7 @@ project Kata looked up in `error.data`. For an unattached Git remote,
 
 ```sh
 kata init [--project <name>] [--with-agents [--agent-mode cli|mcp]] [--with-hooks] [--with-codex-hooks]
-kata init [--replace | --reassign]
+kata init [--replace] [--reassign]
 ```
 
 `kata init` writes a secret-free `.kata.toml` binding for your current
@@ -126,6 +126,22 @@ from the git remote, pass `--project`.
 With `--workspace <dir>`, init refuses when the binding it would change lies
 outside `<dir>`: an enclosing folder's `.kata.toml`, or a `<dir>/.kata.toml`
 symlink to a file elsewhere.
+
+To move a workspace to another project, pass `--project <name>` with the flags
+for what's already bound:
+
+- `--replace` lets init change the project name in `.kata.toml`. On its own, it
+  fails if the workspace's Git remote or local path is attached to another
+  project.
+- `--reassign` moves that Git remote or local path to the named project. On its
+  own, it fails if `.kata.toml` names another project. Clones and worktrees with
+  the same Git remote that use the same Kata database all move together, even if
+  their `.kata.toml` still names the old project, so you can't split them this
+  way.
+
+If both are bound to the old project, pass both flags. Existing tasks stay in
+the old project. See the
+[split example](../guide/workspaces-projects.md#initialize).
 
 When a command that changes data runs in a folder Kata hasn't linked yet, and
 you're at a terminal, Kata asks `No Kata project here. Run kata init now? [y/N]`
@@ -795,6 +811,7 @@ kata create <title> \
   [--blocked-by <ref>] \
   [--related <ref>] \
   [--meta key=value] \
+  [--someday] \
   [--idempotency-key KEY] \
   [--force-new] \
   [--boilerplate-body] \
@@ -809,6 +826,8 @@ changing your configured default, pass `--priority none`. Without a flag or a
 configured default, priority stays unset.
 
 You can repeat `--meta` to set string-valued metadata when you create an issue.
+Pass `--someday` to park the issue with no date as it is created, so `ready`
+and `next` skip it from the start.
 
 Before creating an issue, the daemon compares it with the project's existing
 non-deleted issues, closed ones included, over the first 500 Unicode code
@@ -1748,6 +1767,39 @@ owner matches the expected value, returning a conflict without changing the
 issue on a mismatch. Omitting `--expect-owner` unassigns the issue
 unconditionally.
 
+## Issue checklists
+
+Use a checklist for small steps inside one issue. Create a child issue when a
+step needs its own owner, claim, or close evidence. Checklist state has no
+effect on closing an issue.
+
+```sh
+kata checklist add <ref> <text>
+kata show <ref>
+kata checklist done <ref> <item-id>
+kata checklist undone <ref> <item-id>
+kata checklist rename <ref> <item-id> <text>
+kata checklist remove <ref> <item-id>
+```
+
+Each add generates a new 26-character item ID, even when the text matches an
+existing item. If you lose the response, check `kata show <ref>` before
+retrying to avoid adding the same step twice.
+
+With `--json`, each action returns `item_id` and the updated
+`issue.metadata.checklist`. `kata show` prints each step with `[ ]` or `[x]`
+and its full ID, under the issue revision to pass to `--if-match`. If two items
+share an ID, repair the array with `kata meta set --if-match` before editing
+that ID.
+
+Each checklist command reads the current array, keeps unrecognized item
+fields, and writes only `checklist` using the issue revision it read. Add
+`--if-match <rev>` to require a revision you saw earlier. A stale edit fails
+with `revision_conflict` and changes nothing; run `kata show <ref>` and review
+the changes before retrying. On federated projects, checklist edits made on two
+daemons before they sync do not merge item by item. One checklist replaces the
+other.
+
 ## Issue metadata
 
 ```sh
@@ -1797,6 +1849,11 @@ kata meta set abc4 someday true --json-value
 kata meta set abc4 notify_on_unblock true --json-value
 kata meta unset abc4 someday
 ```
+
+A scheduled date leaves the Someday hold in place. Even after the date
+arrives, the issue stays out of `ready` and `next`. When you set a date
+with `kata schedule` or `kata notify --follow-up`, human, agent, and JSON
+output show how to remove an active hold with `kata meta unset <ref> someday`.
 
 For all reserved and standard keys, see the
 [metadata conventions](metadata.md).
@@ -2071,7 +2128,7 @@ harness integration contract, see
 
 ```sh
 kata wait <ref> [<ref>...] [--until closed|attention|needs-human|stuck|reply] \
-  [--timeout <dur>] [--any|--all] [--poll-interval <dur>]
+  [--timeout <dur>] [--any|--all] [--poll-interval <dur>] [--recheck]
 ```
 
 `kata wait` is a read-only blocking wait that defaults to `--until closed` and
@@ -2084,9 +2141,35 @@ with `--any`. When you wait on several issues, the first state check names
 any missing refs in the error. With `--any`, that check succeeds if another
 issue already meets the condition.
 
+By default, Kata remembers each ref's first match and doesn't read that ref
+again. If an issue closes and then reopens while you wait on others, it still
+counts as closed. Pass `--recheck` to reread matched refs on every poll. With
+`--all`, the wait then succeeds only when every ref matches in the same pass.
+
+Kata reads refs one at a time, so `--recheck` misses a change made after a
+ref's read, even in the pass that succeeds. Matched refs print when the wait
+succeeds or times out, instead of as they match.
+
 `--until reply` waits for your notification slot to change after the first
 successful poll, using any existing request as the baseline. `KATA_INBOX_USER`
 selects the inbox address; otherwise, Kata uses your actor and teammate.
+
+The wait also returns when someone answers a request you sent on that issue with
+`notify --re` while another request fills your slot. The other request stays in
+your inbox, and `kata inbox` doesn't list the answer. Upgrade the daemon that
+saves the reply too; an older one doesn't record the answer for the wait.
+
+When `reason` is `reply`, `--json` and `--agent` output say what woke the wait:
+
+| What happened | Fields |
+| --- | --- |
+| Someone replied to a comment | `from`, `kind` (`reply`, `confirm`, `refute`, or `supersede`), and `re`, the UID of their reply |
+| Someone sent you a request | `from`, plus `re` if the request names a comment |
+| A scheduled date or deadline arrived, or an issue with `notify_on_unblock` set has no open blockers left | `automatic` is `scheduled_on`, `deadline_on`, or `unblocked`, respectively |
+| Your slot was cleared | `cleared` is `true` |
+
+`teammate` appears when the sender has one. An answer saved before the wait's
+first check doesn't wake it, so check the issue's comments before waiting again.
 
 Both duration flags require an explicit unit in Go duration syntax, such as
 `30s`, `5m`, or `1h30m`. Kata rejects a bare number as ambiguous and suggests
@@ -2157,8 +2240,9 @@ sets how long you keep the issue, from 1 minute to 24 hours. You can filter with
 `--label` and `--no-label`, but you can't combine `--claim` with `--owner`,
 `--all`, or `--full`.
 
-`--claim` needs daemon API 0.157.0 or newer. It fails on a spoke, which holds a
-synced copy of a hub's project, so run it on the hub.
+`--claim` needs daemon API 0.157.0 or newer. To run it on a spoke, which holds a
+synced copy of a hub's project, see
+[Claim from a spoke](#claim-from-a-spoke).
 
 If you don't get a reply, run the command again with the same options and the
 same `--idempotency-key` to get the same issue. Without a key, running it again
@@ -2180,6 +2264,39 @@ different actor name with `--as`.
 
 If no issue is ready, the command still succeeds. With `--quiet`, it prints only
 the issue's reference, and prints nothing if you don't hold an issue.
+
+#### Claim from a spoke
+
+On a writable spoke, run the same command. The spoke sends its unsent changes to
+the hub, the hub picks and claims the issue, and the spoke syncs the result
+before printing it. An issue you just closed on the spoke is therefore not
+handed out again.
+
+The hub must advertise `claim_next_ready: true`, and the spoke
+must [meet the enrollment requirements](../operations/federation.md#claiming-the-next-issue-from-a-spoke).
+Otherwise the command fails and claims nothing.
+
+The hub assigns the issue to the name the spoke is enrolled under and ignores
+`--as`. Agents on the same spoke share that name, so `held` can't tell their
+claims apart. Give each run its own `--idempotency-key`.
+
+If the hub can't confirm the claim, the command exits with code 7:
+
+- `federation_offline` means this attempt sent no claim. An earlier `claim_pending`
+  attempt may have claimed an issue. Check `kata federation status`, then retry
+  with the same options and key.
+- `claim_pending` means the hub may have assigned an issue. Run the command again
+  with the same options and key. If you didn't use a key, check which issues you
+  own first, because running it again can claim a second issue.
+
+The command waits up to 15 seconds by default. Raise `KATA_HTTP_TIMEOUT` if the hub needs
+more time.
+
+After the spoke leaves the hub, the same key still returns the same issue from
+the spoke's own copy. `held` is then `true` only if your actor name matches the
+name the spoke was enrolled under. If the reply was lost and the spoke left
+before it synced the claim, or a replica reset removed the claim's event, a retry
+after leaving can claim a second issue.
 
 ## External sync
 
@@ -3894,14 +4011,21 @@ fields use `claim`.
 
 `--adopt-existing` performs a current-state cutover. It removes the spoke
 project's pre-adoption event history from the live event stream and queues fresh
-snapshots for federation. If you need to keep that local event timeline, run
+snapshots for federation. Closing records (message, evidence, who closed the
+issue, and when) stay on the spoke, including after it leaves and rejoins, and
+reach the hub on sync. If the hub is too old to store them, the join is refused
+before anything changes. If you need to keep the full local event timeline, run
 `kata --project <project> export --output <path>.jsonl` first.
+
+Upgrade teammates already on the hub project before you join. Otherwise, their
+`issue.closed` hooks fire once for each of your old closes.
 
 Before you enroll a project, `kata projects rewrite-author <project>
 --from <old-author> --to <new-author>` rewrites exact matches in the current
 issue author, issue owner, comment author, and link author fields. The command
 is project-scoped and idempotent. Use it for current-state identity hygiene
-before federation emits snapshots, not as a historical event redaction tool.
+before federation emits snapshots, not as a historical event redaction tool. It
+does not rewrite who closed an issue.
 
 After you change a hub's named `[[daemon]]` entry to a new HTTPS address, use
 `kata federation rebind` to move an existing spoke without reenrollment or a
