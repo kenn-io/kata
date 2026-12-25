@@ -194,7 +194,7 @@ describe('CredentialAudit', () => {
     })
 
     it('keeps the reason for a refusal under Details', async () => {
-      const message = "Nothing changed, because Kata can't restart with per-person tokens."
+      const message = "Couldn't switch to per-person tokens. Nothing changed."
       const details = 'storage is read-only; inspect /srv/kata/daemon.log'
       await confirmSwitch(async () =>
         Response.json(

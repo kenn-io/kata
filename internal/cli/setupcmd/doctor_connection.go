@@ -70,7 +70,7 @@ func doctorDiscoveryCheck(ctx context.Context, resolved client.ResolvedDaemon, e
 	if _, ok := errors.AsType[*client.PrivateDirError](err); ok {
 		return diagnostics.Check{Status: diagnostics.StatusWarn, Summary: "Local runtime directory is not private; doctor did not inspect it", Fix: "Run any kata command, such as kata list, to restore owner-only permissions. If the warning remains, check the ownership of <KATA_HOME>/runtime and that it is not a symlink."}
 	}
-	return diagnostics.Check{Status: diagnostics.StatusFail, Summary: "Selected daemon is unavailable or its target configuration is invalid", Fix: "Check --daemon, KATA_SERVER, .kata.local.toml and active_daemon; for an unreachable local daemon, inspect kata daemon status and " + doctorDaemonLog(resolved) + "."}
+	return diagnostics.Check{Status: diagnostics.StatusFail, Summary: "Selected daemon is unavailable or its target configuration is invalid", Fix: "Check --daemon, KATA_SERVER, .kata.local.toml and active_daemon. For an unreachable local daemon, run kata daemon status and inspect " + doctorDaemonLog(resolved)}
 }
 
 // doctorDaemonLog is the daemon.log a fix names: the file itself for a local

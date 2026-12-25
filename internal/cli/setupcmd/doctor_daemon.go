@@ -37,7 +37,7 @@ func (s *doctorState) daemonChecks(ctx context.Context) {
 			status = response.StatusCode
 		}
 		if err != nil || response == nil || status != http.StatusOK || response.JSON200 == nil || !response.JSON200.Ok || response.JSON200.SchemaVersion <= 0 {
-			return diagnostics.Check{Status: diagnostics.StatusFail, Summary: "Selected daemon health could not be verified", Details: doctorHTTPStatus(status), Fix: "Check the target credentials and, on the daemon host, " + s.daemonLog + "; repair daemon/storage health before retrying."}
+			return diagnostics.Check{Status: diagnostics.StatusFail, Summary: "Selected daemon health could not be verified", Details: doctorHTTPStatus(status), Fix: "Check the target credentials and repair daemon/storage health before retrying. On the daemon host, inspect " + s.daemonLog}
 		}
 		health = response.JSON200
 		healthOK = true
@@ -203,7 +203,7 @@ func doctorEmbeddings(health *generated.HealthResponse, daemonLog string) diagno
 		status = *h.LastErrorStatus
 	}
 	if (h.ErrorPresent != nil && *h.ErrorPresent) || status != 0 || credential == "missing" || credential == "rejected" {
-		return diagnostics.Check{Status: diagnostics.StatusWarn, Summary: "Embedding reconciler reports a provider error", Details: doctorHTTPStatus(int(status)), Fix: "On the daemon host, check the embedding model, provider availability, and credentials, and inspect " + daemonLog + "."}
+		return diagnostics.Check{Status: diagnostics.StatusWarn, Summary: "Embedding reconciler reports a provider error", Details: doctorHTTPStatus(int(status)), Fix: "On the daemon host, check the embedding model, provider availability, and credentials. Then inspect " + daemonLog}
 	}
 	if h.Backlog > 0 {
 		return diagnostics.Check{Status: diagnostics.StatusInfo, Summary: "Embedding reconciler has a pending backlog", Details: []string{fmt.Sprintf("pending: %d", h.Backlog)}}
@@ -324,7 +324,7 @@ func doctorFederation(h *generated.FederationConfigHealth, daemonLog string) dia
 				details = append(details, "last error: "+trimmed)
 			}
 		}
-		return diagnostics.Check{Status: diagnostics.StatusWarn, Summary: "Declarative federation mappings are pending, conflicted or report an error", Details: details, Fix: "On the daemon host, inspect the federation configuration and " + daemonLog + "; verify mapping and credential origins."}
+		return diagnostics.Check{Status: diagnostics.StatusWarn, Summary: "Declarative federation mappings are pending, conflicted or report an error", Details: details, Fix: "On the daemon host, check the federation configuration, mapping origins, and credential origins. Then inspect " + daemonLog}
 	}
 	return diagnostics.Check{Status: diagnostics.StatusOK, Summary: "Declarative federation mappings report convergence; replication and hub connectivity are not probed"}
 }

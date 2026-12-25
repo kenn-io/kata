@@ -236,7 +236,7 @@ func TestDaemonSettingsRequireTokenIdentityRefuses(t *testing.T) {
 		config        string // config.toml before the save; original when empty
 		source        string // how the running token was loaded
 	}{
-		{name: "restart check fails", restartErr: errors.New("check replacement startup: exit status 1: kata: storage is read-only"), message: "Nothing changed, because Kata can't restart with per-person tokens.", details: "storage is read-only"},
+		{name: "restart check fails", restartErr: errors.New("check replacement startup: exit status 1: kata: storage is read-only"), message: "Couldn't switch to per-person tokens. Nothing changed.", details: "storage is read-only"},
 		{name: "cannot restart itself", cannotRestart: true, message: noRestart},
 		{name: "with a time zone", input: api.DaemonSettingsInput{Timezone: &paris}, message: "switch to per-person tokens on its own"},
 		{name: "with a backup", input: api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{}}, message: "switch to per-person tokens on its own"},
