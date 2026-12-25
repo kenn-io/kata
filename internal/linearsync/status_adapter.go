@@ -2,6 +2,7 @@ package linearsync
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -51,6 +52,8 @@ func mappingID(m db.IssueStatusMapping) (string, error) {
 	return id, statusReadError(err)
 }
 func (r *linearStatusRun) PrefetchStatuses(ctx context.Context, mappings []db.IssueStatusMapping) {
+	r.prefetched = nil
+	r.prefetchErr = nil
 	var missing []string
 	for _, m := range mappings {
 		id, err := mappingID(m)
@@ -66,7 +69,11 @@ func (r *linearStatusRun) PrefetchStatuses(ctx context.Context, mappings []db.Is
 	if !ok || len(missing) == 0 {
 		return
 	}
-	r.prefetched, r.prefetchErr = s.ReadStatuses(ctx, r.config, missing, &r.cache)
+	prefetched, err := s.ReadStatuses(ctx, r.config, missing, &r.cache)
+	r.prefetched = prefetched
+	if limited, ok := errors.AsType[*issuesync.StatusError](err); ok && limited != nil && limited.RetryAfter > 0 && !limited.Ambiguous {
+		r.prefetchErr = err
+	}
 }
 func (r *linearStatusRun) ReadStatus(ctx context.Context, m db.IssueStatusMapping) (issuesync.StatusObservation, error) {
 	id, err := mappingID(m)

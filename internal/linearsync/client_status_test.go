@@ -339,35 +339,77 @@ func TestStatusPrefetchHandlesArchivedAndTrashedFallback(t *testing.T) {
 
 func TestStatusPrefetchReturnsBatchAndSchemaErrors(t *testing.T) {
 	const secondID = "77777777-7777-4777-8777-777777777777"
-	batchReads := 0
-	singleReads := 0
-	base := statusTransport(t, nil, wireIssue)
-	c := mockClient(t, func(r *http.Request) (*http.Response, error) {
-		raw, err := io.ReadAll(r.Body)
-		require.NoError(t, err)
-		r.Body = io.NopCloser(bytes.NewReader(raw))
-		switch {
-		case bytes.Contains(raw, []byte("KataLinearBatchStatus")):
-			batchReads++
-			return response(200, `{"errors":[{"message":"query failed"}]}`), nil
-		case bytes.Contains(raw, []byte("KataLinearStatus")):
-			singleReads++
-		}
-		return base(r)
-	})
-	session, err := c.ForRun(t.Context(), statusConfig())
-	require.NoError(t, err)
-	run := &linearStatusRun{session: session, status: session.(StatusSession), config: statusConfig()}
 	first := db.IssueStatusMapping{Mapping: db.ImportMapping{ExternalID: "issue:" + issueID}}
 	second := db.IssueStatusMapping{Mapping: db.ImportMapping{ExternalID: "issue:" + secondID}}
 
-	run.PrefetchStatuses(t.Context(), []db.IssueStatusMapping{first, second})
-	for _, m := range []db.IssueStatusMapping{first, second} {
-		_, err = run.ReadStatus(t.Context(), m)
-		var classified *issuesync.StatusError
-		require.ErrorAs(t, err, &classified)
-		require.True(t, classified.Blocked)
-	}
-	require.Equal(t, 1, batchReads)
-	require.Zero(t, singleReads)
+	t.Run("cooldown error skips single reads", func(t *testing.T) {
+		batchReads := 0
+		singleReads := 0
+		base := statusTransport(t, nil, wireIssue)
+		c := mockClient(t, func(r *http.Request) (*http.Response, error) {
+			raw, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+			switch {
+			case bytes.Contains(raw, []byte("KataLinearBatchStatus")):
+				batchReads++
+				res := response(429, `{}`)
+				res.Header.Set("Retry-After", "60")
+				return res, nil
+			case bytes.Contains(raw, []byte("KataLinearStatus")):
+				singleReads++
+			}
+			return base(r)
+		})
+		session, err := c.ForRun(t.Context(), statusConfig())
+		require.NoError(t, err)
+		run := &linearStatusRun{session: session, status: session.(StatusSession), config: statusConfig()}
+
+		run.PrefetchStatuses(t.Context(), []db.IssueStatusMapping{first, second})
+		for _, m := range []db.IssueStatusMapping{first, second} {
+			_, err = run.ReadStatus(t.Context(), m)
+			var classified *issuesync.StatusError
+			require.ErrorAs(t, err, &classified)
+			require.True(t, classified.RateLimited)
+			require.Positive(t, classified.RetryAfter)
+		}
+		require.Positive(t, batchReads)
+		require.Zero(t, singleReads)
+	})
+
+	t.Run("non-cooldown batch error falls back to single reads", func(t *testing.T) {
+		batchReads := 0
+		var singleReads []string
+		base := statusTransport(t, nil, wireIssue)
+		c := mockClient(t, func(r *http.Request) (*http.Response, error) {
+			raw, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+			switch {
+			case bytes.Contains(raw, []byte("KataLinearBatchStatus")):
+				batchReads++
+				return response(200, `{"errors":[{"message":"query failed"}]}`), nil
+			case bytes.Contains(raw, []byte("KataLinearStatus")):
+				_, v := requestBody(t, r)
+				id := v["id"].(string)
+				singleReads = append(singleReads, id)
+				i := wireIssue()
+				i["id"] = id
+				return dataResponse(map[string]any{"issue": i}), nil
+			}
+			return base(r)
+		})
+		session, err := c.ForRun(t.Context(), statusConfig())
+		require.NoError(t, err)
+		run := &linearStatusRun{session: session, status: session.(StatusSession), config: statusConfig()}
+
+		run.PrefetchStatuses(t.Context(), []db.IssueStatusMapping{first, second})
+		for _, m := range []db.IssueStatusMapping{first, second} {
+			got, err := run.ReadStatus(t.Context(), m)
+			require.NoError(t, err)
+			require.Equal(t, "open", got.Status)
+		}
+		require.Equal(t, 1, batchReads)
+		require.Equal(t, []string{issueID, secondID}, singleReads)
+	})
 }
