@@ -64,7 +64,7 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 		limit = 200
 	}
 
-	fields, runs := searchexcerpt.SearchWords(textmatch.Fold(q), r.mode != searchAny)
+	fields, runs := searchexcerpt.SearchWords(q, r.mode != searchAny)
 	phrases, substrings, err := searchablePhrases(ctx, fields, runs)
 	if err != nil {
 		return nil, fmt.Errorf("search fts: %w", err)
@@ -512,11 +512,11 @@ func initializedSearchProbe(ctx context.Context) (*sql.DB, error) {
 
 // Keep CJK substrings even when unicode61 produces no tokens for them.
 func searchablePhrases(ctx context.Context, fields, runs []string) ([]string, map[string]string, error) {
-	words := []string{}
-	phrases := make([]string, 0)
+	words, phrases := []string{}, []string{}
 	analyzer := lexical.Literal()
 	substrings := make(map[string]string)
 	for _, word := range append(fields, runs...) {
+		word = textmatch.Fold(word)
 		term, err := analyzer.PrepareLiteral(word)
 		if err != nil {
 			return nil, nil, err
@@ -562,7 +562,7 @@ func searchablePhrases(ctx context.Context, fields, runs []string) ([]string, ma
 		if isRun {
 			normalized += "\x00" + folded
 		}
-		if normalized == "" || seen[normalized] {
+		if normalized == "" || seen[normalized] || slices.Contains(searchable, phrase) {
 			continue
 		}
 		seen[normalized] = true

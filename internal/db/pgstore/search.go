@@ -74,7 +74,7 @@ func (s *Store) searchFTS(ctx context.Context, request searchFTSRequest) ([]db.S
 	} else if limit > 200 && !request.params.StableOrder {
 		limit = 200
 	}
-	fields, runs := searchexcerpt.SearchWords(foldFullWidthDigits(queryText), !request.any)
+	fields, runs := searchexcerpt.SearchWords(queryText, !request.any)
 	words, err := json.Marshal(fields)
 	if err != nil {
 		return nil, fmt.Errorf("search fts: %w", err)
@@ -238,13 +238,4 @@ func (s *Store) SearchComments(ctx context.Context, p db.SearchFTSParams, hits [
 		appendAllowedIssueIDsPostgresBuilder(b, args, p.AllowedIssueIDs)
 		appendIssueScopePostgres(b, args, p.IssueScope)
 	})
-}
-
-func foldFullWidthDigits(s string) string {
-	return strings.Map(func(r rune) rune {
-		if r >= '０' && r <= '９' {
-			return '0' + (r - '０')
-		}
-		return r
-	}, s)
 }
