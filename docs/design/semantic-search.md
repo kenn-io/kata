@@ -48,8 +48,8 @@ Federated projects do not each embed everything they store:
 - A direct spoke does not embed shared projects. It sends each search over them
   to its hub, which ranks them with its own index and embedding provider.
 - The root and daemons joined with `kata federation bridge connect` reuse
-  issue vectors from one selected producer when the input and recipe match; only that
-  producer generates missing shared vectors. See
+  issue vectors from one selected producer when the input and recipe match;
+  only that producer generates missing shared vectors. See
   [sharing embedding vectors](../operations/federation.md#sharing-embedding-vectors).
 - Local-only projects embed locally.
 
@@ -335,9 +335,9 @@ share sidecar state. It is derived state, rebuildable from
 (`vector_meta`) deletes and recreates the file rather than migrating it in
 place, and an operator can delete it outright; the reconciler rebuilds it
 on the next cycle, re-embedding issues without a matching embedding
-artifact and, when enabled, all comments. It is therefore excluded from backup
-guidance and not part of the JSONL export contract (see "JSONL export/import"
-below).
+artifact and, when enabled, the comments this daemon embeds. It is therefore
+excluded from backup guidance and not part of the JSONL export contract (see
+"JSONL export/import" below).
 
 kata owns two tables in the sidecar: `vector_meta` (the schema-version guard
 above) and `issue_mirror(issue_uid TEXT PRIMARY KEY, project_uid TEXT,
@@ -405,11 +405,12 @@ incrementally after that cutover.
 ### JSONL export/import
 
 The only vectors in JSONL exports are retained embedding artifacts, which the
-reconciler reuses after a restore when the input and recipe match. Comment
-vectors, and issue vectors indexed before v0.19.0 and not re-embedded since or
-too large for an artifact, are left out and embedded again. JSONL export dropped the `issue_embedding` record
-kind kata's earlier single-table embeddings design used to emit; the
-sidecar is treated the same as SQLite's FTS index: cheap, trigger- or
+reconciler reuses after a restore when the input and recipe match. Issue
+vectors indexed before v0.19.0 and not re-embedded since or too large for an
+artifact are left out and embedded again. Comment vectors are also left out,
+and embedded again after a restore only when comment embeddings are enabled.
+JSONL export dropped the `issue_embedding` record kind kata's earlier
+single-table embeddings design used to emit; the sidecar is treated the same as SQLite's FTS index: cheap, trigger- or
 reconciler-rebuilt derived state that does not earn export cost. Import
 still recognizes the `issue_embedding` kind for archives written by older
 kata versions: it acknowledges and drops each such record without error, and

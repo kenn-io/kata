@@ -1783,13 +1783,15 @@ PostgreSQL, they live in `halfvec` tables in the selected Kata schema when the
 optional pgvector extension is installed; core PostgreSQL storage works without
 pgvector. See [PostgreSQL operations](../operations/postgres.md) for extension
 and role requirements. Both forms are derived state. The only vectors in
-JSONL exports are retained embedding artifacts. Comment vectors, and issue
-vectors indexed before v0.19.0 and not re-embedded since or too large for an
-artifact, are left out and embedded again after a restore.
+JSONL exports are retained embedding artifacts. Issue vectors indexed before
+v0.19.0 and not re-embedded since or too large for an artifact are left out and
+embedded again after a restore. Comment vectors are also left out, and embedded
+again after a restore only when comment embeddings are enabled.
 
 When you upgrade to a Kata version that resets the SQLite sidecar, Kata rebuilds
 the index on the first daemon start after the upgrade, re-embedding issues
-without a matching embedding artifact and, when enabled, all comments.
+without a matching embedding artifact and, when enabled, the comments this
+daemon embeds.
 The rebuilt index starts serving immediately, so search returns partial
 semantic results while the backfill drains; the `embeddings` backlog in
 `/health` reports the remaining coverage. An ordinary reconciler backlog with
