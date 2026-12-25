@@ -217,6 +217,13 @@ const fragSearchCreateUpdate = `3. Search before creating:
    kata label add abc4 safari --agent
    kata edit abc4 --blocks d4ex --agent
 
+   Use kata checklist for small steps in one issue. For an owner, claim or
+   close evidence, use a child issue.
+
+   kata checklist add abc4 "Review logs"
+   kata show abc4 --agent
+   kata checklist done abc4 <item-id>
+
    Answer a specific comment with a typed reply, using the handle shown
    by kata show. --confirm and --refute take evidence in the body. Use
    --reply, --confirm, --refute, or --supersede the same way:
@@ -239,6 +246,11 @@ const fragClaiming = `6. Find and claim available work (multi-agent environments
    # Renew before it expires by claiming again with --ttl, without --if-unowned.
    kata claim <ref> --if-unowned --ttl 2h
 
+   # Or choose and claim in one step, so no other agent can take it first.
+   # Use a new key for each issue you want. If the reply is lost, run the same
+   # command again. Start work only if the output says held=true.
+   kata next --claim --ttl 2h --idempotency-key <key> --agent
+
    # Release ownership only if you still own it
    kata unassign <ref> --expect-owner <your-actor>
 
@@ -259,7 +271,10 @@ const fragScheduling = `7. Use native planning dates deliberately:
    kata deadline <ref> <date-or-time>
    kata deadline <ref> -
 
-   # Park with no date. Remove the marker to return; do not store false.
+   # Park a new follow-up with no date as you create it.
+   kata create <title> --someday
+
+   # Park an existing issue with no date. Remove the marker to return; do not store false.
    kata meta set <ref> someday true --json-value
    kata meta unset <ref> someday
 
@@ -329,6 +344,13 @@ const fragTeammates = `9. Attribute swarm contributions and request attention wi
    kata notify abc4 --to coordinator/teammate-1 --message "Please check the update"
    kata inbox --for coordinator/teammate-1
    kata notify abc4 --to coordinator/teammate-1 --clear
+
+   For CLI writes from Claude Code or Codex, issue history can show
+   alice / claude or alice / codex. If one runs inside the other, it shows
+   alice alone; set KATA_TEAMMATE to name the inner agent.
+   Set KATA_TEAMMATE= to opt out. Inference
+   never changes the accountable actor, reply routing or inbox address.
+   That name is not an inbox: send requests to alice, not alice/codex.
 
    Comment creation stores the teammate in its dedicated field. New issue
    creation stores metadata.teammate. The author remains the accountable

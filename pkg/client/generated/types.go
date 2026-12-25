@@ -313,20 +313,44 @@ func (a Attachment) Validate() error {
 }
 
 type AuditCloseRow struct {
-	Actor         string   `json:"actor" validate:"required"`
-	EventID       int64    `json:"event_id"`
-	EvidenceTypes []string `json:"evidence_types,omitempty"`
-	Flags         []string `json:"flags,omitempty"`
-	Issue         string   `json:"issue" validate:"required"`
-	Message       *string  `json:"message,omitempty"`
-	Parent        *string  `json:"parent,omitempty"`
-	ParentUID     *string  `json:"parent_uid,omitempty"`
-	Reason        string   `json:"reason" validate:"required"`
-	Time          string   `json:"time" validate:"required"`
+	Actor         string              `json:"actor" validate:"required"`
+	EventID       int64               `json:"event_id"`
+	EvidenceTypes []string            `json:"evidence_types,omitempty"`
+	Flags         []string            `json:"flags,omitempty"`
+	Issue         string              `json:"issue" validate:"required"`
+	Message       *string             `json:"message,omitempty"`
+	Parent        *string             `json:"parent,omitempty"`
+	ParentUID     *string             `json:"parent_uid,omitempty"`
+	Reason        string              `json:"reason" validate:"required"`
+	Time          string              `json:"time" validate:"required"`
+	Transcript    *TranscriptResponse `json:"transcript,omitempty"`
 }
 
 func (a AuditCloseRow) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(a))
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(a.Actor, "required"); err != nil {
+		errors = errors.Append("Actor", err)
+	}
+	if err := typesValidator.Var(a.Issue, "required"); err != nil {
+		errors = errors.Append("Issue", err)
+	}
+	if err := typesValidator.Var(a.Reason, "required"); err != nil {
+		errors = errors.Append("Reason", err)
+	}
+	if err := typesValidator.Var(a.Time, "required"); err != nil {
+		errors = errors.Append("Time", err)
+	}
+	if a.Transcript != nil {
+		if v, ok := any(a.Transcript).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Transcript", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type AuditClosesResponseBody struct {
@@ -4291,12 +4315,15 @@ type FederationProjectStatus struct {
 	EnrollmentCount       int64                         `json:"enrollment_count"`
 
 	// HasSyncError True when a sync error was recorded and omit_errors removed its text.
-	HasSyncError  *bool      `json:"has_sync_error,omitempty"`
-	HubProjectID  *int64     `json:"hub_project_id,omitempty"`
-	HubProjectUID *string    `json:"hub_project_uid,omitempty"`
-	HubURL        *string    `json:"hub_url,omitempty"`
-	LastError     *string    `json:"last_error,omitempty"`
-	LastErrorAt   *time.Time `json:"last_error_at,omitempty"`
+	HasSyncError *bool `json:"has_sync_error,omitempty"`
+
+	// HistoryStartsAt When this spoke's copy of the project's history starts. The hub may have older history. Omitted for hubs, relay spokes, and spokes that have not pulled the project yet.
+	HistoryStartsAt *time.Time `json:"history_starts_at,omitempty"`
+	HubProjectID    *int64     `json:"hub_project_id,omitempty"`
+	HubProjectUID   *string    `json:"hub_project_uid,omitempty"`
+	HubURL          *string    `json:"hub_url,omitempty"`
+	LastError       *string    `json:"last_error,omitempty"`
+	LastErrorAt     *time.Time `json:"last_error_at,omitempty"`
 
 	// LastHubErrors Hub error responses in the last sync error, in order, with the code, message, hint, and data each hub sent. Absent when that error holds no hub error response or when omit_errors removed the error text.
 	LastHubErrors               []ErrorBody                           `json:"last_hub_errors,omitempty"`
@@ -7242,6 +7269,9 @@ func (p ProjectEmbeddingProducer) Validate() error {
 type ProjectFederationBody struct {
 	BaselineThroughEventID int64 `json:"baseline_through_event_id"`
 
+	// ClaimNextReady Supports claiming the next ready issue from a spoke.
+	ClaimNextReady *bool `json:"claim_next_ready,omitempty"`
+
 	// NativeCronWrites Supports native recurring job writes using direct project-scoped push enrollments.
 	NativeCronWrites *bool           `json:"native_cron_writes,omitempty"`
 	ProjectID        int64           `json:"project_id"`
@@ -10025,6 +10055,32 @@ func (t Transcript) Validate() error {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("Agent", err)
 		}
+	}
+	if err := typesValidator.Var(t.SessionID, "required,max=128"); err != nil {
+		errors = errors.Append("SessionID", err)
+	}
+	if err := runtime.ValidatePattern(t.SessionID, `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`); err != nil {
+		errors = errors.Append("SessionID", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type TranscriptResponse struct {
+	Agent     string  `json:"agent" validate:"required,max=32"`
+	SessionID string  `json:"session_id" validate:"required,max=128"`
+	URL       *string `json:"url,omitempty"`
+}
+
+func (t TranscriptResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(t.Agent, "required,max=32"); err != nil {
+		errors = errors.Append("Agent", err)
+	}
+	if err := runtime.ValidatePattern(t.Agent, `^[a-z0-9][a-z0-9-]*$`); err != nil {
+		errors = errors.Append("Agent", err)
 	}
 	if err := typesValidator.Var(t.SessionID, "required,max=128"); err != nil {
 		errors = errors.Append("SessionID", err)

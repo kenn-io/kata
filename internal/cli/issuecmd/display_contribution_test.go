@@ -26,8 +26,8 @@ func TestShowDisplayContribution(t *testing.T) {
 	var response showResponseForCLI
 	require.NoError(t, json.Unmarshal([]byte(`{"issue":{"uid":"issue","short_id":"abcd","title":"Review display contribution","status":"open","author":"coordinator","body":"Read the original contributor after edits and refreshes."},"comments":[{"uid":"comment-1","handle":"c:000001","author":"coordinator","teammate":"route","attributed_teammate":"writer","body":"Revised evidence from the original contributor.","edited_at":"2026-08-01T12:05:00Z"},{"uid":"comment-2","handle":"c:000002","author":"reviewer","teammate":"legacy","body":"Legacy explicit teammate remains readable."},{"uid":"comment-3","handle":"c:000003","author":"coordinator","teammate":"route","attributed_teammate":"","body":"Empty display has no contributor suffix."}]}`), &response))
 	var human, agent bytes.Buffer
-	require.NoError(t, printShowHuman(&human, response, "example-project", nil, showView{}))
-	require.NoError(t, printShowAgent(&agent, response, "example-project", "show", showView{}))
+	require.NoError(t, printShowHuman(&human, response, nil, showView{}))
+	require.NoError(t, printShowAgent(&agent, response, "show", showView{}))
 	require.Contains(t, human.String(), "coordinator / writer")
 	require.NotContains(t, human.String(), "coordinator / route")
 	require.Contains(t, human.String(), "reviewer / legacy")
@@ -54,7 +54,7 @@ func TestShowDisplayContribution(t *testing.T) {
 				}},
 			}
 			var agent bytes.Buffer
-			require.NoError(t, printShowAgent(&agent, response, "example-project", "show", showView{}))
+			require.NoError(t, printShowAgent(&agent, response, "show", showView{}))
 			var attributed, routing []string
 			for token := range strings.FieldsSeq(agent.String()) {
 				switch {

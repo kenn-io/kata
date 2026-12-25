@@ -896,11 +896,14 @@ func (d *Store) insertRemoteEventTx(
 			return false, err
 		}
 	}
+	if err := db.ReplaceRetainedClose(ctx, tx, ev); err != nil {
+		return false, err
+	}
 	var existingHash string
 	err = tx.QueryRowContext(ctx,
 		`SELECT content_hash FROM events WHERE uid = ?`, ev.EventUID).Scan(&existingHash)
 	if err == nil {
-		if existingHash == ev.ContentHash {
+		if existingHash == ev.ContentHash || db.IsImportedClose(ev.Type, ev.HLCPhysicalMS) {
 			return false, nil
 		}
 		return false, fmt.Errorf("%w: event %s", db.ErrRemoteEventConflict, ev.EventUID)
@@ -966,15 +969,16 @@ func (d *Store) reconcileLocalFederationEcho(ctx context.Context, projectID int6
 	if err != nil {
 		return false, err
 	}
-	if !matches {
+	if !matches && !db.IsRetainedCloseEcho(existing, ev) {
 		return true, fmt.Errorf("%w: event %s", db.ErrRemoteEventConflict, ev.EventUID)
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE events
 		   SET payload = ?,
-		       content_hash = ?
+		       content_hash = ?,
+		       hlc_physical_ms = ?
 		 WHERE id = ?`,
-		string(payload), ev.ContentHash, id); err != nil {
+		string(payload), ev.ContentHash, ev.HLCPhysicalMS, id); err != nil {
 		return false, fmt.Errorf("canonicalize local federation echo %s: %w", ev.EventUID, err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -3806,6 +3810,10 @@ func (d *Store) adoptProjectIntoFederation(
 		return db.AdoptProjectIntoFederationResult{}, err
 	}
 
+	mappings, err := db.AdoptionMappings(ctx, tx, project.ID, p.HubEventFeatures)
+	if err != nil {
+		return db.AdoptProjectIntoFederationResult{}, err
+	}
 	if err := db.RequireAdoptionEventFeatures(p.HubEventFeatures, cron); err != nil {
 		return db.AdoptProjectIntoFederationResult{}, err
 	}
@@ -3832,20 +3840,38 @@ func (d *Store) adoptProjectIntoFederation(
 		return db.AdoptProjectIntoFederationResult{}, err
 	}
 	baselineCreatedAt := time.Now().UTC().Format(sqliteTimeFormat)
+	history, err := db.AdoptionCloses(ctx, tx, project.ID, p.HubEventFeatures)
+	if err != nil {
+		return db.AdoptProjectIntoFederationResult{}, err
+	}
+	if _, err := tx.ExecContext(ctx, db.MarkAdoptionClosesSQL, project.ID); err != nil {
+		return db.AdoptProjectIntoFederationResult{}, err
+	}
+	rows, err := tx.QueryContext(ctx, db.AdoptionRetainedEventIDsSQL, project.ID)
+	if err != nil {
+		return db.AdoptProjectIntoFederationResult{}, err
+	}
+	retained, err := collectEventIDs(rows)
+	if err != nil {
+		return db.AdoptProjectIntoFederationResult{}, err
+	}
+	if err := recomputeEventContentHashesTx(ctx, tx, retained); err != nil {
+		return db.AdoptProjectIntoFederationResult{}, err
+	}
 	snapshotPayloads := make([]string, len(issues))
 	for i, issue := range issues {
 		payload, err := d.federationIssueSnapshotPayload(ctx, tx, issue)
 		if err != nil {
 			return db.AdoptProjectIntoFederationResult{}, err
 		}
-		snapshotPayloads[i], err = db.AdoptionSnapshotPayload(payload)
+		snapshotPayloads[i], err = db.AdoptionSnapshotPayload(payload, mappings[issue.ID])
 		if err != nil {
 			return db.AdoptProjectIntoFederationResult{}, err
 		}
 	}
 	// Old events were hashed with the local UID. Even an empty project's
 	// catalog events must be replaced when it takes the hub identity.
-	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE project_id = ?`, project.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, db.DeleteAdoptionEventsSQL, project.ID); err != nil {
 		return db.AdoptProjectIntoFederationResult{}, fmt.Errorf("delete pre-adoption local events: %w", err)
 	}
 
@@ -3929,6 +3955,17 @@ func (d *Store) adoptProjectIntoFederation(
 		snapshotCount++
 	}
 
+	for _, close := range history {
+		payload, err := close.HistoryPayload()
+		if err != nil {
+			return db.AdoptProjectIntoFederationResult{}, err
+		}
+		inserted, err := d.insertEventTx(ctx, tx, eventInsert{ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, IssueID: &close.IssueID, IssueUID: &close.IssueUID, Type: "issue.close_history", Actor: actor, Payload: payload, HLC: &boundary, CreatedAt: baselineCreatedAt})
+		if err != nil {
+			return db.AdoptProjectIntoFederationResult{}, err
+		}
+		resetCursor = inserted.ID
+	}
 	for _, event := range cron {
 		inserted, err := d.insertEventTx(ctx, tx, eventInsert{ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, Type: event.Type, Actor: actor, Payload: event.Payload, HLC: &boundary, CreatedAt: baselineCreatedAt})
 		if err != nil {

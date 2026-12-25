@@ -16,7 +16,7 @@ func TestCreate_WithPriority(t *testing.T) {
 	pid := clitest.ResolvePIDViaHTTP(t, env.URL, dir)
 
 	out := realdaemon.RunCLI(t, env, dir, "--quiet", "create", "p1 issue", "--priority", "1")
-	short := strings.TrimSpace(out)
+	short := strings.TrimPrefix(strings.TrimSpace(out), "kata#")
 
 	b := realdaemon.FetchIssueViaHTTP(t, env, pid, short)
 	require.NotNil(t, b.Issue.Priority)

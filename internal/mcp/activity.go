@@ -17,6 +17,7 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/mod/semver"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/teammate/selection"
@@ -162,6 +163,8 @@ type AuditClosesInput struct {
 	Since      string `json:"since,omitempty"`
 	Until      string `json:"until,omitempty"`
 	Actor      string `json:"actor,omitempty" jsonschema:"Exact actor_filter from a close audit row"`
+	Issue      string `json:"issue,omitempty" jsonschema:"Issue ref in the selected project or project#ref"`
+	Session    string `json:"session,omitempty" jsonschema:"Exact session_id from the close transcript"`
 	Parent     string `json:"parent,omitempty"`
 	Reason     string `json:"reason,omitempty"`
 	NoEvidence bool   `json:"no_evidence,omitzero"`
@@ -602,7 +605,18 @@ func (h toolHandlers) destructiveTarget(ctx context.Context, rawRef, confirm, ve
 }
 
 func (h toolHandlers) auditCloses(ctx context.Context, _ *sdkmcp.CallToolRequest, input AuditClosesInput) (*sdkmcp.CallToolResult, AuditClosesOutput, error) {
-	project, err := h.createTarget(ctx, input.Project)
+	if input.Issue != "" || input.Session != "" {
+		if err := h.requireDaemonAPI(ctx, api.AuditClosesFiltersAPIVersion, "audit closes by issue or session"); err != nil {
+			return nil, AuditClosesOutput{}, err
+		}
+	}
+	var project ProjectIdentity
+	var err error
+	if input.Issue != "" && strings.TrimSpace(input.Project) == "" {
+		project, input.Issue, err = h.options.Scope.IssueTarget(ctx, h.options.Client, input.Issue, false)
+	} else {
+		project, err = h.createTarget(ctx, input.Project)
+	}
 	if err != nil {
 		return nil, AuditClosesOutput{}, err
 	}
@@ -619,6 +633,7 @@ func (h toolHandlers) auditCloses(ctx context.Context, _ *sdkmcp.CallToolRequest
 	response, err := h.options.Client.AuditCloses(ctx, &generated.AuditClosesRequestOptions{Query: &generated.AuditClosesQuery{
 		ProjectID: project.ID, Since: optionalString(input.Since), Until: optionalString(input.Until),
 		Actor: optionalString(input.Actor), Parent: optionalString(input.Parent), Reason: optionalString(input.Reason),
+		Issue: nonEmptyString(input.Issue), Session: nonEmptyString(input.Session),
 		NoEvidence: optionalTrue(input.NoEvidence),
 	}})
 	if err != nil {
