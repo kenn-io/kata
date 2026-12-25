@@ -919,8 +919,9 @@ func TestForm_LongTextIsNeverSavedShortened(t *testing.T) {
 		t.Helper()
 		api := &undoTestAPI{}
 		m.api = api
-		_, cmd := m.Update(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
+		m, cmd := updateModel(m, tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
 		require.NotNil(t, cmd)
+		require.NotContains(t, renderFormStatus(m.input), longTextMessage)
 		cmd()
 		return api.writes
 	}
