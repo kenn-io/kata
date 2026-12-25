@@ -4081,6 +4081,10 @@ components:
         has_sync_error:
           description: True when a sync error was recorded and omit_errors removed its text.
           type: boolean
+        history_starts_at:
+          description: When this spoke's copy of the project's history starts. The hub may have older history. Omitted for hubs, relay spokes, and spokes that have not pulled the project yet.
+          format: date-time
+          type: string
         hub_project_id:
           format: int64
           type: integer
@@ -6979,6 +6983,9 @@ components:
         baseline_through_event_id:
           format: int64
           type: integer
+        claim_next_ready:
+          description: Supports claiming the next ready issue from a spoke.
+          type: boolean
         native_cron_writes:
           description: Supports native recurring job writes using direct project-scoped push enrollments.
           type: boolean

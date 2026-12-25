@@ -82,11 +82,26 @@ func registerProjectsHandlers(humaAPI huma.API, cfg httpd.Config) {
 		Path:        httpd.PathProjectResolve,
 	}, func(ctx context.Context, in *api.ResolveProjectRequest) (*api.ResolveProjectResponse, error) {
 		if httpd.IssueScopeFromContext(ctx) != nil {
-			if strings.TrimSpace(in.Body.Name) == "" {
+			name := strings.TrimSpace(in.Body.Name)
+			if name == "" && in.Body.Alias == nil {
 				return nil, api.NewError(http.StatusForbidden, "scoped_operation_forbidden",
 					"operation is not available to an issue-scoped credential", "", nil)
 			}
-			project, err := cfg.DB.ProjectByName(ctx, strings.TrimSpace(in.Body.Name))
+			var project db.Project
+			var err error
+			if input := in.Body.Alias; input != nil {
+				alias, lookupErr := cfg.DB.AliasByIdentity(ctx, input.Identity)
+				if lookupErr == nil {
+					project, err = cfg.DB.ProjectByID(ctx, alias.ProjectID)
+				} else if !errors.Is(lookupErr, db.ErrNotFound) {
+					return nil, httpd.InternalAPIError(lookupErr)
+				} else if name == "" {
+					return nil, api.NewError(404, "project_not_initialized", "project not initialized", "", nil)
+				}
+			}
+			if project.ID == 0 && err == nil {
+				project, err = cfg.DB.ProjectByName(ctx, name)
+			}
 			if errors.Is(err, db.ErrNotFound) {
 				return nil, api.NewError(404, "project_not_found", "project not found", "", nil)
 			}
