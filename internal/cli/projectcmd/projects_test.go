@@ -614,3 +614,25 @@ func TestProjectsMergeAllowsLongRunningRequest(t *testing.T) {
 	out := d.Output("--as", "worker", "projects", "merge", "source-project", "target-project")
 	assert.Contains(t, out, "merged project #1 into #2 (target-project); moved 100 issues, 0 aliases, 200 events")
 }
+
+func TestProjectsPurgeAllowsLongRunningRequest(t *testing.T) {
+	clitest.ResetFlags(t)
+	d := clitest.NewFakeDaemon(t)
+	d.Handle("GET /api/v1/projects", func(w http.ResponseWriter, _ *http.Request) {
+		clitest.WriteJSON(w, http.StatusOK, map[string]any{
+			"projects": []map[string]any{
+				{"id": 1, "uid": "01HZNQ7VFPK1XGD8R5MABCD4OL", "name": "old-project", "deleted_at": "2026-08-25T00:00:00Z", "aliases": []any{}},
+			},
+		})
+	})
+	d.Handle("POST /api/v1/projects/1/actions/purge", func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+		clitest.WriteJSON(w, http.StatusOK, map[string]any{
+			"purge_log": map[string]any{"id": 1, "project_name": "old-project"},
+		})
+	})
+	t.Setenv("KATA_HTTP_TIMEOUT", "100ms")
+
+	out := d.Output("--as", "worker", "projects", "purge", "old-project", "--force", "--confirm", "PURGE old-project")
+	assert.Contains(t, out, "old-project purged (irreversible); name is now free")
+}
