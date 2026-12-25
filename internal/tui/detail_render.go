@@ -283,8 +283,8 @@ func formatIssueUID(uid string, format uidDisplayFormat) string {
 // preserves the parent reference text on narrow terminals where the
 // title would otherwise be lost to ellipsis.
 func joinMetadataRow(left, right string, width int) []string {
-	lw := runewidth.StringWidth(stripANSI(left))
-	rw := runewidth.StringWidth(stripANSI(right))
+	lw := ansi.StringWidth(left)
+	rw := ansi.StringWidth(right)
 	if lw+3+rw <= width {
 		return []string{left + "   " + right}
 	}

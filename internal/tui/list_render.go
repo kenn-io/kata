@@ -358,13 +358,13 @@ func footerPositionIndicator(cursor, totalRows int) string {
 
 // padLeftRightInside places left text on the left and right text on
 // the right of an `innerWidth`-cell-wide line, padding with spaces
-// in between. Wide-character aware via runewidth.StringWidth so the
+// in between. Wide-character aware via ansi.StringWidth so the
 // `カタ` glyphs in the title bar align correctly. When the right
 // text would overflow, it's truncated to fit (the left side wins
 // because it carries the brand/identity).
 func padLeftRightInside(left, right string, innerWidth int) string {
-	lw := runewidth.StringWidth(stripANSI(left))
-	rw := runewidth.StringWidth(stripANSI(right))
+	lw := ansi.StringWidth(left)
+	rw := ansi.StringWidth(right)
 	if lw >= innerWidth {
 		// ANSI-aware cut: renderStatsLine and several callers pass
 		// styled chips here; runewidth.Truncate would slice inside an
@@ -378,18 +378,17 @@ func padLeftRightInside(left, right string, innerWidth int) string {
 			return left + " "
 		}
 		right = ansi.Truncate(right, availableForRight, "…")
-		rw = runewidth.StringWidth(stripANSI(right))
+		rw = ansi.StringWidth(right)
 	}
 	gap := max(innerWidth-lw-rw, 1)
 	return left + strings.Repeat(" ", gap) + right
 }
 
 // rightAlignInside returns s right-aligned within innerWidth cells.
-// Used by the scroll indicator. ANSI-aware: stripANSI for measurement,
-// ansi.Truncate for the cut so escape sequences are never sliced
-// mid-byte when the indicator carries styling.
+// Used by the scroll indicator. It measures and cuts with the ansi
+// package, so escape sequences are never sliced mid-byte.
 func rightAlignInside(s string, innerWidth int) string {
-	w := runewidth.StringWidth(stripANSI(s))
+	w := ansi.StringWidth(s)
 	if w >= innerWidth {
 		return ansi.Truncate(s, innerWidth, "…")
 	}
@@ -398,14 +397,13 @@ func rightAlignInside(s string, innerWidth int) string {
 
 // padToWidth right-pads s with spaces so the rendered cell fills
 // `width` cells. Used for chrome lines that need a uniform width.
-// ANSI-aware on the truncate path: stripANSI for measurement, then
-// ansi.Truncate for the cut so escape sequences are never sliced
-// mid-byte. The previous implementation used runewidth.Truncate
+// The ansi package measures and cuts, so escape sequences are never
+// sliced mid-byte. The previous implementation used runewidth.Truncate
 // which sliced inside SGR sequences when the input carried ANSI —
 // the terminal then rendered the dangling escape fragment as a
 // stray suffix and chopped most of the title bar off the screen.
 func padToWidth(s string, width int) string {
-	w := runewidth.StringWidth(stripANSI(s))
+	w := ansi.StringWidth(s)
 	if w == width {
 		return s
 	}
@@ -1177,7 +1175,8 @@ func ownerText(owner *string) string {
 // is measured in visible cells (ANSI escape sequences and wide
 // East-Asian glyphs are handled correctly), and the cut itself is
 // ANSI-aware via ansi.Truncate so escape sequences are never sliced
-// in half. The previous implementation used runewidth.Truncate which
+// in half. The ansi package measures too: runewidth counts an emoji such
+// as a red heart as one cell, and the cut counts it as two. The previous implementation used runewidth.Truncate which
 // counted every byte of an escape sequence as a cell — passing a
 // styled string would over-count the width, then the cut would slice
 // mid-sequence, leaving the terminal to render `�` glyphs and
@@ -1187,7 +1186,7 @@ func truncate(s string, w int) string {
 	if w <= 0 {
 		return s
 	}
-	if runewidth.StringWidth(stripANSI(s)) <= w {
+	if ansi.StringWidth(s) <= w {
 		return s
 	}
 	return ansi.Truncate(s, w, "…")
