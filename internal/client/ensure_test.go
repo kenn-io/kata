@@ -584,6 +584,25 @@ func TestAutoStartUsesKitDetachedStarter(t *testing.T) {
 	}
 }
 
+func TestWithDaemonLogNamesTheLog(t *testing.T) {
+	failed := errors.New("start failed")
+	dataDir := t.TempDir()
+	assert.Equal(t, "start failed", WithDaemonLog(failed, dataDir, -1).Error(), "no log to name")
+
+	path := filepath.Join(dataDir, "daemon.log")
+	require.NoError(t, os.WriteFile(path, []byte("kata: earlier\nkata: reason\n"), 0o600))
+	assert.Equal(t, "start failed; inspect "+path, WithDaemonLog(failed, dataDir, -1).Error())
+	// A refused restart can end in a hint, and agent output shows only line one.
+	hinted := fmt.Errorf("%w\nhint: run it again", failed)
+	named := WithDaemonLog(hinted, dataDir, -1)
+	assert.Equal(t, "start failed; inspect "+path+"\nhint: run it again", named.Error())
+	assert.ErrorIs(t, named, failed)
+	got := WithDaemonLog(failed, dataDir, int64(len("kata: earlier\n")))
+	assert.Equal(t, "start failed: reason; inspect "+path, got.Error())
+	assert.ErrorIs(t, got, failed)
+	assert.Equal(t, "start failed: reason; inspect "+path+"\nkata: earlier", WithDaemonLog(failed, dataDir, 0).Error())
+}
+
 func TestAutoStartReportsRestrictedStateDirectoryBeforeSpawn(t *testing.T) {
 	dataDir := setupKataEnv(t)
 	originalCheckState := checkDaemonStateForEnsure
