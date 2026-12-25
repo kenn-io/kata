@@ -2093,7 +2093,9 @@ doesn't restore the reminder. These requests come from `system`, keep the planni
 field and its original value in the message, and work with the same inbox and
 clear commands. Clearing a generated request acknowledges that exact field value
 for that recipient, while changing the date or recipient makes the new
-combination eligible. No reminder object or separate delivery queue is involved.
+combination eligible. A reply notice that replaces one doesn't acknowledge it, so
+it returns once the slot is cleared. No reminder object or separate delivery
+queue is involved.
 
 Normal inbox output includes every matching request and supports `--json` and
 `--agent`. With `--all`, JSON adds `all_projects: true` and a `project` field on
@@ -2195,9 +2197,9 @@ successful poll, using any existing request as the baseline. `KATA_INBOX_USER`
 selects the inbox address; otherwise, Kata uses your actor and teammate.
 
 The wait also returns when someone answers a request you sent on that issue with
-`notify --re` while another request fills your slot. The other request stays in
-your inbox, and `kata inbox` doesn't list the answer. Upgrade the daemon that
-saves the reply too; an older one doesn't record the answer for the wait.
+`notify --re` while a request from a person or agent fills your slot. That
+request stays in your inbox, and `kata inbox` doesn't list the answer. Upgrade
+the daemon that saves the reply too; an older one doesn't record the answer for the wait.
 
 When `reason` is `reply`, `--json` and `--agent` output say what woke the wait:
 

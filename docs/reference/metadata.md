@@ -1,7 +1,7 @@
 ---
 title: Metadata
 description: Reference Kata's issue and project metadata model, reserved keys, scheduling fields, and update rules.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # Metadata
@@ -357,9 +357,9 @@ trimmed, case-sensitive recipient handle. Its value is an object containing
 `from` and `message` strings, plus an optional `teammate` string identifying
 the sender participant. These keys remain opaque to the daemon.
 
-If a recipient's own request is answered while another request fills their key,
-Kata saves a link to the answer under the same key plus `.answer`, for
-`kata wait --until reply` to read. A later answer replaces it. `kata inbox`
+If a recipient's own request is answered while a request from a person or agent
+fills their key, Kata saves a link to the answer under the same key plus
+`.answer`, for `kata wait --until reply` to read. A later answer replaces it. `kata inbox`
 doesn't list it, and `--clear` doesn't remove it.
 
 To read requests on open issues in the selected project, run

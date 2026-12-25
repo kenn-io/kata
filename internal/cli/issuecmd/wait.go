@@ -187,7 +187,8 @@ reads "closed" rather than "attention". --until reply waits for your inbox slot
 to change after the first successful poll. Existing requests are the baseline.
 KATA_INBOX_USER selects an inbox; otherwise your actor and teammate select it.
 It also returns when someone answers a request you sent on the issue with
-notify --re while another request fills your slot; that request stays.
+notify --re while a request from a person or agent fills your slot; that
+request stays.
 
 With multiple refs, --all (default) waits for every ref and --any returns as
 soon as the first fires. By default, wait remembers each ref's first match and
