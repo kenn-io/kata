@@ -11,6 +11,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.kenn.io/kata/internal/agentguide"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
 )
@@ -93,7 +94,7 @@ func readAgentContractSource(path string, specified bool) (string, error) {
 	// The literal marker belongs to released hook registrations. A prompt
 	// file with that name remains selectable through ./kata-agent-contract-hook.
 	if !specified || path == legacyAgentContractHookSource {
-		return agentContractText, nil
+		return agentguide.Contract, nil
 	}
 	if path == "" {
 		return "", agentHookUsage("--source requires a nonempty local file path")
@@ -127,7 +128,7 @@ func readAgentContractSource(path string, specified bool) (string, error) {
 		}
 	}
 	if errors.Is(err, os.ErrNotExist) {
-		return agentContractText, nil
+		return agentguide.Contract, nil
 	}
 	if err != nil {
 		return "", fmt.Errorf("open prompt source %q: %w", path, err)

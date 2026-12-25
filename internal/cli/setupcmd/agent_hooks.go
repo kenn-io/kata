@@ -8,6 +8,8 @@ import (
 	"io"
 	"strings"
 
+	"go.kenn.io/kata/internal/cli/guidecmd"
+
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/agenthook"
 	"golang.org/x/term"
@@ -100,7 +102,7 @@ func newAgentHooksCmdWithTerminalCheck(isTerminal func(io.Reader) bool) *cobra.C
 		Long:  "Track work.attention for the workspace issue in KATA_REF.\nThese hooks do not read stdin.",
 	}
 	attention.AddCommand(newAgentHookAttentionCmd("start"), newAgentHookAttentionCmd("end"))
-	group.AddCommand(contract, attention, newNativeAgentAttentionCmd(), newNativeAgentHooksMutationCmdWithTerminalCheck(false, isTerminal), newAgentHooksUninstallCmd(), newAgentHooksStatusCmd(), newAgentInstructionsCmd())
+	group.AddCommand(contract, attention, newNativeAgentAttentionCmd(), newNativeAgentHooksMutationCmdWithTerminalCheck(false, isTerminal), newAgentHooksUninstallCmd(), newAgentHooksStatusCmd(), guidecmd.NewAgentInstructionsCmd())
 	return group
 }
 

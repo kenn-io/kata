@@ -835,7 +835,7 @@ func TestInit_WithAgents_WritesAgentsFileWhenAbsent(t *testing.T) {
 
 	content, err := os.ReadFile(filepath.Join(dir, "AGENTS.md")) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, err)
-	assert.Contains(t, string(content), agentsBlockBegin+"\n"+agentContractText+agentsBlockEnd,
+	assert.Contains(t, string(content), agentguide.BlockBegin+"\n"+agentguide.Contract+agentguide.BlockEnd,
 		"the managed block must hold the contract the hooks inject, verbatim")
 }
 
@@ -871,8 +871,8 @@ func TestInit_WithAgents_Idempotent(t *testing.T) {
 	content, err := os.ReadFile(filepath.Join(dir, "AGENTS.md")) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, err)
 	// Exactly one managed block — no duplication on re-run.
-	assert.Equal(t, 1, strings.Count(string(content), agentsBlockBegin))
-	assert.Equal(t, 1, strings.Count(string(content), agentsBlockEnd))
+	assert.Equal(t, 1, strings.Count(string(content), agentguide.BlockBegin))
+	assert.Equal(t, 1, strings.Count(string(content), agentguide.BlockEnd))
 }
 
 func TestInit_WithAgents_AppendsToExistingFile(t *testing.T) {
@@ -893,7 +893,7 @@ func TestInit_WithAgents_AppendsToExistingFile(t *testing.T) {
 	require.NoError(t, err)
 	// Pre-existing content is preserved and the managed block is appended.
 	assert.Contains(t, string(content), "Run the linter before committing.")
-	assert.Contains(t, string(content), agentsBlockBegin)
+	assert.Contains(t, string(content), agentguide.BlockBegin)
 }
 
 func TestInit_WithAgents_AppendsToExistingClaudeFile(t *testing.T) {
@@ -913,7 +913,7 @@ func TestInit_WithAgents_AppendsToExistingClaudeFile(t *testing.T) {
 	content, err := os.ReadFile(filepath.Join(dir, "CLAUDE.md")) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, err)
 	assert.Contains(t, string(content), "Use the project test helper.")
-	assert.Contains(t, string(content), agentsBlockBegin)
+	assert.Contains(t, string(content), agentguide.BlockBegin)
 	assert.NoFileExists(t, filepath.Join(dir, "AGENTS.md"))
 }
 
@@ -938,9 +938,9 @@ func TestInit_WithAgents_AppendsToBothAgentFilesWhenBothExist(t *testing.T) {
 	claude, err := os.ReadFile(filepath.Join(dir, "CLAUDE.md")) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, err)
 	assert.Contains(t, string(agents), "Run `go test`.")
-	assert.Contains(t, string(agents), agentsBlockBegin)
+	assert.Contains(t, string(agents), agentguide.BlockBegin)
 	assert.Contains(t, string(claude), "Use the project test helper.")
-	assert.Contains(t, string(claude), agentsBlockBegin)
+	assert.Contains(t, string(claude), agentguide.BlockBegin)
 }
 
 func TestInit_WithAgents_RefreshesStaleBlock(t *testing.T) {
@@ -948,7 +948,7 @@ func TestInit_WithAgents_RefreshesStaleBlock(t *testing.T) {
 	dir := t.TempDir()
 	clitest.RunGit(t, dir, "init", "--quiet")
 	clitest.RunGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
-	stale := agentsBlockBegin + "\nold kata guidance that should be replaced\n" + agentsBlockEnd + "\n"
+	stale := agentguide.BlockBegin + "\nold kata guidance that should be replaced\n" + agentguide.BlockEnd + "\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "AGENTS.md"), //nolint:gosec // test fixture under TempDir
 		[]byte("# House rules\n\n"+stale), 0o644))
 
@@ -961,9 +961,9 @@ func TestInit_WithAgents_RefreshesStaleBlock(t *testing.T) {
 	content, err := os.ReadFile(filepath.Join(dir, "AGENTS.md")) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, err)
 	assert.NotContains(t, string(content), "old kata guidance that should be replaced")
-	assert.Contains(t, string(content), agentContractText)
+	assert.Contains(t, string(content), agentguide.Contract)
 	assert.Contains(t, string(content), "# House rules", "content outside the markers must survive")
-	assert.Equal(t, 1, strings.Count(string(content), agentsBlockBegin))
+	assert.Equal(t, 1, strings.Count(string(content), agentguide.BlockBegin))
 }
 
 // oldAgentsBlockBody is the managed-block body kata shipped before the work.*
@@ -992,7 +992,7 @@ func TestInit_WithAgents_RefreshesPreWorkConventionsBlock(t *testing.T) {
 	clitest.RunGit(t, dir, "init", "--quiet")
 	clitest.RunGit(t, dir, "remote", "add", "origin", "https://github.com/wesm/kata.git")
 
-	stale := agentsBlockBegin + "\n" + oldAgentsBlockBody + agentsBlockEnd + "\n"
+	stale := agentguide.BlockBegin + "\n" + oldAgentsBlockBody + agentguide.BlockEnd + "\n"
 	fixture := "# House rules\n\nKeep this line.\n\n" + stale + "\n## Trailing section\n\nAlso keep this.\n"
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "AGENTS.md"), //nolint:gosec // test fixture under TempDir
 		[]byte(fixture), 0o644))
@@ -1006,13 +1006,13 @@ func TestInit_WithAgents_RefreshesPreWorkConventionsBlock(t *testing.T) {
 	content, err := os.ReadFile(filepath.Join(dir, "AGENTS.md")) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, err)
 	got := string(content)
-	assert.Contains(t, got, agentContractText,
+	assert.Contains(t, got, agentguide.Contract,
 		"refresh must install the current intent workflow over an older block")
 	assert.Contains(t, got, "# House rules", "content before the markers must survive")
 	assert.Contains(t, got, "Keep this line.")
 	assert.Contains(t, got, "## Trailing section", "content after the markers must survive")
 	assert.Contains(t, got, "Also keep this.")
-	assert.Equal(t, 1, strings.Count(got, agentsBlockBegin))
+	assert.Equal(t, 1, strings.Count(got, agentguide.BlockBegin))
 }
 
 // beadsFixtureBlock is a stand-in for the integration block Beads writes into
@@ -1104,8 +1104,8 @@ func TestInit_WithAgents_BeadsBlockInAgents_WritesSidecar(t *testing.T) {
 			proposed, err := os.ReadFile(sidecar) //nolint:gosec // test fixture under TempDir
 			require.NoError(t, err)
 			assert.Contains(t, string(proposed), "Legacy notes.")
-			assert.Contains(t, string(proposed), agentsBlockBegin)
-			assert.Contains(t, string(proposed), agentContractText)
+			assert.Contains(t, string(proposed), agentguide.BlockBegin)
+			assert.Contains(t, string(proposed), agentguide.Contract)
 			assert.NotContains(t, string(proposed), beadsBlockBeginPrefix)
 			assert.NotContains(t, string(proposed), beadsBlockEnd)
 
@@ -1172,7 +1172,7 @@ func TestInit_WithAgents_BeadsBlockInClaude_WritesSidecar(t *testing.T) {
 	proposed, err := os.ReadFile(claudePath + agentsProposalSuffix) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, err)
 	assert.Contains(t, string(proposed), "# Claude guidance")
-	assert.Contains(t, string(proposed), agentsBlockBegin)
+	assert.Contains(t, string(proposed), agentguide.BlockBegin)
 	assert.NotContains(t, string(proposed), beadsBlockBeginPrefix)
 
 	// CLAUDE.md is the only real guidance file here, so kata does not create
