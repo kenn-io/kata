@@ -2,6 +2,8 @@
 # Generate the complete documentation screenshot set from disposable data.
 set -euo pipefail
 
+export TZ=UTC
+
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/../.." && pwd)"
 default_output_dir="$repo_root/docs/assets/screenshots"

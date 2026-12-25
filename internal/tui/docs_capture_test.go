@@ -177,6 +177,131 @@ allow_insecure = true
 	assert.Equal(t, "spoke", status.Statuses[0].Role)
 }
 
+func TestCaptureDocsScreenshotsIsDeterministicAcrossRuns(t *testing.T) {
+	ctx := t.Context()
+
+	captureOnce := func(t *testing.T, buildVersion string) []DocsCaptureFrame {
+		t.Helper()
+		const hubAuthValue = "demo-hub-auth-value"
+
+		savedVersion := kataVersion
+		kataVersion = buildVersion
+		t.Cleanup(func() { kataVersion = savedVersion })
+
+		hubEnv := testenv.New(t, testenv.WithAuthToken(hubAuthValue))
+		hubHTTP, err := clientpkg.NewHTTPClientForResolved(ctx, clientpkg.ResolvedDaemon{
+			Source:        clientpkg.DaemonSourceInjected,
+			BaseURL:       hubEnv.URL,
+			AllowInsecure: true,
+			Token:         hubAuthValue,
+		}, clientpkg.Opts{})
+		require.NoError(t, err)
+		hubClient := NewClient(hubEnv.URL, hubHTTP)
+		_, err = hubClient.EnsureProject(ctx, "demo-hub-project", "demo-operator")
+		require.NoError(t, err)
+
+		spokeEnv := testenv.New(t)
+		spokeClient := NewClient(spokeEnv.URL, spokeEnv.HTTP)
+		spokeProject, err := spokeClient.EnsureProject(ctx, "demo-spoke-project", "demo-operator")
+		require.NoError(t, err)
+
+		ownerOp := "demo-operator"
+		ownerRev := "demo-reviewer"
+		parentResp, err := spokeClient.CreateIssue(ctx, spokeProject.ID, CreateIssueBody{
+			Title:  "ship federation TUI enrollment",
+			Actor:  "demo-operator",
+			Owner:  &ownerOp,
+			Labels: []string{"federation"},
+		})
+		require.NoError(t, err)
+		parent := parentResp.Issue
+		require.NotNil(t, parent)
+
+		_, err = spokeClient.CreateIssue(ctx, spokeProject.ID, CreateIssueBody{
+			Title:  "show selected spoke project everywhere",
+			Actor:  "demo-operator",
+			Owner:  &ownerOp,
+			Labels: []string{"tui"},
+			Links:  []CreateInitialLinkBody{{Type: "parent", ToRef: parent.UID}},
+		})
+		require.NoError(t, err)
+		_, err = spokeClient.CreateIssue(ctx, spokeProject.ID, CreateIssueBody{
+			Title:  "review remote daemon catalog config",
+			Actor:  "demo-operator",
+			Owner:  &ownerRev,
+			Labels: []string{"operations"},
+		})
+		require.NoError(t, err)
+		p0 := int64(0)
+		_, err = spokeClient.SetPriority(ctx, spokeProject.ID, parent.UID, &p0, "demo-operator")
+		require.NoError(t, err)
+
+		workspace := t.TempDir()
+		require.NoError(t, os.WriteFile(
+			filepath.Join(workspace, ".kata.toml"),
+			[]byte("project = \"demo-spoke-project\"\n"),
+			0o600,
+		))
+		configTOML := fmt.Sprintf(`active_daemon = "demo-spoke"
+
+[[daemon]]
+name = "demo-spoke"
+url = %q
+allow_insecure = true
+
+[[daemon]]
+name = "demo-hub"
+url = %q
+token_env = "KATA_DEMO_HUB_AUTH"
+allow_insecure = true
+`, spokeEnv.URL, hubEnv.URL)
+		require.NoError(t, os.WriteFile(filepath.Join(spokeEnv.Home, "config.toml"), []byte(configTOML), 0o600))
+
+		t.Setenv("KATA_HOME", spokeEnv.Home)
+		t.Setenv("KATA_DB", filepath.Join(spokeEnv.Home, "kata.db"))
+		t.Setenv("KATA_DSN", "")
+		t.Setenv("KATA_DAEMON", "")
+		t.Setenv("KATA_PROJECT", "")
+		t.Setenv("KATA_WORKSPACE", "")
+		t.Setenv("KATA_AUTHOR", "demo-operator")
+		t.Setenv("KATA_AUTH_TOKEN", "")
+		t.Setenv("KATA_AUTH_TOKEN_FILE", "")
+		t.Setenv("KATA_SERVER", "")
+		t.Setenv("KATA_DEMO_HUB_AUTH", hubAuthValue)
+		t.Setenv("NO_COLOR", "")
+		t.Setenv("KATA_COLOR_MODE", "dark")
+
+		parsedHubURL, err := url.Parse(hubEnv.URL)
+		require.NoError(t, err)
+		parsedSpokeURL, err := url.Parse(spokeEnv.URL)
+		require.NoError(t, err)
+
+		frames, err := CaptureDocsScreenshots(ctx, DocsCaptureOptions{
+			Workspace:       workspace,
+			ProjectName:     "demo-spoke-project",
+			InitialIssueRef: parent.ShortID,
+			HubDaemonName:   "demo-hub",
+			HubAuthority:    parsedHubURL.Host,
+			SpokeAuthority:  parsedSpokeURL.Host,
+			Width:           120,
+			Height:          30,
+		})
+		require.NoError(t, err)
+		return frames
+	}
+
+	first := captureOnce(t, "v0.99.0-rc1")
+	second := captureOnce(t, "v0.99.1-dirty")
+	require.Equal(t, first, second)
+
+	heroPlain := stripANSI(first[0].ANSI)
+	assert.Contains(t, heroPlain, "#k001")
+	assert.Contains(t, heroPlain, "#k002")
+	assert.Contains(t, heroPlain, "#k003")
+	assert.Contains(t, heroPlain, "0s ago")
+	assert.NotContains(t, heroPlain, "v0.99.0-rc1")
+}
+
 func TestCaptureDocsScreenshotsFailsClearlyWhenHubMissing(t *testing.T) {
 	ctx := t.Context()
 	spokeEnv := testenv.New(t)

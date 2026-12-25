@@ -2,6 +2,8 @@
 # Generate TUI and federation TUI SVG screenshots from disposable simulated daemons.
 set -euo pipefail
 
+export TZ=UTC
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 FREEZE_CFG="$SCRIPT_DIR/freeze.json"
@@ -231,7 +233,10 @@ KATA_AUTHOR=demo-operator \
     --priority 0 \
     --agent >/dev/null
 
-env -u NO_COLOR \
+env -u NO_COLOR -u CLICOLOR -u CLICOLOR_FORCE -u FORCE_COLOR \
+    TZ=UTC \
+    TERM=xterm-256color \
+    COLORTERM=truecolor \
     KATA_HOME="$SPOKE_HOME" \
     KATA_DB="$SPOKE_HOME/kata.db" \
     KATA_AUTHOR=demo-operator \

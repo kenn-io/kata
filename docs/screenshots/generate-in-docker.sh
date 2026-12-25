@@ -12,6 +12,8 @@ mkdir -p "$output"
 output="$(cd "$output" && pwd -P)"
 docker build -t "$image" "$script_dir"
 # Run as the caller so every generated file stays removable without root.
-docker run --rm --init --user "$(id -u):$(id -g)" -e HOME=/tmp \
+# Pin timezone and locale so host settings cannot drift rendered output.
+docker run --rm --init --user "$(id -u):$(id -g)" \
+    -e HOME=/tmp -e TZ=UTC -e LC_ALL=C.UTF-8 -e LANG=C.UTF-8 \
     -v "$repo_root:/src" -v "$output:/out" -w /src "$image" \
     bash -c 'cd web && bun install --frozen-lockfile && cd .. && bash docs/screenshots/generate.sh --out /out/assets'
