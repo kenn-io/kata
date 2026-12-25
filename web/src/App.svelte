@@ -1269,10 +1269,17 @@
           context.body({ ...request }, requestActor),
           { headers: { 'X-Kata-Surface': 'web' } },
         )
-        repeated = (result.data as { changed?: boolean } | undefined)?.changed === false
+        repeated = result.status === 200 && !result.data.changed
         return result
       },
     )
+    // The refreshed task also says so, but that refresh can fail.
+    if (ok && repeated)
+      mutationState = {
+        kind: 'domain-error',
+        code: 'already_closed',
+        detail: 'This task was already completed.',
+      }
     return ok && !repeated
   }
 

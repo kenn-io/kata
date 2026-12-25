@@ -154,7 +154,10 @@ describe('App', () => {
     },
   )
 
-  it('keeps the completion note when someone else already closed the task', async () => {
+  it.each([
+    { refresh: 'succeeds', status: 200 },
+    { refresh: 'fails', status: 503 },
+  ])('keeps the note on an already closed task when the refresh $refresh', async ({ status }) => {
     history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
     const data = snapshot()
     stubShortLink(shortLinkResolved, daemonRoster(), data)
@@ -162,6 +165,8 @@ describe('App', () => {
     let closes = 0
     vi.mocked(fetch).mockImplementation((input, init) => {
       const { pathname } = new URL(requestOf(input, init).url)
+      if (closes > 0 && status !== 200 && pathname.endsWith('/api/v1/ui/snapshot'))
+        return Promise.resolve(new Response('', { status }))
       if (!pathname.endsWith('/actions/close')) return respond(input, init)
       closes += 1
       const issue = data.collection[0]!
