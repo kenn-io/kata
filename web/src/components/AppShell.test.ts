@@ -3768,7 +3768,7 @@ describe('AppShell', () => {
     expect(onCreateProject).toHaveBeenCalledTimes(1)
   })
 
-  test('preserves the first task draft through stale, loading, and route changes until fenced', async () => {
+  test('preserves the first task draft through stale, loading, and route changes', async () => {
     const empty = snapshot()
     empty.catalog = []
     empty.collection = []
@@ -3807,9 +3807,10 @@ describe('AppShell', () => {
       },
     })
     expect(screen.queryByRole('textbox', { name: 'Quick capture' })).toBeNull()
-    await view.rerender({ draftFenceGeneration: 1 })
     await view.rerender({ route: inboxRoute() })
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe('')
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe(
+      'Renew passport',
+    )
   })
 
   test('restores a first task after remount and clears it after submission', async () => {
@@ -3840,7 +3841,140 @@ describe('AppShell', () => {
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe('')
   })
 
-  test('separates first task drafts by server and clears them on credential invalidation', async () => {
+  test("doesn't move a restored new task when its default project is gone", async () => {
+    const current = snapshot()
+    current.catalog[0]!.project.metadata = { role: 'inbox' }
+    const props = {
+      route: inboxRoute(),
+      snapshot: current,
+      loading: false,
+      ...mutationProps(),
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+    }
+    const first = render(AppShell, { props })
+    await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Renew passport' },
+    })
+    first.unmount()
+
+    const later = snapshot()
+    later.catalog[0]!.project = { ...later.catalog[0]!.project, id: 9, uid: 'other' }
+    later.collection = []
+    render(AppShell, { props: { ...props, snapshot: later } })
+
+    const dialog = screen.getByRole('dialog', { name: 'New task' })
+    expect(within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Add' }).disabled).toBe(
+      true,
+    )
+  })
+
+  test('keeps a restored new task in the only project once an Inbox appears', async () => {
+    const onCreateIssue = vi.fn(async () => {})
+    const props = {
+      route: inboxRoute(),
+      snapshot: snapshot(),
+      loading: false,
+      ...mutationProps({ onCreateIssue }),
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+    }
+    const first = render(AppShell, { props })
+    await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Renew passport' },
+    })
+    first.unmount()
+
+    const later = snapshot()
+    later.catalog.push({
+      ...later.catalog[0]!,
+      project: {
+        ...later.catalog[0]!.project,
+        id: 8,
+        uid: 'inbox',
+        name: 'Inbox',
+        metadata: { role: 'inbox' },
+      },
+    })
+    render(AppShell, { props: { ...props, snapshot: later } })
+    await fireEvent.keyDown(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      key: 'Enter',
+    })
+
+    await waitFor(() =>
+      expect(onCreateIssue).toHaveBeenCalledWith(
+        'Renew passport',
+        undefined,
+        props.snapshot.catalog[0]!.project.uid,
+        undefined,
+      ),
+    )
+  })
+
+  test("doesn't turn a restored new task into a subtask of a task-restricted sign-in", async () => {
+    const onCreateIssue = vi.fn(async () => {})
+    const props = {
+      route: inboxRoute(),
+      snapshot: snapshot(),
+      loading: false,
+      ...mutationProps({ onCreateIssue }),
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+    }
+    const first = render(AppShell, { props })
+    await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Renew passport' },
+    })
+    first.unmount()
+
+    const scoped = snapshot()
+    scoped.capabilities.scope = {
+      kind: 'issue_subtree',
+      project_uid: 'project-other',
+      root_issue_uid: 'issue-other',
+    }
+    scoped.selected = {
+      state: 'available',
+      issue: {
+        ...scoped.collection[0]!,
+        uid: 'issue-other',
+        project_id: 9,
+        project_uid: 'project-other',
+        body: '',
+        revision: 1,
+      },
+      comments: [],
+      labels: [],
+      links: [],
+      recurrences: [],
+      history: [],
+    }
+    render(AppShell, {
+      props: {
+        ...props,
+        route: {
+          kind: 'kata',
+          issueUID: 'issue-other',
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+        snapshot: scoped,
+      },
+    })
+
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    expect(input.value).toBe('Renew passport')
+    await fireEvent.keyDown(input, { key: 'Enter' })
+
+    await waitFor(() =>
+      expect(onCreateIssue).toHaveBeenCalledWith('Renew passport', undefined, undefined, undefined),
+    )
+  })
+
+  test('keeps first task drafts by server and account through a sign-in renewal', async () => {
     sessionStorage.setItem(sessionStorageKey, JSON.stringify({ session: 'one', csrf: 'csrf' }))
     const empty = snapshot()
     empty.catalog = []
@@ -3869,11 +4003,19 @@ describe('AppShell', () => {
     view.unmount()
     clearSessionCredentials()
     sessionStorage.setItem(sessionStorageKey, JSON.stringify({ session: 'two', csrf: 'csrf' }))
-    render(AppShell, { props: { ...props, activeDaemonID: 'one' } })
+    const other = snapshot()
+    other.catalog = []
+    other.collection = []
+    other.capabilities.account = 'another-account'
+    const otherView = render(AppShell, {
+      props: { ...props, snapshot: other, activeDaemonID: 'one' },
+    })
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe('')
-    expect(
-      Object.keys(sessionStorage).filter((key) => key.startsWith('kata.web.first-task.')),
-    ).toHaveLength(0)
+    otherView.unmount()
+    render(AppShell, { props: { ...props, activeDaemonID: 'one' } })
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe(
+      'First server',
+    )
   })
 
   test('restores a draft written after automatic session renewal', async () => {
