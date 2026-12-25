@@ -57,8 +57,10 @@ BEGIN
       SET tsv = EXCLUDED.tsv, title_fold = EXCLUDED.title_fold, body_fold = EXCLUDED.body_fold;
 END $$;
 
-ALTER TABLE comments ADD COLUMN body_fold TEXT GENERATED ALWAYS AS (kata_fold(body)) STORED;
-ALTER TABLE comments ALTER COLUMN tsv SET EXPRESSION AS (kata_search_vector(body));
+-- One statement, so the table is rewritten once.
+ALTER TABLE comments
+  ADD COLUMN body_fold TEXT GENERATED ALWAYS AS (kata_fold(body)) STORED,
+  ALTER COLUMN tsv SET EXPRESSION AS (kata_search_vector(body));
 
 CREATE INDEX idx_events_close_message_search ON events
   USING GIN (kata_search_vector(regexp_replace(left((payload::jsonb ->> 'message') || ' ', 100001), '[^[:space:][:punct:]]*$', '')))
