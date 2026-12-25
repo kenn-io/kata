@@ -378,3 +378,15 @@ func TestLabelPrompt_EnterRefusesVanishedPick(t *testing.T) {
 		})
 	}
 }
+
+// TestLabelPrompt_TabAfterNarrowingAndWidening: a highlight past the
+// end of a narrowed menu wraps as the edit is typed, so widening the
+// menu again does not restore the old row.
+func TestLabelPrompt_TabAfterNarrowingAndWidening(t *testing.T) {
+	m := labelPromptFixture()
+	m = sendKey(m, tea.KeyUp) // Select gamma.
+	m, _ = updateModel(m, keyRune('a'))
+	m = sendKey(m, tea.KeyBackspace)
+	m = sendKey(m, tea.KeyTab)
+	assert.Equal(t, "alpha", m.activeBuffer())
+}

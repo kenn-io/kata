@@ -1755,9 +1755,6 @@ func (m Model) followHighlightedIssueIfNeeded(prior tea.Cmd) (Model, tea.Cmd) {
 // suggestion list in scope; this is where the wrap + completion run.
 func (m Model) applyLabelPromptKey(msg tea.KeyPressMsg) Model {
 	key := msg.String()
-	if key != "up" && key != "down" && key != "tab" {
-		return m
-	}
 	visible := filterSuggestions(m.suggestionsForPrompt(m.input), m.activeBuffer())
 	n := len(visible)
 	if n == 0 {
@@ -1766,9 +1763,9 @@ func (m Model) applyLabelPromptKey(msg tea.KeyPressMsg) Model {
 	}
 	m.input.suggestHighlight = ((m.input.suggestHighlight % n) + n) % n
 	picked := visible[m.input.suggestHighlight].Label
-	if key != "tab" {
+	if key == "up" || key == "down" {
 		m.input.suggestPicked = picked
-	} else if f := m.input.activeField(); f != nil {
+	} else if f := m.input.activeField(); key == "tab" && f != nil {
 		f.setValue(picked)
 		// SetCursor takes a rune index (clamped against the
 		// bubbles textinput's internal []rune buffer); use
