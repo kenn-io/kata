@@ -112,84 +112,38 @@ func TestBriefRespectsScopeAndLinkDirection(t *testing.T) {
 	require.Equal(t, shown, packet)
 }
 
-func TestBriefAllScopeUsesGraphAndMarksDeletedLinkUnavailable(t *testing.T) {
+func TestBriefAllScopeUsesDirectAndGraphLookups(t *testing.T) {
 	store, wrapped, _, source, _, _, issue := mcpFixedScopeFixture(t)
-	link := func(title string) db.Issue {
+	link := func(title, kind string, incoming bool) db.Issue {
 		t.Helper()
 		peer, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: title, Author: "worker"})
 		require.NoError(t, err)
-		_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: issue.ID, ToIssueID: peer.ID, Type: "related", Author: "worker"})
+		from, to := issue.ID, peer.ID
+		if incoming {
+			from, to = to, from
+		}
+		_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: from, ToIssueID: to, Type: kind, Author: "worker"})
 		require.NoError(t, err)
 		return peer
 	}
-	live := link("live peer")
-	deleted := link("deleted peer")
-	_, _, _, err := store.SoftDeleteIssue(t.Context(), deleted.ID, "worker", "")
-	require.NoError(t, err)
-	session := connectTestServerWithOptions(t, Options{Client: wrapped.client, Scope: NewAllScope(), Actor: "worker", Version: "test"})
-	takeRequests(wrapped)
-
-	packet := callWorkflowTool(t, session, "kata_brief", map[string]any{"ref": source.Name + "#" + issue.ShortID})
-	graphPath := fmt.Sprintf("GET /api/v1/projects/%d/issues/%s/graph?depth=1", source.ID, issue.UID)
-	assertGraphRequests(t, takeRequests(wrapped), graphPath, 1)
-
-	details := packet["context"].(map[string]any)
-	issues := details["issues"].([]any)
-	require.Len(t, issues, 2)
-	byRef := map[string]map[string]any{}
-	for _, item := range issues {
-		entry := item.(map[string]any)
-		byRef[entry["ref"].(string)] = entry
-	}
-	liveEntry := byRef[source.Name+"#"+live.ShortID]
-	require.Equal(t, "open", liveEntry["status"])
-	require.Equal(t, "live peer", liveEntry["title"])
-	deletedEntry := byRef[source.Name+"#"+deleted.ShortID]
-	require.Equal(t, "unavailable", deletedEntry["status"])
-	require.NotContains(t, deletedEntry, "title")
-}
-
-func TestBriefAllScopeSkipsGraphForNonBriefLinks(t *testing.T) {
-	store, wrapped, _, source, _, _, issue := mcpFixedScopeFixture(t)
-	child, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "child task", Author: "worker"})
-	require.NoError(t, err)
-	_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: child.ID, ToIssueID: issue.ID, Type: "parent", Author: "worker"})
-	require.NoError(t, err)
-	downstream, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "downstream task", Author: "worker"})
-	require.NoError(t, err)
-	_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: issue.ID, ToIssueID: downstream.ID, Type: "blocks", Author: "worker"})
-	require.NoError(t, err)
+	link("subtask", "parent", true)
+	link("downstream task", "blocks", false)
 
 	session := connectTestServerWithOptions(t, Options{Client: wrapped.client, Scope: NewAllScope(), Actor: "worker", Version: "test"})
-	takeRequests(wrapped)
-
-	packet := callWorkflowTool(t, session, "kata_brief", map[string]any{"ref": source.Name + "#" + issue.ShortID})
+	args := map[string]any{"ref": source.Name + "#" + issue.ShortID}
 	graphPath := fmt.Sprintf("GET /api/v1/projects/%d/issues/%s/graph?depth=1", source.ID, issue.UID)
+
+	// Zero brief links: skip both /graph and direct per-issue lookups.
+	takeRequests(wrapped)
+	packet := callWorkflowTool(t, session, "kata_brief", args)
 	assertGraphRequests(t, takeRequests(wrapped), graphPath, 0)
+	require.Len(t, packet["issue"].(map[string]any)["links"], 2)
+	require.NotContains(t, packet["context"].(map[string]any), "issues")
 
-	issueData := packet["issue"].(map[string]any)
-	require.Len(t, issueData["links"], 2)
-	details := packet["context"].(map[string]any)
-	require.NotContains(t, details, "issues")
-}
-
-func TestBriefAllScopeFetchesSingleLinkedTaskDirectly(t *testing.T) {
-	store, wrapped, _, source, _, _, issue := mcpFixedScopeFixture(t)
-	related, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "related spec", Author: "worker"})
-	require.NoError(t, err)
-	_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: issue.ID, ToIssueID: related.ID, Type: "related", Author: "worker"})
-	require.NoError(t, err)
-	for _, title := range []string{"subtask one", "subtask two"} {
-		child, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: title, Author: "worker"})
-		require.NoError(t, err)
-		_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: child.ID, ToIssueID: issue.ID, Type: "parent", Author: "worker"})
-		require.NoError(t, err)
-	}
-
-	session := connectTestServerWithOptions(t, Options{Client: wrapped.client, Scope: NewAllScope(), Actor: "worker", Version: "test"})
+	// One brief link alongside non-brief links: fetch directly without /graph.
+	related := link("related spec", "related", false)
 	takeRequests(wrapped)
-
-	packet := callWorkflowTool(t, session, "kata_brief", map[string]any{"ref": source.Name + "#" + issue.ShortID})
+	packet = callWorkflowTool(t, session, "kata_brief", args)
 	requests := takeRequests(wrapped)
 	wantDirect := "GET /api/v1/issues/" + related.UID
 	directCount := 0
@@ -202,17 +156,35 @@ func TestBriefAllScopeFetchesSingleLinkedTaskDirectly(t *testing.T) {
 		}
 	}
 	require.Equal(t, 1, directCount, "expected 1 direct issue lookup; requests: %v", requests)
-
-	issueData := packet["issue"].(map[string]any)
-	require.Len(t, issueData["links"], 3)
-	details := packet["context"].(map[string]any)
-	issues := details["issues"].([]any)
+	require.Len(t, packet["issue"].(map[string]any)["links"], 3)
+	issues := packet["context"].(map[string]any)["issues"].([]any)
 	require.Len(t, issues, 1)
 	entry := issues[0].(map[string]any)
 	require.Equal(t, "related", entry["kind"])
 	require.Equal(t, source.Name+"#"+related.ShortID, entry["ref"])
 	require.Equal(t, "related spec", entry["title"])
 	require.Equal(t, "open", entry["status"])
+
+	// Two brief links (one soft-deleted): switch to one /graph request and mark deleted peer unavailable.
+	deleted := link("deleted peer", "related", false)
+	_, _, _, err := store.SoftDeleteIssue(t.Context(), deleted.ID, "worker", "")
+	require.NoError(t, err)
+	takeRequests(wrapped)
+	packet = callWorkflowTool(t, session, "kata_brief", args)
+	assertGraphRequests(t, takeRequests(wrapped), graphPath, 1)
+	issues = packet["context"].(map[string]any)["issues"].([]any)
+	require.Len(t, issues, 2)
+	byRef := map[string]map[string]any{}
+	for _, item := range issues {
+		entry := item.(map[string]any)
+		byRef[entry["ref"].(string)] = entry
+	}
+	liveEntry := byRef[source.Name+"#"+related.ShortID]
+	require.Equal(t, "open", liveEntry["status"])
+	require.Equal(t, "related spec", liveEntry["title"])
+	deletedEntry := byRef[source.Name+"#"+deleted.ShortID]
+	require.Equal(t, "unavailable", deletedEntry["status"])
+	require.NotContains(t, deletedEntry, "title")
 }
 
 func takeRequests(wrapped *mcpMoveBeforeWriteStore) []string {

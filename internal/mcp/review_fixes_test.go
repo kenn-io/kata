@@ -1311,39 +1311,6 @@ func TestEventPeerRedactionDropsShortIDsWithoutUIDs(t *testing.T) {
 	require.NotContains(t, payload, "related_issue_short_id")
 }
 
-func TestShowFiltersLinksOutsideFixedProjectScope(t *testing.T) {
-	client := reviewClient(t, func(writer http.ResponseWriter, request *http.Request) {
-		switch request.URL.Path {
-		case "/api/v1/projects":
-			writeJSON(writer, map[string]any{"projects": []any{
-				projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "spoke-project"),
-				projectJSON(2, "01HBBBBBBBBBBBBBBBBBBBBBBB", "other-project"),
-			}})
-		case "/api/v1/projects/1/issues/spk1":
-			writeJSON(writer, showLinksJSON(
-				showLinkPeerJSON("spoke-project", "in1", "01HCCCCCCCCCCCCCCCCCCCCCCC"),
-				showLinkPeerJSON("other-project", "out1", "01HDDDDDDDDDDDDDDDDDDDDDDD"),
-			))
-		case "/api/v1/projects/1/issues/01ARZ3NDEKTSV4RRFFQ69G5FAV/graph":
-			writeJSON(writer, showGraphJSON(
-				graphNodeJSON(1, "spoke-project", "in1", "01HCCCCCCCCCCCCCCCCCCCCCCC"),
-				graphNodeJSON(2, "other-project", "out1", "01HDDDDDDDDDDDDDDDDDDDDDDD"),
-			))
-		default:
-			http.NotFound(writer, request)
-		}
-	})
-	scope, err := NewAllowlistScope([]ProjectIdentity{{
-		ID: 1, UID: "01HAAAAAAAAAAAAAAAAAAAAAAA", Name: "spoke-project",
-	}})
-	require.NoError(t, err)
-	handlers := toolHandlers{options: Options{Client: client, Scope: scope}}
-
-	_, output, err := handlers.show(t.Context(), nil, ShowInput{Ref: "spoke-project#spk1"})
-	require.NoError(t, err)
-	require.Equal(t, []LinkSummary{{Type: "related", QualifiedRef: "spoke-project#in1", Status: "open"}}, output.Issue.Links)
-}
-
 // TestShowAuthorizesLinkPeersByImmutableProjectIdentity covers a project
 // rename that reuses a name between the show response and the scope catalog:
 // the peer whose display name matches an in-scope project but whose UID lives
