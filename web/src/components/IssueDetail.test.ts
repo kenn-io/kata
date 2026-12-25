@@ -457,7 +457,28 @@ describe('IssueDetail', () => {
     ).toBe('Draft on the newer task')
   })
 
-  it('resets the title draft but keeps the description after authentication renews', async () => {
+  it('shows each task only its own completion note', async () => {
+    const drafts = new TaskDrafts()
+    const note = (text: string) => ({
+      text,
+      reason: 'done',
+      evidenceType: 'test',
+      evidenceValue: '',
+      targetIssue: '',
+    })
+    drafts.keepForm('note', 'issue-1', note('Note for the first task'))
+    drafts.keepForm('note', 'issue-2', note('Note for the second task'))
+    const view = renderDetail({ issue: makeIssue({ uid: 'issue-1' }), drafts })
+    const field = () =>
+      screen.getByRole<HTMLTextAreaElement>('textbox', { name: /Completion note/ })
+    expect(field().value).toBe('Note for the first task')
+
+    await view.rerender({ issue: makeIssue({ uid: 'issue-2' }) })
+
+    expect(field().value).toBe('Note for the second task')
+  })
+
+  it('keeps the title and description drafts after authentication renews', async () => {
     const onEditIssue = vi.fn(async () => false)
     const view = renderDetail({
       issue: makeIssue({ content_revision: 1 }),
@@ -476,7 +497,9 @@ describe('IssueDetail', () => {
 
     await view.rerender({ draftFenceGeneration: 1 })
 
-    expect(screen.queryByRole('textbox', { name: 'Edit title' })).toBeNull()
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Edit title' }).value).toBe(
+      'Old authority title',
+    )
     expect(editor()?.value).toBe('Old authority body')
     expect(screen.queryByText(/Someone changed this task/)).toBeNull()
 
@@ -759,6 +782,24 @@ describe('IssueDetail drafts kept while away', () => {
     await settle()
     expect(editor()?.value).toBe('My edit')
     expect(screen.getByText(/Someone changed this task/)).toBeTruthy()
+  })
+
+  it('drops a title that was saved although its reply was lost', async () => {
+    const first = renderDetail({
+      issue: taskA(),
+      drafts: new TaskDrafts(),
+      onEditIssue: async () => false,
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit title' }))
+    await fireEvent.input(screen.getByLabelText('Edit title'), { target: { value: 'New title ' } })
+    await fireEvent.keyDown(screen.getByLabelText('Edit title'), { key: 'Enter' })
+    await settle()
+    first.unmount()
+    const drafts = new TaskDrafts()
+    renderDetail({ issue: taskA({ title: 'New title', content_revision: 2 }), drafts })
+    await settle()
+    expect(screen.queryByRole('textbox', { name: 'Edit title' })).toBeNull()
+    expect(drafts.form('title', 'issue-1')).toBeUndefined()
   })
 
   it.each(['Cancel', 'Escape'])('forgets a description closed with %s', async (how) => {

@@ -17,7 +17,7 @@ func checkRunObservationValidation(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
-	job, _ := nativeFederationDefinitions(t, store, project)
+	job, _ := NativeFederationDefinitions(t, store, project)
 	started := time.Date(2026, 10, 6, 9, 0, 0, 0, time.UTC)
 	ended := started.Add(-time.Second)
 	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Real issue", Author: "worker"})

@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # Configuration
@@ -887,6 +887,12 @@ for its full lifetime. Scheduled backups keep an auto-started daemon running
 until backups are disabled. If GitHub, GitLab, Notion, Plane, Linear, Twenty, or
 TickTick sync, federation, or timed-claim maintenance must stay continuously scheduled
 without a client present, run an explicit daemon service.
+
+A hidden browser tab closes its live update connection, so it doesn't keep the
+daemon running. With `autostart_idle_timeout` on, an auto-started daemon can exit
+while all your Kata tabs are hidden. Run `kata ui` to start it again. By default,
+it opens at a new address and the old tab stays disconnected, so copy any unsaved
+text from the old tab.
 
 The optional top-level `timezone` supplies the default for date-only and local
 date-time schedules and deadlines without an explicit zone or issue timezone.

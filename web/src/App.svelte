@@ -104,6 +104,7 @@
     KataPatchRecurrenceInput,
     KataRecurrence,
     KataTaskCloseRequest,
+    KataTaskCloseResult,
     KataTaskEditPatch,
   } from './lib/kata/types'
   import {
@@ -408,13 +409,11 @@
     },
     onAuthenticationRequired: requireAuthentication,
     onState: (state) => {
-      const wasReconnecting = liveUpdatesReconnecting
+      if (state === 'connecting' || (state === 'stopped' && document.hidden)) return
+      const reconnect = state === 'reconnecting' || (state === 'online' && liveUpdatesReconnecting)
       liveUpdatesReconnecting = state === 'reconnecting'
-      if (state === 'reconnecting' || (state === 'online' && wasReconnecting)) {
-        invalidations.reconnect()
-      } else if (state === 'online') {
-        invalidations.refresh()
-      }
+      if (reconnect) invalidations.reconnect()
+      else if (state === 'online') invalidations.refresh()
     },
   })
   const scheduler = new RefreshScheduler({
@@ -422,6 +421,7 @@
     openEvents: () => {
       if (authority?.snapshot) stream.start(authority.cursor)
     },
+    closeEvents: () => stream.stop(),
     wallClockSensitive: () =>
       route.kind !== 'route-error' && route.filters.status.includes('ready'),
   })
@@ -510,6 +510,8 @@
       mode = authority?.snapshot && !next.link ? 'ready' : 'loading'
       loadRoute()
     }
+    // A tab opened in the background has no change event to report that it is hidden.
+    scheduler.visibilityChanged(!document.hidden)
     document.addEventListener('visibilitychange', visibility)
     window.addEventListener('focus', focus)
     window.addEventListener('pageshow', environment)
@@ -911,8 +913,7 @@
 
   async function loadReferences(): Promise<void> {
     if (destroyed) return
-    const generation = referenceGeneration + 1
-    referenceGeneration = generation
+    const generation = referenceGeneration
     referenceAbort?.abort()
     const abort = new AbortController()
     referenceAbort = abort
@@ -1255,17 +1256,26 @@
     )
   }
 
-  async function closeIssue(request: KataTaskCloseRequest): Promise<boolean> {
+  async function closeIssue(request: KataTaskCloseRequest): Promise<KataTaskCloseResult> {
     const selected = selectedIssue()
     const target = selected ? selectedMutationTarget(selected.uid) : undefined
     if (!target) return false
-    return runMutation({ draft: request, actionKind: 'issue_closed' }, (context) =>
-      closeIssueRequest(
-        { projectId: target.project_id, ref: target.ref },
-        context.body({ ...request }, requestActor),
-        { headers: { 'X-Kata-Surface': 'web' } },
-      ),
+    // A repeat close answers success with changed=false and keeps none of this note.
+    let repeated = false
+    const ok = await runMutation(
+      { draft: request, actionKind: 'issue_closed' },
+      async (context) => {
+        const result = await closeIssueRequest(
+          { projectId: target.project_id, ref: target.ref },
+          context.body({ ...request }, requestActor),
+          { headers: { 'X-Kata-Surface': 'web' } },
+        )
+        repeated = result.status === 200 && !result.data.changed
+        return result
+      },
     )
+    // The form says so itself, since the refreshed task can't when that refresh fails.
+    return ok && repeated ? 'already-closed' : ok
   }
 
   async function reopenIssue(): Promise<void> {

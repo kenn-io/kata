@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // narrowHintMarker is the substring that uniquely identifies the
@@ -60,7 +61,7 @@ func TestNarrowTerminal_NarrowWidthShowsHint(t *testing.T) {
 func TestNarrowTerminal_ShortHeightRendersNormally(t *testing.T) {
 	m, cleanup := narrowTestSetup(t)
 	defer cleanup()
-	m.list.issues = []Issue{{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "short pane", Status: "open"}}
+	m.list.issues = []tuiclient.Issue{{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "short pane", Status: "open"}}
 	m.scope = scope{projectID: 7, projectName: "kata"}
 
 	m = resizeModel(m, 120, 12)

@@ -7,6 +7,7 @@ import (
 	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // inputKind discriminates which input shell is active. Plan 7 §"Input
@@ -391,7 +392,7 @@ type inputState struct {
 	err                    string
 	saving                 bool
 	initialFieldValues     []string
-	preFilter              ListFilter
+	preFilter              tuiclient.ListFilter
 	preRanked              rankedSearch
 	preListSelection       listSelectionSnapshot
 	restoreSplitDetail     bool
@@ -403,12 +404,16 @@ type inputState struct {
 	replaceParent    string
 	replaceRevision  int64
 	formGen          int64
-	attachments      []closeAttachment // close form: the issue's attachments, in radio order after "none"
+	attachments      []tuiclient.CloseAttachment // close form: the issue's attachments, in radio order after "none"
 	dates            datesFormState
 	del              deleteFormState
 	recurrence       recurrenceFormState
 	suggestHighlight int
 	suggestScroll    int
+	// suggestPicked is the label ↑/↓ moved to, cleared when the buffer
+	// changes. While set, the highlight follows it and Enter submits it,
+	// or refuses once it leaves the list.
+	suggestPicked string
 }
 
 type listSelectionSnapshot struct {
@@ -534,6 +539,7 @@ func (s inputState) Update(msg tea.KeyPressMsg) (inputState, inputAction) {
 		if f := s.activeField(); f != nil {
 			f.setValue("")
 		}
+		s.suggestPicked = ""
 		return s, actionNone
 	}
 	if isLabelPromptKind(s.kind) {
@@ -824,9 +830,13 @@ func (s inputState) delegateToField(msg tea.Msg) (inputState, inputAction) {
 		// no bubbles model to delegate to.
 		return s, actionNone
 	default:
+		before := f.input.Value()
 		var cmd tea.Cmd
 		f.input, cmd = f.input.Update(msg)
 		_ = cmd
+		if f.input.Value() != before {
+			s.suggestPicked = ""
+		}
 	}
 	s.fields[s.active] = *f
 	return s, actionNone
@@ -836,7 +846,7 @@ func (s inputState) delegateToField(msg tea.Msg) (inputState, inputAction) {
 // preFilter snapshots the caller's current filter so a cancel can
 // revert. The bar text input has no placeholder — empty bar reads as
 // "type to search."
-func newSearchBar(current ListFilter) inputState {
+func newSearchBar(current tuiclient.ListFilter) inputState {
 	ti := textinput.New()
 	ti.SetValue(current.Search)
 	ti.Focus()
@@ -945,7 +955,7 @@ var closeEvidenceTypeChoices = []string{
 	"no-change-audit", "duplicate-of", "superseded-by",
 }
 
-func newCloseForm(target formTarget, attachments []closeAttachment) inputState {
+func newCloseForm(target formTarget, attachments []tuiclient.CloseAttachment) inputState {
 	message := newFormTextarea(fieldCloseMessage, "")
 	message.label = "Completion message"
 	message.required = true
@@ -1022,7 +1032,7 @@ var filterFormDateChoices = []string{"any", dateToday, dateScheduled}
 // text (no project label cache to source from); the deferral keeps
 // the same shape for the single-project case until the overlay
 // rework lands.
-func newFilterForm(current ListFilter, sc scope) inputState {
+func newFilterForm(current tuiclient.ListFilter, sc scope) inputState {
 	var fields []inputField
 	// The Inbox fetch carries Status=open (queueFetchFilterForScope),
 	// so the Status axis has nothing to offer there; the form stays

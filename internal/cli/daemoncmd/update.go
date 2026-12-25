@@ -189,7 +189,7 @@ func waitForDaemonReplacement(
 	var replacement kitdaemon.RuntimeRecord
 	wait := daemonReplacementCheckTimeout + daemonShutdownDrainTimeout + daemonOwnerLockWait + 5*time.Second
 	err := client.WaitForDaemonStartup(ctx, nil, wait, nil, func(context.Context) (bool, error) {
-		records, err := store.List()
+		records, err := daemonruntime.ListRuntimeRecords(store.Dir)
 		if err != nil {
 			return false, err
 		}
@@ -211,6 +211,9 @@ func waitForDaemonReplacement(
 		}
 		return false, replacementExitError(reply, previous.PID)
 	})
+	if err != nil {
+		err = client.WithDaemonLog(err, store.Dir, -1)
+	}
 	return replacement, err
 }
 
@@ -222,7 +225,7 @@ func replacementExitError(reply string, pid int) error {
 		if runtime.GOOS == "windows" {
 			return nil // older daemons do not name their replacement process
 		}
-		return fmt.Errorf("daemon pid %d exited without starting a replacement; check the daemon log", pid)
+		return fmt.Errorf("daemon pid %d exited without starting a replacement", pid)
 	}
 	// A failing replacement writes its reply just before it exits.
 	if err := restartReplyError(reply, pid, nil); err != nil {
@@ -230,7 +233,7 @@ func replacementExitError(reply string, pid int) error {
 	}
 	started, err := os.ReadFile(reply + restartReplacementPIDSuffix) //nolint:gosec // caller-owned file beside the private reply
 	if err != nil {
-		return fmt.Errorf("daemon pid %d exited without starting a replacement; check the daemon log", pid)
+		return fmt.Errorf("daemon pid %d exited without starting a replacement", pid)
 	}
 	replacementPID, err := strconv.Atoi(strings.TrimSpace(string(started)))
 	if err != nil {
@@ -239,7 +242,7 @@ func replacementExitError(reply string, pid int) error {
 	if kitdaemon.ProcessAlive(replacementPID) {
 		return nil
 	}
-	return fmt.Errorf("daemon pid %d stopped, and its replacement pid %d exited before it was ready; check the daemon log", pid, replacementPID)
+	return fmt.Errorf("daemon pid %d stopped, and its replacement pid %d exited before it was ready", pid, replacementPID)
 }
 
 // restartReplyError reads the daemon's refusal of this caller's request after

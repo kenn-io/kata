@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-24
+last_edited: 2026-12-25
 ---
 
 # CLI reference
@@ -1190,6 +1190,21 @@ to another project, close messages written before the move match only if you can
 access the project they were written in. Under a host access controller, they
 never match.
 
+<a id="case-and-accents"></a>
+The browser's board search and task pickers, the TUI's `/` filter, and
+`kata search` on SQLite ignore letter case in every script and accents on Latin
+and Greek letters, in both the query and the text: `muller` finds `Müller`, and
+`Müller` finds `Muller`. They also treat `ø` as `o`, `đ` as `d`, `ł` as `l`,
+`ß` as `ss`, `ё` as `е`, and full-width letters and digits as ordinary ones.
+Marks in other scripts still count, so `и` doesn't find `й` and `か` doesn't
+find `が`. On PostgreSQL, `kata search` uses PostgreSQL's `unaccent` dictionary.
+
+Lexical search matches whole words: `mull` doesn't find `Müller`, though the
+browser's search and pickers and the TUI's `/` filter match part of a word. It
+looks inside text only for the
+[scripts and full-width digits described below](#unspaced-text). On SQLite, it
+can also find part of a word in scripts such as Hindi: `नमस` finds `नमस्ते`.
+
 In a lexical search, an issue scores zero if any query word appears only in its
 close messages, and an extra match in a close message leaves an existing
 match's score unchanged. In ranked results for a project, issues that need a
@@ -1213,9 +1228,11 @@ On PostgreSQL, a part of a path or dotted name may not be found after 256 occurr
 
 On PostgreSQL, only words in the first 100,000 characters of a close message are guaranteed to match.
 
+<a id="unspaced-text"></a>
 Lexical search finds Chinese, Japanese, Korean, Thai, Lao, Khmer, and Burmese
 words, and words with full-width digits, inside unspaced text: `kata search 登录`
-finds `修复登录页面崩溃问题`. These limits apply:
+finds `修复登录页面崩溃问题`. A number typed in full-width digits also matches
+inside other words: `２０２４` finds `x2024z`. These limits apply:
 
 - An English word joined to such text isn't found on its own. `API超时` and
   `超时` find `修复API超时`, but `API` doesn't.
@@ -1227,8 +1244,6 @@ finds `修复登录页面崩溃问题`. These limits apply:
   Other punctuation must match as typed within unspaced text: `C#中` finds
   `学习C#中文`. Between separate words it is ignored, so
   `C#中` also finds `C 中`.
-- On SQLite, type accents and the case of non-ASCII letters as they appear in
-  the unspaced text. PostgreSQL ignores both.
 - The duplicate check in `kata create` doesn't look inside unspaced text.
 
 `--status` takes `open`, `closed` or `all`. When you omit it, `kata search` uses
@@ -1333,10 +1348,10 @@ kata edit <issue-ref> \
 most one. An empty file or stdin is rejected; pass `--body ""` to clear the body.
 
 On `kata create`, `kata edit`, `kata comment`, and `kata comment edit`,
-`--body-file` and `--body-stdin` accept only UTF-8 text. In Windows PowerShell
-5.1, `>` writes UTF-16, so convert that file to UTF-8 first. Pass the converted
-file with `--body-file`, because piping it in PowerShell 5.1 replaces non-ASCII
-characters with `?`.
+`--body-file` and `--body-stdin` accept only UTF-8 text and drop a leading
+byte order mark. In Windows PowerShell 5.1, `>` writes UTF-16, so convert
+that file to UTF-8 first. Pass the converted file with `--body-file`, because
+piping it in PowerShell 5.1 replaces non-ASCII characters with `?`.
 
 Use `--expected-content-revision N` with the `content_revision` from `kata show --json`, or the `Content-Revision:` line from `kata show --agent` (omitted when an older daemon sends none), to prevent overwriting a newer title or body. Zero is valid. A stale revision rejects the entire edit; omitting the flag leaves the edit unconditional. This guard requires daemon API 0.53.0 or newer. A stale revision returns `revision_conflict` (exit 6); re-read and compare before retrying, since a previous attempt may have succeeded even if its response was lost.
 
@@ -1575,6 +1590,11 @@ kata close <ref> --done --message <text> \
 ```
 
 `kata close` removes the issue's `needs-review` label; reopening does not restore it.
+
+Closing an issue that's already closed succeeds, but saves neither the message nor
+the evidence, and `kata close` says so. Use `kata comment` to keep the message.
+With `--idempotency-key`, it fails with a conflict instead, unless it's an exact
+retry of the close that closed the issue.
 
 You can repeat `--commit`, `--pr`, `--test`, `--reviewed`, `--file`, or `--evidence` to
 record more than one item, for example when a fix landed in two pull requests.
@@ -2088,7 +2108,9 @@ doesn't restore the reminder. These requests come from `system`, keep the planni
 field and its original value in the message, and work with the same inbox and
 clear commands. Clearing a generated request acknowledges that exact field value
 for that recipient, while changing the date or recipient makes the new
-combination eligible. No reminder object or separate delivery queue is involved.
+combination eligible. A reply notice that replaces one doesn't acknowledge it, so
+it returns once the slot is cleared. No reminder object or separate delivery
+queue is involved.
 
 Normal inbox output includes every matching request and supports `--json` and
 `--agent`. With `--all`, JSON adds `all_projects: true` and a `project` field on
@@ -2190,9 +2212,9 @@ successful poll, using any existing request as the baseline. `KATA_INBOX_USER`
 selects the inbox address; otherwise, Kata uses your actor and teammate.
 
 The wait also returns when someone answers a request you sent on that issue with
-`notify --re` while another request fills your slot. The other request stays in
-your inbox, and `kata inbox` doesn't list the answer. Upgrade the daemon that
-saves the reply too; an older one doesn't record the answer for the wait.
+`notify --re` while a request from a person or agent fills your slot. That
+request stays in your inbox, and `kata inbox` doesn't list the answer. Upgrade
+the daemon that saves the reply too; an older one doesn't record the answer for the wait.
 
 When `reason` is `reply`, `--json` and `--agent` output say what woke the wait:
 

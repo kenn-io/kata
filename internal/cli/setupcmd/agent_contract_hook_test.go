@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/kit/agenthook"
 	"pgregory.net/rapid"
 
+	"go.kenn.io/kata/internal/agentguide"
 	"go.kenn.io/kata/internal/cli/clitest"
 )
 
@@ -60,7 +61,7 @@ func TestAgentContractHookBare(t *testing.T) {
 	stdout, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "agent-contract-hook")
 	require.NoError(t, err)
 	assert.Empty(t, stderr)
-	assertCodexPrompt(t, stdout, agentContractText)
+	assertCodexPrompt(t, stdout, agentguide.Contract)
 }
 
 func TestAgentContractHookOnlyInKataWorkspaces(t *testing.T) {
@@ -76,7 +77,7 @@ func TestAgentContractHookOnlyInKataWorkspaces(t *testing.T) {
 		want string
 	}{
 		{"cwd outside", outside, nil, ""},
-		{"workspace flag inside", outside, []string{"--workspace", workspace}, agentContractText},
+		{"workspace flag inside", outside, []string{"--workspace", workspace}, agentguide.Contract},
 		{"workspace flag outside", outside, []string{"--workspace", t.TempDir()}, ""},
 		// Project-scoped plugins run from the install workspace so a relative
 		// --source resolves there, and pass the session directory separately.
@@ -103,7 +104,7 @@ func TestAgentContractHookCustomSource(t *testing.T) {
 		{"relative", "prompt.txt", "custom \"quotes\"\nUnicode: 世界\n", true},
 		{"spaces", "custom prompt.txt", "exact trailing newline\n", true},
 		{"empty", "empty.txt", "", true},
-		{"missing", "missing.txt", agentContractText, false},
+		{"missing", "missing.txt", agentguide.Contract, false},
 		{"explicit marker filename", "./kata-agent-contract-hook", "a file named like the old marker", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -131,11 +132,11 @@ func TestAgentContractHooksLegacyMarkerKeepsBuiltInContract(t *testing.T) {
 		require.NoError(t, os.WriteFile("kata-agent-contract-hook", []byte(content), 0o600))
 		out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "agent-contract-hook", "--source", "kata-agent-contract-hook")
 		require.NoError(t, err, stderr)
-		assertCodexPrompt(t, out, agentContractText)
+		assertCodexPrompt(t, out, agentguide.Contract)
 		for _, agent := range []agenthook.Agent{agenthook.AgentClaude, agenthook.AgentCodex} {
 			out, stderr, err := clitest.ExecuteAgentHook(t, strings.NewReader(contractHookPayload(agent)), "agent-hook", "contract", string(agent), "--source", "kata-agent-contract-hook")
 			require.NoError(t, err, stderr)
-			assertNativePrompt(t, agent, out, agentContractText)
+			assertNativePrompt(t, agent, out, agentguide.Contract)
 		}
 	}
 }
@@ -230,7 +231,7 @@ func TestAgentHooksOwnershipMarkerDoesNotSelectContractSource(t *testing.T) {
 	marker := agentSetupHookOwnershipMarker(contractHook, "0123456789abcdef")
 	out, stderr, err := clitest.ExecuteAgentHook(t, strings.NewReader(contractHookPayload(agenthook.AgentClaude)), "agent-hook", "contract", "claude", "--ownership-marker", marker)
 	require.NoError(t, err, stderr)
-	assertNativePrompt(t, agenthook.AgentClaude, out, agentContractText)
+	assertNativePrompt(t, agenthook.AgentClaude, out, agentguide.Contract)
 
 	for _, args := range [][]string{
 		{"agent-hook", "attention", "start", "--ownership-marker", agentSetupHookOwnershipMarker(attentionStartHook, "0123456789abcdef")},

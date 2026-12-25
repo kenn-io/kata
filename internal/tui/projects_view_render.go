@@ -174,7 +174,7 @@ func projectsRowLayout(project, open, closed, total, updated string, width int, 
 // the eye scans down right-aligned digits. ANSI-aware on both the
 // measure and the truncate paths.
 func padL(s string, w int) string {
-	width := runewidth.StringWidth(stripANSI(s))
+	width := ansi.StringWidth(s)
 	if width == w {
 		return s
 	}

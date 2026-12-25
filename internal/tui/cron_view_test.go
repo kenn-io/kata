@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	kataapi "go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -26,7 +27,7 @@ func cronFixture(t *testing.T) Model {
 	m := newTestModel()
 	m.width, m.height = 80, 24
 	m.scope.projectName = "example-project"
-	p := cronData{project: cronProjectState{controls: []string{"job_pause"}}}
+	p := cronData{project: tuiclient.CronProjectState{Controls: []string{"job_pause"}}}
 	clock := generated.HLC{
 		Version: 1, PhysicalMs: snapshotFixedNow.UnixMilli(),
 		OriginInstanceUID: "01ARZ3NDEKTSV4RRFFQ69G5FB4",
@@ -442,17 +443,17 @@ func listed[T any](items []T, deletedAt func(T) *time.Time, includeDeleted bool)
 	return slices.DeleteFunc(slices.Clone(items), func(item T) bool { return !includeDeleted && deletedAt(item) != nil })
 }
 
-func (a *cronReadTestAPI) ListCronJobs(_ context.Context, id int64, includeDeleted bool) (CronJobsRead, error) {
+func (a *cronReadTestAPI) ListCronJobs(_ context.Context, id int64, includeDeleted bool) (tuiclient.CronJobsRead, error) {
 	if id != 7 {
-		return CronJobsRead{}, fmt.Errorf("unexpected project %d", id)
+		return tuiclient.CronJobsRead{}, fmt.Errorf("unexpected project %d", id)
 	}
 	a.calls++
 	a.archivedAsked = append(a.archivedAsked, includeDeleted)
 	if a.data.jobsErr != nil {
 		// Like the real client, a failed read returns no jobs or cutoffs.
-		return CronJobsRead{}, a.data.jobsErr
+		return tuiclient.CronJobsRead{}, a.data.jobsErr
 	}
-	return CronJobsRead{
+	return tuiclient.CronJobsRead{
 		Jobs:      listed(a.data.jobs, func(j generated.CronJob) *time.Time { return j.DeletedAt }, includeDeleted),
 		Passovers: a.data.passovers,
 		LastRuns:  a.data.lastRuns,
@@ -464,11 +465,11 @@ func (a *cronReadTestAPI) ListCronWorkflows(_ context.Context, id int64, include
 	}
 	return listed(a.data.workflows, func(w generated.CronWorkflow) *time.Time { return w.DeletedAt }, includeDeleted), a.data.workflowsErr
 }
-func (a *cronReadTestAPI) ListCronRuns(_ context.Context, id int64) (CronRunPage, error) {
+func (a *cronReadTestAPI) ListCronRuns(_ context.Context, id int64) (tuiclient.CronRunPage, error) {
 	if id != 7 {
-		return CronRunPage{}, fmt.Errorf("unexpected project %d", id)
+		return tuiclient.CronRunPage{}, fmt.Errorf("unexpected project %d", id)
 	}
-	return CronRunPage{runs: slices.Clone(a.data.runs), filtered: a.data.skippedLeftOut}, a.data.runsErr
+	return tuiclient.CronRunPage{Runs: slices.Clone(a.data.runs), Filtered: a.data.skippedLeftOut}, a.data.runsErr
 }
 
 func (a *cronReadTestAPI) CronRunStats(_ context.Context, id int64, jobUID string) (*generated.CronRunStatsResponseBody, error) {
@@ -875,7 +876,7 @@ func TestSnapshot_Cron(t *testing.T) {
 				m = sendKey(m, tea.KeyEnter)
 			case "run-detail-agentsview":
 				m.height = 30
-				m.cron.data.project.agentsView = true
+				m.cron.data.project.AgentsView = true
 				m.cron.data.runs[0].IssueUID, m.cron.data.runs[0].IssueShortID = new(transcriptIssueUID), new("a1b2")
 				m = sendRune(m, '3')
 				m = sendKey(m, tea.KeyEnter)
@@ -886,7 +887,7 @@ func TestSnapshot_Cron(t *testing.T) {
 				m = sendRune(m, '4')
 				m = sendKey(m, tea.KeyEnter)
 			case "help":
-				m.cron.data.project.controls = []string{"job_pause", "run_request", "cancel_request"}
+				m.cron.data.project.Controls = []string{"job_pause", "run_request", "cancel_request"}
 				m = sendRune(m, '?')
 			case "all-projects":
 				m.scope.allProjects = true
@@ -909,7 +910,7 @@ func TestSnapshot_CronJobStatsWidths(t *testing.T) {
 		{"loaded", cronStatsFixture(42), nil, []int{80}},
 		{"truncated", truncated, nil, []int{40, 80}},
 		{"unavailable", nil, errors.New("Get http://daemon.example:7777/api/v1/projects/7/cron/runs/stats: connection refused"), []int{80}},
-		{"unsupported", nil, apiVersionError{"run statistics require daemon API " + kataapi.CronRunStatsAPIVersion + " or newer"}, []int{80}},
+		{"unsupported", nil, tuiclient.APIVersionError{Requirement: "run statistics require daemon API " + kataapi.CronRunStatsAPIVersion + " or newer"}, []int{80}},
 	} {
 		// Pin visual goldens for each state at 80 cols plus narrow wrap at 40 cols,
 		// and verify line width bounds programmatically across all narrow/wide sizes.
@@ -1101,9 +1102,9 @@ func TestCronRunDetailNamesDeletedDefinitionsAndDisplaysActor(t *testing.T) {
 	require.NotContains(t, body, "01ARZ3NDEKTSV4RRFFQ69G5FAV")
 }
 
-func (a *cronReadTestAPI) readCronProjectState(_ context.Context, id int64) (cronProjectState, error) {
+func (a *cronReadTestAPI) ReadCronProjectState(_ context.Context, id int64) (tuiclient.CronProjectState, error) {
 	if id != 7 {
-		return cronProjectState{}, fmt.Errorf("unexpected project %d", id)
+		return tuiclient.CronProjectState{}, fmt.Errorf("unexpected project %d", id)
 	}
 	return a.data.project, a.data.projectErr
 }

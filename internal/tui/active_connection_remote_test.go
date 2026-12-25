@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // A11: an unnamed direct remote target must not be labeled a local daemon,
@@ -16,7 +17,7 @@ func TestActiveConnectionDirectRemoteAndRevoked(t *testing.T) {
 		m.width = 100
 		m.height = 24
 		m.activeDaemon = daemonTarget{URL: "https://daemon.example"}
-		m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{Actor: "member"}})
+		m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: tuiclient.AuthInfo{Actor: "member"}})
 		m.sseStatus = sseReconnecting
 		rows := strings.Split(stripANSI(m.viewContent()), "\n")
 		require.Contains(t, rows[0], "Daemon: daemon.example")
@@ -28,8 +29,8 @@ func TestActiveConnectionDirectRemoteAndRevoked(t *testing.T) {
 		m := newTestModel()
 		m.width = 100
 		m.height = 24
-		m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{Actor: "member"}})
-		m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{err: &APIError{Status: http.StatusUnauthorized, Code: "unauthorized", Message: "credential revoked"}})
+		m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: tuiclient.AuthInfo{Actor: "member"}})
+		m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{err: &tuiclient.APIError{Status: http.StatusUnauthorized, Code: "unauthorized", Message: "credential revoked"}})
 		header := connectionAttentionRow(t, m)
 		require.Contains(t, header, "Authentication required")
 		require.NotContains(t, header, "member")

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/agenthook"
 
+	"go.kenn.io/kata/internal/agentguide"
 	"go.kenn.io/kata/internal/cli/clitest"
 )
 
@@ -17,7 +18,7 @@ func TestAgentHooksStatusDiscoversWorkspaceFromSubdirectory(t *testing.T) {
 	clitest.RunGit(t, repo, "init", "-q")
 	clitest.RunGit(t, repo, "config", "user.name", "Example Actor")
 	clitest.RunGit(t, repo, "config", "user.email", "actor@example.invalid")
-	require.NoError(t, os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte(agentsBlockBegin+"\nfixture\n"+agentsBlockEnd), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte(agentguide.BlockBegin+"\nfixture\n"+agentguide.BlockEnd), 0o600))
 	clitest.RunGit(t, repo, "add", "AGENTS.md")
 	clitest.RunGit(t, repo, "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
 	workspaceConfig := filepath.Join(repo, ".codex", "hooks.json")
@@ -44,7 +45,7 @@ func TestAgentHooksStatusReadsCommittedGuidanceFromAliasedWorkspace(t *testing.T
 	clitest.RunGit(t, repo, "init", "-q")
 	clitest.RunGit(t, repo, "config", "user.name", "Example Actor")
 	clitest.RunGit(t, repo, "config", "user.email", "actor@example.invalid")
-	require.NoError(t, os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte(agentsBlockBegin+"\nfixture\n"+agentsBlockEnd), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "AGENTS.md"), []byte(agentguide.BlockBegin+"\nfixture\n"+agentguide.BlockEnd), 0o600))
 	clitest.RunGit(t, repo, "add", "AGENTS.md")
 	clitest.RunGit(t, repo, "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
 

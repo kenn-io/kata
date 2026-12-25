@@ -25,10 +25,11 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	kitdaemon "go.kenn.io/kit/daemon"
+
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
-	kitdaemon "go.kenn.io/kit/daemon"
 )
 
 func TestDiscoveryReplacesPlaceholderOnlyWithReleaseAssets(t *testing.T) {
@@ -582,6 +583,31 @@ func TestAutoStartUsesKitDetachedStarter(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 	}
+}
+
+func TestWithDaemonLogNamesTheLog(t *testing.T) {
+	failed := errors.New("start failed")
+	dataDir := t.TempDir()
+	assert.Equal(t, "start failed", WithDaemonLog(failed, dataDir, -1).Error(), "no log to name")
+
+	path := filepath.Join(dataDir, "daemon.log")
+	require.NoError(t, os.WriteFile(path, []byte("kata: earlier\nkata: reason\n"), 0o600))
+	assert.Equal(t, "start failed; inspect "+path, WithDaemonLog(failed, dataDir, -1).Error())
+	// A refused restart can end in a hint, and agent output shows only line one.
+	hinted := fmt.Errorf("%w\nhint: run it again", failed)
+	named := WithDaemonLog(hinted, dataDir, -1)
+	assert.Equal(t, "start failed; inspect "+path+"\nhint: run it again", named.Error())
+	assert.ErrorIs(t, named, failed)
+	got := WithDaemonLog(failed, dataDir, int64(len("kata: earlier\n")))
+	assert.Equal(t, "start failed: reason; inspect "+path, got.Error())
+	assert.ErrorIs(t, got, failed)
+	assert.Equal(t, "start failed: reason; inspect "+path+"\nkata: earlier", WithDaemonLog(failed, dataDir, 0).Error())
+
+	// Each "é" is a letter and a combining accent. The last 4096 bytes of this
+	// log start at an accent.
+	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("e\u0301", 2000)+"\nkata: reason\n"), 0o600))
+	_, tail, _ := strings.Cut(WithDaemonLog(failed, dataDir, 0).Error(), "\n")
+	assert.True(t, strings.HasPrefix(tail, "e\u0301"), "tail starts %q", tail[:8])
 }
 
 func TestAutoStartReportsRestrictedStateDirectoryBeforeSpawn(t *testing.T) {

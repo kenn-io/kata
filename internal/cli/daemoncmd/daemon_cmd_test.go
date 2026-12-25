@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
@@ -1117,6 +1119,99 @@ func readRuntimeRecordFromStartedDaemon(t *testing.T, listen string) (*daemonrun
 	var got daemonRuntimeRecordJSON
 	require.NoError(t, json.Unmarshal(body, &got))
 	return ns, got
+}
+
+// Apps built before links were followed look for the daemon under the hash of
+// the database path as typed.
+func TestDaemonStart_LinkedHomePublishesRecordUnderTypedPathHash(t *testing.T) {
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
+	t.Setenv("PORT", "")
+	t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
+	home := filepath.Join(t.TempDir(), "kata")
+	if err := os.Symlink(t.TempDir(), home); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	t.Setenv("KATA_HOME", home)
+	t.Setenv("KATA_DB", "")
+	sum := sha256.Sum256([]byte(filepath.Join(home, "kata.db")))
+	typedDir := filepath.Join(home, "runtime", hex.EncodeToString(sum[:])[:12])
+	namespace, err := daemonruntime.NewNamespace()
+	require.NoError(t, err)
+	require.NotEqual(t, typedDir, namespace.DataDir)
+	mainStore := kitdaemon.RuntimeStore{Dir: namespace.DataDir}
+	mainPath, err := mainStore.Path(os.Getpid())
+	require.NoError(t, err)
+	typedPath, err := (kitdaemon.RuntimeStore{Dir: typedDir}).Path(os.Getpid())
+	require.NoError(t, err)
+
+	t.Run("running", func(t *testing.T) {
+		startTestDaemonWithListen(t, "127.0.0.1:0")
+		require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: the daemon signals readiness through the runtime record
+			_, err := os.Stat(mainPath)
+			return err == nil
+		}, 3*time.Second, 10*time.Millisecond)
+
+		typed, err := (kitdaemon.RuntimeStore{Dir: typedDir}).List()
+		require.NoError(t, err)
+		require.Len(t, typed, 1)
+		main, err := mainStore.List()
+		require.NoError(t, err)
+		require.Len(t, main, 1)
+		assert.Equal(t, os.Getpid(), typed[0].PID)
+		assert.Equal(t, main[0].Address, typed[0].Address)
+		assert.NotEmpty(t, main[0].Metadata["web_origin"])
+		assert.NotContains(t, typed[0].Metadata, "web_origin")
+		assert.Equal(t, "1", typed[0].Metadata[daemonruntime.RuntimeTypedPathKey])
+		assert.NotContains(t, main[0].Metadata, daemonruntime.RuntimeTypedPathKey)
+	})
+
+	assert.NoFileExists(t, mainPath)
+	assert.NoFileExists(t, typedPath)
+}
+
+// A marked copy under this database's folder was written by a daemon of another
+// database, one a link used to lead to.
+func TestDaemonControlsIgnoreTypedPathCopyOfAnotherDatabase(t *testing.T) {
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
+	t.Setenv("PORT", "")
+	child := startSleepProcess(t)
+	writeRuntimePID(t, home, child.Process.Pid)
+	namespace, err := daemonruntime.NewNamespace()
+	require.NoError(t, err)
+	store := kitdaemon.RuntimeStore{Dir: namespace.DataDir}
+	records, err := store.List()
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+	records[0].Metadata = map[string]string{daemonruntime.RuntimeTypedPathKey: "1"}
+	_, err = store.Write(records[0])
+	require.NoError(t, err)
+	originalLaunch := launchDetachedDaemon
+	t.Cleanup(func() { launchDetachedDaemon = originalLaunch })
+	launchDetachedDaemon = func(context.Context, string, string, bool, bool, bool) (daemonStartOutput, error) {
+		return daemonStartOutput{Action: "started"}, nil
+	}
+
+	out, err := defaultStartDetachedDaemon(t.Context(), "", false, false, false)
+	require.NoError(t, err)
+	assert.Equal(t, "started", out.Action)
+	stopped := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "stop")
+	assert.Equal(t, "OK daemon action=stop stopped=0\n", string(stopped))
+	assert.True(t, kitdaemon.ProcessAlive(child.Process.Pid))
+
+	done := startTestDaemonWithListen(t, "127.0.0.1:0")
+	mainPath, err := store.Path(os.Getpid())
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: the daemon signals readiness through the runtime record
+		select {
+		case err := <-done:
+			require.NoError(t, err, "foreground start")
+		default:
+		}
+		_, err := os.Stat(mainPath)
+		return err == nil
+	}, 3*time.Second, 10*time.Millisecond)
 }
 
 func TestDaemonStart_RejectsAgentOutputBeforeStartup(t *testing.T) {

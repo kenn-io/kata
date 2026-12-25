@@ -121,7 +121,8 @@ func decodeBody(source string, data []byte) (string, error) {
 	if !utf8.Valid(data) {
 		return "", &Error{Message: fmt.Sprintf("%s is not valid UTF-8; convert it to UTF-8 and try again", source), Kind: KindValidation, ExitCode: ExitValidation}
 	}
-	return strings.TrimRight(string(data), "\n"), nil
+	text := strings.TrimPrefix(string(data), "\ufeff")
+	return strings.TrimRight(text, "\n"), nil
 }
 
 // ResolveActor implements precedence

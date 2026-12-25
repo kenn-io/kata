@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/splitlayout"
 )
 
@@ -288,7 +289,7 @@ func TestSplitLayout_ConsumerGeometry(t *testing.T) {
 				})
 			}
 			m.input = newPanelPrompt(inputLabelPrompt, formTarget{projectID: 7, issueShortID: m.detail.issue.ShortID})
-			m.projectLabels.byProject[7] = labelCacheEntry{pid: 7, gen: 1, labels: []LabelCount{{Label: "example-label", Count: 1}}}
+			m.projectLabels.byProject[7] = labelCacheEntry{pid: 7, gen: 1, labels: []tuiclient.LabelCount{{Label: "example-label", Count: 1}}}
 			menu := renderSuggestMenu(m.input, m.suggestionsForPrompt(m.input), m.cacheEntryForPrompt(m.input))
 			row, col := m.height-2-lipgloss.Height(menu), max(m.width-lipgloss.Width(menu)-1, g.ListOuterW+1)
 			want := overlayAtCorner(legacyRenderSplit(m), menu, m.width, m.height, row, col)

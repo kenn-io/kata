@@ -201,7 +201,7 @@ func checkCronRunStatsSkipped(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
-	job, _ := nativeFederationDefinitions(t, store, project)
+	job, _ := NativeFederationDefinitions(t, store, project)
 	observe := func(status string, started, ended *time.Time) db.CronRunView {
 		t.Helper()
 		id, err := uid.New()
@@ -377,7 +377,7 @@ func checkCronRunRevisionAfterRemoteWinner(t *testing.T, store db.Storage) error
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "hub-project")
 	require.NoError(t, err)
-	job, _ := nativeFederationDefinitions(t, store, project)
+	job, _ := NativeFederationDefinitions(t, store, project)
 	runUID, err := uid.New()
 	require.NoError(t, err)
 	input := db.ObserveCronRun{ProjectID: project.ID, UID: runUID, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: "running", Summary: cron.Summary{Version: 1}}
@@ -409,7 +409,7 @@ func checkCronRunRevisionAfterRemoteWinner(t *testing.T, store db.Storage) error
 		CreatedAt: remoteRun.UpdatedAt, HLCPhysicalMS: remoteRun.UpdatedAt.UnixMilli(),
 		Payload: jsontext.Value(payload),
 	}
-	resignNativeEvent(t, &remoteEvent)
+	ResignNativeEvent(t, &remoteEvent)
 	inserted, err := store.InsertRemoteEvent(ctx, project.ID, remoteEvent)
 	require.NoError(t, err)
 	require.True(t, inserted)
