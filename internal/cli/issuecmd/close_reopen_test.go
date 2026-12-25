@@ -241,14 +241,14 @@ func TestCloseOfAClosedIssueSaysNothingWasSaved(t *testing.T) {
 		{
 			"message and evidence",
 			[]string{"--teammate", "rex", "close", "abc4", "--done", "-m", closeMessage, "--test", "true"},
-			"the message and evidence from this command were not saved. If an earlier close didn't save the message, keep it with `" +
+			"the message and evidence from this command were not saved. If the issue doesn't already show the message, add it with `" +
 				printedCommand("kata comment --body '<message>' --as worker --teammate rex -- abc4",
 					"& 'kata' 'comment' '--body' '<message>' '--as' 'worker' '--teammate' 'rex' '--' 'abc4'") + "`\n",
 		},
 		{
 			"message only",
 			[]string{"close", "abc4", "--wontfix", "-m", closeMessage},
-			"the message from this command was not saved. If an earlier close didn't save the message, keep it with `" +
+			"the message from this command was not saved. If the issue doesn't already show the message, add it with `" +
 				printedCommand("kata comment --body '<message>' --as worker -- abc4",
 					"& 'kata' 'comment' '--body' '<message>' '--as' 'worker' '--' 'abc4'") + "`\n",
 		},
