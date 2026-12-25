@@ -284,7 +284,7 @@ func checkExternalImportAssignmentExpiry(t *testing.T, store db.Storage) error {
 		return *stored.AssignmentExpiresOn
 	}
 	requireFolded := func(issue db.Issue, owner *string, expiresOn *time.Time) {
-		folded, foldErr := foldProjectIssues(ctx, store, project.ID)
+		folded, foldErr := FoldProjectIssues(ctx, store, project.ID)
 		require.NoError(t, foldErr)
 		foldedIssue, ok := folded.Issues[issue.UID]
 		require.True(t, ok, "issue %s must replay from its events", issue.UID)
@@ -366,8 +366,8 @@ func checkExternalImportAssignmentExpiry(t *testing.T, store db.Storage) error {
 	return nil
 }
 
-// foldProjectIssues folds one project's event log into its replay projection.
-func foldProjectIssues(ctx context.Context, store db.Storage, projectID int64) (db.FoldProjection, error) {
+// FoldProjectIssues folds one project's event log into its replay projection.
+func FoldProjectIssues(ctx context.Context, store db.Storage, projectID int64) (db.FoldProjection, error) {
 	events, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: projectID, Limit: 1000})
 	if err != nil {
 		return db.FoldProjection{}, err

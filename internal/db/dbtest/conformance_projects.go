@@ -38,7 +38,7 @@ func checkProjectRelocation(t *testing.T, store db.Storage) error {
 	}
 	assert.Equal(t, "d4ex", targetCollision.ShortID)
 	assert.Equal(t, "d4ex", moving.ShortID)
-	peer, err := createFixtureIssue(ctx, store, source.ID, "linked peer", "mover", nil)
+	peer, err := CreateFixtureIssue(ctx, store, source.ID, "linked peer", "mover", nil)
 	if err != nil {
 		return err
 	}
@@ -328,11 +328,11 @@ func checkProjectRelocation(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
-	collisionMoving, err := createFixtureIssue(ctx, store, collisionSource.ID, "collision moving", "mover", nil)
+	collisionMoving, err := CreateFixtureIssue(ctx, store, collisionSource.ID, "collision moving", "mover", nil)
 	if err != nil {
 		return err
 	}
-	collisionTargetIssue, err := createFixtureIssue(ctx, store, collisionTarget.ID, "collision target", "mover", nil)
+	collisionTargetIssue, err := CreateFixtureIssue(ctx, store, collisionTarget.ID, "collision target", "mover", nil)
 	if err != nil {
 		return err
 	}
@@ -407,7 +407,7 @@ func checkProjectRelocation(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
-	syncMoving, err := createFixtureIssue(ctx, store, syncMoveSource.ID, "sync-owned move", "mover", nil)
+	syncMoving, err := CreateFixtureIssue(ctx, store, syncMoveSource.ID, "sync-owned move", "mover", nil)
 	if err != nil {
 		return err
 	}
@@ -512,7 +512,7 @@ func checkProjectMerge(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return fmt.Errorf("create merge source issue: %w", err)
 	}
-	sourcePeer, err := createFixtureIssue(ctx, store, source.ID, "source peer", "merger", nil)
+	sourcePeer, err := CreateFixtureIssue(ctx, store, source.ID, "source peer", "merger", nil)
 	if err != nil {
 		return err
 	}
@@ -682,11 +682,11 @@ func checkProjectMerge(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
-	collisionSourceIssue, err := createFixtureIssue(ctx, store, collisionSource.ID, "source mapping", "merger", nil)
+	collisionSourceIssue, err := CreateFixtureIssue(ctx, store, collisionSource.ID, "source mapping", "merger", nil)
 	if err != nil {
 		return err
 	}
-	collisionTargetIssue, err := createFixtureIssue(ctx, store, collisionTarget.ID, "target mapping", "merger", nil)
+	collisionTargetIssue, err := CreateFixtureIssue(ctx, store, collisionTarget.ID, "target mapping", "merger", nil)
 	if err != nil {
 		return err
 	}
