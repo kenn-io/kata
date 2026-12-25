@@ -17,7 +17,6 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/doordash-oss/oapi-codegen-dd/v3/pkg/runtime"
-	kitdaemon "go.kenn.io/kit/daemon"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
@@ -1093,7 +1092,7 @@ func newClaimHubHTTPClient(ctx context.Context, baseURL string, timeout time.Dur
 	if err != nil {
 		return nil, err
 	}
-	recs, err := (kitdaemon.RuntimeStore{Dir: ns.DataDir}).List()
+	recs, err := daemonruntime.ListRuntimeRecords(ns.DataDir)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrClaimHubTransportUnavailable, err)
 	}

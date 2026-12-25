@@ -1170,6 +1170,50 @@ func TestDaemonStart_LinkedHomePublishesRecordUnderTypedPathHash(t *testing.T) {
 	assert.NoFileExists(t, typedPath)
 }
 
+// A marked copy under this database's folder was written by a daemon of another
+// database, one a link used to lead to.
+func TestDaemonControlsIgnoreTypedPathCopyOfAnotherDatabase(t *testing.T) {
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
+	t.Setenv("PORT", "")
+	child := startSleepProcess(t)
+	writeRuntimePID(t, home, child.Process.Pid)
+	namespace, err := daemonruntime.NewNamespace()
+	require.NoError(t, err)
+	store := kitdaemon.RuntimeStore{Dir: namespace.DataDir}
+	records, err := store.List()
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+	records[0].Metadata = map[string]string{daemonruntime.RuntimeTypedPathKey: "1"}
+	_, err = store.Write(records[0])
+	require.NoError(t, err)
+	originalLaunch := launchDetachedDaemon
+	t.Cleanup(func() { launchDetachedDaemon = originalLaunch })
+	launchDetachedDaemon = func(context.Context, string, string, bool, bool, bool) (daemonStartOutput, error) {
+		return daemonStartOutput{Action: "started"}, nil
+	}
+
+	out, err := defaultStartDetachedDaemon(t.Context(), "", false, false, false)
+	require.NoError(t, err)
+	assert.Equal(t, "started", out.Action)
+	stopped := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "stop")
+	assert.Equal(t, "OK daemon action=stop stopped=0\n", string(stopped))
+	assert.True(t, kitdaemon.ProcessAlive(child.Process.Pid))
+
+	done := startTestDaemonWithListen(t, "127.0.0.1:0")
+	mainPath, err := store.Path(os.Getpid())
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: the daemon signals readiness through the runtime record
+		select {
+		case err := <-done:
+			require.NoError(t, err, "foreground start")
+		default:
+		}
+		_, err := os.Stat(mainPath)
+		return err == nil
+	}, 3*time.Second, 10*time.Millisecond)
+}
+
 func TestDaemonStart_RejectsAgentOutputBeforeStartup(t *testing.T) {
 	for _, args := range [][]string{
 		{"--agent", "daemon", "start", "--listen", "8.8.8.8:7777"},

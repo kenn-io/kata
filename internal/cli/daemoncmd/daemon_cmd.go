@@ -582,7 +582,7 @@ func defaultLaunchDetachedDaemon(
 }
 
 func liveCompatibleDaemonRecord(dataDir string, excludePID int, requested kitdaemon.Endpoint, listenerSpecified bool) (kitdaemon.RuntimeRecord, bool) {
-	records, err := (kitdaemon.RuntimeStore{Dir: dataDir}).List()
+	records, err := daemonruntime.ListRuntimeRecords(dataDir)
 	if err != nil {
 		return kitdaemon.RuntimeRecord{}, false
 	}
@@ -664,7 +664,7 @@ func effectiveDaemonListenWithConfig(listen string, dcfg *config.DaemonConfig) s
 }
 
 func liveDaemonRecord(dataDir string, pid int) (kitdaemon.RuntimeRecord, bool) {
-	recs, err := (kitdaemon.RuntimeStore{Dir: dataDir}).List()
+	recs, err := daemonruntime.ListRuntimeRecords(dataDir)
 	if err != nil {
 		return kitdaemon.RuntimeRecord{}, false
 	}
@@ -693,7 +693,7 @@ func daemonStatusCmd() *cobra.Command {
 				// Never read runtime records from an unsafe directory. Diagnose below
 				// reports the current home as local_unreachable.
 				if validationErr := safefileio.ValidatePrivateDir(ns.DataDir); validationErr == nil {
-					recs, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).List()
+					recs, err = daemonruntime.ListRuntimeRecords(ns.DataDir)
 				}
 			} else if !errors.Is(statErr, os.ErrNotExist) {
 				return statErr
@@ -887,7 +887,7 @@ func daemonStopCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			recs, err := (kitdaemon.RuntimeStore{Dir: ns.DataDir}).List()
+			recs, err := daemonruntime.ListRuntimeRecords(ns.DataDir)
 			if err != nil {
 				return err
 			}
@@ -1321,7 +1321,7 @@ func daemonReloadCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			recs, err := (kitdaemon.RuntimeStore{Dir: ns.DataDir}).List()
+			recs, err := daemonruntime.ListRuntimeRecords(ns.DataDir)
 			if err != nil {
 				return err
 			}
@@ -1543,7 +1543,7 @@ func runDaemonProcess(
 	// A foreground launch must reject an existing daemon before opening
 	// storage: a cutover cannot replace a database still owned by its writer.
 	runtimeStore := kitdaemon.RuntimeStore{Dir: ns.DataDir}
-	records, err := runtimeStore.List()
+	records, err := daemonruntime.ListRuntimeRecords(ns.DataDir)
 	if err != nil {
 		return err
 	}
