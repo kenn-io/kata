@@ -1,4 +1,4 @@
-package dbtest
+package federationtest
 
 import (
 	"encoding/json/jsontext"
@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -234,8 +235,8 @@ func pullHubSnapshot(t *testing.T, store db.Storage, project db.Project, issue d
 	// A purge writes the baseline, so it is newer than the edits held here.
 	now := time.Now().UnixMilli() + 1
 	page := []db.RemoteEvent{
-		newRemoteEvent(t, project, nil, "project.federation_enabled", "hub-actor", origin, now, jsontext.Value(`{"project_uid":"`+project.UID+`","project_name":"`+project.Name+`","metadata":{}}`)),
-		newRemoteEvent(t, project, &issue.UID, "issue.snapshot", "hub-actor", origin, now+1, IssueDocument(t, issue.UID, jsontext.Value(`{"uid":"`+issue.UID+`","title":"shared","author":"hub-actor","status":"open","metadata":{}}`))),
+		dbtest.NewRemoteEvent(t, project, nil, "project.federation_enabled", "hub-actor", origin, now, jsontext.Value(`{"project_uid":"`+project.UID+`","project_name":"`+project.Name+`","metadata":{}}`)),
+		dbtest.NewRemoteEvent(t, project, &issue.UID, "issue.snapshot", "hub-actor", origin, now+1, dbtest.IssueDocument(t, issue.UID, jsontext.Value(`{"uid":"`+issue.UID+`","title":"shared","author":"hub-actor","status":"open","metadata":{}}`))),
 	}
 	inserted, err := store.InsertRemoteEvents(t.Context(), project.ID, page)
 	require.NoError(t, err)

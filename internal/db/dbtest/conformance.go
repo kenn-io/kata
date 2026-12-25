@@ -825,7 +825,6 @@ var storageScenarios = []Scenario{
 		},
 		run: checkProjectFederationEnrollmentScope,
 	},
-	{name: "federation reset keeps local work", run: checkFederationResetKeepsLocalWork},
 	{
 		name: "federation event transport",
 		methods: []string{
