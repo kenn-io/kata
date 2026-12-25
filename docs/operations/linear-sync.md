@@ -205,9 +205,13 @@ particular issue.
 When the previous run did not return an issue, or the stored status is newer,
 Kata fetches the status from Linear, with up to 100 issues per request. It then
 reads an issue individually only if that answer omits it or has no usable status
-for it. If the whole request or the workflow state lookup fails, Kata stops that
-status check, reports the error, and starts from the same place on the next run.
-Issues with a pending close or reopen in Kata are always checked individually.
+for it. If the whole request or the workflow state lookup fails, Kata reports the
+error and doesn't retry those issues individually. Statuses it already has from
+the previous run's content read still apply. After a rate limit or a 5xx
+response from Linear, the status check stops, and the next run resumes at the
+first issue it couldn't check. After other errors, Kata moves on and tries the
+failed issues again when their turn comes back around. Issues with a pending
+close or reopen in Kata are always checked individually.
 
 Two-way status sync runs independently of the content cutoff and can keep
 working even when content reads fail. In one-way mode, status updates arrive
