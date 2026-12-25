@@ -1,4 +1,4 @@
-package setupcmd
+package guidecmd
 
 import (
 	"errors"
@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/atomicfile"
 
+	"go.kenn.io/kata/internal/agentguide"
 	"go.kenn.io/kata/internal/cli"
 )
 
@@ -57,7 +58,8 @@ type instructionArtifact struct {
 	mode   os.FileMode
 }
 
-func newAgentInstructionsCmd() *cobra.Command {
+// NewAgentInstructionsCmd builds `kata agent-hook instructions`.
+func NewAgentInstructionsCmd() *cobra.Command {
 	group := &cobra.Command{
 		Use: "instructions", Short: "Manage instruction bundles for hookless harnesses",
 		Long: "Manage consumer Muse's standing instructions, skill and scheduled poll specification.\nThese rely on instruction-following, not enforcement; there is no native attention support.\nNo authentication option or scheduled task is installed.",
@@ -84,16 +86,16 @@ func NewAgentInstructionsActionCmd(verb string) *cobra.Command {
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if args[0] != "muse" {
-				return agentHookUsage("hookless instructions support consumer muse only")
+				return usageError("hookless instructions support consumer muse only")
 			}
 			if strings.TrimSpace(home) == "" {
-				return agentHookUsage("--home is required")
+				return usageError("--home is required")
 			}
 			if verb == "install" {
 				var err error
 				actor, err = cli.NormalizeNotificationRecipient(actor)
 				if err != nil {
-					return agentHookUsage("--actor requires an exact actor or actor/teammate inbox address")
+					return usageError("--actor requires an exact actor or actor/teammate inbox address")
 				}
 			}
 			root, err := filepath.Abs(home)
@@ -101,7 +103,7 @@ func NewAgentInstructionsActionCmd(verb string) *cobra.Command {
 				return err
 			}
 			if skillsDir != "" && !filepath.IsLocal(skillsDir) {
-				return agentHookUsage("--skills-dir must name a relative directory inside --home")
+				return usageError("--skills-dir must name a relative directory inside --home")
 			}
 			artifacts, err := planInstructionArtifacts(root, skillsDir, actor, verb)
 			if err != nil {
@@ -171,11 +173,11 @@ native attention support, automatic idle wakeup, or guaranteed session-end hook.
 `, "'"+strings.ReplaceAll(actor, "'", "'\"'\"'")+"'")
 	return []instructionArtifact{
 		{Path: filepath.Join(home, "AGENTS.md"), beginMarker: hooklessBeginComment, retainEmpty: true,
-			Content: start + briefing + agentContractText + end},
+			Content: start + briefing + agentguide.Contract + end},
 		{Path: filepath.Join(home, skillsDir, "kata", "SKILL.md"), beginMarker: hooklessBeginYAML, fence: "---",
-			Content: skillStart + "name: kata\ndescription: " + museSkillDescription + "\n---\n\n" + briefing + agentContractText + end},
+			Content: skillStart + "name: kata\ndescription: " + museSkillDescription + "\n---\n\n" + briefing + agentguide.Contract + end},
 		{Path: filepath.Join(home, skillsDir, "kata", "POLL.md"), beginMarker: hooklessBeginComment,
-			Content: start + musePollSpec(actor) + briefing + agentContractText + end},
+			Content: start + musePollSpec(actor) + briefing + agentguide.Contract + end},
 		{Path: filepath.Join(home, skillsDir, "kata", "skill.yaml"), beginMarker: hooklessBeginYAML, endMarker: hooklessEndYAML, keepUnmanaged: true, bare: true,
 			Content: hooklessBeginYAML + "\n" + museSkillYAML + hooklessEndYAML + "\n"},
 	}
@@ -700,4 +702,8 @@ func printInstructionArtifacts(cmd *cobra.Command, verb string, dryRun bool, art
 		}
 	}
 	return nil
+}
+
+func usageError(message string) error {
+	return &cli.Error{Message: message, Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 }

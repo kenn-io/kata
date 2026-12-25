@@ -1,4 +1,4 @@
-package setupcmd
+package guidecmd
 
 import (
 	"encoding/json"
@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/agentguide"
 	"go.kenn.io/kata/internal/cli/clitest"
 )
 
@@ -205,7 +206,7 @@ func TestQuickstart_ContractPrintsManagedWorkflowWithoutMarkers(t *testing.T) {
 	clitest.ResetFlags(t)
 	out := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "quickstart", "--format", "contract"))
 
-	assert.Equal(t, agentContractText, out, "contract format prints the injected contract without markers or framing")
+	assert.Equal(t, agentguide.Contract, out, "contract format prints the injected contract without markers or framing")
 	// Hooks inject this text into every session in a kata workspace. Keep it
 	// to the single-agent core; coordination detail belongs in kata quickstart.
 	assert.LessOrEqual(t, len(out), 2000, "keep the per-session contract compact")
@@ -231,12 +232,12 @@ func TestQuickstart_ContractOmitsNonKataConcepts(t *testing.T) {
 func TestQuickstart_ContractMatchesManagedBlockBody(t *testing.T) {
 	clitest.ResetFlags(t)
 	out := string(clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--format", "contract", "quickstart"))
-	managed := agentsManagedBlock()
+	managed, _ := agentguide.ManagedBlock("cli")
 
-	require.True(t, strings.HasPrefix(managed, agentsBlockBegin+"\n"))
-	require.True(t, strings.HasSuffix(managed, agentsBlockEnd))
-	body := strings.TrimPrefix(managed, agentsBlockBegin+"\n")
-	body = strings.TrimSuffix(body, agentsBlockEnd)
+	require.True(t, strings.HasPrefix(managed, agentguide.BlockBegin+"\n"))
+	require.True(t, strings.HasSuffix(managed, agentguide.BlockEnd))
+	body := strings.TrimPrefix(managed, agentguide.BlockBegin+"\n")
+	body = strings.TrimSuffix(body, agentguide.BlockEnd)
 	assert.Equal(t, out, body)
 }
 

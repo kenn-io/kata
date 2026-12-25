@@ -1,4 +1,4 @@
-package setupcmd
+package guidecmd
 
 import (
 	"io/fs"

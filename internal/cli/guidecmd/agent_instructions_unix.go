@@ -1,6 +1,6 @@
 //go:build !windows
 
-package setupcmd
+package guidecmd
 
 import (
 	"io/fs"
