@@ -1764,6 +1764,39 @@ owner matches the expected value, returning a conflict without changing the
 issue on a mismatch. Omitting `--expect-owner` unassigns the issue
 unconditionally.
 
+## Issue checklists
+
+Use a checklist for small steps inside one issue. Create a child issue when a
+step needs its own owner, claim, or close evidence. Checklist state has no
+effect on closing an issue.
+
+```sh
+kata checklist add <ref> <text>
+kata show <ref>
+kata checklist done <ref> <item-id>
+kata checklist undone <ref> <item-id>
+kata checklist rename <ref> <item-id> <text>
+kata checklist remove <ref> <item-id>
+```
+
+Each add generates a new 26-character item ID, even when the text matches an
+existing item. If you lose the response, check `kata show <ref>` before
+retrying to avoid adding the same step twice.
+
+With `--json`, each action returns `item_id` and the updated
+`issue.metadata.checklist`. `kata show` prints each step with `[ ]` or `[x]`
+and its full ID, under the issue revision to pass to `--if-match`. If two items
+share an ID, repair the array with `kata meta set --if-match` before editing
+that ID.
+
+Each checklist command reads the current array, keeps unrecognized item
+fields, and writes only `checklist` using the issue revision it read. Add
+`--if-match <rev>` to require a revision you saw earlier. A stale edit fails
+with `revision_conflict` and changes nothing; run `kata show <ref>` and review
+the changes before retrying. On federated projects, checklist edits made on two
+daemons before they sync do not merge item by item. One checklist replaces the
+other.
+
 ## Issue metadata
 
 ```sh

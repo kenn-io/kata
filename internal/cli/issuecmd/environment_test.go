@@ -12,7 +12,7 @@ import (
 
 // testCommands are the commands that this package's tests run.
 func testCommands() []*cobra.Command {
-	return []*cobra.Command{NewCreateCmd(), NewShowCmd(), NewBriefCmd(), NewStatusCmd(), NewListCmd(), NewEditCmd(), NewScheduleCmd(), NewDeadlineCmd(), NewMetaCmd(), NewNotifyCmd(), NewInboxCmd(), NewMoveCmd(), NewCommentCmd(), NewCloseCmd(), NewEvidenceCmd(), NewReopenCmd(), NewDeleteCmd(), NewRestoreCmd(), NewPurgeCmd(), NewSearchCmd(), NewLabelCmd(), NewLabelsCmd(), NewAssignCmd(), NewUnassignCmd(), NewClaimCmd(), NewReadyCmd(), NewNextCmd(), NewWaitCmd(), NewAttachmentCmd(&cobra.Command{Use: "setup"}), NewEventsCmd(), NewDigestCmd(), NewAuditCmd()}
+	return []*cobra.Command{NewCreateCmd(), NewShowCmd(), NewBriefCmd(), NewStatusCmd(), NewListCmd(), NewEditCmd(), NewScheduleCmd(), NewDeadlineCmd(), NewMetaCmd(), NewChecklistCmd(), NewNotifyCmd(), NewInboxCmd(), NewMoveCmd(), NewCommentCmd(), NewCloseCmd(), NewEvidenceCmd(), NewReopenCmd(), NewDeleteCmd(), NewRestoreCmd(), NewPurgeCmd(), NewSearchCmd(), NewLabelCmd(), NewLabelsCmd(), NewAssignCmd(), NewUnassignCmd(), NewClaimCmd(), NewReadyCmd(), NewNextCmd(), NewWaitCmd(), NewAttachmentCmd(&cobra.Command{Use: "setup"}), NewEventsCmd(), NewDigestCmd(), NewAuditCmd()}
 }
 
 func init() {

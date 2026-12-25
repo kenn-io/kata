@@ -217,6 +217,13 @@ const fragSearchCreateUpdate = `3. Search before creating:
    kata label add abc4 safari --agent
    kata edit abc4 --blocks d4ex --agent
 
+   Use kata checklist for small steps in one issue. For an owner, claim or
+   close evidence, use a child issue.
+
+   kata checklist add abc4 "Review logs"
+   kata show abc4 --agent
+   kata checklist done abc4 <item-id>
+
    Answer a specific comment with a typed reply, using the handle shown
    by kata show. --confirm and --refute take evidence in the body. Use
    --reply, --confirm, --refute, or --supersede the same way:
