@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -158,9 +159,7 @@ func requireFederatedImportClaims(
 	for _, item := range items {
 		state := states[item.ExternalID]
 		if state.needsClaim {
-			// A hub reports no lease status for a deleted issue, so rely on the cached claim.
-			refresh := state.issue.DeletedAt == nil
-			if err := claimapi.RequireFederatedIssueClaimWithRefresh(ctx, cfg, state.issue, actor, refresh); err != nil {
+			if err := requireImportClaim(ctx, cfg, state.issue, actor); err != nil {
 				return err
 			}
 		}
@@ -176,6 +175,17 @@ func requireFederatedImportClaims(
 		}
 	}
 	return nil
+}
+
+// requireImportClaim refuses an import that would edit an issue which someone
+// else has leased. Hubs up to 0.28.0 do not find a deleted issue, so for those
+// the cached lease decides.
+func requireImportClaim(ctx context.Context, cfg httpd.Config, issue db.Issue, actor string) error {
+	err := claimapi.RequireFederatedIssueClaimWithRefresh(ctx, cfg, issue, actor, true)
+	if apiErr, ok := errors.AsType[*api.APIError](err); ok && apiErr.Status == http.StatusNotFound && issue.DeletedAt != nil {
+		return claimapi.RequireFederatedIssueClaimWithRefresh(ctx, cfg, issue, actor, false)
+	}
+	return err
 }
 
 type importClaimItemState struct {
