@@ -755,7 +755,7 @@ func readUIIssues(
 		statement += ` AND EXISTS (SELECT 1 FROM issue_labels il WHERE il.issue_id = i.id AND il.label IN (` +
 			uiSQLitePlaceholders(len(labels)) + `))`
 		for _, label := range labels {
-			args = append(args, label)
+			args = append(args, strings.ToLower(label))
 		}
 	}
 	if words := db.FoldSearchWords(query.Text); len(words) > 0 {

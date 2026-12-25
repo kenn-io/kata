@@ -674,8 +674,12 @@ func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 	}
 	labels := uiFilterValues(query.Labels, query.Label)
 	if len(labels) > 0 {
+		lowerLabels := make([]string, len(labels))
+		for i, label := range labels {
+			lowerLabels[i] = strings.ToLower(label)
+		}
 		statement += ` AND EXISTS (SELECT 1 FROM issue_labels il WHERE il.issue_id = i.id AND il.label IN (` +
-			uiPostgresArgs(&args, labels) + `))`
+			uiPostgresArgs(&args, lowerLabels) + `))`
 	}
 	if words := db.FoldSearchWords(query.Text); len(words) > 0 {
 		args = append(args, words)

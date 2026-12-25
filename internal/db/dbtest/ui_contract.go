@@ -514,6 +514,18 @@ func RunUISnapshotCollectionContract(t *testing.T, open func(*testing.T) db.Stor
 	bareProject, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Text: "equipe"})
 	require.NoError(t, err)
 	require.Empty(t, bareProject.Issues, "bare project name must not match qualified IDs")
+
+	addCursorLabel(ctx, t, store, searchTarget, "ui")
+	for _, query := range []db.UISnapshotQuery{
+		{View: "all-open", Label: "ui"},
+		{View: "all-open", Label: "UI"},
+		{View: "all-open", Label: "Ui"},
+		{View: "all-open", Labels: []string{"UI"}},
+	} {
+		labeled, err := uiStore.ReadUISnapshot(ctx, query)
+		require.NoError(t, err)
+		require.Equal(t, []string{searchTarget.UID}, uiIssueUIDs(labeled.Issues), "label=%q labels=%v", query.Label, query.Labels)
+	}
 }
 
 // RunUIReferenceSearchContract checks case-insensitive task picker searches.
