@@ -874,12 +874,8 @@
   let captureDraft = $state(keptTask?.text ?? '')
   let captureProjectUID = $state(keptTask?.projectUID)
   if (keptTask) captureOpen = true
-  // A subtask draft keeps its parent task, whatever credential it returns to.
+  // A kept draft keeps its parent task, or none, whatever credential it returns to.
   let captureParent = $state(keptTask?.parent)
-  $effect(() => {
-    if (!captureOpen) captureParent = undefined
-    else if (captureDraft && scopedAuthority) captureParent ??= childParent
-  })
   let unsentTask = $derived(
     captureOpen && captureDraft
       ? {
@@ -950,11 +946,8 @@
   async function beginNewTask(): Promise<void> {
     if (newTaskBlockedReason) return
     closeNavigation()
-    if (scopedAuthority) {
-      captureOpen = true
-      return
-    }
-    if (projection.projects.length === 0) {
+    captureParent = scopedAuthority ? childParent : undefined
+    if (!scopedAuthority && projection.projects.length === 0) {
       // A task needs no project: the Inbox's first-task field saves it there.
       openView('inbox')
       await tick()

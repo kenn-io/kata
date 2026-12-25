@@ -3907,6 +3907,67 @@ describe('AppShell', () => {
     )
   })
 
+  test("doesn't turn a restored new task into a subtask of a task-restricted sign-in", async () => {
+    const onCreateIssue = vi.fn(async () => {})
+    const props = {
+      route: inboxRoute(),
+      snapshot: snapshot(),
+      loading: false,
+      ...mutationProps({ onCreateIssue }),
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+    }
+    const first = render(AppShell, { props })
+    await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Renew passport' },
+    })
+    first.unmount()
+
+    const scoped = snapshot()
+    scoped.capabilities.scope = {
+      kind: 'issue_subtree',
+      project_uid: 'project-other',
+      root_issue_uid: 'issue-other',
+    }
+    scoped.selected = {
+      state: 'available',
+      issue: {
+        ...scoped.collection[0]!,
+        uid: 'issue-other',
+        project_id: 9,
+        project_uid: 'project-other',
+        body: '',
+        revision: 1,
+      },
+      comments: [],
+      labels: [],
+      links: [],
+      recurrences: [],
+      history: [],
+    }
+    render(AppShell, {
+      props: {
+        ...props,
+        route: {
+          kind: 'kata',
+          issueUID: 'issue-other',
+          graph: false,
+          filters: { status: [], owner: [], label: [], relationship: [] },
+        },
+        snapshot: scoped,
+      },
+    })
+
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    expect(input.value).toBe('Renew passport')
+    await fireEvent.keyDown(input, { key: 'Enter' })
+
+    await waitFor(() =>
+      expect(onCreateIssue).toHaveBeenCalledWith('Renew passport', undefined, undefined, undefined),
+    )
+  })
+
   test('keeps first task drafts by server and account through a sign-in renewal', async () => {
     sessionStorage.setItem(sessionStorageKey, JSON.stringify({ session: 'one', csrf: 'csrf' }))
     const empty = snapshot()
