@@ -4936,7 +4936,7 @@ describe('AppShell task selection', () => {
     // A shared token reports no account, so its drafts outlast the login.
     { account: undefined, login: 'second', authKind: 'static_token', kept: 'Half typed' },
   ])(
-    'offers a stored description to account $account under the $login login (remote $remote): $kept',
+    'offers a stored description to account $account under the $login login (remote $remote, $authKind): $kept',
     async ({ account, login, remote, authKind, kept }) => {
       const props = (owner: string | undefined) => {
         const current = twoTaskSnapshot()
