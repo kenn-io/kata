@@ -408,13 +408,11 @@
     },
     onAuthenticationRequired: requireAuthentication,
     onState: (state) => {
-      const wasReconnecting = liveUpdatesReconnecting
+      if (state === 'connecting' || (state === 'stopped' && document.hidden)) return
+      const reconnect = state === 'reconnecting' || (state === 'online' && liveUpdatesReconnecting)
       liveUpdatesReconnecting = state === 'reconnecting'
-      if (state === 'reconnecting' || (state === 'online' && wasReconnecting)) {
-        invalidations.reconnect()
-      } else if (state === 'online') {
-        invalidations.refresh()
-      }
+      if (reconnect) invalidations.reconnect()
+      else if (state === 'online') invalidations.refresh()
     },
   })
   const scheduler = new RefreshScheduler({
