@@ -630,7 +630,7 @@ func WithDiagnosisAction(ctx context.Context, result DaemonDiagnosis) DaemonDiag
 			if profile {
 				result.NextAction = "this profile's database has an older schema; to upgrade it, set KATA_HOME to " + result.Home + " and " + ProfileEnvAdvice + ", then "
 			} else {
-				result.NextAction = "this database has an older schema; to upgrade it, "
+				result.NextAction = "your database still has the schema of an older kata version; to upgrade it, "
 			}
 			if mode, _ := config.ReadSocketActivationForHome(ctx, result.Home); mode == "systemd" {
 				result.NextAction += "stop the systemd socket and service units that run this home's daemon"
@@ -642,7 +642,7 @@ func WithDiagnosisAction(ctx context.Context, result DaemonDiagnosis) DaemonDiag
 				break
 			}
 			if !profile && !result.Postgres {
-				result.NextAction += "run kata daemon restart with this binary; if a service manager runs this daemon, use it to restart the daemon instead; if it reports that another kata daemon owns this store, end the old kata process yourself (kata daemon stop can't find it), then run kata daemon restart again"
+				result.NextAction += "run kata daemon restart with this binary; if a service manager runs this daemon, use it to restart the daemon instead; if the restart fails because another kata daemon owns this store, the old daemon is still running where kata daemon stop can't find it, so end its process yourself, then run kata daemon restart again"
 				break
 			}
 			result.NextAction += "run kata daemon stop"

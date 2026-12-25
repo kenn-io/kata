@@ -1275,8 +1275,8 @@ func TestDaemonStatusCurrentHomeOlderSchemaSaysRestart(t *testing.T) {
 	t.Chdir(t.TempDir())
 	setSQLiteSchemaVersion(t, filepath.Join(home, "kata.db"), db.CurrentSchemaVersion()-1)
 	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status")
-	require.ErrorContains(t, err, "version_mismatch: this database has an older schema; to upgrade it, run kata daemon restart with this binary")
-	require.ErrorContains(t, err, "if it reports that another kata daemon owns this store, end the old kata process yourself (kata daemon stop can't find it), then run kata daemon restart again")
+	require.ErrorContains(t, err, "version_mismatch: your database still has the schema of an older kata version; to upgrade it, run kata daemon restart with this binary")
+	require.ErrorContains(t, err, "if the restart fails because another kata daemon owns this store, the old daemon is still running where kata daemon stop can't find it, so end its process yourself, then run kata daemon restart again")
 
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = 'systemd'\n"), 0600))
 	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status")
