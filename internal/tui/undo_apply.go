@@ -35,6 +35,10 @@ func undoBacklogLookupBudget(ctx context.Context) time.Duration {
 // taken another status or close reason.
 const undoStatusConflict = "issue status changed since the action"
 
+// errUndoStatusMoved reports that a write changed nothing because the issue had
+// already taken another status or close reason.
+var errUndoStatusMoved = errors.New(undoStatusConflict)
+
 type undoOutcome struct {
 	attempt       *undoAttempt
 	resp          *MutationResp
@@ -335,9 +339,19 @@ func (c *undoClient) finishUndo(ctx context.Context, entry undoEntry, out undoOu
 			return out
 		}
 		out.already, out.err = c.restoredAfterNoop(ctx, entry)
-		if out.err == nil && !out.already {
-			out.err = errors.New("undo returned no change; issue still needs correction")
-		}
+		return settleUndoNoop(out)
+	}
+	return out
+}
+
+// settleUndoNoop judges a write that changed nothing from the readback, giving a
+// status that moved during the write the same conflict as one found before it.
+func settleUndoNoop(out undoOutcome) undoOutcome {
+	switch {
+	case errors.Is(out.err, errUndoStatusMoved):
+		out.conflict, out.err = undoStatusConflict, nil
+	case out.err == nil && !out.already:
+		out.err = errors.New("undo returned no change; issue still needs correction")
 	}
 	return out
 }
@@ -353,7 +367,7 @@ func (c *undoClient) restoredAfterNoop(ctx context.Context, entry undoEntry) (bo
 	current := detail.Issue
 	switch entry.kind {
 	case "close", "reopen":
-		return sameStatus(current, &entry.before), nil
+		return sameStatus(current, &entry.before), undoStatusMoved(current, entry)
 	case "owner.assign":
 		return equalStringPtr(current.Owner, entry.before.Owner), nil
 	case "priority.set":
@@ -379,6 +393,14 @@ func (c *undoClient) restoredAfterNoop(ctx context.Context, entry undoEntry) (bo
 		return entry.link != nil && (entry.link.Type != "parent" || parentUID(detail.Parent) == entry.priorParent), nil
 	}
 	return false, fmt.Errorf("unsupported undo action %q", entry.kind)
+}
+
+// undoStatusMoved reports a status that is neither side of the undone action.
+func undoStatusMoved(current *Issue, entry undoEntry) error {
+	if sameStatus(current, &entry.before) || sameStatus(current, &entry.after) {
+		return nil
+	}
+	return errUndoStatusMoved
 }
 
 func ambiguousWriteError(err error) bool {

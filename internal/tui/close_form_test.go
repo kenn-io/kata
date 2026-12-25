@@ -619,6 +619,9 @@ func TestUndoCloseFormKeepsTheMessageWhenTheTaskWasAlreadyClosed(t *testing.T) {
 		"closed before the submit":                   {current: closedAs(&done)},
 		"closed for another reason":                  {current: closedAs(&wontfix)},
 		"closed while the close was being submitted": {current: open, closeAfter: new(closedAs(&done)), closeCalls: 1},
+		"closed for another reason while the close was being submitted": {
+			current: open, closeAfter: new(closedAs(&wontfix)), closeCalls: 1,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &undoTestAPI{issue: tc.current, closeAfter: tc.closeAfter, closeResp: &MutationResp{Changed: false}}
