@@ -343,6 +343,8 @@ func (dm detailModel) applyFetched(msg tea.Msg) detailModel {
 	return dm
 }
 
+const bodyNotLoadedStatus = "description not loaded yet"
+
 // applyFetchedIfFresh applies a generation-matched result only when no newer
 // request for the same component has already completed. requestSeq is assigned
 // when a real fetch command is created; zero remains accepted for synthetic
@@ -364,6 +366,9 @@ func (dm detailModel) applyFetchedIfFresh(msg tea.Msg) (detailModel, bool) {
 			dm.issue = m.issue
 			dm.recurrence = m.recurrence
 			dm.recurrenceErr = m.recurrenceErr
+			if !(m.issue.BodyOmitted && m.issue.Body == "") && dm.status == statusStyle.Render(bodyNotLoadedStatus) {
+				dm.status = ""
+			}
 		}
 		dm.parent = m.parent
 		dm.children = m.children

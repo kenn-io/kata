@@ -211,6 +211,14 @@ func TestListIssues_MetaQueryFilters(t *testing.T) {
 	assert.Len(t, presOut.Issues, 2)
 }
 
+func projectionFixtureMetadata() map[string]jsontext.Value {
+	return map[string]jsontext.Value{
+		"work.attention": jsontext.Value(`"stuck"`),
+		"scheduled_on":   jsontext.Value(`"2026-12-25"`),
+		"other.key":      jsontext.Value(`{"large":"value"}`),
+	}
+}
+
 // assertListIssuesProjection creates one issue with body and three metadata keys,
 // checks the projected list query on both list routes, and verifies the unprojected
 // full query still returns the original body and all metadata.
@@ -224,11 +232,7 @@ func assertListIssuesProjection(
 	t.Helper()
 	env := testenv.New(t)
 	projectID := daemontest.MakeProject(t, env, "github.com/test/a", "a")
-	fullMeta := map[string]jsontext.Value{
-		"work.attention": jsontext.Value(`"stuck"`),
-		"scheduled_on":   jsontext.Value(`"2026-12-25"`),
-		"other.key":      jsontext.Value(`{"large":"value"}`),
-	}
+	fullMeta := projectionFixtureMetadata()
 	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, daemontest.ProjectPath(projectID)+"/issues", map[string]any{
 		"actor": "tester", "title": "projection one", "body": "a long body",
 		"metadata": fullMeta,
@@ -290,11 +294,7 @@ func TestListIssues_OmitBodyKeepsMetadata(t *testing.T) {
 		t,
 		"omit_body=true",
 		"",
-		map[string]jsontext.Value{
-			"work.attention": jsontext.Value(`"stuck"`),
-			"scheduled_on":   jsontext.Value(`"2026-12-25"`),
-			"other.key":      jsontext.Value(`{"large":"value"}`),
-		},
+		projectionFixtureMetadata(),
 		func(t *testing.T, path string, row map[string]jsontext.Value) {
 			t.Helper()
 			rawBody, ok := row["body"]

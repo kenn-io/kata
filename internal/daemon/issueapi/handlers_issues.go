@@ -84,8 +84,8 @@ const compactRowMaxBytes = 64 << 10
 // identity and status and is marked oversized; the page cursor does not
 // depend on rows, so pagination still moves past it.
 func compactIssueOuts(outs []api.IssueOut, filters []db.MetaFilter) error {
+	omitIssueBodies(outs)
 	for i := range outs {
-		outs[i].Body = ""
 		if outs[i].Metadata == "" {
 			continue
 		}

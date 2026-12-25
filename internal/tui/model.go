@@ -1385,7 +1385,7 @@ func (m Model) openBodyEditForm() Model {
 		return m
 	}
 	if m.detail.issue.BodyOmitted && m.detail.issue.Body == "" {
-		m.detail.status = statusStyle.Render("description not loaded yet")
+		m.detail.status = statusStyle.Render(bodyNotLoadedStatus)
 		return m
 	}
 	target := formTarget{
