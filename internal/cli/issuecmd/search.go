@@ -2,6 +2,7 @@ package issuecmd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -30,7 +31,7 @@ import (
 func NewSearchCmd() *cobra.Command {
 	var issueStatus, cursor string
 	var limit int
-	var includeDeleted bool
+	var includeDeleted, all bool
 	var lexical, hybrid, semantic bool
 	var labels, noLabels []string
 	cmd := &cobra.Command{
@@ -41,10 +42,13 @@ messages. Run this before kata create and reuse an open match. Start with
 one or two distinctive words.
 Searches the bound project (or --project), open and closed unless --status or
 [search].default_status in <KATA_HOME>/config.toml narrows it.
+Use --all --lexical to search all visible active projects on this daemon,
+oldest first, with project#ref results.
 Mode is auto by default: hybrid when embeddings are configured, else
 lexical. --agent prints "OK search count=N" then one "- issue=<ref> ..." row
 per match.`,
 		Example: `  kata search "login race" --agent
+  kata search "Retry-After" --lexical --all --agent
   kata search login safari --status open --label bug --agent
   kata search --project example-project "token refresh" --limit 5 --json`,
 		Args: cobra.MinimumNArgs(1),
@@ -94,6 +98,12 @@ per match.`,
 			if modeFlags > 1 {
 				return &cli.Error{Message: "--lexical, --hybrid, and --semantic are mutually exclusive", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
+			if all && (cmd.Flags().Changed("project") || cmd.Flags().Changed("workspace")) {
+				return &cli.Error{Message: "--all is mutually exclusive with --project and --workspace", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
+			}
+			if all && !lexical {
+				return &cli.Error{Message: "--all requires --lexical", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+			}
 			mode := ""
 			switch {
 			case lexical:
@@ -118,34 +128,40 @@ per match.`,
 				return err
 			}
 			ctx := cmd.Context()
-			start, err := cli.ResolveStartPath(cli.Flags.Workspace)
-			if err != nil {
-				return err
-			}
 			daemon, err := cli.DialDaemon(ctx)
 			if err != nil {
 				return err
 			}
 			ctx, baseURL := daemon.Ctx, daemon.BaseURL
-			pid, projectName, err := cli.ResolveProjectIDAndName(ctx, baseURL, start)
-			if err != nil {
-				return err
+			var project *generated.SearchIssuesPath
+			var projectName string
+			if !all {
+				start, err := cli.ResolveStartPath(cli.Flags.Workspace)
+				if err != nil {
+					return err
+				}
+				pid, name, err := cli.ResolveProjectIDAndName(ctx, baseURL, start)
+				if err != nil {
+					return err
+				}
+				project = &generated.SearchIssuesPath{ProjectID: pid}
+				projectName = name
+				if lexical {
+					if err := cli.RequireDaemonAPIVersion(ctx, daemon.Client, baseURL, cli.APIVersionDiscoveryPagination, "lexical search pagination"); err != nil {
+						return err
+					}
+				} else if statusFilter != "" {
+					if err := cli.RequireDaemonAPIVersion(ctx, daemon.Client, baseURL, cli.APIVersionSearchStatus, "status-filtered search"); err != nil {
+						return err
+					}
+				} else if len(labels) > 0 || len(noLabels) > 0 {
+					if err := cli.RequireDaemonAPIVersion(ctx, daemon.Client, baseURL,
+						cli.APIVersionReadyAndSearchFilters, "filtered search"); err != nil {
+						return err
+					}
+				}
 			}
 			client := daemon.Client
-			if lexical {
-				if err := cli.RequireDaemonAPIVersion(ctx, client, baseURL, cli.APIVersionDiscoveryPagination, "lexical search pagination"); err != nil {
-					return err
-				}
-			} else if statusFilter != "" {
-				if err := cli.RequireDaemonAPIVersion(ctx, client, baseURL, cli.APIVersionSearchStatus, "status-filtered search"); err != nil {
-					return err
-				}
-			} else if len(labels) > 0 || len(noLabels) > 0 {
-				if err := cli.RequireDaemonAPIVersion(ctx, client, baseURL,
-					cli.APIVersionReadyAndSearchFilters, "filtered search"); err != nil {
-					return err
-				}
-			}
 			apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
 			if err != nil {
 				return err
@@ -166,45 +182,36 @@ per match.`,
 			if mode != "" {
 				params.Mode = new(generated.SearchIssuesQueryMode(mode))
 			}
-			response, callErr := apiClient.SearchIssuesWithResponse(ctx, &generated.SearchIssuesRequestOptions{
-				PathParams: &generated.SearchIssuesPath{ProjectID: pid}, Query: params,
-			})
-			if err := cli.ExternalCLITransportError(response, callErr); err != nil {
+			page, err := fetchSearchPage(ctx, apiClient, project, params)
+			if err != nil {
 				return err
 			}
-			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
+			bs := page.body
+			hints, err := defaultStatusHint(ctx, cmd, apiClient, project, *params, defaulted, page.count == 0 && cursor == "")
+			if err != nil {
 				return err
 			}
-			bs := response.Body
-			if r := response.JSON200; r != nil {
-				hints, err := defaultStatusHint(ctx, cmd, apiClient, pid, *params, defaulted, len(r.Results) == 0 && cursor == "")
-				if err != nil {
-					return err
+			// A lexical hidden match proves some issue contains every word,
+			// so the every-word advice would be wrong beside it. EmptyLexical
+			// never fires for a semantic search, the one mode probed
+			// semantically.
+			if hints == nil {
+				for _, hint := range searchhint.EmptyLexical(query, page.mode, page.count, cursor == "") {
+					hints = append(hints, cli.Hint{Code: hint.Code, Message: hint.Message})
 				}
-				// A lexical hidden match proves some issue contains every word,
-				// so the every-word advice would be wrong beside it. EmptyLexical
-				// never fires for a semantic search, the one mode probed
-				// semantically.
-				if hints == nil {
-					for _, hint := range searchhint.EmptyLexical(r.Query, r.Mode, len(r.Results), cursor == "") {
-						hints = append(hints, cli.Hint{Code: hint.Code, Message: hint.Message})
-					}
-				}
-				if bs, err = cli.ReportHint(cmd, bs, hints...); err != nil {
-					return err
-				}
+			}
+			if bs, err = cli.ReportHint(cmd, bs, hints...); err != nil {
+				return err
 			}
 			if err := printSearchResults(cmd, bs, projectName); err != nil {
 				return err
 			}
-			if r := response.JSON200; !daemon.Resolved.ConfiguredRemote() && cursor == "" && r != nil && r.Mode == "lexical" && !cli.Flags.Quiet && cli.CurrentOutputMode() != cli.OutputAgent {
-				if response.Headers200 != nil && response.Headers200.XKataEmbeddingsConfigured == "false" {
-					if _, err := fmt.Fprintln(cmd.ErrOrStderr(), searchByMeaningOffHint(daemon.Resolved.LocalProfile)); err != nil {
-						return err
-					}
+			if page.embeddingsOff && !daemon.Resolved.ConfiguredRemote() && cursor == "" && page.mode == "lexical" && !cli.Flags.Quiet && cli.CurrentOutputMode() != cli.OutputAgent {
+				if _, err := fmt.Fprintln(cmd.ErrOrStderr(), searchByMeaningOffHint(daemon.Resolved.LocalProfile)); err != nil {
+					return err
 				}
 			}
-			if cursor == "" && response.JSON200 != nil && len(response.JSON200.Results) == 0 {
+			if cursor == "" && page.count == 0 {
 				cli.ReportCLIEmptySearch(cmd, query)
 			}
 			return nil
@@ -214,12 +221,60 @@ per match.`,
 	cmd.Flags().StringVar(&issueStatus, "status", "", "issue status: open, closed or all (default [search].default_status, else all)")
 	cmd.Flags().IntVar(&limit, "limit", 20, "max rows")
 	cmd.Flags().BoolVar(&includeDeleted, "include-deleted", false, "include soft-deleted issues")
+	cmd.Flags().BoolVar(&all, "all", false, "search all visible active projects on this daemon (requires --lexical)")
 	cmd.Flags().BoolVar(&lexical, "lexical", false, "lexical (FTS) search in creation order; supports continuation")
 	cmd.Flags().BoolVar(&hybrid, "hybrid", false, "hybrid lexical+semantic search")
 	cmd.Flags().BoolVar(&semantic, "semantic", false, "semantic (vector) search only")
 	cmd.Flags().StringSliceVar(&labels, "label", nil, "only issues with this label (repeatable, AND logic)")
 	cmd.Flags().StringSliceVar(&noLabels, "no-label", nil, "exclude issues with this label (repeatable)")
 	return cmd
+}
+
+// Keep the original response for JSON output and the fields used by hints.
+type searchPage struct {
+	body          []byte
+	mode          string
+	count         int
+	embeddingsOff bool
+}
+
+func fetchSearchPage(ctx context.Context, client *kataclient.Client, project *generated.SearchIssuesPath, params *generated.SearchIssuesQuery) (searchPage, error) {
+	if project == nil {
+		query := &generated.SearchAllIssuesQuery{
+			Q: params.Q, Mode: generated.SearchAllIssuesQueryModeLexical, Limit: params.Limit, Cursor: params.Cursor,
+			IncludeDeleted: params.IncludeDeleted, Label: params.Label, ExcludeLabel: params.ExcludeLabel,
+		}
+		if params.Status != nil {
+			query.Status = new(generated.SearchAllIssuesQueryStatus(*params.Status))
+		}
+		resp, err := client.SearchAllIssuesWithResponse(ctx, &generated.SearchAllIssuesRequestOptions{Query: query})
+		if resp == nil {
+			return searchPage{}, cli.ExternalCLITransportError(resp, err)
+		}
+		if err := cli.ExternalCLIResponseError(resp.StatusCode, resp.Body, err); err != nil {
+			return searchPage{}, err
+		}
+		if resp.JSON200 == nil {
+			return searchPage{}, errors.New("all-projects search: empty response")
+		}
+		return searchPage{body: resp.Body, mode: resp.JSON200.Mode, count: len(resp.JSON200.Results)}, nil
+	}
+	resp, err := client.SearchIssuesWithResponse(ctx, &generated.SearchIssuesRequestOptions{
+		PathParams: project, Query: params,
+	})
+	if resp == nil {
+		return searchPage{}, cli.ExternalCLITransportError(resp, err)
+	}
+	if err := cli.ExternalCLIResponseError(resp.StatusCode, resp.Body, err); err != nil {
+		return searchPage{}, err
+	}
+	if resp.JSON200 == nil {
+		return searchPage{}, errors.New("search: empty response")
+	}
+	return searchPage{
+		body: resp.Body, mode: resp.JSON200.Mode, count: len(resp.JSON200.Results),
+		embeddingsOff: resp.Headers200 != nil && resp.Headers200.XKataEmbeddingsConfigured == "false",
+	}, nil
 }
 
 // defaultStatusHint returns an excluded_<status> hint when an empty first page
@@ -229,7 +284,7 @@ per match.`,
 // a closed match through its lexical leg. An explicit --semantic search probes
 // semantically, since its retry shows only semantic hits. A failed probe
 // returns no hint.
-func defaultStatusHint(ctx context.Context, cmd *cobra.Command, apiClient *kataclient.Client, pid int64, params generated.SearchIssuesQuery, defaulted string, emptyFirstPage bool) ([]cli.Hint, error) {
+func defaultStatusHint(ctx context.Context, cmd *cobra.Command, apiClient *kataclient.Client, project *generated.SearchIssuesPath, params generated.SearchIssuesQuery, defaulted string, emptyFirstPage bool) ([]cli.Hint, error) {
 	hidden := map[string]string{"open": "closed", "closed": "open"}[defaulted]
 	if hidden == "" || !emptyFirstPage || (cli.Flags.Quiet && cli.CurrentOutputMode() != cli.OutputJSON) {
 		return nil, nil
@@ -238,13 +293,11 @@ func defaultStatusHint(ctx context.Context, cmd *cobra.Command, apiClient *katac
 		params.Mode = new(generated.Lexical)
 	}
 	params.Status, params.Limit = new(generated.SearchIssuesQueryStatus(hidden)), new(int64(1))
-	probe, err := apiClient.SearchIssuesWithResponse(ctx, &generated.SearchIssuesRequestOptions{
-		PathParams: &generated.SearchIssuesPath{ProjectID: pid}, Query: &params,
-	})
-	if err != nil || probe.JSON200 == nil || len(probe.JSON200.Results) == 0 {
+	probe, err := fetchSearchPage(ctx, apiClient, project, &params)
+	if err != nil || probe.count == 0 {
 		return nil, nil
 	}
-	commands, err := cli.RetryCommand(cmd, "search", []string{"--status", "all"}, []string{"limit", "include-deleted", "lexical", "hybrid", "semantic", "label", "no-label"})
+	commands, err := cli.RetryCommand(cmd, "search", []string{"--status", "all"}, []string{"all", "limit", "include-deleted", "lexical", "hybrid", "semantic", "label", "no-label"})
 	if err != nil {
 		return nil, err
 	}
@@ -287,7 +340,8 @@ func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) er
 		Degraded       bool   `json:"degraded"`
 		DegradedReason string `json:"degraded_reason"`
 		Results        []struct {
-			Issue struct {
+			QualifiedID string `json:"qualified_id"`
+			Issue       struct {
 				ShortID      string  `json:"short_id"`
 				Title        string  `json:"title"`
 				Body         string  `json:"body"`
@@ -332,7 +386,7 @@ func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) er
 			excerpt := searchexcerpt.Excerpt(b.Query, r.Issue.Body)
 			successor := cli.SuccessorDisplay(r.Successor, subjectProject)
 			fields := []cli.AgentField{
-				cli.AgentRowField("issue", r.Issue.ShortID),
+				cli.AgentRowField("issue", cmp.Or(r.QualifiedID, r.Issue.ShortID)),
 				cli.AgentRowFloatField("score", r.Score),
 				cli.AgentRowField("status", r.Issue.Status),
 				cli.AgentOptionalRowField("reason", r.Issue.ClosedReason),
@@ -356,7 +410,7 @@ func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) er
 	if !cli.Flags.Quiet && b.Complete != nil && !*b.Complete {
 		hint := "search results are incomplete"
 		if b.NextCursor != "" {
-			commands, err := cli.RetryCommand(cmd, "search", []string{"--lexical", "--cursor", b.NextCursor}, []string{"status", "limit", "include-deleted", "label", "no-label"})
+			commands, err := cli.RetryCommand(cmd, "search", []string{"--lexical", "--cursor", b.NextCursor}, []string{"all", "status", "limit", "include-deleted", "label", "no-label"})
 			if err != nil {
 				return err
 			}
@@ -400,8 +454,9 @@ func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) er
 		scoreFmt = "%.4f"
 	}
 	statuses := make([]string, len(b.Results))
-	statusWidth := 8
+	refWidth, statusWidth := 8, 8
 	for i, r := range b.Results {
+		refWidth = max(refWidth, utf8.RuneCountInString(r.QualifiedID))
 		statuses[i] = r.Issue.Status
 		if r.Issue.Status == "closed" {
 			statuses[i] = cli.ClosedStatusLabel(r.Issue.ClosedReason, cli.SuccessorDisplay(r.Successor, subjectProject))
@@ -409,8 +464,8 @@ func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) er
 		statusWidth = max(statusWidth, utf8.RuneCountInString(statuses[i]))
 	}
 	for i, r := range b.Results {
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%-8s  "+scoreFmt+"  %-*s  %s  (%s)\n",
-			r.Issue.ShortID, r.Score, statusWidth, statuses[i],
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%-*s  "+scoreFmt+"  %-*s  %s  (%s)\n",
+			refWidth, cmp.Or(r.QualifiedID, r.Issue.ShortID), r.Score, statusWidth, statuses[i],
 			textsafe.Line(r.Issue.Title),
 			strings.Join(r.MatchedIn, ",")); err != nil {
 			return err

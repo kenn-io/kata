@@ -698,6 +698,9 @@ type ClientInterface interface {
 	ReadyIssuesGlobal(ctx context.Context, options *ReadyIssuesGlobalRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ReadyIssuesGlobalResponse, error)
 	ReadyIssuesGlobalWithResponse(ctx context.Context, options *ReadyIssuesGlobalRequestOptions, reqEditors ...runtime.RequestEditorFn) (*ReadyIssuesGlobalResp, error)
 
+	SearchAllIssues(ctx context.Context, options *SearchAllIssuesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SearchAllIssuesResponse, error)
+	SearchAllIssuesWithResponse(ctx context.Context, options *SearchAllIssuesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SearchAllIssuesResp, error)
+
 	ListTeams(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListTeamsResponse, error)
 	ListTeamsWithResponse(ctx context.Context, reqEditors ...runtime.RequestEditorFn) (*ListTeamsResp, error)
 
@@ -12187,6 +12190,78 @@ func (c *Client) ReadyIssuesGlobal(ctx context.Context, options *ReadyIssuesGlob
 	}
 
 	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/ready")
+	if err != nil {
+		return nil, fmt.Errorf("error executing request: %w", err)
+	}
+	return responseParser(ctx, resp)
+}
+
+func (c *Client) SearchAllIssues(ctx context.Context, options *SearchAllIssuesRequestOptions, reqEditors ...runtime.RequestEditorFn) (*SearchAllIssuesResponse, error) {
+	var err error
+
+	queryEncoding := map[string]runtime.QueryEncoding{
+		"cursor":          {Style: "form", Explode: &[]bool{false}[0]},
+		"include_deleted": {Style: "form", Explode: &[]bool{false}[0]},
+		"limit":           {Style: "form", Explode: &[]bool{false}[0]},
+		"mode":            {Style: "form", Explode: &[]bool{false}[0]},
+		"q":               {Style: "form", Explode: &[]bool{false}[0]},
+		"status":          {Style: "form", Explode: &[]bool{false}[0]},
+	}
+	reqParams := runtime.RequestOptionsParameters{
+		RequestURL:    c.apiClient.GetBaseURL() + "/api/v1/search",
+		Method:        "GET",
+		Options:       options,
+		QueryEncoding: queryEncoding,
+	}
+
+	req, err := c.apiClient.CreateRequest(ctx, reqParams, reqEditors...)
+	if err != nil {
+		return nil, fmt.Errorf("error creating request: %w", err)
+	}
+
+	responseParser := func(ctx context.Context, resp *runtime.Response) (*SearchAllIssuesResponse, error) {
+		bodyBytes := resp.Content
+		if resp.StatusCode != 200 {
+			target := new(SearchAllIssuesErrorResponse)
+			// Handle empty error response body gracefully - skip unmarshal if no content
+			if len(bodyBytes) > 0 {
+				if err = json.Unmarshal(bodyBytes, target); err != nil {
+					return nil, &runtime.ResponseDecodeError{
+						StatusCode:    resp.StatusCode,
+						ContentType:   resp.Headers.Get("Content-Type"),
+						ContentLength: len(bodyBytes),
+						TargetType:    "SearchAllIssuesErrorResponse",
+						Body:          bodyBytes,
+						Err:           err,
+					}
+				}
+			}
+			// Return error with (possibly empty) target
+			if errTarget, ok := any(*target).(error); ok {
+				return nil, runtime.NewClientAPIError(errTarget, runtime.WithStatusCode(resp.StatusCode))
+			}
+			return nil, runtime.NewClientAPIError(fmt.Errorf("API error (status %d): %v", resp.StatusCode, *target),
+				runtime.WithStatusCode(resp.StatusCode))
+		}
+		target := new(SearchAllIssuesResponse)
+		// Handle empty response body gracefully
+		if len(bodyBytes) == 0 {
+			return target, nil
+		}
+		if err = json.Unmarshal(bodyBytes, target); err != nil {
+			return nil, &runtime.ResponseDecodeError{
+				StatusCode:    resp.StatusCode,
+				ContentType:   resp.Headers.Get("Content-Type"),
+				ContentLength: len(bodyBytes),
+				TargetType:    "SearchAllIssuesResponse",
+				Body:          bodyBytes,
+				Err:           err,
+			}
+		}
+		return target, nil
+	}
+
+	resp, err := c.apiClient.ExecuteRequest(ctx, req, "/api/v1/search")
 	if err != nil {
 		return nil, fmt.Errorf("error executing request: %w", err)
 	}

@@ -53,6 +53,44 @@ func (h toolHandlers) withLongRunningClient() toolHandlers {
 	return h
 }
 
+func (h toolHandlers) searchHit(project ProjectIdentity, hit generated.SearchHit) SearchHit {
+	summary := h.summaryFromIssue(project, hit.Issue)
+	summary.WebURL = hit.WebURL
+	return SearchHit{
+		Issue: IssueReadSummary{IssueSummary: summary, ClosedReason: hit.Issue.ClosedReason, Successor: successorSummary(h.options.Scope.Mode(), hit.Successor)},
+		Score: hit.Score, MatchedIn: nonNilStrings(hit.MatchedIn), DeletedAt: formatOptionalTime(hit.Issue.DeletedAt),
+		MatchedComment: hit.MatchedComment,
+	}
+}
+
+func (h toolHandlers) validateSearchFilters(input SearchInput) error {
+	if input.All {
+		switch {
+		case input.Mode != "lexical":
+			return errors.New("all requires mode=lexical")
+		case input.Project != "":
+			return errors.New("all and project are mutually exclusive")
+		case h.options.Scope.Mode() == ScopeBound:
+			return errors.New("all requires all or allowlist project scope")
+		}
+	}
+	for _, labels := range [][]string{input.Labels, input.ExcludeLabels} {
+		for _, label := range labels {
+			if strings.TrimSpace(label) == "" {
+				return errors.New("label must not be empty")
+			}
+		}
+	}
+	return nil
+}
+
+func searchCursor(cursor string) *string {
+	if cursor == "" {
+		return nil
+	}
+	return &cursor
+}
+
 func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, input SearchInput) (*sdkmcp.CallToolResult, SearchOutput, error) {
 	query := strings.TrimSpace(input.Query)
 	if query == "" {
@@ -60,6 +98,9 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	}
 	limit, err := boundedLimit(input.Limit)
 	if err != nil {
+		return nil, SearchOutput{}, err
+	}
+	if err := h.validateSearchFilters(input); err != nil {
 		return nil, SearchOutput{}, err
 	}
 	var mode *generated.SearchIssuesQueryMode
@@ -78,6 +119,45 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 		}
 		status = &value
 	}
+	projects, err := h.searchProjects(ctx, input)
+	if err != nil {
+		return nil, SearchOutput{}, err
+	}
+	if input.All {
+		params := &generated.SearchAllIssuesQuery{
+			Q: query, Mode: generated.SearchAllIssuesQueryModeLexical,
+			Limit: new(int64(limit)), Cursor: searchCursor(input.Cursor), IncludeDeleted: new(input.IncludeDeleted),
+			Label: compactStrings(input.Labels), ExcludeLabel: compactStrings(input.ExcludeLabels),
+		}
+		if status != nil {
+			params.Status = new(generated.SearchAllIssuesQueryStatus(*status))
+		}
+		if h.options.Scope.Mode() == ScopeAllowlist {
+			for _, project := range projects {
+				params.ProjectIds = append(params.ProjectIds, project.ID)
+			}
+		}
+		page, err := h.options.Client.SearchAllIssues(ctx, &generated.SearchAllIssuesRequestOptions{Query: params})
+		if err != nil {
+			return nil, SearchOutput{}, err
+		}
+		results := make([]SearchHit, 0, len(page.Results))
+		for _, hit := range page.Results {
+			result := h.searchHit(ProjectIdentity{Name: hit.ProjectName}, generated.SearchHit{Issue: hit.Issue, WebURL: hit.WebURL, Successor: hit.Successor, Score: hit.Score, MatchedIn: hit.MatchedIn, MatchedComment: hit.MatchedComment})
+			result.ProjectName, result.ProjectUID = hit.ProjectName, hit.Issue.ProjectUID
+			results = append(results, result)
+		}
+		var project *ProjectIdentity
+		var outputProjects []ProjectIdentity
+		if h.options.Scope.Mode() == ScopeAllowlist {
+			project, outputProjects = outputProjectScope(projects)
+		}
+		return successResult(), SearchOutput{
+			Project: project, Projects: outputProjects, Query: query, Mode: page.Mode, Results: results,
+			Complete: page.Complete, Truncated: !page.Complete, NextCursor: page.NextCursor,
+			Hints: searchhint.EmptyLexical(query, page.Mode, len(results), input.Cursor == ""),
+		}, nil
+	}
 	health, err := h.options.Client.Health(ctx)
 	if err != nil {
 		return nil, SearchOutput{}, err
@@ -93,13 +173,9 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 	// Older supported daemons omit complete. Preserve their extra-row probe
 	// contract instead of treating an absent bool as explicit incompleteness.
 	pageMetadata := validVersion && semver.Compare("v"+reported, "v0.27.0") >= 0
-	projects, err := h.readProjects(ctx, input.Project)
-	if err != nil {
-		return nil, SearchOutput{}, err
-	}
 	stable := len(projects) == 1 && input.Mode == "lexical"
 	if input.Cursor != "" && !stable {
-		return nil, SearchOutput{}, errors.New("cursor requires single-project explicit lexical search")
+		return nil, SearchOutput{}, errors.New("cursor requires single-project explicit lexical search or all=true with mode=lexical")
 	}
 	if stable && !pageMetadata {
 		return nil, SearchOutput{}, errors.New("paginated discovery requires daemon API 0.27.0 or newer")
@@ -126,12 +202,13 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 				PathParams: &generated.SearchIssuesPath{ProjectID: projects[index].ID},
 				Query: &generated.SearchIssuesQuery{
 					Q:      query,
-					Cursor: optionalString(input.Cursor), Sort: sortOrder,
-					Status:       status,
-					Limit:        &limit64,
-					Mode:         mode,
-					Label:        compactStrings(input.Labels),
-					ExcludeLabel: compactStrings(input.ExcludeLabels),
+					Cursor: searchCursor(input.Cursor), Sort: sortOrder,
+					Status:         status,
+					IncludeDeleted: new(input.IncludeDeleted),
+					Limit:          &limit64,
+					Mode:           mode,
+					Label:          compactStrings(input.Labels),
+					ExcludeLabel:   compactStrings(input.ExcludeLabels),
 				},
 			})
 			searches[index] = projectSearch{response: response, err: searchErr}
@@ -175,14 +252,7 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 			truncated = true
 		}
 		for rank, hit := range response.Results {
-			summary := h.summaryFromIssue(projects[index], hit.Issue)
-			summary.WebURL = hit.WebURL
-			ranked = append(ranked, rankedHit{rank: rank, hit: SearchHit{
-				Issue:          IssueReadSummary{IssueSummary: summary, ClosedReason: hit.Issue.ClosedReason, Successor: successorSummary(h.options.Scope.Mode(), hit.Successor)},
-				Score:          hit.Score,
-				MatchedIn:      nonNilStrings(hit.MatchedIn),
-				MatchedComment: hit.MatchedComment,
-			}})
+			ranked = append(ranked, rankedHit{rank: rank, hit: h.searchHit(projects[index], hit)})
 		}
 		if response.Degraded != nil && *response.Degraded {
 			degraded = true
@@ -1278,6 +1348,15 @@ func (h toolHandlers) readProjects(ctx context.Context, selector string) ([]Proj
 		return []ProjectIdentity{project}, nil
 	}
 	return h.options.Scope.Projects(ctx, h.options.Client, false)
+}
+
+// searchProjects skips the catalog for unrestricted global search, which
+// reports no project scope; allowlists and project searches still resolve it.
+func (h toolHandlers) searchProjects(ctx context.Context, input SearchInput) ([]ProjectIdentity, error) {
+	if input.All && h.options.Scope.Mode() == ScopeAll {
+		return nil, nil
+	}
+	return h.readProjects(ctx, input.Project)
 }
 
 func (h toolHandlers) issueCreateTarget(ctx context.Context, selector string) (ProjectIdentity, error) {

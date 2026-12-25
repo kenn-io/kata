@@ -1666,6 +1666,36 @@ type SearchResponse struct {
 	}
 }
 
+// SearchAllRequest selects one creation-ordered page across active projects.
+type SearchAllRequest struct {
+	Query          string   `query:"q" required:"true"`
+	Mode           string   `query:"mode" required:"true" enum:"lexical"`
+	ProjectIDs     []int64  `query:"project_ids,explode" doc:"Restrict to these positive project IDs"`
+	Cursor         string   `query:"cursor,omitempty"`
+	Limit          int      `query:"limit,omitempty" doc:"Maximum results per page, default 20"`
+	Status         string   `query:"status,omitempty" enum:"open,closed"`
+	IncludeDeleted bool     `query:"include_deleted,omitempty"`
+	Labels         []string `query:"label,explode"`
+	ExcludeLabels  []string `query:"exclude_label,explode"`
+}
+
+// GlobalSearchHit includes the project identity for a search result.
+type GlobalSearchHit struct {
+	SearchHit
+	ProjectName string `json:"project_name"`
+	QualifiedID string `json:"qualified_id"`
+}
+
+// SearchAllResponse contains a page of global search results.
+type SearchAllResponse struct {
+	Body struct {
+		PageMetadata
+		Query   string            `json:"query"`
+		Mode    string            `json:"mode"`
+		Results []GlobalSearchHit `json:"results"`
+	}
+}
+
 // ImportRequest is POST /api/v1/projects/{project_id}/imports. It carries a
 // normalized external issue batch that the daemon passes to db.ImportBatch.
 type ImportRequest struct {

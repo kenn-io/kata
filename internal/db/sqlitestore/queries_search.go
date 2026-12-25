@@ -288,17 +288,27 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 			closeIn = " AND i.id + 0 IN (SELECT id FROM anchor)"
 			args = append(args, anchor)
 		}
+		if r.params.ProjectID != 0 {
+			rowFilter = "AND i.project_id = ? " + rowFilter
+			filterArgs = append([]any{r.params.ProjectID}, filterArgs...)
+		} else {
+			rowFilter += " AND i.project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL)"
+			if ids := r.params.AllowedProjectIDs; ids != nil {
+				encoded, _ := json.Marshal(ids)
+				rowFilter += " AND i.project_id IN (SELECT value FROM json_each(?))"
+				filterArgs = append(filterArgs, string(encoded))
+			}
+		}
 		args = append(args, string(words))
 		for range 2 {
-			args = append(args, r.params.ProjectID)
 			args = append(args, filterArgs...)
 		}
 		for range 2 {
-			args = append(args, string(cjk), r.params.ProjectID)
+			args = append(args, string(cjk))
 			args = append(args, filterArgs...)
 		}
-		closeArgs := append([]any{r.params.ProjectID}, filterArgs...)
-		closeFilter := "i.project_id = ? " + rowFilter + " AND " + authorizedEventPredicate(ctx, &closeArgs)
+		closeArgs := slices.Clone(filterArgs)
+		closeFilter := "1=1 " + rowFilter + " AND " + authorizedEventPredicate(ctx, &closeArgs)
 		if r.params.CurrentProjectClosesOnly {
 			closeFilter += " AND e.project_id = i.project_id"
 		}
@@ -323,25 +333,25 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
   SELECT issues_fts.rowid AS issue_id, terms.word, -bm25(issues_fts) AS score, 0 AS comment_id, 0 AS in_close
   FROM terms CROSS JOIN issues_fts
   WHERE issues_fts MATCH terms.word%s AND EXISTS (
-   SELECT 1 FROM issues i WHERE i.id = issues_fts.rowid AND i.project_id = ? %s
+   SELECT 1 FROM issues i WHERE i.id = issues_fts.rowid %s
   )
   UNION ALL
   SELECT c.issue_id, terms.word, -bm25(comments_fts), c.id, 0
   FROM terms CROSS JOIN comments_fts
   CROSS JOIN comments c ON c.id = comments_fts.rowid
   WHERE comments_fts MATCH terms.word%s AND EXISTS (
-   SELECT 1 FROM issues i WHERE i.id = c.issue_id AND i.project_id = ? %s
+   SELECT 1 FROM issues i WHERE i.id = c.issue_id %s
   )
   UNION ALL
   SELECT i.id, phrase.key, CASE WHEN instr(lower(i.title), lower(phrase.value)) > 0 THEN 1e-9 ELSE 1e-12 END, 0, 0
   FROM json_each(?) phrase CROSS JOIN issues i
-  WHERE i.project_id = ? %s AND (
+  WHERE 1=1 %s AND (
    instr(lower(i.title), lower(phrase.value)) > 0 OR instr(lower(i.body), lower(phrase.value)) > 0
   )
   UNION ALL
   SELECT i.id, phrase.key, 1e-12, c.id, 0
   FROM json_each(?) phrase CROSS JOIN issues i CROSS JOIN comments c ON c.issue_id = i.id
-  WHERE i.project_id = ? %s AND instr(lower(c.body), lower(phrase.value)) > 0
+  WHERE 1=1 %s AND instr(lower(c.body), lower(phrase.value)) > 0
   UNION ALL
   SELECT i.id, terms.word, NULL, 0, 1
   FROM terms CROSS JOIN close_messages_fts

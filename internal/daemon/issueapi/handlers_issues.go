@@ -441,17 +441,10 @@ func registerIssuesHandlers(humaAPI huma.API, cfg httpd.Config) {
 			return nil, api.NewError(400, "validation",
 				"--unowned and --owner are mutually exclusive", "", nil)
 		}
-		projectIDs := slices.Clone(in.ProjectIDs)
-		if in.ProjectID > 0 && len(projectIDs) > 0 {
+		if in.ProjectID > 0 && len(in.ProjectIDs) > 0 {
 			return nil, api.NewError(400, "validation", "project_id and project_ids are mutually exclusive", "", nil)
 		}
-		for _, id := range projectIDs {
-			if id <= 0 {
-				return nil, api.NewError(400, "validation", "project_ids must contain positive integers", "", nil)
-			}
-		}
-		slices.Sort(projectIDs)
-		projectIDs = slices.Compact(projectIDs)
+		projectIDs := normalizeProjectIDs(in.ProjectIDs)
 		if in.ProjectID > 0 {
 			projectIDs = []int64{in.ProjectID}
 		}

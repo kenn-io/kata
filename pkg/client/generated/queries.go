@@ -830,6 +830,45 @@ func (r ReadyIssuesGlobalQuery) Validate() error {
 	return errors
 }
 
+type SearchAllIssuesQuery struct {
+	Q    string                   `json:"q" validate:"required"`
+	Mode SearchAllIssuesQueryMode `json:"mode" validate:"required"`
+
+	// ProjectIds Restrict to these positive project IDs
+	ProjectIds []int64 `json:"project_ids,omitempty"`
+	Cursor     *string `json:"cursor,omitempty"`
+
+	// Limit Maximum results per page, default 20
+	Limit          *int64                      `json:"limit,omitempty"`
+	Status         *SearchAllIssuesQueryStatus `json:"status,omitempty"`
+	IncludeDeleted *bool                       `json:"include_deleted,omitempty"`
+	Label          []string                    `json:"label,omitempty"`
+	ExcludeLabel   []string                    `json:"exclude_label,omitempty"`
+}
+
+func (s SearchAllIssuesQuery) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(s.Q, "required"); err != nil {
+		errors = errors.Append("Q", err)
+	}
+	if v, ok := any(s.Mode).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Mode", err)
+		}
+	}
+	if s.Status != nil {
+		if v, ok := any(s.Status).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Status", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type ListUIFoldersQuery struct {
 	Path *string `json:"path,omitempty"`
 }

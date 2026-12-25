@@ -44,7 +44,10 @@ func ReadSearchComments(ctx context.Context, q SpokeNameReader, p SearchFTSParam
  LEFT JOIN comments peer ON lower(substr(peer.uid,21))=lower(substr(c.uid,21)) AND peer.id<>c.id
  AND (peer.issue_id=src.id OR EXISTS (SELECT 1 FROM issues i WHERE i.id=peer.issue_id AND i.project_id=src.project_id AND i.deleted_at IS NULL`)
 	scope(&query, &args)
-	query.WriteString(")) WHERE src.id=c.issue_id AND p.id=src.project_id AND c.id IN (" + strings.Join(ids, ",") + ") AND src.project_id=" + bind(p.ProjectID) + " AND p.deleted_at IS NULL AND " + AuthorizedProjectPredicate(ctx, "p.uid", bind))
+	query.WriteString(")) WHERE src.id=c.issue_id AND p.id=src.project_id AND c.id IN (" + strings.Join(ids, ",") + ") AND p.deleted_at IS NULL AND " + AuthorizedProjectPredicate(ctx, "p.uid", bind))
+	if p.ProjectID != 0 {
+		query.WriteString(" AND src.project_id=" + bind(p.ProjectID))
+	}
 	if !p.IncludeDeleted {
 		query.WriteString(" AND src.deleted_at IS NULL")
 	}
