@@ -84,7 +84,7 @@ func IncludesLinkKind(kind string) bool {
 
 // AddLink follows immutable UIDs so same-suffix issues in other projects
 // cannot be mistaken for one another. A preloaded graph node is reused.
-func (b *Context) AddLink(ctx context.Context, client *kataclient.Client, kind, ref, uid string, peer *generated.ReachableGraphNode) error {
+func (c *Context) AddLink(ctx context.Context, client *kataclient.Client, kind, ref, uid string, peer *generated.ReachableGraphNode) error {
 	if !IncludesLinkKind(kind) {
 		return nil
 	}
@@ -108,7 +108,7 @@ func (b *Context) AddLink(ctx context.Context, client *kataclient.Client, kind, 
 			set(issue.Title, issue.Status, issue.Owner, issue.Body)
 		}
 	}
-	b.Issues = append(b.Issues, item)
+	c.Issues = append(c.Issues, item)
 	return nil
 }
 
