@@ -454,9 +454,7 @@ another encoding, move Kata's data into a new `UTF8` database with these steps.
 The refused upgrade changed nothing, and the previous Kata version still runs.
 
 Do not convert with a plain `pg_dump` and restore. It can turn `Müller` into
-`MÃ¼ller` without reporting an error, because the old database may hold Kata's
-UTF-8 text labeled as another encoding. `kata export` reads the text back the
-same way Kata wrote it.
+`MÃ¼ller` without reporting an error.
 
 These steps rename the old database and give its name to the new one, so the
 daemon's DSN and key files stay valid, except for the DSN's `client_encoding`,
@@ -505,8 +503,9 @@ KATA_POSTGRES_SCHEMA_OWNER=<your role> kata storage postgres status
     UTF-8 locale the server has, such as `LOCALE 'C.UTF-8'`, to
     `CREATE DATABASE`.
 
-    Reapply any database-level settings and `REVOKE`s the old database had, such
-    as `REVOKE CONNECT ON DATABASE kata FROM PUBLIC`.
+    Reapply any database-level settings except `client_encoding`, and any
+    `REVOKE`s the old database had, such as
+    `REVOKE CONNECT ON DATABASE kata FROM PUBLIC`.
 5. With the **new** Kata version, import as the schema owner. Keep
    `client_encoding=UTF8` in the DSN, because a role or server default of another
    encoding would garble the text. If you set `KATA_POSTGRES_SCHEMA`, keep it
@@ -559,7 +558,7 @@ If other applications use the database, leave its name alone:
 3. Copy `federation-root.key` and `mcp-events.key`, if you have them, from
    `<KATA_HOME>/runtime/<old storage_id>/` to
    `<KATA_HOME>/runtime/<new storage_id>/`. Create the new folder if it doesn't
-   exist.
+   exist. Run `chmod 700` on the folder and `chmod 600` on the copied files.
 
 To undo, restore the daemon's original DSN, with its original `client_encoding`
 or none, and start the previous Kata version.
