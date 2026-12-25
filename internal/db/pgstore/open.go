@@ -119,7 +119,27 @@ func openInternal(
 	if err := validatePostgresTransport(connConfig, pgConfig.AllowInsecure); err != nil {
 		return nil, err
 	}
-	setSessionParams(connConfig, pgConfig.Schema, readOnly)
+	if connConfig.RuntimeParams == nil {
+		connConfig.RuntimeParams = map[string]string{}
+	}
+	// RuntimeParams ship to every new connection via the startup packet, so
+	// these GUCs are guaranteed on every pooled connection — not just the
+	// one that handled an out-of-band SET ExecContext.
+	connConfig.RuntimeParams["application_name"] = "kata"
+	connConfig.RuntimeParams["statement_timeout"] = statementTimeout
+	connConfig.RuntimeParams["idle_in_transaction_session_timeout"] = "60s"
+	connConfig.RuntimeParams["search_path"] = quoteIdentifier(pgConfig.Schema)
+	// Search's high cost estimate turns on JIT, which takes longer to compile
+	// a query than the query takes to run.
+	connConfig.RuntimeParams["jit"] = "off"
+	if readOnly {
+		// Pool-wide read-only enforcement: any transaction opened from
+		// any pooled connection starts read-only. Without this on
+		// RuntimeParams a one-shot SET on a single connection would
+		// leave the rest of the pool able to write.
+		connConfig.RuntimeParams["default_transaction_read_only"] = "on"
+	}
+
 	sdb := newPostgresPool(*connConfig, pools.maxOpen, pools.maxIdle)
 	if err := sdb.PingContext(ctx); err != nil {
 		_ = sdb.Close()
@@ -277,30 +297,6 @@ func isLocalPostgresHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// setSessionParams sets the settings every pooled connection starts with.
-// RuntimeParams ship to every new connection via the startup packet, so these
-// GUCs are guaranteed on each one — not just the one that handled an
-// out-of-band SET ExecContext.
-func setSessionParams(connConfig *pgx.ConnConfig, schema string, readOnly bool) {
-	if connConfig.RuntimeParams == nil {
-		connConfig.RuntimeParams = map[string]string{}
-	}
-	connConfig.RuntimeParams["application_name"] = "kata"
-	connConfig.RuntimeParams["statement_timeout"] = statementTimeout
-	connConfig.RuntimeParams["idle_in_transaction_session_timeout"] = "60s"
-	connConfig.RuntimeParams["search_path"] = quoteIdentifier(schema)
-	// Search's high cost estimate turns on JIT, which takes longer to compile
-	// a query than the query takes to run.
-	connConfig.RuntimeParams["jit"] = "off"
-	if readOnly {
-		// Pool-wide read-only enforcement: any transaction opened from
-		// any pooled connection starts read-only. Without this on
-		// RuntimeParams a one-shot SET on a single connection would
-		// leave the rest of the pool able to write.
-		connConfig.RuntimeParams["default_transaction_read_only"] = "on"
-	}
-}
-
 func (s *Store) validateSystemProject(ctx context.Context) error {
 	project, err := s.SystemProject(ctx)
 	if err != nil {
@@ -408,8 +404,34 @@ func (s *Store) bootstrap(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("select trusted postgres schema %q: %w", s.schema, err)
 	}
 
-	if err := applySchema(ctx, tx, current, currentBinary); err != nil {
-		return false, err
+	// Stored search text holds characters that only a UTF8 database can.
+	var encoding string
+	if err := tx.QueryRowContext(ctx, `SHOW server_encoding`).Scan(&encoding); err != nil {
+		return false, fmt.Errorf("inspect postgres encoding: %w", err)
+	}
+	if encoding != "UTF8" {
+		return false, fmt.Errorf("postgres uses %s encoding: Kata needs a UTF8 database", encoding)
+	}
+	if current == 0 {
+		if _, err := tx.ExecContext(ctx, canonicalSchemaSQL); err != nil {
+			return false, fmt.Errorf("install canonical postgres schema: %w", err)
+		}
+		if err := recordSchemaVersion(ctx, tx, currentBinary, "canonical postgres schema"); err != nil {
+			return false, err
+		}
+	} else {
+		migrations, err := migrationPath(current, currentBinary)
+		if err != nil {
+			return false, err
+		}
+		for _, migration := range migrations {
+			if _, err := tx.ExecContext(ctx, migration.SQL); err != nil {
+				return false, fmt.Errorf("apply postgres migration %s: %w", migration.Name, err)
+			}
+			if err := recordSchemaVersion(ctx, tx, migration.ToVersion, migration.Name); err != nil {
+				return false, err
+			}
+		}
 	}
 	if err := prepareOptionalVectorSchema(ctx, tx, s.schema); err != nil {
 		return false, err
@@ -418,38 +440,6 @@ func (s *Store) bootstrap(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("commit schema bootstrap: %w", err)
 	}
 	return !schemaExists, nil
-}
-
-// applySchema installs the canonical schema, or migrates an older one. Stored
-// search text holds characters that only a UTF8 database can, so any other
-// encoding is refused first.
-func applySchema(ctx context.Context, tx *sql.Tx, current, target int) error {
-	var encoding string
-	if err := tx.QueryRowContext(ctx, `SHOW server_encoding`).Scan(&encoding); err != nil {
-		return fmt.Errorf("inspect postgres encoding: %w", err)
-	}
-	if encoding != "UTF8" {
-		return fmt.Errorf("postgres uses %s encoding: Kata needs a UTF8 database", encoding)
-	}
-	if current == 0 {
-		if _, err := tx.ExecContext(ctx, canonicalSchemaSQL); err != nil {
-			return fmt.Errorf("install canonical postgres schema: %w", err)
-		}
-		return recordSchemaVersion(ctx, tx, target, "canonical postgres schema")
-	}
-	migrations, err := migrationPath(current, target)
-	if err != nil {
-		return err
-	}
-	for _, migration := range migrations {
-		if _, err := tx.ExecContext(ctx, migration.SQL); err != nil {
-			return fmt.Errorf("apply postgres migration %s: %w", migration.Name, err)
-		}
-		if err := recordSchemaVersion(ctx, tx, migration.ToVersion, migration.Name); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func prepareOptionalVectorSchema(ctx context.Context, tx *sql.Tx, schema string) error {

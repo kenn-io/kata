@@ -681,10 +681,8 @@ func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 		slices.Sort(words)
 		words = slices.Compact(words)
 		args = append(args, words)
-		// Fold the words as one value: PostgreSQL counts it, but guesses ten
-		// words for a subquery and then spends longer compiling than searching.
 		predicate := fmt.Sprintf(`NOT EXISTS (
-			SELECT 1 FROM unnest(string_to_array(kata_fold(array_to_string($%d::text[], ' ')), ' ')) AS word
+			SELECT 1 FROM unnest(ARRAY(SELECT kata_fold(typed) FROM unnest($%d::text[]) AS typed)) AS word
 			WHERE strpos(s.title_fold, word) = 0 AND strpos(s.body_fold, word) = 0
 				AND strpos(i.short_id, word) = 0
 				AND NOT EXISTS (
