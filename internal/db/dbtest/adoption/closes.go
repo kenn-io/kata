@@ -317,11 +317,44 @@ func MovedClose(t *testing.T, source db.Storage, h Helpers) error {
 	require.Len(t, restatements, 1)
 	_, _, err = db.ValidateRemoteEventContentHash(db.RemoteEventFromStored(restatements[0]))
 	require.NoError(t, err)
+	rejoined := rejoinedMove(t, source, project)
 	h.Push(t, source, project)
-	messages, err = source.EffectiveCloseMessages(ctx, project.ID, []string{issue.UID})
+	messages, err = source.EffectiveCloseMessages(ctx, project.ID, []string{issue.UID, rejoined})
 	require.NoError(t, err)
 	require.Equal(t, "Fixed after move", messages[issue.UID])
+	require.Equal(t, "Fixed before join", messages[rejoined])
 	return nil
+}
+
+// rejoinedMove closes a task, joins and leaves its project, moves the task to
+// destination, and joins the old project again.
+func rejoinedMove(t *testing.T, source db.Storage, destination db.Project) string {
+	t.Helper()
+	ctx := t.Context()
+	former, err := source.CreateProject(ctx, "rejoined")
+	require.NoError(t, err)
+	issue, _, err := source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: former.ID, Title: "Closed before join", Author: "operator"})
+	require.NoError(t, err)
+	_, _, _, err = source.CloseIssue(ctx, issue.ID, "done", "operator", "Fixed before join", []db.Evidence{{Type: "commit", SHA: "abc1234"}})
+	require.NoError(t, err)
+	join := db.AdoptProjectIntoFederationParams{ProjectID: former.ID, HubURL: "https://daemon.example", HubProjectID: 44, HubProjectUID: "01HZZZZZZZZZZZZZZZZZZZZZ03", HubEventFeatures: db.SupportedEventFeatures, Actor: "operator"}
+	_, err = source.AdoptProjectIntoFederation(ctx, join)
+	require.NoError(t, err)
+	_, err = source.LeaveFederationReplica(ctx, former.ID)
+	require.NoError(t, err)
+	current, err := source.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	_, err = source.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: former.ID, ToProjectID: destination.ID, IfMatchRev: current.Revision, Actor: "operator"})
+	require.NoError(t, err)
+	messages, err := source.EffectiveCloseMessages(ctx, destination.ID, []string{issue.UID})
+	require.NoError(t, err)
+	require.Equal(t, "Fixed before join", messages[issue.UID], "before rejoin")
+	_, err = source.AdoptProjectIntoFederation(ctx, join)
+	require.NoError(t, err)
+	messages, err = source.EffectiveCloseMessages(ctx, destination.ID, []string{issue.UID})
+	require.NoError(t, err)
+	require.Equal(t, "Fixed before join", messages[issue.UID], "after rejoin")
+	return issue.UID
 }
 
 // restatedMove gives source a task that a hub closed and then reopened from a

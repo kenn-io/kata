@@ -27,8 +27,9 @@ type AdoptionClose struct {
 const adoptionCloseSQL = `type='issue.closed' AND issue_uid IN (SELECT uid FROM issues WHERE project_id=$1)`
 
 // A task that moved out keeps its status changes here, beside the closes.
-// Imports and hub restatements record one only as a status in the payload.
-const retainedAdoptionEventSQL = `(type IN ('issue.closed','close.throttled') OR ((type='issue.reopened' OR (type IN ('issue.updated','issue.restated') AND payload LIKE '%"status":%')) AND NOT EXISTS (SELECT 1 FROM issues WHERE project_id=$1 AND uid=events.issue_uid)))`
+// Imports and hub restatements record one only as a status in the payload, and
+// an earlier join recorded it in a snapshot.
+const retainedAdoptionEventSQL = `(type IN ('issue.closed','close.throttled') OR ((type='issue.reopened' OR (type IN ('issue.updated','issue.restated') AND payload LIKE '%"status":%') OR (type='issue.snapshot' AND EXISTS (SELECT 1 FROM events moved WHERE moved.type='issue.moved' AND moved.issue_uid=events.issue_uid))) AND NOT EXISTS (SELECT 1 FROM issues WHERE project_id=$1 AND uid=events.issue_uid)))`
 
 // AdoptionRetainedEventIDsSQL selects events to rehash when the project UID changes.
 const AdoptionRetainedEventIDsSQL = `SELECT id FROM events WHERE project_id=$1 AND ` + retainedAdoptionEventSQL
