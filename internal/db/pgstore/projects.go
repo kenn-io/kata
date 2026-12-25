@@ -125,6 +125,29 @@ func (s *Store) ProjectByNameIncludingArchived(ctx context.Context, name string)
 	return visibleProject(scanProject(s.QueryRowContext(ctx, projectSelect+` WHERE name = $1`, name)))
 }
 
+// ProjectByFormerName returns the project that took over when the latest
+// rename or merge released name, and whether name was a merge's source. Merge
+// moves the source's events to the target, so the event's project is current.
+func (s *Store) ProjectByFormerName(ctx context.Context, name string) (db.Project, bool, error) {
+	var (
+		id     int64
+		merged bool
+	)
+	err := s.QueryRowContext(ctx,
+		`SELECT project_id, COALESCE(payload::jsonb ->> 'source_name' = $1, FALSE) FROM events
+		 WHERE (type = 'project.renamed' AND payload::jsonb ->> 'from' = $1)
+		    OR (type = 'project.merged' AND $1 IN (payload::jsonb ->> 'source_name', payload::jsonb ->> 'target_name_from'))
+		 ORDER BY id DESC LIMIT 1`, name).Scan(&id, &merged)
+	if errors.Is(err, sql.ErrNoRows) {
+		return db.Project{}, false, db.ErrNotFound
+	}
+	if err != nil {
+		return db.Project{}, false, mapSQLError(err, nil)
+	}
+	project, err := s.ProjectByID(ctx, id)
+	return project, merged, err
+}
+
 // IsFederationRetainedProject reports whether a project is a retained placeholder.
 func (s *Store) IsFederationRetainedProject(ctx context.Context, uid string) (bool, error) {
 	return db.IsFederationRetainedProject(ctx, s, uid)

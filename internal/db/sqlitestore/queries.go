@@ -166,6 +166,29 @@ func (d *Store) ProjectByNameIncludingArchived(ctx context.Context, name string)
 	return hideSystemProject(scanProject(row))
 }
 
+// ProjectByFormerName returns the project that took over when the latest
+// rename or merge released name, and whether name was a merge's source. Merge
+// moves the source's events to the target, so the event's project is current.
+func (d *Store) ProjectByFormerName(ctx context.Context, name string) (db.Project, bool, error) {
+	var (
+		id     int64
+		merged bool
+	)
+	err := d.QueryRowContext(ctx,
+		`SELECT project_id, COALESCE(json_extract(payload, '$.source_name') = ?, 0) FROM events
+		 WHERE (type = 'project.renamed' AND json_extract(payload, '$.from') = ?)
+		    OR (type = 'project.merged' AND ? IN (json_extract(payload, '$.source_name'), json_extract(payload, '$.target_name_from')))
+		 ORDER BY id DESC LIMIT 1`, name, name, name).Scan(&id, &merged)
+	if errors.Is(err, sql.ErrNoRows) {
+		return db.Project{}, false, db.ErrNotFound
+	}
+	if err != nil {
+		return db.Project{}, false, fmt.Errorf("find former project name: %w", err)
+	}
+	project, err := d.ProjectByID(ctx, id)
+	return project, merged, err
+}
+
 // ProjectByUID fetches one project by its stable UID. Archived
 // (deleted_at != NULL) projects are returned as-is so callers can decide
 // how to surface the archived state; surface-level handlers should

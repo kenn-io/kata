@@ -331,6 +331,45 @@ func TestResolve_ByProjectName_NotRegistered(t *testing.T) {
 	assert.Equal(t, `run kata projects create -- never-registered`, envelope.Error.Hint)
 }
 
+// TestResolve_ReleasedProjectName reports where a renamed or merged project
+// went instead of offering to create its former name again.
+func TestResolve_ReleasedProjectName(t *testing.T) {
+	ts, h := daemontest.StartDefaultTestServer(t)
+	ctx := t.Context()
+	renamed, err := h.Db.CreateProject(ctx, "shop")
+	require.NoError(t, err)
+	_, _, _, err = h.Db.RenameProjectAndEvent(ctx, renamed.ID, "store", "tester")
+	require.NoError(t, err)
+	merged, err := h.Db.CreateProject(ctx, "docs")
+	require.NoError(t, err)
+	_, err = h.Db.MergeProjects(ctx, db.MergeProjectsParams{
+		SourceProjectID: merged.ID, TargetProjectID: renamed.ID, Actor: "tester",
+	})
+	require.NoError(t, err)
+
+	dir := t.TempDir()
+	testfix.WriteKataToml(t, dir, "shop")
+	for _, tc := range []struct {
+		name, former, message string
+		request               map[string]any
+	}{
+		{"name", "shop", "project shop was renamed to store", map[string]any{"name": "shop"}},
+		{"merged name", "docs", "project docs was merged into store", map[string]any{"name": "docs"}},
+		{"alias with name", "shop", "project shop was renamed to store", map[string]any{
+			"name": "shop", "alias": map[string]any{"identity": "local:///example-workspace", "kind": "local"},
+		}},
+		{"path with config", "shop", "project shop was renamed to store", map[string]any{"start_path": dir}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/resolve", tc.request)
+			envelope := daemontest.AssertAPIError(t, resp.StatusCode, bs, http.StatusNotFound, "project_not_initialized")
+			assert.Equal(t, tc.message, envelope.Error.Message)
+			assert.Equal(t, fmt.Sprintf(`use "store" in place of %q in refs, --project, and .kata.toml`, tc.former), envelope.Error.Hint)
+			assert.Equal(t, map[string]any{"project": tc.former, "current_project": "store"}, map[string]any(envelope.Error.Data))
+		})
+	}
+}
+
 // TestResolve_NeitherFieldSet rejects a request that supplies neither
 // name nor start_path.
 func TestResolve_NeitherFieldSet(t *testing.T) {

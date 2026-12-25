@@ -14,6 +14,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest/adoption"
 	"go.kenn.io/kata/internal/db/dbtest/claimnext"
+	"go.kenn.io/kata/internal/db/dbtest/formernames"
 )
 
 // Backend configures one conformance run. Open must return a fresh store for
@@ -1204,6 +1205,7 @@ var storageScenarios = []scenario{
 		},
 		run: checkProjectMerge,
 	},
+	{name: "former project names", methods: []string{"MergeProjects", "ProjectByFormerName", "RenameProjectAndEvent"}, run: formernames.Check},
 	{
 		name: "active projection exports",
 		methods: []string{

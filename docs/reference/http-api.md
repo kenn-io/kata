@@ -134,6 +134,11 @@ the project the hint names.
 | A `start_path` in a git workspace whose alias is not registered | none |
 | No `.kata.toml` and no git ancestor | none |
 
+When a rename or merge released the named project, the message names the project
+that took over, such as `project shop was renamed to store`, and `data` adds
+`current_project`. The hint never suggests creating the former name. Merges made
+before Kata recorded the source name report it as not registered.
+
 An unregistered Git alias whose derived project name is invalid returns HTTP
 400 with error code `validation`.
 

@@ -12,12 +12,14 @@ import (
 	kitdaemon "go.kenn.io/kit/daemon"
 
 	"go.kenn.io/kata/internal/agentguide"
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 // TestE2E_InitWithAgents_ThenBeadsImport walks the realistic migration: a repo
@@ -71,6 +73,27 @@ func TestImportBeadsPromptsInitAndRetries(t *testing.T) {
 	assert.Contains(t, out+stderr, "created and bound project")
 	assert.Contains(t, out, "imported beads: created 1, updated 0, unchanged 0, comments 1, links 0")
 	assert.FileExists(t, filepath.Join(dir, ".kata.toml"))
+}
+
+func TestImportBeadsSkipsRenamedProject(t *testing.T) {
+	clitest.ResetFlags(t)
+	clitest.StubIsTTY(t, true)
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(t.Context(), "shop")
+	require.NoError(t, err)
+	_, _, _, err = env.DB.RenameProjectAndEvent(t.Context(), project.ID, "store", "tester")
+	require.NoError(t, err)
+	dir := t.TempDir()
+	testfix.WriteKataToml(t, dir, "shop")
+	realdaemon.InstallFakeBD(t)
+
+	_, stderr, err := realdaemon.RunAtTerminal(t, env, dir, "y\n", "import", "--source-format", "beads", "--as", "importer")
+
+	got := clitest.RequireCLIError(t, err, cli.ExitNotFound)
+	assert.Equal(t, "project shop was renamed to store", got.Message)
+	assert.NotContains(t, stderr, cli.InitOfferPrompt)
+	_, err = env.DB.ProjectByName(t.Context(), "shop")
+	require.ErrorIs(t, err, db.ErrNotFound)
 }
 
 func TestImportBeadsInitializesWithSelectedProfileCredential(t *testing.T) {

@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -25,6 +26,19 @@ func initFixes(err error) bool {
 	ce, ok := errors.AsType[*Error](err)
 	return ok && ce.Code == "project_not_initialized" && strings.Contains(ce.Hint, "kata init") &&
 		!restoreHint(ce) && !strings.HasSuffix(ce.Message, " points at an archived project")
+}
+
+// ReleasedName reports whether err says a rename or merge released the project
+// name, so creating it again would be wrong.
+func ReleasedName(err error) bool {
+	ce, ok := errors.AsType[*Error](err)
+	if !ok {
+		return false
+	}
+	var data struct {
+		CurrentProject string `json:"current_project"`
+	}
+	return json.Unmarshal(ce.Data, &data) == nil && data.CurrentProject != ""
 }
 
 func restoreHint(err error) bool {
@@ -136,7 +150,7 @@ func CheckUnlinkedFolder(cmd *cobra.Command, a DaemonAPI, start string, original
 	case aliasUnregistered(err):
 		// init uses .kata.toml's name when there is one, so its restore
 		// hint comes from the name lookup.
-		if linked && restoreHint(original) || !linked && restoreHint(err) {
+		if linked && (restoreHint(original) || ReleasedName(original)) || !linked && restoreHint(err) {
 			return original
 		}
 	default:

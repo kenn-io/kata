@@ -851,7 +851,7 @@ func resolveByAliasInput(ctx context.Context, store db.Storage, in *api.AliasInp
 	}
 	project, err := store.ProjectByName(ctx, name)
 	if errors.Is(err, db.ErrNotFound) {
-		return nil, projectNotInitialized(ctx, store, "project "+name+" is not registered", name, fmt.Sprintf(`run "kata init" with --project set to %q`, name), map[string]any{"project": name})
+		return nil, namedProjectNotInitialized(ctx, store, "project "+name+" is not registered", name, fmt.Sprintf(`run "kata init" with --project set to %q`, name))
 	}
 	if err != nil {
 		return nil, httpd.InternalAPIError(err)
@@ -959,6 +959,34 @@ func derivedInitName(ctx context.Context, store db.Storage, info config.AliasInf
 	return "", nil
 }
 
+// namedProjectNotInitialized is projectNotInitialized for a name the caller
+// gave. When a rename or merge released the name, it reports the project that
+// took over, with no hint that would create the former name again.
+func namedProjectNotInitialized(ctx context.Context, store db.Storage, message, name, initCommand string) error {
+	data := map[string]any{"project": name}
+	_, err := store.ProjectByNameIncludingArchived(ctx, name)
+	if errors.Is(err, db.ErrNotFound) {
+		current, merged, err := store.ProjectByFormerName(ctx, name)
+		if err != nil && !errors.Is(err, db.ErrNotFound) {
+			return httpd.InternalAPIError(err)
+		}
+		if err == nil && httpd.CanSeeProject(ctx, current) {
+			change := "was renamed to"
+			if merged {
+				change = "was merged into"
+			}
+			hint := fmt.Sprintf(`use %q in place of %q in refs, --project, and .kata.toml`, current.Name, name)
+			if current.DeletedAt != nil {
+				hint = fmt.Sprintf(`run "kata projects restore id:%d", then `, current.ID) + hint
+			}
+			data["current_project"] = current.Name
+			return api.NewError(404, "project_not_initialized",
+				"project "+name+" "+change+" "+current.Name, hint, data)
+		}
+	}
+	return projectNotInitialized(ctx, store, message, name, initCommand, data)
+}
+
 func projectNotInitialized(ctx context.Context, store db.Storage, message, name, initCommand string, data map[string]any) error {
 	hint := initCommand + " in this workspace"
 	if initCommand == "" {
@@ -991,7 +1019,7 @@ func resolveByName(ctx context.Context, store db.Storage, name string) (*api.Pro
 	}
 	project, err := store.ProjectByName(ctx, name)
 	if errors.Is(err, db.ErrNotFound) {
-		return nil, projectNotInitialized(ctx, store, "project "+name+" is not registered", name, "", map[string]any{"project": name})
+		return nil, namedProjectNotInitialized(ctx, store, "project "+name+" is not registered", name, "")
 	}
 	if err != nil {
 		return nil, httpd.InternalAPIError(err)
@@ -1033,7 +1061,7 @@ func resolveByKataToml(ctx context.Context, store db.Storage, disc config.Discov
 	}
 	project, err := store.ProjectByName(ctx, cfgFile.Project.Name)
 	if errors.Is(err, db.ErrNotFound) {
-		return nil, false, projectNotInitialized(ctx, store, "project "+cfgFile.Project.Name+" is bound by .kata.toml but not registered", cfgFile.Project.Name, `run "kata init"`, map[string]any{"project": cfgFile.Project.Name})
+		return nil, false, namedProjectNotInitialized(ctx, store, "project "+cfgFile.Project.Name+" is bound by .kata.toml but not registered", cfgFile.Project.Name, `run "kata init"`)
 	}
 	if err != nil {
 		return nil, false, httpd.InternalAPIError(err)

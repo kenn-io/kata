@@ -183,6 +183,9 @@ type Storage interface {
 	ProjectByID(ctx context.Context, id int64) (Project, error)
 	ProjectByName(ctx context.Context, name string) (Project, error)
 	ProjectByNameIncludingArchived(ctx context.Context, name string) (Project, error)
+	// ProjectByFormerName returns the project that took over when the latest
+	// rename or merge released name, and whether name was a merge's source.
+	ProjectByFormerName(ctx context.Context, name string) (Project, bool, error)
 	ProjectByUID(ctx context.Context, uid string) (Project, error)
 	ProjectByUIDTx(ctx context.Context, tx Transaction, uid string) (Project, error)
 	ListProjects(ctx context.Context) ([]Project, error)

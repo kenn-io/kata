@@ -257,7 +257,7 @@ func runBD(ctx context.Context, workspace, bdPath string, args ...string) ([]byt
 
 func resolveBeadsProjectOrInit(ctx context.Context, cmd *cobra.Command, baseURL, start string, err error) (int64, error) {
 	var ce *cli.Error
-	if !errors.As(err, &ce) || ce.Code != "project_not_initialized" {
+	if !errors.As(err, &ce) || ce.Code != "project_not_initialized" || cli.ReleasedName(err) {
 		return 0, err
 	}
 	if !cli.PersonAtTerminal(cmd) {

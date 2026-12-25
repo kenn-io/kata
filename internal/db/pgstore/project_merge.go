@@ -172,9 +172,15 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 		if err != nil {
 			return err
 		}
+		var targetNameFrom string
+		if mergedTarget.Name != target.Name {
+			targetNameFrom = target.Name
+		}
 		payload, err := json.Marshal(struct {
-			SourceUID string `json:"source_uid"`
-		}{SourceUID: source.UID})
+			SourceUID      string `json:"source_uid"`
+			SourceName     string `json:"source_name"`
+			TargetNameFrom string `json:"target_name_from,omitempty"`
+		}{SourceUID: source.UID, SourceName: source.Name, TargetNameFrom: targetNameFrom})
 		if err != nil {
 			return fmt.Errorf("marshal project merge event: %w", err)
 		}

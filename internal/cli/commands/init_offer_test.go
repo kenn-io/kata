@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testfix"
 )
 
 const offerOrigin = "https://github.com/example-org/spoke-project.git"
@@ -179,6 +180,23 @@ func TestInitOfferDeclineKeepsTodaysError(t *testing.T) {
 	assert.Contains(t, stderr, cli.InitOfferPrompt)
 	assert.NoFileExists(t, filepath.Join(dir, config.ProjectConfigFilename))
 	_, err = env.DB.ProjectByName(t.Context(), "spoke-project")
+	require.ErrorIs(t, err, db.ErrNotFound)
+}
+
+func TestInitOfferSkipsRenamedProjectForBareID(t *testing.T) {
+	env, dir := offerEnv(t)
+	project, err := env.DB.CreateProject(t.Context(), "shop")
+	require.NoError(t, err)
+	_, _, _, err = env.DB.RenameProjectAndEvent(t.Context(), project.ID, "store", "tester")
+	require.NoError(t, err)
+	testfix.WriteKataToml(t, dir, "shop")
+
+	_, stderr, err := realdaemon.RunAtTerminal(t, env, dir, "y\n", "close", "abc4", "--wontfix", "-m", closeReason)
+
+	got := clitest.RequireCLIError(t, err, cli.ExitNotFound)
+	assert.Equal(t, "project shop was renamed to store", got.Message)
+	assert.NotContains(t, stderr, cli.InitOfferPrompt)
+	_, err = env.DB.ProjectByName(t.Context(), "shop")
 	require.ErrorIs(t, err, db.ErrNotFound)
 }
 
