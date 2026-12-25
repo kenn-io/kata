@@ -1,15 +1,14 @@
 package tui
 
 import (
-	"encoding/json"
 	"net/http"
-	"path"
 	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // labelPromptFixture builds a Model with an open label prompt and a
@@ -255,41 +254,62 @@ func TestLabelPrompt_ShorterMenuHighlightsTabCompletion(t *testing.T) {
 }
 
 // TestLabelPrompt_EnterAppliesArrowedSuggestion: Enter submits the
-// label the arrows moved to. Text typed after the arrow wins instead.
+// label the arrows moved to. An edit, or an arrow pressed before the
+// labels loaded, leaves Enter submitting the typed text.
 func TestLabelPrompt_EnterAppliesArrowedSuggestion(t *testing.T) {
+	down := tea.KeyPressMsg{Code: tea.KeyDown}
 	for _, tc := range []struct {
-		name  string
-		kind  inputKind
-		typed string
-		want  string
+		name    string
+		kind    inputKind
+		loading bool
+		keys    []tea.Msg
+		want    string // request sent on Enter, "" for none
 	}{
-		{name: "add", kind: inputLabelPrompt, want: "POST beta"},
-		{name: "remove", kind: inputRemoveLabelPrompt, want: "DELETE beta"},
-		{name: "typed after arrow", kind: inputLabelPrompt, typed: "al", want: "POST al"},
+		{name: "add", kind: inputLabelPrompt, keys: []tea.Msg{down},
+			want: `POST /api/v1/projects/7/issues/42aa/labels {"actor":"","label":"beta"}`},
+		{name: "remove", kind: inputRemoveLabelPrompt, keys: []tea.Msg{down},
+			want: `DELETE /api/v1/projects/7/issues/42aa/labels/beta`},
+		{name: "typed after arrow", kind: inputLabelPrompt,
+			keys: []tea.Msg{down, tea.PasteMsg{Content: "al"}},
+			want: `POST /api/v1/projects/7/issues/42aa/labels {"actor":"","label":"al"}`},
+		{name: "edited and erased back", kind: inputLabelPrompt,
+			keys: []tea.Msg{
+				tea.PasteMsg{Content: "al"}, down, keyRune('x'),
+				tea.KeyPressMsg{Code: tea.KeyBackspace},
+			},
+			want: `POST /api/v1/projects/7/issues/42aa/labels {"actor":"","label":"al"}`},
+		{name: "arrow while loading", kind: inputLabelPrompt, loading: true,
+			keys: []tea.Msg{down}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			var got string
+			rec := &recorder{}
 			m := labelPromptFixture()
 			m.api = newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-				var body struct {
-					Label string `json:"label"`
-				}
-				if r.Method == http.MethodDelete {
-					body.Label = path.Base(r.URL.Path)
-				} else {
-					assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
-				}
-				got = r.Method + " " + body.Label
+				rec.record(r)
 				respondJSON(t, w, map[string]any{"changed": true})
 			})
 			m.detail.issue.Labels = []string{"alpha", "beta"}
 			m.input = newPanelPrompt(tc.kind, m.input.target)
-			m = sendKey(m, tea.KeyDown)
-			if tc.typed != "" {
-				m, _ = updateModel(m, tea.PasteMsg{Content: tc.typed})
+			loaded := m.projectLabels.byProject[7]
+			if tc.loading {
+				m.projectLabels.byProject[7] = labelCacheEntry{pid: 7, fetching: true}
 			}
+			for _, key := range tc.keys {
+				m, _ = updateModel(m, key)
+			}
+			m.projectLabels.byProject[7] = loaded
 			_, cmd := updateModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+			if tc.want == "" {
+				assert.Nil(t, cmd)
+				return
+			}
 			unwrapMutationCmd(t, cmd)
+			reqs := rec.all()
+			require.Len(t, reqs, 1)
+			got := reqs[0].method + " " + reqs[0].path
+			if len(reqs[0].body) > 0 {
+				got += " " + strings.TrimSpace(string(reqs[0].body))
+			}
 			assert.Equal(t, tc.want, got)
 		})
 	}

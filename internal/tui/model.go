@@ -1753,31 +1753,41 @@ func (m Model) followHighlightedIssueIfNeeded(prior tea.Cmd) (Model, tea.Cmd) {
 // input layer signals "handled" for ↑/↓/⇥ but doesn't have the
 // suggestion list in scope; this is where the wrap + completion run.
 func (m Model) applyLabelPromptKey(msg tea.KeyPressMsg) Model {
-	all := m.suggestionsForPrompt(m.input)
-	buf := ""
-	if f := m.input.activeField(); f != nil {
-		buf = f.value()
-	}
-	visible := filterSuggestions(all, buf)
-	n := len(visible)
+	n := len(filterSuggestions(m.suggestionsForPrompt(m.input), m.activeBuffer()))
 	if n > 0 {
 		m.input.suggestHighlight = ((m.input.suggestHighlight % n) + n) % n
 	} else {
 		m.input.suggestHighlight = 0
 	}
-	if msg.String() == "tab" && n > 0 {
-		picked := visible[m.input.suggestHighlight].Label
-		if f := m.input.activeField(); f != nil {
-			f.setValue(picked)
-			// SetCursor takes a rune index (clamped against the
-			// bubbles textinput's internal []rune buffer); use
-			// utf8.RuneCountInString so multi-byte labels position
-			// the cursor at the end visually rather than past it.
-			f.input.SetCursor(utf8.RuneCountInString(picked))
-			m.input.fields[m.input.active] = *f
+	picked, ok := m.highlightedSuggestion()
+	switch msg.String() {
+	case "up", "down":
+		m.input.suggestArrowed = ok
+	case "tab":
+		f := m.input.activeField()
+		if !ok || f == nil {
+			return m
 		}
+		f.setValue(picked)
+		// SetCursor takes a rune index (clamped against the
+		// bubbles textinput's internal []rune buffer); use
+		// utf8.RuneCountInString so multi-byte labels position
+		// the cursor at the end visually rather than past it.
+		f.input.SetCursor(utf8.RuneCountInString(picked))
+		m.input.fields[m.input.active] = *f
+		m.input.suggestArrowed = false
 	}
 	return m
+}
+
+// highlightedSuggestion returns the label the menu highlights for the
+// current buffer, or false when the menu lists none.
+func (m Model) highlightedSuggestion() (string, bool) {
+	visible := filterSuggestions(m.suggestionsForPrompt(m.input), m.activeBuffer())
+	if len(visible) == 0 {
+		return "", false
+	}
+	return visible[m.input.suggestHighlight%len(visible)].Label, true
 }
 
 // suggestionsForPrompt returns the suggestion source for an open
@@ -2166,10 +2176,9 @@ func (m Model) commitInput() (Model, tea.Cmd) {
 		return m.commitFormInput(kind)
 	}
 	trimmed := strings.TrimSpace(rawBuf)
-	if isLabelPromptKind(kind) && m.input.suggestArrowed && rawBuf == m.input.suggestArrowBuf {
-		visible := filterSuggestions(m.suggestionsForPrompt(m.input), rawBuf)
-		if n := len(visible); n > 0 {
-			trimmed = visible[m.input.suggestHighlight%n].Label
+	if isLabelPromptKind(kind) && m.input.suggestArrowed {
+		if picked, ok := m.highlightedSuggestion(); ok {
+			trimmed = picked
 		}
 	}
 	if kind.isPanelPrompt() && trimmed != "" {

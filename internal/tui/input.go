@@ -409,11 +409,9 @@ type inputState struct {
 	recurrence       recurrenceFormState
 	suggestHighlight int
 	suggestScroll    int
-	// suggestArrowed records that ↑/↓ moved the highlight, and
-	// suggestArrowBuf the buffer it was moved over. While the buffer
-	// still matches, Enter submits the highlighted suggestion.
-	suggestArrowed  bool
-	suggestArrowBuf string
+	// suggestArrowed is set when ↑/↓ picks a listed suggestion and
+	// cleared when the buffer changes. While set, Enter submits it.
+	suggestArrowed bool
 }
 
 type listSelectionSnapshot struct {
@@ -539,6 +537,7 @@ func (s inputState) Update(msg tea.KeyPressMsg) (inputState, inputAction) {
 		if f := s.activeField(); f != nil {
 			f.setValue("")
 		}
+		s.suggestArrowed = false
 		return s, actionNone
 	}
 	if isLabelPromptKind(s.kind) {
@@ -571,15 +570,11 @@ func isLabelPromptKind(k inputKind) bool {
 // either way.
 func (s inputState) handleSuggestKey(msg tea.KeyPressMsg) (inputState, bool) {
 	switch msg.String() {
-	case "up", "down":
-		if msg.String() == "up" {
-			s.suggestHighlight--
-		} else {
-			s.suggestHighlight++
-		}
-		if f := s.activeField(); f != nil {
-			s.suggestArrowed, s.suggestArrowBuf = true, f.value()
-		}
+	case "up":
+		s.suggestHighlight--
+		return s, true
+	case "down":
+		s.suggestHighlight++
 		return s, true
 	case "tab":
 		// Tab completion of the buffer happens at the Model layer
@@ -833,9 +828,13 @@ func (s inputState) delegateToField(msg tea.Msg) (inputState, inputAction) {
 		// no bubbles model to delegate to.
 		return s, actionNone
 	default:
+		before := f.input.Value()
 		var cmd tea.Cmd
 		f.input, cmd = f.input.Update(msg)
 		_ = cmd
+		if f.input.Value() != before {
+			s.suggestArrowed = false
+		}
 	}
 	s.fields[s.active] = *f
 	return s, actionNone
