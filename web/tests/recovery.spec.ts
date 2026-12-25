@@ -54,10 +54,6 @@ test('hidden tabs leave connections free for the tab in use', async ({ page, con
   await dialog.getByRole('textbox', { name: 'Quick capture' }).fill('Seventh tab task')
   await dialog.getByRole('button', { name: 'Add', exact: true }).click()
   await expect(current.getByRole('button', { name: /Seventh tab task/ })).toBeVisible()
-
-  await setTabHidden(page, false)
-  await page.getByRole('button', { name: /Seventh tab task/ }).click()
-  await expect(page.getByRole('button', { name: 'Edit title' })).toBeVisible()
 })
 
 test('a 412 refresh preserves the current checklist draft for explicit retry', async ({

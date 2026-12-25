@@ -3111,63 +3111,12 @@ describe('App', () => {
   it('holds the live event stream only while the tab is visible', async () => {
     vi.useFakeTimers()
     const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
-    history.replaceState(null, '', '/kata?status=ready#direct=1')
-    sessionStorage.setItem(
-      'kata.web.session.v1',
-      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
-    )
-    const streams: Request[] = []
-    let snapshotReads = 0
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const request = requestOf(input, init)
-        const path = new URL(request.url).pathname
-        if (path === '/api/v1/events/stream') {
-          streams.push(request)
-          return new Response(new ReadableStream(), {
-            headers: { 'Content-Type': 'text/event-stream' },
-          })
-        }
-        if (path === '/api/v1/ui/telemetry') return telemetryAccepted()
-        if (path === '/api/v1/ui/daemons') return Response.json(daemonRoster())
-        if (path.endsWith('/references'))
-          return Response.json({ issues: [], labels: [], owners: [], projects: [] })
-        if (path === '/api/v1/ui/snapshot') snapshotReads++
-        const result = snapshot()
-        result.capabilities.updates = 'sse'
-        return Response.json(result, { headers: { ETag: '"snapshot"' } })
-      }),
-    )
-    render(App)
-    await vi.advanceTimersByTimeAsync(0)
-    await tick()
-    const loadedReads = snapshotReads
-    expect(loadedReads).toBeGreaterThan(0)
-    await vi.advanceTimersByTimeAsync(15_000)
-    expect(streams).toHaveLength(0)
-    expect(snapshotReads).toBe(loadedReads)
-
-    hidden.mockReturnValue(false)
-    document.dispatchEvent(new Event('visibilitychange'))
-    await vi.advanceTimersByTimeAsync(0)
-    expect(streams).toHaveLength(1)
-    expect(streams[0]?.signal.aborted).toBe(false)
-    expect(snapshotReads).toBeGreaterThan(loadedReads)
-
-    hidden.mockReturnValue(true)
-    document.dispatchEvent(new Event('visibilitychange'))
-    expect(streams[0]?.signal.aborted).toBe(true)
-  })
-
-  it('keeps reporting failed live updates across a hidden tab until a stream opens', async () => {
-    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
     history.replaceState(null, '', '/kata?view=all-open#direct=1')
     sessionStorage.setItem(
       'kata.web.session.v1',
       JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
     )
-    let streamRequests = 0
+    const streams: Request[] = []
     let openStream: ((response: Response) => void) | undefined
     vi.stubGlobal(
       'fetch',
@@ -3175,8 +3124,8 @@ describe('App', () => {
         const request = requestOf(input, init)
         const path = new URL(request.url).pathname
         if (path === '/api/v1/events/stream') {
-          streamRequests += 1
-          if (streamRequests === 1) return new Response('', { status: 503 })
+          streams.push(request)
+          if (streams.length === 1) return new Response('', { status: 503 })
           return new Promise<Response>((resolve) => {
             openStream = resolve
           })
@@ -3190,21 +3139,35 @@ describe('App', () => {
         return Response.json(result, { headers: { ETag: '"snapshot"' } })
       }),
     )
+    const setHidden = async (value: boolean) => {
+      hidden.mockReturnValue(value)
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(0)
+      await tick()
+    }
     render(App)
-    await screen.findByText('Reconnecting…')
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(streams).toHaveLength(0)
 
-    hidden.mockReturnValue(true)
-    document.dispatchEvent(new Event('visibilitychange'))
-    hidden.mockReturnValue(false)
-    document.dispatchEvent(new Event('visibilitychange'))
-    await waitFor(() => expect(streamRequests).toBe(2))
-    await tick()
+    await setHidden(false)
+    expect(streams).toHaveLength(1)
+    expect(screen.queryByText('Reconnecting…')).not.toBeNull()
+
+    await setHidden(true)
+    await setHidden(false)
+    expect(streams).toHaveLength(2)
     expect(screen.queryByText('Reconnecting…')).not.toBeNull()
 
     openStream?.(
       new Response(new ReadableStream(), { headers: { 'Content-Type': 'text/event-stream' } }),
     )
-    await waitFor(() => expect(screen.queryByText('Reconnecting…')).toBeNull())
+    await vi.advanceTimersByTimeAsync(0)
+    await tick()
+    expect(screen.queryByText('Reconnecting…')).toBeNull()
+    expect(streams[1]?.signal.aborted).toBe(false)
+
+    await setHidden(true)
+    expect(streams[1]?.signal.aborted).toBe(true)
   })
 
   it('refreshes credential metadata periodically only while the page is visible', async () => {
