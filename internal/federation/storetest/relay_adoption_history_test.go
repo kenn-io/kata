@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/adoption"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federation/federationtest"
 	"go.kenn.io/kata/pkg/client"
@@ -32,10 +33,12 @@ func TestRelayAdoptionKeepsRetainedHistoryFromDownstream(t *testing.T) {
 			public := root.Signer.PrivateKey.Public().(ed25519.PublicKey)
 			require.NoError(t, root.Store.PinRootAuthority(t.Context(), db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: root.Store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}))
 
-			local, err := relay.Store.CreateProject(t.Context(), "relay-alias")
-			require.NoError(t, err)
 			elsewhere, err := relay.Store.CreateProject(t.Context(), "elsewhere")
 			require.NoError(t, err)
+			// The joining project also holds a restatement of a task that moved out.
+			oldHub := federationtest.NewRelayMatrixNode(t, backend, "old-member")
+			other := federationtest.NewRelayMatrixNode(t, backend, "other-member")
+			local, _ := adoption.RestatedMove(t, relay.Store, oldHub.Store, other.Store, elsewhere)
 			evidence := []db.Evidence{{Type: "commit", SHA: "abc1234"}}
 			var issues []db.Issue
 			for _, title := range []string{"Closed before joining", "Moved out"} {
@@ -59,7 +62,7 @@ func TestRelayAdoptionKeepsRetainedHistoryFromDownstream(t *testing.T) {
 			got, err := leaf.Store.IssueByUID(t.Context(), issues[0].UID, db.IncludeDeletedNo)
 			require.NoError(t, err)
 			require.Equal(t, "closed", got.Status)
-			closes, err := leaf.Store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: leaf.Project.ID, Types: []string{"issue.closed", "issue.reopened"}, Limit: 100})
+			closes, err := leaf.Store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: leaf.Project.ID, Types: []string{"issue.closed", "issue.reopened", db.RepeatedImportEventType}, Limit: 100})
 			require.NoError(t, err)
 			require.Empty(t, closes)
 		})

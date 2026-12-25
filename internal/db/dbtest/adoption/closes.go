@@ -273,9 +273,11 @@ func MovedClose(t *testing.T, source db.Storage, push Push) error {
 	require.NoError(t, err)
 	_, _, _, err = source.CloseIssue(ctx, stale.ID, "done", "operator", "Stale fix", evidence)
 	require.NoError(t, err)
-	reopened, _, _, err := source.ReopenIssue(ctx, stale.ID, "operator")
+	_, _, _, err = source.ReopenIssue(ctx, stale.ID, "operator")
 	require.NoError(t, err)
-	_, err = source.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: stale.ID, FromProjectID: former.ID, ToProjectID: project.ID, IfMatchRev: reopened.Revision, Actor: "operator"})
+	retitled, _, _, err := source.EditIssue(ctx, db.EditIssueParams{IssueID: stale.ID, Title: new("Retitled"), Actor: "operator"})
+	require.NoError(t, err)
+	_, err = source.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: stale.ID, FromProjectID: former.ID, ToProjectID: project.ID, IfMatchRev: retitled.Revision, Actor: "operator"})
 	require.NoError(t, err)
 	imported := reopenedByImport(t, source, former, project)
 	issue, _, err := source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: former.ID, Title: "Moved", Author: "operator"})
@@ -293,6 +295,10 @@ func MovedClose(t *testing.T, source db.Storage, push Push) error {
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	require.Equal(t, &stale.UID, rows[0].IssueUID)
+	updates, err := source.EventsAfter(ctx, db.EventsAfterParams{Types: []string{"issue.updated"}, Limit: 100})
+	require.NoError(t, err)
+	require.Len(t, updates, 1, "only the update that reopened a task is kept")
+	require.Equal(t, &imported, updates[0].IssueUID)
 	_, _, err = db.ValidateRemoteEventContentHash(db.RemoteEventFromStored(rows[0]))
 	require.NoError(t, err)
 	messages, err := source.EffectiveCloseMessages(ctx, project.ID, []string{stale.UID})
@@ -305,6 +311,100 @@ func MovedClose(t *testing.T, source db.Storage, push Push) error {
 	messages, err = source.EffectiveCloseMessages(ctx, project.ID, []string{issue.UID})
 	require.NoError(t, err)
 	require.Equal(t, "Fixed after move", messages[issue.UID])
+	return nil
+}
+
+// RestatedMove gives source a task that a hub closed and then reopened from a
+// newer copy, moves it to destination, and returns the project it left.
+func RestatedMove(t *testing.T, source, hub, other db.Storage, destination db.Project) (db.Project, string) {
+	t.Helper()
+	ctx := t.Context()
+	target, err := hub.CreateProject(ctx, "old-hub")
+	require.NoError(t, err)
+	_, err = hub.EnableProjectFederation(ctx, target.ID, "operator")
+	require.NoError(t, err)
+	issue, _, err := hub.CreateIssue(ctx, db.CreateIssueParams{ProjectID: target.ID, Title: "Restated", Author: "operator"})
+	require.NoError(t, err)
+	download := func(s db.Storage, id int64) {
+		t.Helper()
+		feed, err := hub.EventsAfter(ctx, db.EventsAfterParams{ProjectID: target.ID, Limit: 1000})
+		require.NoError(t, err)
+		var batch []db.RemoteEvent
+		for _, event := range feed {
+			batch = append(batch, db.RemoteEventFromStored(event))
+		}
+		_, err = s.InsertRemoteEvents(ctx, id, batch)
+		require.NoError(t, err)
+		require.NoError(t, s.MaterializeFederatedProject(ctx, id))
+	}
+	replica := func(s db.Storage) db.Project {
+		t.Helper()
+		project, err := s.CreateProjectWithUID(ctx, target.Name, target.UID)
+		require.NoError(t, err)
+		_, err = s.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: "https://old.example", HubProjectID: target.ID, HubProjectUID: target.UID, ReplayHorizonEventID: 1, Enabled: true})
+		require.NoError(t, err)
+		download(s, project.ID)
+		return project
+	}
+	former, copied := replica(source), replica(other)
+	_, _, _, err = hub.CloseIssue(ctx, issue.ID, "done", "operator", "Closed too early", []db.Evidence{{Type: "commit", SHA: "abc1234"}})
+	require.NoError(t, err)
+
+	// The other computer's copy is still open and was edited after the close.
+	_, err = other.LeaveFederationReplica(ctx, copied.ID)
+	require.NoError(t, err)
+	stale, err := other.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	time.Sleep(2 * time.Millisecond)
+	_, _, _, err = other.EditIssue(ctx, db.EditIssueParams{IssueID: stale.ID, Title: new("Still broken"), Actor: "operator"})
+	require.NoError(t, err)
+	enrollment, err := hub.CreateFederationEnrollment(ctx, db.CreateFederationEnrollmentParams{SpokeInstanceUID: other.InstanceUID(), ProjectID: &target.ID, Actor: "operator", Capabilities: "pull,push", AllowAdoptionSnapshotAuthors: true})
+	require.NoError(t, err)
+	adopted, err := other.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: copied.ID, HubURL: "https://old.example", HubProjectID: target.ID, HubProjectUID: target.UID, HubEventFeatures: db.SupportedEventFeatures, ReplayHorizonEventID: 1, Actor: "operator"})
+	require.NoError(t, err)
+	events, err := other.PendingFederationPushEvents(ctx, copied.ID, other.InstanceUID(), adopted.Binding.PushCursorEventID, 100)
+	require.NoError(t, err)
+	var upload []db.FederationIngestEvent
+	for _, event := range events {
+		upload = append(upload, db.FederationIngestEvent{SourceEventID: event.ID, Event: db.RemoteEventFromStored(event)})
+	}
+	_, err = hub.IngestFederationEvents(ctx, db.FederationIngestParams{EventFeatures: db.SupportedEventFeatures, ProjectID: target.ID, FederationEnrollmentID: enrollment.Enrollment.ID, SpokeInstanceUID: other.InstanceUID(), BoundActor: "operator", AllowSnapshotAuthorPreservation: true, AdoptionBaseline: db.FederationAdoptionBaselineComplete, AdoptionBaselineEndSourceEventID: events[len(events)-1].ID, Events: upload})
+	require.NoError(t, err)
+
+	download(source, former.ID)
+	_, err = source.LeaveFederationReplica(ctx, former.ID)
+	require.NoError(t, err)
+	current, err := source.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, "open", current.Status)
+	_, err = source.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: current.ID, FromProjectID: former.ID, ToProjectID: destination.ID, IfMatchRev: current.Revision, Actor: "operator"})
+	require.NoError(t, err)
+	return former, issue.UID
+}
+
+// MovedRestatement checks that a task a restatement reopened before a move
+// stays open after its old project joins.
+func MovedRestatement(t *testing.T, source db.Storage, h Helpers) error {
+	t.Helper()
+	ctx := t.Context()
+	store := func() db.Storage {
+		s := h.Open(t)
+		t.Cleanup(func() { require.NoError(t, s.Close()) })
+		return s
+	}
+	destination, err := source.CreateProject(ctx, "current")
+	require.NoError(t, err)
+	former, issueUID := RestatedMove(t, source, store(), store(), destination)
+	_, err = source.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: former.ID, HubURL: "https://daemon.example", HubProjectID: 42, HubProjectUID: "01HZZZZZZZZZZZZZZZZZZZZZ01", Actor: "operator"})
+	require.NoError(t, err)
+	messages, err := source.EffectiveCloseMessages(ctx, destination.ID, []string{issueUID})
+	require.NoError(t, err)
+	require.Empty(t, messages[issueUID])
+	rows, err := source.EventsAfter(ctx, db.EventsAfterParams{Types: []string{db.RepeatedImportEventType}, Limit: 100})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	_, _, err = db.ValidateRemoteEventContentHash(db.RemoteEventFromStored(rows[0]))
+	require.NoError(t, err)
 	return nil
 }
 

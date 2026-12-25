@@ -26,9 +26,9 @@ type AdoptionClose struct {
 // A close follows its issue even when it was recorded in a former project.
 const adoptionCloseSQL = `type='issue.closed' AND issue_uid IN (SELECT uid FROM issues WHERE project_id=$1)`
 
-// A task that moved out keeps its reopens here, beside the close they reversed.
-// A repeated import records a reopen as issue.updated.
-const retainedAdoptionEventSQL = `(type IN ('issue.closed','close.throttled') OR (type IN ('issue.reopened','issue.updated') AND NOT EXISTS (SELECT 1 FROM issues WHERE project_id=$1 AND uid=events.issue_uid)))`
+// A task that moved out keeps its status changes here, beside the closes.
+// Imports and hub restatements record one only as a status in the payload.
+const retainedAdoptionEventSQL = `(type IN ('issue.closed','close.throttled') OR ((type='issue.reopened' OR (type IN ('issue.updated','issue.restated') AND payload LIKE '%"status":%')) AND NOT EXISTS (SELECT 1 FROM issues WHERE project_id=$1 AND uid=events.issue_uid)))`
 
 // AdoptionRetainedEventIDsSQL selects events to rehash when the project UID changes.
 const AdoptionRetainedEventIDsSQL = `SELECT id FROM events WHERE project_id=$1 AND ` + retainedAdoptionEventSQL
@@ -40,7 +40,7 @@ const DeleteAdoptionEventsSQL = `DELETE FROM events WHERE project_id=$1 AND NOT 
 // a join stays on this computer: it has no introduction before it, and is a
 // historical close or belongs to a task that moved out.
 func RelayEventSQL(e string) string {
-	return fmt.Sprintf(`%[1]s.type IN (%[2]s) AND NOT (%[1]s.type IN ('issue.closed','issue.reopened','issue.updated')
+	return fmt.Sprintf(`%[1]s.type IN (%[2]s) AND NOT (%[1]s.type IN ('issue.closed','issue.reopened','issue.updated','issue.restated')
  AND ((%[1]s.type='issue.closed' AND %[1]s.hlc_physical_ms>=%[3]d AND %[1]s.hlc_physical_ms<%[4]d)
   OR NOT EXISTS (SELECT 1 FROM issues o WHERE o.uid=%[1]s.issue_uid AND o.project_id=%[1]s.project_id))
  AND NOT EXISTS (SELECT 1 FROM events n WHERE n.project_id=%[1]s.project_id AND n.issue_uid=%[1]s.issue_uid
