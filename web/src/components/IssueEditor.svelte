@@ -18,7 +18,7 @@
   import { describeResolution } from '../lib/history/format'
   import { closingAttachments } from '../lib/history/attachments'
   import { createKataLinkFilters } from '../lib/kata/linkFilters'
-  import type { BodyDraft } from '../lib/kata/taskDrafts'
+  import type { BodyDraft, TitleDraft } from '../lib/kata/taskDrafts'
   import type { KataRecurrence, KataTaskEvent } from '../lib/kata/types'
   import Checklist from './Checklist.svelte'
   import Comments from './Comments.svelte'
@@ -187,7 +187,41 @@
       titleStart: bodyTitleStart,
       revision: posted ? undefined : bodyRevision,
       conflict: bodyConflict,
-      fromWrite: savingBody,
+    }
+  }
+
+  function titleSnapshot(uid: string): TitleDraft | undefined {
+    if (!editingTitle || pendingTitleResetUID === uid || titleDraft === titleStart) return undefined
+    return {
+      text: titleDraft,
+      start: titleStart,
+      bodyStart: titleBodyStart,
+      revision: titleRevision,
+      conflict: titleConflict,
+    }
+  }
+
+  // The field stays unfocused, so leaving it cannot save text the user has not returned to.
+  function restoreTitle(draft: TitleDraft): void {
+    const uid = issue.issue.uid
+    titleDraft = draft.text
+    titleStart = draft.start
+    titleBodyStart = draft.bodyStart
+    titleRevision = draft.revision
+    titleConflict = draft.conflict
+    editingTitle = true
+    void tick().then(() => checkTitleConflict(uid))
+  }
+
+  function checkTitleConflict(uid: string): void {
+    if (
+      issue.issue.uid === uid &&
+      (issue.issue.content_revision !== titleRevision ||
+        issue.issue.title !== titleStart ||
+        issue.issue.body !== titleBodyStart)
+    ) {
+      titleConflict = true
+      titleRevision = issue.issue.content_revision
     }
   }
 
@@ -213,10 +247,10 @@
       bodyRevision = issueNow.content_revision
     }
     editingBody = true
-    if (draft.fromWrite) void tick().then(() => checkBodyConflict(uid))
+    void tick().then(() => checkBodyConflict(uid))
   }
 
-  // A failed save may have been a conflict: compare the refreshed task with
+  // A failed save may have been a conflict, and a returned draft may be old: compare the refreshed task with
   // what the edit began from.
   function checkBodyConflict(uid: string): void {
     if (
@@ -259,6 +293,9 @@
       pendingBodyResetValue = undefined
       const draft = drafts.bodies.take(uid, bodyFailed(uid))
       if (draft) restoreBody(draft)
+      const title = drafts.form('title', uid)
+      // A title saved just before its reply was lost isn't an unsent edit.
+      if (title && title.text.trim() !== issue.issue.title) restoreTitle(title)
     })
   })
 
@@ -276,7 +313,11 @@
     const uid = issue.issue.uid
     if (uid !== lastIssueUID) return
     const draft = bodySnapshot(uid)
-    untrack(() => drafts.sync('body', uid, draft))
+    const title = titleSnapshot(uid)
+    untrack(() => {
+      drafts.sync('body', uid, draft)
+      drafts.keepForm('title', uid, title)
+    })
   })
 
   $effect(() => {
@@ -287,8 +328,6 @@
     }
     if (nextGeneration === lastDraftFenceGeneration) return
     lastDraftFenceGeneration = nextGeneration
-    resetTitleDraft()
-    resetBodyDraft()
     recurrenceDialogs?.closeAll()
   })
 
@@ -328,7 +367,6 @@
       start: posted,
       titleStart: bodyTitleStart,
       conflict: false,
-      fromWrite: false,
     })
   }
 
@@ -431,6 +469,7 @@
     }
     const mutationUID = issue.issue.uid
     const resetGeneration = draftResetGeneration
+    const sent = titleDraft
     savingTitle = true
     try {
       const result = await onEditIssue(mutationUID, {
@@ -438,6 +477,8 @@
         ...(titleRevision === undefined ? {} : { expected_content_revision: titleRevision }),
       })
       if (result === true) {
+        // This editor may be gone by now; a saved title must not return as unsent.
+        drafts.saved('title', mutationUID, sent)
         if (issue.issue.uid !== mutationUID) return
         if (draftResetGeneration !== resetGeneration) {
           resetTitleDraft()
@@ -447,15 +488,7 @@
         }
       } else {
         await tick()
-        if (
-          issue.issue.uid === mutationUID &&
-          (issue.issue.content_revision !== titleRevision ||
-            issue.issue.title !== titleStart ||
-            issue.issue.body !== titleBodyStart)
-        ) {
-          titleConflict = true
-          titleRevision = issue.issue.content_revision
-        }
+        checkTitleConflict(mutationUID)
       }
     } finally {
       savingTitle = false
@@ -567,9 +600,11 @@
                 ><NetworkIcon size={14} strokeWidth={1.9} aria-hidden="true" />Graph</button
               >
             {/if}
-            {#key draftFenceGeneration}<IssueStateDialog
+            {#key issue.issue.uid}<IssueStateDialog
                 bind:this={stateDialog}
                 {issue}
+                {drafts}
+                {searchReferences}
                 disabled={actionsDisabled || detailInert}
                 {onCloseIssue}
                 {onReopenIssue}
@@ -1087,6 +1122,10 @@
     font: inherit;
     font-size: var(--font-size-md);
     padding: 6px 8px;
+  }
+  /* Without this the field's upward pull covers the warning above it. */
+  :global(.detail-conflict + .body-edit) {
+    margin-top: 8px;
   }
   .body-edit-actions {
     display: flex;

@@ -7,6 +7,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
 func TestSearchFTS_NormalizedDuplicateScores(t *testing.T) {
@@ -395,4 +397,10 @@ func TestSearchFTS_SeparateCommentDocuments(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, 1)
 	require.Equal(t, []string{"comments"}, got[0].MatchedIn)
+}
+
+func TestSearchCommentPage(t *testing.T) {
+	t.Cleanup(sqlitestore.CountStatementsForTest())
+	store := openTestDB(t)
+	dbtest.CheckSearchCommentPage(t, store)
 }

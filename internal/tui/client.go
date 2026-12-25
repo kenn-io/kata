@@ -698,8 +698,11 @@ func (c *Client) MoveIssue(ctx context.Context, projectID int64, ref string, in 
 // AddLink creates a typed link from this issue to body.ToRef. The
 // daemon's CreateLinkRequest.Body is {actor, type, to_ref}; ToRef
 // accepts a short_id, qualified short_id ("kata#abc4"), or a 26-char
-// ULID.
+// ULID. An Incoming link goes through addBlocker instead.
 func (c *Client) AddLink(ctx context.Context, projectID int64, ref string, body LinkBody, actor string) (*MutationResp, error) {
+	if body.Incoming {
+		return c.addBlocker(ctx, projectID, ref, body.ToRef, actor)
+	}
 
 	apiClient, err := c.generatedClient()
 	if err != nil {
@@ -719,6 +722,49 @@ func (c *Client) AddLink(ctx context.Context, projectID int64, ref string, body 
 		return nil, err
 	}
 	return &resp, nil
+}
+
+// addBlocker records blocker as blocking ref. POST /links only points away
+// from the URL issue, so this edits the issue's blocked_by links and reads back
+// the created link, which undo removes by id.
+func (c *Client) addBlocker(ctx context.Context, projectID int64, ref, blocker, actor string) (*MutationResp, error) {
+	apiClient, err := c.generatedClient()
+	if err != nil {
+		return nil, err
+	}
+	wire, callErr := apiClient.EditIssueWithResponse(ctx, &generated.EditIssueRequestOptions{
+		PathParams: &generated.EditIssuePath{ProjectID: fmt.Sprint(projectID), Ref: ref},
+		Body: &generated.EditIssueBody{Actor: &actor,
+			LinksDelta: &generated.LinksDelta{AddBlockedBy: []string{blocker}}},
+	})
+	if wire == nil {
+		return nil, callErr
+	}
+	var edited struct {
+		MutationResp
+		Changes struct {
+			BlockedByAdded []LinkPeer `json:"blocked_by_added"`
+		} `json:"changes"`
+	}
+	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &edited); err != nil {
+		return nil, err
+	}
+	resp, added := &edited.MutationResp, edited.Changes.BlockedByAdded
+	if resp.Issue == nil || len(added) != 1 {
+		return resp, nil
+	}
+	// The link is already written, so a failed read is not a failed add: the
+	// response then names no link and undo reports that it cannot remove it.
+	links, err := c.ListLinks(ctx, projectID, ref)
+	if err != nil {
+		return resp, nil
+	}
+	for _, link := range links {
+		if link.Type == "blocks" && link.From.UID == added[0].UID && link.To.UID == resp.Issue.UID {
+			resp.Link = &link
+		}
+	}
+	return resp, nil
 }
 
 // RemoveLink deletes a link by id. actor rides the query string per the

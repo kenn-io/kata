@@ -1,0 +1,28 @@
+# Report packages with more than 30,000 lines of Go, tests included. This runs
+# apart from .golangci.yml, because `make lint` shows only findings on changed
+# lines, and this one is on the package clause.
+version: "2"
+linters:
+  default: none
+  enable:
+    - kennlint
+  settings:
+    custom:
+      kennlint:
+        type: module
+        description: Kit's check for the size of packages.
+        original-url: go.kenn.io/kit/lint
+        settings:
+          enable: [packagesize]
+          disable: [deadlinetest, errtext, interfacecheck, nohttpmux, rowserrcheck, sleeptest, sqlcheck, sqlclosecheck, testifyhelper]
+          benchtest:
+            enabled: false
+          packagesize:
+            # Lower a ceiling when a package shrinks; do not raise it.
+            ceilings:
+              - go.kenn.io/kata/internal/cli/setupcmd=33000
+              - go.kenn.io/kata/internal/db=44000
+              - go.kenn.io/kata/internal/db/dbtest=41200
+              - go.kenn.io/kata/internal/db/pgstore=44000
+              - go.kenn.io/kata/internal/db/sqlitestore=50000
+              - go.kenn.io/kata/internal/tui=87000

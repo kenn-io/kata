@@ -104,14 +104,45 @@ func successorFromEvent(ctx context.Context, store db.Storage, event *db.Event, 
 	return &target, nil
 }
 
-func checkSuccessorLoop(ctx context.Context, store db.Storage, closing, target db.Issue) (string, error) {
+// checkEvidenceLoops refuses resolved evidence that leads back to the issue being
+// closed. It returns the issues that it followed, which must still be unchanged
+// when the close commits.
+func checkEvidenceLoops(ctx context.Context, store db.Storage, closing db.Issue, evidence []db.Evidence) ([]db.IssueRevision, error) {
+	var chain []db.IssueRevision
+	for i, item := range evidence {
+		if item.Type != string(api.EvidenceDuplicateOf) && item.Type != string(api.EvidenceSupersededBy) {
+			continue
+		}
+		target, err := store.IssueByUID(ctx, item.IssueRef, db.IncludeDeletedNo)
+		if errors.Is(err, db.ErrNotFound) {
+			return nil, api.NewError(400, "validation", "evidence target issue was deleted before the close committed", "", nil)
+		}
+		if err != nil {
+			return nil, httpd.InternalAPIError(err)
+		}
+		refusal, followed, err := checkSuccessorLoop(ctx, store, closing, target)
+		if err != nil {
+			return nil, httpd.InternalAPIError(err)
+		}
+		if refusal != "" {
+			return nil, api.NewError(400, "validation", fmt.Sprintf("evidence[%d] %s: %s", i, item.Type, refusal), "", nil)
+		}
+		chain = append(chain, followed...)
+	}
+	return chain, nil
+}
+
+func checkSuccessorLoop(ctx context.Context, store db.Storage, closing, target db.Issue) (string, []db.IssueRevision, error) {
 	scan := db.WithoutIssueRegistries(db.WithAuthorizedProjects(ctx, nil))
 	seen := map[int64]bool{}
 	var path []db.Issue
+	var chain []db.IssueRevision
 	for current := &target; !seen[current.ID]; {
 		if current.ID == closing.ID {
-			return successorLoopMessage(ctx, store, closing, path)
+			message, err := successorLoopMessage(ctx, store, closing, path)
+			return message, nil, err
 		}
+		chain = append(chain, db.IssueRevision{IssueID: current.ID, Revision: current.Revision})
 		if current.Status != "closed" || current.ClosedReason == nil ||
 			(*current.ClosedReason != "duplicate" && *current.ClosedReason != "superseded") {
 			break
@@ -120,14 +151,14 @@ func checkSuccessorLoop(ctx context.Context, store db.Storage, closing, target d
 		path = append(path, *current)
 		event, err := httpd.FoldIssueCloseEvent(scan, store, *current, true)
 		if err != nil || event == nil {
-			return "", err
+			return "", chain, err
 		}
 		current, err = successorFromEvent(scan, store, event, db.IncludeDeletedYes)
 		if err != nil || current == nil {
-			return "", err
+			return "", chain, err
 		}
 	}
-	return "", nil
+	return "", chain, nil
 }
 
 func successorLoopMessage(ctx context.Context, store db.Storage, closing db.Issue, path []db.Issue) (string, error) {
@@ -161,4 +192,77 @@ func successorLoopMessage(ctx context.Context, store db.Storage, closing db.Issu
 		refs = append(refs, issueRefFromDB(issue, name).QualifiedID)
 	}
 	return fmt.Sprintf("%s: %s", message, strings.Join(append(refs, start), " -> ")), nil
+}
+
+// addUnblocked is advisory. Publish both fields only after all lookups succeed.
+func addUnblocked(ctx context.Context, store db.Storage, old db.Issue, evidence []db.Evidence, out *api.MutationResponse) {
+	idx := slices.IndexFunc(evidence, func(e db.Evidence) bool {
+		return api.EvidenceType(e.Type) == api.EvidenceDuplicateOf || api.EvidenceType(e.Type) == api.EvidenceSupersededBy
+	})
+	if idx < 0 {
+		return
+	}
+	next, err := store.IssueByUID(ctx, evidence[idx].IssueRef, db.IncludeDeletedNo)
+	if err != nil || next.Status != "open" {
+		return
+	}
+	links, err := store.RelationshipsByIssues(ctx, []int64{old.ID})
+	if err != nil {
+		return
+	}
+	ids := links[old.ID].Blocks
+	if len(ids) == 0 {
+		return
+	}
+	deps, err := store.RelationshipsByIssues(ctx, ids)
+	if err != nil {
+		return
+	}
+	names := projectNames{store: store}
+	active := func(id int64) (bool, error) {
+		issue, err := store.IssueByID(ctx, id)
+		if err != nil || issue.Status != "open" {
+			return false, err
+		}
+		return names.live(ctx, issue.ProjectID)
+	}
+
+	var released []api.IssueRef
+dependent:
+	for _, id := range ids {
+		if id == next.ID {
+			continue
+		}
+		for _, blocker := range deps[id].BlockedBy {
+			if blocker == old.ID {
+				continue
+			}
+			open, err := active(blocker)
+			if err != nil {
+				return
+			}
+			if open {
+				continue dependent
+			}
+		}
+		open, err := active(id)
+		if err != nil {
+			return
+		}
+		if !open {
+			continue
+		}
+		ref, err := loadParentByID(ctx, store, id)
+		if err != nil {
+			return
+		}
+		if ref != nil {
+			released = append(released, *ref)
+		}
+	}
+	if len(released) > 0 {
+		if ref, err := loadParentByID(ctx, store, next.ID); err == nil && ref != nil {
+			out.Body.Successor, out.Body.Unblocked = ref, released
+		}
+	}
 }

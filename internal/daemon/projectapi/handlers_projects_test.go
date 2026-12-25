@@ -1286,6 +1286,19 @@ func TestMergeProject_SourceMovesIntoSurvivingTarget(t *testing.T) {
 	assert.ErrorIs(t, err, db.ErrNotFound)
 }
 
+func TestMergeProject_RejectsInvalidTargetName(t *testing.T) {
+	ts, h := daemontest.StartDefaultTestServer(t)
+	source, err := h.Db.CreateProject(t.Context(), "source")
+	require.NoError(t, err)
+	target, err := h.Db.CreateProject(t.Context(), "target")
+	require.NoError(t, err)
+
+	resp, bs := daemontest.PostJSON(t, ts, "/api/v1/projects/"+strconv.FormatInt(target.ID, 10)+"/merge", map[string]any{
+		"source_project_id": source.ID, "target_name": "a#b", "actor": "user-a",
+	})
+	daemontest.AssertAPIError(t, resp.StatusCode, bs, 400, "validation")
+}
+
 func TestMergeProject_SystemProjectReturns404(t *testing.T) {
 	ts, h := daemontest.StartDefaultTestServer(t)
 	ctx := t.Context()

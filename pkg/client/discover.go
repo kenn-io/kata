@@ -74,10 +74,12 @@ type DiscoveredDaemon struct {
 // Discover returns a client for the daemon the kata CLI would use: KATA_SERVER,
 // then .kata.local.toml [server].url or [server].daemon, then active_daemon,
 // then the running default local daemon. The workspace [server].daemon source
-// selects a pinned local profile. Credentials follow the same source: a
-// configured remote uses its catalog or global token, the default local daemon
-// uses KATA_AUTH_TOKEN or the current home's [auth].token, and a local profile
-// uses its own auth configuration and any catalog client credential.
+// selects a pinned local profile. Discover also finds a local daemon from before
+// links were followed, which kata commands don't. Credentials follow the same
+// source: a configured remote uses its catalog or global token, the default
+// local daemon uses KATA_AUTH_TOKEN or the current home's [auth].token, and a
+// local profile uses its own auth configuration and any catalog client
+// credential.
 //
 // DiscoverOptions.Daemon selects one catalog entry instead, as the CLI's
 // global --daemon flag does. The entry resolves token > token_file > token_env,
@@ -99,6 +101,7 @@ func Discover(ctx context.Context, discover DiscoverOptions, opts ...Option) (*C
 		WorkspaceStart: discover.Workspace,
 		Name:           discover.Daemon,
 		StartWith:      discover.StartWith,
+		OlderDaemons:   true,
 	})
 	if errors.Is(err, internalclient.ErrLocalDaemonUnreachable) || errors.Is(err, internalclient.ErrDaemonStartFailed) || errors.Is(err, internalclient.ErrDaemonManagedExternally) {
 		return nil, fmt.Errorf("%w: %w", ErrDaemonUnavailable, err)

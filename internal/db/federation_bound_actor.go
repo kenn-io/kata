@@ -64,7 +64,7 @@ func ValidateFederationBoundActorPayload(ctx context.Context, ev RemoteEvent, ch
 		return validateFederationDefinitionAuthor(ctx, ev, check)
 	}
 	switch ev.Type {
-	case "issue.snapshot":
+	case "issue.snapshot", "issue.close_history":
 		if check.AllowSnapshotAuthorPreservation {
 			return nil
 		}

@@ -968,3 +968,34 @@ func TestImportEndpoint_FederatedBeadsBlockerClaim(t *testing.T) {
 	}, nil)
 	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
 }
+
+// Kata keeps a relation that the other issue still lists, so dropping it from one
+// issue changes nothing that the holder of the other issue has claimed.
+func TestImportEndpoint_FederatedKeptRelationNeedsNoPeerClaim(t *testing.T) {
+	ctx := t.Context()
+	env := testenv.New(t)
+	pid := daemontest.CreateImportTestProject(t, env, "github.com/example/project", "project").ID
+	related := func(id string) []map[string]any {
+		return []map[string]any{{"type": "related", "target_external_id": id}}
+	}
+	one := daemontest.ImportEndpointItem(map[string]any{"external_id": "one", "links": related("two")})
+	two := daemontest.ImportEndpointItem(map[string]any{"external_id": "two", "links": related("one")})
+	postFederatedImport(t, env, pid, one, two)
+	mappings := map[string]int64{}
+	for _, id := range []string{"one", "two"} {
+		mapping, err := env.DB.ImportMappingBySource(ctx, pid, "beads", "issue", id)
+		require.NoError(t, err)
+		mappings[id] = *mapping.IssueID
+	}
+	_, err := env.DB.EnableProjectFederation(ctx, pid, "tester")
+	require.NoError(t, err)
+	claimImportIssue(t, env, pid, mappings["two"])
+
+	delete(one, "links")
+	issue, err := env.DB.IssueByID(ctx, mappings["one"])
+	require.NoError(t, err)
+	one["updated_at"] = issue.UpdatedAt.Add(time.Hour).Format(time.RFC3339)
+	postFederatedImport(t, env, pid, one, two)
+	_, err = env.DB.LinkByEndpoints(ctx, mappings["one"], mappings["two"], "related")
+	require.NoError(t, err)
+}

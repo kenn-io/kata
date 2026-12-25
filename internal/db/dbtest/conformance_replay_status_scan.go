@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 )
 
 func checkSnapshotReplayRejectsMalformedRetainedStatusScan(t *testing.T, store db.Storage) error {
@@ -33,7 +34,7 @@ func checkSnapshotReplayRejectsMalformedRetainedStatusScan(t *testing.T, store d
 			require.ErrorIs(t, err, db.ErrNotFound)
 			// An ordinary restore drops private scan state rather than retaining it.
 			require.NoError(t, store.ImportReplay(ctx, records, db.ImportOptions{}))
-			binding, err := store.IssueSyncBindingByProject(ctx, 41)
+			binding, err := syncfixture.SingleIssueSyncBinding(ctx, store, 41)
 			require.NoError(t, err)
 			require.False(t, binding.Enabled)
 			require.JSONEq(t, `{"status_sync":"two-way"}`, string(binding.Config))
@@ -45,7 +46,7 @@ func checkSnapshotReplayRejectsMalformedRetainedStatusScan(t *testing.T, store d
 		&db.IssueSyncBindingExport{ID: 71, ProjectID: 41, Provider: "notion", SourceKey: "notion:example-source", RemoteID: "example-source", DisplayName: "Example tasks", Config: valid, Enabled: true, IntervalSeconds: 300, CreatedAt: "2026-09-29T00:00:00Z", UpdatedAt: "2026-09-29T00:00:00Z"},
 	}
 	require.NoError(t, store.ImportReplay(ctx, retainedRecords, db.ImportOptions{PreserveIssueSyncBindingEnabled: true}))
-	binding, err := store.IssueSyncBindingByProject(ctx, 41)
+	binding, err := syncfixture.SingleIssueSyncBinding(ctx, store, 41)
 	require.NoError(t, err)
 	require.True(t, binding.Enabled)
 	require.JSONEq(t, string(valid), string(binding.Config))
@@ -65,7 +66,7 @@ func checkSnapshotReplayPreservesPublishedRevision(t *testing.T, store db.Storag
 		Metadata: jsontext.Value(`{}`), Revision: 2, ContentRevision: 2,
 	}
 	records := []db.ImportRecord{
-		&db.ProjectExport{ID: projectID, UID: replayProjectUID, Name: "replay-project", CreatedAt: importedAt, Metadata: jsontext.Value(`{}`), Revision: 1},
+		&db.ProjectExport{ID: projectID, UID: ReplayProjectUID, Name: "replay-project", CreatedAt: importedAt, Metadata: jsontext.Value(`{}`), Revision: 1},
 		issue,
 		&db.IssueSyncBindingExport{
 			ID: bindingID, ProjectID: projectID, Provider: "ticktick", SourceKey: "ticktick:project-1", RemoteID: "project-1",
@@ -76,7 +77,7 @@ func checkSnapshotReplayPreservesPublishedRevision(t *testing.T, store db.Storag
 	if err := store.ImportReplay(ctx, records, db.ImportOptions{}); err != nil {
 		return err
 	}
-	binding, err := store.IssueSyncBindingByProject(ctx, projectID)
+	binding, err := syncfixture.SingleIssueSyncBinding(ctx, store, projectID)
 	require.NoError(t, err)
 	var restored struct {
 		Checkpoint map[string]jsontext.Value `json:"_provider_checkpoint"`

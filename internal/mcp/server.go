@@ -15,6 +15,7 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/time/rate"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/brief"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/config"
@@ -210,7 +211,16 @@ func projectSchemaMiddleware(options Options) sdkmcp.Middleware {
 				}
 				copyTool := *tool
 				copySchema := *schema
-				copySchema.Required = append(slices.Clone(schema.Required), "project")
+				if tool.Name == "kata_audit_closes" {
+					// A qualified issue selects its project within the startup scope.
+					copySchema.If = &jsonschema.Schema{
+						Required:   []string{"issue"},
+						Properties: map[string]*jsonschema.Schema{"issue": {Pattern: `^.+#.+$`}},
+					}
+					copySchema.Else = &jsonschema.Schema{Required: []string{"project"}}
+				} else {
+					copySchema.Required = append(slices.Clone(schema.Required), "project")
+				}
 				copyTool.InputSchema = &copySchema
 				copyResult.Tools[i] = &copyTool
 			}
@@ -290,6 +300,7 @@ func registerIssueDiscoveryTools(server *sdkmcp.Server, handlers toolHandlers) {
 func registerIssueMutationTools(server *sdkmcp.Server, handlers toolHandlers) {
 	additive := toolHints(false, false, false)
 	mutating := toolHints(false, true, false)
+	addContributionTool(server, handlers, "kata.checklist", "Edit checklist item", "Add, mark done or undone, rename, or remove one step inside an issue. Use item IDs from kata_show. Each add creates a new ID. On revision conflict, review the issue before retrying.", nonIdempotent(toolHints(false, true, false)), handlers.checklist)
 	addContributionTool(server, handlers, "kata.claim", "Claim issue", "Claim an issue for the bound actor. Without force the call fails when another owner already holds it; force replaces that owner. Pass ttl_seconds to expire the claim, and renew it before expiry by claiming again with ttl_seconds, without if_unowned.", mutating, handlers.claim)
 	addTool(server, "kata.comment", "Add comment", "Append a finding a later reader needs using a required idempotency key. Keep live status in work.attention_msg.", additive, handlers.comment)
 	addTool(server, "kata.create", "Create issue", "Create project work after searching for duplicates. A stable idempotency key is required.", additive, handlers.create)
@@ -307,7 +318,7 @@ func registerIssueLifecycleTools(server *sdkmcp.Server, handlers toolHandlers) {
 	additive := toolHints(false, false, false)
 	mutating := toolHints(false, true, false)
 	addTool(server, "kata.file_evidence", "Read file evidence", "Retrieve or verify bytes referenced by a visible close event. Select a zero-based file-only index.", read, handlers.fileEvidence)
-	addTool(server, "kata.audit_closes", "Audit closes", "List close records with bounded project and time filters.", read, handlers.auditCloses)
+	addTool(server, "kata.audit_closes", "Audit closes", "List closes and recorded session details. Filter by issue or session with daemon API "+api.AuditClosesFiltersAPIVersion+" or newer.", read, handlers.auditCloses)
 	registerCloseTool(server, handlers)
 	addContributionTool(server, handlers, "kata.delete", "Delete issue", "Soft-delete an issue after exact confirmation.", mutating, handlers.deleteIssue)
 	addTool(server, "kata.purge", "Purge issue", "Irreversibly purge a soft-deleted issue after exact confirmation.", mutating, handlers.purgeIssue)
@@ -577,6 +588,13 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 			field.Minimum = &minimum
 		}
 		setCondition(planningDateCondition("deadline", "clear_deadline"))
+	case "kata.checklist":
+		setStringBounds("ref", 1, 256)
+		setEnum("action", "add", "done", "undone", "rename", "remove")
+		revision := property("revision")
+		revision.Type, revision.Types = "integer", nil
+		revision.Minimum = new(0.0)
+		setCondition(checklistCondition())
 	case "kata.set_metadata":
 		setStringBounds("ref", 1, 256)
 		if field := property("revision"); field != nil {
@@ -634,6 +652,8 @@ func inputSchemaFor[T any](toolName string) *jsonschema.Schema {
 	case "kata.reopen":
 		setStringBounds("ref", 1, 256)
 	case "kata.audit_closes":
+		setStringBounds("issue", 1, 256)
+		setStringBounds("session", 1, 128)
 		setNumberBounds("limit", 1, maximumResultLimit)
 		setStringBounds("cursor", 1, 64)
 	case "kata.assign":
@@ -1134,9 +1154,10 @@ type ReadyOutput = issueListOutput[IssueSummary]
 
 // SearchHit adds relevance information to a compact issue.
 type SearchHit struct {
-	Issue     IssueReadSummary `json:"issue"`
-	Score     float64          `json:"score"`
-	MatchedIn []string         `json:"matched_in"`
+	Issue          IssueReadSummary         `json:"issue"`
+	Score          float64                  `json:"score"`
+	MatchedIn      []string                 `json:"matched_in"`
+	MatchedComment *generated.SearchComment `json:"matched_comment,omitempty"`
 }
 
 // SearchOutput reports the effective mode and any semantic fallback.
@@ -1271,15 +1292,29 @@ type MutationOutput struct {
 	PreviousOwner *string         `json:"previous_owner,omitempty"`
 }
 
+// BlockingCycleUndo contains arguments for removing the new link.
+type BlockingCycleUndo struct {
+	Ref             string   `json:"ref" jsonschema:"Issue to edit"`
+	RemoveBlocks    []string `json:"remove_blocks,omitempty" jsonschema:"Issues this issue stops blocking"`
+	RemoveBlockedBy []string `json:"remove_blocked_by,omitempty" jsonschema:"Issues that stop blocking this issue"`
+}
+
+// BlockingCycleSummary starts with the added edge. The last issue blocks the first.
+type BlockingCycleSummary struct {
+	Path []LinkPeerSummary `json:"path"`
+	Undo BlockingCycleUndo `json:"undo" jsonschema:"Arguments for kata_edit to remove the new link"`
+}
+
 // EditOutput preserves every ordered event and applied relationship change.
 type EditOutput struct {
-	Project ProjectIdentity     `json:"project"`
-	Issue   IssueSummary        `json:"issue"`
-	Changed bool                `json:"changed"`
-	Reused  *bool               `json:"reused,omitempty"`
-	Event   *EventSummary       `json:"event,omitempty"`
-	Events  []EventSummary      `json:"events"`
-	Changes *LinkChangesSummary `json:"changes,omitempty"`
+	Project        ProjectIdentity        `json:"project"`
+	Issue          IssueSummary           `json:"issue"`
+	Changed        bool                   `json:"changed"`
+	Reused         *bool                  `json:"reused,omitempty"`
+	Event          *EventSummary          `json:"event,omitempty"`
+	Events         []EventSummary         `json:"events"`
+	Changes        *LinkChangesSummary    `json:"changes,omitempty"`
+	BlockingCycles []BlockingCycleSummary `json:"blocking_cycles,omitempty"`
 }
 
 // CommentOutput reports the appended or reused comment.

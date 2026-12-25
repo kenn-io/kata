@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 type allowWorkerFenceAccess struct{}
@@ -81,7 +81,7 @@ func TestServiceWorkerDenialFinalizesBeforeStopping(t *testing.T) {
 				// Run's other workers can hold the write lock when the callback records.
 				inspectionDSN := "file:" + config.DSN + "?_pragma=busy_timeout(5000)"
 				if backend == "postgres" {
-					dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+					dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 					t.Cleanup(cleanup)
 					config.DSN = dsn
 					config.Postgres = PostgresConfig{Schema: "kata", SchemaMode: PostgresSchemaBootstrap}

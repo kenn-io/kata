@@ -3,7 +3,6 @@ package httpd
 import (
 	"context"
 	"errors"
-	"slices"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/commentref"
@@ -36,13 +35,7 @@ func graphRecord(r db.CommentGraphRecord) commentref.Record {
 // Endpoint authorization uses an isolated host decision so an invisible moved
 // target cannot contaminate authorization of the source or another target.
 func AuthorizeCommentEndpoint(ctx context.Context, projectID int64) error {
-	if state, ok := ctx.Value(HostAccessStateContextKey{}).(*HostAccessState); ok {
-		isolated := *state
-		isolated.Request.Operation.ProjectIDs = slices.Clone(state.Request.Operation.ProjectIDs)
-		isolated.Request.Operation.ProjectUIDs = slices.Clone(state.Request.Operation.ProjectUIDs)
-		ctx = context.WithValue(ctx, HostAccessStateContextKey{}, &isolated)
-	}
-	_, err := AuthorizeHostProjectScope(ctx, []int64{projectID}, nil, false)
+	_, err := AuthorizeHostProjectScope(IsolateHostAccess(ctx), []int64{projectID}, nil, false)
 	return err
 }
 

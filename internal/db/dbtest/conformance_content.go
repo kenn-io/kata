@@ -15,23 +15,24 @@ import (
 	"go.kenn.io/kata/internal/uid"
 )
 
-func createIssueFixture(
+// CreateIssueFixture creates a project with one issue.
+func CreateIssueFixture(
 	ctx context.Context,
 	store db.Storage,
 	projectName string,
 	title string,
 	author string,
 	owner *string,
-) (issueFixture, error) {
+) (IssueFixture, error) {
 	project, err := store.CreateProject(ctx, projectName)
 	if err != nil {
-		return issueFixture{}, fmt.Errorf("create fixture project: %w", err)
+		return IssueFixture{}, fmt.Errorf("create fixture project: %w", err)
 	}
 	issue, err := createFixtureIssue(ctx, store, project.ID, title, author, owner)
 	if err != nil {
-		return issueFixture{}, err
+		return IssueFixture{}, err
 	}
-	return issueFixture{Project: project, Issue: issue}, nil
+	return IssueFixture{Project: project, Issue: issue}, nil
 }
 
 func createFixtureIssue(
@@ -204,7 +205,7 @@ func checkComments(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
 	originalOwner := "original-author"
-	primary, err := createIssueFixture(
+	primary, err := CreateIssueFixture(
 		ctx, store, "comment-project", "comment behavior", "original-author", &originalOwner,
 	)
 	if err != nil {
@@ -326,7 +327,7 @@ func checkComments(t *testing.T, store db.Storage) error {
 	})
 	assert.ErrorIs(t, err, db.ErrNotFound)
 
-	other, err := createIssueFixture(ctx, store, "other-comment-project", "scoped comment", "original-author", nil)
+	other, err := CreateIssueFixture(ctx, store, "other-comment-project", "scoped comment", "original-author", nil)
 	if err != nil {
 		return err
 	}
@@ -414,7 +415,7 @@ func checkComments(t *testing.T, store db.Storage) error {
 func checkLabels(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
-	fixture, err := createIssueFixture(ctx, store, "label-project", "first labeled issue", "label-author", nil)
+	fixture, err := CreateIssueFixture(ctx, store, "label-project", "first labeled issue", "label-author", nil)
 	if err != nil {
 		return err
 	}
@@ -500,7 +501,7 @@ func checkLabels(t *testing.T, store db.Storage) error {
 	}
 	assert.Equal(t, []db.LabelCount{{Label: "bug", Count: 2}, {Label: "priority:high", Count: 1}}, counts)
 
-	other, err := createIssueFixture(ctx, store, "outside-label-project", "outside issue", "label-author", nil)
+	other, err := CreateIssueFixture(ctx, store, "outside-label-project", "outside issue", "label-author", nil)
 	if err != nil {
 		return err
 	}
@@ -697,7 +698,7 @@ func checkChangeLabels(t *testing.T, store db.Storage) error {
 func checkLinksAndRelationshipProjections(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
-	primary, err := createIssueFixture(ctx, store, "relationship-project", "open child", "link-author", nil)
+	primary, err := CreateIssueFixture(ctx, store, "relationship-project", "open child", "link-author", nil)
 	if err != nil {
 		return err
 	}
@@ -722,7 +723,7 @@ func checkLinksAndRelationshipProjections(t *testing.T, store db.Storage) error 
 		return err
 	}
 
-	other, err := createIssueFixture(ctx, store, "peer-relationship-project", "cross-project parent", "link-author", nil)
+	other, err := CreateIssueFixture(ctx, store, "peer-relationship-project", "cross-project parent", "link-author", nil)
 	if err != nil {
 		return err
 	}
@@ -980,7 +981,7 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
 	alice := "alice"
-	primary, err := createIssueFixture(
+	primary, err := CreateIssueFixture(
 		ctx, store, "discovery-project", "login crash", "discovery-author", &alice,
 	)
 	if err != nil {
@@ -1041,7 +1042,7 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return fmt.Errorf("delete discovery issue: %w", err)
 	}
-	other, err := createIssueFixture(ctx, store, "other-discovery-project", "login elsewhere", "discovery-author", nil)
+	other, err := CreateIssueFixture(ctx, store, "other-discovery-project", "login elsewhere", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
@@ -1337,7 +1338,11 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	}
 	require.Len(t, commentMatches, 1)
 	assert.Equal(t, []string{"comments"}, commentMatches[0].MatchedIn)
-	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{
+	require.NoError(t, store.SearchComments(ctx, db.SearchFTSParams{ProjectID: primary.Project.ID, Query: "watermelon"}, commentMatches))
+	require.NotNil(t, commentMatches[0].MatchedComment)
+	assert.Equal(t, comment.UID, commentMatches[0].MatchedComment.UID)
+	assert.Equal(t, "watermelon note", commentMatches[0].MatchedComment.Excerpt)
+	newer, _, err := store.CreateComment(ctx, db.CreateCommentParams{
 		IssueID: primary.Issue.ID, Author: "discovery-author", Body: "safari timeout",
 	})
 	if err != nil {
@@ -1352,6 +1357,25 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	require.Len(t, splitMatches, 1)
 	assert.Equal(t, primary.Issue.ID, splitMatches[0].Issue.ID)
 	assert.Equal(t, []string{"title", "comments"}, splitMatches[0].MatchedIn)
+	assert.Nil(t, splitMatches[0].MatchedComment)
+	bodyMatches, err := store.SearchFTS(ctx, db.SearchFTSParams{
+		ProjectID: primary.Project.ID, Query: "browser watermelon", Limit: 20,
+	})
+	require.NoError(t, err)
+	require.Len(t, bodyMatches, 1)
+	assert.Equal(t, []string{"body", "comments"}, bodyMatches[0].MatchedIn)
+	assert.Nil(t, bodyMatches[0].MatchedComment)
+	t.Run("split comment match", func(t *testing.T) {
+		for range 2 {
+			hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: primary.Project.ID, Query: "safari watermelon"})
+			require.NoError(t, err)
+			require.Len(t, hits, 1)
+			require.NoError(t, store.SearchComments(ctx, db.SearchFTSParams{ProjectID: primary.Project.ID, Query: "safari watermelon"}, hits))
+			require.NotNil(t, hits[0].MatchedComment)
+			assert.Equal(t, newer.UID, hits[0].MatchedComment.UID)
+			assert.Equal(t, "safari timeout", hits[0].MatchedComment.Excerpt)
+		}
+	})
 	var distinctTerms []string
 	for n := range 500 {
 		distinctTerms = append(distinctTerms, fmt.Sprintf("searchterm%d", n))
@@ -1603,6 +1627,47 @@ func checkSearchTokenizerWords(t *testing.T, store db.Storage, backend Backend) 
 	require.NoError(t, err)
 	plain, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "login", Author: "tester"})
 	require.NoError(t, err)
+	t.Run("comment excerpt", func(t *testing.T) {
+		body := strings.Repeat("context ", 60) + strings.Repeat("界", 210) + " (CAFÉ!)\nStraße " + strings.Repeat("tail ", 60)
+		comment, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: plain.ID, Author: "tester", Body: body})
+		require.NoError(t, err)
+		query := "cafe"
+		hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query})
+		require.NoError(t, err)
+		require.Len(t, hits, 1)
+		require.NoError(t, store.SearchComments(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: query}, hits))
+		match := hits[0].MatchedComment
+		require.NotNil(t, match)
+		assert.Equal(t, comment.UID, match.UID)
+		assert.Contains(t, match.SuffixPeerUIDs, comment.UID)
+		assert.Contains(t, match.Excerpt, "CAFÉ")
+		assert.NotContains(t, match.Excerpt, "<b>")
+		assert.False(t, strings.ContainsAny(match.Excerpt, "\n\r\t\x01\x02"))
+		assert.LessOrEqual(t, len([]rune(match.Excerpt)), 160)
+	})
+	for _, tc := range []struct{ name, body, query string }{
+		{"dotted setting", "set config.timeout to five", "timeout"},
+		{"email", "mail user@example.org", "user"},
+		{"filename", "open report.txt", "report"},
+		{"URL path", "visit https://example.org/docs/guide", "guide"},
+		{"version", "release 12.34.56", "34"},
+		{"ellipsis", strings.Repeat("……", 210) + "配送方式確認", "方式"},
+		{"sharp s", strings.Repeat("ß", 210) + "配送方式確認", "方式"},
+	} {
+		t.Run("comment excerpt "+tc.name, func(t *testing.T) {
+			comment, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: plain.ID, Author: "tester", Body: strings.Repeat("context ", 60) + tc.body})
+			require.NoError(t, err)
+			params := db.SearchFTSParams{ProjectID: project.ID, Query: tc.query}
+			hits, err := store.SearchFTS(ctx, params)
+			require.NoError(t, err)
+			require.Len(t, hits, 1)
+			require.NoError(t, store.SearchComments(ctx, params, hits))
+			match := hits[0].MatchedComment
+			require.NotNil(t, match)
+			assert.Equal(t, comment.UID, match.UID)
+			assert.Contains(t, match.Excerpt, tc.query)
+		})
+	}
 	var emojiIDs []int64
 	mixedIDs := []int64{tagged.ID, plain.ID}
 	if backend.SearchIndexesEmoji {

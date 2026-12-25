@@ -83,6 +83,15 @@ func fakeClosed(t *testing.T, evidence ...api.Evidence) api.MutationResponse {
 	return fakeMutationWith(t, issue, map[string]any{"evidence": evidence})
 }
 
+// fakeRepeatClosed is the daemon's answer to closing a closed issue: no change
+// and no event.
+func fakeRepeatClosed(t *testing.T) api.MutationResponse {
+	t.Helper()
+	repeat := fakeClosed(t)
+	repeat.Body.Changed, repeat.Body.Event = false, nil
+	return repeat
+}
+
 // sentClose returns the body of the only close request.
 func sentClose(t *testing.T, d *clitest.FakeDaemon) api.CloseActionRequestBody {
 	t.Helper()
@@ -185,18 +194,18 @@ func TestCloseAndReopenOutput(t *testing.T) {
 	d.Respond("POST "+reopenPath, fakeMutationWith(t, fakeIssue("abc4", "test issue"), nil))
 	args := []string{"close", "abc4", "--done", "-m", closeMessage, "--commit", "abc1234"}
 
-	assert.Equal(t, "abc4 test issue [closed]\nReminder: "+closeReminder+"\n", d.Output(args...))
-	assert.Equal(t, "OK close abc4\nIssue: abc4 \"test issue\"\nStatus: closed\nReason: done\n"+
+	assert.Equal(t, "example-project#abc4 test issue [closed]\nReminder: "+closeReminder+"\n", d.Output(args...))
+	assert.Equal(t, "OK close example-project#abc4\nIssue: example-project#abc4 \"test issue\"\nStatus: closed\nReason: done\n"+
 		"Evidence: commit:abc1234\nEvidence: \"external:arranged by email; calendar hold sent\"\nReminder: \""+closeReminder+"\"\n",
 		d.Output(append([]string{"--agent"}, args...)...))
-	assert.Equal(t, "abc4 test issue [open]\n", d.Output("reopen", "abc4"))
-	assert.Equal(t, "OK reopen abc4\nIssue: abc4 \"test issue\"\nStatus: open\n", d.Output("--agent", "reopen", "abc4"))
+	assert.Equal(t, "example-project#abc4 test issue [open]\n", d.Output("reopen", "abc4"))
+	assert.Equal(t, "OK reopen example-project#abc4\nIssue: example-project#abc4 \"test issue\"\nStatus: open\n", d.Output("--agent", "reopen", "abc4"))
 
 	// A reopened issue keeps its owner, so the output names it.
 	d = newBoundFakeDaemon(t)
 	d.Respond("POST "+reopenPath, fakeMutationWith(t, fakeIssue("abc4", "test issue", func(i *api.IssueOut) { i.Owner = new("worker") }), nil))
-	assert.Equal(t, "abc4 test issue [open] assigned to worker (no expiry)\n", d.Output("reopen", "abc4"))
-	assert.Equal(t, "OK reopen abc4\nIssue: abc4 \"test issue\"\nStatus: open\nOwner: worker\nAssignment-Expires-On: never\n", d.Output("--agent", "reopen", "abc4"))
+	assert.Equal(t, "example-project#abc4 test issue [open] assigned to worker (no expiry)\n", d.Output("reopen", "abc4"))
+	assert.Equal(t, "OK reopen example-project#abc4\nIssue: example-project#abc4 \"test issue\"\nStatus: open\nOwner: worker\nAssignment-Expires-On: never\n", d.Output("--agent", "reopen", "abc4"))
 }
 
 // A dry run changes nothing, so it must not leave its comment either. The fake
@@ -208,8 +217,8 @@ func TestCloseDryRun(t *testing.T) {
 			var response api.MutationResponse
 			response.Body.Issue = fakeIssue("abc4", "test issue").Issue
 			for _, tc := range []struct{ mode, stdout, stderr string }{
-				{"human", "abc4 test issue [open]\n", "close: dry-run (no mutations will occur)\n"},
-				{"agent", "OK close abc4 changed=false\nIssue: abc4 \"test issue\"\nStatus: open\n", ""},
+				{"human", "example-project#abc4 test issue [open]\n", "close: dry-run (no mutations will occur)\n"},
+				{"agent", "OK close example-project#abc4 changed=false\nIssue: example-project#abc4 \"test issue\"\nStatus: open\n", ""},
 			} {
 				d := newBoundFakeDaemon(t)
 				d.Respond("POST "+closePath, response)
@@ -219,6 +228,48 @@ func TestCloseDryRun(t *testing.T) {
 				assert.Equal(t, tc.stderr, stderr)
 				assert.True(t, sentClose(t, d).DryRun)
 			}
+		})
+	}
+}
+
+func TestCloseOfAClosedIssueSaysNothingWasSaved(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{
+			"message and evidence",
+			[]string{"--teammate", "rex", "close", "abc4", "--done", "-m", closeMessage, "--test", "true"},
+			"the message and evidence from this command were not saved. Unless an earlier close saved the message, add it with `" +
+				printedCommand("kata comment --body '<message>' --as worker --teammate rex -- abc4",
+					"& 'kata' 'comment' '--body' '<message>' '--as' 'worker' '--teammate' 'rex' '--' 'abc4'") + "`\n",
+		},
+		{
+			"message only",
+			[]string{"close", "abc4", "--wontfix", "-m", closeMessage},
+			"the message from this command was not saved. Unless an earlier close saved the message, add it with `" +
+				printedCommand("kata comment --body '<message>' --as worker -- abc4",
+					"& 'kata' 'comment' '--body' '<message>' '--as' 'worker' '--' 'abc4'") + "`\n",
+		},
+		{"evidence only", []string{"close", "abc4", "--wontfix", "--evidence", "commit:abc1234"}, "the evidence from this command was not saved\n"},
+		{"neither", []string{"close", "abc4", "--wontfix"}, "this command did not close it\n"},
+		{
+			"comment",
+			[]string{"close", "abc4", "--wontfix", "--comment", "a note"},
+			"this command did not close it\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			respondComment(t, d, fakeIssuePath("abc4", "/comments"), closePath)
+			d.Respond("POST "+closePath, fakeRepeatClosed(t))
+
+			stdout, stderr, err := d.Run(append([]string{"--as", "worker"}, tc.args...)...)
+
+			require.NoError(t, err)
+			assert.Equal(t, "example-project#abc4 test issue [closed]\n", stdout)
+			assert.Equal(t, "Hint: abc4 was already closed, so "+tc.want, stderr)
 		})
 	}
 }
@@ -274,7 +325,11 @@ func TestCloseRetrySendsItsHeadersAndPrintsTheReceipt(t *testing.T) {
 	assert.True(t, got.Body.Reused)
 	assert.Equal(t, receipt.Body.OriginalEvent, got.Body.OriginalEvent)
 
-	assert.Equal(t, "OK close abc4 reused=true changed=false\nIssue: abc4 \"test issue\"\nStatus: closed\nReason: done\n",
+	_, stderr, err := d.Run(args...)
+	require.NoError(t, err)
+	assert.NotContains(t, stderr, "already closed")
+
+	assert.Equal(t, "OK close example-project#abc4 reused=true changed=false\nIssue: example-project#abc4 \"test issue\"\nStatus: closed\nReason: done\n",
 		d.Output(append([]string{"--agent"}, args...)...))
 }
 

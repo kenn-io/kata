@@ -47,7 +47,7 @@ func checkCommentDisplay(t *testing.T, store db.Storage) error {
 	}
 	require.NotZero(t, snapshotID)
 	cursor := snapshotID - 1
-	oldFeatures := strings.TrimSuffix(db.SupportedEventFeatures, ","+db.CommentDisplayEventFeature)
+	oldFeatures := strings.ReplaceAll(db.SupportedEventFeatures, ","+db.CommentDisplayEventFeature, "")
 	_, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: cursor, Limit: 1, Features: oldFeatures})
 	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
 	page, err = store.ReadFederation(ctx, db.FederationReadParams{ProjectID: project.ID, AfterID: cursor, Limit: 1, Features: db.SupportedEventFeatures})
@@ -76,7 +76,7 @@ func checkCommentDisplayMovedExport(t *testing.T, store db.Storage, backend Back
 	filter := db.ExportFilter{ProjectID: &destination.ID}
 	records, err := CollectImportRecords(ctx, store, filter)
 	require.NoError(t, err)
-	events, err := collectExport(store.ExportEvents(ctx, filter))
+	events, err := CollectExport(store.ExportEvents(ctx, filter))
 	require.NoError(t, err)
 	restored := backend.Open(t)
 	t.Cleanup(func() { require.NoError(t, restored.Close()) })
@@ -88,7 +88,7 @@ func checkCommentDisplayMovedExport(t *testing.T, store db.Storage, backend Back
 	require.Len(t, comments, 1)
 	require.NotNil(t, comments[0].AttributedTeammate)
 	require.Equal(t, "writer", *comments[0].AttributedTeammate)
-	restoredEvents, err := collectExport(restored.ExportEvents(ctx, db.ExportFilter{}))
+	restoredEvents, err := CollectExport(restored.ExportEvents(ctx, db.ExportFilter{}))
 	require.NoError(t, err)
 	require.Len(t, restoredEvents, len(events), "restore must not synthesize contributor events")
 	return nil

@@ -94,16 +94,11 @@ func TestDBHash_StableTwelveLowerHex(t *testing.T) {
 }
 
 func TestDBHashSQLitePathUnchanged(t *testing.T) {
-	// Golden value pins the pre-1d SQLite hashing (sha256(abs(path))[:12]) so
-	// the move never relocates an existing database's runtime dir/socket. The
-	// hash is taken over filepath.Abs(dbPath); on Windows, "/var/lib/..." is
-	// not an absolute path so Abs prepends the CWD and produces a different
-	// digest. The backwards-compat property still holds on Windows (same
-	// formula in production), but the Unix-shaped golden doesn't apply there.
+	// A path without links keeps its original runtime namespace.
 	if runtime.GOOS == "windows" {
 		t.Skip("Unix path golden value; Windows has its own path shape")
 	}
-	assert.Equal(t, "1f9b906d5e3f", config.DBHash("/var/lib/kata/kata.db"))
+	assert.Equal(t, "15d0406f94fe", config.DBHash("/kata-golden/kata.db"))
 }
 
 func TestDBHashPostgresUsesCredentialFreeCanonicalForm(t *testing.T) {
@@ -364,4 +359,27 @@ func TestHookRootDir_RejectsNonHash(t *testing.T) {
 		_, err = config.HookRunsPath(c)
 		assert.Errorf(t, err, "HookRunsPath(%q) should error", c)
 	}
+}
+
+func TestDBHashLinkedHome(t *testing.T) {
+	home := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(home, link); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+	db := filepath.Join(home, "kata.db")
+	alias := filepath.Join(link, "kata.db")
+	want := config.DBHash(db)
+	assert.Equal(t, want, config.DBHash(alias))
+	require.NoError(t, os.WriteFile(db, nil, 0o600))
+	assert.Equal(t, want, config.DBHash(db))
+	assert.Equal(t, want, config.DBHash(alias))
+	assert.NotEqual(t, want, config.TypedDBHash(alias))
+
+	// The temporary directory itself can sit behind a link, as on macOS.
+	dir, err := filepath.EvalSymlinks(home)
+	require.NoError(t, err)
+	plain := filepath.Join(dir, "kata.db")
+	assert.Equal(t, want, config.TypedDBHash(plain))
+	assert.Equal(t, want, config.TypedDBHash("sqlite://"+plain))
 }

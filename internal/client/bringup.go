@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -33,6 +34,9 @@ type DiscoverRequest struct {
 	// local profile, and discovery looks again. With autostart disabled, it waits
 	// for the supervisor instead. A remote is never started.
 	StartWith string
+	// OlderDaemons also looks for a local daemon from before links were
+	// followed, under the database path as typed.
+	OlderDaemons bool
 }
 
 // ErrDaemonStartFailed reports that DiscoverRequest.StartWith could not start
@@ -49,9 +53,9 @@ func DiscoverSelected(ctx context.Context, req DiscoverRequest) (ResolvedDaemon,
 	if err != nil {
 		return ResolvedDaemon{}, false, err
 	}
-	var up daemonBringUp = liveDiscovery{scan: liveDaemons, verify: verifyLocalProfileInstance}
+	var up daemonBringUp = liveDiscovery{scan: liveDaemons, verify: verifyLocalProfileInstance, older: req.OlderDaemons}
 	if req.ReadOnly {
-		up = liveDiscovery{scan: liveDaemonsReadOnly}
+		up = liveDiscovery{scan: liveDaemonsReadOnly, older: req.OlderDaemons}
 	}
 	if req.StartWith != "" {
 		up = executableStart{discover: up, executable: req.StartWith, request: req}
@@ -116,10 +120,27 @@ func remoteUnavailableError(ctx context.Context, d ResolvedDaemon, workspaceStar
 type liveDiscovery struct {
 	scan   liveDaemonScanner
 	verify func(context.Context, ResolvedDaemon) error
+	older  bool
 }
 
 func (d liveDiscovery) profile(ctx context.Context, selection DaemonSelection) (ResolvedDaemon, bool, error) {
-	return discoverLocalProfileWithVerifier(ctx, selection, d.scan, d.verify)
+	resolved, ok, err := discoverLocalProfileWithVerifier(ctx, selection, d.scan, d.verify)
+	if err != nil || ok || !d.older {
+		return resolved, ok, err
+	}
+	// A daemon from before links were followed publishes under the typed path.
+	dir := daemonruntime.TypedDataDir(selection.Resolved.LocalProfile.DataDir, selection.Profile.DSN)
+	if dir == "" {
+		return resolved, false, nil
+	}
+	typed := *selection.Resolved.LocalProfile
+	typed.DataDir = dir
+	selection.Resolved.LocalProfile = &typed
+	found, ok, err := discoverLocalProfileWithVerifier(ctx, selection, d.scan, d.verify)
+	if err == nil && !ok {
+		return resolved, false, nil
+	}
+	return found, ok, err
 }
 
 func (d liveDiscovery) local(ctx context.Context, selection DaemonSelection) (ResolvedDaemon, bool, error) {
@@ -128,12 +149,35 @@ func (d liveDiscovery) local(ctx context.Context, selection DaemonSelection) (Re
 		return ResolvedDaemon{}, false, err
 	}
 	found, ok, err := discoverResolved(ctx, namespace.DataDir, d.scan)
+	if err == nil && !ok && d.older {
+		found, ok, err = d.typedPath(ctx, namespace.DataDir)
+	}
 	if err != nil || !ok || selectsCurrentHomeDefault(selection) {
 		return found, ok, err
 	}
 	resolved := selection.Resolved.WithRunning(found.Running())
 	resolved.UnixSocket = found.UnixSocket
 	return resolved, true, nil
+}
+
+// typedPath looks for a default daemon from before links were followed, which
+// publishes under the hash of the database path as typed.
+func (d liveDiscovery) typedPath(ctx context.Context, dataDir string) (ResolvedDaemon, bool, error) {
+	dsn, err := config.KataDSN(ctx)
+	if err != nil {
+		return ResolvedDaemon{}, false, err
+	}
+	dir := daemonruntime.TypedDataDir(dataDir, dsn)
+	if dir == "" {
+		return ResolvedDaemon{}, false, nil
+	}
+	// Listing a missing folder would create it.
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		return ResolvedDaemon{}, false, nil
+	} else if err != nil {
+		return ResolvedDaemon{}, false, err
+	}
+	return discoverResolved(ctx, dir, d.scan)
 }
 
 // executableStart starts a stopped local daemon by running a kata

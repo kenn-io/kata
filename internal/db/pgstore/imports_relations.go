@@ -278,6 +278,13 @@ ORDER BY id FOR UPDATE`, params.ProjectID, params.Source, issue.ID)
 		return nil, importLinkPlan{}, err
 	}
 
+	peerItem := func(target string) (db.ImportItem, bool) {
+		peer := states[target]
+		if peer == nil {
+			return db.ImportItem{}, false
+		}
+		return peer.item, peer.sourceCurrent || peer.sourceNewer
+	}
 	mappedLinks := map[string]int64{}
 	for _, mapping := range sourceMappings {
 		if importLink, keep := desired[mapping.externalID]; keep {
@@ -298,13 +305,7 @@ ORDER BY id FOR UPDATE`, params.ProjectID, params.Source, issue.ID)
 			}
 			continue
 		}
-		if !db.ImportLinkCanPrune(params.Source, state.sourceNewer, item.ExternalID, mapping.externalID, func(target string) (db.ImportItem, bool) {
-			peer := states[target]
-			if peer == nil {
-				return db.ImportItem{}, false
-			}
-			return peer.item, peer.sourceCurrent || peer.sourceNewer
-		}) {
+		if !db.ImportLinkCanPrune(params.Source, state.sourceNewer, item.ExternalID, mapping.externalID, peerItem) {
 			continue
 		}
 		if mapping.linkID.Valid {
@@ -316,6 +317,28 @@ ORDER BY id FOR UPDATE`, params.ProjectID, params.Source, issue.ID)
 				}
 				if err := checkLinkEndpointsProjectAccessTx(ctx, tx, link.FromIssueID, link.ToIssueID); err != nil {
 					return nil, importLinkPlan{}, err
+				}
+				heirID, heirLinkID, kept := db.ImportRelatedLinkHeir(item.ExternalID, mapping.externalID, peerItem)
+				heir := states[heirID]
+				if kept && heir != nil {
+					// The link can go to an issue that has moved away since.
+					kept, err = importLinkMappingMatches(ctx, tx, params, heir.issue, db.ImportLink{Type: "related", TargetExternalID: item.ExternalID}, states, link.ID)
+					if err != nil {
+						return nil, importLinkPlan{}, err
+					}
+				}
+				if kept && heir != nil {
+					if _, err := tx.ExecContext(ctx, `DELETE FROM import_mappings WHERE id=$1`, mapping.id); err != nil {
+						return nil, importLinkPlan{}, fmt.Errorf("hand over source link mapping: %w", mapSQLError(err, nil))
+					}
+					if _, err := upsertImportMappingTx(ctx, tx, db.ImportMappingParams{
+						Source: params.Source, ExternalID: heirLinkID, ObjectType: "link",
+						ProjectID: params.ProjectID, IssueID: &heir.issue.ID, LinkID: &link.ID,
+						SourceUpdatedAt: &heir.item.UpdatedAt,
+					}); err != nil {
+						return nil, importLinkPlan{}, err
+					}
+					continue
 				}
 				if _, err := tx.ExecContext(ctx, `DELETE FROM links WHERE id=$1`, link.ID); err != nil {
 					return nil, importLinkPlan{}, fmt.Errorf("delete source link: %w", mapSQLError(err, nil))

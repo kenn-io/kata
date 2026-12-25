@@ -37,7 +37,6 @@ type beadsIssue struct {
 	Status       string            `json:"status"`
 	Priority     int               `json:"priority"`
 	IssueType    string            `json:"issue_type"`
-	Owner        string            `json:"owner"`
 	Assignee     string            `json:"assignee"`
 	CreatedAt    time.Time         `json:"created_at"`
 	CreatedBy    string            `json:"created_by"`
@@ -482,13 +481,6 @@ func buildBeadsImportRequest(r io.Reader, comments map[string][]beadsComment, ac
 			labels = importlabels.AppendNormalized(labels, seenLabels, label)
 		}
 
-		var owner *string
-		for _, candidate := range []string{b.Owner, b.Assignee} {
-			if trimmed := strings.TrimSpace(candidate); trimmed != "" {
-				owner = &trimmed
-				break
-			}
-		}
 		author := strings.TrimSpace(b.CreatedBy)
 		if author == "" {
 			author = actor
@@ -518,7 +510,7 @@ func buildBeadsImportRequest(r io.Reader, comments map[string][]beadsComment, ac
 			Title:        b.Title,
 			Body:         strings.TrimRight(b.Description, "\n") + beadsFooter(b, commentCount),
 			Author:       author,
-			Owner:        owner,
+			Owner:        cli.OptionalString(strings.TrimSpace(b.Assignee)),
 			Priority:     mapBeadsPriority(b.Priority),
 			Status:       status,
 			ClosedReason: closedReason,

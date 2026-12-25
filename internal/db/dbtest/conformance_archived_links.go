@@ -17,11 +17,11 @@ import (
 func checkArchivedLinkTargets(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
-	subject, err := createIssueFixture(ctx, store, "archived-link-subject", "subject", "link-author", nil)
+	subject, err := CreateIssueFixture(ctx, store, "archived-link-subject", "subject", "link-author", nil)
 	if err != nil {
 		return err
 	}
-	peer, err := createIssueFixture(ctx, store, "archived-link-peer", "future parent", "link-author", nil)
+	peer, err := CreateIssueFixture(ctx, store, "archived-link-peer", "future parent", "link-author", nil)
 	if err != nil {
 		return err
 	}

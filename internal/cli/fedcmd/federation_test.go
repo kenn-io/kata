@@ -2044,7 +2044,7 @@ func TestFederationJoinCLIAdoptExistingOutput(t *testing.T) {
 		"--adopt-existing")
 
 	assert.Contains(t, out, "adopted existing project fedlab into federation")
-	assert.Contains(t, out, "queued 1 issue snapshots for hub push; pre-adoption local event history was removed")
+	assert.Contains(t, out, "queued 1 issue snapshots for hub push; closing records were kept; other local history from before the join was removed")
 	assert.Contains(t, out, "future edits remain local-first; acquire leases only for exclusive coordination")
 	assert.NotContains(t, out, "require hub leases before edits")
 }
@@ -3628,7 +3628,7 @@ func TestFederationEnrollCLISignedJoinBindsSpoke(t *testing.T) {
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("shell command requires a POSIX shell")
 	}
-	binary := realdaemon.KataTestBinary(t)
+	binary := realdaemon.Program(t, "kata")
 	t.Setenv("KATA_AUTH_TOKEN", "admin-token")
 	t.Setenv("TEST_HUB_TOKEN", "admin-token")
 	var hubServer *httpd.Server

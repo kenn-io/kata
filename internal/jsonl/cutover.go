@@ -77,7 +77,7 @@ func withCutoverLocks(ctx context.Context, paths []string, fn func() error) erro
 		return fmt.Errorf("lock SQLite cutover: %w", err)
 	}
 	if !locked {
-		return fmt.Errorf("%w: another process holds %s; wait for migration and inspect kata daemon logs", ErrCutoverInProgress, lock.Path())
+		return fmt.Errorf("%w: another process holds %s; wait for the migration to finish, then retry", ErrCutoverInProgress, lock.Path())
 	}
 	return withCutoverLocks(ctx, paths[1:], fn)
 }
