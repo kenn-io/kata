@@ -3947,6 +3947,10 @@ components:
         has_sync_error:
           description: True when a sync error was recorded and omit_errors removed its text.
           type: boolean
+        history_starts_at:
+          description: When this spoke's copy of the project's history starts. The hub may have older history. Omitted for hubs, relay spokes, and spokes that have not pulled the project yet.
+          format: date-time
+          type: string
         hub_project_id:
           format: int64
           type: integer

@@ -82,6 +82,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
   is stopped. `kata daemon status`, `locate`, `diagnose`, and `kata health` now
   say to start its socket and service units. They used to suggest `kata daemon start`
   or `kata daemon recover`, which can't start the daemon in that setup.
+- See why a second computer shows the same issues but is missing older changes.
+  For each project pulled directly from a hub, `kata federation status` now
+  prints the date its local history starts, so you know when to look on the hub
+  instead. `--json` and `--agent` include it as `history_starts_at`. See
+  [Federation](operations/federation.md#operator-commands).
 - Sync one project with different providers, such as GitHub and Notion, at the
   same time. A project can have one source for each provider, and that source
   stays fixed. Schema 71 rebuilds SQLite's issue sync bindings in

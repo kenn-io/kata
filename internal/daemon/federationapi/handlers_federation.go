@@ -1696,6 +1696,19 @@ func federationProjectStatus(
 		lastError = &formatted
 		lastHubErrors = federationStatusHubErrors(*syncStatus.LastError)
 	}
+	var historyStartsAt *time.Time
+	if binding.IsDirectSpoke() {
+		// A later baseline doesn't replace history the spoke still holds.
+		events, err := store.EventsAfter(ctx, db.EventsAfterParams{
+			ProjectID: project.ID, Types: []string{"project.federation_enabled"}, Limit: 1,
+		})
+		if err != nil {
+			return api.FederationProjectStatus{}, httpd.InternalAPIError(err)
+		}
+		if len(events) > 0 {
+			historyStartsAt = &events[0].CreatedAt
+		}
+	}
 	return api.FederationProjectStatus{
 		ProjectID:     project.ID,
 		ProjectUID:    project.UID,
@@ -1728,6 +1741,7 @@ func federationProjectStatus(
 		UnresolvedViolationCount:    unresolvedViolationCount,
 		RecentViolationCount:        int64(len(recentViolations)),
 		RecentViolations:            federationViolationSummaries(recentViolations),
+		HistoryStartsAt:             historyStartsAt,
 		LastSyncAt:                  binding.LastSyncAt,
 		LastSuccessfulSyncAt: latestTime(binding.LastSyncAt,
 			syncStatus.LastPullSuccessAt, syncStatus.LastPushSuccessAt),
