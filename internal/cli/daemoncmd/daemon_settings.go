@@ -38,6 +38,8 @@ type daemonSettings struct {
 	// startHelper runs a kata command that outlives this daemon's restart; nil
 	// when the daemon can't restart itself.
 	startHelper func(exited func(err error, output string), args ...string) error
+	// dataDir holds the daemon.log a failed restart names.
+	dataDir string
 	// generation names the daemon process that asked to connect, so a restart
 	// leaves other daemons in the home alone.
 	generation        string
@@ -174,7 +176,7 @@ func (s *daemonSettings) switchTokenIdentity(ctx context.Context, next config.Da
 	}
 	if err := s.restart(ctx); err != nil {
 		slog.Warn("switch to per-person tokens failed", "err", err)
-		return settingsValidationError("require_token_identity", "Kata can't restart with per-person tokens, so nothing changed. The server log has the reason.")
+		return settingsValidationError("require_token_identity", "Kata can't restart with per-person tokens, so nothing changed: "+webRestartFailure(s.dataDir, err))
 	}
 	return nil
 }

@@ -705,7 +705,10 @@ func autoStartWithMigration(ctx context.Context, dataDir string, ownerLocks, env
 	if err != nil && errors.Is(err, ErrLocalDaemonUnreachable) && unreachable != nil {
 		return RunningDaemon{}, unreachable
 	}
-	if err != nil && childExited.Load() {
+	if err != nil {
+		if !childExited.Load() {
+			logStart = -1
+		}
 		err = WithDaemonLog(err, dataDir, logStart)
 	}
 	return running, err
@@ -754,13 +757,20 @@ func DaemonLogWriter(dataDir string) *os.File {
 	return daemonLogWriter(dataDir)
 }
 
-// WithDaemonLog adds what a failed daemon wrote to daemon.log after byte offset
+// WithDaemonLog names dataDir's daemon.log, if there is one, on a failed or
+// unfinished start and adds what the daemon wrote there after byte offset
 // start, so output from earlier runs is left out. The last line, normally the
 // daemon's own error, joins err's first line because agent output shows only
-// that. A negative start means the daemon could not write to the log.
+// that. A negative start adds no output: the daemon could not write to the log
+// or has not exited.
 func WithDaemonLog(err error, dataDir string, start int64) error {
-	body, readErr := os.ReadFile(filepath.Join(dataDir, "daemon.log")) //nolint:gosec // G304: dataDir is the daemon namespace, filename is fixed.
-	if readErr != nil || start < 0 || start > int64(len(body)) {
+	path := filepath.Join(dataDir, "daemon.log")
+	body, readErr := os.ReadFile(path) //nolint:gosec // G304: dataDir is the daemon namespace, filename is fixed.
+	if readErr != nil {
+		return err
+	}
+	err = fmt.Errorf("%w; inspect %s", err, path)
+	if start < 0 || start > int64(len(body)) {
 		return err
 	}
 	body = body[start:]

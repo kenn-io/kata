@@ -584,6 +584,19 @@ func TestAutoStartUsesKitDetachedStarter(t *testing.T) {
 	}
 }
 
+func TestWithDaemonLogNamesTheLog(t *testing.T) {
+	failed := errors.New("start failed")
+	dataDir := t.TempDir()
+	assert.Equal(t, "start failed", WithDaemonLog(failed, dataDir, -1).Error(), "no log to name")
+
+	path := filepath.Join(dataDir, "daemon.log")
+	require.NoError(t, os.WriteFile(path, []byte("kata: earlier\nkata: reason\n"), 0o600))
+	assert.Equal(t, "start failed; inspect "+path, WithDaemonLog(failed, dataDir, -1).Error())
+	got := WithDaemonLog(failed, dataDir, int64(len("kata: earlier\n")))
+	assert.Equal(t, "start failed; inspect "+path+": reason", got.Error())
+	assert.ErrorIs(t, got, failed)
+}
+
 func TestAutoStartReportsRestrictedStateDirectoryBeforeSpawn(t *testing.T) {
 	dataDir := setupKataEnv(t)
 	originalCheckState := checkDaemonStateForEnsure

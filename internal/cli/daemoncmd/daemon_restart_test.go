@@ -294,6 +294,20 @@ func TestDaemonRestartExec_ReportsExecFailureToWaitingCaller(t *testing.T) {
 	})
 }
 
+// Callers append the daemon log's path to this error, so the check's trailing
+// newline must not reach it.
+func TestValidateDaemonReplacementTrimsCheckOutput(t *testing.T) {
+	previous := runReplacementCheck
+	t.Cleanup(func() { runReplacementCheck = previous })
+	runReplacementCheck = func(context.Context, string, []string) ([]byte, error) {
+		return []byte("kata: storage is read-only\n"), errors.New("exit status 1")
+	}
+
+	err := validateDaemonReplacement(t.Context(), "kata", nil)
+
+	require.EqualError(t, err, "check replacement startup: exit status 1: kata: storage is read-only")
+}
+
 func TestDaemonRestartAccept_WaitsForSlowReplacementCheck(t *testing.T) {
 	previous := runReplacementCheck
 	t.Cleanup(func() { runReplacementCheck = previous })

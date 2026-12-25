@@ -1,6 +1,7 @@
 package daemoncmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -228,7 +229,7 @@ func validateDaemonReplacement(ctx context.Context, executable string, flags []s
 	ctx, cancel := context.WithTimeout(ctx, daemonReplacementCheckTimeout)
 	defer cancel()
 	if output, err := runReplacementCheck(ctx, executable, daemonArgs(append(flags, "--check-startup")...)); err != nil {
-		return fmt.Errorf("check replacement startup: %w: %s", err, output)
+		return fmt.Errorf("check replacement startup: %w: %s", err, bytes.TrimSpace(output))
 	}
 	return nil
 }
@@ -305,6 +306,23 @@ func reportRestartFailure(reply string, err error) error {
 		}
 	}
 	return err
+}
+
+// webRestartFailure is what the web UI shows when a restart it asked for fails:
+// the daemon's own error from report, without earlier output or a following
+// hint, and the log to read.
+func webRestartFailure(dataDir string, report error) string {
+	lines := strings.Split(strings.TrimSpace(report.Error()), "\n")
+	for len(lines) > 1 && strings.HasPrefix(lines[len(lines)-1], "hint: ") {
+		lines = lines[:len(lines)-1]
+	}
+	reason := strings.TrimPrefix(lines[len(lines)-1], "kata: ")
+	if at := strings.LastIndex(reason, ": kata: "); at >= 0 {
+		reason = reason[at+len(": kata: "):]
+	}
+	// A restart helper has already named the log.
+	reason = strings.TrimSuffix(reason, "; inspect "+filepath.Join(dataDir, "daemon.log"))
+	return client.WithDaemonLog(errors.New(reason), dataDir, -1).Error()
 }
 
 // restartGeneration identifies one daemon process start; Unix keeps the PID

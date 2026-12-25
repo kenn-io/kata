@@ -369,6 +369,8 @@ func TestAutoStartProfileIgnoresDefaultHomeCutover(t *testing.T) {
 			"KATA_DSN=" + filepath.Join(profileHome, "kata.db"),
 		})
 		require.ErrorIs(t, err, ErrLocalDaemonUnreachable)
+		require.ErrorContains(t, err, "inspect "+filepath.Join(profileHome, "daemon.log"))
+		require.NotContains(t, err.Error(), "kata daemon logs")
 		require.Equal(t, daemonStartupWait, time.Since(started))
 	})
 }
