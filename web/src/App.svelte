@@ -420,7 +420,7 @@
   const scheduler = new RefreshScheduler({
     refresh: () => invalidations.refresh(),
     openEvents: () => {
-      if (!document.hidden && authority?.snapshot) stream.start(authority.cursor)
+      if (authority?.snapshot) stream.start(authority.cursor)
     },
     closeEvents: () => stream.stop(),
     wallClockSensitive: () =>

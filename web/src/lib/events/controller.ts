@@ -265,7 +265,7 @@ export class RefreshScheduler {
     this.#updates = updates
     this.#lastTimeZone = this.#timeZone()
     if (updates === 'sse') {
-      this.#openEvents()
+      if (this.#visible) this.#openEvents()
       this.#scheduleWallClock()
     } else this.#schedulePoll()
     this.#scheduleMidnight()

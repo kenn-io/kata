@@ -271,6 +271,13 @@ describe('snapshot refresh scheduling', () => {
     scheduler.visibilityChanged(true)
     expect(openEvents).toHaveBeenCalledTimes(2)
     expect(closeEvents).toHaveBeenCalledOnce()
+
+    // A tab that loads hidden waits until it is shown.
+    scheduler.visibilityChanged(false)
+    scheduler.start('sse')
+    expect(openEvents).toHaveBeenCalledTimes(2)
+    scheduler.visibilityChanged(true)
+    expect(openEvents).toHaveBeenCalledTimes(3)
     scheduler.stop()
   })
 
