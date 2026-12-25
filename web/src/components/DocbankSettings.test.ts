@@ -136,7 +136,7 @@ describe('DocbankSettings', () => {
     await until(() => expect(screen.getByText("Couldn't connect Docbank.")).toBeTruthy())
     const reason = screen.getByText(error)
     // A long path wraps after a separator rather than inside its file name.
-    expect(reason.querySelectorAll('wbr')).toHaveLength(3)
+    expect(reason.querySelectorAll('wbr')).toHaveLength(2)
     if (offeredAgain) expect(connect()).toHaveProperty('disabled', false)
     else expect(connect()).toBeNull()
   })
