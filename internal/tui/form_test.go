@@ -870,3 +870,60 @@ func TestCommitNewIssueForm_StackedViewDetail_UsesDetailScopePID(t *testing.T) {
 		t.Fatalf("URL path = %q, want /api/v1/projects/42/issues", *gotPath)
 	}
 }
+
+// TestForm_LongTextIsNeverSavedShortened: the textarea drops every line past
+// its limit without an error, so the form has to notice for it.
+func TestForm_LongTextIsNeverSavedShortened(t *testing.T) {
+	full := strings.Repeat("a\n", 9_999) + "end" // the most lines the textarea holds
+	long := "a\n" + full
+	save := func(t *testing.T, m Model) []string {
+		t.Helper()
+		api := &undoTestAPI{}
+		m.api = api
+		_, cmd := m.Update(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
+		require.NotNil(t, cmd)
+		cmd()
+		return api.writes
+	}
+	open := func(body string) Model {
+		m := formFixture()
+		m.detail.issue.Body = body
+		return m.openBodyEditForm()
+	}
+	typeX := tea.KeyPressMsg{Code: 'x', Text: "x"}
+
+	t.Run("text that fits is edited in place", func(t *testing.T) {
+		m, _ := updateModel(open(full), typeX)
+		require.Equal(t, []string{"body " + full + "x"}, save(t, m))
+	})
+	t.Run("opened", func(t *testing.T) {
+		m, _ := updateModel(open(long), typeX)
+		m, _ = updateModel(m, tea.PasteMsg{Content: "x"})
+		require.Contains(t, renderFormStatus(m.input), longTextMessage)
+		require.Equal(t, []string{"body " + long}, save(t, m))
+
+		// A bare CR starts a new line in the textarea too.
+		carriageReturns := strings.ReplaceAll(long, "\n", "\r")
+		require.Equal(t, []string{"body " + carriageReturns}, save(t, open(carriageReturns)))
+	})
+	t.Run("returned from the external editor", func(t *testing.T) {
+		m := open("short")
+		m, _ = updateModel(m, editorReturnedMsg{formGen: m.input.formGen, content: long})
+		require.Contains(t, renderFormStatus(m.input), longTextMessage)
+		require.Equal(t, []string{"body " + long}, save(t, m))
+
+		m, _ = updateModel(m, editorReturnedMsg{formGen: m.input.formGen, content: "short"})
+		m, _ = updateModel(m, typeX)
+		require.Empty(t, renderFormStatus(m.input))
+		require.Equal(t, []string{"body shortx"}, save(t, m))
+	})
+	t.Run("pasted", func(t *testing.T) {
+		m, _ := updateModel(open("draft"), tea.PasteMsg{Content: strings.ReplaceAll(long, "\n", "\r\n")})
+		require.Contains(t, renderFormStatus(m.input), longPasteMessage)
+		require.Equal(t, []string{"body draft"}, save(t, m))
+
+		m, _ = updateModel(m, tea.PasteMsg{Content: "\n" + strings.TrimPrefix(full, "a\n")})
+		require.Empty(t, renderFormStatus(m.input))
+		require.Equal(t, []string{"body draft\n" + strings.TrimPrefix(full, "a\n")}, save(t, m))
+	})
+}

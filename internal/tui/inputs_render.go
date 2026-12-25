@@ -258,11 +258,15 @@ func renderSingleFieldForm(s inputState, innerW, innerH int) string {
 	if f == nil {
 		return ""
 	}
-	f.area.SetWidth(innerW - 2)
-	f.area.SetHeight(innerH - 2 /* title + footer */)
-	body := f.area.View()
 	footer := renderFormFooter(s, innerW, true /* allowEditor */)
 	statusLine := renderFormStatus(s)
+	rows := innerH - 2 // title + footer
+	if statusLine != "" {
+		rows--
+	}
+	f.area.SetWidth(innerW - 2)
+	f.area.SetHeight(rows)
+	body := f.area.View()
 	parts := []string{
 		titleStyle.Render(s.title),
 		body,
@@ -367,9 +371,13 @@ func renderFormFooterHint(s inputState, innerW int, hint string) string {
 }
 
 // renderFormStatus surfaces in-form errors (editor cancel / error,
-// empty-comment block on commit). Empty when no status to show.
+// empty-comment block on commit), or why the focused text can't be edited
+// here. Empty when no status to show.
 func renderFormStatus(s inputState) string {
 	if s.err == "" {
+		if f := s.activeField(); f != nil && f.long != "" {
+			return errorStyle.Render(longTextMessage)
+		}
 		return ""
 	}
 	return errorStyle.Render(s.err)
@@ -388,7 +396,11 @@ func renderTinyFormFallback(s inputState, width int) string {
 	if f.kind == fieldMultiLine {
 		shown = f.area.Value() // value restores raw tabs and CRs.
 	}
-	return strings.Join(termtext.Wrap(sanitizeForLine(s.title), max(width, 1)), "\n") + "\n" + strings.Join(termtext.Wrap(shown, max(width, 1)), "\n")
+	status := renderFormStatus(s)
+	if status != "" {
+		status += "\n"
+	}
+	return strings.Join(termtext.Wrap(sanitizeForLine(s.title), max(width, 1)), "\n") + "\n" + status + strings.Join(termtext.Wrap(shown, max(width, 1)), "\n")
 }
 
 // formInnerWidth picks the centered form's interior width. ~70% of
