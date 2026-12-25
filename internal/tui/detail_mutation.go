@@ -204,7 +204,11 @@ func mutationSuccessText(m mutationDoneMsg, iss *Issue) string {
 		ref = m.resp.Issue.ShortID
 	}
 	if tpl, ok := successTemplates[m.kind]; ok && (m.resp == nil || m.resp.Changed || !strings.HasPrefix(m.kind, "recurrence.")) {
-		return fmt.Sprintf(tpl.success, ref)
+		text := fmt.Sprintf(tpl.success, ref)
+		if m.resp != nil && m.resp.MutualBlocker != "" {
+			text += fmt.Sprintf("; it and %s block each other, so neither can be ready", m.resp.MutualBlocker)
+		}
+		return text
 	}
 	return ""
 }

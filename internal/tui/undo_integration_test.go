@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -464,11 +465,7 @@ func TestModelRealDaemonUndoParentSwapDropsUnavailableParent(t *testing.T) {
 			require.NoError(t, err)
 			parents, err := env.DB.CreateProject(ctx, "parent-project")
 			require.NoError(t, err)
-			create := func(projectID int64, title string) db.Issue {
-				issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projectID, Title: title, Author: "alice"})
-				require.NoError(t, err)
-				return issue
-			}
+			create := issueCreator(t, env)
 			first := create(parents.ID, "First")
 			second, child, unrelated := create(project.ID, "Second"), create(project.ID, "Child"), create(project.ID, "Unrelated")
 			base := NewClient(env.URL, env.HTTP)
@@ -931,8 +928,8 @@ func TestModelRealDaemonLinkUndoRebasesPeerHistory(t *testing.T) {
 	require.Equal(t, p1, *gotB.Priority)
 }
 
-// "add blocker" records the typed issue as blocking the open one, and undo
-// removes that link.
+// "add blocker" records the typed issue as blocking the open one, warns when
+// the two then block each other, and undo removes that link.
 func TestModelRealDaemonAddBlockerAndUndo(t *testing.T) {
 	ctx := t.Context()
 	env := testenv.New(t)
@@ -940,11 +937,7 @@ func TestModelRealDaemonAddBlockerAndUndo(t *testing.T) {
 	require.NoError(t, err)
 	other, err := env.DB.CreateProject(ctx, "other-project")
 	require.NoError(t, err)
-	create := func(projectID int64, title string) db.Issue {
-		issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projectID, Title: title, Author: "alice"})
-		require.NoError(t, err)
-		return issue
-	}
+	create := issueCreator(t, env)
 	local := create(project.ID, "Fix the failing test")
 	foreign := create(other.ID, "Fix the shared library")
 	base := NewClient(env.URL, env.HTTP)
@@ -953,12 +946,21 @@ func TestModelRealDaemonAddBlockerAndUndo(t *testing.T) {
 	for name, tc := range map[string]struct {
 		typed   string
 		blocker db.Issue
+		reverse bool
 	}{
-		"same project":  {"#" + local.ShortID, local},
-		"other project": {"other-project#" + foreign.ShortID, foreign},
+		"same project":    {typed: "#" + local.ShortID, blocker: local},
+		"other project":   {typed: "other-project#" + foreign.ShortID, blocker: foreign},
+		"ULID":            {typed: foreign.UID, blocker: foreign},
+		"already blocked": {typed: local.ShortID, blocker: local, reverse: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			open := create(project.ID, "Deploy the release")
+			want := 1
+			if tc.reverse {
+				want = 2
+				_, err := base.AddLink(ctx, project.ID, open.UID, LinkBody{Type: "blocks", ToRef: tc.blocker.UID}, "alice")
+				require.NoError(t, err)
+			}
 			detail, err := base.GetIssueDetail(ctx, project.ID, open.UID)
 			require.NoError(t, err)
 			m := initialModel(Options{})
@@ -971,18 +973,23 @@ func TestModelRealDaemonAddBlockerAndUndo(t *testing.T) {
 			updated, _ := m.Update(cmd())
 			m = updated.(Model)
 			require.NoError(t, m.detail.err)
+			status := "linked #" + open.ShortID
+			if tc.reverse {
+				status += "; it and #" + local.ShortID + " block each other, so neither can be ready"
+			}
+			require.Equal(t, status, m.detail.status)
 			links, err := base.ListLinks(ctx, project.ID, open.UID)
 			require.NoError(t, err)
-			require.Len(t, links, 1)
-			require.Equal(t, "blocks", links[0].Type)
-			require.Equal(t, tc.blocker.UID, links[0].From.UID)
-			require.Equal(t, open.UID, links[0].To.UID)
+			require.Len(t, links, want)
+			require.True(t, slices.ContainsFunc(links, func(l LinkEntry) bool {
+				return l.Type == "blocks" && l.From.UID == tc.blocker.UID && l.To.UID == open.UID
+			}))
 
 			m = runUndoKey(t, m)
 			require.Contains(t, m.toast.text, "undid link.add")
 			links, err = base.ListLinks(ctx, project.ID, open.UID)
 			require.NoError(t, err)
-			require.Empty(t, links)
+			require.Len(t, links, want-1)
 		})
 	}
 }
@@ -1077,4 +1084,14 @@ func TestModelRealDaemonUndoParentSwapDropsParentNowBelow(t *testing.T) {
 	require.Contains(t, m.toast.text, "previous parent is now below this issue")
 	m = runUndoKey(t, m)
 	require.Contains(t, m.toast.text, "undid priority.set")
+}
+
+// issueCreator returns a factory for alice's issues in any project of env.
+func issueCreator(t *testing.T, env *testenv.Env) func(projectID int64, title string) db.Issue {
+	t.Helper()
+	return func(projectID int64, title string) db.Issue {
+		issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: projectID, Title: title, Author: "alice"})
+		require.NoError(t, err)
+		return issue
+	}
 }
