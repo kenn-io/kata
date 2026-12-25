@@ -32,6 +32,11 @@ const RuntimeSocketActivationKey = "socket_activation"
 // AutoStartMarkerEnv. Records without it have an unknown startup origin.
 const RuntimeAutoStartKey = "autostart"
 
+// RuntimeTypedPathKey marks the copy of a record that a daemon writes for apps
+// that look under the database path as typed. That path can be repointed at
+// another database, so clients that follow links skip marked records.
+const RuntimeTypedPathKey = "typed_path_copy"
+
 // RuntimeProcessAlive reports whether a runtime record still identifies a local
 // process that created it. For legacy records without an identity, a process
 // created after the record was published proves that the PID has been reused.

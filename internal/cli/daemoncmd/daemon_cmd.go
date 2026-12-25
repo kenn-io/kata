@@ -2283,8 +2283,8 @@ func runDaemonProcess(
 	return serveErr
 }
 
-// writeTypedPathRecord writes rec to dir without its web keys. An app that
-// reads every runtime folder would count two records with a web address as two
+// writeTypedPathRecord writes rec to dir, marked as a copy and without its web
+// keys. An app that reads every runtime folder would count two records with a web address as two
 // running daemons.
 func writeTypedPathRecord(dir string, rec kitdaemon.RuntimeRecord, web map[string]string) (string, error) {
 	rec.Metadata = maps.Clone(rec.Metadata)
@@ -2292,6 +2292,7 @@ func writeTypedPathRecord(dir string, rec kitdaemon.RuntimeRecord, web map[strin
 		_, ok := web[key]
 		return ok
 	})
+	rec.Metadata[daemonruntime.RuntimeTypedPathKey] = "1"
 	return (kitdaemon.RuntimeStore{Dir: dir}).Write(rec)
 }
 

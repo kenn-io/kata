@@ -203,7 +203,7 @@ func liveDaemonsUsing(ctx context.Context, dataDir string, readRecords runtimeRe
 			return
 		}
 		for _, r := range recs {
-			if !daemonruntime.RuntimeRecordWorthProbing(r) {
+			if r.Metadata[daemonruntime.RuntimeTypedPathKey] == "1" || !daemonruntime.RuntimeRecordWorthProbing(r) {
 				continue
 			}
 			ep := r.Endpoint()

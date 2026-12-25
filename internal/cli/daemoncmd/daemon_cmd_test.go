@@ -1162,6 +1162,8 @@ func TestDaemonStart_LinkedHomePublishesRecordUnderTypedPathHash(t *testing.T) {
 		assert.Equal(t, main[0].Address, typed[0].Address)
 		assert.NotEmpty(t, main[0].Metadata["web_origin"])
 		assert.NotContains(t, typed[0].Metadata, "web_origin")
+		assert.Equal(t, "1", typed[0].Metadata[daemonruntime.RuntimeTypedPathKey])
+		assert.NotContains(t, main[0].Metadata, daemonruntime.RuntimeTypedPathKey)
 	})
 
 	assert.NoFileExists(t, mainPath)

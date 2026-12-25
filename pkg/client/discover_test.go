@@ -426,3 +426,23 @@ func TestDiscoverLinkedHomeWithoutDaemonCreatesNoTypedPathFolder(t *testing.T) {
 	require.ErrorIs(t, err, client.ErrDaemonUnavailable)
 	assert.NoDirExists(t, typed.DataDir)
 }
+
+// A link in KATA_DB can be repointed while a daemon still serves the database it
+// used to reach.
+func TestDiscoverSkipsTypedPathCopyOfAnotherDatabase(t *testing.T) {
+	home := isolateKataHome(t)
+	link := linkedDir(t, t.TempDir())
+	t.Setenv("KATA_HOME", home)
+	t.Setenv("KATA_DB", filepath.Join(link, "kata.db"))
+	server := katatest.New(t, katatest.WithUnixSocket())
+	namespace, err := daemonruntime.NewNamespace()
+	require.NoError(t, err)
+	publishRuntime(t, typedPathNamespace(t, namespace, link), server.Endpoint,
+		map[string]string{daemonruntime.RuntimeTypedPathKey: "1"})
+	require.NoError(t, os.Remove(link))
+	require.NoError(t, os.Symlink(t.TempDir(), link))
+
+	_, err = client.Discover(t.Context(), client.DiscoverOptions{})
+
+	require.ErrorIs(t, err, client.ErrDaemonUnavailable)
+}
