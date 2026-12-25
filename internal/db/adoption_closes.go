@@ -45,6 +45,15 @@ func ReplaceRetainedClose(ctx context.Context, tx Transaction, event RemoteEvent
 	return err
 }
 
+// IsRetainedCloseEcho reports whether the hub sent the live copy of a close
+// this computer kept as history when it joined.
+func IsRetainedCloseEcho(existing Event, remote RemoteEvent) bool {
+	return IsImportedClose(existing.Type, existing.HLCPhysicalMS) && remote.Type == existing.Type &&
+		remote.HLCPhysicalMS/1000 == existing.HLCPhysicalMS && remote.HLCCounter == existing.HLCCounter &&
+		remote.OriginInstanceUID == existing.OriginInstanceUID && remote.Actor == existing.Actor &&
+		stringPointersEqual(existing.IssueUID, remote.IssueUID)
+}
+
 // AdoptionCloseFeatures reports the hub feature needed to preserve existing closes.
 func AdoptionCloseFeatures(ctx context.Context, tx Transaction, projectID int64) (string, error) {
 	var found bool

@@ -969,15 +969,16 @@ func (d *Store) reconcileLocalFederationEcho(ctx context.Context, projectID int6
 	if err != nil {
 		return false, err
 	}
-	if !matches {
+	if !matches && !db.IsRetainedCloseEcho(existing, ev) {
 		return true, fmt.Errorf("%w: event %s", db.ErrRemoteEventConflict, ev.EventUID)
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE events
 		   SET payload = ?,
-		       content_hash = ?
+		       content_hash = ?,
+		       hlc_physical_ms = ?
 		 WHERE id = ?`,
-		string(payload), ev.ContentHash, id); err != nil {
+		string(payload), ev.ContentHash, ev.HLCPhysicalMS, id); err != nil {
 		return false, fmt.Errorf("canonicalize local federation echo %s: %w", ev.EventUID, err)
 	}
 	if err := tx.Commit(); err != nil {

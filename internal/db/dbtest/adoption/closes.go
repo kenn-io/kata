@@ -273,10 +273,26 @@ func SyncedClose(t *testing.T, source db.Storage, push Push, portable func(db.Ev
 	require.NoError(t, err)
 	var batch []db.RemoteEvent
 	for _, event := range feed {
-		batch = append(batch, portable(event))
+		remote := portable(event)
+		// Sync checks this computer's own events before it inserts the rest.
+		if remote.OriginInstanceUID == source.InstanceUID() {
+			found, err := source.ReconcileLocalFederationEcho(ctx, project.ID, remote)
+			require.NoError(t, err)
+			if event.UID == closeEvent.UID {
+				require.True(t, found)
+			}
+			if found {
+				continue
+			}
+		}
+		batch = append(batch, remote)
 	}
 	_, err = source.InsertRemoteEvents(ctx, project.ID, batch)
 	require.NoError(t, err)
+	stored, err := source.EventsByUIDs(ctx, project.ID, []string{closeEvent.UID})
+	require.NoError(t, err)
+	require.Len(t, stored, 1)
+	require.Equal(t, closeEvent.HLCPhysicalMS, stored[0].HLCPhysicalMS)
 	require.NoError(t, source.MaterializeFederatedProject(ctx, project.ID))
 	got, err := source.IssueByUID(ctx, later.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)

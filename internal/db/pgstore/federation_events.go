@@ -253,11 +253,11 @@ func (s *Store) ReconcileLocalFederationEcho(
 		if err != nil {
 			return err
 		}
-		if !matches {
+		if !matches && !db.IsRetainedCloseEcho(existing, remote) {
 			return fmt.Errorf("%w: event %s", db.ErrRemoteEventConflict, remote.EventUID)
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE events SET payload=$1,content_hash=$2 WHERE id=$3`,
-			string(payload), remote.ContentHash, existing.ID)
+		_, err = tx.ExecContext(ctx, `UPDATE events SET payload=$1,content_hash=$2,hlc_physical_ms=$3 WHERE id=$4`,
+			string(payload), remote.ContentHash, remote.HLCPhysicalMS, existing.ID)
 		return mapSQLError(err, nil)
 	})
 	return found, err
