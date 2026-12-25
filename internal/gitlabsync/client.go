@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/kit/textcut"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/issuesync"
@@ -338,7 +340,7 @@ func errorDetail(raw []byte, redact func(string) string) string {
 	}
 	detail = strings.Join(strings.Fields(redact(detail)), " ")
 	if len(detail) > maxErrorDetailBytes {
-		detail = detail[:maxErrorDetailBytes] + "…"
+		detail = textcut.PrefixBytes(detail, maxErrorDetailBytes) + "…"
 	}
 	return detail
 }
