@@ -1283,3 +1283,22 @@ func TestDaemonStatusCurrentHomeOlderSchemaSaysRestart(t *testing.T) {
 	require.ErrorContains(t, err, "stop the systemd socket and service units")
 	assert.NotContains(t, err.Error(), "kata daemon restart")
 }
+
+func TestDaemonStatusOlderSchemaBehindLinkSaysCopyKeys(t *testing.T) {
+	home := clitest.DeploymentHome(t)
+	t.Chdir(t.TempDir())
+	target := filepath.Join(t.TempDir(), "kata.db")
+	setSQLiteSchemaVersion(t, target, db.CurrentSchemaVersion()-1)
+	if err := os.Symlink(target, filepath.Join(home, "kata.db")); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+	runtimeDir := filepath.Join(home, "runtime")
+	want := "; before that, if the old daemon kept mcp-events.key or federation-root.key in another folder under " + runtimeDir +
+		", copy them to " + filepath.Join(runtimeDir, config.DBHash(target)) + ", creating it if needed and keeping it and the keys readable only by you"
+	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status")
+	require.ErrorContains(t, err, "run kata daemon restart with this binary"+want)
+
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = 'systemd'\n"), 0600))
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status")
+	require.ErrorContains(t, err, "start both units again"+want)
+}
