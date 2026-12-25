@@ -532,7 +532,7 @@ func alreadyClosedHint(cmd *cobra.Command, raw, message string, hasEvidence bool
 			command = commands.PowerShell
 		}
 		// An earlier close whose reply was lost may have saved it.
-		text += fmt.Sprintf(". If the issue doesn't already show the message, add it with `%s`", command)
+		text += fmt.Sprintf(". Unless an earlier close saved the message, add it with `%s`", command)
 	}
 	return cli.Hint{Code: "already_closed", Message: text}, nil
 }
