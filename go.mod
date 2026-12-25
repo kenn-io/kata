@@ -45,7 +45,7 @@ require (
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.42.0
 	github.com/yaronf/httpsign v0.6.2
 	github.com/yuin/goldmark v1.8.6
-	go.kenn.io/kit v0.72.1-0.20261224060207-bd8f686e5acf
+	go.kenn.io/kit v0.72.1-0.20261224235431-666f4b212175
 	golang.org/x/mod v0.43.0
 	golang.org/x/net v0.64.0
 	golang.org/x/sync v0.25.0
@@ -87,7 +87,6 @@ require (
 	github.com/containerd/log v0.1.0 // indirect
 	github.com/containerd/platforms v0.2.1 // indirect
 	github.com/cpuguy83/dockercfg v0.3.2 // indirect
-	github.com/creachadair/tomledit v0.0.29 // indirect
 	github.com/davidmz/go-pageant v1.0.2 // indirect
 	github.com/distribution/reference v0.6.0 // indirect
 	github.com/dlclark/regexp2 v1.11.5 // indirect

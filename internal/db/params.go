@@ -265,27 +265,41 @@ type EditIssueParams struct {
 // ClaimOwnerParams describes one atomic ownership claim. TTL zero preserves
 // the existing permanent-claim behavior. Now zero uses the store clock.
 type ClaimOwnerParams struct {
-	IssueID   int64
-	Actor     string
-	Force     bool
-	IfUnowned bool
-	TTL       time.Duration
-	Now       time.Time
+	IdempotencyKey, IdempotencyFingerprint string
+	IssueID                                int64
+	Actor                                  string
+	Force                                  bool
+	IfUnowned                              bool
+	TTL                                    time.Duration
+	Now                                    time.Time
 	// HandoffActor, when set, lets a claim replace an owner that this actor
 	// assigned to someone else, as long as no later event wrote the owner.
 	// PostgreSQL ignores it.
 	HandoffActor string
 }
 
-// ClaimResult contains the result of a ClaimOwner operation. Event is the
+// ClaimNextReadyParams selects unowned work in priority order at Now.
+// The store resolves keyed requests in the same transaction as selection.
+type ClaimNextReadyParams struct {
+	Actor                  string
+	Principal              ClaimPrincipal
+	TTL                    time.Duration
+	Now                    time.Time
+	Filter                 ReadyIssuesFilter
+	IdempotencyKey         string
+	IdempotencyFingerprint string
+}
+
+// ClaimResult contains the result of a ClaimOwner or ClaimNextReady operation. Event is the
 // final event for compatibility; Events preserves an expiry+assignment batch.
 type ClaimResult struct {
-	Issue         Issue
-	Event         *Event
-	Events        []Event
-	Changed       bool
-	PreviousOwner *string
-	CurrentOwner  *string // set when ErrAlreadyAssigned is returned
+	ReplayFingerprint string
+	Issue             Issue
+	Event             *Event
+	Events            []Event
+	Changed           bool
+	PreviousOwner     *string
+	CurrentOwner      *string // set when ErrAlreadyAssigned is returned
 }
 
 // ExpireAssignmentsParams bounds one project-local expiry pass. Now zero uses

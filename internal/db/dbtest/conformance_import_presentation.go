@@ -65,7 +65,7 @@ func checkImportPresentationLabels(t *testing.T, store db.Storage) error {
 				assertLabels := func(want ...string) {
 					labels, err := store.LabelsByIssue(ctx, issueID)
 					require.NoError(t, err)
-					require.ElementsMatch(t, want, importLabelNames(labels))
+					require.ElementsMatch(t, want, ImportLabelNames(labels))
 				}
 				for _, prefix := range []bool{false, true, false} {
 					batch := build(prefix, sourceAt, upstream)
@@ -238,7 +238,7 @@ func checkImportPresentationLabelStaleReplay(t *testing.T, store db.Storage) err
 	}
 	labels, err := store.LabelsByIssue(ctx, *mapping.IssueID)
 	require.NoError(t, err)
-	require.Equal(t, []string{"notion"}, importLabelNames(labels))
+	require.Equal(t, []string{"notion"}, ImportLabelNames(labels))
 	observed, err := store.ImportMappingBySource(ctx, project.ID, batch.Source, "issue", batch.Items[0].ExternalID)
 	require.NoError(t, err)
 	require.Equal(t, now, *observed.SourceUpdatedAt)

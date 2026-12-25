@@ -37,6 +37,7 @@ func commands() []*cobra.Command {
 		issuecmd.NewScheduleCmd(),
 		issuecmd.NewDeadlineCmd(),
 		issuecmd.NewMetaCmd(),
+		issuecmd.NewChecklistCmd(),
 		issuecmd.NewNotifyCmd(),
 		issuecmd.NewInboxCmd(),
 		issuecmd.NewMoveCmd(),

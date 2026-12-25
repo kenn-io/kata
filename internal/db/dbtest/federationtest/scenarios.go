@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/dbtest/adoption"
 )
 
 // Scenarios are the checks that every backend must pass.
@@ -97,4 +98,14 @@ var Scenarios = []dbtest.Scenario{
 	dbtest.Check("federation rejoin local events", checkFederationRejoinLocalEvents, "FederationKeptIssue", "HasKeptFederationEvents", "KeepFederationEventLocal", "KeepFederationDependentLocal"),
 	dbtest.Check("federation adoption project access", checkAdoptionPreservesProjectAccessPolicy, "AdoptProjectIntoFederation", "CreateProject", "CreateTeam", "ProjectAccessPolicy", "ProjectAccessRevision", "SetProjectAccessPolicy"),
 	dbtest.CheckWithBackend("federation enrollment project export", checkProjectScopedRelayEnrollmentExportRoundTrip, "CreateAPIToken", "CreateProject", "CreateRelayEnrollment", "ExportFederationEnrollments", "ImportReplay", "PinRootAuthority", "UpsertFederationBinding"),
+	dbtest.CheckWithBackend("adoption conflicting mappings", withAdoptionHelpers(adoption.ConflictingMappings), "ImportBatch", "IngestFederationEvents"),
+	dbtest.CheckWithBackend("adoption sync mappings", withAdoptionHelpers(adoption.SyncMappings), "AdoptProjectIntoFederation", "IngestFederationEvents", "ImportBatch"),
+	dbtest.CheckWithBackend("federation adoption moved close", checkAdoptionMovedClose, "MoveIssueProject", "EffectiveCloseMessages"),
+	dbtest.CheckWithBackend("federation adoption synced close", checkAdoptionSyncedClose, "LeaveFederationReplica", "InsertRemoteEvents"),
+	dbtest.CheckWithBackend("federation adoption rejoin reopened", checkAdoptionRejoin(true), "LeaveFederationReplica"),
+	dbtest.CheckWithBackend("federation adoption rejoin reclosed", checkAdoptionRejoin(false), "LeaveFederationReplica"),
+	dbtest.CheckWithBackend("federation adoption close rejoin", func(t *testing.T, source db.Storage, backend dbtest.Backend) error {
+		return adoption.CloseRejoin(t, source, adoptionHelpers(backend).Push)
+	}, "AdoptProjectIntoFederation", "IngestFederationEvents", "LeaveFederationReplica"),
+	dbtest.CheckWithBackend("federation adoption closes", checkAdoptionCloses, "IngestFederationEvents", "AdoptProjectIntoFederation", "InsertRemoteEvents", "SearchFTS"),
 }
