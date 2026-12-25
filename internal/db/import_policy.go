@@ -330,7 +330,7 @@ func ImportChangedLabels(previous, incoming *SourceSnapshot, presentationLabels 
 	return changed
 }
 
-// SetBeadsBlockers fills in BlockedBy from the blocks links of the whole export.
+// SetBeadsBlockers fills in BlockedBy from the blocks links in the batch.
 // Beads records a dependency on the waiting issue, but an import item carries
 // the link on the blocker.
 func SetBeadsBlockers(items []ImportItem) {
@@ -347,6 +347,23 @@ func SetBeadsBlockers(items []ImportItem) {
 		slices.Sort(blockers)
 		items[i].BlockedBy = slices.Compact(blockers)
 	}
+}
+
+// KeepAbsentBlockers keeps the recorded blockers that a partial batch leaves
+// out. A blocker in the batch reports its own links, so one that no longer
+// lists this issue is forgotten.
+func (s *SourceSnapshot) KeepAbsentBlockers(previous *SourceSnapshot, batch []ImportItem) {
+	if s == nil || s.BlockedBy == nil || previous == nil {
+		return
+	}
+	blockers := slices.Clone(s.BlockedBy)
+	for _, id := range previous.BlockedBy {
+		if !slices.Contains(s.BlockedBy, id) && !slices.ContainsFunc(batch, func(item ImportItem) bool { return item.ExternalID == id }) {
+			blockers = append(blockers, id)
+		}
+	}
+	slices.Sort(blockers)
+	s.BlockedBy = blockers
 }
 
 // ImportAddsBlock reports whether a Beads import may add a missing blocks link

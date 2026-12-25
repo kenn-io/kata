@@ -69,6 +69,22 @@ func checkBeadsReimportBlockers(t *testing.T, d db.Storage) error {
 		batch.Items[blocker].Links = blocks
 		assert.Equal(t, 1, importAgain())
 	})
+	t.Run("waiting issue imported alone", func(t *testing.T) {
+		batch, importAgain, link := setup(t, "alone")
+		batch.Items[blocker].Links = blocks
+		assert.Equal(t, 1, importAgain())
+		require.NoError(t, d.DeleteLinkByID(ctx, link().ID))
+		for _, change := range []time.Duration{0, time.Hour} {
+			batch.Items[waiting].UpdatedAt = ts.Add(change)
+			alone := batch
+			alone.Items = []db.ImportItem{batch.Items[waiting]}
+			db.SetBeadsBlockers(alone.Items)
+			result, _, err := d.ImportBatch(ctx, alone)
+			require.NoError(t, err)
+			assert.Zero(t, result.Links)
+			assert.Zero(t, importAgain(), "changed by %s", change)
+		}
+	})
 	t.Run("new waiting issue", func(t *testing.T) {
 		batch, importAgain, _ := setup(t, "new")
 		assert.Zero(t, importAgain())

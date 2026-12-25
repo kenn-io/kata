@@ -372,6 +372,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 	if mapping.IssueID == nil {
 		return nil, nil, fmt.Errorf("%w: issue mapping missing issue_id", db.ErrNotFound)
 	}
+	incoming.KeepAbsentBlockers(mapping.SourceSnapshot, p.Items)
 	existing, reopenedAt, err := importTarget(ctx, tx, *mapping.IssueID, db.ImportNeedsReopenTime(mapping, item, incoming))
 	if err != nil {
 		return nil, nil, err

@@ -354,6 +354,7 @@ func (s *Store) importIssue(
 	if mapping.IssueID == nil {
 		return nil, nil, fmt.Errorf("%w: issue mapping missing issue_id", db.ErrNotFound)
 	}
+	incoming.KeepAbsentBlockers(mapping.SourceSnapshot, params.Items)
 	var statusPlan db.ImportStatusPlan
 	observation, hasStatusObservation := params.ImportStatusObservations[item.ExternalID]
 	if hasStatusObservation {
