@@ -507,6 +507,10 @@
       : projection.issues,
   )
   let projectView = $derived(Boolean(route.projectUID && !route.view))
+  let defaultProjectUID = $derived(
+    (projectView && !searchFilters.query.trim() ? selectedProject?.uid : undefined) ??
+      inboxProject?.uid,
+  )
   let selectedCommentUID = $state<string | undefined>()
   let returnComment = $state<{ issueUID: string; commentUID: string } | undefined>()
   let selectedIssueUID = $derived(route.issueUID ?? null)
@@ -870,7 +874,7 @@
   $effect(() => {
     const task =
       captureOpen && captureDraft
-        ? { text: captureDraft, projectUID: captureProjectUID }
+        ? { text: captureDraft, projectUID: captureProjectUID ?? defaultProjectUID }
         : undefined
     untrack(() => taskDrafts.keepForm('task', '', task))
   })
@@ -1917,9 +1921,7 @@
   projects={projectWideMutationAllowed
     ? projection.projects.map((project) => ({ uid: project.uid, name: project.name }))
     : undefined}
-  defaultProjectUID={(projectView && !searchFilters.query.trim()
-    ? selectedProject?.uid
-    : undefined) ?? inboxProject?.uid}
+  {defaultProjectUID}
   onClose={() => {
     captureOpen = false
   }}

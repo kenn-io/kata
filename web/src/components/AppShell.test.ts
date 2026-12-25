@@ -3835,6 +3835,35 @@ describe('AppShell', () => {
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe('')
   })
 
+  test("doesn't move a restored new task when its default project is gone", async () => {
+    const current = snapshot()
+    current.catalog[0]!.project.metadata = { role: 'inbox' }
+    const props = {
+      route: inboxRoute(),
+      snapshot: current,
+      loading: false,
+      ...mutationProps(),
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+    }
+    const first = render(AppShell, { props })
+    await fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
+      target: { value: 'Renew passport' },
+    })
+    first.unmount()
+
+    const later = snapshot()
+    later.catalog[0]!.project = { ...later.catalog[0]!.project, id: 9, uid: 'other' }
+    later.collection = []
+    render(AppShell, { props: { ...props, snapshot: later } })
+
+    const dialog = screen.getByRole('dialog', { name: 'New task' })
+    expect(within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Add' }).disabled).toBe(
+      true,
+    )
+  })
+
   test('keeps first task drafts by server and account through a sign-in renewal', async () => {
     sessionStorage.setItem(sessionStorageKey, JSON.stringify({ session: 'one', csrf: 'csrf' }))
     const empty = snapshot()
