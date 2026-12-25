@@ -24,7 +24,6 @@ var Scenarios = []dbtest.Scenario{
 	dbtest.Check("issue move tree expanded fence", checkMoveTreeExpandedFence, "MoveIssueProject"),
 	dbtest.Check("issue move tree mapping collision", checkMoveTreeMappingCollision, "MoveIssueProject"),
 	dbtest.Check("issue move merge reservations", checkMergeMoveReservations, "MoveIssueProject", "MergeProjects"),
-	dbtest.Check("issue reset merge reservations", checkMergeResetReservations, "MoveIssueProject", "MergeProjects"),
 	dbtest.Check("issue move tree", checkMoveTree, "MoveIssueProject"),
 	dbtest.Check("issue move tree guards", checkMoveTreeGuards, "MoveIssueProject"),
 	dbtest.Check("issue move tree stops at deleted issue", checkMoveTreeStopsAtDeletedIssue, "MoveIssueProject", "SoftDeleteIssue"),

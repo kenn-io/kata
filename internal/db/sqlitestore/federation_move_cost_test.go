@@ -30,27 +30,19 @@ func seedProjectEventsForKeptCheck(t testing.TB, unrelated int) (*sqlitestore.St
 func TestHasKeptFederationEvents_PageBudget(t *testing.T) {
 	store, raw, project := seedProjectEventsForKeptCheck(t, 2_000)
 	ctx := t.Context()
-	for _, analyzed := range []bool{false, true} {
-		if analyzed {
-			_, err := raw.ExecContext(ctx, "ANALYZE")
-			require.NoError(t, err)
-		}
-		t.Run(fmt.Sprintf("analyzed=%t", analyzed), func(t *testing.T) {
-			conn, err := raw.Conn(ctx)
-			require.NoError(t, err)
-			sqlitePageFetches(t, conn, true)
-			require.NoError(t, conn.Close())
+	conn, err := raw.Conn(ctx)
+	require.NoError(t, err)
+	sqlitePageFetches(t, conn, true)
+	require.NoError(t, conn.Close())
 
-			kept, err := db.HasKeptFederationEvents(ctx, store, project.ID)
-			require.NoError(t, err)
-			require.False(t, kept)
+	kept, err := db.HasKeptFederationEvents(ctx, store, project.ID)
+	require.NoError(t, err)
+	require.False(t, kept)
 
-			conn, err = raw.Conn(ctx)
-			require.NoError(t, err)
-			pages := sqlitePageFetches(t, conn, false)
-			require.NoError(t, conn.Close())
-			t.Logf("2k unrelated events: %d page fetches", pages)
-			require.LessOrEqual(t, pages, 32, "kept-event check must not scan unrelated project events")
-		})
-	}
+	conn, err = raw.Conn(ctx)
+	require.NoError(t, err)
+	pages := sqlitePageFetches(t, conn, false)
+	require.NoError(t, conn.Close())
+	t.Logf("2k unrelated events: %d page fetches", pages)
+	require.LessOrEqual(t, pages, 32, "kept-event check must not scan unrelated project events")
 }

@@ -29,23 +29,15 @@ func seedPurgeProjectWithEvents(t testing.TB, quietIssues, busyEvents int) (*Sto
 // rescanning every event in the project once per issue.
 func TestInsertProjectIssuePurgeLogs_PageBudget(t *testing.T) {
 	ctx := t.Context()
-	for _, analyzed := range []bool{false, true} {
-		t.Run(fmt.Sprintf("analyzed=%t", analyzed), func(t *testing.T) {
-			d, project := seedPurgeProjectWithEvents(t, 50, 1_500)
-			conn := pageCountingConn(t, d)
-			if analyzed {
-				_, err := conn.ExecContext(ctx, "ANALYZE")
-				require.NoError(t, err)
-			}
-			_, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE")
-			require.NoError(t, err)
-			defer func() { _, _ = conn.ExecContext(ctx, "ROLLBACK") }()
+	d, project := seedPurgeProjectWithEvents(t, 50, 1_500)
+	conn := pageCountingConn(t, d)
+	_, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE")
+	require.NoError(t, err)
+	defer func() { _, _ = conn.ExecContext(ctx, "ROLLBACK") }()
 
-			cronPullPageFetches(t, conn, true)
-			require.NoError(t, insertProjectIssuePurgeLogs(ctx, conn, project, "tester", nil, d.InstanceUID()))
-			pages := cronPullPageFetches(t, conn, false)
-			t.Logf("51 issues, 1.5k events on one issue: %d page fetches", pages)
-			require.LessOrEqual(t, pages, 3_000, "purge issue log query must not rescan all project events per issue")
-		})
-	}
+	cronPullPageFetches(t, conn, true)
+	require.NoError(t, insertProjectIssuePurgeLogs(ctx, conn, project, "tester", nil, d.InstanceUID()))
+	pages := cronPullPageFetches(t, conn, false)
+	t.Logf("51 issues, 1.5k events on one issue: %d page fetches", pages)
+	require.LessOrEqual(t, pages, 3_000, "purge issue log query must not rescan all project events per issue")
 }

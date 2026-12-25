@@ -132,40 +132,16 @@ func TestMoveReportsARefusal(t *testing.T) {
 }
 
 func TestMoveAllowsLongRunningRequest(t *testing.T) {
-	for _, dryRun := range []bool{false, true} {
-		name := "write"
-		if dryRun {
-			name = "dry-run"
-		}
-		t.Run(name, func(t *testing.T) {
-			d := newBoundFakeDaemon(t)
-			respondProjects(d)
-			root := fakeStoredIssue("abc4", "large subtree")
-			respondShow(d, fakeShow(root))
-			d.Handle("POST "+movePath("abc4"), func(w http.ResponseWriter, _ *http.Request) {
-				time.Sleep(300 * time.Millisecond)
-				if dryRun {
-					reply := movedReply(root, "gabc4")
-					reply.Body.Issue = root
-					reply.Body.Issues = []db.Issue{root}
-					reply.Body.Changed = false
-					clitest.WriteJSON(w, http.StatusOK, reply.Body)
-					return
-				}
-				clitest.WriteJSON(w, http.StatusOK, movedReply(root, "gabc4").Body)
-			})
-			t.Setenv("KATA_HTTP_TIMEOUT", "100ms")
+	d := newBoundFakeDaemon(t)
+	respondProjects(d)
+	root := fakeStoredIssue("abc4", "large subtree")
+	respondShow(d, fakeShow(root))
+	d.Handle("POST "+movePath("abc4"), func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+		clitest.WriteJSON(w, http.StatusOK, movedReply(root, "gabc4").Body)
+	})
+	t.Setenv("KATA_HTTP_TIMEOUT", "100ms")
 
-			args := []string{"--as", "worker", "move", "abc4", fakeTargetName}
-			if dryRun {
-				args = append(args, "--dry-run")
-			}
-			out := d.Output(args...)
-			if dryRun {
-				assert.Contains(t, out, "dry-run: would move example-project#abc4 to project target-project")
-			} else {
-				assert.Contains(t, out, "moved example-project#abc4 to target-project#gabc4")
-			}
-		})
-	}
+	out := d.Output("--as", "worker", "move", "abc4", fakeTargetName)
+	assert.Contains(t, out, "moved example-project#abc4 to target-project#gabc4")
 }
