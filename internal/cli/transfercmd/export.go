@@ -2,6 +2,7 @@ package transfercmd
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -98,6 +99,9 @@ Export refuses --daemon, workspace profiles, and remote daemon targets.`,
 			if err != nil {
 				return err
 			}
+			if err := createBackupParent(output); err != nil {
+				return fmt.Errorf("create export output directory: %w", err)
+			}
 			if err := WriteExportOutput(ctx, d, output, jsonl.ExportOptions{
 				ProjectID:      projectID,
 				IncludeDeleted: includeDeleted,
@@ -174,6 +178,16 @@ func InspectHostLocalStorage(ctx context.Context, cliExport bool) (string, error
 		}
 	}
 	return profileHome, nil
+}
+
+func createBackupParent(path string) error {
+	// Split without cleaning so symlinks before .. resolve on disk.
+	parent, file := filepath.Split(path)
+	if file == "" {
+		// The path names a folder, so the write fails.
+		return nil
+	}
+	return os.MkdirAll(cmp.Or(parent, "."), 0o700)
 }
 
 // WriteExportOutput exports to a file. It replaces an existing file only when

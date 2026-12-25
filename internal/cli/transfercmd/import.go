@@ -1,6 +1,7 @@
 package transfercmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -132,7 +133,7 @@ func runKataJSONLImport(cmd *cobra.Command, input, target string, force, newInst
 	if input == "" {
 		return &cli.Error{Message: "import requires --input", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	}
-	if target == "" {
+	if strings.TrimPrefix(target, "sqlite://") == "" {
 		return &cli.Error{Message: "import requires --target", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	}
 	if err := refuseRunningDaemonWithMessage(cmd.Context(),
@@ -152,6 +153,7 @@ func runKataJSONLImport(cmd *cobra.Command, input, target string, force, newInst
 	if merge {
 		return runSQLiteJSONLMerge(cmd, input, target)
 	}
+	target = strings.TrimPrefix(target, "sqlite://")
 	// Remember whether the main file existed before opening the input. Force
 	// authorizes replacement of that target, not a concurrently created one.
 	_, mainErr := os.Stat(target)
@@ -191,7 +193,7 @@ func runKataJSONLImport(cmd *cobra.Command, input, target string, force, newInst
 			cleanupTmp()
 		}
 	}()
-	d, err := storeopen.Open(cmd.Context(), tmpTarget)
+	d, err := storeopen.Open(cmd.Context(), "sqlite://"+tmpTarget)
 	if err != nil {
 		return err
 	}
@@ -227,7 +229,7 @@ func projectMergeError(err error) error {
 }
 
 func runSQLiteJSONLMerge(cmd *cobra.Command, input, target string) error {
-	if _, err := os.Stat(target); err != nil {
+	if _, err := os.Stat(strings.TrimPrefix(target, "sqlite://")); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return &cli.Error{Message: "merge target does not exist", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 		}
@@ -387,8 +389,11 @@ func writeImportSuccess(cmd *cobra.Command, target string) error {
 }
 
 func prepareImportTempTarget(target string) (string, func(), error) {
-	dir := filepath.Dir(target)
-	base := filepath.Base(target)
+	dir, base := filepath.Split(target)
+	dir = cmp.Or(dir, ".")
+	if err := createBackupParent(target); err != nil {
+		return "", nil, fmt.Errorf("create import target directory: %w", err)
+	}
 	f, err := os.CreateTemp(dir, "."+base+".import-*")
 	if err != nil {
 		return "", nil, fmt.Errorf("create import target: %w", err)

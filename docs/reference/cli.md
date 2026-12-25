@@ -3662,6 +3662,9 @@ also require `KATA_POSTGRES_SCHEMA`, even for the default schema (`kata`).
 KATA_DSN=/path/to/kata.db kata export --allow-running-daemon --output backup.jsonl
 ```
 
+`kata export --output` creates the file's parent folder if it is missing.
+`kata import --target` does the same for a SQLite path without `--merge`.
+
 Without `--merge`, the kata-format `import` creates a fresh SQLite database at
 a target path or a fresh Postgres `kata` schema at a Postgres DSN. An
 initialized target requires `--force`, which atomically replaces kata-owned
