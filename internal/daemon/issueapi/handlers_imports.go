@@ -69,6 +69,9 @@ func registerImportsHandlers(humaAPI huma.API, cfg httpd.Config) {
 			}
 			items = append(items, item)
 		}
+		if in.Body.Source == "beads" {
+			db.SetBeadsBlockers(items)
+		}
 		params := db.ImportBatchParams{
 			ProjectID: in.ProjectID, Source: in.Body.Source, Actor: actor, Items: items,
 			SourceOwnsContent:            true,
@@ -195,6 +198,8 @@ type importClaimItemState struct {
 	sourceNewer   bool
 	sourceCurrent bool
 	needsClaim    bool // the import would edit the issue itself
+	// recordedBlockers comes from the previous import, nil if none were recorded.
+	recordedBlockers []string
 }
 
 func importItemFederatedClaimState(
@@ -222,7 +227,13 @@ func importItemFederatedClaimState(
 	}
 	incoming := db.SnapshotImport(params, item)
 	sourceNewer := db.ImportSourceNewer(mapping, issue, item, incoming)
+	var recordedBlockers []string
+	if mapping.SourceSnapshot != nil {
+		recordedBlockers = mapping.SourceSnapshot.BlockedBy
+	}
 	return importClaimItemState{
+		recordedBlockers: recordedBlockers,
+
 		item:          item,
 		sourceCurrent: db.ImportSourceCurrent(mapping.SourceUpdatedAt, item.UpdatedAt),
 		issue:         issue,
@@ -277,15 +288,16 @@ func importItemLinkClaimPeers(
 		out = append(out, peer)
 	}
 	unchanged := state.mapped && !state.sourceNewer
-	if unchanged && len(out) != 0 {
-		return append(out, state.issue), nil
-	}
+	changesLinks := len(out) != 0
 	for _, importLink := range item.Links {
-		if unchanged {
+		if source == "beads" && state.mapped && importLink.Type == "blocks" {
 			waiting, ok := states[importLink.TargetExternalID]
-			if importLink.Type != "blocks" || !ok || (waiting.mapped && !waiting.sourceNewer) {
+			created := ok && !waiting.mapped
+			if !created && !db.ImportAddsBlock(item.ExternalID, state.sourceNewer, waiting.recordedBlockers, waiting.sourceNewer || waiting.sourceCurrent) {
 				continue
 			}
+		} else if unchanged {
+			continue
 		}
 		target, mapped, err := importLinkClaimTarget(ctx, store, projectID, source, importLink.TargetExternalID, states)
 		if err != nil {
@@ -302,13 +314,13 @@ func importItemLinkClaimPeers(
 				return nil, httpd.InternalAPIError(err)
 			}
 		}
-		if unchanged {
-			// The waiting issue is new or already needs its own claim.
-			return append(out, state.issue), nil
-		}
+		changesLinks = true
 		if mapped {
 			out = append(out, target)
 		}
+	}
+	if unchanged && changesLinks {
+		out = append(out, state.issue)
 	}
 	return out, nil
 }

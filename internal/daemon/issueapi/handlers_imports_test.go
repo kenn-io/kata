@@ -950,25 +950,6 @@ func TestImportEndpoint_FederatedDeletedSourceRespectsPeerClaim(t *testing.T) {
 	}
 }
 
-func TestImportEndpoint_FederatedBeadsBlockerClaim(t *testing.T) {
-	ctx := t.Context()
-	env := testenv.New(t)
-	pid := daemontest.CreateImportTestProject(t, env, "github.com/example/project", "project").ID
-	_, err := env.DB.EnableProjectFederation(ctx, pid, "tester")
-	require.NoError(t, err)
-	base := daemontest.ImportEndpointItem(map[string]any{"external_id": "base"})
-	postFederatedImport(t, env, pid, base)
-	mapping, err := env.DB.ImportMappingBySource(ctx, pid, "beads", "issue", "base")
-	require.NoError(t, err)
-	claimImportIssue(t, env, pid, *mapping.IssueID)
-	base["links"] = []map[string]string{{"type": "blocks", "target_external_id": "new"}}
-	items := []map[string]any{base, daemontest.ImportEndpointItem(map[string]any{"external_id": "new"})}
-	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ImportEndpointPath(pid), map[string]any{
-		"actor": "importer", "source": "beads", "items": items,
-	}, nil)
-	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
-}
-
 // Kata keeps a relation that the other issue still lists, so dropping it from one
 // issue changes nothing that the holder of the other issue has claimed.
 func TestImportEndpoint_FederatedKeptRelationNeedsNoPeerClaim(t *testing.T) {
@@ -998,4 +979,55 @@ func TestImportEndpoint_FederatedKeptRelationNeedsNoPeerClaim(t *testing.T) {
 	postFederatedImport(t, env, pid, one, two)
 	_, err = env.DB.LinkByEndpoints(ctx, mappings["one"], mappings["two"], "related")
 	require.NoError(t, err)
+}
+
+// Beads can add a dependency without changing either issue's version. The link
+// still changes both issues, so a claim on either one stops the import.
+func TestImportEndpoint_FederatedBeadsDependencyOnlyClaim(t *testing.T) {
+	for _, tc := range []struct{ name, claimed, waiting string }{
+		{"blocker", "base", "existing"},
+		{"waiting issue", "existing", "existing"},
+		{"blocker of a new issue", "base", "new"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			env := testenv.New(t)
+			pid := daemontest.CreateImportTestProject(t, env, "github.com/example/project", "project").ID
+			_, err := env.DB.EnableProjectFederation(ctx, pid, "tester")
+			require.NoError(t, err)
+			base := daemontest.ImportEndpointItem(map[string]any{"external_id": "base"})
+			existing := daemontest.ImportEndpointItem(map[string]any{"external_id": "existing"})
+			items := []map[string]any{base, existing}
+			postFederatedImport(t, env, pid, items...)
+			mapping, err := env.DB.ImportMappingBySource(ctx, pid, "beads", "issue", tc.claimed)
+			require.NoError(t, err)
+			claimImportIssue(t, env, pid, *mapping.IssueID)
+
+			base["links"] = []map[string]string{{"type": "blocks", "target_external_id": tc.waiting}}
+			if tc.waiting == "new" {
+				items = append(items, daemontest.ImportEndpointItem(map[string]any{"external_id": "new"}))
+			}
+			body := map[string]any{"actor": "importer", "source": "beads", "items": items}
+			resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, daemontest.ImportEndpointPath(pid), body, nil)
+			daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusConflict, "claim_denied")
+
+			// The holder can import it. Repeating or keeping a removed link then
+			// changes nothing, so it needs no claim.
+			body["actor"] = "other"
+			var out struct {
+				Links int `json:"links"`
+			}
+			daemontest.EnvPostJSON(t, env, daemontest.ImportEndpointPath(pid), body, &out)
+			assert.Equal(t, 1, out.Links)
+			postFederatedImport(t, env, pid, items...)
+			from, err := env.DB.ImportMappingBySource(ctx, pid, "beads", "issue", "base")
+			require.NoError(t, err)
+			to, err := env.DB.ImportMappingBySource(ctx, pid, "beads", "issue", tc.waiting)
+			require.NoError(t, err)
+			link, err := env.DB.LinkByEndpoints(ctx, *from.IssueID, *to.IssueID, "blocks")
+			require.NoError(t, err)
+			require.NoError(t, env.DB.DeleteLinkByID(ctx, link.ID))
+			postFederatedImport(t, env, pid, items...)
+		})
+	}
 }

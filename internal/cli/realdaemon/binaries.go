@@ -19,7 +19,6 @@ import (
 // Windows.
 func InstallFakeBD(t *testing.T) {
 	t.Helper()
-	t.Setenv("KATA_TEST_BD_EXPORT", "")
 	if runtime.GOOS == "windows" {
 		t.Skip("fake bd is a POSIX shell script; beads-from-live-bd import isn't exercised on Windows")
 	}
@@ -27,13 +26,7 @@ func InstallFakeBD(t *testing.T) {
 	path := filepath.Join(bin, "bd")
 	script := `#!/bin/sh
 set -eu
-if [ -n "$KATA_TEST_BD_EXPORT" ]; then
-  case "$1" in
-    export) printf '%s\n' "$KATA_TEST_BD_EXPORT" ;;
-    comments) echo '[]' ;;
-    *) exit 2 ;;
-  esac
-elif [ "$1" = "export" ] && [ "$2" = "--no-memories" ]; then
+if [ "$1" = "export" ] && [ "$2" = "--no-memories" ]; then
 cat <<'JSONL'
 {"id":"b1","title":"Live bead","description":"Body from beads","status":"open","priority":1,"issue_type":"task","assignee":"alice","owner":"creator@example.com","created_at":"2026-05-01T10:00:00Z","created_by":"Alice","updated_at":"2026-05-01T10:00:00Z","labels":["Needs Review"],"comment_count":1,"dependencies":[{"depends_on_id":"external:other:api"},{"depends_on_id":"external:other:db"}]}
 JSONL

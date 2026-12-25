@@ -25,6 +25,7 @@ type importIssueState struct {
 	sourceCurrent       bool
 	revisionBumped      bool
 	changedLabels       map[string]bool
+	recordedBlockers    []string // from the previous import, nil if none were recorded
 }
 
 // ImportBatch imports external issues atomically. Issues and comments are
@@ -390,6 +391,10 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		}
 	}
 	sourceCurrent := db.ImportSourceCurrent(mapping.SourceUpdatedAt, item.UpdatedAt)
+	var recordedBlockers []string
+	if mapping.SourceSnapshot != nil {
+		recordedBlockers = mapping.SourceSnapshot.BlockedBy
+	}
 	// Keep older observations from gaining current-version label authority on
 	// their next replay. The source timestamp is independent of local edits.
 	sourceBehind := mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.After(item.UpdatedAt)
@@ -420,7 +425,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		if err := updateMapping(updated.ID); err != nil {
 			return nil, nil, err
 		}
-		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &evt, nil
+		return &importIssueState{item: item, issue: updated, recordedBlockers: recordedBlockers, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &evt, nil
 	}
 	if content, newer := db.ImportedContent(p, mapping, existing, item, incoming, reopenedAt); newer {
 		record = incoming
@@ -432,7 +437,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		if err != nil {
 			return nil, nil, err
 		}
-		return &importIssueState{item: item, issue: updated, sourceNewer: true, revisionBumped: updated.Revision != existing.Revision, changedLabels: db.ImportChangedLabels(mapping.SourceSnapshot, incoming, presentationLabels)}, &evt, nil
+		return &importIssueState{item: item, issue: updated, recordedBlockers: recordedBlockers, sourceNewer: true, revisionBumped: updated.Revision != existing.Revision, changedLabels: db.ImportChangedLabels(mapping.SourceSnapshot, incoming, presentationLabels)}, &evt, nil
 	}
 	if db.ImportOwnsSameSourceVersionStatus(p, mapping, existing, item, reopenedAt) {
 		updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedStatusOnlyItem(existing, item), existing, projectName)
@@ -447,7 +452,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 				return nil, nil, err
 			}
 		}
-		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &evt, nil
+		return &importIssueState{item: item, issue: updated, recordedBlockers: recordedBlockers, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &evt, nil
 	}
 	// The source is not newer overall, but a corrected earlier created_at must
 	// still heal a row whose stored created_at was synthesized late by an older
@@ -462,7 +467,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		if err != nil {
 			return nil, nil, err
 		}
-		return &importIssueState{item: item, issue: healed, healed: true, sourceCurrent: sourceCurrent}, &evt, nil
+		return &importIssueState{item: item, issue: healed, recordedBlockers: recordedBlockers, healed: true, sourceCurrent: sourceCurrent}, &evt, nil
 	}
 	if db.ImportPresentationTitle(mapping, existing, item, incoming) {
 		if record == nil {
@@ -476,13 +481,13 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		if err != nil {
 			return nil, nil, err
 		}
-		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent}, &evt, nil
+		return &importIssueState{item: item, issue: updated, recordedBlockers: recordedBlockers, presentationUpdated: true, sourceCurrent: sourceCurrent}, &evt, nil
 	}
 	err = updateMapping(existing.ID)
 	if err != nil {
 		return nil, nil, err
 	}
-	return &importIssueState{item: item, issue: existing, sourceCurrent: sourceCurrent}, nil, nil
+	return &importIssueState{item: item, issue: existing, recordedBlockers: recordedBlockers, sourceCurrent: sourceCurrent}, nil, nil
 }
 
 func (d *Store) insertImportedIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, item db.ImportItem, projectName, projectUID string) (db.Issue, db.Event, error) {
@@ -946,14 +951,16 @@ func (d *Store) addImportLinks(ctx context.Context, tx *sql.Tx, p db.ImportBatch
 		if _, ok := mappedLinks[externalID]; ok {
 			continue
 		}
-		if p.Source == "beads" && !state.created && !state.sourceNewer {
+		if p.Source == "beads" && !state.created {
 			peer := states[importLink.TargetExternalID]
+			if peer == nil {
+				peer = &importIssueState{}
+			}
 			if importLink.Type == "blocks" {
-				// Beads records the dependency on the waiting issue.
-				if peer == nil || (!peer.created && !peer.sourceNewer) {
+				if !peer.created && !db.ImportAddsBlock(item.ExternalID, state.sourceNewer, peer.recordedBlockers, peer.sourceNewer || peer.sourceCurrent) {
 					continue
 				}
-			} else if peer == nil || !peer.prunedBlocks[issue.ID] {
+			} else if !state.sourceNewer && !peer.prunedBlocks[issue.ID] {
 				// The old importer put the blocker on the opposite end of the link.
 				continue
 			}

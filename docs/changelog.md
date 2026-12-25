@@ -208,17 +208,17 @@ All notable changes to kata, grouped by release. Versioned releases start with
   newer version, that version can replace them. Todoist title and label changes
   arrive even when Todoist reports no update time. See
   [schema 67](development/postgres-migrations.md#schema-67-import-owner-snapshots).
+- Keep blocked work out of `kata ready` when you import from Beads again. The
+  import now adds a new blocking dependency even if neither issue changed
+  otherwise. A blocking link you removed in Kata stays removed, even when the
+  issues change in Beads. If you imported the project with an earlier version,
+  the first import only records existing dependencies and can miss one you added
+  since. Upgrade a shared daemon as well. See
+  [Migrating from Beads](guide/migrating-from-beads.md#re-running-is-safe).
 - Import Beads parent-child dependencies as `parent` links and non-blocking
   ones, such as `discovered-from`, as `related` links. Every dependency used to
   become a `blocks` link. Run `kata import --source-format beads` again to
   correct a project you already imported. See
-  [Migrating from Beads](guide/migrating-from-beads.md#re-running-is-safe).
-- Keep blocked work out of `kata ready` when you import from Beads again. A new
-  or updated issue gets its new local blocking dependencies even if the blocker
-  hasn't changed. This also brings back such a link you removed in Kata. If you
-  add only a blocking dependency in Beads and both issues are open in Kata, it
-  warns that the dependency is missing and prints the command to add it.
-  Upgrade a shared daemon as well. See
   [Migrating from Beads](guide/migrating-from-beads.md#re-running-is-safe).
 - Keep the source project's metadata, including the Inbox role, when you run
   `kata projects merge`. The target keeps its own value when both projects have

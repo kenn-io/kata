@@ -103,12 +103,5 @@ func checkBeadsReimport(t *testing.T, d db.Storage) error {
 		_, err = d.LinkByEndpoints(ctx, *child.IssueID, *other.IssueID, "blocks")
 		assert.NoError(t, err)
 	}
-	// Both new and updated waiting issues can depend on an unchanged blocker.
-	batch.Items[0].UpdatedAt = ts.Add(4 * time.Hour)
-	batch.Items = append(batch.Items, db.ImportItem{ExternalID: "new", Title: "New", Author: "alice", Status: "open", CreatedAt: ts, UpdatedAt: ts})
-	batch.Items[2].Links = []db.ImportLink{{Type: "blocks", TargetExternalID: "new"}, {Type: "blocks", TargetExternalID: "epic"}}
-	result, _, err := d.ImportBatch(ctx, batch)
-	require.NoError(t, err)
-	assert.Equal(t, 2, result.Links)
 	return nil
 }

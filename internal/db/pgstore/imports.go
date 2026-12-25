@@ -25,6 +25,7 @@ type importIssueState struct {
 	sourceCurrent       bool
 	revisionBumped      bool
 	changedLabels       map[string]bool
+	recordedBlockers    []string // from the previous import, nil if none were recorded
 }
 
 // ImportBatch atomically reconciles one normalized external issue batch.
@@ -371,6 +372,10 @@ func (s *Store) importIssue(
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 	}
 	sourceCurrent := db.ImportSourceCurrent(mapping.SourceUpdatedAt, item.UpdatedAt)
+	var recordedBlockers []string
+	if mapping.SourceSnapshot != nil {
+		recordedBlockers = mapping.SourceSnapshot.BlockedBy
+	}
 	// Keep older observations from gaining current-version label authority on
 	// their next replay. The source timestamp is independent of local edits.
 	sourceBehind := mapping.SourceUpdatedAt != nil && mapping.SourceUpdatedAt.After(item.UpdatedAt)
@@ -404,7 +409,7 @@ func (s *Store) importIssue(
 		if err := updateMapping(updated.ID); err != nil {
 			return nil, nil, err
 		}
-		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &event, nil
+		return &importIssueState{item: item, issue: updated, recordedBlockers: recordedBlockers, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &event, nil
 	}
 	if content, newer := db.ImportedContent(params, mapping, existing, item, incoming, reopenedAt); newer {
 		record = incoming
@@ -415,7 +420,7 @@ func (s *Store) importIssue(
 		if err := updateMapping(updated.ID); err != nil {
 			return nil, nil, err
 		}
-		return &importIssueState{item: item, issue: updated, sourceNewer: true, revisionBumped: updated.Revision != existing.Revision, changedLabels: db.ImportChangedLabels(mapping.SourceSnapshot, incoming, presentationLabels)}, &event, nil
+		return &importIssueState{item: item, issue: updated, recordedBlockers: recordedBlockers, sourceNewer: true, revisionBumped: updated.Revision != existing.Revision, changedLabels: db.ImportChangedLabels(mapping.SourceSnapshot, incoming, presentationLabels)}, &event, nil
 	}
 	if db.ImportOwnsSameSourceVersionStatus(params, mapping, existing, item, reopenedAt) {
 		updated, event, err := s.updateImportedIssue(ctx, tx, params, db.ImportedStatusOnlyItem(existing, item), existing, project)
@@ -430,7 +435,7 @@ func (s *Store) importIssue(
 				return nil, nil, err
 			}
 		}
-		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &event, nil
+		return &importIssueState{item: item, issue: updated, recordedBlockers: recordedBlockers, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &event, nil
 	}
 	if item.CreatedAt.Before(existing.CreatedAt) {
 		healed, event, err := s.healImportedCreatedAt(ctx, tx, params, item, existing, project)
@@ -440,7 +445,7 @@ func (s *Store) importIssue(
 		if err := updateMapping(healed.ID); err != nil {
 			return nil, nil, err
 		}
-		return &importIssueState{item: item, issue: healed, healed: true, sourceCurrent: sourceCurrent}, &event, nil
+		return &importIssueState{item: item, issue: healed, recordedBlockers: recordedBlockers, healed: true, sourceCurrent: sourceCurrent}, &event, nil
 	}
 	if db.ImportPresentationTitle(mapping, existing, item, incoming) {
 		if record == nil {
@@ -453,12 +458,12 @@ func (s *Store) importIssue(
 		if err := updateMapping(updated.ID); err != nil {
 			return nil, nil, err
 		}
-		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent}, &event, nil
+		return &importIssueState{item: item, issue: updated, recordedBlockers: recordedBlockers, presentationUpdated: true, sourceCurrent: sourceCurrent}, &event, nil
 	}
 	if err := updateMapping(existing.ID); err != nil {
 		return nil, nil, err
 	}
-	return &importIssueState{item: item, issue: existing, sourceCurrent: sourceCurrent}, nil, nil
+	return &importIssueState{item: item, issue: existing, recordedBlockers: recordedBlockers, sourceCurrent: sourceCurrent}, nil, nil
 }
 
 func (s *Store) insertImportedIssue(

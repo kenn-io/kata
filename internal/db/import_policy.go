@@ -259,6 +259,8 @@ type SourceSnapshot struct {
 	Priority           *int64   `json:"priority,omitzero"`
 	Assignee           *string  `json:"assignee,omitzero"`
 	Labels             []string `json:"labels,omitzero"`
+	// BlockedBy is nil when the import that saved the snapshot did not record it.
+	BlockedBy []string `json:"blocked_by,omitzero"`
 }
 
 // Value encodes the snapshot as JSON text for storage.
@@ -303,7 +305,11 @@ func SnapshotImport(params ImportBatchParams, item ImportItem) *SourceSnapshot {
 	if item.SourceBody == nil {
 		item.SourceBody = &item.Body
 	}
-	return &SourceSnapshot{Title: item.SourceTitle, ImportedTitle: &item.Title, Body: item.SourceBody, State: &state, Assignee: owner, Priority: item.Priority, Labels: slices.Compact(labels)}
+	return &SourceSnapshot{
+		Title: item.SourceTitle, ImportedTitle: &item.Title, Body: item.SourceBody, State: &state,
+		Assignee: owner, Priority: item.Priority, Labels: slices.Compact(labels),
+		BlockedBy: item.BlockedBy,
+	}
 }
 
 // ImportChangedLabels lists the labels the source added or removed since the
@@ -322,6 +328,37 @@ func ImportChangedLabels(previous, incoming *SourceSnapshot, presentationLabels 
 		}
 	}
 	return changed
+}
+
+// SetBeadsBlockers fills in BlockedBy from the blocks links of the whole export.
+// Beads records a dependency on the waiting issue, but an import item carries
+// the link on the blocker.
+func SetBeadsBlockers(items []ImportItem) {
+	blockedBy := make(map[string][]string)
+	for _, item := range items {
+		for _, link := range item.Links {
+			if link.Type == "blocks" {
+				blockedBy[link.TargetExternalID] = append(blockedBy[link.TargetExternalID], item.ExternalID)
+			}
+		}
+	}
+	for i := range items {
+		blockers := append([]string{}, blockedBy[items[i].ExternalID]...)
+		slices.Sort(blockers)
+		items[i].BlockedBy = slices.Compact(blockers)
+	}
+}
+
+// ImportAddsBlock reports whether a Beads import may add a missing blocks link
+// between two issues it imported before. Beads keeps updated_at when only a
+// dependency changes, so the blockers recorded for the waiting issue decide: a
+// missing link that was already recorded was removed in Kata. Without a record,
+// only a newer blocker adds its links.
+func ImportAddsBlock(blockerID string, blockerNewer bool, recorded []string, waitingCurrent bool) bool {
+	if recorded == nil {
+		return blockerNewer
+	}
+	return waitingCurrent && !slices.Contains(recorded, blockerID)
 }
 
 // ImportPresentationTitle reports whether to refresh a title's prefix. A local
@@ -354,10 +391,19 @@ func (s *SourceSnapshot) WithPresentationTitle(title string) *SourceSnapshot {
 }
 
 // ImportBaseline fills in fields missing from a pre-upgrade mapping without applying them.
+// It also records changed blockers, which can change without a new source version.
 func ImportBaseline(mapping ImportMapping, item ImportItem, incoming *SourceSnapshot) *SourceSnapshot {
 	previous := mapping.SourceSnapshot
-	if incoming == nil || mapping.SourceUpdatedAt == nil || !SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) || (previous != nil && previous.Title != nil) {
+	if incoming == nil || mapping.SourceUpdatedAt == nil || !SameImportTimestamp(*mapping.SourceUpdatedAt, item.UpdatedAt) {
 		return nil
+	}
+	if previous != nil && previous.Title != nil {
+		if incoming.BlockedBy == nil || (previous.BlockedBy != nil && slices.Equal(previous.BlockedBy, incoming.BlockedBy)) {
+			return nil
+		}
+		next := *previous
+		next.BlockedBy = incoming.BlockedBy
+		return &next
 	}
 	baseline := *incoming
 	if previous != nil {
@@ -580,6 +626,11 @@ func ImportLinkReconcileFilter(
 	// export can correct those managed links without rewriting issue content.
 	if created || sourceNewer || (params.Source == "beads" && sourceCurrent) {
 		return nil, true
+	}
+	if params.Source == "beads" {
+		// The waiting issue records the dependency, so an outdated copy of the
+		// blocker must not hide it.
+		return map[string]bool{"blocks": true}, true
 	}
 	if len(params.ReconcileLinkTypesForUnchanged) == 0 {
 		return nil, false

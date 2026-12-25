@@ -179,26 +179,27 @@ After upgrading to schema 67, re-importing an unchanged Beads issue protects you
 other local edits from its next Beads update. If the first import already has a
 newer version, it can replace them.
 
-Links you add in Kata stay. A blocking link you remove there stays removed until
-one of the two issues changes in Beads. A `parent` or `related` link stays
-removed until the issue that has the dependency changes.
+Links you add or remove in Kata stay that way when the Beads issues haven't
+changed.
 
-When a waiting issue is new or updated in Beads, the next import adds the
-blocking dependencies it has within the export.
+A blocking link you remove in Kata stays removed even when the issues change in
+Beads. It returns only if an import sees the dependency gone from Beads and a
+later one sees it added again.
 
-Adding, moving, or removing only a dependency doesn't mark the issue as updated
-in Beads, so the import can miss it:
+A re-import adds a new blocking dependency even if nothing else changed. It can
+miss other dependency changes, because Beads doesn't update an issue's timestamp
+for them. To apply one, edit an issue's description in Beads and import again:
 
-- **Added a blocker:** if both issues are open in Kata, it warns you and prints the
-  command to add the link. Run it, or edit the waiting issue's description in
-  Beads and import again.
-- **Removed a blocker:** Kata keeps the old link without a warning. Edit the old
-  blocking issue's description in Beads and import again. A link you added
-  yourself, including with the command from the warning, stays. Remove it with
-  `kata edit <waiting> --remove-blocked-by <blocker>`.
-- **Moved to another blocker:** do both.
-- **Changed a dependency of another type:** edit the description of the issue that
-  has the dependency in Beads and import again.
+- **You removed a blocker or moved to another one:** edit the old blocking
+  issue. Until then Kata keeps the old link.
+- **You changed a dependency of another type:** edit the issue that has the
+  dependency.
+
+If you imported the project with a Kata version that didn't record blockers
+(0.28.0 or earlier), the first import after you upgrade records them. That run
+adds a blocking dependency between two issues you already imported only if the
+blocking issue changed in Beads. Later runs don't add the ones it skipped. Add
+those with `kata edit <waiting> --blocked-by <blocker>`.
 
 Earlier versions of Kata imported every dependency as a `blocks` link, so an
 epic could block its own children. To correct a project imported that way,

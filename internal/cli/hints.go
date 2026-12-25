@@ -66,7 +66,7 @@ func RetryCommandWithScope(cmd *cobra.Command, command string, set, keep []strin
 			continue
 		}
 		f := cmd.Flags().Lookup(name)
-		if f == nil || !f.Changed || (name == "format" && IsImportCommand(cmd) && IsImportLegacySourceFormat(f.Value.String())) {
+		if f == nil || !f.Changed {
 			continue
 		}
 		values := []string{f.Value.String()}

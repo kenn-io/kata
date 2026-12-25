@@ -10,8 +10,6 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
-	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,7 +18,6 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/importlabels"
-	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -181,79 +178,7 @@ func runBeadsImport(cmd *cobra.Command) error {
 	if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 		return err
 	}
-	if response.JSON200 != nil {
-		req.warnMissingDependencies(ctx, cmd, apiClient, projectID, response.JSON200.Items)
-	}
 	return printBeadsImportResult(cmd, response.Body, projectID, req.skippedExternalDependencies)
-}
-
-func (req beadsImportRequest) warnMissingDependencies(ctx context.Context, cmd *cobra.Command, client *kataclient.Client, projectID int64, results []generated.ImportItemResult) {
-	if cli.Flags.Quiet {
-		return
-	}
-	byID := make(map[string]generated.ImportItemResult, len(results))
-	for _, result := range results {
-		byID[result.ExternalID] = result
-	}
-	type pair struct{ blocker, waiting string }
-	var pairs []pair
-	seen := make(map[pair]bool)
-	for _, item := range req.Items {
-		for _, link := range item.Links {
-			p := pair{item.ExternalID, link.TargetExternalID}
-			if link.Type == "blocks" && !seen[p] {
-				seen[p] = true
-				pairs = append(pairs, p)
-			}
-		}
-	}
-	if len(pairs) == 0 {
-		return
-	}
-	resp, err := client.ListIssuesWithResponse(ctx, &generated.ListIssuesRequestOptions{
-		PathParams: &generated.ListIssuesPath{ProjectID: projectID},
-		Query:      &generated.ListIssuesQuery{Status: new(generated.ListIssuesQueryStatus("open"))},
-	})
-	if resp == nil {
-		err = cli.ExternalCLITransportError(resp, err)
-	} else {
-		err = cli.ExternalCLIResponseError(resp.StatusCode, resp.Body, err)
-	}
-	if err != nil || resp == nil || resp.JSON200 == nil {
-		if err == nil {
-			err = errors.New("missing issue list")
-		}
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: the import finished, but Kata could not check for missing Beads dependencies: %s. To check again, rerun the same import command.\n", textsafe.Line(err.Error()))
-		return
-	}
-	issues := make(map[string]*generated.IssueOut, len(resp.JSON200.Issues))
-	for i := range resp.JSON200.Issues {
-		issue := &resp.JSON200.Issues[i]
-		issues[issue.ShortID] = issue
-	}
-	for _, pair := range pairs {
-		from, to := byID[pair.blocker], byID[pair.waiting]
-		source, ok := issues[from.IssueShortID]
-		target, found := issues[to.IssueShortID]
-		if !ok || !found || slices.ContainsFunc(source.Blocks, func(link generated.LinkPeer) bool { return link.UID == target.UID }) {
-			continue
-		}
-		warnMissingBeadsLink(cmd, from, to)
-	}
-}
-
-func warnMissingBeadsLink(cmd *cobra.Command, from, to generated.ImportItemResult) {
-	commands, err := cli.RetryCommandArgs(cmd, "edit", []string{"--blocked-by", from.IssueShortID}, []string{"as"}, []string{to.IssueShortID})
-	if err != nil {
-		return
-	}
-	command := commands.POSIX
-	if runtime.GOOS == "windows" {
-		command = commands.PowerShell
-	}
-	waiting := fmt.Sprintf("%s (%s)", textsafe.Line(to.ExternalID), to.IssueShortID)
-	blocker := fmt.Sprintf("%s (%s)", textsafe.Line(from.ExternalID), from.IssueShortID)
-	_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: Beads issue %s depends on %s, but that dependency is missing in Kata. Unless you removed it on purpose, run this command to add it: %s\n", waiting, blocker, command)
 }
 
 func collectBeadsImportRequest(ctx context.Context, workspace, actor string) (beadsImportRequest, error) {
