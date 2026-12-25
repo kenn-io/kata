@@ -1,4 +1,4 @@
-package dbtest
+package importtest
 
 import (
 	"context"
@@ -12,15 +12,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 )
 
 const (
-	// ReplayProjectUID is the project in the replay checks.
-	ReplayProjectUID    = "01HZZZZZZZZZZZZZZZZZZZZZ11"
-	replayIssueUID      = "01HZZZZZZZZZZZZZZZZZZZZZ12"
-	replayEventUID      = "01HZZZZZZZZZZZZZZZZZZZZZ13"
-	replayInstanceUID   = "01HZZZZZZZZZZZZZZZZZZZZZ14"
 	replayRecurrenceUID = "01HZZZZZZZZZZZZZZZZZZZZZ15"
 	replayCommentUID    = "01HZZZZZZZZZZZZZZZZZZZZZ16"
 	replayClaimUID      = "01HZZZZZZZZZZZZZZZZZZZZZ17"
@@ -40,7 +36,7 @@ func checkSnapshotReplayExtendedState(t *testing.T, store db.Storage) error {
 		return fmt.Errorf("import extended replay fixture: %w", err)
 	}
 
-	project, err := store.ProjectByUID(ctx, ReplayProjectUID)
+	project, err := store.ProjectByUID(ctx, dbtest.ReplayProjectUID)
 	if err != nil {
 		return fmt.Errorf("read extended replay project: %w", err)
 	}
@@ -59,7 +55,7 @@ func checkSnapshotReplayExtendedState(t *testing.T, store db.Storage) error {
 	}
 	assert.Equal(t, int64(51), recurrence.ID)
 	assert.Equal(t, "FREQ=WEEKLY;BYDAY=MO", recurrence.RRule)
-	issue, err := store.IssueByUID(ctx, replayIssueUID, db.IncludeDeletedNo)
+	issue, err := store.IssueByUID(ctx, dbtest.ReplayIssueUID, db.IncludeDeletedNo)
 	if err != nil {
 		return fmt.Errorf("read extended replay issue: %w", err)
 	}
@@ -124,7 +120,7 @@ func checkSnapshotReplayExtendedState(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return fmt.Errorf("read replay federation status: %w", err)
 	}
-	assert.Equal(t, "connection reset", pointerString(federationStatus.LastError))
+	assert.Equal(t, "connection reset", dbtest.PointerString(federationStatus.LastError))
 	quarantine, err := store.ActiveFederationQuarantine(
 		ctx, project.ID, db.FederationQuarantineDirectionPull,
 	)
@@ -148,33 +144,33 @@ func checkSnapshotReplayExtendedState(t *testing.T, store db.Storage) error {
 	require.Len(t, pending, 1)
 	assert.Equal(t, replayPendingUID, pending[0].RequestUID)
 
-	mappings, err := CollectExport(store.ExportImportMappings(ctx, db.ExportFilter{}))
+	mappings, err := dbtest.CollectExport(store.ExportImportMappings(ctx, db.ExportFilter{}))
 	if err != nil {
 		return err
 	}
 	require.Len(t, mappings, 1)
 	assert.Equal(t, int64(131), mappings[0].ID)
 	assert.Equal(t, "external-42", mappings[0].ExternalID)
-	externalMappingExports, err := CollectExport(store.ExportExternalFieldMappings(ctx, db.ExportFilter{}))
+	externalMappingExports, err := dbtest.CollectExport(store.ExportExternalFieldMappings(ctx, db.ExportFilter{}))
 	if err != nil {
 		return err
 	}
 	require.Len(t, externalMappingExports, 1)
 	assert.Equal(t, "schedule-one", externalMappingExports[0].ExternalFieldID)
 	assert.Equal(t, time.Date(2026, 7, 15, 12, 0, 0, 123456789, time.UTC), externalMappingExports[0].CreatedAt)
-	externalBindingExports, err := CollectExport(store.ExportExternalRootBindings(ctx, db.ExportFilter{}))
+	externalBindingExports, err := dbtest.CollectExport(store.ExportExternalRootBindings(ctx, db.ExportFilter{}))
 	if err != nil {
 		return err
 	}
 	require.Len(t, externalBindingExports, 1)
 	assert.Equal(t, replayBindingUID, externalBindingExports[0].UID)
-	assert.Equal(t, ReplayProjectUID, externalBindingExports[0].ProjectUID)
-	assert.Equal(t, replayIssueUID, externalBindingExports[0].IssueUID)
+	assert.Equal(t, dbtest.ReplayProjectUID, externalBindingExports[0].ProjectUID)
+	assert.Equal(t, dbtest.ReplayIssueUID, externalBindingExports[0].IssueUID)
 	require.NotNil(t, externalBindingExports[0].ReceiveCommentsAfter)
 	assert.Equal(t, time.Date(2026, 7, 15, 12, 1, 0, 123900000, time.UTC), *externalBindingExports[0].ReceiveCommentsAfter)
 	require.NotNil(t, externalBindingExports[0].PublishCommentsAfter)
 	assert.Equal(t, time.Date(2026, 7, 15, 12, 2, 0, 456700000, time.UTC), *externalBindingExports[0].PublishCommentsAfter)
-	externalStateExports, err := CollectExport(store.ExportExternalFieldStates(ctx, db.ExportFilter{}))
+	externalStateExports, err := dbtest.CollectExport(store.ExportExternalFieldStates(ctx, db.ExportFilter{}))
 	if err != nil {
 		return err
 	}
@@ -182,20 +178,20 @@ func checkSnapshotReplayExtendedState(t *testing.T, store db.Storage) error {
 	assert.Equal(t, replayBindingUID, externalStateExports[0].BindingUID)
 	assert.Equal(t, externalMappingExports[0].CreatedAt, externalStateExports[0].MappingCreatedAt)
 	assert.JSONEq(t, `"2026-08-20"`, string(externalStateExports[0].Baseline))
-	purges, err := CollectExport(store.ExportPurgeLog(ctx, db.ExportFilter{}))
+	purges, err := dbtest.CollectExport(store.ExportPurgeLog(ctx, db.ExportFilter{}))
 	if err != nil {
 		return err
 	}
 	require.Len(t, purges, 1)
 	assert.Equal(t, replayPurgeUID, purges[0].UID)
-	projectPurges, err := CollectExport(store.ExportProjectPurgeLog(ctx, db.ExportFilter{}))
+	projectPurges, err := dbtest.CollectExport(store.ExportProjectPurgeLog(ctx, db.ExportFilter{}))
 	if err != nil {
 		return err
 	}
 	require.Len(t, projectPurges, 1)
 	assert.Equal(t, replayProjectPurge, projectPurges[0].UID)
 
-	sequences, err := CollectExport(store.ExportSequences(ctx))
+	sequences, err := dbtest.CollectExport(store.ExportSequences(ctx))
 	if err != nil {
 		return err
 	}
@@ -443,7 +439,7 @@ func checkSnapshotReplayRejectsInvalidExternalRootFrontiers(t *testing.T, store 
 
 			err := store.ImportReplay(ctx, records, db.ImportOptions{})
 			require.ErrorIs(t, err, test.wantErr)
-			_, err = store.ProjectByUID(ctx, ReplayProjectUID)
+			_, err = store.ProjectByUID(ctx, dbtest.ReplayProjectUID)
 			require.True(t, errors.Is(err, db.ErrNotFound), "invalid replay must roll back the envelope")
 		})
 	}
@@ -529,7 +525,7 @@ func checkSnapshotReplayRejectsInvalidBindingMappings(t *testing.T, store db.Sto
 
 			err := store.ImportReplay(ctx, records, db.ImportOptions{})
 			require.ErrorIs(t, err, db.ErrExternalRootValidation)
-			_, err = store.ProjectByUID(ctx, ReplayProjectUID)
+			_, err = store.ProjectByUID(ctx, dbtest.ReplayProjectUID)
 			require.True(t, errors.Is(err, db.ErrNotFound), "invalid replay must not mutate the target")
 		})
 	}
@@ -553,7 +549,7 @@ func checkSnapshotReplayRejectsDuplicateFieldMappingIdentities(t *testing.T, sto
 
 	err := store.ImportReplay(ctx, records, db.ImportOptions{})
 	require.ErrorIs(t, err, db.ErrExternalFieldMappingValidation)
-	_, err = store.ProjectByUID(ctx, ReplayProjectUID)
+	_, err = store.ProjectByUID(ctx, dbtest.ReplayProjectUID)
 	require.True(t, errors.Is(err, db.ErrNotFound), "ambiguous replay must not mutate the target")
 	return nil
 }
@@ -581,7 +577,7 @@ func checkSnapshotReplayPreservesSubmicrosecondFieldMappingIdentities(
 	if err := store.ImportReplay(ctx, records, db.ImportOptions{}); err != nil {
 		return fmt.Errorf("import submicrosecond field mapping identities: %w", err)
 	}
-	issue, err := store.IssueByUID(ctx, replayIssueUID, db.IncludeDeletedNo)
+	issue, err := store.IssueByUID(ctx, dbtest.ReplayIssueUID, db.IncludeDeletedNo)
 	if err != nil {
 		return err
 	}
@@ -705,15 +701,15 @@ func extendedReplayRecords() []db.ImportRecord {
 	conflictAt := createdTime.Add(7 * time.Minute)
 	lastError := "temporary failure"
 	issueSyncLastErrorAt := "2026-07-15T12:05:00.000Z"
-	projectUID := ReplayProjectUID
-	issueUID := replayIssueUID
+	projectUID := dbtest.ReplayProjectUID
+	issueUID := dbtest.ReplayIssueUID
 	shortID := "zz12"
 	purgeShortID := "zz1e"
 	reason := "retention"
 	projectPurgeUID := "01HZZZZZZZZZZZZZZZZZZZZZ1D"
 	projectPurgeID := int64(90)
 	records := []db.ImportRecord{
-		&db.MetaKV{Key: "instance_uid", Value: replayInstanceUID},
+		&db.MetaKV{Key: "instance_uid", Value: dbtest.ReplayInstanceUID},
 		&db.ProjectExport{
 			ID: projectID, UID: projectUID, Name: "extended-replay", CreatedAt: created,
 			Metadata: jsontext.Value(`{"team":"example"}`), Revision: 3,
@@ -813,18 +809,18 @@ func extendedReplayRecords() []db.ImportRecord {
 		},
 		&db.PendingClaimRequestExport{
 			ID: 111, RequestUID: replayPendingUID, ProjectID: projectID, IssueID: issueID,
-			IssueUID: issueUID, Holder: "reviewer", HolderInstanceUID: replayInstanceUID,
+			IssueUID: issueUID, Holder: "reviewer", HolderInstanceUID: dbtest.ReplayInstanceUID,
 			ClientKind: "cli", ClaimKind: "hard", Purpose: "review", RequestedAt: created,
 		},
 		&db.PurgeLogExport{
-			ID: 161, UID: replayPurgeUID, OriginInstanceUID: replayInstanceUID,
+			ID: 161, UID: replayPurgeUID, OriginInstanceUID: dbtest.ReplayInstanceUID,
 			ProjectID: projectID, PurgedIssueID: 160, IssueUID: new("01HZZZZZZZZZZZZZZZZZZZZZ1E"),
 			ProjectUID: &projectUID, ProjectName: "extended-replay", ShortID: &purgeShortID,
 			IssueTitle: "Purged issue", IssueAuthor: "fixture-author", EventCount: 2,
 			PurgeResetAfterEventID: new(int64(100)), Actor: "operator", Reason: &reason, PurgedAt: created,
 		},
 		&db.ProjectPurgeLogExport{
-			ID: 151, UID: replayProjectPurge, OriginInstanceUID: replayInstanceUID,
+			ID: 151, UID: replayProjectPurge, OriginInstanceUID: dbtest.ReplayInstanceUID,
 			ProjectID: projectPurgeID, ProjectUID: &projectPurgeUID, ProjectName: "retired-project",
 			IssueCount: 2, EventCount: 3, AliasCount: 1, CommentCount: 1, LinkCount: 1,
 			LabelCount: 1, ClaimCount: 1, PendingClaimRequestCount: 1,
@@ -871,9 +867,9 @@ func checkSnapshotReplayCompatibilityOptions(t *testing.T, store db.Storage) err
 	projectID := int64(5)
 	issueID := int64(6)
 	recurrenceRecords := []db.ImportRecord{
-		&db.MetaKV{Key: "instance_uid", Value: replayInstanceUID},
+		&db.MetaKV{Key: "instance_uid", Value: dbtest.ReplayInstanceUID},
 		&db.ProjectExport{
-			ID: projectID, UID: ReplayProjectUID, Name: "compatibility-replay", CreatedAt: created,
+			ID: projectID, UID: dbtest.ReplayProjectUID, Name: "compatibility-replay", CreatedAt: created,
 			Metadata: jsontext.Value(`{}`), Revision: 1,
 		},
 		&db.IssueSyncBindingExport{
@@ -882,7 +878,7 @@ func checkSnapshotReplayCompatibilityOptions(t *testing.T, store db.Storage) err
 			Enabled: true, IntervalSeconds: 60, CreatedAt: created, UpdatedAt: created,
 		},
 		&db.IssueExport{
-			ID: issueID, UID: replayIssueUID, ProjectID: projectID, ShortID: "zz12",
+			ID: issueID, UID: dbtest.ReplayIssueUID, ProjectID: projectID, ShortID: "zz12",
 			Title: "Legacy replay issue", Status: "open", Author: "fixture-author",
 			CreatedAt: created, UpdatedAt: created, Metadata: jsontext.Value(`{}`), Revision: 1,
 		},
@@ -895,7 +891,7 @@ func checkSnapshotReplayCompatibilityOptions(t *testing.T, store db.Storage) err
 			ObjectType: "issue", ProjectID: projectID, IssueID: &issueID, ImportedAt: created,
 		},
 		&db.ExternalRootBindingExport{
-			UID: replayBindingUID, ProjectUID: ReplayProjectUID, IssueUID: replayIssueUID,
+			UID: replayBindingUID, ProjectUID: dbtest.ReplayProjectUID, IssueUID: dbtest.ReplayIssueUID,
 			RootMappingSource: "connector:connector-cutover", RootMappingExternalID: "root-cutover",
 			ConnectorInstance: "connector-cutover", ExternalRootKey: "root-cutover",
 			ExternalAccountKey: "opaque-account", Active: true, Enabled: true,
@@ -905,17 +901,17 @@ func checkSnapshotReplayCompatibilityOptions(t *testing.T, store db.Storage) err
 		},
 		&db.PendingClaimRequestExport{
 			ID: 8, RequestUID: replayPendingUID, ProjectID: projectID, IssueID: issueID,
-			IssueUID: replayIssueUID, Holder: "worker", HolderInstanceUID: replaySpokeUID,
+			IssueUID: dbtest.ReplayIssueUID, Holder: "worker", HolderInstanceUID: replaySpokeUID,
 			ClientKind: "agent", ClaimKind: "hard", RequestedAt: created,
 		},
 		&db.PendingClaimRequestExport{
 			ID: 9, RequestUID: "01HZZZZZZZZZZZZZZZZZZZZZ1F", ProjectID: projectID, IssueID: issueID,
-			IssueUID: replayIssueUID, Holder: "worker", HolderInstanceUID: replaySpokeUID,
+			IssueUID: dbtest.ReplayIssueUID, Holder: "worker", HolderInstanceUID: replaySpokeUID,
 			ClientKind: "agent", ClaimKind: "hard", RequestedAt: "2026-07-15T12:01:00.000Z",
 		},
 		&db.EventExport{
-			ID: 10, UID: replayEventUID, OriginInstanceUID: replayInstanceUID,
-			ProjectID: projectID, ProjectUID: ReplayProjectUID, ProjectName: "compatibility-replay",
+			ID: 10, UID: dbtest.ReplayEventUID, OriginInstanceUID: dbtest.ReplayInstanceUID,
+			ProjectID: projectID, ProjectUID: dbtest.ReplayProjectUID, ProjectName: "compatibility-replay",
 			IssueID: &issueID, Type: "issue.created", Actor: "fixture-author",
 			Payload:       jsontext.Value(`{"title":"Imported replay event"}`),
 			HLCPhysicalMS: 1784102400000, HLCCounter: 0, ContentHash: "legacy-hash",
@@ -932,7 +928,7 @@ func checkSnapshotReplayCompatibilityOptions(t *testing.T, store db.Storage) err
 		return fmt.Errorf("import compatibility replay fixture: %w", err)
 	}
 	assert.Equal(t, localInstanceUID, store.InstanceUID())
-	project, err := store.ProjectByUID(ctx, ReplayProjectUID)
+	project, err := store.ProjectByUID(ctx, dbtest.ReplayProjectUID)
 	if err != nil {
 		return err
 	}
@@ -957,12 +953,12 @@ func checkSnapshotReplayCompatibilityOptions(t *testing.T, store db.Storage) err
 	}
 	require.Len(t, pending, 1)
 	assert.Equal(t, replayPendingUID, pending[0].RequestUID)
-	events, err := store.EventsByUIDs(ctx, project.ID, []string{replayEventUID})
+	events, err := store.EventsByUIDs(ctx, project.ID, []string{dbtest.ReplayEventUID})
 	if err != nil {
 		return err
 	}
 	require.Len(t, events, 1)
-	assert.Equal(t, replayIssueUID, pointerString(events[0].IssueUID))
+	assert.Equal(t, dbtest.ReplayIssueUID, dbtest.PointerString(events[0].IssueUID))
 	assert.Equal(t, "cdf3c90ed43f0325e610c2db3d0ec8666b168bc74e51f6429a324cf711c95ffa",
 		events[0].ContentHash)
 	return nil
@@ -978,8 +974,8 @@ func checkSnapshotReplayHistoricalProjectName(t *testing.T, store db.Storage) er
 	)
 	payload := jsontext.Value(`{"name":"original-project"}`)
 	hash, err := db.EventContentHash(db.EventHashInput{
-		UID: replayEventUID, OriginInstanceUID: replayInstanceUID,
-		ProjectUID: ReplayProjectUID, ProjectName: historicalName,
+		UID: dbtest.ReplayEventUID, OriginInstanceUID: dbtest.ReplayInstanceUID,
+		ProjectUID: dbtest.ReplayProjectUID, ProjectName: historicalName,
 		Type: "project.created", Actor: "fixture-author",
 		HLCPhysicalMS: 1784102400000, CreatedAt: created, Payload: payload,
 	})
@@ -988,12 +984,12 @@ func checkSnapshotReplayHistoricalProjectName(t *testing.T, store db.Storage) er
 	}
 	err = store.ImportReplay(ctx, []db.ImportRecord{
 		&db.ProjectExport{
-			ID: 5, UID: ReplayProjectUID, Name: currentName, CreatedAt: created,
+			ID: 5, UID: dbtest.ReplayProjectUID, Name: currentName, CreatedAt: created,
 			Metadata: jsontext.Value(`{}`), Revision: 1,
 		},
 		&db.EventExport{
-			ID: 10, UID: replayEventUID, OriginInstanceUID: replayInstanceUID,
-			ProjectID: 5, ProjectUID: ReplayProjectUID, ProjectName: historicalName,
+			ID: 10, UID: dbtest.ReplayEventUID, OriginInstanceUID: dbtest.ReplayInstanceUID,
+			ProjectID: 5, ProjectUID: dbtest.ReplayProjectUID, ProjectName: historicalName,
 			Type: "project.created", Actor: "fixture-author", Payload: payload,
 			HLCPhysicalMS: 1784102400000, ContentHash: hash, CreatedAt: created,
 		},
@@ -1001,7 +997,7 @@ func checkSnapshotReplayHistoricalProjectName(t *testing.T, store db.Storage) er
 	if err != nil {
 		return err
 	}
-	project, err := store.ProjectByUID(ctx, ReplayProjectUID)
+	project, err := store.ProjectByUID(ctx, dbtest.ReplayProjectUID)
 	if err != nil {
 		return err
 	}
@@ -1025,8 +1021,8 @@ func checkSnapshotReplayUnsafeHistoricalProjectName(t *testing.T, store db.Stora
 	)
 	payload := jsontext.Value(`{"name":"original project"}`)
 	hash, err := db.EventContentHash(db.EventHashInput{
-		UID: replayEventUID, OriginInstanceUID: replayInstanceUID,
-		ProjectUID: ReplayProjectUID, ProjectName: unsafeName,
+		UID: dbtest.ReplayEventUID, OriginInstanceUID: dbtest.ReplayInstanceUID,
+		ProjectUID: dbtest.ReplayProjectUID, ProjectName: unsafeName,
 		Type: "project.created", Actor: "fixture-author",
 		HLCPhysicalMS: 1784102400000, CreatedAt: created, Payload: payload,
 	})
@@ -1035,12 +1031,12 @@ func checkSnapshotReplayUnsafeHistoricalProjectName(t *testing.T, store db.Stora
 	}
 	err = store.ImportReplay(ctx, []db.ImportRecord{
 		&db.ProjectExport{
-			ID: 5, UID: ReplayProjectUID, Name: "safe-current-name", CreatedAt: created,
+			ID: 5, UID: dbtest.ReplayProjectUID, Name: "safe-current-name", CreatedAt: created,
 			Metadata: jsontext.Value(`{}`), Revision: 1,
 		},
 		&db.EventExport{
-			ID: 10, UID: replayEventUID, OriginInstanceUID: replayInstanceUID,
-			ProjectID: 5, ProjectUID: ReplayProjectUID, ProjectName: unsafeName,
+			ID: 10, UID: dbtest.ReplayEventUID, OriginInstanceUID: dbtest.ReplayInstanceUID,
+			ProjectID: 5, ProjectUID: dbtest.ReplayProjectUID, ProjectName: unsafeName,
 			Type: "project.created", Actor: "fixture-author", Payload: payload,
 			HLCPhysicalMS: 1784102400000, ContentHash: hash, CreatedAt: created,
 		},
@@ -1061,13 +1057,13 @@ func checkSnapshotReplayAtomicRejection(t *testing.T, store db.Storage) error {
 	localInstanceUID := store.InstanceUID()
 	created := "2026-07-15T12:00:00.000Z"
 	records := []db.ImportRecord{
-		&db.MetaKV{Key: "instance_uid", Value: replayInstanceUID},
+		&db.MetaKV{Key: "instance_uid", Value: dbtest.ReplayInstanceUID},
 		&db.ProjectExport{
-			ID: 2, UID: ReplayProjectUID, Name: "first-project", CreatedAt: created,
+			ID: 2, UID: dbtest.ReplayProjectUID, Name: "first-project", CreatedAt: created,
 			Metadata: jsontext.Value(`{}`), Revision: 1,
 		},
 		&db.ProjectExport{
-			ID: 3, UID: ReplayProjectUID, Name: "duplicate-project", CreatedAt: created,
+			ID: 3, UID: dbtest.ReplayProjectUID, Name: "duplicate-project", CreatedAt: created,
 			Metadata: jsontext.Value(`{}`), Revision: 1,
 		},
 	}
@@ -1084,7 +1080,7 @@ func checkSnapshotReplayAtomicRejection(t *testing.T, store db.Storage) error {
 	}
 
 	err = store.ImportReplay(ctx, []db.ImportRecord{
-		&db.MetaKV{Key: "instance_uid", Value: replayInstanceUID},
+		&db.MetaKV{Key: "instance_uid", Value: dbtest.ReplayInstanceUID},
 		(*db.ProjectExport)(nil),
 	}, db.ImportOptions{})
 	require.Error(t, err)
@@ -1104,7 +1100,7 @@ func checkSnapshotReplayAtomicRejection(t *testing.T, store db.Storage) error {
 	canceled, cancelReplay := context.WithCancel(ctx)
 	cancelReplay()
 	err = store.ImportReplay(canceled, []db.ImportRecord{
-		&db.MetaKV{Key: "instance_uid", Value: replayInstanceUID},
+		&db.MetaKV{Key: "instance_uid", Value: dbtest.ReplayInstanceUID},
 		(*db.ProjectExport)(nil),
 	}, db.ImportOptions{})
 	require.Error(t, err)
@@ -1119,7 +1115,7 @@ func checkSnapshotReplayAtomicRejection(t *testing.T, store db.Storage) error {
 
 	err = store.ImportReplay(ctx, []db.ImportRecord{
 		&db.ProjectExport{
-			ID: 4, UID: ReplayProjectUID, Name: "unsafe\nproject", CreatedAt: created,
+			ID: 4, UID: dbtest.ReplayProjectUID, Name: "unsafe\nproject", CreatedAt: created,
 			Metadata: jsontext.Value(`{}`), Revision: 1,
 		},
 	}, db.ImportOptions{})
@@ -1134,18 +1130,18 @@ func checkSnapshotReplayAtomicRejection(t *testing.T, store db.Storage) error {
 	issueID := int64(6)
 	err = store.ImportReplay(ctx, []db.ImportRecord{
 		&db.ProjectExport{
-			ID: 5, UID: ReplayProjectUID, Name: "hash-rejection", CreatedAt: created,
+			ID: 5, UID: dbtest.ReplayProjectUID, Name: "hash-rejection", CreatedAt: created,
 			Metadata: jsontext.Value(`{}`), Revision: 1,
 		},
 		&db.IssueExport{
-			ID: issueID, UID: replayIssueUID, ProjectID: 5, ShortID: "zz12",
+			ID: issueID, UID: dbtest.ReplayIssueUID, ProjectID: 5, ShortID: "zz12",
 			Title: "Hash rejection", Status: "open", Author: "fixture-author",
 			CreatedAt: created, UpdatedAt: created, Metadata: jsontext.Value(`{}`), Revision: 1,
 		},
 		&db.EventExport{
-			ID: 10, UID: replayEventUID, OriginInstanceUID: replayInstanceUID,
-			ProjectID: 5, ProjectUID: ReplayProjectUID, ProjectName: "hash-rejection",
-			IssueID: &issueID, IssueUID: new(replayIssueUID), Type: "issue.created",
+			ID: 10, UID: dbtest.ReplayEventUID, OriginInstanceUID: dbtest.ReplayInstanceUID,
+			ProjectID: 5, ProjectUID: dbtest.ReplayProjectUID, ProjectName: "hash-rejection",
+			IssueID: &issueID, IssueUID: new(dbtest.ReplayIssueUID), Type: "issue.created",
 			Actor: "fixture-author", Payload: jsontext.Value(`{"title":"Hash rejection"}`),
 			HLCPhysicalMS: 1784102400000, ContentHash: strings.Repeat("0", 64), CreatedAt: created,
 		},
@@ -1164,7 +1160,7 @@ func checkSnapshotReplayAtomicRejection(t *testing.T, store db.Storage) error {
 	}
 	err = store.ImportReplay(ctx, []db.ImportRecord{
 		&db.ProjectExport{
-			ID: 8, UID: ReplayProjectUID, Name: "fresh-only", CreatedAt: created,
+			ID: 8, UID: dbtest.ReplayProjectUID, Name: "fresh-only", CreatedAt: created,
 			Metadata: jsontext.Value(`{}`), Revision: 1,
 		},
 	}, db.ImportOptions{RequireFreshTarget: true})
@@ -1181,7 +1177,7 @@ func checkSnapshotReplayAtomicRejection(t *testing.T, store db.Storage) error {
 func checkSnapshotReplayProjectEnvelopes(
 	t *testing.T,
 	target db.Storage,
-	backend Backend,
+	backend dbtest.Backend,
 ) error {
 	t.Helper()
 	ctx := t.Context()
@@ -1223,7 +1219,7 @@ func checkSnapshotReplayProjectEnvelopes(
 		return err
 	}
 
-	filtered, err := CollectImportRecords(ctx, source, db.ExportFilter{
+	filtered, err := dbtest.CollectImportRecords(ctx, source, db.ExportFilter{
 		ProjectID: &firstProject.ID, IncludeDeleted: true,
 	})
 	if err != nil {
@@ -1239,7 +1235,7 @@ func checkSnapshotReplayProjectEnvelopes(
 	)
 	assert.ErrorIs(t, err, db.ErrNotFound)
 
-	full, err := CollectImportRecords(ctx, source, db.ExportFilter{IncludeDeleted: true})
+	full, err := dbtest.CollectImportRecords(ctx, source, db.ExportFilter{IncludeDeleted: true})
 	if err != nil {
 		return err
 	}
@@ -1272,7 +1268,7 @@ func checkSnapshotReplayProjectEnvelopes(
 func checkSnapshotMergeExternalRoots(
 	t *testing.T,
 	target db.Storage,
-	backend Backend,
+	backend dbtest.Backend,
 ) error {
 	t.Helper()
 	ctx := t.Context()
@@ -1284,7 +1280,7 @@ func checkSnapshotMergeExternalRoots(
 	}); err != nil {
 		return fmt.Errorf("seed external-root merge source: %w", err)
 	}
-	sourceProject, err := source.ProjectByUID(ctx, ReplayProjectUID)
+	sourceProject, err := source.ProjectByUID(ctx, dbtest.ReplayProjectUID)
 	if err != nil {
 		return err
 	}
@@ -1308,7 +1304,7 @@ func checkSnapshotMergeExternalRoots(
 	}); err != nil {
 		return err
 	}
-	records, err := CollectImportRecords(ctx, source, db.ExportFilter{
+	records, err := dbtest.CollectImportRecords(ctx, source, db.ExportFilter{
 		ProjectID: &sourceProject.ID, IncludeDeleted: true,
 	})
 	if err != nil {
@@ -1342,12 +1338,12 @@ func checkSnapshotMergeExternalRoots(
 	if _, err := target.ProjectByUID(ctx, existing.UID); err != nil {
 		return fmt.Errorf("read project retained across merge: %w", err)
 	}
-	mergedProject, err := target.ProjectByUID(ctx, ReplayProjectUID)
+	mergedProject, err := target.ProjectByUID(ctx, dbtest.ReplayProjectUID)
 	if err != nil {
 		return fmt.Errorf("read merged project: %w", err)
 	}
 	assert.NotEqual(t, sourceProject.ID, mergedProject.ID)
-	mergedIssue, err := target.IssueByUID(ctx, replayIssueUID, db.IncludeDeletedNo)
+	mergedIssue, err := target.IssueByUID(ctx, dbtest.ReplayIssueUID, db.IncludeDeletedNo)
 	if err != nil {
 		return fmt.Errorf("read merged external-root issue: %w", err)
 	}
@@ -1394,7 +1390,7 @@ func checkSnapshotMergeExternalRoots(
 	if err != nil {
 		return err
 	}
-	precisionRecords, err := CollectImportRecords(ctx, source, db.ExportFilter{
+	precisionRecords, err := dbtest.CollectImportRecords(ctx, source, db.ExportFilter{
 		ProjectID: &sourceProject.ID, IncludeDeleted: true,
 	})
 	if err != nil {
@@ -1425,7 +1421,7 @@ func checkSnapshotMergeExternalRoots(
 		}
 	}
 	require.NotZero(t, incomingMappingID)
-	precisionIssue, err := precisionTarget.IssueByUID(ctx, replayIssueUID, db.IncludeDeletedNo)
+	precisionIssue, err := precisionTarget.IssueByUID(ctx, dbtest.ReplayIssueUID, db.IncludeDeletedNo)
 	if err != nil {
 		return err
 	}
@@ -1451,7 +1447,7 @@ func checkSnapshotMergeExternalRoots(
 	if err != nil {
 		return err
 	}
-	beforeDeactivation, err := CollectImportRecords(ctx, source, db.ExportFilter{
+	beforeDeactivation, err := dbtest.CollectImportRecords(ctx, source, db.ExportFilter{
 		ProjectID: &sourceProject.ID, IncludeDeleted: true,
 	})
 	if err != nil {
@@ -1496,7 +1492,7 @@ func checkSnapshotMergeExternalRoots(
 	if err != nil {
 		return err
 	}
-	afterDeactivation, err := CollectImportRecords(ctx, source, db.ExportFilter{
+	afterDeactivation, err := dbtest.CollectImportRecords(ctx, source, db.ExportFilter{
 		ProjectID: &sourceProject.ID, IncludeDeleted: true,
 	})
 	if err != nil {
@@ -1548,7 +1544,7 @@ func checkSnapshotMergeExternalRoots(
 	if err != nil {
 		return err
 	}
-	conflictingRecords, err := CollectImportRecords(ctx, source, db.ExportFilter{
+	conflictingRecords, err := dbtest.CollectImportRecords(ctx, source, db.ExportFilter{
 		ProjectID: &sourceProject.ID, IncludeDeleted: true,
 	})
 	if err != nil {
@@ -1565,7 +1561,7 @@ func checkSnapshotMergeExternalRoots(
 	}
 	err = conflictTarget.ImportReplay(ctx, conflictingRecords, db.ImportOptions{MergeProject: true})
 	require.ErrorContains(t, err, "mapping identity conflicts with target descriptor")
-	_, err = conflictTarget.ProjectByUID(ctx, ReplayProjectUID)
+	_, err = conflictTarget.ProjectByUID(ctx, dbtest.ReplayProjectUID)
 	assert.ErrorIs(t, err, db.ErrNotFound, "mapping collision must roll back the project merge")
 
 	uidTarget := backend.Open(t)
@@ -1596,7 +1592,7 @@ func checkSnapshotMergeExternalRoots(
 	if err != nil {
 		return err
 	}
-	uidCollisionRecords, err := CollectImportRecords(ctx, source, db.ExportFilter{
+	uidCollisionRecords, err := dbtest.CollectImportRecords(ctx, source, db.ExportFilter{
 		ProjectID: &sourceProject.ID, IncludeDeleted: true,
 	})
 	if err != nil {
@@ -1612,7 +1608,7 @@ func checkSnapshotMergeExternalRoots(
 	}
 	err = uidTarget.ImportReplay(ctx, uidCollisionRecords, db.ImportOptions{MergeProject: true})
 	require.ErrorContains(t, err, "external root binding UID")
-	_, err = uidTarget.ProjectByUID(ctx, ReplayProjectUID)
+	_, err = uidTarget.ProjectByUID(ctx, dbtest.ReplayProjectUID)
 	assert.ErrorIs(t, err, db.ErrNotFound, "binding UID collision must roll back the project merge")
 
 	historyTarget := backend.Open(t)
@@ -1643,7 +1639,7 @@ func checkSnapshotMergeExternalRoots(
 	}
 	err = historyTarget.ImportReplay(ctx, records, db.ImportOptions{MergeProject: true})
 	require.ErrorIs(t, err, db.ErrExternalRootAlreadyBound)
-	_, err = historyTarget.ProjectByUID(ctx, ReplayProjectUID)
+	_, err = historyTarget.ProjectByUID(ctx, dbtest.ReplayProjectUID)
 	assert.ErrorIs(t, err, db.ErrNotFound, "root-history collision must roll back the project merge")
 
 	accountTarget := backend.Open(t)
@@ -1669,7 +1665,7 @@ func checkSnapshotMergeExternalRoots(
 	}
 	err = accountTarget.ImportReplay(ctx, records, db.ImportOptions{MergeProject: true})
 	require.ErrorIs(t, err, db.ErrExternalRootValidation)
-	_, err = accountTarget.ProjectByUID(ctx, ReplayProjectUID)
+	_, err = accountTarget.ProjectByUID(ctx, dbtest.ReplayProjectUID)
 	assert.ErrorIs(t, err, db.ErrNotFound, "account-history collision must roll back the project merge")
 	return nil
 }

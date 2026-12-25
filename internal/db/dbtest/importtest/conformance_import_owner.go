@@ -1,4 +1,4 @@
-package dbtest
+package importtest
 
 import (
 	"testing"
@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
 )
 
 // checkImportSourceOwnsOwner pins owner imports for providers that own the
@@ -54,7 +55,7 @@ func checkImportSourceOwnsOwner(t *testing.T, store db.Storage) error {
 	require.NotNil(t, issue.Owner)
 	assert.Equal(t, assignee, *issue.Owner)
 	assert.Equal(t, "Renamed upstream", issue.Title)
-	folded, err := FoldProjectIssues(ctx, store, project.ID)
+	folded, err := dbtest.FoldProjectIssues(ctx, store, project.ID)
 	require.NoError(t, err)
 	require.NotNil(t, folded.Issues[issue.UID].Owner)
 	assert.Equal(t, assignee, *folded.Issues[issue.UID].Owner, "folded owner must match the persisted row")

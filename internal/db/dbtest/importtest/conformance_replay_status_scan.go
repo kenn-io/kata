@@ -1,4 +1,4 @@
-package dbtest
+package importtest
 
 import (
 	"encoding/json/jsontext"
@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 )
 
@@ -60,13 +61,13 @@ func checkSnapshotReplayPreservesPublishedRevision(t *testing.T, store db.Storag
 	const importedAt = "2026-09-29T00:00:00.000Z"
 	config := jsontext.Value(`{"project_id":"project-1","status_sync":"one-way","_status_sync":{"pending":{"after":0,"through":0},"sweep":{"after":0,"through":0}},"_provider_checkpoint":{"versions":{"task-1":{"hash":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","first_seen":"2026-09-29T00:00:00Z","version":"2026-09-29T00:00:00Z"}},"missing_after":"task-1","published_content_revisions":{"task:task-1":1}}}`)
 	issue := &db.IssueExport{
-		ID: issueID, UID: replayIssueUID, ProjectID: projectID, ShortID: "zz12",
+		ID: issueID, UID: dbtest.ReplayIssueUID, ProjectID: projectID, ShortID: "zz12",
 		Title: "Locally edited title", Body: "Locally edited body", Status: "open",
 		Author: "fixture-author", CreatedAt: importedAt, UpdatedAt: importedAt,
 		Metadata: jsontext.Value(`{}`), Revision: 2, ContentRevision: 2,
 	}
 	records := []db.ImportRecord{
-		&db.ProjectExport{ID: projectID, UID: ReplayProjectUID, Name: "replay-project", CreatedAt: importedAt, Metadata: jsontext.Value(`{}`), Revision: 1},
+		&db.ProjectExport{ID: projectID, UID: dbtest.ReplayProjectUID, Name: "replay-project", CreatedAt: importedAt, Metadata: jsontext.Value(`{}`), Revision: 1},
 		issue,
 		&db.IssueSyncBindingExport{
 			ID: bindingID, ProjectID: projectID, Provider: "ticktick", SourceKey: "ticktick:project-1", RemoteID: "project-1",

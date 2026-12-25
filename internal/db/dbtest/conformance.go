@@ -88,15 +88,6 @@ var storageScenarios = []Scenario{
 	{name: "event teammate", runWithBackend: checkEventTeammate},
 	{name: "event transcript", runWithBackend: CheckEventTranscript},
 	{name: "former instance identities", methods: []string{"ImportReplay", "FormerInstanceUIDs", "ExportMeta", "ExportEvents"}, runWithBackend: checkFormerInstanceIdentities},
-	{name: "argv compatibility stored reads", methods: []string{"CreateProject", "PutCronWorkflow", "CronWorkflow", "CronWorkflowMetadata", "ListCronWorkflows", "ListCronWorkflowCatalog", "PutCronJob", "ObserveCronRun"}, runWithBackend: checkArgvCompatStoredReads},
-	{name: "argv retained materialization", methods: []string{"CreateProject"}, runWithBackend: checkArgvCompatRetainedMaterialization},
-	{name: "argv pull null workflow shape", methods: []string{"CreateProject", "EnableProjectFederation", "PutCronWorkflow", "ReadFederation"}, run: checkArgvCompatPullNullShape},
-	{name: "argv compatibility remote rollback", methods: []string{"CreateProject", "EnableProjectFederation", "UpsertFederationBinding", "FederationBindingByProject", "EventsByUIDs", "MaxEventID", "InsertRemoteEvents", "IngestFederationEvents"}, run: checkArgvCompatRemoteRollback},
-	{name: "argv owner restore supported winner", runWithBackend: checkArgvOwnerRestoreSupportedWinner},
-	{name: "argv job workflow admission", runWithBackend: checkArgvJobWorkflowAdmission},
-	{name: "argv snapshot held revision", methods: []string{"CreateProject", "PutCronWorkflow", "PutCronJob", "ObserveCronRun", "EventsByUIDs", "CronWorkflow", "ListCronWorkflows", "ListCronWorkflowCatalog"}, runWithBackend: checkArgvSnapshotHeldRevision},
-	{name: "argv projection repair", methods: []string{"CreateProject"}, runWithBackend: checkArgvProjectionRepair},
-	{name: "argv federation negotiation and reset protection", methods: []string{"CreateProject", "EnableProjectFederation", "PutCronWorkflow", "PutCronJob", "ReadFederation", "IngestFederationEvents", "ResetFederatedProject", "ResetFederatedProjectIfNoPendingPush"}, runWithBackend: checkArgvNegotiationAndResetProtection},
 	{name: "attachment close evidence", methods: []string{"CloseIssueGuarded", "PatchIssueMetadata", "EventsByUIDs"}, run: checkAttachmentCloseEvidence},
 	{name: "opposite closes commit once", methods: []string{"CloseIssueGuarded"}, run: closeloop.CheckOppositeCloses},
 	{name: "close verification fence", methods: []string{"CloseIssueGuarded", "PatchIssueMetadata", "CreateComment", "SoftDeleteIssue", "PurgeIssue", "PurgeResetCheck", "MoveIssueProject", "RewriteAuthorIdentity", "CreateLinkAndEvent", "AddLabel", "EnableProjectFederation", "IngestFederationEvents"}, run: checkCloseVerificationFence},
@@ -159,8 +150,6 @@ var storageScenarios = []Scenario{
 	{name: "comment graph purge evidence order", methods: []string{"CreateComment", "CreateIssue", "CreateProject", "ImportReplay", "IssueByID", "IssueByUID", "MoveIssueProject", "ProjectByUID", "PurgeIssue", "ReadCommentGraph"}, run: checkCommentGraphPurgeEvidenceOrder},
 	{name: "comment graph purge evidence from hidden source", methods: []string{"CreateComment", "ImportReplay", "IssueByUID", "PurgeIssue", "ReadCommentGraph", "SoftDeleteIssue"}, run: checkCommentGraphPurgeEvidenceFromHiddenSource},
 	{name: "comment event export after target deletion", methods: []string{"CreateComment", "CreateIssue", "CreateProject", "EventsByUIDs", "ExportComments", "ExportEvents", "ExportExternalFieldMappings", "ExportExternalFieldStates", "ExportExternalRootBindings", "ExportFederationBindings", "ExportFederationEnrollments", "ExportFederationQuarantine", "ExportFederationSyncStatus", "ExportImportMappings", "ExportIssueClaims", "ExportIssueLabels", "ExportIssueSyncBindings", "ExportIssueSyncStatus", "ExportIssues", "ExportLinks", "ExportMeta", "ExportPendingClaimRequests", "ExportProjectAliases", "ExportProjectPurgeLog", "ExportProjects", "ExportPurgeLog", "ExportRecurrences", "ExportSequences", "ImportReplay", "ProjectByUID", "PurgeIssue", "ReadCommentGraph", "SoftDeleteIssue"}, runWithBackend: checkCommentEventExportAfterTargetDeletion},
-	{name: "move snapshot project scope", methods: []string{"CreateIssue", "CreateProject", "CreateLink", "EnableProjectFederation", "MoveIssueProject", "EventsAfter"}, run: checkMoveSnapshotProjectScope},
-	{name: "move snapshot reply project scope", methods: []string{"CreateIssue", "CreateProject", "CreateComment", "CreateLink", "EnableProjectFederation", "MoveIssueProject", "EventsAfter", "PurgeIssue"}, run: checkMoveSnapshotReplyProjectScope},
 	{name: "move returns committed event", methods: []string{"CreateIssue", "CreateProject", "EventsAfter", "MaxEventID", "MoveIssueProject"}, run: checkMoveReturnsCommittedEvent},
 	{name: "comment reply project purge lineage", methods: []string{"CreateComment", "CreateIssue", "CreateProject", "EventsByUIDs", "ExportPurgeLog", "MoveIssueProject", "PurgeProject", "ReadCommentGraph", "RemoveProject"}, run: checkCommentReplyProjectPurgeLineage},
 	{name: "comment reply purge", methods: []string{"PurgeIssue", "CommentsByIssue"}, run: checkCommentReplyPurge},
@@ -168,7 +157,6 @@ var storageScenarios = []Scenario{
 	{name: "federation reset advances snapshot cursor", methods: []string{"CreateProject", "CreateIssue", "UpsertFederationBinding", "ResetFederatedProject", "ResetFederatedProjectIfNoPendingPush"}, run: checkFederationResetAdvancesSnapshotCursor},
 	{name: "imported comment purge advances snapshot cursor", methods: []string{"ImportReplay", "IssueByUID", "ProjectByUID", "PurgeIssue"}, run: checkImportedCommentPurgeAdvancesSnapshotCursor},
 	{name: "eventless archived project purge advances snapshot cursor", methods: []string{"ImportReplay", "ProjectByUID", "PurgeProject"}, run: checkEventlessArchivedProjectPurgeAdvancesSnapshotCursor},
-	{name: "comment snapshot marks purged reply target removed", methods: []string{"CreateComment", "CreateIssue", "CreateProject", "PurgeIssue", "ReadCommentGraph"}, run: checkCommentSnapshotPurgedReplyTarget},
 	{name: "comment reply replay", methods: []string{"ExportComments", "ImportReplay"}, runWithBackend: checkCommentReplyReplay},
 	{name: "comment reply snapshot", methods: []string{"EnableProjectFederation", "EventsAfter"}, run: checkCommentReplySnapshot},
 	{name: "comment reply federation", methods: []string{"InsertRemoteEvent", "MaterializeFederatedProject"}, run: checkCommentReplyFederation},
@@ -305,13 +293,6 @@ var storageScenarios = []Scenario{
 
 	{name: "external import mapping target repair", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "ImportReplay"}, runWithBackend: checkImportMappingTargetRepair},
 	{name: "external import unchanged mapping", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "LabelsByIssue"}, runWithBackend: checkImportUnchangedMapping},
-	{name: "external import updates deleted issues", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "SoftDeleteIssue", "RestoreIssue", "CommentsByIssue", "IssueByID"}, run: checkImportDeletedIssue},
-	{name: "external import derived status", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "EditIssue"}, run: checkImportDerivedStatus},
-	{name: "external import status expiry after mode switch", methods: []string{"ClaimOwner", "CreateProject", "EventsAfter", "ExpireAssignments", "ImportBatch", "ImportMappingBySource", "IssueByID"}, run: checkImportStatusCloseClearsAssignmentExpiry},
-	{name: "external import status observation acknowledgement", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "ReopenIssue"}, run: checkImportStatusObservationAcknowledgement},
-	{name: "external import occurrence clears close", methods: []string{"CloseIssue", "EditIssue", "ImportBatch"}, run: checkImportOccurrenceClearsClose},
-	{name: "external import status keeps local closure", methods: []string{"CloseIssueWithEvents", "CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID"}, run: checkImportStatusKeepsLocalClosure},
-	{name: "external import keeps source actors in a relayed project", methods: []string{"CommentsByIssue", "CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "PinRootAuthority", "SetRelayBindingConfig", "UpsertFederationBinding"}, run: checkImportRelayActor},
 	{name: "issue status native intent", methods: []string{"CloseIssueWithEvents", "ReopenIssue", "CreateIssue", "UpsertIssueSyncBinding"}, runWithBackend: checkIssueStatusNativeIntent},
 	{name: "issue status mapping reads", methods: []string{"CreateProject", "CreateIssue", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding"}, run: checkIssueStatusMappingReads},
 	{name: "issue status mapping storage", methods: []string{"CreateProject", "CreateIssue", "UpsertImportMapping"}, run: checkIssueStatusMappingStorage},
@@ -336,9 +317,6 @@ var storageScenarios = []Scenario{
 	{name: "issue status settings keep content cursor", methods: []string{"CreateProject", "UpsertIssueSyncBinding"}, run: checkIssueStatusSettingsKeepContentCursor},
 	{name: "issue status page isolates invalid mapping", methods: []string{"CreateProject", "CreateIssue", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding", "UpsertImportMapping"}, run: checkIssueStatusPageIsolatesInvalidMapping},
 	{name: "issue status claim recovery", methods: []string{"CreateProject", "ClaimIssueSyncBinding", "UpsertIssueSyncBinding"}, run: checkIssueStatusClaimRecovery},
-	{name: "external import local activity", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "CreateComment", "EditIssueAtomic", "EditIssue", "ReopenIssue"}, run: checkImportLocalActivity},
-	{name: "external import presentation labels stale replay", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "LabelsByIssue", "EditIssue"}, run: checkImportPresentationLabelStaleReplay},
-	{name: "external import presentation labels", methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "LabelsByIssue", "AddLabel", "RemoveLabelAndEvent", "EditIssue"}, run: checkImportPresentationLabels},
 	{
 		name:    "issue revision owner",
 		methods: []string{"ClaimOwner", "CreateIssue", "CreateProject", "IssueByID", "PatchIssueMetadata", "UnassignOwner", "UpdateOwner"},
@@ -1011,72 +989,9 @@ var storageScenarios = []Scenario{
 		},
 		run: checkFederationProjectAdoption,
 	},
-	{
-		name: "external import lifecycle",
-		methods: []string{
-			"AddLabel", "ClaimIssueSyncBinding", "CommentsByIssue", "CreateLink", "CreateProject",
-			"EventsAfter", "ImportBatch", "ImportMappingBySource", "IssueByID", "LabelsByIssue",
-			"LinkByEndpoints", "LinkByID", "ListIssues", "UpsertFederationBinding",
-			"UpsertIssueSyncBinding",
-		},
-		run: checkExternalImportLifecycle,
-	},
-	{
-		name: "external import edge cases",
-		methods: []string{
-			"CommentsByIssue", "CreateLink", "CreateProject", "EditIssue", "ImportBatch",
-			"ImportMappingBySource", "IssueByID", "LinkByEndpoints", "LinkByID",
-			"UpsertFederationBinding",
-		},
-		run: checkExternalImportEdgeCases,
-	},
-	{
-		name:    "beads reimport",
-		methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "CreateLink", "LinkByEndpoints", "DeleteLinkByID", "LinkByID", "ParentOf"},
-		run:     checkBeadsReimport,
-	},
 	{name: "beads outdated child keeps its link", methods: []string{"ImportBatch"}, run: beadslinks.CheckOutdatedChild},
 	{name: "beads relation listed twice", methods: []string{"ImportBatch"}, run: beadslinks.CheckRelationListedTwice},
 	{name: "beads relation to a moved issue", methods: []string{"ImportBatch", "MoveIssueProject"}, run: beadslinks.CheckRelationToMovedIssue},
-	{
-		name: "external import parent cycle",
-		methods: []string{
-			"CreateLink", "CreateProject", "ImportBatch", "ImportMappingBySource",
-			"IssueByID", "LinkByEndpoints", "LinkByID", "MaxEventID",
-		},
-		run: checkImportParentCycle,
-	},
-	{
-		name: "external import parent swap",
-		methods: []string{
-			"CreateProject", "ImportBatch", "ImportMappingBySource", "LinkByEndpoints",
-		},
-		run: checkImportParentSwap,
-	},
-	{
-		name: "external import comment timestamp precision",
-		methods: []string{
-			"CommentsByIssue", "CreateProject", "EventsAfter", "ImportBatch",
-			"ImportMappingBySource",
-		},
-		run: checkImportCommentTimestampPrecision,
-	},
-	{
-		name: "external import assignment expiry",
-		methods: []string{
-			"ClaimOwner", "CreateProject", "EventsAfter", "ExpireAssignments",
-			"ImportBatch", "ImportMappingBySource", "IssueByID",
-		},
-		run: checkExternalImportAssignmentExpiry,
-	},
-	{
-		name: "external import source owns owner",
-		methods: []string{
-			"ClaimOwner", "CreateComment", "CreateProject", "EventsAfter",
-			"ImportBatch", "ImportMappingBySource", "IssueByID",
-		},
-		run: checkImportSourceOwnsOwner,
-	},
 	{
 		name: "snapshot replay core",
 		methods: []string{
@@ -1094,108 +1009,11 @@ var storageScenarios = []Scenario{
 		runWithBackend: checkSnapshotReplayCore,
 	},
 	{
-		name: "snapshot replay extended state",
-		methods: []string{
-			"ActiveFederationQuarantine", "CommentsByIssue", "ExportExternalFieldMappings",
-			"ExportExternalFieldStates", "ExportExternalRootBindings", "ExportImportMappings",
-			"ExportProjectPurgeLog", "ExportPurgeLog", "ExportSequences", "FederationBindingByProject",
-			"FederationSyncStatusByProject", "GetRecurrenceByUID", "ImportReplay", "IssueByUID",
-			"LabelsByIssue",
-			"ListFederationEnrollments", "ListPendingClaimRequests", "ProjectAliases", "ProjectByUID",
-		},
-		run: checkSnapshotReplayExtendedState,
-	},
-	{
-		name:    "snapshot replay rejects malformed retained status scan",
-		methods: []string{"ImportReplay", "CreateProject", "ProjectByUID"},
-		run:     checkSnapshotReplayRejectsMalformedRetainedStatusScan,
-	},
-	{
-		name:    "snapshot replay preserves published content revisions",
-		methods: []string{"ImportReplay", "IssueByID", "IssueSyncBindingByID", "ImportMappingBySource"},
-		run:     checkSnapshotReplayPreservesPublishedRevision,
-	},
-	{
-		name:    "snapshot replay rejects invalid external root frontiers",
-		methods: []string{"ImportReplay", "ProjectByUID"},
-		run:     checkSnapshotReplayRejectsInvalidExternalRootFrontiers,
-	},
-	{
-		name:    "snapshot replay rejects invalid binding mappings",
-		methods: []string{"ImportReplay", "ProjectByUID"},
-		run:     checkSnapshotReplayRejectsInvalidBindingMappings,
-	},
-	{
-		name:    "snapshot replay rejects duplicate field mapping identities",
-		methods: []string{"ImportReplay", "ProjectByUID"},
-		run:     checkSnapshotReplayRejectsDuplicateFieldMappingIdentities,
-	},
-	{
-		name: "snapshot replay preserves submicrosecond field mapping identities",
-		methods: []string{
-			"ExternalFieldStates", "ExternalRootBindingByIssue", "ImportReplay", "IssueByUID",
-			"ListExternalFieldMappings",
-		},
-		run: checkSnapshotReplayPreservesSubmicrosecondFieldMappingIdentities,
-	},
-	{
-		name: "snapshot replay compatibility options",
-		methods: []string{
-			"EventsByUIDs", "ImportReplay", "ListPendingClaimRequests", "ProjectByUID",
-		},
-		run: checkSnapshotReplayCompatibilityOptions,
-	},
-	{
-		name:    "snapshot replay preserves historical project names",
-		methods: []string{"EventsAfter", "ImportReplay", "ProjectByUID"},
-		run:     checkSnapshotReplayHistoricalProjectName,
-	},
-	{
-		name:    "snapshot replay rejects unsafe historical project names",
-		methods: []string{"ImportReplay", "ListProjects"},
-		run:     checkSnapshotReplayUnsafeHistoricalProjectName,
-	},
-	{
 		name: "snapshot replay rejects malformed event entries",
 		methods: []string{
 			"EventsByUIDs", "ImportReplay", "ProjectByUID",
 		},
 		run: checkSnapshotReplayRejectsMalformedEventEntries,
-	},
-	{
-		name: "snapshot replay atomic rejection",
-		methods: []string{
-			"CreateProject", "ImportReplay", "ListProjects", "ProjectByUID", "SystemProject",
-		},
-		run: checkSnapshotReplayAtomicRejection,
-	},
-	{
-		name: "snapshot replay project envelopes",
-		methods: []string{
-			"CreateIssue", "CreateLink", "CreateProject", "ExportComments", "ExportEvents",
-			"ExportFederationBindings", "ExportFederationEnrollments", "ExportFederationQuarantine",
-			"ExportFederationSyncStatus", "ExportImportMappings", "ExportIssueClaims", "ExportIssueLabels",
-			"ExportIssueSyncBindings", "ExportIssueSyncStatus", "ExportIssues", "ExportLinks", "ExportMeta",
-			"ExportPendingClaimRequests", "ExportProjectAliases", "ExportProjectPurgeLog", "ExportProjects",
-			"ExportPurgeLog", "ExportRecurrences", "ExportSequences", "ImportMappingBySource",
-			"ImportReplay", "LinkByEndpoints", "LinkByID", "UpsertImportMapping",
-		},
-		runWithBackend: checkSnapshotReplayProjectEnvelopes,
-	},
-	{
-		name: "snapshot merge external roots",
-		methods: []string{
-			"CreateExternalRootBinding", "CreateIssue", "CreateProject", "ExportComments", "ExportEvents", "ExportExternalFieldMappings",
-			"ExportExternalFieldStates", "ExportExternalRootBindings", "ExportFederationBindings",
-			"ExportFederationEnrollments", "ExportFederationQuarantine", "ExportFederationSyncStatus",
-			"ExportImportMappings", "ExportIssueClaims", "ExportIssueLabels", "ExportIssueSyncBindings",
-			"ExportIssueSyncStatus", "ExportIssues", "ExportLinks", "ExportMeta", "ExportPendingClaimRequests",
-			"ExportProjectAliases", "ExportProjectPurgeLog", "ExportProjects", "ExportPurgeLog",
-			"ExportRecurrences", "ExportSequences", "ExternalFieldStates", "ExternalRootBindingByIssue",
-			"ImportReplay", "IssueByUID", "ListExternalFieldMappings", "PauseExternalRootBinding", "ProjectByUID",
-			"UpsertExternalFieldMapping", "UpsertImportMapping",
-		},
-		runWithBackend: checkSnapshotMergeExternalRoots,
 	},
 }
 

@@ -470,6 +470,7 @@ jobs:
             ./internal/db/dbtest/crontest
             ./internal/db/dbtest/externaltest
             ./internal/db/dbtest/federationtest
+            ./internal/db/dbtest/importtest
             ./internal/db/dbtest/relaytest
             ./internal/db/pgstore
             ./internal/db/pgstore/pgstoretest

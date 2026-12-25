@@ -22,7 +22,7 @@ func checkSnapshotReplayRejectsMalformedEventEntries(t *testing.T, store db.Stor
 		Metadata: jsontext.Value(`{}`), Revision: 1,
 	}
 	issue := &db.IssueExport{
-		ID: 6, UID: replayIssueUID, ProjectID: project.ID, ShortID: "zz12",
+		ID: 6, UID: ReplayIssueUID, ProjectID: project.ID, ShortID: "zz12",
 		Title: "Replay validation", Status: "open", Author: "fixture-author",
 		CreatedAt: created, UpdatedAt: created, Metadata: jsontext.Value(`{}`), Revision: 1,
 	}
@@ -35,7 +35,7 @@ func checkSnapshotReplayRejectsMalformedEventEntries(t *testing.T, store db.Stor
 		{"issue.snapshot", `{"title":"Replay validation","comments":[{"teammate":"reviewer-7","body":"checked"}]}`},
 	} {
 		event := &db.EventExport{
-			ID: 10, UID: replayEventUID, OriginInstanceUID: replayInstanceUID,
+			ID: 10, UID: ReplayEventUID, OriginInstanceUID: ReplayInstanceUID,
 			ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
 			IssueID: &issue.ID, IssueUID: &issue.UID, Type: fixture.eventType,
 			Actor: "fixture-author", HLCPhysicalMS: 1784102400000, CreatedAt: created,

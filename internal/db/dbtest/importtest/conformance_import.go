@@ -1,4 +1,4 @@
-package dbtest
+package importtest
 
 import (
 	"context"
@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -80,12 +81,12 @@ func checkExternalImportLifecycle(t *testing.T, store db.Storage) error {
 	assert.Equal(t, "First imported issue", first.Title)
 	assert.Equal(t, "initial body", first.Body)
 	assert.Equal(t, "alice", first.Author)
-	assert.Equal(t, owner, pointerString(first.Owner))
+	assert.Equal(t, owner, dbtest.PointerString(first.Owner))
 	assert.Equal(t, priority, pointerInt64(first.Priority))
 	assert.True(t, first.CreatedAt.Equal(older))
 	assert.True(t, first.UpdatedAt.Equal(older))
 	assert.Equal(t, "closed", second.Status)
-	assert.Equal(t, closedReason, pointerString(second.ClosedReason))
+	assert.Equal(t, closedReason, dbtest.PointerString(second.ClosedReason))
 	require.NotNil(t, second.ClosedAt)
 	assert.True(t, second.ClosedAt.Equal(newer))
 
@@ -108,7 +109,7 @@ func checkExternalImportLifecycle(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
-	assert.Equal(t, []string{"managed", "replace-me"}, ImportLabelNames(labels))
+	assert.Equal(t, []string{"managed", "replace-me"}, dbtest.ImportLabelNames(labels))
 	link, err := store.LinkByEndpoints(ctx, first.ID, second.ID, "blocks")
 	if err != nil {
 		return err
@@ -173,7 +174,7 @@ func checkExternalImportLifecycle(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return err
 	}
-	assert.Equal(t, []string{"local", "managed", "replacement"}, ImportLabelNames(labels))
+	assert.Equal(t, []string{"local", "managed", "replacement"}, dbtest.ImportLabelNames(labels))
 	_, err = store.LinkByID(ctx, link.ID)
 	assert.ErrorIs(t, err, db.ErrNotFound)
 	_, err = store.LinkByID(ctx, localLink.ID)
@@ -284,7 +285,7 @@ func checkExternalImportAssignmentExpiry(t *testing.T, store db.Storage) error {
 		return *stored.AssignmentExpiresOn
 	}
 	requireFolded := func(issue db.Issue, owner *string, expiresOn *time.Time) {
-		folded, foldErr := FoldProjectIssues(ctx, store, project.ID)
+		folded, foldErr := dbtest.FoldProjectIssues(ctx, store, project.ID)
 		require.NoError(t, foldErr)
 		foldedIssue, ok := folded.Issues[issue.UID]
 		require.True(t, ok, "issue %s must replay from its events", issue.UID)
@@ -364,26 +365,6 @@ func checkExternalImportAssignmentExpiry(t *testing.T, store db.Storage) error {
 	assert.True(t, liveDeadline.Equal(*kept.AssignmentExpiresOn))
 	requireFolded(kept, &keptOwner, &liveDeadline)
 	return nil
-}
-
-// FoldProjectIssues folds one project's event log into its replay projection.
-func FoldProjectIssues(ctx context.Context, store db.Storage, projectID int64) (db.FoldProjection, error) {
-	events, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: projectID, Limit: 1000})
-	if err != nil {
-		return db.FoldProjection{}, err
-	}
-	foldEvents := make([]db.FoldEvent, 0, len(events))
-	for _, event := range events {
-		foldEvents = append(foldEvents, db.FoldEvent{
-			UID: event.UID, OriginInstanceUID: event.OriginInstanceUID,
-			ProjectUID: event.ProjectUID, IssueUID: pointerString(event.IssueUID),
-			RelatedIssueUID: pointerString(event.RelatedIssueUID), Type: event.Type,
-			Actor: event.Actor, HLCPhysicalMS: event.HLCPhysicalMS, HLCCounter: event.HLCCounter,
-			CreatedAt: event.CreatedAt.UTC().Format(db.EventTimestampFormat),
-			Payload:   jsontext.Value(event.Payload),
-		})
-	}
-	return db.FoldEvents(foldEvents), nil
 }
 
 func checkExternalImportEdgeCases(t *testing.T, store db.Storage) error {
@@ -993,8 +974,8 @@ func checkImportCommentTimestampPrecision(t *testing.T, store db.Storage) error 
 			UID:               event.UID,
 			OriginInstanceUID: event.OriginInstanceUID,
 			ProjectUID:        event.ProjectUID,
-			IssueUID:          pointerString(event.IssueUID),
-			RelatedIssueUID:   pointerString(event.RelatedIssueUID),
+			IssueUID:          dbtest.PointerString(event.IssueUID),
+			RelatedIssueUID:   dbtest.PointerString(event.RelatedIssueUID),
 			Type:              event.Type,
 			Actor:             event.Actor,
 			HLCPhysicalMS:     event.HLCPhysicalMS,
@@ -1015,28 +996,12 @@ func checkImportCommentTimestampPrecision(t *testing.T, store db.Storage) error 
 	return nil
 }
 
-// ImportLabelNames returns the names of the labels, in order.
-func ImportLabelNames(labels []db.IssueLabel) []string {
-	output := make([]string, len(labels))
-	for index := range labels {
-		output[index] = labels[index].Label
-	}
-	return output
-}
-
 func importCommentBodies(comments []db.Comment) []string {
 	output := make([]string, len(comments))
 	for index := range comments {
 		output[index] = comments[index].Body
 	}
 	return output
-}
-
-func pointerString(value *string) string {
-	if value == nil {
-		return ""
-	}
-	return *value
 }
 
 func pointerInt64(value *int64) int64 {

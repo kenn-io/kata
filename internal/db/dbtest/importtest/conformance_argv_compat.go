@@ -1,4 +1,4 @@
-package dbtest
+package importtest
 
 import (
 	"context"
@@ -11,12 +11,13 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/uid"
 )
 
 // Held rows are omitted from ordinary lists but remain fenced from reads and
 // snapshots, including tombstones. Test-local SQL does not define production state.
-func checkArgvCompatStoredReads(t *testing.T, store db.Storage, backend Backend) error {
+func checkArgvCompatStoredReads(t *testing.T, store db.Storage, backend dbtest.Backend) error {
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
@@ -134,7 +135,7 @@ func checkArgvCompatStoredReads(t *testing.T, store db.Storage, backend Backend)
 	return nil
 }
 
-func checkArgvCompatRetainedMaterialization(t *testing.T, store db.Storage, backend Backend) error {
+func checkArgvCompatRetainedMaterialization(t *testing.T, store db.Storage, backend dbtest.Backend) error {
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
@@ -201,7 +202,7 @@ func argvCompatRemoteWorkflow(t *testing.T, project db.Project, origin, definiti
 	at := time.Date(2026, 11, 8, 12, 0, 0, 0, time.UTC)
 	payload, err := json.Marshal(db.CronDefinitionEvent{UID: workflowUID, ProjectUID: project.UID, Name: "Example workflow", Definition: jsontext.Value(definition), Author: "worker", CreatedAt: at, UpdatedAt: at})
 	require.NoError(t, err)
-	return NewRemoteEvent(t, project, nil, "cron.workflow.created", "worker", origin, at.UnixMilli(), payload)
+	return dbtest.NewRemoteEvent(t, project, nil, "cron.workflow.created", "worker", origin, at.UnixMilli(), payload)
 }
 
 // A reserved kind cannot enter through decode-only historical acceptance or
@@ -292,7 +293,7 @@ func checkArgvCompatPullNullShape(t *testing.T, store db.Storage) error {
 // - hub/relay argv feature negotiation across live rows, tombstones, native-cached projects, and retained history,
 // - remote ingest of valid argv vs held kind-only argv,
 // - legacy reset refusing to wipe held workflow history while permitting valid argv resets.
-func checkArgvNegotiationAndResetProtection(t *testing.T, store db.Storage, backend Backend) error {
+func checkArgvNegotiationAndResetProtection(t *testing.T, store db.Storage, backend dbtest.Backend) error {
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "hub-project")
 	require.NoError(t, err)

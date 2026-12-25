@@ -1,4 +1,4 @@
-package dbtest
+package importtest
 
 import (
 	"fmt"
@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/githubsync"
 	"go.kenn.io/kata/internal/notionsync"
 )
@@ -65,7 +66,7 @@ func checkImportPresentationLabels(t *testing.T, store db.Storage) error {
 				assertLabels := func(want ...string) {
 					labels, err := store.LabelsByIssue(ctx, issueID)
 					require.NoError(t, err)
-					require.ElementsMatch(t, want, ImportLabelNames(labels))
+					require.ElementsMatch(t, want, dbtest.ImportLabelNames(labels))
 				}
 				for _, prefix := range []bool{false, true, false} {
 					batch := build(prefix, sourceAt, upstream)
@@ -238,7 +239,7 @@ func checkImportPresentationLabelStaleReplay(t *testing.T, store db.Storage) err
 	}
 	labels, err := store.LabelsByIssue(ctx, *mapping.IssueID)
 	require.NoError(t, err)
-	require.Equal(t, []string{"notion"}, ImportLabelNames(labels))
+	require.Equal(t, []string{"notion"}, dbtest.ImportLabelNames(labels))
 	observed, err := store.ImportMappingBySource(ctx, project.ID, batch.Source, "issue", batch.Items[0].ExternalID)
 	require.NoError(t, err)
 	require.Equal(t, now, *observed.SourceUpdatedAt)

@@ -1,4 +1,4 @@
-package dbtest
+package importtest
 
 import (
 	"context"
@@ -12,15 +12,16 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/uid"
 )
 
 // A retained original can expose a projection normalized by an older release.
-func checkArgvProjectionRepair(t *testing.T, store db.Storage, backend Backend) error {
+func checkArgvProjectionRepair(t *testing.T, store db.Storage, backend dbtest.Backend) error {
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
-	job, workflow := NativeFederationDefinitions(t, store, project)
+	job, workflow := dbtest.NativeFederationDefinitions(t, store, project)
 	q := store.(interface {
 		ExecContext(context.Context, string, ...any) (sql.Result, error)
 		QueryRowContext(context.Context, string, ...any) *sql.Row
@@ -114,14 +115,14 @@ func checkArgvProjectionRepair(t *testing.T, store db.Storage, backend Backend) 
 }
 
 // Full owner restore must choose a supported winner after an intermediate held edit.
-func checkArgvOwnerRestoreSupportedWinner(t *testing.T, source db.Storage, backend Backend) error {
+func checkArgvOwnerRestoreSupportedWinner(t *testing.T, source db.Storage, backend dbtest.Backend) error {
 	ctx := t.Context()
 	project, err := source.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	definition := cron.WorkflowDefinition{Version: 1, Steps: []cron.WorkflowStep{{Key: "first", Kind: "command", Command: "true"}}}
 	original, _, err := source.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: project.ID, Name: "Original", Actor: "worker", Definition: definition})
 	require.NoError(t, err)
-	oldRecords, err := CollectImportRecords(ctx, source, db.ExportFilter{IncludeDeleted: true})
+	oldRecords, err := dbtest.CollectImportRecords(ctx, source, db.ExportFilter{IncludeDeleted: true})
 	require.NoError(t, err)
 	var oldRow *db.CronWorkflowExport
 	for _, record := range oldRecords {
@@ -138,7 +139,7 @@ func checkArgvOwnerRestoreSupportedWinner(t *testing.T, source db.Storage, backe
 			winner, _, err := source.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: project.ID, UID: original.UID, ExpectedEventUID: currentEvent, Name: "Winner", Actor: "worker", Definition: definition, Deleted: deleted})
 			require.NoError(t, err)
 			currentEvent = winner.DefinitionEventUID
-			records, err := CollectImportRecords(ctx, source, db.ExportFilter{IncludeDeleted: true})
+			records, err := dbtest.CollectImportRecords(ctx, source, db.ExportFilter{IncludeDeleted: true})
 			require.NoError(t, err)
 			for i, record := range records {
 				switch value := record.(type) {
@@ -175,11 +176,11 @@ func checkArgvOwnerRestoreSupportedWinner(t *testing.T, source db.Storage, backe
 
 // Job-only running evidence and new jobs must use the effective raw workflow,
 // including when an older projection normalized an unsupported retained event.
-func checkArgvJobWorkflowAdmission(t *testing.T, source db.Storage, backend Backend) error {
+func checkArgvJobWorkflowAdmission(t *testing.T, source db.Storage, backend dbtest.Backend) error {
 	t.Run("historical run admission", func(t *testing.T) {
 		project, err := source.CreateProject(t.Context(), "held-project")
 		require.NoError(t, err)
-		job, workflow := NativeFederationDefinitions(t, source, project)
+		job, workflow := dbtest.NativeFederationDefinitions(t, source, project)
 		runningUID, err := uid.New()
 		require.NoError(t, err)
 		running := db.ObserveCronRun{ProjectID: project.ID, UID: runningUID, JobUID: &job.UID, DefinitionEventUID: &job.DefinitionEventUID, Actor: "worker", Status: "running", Summary: cron.Summary{Version: 1}}
@@ -234,8 +235,8 @@ func checkArgvJobWorkflowAdmission(t *testing.T, source db.Storage, backend Back
 	ctx := t.Context()
 	project, err := source.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
-	job, workflow := NativeFederationDefinitions(t, source, project)
-	records, err := CollectImportRecords(ctx, source, db.ExportFilter{IncludeDeleted: true})
+	job, workflow := dbtest.NativeFederationDefinitions(t, source, project)
+	records, err := dbtest.CollectImportRecords(ctx, source, db.ExportFilter{IncludeDeleted: true})
 	require.NoError(t, err)
 	for _, state := range []string{"missing after restore", "held projection", "retained raw"} {
 		t.Run(state, func(t *testing.T) {
@@ -294,11 +295,11 @@ func checkArgvJobWorkflowAdmission(t *testing.T, source db.Storage, backend Back
 }
 
 // Held snapshots fence their exact workflow revision, with or without the original event.
-func checkArgvSnapshotHeldRevision(t *testing.T, store db.Storage, backend Backend) error {
+func checkArgvSnapshotHeldRevision(t *testing.T, store db.Storage, backend dbtest.Backend) error {
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
-	job, workflow := NativeFederationDefinitions(t, store, project)
+	job, workflow := dbtest.NativeFederationDefinitions(t, store, project)
 	historicalWorkflowEvent := workflow.DefinitionEventUID
 	historicalClock := workflow.DefinitionHLC
 	workflow, _, err = store.PutCronWorkflow(ctx, db.PutCronWorkflow{ProjectID: project.ID, UID: workflow.UID, ExpectedEventUID: historicalWorkflowEvent, Name: "Edited workflow", Actor: "worker", Definition: workflow.Definition})
@@ -308,7 +309,7 @@ func checkArgvSnapshotHeldRevision(t *testing.T, store db.Storage, backend Backe
 
 	t.Run("original and held snapshot owner replay", func(t *testing.T) {
 		ctx := t.Context()
-		records, err := CollectImportRecords(ctx, store, db.ExportFilter{IncludeDeleted: true})
+		records, err := dbtest.CollectImportRecords(ctx, store, db.ExportFilter{IncludeDeleted: true})
 		require.NoError(t, err)
 		var original *db.EventExport
 		var maxID int64
@@ -388,7 +389,7 @@ func checkArgvSnapshotHeldRevision(t *testing.T, store db.Storage, backend Backe
 	events, err := store.EventsByUIDs(ctx, project.ID, []string{workflow.DefinitionEventUID})
 	require.NoError(t, err)
 	require.Len(t, events, 1)
-	snapshot := PortableNativeEvent(events[0])
+	snapshot := dbtest.PortableNativeEvent(events[0])
 	var body db.CronDefinitionEvent
 	require.NoError(t, json.Unmarshal(snapshot.Payload, &body))
 	body.DefinitionEventUID = workflow.DefinitionEventUID
@@ -403,7 +404,7 @@ func checkArgvSnapshotHeldRevision(t *testing.T, store db.Storage, backend Backe
 	snapshot.EventUID, err = uid.New()
 	require.NoError(t, err)
 	snapshot.Type = "cron.workflow.snapshot"
-	ResignNativeEvent(t, &snapshot)
+	dbtest.ResignNativeEvent(t, &snapshot)
 	q := store.(interface {
 		ExecContext(context.Context, string, ...any) (sql.Result, error)
 		QueryRowContext(context.Context, string, ...any) *sql.Row
