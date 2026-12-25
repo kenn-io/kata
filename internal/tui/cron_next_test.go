@@ -2,7 +2,6 @@ package tui
 
 import (
 	"context"
-	"encoding/json/jsontext"
 	"errors"
 	"testing"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -230,9 +230,9 @@ type cronProgressTestAPI struct {
 	parents  []string
 }
 
-func (a *cronProgressTestAPI) readCronParent(_ context.Context, _ int64, parent string) (cronParent, error) {
+func (a *cronProgressTestAPI) ReadCronParent(_ context.Context, _ int64, parent string) (tuiclient.CronParent, error) {
 	a.parents = append(a.parents, parent)
-	return cronParent{open: true, progress: a.progress}, nil
+	return tuiclient.CronParent{Open: true, Progress: a.progress}, nil
 }
 
 func TestCronLoadReadsProgressOncePerParent(t *testing.T) {
@@ -285,89 +285,15 @@ func TestCronLoadReadsProgressOncePerParent(t *testing.T) {
 	}
 }
 
-func TestCronClientReportsClosedParent(t *testing.T) {
-	for _, deletedParent := range []bool{false, true} {
-		t.Run(map[bool]string{false: "closed", true: "deleted"}[deletedParent], func(t *testing.T) {
-			env := testenv.New(t)
-			c := NewClient(env.URL, env.HTTP)
-			ctx := t.Context()
-			project, err := c.EnsureProject(ctx, "cron-progress-example", "worker")
-			require.NoError(t, err)
-			parent, err := c.CreateIssue(ctx, project.ID, CreateIssueBody{Title: "Recurring parent", Actor: "worker"})
-			require.NoError(t, err)
-			client, err := c.generatedClient()
-			require.NoError(t, err)
-			created, err := client.CreateCronJobWithResponse(ctx, &generated.CreateCronJobRequestOptions{
-				PathParams: &generated.CreateCronJobPath{ProjectID: project.ID},
-				Body: &generated.CreateCronJobBody{
-					Actor: new("worker"), Name: "Review service",
-					Definition: generated.CronJobDefinition{
-						Version: 1, Kind: "job", Enabled: true,
-						Trigger: generated.Trigger{Kind: "interval", IntervalSeconds: new(int64(3600))},
-						Action:  generated.Action{Kind: "notify", Recipient: new("current-owner-or-author")},
-						Issue:   &generated.IssuePolicy{Kind: "per-run", ParentUID: &parent.Issue.UID, Title: new("Review")},
-						Overlap: "allow", Catchup: "all",
-					},
-				},
-			})
-			require.NoError(t, err)
-			require.Equal(t, 201, created.HTTPResponse.StatusCode, string(created.Body))
-			list, err := c.ListCronJobs(ctx, project.ID, false)
-			require.NoError(t, err)
-			jobs := list.Jobs
-			require.Len(t, jobs, 1)
-
-			state, err := c.readCronParent(ctx, project.ID, parent.Issue.UID)
-			require.NoError(t, err)
-			require.True(t, state.open)
-			require.Contains(t, state.progress, jobs[0].UID)
-			got := state.progress[jobs[0].UID]
-			require.Equal(t, 1, got.Version)
-			require.False(t, got.Anchor.IsZero())
-			require.NoError(t, got.Validate())
-
-			if deletedParent {
-				deleted, err := client.DeleteIssueWithResponse(ctx, &generated.DeleteIssueRequestOptions{
-					PathParams: &generated.DeleteIssuePath{ProjectID: project.ID, Ref: parent.Issue.UID},
-					Body:       &generated.DeleteIssueBody{Actor: "worker"},
-					Header:     &generated.DeleteIssueHeaders{XKataConfirm: new("DELETE " + project.Name + "#" + parent.Issue.ShortID)},
-				})
-				require.NoError(t, err)
-				require.Equal(t, 200, deleted.HTTPResponse.StatusCode, string(deleted.Body))
-			} else {
-				_, err = c.Close(ctx, project.ID, parent.Issue.UID, "worker")
-				require.NoError(t, err)
-			}
-
-			state, err = c.readCronParent(ctx, project.ID, parent.Issue.UID)
-			require.NoError(t, err)
-			require.False(t, state.open)
-		})
-	}
-}
-
-func TestCronProgressSkipsOneCorruptEntry(t *testing.T) {
-	got := cronProgressFromMetadata(map[string]jsontext.Value{
-		"cron.progress." + nextJobUID: jsontext.Value(`{"version":1,"anchor":"2026-06-01T00:00:00Z","through":"2026-06-01T00:00:00Z"}`),
-		"cron.progress.BROKEN":        jsontext.Value(`{"version":"one"}`),
-		"cron.progress.UNKNOWN":       jsontext.Value(`{"version":1,"anchor":"2026-06-01T00:00:00Z","through":"2026-06-01T00:00:00Z","future":true}`),
-		"cron.progress.NEWER":         jsontext.Value(`{"version":2,"anchor":"2026-06-01T00:00:00Z","through":"2026-06-01T00:00:00Z"}`),
-		"cron.occurrence":             jsontext.Value(`"ignored"`),
-	})
-	require.Len(t, got, 1, "a corrupt checkpoint hides only its own job")
-	require.Contains(t, got, nextJobUID)
-	require.Equal(t, 1, got[nextJobUID].Version)
-}
-
 func TestCronProjectArchiveAndRestoreTogglesNextRuns(t *testing.T) {
 	env := testenv.New(t)
-	c := NewClient(env.URL, env.HTTP)
+	c := tuiclient.NewClient(env.URL, env.HTTP)
 	ctx := t.Context()
 	project, err := c.EnsureProject(ctx, "cron-archive-example", "worker")
 	require.NoError(t, err)
-	parent, err := c.CreateIssue(ctx, project.ID, CreateIssueBody{Title: "Recurring parent", Actor: "worker"})
+	parent, err := c.CreateIssue(ctx, project.ID, tuiclient.CreateIssueBody{Title: "Recurring parent", Actor: "worker"})
 	require.NoError(t, err)
-	client, err := c.generatedClient()
+	client, err := c.GeneratedClient()
 	require.NoError(t, err)
 	created, err := client.CreateCronJobWithResponse(ctx, &generated.CreateCronJobRequestOptions{
 		PathParams: &generated.CreateCronJobPath{ProjectID: project.ID},
@@ -481,12 +407,12 @@ type cronFlakyParentAPI struct {
 	reads   int
 }
 
-func (a *cronFlakyParentAPI) readCronParent(_ context.Context, _ int64, parent string) (cronParent, error) {
+func (a *cronFlakyParentAPI) ReadCronParent(_ context.Context, _ int64, parent string) (tuiclient.CronParent, error) {
 	a.reads++
 	if a.failing[parent] {
-		return cronParent{}, errors.New("parent read failed")
+		return tuiclient.CronParent{}, errors.New("parent read failed")
 	}
-	return cronParent{open: true, progress: map[string]cron.RecurringProgress{}}, nil
+	return tuiclient.CronParent{Open: true, Progress: map[string]cron.RecurringProgress{}}, nil
 }
 
 // One failed parent read leaves only that parent unknown, and the next refresh

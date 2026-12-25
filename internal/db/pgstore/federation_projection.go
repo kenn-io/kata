@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/mcpevent"
 	"go.kenn.io/kata/internal/shortid"
 )
 
@@ -549,7 +550,7 @@ func (s *Store) MaterializeFederatedEvents(ctx context.Context, projectID int64,
 			}); err != nil {
 				return err
 			}
-			return db.RecordMCPEventsRematch(applyCtx, tx, eventUIDs)
+			return mcpevent.RecordMCPEventsRematch(applyCtx, tx, eventUIDs)
 		})
 		if err == nil && resets != nil {
 			db.CommitFederationMoveResets(original, resets.Resets)
@@ -655,7 +656,7 @@ func (s *Store) materializeFederatedProjectAfter(ctx context.Context, projectID 
 		}); err != nil {
 			return err
 		}
-		return db.RecordMCPEventsRematch(applyCtx, tx, db.FederationPulledEventUIDs(applyCtx))
+		return mcpevent.RecordMCPEventsRematch(applyCtx, tx, db.FederationPulledEventUIDs(applyCtx))
 	})
 	if err == nil && resets != nil {
 		db.CommitFederationMoveResets(ctx, resets.Resets)
@@ -1141,6 +1142,9 @@ created_at,updated_at,closed_at,deleted_at,metadata,revision
 			optionalFederationString(issue.DeletedAt), string(metadata)).Scan(&issueID)
 		if err != nil {
 			return nil, mapSQLError(err, nil)
+		}
+		if err := db.RestoreFederationRecurrence(ctx, tx, projectID, issueID, issue.UID); err != nil {
+			return nil, err
 		}
 		m.markRevisionBumped(issueID)
 		output[issueUID] = issueID

@@ -37,7 +37,7 @@ func TestE2E_InitWithAgents_NewEmptyRepo(t *testing.T) {
 	content, err := os.ReadFile(filepath.Join(dir, "AGENTS.md")) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, err)
 	assert.Contains(t, string(content), agentguide.BlockBegin)
-	assert.Contains(t, string(content), agentsBlockEnd)
+	assert.Contains(t, string(content), agentguide.BlockEnd)
 	assert.Contains(t, string(content), agentguide.Contract)
 
 	// kata writes AGENTS.md only; it does not invent a CLAUDE.md.

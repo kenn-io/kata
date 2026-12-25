@@ -10,6 +10,7 @@ import (
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/metadata"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // eventDescriber returns the human-readable description for an event of
@@ -17,18 +18,18 @@ import (
 // to_short_id, owner). Functions instead of plain strings keep
 // "labeled %s" / "linked %s #N" / closed-with-reason all expressible
 // without a branchy switch in eventDescription.
-type eventDescriber func(e EventLogEntry) string
+type eventDescriber func(e tuiclient.EventLogEntry) string
 
 // staticDesc returns an eventDescriber that always emits s. Used for
 // the simple cases (created, reopened, etc.) that don't need payload.
 func staticDesc(s string) eventDescriber {
-	return func(EventLogEntry) string { return s }
+	return func(tuiclient.EventLogEntry) string { return s }
 }
 
 // payloadDesc returns an eventDescriber that emits "<prefix> <field>"
 // where field is read out of the payload as a string.
 func payloadDesc(prefix, field string) eventDescriber {
-	return func(e EventLogEntry) string {
+	return func(e tuiclient.EventLogEntry) string {
 		return prefix + " " + payloadString(e, field)
 	}
 }
@@ -38,14 +39,14 @@ func payloadDesc(prefix, field string) eventDescriber {
 // eventDescription so the column always carries something readable.
 var eventDescribers = map[string]eventDescriber{
 	"issue.created":            staticDesc("created"),
-	"issue.closed":             func(e EventLogEntry) string { return "closed" + reasonSuffix(e) },
+	"issue.closed":             func(e tuiclient.EventLogEntry) string { return "closed" + reasonSuffix(e) },
 	"issue.reopened":           staticDesc("reopened"),
 	"issue.commented":          staticDesc("added comment"),
 	"issue.comment_edited":     staticDesc("edited comment"),
 	"issue.labeled":            payloadDesc("labeled", "label"),
 	"issue.unlabeled":          payloadDesc("unlabeled", "label"),
-	"issue.linked":             func(e EventLogEntry) string { return "linked " + linkPayloadDesc(e) },
-	"issue.unlinked":           func(e EventLogEntry) string { return "unlinked " + linkPayloadDesc(e) },
+	"issue.linked":             func(e tuiclient.EventLogEntry) string { return "linked " + linkPayloadDesc(e) },
+	"issue.unlinked":           func(e tuiclient.EventLogEntry) string { return "unlinked " + linkPayloadDesc(e) },
 	"issue.links_changed":      linksChangedDesc,
 	"issue.assigned":           payloadDesc("assigned", "owner"),
 	"issue.unassigned":         staticDesc("unassigned"),
@@ -60,7 +61,7 @@ var eventDescribers = map[string]eventDescriber{
 	"issue.restored":           staticDesc("restored"),
 }
 
-func assignmentRenewedDesc(e EventLogEntry) string {
+func assignmentRenewedDesc(e tuiclient.EventLogEntry) string {
 	owner, hasOwner := payloadStringField(e, "owner")
 	expiresAt, hasExpiry := payloadStringField(e, "assignment_expires_on")
 	switch {
@@ -73,7 +74,7 @@ func assignmentRenewedDesc(e EventLogEntry) string {
 	}
 }
 
-func assignmentExpiredDesc(e EventLogEntry) string {
+func assignmentExpiredDesc(e tuiclient.EventLogEntry) string {
 	owner, hasOwner := payloadStringField(e, "previous_owner")
 	expiresAt, hasExpiry := payloadStringField(e, "assignment_expires_on")
 	switch {
@@ -91,7 +92,7 @@ func assignmentExpiredDesc(e EventLogEntry) string {
 // add/remove direction. Each segment reads as "<verb> <type>:#<short_id>",
 // so a single edit that swaps a parent and adds a related might render
 // as "links: parent #abc4→#def4, +related #f00d".
-func linksChangedDesc(e EventLogEntry) string {
+func linksChangedDesc(e tuiclient.EventLogEntry) string {
 	if e.Payload == nil {
 		return "links changed"
 	}
@@ -119,7 +120,7 @@ func linksChangedDesc(e EventLogEntry) string {
 // parent_set are present in one event — the parent-replace case. Returns
 // ok=false when only one (or neither) is present, so callers can render
 // the +parent / -parent variants instead.
-func payloadParentReplace(e EventLogEntry) (from, to string, ok bool) {
+func payloadParentReplace(e tuiclient.EventLogEntry) (from, to string, ok bool) {
 	t, hasTo := payloadStringField(e, "parent_set")
 	f, hasFrom := payloadStringField(e, "parent_removed")
 	if hasTo && hasFrom {
@@ -131,7 +132,7 @@ func payloadParentReplace(e EventLogEntry) (from, to string, ok bool) {
 // linksChangedDirParts extracts a string-slice payload field
 // (blocks_added, related_removed, etc.) and renders one segment per
 // entry using the given verb-prefixed label (e.g. "+blocks #abc4").
-func linksChangedDirParts(e EventLogEntry, key, label string) []string {
+func linksChangedDirParts(e tuiclient.EventLogEntry, key, label string) []string {
 	refs := payloadStringSlice(e, key)
 	if len(refs) == 0 {
 		return nil
@@ -146,7 +147,7 @@ func linksChangedDirParts(e EventLogEntry, key, label string) []string {
 // payloadStringSlice reads a string-array field out of the event
 // payload. Missing keys, non-array values, and a nil payload all
 // return nil.
-func payloadStringSlice(e EventLogEntry, key string) []string {
+func payloadStringSlice(e tuiclient.EventLogEntry, key string) []string {
 	if e.Payload == nil {
 		return nil
 	}
@@ -170,7 +171,7 @@ func payloadStringSlice(e EventLogEntry, key string) []string {
 // prioritySetDesc renders "priority set to N" or "priority N → M" when the
 // payload carries the prior value, so digest-style scrubbing surfaces both
 // old and new priorities in one line.
-func prioritySetDesc(e EventLogEntry) string {
+func prioritySetDesc(e tuiclient.EventLogEntry) string {
 	newP, ok := payloadInt(e, "priority")
 	if !ok {
 		return "priority changed"
@@ -183,7 +184,7 @@ func prioritySetDesc(e EventLogEntry) string {
 
 // priorityClearedDesc renders "priority cleared (was N)" when the payload
 // carries the prior value, otherwise "priority cleared" alone.
-func priorityClearedDesc(e EventLogEntry) string {
+func priorityClearedDesc(e tuiclient.EventLogEntry) string {
 	if old, ok := payloadInt(e, "old_priority"); ok {
 		return fmt.Sprintf("priority cleared (was %d)", old)
 	}
@@ -192,7 +193,7 @@ func priorityClearedDesc(e EventLogEntry) string {
 
 // payloadInt reads a numeric field out of the event payload. Missing keys,
 // non-numeric values, and a nil payload all return ok=false.
-func payloadInt(e EventLogEntry, key string) (int64, bool) {
+func payloadInt(e tuiclient.EventLogEntry, key string) (int64, bool) {
 	if e.Payload == nil {
 		return 0, false
 	}
@@ -208,7 +209,7 @@ func payloadInt(e EventLogEntry, key string) (int64, bool) {
 // payload all return ok=false. Distinct from payloadString so the
 // links_changed describer can differentiate "absent" from
 // "present-but-empty".
-func payloadStringField(e EventLogEntry, key string) (string, bool) {
+func payloadStringField(e tuiclient.EventLogEntry, key string) (string, bool) {
 	if e.Payload == nil {
 		return "", false
 	}
@@ -226,7 +227,7 @@ func payloadStringField(e EventLogEntry, key string) (string, bool) {
 // eventDescription returns the type-specific short description used in
 // the events tab. Unknown types fall back to a stripped "issue." prefix
 // so the column always carries something readable.
-func eventDescription(e EventLogEntry) string {
+func eventDescription(e tuiclient.EventLogEntry) string {
 	if d, ok := eventDescribers[e.Type]; ok {
 		return d(e)
 	}
@@ -239,7 +240,7 @@ func eventDescription(e EventLogEntry) string {
 // surfacing the close message and each evidence item so reviewers can
 // audit closures directly from the events tab; issue.soft_deleted events
 // with a reason emit wrapped "reason:" rows.
-func eventChunkLines(e EventLogEntry, width int, isCursor bool, current map[string]metadata.Attachment) []string {
+func eventChunkLines(e tuiclient.EventLogEntry, width int, isCursor bool, current map[string]metadata.Attachment) []string {
 	// Type is daemon-authored; Actor and description interpolate
 	// agent-authored payload fields — sanitize both.
 	actor := authorname.Display(e.Actor)
@@ -273,7 +274,7 @@ func eventChunkLines(e EventLogEntry, width int, isCursor bool, current map[stri
 // cursor anchoring. Long values are then wrapped to width with a hanging
 // indent so the events tab surfaces the full message on a narrow pane
 // instead of clipping it with an ellipsis.
-func closeDetailLines(e EventLogEntry, width int, current map[string]metadata.Attachment) []string {
+func closeDetailLines(e tuiclient.EventLogEntry, width int, current map[string]metadata.Attachment) []string {
 	var out []string
 	if msg := payloadString(e, "message"); msg != "" {
 		out = append(out, wrapDetailRow("  message: ", sanitizeForLine(msg), width)...)
@@ -313,7 +314,7 @@ func wrapDetailRow(prefix, value string, width int) []string {
 // issue.closed event payload and returns one short label per item
 // (e.g. "commit a1b2c3d", "reviewed-paths internal/db/queries.go").
 // Missing or malformed evidence returns nil.
-func closeEvidenceSummaries(e EventLogEntry, current map[string]metadata.Attachment) []string {
+func closeEvidenceSummaries(e tuiclient.EventLogEntry, current map[string]metadata.Attachment) []string {
 	if e.Payload == nil {
 		return nil
 	}
@@ -385,7 +386,7 @@ func formatEvidenceItem(m map[string]any, current map[string]metadata.Attachment
 func attachmentEvidenceLabel(m map[string]any, current map[string]metadata.Attachment) string {
 	id := stringField(m, "attachment_id")
 	live, isLive := current[id]
-	var frozen *closeAttachment
+	var frozen *tuiclient.CloseAttachment
 	if raw, ok := m["attachment"].(map[string]any); ok {
 		encoded, err := json.Marshal(raw)
 		if err != nil {
@@ -395,9 +396,9 @@ func attachmentEvidenceLabel(m map[string]any, current map[string]metadata.Attac
 		if !valid {
 			return "Invalid attachment details: " + id
 		}
-		frozen = &closeAttachment{id: id, ref: ref}
+		frozen = &tuiclient.CloseAttachment{ID: id, Ref: ref}
 	} else if isLive {
-		frozen = &closeAttachment{id: id, ref: live}
+		frozen = &tuiclient.CloseAttachment{ID: id, Ref: live}
 	}
 	switch {
 	case frozen == nil && current != nil:
@@ -409,11 +410,11 @@ func attachmentEvidenceLabel(m map[string]any, current map[string]metadata.Attac
 	if current != nil {
 		if !isLive {
 			state = " (removed)"
-		} else if live.DocbankVersion != frozen.ref.DocbankVersion {
+		} else if live.DocbankVersion != frozen.Ref.DocbankVersion {
 			state = " (changed)"
 		}
 	}
-	return "attachment " + id + ": " + frozen.label() + state
+	return "attachment " + id + ": " + frozen.Label() + state
 }
 
 // evidenceLabel joins a type tag with its payload value, dropping the
@@ -459,7 +460,7 @@ func joinStringArray(m map[string]any, key string) string {
 }
 
 // reasonSuffix renders " (reason)" for closed events that carry one.
-func reasonSuffix(e EventLogEntry) string {
+func reasonSuffix(e tuiclient.EventLogEntry) string {
 	if r := payloadString(e, "reason"); r != "" {
 		return " (" + r + ")"
 	}
@@ -469,7 +470,7 @@ func reasonSuffix(e EventLogEntry) string {
 // linkPayloadDesc formats "type #to_short_id" from a link.added /
 // link.removed payload. Missing fields degrade gracefully — type
 // alone, or just "?".
-func linkPayloadDesc(e EventLogEntry) string {
+func linkPayloadDesc(e tuiclient.EventLogEntry) string {
 	t := payloadString(e, "type")
 	to, ok := readEventTargetShortID(e)
 	if !ok {
@@ -486,7 +487,7 @@ func linkPayloadDesc(e EventLogEntry) string {
 
 // payloadString reads a string field out of the event payload. Missing
 // keys, non-string values, and a nil payload all return "".
-func payloadString(e EventLogEntry, key string) string {
+func payloadString(e tuiclient.EventLogEntry, key string) string {
 	if e.Payload == nil {
 		return ""
 	}
@@ -511,7 +512,7 @@ func fmtTime(t time.Time) string {
 // the current detail project. link.added / link.removed carry the peer
 // (to_uid / to_short_id); we also accept issue_short_id for events whose
 // subject IS the jump target.
-func eventJumpTarget(events []EventLogEntry, idx int) (string, bool) {
+func eventJumpTarget(events []tuiclient.EventLogEntry, idx int) (string, bool) {
 	if idx < 0 || idx >= len(events) {
 		return "", false
 	}
@@ -528,7 +529,7 @@ func eventJumpTarget(events []EventLogEntry, idx int) (string, bool) {
 // landing on the wrong issue. Keys are checked most-specific first:
 // to_uid, to_short_id (legacy/pre-UID link events, which predate
 // cross-project links), then issue_short_id (subject events, same project).
-func readEventTargetRef(e EventLogEntry) (string, bool) {
+func readEventTargetRef(e tuiclient.EventLogEntry) (string, bool) {
 	if e.Payload == nil {
 		return "", false
 	}
@@ -546,7 +547,7 @@ func readEventTargetRef(e EventLogEntry) (string, bool) {
 // for rendering link-event descriptions. Unlike readEventTargetRef (the jump
 // path), this never returns a UID — the row text always shows the friendly
 // short_id. Keys: to_short_id (link peer) then issue_short_id (subject).
-func readEventTargetShortID(e EventLogEntry) (string, bool) {
+func readEventTargetShortID(e tuiclient.EventLogEntry) (string, bool) {
 	if e.Payload == nil {
 		return "", false
 	}
@@ -585,7 +586,7 @@ func numberFromAny(v any) (int64, bool) {
 // the current issue's bare short_id, and short_id equality alone would
 // misroute an incoming cross-project link. Self-loop links resolve to the
 // current issue and are rejected (no jump).
-func linkJumpTarget(links []LinkEntry, idx int, currentShortID, currentUID string) (jumpTargetRef, bool) {
+func linkJumpTarget(links []tuiclient.LinkEntry, idx int, currentShortID, currentUID string) (jumpTargetRef, bool) {
 	if idx < 0 || idx >= len(links) {
 		return jumpTargetRef{}, false
 	}
@@ -604,7 +605,7 @@ func linkJumpTarget(links []LinkEntry, idx int, currentShortID, currentUID strin
 // the detail view. UID equality is authoritative when both the peer and
 // the current issue carry a UID; otherwise it falls back to short_id
 // equality (the only signal available for fixtures or pre-UID rows).
-func peerIsCurrent(p LinkPeer, currentShortID, currentUID string) bool {
+func peerIsCurrent(p tuiclient.LinkPeer, currentShortID, currentUID string) bool {
 	if currentUID != "" && p.UID != "" {
 		return p.UID == currentUID
 	}

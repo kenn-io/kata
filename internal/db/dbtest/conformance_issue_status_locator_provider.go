@@ -19,7 +19,7 @@ func checkIssueStatusLocatorProviders(t *testing.T, store db.Storage) error {
 	})
 	require.True(t, ok)
 	for i, provider := range []string{"gitlab", "notion"} {
-		f, err := createIssueFixture(ctx, store, "locator-project-"+provider, "Mapped task", "worker", nil)
+		f, err := CreateIssueFixture(ctx, store, "locator-project-"+provider, "Mapped task", "worker", nil)
 		require.NoError(t, err)
 		b, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: f.Project.ID, Provider: provider, SourceKey: provider + ":example-source", RemoteID: "example-source", DisplayName: "example-group/example-project", Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
 		require.NoError(t, err)

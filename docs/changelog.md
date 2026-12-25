@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-23
+last_edited: 2026-12-25
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,10 +9,124 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Wait less for `kata sync linear once` on a two-way sync. It no longer waits
+  1.5 seconds per linked issue to check status.
+- Read a task with many links faster over MCP from a remote daemon. `kata_show`
+  and `kata_brief` now load linked tasks in one graph request instead of one
+  request per link.
+- Open more than six Kata tabs over plain HTTP. In Chromium, a seventh tab used to
+  stay blank, and the others stopped loading tasks. A hidden tab now pauses live
+  updates and catches up when you show it. Each visible window still uses one of
+  the connections, commonly six, that a browser allows per address over HTTP/1.1.
+- See how to upgrade your database after you update kata. If the default database
+  still needs upgrading, `kata daemon status` now says to run
+  `kata daemon restart`, or gives the steps for PostgreSQL or a service manager.
+  For that database, it used to say only to use a compatible binary.
+- Know when your completion note wasn't saved. If someone else closed the task
+  first, `kata close` now says the message and evidence weren't saved and how to
+  keep the message as a comment. The **V** form in `kata tui` stays open with your
+  text so you can copy it.
+- Keep your completion note on screen when someone else closes the task first.
+  Kata says the task was already completed, so you can copy the note into a
+  comment. It used to close the form and save the note nowhere.
+- Keep the note in the **Complete task** form when you close the form, switch
+  tasks, or reload the tab. It's there when you choose **Complete…** on that task
+  again, and completing the task clears it. **Cancel** used to discard it.
+- Keep a task description, comment, title edit, completion note, or new task you're
+  typing in the browser when Kata restarts or your sign-in renews. You still save
+  it yourself. If you have to sign in again, it comes back for the same account or
+  with the server's shared token, but not on a remote daemon. Unposted comments and
+  unsaved descriptions from earlier releases don't carry over.
+- When you close an issue as a duplicate or superseded, or preview that close,
+  `kata close` names each issue left with no open blocker while the replacement
+  is still open, so you can decide whether the issue should wait for the
+  replacement.
+- Keep using the same daemon when you open a Git repository's folder through a
+  link from outside that repository. If `~/api` links to `~/work/repo/sub`,
+  commands run in `~/api` now follow the `.kata.local.toml` in `sub` or a folder
+  above it in `repo`. Kata used to miss that file and could save a new issue in
+  the default daemon's database.
+
+    This holds even when the link sits inside another repository. If
+    `~/app/api` links to `~/work/repo/sub`, and `app` and `repo` are separate
+    repositories, Kata now follows the `.kata.local.toml` in `repo` and ignores
+    the one in `app`. If you relied on the file in `app`, copy its settings to
+    `~/work/repo/.kata.local.toml`.
+
+    For a link within one repository, or to a folder outside any Git repository,
+    Kata still searches from the path you typed.
+- Open the same database whichever folder you start the daemon from.
+  `[storage].dsn` in `config.toml` now accepts `~/kata.db` for a file in your
+  home folder. Kata refuses a relative path such as `kata.db`, which used to
+  open a new, empty database when you started the daemon from another folder. If
+  yours is relative, set it to the full path of your existing database file
+  before you upgrade. See
+  [Database selection](reference/configuration.md#database-selection).
+- Reach a running daemon when `KATA_HOME` is a link to its real folder.
+  `kata daemon status` used to say the daemon was stopped, and
+  `kata daemon start` failed because the database was in use. Apps that connect
+  to Kata still find the daemon.
+
+    **Before you upgrade**, check whether this applies to you. The daemon's
+    storage ID, which names its folder under `<KATA_HOME>/runtime/`, changes if
+    the path to your SQLite database goes through a link, if `dsn` in
+    `config.toml` starts with `~/` or `sqlite://~/`, or if, on Windows, the path is spelled
+    differently from the name on disk, such as in different letter case. If so:
+
+    1. Run `kata daemon diagnose --json` and note `storage_id`.
+    2. Stop the daemon with `kata daemon stop`. The new version's `kata`
+       commands can't find a daemon that the old version started.
+    3. If `dsn` starts with `~/` or `sqlite://~/`, look for a folder literally
+       named `~` in the folder the daemon was started from. Older versions put
+       the database there, so both `~/kata.db` and `sqlite://~/kata.db` opened
+       `/home/ana/work/~/kata.db` if you started the daemon from
+       `/home/ana/work`. If you find the file, set `dsn` to its full path, with
+       or without `sqlite://` in front. Otherwise the new version looks for the
+       database in your home folder.
+    4. Upgrade, start the daemon, and run `kata daemon diagnose --json` again.
+       If `storage_id` is the same, you're done.
+    5. If it changed, stop the daemon. Copy `mcp-events.key` and
+       `federation-root.key`, if you have them, from
+       `<KATA_HOME>/runtime/<old storage_id>/` to
+       `<KATA_HOME>/runtime/<new storage_id>/`, then start the daemon. Without
+       the first, [MCP Events](operations/mcp-events.md#back-up-and-restore-the-key)
+       notifications stay off. Without the second, writes to
+       [federation hub projects](operations/federation.md#root-signing-key) that
+       use it fail. Kata never replaces either key once it's in use.
+
+    Hook logs and scheduled backups continue in a new folder named for the new
+    ID. Kata keeps your old backups but no longer deletes them as they age.
+- Finish upgrading a local profile whose database still has an older Kata's
+  schema. `kata daemon diagnose` now shows the version and process ID of the
+  profile's daemon if one is still running, and the commands that upgrade the
+  database. `kata daemon restart` no longer starts a daemon in the current home
+  when none is running there and the selected profile uses a different home. It
+  now reports an error that names the profile's home and says to run
+  `kata daemon diagnose`.
+- See how to start Kata when systemd manages its daemon through a socket and it
+  is stopped. `kata daemon status`, `locate`, `diagnose`, and `kata health` now
+  say to start its socket and service units. They used to suggest `kata daemon start`
+  or `kata daemon recover`, which can't start the daemon in that setup.
+- See why a second computer shows the same issues but is missing older changes.
+  For each project pulled directly from a hub, `kata federation status` now
+  prints the date its local history starts, so you know when to look on the hub
+  instead. `--json` and `--agent` include it as `history_starts_at`. See
+  [Federation](operations/federation.md#operator-commands).
+- Sync one project with different providers, such as GitHub and Notion, at the
+  same time. A project can have one source for each provider, and that source
+  stays fixed. Schema 71 rebuilds SQLite's issue sync bindings in
+  place at startup. For PostgreSQL, run `kata storage postgres migrate` before
+  starting the new binary. See
+  [schema 71](development/postgres-migrations.md#schema-71-issue-sync-binding-identity)
+  and the [PostgreSQL upgrade procedure](operations/postgres.md#upgrade-ceremony).
 - Read an issue's brief even when its `context.paths` or `context.urls` isn't a
   list of strings. `kata brief` and the MCP `kata_brief` tool used to fail; they
   now leave out that list and show a warning naming the key. See
   [Reading lists](reference/metadata.md#reading-lists).
+- Find out when a file or piped text isn't UTF-8 before Kata saves it
+  unreadable. `--body-file` and `--body-stdin` on `kata create`, `kata edit`,
+  `kata comment`, and `kata comment edit` now stop with an error and save
+  nothing. See [Edit](reference/cli.md#edit).
 - Keep creating, commenting on, and completing tasks in the browser while
   Kata reloads the current list during a sync.
 - Trust "No open blockers remain." in your inbox. When a blocker is added or
@@ -33,12 +147,20 @@ All notable changes to kata, grouped by release. Versioned releases start with
   task is a subtask, removing its parent link lets the parent move. The
   TUI and `kata move`, including `--dry-run`, used to suggest unpinning the
   task, which Kata has no way to do, and the web Move dialog gave no next step.
+- Catch issues that reopen during a wait with `kata wait --recheck`. It rereads
+  matched issues on every poll, and `--all` succeeds only when every issue
+  matches in the same pass. See
+  [Coordination and wait](reference/cli.md#coordination-and-wait).
 - On SQLite, requests with an API token wait less time for busy writers
   when recording the token's last use.
 - Run daemon hooks when an issue moves to another project. `hooks.toml` now
   accepts `event = "issue.moved"`. Existing hooks on `issue.*` or `*` start
   receiving this event too, once per moved issue, so check that their scripts
   handle it. See [issue lifecycle](reference/cli.md#issue-lifecycle).
+- Save a follow-up for later without a worker claiming it first.
+  `kata create "Check upstream replies" --someday` parks the issue as it is
+  created, so `kata ready` and `kata next` never offer it in between. See
+  [`kata create --meta`](reference/metadata.md#kata-create-meta).
 - Find issues by file name, path component, or part of a dotted name on
   PostgreSQL as well as SQLite. The PostgreSQL upgrade rebuilds search data
   for existing issues and comments.
@@ -46,6 +168,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   operating system, and that setting `XDG_RUNTIME_DIR` to a short directory
   fixes it. Commands that start the daemon automatically now show the daemon's
   own error when it exits during startup.
+- See in CLI, TUI, and web history whether Claude Code or Codex made an issue
+  change with the CLI. Changes made through MCP or the TUI don't get an inferred
+  name. If one agent runs inside the other, history shows only the actor unless
+  you set `KATA_TEAMMATE`.
+  [Session attribution](reference/cli.md#session-attribution)
+  leaves reply routing unchanged. Set `KATA_TEAMMATE=` to opt out.
 - Find Chinese, Japanese, and Korean words inside unspaced text with
   `kata search`, so `登录` finds `修复登录页面崩溃问题`. Existing issues are
   searchable without a reindex. See
@@ -56,6 +184,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   used to stop with `identity contains disallowed characters`. Upgrade a shared
   daemon as well. See
   [Workspaces and projects](guide/workspaces-projects.md#initialize).
+- Edit descriptions longer than 10,000 lines in `kata tui` without losing the
+  rest. The built-in editor used to drop everything past that line when you
+  saved. It now keeps the full text and asks you to edit it with `Ctrl+e`, and
+  it refuses a paste that would go over the limit instead of cutting it.
 - See when a repeating task has stopped and how to resume it. Only closing the
   latest task as done creates the next one, but closing it as `wontfix` or for
   another reason used to end the series silently while `kata show` still gave a
@@ -123,6 +255,38 @@ All notable changes to kata, grouped by release. Versioned releases start with
   comma split the name in two. Scripts that pass two people as `--actor a,b`
   must now use `--actor a --actor b`, and scripts that kept a name whole with
   `--actor '"Lee, Morgan"'` must drop the inner quotes.
+- Commands no longer do more than you asked when a word is misplaced or a shell
+  variable is unset. `kata list closed`, `kata daemon stop other-profile`, and
+  every other command that takes no arguments now exit 2 instead of ignoring the
+  extra words. `kata export --project ""` no longer exports every project, and
+  `kata tokens create` refuses an empty `--expires-in`, `--issue`, or
+  `--token-file` instead of creating a token with no expiry or issue limit.
+- Use Kata in repositories whose remote path contains `&` or parentheses, such
+  as an Azure DevOps project named `R&D` or `Web (Legacy)`. `kata init` used to
+  stop with `identity contains disallowed characters`. Upgrade a shared daemon
+  as well. See
+  [Workspaces and projects](guide/workspaces-projects.md#initialize).
+- See why Kata refuses a project name such as `c#`. `kata init --project`,
+  `kata projects create`, `kata projects rename`, and
+  `kata projects merge --rename-target` now say that names cannot contain `#`
+  instead of showing a database error.
+- Find text without matching its letter case or accents. `muller` already found
+  `Müller` in `kata search`; now it does in the browser's board search and task
+  pickers and the TUI's `/` filter too. On SQLite, `kata search` uses the same
+  rule, so `strasse` finds `Straße` and `отчет` finds `ОТЧЁТ`, while marks
+  outside Latin and Greek still count (`и` doesn't find `й`). `kata search`
+  still matches whole words, except in the unspaced scripts it already searched
+  inside text, while the browser's search and pickers and the TUI's `/` filter
+  also match part of a word. Schema 74 rebuilds SQLite's search indexes in place
+  at startup. On PostgreSQL, the database must use `UTF8` encoding with ICU
+  support; run `kata storage postgres migrate` before starting the new binary
+  (PostgreSQL `kata search` keeps using `unaccent`). See
+  [Case and accents](reference/cli.md#case-and-accents) and
+  [schema 74](development/postgres-migrations.md#schema-74-search-folding).
+- Keep a working Kata when an update can't start on your computer. `kata update`
+  now runs the new version before installing it. If that fails, it leaves the
+  installed version in place and shows the reason. It used to replace the
+  working version without checking the new one.
 
 ## 0.28.0
 <small>2026-12-23</small>

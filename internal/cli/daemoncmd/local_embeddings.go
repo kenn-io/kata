@@ -442,7 +442,7 @@ func ApplySharedEmbeddingChoice(ctx context.Context, current config.EmbeddingsCo
 	}
 	server, listed, serverErr := embedlocal.ServerFor(sharedServerApp)
 	if listed {
-		next := config.EmbeddingsConfig{API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: server.Dimensions, BatchSize: current.BatchSize, ModelContextTokens: current.ModelContextTokens, MaxBatchTokens: current.MaxBatchTokens, TimeoutSeconds: current.TimeoutSeconds, TrustPrivateNetwork: current.TrustPrivateNetwork}
+		next := config.EmbeddingsConfig{Comments: current.Comments, API: embedconfig.APIKit, BaseURL: server.URL, Model: server.Model, Dims: server.Dimensions, BatchSize: current.BatchSize, ModelContextTokens: current.ModelContextTokens, MaxBatchTokens: current.MaxBatchTokens, TimeoutSeconds: current.TimeoutSeconds, TrustPrivateNetwork: current.TrustPrivateNetwork}
 		if info, ok := embedlocal.TextInfoFor(server.Model); ok && (info.QueryPrefix != "" || info.DocumentPrefix != "") {
 			next.QueryPrefix = cmp.Or(current.QueryPrefix, info.QueryPrefix)
 			next.DocumentPrefix = cmp.Or(current.DocumentPrefix, info.DocumentPrefix)
@@ -687,6 +687,7 @@ func writeEmbeddingsFields(data []byte, document, search, fields, previous map[s
 // localEmbeddingsSetup owns one setup job for the daemon's lifetime. start
 // registers work with the daemon worker group using its shutdown context.
 type localEmbeddingsSetup struct {
+	dataDir     string // holds the daemon.log a failed restart names
 	dsn         string
 	embeddings  config.EmbeddingsConfig
 	bindings    func(context.Context) ([]db.FederationBinding, error)
@@ -770,7 +771,7 @@ func (s *localEmbeddingsSetup) Restart(_ context.Context) error {
 	if err := s.restart(); err != nil {
 		slog.Warn("search restart helper failed", "err", err)
 		s.mu.Lock()
-		s.restarting, s.job.Error = false, "The restart helper failed. Check the server logs for details."
+		s.restarting, s.job.Error = false, webRestartFailure(s.dataDir, err)
 		s.mu.Unlock()
 		return err
 	}
@@ -785,7 +786,7 @@ func (s *localEmbeddingsSetup) restartExited(err error) {
 	defer s.mu.Unlock()
 	if s.job != nil && s.restarting {
 		slog.Warn("search restart helper failed", "err", err)
-		s.restarting, s.job.Error = false, "The restart helper failed. Check the server logs for details."
+		s.restarting, s.job.Error = false, webRestartFailure(s.dataDir, err)
 	}
 }
 

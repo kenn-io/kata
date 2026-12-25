@@ -12,6 +12,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/splitlayout"
 )
 
@@ -71,7 +72,7 @@ func TestFormCommitKeys_CtrlOCanonical_CtrlSCompatible(t *testing.T) {
 // request path and replies with a minimal successful CreateIssue
 // payload. Returns the client and a pointer the caller dereferences
 // after the dispatch to inspect the request URL.
-func captureCreateIssue(t *testing.T) (*Client, *string) {
+func captureCreateIssue(t *testing.T) (*tuiclient.Client, *string) {
 	t.Helper()
 	var gotPath string
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
@@ -119,7 +120,7 @@ func (e errStub) Error() string { return string(e) }
 // the caller's. The fieldMultiLine swap below is the exact failure mode
 // the old fields[1].input.Value() reads hid: it compiled and returned "".
 func TestInputState_FieldValueReadsThroughValueAccessor(t *testing.T) {
-	s := newFilterForm(ListFilter{Status: "open", Owner: "avery"}, scope{})
+	s := newFilterForm(tuiclient.ListFilter{Status: "open", Owner: "avery"}, scope{})
 
 	if got := s.fieldValue(fieldStatus); got != "open" {
 		t.Errorf("fieldValue(fieldStatus) = %q, want open", got)
@@ -240,7 +241,7 @@ func TestRouteFormMutation_Success_ClosesFormAndDispatchesToDetail(t *testing.T)
 	m.input.saving = true // simulate in-flight
 	mut := mutationDoneMsg{
 		origin: "form", kind: "form.body.edit", formGen: m.input.formGen,
-		resp: &MutationResp{Issue: &Issue{UID: "01TEST-42aa", ShortID: "42aa", Body: "new body"}},
+		resp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-42aa", ShortID: "42aa", Body: "new body"}},
 	}
 	out, _ := m.Update(mut)
 	nm := out.(Model)
@@ -284,7 +285,7 @@ func formFixture() Model {
 		list:   listModel{actor: "tester"},
 		scope:  scope{projectID: 7, projectName: "kata"},
 		detail: detailModel{
-			issue:    &Issue{UID: "01TEST-42aa", ShortID: "42aa", Title: "fix bug", Body: "current body"},
+			issue:    &tuiclient.Issue{UID: "01TEST-42aa", ShortID: "42aa", Title: "fix bug", Body: "current body"},
 			scopePID: 7,
 			gen:      1,
 		},
@@ -376,9 +377,9 @@ type bodyEditRecorder struct {
 	expected []*int64
 }
 
-func (r *bodyEditRecorder) EditBody(_ context.Context, _ int64, _, _, _ string, expected *int64) (*MutationResp, error) {
+func (r *bodyEditRecorder) EditBody(_ context.Context, _ int64, _, _, _ string, expected *int64) (*tuiclient.MutationResp, error) {
 	r.expected = append(r.expected, expected)
-	return &MutationResp{}, nil
+	return &tuiclient.MutationResp{}, nil
 }
 
 func TestForm_BodyEdit_KeepsTabsAndLineEndings(t *testing.T) {
@@ -467,7 +468,7 @@ func TestRouteFormMutation_BodyEditRefused_KeepsTextAndExplains(t *testing.T) {
 	m.input.saving = true
 	out, _ := m.Update(mutationDoneMsg{
 		origin: "form", kind: "form.body.edit", formGen: m.input.formGen,
-		err: &APIError{Status: http.StatusPreconditionFailed, Code: "revision_conflict", Message: "issue content revision is 3"},
+		err: &tuiclient.APIError{Status: http.StatusPreconditionFailed, Code: "revision_conflict", Message: "issue content revision is 3"},
 	})
 	nm := out.(Model)
 	if nm.input.kind != inputBodyEditForm {
@@ -796,7 +797,7 @@ func TestOpenBodyEditForm_UsesDetailScopePID(t *testing.T) {
 	m := formFixture()
 	m.scope = scope{allProjects: true} // m.scope.projectID == 0
 	m.detail.scopePID = 42
-	m.detail.issue = &Issue{UID: "01TEST-7bb", ShortID: "7bb", Body: "old"}
+	m.detail.issue = &tuiclient.Issue{UID: "01TEST-7bb", ShortID: "7bb", Body: "old"}
 
 	out := m.openBodyEditForm()
 	if out.input.kind != inputBodyEditForm {
@@ -816,7 +817,7 @@ func TestOpenCommentForm_UsesDetailScopePID(t *testing.T) {
 	m := formFixture()
 	m.scope = scope{allProjects: true}
 	m.detail.scopePID = 42
-	m.detail.issue = &Issue{UID: "01TEST-7bb", ShortID: "7bb"}
+	m.detail.issue = &tuiclient.Issue{UID: "01TEST-7bb", ShortID: "7bb"}
 
 	out := m.openCommentForm()
 	if out.input.kind != inputCommentForm {
@@ -850,7 +851,7 @@ func TestCommitNewIssueForm_SplitLayoutFocusDetail_UsesDetailScopePID(t *testing
 		list:   listModel{actor: "tester"},
 		scope:  scope{allProjects: true},
 		detail: detailModel{
-			issue:    &Issue{UID: "01TEST-7bb", ShortID: "7bb"},
+			issue:    &tuiclient.Issue{UID: "01TEST-7bb", ShortID: "7bb"},
 			scopePID: 42,
 		},
 		cache: newIssueCache(),
@@ -891,7 +892,7 @@ func TestCommitNewIssueForm_StackedViewDetail_UsesDetailScopePID(t *testing.T) {
 		list:   listModel{actor: "tester"},
 		scope:  scope{allProjects: true},
 		detail: detailModel{
-			issue:    &Issue{UID: "01TEST-7bb", ShortID: "7bb"},
+			issue:    &tuiclient.Issue{UID: "01TEST-7bb", ShortID: "7bb"},
 			scopePID: 42,
 		},
 		cache: newIssueCache(),
@@ -907,4 +908,61 @@ func TestCommitNewIssueForm_StackedViewDetail_UsesDetailScopePID(t *testing.T) {
 	if !strings.Contains(*gotPath, "/api/v1/projects/42/issues") {
 		t.Fatalf("URL path = %q, want /api/v1/projects/42/issues", *gotPath)
 	}
+}
+
+// TestForm_LongTextIsNeverSavedShortened: the textarea drops every line past
+// its limit without an error, so the form has to notice for it.
+func TestForm_LongTextIsNeverSavedShortened(t *testing.T) {
+	full := strings.Repeat("a\n", 9_999) + "end" // the most lines the textarea holds
+	long := "a\n" + full
+	save := func(t *testing.T, m Model) []string {
+		t.Helper()
+		api := &undoTestAPI{}
+		m.api = api
+		_, cmd := m.Update(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
+		require.NotNil(t, cmd)
+		cmd()
+		return api.writes
+	}
+	open := func(body string) Model {
+		m := formFixture()
+		m.detail.issue.Body = body
+		return m.openBodyEditForm()
+	}
+	typeX := tea.KeyPressMsg{Code: 'x', Text: "x"}
+
+	t.Run("text that fits is edited in place", func(t *testing.T) {
+		m, _ := updateModel(open(full), typeX)
+		require.Equal(t, []string{"body " + full + "x"}, save(t, m))
+	})
+	t.Run("opened", func(t *testing.T) {
+		m, _ := updateModel(open(long), typeX)
+		m, _ = updateModel(m, tea.PasteMsg{Content: "x"})
+		require.Contains(t, renderFormStatus(m.input), longTextMessage)
+		require.Equal(t, []string{"body " + long}, save(t, m))
+
+		// A bare CR starts a new line in the textarea too.
+		carriageReturns := strings.ReplaceAll(long, "\n", "\r")
+		require.Equal(t, []string{"body " + carriageReturns}, save(t, open(carriageReturns)))
+	})
+	t.Run("returned from the external editor", func(t *testing.T) {
+		m := open("short")
+		m, _ = updateModel(m, editorReturnedMsg{formGen: m.input.formGen, content: long})
+		require.Contains(t, renderFormStatus(m.input), longTextMessage)
+		require.Equal(t, []string{"body " + long}, save(t, m))
+
+		m, _ = updateModel(m, editorReturnedMsg{formGen: m.input.formGen, content: "short"})
+		m, _ = updateModel(m, typeX)
+		require.Empty(t, renderFormStatus(m.input))
+		require.Equal(t, []string{"body shortx"}, save(t, m))
+	})
+	t.Run("pasted", func(t *testing.T) {
+		m, _ := updateModel(open("draft"), tea.PasteMsg{Content: strings.ReplaceAll(long, "\n", "\r\n")})
+		require.Contains(t, renderFormStatus(m.input), longPasteMessage)
+		require.Equal(t, []string{"body draft"}, save(t, m))
+
+		m, _ = updateModel(m, tea.PasteMsg{Content: "\n" + strings.TrimPrefix(full, "a\n")})
+		require.Empty(t, renderFormStatus(m.input))
+		require.Equal(t, []string{"body draft\n" + strings.TrimPrefix(full, "a\n")}, save(t, m))
+	})
 }

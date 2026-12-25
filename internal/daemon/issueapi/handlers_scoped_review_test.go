@@ -14,7 +14,7 @@ import (
 	"go.kenn.io/kata/internal/testfix"
 )
 
-func TestScopedProjectResolveIgnoresAliasWithExplicitName(t *testing.T) {
+func TestScopedProjectResolvePrefersRegisteredAlias(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
 	project, err := env.DB.CreateProject(t.Context(), "example-project")
 	require.NoError(t, err)
@@ -26,7 +26,7 @@ func TestScopedProjectResolveIgnoresAliasWithExplicitName(t *testing.T) {
 		ExpiresAt: new(time.Now().UTC().Add(time.Hour)),
 	})
 	require.NoError(t, err)
-	alias := "https://daemon.example/example-project.git"
+	alias := "daemon.example/example-project"
 	resp, body := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
 		map[string]any{"name": project.Name, "alias": map[string]string{"identity": alias, "kind": "git"}},
 		map[string]string{"Authorization": "Bearer worker-token"})
@@ -34,6 +34,17 @@ func TestScopedProjectResolveIgnoresAliasWithExplicitName(t *testing.T) {
 	require.Contains(t, string(body), project.UID)
 	_, err = env.DB.AliasByIdentity(t.Context(), alias)
 	require.ErrorIs(t, err, db.ErrNotFound)
+
+	_, err = env.DB.AttachAlias(t.Context(), project.ID, alias, "git")
+	require.NoError(t, err)
+	_, err = env.DB.CreateProject(t.Context(), "old-name")
+	require.NoError(t, err)
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/projects/resolve",
+		map[string]any{"name": "old-name", "alias": map[string]string{"identity": alias, "kind": "git"}},
+		map[string]string{"Authorization": "Bearer worker-token"})
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	require.Contains(t, string(body), project.UID)
+	require.NotContains(t, string(body), alias)
 }
 
 func TestScopedLinkDeletionHidesOutsideParent(t *testing.T) {

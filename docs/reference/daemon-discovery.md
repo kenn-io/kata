@@ -1,12 +1,12 @@
 ---
 title: Daemon discovery
 description: Discover and select the same Kata daemon endpoint and transport precedence used by the CLI.
-last_edited: 2026-12-11
+last_edited: 2026-12-24
 ---
 
 # Daemon discovery
 
-Run `kata daemon locate` from an external client to select the same daemon as the Kata CLI without reimplementing configuration precedence or local runtime discovery. If you are writing a Go program, you can call `client.Discover` from the [Go client](go-client.md) instead of running the command. Its `DiscoverOptions.Daemon` field matches `--daemon <name>`, and `Client.Discovered` reports the selecting catalog `Name`, a `Source` matching `source`, and whether `kind` is `remote`. A blank (whitespace-only) `Daemon` name counts as no name, while `locate --daemon " "` still labels its source `daemon_flag`. Unlike the command, Discover does not check whether a remote is reachable. Instead, the first request reports it.
+Run `kata daemon locate` from an external client to select the same daemon as the Kata CLI without reimplementing configuration precedence or local runtime discovery. If you are writing a Go program, you can call `client.Discover` from the [Go client](go-client.md) instead of running the command. Its `DiscoverOptions.Daemon` field matches `--daemon <name>`, and `Client.Discovered` reports the selecting catalog `Name`, a `Source` matching `source`, and whether `kind` is `remote`. A blank (whitespace-only) `Daemon` name counts as no name, while `locate --daemon " "` still labels its source `daemon_flag`. Unlike the command, Discover does not check whether a remote is reachable. Instead, the first request reports it. Also unlike the command, Discover finds a local daemon from before Kata followed links, one that an older Kata started with `KATA_HOME` or the database path reached through a link.
 
 For integrations, request JSON output:
 
@@ -110,4 +110,4 @@ Run `kata daemon diagnose --json` to inspect the selected source and path, profi
 
 `daemon status --json` retains `daemons` for the current home and adds this diagnosis as `selected`, and `health --json` includes selected provenance after a successful health request. For exit codes, see the [CLI reference](cli.md).
 
-For a stopped profile, run `kata daemon recover --expect-project-uid <uid>`. Kata verifies existing storage and project identity before startup, then verifies them again. Missing or wrong identity, incompatible schema, and unregistered URL targets cannot be recovered. Failed recovery commands and profile locators use exit code 7 and return an actionable state code such as `wrong_database` or `stopped_local_profile`. For the state table, registration, and environment boundaries, see [Local daemon profiles](../operations/local-daemon-profiles.md).
+For a stopped profile, run `kata daemon recover --expect-project-uid <uid>`. If systemd starts the profile through a socket, start its socket and service units instead; see [Unix socket activation](../operations/socket-activation.md). Kata verifies existing storage and project identity before startup, then verifies them again. Missing or wrong identity, incompatible schema, and unregistered URL targets cannot be recovered. Failed recovery commands and profile locators use exit code 7 and return an actionable state code such as `wrong_database` or `stopped_local_profile`. For the state table, registration, and environment boundaries, see [Local daemon profiles](../operations/local-daemon-profiles.md).

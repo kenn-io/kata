@@ -144,7 +144,7 @@ func checkInstanceCreatedAt(t *testing.T, store db.Storage) error {
 	// NewInstance keeps the target identity, so it keeps the target's creation time too.
 	sourceCreatedAt := "2020-01-02T03:04:05Z"
 	if err := store.ImportReplay(ctx, []db.ImportRecord{
-		&db.MetaKV{Key: "instance_uid", Value: replayInstanceUID},
+		&db.MetaKV{Key: "instance_uid", Value: ReplayInstanceUID},
 		&db.MetaKV{Key: db.MetaKeyInstanceCreatedAt, Value: sourceCreatedAt},
 	}, db.ImportOptions{NewInstance: true}); err != nil {
 		return fmt.Errorf("new-instance replay: %w", err)
@@ -157,12 +157,12 @@ func checkInstanceCreatedAt(t *testing.T, store db.Storage) error {
 
 	// A restored identity carries the source's creation time.
 	if err := store.ImportReplay(ctx, []db.ImportRecord{
-		&db.MetaKV{Key: "instance_uid", Value: replayInstanceUID},
+		&db.MetaKV{Key: "instance_uid", Value: ReplayInstanceUID},
 		&db.MetaKV{Key: db.MetaKeyInstanceCreatedAt, Value: sourceCreatedAt},
 	}, db.ImportOptions{}); err != nil {
 		return fmt.Errorf("restore replay: %w", err)
 	}
-	assert.Equal(t, replayInstanceUID, store.InstanceUID())
+	assert.Equal(t, ReplayInstanceUID, store.InstanceUID())
 	got, err = store.InstanceCreatedAt(ctx)
 	if err != nil {
 		return err
@@ -189,7 +189,7 @@ func checkInstanceCreatedAt(t *testing.T, store db.Storage) error {
 	// A target without a creation time keeps none when a new-instance replay
 	// supplies the source's.
 	if err := store.ImportReplay(ctx, []db.ImportRecord{
-		&db.MetaKV{Key: "instance_uid", Value: replayInstanceUID},
+		&db.MetaKV{Key: "instance_uid", Value: ReplayInstanceUID},
 		&db.MetaKV{Key: db.MetaKeyInstanceCreatedAt, Value: sourceCreatedAt},
 	}, db.ImportOptions{NewInstance: true}); err != nil {
 		return fmt.Errorf("legacy new-instance replay: %w", err)
@@ -702,7 +702,7 @@ func checkPurgeReset(t *testing.T, store db.Storage) error {
 
 	_, err = store.IssueByUID(ctx, issue.UID, db.IncludeDeletedYes)
 	assert.ErrorIs(t, err, db.ErrNotFound)
-	purgeRecords, err := collectExport(store.ExportPurgeLog(ctx, db.ExportFilter{ProjectID: &project.ID}))
+	purgeRecords, err := CollectExport(store.ExportPurgeLog(ctx, db.ExportFilter{ProjectID: &project.ID}))
 	if err != nil {
 		return err
 	}
@@ -711,7 +711,7 @@ func checkPurgeReset(t *testing.T, store db.Storage) error {
 	assert.Equal(t, project.UID, *purgeRecords[0].ProjectUID)
 	assert.Equal(t, "purge me", purgeRecords[0].IssueTitle)
 	assert.Equal(t, "conformance-agent", purgeRecords[0].Actor)
-	if _, err := collectExport(store.ExportSequences(ctx)); err != nil {
+	if _, err := CollectExport(store.ExportSequences(ctx)); err != nil {
 		return err
 	}
 	return nil
@@ -816,7 +816,7 @@ func checkProjectLifecycle(t *testing.T, store db.Storage) error {
 	assert.Positive(t, reset)
 	_, err = store.ProjectByID(ctx, project.ID)
 	assert.ErrorIs(t, err, db.ErrNotFound)
-	projectPurgeRecords, err := collectExport(store.ExportProjectPurgeLog(ctx, db.ExportFilter{ProjectID: &project.ID}))
+	projectPurgeRecords, err := CollectExport(store.ExportProjectPurgeLog(ctx, db.ExportFilter{ProjectID: &project.ID}))
 	if err != nil {
 		return err
 	}
@@ -919,10 +919,10 @@ func checkIssueLifecycle(t *testing.T, store db.Storage) error {
 		time.Date(2050, 1, 1, 0, 0, 1, 0, time.UTC),
 		time.Date(2050, 1, 1, 0, 0, 0, 0, time.UTC),
 	} {
-		event := newRemoteEvent(t, project, &issue.UID, "issue.updated", "conformance-agent",
+		event := NewRemoteEvent(t, project, &issue.UID, "issue.updated", "conformance-agent",
 			originUID, createdAt.UnixMilli(), jsontext.Value(`{"title":"relayed title"}`))
 		event.CreatedAt = createdAt
-		event.ContentHash = remoteEventHash(t, event)
+		event.ContentHash = RemoteEventHash(t, event)
 		inserted, err := store.InsertRemoteEvent(ctx, project.ID, event)
 		require.NoError(t, err)
 		require.True(t, inserted)
@@ -1132,7 +1132,7 @@ func checkEventQueries(t *testing.T, store db.Storage) error {
 
 	origin, err := uid.New()
 	require.NoError(t, err)
-	reset := newRemoteEvent(t, project, nil, db.ProjectScopeResetEventType, "conformance-agent", origin, 1, jsontext.Value(`{}`))
+	reset := NewRemoteEvent(t, project, nil, db.ProjectScopeResetEventType, "conformance-agent", origin, 1, jsontext.Value(`{}`))
 	_, err = store.InsertRemoteEvent(ctx, project.ID, reset)
 	require.NoError(t, err)
 	rows, err := store.EventsAfter(ctx, db.EventsAfterParams{

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
 
@@ -49,9 +50,9 @@ func sseUpdateFixtureAt(t time.Time) Model {
 func sseDetailFixture(projectID int64, issueShortID, issueUID string) Model {
 	m := sseUpdateFixture()
 	m.scope = scope{projectID: projectID}
-	m.api = NewClient("http://kata.invalid", nil)
+	m.api = tuiclient.NewClient("http://kata.invalid", nil)
 	m.view = viewDetail
-	m.detail.issue = &Issue{
+	m.detail.issue = &tuiclient.Issue{
 		ProjectID: projectID,
 		ShortID:   issueShortID,
 		UID:       issueUID,
@@ -115,6 +116,17 @@ func TestEventAffectsView_SingleProject(t *testing.T) {
 	}
 }
 
+// TestEventAffectsView_MoveOutOfProject: a move is recorded under the
+// destination project, so it arrives with another projectID and must still
+// refresh the source project's list.
+func TestEventAffectsView_MoveOutOfProject(t *testing.T) {
+	m := sseUpdateFixture()
+	m.scope = scope{projectID: 7}
+	if !m.eventAffectsView(eventReceivedMsg{eventType: "issue.moved", projectID: 8}) {
+		t.Fatal("issue.moved from another projectID must affect view")
+	}
+}
+
 // TestEventAffectsView_ZeroProjectID_SingleScope: locks in the chosen
 // behavior — projectID==0 is treated as a system-wide event we ignore
 // regardless of scope, so the daemon can broadcast unscoped frames
@@ -135,7 +147,7 @@ func TestEventAffectsView_ZeroProjectID_SingleScope(t *testing.T) {
 func TestHandleEventReceived_DispatchesDebouncedRefetch(t *testing.T) {
 	m := sseUpdateFixture()
 	m.scope = scope{projectID: 7}
-	m.cache.put(cacheKey{projectID: 7}, []Issue{{ShortID: "aaa1"}})
+	m.cache.put(cacheKey{projectID: 7}, []tuiclient.Issue{{ShortID: "aaa1"}})
 	out, cmd := m.handleEventReceived(eventReceivedMsg{projectID: 7})
 	mm := out.(Model)
 	if !mm.pendingRefetch {
@@ -225,7 +237,7 @@ func TestHandleEventReceived_DetailViewSingleIssueRefetch(t *testing.T) {
 func TestHandleEventReceived_ParentLinkInvalidatesQueue(t *testing.T) {
 	m := sseUpdateFixture()
 	m.scope = scope{projectID: 7}
-	m.cache.put(cacheKey{projectID: 7}, []Issue{{ShortID: "abc4"}})
+	m.cache.put(cacheKey{projectID: 7}, []tuiclient.Issue{{ShortID: "abc4"}})
 	out, cmd := m.handleEventReceived(eventReceivedMsg{
 		eventType: "issue.linked",
 		projectID: 7,
@@ -673,7 +685,7 @@ func TestCommentArrivalMakesPendingReplyTargetNavigable(t *testing.T) {
 func TestScopedCommentArrivalMakesRedactedReplyTargetNavigable(t *testing.T) {
 	// An issue-scoped projection drops an unresolved reply edge entirely, so
 	// the open detail keeps nothing that names the target.
-	redacted := []CommentEntry{{UID: "reply-comment"}}
+	redacted := []tuiclient.CommentEntry{{UID: "reply-comment"}}
 	reply := tuiCommentGraphRecord("reply-comment", "target-comment", "reply", "source-issue", 7)
 	target := tuiCommentGraphRecord("target-comment", "", "", "sibling-issue", 7)
 	selected, err := commentref.Select(commentref.Project([]commentref.Record{reply, target}, nil),
@@ -738,19 +750,19 @@ func TestCommentEditRefreshesDisplayedReplyAndBacklink(t *testing.T) {
 		openIssueUID   string
 		editedIssueUID string
 		commentUID     string
-		comments       []CommentEntry
+		comments       []tuiclient.CommentEntry
 	}{
 		{
 			name:         "backlink evidence edited",
 			openIssueUID: "target-issue", editedIssueUID: "source-issue", commentUID: "reply-comment",
-			comments: []CommentEntry{{UID: "target-comment", Backlinks: []commentref.Link{{
+			comments: []tuiclient.CommentEntry{{UID: "target-comment", Backlinks: []commentref.Link{{
 				UID: "reply-comment", IssueUID: "source-issue", Kind: "confirm",
 			}}}},
 		},
 		{
 			name:         "reply target edited",
 			openIssueUID: "source-issue", editedIssueUID: "target-issue", commentUID: "target-comment",
-			comments: []CommentEntry{{UID: "reply-comment", Reply: &commentref.Link{
+			comments: []tuiclient.CommentEntry{{UID: "reply-comment", Reply: &commentref.Link{
 				UID: "target-comment", IssueUID: "target-issue", Kind: "confirm",
 			}}},
 		},
@@ -779,7 +791,7 @@ func checkCommentEditRefreshesMovedReplyEndpoint(t *testing.T, commentUID string
 	t.Helper()
 	m := sseDetailFixture(7, "open", "source-issue")
 	m.scope = scope{projectID: 7}
-	m.detail.comments = []CommentEntry{{UID: "reply-comment", Reply: &commentref.Link{
+	m.detail.comments = []tuiclient.CommentEntry{{UID: "reply-comment", Reply: &commentref.Link{
 		UID: commentUID, IssueUID: "moved-target-issue", Kind: "confirm",
 	}}}
 	cmd := m.maybeRefetchOpenDetail(eventReceivedMsg{
@@ -797,7 +809,7 @@ func checkCommentEditRefreshesMovedReplyEndpoint(t *testing.T, commentUID string
 
 func TestCommentEditIgnoresUnrepresentedComment(t *testing.T) {
 	m := sseDetailFixture(7, "target", "target-issue")
-	m.detail.comments = []CommentEntry{{UID: "target-comment", Backlinks: []commentref.Link{{
+	m.detail.comments = []tuiclient.CommentEntry{{UID: "target-comment", Backlinks: []commentref.Link{{
 		UID: "reply-comment", IssueUID: "source-issue", Kind: "confirm",
 	}}}}
 	cmd := m.maybeRefetchOpenDetail(eventReceivedMsg{
@@ -814,33 +826,33 @@ func TestIssueLifecycleRefreshesDisplayedCommentEndpoints(t *testing.T) {
 		name      string
 		eventType string
 		issueUID  string
-		comments  []CommentEntry
+		comments  []tuiclient.CommentEntry
 	}{
 		{
 			name:      "moved reply target",
 			eventType: "issue.moved", issueUID: "moved-target-issue",
-			comments: []CommentEntry{{UID: "reply-comment", Reply: &commentref.Link{
+			comments: []tuiclient.CommentEntry{{UID: "reply-comment", Reply: &commentref.Link{
 				UID: "target-comment", IssueUID: "moved-target-issue", Kind: "confirm",
 			}}},
 		},
 		{
 			name:      "soft-deleted reply target",
 			eventType: "issue.soft_deleted", issueUID: "deleted-target-issue",
-			comments: []CommentEntry{{UID: "reply-comment", Reply: &commentref.Link{
+			comments: []tuiclient.CommentEntry{{UID: "reply-comment", Reply: &commentref.Link{
 				UID: "target-comment", IssueUID: "deleted-target-issue", Kind: "confirm",
 			}}},
 		},
 		{
 			name:      "moved backlink source",
 			eventType: "issue.moved", issueUID: "moved-source-issue",
-			comments: []CommentEntry{{UID: "target-comment", Backlinks: []commentref.Link{{
+			comments: []tuiclient.CommentEntry{{UID: "target-comment", Backlinks: []commentref.Link{{
 				UID: "reply-comment", IssueUID: "moved-source-issue", Kind: "confirm",
 			}}}},
 		},
 		{
 			name:      "soft-deleted backlink source",
 			eventType: "issue.soft_deleted", issueUID: "deleted-source-issue",
-			comments: []CommentEntry{{UID: "target-comment", Backlinks: []commentref.Link{{
+			comments: []tuiclient.CommentEntry{{UID: "target-comment", Backlinks: []commentref.Link{{
 				UID: "reply-comment", IssueUID: "deleted-source-issue", Kind: "confirm",
 			}}}},
 		},
@@ -849,14 +861,14 @@ func TestIssueLifecycleRefreshesDisplayedCommentEndpoints(t *testing.T) {
 			// carry the comment the open detail refers to.
 			name:      "whole copy of a reply target's issue",
 			eventType: "issue.restated", issueUID: "restored-target-issue",
-			comments: []CommentEntry{{UID: "reply-comment", Reply: &commentref.Link{
+			comments: []tuiclient.CommentEntry{{UID: "reply-comment", Reply: &commentref.Link{
 				UID: "target-comment", IssueUID: "restored-target-issue", Kind: "confirm",
 			}}},
 		},
 		{
 			name:      "restored reply target",
 			eventType: "issue.restored", issueUID: "restored-target-issue",
-			comments: []CommentEntry{{UID: "reply-comment", Reply: &commentref.Link{
+			comments: []tuiclient.CommentEntry{{UID: "reply-comment", Reply: &commentref.Link{
 				UID: "target-comment", IssueUID: "restored-target-issue", Kind: "confirm",
 			}}},
 		},
@@ -875,7 +887,7 @@ func TestIssueLifecycleRefreshesDisplayedCommentEndpoints(t *testing.T) {
 
 func TestIssueLifecycleIgnoresUnrepresentedCrossProjectEndpoint(t *testing.T) {
 	m := sseDetailFixture(7, "open", "open-issue")
-	m.detail.comments = []CommentEntry{{UID: "reply-comment", Reply: &commentref.Link{
+	m.detail.comments = []tuiclient.CommentEntry{{UID: "reply-comment", Reply: &commentref.Link{
 		UID: "target-comment", IssueUID: "displayed-target-issue", Kind: "confirm",
 	}}}
 	cmd := m.maybeRefetchOpenDetail(eventReceivedMsg{
@@ -1003,10 +1015,10 @@ func TestIssueMoveIntoDisplayedProjectRefreshesMissingBacklink(t *testing.T) {
 	assertDetailRefetchBatch(t, &m, cmd)
 }
 
-func commentEntriesFromProjectedRecords(records []commentref.Record) []CommentEntry {
-	comments := make([]CommentEntry, len(records))
+func commentEntriesFromProjectedRecords(records []commentref.Record) []tuiclient.CommentEntry {
+	comments := make([]tuiclient.CommentEntry, len(records))
 	for i, record := range records {
-		comments[i] = CommentEntry{
+		comments[i] = tuiclient.CommentEntry{
 			UID: record.UID, Handle: record.Handle, EditedAt: record.EditedAt,
 			Reply: record.Reply, Backlinks: record.Backlinks,
 			BacklinksTruncated: record.BacklinksTruncated,
@@ -1036,7 +1048,7 @@ func TestFederatedCommentIdentityRefreshesPendingReplyTarget(t *testing.T) {
 	for _, eventType := range []string{"issue.commented", "issue.created"} {
 		t.Run(eventType, func(t *testing.T) {
 			m := sseDetailFixture(7, "source", "source-issue")
-			m.detail.comments = []CommentEntry{{UID: "reply-comment", Reply: &commentref.Link{
+			m.detail.comments = []tuiclient.CommentEntry{{UID: "reply-comment", Reply: &commentref.Link{
 				UID: "target-comment", IssueUID: "remote-target-issue", ProjectID: 8,
 				Kind: "reply", Status: "pending",
 			}}}
@@ -1049,7 +1061,7 @@ func TestFederatedCommentIdentityRefreshesPendingReplyTarget(t *testing.T) {
 
 func TestFederatedCommentEventIncomingReplyRefreshesDisplayedTarget(t *testing.T) {
 	m := sseDetailFixture(7, "source", "source-issue")
-	m.detail.comments = []CommentEntry{{UID: "displayed-comment"}}
+	m.detail.comments = []tuiclient.CommentEntry{{UID: "displayed-comment"}}
 	msg := federatedCommentIdentityEvent(t, "issue.commented", "incoming-comment", "displayed-comment")
 
 	assertDetailRefetchBatch(t, &m, m.maybeRefetchOpenDetail(msg))
@@ -1072,7 +1084,7 @@ func TestFederatedSnapshotIncomingReplyRefreshesDisplayedTarget(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			m := sseDetailFixture(7, "source", "source-issue")
-			m.detail.comments = []CommentEntry{{UID: "displayed-comment"}}
+			m.detail.comments = []tuiclient.CommentEntry{{UID: "displayed-comment"}}
 			msg := federatedCommentIdentityEvent(t, tt.eventType, "incoming-comment", tt.replyToUID)
 			cmd := m.maybeRefetchOpenDetail(msg)
 			if tt.wantRefresh {
@@ -1199,7 +1211,7 @@ func TestRefetchOpenDetail_NoOpWithoutIssue(t *testing.T) {
 func TestHandleResetRequired_DropsCacheAndShowsToast(t *testing.T) {
 	m := sseUpdateFixture()
 	m.scope = scope{projectID: 7}
-	m.cache.put(cacheKey{projectID: 7}, []Issue{{ShortID: "aaa1"}})
+	m.cache.put(cacheKey{projectID: 7}, []tuiclient.Issue{{ShortID: "aaa1"}})
 	m.cache.markStale()
 	m.pendingRefetch = true
 	out, _ := m.handleResetRequired(resetRequiredMsg{})
@@ -1232,8 +1244,8 @@ func TestHandleResetRequired_DropsCacheAndShowsToast(t *testing.T) {
 func TestHandleRefetchTick_ClearsPendingAndDispatchesIfStale(t *testing.T) {
 	m := sseUpdateFixture()
 	m.scope = scope{projectID: 7}
-	m.api = NewClient("http://kata.invalid", nil)
-	m.cache.put(cacheKey{projectID: 7}, []Issue{{ShortID: "aaa1"}})
+	m.api = tuiclient.NewClient("http://kata.invalid", nil)
+	m.cache.put(cacheKey{projectID: 7}, []tuiclient.Issue{{ShortID: "aaa1"}})
 	m.cache.markStale()
 	m.pendingRefetch = true
 	out, cmd := m.handleRefetchTick()
@@ -1253,7 +1265,7 @@ func TestHandleRefetchTick_ClearsPendingAndDispatchesIfStale(t *testing.T) {
 func TestHandleRefetchTick_NoOpIfNotStale(t *testing.T) {
 	m := sseUpdateFixture()
 	m.scope = scope{projectID: 7}
-	m.cache.put(cacheKey{projectID: 7}, []Issue{{ShortID: "aaa1"}})
+	m.cache.put(cacheKey{projectID: 7}, []tuiclient.Issue{{ShortID: "aaa1"}})
 	m.pendingRefetch = true
 	out, cmd := m.handleRefetchTick()
 	mm := out.(Model)
@@ -1391,7 +1403,7 @@ func TestProjectsDebounceFire_DispatchesFetchWhenActive(t *testing.T) {
 	m.view = viewProjects
 	m.projectsStale = true
 	m.projectsRefetchPending = true
-	m.api = NewClient("http://daemon.example", nil)
+	m.api = tuiclient.NewClient("http://daemon.example", nil)
 
 	out, cmd := m.Update(projectsDebounceFireMsg{})
 	nm := out.(Model)
@@ -1445,7 +1457,7 @@ func TestProjectsLoadedMsg_ClearsStaleOnSuccessfulStatsFetch(t *testing.T) {
 	msg := projectsLoadedMsg{
 		projects: map[int64]string{1: "kata"},
 		idents:   map[int64]string{1: "github.com/wesm/kata"},
-		stats:    map[int64]ProjectStatsSummary{1: {}},
+		stats:    map[int64]tuiclient.ProjectStatsSummary{1: {}},
 		gen:      m.projectsGen, // captures the current gen at "dispatch" time
 	}
 	out, _ := m.Update(msg)
@@ -1468,14 +1480,14 @@ func TestProjectsLoadedMsg_DropsOlderResponse(t *testing.T) {
 	// Pre-existing newer state — the older response must not overwrite.
 	m.projectsByID = map[int64]string{2: "newer-data"}
 	m.projectIdentByID = map[int64]string{2: "newer-ident"}
-	m.projectStats = map[int64]ProjectStatsSummary{2: {Open: 99}}
+	m.projectStats = map[int64]tuiclient.ProjectStatsSummary{2: {Open: 99}}
 
 	// Response carries gen=4 (an older fetch that was dispatched
 	// before the latest stale-flip).
 	msg := projectsLoadedMsg{
 		projects: map[int64]string{1: "stale-data"},
 		idents:   map[int64]string{1: "stale-ident"},
-		stats:    map[int64]ProjectStatsSummary{1: {Open: 1}},
+		stats:    map[int64]tuiclient.ProjectStatsSummary{1: {Open: 1}},
 		gen:      4,
 	}
 	out, _ := m.Update(msg)
@@ -1515,7 +1527,7 @@ func TestProjectsLoadedMsg_DropsOlderErrorResponse(t *testing.T) {
 	// Newer gen=5 response already landed — fresh data, stale cleared.
 	m.projectsByID = map[int64]string{2: "fresh-data"}
 	m.projectIdentByID = map[int64]string{2: "fresh-ident"}
-	m.projectStats = map[int64]ProjectStatsSummary{2: {Open: 7}}
+	m.projectStats = map[int64]tuiclient.ProjectStatsSummary{2: {Open: 7}}
 	m.projectsStale = false
 
 	// Older fetch (gen=4) returns with an error AFTER the newer
@@ -1540,13 +1552,13 @@ func TestProjectsLoadedMsg_ClampsCursor(t *testing.T) {
 	m.view = viewProjects
 	m.projectsByID = map[int64]string{1: "a", 2: "b", 3: "c"}
 	m.projectIdentByID = map[int64]string{1: "...", 2: "...", 3: "..."}
-	m.projectStats = map[int64]ProjectStatsSummary{1: {}, 2: {}, 3: {}}
+	m.projectStats = map[int64]tuiclient.ProjectStatsSummary{1: {}, 2: {}, 3: {}}
 	m.projectsCursor = 3 // last row before shrink (sentinel + 3)
 
 	msg := projectsLoadedMsg{
 		projects: map[int64]string{1: "a"}, // 2 of 3 projects archived
 		idents:   map[int64]string{1: "..."},
-		stats:    map[int64]ProjectStatsSummary{1: {}},
+		stats:    map[int64]tuiclient.ProjectStatsSummary{1: {}},
 	}
 	out, _ := m.Update(msg)
 	nm := out.(Model)
@@ -1565,7 +1577,7 @@ func TestHandleResetRequired_ClearsProjectsState(t *testing.T) {
 	m.view = viewProjects
 	m.projectsStale = true
 	m.projectsRefetchPending = true
-	m.api = NewClient("http://daemon.example", nil)
+	m.api = tuiclient.NewClient("http://daemon.example", nil)
 
 	out, cmd := m.Update(resetRequiredMsg{})
 	nm := out.(Model)

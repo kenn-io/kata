@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemon/search"
@@ -116,4 +117,51 @@ func TestSearchEndpointHybridHonorsRequestedLimitAboveCandidateCap(t *testing.T)
 	require.NoError(t, json.NewDecoder(response.Body).Decode(&got))
 	require.Equal(t, perLeg*2, len(got.Results), "hybrid merge should honor the requested result limit across both candidate legs")
 	require.True(t, got.Truncated, "hybrid search remains conservatively incomplete without a continuation cursor")
+}
+
+func TestSearchEndpointHybridCommentOnly(t *testing.T) {
+	ctx := t.Context()
+	store := testfix.OpenStore(t)
+	project, err := store.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	semanticComment, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Indexed", Author: "tester"})
+	require.NoError(t, err)
+	idx := daemontest.OpenTestVectorIndex(t)
+	emb := daemontest.FixedVectorEmbedClient(t, []float32{1, 0, 0, 0})
+	require.NoError(t, search.NewReconciler(store, idx, emb, search.ReconcilerConfig{BatchSize: 64}).ReconcileOnce(ctx))
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: semanticComment.ID, Author: "tester", Body: "zephyr comment"})
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Packing", Body: "Order blue boxes", Author: "tester"})
+	require.NoError(t, err)
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: "Use amber crates for zephyr"})
+	require.NoError(t, err)
+	srv := testenv.NewServer(httpd.Config{DB: store, VectorIndex: idx, Embedder: emb})
+	server := httptest.NewServer(srv.Handler())
+	t.Cleanup(func() { server.Close(); _ = srv.Close() })
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/v1/projects/%d/search?q=zephyr", server.URL, project.ID), nil)
+	require.NoError(t, err)
+	response, err := server.Client().Do(req)
+	require.NoError(t, err)
+	defer func() { _ = response.Body.Close() }()
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	var got struct {
+		Mode    string          `json:"mode"`
+		Results []api.SearchHit `json:"results"`
+	}
+	require.NoError(t, json.NewDecoder(response.Body).Decode(&got))
+	require.Equal(t, "hybrid", got.Mode)
+	require.Len(t, got.Results, 2)
+	for _, hit := range got.Results {
+		switch hit.Issue.ID {
+		case issue.ID:
+			require.Equal(t, []string{"comments"}, hit.MatchedIn)
+			require.NotNil(t, hit.MatchedComment)
+			require.Contains(t, hit.MatchedComment.Excerpt, "zephyr")
+		case semanticComment.ID:
+			require.Equal(t, []string{"comments", "semantic"}, hit.MatchedIn)
+			require.NotNil(t, hit.MatchedComment)
+		default:
+			t.Fatalf("unexpected issue %d", hit.Issue.ID)
+		}
+	}
 }

@@ -14,6 +14,14 @@ import (
 	kitvec "go.kenn.io/kit/vector"
 )
 
+func constantEncoder(_ context.Context, texts []string) ([][]float32, error) {
+	vectors := make([][]float32, len(texts))
+	for i := range vectors {
+		vectors[i] = []float32{1, 0}
+	}
+	return vectors, nil
+}
+
 // A refresh must match the live feed through edits, project moves, deletion,
 // and restoration, even when its first page contains only unchanged issues.
 func TestRefreshMirrorMatchesLiveFeedAcrossBackends(t *testing.T) {
@@ -38,13 +46,7 @@ func TestRefreshMirrorMatchesLiveFeedAcrossBackends(t *testing.T) {
 			gen := kitvec.Generation{Model: "example", Dimensions: 2}
 			key := gen.Fingerprint()
 			require.NoError(t, idx.EnsureBuilding(ctx, key, gen))
-			_, err = idx.Fill(ctx, key, func(_ context.Context, texts []string) ([][]float32, error) {
-				vectors := make([][]float32, len(texts))
-				for i := range vectors {
-					vectors[i] = []float32{1, 0}
-				}
-				return vectors, nil
-			}, 0, nil, nil)
+			_, err = idx.Fill(ctx, key, constantEncoder, 0, nil, nil)
 			require.NoError(t, err)
 			count, err := idx.VectorCountForTest(ctx)
 			require.NoError(t, err)
@@ -167,13 +169,7 @@ func TestRefreshMirrorProjectPolicyRemovesVectors(t *testing.T) {
 			gen := kitvec.Generation{Model: "example", Dimensions: 2}
 			key := gen.Fingerprint()
 			require.NoError(t, idx.EnsureBuilding(ctx, key, gen))
-			_, err = idx.Fill(ctx, key, func(_ context.Context, texts []string) ([][]float32, error) {
-				vectors := make([][]float32, len(texts))
-				for i := range vectors {
-					vectors[i] = []float32{1, 0}
-				}
-				return vectors, nil
-			}, 0, nil, nil)
+			_, err = idx.Fill(ctx, key, constantEncoder, 0, nil, nil)
 			require.NoError(t, err)
 			count, err := idx.VectorCountForTest(ctx)
 			require.NoError(t, err)

@@ -6,10 +6,11 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/mcpevent"
 )
 
-func (s *Store) mcpEventSQL() db.MCPEventSQL {
-	return db.MCPEventSQL{Query: s, Transact: func(ctx context.Context, run func(*sql.Tx) error) error {
+func (s *Store) mcpEventSQL() mcpevent.SQL {
+	return mcpevent.SQL{Query: s, Transact: func(ctx context.Context, run func(*sql.Tx) error) error {
 		// Read committed: the quota lock below serializes counting writers, and
 		// each statement then sees the previous holder's committed rows.
 		return s.withTx(ctx, sql.LevelReadCommitted, run)

@@ -52,7 +52,7 @@ func startDaemonLivenessWatchdog(
 	ctx context.Context,
 	workers *DaemonWorkerGroup,
 	endpoint kitdaemon.Endpoint,
-	runtimeFile string,
+	runtimeFiles []string,
 	diagnostics io.Writer,
 ) {
 	cfg := daemonLivenessConfig{
@@ -62,8 +62,8 @@ func startDaemonLivenessWatchdog(
 		FailureThreshold: daemonLivenessFailureThreshold,
 		Diagnostics:      diagnostics,
 		BeforeExit: func() {
-			if runtimeFile != "" {
-				_ = os.Remove(runtimeFile)
+			for _, path := range runtimeFiles {
+				_ = os.Remove(path)
 			}
 		},
 		Exit: os.Exit,

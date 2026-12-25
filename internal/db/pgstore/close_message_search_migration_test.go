@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 // Contract: schema 68 upgrades to 69 by indexing the close messages already in
@@ -16,7 +16,7 @@ import (
 func TestCloseMessageSearchMigrationUpgradesVersion68(t *testing.T) {
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)

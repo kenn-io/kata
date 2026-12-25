@@ -572,6 +572,9 @@ func defaultLaunchDetachedDaemon(
 		return ok, nil
 	})
 	if err != nil {
+		if !childExited.Load() {
+			logStart = -1
+		}
 		return daemonStartOutput{}, cli.DaemonTargetError(client.WithDaemonLog(err, dataDir, logStart))
 	}
 	action := "started"
@@ -582,7 +585,7 @@ func defaultLaunchDetachedDaemon(
 }
 
 func liveCompatibleDaemonRecord(dataDir string, excludePID int, requested kitdaemon.Endpoint, listenerSpecified bool) (kitdaemon.RuntimeRecord, bool) {
-	records, err := (kitdaemon.RuntimeStore{Dir: dataDir}).List()
+	records, err := daemonruntime.ListRuntimeRecords(dataDir)
 	if err != nil {
 		return kitdaemon.RuntimeRecord{}, false
 	}
@@ -664,7 +667,7 @@ func effectiveDaemonListenWithConfig(listen string, dcfg *config.DaemonConfig) s
 }
 
 func liveDaemonRecord(dataDir string, pid int) (kitdaemon.RuntimeRecord, bool) {
-	recs, err := (kitdaemon.RuntimeStore{Dir: dataDir}).List()
+	recs, err := daemonruntime.ListRuntimeRecords(dataDir)
 	if err != nil {
 		return kitdaemon.RuntimeRecord{}, false
 	}
@@ -693,7 +696,7 @@ func daemonStatusCmd() *cobra.Command {
 				// Never read runtime records from an unsafe directory. Diagnose below
 				// reports the current home as local_unreachable.
 				if validationErr := safefileio.ValidatePrivateDir(ns.DataDir); validationErr == nil {
-					recs, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).List()
+					recs, err = daemonruntime.ListRuntimeRecords(ns.DataDir)
 				}
 			} else if !errors.Is(statErr, os.ErrNotExist) {
 				return statErr
@@ -887,7 +890,7 @@ func daemonStopCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			recs, err := (kitdaemon.RuntimeStore{Dir: ns.DataDir}).List()
+			recs, err := daemonruntime.ListRuntimeRecords(ns.DataDir)
 			if err != nil {
 				return err
 			}
@@ -965,6 +968,25 @@ func unsupportedDaemonRestartError(rec kitdaemon.RuntimeRecord) error {
 	return fmt.Errorf("daemon pid %d %s run 'kata daemon stop', then 'kata daemon start' in its original host shell or service with its original startup options%s", rec.PID, reason, note)
 }
 
+func checkRestartHome(ctx context.Context) error {
+	_, profile, err := client.InspectStorageSelection(ctx, cli.WorkspaceStartForRemote())
+	if err != nil || profile == "" {
+		return nil
+	}
+	home, err := config.KataHome()
+	if err != nil {
+		return err
+	}
+	current, err := os.Stat(home)
+	selected, profileErr := os.Stat(profile)
+	if err == nil && profileErr == nil && os.SameFile(current, selected) {
+		return nil
+	}
+	message := "no daemon is running in the current home, and the selected profile uses a different one: " + profile +
+		"; run kata daemon diagnose with the profile selected and follow its next step; restart in that home only if it reports ready: set KATA_HOME to that path and " + cli.ProfileEnvAdvice
+	return &cli.Error{Message: message, Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+}
+
 func daemonRestartCmd() *cobra.Command {
 	var (
 		listen           string
@@ -1007,6 +1029,9 @@ func daemonRestartCmd() *cobra.Command {
 			var out daemonStartOutput
 			allowDevMigration := allowDevMigrationFromEnv(false)
 			if len(running) == 0 {
+				if err := checkRestartHome(cmd.Context()); err != nil {
+					return err
+				}
 				if err := checkDaemonStartupAndMigration(cmd.Context(), listen, insecureReadonly, noAutoToken, allowDevMigration); err != nil {
 					return fmt.Errorf("restart: validate replacement: %w", err)
 				}
@@ -1299,7 +1324,7 @@ func daemonReloadCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			recs, err := (kitdaemon.RuntimeStore{Dir: ns.DataDir}).List()
+			recs, err := daemonruntime.ListRuntimeRecords(ns.DataDir)
 			if err != nil {
 				return err
 			}
@@ -1521,7 +1546,7 @@ func runDaemonProcess(
 	// A foreground launch must reject an existing daemon before opening
 	// storage: a cutover cannot replace a database still owned by its writer.
 	runtimeStore := kitdaemon.RuntimeStore{Dir: ns.DataDir}
-	records, err := runtimeStore.List()
+	records, err := daemonruntime.ListRuntimeRecords(ns.DataDir)
 	if err != nil {
 		return err
 	}
@@ -1991,7 +2016,7 @@ func runDaemonProcess(
 		slog.Warn(warning)
 	}
 	localSetup := &localEmbeddingsSetup{
-		dsn: dbPath, embeddings: dcfg.Search.Embeddings, embedder: embedder, idle: idleAdmission, bindings: store.ListFederationBindings,
+		dataDir: ns.DataDir, dsn: dbPath, embeddings: dcfg.Search.Embeddings, embedder: embedder, idle: idleAdmission, bindings: store.ListFederationBindings,
 		start: func(work func(context.Context)) bool { return workers.Go(func() { work(ctx) }) },
 	}
 	if restart != nil {
@@ -2008,10 +2033,11 @@ func runDaemonProcess(
 					if err == nil {
 						return
 					}
-					exited(fmt.Errorf("restart failed: %w: %s", err, strings.TrimSpace(output.String())))
+					exited(commandError("restart failed", err, output.Bytes()))
 				},
 			})
 		}
+		settings.dataDir = ns.DataDir
 		settings.generation = restartGeneration(rec)
 		settings.startHelper = func(exited func(err error, output string), args ...string) error {
 			var output bytes.Buffer
@@ -2208,26 +2234,37 @@ func runDaemonProcess(
 		federationIngressAddress = ingress.Addr().String()
 		bindings = append(bindings, httpd.ListenerBinding{Listener: ingress, Policy: httpd.ListenerPolicy{Kind: httpd.ListenerFederation}})
 	}
-	var runtimeFile string
-	defer func() {
-		if runtimeFile != "" {
-			_ = os.Remove(runtimeFile)
+	var runtimeFiles []string
+	removeRuntimeFiles := func() {
+		for _, path := range runtimeFiles {
+			_ = os.Remove(path)
 		}
-	}()
+	}
+	defer removeRuntimeFiles()
 	onReady := func() error {
 		return shutdown.PublishReady(ctx, func() error {
+			// Apps built before links were followed look under the typed path.
+			// This copy goes first so it exists once the main record does.
+			if dir := daemonruntime.TypedDataDir(ns.DataDir, dbPath); dir != "" {
+				path, err := writeTypedPathRecord(dir, rec, webRuntime.Metadata())
+				if err != nil {
+					daemonLog.Printf("older apps may not find this daemon: %v", err)
+				} else {
+					runtimeFiles = append(runtimeFiles, path)
+				}
+			}
 			path, err := runtimeStore.Write(rec)
 			if err != nil {
 				return err
 			}
-			runtimeFile = path
+			runtimeFiles = append(runtimeFiles, path)
 			if federationIngressAddress != "" {
 				_, _ = fmt.Fprintf(diagnostics, "federation ingress listening at %s\n", federationIngressAddress)
 			}
 			if idleController != nil {
 				idleController.Start()
 			}
-			startDaemonLivenessWatchdog(ctx, workers, runtimeEndpoint, path, diagnostics)
+			startDaemonLivenessWatchdog(ctx, workers, runtimeEndpoint, runtimeFiles, diagnostics)
 			if listen != "" {
 				_, _ = fmt.Fprintf(diagnostics, "kata daemon: listening on %s\n", rec.Endpoint().ConfigAddress())
 			}
@@ -2240,9 +2277,7 @@ func runDaemonProcess(
 	httpHandlersJoined = !errors.Is(serveErr, httpd.ErrHTTPHandlersUnjoined)
 	shutdown.HTTPHandlersDone(httpHandlersJoined)
 	shutdown.Trigger()
-	if runtimeFile != "" {
-		_ = os.Remove(runtimeFile)
-	}
+	removeRuntimeFiles()
 	if errors.Is(serveErr, httpd.ErrHTTPHandlersUnjoined) {
 		closeDependencies = false
 	}
@@ -2250,6 +2285,19 @@ func runDaemonProcess(
 		return nil
 	}
 	return serveErr
+}
+
+// writeTypedPathRecord writes rec to dir, marked as a copy and without its web
+// keys. An app that reads every runtime folder would count two records with a web address as two
+// running daemons.
+func writeTypedPathRecord(dir string, rec kitdaemon.RuntimeRecord, web map[string]string) (string, error) {
+	rec.Metadata = maps.Clone(rec.Metadata)
+	maps.DeleteFunc(rec.Metadata, func(key, _ string) bool {
+		_, ok := web[key]
+		return ok
+	})
+	rec.Metadata[daemonruntime.RuntimeTypedPathKey] = "1"
+	return (kitdaemon.RuntimeStore{Dir: dir}).Write(rec)
 }
 
 func startDueNotificationSweeper(

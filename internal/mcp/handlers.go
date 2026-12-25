@@ -14,6 +14,7 @@ import (
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"go.kenn.io/kit/textcut"
 	"golang.org/x/mod/semver"
 	"golang.org/x/sync/errgroup"
 
@@ -22,10 +23,12 @@ import (
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/brief"
 	"go.kenn.io/kata/internal/commentref"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/metadata"
+	"go.kenn.io/kata/internal/metadata/metadataclient"
+	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	"go.kenn.io/kata/internal/searchhint"
 	"go.kenn.io/kata/internal/shortid"
-	"go.kenn.io/kata/internal/similarity"
 	"go.kenn.io/kata/internal/teammate"
 	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/textsafe"
@@ -175,9 +178,10 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 			summary := h.summaryFromIssue(projects[index], hit.Issue)
 			summary.WebURL = hit.WebURL
 			ranked = append(ranked, rankedHit{rank: rank, hit: SearchHit{
-				Issue:     IssueReadSummary{IssueSummary: summary, ClosedReason: hit.Issue.ClosedReason, Successor: successorSummary(h.options.Scope.Mode(), hit.Successor)},
-				Score:     hit.Score,
-				MatchedIn: nonNilStrings(hit.MatchedIn),
+				Issue:          IssueReadSummary{IssueSummary: summary, ClosedReason: hit.Issue.ClosedReason, Successor: successorSummary(h.options.Scope.Mode(), hit.Successor)},
+				Score:          hit.Score,
+				MatchedIn:      nonNilStrings(hit.MatchedIn),
+				MatchedComment: hit.MatchedComment,
 			}})
 		}
 		if response.Degraded != nil && *response.Degraded {
@@ -437,11 +441,13 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, output *Br
 		return nil, ShowOutput{}, err
 	}
 	allowedProjects := map[string]bool{}
+	var allowedProjectIDs map[int64]struct{}
 	if h.options.Scope.Mode() != ScopeAll {
 		projects, err := h.options.Scope.Projects(ctx, h.options.Client, false)
 		if err != nil {
 			return nil, ShowOutput{}, err
 		}
+		allowedProjectIDs = projectIDSet(projects)
 		for _, p := range projects {
 			allowedProjects[p.UID] = true
 		}
@@ -515,25 +521,66 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, output *Br
 	for _, label := range response.Labels {
 		labels = append(labels, label.Label)
 	}
-	peerAllowed, err := h.linkPeerScopeResolver(ctx, output != nil)
-	if err != nil {
-		return nil, ShowOutput{}, err
+	var graphNodes map[string]generated.ReachableGraphNode
+	needGraph := len(response.Links) > 0 && h.options.Scope.Mode() != ScopeAll
+	if !needGraph && output != nil {
+		briefLinks := 0
+		for _, link := range response.Links {
+			_, kind := linkPeerAndType(response.Issue.UID, link)
+			if !brief.IncludesLinkKind(strings.ReplaceAll(kind, "_", "-")) {
+				continue
+			}
+			briefLinks++
+			if briefLinks > 1 {
+				needGraph = true
+				break
+			}
+		}
+	}
+	if needGraph {
+		depth := "1"
+		graph, graphErr := h.options.Client.ReachableIssueGraph(ctx, &generated.ReachableIssueGraphRequestOptions{
+			PathParams: &generated.ReachableIssueGraphPath{ProjectID: project.ID, Ref: response.Issue.UID},
+			Query:      &generated.ReachableIssueGraphQuery{Depth: &depth},
+		})
+		if graphErr != nil {
+			if ctx.Err() != nil {
+				return nil, ShowOutput{}, ctx.Err()
+			}
+			if h.options.Scope.Mode() != ScopeAll {
+				return nil, ShowOutput{}, errors.New("resolve scoped issue reference: daemon request failed")
+			}
+		} else {
+			graphNodes = make(map[string]generated.ReachableGraphNode, len(graph.Nodes))
+			for _, node := range graph.Nodes {
+				graphNodes[node.UID] = node
+			}
+		}
 	}
 	links := make([]LinkSummary, 0, len(response.Links))
 	for _, link := range response.Links {
 		peer, _ := linkPeerAndType(response.Issue.UID, link)
-		allowed, peerResponse, allowErr := peerAllowed(peer)
-		if allowErr != nil {
-			return nil, ShowOutput{}, allowErr
+		node, ok := graphNodes[peer.UID]
+		if h.options.Scope.Mode() != ScopeAll {
+			if !ok {
+				continue
+			}
+			if _, allowed := allowedProjectIDs[node.ProjectID]; !allowed {
+				continue
+			}
 		}
-		if allowed {
-			summary := linkSummary(response.Issue.UID, link)
-			links = append(links, summary)
-			if output != nil {
-				kind := strings.ReplaceAll(summary.Type, "_", "-")
-				if err := output.Context.AddLink(ctx, h.options.Client, kind, summary.QualifiedRef, peer.UID, peerResponse); err != nil {
-					return nil, ShowOutput{}, err
-				}
+		summary := linkSummary(response.Issue.UID, link)
+		links = append(links, summary)
+		if output != nil {
+			kind := strings.ReplaceAll(summary.Type, "_", "-")
+			var briefNode *generated.ReachableGraphNode
+			if ok {
+				briefNode = &node
+			} else if needGraph {
+				briefNode = &generated.ReachableGraphNode{Status: "unavailable"}
+			}
+			if err := output.Context.AddLink(ctx, h.options.Client, kind, summary.QualifiedRef, peer.UID, briefNode); err != nil {
+				return nil, ShowOutput{}, err
 			}
 		}
 	}
@@ -674,7 +721,7 @@ func duplicateCandidatesError(err error) error {
 			ref += " (" + c.Status + ")"
 		}
 		title := textsafe.Block(c.Title)
-		if short := similarity.RunePrefix(title, duplicateCandidateTitleRunes); short != title {
+		if short := textcut.PrefixRunes(title, duplicateCandidateTitleRunes); short != title {
 			title = short + "…"
 		}
 		parts[i] = fmt.Sprintf("%s %q", textsafe.Line(ref), title)
@@ -987,19 +1034,16 @@ func (h toolHandlers) setMetadata(ctx context.Context, _ *sdkmcp.CallToolRequest
 }
 
 func (h toolHandlers) patchMetadata(ctx context.Context, project ProjectIdentity, ref string, patch map[string]any, revision *int64) (*sdkmcp.CallToolResult, MutationOutput, error) {
-	var headers *generated.PatchIssueMetadataHeaders
+	var etag string
 	if revision != nil {
 		if *revision < 0 {
 			return nil, MutationOutput{}, errors.New("revision must not be negative")
 		}
-		ifMatch := `"rev-` + strconv.FormatInt(*revision, 10) + `"`
-		headers = &generated.PatchIssueMetadataHeaders{IfMatch: &ifMatch}
+		etag = recurrenceclient.ETag(*revision)
 	}
-	response, err := h.options.Client.PatchIssueMetadata(ctx, &generated.PatchIssueMetadataRequestOptions{
-		PathParams: &generated.PatchIssueMetadataPath{ProjectID: project.ID, Ref: ref},
-		Body:       &generated.PatchIssueMetadataBody{Actor: &h.options.Actor, Patch: patch},
-		Header:     headers,
-	})
+	opts := metadataclient.PatchOptions(project.ID, ref, patch, etag)
+	opts.Body.Actor = &h.options.Actor
+	response, err := h.options.Client.PatchIssueMetadata(ctx, opts)
 	if err != nil {
 		return nil, MutationOutput{}, err
 	}
@@ -1013,7 +1057,7 @@ func (h toolHandlers) close(ctx context.Context, _ *sdkmcp.CallToolRequest, inpu
 	}
 	reason := generated.CloseActionRequestBodyReason(input.Reason)
 	if err := reason.Validate(); err != nil || reason == generated.CloseActionRequestBodyReasonEmpty {
-		return nil, MutationOutput{}, fmt.Errorf("reason must be one of done, wontfix, duplicate, superseded, or audit-no-change")
+		return nil, MutationOutput{}, errors.New(db.InvalidClosedReasonMessage)
 	}
 	if strings.TrimSpace(input.Message) == "" {
 		return nil, MutationOutput{}, errors.New("message must not be empty")
@@ -1667,50 +1711,25 @@ func linkPeerAndType(issueUID string, link generated.LinkOut) (generated.LinkPee
 // because a concurrent rename can reuse an in-scope name. Lookups are cached
 // per predicate, so callers should build one per response.
 func (h toolHandlers) linkPeerScopeFilter(ctx context.Context) (func(generated.LinkPeer) (bool, error), error) {
-	resolve, err := h.linkPeerScopeResolver(ctx, false)
-	if err != nil {
-		return nil, err
-	}
-	return func(peer generated.LinkPeer) (bool, error) {
-		allowed, _, err := resolve(peer)
-		return allowed, err
-	}, nil
-}
-
-// linkPeerScopeResolver caches authorization and, for briefs, the peer fields needed for context.
-func (h toolHandlers) linkPeerScopeResolver(ctx context.Context, includeBrief bool) (func(generated.LinkPeer) (bool, *generated.ShowIssueByUIDResponse, error), error) {
 	if h.options.Scope.Mode() == ScopeAll {
-		return func(generated.LinkPeer) (bool, *generated.ShowIssueByUIDResponse, error) { return true, nil, nil }, nil
+		return func(generated.LinkPeer) (bool, error) { return true, nil }, nil
 	}
 	projects, err := h.options.Scope.Projects(ctx, h.options.Client, false)
 	if err != nil {
 		return nil, err
 	}
-	activeProjectIDs := make(map[int64]struct{}, len(projects))
-	for _, project := range projects {
-		activeProjectIDs[project.ID] = struct{}{}
-	}
-	type resolution struct {
-		allowed  bool
-		response *generated.ShowIssueByUIDResponse
-	}
-	resolved := make(map[string]resolution)
-	return func(peer generated.LinkPeer) (bool, *generated.ShowIssueByUIDResponse, error) {
-		if cached, ok := resolved[peer.UID]; ok {
-			return cached.allowed, cached.response, nil
+	activeProjectIDs := projectIDSet(projects)
+	resolved := make(map[string]bool)
+	return func(peer generated.LinkPeer) (bool, error) {
+		if allowed, ok := resolved[peer.UID]; ok {
+			return allowed, nil
 		}
-		var response *generated.ShowIssueByUIDResponse
-		allowed, err := h.issueUIDInScope(ctx, peer.UID, activeProjectIDs, func(full *generated.ShowIssueByUIDResponse) {
-			if includeBrief {
-				issue := full.Issue
-				response = &generated.ShowIssueByUIDResponse{Issue: generated.ShowIssueOut{Title: issue.Title, Status: issue.Status, Owner: issue.Owner, Body: issue.Body}}
-			}
-		})
+		allowed, err := h.issueUIDInScope(ctx, peer.UID, activeProjectIDs)
 		if err != nil {
-			return false, nil, err
+			return false, err
 		}
-		resolved[peer.UID] = resolution{allowed: allowed, response: response}
-		return allowed, response, nil
+		resolved[peer.UID] = allowed
+		return allowed, nil
 	}, nil
 }
 

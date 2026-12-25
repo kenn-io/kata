@@ -14,17 +14,27 @@ import (
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/metadata"
+	"go.kenn.io/kit/search/textmatch"
 	"modernc.org/sqlite"
 )
 
 var _ db.UIStore = (*Store)(nil)
 
 func init() {
-	// SQLite's built-in lower only handles ASCII. Search words are already lowercase.
-	sqlite.MustRegisterDeterministicScalarFunction("kata_contains_lower", 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+	// The full-text triggers in schema.sql call kata_fold, so every connection
+	// that writes issues, comments, or events needs it.
+	sqlite.MustRegisterDeterministicScalarFunction("kata_fold", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		text, ok := args[0].(string)
+		if !ok {
+			return nil, nil
+		}
+		return textmatch.Fold(text), nil
+	})
+	// kata_contains folds the stored text. The caller passes a folded word.
+	sqlite.MustRegisterDeterministicScalarFunction("kata_contains", 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 		text, textOK := args[0].(string)
 		word, wordOK := args[1].(string)
-		return textOK && wordOK && strings.Contains(strings.ToLower(text), word), nil
+		return textOK && wordOK && strings.Contains(textmatch.Fold(text), word), nil
 	})
 }
 
@@ -98,7 +108,7 @@ func (d *Store) ReadUISnapshot(ctx context.Context, query db.UISnapshotQuery) (d
 		}
 	}
 	if query.SelectedIssueUID != "" {
-		selected, err := readUIIssueByUID(ctx, tx, query.SelectedIssueUID, projectNames, query.AllowedIssueIDs)
+		selected, recurrenceTimezone, err := readUIIssueByUID(ctx, tx, query.SelectedIssueUID, projectNames, query.AllowedIssueIDs)
 		if err != nil {
 			if !errors.Is(err, db.ErrNotFound) {
 				return db.UISnapshotData{}, err
@@ -112,7 +122,7 @@ func (d *Store) ReadUISnapshot(ctx context.Context, query db.UISnapshotQuery) (d
 				}
 			}
 		} else {
-			if err := db.ProjectUIPlanningDates(&selected, query); err != nil {
+			if err := db.ProjectUIPlanningDates(&selected, query, scheduleDefaultTimezone(recurrenceTimezone, query.DefaultTimezone)); err != nil {
 				return db.UISnapshotData{}, fmt.Errorf(
 					"read UI selected issue %s dates: %w", selected.UID, err,
 				)
@@ -748,19 +758,17 @@ func readUIIssues(
 			args = append(args, label)
 		}
 	}
-	if words := strings.Fields(strings.ToLower(query.Text)); len(words) > 0 {
-		slices.Sort(words)
-		words = slices.Compact(words)
+	if words := db.FoldSearchWords(query.Text); len(words) > 0 {
 		encoded, _ := json.Marshal(words)
 		args = append(args, string(encoded))
 		predicate := `NOT EXISTS (
 			SELECT 1 FROM json_each(?) AS word
-			WHERE NOT kata_contains_lower(i.title, word.value)
-				AND NOT kata_contains_lower(i.body, word.value)
-				AND NOT kata_contains_lower(i.short_id, word.value)
+			WHERE NOT kata_contains(i.title, word.value)
+				AND NOT kata_contains(i.body, word.value)
+				AND NOT kata_contains(i.short_id, word.value)
 				AND NOT EXISTS (
 					SELECT 1 FROM comments c
-					WHERE c.issue_id = i.id AND kata_contains_lower(c.body, word.value)
+					WHERE c.issue_id = i.id AND kata_contains(c.body, word.value)
 				)
 		)`
 		if len(query.TextMatchIDs) > 0 {
@@ -1043,19 +1051,19 @@ func uiSQLiteRelationshipPredicates(ctx context.Context, relationships []string,
 
 func readUIIssueByUID(
 	ctx context.Context, tx *sql.Tx, issueUID string, projectNames map[int64]string, allowedIssueIDs []int64,
-) (db.UIIssue, error) {
-	statement := issueSelect + ` WHERE i.uid = ? AND i.deleted_at IS NULL AND p.deleted_at IS NULL AND p.name <> ?`
+) (db.UIIssue, string, error) {
+	statement := scheduledIssueSelect + ` WHERE i.uid = ? AND i.deleted_at IS NULL AND p.deleted_at IS NULL AND p.name <> ?`
 	statement, args := appendUIReferenceIssueScopeSQLite(statement, []any{issueUID, db.SystemProjectName}, allowedIssueIDs)
 	statement += " AND " + authorizedProjectPredicate(ctx, "p.uid", &args)
-	issue, err := scanIssue(ctx, tx.QueryRowContext(ctx, statement, args...))
+	issue, recurrenceTimezone, err := scanScheduledIssue(ctx, tx.QueryRowContext(ctx, statement, args...))
 	if err != nil {
-		return db.UIIssue{}, err
+		return db.UIIssue{}, "", err
 	}
 	labels, err := readUILabelStrings(ctx, tx, issue.ID)
 	if err != nil {
-		return db.UIIssue{}, err
+		return db.UIIssue{}, "", err
 	}
-	return makeUIIssue(issue, projectNames[issue.ProjectID], labels), nil
+	return makeUIIssue(issue, projectNames[issue.ProjectID], labels), recurrenceTimezone, nil
 }
 
 func readUISelectedState(ctx context.Context, tx *sql.Tx, issueUID string) (string, error) {
@@ -1543,9 +1551,10 @@ func readUIReferenceIssues(
 		}
 	}
 	if query.Query != "" {
-		needle := "%" + strings.ToLower(query.Query) + "%"
-		statement += ` AND (LOWER(i.title) LIKE ? OR LOWER(i.short_id) LIKE ? OR LOWER(p.name) LIKE ? OR LOWER(p.name || '#' || i.short_id) LIKE ?)`
-		args = append(args, needle, needle, needle, needle)
+		needle := textmatch.Fold(query.Query)
+		statement += ` AND (kata_contains(i.title, ?)
+			OR kata_contains(p.name || '#' || i.short_id, ?))`
+		args = append(args, needle, needle)
 	}
 	statement += ` ORDER BY p.name, i.short_id LIMIT ?`
 	args = append(args, limit)

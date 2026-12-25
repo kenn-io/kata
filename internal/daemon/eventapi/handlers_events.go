@@ -345,7 +345,7 @@ func hiddenEventRequiresScopedReset(
 	store db.Storage,
 	event db.Event,
 	allowed map[int64]struct{},
-	allowedUIDs map[string]struct{},
+	allowedUIDs map[string]int64,
 	projectUID string,
 ) (bool, error) {
 	directlyAllowed := eventIssueIDsTouchScope(event, allowed)
@@ -414,7 +414,7 @@ func eventIssueIDsTouchScope(event db.Event, allowed map[int64]struct{}) bool {
 	return false
 }
 
-func compoundLinkEventTouchesScope(payload string, allowedUIDs map[string]struct{}) bool {
+func compoundLinkEventTouchesScope(payload string, allowedUIDs map[string]int64) bool {
 	var changed struct {
 		ParentSetUID         string   `json:"parent_set_uid"`
 		ParentRemovedUID     string   `json:"parent_removed_uid"`

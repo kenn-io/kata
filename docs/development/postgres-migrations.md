@@ -777,3 +777,56 @@ pre-upgrade backup and matching older binary. SQLite upgrades
 ## Schema 70: SQLite link history
 
 Schema 70 advances the version without changing the PostgreSQL schema or data.
+
+## Schema 71: issue sync binding identity
+
+Schema 71 replaces the project-only uniqueness constraint on issue sync
+bindings with two unique indexes. The index on project and provider lets a
+project hold one binding for each provider. The index on project and source key
+stops two bindings from sharing a source key, because import mappings name a
+source by project and source key only. Existing data cannot break either index,
+because earlier schemas allowed one binding per project.
+
+Stop the daemon and back up the database. On PostgreSQL, run the forward
+migration as the schema owner before starting the matching binary. The
+migration locks the binding table while replacing the constraint and creating
+the indexes. Existing grants suffice. SQLite rebuilds the binding table in one
+transaction on first start. Older binaries cannot open schema 71. To roll back,
+restore the backup and use the matching older binary.
+
+## Schema 72: comment vectors
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Allow a stopped window
+for creating four empty `comment_vector_*` tables, their indexes and the
+generation sequence when the issue vector catalog exists. Existing issue
+vectors stay intact. Without pgvector the migration advances the version
+alone. Preparing the schema after installing pgvector creates both catalogs.
+
+Apply the [runtime role grants](../operations/postgres.md) to the new tables
+and sequence before restarting. Older binaries cannot open schema 72.
+Rollback requires the pre-upgrade backup and matching older binary.
+
+## Schema 74: search folding
+
+Board search and task pickers ignore the same
+[case and accent differences](../reference/cli.md#case-and-accents) on
+PostgreSQL and SQLite. The 73→74 migration adds the function `kata_fold(text)`,
+which removes those differences from text before it is stored or compared. The
+function requires a database with `UTF8` encoding and a PostgreSQL build with
+ICU support (PostgreSQL's default).
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Allow a stopped window
+that grows with the amount of issue and comment text. The migration stores
+folded titles, bodies, and comments in new columns and rewrites the `comments`
+table. Full-text search (`kata search`) keeps using PostgreSQL's `unaccent`
+configuration without rebuilding search vectors or the close message index.
+
+No new grants are needed unless you revoked the default `EXECUTE` privilege on
+functions. If you did, grant the runtime role `EXECUTE` on `kata_fold(text)`
+before restarting. Older binaries cannot open schema 74. Rollback requires the
+pre-upgrade backup and matching older binary.
+
+SQLite upgrades
+[in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).

@@ -10,6 +10,7 @@ import (
 	"github.com/mattn/go-runewidth"
 
 	"go.kenn.io/kata/internal/authorname"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // View renders the stacked detail view as a single scrolling document.
@@ -133,7 +134,7 @@ func (dm detailModel) documentHeader(width int, chrome viewChrome) []string {
 	return lines
 }
 
-func renderDocumentTitleStatus(width int, iss Issue) string {
+func renderDocumentTitleStatus(width int, iss tuiclient.Issue) string {
 	status := renderStatusPill(iss)
 	statusPlain := stripANSI(status)
 	statusW := runewidth.StringWidth(statusPlain)
@@ -144,7 +145,7 @@ func renderDocumentTitleStatus(width int, iss Issue) string {
 	return padLeftRightInside(title, status, width)
 }
 
-func renderStatusPill(iss Issue) string {
+func renderStatusPill(iss tuiclient.Issue) string {
 	text := "[open]"
 	style := openStyle
 	if iss.DeletedAt != nil {
@@ -157,7 +158,7 @@ func renderStatusPill(iss Issue) string {
 	return style.Render(text)
 }
 
-func renderDocumentByline(width int, iss Issue) string {
+func renderDocumentByline(width int, iss tuiclient.Issue) string {
 	parts := documentBylineParts(iss, true, true)
 	line := strings.Join(parts, " · ")
 	if line == "" {
@@ -174,7 +175,7 @@ func renderDocumentByline(width int, iss Issue) string {
 	return subtleStyle.Render(truncate(line, width))
 }
 
-func documentBylineParts(iss Issue, includeCreated, includeAuthor bool) []string {
+func documentBylineParts(iss tuiclient.Issue, includeCreated, includeAuthor bool) []string {
 	parts := []string{}
 	if includeAuthor && iss.Author != "" {
 		parts = append(parts, "authored by "+sanitizeForDisplay(authorname.Display(iss.Author)))
@@ -207,7 +208,7 @@ func formatDocumentTime(t time.Time) string {
 // without consulting the global title bar (which reads "all" in
 // that scope).
 func renderDocumentMetadata(
-	width int, iss Issue, parent *IssueRef, children []Issue, sc scope, uidFormat uidDisplayFormat,
+	width int, iss tuiclient.Issue, parent *tuiclient.IssueRef, children []tuiclient.Issue, sc scope, uidFormat uidDisplayFormat,
 ) []string {
 	rows := []string{}
 	if sc.allProjects {
@@ -222,12 +223,12 @@ func renderDocumentMetadata(
 	}
 	priorityText := metadataLabel("priority:") + " " + priorityDocumentText(iss.Priority)
 	rows = append(rows, truncate(priorityText, width))
-	if scheduled, deadline := iss.scheduledOn(), iss.deadlineOn(); scheduled != "" || deadline != "" {
+	if scheduled, deadline := iss.ScheduledOn(), iss.DeadlineOn(); scheduled != "" || deadline != "" {
 		rows = append(rows, joinMetadataRow(
 			metadataLabel("scheduled:")+" "+datesDocumentText(scheduled),
 			metadataLabel("deadline:")+" "+datesDocumentText(deadline), width)...)
 	}
-	if level, msg := iss.workAttention(); level != "" {
+	if level, msg := iss.WorkAttention(); level != "" {
 		text := level
 		if msg != "" {
 			text += " - " + msg
@@ -283,8 +284,8 @@ func formatIssueUID(uid string, format uidDisplayFormat) string {
 // preserves the parent reference text on narrow terminals where the
 // title would otherwise be lost to ellipsis.
 func joinMetadataRow(left, right string, width int) []string {
-	lw := runewidth.StringWidth(stripANSI(left))
-	rw := runewidth.StringWidth(stripANSI(right))
+	lw := ansi.StringWidth(left)
+	rw := ansi.StringWidth(right)
 	if lw+3+rw <= width {
 		return []string{left + "   " + right}
 	}
@@ -312,7 +313,7 @@ func labelsDocumentText(labels []string, available int) string {
 	return renderLabelChips(labels, available)
 }
 
-func parentDocumentText(parent *IssueRef) string {
+func parentDocumentText(parent *tuiclient.IssueRef) string {
 	if parent == nil {
 		return "none"
 	}
@@ -618,7 +619,7 @@ func scrollToReveal(scroll, row, visible, total int) int {
 	return scroll
 }
 
-func renderHierarchySummary(width int, parent *IssueRef, children []Issue) string {
+func renderHierarchySummary(width int, parent *tuiclient.IssueRef, children []tuiclient.Issue) string {
 	left := "Parent: -"
 	if parent != nil {
 		left = fmt.Sprintf("Parent: #%s %s", parent.ShortID, sanitizeForDisplay(parent.Title))
@@ -630,7 +631,7 @@ func renderHierarchySummary(width int, parent *IssueRef, children []Issue) strin
 	return padLeftRightInside(left, right, width)
 }
 
-func childrenCountSummary(children []Issue) string {
+func childrenCountSummary(children []tuiclient.Issue) string {
 	open := 0
 	for _, child := range children {
 		if child.Status == "open" {
@@ -681,7 +682,7 @@ func (dm detailModel) renderChildrenFull(width int) string {
 	return strings.Join(lines, "\n")
 }
 
-func renderChildIssueRow(child Issue, selected bool, width int) string {
+func renderChildIssueRow(child tuiclient.Issue, selected bool, width int) string {
 	const (
 		markerW = 2
 		numW    = 7

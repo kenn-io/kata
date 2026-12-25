@@ -39,6 +39,7 @@ func checkSearchCloseMessages(t *testing.T, store db.Storage, backend Backend) e
 	hits, err := store.SearchFTS(ctx, params)
 	require.NoError(t, err)
 	require.Equal(t, []int64{history.ID}, searchCandidateIDs(hits))
+	require.Len(t, hits, 1)
 	require.Equal(t, []string{"close_message"}, hits[0].MatchedIn)
 	hits, err = store.SearchFTSAny(ctx, params)
 	require.NoError(t, err)
@@ -103,6 +104,7 @@ func checkSearchCloseMessages(t *testing.T, store db.Storage, backend Backend) e
 	params.ProjectID = target.ID
 	hits, err = store.SearchFTS(ctx, params)
 	require.NoError(t, err)
+	require.Len(t, hits, 1)
 	require.Equal(t, []int64{history.ID}, searchCandidateIDs(hits))
 	require.Contains(t, hits[0].MatchedIn, "close_message")
 	hits, err = store.SearchFTS(db.WithAuthorizedProjects(ctx, []string{target.UID}), params)
@@ -130,7 +132,7 @@ func checkCloseMessageRanking(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	create := func(title string) db.Issue {
 		t.Helper()
-		i, err := createFixtureIssue(ctx, store, project.ID, title, "tester", nil)
+		i, err := CreateFixtureIssue(ctx, store, project.ID, title, "tester", nil)
 		require.NoError(t, err)
 		return i
 	}
@@ -148,6 +150,7 @@ func checkCloseMessageRanking(t *testing.T, store db.Storage) error {
 	hits, err := store.SearchFTS(ctx, params)
 	require.NoError(t, err)
 	require.Equal(t, append(searchCandidateIDs(before), history.ID), searchCandidateIDs(hits))
+	require.Len(t, hits, 3)
 	require.Positive(t, hits[1].Score)
 	require.Equal(t, before[1].Score, hits[1].Score)
 	require.Zero(t, hits[2].Score)
@@ -224,6 +227,7 @@ func checkCloseMessageWords(t *testing.T, store db.Storage) error {
 	for _, query := range []string{"bluebird suffix", "session.go", "崩溃", "closed 崩溃 session.go"} {
 		hits := search(ctx, project.ID, query)
 		require.Equal(t, []int64{closed.ID}, searchCandidateIDs(hits), query)
+		require.NotEmpty(t, hits, query)
 		require.Contains(t, hits[0].MatchedIn, "close_message", query)
 		require.Zero(t, hits[0].Score, query)
 		require.Empty(t, search(db.WithAuthorizedProjects(ctx, []string{}), project.ID, query), query)

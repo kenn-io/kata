@@ -1,10 +1,14 @@
 package tui
 
-import "testing"
+import (
+	"testing"
+
+	"go.kenn.io/kata/internal/tui/tuiclient"
+)
 
 func TestVisibleRowsAcrossNavigationAndEdits(t *testing.T) {
 	a, b := testIssue("a"), testIssue("b")
-	lm := listModel{}.applyFetched(initialFetchMsg{issues: []Issue{a, b}})
+	lm := listModel{}.applyFetched(initialFetchMsg{issues: []tuiclient.Issue{a, b}})
 	rows := lm.visibleRows()
 	lm.cursor++
 	if &lm.visibleRows()[0] != &rows[0] {
@@ -28,9 +32,9 @@ func TestVisibleRowsAcrossNavigationAndEdits(t *testing.T) {
 
 func TestVisibleRowsReflectRefetchedTitle(t *testing.T) {
 	issue := testIssue("a")
-	lm := listModel{}.applyFetched(initialFetchMsg{issues: []Issue{issue}})
+	lm := listModel{}.applyFetched(initialFetchMsg{issues: []tuiclient.Issue{issue}})
 	issue.Title = "Updated title"
-	lm = lm.applyFetched(refetchedMsg{issues: []Issue{issue}})
+	lm = lm.applyFetched(refetchedMsg{issues: []tuiclient.Issue{issue}})
 	if got := lm.visibleRows()[0].issue.Title; got != issue.Title {
 		t.Fatalf("title after refetch = %q, want %q", got, issue.Title)
 	}
@@ -41,7 +45,7 @@ func TestVisibleRowsFollowExpansionSortAndView(t *testing.T) {
 	first := testIssue("bbb2", withParent("aaa1"))
 	urgent := testIssue("ccc3", withParent("aaa1"))
 	urgent.Priority = new(int64(0))
-	lm := listModel{}.applyFetched(initialFetchMsg{issues: []Issue{parent, first, urgent}})
+	lm := listModel{}.applyFetched(initialFetchMsg{issues: []tuiclient.Issue{parent, first, urgent}})
 	assertQueueShortIDs(t, lm.visibleRows(), []string{"aaa1"})
 
 	lm = lm.setExpanded(true)

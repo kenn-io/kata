@@ -872,10 +872,10 @@ func checkIssueRevisionFederationParity(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 
 	seed := func(issueUID, title string, clock int64) {
-		fields := issueDocumentFields(issueUID, "remote")
+		fields := IssueDocumentFields(issueUID, "remote")
 		fields["title"] = title
 		fields["updated_at"] = "2026-05-23T12:10:00.000Z"
-		ev := newRemoteEvent(t, project, &issueUID, "issue.snapshot", "remote", origin, clock, marshalIssueDocument(t, fields))
+		ev := NewRemoteEvent(t, project, &issueUID, "issue.snapshot", "remote", origin, clock, MarshalIssueDocument(t, fields))
 		inserted, insErr := store.InsertRemoteEvent(ctx, project.ID, ev)
 		require.NoError(t, insErr)
 		require.True(t, inserted)
@@ -891,7 +891,7 @@ func checkIssueRevisionFederationParity(t *testing.T, store db.Storage) error {
 
 	// Remote label with an older updated_at (so issues.updated_at stays unchanged)
 	// must still advance A's revision on materialization.
-	labelEv := newRemoteEvent(t, project, &uidA, "issue.labeled", "remote", origin, 102,
+	labelEv := NewRemoteEvent(t, project, &uidA, "issue.labeled", "remote", origin, 102,
 		jsontext.Value(`{"issue_uid":"`+uidA+`","label":"review-ready","updated_at":"2026-05-23T12:05:00.000Z"}`))
 	inserted, err := store.InsertRemoteEvent(ctx, project.ID, labelEv)
 	require.NoError(t, err)
@@ -912,7 +912,7 @@ func checkIssueRevisionFederationParity(t *testing.T, store db.Storage) error {
 	require.Equal(t, a1.Revision, a1Repeat.Revision)
 
 	// Remote link A -> B must advance BOTH A and B revisions on materialization.
-	linkEv := newRemoteEvent(t, project, &uidA, "issue.linked", "remote", origin, 103,
+	linkEv := NewRemoteEvent(t, project, &uidA, "issue.linked", "remote", origin, 103,
 		jsontext.Value(`{"type":"blocks","from_uid":"`+uidA+`","to_uid":"`+uidB+`","updated_at":"2026-05-23T12:15:00.000Z"}`))
 	inserted, err = store.InsertRemoteEvent(ctx, project.ID, linkEv)
 	require.NoError(t, err)
@@ -938,12 +938,12 @@ func checkIssueRevisionFederationParity(t *testing.T, store db.Storage) error {
 	// Unlinking and re-creating the same link with a new author in one batch
 	// updates the existing link row in place and must still advance both
 	// endpoints so a stale If-Match on the peer fails.
-	unlinkReplaceEv := newRemoteEvent(t, project, &uidA, "issue.unlinked", "remote-2", origin, 104,
+	unlinkReplaceEv := NewRemoteEvent(t, project, &uidA, "issue.unlinked", "remote-2", origin, 104,
 		jsontext.Value(`{"type":"blocks","from_uid":"`+uidA+`","to_uid":"`+uidB+`","link_from_uid":"`+uidA+`","link_to_uid":"`+uidB+`","updated_at":"2026-05-23T12:16:00.000Z"}`))
 	inserted, err = store.InsertRemoteEvent(ctx, project.ID, unlinkReplaceEv)
 	require.NoError(t, err)
 	require.True(t, inserted)
-	relinkEv := newRemoteEvent(t, project, &uidA, "issue.linked", "remote-2", origin, 105,
+	relinkEv := NewRemoteEvent(t, project, &uidA, "issue.linked", "remote-2", origin, 105,
 		jsontext.Value(`{"type":"blocks","from_uid":"`+uidA+`","to_uid":"`+uidB+`","updated_at":"2026-05-23T12:17:00.000Z"}`))
 	inserted, err = store.InsertRemoteEvent(ctx, project.ID, relinkEv)
 	require.NoError(t, err)
@@ -975,7 +975,7 @@ func checkIssueRevisionFederationParity(t *testing.T, store db.Storage) error {
 	// explicit UTC offset) must not rewrite the link or bump endpoint revisions
 	// on either full materialization or incremental ingest.
 	snapWithLink := func(clock int64, linkCreatedAt string) db.RemoteEvent {
-		fields := issueDocumentFields(uidA, "remote")
+		fields := IssueDocumentFields(uidA, "remote")
 		fields["title"] = "issue-a"
 		fields["updated_at"] = "2026-05-23T12:17:00.000Z"
 		fields["labels"] = []string{"review-ready"}
@@ -983,7 +983,7 @@ func checkIssueRevisionFederationParity(t *testing.T, store db.Storage) error {
 			"type": "blocks", "to_issue_uid": uidB,
 			"author": "remote-2", "created_at": linkCreatedAt,
 		}}
-		return newRemoteEvent(t, project, &uidA, "issue.snapshot", "remote", origin, clock, marshalIssueDocument(t, fields))
+		return NewRemoteEvent(t, project, &uidA, "issue.snapshot", "remote", origin, clock, MarshalIssueDocument(t, fields))
 	}
 	inserted, err = store.InsertRemoteEvent(ctx, project.ID, snapWithLink(106, "2026-05-23T12:15:00.120Z"))
 	require.NoError(t, err)
@@ -1033,7 +1033,7 @@ func checkIssueRevisionFederationParity(t *testing.T, store db.Storage) error {
 	require.Equal(t, bLinkDated.Revision+1, bLinkReDated.Revision, "different link created_at instant must advance peer revision")
 
 	// Remote unlink with older updated_at must still advance both endpoints.
-	unlinkEv := newRemoteEvent(t, project, &uidA, "issue.unlinked", "remote", origin, 111,
+	unlinkEv := NewRemoteEvent(t, project, &uidA, "issue.unlinked", "remote", origin, 111,
 		jsontext.Value(`{"type":"blocks","from_uid":"`+uidA+`","to_uid":"`+uidB+`","link_from_uid":"`+uidA+`","link_to_uid":"`+uidB+`","updated_at":"2026-05-23T12:12:00.000Z"}`))
 	inserted, err = store.InsertRemoteEvent(ctx, project.ID, unlinkEv)
 	require.NoError(t, err)
@@ -1060,14 +1060,14 @@ func checkIssueRevisionFederationParity(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	uidC, err := uid.New()
 	require.NoError(t, err)
-	peerFields := issueDocumentFields(uidC, "remote")
+	peerFields := IssueDocumentFields(uidC, "remote")
 	peerFields["title"] = "peer-issue-c"
 	peerFields["updated_at"] = "2026-05-23T12:10:00.000Z"
-	peerSnap := newRemoteEvent(t, peerProject, &uidC, "issue.snapshot", "remote", origin, 112, marshalIssueDocument(t, peerFields))
+	peerSnap := NewRemoteEvent(t, peerProject, &uidC, "issue.snapshot", "remote", origin, 112, MarshalIssueDocument(t, peerFields))
 	inserted, err = store.InsertRemoteEvent(ctx, peerProject.ID, peerSnap)
 	require.NoError(t, err)
 	require.True(t, inserted)
-	crossLinkEv := newRemoteEvent(t, project, &uidA, "issue.linked", "remote", origin, 113,
+	crossLinkEv := NewRemoteEvent(t, project, &uidA, "issue.linked", "remote", origin, 113,
 		jsontext.Value(`{"type":"blocks","from_uid":"`+uidA+`","to_uid":"`+uidC+`","updated_at":"2026-05-23T12:18:00.000Z"}`))
 	inserted, err = store.InsertRemoteEvent(ctx, project.ID, crossLinkEv)
 	require.NoError(t, err)

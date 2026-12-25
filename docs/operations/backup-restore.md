@@ -1,7 +1,7 @@
 ---
 title: Backup and restore
 description: Back up, restore, and move Kata data safely with JSONL export and import workflows.
-last_edited: 2026-12-22
+last_edited: 2026-12-24
 ---
 
 # Backup and restore
@@ -67,7 +67,9 @@ indexes and the empty MCP Events subscriptions table inside the existing
 database in one transaction. The step to 51 also drops the payload-derived
 issue history index, and the step to 59 rebuilds `cron_runs`, copying its rows, without
 the status constraint and adds an index for skipped runs. The step to 69
-scans the event log once to index historical close messages. Stop older
+scans the event log once to index historical close messages. The step to 74
+rebuilds the full-text indexes for issues, comments, and close messages, so it
+takes longer on large databases. Stop older
 daemons before upgrading. Leave space for the new indexes, their WAL pages, and
 temporary sort files. These upgrades keep no `kata.db.bak.*` backup. If a
 transaction is interrupted or fails, the old schema version stays intact and
@@ -116,9 +118,9 @@ files and reports both errors so you can recover the original source. A
 current-schema source with unexpected temp files also needs inspection;
 standalone cutover does not guess which side of an interrupted swap to use.
 
-Never delete or move the original database's own WAL or SHM files by hand,
-because they may contain committed data. Cutover checkpoints the source WAL before
-export and again before swapping files. If a checkpoint is busy or source WAL
+During an upgrade, never delete or move the original database's own WAL or SHM
+files by hand, because they may contain committed data. Cutover checkpoints the
+source WAL before export and again before swapping files. If a checkpoint is busy or source WAL
 or SHM sidecars remain after closing its connection, cutover refuses
 replacement; stop all other database users and retry. Both the upgraded
 database and its rollback backup therefore include committed source WAL state,
@@ -240,12 +242,75 @@ against volume loss.
 
 ## Restore
 
-To restore into a fresh SQLite database file, run:
+To return a SQLite database to a full backup, replace its contents while the
+daemon is stopped. This discards everything that isn't in the backup. For a
+single-project export, [merge it](#merge-a-single-project-snapshot) instead;
+merging can add a project that's missing from the database but can't roll back
+one that's already there.
+
+First, make sure the commands act on the database you want to replace:
+
+- **Default database:** the commands below replace `kata.db` in the current
+  `KATA_HOME`, or in `~/.kata` when it is unset.
+- **Another database:** if `KATA_DSN`, `KATA_DB`, or `[storage].dsn` is set,
+  change `--target` to the path of the
+  [database it selects](../reference/configuration.md#database-selection).
+- **Local daemon profile:** the commands ignore the
+  [profile](local-daemon-profiles.md) that a workspace selects. To restore a
+  profile's database, open a new terminal, clear the overrides, and select its
+  home. Close that terminal after the restore. In Bash/Zsh, run
+  `unset KATA_DSN KATA_DB` and
+  `export KATA_HOME=/absolute/profile-home`. In PowerShell, run
+  `Remove-Item Env:KATA_DSN, Env:KATA_DB -ErrorAction SilentlyContinue` and
+  `$env:KATA_HOME = "C:/absolute/profile-home"`. If the profile's `config.toml`
+  sets `[storage].dsn`, change `--target` as above.
+
+On a new machine or home, the restored database needs the keys it was backed up
+with. A daemon that has already run there may have created its own, and those
+won't work. With the daemon stopped:
+
+1. Run `kata daemon diagnose --json`. Check that `home` is the home you're
+   restoring into, and note `storage_id`. If `home` is missing or different,
+   another daemon is selected. Clear `KATA_SERVER`, remove `active_daemon` from
+   that home's `config.toml` for now, and run the command again from a folder
+   whose workspace doesn't select a server or profile.
+2. In `<KATA_HOME>/runtime/<storage-id>/`, move any existing
+   `federation-root.key` and `mcp-events.key` to another folder. Create the
+   storage folder if it doesn't exist.
+3. Copy the keys there from their [separate backup](#full-backup) and run
+   `chmod 600` on them.
+
+If systemd starts the daemon through
+[socket activation](socket-activation.md#restart-stop-and-upgrade),
+`kata daemon stop` refuses. Stop its socket and service with `systemctl`, run
+only the `kata import` command below, and then start the socket again.
+
+In Bash/Zsh, run:
 
 ```sh
-kata import --input backups/kata-20260531.jsonl --target ~/.kata/restored.db
+kata daemon stop &&
+  kata import --force --input backups/kata-20260531.jsonl --target "${KATA_HOME:-$HOME/.kata}/kata.db" &&
+  kata daemon start
 ```
 
+In PowerShell, run:
+
+```powershell
+$kataHome = if ($env:KATA_HOME) { $env:KATA_HOME } else { "$HOME/.kata" }
+kata daemon stop
+if ($LASTEXITCODE -eq 0) { kata import --force --input backups/kata-20260531.jsonl --target "$kataHome/kata.db" }
+if ($LASTEXITCODE -eq 0) { kata daemon start }
+```
+
+If the import fails because the database is damaged (for example,
+`file is not a database`), move `kata.db`, `kata.db-wal`, and `kata.db-shm` (whichever
+exist) together into another folder, then run the commands again. If you
+changed `--target`, move that file and its `-wal` and `-shm` files instead. If
+the database path is a symlink, leave the link, move the file it points to and
+that file's `-wal` and `-shm` files, and set `--target` to that file's original
+path, because import can't create a database through a link.
+
+To restore into a separate copy, omit `--force` and choose a new path.
 Import checks for a running daemon in the current `KATA_HOME` before it
 checks `--target`. If the source daemon needs to stay up, use a separate
 idle home and a fresh SQLite path:
@@ -256,8 +321,13 @@ KATA_HOME="$HOME/.kata-restore" kata import --input backups/kata-20260531.jsonl 
 
 Do not use another home to replace a database that is in use.
 The target must not exist unless you pass `--force`. To switch to the restored
-database, stop the daemon, point `KATA_DSN` or `KATA_DB` at the restored file
-or move it into `KATA_HOME` as `kata.db`, and then restart.
+database, stop the daemon, set `[storage].dsn` in `<KATA_HOME>/config.toml` to
+the restored file's absolute path, and remove any `KATA_DSN` or `KATA_DB`
+setting (they override it). The storage ID changes with the path, so copy any
+`federation-root.key` and `mcp-events.key` from the old `runtime/<storage-id>/`
+to the new one (create it if needed). To get the new ID, run
+`kata daemon diagnose --json` and check `home` first, as in step 1 of the key
+instructions above. Then start the daemon.
 
 Without `--merge`, `kata import` replaces the target contents with the input
 snapshot instead of adding records to an existing database.
@@ -265,7 +335,7 @@ snapshot instead of adding records to an existing database.
 For SQLite, `--force` replaces an existing current-schema database in one
 transaction while keeping its file identity. It refuses an existing target with
 an older or unknown schema version without upgrading or modifying it; restore
-to a fresh path with the command above, or explicitly upgrade the existing
+into a separate copy as described above, or explicitly upgrade the existing
 target separately before retrying. Orphan `-wal` or `-shm` files also cause a
 refusal, so recover or remove that file set explicitly or choose a fresh
 destination. A destination that appears after import starts is never

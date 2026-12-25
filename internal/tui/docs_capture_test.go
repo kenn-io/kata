@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 func TestCaptureDocsScreenshotsAgainstLiveDaemons(t *testing.T) {
@@ -27,18 +28,18 @@ func TestCaptureDocsScreenshotsAgainstLiveDaemons(t *testing.T) {
 		Token:         hubAuthValue,
 	}, clientpkg.Opts{})
 	require.NoError(t, err)
-	hubClient := NewClient(hubEnv.URL, hubHTTP)
+	hubClient := tuiclient.NewClient(hubEnv.URL, hubHTTP)
 	_, err = hubClient.EnsureProject(ctx, "demo-hub-project", "demo-operator")
 	require.NoError(t, err)
 
 	spokeEnv := testenv.New(t)
-	spokeClient := NewClient(spokeEnv.URL, spokeEnv.HTTP)
+	spokeClient := tuiclient.NewClient(spokeEnv.URL, spokeEnv.HTTP)
 	spokeProject, err := spokeClient.EnsureProject(ctx, "demo-spoke-project", "demo-operator")
 	require.NoError(t, err)
 
 	ownerOp := "demo-operator"
 	ownerRev := "demo-reviewer"
-	parentResp, err := spokeClient.CreateIssue(ctx, spokeProject.ID, CreateIssueBody{
+	parentResp, err := spokeClient.CreateIssue(ctx, spokeProject.ID, tuiclient.CreateIssueBody{
 		Title:  "ship federation TUI enrollment",
 		Actor:  "demo-operator",
 		Owner:  &ownerOp,
@@ -48,15 +49,15 @@ func TestCaptureDocsScreenshotsAgainstLiveDaemons(t *testing.T) {
 	parent := parentResp.Issue
 	require.NotNil(t, parent)
 
-	_, err = spokeClient.CreateIssue(ctx, spokeProject.ID, CreateIssueBody{
+	_, err = spokeClient.CreateIssue(ctx, spokeProject.ID, tuiclient.CreateIssueBody{
 		Title:  "show selected spoke project everywhere",
 		Actor:  "demo-operator",
 		Owner:  &ownerOp,
 		Labels: []string{"tui"},
-		Links:  []CreateInitialLinkBody{{Type: "parent", ToRef: parent.UID}},
+		Links:  []tuiclient.CreateInitialLinkBody{{Type: "parent", ToRef: parent.UID}},
 	})
 	require.NoError(t, err)
-	_, err = spokeClient.CreateIssue(ctx, spokeProject.ID, CreateIssueBody{
+	_, err = spokeClient.CreateIssue(ctx, spokeProject.ID, tuiclient.CreateIssueBody{
 		Title:  "review remote daemon catalog config",
 		Actor:  "demo-operator",
 		Owner:  &ownerRev,
@@ -180,20 +181,20 @@ allow_insecure = true
 func TestCaptureDocsScreenshotsFailsClearlyWhenHubMissing(t *testing.T) {
 	ctx := t.Context()
 	spokeEnv := testenv.New(t)
-	spokeClient := NewClient(spokeEnv.URL, spokeEnv.HTTP)
+	spokeClient := tuiclient.NewClient(spokeEnv.URL, spokeEnv.HTTP)
 	spokeProject, err := spokeClient.EnsureProject(ctx, "demo-spoke-project", "demo-operator")
 	require.NoError(t, err)
-	parentResp, err := spokeClient.CreateIssue(ctx, spokeProject.ID, CreateIssueBody{
+	parentResp, err := spokeClient.CreateIssue(ctx, spokeProject.ID, tuiclient.CreateIssueBody{
 		Title: "parent issue",
 		Actor: "demo-operator",
 	})
 	require.NoError(t, err)
 	parent := parentResp.Issue
 	require.NotNil(t, parent)
-	_, err = spokeClient.CreateIssue(ctx, spokeProject.ID, CreateIssueBody{
+	_, err = spokeClient.CreateIssue(ctx, spokeProject.ID, tuiclient.CreateIssueBody{
 		Title: "child issue",
 		Actor: "demo-operator",
-		Links: []CreateInitialLinkBody{{Type: "parent", ToRef: parent.UID}},
+		Links: []tuiclient.CreateInitialLinkBody{{Type: "parent", ToRef: parent.UID}},
 	})
 	require.NoError(t, err)
 

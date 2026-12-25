@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // undoBacklogLookupTimeout bounds the optional backlog lookup so a slow read
@@ -31,9 +32,17 @@ func undoBacklogLookupBudget(ctx context.Context) time.Duration {
 	return max(budget, 0)
 }
 
+// undoStatusConflict refuses to undo a close or reopen whose issue has since
+// taken another status or close reason.
+const undoStatusConflict = "issue status changed since the action"
+
+// errUndoStatusMoved reports that a write changed nothing because the issue had
+// already taken another status or close reason.
+var errUndoStatusMoved = errors.New(undoStatusConflict)
+
 type undoOutcome struct {
 	attempt       *undoAttempt
-	resp          *MutationResp
+	resp          *tuiclient.MutationResp
 	ref           string
 	changed       bool
 	already       bool
@@ -48,7 +57,7 @@ type undoOutcome struct {
 // delivers several children.
 type undoOptions struct {
 	evidenceRequired bool
-	evidence         *CloseInput
+	evidence         *tuiclient.CloseInput
 	checkBacklog     bool
 }
 
@@ -78,7 +87,7 @@ func (c *undoClient) undo(ctx context.Context, entry undoEntry, opts undoOptions
 		out.resp, out.err = c.RestoreIssue(ctx, entry.projectID, entry.uid, entry.actor)
 		return c.finishUndo(ctx, entry, out)
 	}
-	detail, err := c.readIssue(ctx, entry.projectID, entry.uid)
+	detail, err := c.ReadIssue(ctx, entry.projectID, entry.uid)
 	if err != nil {
 		out.err = err
 		return out
@@ -104,7 +113,7 @@ func (c *undoClient) undo(ctx context.Context, entry undoEntry, opts undoOptions
 			return out
 		}
 		if !sameStatus(current, &entry.after) {
-			out.conflict = "issue status changed since the action"
+			out.conflict = undoStatusConflict
 			return out
 		}
 		if current.Revision != entry.revision {
@@ -141,11 +150,11 @@ func (c *undoClient) undo(ctx context.Context, entry undoEntry, opts undoOptions
 				return out
 			}
 			out.resp, out.err = closer.CloseWithEvidence(
-				suppressIssueActionTelemetry(ctx), entry.projectID, entry.uid, *evidence,
+				tuiclient.SuppressIssueActionTelemetry(ctx), entry.projectID, entry.uid, *evidence,
 			)
 		} else {
 			out.resp, out.err = c.KataAPI.Close(
-				suppressIssueActionTelemetry(ctx), entry.projectID, entry.uid, entry.actor,
+				tuiclient.SuppressIssueActionTelemetry(ctx), entry.projectID, entry.uid, entry.actor,
 			)
 		}
 	case "owner.assign":
@@ -218,7 +227,7 @@ func (c *undoClient) undo(ctx context.Context, entry undoEntry, opts undoOptions
 			out.err = errors.New("connected client cannot edit dates")
 			return out
 		}
-		restore := DatesInput{Actor: entry.actor, IfMatchRevision: entry.revision, Set: map[string]*string{}}
+		restore := tuiclient.DatesInput{Actor: entry.actor, IfMatchRevision: entry.revision, Set: map[string]*string{}}
 		for _, key := range keys {
 			if value := issueDate(&entry.before, key); value != "" {
 				restore.Set[key] = &value
@@ -281,7 +290,7 @@ func (c *undoClient) undo(ctx context.Context, entry undoEntry, opts undoOptions
 		}
 		if entry.priorParent != "" {
 			out.resp, out.err = c.KataAPI.AddLink(ctx, entry.projectID, entry.uid,
-				LinkBody{Type: "parent", ToRef: entry.priorParent, Replace: true, IfMatchRevision: entry.revision}, entry.actor)
+				tuiclient.LinkBody{Type: "parent", ToRef: entry.priorParent, Replace: true, IfMatchRevision: entry.revision}, entry.actor)
 			if isRevisionConflict(out.err) {
 				out.err = nil
 				out.conflict = "issue changed since the action"
@@ -300,7 +309,7 @@ func (c *undoClient) undo(ctx context.Context, entry undoEntry, opts undoOptions
 			break
 		}
 		remover, ok := c.KataAPI.(interface {
-			RemoveLink(context.Context, int64, string, int64, string) (*MutationResp, error)
+			RemoveLink(context.Context, int64, string, int64, string) (*tuiclient.MutationResp, error)
 		})
 		if !ok {
 			out.err = errors.New("connected client cannot remove links")
@@ -331,15 +340,25 @@ func (c *undoClient) finishUndo(ctx context.Context, entry undoEntry, out undoOu
 			return out
 		}
 		out.already, out.err = c.restoredAfterNoop(ctx, entry)
-		if out.err == nil && !out.already {
-			out.err = errors.New("undo returned no change; issue still needs correction")
-		}
+		return settleUndoNoop(out)
+	}
+	return out
+}
+
+// settleUndoNoop judges a write that changed nothing from the readback, giving a
+// status that moved during the write the same conflict as one found before it.
+func settleUndoNoop(out undoOutcome) undoOutcome {
+	switch {
+	case errors.Is(out.err, errUndoStatusMoved):
+		out.conflict, out.err = undoStatusConflict, nil
+	case out.err == nil && !out.already:
+		out.err = errors.New("undo returned no change; issue still needs correction")
 	}
 	return out
 }
 
 func (c *undoClient) restoredAfterNoop(ctx context.Context, entry undoEntry) (bool, error) {
-	detail, err := c.readIssue(ctx, entry.projectID, entry.uid)
+	detail, err := c.ReadIssue(ctx, entry.projectID, entry.uid)
 	if err != nil {
 		return false, err
 	}
@@ -349,7 +368,7 @@ func (c *undoClient) restoredAfterNoop(ctx context.Context, entry undoEntry) (bo
 	current := detail.Issue
 	switch entry.kind {
 	case "close", "reopen":
-		return sameStatus(current, &entry.before), nil
+		return sameStatus(current, &entry.before), undoStatusMoved(current, entry)
 	case "owner.assign":
 		return equalStringPtr(current.Owner, entry.before.Owner), nil
 	case "priority.set":
@@ -377,11 +396,19 @@ func (c *undoClient) restoredAfterNoop(ctx context.Context, entry undoEntry) (bo
 	return false, fmt.Errorf("unsupported undo action %q", entry.kind)
 }
 
+// undoStatusMoved reports a status that is neither side of the undone action.
+func undoStatusMoved(current *tuiclient.Issue, entry undoEntry) error {
+	if sameStatus(current, &entry.before) || sameStatus(current, &entry.after) {
+		return nil
+	}
+	return errUndoStatusMoved
+}
+
 func ambiguousWriteError(err error) bool {
-	if _, ok := errors.AsType[*mutationPreflightError](err); ok {
+	if _, ok := errors.AsType[*tuiclient.MutationPreflightError](err); ok {
 		return false
 	}
-	var apiErr *APIError
+	var apiErr *tuiclient.APIError
 	if errors.As(err, &apiErr) && apiErr.Status >= 400 && apiErr.Status < 500 {
 		return false
 	}
@@ -391,7 +418,7 @@ func ambiguousWriteError(err error) bool {
 // isLinkTargetGone reports a link refused because its target was deleted or
 // its project archived.
 func isLinkTargetGone(err error) bool {
-	apiErr, ok := errors.AsType[*APIError](err)
+	apiErr, ok := errors.AsType[*tuiclient.APIError](err)
 	// A mounted daemon answers a missing target with the generic not_found.
 	return ok && (apiErr.Code == "issue_not_found" || apiErr.Code == "not_found" || apiErr.Code == "link_target_archived")
 }
@@ -399,29 +426,29 @@ func isLinkTargetGone(err error) bool {
 // isParentCycle reports a parent link refused because the target is now a
 // descendant. The daemon codes it only as a validation error.
 func isParentCycle(err error) bool {
-	apiErr, ok := errors.AsType[*APIError](err)
+	apiErr, ok := errors.AsType[*tuiclient.APIError](err)
 	return ok && apiErr.Code == "validation" && strings.Contains(apiErr.Message, "would create a parent cycle")
 }
 
 var dateKeys = []string{api.MetadataKeyScheduledOn, api.MetadataKeyDeadlineOn}
 
-func issueDate(i *Issue, key string) string {
+func issueDate(i *tuiclient.Issue, key string) string {
 	if key == api.MetadataKeyScheduledOn {
-		return i.scheduledOn()
+		return i.ScheduledOn()
 	}
-	return i.deadlineOn()
+	return i.DeadlineOn()
 }
 
 // changedDateKeys lists the planning-date keys whose stored value differs
 // between two reads of an issue.
-func changedDateKeys(before, after *Issue) []string {
+func changedDateKeys(before, after *tuiclient.Issue) []string {
 	return slices.DeleteFunc(slices.Clone(dateKeys), func(key string) bool {
 		return issueDate(before, key) == issueDate(after, key)
 	})
 }
 
 // sameDates reports whether a and b hold the same stored value under every key.
-func sameDates(a, b *Issue, keys []string) bool {
+func sameDates(a, b *tuiclient.Issue, keys []string) bool {
 	return len(keys) > 0 && !slices.ContainsFunc(keys, func(key string) bool {
 		return issueDate(a, key) != issueDate(b, key)
 	})
@@ -441,18 +468,18 @@ func equalInt64Ptr(a, b *int64) bool {
 	return *a == *b
 }
 
-func sameLinkEndpoints(a, b *LinkEntry) bool {
+func sameLinkEndpoints(a, b *tuiclient.LinkEntry) bool {
 	return a != nil && b != nil && a.Type == b.Type && a.From.UID == b.From.UID && a.To.UID == b.To.UID
 }
 
-func parentUID(parent *IssueRef) string {
+func parentUID(parent *tuiclient.IssueRef) string {
 	if parent == nil {
 		return ""
 	}
 	return parent.UID
 }
 
-func sameStatus(a, b *Issue) bool {
+func sameStatus(a, b *tuiclient.Issue) bool {
 	if a == nil || b == nil || a.Status != b.Status {
 		return false
 	}

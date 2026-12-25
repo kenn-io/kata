@@ -1,6 +1,7 @@
 package daemoncmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/v2"
 	"errors"
@@ -227,12 +228,25 @@ func withoutFlags(args, overrides []string) []string {
 func validateDaemonReplacement(ctx context.Context, executable string, flags []string) error {
 	ctx, cancel := context.WithTimeout(ctx, daemonReplacementCheckTimeout)
 	defer cancel()
-	command := exec.CommandContext(ctx, executable, daemonArgs(append(flags, "--check-startup")...)...) //nolint:gosec // selected installed executable with daemon-owned arguments
-	consolewindow.Hide(command)
-	if output, err := command.CombinedOutput(); err != nil {
-		return fmt.Errorf("check replacement startup: %w: %s", err, output)
+	if output, err := runReplacementCheck(ctx, executable, daemonArgs(append(flags, "--check-startup")...)); err != nil {
+		return commandError("check replacement startup", err, output)
 	}
 	return nil
+}
+
+// commandError is why a command failed, with what it printed, if anything.
+func commandError(action string, err error, output []byte) error {
+	if output = bytes.TrimSpace(output); len(output) == 0 {
+		return fmt.Errorf("%s: %w", action, err)
+	}
+	return fmt.Errorf("%s: %w: %s", action, err, output)
+}
+
+// runReplacementCheck is a variable so that a test can take the time of a slow start.
+var runReplacementCheck = func(ctx context.Context, executable string, args []string) ([]byte, error) {
+	command := exec.CommandContext(ctx, executable, args...) //nolint:gosec // selected installed executable with daemon-owned arguments
+	consolewindow.Hide(command)
+	return command.CombinedOutput()
 }
 
 type restartRequest struct {
@@ -302,6 +316,23 @@ func reportRestartFailure(reply string, err error) error {
 	return err
 }
 
+// webRestartFailure is what the web UI shows when a restart it asked for fails:
+// the daemon's own error from report, without earlier output or a following
+// hint, and the log to read.
+func webRestartFailure(dataDir string, report error) string {
+	lines := strings.Split(strings.TrimSpace(report.Error()), "\n")
+	for len(lines) > 1 && strings.HasPrefix(lines[len(lines)-1], "hint: ") {
+		lines = lines[:len(lines)-1]
+	}
+	reason := strings.TrimPrefix(lines[len(lines)-1], "kata: ")
+	if at := strings.LastIndex(reason, ": kata: "); at >= 0 {
+		reason = reason[at+len(": kata: "):]
+	}
+	// A restart helper has already named the log.
+	reason = strings.ReplaceAll(reason, "; inspect "+filepath.Join(dataDir, "daemon.log"), "")
+	return client.WithDaemonLog(errors.New(reason), dataDir, -1).Error()
+}
+
 // restartGeneration identifies one daemon process start; Unix keeps the PID
 // across in-place restarts.
 func restartGeneration(rec kitdaemon.RuntimeRecord) string {
@@ -349,7 +380,7 @@ func lockLiveDaemons(ctx context.Context, ns *daemonruntime.Namespace, stderr io
 	if err != nil {
 		return nil, nil, err
 	}
-	records, err := store.List()
+	records, err := daemonruntime.ListRuntimeRecords(ns.DataDir)
 	if err != nil {
 		release()
 		return nil, nil, err

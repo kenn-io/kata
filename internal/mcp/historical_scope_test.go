@@ -26,7 +26,7 @@ type mcpMoveBeforeWriteStore struct {
 	client      *kataclient.Client
 	beforeWrite func()
 	afterRead   func()
-	// requests records "METHOD path" for each daemon request.
+	// requests records "METHOD request-uri" for each daemon request.
 	requestsMu sync.Mutex
 	requests   []string
 	// healthAPIVersion, when set, replaces the API version /api/v1/health reports.
@@ -70,7 +70,7 @@ func mcpFixedScopeFixture(t *testing.T) (*sqlitestore.Store, *mcpMoveBeforeWrite
 	handler := server.Handler()
 	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		wrapped.requestsMu.Lock()
-		wrapped.requests = append(wrapped.requests, r.Method+" "+r.URL.Path)
+		wrapped.requests = append(wrapped.requests, r.Method+" "+r.URL.RequestURI())
 		version := wrapped.healthAPIVersion
 		wrapped.requestsMu.Unlock()
 		if version == "" || r.URL.Path != "/api/v1/health" {

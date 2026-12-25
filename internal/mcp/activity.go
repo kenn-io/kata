@@ -17,10 +17,12 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/mod/semver"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/uid"
+	"go.kenn.io/kata/internal/wait"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -140,6 +142,7 @@ type WaitInput struct {
 
 // WaitState reports one observed issue state.
 type WaitState struct {
+	wait.Change
 	Ref          string `json:"ref"`
 	Status       string `json:"status"`
 	Matched      bool   `json:"matched"`
@@ -160,6 +163,8 @@ type AuditClosesInput struct {
 	Since      string `json:"since,omitempty"`
 	Until      string `json:"until,omitempty"`
 	Actor      string `json:"actor,omitempty" jsonschema:"Exact actor_filter from a close audit row"`
+	Issue      string `json:"issue,omitempty" jsonschema:"Issue ref in the selected project or project#ref"`
+	Session    string `json:"session,omitempty" jsonschema:"Exact session_id from the close transcript"`
 	Parent     string `json:"parent,omitempty"`
 	Reason     string `json:"reason,omitempty"`
 	NoEvidence bool   `json:"no_evidence,omitzero"`
@@ -600,7 +605,18 @@ func (h toolHandlers) destructiveTarget(ctx context.Context, rawRef, confirm, ve
 }
 
 func (h toolHandlers) auditCloses(ctx context.Context, _ *sdkmcp.CallToolRequest, input AuditClosesInput) (*sdkmcp.CallToolResult, AuditClosesOutput, error) {
-	project, err := h.createTarget(ctx, input.Project)
+	if input.Issue != "" || input.Session != "" {
+		if err := h.requireDaemonAPI(ctx, api.AuditClosesFiltersAPIVersion, "audit closes by issue or session"); err != nil {
+			return nil, AuditClosesOutput{}, err
+		}
+	}
+	var project ProjectIdentity
+	var err error
+	if input.Issue != "" && strings.TrimSpace(input.Project) == "" {
+		project, input.Issue, err = h.options.Scope.IssueTarget(ctx, h.options.Client, input.Issue, false)
+	} else {
+		project, err = h.createTarget(ctx, input.Project)
+	}
 	if err != nil {
 		return nil, AuditClosesOutput{}, err
 	}
@@ -617,6 +633,7 @@ func (h toolHandlers) auditCloses(ctx context.Context, _ *sdkmcp.CallToolRequest
 	response, err := h.options.Client.AuditCloses(ctx, &generated.AuditClosesRequestOptions{Query: &generated.AuditClosesQuery{
 		ProjectID: project.ID, Since: optionalString(input.Since), Until: optionalString(input.Until),
 		Actor: optionalString(input.Actor), Parent: optionalString(input.Parent), Reason: optionalString(input.Reason),
+		Issue: nonEmptyString(input.Issue), Session: nonEmptyString(input.Session),
 		NoEvidence: optionalTrue(input.NoEvidence),
 	}})
 	if err != nil {
@@ -762,7 +779,7 @@ func (h toolHandlers) redactAuditParentsOutsideScope(ctx context.Context, _ Proj
 			uid := *rows[index].ParentUID
 			allowed, seen := resolved[uid]
 			if !seen {
-				allowed, err = h.issueUIDInScope(ctx, uid, inScopeIDs, nil)
+				allowed, err = h.issueUIDInScope(ctx, uid, inScopeIDs)
 				if err != nil {
 					return nil, err
 				}
@@ -788,7 +805,7 @@ func (h toolHandlers) redactAuditParentsOutsideScope(ctx context.Context, _ Proj
 // issueUIDInScope reports whether an issue UID currently resolves inside the
 // startup scope. A transient daemon failure fails closed with a redacted
 // error; a purged UID simply does not resolve.
-func (h toolHandlers) issueUIDInScope(ctx context.Context, uid string, allowedProjects map[int64]struct{}, onAllowed func(*generated.ShowIssueByUIDResponse)) (bool, error) {
+func (h toolHandlers) issueUIDInScope(ctx context.Context, uid string, allowedProjects map[int64]struct{}) (bool, error) {
 	response, err := h.options.Client.ShowIssueByUID(ctx, &generated.ShowIssueByUIDRequestOptions{
 		PathParams: &generated.ShowIssueByUIDPath{UID: uid},
 	})
@@ -802,9 +819,6 @@ func (h toolHandlers) issueUIDInScope(ctx context.Context, uid string, allowedPr
 		return false, errors.New("resolve scoped issue reference: daemon request failed")
 	}
 	_, ok := allowedProjects[response.Issue.ProjectID]
-	if ok && onAllowed != nil {
-		onAllowed(response)
-	}
 	return ok, nil
 }
 

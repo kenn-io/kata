@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-22
+last_edited: 2026-12-24
 ---
 
 # Web UI
@@ -53,6 +53,11 @@ Show, list, ready, and search results also include browser links when the
 daemon serves a web UI. CLI JSON exposes `web_url`, and MCP includes the link
 in issue summaries. Daemons without a browser UI omit it.
 
+A hidden tab pauses live updates, so its title can be out of date until you show
+it again. Over plain HTTP (HTTP/1.1), browsers commonly allow six connections per
+address, and each visible Kata window holds one. In Chromium, with six windows
+visible, a seventh can't load until you hide or close one.
+
 Release binaries contain the browser assets. A binary installed with
 `go install` does not, because that path skips the browser build; use a
 [release or `make install`](../get-started/install.md) when you need `kata ui`.
@@ -87,7 +92,7 @@ The sidebar lists **Inbox**, **Needs attention**, **Scheduled**, **Delegated**, 
   panel clears once the workspace has a task. A direct local session links a
   repository with **Add repository**, which opens the folder picker; other
   local pages show `kata init` to run in the repository's folder.
-  Choose **Bring in GitHub issues** and enter `owner/repo` to import open issues and keep them in sync. Kata uses a GitHub credential available to the daemon.
+  Choose **Bring in GitHub issues** and enter `owner/repo` to import open issues and keep them in sync. Kata uses a GitHub credential available to the daemon. If GitHub sync fails, the selected project's header shows **GitHub sync failed** until a sync succeeds; choose it to see the error and when the last successful sync ran.
   This is separate from `kata inbox`,
   which reads
   [attention requests](../reference/cli.md#teammate-requests) for an actor or
@@ -164,10 +169,8 @@ and whether an issue opens beside or below the list. Collection, scope, filter,
 and selected-issue state stays in the URL, so you can bookmark the current view.
 
 Search lists tasks that have every word you type in the title, description,
-short ID, or comments, in any order and in capital or small letters. You may
-need to type a Greek word ending in sigma in the same case as the task's text.
-On PostgreSQL, ignoring case for non-English letters needs a database with a
-UTF-8 locale.
+short ID, or comments, in any order. It ignores
+[letter case and most accents](../reference/cli.md#case-and-accents).
 
 With **Search by meaning** on, when the words you type in this computer's
 browser match no task, the search box lists tasks that match what you describe,
@@ -175,10 +178,11 @@ up to 20 from each project on this computer. Typing there widens the list to all
 projects (the All open view).
 
 Each task appears on one compact line with its title, project, due date,
-updated time, priority, owner, and labels. The short ID appears on hover with a
-copy button; focus a row and press `C` to copy it. Select **Due** to sort by
-deadline, and drag a column edge to adjust and save its width. Parent and child
-issues can be expanded inline.
+updated time, priority, owner, and labels. With a mouse, the short ID appears on
+hover with a copy button; on a touch screen, open the task to see its ID. Focus a
+row and press `C` to copy it. Select **Due** to sort by deadline, and drag a
+column edge to adjust and save its width. Parent and child issues can be expanded
+inline.
 In Today and Scheduled, select **Date** to sort each group by deadline.
 
 The optional **Blocked by** column is off by default. Turn it on in **Display**
@@ -190,10 +194,13 @@ left out, and the column hides at narrow list widths.
 
 At narrow window widths the task list stays primary: at 760px and below the menu button opens the sidebar
 in a drawer, and filter controls wrap to fit the list pane, including
-side-by-side detail layouts. On wider windows, drag the sidebar edge to resize
-it between 180px and 600px, or use the collapse button beside **New task** to
-fold it into a thin strip. Kata saves the width and collapsed state with your
-other browser preferences.
+side-by-side detail layouts. When a task list is 440px wide or less, on a phone
+or in a narrow side pane, it shows each task's project as its color without the
+name, hides the ID and owner columns, and keeps the other columns at fixed
+widths, so the title takes the remaining space.
+On wider windows, drag the sidebar edge to resize it between 180px and 600px, or
+use the collapse button beside **New task** to fold it into a thin strip. Kata
+saves the width and collapsed state with your other browser preferences.
 
 ## Work on a board
 
@@ -316,6 +323,11 @@ linked issue references open the referenced issue. The panel also supports:
   blocking, blocked-by, and related links;
 - completing, reopening, and moving issues; and
 - making an issue repeat. A repeated task shows its rule in **Repeats**.
+
+If an issue's **Scheduled** or **Due** date has a time, the panel shows it
+after the day, such as **Dec 28, 09:00 America/New_York**. Picking another day
+keeps that time and any named timezone. Clearing the field removes the date,
+time, and timezone.
 
 The project header lists its repeating tasks. Open the count to edit a rule or
 select **Stop repeating**. Tasks the rule already created stay in the project.
@@ -469,7 +481,7 @@ A shared-token server signs everyone in with one token and can't create per-pers
 
 After the switch, agents, command lines, and browsers using the shared token can still read and manage tokens, but can't change tasks. MCP clients need their own token too. Servers already joined through [federation](../operations/federation.md) keep syncing. To join a new one with the shared token, name a hub account that has its own token with `kata federation enroll --actor`, or use a [project relay](project-relays.md). A per-person token can't create or revoke tokens, so sign in with the shared token to do either.
 
-Before it restarts, Kata checks that it can start with the new setting. If that check fails, Kata refuses the switch, tries to restore the old setting, and the server log has the reason. The restarted server can still fail after the check, for example when its database is unreachable. Kata may then leave `require_token_identity = true` in `config.toml`, so the next start uses per-person tokens. If Kata hasn't come back after two minutes, check the server log. Fix the cause and start the server, or set `require_token_identity = false` first to stay on the shared token.
+Before it restarts, Kata checks that it can start with the new setting. If that check fails, Kata refuses the switch, tries to restore the old setting, and shows the reason, with the path of the server log if there is one. The restarted server can still fail after the check, for example when its database is unreachable. Kata may then leave `require_token_identity = true` in `config.toml`, so the next start uses per-person tokens. If Kata hasn't come back after two minutes, check the server log. Fix the cause and start the server, or set `require_token_identity = false` first to stay on the shared token.
 
 If other servers share the same `config.toml`, only the one you're on restarts. The others switch the next time they restart.
 

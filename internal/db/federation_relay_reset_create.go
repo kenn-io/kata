@@ -52,7 +52,7 @@ func (o RelayOmittedIssueClocks) Add(event Event) {
 // its newest saved value.
 func RelayCaptureIssueClock(ctx context.Context, tx Transaction, projectID int64, issue Issue, omitted RelayOmittedIssueClocks) (EventHLCTimestamp, error) {
 	var clock EventHLCTimestamp
-	err := tx.QueryRowContext(ctx, `SELECT hlc_physical_ms, hlc_counter FROM events WHERE project_id=$1 AND issue_uid=$2 ORDER BY hlc_physical_ms, hlc_counter LIMIT 1`, projectID, issue.UID).Scan(&clock.PhysicalMS, &clock.Counter)
+	err := tx.QueryRowContext(ctx, `SELECT hlc_physical_ms, hlc_counter FROM events WHERE project_id=$1 AND issue_uid=$2 AND NOT (type='issue.closed' AND hlc_physical_ms<$3) ORDER BY hlc_physical_ms, hlc_counter LIMIT 1`, projectID, issue.UID, ImportedCloseClockLimit).Scan(&clock.PhysicalMS, &clock.Counter)
 	if errors.Is(err, sql.ErrNoRows) {
 		return EventHLCTimestamp{PhysicalMS: issue.UpdatedAt.UnixMilli()}, nil
 	}

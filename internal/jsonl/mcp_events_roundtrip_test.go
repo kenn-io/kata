@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/mcpevent"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
@@ -232,7 +233,7 @@ func withInjectedMCPEvents(t *testing.T, projectExport []byte) []byte {
 	require.Contains(t, lines[0], "export_version")
 	check, err := json.Marshal(map[string]any{"kind": "meta", "data": map[string]string{"key": db.MetaKeyMCPEventsKeyCheck, "value": "injected-check"}})
 	require.NoError(t, err)
-	injected := db.MCPEventSubscriptionExportOf(mcpEventsRows()[1])
+	injected := mcpevent.SubscriptionExportOf(mcpEventsRows()[1])
 	injected.ID = "sub_injected"
 	data, err := json.Marshal(injected)
 	require.NoError(t, err)
@@ -295,7 +296,7 @@ func TestMCPEventsFullRestoreClearsTheScanPosition(t *testing.T) {
 			})
 			tx, err := beginner.BeginTx(t.Context(), nil)
 			require.NoError(t, err)
-			require.NoError(t, db.RecordMCPEventsRematch(t.Context(), tx, []string{event.UID}))
+			require.NoError(t, mcpevent.RecordMCPEventsRematch(t.Context(), tx, []string{event.UID}))
 			require.NoError(t, tx.Commit())
 
 			require.NoError(t, jsonl.Import(t.Context(), bytes.NewReader(backup), destination))
