@@ -13,11 +13,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
-
-	"go.kenn.io/kata/internal/config"
-
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/gitlabsync"
@@ -183,9 +181,11 @@ func TestGitLabSyncStatusReadsAfterLongNonEnglishError(t *testing.T) {
 	resp, raw := daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "gitlab", "enable"),
 		map[string]any{"config": map[string]any{"host": u.Host, "project_path": "example-group/example-project"}})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
-	// "once" reports the same error, so it needs a response too.
-	daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "gitlab", "once"), map[string]any{})
-
-	status := daemontest.GetBody(t, server, issueSyncEndpoint(p.ID, "gitlab", "status"))
-	assert.Contains(t, status, `アクセス権限が`)
+	resp, raw = daemontest.PostJSON(t, server, issueSyncEndpoint(p.ID, "gitlab", "once"), map[string]any{})
+	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
+	assert.Contains(t, string(raw), "アクセス権限…")
+	var out issueSyncResponseBody
+	decodeJSON(t, []byte(daemontest.GetBody(t, server, issueSyncEndpoint(p.ID, "gitlab", "status"))), &out)
+	assert.Contains(t, out.Status.LastError, "HTTP 403")
+	assert.True(t, strings.HasSuffix(out.Status.LastError, "アクセス権限…"), out.Status.LastError)
 }
