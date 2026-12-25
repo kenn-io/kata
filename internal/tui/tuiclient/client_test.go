@@ -155,6 +155,34 @@ func TestClient_ListIssues_SendsLimit(t *testing.T) {
 	}
 }
 
+func TestClient_ListIssues_SendsOmitBody(t *testing.T) {
+	var gotQueries []string
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		gotQueries = append(gotQueries, r.URL.Path+"?"+r.URL.RawQuery)
+		respondJSON(t, w, map[string]any{
+			"issues": []map[string]any{
+				{"short_id": "aaa1", "title": "a", "status": "open"},
+			},
+		})
+	})
+
+	issues, err := c.ListIssues(t.Context(), 7, ListFilter{})
+	require.NoError(t, err)
+	require.Len(t, issues, 1)
+	assert.True(t, issues[0].BodyOmitted)
+
+	allIssues, err := c.ListAllIssues(t.Context(), ListFilter{})
+	require.NoError(t, err)
+	require.Len(t, allIssues, 1)
+	assert.True(t, allIssues[0].BodyOmitted)
+
+	require.Len(t, gotQueries, 2)
+	assert.Contains(t, gotQueries[0], "/api/v1/projects/7/issues?")
+	assert.Contains(t, gotQueries[0], "omit_body=true")
+	assert.Contains(t, gotQueries[1], "/api/v1/issues?")
+	assert.Contains(t, gotQueries[1], "omit_body=true")
+}
+
 func TestClient_LocalUnixTransportFailureRetriesWithRefreshedClient(t *testing.T) {
 	oldRefresh := RefreshLocalHTTPClient
 	t.Cleanup(func() { RefreshLocalHTTPClient = oldRefresh })

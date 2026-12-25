@@ -247,6 +247,48 @@ func TestListIssues_CompactRowsCarryOnlyFilteredMetadata(t *testing.T) {
 	}
 }
 
+// omit_body=true drops only the body on both list routes, keeping all metadata
+// intact. Without omit_body the rows are unchanged.
+func TestListIssues_OmitBodyKeepsMetadata(t *testing.T) {
+	env := testenv.New(t)
+	projectID := daemontest.MakeProject(t, env, "github.com/test/a", "a")
+	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, daemontest.ProjectPath(projectID)+"/issues", map[string]any{
+		"actor": "tester", "title": "omit body one", "body": "a long body",
+		"metadata": map[string]jsontext.Value{
+			"work.attention": jsontext.Value(`"stuck"`),
+			"scheduled_on":   jsontext.Value(`"2026-12-25"`),
+			"other.key":      jsontext.Value(`{"large":"value"}`),
+		},
+	}, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	type row struct {
+		Body     string                    `json:"body"`
+		Metadata map[string]jsontext.Value `json:"metadata"`
+	}
+	wantMeta := map[string]jsontext.Value{
+		"work.attention": jsontext.Value(`"stuck"`),
+		"scheduled_on":   jsontext.Value(`"2026-12-25"`),
+		"other.key":      jsontext.Value(`{"large":"value"}`),
+	}
+	for _, path := range []string{daemontest.ProjectPath(projectID) + "/issues?sort=created&", "/api/v1/issues?"} {
+		var omitted, full struct {
+			Issues []row `json:"issues"`
+		}
+		resp = daemontest.EnvDoJSON(t, env, http.MethodGet, path+"omit_body=true", nil, &omitted)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		require.Len(t, omitted.Issues, 1, path)
+		assert.Empty(t, omitted.Issues[0].Body, path)
+		assert.Equal(t, wantMeta, omitted.Issues[0].Metadata, path)
+
+		resp = daemontest.EnvDoJSON(t, env, http.MethodGet, path, nil, &full)
+		require.Equal(t, http.StatusOK, resp.StatusCode)
+		require.Len(t, full.Issues, 1, path)
+		assert.Equal(t, "a long body", full.Issues[0].Body, path)
+		assert.Equal(t, wantMeta, full.Issues[0].Metadata, path)
+	}
+}
+
 // A compact row too large to send whole keeps only its identity and status,
 // so a page of compact rows stays small and its cursor still moves on.
 func TestListIssues_CompactOversizedRowKeepsOnlyIdentity(t *testing.T) {

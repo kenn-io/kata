@@ -78,6 +78,46 @@ func TestDetailCompactSheet_UsesDenseRhythmAndNoDecorativeRules(t *testing.T) {
 	assertMaxGap(t, got, "Click the login button twice.", "Activity", 3)
 }
 
+func TestDetailRenderBodyFull_OmittedStates(t *testing.T) {
+	useNoColor(t)
+	cases := []struct {
+		name  string
+		issue tuiclient.Issue
+		err   error
+		want  string
+	}{
+		{
+			name:  "waiting for full task",
+			issue: tuiclient.Issue{ShortID: "42aa", BodyOmitted: true},
+			want:  "(loading…)",
+		},
+		{
+			name:  "task read failed",
+			issue: tuiclient.Issue{ShortID: "42aa", BodyOmitted: true},
+			err:   errStub("context deadline exceeded"),
+			want:  "(description not loaded)",
+		},
+		{
+			name:  "older daemon already sent body",
+			issue: tuiclient.Issue{ShortID: "42aa", BodyOmitted: true, Body: "already here"},
+			want:  "already here",
+		},
+		{
+			name:  "loaded empty description",
+			issue: tuiclient.Issue{ShortID: "42aa"},
+			want:  "(no description)",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			iss := tc.issue
+			dm := detailModel{issue: &iss, err: tc.err}
+			got := stripANSI(dm.renderBodyFull(80))
+			assert.Contains(t, got, tc.want)
+		})
+	}
+}
+
 // TestDetailCompactSheet_AdaptiveSurfaces locks down the redesigned
 // surface choices: only the markdown code block keeps a subtle
 // background in color modes; the metadata band and section header

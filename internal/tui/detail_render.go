@@ -649,6 +649,12 @@ func childrenCountSummary(children []tuiclient.Issue) string {
 // section windowing that used to live here was removed when the body /
 // children / activity sections were merged into one scrollable column.
 func (dm detailModel) renderBodyFull(width int) string {
+	if dm.issue.BodyOmitted && dm.issue.Body == "" {
+		if dm.err != nil {
+			return statusStyle.Render("(description not loaded)")
+		}
+		return statusStyle.Render("(loading…)")
+	}
 	wrapped := renderMarkdownLines(dm.issue.Body, width)
 	if len(wrapped) == 0 {
 		return statusStyle.Render("(no description)")

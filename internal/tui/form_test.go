@@ -230,6 +230,43 @@ func TestDetail_FormKeys_NoIssue_NoOp(t *testing.T) {
 	}
 }
 
+func TestDetail_EditBodyIgnoredWhileBodyOmitted(t *testing.T) {
+	m := formFixture()
+	m.view = viewDetail
+	m.detail.gen = 1
+	m.detail.issue = &tuiclient.Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", BodyOmitted: true}
+
+	// During initial load or split-pane debounce (reads nil, BodyOmitted true): e is ignored.
+	out, _ := m.Update(runeKey('e'))
+	nm := out.(Model)
+	if nm.input.kind != inputNone {
+		t.Fatalf("e opened body editor while body omitted: %v", nm.input.kind)
+	}
+
+	// After a failed detail read (err set, BodyOmitted still true): e is still ignored.
+	m.detail.err = errStub("context deadline exceeded")
+	out, _ = m.Update(runeKey('e'))
+	nm = out.(Model)
+	if nm.input.kind != inputNone {
+		t.Fatalf("e opened body editor after failed detail read: %v", nm.input.kind)
+	}
+
+	// Once the full issue arrives, BodyOmitted clears and e opens with its description.
+	out, _ = m.Update(detailFetchedMsg{
+		gen:   1,
+		issue: &tuiclient.Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Body: "real description"},
+	})
+	nm = out.(Model)
+	out, _ = nm.Update(runeKey('e'))
+	nm = out.(Model)
+	if nm.input.kind != inputBodyEditForm {
+		t.Fatalf("e did not open body editor after full issue arrived: %v", nm.input.kind)
+	}
+	if got := nm.input.activeField().value(); got != "real description" {
+		t.Fatalf("body editor value = %q, want %q", got, "real description")
+	}
+}
+
 // TestRouteFormMutation_Success_ClosesFormAndDispatchesToDetail: a
 // successful form-side mutationDoneMsg closes the form (input clears)
 // and re-classifies as origin=detail so the existing detail

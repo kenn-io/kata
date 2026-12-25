@@ -523,6 +523,7 @@ func TestRecurrenceHistoricalRefUsesCurrentProject(t *testing.T) {
 // past an address that never answers, including through the undo wrapper the
 // model holds; the local daemon keeps the 5 s budget.
 func TestRequestTimeoutForFollowsTarget(t *testing.T) {
+	t.Setenv(clientpkg.HTTPTimeoutEnvVar, "")
 	remote := tuiclient.NewClient("https://daemon.example", nil)
 	local := tuiclient.NewClient("http://kata.invalid", nil)
 	assert.Equal(t, 11*time.Second, tuiclient.RequestTimeoutFor(remote))
@@ -530,6 +531,34 @@ func TestRequestTimeoutForFollowsTarget(t *testing.T) {
 	assert.Equal(t, 5*time.Second, tuiclient.RequestTimeoutFor(local))
 	assert.Equal(t, 5*time.Second, tuiclient.RequestTimeoutFor(newUndoClient(local)))
 	assert.Equal(t, 5*time.Second, tuiclient.RequestTimeoutFor(struct{}{}))
+}
+
+func TestRequestTimeoutForHonorsKATAHTTPTimeout(t *testing.T) {
+	remote := tuiclient.NewClient("https://daemon.example", nil)
+	local := tuiclient.NewClient("http://kata.invalid", nil)
+
+	t.Run("longer timeout applies everywhere", func(t *testing.T) {
+		t.Setenv(clientpkg.HTTPTimeoutEnvVar, "30s")
+		assert.Equal(t, 30*time.Second, tuiclient.RequestTimeoutFor(local))
+		assert.Equal(t, 30*time.Second, tuiclient.RequestTimeoutFor(newUndoClient(local)))
+		assert.Equal(t, 30*time.Second, tuiclient.RequestTimeoutFor(remote))
+		assert.Equal(t, 30*time.Second, tuiclient.RequestTimeoutFor(newUndoClient(remote)))
+		assert.Equal(t, 30*time.Second, tuiclient.RequestTimeoutFor(struct{}{}))
+	})
+
+	t.Run("short timeout keeps 11s remote floor", func(t *testing.T) {
+		t.Setenv(clientpkg.HTTPTimeoutEnvVar, "1s")
+		assert.Equal(t, time.Second, tuiclient.RequestTimeoutFor(local))
+		assert.Equal(t, time.Second, tuiclient.RequestTimeoutFor(newUndoClient(local)))
+		assert.Equal(t, 11*time.Second, tuiclient.RequestTimeoutFor(remote))
+		assert.Equal(t, 11*time.Second, tuiclient.RequestTimeoutFor(newUndoClient(remote)))
+	})
+
+	t.Run("invalid value falls back to default", func(t *testing.T) {
+		t.Setenv(clientpkg.HTTPTimeoutEnvVar, "not-a-duration")
+		assert.Equal(t, tuiclient.DefaultHTTPTimeout, tuiclient.RequestTimeoutFor(local))
+		assert.Equal(t, 11*time.Second, tuiclient.RequestTimeoutFor(remote))
+	})
 }
 
 // A timed claim on a spoke waits for the daemon's hub forward, which can take

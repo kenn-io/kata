@@ -80,22 +80,30 @@ func NewClient(base string, hc *http.Client) *Client {
 	}
 }
 
+// HTTPTimeout returns the per-request timeout configured by KATA_HTTP_TIMEOUT,
+// falling back to DefaultHTTPTimeout when unset or invalid.
+func HTTPTimeout() time.Duration {
+	timeout, _ := clientpkg.ParseHTTPTimeout(os.Getenv(clientpkg.HTTPTimeoutEnvVar), DefaultHTTPTimeout)
+	return timeout
+}
+
 // RequestTimeout is the budget for one request to this daemon.
 func (c *Client) RequestTimeout() time.Duration {
+	timeout := HTTPTimeout()
 	if c == nil {
-		return DefaultHTTPTimeout
+		return timeout
 	}
-	return httpurl.TimeoutFor(c.BaseURL, DefaultHTTPTimeout)
+	return httpurl.TimeoutFor(c.BaseURL, timeout)
 }
 
 // RequestTimeoutFor is the budget for one request through api. A daemon on
 // another host gets the remote minimum so a dial can move past an address that
-// never answers; the local daemon keeps DefaultHTTPTimeout.
+// never answers; the local daemon keeps HTTPTimeout.
 func RequestTimeoutFor(api any) time.Duration {
 	if c, ok := api.(interface{ RequestTimeout() time.Duration }); ok {
 		return c.RequestTimeout()
 	}
-	return DefaultHTTPTimeout
+	return HTTPTimeout()
 }
 
 // RequestContext bounds one request through api. Bubble Tea commands own their
@@ -161,7 +169,7 @@ var RefreshLocalHTTPClient = func(ctx context.Context) (*http.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return clientpkg.NewHTTPClient(ctx, endpoint, clientpkg.Opts{Timeout: DefaultHTTPTimeout})
+	return clientpkg.NewHTTPClient(ctx, endpoint, clientpkg.Opts{Timeout: HTTPTimeout()})
 }
 
 func defaultTUIClientLogPath() (string, error) {
@@ -275,7 +283,7 @@ func (c *Client) listIssuesAt(ctx context.Context, projectID *int64, f ListFilte
 	if err != nil {
 		return nil, err
 	}
-	params := &generated.ListIssuesQuery{}
+	params := &generated.ListIssuesQuery{OmitBody: new(true)}
 	if f.Status != "" {
 		params.Status = new(generated.ListIssuesQueryStatus(f.Status))
 	}
@@ -294,7 +302,7 @@ func (c *Client) listIssuesAt(ctx context.Context, projectID *int64, f ListFilte
 		}
 		err = decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &resp)
 	} else {
-		query := &generated.ListAllIssuesQuery{Limit: params.Limit}
+		query := &generated.ListAllIssuesQuery{Limit: params.Limit, OmitBody: new(true)}
 		if f.Status != "" {
 			query.Status = new(generated.ListAllIssuesQueryStatus(f.Status))
 		}
@@ -303,6 +311,11 @@ func (c *Client) listIssuesAt(ctx context.Context, projectID *int64, f ListFilte
 			return nil, callErr
 		}
 		err = decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &resp)
+	}
+	if err == nil {
+		for i := range resp.Issues {
+			resp.Issues[i].BodyOmitted = true
+		}
 	}
 	return resp.Issues, err
 }
