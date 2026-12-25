@@ -320,6 +320,8 @@ func MovedClose(t *testing.T, source db.Storage, h Helpers) error {
 	restatements, err := source.EventsAfter(ctx, db.EventsAfterParams{Types: []string{db.RepeatedImportEventType}, Limit: 100})
 	require.NoError(t, err)
 	require.Len(t, restatements, 1)
+	_, _, err = db.ValidateRemoteEventContentHash(db.RemoteEventFromStored(restatements[0]))
+	require.NoError(t, err)
 	h.Push(t, source, project)
 	messages, err = source.EffectiveCloseMessages(ctx, project.ID, []string{issue.UID})
 	require.NoError(t, err)
