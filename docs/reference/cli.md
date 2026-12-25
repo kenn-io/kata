@@ -1576,6 +1576,11 @@ kata close <ref> --done --message <text> \
 
 `kata close` removes the issue's `needs-review` label; reopening does not restore it.
 
+Closing an issue that's already closed succeeds, but saves neither the message nor
+the evidence, and `kata close` says so. Use `kata comment` to keep the message.
+With `--idempotency-key`, it fails with a conflict instead, unless it's an exact
+retry of the close that closed the issue.
+
 You can repeat `--commit`, `--pr`, `--test`, `--reviewed`, `--file`, or `--evidence` to
 record more than one item, for example when a fix landed in two pull requests.
 

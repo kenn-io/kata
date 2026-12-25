@@ -30,6 +30,8 @@ type undoTestAPI struct {
 	reopenCalls   int
 	reopenAfter   *Issue
 	reopenErr     error
+	closeAfter    *Issue
+	evidenceCalls int
 	bodyErr       error
 	links         []LinkEntry
 	removedLinkID int64
@@ -127,6 +129,10 @@ func (f *undoTestAPI) EditBody(_ context.Context, _ int64, _, body, _ string, _ 
 }
 
 func (f *undoTestAPI) CloseWithEvidence(_ context.Context, _ int64, _ string, _ CloseInput) (*MutationResp, error) {
+	f.evidenceCalls++
+	if f.closeAfter != nil {
+		f.issue = *f.closeAfter
+	}
 	return f.completeResponse(f.closeResp), nil
 }
 
@@ -858,7 +864,7 @@ func TestModelUndoEvidenceConflictSkipsEntry(t *testing.T) {
 	m, cmd := m.dispatchUndoEvidenceClose(CloseInput{Reason: "done", Message: "Completed work"})
 	updated, _ := m.Update(cmd())
 	m = updated.(Model)
-	require.Equal(t, inputNone, m.input.kind)
+	require.Equal(t, closeRepeatedMessage, m.input.err)
 	require.Len(t, m.undoHistory.entries, 1)
 	require.Equal(t, "priority.set", m.undoHistory.entries[0].kind)
 	require.Contains(t, m.toast.text, "skipped")

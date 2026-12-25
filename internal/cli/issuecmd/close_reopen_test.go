@@ -83,6 +83,15 @@ func fakeClosed(t *testing.T, evidence ...api.Evidence) api.MutationResponse {
 	return fakeMutationWith(t, issue, map[string]any{"evidence": evidence})
 }
 
+// fakeRepeatClosed is the daemon's answer to closing a closed issue: no change
+// and no event.
+func fakeRepeatClosed(t *testing.T) api.MutationResponse {
+	t.Helper()
+	repeat := fakeClosed(t)
+	repeat.Body.Changed, repeat.Body.Event = false, nil
+	return repeat
+}
+
 // sentClose returns the body of the only close request.
 func sentClose(t *testing.T, d *clitest.FakeDaemon) api.CloseActionRequestBody {
 	t.Helper()
@@ -223,6 +232,48 @@ func TestCloseDryRun(t *testing.T) {
 	}
 }
 
+func TestCloseOfAClosedIssueSaysNothingWasSaved(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{
+			"message and evidence",
+			[]string{"--teammate", "rex", "close", "abc4", "--done", "-m", closeMessage, "--test", "true"},
+			"the message and evidence from this command were not saved. Unless an earlier close saved the message, add it with `" +
+				printedCommand("kata comment --body '<message>' --as worker --teammate rex -- abc4",
+					"& 'kata' 'comment' '--body' '<message>' '--as' 'worker' '--teammate' 'rex' '--' 'abc4'") + "`\n",
+		},
+		{
+			"message only",
+			[]string{"close", "abc4", "--wontfix", "-m", closeMessage},
+			"the message from this command was not saved. Unless an earlier close saved the message, add it with `" +
+				printedCommand("kata comment --body '<message>' --as worker -- abc4",
+					"& 'kata' 'comment' '--body' '<message>' '--as' 'worker' '--' 'abc4'") + "`\n",
+		},
+		{"evidence only", []string{"close", "abc4", "--wontfix", "--evidence", "commit:abc1234"}, "the evidence from this command was not saved\n"},
+		{"neither", []string{"close", "abc4", "--wontfix"}, "this command did not close it\n"},
+		{
+			"comment",
+			[]string{"close", "abc4", "--wontfix", "--comment", "a note"},
+			"this command did not close it\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			respondComment(t, d, fakeIssuePath("abc4", "/comments"), closePath)
+			d.Respond("POST "+closePath, fakeRepeatClosed(t))
+
+			stdout, stderr, err := d.Run(append([]string{"--as", "worker"}, tc.args...)...)
+
+			require.NoError(t, err)
+			assert.Equal(t, "example-project#abc4 test issue [closed]\n", stdout)
+			assert.Equal(t, "Hint: abc4 was already closed, so "+tc.want, stderr)
+		})
+	}
+}
+
 func TestClosePrintsARefusal(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
@@ -273,6 +324,10 @@ func TestCloseRetrySendsItsHeadersAndPrintsTheReceipt(t *testing.T) {
 	assert.False(t, got.Body.Changed)
 	assert.True(t, got.Body.Reused)
 	assert.Equal(t, receipt.Body.OriginalEvent, got.Body.OriginalEvent)
+
+	_, stderr, err := d.Run(args...)
+	require.NoError(t, err)
+	assert.NotContains(t, stderr, "already closed")
 
 	assert.Equal(t, "OK close example-project#abc4 reused=true changed=false\nIssue: example-project#abc4 \"test issue\"\nStatus: closed\nReason: done\n",
 		d.Output(append([]string{"--agent"}, args...)...))
