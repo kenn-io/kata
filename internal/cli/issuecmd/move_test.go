@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -132,16 +133,18 @@ func TestMoveReportsARefusal(t *testing.T) {
 }
 
 func TestMoveAllowsLongRunningRequest(t *testing.T) {
-	d := newBoundFakeDaemon(t)
-	respondProjects(d)
-	root := fakeStoredIssue("abc4", "large subtree")
-	respondShow(d, fakeShow(root))
-	d.Handle("POST "+movePath("abc4"), func(w http.ResponseWriter, _ *http.Request) {
-		time.Sleep(300 * time.Millisecond)
-		clitest.WriteJSON(w, http.StatusOK, movedReply(root, "gabc4").Body)
-	})
 	t.Setenv("KATA_HTTP_TIMEOUT", "100ms")
+	synctest.Test(t, func(t *testing.T) {
+		d := newBoundFakeDaemon(t)
+		respondProjects(d)
+		root := fakeStoredIssue("abc4", "large subtree")
+		respondShow(d, fakeShow(root))
+		d.Handle("POST "+movePath("abc4"), func(w http.ResponseWriter, _ *http.Request) {
+			time.Sleep(300 * time.Millisecond)
+			clitest.WriteJSON(w, http.StatusOK, movedReply(root, "gabc4").Body)
+		})
 
-	out := d.Output("--as", "worker", "move", "abc4", fakeTargetName)
-	assert.Contains(t, out, "moved example-project#abc4 to target-project#gabc4")
+		out := d.Output("--as", "worker", "move", "abc4", fakeTargetName)
+		assert.Contains(t, out, "moved example-project#abc4 to target-project#gabc4")
+	})
 }
