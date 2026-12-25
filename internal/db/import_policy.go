@@ -626,19 +626,40 @@ func ImportSourceCurrent(previous *time.Time, updated time.Time) bool {
 // ImportLinkCanPrune limits an unchanged Beads issue to replacing the blockers
 // older imports made from other dependency types. The importer can't add every
 // link an unchanged issue gained, so removing more would lose relationships.
+// Beads records a dependency on the issue that waits, so an outdated copy of
+// that issue cannot end it, even when the blocker is newer.
 // peer returns a batch item and whether this export is current for it.
 func ImportLinkCanPrune(source string, newer bool, issueID, linkID string, peer func(string) (ImportItem, bool)) bool {
-	if source != "beads" || newer {
+	if source != "beads" {
 		return true
 	}
-	target, ok := strings.CutPrefix(linkID, issueID+":blocks:")
-	if !ok {
-		return false
+	target, blocks := strings.CutPrefix(linkID, issueID+":blocks:")
+	if !blocks {
+		return newer
 	}
 	item, current := peer(target)
+	if newer {
+		return current || item.ExternalID == ""
+	}
 	return current && slices.ContainsFunc(item.Links, func(link ImportLink) bool {
 		return link.Type != "blocks" && link.TargetExternalID == issueID
 	})
+}
+
+// ImportRelatedLinkHeir returns the batch item that still lists a relation which
+// issueID dropped, and its identity for the link. Both issues can list the same
+// relation, but only one of them owns the stored link.
+func ImportRelatedLinkHeir(issueID, linkID string, peer func(string) (ImportItem, bool)) (heir, heirLinkID string, ok bool) {
+	target, related := strings.CutPrefix(linkID, issueID+":related:")
+	if !related {
+		return "", "", false
+	}
+	item, _ := peer(target)
+	link := ImportLink{Type: "related", TargetExternalID: issueID}
+	if !slices.Contains(item.Links, link) {
+		return "", "", false
+	}
+	return target, ImportLinkExternalID(target, link), true
 }
 
 // ImportLinkReconcileFilter selects link types eligible for this import pass.

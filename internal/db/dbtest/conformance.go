@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest/beads"
+	"go.kenn.io/kata/internal/db/dbtest/beadslinks"
 	"go.kenn.io/kata/internal/db/dbtest/claimnext"
 	"go.kenn.io/kata/internal/db/dbtest/closeloop"
 )
@@ -1107,6 +1108,9 @@ var storageScenarios = []Scenario{
 		methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "CreateLink", "LinkByEndpoints", "DeleteLinkByID", "LinkByID", "ParentOf"},
 		run:     beads.Reimport,
 	},
+	{name: "beads outdated child keeps its link", methods: []string{"ImportBatch"}, run: beadslinks.CheckOutdatedChild},
+	{name: "beads relation listed twice", methods: []string{"ImportBatch"}, run: beadslinks.CheckRelationListedTwice},
+	{name: "beads relation to a moved issue", methods: []string{"ImportBatch", "MoveIssueProject"}, run: beadslinks.CheckRelationToMovedIssue},
 	{
 		name: "external import parent cycle",
 		methods: []string{
