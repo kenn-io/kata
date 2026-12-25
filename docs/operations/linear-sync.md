@@ -202,14 +202,17 @@ up to 100 linked issues per run.
 
 Kata fetches statuses missing from the previous content read, or older than the
 stored ones, with up to 100 issues per request. It then reads an issue
-individually only if the answer omits it or has no usable status for it. If the
-whole request or the workflow state lookup fails, Kata reports the error and
-doesn't retry those issues individually. If a rate limit or 5xx response leaves
-a wait before the next request, the status check stops at the first issue it
-couldn't check, and the next run resumes there. Statuses Kata already has are
-applied up to that point, and later ones wait for the next run. After other
-errors, Kata applies every status it already has and tries the failed issues
-again when their turn comes back around.
+individually if the answer omits it or has no usable status for it.
+
+If the whole request or the workflow state lookup fails with a rate limit or 5xx
+response that leaves a wait before the next request, Kata reports the error and
+doesn't retry those issues individually. The status check stops at the first
+issue it couldn't check, and the next run resumes there. Statuses Kata already
+has are applied up to that point, and later ones wait for the next run.
+
+If the request or lookup fails without leaving a wait, such as on a network
+error, an HTTP 400, or a GraphQL error rejecting the query, Kata reads those
+issues individually instead.
 
 Two-way status sync runs independently of the content cutoff and can keep
 working even when content reads fail. In one-way mode, status updates arrive
