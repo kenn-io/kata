@@ -1021,7 +1021,7 @@ func pullDirectSpoke(
 			return project.ID, nil
 		}
 		for i, ev := range body.Events {
-			if ev.OriginInstanceUID == localInstanceUID {
+			if ev.OriginInstanceUID == localInstanceUID && !db.IsImportedClose(ev.Type, ev.HLCPhysicalMS) {
 				id, err := projectID(ev)
 				if err != nil {
 					return err
@@ -1066,6 +1066,10 @@ func pullDirectSpoke(
 		materializeUIDs := make([]string, 0, len(body.Events))
 		var applyUIDs []string
 		for i, ev := range body.Events {
+			if db.IsImportedClose(ev.Type, ev.HLCPhysicalMS) {
+				deliver[i] = false
+				continue
+			}
 			var invalidate bool
 			if duplicate[i] && shouldDeliverPage {
 				var err error
@@ -1502,7 +1506,7 @@ func federationPushAdoptionBaselineShape(events []db.Event) federationPushBaseli
 				shape.valid = false
 				return shape
 			}
-		case "issue.snapshot", "cron.job.snapshot", "cron.workflow.snapshot", "cron.run.snapshot":
+		case "issue.snapshot", "issue.close_history", "cron.job.snapshot", "cron.workflow.snapshot", "cron.run.snapshot":
 			shape.hasSnapshot = true
 		default:
 			shape.valid = false
@@ -2293,7 +2297,7 @@ type activeSpokeBinding struct {
 // RunOnce executes one pull pass. With no spoke bindings it returns without
 // reading credentials or making network requests.
 func (r *Runner) RunOnce(ctx context.Context) error {
-	_, _, _, err := r.runOnce(ctx, nil, nil, nil)
+	_, _, _, err := r.runOnce(ctx, nil, nil, nil, true)
 	return err
 }
 
@@ -2305,6 +2309,7 @@ func (r *Runner) runOnce(
 	validateLease func(context.Context) error,
 	only map[int64]bool,
 	retries *SyncRetries,
+	regular bool,
 ) (retry <-chan struct{}, denied bool, remaining map[int64]bool, err error) {
 	var scan *activity.Lease
 	if r.DrainAdmission != nil {
@@ -2387,7 +2392,7 @@ func (r *Runner) runOnce(
 			errs = append(errs, err)
 		}
 		started := retries.version(spoke.binding.ProjectID)
-		if r.retryBlocked(ctx, retries, spoke, credentialStore) {
+		if r.retryBlocked(ctx, retries, spoke, credentialStore, regular) {
 			continue
 		}
 		turn := r.runSpokeTurn(ctx, spoke, credentialStore, validateLease, retries, started)
@@ -2526,8 +2531,9 @@ func (r *Runner) retryBlocked(
 	retries *SyncRetries,
 	spoke activeSpokeBinding,
 	credentialStore config.FederationCredentialStore,
+	regular bool,
 ) bool {
-	switch retries.waiting(spoke.binding.ProjectID) {
+	switch retries.waiting(spoke.binding.ProjectID, regular) {
 	case "":
 		return false
 	case syncRetryRelayCrossProjectLinks:
@@ -3370,7 +3376,7 @@ func (r *Runner) run(ctx context.Context, validateLease func(context.Context) er
 				return err
 			}
 		}
-		retry, denied, remaining, err := r.runOnce(ctx, validateLease, only, retries)
+		retry, denied, remaining, err := r.runOnce(ctx, validateLease, only, retries, !woken && len(only) == 0)
 		polls.passCompleted()
 		if err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, errFederationRunnerLeaseInvalid) {

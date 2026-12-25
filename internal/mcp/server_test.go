@@ -349,6 +349,7 @@ func TestServerPublishesCurrentToolsOnly(t *testing.T) {
 		"kata_bridge_resume",
 		"kata_bridge_show",
 		"kata_bridge_unbind",
+		"kata_checklist",
 		"kata_claim",
 		"kata_close",
 		"kata_comment",
@@ -591,6 +592,7 @@ func TestServerToolAnnotationsMatchMutationRisk(t *testing.T) {
 		"kata_restore": true, "kata_token_create": true,
 	}
 	nonIdempotentTools := map[string]bool{
+		"kata_checklist":    true, // Each add mints a new item ID.
 		"kata_cron_new_uid": true,
 		"kata_team_create":  true,
 		// Without request_uid each call mints a new runtime request.
@@ -1280,6 +1282,11 @@ func TestToolValidationStopsBeforeDaemonRequest(t *testing.T) {
 		{name: "conflicting deadline mutation", tool: "kata_set_deadline", arguments: map[string]any{"ref": "abc1", "deadline": "2026-09-01", "clear_deadline": true}},
 		{name: "missing schedule mutation", tool: "kata_set_schedule", arguments: map[string]any{"ref": "abc1"}},
 		{name: "conflicting schedule mutation", tool: "kata_set_schedule", arguments: map[string]any{"ref": "abc1", "schedule": "2026-09-01", "clear_schedule": true}},
+		{name: "null checklist revision", tool: "kata_checklist", arguments: map[string]any{"ref": "abc1", "action": "add", "text": "Read", "revision": nil}},
+		{name: "add with supplied item ID", tool: "kata_checklist", arguments: map[string]any{"ref": "abc1", "action": "add", "item_id": checklistItemID, "text": "Read"}},
+		{name: "rename without text", tool: "kata_checklist", arguments: map[string]any{"ref": "abc1", "action": "rename", "item_id": checklistItemID}},
+		{name: "remove without ID", tool: "kata_checklist", arguments: map[string]any{"ref": "abc1", "action": "remove"}},
+		{name: "done with text", tool: "kata_checklist", arguments: map[string]any{"ref": "abc1", "action": "done", "item_id": checklistItemID, "text": "Read"}},
 		{name: "empty metadata patch", tool: "kata_set_metadata", arguments: map[string]any{"ref": "abc1", "patch": map[string]any{}}},
 		{name: "invalid close reason", tool: "kata_close", arguments: map[string]any{"ref": "abc1", "reason": "finished", "message": "done", "evidence": []any{}}},
 		{name: "incomplete close evidence", tool: "kata_close", arguments: map[string]any{"ref": "abc1", "reason": "done", "message": "done", "evidence": []any{map[string]any{"type": "commit"}}}},

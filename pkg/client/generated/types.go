@@ -313,20 +313,44 @@ func (a Attachment) Validate() error {
 }
 
 type AuditCloseRow struct {
-	Actor         string   `json:"actor" validate:"required"`
-	EventID       int64    `json:"event_id"`
-	EvidenceTypes []string `json:"evidence_types,omitempty"`
-	Flags         []string `json:"flags,omitempty"`
-	Issue         string   `json:"issue" validate:"required"`
-	Message       *string  `json:"message,omitempty"`
-	Parent        *string  `json:"parent,omitempty"`
-	ParentUID     *string  `json:"parent_uid,omitempty"`
-	Reason        string   `json:"reason" validate:"required"`
-	Time          string   `json:"time" validate:"required"`
+	Actor         string              `json:"actor" validate:"required"`
+	EventID       int64               `json:"event_id"`
+	EvidenceTypes []string            `json:"evidence_types,omitempty"`
+	Flags         []string            `json:"flags,omitempty"`
+	Issue         string              `json:"issue" validate:"required"`
+	Message       *string             `json:"message,omitempty"`
+	Parent        *string             `json:"parent,omitempty"`
+	ParentUID     *string             `json:"parent_uid,omitempty"`
+	Reason        string              `json:"reason" validate:"required"`
+	Time          string              `json:"time" validate:"required"`
+	Transcript    *TranscriptResponse `json:"transcript,omitempty"`
 }
 
 func (a AuditCloseRow) Validate() error {
-	return runtime.ConvertValidatorError(typesValidator.Struct(a))
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(a.Actor, "required"); err != nil {
+		errors = errors.Append("Actor", err)
+	}
+	if err := typesValidator.Var(a.Issue, "required"); err != nil {
+		errors = errors.Append("Issue", err)
+	}
+	if err := typesValidator.Var(a.Reason, "required"); err != nil {
+		errors = errors.Append("Reason", err)
+	}
+	if err := typesValidator.Var(a.Time, "required"); err != nil {
+		errors = errors.Append("Time", err)
+	}
+	if a.Transcript != nil {
+		if v, ok := any(a.Transcript).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Transcript", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type AuditClosesResponseBody struct {
@@ -720,6 +744,40 @@ func (c ClaimActionResponseBody) Validate() error {
 		if v, ok := any(c.Lease).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Lease", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type ClaimNextReadyIssueRequestBody struct {
+	Actor         *string  `json:"actor,omitempty"`
+	ExcludeLabels []string `json:"exclude_labels,omitempty"`
+	Labels        []string `json:"labels,omitempty"`
+	TTLSeconds    int64    `json:"ttl_seconds" validate:"gte=60,lte=86400"`
+}
+
+func (c ClaimNextReadyIssueRequestBody) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(c))
+}
+
+type ClaimNextReadyIssueResponseBody struct {
+	Changed bool `json:"changed"`
+
+	// Held True if the issue was open and its unexpired owner was the caller's actor name when the daemon answered, even if it was released or expired and claimed again under that name. Concurrent runs that need to tell their claims apart should use different actor names. Start work only when it is true. The issue can still be reassigned before the reply arrives.
+	Held  bool      `json:"held"`
+	Issue *IssueOut `json:"issue"`
+}
+
+func (c ClaimNextReadyIssueResponseBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if c.Issue != nil {
+		if v, ok := any(c.Issue).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Issue", err)
 			}
 		}
 	}
@@ -4257,12 +4315,15 @@ type FederationProjectStatus struct {
 	EnrollmentCount       int64                         `json:"enrollment_count"`
 
 	// HasSyncError True when a sync error was recorded and omit_errors removed its text.
-	HasSyncError  *bool      `json:"has_sync_error,omitempty"`
-	HubProjectID  *int64     `json:"hub_project_id,omitempty"`
-	HubProjectUID *string    `json:"hub_project_uid,omitempty"`
-	HubURL        *string    `json:"hub_url,omitempty"`
-	LastError     *string    `json:"last_error,omitempty"`
-	LastErrorAt   *time.Time `json:"last_error_at,omitempty"`
+	HasSyncError *bool `json:"has_sync_error,omitempty"`
+
+	// HistoryStartsAt When this spoke's copy of the project's history starts. The hub may have older history. Omitted for hubs, relay spokes, and spokes that have not pulled the project yet.
+	HistoryStartsAt *time.Time `json:"history_starts_at,omitempty"`
+	HubProjectID    *int64     `json:"hub_project_id,omitempty"`
+	HubProjectUID   *string    `json:"hub_project_uid,omitempty"`
+	HubURL          *string    `json:"hub_url,omitempty"`
+	LastError       *string    `json:"last_error,omitempty"`
+	LastErrorAt     *time.Time `json:"last_error_at,omitempty"`
 
 	// LastHubErrors Hub error responses in the last sync error, in order, with the code, message, hint, and data each hub sent. Absent when that error holds no hub error response or when omit_errors removed the error text.
 	LastHubErrors               []ErrorBody                           `json:"last_hub_errors,omitempty"`
@@ -4519,10 +4580,10 @@ type FederationSyncRetry struct {
 	// HTTPStatus Hub response status of the last attempt, or 0 when no answer arrived. When failures is 0, the status of the refusal that set the current hub-wide pause deadline.
 	HTTPStatus int64 `json:"http_status"`
 
-	// NextAttemptAt Earliest time of the next attempt. The attempt happens on the runner's first pass at or after this time. When failures is 0, a hub-wide pause holds only downloads, and uploads may continue before it.
+	// NextAttemptAt When the current wait ends. The next attempt is on the runner's first pass at or after this time, except that after a refused or reset connection, or a 502 without Retry-After, the next scheduled pass tries even if it comes earlier. When failures is 0, a hub-wide pause holds only downloads, and uploads may continue before it.
 	NextAttemptAt time.Time `json:"next_attempt_at" validate:"required"`
 
-	// Reason refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: the hub throttled the request, was unavailable (429, 500, 502, 503, or 504), or gave no answer; it waits up to 5 minutes, or longer when the hub sent Retry-After. relay_cross_project_links: a relay hub refused the project's cross-project issue links.
+	// Reason refused: the hub rejected the credential (401 or 403); it waits up to 15 minutes between attempts, or longer when the hub also sent Retry-After, and retries at once when the credential or binding changes. unavailable: the hub gave no answer or returned 429, 500, 502, 503, or 504; it waits one sync interval after a refused or reset connection or a 502. After anything else, including a timeout or a 504, the wait grows up to 5 minutes. Either wait is longer when the sync interval or the hub's Retry-After is longer. relay_cross_project_links: a relay hub refused the project's cross-project issue links.
 	Reason FederationSyncRetryReason `json:"reason" validate:"required"`
 }
 
@@ -7207,6 +7268,9 @@ func (p ProjectEmbeddingProducer) Validate() error {
 
 type ProjectFederationBody struct {
 	BaselineThroughEventID int64 `json:"baseline_through_event_id"`
+
+	// ClaimNextReady Supports claiming the next ready issue from a spoke.
+	ClaimNextReady *bool `json:"claim_next_ready,omitempty"`
 
 	// NativeCronWrites Supports native recurring job writes using direct project-scoped push enrollments.
 	NativeCronWrites *bool           `json:"native_cron_writes,omitempty"`
@@ -9991,6 +10055,32 @@ func (t Transcript) Validate() error {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("Agent", err)
 		}
+	}
+	if err := typesValidator.Var(t.SessionID, "required,max=128"); err != nil {
+		errors = errors.Append("SessionID", err)
+	}
+	if err := runtime.ValidatePattern(t.SessionID, `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$`); err != nil {
+		errors = errors.Append("SessionID", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type TranscriptResponse struct {
+	Agent     string  `json:"agent" validate:"required,max=32"`
+	SessionID string  `json:"session_id" validate:"required,max=128"`
+	URL       *string `json:"url,omitempty"`
+}
+
+func (t TranscriptResponse) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(t.Agent, "required,max=32"); err != nil {
+		errors = errors.Append("Agent", err)
+	}
+	if err := runtime.ValidatePattern(t.Agent, `^[a-z0-9][a-z0-9-]*$`); err != nil {
+		errors = errors.Append("Agent", err)
 	}
 	if err := typesValidator.Var(t.SessionID, "required,max=128"); err != nil {
 		errors = errors.Append("SessionID", err)

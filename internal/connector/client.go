@@ -25,9 +25,9 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/lazyre"
-	"go.kenn.io/kata/internal/processtree"
 	protocol "go.kenn.io/kata/pkg/connector"
 	"go.kenn.io/kit/consolewindow"
+	"go.kenn.io/kit/processtree"
 )
 
 const (

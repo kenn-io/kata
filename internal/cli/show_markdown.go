@@ -9,11 +9,11 @@ import (
 	"time"
 
 	"github.com/charmbracelet/colorprofile"
+	"go.kenn.io/kit/processtree"
 	"go.kenn.io/kit/tui/markdownrender"
 
 	"go.kenn.io/kata/internal/colormode"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/processtree"
 )
 
 const (

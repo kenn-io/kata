@@ -1543,9 +1543,10 @@ func readUIReferenceIssues(
 		}
 	}
 	if query.Query != "" {
-		needle := "%" + strings.ToLower(query.Query) + "%"
-		statement += ` AND (LOWER(i.title) LIKE ? OR LOWER(i.short_id) LIKE ? OR LOWER(p.name) LIKE ? OR LOWER(p.name || '#' || i.short_id) LIKE ?)`
-		args = append(args, needle, needle, needle, needle)
+		needle := strings.ToLower(query.Query)
+		statement += ` AND (kata_contains_lower(i.title, ?)
+			OR kata_contains_lower(p.name || '#' || i.short_id, ?))`
+		args = append(args, needle, needle)
 	}
 	statement += ` ORDER BY p.name, i.short_id LIMIT ?`
 	args = append(args, limit)

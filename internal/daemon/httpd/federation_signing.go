@@ -36,6 +36,7 @@ var signingCapabilities = map[string][]string{
 	"acceptRelayDeliveries":         {"push"},
 	"ackRelayDeliveries":            {"pull"},
 	"claimIssue":                    {"claim"},
+	"claimNextReadyIssue":           {"claim"},
 	"acquireIssueLease":             {"claim"},
 	"renewIssueLease":               {"claim"},
 	"releaseIssueLease":             {"claim"},

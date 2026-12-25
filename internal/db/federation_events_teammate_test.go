@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCanonicalizeFederationSnapshotAuthorsPreservesCommentTeammate(t *testing.T) {
+func TestCanonicalizeFederationSnapshotAuthors(t *testing.T) {
 	issueUID := "01HZZZZZZZZZZZZZZZZZZZZZ01"
 	event := RemoteEvent{
 		EventUID:          "01HZZZZZZZZZZZZZZZZZZZZZ02",
@@ -54,6 +54,16 @@ func TestCanonicalizeFederationSnapshotAuthorsPreservesCommentTeammate(t *testin
 	require.NoError(t, err)
 	assert.Equal(t, wantHash, got.ContentHash)
 	assert.NotEqual(t, event.ContentHash, got.ContentHash)
+
+	event.Type = "issue.close_history"
+	event.Payload = jsontext.Value(`{"close_uid":"01HZZZZZZZZZZZZZZZZZZZZZ05","author":"original-author","created_at":"2026-09-13T12:00:00Z","hlc_physical_ms":1789300800000,"hlc_counter":0,"reason":"done"}`)
+	event.ContentHash, err = RemoteEventContentHash(event)
+	require.NoError(t, err)
+	canonical, err := CanonicalizeFederationSnapshotAuthors(event, "adoption-agent")
+	require.NoError(t, err)
+	closeEvent, err := AdoptionCloseEvent(canonical)
+	require.NoError(t, err)
+	require.Equal(t, "adoption-agent", closeEvent.Actor)
 }
 
 func TestValidateFederationEntries(t *testing.T) {

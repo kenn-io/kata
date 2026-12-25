@@ -188,11 +188,18 @@ and place the `kata` binary on your `PATH`.
 
 ## Build from a clone
 
-On macOS or Linux, clone the repository and install with Make:
+On macOS or Linux, install [Bun](https://bun.com/docs/installation) 1.4.4 as
+well as Go. Node.js isn't required, but an old `node` on your `PATH`, such as
+18.x, can make the build fail. The supported versions are 22.18 or later in
+22.x, 24.11 or later in 24.x, and 26 or later; some others also work.
+
+Clone the repository, install the web packages, then build and install with
+Make:
 
 ```sh
 git clone https://github.com/kenn-io/kata.git
 cd kata
+make web-install
 make install
 ```
 

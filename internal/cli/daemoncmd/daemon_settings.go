@@ -2,6 +2,7 @@ package daemoncmd
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -38,6 +39,8 @@ type daemonSettings struct {
 	// startHelper runs a kata command that outlives this daemon's restart; nil
 	// when the daemon can't restart itself.
 	startHelper func(exited func(err error, output string), args ...string) error
+	// dataDir holds the daemon.log a failed restart names.
+	dataDir string
 	// generation names the daemon process that asked to connect, so a restart
 	// leaves other daemons in the home alone.
 	generation        string
@@ -99,7 +102,7 @@ func (s *daemonSettings) startDocbankHelperLocked(exited func(error, string), ar
 	s.docbankConnecting, s.docbankError = true, ""
 	if err := s.startHelper(exited, args...); err != nil {
 		slog.Warn("docbank helper failed", "args", args, "err", err)
-		s.docbankConnecting, s.docbankError = false, err.Error()
+		s.docbankConnecting, s.docbankError = false, webRestartFailure(s.dataDir, err)
 	}
 }
 
@@ -112,7 +115,9 @@ func (s *daemonSettings) docbankSetupExited(err error, output string) {
 		s.startDocbankHelperLocked(s.docbankRestartExited, "daemon", "restart", "--generation", s.generation)
 		return
 	}
-	s.docbankConnecting, s.docbankError = false, helperError(err, output)
+	slog.Warn("docbank helper failed", "err", err, "output", output)
+	s.docbankConnecting = false
+	s.docbankError = webRestartFailure(s.dataDir, errors.New(cmp.Or(strings.TrimSpace(output), err.Error())))
 }
 
 func (s *daemonSettings) docbankRestartExited(err error, output string) {
@@ -120,18 +125,9 @@ func (s *daemonSettings) docbankRestartExited(err error, output string) {
 	defer s.mu.Unlock()
 	s.docbankConnecting = false
 	if err != nil {
-		s.docbankError = helperError(err, output)
+		slog.Warn("docbank helper failed", "err", err, "output", output)
+		s.docbankError = webRestartFailure(s.dataDir, errors.New(cmp.Or(strings.TrimSpace(output), err.Error())))
 	}
-}
-
-// helperError is the command's last output line, which is its error.
-func helperError(err error, output string) string {
-	slog.Warn("docbank helper failed", "err", err, "output", output)
-	lines := strings.Split(strings.TrimSpace(output), "\n")
-	if line := strings.TrimPrefix(strings.TrimSpace(lines[len(lines)-1]), "kata: "); line != "" {
-		return line
-	}
-	return err.Error()
 }
 
 func (s *daemonSettings) statusLocked() api.DaemonSettings {
@@ -174,7 +170,9 @@ func (s *daemonSettings) switchTokenIdentity(ctx context.Context, next config.Da
 	}
 	if err := s.restart(ctx); err != nil {
 		slog.Warn("switch to per-person tokens failed", "err", err)
-		return settingsValidationError("require_token_identity", "Kata can't restart with per-person tokens, so nothing changed. The server log has the reason.")
+		// The web UI shows the message and puts details under a disclosure.
+		return api.NewError(422, "validation", "Couldn't switch to per-person tokens. Nothing changed.", "",
+			map[string]any{"field": "require_token_identity", "details": webRestartFailure(s.dataDir, err)})
 	}
 	return nil
 }

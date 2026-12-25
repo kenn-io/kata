@@ -86,11 +86,11 @@ func TestNotifyClearIfFrom(t *testing.T) {
 			out := d.Output("notify", "aaa1", "--to", "reviewer", "--clear", "--if-from", tc.from)
 			require.Len(t, d.Requests(http.MethodGet, fakeIssuesPath+"/aaa1"), 1)
 			if !tc.cleared {
-				assert.Equal(t, "left unchanged aaa1 for reviewer\n", out)
+				assert.Equal(t, "left unchanged example-project#aaa1 for reviewer\n", out)
 				assert.Empty(t, d.Requests(http.MethodPost, fakeIssuesPath+"/aaa1/metadata"))
 				return
 			}
-			assert.Equal(t, "cleared aaa1 for reviewer\n", out)
+			assert.Equal(t, "cleared example-project#aaa1 for reviewer\n", out)
 			guard := requireSlotPatch(t, d, clitest.InboxReviewerKey, `null`).Body.Guard
 			require.NotNil(t, guard)
 			assert.Equal(t, clitest.InboxReviewerKey, guard.Key)
@@ -104,5 +104,5 @@ func TestNotifyClearIfFromReportsARequestThatChangedMeanwhile(t *testing.T) {
 	d := newBoundFakeDaemon(t)
 	respondShow(d, fakeShow(notifiedIssue(`{"`+clitest.InboxReviewerKey+`":{"from":"lead","message":"look"}}`)))
 	respondError(d, "POST "+fakeIssuesPath+"/aaa1/metadata", http.StatusConflict, api.ErrorBody{Code: "metadata_guard_failed", Message: "value changed"})
-	assert.Equal(t, "left unchanged aaa1 for reviewer\n", d.Output("notify", "aaa1", "--to", "reviewer", "--clear", "--if-from", "lead"))
+	assert.Equal(t, "left unchanged example-project#aaa1 for reviewer\n", d.Output("notify", "aaa1", "--to", "reviewer", "--clear", "--if-from", "lead"))
 }

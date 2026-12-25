@@ -10,34 +10,14 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"go.kenn.io/kata/internal/metadata/metadataclient"
 	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/textsafe"
 )
 
-// MetaIssueWire is the minimal shared decode of the show-issue response body
-// (`{"issue": {...}}`) used by meta, wait, and the attention hook: short_id,
-// status, metadata, and revision are the only fields those consumers read.
-// show.go keeps its own richer struct for the full `kata show` surface. Status
-// is unused by meta but lets waitFetchState and liveAttnDaemon.lookup decode the
-// lifecycle status through the same struct instead of anonymous copies. The
-// content fields, ProjectID and RecurrenceID are read by kata schedule --repeat.
-type MetaIssueWire struct {
-	ClosedReason *string                   `json:"closed_reason"`
-	ProjectID    int64                     `json:"project_id"`
-	UID          string                    `json:"uid"`
-	ShortID      string                    `json:"short_id"`
-	Status       string                    `json:"status"`
-	Title        string                    `json:"title"`
-	Body         string                    `json:"body"`
-	Priority     *int64                    `json:"priority"`
-	Metadata     map[string]jsontext.Value `json:"metadata"`
-	Revision     int64                     `json:"revision"`
-	RecurrenceID *int64                    `json:"recurrence_id"`
-}
-
 // MetaShowResponse is an issue response with its metadata.
 type MetaShowResponse struct {
-	Issue MetaIssueWire `json:"issue"`
+	Issue metadataclient.MetaIssueWire `json:"issue"`
 }
 
 // ParseMetaValue converts a flag value to JSON. With asJSON, raw must already

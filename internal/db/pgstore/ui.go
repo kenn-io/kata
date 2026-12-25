@@ -1429,10 +1429,9 @@ func readUIReferenceIssues(ctx context.Context, tx *sql.Tx, query db.UIReference
 		statement += ` AND i.uid IN (` + strings.Join(placeholders, ",") + `)` // #nosec G202 -- only SQL placeholders are constructed.
 	}
 	if query.Query != "" {
-		needle := "%" + strings.ToLower(query.Query) + "%"
-		args = append(args, needle, needle, needle, needle)
-		statement += fmt.Sprintf(` AND (LOWER(i.title) LIKE $%d OR LOWER(i.short_id) LIKE $%d OR LOWER(p.name) LIKE $%d OR LOWER(p.name || '#' || i.short_id) LIKE $%d)`,
-			len(args)-3, len(args)-2, len(args)-1, len(args))
+		args = append(args, strings.ToLower(query.Query))
+		statement += fmt.Sprintf(` AND (strpos(LOWER(i.title), $%[1]d) > 0
+			OR strpos(LOWER(p.name || '#' || i.short_id), $%[1]d) > 0)`, len(args))
 	}
 	args = append(args, limit)
 	statement += fmt.Sprintf(` ORDER BY p.name, i.short_id LIMIT $%d`, len(args)) // #nosec G202 -- only a generated placeholder number is interpolated.

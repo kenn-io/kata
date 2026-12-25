@@ -153,10 +153,7 @@ func (m Model) handleUndoDone(msg undoDoneMsg) (Model, tea.Cmd) {
 			m.input.err = "undo failed: " + out.err.Error()
 			return m, nil
 		}
-		if out.changed || out.already || out.conflict != "" || (out.attempt != nil && out.attempt.unknown) {
-			m.input = inputState{}
-			m.undoCloseEntryID = 0
-		}
+		m = m.settleUndoCloseForm(out)
 	}
 	switch {
 	case out.needsEvidence:
@@ -190,6 +187,19 @@ func (m Model) handleUndoDone(msg undoDoneMsg) (Model, tea.Cmd) {
 	default:
 		return m.undoNotice("undo made no change", toastInfo)
 	}
+}
+
+// settleUndoCloseForm closes the undo-close form once its undo is decided. It
+// stays open with the typed text when someone else closed the task first.
+func (m Model) settleUndoCloseForm(out undoOutcome) Model {
+	switch {
+	case out.already || out.conflict == undoStatusConflict:
+		m.input.err = closeRepeatedMessage
+	case out.changed || out.conflict != "" || (out.attempt != nil && out.attempt.unknown):
+		m.input = inputState{}
+		m.undoCloseEntryID = 0
+	}
+	return m
 }
 
 func (m Model) undoTarget(entry undoEntry, out undoOutcome) string {
