@@ -15,7 +15,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -244,10 +243,6 @@ func (req beadsImportRequest) warnMissingDependencies(ctx context.Context, cmd *
 }
 
 func warnMissingBeadsLink(cmd *cobra.Command, from, to generated.ImportItemResult) {
-	if cmd.Flags().Changed("as") && strings.IndexFunc(cli.Flags.As, unicode.IsControl) >= 0 {
-		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: Beads dependency of %s on %s is missing in Kata.\n", to.IssueShortID, from.IssueShortID)
-		return
-	}
 	commands, err := cli.RetryCommandArgs(cmd, "edit", []string{"--blocked-by", from.IssueShortID}, []string{"as"}, []string{to.IssueShortID})
 	if err != nil {
 		return
