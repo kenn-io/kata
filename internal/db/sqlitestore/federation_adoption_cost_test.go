@@ -1,6 +1,8 @@
 package sqlitestore
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -9,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/testenv/sqlcount"
 )
 
 func seedFederationAdoptionSiblings(t testing.TB, siblingCount, eventsPerSibling, noiseEvents int) (*Store, db.Project, []int64) {
@@ -75,74 +78,93 @@ json_object('issue_uid',printf('01J%023d',1+(x%10)),'title','local noise'),x+900
 	return d, local, groupIDs
 }
 
-// The check reads each project's moves through an index. Events that are not
-// moves must not add to its cost.
-func TestFederationAdoptionIdentityCheckPageBudget(t *testing.T) {
-	pages := func(events int) (unanalyzed, analyzed int) {
-		d, local, _ := seedFederationAdoptionSiblings(t, 3, events, events)
-		conn := pageCountingConn(t, d)
-		check := func() int {
-			tx, err := conn.BeginTx(t.Context(), nil)
-			require.NoError(t, err)
-			defer func() { require.NoError(t, tx.Rollback()) }()
-			cronPullPageFetches(t, conn, true)
-			require.NoError(t, db.CheckFederationProjectIdentityRetirement(t.Context(), tx, local))
-			return cronPullPageFetches(t, conn, false)
-		}
-		unanalyzed = check()
-		_, err := conn.ExecContext(t.Context(), "ANALYZE")
-		require.NoError(t, err)
-		return unanalyzed, check()
-	}
-	smallUnanalyzed, smallAnalyzed := pages(10)
-	largeUnanalyzed, largeAnalyzed := pages(100)
-	t.Logf("page fetches with 10 and with 100 events in each other project: %d and %d, analyzed %d and %d",
-		smallUnanalyzed, largeUnanalyzed, smallAnalyzed, largeAnalyzed)
-	const message = "the identity check must not read events that are not moves"
-	require.LessOrEqual(t, largeUnanalyzed, smallUnanalyzed+15, message)
-	require.LessOrEqual(t, largeAnalyzed, smallAnalyzed+15, message)
+// queryRecorder keeps the statements that run through a transaction.
+type queryRecorder struct {
+	*sql.Tx
+	queries []string
+	args    [][]any
 }
 
-func TestFederationGroupFoldProjectionPageBudget(t *testing.T) {
-	d, _, groupIDs := seedFederationAdoptionSiblings(t, 21, 100, 1000)
-	conn := pageCountingConn(t, d)
+func (r *queryRecorder) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	r.queries, r.args = append(r.queries, query), append(r.args, args)
+	return r.Tx.QueryContext(ctx, query, args...)
+}
+
+// Other projects can have long histories. The check must find their moves
+// through the index for moves and never read the rest.
+func TestFederationAdoptionIdentityCheckUsesMoveIndex(t *testing.T) {
+	d, local, groupIDs := seedFederationAdoptionSiblings(t, 2, 2, 2)
+	joinedIDs := groupIDs[:2]
 	for _, analyzed := range []bool{false, true} {
 		if analyzed {
-			_, err := conn.ExecContext(t.Context(), "ANALYZE")
+			_, err := d.ExecContext(t.Context(), "ANALYZE")
+			require.NoError(t, err)
+		}
+		t.Run(fmt.Sprintf("analyzed=%t", analyzed), func(t *testing.T) {
+			tx, err := d.BeginTx(t.Context(), nil)
+			require.NoError(t, err)
+			recorder := &queryRecorder{Tx: tx}
+			err = db.CheckFederationProjectIdentityRetirement(t.Context(), recorder, local)
+			require.NoError(t, tx.Rollback())
+			require.NoError(t, err)
+
+			var checked []int64
+			for i, query := range recorder.queries {
+				if !strings.Contains(query, "FROM events") {
+					continue
+				}
+				plan := explainQueryPlan(t, d, query, recorder.args[i]...)
+				if recorder.args[i][0] == local.ID {
+					require.Contains(t, plan, "SEARCH e USING INDEX idx_events_project ", "plan: %s", plan)
+					continue
+				}
+				checked = append(checked, recorder.args[i][0].(int64))
+				require.Contains(t, plan, "SEARCH e USING INDEX idx_events_project_moves ", "plan: %s", plan)
+			}
+			require.Subset(t, checked, joinedIDs)
+		})
+	}
+}
+
+func TestFederationGroupFoldProjectionPlan(t *testing.T) {
+	d, _, groupIDs := seedFederationAdoptionSiblings(t, 2, 2, 2)
+	for _, analyzed := range []bool{false, true} {
+		if analyzed {
+			_, err := d.ExecContext(t.Context(), "ANALYZE")
 			require.NoError(t, err)
 		}
 		t.Run(fmt.Sprintf("analyzed=%t", analyzed), func(t *testing.T) {
 			query, args := federationFoldEventsForProjectsQuery(groupIDs, nil, true)
-			planRows, err := conn.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
-			require.NoError(t, err)
-			var details []string
-			for planRows.Next() {
-				var id, parent, notused int
-				var detail string
-				require.NoError(t, planRows.Scan(&id, &parent, &notused, &detail))
-				details = append(details, detail)
-			}
-			require.NoError(t, planRows.Close())
-			plan := strings.Join(details, "\n")
+			plan := explainQueryPlan(t, d, query, args...)
 			t.Logf("plan:\n%s", plan)
-			require.NotContains(t, plan, "SCAN e\n", "group fold must not full-scan events")
-			require.NotContains(t, plan, "SCAN reset\n", "group fold must use the reset partial index")
 			require.NotContains(t, plan, "SEARCH reset USING INDEX idx_events_issue_uid", "group fold must not scan all issue events for resets")
-			for _, line := range details {
-				require.NotEqual(t, "SCAN e", line, "group fold must not full-scan events")
+			for line := range strings.SplitSeq(plan, "\n") {
+				// A scan through an index still reads every event.
+				require.NotRegexp(t, `^SCAN (e|h|m)( |$)`, line, "group fold must not full-scan events")
+				if strings.HasPrefix(line, "SCAN reset") {
+					require.Contains(t, line, "idx_events_reset_from", "group fold must use the reset partial index")
+				}
 			}
-
-			tx, err := conn.BeginTx(t.Context(), nil)
-			require.NoError(t, err)
-			defer func() { require.NoError(t, tx.Rollback()) }()
-			cronPullPageFetches(t, conn, true)
-			_, err = federationGroupFoldProjection(t.Context(), tx, groupIDs)
-			require.NoError(t, err)
-			pages := cronPullPageFetches(t, conn, false)
-			t.Logf("federationGroupFoldProjection (22 projects, 3100 events): %d page fetches", pages)
-			require.LessOrEqual(t, pages, 350, "group link fold must read each group project once without full-scanning events")
 		})
 	}
+}
+
+// A larger group must not take more statements.
+func TestFederationGroupFoldProjectionReadsGroupOnce(t *testing.T) {
+	// Not parallel: the test swaps a package-wide driver hook.
+	t.Cleanup(CountStatementsForTest())
+	statements := func(siblings int) int64 {
+		d, _, groupIDs := seedFederationAdoptionSiblings(t, siblings, 2, 2)
+		tx, err := d.BeginTx(t.Context(), nil)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, tx.Rollback()) }()
+		var counter sqlcount.Counter
+		_, err = federationGroupFoldProjection(counter.Context(t.Context()), tx, groupIDs)
+		require.NoError(t, err)
+		return counter.Count()
+	}
+	require.Positive(t, statements(1))
+	require.Equal(t, statements(1), statements(3))
 }
 
 func TestLinkHistoryPayload(t *testing.T) {

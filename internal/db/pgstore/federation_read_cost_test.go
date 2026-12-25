@@ -181,9 +181,9 @@ func (p federationPagePlan) hasExecutedEventsPKeyForwardScan() bool {
 }
 
 // A federation fold reads the project's history plus moved issues' history
-// from other projects. The plan may scan a small event table a few times. A plan
-// that searches the table again for each row of the project visits many times
-// more event rows.
+// from other projects. Each read of the whole event table must happen once. A
+// plan that repeats one for each event or each moved issue gets slow as history
+// grows.
 func TestFederationFoldEventsBudget(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
@@ -224,13 +224,6 @@ func TestFederationFoldEventsBudget(t *testing.T) {
 		move(create(others[0], 1), others[0], hub)
 		move(create(others[1], 1), others[1], others[2])
 	}
-	// History that the fold skips, written directly because only its size matters.
-	_, err = store.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash,created_at)
- SELECT lpad(x::text,26,'0'),$1,$2,$3,'01U' || lpad((x/10)::text,23,'0'),'issue.updated','tester','{}',x,0,$4,'2026-05-23T12:00:00.000Z'
- FROM generate_series(1,200) n(x)`, store.InstanceUID(), others[1].ID, others[1].Name, strings.Repeat("d", 64))
-	require.NoError(t, err)
-	var total float64
-	require.NoError(t, store.QueryRowContext(ctx, `SELECT count(*) FROM events`).Scan(&total))
 
 	for _, analyzed := range []bool{false, true} {
 		if analyzed {
@@ -244,9 +237,14 @@ func TestFederationFoldEventsBudget(t *testing.T) {
 				require.NoError(t, store.QueryRowContext(ctx, `EXPLAIN (ANALYZE, FORMAT JSON) `+query, args...).Scan(&raw))
 				var plans []struct{ Plan federationPagePlan }
 				require.NoError(t, json.Unmarshal(raw, &plans))
-				visited := plans[0].Plan.visitedEvents()
-				t.Logf("%.0f event rows visited of %.0f", visited, total)
-				require.LessOrEqual(t, visited, 3*total, "the fold must not search event history again for each row")
+				nodes := plans[0].Plan.executedNodesOn("events")
+				require.NotEmpty(t, nodes)
+				for _, node := range nodes {
+					// A bitmap scan carries its condition on the index node below it.
+					if node.IndexCond == "" && node.NodeType != "Bitmap Heap Scan" {
+						require.LessOrEqual(t, node.Loops, float64(1), "the fold must not read the whole event history again for each row: %s", node.NodeType)
+					}
+				}
 			})
 		}
 	}
