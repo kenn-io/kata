@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/mcpevent"
 )
 
 const federationBindingSelect = `SELECT project_id, role, hub_url, hub_project_id,
@@ -316,7 +317,7 @@ func (s *Store) AcknowledgeFederationPush(ctx context.Context, projectID, nextCu
 		}); err != nil {
 			return err
 		}
-		return db.RecordMCPEventsRematch(applyCtx, tx, db.FederationPulledEventUIDs(applyCtx))
+		return mcpevent.RecordMCPEventsRematch(applyCtx, tx, db.FederationPulledEventUIDs(applyCtx))
 	})
 	if err == nil && resets != nil {
 		db.CommitFederationMoveResets(original, resets.Resets)

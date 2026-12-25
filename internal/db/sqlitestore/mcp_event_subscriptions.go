@@ -6,10 +6,11 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/mcpevent"
 )
 
-func (d *Store) mcpEventSQL() db.MCPEventSQL {
-	return db.MCPEventSQL{Query: d, Transact: func(ctx context.Context, run func(*sql.Tx) error) error {
+func (d *Store) mcpEventSQL() mcpevent.SQL {
+	return mcpevent.SQL{Query: d, Transact: func(ctx context.Context, run func(*sql.Tx) error) error {
 		return d.RetryTransient(ctx, func() error {
 			tx, err := d.BeginTx(ctx, nil)
 			if err != nil {

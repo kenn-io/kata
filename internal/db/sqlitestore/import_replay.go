@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/mcpevent"
 )
 
 // ImportReplay performs the entire JSONL import as one atomic transaction.
@@ -121,7 +122,7 @@ func (d *Store) importReplay(ctx context.Context, recs []db.ImportRecord, opts d
 		// replaces both, so the target's value must not outlive its rows. The
 		// scan position never travels: without it the restored daemon pings
 		// every subscriber once, since a restore can roll an inbox back.
-		for _, key := range []string{db.MetaKeyMCPEventsKeyCheck, db.MetaKeyMCPEventsScanPosition, db.MetaKeyMCPEventsRematch} {
+		for _, key := range []string{db.MetaKeyMCPEventsKeyCheck, db.MetaKeyMCPEventsScanPosition, mcpevent.MetaKeyMCPEventsRematch} {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=?`, key); err != nil {
 				return fmt.Errorf("clear import target %s: %w", key, err)
 			}
@@ -506,7 +507,7 @@ func importRecord(ctx context.Context, tx *sql.Tx, r db.ImportRecord, opts db.Im
 		if opts.MergeProject {
 			return linkSkipNone, fmt.Errorf("%s records cannot be merged into a project", db.ImportKindMCPEventSubscription)
 		}
-		return linkSkipNone, wrapImportErr(db.ImportKindMCPEventSubscription, db.ReplayMCPEventSubscription(ctx, tx, rec))
+		return linkSkipNone, wrapImportErr(db.ImportKindMCPEventSubscription, mcpevent.ReplayMCPEventSubscription(ctx, tx, rec))
 	case *db.MetaKV:
 		return linkSkipNone, importMeta(ctx, tx, rec, opts)
 	case *db.EmbeddingArtifactExport:

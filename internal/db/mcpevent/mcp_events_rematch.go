@@ -1,4 +1,4 @@
-package db
+package mcpevent
 
 import (
 	"context"
@@ -147,7 +147,7 @@ func mcpEventsRematchValue(from, through int64) (string, error) {
 
 // Rematch reads the pending rematch record: the range of applied pulled
 // events and the token acknowledging it requires.
-func (a MCPEventSQL) Rematch(ctx context.Context) (from, through int64, token string, ok bool, err error) {
+func (a SQL) Rematch(ctx context.Context) (from, through int64, token string, ok bool, err error) {
 	record, ok, err := readMCPEventsRematch(ctx, a.Query)
 	return record.from, record.through, record.token, ok, err
 }
@@ -157,7 +157,7 @@ func (a MCPEventSQL) Rematch(ctx context.Context) (from, through int64, token st
 // starts after matchedThrough, and only while it still holds token: a pull
 // applied meanwhile wrote a new token, so its record survives untouched. The
 // token is the value itself, so the conditional write is the whole check.
-func (a MCPEventSQL) AcknowledgeRematch(ctx context.Context, token string, matchedThrough int64) (bool, error) {
+func (a SQL) AcknowledgeRematch(ctx context.Context, token string, matchedThrough int64) (bool, error) {
 	record, ok := parseMCPEventsRematch(token)
 	if !ok || matchedThrough < record.from {
 		return false, nil

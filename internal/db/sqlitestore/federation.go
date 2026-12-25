@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/mcpevent"
 	"go.kenn.io/kata/internal/shortid"
 	katauid "go.kenn.io/kata/internal/uid"
 )
@@ -1367,7 +1368,7 @@ func (d *Store) withFederationMaterializationRematch(ctx context.Context, rematc
 	}); err != nil {
 		return err
 	}
-	if err := db.RecordMCPEventsRematch(ctx, tx, rematchUIDs); err != nil {
+	if err := mcpevent.RecordMCPEventsRematch(ctx, tx, rematchUIDs); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
