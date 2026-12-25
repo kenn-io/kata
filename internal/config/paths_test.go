@@ -101,6 +101,22 @@ func TestDBHashSQLitePathUnchanged(t *testing.T) {
 	assert.Equal(t, "15d0406f94fe", config.DBHash("/kata-golden/kata.db"))
 }
 
+func TestTypedDBHashDiffersFromDBHashOnlyThroughALink(t *testing.T) {
+	// The temporary directory itself can sit behind a link, as on macOS.
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	plain := filepath.Join(dir, "kata.db")
+	assert.Equal(t, config.DBHash(plain), config.TypedDBHash(plain))
+	assert.Equal(t, config.DBHash(plain), config.TypedDBHash("sqlite://"+plain))
+
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	linked := filepath.Join(link, "kata.db")
+	assert.NotEqual(t, config.DBHash(linked), config.TypedDBHash(linked))
+}
+
 func TestDBHashPostgresUsesCredentialFreeCanonicalForm(t *testing.T) {
 	clearPostgresRoutingEnv(t)
 	full := "postgres://user:SECRET@db.example.com:5432/kata?sslmode=require" //nolint:gosec // fixture proves the credential never reaches the hash

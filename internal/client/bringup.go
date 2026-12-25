@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -119,7 +120,23 @@ type liveDiscovery struct {
 }
 
 func (d liveDiscovery) profile(ctx context.Context, selection DaemonSelection) (ResolvedDaemon, bool, error) {
-	return discoverLocalProfileWithVerifier(ctx, selection, d.scan, d.verify)
+	resolved, ok, err := discoverLocalProfileWithVerifier(ctx, selection, d.scan, d.verify)
+	if err != nil || ok {
+		return resolved, ok, err
+	}
+	// A daemon from before links were followed publishes under the typed path.
+	dir := daemonruntime.TypedDataDir(selection.Resolved.LocalProfile.DataDir, selection.Profile.DSN)
+	if dir == "" {
+		return resolved, false, nil
+	}
+	typed := *selection.Resolved.LocalProfile
+	typed.DataDir = dir
+	selection.Resolved.LocalProfile = &typed
+	found, ok, err := discoverLocalProfileWithVerifier(ctx, selection, d.scan, d.verify)
+	if err == nil && !ok {
+		return resolved, false, nil
+	}
+	return found, ok, err
 }
 
 func (d liveDiscovery) local(ctx context.Context, selection DaemonSelection) (ResolvedDaemon, bool, error) {
@@ -128,12 +145,35 @@ func (d liveDiscovery) local(ctx context.Context, selection DaemonSelection) (Re
 		return ResolvedDaemon{}, false, err
 	}
 	found, ok, err := discoverResolved(ctx, namespace.DataDir, d.scan)
+	if err == nil && !ok {
+		found, ok, err = d.typedPath(ctx, namespace.DataDir)
+	}
 	if err != nil || !ok || selectsCurrentHomeDefault(selection) {
 		return found, ok, err
 	}
 	resolved := selection.Resolved.WithRunning(found.Running())
 	resolved.UnixSocket = found.UnixSocket
 	return resolved, true, nil
+}
+
+// typedPath looks for a default daemon from before links were followed, which
+// publishes under the hash of the database path as typed.
+func (d liveDiscovery) typedPath(ctx context.Context, dataDir string) (ResolvedDaemon, bool, error) {
+	dsn, err := config.KataDSN(ctx)
+	if err != nil {
+		return ResolvedDaemon{}, false, err
+	}
+	dir := daemonruntime.TypedDataDir(dataDir, dsn)
+	if dir == "" {
+		return ResolvedDaemon{}, false, nil
+	}
+	// Listing a missing folder would create it.
+	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		return ResolvedDaemon{}, false, nil
+	} else if err != nil {
+		return ResolvedDaemon{}, false, err
+	}
+	return discoverResolved(ctx, dir, d.scan)
 }
 
 // executableStart starts a stopped local daemon by running a kata

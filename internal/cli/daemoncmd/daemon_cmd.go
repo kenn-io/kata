@@ -2230,26 +2230,37 @@ func runDaemonProcess(
 		federationIngressAddress = ingress.Addr().String()
 		bindings = append(bindings, httpd.ListenerBinding{Listener: ingress, Policy: httpd.ListenerPolicy{Kind: httpd.ListenerFederation}})
 	}
-	var runtimeFile string
-	defer func() {
-		if runtimeFile != "" {
-			_ = os.Remove(runtimeFile)
+	var runtimeFiles []string
+	removeRuntimeFiles := func() {
+		for _, path := range runtimeFiles {
+			_ = os.Remove(path)
 		}
-	}()
+	}
+	defer removeRuntimeFiles()
 	onReady := func() error {
 		return shutdown.PublishReady(ctx, func() error {
+			// Apps built before links were followed look under the typed path.
+			// This copy goes first so it exists once the main record does.
+			if dir := daemonruntime.TypedDataDir(ns.DataDir, dbPath); dir != "" {
+				path, err := writeTypedPathRecord(dir, rec, webRuntime.Metadata())
+				if err != nil {
+					daemonLog.Printf("older apps may not find this daemon: %v", err)
+				} else {
+					runtimeFiles = append(runtimeFiles, path)
+				}
+			}
 			path, err := runtimeStore.Write(rec)
 			if err != nil {
 				return err
 			}
-			runtimeFile = path
+			runtimeFiles = append(runtimeFiles, path)
 			if federationIngressAddress != "" {
 				_, _ = fmt.Fprintf(diagnostics, "federation ingress listening at %s\n", federationIngressAddress)
 			}
 			if idleController != nil {
 				idleController.Start()
 			}
-			startDaemonLivenessWatchdog(ctx, workers, runtimeEndpoint, path, diagnostics)
+			startDaemonLivenessWatchdog(ctx, workers, runtimeEndpoint, runtimeFiles, diagnostics)
 			if listen != "" {
 				_, _ = fmt.Fprintf(diagnostics, "kata daemon: listening on %s\n", rec.Endpoint().ConfigAddress())
 			}
@@ -2262,9 +2273,7 @@ func runDaemonProcess(
 	httpHandlersJoined = !errors.Is(serveErr, httpd.ErrHTTPHandlersUnjoined)
 	shutdown.HTTPHandlersDone(httpHandlersJoined)
 	shutdown.Trigger()
-	if runtimeFile != "" {
-		_ = os.Remove(runtimeFile)
-	}
+	removeRuntimeFiles()
 	if errors.Is(serveErr, httpd.ErrHTTPHandlersUnjoined) {
 		closeDependencies = false
 	}
@@ -2272,6 +2281,18 @@ func runDaemonProcess(
 		return nil
 	}
 	return serveErr
+}
+
+// writeTypedPathRecord writes rec to dir without its web keys. An app that
+// reads every runtime folder would count two records with a web address as two
+// running daemons.
+func writeTypedPathRecord(dir string, rec kitdaemon.RuntimeRecord, web map[string]string) (string, error) {
+	rec.Metadata = maps.Clone(rec.Metadata)
+	maps.DeleteFunc(rec.Metadata, func(key, _ string) bool {
+		_, ok := web[key]
+		return ok
+	})
+	return (kitdaemon.RuntimeStore{Dir: dir}).Write(rec)
 }
 
 func startDueNotificationSweeper(

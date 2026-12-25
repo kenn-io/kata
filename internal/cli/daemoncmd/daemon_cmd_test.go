@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
@@ -1117,6 +1119,80 @@ func readRuntimeRecordFromStartedDaemon(t *testing.T, listen string) (*daemonrun
 	var got daemonRuntimeRecordJSON
 	require.NoError(t, json.Unmarshal(body, &got))
 	return ns, got
+}
+
+// Apps built before links were followed look for the daemon under the hash of
+// the database path as typed.
+func TestDaemonStart_LinkedHomePublishesRecordUnderTypedPathHash(t *testing.T) {
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
+	t.Setenv("PORT", "")
+	t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
+	home := filepath.Join(t.TempDir(), "kata")
+	if err := os.Symlink(t.TempDir(), home); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	t.Setenv("KATA_HOME", home)
+	t.Setenv("KATA_DB", "")
+	sum := sha256.Sum256([]byte(filepath.Join(home, "kata.db")))
+	typedDir := filepath.Join(home, "runtime", hex.EncodeToString(sum[:])[:12])
+	namespace, err := daemonruntime.NewNamespace()
+	require.NoError(t, err)
+	require.NotEqual(t, typedDir, namespace.DataDir)
+	mainStore := kitdaemon.RuntimeStore{Dir: namespace.DataDir}
+	mainPath, err := mainStore.Path(os.Getpid())
+	require.NoError(t, err)
+	typedPath, err := (kitdaemon.RuntimeStore{Dir: typedDir}).Path(os.Getpid())
+	require.NoError(t, err)
+
+	t.Run("running", func(t *testing.T) {
+		startTestDaemonWithListen(t, "127.0.0.1:0")
+		require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: the daemon signals readiness through the runtime record
+			_, err := os.Stat(mainPath)
+			return err == nil
+		}, 3*time.Second, 10*time.Millisecond)
+
+		typed, err := (kitdaemon.RuntimeStore{Dir: typedDir}).List()
+		require.NoError(t, err)
+		require.Len(t, typed, 1)
+		main, err := mainStore.List()
+		require.NoError(t, err)
+		require.Len(t, main, 1)
+		assert.Equal(t, os.Getpid(), typed[0].PID)
+		assert.Equal(t, main[0].Address, typed[0].Address)
+		assert.NotEmpty(t, main[0].Metadata["web_origin"])
+		assert.NotContains(t, typed[0].Metadata, "web_origin")
+	})
+
+	assert.NoFileExists(t, mainPath)
+	assert.NoFileExists(t, typedPath)
+}
+
+func TestDaemonStart_UnlinkedHomePublishesOneRuntimeFolder(t *testing.T) {
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
+	t.Setenv("PORT", "")
+	t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
+	// The temporary directory itself can sit behind a link, as on macOS.
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	t.Setenv("KATA_HOME", home)
+	t.Setenv("KATA_DB", "")
+	namespace, err := daemonruntime.NewNamespace()
+	require.NoError(t, err)
+	runtimePath, err := (kitdaemon.RuntimeStore{Dir: namespace.DataDir}).Path(os.Getpid())
+	require.NoError(t, err)
+
+	startTestDaemonWithListen(t, "127.0.0.1:0")
+	require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: the daemon signals readiness through the runtime record
+		_, err := os.Stat(runtimePath)
+		return err == nil
+	}, 3*time.Second, 10*time.Millisecond)
+
+	folders, err := os.ReadDir(filepath.Join(home, "runtime"))
+	require.NoError(t, err)
+	require.Len(t, folders, 1)
+	assert.Equal(t, namespace.DBHash, folders[0].Name())
 }
 
 func TestDaemonStart_RejectsAgentOutputBeforeStartup(t *testing.T) {
