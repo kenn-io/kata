@@ -10,7 +10,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 ## Unreleased
 
 - Get the step that upgrades your database after you update kata. `kata daemon
-  status` now says to run `kata daemon restart`, with the extra steps for
+  status` now says to run `kata daemon restart`, or gives different steps for
   PostgreSQL and service managers, instead of telling you to use a compatible
   binary.
 - Know when your completion note wasn't saved. If someone else closed the task

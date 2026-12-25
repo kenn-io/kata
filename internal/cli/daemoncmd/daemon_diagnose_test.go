@@ -1271,11 +1271,7 @@ func TestDaemonDiagnoseGitAliasWithoutProjectFile(t *testing.T) {
 }
 
 func TestDaemonStatusCurrentHomeOlderSchemaSaysRestart(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("KATA_HOME", home)
-	t.Setenv("KATA_DB", "")
-	t.Setenv("KATA_DSN", "")
-	t.Setenv("KATA_SERVER", "")
+	home := clitest.DeploymentHome(t)
 	t.Chdir(t.TempDir())
 	setSQLiteSchemaVersion(t, filepath.Join(home, "kata.db"), db.CurrentSchemaVersion()-1)
 	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status")
