@@ -128,12 +128,15 @@ describe('DocbankSettings', () => {
   ] as const)('shows why setup failed in %s', async (part, after, offeredAgain) => {
     vi.useFakeTimers()
     vi.stubGlobal('confirm', () => true)
-    const { fetcher } = daemon(found, { ...after, error: 'docbank vault is locked' })
+    const error = 'docbank vault is locked; inspect /srv/kata/daemon.log'
+    const { fetcher } = daemon(found, { ...after, error })
     render(DocbankSettings, { part, postFetch: fetcher })
     await settle()
     await fireEvent.click(connect()!)
     await until(() => expect(screen.getByText("Couldn't connect Docbank.")).toBeTruthy())
-    expect(screen.getByText('docbank vault is locked')).toBeTruthy()
+    const reason = screen.getByText(error)
+    // A long path wraps after a separator rather than inside its file name.
+    expect(reason.querySelectorAll('wbr')).toHaveLength(3)
     if (offeredAgain) expect(connect()).toHaveProperty('disabled', false)
     else expect(connect()).toBeNull()
   })

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/docbank/docbanktest"
 )
@@ -451,6 +453,16 @@ func TestDaemonSettingsConnectDocbankRunsSetupOnce(t *testing.T) {
 	require.True(t, status.Docbank.Connecting, "a failed setup can be retried")
 	require.Empty(t, status.Docbank.Error)
 	require.Len(t, runs, 2)
+
+	// Setup whose restart failed restores config.toml after the log is named.
+	settings.dataDir = t.TempDir()
+	logPath := filepath.Join(settings.dataDir, "daemon.log")
+	require.NoError(t, os.WriteFile(logPath, nil, 0o600))
+	restart := client.WithDaemonLog(errors.New("restart failed: unknown key"), settings.dataDir, -1)
+	exit(errors.New("exit status 1"), fmt.Sprintf("kata: %v; configuration restored\n", restart))
+	status, err = settings.Status(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "restart failed: unknown key; configuration restored; inspect "+logPath, status.Docbank.Error)
 }
 
 func TestDaemonSettingsConnectDocbankWhenConnectedRunsNothing(t *testing.T) {
@@ -516,6 +528,9 @@ func TestDaemonSettingsConnectDocbankCannotStart(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			settingsHome(t, "")
 			settings := newDaemonSettings(config.DaemonConfig{}, "0123456789ab", nil)
+			settings.dataDir = t.TempDir()
+			logPath := filepath.Join(settings.dataDir, "daemon.log")
+			require.NoError(t, os.WriteFile(logPath, nil, 0o600))
 			var setupExited func(error, string)
 			if tc.fail != "" {
 				settings.startHelper = func(exited func(error, string), args ...string) error {
@@ -538,7 +553,7 @@ func TestDaemonSettingsConnectDocbankCannotStart(t *testing.T) {
 				require.NoError(t, err)
 			}
 			require.False(t, status.Docbank.Connecting)
-			require.Equal(t, "no such file", status.Docbank.Error)
+			require.Equal(t, "no such file; inspect "+logPath, status.Docbank.Error)
 		})
 	}
 }

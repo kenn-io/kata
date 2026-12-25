@@ -229,12 +229,17 @@ func validateDaemonReplacement(ctx context.Context, executable string, flags []s
 	ctx, cancel := context.WithTimeout(ctx, daemonReplacementCheckTimeout)
 	defer cancel()
 	if output, err := runReplacementCheck(ctx, executable, daemonArgs(append(flags, "--check-startup")...)); err != nil {
-		if output = bytes.TrimSpace(output); len(output) == 0 {
-			return fmt.Errorf("check replacement startup: %w", err)
-		}
-		return fmt.Errorf("check replacement startup: %w: %s", err, output)
+		return commandError("check replacement startup", err, output)
 	}
 	return nil
+}
+
+// commandError is why a command failed, with what it printed, if anything.
+func commandError(action string, err error, output []byte) error {
+	if output = bytes.TrimSpace(output); len(output) == 0 {
+		return fmt.Errorf("%s: %w", action, err)
+	}
+	return fmt.Errorf("%s: %w: %s", action, err, output)
 }
 
 // runReplacementCheck is a variable so that a test can take the time of a slow start.
@@ -324,7 +329,7 @@ func webRestartFailure(dataDir string, report error) string {
 		reason = reason[at+len(": kata: "):]
 	}
 	// A restart helper has already named the log.
-	reason = strings.TrimSuffix(reason, "; inspect "+filepath.Join(dataDir, "daemon.log"))
+	reason = strings.ReplaceAll(reason, "; inspect "+filepath.Join(dataDir, "daemon.log"), "")
 	return client.WithDaemonLog(errors.New(reason), dataDir, -1).Error()
 }
 

@@ -757,6 +757,24 @@ func DaemonLogWriter(dataDir string) *os.File {
 	return daemonLogWriter(dataDir)
 }
 
+// logNamedError names the daemon log at the end of the error's first line,
+// ahead of any hint.
+type logNamedError struct {
+	err  error
+	path string
+}
+
+func (e logNamedError) Error() string {
+	first, rest, more := strings.Cut(e.err.Error(), "\n")
+	first += "; inspect " + e.path
+	if more {
+		first += "\n" + rest
+	}
+	return first
+}
+
+func (e logNamedError) Unwrap() error { return e.err }
+
 // WithDaemonLog names dataDir's daemon.log, if there is one, on a failed or
 // unfinished start and adds what the daemon wrote there after byte offset
 // start, so output from earlier runs is left out. The last line, normally the
@@ -765,7 +783,7 @@ func DaemonLogWriter(dataDir string) *os.File {
 // or has not exited.
 func WithDaemonLog(err error, dataDir string, start int64) error {
 	path := filepath.Join(dataDir, "daemon.log")
-	unexplained := fmt.Errorf("%w; inspect %s", err, path)
+	unexplained := logNamedError{err, path}
 	if start < 0 {
 		if _, statErr := os.Stat(path); statErr != nil {
 			return err

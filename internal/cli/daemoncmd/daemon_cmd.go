@@ -2033,7 +2033,7 @@ func runDaemonProcess(
 					if err == nil {
 						return
 					}
-					exited(fmt.Errorf("restart failed: %w: %s", err, strings.TrimSpace(output.String())))
+					exited(commandError("restart failed", err, output.Bytes()))
 				},
 			})
 		}

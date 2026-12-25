@@ -21,6 +21,7 @@
     type turnOffLocalEmbeddingsResponse,
     type turnOnLocalEmbeddingsResponse,
   } from '../lib/api/generated'
+  import SlashWrap from './SlashWrap.svelte'
 
   interface Props {
     canAdministerDaemon: boolean
@@ -365,7 +366,7 @@
           />
           {#if setupDetails}
             <Disclosure variant="plain" title="Details" class="search-details">
-              <p class="settings-note">{setupDetails}</p>
+              <p class="settings-note"><SlashWrap text={setupDetails} /></p>
             </Disclosure>
           {/if}
         {/if}

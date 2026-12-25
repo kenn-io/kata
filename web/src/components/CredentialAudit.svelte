@@ -29,6 +29,7 @@
   } from '../lib/api/generated'
   import type { MutationContext, MutationResult } from '../lib/mutations/controller'
   import { formatDay } from '../lib/kata/dates'
+  import SlashWrap from './SlashWrap.svelte'
 
   type StateFilter = 'all' | TokenOut['state']
   type ScopeFilter = 'all' | 'scoped' | 'unscoped'
@@ -348,7 +349,7 @@
       <Notice variant="inline" live tone="error" icon={errorIcon} message={switchError.message} />
       {#if switchError.details}
         <Disclosure variant="plain" title="Details" class="switch-details">
-          <p>{switchError.details}</p>
+          <p><SlashWrap text={switchError.details} /></p>
         </Disclosure>
       {/if}
     {/if}

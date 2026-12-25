@@ -596,8 +596,10 @@ func TestDoctorFailsWhenLiveLocalRuntimeIsUnreachable(t *testing.T) {
 	require.NoError(t, err)
 	cli.Flags = cli.GlobalFlags{Workspace: workspace}
 
-	require.EqualValues(t, "fail", doctorFinding(t, collectDoctor(t.Context()), "daemon.connection").Status,
+	finding := doctorFinding(t, collectDoctor(t.Context()), "daemon.connection")
+	require.EqualValues(t, "fail", finding.Status,
 		"a live runtime record whose endpoint does not answer is a real failure, not a stopped daemon")
+	require.Contains(t, finding.Fix, filepath.Join(ns.DataDir, "daemon.log"))
 }
 
 func TestDoctorDiscoveryRejectsRedirects(t *testing.T) {

@@ -102,7 +102,7 @@ func (s *daemonSettings) startDocbankHelperLocked(exited func(error, string), ar
 	s.docbankConnecting, s.docbankError = true, ""
 	if err := s.startHelper(exited, args...); err != nil {
 		slog.Warn("docbank helper failed", "args", args, "err", err)
-		s.docbankConnecting, s.docbankError = false, err.Error()
+		s.docbankConnecting, s.docbankError = false, webRestartFailure(s.dataDir, err)
 	}
 }
 
