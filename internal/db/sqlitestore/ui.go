@@ -760,22 +760,21 @@ func readUIIssues(
 	}
 	if words := db.FoldSearchWords(query.Text); len(words) > 0 {
 		encoded, _ := json.Marshal(words)
-		args = append(args, string(encoded))
+		args = append(args, string(encoded), textmatch.Fold(query.Text))
 		predicate := `NOT EXISTS (
 			SELECT 1 FROM json_each(?) AS word
 			WHERE NOT kata_contains(i.title, word.value)
 				AND NOT kata_contains(i.body, word.value)
 				AND NOT kata_contains(i.short_id, word.value)
-				AND (instr(word.value, '#') = 0 OR NOT kata_contains(p.name || '#' || i.short_id, word.value))
+				AND NOT (
+					(instr(word.value, '#' || i.short_id) > 0 OR instr(?, kata_fold(p.name) || '#' || i.short_id) > 0)
+					AND kata_contains(p.name || '#' || i.short_id, word.value)
+				)
 				AND NOT EXISTS (
 					SELECT 1 FROM comments c
 					WHERE c.issue_id = i.id AND kata_contains(c.body, word.value)
 				)
 		)`
-		if folded := textmatch.Fold(strings.TrimSpace(query.Text)); strings.Contains(folded, "#") {
-			predicate += ` OR kata_contains(p.name || '#' || i.short_id, ?)`
-			args = append(args, folded)
-		}
 		if len(query.TextMatchIDs) > 0 {
 			matchPredicate, matchArgs := uiSQLiteIssueAllowlist(`i.id`, query.TextMatchIDs)
 			predicate += ` OR ` + matchPredicate
