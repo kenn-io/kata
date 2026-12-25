@@ -975,9 +975,9 @@ func namedProjectNotInitialized(ctx context.Context, store db.Storage, message, 
 			if merged {
 				change = "was merged into"
 			}
-			hint := fmt.Sprintf(`use %q in place of %q in refs, --project, and .kata.toml`, current.Name, name)
+			hint := fmt.Sprintf(`replace %q with %q in issue refs, --project, and .kata.toml`, name, current.Name)
 			if current.DeletedAt != nil {
-				hint = fmt.Sprintf(`run "kata projects restore id:%d", then `, current.ID) + hint
+				hint = fmt.Sprintf(`project %q is archived: run "kata projects restore id:%d", then `, current.Name, current.ID) + hint
 			}
 			data["current_project"] = current.Name
 			return api.NewError(404, "project_not_initialized",
