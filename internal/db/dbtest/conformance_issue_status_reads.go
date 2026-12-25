@@ -27,7 +27,7 @@ func checkIssueStatusMappingReads(t *testing.T, store db.Storage) error {
 	guard := db.IssueSyncImportGuard{BindingID: binding.ID, Provider: "notion", StartedAt: now}
 	ids := make([]int64, 0, 3)
 	for _, source := range []string{binding.SourceKey, binding.SourceKey, "other-source"} {
-		issue, err := createFixtureIssue(ctx, store, project.ID, "Mapped task", "worker", nil)
+		issue, err := CreateFixtureIssue(ctx, store, project.ID, "Mapped task", "worker", nil)
 		require.NoError(t, err)
 		m, err := store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: project.ID, Source: source, ExternalID: issue.UID, ObjectType: "issue", IssueID: &issue.ID})
 		require.NoError(t, err)
@@ -45,7 +45,7 @@ func checkIssueStatusMappingReads(t *testing.T, store db.Storage) error {
 	require.Nil(t, first.Mappings[0].State.Observed)
 	require.Empty(t, first.Mappings[0].State.RemoteLocator)
 	require.Nil(t, first.Mappings[0].PendingEvent)
-	issue, err := createFixtureIssue(ctx, store, project.ID, "Late task", "worker", nil)
+	issue, err := CreateFixtureIssue(ctx, store, project.ID, "Late task", "worker", nil)
 	require.NoError(t, err)
 	late, err := store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: project.ID, Source: binding.SourceKey, ExternalID: issue.UID, ObjectType: "issue", IssueID: &issue.ID})
 	require.NoError(t, err)

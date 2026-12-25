@@ -751,47 +751,9 @@ var storageScenarios = []Scenario{
 		run: checkCloseAuditQueries,
 	},
 	{
-		name:    "issue_sync_expected_binding",
-		methods: []string{"CreateProject", "UpsertIssueSyncBinding"},
-		run:     checkIssueSyncExpectedBinding,
-	},
-	{
 		name:    "issue_status_content_warning",
 		methods: []string{"CreateProject", "UpsertIssueSyncBinding", "ClaimIssueSyncBinding", "RecordIssueSyncSuccess", "IssueSyncBindingByID", "IssueSyncStatusByBinding"},
 		run:     checkIssueStatusContentWarning,
-	},
-	{
-		name:    "issue sync distinct providers",
-		methods: []string{"CreateProject", "UpsertIssueSyncBinding", "IssueSyncBindingByProjectProvider", "IssueSyncStatusByBinding", "DisableIssueSyncBindingByID", "IssueSyncBindingByID", "CreateIssue", "UpsertImportMapping", "CloseIssue", "ReopenIssue"},
-		run:     checkIssueSyncDistinctProviders,
-	},
-	{
-		name: "issue sync lifecycle",
-		methods: []string{
-			"ClaimIssueSyncBinding", "CreateProject", "DisableIssueSyncBindingByID", "IssueSyncBindingByID",
-			"IssueSyncStatusByBinding", "ListDueIssueSyncBindings", "NextIssueSyncDue",
-			"RecordIssueSyncError", "RecordIssueSyncSuccess", "RefreshIssueSyncBinding", "UpsertIssueSyncBinding",
-		},
-		run: checkIssueSyncLifecycle,
-	},
-	{
-		name: "notion_sync",
-		methods: []string{
-			"ClaimIssueSyncBinding", "CreateProject", "DisableIssueSyncBindingByID", "IssueSyncBindingByID",
-			"IssueSyncStatusByBinding", "ListDueIssueSyncBindings",
-			"RecordIssueSyncError", "RecordIssueSyncSuccess", "RefreshIssueSyncBinding", "UpsertIssueSyncBinding",
-			"ImportBatch", "UpsertFederationBinding", "CreateExternalRootBinding", "RemoveProject",
-			"CreateIssue", "UpsertImportMapping", "ImportMappingBySource", "PauseExternalRootBinding",
-		},
-		run: checkNotionSyncStorage,
-	},
-	{
-		name: "metadata and atomic edit",
-		methods: []string{
-			"CreateIssue", "CreateProject", "DesignateInboxProject", "EditIssueAtomic", "EventsAfter", "IssueByID",
-			"LinkByEndpoints", "ListIssueContent", "PatchIssueMetadata", "PatchProjectMetadata", "ProjectByID",
-		},
-		run: checkMetadataAndAtomicEdit,
 	},
 	{
 		name: "due notifications",
@@ -838,14 +800,6 @@ var storageScenarios = []Scenario{
 		run:  checkDueNotificationFederatedClear,
 	},
 	{
-		name: "import mappings",
-		methods: []string{
-			"AddLabel", "CreateComment", "CreateIssue", "CreateLink", "CreateProject",
-			"ImportMappingBySource", "ImportMappingsByProjectSource", "UpsertImportMapping",
-		},
-		run: checkImportMappings,
-	},
-	{
 		name: "external root durable state",
 		methods: []string{
 			"ClaimExternalRootBinding", "ClaimExternalRootBindingForManualAction", "ClaimExternalRootBindingForManualReconcile",
@@ -862,25 +816,9 @@ var storageScenarios = []Scenario{
 		runWithBackend: checkExternalRootBindings,
 	},
 	{
-		name: "external root safety invariants",
-		methods: []string{
-			"ApplyExternalFieldProjection", "ApplyExternalRootProjection", "ClaimExternalRootBinding", "ClearPendingExternalComment", "CreateComment", "CreateLink",
-			"CloseIssue", "ExternalRootBindingByID", "EnsureExternalRootLifecycleRequest", "HasLabel", "ImportMappingBySource", "IssueByID",
-			"ListDueExternalRootBindings", "ListExternalFieldMappings", "PauseExternalRootBinding", "ReleaseExternalRootClaim", "RemoveLabelAndEvent", "RemoveProject",
-			"ImportReplay", "ReopenIssue", "ResolveExternalFieldConflict", "RestoreProject", "ResumeExternalRootBinding", "SetPendingExternalComment", "UpsertExternalCommentProjection",
-			"DeleteLinkByID", "SoftDeleteIssue", "UnbindExternalRootBinding", "UnmapExternalField", "UpsertExternalFieldMapping", "UpsertExternalFieldState", "UpsertFederationBinding", "UpsertImportMapping",
-		},
-		runWithBackend: checkExternalRootSafetyInvariants,
-	},
-	{
-		name: "external root content ownership",
-		methods: []string{
-			"ApplyExternalRootProjection", "CreateExternalRootBinding", "CreateIssue", "CreateProject", "CreateProjectWithUID",
-			"EditIssue", "EditIssueAtomic", "EnableProjectFederation", "ImportBatch",
-			"ImportMappingBySource", "IngestFederationEvents", "IssueByID", "MaxEventID",
-			"PauseExternalRootBinding", "UnbindExternalRootBinding", "UpsertImportMapping", "UpsertIssueSyncBinding",
-		},
-		runWithBackend: checkExternalRootContentOwnership,
+		name:           "external root local publish frontier",
+		methods:        []string{"CreateComment", "CreateExternalRootBinding", "CreateIssue", "CreateProject", "ImportCommentMappingsByIssue"},
+		runWithBackend: checkExternalRootLocalPublishFrontier,
 	},
 	{
 		name: "project relocation",
@@ -1130,11 +1068,6 @@ var storageScenarios = []Scenario{
 			"ImportBatch", "ImportMappingBySource", "IssueByID",
 		},
 		run: checkExternalImportAssignmentExpiry,
-	},
-	{
-		name:    "github local activity",
-		methods: []string{"CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "CreateComment", "AddLabel", "CommentsByIssue", "LabelsByIssue", "EventsAfter", "ClaimOwner", "CloseIssue", "ReopenIssue", "EditIssueAtomic"},
-		run:     checkGitHubLocalActivity,
 	},
 	{
 		name: "external import source owns owner",

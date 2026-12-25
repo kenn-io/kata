@@ -1,4 +1,4 @@
-package dbtest
+package externaltest
 
 import (
 	"testing"
@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/githubsync"
 )
 
@@ -89,7 +90,7 @@ func checkGitHubLocalActivity(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	require.Len(t, comments, 1)
 	require.Equal(t, "local note", comments[0].Body)
-	folded, err := foldProjectIssues(ctx, store, project.ID)
+	folded, err := dbtest.FoldProjectIssues(ctx, store, project.ID)
 	require.NoError(t, err)
 	require.Equal(t, issue.Title, folded.Issues[issue.UID].Title)
 	require.Equal(t, issue.Status, folded.Issues[issue.UID].Status)
@@ -138,7 +139,7 @@ func checkGitHubLocalActivity(t *testing.T, store db.Storage) error {
 	require.Equal(t, new("agent"), issue.Owner)
 	require.Nil(t, issue.AssignmentExpiresOn)
 	require.Greater(t, issue.Revision, claimed.Revision)
-	folded, err = foldProjectIssues(ctx, store, project.ID)
+	folded, err = dbtest.FoldProjectIssues(ctx, store, project.ID)
 	require.NoError(t, err)
 	require.Nil(t, folded.Issues[issue.UID].AssignmentExpiresOn)
 	remote.Assignees = []githubsync.User{{Login: "other"}}

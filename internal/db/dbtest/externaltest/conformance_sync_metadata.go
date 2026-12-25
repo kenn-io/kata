@@ -1,4 +1,4 @@
-package dbtest
+package externaltest
 
 import (
 	"context"
@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 )
 
@@ -52,7 +53,7 @@ func checkIssueSyncDistinctProviders(t *testing.T, store db.Storage) error {
 	status, err := store.IssueSyncStatusByBinding(ctx, first.ID)
 	require.NoError(t, err)
 	assert.Equal(t, first.ID, status.BindingID)
-	issue, err := createFixtureIssue(ctx, store, project.ID, "Shared task", "worker", nil)
+	issue, err := dbtest.CreateFixtureIssue(ctx, store, project.ID, "Shared task", "worker", nil)
 	require.NoError(t, err)
 	for _, binding := range []db.IssueSyncBinding{first, second} {
 		_, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: project.ID, Source: binding.SourceKey, ExternalID: "task-1", ObjectType: "issue", IssueID: &issue.ID})
@@ -110,7 +111,7 @@ func checkIssueSyncDistinctProviders(t *testing.T, store db.Storage) error {
 	assert.ErrorIs(t, err, db.ErrIssueSyncProjectAlreadyBound)
 	replay := func(change func(*db.IssueSyncBindingExport)) error {
 		t.Helper()
-		records, err := CollectImportRecords(ctx, store, db.ExportFilter{IncludeDeleted: true})
+		records, err := dbtest.CollectImportRecords(ctx, store, db.ExportFilter{IncludeDeleted: true})
 		require.NoError(t, err)
 		for _, record := range records {
 			if b, ok := record.(*db.IssueSyncBindingExport); ok && b.ID == second.ID {
@@ -300,7 +301,7 @@ func checkIssueSyncLifecycleProvider(t *testing.T, store db.Storage, provider st
 func checkMetadataAndAtomicEdit(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
-	fixture, err := CreateIssueFixture(ctx, store, "metadata-atomic", "original", "author", nil)
+	fixture, err := dbtest.CreateIssueFixture(ctx, store, "metadata-atomic", "original", "author", nil)
 	if err != nil {
 		return err
 	}
@@ -454,11 +455,11 @@ func checkMetadataAndAtomicEdit(t *testing.T, store db.Storage) error {
 	assert.True(t, changed)
 	assert.JSONEq(t, `{}`, string(restoredInbox.Metadata))
 
-	blocked, err := createFixtureIssue(ctx, store, fixture.Project.ID, "blocked", "author", nil)
+	blocked, err := dbtest.CreateFixtureIssue(ctx, store, fixture.Project.ID, "blocked", "author", nil)
 	if err != nil {
 		return err
 	}
-	related, err := createFixtureIssue(ctx, store, fixture.Project.ID, "related", "author", nil)
+	related, err := dbtest.CreateFixtureIssue(ctx, store, fixture.Project.ID, "related", "author", nil)
 	if err != nil {
 		return err
 	}
@@ -511,7 +512,7 @@ func checkMetadataAndAtomicEdit(t *testing.T, store db.Storage) error {
 	}
 	_, err = store.LinkByEndpoints(ctx, relatedFrom, relatedTo, "related")
 	assert.NoError(t, err)
-	parent, err := createFixtureIssue(ctx, store, fixture.Project.ID, "parent", "author", nil)
+	parent, err := dbtest.CreateFixtureIssue(ctx, store, fixture.Project.ID, "parent", "author", nil)
 	if err != nil {
 		return err
 	}
@@ -651,7 +652,7 @@ func checkMetadataAndAtomicEdit(t *testing.T, store db.Storage) error {
 	assert.Equal(t, 3, metadataEvents)
 	assert.Zero(t, rolledBackEvents)
 
-	guarded, err := createFixtureIssue(ctx, store, fixture.Project.ID, "guarded metadata", "author", nil)
+	guarded, err := dbtest.CreateFixtureIssue(ctx, store, fixture.Project.ID, "guarded metadata", "author", nil)
 	if err != nil {
 		return err
 	}
@@ -702,7 +703,7 @@ func checkMetadataAndAtomicEdit(t *testing.T, store db.Storage) error {
 	assert.Equal(t, guardedUpdate.NewRevision, guardedAfterConflict.Revision)
 	assert.JSONEq(t, `{"custom":{"enabled":false,"rank":2}}`, string(guardedAfterConflict.Metadata))
 
-	racing, err := createFixtureIssue(ctx, store, fixture.Project.ID, "metadata race", "author", nil)
+	racing, err := dbtest.CreateFixtureIssue(ctx, store, fixture.Project.ID, "metadata race", "author", nil)
 	if err != nil {
 		return err
 	}
@@ -755,7 +756,7 @@ func checkMetadataAndAtomicEdit(t *testing.T, store db.Storage) error {
 func checkImportMappings(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
-	fixture, err := CreateIssueFixture(ctx, store, "mapping-project", "mapped issue", "importer", nil)
+	fixture, err := dbtest.CreateIssueFixture(ctx, store, "mapping-project", "mapped issue", "importer", nil)
 	if err != nil {
 		return err
 	}
@@ -768,7 +769,7 @@ func checkImportMappings(t *testing.T, store db.Storage) error {
 	if _, err := store.AddLabel(ctx, fixture.Issue.ID, "external", "importer"); err != nil {
 		return fmt.Errorf("create mapped label: %w", err)
 	}
-	peer, err := createFixtureIssue(ctx, store, fixture.Project.ID, "mapped peer", "importer", nil)
+	peer, err := dbtest.CreateFixtureIssue(ctx, store, fixture.Project.ID, "mapped peer", "importer", nil)
 	if err != nil {
 		return err
 	}
