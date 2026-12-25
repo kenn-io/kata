@@ -226,7 +226,7 @@ func (p RelayResetProtocol) applyReset(ctx context.Context, install relayResetIn
 	// The reset's imported events must not be echoed as fresh local intent.
 	// They are inserted with original IDs/hashes, independently of hop sequencing.
 	// Daemon-local catalog history, such as renames and alias removals, has no
-	// root receipt and is not in the snapshot, so it stays. Every other record,
+	// root receipt, so it stays, like unpurged local history. Every other record,
 	// including anything a root receipt attests, is replaced.
 	if err := p.Backend.ReplaceRelayHistory(ctx, install.projectID, install.projectUID); err != nil {
 		return err

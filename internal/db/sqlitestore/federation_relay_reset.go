@@ -59,8 +59,10 @@ func (b relayResetBackend) ValidateRelayResetEvents(projectUID string, events []
 }
 
 func (b relayResetBackend) ReplaceRelayHistory(ctx context.Context, projectID int64, projectUID string) error {
-	//nolint:gosec // Only fixed event-type SQL is concatenated; values use placeholders.
-	if _, err := b.tx.ExecContext(ctx, `DELETE FROM events WHERE project_id=? AND NOT (type IN (`+db.RelayResetRetainedEventTypesSQL()+`) AND issue_uid IS NULL AND issue_id IS NULL AND NOT EXISTS(SELECT 1 FROM federation_event_provenance p WHERE p.project_uid=? AND p.event_uid=events.uid))`, projectID, projectUID); err != nil {
+	if _, err := b.tx.ExecContext(ctx, db.DeleteRelayResetEventsSQL, projectID, projectUID); err != nil {
+		return err
+	}
+	if _, err := b.tx.ExecContext(ctx, db.DetachRelayResetEventsSQL, projectID); err != nil {
 		return err
 	}
 	return clearFederatedProjection(ctx, b.tx, projectID)
@@ -87,7 +89,11 @@ func (b relayResetBackend) InsertRelayResetEvent(ctx context.Context, projectID 
 }
 
 func (b relayResetBackend) MaterializeFederatedProject(ctx context.Context, projectID int64) error {
-	return b.d.materializeFederatedProjectTx(ctx, b.tx, projectID, true, nil, nil)
+	if err := b.d.materializeFederatedProjectTx(ctx, b.tx, projectID, true, nil, nil); err != nil {
+		return err
+	}
+	_, err := b.tx.ExecContext(ctx, db.DeletePurgedRelayHistorySQL, projectID)
+	return err
 }
 
 func (b relayResetBackend) DeleteOrphanRelayArtifacts(ctx context.Context, projectUID string) error {

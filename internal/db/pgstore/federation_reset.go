@@ -120,13 +120,13 @@ func rejectLegacyFederationResetTx(ctx context.Context, tx *sql.Tx, projectID in
 	return mapSQLError(err, nil)
 }
 
-// clearRelayProjectTx replaces a relay project's projection but keeps
-// daemon-local catalog history, such as renames and alias removals, which has
-// no root receipt and is not in the snapshot. Every other record, including
-// anything a root receipt attests, is replaced.
+// clearRelayProjectTx replaces a relay project's history and projection,
+// keeping what DeleteRelayResetEventsSQL keeps.
 func clearRelayProjectTx(ctx context.Context, tx *sql.Tx, projectID int64, projectUID string) error {
-	// #nosec G202 -- The event-type list is fixed native SQL; the project values are bound.
-	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE project_id=$1 AND NOT (type IN (`+db.RelayResetRetainedEventTypesSQL()+`) AND issue_uid IS NULL AND issue_id IS NULL AND NOT EXISTS(SELECT 1 FROM federation_event_provenance p WHERE p.project_uid=$2 AND p.event_uid=events.uid))`, projectID, projectUID); err != nil {
+	if _, err := tx.ExecContext(ctx, db.DeleteRelayResetEventsSQL, projectID, projectUID); err != nil {
+		return mapSQLError(err, nil)
+	}
+	if _, err := tx.ExecContext(ctx, db.DetachRelayResetEventsSQL, projectID); err != nil {
 		return mapSQLError(err, nil)
 	}
 	return clearFederatedProjectionTx(ctx, tx, projectID)

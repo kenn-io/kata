@@ -65,6 +65,49 @@ func TestRelayAdoptionKeepsRetainedHistoryFromDownstream(t *testing.T) {
 			closes, err := leaf.Store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: leaf.Project.ID, Types: []string{"issue.closed", "issue.reopened", db.RepeatedImportEventType}, Limit: 100})
 			require.NoError(t, err)
 			require.Empty(t, closes)
+
+			history := func() map[string]string {
+				rows, err := relay.Store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: relay.Project.ID, Types: []string{"issue.closed", "issue.reopened", db.RepeatedImportEventType}, Limit: 100})
+				require.NoError(t, err)
+				out := map[string]string{}
+				for _, row := range rows {
+					out[row.UID] = row.Payload
+				}
+				return out
+			}
+			kept := history()
+			require.Len(t, kept, 5)
+			// A root purge resets the relay's history from a checkpoint.
+			purge := func(uid string) {
+				issue, err := root.Store.IssueByUID(t.Context(), uid, db.IncludeDeletedNo)
+				require.NoError(t, err)
+				// Deliver everything downstream first; a reset refuses otherwise.
+				federationtest.SyncRelayMatrixNode(t, relay)
+				federationtest.SyncRelayMatrixNode(t, leaf)
+				federationtest.SyncRelayMatrixNode(t, relay)
+				_, err = root.Store.PurgeIssue(t.Context(), issue.ID, "admin", nil)
+				require.NoError(t, err)
+				federationtest.SyncRelayMatrixNode(t, relay)
+				federationtest.SyncRelayMatrixNode(t, leaf)
+				_, err = relay.Store.IssueByUID(t.Context(), uid, db.IncludeDeletedYes)
+				require.ErrorIs(t, err, db.ErrNotFound)
+			}
+			unrelated, _, err := root.Store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Unrelated", Author: "operator"})
+			require.NoError(t, err)
+			purge(unrelated.UID)
+			require.Equal(t, kept, history())
+			messages, err := relay.Store.EffectiveCloseMessages(t.Context(), relay.Project.ID, []string{issues[0].UID})
+			require.NoError(t, err)
+			require.Equal(t, "Fixed", messages[issues[0].UID])
+
+			purge(issues[0].UID)
+			require.Len(t, history(), len(kept)-1)
+
+			moved, err := relay.Store.IssueByUID(t.Context(), issues[1].UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			_, err = relay.Store.PurgeIssue(t.Context(), moved.ID, "operator", nil)
+			require.NoError(t, err)
+			require.Len(t, history(), len(kept)-3)
 		})
 	}
 }
