@@ -557,7 +557,8 @@ occupies it. Clear a handled reminder with `kata notify abc4 --to <owner> --clea
 clearing alex's request is separate. A reminder already delivered and cleared
 for the same recipient and date is not sent again. One that a reply replaced
 returns once the slot is empty. A person's or agent's request written over a
-reminder marks it handled. On federated projects, the hub generates reminders
+date reminder marks it handled, but a "no open blockers" notice returns once that
+request is cleared. On federated projects, the hub generates reminders
 and replication delivers them; a disconnected spoke does not generate its own
 reminders. Upgrade the hub before its spokes, because an older hub never restores
 a date reminder that an upgraded spoke's reply replaced.
