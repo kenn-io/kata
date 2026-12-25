@@ -496,6 +496,24 @@ func RunUISnapshotCollectionContract(t *testing.T, open func(*testing.T) db.Stor
 	require.Contains(t, uiIssueUIDs(graph.GraphIssues), closedLinked.UID,
 		"graph authority must not inherit the collection's open-status filter")
 	require.NotEmpty(t, graph.GraphLinks)
+
+	searchProject, err := store.CreateProject(ctx, "Équipe")
+	require.NoError(t, err)
+	searchTarget := createCursorIssue(ctx, t, store, searchProject.ID, "Alpha task")
+	createCursorIssue(ctx, t, store, searchProject.ID, "Beta task")
+	for _, text := range []string{
+		"Équipe#" + searchTarget.ShortID,
+		"equipe#" + strings.ToUpper(searchTarget.ShortID),
+		"#" + searchTarget.ShortID,
+		searchTarget.ShortID,
+	} {
+		found, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Text: text})
+		require.NoError(t, err)
+		require.Equal(t, []string{searchTarget.UID}, uiIssueUIDs(found.Issues), "text %q", text)
+	}
+	bareProject, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Text: "equipe"})
+	require.NoError(t, err)
+	require.Empty(t, bareProject.Issues, "bare project name must not match qualified IDs")
 }
 
 // RunUIReferenceSearchContract checks case-insensitive task picker searches.

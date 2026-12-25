@@ -766,6 +766,7 @@ func readUIIssues(
 			WHERE NOT kata_contains(i.title, word.value)
 				AND NOT kata_contains(i.body, word.value)
 				AND NOT kata_contains(i.short_id, word.value)
+				AND (instr(word.value, '#') = 0 OR NOT kata_contains(p.name || '#' || i.short_id, word.value))
 				AND NOT EXISTS (
 					SELECT 1 FROM comments c
 					WHERE c.issue_id = i.id AND kata_contains(c.body, word.value)
