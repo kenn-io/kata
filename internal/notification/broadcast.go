@@ -8,7 +8,8 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode/utf8"
+
+	"go.kenn.io/kit/textcut"
 )
 
 // BroadcastRecipients resolves one bounded explicit audience. Teammate mode
@@ -120,13 +121,7 @@ func CheckBroadcastRate(records []BroadcastRecord, sender, message string, now t
 		lastBroadcastAt = time.Time{}
 		lastBroadcastBy = ""
 	}
-	if len(prefix) > 128 {
-		end := 128
-		for end > 0 && !utf8.RuneStart(prefix[end]) {
-			end--
-		}
-		prefix = prefix[:end]
-	}
+	prefix = textcut.PrefixBytes(prefix, 128)
 	return &RateLimitError{RetryAfterSeconds: max(1, int(math.Ceil(retry.Sub(now).Seconds()))), Window: window, LastBroadcastAt: lastBroadcastAt, LastBroadcastBy: lastBroadcastBy, LastMessagePrefix: prefix}
 }
 

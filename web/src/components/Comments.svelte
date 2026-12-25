@@ -3,7 +3,13 @@
   import { tick, untrack } from 'svelte'
   /* eslint-disable svelte/prefer-svelte-reactivity -- reference counts are a transient search-result lookup. */
   import { commentEvidenceLength, trimCommentEvidence } from '../lib/kata/commentEvidence'
-  import { CommentRelations, CreationAttribution, authorName, creationFor } from '@kenn-io/kata-ui'
+  import {
+    CommentRelations,
+    CreationAttribution,
+    authorInitial,
+    authorName,
+    creationFor,
+  } from '@kenn-io/kata-ui'
   import {
     Avatar,
     Button,
@@ -428,7 +434,7 @@
             <div class="comment-meta">
               <Avatar
                 name={author}
-                initials={author.slice(0, 1).toUpperCase()}
+                initials={authorInitial(author)}
                 tone="neutral"
                 decorative
                 size={20}
