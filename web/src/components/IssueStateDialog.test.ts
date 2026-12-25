@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { TaskDrafts } from '../lib/kata/taskDrafts'
 import type { KataTaskDetail } from '../lib/kata/types'
 
 import IssueStateDialog from './IssueStateDialog.svelte'
@@ -66,6 +67,70 @@ async function openTargetPicker(
 describe('IssueStateDialog', () => {
   afterEach(() => {
     cleanup()
+  })
+
+  it('reopens a kept completion form until the user closes it', async () => {
+    const drafts = new TaskDrafts()
+    const props = { issue: makeIssue(), drafts, onCloseIssue: vi.fn(), onReopenIssue: vi.fn() }
+    const view = render(IssueStateDialog, { props })
+    await fireEvent.click(screen.getByRole('button', { name: 'Complete…' }))
+    await fireEvent.click(screen.getByRole('radio', { name: /Duplicate/ }))
+    await fireEvent.input(screen.getByLabelText(/Completion note/), {
+      target: { value: targetNote },
+    })
+    view.unmount()
+
+    render(IssueStateDialog, { props })
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: /Duplicate/ }).checked).toBe(true)
+    expect(screen.getByLabelText<HTMLTextAreaElement>(/Completion note/).value).toBe(targetNote)
+    expect(props.onCloseIssue).not.toHaveBeenCalled()
+  })
+
+  it.each(['Escape', 'Cancel'])(
+    'keeps the note of a form closed with %s for the next opening',
+    async (leave) => {
+      const drafts = new TaskDrafts()
+      const props = { issue: makeIssue(), drafts, onCloseIssue: vi.fn(), onReopenIssue: vi.fn() }
+      const view = render(IssueStateDialog, { props })
+      await fireEvent.click(screen.getByRole('button', { name: 'Complete…' }))
+      const note = () => screen.getByLabelText<HTMLTextAreaElement>(/Completion note/)
+      await fireEvent.input(note(), { target: { value: targetNote } })
+      if (leave === 'Cancel') await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      else await fireEvent.keyDown(note(), { key: 'Escape' })
+      expect(screen.queryByRole('dialog', { name: 'Complete task' })).toBeNull()
+
+      // Coming back to the task, or reloading, leaves the form closed.
+      view.unmount()
+      render(IssueStateDialog, { props })
+      expect(screen.queryByRole('dialog', { name: 'Complete task' })).toBeNull()
+      await fireEvent.click(screen.getByRole('button', { name: 'Complete…' }))
+      expect(note().value).toBe(targetNote)
+    },
+  )
+
+  it.each([
+    { outcome: 'an accepted', ok: true, kept: undefined },
+    { outcome: 'a refused', ok: false, kept: targetNote },
+  ])('after $outcome close, keeps the right note', async ({ ok, kept }) => {
+    const drafts = new TaskDrafts()
+    const onCloseIssue = vi.fn(async () => ok)
+    render(IssueStateDialog, {
+      props: {
+        issue: makeIssue(),
+        drafts,
+        evidenceOptional: true,
+        onCloseIssue,
+        onReopenIssue: vi.fn(),
+      },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Complete…' }))
+    await fireEvent.input(screen.getByLabelText(/Completion note/), {
+      target: { value: targetNote },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: 'Complete' }))
+
+    expect(onCloseIssue).toHaveBeenCalledOnce()
+    await vi.waitFor(() => expect(drafts.form('note', 'issue-1')?.text).toBe(kept))
   })
 
   async function openCompletePreview(blockedUIDs: string[]): Promise<HTMLElement> {
@@ -388,6 +453,34 @@ describe('IssueStateDialog', () => {
 
     expect(await within(dialog).findByText('That would make a loop.')).toBeTruthy()
     expect(within(dialog).getByRole('button', { name: chosen })).toBeTruthy()
+  })
+
+  it('keeps the chosen target task in a kept form', async () => {
+    const onCloseIssue = vi.fn(async () => true)
+    const props = {
+      issue: makeIssue(),
+      drafts: new TaskDrafts(),
+      searchReferences: async () => [reference('demo', 'bbbb', 'Login fails on retry')],
+      onCloseIssue,
+      onReopenIssue: vi.fn(),
+    }
+    const view = render(IssueStateDialog, { props })
+    await fireEvent.click(screen.getByRole('button', { name: 'Complete…' }))
+    await fireEvent.click(screen.getByRole('radio', { name: /Superseded/ }))
+    await fireEvent.input(screen.getByLabelText(/Completion note/), {
+      target: { value: targetNote },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: /^Target issue/ }))
+    await fireEvent.mouseDown(await screen.findByRole('option'))
+    await screen.findByRole('button', { name: /^Target issue: demo#bbbb/ })
+    view.unmount()
+
+    render(IssueStateDialog, { props })
+    expect(screen.getByRole('button', { name: 'Target issue: demo#bbbb' })).toBeTruthy()
+    await fireEvent.click(screen.getByRole('button', { name: 'Complete' }))
+    expect(onCloseIssue).toHaveBeenCalledWith(
+      expect.objectContaining({ evidence: [{ type: 'superseded-by', issue_ref: 'demo#bbbb' }] }),
+    )
   })
 
   it('retries a failed search from the list without leaving the form', async () => {

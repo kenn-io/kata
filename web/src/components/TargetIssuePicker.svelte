@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Typeahead, type TypeaheadOption } from '@kenn-io/kit-ui'
+  import { untrack } from 'svelte'
   import type { UIIssueReference } from '../lib/api/generated'
 
   interface Props {
@@ -25,6 +26,14 @@
   let error = $state('')
   let query = ''
   let searchGeneration = 0
+
+  // A kept target arrives as a bare ID, so search for it to show its title.
+  $effect(() => {
+    const kept = value
+    untrack(() => {
+      if (kept && !options.some((task) => task.name === kept)) void search(kept)
+    })
+  })
 
   async function search(next: string): Promise<void> {
     const generation = ++searchGeneration
@@ -69,7 +78,7 @@
     {disabled}
     remote
     placeholder="Target issue"
-    fallbackLabel="Search tasks or paste an ID"
+    fallbackLabel={value || 'Search tasks or paste an ID'}
     emptyLabel="No matching tasks"
     onquery={(next) => void search(next)}
     onselect={select}

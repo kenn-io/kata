@@ -104,6 +104,7 @@
     KataPatchRecurrenceInput,
     KataRecurrence,
     KataTaskCloseRequest,
+    KataTaskCloseResult,
     KataTaskEditPatch,
   } from './lib/kata/types'
   import {
@@ -912,8 +913,7 @@
 
   async function loadReferences(): Promise<void> {
     if (destroyed) return
-    const generation = referenceGeneration + 1
-    referenceGeneration = generation
+    const generation = referenceGeneration
     referenceAbort?.abort()
     const abort = new AbortController()
     referenceAbort = abort
@@ -1256,17 +1256,26 @@
     )
   }
 
-  async function closeIssue(request: KataTaskCloseRequest): Promise<boolean> {
+  async function closeIssue(request: KataTaskCloseRequest): Promise<KataTaskCloseResult> {
     const selected = selectedIssue()
     const target = selected ? selectedMutationTarget(selected.uid) : undefined
     if (!target) return false
-    return runMutation({ draft: request, actionKind: 'issue_closed' }, (context) =>
-      closeIssueRequest(
-        { projectId: target.project_id, ref: target.ref },
-        context.body({ ...request }, requestActor),
-        { headers: { 'X-Kata-Surface': 'web' } },
-      ),
+    // A repeat close answers success with changed=false and keeps none of this note.
+    let repeated = false
+    const ok = await runMutation(
+      { draft: request, actionKind: 'issue_closed' },
+      async (context) => {
+        const result = await closeIssueRequest(
+          { projectId: target.project_id, ref: target.ref },
+          context.body({ ...request }, requestActor),
+          { headers: { 'X-Kata-Surface': 'web' } },
+        )
+        repeated = result.status === 200 && !result.data.changed
+        return result
+      },
     )
+    // The form says so itself, since the refreshed task can't when that refresh fails.
+    return ok && repeated ? 'already-closed' : ok
   }
 
   async function reopenIssue(): Promise<void> {

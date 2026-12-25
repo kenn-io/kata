@@ -6,7 +6,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/clipperhouse/uax29/v2/graphemes"
 	"go.kenn.io/kit/search/lexical"
+	"go.kenn.io/kit/textcut"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -57,11 +59,17 @@ func Excerpt(query, body string) string {
 		windowStart = max(0, (focusStart+focusEnd-windowSize)/2)
 		windowStart = min(windowStart, max(0, len(excerptRunes)-windowSize))
 	}
-	windowEnd := min(len(excerptRunes), windowStart+windowSize)
+	text := string(excerptRunes)
+	// Start at the first whole character at or after windowStart.
+	head, skipped := 0, 0
+	for chars := graphemes.FromString(text); skipped < windowStart && chars.Next(); head = chars.End() {
+		skipped += utf8.RuneCountInString(chars.Value())
+	}
+	window := textcut.PrefixRunes(text[head:], windowSize)
 	return formatSearchExcerpt(
-		excerptRunes[windowStart:windowEnd],
-		leftTrimmed || windowStart > 0,
-		rightTrimmed || windowEnd < len(excerptRunes),
+		[]rune(window),
+		leftTrimmed || head > 0,
+		rightTrimmed || head+len(window) < len(text),
 	)
 }
 
