@@ -1191,17 +1191,19 @@ access the project they were written in. Under a host access controller, they
 never match.
 
 <a id="case-and-accents"></a>
-Lexical search ignores letter case in every script and accents on Latin and
-Greek letters, in both the query and the text: `muller` finds `Müller`, and
-`Müller` finds `Muller`. It also treats `ø` as `o`, `đ` as `d`, `ł` as `l`, `ß`
-as `ss`, `ё` as `е`, and full-width letters and digits as ordinary ones. Marks
-in other scripts still count, so `и` doesn't find `й` and `か` doesn't find `が`.
+The browser's board search and task pickers, the TUI's `/` filter, and
+`kata search` on SQLite ignore letter case in every script and accents on Latin
+and Greek letters, in both the query and the text: `muller` finds `Müller`, and
+`Müller` finds `Muller`. They also treat `ø` as `o`, `đ` as `d`, `ł` as `l`,
+`ß` as `ss`, `ё` as `е`, and full-width letters and digits as ordinary ones.
+Marks in other scripts still count, so `и` doesn't find `й` and `か` doesn't
+find `が`. On PostgreSQL, `kata search` uses PostgreSQL's `unaccent` dictionary.
 
-Lexical search matches whole words: `mull` doesn't find `Müller`, though the
-browser's search and pickers and the TUI's `/` filter do. It looks inside text
-only for the [scripts and full-width digits listed below](#unspaced-text). On
-SQLite, it can also find part of a word in scripts such as Hindi: `नमस` finds
-`नमस्ते`.
+Lexical search matches whole words: `mull` doesn't find `Müller`, and a number
+typed in full-width digits matches only whole words, though the browser's search
+and pickers and the TUI's `/` filter match part of a word. It looks inside text
+only for the [scripts listed below](#unspaced-text). On SQLite, it can also find
+part of a word in scripts such as Hindi: `नमस` finds `नमस्ते`.
 
 In a lexical search, an issue scores zero if any query word appears only in its
 close messages, and an extra match in a close message leaves an existing

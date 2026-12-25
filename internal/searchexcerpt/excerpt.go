@@ -112,9 +112,7 @@ func matchPhrase(tokens, phrase []searchExcerptToken) (int, int, bool) {
 		if token.value == term.value {
 			continue
 		}
-		// Test the typed word: folding narrows full-width digits, which
-		// match inside words, to ASCII digits, which don't.
-		if !lexical.ContainsUnspaced(term.raw) {
+		if !lexical.ContainsUnspaced(term.value) {
 			return 0, 0, false
 		}
 		from, to, _ := textmatch.Find(token.raw, term.raw, true)

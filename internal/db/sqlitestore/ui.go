@@ -740,9 +740,9 @@ func readUIIssues(
 	}
 	owners := uiFilterValues(query.Owners, query.Owner)
 	if len(owners) > 0 {
-		statement += ` AND kata_fold(i.owner) IN (` + uiSQLitePlaceholders(len(owners)) + `)`
+		statement += ` AND i.owner IN (` + uiSQLitePlaceholders(len(owners)) + `)`
 		for _, owner := range owners {
-			args = append(args, textmatch.Fold(owner))
+			args = append(args, owner)
 		}
 		if readyRequested {
 			statement += ` AND (i.assignment_expires_on IS NULL OR i.assignment_expires_on > ?)`

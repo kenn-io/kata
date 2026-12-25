@@ -64,14 +64,7 @@ func (d *Store) searchFTS(ctx context.Context, r searchFTSReq) ([]db.SearchCandi
 		limit = 200
 	}
 
-	// Fold each word after splitting: folding first would turn a full-width
-	// "２０２４", which matches inside words, into a whole word.
-	fields, runs := searchexcerpt.SearchWords(q, r.mode != searchAny)
-	for _, words := range [][]string{fields, runs} {
-		for i := range words {
-			words[i] = textmatch.Fold(words[i])
-		}
-	}
+	fields, runs := searchexcerpt.SearchWords(textmatch.Fold(q), r.mode != searchAny)
 	phrases, substrings, err := searchablePhrases(ctx, fields, runs)
 	if err != nil {
 		return nil, fmt.Errorf("search fts: %w", err)
@@ -565,7 +558,7 @@ func searchablePhrases(ctx context.Context, fields, runs []string) ([]string, ma
 			return nil, nil, err
 		}
 		phrase, word := phrases[doc-1], words[doc-1]
-		isRun := slices.Contains(runs, word)
+		isRun := doc > len(fields)
 		if isRun {
 			normalized += "\x00" + folded
 		}

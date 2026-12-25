@@ -802,7 +802,7 @@ func TestRestrictedRuntimeRoleCanAdoptExistingProject(t *testing.T) {
 	require.Error(t, err, "runtime role must remain unable to alter schema objects")
 }
 
-func TestBootstrapMultipleSchemas(t *testing.T) {
+func TestBootstrapMultipleSchemasSharesUnaccent(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
@@ -821,7 +821,7 @@ func TestBootstrapMultipleSchemas(t *testing.T) {
 		_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{
 			ProjectID: project.ID, Title: "résumé search", Author: "conformance-agent",
 		})
-		require.NoError(t, err, "search triggers must work in every schema")
+		require.NoError(t, err, "search triggers must resolve the shared unaccent dictionary")
 		require.NoError(t, store.Close())
 	}
 }
@@ -1064,7 +1064,7 @@ func TestValidationRejectsIncompleteCanonicalSchema(t *testing.T) {
 		{name: "function", mutation: `DROP FUNCTION %s.rebuild_issue_search(BIGINT) CASCADE`, want: `function "rebuild_issue_search(bigint)"`},
 		{name: "function_definition", mutation: `CREATE OR REPLACE FUNCTION %s.enforce_uid_immutable() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$`, want: `function definitions do not match`},
 		{name: "function_attribute", mutation: `ALTER FUNCTION %s.rewrite_project_uid_for_adoption(BIGINT, TEXT) SECURITY INVOKER`, want: `function definitions do not match`},
-		{name: "text_search_definition", mutation: `ALTER TEXT SEARCH CONFIGURATION %s.kata_simple_unaccent ALTER MAPPING FOR word WITH pg_catalog.english_stem`, want: `text search definitions do not match`},
+		{name: "text_search_definition", mutation: `ALTER TEXT SEARCH CONFIGURATION %s.kata_simple_unaccent ALTER MAPPING FOR word WITH pg_catalog.simple`, want: `text search definitions do not match`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			schema := "manifest_" + test.name

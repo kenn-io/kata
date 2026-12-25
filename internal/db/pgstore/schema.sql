@@ -18,10 +18,31 @@
 -- Table order is FK-dependency: parents before children. recurrences appears
 -- before issues because issues references recurrences.
 
--- Custom text-search config: lower-no-stem tokenization. kata_fold has already
--- removed what search ignores. The name is kept from when it applied unaccent.
+CREATE EXTENSION IF NOT EXISTS unaccent WITH SCHEMA public;
+DO $$
+DECLARE
+  extension_schema TEXT;
+BEGIN
+  SELECT n.nspname
+    INTO extension_schema
+    FROM pg_extension e
+    JOIN pg_namespace n ON n.oid = e.extnamespace
+   WHERE e.extname = 'unaccent';
+  IF extension_schema <> 'public' THEN
+    RAISE EXCEPTION
+      'postgres extension "unaccent" is installed in schema "%"; move it to "public" before installing kata',
+      extension_schema;
+  END IF;
+END
+$$;
+
+-- Custom text-search config: unaccent over simple. Same lower-no-stem
+-- tokenization as SQLite's `unicode61 remove_diacritics 2`.
 DROP TEXT SEARCH CONFIGURATION IF EXISTS kata_simple_unaccent;
 CREATE TEXT SEARCH CONFIGURATION kata_simple_unaccent (COPY = simple);
+ALTER TEXT SEARCH CONFIGURATION kata_simple_unaccent
+  ALTER MAPPING FOR hword, hword_part, word
+  WITH public.unaccent, pg_catalog.simple;
 
 -- ----------------------------------------------------------------------
 -- meta: schema_version / instance_uid / created_by_version (key/value).
@@ -666,10 +687,8 @@ CREATE INDEX idx_pending_claim_requests_issue ON pending_claim_requests(issue_id
 -- ----------------------------------------------------------------------
 
 CREATE TABLE issues_search (
-  issue_id   BIGINT PRIMARY KEY REFERENCES issues(id) ON DELETE CASCADE,
-  tsv        tsvector NOT NULL,
-  title_fold TEXT NOT NULL,
-  body_fold  TEXT NOT NULL
+  issue_id BIGINT PRIMARY KEY REFERENCES issues(id) ON DELETE CASCADE,
+  tsv      tsvector NOT NULL
 );
 CREATE INDEX idx_issues_search_tsv ON issues_search USING GIN(tsv);
 
@@ -677,53 +696,21 @@ CREATE OR REPLACE FUNCTION kata_search_text(value text) RETURNS text LANGUAGE sq
   SELECT translate(value, $punct$!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~$punct$, repeat(' ', 32))
 $$;
 
--- kata_fold mirrors textmatch.Fold, which SQLite calls directly: stored and
--- typed text compare equal when they differ only in ignored ways.
-CREATE OR REPLACE FUNCTION kata_fold(value text) RETURNS text
-LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
-DECLARE
-  folded text;
-BEGIN
-  -- ASCII text needs only lowercasing.
-  IF octet_length(value) = char_length(value) THEN
-    RETURN lower(value COLLATE "C");
-  END IF;
-  -- Drop the marks after Latin and Greek letters, and the dots of U+0451.
-  folded := regexp_replace(normalize(value, NFD),
-    '([A-Za-z\u00aa\u00ba\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u02af\u0370-\u0373\u0376\u0377\u037a-\u037d\u037f\u0386\u0388-\u03ff\u1d00-\u1dbf\u1e00-\u1fbc\u1fbe\u1fc2-\u1fcc\u1fd0-\u1fdb\u1fe0-\u1fec\u1ff2-\u1ffc\u2c60-\u2c7f\ua720-\ua7ff\uab30-\uab6f\uff21-\uff3a\uff41-\uff5a])[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20dc\u20e1\u20e5-\u20f0\ufe00-\ufe0f\ufe20-\ufe2f\u0483-\u0487\ua66f\ua674-\ua67d\ua69e\ua69f\ua6f0\ua6f1]+',
-    '\1', 'g');
-  folded := normalize(regexp_replace(folded,
-    '([\u0415\u0435][\u0300-\u0307\u0309-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20dc\u20e1\u20e5-\u20f0\ufe00-\ufe0f\ufe20-\ufe2f\u0483-\u0487\ua66f\ua674-\ua67d\ua69e\ua69f\ua6f0\ua6f1]*)\u0308+',
-    '\1', 'g'), NFC);
-  folded := translate(folded,
-    'ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺａｂｃｄｅｆｇｈｉｊｋｌｍｎｏｐｑｒｓｔｕｖｗｘｙｚ０１２３４５６７８９',
-    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789');
-  folded := translate(lower(folded COLLATE pg_catalog.pg_c_utf8), 'øđłςſµϐϑϕϖϰϱϵᲀᲁᲂᲃᲄᲅᲆᲇᲈ', 'odlσsμβθφπκρεвдосттъѣꙋ');
-  folded := replace(replace(replace(folded, 'և', 'եւ'), 'ﬓ', 'մն'), 'ﬔ', 'մե');
-  folded := replace(replace(replace(folded, 'ﬕ', 'մի'), 'ﬖ', 'վն'), 'ﬗ', 'մխ');
-  folded := replace(replace(replace(folded, 'ß', 'ss'), 'ﬀ', 'ff'), 'ﬁ', 'fi');
-  folded := replace(replace(replace(folded, 'ﬂ', 'fl'), 'ﬃ', 'ffi'), 'ﬄ', 'ffl');
-  RETURN replace(replace(replace(folded, 'ﬅ', 'st'), 'ﬆ', 'st'), 'ŉ', 'ʼn');
-END $$;
-
 CREATE OR REPLACE FUNCTION kata_search_vector(value text) RETURNS tsvector
 LANGUAGE plpgsql COST 10000 IMMUTABLE STRICT SET search_path FROM CURRENT AS $$
-DECLARE
-  folded text := kata_fold(value);
 BEGIN
-  RETURN to_tsvector('kata_simple_unaccent', kata_search_text(folded)) || strip(to_tsvector('kata_simple_unaccent', folded));
+  RETURN to_tsvector('kata_simple_unaccent', kata_search_text(value)) || strip(to_tsvector('kata_simple_unaccent', value));
 EXCEPTION WHEN program_limit_exceeded THEN
   -- Keep documents that fit before schema 68 searchable by their original words.
-  RETURN to_tsvector('kata_simple_unaccent', folded);
+  RETURN to_tsvector('kata_simple_unaccent', value);
 END $$;
 
 CREATE OR REPLACE FUNCTION rebuild_issue_search(p_issue_id BIGINT) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
-  INSERT INTO issues_search (issue_id, tsv, title_fold, body_fold)
-    SELECT id, kata_search_vector(title || ' ' || coalesce(body, '')), kata_fold(title), kata_fold(coalesce(body, ''))
+  INSERT INTO issues_search (issue_id, tsv)
+    SELECT id, kata_search_vector(title || ' ' || coalesce(body, ''))
     FROM issues WHERE id = p_issue_id
-    ON CONFLICT (issue_id) DO UPDATE
-      SET tsv = EXCLUDED.tsv, title_fold = EXCLUDED.title_fold, body_fold = EXCLUDED.body_fold;
+    ON CONFLICT (issue_id) DO UPDATE SET tsv = EXCLUDED.tsv;
 END $$;
 
 CREATE OR REPLACE FUNCTION issues_search_trigger_on_issue() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -742,7 +729,6 @@ CREATE TRIGGER issues_search_after_issue_update
 -- Stored so a search doesn't rebuild the vector of every matching comment.
 ALTER TABLE comments ADD COLUMN tsv tsvector GENERATED ALWAYS AS (kata_search_vector(body)) STORED;
 CREATE INDEX idx_comments_search ON comments USING GIN (tsv);
-ALTER TABLE comments ADD COLUMN body_fold TEXT GENERATED ALWAYS AS (kata_fold(body)) STORED;
 
 -- Pad complete messages so trimming the cut word preserves the last whole word.
 CREATE INDEX idx_events_close_message_search ON events

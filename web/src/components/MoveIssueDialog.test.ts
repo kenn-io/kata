@@ -122,23 +122,12 @@ describe('MoveIssueDialog', () => {
 
   it('filters destinations and closes after a successful move', async () => {
     const onMoveIssue = vi.fn(async () => true)
-    renderMenu({
-      onMoveIssue,
-      projects: [
-        ...projects,
-        makeProject('project-muller', 'Müller', 1),
-        makeProject('project-hare', 'Зайка', 1),
-      ],
-    })
+    renderMenu({ onMoveIssue })
 
     await openMovePicker()
-    const search = screen.getByRole('searchbox', { name: 'Find project' })
-    await fireEvent.input(search, { target: { value: 'muller' } })
-    expect(screen.getByRole('button', { name: /Müller/ })).toBeTruthy()
-    expect(screen.queryByRole('button', { name: /Roadmap/ })).toBeNull()
-    await fireEvent.input(search, { target: { value: 'и' } })
-    expect(screen.queryByRole('button', { name: /Зайка/ })).toBeNull()
-    await fireEvent.input(search, { target: { value: 'road' } })
+    await fireEvent.input(screen.getByRole('searchbox', { name: 'Find project' }), {
+      target: { value: 'road' },
+    })
     expect(screen.queryByRole('button', { name: /Shared/ })).toBeNull()
     await fireEvent.click(screen.getByRole('button', { name: /Roadmap/ }))
 

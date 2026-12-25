@@ -10,7 +10,6 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/pkg/client/generated"
-	"go.kenn.io/kit/search/textmatch"
 	"go.kenn.io/kit/tui/splitlayout"
 )
 
@@ -581,5 +580,5 @@ func cronJobState(j generated.CronJob) string {
 	return "paused"
 }
 func cronMatches(text, query string) bool {
-	return strings.Contains(textmatch.Fold(text), textmatch.Fold(query))
+	return strings.Contains(strings.ToLower(text), strings.ToLower(query))
 }

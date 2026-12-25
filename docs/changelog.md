@@ -253,19 +253,18 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `kata projects merge --rename-target` now say that names cannot contain `#`
   instead of showing a database error.
 - Find text without matching its letter case or accents. `muller` already found
-  `Müller` in `kata search`; now it does in the TUI's filters and the browser's
-  search, pickers, and Owner filter too. `kata search` also finds `Straße` from
-  `strasse` and `ОТЧЁТ` from `отчет`, on SQLite and PostgreSQL alike. It still
-  matches whole words, except in the scripts and full-width digits it already
-  searched inside text, while the browser's search and pickers and the TUI's `/`
-  filter also match part of a word. The databases differ in one way: in scripts
-  such as Hindi, `kata search` can find part of a word on SQLite (`नमस` in
-  `नमस्ते`) but not on PostgreSQL. Marks outside Latin and Greek still count, so
-  `и` doesn't find `й`. Schema 74 rebuilds
-  SQLite's search indexes in place at startup. For PostgreSQL, run
-  `kata storage postgres migrate` before starting the new binary. See
+  `Müller` in `kata search`; now it does in the browser's board search and task
+  pickers (on SQLite and PostgreSQL) and the TUI's `/` filter too. On SQLite,
+  `kata search` uses the same rule, so `strasse` finds `Straße` and `отчет`
+  finds `ОТЧЁТ`, while marks outside Latin and Greek still count (`и` doesn't
+  find `й`). `kata search` still matches whole words, except in the unspaced
+  scripts it already searched inside text, while the browser's search and
+  pickers and the TUI's `/` filter also match part of a word. Schema 74 rebuilds
+  SQLite's search indexes in place at startup; on PostgreSQL,
+  `kata storage postgres migrate` advances the version with no schema or data
+  changes, and `kata search` keeps using PostgreSQL's `unaccent`. See
   [Case and accents](reference/cli.md#case-and-accents) and
-  [schema 74](development/postgres-migrations.md#schema-74-search-folding).
+  [schema 74](development/postgres-migrations.md#schema-74-sqlite-search-folding).
 - Keep a working Kata when an update can't start on your computer. `kata update`
   now runs the new version before installing it. If that fails, it leaves the
   installed version in place and shows the reason. It used to replace the

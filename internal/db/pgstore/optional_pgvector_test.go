@@ -44,6 +44,7 @@ func TestPostgresBootstrapDoesNotInstallAvailablePgvector(t *testing.T) {
 	role := pgx.Identifier{roleName}.Sanitize()
 	database := pgx.Identifier{databaseName}.Sanitize()
 	_, err = admin.ExecContext(ctx, fmt.Sprintf(`
+		CREATE EXTENSION IF NOT EXISTS unaccent WITH SCHEMA public;
 		CREATE ROLE %s LOGIN PASSWORD 'runtime-password';
 		GRANT CREATE ON DATABASE %s TO %s;
 	`, role, database, role)) // #nosec G201 -- identifiers are sanitized above.

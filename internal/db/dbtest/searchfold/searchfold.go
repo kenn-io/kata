@@ -11,10 +11,10 @@ import (
 	"go.kenn.io/kit/search/textmatch/textmatchtest"
 )
 
-// Run checks kit's matching examples against the board text
-// box, the task pickers, and full-text search, and the board's owner box. partWords holds the queries
-// whose match lies inside a word, which full-text search doesn't find.
-func Run(t *testing.T, open func(*testing.T) db.Storage, partWords map[string]bool) {
+// Run checks kit's matching examples against the board text box, the task
+// pickers, and (when checkFTS is true) full-text search. partWords holds the
+// queries whose match lies inside a word, which full-text search doesn't find.
+func Run(t *testing.T, open func(*testing.T) db.Storage, checkFTS bool, partWords map[string]bool) {
 	t.Helper()
 	store := open(t)
 	uiStore, ok := store.(db.UIStore)
@@ -74,29 +74,14 @@ func Run(t *testing.T, open func(*testing.T) db.Storage, partWords map[string]bo
 		}
 		check("picker", picked, example.Match, inTitle)
 
-		hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: example.Query})
-		require.NoError(t, err)
-		var searched []string
-		for _, hit := range hits {
-			searched = append(searched, hit.Issue.UID)
-		}
-		check("search", searched, example.Match && !partWords[example.Query], inTitle, inBody, inComment, inClose)
-	}
-
-	// The board's owner box takes a whole name.
-	project, err := store.CreateProject(ctx, "fold-owner")
-	require.NoError(t, err)
-	owner := "Müller"
-	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
-		ProjectID: project.ID, Title: "0", Owner: &owner, Author: "user-a",
-	})
-	require.NoError(t, err)
-	for typed, want := range map[string]int{"muller": 1, "MÜLLER": 1, "mull": 0} {
-		snapshot, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", ProjectUID: project.UID, Owner: typed})
-		require.NoError(t, err)
-		require.Len(t, snapshot.Issues, want, "owner %q", typed)
-		if want > 0 {
-			require.Equal(t, issue.UID, snapshot.Issues[0].UID)
+		if checkFTS {
+			hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: example.Query})
+			require.NoError(t, err)
+			var searched []string
+			for _, hit := range hits {
+				searched = append(searched, hit.Issue.UID)
+			}
+			check("search", searched, example.Match && !partWords[example.Query], inTitle, inBody, inComment, inClose)
 		}
 	}
 }

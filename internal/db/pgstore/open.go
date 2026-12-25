@@ -129,9 +129,6 @@ func openInternal(
 	connConfig.RuntimeParams["statement_timeout"] = statementTimeout
 	connConfig.RuntimeParams["idle_in_transaction_session_timeout"] = "60s"
 	connConfig.RuntimeParams["search_path"] = quoteIdentifier(pgConfig.Schema)
-	// Search's high cost estimate turns on JIT, which takes longer to compile
-	// a query than the query takes to run.
-	connConfig.RuntimeParams["jit"] = "off"
 	if readOnly {
 		// Pool-wide read-only enforcement: any transaction opened from
 		// any pooled connection starts read-only. Without this on
@@ -404,14 +401,6 @@ func (s *Store) bootstrap(ctx context.Context) (bool, error) {
 		return false, fmt.Errorf("select trusted postgres schema %q: %w", s.schema, err)
 	}
 
-	// Stored search text holds characters that only a UTF8 database can.
-	var encoding string
-	if err := tx.QueryRowContext(ctx, `SHOW server_encoding`).Scan(&encoding); err != nil {
-		return false, fmt.Errorf("inspect postgres encoding: %w", err)
-	}
-	if encoding != "UTF8" {
-		return false, fmt.Errorf("postgres uses %s encoding: Kata needs a UTF8 database", encoding)
-	}
 	if current == 0 {
 		if _, err := tx.ExecContext(ctx, canonicalSchemaSQL); err != nil {
 			return false, fmt.Errorf("install canonical postgres schema: %w", err)

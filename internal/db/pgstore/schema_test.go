@@ -19,7 +19,7 @@ func TestSchemaBootstrapRejectsExtensionsOutsidePublic(t *testing.T) {
 		t.Skip("requires postgres testcontainer")
 	}
 
-	for _, extension := range []string{"vector"} {
+	for _, extension := range []string{"unaccent", "vector"} {
 		t.Run(extension, func(t *testing.T) {
 			ctx := t.Context()
 			dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
@@ -156,12 +156,6 @@ func TestSchema_BaselineMatchesExpectedSurface(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = s.Close() })
 
-	// PostgreSQL mustn't spend more time compiling a search than running it,
-	// whatever it estimates the search to cost.
-	var jit string
-	require.NoError(t, s.QueryRowContext(ctx, `SHOW jit`).Scan(&jit))
-	assert.Equal(t, "off", jit)
-
 	// --- tables ---
 	got := queryStrings(t, s, `
 		SELECT table_name
@@ -187,7 +181,7 @@ func TestSchema_BaselineMatchesExpectedSurface(t *testing.T) {
 		 WHERE table_schema = current_schema()
 		   AND table_name = 'comments'
 		 ORDER BY ordinal_position`)
-	assert.Equal(t, []string{"id", "uid", "issue_id", "author", "body", "created_at", "teammate", "reply_to_uid", "reply_kind", "edited_at", "tsv", "body_fold"}, commentColumns)
+	assert.Equal(t, []string{"id", "uid", "issue_id", "author", "body", "created_at", "teammate", "reply_to_uid", "reply_kind", "edited_at", "tsv"}, commentColumns)
 	var teammateNullable string
 	require.NoError(t, s.QueryRowContext(ctx, `
 		SELECT is_nullable
@@ -248,12 +242,6 @@ func TestSchema_BaselineMatchesExpectedSurface(t *testing.T) {
 		 WHERE cfgname = 'kata_simple_unaccent'`).Scan(&textSearchConfig)
 	require.NoError(t, err)
 	assert.Equal(t, "kata_simple_unaccent", textSearchConfig)
-	// kata_fold drops accents itself, so a fresh install needs no unaccent.
-	var unaccentExtensions int
-	err = s.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM pg_extension WHERE extname = 'unaccent'`).Scan(&unaccentExtensions)
-	require.NoError(t, err)
-	assert.Zero(t, unaccentExtensions)
 
 	// --- per-table FK counts ---
 	for table, want := range expectedFKCounts {

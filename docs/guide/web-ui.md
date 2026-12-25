@@ -165,8 +165,7 @@ and selected-issue state stays in the URL, so you can bookmark the current view.
 
 Search lists tasks that have every word you type in the title, description,
 short ID, or comments, in any order. It ignores
-[letter case and most accents](../reference/cli.md#case-and-accents), as
-`kata search` does.
+[letter case and most accents](../reference/cli.md#case-and-accents).
 
 With **Search by meaning** on, when the words you type in this computer's
 browser match no task, the search box lists tasks that match what you describe,
