@@ -10,53 +10,54 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 type undoTestAPI struct {
 	KataAPI
-	issue         Issue
-	closeResp     *MutationResp
+	issue         tuiclient.Issue
+	closeResp     *tuiclient.MutationResp
 	closeErr      error
-	linkResp      *MutationResp
+	linkResp      *tuiclient.MutationResp
 	closeCalls    int
 	priorities    []*int64
-	writeResp     *MutationResp
-	createResp    *MutationResp
-	commentResp   *MutationResp
-	timedResp     *MutationResp
+	writeResp     *tuiclient.MutationResp
+	createResp    *tuiclient.MutationResp
+	commentResp   *tuiclient.MutationResp
+	timedResp     *tuiclient.MutationResp
 	instanceUID   string
 	instanceCalls int
 	authActor     string
 	reopenCalls   int
-	reopenAfter   *Issue
+	reopenAfter   *tuiclient.Issue
 	reopenErr     error
-	closeAfter    *Issue
+	closeAfter    *tuiclient.Issue
 	evidenceCalls int
 	bodyErr       error
-	links         []LinkEntry
+	links         []tuiclient.LinkEntry
 	removedLinkID int64
 	writes        []string
 }
 
-func (f *undoTestAPI) GetInstance(_ context.Context) (InstanceInfo, error) {
+func (f *undoTestAPI) GetInstance(_ context.Context) (tuiclient.InstanceInfo, error) {
 	f.instanceCalls++
 	uid := f.instanceUID
 	if uid == "" {
 		uid = "instance-1"
 	}
-	return InstanceInfo{InstanceUID: uid, Auth: AuthInfo{Actor: f.authActor}}, nil
+	return tuiclient.InstanceInfo{InstanceUID: uid, Auth: tuiclient.AuthInfo{Actor: f.authActor}}, nil
 }
 
-func (f *undoTestAPI) GetIssueDetail(_ context.Context, _ int64, _ string) (*IssueDetail, error) {
+func (f *undoTestAPI) GetIssueDetail(_ context.Context, _ int64, _ string) (*tuiclient.IssueDetail, error) {
 	issue := f.issue
-	return &IssueDetail{Issue: &issue}, nil
+	return &tuiclient.IssueDetail{Issue: &issue}, nil
 }
 
-func (f *undoTestAPI) readIssue(ctx context.Context, projectID int64, ref string) (*IssueDetail, error) {
+func (f *undoTestAPI) ReadIssue(ctx context.Context, projectID int64, ref string) (*tuiclient.IssueDetail, error) {
 	return f.GetIssueDetail(ctx, projectID, ref)
 }
 
-func (f *undoTestAPI) completeResponse(resp *MutationResp) *MutationResp {
+func (f *undoTestAPI) completeResponse(resp *tuiclient.MutationResp) *tuiclient.MutationResp {
 	if resp != nil && resp.Issue != nil {
 		if resp.Issue.UID == "" {
 			resp.Issue.UID = f.issue.UID
@@ -68,25 +69,25 @@ func (f *undoTestAPI) completeResponse(resp *MutationResp) *MutationResp {
 	return resp
 }
 
-func (f *undoTestAPI) Close(_ context.Context, _ int64, _, _ string) (*MutationResp, error) {
+func (f *undoTestAPI) Close(_ context.Context, _ int64, _, _ string) (*tuiclient.MutationResp, error) {
 	f.closeCalls++
 	return f.completeResponse(f.closeResp), f.closeErr
 }
 
-func (f *undoTestAPI) AddLink(_ context.Context, _ int64, _ string, _ LinkBody, _ string) (*MutationResp, error) {
+func (f *undoTestAPI) AddLink(_ context.Context, _ int64, _ string, _ tuiclient.LinkBody, _ string) (*tuiclient.MutationResp, error) {
 	return f.completeResponse(f.linkResp), nil
 }
 
-func (f *undoTestAPI) ListLinks(_ context.Context, _ int64, _ string) ([]LinkEntry, error) {
+func (f *undoTestAPI) ListLinks(_ context.Context, _ int64, _ string) ([]tuiclient.LinkEntry, error) {
 	return f.links, nil
 }
 
-func (f *undoTestAPI) RemoveLink(_ context.Context, _ int64, _ string, linkID int64, _ string) (*MutationResp, error) {
+func (f *undoTestAPI) RemoveLink(_ context.Context, _ int64, _ string, linkID int64, _ string) (*tuiclient.MutationResp, error) {
 	f.removedLinkID = linkID
 	return f.completeResponse(f.writeResp), nil
 }
 
-func (f *undoTestAPI) Reopen(_ context.Context, _ int64, _, _ string) (*MutationResp, error) {
+func (f *undoTestAPI) Reopen(_ context.Context, _ int64, _, _ string) (*tuiclient.MutationResp, error) {
 	f.reopenCalls++
 	if f.reopenAfter != nil {
 		f.issue = *f.reopenAfter
@@ -94,16 +95,16 @@ func (f *undoTestAPI) Reopen(_ context.Context, _ int64, _, _ string) (*Mutation
 	return f.completeResponse(f.writeResp), f.reopenErr
 }
 
-func (f *undoTestAPI) Assign(_ context.Context, _ int64, _, owner, _ string) (*MutationResp, error) {
+func (f *undoTestAPI) Assign(_ context.Context, _ int64, _, owner, _ string) (*tuiclient.MutationResp, error) {
 	f.writes = append(f.writes, "assign "+owner)
 	return f.completeResponse(f.writeResp), nil
 }
 
-func (f *undoTestAPI) ClaimTimedAssignment(_ context.Context, _ int64, _, _ string, _ time.Duration) (*MutationResp, error) {
+func (f *undoTestAPI) ClaimTimedAssignment(_ context.Context, _ int64, _, _ string, _ time.Duration) (*tuiclient.MutationResp, error) {
 	return f.completeResponse(f.timedResp), nil
 }
 
-func (f *undoTestAPI) SetPriority(_ context.Context, _ int64, _ string, priority *int64, _ string) (*MutationResp, error) {
+func (f *undoTestAPI) SetPriority(_ context.Context, _ int64, _ string, priority *int64, _ string) (*tuiclient.MutationResp, error) {
 	f.priorities = append(f.priorities, priority)
 	if priority == nil {
 		f.writes = append(f.writes, "priority clear")
@@ -113,22 +114,22 @@ func (f *undoTestAPI) SetPriority(_ context.Context, _ int64, _ string, priority
 	return f.completeResponse(f.writeResp), nil
 }
 
-func (f *undoTestAPI) AddLabel(_ context.Context, _ int64, _, label, _ string) (*MutationResp, error) {
+func (f *undoTestAPI) AddLabel(_ context.Context, _ int64, _, label, _ string) (*tuiclient.MutationResp, error) {
 	f.writes = append(f.writes, "label add "+label)
 	return f.completeResponse(f.writeResp), nil
 }
 
-func (f *undoTestAPI) RemoveLabel(_ context.Context, _ int64, _, label, _ string) (*MutationResp, error) {
+func (f *undoTestAPI) RemoveLabel(_ context.Context, _ int64, _, label, _ string) (*tuiclient.MutationResp, error) {
 	f.writes = append(f.writes, "label remove "+label)
 	return f.completeResponse(f.writeResp), nil
 }
 
-func (f *undoTestAPI) EditBody(_ context.Context, _ int64, _, body, _ string, _ *int64) (*MutationResp, error) {
+func (f *undoTestAPI) EditBody(_ context.Context, _ int64, _, body, _ string, _ *int64) (*tuiclient.MutationResp, error) {
 	f.writes = append(f.writes, "body "+body)
 	return f.completeResponse(f.writeResp), f.bodyErr
 }
 
-func (f *undoTestAPI) CloseWithEvidence(_ context.Context, _ int64, _ string, _ CloseInput) (*MutationResp, error) {
+func (f *undoTestAPI) CloseWithEvidence(_ context.Context, _ int64, _ string, _ tuiclient.CloseInput) (*tuiclient.MutationResp, error) {
 	f.evidenceCalls++
 	if f.closeAfter != nil {
 		f.issue = *f.closeAfter
@@ -136,17 +137,17 @@ func (f *undoTestAPI) CloseWithEvidence(_ context.Context, _ int64, _ string, _ 
 	return f.completeResponse(f.closeResp), nil
 }
 
-func (f *undoTestAPI) CreateIssue(_ context.Context, _ int64, _ CreateIssueBody) (*MutationResp, error) {
+func (f *undoTestAPI) CreateIssue(_ context.Context, _ int64, _ tuiclient.CreateIssueBody) (*tuiclient.MutationResp, error) {
 	return f.createResp, nil
 }
 
-func (f *undoTestAPI) AddComment(_ context.Context, _ int64, _, _, _ string) (*MutationResp, error) {
+func (f *undoTestAPI) AddComment(_ context.Context, _ int64, _, _, _ string) (*tuiclient.MutationResp, error) {
 	return f.commentResp, nil
 }
 
 func TestUndoClientRecordsCloseAndBoundsHistory(t *testing.T) {
-	f := &undoTestAPI{issue: Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, ProjectUID: "01JZ0000000000000000000002", ShortID: "abc4", Status: "open", Revision: 3},
-		closeResp: &MutationResp{Issue: &Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "closed", Revision: 4}, Changed: true}}
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, ProjectUID: "01JZ0000000000000000000002", ShortID: "abc4", Status: "open", Revision: 3},
+		closeResp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "closed", Revision: 4}, Changed: true}}
 	c := newConnectedUndoClient(t, f)
 	resp, err := c.Close(t.Context(), 7, "abc4", "alice")
 	require.NoError(t, err)
@@ -167,8 +168,8 @@ func TestUndoClientRecordsCloseAndBoundsHistory(t *testing.T) {
 
 func TestUndoClientQueuesSecondWriteUntilCompletion(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := &undoTestAPI{issue: Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "open"},
-			closeResp: &MutationResp{Issue: &Issue{Status: "closed"}, Changed: true}}
+		f := &undoTestAPI{issue: tuiclient.Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "open"},
+			closeResp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{Status: "closed"}, Changed: true}}
 		c := newConnectedUndoClient(t, f)
 		first, err := c.Close(t.Context(), 7, "abc4", "alice")
 		require.NoError(t, err)
@@ -186,8 +187,8 @@ func TestUndoClientQueuesSecondWriteUntilCompletion(t *testing.T) {
 
 func TestUndoClientCreatesBoundaryForRecurringClose(t *testing.T) {
 	recurrenceID := int64(11)
-	f := &undoTestAPI{issue: Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "open", RecurrenceID: &recurrenceID},
-		closeResp: &MutationResp{Issue: &Issue{Status: "closed"}, Changed: true}}
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "open", RecurrenceID: &recurrenceID},
+		closeResp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{Status: "closed"}, Changed: true}}
 	c := newConnectedUndoClient(t, f)
 	resp, err := c.Close(t.Context(), 7, "abc4", "alice")
 	require.NoError(t, err)
@@ -196,7 +197,7 @@ func TestUndoClientCreatesBoundaryForRecurringClose(t *testing.T) {
 }
 
 func TestUndoClientTimedAssignmentClearsHistory(t *testing.T) {
-	f := &undoTestAPI{timedResp: &MutationResp{Changed: true}}
+	f := &undoTestAPI{timedResp: &tuiclient.MutationResp{Changed: true}}
 	c := newConnectedUndoClient(t, f)
 	resp, err := c.ClaimTimedAssignment(t.Context(), 7, "abc4", "alice", time.Minute)
 	require.NoError(t, err)
@@ -206,8 +207,8 @@ func TestUndoClientTimedAssignmentClearsHistory(t *testing.T) {
 
 func TestUndoClientOwnerEditWithExpiryCreatesBoundary(t *testing.T) {
 	expires := time.Now().Add(time.Hour)
-	f := &undoTestAPI{issue: Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, AssignmentExpiresOn: &expires},
-		writeResp: &MutationResp{Issue: &Issue{UID: "01JZ0000000000000000000001", ProjectID: 7}, Changed: true}}
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, AssignmentExpiresOn: &expires},
+		writeResp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01JZ0000000000000000000001", ProjectID: 7}, Changed: true}}
 	resp, err := newConnectedUndoClient(t, f).Assign(t.Context(), 7, "abc4", "bob", "alice")
 	require.NoError(t, err)
 	require.Nil(t, undoAttemptOf(resp).entry)
@@ -215,11 +216,11 @@ func TestUndoClientOwnerEditWithExpiryCreatesBoundary(t *testing.T) {
 }
 
 func TestUndoClientRecordsExactCreatedLink(t *testing.T) {
-	link := &LinkEntry{ID: 42, Type: "related", From: LinkPeer{UID: "01JZ0000000000000000000001"}, To: LinkPeer{UID: "01JZ0000000000000000000003"}}
-	f := &undoTestAPI{issue: Issue{UID: link.From.UID, ProjectID: 7, Status: "open"},
-		linkResp: &MutationResp{Issue: &Issue{UID: link.From.UID, Status: "open"}, Link: link, Changed: true}}
+	link := &tuiclient.LinkEntry{ID: 42, Type: "related", From: tuiclient.LinkPeer{UID: "01JZ0000000000000000000001"}, To: tuiclient.LinkPeer{UID: "01JZ0000000000000000000003"}}
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: link.From.UID, ProjectID: 7, Status: "open"},
+		linkResp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: link.From.UID, Status: "open"}, Link: link, Changed: true}}
 	c := newConnectedUndoClient(t, f)
-	resp, err := c.AddLink(t.Context(), 7, "abc4", LinkBody{Type: "related", ToRef: "def4"}, "alice")
+	resp, err := c.AddLink(t.Context(), 7, "abc4", tuiclient.LinkBody{Type: "related", ToRef: "def4"}, "alice")
 	require.NoError(t, err)
 	require.Equal(t, int64(42), undoAttemptOf(resp).entry.link.ID)
 	require.Equal(t, link.To.UID, undoAttemptOf(resp).entry.link.To.UID)
@@ -231,31 +232,31 @@ func TestUndoClientRecordsSupportedFieldChanges(t *testing.T) {
 	done := "done"
 	for _, tc := range []struct {
 		name   string
-		before Issue
-		after  Issue
+		before tuiclient.Issue
+		after  tuiclient.Issue
 		kind   string
-		call   func(*undoClient) (*MutationResp, error)
+		call   func(*undoClient) (*tuiclient.MutationResp, error)
 	}{
-		{"reopen", Issue{Status: "closed", ClosedReason: &done}, Issue{Status: "open"}, "reopen", func(c *undoClient) (*MutationResp, error) { return c.Reopen(t.Context(), 7, "abc4", "bob") }},
-		{"assign", Issue{Status: "open"}, Issue{Status: "open", Owner: &owner}, "owner.assign", func(c *undoClient) (*MutationResp, error) {
+		{"reopen", tuiclient.Issue{Status: "closed", ClosedReason: &done}, tuiclient.Issue{Status: "open"}, "reopen", func(c *undoClient) (*tuiclient.MutationResp, error) { return c.Reopen(t.Context(), 7, "abc4", "bob") }},
+		{"assign", tuiclient.Issue{Status: "open"}, tuiclient.Issue{Status: "open", Owner: &owner}, "owner.assign", func(c *undoClient) (*tuiclient.MutationResp, error) {
 			return c.Assign(t.Context(), 7, "abc4", owner, "bob")
 		}},
-		{"clear owner", Issue{Status: "open", Owner: &owner}, Issue{Status: "open"}, "owner.assign", func(c *undoClient) (*MutationResp, error) {
+		{"clear owner", tuiclient.Issue{Status: "open", Owner: &owner}, tuiclient.Issue{Status: "open"}, "owner.assign", func(c *undoClient) (*tuiclient.MutationResp, error) {
 			return c.Assign(t.Context(), 7, "abc4", "", "bob")
 		}},
-		{"priority zero", Issue{Status: "open"}, Issue{Status: "open", Priority: &priority}, "priority.set", func(c *undoClient) (*MutationResp, error) {
+		{"priority zero", tuiclient.Issue{Status: "open"}, tuiclient.Issue{Status: "open", Priority: &priority}, "priority.set", func(c *undoClient) (*tuiclient.MutationResp, error) {
 			return c.SetPriority(t.Context(), 7, "abc4", &priority, "bob")
 		}},
-		{"label add", Issue{Status: "open"}, Issue{Status: "open"}, "label.add", func(c *undoClient) (*MutationResp, error) {
+		{"label add", tuiclient.Issue{Status: "open"}, tuiclient.Issue{Status: "open"}, "label.add", func(c *undoClient) (*tuiclient.MutationResp, error) {
 			return c.AddLabel(t.Context(), 7, "abc4", "urgent", "bob")
 		}},
-		{"label remove", Issue{Status: "open", Labels: []string{"urgent"}}, Issue{Status: "open"}, "label.remove", func(c *undoClient) (*MutationResp, error) {
+		{"label remove", tuiclient.Issue{Status: "open", Labels: []string{"urgent"}}, tuiclient.Issue{Status: "open"}, "label.remove", func(c *undoClient) (*tuiclient.MutationResp, error) {
 			return c.RemoveLabel(t.Context(), 7, "abc4", "urgent", "bob")
 		}},
-		{"priority label remove", Issue{Status: "open", Labels: []string{"p2"}}, Issue{Status: "open"}, "", func(c *undoClient) (*MutationResp, error) {
+		{"priority label remove", tuiclient.Issue{Status: "open", Labels: []string{"p2"}}, tuiclient.Issue{Status: "open"}, "", func(c *undoClient) (*tuiclient.MutationResp, error) {
 			return c.RemoveLabel(t.Context(), 7, "abc4", "p2", "bob")
 		}},
-		{"body", Issue{Status: "open", Body: "before"}, Issue{Status: "open", Body: "after"}, "body.edit", func(c *undoClient) (*MutationResp, error) {
+		{"body", tuiclient.Issue{Status: "open", Body: "before"}, tuiclient.Issue{Status: "open", Body: "after"}, "body.edit", func(c *undoClient) (*tuiclient.MutationResp, error) {
 			return c.EditBody(t.Context(), 7, "abc4", "after", "bob", nil)
 		}},
 	} {
@@ -264,7 +265,7 @@ func TestUndoClientRecordsSupportedFieldChanges(t *testing.T) {
 			tc.before.ProjectID = 7
 			tc.after.UID = tc.before.UID
 			tc.after.ProjectID = 7
-			f := &undoTestAPI{issue: tc.before, writeResp: &MutationResp{Issue: &tc.after, Changed: true}}
+			f := &undoTestAPI{issue: tc.before, writeResp: &tuiclient.MutationResp{Issue: &tc.after, Changed: true}}
 			resp, err := tc.call(newConnectedUndoClient(t, f))
 			require.NoError(t, err)
 			if tc.kind == "" {
@@ -282,8 +283,8 @@ func TestUndoClientRecordsSupportedFieldChanges(t *testing.T) {
 }
 
 func TestUndoClientNoopHasNoEntry(t *testing.T) {
-	f := &undoTestAPI{issue: Issue{UID: "01JZ0000000000000000000001", Status: "open"},
-		writeResp: &MutationResp{Changed: false}}
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: "01JZ0000000000000000000001", Status: "open"},
+		writeResp: &tuiclient.MutationResp{Changed: false}}
 	resp, err := newConnectedUndoClient(t, f).AddLabel(t.Context(), 7, "abc4", "urgent", "bob")
 	require.NoError(t, err)
 	require.NotNil(t, undoAttemptOf(resp))
@@ -292,9 +293,9 @@ func TestUndoClientNoopHasNoEntry(t *testing.T) {
 }
 
 func TestUndoClientRecordsEvidenceClose(t *testing.T) {
-	f := &undoTestAPI{issue: Issue{UID: "01JZ0000000000000000000001", Status: "open"},
-		closeResp: &MutationResp{Issue: &Issue{Status: "closed", Revision: 2}, Changed: true}}
-	resp, err := newConnectedUndoClient(t, f).CloseWithEvidence(t.Context(), 7, "abc4", CloseInput{Actor: "bob", Reason: "done", Message: "finished"})
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: "01JZ0000000000000000000001", Status: "open"},
+		closeResp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{Status: "closed", Revision: 2}, Changed: true}}
+	resp, err := newConnectedUndoClient(t, f).CloseWithEvidence(t.Context(), 7, "abc4", tuiclient.CloseInput{Actor: "bob", Reason: "done", Message: "finished"})
 	require.NoError(t, err)
 	require.Equal(t, "close", undoAttemptOf(resp).entry.kind)
 	require.Equal(t, "bob", undoAttemptOf(resp).entry.actor)
@@ -304,17 +305,17 @@ func TestUndoClientUnsafeWritesClearHistory(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		reason string
-		call   func(*undoClient) (*MutationResp, error)
+		call   func(*undoClient) (*tuiclient.MutationResp, error)
 	}{
-		{"create", "creation", func(c *undoClient) (*MutationResp, error) {
-			return c.CreateIssue(t.Context(), 7, CreateIssueBody{Title: "new", Actor: "bob"})
+		{"create", "creation", func(c *undoClient) (*tuiclient.MutationResp, error) {
+			return c.CreateIssue(t.Context(), 7, tuiclient.CreateIssueBody{Title: "new", Actor: "bob"})
 		}},
-		{"comment", "comment", func(c *undoClient) (*MutationResp, error) {
+		{"comment", "comment", func(c *undoClient) (*tuiclient.MutationResp, error) {
 			return c.AddComment(t.Context(), 7, "abc4", "note", "bob")
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := &undoTestAPI{createResp: &MutationResp{Changed: true}, commentResp: &MutationResp{Changed: true}}
+			f := &undoTestAPI{createResp: &tuiclient.MutationResp{Changed: true}, commentResp: &tuiclient.MutationResp{Changed: true}}
 			resp, err := tc.call(newConnectedUndoClient(t, f))
 			require.NoError(t, err)
 			require.Nil(t, undoAttemptOf(resp).entry)
@@ -324,17 +325,17 @@ func TestUndoClientUnsafeWritesClearHistory(t *testing.T) {
 }
 
 func TestUndoClientMissingCreatedLinkIsBoundary(t *testing.T) {
-	f := &undoTestAPI{issue: Issue{UID: "01JZ0000000000000000000001", Status: "open"},
-		linkResp: &MutationResp{Issue: &Issue{Status: "open"}, Changed: true}}
-	resp, err := newConnectedUndoClient(t, f).AddLink(t.Context(), 7, "abc4", LinkBody{Type: "parent", ToRef: "def4"}, "bob")
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: "01JZ0000000000000000000001", Status: "open"},
+		linkResp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{Status: "open"}, Changed: true}}
+	resp, err := newConnectedUndoClient(t, f).AddLink(t.Context(), 7, "abc4", tuiclient.LinkBody{Type: "parent", ToRef: "def4"}, "bob")
 	require.NoError(t, err)
 	require.Nil(t, undoAttemptOf(resp).entry)
 	require.Contains(t, undoAttemptOf(resp).boundary, "link response")
 }
 
 func TestUndoClientWrongIssueMutationResponseIsBoundary(t *testing.T) {
-	f := &undoTestAPI{issue: Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "open"},
-		closeResp: &MutationResp{Issue: &Issue{UID: "01JZ0000000000000000000009", ProjectID: 7, Status: "closed"}, Changed: true}}
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "open"},
+		closeResp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01JZ0000000000000000000009", ProjectID: 7, Status: "closed"}, Changed: true}}
 	resp, err := newConnectedUndoClient(t, f).Close(t.Context(), 7, "abc4", "bob")
 	require.NoError(t, err)
 	require.Nil(t, undoAttemptOf(resp).entry)
@@ -342,18 +343,18 @@ func TestUndoClientWrongIssueMutationResponseIsBoundary(t *testing.T) {
 }
 
 func TestUndoClientUnrelatedCreatedLinkResponseIsBoundary(t *testing.T) {
-	f := &undoTestAPI{issue: Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "open"},
-		linkResp: &MutationResp{Issue: &Issue{UID: "01JZ0000000000000000000001", ProjectID: 7}, Changed: true,
-			Link: &LinkEntry{ID: 42, Type: "related", From: LinkPeer{UID: "other-1"}, To: LinkPeer{UID: "other-2"}}}}
-	resp, err := newConnectedUndoClient(t, f).AddLink(t.Context(), 7, "abc4", LinkBody{Type: "related", ToRef: "def4"}, "bob")
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "open"},
+		linkResp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01JZ0000000000000000000001", ProjectID: 7}, Changed: true,
+			Link: &tuiclient.LinkEntry{ID: 42, Type: "related", From: tuiclient.LinkPeer{UID: "other-1"}, To: tuiclient.LinkPeer{UID: "other-2"}}}}
+	resp, err := newConnectedUndoClient(t, f).AddLink(t.Context(), 7, "abc4", tuiclient.LinkBody{Type: "related", ToRef: "def4"}, "bob")
 	require.NoError(t, err)
 	require.Nil(t, undoAttemptOf(resp).entry)
 	require.Contains(t, undoAttemptOf(resp).boundary, "link")
 }
 
 func TestModelRecordsCompletedWriteBeforeDetailGenerationGuard(t *testing.T) {
-	f := &undoTestAPI{issue: Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "open"},
-		closeResp: &MutationResp{Issue: &Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "closed", Revision: 2}, Changed: true}}
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "open"},
+		closeResp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "closed", Revision: 2}, Changed: true}}
 	c := newConnectedUndoClient(t, f)
 	m := initialModel(Options{})
 	m.api = c
@@ -370,11 +371,11 @@ func TestModelRecordsCompletedWriteBeforeDetailGenerationGuard(t *testing.T) {
 
 func TestModelBoundaryClearsPriorUndoActions(t *testing.T) {
 	m := initialModel(Options{})
-	f := &undoTestAPI{createResp: &MutationResp{Changed: true}}
+	f := &undoTestAPI{createResp: &tuiclient.MutationResp{Changed: true}}
 	c := newConnectedUndoClient(t, f)
 	m.api = c
 	m.undoHistory.push(undoEntry{kind: "close"})
-	resp, err := c.CreateIssue(t.Context(), 7, CreateIssueBody{Title: "new", Actor: "bob"})
+	resp, err := c.CreateIssue(t.Context(), 7, tuiclient.CreateIssueBody{Title: "new", Actor: "bob"})
 	require.NoError(t, err)
 	updated, _ := m.Update(mutationDoneMsg{origin: "form", kind: "create", resp: resp})
 	m = updated.(Model)
@@ -384,16 +385,16 @@ func TestModelBoundaryClearsPriorUndoActions(t *testing.T) {
 
 func TestModelUndoKeyIgnoresActiveInput(t *testing.T) {
 	m := initialModel(Options{})
-	m.input = newSearchBar(ListFilter{})
+	m.input = newSearchBar(tuiclient.ListFilter{})
 	updated, _ := m.Update(tea.KeyPressMsg{Code: 'u', Text: "u"})
 	require.Empty(t, updated.(Model).undoHistory.entries)
 }
 
 func TestUndoClientReopensRecordedCloseAfterFreshStateCheck(t *testing.T) {
 	done := "done"
-	f := &undoTestAPI{issue: Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "open", Revision: 3},
-		closeResp: &MutationResp{Issue: &Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "closed", ClosedReason: &done, Revision: 4}, Changed: true},
-		writeResp: &MutationResp{Issue: &Issue{Status: "open", Revision: 5}, Changed: true}}
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "open", Revision: 3},
+		closeResp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "closed", ClosedReason: &done, Revision: 4}, Changed: true},
+		writeResp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{Status: "open", Revision: 5}, Changed: true}}
 	c := newConnectedUndoClient(t, f)
 	resp, err := c.Close(t.Context(), 7, "abc4", "bob")
 	require.NoError(t, err)
@@ -409,11 +410,11 @@ func TestUndoClientReopensRecordedCloseAfterFreshStateCheck(t *testing.T) {
 
 func TestUndoClientRefusesChangedIssueAndChangedDaemon(t *testing.T) {
 	done := "done"
-	f := &undoTestAPI{issue: Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "closed", ClosedReason: &done, Revision: 4},
-		writeResp: &MutationResp{Issue: &Issue{Status: "open"}, Changed: true}}
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "closed", ClosedReason: &done, Revision: 4},
+		writeResp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{Status: "open"}, Changed: true}}
 	c := newConnectedUndoClient(t, f)
 	entry := undoEntry{kind: "close", uid: f.issue.UID, projectID: 7, instanceUID: "instance-1", actor: "bob",
-		before: Issue{Status: "open", Revision: 3}, after: f.issue, revision: 4}
+		before: tuiclient.Issue{Status: "open", Revision: 3}, after: f.issue, revision: 4}
 	other := "wontfix"
 	f.issue.ClosedReason = &other
 	f.issue.Revision = 8
@@ -436,21 +437,21 @@ func TestUndoClientRestoresFieldEdits(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		entry   undoEntry
-		current Issue
+		current tuiclient.Issue
 		want    string
 	}{
-		{"owner", undoEntry{kind: "owner.assign", before: Issue{}, after: Issue{Owner: &owner}}, Issue{Owner: &owner}, "assign "},
-		{"priority zero", undoEntry{kind: "priority.set", before: Issue{}, after: Issue{Priority: &priority}}, Issue{Priority: &priority}, "priority clear"},
-		{"body", undoEntry{kind: "body.edit", before: Issue{Body: "before"}, after: Issue{Body: "after"}}, Issue{Body: "after"}, "body before"},
-		{"label add", undoEntry{kind: "label.add", label: "urgent", before: Issue{}, after: Issue{}}, Issue{Labels: []string{"urgent"}}, "label remove urgent"},
-		{"label remove", undoEntry{kind: "label.remove", label: "urgent", before: Issue{Labels: []string{"urgent"}}, after: Issue{}}, Issue{}, "label add urgent"},
+		{"owner", undoEntry{kind: "owner.assign", before: tuiclient.Issue{}, after: tuiclient.Issue{Owner: &owner}}, tuiclient.Issue{Owner: &owner}, "assign "},
+		{"priority zero", undoEntry{kind: "priority.set", before: tuiclient.Issue{}, after: tuiclient.Issue{Priority: &priority}}, tuiclient.Issue{Priority: &priority}, "priority clear"},
+		{"body", undoEntry{kind: "body.edit", before: tuiclient.Issue{Body: "before"}, after: tuiclient.Issue{Body: "after"}}, tuiclient.Issue{Body: "after"}, "body before"},
+		{"label add", undoEntry{kind: "label.add", label: "urgent", before: tuiclient.Issue{}, after: tuiclient.Issue{}}, tuiclient.Issue{Labels: []string{"urgent"}}, "label remove urgent"},
+		{"label remove", undoEntry{kind: "label.remove", label: "urgent", before: tuiclient.Issue{Labels: []string{"urgent"}}, after: tuiclient.Issue{}}, tuiclient.Issue{}, "label add urgent"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			uid := "01JZ0000000000000000000001"
 			tc.current.UID, tc.current.ProjectID, tc.current.Revision = uid, 7, 4
 			tc.entry.uid, tc.entry.projectID, tc.entry.revision = uid, 7, 4
 			tc.entry.instanceUID, tc.entry.actor = "instance-1", "bob"
-			f := &undoTestAPI{issue: tc.current, writeResp: &MutationResp{Issue: &Issue{Revision: 4}, Changed: true}}
+			f := &undoTestAPI{issue: tc.current, writeResp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{Revision: 4}, Changed: true}}
 			outcome := newConnectedUndoClient(t, f).undo(t.Context(), tc.entry, undoOptions{})
 			require.NoError(t, outcome.err)
 			require.True(t, outcome.changed)
@@ -460,9 +461,9 @@ func TestUndoClientRestoresFieldEdits(t *testing.T) {
 }
 
 func TestUndoClientRemovesOnlyExactRecordedLink(t *testing.T) {
-	link := LinkEntry{ID: 42, Type: "related", From: LinkPeer{UID: "01JZ0000000000000000000001"}, To: LinkPeer{UID: "01JZ0000000000000000000003"}}
-	f := &undoTestAPI{issue: Issue{UID: link.From.UID, ProjectID: 7, Revision: 4}, links: []LinkEntry{link},
-		writeResp: &MutationResp{Issue: &Issue{Revision: 4}, Changed: true}}
+	link := tuiclient.LinkEntry{ID: 42, Type: "related", From: tuiclient.LinkPeer{UID: "01JZ0000000000000000000001"}, To: tuiclient.LinkPeer{UID: "01JZ0000000000000000000003"}}
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: link.From.UID, ProjectID: 7, Revision: 4}, links: []tuiclient.LinkEntry{link},
+		writeResp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{Revision: 4}, Changed: true}}
 	entry := undoEntry{kind: "link.add", uid: link.From.UID, projectID: 7, instanceUID: "instance-1", actor: "bob", revision: 4, link: &link}
 	outcome := newConnectedUndoClient(t, f).undo(t.Context(), entry, undoOptions{})
 	require.NoError(t, outcome.err)
@@ -473,15 +474,15 @@ func TestUndoClientRemovesOnlyExactRecordedLink(t *testing.T) {
 func TestModelUndoKeyReopensLastCloseAndConsumesHistory(t *testing.T) {
 	done := "done"
 	uid := "01JZ0000000000000000000001"
-	f := &undoTestAPI{issue: Issue{UID: uid, ProjectID: 7, ShortID: "abc4", Status: "closed", ClosedReason: &done, Revision: 4},
-		writeResp: &MutationResp{Issue: &Issue{UID: uid, ProjectID: 7, Status: "open", Revision: 5}, Changed: true}}
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: uid, ProjectID: 7, ShortID: "abc4", Status: "closed", ClosedReason: &done, Revision: 4},
+		writeResp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: uid, ProjectID: 7, Status: "open", Revision: 5}, Changed: true}}
 	c := newConnectedUndoClient(t, f)
 	m := initialModel(Options{})
 	m.api = c
 	m.view = viewList
 	m.projectsByID[7] = "example-project"
 	m.undoHistory.push(undoEntry{kind: "close", uid: uid, projectID: 7, instanceUID: "instance-1", actor: "bob",
-		before: Issue{Status: "open", Revision: 3}, after: f.issue, revision: 4})
+		before: tuiclient.Issue{Status: "open", Revision: 3}, after: f.issue, revision: 4})
 	updated, cmd := m.Update(tea.KeyPressMsg{Code: 'u', Text: "u"})
 	require.NotNil(t, cmd)
 	m = updated.(Model)
@@ -496,15 +497,15 @@ func TestModelUndoKeyReopensLastCloseAndConsumesHistory(t *testing.T) {
 func TestModelUndoKeySkipsConflictingEntry(t *testing.T) {
 	done, other := "done", "wontfix"
 	uid := "01JZ0000000000000000000001"
-	f := &undoTestAPI{issue: Issue{UID: uid, ProjectID: 7, ShortID: "abc4", Status: "closed", ClosedReason: &other, Revision: 4},
-		writeResp: &MutationResp{Changed: true, Issue: &Issue{Priority: new(int64(2))}}}
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: uid, ProjectID: 7, ShortID: "abc4", Status: "closed", ClosedReason: &other, Revision: 4},
+		writeResp: &tuiclient.MutationResp{Changed: true, Issue: &tuiclient.Issue{Priority: new(int64(2))}}}
 	m := initialModel(Options{})
 	m.api = newConnectedUndoClient(t, f)
 	m.view = viewDetail
 	m.undoHistory.push(undoEntry{kind: "priority.set", uid: uid, projectID: 7, instanceUID: "instance-1",
-		before: Issue{Priority: new(int64(2))}, after: f.issue, revision: 4})
+		before: tuiclient.Issue{Priority: new(int64(2))}, after: f.issue, revision: 4})
 	m.undoHistory.push(undoEntry{kind: "close", uid: uid, projectID: 7, instanceUID: "instance-1", actor: "bob",
-		before: Issue{Status: "open", Revision: 3}, after: Issue{Status: "closed", ClosedReason: &done}, revision: 4})
+		before: tuiclient.Issue{Status: "open", Revision: 3}, after: tuiclient.Issue{Status: "closed", ClosedReason: &done}, revision: 4})
 	updated, cmd := m.Update(tea.KeyPressMsg{Code: 'u', Text: "u"})
 	require.NotNil(t, cmd)
 	m = updated.(Model)
@@ -522,13 +523,13 @@ func TestModelUndoKeySkipsConflictingEntry(t *testing.T) {
 func TestModelUndoReopenOpensDoneEvidenceForm(t *testing.T) {
 	done := "done"
 	uid := "01JZ0000000000000000000001"
-	f := &undoTestAPI{issue: Issue{UID: uid, ProjectID: 7, ShortID: "abc4", Status: "open", Revision: 5}}
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: uid, ProjectID: 7, ShortID: "abc4", Status: "open", Revision: 5}}
 	m := initialModel(Options{})
 	m.api = newConnectedUndoClient(t, f)
 	m.view = viewList
 	m.closeRequiresEvidence = true
 	m.undoHistory.push(undoEntry{kind: "reopen", uid: uid, projectID: 7, instanceUID: "instance-1", actor: "bob",
-		before: Issue{Status: "closed", ClosedReason: &done, Revision: 4}, after: f.issue, revision: 5})
+		before: tuiclient.Issue{Status: "closed", ClosedReason: &done, Revision: 4}, after: f.issue, revision: 5})
 	updated, cmd := m.Update(tea.KeyPressMsg{Code: 'u', Text: "u"})
 	require.NotNil(t, cmd)
 	updated, _ = updated.(Model).Update(cmd())
@@ -542,14 +543,14 @@ func TestModelUndoReopenOpensDoneEvidenceForm(t *testing.T) {
 func TestModelUndoReopenSubmitsExistingEvidenceForm(t *testing.T) {
 	done := "done"
 	uid := "01JZ0000000000000000000001"
-	f := &undoTestAPI{issue: Issue{UID: uid, ProjectID: 7, ShortID: "abc4", Status: "open", Revision: 5},
-		closeResp: &MutationResp{Issue: &Issue{UID: uid, ProjectID: 7, Status: "closed", ClosedReason: &done, Revision: 6}, Changed: true}}
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: uid, ProjectID: 7, ShortID: "abc4", Status: "open", Revision: 5},
+		closeResp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: uid, ProjectID: 7, Status: "closed", ClosedReason: &done, Revision: 6}, Changed: true}}
 	m := initialModel(Options{})
 	m.api = newConnectedUndoClient(t, f)
 	m.view = viewList
 	m.closeRequiresEvidence = true
 	m.undoHistory.push(undoEntry{kind: "reopen", uid: uid, projectID: 7, instanceUID: "instance-1", actor: "bob",
-		before: Issue{Status: "closed", ClosedReason: &done, Revision: 4}, after: f.issue, revision: 5})
+		before: tuiclient.Issue{Status: "closed", ClosedReason: &done, Revision: 4}, after: f.issue, revision: 5})
 	updated, cmd := m.Update(tea.KeyPressMsg{Code: 'u', Text: "u"})
 	updated, _ = updated.(Model).Update(cmd())
 	m = updated.(Model)
@@ -578,7 +579,7 @@ func TestModelFooterOffersUndoOnlyWhenHistoryExists(t *testing.T) {
 	m.view = viewList
 	m.width, m.height = 100, 35
 	m.list.loading = false
-	m.list.issues = []Issue{{UID: "01JZ0000000000000000000001", ShortID: "abc4", Title: "Example", Status: "open"}}
+	m.list.issues = []tuiclient.Issue{{UID: "01JZ0000000000000000000001", ShortID: "abc4", Title: "Example", Status: "open"}}
 	without := m.View().Content
 	require.NotContains(t, stripANSI(without), "u undo")
 	m.undoHistory.push(undoEntry{kind: "close"})
@@ -587,8 +588,8 @@ func TestModelFooterOffersUndoOnlyWhenHistoryExists(t *testing.T) {
 }
 
 func TestUndoClientDefinitiveRefusalKeepsHistory(t *testing.T) {
-	f := &undoTestAPI{issue: Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "open"},
-		closeErr: &APIError{Status: 403, Code: "forbidden", Message: "cannot close"}}
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "open"},
+		closeErr: &tuiclient.APIError{Status: 403, Code: "forbidden", Message: "cannot close"}}
 	c := newConnectedUndoClient(t, f)
 	resp, err := c.Close(t.Context(), 7, "abc4", "bob")
 	require.Error(t, err)
@@ -602,7 +603,7 @@ func TestUndoClientDefinitiveRefusalKeepsHistory(t *testing.T) {
 }
 
 func TestUndoClientTransportFailureClearsHistory(t *testing.T) {
-	f := &undoTestAPI{issue: Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "open"},
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "open"},
 		closeErr: context.DeadlineExceeded}
 	c := newConnectedUndoClient(t, f)
 	resp, err := c.Close(t.Context(), 7, "abc4", "bob")
@@ -618,8 +619,8 @@ func TestUndoClientTransportFailureClearsHistory(t *testing.T) {
 func TestUndoClientRefusesChangedPrincipal(t *testing.T) {
 	done := "done"
 	uid := "01JZ0000000000000000000001"
-	f := &undoTestAPI{authActor: "alice", issue: Issue{UID: uid, ProjectID: 7, Status: "open", Revision: 3},
-		closeResp: &MutationResp{Issue: &Issue{UID: uid, ProjectID: 7, Status: "closed", ClosedReason: &done, Revision: 4}, Changed: true}}
+	f := &undoTestAPI{authActor: "alice", issue: tuiclient.Issue{UID: uid, ProjectID: 7, Status: "open", Revision: 3},
+		closeResp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: uid, ProjectID: 7, Status: "closed", ClosedReason: &done, Revision: 4}, Changed: true}}
 	c := newConnectedUndoClient(t, f)
 	resp, err := c.Close(t.Context(), 7, "abc4", "alice")
 	require.NoError(t, err)
@@ -635,12 +636,12 @@ func TestUndoClientRefusesChangedPrincipal(t *testing.T) {
 func TestUndoClientAlreadyRestoredConsumesEntryWithoutWrite(t *testing.T) {
 	done := "done"
 	uid := "01JZ0000000000000000000001"
-	f := &undoTestAPI{issue: Issue{UID: uid, ProjectID: 7, Status: "open", Revision: 5}}
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: uid, ProjectID: 7, Status: "open", Revision: 5}}
 	m := initialModel(Options{})
 	m.api = newConnectedUndoClient(t, f)
 	m.view = viewList
 	m.undoHistory.push(undoEntry{kind: "close", uid: uid, projectID: 7, instanceUID: "instance-1", actor: "bob",
-		before: Issue{Status: "open", Revision: 3}, after: Issue{Status: "closed", ClosedReason: &done}, revision: 4})
+		before: tuiclient.Issue{Status: "open", Revision: 3}, after: tuiclient.Issue{Status: "closed", ClosedReason: &done}, revision: 4})
 	updated, cmd := m.Update(tea.KeyPressMsg{Code: 'u', Text: "u"})
 	updated, _ = updated.(Model).Update(cmd())
 	require.Empty(t, updated.(Model).undoHistory.entries)
@@ -650,19 +651,19 @@ func TestUndoClientAlreadyRestoredConsumesEntryWithoutWrite(t *testing.T) {
 func TestUndoHistoryDoesNotRebaseUnexpectedRevision(t *testing.T) {
 	m := initialModel(Options{})
 	m.undoHistory.push(undoEntry{uid: "issue-a", projectID: 7, instanceUID: "instance-1", revision: 4})
-	m.rebaseUndoRevisions(undoEntry{uid: "issue-a", projectID: 7, instanceUID: "instance-1", kind: "close", before: Issue{Revision: 4}},
-		&MutationResp{Issue: &Issue{Revision: 99}})
+	m.rebaseUndoRevisions(undoEntry{uid: "issue-a", projectID: 7, instanceUID: "instance-1", kind: "close", before: tuiclient.Issue{Revision: 4}},
+		&tuiclient.MutationResp{Issue: &tuiclient.Issue{Revision: 99}})
 	require.Equal(t, int64(4), m.undoHistory.entries[0].revision)
 }
 
 func TestUndoClientNoopInverseReadbackConsumesRestoredEntry(t *testing.T) {
 	done := "done"
 	uid := "01JZ0000000000000000000001"
-	f := &undoTestAPI{issue: Issue{UID: uid, ProjectID: 7, Status: "closed", ClosedReason: &done, Revision: 4},
-		reopenAfter: &Issue{UID: uid, ProjectID: 7, Status: "open", Revision: 5},
-		writeResp:   &MutationResp{Changed: false}}
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: uid, ProjectID: 7, Status: "closed", ClosedReason: &done, Revision: 4},
+		reopenAfter: &tuiclient.Issue{UID: uid, ProjectID: 7, Status: "open", Revision: 5},
+		writeResp:   &tuiclient.MutationResp{Changed: false}}
 	entry := undoEntry{kind: "close", uid: uid, projectID: 7, instanceUID: "instance-1", actor: "bob",
-		before: Issue{Status: "open", Revision: 3}, after: f.issue, revision: 4}
+		before: tuiclient.Issue{Status: "open", Revision: 3}, after: f.issue, revision: 4}
 	out := newConnectedUndoClient(t, f).undo(t.Context(), entry, undoOptions{})
 	require.NoError(t, out.err)
 	require.True(t, out.already)
@@ -694,16 +695,16 @@ func TestModelChangedPrincipalClosesUndoEvidenceForm(t *testing.T) {
 
 func TestModelCapabilityRefreshClearsHistoryForChangedPrincipal(t *testing.T) {
 	m := initialModel(Options{})
-	m.undoHistory.push(undoEntry{kind: "close", auth: AuthInfo{Actor: "alice"}})
-	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{Actor: "bob"}})
+	m.undoHistory.push(undoEntry{kind: "close", auth: tuiclient.AuthInfo{Actor: "alice"}})
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: tuiclient.AuthInfo{Actor: "bob"}})
 	require.Empty(t, m.undoHistory.entries)
 	require.Contains(t, m.undoHistory.boundary, "principal")
 }
 
 func TestModelDaemonSwitchClearsHistoryAndLateCompletion(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
-	f := &undoTestAPI{issue: Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "open"},
-		closeResp: &MutationResp{Issue: &Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "closed"}, Changed: true}}
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "open"},
+		closeResp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01JZ0000000000000000000001", ProjectID: 7, Status: "closed"}, Changed: true}}
 	oldClient := newConnectedUndoClient(t, f)
 	m := initialModel(Options{})
 	m.api = oldClient
@@ -712,7 +713,7 @@ func TestModelDaemonSwitchClearsHistoryAndLateCompletion(t *testing.T) {
 	m.undoInFlight = true
 	resp, err := oldClient.Close(t.Context(), 7, "abc4", "bob")
 	require.NoError(t, err)
-	m, _ = m.installDaemonConnection(daemonConnection{api: NewClient("http://daemon.example", nil), init: bootInit{view: viewEmpty}})
+	m, _ = m.installDaemonConnection(daemonConnection{api: tuiclient.NewClient("http://daemon.example", nil), init: bootInit{view: viewEmpty}})
 	require.Empty(t, m.undoHistory.entries)
 	require.False(t, m.undoInFlight)
 	updated, _ := m.Update(mutationDoneMsg{connGen: 1, origin: "detail", kind: "close", resp: resp})
@@ -727,10 +728,10 @@ func TestModelDropsListFetchDispatchedBeforeUndo(t *testing.T) {
 	m.view = viewList
 	m.scope = scope{projectID: 7}
 	m.list.loading = false
-	m.list.issues = []Issue{{UID: "issue-a", Status: "open", Title: "corrected"}}
+	m.list.issues = []tuiclient.Issue{{UID: "issue-a", Status: "open", Title: "corrected"}}
 	m.mutationEpoch = 1
 	old := initialFetchMsg{dispatchKey: cacheKey{projectID: 7, limit: queueFetchLimit}, epochSet: true, epoch: 0,
-		issues: []Issue{{UID: "issue-a", Status: "closed", Title: "stale"}}}
+		issues: []tuiclient.Issue{{UID: "issue-a", Status: "closed", Title: "stale"}}}
 	updated, _ := m.Update(old)
 	require.Equal(t, "corrected", updated.(Model).list.issues[0].Title)
 }
@@ -740,13 +741,13 @@ func TestModelUndoRefreshesVisibleDetailImmediately(t *testing.T) {
 	uid := "01JZ0000000000000000000001"
 	m := initialModel(Options{})
 	m.view = viewDetail
-	m.detail.issue = &Issue{UID: uid, ProjectID: 7, Status: "closed", ClosedReason: &done, Revision: 4}
+	m.detail.issue = &tuiclient.Issue{UID: uid, ProjectID: 7, Status: "closed", ClosedReason: &done, Revision: 4}
 	m.detail.scopePID = 7
 	m.undoHistory.push(undoEntry{kind: "close", uid: uid, projectID: 7, revision: 4,
-		before: Issue{Status: "open", Revision: 3}, after: *m.detail.issue})
+		before: tuiclient.Issue{Status: "open", Revision: 3}, after: *m.detail.issue})
 	entryID := m.undoHistory.entries[0].id
 	updated, _ := m.Update(undoDoneMsg{entryID: entryID,
-		outcome: undoOutcome{changed: true, resp: &MutationResp{Issue: &Issue{UID: uid, ProjectID: 7, Status: "open", Revision: 5}, Changed: true}}})
+		outcome: undoOutcome{changed: true, resp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: uid, ProjectID: 7, Status: "open", Revision: 5}, Changed: true}}})
 	m = updated.(Model)
 	require.Equal(t, "open", m.detail.issue.Status)
 	require.Empty(t, m.undoHistory.entries)
@@ -757,7 +758,7 @@ func TestUndoHistoryRebasesInterleavedSameIssueEntries(t *testing.T) {
 	m.undoHistory.push(undoEntry{uid: "issue-a", projectID: 7, instanceUID: "instance-1", revision: 4})
 	m.undoHistory.push(undoEntry{uid: "issue-b", projectID: 7, instanceUID: "instance-1", revision: 2})
 	m.rebaseUndoRevisions(undoEntry{uid: "issue-a", projectID: 7, instanceUID: "instance-1", kind: "close",
-		before: Issue{Revision: 4}, revision: 5}, &MutationResp{Issue: &Issue{Revision: 6}})
+		before: tuiclient.Issue{Revision: 4}, revision: 5}, &tuiclient.MutationResp{Issue: &tuiclient.Issue{Revision: 6}})
 	require.Equal(t, int64(6), m.undoHistory.entries[0].revision)
 	require.Equal(t, int64(2), m.undoHistory.entries[1].revision)
 }
@@ -765,13 +766,13 @@ func TestUndoHistoryRebasesInterleavedSameIssueEntries(t *testing.T) {
 func TestModelUndoDefinitiveRefusalKeepsEntry(t *testing.T) {
 	done := "done"
 	uid := "01JZ0000000000000000000001"
-	f := &undoTestAPI{issue: Issue{UID: uid, ProjectID: 7, Status: "closed", ClosedReason: &done, Revision: 4},
-		reopenErr: &APIError{Status: 403, Code: "forbidden", Message: "cannot reopen"}}
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: uid, ProjectID: 7, Status: "closed", ClosedReason: &done, Revision: 4},
+		reopenErr: &tuiclient.APIError{Status: 403, Code: "forbidden", Message: "cannot reopen"}}
 	m := initialModel(Options{})
 	m.api = newConnectedUndoClient(t, f)
 	m.view = viewList
 	m.undoHistory.push(undoEntry{kind: "close", uid: uid, projectID: 7, instanceUID: "instance-1", actor: "bob",
-		before: Issue{Status: "open", Revision: 3}, after: f.issue, revision: 4})
+		before: tuiclient.Issue{Status: "open", Revision: 3}, after: f.issue, revision: 4})
 	updated, cmd := m.Update(tea.KeyPressMsg{Code: 'u', Text: "u"})
 	updated, _ = updated.(Model).Update(cmd())
 	require.Len(t, updated.(Model).undoHistory.entries, 1)
@@ -786,26 +787,26 @@ func TestModelUndoRejectsOldDetailResultAfterCorrection(t *testing.T) {
 	m.view = viewDetail
 	m.detail.gen = 8
 	m.detail.scopePID = 7
-	m.detail.issue = &Issue{UID: uid, ProjectID: 7, ShortID: "abc4", Status: "closed", ClosedReason: &done, Revision: 4}
+	m.detail.issue = &tuiclient.Issue{UID: uid, ProjectID: 7, ShortID: "abc4", Status: "closed", ClosedReason: &done, Revision: 4}
 	m.undoHistory.push(undoEntry{kind: "close", uid: uid, projectID: 7, revision: 4,
-		before: Issue{Status: "open", Revision: 3}, after: *m.detail.issue})
+		before: tuiclient.Issue{Status: "open", Revision: 3}, after: *m.detail.issue})
 	updated, _ := m.Update(undoDoneMsg{entryID: m.undoHistory.entries[0].id,
-		outcome: undoOutcome{changed: true, resp: &MutationResp{Issue: &Issue{UID: uid, ProjectID: 7, Status: "open", Revision: 5}, Changed: true}}})
+		outcome: undoOutcome{changed: true, resp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: uid, ProjectID: 7, Status: "open", Revision: 5}, Changed: true}}})
 	m = updated.(Model)
 	old := detailFetchedMsg{gen: 8, requestSeq: oldRequestSeq,
-		issue: &Issue{UID: uid, ProjectID: 7, Status: "closed", ClosedReason: &done}}
+		issue: &tuiclient.Issue{UID: uid, ProjectID: 7, Status: "closed", ClosedReason: &done}}
 	updated, _ = m.Update(old)
 	require.Equal(t, "open", updated.(Model).detail.issue.Status)
 }
 
-func (f *undoTestAPI) ListIssues(context.Context, int64, ListFilter) ([]Issue, error) {
-	return []Issue{f.issue}, nil
+func (f *undoTestAPI) ListIssues(context.Context, int64, tuiclient.ListFilter) ([]tuiclient.Issue, error) {
+	return []tuiclient.Issue{f.issue}, nil
 }
 
 func TestModelReplacesListFetchDispatchedBeforeMutation(t *testing.T) {
 	for _, initial := range []bool{true, false} {
 		t.Run(map[bool]string{true: "initial", false: "refetch"}[initial], func(t *testing.T) {
-			f := &undoTestAPI{issue: Issue{UID: "issue-a", ProjectID: 7, Status: "closed"}}
+			f := &undoTestAPI{issue: tuiclient.Issue{UID: "issue-a", ProjectID: 7, Status: "closed"}}
 			m := initialModel(Options{})
 			m.api = newConnectedUndoClient(t, f)
 			m.view = viewDetail
@@ -828,8 +829,8 @@ func TestModelReplacesListFetchDispatchedBeforeMutation(t *testing.T) {
 }
 
 func TestUndoClientReusesConnectionIdentityForWrites(t *testing.T) {
-	f := &undoTestAPI{issue: Issue{UID: "issue-a", ProjectID: 7, Status: "open"},
-		closeResp: &MutationResp{Issue: &Issue{Status: "closed"}, Changed: true}}
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: "issue-a", ProjectID: 7, Status: "open"},
+		closeResp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{Status: "closed"}, Changed: true}}
 	m := initialModel(Options{})
 	m.api = newUndoClient(f)
 	msg := m.fetchAuthCapabilities()()
@@ -852,16 +853,16 @@ func newConnectedUndoClient(t *testing.T, base KataAPI) *undoClient {
 }
 
 func TestModelUndoEvidenceConflictSkipsEntry(t *testing.T) {
-	f := &undoTestAPI{issue: Issue{UID: "issue-a", ProjectID: 7,
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: "issue-a", ProjectID: 7,
 		Status: "closed", ClosedReason: new("wontfix"), Revision: 6}}
 	m := initialModel(Options{})
 	m.api = newConnectedUndoClient(t, f)
 	m.undoHistory.push(undoEntry{kind: "priority.set"})
 	m.undoHistory.push(undoEntry{kind: "reopen", uid: "issue-a", projectID: 7,
 		instanceUID: "instance-1", revision: 5,
-		before: Issue{Status: "closed", ClosedReason: new("done")}, after: Issue{Status: "open"}})
+		before: tuiclient.Issue{Status: "closed", ClosedReason: new("done")}, after: tuiclient.Issue{Status: "open"}})
 	m = m.openUndoCloseForm()
-	m, cmd := m.dispatchUndoEvidenceClose(CloseInput{Reason: "done", Message: "Completed work"})
+	m, cmd := m.dispatchUndoEvidenceClose(tuiclient.CloseInput{Reason: "done", Message: "Completed work"})
 	updated, _ := m.Update(cmd())
 	m = updated.(Model)
 	require.Equal(t, closeRepeatedMessage, m.input.err)
@@ -872,8 +873,8 @@ func TestModelUndoEvidenceConflictSkipsEntry(t *testing.T) {
 
 func TestUndoClientQueuedWriteRespectsCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := &undoTestAPI{issue: Issue{UID: "issue-a", ProjectID: 7, Status: "open"},
-			closeResp: &MutationResp{Issue: &Issue{Status: "closed"}, Changed: true}}
+		f := &undoTestAPI{issue: tuiclient.Issue{UID: "issue-a", ProjectID: 7, Status: "open"},
+			closeResp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{Status: "closed"}, Changed: true}}
 		c := newConnectedUndoClient(t, f)
 		first, err := c.Close(t.Context(), 7, "abc4", "alice")
 		require.NoError(t, err)
@@ -894,8 +895,8 @@ func TestUndoClientQueuedWriteRespectsCancellation(t *testing.T) {
 
 func TestUndoClientPreservesWaitingWriteOrder(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := &undoTestAPI{issue: Issue{UID: "issue-a", ProjectID: 7, Status: "open"},
-			writeResp: &MutationResp{Issue: &Issue{Status: "closed"}, Changed: true}}
+		f := &undoTestAPI{issue: tuiclient.Issue{UID: "issue-a", ProjectID: 7, Status: "open"},
+			writeResp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{Status: "closed"}, Changed: true}}
 		c := newConnectedUndoClient(t, f)
 		first, err := c.SetPriority(t.Context(), 7, "abc4", new(int64(1)), "alice")
 		require.NoError(t, err)
@@ -921,10 +922,10 @@ func TestUndoClientPreservesWaitingWriteOrder(t *testing.T) {
 // the meantime is reported as a changed body, not as a raw API error.
 func TestUndoClientBodyRefusedByContentRevisionSaysBodyChanged(t *testing.T) {
 	uid := "01JZ0000000000000000000001"
-	current := Issue{UID: uid, ProjectID: 7, Body: "after", Revision: 4}
+	current := tuiclient.Issue{UID: uid, ProjectID: 7, Body: "after", Revision: 4}
 	entry := undoEntry{kind: "body.edit", uid: uid, projectID: 7, revision: 4, instanceUID: "instance-1", actor: "bob",
-		before: Issue{Body: "before"}, after: Issue{Body: "after"}}
-	f := &undoTestAPI{issue: current, bodyErr: &APIError{Status: http.StatusPreconditionFailed, Code: "revision_conflict"}}
+		before: tuiclient.Issue{Body: "before"}, after: tuiclient.Issue{Body: "after"}}
+	f := &undoTestAPI{issue: current, bodyErr: &tuiclient.APIError{Status: http.StatusPreconditionFailed, Code: "revision_conflict"}}
 	outcome := newConnectedUndoClient(t, f).undo(t.Context(), entry, undoOptions{})
 	require.NoError(t, outcome.err)
 	require.False(t, outcome.changed)
@@ -936,12 +937,12 @@ func TestUndoClientRevisionOnlyChangeUsesGenericConflictMessage(t *testing.T) {
 	p1, p2, p3 := int64(1), int64(2), int64(3)
 	entry := undoEntry{
 		kind: "priority.set", uid: uid, projectID: 7, revision: 4, instanceUID: "instance-1", actor: "bob",
-		before: Issue{Priority: &p1}, after: Issue{Priority: &p2},
+		before: tuiclient.Issue{Priority: &p1}, after: tuiclient.Issue{Priority: &p2},
 	}
 
 	// Only revision moved (e.g. another issue linked to this one): report generic issue change.
 	revOnly := newConnectedUndoClient(t, &undoTestAPI{
-		issue: Issue{UID: uid, ProjectID: 7, Priority: &p2, Revision: 5},
+		issue: tuiclient.Issue{UID: uid, ProjectID: 7, Priority: &p2, Revision: 5},
 	}).undo(t.Context(), entry, undoOptions{})
 	require.NoError(t, revOnly.err)
 	require.False(t, revOnly.changed)
@@ -949,7 +950,7 @@ func TestUndoClientRevisionOnlyChangeUsesGenericConflictMessage(t *testing.T) {
 
 	// Priority itself changed: preserve field-specific conflict message.
 	fieldChanged := newConnectedUndoClient(t, &undoTestAPI{
-		issue: Issue{UID: uid, ProjectID: 7, Priority: &p3, Revision: 5},
+		issue: tuiclient.Issue{UID: uid, ProjectID: 7, Priority: &p3, Revision: 5},
 	}).undo(t.Context(), entry, undoOptions{})
 	require.NoError(t, fieldChanged.err)
 	require.False(t, fieldChanged.changed)
@@ -964,9 +965,9 @@ func TestUndoHistoryRebasesRevisionAdvancingPriorityLabelAndLinkEntries(t *testi
 			m.rebaseUndoRevisions(
 				undoEntry{
 					uid: "issue-a", projectID: 7, instanceUID: "instance-1", kind: kind,
-					before: Issue{Revision: 4}, after: Issue{Revision: 5}, revision: 5,
+					before: tuiclient.Issue{Revision: 4}, after: tuiclient.Issue{Revision: 5}, revision: 5,
 				},
-				&MutationResp{Issue: &Issue{Revision: 6}},
+				&tuiclient.MutationResp{Issue: &tuiclient.Issue{Revision: 6}},
 			)
 			require.Equal(t, int64(6), m.undoHistory.entries[0].revision)
 		})
@@ -978,9 +979,9 @@ func TestUndoHistoryRebasesRevisionAdvancingPriorityLabelAndLinkEntries(t *testi
 			m.rebaseUndoRevisions(
 				undoEntry{
 					uid: "issue-a", projectID: 7, instanceUID: "instance-1", kind: kind,
-					before: Issue{Revision: 4}, after: Issue{Revision: 4}, revision: 4,
+					before: tuiclient.Issue{Revision: 4}, after: tuiclient.Issue{Revision: 4}, revision: 4,
 				},
-				&MutationResp{Issue: &Issue{Revision: 5}},
+				&tuiclient.MutationResp{Issue: &tuiclient.Issue{Revision: 5}},
 			)
 			require.Equal(t, int64(4), m.undoHistory.entries[0].revision)
 		})
@@ -991,9 +992,9 @@ func TestUndoHistoryRebasesRevisionAdvancingPriorityLabelAndLinkEntries(t *testi
 			m.rebaseUndoRevisions(
 				undoEntry{
 					uid: "issue-a", projectID: 7, instanceUID: "instance-1", kind: kind,
-					before: Issue{Revision: 4}, after: Issue{Revision: 5}, revision: 5,
+					before: tuiclient.Issue{Revision: 4}, after: tuiclient.Issue{Revision: 5}, revision: 5,
 				},
-				&MutationResp{Issue: &Issue{Revision: 7}},
+				&tuiclient.MutationResp{Issue: &tuiclient.Issue{Revision: 7}},
 			)
 			require.Equal(t, int64(4), m.undoHistory.entries[0].revision)
 		})

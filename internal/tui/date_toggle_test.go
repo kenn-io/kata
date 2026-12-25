@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/splitlayout"
 )
 
@@ -23,14 +24,14 @@ func withClock(t *testing.T, now func() time.Time) {
 	t.Cleanup(func() { renderNow = prior })
 }
 
-func dated(shortID, scheduled, deadline string) Issue {
+func dated(shortID, scheduled, deadline string) tuiclient.Issue {
 	iss := testIssue(shortID)
 	iss.Status = "open"
 	iss.ScheduledOnDate, iss.DeadlineOnDate = scheduled, deadline
 	return iss
 }
 
-func shortIDs(issues []Issue) []string {
+func shortIDs(issues []tuiclient.Issue) []string {
 	out := make([]string, 0, len(issues))
 	for _, iss := range issues {
 		out = append(out, iss.ShortID)
@@ -45,12 +46,12 @@ func TestDateToggle_TodayAndScheduledSplitOnLocalDay(t *testing.T) {
 	for _, tc := range []struct {
 		name             string
 		now              time.Time
-		issues           []Issue
+		issues           []tuiclient.Issue
 		today, scheduled []string
 	}{
 		{
 			name: "scheduled and deadline dates", now: instant,
-			issues: []Issue{
+			issues: []tuiclient.Issue{
 				dated("past", "2026-11-09", ""),
 				dated("same", "2026-11-10", ""),
 				dated("next", "2026-11-11", ""),
@@ -61,34 +62,34 @@ func TestDateToggle_TodayAndScheduledSplitOnLocalDay(t *testing.T) {
 		},
 		{
 			name: "UTC before midnight", now: instant,
-			issues: []Issue{dated("nov11", "2026-11-11", "")},
+			issues: []tuiclient.Issue{dated("nov11", "2026-11-11", "")},
 			today:  []string{}, scheduled: []string{"nov11"},
 		},
 		{
 			name: "local zone after midnight", now: instant.In(time.FixedZone("UTC+10", 10*3600)),
-			issues: []Issue{dated("nov11", "2026-11-11", "")},
+			issues: []tuiclient.Issue{dated("nov11", "2026-11-11", "")},
 			today:  []string{"nov11"}, scheduled: []string{},
 		},
 		{
 			name: "missing dates", now: instant,
-			issues: []Issue{dated("none", "", "")},
+			issues: []tuiclient.Issue{dated("none", "", "")},
 			today:  []string{}, scheduled: []string{},
 		},
 		{
 			name: "closed row", now: instant,
-			issues: []Issue{closed},
+			issues: []tuiclient.Issue{closed},
 			today:  []string{}, scheduled: []string{},
 		},
 		{
 			name: "single date", now: instant,
-			issues: []Issue{dated("deadlineonly", "", "2026-11-10"), dated("scheduledonly", "2026-11-10", "")},
+			issues: []tuiclient.Issue{dated("deadlineonly", "", "2026-11-10"), dated("scheduledonly", "2026-11-10", "")},
 			today:  []string{"deadlineonly", "scheduledonly"}, scheduled: []string{},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			withClock(t, func() time.Time { return tc.now })
-			assert.Equal(t, tc.today, shortIDs(filteredIssues(tc.issues, stampDay(ListFilter{Date: dateToday}))))
-			assert.Equal(t, tc.scheduled, shortIDs(filteredIssues(tc.issues, stampDay(ListFilter{Date: dateScheduled}))))
+			assert.Equal(t, tc.today, shortIDs(filteredIssues(tc.issues, stampDay(tuiclient.ListFilter{Date: dateToday}))))
+			assert.Equal(t, tc.scheduled, shortIDs(filteredIssues(tc.issues, stampDay(tuiclient.ListFilter{Date: dateScheduled}))))
 		})
 	}
 }
@@ -106,9 +107,9 @@ func TestDateToggle_ComposesWithOwnerLabelsAndSearch(t *testing.T) {
 	d.Owner, d.Labels, d.Title = &alice, []string{"bug"}, "other"
 	e := dated("e", "2026-11-20", "")
 	e.Owner, e.Labels, e.Title = &alice, []string{"bug"}, "fix login"
-	issues := []Issue{a, b, c, d, e}
+	issues := []tuiclient.Issue{a, b, c, d, e}
 
-	got := filteredIssues(issues, stampDay(ListFilter{
+	got := filteredIssues(issues, stampDay(tuiclient.ListFilter{
 		Date: dateToday, Owner: "alice", Labels: []string{"bug"}, Search: "login",
 	}))
 	assert.Equal(t, []string{"a"}, shortIDs(got))
@@ -163,12 +164,12 @@ func TestDateToggle_MidnightRolloverKeepsRowActionsOnTheSelectedIssue(t *testing
 	withClock(t, func() time.Time { return now })
 
 	m := filterFormFixture()
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		dated("x", "2026-11-10", ""),
 		dated("y", "2026-11-11", ""),
 		dated("z", "2026-11-09", ""),
 	}
-	form := newFilterForm(ListFilter{}, m.scope)
+	form := newFilterForm(tuiclient.ListFilter{}, m.scope)
 	form.field(fieldDate).radio.set(dateToday)
 	m, _ = m.commitFilterForm(form)
 	m, _ = stepModel(m, runeKey('j')) // z, the second Today row
@@ -210,11 +211,11 @@ func TestDateToggle_IdleDayTickKeepsSelection(t *testing.T) {
 					t.Cleanup(func() { activeColorMode = priorColor })
 
 					m := filterFormFixture()
-					issues := []Issue{
+					issues := []tuiclient.Issue{
 						dated("new", tc.day, ""),
 						dated("keep", "2026-11-09", "2027-11-20"),
 					}
-					m.list.filter = stampDay(ListFilter{Date: mode})
+					m.list.filter = stampDay(tuiclient.ListFilter{Date: mode})
 					m.list = m.list.applyFetched(initialFetchMsg{issues: issues})
 					m, _ = stepModel(m, runeKey('G'))
 					tick := dayTick()
@@ -273,11 +274,11 @@ func TestDateToggle_DayRolloverReconcilesSplitDetail(t *testing.T) {
 			withClock(t, func() time.Time { return time.Date(2026, 11, 11, 0, 1, 0, 0, time.UTC) })
 			m, cleanup := splitTestSetup(t)
 			defer cleanup()
-			m.list.issues = []Issue{dated("tomorrow", "2026-11-11", "")}
+			m.list.issues = []tuiclient.Issue{dated("tomorrow", "2026-11-11", "")}
 			if !empty {
 				m.list.issues = append(m.list.issues, dated("later", "2026-11-12", ""))
 			}
-			m.list.filter = ListFilter{Date: dateScheduled, Day: "2026-11-10"}
+			m.list.filter = tuiclient.ListFilter{Date: dateScheduled, Day: "2026-11-10"}
 			old := m.list.issues[0]
 			m.detail.issue, m.detail.scopePID = &old, 7
 			m, _ = stepModel(m, dayTickMsg{})
@@ -295,7 +296,7 @@ func TestDateToggle_FilterCommitReconcilesSplitDetail(t *testing.T) {
 	withClock(t, func() time.Time { return time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC) })
 	m, cleanup := splitTestSetup(t)
 	defer cleanup()
-	m.list.issues = []Issue{dated("future", "2026-11-12", ""), dated("due", "2026-11-10", "")}
+	m.list.issues = []tuiclient.Issue{dated("future", "2026-11-12", ""), dated("due", "2026-11-10", "")}
 	old := m.list.issues[0]
 	m.detail.issue, m.detail.scopePID = &old, 7
 	m = openFilterForm(t, m)
@@ -337,7 +338,7 @@ func TestDateToggle_SearchCancelKeepsExpiredScheduledDetailEmpty(t *testing.T) {
 	m, cleanup := splitTestSetup(t)
 	defer cleanup()
 	m.api = nil
-	m.list.issues = []Issue{dated("soon", "2026-11-11", "")}
+	m.list.issues = []tuiclient.Issue{dated("soon", "2026-11-11", "")}
 	form := newFilterForm(m.list.filter, m.scope)
 	form.field(fieldDate).radio.set(dateScheduled)
 	m, _ = m.commitFilterForm(form)
@@ -361,11 +362,11 @@ func TestDateToggle_SearchCancelKeepsRemotelyRescheduledIssueOutOfToday(t *testi
 	h.m.sseCh = nil
 	h.m, _ = updateModel(h.m, tea.WindowSizeMsg{Width: 160, Height: 40})
 	require.Equal(t, splitlayout.Split, h.m.layout)
-	h.m.list.filter = stampDay(ListFilter{Date: dateToday})
+	h.m.list.filter = stampDay(tuiclient.ListFilter{Date: dateToday})
 	h.m = openBarFromCmd(t, h.m, '/')
 	h.m = typeString(h.m, "missing")
-	remote := NewClient(h.env.URL, h.env.HTTP)
-	_, err := remote.SetDates(t.Context(), h.issue.ProjectID, h.issue.UID, DatesInput{
+	remote := tuiclient.NewClient(h.env.URL, h.env.HTTP)
+	_, err := remote.SetDates(t.Context(), h.issue.ProjectID, h.issue.UID, tuiclient.DatesInput{
 		Actor: "bob", IfMatchRevision: h.revision(), Set: map[string]*string{"scheduled_on": new("2026-12-01")},
 	})
 	require.NoError(t, err)
@@ -383,7 +384,7 @@ func TestDateToggle_MidnightFetchPreservesFreshlyFilteredSelection(t *testing.T)
 	m, cleanup := splitTestSetup(t)
 	defer cleanup()
 	m.api = nil
-	issues := []Issue{dated("new", "2026-11-11", ""), dated("keep", "2026-11-10", "")}
+	issues := []tuiclient.Issue{dated("new", "2026-11-11", ""), dated("keep", "2026-11-10", "")}
 	m.list.issues = issues
 	form := newFilterForm(m.list.filter, m.scope)
 	form.field(fieldDate).radio.set(dateToday)

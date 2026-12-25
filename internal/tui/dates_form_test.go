@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/splitlayout"
 )
 
@@ -36,7 +37,7 @@ func newDatesHarness(t *testing.T, stored map[string]string, view viewID) *dates
 		ProjectID: project.ID, Title: "Example", Body: "body", Author: "alice",
 	})
 	require.NoError(t, err)
-	h := &datesHarness{t: t, env: env, issue: issue, client: newConnectedUndoClient(t, NewClient(env.URL, env.HTTP))}
+	h := &datesHarness{t: t, env: env, issue: issue, client: newConnectedUndoClient(t, tuiclient.NewClient(env.URL, env.HTTP))}
 	if len(stored) > 0 {
 		h.patchDaemon(stored)
 	}
@@ -70,7 +71,7 @@ func (h *datesHarness) reload() {
 	h.t.Helper()
 	detail, err := h.client.GetIssueDetail(h.t.Context(), h.issue.ProjectID, h.issue.UID)
 	require.NoError(h.t, err)
-	h.m.list.issues = []Issue{*detail.Issue}
+	h.m.list.issues = []tuiclient.Issue{*detail.Issue}
 	h.m.detail = detailModel{scopePID: h.issue.ProjectID, issue: detail.Issue}
 }
 
@@ -233,8 +234,8 @@ func TestDatesFormReloadsWhenTheIssueChangedMeanwhile(t *testing.T) {
 	assert.Equal(t, "2026-12-01", h.m.input.fieldValue(fieldDeadline))
 	assert.Equal(t, map[string]string{"scheduled_on": "2026-11-02", "deadline_on": "2026-12-01"}, h.stored(), "nothing was overwritten")
 	assert.Equal(t, moved, h.revision())
-	assert.Equal(t, "2026-12-01", h.m.list.issues[0].deadlineOn(), "the list row shows the current dates")
-	assert.Equal(t, "2026-12-01", h.m.detail.issue.deadlineOn(), "so does the open detail")
+	assert.Equal(t, "2026-12-01", h.m.list.issues[0].DeadlineOn(), "the list row shows the current dates")
+	assert.Equal(t, "2026-12-01", h.m.detail.issue.DeadlineOn(), "so does the open detail")
 	assert.Equal(t, moved, h.m.detail.issue.Revision)
 
 	h.fill("2026-11-09", "2026-12-01")
@@ -256,7 +257,7 @@ func TestDatesFormConflictRefreshesResolvedDatesAndTodayMembership(t *testing.T)
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newDatesHarness(t, map[string]string{"scheduled_on": "2026-11-02", "deadline_on": "2026-11-02"}, viewList)
-			h.m.list.filter = stampDay(ListFilter{Date: dateToday})
+			h.m.list.filter = stampDay(tuiclient.ListFilter{Date: dateToday})
 			var otherUID string
 			if tc.otherToday {
 				other, _, err := h.env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
@@ -316,11 +317,11 @@ func TestDatesFormConflictRefreshesResolvedDatesAndTodayMembership(t *testing.T)
 func TestDatesFormConflictPreservesHydratedListFields(t *testing.T) {
 	h := newDatesHarness(t, map[string]string{"scheduled_on": "2026-11-02"}, viewList)
 	row := &h.m.list.issues[0]
-	row.Parent = &LinkPeer{UID: "parent-uid", ShortID: "par1"}
-	row.ChildCounts = &ChildCounts{Open: 1, Total: 2}
-	row.Blocks = []LinkPeer{{UID: "blocked-uid", ShortID: "blk1"}}
-	row.BlockedBy = []LinkPeer{{UID: "blocker-uid", ShortID: "blk2"}}
-	row.Related = []LinkPeer{{UID: "related-uid", ShortID: "rel1"}}
+	row.Parent = &tuiclient.LinkPeer{UID: "parent-uid", ShortID: "par1"}
+	row.ChildCounts = &tuiclient.ChildCounts{Open: 1, Total: 2}
+	row.Blocks = []tuiclient.LinkPeer{{UID: "blocked-uid", ShortID: "blk1"}}
+	row.BlockedBy = []tuiclient.LinkPeer{{UID: "blocker-uid", ShortID: "blk2"}}
+	row.Related = []tuiclient.LinkPeer{{UID: "related-uid", ShortID: "rel1"}}
 	row.QualifiedID = "example-project#" + row.ShortID
 	before := *row
 	h.openForm()
@@ -339,8 +340,8 @@ func TestDatesFormConflictPreservesHydratedListFields(t *testing.T) {
 	assert.Equal(t, before.Related, got.Related)
 	assert.Equal(t, before.QualifiedID, got.QualifiedID)
 	assert.Equal(t, moved, got.Revision)
-	assert.Equal(t, "2026-12-01", got.scheduledOn())
-	assert.Equal(t, "2026-12-02", got.deadlineOn())
+	assert.Equal(t, "2026-12-01", got.ScheduledOn())
+	assert.Equal(t, "2026-12-02", got.DeadlineOn())
 	assert.Equal(t, "2026-12-01", got.ScheduledOnDate)
 	assert.Equal(t, "2026-12-02", got.DeadlineOnDate)
 }
@@ -349,9 +350,9 @@ func TestDatesFormConflictRemovesRemotelyClosedIssueFromToday(t *testing.T) {
 	withClock(t, func() time.Time { return datesNow })
 	h := newDatesHarness(t, map[string]string{"scheduled_on": "2026-11-02"}, viewList)
 	h.m.sseCh = nil
-	h.m.list.filter = stampDay(ListFilter{Date: dateToday})
+	h.m.list.filter = stampDay(tuiclient.ListFilter{Date: dateToday})
 	h.openForm()
-	remote := NewClient(h.env.URL, h.env.HTTP)
+	remote := tuiclient.NewClient(h.env.URL, h.env.HTTP)
 	_, err := remote.Close(t.Context(), h.issue.ProjectID, h.issue.UID, "bob")
 	require.NoError(t, err)
 	h.fill("2026-11-03", "")
@@ -423,7 +424,7 @@ func TestDatesFormShowsWhatItWillWrite(t *testing.T) {
 	m.width, m.height = 120, 30
 	m.view = viewList
 	m.scope = scope{projectID: 7}
-	m.list.issues = []Issue{{ProjectID: 7, ShortID: "abc4", Status: "open", Revision: 1}}
+	m.list.issues = []tuiclient.Issue{{ProjectID: 7, ShortID: "abc4", Status: "open", Revision: 1}}
 	out, _ := m.Update(runeKey('d'))
 	m = out.(Model)
 	m.input.field(fieldScheduled).setValue("+3d")
@@ -436,22 +437,22 @@ func TestDatesFormShowsWhatItWillWrite(t *testing.T) {
 }
 
 func TestDetailStripShowsBothDates(t *testing.T) {
-	render := func(iss Issue) string {
+	render := func(iss tuiclient.Issue) string {
 		return stripANSI(strings.Join(renderDocumentMetadata(100, iss, nil, nil, scope{}, uidDisplayNone), "\n"))
 	}
-	withDates := Issue{Metadata: issueMetadata{
+	withDates := tuiclient.Issue{Metadata: tuiclient.IssueMetadata{
 		ScheduledOn: jsontext.Value(`"2026-11-02"`), DeadlineOn: jsontext.Value(`"2026-11-20T17:00"`),
 	}}
 	got := render(withDates)
 	assert.Contains(t, got, "scheduled: 2026-11-02")
 	assert.Contains(t, got, "deadline: 2026-11-20T17:00")
 
-	onlyDeadline := Issue{Metadata: issueMetadata{DeadlineOn: jsontext.Value(`"2026-11-20"`)}}
+	onlyDeadline := tuiclient.Issue{Metadata: tuiclient.IssueMetadata{DeadlineOn: jsontext.Value(`"2026-11-20"`)}}
 	got = render(onlyDeadline)
 	assert.Contains(t, got, "scheduled: none")
 	assert.Contains(t, got, "deadline: 2026-11-20")
 
-	got = render(Issue{})
+	got = render(tuiclient.Issue{})
 	assert.NotContains(t, got, "scheduled:")
 	assert.NotContains(t, got, "deadline:")
 }

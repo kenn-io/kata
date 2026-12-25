@@ -2,7 +2,6 @@ package tui
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"io"
 	"net/http"
@@ -16,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 func TestCommentFormPreventsUndoingEarlierEdit(t *testing.T) {
@@ -23,7 +23,7 @@ func TestCommentFormPreventsUndoingEarlierEdit(t *testing.T) {
 		t.Run(kind, func(t *testing.T) {
 			ctx := t.Context()
 			env := testenv.New(t)
-			base := NewClient(env.URL, env.HTTP)
+			base := tuiclient.NewClient(env.URL, env.HTTP)
 			project, err := base.EnsureProject(ctx, "example:project", "alice")
 			require.NoError(t, err)
 			issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{
@@ -42,7 +42,7 @@ func TestCommentFormPreventsUndoingEarlierEdit(t *testing.T) {
 			m.view = viewDetail
 			m.list.actor = "alice"
 			m.detail = detailModel{scopePID: project.ID, activeTab: tabComments,
-				issue: &Issue{UID: issue.UID, ShortID: issue.ShortID, Status: "open"}, comments: comments}
+				issue: &tuiclient.Issue{UID: issue.UID, ShortID: issue.ShortID, Status: "open"}, comments: comments}
 			edited, err := client.EditBody(ctx, project.ID, issue.UID, "after", "alice", nil)
 			require.NoError(t, err)
 			updated, _ := m.Update(mutationDoneMsg{resp: edited})
@@ -126,7 +126,7 @@ func TestTypedReplyPreflightFailurePreservesUndo(t *testing.T) {
 				}
 				return transport.RoundTrip(r)
 			})}
-			client := newConnectedUndoClient(t, NewClient(env.URL, hc))
+			client := newConnectedUndoClient(t, tuiclient.NewClient(env.URL, hc))
 			m := initialModel(Options{})
 			m.api = client
 			m.view = viewList
@@ -174,7 +174,7 @@ func TestUndoClientRealDaemonCloseAndParentLink(t *testing.T) {
 	require.NoError(t, err)
 	child, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Child", Author: "alice"})
 	require.NoError(t, err)
-	client := newConnectedUndoClient(t, NewClient(env.URL, env.HTTP))
+	client := newConnectedUndoClient(t, tuiclient.NewClient(env.URL, env.HTTP))
 
 	closed, err := client.Close(ctx, project.ID, child.UID, "alice")
 	require.NoError(t, err)
@@ -188,7 +188,7 @@ func TestUndoClientRealDaemonCloseAndParentLink(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "open", reopened.Status)
 
-	linked, err := client.AddLink(ctx, project.ID, child.UID, LinkBody{Type: "parent", ToRef: parent.UID}, "alice")
+	linked, err := client.AddLink(ctx, project.ID, child.UID, tuiclient.LinkBody{Type: "parent", ToRef: parent.UID}, "alice")
 	require.NoError(t, err)
 	require.NotNil(t, undoAttemptOf(linked).entry)
 	require.NotNil(t, undoAttemptOf(linked).entry.link)
@@ -214,7 +214,7 @@ func TestModelRealDaemonReplaceParentAndUndo(t *testing.T) {
 		return issue
 	}
 	oldParent, newParent, child := create("Old parent"), create("New parent"), create("Child")
-	client := newConnectedUndoClient(t, NewClient(env.URL, env.HTTP))
+	client := newConnectedUndoClient(t, tuiclient.NewClient(env.URL, env.HTTP))
 	m := initialModel(Options{})
 	m.api = client
 	m.view = viewDetail
@@ -223,7 +223,7 @@ func TestModelRealDaemonReplaceParentAndUndo(t *testing.T) {
 	edited, err := client.SetPriority(ctx, project.ID, oldParent.UID, &priority, "alice")
 	require.NoError(t, err)
 	m = recordMutation(m, edited)
-	linked, err := client.AddLink(ctx, project.ID, child.UID, LinkBody{Type: "parent", ToRef: oldParent.UID}, "alice")
+	linked, err := client.AddLink(ctx, project.ID, child.UID, tuiclient.LinkBody{Type: "parent", ToRef: oldParent.UID}, "alice")
 	require.NoError(t, err)
 	m = recordMutation(m, linked)
 	parentUID := func() string {
@@ -271,11 +271,11 @@ func TestModelRealDaemonReplaceParentAndUndo(t *testing.T) {
 
 // reparentingAPI lets another client move the issue just before a write lands.
 type reparentingAPI struct {
-	*Client
+	*tuiclient.Client
 	before func()
 }
 
-func (a *reparentingAPI) AddLink(ctx context.Context, projectID int64, ref string, body LinkBody, actor string) (*MutationResp, error) {
+func (a *reparentingAPI) AddLink(ctx context.Context, projectID int64, ref string, body tuiclient.LinkBody, actor string) (*tuiclient.MutationResp, error) {
 	if a.before != nil {
 		a.before()
 		a.before = nil
@@ -294,16 +294,16 @@ func TestModelRealDaemonReplaceParentKeepsConcurrentChange(t *testing.T) {
 		return issue
 	}
 	first, second, other, child := create("First"), create("Second"), create("Other"), create("Child")
-	base := NewClient(env.URL, env.HTTP)
+	base := tuiclient.NewClient(env.URL, env.HTTP)
 	api := &reparentingAPI{Client: base}
 	client := newConnectedUndoClient(t, api)
-	_, err = base.AddLink(ctx, project.ID, child.UID, LinkBody{Type: "parent", ToRef: first.UID}, "alice")
+	_, err = base.AddLink(ctx, project.ID, child.UID, tuiclient.LinkBody{Type: "parent", ToRef: first.UID}, "alice")
 	require.NoError(t, err)
 	otherClientMoves := func(to db.Issue) {
-		_, err := base.AddLink(ctx, project.ID, child.UID, LinkBody{Type: "parent", ToRef: to.UID, Replace: true}, "bob")
+		_, err := base.AddLink(ctx, project.ID, child.UID, tuiclient.LinkBody{Type: "parent", ToRef: to.UID, Replace: true}, "bob")
 		require.NoError(t, err)
 	}
-	read := func() *IssueDetail {
+	read := func() *tuiclient.IssueDetail {
 		detail, err := base.GetIssueDetail(ctx, project.ID, child.UID)
 		require.NoError(t, err)
 		require.NotNil(t, detail.Parent)
@@ -366,11 +366,11 @@ func TestModelRealDaemonUndoParentSwapThenReplaceBeforeRefresh(t *testing.T) {
 		return issue
 	}
 	first, second, third, child := create("First"), create("Second"), create("Third"), create("Child")
-	base := NewClient(env.URL, env.HTTP)
+	base := tuiclient.NewClient(env.URL, env.HTTP)
 	client := newConnectedUndoClient(t, base)
-	_, err = base.AddLink(ctx, project.ID, child.UID, LinkBody{Type: "parent", ToRef: first.UID}, "alice")
+	_, err = base.AddLink(ctx, project.ID, child.UID, tuiclient.LinkBody{Type: "parent", ToRef: first.UID}, "alice")
 	require.NoError(t, err)
-	read := func() *IssueDetail {
+	read := func() *tuiclient.IssueDetail {
 		detail, err := base.GetIssueDetail(ctx, project.ID, child.UID)
 		require.NoError(t, err)
 		require.NotNil(t, detail.Parent)
@@ -431,10 +431,10 @@ func TestModelRealDaemonUndoParentAddKeepsConcurrentRemoval(t *testing.T) {
 		return issue
 	}
 	first, second, child := create("First"), create("Second"), create("Child")
-	base := NewClient(env.URL, env.HTTP)
+	base := tuiclient.NewClient(env.URL, env.HTTP)
 	api := &reparentingAPI{Client: base}
 	client := newConnectedUndoClient(t, api)
-	seeded, err := base.AddLink(ctx, project.ID, child.UID, LinkBody{Type: "parent", ToRef: first.UID}, "alice")
+	seeded, err := base.AddLink(ctx, project.ID, child.UID, tuiclient.LinkBody{Type: "parent", ToRef: first.UID}, "alice")
 	require.NoError(t, err)
 	m := initialModel(Options{})
 	m.api = client
@@ -444,7 +444,7 @@ func TestModelRealDaemonUndoParentAddKeepsConcurrentRemoval(t *testing.T) {
 		_, err := base.RemoveLink(ctx, project.ID, child.UID, seeded.Link.ID, "bob")
 		require.NoError(t, err)
 	}
-	added, err := client.AddLink(ctx, project.ID, child.UID, LinkBody{Type: "parent", ToRef: second.UID}, "alice")
+	added, err := client.AddLink(ctx, project.ID, child.UID, tuiclient.LinkBody{Type: "parent", ToRef: second.UID}, "alice")
 	require.NoError(t, err)
 	m = recordMutation(m, added)
 
@@ -467,9 +467,9 @@ func TestModelRealDaemonUndoParentSwapDropsUnavailableParent(t *testing.T) {
 			create := issueCreator(t, env)
 			first := create(parents.ID, "First")
 			second, child, unrelated := create(project.ID, "Second"), create(project.ID, "Child"), create(project.ID, "Unrelated")
-			base := NewClient(env.URL, env.HTTP)
+			base := tuiclient.NewClient(env.URL, env.HTTP)
 			client := newConnectedUndoClient(t, base)
-			_, err = base.AddLink(ctx, project.ID, child.UID, LinkBody{Type: "parent", ToRef: first.UID}, "alice")
+			_, err = base.AddLink(ctx, project.ID, child.UID, tuiclient.LinkBody{Type: "parent", ToRef: first.UID}, "alice")
 			require.NoError(t, err)
 			m := initialModel(Options{})
 			m.api = client
@@ -480,7 +480,7 @@ func TestModelRealDaemonUndoParentSwapDropsUnavailableParent(t *testing.T) {
 			m = recordMutation(m, edited)
 			detail, err := base.GetIssueDetail(ctx, project.ID, child.UID)
 			require.NoError(t, err)
-			swapped, err := client.AddLink(ctx, project.ID, child.UID, LinkBody{
+			swapped, err := client.AddLink(ctx, project.ID, child.UID, tuiclient.LinkBody{
 				Type: "parent", ToRef: second.UID, Replace: true, IfMatchRevision: detail.Issue.Revision,
 			}, "alice")
 			require.NoError(t, err)
@@ -526,7 +526,7 @@ func TestUndoClientRealDaemonScopedReopenRequiresEvidence(t *testing.T) {
 		clone.Header.Set("Authorization", "Bearer scoped-undo-token")
 		return transport.RoundTrip(clone)
 	})}
-	client := newConnectedUndoClient(t, NewClient(env.URL, hc))
+	client := newConnectedUndoClient(t, tuiclient.NewClient(env.URL, hc))
 	reopened, err := client.Reopen(ctx, project.ID, issue.UID, "worker-a")
 	require.NoError(t, err)
 	require.NotNil(t, undoAttemptOf(reopened).entry)
@@ -536,7 +536,7 @@ func TestUndoClientRealDaemonScopedReopenRequiresEvidence(t *testing.T) {
 	require.True(t, preflight.needsEvidence)
 	require.False(t, preflight.changed)
 	preflight.attempt.complete()
-	outcome := client.undo(ctx, entry, undoOptions{evidenceRequired: true, evidence: &CloseInput{Actor: "worker-a", Reason: "done",
+	outcome := client.undo(ctx, entry, undoOptions{evidenceRequired: true, evidence: &tuiclient.CloseInput{Actor: "worker-a", Reason: "done",
 		Message:  "Completed the assigned work and verified it.",
 		Evidence: []api.Evidence{{Type: api.EvidenceTest, Command: "go test ./internal/tui"}},
 	}})
@@ -555,7 +555,7 @@ func TestUndoClientRealDaemonBodyConflictWithoutRevisionChange(t *testing.T) {
 	require.NoError(t, err)
 	issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Example", Body: "before", Author: "alice"})
 	require.NoError(t, err)
-	base := NewClient(env.URL, env.HTTP)
+	base := tuiclient.NewClient(env.URL, env.HTTP)
 	client := newConnectedUndoClient(t, base)
 	edited, err := client.EditBody(ctx, project.ID, issue.UID, "after", "alice", nil)
 	require.NoError(t, err)
@@ -583,7 +583,7 @@ func TestUndoClientRealDaemonDetectsStatusChangedAwayAndBack(t *testing.T) {
 		ProjectID: project.ID, Title: "Example", Author: "alice",
 	})
 	require.NoError(t, err)
-	base := NewClient(env.URL, env.HTTP)
+	base := tuiclient.NewClient(env.URL, env.HTTP)
 	client := newConnectedUndoClient(t, base)
 	closed, err := client.Close(ctx, project.ID, issue.UID, "alice")
 	require.NoError(t, err)
@@ -604,75 +604,9 @@ func TestUndoClientRealDaemonDetectsStatusChangedAwayAndBack(t *testing.T) {
 	require.Equal(t, "closed", current.Status)
 }
 
-// A body save made against the content revision the editor opened at is
-// refused once another client has edited the body, writes nothing, and a
-// save that names no revision still goes through.
-func TestClientEditBodyRefusesStaleContentRevision(t *testing.T) {
-	ctx := t.Context()
-	env := testenv.New(t)
-	project, err := env.DB.CreateProject(ctx, "example-project")
-	require.NoError(t, err)
-	issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Example", Body: "before", Author: "alice"})
-	require.NoError(t, err)
-	client := NewClient(env.URL, env.HTTP)
-
-	opened, err := client.GetIssueDetail(ctx, project.ID, issue.UID)
-	require.NoError(t, err)
-	revision := opened.Issue.ContentRevision
-
-	_, err = client.EditBody(ctx, project.ID, issue.UID, "other client's text", "bob", &revision)
-	require.NoError(t, err)
-
-	_, err = client.EditBody(ctx, project.ID, issue.UID, "stale editor's text", "alice", &revision)
-	var apiErr *APIError
-	require.ErrorAs(t, err, &apiErr)
-	require.Equal(t, http.StatusPreconditionFailed, apiErr.Status)
-	require.Equal(t, "revision_conflict", apiErr.Code)
-	current, err := env.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
-	require.NoError(t, err)
-	require.Equal(t, "other client's text", current.Body)
-
-	resp, err := client.EditBody(ctx, project.ID, issue.UID, "unguarded text", "alice", nil)
-	require.NoError(t, err)
-	require.True(t, resp.Changed)
-	current, err = env.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
-	require.NoError(t, err)
-	require.Equal(t, "unguarded text", current.Body)
-}
-
-// Against a daemon older than 0.53.0 the body save carries no
-// expected_content_revision (the daemon would reject the unknown field) and
-// succeeds as it did before the field existed.
-func TestClientEditBodyOmitsContentRevisionForOlderDaemon(t *testing.T) {
-	revision := int64(3)
-	for _, tc := range []struct {
-		version string
-		sent    bool
-	}{{"0.52.0", false}, {"0.53.0", true}} {
-		t.Run(tc.version, func(t *testing.T) {
-			var raw map[string]any
-			c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/api/v1/health" {
-					respondJSON(t, w, map[string]any{"ok": true, "api_schema_version": tc.version})
-					return
-				}
-				require.Equal(t, http.MethodPatch, r.Method)
-				require.NoError(t, json.UnmarshalRead(r.Body, &raw))
-				respondJSON(t, w, map[string]any{"issue": map[string]any{"uid": "u"}, "changed": true})
-			})
-			resp, err := c.EditBody(t.Context(), 7, "abc4", "new body", "alice", &revision)
-			require.NoError(t, err)
-			require.True(t, resp.Changed)
-			require.Equal(t, "new body", raw["body"])
-			_, sent := raw["expected_content_revision"]
-			require.Equal(t, tc.sent, sent)
-		})
-	}
-}
-
 // healthDownClient returns a client whose daemon answers the health probe
 // with status and fails the test when a PATCH reaches it.
-func healthDownClient(t *testing.T, healthBody map[string]any, status int) *Client {
+func healthDownClient(t *testing.T, healthBody map[string]any, status int) *tuiclient.Client {
 	t.Helper()
 	return newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/health" {
@@ -691,7 +625,7 @@ func healthDownClient(t *testing.T, healthBody map[string]any, status int) *Clie
 // that error instead of going out without the guard.
 func TestClientEditBodyFailsWhenVersionUnknown(t *testing.T) {
 	revision := int64(3)
-	for name, c := range map[string]*Client{
+	for name, c := range map[string]*tuiclient.Client{
 		"health fails":      healthDownClient(t, nil, http.StatusInternalServerError),
 		"no schema version": healthDownClient(t, map[string]any{"ok": true}, http.StatusOK),
 	} {
@@ -699,8 +633,8 @@ func TestClientEditBodyFailsWhenVersionUnknown(t *testing.T) {
 			resp, err := c.EditBody(t.Context(), 7, "abc4", "new body", "alice", &revision)
 			require.Error(t, err)
 			require.Nil(t, resp)
-			require.Contains(t, err.Error(), "daemon API "+contentRevisionAPIVersion)
-			var preflight *mutationPreflightError
+			require.Contains(t, err.Error(), "daemon API "+tuiclient.ContentRevisionAPIVersion)
+			var preflight *tuiclient.MutationPreflightError
 			require.ErrorAs(t, err, &preflight)
 			require.False(t, ambiguousWriteError(err))
 		})
@@ -719,19 +653,19 @@ func TestFormBodySaveFailsWhenVersionUnknown(t *testing.T) {
 // meets the version check.
 type healthDownUndoAPI struct {
 	*undoTestAPI
-	client *Client
+	client *tuiclient.Client
 }
 
-func (h *healthDownUndoAPI) EditBody(ctx context.Context, projectID int64, ref, body, actor string, expected *int64) (*MutationResp, error) {
+func (h *healthDownUndoAPI) EditBody(ctx context.Context, projectID int64, ref, body, actor string, expected *int64) (*tuiclient.MutationResp, error) {
 	return h.client.EditBody(ctx, projectID, ref, body, actor, expected)
 }
 
 // A body undo whose version check fails reports the error and writes nothing.
 func TestUndoClientBodyFailsWhenVersionUnknown(t *testing.T) {
 	uid := "01JZ0000000000000000000001"
-	current := Issue{UID: uid, ProjectID: 7, Body: "after", Revision: 4}
+	current := tuiclient.Issue{UID: uid, ProjectID: 7, Body: "after", Revision: 4}
 	entry := undoEntry{kind: "body.edit", uid: uid, projectID: 7, revision: 4, instanceUID: "instance-1", actor: "bob",
-		before: Issue{Body: "before"}, after: Issue{Body: "after"}}
+		before: tuiclient.Issue{Body: "before"}, after: tuiclient.Issue{Body: "after"}}
 	api := &healthDownUndoAPI{undoTestAPI: &undoTestAPI{issue: current}, client: healthDownClient(t, nil, http.StatusInternalServerError)}
 	outcome := newConnectedUndoClient(t, api).undo(t.Context(), entry, undoOptions{})
 	require.Error(t, outcome.err)
@@ -745,7 +679,7 @@ func TestUndoClientBodyFailsWhenVersionUnknown(t *testing.T) {
 // attempt stays known, so history is kept and the save can be retried.
 func TestUndoClientBodySaveVersionCheckFailureKeepsHistory(t *testing.T) {
 	uid := "01JZ0000000000000000000001"
-	api := &healthDownUndoAPI{undoTestAPI: &undoTestAPI{issue: Issue{UID: uid, ProjectID: 7, Body: "after", Revision: 4}}, client: healthDownClient(t, nil, http.StatusInternalServerError)}
+	api := &healthDownUndoAPI{undoTestAPI: &undoTestAPI{issue: tuiclient.Issue{UID: uid, ProjectID: 7, Body: "after", Revision: 4}}, client: healthDownClient(t, nil, http.StatusInternalServerError)}
 	revision := int64(3)
 	resp, err := newConnectedUndoClient(t, api).EditBody(t.Context(), 7, uid, "new body", "bob", &revision)
 	require.Error(t, err)
@@ -766,7 +700,7 @@ func runUndoKey(t *testing.T, m Model) Model {
 	return m
 }
 
-func recordMutation(m Model, resp *MutationResp) Model {
+func recordMutation(m Model, resp *tuiclient.MutationResp) Model {
 	updated, _ := m.Update(mutationDoneMsg{resp: resp})
 	return updated.(Model)
 }
@@ -781,7 +715,7 @@ func TestModelRealDaemonConsecutiveUndosOnPriorityLabelsAndLinks(t *testing.T) {
 	issueB, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Issue B", Author: "alice"})
 	require.NoError(t, err)
 
-	client := newConnectedUndoClient(t, NewClient(env.URL, env.HTTP))
+	client := newConnectedUndoClient(t, tuiclient.NewClient(env.URL, env.HTTP))
 	m := initialModel(Options{})
 	m.api = client
 	m.view = viewList
@@ -807,7 +741,7 @@ func TestModelRealDaemonConsecutiveUndosOnPriorityLabelsAndLinks(t *testing.T) {
 	require.NoError(t, err)
 	m = recordMutation(m, resp)
 
-	resp, err = client.AddLink(ctx, project.ID, issueA.UID, LinkBody{Type: "blocks", ToRef: issueB.UID}, "alice")
+	resp, err = client.AddLink(ctx, project.ID, issueA.UID, tuiclient.LinkBody{Type: "blocks", ToRef: issueB.UID}, "alice")
 	require.NoError(t, err)
 	m = recordMutation(m, resp)
 
@@ -867,7 +801,7 @@ func TestModelRealDaemonLinkUndoRebasesPeerHistory(t *testing.T) {
 	issueB, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Issue B", Author: "alice"})
 	require.NoError(t, err)
 
-	base := NewClient(env.URL, env.HTTP)
+	base := tuiclient.NewClient(env.URL, env.HTTP)
 	client := newConnectedUndoClient(t, base)
 	m := initialModel(Options{})
 	m.api = client
@@ -883,7 +817,7 @@ func TestModelRealDaemonLinkUndoRebasesPeerHistory(t *testing.T) {
 	require.NoError(t, err)
 	m = recordMutation(m, resp)
 
-	resp, err = client.AddLink(ctx, project.ID, issueA.UID, LinkBody{Type: "blocks", ToRef: issueB.UID}, "alice")
+	resp, err = client.AddLink(ctx, project.ID, issueA.UID, tuiclient.LinkBody{Type: "blocks", ToRef: issueB.UID}, "alice")
 	require.NoError(t, err)
 	m = recordMutation(m, resp)
 
@@ -908,7 +842,7 @@ func TestModelRealDaemonLinkUndoRebasesPeerHistory(t *testing.T) {
 	require.NoError(t, err)
 	m = recordMutation(m, resp)
 
-	resp, err = client.AddLink(ctx, project.ID, issueA.UID, LinkBody{Type: "blocks", ToRef: issueB.UID}, "alice")
+	resp, err = client.AddLink(ctx, project.ID, issueA.UID, tuiclient.LinkBody{Type: "blocks", ToRef: issueB.UID}, "alice")
 	require.NoError(t, err)
 	m = recordMutation(m, resp)
 
@@ -939,7 +873,7 @@ func TestModelRealDaemonAddBlockerAndUndo(t *testing.T) {
 	create := issueCreator(t, env)
 	local := create(project.ID, "Fix the failing test")
 	foreign := create(other.ID, "Fix the shared library")
-	base := NewClient(env.URL, env.HTTP)
+	base := tuiclient.NewClient(env.URL, env.HTTP)
 	client := newConnectedUndoClient(t, base)
 
 	for name, tc := range map[string]struct {
@@ -997,8 +931,8 @@ func TestModelRealDaemonReplaceParentWithSameShortIDFromOwnProject(t *testing.T)
 	local := create(project.ID, "01BRZ3NDEKTSV4RRFFQ69G5FAV", "Local parent")
 	require.Equal(t, foreign.ShortID, local.ShortID)
 	child := create(project.ID, "", "Child")
-	base := NewClient(env.URL, env.HTTP)
-	_, err = base.AddLink(ctx, project.ID, child.UID, LinkBody{Type: "parent", ToRef: foreign.UID}, "alice")
+	base := tuiclient.NewClient(env.URL, env.HTTP)
+	_, err = base.AddLink(ctx, project.ID, child.UID, tuiclient.LinkBody{Type: "parent", ToRef: foreign.UID}, "alice")
 	require.NoError(t, err)
 	detail, err := base.GetIssueDetail(ctx, project.ID, child.UID)
 	require.NoError(t, err)
@@ -1041,9 +975,9 @@ func TestModelRealDaemonUndoParentSwapDropsParentNowBelow(t *testing.T) {
 	}
 	first, second, child, unrelated := create("First"), create("Second"), create("Child"), create("Unrelated")
 	grandchild := create("Grandchild")
-	base := NewClient(env.URL, env.HTTP)
+	base := tuiclient.NewClient(env.URL, env.HTTP)
 	client := newConnectedUndoClient(t, base)
-	_, err = base.AddLink(ctx, project.ID, child.UID, LinkBody{Type: "parent", ToRef: first.UID}, "alice")
+	_, err = base.AddLink(ctx, project.ID, child.UID, tuiclient.LinkBody{Type: "parent", ToRef: first.UID}, "alice")
 	require.NoError(t, err)
 	m := initialModel(Options{})
 	m.api = client
@@ -1052,18 +986,18 @@ func TestModelRealDaemonUndoParentSwapDropsParentNowBelow(t *testing.T) {
 	edited, err := client.SetPriority(ctx, project.ID, unrelated.UID, &priority, "alice")
 	require.NoError(t, err)
 	m = recordMutation(m, edited)
-	_, err = base.AddLink(ctx, project.ID, grandchild.UID, LinkBody{Type: "parent", ToRef: child.UID}, "alice")
+	_, err = base.AddLink(ctx, project.ID, grandchild.UID, tuiclient.LinkBody{Type: "parent", ToRef: child.UID}, "alice")
 	require.NoError(t, err)
 	detail, err := base.GetIssueDetail(ctx, project.ID, child.UID)
 	require.NoError(t, err)
-	swapped, err := client.AddLink(ctx, project.ID, child.UID, LinkBody{
+	swapped, err := client.AddLink(ctx, project.ID, child.UID, tuiclient.LinkBody{
 		Type: "parent", ToRef: second.UID, Replace: true, IfMatchRevision: detail.Issue.Revision,
 	}, "alice")
 	require.NoError(t, err)
 	m = recordMutation(m, swapped)
 
 	// Moving the old parent below the grandchild leaves the child's revision alone.
-	_, err = base.AddLink(ctx, project.ID, first.UID, LinkBody{Type: "parent", ToRef: grandchild.UID}, "bob")
+	_, err = base.AddLink(ctx, project.ID, first.UID, tuiclient.LinkBody{Type: "parent", ToRef: grandchild.UID}, "bob")
 	require.NoError(t, err)
 
 	m = runUndoKey(t, m)

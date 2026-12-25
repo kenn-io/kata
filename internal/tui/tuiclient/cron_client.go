@@ -1,4 +1,4 @@
-package tui
+package tuiclient
 
 import (
 	"context"
@@ -50,7 +50,7 @@ func cronListQuery(includeDeleted bool) *bool {
 // ListCronJobs reads the selected project's current job definitions and the
 // missed-run cutoffs that apply to them, archived ones too when asked.
 func (c *Client) ListCronJobs(ctx context.Context, projectID int64, includeDeleted bool) (CronJobsRead, error) {
-	client, err := c.generatedClient()
+	client, err := c.GeneratedClient()
 	if err != nil {
 		return CronJobsRead{}, err
 	}
@@ -71,7 +71,7 @@ func (c *Client) ListCronJobs(ctx context.Context, projectID int64, includeDelet
 // ListCronWorkflows reads the selected project's current workflow definitions,
 // archived ones too when asked.
 func (c *Client) ListCronWorkflows(ctx context.Context, projectID int64, includeDeleted bool) ([]generated.CronWorkflow, error) {
-	client, err := c.generatedClient()
+	client, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
@@ -96,8 +96,8 @@ var cronRealRunStatuses = []generated.ListCronRunsQueryStatus{"running", "succee
 // CronRunPage is the loaded runs and whether skipped runs were left out of the
 // request, in which case a skipped count would always read zero.
 type CronRunPage struct {
-	runs     []generated.CronRun
-	filtered bool
+	Runs     []generated.CronRun
+	Filtered bool
 }
 
 // cronAPIVersion returns the daemon's API version, asking /health once per
@@ -123,7 +123,7 @@ func (c *Client) cronAPIVersion(ctx context.Context, client *generated.Client) (
 // ListCronRuns reads the newest 100 observations, leaving out skipped runs when
 // the daemon can filter by status.
 func (c *Client) ListCronRuns(ctx context.Context, projectID int64) (CronRunPage, error) {
-	client, err := c.generatedClient()
+	client, err := c.GeneratedClient()
 	if err != nil {
 		return CronRunPage{}, err
 	}
@@ -140,13 +140,13 @@ func (c *Client) ListCronRuns(ctx context.Context, projectID int64) (CronRunPage
 	if err != nil {
 		return CronRunPage{}, err
 	}
-	return CronRunPage{runs: runs, filtered: filtered}, nil
+	return CronRunPage{Runs: runs, Filtered: filtered}, nil
 }
 
 // ListCronJobRuns reads one page of a job's runs, newest first, older than
 // beforeUID when it is set. It returns the next page's cursor, or "" at the end.
 func (c *Client) ListCronJobRuns(ctx context.Context, projectID int64, jobUID, beforeUID string, limit int64) ([]generated.CronRun, string, error) {
-	client, err := c.generatedClient()
+	client, err := c.GeneratedClient()
 	if err != nil {
 		return nil, "", err
 	}
@@ -178,13 +178,13 @@ func listCronRuns(ctx context.Context, client *generated.Client, projectID int64
 // CronRunStats reads one job's run statistics over the daemon's default
 // window, the 30 days ending now.
 func (c *Client) CronRunStats(ctx context.Context, projectID int64, jobUID string) (*generated.CronRunStatsResponseBody, error) {
-	client, err := c.generatedClient()
+	client, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
 	if err := requireAPIVersion(ctx, client, kataapi.CronRunStatsAPIVersion, "run statistics require daemon API "+kataapi.CronRunStatsAPIVersion+" or newer"); err != nil {
 		// A failed health check says nothing about the daemon's version.
-		if _, ok := errors.AsType[apiVersionError](err); ok {
+		if _, ok := errors.AsType[APIVersionError](err); ok {
 			return nil, err
 		}
 		if inner := errors.Unwrap(err); inner != nil {
@@ -205,28 +205,28 @@ func (c *Client) CronRunStats(ctx context.Context, projectID int64, jobUID strin
 	return wire.JSON200, nil
 }
 
-// cronParent is what a native job's parent issue tells the Jobs tab: whether
+// CronParent is what a native job's parent issue tells the Jobs tab: whether
 // the daemon still delivers (only an open parent does) and each job's progress.
-type cronParent struct {
-	open     bool
-	progress map[string]cron.RecurringProgress
+type CronParent struct {
+	Open     bool
+	Progress map[string]cron.RecurringProgress
 }
 
-// readCronParent reads a parent issue's status and the delivery checkpoints its
+// ReadCronParent reads a parent issue's status and the delivery checkpoints its
 // native recurring jobs keep, keyed by job UID, in one show request.
-func (c *Client) readCronParent(ctx context.Context, projectID int64, parentUID string) (cronParent, error) {
-	client, err := c.generatedClient()
+func (c *Client) ReadCronParent(ctx context.Context, projectID int64, parentUID string) (CronParent, error) {
+	client, err := c.GeneratedClient()
 	if err != nil {
-		return cronParent{}, err
+		return CronParent{}, err
 	}
 	parent, err := recurrenceclient.ReadIssueState(ctx, client, projectID, parentUID)
 	if status, ok := errors.AsType[*recurrenceclient.StatusError](err); ok {
-		return cronParent{}, decodeError(status.Body, status.Status, status.Method, status.URI)
+		return CronParent{}, decodeError(status.Body, status.Status, status.Method, status.URI)
 	}
 	if err != nil {
-		return cronParent{}, err
+		return CronParent{}, err
 	}
-	return cronParent{open: parent.Status == "open" && parent.DeletedAt == nil, progress: cronProgressFromMetadata(parent.Metadata)}, nil
+	return CronParent{Open: parent.Status == "open" && parent.DeletedAt == nil, Progress: cronProgressFromMetadata(parent.Metadata)}, nil
 }
 
 // cronProgressFromMetadata decodes each cron.progress.<job-uid> value. An entry
@@ -261,11 +261,13 @@ func decodeCronJobRecord(body []byte) (CronJobRead, error) {
 	if err := json.Unmarshal(body, &wire); err != nil {
 		return CronJobRead{}, err
 	}
-	job, err := decodeCronJob(wire.Job)
+	job, err := DecodeCronJob(wire.Job)
 	return CronJobRead{job, wire.Passover}, err
 }
 
-func decodeCronJob(body []byte) (db.CronJob, error) {
+// DecodeCronJob decodes a job for editing. It rejects fields that this version
+// does not know, because a save would drop them.
+func DecodeCronJob(body []byte) (db.CronJob, error) {
 	var job kataapi.CronJob
 	if err := json.Unmarshal(body, &job, json.RejectUnknownMembers(true)); err != nil {
 		return db.CronJob{}, fmt.Errorf("use a newer kata to edit this job: %w", err)
@@ -275,7 +277,7 @@ func decodeCronJob(body []byte) (db.CronJob, error) {
 
 // ShowCronJob reads one job, archived or not, with its missed-run cutoff.
 func (c *Client) ShowCronJob(ctx context.Context, projectID int64, uid string) (CronJobRead, error) {
-	client, err := c.generatedClient()
+	client, err := c.GeneratedClient()
 	if err != nil {
 		return CronJobRead{}, err
 	}
@@ -295,7 +297,7 @@ func (c *Client) ShowCronJob(ctx context.Context, projectID int64, uid string) (
 // and `update` make. The body reaches the generated type through its own
 // decoder, which keeps option numbers exact.
 func (c *Client) PutCronJob(ctx context.Context, projectID int64, uid string, write kataapi.PutCronJobBody) error {
-	client, err := c.generatedClient()
+	client, err := c.GeneratedClient()
 	if err != nil {
 		return err
 	}
@@ -318,12 +320,12 @@ func (c *Client) PutCronJob(ctx context.Context, projectID int64, uid string, wr
 }
 
 // Allow the daemon's 15-second federation forward plus response overhead.
-const cronEnabledTimeout = 20 * time.Second
+const CronEnabledTimeout = 20 * time.Second
 
 // CronJobEnabled pauses or resumes a job under the revision counted or selected
 // by the UI. discard resumes and discards the job's scheduled backlog.
 func (c *Client) CronJobEnabled(ctx context.Context, projectID int64, uid, expected, actor string, enabled, discard bool) (db.CronJob, error) {
-	client, err := generated.NewDefaultClient(c.base, runtime.WithHTTPClient(tuiRequestDoer{client: c, timeout: cronEnabledTimeout}))
+	client, err := generated.NewDefaultClient(c.BaseURL, runtime.WithHTTPClient(tuiRequestDoer{client: c, timeout: CronEnabledTimeout}))
 	if err != nil {
 		return db.CronJob{}, err
 	}
@@ -366,7 +368,7 @@ type CronArchiveChange struct {
 // that changed since the expected revision is refused with the daemon's
 // conflict and nothing changes.
 func (c *Client) ArchiveCronDefinition(ctx context.Context, projectID int64, change CronArchiveChange) error {
-	client, err := generated.NewDefaultClient(c.base, runtime.WithHTTPClient(tuiRequestDoer{client: c, timeout: cronEnabledTimeout}))
+	client, err := generated.NewDefaultClient(c.BaseURL, runtime.WithHTTPClient(tuiRequestDoer{client: c, timeout: CronEnabledTimeout}))
 	if err != nil {
 		return err
 	}
@@ -436,23 +438,25 @@ func checkCronArchiveAnswer(raw []byte, change CronArchiveChange) error {
 	return nil
 }
 
-// cronProjectState is optional on older daemons. Keep it separate from the
+// CronProjectState is optional on older daemons. Keep it separate from the
 // strictly decoded inner job records.
-type cronProjectState struct {
-	pause    *db.CronProjectPause
-	controls []string
-	// agentsView reports that the serving daemon has AgentsView configured.
-	agentsView bool
+type CronProjectState struct {
+	Pause    *db.CronProjectPause
+	Controls []string
+	// AgentsView reports that the serving daemon has AgentsView configured.
+	AgentsView bool
 }
 
-func (c *Client) readCronProjectState(ctx context.Context, projectID int64) (cronProjectState, error) {
-	client, err := c.generatedClient()
+// ReadCronProjectState reads the project's pause and which controls the daemon
+// offers.
+func (c *Client) ReadCronProjectState(ctx context.Context, projectID int64) (CronProjectState, error) {
+	client, err := c.GeneratedClient()
 	if err != nil {
-		return cronProjectState{}, err
+		return CronProjectState{}, err
 	}
 	wire, callErr := client.GetCronCapabilitiesWithResponse(ctx, &generated.GetCronCapabilitiesRequestOptions{PathParams: &generated.GetCronCapabilitiesPath{ProjectID: projectID}})
 	if wire == nil {
-		return cronProjectState{}, callErr
+		return CronProjectState{}, callErr
 	}
 	var response struct {
 		ProjectPause *db.CronProjectPause       `json:"project_pause"`
@@ -460,15 +464,15 @@ func (c *Client) readCronProjectState(ctx context.Context, projectID int64) (cro
 		Usage        *generated.CronUsageSource `json:"usage"`
 	}
 	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &response); err != nil {
-		return cronProjectState{}, err
+		return CronProjectState{}, err
 	}
 	agentsView := response.Usage != nil && response.Usage.Source == generated.CronUsageSourceAgentsView
-	return cronProjectState{pause: response.ProjectPause, controls: response.Controls, agentsView: agentsView}, nil
+	return CronProjectState{Pause: response.ProjectPause, Controls: response.Controls, AgentsView: agentsView}, nil
 }
 
 // ShowCronRun reads the live observation used to confirm cancellation eligibility.
 func (c *Client) ShowCronRun(ctx context.Context, pid int64, id string) (db.CronRunView, error) {
-	client, err := c.generatedClient()
+	client, err := c.GeneratedClient()
 	if err != nil {
 		return db.CronRunView{}, err
 	}
@@ -485,7 +489,7 @@ func (c *Client) ShowCronRun(ctx context.Context, pid int64, id string) (db.Cron
 
 // ListCronRequests reads retained identities and their current derived state.
 func (c *Client) ListCronRequests(ctx context.Context, pid int64) ([]db.CronRequest, error) {
-	client, err := c.generatedClient()
+	client, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
@@ -502,7 +506,7 @@ func (c *Client) ListCronRequests(ctx context.Context, pid int64) ([]db.CronRequ
 
 // RequestCron submits one caller-retained identity without implicit new retries.
 func (c *Client) RequestCron(ctx context.Context, pid int64, id, kind, target, actor string) error {
-	client, err := c.generatedClient()
+	client, err := c.GeneratedClient()
 	if err != nil {
 		return err
 	}
@@ -521,9 +525,9 @@ func (c *Client) RequestCron(ctx context.Context, pid int64, id, kind, target, a
 	return decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil)
 }
 
-// cronConflictCurrent returns the server's current record from a refused
+// CronConflictCurrent returns the server's current record from a refused
 // guarded save (a cron_conflict answer), or false for any other error.
-func cronConflictCurrent(err error) (jsontext.Value, bool) {
+func CronConflictCurrent(err error) (jsontext.Value, bool) {
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || apiErr == nil || apiErr.Status != http.StatusConflict || apiErr.Code != "cron_conflict" {
 		return nil, false
@@ -537,8 +541,8 @@ func cronConflictCurrent(err error) (jsontext.Value, bool) {
 	return data.Current, true
 }
 
-// decodeCronWorkflow reads a workflow without passing options through a generated map.
-func decodeCronWorkflow(body []byte) (db.CronWorkflow, error) {
+// DecodeCronWorkflow reads a workflow without passing options through a generated map.
+func DecodeCronWorkflow(body []byte) (db.CronWorkflow, error) {
 	var workflow kataapi.CronWorkflow
 	if err := json.Unmarshal(body, &workflow, json.RejectUnknownMembers(true)); err != nil {
 		return db.CronWorkflow{}, fmt.Errorf("use a newer kata to edit this workflow: %w", err)
@@ -549,7 +553,7 @@ func decodeCronWorkflow(body []byte) (db.CronWorkflow, error) {
 // PutCronWorkflow creates or replaces a workflow. The body reaches the
 // generated type through its own decoder, which keeps option numbers exact.
 func (c *Client) PutCronWorkflow(ctx context.Context, projectID int64, uid string, write kataapi.PutCronWorkflowBody) error {
-	client, err := c.generatedClient()
+	client, err := c.GeneratedClient()
 	if err != nil {
 		return err
 	}
@@ -573,7 +577,7 @@ func (c *Client) PutCronWorkflow(ctx context.Context, projectID int64, uid strin
 
 // ShowCronWorkflow reads one workflow, archived or not.
 func (c *Client) ShowCronWorkflow(ctx context.Context, projectID int64, uid string) (db.CronWorkflow, error) {
-	client, err := c.generatedClient()
+	client, err := c.GeneratedClient()
 	if err != nil {
 		return db.CronWorkflow{}, err
 	}
@@ -592,12 +596,12 @@ func (c *Client) ShowCronWorkflow(ctx context.Context, projectID int64, uid stri
 	if err := json.Unmarshal(wire.Body, &envelope); err != nil {
 		return db.CronWorkflow{}, err
 	}
-	return decodeCronWorkflow(envelope.Workflow)
+	return DecodeCronWorkflow(envelope.Workflow)
 }
 
 // ListCronRuntimes reads the selected daemon's local observations.
 func (c *Client) ListCronRuntimes(ctx context.Context, projectID int64) (*generated.RuntimeInventory, error) {
-	client, err := c.generatedClient()
+	client, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}

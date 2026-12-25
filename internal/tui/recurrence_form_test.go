@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 	"go.kenn.io/kit/tui/splitlayout"
@@ -32,7 +33,7 @@ func newRecurrenceHarness(t *testing.T, view viewID) *recurrenceHarness {
 	t.Helper()
 	t.Setenv("TZ", "Asia/Tokyo")
 	h := &recurrenceHarness{datesHarness: newDatesHarness(t, nil, view)}
-	api, err := NewClient(h.env.URL, h.env.HTTP).generatedClient()
+	api, err := tuiclient.NewClient(h.env.URL, h.env.HTTP).GeneratedClient()
 	require.NoError(t, err)
 	h.api = api
 	h.m.width, h.m.height = 120, 40
@@ -254,8 +255,8 @@ func TestRecurrenceKeyWaitsForDetail(t *testing.T) {
 func TestRecurrenceUndoBodyEditIgnoresScheduleList(t *testing.T) {
 	h := newRecurrenceHarness(t, viewDetail)
 	h.startBehindTheTUI("FREQ=DAILY", "2026-11-09", "Europe/Paris")
-	base := h.client.KataAPI.(*Client)
-	base.setHTTPClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+	base := h.client.KataAPI.(*tuiclient.Client)
+	base.SetHTTPClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if strings.HasSuffix(r.URL.Path, "/recurrences") {
 			<-r.Context().Done()
 			return nil, r.Context().Err()
@@ -301,8 +302,8 @@ func TestRecurrenceKeyShowsScopedReadRefusal(t *testing.T) {
 		ProjectID: project.ID, Title: "Example", Author: "alice",
 	})
 	require.NoError(t, err)
-	authedClient := func(token string) *Client {
-		return NewClient(env.URL, &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+	authedClient := func(token string) *tuiclient.Client {
+		return tuiclient.NewClient(env.URL, &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			r = r.Clone(r.Context())
 			r.Header.Set("Authorization", "Bearer "+token)
 			return env.HTTP.Do(r)
@@ -312,7 +313,7 @@ func TestRecurrenceKeyShowsScopedReadRefusal(t *testing.T) {
 		PlaintextToken: "owner-token", Actor: "alice", AdminActor: db.BootstrapActor,
 	})
 	require.NoError(t, err)
-	api, err := authedClient("owner-token").generatedClient()
+	api, err := authedClient("owner-token").GeneratedClient()
 	require.NoError(t, err)
 	require.NoError(t, recurrenceclient.Start(t.Context(), api, project.ID, issue.UID,
 		recurrenceclient.Template{Title: "Example"},
@@ -339,7 +340,7 @@ func TestRecurrenceKeyShowsScopedReadRefusal(t *testing.T) {
 	assert.NotContains(t, m.toast.text, "may have been stopped")
 
 	reader := authedClient("worker-token")
-	reader.setHTTPClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+	reader.SetHTTPClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/issues/"+issue.UID) {
 			return nil, errors.New("connection interrupted")
 		}
@@ -421,8 +422,8 @@ func TestRecurrenceSaveUpdatesUndo(t *testing.T) {
 			}
 			writes := 0
 			if !noop && outcome != "success" {
-				base := h.client.KataAPI.(*Client)
-				base.setHTTPClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				base := h.client.KataAPI.(*tuiclient.Client)
+				base.SetHTTPClient(&http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 					if r.Method != http.MethodGet {
 						writes++
 						return nil, errors.New("write transport failed")
@@ -508,8 +509,8 @@ func TestSaveRecurrenceRequiresGuardedStartAPI(t *testing.T) {
 		}
 		return h.env.HTTP.Do(r)
 	})}
-	h.client = newConnectedUndoClient(t, NewClient(h.env.URL, hc))
-	_, err := h.client.SaveRecurrence(t.Context(), h.issue.ProjectID, h.issue.UID, RecurrenceInput{
+	h.client = newConnectedUndoClient(t, tuiclient.NewClient(h.env.URL, hc))
+	_, err := h.client.SaveRecurrence(t.Context(), h.issue.ProjectID, h.issue.UID, tuiclient.RecurrenceInput{
 		Rule:          "FREQ=DAILY",
 		Start:         "2026-11-09",
 		Zone:          "Europe/Paris",
@@ -633,7 +634,7 @@ func TestRecurrenceFormDaemonErrorFitsMinimumHeight(t *testing.T) {
 	var forms []formCase
 	// Keep the start form too: status rendering must work without a recurrence.
 	for _, rec := range []*recurrenceclient.View{nil, {ID: 1, UID: "01ARZ3NDEKTSV4RRFFQ69G5FAV", Revision: 2, RRule: "FREQ=YEARLY;INTERVAL=2;BYMONTH=1,2,3,4,5,6,7,8,9,10,11,12;BYDAY=MO,TU,WE,TH,FR;BYHOUR=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23;BYMINUTE=0,15,30,45;BYSECOND=0;WKST=MO", DTStart: "2026-11-09", Timezone: "Europe/Paris"}} {
-		issue := Issue{ID: 1, UID: "01ARZ3NDEKTSV4RRFFQ69G5FAW", ProjectID: 1, ShortID: "42aa", Title: "Example", Revision: 3}
+		issue := tuiclient.Issue{ID: 1, UID: "01ARZ3NDEKTSV4RRFFQ69G5FAW", ProjectID: 1, ShortID: "42aa", Title: "Example", Revision: 3}
 		if rec != nil {
 			issue.RecurrenceID = new(rec.ID)
 		}

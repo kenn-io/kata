@@ -1,4 +1,4 @@
-package tui
+package tuiclient
 
 import (
 	"context"
@@ -26,7 +26,7 @@ const attachmentTransferTimeout = 75 * time.Minute
 // large body outlives the TUI's 5s default. It shares the transport, so the
 // target and credential are the ones the TUI already uses.
 func (c *Client) transferClient() (*http.Client, error) {
-	hc := c.httpClient()
+	hc := c.HTTPClient()
 	if hc == nil {
 		return nil, errors.New("daemon client is not initialized")
 	}
@@ -57,41 +57,41 @@ func (c *Client) doTransfer(ctx context.Context, hc *http.Client, req *http.Requ
 }
 
 func (c *Client) attachmentsURL(projectID int64, ref string) string {
-	return fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/attachments", c.base, projectID, url.PathEscape(ref))
+	return fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/attachments", c.BaseURL, projectID, url.PathEscape(ref))
 }
 
 // UploadAttachment streams the file to the daemon with its Content-Length set.
 func (c *Client) UploadAttachment(ctx context.Context, projectID int64, ref, actor, path string) (*MutationResp, error) {
-	// Every check before the request goes out is a mutationPreflightError: a
+	// Every check before the request goes out is a MutationPreflightError: a
 	// local failure sends nothing, so the undo history stays.
 	// Stat before opening: opening a FIFO blocks until a writer appears.
 	if info, err := os.Stat(path); err != nil {
-		return nil, &mutationPreflightError{err}
+		return nil, &MutationPreflightError{err}
 	} else if !info.Mode().IsRegular() {
-		return nil, &mutationPreflightError{fmt.Errorf("%s is not a regular file", path)}
+		return nil, &MutationPreflightError{fmt.Errorf("%s is not a regular file", path)}
 	}
 	file, err := os.Open(path) //nolint:gosec // The operator selects the source file.
 	if err != nil {
-		return nil, &mutationPreflightError{err}
+		return nil, &MutationPreflightError{err}
 	}
 	defer func() { _ = file.Close() }()
 	info, err := file.Stat()
 	if err != nil {
-		return nil, &mutationPreflightError{err}
+		return nil, &MutationPreflightError{err}
 	}
 	if !info.Mode().IsRegular() {
-		return nil, &mutationPreflightError{fmt.Errorf("%s is not a regular file", path)}
+		return nil, &MutationPreflightError{fmt.Errorf("%s is not a regular file", path)}
 	}
 	hc, err := c.transferClient()
 	if err != nil {
-		return nil, &mutationPreflightError{err}
+		return nil, &MutationPreflightError{err}
 	}
 	ctx, cancel := context.WithTimeout(ctx, attachmentTransferTimeout)
 	defer cancel()
 	query := url.Values{"name": {filepath.Base(path)}, "actor": {actor}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.attachmentsURL(projectID, ref)+"?"+query.Encode(), file)
 	if err != nil {
-		return nil, &mutationPreflightError{err}
+		return nil, &MutationPreflightError{err}
 	}
 	req.ContentLength = info.Size()
 	req.Header.Set("Content-Type", "application/octet-stream")
@@ -172,7 +172,7 @@ func (c *Client) SaveAttachment(ctx context.Context, projectID int64, ref, attac
 // request guarded by If-Match. A stale revision comes back as a 412 *APIError
 // and changes nothing.
 func (c *Client) UnlinkAttachment(ctx context.Context, projectID int64, ref, attachmentID, actor string, ifMatchRevision int64) (*MutationResp, error) {
-	apiClient, err := c.generatedClient()
+	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}

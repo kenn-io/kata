@@ -15,6 +15,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/shortid"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"golang.org/x/term"
 )
 
@@ -155,7 +156,7 @@ func runProgram(ctx context.Context, m Model, opts ...tea.ProgramOption) error {
 // scope, and view. When the boot path landed on viewProjects, the
 // pre-fetched project rows are seeded into the cache maps so the first
 // frame renders with stats.
-func buildRunModel(opts Options, c *Client, bi bootInit, conns ...daemonConnection) Model {
+func buildRunModel(opts Options, c *tuiclient.Client, bi bootInit, conns ...daemonConnection) Model {
 	m := initialModel(opts)
 	m.authCapabilitiesRequired = true
 	m.authCapabilitiesReady = false
@@ -163,7 +164,7 @@ func buildRunModel(opts Options, c *Client, bi bootInit, conns ...daemonConnecti
 	// only assign when c carries a value, so m.api stays a true nil
 	// interface otherwise and m.api != nil checks remain correct.
 	if c != nil {
-		m.telemetry = c.telemetry
+		m.telemetry = c.Telemetry
 		m.api = newUndoClient(c)
 	}
 	m.scope = bi.scope
@@ -176,7 +177,7 @@ func buildRunModel(opts Options, c *Client, bi bootInit, conns ...daemonConnecti
 		m.projectsByID = make(map[int64]string, len(bi.projects))
 		m.projectUIDByID = make(map[int64]string, len(bi.projects))
 		m.projectIdentByID = make(map[int64]string, len(bi.projects))
-		m.projectStats = make(map[int64]ProjectStatsSummary, len(bi.projects))
+		m.projectStats = make(map[int64]tuiclient.ProjectStatsSummary, len(bi.projects))
 		for _, r := range bi.projects {
 			m.projectsByID[r.ID] = r.Name
 			m.projectUIDByID[r.ID] = r.UID
@@ -227,7 +228,7 @@ func sseProjectScope(_ scope) *int64 {
 // response-header ceiling) so a long-lived stream isn't reaped after 5s.
 // We re-use NewHTTPClient with ResponseHeaderTimeout instead of building
 // a bespoke transport so unix-socket dialing stays in one place.
-func bootClient(ctx context.Context, opts Options) (*Client, *http.Client, bootInit, string, daemonConnection, error) {
+func bootClient(ctx context.Context, opts Options) (*tuiclient.Client, *http.Client, bootInit, string, daemonConnection, error) {
 	conn, err := bootDaemonConnectionForTUI(ctx, opts)
 	if err != nil {
 		return nil, nil, bootInit{}, "", daemonConnection{}, err
@@ -246,8 +247,8 @@ func bootClient(ctx context.Context, opts Options) (*Client, *http.Client, bootI
 var bootDaemonConnectionForTUI = bootDaemonConnection
 
 type initialIssueAPI interface {
-	GetIssueDetail(context.Context, int64, string) (*IssueDetail, error)
-	ListProjects(context.Context) ([]ProjectSummary, error)
+	GetIssueDetail(context.Context, int64, string) (*tuiclient.IssueDetail, error)
+	ListProjects(context.Context) ([]tuiclient.ProjectSummary, error)
 }
 
 func resolveInitialIssue(
@@ -330,7 +331,7 @@ func initialIssueRefIsQualified(ref string) (bool, error) {
 	return parsed.Project != "", nil
 }
 
-func selectInitialProject(bi *bootInit, project ProjectSummary) {
+func selectInitialProject(bi *bootInit, project tuiclient.ProjectSummary) {
 	bi.scope = scope{
 		projectID:       project.ID,
 		projectName:     project.Name,
@@ -339,22 +340,22 @@ func selectInitialProject(bi *bootInit, project ProjectSummary) {
 		homeProjectName: project.Name,
 	}
 	bi.view = viewList
-	bi.projects = []ProjectSummaryWithStats{{ProjectSummary: project}}
+	bi.projects = []tuiclient.ProjectSummaryWithStats{{ProjectSummary: project}}
 }
 
 func findProjectByName(
 	ctx context.Context, api initialIssueAPI, name string,
-) (ProjectSummary, error) {
+) (tuiclient.ProjectSummary, error) {
 	projects, err := api.ListProjects(ctx)
 	if err != nil {
-		return ProjectSummary{}, err
+		return tuiclient.ProjectSummary{}, err
 	}
 	for _, project := range projects {
 		if project.Name == name {
 			return project, nil
 		}
 	}
-	return ProjectSummary{}, fmt.Errorf("project %q not found", name)
+	return tuiclient.ProjectSummary{}, fmt.Errorf("project %q not found", name)
 }
 
 // scope describes the issue-set the TUI is browsing. Exactly one of
@@ -386,8 +387,8 @@ type bootInit struct {
 	eventID      int64
 	scope        scope
 	view         viewID
-	projects     []ProjectSummaryWithStats
-	initialIssue *Issue
+	projects     []tuiclient.ProjectSummaryWithStats
+	initialIssue *tuiclient.Issue
 }
 
 // bootResolveScope picks the initial scope + view from cwd. Spec §4.2:
@@ -404,19 +405,19 @@ type bootInit struct {
 //     non-optional and a failure there is also treated as boot failure.
 //
 // On error, the bootInit is the zero value; callers must check err first.
-func bootResolveScope(ctx context.Context, c *Client, cwd string) (bootInit, error) {
+func bootResolveScope(ctx context.Context, c *tuiclient.Client, cwd string) (bootInit, error) {
 	return bootResolveScopeWith(ctx, c, cwd, c.ResolveProject)
 }
 
-func bootResolveScopePathFree(ctx context.Context, c *Client, cwd string) (bootInit, error) {
+func bootResolveScopePathFree(ctx context.Context, c *tuiclient.Client, cwd string) (bootInit, error) {
 	return bootResolveScopeWith(ctx, c, cwd, c.ResolveProjectPathFree)
 }
 
 func bootResolveScopeWith(
 	ctx context.Context,
-	c *Client,
+	c *tuiclient.Client,
 	cwd string,
-	resolve func(context.Context, string) (*ResolveResp, error),
+	resolve func(context.Context, string) (*tuiclient.ResolveResp, error),
 ) (bootInit, error) {
 	rr, err := resolve(ctx, cwd)
 	if err == nil {
@@ -432,7 +433,7 @@ func bootResolveScopeWith(
 			// known from the first frame — the enroll flow's rejoin detection
 			// must not wait on the async project-list fetch. The full fetch
 			// replaces these maps when it lands.
-			projects: []ProjectSummaryWithStats{{
+			projects: []tuiclient.ProjectSummaryWithStats{{
 				ID:   rr.Project.ID,
 				Name: rr.Project.Name,
 				UID:  rr.Project.UID,
@@ -440,8 +441,8 @@ func bootResolveScopeWith(
 			view: viewList,
 		}, nil
 	}
-	var apiErr *APIError
-	if !errors.Is(err, errPathFreeProjectNotInitialized) &&
+	var apiErr *tuiclient.APIError
+	if !errors.Is(err, tuiclient.ErrPathFreeProjectNotInitialized) &&
 		(!errors.As(err, &apiErr) || apiErr.Code != "project_not_initialized") {
 		return bootInit{}, err
 	}

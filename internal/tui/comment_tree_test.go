@@ -9,53 +9,54 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/commentref"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 func TestThreadOrder(t *testing.T) {
 	when := time.Date(2026, 4, 30, 10, 0, 0, 0, time.UTC)
 	for _, tt := range []struct {
 		name     string
-		comments []CommentEntry
+		comments []tuiclient.CommentEntry
 		rows     []string
 	}{
-		{"nesting and root order", []CommentEntry{{UID: "b"}, {UID: "a"}, {UID: "c", Reply: &commentref.Link{UID: "a"}}, {UID: "d", Reply: &commentref.Link{UID: "c"}}}, []string{"b:0", "a:0", "c:1", "d:2"}},
-		{"foreign siblings", []CommentEntry{
+		{"nesting and root order", []tuiclient.CommentEntry{{UID: "b"}, {UID: "a"}, {UID: "c", Reply: &commentref.Link{UID: "a"}}, {UID: "d", Reply: &commentref.Link{UID: "c"}}}, []string{"b:0", "a:0", "c:1", "d:2"}},
+		{"foreign siblings", []tuiclient.CommentEntry{
 			{UID: "a", Backlinks: []commentref.Link{{UID: "early", CreatedAt: when}, {UID: "middle", CreatedAt: when.Add(2 * time.Minute)}, {UID: "late", CreatedAt: when.Add(4 * time.Minute)}}},
 			{UID: "c", CreatedAt: when.Add(3 * time.Minute), Reply: &commentref.Link{UID: "a"}},
 			{UID: "b", CreatedAt: when.Add(time.Minute), Reply: &commentref.Link{UID: "a"}},
 		}, []string{"a:0", "a->early:1", "a->middle:1", "a->late:1", "b:1", "c:1"}},
-		{"tied times", []CommentEntry{
+		{"tied times", []tuiclient.CommentEntry{
 			{UID: "a", Backlinks: []commentref.Link{{UID: "c", CreatedAt: when}, {UID: "b", CreatedAt: when}}},
 			{UID: "d", CreatedAt: when, Reply: &commentref.Link{UID: "a"}},
 			{UID: "b", CreatedAt: when, Reply: &commentref.Link{UID: "a"}},
 		}, []string{"a:0", "a->c:1", "b:1", "d:1"}},
-		{"unknown parent", []CommentEntry{{UID: "c", Reply: &commentref.Link{UID: "unknown"}}}, []string{"c:0"}},
-		{"empty UIDs", []CommentEntry{{Backlinks: []commentref.Link{{UID: "foreign"}}}, {}}, []string{":0", ":0"}},
-		{"empty UID reply", []CommentEntry{{UID: "a"}, {Reply: &commentref.Link{UID: "a"}}}, []string{"a:0", ":0"}},
+		{"unknown parent", []tuiclient.CommentEntry{{UID: "c", Reply: &commentref.Link{UID: "unknown"}}}, []string{"c:0"}},
+		{"empty UIDs", []tuiclient.CommentEntry{{Backlinks: []commentref.Link{{UID: "foreign"}}}, {}}, []string{":0", ":0"}},
+		{"empty UID reply", []tuiclient.CommentEntry{{UID: "a"}, {Reply: &commentref.Link{UID: "a"}}}, []string{"a:0", ":0"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var rows []string
 			for _, c := range threadOrder(tt.comments) {
-				rows = append(rows, fmt.Sprintf("%s:%d", c.UID, c.depth))
-				for _, leaf := range c.leaves {
-					rows = append(rows, fmt.Sprintf("%s->%s:%d", c.UID, leaf.link.UID, leaf.depth))
+				rows = append(rows, fmt.Sprintf("%s:%d", c.UID, c.Depth))
+				for _, leaf := range c.Leaves {
+					rows = append(rows, fmt.Sprintf("%s->%s:%d", c.UID, leaf.Link.UID, leaf.Depth))
 				}
 			}
 			require.Equal(t, tt.rows, rows)
 		})
 	}
-	chain := []CommentEntry{{UID: "0"}}
+	chain := []tuiclient.CommentEntry{{UID: "0"}}
 	for i := 1; i < 7; i++ {
-		chain = append(chain, CommentEntry{UID: fmt.Sprint(i), Reply: &commentref.Link{UID: fmt.Sprint(i - 1)}})
+		chain = append(chain, tuiclient.CommentEntry{UID: fmt.Sprint(i), Reply: &commentref.Link{UID: fmt.Sprint(i - 1)}})
 	}
 	chain[6].Backlinks = []commentref.Link{{UID: "foreign"}}
 	got := threadOrder(chain)
-	require.Equal(t, []int{0, 1, 2, 3, 4, 4, 4}, []int{got[0].depth, got[1].depth, got[2].depth, got[3].depth, got[4].depth, got[5].depth, got[6].depth})
-	require.Equal(t, 4, got[6].leaves[0].depth)
+	require.Equal(t, []int{0, 1, 2, 3, 4, 4, 4}, []int{got[0].Depth, got[1].Depth, got[2].Depth, got[3].Depth, got[4].Depth, got[5].Depth, got[6].Depth})
+	require.Equal(t, 4, got[6].Leaves[0].Depth)
 }
 
 func TestCommentTreePickerLeaves(t *testing.T) {
-	comments := threadOrder([]CommentEntry{{UID: "a", Body: "Finding", Reply: &commentref.Link{UID: "parent", IssueUID: "other", Kind: "confirm", Body: "Parent evidence"}, Backlinks: []commentref.Link{
+	comments := threadOrder([]tuiclient.CommentEntry{{UID: "a", Body: "Finding", Reply: &commentref.Link{UID: "parent", IssueUID: "other", Kind: "confirm", Body: "Parent evidence"}, Backlinks: []commentref.Link{
 		{UID: "b", IssueUID: "other", Kind: "confirm", Author: "worker-b", Body: "First confirmation"},
 		{UID: "c", IssueUID: "other", Kind: "confirm", Author: "worker-c", Body: "Second confirmation"},
 		{UID: "d", IssueUID: "other", Kind: "refute", Author: "worker-d", Body: "Refutation evidence"},
@@ -105,12 +106,12 @@ func TestCommentTreeColoredTags(t *testing.T) {
 	t.Setenv("NO_COLOR", "")
 	applyDefaultColorMode()
 	t.Cleanup(applyDefaultColorMode)
-	c := CommentEntry{depth: 4, Backlinks: []commentref.Link{
+	c := tuiclient.CommentEntry{Depth: 4, Backlinks: []commentref.Link{
 		{Kind: "confirm", TargetEdited: true}, {Kind: "refute", TargetEdited: true},
 	}}
 	require.Contains(t, commentTags(c.Backlinks), "\x1b[")
 	for width := 30; width <= 79; width++ {
-		chunks := commentChunks([]CommentEntry{c}, width, -1, tabState{})
+		chunks := commentChunks([]tuiclient.CommentEntry{c}, width, -1, tabState{})
 		plain := stripANSI(strings.Join(chunks[0].lines[1:], "\n"))
 		require.NotContains(t, plain, "\x1b", "width %d", width)
 		require.Contains(t, strings.Join(strings.Fields(plain), ""), "confirm(beforeedit)·refute(beforeedit)", "width %d", width)
@@ -119,8 +120,8 @@ func TestCommentTreeColoredTags(t *testing.T) {
 
 func TestCommentTreeNarrowIndent(t *testing.T) {
 	defer snapshotInit(t)()
-	comments := []CommentEntry{{UID: "a", Handle: "c:a", Body: "Read the evidence.", depth: 4,
-		leaves: []commentLeaf{{link: commentref.Link{Handle: "b:reply", Kind: "confirm"}, depth: 4}},
+	comments := []tuiclient.CommentEntry{{UID: "a", Handle: "c:a", Body: "Read the evidence.", Depth: 4,
+		Leaves: []tuiclient.CommentLeaf{{Link: commentref.Link{Handle: "b:reply", Kind: "confirm"}, Depth: 4}},
 	}}
 	chunks := commentChunks(comments, 20, -1, tabState{})
 	assertGolden(t, "detail-comment-tree-tiny", strings.Join(chunks[0].lines, "\n"))
@@ -130,9 +131,9 @@ func TestReviewNestedEditedHeader(t *testing.T) {
 	defer snapshotInit(t)()
 	when := time.Date(2026, 4, 30, 10, 0, 0, 0, time.UTC)
 	edited := when.Add(time.Minute)
-	comments := []CommentEntry{{UID: "0", Handle: "c:0", Author: "review-bot", CreatedAt: when}}
+	comments := []tuiclient.CommentEntry{{UID: "0", Handle: "c:0", Author: "review-bot", CreatedAt: when}}
 	for i := 1; i <= 4; i++ {
-		comments = append(comments, CommentEntry{UID: fmt.Sprint(i), Handle: fmt.Sprintf("c:%d", i), Author: "review-bot", CreatedAt: when, Reply: &commentref.Link{UID: fmt.Sprint(i - 1), Kind: "reply"}})
+		comments = append(comments, tuiclient.CommentEntry{UID: fmt.Sprint(i), Handle: fmt.Sprintf("c:%d", i), Author: "review-bot", CreatedAt: when, Reply: &commentref.Link{UID: fmt.Sprint(i - 1), Kind: "reply"}})
 	}
 	comments[4].Handle, comments[4].EditedAt = "c:abcd", &edited
 	rendered := stripANSI(renderCommentsTab(threadOrder(comments), 50, 100, 4, tabState{}))
@@ -177,9 +178,9 @@ func TestSnapshot_CommentTree(t *testing.T) {
 func TestCommentTreeModelWalk(t *testing.T) {
 	m := newTestModel()
 	m.view = viewDetail
-	m.detail = detailModel{issue: &Issue{UID: "issue-a", ShortID: "aaaa", Status: "open"}, scopePID: 7, activeTab: tabComments, detailFocus: focusActivity, gen: 1}
+	m.detail = detailModel{issue: &tuiclient.Issue{UID: "issue-a", ShortID: "aaaa", Status: "open"}, scopePID: 7, activeTab: tabComments, detailFocus: focusActivity, gen: 1}
 	m.nextGen = 1
-	comments := []CommentEntry{
+	comments := []tuiclient.CommentEntry{
 		{UID: "a", Handle: "c:a", Backlinks: []commentref.Link{{UID: "b", IssueUID: "issue-a", ProjectID: 7, Kind: "confirm"}, {UID: "foreign", IssueUID: "issue-b", ProjectID: 7, Kind: "refute"}}},
 		{UID: "other", Handle: "c:other"},
 		{UID: "b", Handle: "c:b", Reply: &commentref.Link{UID: "a", IssueUID: "issue-a", Kind: "confirm"}},
@@ -199,24 +200,24 @@ func TestCommentRefreshBeforeIssueFetched(t *testing.T) {
 	dm := detailModel{
 		activeTab: tabComments, detailFocus: focusActivity, gen: 1,
 		lastTermWidth: 80, lastTermHeight: 24,
-		comments: []CommentEntry{{UID: "a", Handle: "c:a"}}, tabCursor: 0,
+		comments: []tuiclient.CommentEntry{{UID: "a", Handle: "c:a"}}, tabCursor: 0,
 	}
 	require.NotPanics(t, func() {
-		dm = dm.applyFetched(commentsFetchedMsg{gen: 1, comments: []CommentEntry{{UID: "a", Handle: "c:a"}}})
+		dm = dm.applyFetched(commentsFetchedMsg{gen: 1, comments: []tuiclient.CommentEntry{{UID: "a", Handle: "c:a"}}})
 	})
 }
 
 func TestCommentRefresh(t *testing.T) {
 	for _, manual := range []bool{false, true} {
 		t.Run(fmt.Sprint("manual=", manual), func(t *testing.T) {
-			dm := detailModel{issue: &Issue{UID: "issue-a", Status: "open"}, activeTab: tabComments, detailFocus: focusActivity, gen: 1, lastTermWidth: 80, lastTermHeight: 24, comments: []CommentEntry{{UID: "a", Handle: "c:a"}, {UID: "b", Handle: "c:b"}}, tabCursor: 1}
+			dm := detailModel{issue: &tuiclient.Issue{UID: "issue-a", Status: "open"}, activeTab: tabComments, detailFocus: focusActivity, gen: 1, lastTermWidth: 80, lastTermHeight: 24, comments: []tuiclient.CommentEntry{{UID: "a", Handle: "c:a"}, {UID: "b", Handle: "c:b"}}, tabCursor: 1}
 			if manual {
 				dm.issue.Body = strings.Repeat("description line\n", 50)
 			} else {
 				dm = dm.revealCursor()
 				require.Contains(t, stripANSI(dm.View(80, 24, viewChrome{})), "> c:b")
 			}
-			dm = dm.applyFetched(commentsFetchedMsg{gen: 1, comments: []CommentEntry{{UID: "a", Handle: "c:a"}, {UID: "b", Handle: "c:b"}, {UID: "reply", Body: strings.Repeat("reply line\n", 60), Reply: &commentref.Link{UID: "a", Kind: "reply"}}}})
+			dm = dm.applyFetched(commentsFetchedMsg{gen: 1, comments: []tuiclient.CommentEntry{{UID: "a", Handle: "c:a"}, {UID: "b", Handle: "c:b"}, {UID: "reply", Body: strings.Repeat("reply line\n", 60), Reply: &commentref.Link{UID: "a", Kind: "reply"}}}})
 			require.Equal(t, "b", dm.comments[dm.tabCursor].UID)
 			if manual {
 				require.Zero(t, dm.scroll)

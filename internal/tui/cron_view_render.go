@@ -15,6 +15,7 @@ import (
 	"github.com/mattn/go-runewidth"
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kata/pkg/client/generated"
 	"go.kenn.io/kit/tui/helplayout"
 	"go.kenn.io/kit/tui/termtext"
@@ -731,7 +732,7 @@ func cronKeyRows(m Model) []helplayout.HelpItem {
 			rows = slices.Insert(rows, at, helplayout.HelpItem{Key: "n/e", Description: "new/edit"})
 			at++
 		}
-		if jobScope && m.cron.data != nil && slices.Contains(m.cron.data.project.controls, "job_pause") && (m.cron.help && canWrite || m.cronEnabledAvailable()) {
+		if jobScope && m.cron.data != nil && slices.Contains(m.cron.data.project.Controls, "job_pause") && (m.cron.help && canWrite || m.cronEnabledAvailable()) {
 			rows = slices.Insert(rows, at, helplayout.HelpItem{Key: "p", Description: "pause/resume"})
 			at++
 		}
@@ -750,10 +751,10 @@ func cronKeyRows(m Model) []helplayout.HelpItem {
 		rows = slices.Insert(rows, 3, helplayout.HelpItem{Key: "s", Description: "status"})
 	}
 	if m.cron.data != nil {
-		if jobScope && slices.Contains(m.cron.data.project.controls, "run_request") && (m.cron.help && canWrite || m.cronRunRequestAvailable()) {
+		if jobScope && slices.Contains(m.cron.data.project.Controls, "run_request") && (m.cron.help && canWrite || m.cronRunRequestAvailable()) {
 			rows = append(rows, helplayout.HelpItem{Key: "R", Description: "request run"})
 		}
-		if canWrite && slices.Contains(m.cron.data.project.controls, "cancel_request") && (m.cron.help || m.cron.tab == cronRuns || len(m.cron.stack) > 0 && m.cron.stack[len(m.cron.stack)-1].ref.kind == cronRuns) {
+		if canWrite && slices.Contains(m.cron.data.project.Controls, "cancel_request") && (m.cron.help || m.cron.tab == cronRuns || len(m.cron.stack) > 0 && m.cron.stack[len(m.cron.stack)-1].ref.kind == cronRuns) {
 			rows = append(rows, helplayout.HelpItem{Key: "X", Description: "request cancel"})
 		}
 	}
@@ -924,10 +925,10 @@ func cronHelp(m Model) string {
 }
 
 func cronProjectBanner(m Model) string {
-	if m.cron.data == nil || m.cron.data.project.pause == nil {
+	if m.cron.data == nil || m.cron.data.project.Pause == nil {
 		return ""
 	}
-	pause := m.cron.data.project.pause
+	pause := m.cron.data.project.Pause
 	text := "Project cron paused"
 	if pause.Invalid {
 		text += " · invalid policy; use kata cron resume to clear"
@@ -961,7 +962,7 @@ func observedRuntimeCount(runtimes []generated.Runtime, job generated.CronJob) i
 }
 
 func isHTTPNotFound(err error) bool {
-	apiErr, ok := errors.AsType[*APIError](err)
+	apiErr, ok := errors.AsType[*tuiclient.APIError](err)
 	return ok && apiErr.Status == http.StatusNotFound
 }
 

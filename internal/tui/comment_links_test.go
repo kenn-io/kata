@@ -12,16 +12,17 @@ import (
 	"github.com/mattn/go-runewidth"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/commentref"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 func TestCommentLinksRenderAndNavigate(t *testing.T) {
 	edited := time.Now()
-	c := CommentEntry{UID: "source-comment", Handle: "c:abc123", Author: "worker", Body: "Answer", EditedAt: &edited, Reply: &commentref.Link{UID: "target-comment", Handle: "abcd:def456", IssueUID: "target-issue", ProjectID: 9, Kind: "reply", TargetEdited: true}, Backlinks: []commentref.Link{{UID: "backlink-comment", IssueUID: "backlink-issue", Handle: "abcd:ghi789", ProjectID: 9, Kind: "confirm"}}}
-	rendered := stripANSI(renderCommentsTab([]CommentEntry{c}, 100, 30, 0, tabState{}))
+	c := tuiclient.CommentEntry{UID: "source-comment", Handle: "c:abc123", Author: "worker", Body: "Answer", EditedAt: &edited, Reply: &commentref.Link{UID: "target-comment", Handle: "abcd:def456", IssueUID: "target-issue", ProjectID: 9, Kind: "reply", TargetEdited: true}, Backlinks: []commentref.Link{{UID: "backlink-comment", IssueUID: "backlink-issue", Handle: "abcd:ghi789", ProjectID: 9, Kind: "confirm"}}}
+	rendered := stripANSI(renderCommentsTab([]tuiclient.CommentEntry{c}, 100, 30, 0, tabState{}))
 	for _, want := range []string{"c:abc123", "↳ Replies to abcd:def456", "Confirmations 1", "(edited)", "Target edited after this reply"} {
 		require.True(t, strings.Contains(rendered, want), rendered)
 	}
-	dm := detailModel{activeTab: tabComments, comments: []CommentEntry{c}}
+	dm := detailModel{activeTab: tabComments, comments: []tuiclient.CommentEntry{c}}
 	target, ok := dm.jumpTarget()
 	require.True(t, ok)
 	require.Equal(t, "target-issue", target.ref)
@@ -30,7 +31,7 @@ func TestCommentLinksRenderAndNavigate(t *testing.T) {
 }
 
 func TestTypedReplyFormCapturesTarget(t *testing.T) {
-	m := Model{view: viewDetail, detail: detailModel{scopePID: 7, gen: 3, activeTab: tabComments, issue: &Issue{UID: "source-issue", ShortID: "aaaa", Status: "open"}, comments: []CommentEntry{{UID: "target-comment", Handle: "c:abc123"}}}}
+	m := Model{view: viewDetail, detail: detailModel{scopePID: 7, gen: 3, activeTab: tabComments, issue: &tuiclient.Issue{UID: "source-issue", ShortID: "aaaa", Status: "open"}, comments: []tuiclient.CommentEntry{{UID: "target-comment", Handle: "c:abc123"}}}}
 	m = m.openTypedReplyForm("refute")
 	require.Equal(t, "target-comment", m.input.target.replyUID)
 	require.Equal(t, "source-issue", m.input.target.issueUID)
@@ -45,7 +46,7 @@ func TestTypedReplyFormCapturesTarget(t *testing.T) {
 
 func forcedReplyDraft(t *testing.T, body string) Model {
 	t.Helper()
-	m := Model{view: viewDetail, detail: detailModel{scopePID: 7, activeTab: tabComments, issue: &Issue{UID: "source-issue", Status: "open"}, comments: []CommentEntry{{UID: "target-comment", Handle: "c:abc123"}}}}
+	m := Model{view: viewDetail, detail: detailModel{scopePID: 7, activeTab: tabComments, issue: &tuiclient.Issue{UID: "source-issue", Status: "open"}, comments: []tuiclient.CommentEntry{{UID: "target-comment", Handle: "c:abc123"}}}}
 	m = m.openTypedReplyForm("reply")
 	m.input.fields[0].area.SetValue(body)
 	m, cmd := m.commitFormInput(inputCommentForm)
@@ -113,7 +114,7 @@ func TestTypedReplyRequiresWritableCapabilities(t *testing.T) {
 		t.Run(map[bool]string{false: "stale", true: "read-only"}[ready], func(t *testing.T) {
 			m := initialModel(Options{})
 			m.view = viewDetail
-			m.detail = detailModel{activeTab: tabComments, issue: &Issue{UID: "source-issue", Status: "open"}, comments: []CommentEntry{{UID: "target-comment", Handle: "c:abc123"}}}
+			m.detail = detailModel{activeTab: tabComments, issue: &tuiclient.Issue{UID: "source-issue", Status: "open"}, comments: []tuiclient.CommentEntry{{UID: "target-comment", Handle: "c:abc123"}}}
 			m.authCapabilitiesRequired = true
 			m.authCapabilitiesReady = ready
 			m.issueScoped = true
@@ -125,19 +126,19 @@ func TestTypedReplyRequiresWritableCapabilities(t *testing.T) {
 }
 
 func TestIncomingRelationSummaryAndEvidencePicker(t *testing.T) {
-	c := CommentEntry{UID: "original", Handle: "c:aaaaaa", Author: "worker", Body: "Original finding", Backlinks: []commentref.Link{
+	c := tuiclient.CommentEntry{UID: "original", Handle: "c:aaaaaa", Author: "worker", Body: "Original finding", Backlinks: []commentref.Link{
 		{UID: "confirmation", IssueUID: "other", Handle: "bbbb:111111", Kind: "confirm", Author: "worker-a", Teammate: "reviewer"},
 		{UID: "refutation", IssueUID: "other", Handle: "bbbb:222222", Kind: "refute", Author: "worker-b"},
 		{UID: "replacement-one", IssueUID: "other", Handle: "bbbb:333333", Kind: "supersede"},
 		{UID: "replacement-two", IssueUID: "other", Handle: "bbbb:444444", Kind: "supersede"},
 	}}
-	rendered := stripANSI(renderCommentsTab([]CommentEntry{c}, 80, 40, 0, tabState{}))
+	rendered := stripANSI(renderCommentsTab([]tuiclient.CommentEntry{c}, 80, 40, 0, tabState{}))
 	require.Contains(t, rendered, "Open the reply to read its text")
 	for _, label := range []string{"Confirmations 1", "Refutations 1", "Superseding replies 2", "worker-a / reviewer", "Original finding"} {
 		require.Contains(t, rendered, label)
 	}
 	require.NotContains(t, rendered, "Replies 0")
-	dm := detailModel{activeTab: tabComments, detailFocus: focusActivity, comments: []CommentEntry{c}}
+	dm := detailModel{activeTab: tabComments, detailFocus: focusActivity, comments: []tuiclient.CommentEntry{c}}
 	dm, _, _ = dm.handleNavKey(runeKey(']'), newKeymap(), nil)
 	target, ok := dm.jumpTarget()
 	require.True(t, ok)
@@ -159,9 +160,9 @@ func FuzzIncomingRelationCounts(f *testing.F) {
 		}
 		raw, err := json.Marshal(map[string]any{"uid": "original", "body": "Original finding", "backlinks": links, "backlinks_truncated": partial})
 		require.NoError(t, err)
-		var c CommentEntry
+		var c tuiclient.CommentEntry
 		require.NoError(t, json.Unmarshal(raw, &c))
-		rendered := stripANSI(renderCommentsTab([]CommentEntry{c}, 120, 80, 0, tabState{}))
+		rendered := stripANSI(renderCommentsTab([]tuiclient.CommentEntry{c}, 120, 80, 0, tabState{}))
 		for i, n := range counts {
 			if n == 0 {
 				require.NotContains(t, rendered, labels[i]+" 0")
@@ -179,21 +180,21 @@ func FuzzIncomingRelationCounts(f *testing.F) {
 
 func TestIncomingEvidenceChronologyAndConflicts(t *testing.T) {
 	early := time.Date(2026, 10, 8, 10, 30, 0, 0, time.UTC)
-	c := CommentEntry{UID: "original", Handle: "c:aaaaaa", Body: "Original finding", Backlinks: []commentref.Link{
+	c := tuiclient.CommentEntry{UID: "original", Handle: "c:aaaaaa", Body: "Original finding", Backlinks: []commentref.Link{
 		{UID: "late", IssueUID: "other", Handle: "bbbb:222222", Kind: "confirm", Body: "Later reproduction", Author: "worker-b", CreatedAt: early.Add(time.Minute), TargetEdited: true},
 		{UID: "early", IssueUID: "other", Handle: "bbbb:111111", Kind: "confirm", Body: "Earlier reproduction", Author: "worker-a", Teammate: "reviewer", CreatedAt: early},
 		{UID: "refute", IssueUID: "other", Handle: "bbbb:333333", Kind: "refute", Body: "Counterexample", Author: "worker-c", CreatedAt: early.Add(2 * time.Minute)},
 	}}
-	rendered := stripANSI(renderCommentsTab([]CommentEntry{c}, 100, 50, 0, tabState{}))
+	rendered := stripANSI(renderCommentsTab([]tuiclient.CommentEntry{c}, 100, 50, 0, tabState{}))
 	require.Less(t, strings.Index(rendered, "Earlier reproduction"), strings.Index(rendered, "Later reproduction"))
 	require.Contains(t, rendered, "worker-a / reviewer")
 	require.Contains(t, rendered, "Target edited after this reply")
 	require.Contains(t, rendered, "Confirmations 2 | Refutations 1")
-	other := stripANSI(renderCommentsTab([]CommentEntry{c}, 100, 50, 0, tabState{commentLinkCursor: 2}))
+	other := stripANSI(renderCommentsTab([]tuiclient.CommentEntry{c}, 100, 50, 0, tabState{commentLinkCursor: 2}))
 	require.Contains(t, other, "Counterexample")
 	require.Contains(t, other, "Original finding")
 	require.Contains(t, other, "Confirmations 2 | Refutations 1")
-	narrow := stripANSI(renderCommentsTab([]CommentEntry{c}, 28, 80, 0, tabState{}))
+	narrow := stripANSI(renderCommentsTab([]tuiclient.CommentEntry{c}, 28, 80, 0, tabState{}))
 	for line := range strings.SplitSeq(narrow, "\n") {
 		require.LessOrEqual(t, runewidth.StringWidth(line), 28)
 	}
@@ -204,7 +205,7 @@ func TestIncomingEvidenceChronologyAndConflicts(t *testing.T) {
 func TestCommentEvidenceJumpAndReturnRestoresSelection(t *testing.T) {
 	m := newTestModel()
 	m.view = viewDetail
-	m.detail = detailModel{issue: &Issue{UID: "source-issue", ShortID: "aaaa", Status: "open"}, scopePID: 7, activeTab: tabComments, detailFocus: focusActivity, gen: 1, tabCursor: 1, commentLinkCursor: 1, comments: []CommentEntry{
+	m.detail = detailModel{issue: &tuiclient.Issue{UID: "source-issue", ShortID: "aaaa", Status: "open"}, scopePID: 7, activeTab: tabComments, detailFocus: focusActivity, gen: 1, tabCursor: 1, commentLinkCursor: 1, comments: []tuiclient.CommentEntry{
 		{UID: "first"},
 		{UID: "original", Backlinks: []commentref.Link{{UID: "confirmation", IssueUID: "other-issue", ProjectID: 7, Kind: "confirm"}, {UID: "refutation", IssueUID: "other-issue", ProjectID: 7, Kind: "refute"}}},
 	}}
@@ -215,8 +216,8 @@ func TestCommentEvidenceJumpAndReturnRestoresSelection(t *testing.T) {
 	require.Equal(t, "refutation", jump.commentUID)
 	m, _ = updateModel(m, jump)
 	require.Len(t, m.detail.navStack, 1)
-	m, _ = updateModel(m, detailFetchedMsg{gen: m.detail.gen, issue: &Issue{UID: "other-issue", ShortID: "bbbb"}})
-	m, _ = updateModel(m, commentsFetchedMsg{gen: m.detail.gen, comments: []CommentEntry{{UID: "other"}, {UID: "refutation"}}})
+	m, _ = updateModel(m, detailFetchedMsg{gen: m.detail.gen, issue: &tuiclient.Issue{UID: "other-issue", ShortID: "bbbb"}})
+	m, _ = updateModel(m, commentsFetchedMsg{gen: m.detail.gen, comments: []tuiclient.CommentEntry{{UID: "other"}, {UID: "refutation"}}})
 	require.Equal(t, 1, m.detail.tabCursor)
 	require.Equal(t, focusActivity, m.detail.detailFocus)
 	m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEsc})
@@ -231,12 +232,12 @@ func TestCommentNavigationWaitsForBothFetchesAndRevealsTarget(t *testing.T) {
 		t.Run(order, func(t *testing.T) {
 			const generation = 3
 			const targetIndex = 24
-			comments := make([]CommentEntry, targetIndex+1)
+			comments := make([]tuiclient.CommentEntry, targetIndex+1)
 			for i := range comments {
-				comments[i] = CommentEntry{UID: fmt.Sprintf("comment-%02d", i), Author: "worker", Body: "Earlier evidence"}
+				comments[i] = tuiclient.CommentEntry{UID: fmt.Sprintf("comment-%02d", i), Author: "worker", Body: "Earlier evidence"}
 			}
 			comments[targetIndex].UID = "destination-comment"
-			issue := &Issue{
+			issue := &tuiclient.Issue{
 				UID: "destination-issue", ShortID: "bbbb", Title: "Destination",
 				Body: strings.Repeat("Long description line.\n", 20),
 			}

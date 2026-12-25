@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 const undoLimit = 20
@@ -63,11 +64,11 @@ type undoEntry struct {
 	projectUID  string
 	actor       string
 	instanceUID string
-	auth        AuthInfo
-	before      Issue
-	after       Issue
+	auth        tuiclient.AuthInfo
+	before      tuiclient.Issue
+	after       tuiclient.Issue
 	revision    int64
-	link        *LinkEntry
+	link        *tuiclient.LinkEntry
 	// priorParent is the UID of the parent a new parent link replaced.
 	priorParent string
 	label       string
@@ -118,7 +119,7 @@ func (m Model) runUndo(opts undoOptions, wantEntryID uint64) (Model, tea.Cmd) {
 	m.undoInFlight = true
 	connGen := m.connGen
 	return m, func() tea.Msg {
-		ctx, cancel := requestContext(client)
+		ctx, cancel := tuiclient.RequestContext(client)
 		defer cancel()
 		return undoDoneMsg{connGen: connGen, entryID: entry.id, outcome: client.undo(ctx, entry, opts)}
 	}
@@ -222,7 +223,7 @@ func (m Model) undoTarget(entry undoEntry, out undoOutcome) string {
 	return ref
 }
 
-func (m Model) refreshAfterUndo(entry undoEntry, resp *MutationResp) (Model, tea.Cmd) {
+func (m Model) refreshAfterUndo(entry undoEntry, resp *tuiclient.MutationResp) (Model, tea.Cmd) {
 	if m.cache != nil {
 		m.cache.markStale()
 	}
@@ -255,7 +256,7 @@ func (m Model) refreshAfterUndo(entry undoEntry, resp *MutationResp) (Model, tea
 	return m, tea.Batch(cmds...)
 }
 
-func mergeUndoIssue(current, updated *Issue, entry undoEntry) *Issue {
+func mergeUndoIssue(current, updated *tuiclient.Issue, entry undoEntry) *tuiclient.Issue {
 	merged := *current
 	// Fields an earlier change left stale keep their old revision until the
 	// refetch, so a confirmation that names them is refused.
@@ -296,7 +297,7 @@ func (m Model) undoNotice(message string, level toastLevel) (Model, tea.Cmd) {
 
 func (m Model) openUndoCloseForm() Model {
 	entry := m.undoHistory.entries[len(m.undoHistory.entries)-1]
-	m = m.openCloseForm(formTarget{projectID: entry.projectID, issueShortID: entry.uid, origin: "undo"}, entry.after.attachments())
+	m = m.openCloseForm(formTarget{projectID: entry.projectID, issueShortID: entry.uid, origin: "undo"}, entry.after.Attachments())
 	m.undoCloseEntryID = entry.id
 	m.input.title = "undo reopen — complete as done"
 	for i := range m.input.fields {
@@ -308,7 +309,7 @@ func (m Model) openUndoCloseForm() Model {
 	return m
 }
 
-func (m Model) dispatchUndoEvidenceClose(in CloseInput) (Model, tea.Cmd) {
+func (m Model) dispatchUndoEvidenceClose(in tuiclient.CloseInput) (Model, tea.Cmd) {
 	if len(m.undoHistory.entries) == 0 || m.undoHistory.entries[len(m.undoHistory.entries)-1].id != m.undoCloseEntryID {
 		m.input.err = "undo action is no longer available"
 		return m, nil
@@ -326,7 +327,7 @@ func (m Model) dispatchUndoEvidenceClose(in CloseInput) (Model, tea.Cmd) {
 	m.undoInFlight = true
 	connGen, formGen := m.connGen, m.input.formGen
 	return m, func() tea.Msg {
-		ctx, cancel := requestContext(client)
+		ctx, cancel := tuiclient.RequestContext(client)
 		defer cancel()
 		return undoDoneMsg{connGen: connGen, entryID: entry.id, formGen: formGen,
 			outcome: client.undo(ctx, entry, undoOptions{evidenceRequired: true, evidence: &in})}
@@ -377,7 +378,7 @@ func (m *Model) rebasePeerUndoRevision(entry undoEntry, delta int64) {
 	}
 }
 
-func (m *Model) rebaseUndoRevisions(entry undoEntry, resp *MutationResp) {
+func (m *Model) rebaseUndoRevisions(entry undoEntry, resp *tuiclient.MutationResp) {
 	if resp == nil || resp.Issue == nil {
 		return
 	}

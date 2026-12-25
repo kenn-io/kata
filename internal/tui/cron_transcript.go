@@ -36,7 +36,7 @@ type cronTranscriptOpenedMsg struct{ err error }
 // link until its reply lands.
 func (m Model) cronSyncTranscript() (Model, tea.Cmd) {
 	n := len(m.cron.stack)
-	if n == 0 || m.cron.stack[n-1].ref.kind != cronRuns || m.cron.data == nil || !m.cron.data.project.agentsView {
+	if n == 0 || m.cron.stack[n-1].ref.kind != cronRuns || m.cron.data == nil || !m.cron.data.project.AgentsView {
 		return m, nil
 	}
 	run, ok := m.cronShownRun(m.cron.stack[n-1].ref.uid)
@@ -109,7 +109,7 @@ func (m Model) cronIssueCloseChanged(issueUID string) Model {
 // The session closed the issue; it is not evidence of what the run did.
 func cronTranscriptSection(d *cronDoc, m Model, issueUID, issueLabel string) {
 	n := len(m.cron.stack)
-	if n == 0 || m.cron.data == nil || !m.cron.data.project.agentsView {
+	if n == 0 || m.cron.data == nil || !m.cron.data.project.AgentsView {
 		return
 	}
 	t := m.cron.stack[n-1].transcript

@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/helplayout"
 	"go.kenn.io/kit/tui/splitlayout"
 )
@@ -35,7 +36,7 @@ func newDeleteHarness(t *testing.T, view viewID) *deleteHarness {
 	project, err := env.DB.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
 	h := &deleteHarness{t: t, env: env, project: project,
-		client: newConnectedUndoClient(t, NewClient(env.URL, env.HTTP))}
+		client: newConnectedUndoClient(t, tuiclient.NewClient(env.URL, env.HTTP))}
 	for _, title := range []string{"First", "Second", "Third"} {
 		issue, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{
 			ProjectID: project.ID, Title: title, Author: "alice",
@@ -44,7 +45,7 @@ func newDeleteHarness(t *testing.T, view viewID) *deleteHarness {
 		require.NoError(t, err)
 		h.issues = append(h.issues, issue)
 	}
-	rows, err := h.client.ListIssues(ctx, project.ID, ListFilter{})
+	rows, err := h.client.ListIssues(ctx, project.ID, tuiclient.ListFilter{})
 	require.NoError(t, err)
 	h.m = initialModel(Options{})
 	h.m.api = h.client
@@ -124,7 +125,7 @@ func (h *deleteHarness) openInbox() {
 func (h *deleteHarness) openAttentionDetail(uid string) {
 	h.t.Helper()
 	h.m = h.drain(h.key(runeKey('T')))
-	h.m.attention.cursor = slices.IndexFunc(h.m.attention.rows, func(row attentionRequest) bool { return row.issue.UID == uid })
+	h.m.attention.cursor = slices.IndexFunc(h.m.attention.rows, func(row tuiclient.AttentionRequest) bool { return row.Issue.UID == uid })
 	require.NotEqual(h.t, -1, h.m.attention.cursor)
 	h.m = h.drain(h.enter())
 }
@@ -132,7 +133,7 @@ func (h *deleteHarness) openAttentionDetail(uid string) {
 // focusChild opens parent with child linked under it and focuses the children.
 func (h *deleteHarness) focusChild(parent, child db.Issue) {
 	h.t.Helper()
-	_, err := h.client.KataAPI.AddLink(h.t.Context(), h.project.ID, child.UID, LinkBody{Type: "parent", ToRef: parent.UID}, "alice")
+	_, err := h.client.KataAPI.AddLink(h.t.Context(), h.project.ID, child.UID, tuiclient.LinkBody{Type: "parent", ToRef: parent.UID}, "alice")
 	require.NoError(h.t, err)
 	h.selectIssue(parent.UID)
 	h.m = h.drain(h.m.detail.refetch(h.m.api))
@@ -195,7 +196,7 @@ func TestDeletePreservesIndependentSplitDetail(t *testing.T) {
 			h := newDeleteHarness(t, viewList)
 			rows := h.m.list.visibleRows()
 			parent, child := rows[0].issue, rows[2].issue
-			_, err := h.client.KataAPI.AddLink(t.Context(), h.project.ID, child.UID, LinkBody{Type: "parent", ToRef: parent.UID}, "alice")
+			_, err := h.client.KataAPI.AddLink(t.Context(), h.project.ID, child.UID, tuiclient.LinkBody{Type: "parent", ToRef: parent.UID}, "alice")
 			require.NoError(t, err)
 
 			h.selectIssue(parent.UID)
@@ -321,7 +322,7 @@ func TestDeleteReachesEverySavedView(t *testing.T) {
 			if context == "Attention detail" || context == "Attention Back" {
 				h.m = h.drain(h.key(runeKey('u')))
 				assert.False(t, h.isDeleted(target.UID))
-				assert.True(t, slices.ContainsFunc(h.m.attention.rows, func(row attentionRequest) bool { return row.issue.UID == target.UID }), "undo reloads Attention")
+				assert.True(t, slices.ContainsFunc(h.m.attention.rows, func(row tuiclient.AttentionRequest) bool { return row.Issue.UID == target.UID }), "undo reloads Attention")
 			}
 			if context == "Attention Back" {
 				h.m = h.drain(h.key(tea.KeyPressMsg{Code: tea.KeyEscape}))
@@ -339,7 +340,7 @@ func TestDeleteInvalidatesSavedRelations(t *testing.T) {
 			t.Setenv("KATA_INBOX_USER", "alice")
 			h := newDeleteHarness(t, viewDetail)
 			parent, child := h.issues[0], h.issues[1]
-			_, err := h.client.KataAPI.AddLink(t.Context(), h.project.ID, parent.UID, LinkBody{Type: "related", ToRef: child.UID}, "alice")
+			_, err := h.client.KataAPI.AddLink(t.Context(), h.project.ID, parent.UID, tuiclient.LinkBody{Type: "related", ToRef: child.UID}, "alice")
 			require.NoError(t, err)
 			h.focusChild(parent, child)
 			require.NotEmpty(t, h.m.detail.links)
@@ -413,7 +414,7 @@ func assertNoDeletedView(t *testing.T, m Model, uid string) {
 	}
 	checkDetail(m.detail)
 	for _, row := range m.attention.rows {
-		assert.NotEqual(t, uid, row.issue.UID)
+		assert.NotEqual(t, uid, row.Issue.UID)
 	}
 	if m.inboxReturn != nil {
 		checkDetail(m.inboxReturn.detail)
@@ -441,7 +442,7 @@ func TestDeleteFormShowsConfirmationOnceAtEveryHeight(t *testing.T) {
 		{"long qualified id at 80x12", strings.Repeat("example-project-", 15) + "#abc4", 80, 12, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			form := newDeleteForm(formTarget{}, Issue{Title: "Duplicate issue"}, tc.qualified)
+			form := newDeleteForm(formTarget{}, tuiclient.Issue{Title: "Duplicate issue"}, tc.qualified)
 			if tc.typed {
 				form.field(fieldConfirm).setValue("DELETE " + tc.qualified)
 			}
@@ -542,7 +543,7 @@ func TestUndoOfADelete(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newDeleteHarness(t, viewList)
 			target := h.issues[0]
-			_, err := NewClient(h.env.URL, h.env.HTTP).AddLabel(t.Context(), h.project.ID, target.UID, "urgent", "alice")
+			_, err := tuiclient.NewClient(h.env.URL, h.env.HTTP).AddLabel(t.Context(), h.project.ID, target.UID, "urgent", "alice")
 			require.NoError(t, err)
 			detail, err := h.client.GetIssueDetail(t.Context(), h.project.ID, target.UID)
 			require.NoError(t, err)
@@ -573,7 +574,7 @@ func TestUndoOfADelete(t *testing.T) {
 				assert.Equal(t, "undid delete on "+h.qualified(target), h.m.toast.text)
 			}
 			h.m = h.drain(refresh)
-			assert.Equal(t, []LabelCount{{Label: "urgent", Count: 1}}, h.m.projectLabels.byProject[h.project.ID].labels, "undo refreshes the restored issue's project labels")
+			assert.Equal(t, []tuiclient.LabelCount{{Label: "urgent", Count: 1}}, h.m.projectLabels.byProject[h.project.ID].labels, "undo refreshes the restored issue's project labels")
 		})
 	}
 }
@@ -665,7 +666,7 @@ func TestDeleteFromSplitListReplacesRetainedDetail(t *testing.T) {
 	h.m, _ = updateModel(h.m, tea.WindowSizeMsg{Width: 180, Height: 40})
 	require.Equal(t, splitlayout.Split, h.m.layout)
 	h.m.focus = focusList
-	back := h.m.list.issues[slices.IndexFunc(h.m.list.issues, func(issue Issue) bool { return issue.UID == h.issues[2].UID })]
+	back := h.m.list.issues[slices.IndexFunc(h.m.list.issues, func(issue tuiclient.Issue) bool { return issue.UID == h.issues[2].UID })]
 	h.m.detail.navStack = []detailModel{{scopePID: h.project.ID, issue: &back}}
 	h.selectIssue(child.UID)
 	late := runCmdTree(h.m.detail.refetch(h.m.api))

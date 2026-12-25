@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // defaultTestPrompt builds the inputLabelPrompt panel state shared by
@@ -19,7 +21,7 @@ func defaultTestPrompt() inputState {
 func TestSuggestMenu_RendersEntries(t *testing.T) {
 	defer snapshotInit(t)()
 	s := defaultTestPrompt()
-	suggestions := []LabelCount{
+	suggestions := []tuiclient.LabelCount{
 		{Label: "bug", Count: 5},
 		{Label: "design", Count: 3},
 	}
@@ -71,9 +73,9 @@ func TestSuggestMenu_Scrolls_HighlightStaysVisible(t *testing.T) {
 	defer snapshotInit(t)()
 	s := defaultTestPrompt()
 	s.suggestHighlight = 9 // out past the menu's row budget
-	suggestions := make([]LabelCount, 12)
+	suggestions := make([]tuiclient.LabelCount, 12)
 	for i := range suggestions {
-		suggestions[i] = LabelCount{
+		suggestions[i] = tuiclient.LabelCount{
 			Label: "lbl-" + ptrFormat(int64(i+1)),
 			Count: int64(12 - i),
 		}
@@ -90,7 +92,7 @@ func TestSuggestMenu_Scrolls_HighlightStaysVisible(t *testing.T) {
 // TestFilterSuggestions_PrefixCaseInsensitive: prefix filter matches
 // case-insensitively and ignores leading whitespace in the prefix.
 func TestFilterSuggestions_PrefixCaseInsensitive(t *testing.T) {
-	all := []LabelCount{
+	all := []tuiclient.LabelCount{
 		{Label: "Bug", Count: 5},
 		{Label: "design", Count: 3},
 		{Label: "BugFix", Count: 2},
@@ -104,7 +106,7 @@ func TestFilterSuggestions_PrefixCaseInsensitive(t *testing.T) {
 // TestFilterSuggestions_SortsByCountThenLabel: count desc primary,
 // label asc secondary. Ties on count fall to alphabetical.
 func TestFilterSuggestions_SortsByCountThenLabel(t *testing.T) {
-	all := []LabelCount{
+	all := []tuiclient.LabelCount{
 		{Label: "z", Count: 1},
 		{Label: "a", Count: 5},
 		{Label: "m", Count: 5},
@@ -159,7 +161,7 @@ func TestSuggestMenu_InfoLineAndFooterStayAtBottom_WhenMenuOpen(t *testing.T) {
 	m := snapLabelPromptModel()
 	m.projectLabels.byProject[7] = labelCacheEntry{
 		pid: 7, gen: 1,
-		labels: []LabelCount{
+		labels: []tuiclient.LabelCount{
 			{Label: "alpha", Count: 5},
 			{Label: "beta", Count: 4},
 			{Label: "gamma", Count: 3},
@@ -229,9 +231,9 @@ func TestSuggestMenuHeight_CountsBordersAndBody(t *testing.T) {
 		t.Fatalf("empty-cache height = %d, want 3", got)
 	}
 	// 4 entries: 4 body rows + 2 borders = 6.
-	suggestions := make([]LabelCount, 4)
+	suggestions := make([]tuiclient.LabelCount, 4)
 	for i := range suggestions {
-		suggestions[i] = LabelCount{Label: "x" + ptrFormat(int64(i)), Count: 1}
+		suggestions[i] = tuiclient.LabelCount{Label: "x" + ptrFormat(int64(i)), Count: 1}
 	}
 	if got := suggestMenuHeight(s, suggestions, labelCacheEntry{}); got != 6 {
 		t.Fatalf("4-entry height = %d, want 6", got)

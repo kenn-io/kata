@@ -8,6 +8,7 @@ import (
 	"time"
 
 	kataapi "go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -16,7 +17,7 @@ import (
 func cronStatsField(d *cronDoc, h *cronJobHistory) {
 	label, value := "30d", "loading…"
 	if h != nil {
-		_, tooOld := errors.AsType[apiVersionError](h.statsErr)
+		_, tooOld := errors.AsType[tuiclient.APIVersionError](h.statsErr)
 		switch {
 		case h.statsBody != nil:
 			label, value = cronStatsText(*h.statsBody)
