@@ -14,7 +14,7 @@ import (
 // must never transfer provider write authority to a different local issue.
 func checkIssueStatusMappingStorage(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
-	fixture, err := createIssueFixture(ctx, store, "example-project", "Mapped task", "worker", nil)
+	fixture, err := CreateIssueFixture(ctx, store, "example-project", "Mapped task", "worker", nil)
 	if err != nil {
 		return err
 	}

@@ -15,23 +15,24 @@ import (
 	"go.kenn.io/kata/internal/uid"
 )
 
-func createIssueFixture(
+// CreateIssueFixture creates a project with one issue.
+func CreateIssueFixture(
 	ctx context.Context,
 	store db.Storage,
 	projectName string,
 	title string,
 	author string,
 	owner *string,
-) (issueFixture, error) {
+) (IssueFixture, error) {
 	project, err := store.CreateProject(ctx, projectName)
 	if err != nil {
-		return issueFixture{}, fmt.Errorf("create fixture project: %w", err)
+		return IssueFixture{}, fmt.Errorf("create fixture project: %w", err)
 	}
 	issue, err := createFixtureIssue(ctx, store, project.ID, title, author, owner)
 	if err != nil {
-		return issueFixture{}, err
+		return IssueFixture{}, err
 	}
-	return issueFixture{Project: project, Issue: issue}, nil
+	return IssueFixture{Project: project, Issue: issue}, nil
 }
 
 func createFixtureIssue(
@@ -204,7 +205,7 @@ func checkComments(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
 	originalOwner := "original-author"
-	primary, err := createIssueFixture(
+	primary, err := CreateIssueFixture(
 		ctx, store, "comment-project", "comment behavior", "original-author", &originalOwner,
 	)
 	if err != nil {
@@ -326,7 +327,7 @@ func checkComments(t *testing.T, store db.Storage) error {
 	})
 	assert.ErrorIs(t, err, db.ErrNotFound)
 
-	other, err := createIssueFixture(ctx, store, "other-comment-project", "scoped comment", "original-author", nil)
+	other, err := CreateIssueFixture(ctx, store, "other-comment-project", "scoped comment", "original-author", nil)
 	if err != nil {
 		return err
 	}
@@ -414,7 +415,7 @@ func checkComments(t *testing.T, store db.Storage) error {
 func checkLabels(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
-	fixture, err := createIssueFixture(ctx, store, "label-project", "first labeled issue", "label-author", nil)
+	fixture, err := CreateIssueFixture(ctx, store, "label-project", "first labeled issue", "label-author", nil)
 	if err != nil {
 		return err
 	}
@@ -500,7 +501,7 @@ func checkLabels(t *testing.T, store db.Storage) error {
 	}
 	assert.Equal(t, []db.LabelCount{{Label: "bug", Count: 2}, {Label: "priority:high", Count: 1}}, counts)
 
-	other, err := createIssueFixture(ctx, store, "outside-label-project", "outside issue", "label-author", nil)
+	other, err := CreateIssueFixture(ctx, store, "outside-label-project", "outside issue", "label-author", nil)
 	if err != nil {
 		return err
 	}
@@ -697,7 +698,7 @@ func checkChangeLabels(t *testing.T, store db.Storage) error {
 func checkLinksAndRelationshipProjections(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
-	primary, err := createIssueFixture(ctx, store, "relationship-project", "open child", "link-author", nil)
+	primary, err := CreateIssueFixture(ctx, store, "relationship-project", "open child", "link-author", nil)
 	if err != nil {
 		return err
 	}
@@ -722,7 +723,7 @@ func checkLinksAndRelationshipProjections(t *testing.T, store db.Storage) error 
 		return err
 	}
 
-	other, err := createIssueFixture(ctx, store, "peer-relationship-project", "cross-project parent", "link-author", nil)
+	other, err := CreateIssueFixture(ctx, store, "peer-relationship-project", "cross-project parent", "link-author", nil)
 	if err != nil {
 		return err
 	}
@@ -980,7 +981,7 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	t.Helper()
 	ctx := t.Context()
 	alice := "alice"
-	primary, err := createIssueFixture(
+	primary, err := CreateIssueFixture(
 		ctx, store, "discovery-project", "login crash", "discovery-author", &alice,
 	)
 	if err != nil {
@@ -1041,7 +1042,7 @@ func checkReadyQueuesAndDiscovery(t *testing.T, store db.Storage) error {
 	if err != nil {
 		return fmt.Errorf("delete discovery issue: %w", err)
 	}
-	other, err := createIssueFixture(ctx, store, "other-discovery-project", "login elsewhere", "discovery-author", nil)
+	other, err := CreateIssueFixture(ctx, store, "other-discovery-project", "login elsewhere", "discovery-author", nil)
 	if err != nil {
 		return err
 	}
