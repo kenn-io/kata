@@ -111,7 +111,7 @@ func commentNotificationHook() db.CommentMetadataHook {
 				in.PriorLinkers = append(in.PriorLinkers, linker.identity)
 			}
 			for key, raw := range in.Current {
-				if !strings.HasPrefix(key, notification.KeyPrefix) {
+				if !strings.HasPrefix(key, notification.KeyPrefix) || strings.HasSuffix(key, notification.AnswerKey("")) {
 					continue
 				}
 				var value notification.Value

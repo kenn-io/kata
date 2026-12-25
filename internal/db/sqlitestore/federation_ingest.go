@@ -555,6 +555,11 @@ func (d *Store) ingestFederationEventsOnce(
 	// A chunk whose snapshots were all skipped still advances the adoption.
 	// The retry of a consumed baseline has nothing left to advance.
 	if result.Accepted > 0 || (repeatedSkipped > 0 && !adoptionSnapshotAuthorState.duplicateOnly) {
+		if adoptionSnapshotAuthorState.allowAuthorPreservation || adoptionSnapshotAuthorState.overrideSnapshotAuthors {
+			if err := db.ApplyAdoptionMappings(ctx, tx, p.ProjectID, p.Events); err != nil {
+				return db.FederationIngestResult{}, err
+			}
+		}
 		if !adoptionSnapshotAuthorState.shouldDeferMarker {
 			if err := consumeFederationAdoptionSnapshotAuthorMarker(ctx, tx,
 				p.ProjectID, p.FederationEnrollmentID, p.SpokeInstanceUID); err != nil {
