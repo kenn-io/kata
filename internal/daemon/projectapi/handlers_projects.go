@@ -851,7 +851,7 @@ func resolveByAliasInput(ctx context.Context, store db.Storage, in *api.AliasInp
 	}
 	project, err := store.ProjectByName(ctx, name)
 	if errors.Is(err, db.ErrNotFound) {
-		return nil, namedProjectNotInitialized(ctx, store, "project "+name+" is not registered", name, fmt.Sprintf(`run "kata init" with --project set to %q`, name))
+		return nil, namedProjectNotInitialized(ctx, store, "project "+name+" is not registered", name, initWithProjectHint(name))
 	}
 	if err != nil {
 		return nil, httpd.InternalAPIError(err)
@@ -917,6 +917,11 @@ func gitNameCandidates(info config.AliasInfo) []string {
 	return candidates
 }
 
+// initWithProjectHint tells the caller to run init with name.
+func initWithProjectHint(name string) string {
+	return fmt.Sprintf(`run "kata init" with --project set to %q`, name)
+}
+
 // derivedInitName is the name init uses for an unattached alias when the
 // caller named none: the first valid candidate no project holds, or whose
 // live project has no alias yet. A candidate a rename or merge released is an
@@ -927,9 +932,7 @@ func derivedInitName(ctx context.Context, store db.Storage, info config.AliasInf
 	available := func(name string) (bool, error) {
 		project, err := store.ProjectByNameIncludingArchived(ctx, name)
 		if errors.Is(err, db.ErrNotFound) {
-			return true, releasedNameError(ctx, store, name, func(current string) string {
-				return fmt.Sprintf(`run "kata init" with --project set to %q`, current)
-			})
+			return true, releasedNameError(ctx, store, name, initWithProjectHint)
 		}
 		if err != nil {
 			return false, httpd.InternalAPIError(err)
