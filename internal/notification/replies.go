@@ -145,6 +145,11 @@ func linkSlotWritable(slots map[string]jsontext.Value, key string) bool {
 	if _, automatic := ParseAutomatic(key, raw); automatic {
 		return true
 	}
-	var pending Value
-	return json.Unmarshal(raw, &pending) == nil && pending.Kind != ""
+	return IsReplyNotice(raw)
+}
+
+// IsReplyNotice reports whether a slot value is a reply notice.
+func IsReplyNotice(raw jsontext.Value) bool {
+	var value Value
+	return json.Unmarshal(raw, &value) == nil && value.Kind != ""
 }

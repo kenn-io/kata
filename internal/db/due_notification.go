@@ -220,8 +220,10 @@ func PlanDueNotification(
 }
 
 // A person's clear survives a later system withdrawal in merged history.
-// Otherwise the system can withdraw or replace an unread request, and a reply
-// or request written over it leaves it unread: only a clear acknowledges it.
+// Otherwise the system can withdraw or replace an unread request. A reply notice
+// written into the slot leaves it unread, even when a synced copy that hadn't
+// received the reminder records an empty old value. Any other non-system change
+// of the reminder acknowledges it.
 func dueNotificationDelivered(history []Event, key string, desired jsontext.Value) bool {
 	delivered := false
 	for _, event := range history {
@@ -249,9 +251,10 @@ func dueNotificationDelivered(history []Event, key string, desired jsontext.Valu
 			}
 			if equalNotificationValue(change.To, desired) {
 				delivered = true
+			} else if notification.IsReplyNotice(change.To) {
+				delivered = false
 			} else if equalNotificationValue(change.From, desired) {
-				cleared := len(change.To) == 0 || string(change.To) == "null"
-				if cleared && event.Actor != SystemActor {
+				if event.Actor != SystemActor {
 					return true
 				}
 				delivered = false
