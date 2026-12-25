@@ -30,14 +30,13 @@ describe('IssueLinks', () => {
       title: 'Shared task',
       status: 'open',
     }
-    renderLinks({
-      onEditIssue,
-      searchReferences: vi.fn(async () => (query === 'Shared' ? [result] : [])),
-    })
+    const searchReferences = vi.fn(async () => (query === 'Shared' ? [result] : []))
+    renderLinks({ onEditIssue, searchReferences })
     await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     await fireEvent.click(screen.getByRole('button', { name: 'Search tasks: Find task' }))
     await fireEvent.input(screen.getByPlaceholderText('Search tasks'), { target: { value: query } })
     await fireEvent.mouseDown(await screen.findByRole('option', { name: option }))
+    expect(searchReferences).toHaveBeenCalledWith(query, 'project-a')
     await waitFor(() =>
       expect(onEditIssue).toHaveBeenCalledWith('issue-selected', {
         links_delta: { add_related: [ref] },

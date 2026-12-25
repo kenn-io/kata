@@ -269,7 +269,7 @@ describe('Comments', () => {
     await fireEvent.keyDown(composer, { key: 'Enter' })
 
     await waitFor(() => expect(composer.value).toBe('see #example-project#shared-1 '))
-    expect(searchReferences).toHaveBeenCalledWith('shared')
+    expect(searchReferences).toHaveBeenCalledWith('shared', issue().issue.project_uid)
   })
 
   it('renders accepted comments newest first', async () => {

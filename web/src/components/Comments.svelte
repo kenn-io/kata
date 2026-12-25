@@ -49,7 +49,7 @@
         ) => void)
       | undefined
     issue: KataTaskDetail
-    searchReferences: (query: string) => Promise<Reference[]>
+    searchReferences: (query: string, projectUID?: string) => Promise<Reference[]>
     actionsDisabled?: boolean | undefined
     draftResetGeneration?: number | undefined
     draftFenceGeneration?: number | undefined
@@ -318,7 +318,7 @@
   }
 
   async function searchTaskReferences(query: string): Promise<MentionOption[]> {
-    const references = await searchReferences(query)
+    const references = await searchReferences(query, issue.issue.project_uid)
     const counts = new Map<string, number>()
     for (const task of references) counts.set(task.short_id, (counts.get(task.short_id) ?? 0) + 1)
     return references.map((task) => ({
