@@ -327,10 +327,7 @@ type MutationResp struct {
 	NewShortID string  `json:"new_short_id,omitempty"`
 	// Revision is the issue revision the daemon reported in its ETag.
 	Revision int64 `json:"-"`
-	// MutualBlocker names the issue that an added blocker was already blocked
-	// by, so neither can become ready.
-	MutualBlocker string `json:"-"`
-	undo          *undoAttempt
+	undo     *undoAttempt
 }
 
 // MoveInput is one move request. A DryRun validates and previews without

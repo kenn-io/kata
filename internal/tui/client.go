@@ -724,79 +724,47 @@ func (c *Client) AddLink(ctx context.Context, projectID int64, ref string, body 
 	return &resp, nil
 }
 
-// addBlocker records blocker as blocking ref. POST /links points away from the
-// URL issue, so the link is posted on the blocker. Both issues are read first:
-// nothing is read after the write, so a lost connection cannot lose the undo.
+// addBlocker records blocker as blocking ref. POST /links only points away
+// from the URL issue, so this edits the issue's blocked_by links and reads back
+// the created link, which undo removes by id.
 func (c *Client) addBlocker(ctx context.Context, projectID int64, ref, blocker, actor string) (*MutationResp, error) {
-	open, err := c.showIssue(ctx, projectID, ref)
-	if err != nil {
-		return nil, &mutationPreflightError{err}
-	}
-	from, err := c.showLinkTarget(ctx, projectID, blocker)
-	if err != nil {
-		return nil, &mutationPreflightError{err}
-	}
-	resp, err := c.AddLink(ctx, from.Issue.ProjectID, from.Issue.UID,
-		LinkBody{Type: "blocks", ToRef: open.Issue.UID}, actor)
+	apiClient, err := c.generatedClient()
 	if err != nil {
 		return nil, err
 	}
-	// The reply describes the blocker, but the caller asked about ref. A new
-	// link raises the revision of both its issues by one.
-	issue := open.Issue
-	if resp.Changed {
-		issue.Revision++
+	wire, callErr := apiClient.EditIssueWithResponse(ctx, &generated.EditIssueRequestOptions{
+		PathParams: &generated.EditIssuePath{ProjectID: fmt.Sprint(projectID), Ref: ref},
+		Body: &generated.EditIssueBody{Actor: &actor,
+			LinksDelta: &generated.LinksDelta{AddBlockedBy: []string{blocker}}},
+	})
+	if wire == nil {
+		return nil, callErr
 	}
-	resp.Issue = &issue
-	reverse := &LinkEntry{Type: "blocks", From: LinkPeer{UID: issue.UID}, To: LinkPeer{UID: from.Issue.UID}}
-	if issue.Status == "open" && from.Issue.Status == "open" && slices.ContainsFunc(from.Links,
-		func(link LinkEntry) bool { return sameLinkEndpoints(&link, reverse) }) {
-		resp.MutualBlocker = from.Issue.QualifiedID
-		if from.Issue.ProjectID == issue.ProjectID {
-			resp.MutualBlocker = "#" + from.Issue.ShortID
+	var edited struct {
+		MutationResp
+		Changes struct {
+			BlockedByAdded []LinkPeer `json:"blocked_by_added"`
+		} `json:"changes"`
+	}
+	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &edited); err != nil {
+		return nil, err
+	}
+	resp, added := &edited.MutationResp, edited.Changes.BlockedByAdded
+	if resp.Issue == nil || len(added) != 1 {
+		return resp, nil
+	}
+	// The link is already written, so a failed read is not a failed add: the
+	// response then names no link and undo reports that it cannot remove it.
+	links, err := c.ListLinks(ctx, projectID, ref)
+	if err != nil {
+		return resp, nil
+	}
+	for _, link := range links {
+		if link.Type == "blocks" && link.From.UID == added[0].UID && link.To.UID == resp.Issue.UID {
+			resp.Link = &link
 		}
 	}
 	return resp, nil
-}
-
-// showLinkTarget reads the issue a typed link ref names, resolving it as the
-// daemon resolves a link target: a bare short ID means projectID, a
-// "project#short_id" the named project, and a ULID any project.
-func (c *Client) showLinkTarget(ctx context.Context, projectID int64, ref string) (*showIssueBody, error) {
-	parsed, err := shortid.Parse(ref)
-	if err != nil {
-		// Not a ref: the daemon's refusal names what was typed.
-		return c.showIssue(ctx, projectID, ref)
-	}
-	if parsed.ULID != "" {
-		apiClient, err := c.generatedClient()
-		if err != nil {
-			return nil, err
-		}
-		wire, callErr := apiClient.ShowIssueByUIDWithResponse(ctx, &generated.ShowIssueByUIDRequestOptions{
-			PathParams: &generated.ShowIssueByUIDPath{UID: parsed.ULID}})
-		if wire == nil {
-			return nil, callErr
-		}
-		var resp showIssueBody
-		if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &resp); err != nil {
-			return nil, err
-		}
-		return &resp, nil
-	}
-	if parsed.Project != "" {
-		projects, err := c.ListProjects(ctx)
-		if err != nil {
-			return nil, err
-		}
-		// An unknown name falls through, and the daemon refuses the ref.
-		for _, project := range projects {
-			if project.Name == parsed.Project {
-				return c.showIssue(ctx, project.ID, parsed.ShortID)
-			}
-		}
-	}
-	return c.showIssue(ctx, projectID, ref)
 }
 
 // RemoveLink deletes a link by id. actor rides the query string per the
