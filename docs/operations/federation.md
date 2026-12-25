@@ -2170,10 +2170,25 @@ with the hub selector.
 
 Adoption preserves the current state of your local issues, including closed and
 soft-deleted issues, comments, labels, metadata, priority, owner, and links. It
-does not preserve the old local event history. Instead, Kata removes those
-pre-adoption local events, queues fresh snapshots for the hub with each issue's
-links embedded in the snapshot payloads, and reports how many snapshots it
-queued.
+also keeps each issue's closing records: the message, evidence, who closed it,
+and when. They stay on the spoke, including after it leaves and rejoins, and the
+hub receives them when the project syncs. If someone later purges an issue on the
+hub, the resulting [reset](#purge-and-reset) deletes the project's closing
+records from the spoke, including those of other issues. Servers connected to
+that hub as relays do not receive the restored old closing records live.
+
+Kata removes the rest of the old local event history, queues fresh snapshots for
+the hub with each issue's links embedded in the snapshot payloads, and reports
+how many snapshots it queued.
+
+If the project has closing records and the hub is too old to store them, Kata
+refuses the join before anything changes. Upgrade the hub, then join again.
+
+Before you join, upgrade Kata for teammates already on the hub project.
+Otherwise, their `issue.closed` hooks fire once for each of your old closes.
+
+`kata projects rewrite-author` does not rewrite who closed an issue, so the
+original names in closing records reach the hub.
 
 If the project has synced issues, upgrade the hub and join it directly, not through a relay.
 See [GitHub sync](github-sync.md) for the steps.
@@ -2205,7 +2220,7 @@ comments so they do not delay unrelated writes by rewriting the same rows.
 > in-place history merge. If you need the old local event timeline for audit or
 > rollback context, run `kata --project <project> export --output <path>.jsonl`
 > before `kata federation join --adopt-existing`. kata does not currently keep
-> a separate in-product archive of pre-adoption events.
+> a separate in-product archive of the events it removes.
 
 After adoption, the issues become ordinary federated spoke issues. You can keep
 editing them locally, and acquire a hub lease only when you want exclusive
