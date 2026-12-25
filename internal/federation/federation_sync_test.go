@@ -527,6 +527,65 @@ func TestSyncFederationOnceHandlesResetRequired(t *testing.T) {
 	assert.Equal(t, int64(91), binding.ReplayHorizonEventID)
 }
 
+func TestPullDoesNotResetProjectAfterLeaseLoss(t *testing.T) {
+	ctx := t.Context()
+	spoke := testenv.New(t)
+	project, err := spoke.DB.CreateProject(ctx, "hub")
+	require.NoError(t, err)
+	binding, err := spoke.DB.UpsertFederationBinding(ctx, db.FederationBinding{
+		ProjectID:            project.ID,
+		Role:                 db.FederationRoleSpoke,
+		HubURL:               "http://127.0.0.1:1",
+		HubProjectID:         42,
+		HubProjectUID:        project.UID,
+		ReplayHorizonEventID: 50,
+		PullCursorEventID:    49,
+		Enabled:              true,
+	})
+	require.NoError(t, err)
+
+	var leaseLost atomic.Bool
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/projects/42/federation/events":
+			assert.NoError(t, json.NewEncoder(w).Encode(api.PollEventsBody{
+				ResetRequired: true,
+				ResetAfterID:  90,
+				Events:        []api.EventEnvelope{},
+				NextAfterID:   90,
+			}))
+		case "/api/v1/projects/42/federation/metadata":
+			leaseLost.Store(true)
+			assert.NoError(t, json.NewEncoder(w).Encode(api.ProjectFederationBody{
+				ProjectID:              42,
+				ProjectUID:             project.UID,
+				ProjectName:            project.Name,
+				ReplayHorizonEventID:   91,
+				BaselineThroughEventID: 91,
+			}))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(hub.Close)
+
+	_, _, err = syncFederationOnceWithFence(ctx, spoke.DB, binding, config.FederationCredential{
+		HubURL:       hub.URL,
+		HubProjectID: 42,
+	}, false, clientOptsWithDefault(clientpkg.Opts{}), nil, func(context.Context) error {
+		if leaseLost.Load() {
+			return errTestFederationLeaseLost
+		}
+		return nil
+	})
+
+	require.ErrorIs(t, err, errTestFederationLeaseLost)
+	binding, err = spoke.DB.FederationBindingByProject(ctx, project.ID)
+	require.NoError(t, err)
+	assert.Equal(t, int64(49), binding.PullCursorEventID, "a former leader must leave the reset to its successor")
+	assert.Equal(t, int64(50), binding.ReplayHorizonEventID)
+}
+
 func TestSyncFederationOnceErrorsWhenResetStillRequiredAfterRefresh(t *testing.T) {
 	ctx := t.Context()
 	spoke := testenv.New(t)

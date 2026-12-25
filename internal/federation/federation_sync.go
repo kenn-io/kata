@@ -960,6 +960,9 @@ func pullDirectSpoke(
 		if err != nil {
 			return recordPullError(err)
 		}
+		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+			return err
+		}
 		cursor := max(meta.ReplayHorizonEventID-1, 0)
 		var resetErr error
 		if binding.PushEnabled {
@@ -3288,6 +3291,11 @@ func (r *Runner) runAsFederationLeader(ctx context.Context, validateLease func(c
 	return errors.Join(runErr, <-monitorDone)
 }
 
+// federationRunnerLeaseCheckInterval bounds how long a leader that lost its
+// lease can wait on a hub. Writes that follow a hub answer check the lease
+// themselves, so a check this rare delays only the next leader's first pass.
+const federationRunnerLeaseCheckInterval = time.Second
+
 func monitorFederationRunnerLease(
 	ctx context.Context,
 	cancel context.CancelCauseFunc,
@@ -3295,7 +3303,7 @@ func monitorFederationRunnerLease(
 	afterCheck func(context.Context),
 ) error {
 	defer startSyncRetryCopier(ctx, afterCheck)()
-	ticker := time.NewTicker(100 * time.Millisecond)
+	ticker := time.NewTicker(federationRunnerLeaseCheckInterval)
 	defer ticker.Stop()
 	for {
 		select {

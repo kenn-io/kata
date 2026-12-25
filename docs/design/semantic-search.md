@@ -369,7 +369,7 @@ them from issues and, when enabled, comments.
 Every PostgreSQL reconciler polls for a database/schema-scoped advisory lease
 on a dedicated connection before touching this derived state and holds it for
 the reconciler lifetime. Additional daemon replicas remain idle as standbys and
-take over promptly when the connection closes. Every derived-state mutation
+take over within about a second when the connection closes. Every derived-state mutation
 runs on that same dedicated connection, so loss of the PostgreSQL session both
 releases leadership and fences the former leader from further writes. This
 prevents duplicate embedding calls and prevents differently configured replicas
