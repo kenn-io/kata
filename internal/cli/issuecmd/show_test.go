@@ -241,14 +241,14 @@ func TestShowOutput(t *testing.T) {
 		body api.ShowIssueResponse
 		want string
 	}{
-		{"plain", nil, plain, "abc4  plain issue  [open]  by tester\n"},
-		{"plain for agents", []string{"--agent"}, plain, "OK show abc4\nIssue: abc4 \"plain issue\"\nStatus: open\nRevision: 1\nContent-Revision: 0\nBody:\n```text\n\n```\n"},
-		{"full", nil, full, "abc4  full issue  [open]  by tester\nowner: worker until 2026-05-24T12:00:00Z\n" +
+		{"plain", nil, plain, "example-project#abc4  plain issue  [open]  by tester\n"},
+		{"plain for agents", []string{"--agent"}, plain, "OK show example-project#abc4\nIssue: example-project#abc4 \"plain issue\"\nStatus: open\nRevision: 1\nContent-Revision: 0\nBody:\n```text\n\n```\n"},
+		{"full", nil, full, "example-project#abc4  full issue  [open]  by tester\nowner: worker until 2026-05-24T12:00:00Z\n" +
 			"\nTwo\nlines.\n" +
 			"\n--- labels ---\narea:ui, bug\n" +
 			"\n--- links ---\nparent: aaa1\nchild: bbb2\nblocks: ccc3\nblocked-by: ddd4\nrelated: target-project#eee5\n" +
 			"\n--- metadata ---\nwork.attention = \"stuck\"\nwork.branch = \"feature/x\"\n"},
-		{"full for agents", []string{"--agent"}, full, "OK show abc4\nIssue: abc4 \"full issue\"\nStatus: open\nOwner: worker\n" +
+		{"full for agents", []string{"--agent"}, full, "OK show example-project#abc4\nIssue: example-project#abc4 \"full issue\"\nStatus: open\nOwner: worker\n" +
 			"Assignment-Expires-On: 2026-05-24T12:00:00Z\nLabels: area:ui,bug\nPriority: 2\nRevision: 5\nContent-Revision: 3\n" +
 			"Metadata:\n" + `- key=work.attention value="\"stuck\""` + "\n" + `- key=work.branch value="\"feature/x\""` + "\n" +
 			"Body:\n```text\nTwo\nlines.\n```\n" +
@@ -292,8 +292,8 @@ func TestShowLeaseOutput(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newBoundFakeDaemon(t)
 			respondShow(d, fakeShow(fakeStoredIssue("abc4", "claimed issue"), tc.edit))
-			assert.Equal(t, "abc4  claimed issue  [open]  by tester\n"+tc.human, d.Output("show", "abc4"))
-			assert.Equal(t, "OK show abc4\nIssue: abc4 \"claimed issue\"\nStatus: open\nRevision: 1\nContent-Revision: 0\n"+tc.agent+"Body:\n```text\n\n```\n",
+			assert.Equal(t, "example-project#abc4  claimed issue  [open]  by tester\n"+tc.human, d.Output("show", "abc4"))
+			assert.Equal(t, "OK show example-project#abc4\nIssue: example-project#abc4 \"claimed issue\"\nStatus: open\nRevision: 1\nContent-Revision: 0\n"+tc.agent+"Body:\n```text\n\n```\n",
 				d.Output("--agent", "show", "abc4"))
 		})
 	}
