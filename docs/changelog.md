@@ -9,10 +9,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
-- Keep a task description you're typing in the browser when Kata restarts or your
-  sign-in renews. If you have to sign in again, it comes back only for the same
-  account, and not with a shared token or on a remote daemon. Unposted comments and
-  unsaved descriptions from earlier releases don't carry over.
+- Keep a task description, title edit, completion note, or new task you're typing
+  in the browser when Kata restarts or your sign-in renews. You still save it
+  yourself. If you have to sign in again, it comes back only for the same account,
+  and not with a shared token or on a remote daemon. Unposted comments and unsaved
+  descriptions from earlier releases don't carry over.
 - When you close an issue as a duplicate or superseded, or preview that close,
   `kata close` names each issue left with no open blocker while the replacement
   is still open, so you can decide whether the issue should wait for the

@@ -969,7 +969,7 @@ describe('IssueBoard moves', () => {
     expect(onAddCard).not.toHaveBeenCalled()
   })
 
-  it('closes the completion form when the app fences drafts', async () => {
+  it('keeps the completion form open when the app fences drafts', async () => {
     const view = render(IssueBoard, { props: baseProps() })
 
     await fireEvent.keyDown(cardButton('Write the parser'), { key: 'ArrowRight', altKey: true })
@@ -977,7 +977,7 @@ describe('IssueBoard moves', () => {
 
     await view.rerender({ draftFenceGeneration: 1 })
 
-    expect(screen.queryByRole('dialog', { name: 'Complete task' })).toBeNull()
+    expect(screen.getByRole('dialog', { name: 'Complete task' })).toBeTruthy()
   })
 
   it('does not move cards and says why when changes are blocked', async () => {

@@ -3,11 +3,14 @@
   import CheckIcon from '@lucide/svelte/icons/check'
   import RotateCcwIcon from '@lucide/svelte/icons/rotate-ccw'
   import type { UIIssueReference } from '../lib/api/generated'
+  import type { TaskDrafts } from '../lib/kata/taskDrafts'
   import type { KataTaskCloseRequest, KataTaskDetail } from '../lib/kata/types'
   import CompleteIssueDialog from './CompleteIssueDialog.svelte'
 
   interface Props {
     issue: KataTaskDetail
+    /** Keeps the completion form through a restart or sign-in renewal. */
+    drafts?: TaskDrafts | undefined
     searchReferences?:
       | ((query: string, projectUID?: string) => Promise<UIIssueReference[]>)
       | undefined
@@ -21,6 +24,7 @@
 
   let {
     issue,
+    drafts = undefined,
     searchReferences = undefined,
     disabled = false,
     evidenceOptional = false,
@@ -44,8 +48,9 @@
   $effect(() => {
     if (issue.issue.uid === trackedUID) return
     trackedUID = issue.issue.uid
-    completeOpen = false
+    completeOpen = drafts?.form('note', trackedUID) !== undefined
     pending = false
+    refused = false
   })
 
   function openCompleteDialog(): void {
@@ -109,6 +114,8 @@
 
 <CompleteIssueDialog
   open={completeOpen}
+  {drafts}
+  taskUid={issue.issue.uid}
   title={issue.issue.title}
   qualifiedId={issue.issue.qualified_id}
   projectUid={issue.issue.project_uid}

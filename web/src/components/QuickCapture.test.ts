@@ -331,7 +331,7 @@ describe('QuickCapture', () => {
     )
   })
 
-  it('resets a task draft after authentication authority changes', async () => {
+  it('keeps a task draft after authentication renews', async () => {
     const view = render(QuickCapture, {
       props: {
         open: true,
@@ -348,6 +348,8 @@ describe('QuickCapture', () => {
 
     await view.rerender({ draftFenceGeneration: 1 })
 
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe('')
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe(
+      'Old authority task',
+    )
   })
 })

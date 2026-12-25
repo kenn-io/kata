@@ -862,6 +862,20 @@
         : account || loadLoginID()
     },
   )
+  // New task stays open with its text through a restart or sign-in renewal.
+  const keptTask = untrack(() => taskDrafts.form('task'))
+  let captureDraft = $state(keptTask?.text ?? '')
+  let captureProjectUID = $state(keptTask?.projectUID)
+  if (keptTask) captureOpen = true
+  $effect(() => {
+    if (!captureOpen) captureProjectUID = undefined
+    const task =
+      captureOpen && captureDraft
+        ? { text: captureDraft, projectUID: captureProjectUID }
+        : undefined
+    untrack(() => taskDrafts.keepForm('task', '', task))
+  })
+
   let firstDraft = $state('')
   let firstDraftKey: string | undefined
   function firstTaskDraftKey(): string {
@@ -969,14 +983,16 @@
     openProject(projectUID)
   }
 
-  function submitCapture(
+  async function submitCapture(
     title: string,
     projectUID?: string,
     forceNew?: boolean,
-  ): void | Promise<void> {
-    return scopedAuthority && childParent
+  ): Promise<void> {
+    await (scopedAuthority && childParent
       ? onCreateIssue(title, childParent, undefined, forceNew)
-      : onCreateIssue(title, undefined, projectUID, forceNew)
+      : onCreateIssue(title, undefined, projectUID, forceNew))
+    // This shell may be gone by now; an added task must not return as unsent.
+    if (taskDrafts.form('task')?.text.trim() === title) taskDrafts.keepForm('task', '', undefined)
   }
 
   function viewNameForRoute(current: AppRoute): KataTaskViewName {
@@ -1789,6 +1805,7 @@
         onOpenMatch={selectIssue}
         onMoveIssue={onMoveBoardIssue}
         onCompleteIssue={onCompleteBoardIssue}
+        drafts={taskDrafts}
         {searchReferences}
         onAskIssue={onAskBoardIssue}
         {viewer}
@@ -1909,6 +1926,9 @@
 
 <QuickCapture
   open={captureOpen}
+  bind:draft={captureDraft}
+  keptProjectUID={keptTask?.projectUID}
+  onPickProject={(uid: string) => (captureProjectUID = uid)}
   disabled={newTaskBlockedReason !== undefined}
   {draftFenceGeneration}
   projects={projectWideMutationAllowed

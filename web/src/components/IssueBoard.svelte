@@ -49,11 +49,14 @@
   import type { KataTaskCloseRequest, KataTaskSummary } from '../lib/kata/types'
   import CompleteIssueDialog from './CompleteIssueDialog.svelte'
   import type { UIIssueReference } from '../lib/api/generated'
+  import type { TaskDrafts } from '../lib/kata/taskDrafts'
   import MatchingTasks, { type MatchingTask } from './MatchingTasks.svelte'
   import Modal from './Modal.svelte'
 
   interface Props {
     issues: readonly KataTaskSummary[]
+    /** Keeps the completion form through a restart or sign-in renewal. */
+    drafts?: TaskDrafts | undefined
     selectedIssueUID: string | null
     /** Show each card's project, for boards that span projects. */
     showProject: boolean
@@ -138,6 +141,7 @@
     onOpenIssue,
     onMoveIssue,
     onCompleteIssue,
+    drafts = undefined,
     searchReferences = undefined,
     onAskIssue = undefined,
     viewer = undefined,
@@ -483,9 +487,6 @@
     lastDraftFence = generation
     menuOpen = false
     menuIssue = null
-    completing = null
-    completeError = null
-    completeUnavailable = false
     asking = null
     askMessage = ''
     addingTo = null
@@ -1257,6 +1258,8 @@
 
 <CompleteIssueDialog
   open={completing !== null}
+  {drafts}
+  taskUid={completing?.uid}
   title={completing?.title ?? ''}
   qualifiedId={completing?.qualified_id ?? ''}
   projectUid={completing?.project_uid ?? ''}

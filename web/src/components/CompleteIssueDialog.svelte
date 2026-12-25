@@ -3,13 +3,18 @@
   // asserts the work is complete, so every close carries a reason, plus the
   // note and evidence that reason needs.
   import { Button, Card, isComposingKey, RadioGroup } from '@kenn-io/kit-ui'
+  import { untrack } from 'svelte'
   import type { UIIssueReference } from '../lib/api/generated'
+  import type { TaskDrafts } from '../lib/kata/taskDrafts'
   import type { KataTaskCloseRequest } from '../lib/kata/types'
   import Modal from './Modal.svelte'
   import TargetIssuePicker from './TargetIssuePicker.svelte'
 
   interface Props {
     open: boolean
+    /** Keeps the form for this task until it is sent or cancelled. */
+    drafts?: TaskDrafts | undefined
+    taskUid?: string | undefined
     title: string
     qualifiedId: string
     projectUid: string
@@ -30,6 +35,8 @@
 
   let {
     open,
+    drafts = undefined,
+    taskUid = '',
     title,
     qualifiedId,
     projectUid,
@@ -88,14 +95,18 @@
     return `${count} open ${count === 1 ? 'task' : 'tasks'}`
   }
 
-  // Each opening starts a fresh form with the note focused.
+  // Each opening starts with the note focused, and a fresh form unless one was kept.
   let wasOpen = false
+  // The task this opening is for: the task shown can change before the form closes.
+  let openedUID = ''
   $effect(() => {
     if (open && !wasOpen) {
-      completeReason = 'done'
-      completeMessage = ''
-      evidenceType = 'test'
-      evidenceValue = ''
+      openedUID = untrack(() => taskUid)
+      const kept = untrack(() => drafts?.form('note', openedUID))
+      completeReason = (kept?.reason ?? 'done') as CloseReason
+      completeMessage = kept?.text ?? ''
+      evidenceType = (kept?.evidenceType ?? 'test') as DoneEvidence
+      evidenceValue = kept?.evidenceValue ?? ''
       targetIssue = ''
       pending = false
       queueMicrotask(() => {
@@ -105,8 +116,18 @@
     wasOpen = open
   })
 
+  $effect(() => {
+    if (!open || taskUid !== openedUID) return
+    const form =
+      completeMessage || evidenceValue
+        ? { text: completeMessage, reason: completeReason, evidenceType, evidenceValue }
+        : undefined
+    untrack(() => drafts?.keepForm('note', openedUID, form))
+  })
+
   function closeCompleteDialog(): void {
     if (pending) return
+    drafts?.keepForm('note', openedUID, undefined)
     onCancel()
   }
 
@@ -114,8 +135,11 @@
     // Cmd/Ctrl+Enter reaches here without the button, so honour disabled too.
     if (pending || disabled || !canComplete()) return
     pending = true
+    const uid = openedUID
+    const sent = completeMessage
     try {
-      await onComplete(closeRequest())
+      // This form may be gone by now; a sent note must not return as unsent.
+      if (await onComplete(closeRequest())) drafts?.saved('note', uid, sent)
     } finally {
       pending = false
     }

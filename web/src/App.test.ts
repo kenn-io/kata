@@ -70,14 +70,24 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: 'Edit description' })).not.toBeNull()
   })
 
-  it.each([
-    { method: 'login', account: 'grace', kept: undefined },
-    { method: 'login', account: 'ada', kept: 'Half typed' },
-    { method: 'proxy', account: 'grace', kept: undefined },
-    { method: 'proxy', account: 'ada', kept: 'Half typed' },
-  ])(
-    'shows nothing after a $method sign-in until the $account data arrives',
-    async ({ method, account, kept }) => {
+  const typedForms = {
+    description: { open: 'Edit description', field: 'Edit description' },
+    title: { open: 'Edit title', field: 'Edit title' },
+    'completion note': { open: 'Complete…', field: /Completion note/ },
+    'new task': { open: 'New task', field: 'Quick capture' },
+  }
+
+  it.each(
+    (Object.keys(typedForms) as (keyof typeof typedForms)[]).flatMap((form) =>
+      (['login', 'proxy'] as const).flatMap((method) => [
+        { form, method, account: 'grace', kept: undefined },
+        { form, method, account: 'ada', kept: 'Half typed' },
+      ]),
+    ),
+  )(
+    'returns a typed $form after a $method sign-in only to its account ($account: $kept)',
+    async ({ form, method, account, kept }) => {
+      const { open, field } = typedForms[form]
       history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
       const data = snapshot()
       Object.assign(data.capabilities, { account: 'ada' })
@@ -115,8 +125,8 @@ describe('App', () => {
         return respond(input, init)
       })
       render(App)
-      await fireEvent.click(await screen.findByRole('button', { name: 'Edit description' }))
-      await fireEvent.input(screen.getByRole('textbox', { name: 'Edit description' }), {
+      await fireEvent.click((await screen.findAllByRole('button', { name: open }))[0]!)
+      await fireEvent.input(await screen.findByRole('textbox', { name: field }), {
         target: { value: 'Half typed' },
       })
 
@@ -136,13 +146,11 @@ describe('App', () => {
       await waitFor(() =>
         expect(screen.queryByRole('region', { name: 'Kata workspace' })).toBeNull(),
       )
-      expect(screen.queryByRole('textbox', { name: 'Edit description' })).toBeNull()
+      expect(screen.queryByRole('textbox', { name: field })).toBeNull()
 
       release()
       expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
-      expect(
-        screen.queryByRole<HTMLTextAreaElement>('textbox', { name: 'Edit description' })?.value,
-      ).toBe(kept)
+      expect(screen.queryByRole<HTMLInputElement>('textbox', { name: field })?.value).toBe(kept)
     },
   )
 

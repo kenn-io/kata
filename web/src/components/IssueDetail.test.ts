@@ -457,7 +457,7 @@ describe('IssueDetail', () => {
     ).toBe('Draft on the newer task')
   })
 
-  it('resets the title draft but keeps the description after authentication renews', async () => {
+  it('keeps the title and description drafts after authentication renews', async () => {
     const onEditIssue = vi.fn(async () => false)
     const view = renderDetail({
       issue: makeIssue({ content_revision: 1 }),
@@ -476,7 +476,9 @@ describe('IssueDetail', () => {
 
     await view.rerender({ draftFenceGeneration: 1 })
 
-    expect(screen.queryByRole('textbox', { name: 'Edit title' })).toBeNull()
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Edit title' }).value).toBe(
+      'Old authority title',
+    )
     expect(editor()?.value).toBe('Old authority body')
     expect(screen.queryByText(/Someone changed this task/)).toBeNull()
 

@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { TaskDrafts } from '../lib/kata/taskDrafts'
 import type { KataTaskDetail } from '../lib/kata/types'
 
 import IssueStateDialog from './IssueStateDialog.svelte'
@@ -66,6 +67,26 @@ async function openTargetPicker(
 describe('IssueStateDialog', () => {
   afterEach(() => {
     cleanup()
+  })
+
+  it('reopens a kept completion form until the user cancels it', async () => {
+    const drafts = new TaskDrafts()
+    const props = { issue: makeIssue(), drafts, onCloseIssue: vi.fn(), onReopenIssue: vi.fn() }
+    const view = render(IssueStateDialog, { props })
+    await fireEvent.click(screen.getByRole('button', { name: 'Complete…' }))
+    await fireEvent.click(screen.getByRole('radio', { name: /Duplicate/ }))
+    await fireEvent.input(screen.getByLabelText(/Completion note/), {
+      target: { value: targetNote },
+    })
+    view.unmount()
+
+    render(IssueStateDialog, { props })
+    expect(screen.getByRole<HTMLInputElement>('radio', { name: /Duplicate/ }).checked).toBe(true)
+    expect(screen.getByLabelText<HTMLTextAreaElement>(/Completion note/).value).toBe(targetNote)
+    expect(props.onCloseIssue).not.toHaveBeenCalled()
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(drafts.form('note', 'issue-1')).toBeUndefined()
   })
 
   async function openCompletePreview(blockedUIDs: string[]): Promise<HTMLElement> {

@@ -23,6 +23,35 @@ export interface CommentDraft {
   fence?: number | undefined
 }
 
+export interface TitleDraft {
+  text: string
+  start: string
+  bodyStart: string
+  revision?: number | undefined
+  conflict: boolean
+}
+
+export interface NoteDraft {
+  text: string
+  reason: string
+  evidenceType: string
+  evidenceValue: string
+}
+
+export interface NewTaskDraft {
+  text: string
+  projectUID?: string | undefined
+}
+
+// Forms with one unsent value: a title edit, a completion note, and a new task.
+interface Forms {
+  title: TitleDraft
+  note: NoteDraft
+  task: NewTaskDraft
+}
+
+type Kind = 'body' | 'comment' | keyof Forms
+
 interface Entry<T> {
   value: T
   write?: WriteToken | undefined
@@ -95,8 +124,14 @@ function parse(raw: string): Stored | null {
 
 const replyKinds: unknown[] = Object.values(CommentRequestBodyKind)
 
-function checked(kind: 'body' | 'comment', v: Stored | null): v is Checked {
+function checked(kind: Kind, v: Stored | null): v is Checked {
   if (!v || typeof v.text !== 'string') return false
+  const strings = (...keys: string[]) => keys.every((key) => typeof v[key] === 'string')
+  const revision = () => v.revision === undefined || typeof v.revision === 'number'
+  if (kind === 'task') return v.projectUID === undefined || strings('projectUID')
+  if (kind === 'note') return strings('reason', 'evidenceType', 'evidenceValue')
+  if (kind === 'title')
+    return strings('start', 'bodyStart') && revision() && typeof v.conflict === 'boolean'
   if (kind === 'comment') {
     const r = v.reply as Partial<KataCommentReplyIntent> | undefined
     return !r || (typeof r.replyTo === 'string' && replyKinds.includes(r.kind))
@@ -104,7 +139,7 @@ function checked(kind: 'body' | 'comment', v: Stored | null): v is Checked {
   return (
     typeof v.start === 'string' &&
     typeof v.titleStart === 'string' &&
-    (v.revision === undefined || typeof v.revision === 'number') &&
+    revision() &&
     typeof v.conflict === 'boolean'
   )
 }
@@ -134,7 +169,7 @@ export class TaskDrafts {
   ) {}
 
   // Keyed by owner, so another account never reads, overwrites, or discards a draft.
-  private key(kind: 'body' | 'comment', uid: string): string {
+  private key(kind: Kind, uid: string): string {
     return draftKey(...this.scope(), this.owner() ?? '', kind, uid)
   }
 
@@ -145,7 +180,25 @@ export class TaskDrafts {
       this.storage.discard(key)
   }
 
-  private saved(kind: 'body' | 'comment', uid: string, text: string): void {
+  // Returns only to the same owner, like a description or comment.
+  form<K extends keyof Forms>(kind: K, uid = ''): Forms[K] | undefined {
+    const key = this.key(kind, uid)
+    const raw = this.storage.get(key)
+    if (raw === undefined) return undefined
+    const v = parse(raw)
+    if (checked(kind, v)) return v as unknown as Forms[K]
+    this.storage.discard(key)
+    return undefined
+  }
+
+  keepForm<K extends keyof Forms>(kind: K, uid: string, value: Forms[K] | undefined): void {
+    const key = this.key(kind, uid)
+    if (value) this.storage.set(key, JSON.stringify(value))
+    else this.storage.discard(key)
+  }
+
+  // Discards what a write sent, unless the text changed meanwhile.
+  saved(kind: Kind, uid: string, text: string): void {
     const key = this.key(kind, uid)
     const raw = this.storage.get(key)
     if (raw !== undefined && parse(raw)?.text === text) this.storage.discard(key)
