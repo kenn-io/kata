@@ -14,6 +14,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/textsafe"
 	"go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kit/tui/splitlayout"
 )
@@ -444,7 +445,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	previousConn, previousScope := m.connGen, m.scopeGen
 	m.detail.footer = m.detailFooter()
 	next, cmd := m.update(msg)
-	m = next.(Model).syncDaemonSearch()
+	m = next.(Model).syncDaemonSearch().followPickedSuggestion()
 	m.cancelOrphanedTransfer()
 	m.detail.footer = m.detailFooter()
 	if m.detail.attachmentsEnabled != m.attachmentsEnabled {
@@ -1751,31 +1752,49 @@ func (m Model) followHighlightedIssueIfNeeded(prior tea.Cmd) (Model, tea.Cmd) {
 // input layer signals "handled" for ↑/↓/⇥ but doesn't have the
 // suggestion list in scope; this is where the wrap + completion run.
 func (m Model) applyLabelPromptKey(msg tea.KeyPressMsg) Model {
-	all := m.suggestionsForPrompt(m.input)
-	buf := ""
-	if f := m.input.activeField(); f != nil {
-		buf = f.value()
-	}
-	visible := filterSuggestions(all, buf)
+	key := msg.String()
+	visible := filterSuggestions(m.suggestionsForPrompt(m.input), m.activeBuffer())
 	n := len(visible)
-	if n > 0 {
-		m.input.suggestHighlight = ((m.input.suggestHighlight % n) + n) % n
-	} else {
+	if n == 0 {
 		m.input.suggestHighlight = 0
+		return m
 	}
-	if msg.String() == "tab" && n > 0 {
-		picked := visible[m.input.suggestHighlight].Label
-		if f := m.input.activeField(); f != nil {
-			f.setValue(picked)
-			// SetCursor takes a rune index (clamped against the
-			// bubbles textinput's internal []rune buffer); use
-			// utf8.RuneCountInString so multi-byte labels position
-			// the cursor at the end visually rather than past it.
-			f.input.SetCursor(utf8.RuneCountInString(picked))
-			m.input.fields[m.input.active] = *f
-		}
+	m.input.suggestHighlight = ((m.input.suggestHighlight % n) + n) % n
+	picked := visible[m.input.suggestHighlight].Label
+	if key == "up" || key == "down" {
+		m.input.suggestPicked = picked
+	} else if f := m.input.activeField(); key == "tab" && f != nil {
+		f.setValue(picked)
+		// SetCursor takes a rune index (clamped against the
+		// bubbles textinput's internal []rune buffer); use
+		// utf8.RuneCountInString so multi-byte labels position
+		// the cursor at the end visually rather than past it.
+		f.input.SetCursor(utf8.RuneCountInString(picked))
+		m.input.fields[m.input.active] = *f
+		m.input.suggestPicked = ""
 	}
 	return m
+}
+
+// followPickedSuggestion moves the highlight back to the picked label
+// after an update reorders the menu.
+func (m Model) followPickedSuggestion() Model {
+	if i := m.pickedSuggestionRow(); i >= 0 {
+		m.input.suggestHighlight = i
+	}
+	return m
+}
+
+// pickedSuggestionRow is the menu row of the picked label, or -1 when
+// nothing is picked or the menu no longer lists it.
+func (m Model) pickedSuggestionRow() int {
+	if m.input.suggestPicked == "" {
+		return -1
+	}
+	visible := filterSuggestions(m.suggestionsForPrompt(m.input), m.activeBuffer())
+	return slices.IndexFunc(visible, func(lc LabelCount) bool {
+		return lc.Label == m.input.suggestPicked
+	})
 }
 
 // suggestionsForPrompt returns the suggestion source for an open
@@ -2164,6 +2183,13 @@ func (m Model) commitInput() (Model, tea.Cmd) {
 		return m.commitFormInput(kind)
 	}
 	trimmed := strings.TrimSpace(rawBuf)
+	if picked := m.input.suggestPicked; picked != "" {
+		if m.pickedSuggestionRow() < 0 {
+			m.input.err = textsafe.Line(picked) + " is no longer listed"
+			return m, nil
+		}
+		trimmed = picked
+	}
 	if kind.isPanelPrompt() && trimmed != "" {
 		if isAttachmentPrompt(kind) {
 			return m.commitAttachmentPrompt(trimmed)

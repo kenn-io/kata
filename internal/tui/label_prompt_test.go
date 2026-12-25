@@ -1,11 +1,15 @@
 package tui
 
 import (
+	"errors"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // labelPromptFixture builds a Model with an open label prompt and a
@@ -248,4 +252,141 @@ func TestLabelPrompt_ShorterMenuHighlightsTabCompletion(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestLabelPrompt_EnterAppliesArrowedSuggestion: Enter submits the
+// label the arrows moved to, and the highlight follows that label when
+// the list reorders. An edit, or an arrow pressed before the labels
+// loaded, leaves Enter submitting the typed text.
+func TestLabelPrompt_EnterAppliesArrowedSuggestion(t *testing.T) {
+	down := tea.KeyPressMsg{Code: tea.KeyDown}
+	for _, tc := range []struct {
+		name    string
+		kind    inputKind
+		loading bool
+		msgs    []tea.Msg
+		row     int    // highlighted row before Enter, 0 to skip
+		want    string // request sent on Enter, "" for none
+	}{
+		{name: "add", kind: inputLabelPrompt, msgs: []tea.Msg{down},
+			want: `POST /api/v1/projects/7/issues/42aa/labels {"actor":"","label":"beta"}`},
+		{name: "remove", kind: inputRemoveLabelPrompt, msgs: []tea.Msg{down},
+			want: `DELETE /api/v1/projects/7/issues/42aa/labels/beta`},
+		{name: "typed after arrow", kind: inputLabelPrompt,
+			msgs: []tea.Msg{down, tea.PasteMsg{Content: "al"}},
+			want: `POST /api/v1/projects/7/issues/42aa/labels {"actor":"","label":"al"}`},
+		{name: "edited and erased back", kind: inputLabelPrompt,
+			msgs: []tea.Msg{
+				tea.PasteMsg{Content: "al"}, down, keyRune('x'),
+				tea.KeyPressMsg{Code: tea.KeyBackspace},
+			},
+			want: `POST /api/v1/projects/7/issues/42aa/labels {"actor":"","label":"al"}`},
+		{name: "add after labels reorder", kind: inputLabelPrompt,
+			msgs: []tea.Msg{down, labelsFetchedMsg{pid: 7, gen: 1, labels: []LabelCount{
+				{Label: "gamma", Count: 9}, {Label: "alpha", Count: 5}, {Label: "beta", Count: 3},
+			}}},
+			row:  2,
+			want: `POST /api/v1/projects/7/issues/42aa/labels {"actor":"","label":"beta"}`},
+		{name: "remove after task gains a label", kind: inputRemoveLabelPrompt,
+			msgs: []tea.Msg{down, detailFetchedMsg{gen: 1, issue: &Issue{
+				ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Status: "open",
+				Labels: []string{"aaa", "alpha", "beta"},
+			}}},
+			row:  2,
+			want: `DELETE /api/v1/projects/7/issues/42aa/labels/beta`},
+		{name: "arrow while loading", kind: inputLabelPrompt, loading: true,
+			msgs: []tea.Msg{down}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &recorder{}
+			m := labelPromptFixture()
+			m.api = newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				rec.record(r)
+				respondJSON(t, w, map[string]any{"changed": true})
+			})
+			m.detail.issue.Labels = []string{"alpha", "beta"}
+			m.input = newPanelPrompt(tc.kind, m.input.target)
+			loaded := m.projectLabels.byProject[7]
+			if tc.loading {
+				m.projectLabels.byProject[7] = labelCacheEntry{pid: 7, fetching: true}
+			}
+			for _, key := range tc.msgs {
+				m, _ = updateModel(m, key)
+			}
+			if tc.loading {
+				m.projectLabels.byProject[7] = loaded
+			}
+			if tc.row > 0 {
+				assert.Equal(t, tc.row, m.input.suggestHighlight)
+			}
+			_, cmd := updateModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+			if tc.want == "" {
+				assert.Nil(t, cmd)
+				return
+			}
+			unwrapMutationCmd(t, cmd)
+			reqs := rec.all()
+			require.Len(t, reqs, 1)
+			got := reqs[0].method + " " + reqs[0].path
+			if len(reqs[0].body) > 0 {
+				got += " " + strings.TrimSpace(string(reqs[0].body))
+			}
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// TestLabelPrompt_EnterRefusesVanishedPick: when the arrowed label
+// leaves the list, Enter sends nothing and the prompt stays open.
+func TestLabelPrompt_EnterRefusesVanishedPick(t *testing.T) {
+	down := tea.KeyPressMsg{Code: tea.KeyDown}
+	listed := func(labels ...LabelCount) tea.Msg {
+		return labelsFetchedMsg{pid: 7, gen: 1, labels: labels}
+	}
+	attached := func(labels ...string) tea.Msg {
+		return detailFetchedMsg{gen: 1, issue: &Issue{
+			ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Status: "open",
+			Labels: labels,
+		}}
+	}
+	for _, tc := range []struct {
+		name string
+		kind inputKind
+		msgs []tea.Msg
+	}{
+		{name: "add, label gone", kind: inputLabelPrompt, msgs: []tea.Msg{
+			tea.PasteMsg{Content: "b"}, down, listed(LabelCount{Label: "bravo", Count: 1}),
+		}},
+		{name: "add, empty refresh", kind: inputLabelPrompt, msgs: []tea.Msg{down, listed()}},
+		{name: "add, failed refresh", kind: inputLabelPrompt, msgs: []tea.Msg{
+			down, labelsFetchedMsg{pid: 7, gen: 1, err: errors.New("offline")},
+		}},
+		{name: "remove, label gone", kind: inputRemoveLabelPrompt, msgs: []tea.Msg{down, attached("alpha")}},
+		{name: "remove, empty refresh", kind: inputRemoveLabelPrompt, msgs: []tea.Msg{down, attached()}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := labelPromptFixture()
+			m.detail.issue.Labels = []string{"alpha", "beta"}
+			m.input = newPanelPrompt(tc.kind, m.input.target)
+			for _, msg := range tc.msgs {
+				m, _ = updateModel(m, msg)
+			}
+			m, cmd := updateModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+			assert.Nil(t, cmd)
+			assertInputKind(t, m, tc.kind)
+			assert.Equal(t, "beta is no longer listed", m.input.err)
+		})
+	}
+}
+
+// TestLabelPrompt_TabAfterNarrowingAndWidening: a highlight past the
+// end of a narrowed menu wraps as the edit is typed, so widening the
+// menu again does not restore the old row.
+func TestLabelPrompt_TabAfterNarrowingAndWidening(t *testing.T) {
+	m := labelPromptFixture()
+	m = sendKey(m, tea.KeyUp) // Select gamma.
+	m, _ = updateModel(m, keyRune('a'))
+	m = sendKey(m, tea.KeyBackspace)
+	m = sendKey(m, tea.KeyTab)
+	assert.Equal(t, "alpha", m.activeBuffer())
 }
