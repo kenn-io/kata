@@ -271,7 +271,7 @@ func TestServiceAccessControllerRequiresAllProjectsBeforeUnboundedOperations(t *
 		{http.MethodPost, "/api/v1/projects/" + projectID + "/actions/purge", ""},
 		{http.MethodPost, "/api/v1/projects/" + projectID + "/issues/" + first.Issue.ShortID + "/actions/close", ""},
 		{http.MethodGet, "/api/v1/projects/" + projectID + "/ready", ""},
-		{http.MethodPost, "/api/v1/projects/" + projectID + "/ready/actions/claim", ""},
+		{http.MethodPost, "/api/v1/projects/" + projectID + "/ready/actions/claim", `{"actor":"worker","ttl_seconds":300}`},
 		{http.MethodGet, "/api/v1/issues/" + first.Issue.UID[:8], ""},
 		{http.MethodGet, "/api/v1/issues/01ABCDEFG", ""},
 		{http.MethodPost, "/api/v1/projects/" + projectID + "/imports", ""},

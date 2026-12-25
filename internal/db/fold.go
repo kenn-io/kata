@@ -60,6 +60,7 @@ func FoldEvents(events []FoldEvent) FoldProjection {
 	for _, e := range ordered {
 		p.apply(e)
 	}
+	p.restoreImportedCloses(ordered)
 	p.parentsByChild = nil
 	return p
 }
@@ -436,7 +437,8 @@ func (p *FoldProjection) applyPriority(e FoldEvent, payload map[string]jsontext.
 
 func (p *FoldProjection) applyClosed(e FoldEvent, payload map[string]jsontext.Value) {
 	uid := e.IssueUID
-	if uid == "" {
+	// Imported closes are history. The issue's snapshot already holds its status.
+	if uid == "" || IsImportedClose(e.Type, e.HLCPhysicalMS) {
 		return
 	}
 	issue := p.ensureIssue(uid)
@@ -445,13 +447,32 @@ func (p *FoldProjection) applyClosed(e FoldEvent, payload map[string]jsontext.Va
 	if reason, ok := stringValue(payload["reason"]); ok {
 		issue.ClosedReason = &reason
 	}
-	closedAt := e.CreatedAt
-	if v, ok := stringValue(payload["closed_at"]); ok {
-		closedAt = v
-	}
+	closedAt := foldClosedAt(e, payload)
 	issue.ClosedAt = &closedAt
 	advanceIssueUpdatedAt(&issue, closedAt)
 	p.Issues[uid] = issue
+}
+
+func foldClosedAt(e FoldEvent, payload map[string]jsontext.Value) string {
+	if v, ok := stringValue(payload["closed_at"]); ok {
+		return v
+	}
+	return e.CreatedAt
+}
+
+// restoreImportedCloses names the imported close a closed issue rests on: the
+// one made at the time the issue says it was closed.
+func (p *FoldProjection) restoreImportedCloses(ordered []FoldEvent) {
+	for _, e := range ordered {
+		if !IsImportedClose(e.Type, e.HLCPhysicalMS) {
+			continue
+		}
+		issue := p.Issues[e.IssueUID]
+		if issue.Status == "closed" && issue.ClosedAt != nil && SameFederatedTimestamp(*issue.ClosedAt, foldClosedAt(e, PayloadMap(e.Payload))) {
+			issue.StatusIntentUID = e.UID
+			p.Issues[e.IssueUID] = issue
+		}
+	}
 }
 
 func (p *FoldProjection) applyReopened(e FoldEvent, payload map[string]jsontext.Value) {
