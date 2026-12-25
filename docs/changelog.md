@@ -13,10 +13,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
   first, `kata close` now says the message and evidence weren't saved and how to
   keep the message as a comment. The **V** form in `kata tui` stays open with your
   text so you can copy it.
-- Keep a task description you're typing in the browser when Kata restarts or your
-  sign-in renews. If you have to sign in again, it comes back only for the same
-  account, and not with a shared token or on a remote daemon. Unposted comments and
-  unsaved descriptions from earlier releases don't carry over.
+- Keep a task description or comment you're typing in the browser when Kata
+  restarts or your sign-in renews. If you have to sign in again, it comes back for
+  the same account, or for the server's shared token, but not on a remote daemon.
+  Unposted comments and unsaved descriptions from earlier releases don't carry
+  over.
 - When you close an issue as a duplicate or superseded, or preview that close,
   `kata close` names each issue left with no open blocker while the replacement
   is still open, so you can decide whether the issue should wait for the

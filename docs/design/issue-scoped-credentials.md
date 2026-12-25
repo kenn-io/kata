@@ -341,9 +341,10 @@ On expiry or revocation the browser drops its authority and requires fresh
 authentication; it must not silently acquire owner-local authority. It clears
 unsaved edits except description and comment drafts, which stay in the tab's
 session storage. They come back only for the same account, whichever token it
-signs in with. A shared token names no account, so signing in with one again
-doesn't bring them back. On a remote daemon, no new token sign-in brings them
-back, even for the same account. After a session is rejected, a kept comment
+signs in with. A shared token names no account, so drafts typed under one come
+back to anyone who signs in with the server's shared token in that tab. On a
+remote daemon, no new token sign-in brings them back, even for the same
+account. After a session is rejected, a kept comment
 can't be posted until it's edited.
 
 Expose the effective root/project and fixed allowed actions through existing
