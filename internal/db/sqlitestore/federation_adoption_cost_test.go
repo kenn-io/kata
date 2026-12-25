@@ -138,6 +138,7 @@ func TestFederationGroupFoldProjectionPlan(t *testing.T) {
 			plan := explainQueryPlan(t, d, query, args...)
 			t.Logf("plan:\n%s", plan)
 			require.NotContains(t, plan, "SEARCH reset USING INDEX idx_events_issue_uid", "group fold must not scan all issue events for resets")
+			require.Contains(t, plan, "SEARCH m USING INDEX idx_events_project_moves ", "group fold must find moves without reading each project's history")
 			for line := range strings.SplitSeq(plan, "\n") {
 				// A scan through an index still reads every event.
 				require.NotRegexp(t, `^SCAN (e|h|m)( |$)`, line, "group fold must not full-scan events")

@@ -129,6 +129,20 @@ func (p federationPagePlan) visitedRelation(relation string) float64 {
 	return rows
 }
 
+// seeksByIndex reports whether an index condition limits what a scan reads. A
+// bitmap scan carries its conditions on the index scans below it.
+func (p federationPagePlan) seeksByIndex() bool {
+	if len(p.Plans) == 0 || !strings.HasPrefix(p.NodeType, "Bitmap") {
+		return p.IndexCond != ""
+	}
+	for _, child := range p.Plans {
+		if !child.seeksByIndex() {
+			return false
+		}
+	}
+	return true
+}
+
 func (p federationPagePlan) hasSeqScanOnEvents() bool {
 	if p.NodeType == "Seq Scan" && p.Relation == "events" {
 		return true
@@ -240,8 +254,7 @@ func TestFederationFoldEventsBudget(t *testing.T) {
 				nodes := plans[0].Plan.executedNodesOn("events")
 				require.NotEmpty(t, nodes)
 				for _, node := range nodes {
-					// A bitmap scan carries its condition on the index node below it.
-					if node.IndexCond == "" && node.NodeType != "Bitmap Heap Scan" {
+					if !node.seeksByIndex() {
 						require.LessOrEqual(t, node.Loops, float64(1), "the fold must not read the whole event history again for each row: %s", node.NodeType)
 					}
 				}
