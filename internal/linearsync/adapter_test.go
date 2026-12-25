@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -381,4 +382,75 @@ func TestStatusSweepReusesPreviousContentRead(t *testing.T) {
 	_, err = runner.RunOnce(ctx, b.ID)
 	require.Error(t, err)
 	require.Equal(t, 1, source.statusReads)
+}
+
+func TestClientRunnerOnceBatchesStatusSweep(t *testing.T) {
+	ctx := t.Context()
+	store := adapterStore(t)
+	b := adapterBinding(t, store, statusConfig())
+
+	const total = 60
+	issues := make([]map[string]any, total)
+	byID := make(map[string]map[string]any, total)
+	for n := range total {
+		i := wireIssue()
+		id := fmt.Sprintf("%08x-1111-4111-8111-111111111111", n+1)
+		i["id"] = id
+		i["identifier"] = fmt.Sprintf("EX-%d", n+1)
+		i["title"] = fmt.Sprintf("Example task %d", n+1)
+		issues[n] = i
+		byID[id] = i
+	}
+
+	batchReads := 0
+	singleReads := 0
+	client := mockClient(t, func(r *http.Request) (*http.Response, error) {
+		query, v := requestBody(t, r)
+		switch {
+		case strings.Contains(query, "KataLinearScope"):
+			return dataResponse(map[string]any{"viewer": map[string]any{"organization": map[string]any{"id": workspaceID}}, "team": map[string]any{"id": teamID, "name": "Example team", "organization": map[string]any{"id": workspaceID}, "archivedAt": nil}}), nil
+		case strings.Contains(query, "KataLinearStates"):
+			return dataResponse(map[string]any{"workflowStates": map[string]any{"nodes": []any{map[string]any{"id": stateID, "type": "unstarted", "position": 0, "team": map[string]any{"id": teamID}, "archivedAt": nil}, map[string]any{"id": closedStateID, "type": "completed", "position": 1, "team": map[string]any{"id": teamID}, "archivedAt": nil}}, "pageInfo": map[string]any{"hasNextPage": false}}}), nil
+		case strings.Contains(query, "KataLinearIssues"):
+			nodes := make([]any, len(issues))
+			for n, i := range issues {
+				nodes[n] = i
+			}
+			return dataResponse(map[string]any{"team": map[string]any{"issues": map[string]any{"nodes": nodes, "pageInfo": map[string]any{"hasNextPage": false}}}}), nil
+		case strings.Contains(query, "KataLinearComments"):
+			return dataResponse(map[string]any{"comments": map[string]any{"nodes": []any{}, "pageInfo": map[string]any{"hasNextPage": false}}}), nil
+		case strings.Contains(query, "KataLinearBatchStatus"):
+			batchReads++
+			filter := v["filter"].(map[string]any)["id"].(map[string]any)["in"].([]any)
+			nodes := make([]any, 0, len(filter))
+			for _, rawID := range filter {
+				if item, ok := byID[rawID.(string)]; ok {
+					nodes = append(nodes, item)
+				}
+			}
+			return dataResponse(map[string]any{"issues": map[string]any{"nodes": nodes, "pageInfo": map[string]any{"hasNextPage": false}}}), nil
+		case strings.Contains(query, "KataLinearStatus"):
+			singleReads++
+			return dataResponse(map[string]any{"issue": byID[v["id"].(string)]}), nil
+		default:
+			t.Fatalf("unexpected query %s", query)
+			return nil, nil
+		}
+	})
+
+	_, err := NewRunner(RunnerConfig{Store: store, Fetcher: client}).RunOnce(ctx, b.ID)
+	require.NoError(t, err)
+
+	closedID := issues[0]["id"].(string)
+	issues[0]["state"] = map[string]any{"id": closedStateID}
+	issues[0]["updatedAt"] = "2026-01-03T00:00:00Z"
+	issues[0]["completedAt"] = "2026-01-03T00:00:00Z"
+
+	batchReads = 0
+	singleReads = 0
+	_, err = NewRunner(RunnerConfig{Store: store, Fetcher: client}).RunOnce(ctx, b.ID)
+	require.NoError(t, err)
+	require.Equal(t, 1, batchReads)
+	require.Zero(t, singleReads)
+	require.Equal(t, "closed", mappedIssue(t, store, b, closedID).Status)
 }
