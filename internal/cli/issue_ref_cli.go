@@ -158,7 +158,7 @@ func ResolveProjectIDAndNameForRef(
 	Flags.Project = refProjectName
 	defer func() { Flags.Project = saved }()
 	projectID, projectName, err := ResolveProjectIDAndNameWithClient(a, startPath)
-	if err == nil || !includeArchived {
+	if err == nil || !includeArchived || ReleasedName(err) {
 		return projectID, projectName, err
 	}
 	var cliErr *Error

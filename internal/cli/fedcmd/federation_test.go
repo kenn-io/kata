@@ -1305,6 +1305,22 @@ func TestFederationEnrollDoesNotRecreateRenamedProject(t *testing.T) {
 	require.ErrorIs(t, err, db.ErrNotFound)
 }
 
+// A released name must not suffix-match another project for a write.
+func TestBridgeUnbindRefusesRenamedProjectName(t *testing.T) {
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(t.Context(), "shop")
+	require.NoError(t, err)
+	_, _, _, err = env.DB.RenameProjectAndEvent(t.Context(), project.ID, "store", "tester")
+	require.NoError(t, err)
+	_, err = env.DB.CreateProject(t.Context(), "other/shop")
+	require.NoError(t, err)
+
+	_, err = realdaemon.RunCLICapture(t, env, t.TempDir(), "bridge", "unbind", "shop#hptb")
+
+	got := clitest.RequireCLIError(t, err, cli.ExitNotFound)
+	assert.Equal(t, "project shop was renamed to store", got.Message)
+}
+
 func TestFederationEnrollHTTPClientRequiresExplicitAllowInsecureForPlaintextHostname(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "")
