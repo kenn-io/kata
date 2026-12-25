@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -331,6 +332,49 @@ func TestLabelPrompt_EnterAppliesArrowedSuggestion(t *testing.T) {
 				got += " " + strings.TrimSpace(string(reqs[0].body))
 			}
 			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// TestLabelPrompt_EnterRefusesVanishedPick: when the arrowed label
+// leaves the list, Enter sends nothing and the prompt stays open.
+func TestLabelPrompt_EnterRefusesVanishedPick(t *testing.T) {
+	down := tea.KeyPressMsg{Code: tea.KeyDown}
+	listed := func(labels ...LabelCount) tea.Msg {
+		return labelsFetchedMsg{pid: 7, gen: 1, labels: labels}
+	}
+	attached := func(labels ...string) tea.Msg {
+		return detailFetchedMsg{gen: 1, issue: &Issue{
+			ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Status: "open",
+			Labels: labels,
+		}}
+	}
+	for _, tc := range []struct {
+		name string
+		kind inputKind
+		msgs []tea.Msg
+	}{
+		{name: "add, label gone", kind: inputLabelPrompt, msgs: []tea.Msg{
+			tea.PasteMsg{Content: "b"}, down, listed(LabelCount{Label: "bravo", Count: 1}),
+		}},
+		{name: "add, empty refresh", kind: inputLabelPrompt, msgs: []tea.Msg{down, listed()}},
+		{name: "add, failed refresh", kind: inputLabelPrompt, msgs: []tea.Msg{
+			down, labelsFetchedMsg{pid: 7, gen: 1, err: errors.New("offline")},
+		}},
+		{name: "remove, label gone", kind: inputRemoveLabelPrompt, msgs: []tea.Msg{down, attached("alpha")}},
+		{name: "remove, empty refresh", kind: inputRemoveLabelPrompt, msgs: []tea.Msg{down, attached()}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := labelPromptFixture()
+			m.detail.issue.Labels = []string{"alpha", "beta"}
+			m.input = newPanelPrompt(tc.kind, m.input.target)
+			for _, msg := range tc.msgs {
+				m, _ = updateModel(m, msg)
+			}
+			m, cmd := updateModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
+			assert.Nil(t, cmd)
+			assertInputKind(t, m, tc.kind)
+			assert.Equal(t, "beta is no longer listed", m.input.err)
 		})
 	}
 }

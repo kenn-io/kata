@@ -410,7 +410,8 @@ type inputState struct {
 	suggestHighlight int
 	suggestScroll    int
 	// suggestPicked is the label ↑/↓ moved to, cleared when the buffer
-	// changes. While set, Enter submits it and the highlight follows it.
+	// changes. While set, the highlight follows it and Enter submits it,
+	// or refuses once it leaves the list.
 	suggestPicked string
 }
 

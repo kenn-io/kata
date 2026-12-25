@@ -14,6 +14,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/textsafe"
 	"go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kit/tui/splitlayout"
 )
@@ -1783,16 +1784,22 @@ func (m Model) applyLabelPromptKey(msg tea.KeyPressMsg) Model {
 // followPickedSuggestion moves the highlight back to the picked label
 // after an update reorders the menu.
 func (m Model) followPickedSuggestion() Model {
-	if m.input.suggestPicked == "" {
-		return m
-	}
-	visible := filterSuggestions(m.suggestionsForPrompt(m.input), m.activeBuffer())
-	if i := slices.IndexFunc(visible, func(lc LabelCount) bool {
-		return lc.Label == m.input.suggestPicked
-	}); i >= 0 {
+	if i := m.pickedSuggestionRow(); i >= 0 {
 		m.input.suggestHighlight = i
 	}
 	return m
+}
+
+// pickedSuggestionRow is the menu row of the picked label, or -1 when
+// nothing is picked or the menu no longer lists it.
+func (m Model) pickedSuggestionRow() int {
+	if m.input.suggestPicked == "" {
+		return -1
+	}
+	visible := filterSuggestions(m.suggestionsForPrompt(m.input), m.activeBuffer())
+	return slices.IndexFunc(visible, func(lc LabelCount) bool {
+		return lc.Label == m.input.suggestPicked
+	})
 }
 
 // suggestionsForPrompt returns the suggestion source for an open
@@ -2181,8 +2188,12 @@ func (m Model) commitInput() (Model, tea.Cmd) {
 		return m.commitFormInput(kind)
 	}
 	trimmed := strings.TrimSpace(rawBuf)
-	if m.input.suggestPicked != "" {
-		trimmed = m.input.suggestPicked
+	if picked := m.input.suggestPicked; picked != "" {
+		if m.pickedSuggestionRow() < 0 {
+			m.input.err = textsafe.Line(picked) + " is no longer listed"
+			return m, nil
+		}
+		trimmed = picked
 	}
 	if kind.isPanelPrompt() && trimmed != "" {
 		if isAttachmentPrompt(kind) {
