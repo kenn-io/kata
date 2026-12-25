@@ -107,30 +107,21 @@ func statusObservation(i Issue, typ string) (issuesync.StatusObservation, error)
 	}
 	return obs, nil
 }
-func (s *clientSession) ReadStatuses(ctx context.Context, c Config, ids []string, cache *statusSchema) map[string]issuesync.StatusObservation {
-	if len(ids) == 0 || s.validate(c) != nil {
-		return nil
-	}
-	requested := make(map[string]bool, len(ids))
-	canonical := make([]string, 0, len(ids))
-	for _, raw := range ids {
-		id, err := CanonicalID(raw)
-		if err != nil || requested[id] {
-			continue
-		}
-		requested[id] = true
-		canonical = append(canonical, id)
-	}
-	if len(canonical) == 0 {
-		return nil
+func (s *clientSession) ReadStatuses(ctx context.Context, c Config, ids []string, cache *statusSchema) (map[string]issuesync.StatusObservation, error) {
+	if err := s.validate(c); err != nil {
+		return nil, statusReadError(err)
 	}
 	schema, err := s.ensureStatusSchema(ctx, c, cache)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	rows, err := readCollection(ctx, s, statusBatchQuery, map[string]any{"filter": map[string]any{"id": map[string]any{"in": canonical}}}, "issues")
+	requested := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		requested[id] = true
+	}
+	rows, err := readCollection(ctx, s, statusBatchQuery, map[string]any{"filter": map[string]any{"id": map[string]any{"in": ids}}}, "issues")
 	if err != nil {
-		return nil
+		return nil, statusReadError(err)
 	}
 	out := make(map[string]issuesync.StatusObservation, len(rows))
 	for _, raw := range rows {
@@ -148,7 +139,7 @@ func (s *clientSession) ReadStatuses(ctx context.Context, c Config, ids []string
 		}
 		out[i.ID] = obs
 	}
-	return out
+	return out, nil
 }
 func (s *clientSession) ReadStatus(ctx context.Context, c Config, id string) (issuesync.StatusObservation, error) {
 	obs, _, err := s.readStatusCached(ctx, c, id, nil)

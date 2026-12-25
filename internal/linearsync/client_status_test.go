@@ -1,6 +1,7 @@
 package linearsync
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -295,26 +296,25 @@ func TestStatusPrefetchHandlesArchivedAndTrashedFallback(t *testing.T) {
 		i["trashed"] = true
 		return i
 	}
+	base := statusTransport(t, nil, wireIssue)
 	c := mockClient(t, func(r *http.Request) (*http.Response, error) {
-		query, v := requestBody(t, r)
+		raw, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		r.Body = io.NopCloser(bytes.NewReader(raw))
 		switch {
-		case strings.Contains(query, "KataLinearScope"):
-			return dataResponse(map[string]any{"viewer": map[string]any{"organization": map[string]any{"id": workspaceID}}, "team": map[string]any{"id": teamID, "name": "Example team", "organization": map[string]any{"id": workspaceID}, "archivedAt": nil}}), nil
-		case strings.Contains(query, "KataLinearStates"):
-			return dataResponse(map[string]any{"workflowStates": map[string]any{"nodes": []any{map[string]any{"id": stateID, "type": "unstarted", "position": 0, "team": map[string]any{"id": teamID}, "archivedAt": nil}, map[string]any{"id": closedStateID, "type": "completed", "position": 1, "team": map[string]any{"id": teamID}, "archivedAt": nil}}, "pageInfo": map[string]any{"hasNextPage": false}}}), nil
-		case strings.Contains(query, "KataLinearBatchStatus"):
+		case bytes.Contains(raw, []byte("KataLinearBatchStatus")):
+			query, _ := requestBody(t, r)
 			batchReads++
 			require.Contains(t, query, "includeArchived: true")
 			return dataResponse(map[string]any{"issues": map[string]any{"nodes": []any{archivedIssue()}, "pageInfo": map[string]any{"hasNextPage": false}}}), nil
-		case strings.Contains(query, "KataLinearStatus"):
+		case bytes.Contains(raw, []byte("KataLinearStatus")):
+			_, v := requestBody(t, r)
 			id := v["id"].(string)
 			singleReads = append(singleReads, id)
 			require.Equal(t, trashedID, id)
 			return dataResponse(map[string]any{"issue": trashedIssue()}), nil
-		default:
-			t.Fatalf("unexpected query %s", query)
-			return nil, nil
 		}
+		return base(r)
 	})
 	session, err := c.ForRun(t.Context(), statusConfig())
 	require.NoError(t, err)
@@ -322,7 +322,7 @@ func TestStatusPrefetchHandlesArchivedAndTrashedFallback(t *testing.T) {
 	archivedMapping := db.IssueStatusMapping{Mapping: db.ImportMapping{ExternalID: "issue:" + issueID}}
 	trashedMapping := db.IssueStatusMapping{Mapping: db.ImportMapping{ExternalID: "issue:" + trashedID}}
 
-	run.PrefetchStatuses(t.Context(), []db.IssueStatusMapping{archivedMapping, trashedMapping})
+	require.NoError(t, run.PrefetchStatuses(t.Context(), []db.IssueStatusMapping{archivedMapping, trashedMapping}))
 
 	got, err := run.ReadStatus(t.Context(), archivedMapping)
 	require.NoError(t, err)
@@ -337,51 +337,49 @@ func TestStatusPrefetchHandlesArchivedAndTrashedFallback(t *testing.T) {
 	require.Equal(t, []string{trashedID}, singleReads)
 }
 
-func TestStatusPrefetchFallsBackOnBatchError(t *testing.T) {
+func TestStatusPrefetchReturnsBatchAndSchemaErrors(t *testing.T) {
 	const secondID = "77777777-7777-4777-8777-777777777777"
-	batchReads := 0
-	var singleReads []string
-	c := mockClient(t, func(r *http.Request) (*http.Response, error) {
-		query, v := requestBody(t, r)
-		switch {
-		case strings.Contains(query, "KataLinearScope"):
-			return dataResponse(map[string]any{"viewer": map[string]any{"organization": map[string]any{"id": workspaceID}}, "team": map[string]any{"id": teamID, "name": "Example team", "organization": map[string]any{"id": workspaceID}, "archivedAt": nil}}), nil
-		case strings.Contains(query, "KataLinearStates"):
-			return dataResponse(map[string]any{"workflowStates": map[string]any{"nodes": []any{map[string]any{"id": stateID, "type": "unstarted", "position": 0, "team": map[string]any{"id": teamID}, "archivedAt": nil}, map[string]any{"id": closedStateID, "type": "completed", "position": 1, "team": map[string]any{"id": teamID}, "archivedAt": nil}}, "pageInfo": map[string]any{"hasNextPage": false}}}), nil
-		case strings.Contains(query, "KataLinearBatchStatus"):
-			batchReads++
-			return response(200, `{"errors":[{"message":"batch query failed"}]}`), nil
-		case strings.Contains(query, "KataLinearStatus"):
-			id := v["id"].(string)
-			singleReads = append(singleReads, id)
-			i := wireIssue()
-			i["id"] = id
-			if id == secondID {
-				i["state"] = map[string]any{"id": closedStateID}
-				i["completedAt"] = "2026-01-02T00:00:00Z"
-			}
-			return dataResponse(map[string]any{"issue": i}), nil
-		default:
-			t.Fatalf("unexpected query %s", query)
-			return nil, nil
-		}
-	})
-	session, err := c.ForRun(t.Context(), statusConfig())
-	require.NoError(t, err)
-	run := &linearStatusRun{session: session, status: session.(StatusSession), config: statusConfig()}
-	first := db.IssueStatusMapping{Mapping: db.ImportMapping{ExternalID: "issue:" + issueID}}
-	second := db.IssueStatusMapping{Mapping: db.ImportMapping{ExternalID: "issue:" + secondID}}
+	for _, tc := range []struct {
+		name           string
+		failQuery      string
+		wantBatchReads int
+	}{
+		{name: "batch query error", failQuery: "KataLinearBatchStatus", wantBatchReads: 1},
+		{name: "workflow state lookup error", failQuery: "KataLinearStates", wantBatchReads: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			batchReads := 0
+			singleReads := 0
+			base := statusTransport(t, nil, wireIssue)
+			c := mockClient(t, func(r *http.Request) (*http.Response, error) {
+				raw, err := io.ReadAll(r.Body)
+				require.NoError(t, err)
+				r.Body = io.NopCloser(bytes.NewReader(raw))
+				switch {
+				case bytes.Contains(raw, []byte(tc.failQuery)):
+					if tc.failQuery == "KataLinearBatchStatus" {
+						batchReads++
+					}
+					return response(200, `{"errors":[{"message":"query failed"}]}`), nil
+				case bytes.Contains(raw, []byte("KataLinearBatchStatus")):
+					batchReads++
+				case bytes.Contains(raw, []byte("KataLinearStatus")):
+					singleReads++
+				}
+				return base(r)
+			})
+			session, err := c.ForRun(t.Context(), statusConfig())
+			require.NoError(t, err)
+			run := &linearStatusRun{session: session, status: session.(StatusSession), config: statusConfig()}
+			first := db.IssueStatusMapping{Mapping: db.ImportMapping{ExternalID: "issue:" + issueID}}
+			second := db.IssueStatusMapping{Mapping: db.ImportMapping{ExternalID: "issue:" + secondID}}
 
-	run.PrefetchStatuses(t.Context(), []db.IssueStatusMapping{first, second})
-
-	gotFirst, err := run.ReadStatus(t.Context(), first)
-	require.NoError(t, err)
-	require.Equal(t, "open", gotFirst.Status)
-
-	gotSecond, err := run.ReadStatus(t.Context(), second)
-	require.NoError(t, err)
-	require.Equal(t, "closed", gotSecond.Status)
-
-	require.Equal(t, 1, batchReads)
-	require.Equal(t, []string{issueID, secondID}, singleReads)
+			err = run.PrefetchStatuses(t.Context(), []db.IssueStatusMapping{first, second})
+			var classified *issuesync.StatusError
+			require.ErrorAs(t, err, &classified)
+			require.True(t, classified.Blocked)
+			require.Equal(t, tc.wantBatchReads, batchReads)
+			require.Zero(t, singleReads)
+		})
+	}
 }

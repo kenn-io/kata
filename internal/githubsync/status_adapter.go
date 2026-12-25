@@ -44,10 +44,10 @@ func statusMappingNumber(m db.IssueStatusMapping) (int, error) {
 	}
 	return number, nil
 }
-func (r *githubStatusRun) PrefetchStatuses(ctx context.Context, mappings []db.IssueStatusMapping) {
+func (r *githubStatusRun) PrefetchStatuses(ctx context.Context, mappings []db.IssueStatusMapping) error {
 	batch, ok := r.session.(StatusBatchSession)
 	if !ok {
-		return
+		return nil
 	}
 	targets := make([]StatusLocator, 0, len(mappings))
 	for _, m := range mappings {
@@ -56,6 +56,7 @@ func (r *githubStatusRun) PrefetchStatuses(ctx context.Context, mappings []db.Is
 		}
 	}
 	r.prefetched = batch.ReadStatuses(ctx, r.config, targets)
+	return nil
 }
 
 func (r *githubStatusRun) ReadStatus(ctx context.Context, m db.IssueStatusMapping) (issuesync.StatusObservation, error) {

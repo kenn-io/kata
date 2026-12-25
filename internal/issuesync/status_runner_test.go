@@ -471,11 +471,13 @@ func TestStatusRunnerSuccessCannotAdvanceCursorAfterOperatorEdit(t *testing.T) {
 
 type prefetchStatusTestRun struct {
 	*statusTestRun
-	mappings []db.IssueStatusMapping
+	mappings    []db.IssueStatusMapping
+	prefetchErr error
 }
 
-func (r *prefetchStatusTestRun) PrefetchStatuses(_ context.Context, mappings []db.IssueStatusMapping) {
+func (r *prefetchStatusTestRun) PrefetchStatuses(_ context.Context, mappings []db.IssueStatusMapping) error {
 	r.mappings = mappings
+	return r.prefetchErr
 }
 
 func TestStatusRunnerPrefetchExcludesPendingMappings(t *testing.T) {
@@ -495,4 +497,36 @@ func TestStatusRunnerPrefetchExcludesPendingMappings(t *testing.T) {
 	}
 	_, err = NewRunner(RunnerConfig{Store: s, Adapter: statusAdapter(b, run), Clock: func() time.Time { return at }}).RunOnce(t.Context(), b.ID)
 	require.NoError(t, err)
+}
+
+func TestStatusRunnerPrefetchErrorStopsLapAndKeepsCursor(t *testing.T) {
+	s, b, ms, at := statusFixture(t, 3)
+	wantCursor := db.IssueStatusScanCursor{After: ms[0].Mapping.ID, Through: ms[2].Mapping.ID}
+	raw, err := db.SetIssueStatusScanConfig(b.Config, db.IssueStatusScanState{Sweep: wantCursor})
+	require.NoError(t, err)
+	_, err = s.ExecContext(t.Context(), `UPDATE issue_sync_bindings SET config_json = $1 WHERE id = $2`, string(raw), b.ID)
+	require.NoError(t, err)
+
+	reads := 0
+	run := &prefetchStatusTestRun{
+		statusTestRun: &statusTestRun{
+			read: func(context.Context, db.IssueStatusMapping) (StatusObservation, error) {
+				reads++
+				return observed("open", at), nil
+			},
+			write: func(context.Context, db.IssueStatusMapping, string, func() error) (StatusObservation, error) {
+				t.Fatal("no pending intent")
+				return StatusObservation{}, nil
+			},
+		},
+		prefetchErr: &StatusError{Message: "batch status unavailable", HTTPStatus: 503},
+	}
+	_, err = NewRunner(RunnerConfig{Store: s, Adapter: statusAdapter(b, run), Clock: func() time.Time { return at }}).RunOnce(t.Context(), b.ID)
+	require.ErrorContains(t, err, "batch status unavailable")
+	require.Zero(t, reads)
+	b, err = s.IssueSyncBindingByID(t.Context(), b.ID)
+	require.NoError(t, err)
+	scan, err := db.DecodeIssueStatusScan(b.Config)
+	require.NoError(t, err)
+	require.Equal(t, wantCursor, scan.Sweep)
 }
