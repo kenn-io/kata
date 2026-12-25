@@ -595,6 +595,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, toastExpireCmd(toastNoBindingTTL)
 		}
+		// Rows sort by latest activity, so remember the highlighted project
+		// before the new data moves it.
+		highlightedID, _, highlighted := m.selectedProjectsViewProject()
 		if pl.projects != nil {
 			m.projectsByID = pl.projects
 		}
@@ -613,16 +616,11 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// flag.
 			m.projectsStale = false
 		}
-		// A shrinking refetch (e.g. archive on another client) may leave
-		// m.projectsCursor past the end of the row list. Clamp here so
-		// Enter on the visually-highlighted row doesn't no-op against an
-		// out-of-range cursor in applyProjectsViewSelection.
-		rowCount := len(projectsRows(m.projectsByID, m.projectIdentByID, m.projectStats))
-		if m.projectsCursor >= rowCount {
-			m.projectsCursor = rowCount - 1
-		}
-		if m.projectsCursor < 0 {
-			m.projectsCursor = 0
+		// A project that is gone (e.g. archived on another client) puts the
+		// highlight on "All projects", so Enter can't open its neighbor.
+		if highlighted {
+			rows := projectsRows(m.projectsByID, m.projectIdentByID, m.projectStats)
+			m.projectsCursor = cursorForScope(rows, scope{projectID: highlightedID})
 		}
 		return m, nil
 	}
