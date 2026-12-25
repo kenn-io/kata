@@ -22,10 +22,6 @@ type RecurrenceInput struct {
 	Stop          bool
 }
 
-type recurrenceAPI interface {
-	SaveRecurrence(ctx context.Context, projectID int64, ref string, in RecurrenceInput) (*MutationResp, error)
-}
-
 // SaveRecurrence starts, changes, or stops the recurrence of an issue through
 // the same shared logic as kata schedule --repeat. The daemon validates the
 // rule; its refusal comes back as the error.

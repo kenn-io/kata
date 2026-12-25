@@ -15,42 +15,10 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
+	"go.kenn.io/kata/internal/transcript"
 	"go.kenn.io/kata/pkg/client/generated"
 	"golang.org/x/mod/semver"
 )
-
-type cronAPI interface {
-	ListCronJobs(ctx context.Context, projectID int64, includeDeleted bool) (CronJobsRead, error)
-	ShowCronJob(ctx context.Context, projectID int64, uid string) (CronJobRead, error)
-	PutCronJob(ctx context.Context, projectID int64, uid string, write kataapi.PutCronJobBody) error
-	CronJobEnabled(ctx context.Context, projectID int64, uid, expected, actor string, enabled, discard bool) (db.CronJob, error)
-	ListCronWorkflows(ctx context.Context, projectID int64, includeDeleted bool) ([]generated.CronWorkflow, error)
-	ArchiveCronDefinition(ctx context.Context, projectID int64, change CronArchiveChange) error
-	ShowCronWorkflow(ctx context.Context, projectID int64, uid string) (db.CronWorkflow, error)
-	PutCronWorkflow(ctx context.Context, projectID int64, uid string, write kataapi.PutCronWorkflowBody) error
-	ListCronRuns(context.Context, int64) (CronRunPage, error)
-	ListCronJobRuns(ctx context.Context, projectID int64, jobUID, beforeUID string, limit int64) ([]generated.CronRun, string, error)
-	CronRunStats(ctx context.Context, projectID int64, jobUID string) (*generated.CronRunStatsResponseBody, error)
-	ShowCronRun(context.Context, int64, string) (db.CronRunView, error)
-	ListCronRequests(context.Context, int64) ([]db.CronRequest, error)
-	RequestCron(ctx context.Context, projectID int64, uid, kind, target, actor string) error
-	readCronProjectState(context.Context, int64) (cronProjectState, error)
-	readCronParent(ctx context.Context, projectID int64, parentUID string) (cronParent, error)
-}
-
-type cronRuntimeAPI interface {
-	ListCronRuntimes(context.Context, int64) (*generated.RuntimeInventory, error)
-}
-
-var _ cronRuntimeAPI = (*Client)(nil)
-var _ cronRuntimeAPI = (*undoClient)(nil)
-
-// cronTranscriptAPI reads the transcript link recorded when an issue closed.
-type cronTranscriptAPI interface {
-	CronIssueTranscript(ctx context.Context, projectID int64, issueUID string) (string, error)
-}
-
-var _ cronTranscriptAPI = (*Client)(nil)
 
 // CronIssueTranscript returns the transcript URL recorded on the issue's
 // effective close event, or "" when the issue is open or the close recorded
@@ -200,7 +168,11 @@ func listCronRuns(ctx context.Context, client *generated.Client, projectID int64
 	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil); err != nil {
 		return nil, "", err
 	}
-	return wire.JSON200.Runs, deref(wire.JSON200.NextBeforeUID), nil
+	next := ""
+	if wire.JSON200.NextBeforeUID != nil {
+		next = *wire.JSON200.NextBeforeUID
+	}
+	return wire.JSON200.Runs, next, nil
 }
 
 // CronRunStats reads one job's run statistics over the daemon's default
@@ -640,4 +612,21 @@ func (c *Client) ListCronRuntimes(ctx context.Context, projectID int64) (*genera
 		return nil, fmt.Errorf("cron runtime inventory missing from successful response")
 	}
 	return wire.JSON200, nil
+}
+
+// closingTranscriptURL returns the transcript URL recorded on the close event
+// closeUID, or "" when that close recorded none or an invalid one.
+func closingTranscriptURL(events []EventLogEntry, closeUID string) string {
+	for _, e := range events {
+		if e.UID != closeUID {
+			continue
+		}
+		raw, err := json.Marshal(e.Payload["transcript"])
+		var t transcript.Transcript
+		if err != nil || json.Unmarshal(raw, &t) != nil || t.URL == "" || t.Validate() != nil {
+			return ""
+		}
+		return t.URL
+	}
+	return ""
 }

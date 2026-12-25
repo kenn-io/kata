@@ -14,12 +14,6 @@ import (
 
 const cronProgressPrefix = "cron.progress."
 
-// reopenBacklogAPI reports how many recurring children reopening an issue
-// would deliver. Clients that cannot answer simply reopen without a prompt.
-type reopenBacklogAPI interface {
-	ReopenBacklog(ctx context.Context, projectID int64, ref string) (int, error)
-}
-
 // ReopenBacklog sums, over every native recurring job whose progress is stored
 // on the issue, the children the daemon would create once the issue is open
 // again. Jobs that cannot be read or planned count as zero: the figure is a

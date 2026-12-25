@@ -22,6 +22,12 @@ type undoAttempt struct {
 	unknown  bool
 }
 
+// undoAttemptOf returns the attempt that an undoClient left on resp, or nil.
+func undoAttemptOf(resp *MutationResp) *undoAttempt {
+	attempt, _ := resp.Undo.(*undoAttempt)
+	return attempt
+}
+
 func (a *undoAttempt) complete() {
 	if a == nil || a.client == nil {
 		return
@@ -141,24 +147,24 @@ func (c *undoClient) edit(ctx context.Context, projectID int64, ref, actor, kind
 	instance := c.instance
 	c.mu.Unlock()
 	if instance.InstanceUID == "" {
-		return &MutationResp{undo: attempt}, errors.New("daemon instance identity is unavailable")
+		return &MutationResp{Undo: attempt}, errors.New("daemon instance identity is unavailable")
 	}
 	before, err := c.readIssue(ctx, projectID, ref)
 	if err != nil || before == nil || before.Issue == nil {
 		if err == nil {
 			err = errors.New("issue preflight returned no issue")
 		}
-		return &MutationResp{undo: attempt}, err
+		return &MutationResp{Undo: attempt}, err
 	}
 	issue := *before.Issue
 	if issue.UID == "" {
-		return &MutationResp{undo: attempt}, errors.New("issue preflight returned no UID")
+		return &MutationResp{Undo: attempt}, errors.New("issue preflight returned no UID")
 	}
 	resp, err := write(issue.UID)
 	if resp == nil {
 		resp = &MutationResp{}
 	}
-	resp.undo = attempt
+	resp.Undo = attempt
 	if err != nil {
 		// A write may have committed before transport or server failure.
 		attempt.unknown = ambiguousWriteError(err)
@@ -225,8 +231,8 @@ func (c *undoClient) AddLink(ctx context.Context, projectID int64, ref string, b
 	resp, err := c.edit(ctx, projectID, ref, actor, "link.add", func(uid string) (*MutationResp, error) {
 		return c.KataAPI.AddLink(ctx, projectID, uid, body, actor)
 	})
-	if resp != nil && resp.undo != nil && resp.undo.entry != nil {
-		entry := resp.undo.entry
+	if resp != nil && undoAttemptOf(resp) != nil && undoAttemptOf(resp).entry != nil {
+		entry := undoAttemptOf(resp).entry
 		link := entry.link
 		if !body.Replace {
 			// A parent seen in preflight was removed by someone else.
@@ -244,8 +250,8 @@ func (c *undoClient) AddLink(ctx context.Context, projectID int64, ref string, b
 			}
 		}
 		if link == nil || link.Type != body.Type || !validEndpoint {
-			resp.undo.entry = nil
-			resp.undo.boundary = "link response did not match the created link"
+			undoAttemptOf(resp).entry = nil
+			undoAttemptOf(resp).boundary = "link response did not match the created link"
 		}
 	}
 	return resp, err
@@ -273,8 +279,8 @@ func (c *undoClient) AddLabel(ctx context.Context, projectID int64, ref, label, 
 	resp, err := c.edit(ctx, projectID, ref, actor, "label.add", func(uid string) (*MutationResp, error) {
 		return c.KataAPI.AddLabel(ctx, projectID, uid, label, actor)
 	})
-	if resp != nil && resp.undo != nil && resp.undo.entry != nil {
-		resp.undo.entry.label = label
+	if resp != nil && undoAttemptOf(resp) != nil && undoAttemptOf(resp).entry != nil {
+		undoAttemptOf(resp).entry.label = label
 	}
 	return resp, err
 }
@@ -283,12 +289,12 @@ func (c *undoClient) RemoveLabel(ctx context.Context, projectID int64, ref, labe
 	resp, err := c.edit(ctx, projectID, ref, actor, "label.remove", func(uid string) (*MutationResp, error) {
 		return c.KataAPI.RemoveLabel(ctx, projectID, uid, label, actor)
 	})
-	if resp != nil && resp.undo != nil && resp.undo.entry != nil {
+	if resp != nil && undoAttemptOf(resp) != nil && undoAttemptOf(resp).entry != nil {
 		if db.IsPriorityLabel(label) {
-			resp.undo.entry = nil
-			resp.undo.boundary = "removing a priority label cannot be undone"
+			undoAttemptOf(resp).entry = nil
+			undoAttemptOf(resp).boundary = "removing a priority label cannot be undone"
 		} else {
-			resp.undo.entry.label = label
+			undoAttemptOf(resp).entry.label = label
 		}
 	}
 	return resp, err
@@ -355,7 +361,7 @@ func (c *undoClient) boundaryWrite(ctx context.Context, reason string, write fun
 	if resp == nil {
 		resp = &MutationResp{}
 	}
-	resp.undo = attempt
+	resp.Undo = attempt
 	if err != nil {
 		attempt.unknown = ambiguousWriteError(err)
 	} else if resp.Changed {
@@ -451,4 +457,26 @@ func (c *undoClient) ClearAttentionRequest(ctx context.Context, projectID int64,
 		return errors.New("attention client unavailable")
 	}
 	return api.ClearAttentionRequest(ctx, projectID, ref, key, raw, actor)
+}
+
+func (c *undoClient) DeleteIssue(ctx context.Context, projectID int64, ref, qualifiedID, actor string) (*MutationResp, error) {
+	writer, ok := c.KataAPI.(deleteAPI)
+	if !ok {
+		return nil, errors.New("connected client cannot delete issues")
+	}
+	resp, err := c.edit(ctx, projectID, ref, actor, "delete", func(uid string) (*MutationResp, error) {
+		return writer.DeleteIssue(ctx, projectID, uid, qualifiedID, actor)
+	})
+	if resp != nil && undoAttemptOf(resp) != nil && undoAttemptOf(resp).entry != nil {
+		undoAttemptOf(resp).entry.before.QualifiedID = qualifiedID
+	}
+	return resp, err
+}
+
+func (c *undoClient) RestoreIssue(ctx context.Context, projectID int64, ref, actor string) (*MutationResp, error) {
+	restorer, ok := c.KataAPI.(deleteAPI)
+	if !ok {
+		return nil, errors.New("connected client cannot restore issues")
+	}
+	return restorer.RestoreIssue(ctx, projectID, ref, actor)
 }

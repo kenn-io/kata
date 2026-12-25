@@ -13,14 +13,6 @@ import (
 	"go.kenn.io/kata/internal/api"
 )
 
-// DatesInput is one dates save: the keys to write and the revision the form
-// read. A nil value clears its key.
-type DatesInput struct {
-	Actor           string
-	IfMatchRevision int64
-	Set             map[string]*string
-}
-
 type datesAPI interface {
 	SetDates(ctx context.Context, projectID int64, ref string, in DatesInput) (*MutationResp, error)
 }
@@ -204,14 +196,14 @@ func (lm listModel) withCurrentIssue(current Issue) listModel {
 	for _, issues := range [][]Issue{lm.issues, lm.ranked.hits} {
 		for i := range issues {
 			if issues[i].UID == current.UID {
-				issues[i] = issues[i].withCurrentDates(current)
+				issues[i] = withCurrentDates(issues[i], current)
 			}
 		}
 	}
 	return lm
 }
 
-func (issue Issue) withCurrentDates(current Issue) Issue {
+func withCurrentDates(issue, current Issue) Issue {
 	issue.Metadata, issue.Revision = current.Metadata, current.Revision
 	issue.Status, issue.ClosedAt = current.Status, current.ClosedAt
 	issue.ScheduledOnDate, issue.DeadlineOnDate = current.ScheduledOnDate, current.DeadlineOnDate

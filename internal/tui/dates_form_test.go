@@ -256,7 +256,7 @@ func TestDatesFormConflictRefreshesResolvedDatesAndTodayMembership(t *testing.T)
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newDatesHarness(t, map[string]string{"scheduled_on": "2026-11-02", "deadline_on": "2026-11-02"}, viewList)
-			h.m.list.filter = ListFilter{Date: dateToday}.stampDay()
+			h.m.list.filter = stampDay(ListFilter{Date: dateToday})
 			var otherUID string
 			if tc.otherToday {
 				other, _, err := h.env.DB.CreateIssue(t.Context(), db.CreateIssueParams{
@@ -349,7 +349,7 @@ func TestDatesFormConflictRemovesRemotelyClosedIssueFromToday(t *testing.T) {
 	withClock(t, func() time.Time { return datesNow })
 	h := newDatesHarness(t, map[string]string{"scheduled_on": "2026-11-02"}, viewList)
 	h.m.sseCh = nil
-	h.m.list.filter = ListFilter{Date: dateToday}.stampDay()
+	h.m.list.filter = stampDay(ListFilter{Date: dateToday})
 	h.openForm()
 	remote := NewClient(h.env.URL, h.env.HTTP)
 	_, err := remote.Close(t.Context(), h.issue.ProjectID, h.issue.UID, "bob")

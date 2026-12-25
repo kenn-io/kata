@@ -22,21 +22,6 @@ import (
 // any file that is not tiny.
 const attachmentTransferTimeout = 75 * time.Minute
 
-// attachmentAPI is the optional client surface behind the Attachments section.
-// Paths are local filesystem paths: the transfer streams between the file and
-// the daemon without holding the content in memory.
-type attachmentAPI interface {
-	// UploadAttachment sends the file at path as an attachment named after its
-	// base name.
-	UploadAttachment(ctx context.Context, projectID int64, ref, actor, path string) (*MutationResp, error)
-	// SaveAttachment writes the attachment's content to dest, which must not
-	// exist. size is the byte count the issue's reference records.
-	SaveAttachment(ctx context.Context, projectID int64, ref, attachmentID string, size int64, dest string) error
-	// UnlinkAttachment clears the issue's reference to the attachment, guarded
-	// by If-Match on the revision the caller read.
-	UnlinkAttachment(ctx context.Context, projectID int64, ref, attachmentID, actor string, ifMatchRevision int64) (*MutationResp, error)
-}
-
 // transferClient is the daemon client without its overall request timeout: a
 // large body outlives the TUI's 5s default. It shares the transport, so the
 // target and credential are the ones the TUI already uses.
@@ -63,7 +48,7 @@ func (c *Client) doTransfer(ctx context.Context, hc *http.Client, req *http.Requ
 	if urlErr, ok := errors.AsType[*url.Error](err); ok {
 		err = urlErr.Err
 	}
-	if _, profileTransport := hc.Transport.(localProfileTransport); profileTransport {
+	if _, profileTransport := hc.Transport.(selfRecoveringTransport); profileTransport {
 		return nil, fmt.Errorf("%s %s: %w", req.Method, req.URL.Path, err)
 	}
 	bare := req.Clone(ctx)

@@ -151,16 +151,16 @@ func TestUndoClientRecordsCloseAndBoundsHistory(t *testing.T) {
 	resp, err := c.Close(t.Context(), 7, "abc4", "alice")
 	require.NoError(t, err)
 	require.Equal(t, 1, f.closeCalls)
-	require.NotNil(t, resp.undo)
-	require.NotNil(t, resp.undo.entry)
-	require.Equal(t, "close", resp.undo.entry.kind)
-	require.Equal(t, "01JZ0000000000000000000001", resp.undo.entry.uid)
-	require.Equal(t, int64(3), resp.undo.entry.before.Revision)
-	require.Equal(t, int64(4), resp.undo.entry.revision)
+	require.NotNil(t, undoAttemptOf(resp))
+	require.NotNil(t, undoAttemptOf(resp).entry)
+	require.Equal(t, "close", undoAttemptOf(resp).entry.kind)
+	require.Equal(t, "01JZ0000000000000000000001", undoAttemptOf(resp).entry.uid)
+	require.Equal(t, int64(3), undoAttemptOf(resp).entry.before.Revision)
+	require.Equal(t, int64(4), undoAttemptOf(resp).entry.revision)
 
 	var h undoHistory
 	for range 21 {
-		h.push(*resp.undo.entry)
+		h.push(*undoAttemptOf(resp).entry)
 	}
 	require.Len(t, h.entries, 20)
 }
@@ -178,7 +178,7 @@ func TestUndoClientQueuesSecondWriteUntilCompletion(t *testing.T) {
 			result <- err
 		}()
 		synctest.Wait()
-		first.undo.complete()
+		undoAttemptOf(first).complete()
 		require.NoError(t, <-result)
 		require.Equal(t, 2, f.closeCalls)
 	})
@@ -191,8 +191,8 @@ func TestUndoClientCreatesBoundaryForRecurringClose(t *testing.T) {
 	c := newConnectedUndoClient(t, f)
 	resp, err := c.Close(t.Context(), 7, "abc4", "alice")
 	require.NoError(t, err)
-	require.Nil(t, resp.undo.entry)
-	require.Contains(t, resp.undo.boundary, "recurring")
+	require.Nil(t, undoAttemptOf(resp).entry)
+	require.Contains(t, undoAttemptOf(resp).boundary, "recurring")
 }
 
 func TestUndoClientTimedAssignmentClearsHistory(t *testing.T) {
@@ -200,8 +200,8 @@ func TestUndoClientTimedAssignmentClearsHistory(t *testing.T) {
 	c := newConnectedUndoClient(t, f)
 	resp, err := c.ClaimTimedAssignment(t.Context(), 7, "abc4", "alice", time.Minute)
 	require.NoError(t, err)
-	require.NotNil(t, resp.undo)
-	require.Contains(t, resp.undo.boundary, "timed assignment")
+	require.NotNil(t, undoAttemptOf(resp))
+	require.Contains(t, undoAttemptOf(resp).boundary, "timed assignment")
 }
 
 func TestUndoClientOwnerEditWithExpiryCreatesBoundary(t *testing.T) {
@@ -210,8 +210,8 @@ func TestUndoClientOwnerEditWithExpiryCreatesBoundary(t *testing.T) {
 		writeResp: &MutationResp{Issue: &Issue{UID: "01JZ0000000000000000000001", ProjectID: 7}, Changed: true}}
 	resp, err := newConnectedUndoClient(t, f).Assign(t.Context(), 7, "abc4", "bob", "alice")
 	require.NoError(t, err)
-	require.Nil(t, resp.undo.entry)
-	require.Contains(t, resp.undo.boundary, "expiry")
+	require.Nil(t, undoAttemptOf(resp).entry)
+	require.Contains(t, undoAttemptOf(resp).boundary, "expiry")
 }
 
 func TestUndoClientRecordsExactCreatedLink(t *testing.T) {
@@ -221,8 +221,8 @@ func TestUndoClientRecordsExactCreatedLink(t *testing.T) {
 	c := newConnectedUndoClient(t, f)
 	resp, err := c.AddLink(t.Context(), 7, "abc4", LinkBody{Type: "related", ToRef: "def4"}, "alice")
 	require.NoError(t, err)
-	require.Equal(t, int64(42), resp.undo.entry.link.ID)
-	require.Equal(t, link.To.UID, resp.undo.entry.link.To.UID)
+	require.Equal(t, int64(42), undoAttemptOf(resp).entry.link.ID)
+	require.Equal(t, link.To.UID, undoAttemptOf(resp).entry.link.To.UID)
 }
 
 func TestUndoClientRecordsSupportedFieldChanges(t *testing.T) {
@@ -268,15 +268,15 @@ func TestUndoClientRecordsSupportedFieldChanges(t *testing.T) {
 			resp, err := tc.call(newConnectedUndoClient(t, f))
 			require.NoError(t, err)
 			if tc.kind == "" {
-				require.Nil(t, resp.undo.entry)
-				require.Equal(t, "removing a priority label cannot be undone", resp.undo.boundary)
+				require.Nil(t, undoAttemptOf(resp).entry)
+				require.Equal(t, "removing a priority label cannot be undone", undoAttemptOf(resp).boundary)
 				return
 			}
-			require.NotNil(t, resp.undo.entry)
-			require.Equal(t, tc.kind, resp.undo.entry.kind)
-			require.Equal(t, tc.before.Body, resp.undo.entry.before.Body)
-			require.Equal(t, tc.before.Owner, resp.undo.entry.before.Owner)
-			require.Equal(t, tc.before.Priority, resp.undo.entry.before.Priority)
+			require.NotNil(t, undoAttemptOf(resp).entry)
+			require.Equal(t, tc.kind, undoAttemptOf(resp).entry.kind)
+			require.Equal(t, tc.before.Body, undoAttemptOf(resp).entry.before.Body)
+			require.Equal(t, tc.before.Owner, undoAttemptOf(resp).entry.before.Owner)
+			require.Equal(t, tc.before.Priority, undoAttemptOf(resp).entry.before.Priority)
 		})
 	}
 }
@@ -286,9 +286,9 @@ func TestUndoClientNoopHasNoEntry(t *testing.T) {
 		writeResp: &MutationResp{Changed: false}}
 	resp, err := newConnectedUndoClient(t, f).AddLabel(t.Context(), 7, "abc4", "urgent", "bob")
 	require.NoError(t, err)
-	require.NotNil(t, resp.undo)
-	require.Nil(t, resp.undo.entry)
-	require.Empty(t, resp.undo.boundary)
+	require.NotNil(t, undoAttemptOf(resp))
+	require.Nil(t, undoAttemptOf(resp).entry)
+	require.Empty(t, undoAttemptOf(resp).boundary)
 }
 
 func TestUndoClientRecordsEvidenceClose(t *testing.T) {
@@ -296,8 +296,8 @@ func TestUndoClientRecordsEvidenceClose(t *testing.T) {
 		closeResp: &MutationResp{Issue: &Issue{Status: "closed", Revision: 2}, Changed: true}}
 	resp, err := newConnectedUndoClient(t, f).CloseWithEvidence(t.Context(), 7, "abc4", CloseInput{Actor: "bob", Reason: "done", Message: "finished"})
 	require.NoError(t, err)
-	require.Equal(t, "close", resp.undo.entry.kind)
-	require.Equal(t, "bob", resp.undo.entry.actor)
+	require.Equal(t, "close", undoAttemptOf(resp).entry.kind)
+	require.Equal(t, "bob", undoAttemptOf(resp).entry.actor)
 }
 
 func TestUndoClientUnsafeWritesClearHistory(t *testing.T) {
@@ -317,8 +317,8 @@ func TestUndoClientUnsafeWritesClearHistory(t *testing.T) {
 			f := &undoTestAPI{createResp: &MutationResp{Changed: true}, commentResp: &MutationResp{Changed: true}}
 			resp, err := tc.call(newConnectedUndoClient(t, f))
 			require.NoError(t, err)
-			require.Nil(t, resp.undo.entry)
-			require.Contains(t, resp.undo.boundary, tc.reason)
+			require.Nil(t, undoAttemptOf(resp).entry)
+			require.Contains(t, undoAttemptOf(resp).boundary, tc.reason)
 		})
 	}
 }
@@ -328,8 +328,8 @@ func TestUndoClientMissingCreatedLinkIsBoundary(t *testing.T) {
 		linkResp: &MutationResp{Issue: &Issue{Status: "open"}, Changed: true}}
 	resp, err := newConnectedUndoClient(t, f).AddLink(t.Context(), 7, "abc4", LinkBody{Type: "parent", ToRef: "def4"}, "bob")
 	require.NoError(t, err)
-	require.Nil(t, resp.undo.entry)
-	require.Contains(t, resp.undo.boundary, "link response")
+	require.Nil(t, undoAttemptOf(resp).entry)
+	require.Contains(t, undoAttemptOf(resp).boundary, "link response")
 }
 
 func TestUndoClientWrongIssueMutationResponseIsBoundary(t *testing.T) {
@@ -337,8 +337,8 @@ func TestUndoClientWrongIssueMutationResponseIsBoundary(t *testing.T) {
 		closeResp: &MutationResp{Issue: &Issue{UID: "01JZ0000000000000000000009", ProjectID: 7, Status: "closed"}, Changed: true}}
 	resp, err := newConnectedUndoClient(t, f).Close(t.Context(), 7, "abc4", "bob")
 	require.NoError(t, err)
-	require.Nil(t, resp.undo.entry)
-	require.Contains(t, resp.undo.boundary, "different issue")
+	require.Nil(t, undoAttemptOf(resp).entry)
+	require.Contains(t, undoAttemptOf(resp).boundary, "different issue")
 }
 
 func TestUndoClientUnrelatedCreatedLinkResponseIsBoundary(t *testing.T) {
@@ -347,8 +347,8 @@ func TestUndoClientUnrelatedCreatedLinkResponseIsBoundary(t *testing.T) {
 			Link: &LinkEntry{ID: 42, Type: "related", From: LinkPeer{UID: "other-1"}, To: LinkPeer{UID: "other-2"}}}}
 	resp, err := newConnectedUndoClient(t, f).AddLink(t.Context(), 7, "abc4", LinkBody{Type: "related", ToRef: "def4"}, "bob")
 	require.NoError(t, err)
-	require.Nil(t, resp.undo.entry)
-	require.Contains(t, resp.undo.boundary, "link")
+	require.Nil(t, undoAttemptOf(resp).entry)
+	require.Contains(t, undoAttemptOf(resp).boundary, "link")
 }
 
 func TestModelRecordsCompletedWriteBeforeDetailGenerationGuard(t *testing.T) {
@@ -397,9 +397,9 @@ func TestUndoClientReopensRecordedCloseAfterFreshStateCheck(t *testing.T) {
 	c := newConnectedUndoClient(t, f)
 	resp, err := c.Close(t.Context(), 7, "abc4", "bob")
 	require.NoError(t, err)
-	entry := *resp.undo.entry
+	entry := *undoAttemptOf(resp).entry
 	require.Equal(t, "instance-1", entry.instanceUID)
-	resp.undo.complete()
+	undoAttemptOf(resp).complete()
 	f.issue = *f.closeResp.Issue
 	outcome := c.undo(t.Context(), entry, undoOptions{})
 	require.NoError(t, outcome.err)
@@ -592,8 +592,8 @@ func TestUndoClientDefinitiveRefusalKeepsHistory(t *testing.T) {
 	c := newConnectedUndoClient(t, f)
 	resp, err := c.Close(t.Context(), 7, "abc4", "bob")
 	require.Error(t, err)
-	require.NotNil(t, resp.undo)
-	require.False(t, resp.undo.unknown)
+	require.NotNil(t, undoAttemptOf(resp))
+	require.False(t, undoAttemptOf(resp).unknown)
 	m := initialModel(Options{})
 	m.api = c
 	m.undoHistory.push(undoEntry{kind: "owner.assign"})
@@ -607,7 +607,7 @@ func TestUndoClientTransportFailureClearsHistory(t *testing.T) {
 	c := newConnectedUndoClient(t, f)
 	resp, err := c.Close(t.Context(), 7, "abc4", "bob")
 	require.Error(t, err)
-	require.True(t, resp.undo.unknown)
+	require.True(t, undoAttemptOf(resp).unknown)
 	m := initialModel(Options{})
 	m.api = c
 	m.undoHistory.push(undoEntry{kind: "owner.assign"})
@@ -623,8 +623,8 @@ func TestUndoClientRefusesChangedPrincipal(t *testing.T) {
 	c := newConnectedUndoClient(t, f)
 	resp, err := c.Close(t.Context(), 7, "abc4", "alice")
 	require.NoError(t, err)
-	entry := *resp.undo.entry
-	resp.undo.complete()
+	entry := *undoAttemptOf(resp).entry
+	undoAttemptOf(resp).complete()
 	f.issue = *f.closeResp.Issue
 	f.authActor = "mallory"
 	out := c.undo(t.Context(), entry, undoOptions{})
@@ -836,7 +836,7 @@ func TestUndoClientReusesConnectionIdentityForWrites(t *testing.T) {
 	m, _ = m.handleAuthCapabilities(msg.(authCapabilitiesMsg))
 	resp, err := m.api.Close(t.Context(), 7, "abc4", "alice")
 	require.NoError(t, err)
-	require.Equal(t, "instance-1", resp.undo.entry.instanceUID)
+	require.Equal(t, "instance-1", undoAttemptOf(resp).entry.instanceUID)
 	require.Equal(t, 1, f.instanceCalls, "write must reuse the connection's identity request")
 }
 
@@ -877,7 +877,7 @@ func TestUndoClientQueuedWriteRespectsCancellation(t *testing.T) {
 		c := newConnectedUndoClient(t, f)
 		first, err := c.Close(t.Context(), 7, "abc4", "alice")
 		require.NoError(t, err)
-		defer first.undo.complete()
+		defer undoAttemptOf(first).complete()
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		result := make(chan error, 1)
@@ -904,13 +904,13 @@ func TestUndoClientPreservesWaitingWriteOrder(t *testing.T) {
 			go func() {
 				resp, err := c.SetPriority(t.Context(), 7, "abc4", &priority, "alice")
 				if resp != nil {
-					resp.undo.complete()
+					undoAttemptOf(resp).complete()
 				}
 				results <- err
 			}()
 			synctest.Wait()
 		}
-		first.undo.complete()
+		undoAttemptOf(first).complete()
 		require.NoError(t, <-results)
 		require.NoError(t, <-results)
 		require.Equal(t, []*int64{new(int64(1)), new(int64(2)), new(int64(3))}, f.priorities)

@@ -2,11 +2,9 @@ package tui
 
 import (
 	"context"
-	"encoding/json/v2"
 	"slices"
 
 	tea "charm.land/bubbletea/v2"
-	"go.kenn.io/kata/internal/transcript"
 )
 
 // cronOpenTranscript is the run detail row kind that opens the linked issue's
@@ -138,21 +136,4 @@ func cronOpenURL(open func(context.Context, string) error, url string) tea.Cmd {
 		// Bubble Tea commands carry no caller context.
 		return cronTranscriptOpenedMsg{err: open(context.Background(), url)}
 	}
-}
-
-// closingTranscriptURL returns the transcript URL recorded on the close event
-// closeUID, or "" when that close recorded none or an invalid one.
-func closingTranscriptURL(events []EventLogEntry, closeUID string) string {
-	for _, e := range events {
-		if e.UID != closeUID {
-			continue
-		}
-		raw, err := json.Marshal(e.Payload["transcript"])
-		var t transcript.Transcript
-		if err != nil || json.Unmarshal(raw, &t) != nil || t.URL == "" || t.Validate() != nil {
-			return ""
-		}
-		return t.URL
-	}
-	return ""
 }

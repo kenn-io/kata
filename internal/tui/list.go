@@ -952,7 +952,7 @@ func (lm listModel) storeFetched(msg tea.Msg) listModel {
 
 // refreshDay advances relative date filters and keeps selection on the same issue.
 func (lm listModel) refreshDay() listModel {
-	lm.filter = lm.filter.stampDay()
+	lm.filter = stampDay(lm.filter)
 	lm = lm.expandAncestorsOfSelection()
 	rows := lm.visibleRows()
 	if lm.selectedUID != "" {
@@ -1174,7 +1174,7 @@ func matchesFilter(iss Issue, f ListFilter) bool {
 
 // stampDay pins the day the Date filter evaluates against to now, or
 // clears it when no Date filter is active.
-func (f ListFilter) stampDay() ListFilter {
+func stampDay(f ListFilter) ListFilter {
 	f.Day = ""
 	if f.Date != "" {
 		f.Day = renderNow().Format(time.DateOnly)

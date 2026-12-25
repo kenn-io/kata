@@ -178,9 +178,9 @@ func TestUndoClientRealDaemonCloseAndParentLink(t *testing.T) {
 
 	closed, err := client.Close(ctx, project.ID, child.UID, "alice")
 	require.NoError(t, err)
-	require.NotNil(t, closed.undo.entry)
-	closed.undo.complete()
-	closeOutcome := client.undo(ctx, *closed.undo.entry, undoOptions{})
+	require.NotNil(t, undoAttemptOf(closed).entry)
+	undoAttemptOf(closed).complete()
+	closeOutcome := client.undo(ctx, *undoAttemptOf(closed).entry, undoOptions{})
 	require.NoError(t, closeOutcome.err)
 	require.True(t, closeOutcome.changed)
 	closeOutcome.attempt.complete()
@@ -190,11 +190,11 @@ func TestUndoClientRealDaemonCloseAndParentLink(t *testing.T) {
 
 	linked, err := client.AddLink(ctx, project.ID, child.UID, LinkBody{Type: "parent", ToRef: parent.UID}, "alice")
 	require.NoError(t, err)
-	require.NotNil(t, linked.undo.entry)
-	require.NotNil(t, linked.undo.entry.link)
-	require.Positive(t, linked.undo.entry.link.ID)
-	linked.undo.complete()
-	linkOutcome := client.undo(ctx, *linked.undo.entry, undoOptions{})
+	require.NotNil(t, undoAttemptOf(linked).entry)
+	require.NotNil(t, undoAttemptOf(linked).entry.link)
+	require.Positive(t, undoAttemptOf(linked).entry.link.ID)
+	undoAttemptOf(linked).complete()
+	linkOutcome := client.undo(ctx, *undoAttemptOf(linked).entry, undoOptions{})
 	require.NoError(t, linkOutcome.err)
 	require.True(t, linkOutcome.changed)
 	linkOutcome.attempt.complete()
@@ -529,9 +529,9 @@ func TestUndoClientRealDaemonScopedReopenRequiresEvidence(t *testing.T) {
 	client := newConnectedUndoClient(t, NewClient(env.URL, hc))
 	reopened, err := client.Reopen(ctx, project.ID, issue.UID, "worker-a")
 	require.NoError(t, err)
-	require.NotNil(t, reopened.undo.entry)
-	reopened.undo.complete()
-	entry := *reopened.undo.entry
+	require.NotNil(t, undoAttemptOf(reopened).entry)
+	undoAttemptOf(reopened).complete()
+	entry := *undoAttemptOf(reopened).entry
 	preflight := client.undo(ctx, entry, undoOptions{evidenceRequired: true})
 	require.True(t, preflight.needsEvidence)
 	require.False(t, preflight.changed)
@@ -559,9 +559,9 @@ func TestUndoClientRealDaemonBodyConflictWithoutRevisionChange(t *testing.T) {
 	client := newConnectedUndoClient(t, base)
 	edited, err := client.EditBody(ctx, project.ID, issue.UID, "after", "alice", nil)
 	require.NoError(t, err)
-	require.NotNil(t, edited.undo.entry)
-	entry := *edited.undo.entry
-	edited.undo.complete()
+	require.NotNil(t, undoAttemptOf(edited).entry)
+	entry := *undoAttemptOf(edited).entry
+	undoAttemptOf(edited).complete()
 	external, err := base.EditBody(ctx, project.ID, issue.UID, "someone else's text", "bob", nil)
 	require.NoError(t, err)
 	require.Equal(t, entry.revision, external.Issue.Revision)
@@ -587,8 +587,8 @@ func TestUndoClientRealDaemonDetectsStatusChangedAwayAndBack(t *testing.T) {
 	client := newConnectedUndoClient(t, base)
 	closed, err := client.Close(ctx, project.ID, issue.UID, "alice")
 	require.NoError(t, err)
-	entry := *closed.undo.entry
-	closed.undo.complete()
+	entry := *undoAttemptOf(closed).entry
+	undoAttemptOf(closed).complete()
 	_, err = base.Reopen(ctx, project.ID, issue.UID, "bob")
 	require.NoError(t, err)
 	reclosed, err := base.Close(ctx, project.ID, issue.UID, "bob")
@@ -750,8 +750,8 @@ func TestUndoClientBodySaveVersionCheckFailureKeepsHistory(t *testing.T) {
 	resp, err := newConnectedUndoClient(t, api).EditBody(t.Context(), 7, uid, "new body", "bob", &revision)
 	require.Error(t, err)
 	require.NotNil(t, resp)
-	require.NotNil(t, resp.undo)
-	require.False(t, resp.undo.unknown, "no write was sent, so the outcome is known")
+	require.NotNil(t, undoAttemptOf(resp))
+	require.False(t, undoAttemptOf(resp).unknown, "no write was sent, so the outcome is known")
 }
 
 func runUndoKey(t *testing.T, m Model) Model {

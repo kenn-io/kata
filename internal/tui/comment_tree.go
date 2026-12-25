@@ -10,11 +10,6 @@ import (
 
 const maxCommentDepth = 4
 
-type commentLeaf struct {
-	link  commentref.Link
-	depth int
-}
-
 func compareCommentLinks(a, b commentref.Link) int {
 	return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.UID, b.UID))
 }

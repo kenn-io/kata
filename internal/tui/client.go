@@ -31,6 +31,8 @@ import (
 	"golang.org/x/mod/semver"
 )
 
+const defaultHTTPTimeout = 5 * time.Second
+
 // Client is the typed adapter the TUI uses to talk to the daemon. Errors
 // include the request method+path so toast messages stay actionable.
 type Client struct {
@@ -43,6 +45,10 @@ type Client struct {
 	telemetryTarget        string
 	apiVersion             string // daemon API version, learned once per connection
 }
+
+// selfRecoveringTransport reconnects to a restarted daemon by itself, so the
+// client does not retry its failures.
+type selfRecoveringTransport interface{ RecoversConnection() }
 
 type suppressIssueActionTelemetryKey struct{}
 
@@ -118,7 +124,7 @@ func (c *Client) sendRequest(ctx context.Context, req *http.Request, timeout tim
 		hc = &clone
 	}
 	resp, err := hc.Do(req) //nolint:gosec // G704: generated requests use the daemon selected by the local TUI.
-	_, profileTransport := hc.Transport.(localProfileTransport)
+	_, profileTransport := hc.Transport.(selfRecoveringTransport)
 	if err != nil && !profileTransport && !isTelemetryRequest(ctx) {
 		resp, err = c.retryLocalTransportFailure(ctx, req, err, false)
 	}
@@ -1675,4 +1681,49 @@ func (c *Client) ReportOutcome(ctx context.Context, event, kind string) error {
 		properties["kind"] = kind
 	}
 	return c.reportUsage(ctx, event, properties)
+}
+
+// DeleteIssue soft-deletes the issue. The daemon only accepts the delete when
+// X-Kata-Confirm reads "DELETE <project>#<short_id>"; qualifiedID is that
+// "<project>#<short_id>".
+func (c *Client) DeleteIssue(ctx context.Context, projectID int64, ref, qualifiedID, actor string) (*MutationResp, error) {
+	apiClient, err := c.generatedClient()
+	if err != nil {
+		return nil, err
+	}
+	confirm := "DELETE " + qualifiedID
+	wire, callErr := apiClient.DeleteIssueWithResponse(ctx, &generated.DeleteIssueRequestOptions{
+		PathParams: &generated.DeleteIssuePath{ProjectID: projectID, Ref: ref},
+		Body:       &generated.DeleteIssueBody{Actor: actor},
+		Header:     &generated.DeleteIssueHeaders{XKataConfirm: &confirm},
+	})
+	if wire == nil {
+		return nil, callErr
+	}
+	var resp MutationResp
+	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// RestoreIssue clears a soft delete. The daemon answers changed=false when the
+// issue is not deleted.
+func (c *Client) RestoreIssue(ctx context.Context, projectID int64, ref, actor string) (*MutationResp, error) {
+	apiClient, err := c.generatedClient()
+	if err != nil {
+		return nil, err
+	}
+	wire, callErr := apiClient.RestoreIssueWithResponse(ctx, &generated.RestoreIssueRequestOptions{
+		PathParams: &generated.RestoreIssuePath{ProjectID: projectID, Ref: ref},
+		Body:       &generated.RestoreIssueBody{Actor: actor},
+	})
+	if wire == nil {
+		return nil, callErr
+	}
+	var resp MutationResp
+	if err := decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
 }

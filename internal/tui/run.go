@@ -18,8 +18,6 @@ import (
 	"golang.org/x/term"
 )
 
-const defaultHTTPTimeout = 5 * time.Second
-
 type sseStarter func(context.Context, daemonConnection, chan tea.Msg, uint64)
 
 type sseRestartState struct {

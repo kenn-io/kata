@@ -2,7 +2,12 @@ package tui
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"time"
+
+	kataapi "go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/pkg/client/generated"
 )
 
 // KataAPI is the daemon surface the TUI consumes. It is owned by this
@@ -74,4 +79,75 @@ type screenViewedAPI interface {
 // outcomeAPI reports search and action outcomes without user content.
 type outcomeAPI interface {
 	ReportOutcome(context.Context, string, string) error
+}
+
+// attachmentAPI is the optional client surface behind the Attachments section.
+// Paths are local filesystem paths: the transfer streams between the file and
+// the daemon without holding the content in memory.
+type attachmentAPI interface {
+	// UploadAttachment sends the file at path as an attachment named after its
+	// base name.
+	UploadAttachment(ctx context.Context, projectID int64, ref, actor, path string) (*MutationResp, error)
+	// SaveAttachment writes the attachment's content to dest, which must not
+	// exist. size is the byte count the issue's reference records.
+	SaveAttachment(ctx context.Context, projectID int64, ref, attachmentID string, size int64, dest string) error
+	// UnlinkAttachment clears the issue's reference to the attachment, guarded
+	// by If-Match on the revision the caller read.
+	UnlinkAttachment(ctx context.Context, projectID int64, ref, attachmentID, actor string, ifMatchRevision int64) (*MutationResp, error)
+}
+
+type attentionAPI interface {
+	ListAttentionRequests(context.Context, *int64, string) ([]attentionRequest, int, error)
+	ClearAttentionRequest(context.Context, int64, string, string, jsontext.Value, string) error
+}
+
+type cronAPI interface {
+	ListCronJobs(ctx context.Context, projectID int64, includeDeleted bool) (CronJobsRead, error)
+	ShowCronJob(ctx context.Context, projectID int64, uid string) (CronJobRead, error)
+	PutCronJob(ctx context.Context, projectID int64, uid string, write kataapi.PutCronJobBody) error
+	CronJobEnabled(ctx context.Context, projectID int64, uid, expected, actor string, enabled, discard bool) (db.CronJob, error)
+	ListCronWorkflows(ctx context.Context, projectID int64, includeDeleted bool) ([]generated.CronWorkflow, error)
+	ArchiveCronDefinition(ctx context.Context, projectID int64, change CronArchiveChange) error
+	ShowCronWorkflow(ctx context.Context, projectID int64, uid string) (db.CronWorkflow, error)
+	PutCronWorkflow(ctx context.Context, projectID int64, uid string, write kataapi.PutCronWorkflowBody) error
+	ListCronRuns(context.Context, int64) (CronRunPage, error)
+	ListCronJobRuns(ctx context.Context, projectID int64, jobUID, beforeUID string, limit int64) ([]generated.CronRun, string, error)
+	CronRunStats(ctx context.Context, projectID int64, jobUID string) (*generated.CronRunStatsResponseBody, error)
+	ShowCronRun(context.Context, int64, string) (db.CronRunView, error)
+	ListCronRequests(context.Context, int64) ([]db.CronRequest, error)
+	RequestCron(ctx context.Context, projectID int64, uid, kind, target, actor string) error
+	readCronProjectState(context.Context, int64) (cronProjectState, error)
+	readCronParent(ctx context.Context, projectID int64, parentUID string) (cronParent, error)
+}
+
+type cronRuntimeAPI interface {
+	ListCronRuntimes(context.Context, int64) (*generated.RuntimeInventory, error)
+}
+
+// cronTranscriptAPI reads the transcript link recorded when an issue closed.
+type cronTranscriptAPI interface {
+	CronIssueTranscript(ctx context.Context, projectID int64, issueUID string) (string, error)
+}
+
+type recurrenceAPI interface {
+	SaveRecurrence(ctx context.Context, projectID int64, ref string, in RecurrenceInput) (*MutationResp, error)
+}
+
+// reopenBacklogAPI reports how many recurring children reopening an issue
+// would deliver. Clients that cannot answer simply reopen without a prompt.
+type reopenBacklogAPI interface {
+	ReopenBacklog(ctx context.Context, projectID int64, ref string) (int, error)
+}
+
+var _ cronRuntimeAPI = (*Client)(nil)
+
+var _ cronRuntimeAPI = (*undoClient)(nil)
+
+var _ cronTranscriptAPI = (*Client)(nil)
+
+// deleteAPI soft-deletes and restores issues through the
+// same daemon calls as `kata delete` and `kata restore`.
+type deleteAPI interface {
+	DeleteIssue(ctx context.Context, projectID int64, ref, qualifiedID, actor string) (*MutationResp, error)
+	RestoreIssue(ctx context.Context, projectID int64, ref, actor string) (*MutationResp, error)
 }

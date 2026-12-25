@@ -327,7 +327,8 @@ type MutationResp struct {
 	NewShortID string  `json:"new_short_id,omitempty"`
 	// Revision is the issue revision the daemon reported in its ETag.
 	Revision int64 `json:"-"`
-	undo     *undoAttempt
+	// Undo is for the caller that wraps the client. The client never sets it.
+	Undo any `json:"-"`
 }
 
 // MoveInput is one move request. A DryRun validates and previews without
@@ -583,4 +584,25 @@ type IssueDetail struct {
 // created_at) — only label is used for rendering.
 type showIssueLabel struct {
 	Label string `json:"label"`
+}
+
+// DatesInput is one dates save: the keys to write and the revision the form
+// read. A nil value clears its key.
+type DatesInput struct {
+	Actor           string
+	IfMatchRevision int64
+	Set             map[string]*string
+}
+
+// LabelCount mirrors the daemon's LabelsListResponse.Body.Labels wire
+// shape (db.LabelCount). Local definition keeps the TUI free of an
+// internal/db import — the package boundary stays at the wire layer.
+type LabelCount struct {
+	Label string `json:"label"`
+	Count int64  `json:"count"`
+}
+
+type commentLeaf struct {
+	link  commentref.Link
+	depth int
 }

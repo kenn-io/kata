@@ -87,6 +87,9 @@ type localProfileTransport struct {
 	kind  clientOptsKind
 }
 
+// RecoversConnection tells the client not to retry on its own.
+func (localProfileTransport) RecoversConnection() {}
+
 func (t localProfileTransport) roundTrip(req *http.Request) (*http.Response, uint64, error) {
 	t.state.mu.Lock()
 	base, generation := t.state.target.resolved.BaseURL, t.state.generation

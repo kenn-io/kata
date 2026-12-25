@@ -87,8 +87,8 @@ func TestDateToggle_TodayAndScheduledSplitOnLocalDay(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			withClock(t, func() time.Time { return tc.now })
-			assert.Equal(t, tc.today, shortIDs(filteredIssues(tc.issues, ListFilter{Date: dateToday}.stampDay())))
-			assert.Equal(t, tc.scheduled, shortIDs(filteredIssues(tc.issues, ListFilter{Date: dateScheduled}.stampDay())))
+			assert.Equal(t, tc.today, shortIDs(filteredIssues(tc.issues, stampDay(ListFilter{Date: dateToday}))))
+			assert.Equal(t, tc.scheduled, shortIDs(filteredIssues(tc.issues, stampDay(ListFilter{Date: dateScheduled}))))
 		})
 	}
 }
@@ -108,9 +108,9 @@ func TestDateToggle_ComposesWithOwnerLabelsAndSearch(t *testing.T) {
 	e.Owner, e.Labels, e.Title = &alice, []string{"bug"}, "fix login"
 	issues := []Issue{a, b, c, d, e}
 
-	got := filteredIssues(issues, ListFilter{
+	got := filteredIssues(issues, stampDay(ListFilter{
 		Date: dateToday, Owner: "alice", Labels: []string{"bug"}, Search: "login",
-	}.stampDay())
+	}))
 	assert.Equal(t, []string{"a"}, shortIDs(got))
 }
 
@@ -214,7 +214,7 @@ func TestDateToggle_IdleDayTickKeepsSelection(t *testing.T) {
 						dated("new", tc.day, ""),
 						dated("keep", "2026-11-09", "2027-11-20"),
 					}
-					m.list.filter = ListFilter{Date: mode}.stampDay()
+					m.list.filter = stampDay(ListFilter{Date: mode})
 					m.list = m.list.applyFetched(initialFetchMsg{issues: issues})
 					m, _ = stepModel(m, runeKey('G'))
 					tick := dayTick()
@@ -361,7 +361,7 @@ func TestDateToggle_SearchCancelKeepsRemotelyRescheduledIssueOutOfToday(t *testi
 	h.m.sseCh = nil
 	h.m, _ = updateModel(h.m, tea.WindowSizeMsg{Width: 160, Height: 40})
 	require.Equal(t, splitlayout.Split, h.m.layout)
-	h.m.list.filter = ListFilter{Date: dateToday}.stampDay()
+	h.m.list.filter = stampDay(ListFilter{Date: dateToday})
 	h.m = openBarFromCmd(t, h.m, '/')
 	h.m = typeString(h.m, "missing")
 	remote := NewClient(h.env.URL, h.env.HTTP)

@@ -18,11 +18,6 @@ type attentionRequest struct {
 	raw                                         jsontext.Value
 }
 
-type attentionAPI interface {
-	ListAttentionRequests(context.Context, *int64, string) ([]attentionRequest, int, error)
-	ClearAttentionRequest(context.Context, int64, string, string, jsontext.Value, string) error
-}
-
 // ListAttentionRequests uses a separate projection so attention metadata never
 // enters the ordinary list cache. Filter again for older daemons ignoring queries.
 //

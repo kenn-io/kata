@@ -6,14 +6,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// LabelCount mirrors the daemon's LabelsListResponse.Body.Labels wire
-// shape (db.LabelCount). Local definition keeps the TUI free of an
-// internal/db import — the package boundary stays at the wire layer.
-type LabelCount struct {
-	Label string `json:"label"`
-	Count int64  `json:"count"`
-}
-
 // labelCache holds per-project label aggregates feeding the `+`
 // suggestion menu. Keyed by projectID; each entry carries its own
 // dispatch generation so a slow response can't clobber a newer one.

@@ -32,10 +32,10 @@ func (h *undoHistory) clear(reason string) {
 }
 
 func (m Model) recordUndoAttempt(mut mutationDoneMsg) Model {
-	if mut.resp == nil || mut.resp.undo == nil {
+	if mut.resp == nil || undoAttemptOf(mut.resp) == nil {
 		return m
 	}
-	attempt := mut.resp.undo
+	attempt := undoAttemptOf(mut.resp)
 	attempt.complete()
 	if m.api != attempt.client || m.staleConnMsg(mut.connGen) {
 		return m
