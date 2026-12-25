@@ -335,6 +335,24 @@ describe('Comments', () => {
     expect(comment.textContent).not.toContain('member:')
   })
 
+  it('shows a whole first character in the avatar', () => {
+    const detail = issue()
+    detail.comments = [
+      {
+        id: 3,
+        issue_id: 1,
+        author: '𠮷野',
+        body: 'Comment',
+        created_at: '2026-08-01T13:00:00Z',
+      },
+    ]
+    renderComments({ issue: detail })
+
+    expect(screen.getByRole('article').querySelector('.kit-avatar__initials')?.textContent).toBe(
+      '𠮷',
+    )
+  })
+
   it('offers force only for the draft that received a duplicate refusal', async () => {
     const onAddComment = vi.fn(async () => false)
     const initialReply = { replyTo: 'target-one', kind: 'reply' as const, force: false }

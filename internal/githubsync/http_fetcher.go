@@ -13,6 +13,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
+
+	"go.kenn.io/kit/textcut"
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/issuesync"
@@ -445,7 +448,7 @@ func gitHubRESTStatusRetryable(status int, header http.Header, body []byte) bool
 }
 
 func gitHubHTTPStatusError(resource string, resp *http.Response) (error, []byte, error) {
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxGitHubErrorBodySize))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxGitHubErrorBodySize+utf8.UTFMax))
 	closeErr := resp.Body.Close()
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s request failed: %s: read response body: %w", resource, resp.Status, err)
@@ -459,7 +462,7 @@ func gitHubHTTPStatusError(resource string, resp *http.Response) (error, []byte,
 // gitHubStatusError records whether GitHub rate-limited the request, since a 403 alone reads as an auth failure.
 func gitHubStatusError(resource string, resp *http.Response, body []byte) error {
 	message := fmt.Sprintf("%s request failed: %s", resource, resp.Status)
-	if detail := strings.TrimSpace(redactTokenMaterial(string(body))); detail != "" {
+	if detail := strings.TrimSpace(redactTokenMaterial(textcut.PrefixBytes(string(body), maxGitHubErrorBodySize))); detail != "" {
 		message += ": " + detail
 	}
 	limited := resp.StatusCode == http.StatusForbidden && gitHubRESTStatusRetryable(resp.StatusCode, resp.Header, body)

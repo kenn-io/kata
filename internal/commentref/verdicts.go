@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/kit/textcut"
+
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -98,16 +100,12 @@ func Evaluate(comments []Record, issueUID string) db.Verification {
 				if kind == "refute" {
 					continue
 				}
-				summary := []rune(strings.Join(strings.Fields(r.Body), " "))
-				if len(summary) > 80 {
-					summary = summary[:80]
-				}
 				v.OpenRefutations = append(v.OpenRefutations, db.OpenRefutation{
 					Refutation: verdictHandle(r, issueUID),
 					Target:     verdictHandle(target, issueUID),
 					Author:     r.Author,
 					Teammate:   r.Teammate,
-					Summary:    string(summary),
+					Summary:    textcut.PrefixRunes(strings.Join(strings.Fields(r.Body), " "), 80),
 				})
 			}
 		}

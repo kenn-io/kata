@@ -26,6 +26,12 @@ func TestBodyPrefix(t *testing.T) {
 		assert.True(t, utf8.ValidString(got))
 		assert.Equal(t, strings.Repeat("界", 500), got)
 	})
+
+	t.Run("an accented letter is not split", func(t *testing.T) {
+		// Each "é" is a letter and a combining accent, so rune 500 falls inside one.
+		got := similarity.BodyPrefix("a" + strings.Repeat("e\u0301", 300))
+		assert.Equal(t, "a"+strings.Repeat("e\u0301", 249), got)
+	})
 }
 
 func TestLookalikeQuery(t *testing.T) {

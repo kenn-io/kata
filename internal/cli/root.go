@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/transcript"
+	"go.kenn.io/kit/cliargs"
 )
 
 // GlobalFlags carries the universal flags applied on every command. Sel is the
@@ -136,47 +137,11 @@ func NewRootCmd(build func() []*cobra.Command) *cobra.Command {
 	cmd.AddCommand(build()...)
 	cmd.AddCommand(newCLICmd(cmd))
 	applyRootHelp(cmd)
-	cmd.InitDefaultCompletionCmd()
-	setDefaultArgs(cmd)
+	cliargs.RefuseExtra(cmd)
+	// With Args unset, cobra reports an unknown command before it parses flags,
+	// so `kata lst --limit 3` names lst rather than --limit.
+	cmd.Args = nil
 	return cmd
-}
-
-// setDefaultArgs refuses extra arguments on every subcommand that sets no
-// Args. A command that checks its own arguments sets cobra.ArbitraryArgs. The
-// root keeps nil Args so that cobra reports unknown commands itself.
-//
-// Cobra skips argument validation on non-runnable groups. Give them a
-// help action so unknown subcommands fail before PersistentPreRunE.
-func setDefaultArgs(cmd *cobra.Command) {
-	if cmd.HasSubCommands() && !cmd.Runnable() {
-		if cmd.Annotations == nil {
-			cmd.Annotations = make(map[string]string)
-		}
-		cmd.Annotations["kataHelpOnly"] = "true"
-		cmd.Args = commandGroupArgs
-		cmd.RunE = func(cmd *cobra.Command, _ []string) error {
-			return cmd.Help()
-		}
-	}
-	if cmd.HasParent() && cmd.Args == nil {
-		cmd.Args = cobra.NoArgs
-	}
-	for _, child := range cmd.Commands() {
-		setDefaultArgs(child)
-	}
-}
-
-// Cobra's NoArgs omits the suggestions its root validator adds.
-func commandGroupArgs(cmd *cobra.Command, args []string) error {
-	err := cobra.NoArgs(cmd, args)
-	if err == nil {
-		return nil
-	}
-	cmd.SuggestionsMinimumDistance = 2 // Cobra's root default
-	if suggestions := cmd.SuggestionsFor(args[0]); len(suggestions) > 0 {
-		return fmt.Errorf("%w\n\nDid you mean this?\n\t%s", err, strings.Join(suggestions, "\n\t"))
-	}
-	return err
 }
 
 // ExecuteRootCmd runs cmd with args and returns the process exit code. It
