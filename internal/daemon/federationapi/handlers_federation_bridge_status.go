@@ -65,6 +65,9 @@ func registerFederationBridgeStatus(humaAPI huma.API, cfg httpd.Config) {
 			return nil, api.NewError(503, "federation_credentials_unavailable", "cannot read the bridge credential status", "", nil)
 		}
 		metadata := credential.Metadata()
+		if !found {
+			metadata.Status = "missing"
+		}
 		status, err := federationProjectStatus(ctx, cfg.DB, cfg.FederationCredentialStore(), nil, binding, false)
 		if err != nil {
 			return nil, err

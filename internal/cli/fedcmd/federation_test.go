@@ -374,6 +374,19 @@ func TestFederationStatusTextOutputIncludesOperatorFields(t *testing.T) {
 	}
 }
 
+func TestFederationStatusShowsHub(t *testing.T) {
+	env, project := setupFederationStatusCLIState(t)
+	require.NoError(t, config.WriteFederationCredential(project.UID, config.FederationCredential{
+		HubURL: "http://127.0.0.1:7373", HubProjectID: 42, Token: "spoke-token", HubCatalog: "example-hub",
+	}))
+
+	text := realdaemon.RequireCmdOutput(t, env, "federation", "status")
+	assert.Contains(t, text, "  hub: http://127.0.0.1:7373\n  hub catalog: example-hub\n")
+
+	agent := realdaemon.RequireCmdOutput(t, env, "--agent", "federation", "status")
+	assert.Contains(t, agent, " hub_url=http://127.0.0.1:7373 hub_catalog=example-hub")
+}
+
 func TestFederationQuarantineListHumanAndShow(t *testing.T) {
 	env, project := setupFederationStatusCLIState(t)
 	q, err := env.DB.ActiveFederationQuarantine(
