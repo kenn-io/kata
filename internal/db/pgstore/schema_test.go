@@ -1,8 +1,10 @@
 package pgstore_test
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
+	"net/url"
 	"sort"
 	"testing"
 
@@ -181,7 +183,7 @@ func TestSchema_BaselineMatchesExpectedSurface(t *testing.T) {
 		 WHERE table_schema = current_schema()
 		   AND table_name = 'comments'
 		 ORDER BY ordinal_position`)
-	assert.Equal(t, []string{"id", "uid", "issue_id", "author", "body", "created_at", "teammate", "reply_to_uid", "reply_kind", "edited_at", "tsv"}, commentColumns)
+	assert.Equal(t, []string{"id", "uid", "issue_id", "author", "body", "created_at", "teammate", "reply_to_uid", "reply_kind", "edited_at", "tsv", "body_fold"}, commentColumns)
 	var teammateNullable string
 	require.NoError(t, s.QueryRowContext(ctx, `
 		SELECT is_nullable
@@ -289,4 +291,49 @@ func queryStrings(t *testing.T, s *pgstore.Store, q string) []string {
 	}
 	require.NoError(t, rows.Err())
 	return out
+}
+
+func TestPostgresRejectsNonUTF8Database(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires postgres testcontainer")
+	}
+	pgstore.ParallelTestSlot(t)
+	ctx := t.Context()
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
+	t.Cleanup(cleanup)
+
+	admin, err := sql.Open("pgx", dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = admin.Close() })
+
+	_, err = admin.ExecContext(ctx, `CREATE DATABASE ascii_test ENCODING 'SQL_ASCII' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0`)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = admin.ExecContext(context.WithoutCancel(t.Context()), `DROP DATABASE IF EXISTS ascii_test WITH (FORCE)`)
+	})
+
+	u, err := url.Parse(dsn)
+	require.NoError(t, err)
+	u.Path = "/ascii_test"
+	asciiDSN := u.String()
+
+	_, err = pgstore.OpenWithConfig(ctx, asciiDSN, pgstore.Config{
+		Schema:     "kata_ascii",
+		SchemaMode: pgstore.SchemaModeBootstrap,
+	})
+	require.ErrorContains(t, err, "Kata needs a UTF8 database")
+
+	asciiDB, err := sql.Open("pgx", asciiDSN)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = asciiDB.Close() })
+	var mig74 string
+	for _, m := range pgstore.Migrations() {
+		if m.ToVersion == 74 {
+			mig74 = m.SQL
+			break
+		}
+	}
+	require.NotEmpty(t, mig74)
+	_, err = asciiDB.ExecContext(ctx, mig74)
+	require.ErrorContains(t, err, "Kata needs a UTF8 database")
 }

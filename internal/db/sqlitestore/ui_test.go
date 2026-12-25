@@ -637,5 +637,5 @@ func TestSearchFoldContract(t *testing.T) {
 	t.Parallel()
 	searchfold.Run(t, func(t *testing.T) db.Storage {
 		return openUIStore(t)
-	}, true, map[string]bool{"й": true, "и\u0306": true, "s": true})
+	}, map[string]bool{"й": true, "и\u0306": true, "s": true})
 }

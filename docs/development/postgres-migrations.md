@@ -807,8 +807,26 @@ Apply the [runtime role grants](../operations/postgres.md) to the new tables
 and sequence before restarting. Older binaries cannot open schema 72.
 Rollback requires the pre-upgrade backup and matching older binary.
 
-## Schema 74: SQLite search folding
+## Schema 74: search folding
 
-Schema 74 advances the version without changing the PostgreSQL schema or data.
+Search ignores the same
+[case and accent differences](../reference/cli.md#case-and-accents) on
+PostgreSQL and SQLite. The 73→74 migration adds the function `kata_fold(text)`,
+which removes those differences from text before it is indexed or compared. The
+function requires a database with `UTF8` encoding and a PostgreSQL build with
+ICU support (PostgreSQL's default).
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Allow a stopped window
+that grows with the amount of issue, comment, and close message text. The
+migration stores folded titles, bodies, and comments in new columns, updates
+every issue search document, rewrites the `comments` table, and rebuilds the
+close message index.
+
+No new grants are needed unless you revoked the default `EXECUTE` privilege on
+functions. If you did, grant the runtime role `EXECUTE` on `kata_fold(text)`
+before restarting. Older binaries cannot open schema 74. Rollback requires the
+pre-upgrade backup and matching older binary.
+
 SQLite upgrades
 [in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).

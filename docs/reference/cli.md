@@ -1192,12 +1192,11 @@ never match.
 
 <a id="case-and-accents"></a>
 The browser's board search and task pickers, the TUI's `/` filter, and
-`kata search` on SQLite ignore letter case in every script and accents on Latin
-and Greek letters, in both the query and the text: `muller` finds `Müller`, and
-`Müller` finds `Muller`. They also treat `ø` as `o`, `đ` as `d`, `ł` as `l`,
-`ß` as `ss`, `ё` as `е`, and full-width letters and digits as ordinary ones.
-Marks in other scripts still count, so `и` doesn't find `й` and `か` doesn't
-find `が`. On PostgreSQL, `kata search` uses PostgreSQL's `unaccent` dictionary.
+`kata search` ignore letter case in every script and accents on Latin and Greek
+letters, in both the query and the text: `muller` finds `Müller`, and `Müller`
+finds `Muller`. They also treat `ø` as `o`, `đ` as `d`, `ł` as `l`, `ß` as `ss`,
+`ё` as `е`, and full-width letters and digits as ordinary ones. Marks in other
+scripts still count, so `и` doesn't find `й` and `か` doesn't find `が`.
 
 Lexical search matches whole words: `mull` doesn't find `Müller`, and a number
 typed in full-width digits matches only whole words, though the browser's search
@@ -1230,7 +1229,7 @@ On PostgreSQL, only words in the first 100,000 characters of a close message are
 
 <a id="unspaced-text"></a>
 Lexical search finds Chinese, Japanese, Korean, Thai, Lao, Khmer, and Burmese
-words, and words with full-width digits, inside unspaced text: `kata search 登录`
+words inside unspaced text: `kata search 登录`
 finds `修复登录页面崩溃问题`. These limits apply:
 
 - An English word joined to such text isn't found on its own. `API超时` and

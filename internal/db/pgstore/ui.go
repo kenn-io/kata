@@ -11,7 +11,6 @@ import (
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/metadata"
-	"go.kenn.io/kit/search/postgres"
 	"go.kenn.io/kit/search/textmatch"
 )
 
@@ -587,7 +586,7 @@ func readUIProjectStats(ctx context.Context, tx *sql.Tx) (map[int64]db.ProjectSt
 func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 	projectNames map[int64]string,
 ) ([]db.UIIssue, *int, error) {
-	statement := scheduledIssueSelect + ` WHERE i.deleted_at IS NULL AND p.deleted_at IS NULL AND p.name <> $1`
+	statement := scheduledIssueSelect + ` LEFT JOIN issues_search s ON s.issue_id = i.id WHERE i.deleted_at IS NULL AND p.deleted_at IS NULL AND p.name <> $1`
 	args := []any{db.SystemProjectName}
 	statement += " AND " + authorizedProjectPredicate(ctx, "p.uid", &args)
 	if query.ProjectUID != "" {
@@ -678,23 +677,18 @@ func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 		statement += ` AND EXISTS (SELECT 1 FROM issue_labels il WHERE il.issue_id = i.id AND il.label IN (` +
 			uiPostgresArgs(&args, labels) + `))`
 	}
-	if words := strings.Fields(query.Text); len(words) > 0 {
-		for i := range words {
-			words[i] = textmatch.Fold(words[i])
-		}
-		slices.Sort(words)
-		words = slices.Compact(words)
+	if words := db.FoldSearchWords(query.Text); len(words) > 0 {
 		args = append(args, words)
 		predicate := fmt.Sprintf(`NOT EXISTS (
-			SELECT 1 FROM unnest($%[1]d::text[]) AS word
-			WHERE strpos(%[2]s, word) = 0
-				AND strpos(%[3]s, word) = 0
+			SELECT 1 FROM unnest($%d::text[]) AS word
+			WHERE strpos(s.title_fold, word) = 0
+				AND strpos(s.body_fold, word) = 0
 				AND strpos(LOWER(i.short_id), word) = 0
 				AND NOT EXISTS (
 					SELECT 1 FROM comments c
-					WHERE c.issue_id = i.id AND strpos(%[4]s, word) > 0
+					WHERE c.issue_id = i.id AND strpos(c.body_fold, word) > 0
 				)
-		)`, len(args), postgres.Fold("i.title"), postgres.Fold("i.body"), postgres.Fold("c.body"))
+		)`, len(args))
 		if len(query.TextMatchIDs) > 0 {
 			args = append(args, query.TextMatchIDs)
 			predicate += fmt.Sprintf(` OR i.id = ANY($%d::bigint[])`, len(args))
@@ -1405,7 +1399,7 @@ func readUIReferenceIssues(ctx context.Context, tx *sql.Tx, query db.UIReference
 	limit int,
 ) ([]db.UIIssueReference, error) {
 	statement := `SELECT i.id, i.project_id, i.uid, p.uid, p.name, i.short_id, i.title, i.status
-		FROM issues i JOIN projects p ON p.id = i.project_id
+		FROM issues i JOIN projects p ON p.id = i.project_id LEFT JOIN issues_search s ON s.issue_id = i.id
 		WHERE i.deleted_at IS NULL AND p.deleted_at IS NULL AND p.name <> $1`
 	args := []any{db.SystemProjectName}
 	statement += " AND " + authorizedProjectPredicate(ctx, "p.uid", &args)
@@ -1435,12 +1429,8 @@ func readUIReferenceIssues(ctx context.Context, tx *sql.Tx, query db.UIReference
 	}
 	if query.Query != "" {
 		args = append(args, textmatch.Fold(query.Query))
-		statement += fmt.Sprintf(` AND (strpos(%[2]s, $%[1]d) > 0
-			OR strpos(%[3]s, $%[1]d) > 0)`,
-			len(args),
-			postgres.Fold("i.title"),
-			postgres.Fold("p.name || '#' || i.short_id"),
-		)
+		statement += fmt.Sprintf(` AND (strpos(s.title_fold, $%[1]d) > 0
+			OR strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), $%[1]d) > 0)`, len(args))
 	}
 	args = append(args, limit)
 	statement += fmt.Sprintf(` ORDER BY p.name, i.short_id LIMIT $%d`, len(args)) // #nosec G202 -- only a generated placeholder number is interpolated.

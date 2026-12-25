@@ -758,12 +758,7 @@ func readUIIssues(
 			args = append(args, label)
 		}
 	}
-	if words := strings.Fields(query.Text); len(words) > 0 {
-		for i := range words {
-			words[i] = textmatch.Fold(words[i])
-		}
-		slices.Sort(words)
-		words = slices.Compact(words)
+	if words := db.FoldSearchWords(query.Text); len(words) > 0 {
 		encoded, _ := json.Marshal(words)
 		args = append(args, string(encoded))
 		predicate := `NOT EXISTS (

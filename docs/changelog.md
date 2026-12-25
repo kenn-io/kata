@@ -254,17 +254,16 @@ All notable changes to kata, grouped by release. Versioned releases start with
   instead of showing a database error.
 - Find text without matching its letter case or accents. `muller` already found
   `Müller` in `kata search`; now it does in the browser's board search and task
-  pickers (on SQLite and PostgreSQL) and the TUI's `/` filter too. On SQLite,
-  `kata search` uses the same rule, so `strasse` finds `Straße` and `отчет`
-  finds `ОТЧЁТ`, while marks outside Latin and Greek still count (`и` doesn't
-  find `й`). `kata search` still matches whole words, except in the unspaced
-  scripts it already searched inside text, while the browser's search and
-  pickers and the TUI's `/` filter also match part of a word. Schema 74 rebuilds
-  SQLite's search indexes in place at startup; on PostgreSQL,
-  `kata storage postgres migrate` advances the version with no schema or data
-  changes, and `kata search` keeps using PostgreSQL's `unaccent`. See
-  [Case and accents](reference/cli.md#case-and-accents) and
-  [schema 74](development/postgres-migrations.md#schema-74-sqlite-search-folding).
+  pickers and the TUI's `/` filter too. `kata search` also finds `Straße` from
+  `strasse` and `ОТЧЁТ` from `отчет`, on SQLite and PostgreSQL alike, while
+  marks outside Latin and Greek still count (`и` doesn't find `й`). `kata search`
+  still matches whole words, except in the unspaced scripts it already searched
+  inside text, while the browser's search and pickers and the TUI's `/` filter
+  also match part of a word. Schema 74 rebuilds SQLite's search indexes in place
+  at startup. On PostgreSQL, the database must use `UTF8` encoding with ICU
+  support; run `kata storage postgres migrate` before starting the new binary.
+  See [Case and accents](reference/cli.md#case-and-accents) and
+  [schema 74](development/postgres-migrations.md#schema-74-search-folding).
 - Keep a working Kata when an update can't start on your computer. `kata update`
   now runs the new version before installing it. If that fails, it leaves the
   installed version in place and shows the reason. It used to replace the
