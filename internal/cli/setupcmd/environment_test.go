@@ -15,7 +15,7 @@ import (
 
 // testCommands are the commands that this package's tests run.
 func testCommands() []*cobra.Command {
-	return []*cobra.Command{NewInitCmd(), NewAgentHooksCmd(), NewAgentCmd(), NewAttentionHookCmd(), NewAgentContractHookCmd(), NewQuickstartCmd(), NewDoctorCmd()}
+	return []*cobra.Command{NewInitCmd(), NewAgentHooksCmd(), NewAgentCmd(), NewAttentionHookCmd(), NewAgentContractHookCmd(), NewQuickstartCmd()}
 }
 
 func init() {
@@ -36,8 +36,8 @@ func TestMain(m *testing.M) {
 		"kata": realdaemon.KataProgram(programCommands, kataProgramVersion, ""),
 		// A release with a commit sends telemetry.
 		"kata-telemetry-release": realdaemon.KataProgram(programCommands, "v1.2.3", "1234567"),
-		"codex":                  codexProgram,
-		"claude":                 codexProgram,
+		"codex":                  realdaemon.CodexProgram,
+		"claude":                 realdaemon.CodexProgram,
 		"record-kata":            func() { os.Exit(openClawRecordNative(os.Args[1:])) },
 	})
 	clitest.PrepareEnvironment()

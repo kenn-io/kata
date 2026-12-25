@@ -13,17 +13,20 @@ import (
 	"go.kenn.io/kata/internal/diagnostics"
 )
 
-func (s *doctorState) agentChecks(ctx context.Context) {
-	installedOthers := doctorInstalledOtherAgents(ctx, s.workspace)
+// AgentChecks reports for `kata doctor` whether each coding agent is connected
+// to the workspace.
+func AgentChecks(ctx context.Context, workspace string) []diagnostics.Check {
+	installedOthers := doctorInstalledOtherAgents(ctx, workspace)
 	hasOtherAgents := slices.ContainsFunc(installedOthers, func(check diagnostics.Check) bool {
 		return check.Status != diagnostics.StatusFail
 	})
+	checks := make([]diagnostics.Check, 0, 2+len(installedOthers))
 	for _, name := range []string{"claude", "codex"} {
-		s.add("agent."+name, "agent", func() diagnostics.Check {
-			return doctorPrimaryAgentInWorkspace(ctx, name, s.workspace, hasOtherAgents)
-		})
+		checks = append(checks, diagnostics.Run("agent."+name, "agent", func() diagnostics.Check {
+			return doctorPrimaryAgentInWorkspace(ctx, name, workspace, hasOtherAgents)
+		}))
 	}
-	s.checks = append(s.checks, installedOthers...)
+	return append(checks, installedOthers...)
 }
 
 func doctorAgent(ctx context.Context, name string) diagnostics.Check {
