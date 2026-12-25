@@ -362,6 +362,13 @@ func TestDaemonCommandsFindOlderDaemonBehindLinkedHome(t *testing.T) {
 			out, _, err = clitest.ExecuteRootCapture(t, t.Context(), "--agent", "daemon", "status")
 			require.NoError(t, err)
 			assert.Contains(t, out, "selected_state=ready ")
+			// status lists the current home's daemons, never a profile's.
+			if got.instanceUID == "" {
+				assert.Contains(t, out, "status=running ")
+				out, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "status")
+				require.NoError(t, err)
+				assert.Contains(t, out, "kata running at "+server.URL)
+			}
 			assert.NoDirExists(t, got.namespace.DataDir)
 		})
 	}
