@@ -522,7 +522,17 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, output *Br
 		labels = append(labels, label.Label)
 	}
 	var graphNodes map[string]generated.ReachableGraphNode
-	if len(response.Links) > 0 && (h.options.Scope.Mode() != ScopeAll || output != nil) {
+	needGraph := len(response.Links) > 0 && h.options.Scope.Mode() != ScopeAll
+	if !needGraph && output != nil {
+		for _, link := range response.Links {
+			_, kind := linkPeerAndType(response.Issue.UID, link)
+			if kind == "parent" || kind == "blocked_by" || kind == "related" {
+				needGraph = true
+				break
+			}
+		}
+	}
+	if needGraph {
 		depth := "1"
 		graph, graphErr := h.options.Client.ReachableIssueGraph(ctx, &generated.ReachableIssueGraphRequestOptions{
 			PathParams: &generated.ReachableIssueGraphPath{ProjectID: project.ID, Ref: response.Issue.UID},
@@ -532,11 +542,14 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, output *Br
 			if ctx.Err() != nil {
 				return nil, ShowOutput{}, ctx.Err()
 			}
-			return nil, ShowOutput{}, errors.New("resolve scoped issue reference: daemon request failed")
-		}
-		graphNodes = make(map[string]generated.ReachableGraphNode, len(graph.Nodes))
-		for _, node := range graph.Nodes {
-			graphNodes[node.UID] = node
+			if h.options.Scope.Mode() != ScopeAll {
+				return nil, ShowOutput{}, errors.New("resolve scoped issue reference: daemon request failed")
+			}
+		} else if graph != nil {
+			graphNodes = make(map[string]generated.ReachableGraphNode, len(graph.Nodes))
+			for _, node := range graph.Nodes {
+				graphNodes[node.UID] = node
+			}
 		}
 	}
 	links := make([]LinkSummary, 0, len(response.Links))

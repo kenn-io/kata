@@ -84,11 +84,14 @@ func (b *Context) AddLink(ctx context.Context, client *kataclient.Client, kind, 
 		return nil
 	}
 	item := Issue{Kind: kind, Ref: ref, Status: "unavailable"}
-	if peer != nil {
-		item.Title, item.Status, item.Owner = peer.Title, peer.Status, peer.Owner
+	set := func(title, status string, owner *string, body string) {
+		item.Title, item.Status, item.Owner = title, status, owner
 		if kind == "parent" {
-			item.Body = peer.Body
+			item.Body = body
 		}
+	}
+	if peer != nil {
+		set(peer.Title, peer.Status, peer.Owner, peer.Body)
 	} else {
 		response, err := client.ShowIssueByUID(ctx, &generated.ShowIssueByUIDRequestOptions{PathParams: &generated.ShowIssueByUIDPath{UID: uid}})
 		if err != nil {
@@ -97,10 +100,7 @@ func (b *Context) AddLink(ctx context.Context, client *kataclient.Client, kind, 
 			}
 		} else {
 			issue := response.Issue
-			item.Title, item.Status, item.Owner = issue.Title, issue.Status, issue.Owner
-			if kind == "parent" {
-				item.Body = issue.Body
-			}
+			set(issue.Title, issue.Status, issue.Owner, issue.Body)
 		}
 	}
 	b.Issues = append(b.Issues, item)

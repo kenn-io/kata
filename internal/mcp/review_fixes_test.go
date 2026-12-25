@@ -1386,14 +1386,20 @@ func TestShowAuthorizesLinkPeersByImmutableProjectIdentity(t *testing.T) {
 }
 
 func TestShowFailsClosedWhenLinkPeerScopeLookupFails(t *testing.T) {
+	var byUIDCalls atomic.Int32
 	client := reviewClient(t, func(writer http.ResponseWriter, request *http.Request) {
-		switch request.URL.Path {
-		case "/api/v1/projects":
+		switch {
+		case request.URL.Path == "/api/v1/health":
+			writeJSON(writer, map[string]any{"api_schema_version": "0.28.0"})
+		case request.URL.Path == "/api/v1/projects":
 			writeJSON(writer, map[string]any{"projects": []any{
 				projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "spoke-project"),
 			}})
-		case "/api/v1/projects/1/issues/spk1":
+		case request.URL.Path == "/api/v1/projects/1/issues/spk1":
 			writeJSON(writer, showLinksJSON(showLinkPeerJSON("spoke-project", "in1", "01HCCCCCCCCCCCCCCCCCCCCCCC")))
+		case strings.HasPrefix(request.URL.Path, "/api/v1/issues/"):
+			byUIDCalls.Add(1)
+			http.Error(writer, "unexpected per-issue lookup", http.StatusInternalServerError)
 		default:
 			http.Error(writer, "daemon unavailable", http.StatusInternalServerError)
 		}
@@ -1407,6 +1413,21 @@ func TestShowFailsClosedWhenLinkPeerScopeLookupFails(t *testing.T) {
 	_, _, err = handlers.show(t.Context(), nil, ShowInput{Ref: "spoke-project#spk1"})
 	require.Error(t, err, "a transient peer lookup failure must not silently publish or drop links")
 	require.NotContains(t, err.Error(), "daemon unavailable", "daemon error bodies must stay redacted")
+
+	_, _, err = handlers.brief(t.Context(), nil, BriefInput{Ref: "spoke-project#spk1"})
+	require.Error(t, err, "restricted brief must also fail closed when peer scope lookup fails")
+	require.NotContains(t, err.Error(), "daemon unavailable", "daemon error bodies must stay redacted")
+
+	unrestricted := toolHandlers{options: Options{Client: client, Scope: NewAllScope()}}
+	_, out, err := unrestricted.brief(t.Context(), nil, BriefInput{Ref: "spoke-project#spk1"})
+	require.NoError(t, err, "unrestricted brief must still return the task when graph lookup fails")
+	require.Equal(t, []LinkSummary{{Type: "related", QualifiedRef: "spoke-project#in1", Status: "open"}}, out.Issue.Links)
+	require.Len(t, out.Context.Issues, 1)
+	require.Equal(t, "related", out.Context.Issues[0].Kind)
+	require.Equal(t, "spoke-project#in1", out.Context.Issues[0].Ref)
+	require.Equal(t, "unavailable", out.Context.Issues[0].Status)
+	require.Empty(t, out.Context.Issues[0].Title)
+	require.Zero(t, byUIDCalls.Load())
 }
 
 func showLinkPeerJSON(project, ref, uid string) map[string]any {
@@ -1431,12 +1452,6 @@ func showLinksJSON(peers ...map[string]any) map[string]any {
 	return map[string]any{"issue": issue, "labels": []any{}, "comments": []any{}, "links": links}
 }
 
-func showByUIDJSON(projectID int64, projectName, shortID, uid string) map[string]any {
-	issue := issueJSON(projectID, projectName, shortID)
-	issue["uid"] = uid
-	return map[string]any{"issue": issue, "labels": []any{}, "comments": []any{}, "links": []any{}}
-}
-
 func graphNodeJSON(projectID int64, projectName, shortID, uid string) map[string]any {
 	node := issueJSON(projectID, projectName, shortID)
 	node["uid"] = uid
@@ -1444,15 +1459,14 @@ func graphNodeJSON(projectID int64, projectName, shortID, uid string) map[string
 }
 
 func showGraphJSON(nodes ...map[string]any) map[string]any {
-	items := make([]any, 0, len(nodes))
-	for _, node := range nodes {
-		items = append(items, node)
+	if nodes == nil {
+		nodes = []map[string]any{}
 	}
 	return map[string]any{
 		"source_uid": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
 		"depth":      "1",
 		"hide_done":  false,
-		"nodes":      items,
+		"nodes":      nodes,
 		"edges":      []any{},
 	}
 }

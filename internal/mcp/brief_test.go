@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -91,27 +92,9 @@ func TestBriefRespectsScopeAndLinkDirection(t *testing.T) {
 	require.NoError(t, err)
 	args := map[string]any{"ref": source.Name + "#" + issue.ShortID}
 	graphPath := fmt.Sprintf("GET /api/v1/projects/%d/issues/%s/graph", source.ID, issue.UID)
-	takeRequests := func() []string {
-		wrapped.requestsMu.Lock()
-		defer wrapped.requestsMu.Unlock()
-		out := append([]string(nil), wrapped.requests...)
-		wrapped.requests = nil
-		return out
-	}
-	assertGraphOnly := func(requests []string) {
-		t.Helper()
-		graphCount := 0
-		for _, request := range requests {
-			require.NotContains(t, request, "/api/v1/issues/", "must not fetch linked tasks one by one; requests: %v", requests)
-			if request == graphPath {
-				graphCount++
-			}
-		}
-		require.Equal(t, 1, graphCount, "expected one graph request; requests: %v", requests)
-	}
-	takeRequests()
+	takeRequests(wrapped)
 	packet := callWorkflowTool(t, session, "kata_brief", args)
-	assertGraphOnly(takeRequests())
+	assertGraphRequests(t, takeRequests(wrapped), graphPath, 1)
 	details := packet["context"].(map[string]any)
 	require.Len(t, details["issues"], 2)
 	raw := string(mustJSON(t, details))
@@ -125,7 +108,7 @@ func TestBriefRespectsScopeAndLinkDirection(t *testing.T) {
 	require.Contains(t, details["guidance"], "kata_close")
 	delete(packet, "context")
 	shown := callWorkflowTool(t, session, "kata_show", args)
-	assertGraphOnly(takeRequests())
+	assertGraphRequests(t, takeRequests(wrapped), graphPath, 1)
 	require.Equal(t, shown, packet)
 }
 
@@ -144,23 +127,11 @@ func TestBriefAllScopeUsesGraphAndMarksDeletedLinkUnavailable(t *testing.T) {
 	_, _, _, err := store.SoftDeleteIssue(t.Context(), deleted.ID, "worker", "")
 	require.NoError(t, err)
 	session := connectTestServerWithOptions(t, Options{Client: wrapped.client, Scope: NewAllScope(), Actor: "worker", Version: "test"})
-	wrapped.requestsMu.Lock()
-	wrapped.requests = nil
-	wrapped.requestsMu.Unlock()
+	takeRequests(wrapped)
 
 	packet := callWorkflowTool(t, session, "kata_brief", map[string]any{"ref": source.Name + "#" + issue.ShortID})
-	wrapped.requestsMu.Lock()
-	requests := append([]string(nil), wrapped.requests...)
-	wrapped.requestsMu.Unlock()
 	graphPath := fmt.Sprintf("GET /api/v1/projects/%d/issues/%s/graph", source.ID, issue.UID)
-	graphCount := 0
-	for _, request := range requests {
-		require.NotContains(t, request, "/api/v1/issues/", "must not fetch linked tasks one by one; requests: %v", requests)
-		if request == graphPath {
-			graphCount++
-		}
-	}
-	require.Equal(t, 1, graphCount, "expected one graph request; requests: %v", requests)
+	assertGraphRequests(t, takeRequests(wrapped), graphPath, 1)
 
 	details := packet["context"].(map[string]any)
 	issues := details["issues"].([]any)
@@ -176,6 +147,51 @@ func TestBriefAllScopeUsesGraphAndMarksDeletedLinkUnavailable(t *testing.T) {
 	deletedEntry := byRef[source.Name+"#"+deleted.ShortID]
 	require.Equal(t, "unavailable", deletedEntry["status"])
 	require.NotContains(t, deletedEntry, "title")
+}
+
+func TestBriefAllScopeSkipsGraphForNonBriefLinks(t *testing.T) {
+	store, wrapped, _, source, _, _, issue := mcpFixedScopeFixture(t)
+	child, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "child task", Author: "worker"})
+	require.NoError(t, err)
+	_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: child.ID, ToIssueID: issue.ID, Type: "parent", Author: "worker"})
+	require.NoError(t, err)
+	downstream, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "downstream task", Author: "worker"})
+	require.NoError(t, err)
+	_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: issue.ID, ToIssueID: downstream.ID, Type: "blocks", Author: "worker"})
+	require.NoError(t, err)
+
+	session := connectTestServerWithOptions(t, Options{Client: wrapped.client, Scope: NewAllScope(), Actor: "worker", Version: "test"})
+	takeRequests(wrapped)
+
+	packet := callWorkflowTool(t, session, "kata_brief", map[string]any{"ref": source.Name + "#" + issue.ShortID})
+	graphPath := fmt.Sprintf("GET /api/v1/projects/%d/issues/%s/graph", source.ID, issue.UID)
+	assertGraphRequests(t, takeRequests(wrapped), graphPath, 0)
+
+	issueData := packet["issue"].(map[string]any)
+	require.Len(t, issueData["links"], 2)
+	details := packet["context"].(map[string]any)
+	require.NotContains(t, details, "issues")
+}
+
+func takeRequests(wrapped *mcpMoveBeforeWriteStore) []string {
+	wrapped.requestsMu.Lock()
+	defer wrapped.requestsMu.Unlock()
+	out := append([]string(nil), wrapped.requests...)
+	wrapped.requests = nil
+	return out
+}
+
+func assertGraphRequests(t *testing.T, requests []string, graphPath string, wantCount int) {
+	t.Helper()
+	graphCount := 0
+	for _, request := range requests {
+		require.NotContains(t, request, "/api/v1/issues/", "must not fetch linked tasks one by one; requests: %v", requests)
+		if request == graphPath || strings.HasSuffix(request, "/graph") {
+			require.Equal(t, graphPath, request, "unexpected graph request; requests: %v", requests)
+			graphCount++
+		}
+	}
+	require.Equal(t, wantCount, graphCount, "unexpected graph request count; requests: %v", requests)
 }
 
 func TestBriefDoesNotTreatRedactedReplyAsRoot(t *testing.T) {
