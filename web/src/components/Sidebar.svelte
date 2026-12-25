@@ -8,7 +8,8 @@
   import PlusIcon from '@lucide/svelte/icons/plus'
   import SettingsIcon from '@lucide/svelte/icons/settings'
   import UsersIcon from '@lucide/svelte/icons/users'
-  import { ScrollBox, showFlash, Tooltip } from '@kenn-io/kit-ui'
+  import { ScrollBox, showFlash, TextInput, Tooltip } from '@kenn-io/kit-ui'
+  import { tick } from 'svelte'
 
   import GroupedSidebarSection from './GroupedSidebarSection.svelte'
   import { markColor } from '../lib/marks'
@@ -77,7 +78,8 @@
   })
   let createDraft = $state('')
   let createSaving = $state(false)
-  let createInput: HTMLInputElement | null = $state(null)
+  let createInput = $state<HTMLInputElement>()
+  let createProjectButtonEl = $state<HTMLButtonElement>()
   let collapsedAreas = $state<string[]>([])
   let lastDraftFenceGeneration = $state<number | null>(null)
   $effect(() => {
@@ -129,13 +131,34 @@
     creatingProject = false
   }
 
+  async function focusCreateProjectButton(): Promise<void> {
+    await tick()
+    createProjectButtonEl?.focus()
+  }
+
+  function closeEmptyCreateField(): void {
+    // Switching windows also blurs the field, but leaves it the active element.
+    if (!createDraft.trim() && document.activeElement !== createInput) cancelCreatingProject()
+  }
+
+  // A press on the field's border or "+" must not blur the input.
+  function keepCreateInputFocused(event: MouseEvent): void {
+    if (event.target === createInput) return
+    event.preventDefault()
+    createInput?.focus()
+  }
+
   async function submitCreateProject(): Promise<void> {
     const name = createDraft.trim()
     if (!name || createSaving || projectCreationBlockedReason) return
     createSaving = true
     try {
       await onCreateProject(name)
-      creatingProject = false
+      // The field stays read-only, not disabled, while saving, so it still has
+      // focus here unless the user moved elsewhere.
+      const stayed = document.activeElement === createInput
+      cancelCreatingProject()
+      if (stayed) await focusCreateProjectButton()
     } catch (err) {
       showFlash(err instanceof Error ? err.message : 'Could not create project.', {
         tone: 'danger',
@@ -149,6 +172,7 @@
 {#snippet createProjectButton()}
   <!-- aria-disabled keeps the blocked button focusable so keyboard users reach its reason. -->
   <button
+    bind:this={createProjectButtonEl}
     type="button"
     class="project-create-button"
     aria-disabled={projectCreationBlockedReason ? 'true' : undefined}
@@ -226,29 +250,37 @@
 
     <div class="project-create">
       {#if creatingProject}
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <form
           class="project-create-form"
+          onmousedown={keepCreateInputFocused}
+          onfocusout={closeEmptyCreateField}
           onsubmit={(event) => {
             event.preventDefault()
             void submitCreateProject()
           }}
         >
-          <input
-            bind:this={createInput}
-            aria-label="New project name"
-            placeholder="Project name"
+          <TextInput
+            bind:inputEl={createInput}
             bind:value={createDraft}
+            block
+            ariaLabel="New project name"
+            placeholder="Project name"
+            readonly={createSaving}
+            disabled={!createSaving && projectCreationBlockedReason !== undefined}
             onkeydown={(event) => {
               if (event.key === 'Enter') {
                 event.preventDefault()
                 void submitCreateProject()
-              } else if (event.key === 'Escape') {
+              } else if (event.key === 'Escape' && !createSaving) {
                 event.preventDefault()
                 cancelCreatingProject()
+                void focusCreateProjectButton()
               }
             }}
-            disabled={createSaving || projectCreationBlockedReason !== undefined}
-          />
+          >
+            {#snippet prefix()}<PlusIcon size={16} aria-hidden="true" />{/snippet}
+          </TextInput>
         </form>
       {:else if projectCreationBlockedReason}
         <Tooltip text={projectCreationBlockedReason}>
@@ -398,21 +430,15 @@
     border-radius: 3px;
   }
 
-  .project-create-form input {
-    width: 100%;
-    min-height: var(--nav-subitem-h);
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-md);
-    background: var(--bg-primary);
-    color: var(--text-primary);
-    font: inherit;
-    font-size: var(--font-size-sm);
-    padding: 3px 8px;
+  /* The height of the row it replaces, with "+" and text in that row's columns. */
+  .project-create-form :global(.kit-text-input) {
+    height: var(--nav-item-h);
+    gap: var(--space-4);
+    padding: 0 calc(8px - var(--border-width));
+    font-size: var(--font-size-md);
   }
 
-  .project-create-form input:focus {
-    outline: none;
-    border-color: var(--accent-blue);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-blue) 18%, transparent);
+  .project-create-form :global(.kit-text-input:has(input:read-only)) {
+    opacity: var(--opacity-disabled);
   }
 </style>

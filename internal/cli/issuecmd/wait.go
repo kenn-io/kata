@@ -58,9 +58,9 @@ const (
 // so an event-driven fast path can replace the poll loop later without touching
 // the semantics.
 type issueState struct {
-	status    string
-	attention string
-	reply     jsontext.Value
+	status        string
+	attention     string
+	reply, answer jsontext.Value
 }
 
 // parseWaitMode validates the --until value.
@@ -79,6 +79,7 @@ func parseWaitMode(s string) (waitMode, error) {
 
 // waitResult is one ref's outcome in the --json payload.
 type waitResult struct {
+	wait.Change
 	Ref          string `json:"ref"`
 	Reason       string `json:"reason"`
 	Attention    string `json:"attention,omitempty"`
@@ -185,6 +186,8 @@ attention modes (you cannot wait forever on a finished issue); the reason then
 reads "closed" rather than "attention". --until reply waits for your inbox slot
 to change after the first successful poll. Existing requests are the baseline.
 KATA_INBOX_USER selects an inbox; otherwise your actor and teammate select it.
+It also returns when someone answers a request you sent on the issue with
+notify --re while another request fills your slot; that request stays.
 
 With multiple refs, --all (default) waits for every ref and --any returns as
 soon as the first fires. By default, wait remembers each ref's first match and
@@ -214,7 +217,11 @@ The --json output is a single object:
   }
 
 reason is "closed", "attention", or "reply"; attention/attention_msg are present only for
-attention completions; pending lists refs still unmet on timeout. abandoned
+attention completions. For reply, from and teammate name the sender, kind marks
+a comment reply, and re is the linked comment's UID. automatic identifies notices
+(scheduled_on, deadline_on, or unblocked), and cleared is true if your slot
+was emptied. --agent prints the
+same fields. pending lists refs still unmet on timeout. abandoned
 (present only when non-empty) lists refs dropped from an --any join after a
 permanent daemon error such as a deleted issue; in --all a permanent error
 aborts the whole wait with the daemon's exit code instead.`,
@@ -631,7 +638,7 @@ func evalTarget(run waitRun, t *waitTarget, st issueState, msg string) bool {
 		return false
 	}
 
-	satisfied, reason := t.evaluator.Eval(string(run.mode), st.status, st.attention, st.reply)
+	satisfied, reason, change := t.evaluator.Eval(string(run.mode), st.status, st.attention, t.replyKey, st.reply, st.answer)
 
 	if !satisfied {
 		return false
@@ -641,6 +648,9 @@ func evalTarget(run waitRun, t *waitTarget, st issueState, msg string) bool {
 		Ref:      t.arg,
 		Reason:   reason,
 		WaitedMs: time.Since(run.start).Milliseconds(),
+	}
+	if change != nil {
+		t.result.Change = *change
 	}
 	if reason == "attention" {
 		t.result.Attention = textsafe.Line(st.attention)
@@ -672,6 +682,7 @@ func waitFetchState(ctx context.Context, client *http.Client, baseURL string, t 
 	st := issueState{
 		status:    out.Issue.Status,
 		attention: cli.DecodeJSONString(out.Issue.Metadata[cli.AttentionKey]),
+		answer:    out.Issue.Metadata[notification.AnswerKey(t.replyKey)],
 		reply:     out.Issue.Metadata[t.replyKey],
 	}
 	return st, cli.DecodeJSONString(out.Issue.Metadata[cli.AttentionMsgKey]), nil
@@ -849,6 +860,14 @@ func (r *waitReporter) reportHuman(t *waitTarget) error {
 func (r *waitReporter) reportAgent(t *waitTarget) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "OK wait %s reason=%s", cli.AgentValue(t.arg), t.result.Reason)
+	if t.result.Cleared {
+		b.WriteString(" cleared=true")
+	}
+	for _, field := range []struct{ name, value string }{{"from", t.result.From}, {"automatic", t.result.Automatic}, {"teammate", t.result.Teammate}, {"kind", t.result.Kind}, {"re", t.result.Re}} {
+		if field.value != "" {
+			fmt.Fprintf(&b, " %s=%s", field.name, cli.AgentValue(textsafe.Line(field.value)))
+		}
+	}
 	if t.result.Attention != "" {
 		fmt.Fprintf(&b, " attention=%s", cli.AgentValue(t.result.Attention))
 	}

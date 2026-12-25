@@ -1,6 +1,6 @@
 import { FlashBanner } from '@kenn-io/kit-ui'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte'
-import type { ComponentProps } from 'svelte'
+import { tick, type ComponentProps } from 'svelte'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { KataProjectSummary, KataTaskSearchFilters } from '../lib/kata/types'
@@ -316,6 +316,64 @@ describe('Sidebar', () => {
     expect(input.disabled).toBe(true)
     await fireEvent.submit(input.closest('form')!)
     expect(onCreateProject).not.toHaveBeenCalled()
+  })
+
+  async function openCreateField(): Promise<HTMLElement> {
+    await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
+    const input = screen.getByRole('textbox', { name: 'New project name' })
+    await waitFor(() => expect(input).toBe(document.activeElement))
+    return input
+  }
+
+  it('on click-away, keeps a typed name and closes an empty field without moving focus', async () => {
+    renderSidebar()
+    const input = await openCreateField()
+    await fireEvent.input(input, { target: { value: 'example-project' } })
+    input.blur()
+    await tick()
+    expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe('example-project')
+
+    input.focus()
+    await fireEvent.input(input, { target: { value: '' } })
+    input.blur()
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  it('keeps the field focused on a press inside its border', async () => {
+    renderSidebar()
+    const input = await openCreateField()
+    // false means the default, which would blur the input, was prevented.
+    expect(await fireEvent.mouseDown(input.parentElement!)).toBe(false)
+  })
+
+  it('returns focus to New project after Escape', async () => {
+    renderSidebar()
+    await fireEvent.keyDown(await openCreateField(), { key: 'Escape' })
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'New project' })).toBe(document.activeElement),
+    )
+  })
+
+  it.each([
+    { moved: false, focused: 'New project' },
+    { moved: true, focused: 'Settings' },
+  ])('focuses $focused after a slow create', async ({ moved, focused }) => {
+    let finish = () => {}
+    const onCreateProject = vi.fn(
+      () =>
+        new Promise<{ changed: boolean }>((resolve) => (finish = () => resolve({ changed: true }))),
+    )
+    renderSidebar({ onCreateProject })
+    const input = await openCreateField()
+    await fireEvent.input(input, { target: { value: 'example-project' } })
+    await fireEvent.keyDown(input, { key: 'Enter' })
+    if (moved) screen.getByRole('button', { name: 'Settings' }).focus()
+    finish()
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: focused })).toBe(document.activeElement),
+    )
   })
 
   it('offers Add repository under New project only when linking is available', async () => {

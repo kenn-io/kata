@@ -1764,6 +1764,39 @@ owner matches the expected value, returning a conflict without changing the
 issue on a mismatch. Omitting `--expect-owner` unassigns the issue
 unconditionally.
 
+## Issue checklists
+
+Use a checklist for small steps inside one issue. Create a child issue when a
+step needs its own owner, claim, or close evidence. Checklist state has no
+effect on closing an issue.
+
+```sh
+kata checklist add <ref> <text>
+kata show <ref>
+kata checklist done <ref> <item-id>
+kata checklist undone <ref> <item-id>
+kata checklist rename <ref> <item-id> <text>
+kata checklist remove <ref> <item-id>
+```
+
+Each add generates a new 26-character item ID, even when the text matches an
+existing item. If you lose the response, check `kata show <ref>` before
+retrying to avoid adding the same step twice.
+
+With `--json`, each action returns `item_id` and the updated
+`issue.metadata.checklist`. `kata show` prints each step with `[ ]` or `[x]`
+and its full ID, under the issue revision to pass to `--if-match`. If two items
+share an ID, repair the array with `kata meta set --if-match` before editing
+that ID.
+
+Each checklist command reads the current array, keeps unrecognized item
+fields, and writes only `checklist` using the issue revision it read. Add
+`--if-match <rev>` to require a revision you saw earlier. A stale edit fails
+with `revision_conflict` and changes nothing; run `kata show <ref>` and review
+the changes before retrying. On federated projects, checklist edits made on two
+daemons before they sync do not merge item by item. One checklist replaces the
+other.
+
 ## Issue metadata
 
 ```sh
@@ -1813,6 +1846,11 @@ kata meta set abc4 someday true --json-value
 kata meta set abc4 notify_on_unblock true --json-value
 kata meta unset abc4 someday
 ```
+
+A scheduled date leaves the Someday hold in place. Even after the date
+arrives, the issue stays out of `ready` and `next`. When you set a date
+with `kata schedule` or `kata notify --follow-up`, human, agent, and JSON
+output show how to remove an active hold with `kata meta unset <ref> someday`.
 
 For all reserved and standard keys, see the
 [metadata conventions](metadata.md).
@@ -2112,6 +2150,23 @@ succeeds or times out, instead of as they match.
 `--until reply` waits for your notification slot to change after the first
 successful poll, using any existing request as the baseline. `KATA_INBOX_USER`
 selects the inbox address; otherwise, Kata uses your actor and teammate.
+
+The wait also returns when someone answers a request you sent on that issue with
+`notify --re` while another request fills your slot. The other request stays in
+your inbox, and `kata inbox` doesn't list the answer. Upgrade the daemon that
+saves the reply too; an older one doesn't record the answer for the wait.
+
+When `reason` is `reply`, `--json` and `--agent` output say what woke the wait:
+
+| What happened | Fields |
+| --- | --- |
+| Someone replied to a comment | `from`, `kind` (`reply`, `confirm`, `refute`, or `supersede`), and `re`, the UID of their reply |
+| Someone sent you a request | `from`, plus `re` if the request names a comment |
+| A scheduled date or deadline arrived, or an issue with `notify_on_unblock` set has no open blockers left | `automatic` is `scheduled_on`, `deadline_on`, or `unblocked`, respectively |
+| Your slot was cleared | `cleared` is `true` |
+
+`teammate` appears when the sender has one. An answer saved before the wait's
+first check doesn't wake it, so check the issue's comments before waiting again.
 
 Both duration flags require an explicit unit in Go duration syntax, such as
 `30s`, `5m`, or `1h30m`. Kata rejects a bare number as ambiguous and suggests
