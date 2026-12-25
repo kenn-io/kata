@@ -135,7 +135,7 @@ func warnInvalidHTTPTimeout(w io.Writer) {
 		if w == nil {
 			w = os.Stderr
 		}
-		fmt.Fprintf(w,
+		_, _ = fmt.Fprintf(w,
 			"kata: ignoring invalid KATA_HTTP_TIMEOUT=%q (expected a Go duration like 30s or 2m); using default %s\n",
 			v, tuiclient.DefaultHTTPTimeout)
 	}

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -1170,31 +1171,32 @@ func TestTelemetrySkipsLocalDaemonRecovery(t *testing.T) {
 
 func TestClient_SearchIssues_UsesSearchTimeoutOverShorterHTTPTimeout(t *testing.T) {
 	t.Setenv(clientpkg.HTTPTimeoutEnvVar, "20ms")
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-time.After(120 * time.Millisecond):
-		case <-r.Context().Done():
-			return
+	synctest.Test(t, func(t *testing.T) {
+		hc := &http.Client{
+			Timeout: HTTPTimeout(),
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				select {
+				case <-time.After(120 * time.Millisecond):
+				case <-r.Context().Done():
+					return nil, r.Context().Err()
+				}
+				return jsonResponse(t, map[string]any{
+					"mode": "semantic",
+					"results": []map[string]any{
+						{"issue": map[string]any{"short_id": "aaa1", "title": "slow match", "status": "open"}},
+					},
+				}), nil
+			}),
 		}
-		respondJSON(t, w, map[string]any{
-			"mode": "semantic",
-			"results": []map[string]any{
-				{"issue": map[string]any{"short_id": "aaa1", "title": "slow match", "status": "open"}},
-			},
-		})
-	}))
-	t.Cleanup(srv.Close)
+		require.Equal(t, 20*time.Millisecond, hc.Timeout)
+		c := NewClient("http://127.0.0.1:1", hc)
 
-	hc := srv.Client()
-	hc.Timeout = HTTPTimeout()
-	require.Equal(t, 20*time.Millisecond, hc.Timeout)
-	c := NewClient(srv.URL, hc)
-
-	ans, err := c.SearchIssues(t.Context(), 7, SearchQuery{Query: "match"})
-	require.NoError(t, err)
-	require.NotNil(t, ans)
-	assert.Equal(t, "semantic", ans.Mode)
-	require.Len(t, ans.Issues, 1)
-	assert.Equal(t, "aaa1", ans.Issues[0].ShortID)
-	assert.Equal(t, 20*time.Millisecond, c.HTTPClient().Timeout, "SearchIssues must not mutate shared hc.Timeout")
+		ans, err := c.SearchIssues(t.Context(), 7, SearchQuery{Query: "match"})
+		require.NoError(t, err)
+		require.NotNil(t, ans)
+		assert.Equal(t, "semantic", ans.Mode)
+		require.Len(t, ans.Issues, 1)
+		assert.Equal(t, "aaa1", ans.Issues[0].ShortID)
+		assert.Equal(t, 20*time.Millisecond, c.HTTPClient().Timeout, "SearchIssues must not mutate shared hc.Timeout")
+	})
 }

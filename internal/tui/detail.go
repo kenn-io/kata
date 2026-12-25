@@ -368,7 +368,7 @@ func (dm detailModel) applyFetchedIfFresh(msg tea.Msg) (detailModel, bool) {
 			dm.issue = m.issue
 			dm.recurrence = m.recurrence
 			dm.recurrenceErr = m.recurrenceErr
-			if !(m.issue.BodyOmitted && m.issue.Body == "") && dm.status == statusStyle.Render(bodyNotLoadedStatus) {
+			if (!m.issue.BodyOmitted || m.issue.Body != "") && dm.status == statusStyle.Render(bodyNotLoadedStatus) {
 				dm.status = ""
 			}
 		}
