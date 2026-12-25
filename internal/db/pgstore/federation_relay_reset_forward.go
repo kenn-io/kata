@@ -16,7 +16,7 @@ func (b relayResetBackend) SeedRetainedRelayEvents(ctx context.Context, grant db
 	var after int64
 	for {
 		// #nosec G202 -- The event-type predicate is fixed; values use placeholders.
-		rows, err := b.tx.QueryContext(ctx, `SELECT e.id FROM events e WHERE e.project_id=$1 AND e.id>$2 AND `+pgFederationPushEventTypeCondition("e.type")+` ORDER BY e.id LIMIT 100`, projectID, after)
+		rows, err := b.tx.QueryContext(ctx, `SELECT e.id FROM events e WHERE e.project_id=$1 AND e.id>$2 AND `+db.RelayEventSQL("e")+` ORDER BY e.id LIMIT 100`, projectID, after)
 		if err != nil {
 			return err
 		}

@@ -277,6 +277,7 @@ func MovedClose(t *testing.T, source db.Storage, push Push) error {
 	require.NoError(t, err)
 	_, err = source.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: stale.ID, FromProjectID: former.ID, ToProjectID: project.ID, IfMatchRev: reopened.Revision, Actor: "operator"})
 	require.NoError(t, err)
+	imported := reopenedByImport(t, source, former, project)
 	issue, _, err := source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: former.ID, Title: "Moved", Author: "operator"})
 	require.NoError(t, err)
 	_, err = source.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: former.ID, ToProjectID: project.ID, IfMatchRev: issue.Revision, Actor: "operator"})
@@ -297,6 +298,9 @@ func MovedClose(t *testing.T, source db.Storage, push Push) error {
 	messages, err := source.EffectiveCloseMessages(ctx, project.ID, []string{stale.UID})
 	require.NoError(t, err)
 	require.Empty(t, messages[stale.UID])
+	messages, err = source.EffectiveCloseMessages(ctx, project.ID, []string{imported})
+	require.NoError(t, err)
+	require.Empty(t, messages[imported])
 	push(t, source, project)
 	messages, err = source.EffectiveCloseMessages(ctx, project.ID, []string{issue.UID})
 	require.NoError(t, err)
@@ -462,4 +466,27 @@ func Rejoin(t *testing.T, laptop db.Storage, open func(*testing.T) db.Storage, p
 		require.NoError(t, err)
 		assert.Equal(t, message, messages[issue.UID], name)
 	}
+}
+
+// reopenedByImport moves a task whose close a later import reversed.
+func reopenedByImport(t *testing.T, store db.Storage, from, to db.Project) string {
+	t.Helper()
+	ctx := t.Context()
+	now := time.Now().UTC()
+	batch := db.ImportBatchParams{ProjectID: from.ID, Source: "example", Actor: "operator", Items: []db.ImportItem{{ExternalID: "1", Title: "Reimported", Author: "operator", Status: "open", CreatedAt: now, UpdatedAt: now}}}
+	result, _, err := store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	issue, err := store.IssueByShortID(ctx, from.ID, result.Items[0].IssueShortID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	_, _, _, err = store.CloseIssue(ctx, issue.ID, "done", "operator", "Undone by import", []db.Evidence{{Type: "commit", SHA: "abc1234"}})
+	require.NoError(t, err)
+	batch.Items[0].UpdatedAt = now.Add(time.Hour)
+	_, _, err = store.ImportBatch(ctx, batch)
+	require.NoError(t, err)
+	issue, err = store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, "open", issue.Status)
+	_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: from.ID, ToProjectID: to.ID, IfMatchRev: issue.Revision, Actor: "operator"})
+	require.NoError(t, err)
+	return issue.UID
 }

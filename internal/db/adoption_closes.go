@@ -26,14 +26,27 @@ type AdoptionClose struct {
 // A close follows its issue even when it was recorded in a former project.
 const adoptionCloseSQL = `type='issue.closed' AND issue_uid IN (SELECT uid FROM issues WHERE project_id=$1)`
 
-// A task that moved out keeps its reopen here, beside the close it reversed.
-const retainedAdoptionEventSQL = `(type IN ('issue.closed','close.throttled') OR (type='issue.reopened' AND NOT EXISTS (SELECT 1 FROM issues WHERE project_id=$1 AND uid=events.issue_uid)))`
+// A task that moved out keeps its reopens here, beside the close they reversed.
+// A repeated import records a reopen as issue.updated.
+const retainedAdoptionEventSQL = `(type IN ('issue.closed','close.throttled') OR (type IN ('issue.reopened','issue.updated') AND NOT EXISTS (SELECT 1 FROM issues WHERE project_id=$1 AND uid=events.issue_uid)))`
 
 // AdoptionRetainedEventIDsSQL selects events to rehash when the project UID changes.
 const AdoptionRetainedEventIDsSQL = `SELECT id FROM events WHERE project_id=$1 AND ` + retainedAdoptionEventSQL
 
 // DeleteAdoptionEventsSQL retains original closes even if the spoke leaves before uploading.
 const DeleteAdoptionEventsSQL = `DELETE FROM events WHERE project_id=$1 AND NOT ` + retainedAdoptionEventSQL
+
+// RelayEventSQL selects the events a relay may pass on. History kept from before
+// a join stays on this computer: it has no introduction before it, and is a
+// historical close or belongs to a task that moved out.
+func RelayEventSQL(e string) string {
+	return fmt.Sprintf(`%[1]s.type IN (%[2]s) AND NOT (%[1]s.type IN ('issue.closed','issue.reopened','issue.updated')
+ AND ((%[1]s.type='issue.closed' AND %[1]s.hlc_physical_ms>=%[3]d AND %[1]s.hlc_physical_ms<%[4]d)
+  OR NOT EXISTS (SELECT 1 FROM issues o WHERE o.uid=%[1]s.issue_uid AND o.project_id=%[1]s.project_id))
+ AND NOT EXISTS (SELECT 1 FROM events n WHERE n.project_id=%[1]s.project_id AND n.issue_uid=%[1]s.issue_uid
+  AND n.type IN ('issue.created','issue.snapshot') AND n.id<%[1]s.id))`,
+		e, FederationPushEventTypesSQL(), int64(importedCloseClockFloor), int64(ImportedCloseClockLimit))
+}
 
 // MarkAdoptionClosesSQL turns retained closes into history, as on the hub.
 var MarkAdoptionClosesSQL = fmt.Sprintf(`UPDATE events SET hlc_physical_ms=hlc_physical_ms/1000 WHERE project_id=$1 AND `+adoptionCloseSQL+` AND hlc_physical_ms>=%d`, int64(ImportedCloseClockLimit))

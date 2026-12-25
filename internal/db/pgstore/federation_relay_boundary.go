@@ -518,7 +518,7 @@ func relayHistoryHasBoundaryAfterTx(ctx context.Context, tx *sql.Tx, projectID, 
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events m
 		WHERE m.project_id=$1 AND m.id>$2 AND m.issue_uid IS NOT NULL
 		AND m.type LIKE 'issue.%' AND m.type NOT IN ('issue.created','issue.snapshot')
-		AND `+pgFederationPushEventTypeCondition("m.type")+`
+		AND `+db.RelayEventSQL("m")+`
 		AND NOT EXISTS(SELECT 1 FROM events i WHERE i.project_id=m.project_id
 		AND i.issue_uid=m.issue_uid AND i.type IN ('issue.created','issue.snapshot') AND i.id<m.id))`, projectID, after).Scan(&outOfOrder); err != nil {
 		return false, err

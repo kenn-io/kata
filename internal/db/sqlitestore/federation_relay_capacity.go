@@ -240,7 +240,7 @@ func relayOmittedIssueClocksTx(ctx context.Context, tx *sql.Tx, projectID int64)
 // checks never run against an open cursor.
 func relayCheckpointEventPageTx(ctx context.Context, tx *sql.Tx, projectID, after int64) ([]db.Event, error) {
 	// #nosec G202 -- The event-type predicate is fixed native SQL; all project and cursor values remain bound.
-	rows, err := tx.QueryContext(ctx, eventSelect+` WHERE e.project_id=? AND e.id>? AND `+federationPushEventTypeCondition("e.type")+` ORDER BY e.id LIMIT ?`, projectID, after, relayCheckpointEventPage)
+	rows, err := tx.QueryContext(ctx, eventSelect+` WHERE e.project_id=? AND e.id>? AND `+db.RelayEventSQL("e")+` ORDER BY e.id LIMIT ?`, projectID, after, relayCheckpointEventPage)
 	if err != nil {
 		return nil, err
 	}
