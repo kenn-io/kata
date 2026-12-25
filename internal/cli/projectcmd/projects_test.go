@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -585,4 +586,31 @@ func TestProjects_MergeHumanOutputReportsExtensions(t *testing.T) {
 	out := realdaemon.RequireCmdOutput(t, env, "projects", "merge", clitest.Itoa(src.ID), clitest.Itoa(dst.ID))
 	assert.NotContains(t, out, "next #")
 	assert.Contains(t, out, "extended dst#xd4ex from d4ex to xd4ex")
+}
+
+func TestProjectsMergeAllowsLongRunningRequest(t *testing.T) {
+	clitest.ResetFlags(t)
+	d := clitest.NewFakeDaemon(t)
+	d.Handle("GET /api/v1/projects", func(w http.ResponseWriter, _ *http.Request) {
+		clitest.WriteJSON(w, http.StatusOK, map[string]any{
+			"projects": []map[string]any{
+				{"id": 1, "uid": "01HZNQ7VFPK1XGD8R5MABCD4SR", "name": "source-project", "aliases": []any{}},
+				{"id": 2, "uid": "01HZNQ7VFPK1XGD8R5MABCD4TG", "name": "target-project", "aliases": []any{}},
+			},
+		})
+	})
+	d.Handle("POST /api/v1/projects/2/merge", func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(300 * time.Millisecond)
+		clitest.WriteJSON(w, http.StatusOK, map[string]any{
+			"source":       map[string]any{"id": 1, "uid": "01HZNQ7VFPK1XGD8R5MABCD4SR", "name": "source-project"},
+			"target":       map[string]any{"id": 2, "uid": "01HZNQ7VFPK1XGD8R5MABCD4TG", "name": "target-project"},
+			"issues_moved": 100,
+			"aliases_moved": 0,
+			"events_moved": 200,
+		})
+	})
+	t.Setenv("KATA_HTTP_TIMEOUT", "100ms")
+
+	out := d.Output("--as", "worker", "projects", "merge", "source-project", "target-project")
+	assert.Contains(t, out, "merged project #1 into #2 (target-project); moved 100 issues, 0 aliases, 200 events")
 }
