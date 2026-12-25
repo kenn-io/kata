@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-24
+last_edited: 2026-12-25
 ---
 
 # CLI reference
@@ -1197,6 +1197,12 @@ Greek letters, in both the query and the text: `muller` finds `Müller`, and
 as `ss`, `ё` as `е`, and full-width letters and digits as ordinary ones. Marks
 in other scripts still count, so `и` doesn't find `й` and `か` doesn't find `が`.
 
+Lexical search matches whole words: `mull` doesn't find `Müller`, though the
+browser's search and pickers and the TUI's `/` filter do. It looks inside text
+only for the [scripts and full-width digits listed below](#unspaced-text). On
+SQLite, it can also find part of a word in scripts such as Hindi: `नमस` finds
+`नमस्ते`.
+
 In a lexical search, an issue scores zero if any query word appears only in its
 close messages, and an extra match in a close message leaves an existing
 match's score unchanged. In ranked results for a project, issues that need a
@@ -1220,6 +1226,7 @@ On PostgreSQL, a part of a path or dotted name may not be found after 256 occurr
 
 On PostgreSQL, only words in the first 100,000 characters of a close message are guaranteed to match.
 
+<a id="unspaced-text"></a>
 Lexical search finds Chinese, Japanese, Korean, Thai, Lao, Khmer, and Burmese
 words, and words with full-width digits, inside unspaced text: `kata search 登录`
 finds `修复登录页面崩溃问题`. These limits apply:
