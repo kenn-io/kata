@@ -18,6 +18,7 @@ func restoreSearchBefore74(ctx context.Context, t *testing.T, admin *sql.DB, sch
 	t.Helper()
 	_, err := admin.ExecContext(ctx, fmt.Sprintf(`BEGIN;
 SET LOCAL search_path TO %s;
+CREATE EXTENSION IF NOT EXISTS unaccent WITH SCHEMA public;
 ALTER TEXT SEARCH CONFIGURATION kata_simple_unaccent
   ALTER MAPPING FOR hword, hword_part, word WITH public.unaccent, pg_catalog.simple;
 CREATE OR REPLACE FUNCTION kata_search_vector(value text) RETURNS tsvector

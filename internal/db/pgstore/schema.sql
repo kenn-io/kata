@@ -18,24 +18,6 @@
 -- Table order is FK-dependency: parents before children. recurrences appears
 -- before issues because issues references recurrences.
 
-CREATE EXTENSION IF NOT EXISTS unaccent WITH SCHEMA public;
-DO $$
-DECLARE
-  extension_schema TEXT;
-BEGIN
-  SELECT n.nspname
-    INTO extension_schema
-    FROM pg_extension e
-    JOIN pg_namespace n ON n.oid = e.extnamespace
-   WHERE e.extname = 'unaccent';
-  IF extension_schema <> 'public' THEN
-    RAISE EXCEPTION
-      'postgres extension "unaccent" is installed in schema "%"; move it to "public" before installing kata',
-      extension_schema;
-  END IF;
-END
-$$;
-
 -- Custom text-search config: lower-no-stem tokenization. kata_fold has already
 -- removed what search ignores. The name is kept from when it applied unaccent.
 DROP TEXT SEARCH CONFIGURATION IF EXISTS kata_simple_unaccent;

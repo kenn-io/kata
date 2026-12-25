@@ -19,7 +19,7 @@ func TestSchemaBootstrapRejectsExtensionsOutsidePublic(t *testing.T) {
 		t.Skip("requires postgres testcontainer")
 	}
 
-	for _, extension := range []string{"unaccent", "vector"} {
+	for _, extension := range []string{"vector"} {
 		t.Run(extension, func(t *testing.T) {
 			ctx := t.Context()
 			dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
@@ -242,6 +242,12 @@ func TestSchema_BaselineMatchesExpectedSurface(t *testing.T) {
 		 WHERE cfgname = 'kata_simple_unaccent'`).Scan(&textSearchConfig)
 	require.NoError(t, err)
 	assert.Equal(t, "kata_simple_unaccent", textSearchConfig)
+	// kata_fold drops accents itself, so a fresh install needs no unaccent.
+	var unaccentExtensions int
+	err = s.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM pg_extension WHERE extname = 'unaccent'`).Scan(&unaccentExtensions)
+	require.NoError(t, err)
+	assert.Zero(t, unaccentExtensions)
 
 	// --- per-table FK counts ---
 	for table, want := range expectedFKCounts {

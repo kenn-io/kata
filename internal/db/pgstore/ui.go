@@ -585,7 +585,7 @@ func readUIProjectStats(ctx context.Context, tx *sql.Tx) (map[int64]db.ProjectSt
 func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 	projectNames map[int64]string,
 ) ([]db.UIIssue, *int, error) {
-	statement := scheduledIssueSelect + ` WHERE i.deleted_at IS NULL AND p.deleted_at IS NULL AND p.name <> $1`
+	statement := scheduledIssueSelect + ` LEFT JOIN issues_search s ON s.issue_id = i.id WHERE i.deleted_at IS NULL AND p.deleted_at IS NULL AND p.name <> $1`
 	args := []any{db.SystemProjectName}
 	statement += " AND " + authorizedProjectPredicate(ctx, "p.uid", &args)
 	if query.ProjectUID != "" {
@@ -681,13 +681,12 @@ func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 		slices.Sort(words)
 		words = slices.Compact(words)
 		args = append(args, words)
+		// Fold the words as one value: PostgreSQL counts it, but guesses ten
+		// words for a subquery and then spends longer compiling than searching.
 		predicate := fmt.Sprintf(`NOT EXISTS (
-			SELECT 1 FROM unnest(ARRAY(SELECT kata_fold(typed) FROM unnest($%d::text[]) AS typed)) AS word
-			WHERE NOT EXISTS (
-					SELECT 1 FROM issues_search s
-					WHERE s.issue_id = i.id AND (strpos(s.title_fold, word) > 0 OR strpos(s.body_fold, word) > 0)
-				)
-				AND strpos(kata_fold(i.short_id), word) = 0
+			SELECT 1 FROM unnest(string_to_array(kata_fold(array_to_string($%d::text[], ' ')), ' ')) AS word
+			WHERE strpos(s.title_fold, word) = 0 AND strpos(s.body_fold, word) = 0
+				AND strpos(i.short_id, word) = 0
 				AND NOT EXISTS (
 					SELECT 1 FROM comments c
 					WHERE c.issue_id = i.id AND strpos(c.body_fold, word) > 0
@@ -1403,7 +1402,7 @@ func readUIReferenceIssues(ctx context.Context, tx *sql.Tx, query db.UIReference
 	limit int,
 ) ([]db.UIIssueReference, error) {
 	statement := `SELECT i.id, i.project_id, i.uid, p.uid, p.name, i.short_id, i.title, i.status
-		FROM issues i JOIN projects p ON p.id = i.project_id
+		FROM issues i JOIN projects p ON p.id = i.project_id LEFT JOIN issues_search s ON s.issue_id = i.id
 		WHERE i.deleted_at IS NULL AND p.deleted_at IS NULL AND p.name <> $1`
 	args := []any{db.SystemProjectName}
 	statement += " AND " + authorizedProjectPredicate(ctx, "p.uid", &args)
@@ -1433,8 +1432,8 @@ func readUIReferenceIssues(ctx context.Context, tx *sql.Tx, query db.UIReference
 	}
 	if query.Query != "" {
 		args = append(args, query.Query)
-		statement += fmt.Sprintf(` AND (strpos(kata_fold(i.title), kata_fold($%[1]d)) > 0
-			OR strpos(kata_fold(p.name || '#' || i.short_id), kata_fold($%[1]d)) > 0)`, len(args))
+		statement += fmt.Sprintf(` AND (strpos(s.title_fold, (SELECT kata_fold($%[1]d))) > 0
+			OR strpos(kata_fold(p.name || '#' || i.short_id), (SELECT kata_fold($%[1]d))) > 0)`, len(args))
 	}
 	args = append(args, limit)
 	statement += fmt.Sprintf(` ORDER BY p.name, i.short_id LIMIT $%d`, len(args)) // #nosec G202 -- only a generated placeholder number is interpolated.

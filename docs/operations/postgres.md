@@ -21,7 +21,6 @@ To run Kata on PostgreSQL, you need:
 - PostgreSQL 17 or later, with a database that uses `UTF8` encoding.
 - A database reserved for the service, or a database where you can isolate a
   dedicated Kata schema.
-- The `unaccent` extension installed in the `public` schema.
 - Optionally, pgvector 0.7 or later in `public` if you want PostgreSQL semantic
   search.
 - Server-identity-verified TLS for every remote database endpoint.
@@ -46,20 +45,17 @@ GRANT CREATE ON DATABASE kata TO kata_schema_owner;
 ```
 
 The schema owner needs `CREATE` on the database because initial setup creates
-the dedicated schema and installs `unaccent`. The serving role does not need
-database-level `CREATE`.
+the dedicated schema. The serving role does not need database-level `CREATE`.
 
 Kata never installs pgvector automatically. If you want semantic search, have a
 database administrator install pgvector before you prepare Kata:
 
 ```sql
-CREATE EXTENSION IF NOT EXISTS unaccent WITH SCHEMA public;
--- Optional: omit this when semantic search is not needed.
 CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;
 ```
 
-If either installed extension lives in another schema, move it to `public` as
-its owner before preparing Kata. A server that offers pgvector without having
+If pgvector is installed in another schema, move it to `public` as its owner
+before preparing Kata. A server that offers pgvector without having
 installed it behaves the same as a server without pgvector: core task,
 federation, and lexical-search features all remain available.
 
@@ -460,9 +456,10 @@ successful schema upgrade, roll back with these steps:
 4. Run `status` with the old runtime binary and credential.
 5. Restart the old binary only after that check succeeds.
 
-A `pg_dump --schema=kata` archive does not include database roles or the
-`public.unaccent` and `public.vector` extensions. Before running `pg_restore`,
-install both extensions and recreate the roles, then reapply the grants above.
+A `pg_dump --schema=kata` archive does not include database roles or
+extensions. Before running `pg_restore`, install `vector` if you use semantic
+search, and `unaccent` if the archive is from schema 73 or earlier, both in
+`public`. Then recreate the roles and reapply the grants above.
 For the portable JSONL workflow, see [Backup and restore](backup-restore.md).
 
 ## Common failures

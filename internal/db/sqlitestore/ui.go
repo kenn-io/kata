@@ -39,15 +39,47 @@ func init() {
 	})
 }
 
-// foldText is textmatch.Fold with a faster path for ASCII text, which folding
-// only lowercases.
+// foldText is textmatch.Fold, which only lowercases ASCII text, so just the
+// text around other characters goes through it.
 func foldText(text string) string {
-	for i := range len(text) {
+	start, end := foldSpan(text)
+	switch {
+	case start == len(text):
+		return strings.ToLower(text)
+	case end-start > len(text)/2:
+		// Mostly accented: one call costs less than joining parts.
+		return textmatch.Fold(text)
+	}
+	var out strings.Builder
+	out.Grow(len(text))
+	for start < len(text) {
+		out.WriteString(strings.ToLower(text[:start]))
+		out.WriteString(textmatch.Fold(text[start:end]))
+		text = text[end:]
+		start, end = foldSpan(text)
+	}
+	out.WriteString(strings.ToLower(text))
+	return out.String()
+}
+
+// foldSpan bounds the next part of text that needs textmatch.Fold, or returns
+// the length twice. It starts at the ASCII byte before a non-ASCII one, which a
+// separately stored accent joins. Short ASCII stretches stay inside, so mostly
+// accented text takes few calls.
+func foldSpan(text string) (start, end int) {
+	for start < len(text) && text[start] < utf8.RuneSelf {
+		start++
+	}
+	if start == len(text) {
+		return start, start
+	}
+	end = start
+	for i := start; i < len(text) && i-end < 64; i++ {
 		if text[i] >= utf8.RuneSelf {
-			return textmatch.Fold(text)
+			end = i + 1
 		}
 	}
-	return strings.ToLower(text)
+	return max(start-1, 0), end
 }
 
 // UIEventCursor returns the cheap durable high-water mark used for validators.
