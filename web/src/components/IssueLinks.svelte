@@ -52,14 +52,28 @@
 
   let adding = $state(false)
   let options = $state<TypeaheadOption[]>([])
+  let loading = $state(false)
+  let error = $state('')
+  let lastQuery = ''
   let searchGeneration = 0
   async function search(query: string): Promise<void> {
     const generation = ++searchGeneration
-    const results = await searchReferences(query, issue.issue.project_uid).catch(() => [])
-    if (generation === searchGeneration)
+    lastQuery = query
+    loading = true
+    error = ''
+    options = []
+    try {
+      const results = await searchReferences(query, issue.issue.project_uid)
+      if (generation !== searchGeneration) return
       options = results
         .filter((task) => task.uid !== issue.issue.uid)
         .map((task) => ({ name: task.qualified_id, label: task.title, meta: task.qualified_id }))
+    } catch {
+      if (generation !== searchGeneration) return
+      error = 'Could not search tasks.'
+      options = [{ name: 'retry', label: 'Retry' }]
+    }
+    loading = false
   }
   let lastDraftFenceGeneration = $state<number | null>(null)
 
@@ -78,6 +92,8 @@
     lastDraftFenceGeneration = nextGeneration
     adding = false
     options = []
+    loading = false
+    error = ''
     searchGeneration += 1
   })
 
@@ -133,6 +149,10 @@
   }
 
   async function submitRelatedLink(value: string): Promise<boolean> {
+    if (error && value === 'retry') {
+      void search(lastQuery)
+      return false
+    }
     if (actionsDisabled) return false
     const ref = value.trim()
     if (ref === '') return false
@@ -213,6 +233,8 @@
       <span class="link-relation">Related</span>
       <Typeahead
         {options}
+        {loading}
+        {error}
         fallbackLabel="Find task"
         placeholder="Search tasks"
         remote

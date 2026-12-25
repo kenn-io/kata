@@ -272,6 +272,20 @@ describe('Comments', () => {
     expect(searchReferences).toHaveBeenCalledWith('shared', issue().issue.project_uid)
   })
 
+  it('says a task mention search failed', async () => {
+    const searchReferences = vi.fn(async () => [])
+    searchReferences.mockRejectedValueOnce(new Error('task search failed'))
+    renderComments({ searchReferences })
+
+    const composer = screen.getByLabelText<HTMLTextAreaElement>('Comment')
+    await fireEvent.input(composer, { target: { value: 'see #shared' } })
+    await screen.findByText('Could not search tasks.')
+    expect(searchReferences).toHaveBeenCalledTimes(1)
+
+    await fireEvent.input(composer, { target: { value: 'see #share' } })
+    await screen.findByText('No matching tasks')
+  })
+
   it('renders accepted comments newest first', async () => {
     const task = issue()
     task.comments[0]!.uid = 'comment-one'

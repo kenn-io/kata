@@ -34,7 +34,9 @@ export async function searchTaskReferences(
     searches.map((search) => readUIReferences({ ...search, limit: 200 })),
   )
   if (stale()) return []
-  const tasks = results.flatMap((result) => {
+  const tasks = results.flatMap((result, index) => {
+    // The task the text names can be deleted between its lookup and this read.
+    if ((result.status as number) === 404 && searches[index]!.issue_uid) return []
     if (result.status !== 200) throw new Error('task search failed')
     return result.data.issues ?? []
   })
