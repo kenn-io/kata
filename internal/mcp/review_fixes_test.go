@@ -1396,7 +1396,10 @@ func TestShowFailsClosedWhenLinkPeerScopeLookupFails(t *testing.T) {
 				projectJSON(1, "01HAAAAAAAAAAAAAAAAAAAAAAA", "spoke-project"),
 			}})
 		case request.URL.Path == "/api/v1/projects/1/issues/spk1":
-			writeJSON(writer, showLinksJSON(showLinkPeerJSON("spoke-project", "in1", "01HCCCCCCCCCCCCCCCCCCCCCCC")))
+			writeJSON(writer, showLinksJSON(
+				showLinkPeerJSON("spoke-project", "in1", "01HCCCCCCCCCCCCCCCCCCCCCCC"),
+				showLinkPeerJSON("spoke-project", "in2", "01HDDDDDDDDDDDDDDDDDDDDDDD"),
+			))
 		case strings.HasPrefix(request.URL.Path, "/api/v1/issues/"):
 			byUIDCalls.Add(1)
 			http.Error(writer, "unexpected per-issue lookup", http.StatusInternalServerError)
@@ -1421,12 +1424,17 @@ func TestShowFailsClosedWhenLinkPeerScopeLookupFails(t *testing.T) {
 	unrestricted := toolHandlers{options: Options{Client: client, Scope: NewAllScope()}}
 	_, out, err := unrestricted.brief(t.Context(), nil, BriefInput{Ref: "spoke-project#spk1"})
 	require.NoError(t, err, "unrestricted brief must still return the task when graph lookup fails")
-	require.Equal(t, []LinkSummary{{Type: "related", QualifiedRef: "spoke-project#in1", Status: "open"}}, out.Issue.Links)
-	require.Len(t, out.Context.Issues, 1)
-	require.Equal(t, "related", out.Context.Issues[0].Kind)
-	require.Equal(t, "spoke-project#in1", out.Context.Issues[0].Ref)
-	require.Equal(t, "unavailable", out.Context.Issues[0].Status)
-	require.Empty(t, out.Context.Issues[0].Title)
+	require.Equal(t, []LinkSummary{
+		{Type: "related", QualifiedRef: "spoke-project#in1", Status: "open"},
+		{Type: "related", QualifiedRef: "spoke-project#in2", Status: "open"},
+	}, out.Issue.Links)
+	require.Len(t, out.Context.Issues, 2)
+	for index, ref := range []string{"spoke-project#in1", "spoke-project#in2"} {
+		require.Equal(t, "related", out.Context.Issues[index].Kind)
+		require.Equal(t, ref, out.Context.Issues[index].Ref)
+		require.Equal(t, "unavailable", out.Context.Issues[index].Status)
+		require.Empty(t, out.Context.Issues[index].Title)
+	}
 	require.Zero(t, byUIDCalls.Load())
 }
 
@@ -1459,9 +1467,6 @@ func graphNodeJSON(projectID int64, projectName, shortID, uid string) map[string
 }
 
 func showGraphJSON(nodes ...map[string]any) map[string]any {
-	if nodes == nil {
-		nodes = []map[string]any{}
-	}
 	return map[string]any{
 		"source_uid": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
 		"depth":      "1",

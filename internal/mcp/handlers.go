@@ -524,9 +524,15 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, output *Br
 	var graphNodes map[string]generated.ReachableGraphNode
 	needGraph := len(response.Links) > 0 && h.options.Scope.Mode() != ScopeAll
 	if !needGraph && output != nil {
+		firstPeerUID := ""
 		for _, link := range response.Links {
-			_, kind := linkPeerAndType(response.Issue.UID, link)
-			if kind == "parent" || kind == "blocked_by" || kind == "related" {
+			peer, kind := linkPeerAndType(response.Issue.UID, link)
+			if !brief.IncludesLinkKind(strings.ReplaceAll(kind, "_", "-")) {
+				continue
+			}
+			if firstPeerUID == "" {
+				firstPeerUID = peer.UID
+			} else if peer.UID != firstPeerUID {
 				needGraph = true
 				break
 			}
@@ -568,9 +574,11 @@ func (h toolHandlers) readIssue(ctx context.Context, input ShowInput, output *Br
 		links = append(links, summary)
 		if output != nil {
 			kind := strings.ReplaceAll(summary.Type, "_", "-")
-			briefNode := &generated.ReachableGraphNode{Status: "unavailable"}
+			var briefNode *generated.ReachableGraphNode
 			if ok {
 				briefNode = &node
+			} else if needGraph {
+				briefNode = &generated.ReachableGraphNode{Status: "unavailable"}
 			}
 			if err := output.Context.AddLink(ctx, h.options.Client, kind, summary.QualifiedRef, peer.UID, briefNode); err != nil {
 				return nil, ShowOutput{}, err

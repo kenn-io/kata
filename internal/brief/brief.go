@@ -77,10 +77,15 @@ func New() Context {
 	return Context{Guidance: agentguide.HandoffRules + "\n" + agentguide.CloseRules}
 }
 
+// IncludesLinkKind reports whether a brief includes the peer of a link kind.
+func IncludesLinkKind(kind string) bool {
+	return kind == "parent" || kind == "blocked-by" || kind == "related"
+}
+
 // AddLink follows immutable UIDs so same-suffix issues in other projects
 // cannot be mistaken for one another. A preloaded graph node is reused.
 func (b *Context) AddLink(ctx context.Context, client *kataclient.Client, kind, ref, uid string, peer *generated.ReachableGraphNode) error {
-	if kind != "parent" && kind != "blocked-by" && kind != "related" {
+	if !IncludesLinkKind(kind) {
 		return nil
 	}
 	item := Issue{Kind: kind, Ref: ref, Status: "unavailable"}

@@ -91,7 +91,7 @@ func TestBriefRespectsScopeAndLinkDirection(t *testing.T) {
 	_, _, _, err := store.SoftDeleteIssue(t.Context(), deleted.ID, "worker", "")
 	require.NoError(t, err)
 	args := map[string]any{"ref": source.Name + "#" + issue.ShortID}
-	graphPath := fmt.Sprintf("GET /api/v1/projects/%d/issues/%s/graph", source.ID, issue.UID)
+	graphPath := fmt.Sprintf("GET /api/v1/projects/%d/issues/%s/graph?depth=1", source.ID, issue.UID)
 	takeRequests(wrapped)
 	packet := callWorkflowTool(t, session, "kata_brief", args)
 	assertGraphRequests(t, takeRequests(wrapped), graphPath, 1)
@@ -130,7 +130,7 @@ func TestBriefAllScopeUsesGraphAndMarksDeletedLinkUnavailable(t *testing.T) {
 	takeRequests(wrapped)
 
 	packet := callWorkflowTool(t, session, "kata_brief", map[string]any{"ref": source.Name + "#" + issue.ShortID})
-	graphPath := fmt.Sprintf("GET /api/v1/projects/%d/issues/%s/graph", source.ID, issue.UID)
+	graphPath := fmt.Sprintf("GET /api/v1/projects/%d/issues/%s/graph?depth=1", source.ID, issue.UID)
 	assertGraphRequests(t, takeRequests(wrapped), graphPath, 1)
 
 	details := packet["context"].(map[string]any)
@@ -164,13 +164,55 @@ func TestBriefAllScopeSkipsGraphForNonBriefLinks(t *testing.T) {
 	takeRequests(wrapped)
 
 	packet := callWorkflowTool(t, session, "kata_brief", map[string]any{"ref": source.Name + "#" + issue.ShortID})
-	graphPath := fmt.Sprintf("GET /api/v1/projects/%d/issues/%s/graph", source.ID, issue.UID)
+	graphPath := fmt.Sprintf("GET /api/v1/projects/%d/issues/%s/graph?depth=1", source.ID, issue.UID)
 	assertGraphRequests(t, takeRequests(wrapped), graphPath, 0)
 
 	issueData := packet["issue"].(map[string]any)
 	require.Len(t, issueData["links"], 2)
 	details := packet["context"].(map[string]any)
 	require.NotContains(t, details, "issues")
+}
+
+func TestBriefAllScopeFetchesSingleLinkedTaskDirectly(t *testing.T) {
+	store, wrapped, _, source, _, _, issue := mcpFixedScopeFixture(t)
+	related, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: "related spec", Author: "worker"})
+	require.NoError(t, err)
+	_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: issue.ID, ToIssueID: related.ID, Type: "related", Author: "worker"})
+	require.NoError(t, err)
+	for _, title := range []string{"subtask one", "subtask two"} {
+		child, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: source.ID, Title: title, Author: "worker"})
+		require.NoError(t, err)
+		_, err = store.CreateLink(t.Context(), db.CreateLinkParams{FromIssueID: child.ID, ToIssueID: issue.ID, Type: "parent", Author: "worker"})
+		require.NoError(t, err)
+	}
+
+	session := connectTestServerWithOptions(t, Options{Client: wrapped.client, Scope: NewAllScope(), Actor: "worker", Version: "test"})
+	takeRequests(wrapped)
+
+	packet := callWorkflowTool(t, session, "kata_brief", map[string]any{"ref": source.Name + "#" + issue.ShortID})
+	requests := takeRequests(wrapped)
+	wantDirect := "GET /api/v1/issues/" + related.UID
+	directCount := 0
+	for _, request := range requests {
+		path, _, _ := strings.Cut(request, "?")
+		require.False(t, strings.HasSuffix(path, "/graph"), "single-link unrestricted brief must not call /graph; requests: %v", requests)
+		if strings.Contains(request, "/api/v1/issues/") {
+			require.Equal(t, wantDirect, request, "unexpected direct issue lookup; requests: %v", requests)
+			directCount++
+		}
+	}
+	require.Equal(t, 1, directCount, "expected 1 direct issue lookup; requests: %v", requests)
+
+	issueData := packet["issue"].(map[string]any)
+	require.Len(t, issueData["links"], 3)
+	details := packet["context"].(map[string]any)
+	issues := details["issues"].([]any)
+	require.Len(t, issues, 1)
+	entry := issues[0].(map[string]any)
+	require.Equal(t, "related", entry["kind"])
+	require.Equal(t, source.Name+"#"+related.ShortID, entry["ref"])
+	require.Equal(t, "related spec", entry["title"])
+	require.Equal(t, "open", entry["status"])
 }
 
 func takeRequests(wrapped *mcpMoveBeforeWriteStore) []string {
@@ -186,7 +228,8 @@ func assertGraphRequests(t *testing.T, requests []string, graphPath string, want
 	graphCount := 0
 	for _, request := range requests {
 		require.NotContains(t, request, "/api/v1/issues/", "must not fetch linked tasks one by one; requests: %v", requests)
-		if request == graphPath || strings.HasSuffix(request, "/graph") {
+		path, _, _ := strings.Cut(request, "?")
+		if request == graphPath || strings.HasSuffix(path, "/graph") {
 			require.Equal(t, graphPath, request, "unexpected graph request; requests: %v", requests)
 			graphCount++
 		}
