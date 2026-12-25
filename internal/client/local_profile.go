@@ -76,10 +76,6 @@ func (e *LocalProfileDirError) Error() string { return e.Err.Error() }
 
 func (e *LocalProfileDirError) Unwrap() error { return e.Err }
 
-func discoverLocalProfile(ctx context.Context, selection DaemonSelection) (ResolvedDaemon, bool, error) {
-	return discoverLocalProfileWithVerifier(ctx, selection, liveDaemons, verifyLocalProfileInstance)
-}
-
 func discoverLocalProfileWithVerifier(
 	ctx context.Context,
 	selection DaemonSelection,
@@ -259,7 +255,13 @@ func DiscoverLocalProfileSelection(ctx context.Context, selection DaemonSelectio
 	if selection.Profile == nil || selection.Resolved.LocalProfile == nil {
 		return selection.Resolved, false, errors.New("selection is not a registered local profile")
 	}
-	return discoverLocalProfile(ctx, selection)
+	return liveDiscovery{scan: liveDaemons, verify: verifyLocalProfileInstance}.profile(ctx, selection)
+}
+
+// DiscoverLocalSelection finds the running daemon of a local selection that
+// pins no profile, as DiscoverSelected does.
+func DiscoverLocalSelection(ctx context.Context, selection DaemonSelection) (ResolvedDaemon, bool, error) {
+	return liveDiscovery{scan: liveDaemons}.local(ctx, selection)
 }
 
 // EnsureLocalProfileSelection starts only the home pinned by this snapshot.

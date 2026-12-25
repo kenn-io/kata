@@ -422,20 +422,12 @@ func ProbeDaemonSelection(
 		if namespaceErr != nil {
 			return result, selection, namespaceErr
 		}
-		if _, err = os.Stat(ns.DataDir); errors.Is(err, os.ErrNotExist) {
-			return WithDiagnosisAction(ctx, result), selection, nil
-		} else if err != nil {
-			return result, selection, err
-		}
-		if err := safefileio.ValidatePrivateDir(ns.DataDir); err != nil {
+		if err := safefileio.ValidatePrivateDir(ns.DataDir); err != nil && !errors.Is(err, os.ErrNotExist) {
 			result.State = "local_unreachable"
 			result.Message = err.Error()
 			return WithDiagnosisAction(ctx, result), selection, nil
 		}
-		resolved, found, err = client.DiscoverResolved(ctx, ns.DataDir)
-		if found && selection.Resolved.Name != "" {
-			resolved = selection.Resolved.WithDiscovered(resolved)
-		}
+		resolved, found, err = client.DiscoverLocalSelection(ctx, selection)
 	}
 	if err != nil {
 		result.Message = err.Error()

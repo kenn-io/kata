@@ -144,14 +144,14 @@ func (d liveDiscovery) local(ctx context.Context, selection DaemonSelection) (Re
 	if err != nil {
 		return ResolvedDaemon{}, false, err
 	}
-	found, ok, err := discoverResolved(ctx, namespace.DataDir, d.scan)
+	found, ok, err := d.existing(ctx, namespace.DataDir)
 	if err == nil && !ok {
 		found, ok, err = d.typedPath(ctx, namespace.DataDir)
 	}
 	if err != nil || !ok || selectsCurrentHomeDefault(selection) {
 		return found, ok, err
 	}
-	resolved := selection.Resolved.WithRunning(found.Running())
+	resolved := selection.Resolved.WithDiscovered(found)
 	resolved.UnixSocket = found.UnixSocket
 	return resolved, true, nil
 }
@@ -167,7 +167,11 @@ func (d liveDiscovery) typedPath(ctx context.Context, dataDir string) (ResolvedD
 	if dir == "" {
 		return ResolvedDaemon{}, false, nil
 	}
-	// Listing a missing folder would create it.
+	return d.existing(ctx, dir)
+}
+
+// existing scans dir without creating it, which listing a missing folder would.
+func (d liveDiscovery) existing(ctx context.Context, dir string) (ResolvedDaemon, bool, error) {
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
 		return ResolvedDaemon{}, false, nil
 	} else if err != nil {
