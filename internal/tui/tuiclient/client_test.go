@@ -139,26 +139,9 @@ func TestClient_ListIssues_BuildsExpectedURLAndDecodes(t *testing.T) {
 }
 
 func TestClient_ListIssues_SendsLimit(t *testing.T) {
-	var gotQuery string
+	var gotURLs []string
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		gotQuery = r.URL.RawQuery
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"issues":[]}`))
-	})
-	_, err := c.ListIssues(t.Context(), 7, ListFilter{Limit: 2001})
-	require.NoError(t, err)
-	if !strings.Contains(gotQuery, "limit=2001") {
-		t.Fatalf("limit not sent: %q", gotQuery)
-	}
-	if strings.Contains(gotQuery, "status=") {
-		t.Fatalf("empty status must not be sent: %q", gotQuery)
-	}
-}
-
-func TestClient_ListIssues_SendsOmitBody(t *testing.T) {
-	var gotQueries []string
-	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		gotQueries = append(gotQueries, r.URL.Path+"?"+r.URL.RawQuery)
+		gotURLs = append(gotURLs, r.URL.Path+"?"+r.URL.RawQuery)
 		respondJSON(t, w, map[string]any{
 			"issues": []map[string]any{
 				{"short_id": "aaa1", "title": "a", "status": "open"},
@@ -166,7 +149,7 @@ func TestClient_ListIssues_SendsOmitBody(t *testing.T) {
 		})
 	})
 
-	issues, err := c.ListIssues(t.Context(), 7, ListFilter{})
+	issues, err := c.ListIssues(t.Context(), 7, ListFilter{Limit: 2001})
 	require.NoError(t, err)
 	require.Len(t, issues, 1)
 	assert.True(t, issues[0].BodyOmitted)
@@ -176,11 +159,13 @@ func TestClient_ListIssues_SendsOmitBody(t *testing.T) {
 	require.Len(t, allIssues, 1)
 	assert.True(t, allIssues[0].BodyOmitted)
 
-	require.Len(t, gotQueries, 2)
-	assert.Contains(t, gotQueries[0], "/api/v1/projects/7/issues?")
-	assert.Contains(t, gotQueries[0], "omit_body=true")
-	assert.Contains(t, gotQueries[1], "/api/v1/issues?")
-	assert.Contains(t, gotQueries[1], "omit_body=true")
+	require.Len(t, gotURLs, 2)
+	assert.Contains(t, gotURLs[0], "/api/v1/projects/7/issues?")
+	assert.Contains(t, gotURLs[0], "limit=2001")
+	assert.NotContains(t, gotURLs[0], "status=")
+	assert.Contains(t, gotURLs[0], "omit_body=true")
+	assert.Contains(t, gotURLs[1], "/api/v1/issues?")
+	assert.Contains(t, gotURLs[1], "omit_body=true")
 }
 
 func TestClient_LocalUnixTransportFailureRetriesWithRefreshedClient(t *testing.T) {

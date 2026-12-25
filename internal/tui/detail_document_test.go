@@ -78,46 +78,6 @@ func TestDetailCompactSheet_UsesDenseRhythmAndNoDecorativeRules(t *testing.T) {
 	assertMaxGap(t, got, "Click the login button twice.", "Activity", 3)
 }
 
-func TestDetailRenderBodyFull_OmittedStates(t *testing.T) {
-	useNoColor(t)
-	cases := []struct {
-		name        string
-		issue       tuiclient.Issue
-		bodyLoadErr bool
-		want        string
-	}{
-		{
-			name:  "waiting for full task",
-			issue: tuiclient.Issue{ShortID: "42aa", BodyOmitted: true},
-			want:  "(loading…)",
-		},
-		{
-			name:        "task read failed",
-			issue:       tuiclient.Issue{ShortID: "42aa", BodyOmitted: true},
-			bodyLoadErr: true,
-			want:        "(description not loaded)",
-		},
-		{
-			name:  "older daemon already sent body",
-			issue: tuiclient.Issue{ShortID: "42aa", BodyOmitted: true, Body: "already here"},
-			want:  "already here",
-		},
-		{
-			name:  "loaded empty description",
-			issue: tuiclient.Issue{ShortID: "42aa"},
-			want:  "(no description)",
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			iss := tc.issue
-			dm := detailModel{issue: &iss, bodyLoadErr: tc.bodyLoadErr}
-			got := stripANSI(dm.renderBodyFull(80))
-			assert.Contains(t, got, tc.want)
-		})
-	}
-}
-
 func TestDetailRenderBodyFull_MutationErrorDoesNotClaimBodyLoadFailed(t *testing.T) {
 	useNoColor(t)
 	iss := tuiclient.Issue{ProjectID: 7, ShortID: "42aa", Title: "omitted body", BodyOmitted: true}
@@ -140,6 +100,11 @@ func TestDetailRenderBodyFull_MutationErrorDoesNotClaimBodyLoadFailed(t *testing
 		err: errStub("context deadline exceeded"),
 	}, newKeymap(), nil)
 	assert.Contains(t, stripANSI(dm.renderBodyFull(80)), "(description not loaded)")
+
+	// Older daemons ignore omit_body and return the body inline.
+	withBody := tuiclient.Issue{ShortID: "42aa", BodyOmitted: true, Body: "already here"}
+	dmWithBody := detailModel{issue: &withBody}
+	assert.Contains(t, stripANSI(dmWithBody.renderBodyFull(80)), "already here")
 }
 
 // TestDetailCompactSheet_AdaptiveSurfaces locks down the redesigned

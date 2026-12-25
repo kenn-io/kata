@@ -211,28 +211,17 @@ func TestListIssues_MetaQueryFilters(t *testing.T) {
 	assert.Len(t, presOut.Issues, 2)
 }
 
-func projectionFixtureMetadata() map[string]jsontext.Value {
-	return map[string]jsontext.Value{
-		"work.attention": jsontext.Value(`"stuck"`),
-		"scheduled_on":   jsontext.Value(`"2026-12-25"`),
-		"other.key":      jsontext.Value(`{"large":"value"}`),
-	}
-}
-
-// assertListIssuesProjection creates one issue with body and three metadata keys,
-// checks the projected list query on both list routes, and verifies the unprojected
-// full query still returns the original body and all metadata.
-func assertListIssuesProjection(
-	t *testing.T,
-	query string,
-	fullQuery string,
-	wantMeta map[string]jsontext.Value,
-	checkRaw func(t *testing.T, path string, row map[string]jsontext.Value),
-) {
-	t.Helper()
+// TestListIssues_CompactAndOmitBody checks that compact=true drops bodies and
+// unfiltered metadata, omit_body=true returns "body":"" while keeping all
+// metadata, and unprojected requests return the full body and metadata on both
+// list routes.
+func TestListIssues_CompactAndOmitBody(t *testing.T) {
 	env := testenv.New(t)
 	projectID := daemontest.MakeProject(t, env, "github.com/test/a", "a")
-	fullMeta := projectionFixtureMetadata()
+	fullMeta := map[string]jsontext.Value{
+		"work.attention": jsontext.Value(`"stuck"`),
+		"other.key":      jsontext.Value(`{"large":"value"}`),
+	}
 	resp := daemontest.EnvDoJSON(t, env, http.MethodPost, daemontest.ProjectPath(projectID)+"/issues", map[string]any{
 		"actor": "tester", "title": "projection one", "body": "a long body",
 		"metadata": fullMeta,
@@ -244,64 +233,43 @@ func assertListIssuesProjection(
 		Metadata map[string]jsontext.Value `json:"metadata"`
 	}
 	for _, path := range []string{daemontest.ProjectPath(projectID) + "/issues?sort=created&", "/api/v1/issues?"} {
-		resp, bs := daemontest.EnvGetRaw(t, env, path+query)
-		require.Equal(t, http.StatusOK, resp.StatusCode, path)
-
-		var projected struct {
+		var compact struct {
 			Issues []row `json:"issues"`
 		}
-		require.NoError(t, json.Unmarshal(bs, &projected), path)
-		require.Len(t, projected.Issues, 1, path)
-		assert.Empty(t, projected.Issues[0].Body, path)
-		assert.Equal(t, wantMeta, projected.Issues[0].Metadata, path)
+		resp = daemontest.EnvDoJSON(t, env, http.MethodGet, path+"meta=work.attention&compact=true", nil, &compact)
+		require.Equal(t, http.StatusOK, resp.StatusCode, path)
+		require.Len(t, compact.Issues, 1, path)
+		assert.Empty(t, compact.Issues[0].Body, path)
+		assert.Equal(t, map[string]jsontext.Value{"work.attention": jsontext.Value(`"stuck"`)}, compact.Issues[0].Metadata, path)
 
-		if checkRaw != nil {
-			var raw struct {
-				Issues []map[string]jsontext.Value `json:"issues"`
-			}
-			require.NoError(t, json.Unmarshal(bs, &raw), path)
-			require.Len(t, raw.Issues, 1, path)
-			checkRaw(t, path, raw.Issues[0])
+		resp, bs := daemontest.EnvGetRaw(t, env, path+"omit_body=true")
+		require.Equal(t, http.StatusOK, resp.StatusCode, path)
+		var omitBody struct {
+			Issues []row `json:"issues"`
 		}
+		require.NoError(t, json.Unmarshal(bs, &omitBody), path)
+		require.Len(t, omitBody.Issues, 1, path)
+		assert.Empty(t, omitBody.Issues[0].Body, path)
+		assert.Equal(t, fullMeta, omitBody.Issues[0].Metadata, path)
+
+		var raw struct {
+			Issues []map[string]jsontext.Value `json:"issues"`
+		}
+		require.NoError(t, json.Unmarshal(bs, &raw), path)
+		require.Len(t, raw.Issues, 1, path)
+		rawBody, ok := raw.Issues[0]["body"]
+		require.True(t, ok, "raw JSON must contain body key: %s", path)
+		assert.Equal(t, `""`, string(rawBody), path)
 
 		var full struct {
 			Issues []row `json:"issues"`
 		}
-		resp = daemontest.EnvDoJSON(t, env, http.MethodGet, path+fullQuery, nil, &full)
+		resp = daemontest.EnvDoJSON(t, env, http.MethodGet, path, nil, &full)
 		require.Equal(t, http.StatusOK, resp.StatusCode, path)
 		require.Len(t, full.Issues, 1, path)
 		assert.Equal(t, "a long body", full.Issues[0].Body, path)
 		assert.Equal(t, fullMeta, full.Issues[0].Metadata, path)
 	}
-}
-
-// A compact list leaves out bodies and every metadata key the filters do not
-// name, on both list routes. Without compact the rows are unchanged.
-func TestListIssues_CompactRowsCarryOnlyFilteredMetadata(t *testing.T) {
-	assertListIssuesProjection(
-		t,
-		"meta=work.attention&compact=true",
-		"meta=work.attention",
-		map[string]jsontext.Value{"work.attention": jsontext.Value(`"stuck"`)},
-		nil,
-	)
-}
-
-// omit_body=true returns "body":"" on both list routes, keeping all metadata
-// intact. Without omit_body the rows are unchanged.
-func TestListIssues_OmitBodyKeepsMetadata(t *testing.T) {
-	assertListIssuesProjection(
-		t,
-		"omit_body=true",
-		"",
-		projectionFixtureMetadata(),
-		func(t *testing.T, path string, row map[string]jsontext.Value) {
-			t.Helper()
-			rawBody, ok := row["body"]
-			require.True(t, ok, "raw JSON must contain body key: %s", path)
-			assert.Equal(t, `""`, string(rawBody), path)
-		},
-	)
 }
 
 // A compact row too large to send whole keeps only its identity and status,

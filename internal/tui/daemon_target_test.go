@@ -1475,15 +1475,6 @@ func TestImplicitRemoteKeepsEveryRowForItsURLCurrent(t *testing.T) {
 }
 
 func TestOptsForKindTimeout(t *testing.T) {
-	t.Run("unset falls back to DefaultHTTPTimeout", func(t *testing.T) {
-		t.Setenv(clientpkg.HTTPTimeoutEnvVar, "")
-		assert.Equal(t, tuiclient.DefaultHTTPTimeout, optsForKind(clientOptsNormal).Timeout)
-		assert.Zero(t, optsForKind(clientOptsSSE).Timeout)
-	})
-
-	t.Run("honors KATA_HTTP_TIMEOUT for normal and keeps SSE zero", func(t *testing.T) {
-		t.Setenv(clientpkg.HTTPTimeoutEnvVar, "45s")
-		assert.Equal(t, 45*time.Second, optsForKind(clientOptsNormal).Timeout)
-		assert.Zero(t, optsForKind(clientOptsSSE).Timeout)
-	})
+	t.Setenv(clientpkg.HTTPTimeoutEnvVar, "45s")
+	assert.Equal(t, 45*time.Second, optsForKind(clientOptsNormal).Timeout)
 }

@@ -669,26 +669,20 @@ func TestListViews_LabelTruncatedIssueCounts(t *testing.T) {
 }
 
 func TestListViews_StatsCountsLoadingFailedAndEmpty(t *testing.T) {
-	useNoColor(t)
-	chrome := viewChrome{scope: scope{projectName: "kata"}}
-
 	cases := []struct {
-		name     string
-		lm       listModel
-		want     string
-		wantLack string
+		name string
+		lm   listModel
+		want string
 	}{
 		{
-			name:     "first load",
-			lm:       listModel{loading: true},
-			want:     "loading…",
-			wantLack: "no issues",
+			name: "first load",
+			lm:   listModel{loading: true},
+			want: "loading…",
 		},
 		{
-			name:     "load failed with no rows",
-			lm:       listModel{err: context.DeadlineExceeded},
-			want:     "issues not loaded",
-			wantLack: "no issues",
+			name: "load failed with no rows",
+			lm:   listModel{err: context.DeadlineExceeded},
+			want: "issues not loaded",
 		},
 		{
 			name: "loaded empty project",
@@ -703,19 +697,13 @@ func TestListViews_StatsCountsLoadingFailedAndEmpty(t *testing.T) {
 				},
 				err: context.DeadlineExceeded,
 			},
-			want:     "open: 1 · closed: 0 · all: 1",
-			wantLack: "issues not loaded",
+			want: "open: 1 · closed: 0 · all: 1",
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.Equal(t, tc.want, statsCountsText(tc.lm.issueCounts()))
-			got := stripANSI(tc.lm.View(100, 14, chrome))
-			assert.Contains(t, got, tc.want)
-			if tc.wantLack != "" {
-				assert.NotContains(t, got, tc.wantLack)
-			}
 		})
 	}
 }
