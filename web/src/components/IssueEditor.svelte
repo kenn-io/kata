@@ -1,6 +1,14 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
-  import { Avatar, Button, CopyValue, Markdown, Notice, overlayScrollbars } from '@kenn-io/kit-ui'
+  import {
+    Avatar,
+    Button,
+    CopyValue,
+    isComposingKey,
+    Markdown,
+    Notice,
+    overlayScrollbars,
+  } from '@kenn-io/kit-ui'
   import { CreationAttribution, IssueAttachments, projectIssueDetail } from '@kenn-io/kata-ui'
   import NetworkIcon from '@lucide/svelte/icons/network'
   import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert'
@@ -496,7 +504,7 @@
   }
 
   function handleTitleKeydown(event: KeyboardEvent): void {
-    if (event.key === 'Enter') {
+    if (event.key === 'Enter' && !isComposingKey(event)) {
       event.preventDefault()
       void commitTitle()
     } else if (event.key === 'Escape') {
