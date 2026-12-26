@@ -3,6 +3,7 @@ package tui
 import (
 	"encoding/json/v2"
 	"net/http"
+	"os"
 	"path"
 	"reflect"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // runInOrder runs cmd and every command its messages lead to, in order.
@@ -106,4 +108,20 @@ func TestKeysTypedWhileAPromptSaves(t *testing.T) {
 			}
 		}
 	}
+}
+
+// While an upload runs, q alone quits, but a q inside held text is a letter.
+func TestQuitKeyInsideTextTypedDuringUpload(t *testing.T) {
+	file := path.Join(t.TempDir(), "notes.txt")
+	require.NoError(t, os.WriteFile(file, []byte("hello"), 0o600))
+	m := attachmentModel(t, uploadServer(t, &recorder{}), 2048, true, tuiclient.AuthInfo{})
+	m, answer := enterPath(t, m, 'U', file)
+	require.True(t, m.input.saving)
+	for _, r := range "cquick" {
+		m = sendRune(m, r)
+	}
+	require.Equal(t, modalNone, m.modal)
+	m = runInOrder(m, answer)
+	require.Equal(t, inputCommentForm, m.input.kind)
+	require.Equal(t, "quick", m.input.fieldValue(fieldComment))
 }
