@@ -185,7 +185,8 @@ func (p *statusPass) refreshLocators(run StatusLocatorRun) error {
 }
 
 // lap visits one page of pending or sweep mappings, checkpointing each item.
-// It reports stop when the rest of the pass must wait for another run.
+// It reports stop when the rest of the pass must wait for another run. A lap that
+// ends early without stop leaves only its own rest for that run.
 func (p *statusPass) lap(pending bool, attempted map[int64]bool, failures *[]error) (bool, error) {
 	cursor := p.state.Sweep
 	if pending {
@@ -207,7 +208,7 @@ func (p *statusPass) lap(pending bool, attempted map[int64]bool, failures *[]err
 			prefetch.PrefetchStatuses(p.statusCtx, eligible)
 		}
 	}
-	for _, m := range page.Mappings {
+	for i, m := range page.Mappings {
 		if err := p.statusCtx.Err(); err != nil {
 			return true, err
 		}
@@ -225,19 +226,29 @@ func (p *statusPass) lap(pending bool, attempted map[int64]bool, failures *[]err
 		}
 		// A rate limit fails every later request fast. Leave this mapping for
 		// the next run rather than consuming the rest of the lap as failures.
-		limited, ok := errors.AsType[*StatusError](itemErr)
-		rateLimited := ok && limited != nil && limited.RetryAfter > 0 && !limited.Ambiguous
+		rateLimited := IsRateLimit(itemErr)
+		next := cursor
 		if rateLimited {
-			cursor.After = previousAfter
+			next.After = previousAfter
+		} else if i == len(page.Mappings)-1 && lapFinished(page, cursor) {
+			// The lap may stop here. A saved cursor at the end of its lap would
+			// give the next run an empty page, which looks like success.
+			next = db.IssueStatusScanCursor{}
 		}
-		if err := p.checkpoint(pending, cursor); err != nil {
+		if err := p.checkpoint(pending, next); err != nil {
 			return true, err
 		}
 		if rateLimited || itemErr != nil && (ambiguousStatusError(itemErr) || p.stopsPass(itemErr)) {
 			return true, nil
 		}
+		// The provider may be down, so do not try the rest of this lap. The next
+		// run continues after this mapping. The sweep still runs after a pending
+		// lap, so an undeliverable change cannot hold back incoming ones.
+		if failure, ok := errors.AsType[*StatusError](itemErr); ok && failure.HTTPStatus >= 500 {
+			return !pending, nil
+		}
 	}
-	if len(page.Mappings) < statusPageSize || cursor.After >= cursor.Through {
+	if lapFinished(page, cursor) {
 		cursor = db.IssueStatusScanCursor{}
 	}
 	p.setCursor(pending, cursor)
@@ -247,6 +258,11 @@ func (p *statusPass) lap(pending bool, attempted map[int64]bool, failures *[]err
 	}
 	p.binding = refreshed
 	return false, nil
+}
+
+// lapFinished reports whether no mapping is left once the page is visited.
+func lapFinished(page db.IssueStatusPage, cursor db.IssueStatusScanCursor) bool {
+	return len(page.Mappings) < statusPageSize || cursor.After >= cursor.Through
 }
 
 func (p *statusPass) setCursor(pending bool, cursor db.IssueStatusScanCursor) {
@@ -292,6 +308,11 @@ func (p *statusPass) service(m db.IssueStatusMapping, pending bool) error {
 	}
 	if !pending {
 		obs, err := p.run.ReadStatus(p.statusCtx, m)
+		if failure, ok := errors.AsType[*StatusError](err); ok && failure.HTTPStatus >= 500 {
+			if issue, lookupErr := p.r.config.Store.IssueByID(p.statusCtx, *m.Mapping.IssueID); lookupErr == nil {
+				return fmt.Errorf("status of %s not read: %w", issue.ShortID, err)
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -305,7 +326,9 @@ func (p *statusPass) service(m db.IssueStatusMapping, pending bool) error {
 		desired = "closed"
 	}
 	obs, err := p.run.WriteStatus(p.statusCtx, m, desired, p.admission(m))
-	if blockedStatusError(err) && m.PendingEvent.IssueShortID != nil {
+	failure, ok := errors.AsType[*StatusError](err)
+	unavailable := ok && failure.HTTPStatus >= 500 && !failure.Ambiguous
+	if (blockedStatusError(err) || unavailable) && m.PendingEvent.IssueShortID != nil {
 		return fmt.Errorf("status change for %s not sent: %w", *m.PendingEvent.IssueShortID, err)
 	}
 	if err != nil {

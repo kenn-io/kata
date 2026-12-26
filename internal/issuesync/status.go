@@ -1,6 +1,9 @@
 package issuesync
 
-import "time"
+import (
+	"errors"
+	"time"
+)
 
 // StatusObservation contains a verified provider read, separate from content.
 // RawStatus distinguishes provider substates and a null Notion status.
@@ -31,3 +34,10 @@ type StatusError struct {
 func (e *StatusError) Error() string { return e.Message }
 
 func (e *StatusError) Unwrap() error { return e.Cause }
+
+// IsRateLimit reports a delay that holds back every request to the provider.
+// Clients also report a delay after a server error, which may affect one item only.
+func IsRateLimit(err error) bool {
+	limited, ok := errors.AsType[*StatusError](err)
+	return ok && limited != nil && limited.RetryAfter > 0 && !limited.Ambiguous && (limited.RateLimited || limited.HTTPStatus < 500)
+}

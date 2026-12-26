@@ -233,13 +233,13 @@ func TestStatusRunnerFailedPrefixCannotStarveLaterPendingAcrossRestart(t *testin
 		require.NoError(t, admit())
 		visited = append(visited, m.Mapping.ID)
 		if m.Mapping.ID != ms[100].Mapping.ID {
-			return StatusObservation{}, &StatusError{Message: "provider unavailable", HTTPStatus: 503}
+			return StatusObservation{}, &StatusError{Message: "task conflict", HTTPStatus: 409}
 		}
 		return observed("closed", at), nil
 	}}
 	config := RunnerConfig{Store: s, Adapter: statusAdapter(b, run), Clock: func() time.Time { return at }}
 	_, err := NewRunner(config).RunOnce(t.Context(), b.ID)
-	require.ErrorContains(t, err, "provider unavailable")
+	require.ErrorContains(t, err, "task conflict")
 	require.Len(t, visited, 100)
 	b, err = s.IssueSyncBindingByID(t.Context(), b.ID)
 	require.NoError(t, err)

@@ -124,6 +124,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   prints the date its local history starts, so you know when to look on the hub
   instead. `--json` and `--agent` include it as `history_starts_at`. See
   [Federation](operations/federation.md#operator-commands).
+- Keep two-way status sync going when Plane, Twenty, or Linear answers with a
+  server error as Kata reads the status of one task. Changes from the provider
+  still arrive, closes and reopens of other tasks are sent by the next runs, and
+  the error names the task. That one task used to stop the status sync of all
+  others. A server error in answer to the change itself still pauses the sync,
+  because Kata can't tell whether the change arrived.
 - Sync one project with different providers, such as GitHub and Notion, at the
   same time. A project can have one source for each provider, and that source
   stays fixed. Schema 71 rebuilds SQLite's issue sync bindings in
