@@ -12,7 +12,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 	"go.kenn.io/kata/internal/metadata"
@@ -163,21 +162,17 @@ func trimUploadPath(raw string) string {
 	return path
 }
 
-// An existing file wins over terminal quoting and non-ASCII space trimming.
+// An existing file wins over terminal quoting and escaping.
 func expandPromptPath(raw string) (string, error) {
 	trimmed := trimUploadPath(raw)
 	switch path, err := expandHome(trimmed); {
 	case err != nil || keepLiteralUploadPath(path):
 		return path, err
-	case strings.TrimFunc(trimmed, isNonASCIISpace) != trimmed:
-		return expandPromptPath(strings.TrimFunc(trimmed, isNonASCIISpace))
 	case path != trimmed:
 		return expandHome(decodeUploadPath(trimmed))
 	}
 	return decodeUploadPath(trimmed), nil
 }
-
-func isNonASCIISpace(r rune) bool { return r != ' ' && unicode.IsSpace(r) }
 
 func decodeUploadPath(path string) string {
 	switch quoted := len(path) >= 2 && path[0] == path[len(path)-1] && strings.IndexByte(`'"`, path[0]) >= 0; {
