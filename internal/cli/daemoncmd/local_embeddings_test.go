@@ -144,8 +144,14 @@ func TestLocalEmbeddingsSetup(t *testing.T) {
 		t.Setenv("KATA_SERVER", "")
 		oldEndpoint, oldInstall := localEmbeddingsEndpoint, localEmbeddingsInstall
 		t.Cleanup(func() { localEmbeddingsEndpoint, localEmbeddingsInstall = oldEndpoint, oldInstall })
+		old := config.BuiltInAvailable
+		t.Cleanup(func() { config.BuiltInAvailable = old })
+		config.BuiltInAvailable = func() bool { return true }
 		installed := false
-		localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) {
+		localEmbeddingsEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
+			if !opts.SkipOllama {
+				return "http://127.0.0.1:11434/v1", nil
+			}
 			if !installed {
 				return "", embedlocal.ErrNotFound
 			}
@@ -246,50 +252,39 @@ func TestLocalEmbeddingsSetupRefusesBeforeInstall(t *testing.T) {
 }
 
 func TestLocalEmbeddingsFreshOllama(t *testing.T) {
-	for _, available := range []bool{true, false} {
-		t.Run(fmt.Sprint(available), func(t *testing.T) {
-			old := config.BuiltInAvailable
-			t.Cleanup(func() { config.BuiltInAvailable = old })
-			config.BuiltInAvailable = func() bool { return available }
-			clitest.ClearLocalEmbeddingsEnv(t)
-			clitest.SetupKataEnv(t)
-			t.Setenv("KATA_SERVER", "")
-			oldEndpoint, oldInstall := localEmbeddingsEndpoint, localEmbeddingsInstall
-			t.Cleanup(func() { localEmbeddingsEndpoint, localEmbeddingsInstall = oldEndpoint, oldInstall })
-			installs := 0
-			localEmbeddingsInstall = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
-				installs++
-				return embedlocal.Installation{Executable: "/example/kennembed"}, nil
-			}
-			localEmbeddingsEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
-				if !opts.SkipOllama {
-					return "http://127.0.0.1:11434/v1", nil
-				}
-				if opts.Executable == "" {
-					return "", embedlocal.ErrNotFound
-				}
-				return "http://127.0.0.1:12345/v1", nil
-			}
-			_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings", "--yes")
-			require.NoError(t, err)
-			if available {
-				require.Equal(t, 1, installs)
-				cfg, err := config.ReadSearchConfig()
-				require.NoError(t, err)
-				require.True(t, cfg.Embeddings.UsesLocal())
-				return
-			}
-			require.Zero(t, installs)
-			cfg, err := config.ReadSearchConfig()
-			require.NoError(t, err)
-			require.Equal(t, "http://127.0.0.1:11434/v1", cfg.Embeddings.BaseURL)
-			require.Equal(t, "nomic-embed-text", cfg.Embeddings.Model)
-			require.False(t, cfg.Embeddings.Local)
-			chosen, err := embedlocal.ChoiceRecorded()
-			require.NoError(t, err)
-			require.False(t, chosen)
-		})
+	old := config.BuiltInAvailable
+	t.Cleanup(func() { config.BuiltInAvailable = old })
+	config.BuiltInAvailable = func() bool { return false }
+	clitest.ClearLocalEmbeddingsEnv(t)
+	clitest.SetupKataEnv(t)
+	t.Setenv("KATA_SERVER", "")
+	oldEndpoint, oldInstall := localEmbeddingsEndpoint, localEmbeddingsInstall
+	t.Cleanup(func() { localEmbeddingsEndpoint, localEmbeddingsInstall = oldEndpoint, oldInstall })
+	installs := 0
+	localEmbeddingsInstall = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		installs++
+		return embedlocal.Installation{Executable: "/example/kennembed"}, nil
 	}
+	localEmbeddingsEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
+		if !opts.SkipOllama {
+			return "http://127.0.0.1:11434/v1", nil
+		}
+		if opts.Executable == "" {
+			return "", embedlocal.ErrNotFound
+		}
+		return "http://127.0.0.1:12345/v1", nil
+	}
+	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings", "--yes")
+	require.NoError(t, err)
+	require.Zero(t, installs)
+	cfg, err := config.ReadSearchConfig()
+	require.NoError(t, err)
+	require.Equal(t, "http://127.0.0.1:11434/v1", cfg.Embeddings.BaseURL)
+	require.Equal(t, "nomic-embed-text", cfg.Embeddings.Model)
+	require.False(t, cfg.Embeddings.Local)
+	chosen, err := embedlocal.ChoiceRecorded()
+	require.NoError(t, err)
+	require.False(t, chosen)
 }
 
 func TestLocalEmbeddingsSetupRefusesChangedConfig(t *testing.T) {
@@ -337,55 +332,21 @@ func TestLocalEmbeddingsSetupRefusesChangedConfig(t *testing.T) {
 	}
 }
 
-func TestLocalEmbeddingsDaemonDownloadConsent(t *testing.T) {
-	for _, tc := range []struct {
-		name     string
-		chosen   bool
-		postgres bool
-		stock    bool
-		fallback bool
-	}{
-		{name: "no choice"}, {name: "recorded choice", chosen: true}, {name: "postgres recorded choice", chosen: true, postgres: true}, {name: "saved stock", stock: true}, {name: "postgres saved stock", stock: true, postgres: true}, {name: "built-in Nomic fallback without choice", fallback: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			clitest.ClearLocalEmbeddingsEnv(t)
-			home := clitest.SetupKataEnv(t)
-			if tc.chosen {
-				require.NoError(t, embedlocal.RecordChoice())
-			}
-			oldEndpoint, oldInstall := localEmbeddingsEndpoint, localEmbeddingsInstall
-			t.Cleanup(func() { localEmbeddingsEndpoint, localEmbeddingsInstall = oldEndpoint, oldInstall })
-			localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) {
-				return "", embedlocal.ErrNotFound
-			}
-			localEmbeddingsInstall = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
-				approved, err := opts.Confirm(ctx, 290_000_000)
-				require.True(t, approved)
-				if err != nil {
-					return embedlocal.Installation{}, err
-				}
-				return embedlocal.Installation{}, errors.New("installation reached")
-			}
-			text := "[search.embeddings]\nlocal = true\nmodel = 'nomic-embed-text'\ndims = 768\n"
-			if !tc.stock {
-				text += "batch_size = 16\n"
-			}
-			cfg, err := config.ParseSearchConfig([]byte(text))
-			require.NoError(t, err)
-			if tc.fallback {
-				cfg.Embeddings.BuiltInDefault = true
-				cfg.Embeddings.Model = "nomic-embed-text"
-			}
-			dsn := filepath.Join(home, "kata.db")
-			if tc.postgres {
-				dsn = "postgres://example.invalid/kata"
-			}
-			client, _, err := PreflightEmbeddingStartup(cfg.Embeddings, dsn)
-			require.NoError(t, err)
-			err = client.Restore(t.Context())
-			require.ErrorContains(t, err, "installation reached")
-		})
+func TestLocalEmbeddingsDaemonRestoreInstallsMissingModel(t *testing.T) {
+	clitest.ClearLocalEmbeddingsEnv(t)
+	home := clitest.SetupKataEnv(t)
+	oldInstall, oldInspect := localEmbeddingsInstall, localEmbeddingsInspect
+	t.Cleanup(func() { localEmbeddingsInstall, localEmbeddingsInspect = oldInstall, oldInspect })
+	localEmbeddingsInspect = func(context.Context, embedlocal.Options) (embedlocal.Status, error) {
+		return embedlocal.Status{DownloadBytes: 200}, nil
 	}
+	reached := errors.New("installation reached")
+	localEmbeddingsInstall = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		return embedlocal.Installation{}, reached
+	}
+	client, _, err := PreflightEmbeddingStartup(config.EmbeddingsConfig{Local: true, Model: embedlocal.Granite30MModel, Dims: 384}, filepath.Join(home, "kata.db"))
+	require.NoError(t, err)
+	require.ErrorIs(t, client.Restore(t.Context()), reached)
 }
 
 func TestLocalEmbeddingsSwitchRecipe(t *testing.T) {

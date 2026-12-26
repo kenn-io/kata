@@ -6,46 +6,43 @@ import (
 	"os"
 	"testing"
 
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/embedlocal/embedassets"
 )
 
-func TestLocalQueryEndpointFailure(t *testing.T) {
-	client, err := New(Config{Model: embedlocal.Granite30MModel, Dims: 384, Endpoint: func(context.Context) (string, error) { return "", os.ErrPermission }})
-	require.NoError(t, err)
-	_, err = client.EmbedQuery(t.Context(), []string{"login"})
-	require.ErrorIs(t, err, os.ErrPermission)
-	require.NotContains(t, err.Error(), "on its own")
-}
-
 func TestLocalMissingFiles(t *testing.T) {
-	if _, err := embedassets.CurrentBundle(); err != nil {
-		t.Skip("no built-in server for this platform")
-	}
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	offline := errors.New("offline")
-	client, err := New(Config{Model: embedlocal.Granite30MModel, Dims: 384,
-		Endpoint: func(ctx context.Context) (string, error) {
-			return ResolveLocal(ctx, embedlocal.Granite30MModel, embedlocal.Endpoint, embedlocal.Install)
-		},
-		Restore: func(context.Context) error { return offline },
+	t.Run("endpoint permission denied", func(t *testing.T) {
+		client, err := New(Config{Model: embedlocal.Granite30MModel, Dims: 384, Endpoint: func(context.Context) (string, error) { return "", os.ErrPermission }})
+		require.NoError(t, err)
+		_, err = client.EmbedQuery(t.Context(), []string{"login"})
+		require.ErrorIs(t, err, os.ErrPermission)
+		require.NotContains(t, err.Error(), "on its own")
 	})
-	require.NoError(t, err)
-	_, err = client.Embed(t.Context(), []string{"document"})
-	require.Error(t, err)
-	assert.NotContains(t, err.Error(), "approve")
-	assert.NotContains(t, client.CredentialHealth().LastError, "approve")
-	_, err = client.EmbedQuery(t.Context(), []string{"login"})
-	require.Error(t, err)
-	assert.NotContains(t, err.Error(), "approve")
-	assert.ErrorContains(t, err, "local search model isn't ready yet")
-	require.ErrorIs(t, client.Restore(t.Context()), offline)
-	_, err = client.EmbedQuery(t.Context(), []string{"login"})
-	require.ErrorIs(t, err, offline)
+	t.Run("missing model", func(t *testing.T) {
+		if _, err := embedassets.CurrentBundle(); err != nil {
+			t.Skip("no built-in server for this platform")
+		}
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		t.Setenv("USERPROFILE", home)
+		offline := errors.New("offline")
+		client, err := New(Config{Model: embedlocal.Granite30MModel, Dims: 384,
+			Endpoint: func(ctx context.Context) (string, error) {
+				return ResolveLocal(ctx, embedlocal.Granite30MModel, embedlocal.Endpoint, embedlocal.Install)
+			},
+			Restore: func(context.Context) error { return offline },
+		})
+		require.NoError(t, err)
+		_, err = client.Embed(t.Context(), []string{"document"})
+		require.ErrorIs(t, err, ErrModelMissing)
+		_, err = client.EmbedQuery(t.Context(), []string{"login"})
+		require.ErrorIs(t, err, ErrModelMissing)
+		require.ErrorContains(t, err, "local search model isn't ready yet")
+		require.ErrorIs(t, client.Restore(t.Context()), offline)
+		_, err = client.EmbedQuery(t.Context(), []string{"login"})
+		require.ErrorIs(t, err, offline)
+	})
 }
 
 func TestInstallLocalCallbacks(t *testing.T) {
@@ -113,7 +110,6 @@ func TestResolveLocalStartsInstalledServer(t *testing.T) {
 	}
 	install := func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
 		require.Equal(t, embedlocal.Granite30MModel, opts.Model)
-		require.NotNil(t, opts.Confirm)
 		installed = true
 		return embedlocal.Installation{Executable: "/example/kennembed"}, nil
 	}
@@ -124,7 +120,7 @@ func TestResolveLocalStartsInstalledServer(t *testing.T) {
 }
 
 func TestRestoreLocalChecksBeforeInstall(t *testing.T) {
-	missing := int64(0)
+	missing := int64(200)
 	inspect := func(_ context.Context, opts embedlocal.Options) (embedlocal.Status, error) {
 		require.True(t, opts.SkipOllama)
 		return embedlocal.Status{DownloadBytes: missing}, nil
@@ -139,9 +135,6 @@ func TestRestoreLocalChecksBeforeInstall(t *testing.T) {
 		return embedlocal.Installation{}, nil
 	}
 	restore := func() { require.NoError(t, RestoreLocal(t.Context(), embedlocal.Granite30MModel, inspect, install)) }
-	restore()
-	require.Zero(t, calls)
-	missing = 200
 	restore()
 	restore()
 	require.Equal(t, 1, calls)

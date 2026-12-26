@@ -59,7 +59,7 @@ func TestStockOllama(t *testing.T) {
 		{name: "localhost", url: "http://localhost:11434/v1", move: true},
 		{name: "port", url: "http://localhost:11435/v1"},
 		{name: "host", url: "http://127.0.0.2:11434/v1"},
-		{name: "prefix", url: local, extra: "query_prefix='custom'"},
+		{name: "query prefix", url: local, extra: "query_prefix='custom'"},
 		{name: "key", url: local, extra: "api_key='custom'"},
 		{name: "file", url: local, extra: "api_key_file='/example/key'"},
 		{name: "variable", url: local, extra: "api_key_env='EXAMPLE_KEY'"},

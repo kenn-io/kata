@@ -186,7 +186,6 @@ func TestLocalEmbeddingsSetupStartsSearch(t *testing.T) {
 		ready    bool
 	}{
 		{"SQLite", nil, true},
-		{"CLI", nil, true},
 		{"Postgres without pgvector", pgenv.NewPlainPostgresContainer, false},
 		{"Postgres with pgvector", pgenv.NewPostgresWithPgvectorContainer, true},
 	} {
@@ -281,13 +280,7 @@ func TestLocalEmbeddingsSetupStartsSearch(t *testing.T) {
 			}
 			request("POST", "/api/v1/projects", `{"name":"example-project","actor":"tester"}`, 200, &project)
 			request("POST", fmt.Sprintf("/api/v1/projects/%d/issues", project.Project.ID), `{"title":"Repair the bicycle brakes","actor":"tester"}`, 200, nil)
-			if tc.name == "CLI" {
-				cmd := daemonLocalEmbeddingsCmd()
-				cmd.SetArgs([]string{})
-				require.NoError(t, cmd.ExecuteContext(t.Context()))
-			} else {
-				request("POST", "/api/v1/embeddings/local", "", 202, nil)
-			}
+			request("POST", "/api/v1/embeddings/local", "", 202, nil)
 			var status api.LocalEmbeddingsStatus
 			require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: observes the admitted setup worker
 				status = api.LocalEmbeddingsStatus{}
@@ -358,30 +351,6 @@ func TestLocalEmbeddingsTurnOnPreservesProviderSavedAfterStartup(t *testing.T) {
 	require.Equal(t, original, got, "a page loaded while search was off cannot switch a provider saved later")
 }
 
-func TestLocalEmbeddingsActivationFailure(t *testing.T) {
-	clitest.ClearLocalEmbeddingsEnv(t)
-	home := clitest.SetupKataEnv(t)
-	stubLocalEmbeddingsInstall(t)
-	old := localEmbeddingsEndpoint
-	t.Cleanup(func() { localEmbeddingsEndpoint = old })
-	localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:12345/v1", nil }
-	var run func(context.Context)
-	setup := &localEmbeddingsSetup{start: func(work func(context.Context)) bool { run = work; return true }}
-	setup.activate = func(ec config.EmbeddingsConfig, _ *embedding.Client, _ string) (config.EmbeddingsConfig, *embedding.Client, error) {
-		status, err := setup.Status(t.Context())
-		require.NoError(t, err)
-		require.Equal(t, "downloading", status.Job.State)
-		return ec, nil, errors.New("cannot open index")
-	}
-	require.NoError(t, setup.TurnOn(t.Context()))
-	run(t.Context())
-	status, err := setup.Status(t.Context())
-	require.NoError(t, err)
-	require.True(t, status.CanChange)
-	require.Equal(t, "failed", status.Job.State)
-	require.NoFileExists(t, filepath.Join(home, "config.toml"))
-}
-
 func TestLocalEmbeddingsTurnOnFailures(t *testing.T) {
 	for _, tc := range []struct {
 		name, baseURL, config, want string
@@ -393,6 +362,15 @@ func TestLocalEmbeddingsTurnOnFailures(t *testing.T) {
 		{name: "missing config link target", want: "The config.toml link points to a missing file. Create its target or remove the link, then try again.", prepare: func(t *testing.T, _ *localEmbeddingsSetup, home string) {
 			if err := os.Symlink("missing.toml", filepath.Join(home, "config.toml")); err != nil {
 				t.Skipf("symlink unavailable: %v", err)
+			}
+		}},
+		{name: "activation failure", want: "Search setup stopped. Check the server logs for details.", prepare: func(t *testing.T, setup *localEmbeddingsSetup, _ string) {
+			localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:12345/v1", nil }
+			setup.activate = func(ec config.EmbeddingsConfig, _ *embedding.Client, _ string) (config.EmbeddingsConfig, *embedding.Client, error) {
+				status, err := setup.Status(t.Context())
+				require.NoError(t, err)
+				require.Equal(t, "downloading", status.Job.State)
+				return ec, nil, errors.New("cannot open index")
 			}
 		}},
 		{name: "endpoint unavailable", want: "Search setup stopped. Check the server logs for details.", prepare: func(_ *testing.T, _ *localEmbeddingsSetup, _ string) {
@@ -447,6 +425,12 @@ func TestLocalEmbeddingsTurnOnFailures(t *testing.T) {
 			run(t.Context())
 			require.Equal(t, "failed", setup.job.State)
 			require.Equal(t, tc.want, setup.job.Error)
+			if tc.name == "activation failure" {
+				status, err := setup.Status(t.Context())
+				require.NoError(t, err)
+				require.True(t, status.CanChange)
+				require.NoFileExists(t, filepath.Join(home, "config.toml"))
+			}
 		})
 	}
 }

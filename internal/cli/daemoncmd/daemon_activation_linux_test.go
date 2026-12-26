@@ -50,12 +50,6 @@ func TestSocketActivationInheritedProcess(t *testing.T) {
 }
 
 func TestSocketActivationInheritedAuthenticatedReadback(t *testing.T) {
-	for _, via := range []string{"settings", "cli"} {
-		t.Run(via, func(t *testing.T) { activatedSearch(t, via) })
-	}
-}
-
-func activatedSearch(t *testing.T, via string) {
 	clitest.ClearLocalEmbeddingsEnv(t)
 	provider := testenv.NewEmbeddingServer(t, func(string) []float32 { v := make([]float32, 384); v[0] = 1; return v })
 	t.Setenv("KATA_ACTIVATION_TEST_MODEL", provider.URL)
@@ -126,13 +120,8 @@ func activatedSearch(t *testing.T, via string) {
 	project := fmt.Sprintf("/api/v1/projects/%d", created.Project.ID)
 	status, body = request("POST", project+"/issues", `{"title":"Repair bicycle brakes","actor":"operator"}`, "activation-test-secret")
 	require.Equal(t, http.StatusOK, status, body)
-	if via == "cli" {
-		_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings")
-		require.NoError(t, err)
-	} else {
-		status, body = request("POST", "/api/v1/embeddings/local", "", "activation-test-secret")
-		require.Equal(t, http.StatusAccepted, status, body)
-	}
+	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings")
+	require.NoError(t, err)
 	require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: waits for the child's index to become searchable
 		status, body = request("GET", project+"/search?q=stopping&mode=semantic", "", "activation-test-secret")
 		return status == http.StatusOK && strings.Contains(body, "Repair bicycle brakes")

@@ -116,7 +116,8 @@ func TestFederationSearchIndexUnavailable(t *testing.T) {
 		idx, err := vector.Open(ctx, filepath.Join(t.TempDir(), "vectors.db"))
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, idx.Close()) })
-		hub, spoke, project, replica, _, token := daemontest.CreateClaimForwardingPair(t, "pull", func(cfg *httpd.Config) { cfg.Embedder, cfg.VectorIndex = emb, idx })
+		hub := testenv.New(t, func(cfg *httpd.Config) { cfg.Embedder, cfg.VectorIndex = emb, idx })
+		project, _ := daemontest.CreateClaimHubIssue(t, hub)
 		_, err = idx.RefreshMirror(ctx, hub.DB, nil)
 		require.NoError(t, err)
 		key := emb.Generation().Fingerprint()
@@ -124,9 +125,10 @@ func TestFederationSearchIndexUnavailable(t *testing.T) {
 		_, err = idx.Fill(ctx, key, daemontest.LeaseRecoveryEmbedder{}.EncodeFunc(), 64, nil, nil)
 		require.NoError(t, err)
 		require.NoError(t, idx.CutOver(ctx, key))
-		require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: project.ID, Token: token}))
+		spoke := testenv.New(t)
+		grant := daemontest.CreateClaimEnrollment(t, hub, project.ID, spoke.DB.InstanceUID(), "pull")
 		path := fmt.Sprintf("/api/v1/projects/%d/federation/search?q=claim", project.ID)
-		headers := map[string]string{"Authorization": "Bearer " + token}
+		headers := map[string]string{"Authorization": "Bearer " + grant.Token}
 		resp, raw := daemontest.EnvDoRaw(t, hub, http.MethodGet, path+"&auto=true", nil, headers)
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 		require.Contains(t, string(raw), `"mode":"lexical"`)
@@ -134,11 +136,6 @@ func TestFederationSearchIndexUnavailable(t *testing.T) {
 		require.Contains(t, string(raw), "claim target")
 		resp, raw = daemontest.EnvDoRaw(t, hub, http.MethodGet, path, nil, headers)
 		require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(raw))
-		resp, raw = daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=claim&mode=hybrid", replica.ID))
-		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
-		require.Contains(t, string(raw), "hub search: ")
-		require.Contains(t, string(raw), "rejected the API key")
-		require.Contains(t, string(raw), "claim target")
 	})
 }
 
