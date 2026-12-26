@@ -1,7 +1,7 @@
 ---
 title: Give sandbox workers access
 description: Choose what a temporary worker can reach, then issue, check, replace and revoke its credential.
-last_edited: 2026-12-24
+last_edited: 2026-12-26
 ---
 
 # Give sandbox workers access
@@ -173,8 +173,11 @@ project.
    join token is passed as a command argument, it can appear in process lists and
    shell history, so run the command on the VM with shell history off before its
    work starts.
-3. Before going offline, check on the VM that `kata federation status --json`
-   shows `last_successful_sync_at`.
+3. Before going offline, make sure the whole project has arrived. Changes are
+   copied in order, so add a comment to one of the project's issues on the hub
+   and wait until `kata show <issue>` on the VM lists it.
+   `last_successful_sync_at` in `kata federation status --json` is not enough,
+   because Kata sets it after every batch.
 
 The enrollment outlives the account's tokens. On the hub, revoke the ID listed
 for the VM's instance UID and project. That only stops sync, so erase the
