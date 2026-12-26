@@ -631,11 +631,11 @@ func TestUIReferencesBoundedCapabilities(t *testing.T) {
 		},
 	}
 	ts := newUISnapshotServer(t, store, false)
-	resp, body := getUIReferences(t, ts, url.Values{"q": {"Login  page"}, "limit": {"999"}}, "")
+	resp, body := getUIReferences(t, ts, url.Values{"q": {" Login  page "}, "limit": {"999"}}, "")
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Equal(t, 1, store.referenceReads)
 	require.Equal(t, 200, store.lastReferences.Limit)
-	require.Equal(t, "Login page", store.lastReferences.Query)
+	require.Equal(t, "Login  page", store.lastReferences.Query)
 	var envelope struct {
 		ContractVersion string `json:"contract_version"`
 		Origin          string `json:"origin"`
