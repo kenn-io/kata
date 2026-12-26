@@ -4,6 +4,10 @@ kata is a Go project with a local daemon, CLI, TUI, SQLite store, JSONL
 import/export path, and federation tests. Keep changes small, verified, and
 documented.
 
+Only collaborators can open pull requests. Read the
+[contribution policy](https://github.com/kenn-io/kata/blob/main/CONTRIBUTING.md)
+to learn how to become one, report a bug, or request a feature.
+
 ## Repository layout
 
 | Path | Responsibility |
