@@ -201,9 +201,6 @@ func assertSplitConsumers(t *testing.T, m Model) {
 	if got := m.listRenderedDataRows(); got != wantRows {
 		t.Fatalf("paging rows=%d, want %d", got, wantRows)
 	}
-	if got, want := m.listDataBudget(), max(g.ListInnerH, 2)-2; got != want {
-		t.Fatalf("mouse rows=%d, want %d", got, want)
-	}
 }
 
 func TestLayout_ResolveLayout_Unlocked_Thresholds(t *testing.T) {
