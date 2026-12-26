@@ -52,6 +52,7 @@ type clientSession struct {
 	client *Client
 	config Config
 	api    *todoistapi.Client
+	token  string
 }
 
 // NewClient constructs a client without reading credentials or contacting Todoist.
@@ -93,7 +94,7 @@ func (c *Client) session(ctx context.Context) (*clientSession, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &clientSession{client: c, config: Config{APIOrigin: c.cfg.Daemon.APIOrigin}, api: api}, nil
+	return &clientSession{client: c, config: Config{APIOrigin: c.cfg.Daemon.APIOrigin}, api: api, token: token}, nil
 }
 
 // Account resolves only the credential's identity; no account data is imported.
@@ -184,7 +185,10 @@ func responseError(err error, action string) error {
 	if !ok || apiErr.StatusCode() == 0 {
 		return &issuesync.StatusError{Message: "cannot " + action, Cause: err}
 	}
-	code := apiErr.StatusCode()
+	return statusCodeError(apiErr.StatusCode(), action)
+}
+
+func statusCodeError(code int, action string) error {
 	return &issuesync.StatusError{
 		Message:    fmt.Sprintf("cannot %s (HTTP %d)", action, code),
 		HTTPStatus: code,

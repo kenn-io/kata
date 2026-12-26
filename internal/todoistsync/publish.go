@@ -2,23 +2,37 @@ package todoistsync
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"io"
+	"net/http"
+	"net/url"
 	"strings"
+	"uuid"
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/issuesync"
-	"go.kenn.io/kata/internal/todoistsync/todoistapi"
 )
 
 type todoistPublishSession struct {
 	session *clientSession
 	config  Config
 }
-type todoistCreatePayload struct {
-	Content     string `json:"content"`
-	Description string `json:"description"`
-	ProjectID   string `json:"project_id"`
+
+// todoistCommand is one write command of Todoist's Sync API.
+type todoistCommand struct {
+	Type   string         `json:"type"`
+	UUID   uuid.UUID      `json:"uuid"`
+	TempID uuid.UUID      `json:"temp_id"`
+	Args   todoistItemAdd `json:"args"`
+}
+
+type todoistItemAdd struct {
+	Content         string `json:"content"`
+	Description     string `json:"description"`
+	ProjectID       string `json:"project_id"`
+	AutoParseLabels bool   `json:"auto_parse_labels"`
 }
 
 // OpenPublish captures a provider session for the configured source.
@@ -45,11 +59,10 @@ func (a *Adapter) OpenPublish(ctx context.Context, b db.IssueSyncBinding) (issue
 }
 func (s *todoistPublishSession) Create(ctx context.Context, issue db.Issue, admit func(context.Context) error) (db.IssuePublicationRemote, error) {
 	var zero db.IssuePublicationRemote
-	p := todoistCreatePayload{Content: issue.Title, Description: issue.Body, ProjectID: s.config.ProjectID}
-	if ValidateID(p.ProjectID) != nil {
+	if ValidateID(s.config.ProjectID) != nil {
 		return zero, issuesync.NewPublicationValidationError(issuesync.PublicationBindingInvalid)
 	}
-	if strings.TrimSpace(p.Content) == "" || !issuesync.PublishableText(p.Content, 1<<20) || !issuesync.PublishableText(p.Description, 1<<20) {
+	if strings.TrimSpace(issue.Title) == "" || !issuesync.PublishableText(issue.Title, 1<<20) || !issuesync.PublishableText(issue.Body, 1<<20) {
 		return zero, issuesync.NewPublicationValidationError(issuesync.PublicationContentInvalid)
 	}
 	if _, err := s.session.Project(ctx, s.config); err != nil {
@@ -58,36 +71,65 @@ func (s *todoistPublishSession) Create(ctx context.Context, issue db.Issue, admi
 	if err := admit(ctx); err != nil {
 		return zero, err
 	}
-	resp, err := s.session.api.CreateTaskAPIV1TasksPostWithResponse(ctx, &todoistapi.CreateTaskAPIV1TasksPostRequestOptions{Body: &todoistapi.CreateTaskAPIV1TasksPostBody{Content: p.Content, Description: &p.Description, ProjectID: &p.ProjectID}})
-	// Validate scoped identity independently so an incomplete successful response
-	// can still be recovered without ever repeating the create request.
-	if resp == nil || resp.StatusCode != 200 {
-		return zero, responseErrorOrEmpty(err)
-	}
-	var identity struct {
-		ID        string `json:"id"`
-		ProjectID string `json:"project_id"`
-		Checked   *bool  `json:"checked"`
-		Deleted   *bool  `json:"is_deleted"`
-	}
-	if json.Unmarshal(resp.Body, &identity) != nil || ValidateID(identity.ID) != nil || identity.ProjectID != s.config.ProjectID {
-		return zero, fmt.Errorf("invalid or out-of-project Todoist creation response")
-	}
-	remote := db.IssuePublicationRemote{ExternalID: "task:" + identity.ID}
-	if err != nil || resp.JSON200 == nil || identity.Checked == nil || identity.Deleted == nil {
-		return remote, fmt.Errorf("todoist creation observation is incomplete")
-	}
-	row := taskFrom(*resp.JSON200, s.config.historyFloor())
-	if row.Checked || row.Deleted {
-		return remote, fmt.Errorf("todoist created task is not open")
-	}
-	return todoistPublicationObservation(s.config, row), nil
-}
-func responseErrorOrEmpty(err error) error {
+	id, err := s.session.addTask(ctx, issue.Title, issue.Body)
 	if err != nil {
-		return responseError(err, "create Todoist task")
+		return zero, err
 	}
-	return emptyResponse("create Todoist task")
+	// The task exists now, so every later failure keeps its ID for recovery.
+	created := db.IssuePublicationRemote{ExternalID: "task:" + id}
+	remote, err := s.ReadCreated(ctx, created)
+	if err != nil {
+		return created, err
+	}
+	return remote, nil
+}
+
+// addTask creates one task and returns its ID. It uses the Sync API because
+// the REST create always turns "@name" in the content into a label and removes
+// it from the title; only item_add can switch that off. The command is sent once.
+// huma-check:external
+func (s *clientSession) addTask(ctx context.Context, title, body string) (string, error) {
+	const action = "create Todoist task"
+	command := todoistCommand{Type: "item_add", UUID: uuid.New(), TempID: uuid.New(), Args: todoistItemAdd{Content: title, Description: body, ProjectID: s.config.ProjectID}}
+	commands, err := json.Marshal([]todoistCommand{command})
+	if err != nil {
+		return "", err
+	}
+	form := url.Values{"commands": {string(commands)}}.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.config.APIOrigin+"/api/v1/sync", strings.NewReader(form))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+s.token)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := s.client.http.Do(req) //nolint:gosec // G704: allowlisted Todoist origin.
+	if err != nil {
+		return "", &issuesync.StatusError{Message: "cannot " + action, Cause: err}
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return "", statusCodeError(resp.StatusCode, action)
+	}
+	var result struct {
+		SyncStatus    map[string]jsontext.Value `json:"sync_status"`
+		TempIDMapping map[string]string         `json:"temp_id_mapping"`
+	}
+	if json.UnmarshalRead(io.LimitReader(resp.Body, 1<<20), &result) != nil {
+		return "", fmt.Errorf("invalid Todoist creation response")
+	}
+	// Todoist answers HTTP 200 even when it refused the command.
+	status := result.SyncStatus[command.UUID.String()]
+	var refused struct {
+		HTTPCode int `json:"http_code"`
+	}
+	if status.Kind() == '{' && json.Unmarshal(status, &refused) == nil && refused.HTTPCode >= 400 {
+		return "", statusCodeError(refused.HTTPCode, action)
+	}
+	id := result.TempIDMapping[command.TempID.String()]
+	if string(status) != `"ok"` || ValidateID(id) != nil {
+		return "", fmt.Errorf("invalid Todoist creation response")
+	}
+	return id, nil
 }
 func todoistPublicationObservation(c Config, row Task) db.IssuePublicationRemote {
 	obs := observation(row)
