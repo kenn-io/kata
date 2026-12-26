@@ -113,6 +113,8 @@
     loading: boolean
     canMutate: boolean
     mutationPending: boolean
+    /** The list, and so the board's revisions, predates the last edit. */
+    listBehind?: boolean | undefined
     mutationMessage?: string | undefined
     draftResetGeneration: number
     draftFenceGeneration?: number | undefined
@@ -233,6 +235,7 @@
     loading,
     canMutate,
     mutationPending,
+    listBehind = false,
     mutationMessage = undefined,
     draftResetGeneration,
     draftFenceGeneration = 0,
@@ -1810,7 +1813,7 @@
         doneTotal={snapshot.closed_total}
         onShowMoreDone={onShowMoreBoardDone}
         onOpenLogbook={() => openView('logbook')}
-        busy={mutationPending}
+        busy={mutationPending || listBehind}
         {draftFenceGeneration}
         compact={preferences.boardCompact}
         highlightRemoteChanges={preferences.boardHighlightRemote}

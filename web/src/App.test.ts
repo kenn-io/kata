@@ -44,6 +44,186 @@ describe('App', () => {
     vi.restoreAllMocks()
   })
 
+  it('takes a second edit while the task list is still reloading', async () => {
+    const server = stubTaskEdits()
+    render(App)
+    await setPriority('P2', 'P1')
+    await addLabel('urgent')
+
+    await waitFor(() => expect(server.writes).toHaveLength(2))
+    expect(server.listReleased()).toBe(false)
+    expect(Object.fromEntries(server.taskReads[0]!.searchParams)).toMatchObject({
+      view: 'all-open',
+      project_uid: '01J00000000000000000000002',
+      selected_issue_uid: '01J00000000000000000000001',
+      include_history: 'true',
+      limit: '1',
+    })
+    server.releaseList()
+  })
+
+  it('sends the new revision with a second date edit made before the list reloads', async () => {
+    const server = stubTaskEdits()
+    render(App)
+    await pickScheduledDay(/January 22, 2027/)
+    await pickScheduledDay(/January 25, 2027/)
+
+    await waitFor(() => expect(server.writes).toHaveLength(2))
+    expect(server.writes.map((write) => write.headers.get('If-Match'))).toEqual([
+      '"rev-1"',
+      '"rev-2"',
+    ])
+    expect(server.listReleased()).toBe(false)
+    server.releaseList()
+  })
+
+  it('keeps editing locked until the list reloads when the task cannot be read back', async () => {
+    const server = stubTaskEdits({ taskRead: () => new Response('', { status: 500 }) })
+    render(App)
+    await setPriority('P2', 'P1')
+
+    await waitFor(() => expect(server.taskReads).toHaveLength(1))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const add = screen.getByRole<HTMLButtonElement>('button', { name: 'Add label' })
+    expect(add.disabled).toBe(true)
+    server.releaseList()
+    await waitFor(() => expect(add.disabled).toBe(false))
+  })
+
+  it('keeps a newer task revision when the list read that predates it arrives late', async () => {
+    let changed = false
+    const server = stubTaskEdits({
+      taskRead: () => {
+        if (!changed) server.changeTask()
+        changed = true
+        return undefined
+      },
+    })
+    render(App)
+    await pickScheduledDay(/January 22, 2027/)
+    await waitFor(() => expect(server.taskReads).toHaveLength(1))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    server.releaseList()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await pickScheduledDay(/January 25, 2027/)
+
+    await waitFor(() => expect(server.writes).toHaveLength(2))
+    expect(server.writes[1]!.headers.get('If-Match')).toBe('"rev-3"')
+  })
+
+  it('drops a task read from before the person signed in again', async () => {
+    let answerRead!: (response: Response) => void
+    const read = new Promise<Response>((resolve) => (answerRead = resolve))
+    let expired = false
+    let signedInAgain = false
+    let listReads = 0
+    const server = stubTaskEdits({
+      taskRead: () => read,
+      intercept: (path) => {
+        if (path.endsWith('/api/v1/ui/session/proxy')) {
+          expired = false
+          signedInAgain = true
+          return Response.json({
+            session: 'new-session',
+            csrf: 'new-csrf',
+            return_path: '/kata?issue=01J00000000000000000000001',
+            writable: true,
+            updates: 'poll',
+            actor_policy: 'identity',
+          })
+        }
+        if (!path.endsWith('/api/v1/ui/snapshot')) return undefined
+        if (expired)
+          return new Response('', {
+            status: 401,
+            headers: { 'X-Kata-Web-Authentication': 'proxy' },
+          })
+        if (signedInAgain) listReads += 1
+        return undefined
+      },
+    })
+    render(App)
+    await setPriority('P2', 'P1')
+    await waitFor(() => expect(server.taskReads).toHaveLength(1))
+    server.releaseList()
+    const add = screen.getByRole<HTMLButtonElement>('button', { name: 'Add label' })
+    await waitFor(() => expect(add.disabled).toBe(false))
+
+    expired = true
+    window.dispatchEvent(new Event('pagehide'))
+    window.dispatchEvent(new Event('focus'))
+    await waitFor(() => expect(listReads).toBeGreaterThan(0))
+    await screen.findByRole('button', { name: 'Priority: P1' })
+    const old = snapshot()
+    old.cursor = 99
+    answerRead(
+      Response.json({
+        ...old,
+        selected: availableSelection({ ...old.collection[0]!, title: 'Earlier session title' }),
+      }),
+    )
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(screen.queryByText('Earlier session title')).toBeNull()
+  })
+
+  it('unlocks when the list reloads while the task read is still waiting', async () => {
+    const server = stubTaskEdits({ taskRead: () => new Promise<Response>(() => {}) })
+    render(App)
+    await setPriority('P2', 'P1')
+    await waitFor(() => expect(server.taskReads).toHaveLength(1))
+    server.releaseList()
+
+    const add = screen.getByRole<HTMLButtonElement>('button', { name: 'Add label' })
+    await waitFor(() => expect(add.disabled).toBe(false))
+  })
+
+  it('waits for the list when another task is opened before the save returns', async () => {
+    let save!: () => void
+    const saving = new Promise<void>((resolve) => (save = resolve))
+    const server = stubTaskEdits({ write: () => saving })
+    render(App)
+    await setPriority('P2', 'P1')
+    await fireEvent.click(screen.getByRole('button', { name: /Second issue/ }))
+    await waitFor(() => expect(window.location.search).toContain('01J00000000000000000000003'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    save()
+    await waitFor(() => expect(server.saved()).toBe(true))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(server.taskReads).toHaveLength(0)
+    const add = screen.getByRole<HTMLButtonElement>('button', { name: 'Add label' })
+    expect(add.disabled).toBe(true)
+    server.releaseList()
+    await waitFor(() => expect(add.disabled).toBe(false))
+  })
+
+  it('keeps board cards still until a list that holds the edit arrives', async () => {
+    const server = stubTaskEdits({
+      path: '/kata?scope=01J00000000000000000000002&layout=board&issue=01J00000000000000000000001',
+      fields: { owner: 'agent-a', labels: ['needs-review'] },
+    })
+    render(App)
+    await setPriority('P2', 'P1')
+    await waitFor(() => expect(server.taskReads).toHaveLength(1))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // A focus refresh replaces the reload that began with the save.
+    window.dispatchEvent(new Event('focus'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+
+    const actions = await screen.findByRole<HTMLButtonElement>('button', {
+      name: 'Actions for Example issue',
+    })
+    expect(actions.disabled).toBe(true)
+    server.releaseList()
+    await waitFor(() => expect(actions.disabled).toBe(false))
+    await fireEvent.click(actions)
+    await fireEvent.click(await screen.findByRole('menuitem', { name: /move to Open/ }))
+    await waitFor(() => expect(server.writes).toHaveLength(2))
+    expect(server.writes[1]!.headers.get('If-Match')).toBe('"rev-2"')
+  })
+
   it('drops an open description draft when a refresh reports another account', async () => {
     history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
     const data = snapshot()
@@ -7551,6 +7731,124 @@ function stubShortLink(
     }),
   )
   return snapshots
+}
+
+async function setPriority(from: string, to: string) {
+  await fireEvent.click(await screen.findByRole('button', { name: `Priority: ${from}` }))
+  await fireEvent.click(await screen.findByRole('menuitemradio', { name: to }))
+}
+
+async function addLabel(label: string) {
+  const add = await screen.findByRole<HTMLButtonElement>('button', { name: 'Add label' })
+  await waitFor(() => expect(add.disabled).toBe(false))
+  await fireEvent.click(add)
+  const input = await screen.findByRole('textbox', { name: 'New label' })
+  await fireEvent.input(input, { target: { value: label } })
+  await fireEvent.keyDown(input, { key: 'Enter' })
+}
+
+async function pickScheduledDay(day: RegExp) {
+  const edit = await screen.findByRole<HTMLButtonElement>('button', { name: /^Edit scheduled:/ })
+  await waitFor(() => expect(edit.disabled).toBe(false))
+  await fireEvent.click(edit)
+  await fireEvent.click(screen.getByRole('gridcell', { name: day }))
+}
+
+// Serves one open task whose every write raises its revision, and holds each
+// list read after the first save is answered until released. A held read answers with the
+// task as it was when the read arrived.
+function stubTaskEdits(
+  hooks: {
+    taskRead?: () => Response | Promise<Response> | undefined
+    write?: () => Promise<void>
+    intercept?: (path: string) => Response | undefined
+    path?: string
+    fields?: Record<string, unknown>
+  } = {},
+) {
+  history.replaceState(null, '', hooks.path ?? '/kata?issue=01J00000000000000000000001')
+  sessionStorage.setItem(
+    'kata.web.session.v1',
+    JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+  )
+  const data = snapshot()
+  const task = data.collection[0]!
+  Object.assign(task, {
+    priority: 2,
+    labels: ['bug'],
+    metadata: { scheduled_on: '2027-01-15' },
+    scheduled_on_date: '2027-01-15',
+    ...hooks.fields,
+  })
+  data.collection.push({
+    ...structuredClone(task),
+    id: 2,
+    uid: '01J00000000000000000000003',
+    short_id: 'b2',
+    qualified_id: 'example-project#b2',
+    title: 'Second issue',
+  })
+  const writes: Request[] = []
+  const taskReads: URL[] = []
+  let released = false
+  let saved = false
+  let release!: () => void
+  const held = new Promise<void>((resolve) => (release = resolve))
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = requestOf(input, init)
+      const target = new URL(request.url)
+      const intercepted = hooks.intercept?.(target.pathname)
+      if (intercepted) return intercepted
+      if (target.pathname.endsWith('/api/v1/ui/daemons')) return Response.json(daemonRoster())
+      if (target.pathname.endsWith('/api/v1/ui/telemetry')) return telemetryAccepted()
+      if (target.pathname.endsWith('/api/v1/ui/references'))
+        return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+      if (request.method !== 'GET') {
+        writes.push(request)
+        data.cursor += 1
+        task.revision += 1
+        if (target.pathname.endsWith('/actions/priority')) Object.assign(task, { priority: 1 })
+        await hooks.write?.()
+        saved = true
+        return Response.json({ changed: true, issue: task })
+      }
+      if (!target.pathname.endsWith('/api/v1/ui/snapshot'))
+        return Response.json({}, { status: 404 })
+      const oneTask = target.searchParams.get('limit') === '1'
+      if (oneTask) {
+        taskReads.push(target)
+        const answer = hooks.taskRead?.()
+        if (answer) return answer
+      }
+      const uid = target.searchParams.get('selected_issue_uid')
+      const selected = data.collection.find((issue) => issue.uid === uid)
+      const labels = [{ issue_id: 1, label: 'bug', author: 'user-a', created_at: task.created_at }]
+      const answer = JSON.stringify({
+        ...data,
+        ...(selected ? { selected: { ...availableSelection(selected), labels } } : {}),
+      })
+      const headers = { 'Content-Type': 'application/json', ETag: `"snapshot-${data.cursor}"` }
+      if (!oneTask && saved) await held
+      return new Response(answer, { headers })
+    }),
+  )
+  return {
+    writes,
+    taskReads,
+    saved: () => saved,
+    // Someone else's write to the open task.
+    changeTask: () => {
+      data.cursor += 1
+      task.revision += 1
+    },
+    listReleased: () => released,
+    releaseList: () => {
+      released = true
+      release()
+    },
+  }
 }
 
 function shortLinkResolved(): Response {
