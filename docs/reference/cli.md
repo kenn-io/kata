@@ -1700,10 +1700,14 @@ A as a duplicate of B. `--dry-run` reports the same error.
 
 Setting `verify.required` to JSON `true` (`kata meta set <ref> verify.required true --json-value`)
 requires at least one `--confirmed` citation on `--done`. Cite the claim
-comment itself, not the `confirm` or `refute` reply. A successful `--agent`
-close lists evidence in the returned close event. Claim citations use the full
-claim UID. File evidence shows only the source alias and relative path, without
-the local root path or file contents.
+comment itself, not the `confirm` or `refute` reply. The confirmation must be
+newer than the claim's last edit. If the claim changed after it was confirmed,
+ask the reviewer to recheck it and post a new confirmation, adding `--force` if
+they already confirmed it; editing the old confirmation does not count.
+
+A successful `--agent` close lists evidence in the returned close event. Claim
+citations use the full claim UID. File evidence shows only the source alias and
+relative path, without the local root path or file contents.
 
 For a runbook that will keep changing, use `--file <source>:<relative-path>`
 (short for `--evidence file:<source>:<relative-path>`, daemon API 0.127.0 or
