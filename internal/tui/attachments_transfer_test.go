@@ -644,7 +644,7 @@ func TestAttachmentPromptPathForms(t *testing.T) {
 		dir := t.TempDir()
 		src(t, dir, "Sam's Screen Shot.png")
 		path := filepath.Join(dir, "Sam's Screen Shot.png")
-		forms := []string{`"` + path + `" `, "'" + strings.ReplaceAll(path, "'", `'\''`) + "' "}
+		forms := []string{` "` + path + `"`, `"` + path + `" `, "'" + strings.ReplaceAll(path, "'", `'\''`) + "' "}
 		if filepath.Separator != '\\' {
 			forms = append(forms, strings.NewReplacer(" ", `\ `, "'", `\'`).Replace(path)+" ")
 		}

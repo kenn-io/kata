@@ -147,13 +147,17 @@ func formatAttachmentSize(n int64) string {
 	return fmt.Sprintf("%.1f %s", value, suffix)
 }
 
+// Windows can report an invalid name for a quoted path instead of a missing file.
+func keepLiteralUploadPath(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil || errors.Is(err, fs.ErrPermission) || (filepath.Separator != '\\' && !errors.Is(err, fs.ErrNotExist))
+}
+
 // Windows ignores trailing spaces during lookup, so a match wouldn't prove they're literal.
 func trimUploadPath(raw string) string {
 	if filepath.Separator != '\\' || raw == strings.TrimRightFunc(raw, unicode.IsSpace) {
-		if path, err := expandHome(raw); err == nil {
-			if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
-				return raw
-			}
+		if path, err := expandHome(raw); err == nil && keepLiteralUploadPath(path) {
+			return raw
 		}
 	}
 	raw = strings.TrimLeftFunc(raw, unicode.IsSpace)
@@ -174,7 +178,7 @@ func expandPromptPath(raw string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := os.Lstat(path); err == nil || errors.Is(err, fs.ErrPermission) || (filepath.Separator != '\\' && !errors.Is(err, fs.ErrNotExist)) {
+	if keepLiteralUploadPath(path) {
 		return path, nil
 	}
 	switch {
