@@ -32,15 +32,6 @@ type StatusPrefetchRun interface {
 const statusPageSize = 100
 const statusRunTimeout = 25 * time.Minute
 
-// One broken item must not hold back the others, but a provider that is down
-// must not hold back the other projects. The count detects an outage. A delay
-// longer than the clients' own retry delays comes from the server, and clients
-// wait it out before each attempt, so one such failure ends the pass.
-const (
-	maxConsecutiveServerErrors = 3
-	maxServerErrorDelay        = 10 * time.Second
-)
-
 var errStatusIntentChanged = errors.New("issue status intent changed before dispatch")
 
 func ambiguousStatusError(err error) bool {
@@ -139,8 +130,6 @@ type statusPass struct {
 	startedAt time.Time
 	eventFork activity.Admission
 	updated   *int
-	// serverErrors counts server errors since the last other result.
-	serverErrors int
 }
 
 func (p *statusPass) execute() error {
@@ -196,7 +185,8 @@ func (p *statusPass) refreshLocators(run StatusLocatorRun) error {
 }
 
 // lap visits one page of pending or sweep mappings, checkpointing each item.
-// It reports stop when the rest of the pass must wait for another run.
+// It reports stop when the rest of the pass must wait for another run. A lap that
+// ends early without stop leaves only its own rest for that run.
 func (p *statusPass) lap(pending bool, attempted map[int64]bool, failures *[]error) (bool, error) {
 	cursor := p.state.Sweep
 	if pending {
@@ -237,26 +227,25 @@ func (p *statusPass) lap(pending bool, attempted map[int64]bool, failures *[]err
 		// A rate limit fails every later request fast. Leave this mapping for
 		// the next run rather than consuming the rest of the lap as failures.
 		rateLimited := IsRateLimit(itemErr)
-		unavailable := false
-		if failure, ok := errors.AsType[*StatusError](itemErr); ok && failure.HTTPStatus >= 500 {
-			p.serverErrors++
-			unavailable = p.serverErrors >= maxConsecutiveServerErrors || failure.RetryAfter > maxServerErrorDelay
-		} else {
-			p.serverErrors = 0
-		}
 		next := cursor
 		if rateLimited {
 			next.After = previousAfter
 		} else if i == len(page.Mappings)-1 && lapFinished(page, cursor) {
-			// The pass may stop here. A saved cursor at the end of its lap would
+			// The lap may stop here. A saved cursor at the end of its lap would
 			// give the next run an empty page, which looks like success.
 			next = db.IssueStatusScanCursor{}
 		}
 		if err := p.checkpoint(pending, next); err != nil {
 			return true, err
 		}
-		if rateLimited || unavailable || itemErr != nil && (ambiguousStatusError(itemErr) || p.stopsPass(itemErr)) {
+		if rateLimited || itemErr != nil && (ambiguousStatusError(itemErr) || p.stopsPass(itemErr)) {
 			return true, nil
+		}
+		// The provider may be down, so do not try the rest of this lap. The next
+		// run continues after this mapping. The sweep still runs after a pending
+		// lap, so an undeliverable change cannot hold back incoming ones.
+		if failure, ok := errors.AsType[*StatusError](itemErr); ok && failure.HTTPStatus >= 500 {
+			return !pending, nil
 		}
 	}
 	if lapFinished(page, cursor) {

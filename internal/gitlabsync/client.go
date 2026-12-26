@@ -192,7 +192,7 @@ func (f *HTTPFetcher) cooldownError(key string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if wait := f.cooldown[key].Sub(f.now()); wait > 0 {
-		return &issuesync.StatusError{Message: "GitLab requests are cooling down", RetryAfter: wait, RateLimited: true}
+		return &issuesync.StatusError{Message: "GitLab requests are cooling down after a rate limit", RetryAfter: wait, RateLimited: true}
 	}
 	return nil
 }
@@ -281,8 +281,6 @@ func (s *httpSession) do(ctx context.Context, r request) (http.Header, error) {
 			wait = time.Second
 		}
 		s.fetcher.deferRequests(s.cooldownKey(), wait)
-	} else if requested, ok := httpurl.RetryAfterWait(headers.Get("Retry-After"), s.fetcher.now()); ok && resp.StatusCode >= 500 {
-		s.fetcher.deferRequests(s.cooldownKey(), requested)
 	}
 	message := fmt.Sprintf("%s request failed: HTTP %d", r.resource, resp.StatusCode)
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {

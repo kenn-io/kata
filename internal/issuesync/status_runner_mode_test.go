@@ -163,71 +163,81 @@ func TestStatusRunnerSummarizesManyBlockedItems(t *testing.T) {
 	require.Contains(t, result.Status.LastError, "17 more")
 }
 
-// Plane and Twenty wait after a server error. One broken task must not hold
-// back the others, and a provider that is down must not use up the whole run.
-func TestStatusRunnerServerErrorsDoNotBlockOtherItems(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		closed     int
-		broken     func(item int) bool
-		retryAfter time.Duration
-		wantTried  int
-	}{
-		{name: "one broken task", closed: 5, broken: func(item int) bool { return item == 0 }, retryAfter: 8 * time.Second, wantTried: 6},
-		{name: "separate broken tasks", closed: 5, broken: func(item int) bool { return item%2 == 0 }, retryAfter: 8 * time.Second, wantTried: 6},
-		{name: "provider down", closed: 6, broken: func(int) bool { return true }, retryAfter: time.Second, wantTried: 3},
-		{name: "long delay requested", closed: 5, broken: func(int) bool { return true }, retryAfter: time.Minute, wantTried: 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s, b, ms, at := statusFixture(t, 6)
-			items := map[int64]int{}
-			for i, m := range ms {
-				items[m.Mapping.ID] = i
-				if i < tc.closed {
-					_, _, _, err := s.CloseIssue(t.Context(), *m.Mapping.IssueID, "done", "worker", "Completed task", nil)
-					require.NoError(t, err)
-				}
-			}
-			tried, attempts := 0, map[int]int{}
-			attempt := func(m db.IssueStatusMapping) (StatusObservation, error) {
-				tried++
-				attempts[items[m.Mapping.ID]]++
-				if tc.broken(items[m.Mapping.ID]) {
-					return StatusObservation{}, &StatusError{Message: "HTTP 500", HTTPStatus: 500, RetryAfter: tc.retryAfter}
-				}
-				return observed("closed", at), nil
-			}
-			run := &statusTestRun{read: func(_ context.Context, m db.IssueStatusMapping) (StatusObservation, error) {
-				return attempt(m)
-			}, write: func(_ context.Context, m db.IssueStatusMapping, _ string, admit func() error) (StatusObservation, error) {
-				require.NoError(t, admit())
-				return attempt(m)
-			}}
+// serverErrorRun answers with a server error for the broken tasks, and records
+// the order in which the runner tries all tasks.
+type serverErrorRun struct {
+	items  map[int64]int
+	broken func(item int) bool
+	at     time.Time
+	tried  []int
+}
 
-			runner := NewRunner(RunnerConfig{Store: s, Adapter: statusAdapter(b, run), Clock: func() time.Time { return at }})
-			_, err := runner.RunOnce(t.Context(), b.ID)
+func (r *serverErrorRun) attempt(m db.IssueStatusMapping) (StatusObservation, error) {
+	item := r.items[m.Mapping.ID]
+	r.tried = append(r.tried, item)
+	if r.broken(item) {
+		return StatusObservation{}, &StatusError{Message: "HTTP 503", HTTPStatus: 503, RetryAfter: time.Minute}
+	}
+	return observed("closed", r.at), nil
+}
 
-			first, issueErr := s.IssueByID(t.Context(), *ms[0].Mapping.IssueID)
-			require.NoError(t, issueErr)
-			require.ErrorContains(t, err, "status change for "+first.ShortID+" not sent: HTTP 500")
-			require.Equal(t, tc.wantTried, tried)
-			for i, m := range ms[:min(tc.wantTried, tc.closed)] {
-				require.Equal(t, tc.broken(i), privateMapping(t, s, m).PendingEventUID != nil)
-			}
-			last, issueErr := s.IssueByID(t.Context(), *ms[5].Mapping.IssueID)
-			require.NoError(t, issueErr)
-			if tc.name == "one broken task" {
-				require.Equal(t, "closed", last.Status, "changes from the provider still arrive")
-			}
-			if tc.name == "provider down" {
-				// The second run tries the other tasks and ends its lap. The third starts over.
-				for run := 2; run <= 3; run++ {
-					_, err := runner.RunOnce(t.Context(), b.ID)
-					require.ErrorContains(t, err, "HTTP 500", "run %d", run)
-					require.Equal(t, 3*run, tried)
-				}
-				require.Equal(t, map[int]int{0: 2, 1: 2, 2: 2, 3: 1, 4: 1, 5: 1}, attempts)
-			}
-		})
+func (r *serverErrorRun) ReadStatus(_ context.Context, m db.IssueStatusMapping) (StatusObservation, error) {
+	return r.attempt(m)
+}
+
+func (r *serverErrorRun) WriteStatus(_ context.Context, m db.IssueStatusMapping, _ string, admit func() error) (StatusObservation, error) {
+	if err := admit(); err != nil {
+		return StatusObservation{}, err
+	}
+	return r.attempt(m)
+}
+
+// serverErrorFixture closes the first tasks locally, so that they wait for delivery.
+func serverErrorFixture(t *testing.T, tasks, closed int, broken func(item int) bool) (*sqlitestore.Store, db.IssueSyncBinding, []db.IssueStatusMapping, *serverErrorRun, *Runner) {
+	t.Helper()
+	s, b, ms, at := statusFixture(t, tasks)
+	run := &serverErrorRun{items: map[int64]int{}, broken: broken, at: at}
+	for i, m := range ms {
+		run.items[m.Mapping.ID] = i
+		if i < closed {
+			_, _, _, err := s.CloseIssue(t.Context(), *m.Mapping.IssueID, "done", "worker", "Completed task", nil)
+			require.NoError(t, err)
+		}
+	}
+	return s, b, ms, run, NewRunner(RunnerConfig{Store: s, Adapter: statusAdapter(b, run), Clock: func() time.Time { return at }})
+}
+
+func TestStatusRunnerBrokenPendingTaskDoesNotBlockOthers(t *testing.T) {
+	s, b, ms, run, runner := serverErrorFixture(t, 4, 3, func(item int) bool { return item == 0 })
+	broken, err := s.IssueByID(t.Context(), *ms[0].Mapping.IssueID)
+	require.NoError(t, err)
+
+	_, err = runner.RunOnce(t.Context(), b.ID)
+
+	require.ErrorContains(t, err, "status change for "+broken.ShortID+" not sent: HTTP 503")
+	require.Equal(t, []int{0, 3}, run.tried)
+	incoming, err := s.IssueByID(t.Context(), *ms[3].Mapping.IssueID)
+	require.NoError(t, err)
+	require.Equal(t, "closed", incoming.Status)
+
+	run.tried = nil
+	_, err = runner.RunOnce(t.Context(), b.ID)
+
+	require.NoError(t, err)
+	require.Equal(t, []int{1, 2, 3}, run.tried)
+	require.NotNil(t, privateMapping(t, s, ms[0]).PendingEventUID)
+	require.Nil(t, privateMapping(t, s, ms[1]).PendingEventUID)
+	require.Nil(t, privateMapping(t, s, ms[2]).PendingEventUID)
+}
+
+// Each lap ends at its first failure. A lap that ends on its last task must
+// start over, or the next run finds no task and reports success.
+func TestStatusRunnerReportsEveryRunOfAnOutage(t *testing.T) {
+	_, b, _, run, runner := serverErrorFixture(t, 4, 2, func(int) bool { return true })
+	for _, want := range [][]int{{0, 2}, {1, 3}, {0, 2}} {
+		run.tried = nil
+		_, err := runner.RunOnce(t.Context(), b.ID)
+		require.ErrorContains(t, err, "HTTP 503")
+		require.Equal(t, want, run.tried)
 	}
 }
