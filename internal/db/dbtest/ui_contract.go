@@ -539,12 +539,44 @@ func RunUIReferenceSearchContract(t *testing.T, open func(*testing.T) db.Storage
 	other := createCursorProject(ctx, t, store)
 	createCursorIssue(ctx, t, store, other.ID, "snakeXcase done")
 
-	for _, query := range []string{"Отчёт", "отчёт", "snake_case", "équipe", "équipe#" + report.ShortID} {
+	for _, query := range []string{
+		"Отчёт", "отчёт", "snake_case", "équipe", "équipe#" + report.ShortID,
+		"отчёт done", "done отчёт",
+	} {
 		references, err := uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: query, Limit: 20})
 		require.NoError(t, err)
 		require.Len(t, references.Issues, 1, "query %q", query)
 		require.Equal(t, report.UID, references.Issues[0].UID, "query %q", query)
 	}
+	for _, query := range []string{"отчёт missing", "équipe done"} {
+		references, err := uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: query, Limit: 20})
+		require.NoError(t, err)
+		require.Empty(t, references.Issues, "query %q", query)
+	}
+
+	earlier, err := store.CreateProject(ctx, "Aardvark")
+	require.NoError(t, err)
+	createCursorIssue(ctx, t, store, earlier.ID, "Page about login")
+	phrase := createCursorIssue(ctx, t, store, project.ID, "Add login page")
+	references, err := uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: "Login  page", Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, references.Issues, 1)
+	require.Equal(t, phrase.UID, references.Issues[0].UID)
+
+	createCursorIssue(ctx, t, store, earlier.ID, "Form for signup")
+	literal := createCursorIssue(ctx, t, store, project.ID, "Add signup  form")
+	references, err = uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: "Signup  form", Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, references.Issues, 1)
+	require.Equal(t, literal.UID, references.Issues[0].UID)
+
+	var pasted strings.Builder
+	for i := range 1100 {
+		fmt.Fprintf(&pasted, "word%d ", i)
+	}
+	references, err = uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: pasted.String(), Limit: 1})
+	require.NoError(t, err)
+	require.Empty(t, references.Issues)
 }
 
 // RunUISnapshotChildLinkContract verifies that the parent links in a browser

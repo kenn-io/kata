@@ -1435,13 +1435,22 @@ func readUIReferenceIssues(ctx context.Context, tx *sql.Tx, query db.UIReference
 		}
 		statement += ` AND i.uid IN (` + strings.Join(placeholders, ",") + `)` // #nosec G202 -- only SQL placeholders are constructed.
 	}
-	if query.Query != "" {
-		args = append(args, textmatch.Fold(query.Query))
-		statement += fmt.Sprintf(` AND (strpos(s.title_fold, $%[1]d) > 0
-			OR strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), $%[1]d) > 0)`, len(args))
+	words, phrase := db.FoldSearchWords(query.Query), textmatch.Fold(query.Query)
+	if len(words) > 0 {
+		args = append(args, words, phrase)
+		statement += fmt.Sprintf(` AND (NOT EXISTS (
+			SELECT 1 FROM unnest($%d::text[]) AS word
+			WHERE strpos(COALESCE(s.title_fold, ''), word) = 0
+		) OR strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), $%d) > 0)`, len(args)-1, len(args))
+	}
+	statement += " ORDER BY "
+	if len(words) > 0 && phrase != words[0] {
+		args = append(args, strings.Join(strings.Fields(phrase), " "))
+		statement += fmt.Sprintf(`(strpos(COALESCE(s.title_fold, ''), $%[1]d) > 0 OR strpos(COALESCE(s.title_fold, ''), $%[2]d) > 0
+			OR strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), $%[2]d) > 0) DESC, `, len(args), len(args)-1)
 	}
 	args = append(args, limit)
-	statement += fmt.Sprintf(` ORDER BY p.name, i.short_id LIMIT $%d`, len(args)) // #nosec G202 -- only a generated placeholder number is interpolated.
+	statement += fmt.Sprintf(`p.name, i.short_id LIMIT $%d`, len(args)) // #nosec G202 -- only a generated placeholder number is interpolated.
 	rows, err := tx.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read UI issue references: %w", mapSQLError(err, nil))

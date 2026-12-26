@@ -1554,13 +1554,29 @@ func readUIReferenceIssues(
 			args = append(args, issueUID)
 		}
 	}
-	if query.Query != "" {
-		needle := textmatch.Fold(query.Query)
-		statement += ` AND (kata_contains(i.title, ?)
-			OR kata_contains(p.name || '#' || i.short_id, ?))`
-		args = append(args, needle, needle)
+	words, phrase := db.FoldSearchWords(query.Query), textmatch.Fold(query.Query)
+	const titleMatch = "kata_contains(i.title, ?)"
+	const idMatch = `kata_contains(p.name || '#' || i.short_id, ?)`
+	// Keep long pasted queries below SQLite's expression depth limit.
+	if len(words) > 32 {
+		encoded, _ := json.Marshal(words)
+		statement += ` AND (NOT EXISTS (
+			SELECT 1 FROM json_each(?) AS word WHERE NOT kata_contains(i.title, word.value)
+		) OR ` + idMatch + `)`
+		args = append(args, string(encoded), phrase)
+	} else if len(words) > 0 {
+		statement += " AND (" + titleMatch + strings.Repeat(" AND "+titleMatch, len(words)-1) + " OR " + idMatch + ")" // #nosec G202 -- only constant SQL and placeholders are concatenated.
+		for _, word := range words {
+			args = append(args, word)
+		}
+		args = append(args, phrase)
 	}
-	statement += ` ORDER BY p.name, i.short_id LIMIT ?`
+	statement += " ORDER BY "
+	if len(words) > 0 && phrase != words[0] {
+		statement += "(" + titleMatch + " OR " + titleMatch + " OR " + idMatch + ") DESC, "
+		args = append(args, phrase, strings.Join(strings.Fields(phrase), " "), phrase)
+	}
+	statement += `p.name, i.short_id LIMIT ?`
 	args = append(args, limit)
 	rows, err := tx.QueryContext(ctx, statement, args...)
 	if err != nil {
