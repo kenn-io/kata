@@ -217,6 +217,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
   repeating issues, which creates the next occurrence there and pushes it to the
   hub, and can stop the recurrence with `kata schedule <ref> --repeat -`.
   See [federation](operations/federation.md).
+- Work with repeating Todoist tasks in two-way sync. When you complete one in
+  Todoist, its closed Kata issue now reopens for the next date. It used to stay
+  closed with a pending change and an error. See
+  [Repeating tasks](operations/todoist-sync.md#repeating-tasks).
+- Close and reopen Todoist tasks from Kata without a false `write failed
+  (HTTP 204)` error, and without blocking sync for 30 minutes when the daemon's
+  clock is slow.
 - Receive upstream edits and closes from Linear, Notion, Plane, Todoist, Twenty,
   GitLab, the import API, and `kata import --source-format beads` after someone
   comments on or labels the issue in Kata. A field changed only in Kata keeps
@@ -229,13 +236,6 @@ All notable changes to kata, grouped by release. Versioned releases start with
   newer version, that version can replace them. Todoist title and label changes
   arrive even when Todoist reports no update time. See
   [schema 67](development/postgres-migrations.md#schema-67-import-owner-snapshots).
-- Work with repeating Todoist tasks in two-way sync. When you complete one in
-  Todoist, its closed Kata issue now reopens for the next date. It used to stay
-  closed with a pending change and an error. See
-  [Repeating tasks](operations/todoist-sync.md#repeating-tasks).
-- Close and reopen Todoist tasks from Kata without a false `write failed
-  (HTTP 204)` error, and without blocking sync for 30 minutes when the daemon's
-  clock is slow.
 - Import Beads parent-child dependencies as `parent` links and non-blocking
   ones, such as `discovered-from`, as `related` links. Every dependency used to
   become a `blocks` link. Run `kata import --source-format beads` again to
