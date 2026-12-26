@@ -15,6 +15,7 @@ import pathlib
 import re
 import struct
 import sys
+import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -29,6 +30,9 @@ REQUIRED_ROOT_ENTRIES = [
     "guide.md",
     "404.html",
     "favicon.svg",
+    "icon.svg",
+    "favicon.ico",
+    "apple-touch-icon.png",
     "assets/og.svg",
     "assets/og.png",
     "assets/og-square.svg",
@@ -85,9 +89,12 @@ class LinkParser(HTMLParser):
         self.references: list[str] = []
         self.ids: set[str] = set()
         self.meta: list[tuple[str, str]] = []
+        self.links: list[dict[str, str]] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attributes = {name: value for name, value in attrs if value is not None}
+        if tag == "link":
+            self.links.append(attributes)
         identifier = attributes.get("id")
         if identifier:
             self.ids.add(identifier)
@@ -152,6 +159,45 @@ def check_handwritten_pages() -> None:
         parser = parse_html(page)
         for reference in parser.references:
             check_local_reference(page, reference)
+
+
+def check_icons() -> None:
+    pages = [SITE / name for name in ("index.html", "guide/index.html", "404.html")]
+    pages.extend(route_to_file(docs_route(source)) for source in nav_sources())
+    for page in pages:
+        assert page is not None
+        links = parse_html(page).links
+        icons = [link for link in links if link.get("rel") == "icon"]
+        apples = [link for link in links if link.get("rel") == "apple-touch-icon"]
+        svg_links = [link for link in icons if link.get("href") == "/icon.svg" and link.get("type") == "image/svg+xml"]
+        ico_links = [link for link in icons if link.get("href", "").endswith(".ico")]
+        if len(icons) != 2 or len(svg_links) != 1 or len(ico_links) != 1 or len(apples) != 1 or apples[0].get("href") != "/apple-touch-icon.png":
+            fail(f"{page.relative_to(SITE)}: expected one ICO, one SVG and one Apple icon")
+        href = ico_links[0]["href"]
+        target = route_to_file(href) if href.startswith("/") else (page.parent / href).resolve()
+        if target is None or not target.is_file() or target.read_bytes() != (SITE / "favicon.ico").read_bytes():
+            fail(f"{page.relative_to(SITE)}: broken or incorrect ICO {href}")
+        check_local_reference(page, "/icon.svg")
+        check_local_reference(page, "/apple-touch-icon.png")
+    try:
+        svg = ET.parse(SITE / "icon.svg").getroot()
+    except ET.ParseError as exc:
+        fail(f"invalid icon.svg: {exc}")
+    if svg.tag != "{http://www.w3.org/2000/svg}svg":
+        fail("icon.svg is not an SVG")
+    png = (SITE / "apple-touch-icon.png").read_bytes()
+    if png[:8] != b"\x89PNG\r\n\x1a\n" or png[12:16] != b"IHDR" or len(png) < 24 or struct.unpack(">II", png[16:24]) != (180, 180):
+        fail("apple-touch-icon.png must be a 180x180 PNG")
+    ico = (SITE / "favicon.ico").read_bytes()
+    if len(ico) < 6 or ico[:4] != b"\0\0\1\0":
+        fail("favicon.ico is not an ICO")
+    count = struct.unpack_from("<H", ico, 4)[0]
+    if len(ico) < 6 + 16 * count or not any(ico[6 + 16 * i:8 + 16 * i] == b"\x20\x20" for i in range(count)):
+        fail("favicon.ico must include a 32x32 icon")
+    for i in range(count):
+        size, offset = struct.unpack_from("<II", ico, 6 + 16 * i + 8)
+        if size < 40 or offset < 6 + 16 * count or offset + size > len(ico):
+            fail("favicon.ico has an invalid image entry")
 
 
 def nav_sources() -> list[str]:
@@ -283,6 +329,7 @@ def main() -> None:
         if not (SITE / entry).is_file():
             fail(f"built site is missing {entry}")
     check_handwritten_pages()
+    check_icons()
     check_social_preview()
     check_docs_tier()
     check_markdown_twin_links()

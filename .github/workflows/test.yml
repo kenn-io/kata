@@ -57,6 +57,11 @@ jobs:
               - 'docs/index.md'
               - 'docs/{get-started,guide,workflows,reference,operations}/*.md'
             frontend:
+              - 'assets/icons/**'
+              - 'docs/website/favicon.svg'
+              - 'internal/mcpicon/assets/icon.png'
+              - 'scripts/generate-icons.sh'
+              - 'scripts/icons.Dockerfile'
               - 'web/**'
               - 'packages/**'
               - '.github/**'
@@ -90,6 +95,22 @@ jobs:
               - 'scripts/install.sh'
               - 'scripts/install.ps1'
               - '.github/workflows/**'
+
+  icons:
+    name: Generated icons
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build pinned icon generator
+        run: docker build --platform linux/amd64 -f scripts/icons.Dockerfile -t kata-icon-generator .
+      - name: Compare generated assets
+        run: |
+          docker run --rm --platform linux/amd64 --network none \
+            --volume "$PWD:/work:ro" --workdir /work kata-icon-generator \
+            scripts/generate-icons.sh --check
 
   release-commands:
     needs: changes
@@ -331,8 +352,14 @@ jobs:
             '.version == $version and .commit == $commit and .built == $built and .distribution == ""' \
             "$RUNNER_TEMP/version.json"
 
+      - name: Fetch the docs screenshots
+        run: kit-retry 3 5 bash docs/screenshots/hydrate-assets.sh
+
       - name: Build the docs site
         run: make docs-install docs-build
+
+      - name: Validate the built site
+        run: python3 docs/scripts/check_built_site.py
 
       # Check the web UI as the daemon serves it.
       - name: Start an isolated daemon
