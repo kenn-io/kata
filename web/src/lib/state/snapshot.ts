@@ -41,6 +41,8 @@ export interface SnapshotState<TIntent, TSnapshot extends SnapshotAuthority> {
   error: string | undefined
   canMutate: boolean
   authenticationRequired: boolean
+  /** A write was read back on its own and no list load has arrived since. */
+  listBehind: boolean
 }
 
 type StateListener<TIntent, TSnapshot extends SnapshotAuthority> = (
@@ -55,6 +57,12 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
   #abort: AbortController | undefined
   #acceptedKey = ''
   #latestLoad: Promise<boolean> | undefined
+  // Cancel pending patch reads when the list is replaced or cleared.
+  #cleared = new AbortController()
+  // The last read patched in, for a load that was already in flight then.
+  #patched:
+    | { generation: number; cursor: number; apply: (shown: TSnapshot) => TSnapshot | undefined }
+    | undefined
 
   state: SnapshotState<TIntent, TSnapshot> = {
     generation: 0,
@@ -67,6 +75,7 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
     error: undefined,
     canMutate: false,
     authenticationRequired: false,
+    listBehind: false,
   }
 
   constructor(
@@ -143,6 +152,7 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
           loading: false,
           stale: false,
           error: undefined,
+          listBehind: false,
           etag: response.etag ?? this.state.etag,
           canMutate: this.state.snapshot.capabilities.writable,
           authenticationRequired: false,
@@ -150,8 +160,16 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
         return true
       }
 
+      this.#cleared.abort()
+      this.#cleared = new AbortController()
       this.#acceptedKey = requestedKey
-      const snapshot = Object.freeze(response.snapshot)
+      // A load begun before a newer read was patched in must not undo it.
+      const patched = this.#patched
+      const snapshot = Object.freeze(
+        (patched && generation <= patched.generation && response.snapshot.cursor < patched.cursor
+          ? patched.apply(response.snapshot)
+          : undefined) ?? response.snapshot,
+      )
       this.#setState({
         generation,
         intent,
@@ -163,6 +181,7 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
         error: undefined,
         canMutate: snapshot.capabilities.writable,
         authenticationRequired: false,
+        listBehind: false,
       })
       return true
     } catch (error) {
@@ -176,6 +195,44 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
     }
   }
 
+  // After a write, reads part of the shown view again and merges it in without
+  // aborting a load in flight. Resolves true once the shown snapshot is as new
+  // as the read. The list stays marked behind until a load is accepted.
+  async patch(
+    intent: TIntent,
+    merge: (shown: TSnapshot, read: TSnapshot) => TSnapshot | undefined,
+  ): Promise<boolean> {
+    if (this.state.intent === undefined) return false
+    const shownKey = this.#key(this.state.intent)
+    this.#setState({ ...this.state, listBehind: true })
+    const { signal } = this.#cleared
+    let response: SnapshotResponse<TSnapshot>
+    try {
+      response = await this.#request(intent, { signal, full: true })
+    } catch {
+      return false
+    }
+    if (signal.aborted) return false
+    const { intent: current, snapshot } = this.state
+    if (response.status !== 200 || current === undefined || snapshot === undefined) return false
+    if (this.#key(current) !== shownKey) return false
+    const merged = merge(snapshot, response.snapshot)
+    if (!merged) return false
+    if (this.state.cursor >= merged.cursor) return true
+    this.#patched = {
+      generation: this.state.generation,
+      cursor: merged.cursor,
+      apply: (older) => merge(older, response.snapshot),
+    }
+    this.#setState({
+      ...this.state,
+      snapshot: Object.freeze(merged),
+      cursor: merged.cursor,
+      canMutate: this.state.canMutate && response.snapshot.capabilities.writable,
+    })
+    return true
+  }
+
   abort(): void {
     this.#abort?.abort()
   }
@@ -183,6 +240,8 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
   clear(): void {
     this.#abort?.abort()
     this.#abort = undefined
+    this.#cleared.abort()
+    this.#cleared = new AbortController()
     this.#acceptedKey = ''
     this.#setState({
       generation: this.state.generation + 1,
@@ -195,6 +254,7 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
       error: undefined,
       canMutate: false,
       authenticationRequired: false,
+      listBehind: false,
     })
   }
 
@@ -256,6 +316,7 @@ export interface UISnapshotIntent {
   timeZone?: string
   /** Board only: how many of the most recently closed issues to load. */
   closedLimit?: number
+  limit?: number
 }
 
 export function snapshotIntentForRoute(
@@ -370,6 +431,14 @@ export function projectUISnapshot<T extends Pick<UISnapshot, 'collection' | 'col
   }
 }
 
+// Puts a task read on its own into a snapshot that shows the same task. The
+// list and everything loaded with it stay as they are.
+export function withSelectedTask(shown: UISnapshot, read: UISnapshot): UISnapshot | undefined {
+  const selected = read.selected
+  if (!selected?.issue || shown.selected?.issue?.uid !== selected.issue.uid) return undefined
+  return { ...shown, selected, cursor: read.cursor }
+}
+
 export function uiSnapshotIntentKey(intent: UISnapshotIntent): string {
   return JSON.stringify(intent)
 }
@@ -445,6 +514,7 @@ export function createUISnapshotRequest(
     if (intent.localDate) params.local_date = intent.localDate
     if (intent.timeZone) params.time_zone = intent.timeZone
     if (intent.closedLimit) params.closed_limit = intent.closedLimit
+    if (intent.limit) params.limit = intent.limit
     const response = await request(params, {
       signal: options.signal,
       ...(options.retry ? { retry: true } : {}),

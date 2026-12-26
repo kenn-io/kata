@@ -114,6 +114,8 @@
     loading: boolean
     canMutate: boolean
     mutationPending: boolean
+    /** The list, and so the board's revisions, predates the last edit. */
+    listBehind?: boolean | undefined
     mutationMessage?: string | undefined
     draftResetGeneration: number
     draftFenceGeneration?: number | undefined
@@ -205,6 +207,7 @@
     onMoveBoardIssue?:
       | ((issue: KataTaskSummary, plan: BoardMovePlan) => Promise<boolean>)
       | undefined
+    onMarkHandled?: Props['onMoveBoardIssue']
     /** Sends a `kata notify` request from a board card. */
     onAskBoardIssue?:
       | ((issue: KataTaskSummary, to: string, message: string) => Promise<boolean>)
@@ -234,6 +237,7 @@
     loading,
     canMutate,
     mutationPending,
+    listBehind = false,
     mutationMessage = undefined,
     draftResetGeneration,
     draftFenceGeneration = 0,
@@ -291,6 +295,7 @@
     onPatchRecurrence,
     onDeleteRecurrence,
     onMoveBoardIssue = async () => false,
+    onMarkHandled,
     onCompleteBoardIssue = async () => false,
     onAskBoardIssue = undefined,
     onShowMoreBoardDone = undefined,
@@ -1811,7 +1816,7 @@
         doneTotal={snapshot.closed_total}
         onShowMoreDone={onShowMoreBoardDone}
         onOpenLogbook={() => openView('logbook')}
-        busy={mutationPending}
+        busy={mutationPending || listBehind}
         {draftFenceGeneration}
         compact={preferences.boardCompact}
         highlightRemoteChanges={preferences.boardHighlightRemote}
@@ -1893,7 +1898,7 @@
         {onPatchMetadata}
         {onAddComment}
         mutationError={captureOpen ? undefined : mutationMessage}
-        onMarkHandled={canMutate ? onMoveBoardIssue : undefined}
+        onMarkHandled={canMutate ? onMarkHandled : undefined}
         {selectedCommentUID}
         {returnComment}
         {onEditIssue}

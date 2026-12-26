@@ -2778,7 +2778,7 @@ describe('AppShell', () => {
         },
         snapshot: selected,
         loading: false,
-        ...mutationProps({ canMutate, onMoveBoardIssue: vi.fn(async () => true) }),
+        ...mutationProps({ canMutate, onMarkHandled: vi.fn(async () => true) }),
         onNavigate: vi.fn(),
         onCreateProject: vi.fn(async () => ({ changed: true })),
       },

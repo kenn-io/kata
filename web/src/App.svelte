@@ -124,6 +124,7 @@
     snapshotIntentForRoute,
     snapshotRequestIntent,
     uiSnapshotIntentKey,
+    withSelectedTask,
     type SnapshotState,
     type UISnapshot,
     type UISnapshotIntent,
@@ -343,11 +344,12 @@
     uiSnapshotIntentKey,
     keepsEditingEnabled,
   )
+  const mutationAuthority = () => ({
+    canMutate: authority?.canMutate ?? false,
+    actorPolicy: authority?.snapshot?.capabilities.actor_policy ?? 'readonly',
+  })
   const mutations = new MutationController({
-    authority: () => ({
-      canMutate: authority?.canMutate ?? false,
-      actorPolicy: authority?.snapshot?.capabilities.actor_policy ?? 'readonly',
-    }),
+    authority: mutationAuthority,
     refresh: refreshMutationAuthority,
     onAuthenticationRequired: requireAuthentication,
   })
@@ -952,7 +954,7 @@
     if (!target) return false
     const related = patch.links_delta?.add_related?.[0]
     if (related) {
-      return runMutation({ draft: patch }, (context) =>
+      return runTaskMutation({ draft: patch }, (context) =>
         createLink(
           { projectId: target.project_id, ref: target.ref },
           context.body({ type: 'related' as const, to_ref: related }, requestActor),
@@ -964,7 +966,7 @@
     if (patch.body !== undefined) body.body = patch.body
     if (patch.expected_content_revision !== undefined)
       body.expected_content_revision = patch.expected_content_revision
-    return runMutation({ draft: patch }, (context) =>
+    return runTaskMutation({ draft: patch }, (context) =>
       editIssueRequest(
         { projectId: String(target.project_id), ref: target.ref },
         context.body(body, requestActor),
@@ -976,7 +978,7 @@
     const target = selectedMutationTarget(uid)
     const revision = selectedRevision(uid)
     if (!target || !revision) return false
-    return runMutation({ draft: patch, revision }, (context) =>
+    return runTaskMutation({ draft: patch, revision }, (context) =>
       patchIssueMetadata(
         { projectId: target.project_id, ref: target.ref },
         context.body({ patch }, requestActor),
@@ -989,7 +991,7 @@
     const target = selectedMutationTarget(uid)
     if (!target) throw new Error('issue_not_found')
     let failure: string | undefined
-    const accepted = await runMutation({ draft: file }, async (context) => {
+    const accepted = await runTaskMutation({ draft: file }, async (context) => {
       const result = await addAttachment(
         { projectId: target.project_id, ref: target.ref },
         file,
@@ -1033,7 +1035,7 @@
         ? pendingComment
         : { identity, key: crypto.randomUUID() }
     pendingComment = comment
-    const accepted = await runMutation({ draft: body }, (context) =>
+    const accepted = await runTaskMutation({ draft: body }, (context) =>
       createComment(
         { projectId: String(target.project_id), ref: target.ref },
         context.body(
@@ -1190,7 +1192,7 @@
   async function assignOwner(uid: string, owner: string): Promise<boolean> {
     const target = selectedMutationTarget(uid)
     if (!target) return false
-    return runMutation({ draft: owner }, (context) =>
+    return runTaskMutation({ draft: owner }, (context) =>
       assignIssue(
         { projectId: target.project_id, ref: target.ref },
         context.body({ owner }, requestActor),
@@ -1201,7 +1203,7 @@
   async function unassignOwner(uid: string): Promise<boolean> {
     const target = selectedMutationTarget(uid)
     if (!target) return false
-    return runMutation({}, (context) =>
+    return runTaskMutation({}, (context) =>
       unassignIssue(
         { projectId: target.project_id, ref: target.ref },
         context.body({}, requestActor),
@@ -1212,7 +1214,7 @@
   async function claimAssignment(uid: string, ttlSeconds: number): Promise<boolean> {
     const target = selectedMutationTarget(uid)
     if (!target) return false
-    return runMutation({ draft: ttlSeconds }, (context) =>
+    return runTaskMutation({ draft: ttlSeconds }, (context) =>
       claimIssueRequest(
         { projectId: target.project_id, ref: target.ref },
         context.body({ ttl_seconds: ttlSeconds }, requestActor),
@@ -1224,7 +1226,7 @@
   async function setPriority(uid: string, priority: number | null): Promise<boolean> {
     const target = selectedMutationTarget(uid)
     if (!target) return false
-    return runMutation({ draft: priority }, (context) =>
+    return runTaskMutation({ draft: priority }, (context) =>
       setIssuePriority(
         { projectId: target.project_id, ref: target.ref },
         context.body(priority === null ? {} : { priority }, requestActor),
@@ -1235,7 +1237,7 @@
   async function addLabel(uid: string, label: string): Promise<boolean> {
     const target = selectedMutationTarget(uid)
     if (!target) return false
-    return runMutation({ draft: label }, (context) =>
+    return runTaskMutation({ draft: label }, (context) =>
       addLabelRequest(
         { projectId: String(target.project_id), ref: target.ref },
         context.body({ label }, requestActor),
@@ -1246,7 +1248,7 @@
   async function removeLabel(uid: string, label: string): Promise<void> {
     const target = selectedMutationTarget(uid)
     if (!target) return
-    await runMutation({ draft: label }, () =>
+    await runTaskMutation({ draft: label }, () =>
       removeLabelRequest(
         { projectId: target.project_id, ref: target.ref, label },
         authority?.snapshot?.capabilities.actor_policy === 'identity'
@@ -1262,7 +1264,7 @@
     if (!target) return false
     // A repeat close answers success with changed=false and keeps none of this note.
     let repeated = false
-    const ok = await runMutation(
+    const ok = await runTaskMutation(
       { draft: request, actionKind: 'issue_closed' },
       async (context) => {
         const result = await closeIssueRequest(
@@ -1282,7 +1284,7 @@
     const selected = selectedIssue()
     const target = selected ? selectedMutationTarget(selected.uid) : undefined
     if (!target) return
-    await runMutation({}, (context) =>
+    await runTaskMutation({}, (context) =>
       reopenIssueRequest(
         { projectId: target.project_id, ref: target.ref },
         context.body({}, requestActor),
@@ -1310,11 +1312,15 @@
   // two steps of one move; the renewed session is the same browser user, and
   // every guarded step still checks the revision, so nothing the board did not
   // show can be overwritten.
-  function moveBoardIssue(issue: KataTaskSummary, plan: BoardMovePlan): Promise<boolean> {
+  function moveBoardIssue(
+    issue: KataTaskSummary,
+    plan: BoardMovePlan,
+    run: typeof runTaskMutation = runMutation,
+  ): Promise<boolean> {
     const target = { projectId: issue.project_id, ref: issue.uid }
     const identityPolicy = authority?.snapshot?.capabilities.actor_policy === 'identity'
     const metadata = plan.clearAttention?.metadata ?? {}
-    return runMutation({ draft: plan }, async (context) => {
+    return run({ draft: plan }, async (context) => {
       let revision = issue.revision
       const expected = () => ({ headers: { 'If-Match': `"rev-${revision}"` } })
       const steps: (() => Promise<MutationResult>)[] = []
@@ -1501,6 +1507,20 @@
     }
   }
 
+  // A write to the open task, whose result shows in the task pane.
+  function runTaskMutation(
+    options: Parameters<typeof runMutation>[0],
+    mutate: (context: MutationContext) => Promise<MutationResult>,
+  ): Promise<boolean> {
+    const uid = selectedIssue()?.uid
+    const controller = new MutationController({
+      authority: mutationAuthority,
+      refresh: () => refreshEditedTask(uid),
+      onAuthenticationRequired: requireAuthentication,
+    })
+    return runMutation(options, mutate, controller)
+  }
+
   function selectedIssue(): NonNullable<UISnapshot['selected']>['issue'] | undefined {
     return authority?.snapshot?.selected?.issue
   }
@@ -1524,6 +1544,33 @@
     do await snapshots.settled()
     while (await invalidations.settled())
     return accepted && authority?.stale === false && authority.canMutate
+  }
+
+  // Editing resumes once the edited task is read back or the list has reloaded,
+  // whichever comes first.
+  async function refreshEditedTask(uid: string | undefined): Promise<boolean> {
+    const selected = selectedIssue()
+    const shown = snapshots.state.intent
+    // Started first: it aborts any list load that began before the write.
+    const reload = refreshMutationAuthority()
+    // Another task may have been opened while the write was saving.
+    if (!selected || selected.uid !== uid || !shown) return reload
+    const intent: UISnapshotIntent = {
+      view: 'all-open',
+      statuses: [],
+      owners: [],
+      labels: [],
+      relationships: [],
+      selectedIssueUID: selected.uid,
+      includeGraph: false,
+      includeHistory: true,
+      limit: 1,
+    }
+    if (selected.project_uid) intent.projectUID = selected.project_uid
+    // The task's planning days are worked out in this zone.
+    if (shown.timeZone) intent.timeZone = shown.timeZone
+    const readBack = snapshots.patch(intent, withSelectedTask)
+    return Promise.race([reload, readBack.then((patched) => patched || reload)])
   }
 
   function takeMutationState(): MutationState {
@@ -2078,6 +2125,7 @@
           loading={authority.loading}
           canMutate={authority.canMutate}
           {mutationPending}
+          listBehind={authority.listBehind}
           mutationMessage={mutationMessage(mutationState)}
           draftResetGeneration={authority.cursor}
           {draftFenceGeneration}
@@ -2146,6 +2194,8 @@
           onPatchRecurrence={patchRecurrence}
           onDeleteRecurrence={deleteRecurrence}
           onMoveBoardIssue={moveBoardIssue}
+          onMarkHandled={(issue: KataTaskSummary, plan: BoardMovePlan) =>
+            moveBoardIssue(issue, plan, runTaskMutation)}
           onCompleteBoardIssue={completeBoardIssue}
           onAskBoardIssue={askBoardIssue}
           onShowMoreBoardDone={showMoreBoardDone}

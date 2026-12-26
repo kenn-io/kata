@@ -44,6 +44,97 @@ describe('App', () => {
     vi.restoreAllMocks()
   })
 
+  it('takes further edits, with the new revision, while the task list is still reloading', async () => {
+    const server = stubTaskEdits()
+    render(App)
+    await setPriority('P2', 'P1')
+    await addLabel('urgent')
+    await pickScheduledDay(/January 22, 2027/)
+    await pickScheduledDay(/January 25, 2027/)
+
+    await waitFor(() => expect(server.writes).toHaveLength(4))
+    expect(server.writes.slice(2).map((write) => write.headers.get('If-Match'))).toEqual([
+      '"rev-3"',
+      '"rev-4"',
+    ])
+    expect(Object.fromEntries(server.taskReads[0]!.searchParams)).toMatchObject({
+      view: 'all-open',
+      project_uid: '01J00000000000000000000002',
+      selected_issue_uid: '01J00000000000000000000001',
+      include_history: 'true',
+      limit: '1',
+    })
+    server.releaseList()
+  })
+
+  it('allows another edit after Mark handled while the list is still reloading', async () => {
+    const server = stubTaskEdits({ fields: { labels: ['bug', 'needs-review'] } })
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Mark handled' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Mark handled' })).toBeNull())
+    await addLabel('urgent')
+    await waitFor(() => expect(server.writes).toHaveLength(2))
+    server.releaseList()
+  })
+
+  it.each([
+    ['fails', () => new Response('', { status: 500 })],
+    ['stalls', () => new Promise<Response>(() => {})],
+  ])('unlocks once the list reloads when the task read %s', async (_, taskRead) => {
+    const server = stubTaskEdits({ taskRead })
+    render(App)
+    await setPriority('P2', 'P1')
+
+    await waitFor(() => expect(server.taskReads).toHaveLength(1))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const add = screen.getByRole<HTMLButtonElement>('button', { name: 'Add label' })
+    expect(add.disabled).toBe(true)
+    server.releaseList()
+    await waitFor(() => expect(add.disabled).toBe(false))
+  })
+
+  it('waits for the list when another task is opened before the save returns', async () => {
+    let save!: () => void
+    const saving = new Promise<void>((resolve) => (save = resolve))
+    const server = stubTaskEdits({ write: () => saving })
+    render(App)
+    await setPriority('P2', 'P1')
+    await fireEvent.click(screen.getByRole('button', { name: /Second issue/ }))
+    await waitFor(() => expect(window.location.search).toContain('01J00000000000000000000003'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    save()
+    await waitFor(() => expect(server.saved()).toBe(true))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(server.taskReads).toHaveLength(0)
+    const add = screen.getByRole<HTMLButtonElement>('button', { name: 'Add label' })
+    expect(add.disabled).toBe(true)
+    server.releaseList()
+    await waitFor(() => expect(add.disabled).toBe(false))
+  })
+
+  it('keeps board cards still until a list that holds the edit arrives', async () => {
+    const server = stubTaskEdits({
+      path: '/kata?scope=01J00000000000000000000002&layout=board&issue=01J00000000000000000000001',
+      fields: { owner: 'agent-a', labels: ['needs-review'] },
+    })
+    render(App)
+    await setPriority('P2', 'P1')
+    await waitFor(() => expect(server.taskReads).toHaveLength(1))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // A focus refresh replaces the reload that began with the save.
+    window.dispatchEvent(new Event('focus'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+
+    const actions = await screen.findByRole<HTMLButtonElement>('button', {
+      name: 'Actions for Example issue',
+    })
+    expect(actions.disabled).toBe(true)
+    server.releaseList()
+    await waitFor(() => expect(actions.disabled).toBe(false))
+  })
+
   it('drops an open description draft when a refresh reports another account', async () => {
     history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
     const data = snapshot()
@@ -7617,6 +7708,127 @@ function stubShortLink(
     }),
   )
   return snapshots
+}
+
+async function setPriority(from: string, to: string) {
+  await fireEvent.click(await screen.findByRole('button', { name: `Priority: ${from}` }))
+  await fireEvent.click(await screen.findByRole('menuitemradio', { name: to }))
+}
+
+async function addLabel(label: string) {
+  const add = await screen.findByRole<HTMLButtonElement>('button', { name: 'Add label' })
+  await waitFor(() => expect(add.disabled).toBe(false))
+  await fireEvent.click(add)
+  const input = await screen.findByRole('textbox', { name: 'New label' })
+  await fireEvent.input(input, { target: { value: label } })
+  await fireEvent.keyDown(input, { key: 'Enter' })
+}
+
+async function pickScheduledDay(day: RegExp) {
+  const edit = await screen.findByRole<HTMLButtonElement>('button', { name: /^Edit scheduled:/ })
+  await waitFor(() => expect(edit.disabled).toBe(false))
+  await fireEvent.click(edit)
+  await fireEvent.click(screen.getByRole('gridcell', { name: day }))
+}
+
+// Serves one open task whose every write raises its revision, and holds each
+// list read after the first save is answered until released. A held read answers with the
+// task as it was when the read arrived.
+function stubTaskEdits(
+  hooks: {
+    taskRead?: () => Response | Promise<Response> | undefined
+    write?: () => Promise<void>
+    path?: string
+    fields?: Record<string, unknown>
+  } = {},
+) {
+  history.replaceState(null, '', hooks.path ?? '/kata?issue=01J00000000000000000000001')
+  sessionStorage.setItem(
+    'kata.web.session.v1',
+    JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+  )
+  const data = snapshot()
+  const task = data.collection[0]!
+  Object.assign(task, {
+    priority: 2,
+    labels: ['bug'],
+    metadata: { scheduled_on: '2027-01-15' },
+    scheduled_on_date: '2027-01-15',
+    ...hooks.fields,
+  })
+  data.collection.push({
+    ...structuredClone(task),
+    id: 2,
+    uid: '01J00000000000000000000003',
+    short_id: 'b2',
+    qualified_id: 'example-project#b2',
+    title: 'Second issue',
+  })
+  const writes: Request[] = []
+  const taskReads: URL[] = []
+  let saved = false
+  let release!: () => void
+  const held = new Promise<void>((resolve) => (release = resolve))
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = requestOf(input, init)
+      const target = new URL(request.url)
+      if (target.pathname.endsWith('/api/v1/ui/daemons')) return Response.json(daemonRoster())
+      if (target.pathname.endsWith('/api/v1/ui/telemetry')) return telemetryAccepted()
+      if (target.pathname.endsWith('/api/v1/ui/references'))
+        return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+      if (request.method !== 'GET') {
+        writes.push(request)
+        data.cursor += 1
+        task.revision += 1
+        if (target.pathname.endsWith('/actions/priority')) Object.assign(task, { priority: 1 })
+        if (target.pathname.endsWith('/labels/needs-review'))
+          task.labels = task.labels.filter((label) => label !== 'needs-review')
+        if (target.pathname.endsWith('/labels')) {
+          const { label } = await jsonRecord(request.clone())
+          task.labels = [...task.labels, String(label) as never]
+        }
+        if (target.pathname.endsWith('/metadata')) {
+          const { patch } = await jsonRecord(request.clone())
+          Object.assign(task.metadata, patch)
+          Object.assign(task, { scheduled_on_date: (task.metadata as never)['scheduled_on'] })
+        }
+        await hooks.write?.()
+        saved = true
+        return Response.json({ changed: true, issue: task })
+      }
+      if (!target.pathname.endsWith('/api/v1/ui/snapshot'))
+        return Response.json({}, { status: 404 })
+      const oneTask = target.searchParams.get('limit') === '1'
+      if (oneTask) {
+        taskReads.push(target)
+        const answer = hooks.taskRead?.()
+        if (answer) return answer
+      }
+      const uid = target.searchParams.get('selected_issue_uid')
+      const selected = data.collection.find((issue) => issue.uid === uid)
+      const labels = (selected?.labels ?? []).map((label) => ({
+        issue_id: selected!.id,
+        label,
+        author: 'user-a',
+        created_at: task.created_at,
+      }))
+      const answer = JSON.stringify({
+        ...data,
+        ...(selected ? { selected: { ...availableSelection(selected), labels } } : {}),
+      })
+      const headers = { 'Content-Type': 'application/json', ETag: `"snapshot-${data.cursor}"` }
+      if (!oneTask && saved) await held
+      return new Response(answer, { headers })
+    }),
+  )
+  return {
+    writes,
+    taskReads,
+    saved: () => saved,
+    releaseList: () => release(),
+  }
 }
 
 function shortLinkResolved(): Response {
