@@ -217,6 +217,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
   repeating issues, which creates the next occurrence there and pushes it to the
   hub, and can stop the recurrence with `kata schedule <ref> --repeat -`.
   See [federation](operations/federation.md).
+- Work with repeating Todoist tasks in two-way sync. When you complete one in
+  Todoist, its closed Kata issue now reopens for the next date. It used to stay
+  closed with a pending change and an error. See
+  [Repeating tasks](operations/todoist-sync.md#repeating-tasks).
+- Close and reopen Todoist tasks from Kata without a false `write failed
+  (HTTP 204)` error, and without blocking sync for 30 minutes when the daemon's
+  clock is slow.
 - Receive upstream edits and closes from Linear, Notion, Plane, Todoist, Twenty,
   GitLab, the import API, and `kata import --source-format beads` after someone
   comments on or labels the issue in Kata. A field changed only in Kata keeps

@@ -82,18 +82,21 @@ func ValidateImportBatch(params ImportBatchParams) error {
 		if _, ok := seenItems[externalID]; !ok || observation.Version.IsZero() {
 			return fmt.Errorf("%w: status observation acknowledgement requires a matching import item", ErrImportValidation)
 		}
-		if params.ManageStatusSeparately && !params.isTickTickImport() {
+		if params.ManageStatusSeparately && !params.tracksOccurrences() {
 			return fmt.Errorf("%w: separately managed status cannot be acknowledged by an import", ErrImportValidation)
 		}
 	}
 	return nil
 }
 
-func (p ImportBatchParams) isTickTickImport() bool {
+// tracksOccurrences reports whether the provider's raw status carries the date
+// of a repeating task's current occurrence after "#".
+func (p ImportBatchParams) tracksOccurrences() bool {
+	provider, _, _ := strings.Cut(p.Source, ":")
 	if p.IssueSyncGuard != nil {
-		return p.IssueSyncGuard.Provider == "ticktick"
+		provider = p.IssueSyncGuard.Provider
 	}
-	return strings.HasPrefix(p.Source, "ticktick:")
+	return provider == "ticktick" || provider == "todoist"
 }
 
 // ImportStatusPlan specifies whether to save a provider observation, apply its status, or clear the issue's close details.
@@ -104,7 +107,7 @@ type ImportStatusPlan struct {
 }
 
 // PlanImportStatusObservation separates recording provider state from applying
-// a workflow change. TickTick status reads can share a millisecond with the
+// a workflow change. TickTick and Todoist status reads can share a millisecond with the
 // following content import, which alone owns the occurrence suffix.
 func (p ImportBatchParams) PlanImportStatusObservation(current, incoming *IssueStatusObservation) (plan ImportStatusPlan, err error) {
 	if current == nil {
@@ -124,11 +127,11 @@ func (p ImportBatchParams) PlanImportStatusObservation(current, incoming *IssueS
 	if equalImportOptionalString(current.Raw, incoming.Raw) || incoming.Version.Before(current.Version) {
 		return plan, nil
 	}
-	if p.isTickTickImport() && current.Raw != nil && incoming.Raw != nil {
+	if p.tracksOccurrences() && current.Raw != nil && incoming.Raw != nil {
 		before, oldDate, _ := strings.Cut(*current.Raw, "#")
 		after, date, hasDate := strings.Cut(*incoming.Raw, "#")
 		status, _, _ := strings.Cut(after, "@")
-		rollover := oldDate != "" && date != "" && oldDate != date && status == "0"
+		rollover := oldDate != "" && date != "" && oldDate != date && (status == "0" || status == "open")
 		if p.ManageStatusSeparately && !rollover {
 			// A content fetch must not acknowledge a completion the status
 			// pass missed: a later switch to one-way still needs to apply it.
@@ -148,6 +151,14 @@ func (p ImportBatchParams) PlanImportStatusObservation(current, incoming *IssueS
 		return plan, fmt.Errorf("%w: status observation changed at the same timestamp", ErrImportValidation)
 	}
 	return ImportStatusPlan{Save: true, Apply: true}, nil
+}
+
+// ImportAppliesStatusOnly reports whether an applied status observation leaves
+// the other fields alone. When the source also changed content, the normal
+// merge has to run, because the import then saves that source version.
+func ImportAppliesStatusOnly(plan ImportStatusPlan, mapping ImportMapping, existing Issue, item ImportItem, incoming *SourceSnapshot) bool {
+	return plan.Apply && !item.UpdatedAt.After(existing.UpdatedAt) && ImportedWorkflowStatusDiffers(existing, item) &&
+		(incoming == nil || !ImportSourceNewer(mapping, existing, item, incoming))
 }
 
 // ImportKeepsNativeWorkflow reports whether an import with a status
@@ -413,7 +424,7 @@ func ImportedContent(params ImportBatchParams, mapping ImportMapping, existing I
 	if equalImportOptionalString(previous.Body, incoming.Body) {
 		item.Body = existing.Body
 	}
-	if equalImportOptionalString(previous.State, incoming.State) || (item.Status == "closed" && reopenedAt.After(*item.ClosedAt)) {
+	if !item.OccurrenceMoved && (equalImportOptionalString(previous.State, incoming.State) || (item.Status == "closed" && reopenedAt.After(*item.ClosedAt))) {
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 	}
 	incoming.KeepPublishedOwner = previous.KeepPublishedOwner && *incoming.Assignee == ""

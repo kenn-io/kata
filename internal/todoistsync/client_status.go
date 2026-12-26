@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"go.kenn.io/kata/internal/db"
@@ -25,6 +26,20 @@ type StatusTarget struct {
 	Prior        *db.IssueStatusObservation
 	NativeClosed bool
 }
+
+// cutRawStatus splits a saved raw status, such as "open#2026-03-20", into the
+// status and the occurrence date of a repeating task that Kata last imported.
+func cutRawStatus(o *db.IssueStatusObservation) (status, importedDate string) {
+	if o == nil || o.Raw == nil {
+		return "", ""
+	}
+	status, importedDate, _ = strings.Cut(*o.Raw, "#")
+	return status, importedDate
+}
+
+// clockAllowance extends completion lookups past the local clock. Todoist dates
+// completions with its own clock, and a slower local clock would hide them.
+const clockAllowance = 24 * time.Hour
 
 // historyOverlap matches the cursor overlap used by the other issue sync providers.
 const historyOverlap = 2 * time.Minute
@@ -60,10 +75,10 @@ func (s *clientSession) completedTask(ctx context.Context, c Config, t StatusTar
 	var since time.Time
 	// Only an open observation bounds the completion. A closed task may have
 	// been edited after completion, so its version can follow completed_at.
-	if t.Prior != nil && t.Prior.Raw != nil && *t.Prior.Raw == "open" {
+	if status, _ := cutRawStatus(t.Prior); status == "open" {
 		since = t.Prior.Version.Add(-historyOverlap)
 	}
-	history, err := s.completed(ctx, c, since, time.Now())
+	history, err := s.completed(ctx, c, since, time.Now().Add(clockAllowance))
 	if err != nil {
 		return Task{}, err
 	}
@@ -103,9 +118,14 @@ func observation(row Task) issuesync.StatusObservation {
 
 // observationAfter keeps a fresh read from going backwards. With a null
 // update time, a reopened task falls back to an older timestamp than the
-// stored observation, and the status store would reject it.
+// stored observation, and the status store would reject it. A repeating task
+// keeps the date of the occurrence Kata imported: only a content import may
+// move it, because that import also reopens the issue.
 func observationAfter(row Task, prior *db.IssueStatusObservation) issuesync.StatusObservation {
 	o := observation(row)
+	if _, date := cutRawStatus(prior); row.Recurring && date != "" {
+		*o.RawStatus += "#" + date
+	}
 	if prior == nil || o.Version.After(prior.Version) {
 		return o
 	}
@@ -125,9 +145,8 @@ func (s *clientSession) ReadStatus(ctx context.Context, c Config, t StatusTarget
 		return issuesync.StatusObservation{}, err
 	}
 	if !found {
-		if t.NativeClosed && t.Prior != nil && t.Prior.Raw != nil && *t.Prior.Raw == "closed" {
-			raw := "closed"
-			return issuesync.StatusObservation{RawStatus: &raw, Status: "closed", ClosedReason: "done", Version: t.Prior.Version}, nil
+		if status, _ := cutRawStatus(t.Prior); t.NativeClosed && status == "closed" {
+			return issuesync.StatusObservation{RawStatus: t.Prior.Raw, Status: "closed", ClosedReason: "done", Version: t.Prior.Version}, nil
 		}
 		if row, err = s.completedTask(ctx, c, t); err != nil {
 			return issuesync.StatusObservation{}, err
@@ -152,7 +171,7 @@ func (s *clientSession) WriteStatus(ctx context.Context, c Config, t StatusTarge
 		return observed, nil
 	}
 	if row.Recurring {
-		return zero, blocked("Todoist recurring tasks move to their next date when closed; change them in Todoist")
+		return zero, blocked("Kata can't complete repeating Todoist tasks; if you haven't completed this occurrence in Todoist, complete it there")
 	}
 	if desired == "closed" {
 		children, err := s.activeTasks(ctx, c, t.ID)
@@ -194,7 +213,9 @@ func (s *clientSession) WriteStatus(ctx context.Context, c Config, t StatusTarge
 		}
 		err = callErr
 	}
-	if err != nil {
+	// Todoist documents 204 as the success answer, which the generated client
+	// reports as an error. The read below verifies any accepted write.
+	if err != nil && (resp == nil || resp.StatusCode < 200 || resp.StatusCode > 299) {
 		return zero, writeError(resp, sent())
 	}
 	before := &db.IssueStatusObservation{Raw: observed.RawStatus, Version: observed.Version}

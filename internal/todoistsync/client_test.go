@@ -66,7 +66,7 @@ func taskJSON(t Task, nullFields ...string) map[string]any {
 		v["completed_at"] = t.CompletedAt.Format(time.RFC3339Nano)
 	}
 	if t.Recurring {
-		v["due"] = map[string]any{"date": "2026-10-08", "is_recurring": true}
+		v["due"] = map[string]any{"date": t.OccurrenceDate, "is_recurring": true}
 	}
 	for _, key := range nullFields {
 		v[key] = nil
@@ -152,7 +152,7 @@ func (f *apiFixture) serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		_, _ = w.Write([]byte("{}"))
+		w.WriteHeader(http.StatusNoContent)
 	default:
 		f.t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 		w.WriteHeader(http.StatusNotFound)
