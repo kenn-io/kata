@@ -351,8 +351,9 @@ func (d *Store) CountActiveFederationEnrollments(ctx context.Context, projectID 
 }
 
 // SkipFederationQuarantine marks a quarantine skipped and advances the matching
-// cursor. Push quarantine skip never deletes local events; it only records that
-// the operator intentionally moved the outbound cursor past them.
+// cursor. Push quarantine skip never deletes local events; it records that the
+// operator intentionally moved the outbound cursor past them and marks the ones
+// a later hub reset keeps.
 func (d *Store) SkipFederationQuarantine(ctx context.Context, p db.SkipFederationQuarantineParams) (db.FederationQuarantine, error) {
 	return retryWrite1(ctx, d, func() (db.FederationQuarantine, error) {
 		return d.skipFederationQuarantine(ctx, p)
@@ -388,6 +389,9 @@ func (d *Store) skipFederationQuarantine(ctx context.Context, p db.SkipFederatio
 	}
 	switch q.Direction {
 	case db.FederationQuarantineDirectionPush:
+		if err := db.KeepSkippedFederationEvents(ctx, tx, q.ProjectID, q.LastEventID, d.instanceUID); err != nil {
+			return db.FederationQuarantine{}, fmt.Errorf("keep skipped events local: %w", err)
+		}
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE federation_bindings
 			   SET push_cursor_event_id = CASE
@@ -1751,8 +1755,8 @@ func (d *Store) resetFederatedProject(ctx context.Context, projectID, replayHori
 }
 
 func (d *Store) restoreRetainedFederationProjection(ctx context.Context, tx *sql.Tx, projectID int64) error {
-	kept, err := db.HasKeptFederationEvents(ctx, tx, projectID)
-	if err != nil || !kept {
+	restore, err := db.HasFederationEventsToRestore(ctx, tx, projectID, d.instanceUID)
+	if err != nil || !restore {
 		return err
 	}
 	return d.materializeFederatedProjectTx(ctx, tx, projectID, true, nil, nil)

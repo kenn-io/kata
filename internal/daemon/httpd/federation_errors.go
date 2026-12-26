@@ -14,7 +14,8 @@ const owningHubHint = "Run the same command against the project's owning hub, fo
 // API error, or returns nil for any other error.
 func FederationReadOnlyError(err error) error {
 	if errors.Is(err, db.ErrFederatedMoveUnsharedHistory) {
-		return api.NewError(409, "federated_move_unsupported", db.ErrFederatedMoveUnsharedHistory.Error(), "", nil)
+		return api.NewError(409, "federated_move_unsupported", db.ErrFederatedMoveUnsharedHistory.Error(),
+			"Move the task on the project's owning hub instead, for example with --daemon <hub-name>.", nil)
 	}
 	if errors.Is(err, db.ErrFederatedMoveUnsupported) {
 		return api.NewError(409, "federated_move_unsupported",

@@ -2507,7 +2507,9 @@ that the hub supplied or acknowledged the comment when it pushes. Tasks cannot m
 a project while it has retained local events. Moves received from the hub still
 apply.
 
-A read-only rejoin keeps held offline edits local until push is enabled.
+A read-only rejoin keeps held offline tasks and edits local until push is
+enabled. If the hub purges a task in the project before that, the project resets
+and [only some of that work stays](#what-a-reset-keeps).
 
 If you run `join` naming a *different* project while a local project still
 holds the hub project's UID, Kata refuses the join with
@@ -3098,7 +3100,14 @@ kata federation quarantine skip <id> \
 
 For a legacy spoke, skipping advances its push cursor past the quarantined
 event range. It does not delete local events, and it does not make skipped work
-appear on the hub.
+appear on the hub. If the hub later purges a task in the project, the project
+resets and [only some of the skipped work stays](#what-a-reset-keeps).
+
+A skipped task that stays local never reaches the hub, and neither do later
+changes to it. To share it, create it again as a new task. A move sends the
+task's comments to the hub, so after a skip the spoke can refuse to move tasks
+into or out of the project, and refuses to move a task with a skipped comment,
+with `federated_move_unsupported`. Move the task on the hub instead.
 
 ### Withheld creations after a root checkpoint
 
@@ -3179,6 +3188,27 @@ receipts remain in the checkpoint.
 A direct, push-enabled spoke refuses reset while it has unaccepted local-origin
 events or an active quarantine. Negotiated relays use the full
 [reset blocker checks](#reset-recovery).
+
+### What a reset keeps
+
+A reset replaces a direct spoke's copy of the project with the hub's current
+version. It keeps some work that never reached the hub: batches passed over with
+[`quarantine skip`](#other-validation-quarantines), and offline work held by a
+[read-only rejoin](#rejoining-after-a-leave).
+
+| Skipped or held work | After the reset |
+| --- | --- |
+| New tasks created here that the hub never confirmed | Kept in full |
+| Comments, comment edits, and added labels and links on shared tasks | Kept |
+| Skipped: other changes to shared tasks, such as a new title, a close, or a removed label or link | Dropped |
+| Held: other changes to shared tasks | The newer of your change and the hub's version shows, on the hub too once push is enabled |
+| Any work on a task that the hub purged | Gone |
+| Any work on a task that ever moved between projects | Can be lost |
+
+If the hub received a new task but its reply got lost, and the hub then purges
+that task, your copy stays, and enabling push after a read-only rejoin creates
+the task on the hub again. Work skipped with an older version of Kata is lost.
+Run `kata export` before the reset if you need any work that it does not keep.
 
 ## Consistency limitations
 

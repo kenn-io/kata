@@ -124,6 +124,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
   prints the date its local history starts, so you know when to look on the hub
   instead. `--json` and `--agent` include it as `history_starts_at`. See
   [Federation](operations/federation.md#operator-commands).
+- Keep new tasks that exist only on your computer when the team hub purges
+  another task. The purge used to delete tasks you had passed over with
+  `kata federation quarantine skip`, and tasks you created offline before joining
+  again without `--push`. Comments, and labels and links you added to shared
+  tasks, stay too. Work on tasks that ever moved between projects can still be
+  lost. After a skip, move tasks on the hub, because your computer can refuse to
+  move them. See [What a reset keeps](operations/federation.md#what-a-reset-keeps).
 - Sync one project with different providers, such as GitHub and Notion, at the
   same time. A project can have one source for each provider, and that source
   stays fixed. Schema 71 rebuilds SQLite's issue sync bindings in

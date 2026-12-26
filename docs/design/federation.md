@@ -462,7 +462,8 @@ quarantines and negotiated relay quarantines. A legacy pull retry returns
 `federation_quarantine_retry_unsupported`.
 
 Only legacy push quarantine supports an intentional skip. It advances past the
-batch without delivering that work. Negotiated relays reject skip because a
+batch without delivering that work, and marks the part a later reset keeps.
+Negotiated relays reject skip because a
 legacy cursor change cannot satisfy their acknowledgement and root-acceptance
 rules. See [Quarantine](../operations/federation.md#quarantine) for commands,
 confirmation phrases and recovery choices.
@@ -483,6 +484,20 @@ state. A spoke whose pull cursor is below that boundary receives
 `reset_required` and re-bootstrap from the current federation horizon. A
 push-enabled spoke refuses to reset while it has unaccepted local-origin events
 or an active quarantine. `kata federation status` reports these reset blockers.
+A read-only spoke has no push that could clear a blocker, so its reset runs and
+keeps the edits held since it last left.
+
+A reset must not bring back a task the hub purged. It keeps a creation only if
+the hub never acknowledged it and no other instance has an event for the task. If
+the hub received a creation but its reply got lost, and the hub then purges the
+task, the spoke's copy stays, and enabling push after a read-only rejoin creates
+the task on the hub again. Tasks that ever moved between projects get no
+protection, because a spoke cannot tell from its log whether the hub still has
+them. On other shared tasks, skipped comments, comment edits, and added labels
+and links stay. Other skipped edits go, because one newer than the hub's snapshot
+would show a state the hub never gets. Held edits all stay in the log, and the
+ordinary clock order decides which version shows. See
+[What a reset keeps](../operations/federation.md#what-a-reset-keeps).
 
 ## Cron Replay And Compatibility
 

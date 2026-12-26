@@ -67,6 +67,10 @@ const FederationHeldCursorPrefix = "federation_held_cursor."
 // FederationAcknowledgedEventPrefix identifies events accepted out of order.
 const FederationAcknowledgedEventPrefix = "federation_acknowledged_event."
 
+// FederationSkippedCommentPrefix identifies tasks with a comment that a
+// quarantine skip kept from the hub.
+const FederationSkippedCommentPrefix = "federation_skipped_comment."
+
 // FederationAcceptedCommentPrefix retains comment identity when adoption replaces history.
 const FederationAcceptedCommentPrefix = "federation_accepted_comment."
 
@@ -238,7 +242,8 @@ func RestoreFederationPushCursor(ctx context.Context, tx *sql.Tx, projectID, cur
 	return max(held, bindingCursor), err
 }
 
-// federationKeptLocalSQL identifies events the hub refused after rejoin.
+// federationKeptLocalSQL identifies events the hub refused after rejoin, and
+// the skipped events KeepSkippedFederationEvents retains.
 func federationKeptLocalSQL(alias string) string {
 	return `EXISTS (SELECT 1 FROM meta WHERE key='` + FederationAcknowledgedEventPrefix + `' || (SELECT uid FROM projects WHERE id=` + alias + `.project_id) || '.' || ` + alias + `.uid AND value='local')`
 }
@@ -251,8 +256,17 @@ func FederationKeptIssue(ctx context.Context, q MoveQuery, projectID int64, issu
 	return kept, err
 }
 
-// CheckFederationKeptIssueMove blocks moves involving a project with retained events.
-func CheckFederationKeptIssueMove(ctx context.Context, q MoveQuery, from, to int64) error {
+// CheckFederationKeptIssueMove blocks moves involving a project with retained
+// events, and moves of a task with a skipped comment. A move sends every
+// comment, and the skipped event can sit in a former project or be gone.
+func CheckFederationKeptIssueMove(ctx context.Context, q MoveQuery, issueUID string, from, to int64) error {
+	var skipped bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key=$1)`, FederationSkippedCommentPrefix+issueUID).Scan(&skipped); err != nil {
+		return err
+	}
+	if skipped {
+		return errors.Join(ErrFederatedMoveUnsupported, ErrFederatedMoveUnsharedHistory)
+	}
 	for _, projectID := range []int64{from, to} {
 		kept, err := HasKeptFederationEvents(ctx, q, projectID)
 		if err != nil {
@@ -323,6 +337,71 @@ func keepFederationLocalTx(ctx context.Context, tx *sql.Tx, projectID, eventID i
 		return false, err
 	}
 	return true, FoldFederationAcknowledgedEvents(ctx, tx, projectID, origin)
+}
+
+// KeepSkippedFederationEvents marks what a reset keeps of the events a
+// quarantine skip passes over: whole tasks the hub never confirmed, and comments
+// and added labels and links on other tasks. Other edits are left out, because
+// one newer than the hub's snapshot would show a state the hub never gets, and
+// so are tasks that ever moved between projects. Call it before the push cursor advances to through.
+func KeepSkippedFederationEvents(ctx context.Context, tx *sql.Tx, projectID, through int64, origin string) error {
+	skipped := ` FROM events e JOIN projects p ON p.id=e.project_id JOIN federation_bindings b ON b.project_id=e.project_id
+ WHERE e.project_id=$2 AND e.origin_instance_uid=$3 AND e.id>b.push_cursor_event_id AND e.id<=$4 AND ` + FederationUnresolvedEventSQL("e")
+	keep := `INSERT INTO meta(key,value) SELECT $1 || p.uid || '.' || e.uid,'local'` + skipped
+	for _, step := range []struct{ query, prefix string }{
+		{`INSERT INTO meta(key,value) SELECT DISTINCT $1 || e.issue_uid,'1'` + skipped + `
+ AND e.type IN ('issue.commented','issue.comment_edited','issue.created','issue.snapshot','` + RepeatedImportEventType + `')
+ AND EXISTS (SELECT 1 FROM comments c JOIN issues i ON i.id=c.issue_id WHERE i.uid=e.issue_uid)`, FederationSkippedCommentPrefix},
+		{keep + ` AND ` + federationUnsentCreationSQL("e"), FederationAcknowledgedEventPrefix},
+		{keep + ` AND ` + federationNeverMovedSQL("e") + `
+ AND (e.type IN ('issue.commented','issue.comment_edited','issue.labeled','issue.linked')
+ OR (e.type='issue.links_changed' AND e.payload NOT LIKE '%_removed_uid%')
+ OR EXISTS (SELECT 1 FROM events root WHERE root.project_id=e.project_id AND root.issue_uid=e.issue_uid AND root.type='issue.created' AND ` + federationKeptLocalSQL("root") + `))`, FederationAcknowledgedEventPrefix},
+	} {
+		if _, err := tx.ExecContext(ctx, step.query+` ON CONFLICT(key) DO NOTHING`, step.prefix, projectID, origin, through); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// federationNeverMovedSQL reports that the alias event's task has all its
+// history in one project.
+func federationNeverMovedSQL(alias string) string {
+	return `NOT EXISTS (SELECT 1 FROM events other WHERE other.issue_uid=` + alias + `.issue_uid AND (other.type='issue.moved' OR other.project_id<>` + alias + `.project_id))`
+}
+
+// federationUnsentCreationSQL selects creations of tasks that never moved and
+// that no other instance has touched. The caller excludes creations the hub
+// acknowledged. A push whose reply was lost still counts as unsent.
+func federationUnsentCreationSQL(alias string) string {
+	return alias + `.type='issue.created' AND ` + federationNeverMovedSQL(alias) + `
+ AND NOT EXISTS (SELECT 1 FROM events other WHERE other.issue_uid=` + alias + `.issue_uid AND other.origin_instance_uid<>` + alias + `.origin_instance_uid)`
+}
+
+// federationHeldCreationSQL selects unsent creations that a read-only rejoin
+// holds. The query binds this spoke's instance UID as $2.
+func federationHeldCreationSQL(alias string) string {
+	return `(` + alias + `.origin_instance_uid=$2 AND ` + federationUnsentCreationSQL(alias) + `
+ AND ` + federationAfterHeldCursorSQL(alias) + ` AND ` + FederationUnresolvedEventSQL(alias) + `
+ AND NOT EXISTS (SELECT 1 FROM federation_bindings b WHERE b.project_id=` + alias + `.project_id AND b.push_cursor_event_id>=` + alias + `.id))`
+}
+
+func federationAfterHeldCursorSQL(alias string) string {
+	return `EXISTS (SELECT 1 FROM projects p JOIN meta h ON h.key='` + FederationHeldCursorPrefix + `' || p.uid
+ WHERE p.id=` + alias + `.project_id AND CASE WHEN h.key='` + FederationHeldCursorPrefix + `' || p.uid THEN CAST(h.value AS BIGINT) END<` + alias + `.id)`
+}
+
+// HasFederationEventsToRestore reports whether a reset left local events that
+// the project's rows must be rebuilt from.
+func HasFederationEventsToRestore(ctx context.Context, tx *sql.Tx, projectID int64, origin string) (bool, error) {
+	restore, err := HasKeptFederationEvents(ctx, tx, projectID)
+	if err != nil || restore {
+		return restore, err
+	}
+	//nolint:gosec // G202: the SQL fragment uses a fixed alias; values are bound.
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM events e WHERE e.project_id=$1 AND `+federationHeldCreationSQL("e")+`)`, projectID, origin).Scan(&restore)
+	return restore, err
 }
 
 // HasKeptFederationEvents reports whether a project has retained events.
@@ -1148,10 +1227,10 @@ func ClearFederatedMovedIssueHistory(ctx context.Context, tx *sql.Tx, projectID 
 	if err := PreserveFederationProjectIdentityDependencies(ctx, tx, projectID); err != nil {
 		return fmt.Errorf("preserve former project identity dependencies: %w", err)
 	}
-	// Keep this spoke's edits that a left project never had acknowledged.
+	// Keep this spoke's creations and edits that a left project never had acknowledged.
 	//nolint:gosec // Only the fixed snapshot type list is joined; values are bound.
 	_, err = tx.ExecContext(ctx, `DELETE FROM events AS e WHERE e.issue_uid IN (SELECT uid FROM issues WHERE project_id=$1)
- AND NOT (`+federationKeptLocalSQL("e")+`)
+ AND NOT (`+federationKeptLocalSQL("e")+`) AND NOT `+federationHeldCreationSQL("e")+`
  AND NOT (e.origin_instance_uid=$2 AND e.type NOT IN ('issue.created','issue.moved',`+FederationSnapshotEventTypesSQL()+`) AND (`+FederationHeldEventSQL("e")+` OR (EXISTS (SELECT 1 FROM federation_bindings b WHERE b.project_id=e.project_id AND e.id>b.push_cursor_event_id) AND `+FederationEventReferencesMovedIssueSQL("e", postgres)+`)))`, projectID, originInstanceUID)
 	return err
 }
@@ -1159,8 +1238,7 @@ func ClearFederatedMovedIssueHistory(ctx context.Context, tx *sql.Tx, projectID 
 // FederationHeldEventSQL selects local edits beyond a departed source's cursor.
 func FederationHeldEventSQL(alias string) string {
 	return alias + `.type NOT IN ('issue.created','issue.moved',` + FederationSnapshotEventTypesSQL() + `)
- AND EXISTS (SELECT 1 FROM projects p JOIN meta h ON h.key='` + FederationHeldCursorPrefix + `' || p.uid
- WHERE p.id=` + alias + `.project_id AND CASE WHEN h.key='` + FederationHeldCursorPrefix + `' || p.uid THEN CAST(h.value AS BIGINT) END<` + alias + `.id)`
+ AND ` + federationAfterHeldCursorSQL(alias)
 }
 
 // ClearFederatedProjectEvents retains source envelopes still contributing to
@@ -1168,7 +1246,7 @@ func FederationHeldEventSQL(alias string) string {
 func ClearFederatedProjectEvents(ctx context.Context, tx *sql.Tx, projectID int64, originInstanceUID string, postgres bool) error {
 	//nolint:gosec // G202: SQL fragments use fixed aliases; values are bound.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events AS e WHERE e.project_id=$1
-	 AND NOT (`+federationKeptLocalSQL("e")+`)
+	 AND NOT (`+federationKeptLocalSQL("e")+`) AND NOT `+federationHeldCreationSQL("e")+`
 	 AND NOT (`+FederationEventReferencesMovedIssueSQL("e", postgres)+`)
  AND NOT (e.origin_instance_uid=$2 AND `+FederationHeldEventSQL("e")+`)`, projectID, originInstanceUID); err != nil {
 		return err

@@ -238,12 +238,14 @@ func foldFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID in
 				cronAffected:        cronAffected,
 			}, nil
 		}
-		projectUID, err := projectUIDTx(ctx, tx, projectID)
-		if err != nil {
-			return federationMaterialization{}, err
-		}
-		db.RestrictFoldProject(&m.projection, projectUID)
 	}
+	// Leave out issues known only from this spoke's own edits. After a reset the
+	// hub may not have sent such an issue yet, or may have purged it.
+	projectUID, err := projectUIDTx(ctx, tx, projectID)
+	if err != nil {
+		return federationMaterialization{}, err
+	}
+	db.RestrictFoldProject(&m.projection, projectUID)
 	if deferRows && len(issueScope) == 0 {
 		if err := m.prepareFullHistory(ctx, tx, projectID, events, linksAffected); err != nil {
 			return federationMaterialization{}, err
