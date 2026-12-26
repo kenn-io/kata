@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
@@ -871,4 +872,75 @@ func TestLongNonEnglishGitHubErrorStaysReadable(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.True(t, utf8.ValidString(statusErr.Error()))
+}
+
+type silentTransport struct{ requests int }
+
+func (s *silentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	s.requests++
+	<-req.Context().Done()
+	return nil, req.Context().Err()
+}
+
+// Projects sync one after another, so a request that never gets an answer must
+// end or it stops every other GitHub project.
+func TestHTTPFetcherEndsRequestsWithoutAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		transport := &silentTransport{}
+		fetcher := NewHTTPFetcher(HTTPFetcherConfig{
+			Client: &http.Client{Transport: transport}, CredentialResolver: newStaticHTTPFetcherTestResolver("example-token"),
+		})
+
+		_, err := fetcher.Issues(t.Context(), Binding{Host: "github.com", Owner: "example-org", Repo: "example-repo"}, nil)
+
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Equal(t, gitHubMaxRetryAttempts, transport.requests)
+	})
+}
+
+// The import claim expires without signs of life, and one issue or one event
+// feed can need many pages.
+func TestHTTPFetcherReportsActivityForEveryPage(t *testing.T) {
+	const pages = 3
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page := 1
+		if raw := r.URL.Query().Get("page"); raw != "" {
+			page, _ = strconv.Atoi(raw)
+		}
+		if page < pages {
+			w.Header().Set("Link", fmt.Sprintf(`<%s%s?page=%d>; rel="next"`, server.URL, r.URL.Path, page+1))
+		}
+		writeHTTPFetcherTestResponse(t, w, `[]`)
+	}))
+	defer server.Close()
+	fetcher := NewHTTPFetcher(HTTPFetcherConfig{Client: server.Client(), CredentialResolver: newStaticHTTPFetcherTestResolver("test-token"), RESTBaseURLOverride: server.URL})
+	binding := Binding{Host: "github.com", Owner: "example-owner", Repo: "example-repo"}
+	for _, tc := range []struct {
+		name string
+		read func(context.Context) error
+	}{
+		{"comments of one issue", func(ctx context.Context) error {
+			_, err := fetcher.Comments(ctx, binding, 42)
+			return err
+		}},
+		{"parent events", func(ctx context.Context) error {
+			_, _, err := fetcher.parentEventChildren(ctx, server.Client(), binding, time.Now(), &gitHubRetryBudget{})
+			return err
+		}},
+		{"children of one issue", func(ctx context.Context) error {
+			_, err := fetcher.sameRepositorySubIssues(ctx, server.Client(), binding, []int{42})
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			signs := 0
+			ctx := issuesync.WithProgressReporter(t.Context(), func(phase string, _, _ int) {
+				require.Empty(t, phase, "displayed counts stay unchanged")
+				signs++
+			})
+			require.NoError(t, tc.read(ctx))
+			require.Equal(t, pages, signs)
+		})
+	}
 }

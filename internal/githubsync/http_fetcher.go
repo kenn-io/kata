@@ -25,6 +25,8 @@ const (
 	githubRESTAcceptHeader = "application/vnd.github+json"
 	githubAPIVersionHeader = "2022-11-28"
 	maxGitHubErrorBodySize = 8192
+	// requestTimeout covers the whole response, including a full page of large issues.
+	requestTimeout = 60 * time.Second
 )
 
 // TransportResolver resolves the scoped transport used for one GitHub binding.
@@ -159,6 +161,8 @@ func fetchRESTPagesWithClient[T any](ctx context.Context, f *HTTPFetcher, client
 		out = append(out, page...)
 		if phase != "" {
 			reportProgress(ctx, phase, len(out), 0)
+		} else {
+			issuesync.ReportActivity(ctx)
 		}
 		nextURL, err = nextGitHubLinkURL(currentURL, headers.Get("Link"))
 		if err != nil {
@@ -304,6 +308,9 @@ func (f *HTTPFetcher) clientForBinding(ctx context.Context, binding Binding) (*h
 	client := *f.client
 	if client.CheckRedirect == nil {
 		client.CheckRedirect = noFollowGitHubRedirects
+	}
+	if client.Timeout == 0 {
+		client.Timeout = requestTimeout
 	}
 	transport, err := f.resolver.Transport(ctx, binding, client.Transport)
 	if err != nil {

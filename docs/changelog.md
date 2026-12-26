@@ -23,6 +23,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
   instead of `no issues` while loading or after a load fails.
 - Wait less for `kata sync linear once` on a two-way sync. It no longer waits
   1.5 seconds per linked issue to check status.
+- Rely on automatic sync after a network or database problem. A GitHub request
+  that never gets an answer now fails after 60 seconds, so it no longer stops the
+  sync of all other GitHub projects until you restart the daemon. If the database
+  is away as a run ends, the project can sync again once it's back, not 30
+  minutes later. A first import that takes longer than 30 minutes keeps going
+  instead of starting over, and publishing tasks no longer postpones the next
+  sync. If several daemons share a database, upgrade all of them.
 - Read a task with many links faster over MCP from a remote daemon. `kata_show`
   and `kata_brief` now load linked tasks in one graph request instead of one
   request per link.

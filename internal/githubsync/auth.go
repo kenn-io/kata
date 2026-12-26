@@ -245,10 +245,13 @@ func (r *CredentialResolver) matchingApp(binding Binding) (config.GitHubAppConfi
 }
 
 func (r *CredentialResolver) ghAuthToken(ctx context.Context, host string) (string, bool, error) {
+	// A locked keyring can keep gh waiting for an answer that never comes.
+	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
+	defer cancel()
 	stdout, _, err := r.runner.Run(ctx, "gh", "auth", "token", "--hostname", host)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return "", false, ctxErr
+			return "", false, fmt.Errorf("read GitHub token from gh auth token: %w", ctxErr)
 		}
 		return "", false, nil
 	}

@@ -398,6 +398,7 @@ var alreadyImplemented = map[string]bool{
 	"ReconcileLocalFederationEcho":         true, // federation_events.go
 	"RecordIssueSyncError":                 true, // issue_sync.go
 	"RecordIssueSyncSuccess":               true, // issue_sync.go
+	"RenewIssueSyncClaim":                  true, // issue_sync.go
 	"RecordExternalRootError":              true, // external_roots.go
 	"RecordExternalRootSuccess":            true, // external_roots.go
 	"RefreshInstanceUID":                   true, // store.go

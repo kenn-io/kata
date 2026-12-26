@@ -222,7 +222,8 @@ func (a IssuePublicationSQL) ClaimIssuePublication(ctx context.Context, in Issue
 		if !recovery && issue.Status != "open" {
 			return fmt.Errorf("%w: only open issues can be published", ErrImportValidation)
 		}
-		res, err := tx.ExecContext(ctx, `UPDATE issue_sync_status SET sync_started_at=$1, last_attempt_at=$1 WHERE binding_id=$2 AND (sync_started_at IS NULL OR sync_started_at<$3)`, a.Time(in.Now), b.ID, a.Time(in.StaleBefore))
+		// Publishing is not a sync attempt: moving last_attempt_at would delay the next sync.
+		res, err := tx.ExecContext(ctx, `UPDATE issue_sync_status SET sync_started_at=$1 WHERE binding_id=$2 AND (sync_started_at IS NULL OR (sync_started_at<$3 AND COALESCE(last_attempt_at,'')<$3))`, a.Time(in.Now), b.ID, a.Time(in.StaleBefore))
 		if err != nil {
 			return err
 		}
