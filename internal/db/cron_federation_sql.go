@@ -35,7 +35,7 @@ WHERE e.project_id=$1
   AND e.origin_instance_uid=$2
   AND e.type LIKE 'cron.%'
   AND (e.type IN ('cron.run.observed','cron.run.snapshot') OR e.type LIKE 'cron.workflow.%')
-  AND `+FederationUnresolvedEventSQL("e"), projectID, originInstanceUID)
+  AND `+FederationUnacknowledgedEventSQL("e"), projectID, originInstanceUID)
 	if err != nil {
 		return "", err
 	}

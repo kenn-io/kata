@@ -71,6 +71,7 @@ var Scenarios = []dbtest.Scenario{
 	dbtest.Check("federation rejoin cron dependents", checkFederationRejoinCronDependents),
 	dbtest.Check("federation rejoin reset retention", checkFederationRejoinResetRetention),
 	dbtest.Check("federation rejoin move gate", checkFederationRejoinMoveGate),
+	dbtest.Check("federation detached round-trip move", checkFederationDetachedRoundTripMove, "PendingFederationPushEvents", "PendingFederationPushStats", "DisableFederationPushWhenSettled", "AcknowledgeFederationPushEvents", "ResetFederatedProjectIfNoPendingPush", "MoveIssueProject", "LeaveFederationReplica", "UpsertFederationBinding"),
 	dbtest.Check("federation rejoin comment reply", checkFederationRejoinCommentReply, "KeepFederationCommentDependentLocal"),
 	dbtest.Check("federation materializing event", checkFederationMaterializingEvent, "CreateProject", "CreateIssue", "UpsertFederationBinding", "MoveIssueProject", "PendingFederationPushEvents", "EventsAfter", "IsFederationEventAcknowledged", "AcknowledgeFederationPushEvents"),
 	dbtest.Check("federation push snapshot runs", checkFederationPushSnapshotRuns, "CreateProject", "CreateIssue", "InsertRemoteEvent", "PendingFederationPushEvents"),
