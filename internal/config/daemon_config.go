@@ -271,7 +271,7 @@ func resolveBuiltInDefault(cfg *DaemonConfig) {
 	e := &cfg.Search.Embeddings
 	selectedLocal := e.Local && strings.TrimSpace(e.BaseURL) == ""
 	info, known := embedlocal.TextInfoFor(e.Model)
-	ollama := cfg.Sources["search_embeddings_base_url"] != "KATA_SEARCH_EMBEDDINGS_BASE_URL" && stockOllama(*e)
+	ollama := strings.TrimSpace(e.Model) != "" && cfg.Sources["search_embeddings_base_url"] != "KATA_SEARCH_EMBEDDINGS_BASE_URL" && stockOllama(*e)
 	stock := (selectedLocal || ollama) && known && info.Name == embedlocal.TextModel && (e.Dims == 0 || e.Dims == 768) && !e.RequestDimensions && e.DocumentPrefix == "" && e.DocumentSuffix == "" && e.QueryPrefix == "" && e.QuerySuffix == "" && e.FingerprintSalt == "" && e.ModelContextTokens == 0 && e.MaxBatchTokens == 0 && e.BatchSize == 0 && e.TimeoutSeconds == 0
 	if stock && cfg.Sources["search_embeddings_model"] != "KATA_SEARCH_EMBEDDINGS_MODEL" && cfg.Sources["search_embeddings_dims"] != "KATA_SEARCH_EMBEDDINGS_DIMS" {
 		e.PreviousNomicModel = e.Model

@@ -165,6 +165,7 @@ func enableRunningSearch(ctx context.Context, run localEmbeddingsRun) (string, e
 		return "", err
 	}
 	waiting := false
+	index := "new"
 	for {
 		res, err := apiClient.GetLocalEmbeddingsWithResponse(ctx)
 		if err != nil {
@@ -181,10 +182,9 @@ func enableRunningSearch(ctx context.Context, run localEmbeddingsRun) (string, e
 			if status.Provider != "none" {
 				return "", nil
 			}
-			if status.DownloadBytes > 0 {
-				if err := run.notice(fmt.Sprintf("Download about %.0f MB, shared by all Kenn apps.", float64(status.DownloadBytes)/1_000_000)); err != nil {
-					return "", err
-				}
+			index, err = run.runningSearchIndex(ctx, status.DownloadBytes)
+			if err != nil {
+				return "", err
 			}
 			started, err := apiClient.TurnOnLocalEmbeddingsWithResponse(ctx)
 			if err != nil {
@@ -196,7 +196,7 @@ func enableRunningSearch(ctx context.Context, run localEmbeddingsRun) (string, e
 			status = started.JSON202
 		}
 		if status.Job == nil {
-			return "new", nil
+			return index, nil
 		}
 		switch status.Job.State {
 		case "failed":
@@ -229,6 +229,27 @@ type localEmbeddingsRun struct {
 	keepProvider bool
 	// bindings lists federation bindings; a direct spoke restores hub search.
 	bindings func(context.Context) ([]db.FederationBinding, error)
+}
+
+// Read the saved choice before Turn on clears off and starts the job.
+func (run localEmbeddingsRun) runningSearchIndex(ctx context.Context, downloadBytes int64) (string, error) {
+	saved, err := config.ReadSearchConfig()
+	if err != nil {
+		return "", err
+	}
+	if saved.Embeddings.Off {
+		restore, err := localEmbeddingsRestore(ctx, saved.Embeddings, run.bindings, run.dsn)
+		if err != nil {
+			return "", err
+		}
+		if restore {
+			return "kept", nil
+		}
+	}
+	if downloadBytes > 0 {
+		return "new", run.notice(fmt.Sprintf("Download about %.0f MB, shared by all Kenn apps.", float64(downloadBytes)/1_000_000))
+	}
+	return "new", nil
 }
 
 // localEmbeddingsRestore reports whether turning search on again restores a

@@ -21,6 +21,7 @@ func TestLocalEmbeddingsConfig(t *testing.T) {
 	}{
 		{name: "enabled", text: "local = true", wantModel: embedlocal.Granite30MModel, wantLocal: true, wantBuiltIn: true, wantDims: 384},
 		{name: "configured server", text: "local = true", wantModel: "mxbai-embed-large", wantURL: "http://127.0.0.1:11434/v1", env: map[string]string{"KATA_SEARCH_EMBEDDINGS_BASE_URL": "http://127.0.0.1:11434/v1", "KATA_SEARCH_EMBEDDINGS_MODEL": "mxbai-embed-large"}},
+		{name: "Ollama without model", text: "base_url = 'http://localhost:11434/v1'", wantError: "search.embeddings: base_url and model must both be set or both omitted"},
 		{name: "wrong model", text: "local = true\nmodel = 'mxbai-embed-large'", wantError: invalidLocal},
 		{name: "too wide", text: "local = true\ndims = 769", wantError: invalidLocal},
 		{name: "smaller width requested", text: "local = true\ndims = 512\nrequest_dimensions = true", wantModel: "nomic-embed-text", wantLocal: true, wantDims: 512},

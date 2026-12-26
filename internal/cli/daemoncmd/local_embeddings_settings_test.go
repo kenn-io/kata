@@ -781,6 +781,16 @@ func TestLocalEmbeddingsRestoreRejectsInvalidEnvironment(t *testing.T) {
 	}
 }
 
+func TestLocalEmbeddingsCommandRestoresRunningIndex(t *testing.T) {
+	clitest.ClearLocalEmbeddingsEnv(t)
+	startDaemonWithFederationConfig(t, "[search.embeddings]\noff = true\nbase_url = 'http://127.0.0.1:1/v1'\nmodel = 'example'\n")
+	out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings", "--json")
+	require.NoError(t, err)
+	var result struct{ Index string }
+	require.NoError(t, json.Unmarshal([]byte(out), &result))
+	require.Equal(t, "kept", result.Index)
+}
+
 func TestLocalEmbeddingsTurnOnRestoresChoice(t *testing.T) {
 	for _, choice := range []string{"saved", "environment", "server", "recorded", "postgres", "install"} {
 		t.Run(choice, func(t *testing.T) {
