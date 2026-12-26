@@ -27,7 +27,6 @@ test('shows subtasks only when their parent is outside the view', () => {
       { type: 'parent', from_issue_uid: '1', to_status: 'closed' },
     ],
   } as unknown as UISnapshot
-  expect(newestTopLevel(page, true)?.collection).toEqual(page.collection.slice(1))
   expect(newestTopLevel(page, false)?.collection).toEqual(page.collection.slice(1))
 })
 

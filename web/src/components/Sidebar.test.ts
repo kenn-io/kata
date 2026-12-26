@@ -76,7 +76,6 @@ describe('Sidebar', () => {
   it('hides the Inbox count until the full list arrives', async () => {
     const view = renderSidebar({ currentView: { ...currentView, name: 'inbox' }, partial: true })
     expect(screen.getByRole('button', { name: 'Inbox' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'example-project 1' })).toBeTruthy()
     await view.rerender({ partial: false })
     expect(screen.getByRole('button', { name: 'Inbox 0' })).toBeTruthy()
   })

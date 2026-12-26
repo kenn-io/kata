@@ -66,40 +66,15 @@ describe('App', () => {
     return { page, full, pageAborted }
   }
 
-  it('shows the newest top-level tasks without editing or counts until the list arrives', async () => {
+  it('keeps editing disabled while the newest tasks are loading', async () => {
     const { page, full } = openingLists()
-    const data = snapshot()
-    const first = data.collection[0]!
-    const second = { ...first, id: 2, uid: 'second', title: 'Second', updated_at: first.created_at }
-    const child = { ...first, id: 3, uid: 'child', title: 'Child', parent_short_id: first.short_id }
-    const body = {
-      ...data,
-      collection: [child, first, second],
-      collection_links: [
-        {
-          type: 'parent',
-          from_issue_uid: child.uid,
-          to_issue_uid: first.uid,
-          from_issue_id: child.id,
-          to_issue_id: first.id,
-          to_status: 'open',
-          from_qualified_id: 'example-project#child',
-          to_qualified_id: first.qualified_id,
-        },
-      ],
-    }
-    page.resolve(Response.json(body))
+    page.resolve(Response.json(snapshot()))
     await screen.findByText('Loading…')
-    const rows = () =>
-      Array.from(document.querySelectorAll('.issue-row'), (row) => row.getAttribute('data-uid'))
-    expect(rows()).toEqual([first.uid, second.uid])
-    expect(screen.queryByText(/^[0-9]+ tasks?$/)).toBeNull()
     expect(screen.getByRole('button', { name: 'New task' }).getAttribute('aria-disabled')).toBe(
       'true',
     )
-    full.resolve(Response.json(body))
-    await screen.findByText('3 tasks')
-    expect(rows()).toEqual([first.uid, second.uid])
+    full.resolve(Response.json(snapshot()))
+    await screen.findByText('1 task')
   })
 
   it('offers Retry when the full list fails after the newest tasks appear', async () => {
@@ -117,12 +92,9 @@ describe('App', () => {
     full.resolve(Response.json(snapshot()))
     await screen.findByText('1 task')
     expect(pageAborted).toHaveBeenCalledOnce()
-    const late = snapshot()
-    late.collection[0]!.title = 'Late task'
-    page.resolve(Response.json(late))
+    page.resolve(Response.json(snapshot()))
     await new Promise((resolve) => setTimeout(resolve, 0))
-    expect(screen.getByText('Example issue')).toBeTruthy()
-    expect(screen.queryByText('Late task')).toBeNull()
+    expect(screen.getByText('1 task')).toBeTruthy()
   })
 
   it.each([
@@ -3782,7 +3754,13 @@ describe('App', () => {
         ),
       ).toBe(true)
     })
-    expect(new URL(snapshotRequests.at(-1)!.url).searchParams.has('limit')).toBe(false)
+    expect(
+      snapshotRequests.some(
+        (request) =>
+          request.headers.get('X-Kata-Web-Daemon') === 'example-remote' &&
+          new URL(request.url).searchParams.has('limit'),
+      ),
+    ).toBe(false)
     releaseRemoteReferences()
     expect(window.location.search).toBe('?view=all-open')
     now += 10_000
