@@ -319,9 +319,14 @@ func renderFederationResult(m Model) string {
 		"hub URL: "+sanitizeForLine(result.HubURL),
 		fmt.Sprintf("hub project ID: %d", result.Metadata.ProjectID),
 		"hub project UID: "+sanitizeForLine(emptyDash(result.Metadata.ProjectUID)),
-		"",
-		renderAuxiliaryFooter(m, "[enter] list  [esc] list"),
 	)
+	if moved := result.Replica.MovedIssues; len(moved) > 0 {
+		body = append(body, "not synced (now in another local project):")
+		for _, issue := range moved {
+			body = append(body, "  "+sanitizeForLine(issue.ProjectName+"#"+issue.ShortID+"  "+issue.Title))
+		}
+	}
+	body = append(body, "", renderAuxiliaryFooter(m, "[enter] list  [esc] list"))
 	return strings.Join(body, "\n")
 }
 

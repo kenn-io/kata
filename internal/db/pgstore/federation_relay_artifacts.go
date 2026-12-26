@@ -126,6 +126,13 @@ func (d *Store) acceptRelayArtifacts(ctx context.Context, bindingUID string, bat
 					return err
 				}
 			}
+			if issueErr != nil {
+				// This instance keeps the issue in a local project, so the
+				// content this offer waits for never arrives here.
+				if retired, err = db.ReplicaIssueHeldLocally(ctx, tx, manifest.IssueUID, projectUID); err != nil {
+					return err
+				}
+			}
 			err = nil
 			durable := false
 			if artifact, ok := payloads[manifest.Digest]; ok {

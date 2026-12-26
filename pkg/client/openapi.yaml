@@ -1196,6 +1196,11 @@ components:
           type: integer
         binding:
           $ref: "#/components/schemas/FederationBindingOut"
+        moved_issues:
+          description: Issues that moved to another local project while this project was disconnected. They stay there and do not sync with the hub.
+          items:
+            $ref: "#/components/schemas/FederationMovedIssueOut"
+          type: array
         project:
           $ref: "#/components/schemas/ProjectOut"
       required:
@@ -3529,6 +3534,11 @@ components:
           type: string
         local_account:
           type: string
+        moved_issues:
+          description: Issues that moved to another local project while this project was disconnected. They stay there and do not sync with the hub.
+          items:
+            $ref: "#/components/schemas/FederationMovedIssueOut"
+          type: array
         project_id:
           format: int64
           type: integer
@@ -3918,6 +3928,23 @@ components:
         - adopt_existing
         - allow_insecure
         - join_command
+      type: object
+    FederationMovedIssueOut:
+      properties:
+        project_name:
+          description: Local project that holds the issue now.
+          type: string
+        short_id:
+          type: string
+        title:
+          type: string
+        uid:
+          type: string
+      required:
+        - uid
+        - short_id
+        - title
+        - project_name
       type: object
     FederationProjectStatus:
       properties:

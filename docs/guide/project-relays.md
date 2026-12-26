@@ -1,7 +1,7 @@
 ---
 title: Share projects between hubs
 description: Connect a selected project to another Kata daemon, relay it to your devices, and understand sync and recovery.
-last_edited: 2026-12-07
+last_edited: 2026-12-26
 ---
 
 # Share projects between hubs
@@ -251,7 +251,9 @@ kata federation bridge disconnect --project shared-replica
 ```
 
 Disconnecting revokes the saved upstream enrollment and keeps the local project
-and its issues. If the request is interrupted, retry the same command. Do not
+and its issues. Issues you move to another local project while disconnected
+[stay there when you reconnect](../operations/federation.md#issues-moved-while-disconnected).
+If the request is interrupted, retry the same command. Do not
 use `--local-only` as a routine sync repair.
 
 For full credential, retention, reset, and signing rules, see the

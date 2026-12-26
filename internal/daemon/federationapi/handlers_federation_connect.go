@@ -125,17 +125,21 @@ func registerFederationBridgeConnect(humaAPI huma.API, cfg httpd.Config) {
 		if err != nil {
 			return nil, err
 		}
+		var movedIssues []db.LocallyMovedIssue
 		if localProject.ID != 0 {
 			checkCtx := db.WithRelayConnectTarget(ctx, db.RelayConnectTarget{HubURL: hubURL, UpstreamInstanceUID: peer.InstanceUID})
 			if err := cfg.DB.CheckRelayProjectLinks(checkCtx, localProject.ID); err != nil {
 				return nil, relayProjectLinksCheckError(err)
+			}
+			if movedIssues, err = cfg.DB.LocallyMovedIssues(ctx, localProject.ID); err != nil {
+				return nil, httpd.InternalAPIError(err)
 			}
 		}
 		signing, err := federationBridgeSigningSource(ctx, cfg, in, hubURL, metadata.ProjectUID, peer.FederationSigningRequired)
 		if err != nil {
 			return nil, err
 		}
-		body := api.FederationBridgeBody{HubCatalog: catalog.Name, HubURL: hubURL, HubInstanceUID: peer.InstanceUID, HubProjectUID: metadata.ProjectUID, HubProjectID: metadata.ProjectID, ProjectName: in.Body.ProjectName, LocalAccount: actor, UpstreamAccount: peer.Auth.Actor, Direction: "bidirectional", Status: "ready", HubLinksChecked: metadata.RelayLinksChecked}
+		body := api.FederationBridgeBody{HubCatalog: catalog.Name, HubURL: hubURL, HubInstanceUID: peer.InstanceUID, HubProjectUID: metadata.ProjectUID, HubProjectID: metadata.ProjectID, ProjectName: in.Body.ProjectName, LocalAccount: actor, UpstreamAccount: peer.Auth.Actor, Direction: "bidirectional", Status: "ready", HubLinksChecked: metadata.RelayLinksChecked, MovedIssues: api.FederationMovedIssuesOut(movedIssues)}
 		if in.Body.Preflight {
 			return &api.ConnectFederationBridgeResponse{Body: body}, nil
 		}

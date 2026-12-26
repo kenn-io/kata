@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-25
+last_edited: 2026-12-26
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,6 +9,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Keep a task private when you reconnect a shared project. A task you moved to
+  another local project while disconnected now stays there with its text, and
+  the hub gets nothing about it. Reconnecting used to move the task back,
+  replace its description with the hub's, and send later comments to the hub.
+  `kata federation bridge connect`, its `--preflight`, and
+  `kata federation join` list these tasks. Tasks that an earlier version already
+  moved back stay in the shared project. See
+  [Issues moved while disconnected](operations/federation.md#issues-moved-while-disconnected).
 - Move an issue with many descendants, merge or purge a large project, or import
   a large Beads project without raising `KATA_HTTP_TIMEOUT`. `kata move`,
   `kata projects merge`, `kata projects purge`, and

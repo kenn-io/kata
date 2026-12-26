@@ -665,11 +665,16 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if err != nil {
 			return nil, replica.FederationReplicaAPIError(err)
 		}
+		movedIssues, err := cfg.DB.LocallyMovedIssues(ctx, result.Project.ID)
+		if err != nil {
+			return nil, httpd.InternalAPIError(err)
+		}
 		return &api.CreateFederationReplicaResponse{Body: api.CreateFederationReplicaResponseBody{
 			Project:               httpd.DbProjectToOut(result.Project),
 			Binding:               federationBindingToOut(result.Binding),
 			Adopted:               result.Adopted,
 			AdoptionSnapshotCount: result.AdoptionSnapshotCount,
+			MovedIssues:           api.FederationMovedIssuesOut(movedIssues),
 		}}, nil
 	})
 

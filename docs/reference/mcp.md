@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-24
+last_edited: 2026-12-26
 ---
 
 # Model Context Protocol server
@@ -1020,7 +1020,10 @@ enrollment token stays inside the daemon's credential store. Pass `project`,
 `hub_catalog`, and `hub_project` to `kata_federation_bridge_connect`, and the
 local daemon uses that catalog account to enroll the narrow bridge. Set
 `preflight=true` to preview without enrollment and check cross-project issue
-links (`hub_links_checked` is `false` when the hub predates that check). Set
+links (`hub_links_checked` is `false` when the hub predates that check).
+`moved_issues` lists issues that
+[stay in another local project](../operations/federation.md#issues-moved-while-disconnected)
+and don't sync. Set
 `serve_downstream=true` only when this daemon also relays the project to its
 own spokes; it defaults to `false`. Pass `signing_key_id` with
 `signing_key_env` or an absolute `signing_key_file` to select the daemon-side

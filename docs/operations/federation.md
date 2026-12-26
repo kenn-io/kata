@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-24
+last_edited: 2026-12-26
 ---
 
 # Federation
@@ -409,7 +409,32 @@ Local-only disconnect also resumes an ordinary disconnect that is stuck because
 the hub stopped answering. After it finishes, repeat bridge connect to
 reconnect the project to a hub. The new binding offers the hub any edits made
 while the hub was gone or while the project was detached before any reset, so
-reconnecting does not delete them.
+reconnecting does not delete them. Issues you moved to another project in the
+meantime [stay there](#issues-moved-while-disconnected).
+
+### Issues moved while disconnected
+
+While a shared project is disconnected, you can move its issues to other local
+projects. When you reconnect, with `bridge connect` or `federation join`, those
+issues stay where you put them:
+
+- They keep the text, comments, and state you gave them, and later hub changes
+  don't touch them.
+- The hub gets nothing about them: not the move, not your edits, and not edits
+  you made in the shared project after disconnecting and before the move. After
+  a direct `federation join`, a link from a shared issue still carries the moved
+  issue's UID; a bridge refuses such links until you remove them.
+- The hub's own copy stays in the shared project, for you to close or delete
+  there if nobody else needs it.
+
+`bridge connect --preflight` lists these issues before anything changes.
+Connecting and joining list them again, and the API returns them as
+`moved_issues`. This also holds for issues that moved before you upgraded, but
+an issue that an earlier version already moved back stays in the shared
+project.
+
+On this computer, the shared project doesn't show the hub's copy, because an
+issue lives in one project at a time.
 
 ## Team visibility
 

@@ -1373,7 +1373,10 @@ type CreateFederationReplicaResponseBody struct {
 	Adopted               *bool                `json:"adopted,omitempty"`
 	AdoptionSnapshotCount *int64               `json:"adoption_snapshot_count,omitempty"`
 	Binding               FederationBindingOut `json:"binding"`
-	Project               ProjectOut           `json:"project"`
+
+	// MovedIssues Issues that moved to another local project while this project was disconnected. They stay there and do not sync with the hub.
+	MovedIssues []FederationMovedIssueOut `json:"moved_issues,omitempty"`
+	Project     ProjectOut                `json:"project"`
 }
 
 func (c CreateFederationReplicaResponseBody) Validate() error {
@@ -1381,6 +1384,13 @@ func (c CreateFederationReplicaResponseBody) Validate() error {
 	if v, ok := any(c.Binding).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("Binding", err)
+		}
+	}
+	for i, item := range c.MovedIssues {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("MovedIssues[%d]", i), err)
+			}
 		}
 	}
 	if v, ok := any(c.Project).(runtime.Validator); ok {
@@ -3923,11 +3933,14 @@ type FederationBridgeBody struct {
 	HubInstanceUID string                        `json:"hub_instance_uid" validate:"required"`
 
 	// HubLinksChecked True when the hub confirmed the project has no cross-project issue links. False when the hub predates that check; connect can still fail if links exist.
-	HubLinksChecked bool                       `json:"hub_links_checked"`
-	HubProjectID    int64                      `json:"hub_project_id"`
-	HubProjectUID   string                     `json:"hub_project_uid" validate:"required"`
-	HubURL          string                     `json:"hub_url" validate:"required"`
-	LocalAccount    string                     `json:"local_account" validate:"required"`
+	HubLinksChecked bool   `json:"hub_links_checked"`
+	HubProjectID    int64  `json:"hub_project_id"`
+	HubProjectUID   string `json:"hub_project_uid" validate:"required"`
+	HubURL          string `json:"hub_url" validate:"required"`
+	LocalAccount    string `json:"local_account" validate:"required"`
+
+	// MovedIssues Issues that moved to another local project while this project was disconnected. They stay there and do not sync with the hub.
+	MovedIssues     []FederationMovedIssueOut  `json:"moved_issues,omitempty"`
 	ProjectID       *int64                     `json:"project_id,omitempty"`
 	ProjectName     string                     `json:"project_name" validate:"required"`
 	Status          FederationBridgeBodyStatus `json:"status" validate:"required"`
@@ -3955,6 +3968,13 @@ func (f FederationBridgeBody) Validate() error {
 	}
 	if err := typesValidator.Var(f.LocalAccount, "required"); err != nil {
 		errors = errors.Append("LocalAccount", err)
+	}
+	for i, item := range f.MovedIssues {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("MovedIssues[%d]", i), err)
+			}
+		}
 	}
 	if err := typesValidator.Var(f.ProjectName, "required"); err != nil {
 		errors = errors.Append("ProjectName", err)
@@ -4299,6 +4319,18 @@ type FederationJoinInstructions struct {
 }
 
 func (f FederationJoinInstructions) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(f))
+}
+
+type FederationMovedIssueOut struct {
+	// ProjectName Local project that holds the issue now.
+	ProjectName string `json:"project_name" validate:"required"`
+	ShortID     string `json:"short_id" validate:"required"`
+	Title       string `json:"title" validate:"required"`
+	UID         string `json:"uid" validate:"required"`
+}
+
+func (f FederationMovedIssueOut) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(f))
 }
 
