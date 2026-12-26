@@ -95,6 +95,21 @@ func TestNativeGuideExamplesMatchCatalog(t *testing.T) {
 	md, _ := SkillMarkdown("workflow")
 	require.Contains(t, md, agentguide.MCPContract)
 	require.LessOrEqual(t, len(agentguide.MCPContract), 2000)
+	require.Contains(t, agentguide.MCPContract, "returned web_url")
+
+	checkBrief := func(name, text, claim string) {
+		t.Run(name+"/brief-before-claim", func(t *testing.T) {
+			before, _, found := strings.Cut(text, claim)
+			require.True(t, found, "missing %q", claim)
+			require.Contains(t, before, agentguide.MCPBriefRule)
+		})
+	}
+	checkBrief("MCPContract", agentguide.MCPContract, agentguide.MCPClaimRules)
+	for _, name := range []string{"quickstart", "claiming"} {
+		guide, ok := SkillMarkdown(name)
+		require.True(t, ok, name)
+		checkBrief(name, guide, `"tool":"kata_claim"`)
+	}
 }
 
 // An MCP-only client follows the published quickstart using fixture state.
