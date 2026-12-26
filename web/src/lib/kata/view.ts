@@ -1,6 +1,7 @@
 import { authorName } from '@kenn-io/kata-ui'
 
 import { buildAttentionGroups, type AttentionViewer } from './attention'
+import type { UISnapshot } from '../state/snapshot'
 import { localDateString } from './dates'
 import type {
   KataProjectSummary,
@@ -65,11 +66,13 @@ export function closedReasonLabel(reason: KataTaskSummary['closed_reason']): str
   }
 }
 
-export function scheduledDate(issue: KataTaskSummary): string | undefined {
+type TaskDates = Pick<KataTaskSummary, 'scheduled_on_date' | 'deadline_on_date' | 'metadata'>
+
+export function scheduledDate(issue: TaskDates): string | undefined {
   return issue.scheduled_on_date ?? issueDate(issue.metadata.scheduled_on)
 }
 
-export function deadlineDate(issue: KataTaskSummary): string | undefined {
+export function deadlineDate(issue: TaskDates): string | undefined {
   return issue.deadline_on_date ?? issueDate(issue.metadata.deadline_on)
 }
 
@@ -81,7 +84,7 @@ export function deadlineDate(issue: KataTaskSummary): string | undefined {
  */
 export function kataViewIncludesDates(
   view: KataTaskViewName,
-  issue: KataTaskSummary,
+  issue: TaskDates,
   today: string,
 ): boolean {
   if (view === 'scheduled') return Boolean(scheduledDate(issue) || deadlineDate(issue))
@@ -90,6 +93,19 @@ export function kataViewIncludesDates(
     return scheduledOn === undefined || scheduledOn <= today
   }
   return true
+}
+
+export function newestTopLevel(page: UISnapshot, inbox: boolean): UISnapshot | undefined {
+  const today = localDateString()
+  const hidden = new Set<string>()
+  for (const link of page.collection_links) {
+    if (link.type !== 'parent' || link.to_status !== 'open') continue
+    hidden.add(link.from_issue_uid)
+  }
+  const collection = page.collection.filter(
+    (issue) => !hidden.has(issue.uid) && (!inbox || kataViewIncludesDates('inbox', issue, today)),
+  )
+  return collection.length ? { ...page, collection } : undefined
 }
 
 const defaultCollator = new Intl.Collator()

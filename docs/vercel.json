@@ -333,6 +333,16 @@
       "permanent": true
     },
     {
+      "source": "/operations/sandbox-workers/",
+      "destination": "/docs/operations/sandbox-workers/",
+      "permanent": true
+    },
+    {
+      "source": "/operations/sandbox-workers.md",
+      "destination": "/docs/operations/sandbox-workers.md",
+      "permanent": true
+    },
+    {
       "source": "/operations/federation/",
       "destination": "/docs/operations/federation/",
       "permanent": true

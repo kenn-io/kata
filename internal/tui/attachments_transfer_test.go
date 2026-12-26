@@ -605,6 +605,40 @@ func TestAttachmentsSectionDisappearsWhenCapabilityTurnsOff(t *testing.T) {
 	})
 }
 
+func TestUploadLongEscapedFilename(t *testing.T) {
+	if filepath.Separator == '\\' {
+		t.Skip("Windows paths use backslashes as separators")
+	}
+	t.Chdir(t.TempDir())
+	name := strings.Repeat("part ", 45) + "file"
+	require.NoError(t, os.WriteFile(name, []byte("hello"), 0o600))
+	rec := &recorder{}
+	m := attachmentModel(t, uploadServer(t, rec), 2048, true, tuiclient.AuthInfo{})
+	m, cmd := enterPath(t, m, 'U', strings.ReplaceAll(name, " ", `\ `))
+	m = runTransfer(t, m, cmd)
+	require.Len(t, rec.all(), 1, m.input.err)
+	assert.Equal(t, "hello", string(rec.all()[0].body))
+}
+
+func TestUploadPreservesLiteralPathOnLookupError(t *testing.T) {
+	if filepath.Separator == '\\' {
+		t.Skip("Windows paths use backslashes as separators")
+	}
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.Mkdir("files", 0o700))
+	require.NoError(t, os.WriteFile("files/notes.txt", []byte("wrong"), 0o600))
+	require.NoError(t, os.WriteFile(`fi\les`, nil, 0o600))
+	require.NoError(t, os.Symlink(`fil\es`, `fil\es`))
+	for _, path := range []string{`fi\les/notes.txt`, `fil\es/notes.txt`} {
+		rec := &recorder{}
+		m := attachmentModel(t, uploadServer(t, rec), 2048, true, tuiclient.AuthInfo{})
+		m, cmd := enterPath(t, m, 'U', path)
+		m = runTransfer(t, m, cmd)
+		assert.Empty(t, rec.all(), path)
+		assert.Contains(t, m.input.err, "attachment.add failed", path)
+	}
+}
+
 func TestAttachmentPromptPathForms(t *testing.T) {
 	src := func(t *testing.T, dir, name string) {
 		t.Helper()
@@ -621,6 +655,153 @@ func TestAttachmentPromptPathForms(t *testing.T) {
 		return runTransfer(t, m, cmd), rec
 	}
 
+	t.Run("dropped file", func(t *testing.T) {
+		dir := t.TempDir()
+		src(t, dir, "Sam's Screen Shot.png")
+		path := filepath.Join(dir, "Sam's Screen Shot.png")
+		forms := []string{` "` + path + `"`, `"` + path + `" `, "'" + strings.ReplaceAll(path, "'", `'\''`) + "' "}
+		if filepath.Separator != '\\' {
+			forms = append(forms, strings.NewReplacer(" ", `\ `, "'", `\'`).Replace(path)+" ")
+		}
+		for _, form := range forms {
+			m, rec := upload(t, form)
+			require.Len(t, rec.all(), 1, "%q: %s", form, m.input.err)
+			assert.Equal(t, "hello", string(rec.all()[0].body))
+		}
+	})
+	for _, tc := range []struct{ name, input, want, other string }{
+		{"terminal space", "notes.txt ", "notes.txt", "notes.txt "},
+		{"escaped nonbreaking space", "notes.txt\\\u00a0", "notes.txt\u00a0", "notes.txt\\"},
+		{"escaped backslash", `notes.txt\\ `, `notes.txt\\`, `notes.txt\`},
+		{"quoted literal with terminal space", "'notes.txt' ", "'notes.txt'", "notes.txt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if filepath.Separator == '\\' && (tc.name == "terminal space" || strings.Contains(tc.other, "\\")) {
+				t.Skip("Windows ignores trailing spaces and uses backslashes as separators")
+			}
+			t.Chdir(t.TempDir())
+			src(t, ".", tc.want)
+			require.NoError(t, os.WriteFile(tc.other, []byte("wrong"), 0o600))
+			m, rec := upload(t, tc.input)
+			require.Len(t, rec.all(), 1, m.input.err)
+			assert.Equal(t, "hello", string(rec.all()[0].body))
+		})
+	}
+	t.Run("pasted nonbreaking spaces", func(t *testing.T) {
+		dir := t.TempDir()
+		src(t, dir, "notes.txt")
+		m, rec := upload(t, "\u00a0"+filepath.Join(dir, "notes.txt")+"\u00a0")
+		require.Len(t, rec.all(), 1, m.input.err)
+		assert.Equal(t, "hello", string(rec.all()[0].body))
+	})
+	t.Run("literal backslash in dropped directory", func(t *testing.T) {
+		if filepath.Separator == '\\' {
+			t.Skip("Windows paths use backslashes as separators")
+		}
+		dir := t.TempDir()
+		literal, decoded := filepath.Join(dir, `w\x`), filepath.Join(dir, "wx")
+		require.NoError(t, os.Mkdir(literal, 0o700))
+		require.NoError(t, os.Mkdir(decoded, 0o700))
+		src(t, literal, "notes.txt")
+		require.NoError(t, os.WriteFile(filepath.Join(decoded, "notes.txt"), []byte("wrong"), 0o600))
+		m, rec := upload(t, filepath.Join(literal, "notes.txt")+" ")
+		require.Len(t, rec.all(), 1, m.input.err)
+		assert.Equal(t, "hello", string(rec.all()[0].body))
+	})
+	t.Run("separate quoted paths", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		for _, form := range []string{`'a' 'b'`, `"a" "b"`} {
+			if filepath.Separator == '\\' && form[0] == '"' {
+				continue
+			}
+			src(t, ".", form[1:len(form)-1])
+			m, rec := upload(t, form)
+			assert.Empty(t, rec.all(), form)
+			assert.Contains(t, m.input.err, "attachment.add failed", form)
+		}
+	})
+	t.Run("escaped slash after tilde", func(t *testing.T) {
+		if filepath.Separator == '\\' {
+			t.Skip("Windows paths use backslashes as separators")
+		}
+		home := setHome(t)
+		t.Chdir(t.TempDir())
+		require.NoError(t, os.Mkdir("~", 0o700))
+		src(t, "~", "notes.txt")
+		require.NoError(t, os.WriteFile(filepath.Join(home, "notes.txt"), []byte("wrong"), 0o600))
+		m, rec := upload(t, `~\/notes.txt`)
+		require.Len(t, rec.all(), 1, m.input.err)
+		assert.Equal(t, "hello", string(rec.all()[0].body))
+	})
+	t.Run("permission denied on literal path", func(t *testing.T) {
+		if filepath.Separator == '\\' {
+			t.Skip("Windows paths use backslashes as separators")
+		}
+		t.Chdir(t.TempDir())
+		require.NoError(t, os.Mkdir("private files", 0o700))
+		src(t, "private files", "notes.txt")
+		dir := `private\ files`
+		require.NoError(t, os.Mkdir(dir, 0o600))
+		path := filepath.Join(dir, "notes.txt")
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrPermission) {
+			t.Skip("directory search permissions aren't enforced")
+		}
+		m, rec := upload(t, path)
+		assert.Empty(t, rec.all(), path)
+		assert.Contains(t, m.input.err, "permission denied", path)
+	})
+	t.Run("escaped trailing space", func(t *testing.T) {
+		if filepath.Separator == '\\' {
+			t.Skip("Windows paths use backslashes as separators")
+		}
+		dir := t.TempDir()
+		t.Chdir(dir)
+		src(t, dir, "notes.txt ")
+		require.NoError(t, os.WriteFile(`notes.txt\`, []byte("wrong"), 0o600))
+		for _, form := range []string{`notes.txt\ `, `notes.txt\  `} {
+			m, rec := upload(t, form)
+			require.Len(t, rec.all(), 1, m.input.err)
+			assert.Equal(t, "hello", string(rec.all()[0].body))
+		}
+	})
+	t.Run("literal filename takes precedence", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Chdir(dir)
+		src(t, dir, "'notes.txt'")
+		m, rec := upload(t, "'notes.txt'")
+		require.Len(t, rec.all(), 1, m.input.err)
+		assert.Equal(t, "hello", string(rec.all()[0].body))
+	})
+	t.Run("broken literal symlink", func(t *testing.T) {
+		if filepath.Separator == '\\' {
+			t.Skip("creating symlinks may require privileges on Windows")
+		}
+		t.Chdir(t.TempDir())
+		src(t, ".", "notes.txt")
+		path := "'notes.txt'"
+		require.NoError(t, os.Symlink("missing", path))
+		m, rec := upload(t, path)
+		assert.Empty(t, rec.all(), path)
+		assert.Contains(t, m.input.err, "attachment.add failed", path)
+	})
+	t.Run("backslash in home directory", func(t *testing.T) {
+		if filepath.Separator == '\\' {
+			t.Skip("Windows paths use backslashes as separators")
+		}
+		dir := t.TempDir()
+		home := filepath.Join(dir, "a\\b")
+		require.NoError(t, os.Mkdir(home, 0o700))
+		t.Setenv("HOME", home)
+		require.NoError(t, os.Mkdir(filepath.Join(dir, "ab"), 0o700))
+		src(t, filepath.Join(dir, "ab"), "notes.txt")
+		m, rec := upload(t, "~/notes.txt")
+		assert.Empty(t, rec.all())
+		assert.Contains(t, m.input.err, "attachment.add failed")
+		src(t, home, "Screen Shot.png")
+		m, rec = upload(t, "~/Screen\\ Shot.png")
+		require.Len(t, rec.all(), 1, m.input.err)
+		assert.Equal(t, "hello", string(rec.all()[0].body))
+	})
 	t.Run("home relative", func(t *testing.T) {
 		home := setHome(t)
 		src(t, home, "home.txt")

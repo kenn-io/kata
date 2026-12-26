@@ -73,6 +73,13 @@ describe('Sidebar', () => {
     vi.restoreAllMocks()
   })
 
+  it('hides the Inbox count until the full list arrives', async () => {
+    const view = renderSidebar({ currentView: { ...currentView, name: 'inbox' }, partial: true })
+    expect(screen.getByRole('button', { name: 'Inbox' })).toBeTruthy()
+    await view.rerender({ partial: false })
+    expect(screen.getByRole('button', { name: 'Inbox 0' })).toBeTruthy()
+  })
+
   it('renders system views, expanded area groups, and project creation in order', () => {
     renderSidebar()
 
@@ -282,6 +289,8 @@ describe('Sidebar', () => {
     const input = screen.getByRole('textbox', { name: 'New project name' })
     await waitFor(() => expect(input).toBe(document.activeElement))
     await fireEvent.input(input, { target: { value: 'New Project' } })
+    await fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
+    expect(onCreateProject).not.toHaveBeenCalled()
     await fireEvent.submit(input.closest('form')!)
 
     expect(await screen.findByText('Project creation refused')).not.toBeNull()

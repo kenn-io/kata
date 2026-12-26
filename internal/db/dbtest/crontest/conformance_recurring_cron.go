@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/notification"
 	"go.kenn.io/kata/internal/uid"
@@ -735,7 +736,7 @@ func checkRecurringTemplateProtection(t *testing.T, s db.Storage) error {
 		require.ErrorIs(t, err, db.ErrInvalidRecurrence)
 		_, err = s.CreateRecurrenceForIssue(ctx, db.CreateRecurrenceForIssueIn{IssueID: issue.ID, Recurrence: bad})
 		require.ErrorIs(t, err, db.ErrInvalidRecurrence)
-		_, err = db.ComposeRecurrenceIssueMetadata(raw, "2026-01-01", "UTC")
+		_, err = crondb.ComposeRecurrenceIssueMetadata(raw, "2026-01-01", "UTC")
 		require.ErrorIs(t, err, db.ErrInvalidRecurrence, "stored templates must also fail closed at materialization")
 		after, err := s.MaxEventID(ctx)
 		require.NoError(t, err)

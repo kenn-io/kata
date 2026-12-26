@@ -110,6 +110,60 @@ describe('IssueCollection', () => {
     vi.useRealTimers()
   })
 
+  it('counts tasks in a project heading only when the list is complete', async () => {
+    const view = render(IssueCollection, {
+      props: { currentView: viewWithIssues(baseIssues), partial: true, onSelect: vi.fn() },
+    })
+    const heading = screen.getByRole('heading', { name: 'All Open' })
+    expect(within(heading).queryByText('2')).toBeNull()
+    await view.rerender({ partial: false })
+    expect(within(heading).getByText('2')).toBeTruthy()
+  })
+
+  it('defers a new sort until the rest of the tasks arrive', async () => {
+    const newest = { ...baseIssues[1]!, title: 'Zebra' }
+    const view = render(IssueCollection, {
+      props: {
+        currentView: viewWithIssues([newest, baseIssues[0]!]),
+        partial: true,
+        loading: true,
+        onSelect: vi.fn(),
+      },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: /Sort by Title/ }))
+    expect(visibleRows()[0]?.textContent).toContain('Zebra')
+    await view.rerender({ partial: false, loading: false })
+    expect(visibleRows()[0]?.textContent).toContain(baseIssues[0]!.title)
+  })
+
+  it('keeps the focused newest row when more projects arrive', async () => {
+    const first = { id: 'workspace', title: 'Workspace', issues: [baseIssues[1]!] }
+    const second = { id: 'example', title: 'Example', issues: [baseIssues[0]!] }
+    const view = render(IssueCollection, {
+      props: {
+        currentView: { ...viewWithIssues([]), groups: [first] },
+        partial: true,
+        loading: true,
+        openProjects: 2,
+        onSelect: vi.fn(),
+      },
+    })
+    expect(screen.getByText('Loading…')).toBeTruthy()
+    expect(screen.queryByText('Workspace')).toBeNull()
+    expect(screen.queryByText('1 task')).toBeNull()
+    const row = visibleRows()[0]!
+    row.focus()
+    await view.rerender({
+      currentView: { ...viewWithIssues([]), groups: [first, second] },
+      issueCatalog: baseIssues,
+      partial: false,
+      loading: false,
+    })
+    expect(screen.getByText('2 tasks')).toBeTruthy()
+    expect(visibleRows()[0]).toBe(row)
+    expect(document.activeElement).toBe(row)
+  })
+
   it('keeps the lead mounted when switching between empty and populated views', async () => {
     const lead = createRawSnippet(() => ({ render: () => '<input aria-label="First task" />' }))
     const empty = createRawSnippet(() => ({ render: () => '<p>Empty workspace</p>' }))

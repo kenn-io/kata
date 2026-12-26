@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 )
 
 func checkNativeCronFederation(t *testing.T, hub db.Storage, backend dbtest.Backend) error {
@@ -70,7 +71,7 @@ func checkNativeCronFederation(t *testing.T, hub db.Storage, backend dbtest.Back
 					QueryRowContext(context.Context, string, ...any) *sql.Row
 					QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 				})
-				dependencyErr := db.CheckCronDependencies(ctx, query, backend.Name == "postgres", local.ID, visible.Definition)
+				dependencyErr := crondb.CheckCronDependencies(ctx, query, backend.Name == "postgres", local.ID, visible.Definition)
 				if event.Type == "cron.job.snapshot" {
 					require.ErrorContains(t, dependencyErr, "missing workflow dependency")
 				} else {
@@ -106,7 +107,7 @@ func checkNativeCronFederation(t *testing.T, hub db.Storage, backend dbtest.Back
 			}
 			visible, err := peer.CronJob(ctx, local.ID, job.UID)
 			require.NoError(t, err)
-			require.ErrorContains(t, db.CheckCronDependencies(ctx, peer.(interface {
+			require.ErrorContains(t, crondb.CheckCronDependencies(ctx, peer.(interface {
 				QueryRowContext(context.Context, string, ...any) *sql.Row
 				QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 			}), backend.Name == "postgres", local.ID, visible.Definition), "tombstoned workflow dependency")

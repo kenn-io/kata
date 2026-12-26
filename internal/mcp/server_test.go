@@ -391,6 +391,7 @@ func TestServerPublishesCurrentToolsOnly(t *testing.T) {
 		"kata_cron_run_stats",
 		"kata_cron_run",
 		"kata_cron_run_observe",
+		"kata_cron_run_usage",
 		"kata_delete",
 		"kata_digest",
 		"kata_edit",
@@ -467,7 +468,7 @@ func TestServerPublishesCurrentToolsOnly(t *testing.T) {
 	gotNames := make([]string, 0, len(result.Tools))
 	projectSelectors := map[string]bool{
 		"kata_cron_export": true, "kata_cron_import": true,
-		"kata_cron_workflows": true, "kata_cron_workflow": true, "kata_cron_workflow_create": true, "kata_cron_workflow_update": true, "kata_cron_workflow_delete": true, "kata_cron_workflow_restore": true, "kata_cron_workflow_validate": true, "kata_cron_runs": true, "kata_cron_run_stats": true, "kata_cron_run": true, "kata_cron_run_observe": true,
+		"kata_cron_workflows": true, "kata_cron_workflow": true, "kata_cron_workflow_create": true, "kata_cron_workflow_update": true, "kata_cron_workflow_delete": true, "kata_cron_workflow_restore": true, "kata_cron_workflow_validate": true, "kata_cron_runs": true, "kata_cron_run_stats": true, "kata_cron_run": true, "kata_cron_run_observe": true, "kata_cron_run_usage": true,
 		"kata_cron_job_request_run": true, "kata_cron_run_request_cancel": true, "kata_cron_request_list": true,
 		"kata_cron_project_pause": true, "kata_cron_project_resume": true,
 		"kata_cron_new_uid": true, "kata_cron_capabilities": true, "kata_cron_runtimes": true, "kata_cron_jobs": true, "kata_cron_job": true, "kata_cron_job_dispatch": true, "kata_cron_job_history": true, "kata_cron_job_inputs": true, "kata_cron_job_create": true, "kata_cron_job_update": true, "kata_cron_job_delete": true, "kata_cron_job_pause": true, "kata_cron_job_restore": true, "kata_cron_job_resume": true, "kata_cron_job_validate": true,
@@ -484,6 +485,7 @@ func TestServerPublishesCurrentToolsOnly(t *testing.T) {
 		"kata_search": true, "kata_sync_once": true, "kata_sync_status": true, "kata_sync_update": true,
 	}
 	openWorld := map[string]bool{
+		"kata_cron_run_usage":            true,
 		"kata_federation_bridge_connect": true, "kata_federation_bridge_disconnect": true, "kata_federation_bridge_status": true,
 		"kata_bridge_bind":                  true,
 		"kata_bridge_reconcile":             true,
@@ -540,7 +542,7 @@ func TestServerToolAnnotationsMatchMutationRisk(t *testing.T) {
 
 	readOnly := map[string]bool{
 		"kata_cron_export":    true,
-		"kata_cron_workflows": true, "kata_cron_workflow": true, "kata_cron_workflow_validate": true, "kata_cron_runs": true, "kata_cron_run_stats": true, "kata_cron_run": true,
+		"kata_cron_workflows": true, "kata_cron_workflow": true, "kata_cron_workflow_validate": true, "kata_cron_runs": true, "kata_cron_run_stats": true, "kata_cron_run": true, "kata_cron_run_usage": true,
 		"kata_cron_capabilities": true, "kata_cron_runtimes": true, "kata_cron_jobs": true, "kata_cron_job": true, "kata_cron_job_dispatch": true, "kata_cron_job_history": true, "kata_cron_job_inputs": true, "kata_cron_job_validate": true, "kata_cron_new_uid": true,
 		"kata_cron_request_list":        true,
 		"kata_skills":                   true,

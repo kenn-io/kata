@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/pgstore"
 )
 
@@ -38,7 +39,7 @@ func TestCronValidateDoesNotLockParent(t *testing.T) {
 	defer func() { _ = holder.Rollback() }()
 	_, err = holder.ExecContext(t.Context(), `SELECT id FROM issues WHERE id IN ($1,$2) FOR UPDATE`, parent.ID, peerParent.ID)
 	require.NoError(t, err)
-	require.NoError(t, db.LockCronProject(t.Context(), holder, project.ID))
+	require.NoError(t, crondb.LockCronProject(t.Context(), holder, project.ID))
 	raw, err := json.Marshal(definition)
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/teammate"
@@ -582,7 +583,7 @@ func (d *Store) createIssue(ctx context.Context, p db.CreateIssueParams) (db.Iss
 }
 
 func (d *Store) createIssueTx(ctx context.Context, tx *sql.Tx, p db.CreateIssueParams) (int64, db.Event, error) {
-	if err := db.CheckRecurringMetadataWrite(ctx, p.Metadata); err != nil {
+	if err := crondb.CheckRecurringMetadataWrite(ctx, p.Metadata); err != nil {
 		return 0, db.Event{}, err
 	}
 	// Normalize: a non-nil pointer to "" is treated as no owner. The payload

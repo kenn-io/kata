@@ -104,7 +104,7 @@ func RecordFederationAcknowledgedEvents(ctx context.Context, tx *sql.Tx, project
 	return nil
 }
 
-// IsFederationEventAcknowledged reports whether eventUID in projectID is
+// IsFederationEventAcknowledged reports whether eventUID in ProjectID is
 // already accepted on the hub (through the push cursor, an out-of-order
 // acknowledgement marker, or a pulled remote event), excluding individually
 // retained local-only events and unpushed former-instance events.
@@ -730,7 +730,7 @@ func IndexFederatedMoveEvents(events []FoldEvent) FederatedMoveIndex {
 }
 
 // PlanFederatedMovedIssues reads move decisions without changing any rows.
-// projectID names the project being materialized; its own pull also plans the
+// ProjectID names the project being materialized; its own pull also plans the
 // snapshot relocations described at planFederatedSnapshotRelocations.
 func PlanFederatedMovedIssues(ctx context.Context, tx *sql.Tx, moves FederatedMoveIndex, p FoldProjection, projectID int64) ([]FederatedMoveDecision, []int64, error) {
 	relocations, err := planFederatedSnapshotRelocations(ctx, tx, moves, p, projectID)

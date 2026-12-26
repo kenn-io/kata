@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/mcpevent"
 	"go.kenn.io/kata/internal/shortid"
@@ -68,7 +69,7 @@ func (d *Store) rebindFederationBinding(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := db.LockCronProject(ctx, tx, p.ProjectID); err != nil {
+	if err := crondb.LockCronProject(ctx, tx, p.ProjectID); err != nil {
 		return db.FederationBinding{}, err
 	}
 	current, err := federationBindingByProject(ctx, tx, p.ProjectID)
@@ -393,9 +394,7 @@ func (d *Store) skipFederationQuarantine(ctx context.Context, p db.SkipFederatio
 			   SET push_cursor_event_id = CASE
 			         WHEN push_cursor_event_id < ? THEN ?
 			         ELSE push_cursor_event_id
-			       END,
-			       last_sync_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
-			       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+			       END
 			 WHERE project_id = ?`,
 			q.LastEventID, q.LastEventID, q.ProjectID); err != nil {
 			return db.FederationQuarantine{}, fmt.Errorf("advance quarantine push cursor: %w", err)
@@ -633,8 +632,7 @@ WHERE project_id=? AND active=1 LIMIT 1`, projectID).Scan(&bindingID)
 	return db.ErrExternalRootFederationConflict
 }
 
-// LocallyMovedIssues lists issues that syncing the project leaves in another
-// local project.
+// LocallyMovedIssues lists issues syncing leaves in another local project.
 func (d *Store) LocallyMovedIssues(ctx context.Context, projectID int64) ([]db.LocallyMovedIssue, error) {
 	tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -671,7 +669,7 @@ func (d *Store) leaveFederationReplica(ctx context.Context, projectID int64, dis
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+	if err := crondb.LockCronProject(ctx, tx, projectID); err != nil {
 		return db.LeaveFederationResult{}, err
 	}
 	uid, err := projectUIDTx(ctx, tx, projectID)
@@ -870,7 +868,7 @@ func (d *Store) insertRemoteEvents(ctx context.Context, projectID int64, events 
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	validator := db.NewCronReplayValidator(tx, false)
+	validator := crondb.NewCronReplayValidator(tx, false)
 	inserted := make([]bool, len(events))
 	for i, ev := range events {
 		inserted[i], err = d.insertRemoteEventTx(ctx, tx, projectID, ev, payloads[i], createdAts[i], validator)
@@ -891,7 +889,7 @@ func (d *Store) insertRemoteEventTx(
 	ev db.RemoteEvent,
 	payload jsontext.Value,
 	createdAt string,
-	validator *db.CronReplayValidator,
+	validator *crondb.CronReplayValidator,
 ) (bool, error) {
 	var err error
 	projectID, err = db.RemoteIssueEventProject(ctx, tx, projectID, ev)
@@ -900,7 +898,7 @@ func (d *Store) insertRemoteEventTx(
 	}
 
 	if strings.HasPrefix(ev.Type, "cron.") {
-		if err := db.ValidateAcceptedCronEvent(ev); err != nil {
+		if err := crondb.ValidateAcceptedCronEvent(ev); err != nil {
 			return false, err
 		}
 		var targetUID string
@@ -1044,7 +1042,7 @@ func (d *Store) enableProjectFederationTx(
 	projectID int64,
 	actor string,
 ) (db.FederationBinding, error) {
-	if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+	if err := crondb.LockCronProject(ctx, tx, projectID); err != nil {
 		return db.FederationBinding{}, err
 	}
 	project, err := scanProject(tx.QueryRowContext(ctx,
@@ -1253,7 +1251,7 @@ func (d *Store) insertFederationBaselineEventsTx(
 			return db.Event{}, err
 		}
 	}
-	cron, err := db.CronDefinitionSnapshots(ctx, tx, project)
+	cron, err := crondb.CronDefinitionSnapshots(ctx, tx, project)
 	if err != nil {
 		return db.Event{}, err
 	}
@@ -1338,7 +1336,7 @@ type federatedMaterializeOptions struct {
 	reconcileLinks    bool
 	reconcileCron     bool
 	acceptedEventUIDs []string
-	validator         *db.CronReplayValidator
+	validator         *crondb.CronReplayValidator
 }
 
 // materializeFederatedIssuesAfter runs an issue-scoped materialization that
@@ -1405,7 +1403,7 @@ func (d *Store) materializeFederatedProjectTx(
 	projectID int64,
 	reconcileLinks bool,
 	acceptedEventUIDs []string,
-	validator *db.CronReplayValidator,
+	validator *crondb.CronReplayValidator,
 ) error {
 	return d.materializeFederatedProjectScopedTx(ctx, tx, projectID, federatedMaterializeOptions{
 		reconcileLinks:    reconcileLinks,
@@ -1431,7 +1429,7 @@ func (d *Store) materializeFederatedProjectScopedTx(
 	// steady local writes. The write queue covers this within one store
 	// handle; the lock covers other handles and processes on the same file.
 	// Callers whose transaction has already written are writers already.
-	if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+	if err := crondb.LockCronProject(ctx, tx, projectID); err != nil {
 		return err
 	}
 	binding, err := scanFederationBinding(tx.QueryRowContext(ctx,
@@ -1522,9 +1520,9 @@ func (d *Store) materializeFederatedProjectScopedTx(
 	if runCron {
 		validator := opts.validator
 		if validator == nil {
-			validator = db.NewCronReplayValidator(tx, false)
+			validator = crondb.NewCronReplayValidator(tx, false)
 		}
-		if err := db.MaterializeCronDefinitions(ctx, tx, projectID, binding.HubProjectUID, projection, validator); err != nil {
+		if err := crondb.MaterializeCronDefinitions(ctx, tx, projectID, binding.HubProjectUID, projection, validator); err != nil {
 			return err
 		}
 	}
@@ -1673,7 +1671,7 @@ func (d *Store) rehomeFederatedMovedIssues(ctx context.Context, tx *sql.Tx, move
 		if err := tx.QueryRowContext(ctx, `SELECT uid FROM issues WHERE id=$1`, id).Scan(&issueUID); err != nil {
 			return err
 		}
-		return db.CheckNativeRecurringParentMove(ctx, tx, false, source, issueUID)
+		return crondb.CheckNativeRecurringParentMove(ctx, tx, false, source, issueUID)
 	}, func(issueUID, targetProjectUID string) error {
 		if err := bumpProjectAccess(ctx, tx); err != nil {
 			return err
@@ -3784,7 +3782,7 @@ func (d *Store) adoptProjectIntoFederation(
 	if err := rejectExternalRootFederationProject(ctx, tx, p.ProjectID); err != nil {
 		return db.AdoptProjectIntoFederationResult{}, err
 	}
-	if project, err = db.PrepareCronControlAdoption(ctx, tx, project); err != nil {
+	if project, err = crondb.PrepareCronControlAdoption(ctx, tx, project); err != nil {
 		return db.AdoptProjectIntoFederationResult{}, err
 	}
 	if p.EmptyOnly {
@@ -3815,7 +3813,7 @@ func (d *Store) adoptProjectIntoFederation(
 			return db.AdoptProjectIntoFederationResult{}, err
 		}
 	}
-	cron, err := db.PrepareCronAdoption(ctx, tx, project, p.HubProjectUID, p.EmptyOnly)
+	cron, err := crondb.PrepareCronAdoption(ctx, tx, project, p.HubProjectUID, p.EmptyOnly)
 	if err != nil {
 		return db.AdoptProjectIntoFederationResult{}, err
 	}
@@ -4128,7 +4126,7 @@ func replaceProjectUIDTx(ctx context.Context, tx *sql.Tx, projectID int64, uid s
 	if err != nil {
 		return err
 	}
-	cronPolicy, err := db.TakeCronAccessPolicyForUIDRewriteTx(ctx, tx, oldUID)
+	cronPolicy, err := crondb.TakeCronAccessPolicyForUIDRewriteTx(ctx, tx, oldUID)
 	if err != nil {
 		return err
 	}
@@ -4153,7 +4151,7 @@ func replaceProjectUIDTx(ctx context.Context, tx *sql.Tx, projectID int64, uid s
 	if err := restoreProjectAccessPolicyAfterUIDRewriteTx(ctx, tx, accessPolicy, uid); err != nil {
 		return err
 	}
-	if err := db.RestoreCronAccessPolicyAfterUIDRewriteTx(ctx, tx, cronPolicy, uid); err != nil {
+	if err := crondb.RestoreCronAccessPolicyAfterUIDRewriteTx(ctx, tx, cronPolicy, uid); err != nil {
 		return err
 	}
 	return restoreArtifactAdoptionTx(ctx, tx, uid)

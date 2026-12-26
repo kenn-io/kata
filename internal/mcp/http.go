@@ -5,6 +5,8 @@ import (
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"go.kenn.io/kata/internal/mcpevents"
 )
 
 // HTTPOptions controls transport protections shared by both protocol paths.
@@ -31,7 +33,7 @@ func NewHTTPHandler(legacy, current func(*http.Request) *sdkmcp.Server, options 
 		SessionTimeout: 30 * time.Minute, PropagateRequestCancellation: true,
 		DisableLocalhostProtection: options.DisableLocalhostProtection,
 	})
-	currentHandler := eventsNameHeaderHandler(sdkmcp.NewStreamableHTTPHandler(current, &sdkmcp.StreamableHTTPOptions{
+	currentHandler := mcpevents.NameHeaderHandler(sdkmcp.NewStreamableHTTPHandler(current, &sdkmcp.StreamableHTTPOptions{
 		Stateless: true, JSONResponse: true, PropagateRequestCancellation: true,
 		DisableLocalhostProtection: options.DisableLocalhostProtection,
 	}))

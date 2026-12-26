@@ -125,10 +125,8 @@ func (d *Store) acceptRelayArtifacts(ctx context.Context, bindingUID string, bat
 				if err := db.ApplyTransactionFence(ctx, tx); err != nil {
 					return err
 				}
-			}
-			if issueErr != nil {
-				// This instance keeps the issue in a local project, so the
-				// content this offer waits for never arrives here.
+			} else if issueErr != nil {
+				// Issues kept in another local project never receive content here.
 				if retired, err = db.ReplicaIssueHeldLocally(ctx, tx, manifest.IssueUID, projectUID); err != nil {
 					return err
 				}

@@ -107,7 +107,11 @@ func readAgentContractSource(path string, specified bool) (string, error) {
 		var info os.FileInfo
 		info, err = os.Stat(path) //nolint:gosec // G304: absolute paths are explicit local files selected with --source.
 		if err == nil && !info.Mode().IsRegular() {
-			return "", fmt.Errorf("prompt source %q must be a regular UTF-8 text file", path)
+			return "", &cli.Error{
+				Message:  fmt.Sprintf("prompt source %q must be a regular UTF-8 text file", path),
+				Kind:     cli.KindValidation,
+				ExitCode: cli.ExitValidation,
+			}
 		}
 		if err == nil {
 			file, err = os.Open(path) //nolint:gosec // G304: absolute paths are explicit local files selected with --source.
@@ -121,7 +125,11 @@ func readAgentContractSource(path string, specified bool) (string, error) {
 		var info os.FileInfo
 		info, err = root.Stat(path)
 		if err == nil && !info.Mode().IsRegular() {
-			return "", fmt.Errorf("prompt source %q must be a regular UTF-8 text file", path)
+			return "", &cli.Error{
+				Message:  fmt.Sprintf("prompt source %q must be a regular UTF-8 text file", path),
+				Kind:     cli.KindValidation,
+				ExitCode: cli.ExitValidation,
+			}
 		}
 		if err == nil {
 			file, err = root.Open(path)
@@ -139,14 +147,22 @@ func readAgentContractSource(path string, specified bool) (string, error) {
 		return "", fmt.Errorf("inspect prompt source %q: %w", path, err)
 	}
 	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("prompt source %q must be a regular UTF-8 text file", path)
+		return "", &cli.Error{
+			Message:  fmt.Sprintf("prompt source %q must be a regular UTF-8 text file", path),
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
+		}
 	}
 	content, err := io.ReadAll(file)
 	if err != nil {
 		return "", fmt.Errorf("read prompt source %q: %w", path, err)
 	}
 	if !utf8.Valid(content) {
-		return "", fmt.Errorf("prompt source %q is not valid UTF-8", path)
+		return "", &cli.Error{
+			Message:  fmt.Sprintf("prompt source %q is not valid UTF-8", path),
+			Kind:     cli.KindValidation,
+			ExitCode: cli.ExitValidation,
+		}
 	}
 	return string(content), nil
 }

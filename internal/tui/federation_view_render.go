@@ -78,9 +78,7 @@ func renderFederation(m Model) string {
 	if cursor >= 0 && cursor < len(rows) {
 		body = append(body, subtleStyle.Render(federationFooter(rows[cursor], m.width)))
 	}
-	body = append(body, "")
-	body = append(body, renderAuxiliaryFooter(m,
-		"[↑/↓ k/j] move  [enter] detail  [esc] back  [r] refresh  [n] enroll  [x] leave  [s] hub spokes  [b] browse hubs  [C] credentials  [?] help"))
+	body = append(body, "", renderAuxiliaryFooter(m, "[↑/↓ k/j] move  [enter] detail  [esc] back  [r] refresh  [n] enroll  [x] leave  [s] hub spokes  [b] browse hubs  [C] credentials  [?] help"))
 	return strings.Join(body, "\n")
 }
 
@@ -112,8 +110,7 @@ func renderFederationSelectHub(m Model) string {
 	}
 	body = append(body, "")
 	for i, row := range rows {
-		label := daemonName(row.target) + " " + federationDaemonEndpoint(row.target) +
-			" auth " + daemonAuth(row.target)
+		label := daemonName(row.target) + " " + federationDaemonEndpoint(row.target) + " auth " + daemonAuth(row.target)
 		if row.target.resolved.AllowInsecure {
 			label += " allow_insecure"
 		}
@@ -130,12 +127,8 @@ func renderFederationSelectHub(m Model) string {
 func renderFederationSelectHubProject(m Model) string {
 	body := federationModeHeader(m, "Select hub project")
 	body = append(body,
-		"hub daemon: "+sanitizeForLine(daemonName(m.federation.draft.HubTarget))+
-			" "+sanitizeForLine(federationDaemonEndpoint(m.federation.draft.HubTarget)),
-		"hub auth: "+sanitizeForLine(federationAuthDisplay(
-			m.federation.draft.HubTarget,
-			m.federation.draft.HubInstance.Auth,
-		)),
+		"hub daemon: "+sanitizeForLine(daemonName(m.federation.draft.HubTarget))+" "+sanitizeForLine(federationDaemonEndpoint(m.federation.draft.HubTarget)),
+		"hub auth: "+sanitizeForLine(federationAuthDisplay(m.federation.draft.HubTarget, m.federation.draft.HubInstance.Auth)),
 		fmt.Sprintf("allow_insecure: %t", m.federation.draft.HubTarget.resolved.AllowInsecure),
 		"",
 	)
@@ -354,10 +347,7 @@ func renderFederationLeaveResult(m Model) string {
 			"warning: global enrollment(s) %s for this spoke remain active and still authorize this project; revoke manually if intended",
 			formatEnrollmentIDs(result.GlobalEnrollmentIDs))))
 	}
-	body = append(body,
-		"",
-		renderAuxiliaryFooter(m, "[enter] list  [esc] list"),
-	)
+	body = append(body, "", renderAuxiliaryFooter(m, "[enter] list  [esc] list"))
 	return strings.Join(body, "\n")
 }
 

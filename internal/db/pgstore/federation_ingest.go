@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/feddb"
 	katauid "go.kenn.io/kata/internal/uid"
 )
@@ -56,7 +57,7 @@ func (s *Store) IngestFederationEvents(
 				return err
 			}
 			result.RequiredEventFeatures = required
-			if err := db.LockCronProject(ctx, tx, params.ProjectID); err != nil {
+			if err := crondb.LockCronProject(ctx, tx, params.ProjectID); err != nil {
 				return err
 			}
 			for _, input := range params.Events {
@@ -64,7 +65,7 @@ func (s *Store) IngestFederationEvents(
 				if err != nil {
 					return err
 				}
-				if err := db.CheckRecurringSpokeEvent(ctx, tx, input.Event); err != nil {
+				if err := crondb.CheckRecurringSpokeEvent(ctx, tx, input.Event); err != nil {
 					return err
 				}
 				if err := db.RequireEventFeatures(params.EventFeatures, feature); err != nil {
@@ -253,7 +254,7 @@ func (s *Store) IngestFederationEvents(
 				if err := feddb.ValidateFederationBoundActorPayload(ctx, event, feddb.FederationBoundActorCheck{
 					// The transaction fence above already holds the access lock.
 					CronAccess: func(ctx context.Context, event db.RemoteEvent) error {
-						return db.RequireFederationCronGrant(ctx, tx, params.ProjectID, projectUID, boundActor, event)
+						return crondb.RequireFederationCronGrant(ctx, tx, params.ProjectID, projectUID, boundActor, event)
 					},
 					BoundActor:                      boundActor,
 					AllowSnapshotAuthorPreservation: adoptionState.allowAuthorPreservation,
@@ -310,7 +311,7 @@ func (s *Store) IngestFederationEvents(
 					sourceEventID: input.SourceEventID, event: event,
 				})
 			}
-			cronValidator := db.NewCronReplayValidator(tx, true)
+			cronValidator := crondb.NewCronReplayValidator(tx, true)
 			var closes []db.FoldEvent
 			freshEvents := make([]db.RemoteEvent, 0, len(prepared))
 			for _, input := range prepared {
@@ -376,7 +377,7 @@ func (s *Store) IngestFederationEvents(
 				}
 				prepared = filteredPrepared
 				if len(filteredFresh) > 0 {
-					cronValidator = db.NewCronReplayValidator(tx, true)
+					cronValidator = crondb.NewCronReplayValidator(tx, true)
 					if err := cronValidator.PrepareEvents(ctx, params.ProjectID, filteredFresh); err != nil {
 						return err
 					}
@@ -571,7 +572,7 @@ func (s *Store) insertFederationEventTx(
 	projectID int64,
 	projectName string,
 	event db.RemoteEvent,
-	validator *db.CronReplayValidator,
+	validator *crondb.CronReplayValidator,
 ) (bool, error) {
 	if err := validator.Validate(ctx, projectID, event); err != nil {
 		return false, err

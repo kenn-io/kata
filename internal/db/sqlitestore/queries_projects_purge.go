@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/feddb"
 	katauid "go.kenn.io/kata/internal/uid"
 )
@@ -152,7 +153,7 @@ func countProjectPurge(ctx context.Context, c connExec, projectID int64) (projec
 // recurrences / issue_sync_bindings / issue_sync_status / import_mappings are not
 // listed here: they ON DELETE CASCADE off the final `DELETE FROM projects`.
 func deleteProjectScoped(ctx context.Context, c connExec, projectID int64) error {
-	if err := db.DeleteCronProject(ctx, c, projectID); err != nil {
+	if err := crondb.DeleteCronProject(ctx, c, projectID); err != nil {
 		return err
 	}
 	var projectUID string

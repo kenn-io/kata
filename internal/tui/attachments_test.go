@@ -379,6 +379,14 @@ func TestExpandPromptPath(t *testing.T) {
 	got, err = expandPromptPath("~other/a.txt")
 	require.NoError(t, err)
 	assert.Equal(t, "~other/a.txt", got)
+	got, err = expandPromptPath(`"a\b.txt"`)
+	require.NoError(t, err)
+	assert.Equal(t, `a\b.txt`, got)
+	if filepath.Separator != '\\' {
+		got, err = expandPromptPath(`\~/a.txt`)
+		require.NoError(t, err)
+		assert.Equal(t, "~/a.txt", got)
+	}
 }
 
 func TestSnapshot_Detail_AttachmentsFocus(t *testing.T) {

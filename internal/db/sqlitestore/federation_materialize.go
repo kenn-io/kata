@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/feddb"
 )
 
@@ -536,13 +537,13 @@ func federationEventStamp(ctx context.Context, tx *sql.Tx, projectID int64, even
 	return [32]byte(h.Sum(nil)), nil
 }
 
-func (m *federationMaterialization) apply(ctx context.Context, tx *sql.Tx, projectID int64, validator *db.CronReplayValidator) error {
+func (m *federationMaterialization) apply(ctx context.Context, tx *sql.Tx, projectID int64, validator *crondb.CronReplayValidator) error {
 	return m.applyWithBumped(ctx, tx, projectID, validator, map[int64]struct{}{})
 }
 
-func (m *federationMaterialization) applyWithBumped(ctx context.Context, tx *sql.Tx, projectID int64, validator *db.CronReplayValidator, bumped map[int64]struct{}) error {
+func (m *federationMaterialization) applyWithBumped(ctx context.Context, tx *sql.Tx, projectID int64, validator *crondb.CronReplayValidator, bumped map[int64]struct{}) error {
 	if m.cronAffected {
-		if err := db.MaterializeCronDefinitions(ctx, tx, projectID, m.binding.HubProjectUID, m.projection, validator); err != nil {
+		if err := crondb.MaterializeCronDefinitions(ctx, tx, projectID, m.binding.HubProjectUID, m.projection, validator); err != nil {
 			return err
 		}
 	}

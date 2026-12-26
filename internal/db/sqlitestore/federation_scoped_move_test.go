@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/shortid"
 	katauid "go.kenn.io/kata/internal/uid"
@@ -685,7 +686,7 @@ func TestAcceptRelayDeliveriesStaysScopedForIssuesAndCron(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(3), cronAccepted.Through)
 
-	job, err := (db.CronSQL{Query: d}).Job(ctx, project.ID, jobUID)
+	job, err := (crondb.CronSQL{Query: d}).Job(ctx, project.ID, jobUID)
 	require.NoError(t, err)
 	require.Equal(t, "relayed-job", job.Name)
 

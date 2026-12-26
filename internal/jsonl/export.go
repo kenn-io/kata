@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/mcpevent"
 )
 
@@ -151,13 +152,13 @@ func exportSnapshot(ctx context.Context, d exportQuerier, w io.Writer, opts Expo
 		if opts.ProjectID > 0 {
 			f.ProjectID = &opts.ProjectID
 		}
-		if err := streamExport(enc, KindCronJob, db.ExportCronJobsSQL(ctx, d.QueryContext, f)); err != nil {
+		if err := streamExport(enc, KindCronJob, crondb.ExportCronJobsSQL(ctx, d.QueryContext, f)); err != nil {
 			return err
 		}
-		if err := streamExport(enc, KindCronWorkflow, db.ExportCronWorkflowsSQL(ctx, d.QueryContext, f)); err != nil {
+		if err := streamExport(enc, KindCronWorkflow, crondb.ExportCronWorkflowsSQL(ctx, d.QueryContext, f)); err != nil {
 			return err
 		}
-		if err := streamExport(enc, KindCronRun, db.ExportCronRunsSQL(ctx, d.QueryContext, f)); err != nil {
+		if err := streamExport(enc, KindCronRun, crondb.ExportCronRunsSQL(ctx, d.QueryContext, f)); err != nil {
 			return err
 		}
 	}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/mcpevent"
 	"go.kenn.io/kata/internal/shortid"
@@ -291,7 +292,7 @@ func (s *Store) insertFederationBaselineEventsTx(
 			return db.Event{}, err
 		}
 	}
-	cron, err := db.CronDefinitionSnapshots(ctx, tx, project)
+	cron, err := crondb.CronDefinitionSnapshots(ctx, tx, project)
 	if err != nil {
 		return db.Event{}, err
 	}
@@ -581,9 +582,9 @@ func (s *Store) materializeCronOnlyTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	projectID int64,
-	validator *db.CronReplayValidator,
+	validator *crondb.CronReplayValidator,
 ) error {
-	if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+	if err := crondb.LockCronProject(ctx, tx, projectID); err != nil {
 		return err
 	}
 	binding, err := scanFederationBinding(tx.QueryRowContext(ctx,
@@ -601,9 +602,9 @@ func (s *Store) materializeCronOnlyTx(
 		}
 	}
 	if validator == nil {
-		validator = db.NewCronReplayValidator(tx, true)
+		validator = crondb.NewCronReplayValidator(tx, true)
 	}
-	return db.MaterializeCronDefinitions(ctx, tx, projectID, binding.HubProjectUID, db.FoldEvents(events), validator)
+	return crondb.MaterializeCronDefinitions(ctx, tx, projectID, binding.HubProjectUID, db.FoldEvents(events), validator)
 }
 
 func (s *Store) materializeCronPullOnlyTx(
@@ -612,7 +613,7 @@ func (s *Store) materializeCronPullOnlyTx(
 	projectID int64,
 	pulled []db.Event,
 ) error {
-	if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+	if err := crondb.LockCronProject(ctx, tx, projectID); err != nil {
 		return err
 	}
 	binding, err := scanFederationBinding(tx.QueryRowContext(ctx,
@@ -641,7 +642,7 @@ func (s *Store) materializeCronPullOnlyTx(
 			return err
 		}
 	}
-	return db.MaterializeCronDefinitions(ctx, tx, projectID, binding.HubProjectUID, db.FoldEvents(events), db.NewCronReplayValidator(tx, true))
+	return crondb.MaterializeCronDefinitions(ctx, tx, projectID, binding.HubProjectUID, db.FoldEvents(events), crondb.NewCronReplayValidator(tx, true))
 }
 
 // materializeFederatedProjectAfter runs before in the transaction that then
@@ -758,7 +759,7 @@ type federatedMaterializeOptions struct {
 	reconcileLinks    bool
 	reconcileCron     bool
 	acceptedEventUIDs []string
-	validator         *db.CronReplayValidator
+	validator         *crondb.CronReplayValidator
 }
 
 // materializeFederatedProjectTx rebuilds the project's projection from its
@@ -771,7 +772,7 @@ func (s *Store) materializeFederatedProjectTx(
 	projectID int64,
 	reconcileLinks bool,
 	acceptedEventUIDs []string,
-	validator *db.CronReplayValidator,
+	validator *crondb.CronReplayValidator,
 ) error {
 	return s.materializeFederatedProjectScopedTx(ctx, tx, projectID, federatedMaterializeOptions{
 		reconcileLinks:    reconcileLinks,
@@ -789,7 +790,7 @@ func (s *Store) materializeFederatedProjectScopedTx(
 	projectID int64,
 	opts federatedMaterializeOptions,
 ) error {
-	if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+	if err := crondb.LockCronProject(ctx, tx, projectID); err != nil {
 		return err
 	}
 	binding, err := scanFederationBinding(tx.QueryRowContext(ctx,
@@ -885,7 +886,7 @@ func (s *Store) materializeFederatedProjectScopedTx(
 			if err := tx.QueryRowContext(ctx, `SELECT uid FROM issues WHERE id=$1`, id).Scan(&issueUID); err != nil {
 				return err
 			}
-			return db.CheckNativeRecurringParentMove(ctx, tx, true, source, issueUID)
+			return crondb.CheckNativeRecurringParentMove(ctx, tx, true, source, issueUID)
 		}, func(issueUID, targetProjectUID string) error {
 			if err := bumpProjectAccess(ctx, tx); err != nil {
 				return err
@@ -978,9 +979,9 @@ func (s *Store) materializeFederatedProjectScopedTx(
 	if runCron {
 		validator := opts.validator
 		if validator == nil {
-			validator = db.NewCronReplayValidator(tx, true)
+			validator = crondb.NewCronReplayValidator(tx, true)
 		}
-		if err := db.MaterializeCronDefinitions(ctx, tx, projectID, binding.HubProjectUID, projection, validator); err != nil {
+		if err := crondb.MaterializeCronDefinitions(ctx, tx, projectID, binding.HubProjectUID, projection, validator); err != nil {
 			return err
 		}
 	}

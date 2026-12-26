@@ -8,7 +8,7 @@
   import PlusIcon from '@lucide/svelte/icons/plus'
   import SettingsIcon from '@lucide/svelte/icons/settings'
   import UsersIcon from '@lucide/svelte/icons/users'
-  import { ScrollBox, showFlash, TextInput, Tooltip } from '@kenn-io/kit-ui'
+  import { isComposingKey, ScrollBox, showFlash, TextInput, Tooltip } from '@kenn-io/kit-ui'
   import { tick } from 'svelte'
 
   import GroupedSidebarSection from './GroupedSidebarSection.svelte'
@@ -23,6 +23,7 @@
   import type { Snippet } from 'svelte'
 
   interface Props {
+    partial?: boolean
     areas: KataAreaSummary[]
     currentView: KataCurrentView
     searchFilters: KataTaskSearchFilters
@@ -41,6 +42,7 @@
   }
 
   let {
+    partial = false,
     areas,
     currentView,
     searchFilters,
@@ -103,6 +105,7 @@
   // disagrees with the rows beneath it (Inbox holds future start dates back).
   function viewCount(name: KataTaskViewName): number | undefined {
     if (
+      !partial &&
       (name === 'inbox' || name === 'attention') &&
       currentView.name === name &&
       searchFilters.scope.kind === 'all'
@@ -269,7 +272,7 @@
             readonly={createSaving}
             disabled={!createSaving && projectCreationBlockedReason !== undefined}
             onkeydown={(event) => {
-              if (event.key === 'Enter') {
+              if (event.key === 'Enter' && !isComposingKey(event)) {
                 event.preventDefault()
                 void submitCreateProject()
               } else if (event.key === 'Escape' && !createSaving) {

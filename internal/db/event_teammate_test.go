@@ -26,13 +26,6 @@ func TestStampEventTeammateScope(t *testing.T) {
 	}
 }
 
-func TestStampEventTeammateSkipsCronOwnedMetadata(t *testing.T) {
-	ctx := recurringWriteContext(selection.WithRequest(t.Context(), "worker-1"))
-	got, err := StampEventTeammate(ctx, "issue.metadata_updated", `{"diff":{}}`)
-	require.NoError(t, err)
-	require.Equal(t, `{"diff":{}}`, got)
-}
-
 func TestStampEventTeammateSuppressesUnselectedRoutingTeammate(t *testing.T) {
 	for _, tc := range []struct{ kind, payload string }{
 		{"issue.created", `{"metadata":{"teammate":"route"}}`},

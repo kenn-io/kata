@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -56,12 +57,19 @@ func TestIssueScopedTokenNarrowsListBeforeLimitAndHidesDirectLookups(t *testing.
 	require.Len(t, listed.Issues, 1)
 	require.Equal(t, child.UID, listed.Issues[0].UID)
 
+	var searched struct {
+		Results []api.SearchHit `json:"results"`
+	}
+	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
+		"/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/search?q=Root&mode=lexical&status=open", nil, headers)
+	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
+	require.NoError(t, json.Unmarshal(body, &searched))
+	require.Len(t, searched.Results, 1)
+	require.Equal(t, root.UID, searched.Results[0].Issue.UID)
+
 	resp, body = daemontest.EnvDoRaw(t, env, http.MethodGet,
 		"/api/v1/projects/"+strconv.FormatInt(project.ID, 10)+"/search?q=Outside&mode=lexical&status=open", nil, headers)
 	require.Equalf(t, http.StatusOK, resp.StatusCode, "body: %s", body)
-	var searched struct {
-		Results []any `json:"results"`
-	}
 	require.NoError(t, json.Unmarshal(body, &searched))
 	require.Empty(t, searched.Results)
 

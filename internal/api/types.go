@@ -1635,6 +1635,7 @@ type SearchHit struct {
 	WebURL         string         `json:"web_url,omitempty" doc:"Browser URL for this issue in the owning daemon."`
 	Issue          db.Issue       `json:"issue"`
 	Successor      *IssueRef      `json:"successor,omitempty" doc:"For an issue closed as duplicate or superseded: the issue its close names, when the caller may see it."`
+	Blocked        bool           `json:"blocked,omitempty,omitzero" doc:"Whether this issue is actively blocked per the ready predicate."`
 	Score          float64        `json:"score"`
 	MatchedIn      []string       `json:"matched_in"`
 	MatchedComment *SearchComment `json:"matched_comment,omitempty" doc:"One matching comment for a local hit found only in comments."`
