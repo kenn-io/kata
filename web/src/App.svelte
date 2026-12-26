@@ -1900,7 +1900,6 @@
 
   function showNewestFirst(next: AppRoute): boolean {
     if (
-      snapshots.state.snapshot ||
       daemonSwitching ||
       next.projectUID ||
       next.issueUID ||

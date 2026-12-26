@@ -163,7 +163,7 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
             partial: true,
           })
         }
-        if (page !== undefined && !abort.signal.aborted) {
+        if (page !== undefined) {
           response = await this.#request(intent, requestOptions)
         }
       }

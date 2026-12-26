@@ -1403,7 +1403,7 @@
           onfocusin={handleRowsFocusIn}
           onfocusout={handleRowsFocusOut}
         >
-          {#if !partial && visibleRootIssues.length === 0}
+          {#if visibleRootIssues.length === 0}
             <EmptyState
               align="top"
               role="status"

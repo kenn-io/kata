@@ -914,8 +914,7 @@
       currentView.groups.every((group) => group.issues.length === 0),
   )
   let firstRun = $derived(
-    !partial &&
-      viewName === 'inbox' &&
+    viewName === 'inbox' &&
       !readOnly &&
       snapshot.capabilities.writable &&
       !scopedAuthority &&

@@ -133,6 +133,7 @@ describe('IssueCollection', () => {
     await fireEvent.click(screen.getByRole('button', { name: /Sort by Title/ }))
     expect(visibleRows()[0]?.textContent).toContain('Zebra')
     await view.rerender({ loading: false })
+    expect(screen.getByText('Newest tasks only')).toBeTruthy()
     expect(visibleRows()[0]?.textContent).toContain('Zebra')
     await view.rerender({ partial: false })
     expect(visibleRows()[0]?.textContent).toContain(baseIssues[0]!.title)
@@ -164,16 +165,6 @@ describe('IssueCollection', () => {
     expect(screen.getByText('2 tasks')).toBeTruthy()
     expect(visibleRows()[0]).toBe(row)
     expect(document.activeElement).toBe(row)
-  })
-
-  it('waits for the full list before declaring a view empty', async () => {
-    const view = render(IssueCollection, {
-      props: { currentView: viewWithIssues([]), partial: true, loading: true, onSelect: vi.fn() },
-    })
-    expect(screen.queryByText('No tasks')).toBeNull()
-    await view.rerender({ loading: false })
-    expect(screen.getByText('Newest tasks only')).toBeTruthy()
-    expect(screen.queryByText('No tasks')).toBeNull()
   })
 
   it('keeps the lead mounted when switching between empty and populated views', async () => {
