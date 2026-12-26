@@ -146,9 +146,9 @@ func formatAttachmentSize(n int64) string {
 	return fmt.Sprintf("%.1f %s", value, suffix)
 }
 
-// Off Windows, spaces at either end are kept when they are part of an existing filename.
+// Windows ignores trailing spaces during lookup, so a match wouldn't prove they're literal.
 func trimUploadPath(raw string) string {
-	if filepath.Separator != '\\' {
+	if filepath.Separator != '\\' || raw == strings.TrimRightFunc(raw, unicode.IsSpace) {
 		if path, err := expandHome(raw); err == nil {
 			if _, err := os.Lstat(path); err == nil {
 				return raw
@@ -173,7 +173,7 @@ func expandPromptPath(raw string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := os.Lstat(path); err == nil {
+	if _, err := os.Lstat(path); err == nil || errors.Is(err, os.ErrPermission) {
 		return path, nil
 	}
 	switch {

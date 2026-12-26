@@ -636,19 +636,36 @@ func TestAttachmentPromptPathForms(t *testing.T) {
 		}
 	})
 	t.Run("literal spaces in filename", func(t *testing.T) {
-		if filepath.Separator == '\\' {
-			t.Skip("Windows ignores trailing spaces in filenames")
-		}
 		home := setHome(t)
 		t.Chdir(home)
 		require.NoError(t, os.WriteFile("notes.txt", []byte("wrong"), 0o600))
-		src(t, home, "notes.txt ")
 		src(t, home, " notes.txt")
-		for _, form := range []string{"~/notes.txt ", " notes.txt"} {
+		forms := []string{" notes.txt"}
+		if filepath.Separator != '\\' {
+			src(t, home, "notes.txt ")
+			forms = append(forms, "~/notes.txt ")
+		}
+		for _, form := range forms {
 			m, rec := upload(t, form)
 			require.Len(t, rec.all(), 1, "%q: %s", form, m.input.err)
 			assert.Equal(t, "hello", string(rec.all()[0].body), "%q", form)
 		}
+	})
+	t.Run("permission denied on literal path", func(t *testing.T) {
+		if filepath.Separator == '\\' {
+			t.Skip("Windows paths use backslashes as separators")
+		}
+		t.Chdir(t.TempDir())
+		require.NoError(t, os.Mkdir("private files", 0o700))
+		src(t, "private files", "notes.txt")
+		require.NoError(t, os.Mkdir(`private\ files`, 0o600))
+		const path = `private\ files/notes.txt`
+		if _, err := os.Lstat(path); !errors.Is(err, os.ErrPermission) {
+			t.Skip("directory search permissions aren't enforced")
+		}
+		m, rec := upload(t, path)
+		assert.Empty(t, rec.all())
+		assert.Contains(t, m.input.err, "permission denied")
 	})
 	t.Run("escaped trailing space", func(t *testing.T) {
 		if filepath.Separator == '\\' {
