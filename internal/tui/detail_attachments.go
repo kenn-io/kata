@@ -14,6 +14,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/tui/tuiclient"
+	"go.kenn.io/kit/fsname"
 )
 
 // attachmentRows lists the issue's valid attachment references for the
@@ -144,10 +145,38 @@ func formatAttachmentSize(n int64) string {
 	return fmt.Sprintf("%.1f %s", value, suffix)
 }
 
-// expandPromptPath turns the text typed into a path prompt into a filesystem
-// path: a leading ~/ (or ~\ on Windows) is the home directory, and a relative
-// path stays relative to the TUI's working directory.
+// Prefer the literal upload path before interpreting terminal drag-and-drop quoting.
 func expandPromptPath(raw string) (string, error) {
+	path, err := expandHome(raw)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(path); err == nil {
+		return path, nil
+	}
+	raw = strings.TrimSpace(raw)
+	switch {
+	case len(raw) >= 2 && raw[0] == '\'' && raw[len(raw)-1] == '\'':
+		raw = strings.ReplaceAll(raw[1:len(raw)-1], `'\''`, "'")
+	case filepath.Separator == '\\':
+		raw = fsname.UnquoteWindowsPath(raw)
+	default:
+		if len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"' {
+			raw = raw[1 : len(raw)-1]
+		}
+		var b strings.Builder
+		for i := 0; i < len(raw); i++ {
+			if raw[i] == '\\' && i+1 < len(raw) {
+				i++
+			}
+			b.WriteByte(raw[i])
+		}
+		raw = b.String()
+	}
+	return expandHome(raw)
+}
+
+func expandHome(raw string) (string, error) {
 	if raw != "~" && !strings.HasPrefix(raw, "~/") && !strings.HasPrefix(raw, "~"+string(filepath.Separator)) {
 		return raw, nil
 	}
@@ -175,13 +204,13 @@ func (dm detailModel) dispatchAttachmentPrompt(
 		return mutationDoneMsg{origin: "detail", gen: gen, kind: kind, resp: resp, err: err}
 	}
 	transfer, ok := api.(attachmentAPI)
-	path, pathErr := expandPromptPath(buf)
 	switch kind {
 	case inputAttachmentUploadPrompt:
 		return func() tea.Msg {
 			if !ok {
 				return done("attachment.add", nil, errors.New("connected client cannot upload attachments"))
 			}
+			path, pathErr := expandPromptPath(buf)
 			if pathErr != nil {
 				return done("attachment.add", nil, pathErr)
 			}
@@ -189,6 +218,7 @@ func (dm detailModel) dispatchAttachmentPrompt(
 			return done("attachment.add", resp, err)
 		}
 	case inputAttachmentSavePrompt:
+		path, pathErr := expandHome(buf)
 		var entry metadata.Attachment
 		var found bool
 		if dm.issue != nil {

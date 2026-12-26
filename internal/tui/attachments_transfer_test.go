@@ -621,6 +621,28 @@ func TestAttachmentPromptPathForms(t *testing.T) {
 		return runTransfer(t, m, cmd), rec
 	}
 
+	t.Run("dropped file", func(t *testing.T) {
+		dir := t.TempDir()
+		src(t, dir, "Sam's Screen Shot.png")
+		path := filepath.Join(dir, "Sam's Screen Shot.png")
+		forms := []string{`"` + path + `" `, "'" + strings.ReplaceAll(path, "'", `'\''`) + "' "}
+		if filepath.Separator != '\\' {
+			forms = append(forms, strings.NewReplacer(" ", `\ `, "'", `\'`).Replace(path)+" ")
+		}
+		for _, form := range forms {
+			m, rec := upload(t, form)
+			require.Len(t, rec.all(), 1, "%q: %s", form, m.input.err)
+			assert.Equal(t, "hello", string(rec.all()[0].body))
+		}
+	})
+	t.Run("literal filename takes precedence", func(t *testing.T) {
+		dir := t.TempDir()
+		t.Chdir(dir)
+		src(t, dir, " 'notes.txt'")
+		m, rec := upload(t, " 'notes.txt'")
+		require.Len(t, rec.all(), 1, m.input.err)
+		assert.Equal(t, "hello", string(rec.all()[0].body))
+	})
 	t.Run("home relative", func(t *testing.T) {
 		home := setHome(t)
 		src(t, home, "home.txt")
