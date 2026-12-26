@@ -59,6 +59,7 @@ import (
 	"go.kenn.io/kata/internal/linearsync"
 	"go.kenn.io/kata/internal/notionsync"
 	"go.kenn.io/kata/internal/planesync"
+	"go.kenn.io/kata/internal/reminderssync"
 	"go.kenn.io/kata/internal/rootbridge"
 	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/telemetry"
@@ -138,6 +139,11 @@ var newLinearSyncClient = linearsync.NewClient
 var newTodoistSyncDaemonRunner = func(cfg todoistsync.RunnerConfig) issueSyncDaemonRunner { return todoistsync.NewRunner(cfg) }
 var newTodoistSyncClient = todoistsync.NewClient
 
+var newRemindersSyncDaemonRunner = func(cfg reminderssync.RunnerConfig) issueSyncDaemonRunner {
+	return reminderssync.NewRunner(cfg)
+}
+var newRemindersSyncClient = reminderssync.NewClient
+
 var newGitHubSyncHTTPFetcher = githubsync.NewHTTPFetcher
 
 var openEmbeddingVectorIndex = func(
@@ -171,6 +177,16 @@ func newConfiguredTwentySyncFetcher(cfg config.TwentySyncConfig) twentysync.Fetc
 }
 func newConfiguredTodoistSyncFetcher(cfg config.TodoistSyncConfig) todoistsync.Fetcher {
 	return newTodoistSyncClient(todoistsync.ClientConfig{Daemon: cfg})
+}
+
+func newConfiguredRemindersSyncFetcher(cfg config.RemindersSyncConfig) reminderssync.Fetcher {
+	_, scheduled := newConfiguredRemindersSyncFetchers(cfg)
+	return scheduled
+}
+
+func newConfiguredRemindersSyncFetchers(cfg config.RemindersSyncConfig) (raw, scheduled reminderssync.Fetcher) {
+	raw = newRemindersSyncClient()
+	return raw, reminderssync.NewAllowlistFetcher(raw, cfg.AllowedListIDs)
 }
 
 type daemonStartOutput struct {
@@ -1953,6 +1969,12 @@ func runDaemonProcess(
 	tickTickSyncWake := startTickTickSyncRunner(
 		ctx, workers, waitableDrainAdmission, store, tickTickSyncFetcher, publisher, daemonLog, tickTickSyncProgress,
 	)
+	remindersSyncClient, remindersSyncFetcher := newConfiguredRemindersSyncFetchers(dcfg.RemindersSync)
+	remindersSyncProgress := issuesync.NewProgressTracker()
+	remindersSyncProgress.OnResult = syncOutcome
+	remindersSyncWake := startRemindersSyncRunner(
+		ctx, workers, waitableDrainAdmission, store, remindersSyncFetcher, publisher, daemonLog, remindersSyncProgress,
+	)
 	gitLabSyncFetcher := newConfiguredGitLabSyncFetcher(dcfg.GitLabSync)
 	gitLabSyncProgress := issuesync.NewProgressTracker()
 	gitLabSyncProgress.OnResult = syncOutcome
@@ -2118,6 +2140,10 @@ func runDaemonProcess(
 		TickTickSyncConfig:     dcfg.TickTickSync,
 		TickTickSyncWake:       tickTickSyncWake,
 		TickTickSyncProgress:   tickTickSyncProgress,
+		RemindersSyncFetcher:   remindersSyncClient,
+		RemindersSyncConfig:    dcfg.RemindersSync,
+		RemindersSyncWake:      remindersSyncWake,
+		RemindersSyncProgress:  remindersSyncProgress,
 		GitLabSyncFetcher:      gitLabSyncFetcher,
 		GitLabSyncConfig:       dcfg.GitLabSync,
 		GitLabSyncWake:         gitLabSyncWake,
@@ -2869,6 +2895,36 @@ func startTodoistSyncRunner(
 	}
 	return startIssueSyncRunner(ctx, workers, daemonLog, "todoist", func(wake <-chan struct{}, logger *slog.Logger) issueSyncDaemonRunner {
 		return newTodoistSyncDaemonRunner(todoistsync.RunnerConfig{
+			Store:          store,
+			Fetcher:        fetcher,
+			Progress:       progress,
+			Logger:         logger,
+			Interval:       30 * time.Second,
+			Wake:           wake,
+			DrainAdmission: drainAdmission,
+			EventSinkFrom: func(_ context.Context, projectID int64, events []db.Event, fork activity.Admission) error {
+				publisher.EventsFrom(projectID, events, fork)
+				return nil
+			},
+		})
+	})
+}
+
+func startRemindersSyncRunner(
+	ctx context.Context,
+	workers *DaemonWorkerGroup,
+	drainAdmission activity.WaitableAdmission,
+	store db.Storage,
+	fetcher reminderssync.Fetcher,
+	publisher httpd.EventPublisher,
+	daemonLog *log.Logger,
+	progress *issuesync.ProgressTracker,
+) func() {
+	if fetcher == nil {
+		fetcher = newConfiguredRemindersSyncFetcher(config.RemindersSyncConfig{})
+	}
+	return startIssueSyncRunner(ctx, workers, daemonLog, "apple-reminders", func(wake <-chan struct{}, logger *slog.Logger) issueSyncDaemonRunner {
+		return newRemindersSyncDaemonRunner(reminderssync.RunnerConfig{
 			Store:          store,
 			Fetcher:        fetcher,
 			Progress:       progress,

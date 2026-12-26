@@ -84,13 +84,14 @@ type DaemonConfig struct {
 	Docbank DocbankConfig `toml:"docbank"`
 	// GitHubSync carries daemon-owned GitHub API credential settings for
 	// background synchronization.
-	GitHubSync   GitHubSyncConfig   `toml:"github_sync"`
-	NotionSync   NotionSyncConfig   `toml:"notion_sync"`
-	PlaneSync    PlaneSyncConfig    `toml:"plane_sync"`
-	LinearSync   LinearSyncConfig   `toml:"linear_sync"`
-	TwentySync   TwentySyncConfig   `toml:"twenty_sync"`
-	TodoistSync  TodoistSyncConfig  `toml:"todoist_sync"`
-	TickTickSync TickTickSyncConfig `toml:"ticktick_sync"`
+	GitHubSync    GitHubSyncConfig    `toml:"github_sync"`
+	NotionSync    NotionSyncConfig    `toml:"notion_sync"`
+	PlaneSync     PlaneSyncConfig     `toml:"plane_sync"`
+	LinearSync    LinearSyncConfig    `toml:"linear_sync"`
+	TwentySync    TwentySyncConfig    `toml:"twenty_sync"`
+	TodoistSync   TodoistSyncConfig   `toml:"todoist_sync"`
+	TickTickSync  TickTickSyncConfig  `toml:"ticktick_sync"`
+	RemindersSync RemindersSyncConfig `toml:"apple_reminders_sync"`
 	// GitLabSync names the daemon-owned GitLab token variable and its host.
 	GitLabSync GitLabSyncConfig `toml:"gitlab_sync"`
 	// Connectors declares operator-controlled external root connector processes.
@@ -711,6 +712,11 @@ func readDaemonConfig(path string, mergeEnv, skipSupervisedAuth bool) (*DaemonCo
 		return nil, err
 	}
 	cfg.TickTickSync = tickTickSync
+	remindersSync, err := NormalizeRemindersSyncConfig(cfg.RemindersSync)
+	if err != nil {
+		return nil, err
+	}
+	cfg.RemindersSync = remindersSync
 	gitLabSync, err := NormalizeGitLabSyncConfig(cfg.GitLabSync)
 	if err != nil {
 		return nil, err

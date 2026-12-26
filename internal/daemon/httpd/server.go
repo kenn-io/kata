@@ -35,6 +35,7 @@ import (
 	"go.kenn.io/kata/internal/mcpicon"
 	"go.kenn.io/kata/internal/notionsync"
 	"go.kenn.io/kata/internal/planesync"
+	"go.kenn.io/kata/internal/reminderssync"
 	"go.kenn.io/kata/internal/rootbridge"
 	"go.kenn.io/kata/internal/tickticksync"
 	"go.kenn.io/kata/internal/todoistsync"
@@ -146,6 +147,10 @@ type Config struct {
 	TodoistSyncFetcher       todoistsync.Fetcher
 	TodoistSyncProgress      *issuesync.ProgressTracker
 	TodoistSyncWake          func()
+	RemindersSyncConfig      config.RemindersSyncConfig
+	RemindersSyncFetcher     reminderssync.Fetcher
+	RemindersSyncProgress    *issuesync.ProgressTracker
+	RemindersSyncWake        func()
 	Hooks                    hooks.Sink
 	ExternalRootRegistry     *rootbridge.Registry
 	ExternalRootService      *rootbridge.Service
@@ -388,6 +393,12 @@ func New(cfg Config, register RegisterRoutes) *Server {
 	}
 	if cfg.NotionSyncProgress == nil {
 		cfg.NotionSyncProgress = issuesync.NewProgressTracker()
+	}
+	if cfg.RemindersSyncProgress == nil {
+		cfg.RemindersSyncProgress = issuesync.NewProgressTracker()
+	}
+	if cfg.RemindersSyncFetcher == nil {
+		cfg.RemindersSyncFetcher = reminderssync.NewClient()
 	}
 	if cfg.GitHubSyncProgress == nil {
 		cfg.GitHubSyncProgress = githubsync.NewProgressTracker()

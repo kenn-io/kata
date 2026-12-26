@@ -179,5 +179,29 @@ func checkIssueStatusObservation(t *testing.T, store db.Storage, backend Backend
 	afterHigh, err := store.MaxEventID(ctx)
 	require.NoError(t, err)
 	require.Equal(t, high, afterHigh)
+
+	// A provider-owned item can supersede the exact local change. A stale
+	// response may neither consume a newer intent nor change the issue.
+	_, closeEvent, _, err := store.CloseIssue(ctx, issue.ID, "done", "worker", "Local close", nil)
+	require.NoError(t, err)
+	params.SourceOnly = true
+	params.Status = "open"
+	params.ServicedEventUID = oldClose.UID
+	changed, events, err = writer.ObserveIssueStatus(ctx, params)
+	require.NoError(t, err)
+	require.False(t, changed)
+	require.Empty(t, events)
+	current, err = reader.IssueStatusMappingByID(ctx, guard, mapping.ID)
+	require.NoError(t, err)
+	require.Equal(t, closeEvent.UID, current.State.PendingEventUID)
+	require.Equal(t, checkpoint.State.Observed, current.State.Observed)
+	params.ServicedEventUID = closeEvent.UID
+	changed, events, err = writer.ObserveIssueStatus(ctx, params)
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.Len(t, events, 1)
+	current, err = reader.IssueStatusMappingByID(ctx, guard, mapping.ID)
+	require.NoError(t, err)
+	require.Empty(t, current.State.PendingEventUID)
 	return nil
 }

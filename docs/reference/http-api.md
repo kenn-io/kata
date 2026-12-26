@@ -1796,9 +1796,9 @@ discarding the reachable graph.
 
 ## Issue Sync Endpoints
 
-Issue sync endpoints are project-scoped and provider-qualified, configuring
-one-way external issue sync into a Kata project. The `github` and `notion`
-providers back the `kata sync github ...` and `kata sync notion ...` commands.
+Issue sync endpoints use the same project and provider as `kata sync <provider>`.
+Sync imports issues by default. Providers such as `apple-reminders` also
+support optional two-way status updates.
 Each project can have one external issue-sync binding per provider.
 
 The daemon handles all GitHub access itself. For the `github` provider, v1
@@ -1885,6 +1885,60 @@ HTTP `409` with error code `issue_sync_binding_changed`; read the current
 status before retrying your change. If Notion times out during enable, the
 route returns HTTP `504` with error code `notion_timeout`.
 
+Apple Reminders uses provider `apple-reminders` and the same lifecycle routes. It
+requires macOS 14 or newer and a cgo-enabled daemon (`CGO_ENABLED=1`) for
+direct EventKit access. The HTTP request carries no
+Apple credential or native-access setting.
+
+Optional `[apple_reminders_sync].allowed_list_ids` scopes access to opaque list IDs:
+omit the key (nil) for unrestricted access, use `[]` to deny every list, or
+provide a non-empty array to allow only those IDs. Only a local owner enabling
+sync can request macOS Reminders permission; background sync never prompts.
+
+Enable Reminders with an exact opaque list ID, or use an exact, case-sensitive
+`list_name` for initial discovery:
+
+```http
+POST /api/v1/projects/{project_id}/issue-sync/apple-reminders/enable
+Content-Type: application/json
+
+{
+  "config": {
+    "list_id": "LIST_ID",
+    "title_prefix": true,
+    "since": "2026-12-01"
+  },
+  "status_sync": "two-way",
+  "interval": "5m"
+}
+```
+
+Initial enable requires exactly one of `config.list_id` or
+`config.list_name`; `list_id` is preferred. When `allowed_list_ids` is
+non-empty, name discovery considers only those lists; nil permits all and `[]`
+permits none. It persists the resolved opaque ID, so a later re-enable cannot
+retarget the binding. Omit saved options on re-enable to keep them.
+`title_prefix` defaults to `true`; set it to `false` to keep the native title
+and add the source-managed `apple-reminders` label. `since` accepts a UTC date or a
+whole-second RFC3339 timestamp, and an empty string clears the cutoff. Top-level
+`status_sync` defaults to `one-way` and accepts `one-way` or `two-way`; the
+interval accepts `interval` or `interval_seconds`.
+
+The daemon reads EventKit on the same logged-in Mac that owns the binding; a
+Linux daemon, federation spoke, or remote hub cannot access it. One-way mode
+imports title, notes, dates, priority, and completion from a complete scan.
+Two-way mode sends only explicit close or reopen events for mapped,
+non-recurring reminders, checks list write permission, and reads the exact
+item back before acknowledging the write. Titles, notes, dates, and priority
+remain incoming-only. Apple owns recurrence. A new due date or fallback start
+date on a repeating item can reopen the same mapped issue. In two-way mode,
+the daemon reconciles local status edits to Apple's state for repeating items
+without writing to the series. Read-only lists in two-way mode, partial snapshots,
+missing items, and ambiguous results fail closed; no destructive
+fallback is taken, and provider errors appear in binding status where
+applicable. See [Apple Reminders sync](../operations/apple-reminders-sync.md) for
+allow-list setup and recovery.
+
 Disable sync:
 
 ```http
@@ -1896,8 +1950,8 @@ Content-Type: application/json
 
 Disabling stops polling while keeping the binding, cursor, status, and import
 mappings so re-enabling can resume against the same source identity. For Notion
-bindings, replace `github` with `notion` in the disable, status, and once
-paths.
+and Reminders bindings, replace `github` with `notion` or `apple-reminders`,
+respectively, in the disable, status, and once paths.
 
 Read status:
 

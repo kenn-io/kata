@@ -1,6 +1,7 @@
 package synccmd
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,12 +9,16 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/realdaemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/reminderssync"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -123,6 +128,100 @@ func TestIssuePublishCLIAbsentCapability(t *testing.T) {
 	_, _, err := realdaemon.RunCLIWithErr(t, env, dir, "sync", "notion", "publish", "abc4")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "upgrade")
+}
+
+func TestIssuePublishDaemonStartupRemindersSynthetic(t *testing.T) {
+	f := &startupRemindersFetcher{session: &startupRemindersSession{
+		list:    reminderssync.List{ID: "list-1", Name: "Work", CanWrite: true},
+		created: startupReminderFixture(),
+	}}
+	env := testenv.New(t, func(cfg *httpd.Config) {
+		cfg.RemindersSyncFetcher = f
+		cfg.RemindersSyncConfig.AllowedListIDs = []string{"list-1"}
+	})
+	dir := clitest.InitBoundWorkspace(t, env.URL, "https://daemon.example/spoke-project.git")
+	project, err := env.DB.ProjectByName(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	c := reminderssync.Config{ListID: "list-1", StatusSync: "one-way"}
+	raw, err := reminderssync.EncodeConfig(c)
+	require.NoError(t, err)
+	_, err = env.DB.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{
+		ProjectID: project.ID, Provider: "apple-reminders", SourceKey: c.SourceKey(), RemoteID: c.RemoteID(),
+		DisplayName: "Work", Config: raw, IntervalSeconds: 300,
+	})
+	require.NoError(t, err)
+	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Native issue", Body: "Body", Author: "worker"})
+	require.NoError(t, err)
+	out := realdaemon.RunCLI(t, env, dir, "sync", "apple-reminders", "publish", project.Name+"#"+issue.ShortID, "--json")
+	var result struct {
+		ExternalID string `json:"external_id"`
+		Result     string `json:"result"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &result))
+	require.Equal(t, "created", result.Result)
+	require.Equal(t, "reminder:rem-1", result.ExternalID)
+	require.Equal(t, 1, f.session.creates)
+}
+
+type startupRemindersFetcher struct{ session *startupRemindersSession }
+
+func (f *startupRemindersFetcher) ForRun(context.Context, reminderssync.Config) (reminderssync.Session, error) {
+	return f.session, nil
+}
+
+type startupRemindersSession struct {
+	list    reminderssync.List
+	created reminderssync.Reminder
+	creates int
+}
+
+func (s *startupRemindersSession) Lists(context.Context) ([]reminderssync.List, error) {
+	return []reminderssync.List{s.list}, nil
+}
+func (s *startupRemindersSession) List(context.Context, string) (reminderssync.List, error) {
+	return s.list, nil
+}
+func (s *startupRemindersSession) Snapshot(context.Context, string) (reminderssync.Snapshot, error) {
+	return reminderssync.Snapshot{List: s.list, Complete: true}, nil
+}
+func (s *startupRemindersSession) Reminder(context.Context, string, string) (reminderssync.Reminder, error) {
+	return s.created, nil
+}
+func (s *startupRemindersSession) SetCompleted(context.Context, string, string, bool, func() error) (reminderssync.Reminder, error) {
+	return s.created, nil
+}
+func (s *startupRemindersSession) Create(_ context.Context, listID string, draft reminderssync.ReminderDraft, admit func() error) (reminderssync.Reminder, error) {
+	if err := admit(); err != nil {
+		return reminderssync.Reminder{}, err
+	}
+	s.creates++
+	s.created.Title = draft.Title
+	s.created.Notes = draft.Notes
+	s.created.ListID = listID
+	return s.created, nil
+}
+
+func startupReminderFixture() reminderssync.Reminder {
+	updated := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	return reminderssync.Reminder{ID: "rem-1", ListID: "list-1", Title: "Native issue", UpdatedAt: &updated}
+}
+
+func TestIssuePublishRemindersCLIRecovery(t *testing.T) {
+	calls := 0
+	env, dir := publishCLIHTTP(t, true, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		require.True(t, strings.HasSuffix(r.URL.Path, "/issue-sync/apple-reminders/publish"), r.URL.Path)
+		var body map[string]any
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		require.Equal(t, "reminder:rem-1", body["adopt"])
+		require.NoError(t, json.NewEncoder(w).Encode(map[string]any{
+			"provider": "apple-reminders", "issue_uid": "example-uid", "issue_ref": "abc4",
+			"source_key": "apple-reminders:list-1", "external_id": "reminder:rem-1", "result": "recovered",
+		}))
+	})
+	out := realdaemon.RunCLI(t, env, dir, "sync", "apple-reminders", "publish", "abc4", "--adopt", "reminder:rem-1", "--json")
+	require.Contains(t, out, `"result":"recovered"`)
+	require.Equal(t, 1, calls)
 }
 func TestIssuePublishCLIStatusRecoveryIdentity(t *testing.T) {
 	for _, tc := range []struct{ provider, pendingProvider string }{

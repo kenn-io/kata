@@ -17,7 +17,7 @@ const (
 	PublicationTwentyRequiredField PublicationValidation = "publication_twenty_required_field"
 	// PublicationGitHubAdoptionInvalid means GitHub needs a repository issue number.
 	PublicationGitHubAdoptionInvalid PublicationValidation = "publication_github_adoption_invalid"
-	// PublicationContentInvalid means content requires valid UTF-8, no NULs, and bounded title and body.
+	// PublicationContentInvalid means content requires valid UTF-8, no NULs, and provider-specific title/body and serialized-request bounds.
 	PublicationContentInvalid PublicationValidation = "publication_content_invalid"
 	// PublicationDestinationUnavailable means the destination is unavailable or mismatched.
 	PublicationDestinationUnavailable PublicationValidation = "publication_destination_unavailable"
@@ -64,6 +64,8 @@ func publicationValidationDetails(code, provider string) (message, hint string, 
 	case PublicationContentInvalid:
 		message = "Publication content is invalid or exceeds its limits."
 		switch provider {
+		case "apple-reminders":
+			return message, "Use valid UTF-8 without NUL characters, a nonempty title, and a title and body of at most 1 MiB each, then publish again.", true
 		case "github":
 			return message, "Use valid UTF-8, a nonempty title of at most 256 characters, and a body of at most 65536 characters, then publish again.", true
 		case "linear":
@@ -75,8 +77,14 @@ func publicationValidationDetails(code, provider string) (message, hint string, 
 		}
 		return message, "Use valid UTF-8 without NUL characters, a nonempty title, and a title and body of at most 1 MiB each, then publish again.", true
 	case PublicationDestinationUnavailable:
+		if provider == "apple-reminders" {
+			return "The selected Reminders list is unavailable or does not match the binding.", "Restore Reminders access to the selected list or re-enable sync against its current opaque ID, then publish again.", true
+		}
 		return "The publication destination is unavailable or does not match the binding.", "Restore an active destination with creation enabled, or re-enable sync against the intended source, then publish again.", true
 	case PublicationWritePermissionRequired:
+		if provider == "apple-reminders" {
+			return "The selected Reminders list requires write permission.", "Grant the local Kata daemon Reminders access and write permission to the selected list, then publish again.", true
+		}
 		return "The publication destination requires write permission.", "Grant the daemon credential create/write access to the selected project, then publish again.", true
 	case PublicationOpenTargetRequired:
 		if provider == "notion" {

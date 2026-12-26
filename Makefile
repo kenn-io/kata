@@ -40,7 +40,7 @@ install: web-embed
 homebrew: DISTRIBUTION := homebrew
 homebrew: web-embed
 	@set -e; trap 'cd web && bun run scripts/embed-assets.ts --restore-stub' EXIT; \
-		CGO_ENABLED=1 go build -ldflags="$(LDFLAGS)" -o "$(BINDIR)/kata" ./cmd/kata
+		CGO_ENABLED=1 go build -tags=kata_purego_vector -ldflags="$(LDFLAGS)" -o "$(BINDIR)/kata" ./cmd/kata
 
 test:
 	env -u KATA_AUTH_TOKEN -u KATA_TRUST_PRIVATE_NETWORK go test $(GOFLAGS_TEST) ./...

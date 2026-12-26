@@ -598,6 +598,16 @@
       "permanent": true
     },
     {
+      "source": "/operations/apple-reminders-sync/",
+      "destination": "/docs/operations/apple-reminders-sync/",
+      "permanent": true
+    },
+    {
+      "source": "/operations/apple-reminders-sync.md",
+      "destination": "/docs/operations/apple-reminders-sync.md",
+      "permanent": true
+    },
+    {
       "source": "/guide/project-relays/",
       "destination": "/docs/guide/project-relays/",
       "permanent": true

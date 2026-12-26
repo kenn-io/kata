@@ -67,6 +67,14 @@ Other package managers can set their own value with
 `make build DISTRIBUTION=example-pkg`. The default empty `DISTRIBUTION` keeps
 `kata update` enabled.
 
+## Apple Reminders support
+
+On macOS 14 or newer, build the daemon with `CGO_ENABLED=1` for direct EventKit
+access. The `make homebrew` target also sets `-tags=kata_purego_vector` to keep
+vector search on the pure-Go SQLite driver. Packages built with `CGO_ENABLED=0`
+cannot sync Reminders. See the [Apple Reminders sync guide](../operations/apple-reminders-sync.md)
+for permission and recovery instructions.
+
 ## Distribution values
 
 Kata recognizes these package-owner values:

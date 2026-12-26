@@ -1,4 +1,4 @@
-//go:build windows || !cgo
+//go:build windows || !cgo || kata_purego_vector
 
 package vector
 
@@ -11,11 +11,8 @@ import (
 
 func sidecarDiskFull(error) bool { return false }
 
-// sidecarDriver selects the database/sql driver the vector sidecar opens
-// with. The cgo sqlite-vec bindings do not build on Windows, so Windows and
-// no-cgo builds use modernc's "sqlite" driver with the pure-Go
-// modernc.org/sqlite/vec extension, which registers itself at package init.
-// driver_cgo.go substitutes mattn/go-sqlite3 on cgo Unix builds.
+// Windows, no-cgo and kata_purego_vector builds use modernc's pure-Go
+// SQLite driver. Its vector extension registers itself at package init.
 const sidecarDriver = "sqlite"
 
 // registerSidecarExtension is a no-op here: importing modernc.org/sqlite/vec

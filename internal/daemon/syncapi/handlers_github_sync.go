@@ -223,6 +223,8 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg httpd.Config) {
 				tracker = cfg.TickTickSyncProgress
 			case issueSyncProviderGitLab:
 				tracker = cfg.GitLabSyncProgress
+			case issueSyncProviderReminders:
+				tracker = cfg.RemindersSyncProgress
 			}
 			if progress := tracker.Snapshot(binding.ID, *status.SyncStartedAt); progress != nil {
 				body.Status.Progress = &api.IssueSyncProgressOut{Phase: progress.Phase, Completed: progress.Completed, Total: progress.Total, StartedAt: progress.StartedAt, UpdatedAt: progress.UpdatedAt}
@@ -275,6 +277,8 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg httpd.Config) {
 			runner = tickTickSyncRunner(cfg)
 		case issueSyncProviderGitLab:
 			runner = gitlabSyncRunner(cfg)
+		case issueSyncProviderReminders:
+			runner = remindersSyncRunner(cfg)
 		default:
 			runner = githubSyncRunner(cfg)
 		}
@@ -282,6 +286,11 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg httpd.Config) {
 		// The scheduler may have skipped this binding while the manual run held it.
 		wakeIssueSync(cfg, provider)
 		if err != nil && !issuesync.IsBlockedStatusWarning(err) {
+			if provider == issueSyncProviderReminders {
+				if statusErr := remindersSyncForbidden(err); statusErr != nil {
+					return nil, api.NewError(http.StatusForbidden, "forbidden", statusErr.Error(), "", nil)
+				}
+			}
 			return nil, issueSyncRunError(err)
 		}
 		summary := issueSyncStatusOut(result.Status, result.Binding.Provider, result.Binding.Enabled)
@@ -299,6 +308,25 @@ func registerIssueSyncHandlers(humaAPI huma.API, cfg httpd.Config) {
 			Import:        result.Import,
 		}}, nil
 	})
+}
+
+// remindersSyncForbidden reserves HTTP 403 for explicit permission or daemon
+// allowlist denials. Transport, malformed-response, timeout, and partial-read
+// failures remain provider failures so operators do not mistake them for auth.
+func remindersSyncForbidden(err error) *issuesync.StatusError {
+	statusErr := remindersSyncStatusError(err)
+	if statusErr == nil || !statusErr.Blocked || statusErr.Ambiguous || statusErr.HTTPStatus != http.StatusForbidden {
+		return nil
+	}
+	return statusErr
+}
+
+func remindersSyncStatusError(err error) *issuesync.StatusError {
+	statusErr, ok := errors.AsType[*issuesync.StatusError](err)
+	if !ok {
+		return nil
+	}
+	return statusErr
 }
 
 // retryGitHubImport wakes the scheduler, which may have skipped the binding while the retry held it.
@@ -342,6 +370,8 @@ func wakeIssueSync(cfg httpd.Config, provider string) {
 		wake = cfg.TickTickSyncWake
 	case issueSyncProviderGitLab:
 		wake = cfg.GitLabSyncWake
+	case issueSyncProviderReminders:
+		wake = cfg.RemindersSyncWake
 	}
 	if wake != nil {
 		wake()
@@ -353,7 +383,7 @@ func validateIssueSyncProvider(provider string) (string, error) {
 	if provider == "" {
 		return "", api.NewError(http.StatusBadRequest, "validation", "issue sync provider is required", "", nil)
 	}
-	if provider != issueSyncProviderGitHub && provider != issueSyncProviderNotion && provider != issueSyncProviderPlane && provider != issueSyncProviderLinear && provider != issueSyncProviderTwenty && provider != issueSyncProviderTodoist && provider != issueSyncProviderTickTick && provider != issueSyncProviderGitLab {
+	if provider != issueSyncProviderGitHub && provider != issueSyncProviderNotion && provider != issueSyncProviderPlane && provider != issueSyncProviderLinear && provider != issueSyncProviderTwenty && provider != issueSyncProviderTodoist && provider != issueSyncProviderTickTick && provider != issueSyncProviderGitLab && provider != issueSyncProviderReminders {
 		return "", api.NewError(http.StatusBadRequest, "validation", fmt.Sprintf("issue sync provider %q is not supported", provider), "", nil)
 	}
 	return provider, nil
@@ -381,6 +411,8 @@ func issueSyncEnableParams(ctx context.Context, cfg httpd.Config, provider strin
 		return tickTickSyncEnableParams(ctx, cfg, in, existing, existingErr)
 	case issueSyncProviderGitLab:
 		return gitlabSyncEnableParams(ctx, cfg, in, existing, existingErr)
+	case issueSyncProviderReminders:
+		return remindersSyncEnableParams(ctx, cfg, in, existing, existingErr)
 	default:
 		return db.UpsertIssueSyncBindingParams{}, api.NewError(http.StatusBadRequest, "validation", fmt.Sprintf("issue sync provider %q is not supported", provider), "", nil)
 	}
@@ -602,6 +634,8 @@ func issueSyncStorageError(err error, provider string) error {
 			name = "TickTick"
 		case issueSyncProviderGitLab:
 			name = "GitLab"
+		case issueSyncProviderReminders:
+			name = "Reminders"
 		}
 		return api.NewError(http.StatusConflict, "issue_sync_federation_conflict",
 			fmt.Sprintf("project is a federation spoke; enable %s sync on the hub project so federation can replicate %s issues to spokes", name, name), "", nil)

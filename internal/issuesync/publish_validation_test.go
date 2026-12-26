@@ -34,3 +34,22 @@ func TestPublishValidationServiceError(t *testing.T) {
 		})
 	}
 }
+
+func TestRemindersPublicationValidationGuidance(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		code PublicationValidation
+		want string
+	}{
+		{"content", PublicationContentInvalid, "1 MiB"},
+		{"destination", PublicationDestinationUnavailable, "opaque ID"},
+		{"permission", PublicationWritePermissionRequired, "local Kata daemon"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			message, hint, ok := publicationValidationDetails(string(tc.code), "apple-reminders")
+			require.True(t, ok)
+			require.NotEmpty(t, message)
+			require.Contains(t, hint, tc.want)
+		})
+	}
+}

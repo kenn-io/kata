@@ -49,6 +49,9 @@ Kata does both in `internal/vector/driver_*.go`, and there is nothing to
 configure. Keep the mattn dependency: the cgo sqlite-vec binding links against
 its C SQLite, even though release builds don't use it.
 
+Apple Reminders requires macOS 14 or newer and cgo for EventKit. Run
+`make homebrew` to build with EventKit and the pure-Go SQLite driver.
+
 ### Shared build cache and debugging
 
 `make` targets build and test Go code with `-trimpath`. Compiled code then

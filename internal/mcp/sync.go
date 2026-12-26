@@ -77,7 +77,7 @@ func (h toolHandlers) syncStatus(ctx context.Context, _ *sdkmcp.CallToolRequest,
 	return successResult(), syncStatusOutput(project, response), nil
 }
 
-func (h toolHandlers) syncUpdate(ctx context.Context, _ *sdkmcp.CallToolRequest, input SyncUpdateInput) (*sdkmcp.CallToolResult, SyncStatusOutput, error) {
+func (h toolHandlers) syncUpdate(ctx context.Context, req *sdkmcp.CallToolRequest, input SyncUpdateInput) (*sdkmcp.CallToolResult, SyncStatusOutput, error) {
 	project, provider, err := h.syncTarget(ctx, input.Project, input.Provider)
 	if err != nil {
 		return nil, SyncStatusOutput{}, err
@@ -91,6 +91,11 @@ func (h toolHandlers) syncUpdate(ctx context.Context, _ *sdkmcp.CallToolRequest,
 		// operator-configured binding.
 		if h.options.Scope.Mode() != ScopeAll {
 			return nil, SyncStatusOutput{}, errors.New("enabling issue synchronization requires the --all daemon-wide scope; scoped MCP can only disable or run the operator-configured binding")
+		}
+		// HTTP MCP forwards through a local client, so the daemon cannot
+		// tell that the caller selecting a native list came over HTTP.
+		if strings.EqualFold(provider, "apple-reminders") && req != nil && req.Extra != nil && req.Extra.Header != nil {
+			return nil, SyncStatusOutput{}, errors.New("enable Apple Reminders locally with kata sync apple-reminders enable")
 		}
 		response, err = h.options.Client.EnableIssueSync(ctx, &generated.EnableIssueSyncRequestOptions{PathParams: &generated.EnableIssueSyncPath{ProjectID: project.ID, Provider: provider}, Body: &generated.EnableIssueSyncBody{Config: input.Config, Interval: optionalString(input.Interval), IntervalSeconds: input.IntervalSeconds}})
 	case "disable":
