@@ -674,21 +674,29 @@ func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 	}
 	labels := uiFilterValues(query.Labels, query.Label)
 	if len(labels) > 0 {
+		lowerLabels := make([]string, len(labels))
+		for i, label := range labels {
+			lowerLabels[i] = strings.ToLower(label)
+		}
 		statement += ` AND EXISTS (SELECT 1 FROM issue_labels il WHERE il.issue_id = i.id AND il.label IN (` +
-			uiPostgresArgs(&args, labels) + `))`
+			uiPostgresArgs(&args, lowerLabels) + `))`
 	}
 	if words := db.FoldSearchWords(query.Text); len(words) > 0 {
-		args = append(args, words)
+		args = append(args, words, textmatch.Fold(query.Text))
 		predicate := fmt.Sprintf(`NOT EXISTS (
 			SELECT 1 FROM unnest($%d::text[]) AS word
 			WHERE strpos(s.title_fold, word) = 0
 				AND strpos(s.body_fold, word) = 0
 				AND strpos(LOWER(i.short_id), word) = 0
+				AND NOT (strpos(word, '#' || LOWER(i.short_id)) > 0
+					AND strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), word) > 0)
+				AND NOT (strpos($%d, kata_fold(p.name) || '#' || LOWER(i.short_id)) > 0
+					AND strpos(' ' || kata_fold(p.name) || ' ', ' ' || word || ' ') > 0)
 				AND NOT EXISTS (
 					SELECT 1 FROM comments c
 					WHERE c.issue_id = i.id AND strpos(c.body_fold, word) > 0
 				)
-		)`, len(args))
+		)`, len(args)-1, len(args))
 		if len(query.TextMatchIDs) > 0 {
 			args = append(args, query.TextMatchIDs)
 			predicate += fmt.Sprintf(` OR i.id = ANY($%d::bigint[])`, len(args))
