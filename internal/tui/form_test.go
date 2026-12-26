@@ -980,3 +980,11 @@ func TestForm_LongTextIsNeverSavedShortened(t *testing.T) {
 		require.Equal(t, []string{"body draft\n" + strings.TrimPrefix(full, "a\n")}, save(t, m))
 	})
 }
+
+// The form keeps one row for an error, and the key hints stand below it.
+func TestFormStatusStaysOnOneLine(t *testing.T) {
+	m := formFixture()
+	m.input.err = "cannot close: open children\n  - one\n  - two"
+	require.NotContains(t, renderFormStatus(m.input), "\n")
+	require.Contains(t, renderFormStatus(m.input), "open children - one - two")
+}

@@ -273,7 +273,7 @@ func (lm listModel) droppingIssues(anchor string, gone []string) listModel {
 func renderDeleteForm(s inputState, innerW int) string {
 	parts := []string{
 		titleStyle.Render(strings.Join(termtext.Wrap(sanitizeForLine(s.title), innerW-2), "\n")),
-		subtleStyle.Render(truncate(sanitizeForLine(s.del.issueTitle), innerW-2)),
+		subtleStyle.Render(truncate(sanitizeProseLine(s.del.issueTitle), innerW-2)),
 		renderNewIssueField(s, 0, innerW),
 	}
 	if status := renderFormStatus(s); status != "" {

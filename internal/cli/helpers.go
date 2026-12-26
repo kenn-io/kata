@@ -11,10 +11,13 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	gitcmd "go.kenn.io/kit/git/cmd"
+
+	"go.kenn.io/kata/internal/textsafe"
 )
 
 // Exit codes per spec §4.7.
@@ -200,6 +203,28 @@ func EmitJSON(w io.Writer, v any) error {
 		buf.Write(payload[1 : len(payload)-1])
 	}
 	buf.WriteString("}\n")
-	_, err = w.Write(buf.Bytes())
+	_, err = io.WriteString(w, JSONForDisplay(w, CurrentOutputMode(), buf.String()))
 	return err
+}
+
+// JSONForDisplay returns the JSON text to write to w. JSON escapes ESC but not
+// the C1 controls or invisible characters, so when a command prints JSON to a
+// terminal without --json, those are written as \u escapes. They occur only
+// inside JSON strings, so every parser still reads the exact text. Output for
+// --json, a pipe or a file is unchanged.
+func JSONForDisplay(w io.Writer, mode OutputMode, text string) string {
+	if _, terminal := OutputTerminal(w); !terminal || mode == OutputJSON {
+		return text
+	}
+	var b strings.Builder
+	for _, r := range text {
+		if !textsafe.IsUnsafeTerminalRune(r) {
+			b.WriteRune(r)
+			continue
+		}
+		for _, unit := range utf16.AppendRune(nil, r) {
+			fmt.Fprintf(&b, `\u%04x`, unit)
+		}
+	}
+	return b.String()
 }

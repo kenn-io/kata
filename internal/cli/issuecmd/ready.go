@@ -69,7 +69,7 @@ For stages with human approval, see docs/workflows/gated-workflows.md.`,
 							cli.AgentRowField("issue", i.ProjectName+"#"+i.ShortID),
 							cli.AgentRowIntField("priority", i.Priority),
 							cli.AgentOptionalRowField("owner", i.Owner),
-							cli.AgentRowField("title", i.Title),
+							cli.AgentRowField("title", i.Title).Text(),
 							// Appended last: agent field order is a
 							// stability contract; new fields go at the end.
 							cli.AgentRowListField("labels", i.Labels),
@@ -119,7 +119,7 @@ For stages with human approval, see docs/workflows/gated-workflows.md.`,
 						cli.AgentRowField("issue", i.ShortID),
 						cli.AgentRowIntField("priority", i.Priority),
 						cli.AgentOptionalRowField("owner", i.Owner),
-						cli.AgentRowField("title", i.Title),
+						cli.AgentRowField("title", i.Title).Text(),
 						// Appended last: agent field order is a
 						// stability contract; new fields go at the end.
 						cli.AgentRowListField("labels", i.Labels),

@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -440,7 +441,7 @@ func printLeaseMutation(cmd *cobra.Command, bs []byte, action, ref, actor string
 	if action == "force_release" {
 		holder := holderFromClaimMutation(b)
 		if holder != "" {
-			_, err := fmt.Fprintf(cmd.OutOrStdout(), "force-released lease on %s from %s\n", ref, holder)
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "force-released lease on %s from %s\n", ref, textsafe.Line(holder))
 			return err
 		}
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "force-released lease on %s\n", ref)
@@ -451,14 +452,14 @@ func printLeaseMutation(cmd *cobra.Command, bs []byte, action, ref, actor string
 		holder = actor
 	}
 	if b.Pending {
-		_, err := fmt.Fprintf(cmd.OutOrStdout(), "lease pending for %s as %s\n", ref, holder)
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "lease pending for %s as %s\n", ref, textsafe.Line(holder))
 		return err
 	}
 	if action == "renew" {
-		_, err = fmt.Fprintf(cmd.OutOrStdout(), "renewed lease on %s as %s\n", ref, holder)
+		_, err = fmt.Fprintf(cmd.OutOrStdout(), "renewed lease on %s as %s\n", ref, textsafe.Line(holder))
 		return err
 	}
-	_, err = fmt.Fprintf(cmd.OutOrStdout(), "acquired lease on %s as %s\n", ref, holder)
+	_, err = fmt.Fprintf(cmd.OutOrStdout(), "acquired lease on %s as %s\n", ref, textsafe.Line(holder))
 	return err
 }
 
@@ -542,10 +543,10 @@ func printClaimSteal(cmd *cobra.Command, ref string, releasedBS, claimedBS []byt
 		return cli.WriteAgentField(cmd.OutOrStdout(), "Holder", cli.AgentValue(newHolder))
 	}
 	if releasedHolder != "" {
-		_, err := fmt.Fprintf(cmd.OutOrStdout(), "stole lease on %s from %s as %s\n", ref, releasedHolder, newHolder)
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "stole lease on %s from %s as %s\n", ref, textsafe.Line(releasedHolder), textsafe.Line(newHolder))
 		return err
 	}
-	_, err := fmt.Fprintf(cmd.OutOrStdout(), "stole lease on %s as %s\n", ref, newHolder)
+	_, err := fmt.Fprintf(cmd.OutOrStdout(), "stole lease on %s as %s\n", ref, textsafe.Line(newHolder))
 	return err
 }
 

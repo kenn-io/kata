@@ -55,6 +55,16 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `kata close` names each issue left with no open blocker while the replacement
   is still open, so you can decide whether the issue should wait for the
   replacement.
+- Read other writers' names and errors safely. `kata events`,
+  `kata audit closes`, `kata labels`, assignment, claim and lease results, and
+  error messages no longer pass terminal escape sequences through, which could
+  change your window title or clear the screen. `--json` output is unchanged.
+- Write long descriptions and comments in the TUI. Its text areas now
+  take up to 10,000 lines instead of refusing new ones past 99.
+- Read Persian and Indic words and joined emoji such as 👨‍💻 as written in
+  titles and in plain or `--agent` output. Descriptions and comments that Kata
+  formats as Markdown on a terminal still lose the joining characters. See
+  [Agent output](reference/agent-output.md).
 - Keep using the same daemon when you open a Git repository's folder through a
   link from outside that repository. If `~/api` links to `~/work/repo/sub`,
   commands run in `~/api` now follow the `.kata.local.toml` in `sub` or a folder

@@ -386,7 +386,7 @@ func (m Model) handleMovePreview(msg movePreviewMsg) Model {
 		if name := s.projectNames[issue.ProjectID]; name != "" {
 			ref = name + ref
 		}
-		preview.descendants = append(preview.descendants, sanitizeForLine(ref+" "+issue.Title))
+		preview.descendants = append(preview.descendants, sanitizeForLine(ref)+" "+sanitizeProseLine(issue.Title))
 	}
 	s.preview = preview
 	m.move = s

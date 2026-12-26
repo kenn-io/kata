@@ -157,7 +157,7 @@ func renderAttachmentSelector(s inputState, idx, innerW int) string {
 	if i := f.radio.index; i > 0 && i <= len(s.attachments) {
 		a := s.attachments[i-1]
 		tail := fmt.Sprintf(" · %d bytes (%d of %d)", a.Ref.Size, i, len(s.attachments))
-		row = runewidth.Truncate(a.Ref.Name, max(rowW-runewidth.StringWidth(tail), 1), "…") + tail
+		row = runewidth.Truncate(sanitizeForLine(a.Ref.Name), max(rowW-runewidth.StringWidth(tail), 1), "…") + tail
 	}
 	return label + "\n" + runewidth.Truncate(row, rowW, "…")
 }
@@ -372,7 +372,7 @@ func renderFormFooterHint(s inputState, innerW int, hint string) string {
 
 // renderFormStatus surfaces in-form errors (editor cancel / error,
 // empty-comment block on commit), or why the focused text can't be edited
-// here. Empty when no status to show.
+// here. Empty when no status to show. The form reserves one row for it.
 func renderFormStatus(s inputState) string {
 	if s.err == "" {
 		if f := s.activeField(); f != nil && f.long != "" {
@@ -380,7 +380,7 @@ func renderFormStatus(s inputState) string {
 		}
 		return ""
 	}
-	return errorStyle.Render(s.err)
+	return errorStyle.Render(sanitizeProseLine(strings.Join(strings.Fields(s.err), " ")))
 }
 
 // renderTinyFormFallback is the degraded render for terminals smaller

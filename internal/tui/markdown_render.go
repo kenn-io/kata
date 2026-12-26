@@ -11,7 +11,7 @@ func renderMarkdownLines(markdown string, width int) []string {
 		CodeBlockBackground: markdownCodeBlockBackground(),
 	})
 	if err != nil {
-		return wrapBody(sanitizeForDisplay(markdown), width)
+		return wrapBody(sanitizeProse(markdown), width)
 	}
 	if activeColorMode == colorNone {
 		for i := range lines {

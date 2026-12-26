@@ -1050,6 +1050,9 @@ func newFormTextarea(id fieldID, current string) inputField {
 	ta.Focus()
 	ta.ShowLineNumbers = false
 	ta.Prompt = ""
+	// The default refuses new lines past 99. Bubbles cuts text it loads at
+	// 10,000 lines, so allowing more here would lose lines on the next edit.
+	ta.MaxHeight = 10_000
 	f := inputField{id: id, kind: fieldMultiLine, area: ta}
 	f.setValue(current)
 	return f

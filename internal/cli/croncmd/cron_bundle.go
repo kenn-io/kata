@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"io"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/atomicfile"
@@ -79,7 +80,8 @@ definitions remain exportable.
 		if output != "-" {
 			return atomicfile.WriteFile(output, raw, atomicfile.WithPrivate())
 		}
-		_, err = cmd.OutOrStdout().Write(raw)
+		w := cmd.OutOrStdout()
+		_, err = io.WriteString(w, cli.JSONForDisplay(w, cli.CurrentOutputMode(), string(raw)))
 		return err
 	}
 	return cmd

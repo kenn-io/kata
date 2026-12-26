@@ -292,7 +292,7 @@ func printMove(cmd *cobra.Command, bs []byte, sourceProject, oldShortID, targetP
 		}
 		for _, issue := range descendants {
 			if err := cli.WriteAgentKVRow(cmd.OutOrStdout(), cli.AgentRowField("descendant_uid", issue.UID),
-				cli.AgentRowField("to", moveQualifiedID(targetProject, issue.ShortID)), cli.AgentRowField("title", issue.Title)); err != nil {
+				cli.AgentRowField("to", moveQualifiedID(targetProject, issue.ShortID)), cli.AgentRowField("title", issue.Title).Text()); err != nil {
 				return err
 			}
 		}
@@ -307,7 +307,7 @@ func printMove(cmd *cobra.Command, bs []byte, sourceProject, oldShortID, targetP
 	}
 	for _, issue := range descendants {
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  %s %s %s\n", textsafe.Line(moveQualifiedID(targetProject, issue.ShortID)),
-			textsafe.Line(issue.UID), textsafe.Line(issue.Title)); err != nil {
+			textsafe.Line(issue.UID), textsafe.ProseLine(issue.Title)); err != nil {
 			return err
 		}
 	}
@@ -341,7 +341,7 @@ func printMovePreview(cmd *cobra.Command, sourceProject, oldShortID, targetProje
 			return err
 		}
 		for index, issue := range issues {
-			if err := cli.WriteAgentKVRow(cmd.OutOrStdout(), cli.AgentRowField("uid", issue.UID), cli.AgentRowField("ref", refs[index]), cli.AgentRowField("short_id", issue.ShortID), cli.AgentRowField("project_uid", issue.ProjectUID), cli.AgentRowField("title", issue.Title)); err != nil {
+			if err := cli.WriteAgentKVRow(cmd.OutOrStdout(), cli.AgentRowField("uid", issue.UID), cli.AgentRowField("ref", refs[index]), cli.AgentRowField("short_id", issue.ShortID), cli.AgentRowField("project_uid", issue.ProjectUID), cli.AgentRowField("title", issue.Title).Text()); err != nil {
 				return err
 			}
 		}
@@ -354,7 +354,7 @@ func printMovePreview(cmd *cobra.Command, sourceProject, oldShortID, targetProje
 		return err
 	}
 	for index, issue := range issues {
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  %s %s\n", textsafe.Line(refs[index]), textsafe.Line(issue.Title)); err != nil {
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "  %s %s\n", textsafe.Line(refs[index]), textsafe.ProseLine(issue.Title)); err != nil {
 			return err
 		}
 	}

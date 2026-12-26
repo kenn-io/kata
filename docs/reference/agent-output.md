@@ -1,7 +1,7 @@
 ---
 title: Agent output format
 description: Reference Kata's compact, stable agent output format and its command-specific response contracts.
-last_edited: 2026-12-22
+last_edited: 2026-12-24
 ---
 
 # Agent output format
@@ -64,6 +64,11 @@ structure:
   someone could legitimately choose those exact strings as an owner name.
 - Values containing whitespace, quotes, or control characters use double quotes
   with Go/JSON-style escaping. Simple tokens stay unquoted.
+- Terminal escape sequences, control characters, and invisible or
+  direction-changing characters are removed. Titles, bodies, and messages keep
+  U+200C and U+200D where they change how the text reads: in Persian and other
+  Arabic-script words, next to an Indic virama, and inside joined emoji. Names
+  and refs never keep them. Use `--json` for the exact text.
 
 ### Version
 
