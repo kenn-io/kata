@@ -78,13 +78,15 @@ func buildImportBatch(sourceKey string, c Config, pages []PageContent, liveStatu
 		item := db.ImportItem{
 			ExternalID: "page:" + pageID,
 			Title:      title,
-			Body:       content.Markdown + "\n---\nImported from Notion: " + page.URL,
+			Body:       strings.TrimRight(separateBlocks(content.Markdown), "\n") + "\n\n---\nImported from Notion: " + page.URL,
 			Author:     "notion-unknown",
 			Status:     "open",
 			CreatedAt:  page.CreatedAt.UTC().Truncate(time.Millisecond),
 			UpdatedAt:  page.UpdatedAt.UTC().Truncate(time.Millisecond),
 		}
-		item.SourceTitle, item.SourceBody = &content.Title, &content.Markdown
+		// Keep the text as Notion returned it: comparing the separated blocks
+		// would make every page imported before look edited.
+		item.SourceTitle, item.SourceBody, item.SameSourceBody = &content.Title, &content.Markdown, sameMarkdown
 		if c.UseTitlePrefix() {
 			item.Title = "[Notion] " + title
 		} else {

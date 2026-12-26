@@ -701,3 +701,65 @@ func TestNotionMetadataRefreshIgnoresPrivateScanProgress(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, b.UpdatedAt, prepared.Binding.UpdatedAt, "scan progress alone must not refresh provider metadata")
 }
+
+// Contract: a field changed only in Kata keeps its value. Notion signs file
+// addresses again on each read, which is not an upstream edit.
+func TestNotionKeepsLocalBodyWhenFileAddressesChange(t *testing.T) {
+	const file = "https://files.example/space/image_(1).png"
+	body := func(address string) string { return "Steps\n![Screenshot](" + address + ")\nExpected result" }
+	signed := func(n int) string {
+		return fmt.Sprintf("%s?X-Amz-Date=2026010%dT000000Z&X-Amz-Signature=%d&x-id=GetObject", file, n, n)
+	}
+	for name, tc := range map[string]struct {
+		markdown string
+		keeps    bool
+	}{
+		"signed again":              {body(signed(2)), true},
+		"text changed":              {body(signed(2)) + " changed", false},
+		"file replaced":             {strings.ReplaceAll(body(signed(2)), "image_(1)", "image_(2)"), false},
+		"unsigned address replaced": {body(file + "?version=2"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := adapterStore(t)
+			b := adapterBinding(t, s, configFixture(t))
+			p := pageFixture()
+			p.Markdown = body(signed(1))
+			f := newAdapterSession(p)
+			at := p.Page.UpdatedAt.Add(time.Hour)
+			r := adapterRunner(s, f, &at)
+			_, err := r.RunOnce(t.Context(), b.ID)
+			require.NoError(t, err)
+			// Projects imported by any version hold Notion's own text, so a
+			// different format here would replace their local edits.
+			mapping, err := s.ImportMappingBySource(t.Context(), b.ProjectID, b.SourceKey, "issue", "page:"+p.Page.ID)
+			require.NoError(t, err)
+			require.Equal(t, p.Markdown, *mapping.SourceSnapshot.Body)
+			i := importedIssue(t, s, b, p.Page.ID)
+			local := i.Body + "\n\nReproduced on build 41"
+			_, err = s.EditIssueAtomic(t.Context(), db.EditIssueAtomicParams{IssueID: i.ID, Actor: "editor", Body: &local})
+			require.NoError(t, err)
+
+			// The overlap reads the page again before anyone edits it.
+			p.Markdown = tc.markdown
+			f.content[p.Page.ID] = p
+			replay, err := r.RunOnce(t.Context(), b.ID)
+			require.NoError(t, err)
+			if tc.keeps {
+				require.Equal(t, 1, replay.Import.Unchanged)
+			}
+			p.Page.UpdatedAt = p.Page.UpdatedAt.Add(time.Hour)
+			p.OwnerID = new(testUserID)
+			p.Markdown = strings.ReplaceAll(tc.markdown, signed(2), signed(3))
+			f.pages, f.content[p.Page.ID] = []Page{p.Page}, p
+			_, err = r.RunOnce(t.Context(), b.ID)
+			require.NoError(t, err)
+			i = importedIssue(t, s, b, p.Page.ID)
+			require.Equal(t, "notion:"+testUserID, *i.Owner)
+			if tc.keeps {
+				require.Equal(t, local, i.Body)
+			} else {
+				require.NotContains(t, i.Body, "Reproduced on build 41")
+			}
+		})
+	}
+}
