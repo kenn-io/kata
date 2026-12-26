@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/textarea"
@@ -411,9 +412,9 @@ func (f *inputField) blur() {
 // preSplitDetailCaptured distinguishes an intentionally captured nil detail
 // from a search that has not entered split layout yet.
 //
-// initialFieldValues is the normalized at-open baseline for new-issue forms,
-// including the prefilled Parent value in the new-child flow. It lets Esc
-// distinguish user edits from constructor-provided state. target / err /
+// initialFieldValues is the normalized at-open baseline for new-issue, body
+// and close forms, including the prefilled Parent value in the new-child flow.
+// It lets Esc distinguish user edits from constructor-provided state. target / err /
 // saving / formGen are populated for centered-form and panel-prompt kinds.
 // target carries the issue context so a stale
 // editor return / label-suggestion fetch cannot land on the wrong
@@ -435,6 +436,8 @@ type inputState struct {
 	active                 int
 	err                    string
 	saving                 bool
+	held                   []tea.Msg // keys and pastes that wait for this save; see holdInput
+	failedMidTyping        bool      // the save failed with keys held; see ignoreMidTyping
 	initialFieldValues     []string
 	preFilter              tuiclient.ListFilter
 	preRanked              rankedSearch
@@ -531,28 +534,29 @@ func (s *inputState) hasCommentDraft() bool {
 	return f != nil && strings.TrimSpace(f.value()) != ""
 }
 
-func normalizedFieldValues(fields []inputField) []string {
+// normalizedFieldValues trims the values, except a description: a change of its
+// indentation changes what it shows.
+func normalizedFieldValues(kind inputKind, fields []inputField) []string {
 	values := make([]string, len(fields))
 	for i := range fields {
-		values[i] = strings.TrimSpace(fields[i].value())
+		values[i] = fields[i].value()
+		if kind != inputBodyEditForm {
+			values[i] = strings.TrimSpace(values[i])
+		}
 	}
 	return values
 }
 
 func (s *inputState) hasNewIssueDraft() bool {
-	if s == nil || s.kind != inputNewIssueForm {
-		return false
-	}
-	if len(s.fields) != len(s.initialFieldValues) {
-		return true
-	}
-	current := normalizedFieldValues(s.fields)
-	for i := range current {
-		if current[i] != s.initialFieldValues[i] {
-			return true
-		}
-	}
-	return false
+	return s != nil && s.kind == inputNewIssueForm && s.fieldsChanged()
+}
+
+func (s *inputState) hasBodyOrCloseDraft() bool {
+	return s != nil && (s.kind == inputBodyEditForm || s.kind == inputCloseForm) && s.fieldsChanged()
+}
+
+func (s *inputState) fieldsChanged() bool {
+	return !slices.Equal(normalizedFieldValues(s.kind, s.fields), s.initialFieldValues)
 }
 
 // Update routes a key into the active field and reports the action
@@ -980,12 +984,14 @@ const (
 // (ctrl+s remains compatible);
 // ctrl+e suspends to $EDITOR.
 func newBodyEditForm(target formTarget, current string) inputState {
-	return inputState{
+	s := inputState{
 		kind:   inputBodyEditForm,
 		title:  fmt.Sprintf("edit body of #%s", target.issueShortID),
 		fields: []inputField{newFormTextarea(fieldBody, current)},
 		target: target,
 	}
+	s.initialFieldValues = normalizedFieldValues(s.kind, s.fields)
+	return s
 }
 
 // newCommentForm is the centered multi-line comment editor opened
@@ -1027,7 +1033,7 @@ func newCloseForm(target formTarget, attachments []tuiclient.CloseAttachment) in
 	}
 	evidenceValue := textinput.New()
 	evidenceValue.Prompt = ""
-	return inputState{
+	s := inputState{
 		kind:  inputCloseForm,
 		title: fmt.Sprintf("complete #%s", target.issueShortID),
 		fields: []inputField{
@@ -1039,6 +1045,8 @@ func newCloseForm(target formTarget, attachments []tuiclient.CloseAttachment) in
 		target:      target,
 		attachments: attachments,
 	}.syncCloseAttachmentField()
+	s.initialFieldValues = normalizedFieldValues(s.kind, s.fields)
+	return s
 }
 
 // newFormTextarea builds the bubbles textarea backing a centered
@@ -1157,7 +1165,7 @@ func joinLabelsForFilterForm(labels []string) string {
 // compatible); esc cancels.
 func newNewIssueForm() inputState {
 	s := newNewIssueFormBase("new issue")
-	s.initialFieldValues = normalizedFieldValues(s.fields)
+	s.initialFieldValues = normalizedFieldValues(s.kind, s.fields)
 	return s
 }
 
@@ -1167,7 +1175,7 @@ func newNewIssueFormWithParent(parentShortID string) inputState {
 		f.setValue(parentShortID)
 		f.locked = true
 	}
-	s.initialFieldValues = normalizedFieldValues(s.fields)
+	s.initialFieldValues = normalizedFieldValues(s.kind, s.fields)
 	return s
 }
 

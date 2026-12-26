@@ -141,7 +141,7 @@ func (f *undoTestAPI) CreateIssue(_ context.Context, _ int64, _ tuiclient.Create
 	return f.createResp, nil
 }
 
-func (f *undoTestAPI) AddComment(_ context.Context, _ int64, _, _, _ string) (*tuiclient.MutationResp, error) {
+func (f *undoTestAPI) AddComment(_ context.Context, _ int64, _, _, _, _ string) (*tuiclient.MutationResp, error) {
 	return f.commentResp, nil
 }
 
@@ -311,7 +311,7 @@ func TestUndoClientUnsafeWritesClearHistory(t *testing.T) {
 			return c.CreateIssue(t.Context(), 7, tuiclient.CreateIssueBody{Title: "new", Actor: "bob"})
 		}},
 		{"comment", "comment", func(c *undoClient) (*tuiclient.MutationResp, error) {
-			return c.AddComment(t.Context(), 7, "abc4", "note", "bob")
+			return c.AddComment(t.Context(), 7, "abc4", "note", "bob", "")
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

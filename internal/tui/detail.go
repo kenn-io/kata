@@ -78,7 +78,7 @@ type detailAPI interface {
 		ctx context.Context, projectID int64, ref, body, actor string, expectedContentRevision *int64,
 	) (*tuiclient.MutationResp, error)
 	AddComment(
-		ctx context.Context, projectID int64, ref, body, actor string,
+		ctx context.Context, projectID int64, ref, body, actor, idempotencyKey string,
 	) (*tuiclient.MutationResp, error)
 }
 
@@ -101,6 +101,7 @@ type detailAPI interface {
 // "comments: <err>") so the user can tell whether an empty tab is the
 // daemon still working or a real failure they should react to.
 type detailModel struct {
+	opens tea.Msg // see openAtOnce
 	reads *detailReadBatch
 	// readRef is the ref the current reads target. It lets a pane restart
 	// reads before its first issue response, such as a pending link jump.
@@ -771,7 +772,8 @@ func (dm detailModel) handleDown() (detailModel, bool) {
 // returns popDetailCmd so the top-level Model reverts to viewList.
 func (dm detailModel) handleBack() (detailModel, tea.Cmd) {
 	if len(dm.navStack) == 0 {
-		return dm, popDetailCmd()
+		dm.opens = popDetailMsg{}
+		return dm, sendMsg(dm.opens)
 	}
 	dm.cancelReads()
 	prev := cloneDetailModel(dm.navStack[len(dm.navStack)-1])
@@ -804,13 +806,18 @@ func (dm detailModel) handleEnter(api detailAPI) (detailModel, tea.Cmd) {
 		// project — a child in another project must not resolve under the
 		// current parent's project.
 		child := dm.children[dm.childCursor]
-		return dm, jumpDetailCmd(jumpTargetRef{projectID: child.ProjectID, ref: child.ShortID})
+		dm.opens = jumpDetailMsg{projectID: child.ProjectID, ref: child.ShortID}
+		return dm, sendMsg(dm.opens)
 	}
 	target, ok := dm.jumpTarget()
 	if !ok {
 		return dm, nil
 	}
-	return dm, jumpDetailCmd(target)
+	dm.opens = jumpDetailMsg{
+		ref: target.ref, projectID: target.projectID,
+		projectName: target.projectName, commentUID: target.commentUID,
+	}
+	return dm, sendMsg(dm.opens)
 }
 
 type detailFocusSlot struct {
@@ -910,20 +917,6 @@ func clampInt(v, lo, hi int) int {
 	return v
 }
 
-// jumpDetailCmd emits a jumpDetailMsg so Model.handleJumpDetail can
-// perform the actual jump (with a fresh monotonic gen). Splitting the
-// emit off handleEnter keeps the cmd shape obvious in tests.
-func jumpDetailCmd(target jumpTargetRef) tea.Cmd {
-	return func() tea.Msg {
-		return jumpDetailMsg{
-			ref:         target.ref,
-			projectID:   target.projectID,
-			projectName: target.projectName,
-			commentUID:  target.commentUID,
-		}
-	}
-}
-
 // jumpTargetRef identifies a jump destination: the project the target
 // lives in (projectID for children, projectName for link peers; both zero
 // / empty means "the current detail project") and the ref to resolve
@@ -1005,13 +998,6 @@ func (dm detailModel) activeChunks(width int) []entryChunk {
 			tabState{loading: dm.linksLoading, err: dm.linksErr})
 	}
 	return nil
-}
-
-// popDetailCmd emits popDetailMsg so the top-level Model reverts to
-// viewList. listModel is held by value so its cursor and filter state
-// survive the round trip untouched.
-func popDetailCmd() tea.Cmd {
-	return func() tea.Msg { return popDetailMsg{} }
 }
 
 // detailProjectID picks the project_id to fetch under. In all-projects

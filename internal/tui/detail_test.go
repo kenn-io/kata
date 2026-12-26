@@ -942,7 +942,7 @@ type fakeDetailAPI struct {
 	claimTimedCalls  int
 	addLinkCalls     int
 	editBodyCalls    int
-	addCommentCalls  int
+	commentKeys      []string
 	setPriorityCalls int
 
 	lastProjectID     int64
@@ -1075,9 +1075,9 @@ func (f *fakeDetailAPI) EditBody(
 }
 
 func (f *fakeDetailAPI) AddComment(
-	_ context.Context, projectID int64, ref, body, actor string,
+	_ context.Context, projectID int64, ref, body, actor, idempotencyKey string,
 ) (*tuiclient.MutationResp, error) {
-	f.addCommentCalls++
+	f.commentKeys = append(f.commentKeys, idempotencyKey)
 	f.lastProjectID = projectID
 	f.lastRef = ref
 	f.lastBody = body

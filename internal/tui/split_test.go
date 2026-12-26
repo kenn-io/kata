@@ -488,6 +488,9 @@ func TestSplit_ListRefreshWaitsForEditingInput(t *testing.T) {
 
 				if tc.cancel {
 					m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEsc})
+					if tc.form {
+						m, _ = updateModel(m, runeKey('y')) // discard the changed description
+					}
 					require.Empty(t, *requestPath)
 				} else {
 					var cmd tea.Cmd

@@ -519,14 +519,20 @@ func (c *Client) Reopen(ctx context.Context, projectID int64, ref, actor string)
 	return &resp, nil
 }
 
-// AddComment appends a new comment to the issue.
-func (c *Client) AddComment(ctx context.Context, projectID int64, ref, body, actor string) (*MutationResp, error) {
+// AddComment appends a new comment to the issue. Sending the same comment
+// again with the same idempotencyKey does not append it twice; an empty key
+// sends none.
+func (c *Client) AddComment(ctx context.Context, projectID int64, ref, body, actor, idempotencyKey string) (*MutationResp, error) {
 
 	apiClient, err := c.GeneratedClient()
 	if err != nil {
 		return nil, err
 	}
-	wire, callErr := apiClient.CreateCommentWithResponse(ctx, &generated.CreateCommentRequestOptions{PathParams: &generated.CreateCommentPath{ProjectID: fmt.Sprint(projectID), Ref: ref}, Body: &generated.CreateCommentBody{Actor: &actor, Body: body}})
+	options := &generated.CreateCommentRequestOptions{PathParams: &generated.CreateCommentPath{ProjectID: fmt.Sprint(projectID), Ref: ref}, Body: &generated.CreateCommentBody{Actor: &actor, Body: body}}
+	if idempotencyKey != "" {
+		options.Header = &generated.CreateCommentHeaders{IdempotencyKey: &idempotencyKey}
+	}
+	wire, callErr := apiClient.CreateCommentWithResponse(ctx, options)
 	if wire == nil {
 		return nil, callErr
 	}

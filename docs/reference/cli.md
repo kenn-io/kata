@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-25
+last_edited: 2026-12-26
 ---
 
 # CLI reference
@@ -3396,6 +3396,16 @@ Text boxes in issue forms hold up to 10,000 lines. For a longer description or
 comment, press `Ctrl+e` to edit it in `$VISUAL` or `$EDITOR`, then `Ctrl+o` to
 save it in full. A paste that would pass the limit is refused, and your draft
 stays as it was.
+
+Pressing `Esc` in a comment, a new issue, a changed description, or a changed
+close form asks before it discards your text. If the daemon doesn't confirm a
+comment in time, the form keeps the text and says that the comment may already
+be saved. Press `Ctrl+o` again without changing it: Kata saves it only once.
+
+While a one-line prompt or the dates or repeat form saves, Kata keeps the keys
+you press, including `Esc`, and uses them when the save is done, so you can go
+straight on to the next action. If the save fails, Kata drops them and shows the
+error. While an attachment transfers, `Esc` stops the transfer at once.
 
 In the detail **Comments** tab, press `R` to reply to the selected comment.
 Press `Ctrl+r` to change the reply kind and `Ctrl+o` to submit. After a

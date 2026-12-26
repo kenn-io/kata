@@ -520,7 +520,10 @@ func TestUndoCloseFormKeepsTheMessageWhenTheTaskWasAlreadyClosed(t *testing.T) {
 			assert.Equal(t, tc.closeCalls, f.evidenceCalls)
 
 			m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEscape})
+			require.Equal(t, modalDiscardEdit, m.modal)
+			m, _ = updateModel(m, runeKey('y'))
 			assert.Equal(t, inputNone, m.input.kind)
+			assert.Zero(t, m.undoCloseEntryID)
 		})
 	}
 }
