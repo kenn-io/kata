@@ -12,6 +12,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"go.kenn.io/kata/internal/metadata"
@@ -152,12 +154,13 @@ func keepLiteralUploadPath(path string) bool {
 	return err == nil || errors.Is(err, fs.ErrPermission) || (filepath.Separator != '\\' && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENAMETOOLONG))
 }
 
+// On Unix, an odd run of backslashes protects the first trailing space.
 func trimUploadPath(raw string) string {
-	raw = strings.TrimLeft(raw, " ")
-	path := strings.TrimRight(raw, " ")
-	// On Unix, an odd run of backslashes protects the first trailing space.
+	raw = strings.TrimLeftFunc(raw, unicode.IsSpace)
+	path := strings.TrimRightFunc(raw, unicode.IsSpace)
 	if filepath.Separator != '\\' && len(path) < len(raw) && (len(path)-len(strings.TrimRight(path, `\`)))%2 != 0 {
-		return raw[:len(path)+1]
+		_, size := utf8.DecodeRuneInString(raw[len(path):])
+		return raw[:len(path)+size]
 	}
 	return path
 }

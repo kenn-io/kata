@@ -671,8 +671,6 @@ func TestAttachmentPromptPathForms(t *testing.T) {
 	})
 	for _, tc := range []struct{ name, input, want, other string }{
 		{"terminal space", "notes.txt ", "notes.txt", "notes.txt "},
-		{"leading em space", " \u2003notes.txt", "\u2003notes.txt", "notes.txt"},
-		{"trailing em space", "notes.txt\u2003 ", "notes.txt\u2003", "notes.txt"},
 		{"escaped nonbreaking space", "notes.txt\\\u00a0", "notes.txt\u00a0", "notes.txt\\"},
 		{"escaped backslash", `notes.txt\\ `, `notes.txt\\`, `notes.txt\`},
 		{"quoted literal with terminal space", "'notes.txt' ", "'notes.txt'", "notes.txt"},
@@ -689,6 +687,13 @@ func TestAttachmentPromptPathForms(t *testing.T) {
 			assert.Equal(t, "hello", string(rec.all()[0].body))
 		})
 	}
+	t.Run("pasted nonbreaking spaces", func(t *testing.T) {
+		dir := t.TempDir()
+		src(t, dir, "notes.txt")
+		m, rec := upload(t, "\u00a0"+filepath.Join(dir, "notes.txt")+"\u00a0")
+		require.Len(t, rec.all(), 1, m.input.err)
+		assert.Equal(t, "hello", string(rec.all()[0].body))
+	})
 	t.Run("literal backslash in dropped directory", func(t *testing.T) {
 		if filepath.Separator == '\\' {
 			t.Skip("Windows paths use backslashes as separators")
