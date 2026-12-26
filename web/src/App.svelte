@@ -2193,7 +2193,8 @@
           onPatchRecurrence={patchRecurrence}
           onDeleteRecurrence={deleteRecurrence}
           onMoveBoardIssue={moveBoardIssue}
-          onMarkHandled={(issue, plan) => moveBoardIssue(issue, plan, runTaskMutation)}
+          onMarkHandled={(issue: KataTaskSummary, plan: BoardMovePlan) =>
+            moveBoardIssue(issue, plan, runTaskMutation)}
           onCompleteBoardIssue={completeBoardIssue}
           onAskBoardIssue={askBoardIssue}
           onShowMoreBoardDone={showMoreBoardDone}
