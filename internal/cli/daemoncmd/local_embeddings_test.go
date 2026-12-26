@@ -158,7 +158,8 @@ func TestLocalEmbeddingsSetup(t *testing.T) {
 			installed = true
 			return embedlocal.Installation{Executable: "/example/kennembed"}, nil
 		}
-		out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings", "--yes")
+		clitest.StubIsTTY(t, false)
+		out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings")
 		require.NoError(t, err, stderr)
 		require.Contains(t, stderr, "290")
 		require.Contains(t, out, "kata health --json")
@@ -245,36 +246,50 @@ func TestLocalEmbeddingsSetupRefusesBeforeInstall(t *testing.T) {
 }
 
 func TestLocalEmbeddingsFreshOllama(t *testing.T) {
-	clitest.ClearLocalEmbeddingsEnv(t)
-	clitest.SetupKataEnv(t)
-	t.Setenv("KATA_SERVER", "")
-	oldEndpoint, oldInstall := localEmbeddingsEndpoint, localEmbeddingsInstall
-	t.Cleanup(func() { localEmbeddingsEndpoint, localEmbeddingsInstall = oldEndpoint, oldInstall })
-	installs := 0
-	localEmbeddingsInstall = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
-		installs++
-		return embedlocal.Installation{Executable: "/example/kennembed"}, nil
+	for _, available := range []bool{true, false} {
+		t.Run(fmt.Sprint(available), func(t *testing.T) {
+			old := config.BuiltInAvailable
+			t.Cleanup(func() { config.BuiltInAvailable = old })
+			config.BuiltInAvailable = func() bool { return available }
+			clitest.ClearLocalEmbeddingsEnv(t)
+			clitest.SetupKataEnv(t)
+			t.Setenv("KATA_SERVER", "")
+			oldEndpoint, oldInstall := localEmbeddingsEndpoint, localEmbeddingsInstall
+			t.Cleanup(func() { localEmbeddingsEndpoint, localEmbeddingsInstall = oldEndpoint, oldInstall })
+			installs := 0
+			localEmbeddingsInstall = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
+				installs++
+				return embedlocal.Installation{Executable: "/example/kennembed"}, nil
+			}
+			localEmbeddingsEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
+				if !opts.SkipOllama {
+					return "http://127.0.0.1:11434/v1", nil
+				}
+				if opts.Executable == "" {
+					return "", embedlocal.ErrNotFound
+				}
+				return "http://127.0.0.1:12345/v1", nil
+			}
+			_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings", "--yes")
+			require.NoError(t, err)
+			if available {
+				require.Equal(t, 1, installs)
+				cfg, err := config.ReadSearchConfig()
+				require.NoError(t, err)
+				require.True(t, cfg.Embeddings.UsesLocal())
+				return
+			}
+			require.Zero(t, installs)
+			cfg, err := config.ReadSearchConfig()
+			require.NoError(t, err)
+			require.Equal(t, "http://127.0.0.1:11434/v1", cfg.Embeddings.BaseURL)
+			require.Equal(t, "nomic-embed-text", cfg.Embeddings.Model)
+			require.False(t, cfg.Embeddings.Local)
+			chosen, err := embedlocal.ChoiceRecorded()
+			require.NoError(t, err)
+			require.False(t, chosen)
+		})
 	}
-	localEmbeddingsEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
-		if !opts.SkipOllama {
-			return "http://127.0.0.1:11434/v1", nil
-		}
-		if opts.Executable == "" {
-			return "", embedlocal.ErrNotFound
-		}
-		return "http://127.0.0.1:12345/v1", nil
-	}
-	_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings", "--yes")
-	require.NoError(t, err)
-	require.Zero(t, installs, "a fresh home must use the ready Ollama without installation")
-	cfg, err := config.ReadSearchConfig()
-	require.NoError(t, err)
-	require.Equal(t, "http://127.0.0.1:11434/v1", cfg.Embeddings.BaseURL)
-	require.Equal(t, "nomic-embed-text", cfg.Embeddings.Model)
-	require.False(t, cfg.Embeddings.Local)
-	chosen, err := embedlocal.ChoiceRecorded()
-	require.NoError(t, err)
-	require.False(t, chosen)
 }
 
 func TestLocalEmbeddingsSetupRefusesChangedConfig(t *testing.T) {
@@ -345,7 +360,7 @@ func TestLocalEmbeddingsDaemonDownloadConsent(t *testing.T) {
 			}
 			localEmbeddingsInstall = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
 				approved, err := opts.Confirm(ctx, 290_000_000)
-				require.Equal(t, tc.stock || tc.chosen && !tc.postgres, approved)
+				require.True(t, approved)
 				if err != nil {
 					return embedlocal.Installation{}, err
 				}
@@ -367,12 +382,8 @@ func TestLocalEmbeddingsDaemonDownloadConsent(t *testing.T) {
 			}
 			client, _, err := PreflightEmbeddingStartup(cfg.Embeddings, dsn)
 			require.NoError(t, err)
-			_, err = client.Embed(t.Context(), []string{"x"})
-			if tc.stock || tc.chosen && !tc.postgres {
-				require.ErrorContains(t, err, "installation reached")
-			} else {
-				require.ErrorContains(t, err, "kata daemon local-embeddings")
-			}
+			err = client.Restore(t.Context())
+			require.ErrorContains(t, err, "installation reached")
 		})
 	}
 }
@@ -385,7 +396,7 @@ func TestLocalEmbeddingsSwitchRecipe(t *testing.T) {
 	}{
 		{name: "Nomic", recipe: "model='nomic-embed-text'\ndims=768\ndocument_prefix='search_document: '\nquery_prefix='search_query: '\n", index: "kept"},
 		{name: "external revision", recipe: "model='nomic-embed-text'\ndims=768\nfingerprint_salt='changed-nomic-weights'\n", index: "rebuilt"},
-		{name: "symlink", recipe: "model='nomic-embed-text'\ndims=768\n", index: "rebuilt", symlink: true},
+		{name: "symlink", recipe: "model='nomic-embed-text'\ndims=768\n", index: "kept", symlink: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			home := clitest.SetupKataEnv(t)
@@ -466,7 +477,7 @@ func TestLocalEmbeddingsRebuildRefusal(t *testing.T) {
 
 func TestLocalEmbeddingsRestartRollback(t *testing.T) {
 	clitest.ClearLocalEmbeddingsEnv(t)
-	for _, scenario := range []string{"existing symlink", "new", "concurrent edit", "unsupported daemon"} {
+	for _, scenario := range []string{"existing symlink", "new", "concurrent edit", "unsupported daemon", "older managed daemon"} {
 		t.Run(scenario, func(t *testing.T) {
 			home := clitest.SetupKataEnv(t)
 			stubLocalEmbeddingsInstall(t)
@@ -488,8 +499,29 @@ func TestLocalEmbeddingsRestartRollback(t *testing.T) {
 			require.NoError(t, ns.EnsureDirs())
 			identity, ok := kitdaemon.ReadProcessIdentity(os.Getpid())
 			require.True(t, ok)
-			record := kitdaemon.RuntimeRecord{PID: os.Getpid(), ProcessIdentityV2: identity, StartedAt: time.Now(), Network: "tcp", Address: "127.0.0.1:12345"}
-			if scenario != "unsupported daemon" {
+			// Provider switches and older daemons still need the restart path.
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/api/v1/ping" {
+					_, _ = fmt.Fprintf(w, `{"ok":true,"service":"kata","version":"1","pid":%d}`, os.Getpid())
+					return
+				}
+				if scenario == "older managed daemon" {
+					if r.Method == http.MethodPost {
+						w.WriteHeader(http.StatusAccepted)
+						_, _ = io.WriteString(w, `{"provider":"none","job":{"state":"restart"}}`)
+					} else {
+						_, _ = io.WriteString(w, `{"provider":"none"}`)
+					}
+					return
+				}
+				_, _ = io.WriteString(w, `{"provider":"other","download_bytes":0,"ollama_available":false,"can_change":false}`)
+			}))
+			t.Cleanup(server.Close)
+			record := kitdaemon.RuntimeRecord{PID: os.Getpid(), ProcessIdentityV2: identity, StartedAt: time.Now(), Network: "tcp", Address: server.Listener.Addr().String()}
+			if scenario == "older managed daemon" {
+				record.Metadata = map[string]string{daemonruntime.RuntimeSocketActivationKey: "systemd"}
+			} else if scenario != "unsupported daemon" {
 				record.Metadata = map[string]string{daemonruntime.RuntimeRestartExecutableKey: "1"}
 			}
 			_, err = (kitdaemon.RuntimeStore{Dir: ns.DataDir}).Write(record)
@@ -508,6 +540,11 @@ func TestLocalEmbeddingsRestartRollback(t *testing.T) {
 				return "", errors.New("replacement unavailable")
 			})
 			out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings", "--yes")
+			if scenario == "older managed daemon" {
+				require.ErrorContains(t, err, "search settings saved; they take effect when the service restarts")
+				requireActivationManagerRefusal(t, err, "systemd")
+				return
+			}
 			if scenario == "unsupported daemon" {
 				require.ErrorContains(t, err, "is from an older kata release")
 				_, err = os.Stat(path)

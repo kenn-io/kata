@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"maps"
 	"math"
+	"net"
 	"net/http"
+	"os"
 	"sync"
 	"syscall"
 	"time"
@@ -32,6 +34,7 @@ type embedder interface {
 
 // ReconcilerConfig tunes the reconciler.
 type ReconcilerConfig struct {
+	Restore        func(context.Context) error
 	BatchSize      int
 	BatchOptions   []kitvec.BatchOption
 	SweepEvery     time.Duration // periodic safety sweep; default 5m
@@ -58,9 +61,10 @@ type Reconciler struct {
 	retry chan struct{}
 	now   func() time.Time
 
-	mu       sync.Mutex
-	health   httpd.ReconcilerHealth
-	progress embeddingProgress
+	mu         sync.Mutex
+	restoreErr error
+	health     httpd.ReconcilerHealth
+	progress   embeddingProgress
 }
 
 type embeddingProgress struct {
@@ -88,6 +92,7 @@ func NewConfiguredEmbeddingReconciler(store db.Storage, idx *vector.Index, emb *
 			return authorized(ctx, store, credentials, projectUID, recipe)
 		},
 		EmbeddingProjectAllowed: allowed,
+		Restore:                 emb.Restore,
 	})
 }
 
@@ -144,6 +149,9 @@ func (r *Reconciler) Health() httpd.ReconcilerHealth {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	h := r.health
+	if err := r.restoreErr; err != nil {
+		h.LastError, h.FailureCause, h.LastErrorStatus = err.Error(), failureCause(err), 0
+	}
 	h.ProducerErrors = maps.Clone(r.health.ProducerErrors)
 	if h.LastSuccessAt != nil {
 		t := *h.LastSuccessAt
@@ -163,6 +171,11 @@ func (r *Reconciler) Health() httpd.ReconcilerHealth {
 // Run drains dirty work until ctx is cancelled, waking on Wake(), a periodic
 // safety sweep, and after backoff on failure.
 func (r *Reconciler) Run(ctx context.Context) error {
+	if r.cfg.Restore != nil {
+		var wg sync.WaitGroup
+		wg.Go(func() { r.restoreModel(ctx) })
+		defer wg.Wait()
+	}
 	retry := newLeaseRetryBackoff(r)
 	for {
 		release, err := r.idx.AcquireReconcilerLease(ctx)
@@ -182,6 +195,37 @@ func (r *Reconciler) Run(ctx context.Context) error {
 			return ctx.Err()
 		case <-timer.C:
 		}
+	}
+}
+
+// Restore files even when another daemon holds the indexing lease.
+func (r *Reconciler) restoreModel(ctx context.Context) {
+	backoff := r.cfg.MinBackoff
+	timer := time.NewTimer(0)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		err := r.cfg.Restore(ctx)
+		delay := r.cfg.SweepEvery
+		if err != nil {
+			err = fmt.Errorf("%w: %w", errRestoreModel, err)
+			backoff = r.nextBackoff(backoff, err)
+			delay = backoff
+		} else {
+			backoff = r.cfg.MinBackoff
+		}
+		r.mu.Lock()
+		recovered := r.restoreErr != nil && err == nil
+		r.restoreErr = err
+		r.mu.Unlock()
+		if recovered {
+			r.RetryNow()
+		}
+		timer.Reset(delay)
 	}
 }
 
@@ -477,12 +521,23 @@ func (r *Reconciler) markError(err error) {
 	}
 }
 
+var errRestoreModel = errors.New("restore local search model")
+
 const unknownFailureCause = "Kata couldn't finish preparing search for an unknown reason."
 
 func failureCause(err error) string {
 	var state interface{ SQLState() string }
 	if embedding.DiskFull(err) || vector.IsDiskFull(err) || (errors.As(err, &state) && state.SQLState() == "53100") {
 		return "Not enough disk space to prepare search. Free space, then try again."
+	}
+	if errors.Is(err, errRestoreModel) {
+		if errors.Is(err, os.ErrPermission) {
+			return "Kata couldn't access the local search model. Check file and directory permissions."
+		}
+		if _, ok := errors.AsType[*net.OpError](err); ok {
+			return "Kata couldn't download the local search model. Check the network connection. Kata will retry automatically."
+		}
+		return "Kata couldn't restore the local search model. Kata will retry automatically."
 	}
 	if credential, ok := errors.AsType[*embedding.CredentialError](err); ok {
 		if credential.Provider != nil {

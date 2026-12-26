@@ -8,18 +8,31 @@ import (
 )
 
 // ResolveLocal finds the shared server or starts it from installed assets.
-// The caller supplies confirmation before kit downloads any missing assets.
-func ResolveLocal(ctx context.Context, model string, endpoint func(context.Context, embedlocal.Options) (string, error), install func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error), confirm func(context.Context, int64) (bool, error)) (string, error) {
+// Only the background worker downloads missing files.
+func ResolveLocal(ctx context.Context, model string, endpoint func(context.Context, embedlocal.Options) (string, error), install func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error)) (string, error) {
 	url, err := endpoint(ctx, embedlocal.Options{SkipOllama: true})
 	if !errors.Is(err, embedlocal.ErrNotFound) {
 		return url, err
 	}
-	installed, err := InstallLocal(ctx, model, install, confirm, nil)
+	installed, err := InstallLocal(ctx, model, install, func(context.Context, int64) (bool, error) { return false, nil }, nil)
 	if err != nil {
 		return "", err
 	}
 	return endpoint(ctx, embedlocal.Options{SkipOllama: true, Executable: installed.Executable})
 }
+
+// RestoreLocal checks for missing assets before taking the installation lock.
+func RestoreLocal(ctx context.Context, model string, inspect func(context.Context, embedlocal.Options) (embedlocal.Status, error), install func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error)) error {
+	status, err := inspect(ctx, embedlocal.Options{Model: model, SkipOllama: true})
+	if err != nil || status.DownloadBytes == 0 {
+		return err
+	}
+	_, err = InstallLocal(ctx, model, install, ApproveDownload, nil)
+	return err
+}
+
+// ApproveDownload allows the built-in model to be restored while local search is on.
+func ApproveDownload(context.Context, int64) (bool, error) { return true, nil }
 
 // InstallLocal installs or reuses local assets with the caller's callbacks.
 func InstallLocal(ctx context.Context, model string, install func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error), confirm func(context.Context, int64) (bool, error), progress func(int64, int64)) (embedlocal.Installation, error) {

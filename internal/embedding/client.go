@@ -18,6 +18,7 @@ import (
 )
 
 type Config struct {
+	Restore             func(context.Context) error
 	API                 embedconfig.API
 	Endpoint            func(context.Context) (string, error)
 	BaseURL             string
@@ -36,6 +37,8 @@ type Config struct {
 }
 
 type Client struct {
+	Restore            func(context.Context) error
+	restoreErr         error
 	endpoint           func(context.Context) (string, error)
 	options            embedclient.Options
 	space              embedmodel.Descriptor
@@ -122,8 +125,26 @@ func New(cfg Config) (*Client, error) {
 		return nil, fmt.Errorf("embedding: configure identity: %w", err)
 	}
 	client := &Client{options: options, space: space, generation: generation, http: &http.Client{Timeout: timeout}, endpoint: cfg.Endpoint}
+	if cfg.Restore != nil {
+		client.Restore = func(ctx context.Context) error {
+			err := cfg.Restore(ctx)
+			client.mu.Lock()
+			client.restoreErr = err
+			client.mu.Unlock()
+			return err
+		}
+	}
 	client.SetCredential(cfg.Credential)
 	return client, nil
+}
+
+func (c *Client) RestoreError() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.restoreErr == nil {
+		return nil
+	}
+	return modelNotReady(c.restoreErr)
 }
 
 // Dims returns the configured vector dimensionality.
@@ -185,6 +206,9 @@ func (c *Client) embed(ctx context.Context, role embedconfig.Role, texts []strin
 				c.credentialHealth.LastErrorStatus = 0
 			}
 			c.mu.Unlock()
+			if role == embedconfig.RoleQuery {
+				return nil, modelNotReady(err)
+			}
 			return nil, err
 		}
 	}
@@ -212,4 +236,8 @@ func (c *Client) embed(ctx context.Context, role embedconfig.Role, texts []strin
 	}
 	c.credentialSucceeded(revision)
 	return vectors, nil
+}
+
+func modelNotReady(err error) error {
+	return fmt.Errorf("the local search model isn't ready yet; Kata gets it on its own: %w", err)
 }

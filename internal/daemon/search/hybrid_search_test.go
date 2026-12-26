@@ -261,7 +261,7 @@ func TestHybridSearchAutoDegradesOnVectorFailure(t *testing.T) {
 	}
 }
 
-func TestHybridSearchExplicitHybridLegFailureReturns503(t *testing.T) {
+func TestHybridSearchModelUnavailable(t *testing.T) {
 	ctx := t.Context()
 	store := newReconcilerTestStore(t)
 	proj, _ := store.CreateProject(ctx, "spoke-project")
@@ -269,21 +269,35 @@ func TestHybridSearchExplicitHybridLegFailureReturns503(t *testing.T) {
 		t.Fatal(err)
 	}
 	idx := daemontest.OpenTestVectorIndex(t)
-	activateFixedGeneration(ctx, t, store, idx)
-
-	_, err := Hybrid(ctx, store, idx, daemontest.FailingEmbedClient(t, http.StatusServiceUnavailable), HybridParams{
-		ProjectID: proj.ID, Query: "login", Limit: 10, Requested: "hybrid",
-	})
-	if err == nil {
-		t.Fatal("explicit hybrid with a failing vector leg must error, not degrade")
-	}
+	emb, err := embedding.New(embedding.Config{Model: "m", Dims: 2, Restore: func(context.Context) error { return errors.New("download failed") }, Endpoint: func(context.Context) (string, error) { return "", errors.New("offline") }})
+	require.NoError(t, err)
+	params := HybridParams{ProjectID: proj.ID, Query: "login", Limit: 10, Requested: "hybrid"}
+	require.Error(t, emb.Restore(ctx))
+	res, err := Hybrid(ctx, store, idx, emb, params)
+	require.NoError(t, err)
+	require.Contains(t, res.DegradedReason, "download failed")
+	key := emb.Generation().Fingerprint()
+	require.NoError(t, idx.EnsureBuilding(ctx, key, emb.Generation()))
+	require.NoError(t, idx.CutOver(ctx, key))
+	res, err = Hybrid(ctx, store, idx, emb, params)
+	require.NoError(t, err)
+	require.Equal(t, ModeLexical, res.Mode)
+	require.Len(t, res.Hits, 1)
+	require.True(t, res.Degraded)
+	require.Contains(t, res.DegradedReason, "local search model isn't ready yet")
+	params.Requested = "semantic"
+	_, err = Hybrid(ctx, store, idx, emb, params)
 	var me *ModeError
-	if !errors.As(err, &me) {
-		t.Fatalf("want *modeError, got %T: %v", err, err)
-	}
-	if me.Status() != 503 {
-		t.Fatalf("leg failure under an explicit mode should be 503, got %d", me.Status())
-	}
+	require.ErrorAs(t, err, &me)
+	require.Equal(t, 503, me.Status())
+	require.ErrorContains(t, err, "local search model isn't ready yet")
+
+	params.Requested = "hybrid"
+	res, err = Hybrid(ctx, store, idx, daemontest.FailingEmbedClient(t, http.StatusServiceUnavailable), params)
+	require.NoError(t, err)
+	require.True(t, res.Degraded)
+	require.NotContains(t, res.DegradedReason, "isn't ready yet")
+	require.NotContains(t, res.DegradedReason, "backfilling")
 }
 
 func TestVectorLegUnavailable_CredentialFailureWithNilIndexPreservesReason(t *testing.T) {

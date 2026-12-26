@@ -5,6 +5,7 @@ package daemoncmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -20,9 +21,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 	kitdaemon "go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/embedlocal"
 
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/daemonruntime"
+	"go.kenn.io/kata/internal/testenv"
 )
 
 func TestSocketActivationInheritedProcess(t *testing.T) {
@@ -32,6 +35,10 @@ func TestSocketActivationInheritedProcess(t *testing.T) {
 	t.Setenv("LISTEN_PID", fmt.Sprint(os.Getpid()))
 	if os.Getenv("KATA_ACTIVATION_TEST_WRONG_PID") == "1" {
 		t.Setenv("LISTEN_PID", "1")
+	}
+	if url := os.Getenv("KATA_ACTIVATION_TEST_MODEL"); url != "" {
+		localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) { return url, nil }
+		stubLocalEmbeddingsInstall(t)
 	}
 	ctx, cancel := signal.NotifyContext(t.Context(), syscall.SIGTERM)
 	defer cancel()
@@ -43,10 +50,19 @@ func TestSocketActivationInheritedProcess(t *testing.T) {
 }
 
 func TestSocketActivationInheritedAuthenticatedReadback(t *testing.T) {
+	for _, via := range []string{"settings", "cli"} {
+		t.Run(via, func(t *testing.T) { activatedSearch(t, via) })
+	}
+}
+
+func activatedSearch(t *testing.T, via string) {
+	clitest.ClearLocalEmbeddingsEnv(t)
+	provider := testenv.NewEmbeddingServer(t, func(string) []float32 { v := make([]float32, 384); v[0] = 1; return v })
+	t.Setenv("KATA_ACTIVATION_TEST_MODEL", provider.URL)
 	clitest.ResetFlags(t)
 	home := clitest.SetupKataEnv(t)
 	require.NoError(t, os.Chmod(home, 0o700)) //nolint:gosec // G302: private fixture directory requires owner search permission.
-	socket := filepath.Join(home, "manager-api.sock")
+	socket := activationSocketPath(t)
 	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, ln.Close()) })
@@ -69,7 +85,13 @@ func TestSocketActivationInheritedAuthenticatedReadback(t *testing.T) {
 	require.NoError(t, child.Start())
 	done := make(chan error, 1)
 	go func() { done <- child.Wait(); close(done) }()
-	t.Cleanup(func() { _ = child.Process.Kill(); <-done })
+	t.Cleanup(func() {
+		_ = child.Process.Kill()
+		<-done
+		if t.Failed() {
+			t.Log(logs.String())
+		}
+	})
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -100,6 +122,25 @@ func TestSocketActivationInheritedAuthenticatedReadback(t *testing.T) {
 	require.Equal(t, "unix://"+socket, records[0].Endpoint().ConfigAddress())
 	status, body := request("POST", "/api/v1/projects", `{"name":"activated-project","actor":"operator"}`, "activation-test-secret")
 	require.Equal(t, http.StatusOK, status, body)
+	var created struct{ Project struct{ ID int64 } }
+	require.NoError(t, json.Unmarshal([]byte(body), &created))
+	project := fmt.Sprintf("/api/v1/projects/%d", created.Project.ID)
+	status, body = request("POST", project+"/issues", `{"title":"Repair bicycle brakes","actor":"operator"}`, "activation-test-secret")
+	require.Equal(t, http.StatusOK, status, body)
+	if via == "cli" {
+		_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings")
+		require.NoError(t, err)
+	} else {
+		status, body = request("POST", "/api/v1/embeddings/local", "", "activation-test-secret")
+		require.Equal(t, http.StatusAccepted, status, body)
+	}
+	require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: waits for the child's index to become searchable
+		status, body = request("GET", project+"/search?q=stopping&mode=semantic", "", "activation-test-secret")
+		return status == http.StatusOK && strings.Contains(body, "Repair bicycle brakes")
+	}, 10*time.Second, 50*time.Millisecond)
+	status, body = request("GET", "/api/v1/health", "", "activation-test-secret")
+	require.Equal(t, http.StatusOK, status, body)
+	require.Contains(t, body, `"embeddings"`)
 	status, body = request("GET", "/api/v1/projects", "", "activation-test-secret")
 	require.Equal(t, http.StatusOK, status, body)
 	require.Contains(t, body, "activated-project")

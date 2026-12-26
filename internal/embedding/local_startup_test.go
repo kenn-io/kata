@@ -3,38 +3,19 @@ package embedding
 import (
 	"context"
 	"errors"
-	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/embedlocal"
 )
 
-func TestResolveLocalDoesNotDownloadWithoutConfirmation(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	dir, err := embedlocal.DefaultDir()
+func TestLocalQueryModelNotReady(t *testing.T) {
+	cause := errors.New("offline")
+	client, err := New(Config{Model: embedlocal.Granite30MModel, Dims: 384, Endpoint: func(context.Context) (string, error) { return "", cause }})
 	require.NoError(t, err)
-	require.NoError(t, os.MkdirAll(dir, 0o700))
-	endpointCalls := 0
-	got, err := ResolveLocal(t.Context(), "nomic-embed-text", func(context.Context, embedlocal.Options) (string, error) {
-		endpointCalls++
-		return "", embedlocal.ErrNotFound
-	}, embedlocal.Install, nil)
-	require.Empty(t, got)
-	require.Error(t, err)
-	require.False(t, errors.Is(err, embedlocal.ErrNotFound))
-	require.ErrorContains(t, err, "provide Confirm")
-	require.Equal(t, 1, endpointCalls)
-	entries, err := os.ReadDir(dir)
-	require.NoError(t, err)
-	for _, entry := range entries {
-		info, err := entry.Info()
-		require.NoError(t, err)
-		require.False(t, info.IsDir())
-		require.Zero(t, info.Size())
-	}
+	_, err = client.EmbedQuery(t.Context(), []string{"login"})
+	require.ErrorIs(t, err, cause)
+	require.ErrorContains(t, err, "local search model isn't ready yet")
 }
 
 func TestInstallLocalCallbacks(t *testing.T) {
@@ -71,7 +52,7 @@ func TestResolveLocalReusesRunningServer(t *testing.T) {
 		t.Fatal("install called when server is running")
 		return embedlocal.Installation{}, nil
 	}
-	url, err := ResolveLocal(t.Context(), embedlocal.Granite30MModel, endpoint, install, nil)
+	url, err := ResolveLocal(t.Context(), embedlocal.Granite30MModel, endpoint, install)
 	require.NoError(t, err)
 	require.Equal(t, "http://127.0.0.1:1234", url)
 }
@@ -83,11 +64,11 @@ func TestResolveLocalReturnsEndpointError(t *testing.T) {
 		t.Fatal("install called after endpoint error")
 		return embedlocal.Installation{}, nil
 	}
-	_, err := ResolveLocal(t.Context(), embedlocal.Granite30MModel, endpoint, install, nil)
+	_, err := ResolveLocal(t.Context(), embedlocal.Granite30MModel, endpoint, install)
 	require.ErrorIs(t, err, want)
 }
 
-func TestResolveLocalInstallsWhenServerNotFound(t *testing.T) {
+func TestResolveLocalStartsInstalledServer(t *testing.T) {
 	installed := false
 	calls := 0
 	endpoint := func(_ context.Context, opts embedlocal.Options) (string, error) {
@@ -102,11 +83,38 @@ func TestResolveLocalInstallsWhenServerNotFound(t *testing.T) {
 	}
 	install := func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
 		require.Equal(t, embedlocal.Granite30MModel, opts.Model)
+		approved, err := opts.Confirm(t.Context(), 200)
+		require.NoError(t, err)
+		require.False(t, approved)
 		installed = true
 		return embedlocal.Installation{Executable: "/example/kennembed"}, nil
 	}
-	url, err := ResolveLocal(t.Context(), embedlocal.Granite30MModel, endpoint, install, nil)
+	url, err := ResolveLocal(t.Context(), embedlocal.Granite30MModel, endpoint, install)
 	require.NoError(t, err)
 	require.Equal(t, "http://127.0.0.1:1234", url)
 	require.Equal(t, 2, calls)
+}
+
+func TestRestoreLocalChecksBeforeInstall(t *testing.T) {
+	missing := int64(0)
+	inspect := func(_ context.Context, opts embedlocal.Options) (embedlocal.Status, error) {
+		require.True(t, opts.SkipOllama)
+		return embedlocal.Status{DownloadBytes: missing}, nil
+	}
+	calls := 0
+	install := func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		calls++
+		yes, err := opts.Confirm(ctx, missing)
+		require.NoError(t, err)
+		require.True(t, yes)
+		missing = 0
+		return embedlocal.Installation{}, nil
+	}
+	restore := func() { require.NoError(t, RestoreLocal(t.Context(), embedlocal.Granite30MModel, inspect, install)) }
+	restore()
+	require.Zero(t, calls)
+	missing = 200
+	restore()
+	restore()
+	require.Equal(t, 1, calls)
 }

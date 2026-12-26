@@ -49,7 +49,7 @@ func TestLocalEmbeddingsSetupStatus(t *testing.T) {
 		{"other", "https://embeddings.example/v1"},
 	} {
 		t.Run(tc.provider, func(t *testing.T) {
-			cfg, err := config.ParseSearchConfig(fmt.Appendf(nil, "[search.embeddings]\nbase_url = %q\nmodel = \"nomic-embed-text\"\ndims = 768\n", tc.url))
+			cfg, err := config.ParseSearchConfig(fmt.Appendf(nil, "[search.embeddings]\nbase_url = %q\nmodel = \"custom-model\"\ndims = 768\n", tc.url))
 			require.NoError(t, err)
 			client, err := embedding.New(embedding.ClientConfig(cfg.Embeddings))
 			require.NoError(t, err)
@@ -58,7 +58,7 @@ func TestLocalEmbeddingsSetupStatus(t *testing.T) {
 			require.NoError(t, err, "configured external search does not use the shared local installation")
 			require.Equal(t, tc.provider, status.Provider)
 			require.Equal(t, tc.url, status.Endpoint)
-			require.Equal(t, "nomic-embed-text", status.Model)
+			require.Equal(t, "custom-model", status.Model)
 			require.Equal(t, 768, status.Dimensions)
 			require.False(t, status.CanChange)
 			require.True(t, status.CanTurnOff)
@@ -179,13 +179,14 @@ func TestLocalEmbeddingsRestart(t *testing.T) {
 		}
 	})
 }
-func TestLocalEmbeddingsSetupSavesUntilManualRestart(t *testing.T) {
+func TestLocalEmbeddingsSetupStartsSearch(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		postgres func(*testing.T, context.Context) (string, func())
 		ready    bool
 	}{
 		{"SQLite", nil, true},
+		{"CLI", nil, true},
 		{"Postgres without pgvector", pgenv.NewPlainPostgresContainer, false},
 		{"Postgres with pgvector", pgenv.NewPostgresWithPgvectorContainer, true},
 	} {
@@ -260,7 +261,7 @@ func TestLocalEmbeddingsSetupSavesUntilManualRestart(t *testing.T) {
 				return "http://" + record.Address, stop
 			}
 			client := &http.Client{Timeout: time.Second}
-			baseURL, stop := launch()
+			baseURL, _ := launch()
 			request := func(method, path, body string, expected int, output any) {
 				req, err := http.NewRequestWithContext(t.Context(), method, baseURL+path, strings.NewReader(body))
 				require.NoError(t, err)
@@ -280,17 +281,25 @@ func TestLocalEmbeddingsSetupSavesUntilManualRestart(t *testing.T) {
 			}
 			request("POST", "/api/v1/projects", `{"name":"example-project","actor":"tester"}`, 200, &project)
 			request("POST", fmt.Sprintf("/api/v1/projects/%d/issues", project.Project.ID), `{"title":"Repair the bicycle brakes","actor":"tester"}`, 200, nil)
-			request("POST", "/api/v1/embeddings/local", `{}`, 202, nil)
+			if tc.name == "CLI" {
+				cmd := daemonLocalEmbeddingsCmd()
+				cmd.SetArgs([]string{})
+				require.NoError(t, cmd.ExecuteContext(t.Context()))
+			} else {
+				request("POST", "/api/v1/embeddings/local", "", 202, nil)
+			}
 			var status api.LocalEmbeddingsStatus
 			require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: observes the admitted setup worker
+				status = api.LocalEmbeddingsStatus{}
 				request("GET", "/api/v1/embeddings/local", "", 200, &status)
-				return status.Job != nil && (status.Job.State == "restart" || status.Job.State == "failed")
+				return status.Job == nil || status.Job.State == "failed"
 			}, 5*time.Second, 10*time.Millisecond)
-			require.Equal(t, "none", status.Provider, "the running daemon keeps its startup configuration")
+
 			data, err := os.ReadFile(path) // #nosec G304 -- configuration in the isolated test home
 			require.NoError(t, err)
 			if tc.ready {
-				require.Equal(t, "restart", status.Job.State, status.Job.Error)
+				require.Nil(t, status.Job)
+				require.Equal(t, "built_in", status.Provider)
 				require.False(t, status.CanChange)
 			} else {
 				require.Equal(t, "failed", status.Job.State)
@@ -315,18 +324,11 @@ func TestLocalEmbeddingsSetupSavesUntilManualRestart(t *testing.T) {
 				}
 				return response.JSON200.Mode, len(response.JSON200.Results), nil
 			}
-			stop()
-			baseURL, _ = launch()
 			wantMode := "lexical"
 			if tc.ready {
-				saved, err := os.ReadFile(path) // #nosec G304 -- isolated test configuration
-				require.NoError(t, err)
-				require.Equal(t, data, saved, "startup preserves the saved configuration")
-				request("GET", "/api/v1/embeddings/local", "", 200, &status)
-				require.Equal(t, "built_in", status.Provider)
 				wantMode = "hybrid"
 			}
-			require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: waits for the real reconciler after explicit restart
+			require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: waits for the real reconciler after live setup
 				mode, count, err := search()
 				return err == nil && mode == wantMode && count == 1
 			}, 10*time.Second, 20*time.Millisecond)
@@ -334,21 +336,50 @@ func TestLocalEmbeddingsSetupSavesUntilManualRestart(t *testing.T) {
 	}
 }
 
+func acceptSearch(ec config.EmbeddingsConfig, emb *embedding.Client, _ string) (config.EmbeddingsConfig, *embedding.Client, error) {
+	return ec, emb, nil
+}
+
 func TestLocalEmbeddingsTurnOnPreservesProviderSavedAfterStartup(t *testing.T) {
 	clitest.ClearLocalEmbeddingsEnv(t)
 	home := clitest.SetupKataEnv(t)
-	original := []byte("[search.embeddings]\nbase_url = \"http://127.0.0.1:11434/v1\"\nmodel = \"nomic-embed-text\"\ndims = 768\n")
+	original := []byte("[search.embeddings]\nbase_url = \"http://127.0.0.1:11434/v1\"\nmodel = \"custom-model\"\ndims = 768\n")
 	path := filepath.Join(home, "config.toml")
 	require.NoError(t, os.WriteFile(path, original, 0o600))
 	var run func(context.Context)
-	setup := &localEmbeddingsSetup{start: func(work func(context.Context)) bool { run = work; return true }}
+	setup := &localEmbeddingsSetup{activate: acceptSearch, start: func(work func(context.Context)) bool { run = work; return true }}
 	require.NoError(t, setup.TurnOn(t.Context()))
 	require.ErrorIs(t, setup.TurnOn(t.Context()), httpd.ErrLocalEmbeddingsBusy)
 	run(t.Context())
-	require.Equal(t, "restart", setup.job.State)
+	require.Nil(t, setup.job)
+	require.Equal(t, "custom-model", setup.embedder.Space().Model.Name)
 	got, err := os.ReadFile(path) // #nosec G304 -- configuration in the isolated test home
 	require.NoError(t, err)
 	require.Equal(t, original, got, "a page loaded while search was off cannot switch a provider saved later")
+}
+
+func TestLocalEmbeddingsActivationFailure(t *testing.T) {
+	clitest.ClearLocalEmbeddingsEnv(t)
+	home := clitest.SetupKataEnv(t)
+	stubLocalEmbeddingsInstall(t)
+	old := localEmbeddingsEndpoint
+	t.Cleanup(func() { localEmbeddingsEndpoint = old })
+	localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:12345/v1", nil }
+	var run func(context.Context)
+	setup := &localEmbeddingsSetup{start: func(work func(context.Context)) bool { run = work; return true }}
+	setup.activate = func(ec config.EmbeddingsConfig, emb *embedding.Client, _ string) (config.EmbeddingsConfig, *embedding.Client, error) {
+		status, err := setup.Status(t.Context())
+		require.NoError(t, err)
+		require.Equal(t, "downloading", status.Job.State)
+		return ec, nil, errors.New("cannot open index")
+	}
+	require.NoError(t, setup.TurnOn(t.Context()))
+	run(t.Context())
+	status, err := setup.Status(t.Context())
+	require.NoError(t, err)
+	require.True(t, status.CanChange)
+	require.Equal(t, "failed", status.Job.State)
+	require.NoFileExists(t, filepath.Join(home, "config.toml"))
 }
 
 func TestLocalEmbeddingsTurnOnFailures(t *testing.T) {
@@ -408,7 +439,7 @@ func TestLocalEmbeddingsTurnOnFailures(t *testing.T) {
 			t.Cleanup(func() { localEmbeddingsEndpoint, localEmbeddingsInstall = oldEndpoint, oldInstall })
 			stubLocalEmbeddingsInstall(t)
 			var run func(context.Context)
-			setup := &localEmbeddingsSetup{start: func(work func(context.Context)) bool { run = work; return true }}
+			setup := &localEmbeddingsSetup{activate: acceptSearch, start: func(work func(context.Context)) bool { run = work; return true }}
 			if tc.prepare != nil {
 				tc.prepare(t, setup, home)
 			}
@@ -687,10 +718,11 @@ func TestLocalEmbeddingsDirectSpokeTurnOnAfterRestart(t *testing.T) {
 		return "", errors.New("unexpected local model download")
 	}
 	var work func(context.Context)
-	setup := &localEmbeddingsSetup{embeddings: cfg.Embeddings, bindings: bindings, start: func(run func(context.Context)) bool { work = run; return true }}
+	setup := &localEmbeddingsSetup{activate: acceptSearch, embeddings: cfg.Embeddings, bindings: bindings, start: func(run func(context.Context)) bool { work = run; return true }}
 	require.NoError(t, setup.TurnOn(t.Context()))
 	work(t.Context())
-	require.Equal(t, "restart", setup.job.State, setup.job.Error)
+	require.Nil(t, setup.job)
+	require.False(t, setup.embeddings.Off)
 	cfg, err = config.ReadSearchConfig()
 	require.NoError(t, err)
 	require.False(t, cfg.Embeddings.Off)
@@ -789,6 +821,7 @@ func TestLocalEmbeddingsTurnOnRestoresChoice(t *testing.T) {
 			var setupReached error
 			if choice == "postgres" {
 				run.dsn = "postgres://localhost/example"
+				stubLocalEmbeddingsInstall(t)
 				oldEndpoint := localEmbeddingsEndpoint
 				t.Cleanup(func() { localEmbeddingsEndpoint = oldEndpoint })
 				setupReached = errors.New("setup reached")

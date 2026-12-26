@@ -141,7 +141,8 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if in.Auto {
 			mode = "auto"
 		}
-		res, err := search.Hybrid(ctx, cfg.DB, cfg.VectorIndex, cfg.Embedder, search.HybridParams{ProjectID: in.ProjectID, Query: in.Query, ProbeLimit: limit, Requested: mode, Status: in.Status, Labels: in.Labels, ExcludeLabels: in.ExcludeLabels, EmbeddingProjectAllowed: cfg.EmbeddingProjectAllowed})
+		state := cfg.Search()
+		res, err := search.Hybrid(ctx, cfg.DB, state.VectorIndex, state.Embedder, search.HybridParams{ProjectID: in.ProjectID, Query: in.Query, ProbeLimit: limit, Requested: mode, Status: in.Status, Labels: in.Labels, ExcludeLabels: in.ExcludeLabels, EmbeddingProjectAllowed: cfg.EmbeddingProjectAllowed})
 		if err != nil {
 			if me, ok := errors.AsType[*search.ModeError](err); ok {
 				return nil, api.NewError(me.Status(), "unavailable", me.Error(), "", nil)

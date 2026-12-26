@@ -106,10 +106,9 @@ func SetCandidateLimitsForTest(t interface{ Cleanup(func()) }, fetchCap, knnDeep
 }
 
 // Hybrid runs the lexical and (when applicable) vector legs and merges
-// them. The lexical leg never waits on the embedder. A vector-leg failure in
-// an auto/hybrid request degrades to lexical with a reason; an explicit
-// hybrid/semantic request that cannot run returns a *ModeError for the handler
-// to map to 400 (unconfigured) or 503 (leg failure).
+// them. Auto and hybrid can return keyword matches with a failure reason.
+// Semantic requires the vector leg. Hybrid also reports local credential
+// failures and hub throttling as errors.
 func Hybrid(ctx context.Context, store db.Storage, idx *vector.Index, emb *embedding.Client, p HybridParams) (HybridResult, error) {
 	// Credential failures must be explained even before an index is ready.
 	// Otherwise retain the existing absent-index lexical-only contract.
@@ -126,8 +125,7 @@ func Hybrid(ctx context.Context, store db.Storage, idx *vector.Index, emb *embed
 		mode = ModeLexical
 		scopedLexicalFallback = true
 	}
-	// strict = the caller explicitly asked for a leg that must run; a failure
-	// is 503, not a silent degrade. auto-resolved hybrid is not strict.
+	// Explicit modes enforce the candidate ceiling and forward hub throttling.
 	strict := p.Requested == "hybrid" || p.Requested == "semantic"
 
 	probeLimit := p.retrievalLimit()
@@ -165,15 +163,16 @@ func Hybrid(ctx context.Context, store db.Storage, idx *vector.Index, emb *embed
 		return HybridResult{}, &ModeError{status: 500, msg: e.Error()}
 	}
 
-	// Handle vector-leg failure. Explicit hybrid/semantic → 503; auto → degrade
-	// to lexical, labeled (keeps "silent-but-labeled" honest).
 	if vecErr != nil {
 		if strict {
 			if busy := httpd.ForwardedHubBusy(vecErr); busy != nil {
 				return HybridResult{}, busy
 			}
+		}
+		_, credential := errors.AsType[*embedding.CredentialError](vecErr)
+		if p.Requested == "semantic" || p.Requested == "hybrid" && credential {
 			status := 503
-			if _, ok := errors.AsType[*embedding.CredentialError](vecErr); ok {
+			if credential {
 				status = 400
 			}
 			code := ""
@@ -331,6 +330,9 @@ func EmbedQuery(ctx context.Context, idx *vector.Index, emb *embedding.Client, t
 		if h := emb.CredentialHealth(); h.Credential != "ok" {
 			return "", nil, &embedding.CredentialError{Reason: h.CredentialReason}
 		}
+		if err := emb.RestoreError(); err != nil {
+			return "", nil, err
+		}
 		return "", nil, errors.New("no active embedding generation (backfill in progress)")
 	}
 	// The active generation must match the configured embedder's fingerprint.
@@ -345,6 +347,9 @@ func EmbedQuery(ctx context.Context, idx *vector.Index, emb *embedding.Client, t
 	if !matches || key != emb.Generation().Fingerprint() {
 		if h := emb.CredentialHealth(); h.Credential != "ok" {
 			return "", nil, &embedding.CredentialError{Reason: h.CredentialReason}
+		}
+		if err := emb.RestoreError(); err != nil {
+			return "", nil, err
 		}
 		return "", nil, errors.New("embedding configuration changed; new index is backfilling")
 	}

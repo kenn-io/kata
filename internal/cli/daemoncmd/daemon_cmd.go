@@ -29,7 +29,6 @@ import (
 
 	"github.com/spf13/cobra"
 	kitdaemon "go.kenn.io/kit/daemon"
-	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/safefileio"
 
 	"go.kenn.io/kata/internal/activity"
@@ -1816,12 +1815,6 @@ func runDaemonProcess(
 	// sync, sweepers, hook pruner seeding, and backups) until onReady publishes
 	// the listener so their initial work does not contend with building the HTTP
 	// server or answering /api/v1/ping, and never starts on a failed startup.
-	if fallback, client, path, use, err := sharedNomicFallback(ctx, store, dcfg.Search.Embeddings, dbPath); err != nil {
-		return fmt.Errorf("select shared embedding model: %w", err)
-	} else if use {
-		dcfg.Search.Embeddings, startup.Embedder, startup.VectorsPath = fallback, client, path
-		daemonLog.Printf("using Nomic until the shared project's embedding producer moves to Granite")
-	}
 	workers.Hold()
 	if autostarted {
 		paths := []string{startup.KataHome}
@@ -1842,19 +1835,40 @@ func runDaemonProcess(
 	workers.Go(func() { disp.SeedPruner(ctx) })
 	broadcaster := httpd.NewEventBroadcaster()
 	publisher := httpd.NewEventPublisher(broadcaster, disp)
-	embedder, vectorIndex, reconcilerHealth, embeddingWake, err := startEmbeddingReconciler(
-		ctx, workers, waitableDrainAdmission, dcfg.Search.Embeddings, startup.Embedder, startup.VectorsPath, store, broadcaster, daemonLog, publisher,
-	)
-	if err != nil {
+	type daemonSearch struct {
+		httpd.SearchState
+		settings config.EmbeddingsConfig
+	}
+	var current atomic.Pointer[daemonSearch]
+	startSearch := func(ec config.EmbeddingsConfig, client *embedding.Client, path string) (config.EmbeddingsConfig, *embedding.Client, error) {
+		if fallback, other, vectors, use, err := sharedNomicFallback(ctx, store, ec, dbPath); err != nil {
+			return ec, nil, fmt.Errorf("select shared embedding model: %w", err)
+		} else if use {
+			ec, client, path = fallback, other, vectors
+			daemonLog.Printf("using Nomic until the shared project's embedding producer moves to Granite")
+		}
+		emb, idx, health, wake, err := startEmbeddingReconciler(ctx, workers, waitableDrainAdmission, ec, client, path, store, broadcaster, daemonLog, publisher)
+		if err != nil {
+			return ec, nil, err
+		}
+		current.Store(&daemonSearch{settings: ec, SearchState: httpd.SearchState{Embedder: emb, VectorIndex: idx, ReconcilerHealth: health, EmbeddingWake: wake, EmbeddingsOff: ec.Off}})
+		return ec, emb, nil
+	}
+	if _, _, err := startSearch(dcfg.Search.Embeddings, startup.Embedder, startup.VectorsPath); err != nil {
 		if dcfg.Search.Embeddings == startup.SavedEmbedding {
 			return err
 		}
 		daemonLog.Printf("shared embeddings choice: %v", err)
-		dcfg.Search.Embeddings = startup.SavedEmbedding
+		current.Store(&daemonSearch{settings: startup.SavedEmbedding, SearchState: httpd.SearchState{EmbeddingsOff: startup.SavedEmbedding.Off}})
+	}
+	embeddingWake := func() {
+		if wake := current.Load().EmbeddingWake; wake != nil {
+			wake()
+		}
 	}
 	defer func() {
-		if closeDependencies && vectorIndex != nil {
-			_ = vectorIndex.Close()
+		if idx := current.Load().VectorIndex; closeDependencies && idx != nil {
+			_ = idx.Close()
 		}
 	}()
 
@@ -1880,7 +1894,8 @@ func runDaemonProcess(
 			} else if !swapped {
 				daemonLog.Printf("AgentsView target or enabled state changed; restart required")
 			}
-			if err := reloadEmbeddingCredentials(ctx, dcfg.Search.Embeddings, startup.DBPath, embedder, embeddingWake); err != nil {
+			state := current.Load()
+			if err := reloadEmbeddingCredentials(ctx, state.settings, startup.DBPath, state.Embedder, state.EmbeddingWake); err != nil {
 				daemonLog.Printf("embedding credential reload failed: %v", err)
 			}
 		})
@@ -2016,7 +2031,7 @@ func runDaemonProcess(
 		slog.Warn(warning)
 	}
 	localSetup := &localEmbeddingsSetup{
-		dataDir: ns.DataDir, dsn: dbPath, embeddings: dcfg.Search.Embeddings, embedder: embedder, idle: idleAdmission, bindings: store.ListFederationBindings,
+		dataDir: ns.DataDir, dsn: dbPath, embeddings: current.Load().settings, embedder: current.Load().Embedder, activate: startSearch, idle: idleAdmission, bindings: store.ListFederationBindings,
 		start: func(work func(context.Context)) bool { return workers.Go(func() { work(ctx) }) },
 	}
 	if restart != nil {
@@ -2078,7 +2093,7 @@ func runDaemonProcess(
 	srv := daemon.NewServer(httpd.Config{
 		CronExecution:             dcfg.Cron,
 		LocalEmbeddings:           localSetup,
-		EmbeddingsOff:             dcfg.Search.Embeddings.Off,
+		CurrentSearch:             func() httpd.SearchState { return current.Load().SearchState },
 		DaemonSettings:            settings,
 		AgentsView:                startup.AgentsView,
 		MCPHandler:                mcpHandler,
@@ -2101,7 +2116,6 @@ func runDaemonProcess(
 		FederationPullOnce: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
 			return federation.SyncFederationPullOnlyOnceWithPulledEvents(ctx, store, binding, credential, client.Opts{}, publisher.Events)
 		},
-		EmbeddingWake:          embeddingWake,
 		FederationCatalog:      append([]config.CatalogDaemonConfig(nil), dcfg.Daemons...),
 		WebDaemons:             append([]config.CatalogDaemonConfig(nil), dcfg.Daemons...),
 		WebSyncHubs:            dcfg.WebSyncHubs(),
@@ -2154,11 +2168,8 @@ func runDaemonProcess(
 		Telemetry:                     telemetryReporter,
 		WebHandler:                    webHandler,
 		InsecureReadonly:              insecureReadonly,
-		Embedder:                      embedder,
 		Docbank:                       docbankClient,
 		DocbankFolder:                 dcfg.Docbank.Folder,
-		VectorIndex:                   vectorIndex,
-		ReconcilerHealth:              reconcilerHealth,
 		CronRecorder:                  cronRecorder,
 		FederationConfigHealth:        federationConfigHealth,
 		FederationConfigProjectStatus: federationConfigProjectStatus,
@@ -2583,24 +2594,11 @@ func PreflightEmbeddingStartup(
 	}
 	cfg := embedding.ClientConfig(ec)
 	if ec.UsesLocal() {
+		cfg.Restore = func(ctx context.Context) error {
+			return embedding.RestoreLocal(ctx, ec.Model, localEmbeddingsInspect, localEmbeddingsInstall)
+		}
 		cfg.Endpoint = func(ctx context.Context) (string, error) {
-			return resolveLocalEmbeddings(ctx, ec.Model, func(context.Context, int64) (bool, error) {
-				backend, err := storeopen.BackendForDSN(dbPath)
-				if err != nil {
-					return false, err
-				}
-				if ec.BuiltInDefault && ec.Model == embedlocal.Granite30MModel {
-					return true, nil
-				}
-				chosen := false
-				if backend == storeopen.BackendSQLite {
-					chosen, err = embedlocal.ChoiceRecorded()
-				}
-				if err == nil && !chosen {
-					err = errors.New("run kata daemon local-embeddings to approve the download")
-				}
-				return chosen, err
-			})
+			return embedding.ResolveLocal(ctx, ec.Model, localEmbeddingsEndpoint, localEmbeddingsInstall)
 		}
 	}
 	embedder, err := embedding.New(cfg)

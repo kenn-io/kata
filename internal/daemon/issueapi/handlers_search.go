@@ -32,7 +32,7 @@ func wrapHubSearchError(err error) error {
 func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "searchIssues",
-		Description: "Explicit semantic/hybrid modes return a validation error (400) when a configured embedding credential source is unusable or the provider rejects authentication or access. Default search returns lexical results with degraded_reason instead. Transient vector failures return unavailable (503) in explicit modes.",
+		Description: "Semantic search fails when search by meaning cannot run. Hybrid search returns keyword matches with degraded_reason unless local provider credentials fail, search by meaning is off, the hub is busy, the index is unavailable, credentials restrict issue access, or filters exhaust the candidate limit. A shared project's hub can return keyword matches with its provider's credential error as the reason.",
 		Errors:      []int{400, 401, 403, 404, 503},
 		Responses: map[string]*huma.Response{
 			"default": {Description: "Error"},
@@ -56,8 +56,9 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if bindingErr != nil && !errors.Is(bindingErr, db.ErrNotFound) {
 			return nil, httpd.InternalAPIError(bindingErr)
 		}
-		direct := bindingErr == nil && binding.IsDirectSpoke() && !cfg.EmbeddingsOff
-		if httpd.InsecureReadonlyRequest(ctx) && (cfg.Embedder != nil || direct) {
+		state := cfg.Search()
+		direct := bindingErr == nil && binding.IsDirectSpoke() && !state.EmbeddingsOff
+		if httpd.InsecureReadonlyRequest(ctx) && (state.Embedder != nil || direct) {
 			switch mode {
 			case "hybrid", "semantic":
 				return nil, api.NewError(401, "auth_required",
@@ -116,6 +117,11 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 					if err != nil {
 						return nil, false, wrapHubSearchError(err)
 					}
+					// Let the hub return unsynced keyword hits within the same
+					// request, even if embedding uses the whole query timeout.
+					if p.Requested == "hybrid" {
+						p.Requested = "auto"
+					}
 					body, err := client.SearchShared(ctx, cred.HubProjectID, p, fetch)
 					if err != nil {
 						return nil, false, wrapHubSearchError(err)
@@ -127,7 +133,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 					return body.Hits, body.Bounded, nil
 				}
 			}
-			res, err = search.Hybrid(ctx, cfg.DB, cfg.VectorIndex, cfg.Embedder, params)
+			res, err = search.Hybrid(ctx, cfg.DB, state.VectorIndex, state.Embedder, params)
 		}
 		if err != nil {
 			if busy := httpd.ForwardedHubBusy(err); busy != nil {
@@ -169,7 +175,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if commentsErr != nil {
 			cfg.EffectiveLogger().WarnContext(ctx, "search results omitted matching comments", "err", commentsErr)
 		}
-		out := &api.SearchResponse{EmbeddingsConfigured: strconv.FormatBool(cfg.Embedder != nil || direct)}
+		out := &api.SearchResponse{EmbeddingsConfigured: strconv.FormatBool(state.Embedder != nil || direct)}
 		out.Body.PageMetadata = page
 		out.Body.Query = in.Query
 		out.Body.Mode = string(res.Mode)
