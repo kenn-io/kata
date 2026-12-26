@@ -783,6 +783,8 @@ jobs:
           exit 1
 
       - name: Run PostgreSQL backend and operator tests
+        # Each package runs parallel tests against isolated databases on one
+        # server. Overlapping packages exhaust its shared predicate-lock table.
         env: &postgres-test-env
           KATA_TEST_FAST_SQLITE: "1"
           KATA_TEST_POSTGRES_DSN: postgres://kata:kata@127.0.0.1:5432/kata_test?sslmode=disable
@@ -794,7 +796,7 @@ jobs:
           go tool gotestsum --format pkgname-and-test-fails --format-icons text
           --jsonfile "gotestsum/postgres-pg17.json" --rerun-fails=2
           --rerun-fails-report "gotestsum/postgres-pg17-reruns.txt"
-          --packages "$POSTGRES_PACKAGES" -- -count=1 -p 4
+          --packages "$POSTGRES_PACKAGES" -- -count=1 -p 1
 
       - name: Upload PostgreSQL test results
         if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-pg17-reruns.txt') != ''
@@ -814,7 +816,7 @@ jobs:
           --jsonfile "gotestsum/postgres-pg17-cli.json" --rerun-fails=2
           --rerun-fails-report "gotestsum/postgres-pg17-cli-reruns.txt"
           --packages "./internal/cli/daemoncmd ./internal/cli/transfercmd ./internal/client ./internal/daemon/issueapi ./internal/federation
-          ./internal/mcp ./internal/rootbridge ./e2e" -- -count=1 -p 4 -run "Postgres|$POSTGRES_TESTS"
+          ./internal/mcp ./internal/rootbridge ./e2e" -- -count=1 -p 1 -run "Postgres|$POSTGRES_TESTS"
 
       - name: Upload PostgreSQL CLI test results
         if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-pg17-cli-reruns.txt') != ''
