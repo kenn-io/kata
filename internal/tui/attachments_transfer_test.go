@@ -614,7 +614,7 @@ func TestUploadLongEscapedFilename(t *testing.T) {
 	require.NoError(t, os.WriteFile(name, []byte("hello"), 0o600))
 	rec := &recorder{}
 	m := attachmentModel(t, uploadServer(t, rec), 2048, true, tuiclient.AuthInfo{})
-	m, cmd := enterPath(t, m, 'U', strings.ReplaceAll(name, " ", `\ `)+" ")
+	m, cmd := enterPath(t, m, 'U', strings.ReplaceAll(name, " ", `\ `))
 	m = runTransfer(t, m, cmd)
 	require.Len(t, rec.all(), 1, m.input.err)
 	assert.Equal(t, "hello", string(rec.all()[0].body))
