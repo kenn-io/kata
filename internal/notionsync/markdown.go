@@ -44,7 +44,7 @@ func separateBlocks(markdown string) string {
 				literalEnd = ""
 			}
 		} else {
-			if text != "" && line[0] != '\t' && line[0] != ' ' {
+			if text != "" && line[0] != '\t' {
 				list := markdownListItem.MatchString(line)
 				if previous != "" && (!list || !previousList) {
 					out.WriteByte('\n')
