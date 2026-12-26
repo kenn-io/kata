@@ -87,6 +87,10 @@ func (d *Store) purgeProject(ctx context.Context, p db.PurgeProjectParams) (db.P
 	if err != nil {
 		return db.ProjectPurgeLog{}, err
 	}
+	pl.ResetProjectIDs, err = db.ProjectStreamResetProjectIDs(ctx, conn, pl.ProjectID, *pl.PurgeResetAfterEventID)
+	if err != nil {
+		return db.ProjectPurgeLog{}, fmt.Errorf("collect purge reset projects: %w", err)
+	}
 	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
 		return db.ProjectPurgeLog{}, fmt.Errorf("commit: %w", err)
 	}
@@ -203,12 +207,19 @@ func purgeProjectCascade(ctx context.Context, c projectPurgeQueryer, project db.
 	if err := insertProjectIssuePurgeLogs(ctx, c, project, actor, reason, originInstanceUID); err != nil {
 		return 0, err
 	}
+	unlinkedProjects, err := db.PurgeUnlinkedProjects(ctx, c, project.ID, 0)
+	if err != nil {
+		return 0, fmt.Errorf("collect unlinked projects: %w", err)
+	}
 	if err := deleteProjectScoped(ctx, c, project.ID); err != nil {
 		return 0, err
 	}
 	reservedCursor, err := reserveEventSequence(ctx, c, true)
 	if err != nil {
 		return 0, err
+	}
+	if err := db.RecordProjectUnlinkResets(ctx, c, unlinkedProjects, reservedCursor.Int64); err != nil {
+		return 0, fmt.Errorf("invalidate unlinked projects: %w", err)
 	}
 	return insertProjectPurgeLog(ctx, c, project, counts, reservedCursor, actor, reason, originInstanceUID)
 }
@@ -219,20 +230,21 @@ type projectPurgeQueryer interface {
 }
 
 type projectIssuePurgeSnapshot struct {
-	id                          int64
-	uid, shortID, title, author string
-	comments, links, labels     int64
-	events                      int64
-	minEventID, maxEventID      sql.NullInt64
+	id                      int64
+	uid, shortID, author    string
+	comments, links, labels int64
+	events                  int64
+	minEventID, maxEventID  sql.NullInt64
 }
 
 // insertProjectIssuePurgeLogs retains per-issue identity for references that
 // survive the aggregate project purge. The existing purge_log record kind is
-// already portable through JSONL, so project purge needs no new schema.
+// already portable through JSONL, so project purge needs no new schema. Nothing
+// reads the titles, so they are left out and do not outlive the project.
 func insertProjectIssuePurgeLogs(ctx context.Context, c projectPurgeQueryer, project db.Project,
 	actor string, reason *string, originInstanceUID string,
 ) error {
-	rows, err := c.QueryContext(ctx, `SELECT i.id, i.uid, i.short_id, i.title, i.author,
+	rows, err := c.QueryContext(ctx, `SELECT i.id, i.uid, i.short_id, i.author,
        (SELECT COUNT(*) FROM comments c WHERE c.issue_id = i.id),
        (SELECT COUNT(*) FROM links l WHERE l.from_issue_id = i.id OR l.to_issue_id = i.id),
        (SELECT COUNT(*) FROM issue_labels l WHERE l.issue_id = i.id),
@@ -246,7 +258,7 @@ func insertProjectIssuePurgeLogs(ctx context.Context, c projectPurgeQueryer, pro
 	snapshots := make([]projectIssuePurgeSnapshot, 0)
 	for rows.Next() {
 		var snapshot projectIssuePurgeSnapshot
-		if err := rows.Scan(&snapshot.id, &snapshot.uid, &snapshot.shortID, &snapshot.title, &snapshot.author,
+		if err := rows.Scan(&snapshot.id, &snapshot.uid, &snapshot.shortID, &snapshot.author,
 			&snapshot.comments, &snapshot.links, &snapshot.labels, &snapshot.events,
 			&snapshot.minEventID, &snapshot.maxEventID); err != nil {
 			_ = rows.Close()
@@ -270,7 +282,7 @@ func insertProjectIssuePurgeLogs(ctx context.Context, c projectPurgeQueryer, pro
      event_count, events_deleted_min_id, events_deleted_max_id, actor, reason)
    VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			purgeUID, originInstanceUID, project.ID, snapshot.id, snapshot.uid, project.UID,
-			project.Name, snapshot.shortID, snapshot.title, snapshot.author, snapshot.comments,
+			project.Name, snapshot.shortID, "", snapshot.author, snapshot.comments,
 			snapshot.links, snapshot.labels, snapshot.events, snapshot.minEventID, snapshot.maxEventID,
 			actor, reason); err != nil {
 			return fmt.Errorf("insert project issue purge log: %w", err)

@@ -310,6 +310,15 @@ All notable changes to kata, grouped by release. Versioned releases start with
   installed version in place and shows the reason. It used to replace the
   working version without checking the new one.
 
+- Learn that a blocker or parent is gone when it was purged from another
+  project. After `kata purge` or `kata projects purge`, `kata events` and open
+  clients of every project that lost a link are told to reload. Before, they
+  kept showing the old link.
+- `kata projects purge` no longer copies issue titles into the audit record, so
+  later full exports don't contain them. Records from earlier purges keep their
+  titles. See
+  [Project commands](guide/workspaces-projects.md#project-commands) for what stays.
+
 ## 0.28.0
 <small>2026-12-23</small>
 

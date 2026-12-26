@@ -51,6 +51,7 @@ func checkCommentReplyProjectPurgeLineage(t *testing.T, store db.Storage) error 
 		require.NoError(t, err)
 		if record.IssueUID != nil && *record.IssueUID == target.UID {
 			tombstones++
+			require.Empty(t, record.IssueTitle, "titles must not outlive a purged project")
 		}
 	}
 	require.Equal(t, 1, tombstones, "project purge must retain per-issue identity in existing purge_log")
