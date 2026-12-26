@@ -82,7 +82,10 @@ func TestSearch_ContinuationRendering(t *testing.T) {
 		{"no cursor", cli.OutputHuman, false, `{"complete":false,"results":[]}`, "search results are incomplete\n", ""},
 		{"quiet", cli.OutputHuman, true, `{"complete":false,"next_cursor":"next","results":[]}`, "", ""},
 		{"json", cli.OutputJSON, false, `{"complete":false,"next_cursor":"next","results":[]}`, "", ""},
-		{"agent", cli.OutputAgent, false, `{"complete":false,"next_cursor":"next","results":[]}`, "", "next_cursor=next"},
+		{"agent", cli.OutputAgent, false, `{"complete":false,"next_cursor":"next","results":[]}`, "", "complete=false next_cursor=next\n"},
+		{"agent hybrid", cli.OutputAgent, false, `{"mode":"hybrid","complete":false,"results":[]}`, "", "mode=hybrid complete=false\n"},
+		{"agent degraded", cli.OutputAgent, false, `{"complete":false,"degraded":true,"degraded_reason":"timeout","results":[]}`, "", "complete=false degraded=timeout\n"},
+		{"agent legacy", cli.OutputAgent, false, `{"results":[]}`, "", "mode=lexical\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clitest.ResetFlags(t)
@@ -586,6 +589,22 @@ func TestSearch_DefaultStatusHintRequests(t *testing.T) {
 			}
 			hidden := tt.probe.Get("status")
 			assert.Equal(t, []any{map[string]any{"code": "excluded_" + hidden, "message": "no " + tt.config + " issues match; [search].default_status hides " + hidden + " matches; see " + next, "next": next}}, got["hints"])
+		})
+	}
+}
+
+func TestSearchAgentScorePrecision(t *testing.T) {
+	for _, tc := range []struct{ mode, first, second string }{
+		{"hybrid", "score=0.0328 ", "score=0.0323 "},
+		{"semantic", "score=0.0328 ", "score=0.0323 "},
+		{"lexical", "score=0.03 ", "score=0.03 "},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			out := renderSearch(t, cli.OutputAgent, `{"mode":"`+tc.mode+`","results":[
+				{"issue":{"short_id":"abc4","title":"Fix login","status":"open"},"score":0.032787},
+				{"issue":{"short_id":"abc5","title":"Update login docs","status":"open"},"score":0.032258}]}`)
+			assert.Contains(t, out, "issue=abc4 "+tc.first)
+			assert.Contains(t, out, "issue=abc5 "+tc.second)
 		})
 	}
 }
