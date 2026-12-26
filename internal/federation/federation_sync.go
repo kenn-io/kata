@@ -612,12 +612,12 @@ func pushDirectSpoke(
 						AdoptionBaselineEndEventID: adoptionBaselineEndEventID,
 						PartialNotEnrolled:         adoptionBaseline == "",
 					})
+				// The next leader may have delivered this batch while the hub's
+				// answer was on its way here.
+				if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
+					return leaseErr
+				}
 				if err != nil {
-					// The next leader may have delivered this batch while the
-					// hub's refusal was on its way here.
-					if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
-						return leaseErr
-					}
 					var statusErr *HubStatusError
 					if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusBadRequest {
 						runRefused := federationRunActorRefused(statusErr.Body)
@@ -987,6 +987,9 @@ func pullDirectSpoke(
 		}
 		if body.ResetRequired {
 			return recordPullError(ErrFederationResetRequired)
+		}
+		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+			return err
 		}
 		if err := store.RecordFederationSyncReset(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
 			return err
