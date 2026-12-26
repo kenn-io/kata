@@ -83,7 +83,7 @@ func TestCronPassoverDecode(t *testing.T) {
 		`{"version":1,"through":"0001-01-01T00:00:01Z","by":"` + long + `"}`,
 		`{"version":1,"through":"9999-12-31T23:59:59.999999999Z","by":"operator"}`,
 	} {
-		_, err := decodeCronPassover(jsontext.Value(raw))
+		_, err := DecodeCronPassover(jsontext.Value(raw))
 		require.NoError(t, err, raw)
 	}
 	for _, raw := range []string{
@@ -112,7 +112,7 @@ func TestCronPassoverDecode(t *testing.T) {
 		`{"version":1,"through":"2026-01-01T00:00:00Z","by":"operator","paused_at":1}`,
 		`{"version":1,"through":"2026-01-01T00:00:00Z","by":"operator","paused_at":"2026-01-01T01:00:00+01:00"}`,
 	} {
-		_, err := decodeCronPassover(jsontext.Value(raw))
+		_, err := DecodeCronPassover(jsontext.Value(raw))
 		require.ErrorIs(t, err, cron.ErrInvalid, raw)
 	}
 }
@@ -212,7 +212,7 @@ func TestCronPassoverResetRepair(t *testing.T) {
 				if mode == "unrepaired" {
 					history = history[:1]
 				}
-				err := validateCronResetHistory(history, current, "root")
+				err := ValidateCronResetHistory(history, current, "root")
 				if mode == "repaired" {
 					require.NoError(t, err)
 				} else {

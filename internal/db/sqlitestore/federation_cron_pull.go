@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/feddb"
 )
 
@@ -29,8 +30,8 @@ func prepareCronFederationMaterialization(ctx context.Context, tx *sql.Tx, proje
 	return federationMaterialization{binding: binding, projection: db.FoldEvents(events), cronOnly: true, cronAffected: true}, nil
 }
 
-func materializeCronOnlyTx(ctx context.Context, tx *sql.Tx, projectID int64, validator *db.CronReplayValidator) error {
-	if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+func materializeCronOnlyTx(ctx context.Context, tx *sql.Tx, projectID int64, validator *crondb.CronReplayValidator) error {
+	if err := crondb.LockCronProject(ctx, tx, projectID); err != nil {
 		return err
 	}
 	binding, err := scanFederationBinding(tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id = ?`, projectID))
@@ -42,9 +43,9 @@ func materializeCronOnlyTx(ctx context.Context, tx *sql.Tx, projectID int64, val
 		return err
 	}
 	if validator == nil {
-		validator = db.NewCronReplayValidator(tx, false)
+		validator = crondb.NewCronReplayValidator(tx, false)
 	}
-	return db.MaterializeCronDefinitions(ctx, tx, projectID, m.binding.HubProjectUID, m.projection, validator)
+	return crondb.MaterializeCronDefinitions(ctx, tx, projectID, m.binding.HubProjectUID, m.projection, validator)
 }
 
 func federationCronFoldEvents(ctx context.Context, tx *sql.Tx, projectID int64) ([]db.FoldEvent, error) {

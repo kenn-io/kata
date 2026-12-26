@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/mcpevent"
 )
@@ -34,7 +35,7 @@ func (d *Store) MaterializeFederatedEvents(ctx context.Context, projectID int64,
 		}
 		defer func() { _ = tx.Rollback() }()
 		if locked {
-			if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+			if err := crondb.LockCronProject(ctx, tx, projectID); err != nil {
 				return err
 			}
 		}
@@ -84,7 +85,7 @@ func (d *Store) MaterializeFederatedEvents(ctx context.Context, projectID int64,
 			if d.federationIngestPrepared != nil {
 				d.federationIngestPrepared()
 			}
-			if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+			if err := crondb.LockCronProject(ctx, tx, projectID); err != nil {
 				return err
 			}
 		}
@@ -159,7 +160,7 @@ func (d *Store) applyFullPull(ctx context.Context, projectID int64, eventUIDs []
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+	if err := crondb.LockCronProject(ctx, tx, projectID); err != nil {
 		return err
 	}
 	rehome, err := federationIssuesHeldElsewhere(ctx, tx, projectID, m.foldedIssueUIDs)
@@ -261,7 +262,7 @@ func checkFullPullPreparation(ctx context.Context, tx *sql.Tx, projectID int64, 
 func (d *Store) applyPulledFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID int64, eventUIDs []string, m federationMaterialization) error {
 	parent := ctx
 	txCtx, resets := db.WithFederationMoveResetCapture(ctx)
-	if err := m.apply(txCtx, tx, projectID, db.NewCronReplayValidator(tx, false)); err != nil {
+	if err := m.apply(txCtx, tx, projectID, crondb.NewCronReplayValidator(tx, false)); err != nil {
 		return err
 	}
 	if err := feddb.RecordFederationCurrentProjectResets(txCtx, tx, feddb.FederationPulledEventUIDs(txCtx), func(project db.Project) (int64, error) {

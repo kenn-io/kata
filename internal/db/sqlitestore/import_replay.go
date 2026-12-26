@@ -15,6 +15,7 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/mcpevent"
 )
@@ -50,7 +51,7 @@ func (d *Store) importReplay(ctx context.Context, recs []db.ImportRecord, opts d
 		return err
 	}
 	if !opts.MergeProject {
-		recs = db.ReconcileOwnerCronWorkflowReplay(recs)
+		recs = crondb.ReconcileOwnerCronWorkflowReplay(recs)
 	}
 
 	tx, err := d.BeginTx(ctx, nil)
@@ -108,7 +109,7 @@ func (d *Store) importReplay(ctx context.Context, recs []db.ImportRecord, opts d
 				return fmt.Errorf("clear replacement metadata: %w", err)
 			}
 		}
-		if err := db.DeleteAllCronAccessPoliciesTx(ctx, tx); err != nil {
+		if err := crondb.DeleteAllCronAccessPoliciesTx(ctx, tx); err != nil {
 			return err
 		}
 		// Labels describe the restored enrollment inventory, so target-only
@@ -503,7 +504,7 @@ const (
 func importRecord(ctx context.Context, tx *sql.Tx, r db.ImportRecord, opts db.ImportOptions, skippedLinkIDs map[int64]struct{}) (linkSkip, error) {
 	switch rec := r.(type) {
 	case *db.CronJobExport, *db.CronWorkflowExport, *db.CronRunExport:
-		return linkSkipNone, db.ReplayCronRecord(ctx, tx, rec, false)
+		return linkSkipNone, crondb.ReplayCronRecord(ctx, tx, rec, false)
 	case *db.MCPEventSubscriptionExport:
 		if opts.MergeProject {
 			return linkSkipNone, fmt.Errorf("%s records cannot be merged into a project", db.ImportKindMCPEventSubscription)
@@ -532,7 +533,7 @@ func importRecord(ctx context.Context, tx *sql.Tx, r db.ImportRecord, opts db.Im
 		_, err := tx.ExecContext(ctx, `INSERT INTO team_memberships(team_uid,actor) VALUES(?,?)`, rec.TeamUID, rec.Actor)
 		return linkSkipNone, err
 	case *db.ProjectCronAccessPolicy:
-		return linkSkipNone, db.ImportCronAccessPolicyTx(ctx, tx, *rec)
+		return linkSkipNone, crondb.ImportCronAccessPolicyTx(ctx, tx, *rec)
 	case *db.ProjectAccessPolicy:
 		if _, err := tx.ExecContext(ctx, `INSERT INTO project_access_policies(project_uid,visibility,revision) VALUES(?,?,?)`, rec.ProjectUID, rec.Visibility, rec.Revision); err != nil {
 			return linkSkipNone, err
