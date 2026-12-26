@@ -75,17 +75,19 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 		if err := db.CheckCronMergeCallerTx(ctx, tx, params.Access, source, target); err != nil {
 			return err
 		}
+		// These refusals come before the cron ones, whose advice can start jobs
+		// and would not make the merge possible.
+		if err := rejectProjectMergeBindingsTx(ctx, tx, source.ID, target.ID); err != nil {
+			return err
+		}
+		if err := rejectProjectMergeAccessWideningTx(ctx, tx, source.UID, target.UID); err != nil {
+			return err
+		}
 		metadataEvent, err := s.cronSQL().MergeProjects(ctx, tx, source, target, params.Actor)
 		if err != nil {
 			return err
 		}
-		if err := rejectProjectMergeBindingsTx(ctx, tx, source.ID, target.ID); err != nil {
-			return err
-		}
 		if err := feddb.CheckFederationProjectIdentityRetirement(ctx, tx, source); err != nil {
-			return err
-		}
-		if err := rejectProjectMergeAccessWideningTx(ctx, tx, source.UID, target.UID); err != nil {
 			return err
 		}
 		if err := lockAndRejectFreshExternalRootClaimsForProjectTx(
