@@ -174,7 +174,7 @@ func expandPromptPath(raw string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := os.Lstat(path); err == nil || errors.Is(err, os.ErrPermission) {
+	if _, err := os.Lstat(path); err == nil || errors.Is(err, fs.ErrPermission) || (filepath.Separator != '\\' && !errors.Is(err, fs.ErrNotExist)) {
 		return path, nil
 	}
 	switch {

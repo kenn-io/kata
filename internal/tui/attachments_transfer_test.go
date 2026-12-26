@@ -605,6 +605,25 @@ func TestAttachmentsSectionDisappearsWhenCapabilityTurnsOff(t *testing.T) {
 	})
 }
 
+func TestUploadPreservesLiteralPathOnLookupError(t *testing.T) {
+	if filepath.Separator == '\\' {
+		t.Skip("Windows paths use backslashes as separators")
+	}
+	t.Chdir(t.TempDir())
+	require.NoError(t, os.Mkdir("files", 0o700))
+	require.NoError(t, os.WriteFile("files/notes.txt", []byte("wrong"), 0o600))
+	require.NoError(t, os.WriteFile(`fi\les`, nil, 0o600))
+	require.NoError(t, os.Symlink(`fil\es`, `fil\es`))
+	for _, path := range []string{`fi\les/notes.txt`, `fil\es/notes.txt`} {
+		rec := &recorder{}
+		m := attachmentModel(t, uploadServer(t, rec), 2048, true, tuiclient.AuthInfo{})
+		m, cmd := enterPath(t, m, 'U', path)
+		m = runTransfer(t, m, cmd)
+		assert.Empty(t, rec.all(), path)
+		assert.Contains(t, m.input.err, "attachment.add failed", path)
+	}
+}
+
 func TestAttachmentPromptPathForms(t *testing.T) {
 	src := func(t *testing.T, dir, name string) {
 		t.Helper()
