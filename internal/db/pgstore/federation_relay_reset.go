@@ -59,11 +59,11 @@ func (b relayResetBackend) ValidateRelayResetEvents(projectUID string, events []
 	return nil
 }
 
-func (b relayResetBackend) ReplaceRelayHistory(ctx context.Context, projectID int64, projectUID string) error {
+func (b relayResetBackend) ReplaceRelayHistory(ctx context.Context, projectID int64, projectUID string, incomingEventUIDs []string) error {
 	if err := lockEventSequenceTx(ctx, b.tx); err != nil {
 		return err
 	}
-	return clearRelayProjectTx(ctx, b.tx, projectID, projectUID)
+	return clearRelayProjectTx(ctx, b.tx, projectID, projectUID, b.d.instanceUID, incomingEventUIDs)
 }
 
 func (b relayResetBackend) DeleteProjectProvenance(ctx context.Context, projectUID string) error {

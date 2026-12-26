@@ -336,6 +336,11 @@ func relayConnectTargetPeerAllowedTx(ctx context.Context, tx *sql.Tx, projectID,
 // sync uses a signed current-state checkpoint rather than rewriting or sharing
 // those historical private endpoints.
 func relayEventCrossesProjectTx(ctx context.Context, tx *sql.Tx, projectID int64, event db.RemoteEvent) (bool, error) {
+	if event.Type == "issue.moved" {
+		// Issue moves always cross a project boundary and are not supported over
+		// relay (see feddb.ValidateRelaySourceEventType).
+		return true, nil
+	}
 	payload := db.PayloadMap(event.Payload)
 	if event.Type == "issue.closed" {
 		crossing, err := relayCloseParentCrossesProjectTx(ctx, tx, projectID, payload)

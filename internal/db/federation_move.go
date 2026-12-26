@@ -38,7 +38,7 @@ func federationMoveSupersededSQL(alias string) string {
 
 // FederationResetOwedEventSQL excludes events retained for issues in another project.
 func FederationResetOwedEventSQL(alias string, postgres bool) string {
-	return FederationUnresolvedEventSQL(alias) + ` AND NOT (` + FederationHeldEventSQL(alias) + `) AND NOT (` + FederationEventReferencesMovedIssueSQL(alias, postgres) + `)`
+	return FederationUnresolvedEventSQL(alias, postgres) + ` AND NOT (` + FederationHeldEventSQL(alias) + `) AND NOT (` + FederationEventReferencesMovedIssueSQL(alias, postgres) + `)`
 }
 
 // FederationEventReferencesMovedIssueSQL includes every peer in link edits.
@@ -89,9 +89,28 @@ func RetainFederationAdoptedComments(ctx context.Context, tx *sql.Tx, projectID 
 	return err
 }
 
-// FederationUnresolvedEventSQL excludes events already accepted or superseded on leave.
-func FederationUnresolvedEventSQL(alias string) string {
+// FederationLocalMoveEventSQL matches issue.moved events authored outside
+// federation. Federated moves carry a non-null issue snapshot; local moves
+// between standalone or detached projects omit it and are never valid on a
+// hub's move ingest route.
+func FederationLocalMoveEventSQL(alias string, postgres bool) string {
+	if postgres {
+		return `(` + alias + `.type='issue.moved' AND COALESCE(jsonb_typeof(` + alias + `.payload::jsonb->'snapshot'),'null')='null')`
+	}
+	return `(` + alias + `.type='issue.moved' AND json_extract(` + alias + `.payload,'$.snapshot') IS NULL)`
+}
+
+// FederationUnacknowledgedEventSQL excludes events already accepted or
+// superseded on leave without engine-specific payload inspection. Callers
+// that already filter away issue.moved may use this backend-agnostic form.
+func FederationUnacknowledgedEventSQL(alias string) string {
 	return alias + `.type IN (` + FederationPushEventTypesSQL() + `) AND NOT EXISTS (SELECT 1 FROM meta WHERE key='` + FederationAcknowledgedEventPrefix + `' || (SELECT uid FROM projects WHERE id=` + alias + `.project_id) || '.' || ` + alias + `.uid)`
+}
+
+// FederationUnresolvedEventSQL excludes events already accepted, superseded on
+// leave, or authored as snapshot-less local moves while detached.
+func FederationUnresolvedEventSQL(alias string, postgres bool) string {
+	return FederationUnacknowledgedEventSQL(alias) + ` AND NOT ` + FederationLocalMoveEventSQL(alias, postgres)
 }
 
 // RecordFederationAcknowledgedEvents retains exact accepted event identities.
@@ -129,9 +148,9 @@ func IsFederationEventAcknowledged(ctx context.Context, q MoveQuery, projectID i
 }
 
 // FoldFederationAcknowledgedEvents advances only through consecutive accepted events.
-func FoldFederationAcknowledgedEvents(ctx context.Context, tx *sql.Tx, projectID int64, origin string) error {
+func FoldFederationAcknowledgedEvents(ctx context.Context, tx *sql.Tx, projectID int64, origin string, postgres bool) error {
 	var cursor int64
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(e.id),0) FROM events e JOIN projects p ON p.id=e.project_id JOIN federation_bindings b ON b.project_id=e.project_id JOIN meta m ON m.key=$1 || p.uid || '.' || e.uid WHERE e.project_id=$2 AND e.origin_instance_uid=$3 AND e.id>b.push_cursor_event_id AND NOT EXISTS (SELECT 1 FROM events prior WHERE prior.project_id=e.project_id AND prior.origin_instance_uid=$3 AND prior.id>b.push_cursor_event_id AND prior.id<e.id AND `+FederationUnresolvedEventSQL("prior")+`)`, FederationAcknowledgedEventPrefix, projectID, origin).Scan(&cursor)
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(e.id),0) FROM events e JOIN projects p ON p.id=e.project_id JOIN federation_bindings b ON b.project_id=e.project_id JOIN meta m ON m.key=$1 || p.uid || '.' || e.uid WHERE e.project_id=$2 AND e.origin_instance_uid=$3 AND e.id>b.push_cursor_event_id AND NOT EXISTS (SELECT 1 FROM events prior WHERE prior.project_id=e.project_id AND prior.origin_instance_uid=$3 AND prior.id>b.push_cursor_event_id AND prior.id<e.id AND `+FederationUnresolvedEventSQL("prior", postgres)+`)`, FederationAcknowledgedEventPrefix, projectID, origin).Scan(&cursor)
 	if err != nil {
 		return err
 	}
@@ -266,8 +285,8 @@ func CheckFederationKeptIssueMove(ctx context.Context, q MoveQuery, from, to int
 }
 
 // KeepFederationEventLocalTx records the hub's refusal for an old-actor event.
-func KeepFederationEventLocalTx(ctx context.Context, tx *sql.Tx, projectID, eventID int64, origin string) (bool, error) {
-	return keepFederationLocalTx(ctx, tx, projectID, eventID, origin, `EXISTS (SELECT 1 FROM federation_bindings b WHERE b.project_id=e.project_id AND b.bound_actor<>e.actor) AND e.type IN (`+FederationPushEventTypesSQL()+`)`)
+func KeepFederationEventLocalTx(ctx context.Context, tx *sql.Tx, projectID, eventID int64, origin string, postgres bool) (bool, error) {
+	return keepFederationLocalTx(ctx, tx, projectID, eventID, origin, `EXISTS (SELECT 1 FROM federation_bindings b WHERE b.project_id=e.project_id AND b.bound_actor<>e.actor) AND e.type IN (`+FederationPushEventTypesSQL()+`)`, postgres)
 }
 
 func federationKeptDependentSQL(postgres bool) string {
@@ -280,12 +299,12 @@ func federationKeptDependentSQL(postgres bool) string {
 
 // KeepFederationDependentLocalTx records a hub refusal for local-only history.
 func KeepFederationDependentLocalTx(ctx context.Context, tx *sql.Tx, projectID, eventID int64, origin string, postgres bool) (bool, error) {
-	return keepFederationLocalTx(ctx, tx, projectID, eventID, origin, federationKeptDependentSQL(postgres))
+	return keepFederationLocalTx(ctx, tx, projectID, eventID, origin, federationKeptDependentSQL(postgres), postgres)
 }
 
 // KeepFederationCommentDependentLocalTx retains edits and replies to local comments.
 func KeepFederationCommentDependentLocalTx(ctx context.Context, tx *sql.Tx, projectID, eventID int64, origin string, postgres bool) (bool, error) {
-	return keepFederationLocalTx(ctx, tx, projectID, eventID, origin, federationCommentDependentSQL(postgres))
+	return keepFederationLocalTx(ctx, tx, projectID, eventID, origin, federationCommentDependentSQL(postgres), postgres)
 }
 
 func federationCommentDependentSQL(postgres bool) string {
@@ -308,7 +327,7 @@ func federationCommentDependentSQL(postgres bool) string {
 	return condition
 }
 
-func keepFederationLocalTx(ctx context.Context, tx *sql.Tx, projectID, eventID int64, origin, condition string) (bool, error) {
+func keepFederationLocalTx(ctx context.Context, tx *sql.Tx, projectID, eventID int64, origin, condition string, postgres bool) (bool, error) {
 	//nolint:gosec // G202: SQL fragments use fixed aliases; values are bound.
 	res, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value)
  SELECT $1 || p.uid || '.' || e.uid,'local' FROM events e JOIN projects p ON p.id=e.project_id
@@ -322,7 +341,7 @@ func keepFederationLocalTx(ctx context.Context, tx *sql.Tx, projectID, eventID i
 	if err != nil || n == 0 {
 		return false, err
 	}
-	return true, FoldFederationAcknowledgedEvents(ctx, tx, projectID, origin)
+	return true, FoldFederationAcknowledgedEvents(ctx, tx, projectID, origin, postgres)
 }
 
 // HasKeptFederationEvents reports whether a project has retained events.
@@ -334,7 +353,7 @@ func HasKeptFederationEvents(ctx context.Context, q MoveQuery, projectID int64) 
 
 // CheckFederationMoveSourceLifecycle keeps a native source joined while a
 // destination still owes a locally authored move that needs its credential.
-func CheckFederationMoveSourceLifecycle(ctx context.Context, tx *sql.Tx, projectID int64, originInstanceUID string, leaving bool) error {
+func CheckFederationMoveSourceLifecycle(ctx context.Context, tx *sql.Tx, projectID int64, originInstanceUID string, leaving, postgres bool) error {
 	var sourceUID string
 	err := tx.QueryRowContext(ctx, `SELECT p.uid FROM projects p
  JOIN federation_bindings b ON b.project_id=p.id
@@ -363,7 +382,7 @@ func CheckFederationMoveSourceLifecycle(ctx context.Context, tx *sql.Tx, project
  JOIN federation_bindings b ON b.project_id=e.project_id
  WHERE e.type='issue.moved' AND e.origin_instance_uid=$1
  AND b.role='spoke' AND b.relay_config IS NULL
- AND e.id>b.push_cursor_event_id AND `+FederationUnresolvedEventSQL("e"), originInstanceUID)
+ AND e.id>b.push_cursor_event_id AND `+FederationUnresolvedEventSQL("e", postgres), originInstanceUID)
 	if err != nil {
 		return err
 	}
@@ -388,7 +407,7 @@ func CheckFederationMoveSourceLifecycle(ctx context.Context, tx *sql.Tx, project
 	if err := rows.Close(); err != nil {
 		return err
 	}
-	pending, err := federationMoveSourceHasPendingEvents(ctx, tx, projectID, originInstanceUID, hasSupersededMove)
+	pending, err := federationMoveSourceHasPendingEvents(ctx, tx, projectID, originInstanceUID, hasSupersededMove, postgres)
 	if err != nil {
 		return err
 	}
@@ -407,7 +426,7 @@ func federationMoveSourceHasPendingEvents(
 	tx *sql.Tx,
 	projectID int64,
 	originInstanceUID string,
-	leaving bool,
+	leaving, postgres bool,
 ) (bool, error) {
 	movedIssueEvents := `SELECT EXISTS(SELECT 1 FROM events e
  JOIN federation_bindings b ON b.project_id=e.project_id
@@ -416,7 +435,7 @@ func federationMoveSourceHasPendingEvents(
 	var pending bool
 	if !leaving {
 		if err := tx.QueryRowContext(ctx, movedIssueEvents+` AND e.id>b.push_cursor_event_id
- AND `+FederationUnresolvedEventSQL("e")+`)`,
+ AND `+FederationUnresolvedEventSQL("e", postgres)+`)`,
 			projectID, originInstanceUID).Scan(&pending); err != nil {
 			return false, err
 		}
@@ -1139,7 +1158,7 @@ func ClearFederatedMovedIssueHistory(ctx context.Context, tx *sql.Tx, projectID 
  AND e.issue_uid IN (SELECT uid FROM issues WHERE project_id=$1)
  AND e.id>b.push_cursor_event_id
  AND NOT (`+FederationHeldEventSQL("e")+`)
- AND `+FederationUnresolvedEventSQL("e")+`)`, projectID, originInstanceUID).Scan(&pending); err != nil {
+ AND `+FederationUnresolvedEventSQL("e", postgres)+`)`, projectID, originInstanceUID).Scan(&pending); err != nil {
 		return err
 	}
 	if pending {
@@ -1181,5 +1200,38 @@ func ClearFederatedProjectEvents(ctx context.Context, tx *sql.Tx, projectID int6
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE events SET related_issue_id=NULL
  WHERE related_issue_id IN (SELECT id FROM issues WHERE project_id=$1)`, projectID)
+	return err
+}
+
+// ClearRelayHistoryEvents removes project events replaced by a relay reset
+// checkpoint while clearing stale external move history for issues currently
+// in projectID and preserving local un-receipted events for issues currently
+// held in another local project that are absent from incomingEventUIDs.
+func ClearRelayHistoryEvents(ctx context.Context, tx *sql.Tx, projectID int64, projectUID, originInstanceUID string, incomingEventUIDs []string, postgres bool) error {
+	if err := ClearFederatedMovedIssueHistory(ctx, tx, projectID, originInstanceUID, postgres); err != nil {
+		return err
+	}
+	if incomingEventUIDs == nil {
+		incomingEventUIDs = []string{}
+	}
+	incomingJSON, err := json.Marshal(incomingEventUIDs)
+	if err != nil {
+		return err
+	}
+	incomingCheck := `NOT EXISTS(SELECT 1 FROM json_each($4) inc WHERE inc.value=events.uid)`
+	if postgres {
+		incomingCheck = `NOT EXISTS(SELECT 1 FROM jsonb_array_elements_text($4::jsonb) inc(uid) WHERE inc.uid=events.uid)`
+	}
+	//nolint:gosec // Only fixed event-type and backend JSON predicates are concatenated; all values are bound.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE project_id=$1
+ AND NOT (type IN (`+RelayResetRetainedEventTypesSQL()+`) AND issue_uid IS NULL AND issue_id IS NULL AND NOT EXISTS(SELECT 1 FROM federation_event_provenance p WHERE p.project_uid=$2 AND p.event_uid=events.uid))
+ AND NOT (origin_instance_uid=$3 AND issue_uid IS NOT NULL AND EXISTS(SELECT 1 FROM issues i WHERE i.uid=events.issue_uid AND i.project_id<>$1) AND NOT EXISTS(SELECT 1 FROM federation_event_provenance p WHERE p.project_uid=$2 AND p.event_uid=events.uid) AND `+incomingCheck+`)`,
+		projectID, projectUID, originInstanceUID, string(incomingJSON)); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE events SET issue_id=NULL WHERE issue_id IN (SELECT id FROM issues WHERE project_id=$1)`, projectID); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE events SET related_issue_id=NULL WHERE related_issue_id IN (SELECT id FROM issues WHERE project_id=$1)`, projectID)
 	return err
 }

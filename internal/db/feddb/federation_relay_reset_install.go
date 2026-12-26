@@ -229,7 +229,11 @@ func (p RelayResetProtocol) applyReset(ctx context.Context, install relayResetIn
 	// Daemon-local catalog history, such as renames and alias removals, has no
 	// root receipt and is not in the snapshot, so it stays. Every other record,
 	// including anything a root receipt attests, is replaced.
-	if err := p.Backend.ReplaceRelayHistory(ctx, install.projectID, install.projectUID); err != nil {
+	incomingUIDs := make([]string, 0, len(install.events))
+	for _, event := range install.events {
+		incomingUIDs = append(incomingUIDs, event.EventUID)
+	}
+	if err := p.Backend.ReplaceRelayHistory(ctx, install.projectID, install.projectUID, incomingUIDs); err != nil {
 		return err
 	}
 	if err := p.Backend.DeleteProjectProvenance(ctx, install.projectUID); err != nil {

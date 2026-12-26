@@ -340,6 +340,11 @@ func relayEventCrossesProjectTx(ctx context.Context, tx *sql.Tx, projectID int64
 }
 
 func relayEventCrossesProjectCachedTx(ctx context.Context, tx *sql.Tx, projectID int64, event db.RemoteEvent, ownIssues map[string]bool) (bool, error) {
+	if event.Type == "issue.moved" {
+		// Issue moves always cross a project boundary and are not supported over
+		// relay (see feddb.ValidateRelaySourceEventType).
+		return true, nil
+	}
 	payload := db.PayloadMap(event.Payload)
 	if event.Type == "issue.closed" {
 		crossing, err := relayCloseParentCrossesProjectTx(ctx, tx, projectID, payload)
