@@ -261,6 +261,11 @@ func registerIssuesHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if err := rejectPriorityLabels(in.Body.Labels, "kata create --priority N or kata_create with priority"); err != nil {
 			return nil, err
 		}
+		for key, raw := range in.Body.Metadata {
+			if err := metadata.ValidatePortableWrite(key, raw); err != nil {
+				return nil, api.NewError(400, "invalid_metadata_value", fmt.Sprintf("metadata %q: %v", key, err), "", nil)
+			}
+		}
 
 		// Fresh create (no reuse): now run the state-dependent link-target
 		// gates. A target in an archived project (link_target_archived) or a

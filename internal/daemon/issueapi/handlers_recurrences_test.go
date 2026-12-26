@@ -845,6 +845,70 @@ func TestPatchRecurrenceLocalFutureRevisionInterleaving(t *testing.T) {
 	}
 }
 
+func TestRecurrenceRejectsHostDependentTimezone(t *testing.T) {
+	const zone = "EST"
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	p := daemontest.SeedProject(t, env, "example-project")
+	rec := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "2026-08-03", "UTC", "Weekly review")
+	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: p.ID, Title: "Existing", Author: "tester"})
+	require.NoError(t, err)
+	before := recurrenceWriteCursor(t, env)
+	for _, ref := range []string{"", issue.ShortID} {
+		body := fmt.Sprintf(`{"actor":"tester","initial_issue_ref":%q,"rrule":"FREQ=WEEKLY","dtstart":"2026-08-03","timezone":%q,"template":{"title":"New"}}`, ref, zone)
+		resp := daemontest.DoPost(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences", env.URL, p.ID), body)
+		raw := daemontest.ReadClose(t, resp)
+		require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(raw))
+		require.Contains(t, string(raw), zone)
+	}
+	url := fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID)
+	resp := daemontest.DoPatch(t, env, url, fmt.Sprintf(`{"actor":"tester","timezone":%q}`, zone), `"rev-1"`)
+	raw := daemontest.ReadClose(t, resp)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(raw))
+	require.Contains(t, string(raw), zone)
+	resp = daemontest.DoPatch(t, env, url, fmt.Sprintf(`{"actor":"tester","timezone":%q}`, zone), `"rev-99"`)
+	daemontest.AssertAPIError(t, resp.StatusCode, daemontest.ReadClose(t, resp), http.StatusPreconditionFailed, "revision_conflict")
+	assert.Equal(t, before, recurrenceWriteCursor(t, env))
+}
+
+func TestRecurrenceTemplateTimezoneWriteValidation(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	p := daemontest.SeedProject(t, env, "example-project")
+	rec := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "2026-08-03", "UTC", "Weekly review")
+	url := fmt.Sprintf("%s/api/v1/projects/%d/recurrences", env.URL, p.ID)
+	resp := daemontest.DoPost(t, env, url, `{"actor":"tester","rrule":"FREQ=WEEKLY","dtstart":"2026-08-03","timezone":"UTC","template":{"title":"New","metadata":{"deadline_on":"2026-08-20[EST]"}}}`)
+	raw := daemontest.ReadClose(t, resp)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(raw))
+	resp = daemontest.DoPatch(t, env, url+"/"+rec.UID, `{"actor":"tester","template":{"metadata":{"deadline_on":"2026-08-20[EST]"}}}`, `"rev-1"`)
+	raw = daemontest.ReadClose(t, resp)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(raw))
+}
+
+func TestRecurrenceLegacyTimezoneAndTemplate(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	p := daemontest.SeedProject(t, env, "example-project")
+	for _, echo := range []bool{false, true} {
+		rec, _, err := env.DB.CreateRecurrence(t.Context(), db.CreateRecurrenceIn{ProjectID: p.ID, Actor: "tester", Rule: "FREQ=WEEKLY", DTStart: "2026-08-03", Timezone: "EST", Template: db.RecurrenceTemplate{Title: "Legacy", Metadata: []byte(`{"deadline_on":"2026-08-20[EST]"}`)}})
+		require.NoError(t, err)
+		body := `{"actor":"tester","template":{"metadata":{"deadline_on":"2026-08-20[EST]","custom":"new"}}}`
+		if echo {
+			body = `{"actor":"tester","timezone":"EST","template":{"metadata":{"deadline_on":"2026-08-20[\u0045ST]","custom":"new"}}}`
+		}
+		url := fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID)
+		resp := daemontest.DoPatch(t, env, url, body, `"rev-1"`)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(daemontest.ReadClose(t, resp)))
+	}
+}
+
+func TestRecurrenceOpaqueLargeNumber(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	p := daemontest.SeedProject(t, env, "example-project")
+	rec, _, err := env.DB.CreateRecurrence(t.Context(), db.CreateRecurrenceIn{ProjectID: p.ID, Actor: "tester", Rule: "FREQ=WEEKLY", DTStart: "2026-08-03", Timezone: "UTC", Template: db.RecurrenceTemplate{Title: "Example", Metadata: []byte(`{"big":1e400}`)}})
+	require.NoError(t, err)
+	url := fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID)
+	resp := daemontest.DoPatch(t, env, url, `{"actor":"tester","template":{"metadata":{"big":1}}}`, `"rev-1"`)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(daemontest.ReadClose(t, resp)))
+}
+
 func TestRecurrencePullOnlySpoke(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
 	p := daemontest.SeedProject(t, env, "spoke-project")

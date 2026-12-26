@@ -1,6 +1,7 @@
 package issueapi_test
 
 import (
+	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"fmt"
@@ -277,6 +278,10 @@ func TestPatchMetadata_InvalidValueOnKnownKey_400(t *testing.T) {
 		subject metadataSubject
 		patch   string // registered key with a value of the wrong JSON type
 	}{
+		{metadataSubjects()[0], `{"timezone":"EST"}`},
+		{metadataSubjects()[0], `{"timezone":"Japan"}`},
+		{metadataSubjects()[0], `{"timezone":"Local"}`},
+		{metadataSubjects()[0], `{"scheduled_on":"2026-08-20T09:30[EST]"}`},
 		{metadataSubjects()[0], `{"scheduled_on":123}`}, // scheduled_on expects a date string
 		{metadataSubjects()[1], `{"area":123}`},         // area is TypeString
 	}
@@ -584,4 +589,96 @@ func TestPatchProjectMetadata_RejectsCombinedInboxDesignation(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"role":"inbox"}`, string(previous.Metadata))
 	assert.JSONEq(t, `{}`, string(target.Metadata))
+}
+
+func TestIssueTimezoneWriteValidation(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	p := daemontest.SeedProject(t, env, "src")
+	for _, tc := range []struct {
+		key, value string
+		want       int
+	}{
+		{"timezone", "EST", http.StatusBadRequest}, {"timezone", "Japan", http.StatusBadRequest}, {"timezone", "Local", http.StatusBadRequest},
+		{"scheduled_on", "2026-08-20T09:30[EST]", http.StatusBadRequest}, {"deadline_on", "2026-08-20[Japan]", http.StatusBadRequest},
+		{"timezone", "UTC", http.StatusOK}, {"timezone", "America/New_York", http.StatusOK},
+	} {
+		t.Run(tc.key+"/"+tc.value, func(t *testing.T) {
+			body := fmt.Sprintf(`{"actor":"tester","title":%q,"metadata":{%q:%q}}`, tc.value, tc.key, tc.value)
+			resp := daemontest.DoPost(t, env, fmt.Sprintf("%s/api/v1/projects/%d/issues", env.URL, p.ID), body)
+			raw := daemontest.ReadClose(t, resp)
+			require.Equal(t, tc.want, resp.StatusCode, string(raw))
+			if tc.want == http.StatusBadRequest {
+				assert.Contains(t, string(raw), tc.key)
+			}
+		})
+	}
+}
+
+func TestPatchIssueMetadataLegacyTimezone(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	p, issue := daemontest.SeedProjectAndIssue(t, env)
+	_, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "tester", Patch: map[string]jsontext.Value{"timezone": jsontext.Value(`"EST"`), "scheduled_on": jsontext.Value(`"2026-08-20[EST]"`)}})
+	require.NoError(t, err)
+	url := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/metadata", env.URL, p.ID, issue.ShortID)
+	for _, patch := range []string{`{"timezone":"EST","scheduled_on":"2026-08-20[EST]"}`, `{"timezone":"\u0045ST","scheduled_on":"2026-08-20[EST]"}`} {
+		resp := daemontest.DoPostWithIfMatch(t, env, url, `{"actor":"tester","patch":`+patch+`}`, "")
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(daemontest.ReadClose(t, resp)))
+	}
+	for _, patch := range []string{`{"timezone":"Japan"}`, `{"scheduled_on":"2026-08-27[EST]"}`} {
+		resp := daemontest.DoPostWithIfMatch(t, env, url, `{"actor":"tester","patch":`+patch+`}`, "")
+		require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(daemontest.ReadClose(t, resp)))
+	}
+	current, err := env.DB.IssueByID(t.Context(), issue.ID)
+	require.NoError(t, err)
+	resp := daemontest.DoPostWithIfMatch(t, env, url, `{"actor":"tester","patch":{"custom":"value"}}`, fmt.Sprintf(`"rev-%d"`, current.Revision))
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(daemontest.ReadClose(t, resp)))
+	current, err = env.DB.IssueByID(t.Context(), issue.ID)
+	require.NoError(t, err)
+	assert.Contains(t, string(current.Metadata), `"timezone":"EST"`)
+	resp = daemontest.DoPostWithIfMatch(t, env, url, `{"actor":"tester","patch":{"timezone":null}}`, fmt.Sprintf(`"rev-%d"`, current.Revision))
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(daemontest.ReadClose(t, resp)))
+	current, err = env.DB.IssueByID(t.Context(), issue.ID)
+	require.NoError(t, err)
+	assert.NotContains(t, string(current.Metadata), `"timezone"`)
+}
+
+// updateBeforeMetadataPatch simulates another writer after the handler reads the issue.
+type updateBeforeMetadataPatch struct{ db.Storage }
+
+func (s updateBeforeMetadataPatch) PatchIssueMetadata(ctx context.Context, in db.PatchIssueMetadataIn) (db.PatchIssueMetadataOut, error) {
+	_, err := s.Storage.PatchIssueMetadata(db.WithMetadataPatchHook(ctx, nil), db.PatchIssueMetadataIn{
+		IssueID: in.IssueID, Actor: "tester", Patch: map[string]jsontext.Value{"timezone": jsontext.Value(`"UTC"`)},
+	})
+	if err != nil {
+		return db.PatchIssueMetadataOut{}, err
+	}
+	return s.Storage.PatchIssueMetadata(ctx, in)
+}
+
+func TestPatchMetadataLiveLegacyValue(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"), func(cfg *httpd.Config) { cfg.DB = updateBeforeMetadataPatch{cfg.DB} })
+	p, issue := daemontest.SeedProjectAndIssue(t, env)
+	_, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "tester", Patch: map[string]jsontext.Value{"timezone": jsontext.Value(`"EST"`)}})
+	require.NoError(t, err)
+	url := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/metadata", env.URL, p.ID, issue.ShortID)
+	resp := daemontest.DoPostWithIfMatch(t, env, url, `{"actor":"tester","patch":{"timezone":"EST"}}`, "")
+	body := daemontest.ReadClose(t, resp)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
+	assert.Contains(t, string(body), "invalid_metadata_value")
+	current, err := env.DB.IssueByID(t.Context(), issue.ID)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"timezone":"UTC"}`, string(current.Metadata))
+}
+
+func TestPatchMetadataOpaqueLargeNumber(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("tok"))
+	p, issue := daemontest.SeedProjectAndIssue(t, env)
+	_, err := env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: issue.ID, Actor: "tester", Patch: map[string]jsontext.Value{"big": jsontext.Value(`1e400`)}})
+	require.NoError(t, err)
+	url := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/metadata", env.URL, p.ID, issue.ShortID)
+	resp := daemontest.DoPostWithIfMatch(t, env, url, `{"actor":"tester","patch":{"big":1}}`, "")
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(daemontest.ReadClose(t, resp)))
+	current, err := env.DB.IssueByID(t.Context(), issue.ID)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"big":1}`, string(current.Metadata))
 }

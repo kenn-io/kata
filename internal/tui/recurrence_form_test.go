@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"io"
 	"net/http"
@@ -520,6 +521,16 @@ func TestSaveRecurrenceRequiresGuardedStartAPI(t *testing.T) {
 	require.Error(t, err)
 	assert.Zero(t, posts, "an older daemon cannot enforce a guarded start")
 	assert.Contains(t, err.Error(), "upgrade the daemon")
+}
+
+func TestSaveRecurrenceLegacyIssueTimezone(t *testing.T) {
+	h := newRecurrenceHarness(t, viewDetail)
+	updated, err := h.env.DB.PatchIssueMetadata(t.Context(), db.PatchIssueMetadataIn{IssueID: h.issue.ID, Actor: "alice", Patch: map[string]jsontext.Value{"timezone": jsontext.Value(`"EST"`)}})
+	require.NoError(t, err)
+	client := newConnectedUndoClient(t, tuiclient.NewClient(h.env.URL, h.env.HTTP))
+	_, err = client.SaveRecurrence(t.Context(), h.issue.ProjectID, h.issue.UID, tuiclient.RecurrenceInput{Rule: "FREQ=DAILY", Start: "2026-11-09", Actor: "alice", IssueRevision: updated.Issue.Revision})
+	require.ErrorContains(t, err, "EST")
+	require.Empty(t, h.rows())
 }
 
 func TestRecurrenceIncomingMutationRefreshesDetail(t *testing.T) {

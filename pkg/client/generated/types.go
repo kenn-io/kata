@@ -1530,7 +1530,7 @@ type CreateRecurrenceRequestBody struct {
 	Rrule           string                  `json:"rrule" validate:"required"`
 	Template        RecurrenceTemplateInput `json:"template"`
 
-	// Timezone IANA time zone such as America/New_York or UTC. Local is rejected because it depends on the daemon host.
+	// Timezone IANA time zone such as America/New_York or UTC. Host-dependent names are rejected.
 	Timezone string `json:"timezone" validate:"required"`
 }
 
@@ -7036,7 +7036,7 @@ type PatchRecurrenceRequestBody struct {
 	Rrule    *string                        `json:"rrule,omitempty"`
 	Template *RecurrenceTemplateUpdateInput `json:"template,omitempty"`
 
-	// Timezone IANA time zone such as America/New_York or UTC. Changes to Local are rejected; an existing Local value may be retained by omitting timezone or echoing Local.
+	// Timezone IANA time zone such as America/New_York or UTC. Host-dependent names are rejected; an existing value may be retained by omitting timezone or echoing it.
 	Timezone *string `json:"timezone,omitempty"`
 }
 

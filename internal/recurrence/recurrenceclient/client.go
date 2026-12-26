@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/textsafe"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -157,7 +158,7 @@ var ErrLocalZone = errors.New(`"Local" is not an IANA zone`)
 // zone the daemon can resolve the same way on every host, so it is never
 // returned.
 func ResolveZone(explicit, recurrenceZone, issueZone, daemonZone string, localZone func() string) (string, error) {
-	for _, zone := range []string{strings.TrimSpace(explicit), recurrenceZone, issueZone} {
+	for _, zone := range []string{strings.TrimSpace(explicit), recurrenceZone} {
 		if zone == "" {
 			continue
 		}
@@ -166,13 +167,24 @@ func ResolveZone(explicit, recurrenceZone, issueZone, daemonZone string, localZo
 		}
 		return zone, nil
 	}
-	if zone := strings.TrimSpace(daemonZone); zone != "" && zone != "Local" {
-		return zone, nil
+	zone, source := issueZone, "issue"
+	if zone == "" {
+		if zone = strings.TrimSpace(daemonZone); zone != "" && zone != "Local" {
+			return portableZone(zone, "daemon")
+		}
+		zone, source = localZone(), "local"
 	}
-	if zone := localZone(); zone != "" {
-		return zone, nil
+	return portableZone(zone, source)
+}
+
+func portableZone(zone, source string) (string, error) {
+	if zone != "" && !metadata.PortableTimezone(zone) {
+		return "", fmt.Errorf("%s timezone %q is not portable; specify a portable IANA timezone such as America/New_York or UTC", source, zone)
 	}
-	return "UTC", nil
+	if zone == "" {
+		return "UTC", nil
+	}
+	return zone, nil
 }
 
 // DefaultLocaltimePath is the system zone link.

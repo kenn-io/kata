@@ -82,17 +82,48 @@ func TestLocalZoneUsesEnvironmentAndLocaltimeLink(t *testing.T) {
 	assert.Equal(t, "Europe/Paris", LocalZone(path))
 }
 
-func TestResolveZoneDaemonDefault(t *testing.T) {
-	for _, tc := range []struct{ daemon, local, want string }{
-		{"Europe/Paris", "Asia/Tokyo", "Europe/Paris"},
-		{"", "Asia/Tokyo", "Asia/Tokyo"},
-		{"Local", "Asia/Tokyo", "Asia/Tokyo"},
-		{"", "", "UTC"},
+func TestResolveZoneDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		name, explicit, recurrence, issue, daemon, local string
+		want, invalidZone                                string
+		wantLocal                                        bool
+		wantErr                                          error
+	}{
+		{name: "portable daemon", daemon: "America/New_York", want: "America/New_York"},
+		{name: "explicit over daemon", explicit: "UTC", daemon: "Japan", want: "UTC"},
+		{name: "recurrence over daemon", recurrence: "UTC", daemon: "Japan", want: "UTC"},
+		{name: "issue over daemon", issue: "Europe/Paris", daemon: "Japan", want: "Europe/Paris"},
+		{name: "explicit abbreviation", explicit: "EST", want: "EST"},
+		{name: "stored recurrence abbreviation", recurrence: "EST", want: "EST"},
+		{name: "daemon alias", daemon: "Japan", invalidZone: "Japan"},
+		{name: "daemon abbreviation", daemon: "EST", invalidZone: "EST"},
+		{name: "daemon host zone", daemon: "Example/Office", invalidZone: "Example/Office"},
+		{name: "daemon Local uses local zone", daemon: "Local", local: "America/New_York", want: "America/New_York", wantLocal: true},
+		{name: "daemon Local rejects local alias", daemon: "Local", local: "Japan", invalidZone: "Japan", wantLocal: true},
+		{name: "issue abbreviation", issue: "EST", daemon: "Europe/Paris", invalidZone: "EST"},
+		{name: "issue Local", issue: "Local", daemon: "Europe/Paris", invalidZone: "Local"},
+		{name: "local alias", local: "Japan", invalidZone: "Japan", wantLocal: true},
+		{name: "explicit Local", explicit: "Local", wantErr: ErrLocalZone},
+		{name: "local fallback", local: "Asia/Tokyo", want: "Asia/Tokyo", wantLocal: true},
+		{name: "UTC fallback", want: "UTC", wantLocal: true},
 	} {
-		t.Run(tc.daemon+"/"+tc.local, func(t *testing.T) {
-			zone, err := ResolveZone("", "", "", tc.daemon, func() string { return tc.local })
-			require.NoError(t, err)
-			require.Equal(t, tc.want, zone)
+		t.Run(tc.name, func(t *testing.T) {
+			zone, err := ResolveZone(tc.explicit, tc.recurrence, tc.issue, tc.daemon, func() string {
+				if !tc.wantLocal {
+					t.Fatal("unexpected local timezone lookup")
+				}
+				return tc.local
+			})
+			switch {
+			case tc.wantErr != nil:
+				require.ErrorIs(t, err, tc.wantErr)
+			case tc.invalidZone != "":
+				require.ErrorContains(t, err, tc.invalidZone)
+				require.ErrorContains(t, err, "portable IANA timezone")
+			default:
+				require.NoError(t, err)
+				require.Equal(t, tc.want, zone)
+			}
 		})
 	}
 }

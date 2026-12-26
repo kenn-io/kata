@@ -968,7 +968,11 @@ issue; if you change those fields, it returns `idempotency_mismatch`. The
 look-alike check compares title and body text. Neither conflict means that
 generated issue ULIDs collided.
 
-Kata validates metadata before checking the idempotency key. After an upgrade,
+Kata checks timezone portability only for new issues. An exact retry within
+seven days still returns the original issue even if its timezone (such as
+`EST`) is no longer accepted for new issues.
+
+Kata runs other metadata checks before checking the idempotency key. After an upgrade,
 retrying a request with a value that is now invalid, such as
 `work.pr_state=approved`, fails validation even within seven days. Check for the
 original issue before trying again. Changing or removing the value changes

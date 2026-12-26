@@ -159,6 +159,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   task is a subtask, removing its parent link lets the parent move. The
   TUI and `kata move`, including `--dry-run`, used to suggest unpinning the
   task, which Kata has no way to do, and the web Move dialog gave no next step.
+- Reject host-dependent timezone names on new issue and recurrence writes while retaining existing values. Repeating an issue with a legacy timezone requires an explicit portable timezone.
 - Catch issues that reopen during a wait with `kata wait --recheck`. It rereads
   matched issues on every poll, and `--all` succeeds only when every issue
   matches in the same pass. See

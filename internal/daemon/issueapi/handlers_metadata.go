@@ -2,6 +2,7 @@ package issueapi
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -76,6 +77,12 @@ func patchIssueMetadataHandler(cfg httpd.Config) func(context.Context, *api.Patc
 		if err != nil {
 			return nil, err
 		}
+		ctx = db.WithMetadataPatchHook(ctx, func(_ context.Context, _ *sql.Tx, current db.Issue) (map[string]jsontext.Value, error) {
+			if err := validatePortablePatch(string(current.Metadata), in.Body.Patch); err != nil {
+				return nil, err
+			}
+			return in.Body.Patch, nil
+		})
 		res, err := cfg.DB.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
 			IssueID:    iss.ID,
 			IfMatchRev: rev,
@@ -254,4 +261,22 @@ func inboxDesignationPatch(patch map[string]jsontext.Value) bool {
 	}
 	var value string
 	return json.Unmarshal(role, &value) == nil && value == "inbox"
+}
+
+func validatePortablePatch(currentMetadata string, patch map[string]jsontext.Value) error {
+	var old map[string]jsontext.Value
+	if err := json.Unmarshal([]byte(currentMetadata), &old); err != nil {
+		return err
+	}
+	for key, raw := range patch {
+		if err := metadata.ValidatePortableWrite(key, raw); err != nil && !equalJSONStrings(raw, old[key]) {
+			return err
+		}
+	}
+	return nil
+}
+
+func equalJSONStrings(a, b []byte) bool {
+	var x, y string
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && x == y
 }

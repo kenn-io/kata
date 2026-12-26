@@ -253,8 +253,10 @@ func repeatZone(flagZone, recurrenceZone string, metadata map[string]jsontext.Va
 	switch {
 	case errors.Is(err, recurrenceclient.ErrLocalZone):
 		return "", &cli.Error{Message: `"Local" is not an IANA zone; pass --timezone with a name like Europe/Paris`, Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+	case err != nil:
+		return "", &cli.Error{Message: err.Error() + " with --timezone", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 	}
-	return zone, err
+	return zone, nil
 }
 
 // recurrenceStatus is the daemon status of err when it is a refusal, else 0.

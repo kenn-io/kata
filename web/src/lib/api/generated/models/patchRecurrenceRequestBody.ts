@@ -8,6 +8,6 @@ export interface PatchRecurrenceRequestBody {
   dtstart?: string
   rrule?: string
   template?: RecurrenceTemplateUpdateInput
-  /** IANA time zone such as America/New_York or UTC. Changes to Local are rejected; an existing Local value may be retained by omitting timezone or echoing Local. */
+  /** IANA time zone such as America/New_York or UTC. Host-dependent names are rejected; an existing value may be retained by omitting timezone or echoing it. */
   timezone?: string
 }

@@ -59,6 +59,9 @@ func (c *Client) SaveRecurrence(ctx context.Context, projectID int64, ref string
 		if errors.Is(zoneErr, recurrenceclient.ErrLocalZone) {
 			return nil, &MutationPreflightError{errors.New(`"Local" is not an IANA zone; enter a name like Europe/Paris`)}
 		}
+		if zoneErr != nil {
+			return nil, &MutationPreflightError{zoneErr}
+		}
 		terms := in.Terms
 		terms.Zone = zone
 		if in.Recurrence != nil {
