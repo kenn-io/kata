@@ -117,55 +117,66 @@ func (c *Client) lookup(ctx context.Context, id string, expectedAgent *string) (
 	return result, resp.StatusCode
 }
 
+// MinAPIVersion is the first released API with raw session ID pricing.
+// AgentsView also increments the version for additive changes.
+const MinAPIVersion = 15
+
 // versionState checks the wire contract using the same pinned client as usage.
-func (c *Client) versionState(ctx context.Context) string {
+func (c *Client) versionState(ctx context.Context) (string, *int) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/api/v1/version", nil)
 	if err != nil {
-		return "unavailable"
+		return "unavailable", nil
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return "unavailable"
+		return "unavailable", nil
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return "unauthorized"
+		return "unauthorized", nil
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "unavailable"
+		return "unavailable", nil
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
 	if err != nil || len(body) > 1<<20 {
-		return "unavailable"
+		return "unavailable", nil
 	}
 	var v struct {
 		APIVersion *int `json:"api_version"`
 	}
-	if json.Unmarshal(body, &v) != nil || v.APIVersion == nil || (*v.APIVersion != 15 && *v.APIVersion != 29) {
-		return "unsupported_version"
+	if json.Unmarshal(body, &v) != nil || v.APIVersion == nil {
+		return "unsupported_version", nil
 	}
-	return ""
+	if *v.APIVersion < MinAPIVersion {
+		return "unsupported_version", v.APIVersion
+	}
+	return "", nil
 }
 
 // Probe checks one synthetic identity through the same credential-pinned client.
-func (c *Client) Probe(ctx context.Context) string {
-	switch c.versionState(ctx) {
+func (c *Client) Probe(ctx context.Context) (string, *int) {
+	state, version := c.versionState(ctx)
+	switch state {
 	case "unsupported_version":
-		return "not_agentsview"
+		if version != nil {
+			return state, version
+		}
+		return "not_agentsview", nil
 	case "unauthorized":
-		return "unauthorized"
+		return "unauthorized", nil
 	case "unavailable":
-		return "unreachable"
+		return "unreachable", nil
 	}
 	result, status := c.lookup(ctx, "00000000-0000-4000-8000-000000000000", nil)
 	switch {
 	case result.State == "unauthorized":
-		return "unauthorized"
+		return "unauthorized", nil
 	case result.State == "priced" || result.State == "unpriced" || result.State == "no_usage" || result.State == "not_found" || result.State == "ambiguous":
-		return "ok"
+		return "ok", nil
 	case status == 0 || status == http.StatusTooManyRequests || status >= 500 || status >= 300 && status < 400:
-		return "unreachable"
+		return "unreachable", nil
 	default:
-		return "not_agentsview"
+		return "not_agentsview", nil
 	}
 }

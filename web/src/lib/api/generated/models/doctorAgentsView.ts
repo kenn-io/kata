@@ -4,6 +4,7 @@
 import type { DoctorAgentsViewState } from './doctorAgentsViewState.ts'
 
 export interface DoctorAgentsView {
+  api_version?: number
   state: DoctorAgentsViewState
   [key: string]: unknown
 }

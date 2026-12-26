@@ -1454,8 +1454,9 @@ addresses. No environment variable grants callback trust.
 ## AgentsView usage
 
 The serving daemon can read live cost for recorded cron sessions from
-AgentsView v0.47.0 (API 15) or v0.48.0 (API 29):
-Kata refuses usage from other API versions until their contracts are supported.
+AgentsView v0.47.0 (API 15) or newer. Kata refuses usage from older versions.
+If a newer version's reply lacks a field Kata needs for the cost, usage reads as
+unavailable.
 
 ```toml
 [agentsview]

@@ -2805,6 +2805,9 @@ components:
       type: object
     DoctorAgentsView:
       properties:
+        api_version:
+          format: int64
+          type: integer
         state:
           enum:
             - "off"
@@ -2812,6 +2815,7 @@ components:
             - unreachable
             - unauthorized
             - not_agentsview
+            - unsupported_version
           type: string
       required:
         - state
@@ -10100,7 +10104,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.158.0
+  version: 0.159.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:

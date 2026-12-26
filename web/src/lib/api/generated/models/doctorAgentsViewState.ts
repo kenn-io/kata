@@ -11,4 +11,5 @@ export const DoctorAgentsViewState = {
   unreachable: 'unreachable',
   unauthorized: 'unauthorized',
   not_agentsview: 'not_agentsview',
+  unsupported_version: 'unsupported_version',
 } as const
