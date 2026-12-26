@@ -477,14 +477,30 @@ func TestCronRunUsageRefreshCoalescesRevision(t *testing.T) {
 	}
 }
 
+// A failed runs list keeps the last cost on screen as stale, and the next
+// list that loads prices the run again, with or without r.
 func TestCronRunUsageRefreshReloadError(t *testing.T) {
 	usage := generated.RunUsage{State: generated.RunUsageStateComplete, CostMicrodollars: new(int64(2410000)), Sessions: cronUsageSessions("reported", 1205000, generated.RunSessionStatePriced, generated.RunSessionStatePriced)}
 	m, a, cmd := cronUsageModel(t, usage)
+	m.width = 120
 	m = cronUsageSettle(t, m, cmd)
+	refresh := func() {
+		m, cmd = updateModel(m, keyRune('r'))
+		require.Contains(t, stripANSI(m.viewBody()), "Live cost:  $2.41 · refreshing…")
+		m = cronUsageSettle(t, m, cmd)
+	}
 	a.data.runsErr = errors.New("runs read failed")
-	m, cmd = updateModel(m, keyRune('r'))
+	for range 2 {
+		refresh()
+		require.False(t, m.cron.usage.loading)
+		require.Contains(t, stripANSI(m.viewBody()), "Live cost:  $2.41 · last known (stale) · unavailable: runs read failed · r: refresh")
+		require.Len(t, a.usageReads, 1)
+	}
+	a.data.runsErr = nil
+	m.cron.events++
+	m, cmd = updateModel(m, tea.FocusMsg{})
 	m = cronUsageSettle(t, m, cmd)
-	require.False(t, m.cron.usage.loading)
-	require.Contains(t, stripANSI(m.viewBody()), "unavailable: runs read failed · r: refresh")
-	require.Len(t, a.usageReads, 1)
+	require.NotContains(t, stripANSI(m.viewBody()), "stale")
+	require.Contains(t, stripANSI(m.viewBody()), "Live cost:  $2.41")
+	require.Len(t, a.usageReads, 2)
 }

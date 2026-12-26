@@ -32,7 +32,17 @@ var errCronPinnedSessionsChanged = errors.New("sessions changed · return to job
 
 func (m Model) cronSyncUsage() (Model, tea.Cmd) {
 	var usageCmd tea.Cmd
-	uid, revision := m.cronUsageRun()
+	uid, revision, runsErr := m.cronUsageRun()
+	if runsErr != nil {
+		// Unless a refresh is still pending, mark the cost stale and read it
+		// again once a runs list loads.
+		if m.cron.data.events >= m.cron.usage.refreshEvents {
+			m.cron.usageSeq++
+			m.cron.usage.refreshEvents = m.cron.data.events
+			m.cron.usage.loading, m.cron.usage.err = false, runsErr
+		}
+		return m, nil
+	}
 	switch {
 	case uid != m.cron.usage.uid:
 		m.cron.usageSeq++
@@ -61,21 +71,25 @@ func (m Model) cronSyncUsage() (Model, tea.Cmd) {
 
 // cronUsageRun names the run whose cost to show, with its loaded revision: the
 // open run detail, when the daemon prices runs with AgentsView and the run is
-// in the loaded data.
-func (m Model) cronUsageRun() (string, int64) {
+// in the loaded data. When the runs list failed, a run already priced here keeps
+// its place and the error says why its revision is unknown.
+func (m Model) cronUsageRun() (string, int64, error) {
 	n := len(m.cron.stack)
 	if m.view != viewCron || m.scope.allProjects || m.scope.projectID == 0 || n == 0 || m.cron.data == nil || m.cron.data.projectErr != nil {
-		return "", 0
+		return "", 0, nil
 	}
 	ref := m.cron.stack[n-1].ref
 	if ref.kind != cronRuns || !m.cron.data.project.AgentsView {
-		return "", 0
+		return "", 0, nil
 	}
 	run, ok := m.cronShownRun(ref.uid)
-	if !ok {
-		return "", 0
+	switch {
+	case ok:
+		return run.UID, run.Revision, nil
+	case m.cron.data.runsErr != nil && ref.uid == m.cron.usage.uid:
+		return ref.uid, m.cron.usage.revision, m.cron.data.runsErr
 	}
-	return run.UID, run.Revision
+	return "", 0, nil
 }
 
 // fetchCronUsage starts one bounded read for the open run, keeping an
@@ -95,7 +109,7 @@ func (m Model) fetchCronUsage() (Model, tea.Cmd) {
 // cronUsageLoaded applies a read only while its daemon, project, run and
 // sequence are still current, so a late answer cannot replace a newer one.
 func (m Model) cronUsageLoaded(msg cronUsageMsg) Model {
-	if uid, _ := m.cronUsageRun(); msg.conn != m.connGen || msg.scope != m.scopeGen || msg.seq != m.cron.usageSeq || msg.uid != m.cron.usage.uid || msg.uid != uid {
+	if uid, _, runsErr := m.cronUsageRun(); runsErr != nil || msg.conn != m.connGen || msg.scope != m.scopeGen || msg.seq != m.cron.usageSeq || msg.uid != m.cron.usage.uid || msg.uid != uid {
 		return m
 	}
 	invalid := false
