@@ -878,7 +878,7 @@ func normalizeUIReferencesIntent(in *api.UIReferencesRequest) (normalizedUIRefer
 	}
 	sort.Strings(issueUIDs)
 	return normalizedUIReferencesIntent{
-		Query: strings.TrimSpace(in.Query), Status: in.Status, ProjectUID: projectUID, IssueUIDs: issueUIDs, Limit: limit,
+		Query: strings.Join(strings.Fields(in.Query), " "), Status: in.Status, ProjectUID: projectUID, IssueUIDs: issueUIDs, Limit: limit,
 	}, nil
 }
 

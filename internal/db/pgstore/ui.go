@@ -1436,17 +1436,16 @@ func readUIReferenceIssues(ctx context.Context, tx *sql.Tx, query db.UIReference
 		statement += ` AND i.uid IN (` + strings.Join(placeholders, ",") + `)` // #nosec G202 -- only SQL placeholders are constructed.
 	}
 	words := db.FoldSearchWords(query.Query)
+	phrase := textmatch.Fold(query.Query)
 	if len(words) > 0 {
-		args = append(args, words)
-		statement += fmt.Sprintf(` AND NOT EXISTS (
+		args = append(args, words, phrase)
+		statement += fmt.Sprintf(` AND (NOT EXISTS (
 			SELECT 1 FROM unnest($%d::text[]) AS word
 			WHERE strpos(COALESCE(s.title_fold, ''), word) = 0
-				AND strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), word) = 0
-		)`, len(args))
+		) OR strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), $%d) > 0)`, len(args)-1, len(args))
 	}
 	statement += " ORDER BY "
-	if phrase := textmatch.Fold(query.Query); len(words) > 0 && phrase != words[0] {
-		args = append(args, phrase)
+	if len(words) > 0 && phrase != words[0] {
 		statement += fmt.Sprintf(`(strpos(COALESCE(s.title_fold, ''), $%[1]d) > 0
 			OR strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), $%[1]d) > 0) DESC, `, len(args))
 	}

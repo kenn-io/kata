@@ -541,22 +541,24 @@ func RunUIReferenceSearchContract(t *testing.T, open func(*testing.T) db.Storage
 
 	for _, query := range []string{
 		"Отчёт", "отчёт", "snake_case", "équipe", "équipe#" + report.ShortID,
-		"отчёт done", "done отчёт", "équipe#" + report.ShortID + " done",
+		"отчёт done", "done отчёт",
 	} {
 		references, err := uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: query, Limit: 20})
 		require.NoError(t, err)
 		require.Len(t, references.Issues, 1, "query %q", query)
 		require.Equal(t, report.UID, references.Issues[0].UID, "query %q", query)
 	}
-	references, err := uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: "отчёт missing", Limit: 20})
-	require.NoError(t, err)
-	require.Empty(t, references.Issues)
+	for _, query := range []string{"отчёт missing", "équipe done"} {
+		references, err := uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: query, Limit: 20})
+		require.NoError(t, err)
+		require.Empty(t, references.Issues, "query %q", query)
+	}
 
 	earlier, err := store.CreateProject(ctx, "Aardvark")
 	require.NoError(t, err)
 	createCursorIssue(ctx, t, store, earlier.ID, "Page about login")
 	phrase := createCursorIssue(ctx, t, store, project.ID, "Add login page")
-	references, err = uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: "Login page", Limit: 1})
+	references, err := uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: "Login page", Limit: 1})
 	require.NoError(t, err)
 	require.Len(t, references.Issues, 1)
 	require.Equal(t, phrase.UID, references.Issues[0].UID)
