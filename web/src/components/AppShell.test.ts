@@ -3743,9 +3743,10 @@ describe('AppShell', () => {
     empty.collection = []
     const project = { id: 7, uid: 'created-inbox' }
     const onCreateProject = vi.fn(async () => ({ changed: true, project }))
+    const submission = Promise.withResolvers<void>()
     const onCreateIssue = vi
       .fn()
-      .mockRejectedValueOnce(new Error('Task refused'))
+      .mockReturnValueOnce(submission.promise)
       .mockResolvedValueOnce(undefined)
     const view = render(AppShell, {
       props: {
@@ -3768,6 +3769,8 @@ describe('AppShell', () => {
     created.catalog[0]!.stats!.Open = 0
     created.catalog[0]!.project.metadata.role = 'inbox'
     await view.rerender({ snapshot: created, mutationMessage: 'Task refused' })
+    submission.reject(new Error('Task refused'))
+    await waitFor(() => expect(input.disabled).toBe(false))
     expect(screen.getAllByRole('alert')).toHaveLength(1)
     await fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(onCreateIssue).toHaveBeenCalledTimes(2))

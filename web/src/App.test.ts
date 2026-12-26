@@ -5638,6 +5638,9 @@ describe('App', () => {
     await fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(writes.some(({ path }) => path.endsWith('/issues'))).toBe(true))
     await waitFor(() => expect((input as HTMLInputElement).disabled).toBe(false))
+    expect(screen.getByRole('alert').textContent).toContain('validation: Try again')
+    await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByRole('alert')).toBeNull()
     await fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() =>
       expect(writes.filter(({ path }) => path.endsWith('/issues'))).toHaveLength(2),
