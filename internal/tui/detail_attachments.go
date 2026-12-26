@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -150,7 +151,7 @@ func formatAttachmentSize(n int64) string {
 // Windows can report an invalid name for a quoted path instead of a missing file.
 func keepLiteralUploadPath(path string) bool {
 	_, err := os.Lstat(path)
-	return err == nil || errors.Is(err, fs.ErrPermission) || (filepath.Separator != '\\' && !errors.Is(err, fs.ErrNotExist))
+	return err == nil || errors.Is(err, fs.ErrPermission) || (filepath.Separator != '\\' && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENAMETOOLONG))
 }
 
 // Windows ignores trailing spaces during lookup, so a match wouldn't prove they're literal.
