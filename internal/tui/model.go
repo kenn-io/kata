@@ -2187,7 +2187,10 @@ func (m Model) commitInput() (Model, tea.Cmd) {
 		trimmed = picked
 	}
 	if kind.isPanelPrompt() && trimmed != "" {
-		if isAttachmentPrompt(kind) {
+		if kind == inputAttachmentUploadPrompt {
+			return m.commitAttachmentPrompt(rawBuf)
+		}
+		if kind == inputAttachmentSavePrompt {
 			return m.commitAttachmentPrompt(trimmed)
 		}
 		if kind == inputParentPrompt && m.modal != modalReplaceParent {
