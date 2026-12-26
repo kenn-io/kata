@@ -222,7 +222,7 @@ func (a CronSQL) Jobs(ctx context.Context, in CronList) ([]CronJob, error) {
 
 // Workflows lists project-scoped workflow documents under the requested tombstone policy.
 func (a CronSQL) Workflows(ctx context.Context, in CronList) ([]CronWorkflow, error) {
-	catalog, err := a.workflows(ctx, in, false)
+	catalog, err := a.WorkflowsForReplay(ctx, in, false)
 	return catalog.Workflows, err
 }
 
@@ -232,7 +232,7 @@ func (a CronSQL) Workflows(ctx context.Context, in CronList) ([]CronWorkflow, er
 // such as an owner-restored `null` document; only this path reads those events.
 func (a CronSQL) WorkflowCatalog(ctx context.Context, in CronList) (CronWorkflowCatalog, error) {
 	run := func(scoped CronSQL) (CronWorkflowCatalog, error) {
-		catalog, err := scoped.workflows(ctx, in, false)
+		catalog, err := scoped.WorkflowsForReplay(ctx, in, false)
 		if err != nil {
 			return CronWorkflowCatalog{}, err
 		}
@@ -303,7 +303,7 @@ func (a CronSQL) restoredHeldWorkflows(ctx context.Context, in CronList) ([]stri
 		if err := rows.Scan(&e.UID, &e.Type, &e.OriginInstanceUID, &e.HLCPhysicalMS, &e.HLCCounter, &payload, &rowRevision, &rowClock); err != nil {
 			return nil, err
 		}
-		if !workflowDefinitionEvent(e.Type) {
+		if !WorkflowDefinitionEvent(e.Type) {
 			continue
 		}
 		e.Payload = []byte(payload)
@@ -334,7 +334,7 @@ func (a CronSQL) restoredHeldWorkflows(ctx context.Context, in CronList) ([]stri
 			if err := json.Unmarshal([]byte(rs.clock), &row.DefinitionHLC); err != nil {
 				return nil, err
 			}
-			if compareClock(cronDefinitionClock(row), cronDefinitionClock(latest.value)) >= 0 {
+			if CompareClock(cronDefinitionClock(row), cronDefinitionClock(latest.value)) >= 0 {
 				continue
 			}
 		}
@@ -346,7 +346,7 @@ func (a CronSQL) restoredHeldWorkflows(ctx context.Context, in CronList) ([]stri
 // workflows keeps federation snapshots strict while ordinary lists omit only
 // documents accepted by the historical decoder and fenced by the strict one.
 // Omitted rows are reported as held UIDs.
-func (a CronSQL) workflows(ctx context.Context, in CronList, strict bool) (CronWorkflowCatalog, error) {
+func (a CronSQL) WorkflowsForReplay(ctx context.Context, in CronList, strict bool) (CronWorkflowCatalog, error) {
 	rows, err := a.list(ctx, in, false)
 	if err != nil {
 		return CronWorkflowCatalog{}, err

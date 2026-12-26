@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func scanRootPin(row rowScanner) (db.RootKeyPin, error) {
@@ -515,7 +516,7 @@ func (d *Store) recordNativeRootAttributionTx(ctx context.Context, tx *sql.Tx, e
 	if err != nil {
 		return err
 	}
-	if db.RootAttributionOwner(ctx) {
+	if feddb.RootAttributionOwner(ctx) {
 		actor = event.Actor // Existing actor convention on an admitted owner boundary.
 	} else if err := d.ProjectAccessTransactionFence(actor, []string{event.ProjectUID})(ctx, tx); err != nil {
 		return err

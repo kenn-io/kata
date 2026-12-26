@@ -8,10 +8,11 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // InstallRelayReset installs a forwarded root checkpoint under the relay
-// transaction; db.RelayResetProtocol decides what it replaces and keeps.
+// transaction; feddb.RelayResetProtocol decides what it replaces and keeps.
 func (d *Store) InstallRelayReset(ctx context.Context, bindingUID string, manifest db.RootResetManifest, snapshot db.RootResetSnapshot, translation db.RelayResetTranslation) error {
 	return d.relayTx(ctx, func(tx *sql.Tx) error {
 		return d.relayReset(tx).InstallReset(ctx, bindingUID, manifest, snapshot, translation)
@@ -26,8 +27,8 @@ type relayResetBackend struct {
 	tx               *sql.Tx
 }
 
-func (d *Store) relayReset(tx *sql.Tx) db.RelayResetProtocol {
-	return db.RelayResetProtocol{Backend: relayResetBackend{d: d, tx: tx}, InstanceUID: d.instanceUID}
+func (d *Store) relayReset(tx *sql.Tx) feddb.RelayResetProtocol {
+	return feddb.RelayResetProtocol{Backend: relayResetBackend{d: d, tx: tx}, InstanceUID: d.instanceUID}
 }
 
 func (b relayResetBackend) RelayQuarantineOpen(ctx context.Context, projectID int64) (bool, error) {
@@ -48,7 +49,7 @@ func (b relayResetBackend) ValidateRelayResetEvents(projectUID string, events []
 		rememberIngestIssueUIDs(event, known)
 	}
 	for _, event := range events {
-		if err := db.ValidateRelaySourceEventType(event.Type); err != nil {
+		if err := feddb.ValidateRelaySourceEventType(event.Type); err != nil {
 			return err
 		}
 		if err := validateFederationProjectEvent(projectUID, event.OriginInstanceUID, event, known, true); err != nil {
@@ -101,14 +102,14 @@ func (b relayResetBackend) DeleteOrphanPendingCreations(ctx context.Context, pro
 	return deleteOrphanPendingCreationsTx(ctx, b.tx, projectID, projectUID)
 }
 
-func (b relayResetBackend) RetainedRelayArtifact(ctx context.Context, projectUID, digest string, now time.Time) (db.RelayRetainedArtifactRow, bool, error) {
-	var row db.RelayRetainedArtifactRow
+func (b relayResetBackend) RetainedRelayArtifact(ctx context.Context, projectUID, digest string, now time.Time) (feddb.RelayRetainedArtifactRow, bool, error) {
+	var row feddb.RelayRetainedArtifactRow
 	err := b.tx.QueryRowContext(ctx, `SELECT a.artifact,i.title,i.body FROM federation_embedding_artifacts a JOIN issues i ON i.uid=a.issue_uid JOIN projects p ON p.id=i.project_id AND p.uid=a.project_uid WHERE a.project_uid=$1 AND a.digest=$2 AND (a.staging_expires_at IS NULL OR a.staging_expires_at>$3)`, projectUID, digest, now.UTC().Format(time.RFC3339Nano)).Scan(&row.Artifact, &row.Title, &row.Body)
 	if errors.Is(err, sql.ErrNoRows) {
-		return db.RelayRetainedArtifactRow{}, false, nil
+		return feddb.RelayRetainedArtifactRow{}, false, nil
 	}
 	if err != nil {
-		return db.RelayRetainedArtifactRow{}, false, err
+		return feddb.RelayRetainedArtifactRow{}, false, err
 	}
 	return row, true, nil
 }
@@ -137,7 +138,7 @@ func (b relayResetBackend) UpdateRelayBindingConfig(ctx context.Context, project
 	return err
 }
 
-func (b relayResetBackend) InsertRelayCursor(ctx context.Context, seed db.RelayCursorSeed) error {
+func (b relayResetBackend) InsertRelayCursor(ctx context.Context, seed feddb.RelayCursorSeed) error {
 	_, err := b.tx.ExecContext(ctx, `INSERT INTO federation_relay_cursors(project_uid,binding_uid,stream,reset_epoch,offered_through,accepted_through) VALUES($1,$2,$3,$4,$5,$6)`, seed.ProjectUID, seed.BindingUID, seed.Stream, seed.Epoch, seed.Baseline, seed.Baseline)
 	return err
 }

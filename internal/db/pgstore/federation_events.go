@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 var federationPushEventTypeList = "(" + db.FederationPushEventTypesSQL() + ")"
@@ -249,7 +250,7 @@ func (s *Store) ReconcileLocalFederationEcho(
 		if existing.ContentHash == remote.ContentHash {
 			return nil
 		}
-		matches, err := db.LocalEchoMatchesCanonicalSnapshot(existing, remote)
+		matches, err := feddb.LocalEchoMatchesCanonicalSnapshot(existing, remote)
 		if err != nil {
 			return err
 		}

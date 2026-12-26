@@ -80,7 +80,7 @@ func cronResetRepairs(history []RemoteEvent, authority string) map[cronRepairKey
 			}
 			id := cronRepairKey{key, string(canonicalJSON(change.From))}
 			clock := cronResetClock(event)
-			if before, ok := repairs[id]; !ok || compareClock(before, clock) < 0 {
+			if before, ok := repairs[id]; !ok || CompareClock(before, clock) < 0 {
 				repairs[id] = clock
 			}
 		}
@@ -118,7 +118,7 @@ func cronResetRepaired(key string, change cronResetChange, clock FoldClock, curr
 	} else {
 		ok = ok && (len(change.From) == 0 || change.From.Kind() == jsontext.KindNull) && !current[key]
 	}
-	if !ok || compareClock(clock, repair) >= 0 {
+	if !ok || CompareClock(clock, repair) >= 0 {
 		return err
 	}
 	return nil

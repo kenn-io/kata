@@ -1,4 +1,4 @@
-package db
+package feddb
 
 import (
 	"database/sql"
@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
 )
 
 func TestFederationMoveHistoryFillsPageAcrossCoveredHistory(t *testing.T) {
@@ -27,15 +28,15 @@ func TestFederationMoveHistoryFillsPageAcrossCoveredHistory(t *testing.T) {
 	tx, err := pool.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
-	readPage := func(afterID int64, limit int) ([]Event, error) {
+	readPage := func(afterID int64, limit int) ([]db.Event, error) {
 		rows, err := tx.QueryContext(t.Context(), `SELECT id,issue_uid,type,payload FROM events WHERE id>$1 ORDER BY id LIMIT $2`, afterID, limit)
 		if err != nil {
 			return nil, err
 		}
 		defer func() { _ = rows.Close() }()
-		var events []Event
+		var events []db.Event
 		for rows.Next() {
-			var event Event
+			var event db.Event
 			if err := rows.Scan(&event.ID, &event.IssueUID, &event.Type, &event.Payload); err != nil {
 				return nil, err
 			}
@@ -76,15 +77,15 @@ func TestFederationMoveHistoryUsesLaterCoveringBaseline(t *testing.T) {
 	tx, err := pool.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
-	readPage := func(afterID int64, limit int) ([]Event, error) {
+	readPage := func(afterID int64, limit int) ([]db.Event, error) {
 		rows, err := tx.QueryContext(t.Context(), `SELECT id,issue_uid,type,payload FROM events WHERE id>$1 ORDER BY id LIMIT $2`, afterID, limit)
 		if err != nil {
 			return nil, err
 		}
 		defer func() { _ = rows.Close() }()
-		var events []Event
+		var events []db.Event
 		for rows.Next() {
-			var event Event
+			var event db.Event
 			if err := rows.Scan(&event.ID, &event.IssueUID, &event.Type, &event.Payload); err != nil {
 				return nil, err
 			}
@@ -170,7 +171,7 @@ func TestFederationMoveHistorySupersedesSnapshotlessMovesAtBaseline(t *testing.T
 				t.Fatalf("begin history read: %v", err)
 			}
 			defer func() { _ = tx.Rollback() }()
-			readPage := func(afterID int64, limit int) ([]Event, error) {
+			readPage := func(afterID int64, limit int) ([]db.Event, error) {
 				rows, err := tx.QueryContext(ctx,
 					`SELECT id,issue_uid,type,payload FROM events WHERE id>$1 ORDER BY id LIMIT $2`,
 					afterID, limit,
@@ -179,9 +180,9 @@ func TestFederationMoveHistorySupersedesSnapshotlessMovesAtBaseline(t *testing.T
 					return nil, err
 				}
 				defer func() { _ = rows.Close() }()
-				var events []Event
+				var events []db.Event
 				for rows.Next() {
-					var event Event
+					var event db.Event
 					if err := rows.Scan(&event.ID, &event.IssueUID, &event.Type, &event.Payload); err != nil {
 						return nil, err
 					}

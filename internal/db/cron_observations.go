@@ -111,12 +111,12 @@ func CronRunHistoryPredicateSQL(postgres bool) string {
 
 // Validate preserves identity constraints using only this transaction's facts.
 func (v *CronReplayValidator) Validate(ctx context.Context, projectID int64, event RemoteEvent) error {
-	if event.Type != "cron.run.observed" && event.Type != "cron.run.snapshot" && !isCronDefinitionEvent(event.Type) {
+	if event.Type != "cron.run.observed" && event.Type != "cron.run.snapshot" && !IsCronDefinitionEvent(event.Type) {
 		_, err := v.idx.event(projectID, FoldEvent{UID: event.EventUID, Type: event.Type})
 		return classifyCronReferenceError(err, ErrFederationIngestValidation)
 	}
 	e := FoldEvent{UID: event.EventUID, ProjectUID: event.ProjectUID, OriginInstanceUID: event.OriginInstanceUID, HLCPhysicalMS: event.HLCPhysicalMS, HLCCounter: event.HLCCounter, Payload: event.Payload, Type: event.Type}
-	if isCronDefinitionEvent(event.Type) {
+	if IsCronDefinitionEvent(event.Type) {
 		_, definition, err := parseCronDefinitionEvent(e)
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrFederationIngestValidation, err)
@@ -221,7 +221,7 @@ func (p *FoldProjection) applyCronRun(e FoldEvent) {
 		return
 	}
 	current, exists := p.CronRuns[value.UID]
-	if !exists || compareClock(runObservationClock(value), runObservationClock(current)) > 0 {
+	if !exists || CompareClock(runObservationClock(value), runObservationClock(current)) > 0 {
 		p.CronRuns[value.UID] = value
 	}
 }

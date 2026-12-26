@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // KeepFederationEventLocal records a refused old-actor event.
@@ -194,7 +195,7 @@ func (d *Store) AcknowledgeFederationPush(ctx context.Context, projectID, nextCu
 	ctx = withOwnershipFence(ctx)
 	return d.RetryTransient(ctx, func() error {
 		return d.withFederationMaterialization(ctx, func(ctx context.Context, tx *sql.Tx) error {
-			ack, err := db.AcknowledgeSupersededFederationSnapshots(ctx, tx, projectID, d.instanceUID, supersededEventUIDs)
+			ack, err := feddb.AcknowledgeSupersededFederationSnapshots(ctx, tx, projectID, d.instanceUID, supersededEventUIDs)
 			if err != nil {
 				return err
 			}
@@ -223,7 +224,7 @@ func (d *Store) AcknowledgeFederationPush(ctx context.Context, projectID, nextCu
 			}
 			// Open stream clients learn of the reset from the caller after commit,
 			// and from the stored cursor on their next heartbeat.
-			if err := db.RecordFederationProjectUIReset(ctx, tx, db.Project{ID: projectID, UID: projectUID, Name: projectName}, reset.ID); err != nil {
+			if err := feddb.RecordFederationProjectUIReset(ctx, tx, db.Project{ID: projectID, UID: projectUID, Name: projectName}, reset.ID); err != nil {
 				return err
 			}
 			if ack.FullScope || len(ack.IssueUIDs) == 0 {

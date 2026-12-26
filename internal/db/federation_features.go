@@ -93,7 +93,7 @@ func PayloadRequiredFeatures(kind, payload string) (string, error) {
 	zone, zoneErr := payloadZonedDateFeature(kind, payload)
 	origin, originErr := payloadDocbankOriginFeature(kind, payload)
 	skipped, skippedErr := payloadCronRunSkippedFeature(kind, payload)
-	sessions, sessionsErr := runSessionFeature(kind, payload)
+	sessions, sessionsErr := RunSessionFeature(kind, payload)
 	summary, summaryErr := payloadCronRunSummaryFeature(kind, payload)
 	if err := cmp.Or(argvErr, nativeErr, zoneErr, originErr, skippedErr, sessionsErr, summaryErr); err != nil {
 		return "", err
@@ -135,7 +135,9 @@ func commentDisplayFeature(kind, payload string) string {
 	return ""
 }
 
-func runSessionFeature(kind, payload string) (string, error) {
+// RunSessionFeature returns the feature that a peer needs to read the sessions in
+// a run event, or "" when it needs none.
+func RunSessionFeature(kind, payload string) (string, error) {
 	if !strings.HasPrefix(kind, "cron.run.") {
 		return "", nil
 	}
@@ -628,14 +630,15 @@ func ReadFederationTransaction(ctx context.Context, tx *sql.Tx, in FederationRea
 
 // WithRelayPeerEventFeatures carries the requesting peer's advertised formats.
 func WithRelayPeerEventFeatures(ctx context.Context, features string) context.Context {
-	return context.WithValue(ctx, relayPeerEventFeaturesKey{}, features)
+	return context.WithValue(ctx, RelayPeerEventFeaturesKey{}, features)
 }
 
-type relayPeerEventFeaturesKey struct{}
+// RelayPeerEventFeaturesKey is the context key of WithRelayPeerEventFeatures.
+type RelayPeerEventFeaturesKey struct{}
 
 // RelayPeerEventFeatures returns the requesting peer's advertised formats.
 func RelayPeerEventFeatures(ctx context.Context) string {
-	features, _ := ctx.Value(relayPeerEventFeaturesKey{}).(string)
+	features, _ := ctx.Value(RelayPeerEventFeaturesKey{}).(string)
 	return features
 }
 
@@ -772,7 +775,7 @@ func RefusedCurrentRunSessionEvents(
 		if err != nil {
 			return nil, err
 		}
-		required, err := runSessionFeature("cron.run.observed", `{"summary":`+summary+`}`)
+		required, err := RunSessionFeature("cron.run.observed", `{"summary":`+summary+`}`)
 		if err != nil {
 			return nil, err
 		}
@@ -816,7 +819,7 @@ func RefusedCurrentRunSessionEvents(
 				return fmt.Errorf("%w: %v", ErrFederationIngestValidation, err)
 			}
 			clock := runObservationClock(parsed)
-			if current, exists := winning[parsed.UID]; !exists || compareClock(clock, current) > 0 {
+			if current, exists := winning[parsed.UID]; !exists || CompareClock(clock, current) > 0 {
 				winning[parsed.UID] = clock
 			}
 		}
@@ -847,7 +850,7 @@ func RefusedCurrentRunSessionEvents(
 		if !protected {
 			continue
 		}
-		if compareClock(runObservationClock(c.observed), currentClock) <= 0 {
+		if CompareClock(runObservationClock(c.observed), currentClock) <= 0 {
 			continue
 		}
 		if !allowPartial {

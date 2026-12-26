@@ -1,4 +1,4 @@
-package db
+package feddb
 
 import (
 	"context"
@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"go.kenn.io/kata/internal/db"
 )
 
 type federationHistoryQuery interface {
@@ -21,13 +23,13 @@ type federationHistoryQuery interface {
 // snapshot covers it. Cutoffs are computed once per issue in this read
 // transaction, using bounded UID-indexed lookups rather than scanning the same
 // subject history for every event.
-func ReadFederationMoveHistory(ctx context.Context, tx *sql.Tx, afterID int64, limit int, readPage func(int64, int) ([]Event, error)) ([]Event, error) {
+func ReadFederationMoveHistory(ctx context.Context, tx *sql.Tx, afterID int64, limit int, readPage func(int64, int) ([]db.Event, error)) ([]db.Event, error) {
 	const candidateLimit = 1000
 	return readFederationMoveHistory(ctx, tx, afterID, limit, candidateLimit, readPage)
 }
 
-func readFederationMoveHistory(ctx context.Context, tx *sql.Tx, afterID int64, limit, candidateLimit int, readPage func(int64, int) ([]Event, error)) ([]Event, error) {
-	events := []Event{}
+func readFederationMoveHistory(ctx context.Context, tx *sql.Tx, afterID int64, limit, candidateLimit int, readPage func(int64, int) ([]db.Event, error)) ([]db.Event, error) {
+	events := []db.Event{}
 	cutoffs := map[string]int64{}
 	for len(events) < limit {
 		page, err := readPage(afterID, candidateLimit)
@@ -39,7 +41,7 @@ func readFederationMoveHistory(ctx context.Context, tx *sql.Tx, afterID int64, l
 		}
 		for _, event := range page {
 			afterID = event.ID
-			issueUID := EventIssueUID(event.IssueUID)
+			issueUID := db.EventIssueUID(event.IssueUID)
 			if issueUID != "" && event.ID < cutoffs[issueUID] {
 				continue
 			}
@@ -55,10 +57,10 @@ func readFederationMoveHistory(ctx context.Context, tx *sql.Tx, afterID int64, l
 	return events, nil
 }
 
-func loadFederationMoveHistoryCutoffs(ctx context.Context, tx federationHistoryQuery, page []Event, cutoffs map[string]int64) error {
+func loadFederationMoveHistoryCutoffs(ctx context.Context, tx federationHistoryQuery, page []db.Event, cutoffs map[string]int64) error {
 	var pending []string
 	for _, event := range page {
-		issueUID := EventIssueUID(event.IssueUID)
+		issueUID := db.EventIssueUID(event.IssueUID)
 		if issueUID == "" {
 			continue
 		}
@@ -100,8 +102,8 @@ func loadFederationMoveHistoryCutoffs(ctx context.Context, tx federationHistoryQ
 			}
 			entry := historyEvent{issueUID: uid, eventID: eventID, eventType: eventType}
 			if eventType == "issue.moved" {
-				movePayload := PayloadMap(jsontext.Value(payload))
-				entry.sourceProjectUID, _ = StringValue(movePayload["from_project_uid"])
+				movePayload := db.PayloadMap(jsontext.Value(payload))
+				entry.sourceProjectUID, _ = db.StringValue(movePayload["from_project_uid"])
 				snapshot, exists := movePayload["snapshot"]
 				entry.snapshotBearing = exists && strings.TrimSpace(string(snapshot)) != "null"
 				if entry.sourceProjectUID != "" {

@@ -1,4 +1,4 @@
-package db
+package feddb
 
 import "sort"
 

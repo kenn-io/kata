@@ -67,9 +67,9 @@ func (p *FoldProjection) cronDefinitionAuthor(key string, event FoldEvent, defin
 		case candidate.snapshot != current.snapshot:
 			useCandidate = candidate.snapshot
 		case candidate.snapshot:
-			useCandidate = compareClock(candidate.clock, current.clock) > 0
+			useCandidate = CompareClock(candidate.clock, current.clock) > 0
 		default:
-			useCandidate = compareClock(candidate.clock, current.clock) < 0
+			useCandidate = CompareClock(candidate.clock, current.clock) < 0
 		}
 	}
 	if useCandidate {
@@ -134,7 +134,7 @@ func parseCronDefinitionEnvelope(e FoldEvent, applyRules bool) (CronDefinitionEv
 func (p *FoldProjection) applyCronDefinition(e FoldEvent) {
 	in, value, err := parseCronDefinitionEvent(e)
 	if err != nil {
-		if workflowDefinitionEvent(e.Type) && cronUID(e.ProjectUID) {
+		if WorkflowDefinitionEvent(e.Type) && cronUID(e.ProjectUID) {
 			p.blockCronProject(e.ProjectUID, err)
 		}
 		p.Warnings = append(p.Warnings, fmt.Sprintf("invalid cron event %s: %v", e.UID, err))
@@ -148,7 +148,7 @@ func (p *FoldProjection) applyCronDefinition(e FoldEvent) {
 		}
 		value.Author = p.cronDefinitionAuthor("job:"+in.UID, e, value)
 		current, exists := p.CronJobs[in.UID]
-		if !exists || compareClock(cronDefinitionClock(value), cronDefinitionClock(current.CronDefinition)) > 0 {
+		if !exists || CompareClock(cronDefinitionClock(value), cronDefinitionClock(current.CronDefinition)) > 0 {
 			p.CronJobs[in.UID] = FoldCronJob{CronDefinition: value, Definition: definition, ProjectUID: in.ProjectUID}
 		} else {
 			current.Author = value.Author
@@ -170,7 +170,7 @@ func (p *FoldProjection) applyCronDefinition(e FoldEvent) {
 		}
 		value.Author = p.cronDefinitionAuthor("workflow:"+in.UID, e, value)
 		current, exists := p.CronWorkflows[in.UID]
-		if !exists || compareClock(cronDefinitionClock(value), cronDefinitionClock(current.CronDefinition)) > 0 {
+		if !exists || CompareClock(cronDefinitionClock(value), cronDefinitionClock(current.CronDefinition)) > 0 {
 			var workflow FoldCronWorkflow
 			workflow.ProjectUID = in.ProjectUID
 			workflow.CronWorkflow = CronWorkflow{CronDefinition: value, Definition: definition}
@@ -219,7 +219,7 @@ func validateCronEvent(event RemoteEvent, applyRules, historical bool) error {
 		return nil
 	}
 
-	if !isCronDefinitionEvent(event.Type) {
+	if !IsCronDefinitionEvent(event.Type) {
 		return fmt.Errorf("%w: unsupported cron event %s", ErrFederationIngestValidation, event.Type)
 	}
 	in, _, err := parseCronDefinitionEvent(FoldEvent{UID: event.EventUID, ProjectUID: event.ProjectUID, OriginInstanceUID: event.OriginInstanceUID, HLCPhysicalMS: event.HLCPhysicalMS, HLCCounter: event.HLCCounter, Payload: event.Payload, Type: event.Type})

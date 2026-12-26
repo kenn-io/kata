@@ -171,7 +171,7 @@ func TestCronPassoverProjection(t *testing.T) {
 	for _, order := range [][]int{{0, 1}, {1, 0}, {0, 1, 0, 1}, {1, 1, 0, 0}} {
 		incremental := FoldEvents(nil)
 		for _, i := range order {
-			incremental.apply(events[i])
+			incremental.Apply(events[i])
 		}
 		var got map[string]jsontext.Value
 		require.NoError(t, json.Unmarshal(incremental.ProjectMetadata["project"], &got))

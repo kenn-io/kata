@@ -1,4 +1,4 @@
-package db
+package feddb
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
 )
 
@@ -13,9 +14,9 @@ import (
 // The lookup must use an unrestricted project context on the held transaction.
 // The visit callback receives a project UID and whether the reference is a link.
 // An empty UID identifies an unresolved link endpoint.
-func RelayEventPeerProjects(event RemoteEvent, lookup *EventIssueLookup, visit func(string, bool) error) error {
-	add := func(issue Issue, err error, link bool) (bool, error) {
-		if errors.Is(err, ErrNotFound) {
+func RelayEventPeerProjects(event db.RemoteEvent, lookup *db.EventIssueLookup, visit func(string, bool) error) error {
+	add := func(issue db.Issue, err error, link bool) (bool, error) {
+		if errors.Is(err, db.ErrNotFound) {
 			return false, nil
 		}
 		if err != nil {
@@ -38,7 +39,7 @@ func RelayEventPeerProjects(event RemoteEvent, lookup *EventIssueLookup, visit f
 			return false, nil
 		}
 		issue, err := lookup.IssueByUID(uid)
-		if errors.Is(err, ErrNotFound) || (err == nil && issue.ProjectUID == "") {
+		if errors.Is(err, db.ErrNotFound) || (err == nil && issue.ProjectUID == "") {
 			return false, visit("", true)
 		}
 		return add(issue, err, true)
@@ -51,7 +52,7 @@ func RelayEventPeerProjects(event RemoteEvent, lookup *EventIssueLookup, visit f
 		return add(issue, err, false)
 	}
 	comment := func(uid, kind string) (bool, error) {
-		if len(uid) != 26 || !ValidCommentReplyKind(kind) {
+		if len(uid) != 26 || !db.ValidCommentReplyKind(kind) {
 			return false, nil
 		}
 		issue, err := lookup.CommentIssueByUID(uid)
@@ -81,11 +82,11 @@ func RelayEventPeerProjects(event RemoteEvent, lookup *EventIssueLookup, visit f
 			}
 		}
 	}
-	_, err := walkEventProjectReferences(Event{ProjectUID: event.ProjectUID, RelatedIssueUID: event.RelatedIssueUID, Type: event.Type, Payload: string(event.Payload)}, issueUID, linkUID, issueRef, comment, project)
+	_, err := db.WalkEventProjectReferences(db.Event{ProjectUID: event.ProjectUID, RelatedIssueUID: event.RelatedIssueUID, Type: event.Type, Payload: string(event.Payload)}, issueUID, linkUID, issueRef, comment, project)
 	if err != nil {
 		return err
 	}
-	snapshot := FederationMoveSnapshotEvent(event)
+	snapshot := db.FederationMoveSnapshotEvent(event)
 	_, err = notification.WalkEventPayload(snapshot.Payload, snapshot.Type, func(slot jsontext.Value) (bool, error) {
 		for _, uid := range notification.References(slot) {
 			issue, err := lookup.CommentIssueByUID(uid)
@@ -108,17 +109,17 @@ func RelayEventPeerProjects(event RemoteEvent, lookup *EventIssueLookup, visit f
 }
 
 // AuthorizeRelayRelease checks every distinct peer before releasing a batch.
-func AuthorizeRelayRelease(ctx context.Context, tx Transaction, lookup *EventIssueLookup, ownProjectUID string, events []RemoteEvent) error {
+func AuthorizeRelayRelease(ctx context.Context, tx db.Transaction, lookup *db.EventIssueLookup, ownProjectUID string, events []db.RemoteEvent) error {
 	_, err := AuthorizeRelayReleasePrefix(ctx, tx, lookup, ownProjectUID, events)
 	return err
 }
 
 // AuthorizeRelayReleasePrefix returns the first event that cannot be released.
-func AuthorizeRelayReleasePrefix(ctx context.Context, tx Transaction, lookup *EventIssueLookup, ownProjectUID string, events []RemoteEvent) (int, error) {
+func AuthorizeRelayReleasePrefix(ctx context.Context, tx db.Transaction, lookup *db.EventIssueLookup, ownProjectUID string, events []db.RemoteEvent) (int, error) {
 	seen := map[string]bool{ownProjectUID: true}
 	visit := func(uid string, link bool) error {
 		if link && uid != ownProjectUID {
-			if err := RequireEventFeatures(RelayPeerEventFeatures(ctx), RelayCrossLinksEventFeature); err != nil {
+			if err := db.RequireEventFeatures(db.RelayPeerEventFeatures(ctx), db.RelayCrossLinksEventFeature); err != nil {
 				return err
 			}
 		}
@@ -129,16 +130,16 @@ func AuthorizeRelayReleasePrefix(ctx context.Context, tx Transaction, lookup *Ev
 			return nil
 		}
 		seen[uid] = true
-		return CheckProjectAccessTransaction(ctx, tx, uid)
+		return db.CheckProjectAccessTransaction(ctx, tx, uid)
 	}
 	for i, event := range events {
 		// Internal relay work without a requesting peer has no negotiation boundary.
-		if features, scoped := ctx.Value(relayPeerEventFeaturesKey{}).(string); scoped {
-			required, err := runSessionFeature(event.Type, string(event.Payload))
+		if features, scoped := ctx.Value(db.RelayPeerEventFeaturesKey{}).(string); scoped {
+			required, err := db.RunSessionFeature(event.Type, string(event.Payload))
 			if err != nil {
 				return i, err
 			}
-			if err := RequireEventFeatures(features, required); err != nil {
+			if err := db.RequireEventFeatures(features, required); err != nil {
 				return i, err
 			}
 		}

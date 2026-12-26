@@ -26,6 +26,7 @@ documented.
 | `internal/daemon/*api` | One package for each area of routes, such as `issueapi`, `claimapi`, `cronapi`, `federationapi`, and `webapi`. |
 | `internal/daemon/replica`, `search`, `sweep` | Federation hub membership, ranking and embeddings, and background passes. |
 | `internal/db` | Storage contract, backend implementations, schemas, projections, events, queries, federation state. |
+| `internal/db/feddb`, `mcpevent` | Logic that both stores share, for federation and for MCP event subscriptions. |
 | `internal/embedding` | OpenAI-compatible embeddings client and text recipe (storage-free). |
 | `internal/vector` | Backend-native semantic index: SQLite sidecar/sqlite-vec or canonical PostgreSQL/pgvector tables, plus mirror, generation lifecycle, fill, and query. |
 | `internal/client` | Client discovery, auto-start, remote daemon, bearer handling. |

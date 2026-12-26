@@ -1,4 +1,4 @@
-package db
+package feddb
 
 import (
 	"context"
@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"time"
 
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
 )
 
@@ -33,7 +34,7 @@ type RelayCursorSeed struct {
 // issued by the pinned authority for this project whose hash matches the
 // event the checkpoint carries. Deliveries of these events may be superseded
 // by the checkpoint instead of blocking its installation.
-func RelayResetAcceptedEvents(projectUID, authorityUID string, events []RemoteEvent, receipts []AttributionReceipt) map[string]string {
+func RelayResetAcceptedEvents(projectUID, authorityUID string, events []db.RemoteEvent, receipts []db.AttributionReceipt) map[string]string {
 	hashes := make(map[string]string, len(events))
 	for _, event := range events {
 		hashes[event.EventUID] = event.ContentHash
@@ -50,7 +51,7 @@ func RelayResetAcceptedEvents(projectUID, authorityUID string, events []RemoteEv
 // RelayResetSupersedes decides whether a checkpoint may replace the one a
 // relay retained for the project. A later root epoch always may; the same
 // epoch may only when the manifest is identical; an earlier epoch is stale.
-func RelayResetSupersedes(retained, next RootResetManifest) error {
+func RelayResetSupersedes(retained, next db.RootResetManifest) error {
 	if next.ResetEpoch < retained.ResetEpoch {
 		return errors.New("stale or conflicting root reset checkpoint")
 	}
@@ -77,13 +78,13 @@ type relayResetInstall struct {
 	bindingUID    string
 	projectID     int64
 	projectUID    string
-	pin           RootKeyPin
-	events        []RemoteEvent
-	provenance    RootResetProvenance
+	pin           db.RootKeyPin
+	events        []db.RemoteEvent
+	provenance    db.RootResetProvenance
 	retained      RelayRetainedPostCheckpoint
-	downstream    []FederationEnrollment
-	config        RelayBindingConfig
-	checkpoint    RelayResetCheckpoint
+	downstream    []db.FederationEnrollment
+	config        db.RelayBindingConfig
+	checkpoint    db.RelayResetCheckpoint
 	rawCheckpoint string
 }
 
@@ -92,9 +93,9 @@ type relayResetInstall struct {
 // Work the root has not accepted blocks replacement before any mutation;
 // active downstream enrollments are moved to a forwarded checkpoint epoch
 // instead.
-func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string, manifest RootResetManifest, snapshot RootResetSnapshot, translation RelayResetTranslation) error {
-	if RootResetSnapshotBytes(snapshot) > MaxRelayEnvelopeBytes {
-		return fmt.Errorf("%w: reset exceeds byte limit", ErrFederationIngestValidation)
+func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string, manifest db.RootResetManifest, snapshot db.RootResetSnapshot, translation db.RelayResetTranslation) error {
+	if db.RootResetSnapshotBytes(snapshot) > db.MaxRelayEnvelopeBytes {
+		return fmt.Errorf("%w: reset exceeds byte limit", db.ErrFederationIngestValidation)
 	}
 	grant, err := p.Backend.RelayGrant(ctx, bindingUID, "push")
 	if err != nil {
@@ -108,8 +109,8 @@ func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string,
 	if err != nil {
 		return err
 	}
-	if !ProjectAttributionVisible(ctx, install.projectUID) {
-		return ErrNotFound
+	if !db.ProjectAttributionVisible(ctx, install.projectUID) {
+		return db.ErrNotFound
 	}
 	install.pin, err = p.Backend.RootPin(ctx, install.projectUID, "")
 	if err != nil {
@@ -122,14 +123,14 @@ func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string,
 	if historical.AuthorityUID != install.pin.AuthorityUID {
 		return errors.New("reset changes pinned root authority")
 	}
-	if err := VerifyRootResetManifest(historical, manifest, snapshot); err != nil {
+	if err := db.VerifyRootResetManifest(historical, manifest, snapshot); err != nil {
 		return err
 	}
-	authority := RelayHopAuthority{BindingUID: bindingUID, ProjectUID: install.projectUID, AuthorityUID: install.pin.AuthorityUID, SenderInstanceUID: grant.SpokeInstanceUID, ReceiverInstanceUID: p.InstanceUID, Epoch: translation.Authority.Epoch}
-	if err := ValidateRelayResetTranslation(authority, manifest, translation); err != nil {
+	authority := db.RelayHopAuthority{BindingUID: bindingUID, ProjectUID: install.projectUID, AuthorityUID: install.pin.AuthorityUID, SenderInstanceUID: grant.SpokeInstanceUID, ReceiverInstanceUID: p.InstanceUID, Epoch: translation.Authority.Epoch}
+	if err := db.ValidateRelayResetTranslation(authority, manifest, translation); err != nil {
 		return err
 	}
-	install.events, install.provenance, err = DecodeRootResetPayload(historical, snapshot)
+	install.events, install.provenance, err = db.DecodeRootResetPayload(historical, snapshot)
 	if err != nil {
 		return err
 	}
@@ -140,13 +141,13 @@ func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string,
 	}
 	install.retained = RelayRetainedPostCheckpoint{Events: install.events[snapshotEvents:], Receipts: install.provenance.Receipts[snapshotReceipts:]}
 	rootAccepted := RelayResetAcceptedEvents(install.projectUID, install.pin.AuthorityUID, install.events, install.provenance.Receipts)
-	install.checkpoint = RelayResetCheckpoint{Manifest: manifest, Snapshot: snapshot, Translation: translation}
+	install.checkpoint = db.RelayResetCheckpoint{Manifest: manifest, Snapshot: snapshot, Translation: translation}
 	raw, err := json.Marshal(install.checkpoint)
 	if err != nil {
 		return err
 	}
 	install.rawCheckpoint = string(raw)
-	previous, found, err := p.Backend.Meta(ctx, RelayResetMetadataPrefix+install.projectUID)
+	previous, found, err := p.Backend.Meta(ctx, db.RelayResetMetadataPrefix+install.projectUID)
 	if err != nil {
 		return err
 	}
@@ -154,7 +155,7 @@ func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string,
 		if previous == install.rawCheckpoint && translation.Authority.Epoch == grant.RelayResetEpoch {
 			return nil
 		}
-		var old RelayResetCheckpoint
+		var old db.RelayResetCheckpoint
 		if err := json.Unmarshal([]byte(previous), &old, json.RejectUnknownMembers(true)); err != nil {
 			return err
 		}
@@ -173,7 +174,7 @@ func (p RelayResetProtocol) InstallReset(ctx context.Context, bindingUID string,
 		return err
 	}
 	if binding.RelayConfig == nil {
-		return ErrNotFound
+		return db.ErrNotFound
 	}
 	if err := p.ValidateUpstreamWork(ctx, install.projectID, install.projectUID, binding.RelayConfig, rootAccepted); err != nil {
 		return err
@@ -207,14 +208,14 @@ func (p RelayResetProtocol) installBlockers(ctx context.Context, projectID int64
 		return err
 	}
 	if quarantined {
-		return ErrFederationResetBlockedByQuarantine
+		return db.ErrFederationResetBlockedByQuarantine
 	}
 	external, err := p.Backend.ExternalRootBindingExists(ctx, projectID)
 	if err != nil {
 		return err
 	}
 	if external {
-		return ErrFederationResetBlockedByExternalRoot
+		return db.ErrFederationResetBlockedByExternalRoot
 	}
 	return nil
 }
@@ -242,7 +243,7 @@ func (p RelayResetProtocol) applyReset(ctx context.Context, install relayResetIn
 			}
 			continue
 		}
-		if !errors.Is(err, ErrNotFound) {
+		if !errors.Is(err, db.ErrNotFound) {
 			return err
 		}
 		if !key.Retired {
@@ -289,16 +290,16 @@ func (p RelayResetProtocol) applyReset(ctx context.Context, install relayResetIn
 			return err
 		}
 	}
-	witnesses, err := p.Backend.MetaValuesWithPrefix(ctx, DisplacedRelayReceiptPrefix+install.projectUID+".")
+	witnesses, err := p.Backend.MetaValuesWithPrefix(ctx, db.DisplacedRelayReceiptPrefix+install.projectUID+".")
 	if err != nil {
 		return err
 	}
 	for _, raw := range witnesses {
-		var witness DisplacedRelayReceipt
+		var witness db.DisplacedRelayReceipt
 		if err := json.Unmarshal([]byte(raw), &witness, json.RejectUnknownMembers(true)); err != nil {
 			return err
 		}
-		if err := p.Backend.DeleteMeta(ctx, DisplacedRelayReceiptKey(install.projectUID, witness.Receipt.EventUID)); err != nil {
+		if err := p.Backend.DeleteMeta(ctx, db.DisplacedRelayReceiptKey(install.projectUID, witness.Receipt.EventUID)); err != nil {
 			return err
 		}
 	}
@@ -316,13 +317,13 @@ func (p RelayResetProtocol) installEpoch(ctx context.Context, install relayReset
 		return err
 	}
 	baselines := install.checkpoint.Translation.HopBaselines
-	for stream, baseline := range map[string]int64{RelayStreamEvent: baselines.Events, RelayStreamReceipt: baselines.Receipts, RelayStreamArtifact: baselines.Artifacts} {
+	for stream, baseline := range map[string]int64{db.RelayStreamEvent: baselines.Events, db.RelayStreamReceipt: baselines.Receipts, db.RelayStreamArtifact: baselines.Artifacts} {
 		seed := RelayCursorSeed{ProjectUID: install.projectUID, BindingUID: install.bindingUID, Stream: stream, Epoch: install.config.ResetEpoch, Baseline: baseline}
 		if err := p.Backend.InsertRelayCursor(ctx, seed); err != nil {
 			return err
 		}
 	}
-	if err := p.Backend.PutMeta(ctx, RelayResetMetadataPrefix+install.projectUID, install.rawCheckpoint); err != nil {
+	if err := p.Backend.PutMeta(ctx, db.RelayResetMetadataPrefix+install.projectUID, install.rawCheckpoint); err != nil {
 		return err
 	}
 	if err := p.Backend.ReserveAttributionUIReset(ctx, install.projectUID); err != nil {
@@ -365,7 +366,7 @@ func (p RelayResetProtocol) retainResetArtifacts(ctx context.Context, projectUID
 			input = ""
 		}
 		if json.Unmarshal([]byte(row.Artifact), &artifact, json.RejectUnknownMembers(true)) != nil || embedding.ValidateArtifact(artifact, input, "") != nil || !reflect.DeepEqual(artifact.Manifest(), manifest) {
-			return ErrFederationIngestValidation
+			return db.ErrFederationIngestValidation
 		}
 		if err := p.Backend.ActivateStagedRelayArtifact(ctx, projectUID, manifest.Digest); err != nil {
 			return err

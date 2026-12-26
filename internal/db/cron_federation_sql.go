@@ -14,7 +14,7 @@ import (
 // CronDefinitionSnapshots captures portable definitions and run history
 // in the federation boundary transaction without execution coordination.
 func CronDefinitionSnapshots(ctx context.Context, tx *sql.Tx, project Project) ([]CronEvent, error) {
-	if err := checkRetainedWorkflowSnapshots(ctx, tx, project); err != nil {
+	if err := CheckRetainedWorkflowSnapshots(ctx, tx, project); err != nil {
 		return nil, err
 	}
 	result := []CronEvent{}
@@ -23,7 +23,7 @@ func CronDefinitionSnapshots(ctx context.Context, tx *sql.Tx, project Project) (
 	if err != nil {
 		return nil, err
 	}
-	catalog, err := query.workflows(ctx, CronList{ProjectID: project.ID, IncludeDeleted: true}, true)
+	catalog, err := query.WorkflowsForReplay(ctx, CronList{ProjectID: project.ID, IncludeDeleted: true}, true)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +61,7 @@ const retainedWorkflowSnapshotSQL = `SELECT uid,type,payload FROM events WHERE p
 
 // A restored event may have no representable projection row. Inspect retained
 // definitions before replacing history with snapshots, including tombstones.
-func checkRetainedWorkflowSnapshots(ctx context.Context, tx *sql.Tx, project Project) error {
+func CheckRetainedWorkflowSnapshots(ctx context.Context, tx *sql.Tx, project Project) error {
 	rows, err := tx.QueryContext(ctx, retainedWorkflowSnapshotSQL, project.ID)
 	if err != nil {
 		return err
@@ -72,17 +72,17 @@ func checkRetainedWorkflowSnapshots(ctx context.Context, tx *sql.Tx, project Pro
 		if err := rows.Scan(&uid, &kind, &payload); err != nil {
 			return err
 		}
-		if err := representableWorkflowEvent(uid, kind, payload); err != nil {
+		if err := RepresentableWorkflowEvent(uid, kind, payload); err != nil {
 			return err
 		}
 	}
 	return rows.Err()
 }
 
-// representableWorkflowEvent refuses a retained workflow definition event
+// RepresentableWorkflowEvent refuses a retained workflow definition event
 // this version cannot decode.
-func representableWorkflowEvent(uid, kind, payload string) error {
-	if !workflowDefinitionEvent(kind) {
+func RepresentableWorkflowEvent(uid, kind, payload string) error {
+	if !WorkflowDefinitionEvent(kind) {
 		return nil
 	}
 	var body CronDefinitionEvent
@@ -93,48 +93,6 @@ func representableWorkflowEvent(uid, kind, payload string) error {
 		return fmt.Errorf("%w: retained workflow event %s: %v", ErrFederationIngestValidation, uid, err)
 	}
 	return nil
-}
-
-// RequireRepresentableWorkflows refuses to replace a project's history while
-// it retains a workflow document this version cannot decode, whether in an
-// event, a tombstone, or a restored row. Resets would otherwise discard
-// evidence a compatible version needs for recovery.
-func RequireRepresentableWorkflows(ctx context.Context, tx *sql.Tx, projectID int64) error {
-	if err := checkRetainedWorkflowSnapshots(ctx, tx, Project{ID: projectID}); err != nil {
-		return err
-	}
-	_, err := CronSQL{Query: tx}.workflows(ctx, CronList{ProjectID: projectID, IncludeDeleted: true}, true)
-	if errors.Is(err, cron.ErrInvalid) {
-		return fmt.Errorf("%w: retained workflow row: %w", ErrFederationIngestValidation, err)
-	}
-	return err
-}
-
-// RequireRepresentableCheckpoint refuses to overwrite an installed reset
-// checkpoint whose snapshot retains an undecodable workflow document.
-func RequireRepresentableCheckpoint(snapshot RootResetSnapshot) error {
-	return eachResetSourceEvent(snapshot, func(event RemoteEvent) error {
-		return representableWorkflowEvent(event.EventUID, event.Type, string(event.Payload))
-	})
-}
-
-// CronMaterializationNeeded reports whether a federated rebuild must rewrite
-// cron rows. Those rows derive only from cron events, so an ingest batch that
-// accepted none leaves them unchanged; nil accepted UIDs mean a full rebuild.
-func CronMaterializationNeeded(events []FoldEvent, acceptedEventUIDs []string) bool {
-	if acceptedEventUIDs == nil {
-		return true
-	}
-	accepted := make(map[string]bool, len(acceptedEventUIDs))
-	for _, uid := range acceptedEventUIDs {
-		accepted[uid] = true
-	}
-	for _, event := range events {
-		if accepted[event.UID] && EventRequiredFeatures(event.Type) == CronEventFeature {
-			return true
-		}
-	}
-	return false
 }
 
 // MaterializeCronDefinitions writes the winning shared definitions and
@@ -167,7 +125,7 @@ func MaterializeCronDefinitions(ctx context.Context, tx *sql.Tx, projectID int64
 				return err
 			}
 			current := CronDefinition{DefinitionHLC: clock, DefinitionEventUID: eventUID}
-			order := compareClock(cronDefinitionClock(value), cronDefinitionClock(current))
+			order := CompareClock(cronDefinitionClock(value), cronDefinitionClock(current))
 			_, currentErr := cron.DecodeWorkflow([]byte(raw))
 			incomingRaw, held := definition.(jsontext.Value)
 			if currentErr != nil && order <= 0 {
@@ -302,7 +260,7 @@ WHERE e.project_id=$1
 		if err := rows.Scan(&kind, &payload); err != nil {
 			return "", err
 		}
-		if workflowDefinitionEvent(kind) {
+		if WorkflowDefinitionEvent(kind) {
 			argv, err := payloadHasArgvWorkflow(kind, payload)
 			if err != nil {
 				return "", err
@@ -312,7 +270,7 @@ WHERE e.project_id=$1
 			}
 			continue
 		}
-		feature, err := runSessionFeature(kind, payload)
+		feature, err := RunSessionFeature(kind, payload)
 		if err != nil {
 			return "", err
 		}

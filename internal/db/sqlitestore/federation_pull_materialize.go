@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/mcpevent"
 )
 
@@ -229,7 +230,7 @@ func checkFullPullPreparation(ctx context.Context, tx *sql.Tx, projectID int64, 
 			}
 		}
 		for id, expected := range m.linkStamps {
-			stamp, err := federationEventStamp(ctx, tx, id, db.FederationLinkAffectingEventTypes(), nil)
+			stamp, err := federationEventStamp(ctx, tx, id, feddb.FederationLinkAffectingEventTypes(), nil)
 			if err != nil {
 				return err
 			}
@@ -263,7 +264,7 @@ func (d *Store) applyPulledFederationMaterialization(ctx context.Context, tx *sq
 	if err := m.apply(txCtx, tx, projectID, db.NewCronReplayValidator(tx, false)); err != nil {
 		return err
 	}
-	if err := db.RecordFederationCurrentProjectResets(txCtx, tx, db.FederationPulledEventUIDs(txCtx), func(project db.Project) (int64, error) {
+	if err := feddb.RecordFederationCurrentProjectResets(txCtx, tx, feddb.FederationPulledEventUIDs(txCtx), func(project db.Project) (int64, error) {
 		event, err := d.insertEventTx(txCtx, tx, eventInsert{ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, Type: db.ProjectScopeResetEventType, Actor: "system", Payload: "{}", SkipRelay: true})
 		return event.ID, err
 	}); err != nil {
@@ -275,7 +276,7 @@ func (d *Store) applyPulledFederationMaterialization(ctx context.Context, tx *sq
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	db.CommitFederationMoveResets(parent, resets.Resets)
+	feddb.CommitFederationMoveResets(parent, resets.Resets)
 	return nil
 }
 

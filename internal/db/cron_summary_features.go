@@ -35,14 +35,14 @@ func RequireProjectEventFeatures(ctx context.Context, q interface {
 // Existing relay clients predate feature negotiation for v1 cron and issue moves.
 // These gates protect structured run evidence and literal argv workflows.
 func relayLacksFeature(ctx context.Context, feature string) bool {
-	supported, peer := relayPeerSupport(ctx)
+	supported, peer := RelayPeerSupport(ctx)
 	return peer && RequireEventFeatures(supported, feature) != nil
 }
 
-// relayPeerSupport returns the requesting relay peer's advertised formats.
+// RelayPeerSupport returns the requesting relay peer's advertised formats.
 // Internal callers without a peer have no negotiation boundary.
-func relayPeerSupport(ctx context.Context) (string, bool) {
-	supported, peer := ctx.Value(relayPeerEventFeaturesKey{}).(string)
+func RelayPeerSupport(ctx context.Context) (string, bool) {
+	supported, peer := ctx.Value(RelayPeerEventFeaturesKey{}).(string)
 	return supported, peer
 }
 

@@ -1,4 +1,4 @@
-package db
+package feddb
 
 import (
 	"context"
@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"go.kenn.io/kata/internal/db"
 )
 
 // FederationAttribution reports the attribution a hub already stores, so a
@@ -24,7 +26,7 @@ type FederationAttribution interface {
 type FederationBoundActorCheck struct {
 	// CronAccess checks fresh downstream cron authority within the ingest
 	// transaction. It runs only for event types that need a cron grant.
-	CronAccess func(context.Context, RemoteEvent) error
+	CronAccess func(context.Context, db.RemoteEvent) error
 	BoundActor string
 	// AllowSnapshotAuthorPreservation is the approved adoption grant: baseline
 	// snapshots keep their historical authors.
@@ -37,8 +39,8 @@ type FederationBoundActorCheck struct {
 
 // ValidateFederationBoundActorPayload enforces bound-actor attribution on the
 // payload of one fresh pushed event. The envelope actor is checked separately.
-func ValidateFederationBoundActorPayload(ctx context.Context, ev RemoteEvent, check FederationBoundActorCheck) error {
-	if err := ValidateFederationEntries(ev.Type, ev.EventUID, ev.Payload); err != nil {
+func ValidateFederationBoundActorPayload(ctx context.Context, ev db.RemoteEvent, check FederationBoundActorCheck) error {
+	if err := db.ValidateFederationEntries(ev.Type, ev.EventUID, ev.Payload); err != nil {
 		return err
 	}
 	boundActor := strings.TrimSpace(check.BoundActor)
@@ -47,7 +49,7 @@ func ValidateFederationBoundActorPayload(ctx context.Context, ev RemoteEvent, ch
 	}
 	// Decide the type first: the callback takes the authorization lock, and
 	// ordinary issue events never need a cron grant.
-	if check.CronAccess != nil && federationEventNeedsCronGrant(ev.Type) &&
+	if check.CronAccess != nil && db.FederationEventNeedsCronGrant(ev.Type) &&
 		(!check.AdoptionBaseline || !strings.HasSuffix(ev.Type, ".snapshot")) {
 		if err := check.CronAccess(ctx, ev); err != nil {
 			return err
@@ -60,7 +62,7 @@ func ValidateFederationBoundActorPayload(ctx context.Context, ev RemoteEvent, ch
 		return nil
 	case ev.Type == "cron.run.observed" || ev.Type == "cron.run.snapshot":
 		return validateFederationRunActor(ctx, ev, boundActor, check.Known)
-	case isCronDefinitionEvent(ev.Type):
+	case db.IsCronDefinitionEvent(ev.Type):
 		return validateFederationDefinitionAuthor(ctx, ev, check)
 	}
 	switch ev.Type {
@@ -71,7 +73,7 @@ func ValidateFederationBoundActorPayload(ctx context.Context, ev RemoteEvent, ch
 		return validateFederationIssueAuthors(ev, boundActor)
 	case "issue.created":
 		return validateFederationIssueAuthors(ev, boundActor)
-	case RepeatedImportEventType:
+	case db.RepeatedImportEventType:
 		// A whole copy carries comments with their authors, as a snapshot
 		// does, and has no issue author or links of its own.
 		if check.AllowSnapshotAuthorPreservation {
@@ -88,10 +90,10 @@ func ValidateFederationBoundActorPayload(ctx context.Context, ev RemoteEvent, ch
 // A run's actor is its immutable identity. A pushed observation either starts
 // a run as the bound actor or continues a run the hub already holds under the
 // same actor, such as one started before the spoke enabled push.
-func validateFederationRunActor(ctx context.Context, ev RemoteEvent, boundActor string, known FederationAttribution) error {
-	var run CronRunObservation
+func validateFederationRunActor(ctx context.Context, ev db.RemoteEvent, boundActor string, known FederationAttribution) error {
+	var run db.CronRunObservation
 	if err := json.Unmarshal(ev.Payload, &run); err != nil {
-		return fmt.Errorf("%w: event %s run payload is invalid JSON", ErrFederationIngestValidation, ev.EventUID)
+		return fmt.Errorf("%w: event %s run payload is invalid JSON", db.ErrFederationIngestValidation, ev.EventUID)
 	}
 	if run.Actor == boundActor {
 		return nil
@@ -101,7 +103,7 @@ func validateFederationRunActor(ctx context.Context, ev RemoteEvent, boundActor 
 		return err
 	}
 	if !ok || stored != run.Actor {
-		return fmt.Errorf("%w: run actor differs from bound actor", ErrFederationIngestValidation)
+		return fmt.Errorf("%w: run actor differs from bound actor", db.ErrFederationIngestValidation)
 	}
 	return nil
 }
@@ -113,13 +115,13 @@ func validateFederationRunActor(ctx context.Context, ev RemoteEvent, boundActor 
 // definition the hub has not seen must carry the bound actor. An edit to a
 // known definition may still carry a pre-adoption author: the spoke can edit
 // before it receives the hub's canonical adoption snapshot.
-func validateFederationDefinitionAuthor(ctx context.Context, ev RemoteEvent, check FederationBoundActorCheck) error {
+func validateFederationDefinitionAuthor(ctx context.Context, ev db.RemoteEvent, check FederationBoundActorCheck) error {
 	kind := "workflow"
 	if strings.HasPrefix(ev.Type, "cron.job.") {
 		kind = "job"
 	}
-	payload := PayloadMap(ev.Payload)
-	definitionUID, _ := StringValue(payload["uid"])
+	payload := db.PayloadMap(ev.Payload)
+	definitionUID, _ := db.StringValue(payload["uid"])
 	_, known, err := check.Known.DefinitionAuthor(ctx, kind, strings.ToUpper(definitionUID))
 	if err != nil {
 		return err
@@ -128,7 +130,7 @@ func validateFederationDefinitionAuthor(ctx context.Context, ev RemoteEvent, che
 	created := strings.HasSuffix(ev.Type, ".created")
 	if (snapshot || created) && known && !check.AdoptionBaseline {
 		return fmt.Errorf("%w: event %s %s targets existing %s %s",
-			ErrFederationIngestValidation, ev.EventUID, ev.Type, kind, definitionUID)
+			db.ErrFederationIngestValidation, ev.EventUID, ev.Type, kind, definitionUID)
 	}
 	if snapshot && check.AllowSnapshotAuthorPreservation {
 		return nil
@@ -139,7 +141,7 @@ func validateFederationDefinitionAuthor(ctx context.Context, ev RemoteEvent, che
 	return validateFederationPayloadAuthorIs(ev, strings.TrimSpace(check.BoundActor))
 }
 
-func validateFederationIssueAuthors(ev RemoteEvent, boundActor string) error {
+func validateFederationIssueAuthors(ev db.RemoteEvent, boundActor string) error {
 	if err := validateFederationPayloadAuthor(ev, boundActor); err != nil {
 		return err
 	}
@@ -149,20 +151,20 @@ func validateFederationIssueAuthors(ev RemoteEvent, boundActor string) error {
 	return validateFederationPayloadLinkAuthors(ev, boundActor)
 }
 
-func validateFederationPayloadAuthor(ev RemoteEvent, boundActor string) error {
+func validateFederationPayloadAuthor(ev db.RemoteEvent, boundActor string) error {
 	return validateFederationPayloadAuthorIs(ev, boundActor)
 }
 
-func validateFederationPayloadAuthorIs(ev RemoteEvent, expected string) error {
-	author, ok := StringValue(PayloadMap(ev.Payload)["author"])
+func validateFederationPayloadAuthorIs(ev db.RemoteEvent, expected string) error {
+	author, ok := db.StringValue(db.PayloadMap(ev.Payload)["author"])
 	if !ok || strings.TrimSpace(author) != expected {
 		return fmt.Errorf("%w: event %s %s payload author %q does not match bound actor",
-			ErrFederationIngestValidation, ev.EventUID, ev.Type, author)
+			db.ErrFederationIngestValidation, ev.EventUID, ev.Type, author)
 	}
 	return nil
 }
 
-func validateFederationPayloadCommentAuthors(ev RemoteEvent, boundActor string) error {
+func validateFederationPayloadCommentAuthors(ev db.RemoteEvent, boundActor string) error {
 	var payload struct {
 		Comments []struct {
 			Author string `json:"author"`
@@ -170,18 +172,18 @@ func validateFederationPayloadCommentAuthors(ev RemoteEvent, boundActor string) 
 	}
 	if err := json.Unmarshal(ev.Payload, &payload); err != nil {
 		return fmt.Errorf("%w: event %s %s payload is invalid JSON",
-			ErrFederationIngestValidation, ev.EventUID, ev.Type)
+			db.ErrFederationIngestValidation, ev.EventUID, ev.Type)
 	}
 	for _, comment := range payload.Comments {
 		if strings.TrimSpace(comment.Author) != boundActor {
 			return fmt.Errorf("%w: event %s %s comment payload author %q does not match bound actor",
-				ErrFederationIngestValidation, ev.EventUID, ev.Type, comment.Author)
+				db.ErrFederationIngestValidation, ev.EventUID, ev.Type, comment.Author)
 		}
 	}
 	return nil
 }
 
-func validateFederationPayloadLinkAuthors(ev RemoteEvent, boundActor string) error {
+func validateFederationPayloadLinkAuthors(ev db.RemoteEvent, boundActor string) error {
 	var payload struct {
 		Links []struct {
 			Author string `json:"author"`
@@ -189,13 +191,13 @@ func validateFederationPayloadLinkAuthors(ev RemoteEvent, boundActor string) err
 	}
 	if err := json.Unmarshal(ev.Payload, &payload); err != nil {
 		return fmt.Errorf("%w: event %s %s payload is invalid JSON",
-			ErrFederationIngestValidation, ev.EventUID, ev.Type)
+			db.ErrFederationIngestValidation, ev.EventUID, ev.Type)
 	}
 	for _, link := range payload.Links {
 		author := strings.TrimSpace(link.Author)
 		if author != "" && author != boundActor {
 			return fmt.Errorf("%w: event %s %s link payload author %q does not match bound actor",
-				ErrFederationIngestValidation, ev.EventUID, ev.Type, link.Author)
+				db.ErrFederationIngestValidation, ev.EventUID, ev.Type, link.Author)
 		}
 	}
 	return nil

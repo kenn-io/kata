@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func TestArgvRelayEnvelopeBatchAndCheckpointNegotiation(t *testing.T) {
@@ -23,14 +24,14 @@ func TestArgvRelayEnvelopeBatchAndCheckpointNegotiation(t *testing.T) {
 			require.NoError(t, err)
 			envelope := db.RelayEnvelope{Stream: db.RelayStreamEvent, Body: body}
 
-			required, err := db.RelayEnvelopeRequiredFeatures(envelope)
+			required, err := feddb.RelayEnvelopeRequiredFeatures(envelope)
 			require.NoError(t, err)
 			require.Equal(t, db.MergeEventFeatures(db.CronEventFeature, db.CronWorkflowArgvEventFeature), required)
 
 			// A peer on pre-argv main (has summary_v2 + sessions, lacks argv) must be refused.
-			require.ErrorIs(t, db.RequireRelayEnvelopeFeatures(db.WithRelayPeerEventFeatures(t.Context(), summaryOnlyPeer), envelope), db.ErrUnsupportedEventFeatures)
-			require.NoError(t, db.RequireRelayEnvelopeFeatures(db.WithRelayPeerEventFeatures(t.Context(), db.SupportedEventFeatures), envelope))
-			require.NoError(t, db.RequireRelayEnvelopeFeatures(t.Context(), envelope))
+			require.ErrorIs(t, feddb.RequireRelayEnvelopeFeatures(db.WithRelayPeerEventFeatures(t.Context(), summaryOnlyPeer), envelope), db.ErrUnsupportedEventFeatures)
+			require.NoError(t, feddb.RequireRelayEnvelopeFeatures(db.WithRelayPeerEventFeatures(t.Context(), db.SupportedEventFeatures), envelope))
+			require.NoError(t, feddb.RequireRelayEnvelopeFeatures(t.Context(), envelope))
 
 			batchRequired, err := db.RelayBatchRequiredFeatures(db.RelayBatch{Stream: db.RelayStreamEvent, Envelopes: []db.RelayEnvelope{envelope}})
 			require.NoError(t, err)
@@ -48,7 +49,7 @@ func TestArgvRelayEnvelopeBatchAndCheckpointNegotiation(t *testing.T) {
 
 				require.ErrorIs(t, db.RequireRelayCheckpointFeatures(db.WithRelayPeerEventFeatures(t.Context(), summaryOnlyPeer), snapshot), db.ErrUnsupportedEventFeatures)
 				require.NoError(t, db.RequireRelayCheckpointFeatures(db.WithRelayPeerEventFeatures(t.Context(), db.SupportedEventFeatures), snapshot))
-				require.NoError(t, db.RequireRepresentableCheckpoint(snapshot))
+				require.NoError(t, feddb.RequireRepresentableCheckpoint(snapshot))
 			}
 		})
 	}
@@ -69,6 +70,6 @@ func TestRequireRepresentableCheckpointRejectsHeldWorkflow(t *testing.T) {
 		{Events: records, Entities: []byte(`[]`)},
 		{Events: []byte(`[]`), Entities: records},
 	} {
-		require.ErrorIs(t, db.RequireRepresentableCheckpoint(snapshot), db.ErrFederationIngestValidation)
+		require.ErrorIs(t, feddb.RequireRepresentableCheckpoint(snapshot), db.ErrFederationIngestValidation)
 	}
 }

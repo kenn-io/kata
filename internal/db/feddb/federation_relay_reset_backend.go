@@ -1,8 +1,10 @@
-package db
+package feddb
 
 import (
 	"context"
 	"time"
+
+	"go.kenn.io/kata/internal/db"
 )
 
 // RelayResetBackend is the row access one store gives the shared relay reset
@@ -18,12 +20,12 @@ type RelayResetBackend interface {
 	// RequireRepresentableWorkflows refuses to replace undecodable workflow history.
 	RequireRepresentableWorkflows(context.Context, int64) error
 	// AuthorizeRelayRelease checks the projects referenced by a checkpoint.
-	AuthorizeRelayRelease(ctx context.Context, projectUID string, events []RemoteEvent) error
+	AuthorizeRelayRelease(ctx context.Context, projectUID string, events []db.RemoteEvent) error
 	// ProjectUID returns the UID of a project row.
 	ProjectUID(ctx context.Context, projectID int64) (string, error)
 	// RelayBinding loads the project's federation binding, or ErrNotFound.
 	// PostgreSQL locks the row for the rest of the transaction.
-	RelayBinding(ctx context.Context, projectID int64) (FederationBinding, error)
+	RelayBinding(ctx context.Context, projectID int64) (db.FederationBinding, error)
 	// RelayUpstreamDeliveriesOwed reports an unacknowledged outbox row for the
 	// project's upstream hop.
 	RelayUpstreamDeliveriesOwed(ctx context.Context, projectUID, bindingUID string) (bool, error)
@@ -53,7 +55,7 @@ type RelayResetBackend interface {
 	DisableRelayPush(ctx context.Context, projectID int64, enabled bool) error
 	// ReconcileBindingTransitionLinks applies the binding transition's link
 	// reconciliation.
-	ReconcileBindingTransitionLinks(ctx context.Context, previous *FederationBinding, next FederationBinding) error
+	ReconcileBindingTransitionLinks(ctx context.Context, previous *db.FederationBinding, next db.FederationBinding) error
 
 	// Meta returns one daemon-local metadata value and whether the key exists.
 	Meta(ctx context.Context, key string) (string, bool, error)
@@ -63,7 +65,7 @@ type RelayResetBackend interface {
 	DeleteMeta(ctx context.Context, key string) error
 	// RootPin loads the project's root key pin for keyID, or the active pin
 	// when keyID is empty; ErrNotFound when the project has no such pin.
-	RootPin(ctx context.Context, projectUID, keyID string) (RootKeyPin, error)
+	RootPin(ctx context.Context, projectUID, keyID string) (db.RootKeyPin, error)
 	// RelayUnacknowledgedEnvelopes returns the raw envelopes of unacknowledged
 	// outbox rows for the binding's epoch, in row order: every row of
 	// keepStream plus the rows of other streams above boundaryID.
@@ -79,22 +81,22 @@ type RelayResetBackend interface {
 	// above the (epoch, sequence) position, each joined to its event row,
 	// ordered by position and then event UID.
 	RelayPostCheckpointReceipts(ctx context.Context, projectID int64, projectUID string, epoch, sequence int64) ([]RelayRetainedReceiptRow, error)
-	DisplacedRelayReceiptAlive(ctx context.Context, witness DisplacedRelayReceipt) (bool, error)
+	DisplacedRelayReceiptAlive(ctx context.Context, witness db.DisplacedRelayReceipt) (bool, error)
 	// StoredEvent loads one event row by ID.
-	StoredEvent(ctx context.Context, eventID int64) (Event, error)
+	StoredEvent(ctx context.Context, eventID int64) (db.Event, error)
 
 	// RelayServingBinding loads the binding under which the project serves
 	// current-protocol downstream relays, or ErrNotFound.
-	RelayServingBinding(ctx context.Context, projectID int64) (FederationBinding, error)
+	RelayServingBinding(ctx context.Context, projectID int64) (db.FederationBinding, error)
 	// UpstreamRelayGrant loads the live grant of the project's upstream hop.
-	UpstreamRelayGrant(ctx context.Context, bindingUID string) (FederationEnrollment, error)
+	UpstreamRelayGrant(ctx context.Context, bindingUID string) (db.FederationEnrollment, error)
 	// RelayGrant loads a live downstream grant that holds capability, under
 	// the enrollment's transaction fence.
-	RelayGrant(ctx context.Context, bindingUID, capability string) (FederationEnrollment, error)
+	RelayGrant(ctx context.Context, bindingUID, capability string) (db.FederationEnrollment, error)
 	// SeedRelayArtifactManifests queues the project's artifact manifests for
 	// the grant's current epoch.
-	SeedRelayArtifactManifests(ctx context.Context, grant FederationEnrollment, projectUID string) error
-	SeedRetainedRelayEvents(ctx context.Context, grant FederationEnrollment, projectUID string, covered map[string]struct{}, stream string) error
+	SeedRelayArtifactManifests(ctx context.Context, grant db.FederationEnrollment, projectUID string) error
+	SeedRetainedRelayEvents(ctx context.Context, grant db.FederationEnrollment, projectUID string, covered map[string]struct{}, stream string) error
 	// RelayAcceptedInboxPage lists accepted inbox rows of the page's stream
 	// and epoch with a hop sequence above After, in sequence order.
 	RelayAcceptedInboxPage(ctx context.Context, page RelayRetainedPage) ([]RelayRetainedEnvelopeRow, error)
@@ -104,7 +106,7 @@ type RelayResetBackend interface {
 
 	// RelayActiveDownstreamGrants lists the project's unrevoked
 	// current-protocol relay enrollments in ID order.
-	RelayActiveDownstreamGrants(ctx context.Context, projectID int64) ([]FederationEnrollment, error)
+	RelayActiveDownstreamGrants(ctx context.Context, projectID int64) ([]db.FederationEnrollment, error)
 	// RelayUnacknowledgedDeliveries lists the binding's unacknowledged outbox
 	// rows for epoch in ID order, each with whether a root receipt exists for
 	// its source.
@@ -122,7 +124,7 @@ type RelayResetBackend interface {
 	ExternalRootBindingExists(ctx context.Context, projectID int64) (bool, error)
 	// ValidateRelayResetEvents runs the backend's federation event validation
 	// over the decoded checkpoint events as a complete project replacement.
-	ValidateRelayResetEvents(projectUID string, events []RemoteEvent) error
+	ValidateRelayResetEvents(projectUID string, events []db.RemoteEvent) error
 	// ReplaceRelayHistory deletes every project event except daemon-local
 	// catalog history (RelayResetRetainedEventTypesSQL) and clears the
 	// federated projection. PostgreSQL serializes the event sequence first.
@@ -131,10 +133,10 @@ type RelayResetBackend interface {
 	// provenance rows.
 	DeleteProjectProvenance(ctx context.Context, projectUID string) error
 	// InsertRetiredRootKey stores a historical root key as inactive.
-	InsertRetiredRootKey(ctx context.Context, key RootKeyPin) error
+	InsertRetiredRootKey(ctx context.Context, key db.RootKeyPin) error
 	// InsertRelayResetEvent inserts one checkpoint event with its original
 	// identity, hash and clock.
-	InsertRelayResetEvent(ctx context.Context, projectID int64, event RemoteEvent) error
+	InsertRelayResetEvent(ctx context.Context, projectID int64, event db.RemoteEvent) error
 	// MaterializeFederatedProject rebuilds the projection from the project's
 	// events, reconciling links.
 	MaterializeFederatedProject(ctx context.Context, projectID int64) error
@@ -150,9 +152,9 @@ type RelayResetBackend interface {
 	// ActivateStagedRelayArtifact clears the artifact's staging expiry.
 	ActivateStagedRelayArtifact(ctx context.Context, projectUID, digest string) error
 	// InsertEventProvenance stores one root receipt with its indexed columns.
-	InsertEventProvenance(ctx context.Context, projectUID string, receipt AttributionReceipt, raw string) error
+	InsertEventProvenance(ctx context.Context, projectUID string, receipt db.AttributionReceipt, raw string) error
 	// InsertEntityProvenance stores one creation reference.
-	InsertEntityProvenance(ctx context.Context, projectUID string, ref EntityProvenance) error
+	InsertEntityProvenance(ctx context.Context, projectUID string, ref db.EntityProvenance) error
 	// DeletePendingCreation removes the pending creation a reference settles.
 	DeletePendingCreation(ctx context.Context, projectUID, kind, entityUID string) error
 	// UpdateRelayBindingConfig replaces the project binding's relay config.
@@ -164,21 +166,21 @@ type RelayResetBackend interface {
 	ReserveAttributionUIReset(ctx context.Context, projectUID string) error
 
 	// Project loads one project row.
-	Project(ctx context.Context, projectID int64) (Project, error)
+	Project(ctx context.Context, projectID int64) (db.Project, error)
 	// RelayCheckpointNeedsRefresh reports whether a later root purge, history
 	// boundary or installed upstream checkpoint made the retained checkpoint obsolete.
-	RelayCheckpointNeedsRefresh(ctx context.Context, projectUID string, checkpoint RelayResetCheckpoint) (bool, error)
+	RelayCheckpointNeedsRefresh(ctx context.Context, projectUID string, checkpoint db.RelayResetCheckpoint) (bool, error)
 	// LatestEventID returns the project's greatest event row ID, or zero.
 	LatestEventID(ctx context.Context, projectID int64) (int64, error)
 	// InsertFederationBaselineEvents writes the project's baseline records
 	// and returns the boundary event.
-	InsertFederationBaselineEvents(ctx context.Context, project Project, actor string) (Event, error)
+	InsertFederationBaselineEvents(ctx context.Context, project db.Project, actor string) (db.Event, error)
 	// InsertRelayCheckpointStateEvent writes one current-state record at the
 	// given clock.
 	InsertRelayCheckpointStateEvent(ctx context.Context, state RelayCheckpointStateEvent) error
 	// RelayCheckpointRecords loads the records a checkpoint serializes:
 	// history below boundaryID and current-state records at or above it.
-	RelayCheckpointRecords(ctx context.Context, project Project, boundaryID int64) (RelayCheckpointRecords, error)
+	RelayCheckpointRecords(ctx context.Context, project db.Project, boundaryID int64) (RelayCheckpointRecords, error)
 	// RelayCheckpointCapacity is the configured checkpoint byte capacity.
 	RelayCheckpointCapacity() int64
 	// MetaValuesWithPrefix lists daemon-local metadata values whose key
@@ -203,7 +205,7 @@ type RelayQueuedBody struct {
 	SourceUID  string
 	SourceHash string
 	Body       []byte
-	Grant      FederationEnrollment
+	Grant      db.FederationEnrollment
 }
 
 // RelayResetProtocol runs the relay reset decisions over one backend

@@ -1,10 +1,11 @@
-package db
+package feddb
 
 import (
 	"encoding/json/jsontext"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
 )
 
@@ -13,30 +14,30 @@ func TestRelayEventPeerProjects(t *testing.T) {
 	const commentUID = "00000000000000000000000002"
 	const ownIssueUID = "00000000000000000000000005"
 	const otherIssueUID = "00000000000000000000000004"
-	peer := Issue{ProjectUID: "peer"}
+	peer := db.Issue{ProjectUID: "peer"}
 	related := issueUID
 	ownIssue := ownIssueUID
-	lookup := NewEventIssueLookup(func(uid string) (Issue, error) {
+	lookup := db.NewEventIssueLookup(func(uid string) (db.Issue, error) {
 		if uid == issueUID {
 			return peer, nil
 		}
 		if uid == ownIssueUID {
-			return Issue{ProjectUID: "own"}, nil
+			return db.Issue{ProjectUID: "own"}, nil
 		}
 		if uid == otherIssueUID {
-			return Issue{ProjectUID: "other"}, nil
+			return db.Issue{ProjectUID: "other"}, nil
 		}
-		return Issue{}, ErrNotFound
-	}, func(_, ref string) (Issue, error) {
+		return db.Issue{}, db.ErrNotFound
+	}, func(_, ref string) (db.Issue, error) {
 		if ref == issueUID {
 			return peer, nil
 		}
-		return Issue{}, ErrNotFound
-	}, func(uid string) (Issue, error) {
+		return db.Issue{}, db.ErrNotFound
+	}, func(uid string) (db.Issue, error) {
 		if uid == commentUID {
 			return peer, nil
 		}
-		return Issue{}, ErrNotFound
+		return db.Issue{}, db.ErrNotFound
 	})
 	cases := []struct {
 		name, kind, payload string
@@ -57,7 +58,7 @@ func TestRelayEventPeerProjects(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			projects := map[string]bool{}
-			err := RelayEventPeerProjects(RemoteEvent{ProjectUID: "own", Type: tc.kind, Payload: jsontext.Value(tc.payload), RelatedIssueUID: tc.related, IssueUID: tc.issue}, lookup, func(uid string, link bool) error { projects[uid] = link; return nil })
+			err := RelayEventPeerProjects(db.RemoteEvent{ProjectUID: "own", Type: tc.kind, Payload: jsontext.Value(tc.payload), RelatedIssueUID: tc.related, IssueUID: tc.issue}, lookup, func(uid string, link bool) error { projects[uid] = link; return nil })
 			require.NoError(t, err)
 			require.Equal(t, tc.want, projects)
 		})

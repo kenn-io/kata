@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // The event types here are the complete set handled by FoldProjection.apply.
@@ -27,7 +28,7 @@ func TestFederationEventAffectsLinks(t *testing.T) {
 	}
 	for _, eventType := range affects {
 		t.Run(eventType+" affects links", func(t *testing.T) {
-			assert.True(t, db.FederationEventAffectsLinks(eventType))
+			assert.True(t, feddb.FederationEventAffectsLinks(eventType))
 		})
 	}
 
@@ -63,7 +64,7 @@ func TestFederationEventAffectsLinks(t *testing.T) {
 	}
 	for _, eventType := range unaffected {
 		t.Run(eventType+" does not affect links", func(t *testing.T) {
-			assert.False(t, db.FederationEventAffectsLinks(eventType))
+			assert.False(t, feddb.FederationEventAffectsLinks(eventType))
 		})
 	}
 }
@@ -112,7 +113,7 @@ func TestFoldingOnlyLinkAffectingEventsPreservesLinks(t *testing.T) {
 
 	var linkAffecting []db.FoldEvent
 	for _, ev := range all {
-		if db.FederationEventAffectsLinks(ev.Type) {
+		if feddb.FederationEventAffectsLinks(ev.Type) {
 			linkAffecting = append(linkAffecting, ev)
 		}
 	}

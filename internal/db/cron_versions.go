@@ -131,13 +131,13 @@ func cronVersionCandidates(events []FoldEvent, winner string) ([]CronDefinitionV
 			continue
 		}
 		snapshot := strings.HasSuffix(event.Type, ".snapshot")
-		next := candidate{version: CronDefinitionVersion{EventUID: value.DefinitionEventUID, Operation: event.Type[strings.LastIndex(event.Type, ".")+1:], Actor: &event.Actor, DefinitionHLC: value.DefinitionHLC, Name: value.Name, Definition: in.Definition.Clone(), UpdatedAt: value.UpdatedAt, DeletedAt: value.DeletedAt, Current: value.DefinitionEventUID == winner}, clock: cronDefinitionClock(value), envelope: clockOf(event)}
+		next := candidate{version: CronDefinitionVersion{EventUID: value.DefinitionEventUID, Operation: event.Type[strings.LastIndex(event.Type, ".")+1:], Actor: &event.Actor, DefinitionHLC: value.DefinitionHLC, Name: value.Name, Definition: in.Definition.Clone(), UpdatedAt: value.UpdatedAt, DeletedAt: value.DeletedAt, Current: value.DefinitionEventUID == winner}, clock: cronDefinitionClock(value), envelope: ClockOf(event)}
 		if snapshot {
 			next.version.Operation = "baseline"
 			next.version.Actor = nil
 		}
 		previous, exists := chosen[value.DefinitionEventUID]
-		if !exists || compareClock(next.clock, previous.clock) > 0 || (compareClock(next.clock, previous.clock) == 0 && compareClock(next.envelope, previous.envelope) < 0) {
+		if !exists || CompareClock(next.clock, previous.clock) > 0 || (CompareClock(next.clock, previous.clock) == 0 && CompareClock(next.envelope, previous.envelope) < 0) {
 			chosen[value.DefinitionEventUID] = next
 		}
 	}
@@ -145,7 +145,7 @@ func cronVersionCandidates(events []FoldEvent, winner string) ([]CronDefinitionV
 	for _, value := range chosen {
 		ordered = append(ordered, value)
 	}
-	slices.SortFunc(ordered, func(a, b candidate) int { return compareClock(b.clock, a.clock) })
+	slices.SortFunc(ordered, func(a, b candidate) int { return CompareClock(b.clock, a.clock) })
 	versions := make([]CronDefinitionVersion, 0, len(ordered))
 	for _, value := range ordered {
 		versions = append(versions, value.version)

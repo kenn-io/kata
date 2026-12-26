@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	katauid "go.kenn.io/kata/internal/uid"
 )
 
@@ -96,7 +97,7 @@ func (s *Store) AdoptProjectIntoFederation(
 			}
 		}
 		if project.UID != params.HubProjectUID {
-			if err := db.CheckFederationProjectIdentityRetirement(ctx, tx, project); err != nil {
+			if err := feddb.CheckFederationProjectIdentityRetirement(ctx, tx, project); err != nil {
 				return err
 			}
 		}
@@ -112,7 +113,7 @@ func (s *Store) AdoptProjectIntoFederation(
 		if err != nil {
 			return err
 		}
-		mappings, err := db.AdoptionMappings(ctx, tx, project.ID, params.HubEventFeatures)
+		mappings, err := feddb.AdoptionMappings(ctx, tx, project.ID, params.HubEventFeatures)
 		if err != nil {
 			return err
 		}

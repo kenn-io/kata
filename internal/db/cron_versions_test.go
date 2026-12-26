@@ -99,7 +99,7 @@ func TestCronDefinitionVersionsClockTieBreakers(t *testing.T) {
 			next.OriginInstanceUID = "01ARZ3NDEKTSV4RRFFQ69G5FAD"
 		case 3:
 			old, next = next, old
-			require.Positive(t, compareClock(clockOf(next), clockOf(old)))
+			require.Positive(t, CompareClock(ClockOf(next), ClockOf(old)))
 		}
 		versions, _ := cronVersionCandidates([]FoldEvent{next, old}, next.UID)
 		require.Equal(t, next.UID, versions[0].EventUID, "field %d", field)

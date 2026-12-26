@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kit/search/sqlquery"
 )
@@ -244,7 +245,7 @@ func TestFederationFoldEventsBudget(t *testing.T) {
 			_, err = store.ExecContext(ctx, `ANALYZE`)
 			require.NoError(t, err)
 		}
-		for _, types := range [][]string{nil, db.FederationLinkAffectingEventTypes()} {
+		for _, types := range [][]string{nil, feddb.FederationLinkAffectingEventTypes()} {
 			t.Run(fmt.Sprintf("analyzed=%t/types=%d", analyzed, len(types)), func(t *testing.T) {
 				query, args := pgstore.FederationFoldEventsQueryForTest(hub.ID, types)
 				var raw []byte

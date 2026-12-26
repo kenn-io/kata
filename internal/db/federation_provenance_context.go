@@ -5,11 +5,14 @@ import (
 	"slices"
 )
 
-type rootAttributionContextKey struct{}
-type rootAttributionContext struct {
+// RootAttributionContextKey is the context key of WithRootAttribution.
+type RootAttributionContextKey struct{}
+
+// RootAttributionContext is the value that WithRootAttribution stores.
+type RootAttributionContext struct {
 	signer RootAttributionSigner
 	actor  string
-	owner  bool
+	Owner  bool
 }
 
 // WithRootAttribution carries an already authenticated write account and local
@@ -17,7 +20,7 @@ type rootAttributionContext struct {
 // Source author/agent labels cannot resolve or replace this account.
 func WithRootAttribution(ctx context.Context, signer RootAttributionSigner, authenticatedActor string) context.Context {
 	signer.PrivateKey = slices.Clone(signer.PrivateKey)
-	return context.WithValue(ctx, rootAttributionContextKey{}, rootAttributionContext{signer: signer, actor: authenticatedActor})
+	return context.WithValue(ctx, RootAttributionContextKey{}, RootAttributionContext{signer: signer, actor: authenticatedActor})
 }
 
 // WithOwnerRootAttribution retains the existing request-actor convention only
@@ -25,35 +28,13 @@ func WithRootAttribution(ctx context.Context, signer RootAttributionSigner, auth
 // Network principals with a bound actor must use WithRootAttribution instead.
 func WithOwnerRootAttribution(ctx context.Context, signer RootAttributionSigner) context.Context {
 	signer.PrivateKey = slices.Clone(signer.PrivateKey)
-	return context.WithValue(ctx, rootAttributionContextKey{}, rootAttributionContext{signer: signer, owner: true})
-}
-
-// RootAttributionOwner reports whether the request carries admitted daemon-owner authority.
-func RootAttributionOwner(ctx context.Context) bool {
-	value, _ := ctx.Value(rootAttributionContextKey{}).(rootAttributionContext)
-	return value.owner
+	return context.WithValue(ctx, RootAttributionContextKey{}, RootAttributionContext{signer: signer, Owner: true})
 }
 
 // RootAttributionFromContext returns the authenticated account and local signing material.
 func RootAttributionFromContext(ctx context.Context) (RootAttributionSigner, string, bool) {
-	value, ok := ctx.Value(rootAttributionContextKey{}).(rootAttributionContext)
+	value, ok := ctx.Value(RootAttributionContextKey{}).(RootAttributionContext)
 	return value.signer, value.actor, ok
-}
-
-// ApplyRootAttributionFence locks the policy epoch before domain/event writes,
-// preserving lock order with policy administration. The exact project is checked
-// again when the event is signed, inside this same transaction.
-func ApplyRootAttributionFence(ctx context.Context, store ProjectAccessStorage, tx Transaction) error {
-	_, actor, ok := RootAttributionFromContext(ctx)
-	if !ok {
-		return nil
-	}
-	if RootAttributionOwner(ctx) {
-		// An empty target list takes the policy epoch lock without imposing team
-		// membership on the owner. It does not remove any other transaction fence.
-		ctx = WithUnrestrictedProjectWrites(ctx)
-	}
-	return store.ProjectAccessTransactionFence(actor, nil)(ctx, tx)
 }
 
 // RemoteEventFromStored preserves source identity when adding separate receipts

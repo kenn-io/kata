@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func (b relayResetBackend) SeedRetainedRelayEvents(ctx context.Context, grant db.FederationEnrollment, projectUID string, covered map[string]struct{}, stream string) error {
@@ -96,7 +97,7 @@ func (b relayResetBackend) SeedRelayArtifactManifests(ctx context.Context, grant
 	return b.d.seedRelayArtifactManifestsTx(ctx, b.tx, grant, projectUID)
 }
 
-func (b relayResetBackend) RelayAcceptedInboxPage(ctx context.Context, page db.RelayRetainedPage) ([]db.RelayRetainedEnvelopeRow, error) {
+func (b relayResetBackend) RelayAcceptedInboxPage(ctx context.Context, page feddb.RelayRetainedPage) ([]feddb.RelayRetainedEnvelopeRow, error) {
 	rows, err := b.tx.QueryContext(ctx, `SELECT sequence,source_uid,source_hash,envelope FROM federation_relay_inbox WHERE project_uid=$1 AND binding_uid=$2 AND stream=$3 AND reset_epoch=$4 AND sequence>$5 AND accepted=1 ORDER BY sequence LIMIT $6`, page.ProjectUID, page.BindingUID, page.Stream, page.Epoch, page.After, page.Limit)
 	if err != nil {
 		return nil, err
@@ -104,7 +105,7 @@ func (b relayResetBackend) RelayAcceptedInboxPage(ctx context.Context, page db.R
 	return scanRetainedEnvelopeRows(rows)
 }
 
-func (b relayResetBackend) RelayOutboxPage(ctx context.Context, page db.RelayRetainedPage) ([]db.RelayRetainedEnvelopeRow, error) {
+func (b relayResetBackend) RelayOutboxPage(ctx context.Context, page feddb.RelayRetainedPage) ([]feddb.RelayRetainedEnvelopeRow, error) {
 	rows, err := b.tx.QueryContext(ctx, `SELECT id,source_uid,source_hash,envelope FROM federation_relay_outbox WHERE project_uid=$1 AND binding_uid=$2 AND stream=$3 AND reset_epoch=$4 AND id>$5 ORDER BY id LIMIT $6`, page.ProjectUID, page.BindingUID, page.Stream, page.Epoch, page.After, page.Limit)
 	if err != nil {
 		return nil, err
@@ -112,11 +113,11 @@ func (b relayResetBackend) RelayOutboxPage(ctx context.Context, page db.RelayRet
 	return scanRetainedEnvelopeRows(rows)
 }
 
-func scanRetainedEnvelopeRows(rows *sql.Rows) ([]db.RelayRetainedEnvelopeRow, error) {
+func scanRetainedEnvelopeRows(rows *sql.Rows) ([]feddb.RelayRetainedEnvelopeRow, error) {
 	defer func() { _ = rows.Close() }()
-	var page []db.RelayRetainedEnvelopeRow
+	var page []feddb.RelayRetainedEnvelopeRow
 	for rows.Next() {
-		var row db.RelayRetainedEnvelopeRow
+		var row feddb.RelayRetainedEnvelopeRow
 		if err := rows.Scan(&row.Sequence, &row.SourceUID, &row.SourceHash, &row.Envelope); err != nil {
 			return nil, err
 		}

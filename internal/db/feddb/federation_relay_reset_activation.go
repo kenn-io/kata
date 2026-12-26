@@ -1,20 +1,22 @@
-package db
+package feddb
 
 import (
 	"context"
 	"encoding/json/v2"
+
+	"go.kenn.io/kata/internal/db"
 )
 
 // SupersededDeliveries loads the record of deliveries a root or forwarded reset
 // superseded for one downstream grant. Absence means nothing is hidden.
-func (p RelayResetProtocol) SupersededDeliveries(ctx context.Context, projectUID, bindingUID string) (RelayResetSupersededDeliveries, bool, error) {
-	raw, found, err := p.Backend.Meta(ctx, RelayResetSupersededMetadataKey(projectUID, bindingUID))
+func (p RelayResetProtocol) SupersededDeliveries(ctx context.Context, projectUID, bindingUID string) (db.RelayResetSupersededDeliveries, bool, error) {
+	raw, found, err := p.Backend.Meta(ctx, db.RelayResetSupersededMetadataKey(projectUID, bindingUID))
 	if err != nil || !found {
-		return RelayResetSupersededDeliveries{}, false, err
+		return db.RelayResetSupersededDeliveries{}, false, err
 	}
-	var record RelayResetSupersededDeliveries
+	var record db.RelayResetSupersededDeliveries
 	if err := json.Unmarshal([]byte(raw), &record, json.RejectUnknownMembers(true)); err != nil {
-		return RelayResetSupersededDeliveries{}, false, err
+		return db.RelayResetSupersededDeliveries{}, false, err
 	}
 	return record, true, nil
 }
@@ -28,7 +30,7 @@ func RelayActivationRequested(requested, current int64) (bool, error) {
 		return false, nil
 	}
 	if requested != current+1 {
-		return false, ErrFederationIngestValidation
+		return false, db.ErrFederationIngestValidation
 	}
 	return true, nil
 }
@@ -37,7 +39,7 @@ func RelayActivationRequested(requested, current int64) (bool, error) {
 // first authenticated new-epoch operation. Preparing a checkpoint does not
 // retire the peer's old namespace: late old-epoch intent can still drain,
 // preserving its emitted envelopes and source identity.
-func (p RelayResetProtocol) ActivateCheckpoint(ctx context.Context, grant FederationEnrollment) (FederationEnrollment, error) {
+func (p RelayResetProtocol) ActivateCheckpoint(ctx context.Context, grant db.FederationEnrollment) (db.FederationEnrollment, error) {
 	requested := RelayRequestedEpoch(ctx)
 	activate, err := RelayActivationRequested(requested, grant.RelayResetEpoch)
 	if err != nil || !activate {
@@ -47,29 +49,29 @@ func (p RelayResetProtocol) ActivateCheckpoint(ctx context.Context, grant Federa
 	if err != nil {
 		return grant, err
 	}
-	if !ProjectAttributionVisible(ctx, projectUID) {
-		return grant, ErrNotFound
+	if !db.ProjectAttributionVisible(ctx, projectUID) {
+		return grant, db.ErrNotFound
 	}
-	raw, found, err := p.Backend.Meta(ctx, RelayResetMetadataPrefix+projectUID+"."+grant.RelayBindingUID)
+	raw, found, err := p.Backend.Meta(ctx, db.RelayResetMetadataPrefix+projectUID+"."+grant.RelayBindingUID)
 	if err != nil || !found {
-		return grant, ErrFederationIngestValidation
+		return grant, db.ErrFederationIngestValidation
 	}
-	var checkpoint RelayResetCheckpoint
+	var checkpoint db.RelayResetCheckpoint
 	if err := json.Unmarshal([]byte(raw), &checkpoint, json.RejectUnknownMembers(true)); err != nil {
 		return grant, err
 	}
 	if checkpoint.Translation.Authority.Epoch != requested {
-		return grant, ErrFederationIngestValidation
+		return grant, db.ErrFederationIngestValidation
 	}
 	pin, err := p.Backend.RootPin(ctx, projectUID, checkpoint.Manifest.KeyID)
 	if err != nil {
 		return grant, err
 	}
-	authority := RelayHopAuthority{BindingUID: grant.RelayBindingUID, ProjectUID: projectUID, AuthorityUID: pin.AuthorityUID, SenderInstanceUID: p.InstanceUID, ReceiverInstanceUID: grant.SpokeInstanceUID, Epoch: requested}
-	if err := ValidateRelayResetTranslation(authority, checkpoint.Manifest, checkpoint.Translation); err != nil {
+	authority := db.RelayHopAuthority{BindingUID: grant.RelayBindingUID, ProjectUID: projectUID, AuthorityUID: pin.AuthorityUID, SenderInstanceUID: p.InstanceUID, ReceiverInstanceUID: grant.SpokeInstanceUID, Epoch: requested}
+	if err := db.ValidateRelayResetTranslation(authority, checkpoint.Manifest, checkpoint.Translation); err != nil {
 		return grant, err
 	}
-	if err := VerifyRootResetManifest(pin, checkpoint.Manifest, checkpoint.Snapshot); err != nil {
+	if err := db.VerifyRootResetManifest(pin, checkpoint.Manifest, checkpoint.Snapshot); err != nil {
 		return grant, err
 	}
 	// Writes committed after preparation remain owed. Reoffer them in the new
@@ -81,14 +83,14 @@ func (p RelayResetProtocol) ActivateCheckpoint(ctx context.Context, grant Federa
 	if err != nil {
 		return grant, err
 	}
-	boundary := superseded.BoundaryFor(RelayStreamEvent, grant.RelayResetEpoch, requested)
-	rawEnvelopes, err := p.Backend.RelayUnacknowledgedEnvelopes(ctx, grant.RelayBindingUID, grant.RelayResetEpoch, RelayStreamReceipt, boundary)
+	boundary := superseded.BoundaryFor(db.RelayStreamEvent, grant.RelayResetEpoch, requested)
+	rawEnvelopes, err := p.Backend.RelayUnacknowledgedEnvelopes(ctx, grant.RelayBindingUID, grant.RelayResetEpoch, db.RelayStreamReceipt, boundary)
 	if err != nil {
 		return grant, err
 	}
-	retained := make([]RelayEnvelope, 0, len(rawEnvelopes))
+	retained := make([]db.RelayEnvelope, 0, len(rawEnvelopes))
 	for _, bytes := range rawEnvelopes {
-		var envelope RelayEnvelope
+		var envelope db.RelayEnvelope
 		if err := json.Unmarshal([]byte(bytes), &envelope, json.RejectUnknownMembers(true)); err != nil {
 			return grant, err
 		}
@@ -99,7 +101,7 @@ func (p RelayResetProtocol) ActivateCheckpoint(ctx context.Context, grant Federa
 	}
 	// The record served its purpose once the superseded epoch is left behind.
 	if recorded && superseded.Epoch == grant.RelayResetEpoch {
-		if err := p.Backend.DeleteMeta(ctx, RelayResetSupersededMetadataKey(projectUID, grant.RelayBindingUID)); err != nil {
+		if err := p.Backend.DeleteMeta(ctx, db.RelayResetSupersededMetadataKey(projectUID, grant.RelayBindingUID)); err != nil {
 			return grant, err
 		}
 	}

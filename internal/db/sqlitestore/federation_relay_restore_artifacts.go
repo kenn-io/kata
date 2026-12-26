@@ -5,13 +5,14 @@ import (
 	"database/sql"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // Restore creates a new offer generation, preserving every previously emitted
 // or acknowledged envelope. Portable bytes and the exact artifact digest stay
 // unchanged; recipients still request vectors only for actual durable misses.
 func (d *Store) queueRestoredArtifactsTx(ctx context.Context, tx *sql.Tx, event db.Event) error {
-	if db.RelayStateCapture(ctx) {
+	if feddb.RelayStateCapture(ctx) {
 		return nil
 	}
 	after := ""
@@ -40,7 +41,7 @@ func (d *Store) queueRestoredArtifactsTx(ctx context.Context, tx *sql.Tx, event 
 			return nil
 		}
 		for _, item := range page {
-			offerCtx := db.WithRelayArtifactSourceUID(db.WithRelayForwardPath(ctx, nil), item.digest+":"+event.UID)
+			offerCtx := feddb.WithRelayArtifactSourceUID(feddb.WithRelayForwardPath(ctx, nil), item.digest+":"+event.UID)
 			if err := queueRelayBodyTx(offerCtx, tx, event.ProjectID, event.ProjectUID, db.RelayStreamArtifact, item.digest, item.digest, []byte(item.manifest), d.instanceUID); err != nil {
 				return err
 			}

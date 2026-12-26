@@ -80,7 +80,7 @@ func scheduledValueSet(history []Event, value string) (string, time.Time) {
 	var setAt time.Time
 	ordered := append([]Event(nil), history...)
 	sort.SliceStable(ordered, func(i, j int) bool {
-		return compareClock(eventClock(ordered[i]), eventClock(ordered[j])) < 0
+		return CompareClock(eventClock(ordered[i]), eventClock(ordered[j])) < 0
 	})
 	for _, event := range ordered {
 		var payload map[string]jsontext.Value

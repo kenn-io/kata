@@ -109,7 +109,7 @@ func workflowRevisionSupport(ctx context.Context, q interface {
 			revision = version.String
 		}
 		uid, ok := revisions[revision]
-		if !ok || !workflowDefinitionEvent(e.Type) {
+		if !ok || !WorkflowDefinitionEvent(e.Type) {
 			continue
 		}
 		e.Payload = []byte(payload)

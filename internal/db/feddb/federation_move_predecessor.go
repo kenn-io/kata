@@ -1,8 +1,10 @@
-package db
+package feddb
 
 import (
 	"context"
 	"database/sql"
+
+	"go.kenn.io/kata/internal/db"
 )
 
 // FederationMoveSourceObserved distinguishes a concurrent move from a missing
@@ -28,9 +30,9 @@ func FederationMoveSourceObserved(ctx context.Context, tx *sql.Tx, issueUID, sou
 			}
 			continue
 		}
-		move := PayloadMap([]byte(payload))
-		from, _ := StringValue(move["from_project_uid"])
-		to, _ := StringValue(move["to_project_uid"])
+		move := db.PayloadMap([]byte(payload))
+		from, _ := db.StringValue(move["from_project_uid"])
+		to, _ := db.StringValue(move["to_project_uid"])
 		if from == sourceProjectUID || to == sourceProjectUID {
 			return true, nil
 		}

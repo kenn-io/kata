@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func TestRelaySessionFeatureBoundaries(t *testing.T) {
@@ -33,13 +34,13 @@ func TestRelaySessionFeatureBoundaries(t *testing.T) {
 	required, err = db.RelayResetRequiredFeatures(db.RootResetSnapshot{Entities: section})
 	require.NoError(t, err)
 	require.Equal(t, db.CronRunSessionsEventFeature, required)
-	count, err := db.AuthorizeRelayReleasePrefix(db.WithRelayPeerEventFeatures(t.Context(), db.CronEventFeature), nil, nil, "", []db.RemoteEvent{event})
+	count, err := feddb.AuthorizeRelayReleasePrefix(db.WithRelayPeerEventFeatures(t.Context(), db.CronEventFeature), nil, nil, "", []db.RemoteEvent{event})
 	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
 	require.Zero(t, count)
-	count, err = db.AuthorizeRelayReleasePrefix(db.WithRelayPeerEventFeatures(t.Context(), db.SupportedEventFeatures), nil, nil, "", []db.RemoteEvent{event})
+	count, err = feddb.AuthorizeRelayReleasePrefix(db.WithRelayPeerEventFeatures(t.Context(), db.SupportedEventFeatures), nil, nil, "", []db.RemoteEvent{event})
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
-	count, err = db.AuthorizeRelayReleasePrefix(t.Context(), nil, nil, "", []db.RemoteEvent{event})
+	count, err = feddb.AuthorizeRelayReleasePrefix(t.Context(), nil, nil, "", []db.RemoteEvent{event})
 	require.NoError(t, err)
 	require.Equal(t, 1, count)
 }

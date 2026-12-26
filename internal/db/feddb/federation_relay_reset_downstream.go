@@ -1,9 +1,11 @@
-package db
+package feddb
 
 import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+
+	"go.kenn.io/kata/internal/db"
 )
 
 // RelayDeliveryRow is one unacknowledged outbox delivery owed to a downstream
@@ -27,8 +29,8 @@ type RelayOutboxEpochSummary struct {
 // RelayRetainedPostCheckpoint holds root-accepted work that arrived after the
 // installed checkpoint was captured and therefore is absent from its snapshot.
 type RelayRetainedPostCheckpoint struct {
-	Events   []RemoteEvent
-	Receipts []AttributionReceipt
+	Events   []db.RemoteEvent
+	Receipts []db.AttributionReceipt
 }
 
 // RelayDownstreamOwesRootWork refuses to move a downstream grant into a new
@@ -36,12 +38,12 @@ type RelayRetainedPostCheckpoint struct {
 // cannot stand in for; RelayDeliverySupersedable decides per row. The error
 // names the enrollment and stream so an operator can let it synchronize or
 // revoke it.
-func RelayDownstreamOwesRootWork(grant FederationEnrollment, deliveries []RelayDeliveryRow, rootAccepted map[string]string) error {
+func RelayDownstreamOwesRootWork(grant db.FederationEnrollment, deliveries []RelayDeliveryRow, rootAccepted map[string]string) error {
 	for _, delivery := range deliveries {
 		if RelayDeliverySupersedable(delivery.Stream, delivery.SourceUID, delivery.SourceHash, delivery.HasReceipt, rootAccepted) {
 			continue
 		}
-		return fmt.Errorf("%w: downstream enrollment %s still holds %s deliveries the root has not accepted; let it synchronize or revoke it, then retry", ErrFederationResetBlockedByPendingPush, grant.RelayBindingUID, delivery.Stream)
+		return fmt.Errorf("%w: downstream enrollment %s still holds %s deliveries the root has not accepted; let it synchronize or revoke it, then retry", db.ErrFederationResetBlockedByPendingPush, grant.RelayBindingUID, delivery.Stream)
 	}
 	return nil
 }
@@ -51,7 +53,7 @@ func RelayDownstreamOwesRootWork(grant FederationEnrollment, deliveries []RelayD
 // deliveries the root has not accepted cannot be transitioned: no checkpoint
 // stands in for that work, so installation is refused until the downstream
 // synchronizes or is revoked.
-func (p RelayResetProtocol) DownstreamGrants(ctx context.Context, projectID int64, rootAccepted map[string]string) ([]FederationEnrollment, error) {
+func (p RelayResetProtocol) DownstreamGrants(ctx context.Context, projectID int64, rootAccepted map[string]string) ([]db.FederationEnrollment, error) {
 	grants, err := p.Backend.RelayActiveDownstreamGrants(ctx, projectID)
 	if err != nil {
 		return nil, err
@@ -75,15 +77,15 @@ func (p RelayResetProtocol) DownstreamGrants(ctx context.Context, projectID int6
 // history and the recorded boundary keeps them from being offered again.
 // Receipts stay owed, and root-accepted work newer than the checkpoint is
 // queued in the new epoch.
-func (p RelayResetProtocol) ForwardToDownstream(ctx context.Context, grant FederationEnrollment, pin RootKeyPin, retained RelayRetainedPostCheckpoint) error {
+func (p RelayResetProtocol) ForwardToDownstream(ctx context.Context, grant db.FederationEnrollment, pin db.RootKeyPin, retained RelayRetainedPostCheckpoint) error {
 	if grant.ProjectID == nil {
-		return ErrNotFound
+		return db.ErrNotFound
 	}
 	summary, err := p.Backend.RelayOutboxEpochSummary(ctx, grant.RelayBindingUID, grant.RelayResetEpoch)
 	if err != nil {
 		return fmt.Errorf("count superseded relay deliveries: %w", err)
 	}
-	record := RelayResetSupersededDeliveries{Epoch: grant.RelayResetEpoch, ThroughID: summary.ThroughID, Events: summary.UnacknowledgedEvents, Artifacts: summary.UnacknowledgedArtifacts}
+	record := db.RelayResetSupersededDeliveries{Epoch: grant.RelayResetEpoch, ThroughID: summary.ThroughID, Events: summary.UnacknowledgedEvents, Artifacts: summary.UnacknowledgedArtifacts}
 	// An earlier installation may already have seeded the next epoch from a
 	// checkpoint that is now obsolete. Nothing in it was emitted, because the
 	// first new-epoch request would have activated the grant, so replace it
@@ -101,16 +103,16 @@ func (p RelayResetProtocol) ForwardToDownstream(ctx context.Context, grant Feder
 	if err != nil {
 		return err
 	}
-	if err := p.Backend.PutMeta(ctx, RelayResetSupersededMetadataKey(pin.ProjectUID, grant.RelayBindingUID), string(raw)); err != nil {
+	if err := p.Backend.PutMeta(ctx, db.RelayResetSupersededMetadataKey(pin.ProjectUID, grant.RelayBindingUID), string(raw)); err != nil {
 		return fmt.Errorf("record superseded relay deliveries: %w", err)
 	}
 	grant.RelayResetEpoch = record.NextEpoch
 	for _, event := range retained.Events {
-		body, err := EncodeRelaySourceEvent(event)
+		body, err := db.EncodeRelaySourceEvent(event)
 		if err != nil {
 			return err
 		}
-		queued := RelayQueuedBody{ProjectID: *grant.ProjectID, ProjectUID: pin.ProjectUID, Stream: RelayStreamEvent, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body, Grant: grant}
+		queued := RelayQueuedBody{ProjectID: *grant.ProjectID, ProjectUID: pin.ProjectUID, Stream: db.RelayStreamEvent, SourceUID: event.EventUID, SourceHash: event.ContentHash, Body: body, Grant: grant}
 		if err := p.Backend.QueueRelayBody(ctx, queued); err != nil {
 			return err
 		}
@@ -120,7 +122,7 @@ func (p RelayResetProtocol) ForwardToDownstream(ctx context.Context, grant Feder
 		if err != nil {
 			return err
 		}
-		queued := RelayQueuedBody{ProjectID: *grant.ProjectID, ProjectUID: pin.ProjectUID, Stream: RelayStreamReceipt, SourceUID: receipt.EventUID, SourceHash: receipt.ContentHash, Body: body, Grant: grant}
+		queued := RelayQueuedBody{ProjectID: *grant.ProjectID, ProjectUID: pin.ProjectUID, Stream: db.RelayStreamReceipt, SourceUID: receipt.EventUID, SourceHash: receipt.ContentHash, Body: body, Grant: grant}
 		if err := p.Backend.QueueRelayBody(ctx, queued); err != nil {
 			return err
 		}

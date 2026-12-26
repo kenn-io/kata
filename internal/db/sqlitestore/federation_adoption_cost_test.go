@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/testenv/sqlcount"
 )
 
@@ -104,7 +105,7 @@ func TestFederationAdoptionIdentityCheckUsesMoveIndex(t *testing.T) {
 			tx, err := d.BeginTx(t.Context(), nil)
 			require.NoError(t, err)
 			recorder := &queryRecorder{Tx: tx}
-			err = db.CheckFederationProjectIdentityRetirement(t.Context(), recorder, local)
+			err = feddb.CheckFederationProjectIdentityRetirement(t.Context(), recorder, local)
 			require.NoError(t, tx.Rollback())
 			require.NoError(t, err)
 

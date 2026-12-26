@@ -1,35 +1,37 @@
-package db
+package feddb
 
 import (
 	"encoding/json/v2"
 	"time"
+
+	"go.kenn.io/kata/internal/db"
 )
 
 // FederationMoveBaselineEvents assembles moved-issue replay from the effective
 // source enrollment baseline. Earlier initializers cannot restore an author
 // rewritten before enrollment. Only comment records covered by that baseline
 // are omitted; moves and other deltas remain. Retained events and feeds do not change.
-func FederationMoveBaselineEvents(events []FoldEvent) []FoldEvent {
+func FederationMoveBaselineEvents(events []db.FoldEvent) []db.FoldEvent {
 	type sourceKey struct{ issue, project string }
-	departures := map[sourceKey]FoldClock{}
+	departures := map[sourceKey]db.FoldClock{}
 	for _, event := range events {
 		if event.Type != "issue.moved" {
 			continue
 		}
-		from, _ := StringValue(PayloadMap(event.Payload)["from_project_uid"])
+		from, _ := db.StringValue(db.PayloadMap(event.Payload)["from_project_uid"])
 		key := sourceKey{event.IssueUID, from}
-		if clock := clockOf(event); compareClock(clock, departures[key]) > 0 {
+		if clock := db.ClockOf(event); db.CompareClock(clock, departures[key]) > 0 {
 			departures[key] = clock
 		}
 	}
-	baselines := map[string]FoldEvent{}
+	baselines := map[string]db.FoldEvent{}
 	for _, event := range events {
 		if event.Type != "issue.snapshot" {
 			continue
 		}
 		departure, exists := departures[sourceKey{event.IssueUID, event.ProjectUID}]
-		clock := clockOf(event)
-		if exists && compareClock(clock, departure) < 0 && compareClock(clock, clockOf(baselines[event.IssueUID])) > 0 {
+		clock := db.ClockOf(event)
+		if exists && db.CompareClock(clock, departure) < 0 && db.CompareClock(clock, db.ClockOf(baselines[event.IssueUID])) > 0 {
 			baselines[event.IssueUID] = event
 		}
 	}
@@ -37,12 +39,12 @@ func FederationMoveBaselineEvents(events []FoldEvent) []FoldEvent {
 		return events
 	}
 	comments := federationBaselineComments(events, baselines)
-	out := make([]FoldEvent, 0, len(events))
+	out := make([]db.FoldEvent, 0, len(events))
 	for _, event := range events {
 		baseline, exists := baselines[event.IssueUID]
-		if exists && compareClock(clockOf(event), clockOf(baseline)) < 0 {
+		if exists && db.CompareClock(db.ClockOf(event), db.ClockOf(baseline)) < 0 {
 			switch event.Type {
-			case "issue.created", "issue.snapshot", RepeatedImportEventType:
+			case "issue.created", "issue.snapshot", db.RepeatedImportEventType:
 				// The baseline is the issue's whole state, so it covers an
 				// earlier creation, snapshot, or whole copy.
 				continue
@@ -64,23 +66,23 @@ type federationBaselineCommentKey struct{ issue, comment string }
 type federationBaselineComment struct {
 	body         string
 	version      time.Time
-	coveredClock FoldClock
+	coveredClock db.FoldClock
 	hasClock     bool
 }
 
-func (c federationBaselineComment) coversEdit(event FoldEvent, body string, version time.Time) bool {
+func (c federationBaselineComment) coversEdit(event db.FoldEvent, body string, version time.Time) bool {
 	if c.hasClock {
-		return compareClock(clockOf(event), c.coveredClock) <= 0
+		return db.CompareClock(db.ClockOf(event), c.coveredClock) <= 0
 	}
 	return !c.version.IsZero() && !version.IsZero() &&
 		(c.version.After(version) || (c.version.Equal(version) && c.body == body))
 }
 
-func federationCommentEditVersion(event FoldEvent) (uid, body string, version time.Time) {
-	payload := PayloadMap(event.Payload)
-	uid, _ = StringValue(payload["comment_uid"])
-	body, _ = StringValue(payload["body"])
-	edited, _ := StringValue(payload["edited_at"])
+func federationCommentEditVersion(event db.FoldEvent) (uid, body string, version time.Time) {
+	payload := db.PayloadMap(event.Payload)
+	uid, _ = db.StringValue(payload["comment_uid"])
+	body, _ = db.StringValue(payload["body"])
+	edited, _ := db.StringValue(payload["edited_at"])
 	if edited == "" {
 		edited = event.CreatedAt
 	}
@@ -88,7 +90,7 @@ func federationCommentEditVersion(event FoldEvent) (uid, body string, version ti
 	return uid, body, version
 }
 
-func federationBaselineComments(events []FoldEvent, baselines map[string]FoldEvent) map[federationBaselineCommentKey]federationBaselineComment {
+func federationBaselineComments(events []db.FoldEvent, baselines map[string]db.FoldEvent) map[federationBaselineCommentKey]federationBaselineComment {
 	comments := map[federationBaselineCommentKey]federationBaselineComment{}
 	for issueUID, baseline := range baselines {
 		var payload struct {
@@ -112,9 +114,9 @@ func federationBaselineComments(events []FoldEvent, baselines map[string]FoldEve
 		key := federationBaselineCommentKey{event.IssueUID, uid}
 		comment, exists := comments[key]
 		if exists && !version.IsZero() && version.Equal(comment.version) && body == comment.body &&
-			compareClock(clockOf(event), clockOf(baselines[event.IssueUID])) < 0 &&
-			(!comment.hasClock || compareClock(clockOf(event), comment.coveredClock) > 0) {
-			comment.coveredClock, comment.hasClock = clockOf(event), true
+			db.CompareClock(db.ClockOf(event), db.ClockOf(baselines[event.IssueUID])) < 0 &&
+			(!comment.hasClock || db.CompareClock(db.ClockOf(event), comment.coveredClock) > 0) {
+			comment.coveredClock, comment.hasClock = db.ClockOf(event), true
 			comments[key] = comment
 		}
 	}

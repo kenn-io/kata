@@ -24,7 +24,7 @@ func ReconcileOwnerCronWorkflowReplay(records []ImportRecord) []ImportRecord {
 	winners := make(map[key]winner)
 	for _, record := range records {
 		event, ok := record.(*EventExport)
-		if !ok || !workflowDefinitionEvent(event.Type) {
+		if !ok || !WorkflowDefinitionEvent(event.Type) {
 			continue
 		}
 		projectUID := projects[event.ProjectID]
@@ -46,7 +46,7 @@ func ReconcileOwnerCronWorkflowReplay(records []ImportRecord) []ImportRecord {
 			continue
 		}
 		latest, exists := winners[key{projects[row.ProjectID], row.UID}]
-		order := compareClock(cronDefinitionClock(latest.value), cronDefinitionClock(row.CronDefinition))
+		order := CompareClock(cronDefinitionClock(latest.value), cronDefinitionClock(row.CronDefinition))
 		if !exists || order < 0 {
 			result = append(result, record)
 			continue
@@ -76,7 +76,7 @@ func ReconcileOwnerCronWorkflowReplay(records []ImportRecord) []ImportRecord {
 // replaces the current winner for the same workflow. Tied evidence names one
 // revision; an unsupported original outranks its normalized snapshot in any order.
 func retainedWorkflowRevisionWins(candidate CronDefinition, document jsontext.Value, current CronDefinition, currentDocument jsontext.Value) bool {
-	order := compareClock(cronDefinitionClock(candidate), cronDefinitionClock(current))
+	order := CompareClock(cronDefinitionClock(candidate), cronDefinitionClock(current))
 	return order > 0 || (order == 0 && workflowDocumentHeld(string(document)) && !workflowDocumentHeld(string(currentDocument)))
 }
 

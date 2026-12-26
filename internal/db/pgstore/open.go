@@ -27,8 +27,8 @@ var statementTimeout = "30s"
 // and federation-lock ceilings via Config; event-clock and poll-wake pools
 // remain fixed at their minimal two-connection sizes.
 const (
-	defaultMaxOpenConns     = 25
-	defaultMaxIdleConns     = 5
+	defaultMaxOpenConns = 25
+	defaultMaxIdleConns = 5
 	// Serving stores hold one primary connection for the serving lease and a
 	// second when the federation runner holds leadership, leaving at least one
 	// connection for ordinary queries.

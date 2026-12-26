@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // BeginTx applies a request-scoped transaction fence before returning a
@@ -24,7 +25,7 @@ func (d *Store) BeginTx(ctx context.Context, opts *sql.TxOptions) (*sql.Tx, erro
 	}
 	err = db.ApplyTransactionFence(ctx, tx)
 	if err == nil {
-		err = db.ApplyRootAttributionFence(ctx, d, tx)
+		err = feddb.ApplyRootAttributionFence(ctx, d, tx)
 	}
 	if err != nil {
 		rollbackErr := tx.Rollback()
@@ -60,7 +61,7 @@ func (d *Store) beginImmediateTransaction(ctx context.Context, conn *sql.Conn) e
 	}
 	err := db.ApplyTransactionFence(ctx, conn)
 	if err == nil {
-		err = db.ApplyRootAttributionFence(ctx, d, conn)
+		err = feddb.ApplyRootAttributionFence(ctx, d, conn)
 	}
 	if err != nil {
 		_, rollbackErr := conn.ExecContext(context.WithoutCancel(ctx), "ROLLBACK")

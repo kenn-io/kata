@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/shortid"
 	katauid "go.kenn.io/kata/internal/uid"
 )
@@ -852,13 +853,13 @@ func TestPGAcknowledgeSupersededFederationSnapshotsReturnsAffectedIssueUIDs(t *t
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
 
-	res, err := db.AcknowledgeSupersededFederationSnapshots(ctx, tx, project.ID, store.InstanceUID(), []string{snap1.EventUID, snap2.EventUID, "missing-event-uid"})
+	res, err := feddb.AcknowledgeSupersededFederationSnapshots(ctx, tx, project.ID, store.InstanceUID(), []string{snap1.EventUID, snap2.EventUID, "missing-event-uid"})
 	require.NoError(t, err)
 	require.Equal(t, int64(2), res.Deleted)
 	require.False(t, res.FullScope)
 	require.ElementsMatch(t, []string{first.UID, second.UID}, res.IssueUIDs)
 
-	again, err := db.AcknowledgeSupersededFederationSnapshots(ctx, tx, project.ID, store.InstanceUID(), []string{snap1.EventUID, snap2.EventUID})
+	again, err := feddb.AcknowledgeSupersededFederationSnapshots(ctx, tx, project.ID, store.InstanceUID(), []string{snap1.EventUID, snap2.EventUID})
 	require.NoError(t, err)
 	require.Zero(t, again.Deleted)
 	require.False(t, again.FullScope)

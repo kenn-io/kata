@@ -1,4 +1,4 @@
-package db
+package feddb
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
 )
 
 // A bound-actor ingest batch is mostly ordinary issue traffic. The cron
@@ -31,13 +32,13 @@ func TestFederationBoundActorCronAccessRunsOnlyForCronEvents(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
-			err := ValidateFederationBoundActorPayload(t.Context(), RemoteEvent{
+			err := ValidateFederationBoundActorPayload(t.Context(), db.RemoteEvent{
 				EventUID: "00000000000000000000000001",
 				Type:     tc.kind,
 				Payload:  []byte(tc.payload),
 			}, FederationBoundActorCheck{
 				BoundActor: "alice",
-				CronAccess: func(context.Context, RemoteEvent) error {
+				CronAccess: func(context.Context, db.RemoteEvent) error {
 					calls++
 					return errStop
 				},

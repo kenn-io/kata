@@ -1,13 +1,14 @@
-package db
+package feddb
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
 )
 
 func TestCronMaterializationNeeded(t *testing.T) {
-	events := []FoldEvent{
+	events := []db.FoldEvent{
 		{UID: "ISSUE", Type: "issue.created"},
 		{UID: "JOB", Type: "cron.job.created"},
 		{UID: "RUN", Type: "cron.run.observed"},
