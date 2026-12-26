@@ -6,9 +6,22 @@ import type { UISnapshot } from '../state/snapshot'
 import { buildKataTaskView, httpURL, newestTopLevel } from './view'
 import type { KataProjectSummary, KataTaskSummary } from './types'
 
+test('waits for the full Inbox when every task on the first page starts later', () => {
+  const page = {
+    collection: Array.from({ length: 200 }, (_, i) => ({
+      uid: String(i),
+      scheduled_on_date: '2099-01-01',
+      metadata: {},
+    })),
+    collection_links: [],
+  } as unknown as UISnapshot
+  expect(newestTopLevel(page, true)).toBeNull()
+  expect(newestTopLevel(page, false)?.collection).toHaveLength(200)
+})
+
 test('shows subtasks only when their parent is outside the view', () => {
   const page = {
-    collection: Array.from({ length: 200 }, (_, i) => ({ uid: String(i) })),
+    collection: Array.from({ length: 200 }, (_, i) => ({ uid: String(i), metadata: {} })),
     collection_links: [
       { type: 'parent', from_issue_uid: '0', to_status: 'open' },
       { type: 'parent', from_issue_uid: '1', to_status: 'closed' },
@@ -16,7 +29,7 @@ test('shows subtasks only when their parent is outside the view', () => {
         type: 'parent',
         from_issue_uid: '2',
         to_status: 'open',
-        to_scheduled_on: '2099-01-01T09:00',
+        to_scheduled_on_date: '2099-01-01',
       },
     ],
   } as unknown as UISnapshot

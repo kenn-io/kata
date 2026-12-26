@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import { newestTopLevel } from '../kata/view'
 import { parseRoute } from '../router'
 import {
   createUISnapshotRequest,
@@ -22,7 +23,6 @@ interface TestIntent {
 }
 
 interface TestSnapshot {
-  list_version?: string
   cursor: number
   capabilities: { writable: boolean; updates: 'sse' | 'poll' }
   value: string
@@ -65,28 +65,6 @@ describe('SnapshotController', () => {
     expect(await load).toBe(true)
   })
 
-  it('accepts a short first page without reusing its validators', async () => {
-    const request = vi.fn<SnapshotRequest<TestIntent, TestSnapshot>>().mockResolvedValue({
-      status: 200,
-      etag: 'limited',
-      snapshot: { ...snapshot('short', 1), list_version: 'limited' },
-    })
-    const controller = new SnapshotController(request, (intent) => intent.key)
-    const intent = { key: 'list' }
-    await controller.load(intent, { first: { ...first, trim: () => undefined } })
-    expect(request).toHaveBeenCalledTimes(1)
-    expect(controller.state).toMatchObject({
-      partial: false,
-      canMutate: true,
-      intent,
-      etag: undefined,
-      snapshot: { list_version: '' },
-    })
-    await controller.load(intent)
-    expect(request.mock.calls[1]![1].etag).toBeUndefined()
-    expect(request.mock.calls[1]![2]).toMatchObject({ list_version: '' })
-  })
-
   it.each([0, 1])('cancels a load during request %i', async (index) => {
     const { controller, answer, reads } = patchable()
     const load = controller.load({ key: 'list' }, { first })
@@ -102,6 +80,18 @@ describe('SnapshotController', () => {
     await next
     expect(controller.state.snapshot?.value).toBe('other')
     expect(reads).toHaveLength(index + 2)
+  })
+
+  it('keeps first-load retries when a click replaces a partial load', async () => {
+    const { controller, answer, reads } = patchable()
+    const load = controller.load({ key: 'list' }, { first })
+    answer(0, 'page', 1)
+    await Promise.resolve()
+    const click = controller.load({ key: 'task' })
+    answer(1, 'old', 2)
+    answer(2, 'task', 3)
+    await Promise.all([load, click])
+    expect(reads[2]!.retry).toBe(true)
   })
 
   it('keeps a failed first page read-only and retries without reusing it', async () => {
@@ -789,6 +779,42 @@ describe('projectUISnapshot', () => {
 })
 
 describe('createUISnapshotRequest', () => {
+  it('revalidates a short list with its limit until it grows to a full page', async () => {
+    const route = parseRoute(new URL('https://daemon.example/kata'))
+    if (route.kind === 'route-error') throw new Error('expected a Kata route')
+    const intent = snapshotIntentForRoute(route)
+    const sizes = [1, 1, 200, 201]
+    const transport = vi.fn(async () => ({
+      status: 200 as const,
+      headers: new Headers({ ETag: 'short' }),
+      data: {
+        collection: Array(sizes.shift()).fill({}),
+        list_version: 'v1',
+        capabilities: { writable: true, updates: 'poll' },
+      } as unknown as UISnapshot,
+    }))
+    const controller = new SnapshotController(
+      createUISnapshotRequest(transport),
+      uiSnapshotIntentKey,
+    )
+    await controller.load(intent, {
+      first: { intent: { ...intent, limit: 200 }, trim: newestTopLevel },
+    })
+    await controller.load(intent)
+    expect(transport).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ limit: 200 }),
+      expect.objectContaining({ headers: { 'If-None-Match': 'short' } }),
+    )
+    await controller.load({ ...intent, selectedIssueUID: 'task' })
+    expect(transport).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({ limit: 200, list_version: 'v1' }),
+      expect.anything(),
+    )
+    expect(controller.state.snapshot?.collection).toHaveLength(201)
+  })
+
   it('reuses All open for a Today click, then refreshes Today after a change', async () => {
     const route = parseRoute(new URL('https://daemon.example/kata?view=today'))
     if (route.kind === 'route-error') throw new Error('expected a Kata route')
@@ -1000,6 +1026,7 @@ function patchable() {
     (_, options) => {
       const deferred = deferredSnapshot()
       deferred.signal = options.signal
+      deferred.retry = options.retry
       reads.push(deferred)
       return deferred.promise
     },
@@ -1028,6 +1055,7 @@ function deferredSnapshot() {
     promise,
     resolve,
     intent: undefined as TestIntent | undefined,
+    retry: undefined as boolean | undefined,
     signal: undefined as AbortSignal | undefined,
   }
 }

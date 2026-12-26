@@ -144,7 +144,7 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
       const requestOptions: SnapshotRequestOptions = {
         signal: abort.signal,
         full: options.full === true,
-        retry: this.state.snapshot === undefined,
+        retry: this.state.snapshot === undefined || this.state.partial,
       }
       if (sameAuthority && this.state.etag && !requestOptions.full) {
         requestOptions.etag = this.state.etag
@@ -163,10 +163,7 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
             partial: true,
           })
         }
-        if (page === undefined) {
-          // The limited request's validators don't apply to the full list.
-          response = { ...response, snapshot: { ...response.snapshot, list_version: '' }, etag: '' }
-        } else if (!abort.signal.aborted) {
+        if (page !== undefined && !abort.signal.aborted) {
           response = await this.#request(intent, requestOptions)
         }
       }
@@ -204,7 +201,7 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
         generation,
         intent,
         snapshot,
-        etag: response.etag || undefined,
+        etag: response.etag,
         cursor: snapshot.cursor,
         partial: false,
         loading: false,
@@ -529,6 +526,31 @@ type ReadUISnapshot = typeof readUISnapshot
 export function createUISnapshotRequest(
   request: ReadUISnapshot = readUISnapshot,
 ): SnapshotRequest<UISnapshotIntent, UISnapshot> {
+  // A short first page is complete. Its validators are valid only with the same limit.
+  const shortLists = new WeakMap<UISnapshot['collection'], string>()
+  const read = snapshotReader(request)
+  return async (intent, options, currentList) => {
+    const recheck =
+      currentList &&
+      !intent.limit &&
+      shortLists.get(currentList.collection) === collectionIntentKey(intent)
+    const query = recheck ? { ...intent, limit: firstPageSize } : intent
+    const response = await read(query, options, currentList)
+    if (response.status === 200 && query.limit === firstPageSize) {
+      if (response.snapshot.collection.length < firstPageSize) {
+        const list = { ...query }
+        delete list.limit
+        shortLists.set(response.snapshot.collection, collectionIntentKey(list))
+      } else if (recheck) {
+        // The list grew. Don't accept the page as the entire list.
+        return read(intent, { signal: options.signal, full: true })
+      }
+    }
+    return response
+  }
+}
+
+function snapshotReader(request: ReadUISnapshot): SnapshotRequest<UISnapshotIntent, UISnapshot> {
   return async (intent, options, currentList) => {
     const params: ReadUISnapshotParams = {
       view: intent.view,

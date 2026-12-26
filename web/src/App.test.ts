@@ -82,7 +82,7 @@ describe('App', () => {
           to_status: 'open',
           from_qualified_id: child.qualified_id,
           to_qualified_id: 'example-project#pp',
-          to_scheduled_on: parent.metadata.scheduled_on,
+          to_scheduled_on_date: parent.metadata.scheduled_on,
         },
       ],
     }
@@ -168,6 +168,8 @@ describe('App', () => {
       if (!url.pathname.endsWith('/snapshot')) return Response.json({})
       requests.push(request)
       if (url.searchParams.get('limit') === '200') return Response.json(data)
+      if (target === 'task' && requests.length === 3)
+        return new Response('{}', { status: 503, headers: { 'Retry-After': '0' } })
       return new Promise<Response>((_, reject) => {
         request.signal.addEventListener('abort', () =>
           reject(new DOMException('Aborted', 'AbortError')),
@@ -179,7 +181,7 @@ describe('App', () => {
     await fireEvent.click(
       target === 'task' ? row : screen.getByRole('button', { name: /other-project 1/ }),
     )
-    await waitFor(() => expect(requests).toHaveLength(3))
+    await waitFor(() => expect(requests).toHaveLength(target === 'task' ? 4 : 3), { timeout: 5000 })
     expect(requests[1]!.signal.aborted).toBe(true)
     expect(new URL(requests[2]!.url).searchParams.has('selected_issue_uid')).toBe(target === 'task')
     expect(screen.queryByText('0 tasks')).toBeNull()
@@ -836,8 +838,7 @@ describe('App', () => {
     expect(screen.queryByRole('button', { name: /Example issue/ })).toBeNull()
     const refresh = new URL(snapshotRequests[1]!.url)
     expect(refresh.searchParams.get('project_uid')).toBeNull()
-    expect(new URL(snapshotRequests[0]!.url).searchParams.get('limit')).toBe('200')
-    expect(snapshotRequests[1]!.headers.has('If-None-Match')).toBe(false)
+    expect(snapshotRequests[1]!.headers.get('If-None-Match')).toBe('"snapshot-1"')
   })
 
   it('keeps New task available while a clicked task loads its snapshot', async () => {
@@ -961,7 +962,6 @@ describe('App', () => {
   })
 
   it('keeps the normalized collection when focus revalidation returns unchanged', async () => {
-    localStorage.setItem('kata:issue-sort/v1', JSON.stringify({ key: 'title', direction: 'asc' }))
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -1004,7 +1004,6 @@ describe('App', () => {
   })
 
   it('keeps the normalized project list when the revalidation after a project click returns unchanged', async () => {
-    localStorage.setItem('kata:issue-sort/v1', JSON.stringify({ key: 'title', direction: 'asc' }))
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
     history.replaceState(null, '', '/kata?view=all-open')
     sessionStorage.setItem(
@@ -6808,15 +6807,13 @@ describe('App', () => {
     )
 
     await waitFor(() => expect(snapshotRequests).toHaveLength(2))
-    expect(new URL(snapshotRequests[0]!.url).searchParams.get('limit')).toBe('200')
-    expect(snapshotRequests[1]!.headers.has('If-None-Match')).toBe(false)
+    expect(snapshotRequests[1]?.headers.get('If-None-Match')).toBe('"snapshot-1"')
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: /Revoked project issue/ })).toBeNull(),
     )
   })
 
   it('revalidates without normalizing again when SSE opens after load and row selection', async () => {
-    localStorage.setItem('kata:issue-sort/v1', JSON.stringify({ key: 'title', direction: 'asc' }))
     history.replaceState(null, '', '/kata?view=inbox#direct=1')
     sessionStorage.setItem(
       'kata.web.session.v1',

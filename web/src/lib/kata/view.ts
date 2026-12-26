@@ -101,14 +101,12 @@ export function newestTopLevel(page: UISnapshot, inbox = false): UISnapshot | nu
   const hidden = new Set<string>()
   for (const link of page.collection_links) {
     if (link.type !== 'parent' || link.to_status !== 'open') continue
-    if (
-      inbox &&
-      !kataViewIncludesDates('inbox', { metadata: { scheduled_on: link.to_scheduled_on } }, today)
-    )
-      continue
+    if (inbox && link.to_scheduled_on_date && link.to_scheduled_on_date > today) continue
     hidden.add(link.from_issue_uid)
   }
-  const collection = page.collection.filter((issue) => !hidden.has(issue.uid))
+  const collection = page.collection.filter(
+    (issue) => !hidden.has(issue.uid) && (!inbox || kataViewIncludesDates('inbox', issue, today)),
+  )
   return collection.length ? { ...page, collection } : null
 }
 

@@ -195,7 +195,7 @@ func RunUISnapshotOpenPageContract(t *testing.T, store interface {
 	}
 
 	parent := issues[3]
-	_, err := store.ExecContext(ctx, `UPDATE issues SET metadata='{"scheduled_on":"2099-01-01"}' WHERE id=$1`, parent.ID)
+	_, err := store.ExecContext(ctx, `UPDATE issues SET metadata='{"scheduled_on":"2099-01-02T01:00:00Z"}' WHERE id=$1`, parent.ID)
 	require.NoError(t, err)
 	createCursorLink(ctx, t, store, issues[0], parent, "parent")
 	createCursorLink(ctx, t, store, issues[1], parent, "related")
@@ -206,14 +206,14 @@ func RunUISnapshotOpenPageContract(t *testing.T, store interface {
 				require.NoError(t, err)
 			}
 		}
-		page, err := store.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Statuses: []string{"all"}})
+		page, err := store.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Statuses: []string{"all"}, Limit: 4, TimeZone: "America/New_York"})
 		require.NoError(t, err)
 		require.Len(t, page.CollectionLinks, 2)
 		for _, link := range page.CollectionLinks {
 			if link.Type == "parent" {
-				assert.Equal(t, want, link.ToScheduledOn)
+				assert.Equal(t, want, link.ToScheduledOnDate)
 			} else {
-				assert.Empty(t, link.ToScheduledOn)
+				assert.Empty(t, link.ToScheduledOnDate)
 			}
 		}
 	}

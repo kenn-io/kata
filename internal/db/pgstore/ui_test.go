@@ -115,7 +115,7 @@ func TestUIIssueSetReadersBindIssueSetAsOneArray(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = tx.Rollback() })
 
-	collection, err := readUICollectionLinks(ctx, tx, issues, ids, nil)
+	collection, err := readUICollectionLinks(ctx, tx, issues, db.UISnapshotQuery{AllowedIssueIDs: ids}, nil)
 	require.NoError(t, err)
 	graph, err := readUIGraphLinks(ctx, tx, issues)
 	require.NoError(t, err)

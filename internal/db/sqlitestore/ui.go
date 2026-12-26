@@ -96,7 +96,7 @@ func (d *Store) ReadUISnapshot(ctx context.Context, query db.UISnapshotQuery) (d
 		if err != nil {
 			return db.UISnapshotData{}, err
 		}
-		data.CollectionLinks, err = readUICollectionLinks(ctx, tx, data.Issues, query.AllowedIssueIDs, d.uiLinkDetailRead)
+		data.CollectionLinks, err = readUICollectionLinks(ctx, tx, data.Issues, query, d.uiLinkDetailRead)
 		if err != nil {
 			return db.UISnapshotData{}, err
 		}
@@ -335,12 +335,12 @@ func readUIDescendants(
 	childSet, childArgs := uiSQLiteIssueAllowlist("l.from_issue_id", childIDs)
 	parentSet, parentArgs := uiSQLiteIssueAllowlist("l.to_issue_id", slices.Concat(childIDs, seedIDs))
 	linkRows, err := tx.QueryContext(ctx,
-		uiLinkSelect+` WHERE l.type = 'parent' AND `+childSet+` AND `+parentSet+` ORDER BY l.id`,
+		db.UILinkSelect+` WHERE l.type = 'parent' AND `+childSet+` AND `+parentSet+` ORDER BY l.id`,
 		append(childArgs, parentArgs...)...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read UI descendant links: %w", err)
 	}
-	links, err := collectUIDetailedLinks(linkRows)
+	links, err := collectUIDetailedLinks(linkRows, db.UISnapshotQuery{})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1143,7 +1143,7 @@ func readUIIssueLabels(ctx context.Context, tx *sql.Tx, issueID int64) ([]db.Iss
 }
 
 func readUILinksForIssue(ctx context.Context, tx *sql.Tx, issueID int64, allowedIssueIDs []int64) ([]db.UILink, error) {
-	statement := uiLinkSelect + `
+	statement := db.UILinkSelect + `
 		WHERE (l.from_issue_id = ? OR l.to_issue_id = ?)
 		AND fi.deleted_at IS NULL AND fp.deleted_at IS NULL
 		AND ti.deleted_at IS NULL AND tp.deleted_at IS NULL`
@@ -1165,7 +1165,7 @@ func readUILinksForIssue(ctx context.Context, tx *sql.Tx, issueID int64, allowed
 	if err != nil {
 		return nil, fmt.Errorf("read selected UI links: %w", err)
 	}
-	links, err := collectUIDetailedLinks(rows)
+	links, err := collectUIDetailedLinks(rows, db.UISnapshotQuery{})
 	if err != nil {
 		return nil, err
 	}
@@ -1290,11 +1290,11 @@ func readUIGraphLinks(ctx context.Context, tx *sql.Tx, issues []db.UIIssue) ([]d
 	// index for every pair of issue IDs. Both operands remain integers.
 	toSet, toSetArgs := uiSQLiteIssueAllowlist("+l.to_issue_id", ids)
 	args := append(fromSetArgs, toSetArgs...)
-	rows, err := tx.QueryContext(ctx, uiLinkSelect+` WHERE `+fromSet+` AND `+toSet+` ORDER BY l.id`, args...)
+	rows, err := tx.QueryContext(ctx, db.UILinkSelect+` WHERE `+fromSet+` AND `+toSet+` ORDER BY l.id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read UI graph links: %w", err)
 	}
-	links, err := collectUIDetailedLinks(rows)
+	links, err := collectUIDetailedLinks(rows, db.UISnapshotQuery{})
 	if err != nil {
 		return nil, err
 	}
@@ -1395,7 +1395,7 @@ func readUIExistingIssueIDs(ctx context.Context, tx *sql.Tx, issueIDs []int64) (
 }
 
 func readUICollectionLinks(
-	ctx context.Context, tx *sql.Tx, issues []db.UIIssue, allowedIssueIDs []int64,
+	ctx context.Context, tx *sql.Tx, issues []db.UIIssue, query db.UISnapshotQuery,
 	onDetailRead func(),
 ) ([]db.UILink, error) {
 	if len(issues) == 0 {
@@ -1408,15 +1408,15 @@ func readUICollectionLinks(
 	fromSet, fromSetArgs := uiSQLiteIssueAllowlist("l.from_issue_id", ids)
 	toSet, toSetArgs := uiSQLiteIssueAllowlist("l.to_issue_id", ids)
 	args := append(fromSetArgs, toSetArgs...)
-	statement := uiLinkSelect + ` WHERE (` + fromSet + ` OR ` + toSet + `)
+	statement := query.CollectionLinkSelect() + ` WHERE (` + fromSet + ` OR ` + toSet + `)
 		AND fi.deleted_at IS NULL AND fp.deleted_at IS NULL
 		AND ti.deleted_at IS NULL AND tp.deleted_at IS NULL` // #nosec G202 -- endpoint predicates use fixed column names and bound issue ID sets.
-	fromPredicate, fromArgs := uiSQLiteIssueAllowlist(`l.from_issue_id`, allowedIssueIDs)
+	fromPredicate, fromArgs := uiSQLiteIssueAllowlist(`l.from_issue_id`, query.AllowedIssueIDs)
 	if fromPredicate != "" {
 		statement += ` AND ` + fromPredicate
 		args = append(args, fromArgs...)
 	}
-	toPredicate, toArgs := uiSQLiteIssueAllowlist(`l.to_issue_id`, allowedIssueIDs)
+	toPredicate, toArgs := uiSQLiteIssueAllowlist(`l.to_issue_id`, query.AllowedIssueIDs)
 	if toPredicate != "" {
 		statement += ` AND ` + toPredicate
 		args = append(args, toArgs...)
@@ -1430,7 +1430,7 @@ func readUICollectionLinks(
 	if err != nil {
 		return nil, fmt.Errorf("read UI collection links: %w", err)
 	}
-	links, err := collectUIDetailedLinks(rows)
+	links, err := collectUIDetailedLinks(rows, query)
 	if err != nil {
 		return nil, err
 	}
@@ -1438,31 +1438,14 @@ func readUICollectionLinks(
 	return links, nil
 }
 
-const uiLinkSelect = `SELECT l.id, l.from_issue_id, l.from_issue_uid,
-	l.to_issue_id, l.to_issue_uid, l.type, l.author, l.created_at,
-	fp.name, fi.short_id, fi.status, tp.name, ti.short_id, ti.status,
-	CASE WHEN l.type = 'parent' AND ti.status = 'open' THEN COALESCE(json_extract(ti.metadata, '$.scheduled_on'), '') ELSE '' END
-	FROM links l
-	JOIN issues fi ON fi.id = l.from_issue_id
-	JOIN projects fp ON fp.id = fi.project_id
-	JOIN issues ti ON ti.id = l.to_issue_id
-	JOIN projects tp ON tp.id = ti.project_id`
-
-func collectUIDetailedLinks(rows *sql.Rows) ([]db.UILink, error) {
+func collectUIDetailedLinks(rows *sql.Rows, query db.UISnapshotQuery) ([]db.UILink, error) {
 	defer func() { _ = rows.Close() }()
 	links := []db.UILink{}
 	for rows.Next() {
 		var link db.UILink
-		var fromProject, fromShort, toProject, toShort string
-		if err := rows.Scan(
-			&link.ID, &link.FromIssueID, &link.FromIssueUID,
-			&link.ToIssueID, &link.ToIssueUID, &link.Type, &link.Author, &link.CreatedAt,
-			&fromProject, &fromShort, &link.FromStatus, &toProject, &toShort, &link.ToStatus, &link.ToScheduledOn,
-		); err != nil {
+		if err := query.ScanUILink(rows, &link, &link.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan detailed UI link: %w", err)
 		}
-		link.FromQualifiedID = fromProject + "#" + fromShort
-		link.ToQualifiedID = toProject + "#" + toShort
 		links = append(links, link)
 	}
 	if err := rows.Err(); err != nil {
