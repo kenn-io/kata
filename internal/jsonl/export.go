@@ -13,6 +13,8 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/mcpevent"
 )
 
 // ExportOptions controls which rows are exported.
@@ -150,13 +152,13 @@ func exportSnapshot(ctx context.Context, d exportQuerier, w io.Writer, opts Expo
 		if opts.ProjectID > 0 {
 			f.ProjectID = &opts.ProjectID
 		}
-		if err := streamExport(enc, KindCronJob, db.ExportCronJobsSQL(ctx, d.QueryContext, f)); err != nil {
+		if err := streamExport(enc, KindCronJob, crondb.ExportCronJobsSQL(ctx, d.QueryContext, f)); err != nil {
 			return err
 		}
-		if err := streamExport(enc, KindCronWorkflow, db.ExportCronWorkflowsSQL(ctx, d.QueryContext, f)); err != nil {
+		if err := streamExport(enc, KindCronWorkflow, crondb.ExportCronWorkflowsSQL(ctx, d.QueryContext, f)); err != nil {
 			return err
 		}
-		if err := streamExport(enc, KindCronRun, db.ExportCronRunsSQL(ctx, d.QueryContext, f)); err != nil {
+		if err := streamExport(enc, KindCronRun, crondb.ExportCronRunsSQL(ctx, d.QueryContext, f)); err != nil {
 			return err
 		}
 	}
@@ -236,7 +238,7 @@ func exportSnapshot(ctx context.Context, d exportQuerier, w io.Writer, opts Expo
 	// Schema 50 introduced the table; earlier sources have nothing to export.
 	// Subscriptions travel only in full exports and cutover.
 	if sourceSchemaVersion >= 50 && opts.ProjectID == 0 {
-		return streamExport(enc, KindMCPEventSubscription, db.ExportMCPEventSubscriptionsSQL(ctx, d.QueryContext, db.ExportFilter{IncludeDeleted: opts.IncludeDeleted}))
+		return streamExport(enc, KindMCPEventSubscription, mcpevent.ExportMCPEventSubscriptionsSQL(ctx, d.QueryContext, db.ExportFilter{IncludeDeleted: opts.IncludeDeleted}))
 	}
 	return nil
 }
@@ -299,7 +301,7 @@ func exportMeta(ctx context.Context, d exportQuerier, enc *Encoder, opts ExportO
 		}
 		// The Events scan position never travels: a restored database marks
 		// every active subscription dirty once instead.
-		if rec.Key == db.MetaKeyMCPEventsScanPosition || rec.Key == db.MetaKeyMCPEventsRematch {
+		if rec.Key == db.MetaKeyMCPEventsScanPosition || rec.Key == mcpevent.MetaKeyMCPEventsRematch {
 			continue
 		}
 		if opts.ProjectID != 0 && strings.HasPrefix(rec.Key, db.RootKeyTransitionMetadataPrefix) && (selectedProjectUID == "" || !strings.HasPrefix(rec.Key, db.RootKeyTransitionMetadataPrefix+selectedProjectUID+".")) {

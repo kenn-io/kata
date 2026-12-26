@@ -667,3 +667,43 @@ func TestListViews_LabelTruncatedIssueCounts(t *testing.T) {
 	assertContainsAll(t, got, "open: 1 · closed: 1 · all: 2")
 	assertStringsLack(t, got, "loaded: 2")
 }
+
+func TestListViews_StatsCountsLoadingFailedAndEmpty(t *testing.T) {
+	cases := []struct {
+		name string
+		lm   listModel
+		want string
+	}{
+		{
+			name: "first load",
+			lm:   listModel{loading: true},
+			want: "loading…",
+		},
+		{
+			name: "load failed with no rows",
+			lm:   listModel{err: context.DeadlineExceeded},
+			want: "issues not loaded",
+		},
+		{
+			name: "loaded empty project",
+			lm:   listModel{},
+			want: "no issues",
+		},
+		{
+			name: "reload failed with rows held",
+			lm: listModel{
+				issues: []tuiclient.Issue{
+					{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "open issue", Status: "open"},
+				},
+				err: context.DeadlineExceeded,
+			},
+			want: "open: 1 · closed: 0 · all: 1",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, statsCountsText(tc.lm.issueCounts()))
+		})
+	}
+}

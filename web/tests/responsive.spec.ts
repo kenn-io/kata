@@ -171,6 +171,43 @@ const right = (box: { x: number; width: number } | null) => box!.x + box!.width
 test.describe('on a phone', () => {
   test.use({ viewport: { width: 390, height: 800 }, isMobile: true, hasTouch: true })
 
+  for (const layout of ['list', 'board']) {
+    test(`a long refusal leaves Dismiss and Complete reachable in the ${layout}`, async ({
+      page,
+      kata,
+    }) => {
+      const credentials = await kata.launch(page)
+      const parent = await kata.seedIssue(page, credentials, { title: 'Publish release notes' })
+      for (let i = 1; i <= 10; i++) {
+        await kata.seedIssue(page, credentials, {
+          title: `Check section ${i} for missing links and update the examples to match the latest release before publishing the guide`,
+          links: [{ type: 'parent', to_ref: parent.uid }],
+        })
+      }
+      const board = layout === 'board' ? '&layout=board' : ''
+      await page.goto(`${kata.origin}/kata?scope=${kata.projectUID}&issue=${parent.uid}${board}`)
+      const complete = page.getByRole('button', { name: 'Complete…' })
+      await complete.tap()
+      const dialog = page.getByRole('dialog', { name: 'Complete task' })
+      await dialog.getByRole('button', { name: 'Complete' }).tap()
+      await expect(dialog).toContainText('10 open children')
+      await dialog.getByRole('button', { name: 'Cancel' }).tap()
+
+      const dismiss = page.getByRole('button', { name: 'Dismiss' })
+      await expect(dismiss).toBeInViewport()
+      await expect(complete).toBeInViewport()
+      await complete.click({ trial: true })
+      const message = page.getByText(/10 open children/)
+      const scrolled = await message.evaluate((node) => {
+        node.scrollTop = node.scrollHeight
+        return node.scrollTop
+      })
+      expect(scrolled).toBeGreaterThan(0)
+      await dismiss.tap()
+      await expect(message).toHaveCount(0)
+    })
+  }
+
   test('Settings pills wrap and remain reachable by keyboard', async ({ page, kata }) => {
     await kata.launch(page)
     await kata.loginOwner(page, '/kata?view=settings&section=attachments')

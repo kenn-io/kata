@@ -86,8 +86,8 @@ func ProjectStreamResetAfter(ctx context.Context, query interface {
 }
 
 // AttributionUIResetAfter returns the newest local attribution/materialization
-// reset cursor beyond afterID for projectID (or across all authorized projects
-// when projectID == 0).
+// reset cursor beyond afterID for ProjectID (or across all authorized projects
+// when ProjectID == 0).
 func AttributionUIResetAfter(ctx context.Context, query interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, afterID, projectID int64) (int64, error) {

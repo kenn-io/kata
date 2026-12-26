@@ -814,7 +814,9 @@ Board search and task pickers ignore the same
 PostgreSQL and SQLite. The 73→74 migration adds the function `kata_fold(text)`,
 which removes those differences from text before it is stored or compared. The
 function requires a database with `UTF8` encoding and a PostgreSQL build with
-ICU support (PostgreSQL's default).
+ICU support (PostgreSQL's default). The migration refuses a database with
+another encoding, and operators
+[convert it to UTF-8](../operations/postgres.md#convert-a-database-to-utf-8).
 
 Stop daemons and imports, back up the database, and run
 `kata storage postgres migrate` as the schema owner. Allow a stopped window

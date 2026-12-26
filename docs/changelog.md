@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-25
+last_edited: 2026-12-26
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,8 +9,25 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- See recently updated tasks sooner when you open **Inbox** or **All open**
+  in list layout with the default sort and no filters. The web app shows the newest tasks while the rest load.
+- Move an issue with many descendants, merge or purge a large project, or import
+  a large Beads project without raising `KATA_HTTP_TIMEOUT`. `kata move`,
+  `kata projects merge`, `kata projects purge`, and
+  `kata import --source-format beads` now wait for the work to finish. They used
+  to give up after 5 seconds by default without saying whether the change was
+  saved. On SQLite, moves, merges, and purges are also faster in projects with a
+  long history. See
+  [Environment variables](reference/configuration.md#environment-variables).
+- Open `kata tui` over slower connections and transfer less on every refresh.
+  The task list now loads without descriptions, `KATA_HTTP_TIMEOUT` lengthens
+  the TUI's request wait, and the header shows `loading…` or `issues not loaded`
+  instead of `no issues` while loading or after a load fails.
 - Wait less for `kata sync linear once` on a two-way sync. It no longer waits
   1.5 seconds per linked issue to check status.
+- Read a task with many links faster over MCP from a remote daemon. `kata_show`
+  and `kata_brief` now load linked tasks in one graph request instead of one
+  request per link.
 - Open more than six Kata tabs over plain HTTP. In Chromium, a seventh tab used to
   stay blank, and the others stopped loading tasks. A hidden tab now pauses live
   updates and catches up when you show it. Each visible window still uses one of
@@ -171,6 +188,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
   you set `KATA_TEAMMATE`.
   [Session attribution](reference/cli.md#session-attribution)
   leaves reply routing unchanged. Set `KATA_TEAMMATE=` to opt out.
+- See which hub a project syncs with in `kata federation status`. Text and
+  `--agent` output now print the hub URL and its name in your daemon catalog,
+  and the API returns that name as `hub_catalog`. Only daemon owners see it.
+- `kata federation quarantine skip` no longer counts as a successful sync, so
+  the last sync time stays at the last real push or pull.
+- Bridge status shows the new catalog name after `kata federation rebind` moves
+  a spoke to a new hub endpoint, and reports `credential_status: missing` when
+  no credential is stored.
 - Find Chinese, Japanese, and Korean words inside unspaced text with
   `kata search`, so `登录` finds `修复登录页面崩溃问题`. Existing issues are
   searchable without a reindex. See
@@ -181,6 +206,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   used to stop with `identity contains disallowed characters`. Upgrade a shared
   daemon as well. See
   [Workspaces and projects](guide/workspaces-projects.md#initialize).
+- Edit descriptions longer than 10,000 lines in `kata tui` without losing the
+  rest. The built-in editor used to drop everything past that line when you
+  saved. It now keeps the full text and asks you to edit it with `Ctrl+e`, and
+  it refuses a paste that would go over the limit instead of cutting it.
 - See when a repeating task has stopped and how to resume it. Only closing the
   latest task as done creates the next one, but closing it as `wontfix` or for
   another reason used to end the series silently while `kata show` still gave a

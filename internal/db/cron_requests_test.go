@@ -35,12 +35,12 @@ func TestCronRequestValue(t *testing.T) {
 		obj(run, `"requested_by":"`+strings.Repeat("x", 256)+`"`, at, ttl),
 	}
 	for _, raw := range valid {
-		got, err := decodeCronRequest(id, jsontext.Value(raw))
+		got, err := DecodeCronRequest(id, jsontext.Value(raw))
 		require.NoError(t, err, raw)
 		require.Equal(t, id, got.UID)
 		require.True(t, got.RequestedAt.Equal(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)), raw)
 	}
-	got, err := decodeCronRequest(id, jsontext.Value(obj(cancel, times)))
+	got, err := DecodeCronRequest(id, jsontext.Value(obj(cancel, times)))
 	require.NoError(t, err)
 	require.Equal(t, CronRequest{UID: id, Kind: "cancel", RunUID: new("01ARZ3NDEKTSV4RRFFQ69G5FAX"), RequestedBy: "operator", RequestedAt: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), ExpiresAt: time.Date(2026, 1, 2, 3, 14, 5, 0, time.UTC)}, got)
 
@@ -81,28 +81,9 @@ func TestCronRequestValue(t *testing.T) {
 		obj(run, by, at),
 	}
 	for _, raw := range invalid {
-		_, err := decodeCronRequest(id, jsontext.Value(raw))
+		_, err := DecodeCronRequest(id, jsontext.Value(raw))
 		require.ErrorIs(t, err, cron.ErrInvalid, raw)
 	}
-	_, err = decodeCronRequest(strings.ToLower(id), jsontext.Value(obj(run, times)))
+	_, err = DecodeCronRequest(strings.ToLower(id), jsontext.Value(obj(run, times)))
 	require.ErrorIs(t, err, cron.ErrInvalid, "the key suffix must be a canonical UID")
-}
-
-func TestCronRequestFreshness(t *testing.T) {
-	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	for _, tc := range []struct {
-		delta time.Duration
-		want  error
-	}{
-		{-30 * time.Second, nil}, {-30*time.Second - time.Millisecond, ErrCronRequestExpired}, {5 * time.Second, nil}, {5*time.Second + time.Millisecond, cron.ErrInvalid}, {0, nil},
-	} {
-		id, e := uid.FromTime(now.Add(tc.delta))
-		require.NoError(t, e)
-		e = validateCronRequestFreshness(id, now)
-		if tc.want == nil {
-			require.NoError(t, e)
-		} else {
-			require.ErrorIs(t, e, tc.want)
-		}
-	}
 }

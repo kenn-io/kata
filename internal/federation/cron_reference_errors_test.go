@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/dbtest/faultsql"
 	"go.kenn.io/kata/internal/testenv"
 )
@@ -34,7 +35,7 @@ func (s referenceReadFaultStore) IngestFederationEvents(ctx context.Context, in 
 		return db.FederationIngestResult{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	return db.FederationIngestResult{}, db.NewCronReplayValidator(tx, false).Validate(ctx, in.ProjectID, in.Events[0].Event)
+	return db.FederationIngestResult{}, crondb.NewCronReplayValidator(tx, false).Validate(ctx, in.ProjectID, in.Events[0].Event)
 }
 
 func TestCronReferenceReadFailureIsNotPoisonedPush(t *testing.T) {

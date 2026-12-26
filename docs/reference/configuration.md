@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-24
+last_edited: 2026-12-25
 ---
 
 # Configuration
@@ -284,7 +284,7 @@ none.
 | `KATA_ALLOW_UNAUTHENTICATED_PRIVATE_NETWORK_WRITES` | Set to `1` to permit tokenless writes and event streams on a literal private-IP daemon bind. |
 | `KATA_ALLOW_IDENTITY_CONNECTOR_ADMINISTRATION` | Set to `1` to let database-backed identity tokens administer connectors and external-root bridges. Off by default. |
 | `KATA_ALLOW_INSECURE` | Set to `1` or `true` to allow a configured remote daemon hostname over plain HTTP. Federation uses `kata federation enroll --allow-insecure` and `kata federation join --allow-insecure` instead because enrollment credentials are stored separately. |
-| `KATA_HTTP_TIMEOUT` | Timeout for configured-remote connectivity probes and non-streaming CLI requests, such as `30s` or `2m`. Defaults to `5s` per daemon request, `15s` for `kata claim`, and `25s` for `kata federation bridge connect`, `bridge disconnect`, and `rebind`, whose daemon request waits on the hub. After a busy refusal, Kata has `11s` by default to start retries; each daemon request has its own timeout. This variable overrides both. It also overrides the federation sync client's separate 60-second request budget, including in autostarted local-profile daemons; under `16s`, spokes stop holding polls at their hubs. Larger values increase how long an unreachable remote can delay a command or sync attempt. For a hub or daemon on another host, values under `11s` count as `11s`: each connection attempt gets 6 seconds across the addresses the hub name resolves to, and the request needs time left to finish on the next address. |
+| `KATA_HTTP_TIMEOUT` | Timeout for configured-remote connectivity probes and non-streaming CLI and `kata tui` requests, such as `30s` or `2m`. Defaults to `5s` per daemon request, `15s` for `kata claim`, and `25s` for `kata federation bridge connect`, `bridge disconnect`, and `rebind`, whose daemon request waits on the hub. After a busy refusal, Kata has `11s` by default to start retries; each daemon request has its own timeout. This variable overrides both. It also overrides the federation sync client's separate 60-second request budget, including in autostarted local-profile daemons; under `16s`, spokes stop holding polls at their hubs. In `kata tui`, this variable does not extend the `15s` limit on federation enrollment and on revoking enrollments when leaving, the `20s` limit on timed claims and on pausing, resuming, archiving, or restoring cron jobs, or the `135s` limit on the local daemon's part of leaving a federation. Larger values increase how long an unreachable remote can delay a command or sync attempt. For a hub or daemon on another host, values under `11s` count as `11s`: each connection attempt gets 6 seconds across the addresses the hub name resolves to, and the request needs time left to finish on the next address. Kata sets no time limit on the move requests of `kata move` (for one issue or several, and for `--dry-run`) or on the main request of `kata projects merge`, `kata projects purge`, and `kata import --source-format beads`. This variable still limits their other requests, such as looking up issues and projects or posting a move's `--comment`. |
 | `KATA_AUTOSTART` | Internal process marker for an automatically started daemon; it does not override the client `autostart` policy. |
 | `KATA_AUTOSTART_IDLE_TIMEOUT` | Overrides `autostart_idle_timeout`. Empty or `0` disables idle shutdown; positive values must be at least `10s`. |
 | `KATA_LINEAR_TOKEN` | Default daemon-owned Linear credential; `[linear_sync].token_env` selects another variable. |
@@ -1763,10 +1763,11 @@ checks this during daemon startup before Kata processes documents.
 Configuring an endpoint sends issue titles and bodies to it on every embed.
 That is the privacy consent boundary: the operator who writes this section
 authorizes the data flow. For sensitive projects, prefer a local endpoint (for
-example Ollama on loopback) so issue text never leaves the host. Embeddings are
-local derived state and **do not federate**. Direct spokes use their hub to
-search shared projects and do not embed those projects locally, and no vectors
-are sent to or pulled from federated hubs.
+example Ollama on loopback) so issue text never leaves the host. Each daemon
+embeds its own private, unshared projects. Direct spokes use their hub to
+search shared projects and do not embed those projects locally. A shared
+project can use one producer whose issue vectors are reused; see
+[Sharing embedding vectors](../operations/federation.md#sharing-embedding-vectors).
 
 ### Index freshness
 
@@ -1788,11 +1789,16 @@ to the main database (`kata.vectors.db` for the default `kata.db`). With
 PostgreSQL, they live in `halfvec` tables in the selected Kata schema when the
 optional pgvector extension is installed; core PostgreSQL storage works without
 pgvector. See [PostgreSQL operations](../operations/postgres.md) for extension
-and role requirements. Both forms are derived state rebuilt by re-embedding,
-and portable JSONL exports do not include vectors.
+and role requirements. Both forms are derived state. The only vectors in
+JSONL exports are retained embedding artifacts. Issue vectors indexed before
+v0.19.0 and not re-embedded since or too large for an artifact are left out and
+embedded again after a restore. Comment vectors are also left out, and embedded
+again after a restore only when comment embeddings are enabled.
 
-When you upgrade to a Kata version that changes embedding storage, Kata
-re-embeds every issue from scratch on the first daemon start after the upgrade.
+When you upgrade to a Kata version that resets the SQLite sidecar, Kata rebuilds
+the index on the first daemon start after the upgrade, re-embedding issues
+without a matching embedding artifact and, when enabled, the comments this
+daemon embeds.
 The rebuilt index starts serving immediately, so search returns partial
 semantic results while the backfill drains; the `embeddings` backlog in
 `/health` reports the remaining coverage. An ordinary reconciler backlog with

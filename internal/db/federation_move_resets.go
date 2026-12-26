@@ -20,15 +20,18 @@ type FederationMoveResetCapture struct {
 	Resets []FederationProjectReset
 }
 
-type federationMoveResetCaptureKey struct{}
+// FederationMoveResetCaptureKey is the context key of
+// WithFederationMoveResetCapture.
+type FederationMoveResetCaptureKey struct{}
 
 // WithFederationMoveResetCapture starts a request-local publication capture.
 func WithFederationMoveResetCapture(ctx context.Context) (context.Context, *FederationMoveResetCapture) {
 	capture := &FederationMoveResetCapture{}
-	return context.WithValue(ctx, federationMoveResetCaptureKey{}, capture), capture
+	return context.WithValue(ctx, FederationMoveResetCaptureKey{}, capture), capture
 }
 
-func (c *FederationMoveResetCapture) add(reset FederationProjectReset) {
+// Add records a reset. It keeps the latest event for each project.
+func (c *FederationMoveResetCapture) Add(reset FederationProjectReset) {
 	for i := range c.Resets {
 		if c.Resets[i].ProjectID == reset.ProjectID {
 			c.Resets[i].EventID = max(c.Resets[i].EventID, reset.EventID)
@@ -36,15 +39,6 @@ func (c *FederationMoveResetCapture) add(reset FederationProjectReset) {
 		}
 	}
 	c.Resets = append(c.Resets, reset)
-}
-
-// CommitFederationMoveResets returns only committed resets to an outer caller.
-func CommitFederationMoveResets(ctx context.Context, resets []FederationProjectReset) {
-	if capture, ok := ctx.Value(federationMoveResetCaptureKey{}).(*FederationMoveResetCapture); ok {
-		for _, reset := range resets {
-			capture.add(reset)
-		}
-	}
 }
 
 // FederationMovedReference retains a receiver-local departing reference.
@@ -71,8 +65,8 @@ func recordFederationMoveDisplacement(ctx context.Context, tx *sql.Tx, source Pr
 			return err
 		}
 		if source.UID == from {
-			if capture, ok := ctx.Value(federationMoveResetCaptureKey{}).(*FederationMoveResetCapture); ok {
-				capture.add(FederationProjectReset{ProjectID: source.ID, EventID: cursor})
+			if capture, ok := ctx.Value(FederationMoveResetCaptureKey{}).(*FederationMoveResetCapture); ok {
+				capture.Add(FederationProjectReset{ProjectID: source.ID, EventID: cursor})
 			}
 		}
 	}
@@ -92,7 +86,7 @@ func recordFederationMoveDisplacement(ctx context.Context, tx *sql.Tx, source Pr
 			return err
 		}
 		for _, project := range []Project{source, target} {
-			if err := recordFederationMoveUIReset(ctx, tx, project, cursor); err != nil {
+			if err := RecordFederationMoveUIReset(ctx, tx, project, cursor); err != nil {
 				return err
 			}
 		}
@@ -119,33 +113,29 @@ func recordFederationMoveDisplacement(ctx context.Context, tx *sql.Tx, source Pr
 		if err := tx.QueryRowContext(ctx, `SELECT id,uid,name FROM projects WHERE uid=$1`, targetUID).Scan(&target.ID, &target.UID, &target.Name); err != nil {
 			return err
 		}
-		if err := recordFederationMoveUIReset(ctx, tx, target, cursor); err != nil {
+		if err := RecordFederationMoveUIReset(ctx, tx, target, cursor); err != nil {
 			return err
 		}
 	}
 	if err := RecordProjectStreamResets(ctx, tx, []string{source.UID}, cursor); err != nil {
 		return err
 	}
-	if capture, ok := ctx.Value(federationMoveResetCaptureKey{}).(*FederationMoveResetCapture); ok {
-		capture.add(FederationProjectReset{ProjectID: source.ID, EventID: cursor})
+	if capture, ok := ctx.Value(FederationMoveResetCaptureKey{}).(*FederationMoveResetCapture); ok {
+		capture.Add(FederationProjectReset{ProjectID: source.ID, EventID: cursor})
 	}
 	return nil
 }
 
-// RecordFederationProjectUIReset records a committed reset of one project for
-// open stream clients and hands it to the caller's capture for publication.
-func RecordFederationProjectUIReset(ctx context.Context, tx *sql.Tx, project Project, cursor int64) error {
-	return recordFederationMoveUIReset(ctx, tx, project, cursor)
-}
-
-func recordFederationMoveUIReset(ctx context.Context, tx *sql.Tx, project Project, cursor int64) error {
+// RecordFederationMoveUIReset makes open web views of a project reload after a
+// move. It never lowers a recorded cursor.
+func RecordFederationMoveUIReset(ctx context.Context, tx *sql.Tx, project Project, cursor int64) error {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2)
  ON CONFLICT(key) DO UPDATE SET value=excluded.value
  WHERE CAST(meta.value AS BIGINT)<CAST(excluded.value AS BIGINT)`, AttributionUIResetMetadataPrefix+project.UID, strconv.FormatInt(cursor, 10)); err != nil {
 		return err
 	}
-	if capture, ok := ctx.Value(federationMoveResetCaptureKey{}).(*FederationMoveResetCapture); ok {
-		capture.add(FederationProjectReset{ProjectID: project.ID, EventID: cursor})
+	if capture, ok := ctx.Value(FederationMoveResetCaptureKey{}).(*FederationMoveResetCapture); ok {
+		capture.Add(FederationProjectReset{ProjectID: project.ID, EventID: cursor})
 	}
 	return nil
 }

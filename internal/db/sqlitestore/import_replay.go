@@ -15,6 +15,9 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/feddb"
+	"go.kenn.io/kata/internal/db/mcpevent"
 )
 
 // ImportReplay performs the entire JSONL import as one atomic transaction.
@@ -48,7 +51,7 @@ func (d *Store) importReplay(ctx context.Context, recs []db.ImportRecord, opts d
 		return err
 	}
 	if !opts.MergeProject {
-		recs = db.ReconcileOwnerCronWorkflowReplay(recs)
+		recs = crondb.ReconcileOwnerCronWorkflowReplay(recs)
 	}
 
 	tx, err := d.BeginTx(ctx, nil)
@@ -106,7 +109,7 @@ func (d *Store) importReplay(ctx context.Context, recs []db.ImportRecord, opts d
 				return fmt.Errorf("clear replacement metadata: %w", err)
 			}
 		}
-		if err := db.DeleteAllCronAccessPoliciesTx(ctx, tx); err != nil {
+		if err := crondb.DeleteAllCronAccessPoliciesTx(ctx, tx); err != nil {
 			return err
 		}
 		// Labels describe the restored enrollment inventory, so target-only
@@ -121,7 +124,7 @@ func (d *Store) importReplay(ctx context.Context, recs []db.ImportRecord, opts d
 		// replaces both, so the target's value must not outlive its rows. The
 		// scan position never travels: without it the restored daemon pings
 		// every subscriber once, since a restore can roll an inbox back.
-		for _, key := range []string{db.MetaKeyMCPEventsKeyCheck, db.MetaKeyMCPEventsScanPosition, db.MetaKeyMCPEventsRematch} {
+		for _, key := range []string{db.MetaKeyMCPEventsKeyCheck, db.MetaKeyMCPEventsScanPosition, mcpevent.MetaKeyMCPEventsRematch} {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=?`, key); err != nil {
 				return fmt.Errorf("clear import target %s: %w", key, err)
 			}
@@ -501,12 +504,12 @@ const (
 func importRecord(ctx context.Context, tx *sql.Tx, r db.ImportRecord, opts db.ImportOptions, skippedLinkIDs map[int64]struct{}) (linkSkip, error) {
 	switch rec := r.(type) {
 	case *db.CronJobExport, *db.CronWorkflowExport, *db.CronRunExport:
-		return linkSkipNone, db.ReplayCronRecord(ctx, tx, rec, false)
+		return linkSkipNone, crondb.ReplayCronRecord(ctx, tx, rec, false)
 	case *db.MCPEventSubscriptionExport:
 		if opts.MergeProject {
 			return linkSkipNone, fmt.Errorf("%s records cannot be merged into a project", db.ImportKindMCPEventSubscription)
 		}
-		return linkSkipNone, wrapImportErr(db.ImportKindMCPEventSubscription, db.ReplayMCPEventSubscription(ctx, tx, rec))
+		return linkSkipNone, wrapImportErr(db.ImportKindMCPEventSubscription, mcpevent.ReplayMCPEventSubscription(ctx, tx, rec))
 	case *db.MetaKV:
 		return linkSkipNone, importMeta(ctx, tx, rec, opts)
 	case *db.EmbeddingArtifactExport:
@@ -519,7 +522,7 @@ func importRecord(ctx context.Context, tx *sql.Tx, r db.ImportRecord, opts db.Im
 		_, err := tx.ExecContext(ctx, `INSERT INTO federation_root_keys(project_uid,authority_uid,key_id,public_key,active) VALUES(?,?,?, ?,?)`, rec.ProjectUID, rec.AuthorityUID, rec.KeyID, base64.StdEncoding.EncodeToString(rec.PublicKey), active)
 		return linkSkipNone, err
 	case *db.AttributionReceipt:
-		return linkSkipNone, persistReceiptTx(db.WithRelayStateCapture(ctx), tx, *rec, nil, false)
+		return linkSkipNone, persistReceiptTx(feddb.WithRelayStateCapture(ctx), tx, *rec, nil, false)
 	case *db.EntityProvenance:
 		_, err := tx.ExecContext(ctx, `INSERT INTO federation_entity_provenance(project_uid,kind,entity_uid,event_uid) VALUES(?,?,?,?)`, rec.ProjectUID, rec.Kind, rec.EntityUID, rec.EventUID)
 		return linkSkipNone, err
@@ -530,7 +533,7 @@ func importRecord(ctx context.Context, tx *sql.Tx, r db.ImportRecord, opts db.Im
 		_, err := tx.ExecContext(ctx, `INSERT INTO team_memberships(team_uid,actor) VALUES(?,?)`, rec.TeamUID, rec.Actor)
 		return linkSkipNone, err
 	case *db.ProjectCronAccessPolicy:
-		return linkSkipNone, db.ImportCronAccessPolicyTx(ctx, tx, *rec)
+		return linkSkipNone, crondb.ImportCronAccessPolicyTx(ctx, tx, *rec)
 	case *db.ProjectAccessPolicy:
 		if _, err := tx.ExecContext(ctx, `INSERT INTO project_access_policies(project_uid,visibility,revision) VALUES(?,?,?)`, rec.ProjectUID, rec.Visibility, rec.Revision); err != nil {
 			return linkSkipNone, err

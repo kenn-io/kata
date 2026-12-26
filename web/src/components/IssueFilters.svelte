@@ -8,6 +8,7 @@
     autoReposition,
     dismissable,
     floatingPopoverStyle,
+    isComposingKey,
     overlayScrollbars,
     type TypeaheadOption,
   } from '@kenn-io/kit-ui'
@@ -165,7 +166,7 @@
         ariaLabel="Search tasks"
         oninput={(query) => emit('query', { query })}
         onkeydown={(event) => {
-          if (event.key === 'Enter' && !event.isComposing) onSubmitSearch?.(draft.query.trim())
+          if (event.key === 'Enter' && !isComposingKey(event)) onSubmitSearch?.(draft.query.trim())
         }}
       />
     </div>

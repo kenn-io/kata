@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 )
 
 // Both one-run and catch-up pages must seek history during admission and replay.
@@ -66,7 +67,7 @@ func TestCronPullRunHistoryPageBudget(t *testing.T) {
 					require.NoError(t, conn.Close())
 				}
 				for i := range size {
-					result, err := (db.CronSQL{Query: d}).Run(ctx, p.ID, fmt.Sprintf("01M6%022d", i+1))
+					result, err := (crondb.CronSQL{Query: d}).Run(ctx, p.ID, fmt.Sprintf("01M6%022d", i+1))
 					require.NoError(t, err)
 					require.Equal(t, "complete", result.Summary.Message)
 				}

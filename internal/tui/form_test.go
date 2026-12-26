@@ -230,6 +230,59 @@ func TestDetail_FormKeys_NoIssue_NoOp(t *testing.T) {
 	}
 }
 
+func TestDetail_EditBodyIgnoredWhileBodyOmitted(t *testing.T) {
+	t.Run("blocks edit while omitted and clears notice when detail arrives", func(t *testing.T) {
+		m := formFixture()
+		m.view = viewDetail
+		m.detail.gen = 1
+		m.detail.issue = &tuiclient.Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Title: "fix bug", BodyOmitted: true}
+
+		out, _ := m.Update(runeKey('e'))
+		nm := out.(Model)
+		if nm.input.kind != inputNone {
+			t.Fatalf("e opened body editor while body omitted: %v", nm.input.kind)
+		}
+		if got := stripANSI(nm.detail.status); got != "description not loaded yet" {
+			t.Fatalf("detail.status = %q, want %q", got, "description not loaded yet")
+		}
+
+		out, _ = nm.Update(detailFetchedMsg{
+			gen:   1,
+			issue: &tuiclient.Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Title: "fix bug", Body: "real description"},
+		})
+		nm = out.(Model)
+		if nm.detail.status != "" {
+			t.Fatalf("detail.status = %q, want empty after full detail arrives", stripANSI(nm.detail.status))
+		}
+
+		out, _ = nm.Update(runeKey('e'))
+		nm = out.(Model)
+		if nm.input.kind != inputBodyEditForm {
+			t.Fatalf("e did not open body editor after full issue arrived: %v", nm.input.kind)
+		}
+		if got := nm.input.activeField().value(); got != "real description" {
+			t.Fatalf("body editor value = %q, want %q", got, "real description")
+		}
+	})
+
+	t.Run("preserves unrelated status message", func(t *testing.T) {
+		m := formFixture()
+		m.view = viewDetail
+		m.detail.gen = 1
+		m.detail.issue = &tuiclient.Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Title: "fix bug", BodyOmitted: true}
+		m.detail.status = statusStyle.Render("closed #42aa")
+
+		out, _ := m.Update(detailFetchedMsg{
+			gen:   1,
+			issue: &tuiclient.Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Title: "fix bug", Body: "real description"},
+		})
+		nm := out.(Model)
+		if got := stripANSI(nm.detail.status); got != "closed #42aa" {
+			t.Fatalf("detail.status = %q, want %q preserved", got, "closed #42aa")
+		}
+	})
+}
+
 // TestRouteFormMutation_Success_ClosesFormAndDispatchesToDetail: a
 // successful form-side mutationDoneMsg closes the form (input clears)
 // and re-classifies as origin=detail so the existing detail
@@ -509,6 +562,45 @@ func TestForm_CtrlO_SetsSavingGate(t *testing.T) {
 	}
 	if !nm2.input.saving {
 		t.Fatal("saving flag cleared by duplicate ctrl+o; should still be set")
+	}
+}
+
+func TestForm_IgnoresEditsWhileSaving(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		open func(Model) Model
+	}{
+		{"comment", Model.openCommentForm},
+		{"description", Model.openBodyEditForm},
+		{"new issue", func(m Model) Model {
+			m.input = focusNewIssueField(newNewIssueForm(), fieldBody)
+			m.input.field(fieldTitle).setValue("Issue title")
+			return m
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := tc.open(formFixture())
+			m.input.activeField().setValue("draft")
+			m, cmd := stepModel(m, ctrlKey('o'))
+			if cmd == nil || !m.input.saving {
+				t.Fatal("expected save to start")
+			}
+			if rows := inputHelpRows(m.input, daemonSearchHint{}); len(rows) != 0 {
+				t.Errorf("unexpected hints while saving: %v", rows)
+			}
+			if _, cmd := stepModel(m, ctrlKey('e')); cmd != nil {
+				t.Error("ctrl+e requested editor while saving")
+			}
+			for _, msg := range []tea.Msg{
+				runeKey('x'),
+				tea.PasteMsg{Content: "more text"},
+			} {
+				m, _ = stepModel(m, msg)
+				if got := m.input.activeField().value(); got != "draft" {
+					t.Errorf("after %T while saving, got %q, want unchanged draft", msg, got)
+				}
+			}
+		})
 	}
 }
 
@@ -869,4 +961,62 @@ func TestCommitNewIssueForm_StackedViewDetail_UsesDetailScopePID(t *testing.T) {
 	if !strings.Contains(*gotPath, "/api/v1/projects/42/issues") {
 		t.Fatalf("URL path = %q, want /api/v1/projects/42/issues", *gotPath)
 	}
+}
+
+// TestForm_LongTextIsNeverSavedShortened: the textarea drops every line past
+// its limit without an error, so the form has to notice for it.
+func TestForm_LongTextIsNeverSavedShortened(t *testing.T) {
+	full := strings.Repeat("a\n", 9_999) + "end" // the most lines the textarea holds
+	long := "a\n" + full
+	save := func(t *testing.T, m Model) []string {
+		t.Helper()
+		api := &undoTestAPI{}
+		m.api = api
+		m, cmd := updateModel(m, tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
+		require.NotNil(t, cmd)
+		require.NotContains(t, renderFormStatus(m.input), longTextMessage)
+		cmd()
+		return api.writes
+	}
+	open := func(body string) Model {
+		m := formFixture()
+		m.detail.issue.Body = body
+		return m.openBodyEditForm()
+	}
+	typeX := tea.KeyPressMsg{Code: 'x', Text: "x"}
+
+	t.Run("text that fits is edited in place", func(t *testing.T) {
+		m, _ := updateModel(open(full), typeX)
+		require.Equal(t, []string{"body " + full + "x"}, save(t, m))
+	})
+	t.Run("opened", func(t *testing.T) {
+		m, _ := updateModel(open(long), typeX)
+		m, _ = updateModel(m, tea.PasteMsg{Content: "x"})
+		require.Contains(t, renderFormStatus(m.input), longTextMessage)
+		require.Equal(t, []string{"body " + long}, save(t, m))
+
+		// A bare CR starts a new line in the textarea too.
+		carriageReturns := strings.ReplaceAll(long, "\n", "\r")
+		require.Equal(t, []string{"body " + carriageReturns}, save(t, open(carriageReturns)))
+	})
+	t.Run("returned from the external editor", func(t *testing.T) {
+		m := open("short")
+		m, _ = updateModel(m, editorReturnedMsg{formGen: m.input.formGen, content: long})
+		require.Contains(t, renderFormStatus(m.input), longTextMessage)
+		require.Equal(t, []string{"body " + long}, save(t, m))
+
+		m, _ = updateModel(m, editorReturnedMsg{formGen: m.input.formGen, content: "short"})
+		m, _ = updateModel(m, typeX)
+		require.Empty(t, renderFormStatus(m.input))
+		require.Equal(t, []string{"body shortx"}, save(t, m))
+	})
+	t.Run("pasted", func(t *testing.T) {
+		m, _ := updateModel(open("draft"), tea.PasteMsg{Content: strings.ReplaceAll(long, "\n", "\r\n")})
+		require.Contains(t, renderFormStatus(m.input), longPasteMessage)
+		require.Equal(t, []string{"body draft"}, save(t, m))
+
+		m, _ = updateModel(m, tea.PasteMsg{Content: "\n" + strings.TrimPrefix(full, "a\n")})
+		require.Empty(t, renderFormStatus(m.input))
+		require.Equal(t, []string{"body draft\n" + strings.TrimPrefix(full, "a\n")}, save(t, m))
+	})
 }

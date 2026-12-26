@@ -1681,14 +1681,17 @@ func federationProjectStatus(
 			credentialMetadata = config.FederationCredentialMetadataFromStore(ctx, credentialStore, project.UID)
 		}
 	}
-	// The credential's allow_insecure is only meaningful for the hub it was
-	// recorded for: a stale credential from an older enrollment (e.g. a
+	// The credential's allow_insecure and hub_catalog are only meaningful for the
+	// hub it was recorded for: a stale credential from an older enrollment (e.g. a
 	// tokenless rejoin that skipped the credential rewrite) must not authorize
 	// plaintext bearer transport to the binding's CURRENT hub. Same URL
 	// normalization as the leave client's catalog matching.
-	credentialAllowInsecure := credentialMetadata.AllowInsecure &&
-		credentialMetadata.HubProjectID == binding.HubProjectID &&
+	credentialMatchesHub := credentialMetadata.HubProjectID == binding.HubProjectID &&
 		strings.TrimRight(credentialMetadata.HubURL, "/") == strings.TrimRight(binding.HubURL, "/")
+	var hubCatalog string
+	if credentialMatchesHub && httpd.ProjectOwnerAuthority(ctx) {
+		hubCatalog = credentialMetadata.HubCatalog
+	}
 	var lastError *string
 	var lastHubErrors []api.ErrorBody
 	if syncStatus.LastError != nil {
@@ -1718,13 +1721,14 @@ func federationProjectStatus(
 		PushEnabled:   binding.PushEnabled,
 		BoundActor:    binding.Actor,
 		HubURL:        binding.HubURL,
+		HubCatalog:    hubCatalog,
 		HubProjectID:  binding.HubProjectID,
 		HubProjectUID: binding.HubProjectUID,
 		Capabilities:  credentialMetadata.Capabilities,
 		// Opt-ins union: the binding is the durable record (it survives a
 		// credential loss during leave recovery); the same-hub credential copy
 		// keeps bindings recorded before allow_insecure was persisted working.
-		AllowInsecure:               binding.AllowInsecure || credentialAllowInsecure,
+		AllowInsecure:               binding.AllowInsecure || (credentialMatchesHub && credentialMetadata.AllowInsecure),
 		CredentialStatus:            credentialMetadata.Status,
 		ProviderStatus:              credentialMetadata.ProviderStatus,
 		CredentialExpiresAt:         credentialMetadata.ExpiresAt,

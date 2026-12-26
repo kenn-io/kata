@@ -123,7 +123,7 @@ func RelayBatchRequiredFeatures(batch RelayBatch) (string, error) {
 // source records, including a retained checkpoint prepared before this request.
 func RelayResetRequiredFeatures(snapshot RootResetSnapshot) (string, error) {
 	var required string
-	err := eachResetSourceEvent(snapshot, func(event RemoteEvent) error {
+	err := EachResetSourceEvent(snapshot, func(event RemoteEvent) error {
 		features, err := relayPayloadFeatures(event.Type, string(event.Payload))
 		required = MergeEventFeatures(required, features)
 		return err
@@ -134,9 +134,9 @@ func RelayResetRequiredFeatures(snapshot RootResetSnapshot) (string, error) {
 	return required, nil
 }
 
-// eachResetSourceEvent visits every source record a reset snapshot carries,
+// EachResetSourceEvent visits every source record a reset snapshot carries,
 // both original history and current-state records.
-func eachResetSourceEvent(snapshot RootResetSnapshot, visit func(RemoteEvent) error) error {
+func EachResetSourceEvent(snapshot RootResetSnapshot, visit func(RemoteEvent) error) error {
 	for _, section := range [][]byte{snapshot.Events, snapshot.Entities} {
 		if len(section) == 0 || string(section) == "null" {
 			continue

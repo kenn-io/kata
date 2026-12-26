@@ -5,6 +5,7 @@ import (
 	"database/sql"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kit/search/sqlquery"
 )
 
@@ -42,7 +43,7 @@ func (s *Store) ReadFederation(ctx context.Context, in db.FederationReadParams) 
 			})
 		}
 		readEvents := func(afterID int64, limit int) ([]db.Event, error) {
-			return db.ReadFederationMoveHistory(ctx, tx, afterID, limit, readPage)
+			return feddb.ReadFederationMoveHistory(ctx, tx, afterID, limit, readPage)
 		}
 		out, err = db.ReadFederationTransaction(ctx, tx, in, project, binding, refresh, readEvents, true)
 		return err

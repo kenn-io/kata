@@ -7,10 +7,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 type summaryResetProbe struct {
-	db.RelayResetBackend
+	feddb.RelayResetBackend
 	grants, projects, gates, pins int
 }
 
@@ -32,7 +33,7 @@ func (b *summaryResetProbe) RootPin(context.Context, string, string) (db.RootKey
 }
 func TestSummaryResetChecksFeaturesInSharedProtocol(t *testing.T) {
 	b := &summaryResetProbe{}
-	p := db.RelayResetProtocol{Backend: b}
+	p := feddb.RelayResetProtocol{Backend: b}
 	_, err := p.CreateReset(t.Context(), "fixture-binding", db.RootAttributionSigner{})
 	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
 	require.Equal(t, 1, b.grants)

@@ -47,7 +47,7 @@ func TestValidateCronRunSkippedShape(t *testing.T) {
 	valid := func() CronRun {
 		return CronRun{UID: newUID(t), ProjectID: 1, JobUID: &job, DefinitionEventUID: &definition, Actor: "worker", Status: "skipped", Summary: cron.Summary{Version: 1}, EndedAt: &ended}
 	}
-	require.NoError(t, validateCronRun(valid()))
+	require.NoError(t, ValidateCronRun(valid()))
 	for name, mutate := range map[string]func(*CronRun){
 		"issue uid":     func(r *CronRun) { r.IssueUID = &issue },
 		"started at":    func(r *CronRun) { r.StartedAt = &started },
@@ -56,26 +56,9 @@ func TestValidateCronRunSkippedShape(t *testing.T) {
 	} {
 		run := valid()
 		mutate(&run)
-		require.ErrorIs(t, validateCronRun(run), cron.ErrInvalid, name)
+		require.ErrorIs(t, ValidateCronRun(run), cron.ErrInvalid, name)
 	}
 	other := valid()
 	other.Status, other.EndedAt, other.StartedAt, other.IssueUID = "succeeded", nil, &started, &issue
-	require.NoError(t, validateCronRun(other), "the skipped shape applies only to skipped runs")
-}
-
-func TestCronRunStatusFinal(t *testing.T) {
-	for _, tc := range []struct {
-		from, to string
-		final    bool
-	}{
-		{"skipped", "skipped", false},
-		{"running", "skipped", true},
-		{"skipped", "succeeded", true},
-		{"running", "succeeded", false},
-	} {
-		require.Equal(t, tc.final, cronRunStatusFinal(tc.from, tc.to), tc.from+" to "+tc.to)
-	}
-	value := CronRun{Status: "skipped"}
-	_, err := continueCronRun(&value, CronRun{Status: "running", Revision: 1}, ObserveCronRun{ExpectedRevision: 1}, "", "")
-	require.ErrorIs(t, err, ErrCronConflict)
+	require.NoError(t, ValidateCronRun(other), "the skipped shape applies only to skipped runs")
 }

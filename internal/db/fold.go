@@ -27,7 +27,7 @@ func FoldEvents(events []FoldEvent) FoldProjection {
 	}
 	ordered := append([]FoldEvent(nil), events...)
 	sort.SliceStable(ordered, func(i, j int) bool {
-		return compareClock(clockOf(ordered[i]), clockOf(ordered[j])) < 0
+		return CompareClock(ClockOf(ordered[i]), ClockOf(ordered[j])) < 0
 	})
 	// A destination cursor can start after creation. Seed its first available
 	// move snapshot before replaying deltas, including deltas preceding the move.
@@ -58,19 +58,20 @@ func FoldEvents(events []FoldEvent) FoldProjection {
 		}
 	}
 	for _, e := range ordered {
-		p.apply(e)
+		p.Apply(e)
 	}
 	p.restoreImportedCloses(ordered)
 	p.parentsByChild = nil
 	return p
 }
 
-func (p *FoldProjection) apply(e FoldEvent) {
+// Apply folds one event into the projection.
+func (p *FoldProjection) Apply(e FoldEvent) {
 	if e.Type == "cron.run.observed" || e.Type == "cron.run.snapshot" {
 		p.applyCronRun(e)
 		return
 	}
-	if isCronDefinitionEvent(e.Type) {
+	if IsCronDefinitionEvent(e.Type) {
 		p.applyCronDefinition(e)
 		return
 	}
@@ -194,7 +195,7 @@ func (p *FoldProjection) applyIssueCreated(e FoldEvent) {
 		p.IssueMetadata[uid] = canonicalJSON(in.Metadata)
 	}
 	for _, label := range in.Labels {
-		p.Labels[FoldLabelKey{IssueUID: uid, Label: label}] = FoldElementState{Present: true, Clock: clockOf(e)}
+		p.Labels[FoldLabelKey{IssueUID: uid, Label: label}] = FoldElementState{Present: true, Clock: ClockOf(e)}
 	}
 	for _, link := range in.Links {
 		if link.ToIssueUID == "" {
@@ -208,10 +209,10 @@ func (p *FoldProjection) applyIssueCreated(e FoldEvent) {
 		if author == "" {
 			author = e.Actor
 		}
-		p.setLink(from, to, link.Type, true, clockOf(e), author, link.CreatedAt)
+		p.setLink(from, to, link.Type, true, ClockOf(e), author, link.CreatedAt)
 	}
 	for _, comment := range in.Comments {
-		p.setComment(comment.CommentUID, uid, comment.Author, comment.Teammate, snapshotDisplay(comment.AttributedTeammate, comment.Teammate), comment.Body, comment.CreatedAt, comment.ReplyToUID, comment.ReplyKind, comment.EditedAt, clockOf(e))
+		p.setComment(comment.CommentUID, uid, comment.Author, comment.Teammate, snapshotDisplay(comment.AttributedTeammate, comment.Teammate), comment.Body, comment.CreatedAt, comment.ReplyToUID, comment.ReplyKind, comment.EditedAt, ClockOf(e))
 	}
 }
 
@@ -290,7 +291,7 @@ func (p *FoldProjection) applyIssueRestated(e FoldEvent) {
 	advanceIssueUpdatedAt(&issue, in.UpdatedAt)
 	p.Issues[uid] = issue
 
-	clock := clockOf(e)
+	clock := ClockOf(e)
 	for key := range p.Labels {
 		if key.IssueUID == uid {
 			p.Labels[key] = FoldElementState{Present: false, Clock: clock}
@@ -324,12 +325,12 @@ func (p *FoldProjection) applyIssueRestated(e FoldEvent) {
 func replaceOrdinaryMetadata(current, replacement jsontext.Value) jsontext.Value {
 	out := map[string]jsontext.Value{}
 	for key, value := range parseRawObject(replacement) {
-		if !recurringMetadataKey(key) {
+		if !RecurringMetadataKey(key) {
 			out[key] = canonicalJSON(value)
 		}
 	}
 	for key, value := range parseRawObject(current) {
-		if recurringMetadataKey(key) {
+		if RecurringMetadataKey(key) {
 			out[key] = value
 		}
 	}
@@ -513,7 +514,7 @@ func setFoldStatus(issue *FoldIssue, state string, event FoldEvent, explicit boo
 		issue.StatusIntentUID = ""
 	}
 	issue.Status = state
-	issue.StatusClock = clockOf(event)
+	issue.StatusClock = ClockOf(event)
 }
 
 func (p *FoldProjection) applyRestored(e FoldEvent, payload map[string]jsontext.Value) {
@@ -543,7 +544,7 @@ func (p *FoldProjection) applyComment(e FoldEvent, payload map[string]jsontext.V
 	if createdAt == "" {
 		createdAt = e.CreatedAt
 	}
-	p.setComment(commentUID, uid, author, teammate, DisplayContribution(e.Type, e.Payload), body, createdAt, replyTo, replyKind, editedAt, clockOf(e))
+	p.setComment(commentUID, uid, author, teammate, DisplayContribution(e.Type, e.Payload), body, createdAt, replyTo, replyKind, editedAt, ClockOf(e))
 	p.touchIssue(uid, createdAt)
 }
 
@@ -561,7 +562,7 @@ func (p *FoldProjection) applyCommentEdited(e FoldEvent, payload map[string]json
 	if v, ok := stringValue(payload["edited_at"]); ok && v != "" {
 		editedAt = v
 	}
-	p.editCommentBody(commentUID, uid, body, editedAt, clockOf(e))
+	p.editCommentBody(commentUID, uid, body, editedAt, ClockOf(e))
 	p.touchIssue(uid, editedAt)
 }
 
@@ -614,7 +615,7 @@ func (p *FoldProjection) applyLabel(e FoldEvent, payload map[string]jsontext.Val
 	if !ok || uid == "" {
 		return
 	}
-	p.Labels[FoldLabelKey{IssueUID: uid, Label: label}] = FoldElementState{Present: present, Clock: clockOf(e)}
+	p.Labels[FoldLabelKey{IssueUID: uid, Label: label}] = FoldElementState{Present: present, Clock: ClockOf(e)}
 	p.touchIssue(uid, issueUpdatedAt(e, payload))
 }
 
@@ -635,7 +636,7 @@ func (p *FoldProjection) applyLinkEvent(e FoldEvent, payload map[string]jsontext
 			from, to = linkFrom, linkTo
 		}
 	}
-	p.setLink(from, to, typ, present, clockOf(e), e.Actor, "")
+	p.setLink(from, to, typ, present, ClockOf(e), e.Actor, "")
 	p.touchIssue(e.IssueUID, issueUpdatedAt(e, payload))
 }
 
@@ -645,25 +646,25 @@ func (p *FoldProjection) applyLinksChanged(e FoldEvent, payload map[string]jsont
 		return
 	}
 	defer p.touchIssue(base, issueUpdatedAt(e, payload))
-	p.applyUIDList(base, payload["parent_set_uid"], "parent", true, false, clockOf(e), e.Actor)
-	p.applyUIDList(base, payload["parent_removed_uid"], "parent", false, false, clockOf(e), e.Actor)
+	p.applyUIDList(base, payload["parent_set_uid"], "parent", true, false, ClockOf(e), e.Actor)
+	p.applyUIDList(base, payload["parent_removed_uid"], "parent", false, false, ClockOf(e), e.Actor)
 	for _, uid := range stringSlice(payload["blocks_added_uids"]) {
-		p.setLink(base, uid, "blocks", true, clockOf(e), e.Actor, "")
+		p.setLink(base, uid, "blocks", true, ClockOf(e), e.Actor, "")
 	}
 	for _, uid := range stringSlice(payload["blocks_removed_uids"]) {
-		p.setLink(base, uid, "blocks", false, clockOf(e), e.Actor, "")
+		p.setLink(base, uid, "blocks", false, ClockOf(e), e.Actor, "")
 	}
 	for _, uid := range stringSlice(payload["blocked_by_added_uids"]) {
-		p.setLink(uid, base, "blocks", true, clockOf(e), e.Actor, "")
+		p.setLink(uid, base, "blocks", true, ClockOf(e), e.Actor, "")
 	}
 	for _, uid := range stringSlice(payload["blocked_by_removed_uids"]) {
-		p.setLink(uid, base, "blocks", false, clockOf(e), e.Actor, "")
+		p.setLink(uid, base, "blocks", false, ClockOf(e), e.Actor, "")
 	}
 	for _, uid := range stringSlice(payload["related_added_uids"]) {
-		p.setLink(base, uid, "related", true, clockOf(e), e.Actor, "")
+		p.setLink(base, uid, "related", true, ClockOf(e), e.Actor, "")
 	}
 	for _, uid := range stringSlice(payload["related_removed_uids"]) {
-		p.setLink(base, uid, "related", false, clockOf(e), e.Actor, "")
+		p.setLink(base, uid, "related", false, ClockOf(e), e.Actor, "")
 	}
 }
 
@@ -726,7 +727,7 @@ func (p *FoldProjection) applyAuthorRewritten(e FoldEvent, payload map[string]js
 		}
 		if comment.Author == from {
 			comment.Author = to
-			comment.Clock = clockOf(e)
+			comment.Clock = ClockOf(e)
 			p.Comments[uid] = comment
 		}
 	}
@@ -739,7 +740,7 @@ func (p *FoldProjection) applyAuthorRewritten(e FoldEvent, payload map[string]js
 		}
 		if state.Author == from {
 			state.Author = to
-			state.Clock = clockOf(e)
+			state.Clock = ClockOf(e)
 			p.Links[key] = state
 		}
 	}
@@ -785,7 +786,7 @@ func (p *FoldProjection) clearOlderParents(childUID, keepParentUID string, clock
 	for parentUID := range p.parentsByChild[childUID] {
 		key := FoldLinkKey{FromUID: childUID, ToUID: parentUID, Type: "parent"}
 		state := p.Links[key]
-		if parentUID == keepParentUID || compareClock(state.Clock, clock) > 0 {
+		if parentUID == keepParentUID || CompareClock(state.Clock, clock) > 0 {
 			continue
 		}
 		p.Links[key] = FoldElementState{Present: false, Clock: clock, Author: state.Author}
@@ -959,7 +960,7 @@ func checklistItems(raw jsontext.Value) ([]string, map[string]jsontext.Value, bo
 }
 
 func mergeChecklist(current, from, to jsontext.Value) jsontext.Value {
-	if jsonRawEqual(current, from) || (len(current) == 0 && string(from) == "null") {
+	if JSONRawEqual(current, from) || (len(current) == 0 && string(from) == "null") {
 		return to
 	}
 	order, live, ok := checklistItems(current)
@@ -1061,7 +1062,7 @@ func mergeMetadataObject(
 	for key, fromVal := range from {
 		seen[key] = struct{}{}
 		toVal, ok := to[key]
-		if ok && jsonRawEqual(fromVal, toVal) {
+		if ok && JSONRawEqual(fromVal, toVal) {
 			continue
 		}
 		if !ok {
@@ -1118,7 +1119,9 @@ func mustMarshalRawObject(obj map[string]jsontext.Value) jsontext.Value {
 	return out
 }
 
-func jsonRawEqual(a, b jsontext.Value) bool {
+// JSONRawEqual compares two values in canonical form. Numbers keep their exact
+// text.
+func JSONRawEqual(a, b jsontext.Value) bool {
 	ca, errA := canonicalJSONPreserveNumbers(a)
 	cb, errB := canonicalJSONPreserveNumbers(b)
 	if errA != nil || errB != nil {
@@ -1138,7 +1141,8 @@ func canonicalJSON(raw jsontext.Value) jsontext.Value {
 	return out
 }
 
-func clockOf(e FoldEvent) FoldClock {
+// ClockOf returns the clock of an event.
+func ClockOf(e FoldEvent) FoldClock {
 	return FoldClock{
 		HLCPhysicalMS:     e.HLCPhysicalMS,
 		HLCCounter:        e.HLCCounter,
@@ -1147,7 +1151,8 @@ func clockOf(e FoldEvent) FoldClock {
 	}
 }
 
-func compareClock(a, b FoldClock) int {
+// CompareClock orders two clocks by time, then by origin, then by event.
+func CompareClock(a, b FoldClock) int {
 	return cmp.Or(
 		CompareEventHLC(EventHLCTimestamp{a.HLCPhysicalMS, a.HLCCounter}, EventHLCTimestamp{b.HLCPhysicalMS, b.HLCCounter}),
 		cmp.Compare(a.OriginInstanceUID, b.OriginInstanceUID),

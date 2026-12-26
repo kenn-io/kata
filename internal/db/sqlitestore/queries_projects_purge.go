@@ -7,6 +7,8 @@ import (
 	"fmt"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/feddb"
 	katauid "go.kenn.io/kata/internal/uid"
 )
 
@@ -60,7 +62,7 @@ func (d *Store) purgeProject(ctx context.Context, p db.PurgeProjectParams) (db.P
 	if role != "" && !retireHub {
 		return db.ProjectPurgeLog{}, &db.ProjectFederatedError{Role: db.FederationRole(role)}
 	}
-	if err := db.CheckFederationProjectIdentityRetirement(ctx, conn, project); err != nil {
+	if err := feddb.CheckFederationProjectIdentityRetirement(ctx, conn, project); err != nil {
 		return db.ProjectPurgeLog{}, err
 	}
 	if err := rejectActiveExternalRootProjectPurge(ctx, conn, project.ID); err != nil {
@@ -74,7 +76,7 @@ func (d *Store) purgeProject(ctx context.Context, p db.PurgeProjectParams) (db.P
 			return db.ProjectPurgeLog{}, fmt.Errorf("retire hub federation binding: %w", err)
 		}
 	}
-	if err := db.ClearFederationRetainedProject(ctx, conn, project.UID); err != nil {
+	if err := feddb.ClearFederationRetainedProject(ctx, conn, project.UID); err != nil {
 		return db.ProjectPurgeLog{}, err
 	}
 	plID, err := purgeProjectCascade(ctx, conn, project, p.Actor, p.Reason, d.instanceUID)
@@ -151,7 +153,7 @@ func countProjectPurge(ctx context.Context, c connExec, projectID int64) (projec
 // recurrences / issue_sync_bindings / issue_sync_status / import_mappings are not
 // listed here: they ON DELETE CASCADE off the final `DELETE FROM projects`.
 func deleteProjectScoped(ctx context.Context, c connExec, projectID int64) error {
-	if err := db.DeleteCronProject(ctx, c, projectID); err != nil {
+	if err := crondb.DeleteCronProject(ctx, c, projectID); err != nil {
 		return err
 	}
 	var projectUID string
@@ -234,9 +236,9 @@ func insertProjectIssuePurgeLogs(ctx context.Context, c projectPurgeQueryer, pro
        (SELECT COUNT(*) FROM comments c WHERE c.issue_id = i.id),
        (SELECT COUNT(*) FROM links l WHERE l.from_issue_id = i.id OR l.to_issue_id = i.id),
        (SELECT COUNT(*) FROM issue_labels l WHERE l.issue_id = i.id),
-       (SELECT COUNT(*) FROM events e WHERE e.project_id = i.project_id AND (e.issue_id = i.id OR e.related_issue_id = i.id)),
-       (SELECT MIN(e.id) FROM events e WHERE e.project_id = i.project_id AND (e.issue_id = i.id OR e.related_issue_id = i.id)),
-       (SELECT MAX(e.id) FROM events e WHERE e.project_id = i.project_id AND (e.issue_id = i.id OR e.related_issue_id = i.id))
+       (SELECT COUNT(*) FROM events e WHERE +e.project_id = i.project_id AND (e.issue_id = i.id OR e.related_issue_id = i.id)),
+       (SELECT MIN(e.id) FROM events e WHERE +e.project_id = i.project_id AND (e.issue_id = i.id OR e.related_issue_id = i.id)),
+       (SELECT MAX(e.id) FROM events e WHERE +e.project_id = i.project_id AND (e.issue_id = i.id OR e.related_issue_id = i.id))
   FROM issues i WHERE i.project_id = ? ORDER BY i.id`, project.ID)
 	if err != nil {
 		return fmt.Errorf("read project issue purge snapshots: %w", err)

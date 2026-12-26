@@ -12,9 +12,9 @@ import (
 // CronWorkflowArgvEventFeature identifies support for literal argv workflow steps.
 const CronWorkflowArgvEventFeature = "cron_workflow_argv_v1"
 
-// workflowDefinitionEvent derives membership from the declared event registry.
-func workflowDefinitionEvent(kind string) bool {
-	return isCronDefinitionEvent(kind) && strings.HasPrefix(kind, "cron.workflow.")
+// WorkflowDefinitionEvent derives membership from the declared event registry.
+func WorkflowDefinitionEvent(kind string) bool {
+	return IsCronDefinitionEvent(kind) && strings.HasPrefix(kind, "cron.workflow.")
 }
 
 // Classify raw envelopes independently of typed decoding: an unsupported kind
@@ -27,7 +27,7 @@ func payloadHasArgvWorkflow(kind, payload string) (argv bool, err error) {
 			err = fmt.Errorf("%w: invalid workflow event payload: %v", ErrFederationIngestValidation, err)
 		}
 	}()
-	if !workflowDefinitionEvent(kind) || payload == "" {
+	if !WorkflowDefinitionEvent(kind) || payload == "" {
 		return false, nil
 	}
 	var envelope struct {

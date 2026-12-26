@@ -354,5 +354,5 @@ func optsForKind(kind clientOptsKind) client.Opts {
 	if kind == clientOptsSSE {
 		return client.Opts{ResponseHeaderTimeout: client.SSEHandshakeTimeout}
 	}
-	return client.Opts{Timeout: tuiclient.DefaultHTTPTimeout}
+	return client.Opts{Timeout: tuiclient.HTTPTimeout()}
 }

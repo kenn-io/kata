@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // Scoped preparation uses an optimistic transaction. Full-history pulls fold
@@ -117,7 +119,7 @@ func foldFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID in
 		}
 		fresh = append(fresh, event)
 		accepted = append(accepted, event.UID)
-		linksAffected = linksAffected || db.FederationEventAffectsLinks(ev.Type)
+		linksAffected = linksAffected || feddb.FederationEventAffectsLinks(ev.Type)
 		cronOnly = cronOnly && db.EventRequiredFeatures(ev.Type) == db.CronEventFeature
 		if !alreadyStored && event.IssueUID != "" {
 			if _, ok := seenHistory[event.IssueUID]; !ok {
@@ -181,7 +183,7 @@ func foldFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID in
 	if !alreadyStored {
 		events = append(events, fresh...)
 		if len(issueScope) > 0 {
-			events = db.FederationMoveBaselineEvents(events)
+			events = feddb.FederationMoveBaselineEvents(events)
 		}
 	}
 	hasMove := slices.ContainsFunc(events, func(event db.FoldEvent) bool {
@@ -212,7 +214,7 @@ func foldFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID in
 		return federationMaterialization{fullReplay: true}, nil
 	}
 	if len(issueScope) > 0 && (hasMove || rehome) {
-		cronAffected := db.CronMaterializationNeeded(events, accepted)
+		cronAffected := feddb.CronMaterializationNeeded(events, accepted)
 		if hasFreshMove || rehome {
 			return federationMaterialization{
 				scopedMoves:         true,
@@ -253,7 +255,7 @@ func foldFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID in
 		// page must not reconcile unrelated project metadata.
 		m.projection.ProjectMetadata = nil
 	}
-	m.cronAffected = db.CronMaterializationNeeded(events, accepted)
+	m.cronAffected = feddb.CronMaterializationNeeded(events, accepted)
 	// Provider status intent is enqueued by hub ingest, not spoke pulls.
 	if !alreadyStored {
 		m.status, err = prepareFederatedStatusIntentTx(ctx, tx, projectID, events, accepted, m.projection)
@@ -330,7 +332,7 @@ func (m *federationMaterialization) foldLinks(ctx context.Context, tx *sql.Tx, f
 		}
 	} else {
 		for _, id := range m.linkProjects {
-			history, err := federationFoldEventsOfTypes(ctx, tx, id, db.FederationLinkAffectingEventTypes())
+			history, err := federationFoldEventsOfTypes(ctx, tx, id, feddb.FederationLinkAffectingEventTypes())
 			if err != nil {
 				return err
 			}
@@ -356,7 +358,7 @@ func (m *federationMaterialization) foldLinks(ctx context.Context, tx *sql.Tx, f
 	}
 	if !alreadyStored {
 		for _, event := range fresh {
-			if db.FederationEventAffectsLinks(event.Type) {
+			if feddb.FederationEventAffectsLinks(event.Type) {
 				events = append(events, event)
 			}
 		}
@@ -485,7 +487,7 @@ func (m *federationMaterialization) stampFullHistoryLinks(ctx context.Context, t
 		if id == projectID {
 			continue
 		}
-		stamp, err := federationEventStamp(ctx, tx, id, db.FederationLinkAffectingEventTypes(), nil)
+		stamp, err := federationEventStamp(ctx, tx, id, feddb.FederationLinkAffectingEventTypes(), nil)
 		if err != nil {
 			return err
 		}
@@ -535,13 +537,13 @@ func federationEventStamp(ctx context.Context, tx *sql.Tx, projectID int64, even
 	return [32]byte(h.Sum(nil)), nil
 }
 
-func (m *federationMaterialization) apply(ctx context.Context, tx *sql.Tx, projectID int64, validator *db.CronReplayValidator) error {
+func (m *federationMaterialization) apply(ctx context.Context, tx *sql.Tx, projectID int64, validator *crondb.CronReplayValidator) error {
 	return m.applyWithBumped(ctx, tx, projectID, validator, map[int64]struct{}{})
 }
 
-func (m *federationMaterialization) applyWithBumped(ctx context.Context, tx *sql.Tx, projectID int64, validator *db.CronReplayValidator, bumped map[int64]struct{}) error {
+func (m *federationMaterialization) applyWithBumped(ctx context.Context, tx *sql.Tx, projectID int64, validator *crondb.CronReplayValidator, bumped map[int64]struct{}) error {
 	if m.cronAffected {
-		if err := db.MaterializeCronDefinitions(ctx, tx, projectID, m.binding.HubProjectUID, m.projection, validator); err != nil {
+		if err := crondb.MaterializeCronDefinitions(ctx, tx, projectID, m.binding.HubProjectUID, m.projection, validator); err != nil {
 			return err
 		}
 	}

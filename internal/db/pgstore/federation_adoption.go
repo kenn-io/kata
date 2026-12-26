@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/feddb"
 	katauid "go.kenn.io/kata/internal/uid"
 )
 
@@ -69,7 +71,7 @@ func (s *Store) AdoptProjectIntoFederation(
 		if err := rejectFederationSpokeProjectConflicts(ctx, tx, params.ProjectID); err != nil {
 			return err
 		}
-		if project, err = db.PrepareCronControlAdoption(ctx, tx, project); err != nil {
+		if project, err = crondb.PrepareCronControlAdoption(ctx, tx, project); err != nil {
 			return err
 		}
 		if params.EmptyOnly {
@@ -96,11 +98,11 @@ func (s *Store) AdoptProjectIntoFederation(
 			}
 		}
 		if project.UID != params.HubProjectUID {
-			if err := db.CheckFederationProjectIdentityRetirement(ctx, tx, project); err != nil {
+			if err := feddb.CheckFederationProjectIdentityRetirement(ctx, tx, project); err != nil {
 				return err
 			}
 		}
-		cron, err := db.PrepareCronAdoption(ctx, tx, project, params.HubProjectUID, params.EmptyOnly)
+		cron, err := crondb.PrepareCronAdoption(ctx, tx, project, params.HubProjectUID, params.EmptyOnly)
 		if err != nil {
 			return err
 		}
@@ -112,7 +114,7 @@ func (s *Store) AdoptProjectIntoFederation(
 		if err != nil {
 			return err
 		}
-		mappings, err := db.AdoptionMappings(ctx, tx, project.ID, params.HubEventFeatures)
+		mappings, err := feddb.AdoptionMappings(ctx, tx, project.ID, params.HubEventFeatures)
 		if err != nil {
 			return err
 		}
@@ -316,7 +318,7 @@ func replaceProjectUIDTx(ctx context.Context, tx *sql.Tx, projectID int64, proje
 	if err != nil {
 		return err
 	}
-	cronPolicy, err := db.TakeCronAccessPolicyForUIDRewriteTx(ctx, tx, oldUID)
+	cronPolicy, err := crondb.TakeCronAccessPolicyForUIDRewriteTx(ctx, tx, oldUID)
 	if err != nil {
 		return err
 	}
@@ -330,7 +332,7 @@ func replaceProjectUIDTx(ctx context.Context, tx *sql.Tx, projectID int64, proje
 	if err := restoreProjectAccessPolicyAfterUIDRewriteTx(ctx, tx, accessPolicy, projectUID); err != nil {
 		return err
 	}
-	if err := db.RestoreCronAccessPolicyAfterUIDRewriteTx(ctx, tx, cronPolicy, projectUID); err != nil {
+	if err := crondb.RestoreCronAccessPolicyAfterUIDRewriteTx(ctx, tx, cronPolicy, projectUID); err != nil {
 		return err
 	}
 	return restoreArtifactAdoptionTx(ctx, tx, projectUID)

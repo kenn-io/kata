@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/embedding"
@@ -74,7 +75,7 @@ func TestEmbeddingArtifactFinishingAfterDisconnectFence(t *testing.T) {
 				UpstreamInstanceUID: rootUID, AuthorityUID: rootUID,
 				HubPath: []string{rootUID, source.InstanceUID()}, LocalActor: "member", ResetEpoch: 1,
 			}
-			_, err = source.SetRelayBindingConfig(db.WithRelayStateCapture(ctx), project.ID, relayConfig)
+			_, err = source.SetRelayBindingConfig(feddb.WithRelayStateCapture(ctx), project.ID, relayConfig)
 			require.NoError(t, err)
 			for _, stream := range []string{db.RelayStreamEvent, db.RelayStreamArtifact, db.RelayStreamReceipt} {
 				pending, err := source.PendingRelayDeliveries(ctx, relayConfig.BindingUID, stream, 1024)

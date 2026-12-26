@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/shortid"
 	katauid "go.kenn.io/kata/internal/uid"
 )
@@ -71,7 +72,7 @@ func seedFederationBenchmarkHistory(b testing.TB, d *Store, p db.Project, count 
 	require.NoError(b, err)
 	defer func() { _ = tx.Rollback() }()
 	var issueUID string
-	validator := db.NewCronReplayValidator(tx, false)
+	validator := crondb.NewCronReplayValidator(tx, false)
 	for i := range count {
 		typ := "issue.updated"
 		payload := ""

@@ -55,7 +55,7 @@ func IsRetainedCloseEcho(existing Event, remote RemoteEvent) bool {
 	return IsImportedClose(existing.Type, existing.HLCPhysicalMS) && remote.Type == existing.Type &&
 		remote.HLCPhysicalMS/1000 == existing.HLCPhysicalMS && remote.HLCCounter == existing.HLCCounter &&
 		remote.OriginInstanceUID == existing.OriginInstanceUID && remote.Actor == existing.Actor &&
-		stringPointersEqual(existing.IssueUID, remote.IssueUID)
+		StringPointersEqual(existing.IssueUID, remote.IssueUID)
 }
 
 // AdoptionCloseFeatures reports the hub feature needed to preserve existing closes.

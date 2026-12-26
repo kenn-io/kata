@@ -755,17 +755,21 @@ func readUIIssues(
 		statement += ` AND EXISTS (SELECT 1 FROM issue_labels il WHERE il.issue_id = i.id AND il.label IN (` +
 			uiSQLitePlaceholders(len(labels)) + `))`
 		for _, label := range labels {
-			args = append(args, label)
+			args = append(args, strings.ToLower(label))
 		}
 	}
 	if words := db.FoldSearchWords(query.Text); len(words) > 0 {
 		encoded, _ := json.Marshal(words)
-		args = append(args, string(encoded))
+		args = append(args, string(encoded), textmatch.Fold(query.Text))
 		predicate := `NOT EXISTS (
 			SELECT 1 FROM json_each(?) AS word
 			WHERE NOT kata_contains(i.title, word.value)
 				AND NOT kata_contains(i.body, word.value)
 				AND NOT kata_contains(i.short_id, word.value)
+				AND NOT (instr(word.value, '#' || i.short_id) > 0
+					AND kata_contains(p.name || '#' || i.short_id, word.value))
+				AND NOT (instr(?, kata_fold(p.name) || '#' || i.short_id) > 0
+					AND instr(' ' || kata_fold(p.name) || ' ', ' ' || word.value || ' ') > 0)
 				AND NOT EXISTS (
 					SELECT 1 FROM comments c
 					WHERE c.issue_id = i.id AND kata_contains(c.body, word.value)
@@ -1550,13 +1554,29 @@ func readUIReferenceIssues(
 			args = append(args, issueUID)
 		}
 	}
-	if query.Query != "" {
-		needle := textmatch.Fold(query.Query)
-		statement += ` AND (kata_contains(i.title, ?)
-			OR kata_contains(p.name || '#' || i.short_id, ?))`
-		args = append(args, needle, needle)
+	words, phrase := db.FoldSearchWords(query.Query), textmatch.Fold(query.Query)
+	const titleMatch = "kata_contains(i.title, ?)"
+	const idMatch = `kata_contains(p.name || '#' || i.short_id, ?)`
+	// Keep long pasted queries below SQLite's expression depth limit.
+	if len(words) > 32 {
+		encoded, _ := json.Marshal(words)
+		statement += ` AND (NOT EXISTS (
+			SELECT 1 FROM json_each(?) AS word WHERE NOT kata_contains(i.title, word.value)
+		) OR ` + idMatch + `)`
+		args = append(args, string(encoded), phrase)
+	} else if len(words) > 0 {
+		statement += " AND (" + titleMatch + strings.Repeat(" AND "+titleMatch, len(words)-1) + " OR " + idMatch + ")" // #nosec G202 -- only constant SQL and placeholders are concatenated.
+		for _, word := range words {
+			args = append(args, word)
+		}
+		args = append(args, phrase)
 	}
-	statement += ` ORDER BY p.name, i.short_id LIMIT ?`
+	statement += " ORDER BY "
+	if len(words) > 0 && phrase != words[0] {
+		statement += "(" + titleMatch + " OR " + titleMatch + " OR " + idMatch + ") DESC, "
+		args = append(args, phrase, strings.Join(strings.Fields(phrase), " "), phrase)
+	}
+	statement += `p.name, i.short_id LIMIT ?`
 	args = append(args, limit)
 	rows, err := tx.QueryContext(ctx, statement, args...)
 	if err != nil {

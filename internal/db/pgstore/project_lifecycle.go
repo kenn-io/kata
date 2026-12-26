@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/feddb"
 	katauid "go.kenn.io/kata/internal/uid"
 )
 
@@ -289,10 +291,10 @@ func (s *Store) PurgeProject(ctx context.Context, params db.PurgeProjectParams) 
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return mapSQLError(err, nil)
 		}
-		if err := db.CheckFederationProjectIdentityRetirement(ctx, tx, project); err != nil {
+		if err := feddb.CheckFederationProjectIdentityRetirement(ctx, tx, project); err != nil {
 			return err
 		}
-		if err := db.ClearFederationRetainedProject(ctx, tx, project.UID); err != nil {
+		if err := feddb.ClearFederationRetainedProject(ctx, tx, project.UID); err != nil {
 			return err
 		}
 		if err := rejectActiveExternalRootProjectPurge(ctx, tx, project.ID); err != nil {
@@ -506,7 +508,7 @@ func deleteProjectScopedTx(ctx context.Context, tx *sql.Tx, project db.Project) 
 		return err
 	}
 	projectID := project.ID
-	if err := db.DeleteCronProject(ctx, tx, projectID); err != nil {
+	if err := crondb.DeleteCronProject(ctx, tx, projectID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE project_id = $1`, projectID); err != nil {

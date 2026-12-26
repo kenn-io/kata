@@ -35,6 +35,7 @@ type Issue struct {
 	QualifiedID         string        `json:"qualified_id,omitempty"`
 	Title               string        `json:"title"`
 	Body                string        `json:"body"`
+	BodyOmitted         bool          `json:"-"`
 	Status              string        `json:"status"`
 	ClosedReason        *string       `json:"closed_reason,omitempty"`
 	Owner               *string       `json:"owner,omitempty"`

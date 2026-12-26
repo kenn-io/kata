@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	katauid "go.kenn.io/kata/internal/uid"
 )
 
@@ -127,7 +128,7 @@ func (s *Store) ProjectByNameIncludingArchived(ctx context.Context, name string)
 
 // IsFederationRetainedProject reports whether a project is a retained placeholder.
 func (s *Store) IsFederationRetainedProject(ctx context.Context, uid string) (bool, error) {
-	return db.IsFederationRetainedProject(ctx, s, uid)
+	return feddb.IsFederationRetainedProject(ctx, s, uid)
 }
 
 // ProjectByUID returns active or archived projects by stable identity.

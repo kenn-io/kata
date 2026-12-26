@@ -250,8 +250,10 @@ func TestRebindFederationReplicaConvergesEveryDurableState(t *testing.T) {
 		managed          bool
 		wantState        replica.FederationRebindState
 	}{
+		{name: "same endpoint via another alias", credentialTarget: true, bindingTarget: true, wantState: replica.FederationRebindStateUnchanged},
 		{name: "fully old", wantState: replica.FederationRebindStateRebound},
 		{name: "credential first", credentialTarget: true, managed: true, wantState: replica.FederationRebindStateResumed},
+		{name: "unmanaged credential first via another alias", credentialTarget: true, wantState: replica.FederationRebindStateResumed},
 		{name: "binding first", bindingTarget: true, managed: true, wantState: replica.FederationRebindStateResumed},
 		{name: "fully target", credentialTarget: true, bindingTarget: true, managed: true, wantState: replica.FederationRebindStateUnchanged},
 	} {
@@ -266,6 +268,9 @@ func TestRebindFederationReplicaConvergesEveryDurableState(t *testing.T) {
 			store, project, originalBinding := prepareFederationRebind(t, bindingURL)
 			credentials := daemontest.NewReplicaCredentialStore()
 			credential := daemontest.RebindCredential(credentialURL, tc.credentialTarget, tc.managed)
+			if !tc.managed {
+				credential.HubCatalog = "old-hub"
+			}
 			credentials.Put(project.UID, credential)
 			fetchCalls := 0
 
@@ -302,6 +307,9 @@ func TestRebindFederationReplicaConvergesEveryDurableState(t *testing.T) {
 			require.NoError(t, readErr)
 			require.True(t, found)
 			wantCredential := credential
+			if !tc.credentialTarget || !tc.bindingTarget {
+				wantCredential.HubCatalog = "primary-hub"
+			}
 			wantCredential.HubURL = daemontest.RebindTargetURL
 			wantCredential.AllowInsecure = false
 			assert.Equal(t, wantCredential, storedCredential)

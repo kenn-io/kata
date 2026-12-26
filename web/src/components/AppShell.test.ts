@@ -2336,7 +2336,7 @@ describe('AppShell', () => {
       },
     })
 
-    expect(screen.getByRole('alert').textContent).toBe('validation: Action refused')
+    expect(screen.getByRole('alert').textContent).toContain('validation: Action refused')
   })
 
   test('drops held keyboard selection when sidebar navigation begins', async () => {
@@ -2778,7 +2778,7 @@ describe('AppShell', () => {
         },
         snapshot: selected,
         loading: false,
-        ...mutationProps({ canMutate, onMoveBoardIssue: vi.fn(async () => true) }),
+        ...mutationProps({ canMutate, onMarkHandled: vi.fn(async () => true) }),
         onNavigate: vi.fn(),
         onCreateProject: vi.fn(async () => ({ changed: true })),
       },
@@ -3743,9 +3743,10 @@ describe('AppShell', () => {
     empty.collection = []
     const project = { id: 7, uid: 'created-inbox' }
     const onCreateProject = vi.fn(async () => ({ changed: true, project }))
+    const submission = Promise.withResolvers<void>()
     const onCreateIssue = vi
       .fn()
-      .mockRejectedValueOnce(new Error('Task refused'))
+      .mockReturnValueOnce(submission.promise)
       .mockResolvedValueOnce(undefined)
     const view = render(AppShell, {
       props: {
@@ -3768,6 +3769,8 @@ describe('AppShell', () => {
     created.catalog[0]!.stats!.Open = 0
     created.catalog[0]!.project.metadata.role = 'inbox'
     await view.rerender({ snapshot: created, mutationMessage: 'Task refused' })
+    submission.reject(new Error('Task refused'))
+    await waitFor(() => expect(input.disabled).toBe(false))
     expect(screen.getAllByRole('alert')).toHaveLength(1)
     await fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(onCreateIssue).toHaveBeenCalledTimes(2))
@@ -5148,6 +5151,26 @@ describe('AppShell task selection', () => {
     openAt('/one/')
     expect(description()?.value).toBe('Half typed')
     mount.path = '/kata'
+  })
+
+  test('shows a refused board edit once inside the task drawer', async () => {
+    const onDismissMutationMessage = vi.fn()
+    render(AppShell, {
+      props: {
+        route: { ...listRoute, board: true, issueUID: firstUID },
+        snapshot: twoTaskSnapshot(),
+        loading: false,
+        ...mutationProps(),
+        mutationMessage: 'Priority refused',
+        onDismissMutationMessage,
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+    const drawer = screen.getByRole('dialog', { name: 'Issue detail' })
+    expect(drawer.contains(screen.getByText('Priority refused'))).toBe(true)
+    await fireEvent.click(within(drawer).getByRole('button', { name: 'Dismiss' }))
+    expect(onDismissMutationMessage).toHaveBeenCalledTimes(1)
   })
 
   test('keeps a half-typed comment when the open task moves from the board to the list', async () => {

@@ -414,10 +414,13 @@ describe('IssueDetail', () => {
       target: { value: 'Keep this unrelated body draft' },
     })
     await fireEvent.click(screen.getByRole('button', { name: 'Edit title' }))
-    await fireEvent.input(screen.getByLabelText('Edit title'), {
+    const title = screen.getByLabelText('Edit title')
+    await fireEvent.input(title, {
       target: { value: 'Accepted title' },
     })
-    await fireEvent.keyDown(screen.getByLabelText('Edit title'), { key: 'Enter' })
+    await fireEvent.keyDown(title, { key: 'Enter', keyCode: 229 })
+    expect(onEditIssue).not.toHaveBeenCalled()
+    await fireEvent.keyDown(title, { key: 'Enter' })
 
     await view.rerender({ actionsDisabled: true })
 

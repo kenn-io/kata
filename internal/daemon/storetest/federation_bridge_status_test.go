@@ -149,6 +149,7 @@ func TestFederationBridgeActiveStatus(t *testing.T) {
 			var status map[string]any
 			require.NoError(t, json.Unmarshal(raw, &status))
 			require.Equal(t, want, status["state"])
+			require.Equal(t, "present", status["credential_status"])
 			require.Equal(t, "bidirectional", status["direction"])
 			require.Equal(t, "local-member", status["local_account"])
 			require.Equal(t, params.Credential.Actor, status["upstream_account"])
@@ -163,6 +164,14 @@ func TestFederationBridgeActiveStatus(t *testing.T) {
 		read("offline")
 		require.NoError(t, store.RecordFederationSyncPullSuccess(t.Context(), result.Project.ID, at.Add(time.Second)))
 		read("connected")
+		require.NoError(t, credentials.DeleteFederationCredential(t.Context(), result.Project.UID))
+		code, _, raw := request.Request(t, http.MethodGet, "/api/v1/federation/bridges/"+result.Project.Name, "", nil, map[string]string{"Authorization": "Bearer local-owner-test-token"})
+		require.Equal(t, http.StatusOK, code, string(raw))
+		var missing api.FederationBridgeStatusBody
+		require.NoError(t, json.Unmarshal(raw, &missing))
+		require.Equal(t, "missing", missing.CredentialStatus)
+		require.Equal(t, "offline", missing.State)
+		credentials.Put(result.Project.UID, params.Credential)
 		binding, err := store.FederationBindingByProject(t.Context(), result.Project.ID)
 		require.NoError(t, err)
 		binding.Enabled = false

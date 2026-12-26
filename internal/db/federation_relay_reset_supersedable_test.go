@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // TestRelayDownstreamOwesRootWork covers the supersedable cases through its
@@ -12,5 +13,5 @@ import (
 // accepted still blocks when the checkpoint attests other events.
 func TestRelayDeliverySupersedableNeedsTheEventsOwnAttestation(t *testing.T) {
 	rootAccepted := map[string]string{"event-a": "hash-a"}
-	require.False(t, db.RelayDeliverySupersedable(db.RelayStreamEvent, "event-c", "hash-c", false, rootAccepted))
+	require.False(t, feddb.RelayDeliverySupersedable(db.RelayStreamEvent, "event-c", "hash-c", false, rootAccepted))
 }

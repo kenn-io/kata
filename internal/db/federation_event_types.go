@@ -10,64 +10,66 @@ import (
 // federationEventType declares one event type that federation transports:
 // the wire version and feature that introduced it, and whether it is a
 // baseline snapshot. Wire compatibility, push queries and snapshot checks all
-// derive from federationEventTypes, so a new type is declared once.
+// derive from FederationEventTypes, so a new type is declared once.
 type federationEventType struct {
-	name     string
+	Name     string
 	version  int
 	feature  string
 	snapshot bool
 }
 
-var federationEventTypes = []federationEventType{
-	{name: "project.metadata_updated", version: 30},
-	{name: "issue.created", version: 30},
-	{name: "issue.moved", version: 30, feature: IssueMoveEventFeature},
-	{name: "issue.snapshot", version: 30, snapshot: true},
-	{name: "issue.updated", version: 30},
-	{name: RepeatedImportEventType, version: 30, feature: RepeatedAdoptionEventFeature},
-	{name: "issue.closed", version: 30},
-	{name: "issue.close_history", version: 30, snapshot: true, feature: AdoptionClosesEventFeature},
-	{name: "issue.reopened", version: 30},
-	{name: "issue.soft_deleted", version: 30},
-	{name: "issue.restored", version: 30},
-	{name: "issue.commented", version: 30},
-	{name: "issue.comment_edited", version: 30},
-	{name: "issue.assigned", version: 30},
-	{name: "issue.unassigned", version: 30},
-	{name: "issue.assignment_renewed", version: 30},
-	{name: "issue.assignment_expired", version: 30},
-	{name: "issue.priority_set", version: 30},
-	{name: "issue.priority_cleared", version: 30},
-	{name: "issue.labeled", version: 30},
-	{name: "issue.unlabeled", version: 30},
-	{name: "issue.linked", version: 30},
-	{name: "issue.unlinked", version: 30},
-	{name: "issue.links_changed", version: 30},
-	{name: "issue.metadata_updated", version: 30},
-	{name: "issue.external_root_bound", version: 30},
-	{name: "issue.external_root_paused", version: 30},
-	{name: "issue.external_root_resumed", version: 30},
-	{name: "issue.external_root_unbound", version: 30},
-	{name: "issue.external_comment_resolved", version: 30},
-	{name: "issue.external_field_conflicted", version: 30},
-	{name: "issue.external_field_resolved", version: 30},
-	{name: "cron.job.created", version: 31, feature: CronEventFeature},
-	{name: "cron.job.updated", version: 31, feature: CronEventFeature},
-	{name: "cron.job.deleted", version: 31, feature: CronEventFeature},
-	{name: "cron.job.restored", version: 31, feature: CronEventFeature},
-	{name: "cron.job.snapshot", version: 31, feature: CronEventFeature, snapshot: true},
-	{name: "cron.workflow.created", version: 31, feature: CronEventFeature},
-	{name: "cron.workflow.updated", version: 31, feature: CronEventFeature},
-	{name: "cron.workflow.deleted", version: 31, feature: CronEventFeature},
-	{name: "cron.workflow.restored", version: 31, feature: CronEventFeature},
-	{name: "cron.workflow.snapshot", version: 31, feature: CronEventFeature, snapshot: true},
-	{name: "cron.run.observed", version: 31, feature: CronEventFeature},
-	{name: "cron.run.snapshot", version: 31, feature: CronEventFeature, snapshot: true},
+// FederationEventTypes lists the events that federation carries, with the wire
+// version or feature that a peer needs for each.
+var FederationEventTypes = []federationEventType{
+	{Name: "project.metadata_updated", version: 30},
+	{Name: "issue.created", version: 30},
+	{Name: "issue.moved", version: 30, feature: IssueMoveEventFeature},
+	{Name: "issue.snapshot", version: 30, snapshot: true},
+	{Name: "issue.updated", version: 30},
+	{Name: RepeatedImportEventType, version: 30, feature: RepeatedAdoptionEventFeature},
+	{Name: "issue.closed", version: 30},
+	{Name: "issue.close_history", version: 30, snapshot: true, feature: AdoptionClosesEventFeature},
+	{Name: "issue.reopened", version: 30},
+	{Name: "issue.soft_deleted", version: 30},
+	{Name: "issue.restored", version: 30},
+	{Name: "issue.commented", version: 30},
+	{Name: "issue.comment_edited", version: 30},
+	{Name: "issue.assigned", version: 30},
+	{Name: "issue.unassigned", version: 30},
+	{Name: "issue.assignment_renewed", version: 30},
+	{Name: "issue.assignment_expired", version: 30},
+	{Name: "issue.priority_set", version: 30},
+	{Name: "issue.priority_cleared", version: 30},
+	{Name: "issue.labeled", version: 30},
+	{Name: "issue.unlabeled", version: 30},
+	{Name: "issue.linked", version: 30},
+	{Name: "issue.unlinked", version: 30},
+	{Name: "issue.links_changed", version: 30},
+	{Name: "issue.metadata_updated", version: 30},
+	{Name: "issue.external_root_bound", version: 30},
+	{Name: "issue.external_root_paused", version: 30},
+	{Name: "issue.external_root_resumed", version: 30},
+	{Name: "issue.external_root_unbound", version: 30},
+	{Name: "issue.external_comment_resolved", version: 30},
+	{Name: "issue.external_field_conflicted", version: 30},
+	{Name: "issue.external_field_resolved", version: 30},
+	{Name: "cron.job.created", version: 31, feature: CronEventFeature},
+	{Name: "cron.job.updated", version: 31, feature: CronEventFeature},
+	{Name: "cron.job.deleted", version: 31, feature: CronEventFeature},
+	{Name: "cron.job.restored", version: 31, feature: CronEventFeature},
+	{Name: "cron.job.snapshot", version: 31, feature: CronEventFeature, snapshot: true},
+	{Name: "cron.workflow.created", version: 31, feature: CronEventFeature},
+	{Name: "cron.workflow.updated", version: 31, feature: CronEventFeature},
+	{Name: "cron.workflow.deleted", version: 31, feature: CronEventFeature},
+	{Name: "cron.workflow.restored", version: 31, feature: CronEventFeature},
+	{Name: "cron.workflow.snapshot", version: 31, feature: CronEventFeature, snapshot: true},
+	{Name: "cron.run.observed", version: 31, feature: CronEventFeature},
+	{Name: "cron.run.snapshot", version: 31, feature: CronEventFeature, snapshot: true},
 }
 
 func lookupFederationEventType(kind string) (federationEventType, bool) {
-	for _, declared := range federationEventTypes {
-		if declared.name == kind {
+	for _, declared := range FederationEventTypes {
+		if declared.Name == kind {
 			return declared, true
 		}
 	}
@@ -147,52 +149,37 @@ func IsFederationSnapshotEvent(kind string) bool {
 	return ok && declared.snapshot
 }
 
-func isCronDefinitionEvent(kind string) bool {
+// IsCronDefinitionEvent reports whether kind changes a job or a workflow.
+func IsCronDefinitionEvent(kind string) bool {
 	_, ok := lookupFederationEventType(kind)
 	return ok && (strings.HasPrefix(kind, "cron.job.") || strings.HasPrefix(kind, "cron.workflow."))
-}
-
-// CronDefinitionEventTypesSQL is the quoted SQL list of cron definition types.
-func CronDefinitionEventTypesSQL() string {
-	var names []string
-	for _, declared := range federationEventTypes {
-		if isCronDefinitionEvent(declared.name) {
-			names = append(names, declared.name)
-		}
-	}
-	return sqlStringList(names)
 }
 
 // FederationPushEventTypesSQL is the quoted SQL list of every event type a
 // spoke pushes, for use inside IN (...).
 func FederationPushEventTypesSQL() string {
-	names := make([]string, 0, len(federationEventTypes))
-	for _, declared := range federationEventTypes {
-		names = append(names, declared.name)
+	names := make([]string, 0, len(FederationEventTypes))
+	for _, declared := range FederationEventTypes {
+		names = append(names, declared.Name)
 	}
-	return sqlStringList(names)
+	return SQLStringList(names)
 }
 
 // FederationSnapshotEventTypesSQL is the quoted SQL list of baseline snapshot
 // event types, for use inside IN (...).
 func FederationSnapshotEventTypesSQL() string {
 	var names []string
-	for _, declared := range federationEventTypes {
+	for _, declared := range FederationEventTypes {
 		if declared.snapshot {
-			names = append(names, declared.name)
+			names = append(names, declared.Name)
 		}
 	}
-	return sqlStringList(names)
+	return SQLStringList(names)
 }
 
-// FederationLinkAffectingEventTypesSQL quotes the link event types for use inside IN (...).
-func FederationLinkAffectingEventTypesSQL() string {
-	return sqlStringList(FederationLinkAffectingEventTypes())
-}
-
-// sqlStringList quotes fixed identifiers declared in this package. It is not
+// SQLStringList quotes fixed identifiers declared in this package. It is not
 // for caller input.
-func sqlStringList(values []string) string {
+func SQLStringList(values []string) string {
 	quoted := make([]string, len(values))
 	for i, value := range values {
 		quoted[i] = "'" + value + "'"

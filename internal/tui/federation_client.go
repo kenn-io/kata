@@ -98,5 +98,5 @@ func newHubEnrollmentClient(
 		return nil, err
 	}
 	return hubfederation.NewClient(ctx, endpoint, token,
-		clientpkg.Opts{Timeout: tuiclient.DefaultHTTPTimeout, AllowInsecure: allowInsecure})
+		clientpkg.Opts{Timeout: tuiclient.HTTPTimeout(), AllowInsecure: allowInsecure})
 }

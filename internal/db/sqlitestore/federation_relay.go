@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -150,7 +151,7 @@ func (d *Store) checkRelayParentTx(ctx context.Context, tx db.Transaction, e db.
 	}
 	var projectUID string
 	if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=? AND deleted_at IS NULL`, projectID).Scan(&projectUID); err != nil {
-		return db.RelayProjectLookupError(err)
+		return feddb.RelayProjectLookupError(err)
 	}
 	return d.ProjectAccessTransactionFence(parent.Actor, []string{projectUID})(ctx, tx)
 }

@@ -1,43 +1,10 @@
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures'
 
 test('default detail composes typed replies and follows a backlink to its comment', async ({
   page,
+  kata,
 }) => {
-  const runtime = JSON.parse(
-    await readFile(join(process.cwd(), '..', '.kata-web-dev', 'active.json'), 'utf8'),
-  ) as { publicOrigin: string }
-  await page.goto(`${runtime.publicOrigin}/kata?view=all-open`)
-  await expect(page.getByRole('button', { name: 'New task' })).toBeVisible()
-  const credentials = await page.evaluate(
-    () =>
-      JSON.parse(sessionStorage.getItem('kata.web.session.v1')!) as {
-        session: string
-        csrf: string
-      },
-  )
-  const headers = {
-    Origin: runtime.publicOrigin,
-    'X-Kata-Web-Session': credentials.session,
-    'X-Kata-CSRF': credentials.csrf,
-  }
-  const snapshot = await page.request.get(
-    `${runtime.publicOrigin}/api/v1/ui/snapshot?view=all-open`,
-    { headers },
-  )
-  const catalog = (await snapshot.json()) as {
-    catalog: Array<{ project: { id: number; name: string } }>
-  }
-  const pid = catalog.catalog.find((p) => p.project.name === 'example-project')!.project.id
-  async function create(title: string) {
-    const response = await page.request.post(
-      `${runtime.publicOrigin}/api/v1/projects/${pid}/issues`,
-      { headers, data: { title, actor: 'worker' } },
-    )
-    expect(response.ok()).toBe(true)
-    return ((await response.json()) as { issue: { uid: string; short_id: string } }).issue
-  }
+  const credentials = await kata.launch(page)
   async function comment(
     issue: string,
     body: string,
@@ -45,19 +12,25 @@ test('default detail composes typed replies and follows a backlink to its commen
     kind = 'reply',
     actor = 'worker',
   ) {
-    const response = await page.request.post(
-      `${runtime.publicOrigin}/api/v1/projects/${pid}/issues/${issue}/comments`,
-      {
-        headers,
-        data: { actor, body, ...(replyTo ? { reply_to: replyTo, kind } : {}) },
-      },
+    const response = await kata.request(
+      page,
+      credentials,
+      'POST',
+      `/api/v1/projects/${kata.projectID}/issues/${issue}/comments`,
+      { actor, body, ...(replyTo ? { reply_to: replyTo, kind } : {}) },
     )
     expect(response.ok()).toBe(true)
     return ((await response.json()) as { comment: { uid: string } }).comment
   }
-  const rootIssue = await create('Comment link finding')
+  const rootIssue = await kata.seedIssue(page, credentials, {
+    title: 'Comment link finding',
+    actor: 'worker',
+  })
   const target = await comment(rootIssue.uid, 'Finding evidence')
-  const replyIssue = await create('Comment link response')
+  const replyIssue = await kata.seedIssue(page, credentials, {
+    title: 'Comment link response',
+    actor: 'worker',
+  })
   const inbound = await comment(replyIssue.uid, 'Cross-issue response', target.uid)
   await comment(
     replyIssue.uid,
@@ -74,7 +47,7 @@ test('default detail composes typed replies and follows a backlink to its commen
     'investigator',
   )
   await comment(replyIssue.uid, 'Replacement evidence remains available.', target.uid, 'supersede')
-  await page.goto(`${runtime.publicOrigin}/kata?issue=${rootIssue.uid}`)
+  await page.goto(`${kata.origin}/kata?issue=${rootIssue.uid}`)
   const detail = page.getByRole('region', { name: 'Task detail', exact: true })
   const commentAt = (uid: string) => detail.locator(`[data-comment-uid="${uid}"]`)
   const root = commentAt(target.uid)

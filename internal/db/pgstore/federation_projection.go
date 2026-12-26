@@ -13,6 +13,9 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/feddb"
+	"go.kenn.io/kata/internal/db/mcpevent"
 	"go.kenn.io/kata/internal/shortid"
 )
 
@@ -177,10 +180,10 @@ func (s *Store) leaveFederationReplica(ctx context.Context, projectID int64, dis
 		if err != nil {
 			return err
 		}
-		if err := db.ClearDisplacedRelayReceipts(ctx, tx, project.UID); err != nil {
+		if err := feddb.ClearDisplacedRelayReceipts(ctx, tx, project.UID); err != nil {
 			return err
 		}
-		if err := db.ClearFederationProjectIdentityDependencies(ctx, tx, project.UID); err != nil {
+		if err := feddb.ClearFederationProjectIdentityDependencies(ctx, tx, project.UID); err != nil {
 			return mapSQLError(err, nil)
 		}
 		if err := db.RetainFederationHeldCursor(ctx, tx, projectID, project.UID, s.InstanceUID()); err != nil {
@@ -229,8 +232,8 @@ func (s *Store) insertFederationBaselineEventsTx(
 		ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
 		Type: "project.federation_enabled", Actor: actor, Payload: string(payload),
 	}
-	if db.RelayStateCapture(ctx) {
-		clock, ok, err := db.RelayCaptureProjectClock(ctx, tx, project.ID)
+	if feddb.RelayStateCapture(ctx) {
+		clock, ok, err := feddb.RelayCaptureProjectClock(ctx, tx, project.ID)
 		if err != nil {
 			return db.Event{}, err
 		}
@@ -251,16 +254,16 @@ func (s *Store) insertFederationBaselineEventsTx(
 	if err != nil {
 		return db.Event{}, err
 	}
-	var omitted db.RelayOmittedIssueClocks
-	if db.RelayStateCapture(ctx) {
+	var omitted feddb.RelayOmittedIssueClocks
+	if feddb.RelayStateCapture(ctx) {
 		if omitted, err = relayOmittedIssueClocksTx(ctx, tx, project.ID); err != nil {
 			return db.Event{}, err
 		}
 	}
 	for _, issue := range issues {
 		issueClock := boundary
-		if db.RelayStateCapture(ctx) {
-			if issueClock, err = db.RelayCaptureIssueClock(ctx, tx, project.ID, issue, omitted); err != nil {
+		if feddb.RelayStateCapture(ctx) {
+			if issueClock, err = feddb.RelayCaptureIssueClock(ctx, tx, project.ID, issue, omitted); err != nil {
 				return db.Event{}, err
 			}
 		}
@@ -277,7 +280,7 @@ func (s *Store) insertFederationBaselineEventsTx(
 			return db.Event{}, err
 		}
 	}
-	cron, err := db.CronDefinitionSnapshots(ctx, tx, project)
+	cron, err := crondb.CronDefinitionSnapshots(ctx, tx, project)
 	if err != nil {
 		return db.Event{}, err
 	}
@@ -519,7 +522,7 @@ func (s *Store) MaterializeFederatedEvents(ctx context.Context, projectID int64,
 						seen[uid] = struct{}{}
 						issueScope = append(issueScope, uid)
 					}
-					linksAffected = linksAffected || db.FederationEventAffectsLinks(ev.Type)
+					linksAffected = linksAffected || feddb.FederationEventAffectsLinks(ev.Type)
 				}
 				switch {
 				case full || (len(issueScope) == 0 && !cronAffected):
@@ -543,16 +546,16 @@ func (s *Store) MaterializeFederatedEvents(ctx context.Context, projectID int64,
 					}
 				}
 			}
-			if err := db.RecordFederationCurrentProjectResets(applyCtx, tx, db.FederationPulledEventUIDs(applyCtx), func(project db.Project) (int64, error) {
+			if err := feddb.RecordFederationCurrentProjectResets(applyCtx, tx, feddb.FederationPulledEventUIDs(applyCtx), func(project db.Project) (int64, error) {
 				event, err := s.insertEventTx(applyCtx, tx, eventInsert{ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, Type: db.ProjectScopeResetEventType, Actor: "system", Payload: "{}", SkipRelay: true})
 				return event.ID, err
 			}); err != nil {
 				return err
 			}
-			return db.RecordMCPEventsRematch(applyCtx, tx, eventUIDs)
+			return mcpevent.RecordMCPEventsRematch(applyCtx, tx, eventUIDs)
 		})
 		if err == nil && resets != nil {
-			db.CommitFederationMoveResets(original, resets.Resets)
+			feddb.CommitFederationMoveResets(original, resets.Resets)
 		}
 		return err
 	}
@@ -567,9 +570,9 @@ func (s *Store) materializeCronOnlyTx(
 	ctx context.Context,
 	tx *sql.Tx,
 	projectID int64,
-	validator *db.CronReplayValidator,
+	validator *crondb.CronReplayValidator,
 ) error {
-	if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+	if err := crondb.LockCronProject(ctx, tx, projectID); err != nil {
 		return err
 	}
 	binding, err := scanFederationBinding(tx.QueryRowContext(ctx,
@@ -587,9 +590,9 @@ func (s *Store) materializeCronOnlyTx(
 		}
 	}
 	if validator == nil {
-		validator = db.NewCronReplayValidator(tx, true)
+		validator = crondb.NewCronReplayValidator(tx, true)
 	}
-	return db.MaterializeCronDefinitions(ctx, tx, projectID, binding.HubProjectUID, db.FoldEvents(events), validator)
+	return crondb.MaterializeCronDefinitions(ctx, tx, projectID, binding.HubProjectUID, db.FoldEvents(events), validator)
 }
 
 func (s *Store) materializeCronPullOnlyTx(
@@ -598,7 +601,7 @@ func (s *Store) materializeCronPullOnlyTx(
 	projectID int64,
 	pulled []db.Event,
 ) error {
-	if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+	if err := crondb.LockCronProject(ctx, tx, projectID); err != nil {
 		return err
 	}
 	binding, err := scanFederationBinding(tx.QueryRowContext(ctx,
@@ -627,7 +630,7 @@ func (s *Store) materializeCronPullOnlyTx(
 			return err
 		}
 	}
-	return db.MaterializeCronDefinitions(ctx, tx, projectID, binding.HubProjectUID, db.FoldEvents(events), db.NewCronReplayValidator(tx, true))
+	return crondb.MaterializeCronDefinitions(ctx, tx, projectID, binding.HubProjectUID, db.FoldEvents(events), crondb.NewCronReplayValidator(tx, true))
 }
 
 // materializeFederatedProjectAfter runs before in the transaction that then
@@ -649,16 +652,16 @@ func (s *Store) materializeFederatedProjectAfter(ctx context.Context, projectID 
 		if err := s.materializeFederatedProjectTx(applyCtx, tx, projectID, true, nil, nil); err != nil {
 			return err
 		}
-		if err := db.RecordFederationCurrentProjectResets(applyCtx, tx, db.FederationPulledEventUIDs(applyCtx), func(project db.Project) (int64, error) {
+		if err := feddb.RecordFederationCurrentProjectResets(applyCtx, tx, feddb.FederationPulledEventUIDs(applyCtx), func(project db.Project) (int64, error) {
 			event, err := s.insertEventTx(applyCtx, tx, eventInsert{ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, Type: db.ProjectScopeResetEventType, Actor: "system", Payload: "{}", SkipRelay: true})
 			return event.ID, err
 		}); err != nil {
 			return err
 		}
-		return db.RecordMCPEventsRematch(applyCtx, tx, db.FederationPulledEventUIDs(applyCtx))
+		return mcpevent.RecordMCPEventsRematch(applyCtx, tx, feddb.FederationPulledEventUIDs(applyCtx))
 	})
 	if err == nil && resets != nil {
-		db.CommitFederationMoveResets(ctx, resets.Resets)
+		feddb.CommitFederationMoveResets(ctx, resets.Resets)
 	}
 	return err
 }
@@ -744,7 +747,7 @@ type federatedMaterializeOptions struct {
 	reconcileLinks    bool
 	reconcileCron     bool
 	acceptedEventUIDs []string
-	validator         *db.CronReplayValidator
+	validator         *crondb.CronReplayValidator
 }
 
 // materializeFederatedProjectTx rebuilds the project's projection from its
@@ -757,7 +760,7 @@ func (s *Store) materializeFederatedProjectTx(
 	projectID int64,
 	reconcileLinks bool,
 	acceptedEventUIDs []string,
-	validator *db.CronReplayValidator,
+	validator *crondb.CronReplayValidator,
 ) error {
 	return s.materializeFederatedProjectScopedTx(ctx, tx, projectID, federatedMaterializeOptions{
 		reconcileLinks:    reconcileLinks,
@@ -775,7 +778,7 @@ func (s *Store) materializeFederatedProjectScopedTx(
 	projectID int64,
 	opts federatedMaterializeOptions,
 ) error {
-	if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+	if err := crondb.LockCronProject(ctx, tx, projectID); err != nil {
 		return err
 	}
 	binding, err := scanFederationBinding(tx.QueryRowContext(ctx,
@@ -871,7 +874,7 @@ func (s *Store) materializeFederatedProjectScopedTx(
 			if err := tx.QueryRowContext(ctx, `SELECT uid FROM issues WHERE id=$1`, id).Scan(&issueUID); err != nil {
 				return err
 			}
-			return db.CheckNativeRecurringParentMove(ctx, tx, true, source, issueUID)
+			return crondb.CheckNativeRecurringParentMove(ctx, tx, true, source, issueUID)
 		}, func(issueUID, targetProjectUID string) error {
 			if err := bumpProjectAccess(ctx, tx); err != nil {
 				return err
@@ -959,14 +962,14 @@ func (s *Store) materializeFederatedProjectScopedTx(
 
 	runCron := opts.reconcileCron
 	if len(opts.issueScope) == 0 {
-		runCron = db.CronMaterializationNeeded(events, opts.acceptedEventUIDs)
+		runCron = feddb.CronMaterializationNeeded(events, opts.acceptedEventUIDs)
 	}
 	if runCron {
 		validator := opts.validator
 		if validator == nil {
-			validator = db.NewCronReplayValidator(tx, true)
+			validator = crondb.NewCronReplayValidator(tx, true)
 		}
-		if err := db.MaterializeCronDefinitions(ctx, tx, projectID, binding.HubProjectUID, projection, validator); err != nil {
+		if err := crondb.MaterializeCronDefinitions(ctx, tx, projectID, binding.HubProjectUID, projection, validator); err != nil {
 			return err
 		}
 	}
@@ -1142,7 +1145,7 @@ created_at,updated_at,closed_at,deleted_at,metadata,revision
 		if err != nil {
 			return nil, mapSQLError(err, nil)
 		}
-		if err := db.RestoreFederationRecurrence(ctx, tx, projectID, issueID, issue.UID); err != nil {
+		if err := feddb.RestoreFederationRecurrence(ctx, tx, projectID, issueID, issue.UID); err != nil {
 			return nil, err
 		}
 		m.markRevisionBumped(issueID)
@@ -1534,7 +1537,7 @@ AND NOT EXISTS (
 	if err := tx.QueryRowContext(ctx, `SELECT nextval(pg_get_serial_sequence('events','id')::regclass)`).Scan(&cursor); err != nil {
 		return err
 	}
-	return db.RecordFederationProjectUIReset(ctx, tx, project, cursor)
+	return feddb.RecordFederationProjectUIReset(ctx, tx, project, cursor)
 }
 
 func nonEmptyFederationTime(value string) string {

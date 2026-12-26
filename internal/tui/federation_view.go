@@ -1256,7 +1256,7 @@ func (m Model) fetchFederationHubProjects(target daemonTarget) tea.Cmd {
 	connGen := m.connGen
 	gen := m.federation.enrollGen
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), httpurl.TimeoutFor(target.URL, tuiclient.DefaultHTTPTimeout))
+		ctx, cancel := context.WithTimeout(context.Background(), httpurl.TimeoutFor(target.URL, tuiclient.HTTPTimeout()))
 		defer cancel()
 		client, resolved, err := newFederationHubAdminClient(ctx, target)
 		if err != nil {

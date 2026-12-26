@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/jsonl"
 )
@@ -64,7 +65,7 @@ func TestStandaloneCopyCanPinItsNewRootAuthority(t *testing.T) {
 		db.AttributionUIResetMetadataPrefix + project.UID,
 		db.PendingCreationMetadataPrefix + project.UID + ".issue." + issue.UID,
 		db.RelayResetSupersededMetadataKey(project.UID, "00000000000000000000000016"),
-		db.RelayResetBootstrapMetadataKey(project.UID, "00000000000000000000000016"),
+		feddb.RelayResetBootstrapMetadataKey(project.UID, "00000000000000000000000016"),
 	} {
 		_, err = source.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,?)`, key, "source-federation-state")
 		require.NoError(t, err)

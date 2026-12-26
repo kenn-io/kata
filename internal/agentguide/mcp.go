@@ -10,7 +10,12 @@ queued PRs), merged, or closed. An open, unmerged PR is unfinished: leave the
 issue open, update both attention fields, and set the needs-review label.
 `
 
-// MCPClaimRules is ClaimRules in tool terms.
+// MCPBriefRule says what to read before claiming. It is separate from
+// MCPClaimRules because the guides put it before their example claim calls.
+const MCPBriefRule = `No issue history or brief? Call kata_brief first.
+`
+
+// MCPClaimRules says how to claim and renew in tool terms.
 const MCPClaimRules = `Claim with kata_claim and ttl_seconds; renew before expiry using ttl_seconds,
 without if_unowned.
 `
@@ -19,8 +24,8 @@ without if_unowned.
 // editor, but no shell. Richer guidance is fetched from kata_skills on demand.
 const MCPContract = `Track changes through Kata MCP, not questions, explanations or no-change reviews.
 
-Start with kata_skills {"name":"workflow"}; use {"name":"quickstart"} for examples
-and guides. Read the connection's actor and project scope. In multi-project
+Start with kata_skills {"name":"workflow"}; use {"name":"quickstart"} for examples.
+Read the connection's actor and project scope. In multi-project
 scope use project#ref for existing issues. Supply project only where allowed;
 never guess another connection's scope.
 
@@ -30,15 +35,15 @@ idempotency_key. Link related work or a parent. Reuse look-alikes; use force_new
 for different work. Create only requested work.
 Use priority, not p0-p4 or priority: labels.
 
-` + MCPClaimRules + `Keep work.attention and work.attention_msg current with
+` + MCPBriefRule + MCPClaimRules + `Keep work.attention and work.attention_msg current with
 kata_set_metadata. Set a dedicated work.branch once. Write only your work.* on
 open issues. Ignore closed issues' work.* except work.pr_url and work.pr_state.
 Don't take over sibling issues or metadata. If blocked, say what you need.
 
 ` + MCPCommentRules + `
 
-` + MCPCloseRules + `Never call kata_delete or kata_purge without explicit user authorization for
-that exact action and issue. Use returned web_url values when linking issues.
+` + MCPCloseRules + `Call kata_delete or kata_purge only if the user asks for that exact action and
+issue. Link issues by returned web_url.
 `
 
 // MCPCloseRules gives the completion rules in tool terms.

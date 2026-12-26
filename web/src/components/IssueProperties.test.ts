@@ -253,10 +253,13 @@ describe('IssueProperties', () => {
     })
 
     await fireEvent.click(screen.getByRole('button', { name: 'Add label' }))
-    await fireEvent.input(screen.getByLabelText('New label'), {
+    const label = screen.getByLabelText('New label')
+    await fireEvent.input(label, {
       target: { value: 'blocked' },
     })
-    await fireEvent.keyDown(screen.getByLabelText('New label'), { key: 'Enter' })
+    await fireEvent.keyDown(label, { key: 'Enter', keyCode: 229 })
+    expect(onAddLabel).not.toHaveBeenCalled()
+    await fireEvent.keyDown(label, { key: 'Enter' })
 
     expect(onAddLabel).toHaveBeenCalledWith('issue-1', 'blocked')
     await view.rerender({ draftResetGeneration: 1 })

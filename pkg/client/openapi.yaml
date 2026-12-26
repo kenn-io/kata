@@ -3957,6 +3957,9 @@ components:
           description: When this spoke's copy of the project's history starts. The hub may have older history. Omitted for hubs, relay spokes, and spokes that have not pulled the project yet.
           format: date-time
           type: string
+        hub_catalog:
+          description: Name of the hub in this daemon's catalog, recorded when the project joined or was last rebound to a new hub address. Returned only to daemon owners, and only while the stored credential matches the bound hub and hub project.
+          type: string
         hub_project_id:
           format: int64
           type: integer
@@ -8665,6 +8668,9 @@ components:
       type: object
     SearchHit:
       properties:
+        blocked:
+          description: Whether this issue is actively blocked per the ready predicate.
+          type: boolean
         issue:
           $ref: "#/components/schemas/Issue"
         matched_comment:
@@ -11291,6 +11297,13 @@ paths:
           name: compact
           schema:
             description: Leave out issue bodies and keep only the metadata keys meta filters name, so a large issue cannot make the page too large to read
+            type: boolean
+        - description: Leave out issue bodies while keeping metadata whole
+          explode: false
+          in: query
+          name: omit_body
+          schema:
+            description: Leave out issue bodies while keeping metadata whole
             type: boolean
         - explode: false
           in: query
@@ -14493,6 +14506,13 @@ paths:
           name: compact
           schema:
             description: Leave out issue bodies and keep only the metadata keys meta filters name, so a large issue cannot make the page too large to read
+            type: boolean
+        - description: Leave out issue bodies while keeping metadata whole
+          explode: false
+          in: query
+          name: omit_body
+          schema:
+            description: Leave out issue bodies while keeping metadata whole
             type: boolean
         - in: path
           name: project_id

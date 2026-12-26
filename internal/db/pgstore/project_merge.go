@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/shortid"
 )
@@ -71,7 +73,7 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 				return mapSQLError(err, nil)
 			}
 		}
-		if err := db.CheckCronMergeCallerTx(ctx, tx, params.Access, source, target); err != nil {
+		if err := crondb.CheckCronMergeCallerTx(ctx, tx, params.Access, source, target); err != nil {
 			return err
 		}
 		metadataEvent, err := s.cronSQL().MergeProjects(ctx, tx, source, target, params.Actor)
@@ -81,7 +83,7 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 		if err := rejectProjectMergeBindingsTx(ctx, tx, source.ID, target.ID); err != nil {
 			return err
 		}
-		if err := db.CheckFederationProjectIdentityRetirement(ctx, tx, source); err != nil {
+		if err := feddb.CheckFederationProjectIdentityRetirement(ctx, tx, source); err != nil {
 			return err
 		}
 		if err := rejectProjectMergeAccessWideningTx(ctx, tx, source.UID, target.UID); err != nil {
@@ -156,7 +158,7 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 		if err := deleteProjectRelayMetadataTx(ctx, tx, source.UID); err != nil {
 			return err
 		}
-		if err := db.ClearFederationRetainedProject(ctx, tx, source.UID); err != nil {
+		if err := feddb.ClearFederationRetainedProject(ctx, tx, source.UID); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = $1`, source.ID); err != nil {

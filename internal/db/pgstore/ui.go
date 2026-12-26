@@ -674,21 +674,29 @@ func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 	}
 	labels := uiFilterValues(query.Labels, query.Label)
 	if len(labels) > 0 {
+		lowerLabels := make([]string, len(labels))
+		for i, label := range labels {
+			lowerLabels[i] = strings.ToLower(label)
+		}
 		statement += ` AND EXISTS (SELECT 1 FROM issue_labels il WHERE il.issue_id = i.id AND il.label IN (` +
-			uiPostgresArgs(&args, labels) + `))`
+			uiPostgresArgs(&args, lowerLabels) + `))`
 	}
 	if words := db.FoldSearchWords(query.Text); len(words) > 0 {
-		args = append(args, words)
+		args = append(args, words, textmatch.Fold(query.Text))
 		predicate := fmt.Sprintf(`NOT EXISTS (
 			SELECT 1 FROM unnest($%d::text[]) AS word
 			WHERE strpos(s.title_fold, word) = 0
 				AND strpos(s.body_fold, word) = 0
 				AND strpos(LOWER(i.short_id), word) = 0
+				AND NOT (strpos(word, '#' || LOWER(i.short_id)) > 0
+					AND strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), word) > 0)
+				AND NOT (strpos($%d, kata_fold(p.name) || '#' || LOWER(i.short_id)) > 0
+					AND strpos(' ' || kata_fold(p.name) || ' ', ' ' || word || ' ') > 0)
 				AND NOT EXISTS (
 					SELECT 1 FROM comments c
 					WHERE c.issue_id = i.id AND strpos(c.body_fold, word) > 0
 				)
-		)`, len(args))
+		)`, len(args)-1, len(args))
 		if len(query.TextMatchIDs) > 0 {
 			args = append(args, query.TextMatchIDs)
 			predicate += fmt.Sprintf(` OR i.id = ANY($%d::bigint[])`, len(args))
@@ -1427,13 +1435,22 @@ func readUIReferenceIssues(ctx context.Context, tx *sql.Tx, query db.UIReference
 		}
 		statement += ` AND i.uid IN (` + strings.Join(placeholders, ",") + `)` // #nosec G202 -- only SQL placeholders are constructed.
 	}
-	if query.Query != "" {
-		args = append(args, textmatch.Fold(query.Query))
-		statement += fmt.Sprintf(` AND (strpos(s.title_fold, $%[1]d) > 0
-			OR strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), $%[1]d) > 0)`, len(args))
+	words, phrase := db.FoldSearchWords(query.Query), textmatch.Fold(query.Query)
+	if len(words) > 0 {
+		args = append(args, words, phrase)
+		statement += fmt.Sprintf(` AND (NOT EXISTS (
+			SELECT 1 FROM unnest($%d::text[]) AS word
+			WHERE strpos(COALESCE(s.title_fold, ''), word) = 0
+		) OR strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), $%d) > 0)`, len(args)-1, len(args))
+	}
+	statement += " ORDER BY "
+	if len(words) > 0 && phrase != words[0] {
+		args = append(args, strings.Join(strings.Fields(phrase), " "))
+		statement += fmt.Sprintf(`(strpos(COALESCE(s.title_fold, ''), $%[1]d) > 0 OR strpos(COALESCE(s.title_fold, ''), $%[2]d) > 0
+			OR strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), $%[2]d) > 0) DESC, `, len(args), len(args)-1)
 	}
 	args = append(args, limit)
-	statement += fmt.Sprintf(` ORDER BY p.name, i.short_id LIMIT $%d`, len(args)) // #nosec G202 -- only a generated placeholder number is interpolated.
+	statement += fmt.Sprintf(`p.name, i.short_id LIMIT $%d`, len(args)) // #nosec G202 -- only a generated placeholder number is interpolated.
 	rows, err := tx.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read UI issue references: %w", mapSQLError(err, nil))

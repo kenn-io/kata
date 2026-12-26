@@ -21,8 +21,15 @@ var dateUntil = regexp.MustCompile(`(UNTIL=\d{8})(;|\s*$)`)
 
 // Walk returns the next occurrence date strictly after `after`.
 // Returns (nil, nil) when the series is exhausted (UNTIL/COUNT reached).
-// Returns (nil, err) when the rule cannot be parsed.
-func Walk(rule, dtstart, tz, after string) (*string, error) {
+// Returns (nil, err) when the rule cannot be parsed or scheduled.
+func Walk(rule, dtstart, tz, after string) (next *string, err error) {
+	// rrule-go indexes past its calendar tables for some rules it parses, such as
+	// the 53rd Monday of a month.
+	defer func() {
+		if recover() != nil {
+			next, err = nil, fmt.Errorf("rule %q names a date outside the calendar", rule)
+		}
+	}()
 	loc, err := time.LoadLocation(tz)
 	if err != nil {
 		return nil, fmt.Errorf("load timezone %q: %w", tz, err)

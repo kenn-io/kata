@@ -44,6 +44,295 @@ describe('App', () => {
     vi.restoreAllMocks()
   })
 
+  function openingLists() {
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const page = Promise.withResolvers<Response>()
+    const full = Promise.withResolvers<Response>()
+    const pageAborted = vi.fn()
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = requestOf(input, init)
+      const url = new URL(request.url)
+      if (url.pathname.endsWith('/daemons')) return Response.json(daemonRoster())
+      if (url.pathname.endsWith('/telemetry')) return telemetryAccepted()
+      if (!url.pathname.endsWith('/snapshot')) return Response.json({})
+      if (url.searchParams.get('limit') !== '200') return full.promise
+      request.signal.addEventListener('abort', pageAborted)
+      return page.promise
+    })
+    render(App)
+    return { page, full, pageAborted }
+  }
+
+  it('keeps editing disabled while the newest tasks are loading', async () => {
+    const { page, full } = openingLists()
+    page.resolve(Response.json(snapshot()))
+    await screen.findByText('Loading…')
+    expect(screen.getByRole('button', { name: 'New task' }).getAttribute('aria-disabled')).toBe(
+      'true',
+    )
+    full.resolve(Response.json(snapshot()))
+    await screen.findByText('1 task')
+  })
+
+  it('offers Retry when the full list fails after the newest tasks appear', async () => {
+    const { page, full } = openingLists()
+    page.resolve(Response.json(snapshot()))
+    await screen.findByText('Example issue')
+    full.resolve(new Response('', { status: 400 }))
+    await screen.findByRole('button', { name: 'Retry' })
+    expect(screen.getByRole('alert').textContent).toContain("Couldn't load workspace")
+    expect(screen.queryByText('Example issue')).toBeNull()
+  })
+
+  it('cancels the opening page and ignores a late response after the full list arrives', async () => {
+    const { page, full, pageAborted } = openingLists()
+    full.resolve(Response.json(snapshot()))
+    await screen.findByText('1 task')
+    expect(pageAborted).toHaveBeenCalledOnce()
+    page.resolve(Response.json(snapshot()))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(screen.getByText('1 task')).toBeTruthy()
+  })
+
+  it.each([
+    'scope=01J00000000000000000000002',
+    'issue=01J00000000000000000000001',
+    'owner=user-a',
+    'text=example',
+    'layout=board',
+    'view=scheduled',
+    'a saved title sort',
+  ])('loads the entire list directly for %s', async (query) => {
+    if (query === 'a saved title sort') {
+      localStorage.setItem('kata:issue-sort/v1', JSON.stringify({ key: 'title', direction: 'asc' }))
+    } else {
+      history.replaceState(null, '', '/kata?' + query)
+    }
+    const requests = stubShortLink(shortLinkResolved)
+    render(App)
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]!.searchParams.has('limit')).toBe(false)
+  })
+
+  it.each(['project', 'task', 'history'])('handles early %s navigation', async (target) => {
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    const data = snapshot()
+    if (target === 'task') data.capabilities.updates = 'sse'
+    const project = data.catalog[0]!
+    data.catalog.push({
+      ...project,
+      project: {
+        ...project.project,
+        id: 8,
+        uid: '01J00000000000000000000003',
+        name: 'other-project',
+      },
+    })
+    const requests: Request[] = []
+    const full = Promise.withResolvers<Response>()
+    const stream = vi.fn()
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = requestOf(input, init)
+      const url = new URL(request.url)
+      if (url.pathname.endsWith('/daemons')) return Response.json(daemonRoster())
+      if (url.pathname.endsWith('/telemetry')) return telemetryAccepted()
+      if (url.pathname.endsWith('/events/stream')) stream()
+      if (!url.pathname.endsWith('/snapshot')) return Response.json({})
+      requests.push(request)
+      if (url.searchParams.get('limit') === '200') return Response.json(data)
+      return full.promise
+    })
+    render(App)
+    const row = await screen.findByRole('button', { name: /Example issue/ })
+    if (target === 'history') {
+      history.replaceState(null, '', '/kata?view=all-open')
+      await fireEvent(window, new PopStateEvent('popstate'))
+    } else {
+      await fireEvent.click(
+        target === 'task' ? row : screen.getByRole('button', { name: /other-project 1/ }),
+      )
+    }
+    expect(screen.queryByText('0 tasks')).toBeNull()
+    expect(screen.getByText('Loading…')).toBeTruthy()
+    expect(row.isConnected).toBe(true)
+    expect(stream).not.toHaveBeenCalled()
+    if (target === 'task') {
+      await waitFor(() => expect(requests).toHaveLength(3))
+      expect(requests[1]!.signal.aborted).toBe(true)
+      expect(new URL(requests[2]!.url).searchParams.has('selected_issue_uid')).toBe(true)
+      return
+    }
+    expect(requests).toHaveLength(2)
+    expect(requests[1]!.signal.aborted).toBe(false)
+    full.resolve(Response.json(data))
+    await screen.findByRole('heading', {
+      name: target === 'history' ? 'All open' : 'other-project',
+    })
+  })
+
+  it('takes further edits, with the new revision, while the task list is still reloading', async () => {
+    const server = stubTaskEdits()
+    render(App)
+    await setPriority('P2', 'P1')
+    await addLabel('urgent')
+    await pickScheduledDay(/January 22, 2027/)
+    await pickScheduledDay(/January 25, 2027/)
+
+    await waitFor(() => expect(server.writes).toHaveLength(4))
+    expect(server.writes.slice(2).map((write) => write.headers.get('If-Match'))).toEqual([
+      '"rev-3"',
+      '"rev-4"',
+    ])
+    expect(Object.fromEntries(server.taskReads[0]!.searchParams)).toMatchObject({
+      view: 'all-open',
+      project_uid: '01J00000000000000000000002',
+      selected_issue_uid: '01J00000000000000000000001',
+      include_history: 'true',
+      limit: '1',
+    })
+    server.releaseList()
+  })
+
+  it('allows another edit after Mark handled while the list is still reloading', async () => {
+    const server = stubTaskEdits({ fields: { labels: ['bug', 'needs-review'] } })
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Mark handled' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Mark handled' })).toBeNull())
+    await addLabel('urgent')
+    await waitFor(() => expect(server.writes).toHaveLength(2))
+    server.releaseList()
+  })
+
+  it.each([
+    ['fails', () => new Response('', { status: 500 })],
+    ['stalls', () => new Promise<Response>(() => {})],
+  ])('unlocks once the list reloads when the task read %s', async (_, taskRead) => {
+    const server = stubTaskEdits({ taskRead })
+    render(App)
+    await setPriority('P2', 'P1')
+
+    await waitFor(() => expect(server.taskReads).toHaveLength(1))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const add = screen.getByRole<HTMLButtonElement>('button', { name: 'Add label' })
+    expect(add.disabled).toBe(true)
+    server.releaseList()
+    await waitFor(() => expect(add.disabled).toBe(false))
+  })
+
+  it('waits for the list when another task is opened before the save returns', async () => {
+    let save!: () => void
+    const saving = new Promise<void>((resolve) => (save = resolve))
+    const server = stubTaskEdits({ write: () => saving })
+    render(App)
+    await setPriority('P2', 'P1')
+    await fireEvent.click(screen.getByRole('button', { name: /Second issue/ }))
+    await waitFor(() => expect(window.location.search).toContain('01J00000000000000000000003'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    save()
+    await waitFor(() => expect(server.saved()).toBe(true))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(server.taskReads).toHaveLength(0)
+    const add = screen.getByRole<HTMLButtonElement>('button', { name: 'Add label' })
+    expect(add.disabled).toBe(true)
+    server.releaseList()
+    await waitFor(() => expect(add.disabled).toBe(false))
+  })
+
+  it.each([400, 503])('shows a late write failure (%i) once on the edited task', async (status) => {
+    const reply = Promise.withResolvers<Response>()
+    const server = stubTaskEdits({ write: () => reply.promise })
+    render(App)
+    await setPriority('P2', 'P1')
+    await waitFor(() => expect(server.writes).toHaveLength(1))
+    async function open(title: string) {
+      await fireEvent.click(screen.getByRole('button', { name: new RegExp(title) }))
+      await screen.findByRole('heading', { name: title })
+    }
+    await open('Second issue')
+    reply.resolve(
+      Response.json({ error: { code: 'validation', message: 'Priority refused' } }, { status }),
+    )
+    const add = await screen.findByRole<HTMLButtonElement>('button', { name: 'Add label' })
+    await waitFor(() => expect(add.disabled).toBe(false))
+    expect(document.querySelector('.mutation-message')).toBeNull()
+
+    await open('Example issue')
+    const message = status === 400 ? /Priority refused/ : /write result is uncertain/
+    await screen.findByText(message)
+    await fireEvent.click(screen.getByRole('button', { name: 'Graph' }))
+    await screen.findByRole('region', { name: 'Reachable task graph' })
+    expect(screen.getByText(message)).toBeTruthy()
+    if (status === 400) {
+      await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+      expect(screen.queryByText(message)).toBeNull()
+    }
+    history.back()
+    await waitFor(() =>
+      expect(screen.queryByRole('region', { name: 'Reachable task graph' })).toBeNull(),
+    )
+    if (status === 503) expect(screen.getByText(message)).toBeTruthy()
+    history.back()
+    await screen.findByRole('heading', { name: 'Second issue' })
+    expect(screen.queryByText(message)).toBeNull()
+    await open('Example issue')
+    expect(screen.queryByText(message)).toBeNull()
+  })
+
+  it('consumes a late attachment failure after switching tasks', async () => {
+    const reply = Promise.withResolvers<Response>()
+    const server = stubTaskEdits({ write: () => reply.promise })
+    Object.assign(server.capabilities, { attachments: true })
+    const view = render(App)
+    await screen.findByRole('button', { name: 'Attach files' })
+    await fireEvent.change(view.container.querySelector('input[type="file"]')!, {
+      target: { files: [new File(['image'], 'screen.png', { type: 'image/png' })] },
+    })
+    await waitFor(() => expect(server.writes).toHaveLength(1))
+    await fireEvent.click(screen.getByRole('button', { name: /Second issue/ }))
+    await screen.findByRole('heading', { name: 'Second issue' })
+    reply.resolve(Response.json({ error: { code: 'docbank_not_configured' } }, { status: 503 }))
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Edit title' }).disabled).toBe(
+        false,
+      ),
+    )
+    await fireEvent.click(screen.getByRole('button', { name: /Example issue/ }))
+    await screen.findByRole('heading', { name: 'Example issue' })
+    await fireEvent.click(screen.getByRole('button', { name: 'Graph' }))
+    await screen.findByRole('region', { name: 'Reachable task graph' })
+    expect(screen.queryByText(/write result is uncertain/)).toBeNull()
+  })
+
+  it('keeps board cards still until a list that holds the edit arrives', async () => {
+    const server = stubTaskEdits({
+      path: '/kata?scope=01J00000000000000000000002&layout=board&issue=01J00000000000000000000001',
+      fields: { owner: 'agent-a', labels: ['needs-review'] },
+    })
+    render(App)
+    await setPriority('P2', 'P1')
+    await waitFor(() => expect(server.taskReads).toHaveLength(1))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // A focus refresh replaces the reload that began with the save.
+    window.dispatchEvent(new Event('focus'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+
+    const actions = await screen.findByRole<HTMLButtonElement>('button', {
+      name: 'Actions for Example issue',
+    })
+    expect(actions.disabled).toBe(true)
+    server.releaseList()
+    await waitFor(() => expect(actions.disabled).toBe(false))
+  })
+
   it('drops an open description draft when a refresh reports another account', async () => {
     history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
     const data = snapshot()
@@ -429,6 +718,7 @@ describe('App', () => {
       vi.fn(async (input: RequestInfo | URL) => {
         const target = new URL(requestURL(input), window.location.origin)
         if (target.pathname !== '/api/v1/ui/snapshot') return Response.json({})
+        if (target.searchParams.get('limit') === '200') return emptyPage()
         snapshotReads++
         if (!healthy) return new Response('', { status: 503 })
         return Response.json(snapshot(), { headers: { ETag: `"snapshot-${snapshotReads}"` } })
@@ -568,6 +858,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotRequests.push(request)
           if (snapshotRequests.length === 1) {
             return Response.json(initial, { headers: { ETag: '"snapshot-1"' } })
@@ -622,6 +913,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotReads += 1
           // The clicked task's snapshot stays in flight.
           if (snapshotReads > 1) return new Promise<Response>(() => {})
@@ -1209,6 +1501,7 @@ describe('App', () => {
             })
           }
           if (url.pathname.endsWith('/api/v1/ui/snapshot')) {
+            if (url.searchParams.get('limit') === '200') return emptyPage()
             snapshotReads++
             return Response.json(snapshot(), { headers: { ETag: '"snapshot-1"' } })
           }
@@ -1389,6 +1682,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (path === '/api/v1/ui/snapshot') {
+          if (new URL(request.url).searchParams.get('limit') === '200') return emptyPage()
           snapshotRequests.push(request)
           return Response.json(snapshot(), {
             headers: { ETag: `"snapshot-${snapshotRequests.length}"` },
@@ -1968,6 +2262,7 @@ describe('App', () => {
         if (target.pathname.endsWith('/api/v1/ui/references')) {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
+        if (target.searchParams.get('limit') === '200') return emptyPage()
         snapshotReads += 1
         if (snapshotReads === 1)
           return new Response('', {
@@ -2076,6 +2371,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotReads += 1
           if (snapshotReads === 2) {
             return new Response('', {
@@ -2164,6 +2460,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotReads += 1
           snapshotRequests.push(request)
           if (snapshotReads === 2) {
@@ -2241,6 +2538,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotReads += 1
           snapshotDaemons.push(request.headers.get('X-Kata-Web-Daemon'))
           if (snapshotReads === 2) {
@@ -2316,6 +2614,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotReads += 1
           if (snapshotReads === 1) return Response.json(oldSnapshot, { headers: { ETag: '"old"' } })
           if (snapshotReads === 2) {
@@ -2385,6 +2684,7 @@ describe('App', () => {
         vi.fn(async (input: RequestInfo | URL) => {
           const target = new URL(requestURL(input), window.location.origin)
           if (target.pathname !== '/api/v1/ui/snapshot') return Response.json({})
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotReads++
           if (snapshotReads <= (exhausted ? 4 : 1)) return new Response('', { status: 503 })
           return Response.json(snapshot(), { headers: { ETag: '"snapshot-1"' } })
@@ -2444,6 +2744,7 @@ describe('App', () => {
     vi.stubGlobal('fetch', fetcher)
 
     render(App)
+    await screen.findByText('1 task')
     await fireEvent.click(await screen.findByRole('button', { name: 'New project' }))
     const input = screen.getByLabelText('New project name')
     await fireEvent.input(input, { target: { value: 'example-workspace' } })
@@ -2645,6 +2946,7 @@ describe('App', () => {
     )
 
     render(App)
+    await screen.findByText('1 task')
     await fireEvent.click(await screen.findByRole('button', { name: 'New project' }))
     const input = screen.getByLabelText('New project name')
     await fireEvent.input(input, { target: { value: 'example-workspace' } })
@@ -2780,6 +3082,7 @@ describe('App', () => {
         }
         if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
           const view = target.searchParams.get('view')
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotViews.push(view)
           if (view === 'logbook') return new Promise<Response>(() => {})
           return Response.json(snapshot(), { headers: { ETag: '"snapshot-1"' } })
@@ -2891,6 +3194,42 @@ describe('App', () => {
       await waitFor(() => expect(window.location.search).toBe('?view=settings&section=appearance'))
     },
   )
+
+  it('shows a failed team change once when the authority refresh fails', async () => {
+    history.replaceState(null, '', '/kata?view=settings&section=access#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const current = snapshot()
+    Object.assign(current.capabilities, { token_audit_read: true, access_admin: true })
+    let submitted = false
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = requestOf(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/api/v1/ui/telemetry') return telemetryAccepted()
+      if (path === '/api/v1/ui/daemons') return Response.json(daemonRoster())
+      if (path === '/api/v1/teams' && request.method === 'POST') submitted = true
+      if (submitted) return new Response('', { status: 503 })
+      if (path === '/api/v1/teams') return Response.json({ teams: [] })
+      if (path === '/api/v1/tokens') return Response.json({ tokens: [] })
+      if (path.endsWith('/access'))
+        return Response.json({ policy: { visibility: 'all', team_uids: [], revision: 1 } })
+      return Response.json(current, { headers: { ETag: '"snapshot"' } })
+    })
+    render(App)
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'New team' }).disabled).toBe(
+        false,
+      ),
+    )
+    await fireEvent.click(screen.getByRole('button', { name: 'New team' }))
+    const field = screen.getByLabelText<HTMLInputElement>('New team name')
+    await fireEvent.input(field, { target: { value: 'Example team' } })
+    await fireEvent.submit(field.form!)
+    expect(await screen.findAllByText(/write result is uncertain/)).toHaveLength(1)
+    expect(submitted).toBe(true)
+  })
 
   it('aborts and fences a delayed credential response after leaving the route', async () => {
     history.replaceState(null, '', '/kata?view=credentials#direct=1')
@@ -3527,6 +3866,13 @@ describe('App', () => {
         ),
       ).toBe(true)
     })
+    expect(
+      snapshotRequests.some(
+        (request) =>
+          request.headers.get('X-Kata-Web-Daemon') === 'example-remote' &&
+          new URL(request.url).searchParams.has('limit'),
+      ),
+    ).toBe(false)
     releaseRemoteReferences()
     expect(window.location.search).toBe('?view=all-open')
     now += 10_000
@@ -5297,7 +5643,7 @@ describe('App', () => {
     await fireEvent.input(input, { target: { value: 'Renew passport' } })
     await fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() =>
-      expect(document.querySelector('.mutation-message')?.textContent).toBe(
+      expect(document.querySelector('.mutation-message')?.textContent).toContain(
         'conflict: project name taken',
       ),
     )
@@ -5323,12 +5669,12 @@ describe('App', () => {
     const input = await screen.findByRole('textbox', { name: 'Quick capture' })
     await fireEvent.input(input, { target: { value: 'Renew passport' } })
     await fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => expect(banner()).toBe('conflict: project name taken'))
+    await waitFor(() => expect(banner()).toContain('conflict: project name taken'))
     const before = snapshots
     importing.resolve(Response.json({ created: true }))
     await waitFor(() => expect(snapshots).toBeGreaterThan(before))
     await new Promise((resolve) => setTimeout(resolve))
-    expect(banner()).toBe('conflict: project name taken')
+    expect(banner()).toContain('conflict: project name taken')
   })
 
   function stubFirstRunWrites({
@@ -5661,6 +6007,7 @@ describe('App', () => {
       }),
     )
     render(App)
+    await screen.findByText('1 task')
     await fireEvent.click(await screen.findByRole('button', { name: 'New task' }))
     await fireEvent.click(screen.getByRole('combobox', { name: 'Project: example-project' }))
     await fireEvent.click(screen.getByRole('option', { name: 'example-workspace' }))
@@ -6116,7 +6463,8 @@ describe('App', () => {
     })
   })
 
-  it('preserves a comment draft during transparent session renewal', async () => {
+  it('preserves a comment draft and its error during transparent session renewal', async () => {
+    const renewal = Promise.withResolvers<void>()
     history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -6153,6 +6501,7 @@ describe('App', () => {
           })
         }
         if (target.pathname === '/api/v1/ui/session/local') {
+          await renewal.promise
           return Response.json({
             session: 'renewed-session',
             csrf: 'renewed-csrf',
@@ -6180,6 +6529,8 @@ describe('App', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
 
     await waitFor(() => expect(commentRejected).toBe(true))
+    await screen.findByText("Can't make changes. Refresh or check access.")
+    renewal.resolve()
     await waitFor(() =>
       expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Comment' }).value).toBe(
         'Keep this draft',
@@ -6290,6 +6641,7 @@ describe('App', () => {
           )
         }
         if (path === '/api/v1/ui/snapshot') {
+          if (new URL(request.url).searchParams.get('limit') === '200') return emptyPage()
           if (request.headers.has('If-None-Match')) return new Response(null, { status: 304 })
           if (++fullReads >= 2) return reload.promise
         }
@@ -6377,6 +6729,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname === '/api/v1/ui/snapshot') {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotRequests.push(request)
           if (snapshotRequests.length === 1) {
             return Response.json(initial, { headers: { ETag: '"snapshot-1"' } })
@@ -6536,6 +6889,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname === '/api/v1/ui/snapshot') {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotRequests.push(request)
           const etag = snapshotRequests.length === 1 ? '"snapshot-1"' : '"snapshot-2"'
           if (request.headers.get('If-None-Match') === etag) {
@@ -6605,6 +6959,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname === '/api/v1/ui/snapshot') {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotRequests.push(request)
           if (target.searchParams.has('selected_issue_uid')) {
             if (request.headers.get('If-None-Match') === '"snapshot-selected"') {
@@ -6732,6 +7087,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname === '/api/v1/ui/snapshot') {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotRequests.push(request)
           if (snapshotRequests.length === 1) {
             return Response.json(initial, { headers: { ETag: '"snapshot-1"' } })
@@ -6825,6 +7181,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname === '/api/v1/ui/snapshot') {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotRequests.push(request)
           if (snapshotRequests.length === 1) {
             return Response.json(initial, { headers: { ETag: '"snapshot-1"' } })
@@ -7183,6 +7540,7 @@ describe('App', () => {
             )
           }
           if (path === '/api/v1/ui/references') return references()
+          if (new URL(request.url).searchParams.get('limit') === '200') return emptyPage()
           snapshotReads += 1
           live.cursor = 11 + snapshotReads
           return Response.json(live, { headers: { ETag: `"snapshot-${snapshotReads}"` } })
@@ -7522,6 +7880,10 @@ function availableSelection(issue: ReturnType<typeof snapshot>['collection'][num
   }
 }
 
+function emptyPage() {
+  return Response.json({ ...snapshot(), collection: [] })
+}
+
 function snapshot() {
   return {
     contract_version: '2',
@@ -7617,6 +7979,131 @@ function stubShortLink(
     }),
   )
   return snapshots
+}
+
+async function setPriority(from: string, to: string) {
+  await fireEvent.click(await screen.findByRole('button', { name: `Priority: ${from}` }))
+  await fireEvent.click(await screen.findByRole('menuitemradio', { name: to }))
+}
+
+async function addLabel(label: string) {
+  const add = await screen.findByRole<HTMLButtonElement>('button', { name: 'Add label' })
+  await waitFor(() => expect(add.disabled).toBe(false))
+  await fireEvent.click(add)
+  const input = await screen.findByRole('textbox', { name: 'New label' })
+  await fireEvent.input(input, { target: { value: label } })
+  await fireEvent.keyDown(input, { key: 'Enter' })
+}
+
+async function pickScheduledDay(day: RegExp) {
+  const edit = await screen.findByRole<HTMLButtonElement>('button', { name: /^Edit scheduled:/ })
+  await waitFor(() => expect(edit.disabled).toBe(false))
+  await fireEvent.click(edit)
+  await fireEvent.click(screen.getByRole('gridcell', { name: day }))
+}
+
+// Serves one open task whose every write raises its revision, and holds each
+// list read after the first save is answered until released. A held read answers with the
+// task as it was when the read arrived.
+function stubTaskEdits(
+  hooks: {
+    taskRead?: () => Response | Promise<Response> | undefined
+    write?: () => Promise<void | Response>
+    path?: string
+    fields?: Record<string, unknown>
+  } = {},
+) {
+  history.replaceState(null, '', hooks.path ?? '/kata?issue=01J00000000000000000000001')
+  sessionStorage.setItem(
+    'kata.web.session.v1',
+    JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+  )
+  const data = snapshot()
+  const task = data.collection[0]!
+  Object.assign(task, {
+    priority: 2,
+    labels: ['bug'],
+    metadata: { scheduled_on: '2027-01-15' },
+    scheduled_on_date: '2027-01-15',
+    ...hooks.fields,
+  })
+  data.collection.push({
+    ...structuredClone(task),
+    id: 2,
+    uid: '01J00000000000000000000003',
+    short_id: 'b2',
+    qualified_id: 'example-project#b2',
+    title: 'Second issue',
+  })
+  const writes: Request[] = []
+  const taskReads: URL[] = []
+  let saved = false
+  const { promise: held, resolve: release } = Promise.withResolvers<void>()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = requestOf(input, init)
+      const target = new URL(request.url)
+      if (target.pathname.endsWith('/api/v1/ui/daemons')) return Response.json(daemonRoster())
+      if (target.pathname.endsWith('/api/v1/ui/telemetry')) return telemetryAccepted()
+      if (target.pathname.endsWith('/api/v1/ui/references'))
+        return Response.json({ issues: [], labels: [], owners: [], projects: [] })
+      if (request.method !== 'GET') {
+        writes.push(request)
+        const failure = await hooks.write?.()
+        if (failure) return failure
+        data.cursor += 1
+        task.revision += 1
+        if (target.pathname.endsWith('/actions/priority')) Object.assign(task, { priority: 1 })
+        if (target.pathname.endsWith('/labels/needs-review'))
+          task.labels = task.labels.filter((label) => label !== 'needs-review')
+        if (target.pathname.endsWith('/labels')) {
+          const { label } = await jsonRecord(request.clone())
+          task.labels = [...task.labels, String(label) as never]
+        }
+        if (target.pathname.endsWith('/metadata')) {
+          const { patch } = await jsonRecord(request.clone())
+          Object.assign(task.metadata, patch)
+          Object.assign(task, { scheduled_on_date: (task.metadata as never)['scheduled_on'] })
+        }
+        saved = true
+        return Response.json({ changed: true, issue: task })
+      }
+      if (!target.pathname.endsWith('/api/v1/ui/snapshot'))
+        return Response.json({}, { status: 404 })
+      const oneTask = target.searchParams.get('limit') === '1'
+      if (oneTask) {
+        taskReads.push(target)
+        const answer = hooks.taskRead?.()
+        if (answer) return answer
+      }
+      const uid = target.searchParams.get('selected_issue_uid')
+      const selected = data.collection.find((issue) => issue.uid === uid)
+      const labels = (selected?.labels ?? []).map((label) => ({
+        issue_id: selected!.id,
+        label,
+        author: 'user-a',
+        created_at: task.created_at,
+      }))
+      const answer = JSON.stringify({
+        ...data,
+        ...(target.searchParams.get('include_graph') === 'true'
+          ? { graph: { issues: data.collection, links: [], edges: [], unresolved_refs: [] } }
+          : {}),
+        ...(selected ? { selected: { ...availableSelection(selected), labels } } : {}),
+      })
+      const headers = { 'Content-Type': 'application/json', ETag: `"snapshot-${data.cursor}"` }
+      if (!oneTask && saved) await held
+      return new Response(answer, { headers })
+    }),
+  )
+  return {
+    capabilities: data.capabilities,
+    writes,
+    taskReads,
+    saved: () => saved,
+    releaseList: () => release(),
+  }
 }
 
 function shortLinkResolved(): Response {

@@ -69,7 +69,7 @@ func PrepareProjectMergeRecords(
 	for _, rec := range recs {
 		switch rec := rec.(type) {
 		case *EventExport:
-			if workflowDefinitionEvent(rec.Type) {
+			if WorkflowDefinitionEvent(rec.Type) {
 				var body CronDefinitionEvent
 				if err := json.Unmarshal(rec.Payload, &body); err != nil {
 					return nil, err

@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"hegel.dev/go/hegel"
 )
 
@@ -51,11 +52,11 @@ func TestSummaryRetainedRelayFeatures(t *testing.T) {
 		body, err := db.EncodeRelaySourceEvent(event)
 		require.NoError(t, err)
 		envelope := db.RelayEnvelope{Stream: db.RelayStreamEvent, Body: body}
-		required, err := db.RelayEnvelopeRequiredFeatures(envelope)
+		required, err := feddb.RelayEnvelopeRequiredFeatures(envelope)
 		require.NoError(t, err)
 		require.Equal(t, "cron_run_summary_v2,cron_v1", required)
 		corrupted := bytes.Replace(body, []byte(kind), []byte("cron.run.modified"), 1)
-		_, err = db.RelayEnvelopeRequiredFeatures(db.RelayEnvelope{Stream: db.RelayStreamEvent, Body: corrupted})
+		_, err = feddb.RelayEnvelopeRequiredFeatures(db.RelayEnvelope{Stream: db.RelayStreamEvent, Body: corrupted})
 		require.ErrorIs(t, err, db.ErrFederationIngestValidation)
 		require.ErrorIs(t, err, db.ErrRemoteEventHashMismatch)
 		records, err := json.Marshal([][]byte{body})

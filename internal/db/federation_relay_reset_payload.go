@@ -93,7 +93,7 @@ func DecodeRootResetPayload(pin RootKeyPin, snapshot RootResetSnapshot) ([]Remot
 			events = append(events, event)
 		}
 	}
-	if err := validateCronResetHistory(events[:len(sources)], events[len(sources):], pin.AuthorityUID); err != nil {
+	if err := ValidateCronResetHistory(events[:len(sources)], events[len(sources):], pin.AuthorityUID); err != nil {
 		return nil, provenance, err
 	}
 	receipts := map[string]AttributionReceipt{}
@@ -122,7 +122,7 @@ func DecodeRootResetPayload(pin RootKeyPin, snapshot RootResetSnapshot) ([]Remot
 			}
 		}
 	}
-	projection := FoldEvents(remoteResetFoldEvents(events))
+	projection := FoldEvents(RemoteResetFoldEvents(events))
 	digests := map[string]bool{}
 	for _, artifact := range artifacts {
 		_, issueExists := projection.Issues[artifact.IssueUID]
@@ -160,7 +160,8 @@ func DecodeRootResetPayload(pin RootKeyPin, snapshot RootResetSnapshot) ([]Remot
 	return events, provenance, nil
 }
 
-func remoteResetFoldEvents(events []RemoteEvent) []FoldEvent {
+// RemoteResetFoldEvents converts the events of a reset for the fold.
+func RemoteResetFoldEvents(events []RemoteEvent) []FoldEvent {
 	result := make([]FoldEvent, 0, len(events))
 	for _, event := range events {
 		fold := FoldEvent{UID: event.EventUID, ProjectUID: event.ProjectUID, OriginInstanceUID: event.OriginInstanceUID, Type: event.Type, Actor: event.Actor, HLCPhysicalMS: event.HLCPhysicalMS, HLCCounter: event.HLCCounter, CreatedAt: event.CreatedAt.UTC().Format(EventTimestampFormat), Payload: event.Payload}
