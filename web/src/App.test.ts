@@ -134,47 +134,23 @@ describe('App', () => {
     await open('Example issue')
     const message = status === 400 ? /Priority refused/ : /write result is uncertain/
     await screen.findByText(message)
+    await fireEvent.click(screen.getByRole('button', { name: 'Graph' }))
+    await screen.findByRole('region', { name: 'Reachable task graph' })
+    expect(screen.getByText(message)).toBeTruthy()
     if (status === 400) {
       await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
       expect(screen.queryByText(message)).toBeNull()
     }
-    await open('Second issue')
+    history.back()
+    await waitFor(() =>
+      expect(screen.queryByRole('region', { name: 'Reachable task graph' })).toBeNull(),
+    )
+    if (status === 503) expect(screen.getByText(message)).toBeTruthy()
+    history.back()
+    await screen.findByRole('heading', { name: 'Second issue' })
     expect(screen.queryByText(message)).toBeNull()
     await open('Example issue')
     expect(screen.queryByText(message)).toBeNull()
-  })
-
-  function refusePriority() {
-    return Promise.resolve(
-      Response.json(
-        { error: { code: 'validation', message: 'Priority refused' } },
-        { status: 400 },
-      ),
-    )
-  }
-
-  it('keeps the refusal when opening Graph on the same task', async () => {
-    stubTaskEdits({ write: refusePriority })
-    render(App)
-    await setPriority('P2', 'P1')
-    await screen.findByText(/Priority refused/)
-    await fireEvent.click(screen.getByRole('button', { name: 'Graph' }))
-    await screen.findByRole('region', { name: 'Reachable task graph' })
-    expect(screen.getByText(/Priority refused/)).toBeTruthy()
-  })
-
-  it('shows a refused board edit once inside the task drawer', async () => {
-    stubTaskEdits({
-      path: '/kata?scope=01J00000000000000000000002&layout=board&issue=01J00000000000000000000001',
-      write: refusePriority,
-    })
-    render(App)
-    await setPriority('P2', 'P1')
-    const drawer = screen.getByRole('dialog', { name: 'Issue detail' })
-    const error = await screen.findByText(/Priority refused/)
-    expect(drawer.contains(error)).toBe(true)
-    await fireEvent.click(within(drawer).getByRole('button', { name: 'Dismiss' }))
-    expect(screen.queryByText(/Priority refused/)).toBeNull()
   })
 
   it('keeps board cards still until a list that holds the edit arrives', async () => {
@@ -5486,73 +5462,6 @@ describe('App', () => {
     expect(banner()).toContain('conflict: project name taken')
   })
 
-  it('clears a refused change on another task, on browser back, and on dismiss', async () => {
-    const data = snapshot()
-    data.collection.push({
-      ...data.collection[0]!,
-      id: 2,
-      uid: '01J00000000000000000000009',
-      short_id: 'b2',
-      qualified_id: 'example-project#b2',
-      title: 'Second issue',
-    })
-    stubShortLink(shortLinkResolved, daemonRoster(), data)
-    const respond = vi.mocked(fetch).getMockImplementation()!
-    vi.mocked(fetch).mockImplementation(async (input, init) => {
-      const request = requestOf(input, init)
-      const url = new URL(request.url)
-      if (request.method === 'POST' && url.pathname.endsWith('/actions/close')) {
-        return Response.json(
-          { error: { code: 'validation', message: 'issue has 1 open children' } },
-          { status: 400 },
-        )
-      }
-      const uid = url.searchParams.get('selected_issue_uid')
-      const issue = data.collection.find((entry) => entry.uid === uid)
-      if (issue && url.pathname.endsWith('/api/v1/ui/snapshot'))
-        return Response.json(
-          { ...data, selected: availableSelection(issue) },
-          { headers: { ETag: `"${uid}"` } },
-        )
-      return respond(input, init)
-    })
-    history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
-    render(App)
-    const banner = () => document.querySelector('.mutation-message')
-    async function refuse(): Promise<void> {
-      // The button does nothing until the opened task has loaded.
-      const dialog = await waitFor(() => {
-        void fireEvent.click(screen.getByRole('button', { name: 'Complete…' }))
-        return screen.getByRole('dialog')
-      })
-      await fireEvent.input(within(dialog).getByRole('textbox', { name: /Evidence value/ }), {
-        target: { value: 'make test' },
-      })
-      await fireEvent.input(within(dialog).getByRole('textbox', { name: /Completion note/ }), {
-        target: { value: 'Everything is finished and was checked by hand today.' },
-      })
-      await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
-      await waitFor(() => expect(banner()?.textContent).toContain('issue has 1 open children'))
-      await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
-    }
-
-    await refuse()
-    await fireEvent.click(screen.getByText('Second issue'))
-    await screen.findByRole('heading', { name: 'Second issue' })
-    expect(banner()).toBeNull()
-
-    await refuse()
-    history.replaceState(null, '', '/kata')
-    await fireEvent(window, new PopStateEvent('popstate'))
-    await waitFor(() => expect(banner()).toBeNull())
-
-    await fireEvent.click(screen.getByText('Second issue'))
-    await screen.findByRole('heading', { name: 'Second issue' })
-    await refuse()
-    await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
-    expect(banner()).toBeNull()
-  })
-
   function stubFirstRunWrites({
     staleCatalog = false,
     otherInbox = false,
@@ -5702,9 +5611,6 @@ describe('App', () => {
     await fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() => expect(writes.some(({ path }) => path.endsWith('/issues'))).toBe(true))
     await waitFor(() => expect((input as HTMLInputElement).disabled).toBe(false))
-    expect(screen.getByRole('alert').textContent).toContain('validation: Try again')
-    await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
-    expect(screen.queryByRole('alert')).toBeNull()
     await fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() =>
       expect(writes.filter(({ path }) => path.endsWith('/issues'))).toHaveLength(2),

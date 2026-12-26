@@ -196,6 +196,7 @@ test.describe('on a phone', () => {
       const dismiss = page.getByRole('button', { name: 'Dismiss' })
       await expect(dismiss).toBeInViewport()
       await expect(complete).toBeInViewport()
+      await complete.click({ trial: true })
       const message = page.getByText(/10 open children/)
       const scrolled = await message.evaluate((node) => {
         node.scrollTop = node.scrollHeight

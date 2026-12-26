@@ -31,6 +31,8 @@ describe('QuickCapture', () => {
     submission.reject(new Error('Server unavailable'))
     await waitFor(() => expect(input.disabled).toBe(false))
     expect(screen.queryByRole('alert')).toBeNull()
+    await view.rerender({ mutationMessage: undefined })
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('never moves a task to another project when the picked one goes away', async () => {

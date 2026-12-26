@@ -5153,6 +5153,26 @@ describe('AppShell task selection', () => {
     mount.path = '/kata'
   })
 
+  test('shows a refused board edit once inside the task drawer', async () => {
+    const onDismissMutationMessage = vi.fn()
+    render(AppShell, {
+      props: {
+        route: { ...listRoute, board: true, issueUID: firstUID },
+        snapshot: twoTaskSnapshot(),
+        loading: false,
+        ...mutationProps(),
+        mutationMessage: 'Priority refused',
+        onDismissMutationMessage,
+        onNavigate: vi.fn(),
+        onCreateProject: vi.fn(async () => ({ changed: true })),
+      },
+    })
+    const drawer = screen.getByRole('dialog', { name: 'Issue detail' })
+    expect(drawer.contains(screen.getByText('Priority refused'))).toBe(true)
+    await fireEvent.click(within(drawer).getByRole('button', { name: 'Dismiss' }))
+    expect(onDismissMutationMessage).toHaveBeenCalledTimes(1)
+  })
+
   test('keeps a half-typed comment when the open task moves from the board to the list', async () => {
     const props = {
       route: { ...listRoute, board: true as const, issueUID: firstUID },
