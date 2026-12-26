@@ -372,7 +372,7 @@ func renderFormFooterHint(s inputState, innerW int, hint string) string {
 
 // renderFormStatus surfaces in-form errors (editor cancel / error,
 // empty-comment block on commit), or why the focused text can't be edited
-// here. Empty when no status to show.
+// here. Empty when no status to show. The form reserves one row for it.
 func renderFormStatus(s inputState) string {
 	if s.err == "" {
 		if f := s.activeField(); f != nil && f.long != "" {
@@ -380,7 +380,7 @@ func renderFormStatus(s inputState) string {
 		}
 		return ""
 	}
-	return errorStyle.Render(sanitizeProse(s.err))
+	return errorStyle.Render(sanitizeProseLine(strings.Join(strings.Fields(s.err), " ")))
 }
 
 // renderTinyFormFallback is the degraded render for terminals smaller
