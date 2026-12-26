@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"net"
 	"net/http"
 	"os"
 	"slices"
@@ -606,15 +605,13 @@ func pushDirectSpoke(
 				if err != nil {
 					return recordFederationSyncError(ctx, store, binding.ProjectID, err)
 				}
-				ack, err := sendFederationPushBatch(ctx, store, binding.ProjectID, batch, func() (api.FederationIngestEventsBody, error) {
-					return client.IngestProjectEventsWithOptions(ctx, hubProjectID,
-						federationIngestEnvelopes(batch), IngestProjectEventsOptions{
-							MoveSourceTokens:           sourceTokens,
-							AdoptionBaseline:           adoptionBaseline,
-							AdoptionBaselineEndEventID: adoptionBaselineEndEventID,
-							PartialNotEnrolled:         adoptionBaseline == "",
-						})
-				})
+				ack, err := client.IngestProjectEventsWithOptions(ctx, hubProjectID,
+					federationIngestEnvelopes(batch), IngestProjectEventsOptions{
+						MoveSourceTokens:           sourceTokens,
+						AdoptionBaseline:           adoptionBaseline,
+						AdoptionBaselineEndEventID: adoptionBaselineEndEventID,
+						PartialNotEnrolled:         adoptionBaseline == "",
+					})
 				if err != nil {
 					var statusErr *HubStatusError
 					if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusBadRequest {
@@ -792,30 +789,6 @@ func pushDirectSpoke(
 		}
 	}
 	return nil
-}
-
-// sendFederationPushBatch notes before a push that the hub may receive the
-// batch's creations, and drops the note when the hub provably stored nothing. A
-// lost reply leaves it, so a reset never restores a task the hub had and purged.
-func sendFederationPushBatch(ctx context.Context, store db.Storage, projectID int64, batch []db.Event, send func() (api.FederationIngestEventsBody, error)) (api.FederationIngestEventsBody, error) {
-	if !slices.ContainsFunc(batch, func(event db.Event) bool { return event.Type == "issue.created" }) {
-		return send()
-	}
-	sent, err := store.FederationSentCursor(ctx, projectID)
-	if err != nil {
-		return api.FederationIngestEventsBody{}, err
-	}
-	if err := store.SetFederationSentCursor(ctx, projectID, max(sent, batch[len(batch)-1].ID)); err != nil {
-		return api.FederationIngestEventsBody{}, err
-	}
-	ack, err := send()
-	var refused *HubStatusError
-	var network *net.OpError
-	if errors.As(err, &refused) && refused.StatusCode >= 400 && refused.StatusCode < 500 ||
-		errors.As(err, &network) && network.Op == "dial" {
-		err = errors.Join(err, store.SetFederationSentCursor(ctx, projectID, sent))
-	}
-	return ack, err
 }
 
 // PushDirectSpoke drains pending direct-spoke events without requiring pull authority.

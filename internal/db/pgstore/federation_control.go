@@ -243,19 +243,6 @@ func (s *Store) FederationKeptIssue(ctx context.Context, projectID int64, issueU
 	return db.FederationKeptIssue(ctx, s, projectID, issueUID)
 }
 
-// FederationSentCursor returns the last pushed creation batch the hub may have.
-func (s *Store) FederationSentCursor(ctx context.Context, projectID int64) (int64, error) {
-	cursor, err := db.FederationSentCursor(ctx, s, projectID)
-	return cursor, mapSQLError(err, nil)
-}
-
-// SetFederationSentCursor stores the cursor FederationSentCursor returns.
-func (s *Store) SetFederationSentCursor(ctx context.Context, projectID, cursor int64) error {
-	return s.withSerializableTx(ctx, func(tx *sql.Tx) error {
-		return mapSQLError(db.SetFederationSentCursorTx(ctx, tx, projectID, cursor), nil)
-	})
-}
-
 // AdvanceFederationPullCursor records the highest consumed hub event id.
 func (s *Store) AdvanceFederationPullCursor(ctx context.Context, projectID, nextCursor int64) error {
 	return s.updateFederationCursor(ctx, projectID, nextCursor, false)

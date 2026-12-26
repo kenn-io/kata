@@ -488,9 +488,10 @@ A read-only spoke has no push that could clear a blocker, so its reset runs and
 keeps the edits held since it last left.
 
 A reset must not bring back a task the hub purged. It keeps a creation only if
-the hub cannot have received it, so before each push with a creation the spoke
-stores the push's last event ID, and takes it back only when the hub refuses the
-push or the connection fails. Tasks that ever moved between projects get no
+the hub never acknowledged it and no other instance has an event for the task. If
+the hub received a creation but its reply got lost, and the hub then purges the
+task, the spoke's copy stays, and enabling push after a read-only rejoin creates
+the task on the hub again. Tasks that ever moved between projects get no
 protection, because a spoke cannot tell from its log whether the hub still has
 them. On other shared tasks, skipped comments, comment edits, and added labels
 and links stay. Other skipped edits go, because one newer than the hub's snapshot

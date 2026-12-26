@@ -3198,17 +3198,17 @@ version. It keeps some work that never reached the hub: batches passed over with
 
 | Skipped or held work | After the reset |
 | --- | --- |
-| Tasks created here that the hub cannot have received | Kept in full |
+| New tasks created here that the hub never confirmed | Kept in full |
 | Comments, comment edits, and added labels and links on shared tasks | Kept |
 | Skipped: other changes to shared tasks, such as a new title, a close, or a removed label or link | Dropped |
 | Held: other changes to shared tasks | The newer of your change and the hub's version shows, on the hub too once push is enabled |
 | Any work on a task that the hub purged | Gone |
 | Any work on a task that ever moved between projects | Can be lost |
 
-A new task is also lost if a push that contained it ended without an answer, for
-example because the connection broke or a proxy returned an error. Kata cannot
-tell whether the hub received that task and purged it. Work skipped with an older
-version of Kata is lost too. Run `kata export` first if you need any of it.
+If the hub received a new task but its reply got lost, and the hub then purges
+that task, your copy stays, and enabling push after a read-only rejoin creates
+the task on the hub again. Work skipped with an older version of Kata is lost.
+Run `kata export` before the reset if you need any work that it does not keep.
 
 ## Consistency limitations
 

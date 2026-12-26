@@ -67,10 +67,6 @@ const FederationHeldCursorPrefix = "federation_held_cursor."
 // FederationAcknowledgedEventPrefix identifies events accepted out of order.
 const FederationAcknowledgedEventPrefix = "federation_acknowledged_event."
 
-// FederationSentCursorPrefix identifies the last push with a creation that the
-// hub may have received.
-const FederationSentCursorPrefix = "federation_sent_cursor."
-
 // FederationSkippedCommentPrefix identifies tasks with a comment that a
 // quarantine skip kept from the hub.
 const FederationSkippedCommentPrefix = "federation_skipped_comment."
@@ -344,7 +340,7 @@ func keepFederationLocalTx(ctx context.Context, tx *sql.Tx, projectID, eventID i
 }
 
 // KeepSkippedFederationEvents marks what a reset keeps of the events a
-// quarantine skip passes over: whole tasks the hub never received, and comments
+// quarantine skip passes over: whole tasks the hub never confirmed, and comments
 // and added labels and links on other tasks. Other edits are left out, because
 // one newer than the hub's snapshot would show a state the hub never gets, and
 // so are tasks that ever moved between projects. Call it before the push cursor advances to through.
@@ -375,43 +371,25 @@ func federationNeverMovedSQL(alias string) string {
 	return `NOT EXISTS (SELECT 1 FROM events other WHERE other.issue_uid=` + alias + `.issue_uid AND (other.type='issue.moved' OR other.project_id<>` + alias + `.project_id))`
 }
 
-// federationUnsentCreationSQL selects creations the hub cannot have received,
-// of tasks that never moved.
+// federationUnsentCreationSQL selects creations of tasks that never moved and
+// that no other instance has touched. The caller excludes creations the hub
+// acknowledged. A push whose reply was lost still counts as unsent.
 func federationUnsentCreationSQL(alias string) string {
 	return alias + `.type='issue.created' AND ` + federationNeverMovedSQL(alias) + `
- AND NOT EXISTS (SELECT 1 FROM events other WHERE other.issue_uid=` + alias + `.issue_uid AND other.origin_instance_uid<>` + alias + `.origin_instance_uid)
- AND NOT ` + federationCursorSQL(FederationSentCursorPrefix, alias, ">=")
+ AND NOT EXISTS (SELECT 1 FROM events other WHERE other.issue_uid=` + alias + `.issue_uid AND other.origin_instance_uid<>` + alias + `.origin_instance_uid)`
 }
 
 // federationHeldCreationSQL selects unsent creations that a read-only rejoin
 // holds. The query binds this spoke's instance UID as $2.
 func federationHeldCreationSQL(alias string) string {
 	return `(` + alias + `.origin_instance_uid=$2 AND ` + federationUnsentCreationSQL(alias) + `
- AND ` + federationCursorSQL(FederationHeldCursorPrefix, alias, "<") + ` AND ` + FederationUnresolvedEventSQL(alias) + `
+ AND ` + federationAfterHeldCursorSQL(alias) + ` AND ` + FederationUnresolvedEventSQL(alias) + `
  AND NOT EXISTS (SELECT 1 FROM federation_bindings b WHERE b.project_id=` + alias + `.project_id AND b.push_cursor_event_id>=` + alias + `.id))`
 }
 
-// federationCursorSQL compares a project's stored cursor with the alias event.
-func federationCursorSQL(prefix, alias, compare string) string {
-	return `EXISTS (SELECT 1 FROM projects p JOIN meta h ON h.key='` + prefix + `' || p.uid
- WHERE p.id=` + alias + `.project_id AND CASE WHEN h.key='` + prefix + `' || p.uid THEN CAST(h.value AS BIGINT) END` + compare + alias + `.id)`
-}
-
-// FederationSentCursor returns the last event of a push with a creation that
-// the hub may have received, whether or not its reply arrived.
-func FederationSentCursor(ctx context.Context, q MoveQuery, projectID int64) (int64, error) {
-	var cursor int64
-	err := q.QueryRowContext(ctx, `SELECT CAST(m.value AS BIGINT) FROM meta m JOIN projects p ON m.key=$1 || p.uid WHERE p.id=$2`, FederationSentCursorPrefix, projectID).Scan(&cursor)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
-	}
-	return cursor, err
-}
-
-// SetFederationSentCursorTx stores the cursor FederationSentCursor returns.
-func SetFederationSentCursorTx(ctx context.Context, tx *sql.Tx, projectID, cursor int64) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) SELECT $1 || uid,CAST(CAST($2 AS BIGINT) AS TEXT) FROM projects WHERE id=$3 ON CONFLICT(key) DO UPDATE SET value=excluded.value`, FederationSentCursorPrefix, cursor, projectID)
-	return err
+func federationAfterHeldCursorSQL(alias string) string {
+	return `EXISTS (SELECT 1 FROM projects p JOIN meta h ON h.key='` + FederationHeldCursorPrefix + `' || p.uid
+ WHERE p.id=` + alias + `.project_id AND CASE WHEN h.key='` + FederationHeldCursorPrefix + `' || p.uid THEN CAST(h.value AS BIGINT) END<` + alias + `.id)`
 }
 
 // HasFederationEventsToRestore reports whether a reset left local events that
@@ -1260,7 +1238,7 @@ func ClearFederatedMovedIssueHistory(ctx context.Context, tx *sql.Tx, projectID 
 // FederationHeldEventSQL selects local edits beyond a departed source's cursor.
 func FederationHeldEventSQL(alias string) string {
 	return alias + `.type NOT IN ('issue.created','issue.moved',` + FederationSnapshotEventTypesSQL() + `)
- AND ` + federationCursorSQL(FederationHeldCursorPrefix, alias, "<")
+ AND ` + federationAfterHeldCursorSQL(alias)
 }
 
 // ClearFederatedProjectEvents retains source envelopes still contributing to
