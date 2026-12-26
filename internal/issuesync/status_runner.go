@@ -32,6 +32,11 @@ type StatusPrefetchRun interface {
 const statusPageSize = 100
 const statusRunTimeout = 25 * time.Minute
 
+// maxServerErrorWait bounds the delays that consecutive server errors may add
+// to one status pass. One broken item must not hold back the others, but a
+// provider that is down must not hold back the other projects.
+const maxServerErrorWait = 30 * time.Second
+
 var errStatusIntentChanged = errors.New("issue status intent changed before dispatch")
 
 func ambiguousStatusError(err error) bool {
@@ -130,6 +135,8 @@ type statusPass struct {
 	startedAt time.Time
 	eventFork activity.Admission
 	updated   *int
+	// serverErrorWait sums the delays of server errors since the last other result.
+	serverErrorWait time.Duration
 }
 
 func (p *statusPass) execute() error {
@@ -225,15 +232,19 @@ func (p *statusPass) lap(pending bool, attempted map[int64]bool, failures *[]err
 		}
 		// A rate limit fails every later request fast. Leave this mapping for
 		// the next run rather than consuming the rest of the lap as failures.
-		limited, ok := errors.AsType[*StatusError](itemErr)
-		rateLimited := ok && limited != nil && limited.RetryAfter > 0 && !limited.Ambiguous
+		rateLimited := IsRateLimit(itemErr)
+		if failure, ok := errors.AsType[*StatusError](itemErr); ok && failure.HTTPStatus >= 500 {
+			p.serverErrorWait += failure.RetryAfter
+		} else {
+			p.serverErrorWait = 0
+		}
 		if rateLimited {
 			cursor.After = previousAfter
 		}
 		if err := p.checkpoint(pending, cursor); err != nil {
 			return true, err
 		}
-		if rateLimited || itemErr != nil && (ambiguousStatusError(itemErr) || p.stopsPass(itemErr)) {
+		if rateLimited || p.serverErrorWait > maxServerErrorWait || itemErr != nil && (ambiguousStatusError(itemErr) || p.stopsPass(itemErr)) {
 			return true, nil
 		}
 	}
@@ -292,6 +303,11 @@ func (p *statusPass) service(m db.IssueStatusMapping, pending bool) error {
 	}
 	if !pending {
 		obs, err := p.run.ReadStatus(p.statusCtx, m)
+		if failure, ok := errors.AsType[*StatusError](err); ok && failure.HTTPStatus >= 500 {
+			if issue, lookupErr := p.r.config.Store.IssueByID(p.statusCtx, *m.Mapping.IssueID); lookupErr == nil {
+				return fmt.Errorf("status of %s not read: %w", issue.ShortID, err)
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -305,7 +321,9 @@ func (p *statusPass) service(m db.IssueStatusMapping, pending bool) error {
 		desired = "closed"
 	}
 	obs, err := p.run.WriteStatus(p.statusCtx, m, desired, p.admission(m))
-	if blockedStatusError(err) && m.PendingEvent.IssueShortID != nil {
+	failure, ok := errors.AsType[*StatusError](err)
+	unavailable := ok && failure.HTTPStatus >= 500 && !failure.Ambiguous
+	if (blockedStatusError(err) || unavailable) && m.PendingEvent.IssueShortID != nil {
 		return fmt.Errorf("status change for %s not sent: %w", *m.PendingEvent.IssueShortID, err)
 	}
 	if err != nil {

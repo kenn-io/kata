@@ -424,8 +424,11 @@ provider pacing/cooldowns and `Retry-After`; redact response bodies, transport
 diagnostics, credentials, and content from errors. Notion documents committed
 writes that return 503. [Notion retry guidance](https://developers.notion.com/reference/request-limits#retry-a-write-that-returns-503).
 
-Ordinary per-object errors advance the scan cursor and retry next lap. Store
-no per-object retry schedule or error history. Existing binding status records
+Ordinary per-object errors, including server errors, advance the scan cursor and
+retry next lap. A rate limit ends the pass and leaves its object for the next
+run. Consecutive server errors that ask for more than 30 seconds of waiting also
+end the pass, so an outage does not hold back other projects. Store no
+per-object retry schedule or error history. Existing binding status records
 retain the latest sanitized run error. A blocked status attempt still advances
 the successfully imported content cursor and releases its claim, without
 recording overall success. Successful content imports must not hide

@@ -23,6 +23,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
   instead of `no issues` while loading or after a load fails.
 - Wait less for `kata sync linear once` on a two-way sync. It no longer waits
   1.5 seconds per linked issue to check status.
+- Keep two-way status sync going when Plane, Twenty, or Linear returns a server
+  error for one task. The other tasks still sync, and the error names the task.
+  That one task used to stop the status sync of all others.
 - Read a task with many links faster over MCP from a remote daemon. `kata_show`
   and `kata_brief` now load linked tasks in one graph request instead of one
   request per link.
