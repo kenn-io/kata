@@ -93,7 +93,7 @@ func registerFederationBridgeStatus(humaAPI huma.API, cfg httpd.Config) {
 		if !binding.PushEnabled || !replica.FederationCapabilitiesContain(credential.Capabilities, "push") {
 			direction = "pull_only"
 		}
-		return &api.FederationBridgeStatusResponse{Body: api.FederationBridgeStatusBody{ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, HubURL: binding.HubURL, HubCatalog: metadata.HubCatalog, LocalAccount: binding.RelayConfig.LocalActor, UpstreamAccount: binding.Actor, Direction: direction, State: state, CredentialStatus: metadata.Status, Relay: binding.RelayConfig, Federation: &status}}, nil
+		return &api.FederationBridgeStatusResponse{Body: api.FederationBridgeStatusBody{ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, HubURL: binding.HubURL, HubCatalog: status.HubCatalog, LocalAccount: binding.RelayConfig.LocalActor, UpstreamAccount: binding.Actor, Direction: direction, State: state, CredentialStatus: metadata.Status, Relay: binding.RelayConfig, Federation: &status}}, nil
 	})
 }
 
