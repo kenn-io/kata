@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -20,7 +21,7 @@ func TestResolveBodyOversizedFileReturnsValidationNamingFile(t *testing.T) {
 	require.ErrorAs(t, err, &cliErr)
 	assert.Equal(t, KindValidation, cliErr.Kind)
 	assert.Equal(t, ExitValidation, cliErr.ExitCode)
-	assert.Contains(t, cliErr.Message, path)
+	assert.Contains(t, cliErr.Message, strconv.Quote(path))
 }
 
 func TestResolveBodyOversizedStdinReturnsValidation(t *testing.T) {

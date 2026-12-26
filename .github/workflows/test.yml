@@ -80,6 +80,7 @@ jobs:
             # Pull requests that touch these run the Windows tests. main always does.
             windows:
               - '**/*windows*'
+              - 'internal/cli/**'
               - 'scripts/install.ps1'
               - 'scripts/install_ps1_test.ps1'
               - 'internal/db/dbtest/**'
