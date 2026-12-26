@@ -613,6 +613,11 @@ func pushDirectSpoke(
 						PartialNotEnrolled:         adoptionBaseline == "",
 					})
 				if err != nil {
+					// The next leader may have delivered this batch while the
+					// hub's refusal was on its way here.
+					if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
+						return leaseErr
+					}
 					var statusErr *HubStatusError
 					if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusBadRequest {
 						runRefused := federationRunActorRefused(statusErr.Body)
@@ -629,9 +634,6 @@ func pushDirectSpoke(
 							dependent = &batch[0]
 						}
 						if refused != nil || dependent != nil {
-							if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-								return err
-							}
 							kept, keepErr := keepFederationRefusedLocal(ctx, store, binding, refused, dependent)
 							if keepErr != nil {
 								return recordFederationSyncError(ctx, store, binding.ProjectID, keepErr)
@@ -922,6 +924,9 @@ func pullDirectSpoke(
 			hubPull.recordUnavailable(client.baseURL, pullVersion, status, retryAfter)
 		}
 		releaseProbe()
+		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+			return err
+		}
 		at := time.Now().UTC()
 		if at.Before(pullStartedAt) {
 			at = pullStartedAt

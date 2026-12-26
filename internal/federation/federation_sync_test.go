@@ -527,6 +527,73 @@ func TestSyncFederationOnceHandlesResetRequired(t *testing.T) {
 	assert.Equal(t, int64(91), binding.ReplayHorizonEventID)
 }
 
+func TestFormerLeaderLeavesHubFailureUnrecorded(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		push        bool
+		failingPath string
+		status      int
+	}{
+		{name: "refused push", push: true, failingPath: "/api/v1/projects/42/federation/events:ingest", status: http.StatusConflict},
+		{name: "failed pull", failingPath: "/api/v1/projects/42/federation/events", status: http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			spoke := testenv.New(t)
+			project, err := spoke.DB.CreateProject(ctx, "hub")
+			require.NoError(t, err)
+			binding, err := spoke.DB.UpsertFederationBinding(ctx, db.FederationBinding{
+				ProjectID:            project.ID,
+				Role:                 db.FederationRoleSpoke,
+				HubURL:               "http://127.0.0.1:1",
+				HubProjectID:         42,
+				HubProjectUID:        project.UID,
+				ReplayHorizonEventID: 50,
+				PullCursorEventID:    49,
+				PushEnabled:          tc.push,
+				Actor:                "tester",
+				Enabled:              true,
+			})
+			require.NoError(t, err)
+			if tc.push {
+				_, _, err = spoke.DB.CreateIssue(ctx, db.CreateIssueParams{
+					ProjectID: project.ID, Title: "pending local", Author: "tester",
+				})
+				require.NoError(t, err)
+			}
+
+			var leaseLost atomic.Bool
+			hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != tc.failingPath {
+					http.NotFound(w, r)
+					return
+				}
+				leaseLost.Store(true)
+				http.Error(w, "refused", tc.status)
+			}))
+			t.Cleanup(hub.Close)
+
+			_, _, err = syncFederationOnceWithFence(ctx, spoke.DB, binding, config.FederationCredential{
+				HubURL:       hub.URL,
+				HubProjectID: 42,
+				Token:        "token",
+			}, tc.push, clientOptsWithDefault(clientpkg.Opts{}), nil, func(context.Context) error {
+				if leaseLost.Load() {
+					return errTestFederationLeaseLost
+				}
+				return nil
+			})
+
+			assert.ErrorIs(t, err, errTestFederationLeaseLost)
+			_, err = spoke.DB.ActiveFederationQuarantine(ctx, project.ID, db.FederationQuarantineDirectionPush)
+			assert.ErrorIs(t, err, db.ErrNotFound, "a former leader must not block its successor's pushes")
+			status, err := spoke.DB.FederationSyncStatusByProject(ctx, project.ID)
+			require.NoError(t, err)
+			assert.Nil(t, status.LastError, "a former leader must not overwrite its successor's status")
+		})
+	}
+}
+
 func TestPullDoesNotResetProjectAfterLeaseLoss(t *testing.T) {
 	ctx := t.Context()
 	spoke := testenv.New(t)
