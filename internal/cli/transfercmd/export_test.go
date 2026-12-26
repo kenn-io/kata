@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -93,7 +94,7 @@ func TestExportRejectsSourceDatabase(t *testing.T) {
 	before, err := os.ReadFile(path) //nolint:gosec // G304: database fixture in the isolated test home.
 	require.NoError(t, err)
 
-	for _, output := range []string{"kata.db", "kata.db-wal", "kata.db-shm"} {
+	for _, output := range []string{"kata.db", "kata.db-wal", "kata.db-shm", "missing/../kata.db"} {
 		t.Run(output, func(t *testing.T) {
 			_, err := realdaemon.RunCmdOutput(t, nil, "export", "--output", output)
 			ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
@@ -115,6 +116,32 @@ func TestExportRejectsSourceDatabase(t *testing.T) {
 	require.Equal(t, before, after)
 }
 
+func TestExportDoesNotCreateDirectoryAtOutput(t *testing.T) {
+	home := clitest.SetupKataEnv(t)
+	require.NoError(t, realdaemon.OpenKataTestDB(t, filepath.Join(home, "kata.db")).Close())
+	t.Chdir(home)
+
+	for _, output := range []string{"backups/", "nested/backups/"} {
+		_, err := realdaemon.RunCmdOutput(t, nil, "export", "--output", output)
+		require.ErrorContains(t, err, "create export output:")
+	}
+	assert.NoDirExists(t, "backups")
+	assert.NoDirExists(t, "nested")
+}
+
+func TestExportCreatesParentForBackslashFilename(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows treats backslash as a path separator")
+	}
+	home := clitest.SetupKataEnv(t)
+	require.NoError(t, realdaemon.OpenKataTestDB(t, filepath.Join(home, "kata.db")).Close())
+
+	output := filepath.Join(home, "backups", "\\")
+	_, err := realdaemon.RunCmdOutput(t, nil, "export", "--output", output)
+	require.NoError(t, err)
+	assert.FileExists(t, output)
+}
+
 func TestExportWritesJSONLToOutput(t *testing.T) {
 	home := clitest.SetupKataEnv(t)
 	dbPath := filepath.Join(home, "kata.db")
@@ -129,7 +156,7 @@ func TestExportWritesJSONLToOutput(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 
-	outPath := filepath.Join(home, "export.jsonl")
+	outPath := filepath.Join(home, "backups", "daily", "export.jsonl")
 	out, err := realdaemon.RunCmdOutput(t, nil, "export", "--output", outPath)
 	require.NoError(t, err)
 
@@ -221,6 +248,33 @@ func TestExportReplacesExistingOutput(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(bs), "replacement export")
 	assert.NotContains(t, string(bs), "previous backup")
+}
+
+func TestExportImportFollowSymlinkBeforeDotDot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows resolves .. before following symlinks")
+	}
+	home := clitest.SetupKataEnv(t)
+	require.NoError(t, realdaemon.OpenKataTestDB(t, filepath.Join(home, "kata.db")).Close())
+
+	child := filepath.Join(home, "real", "child")
+	require.NoError(t, os.MkdirAll(child, 0o700))
+	link := filepath.Join(home, "link")
+	if err := os.Symlink(child, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	output := link + "/../exports/k.jsonl"
+	_, err := realdaemon.RunCmdOutput(t, nil, "export", "--output", output)
+	require.NoError(t, err)
+	require.FileExists(t, filepath.Join(home, "real", "exports", "k.jsonl"))
+	assert.NoDirExists(t, filepath.Join(home, "exports"))
+
+	target := link + "/../restores/k.db"
+	_, err = realdaemon.RunCmdOutput(t, nil, "import", "--input", output, "--target", target)
+	require.NoError(t, err)
+	require.FileExists(t, filepath.Join(home, "real", "restores", "k.db"))
+	assert.NoDirExists(t, filepath.Join(home, "restores"))
 }
 
 func TestExportRefusesSymlinkedOutput(t *testing.T) {
