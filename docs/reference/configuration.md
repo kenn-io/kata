@@ -1762,10 +1762,11 @@ checks this during daemon startup before Kata processes documents.
 Configuring an endpoint sends issue titles and bodies to it on every embed.
 That is the privacy consent boundary: the operator who writes this section
 authorizes the data flow. For sensitive projects, prefer a local endpoint (for
-example Ollama on loopback) so issue text never leaves the host. Embeddings are
-local derived state and **do not federate**. Direct spokes use their hub to
-search shared projects and do not embed those projects locally, and no vectors
-are sent to or pulled from federated hubs.
+example Ollama on loopback) so issue text never leaves the host. Each daemon
+embeds its own private, unshared projects. Direct spokes use their hub to
+search shared projects and do not embed those projects locally. A shared
+project can use one producer whose issue vectors are reused; see
+[Sharing embedding vectors](../operations/federation.md#sharing-embedding-vectors).
 
 ### Index freshness
 
@@ -1787,11 +1788,16 @@ to the main database (`kata.vectors.db` for the default `kata.db`). With
 PostgreSQL, they live in `halfvec` tables in the selected Kata schema when the
 optional pgvector extension is installed; core PostgreSQL storage works without
 pgvector. See [PostgreSQL operations](../operations/postgres.md) for extension
-and role requirements. Both forms are derived state rebuilt by re-embedding,
-and portable JSONL exports do not include vectors.
+and role requirements. Both forms are derived state. The only vectors in
+JSONL exports are retained embedding artifacts. Issue vectors indexed before
+v0.19.0 and not re-embedded since or too large for an artifact are left out and
+embedded again after a restore. Comment vectors are also left out, and embedded
+again after a restore only when comment embeddings are enabled.
 
-When you upgrade to a Kata version that changes embedding storage, Kata
-re-embeds every issue from scratch on the first daemon start after the upgrade.
+When you upgrade to a Kata version that resets the SQLite sidecar, Kata rebuilds
+the index on the first daemon start after the upgrade, re-embedding issues
+without a matching embedding artifact and, when enabled, the comments this
+daemon embeds.
 The rebuilt index starts serving immediately, so search returns partial
 semantic results while the backfill drains; the `embeddings` backlog in
 `/health` reports the remaining coverage. An ordinary reconciler backlog with
