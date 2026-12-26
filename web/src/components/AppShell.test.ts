@@ -2336,7 +2336,7 @@ describe('AppShell', () => {
       },
     })
 
-    expect(screen.getByRole('alert').textContent).toBe('validation: Action refused')
+    expect(screen.getByRole('alert').textContent).toContain('validation: Action refused')
   })
 
   test('drops held keyboard selection when sidebar navigation begins', async () => {

@@ -1496,8 +1496,10 @@
     controller: MutationController = mutations,
   ): Promise<boolean> {
     mutationPending = true
+    const startedOn = visit
     try {
       const result = await controller.execute(options, mutate)
+      mutationVisit = startedOn
       mutationState = { ...controller.state }
       if (options.actionKind && mutationMessage(controller.state))
         reportOutcome('error_shown', options.actionKind)
@@ -1520,6 +1522,22 @@
     })
     return runMutation(options, mutate, controller)
   }
+
+  const mutationLocation = $derived(
+    route.kind === 'route-error'
+      ? route.path
+      : JSON.stringify([
+          activeDaemonID,
+          route.view,
+          route.section,
+          route.projectUID,
+          route.issueUID,
+          route.board,
+        ]),
+  )
+  // Returning to the same task starts a new visit, even if a write is still pending.
+  const visit = $derived({ location: mutationLocation })
+  let mutationVisit = $state.raw<typeof visit>()
 
   function selectedIssue(): NonNullable<UISnapshot['selected']>['issue'] | undefined {
     return authority?.snapshot?.selected?.issue
@@ -2126,7 +2144,8 @@
           canMutate={authority.canMutate}
           {mutationPending}
           listBehind={authority.listBehind}
-          mutationMessage={mutationMessage(mutationState)}
+          mutationMessage={mutationVisit === visit ? mutationMessage(mutationState) : undefined}
+          onDismissMutationMessage={() => (mutationVisit = undefined)}
           draftResetGeneration={authority.cursor}
           {draftFenceGeneration}
           {preferences}

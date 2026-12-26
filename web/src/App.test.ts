@@ -5388,7 +5388,7 @@ describe('App', () => {
     await fireEvent.input(input, { target: { value: 'Renew passport' } })
     await fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() =>
-      expect(document.querySelector('.mutation-message')?.textContent).toBe(
+      expect(document.querySelector('.mutation-message')?.textContent).toContain(
         'conflict: project name taken',
       ),
     )
@@ -5414,12 +5414,79 @@ describe('App', () => {
     const input = await screen.findByRole('textbox', { name: 'Quick capture' })
     await fireEvent.input(input, { target: { value: 'Renew passport' } })
     await fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => expect(banner()).toBe('conflict: project name taken'))
+    await waitFor(() => expect(banner()).toContain('conflict: project name taken'))
     const before = snapshots
     importing.resolve(Response.json({ created: true }))
     await waitFor(() => expect(snapshots).toBeGreaterThan(before))
     await new Promise((resolve) => setTimeout(resolve))
-    expect(banner()).toBe('conflict: project name taken')
+    expect(banner()).toContain('conflict: project name taken')
+  })
+
+  it('clears a refused change on another task, on browser back, and on dismiss', async () => {
+    const data = snapshot()
+    data.collection.push({
+      ...data.collection[0]!,
+      id: 2,
+      uid: '01J00000000000000000000009',
+      short_id: 'b2',
+      qualified_id: 'example-project#b2',
+      title: 'Second issue',
+    })
+    stubShortLink(shortLinkResolved, daemonRoster(), data)
+    const respond = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const request = requestOf(input, init)
+      const url = new URL(request.url)
+      if (request.method === 'POST' && url.pathname.endsWith('/actions/close')) {
+        return Response.json(
+          { error: { code: 'validation', message: 'issue has 1 open children' } },
+          { status: 400 },
+        )
+      }
+      const uid = url.searchParams.get('selected_issue_uid')
+      const issue = data.collection.find((entry) => entry.uid === uid)
+      if (issue && url.pathname.endsWith('/api/v1/ui/snapshot'))
+        return Response.json(
+          { ...data, selected: availableSelection(issue) },
+          { headers: { ETag: `"${uid}"` } },
+        )
+      return respond(input, init)
+    })
+    history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
+    render(App)
+    const banner = () => document.querySelector('.mutation-message')
+    async function refuse(): Promise<void> {
+      // The button does nothing until the opened task has loaded.
+      const dialog = await waitFor(() => {
+        void fireEvent.click(screen.getByRole('button', { name: 'Complete…' }))
+        return screen.getByRole('dialog')
+      })
+      await fireEvent.input(within(dialog).getByRole('textbox', { name: /Evidence value/ }), {
+        target: { value: 'make test' },
+      })
+      await fireEvent.input(within(dialog).getByRole('textbox', { name: /Completion note/ }), {
+        target: { value: 'Everything is finished and was checked by hand today.' },
+      })
+      await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
+      await waitFor(() => expect(banner()?.textContent).toContain('issue has 1 open children'))
+      await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    }
+
+    await refuse()
+    await fireEvent.click(screen.getByText('Second issue'))
+    await screen.findByRole('heading', { name: 'Second issue' })
+    expect(banner()).toBeNull()
+
+    await refuse()
+    history.replaceState(null, '', '/kata')
+    await fireEvent(window, new PopStateEvent('popstate'))
+    await waitFor(() => expect(banner()).toBeNull())
+
+    await fireEvent.click(screen.getByText('Second issue'))
+    await screen.findByRole('heading', { name: 'Second issue' })
+    await refuse()
+    await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(banner()).toBeNull()
   })
 
   function stubFirstRunWrites({
