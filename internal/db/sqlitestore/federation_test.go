@@ -1617,8 +1617,9 @@ func TestEnableProjectFederationEmitsBaselineSnapshotsAtHorizon(t *testing.T) {
 	})
 	require.NoError(t, err)
 	p = projectMetaOut.Project
-	deleted, _, _, err = d.SoftDeleteIssue(ctx, deleted.ID, "bob", "")
+	deleted, deleteEvent, _, err := d.SoftDeleteIssue(ctx, deleted.ID, "bob", "")
 	require.NoError(t, err)
+	require.NotNil(t, deleteEvent)
 
 	binding, err := d.EnableProjectFederation(ctx, p.ID, "federation")
 	require.NoError(t, err)
@@ -1651,9 +1652,10 @@ func TestEnableProjectFederationEmitsBaselineSnapshotsAtHorizon(t *testing.T) {
 	assert.Equal(t, binding.ReplayHorizonEventID, enableEvent.ID)
 	require.Len(t, snapshots, 2)
 
-	for _, snapshot := range snapshots {
-		assert.Equal(t, enableEvent.HLCPhysicalMS, snapshot.HLCPhysicalMS)
-		assert.Equal(t, enableEvent.HLCCounter, snapshot.HLCCounter)
+	// A snapshot is dated at its issue's last change.
+	for issueUID, change := range map[string]db.Event{active.UID: metaOut.Event, deleted.UID: *deleteEvent} {
+		assert.Equal(t, change.HLCPhysicalMS, snapshots[issueUID].HLCPhysicalMS)
+		assert.Equal(t, change.HLCCounter, snapshots[issueUID].HLCCounter)
 	}
 
 	activePayload := unmarshalPayload[federationSnapshotPayload](t, snapshots[active.UID].Payload)

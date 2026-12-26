@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-24
+last_edited: 2026-12-26
 ---
 
 # Federation
@@ -3175,6 +3175,14 @@ signed checkpoint. Purging issues also removes their history from that
 checkpoint, which is how a root hub brings a project back under the
 [relay checkpoint capacity](#relay-checkpoint-capacity). The purged events'
 receipts remain in the checkpoint.
+
+The baseline keeps the order of edits. The hub dates each issue's state at that
+issue's last change, not at the time of the purge. If you edited an issue on an
+offline spoke after that change, your edit wins once the spoke syncs. The
+baseline holds each issue as one record, so if the hub changed the issue after
+your edit, the hub's title, body, status, owner, priority, and metadata all
+replace yours, even in fields the hub did not touch. Comments on both sides are
+kept, and a comment on the hub does not count as such a change.
 
 A direct, push-enabled spoke refuses reset while it has unaccepted local-origin
 events or an active quarantine. Negotiated relays use the full

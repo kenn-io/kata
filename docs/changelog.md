@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-25
+last_edited: 2026-12-26
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -211,6 +211,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
   for an earlier date, even after a rule change. `kata show --json` reports a null
   next date for a stopped series. See
   [Resume a stopped series](reference/cli.md#resume-a-stopped-series).
+- Keep the edits you made on an offline spoke when someone purges another issue
+  on the hub. A close, title, body, or metadata change made after the hub's last
+  change to that issue now reaches the hub when the spoke syncs. The hub used to
+  undo it on both sides. Upgrade the hub to get this. See
+  [Purge and reset](operations/federation.md#purge-and-reset).
 - Close a repeating issue as done on a federated spoke and get the next one.
   The hub now creates the next occurrence of its own recurrence when the close
   arrives. A spoke that joined with `--adopt-existing` can again close its

@@ -1801,8 +1801,6 @@ func checkFederationProjectionLifecycle(t *testing.T, store db.Storage) error {
 	assert.Equal(t, "project.federation_enabled", enableEvent.Type)
 	assert.Equal(t, "operator", enableEvent.Actor)
 	assert.Equal(t, "issue.snapshot", snapshotEvent.Type)
-	assert.Equal(t, enableEvent.HLCPhysicalMS, snapshotEvent.HLCPhysicalMS)
-	assert.Equal(t, enableEvent.HLCCounter, snapshotEvent.HLCCounter)
 	var snapshot struct {
 		UID      string   `json:"uid"`
 		Labels   []string `json:"labels"`

@@ -254,13 +254,17 @@ func (s *Store) insertFederationBaselineEventsTx(
 		return db.Event{}, err
 	}
 	var omitted feddb.RelayOmittedIssueClocks
+	var issueClocks map[string]db.EventHLCTimestamp
 	if feddb.RelayStateCapture(ctx) {
-		if omitted, err = relayOmittedIssueClocksTx(ctx, tx, project.ID); err != nil {
-			return db.Event{}, err
-		}
+		omitted, err = relayOmittedIssueClocksTx(ctx, tx, project.ID)
+	} else {
+		issueClocks, err = feddb.BaselineIssueClocks(ctx, tx, project.ID, issues)
+	}
+	if err != nil {
+		return db.Event{}, err
 	}
 	for _, issue := range issues {
-		issueClock := boundary
+		issueClock := issueClocks[issue.UID]
 		if feddb.RelayStateCapture(ctx) {
 			if issueClock, err = feddb.RelayCaptureIssueClock(ctx, tx, project.ID, issue, omitted); err != nil {
 				return db.Event{}, err
