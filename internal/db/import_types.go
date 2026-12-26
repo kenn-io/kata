@@ -109,7 +109,7 @@ type ImportBatchParams struct {
 	Actor          string
 	IssueSyncGuard *IssueSyncImportGuard
 	// ManageStatusSeparately preserves existing native status and close fields
-	// except when a recurring TickTick task rolls over. Only a claimed internal provider run may set it.
+	// except when a recurring TickTick or Todoist task rolls over. Only a claimed internal provider run may set it.
 	ManageStatusSeparately bool
 	// ReconcileLinkTypesForUnchanged asks ImportBatch to reconcile source-managed
 	// links of selected types even when the issue row itself is unchanged. Normal
@@ -182,6 +182,9 @@ type ImportItem struct {
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 	ClosedAt     *time.Time
+	// OccurrenceMoved marks a repeating task that moved to its next date. It
+	// stays open upstream, and still reopens an issue closed for the last date.
+	OccurrenceMoved bool `json:"-"`
 	// ClosedAtFromEdit marks an edit timestamp used in place of a missing close time.
 	ClosedAtFromEdit       bool `json:"-"`
 	UpdatedAtUnknown       bool `json:"-"`

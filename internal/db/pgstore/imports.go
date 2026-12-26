@@ -360,6 +360,7 @@ func (s *Store) importIssue(
 		if err != nil {
 			return nil, nil, err
 		}
+		item.OccurrenceMoved = statusPlan.ClearClose
 	}
 	existing, reopenedAt, err := importTarget(ctx, tx, *mapping.IssueID, db.ImportNeedsReopenTime(mapping, item, incoming))
 	if err != nil {

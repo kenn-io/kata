@@ -25,6 +25,8 @@ func admitAll() error { return nil }
 // read, and a write that already matches Todoist sends nothing.
 func TestStatusCloseVerifyAndReopen(t *testing.T) {
 	f := newAPIFixture(t)
+	// Todoist's clock can run ahead of the local one.
+	f.now = time.Now().UTC().Add(time.Minute)
 	s, c := statusSession(t, f)
 	target := StatusTarget{ID: f.row.ID}
 	before, err := s.ReadStatus(t.Context(), c, target)

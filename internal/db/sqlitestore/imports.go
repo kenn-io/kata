@@ -385,6 +385,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		if err != nil {
 			return nil, nil, err
 		}
+		item.OccurrenceMoved = statusPlan.ClearClose
 		if db.ImportKeepsNativeWorkflow(existing, item, statusPlan.Apply) {
 			item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 		}

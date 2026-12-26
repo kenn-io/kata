@@ -1,7 +1,7 @@
 ---
 title: Todoist sync
 description: Import one Todoist project and optionally synchronize standalone task completion and reopening.
-last_edited: 2026-12-23
+last_edited: 2026-12-26
 ---
 
 # Todoist sync
@@ -134,21 +134,40 @@ becomes `b-ro-2616f09c` and `работа` becomes `imported-4913b122`. Labels
 already imported as `imported` or with letters missing are corrected only when
 the item next changes upstream.
 
-Pending Kata intent wins until a fresh provider read verifies it; otherwise,
+Pending Kata intent wins until a fresh provider read verifies it or a
+[repeating task's date changes](#repeating-tasks); otherwise,
 fresh provider observations determine status. Repeated imports and verified
 converged writes do not echo changes back to Todoist. A newer local close or
 reopen event replaces older queued intent. Kata's existing claim and admission
 checks fence disabled bindings, changed settings, and superseded intent before
 dispatch.
 
-Kata still imports recurring tasks, and it blocks their outbound completion
-because Todoist's close operation moves them to their next date. Complete
-recurring tasks in Todoist instead. Kata also blocks closing tasks that have
-active subtasks, reopening subtasks, and reopening tasks in an archived section,
+Kata blocks the outbound completion of [repeating tasks](#repeating-tasks). It
+also blocks closing tasks that have active subtasks, reopening subtasks, and reopening tasks in an archived section,
 because Todoist applies those operations to the subtasks, parent tasks, or
 section as well. Todoist offers no atomic conditional status operation, so
 provider edits made between these checks and the write remain an API concurrency
 limitation.
+
+### Repeating tasks
+
+Kata imports repeating tasks but can't complete them, because Todoist's close
+operation moves them to their next date. Complete them in Todoist.
+
+In two-way mode, Kata tracks the date of the current occurrence. When the date
+changes, the next sync reopens the closed issue for the new occurrence.
+
+- **Earlier closes do not carry over.** Kata drops a close made before the issue
+  shows the new date and never sends it to Todoist. A close made afterward stays
+  pending until the task moves on again.
+- **Rescheduling also reopens the issue.** Kata does not tell a postponed task
+  from a new occurrence.
+- **One-way mode does not track dates.** An issue you close in Kata stays closed
+  until you run `kata reopen <ref>`.
+
+The first sync after you upgrade only records each repeating task's current date.
+If a task moved on before that sync and its issue is still closed, run
+`kata reopen <ref>`.
 
 ## Recovery and limits
 
@@ -170,7 +189,8 @@ as the task stays inactive and the Kata issue stays closed. Todoist returns
 `404` for both completed and deleted tasks, so an open Kata issue always needs
 fresh history evidence before Kata closes it. For a task last seen open, Kata
 searches history from that observation onward; other lookups start at the
-configured floor.
+configured floor. These lookups end one day after the daemon's current time, so a
+daemon clock up to a day slow still finds a new completion.
 
 Todoist sometimes reports unknown, `null`, creation or update times. When that
 happens, Kata uses the task's other known timestamps instead, or falls back to
