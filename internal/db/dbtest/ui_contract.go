@@ -551,6 +551,23 @@ func RunUIReferenceSearchContract(t *testing.T, open func(*testing.T) db.Storage
 	references, err := uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: "отчёт missing", Limit: 20})
 	require.NoError(t, err)
 	require.Empty(t, references.Issues)
+
+	earlier, err := store.CreateProject(ctx, "Aardvark")
+	require.NoError(t, err)
+	createCursorIssue(ctx, t, store, earlier.ID, "Page about login")
+	phrase := createCursorIssue(ctx, t, store, project.ID, "Add login page")
+	references, err = uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: "Login page", Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, references.Issues, 1)
+	require.Equal(t, phrase.UID, references.Issues[0].UID)
+
+	var pasted strings.Builder
+	for i := range 1100 {
+		fmt.Fprintf(&pasted, "word%d ", i)
+	}
+	references, err = uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: pasted.String(), Limit: 1})
+	require.NoError(t, err)
+	require.Empty(t, references.Issues)
 }
 
 // RunUISnapshotChildLinkContract verifies that the parent links in a browser

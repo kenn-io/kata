@@ -1435,7 +1435,8 @@ func readUIReferenceIssues(ctx context.Context, tx *sql.Tx, query db.UIReference
 		}
 		statement += ` AND i.uid IN (` + strings.Join(placeholders, ",") + `)` // #nosec G202 -- only SQL placeholders are constructed.
 	}
-	if words := db.FoldSearchWords(query.Query); len(words) > 0 {
+	words := db.FoldSearchWords(query.Query)
+	if len(words) > 0 {
 		args = append(args, words)
 		statement += fmt.Sprintf(` AND NOT EXISTS (
 			SELECT 1 FROM unnest($%d::text[]) AS word
@@ -1443,8 +1444,14 @@ func readUIReferenceIssues(ctx context.Context, tx *sql.Tx, query db.UIReference
 				AND strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), word) = 0
 		)`, len(args))
 	}
+	statement += " ORDER BY "
+	if phrase := textmatch.Fold(query.Query); len(words) > 0 && phrase != words[0] {
+		args = append(args, phrase)
+		statement += fmt.Sprintf(`(strpos(COALESCE(s.title_fold, ''), $%[1]d) > 0
+			OR strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), $%[1]d) > 0) DESC, `, len(args))
+	}
 	args = append(args, limit)
-	statement += fmt.Sprintf(` ORDER BY p.name, i.short_id LIMIT $%d`, len(args)) // #nosec G202 -- only a generated placeholder number is interpolated.
+	statement += fmt.Sprintf(`p.name, i.short_id LIMIT $%d`, len(args)) // #nosec G202 -- only a generated placeholder number is interpolated.
 	rows, err := tx.QueryContext(ctx, statement, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read UI issue references: %w", mapSQLError(err, nil))
