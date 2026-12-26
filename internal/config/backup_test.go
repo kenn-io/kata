@@ -71,3 +71,33 @@ func TestDeploymentBackupConfiguration(t *testing.T) {
 		})
 	}
 }
+
+func TestBackupDirectory(t *testing.T) {
+	userHome := t.TempDir()
+	t.Setenv("HOME", userHome)
+	t.Setenv("USERPROFILE", userHome)
+	for _, tc := range []struct{ file, env, want string }{
+		{" ~/kata-backups ", "", "kata-backups"},
+		{"relative", "~/env", "env"},
+		{"~", "", ""},
+		{"~/backups", "~", ""},
+		{"relative", "", ""},
+		{"~/backups", "./relative", ""},
+	} {
+		t.Run(tc.file+"_"+tc.env, func(t *testing.T) {
+			t.Setenv("KATA_BACKUP_DIR", tc.env)
+			body := fmt.Sprintf("[backup]\ndir = %q\n", tc.file)
+			cfg, err := readConfigTOML(t, body)
+			if tc.want == "" {
+				var safe *config.SafeDiagnosticError
+				require.ErrorAs(t, err, &safe)
+				require.ErrorContains(t, safe, "backup.dir")
+				require.ErrorContains(t, safe, "KATA_BACKUP_DIR")
+				require.NotContains(t, safe.Error(), "relative")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, filepath.Join(userHome, tc.want), cfg.Backup.Dir)
+		})
+	}
+}

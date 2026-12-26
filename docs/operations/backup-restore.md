@@ -1,7 +1,7 @@
 ---
 title: Backup and restore
 description: Back up, restore, and move Kata data safely with JSONL export and import workflows.
-last_edited: 2026-12-24
+last_edited: 2026-12-25
 ---
 
 # Backup and restore
@@ -203,6 +203,14 @@ When the service environment sets the backup variables below, these controls
 are read-only. Run `kata daemon restart` after editing `config.toml` by hand.
 With backups enabled, an auto-started daemon stays up between backups; disabling
 backups releases it to shut down when idle.
+
+For `[backup].dir` and `KATA_BACKUP_DIR`, use an absolute path or a path starting
+with `~/`. The daemon expands `~/` to its user’s home directory. On Windows, an
+absolute path needs a drive letter, such as `C:/kata-backups`, or a network share.
+Other relative paths prevent the daemon from starting, so commands that need it
+fail until you change the path. Earlier versions wrote backups for
+`~/` and other relative paths under the directory where the daemon started,
+so move any backups there to the new location by hand.
 
 Set `KATA_BACKUP_DIR=/data/backups` to configure scheduled backups through the
 environment. The daemon takes a full JSONL snapshot shortly after startup (or

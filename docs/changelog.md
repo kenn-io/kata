@@ -74,6 +74,16 @@ All notable changes to kata, grouped by release. Versioned releases start with
   yours is relative, set it to the full path of your existing database file
   before you upgrade. See
   [Database selection](reference/configuration.md#database-selection).
+- Keep scheduled backups in your home folder. `[backup].dir` in `config.toml` and
+  `KATA_BACKUP_DIR` now accept a path such as `~/kata-backups`. Kata used to
+  create a folder named `~` where the daemon started.
+
+    **Before you upgrade**, change any other relative path, such as
+    `kata-backups`, to a full path. Kata now refuses it, and commands that need
+    the daemon fail until you change it. On Windows, a full path starts with a
+    drive letter, such as `C:/kata-backups`, or is a network path. Kata doesn't
+    move existing backups. See
+    [Scheduled backups](operations/backup-restore.md#scheduled-backups).
 - Reach a running daemon when `KATA_HOME` is a link to its real folder.
   `kata daemon status` used to say the daemon was stopped, and
   `kata daemon start` failed because the database was in use. Apps that connect
