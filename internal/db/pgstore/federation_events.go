@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/feddb"
 )
 
@@ -150,7 +151,7 @@ func (s *Store) InsertRemoteEvents(ctx context.Context, projectID int64, events 
 	// Each retried attempt overwrites every entry.
 	inserted := make([]bool, len(events))
 	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
-		validator := db.NewCronReplayValidator(tx, true)
+		validator := crondb.NewCronReplayValidator(tx, true)
 		for i, remote := range events {
 			var err error
 			inserted[i], err = s.insertRemoteEventTx(ctx, tx, projectID, remote, payloads[i], createdAts[i], validator)
@@ -173,7 +174,7 @@ func (s *Store) insertRemoteEventTx(
 	remote db.RemoteEvent,
 	payload jsontext.Value,
 	createdAt string,
-	validator *db.CronReplayValidator,
+	validator *crondb.CronReplayValidator,
 ) (bool, error) {
 	var err error
 	projectID, err = db.RemoteIssueEventProject(ctx, tx, projectID, remote)
@@ -182,7 +183,7 @@ func (s *Store) insertRemoteEventTx(
 	}
 
 	if strings.HasPrefix(remote.Type, "cron.") {
-		if err := db.ValidateAcceptedCronEvent(remote); err != nil {
+		if err := crondb.ValidateAcceptedCronEvent(remote); err != nil {
 			return false, err
 		}
 		var targetUID string

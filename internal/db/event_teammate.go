@@ -21,7 +21,7 @@ func WithoutEventTeammate(ctx context.Context) context.Context {
 // Existing payload spelling is retained; imported events never call this helper.
 func StampEventTeammate(ctx context.Context, kind, payload string) (string, error) {
 	handle, _ := selection.FromRequest(ctx)
-	if ctx.Value(recurringWriteKey{}) == true ||
+	if ctx.Value(RecurringWriteKey{}) == true ||
 		!contributorEvent(kind) {
 		return payload, nil
 	}
@@ -44,7 +44,7 @@ func WithEventTranscript(ctx context.Context, stamp transcript.Stamp) context.Co
 // StampEventTranscript appends provenance to eligible native events before hashing.
 func StampEventTranscript(ctx context.Context, kind, project, payload string) (string, error) {
 	s, _ := ctx.Value(eventTranscriptKey{}).(transcript.Stamp)
-	if s.Agent == "" || (s.Project != "" && s.Project != project) || ctx.Value(recurringWriteKey{}) == true {
+	if s.Agent == "" || (s.Project != "" && s.Project != project) || ctx.Value(RecurringWriteKey{}) == true {
 		return payload, nil
 	}
 	switch kind {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/feddb"
 	katauid "go.kenn.io/kata/internal/uid"
 )
@@ -507,7 +508,7 @@ func deleteProjectScopedTx(ctx context.Context, tx *sql.Tx, project db.Project) 
 		return err
 	}
 	projectID := project.ID
-	if err := db.DeleteCronProject(ctx, tx, projectID); err != nil {
+	if err := crondb.DeleteCronProject(ctx, tx, projectID); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE project_id = $1`, projectID); err != nil {

@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -107,7 +108,7 @@ func checkRestoredUnsupportedWorkflowCatalog(t *testing.T, source db.Storage, ba
 		})
 		tx, err := q.BeginTx(t.Context(), nil)
 		require.NoError(t, err)
-		_, err = db.CronDefinitionSnapshots(t.Context(), tx, r.project)
+		_, err = crondb.CronDefinitionSnapshots(t.Context(), tx, r.project)
 		require.NoError(t, tx.Rollback())
 		require.Error(t, err, "federation snapshots still refuse the retained evidence")
 	})

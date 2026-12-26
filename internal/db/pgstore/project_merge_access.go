@@ -7,13 +7,14 @@ import (
 	"slices"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 )
 
 // Moved issues take the target's access policy. Refuse a merge that could
 // show a team-restricted source's issues outside its exact team set. The
 // caller already holds the project access lock for the merge transaction.
 func rejectProjectMergeAccessWideningTx(ctx context.Context, tx *sql.Tx, sourceUID, targetUID string) error {
-	if err := db.CheckCronMergeAccessTx(ctx, tx, sourceUID, targetUID); err != nil {
+	if err := crondb.CheckCronMergeAccessTx(ctx, tx, sourceUID, targetUID); err != nil {
 		return err
 	}
 	source, err := readProjectAccessPolicy(ctx, tx, sourceUID)

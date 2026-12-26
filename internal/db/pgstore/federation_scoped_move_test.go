@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/shortid"
@@ -210,7 +211,7 @@ func TestPGMaterializeFederatedEventsScopedSnapshotRelocationAndCronLeavesSiblin
 	require.NoError(t, err)
 	require.NoError(t, db.MaterializeFederatedEvents(ctx, store, dest.ID, []string{jobEv.EventUID}))
 
-	job, err := (db.CronSQL{Query: store}).Job(ctx, dest.ID, jobUID)
+	job, err := (crondb.CronSQL{Query: store}).Job(ctx, dest.ID, jobUID)
 	require.NoError(t, err)
 	require.Equal(t, "pulled-job", job.Name)
 	gotDestSib, err = store.IssueByUID(ctx, destSibling.UID, db.IncludeDeletedYes)
@@ -431,7 +432,7 @@ func TestPGIngestAckAndRelayStayScoped(t *testing.T) {
 		})
 		require.NoError(t, err)
 		require.Equal(t, int64(2), cronAccepted.Through)
-		job, err := (db.CronSQL{Query: store}).Job(ctx, project.ID, jobUID)
+		job, err := (crondb.CronSQL{Query: store}).Job(ctx, project.ID, jobUID)
 		require.NoError(t, err)
 		require.Equal(t, "pg-relayed-job", job.Name)
 		gotUntouched, err = store.IssueByUID(ctx, untouched.UID, db.IncludeDeletedNo)

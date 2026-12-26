@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 )
 
 // FederationAttribution reports the attribution a hub already stores, so a
@@ -49,7 +50,7 @@ func ValidateFederationBoundActorPayload(ctx context.Context, ev db.RemoteEvent,
 	}
 	// Decide the type first: the callback takes the authorization lock, and
 	// ordinary issue events never need a cron grant.
-	if check.CronAccess != nil && db.FederationEventNeedsCronGrant(ev.Type) &&
+	if check.CronAccess != nil && crondb.FederationEventNeedsCronGrant(ev.Type) &&
 		(!check.AdoptionBaseline || !strings.HasSuffix(ev.Type, ".snapshot")) {
 		if err := check.CronAccess(ctx, ev); err != nil {
 			return err

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -557,7 +558,7 @@ func (d *Store) ExportProjectAccess(ctx context.Context) iter.Seq2[db.ImportReco
 		if version < 61 {
 			return
 		}
-		for record, err := range db.ExportCronAccessPolicies(ctx, d.readQ) {
+		for record, err := range crondb.ExportCronAccessPolicies(ctx, d.readQ) {
 			if !yield(record, err) || err != nil {
 				return
 			}

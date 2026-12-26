@@ -2,7 +2,6 @@ package db
 
 import (
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"strings"
@@ -45,7 +44,8 @@ type CronRequest struct {
 	State              string    `json:"state,omitempty"`
 }
 
-type cronRequestValue struct {
+// CronRequestValue is the stored form of a request.
+type CronRequestValue struct {
 	Kind               string    `json:"kind"`
 	JobUID             string    `json:"job_uid,omitempty"`
 	DefinitionEventUID string    `json:"definition_event_uid,omitempty"`
@@ -71,21 +71,22 @@ type RequestCronOut struct {
 	Event    *Event      `json:"event,omitempty"`
 }
 
-func decodeCronRequest(id string, raw jsontext.Value) (CronRequest, error) {
-	var value cronRequestValue
+// DecodeCronRequest decodes and checks a stored request.
+func DecodeCronRequest(id string, raw jsontext.Value) (CronRequest, error) {
+	var value CronRequestValue
 	members, err := decodeCronControl(raw, &value)
-	if err != nil || !cronUID(id) {
+	if err != nil || !CronUID(id) {
 		return CronRequest{}, errInvalidCronRequest
 	}
 	// Explicit nulls are present members: a run names no run_uid, and a cancel
 	// either omits both job members or names both.
 	hasJob, hasDefinition := members["job_uid"] != nil, members["definition_event_uid"] != nil
-	valid := hasJob == hasDefinition && (!hasJob || cronUID(value.JobUID) && cronUID(value.DefinitionEventUID))
+	valid := hasJob == hasDefinition && (!hasJob || CronUID(value.JobUID) && CronUID(value.DefinitionEventUID))
 	switch value.Kind {
 	case CronRequestKindRun:
 		valid = valid && hasJob && members["run_uid"] == nil
 	case CronRequestKindCancel:
-		valid = valid && value.RunUID != nil && cronUID(*value.RunUID)
+		valid = valid && value.RunUID != nil && CronUID(*value.RunUID)
 	default:
 		valid = false
 	}
@@ -100,33 +101,18 @@ func decodeCronRequest(id string, raw jsontext.Value) (CronRequest, error) {
 
 var errInvalidCronRequest = fmt.Errorf("%w: invalid cron request value", cron.ErrInvalid)
 
-func encodeCronRequest(request CronRequest) (jsontext.Value, error) {
-	return json.Marshal(cronRequestValue{Kind: request.Kind, JobUID: request.JobUID, DefinitionEventUID: request.DefinitionEventUID, RunUID: request.RunUID, RequestedBy: request.RequestedBy, RequestedAt: request.RequestedAt, ExpiresAt: request.ExpiresAt})
-}
-
-func validateCronRequestFreshness(id string, now time.Time) error {
-	requested := uid.MustTime(id)
-	if requested.Year() > 9999 || requested.After(now.Add(5*time.Second)) {
-		return fmt.Errorf("%w: request UID is ahead of the daemon clock; check clocks and submit a fresh UID", cron.ErrInvalid)
-	}
-	if requested.Before(now.Add(-30 * time.Second)) {
-		return fmt.Errorf("%w: use a fresh request UID after checking clocks", ErrCronRequestExpired)
-	}
-	return nil
-}
-
 func validateCronRequestEventChange(id string, from, to jsontext.Value) error {
 	if to.Kind() == jsontext.KindNull {
 		return nil
 	}
-	next, err := decodeCronRequest(id, to)
+	next, err := DecodeCronRequest(id, to)
 	if err != nil {
 		return err
 	}
 	if len(from) == 0 || from.Kind() == jsontext.KindNull {
 		return nil
 	}
-	previous, err := decodeCronRequest(id, from)
+	previous, err := DecodeCronRequest(id, from)
 	if err != nil {
 		return err
 	}
@@ -147,14 +133,4 @@ type CronRequestList struct {
 	ProjectID int64
 	State     string
 	Now       time.Time
-}
-
-func cronRequestReadState(answered bool, expiresAt, now time.Time) string {
-	if answered {
-		return "answered"
-	}
-	if !now.Before(expiresAt) {
-		return "expired"
-	}
-	return "pending"
 }
