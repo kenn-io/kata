@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-25
+last_edited: 2026-12-26
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -21,6 +21,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
   The task list now loads without descriptions, `KATA_HTTP_TIMEOUT` lengthens
   the TUI's request wait, and the header shows `loading…` or `issues not loaded`
   instead of `no issues` while loading or after a load fails.
+- Keep typing in `kata tui` while it saves a label, priority, owner, link, or
+  date. On a slow connection, the keys you pressed next were lost or ran as
+  commands, which could close the task. Kata now uses them once the save is done.
+- Keep your text in `kata tui`. `Esc` asks before it discards a changed
+  description or close form, and saving a comment again after a slow answer no
+  longer adds it twice.
+- Select the task you click in `kata tui --mouse`. In the full-width list, a
+  click used to select the task above it.
 - Wait less for `kata sync linear once` on a two-way sync. It no longer waits
   1.5 seconds per linked issue to check status.
 - Read a task with many links faster over MCP from a remote daemon. `kata_show`

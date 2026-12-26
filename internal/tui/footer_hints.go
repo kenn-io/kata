@@ -364,7 +364,7 @@ func modalHelpRows(kind modalKind, step moveStep) [][]helplayout.HelpItem {
 			{Key: "enter", Description: "preview"},
 			{Key: "esc", Description: "cancel"},
 		}}
-	case modalDiscardComment, modalDiscardNewIssue, modalDiscardCronJob:
+	case modalDiscardComment, modalDiscardNewIssue, modalDiscardEdit, modalDiscardCronJob:
 		return [][]helplayout.HelpItem{{
 			{Key: "y", Description: "discard"},
 			{Key: "n/esc", Description: "keep editing"},

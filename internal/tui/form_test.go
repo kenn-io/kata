@@ -565,6 +565,29 @@ func TestForm_CtrlO_SetsSavingGate(t *testing.T) {
 	}
 }
 
+// A comment whose answer is lost may be saved already, so an unchanged retry
+// must carry the same key and a changed one must not.
+func TestCommentForm_RetryAfterLostAnswerReusesKey(t *testing.T) {
+	api := &fakeDetailAPI{mutationErr: context.DeadlineExceeded}
+	m := formFixture().openCommentForm()
+	m.input.activeField().setValue("hello")
+	save := func(m Model) Model {
+		m, _ = m.commitFormInput(inputCommentForm)
+		result := dispatchFormAddComment(api, m.input.target, m.input.fieldValue(fieldComment), "alice", m.input.formGen)()
+		m, _ = updateModel(m, result)
+		require.Contains(t, m.input.err, "may already be saved")
+		return m
+	}
+	m = save(save(m))
+	m.input.activeField().setValue("hello again")
+	save(m)
+
+	require.Len(t, api.commentKeys, 3)
+	require.NotEmpty(t, api.commentKeys[0])
+	require.Equal(t, api.commentKeys[0], api.commentKeys[1])
+	require.NotEqual(t, api.commentKeys[0], api.commentKeys[2])
+}
+
 func TestCommentForm_EscEmptyClosesImmediately(t *testing.T) {
 	m := formFixture().openCommentForm()
 	out, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})

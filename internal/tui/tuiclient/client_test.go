@@ -215,7 +215,7 @@ func TestClient_LocalUnixTransportFailureDoesNotRetryMutationWithoutIdempotencyK
 		},
 	)})
 
-	_, err := c.AddComment(t.Context(), 7, "abc4", "note", "alice")
+	_, err := c.AddComment(t.Context(), 7, "abc4", "note", "alice", "")
 	require.Error(t, err)
 	require.True(t, refreshed.Load(), "non-idempotent mutation should refresh the stale client")
 	assert.Contains(t, err.Error(), "local kata daemon connection failed")

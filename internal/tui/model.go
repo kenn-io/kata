@@ -112,6 +112,8 @@ type Model struct {
 	// route normally. While an input is open, all non-Quit keys go to
 	// the input's bubbles model; canQuit() gates global keys.
 	input inputState
+	// heldInput is what was typed during a finished save and not used yet.
+	heldInput []tea.Msg
 	// modal is the active centered confirm/info overlay (quit confirm or
 	// dirty-draft discard confirm; future plans may add others).
 	// modalNone is the quiescent state. While a modal is open it
@@ -431,6 +433,13 @@ func (m Model) fetchInitial() tea.Cmd {
 // comments tab — but the list sub-model is untouched on pop, preserving
 // the user's cursor and filter state across the round trip.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if _, ok := msg.(replayHeldMsg); ok {
+		return m.useHeldKey()
+	}
+	m, held := m.holdInput(msg)
+	if held {
+		return m, nil
+	}
 	previousCron := m
 	previousReads := m.detail.reads
 	previousDetailNavDepth := len(m.detail.navStack)
@@ -2009,6 +2018,10 @@ func (m Model) routeFormMutation(mut mutationDoneMsg) (tea.Model, tea.Cmd) {
 	if mut.formGen != m.input.formGen {
 		return m, nil
 	}
+	if m.input.kind.holdsKeys() && mut.err != nil {
+		m = m.dropHeldKeys()
+	}
+	held := m.input.held
 	if m.input.kind == inputDatesForm && isRevisionConflict(mut.err) && mut.resp != nil && mut.resp.Issue != nil {
 		return m.reloadDatesForm(*mut.resp.Issue), nil
 	}
@@ -2017,6 +2030,9 @@ func (m Model) routeFormMutation(mut mutationDoneMsg) (tea.Model, tea.Cmd) {
 		m.input.err = mut.kind + " failed: " + mut.err.Error()
 		if m.input.kind == inputBodyEditForm && isRevisionConflict(mut.err) {
 			m.input.err = bodyEditConflictMessage
+		}
+		if m.input.kind == inputCommentForm && ambiguousWriteError(mut.err) {
+			m.input.err = commentUnconfirmedMessage + " (" + mut.err.Error() + ")"
 		}
 		if m.input.kind == inputRecurrenceForm {
 			m.input.err = fmt.Sprintf(successTemplates[mut.kind].failure, mut.err.Error())
@@ -2078,7 +2094,9 @@ func (m Model) routeFormMutation(mut mutationDoneMsg) (tea.Model, tea.Cmd) {
 			mut.gen = m.detail.gen
 		}
 	}
-	return m.routeMutation(mut)
+	m, replay := m.releaseHeldKeys(held)
+	next, cmd := m.routeMutation(mut)
+	return next, tea.Batch(cmd, replay)
 }
 
 // routeEditorReturn handles editorReturnedMsg at the Model level.
@@ -2559,7 +2577,7 @@ func dispatchFormAddComment(
 				resp, err = client.AddCommentReply(ctx, pid, source, body, actor, target.replyUID, target.replyKind, target.forceReply, target.idempotencyKey)
 			}
 		} else {
-			resp, err = api.AddComment(ctx, pid, ref, body, actor)
+			resp, err = api.AddComment(ctx, pid, ref, body, actor, target.idempotencyKey)
 		}
 		if err != nil && strings.Contains(err.Error(), "duplicate_reply") {
 			err = fmt.Errorf("%w; Ctrl+f sends another reply with force", err)
@@ -2574,6 +2592,10 @@ func dispatchFormAddComment(
 // closeRepeatedMessage is what the close form shows when someone else closed
 // the task first. The typed text stays in the form so it can be copied out.
 const closeRepeatedMessage = "This task was already closed; nothing was saved. Copy your text, press esc, and add it as a comment if the task doesn't show it."
+
+// commentUnconfirmedMessage is what the comment form shows when no answer says
+// whether the comment was saved. An unchanged retry reuses its idempotency key.
+const commentUnconfirmedMessage = "The comment may already be saved. ctrl+o again won't save the same text twice."
 
 // bodyEditConflictMessage is what the body editor shows when the daemon
 // refuses a save because the title or body changed after the editor opened.
@@ -2647,7 +2669,8 @@ func snapshotListSelection(lm listModel) listSelectionSnapshot {
 
 func (m Model) requestInputCancel() (Model, tea.Cmd) {
 	if m.input.saving &&
-		(m.input.kind == inputCommentForm || m.input.kind == inputNewIssueForm || m.input.kind == inputDeleteForm) {
+		(m.input.kind == inputCommentForm || m.input.kind == inputNewIssueForm || m.input.kind == inputDeleteForm ||
+			m.input.kind == inputBodyEditForm || m.input.kind == inputCloseForm) {
 		return m, nil
 	}
 	switch {
@@ -2656,6 +2679,9 @@ func (m Model) requestInputCancel() (Model, tea.Cmd) {
 		return m, nil
 	case m.input.hasNewIssueDraft():
 		m.modal = modalDiscardNewIssue
+		return m, nil
+	case m.input.hasBodyOrCloseDraft():
+		m.modal = modalDiscardEdit
 		return m, nil
 	}
 	return m.cancelInput()
@@ -3570,7 +3596,7 @@ func (m Model) routeModalKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 			m.modal = modalNone
 			return m, nil
 		}
-	case modalDiscardComment, modalDiscardNewIssue:
+	case modalDiscardComment, modalDiscardNewIssue, modalDiscardEdit:
 		switch msg.String() {
 		case "y", "Y":
 			m.modal = modalNone
