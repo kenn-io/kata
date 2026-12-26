@@ -235,9 +235,9 @@ func insertProjectIssuePurgeLogs(ctx context.Context, c projectPurgeQueryer, pro
        (SELECT COUNT(*) FROM comments c WHERE c.issue_id = i.id),
        (SELECT COUNT(*) FROM links l WHERE l.from_issue_id = i.id OR l.to_issue_id = i.id),
        (SELECT COUNT(*) FROM issue_labels l WHERE l.issue_id = i.id),
-       (SELECT COUNT(*) FROM events e WHERE e.project_id = i.project_id AND (e.issue_id = i.id OR e.related_issue_id = i.id)),
-       (SELECT MIN(e.id) FROM events e WHERE e.project_id = i.project_id AND (e.issue_id = i.id OR e.related_issue_id = i.id)),
-       (SELECT MAX(e.id) FROM events e WHERE e.project_id = i.project_id AND (e.issue_id = i.id OR e.related_issue_id = i.id))
+       (SELECT COUNT(*) FROM events e WHERE +e.project_id = i.project_id AND (e.issue_id = i.id OR e.related_issue_id = i.id)),
+       (SELECT MIN(e.id) FROM events e WHERE +e.project_id = i.project_id AND (e.issue_id = i.id OR e.related_issue_id = i.id)),
+       (SELECT MAX(e.id) FROM events e WHERE +e.project_id = i.project_id AND (e.issue_id = i.id OR e.related_issue_id = i.id))
   FROM issues i WHERE i.project_id = ? ORDER BY i.id`, project.ID)
 	if err != nil {
 		return fmt.Errorf("read project issue purge snapshots: %w", err)

@@ -12,6 +12,50 @@ import (
 // in place, such as removing an inline UNIQUE.
 var inPlaceRebuilds = map[int]func(context.Context, *sql.Tx, map[string]string, map[string]string) error{
 	70: rebuildIssueSyncBindings,
+	73: rebuildSearchIndexes,
+}
+
+// rebuildSearchIndexes replaces the full-text tables and their triggers with
+// the canonical ones, which index folded text, and refills them.
+func rebuildSearchIndexes(ctx context.Context, tx *sql.Tx, tablesAndTriggers, _ map[string]string) error {
+	triggers := []string{
+		"issues_ai_fts", "issues_au_fts", "issues_ad_fts",
+		"comments_ai_fts", "comments_au_fts", "comments_ad_fts",
+		"events_ai_close_fts", "events_ad_close_fts",
+	}
+	tables := []string{"issues_fts", "comments_fts", "close_messages_fts"}
+	for _, name := range triggers {
+		if _, err := tx.ExecContext(ctx, `DROP TRIGGER `+name); err != nil {
+			return fmt.Errorf("rebuild search indexes: drop %s: %w", name, err)
+		}
+	}
+	for _, name := range tables {
+		if _, err := tx.ExecContext(ctx, `DROP TABLE `+name); err != nil {
+			return fmt.Errorf("rebuild search indexes: drop %s: %w", name, err)
+		}
+	}
+	for _, name := range append(tables, triggers...) {
+		ddl, ok := tablesAndTriggers[name]
+		if !ok {
+			return fmt.Errorf("rebuild search indexes: canonical %s is missing", name)
+		}
+		if _, err := tx.ExecContext(ctx, ddl); err != nil {
+			return fmt.Errorf("rebuild search indexes: create %s: %w", name, err)
+		}
+	}
+	for _, statement := range []string{
+		`INSERT INTO issues_fts(rowid, title, body) SELECT id, kata_fold(title), kata_fold(body) FROM issues`,
+		`INSERT INTO comments_fts(rowid, body) SELECT id, kata_fold(body) FROM comments`,
+		`INSERT INTO close_messages_fts(rowid, message)
+ SELECT id, kata_fold(json_extract(payload, '$.message')) FROM events
+ WHERE type = 'issue.closed' AND json_type(payload, '$.message') = 'text'
+   AND json_extract(payload, '$.message') <> ''`,
+	} {
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("rebuild search indexes: %w", err)
+		}
+	}
+	return nil
 }
 
 const issueSyncBindingColumns = `id, project_id, provider, source_key, remote_id, display_name, config_json, enabled, interval_seconds, last_cursor_at, created_at, updated_at`

@@ -108,7 +108,7 @@ func (d *Store) mergeProjects(ctx context.Context, p db.MergeProjectsParams) (db
 	// the move at the database layer. Each source-side issue is rewritten to
 	// its smallest non-colliding length across both projects in ULID-ascending
 	// order so the result is deterministic (spec §5.2).
-	extensions, err := extendCollidingSourceShortIDs(ctx, tx, source.ID, target.ID)
+	extensions, err := extendCollidingSourceShortIDs(ctx, tx, source.ID, target.ID, target.UID)
 	if err != nil {
 		return db.ProjectMergeResult{}, err
 	}
@@ -378,6 +378,7 @@ func extendCollidingSourceShortIDs(
 	ctx context.Context,
 	tx *sql.Tx,
 	sourceID, targetID int64,
+	targetUID string,
 ) ([]db.ShortIDExtension, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT s.id, s.uid, s.short_id
@@ -389,18 +390,25 @@ func extendCollidingSourceShortIDs(
 		    OR
 		    EXISTS (SELECT 1 FROM purge_log p
 		             WHERE p.project_id = ? AND p.short_id = s.short_id)
-            OR EXISTS (SELECT 1 FROM events e JOIN projects p
-                       ON p.uid=json_extract(e.payload, '$.from_project_uid')
-                       WHERE p.id=? AND (e.type='issue.moved' OR
-                         (e.type='sync.reset_required'
-                          AND EXISTS(SELECT 1 FROM issues referenced WHERE referenced.uid=e.issue_uid)
-                          AND EXISTS(SELECT 1 FROM events retained_move
-                            WHERE retained_move.uid=json_extract(e.payload, '$.move_event_uid')
-                              AND retained_move.type IN ('issue.moved','issue.snapshot') AND retained_move.issue_uid=e.issue_uid)))
-                         AND json_extract(e.payload, '$.from_short_id')=s.short_id
-                         AND e.issue_uid<>s.uid)
+		    OR
+		    EXISTS (SELECT 1 FROM events e
+		             WHERE e.type = 'issue.moved'
+		               AND json_extract(e.payload, '$.from_project_uid') = ?
+		               AND json_extract(e.payload, '$.from_short_id') = +s.short_id
+		               AND e.issue_uid <> s.uid)
+		    OR
+		    EXISTS (SELECT 1 FROM events e
+		             WHERE e.type = 'sync.reset_required'
+		               AND json_extract(e.payload, '$.from_project_uid') = ?
+		               AND json_extract(e.payload, '$.from_short_id') = +s.short_id
+		               AND e.issue_uid <> s.uid
+		               AND EXISTS (SELECT 1 FROM issues referenced WHERE referenced.uid = e.issue_uid)
+		               AND EXISTS (SELECT 1 FROM events retained_move
+		                            WHERE retained_move.uid = json_extract(e.payload, '$.move_event_uid')
+		                              AND retained_move.type IN ('issue.moved','issue.snapshot')
+		                              AND retained_move.issue_uid = e.issue_uid))
 		  )
-		ORDER BY s.uid ASC`, sourceID, targetID, targetID, targetID)
+		ORDER BY s.uid ASC`, sourceID, targetID, targetID, targetUID, targetUID)
 	if err != nil {
 		return nil, fmt.Errorf("scan source/target short_id collisions: %w", err)
 	}

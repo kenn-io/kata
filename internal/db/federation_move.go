@@ -328,7 +328,7 @@ func keepFederationLocalTx(ctx context.Context, tx *sql.Tx, projectID, eventID i
 // HasKeptFederationEvents reports whether a project has retained events.
 func HasKeptFederationEvents(ctx context.Context, q MoveQuery, projectID int64) (bool, error) {
 	var exists bool
-	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM projects p JOIN meta m ON m.key >= $2 || p.uid AND m.key < $2 || p.uid || 'z' AND substr(m.key,1,length($2 || p.uid || '.'))=$2 || p.uid || '.' JOIN events e ON e.project_id=p.id AND m.key=$2 || p.uid || '.' || e.uid WHERE p.id=$1 AND m.value='local')`, projectID, FederationAcknowledgedEventPrefix).Scan(&exists)
+	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM projects p JOIN meta m ON m.key >= $2 || p.uid AND m.key < $2 || p.uid || 'z' AND substr(m.key,1,length($2 || p.uid || '.'))=$2 || p.uid || '.' JOIN events e ON +e.project_id=p.id AND e.uid=substr(m.key,length($2 || p.uid || '.')+1) WHERE p.id=$1 AND m.value='local')`, projectID, FederationAcknowledgedEventPrefix).Scan(&exists)
 	return exists, err
 }
 

@@ -67,7 +67,9 @@ indexes and the empty MCP Events subscriptions table inside the existing
 database in one transaction. The step to 51 also drops the payload-derived
 issue history index, and the step to 59 rebuilds `cron_runs`, copying its rows, without
 the status constraint and adds an index for skipped runs. The step to 69
-scans the event log once to index historical close messages. Stop older
+scans the event log once to index historical close messages. The step to 74
+rebuilds the full-text indexes for issues, comments, and close messages, so it
+takes longer on large databases. Stop older
 daemons before upgrading. Leave space for the new indexes, their WAL pages, and
 temporary sort files. These upgrades keep no `kata.db.bak.*` backup. If a
 transaction is interrupted or fails, the old schema version stays intact and

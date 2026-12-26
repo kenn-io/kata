@@ -32,6 +32,20 @@ func rewindSchema55(ctx context.Context, t *testing.T, admin *sql.DB, schema str
 // with the version that the migration under test will read.
 func stampSchemaVersion(ctx context.Context, t *testing.T, admin *sql.DB, schema, version string) {
 	t.Helper()
+	if n, err := strconv.Atoi(version); err != nil || n < 74 {
+		_, err := admin.ExecContext(ctx, fmt.Sprintf(`
+			ALTER TABLE IF EXISTS %[1]s.issues_search DROP COLUMN IF EXISTS title_fold, DROP COLUMN IF EXISTS body_fold;
+			ALTER TABLE IF EXISTS %[1]s.comments DROP COLUMN IF EXISTS body_fold;
+			CREATE OR REPLACE FUNCTION %[1]s.rebuild_issue_search(p_issue_id BIGINT) RETURNS void LANGUAGE plpgsql AS $$
+			BEGIN
+				INSERT INTO issues_search (issue_id, tsv)
+					SELECT id, kata_search_vector(title || ' ' || coalesce(body, ''))
+					FROM issues WHERE id = p_issue_id
+					ON CONFLICT (issue_id) DO UPDATE SET tsv = EXCLUDED.tsv;
+			END $$;
+		`, schema)) // #nosec G201 -- schema is a fixed test identifier.
+		require.NoError(t, err)
+	}
 	if n, err := strconv.Atoi(version); err != nil || n < 73 {
 		_, err := admin.ExecContext(ctx, fmt.Sprintf(`DROP INDEX IF EXISTS %[1]s.idx_events_next_claim`, schema)) // #nosec G201 -- schema is a fixed test identifier.
 		require.NoError(t, err)

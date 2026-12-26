@@ -1250,6 +1250,10 @@ and status along with `oversized: true`, so a page of up to 100 compact rows
 stays under 8 MiB and still reaches the next cursor. `compact=true` requires
 API 0.43.0; older daemons ignore it and return full rows.
 
+Pass `omit_body=true` to return each row with an empty `body` (`""`). Rows keep
+all their metadata, and large rows are not stubbed. Older daemons ignore it and
+return full rows.
+
 To filter for issues with unset priority, pass `priority=none`. That filter is
 mutually exclusive with `max_priority`; numeric `priority` accepts 0 through 4,
 and `max_priority` excludes unset priorities. The global route also accepts

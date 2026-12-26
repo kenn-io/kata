@@ -1,6 +1,6 @@
 //go:build !windows
 
-package setupcmd
+package doctorcmd
 
 import (
 	"os"

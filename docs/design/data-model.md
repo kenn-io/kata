@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # Data model and durability
@@ -286,6 +286,16 @@ SQLite and PostgreSQL share one schema version. Schema 72 adds the optional
 PostgreSQL comment vector tables and advances only the version in the main
 SQLite database. Older binaries refuse to open that database after the
 upgrade. The SQLite vector sidecar adds its comment tables in place.
+
+Schema 74 indexes folded text in SQLite so `kata search`, the browser's board
+search, and task pickers ignore the same
+[case and accent differences](../reference/cli.md#case-and-accents). SQLite
+recreates its three full-text tables and their triggers and refills the tables
+in one transaction on first start. The triggers call `kata_fold`, a function
+Kata registers on its own connections, so another SQLite client can't add or
+delete issues, comments, or close events, or edit issue or comment text.
+PostgreSQL adds `kata_fold(text)` and stores folded titles, bodies, and comments
+for board search and task pickers while keeping its `unaccent` full-text search.
 
 Other changes to existing tables, triggers, or FTS indexes generally use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL

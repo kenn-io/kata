@@ -1,7 +1,7 @@
 ---
 title: PostgreSQL operations
 description: Operate Kata on PostgreSQL with split migration and runtime roles, backups, upgrades, and health checks.
-last_edited: 2026-12-23
+last_edited: 2026-12-25
 ---
 
 # PostgreSQL operations
@@ -263,6 +263,14 @@ Schema 72 adds four optional comment vector tables and a sequence. Apply the
 runtime grants below if default privileges did not cover the new objects.
 See [schema 72 migration requirements](../development/postgres-migrations.md#schema-72-comment-vectors).
 
+Schema 74 requires a PostgreSQL database with `UTF8` encoding and ICU support
+(PostgreSQL's default build). It adds `kata_fold(text)` and stores folded
+titles, bodies, and comments for board search and task pickers, which rewrites
+the `comments` table. Plan for an offline migration. If the database uses
+another encoding, [convert it to UTF-8](#convert-a-database-to-utf-8) instead of
+running `migrate`. See
+[schema 74 migration requirements](../development/postgres-migrations.md#schema-74-search-folding).
+
 Once the schema is prepared, grant the runtime role DML access and set default
 privileges for objects that future migrations create:
 
@@ -439,6 +447,124 @@ kata daemon start --foreground
 If the runtime role lacks access to an object, use a schema-owner DSN for
 `pg_dump`. Prefer database-level managed snapshots when they are available.
 
+## Convert a database to UTF-8
+
+If an upgrade stops with `Kata needs a UTF8 database (got LATIN1)`, or names
+another encoding, move Kata's data into a new `UTF8` database with these steps.
+The refused upgrade changed nothing, and the previous Kata version still runs.
+
+Do not convert with a plain `pg_dump` and restore. It can turn `Müller` into
+`MÃ¼ller` without reporting an error.
+
+These steps rename the old database and give its name to the new one, so the
+daemon's DSN and key files stay valid, except for the DSN's `client_encoding`,
+which you set to `UTF8` in step 7. If other applications use the database,
+follow [Convert a shared database](#convert-a-shared-database) where it differs.
+
+If your hub uses one role in `bootstrap` mode, use that role wherever the steps
+name `kata_schema_owner` or `kata_runtime`, and skip step 6. In step 7, don't
+export `KATA_POSTGRES_SCHEMA_MODE` or `KATA_POSTGRES_SCHEMA_OWNER`. Name your
+role for the `status` command alone, then start the daemon as before:
+
+```sh
+KATA_POSTGRES_SCHEMA_OWNER=<your role> kata storage postgres status
+```
+
+1. Resolve any
+   [pending issue publications](../reference/cli.md#recover-an-uncertain-result),
+   because the export omits them.
+2. Stop every daemon and import, then take a database-native snapshot.
+3. With the **previous** Kata version, export using the same DSN and environment
+   as the daemon. Find a title with an accent in the file and check that it reads
+   correctly. If it is garbled or missing, stop here: don't rename the database,
+   and restart the previous Kata version.
+
+    ```sh
+    kata export --output kata-before-utf8.jsonl
+    grep 'Müller' kata-before-utf8.jsonl
+    ```
+
+4. In `psql`, connect to another database, such as `postgres`, as an
+   administrator. Replace the database, then repeat the grants and extensions
+   from [Create the roles](#create-the-roles):
+
+    ```sql
+    ALTER DATABASE kata RENAME TO kata_before_utf8;
+    CREATE DATABASE kata ENCODING 'UTF8' TEMPLATE template0;
+    GRANT CONNECT ON DATABASE kata TO kata_schema_owner, kata_runtime;
+    GRANT CREATE ON DATABASE kata TO kata_schema_owner;
+    \connect kata
+    CREATE EXTENSION IF NOT EXISTS unaccent WITH SCHEMA public;
+    -- Optional: omit this when semantic search is not needed.
+    CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;
+    ```
+
+    If PostgreSQL reports that the encoding does not match the locale, add a
+    UTF-8 locale the server has, such as `LOCALE 'C.UTF-8'`, to
+    `CREATE DATABASE`.
+
+    Reapply any database-level settings except `client_encoding`, and any
+    `REVOKE`s the old database had, such as
+    `REVOKE CONNECT ON DATABASE kata FROM PUBLIC`.
+5. With the **new** Kata version, import as the schema owner. Keep
+   `client_encoding=UTF8` in the DSN, because a role or server default of another
+   encoding would garble the text. If you set `KATA_POSTGRES_SCHEMA`, keep it
+   set, and change the schema name `kata` in the step 6 grants to match. The
+   import installs the current schema, so you don't need to run `migrate`:
+
+    ```sh
+    kata import --input kata-before-utf8.jsonl \
+      --target 'postgres://kata_schema_owner@db.example/kata?sslmode=verify-full&sslrootcert=system&client_encoding=UTF8'
+    ```
+
+6. Apply the runtime grants from [Prepare the schema](#prepare-the-schema).
+7. Set `client_encoding=UTF8` in the daemon's DSN, replacing any other value, and
+   keep it there. Check the database with that DSN and the daemon's environment,
+   then start the daemon:
+
+    ```sh
+    export KATA_DSN='postgres://kata_runtime@db.example/kata?sslmode=verify-full&sslrootcert=system&client_encoding=UTF8'
+    export KATA_POSTGRES_SCHEMA_MODE=validate
+    export KATA_POSTGRES_SCHEMA_OWNER=kata_schema_owner
+    kata storage postgres status
+    kata daemon start --foreground
+    ```
+
+8. Turn issue sync back on with `kata sync <provider> enable` in each project
+   that used it, with the options you used before, and resume each
+   [external root](../reference/cli.md#external-root-bridges) with
+   `kata bridge resume <issue>`. The import leaves both off. See
+   [Restore](backup-restore.md#restore) for what else a restore changes,
+   including [spokes of this hub](backup-restore.md#reconnect-spokes-after-restoring-a-hub).
+
+To undo the conversion, stop the daemon, rename `kata` to another name, rename
+`kata_before_utf8` back to `kata`, put the daemon's DSN back to its original
+`client_encoding`, or remove the one you added, and start the previous Kata
+version. The old database does not have changes made after the export.
+
+Before you drop `kata_before_utf8`, run `kata search` for the title you checked
+in step 3 and check that it still reads correctly.
+
+### Convert a shared database
+
+If other applications use the database, leave its name alone:
+
+1. In step 4, skip the rename and create the new database under another name,
+   such as `kata_utf8`. Use that name in the grants, `\connect`, and every later
+   DSN.
+2. Before you stop the daemon in step 2, run `kata daemon diagnose --json` using
+   the same DSN and environment as the daemon, and note `storage_id`. Before you
+   start the daemon in step 7, set its DSN to the new database and run the
+   command again.
+3. Copy `federation-root.key` and `mcp-events.key`, if you have them, from
+   `<KATA_HOME>/runtime/<old storage_id>/` to
+   `<KATA_HOME>/runtime/<new storage_id>/`. Create the new folder if it doesn't
+   exist. Run `chmod 700` on the folder and `chmod 600` on the copied files.
+
+To undo, stop the daemon, then restore its original DSN, with its original
+`client_encoding` or none, and start the previous Kata version. The old
+database does not have changes made after the export.
+
 ## Failure and rollback
 
 Schema creation, forward migration SQL, and each version stamp run inside a
@@ -469,6 +595,7 @@ For the portable JSONL workflow, see [Backup and restore](backup-restore.md).
 | `no postgres migration path` | The database version is older than the supported released floor or the binary lacks a required migration. | Use the matching release and documented upgrade path, or restore a supported backup. |
 | `schema_version ... does not match` | Validation found an older or newer schema. | Run the correct new migrator for an older schema; use a matching newer binary for a newer schema. |
 | `runtime role lacks ... privilege` | The serving credential is missing a required schema, table, sequence, or adoption-function grant. | Re-run the runtime-role grants from [Prepare the schema](#prepare-the-schema), then retry `status`. |
+| `Kata needs a UTF8 database` | The database uses another encoding, such as `LATIN1`. The refused upgrade changed nothing. | [Convert the database to UTF-8](#convert-a-database-to-utf-8). |
 | `permission denied` during `migrate` | The schema-owner role lacks database, schema, extension, or object ownership. | Repair ownership/privileges as an administrator, then retry. |
 | `permission denied` during daemon startup or use | Runtime grants are incomplete. | Reapply the schema, table, sequence, and default grants. |
 

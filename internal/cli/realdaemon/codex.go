@@ -1,9 +1,10 @@
-package setupcmd
+package realdaemon
 
 import (
 	"bufio"
 	"crypto/sha256"
-	"encoding/json"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"os"
@@ -11,9 +12,9 @@ import (
 	"strings"
 )
 
-// codexProgram plays Codex, and Claude for its MCP check. Kit's own fake Codex is
+// CodexProgram plays Codex, and Claude for its MCP check. Kit's own fake Codex is
 // internal to Kit.
-func codexProgram() {
+func CodexProgram() {
 	if mode := os.Getenv("KATA_TEST_CLAUDE_MCP"); mode != "" {
 		if strings.Join(os.Args[1:], " ") != "mcp get -- kata" {
 			os.Exit(1)
@@ -72,7 +73,7 @@ func runCodexProgram(mode string) int {
 			data, err := os.ReadFile(path) //nolint:gosec // Test fixture config path.
 			var config struct {
 				Hooks map[string][]struct {
-					Hooks []json.RawMessage `json:"hooks"`
+					Hooks []jsontext.Value `json:"hooks"`
 				} `json:"hooks"`
 			}
 			if err != nil || json.Unmarshal(data, &config) != nil {
@@ -112,7 +113,12 @@ func runCodexProgram(mode string) int {
 		default:
 			return 1
 		}
-		if json.NewEncoder(os.Stdout).Encode(map[string]any{"id": req.ID, "result": result}) != nil {
+		reply, err := json.Marshal(map[string]any{"id": req.ID, "result": result})
+		if err != nil {
+			return 1
+		}
+		// The caller reads one reply per line.
+		if _, err := fmt.Printf("%s\n", reply); err != nil {
 			return 1
 		}
 	}

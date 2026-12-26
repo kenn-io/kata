@@ -1384,6 +1384,10 @@ func (m Model) openBodyEditForm() Model {
 	if m.detail.issue == nil {
 		return m
 	}
+	if m.detail.issue.BodyOmitted && m.detail.issue.Body == "" {
+		m.detail.status = statusStyle.Render(bodyNotLoadedStatus)
+		return m
+	}
 	target := formTarget{
 		projectID:    m.detail.scopePID,
 		issueShortID: m.detail.issue.ShortID,
