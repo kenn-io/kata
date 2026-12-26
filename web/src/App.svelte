@@ -1980,13 +1980,7 @@
     void page
       ?.then((response) => {
         const state = snapshots.state
-        if (
-          state.generation !== generation ||
-          !state.loading ||
-          state.snapshot ||
-          response.status !== 200
-        )
-          return
+        if (state.generation !== generation || !state.loading || response.status !== 200) return
         const snapshot = newestTopLevel(response.snapshot, snapshotRoute.view !== 'all-open')
         if (snapshot) {
           preview = { snapshot, route: snapshotRoute }
@@ -1996,7 +1990,8 @@
       .catch(() => {
         // The full request handles errors and retries.
       })
-    const accepted = await load.finally(() => pageAbort?.abort())
+    const accepted = await load
+    pageAbort?.abort()
     if (snapshots.state.authenticationRequired) {
       requireAuthentication()
       return false

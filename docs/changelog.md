@@ -11,7 +11,6 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 - See recently updated tasks sooner when you open **Inbox** or **All open**
   in list layout with the default sort and no filters. The web app shows the newest tasks while the rest load.
-
 - Move an issue with many descendants, merge or purge a large project, or import
   a large Beads project without raising `KATA_HTTP_TIMEOUT`. `kata move`,
   `kata projects merge`, `kata projects purge`, and

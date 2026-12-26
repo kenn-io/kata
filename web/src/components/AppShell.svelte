@@ -1675,9 +1675,7 @@
       {/if}
       <IssueCollection
         {partial}
-        openProjects={partial
-          ? projection.projects.filter((project) => project.open_count > 0).length
-          : 0}
+        openProjects={projection.projects.filter((project) => project.open_count > 0).length}
         lead={firstRun ? firstTask : undefined}
         {viewer}
         toolbar={filtersToolbar}

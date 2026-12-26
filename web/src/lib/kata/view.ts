@@ -95,7 +95,7 @@ export function kataViewIncludesDates(
   return true
 }
 
-export function newestTopLevel(page: UISnapshot, inbox = false): UISnapshot | undefined {
+export function newestTopLevel(page: UISnapshot, inbox: boolean): UISnapshot | undefined {
   const today = localDateString()
   const hidden = new Set<string>()
   for (const link of page.collection_links) {
