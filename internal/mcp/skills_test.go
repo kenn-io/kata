@@ -31,7 +31,7 @@ func TestSkillsLookupOutcomes(t *testing.T) {
 	previousChecks := flag.Lookup("rapid.checks").Value.String()
 	require.NoError(t, flag.Set("rapid.checks", "1000"))
 	defer func() { require.NoError(t, flag.Set("rapid.checks", previousChecks)) }()
-	names := []string{"setup", "quickstart", "workflow", "issues", "claiming", "closing", "teammates", "scheduling", "events", "cron"}
+	names := []string{"setup", "quickstart", "workflow", "issues", "claiming", "closing", "teammates", "scheduling", "events", "cron", "sandbox"}
 	gen := rapid.OneOf(rapid.String(), rapid.SampledFrom(names), mutatedNameGen(names), rapid.SampledFrom([]string{"", "\t\n\u2003", "/tmp/guide.md", "..", "workflow\x00"}))
 	rapid.Check(t, func(rt *rapid.T) {
 		raw := gen.Draw(rt, "name")
@@ -169,7 +169,7 @@ func TestSkillGuidesStayBounded(t *testing.T) {
 }
 
 func TestSkillCatalogOrder(t *testing.T) {
-	want := []string{"setup", "quickstart", "workflow", "issues", "claiming", "closing", "teammates", "scheduling", "events", "cron"}
+	want := []string{"setup", "quickstart", "workflow", "issues", "claiming", "closing", "teammates", "scheduling", "events", "cron", "sandbox"}
 	require.Equal(t, want, SkillGuides())
 	returned := SkillGuides()
 	returned[0] = "changed"
@@ -210,4 +210,9 @@ func TestCronSkillServesTheEmbeddedGuide(t *testing.T) {
 			require.Contains(t, section.description, pointer)
 		}
 	}
+}
+
+func TestSandboxGuideToolSearch(t *testing.T) {
+	require.Contains(t, toolSearchGuides("kata.federation_enrollment_revoke"), "sandbox")
+	require.Contains(t, toolSearchGuides("kata.team_member_set"), "sandbox")
 }
