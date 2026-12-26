@@ -1,3 +1,4 @@
+import { Setting, jsonCodec } from '@kenn-io/kit-ui'
 import type { KataTaskSummary } from './types'
 import { deadlineDate } from './view'
 
@@ -21,6 +22,25 @@ export const KATA_TASK_NATURAL_DIRECTION: Record<KataTaskSortKey, KataTaskSortDi
 export const DEFAULT_KATA_TASK_SORT: KataTaskSort = {
   key: 'updated',
   direction: KATA_TASK_NATURAL_DIRECTION.updated,
+}
+
+const SORT_STORAGE_KEY = 'kata:issue-sort/v1'
+
+export function sortSetting(): Setting<KataTaskSort> {
+  const validKeys: KataTaskSortKey[] = ['priority', 'title', 'updated', 'owner', 'id', 'due']
+  return new Setting(
+    SORT_STORAGE_KEY,
+    DEFAULT_KATA_TASK_SORT,
+    jsonCodec((value): value is KataTaskSort => {
+      if (!value || typeof value !== 'object') return false
+      const candidate = value as Partial<KataTaskSort>
+      return (
+        !!candidate.key &&
+        validKeys.includes(candidate.key) &&
+        (candidate.direction === 'asc' || candidate.direction === 'desc')
+      )
+    }),
+  )
 }
 
 export function toggleKataTaskSort(current: KataTaskSort, key: KataTaskSortKey): KataTaskSort {

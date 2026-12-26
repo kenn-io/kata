@@ -17,6 +17,7 @@
   import type { KataCurrentView } from '../lib/kata/authority'
   import {
     DEFAULT_KATA_TASK_SORT,
+    sortSetting,
     sortKataTasks,
     toggleKataTaskSort,
     type KataTaskSort,
@@ -29,9 +30,7 @@
     EmptyState,
     PageHeader,
     SplitResizeHandle,
-    Setting,
     copyToClipboard,
-    jsonCodec,
     overlayScrollbars,
     showFlash,
     type SplitResizeEvent,
@@ -77,6 +76,8 @@
     splitDirection?: 'horizontal' | 'vertical'
     onSplitDirectionChange?: (direction: 'horizontal' | 'vertical') => void
     selectedIssueUID?: string | null
+    partial?: boolean
+    openProjects?: number
     loading?: boolean
     statusFilter?: KataTaskSearchFilters['status']
     readyIssueUIDs?: ReadonlySet<string>
@@ -112,6 +113,8 @@
     splitDirection = 'horizontal',
     onSplitDirectionChange = () => {},
     selectedIssueUID = null,
+    partial = false,
+    openProjects = 0,
     loading = false,
     statusFilter = 'all',
     readyIssueUIDs = EMPTY_READY_ISSUE_UIDS,
@@ -126,7 +129,6 @@
     filtered = false,
   }: Props = $props()
 
-  const SORT_STORAGE_KEY = 'kata:issue-sort/v1'
   const restoredColumnVisibility = loadKataTaskColumnVisibility()
   const restoredColumnWidths = loadKataTaskColumnWidths()
   const sortPreference = sortSetting()
@@ -275,7 +277,7 @@
   })
   // null is Logbook's order, last closed first, which no saved sort changes.
   const effectiveSort = $derived.by((): KataTaskSort | null => {
-    if (logbookView) return null
+    if (logbookView || partial) return logbookView ? null : DEFAULT_KATA_TASK_SORT
     const keyColumn = optionalColumnForSort(sort.key)
     return keyColumn &&
       keyColumn !== 'id' &&
@@ -401,7 +403,7 @@
     !isProjectScoped &&
       !keepsSystemViewGroups &&
       (effectiveSort?.key === 'updated' || effectiveSort?.key === 'due') &&
-      candidateGroups.length > 1,
+      (candidateGroups.length > 1 || (partial && openProjects > 1)),
   )
 
   let childrenByParentUID = $derived.by(() => {
@@ -536,23 +538,6 @@
   $effect(() => {
     showRows(pinnedRows)
   })
-
-  function sortSetting(): Setting<KataTaskSort> {
-    const validKeys: KataTaskSortKey[] = ['priority', 'title', 'updated', 'owner', 'id', 'due']
-    return new Setting(
-      SORT_STORAGE_KEY,
-      DEFAULT_KATA_TASK_SORT,
-      jsonCodec((value): value is KataTaskSort => {
-        if (!value || typeof value !== 'object') return false
-        const candidate = value as Partial<KataTaskSort>
-        return (
-          !!candidate.key &&
-          validKeys.includes(candidate.key) &&
-          (candidate.direction === 'asc' || candidate.direction === 'desc')
-        )
-      }),
-    )
-  }
 
   function persistSort(next: KataTaskSort) {
     sortPreference.set(next)
@@ -1221,9 +1206,13 @@
     {:else}
       <PageHeader level={2} title={viewTitle(currentView)}>
         {#snippet trailing()}
-          <span class="count"
-            >{totalFilteredIssues()} {totalFilteredIssues() === 1 ? 'task' : 'tasks'}</span
-          >
+          <span class="count">
+            {#if partial}
+              Loading…
+            {:else}
+              {totalFilteredIssues()} {totalFilteredIssues() === 1 ? 'task' : 'tasks'}
+            {/if}
+          </span>
           {@render headerAccessory?.()}
         {/snippet}
         {#snippet actions()}
@@ -1438,7 +1427,7 @@
                     </span>
                   {/if}
                   <span>{group.title}</span>
-                  <span class="group-count">{group.total}</span>
+                  {#if !partial}<span class="group-count">{group.total}</span>{/if}
                 </h3>
                 {#each group.issues as issue (issue.uid)}
                   {@render row(issue)}

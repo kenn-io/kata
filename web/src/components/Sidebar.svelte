@@ -23,6 +23,7 @@
   import type { Snippet } from 'svelte'
 
   interface Props {
+    partial?: boolean
     areas: KataAreaSummary[]
     currentView: KataCurrentView
     searchFilters: KataTaskSearchFilters
@@ -41,6 +42,7 @@
   }
 
   let {
+    partial = false,
     areas,
     currentView,
     searchFilters,
@@ -103,6 +105,7 @@
   // disagrees with the rows beneath it (Inbox holds future start dates back).
   function viewCount(name: KataTaskViewName): number | undefined {
     if (
+      !partial &&
       (name === 'inbox' || name === 'attention') &&
       currentView.name === name &&
       searchFilters.scope.kind === 'all'
