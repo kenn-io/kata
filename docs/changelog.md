@@ -23,9 +23,6 @@ All notable changes to kata, grouped by release. Versioned releases start with
   instead of `no issues` while loading or after a load fails.
 - Wait less for `kata sync linear once` on a two-way sync. It no longer waits
   1.5 seconds per linked issue to check status.
-- Keep two-way status sync going when Plane, Twenty, or Linear returns a server
-  error for one task. The other tasks still sync, and the error names the task.
-  That one task used to stop the status sync of all others.
 - Read a task with many links faster over MCP from a remote daemon. `kata_show`
   and `kata_brief` now load linked tasks in one graph request instead of one
   request per link.
@@ -127,6 +124,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
   prints the date its local history starts, so you know when to look on the hub
   instead. `--json` and `--agent` include it as `history_starts_at`. See
   [Federation](operations/federation.md#operator-commands).
+- Keep two-way status sync going when Plane, Twenty, or Linear returns a server
+  error for one task. The other tasks still sync, and the error names the task.
+  That one task used to stop the status sync of all others.
 - Sync one project with different providers, such as GitHub and Notion, at the
   same time. A project can have one source for each provider, and that source
   stays fixed. Schema 71 rebuilds SQLite's issue sync bindings in
