@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -150,7 +151,7 @@ func formatAttachmentSize(n int64) string {
 func trimUploadPath(raw string) string {
 	if filepath.Separator != '\\' || raw == strings.TrimRightFunc(raw, unicode.IsSpace) {
 		if path, err := expandHome(raw); err == nil {
-			if _, err := os.Lstat(path); err == nil {
+			if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
 				return raw
 			}
 		}

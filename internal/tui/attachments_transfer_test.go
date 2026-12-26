@@ -658,14 +658,16 @@ func TestAttachmentPromptPathForms(t *testing.T) {
 		t.Chdir(t.TempDir())
 		require.NoError(t, os.Mkdir("private files", 0o700))
 		src(t, "private files", "notes.txt")
-		require.NoError(t, os.Mkdir(`private\ files`, 0o600))
-		const path = `private\ files/notes.txt`
-		if _, err := os.Lstat(path); !errors.Is(err, os.ErrPermission) {
-			t.Skip("directory search permissions aren't enforced")
+		for _, dir := range []string{`private\ files`, " private files"} {
+			require.NoError(t, os.Mkdir(dir, 0o600))
+			path := filepath.Join(dir, "notes.txt")
+			if _, err := os.Lstat(path); !errors.Is(err, os.ErrPermission) {
+				t.Skip("directory search permissions aren't enforced")
+			}
+			m, rec := upload(t, path)
+			assert.Empty(t, rec.all(), path)
+			assert.Contains(t, m.input.err, "permission denied", path)
 		}
-		m, rec := upload(t, path)
-		assert.Empty(t, rec.all())
-		assert.Contains(t, m.input.err, "permission denied")
 	})
 	t.Run("escaped trailing space", func(t *testing.T) {
 		if filepath.Separator == '\\' {
