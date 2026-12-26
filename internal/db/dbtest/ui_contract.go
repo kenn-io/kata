@@ -558,7 +558,7 @@ func RunUIReferenceSearchContract(t *testing.T, open func(*testing.T) db.Storage
 	require.NoError(t, err)
 	createCursorIssue(ctx, t, store, earlier.ID, "Page about login")
 	phrase := createCursorIssue(ctx, t, store, project.ID, "Add login page")
-	references, err := uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: "Login page", Limit: 1})
+	references, err := uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: "Login  page", Limit: 1})
 	require.NoError(t, err)
 	require.Len(t, references.Issues, 1)
 	require.Equal(t, phrase.UID, references.Issues[0].UID)

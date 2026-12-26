@@ -1574,7 +1574,7 @@ func readUIReferenceIssues(
 	statement += " ORDER BY "
 	if len(words) > 0 && phrase != words[0] {
 		statement += "(" + titleMatch + " OR " + idMatch + ") DESC, "
-		args = append(args, phrase, phrase)
+		args = append(args, strings.Join(strings.Fields(phrase), " "), phrase)
 	}
 	statement += `p.name, i.short_id LIMIT ?`
 	args = append(args, limit)

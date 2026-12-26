@@ -1435,8 +1435,7 @@ func readUIReferenceIssues(ctx context.Context, tx *sql.Tx, query db.UIReference
 		}
 		statement += ` AND i.uid IN (` + strings.Join(placeholders, ",") + `)` // #nosec G202 -- only SQL placeholders are constructed.
 	}
-	words := db.FoldSearchWords(query.Query)
-	phrase := textmatch.Fold(query.Query)
+	words, phrase := db.FoldSearchWords(query.Query), textmatch.Fold(query.Query)
 	if len(words) > 0 {
 		args = append(args, words, phrase)
 		statement += fmt.Sprintf(` AND (NOT EXISTS (
@@ -1446,8 +1445,9 @@ func readUIReferenceIssues(ctx context.Context, tx *sql.Tx, query db.UIReference
 	}
 	statement += " ORDER BY "
 	if len(words) > 0 && phrase != words[0] {
-		statement += fmt.Sprintf(`(strpos(COALESCE(s.title_fold, ''), $%[1]d) > 0
-			OR strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), $%[1]d) > 0) DESC, `, len(args))
+		args = append(args, strings.Join(strings.Fields(phrase), " "))
+		statement += fmt.Sprintf(`(strpos(COALESCE(s.title_fold, ''), $%d) > 0
+			OR strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), $%d) > 0) DESC, `, len(args), len(args)-1)
 	}
 	args = append(args, limit)
 	statement += fmt.Sprintf(`p.name, i.short_id LIMIT $%d`, len(args)) // #nosec G202 -- only a generated placeholder number is interpolated.
