@@ -39,6 +39,43 @@ documented.
 
 ## Building
 
+### Icon assets
+
+`docs/website/favicon.svg` is the canonical icon. After editing it, run
+`scripts/generate-icons.sh` to update the committed assets, or run the script
+with `--check` to compare without changing files. Generation uses
+`rsvg-convert` (librsvg 2.63.5, Cairo 1.18.6), `icotool` (icoutils
+0.32.3), and ImageMagick 7.1.2-36 to losslessly optimize the MCP PNG;
+rendering libraries and encoders can affect the bytes. The ICO
+contains 16, 32, and 48 pixel images. The Apple icon uses the SVG's
+near-black background (`#0a0a0a`) to fill its transparent corners. Ordinary
+builds consume the committed files and do not need these tools.
+
+For the pinned CI environment, build `scripts/icons.Dockerfile` for
+`linux/amd64` and run the generator in that image with the repository mounted
+at `/work`. The image uses the 2025-02-24 Debian package snapshot, including
+librsvg 2.54.7, icoutils 0.32.3, and ImageMagick 6.9.11. Its output matches
+the versions above. To regenerate using that environment:
+
+```sh
+docker build --platform linux/amd64 -f scripts/icons.Dockerfile -t kata-icon-generator .
+docker run --rm --platform linux/amd64 --network none --user "$(id -u):$(id -g)" \
+  --volume "$PWD:/work" --workdir /work kata-icon-generator scripts/generate-icons.sh
+```
+
+The pinned Docker `--check` is the authoritative byte-for-byte verification.
+For verification, append `--check` to the second command and mount the
+checkout read-only with `--volume "$PWD:/work:ro"`. Pull request CI runs the
+same check when the SVG, generated assets, or generator scripts change. The
+`icon-assets` pre-commit hook inspects the Git index (staged paths only) and
+does not run image tools locally. When icon-related paths are staged, it rejects
+generated binaries (`assets/icons/favicon.ico`, `assets/icons/apple-touch-icon.png`,
+and `internal/mcpicon/assets/icon.png`) unless `docs/website/favicon.svg` or a
+correct `docs/overrides/assets/images/favicon.svg` symlink is also staged, allows
+generator script or Dockerfile updates alongside generated files, and rejects
+replacing or deleting that symlink or repointing it away from the canonical SVG.
+Pull request CI verifies bytes with the pinned Docker environment.
+
 Release binaries are pure Go (`CGO_ENABLED=0`): `modernc.org/sqlite` provides
 the database driver and `modernc.org/sqlite/vec` provides the sqlite-vec
 extension. Development builds on machines with a C toolchain default to
@@ -148,8 +185,9 @@ prek install
 ```
 
 [prek.toml](https://github.com/kenn-io/kata/blob/main/prek.toml) lists the
-hooks for each stage. The commit hooks are fast. The push hooks run the API,
-lint, and nil-safety checks that CI also runs.
+hooks for each stage. The commit hooks are fast. `icon-assets` runs only when
+icon-related paths are staged. The push hooks run the API, lint, and
+nil-safety checks that CI also runs.
 
 To run the push hooks without pushing, commit your work and run:
 

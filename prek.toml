@@ -7,6 +7,7 @@ repo = "local"
 hooks = [
   { id = "huma-check", name = "huma-check", entry = "go run go.kenn.io/kit/cmd/huma-check@b1f14b1ca30b680f023dff9467bde0eb70768c68 ./...", language = "system", stages = ["pre-commit"], pass_filenames = false, always_run = true },
   { id = "migration-history", name = "check PostgreSQL migration history", entry = "go run ./tools/migrationhistorycheck", language = "system", stages = ["pre-commit"], pass_filenames = false, always_run = true },
+  { id = "icon-assets", name = "check generated icon assets", entry = "go run ./tools/iconassetcheck", language = "system", stages = ["pre-commit"], pass_filenames = false, always_run = true },
   { id = "api-check", name = "make api-check", entry = "make api-check", language = "system", stages = ["pre-push"], pass_filenames = false, always_run = true },
   { id = "make-lint", name = "make lint", entry = "make lint", language = "system", stages = ["pre-push"], pass_filenames = false, always_run = true },
   { id = "nilaway", name = "nilaway", entry = "make nilaway", language = "system", stages = ["pre-push"], types_or = ["go", "go-mod", "go-sum"], pass_filenames = false },
