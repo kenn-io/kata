@@ -176,6 +176,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Find issues by file name, path component, or part of a dotted name on
   PostgreSQL as well as SQLite. The PostgreSQL upgrade rebuilds search data
   for existing issues and comments.
+- Correct an issue and publish it again when Todoist, Linear, Notion, Plane,
+  TickTick, or Twenty clearly refuses it, for example because the body is too
+  long. Kata used to report the result as unconfirmed and block the retry.
+  Answers that don't prove nothing was created still need recovery. See
+  [Publish a native issue](reference/cli.md#publish-a-native-issue).
+- Keep text in angle brackets, such as `<ref>` and `Vec<String>`, when you
+  publish an issue to Plane. It used to disappear there, and a later import could
+  then remove it from the Kata issue too.
 - See why the daemon did not start when its socket path is too long for the
   operating system, and that setting `XDG_RUNTIME_DIR` to a short directory
   fixes it. Commands that start the daemon automatically now show the daemon's

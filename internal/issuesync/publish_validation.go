@@ -2,6 +2,7 @@ package issuesync
 
 import (
 	"errors"
+	"net/http"
 	"strings"
 	"unicode/utf8"
 )
@@ -27,6 +28,8 @@ const (
 	PublicationOpenTargetRequired PublicationValidation = "publication_open_target_required"
 	// PublicationSchemaInvalid means the live destination schema no longer supports the binding.
 	PublicationSchemaInvalid PublicationValidation = "publication_schema_invalid"
+	// PublicationRejected means the provider refused the content or fields of the create.
+	PublicationRejected PublicationValidation = "publication_rejected"
 )
 
 type publicationValidationError struct{ reason PublicationValidation }
@@ -85,6 +88,8 @@ func publicationValidationDetails(code, provider string) (message, hint string, 
 		return "No valid open status is configured.", "Add an open status to the destination workflow or update the binding's open status selection, then publish again.", true
 	case PublicationSchemaInvalid:
 		return "The destination’s fields or statuses don’t match your sync settings.", "Restore the destination's required fields and statuses or re-enable sync with current field and status mappings, then publish again.", true
+	case PublicationRejected:
+		return "The provider refused the new task, so nothing was created.", "Check the title and body against the provider's limits and any required fields, then publish again.", true
 	default:
 		return "", "", false
 	}
@@ -110,3 +115,28 @@ type DefinitiveCreateError struct{ Cause error }
 
 func (e *DefinitiveCreateError) Error() string { return e.Cause.Error() }
 func (e *DefinitiveCreateError) Unwrap() error { return e.Cause }
+
+// RejectedCreate turns a failed create into a DefinitiveCreateError when its
+// HTTP status proves the provider refused it, and otherwise returns err. A
+// mistake here lets the next publish create a duplicate, so statuses that can
+// follow a commit or a race (408, 409, 425, 429, 5xx) stay uncertain, as do
+// redirects, 2xx responses, and transport failures. An adapter whose provider
+// reuses one of these statuses after creating the object must not pass it here.
+func RejectedCreate(err error) error {
+	status, ok := errors.AsType[*StatusError](err)
+	if !ok || status.Ambiguous {
+		return err
+	}
+	var reason PublicationValidation
+	switch status.HTTPStatus {
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge, http.StatusUnprocessableEntity:
+		reason = PublicationRejected
+	case http.StatusUnauthorized, http.StatusForbidden:
+		reason = PublicationWritePermissionRequired
+	case http.StatusNotFound, http.StatusGone:
+		reason = PublicationDestinationUnavailable
+	default:
+		return err
+	}
+	return &DefinitiveCreateError{Cause: NewPublicationValidationError(reason)}
+}

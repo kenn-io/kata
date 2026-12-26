@@ -167,7 +167,7 @@ func (s *clientSession) WriteStatus(ctx context.Context, c Config, id, desired s
 	if err != nil {
 		return zero, blockedStatus("cannot encode Linear status write")
 	}
-	raw, err := s.mutate(ctx, payload, admission)
+	raw, _, err := s.mutate(ctx, payload, admission)
 	if err != nil {
 		return zero, err
 	}
@@ -188,31 +188,35 @@ func (s *clientSession) WriteStatus(ctx context.Context, c Config, id, desired s
 }
 
 // mutate is the shared one-send GraphQL mutation transport. It never uses the
-// retrying query helper, even though both operations use HTTP POST.
-func (s *clientSession) mutate(ctx context.Context, payload []byte, admission func() error) (jsontext.Value, error) {
+// retrying query helper, even though both operations use HTTP POST. The refused
+// result is the HTTP status of a GraphQL request error, or zero: errors with no
+// data entry at all, which the GraphQL specification allows only when execution
+// never began. A null data entry can follow a committed mutation, so it does not
+// count.
+func (s *clientSession) mutate(ctx context.Context, payload []byte, admission func() error) (data jsontext.Value, refused int, err error) {
 	if admission == nil {
-		return nil, blockedStatus("Linear mutation requires admission")
+		return nil, 0, blockedStatus("Linear mutation requires admission")
 	}
 	if err := s.client.admit(ctx); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if err := admission(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	traced, sent := issuesync.TrackRequestWrite(ctx)
 	req, err := http.NewRequestWithContext(traced, http.MethodPost, endpoint, bytes.NewReader(payload))
 	if err != nil {
-		return nil, blockedStatus("cannot build Linear status write")
+		return nil, 0, blockedStatus("cannot build Linear status write")
 	}
 	req.Header.Set("Authorization", s.authorization)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	res, err := s.client.http.Do(req)
 	if err != nil {
-		return nil, &issuesync.StatusError{Message: "Linear status write response unavailable", Ambiguous: sent()}
+		return nil, 0, &issuesync.StatusError{Message: "Linear status write response unavailable", Ambiguous: sent()}
 	}
 	raw, readErr := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
 	_ = res.Body.Close()
@@ -224,13 +228,16 @@ func (s *clientSession) mutate(ctx context.Context, payload []byte, admission fu
 	if limited || res.StatusCode >= 500 {
 		s.client.headersCooldown(res.Header, true, 0)
 	}
+	if readErr == nil && decodeErr == nil && len(raw) <= maxResponseBytes && envelope.Data == nil && len(envelope.Errors) > 0 && !limited {
+		refused = res.StatusCode
+	}
 	// A rejection is definitive only when no mutation data accompanies it.
 	hasData := len(envelope.Data) > 0 && string(envelope.Data) != "null" && string(envelope.Data) != "{}"
 	if !hasData && (limited || auth || res.StatusCode == 401 || res.StatusCode == 403 || res.StatusCode >= 300 && res.StatusCode < 400) {
-		return nil, &issuesync.StatusError{Message: "Linear status write rejected", HTTPStatus: res.StatusCode, Blocked: !limited, RateLimited: limited, AuthFailure: auth, RetryAfter: s.client.cooldownRemaining()}
+		return nil, refused, &issuesync.StatusError{Message: "Linear status write rejected", HTTPStatus: res.StatusCode, Blocked: !limited, RateLimited: limited, AuthFailure: auth, RetryAfter: s.client.cooldownRemaining()}
 	}
 	if res.StatusCode != 200 || readErr != nil || len(raw) > maxResponseBytes || decodeErr != nil || len(envelope.Errors) > 0 {
-		return envelope.Data, &issuesync.StatusError{Message: "Linear status write outcome is unproven", HTTPStatus: res.StatusCode, Ambiguous: true}
+		return envelope.Data, refused, &issuesync.StatusError{Message: "Linear status write outcome is unproven", HTTPStatus: res.StatusCode, Ambiguous: true}
 	}
-	return envelope.Data, nil
+	return envelope.Data, 0, nil
 }
