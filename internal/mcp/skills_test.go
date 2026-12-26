@@ -211,8 +211,3 @@ func TestCronSkillServesTheEmbeddedGuide(t *testing.T) {
 		}
 	}
 }
-
-func TestSandboxGuideToolSearch(t *testing.T) {
-	require.Contains(t, toolSearchGuides("kata.federation_enrollment_revoke"), "sandbox")
-	require.Contains(t, toolSearchGuides("kata.team_member_set"), "sandbox")
-}

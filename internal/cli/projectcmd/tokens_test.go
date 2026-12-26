@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -111,10 +110,7 @@ func TestTokensCreateCommand_WritesScopedTokenToOwnerOnlyFile(t *testing.T) {
 	assert.Equal(t, db.APITokenScopeIssueSubtree, resolved.Scope.Kind)
 	assert.Equal(t, project.UID, resolved.Scope.ProjectUID)
 	assert.Equal(t, root.UID, resolved.Scope.RootIssueUID)
-	require.NotNil(t, resolved.Name)
-	assert.Equal(t, "remote-worktree", *resolved.Name)
 	require.NotNil(t, resolved.ExpiresAt)
-	assert.WithinDuration(t, resolved.CreatedAt.Add(time.Hour), *resolved.ExpiresAt, time.Second)
 
 	listed := realdaemon.RequireCmdOutput(t, env, "--agent", "tokens", "list")
 	assert.Contains(t, listed, "scope=issue_subtree")

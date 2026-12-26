@@ -31,9 +31,9 @@ Call kata_load_cron first. Use these tools for the commands above:
 const MCPSandboxSteps = "## Follow these steps through MCP\n\n" + mcpScope + `
 
 Token tools exist only when the coordinator's server runs as
-kata mcp serve --all --enable-token-admin. If ` + "`kata_load_tokens`" + ` is absent, stop
-and ask the operator to issue the tokens; do not share your own credential.
-Otherwise call it, then use these tools:
+kata mcp serve --all --enable-token-admin. Call ` + "`kata_load_tokens`" + ` first. If it is
+absent or returns available: false, stop and ask the operator to issue the
+tokens; do not share your own credential. Otherwise use these tools:
 
 - kata tokens create: ` + "`kata_token_create`" + ` with the fields shown below for an
   issue-scoped token. Keep one token_actor per case, and use a new name and

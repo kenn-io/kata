@@ -173,9 +173,10 @@ project.
    join token is passed as a command argument, it can appear in process lists and
    shell history, so run the command on the VM with shell history off before its
    work starts.
-3. Before going offline, make sure the whole project has arrived. Changes are
+3. Before going offline, make sure the project's issues have arrived. Changes are
    copied in order, so add a comment to one of the project's issues on the hub
-   and wait until `kata show <issue>` on the VM lists it.
+   and wait until `kata show <issue>` on the VM lists it. The comment doesn't
+   show that attached files have arrived, so download the ones the worker needs.
    `last_successful_sync_at` in `kata federation status --json` is not enough,
    because Kata sets it after every batch.
 
