@@ -120,7 +120,7 @@ func (m Model) cronUsageLoaded(msg cronUsageMsg) Model {
 	mismatch := false
 	if msg.err == nil {
 		run, ok := m.cronShownRun(msg.uid)
-		if !ok || msg.usage.RunUID != msg.uid || !cronUsageMatchesSessions(run.Summary, msg.usage) {
+		if !ok || msg.usage.RunUID != msg.uid || !cronusage.MatchesSessions(run.Summary, msg.usage) {
 			mismatch = true
 			msg.err = errors.New("sessions changed")
 			if m.cron.stack[len(m.cron.stack)-1].run != nil {
@@ -135,17 +135,4 @@ func (m Model) cronUsageLoaded(msg cronUsageMsg) Model {
 		m.cron.usage.result = nil
 	}
 	return m
-}
-
-// cronUsageMatchesSessions ensures the priced sessions describe the observation on screen.
-func cronUsageMatchesSessions(summary generated.SummaryResponse, usage generated.RunUsage) bool {
-	if (summary.SessionsIncomplete != nil && *summary.SessionsIncomplete) != usage.SessionsIncomplete || len(summary.Sessions) != len(usage.Sessions) {
-		return false
-	}
-	for i, session := range summary.Sessions {
-		if session.Agent != usage.Sessions[i].Agent || session.SessionID != usage.Sessions[i].SessionID {
-			return false
-		}
-	}
-	return true
 }

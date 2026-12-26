@@ -229,12 +229,14 @@ func cronUsageSessions(source string, cost int64, states ...generated.RunSession
 // answer for an earlier revision of the same run.
 func TestCronRunUsageStates(t *testing.T) {
 	complete := generated.RunUsage{State: generated.RunUsageStateComplete, CostMicrodollars: new(int64(2410000)), Sessions: cronUsageSessions("reported", 1205000, generated.RunSessionStatePriced, generated.RunSessionStatePriced)}
-	for _, name := range []string{"refresh", "newer state", "incomplete list", "revised after answer", "revised while pending", "leave and reopen", "project", "daemon", "row removed"} {
+	for _, name := range []string{"refresh", "newer state", "sessions changed", "incomplete list", "revised after answer", "revised while pending", "leave and reopen", "project", "daemon", "row removed"} {
 		t.Run(name, func(t *testing.T) {
 			m, a, cmd := cronUsageModel(t, complete)
 			switch name {
 			case "newer state":
 				a.usage.State = "future_state"
+			case "sessions changed":
+				a.usage.Sessions = a.usage.Sessions[:1]
 			case "incomplete list":
 				a.usage.State, a.usage.SessionsIncomplete = generated.RunUsageStatePartial, true
 				m.cron.data.runs[0].Summary.SessionsIncomplete = new(true)
@@ -274,6 +276,9 @@ func TestCronRunUsageStates(t *testing.T) {
 			case "newer state":
 				m, _ = updateModel(m, first[0])
 				require.Contains(t, body(), "Live cost:  unavailable: unsupported cron usage state · r: refresh")
+			case "sessions changed":
+				m, _ = updateModel(m, first[0])
+				require.Contains(t, body(), "Live cost:  unavailable: sessions changed · r: refresh")
 			case "incomplete list":
 				m, _ = updateModel(m, first[0])
 				require.Contains(t, body(), "Live cost:  $2.41+ (session list incomplete)")
@@ -364,35 +369,6 @@ func TestCronRunUsageFromJobHistory(t *testing.T) {
 	m = deliverCron(m, cmd)
 	require.Equal(t, []string{uid}, a.usageReads)
 	require.Contains(t, stripANSI(m.viewBody()), "Live cost:  no sessions")
-}
-
-func TestCronRunUsageSessionMismatch(t *testing.T) {
-	complete := generated.RunUsage{State: generated.RunUsageStateComplete, CostMicrodollars: new(int64(2410000)), Sessions: cronUsageSessions("reported", 1205000, generated.RunSessionStatePriced, generated.RunSessionStatePriced)}
-	for _, name := range []string{"agent", "full id", "order", "count", "incomplete"} {
-		t.Run(name, func(t *testing.T) {
-			u := complete
-			u.Sessions = slices.Clone(complete.Sessions)
-			switch name {
-			case "agent":
-				u.Sessions[0].Agent = "codex"
-			case "full id":
-				u.Sessions[0].SessionID = "00000000-0000-4000-8000-000000000099"
-			case "order":
-				u.Sessions[0], u.Sessions[1] = u.Sessions[1], u.Sessions[0]
-			case "count":
-				u.Sessions = u.Sessions[:1]
-				u.CostMicrodollars = new(int64(1205000))
-			case "incomplete":
-				u.SessionsIncomplete = true
-				u.State = generated.RunUsageStatePartial
-			}
-			m, _, cmd := cronUsageModel(t, u)
-			m = cronUsageSettle(t, m, cmd)
-			body := stripANSI(m.viewBody())
-			require.Contains(t, body, "unavailable: sessions changed · r: refresh")
-			require.NotContains(t, body, "$2.41")
-		})
-	}
 }
 
 func TestCronRunUsagePinnedHistoryMismatch(t *testing.T) {

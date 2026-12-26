@@ -2,8 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"math"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -204,26 +202,6 @@ func TestCronSummaryGroupedEvidence(t *testing.T) {
 	require.Contains(t, text, "\n\n  publish · skipped")
 }
 
-func TestCronSummaryExactCostDisplay(t *testing.T) {
-	for _, tc := range []struct {
-		cost int64
-		want string
-	}{{0, "0.00 USD"}, {1, "0.000001 USD"}, {41250, "0.04125 USD"}, {1000000, "1.00 USD"}, {1234000, "1.234 USD"}} {
-		m := cronSummaryFixture(t)
-		m.width = 100
-		m.cron.data.runs[0].Summary.Usage.CostMicros = &tc.cost
-		_, _, lines := cronDetail(m, cronRef{cronRuns, m.cron.data.runs[0].UID})
-		found := false
-		for _, line := range lines {
-			if strings.HasPrefix(line.text, "Cost:") {
-				found = true
-				require.Equal(t, "Cost:       "+tc.want, line.text)
-			}
-		}
-		require.True(t, found)
-	}
-}
-
 func TestCronSummaryStepTimeEvidence(t *testing.T) {
 	for _, tc := range []struct{ start, end string }{{"2026-05-01T09:00:00.0000000001Z", "2026-05-01T09:00:00.0000000002Z"}, {"2026-05-01T09:00:00.123456789Z", "2026-05-01T09:00:00.1234567891Z"}, {"2026-05-01T09:00:00Z", ""}, {"", "2026-05-01T09:00:00Z"}, {"0001-01-01T00:00:00Z", "9999-12-31T23:59:59Z"}} {
 		m := cronSummaryFixture(t)
@@ -272,32 +250,6 @@ func TestCronSummaryHeadingAndSpacerStyle(t *testing.T) {
 		}
 	}
 	require.True(t, found)
-}
-
-func TestCronSummaryCostPreservesMicrosProperty(t *testing.T) {
-	hegel.Test(t, func(ht *hegel.T) {
-		cost := hegel.Draw(ht, hegel.Integers[int64](0, math.MaxInt64))
-		m := cronSummaryFixture(t)
-		m.width = 100
-		m.cron.data.runs[0].Summary.Usage.CostMicros = &cost
-		_, _, lines := cronDetail(m, cronRef{cronRuns, m.cron.data.runs[0].UID})
-		for _, line := range lines {
-			if suffix, ok := strings.CutPrefix(line.text, "Cost:"); ok {
-				value := strings.TrimSuffix(strings.TrimSpace(suffix), " USD")
-				whole, fraction, ok := strings.Cut(value, ".")
-				require.True(ht, ok)
-				require.GreaterOrEqual(ht, len(fraction), 2)
-				require.LessOrEqual(ht, len(fraction), 6)
-				units, err := strconv.ParseInt(whole, 10, 64)
-				require.NoError(ht, err)
-				micros, err := strconv.ParseInt(fraction+strings.Repeat("0", 6-len(fraction)), 10, 64)
-				require.NoError(ht, err)
-				require.Equal(ht, cost, units*1000000+micros)
-				return
-			}
-		}
-		ht.Fatal("known cost is missing")
-	}, hegel.WithTestCases(2000), hegel.WithDatabase(t.TempDir()))
 }
 
 func TestCronSummaryFieldHangingIndent(t *testing.T) {

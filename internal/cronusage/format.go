@@ -118,3 +118,23 @@ func Session(s generated.RunSession, partial bool) string {
 	}
 	return desc
 }
+
+// MatchesSessions reports whether usage prices exactly the sessions a run recorded.
+func MatchesSessions(summary generated.SummaryResponse, usage generated.RunUsage) bool {
+	if (summary.SessionsIncomplete != nil && *summary.SessionsIncomplete) != usage.SessionsIncomplete || len(summary.Sessions) != len(usage.Sessions) {
+		return false
+	}
+	for i, session := range summary.Sessions {
+		if session.Agent != usage.Sessions[i].Agent || session.SessionID != usage.Sessions[i].SessionID {
+			return false
+		}
+	}
+	return true
+}
+
+// RecordedCost shows the exact cost a run reported for itself, to the micro.
+func RecordedCost(micros int64, currency string) string {
+	fraction := strings.TrimRight(fmt.Sprintf("%06d", micros%1000000), "0")
+	fraction += strings.Repeat("0", max(2-len(fraction), 0))
+	return fmt.Sprintf("%d.%s %s", micros/1000000, fraction, currency)
+}

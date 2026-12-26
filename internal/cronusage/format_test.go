@@ -1,11 +1,16 @@
 package cronusage
 
 import (
+	"math"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/pkg/client/generated"
+	"hegel.dev/go/hegel"
 )
 
 func TestFormatAmounts(t *testing.T) {
@@ -36,4 +41,51 @@ func TestValidateResponse(t *testing.T) {
 	u.Sessions = []generated.RunSession{{Agent: "fixture", SessionID: "fixture", State: "future"}}
 	require.Error(t, u.Validate())
 	require.EqualError(t, Validate(u), "unsupported cron session usage state")
+}
+
+func TestRecordedCostIsExact(t *testing.T) {
+	for _, tc := range []struct {
+		cost int64
+		want string
+	}{{0, "0.00 USD"}, {1, "0.000001 USD"}, {41250, "0.04125 USD"}, {1000000, "1.00 USD"}, {1234000, "1.234 USD"}} {
+		require.Equal(t, tc.want, RecordedCost(tc.cost, "USD"))
+	}
+}
+
+func TestRecordedCostPreservesMicrosProperty(t *testing.T) {
+	hegel.Test(t, func(ht *hegel.T) {
+		cost := hegel.Draw(ht, hegel.Integers[int64](0, math.MaxInt64))
+		value, ok := strings.CutSuffix(RecordedCost(cost, "USD"), " USD")
+		require.True(ht, ok)
+		whole, fraction, ok := strings.Cut(value, ".")
+		require.True(ht, ok)
+		require.GreaterOrEqual(ht, len(fraction), 2)
+		require.LessOrEqual(ht, len(fraction), 6)
+		units, err := strconv.ParseInt(whole, 10, 64)
+		require.NoError(ht, err)
+		micros, err := strconv.ParseInt(fraction+strings.Repeat("0", 6-len(fraction)), 10, 64)
+		require.NoError(ht, err)
+		require.Equal(ht, cost, units*1000000+micros)
+	}, hegel.WithTestCases(2000), hegel.WithDatabase(t.TempDir()))
+}
+
+func TestMatchesSessions(t *testing.T) {
+	summary := generated.SummaryResponse{Sessions: []generated.SessionResponse{{Agent: "claude", SessionID: "session-1"}, {Agent: "codex", SessionID: "session-2"}}}
+	priced := []generated.RunSession{{Agent: "claude", SessionID: "session-1"}, {Agent: "codex", SessionID: "session-2"}}
+	require.True(t, MatchesSessions(summary, generated.RunUsage{Sessions: priced}))
+	for name, edit := range map[string]func(*generated.RunUsage){
+		"agent":      func(u *generated.RunUsage) { u.Sessions[0].Agent = "codex" },
+		"full id":    func(u *generated.RunUsage) { u.Sessions[0].SessionID = "session-99" },
+		"order":      func(u *generated.RunUsage) { slices.Reverse(u.Sessions) },
+		"count":      func(u *generated.RunUsage) { u.Sessions = u.Sessions[:1] },
+		"incomplete": func(u *generated.RunUsage) { u.SessionsIncomplete = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			usage := generated.RunUsage{Sessions: slices.Clone(priced)}
+			edit(&usage)
+			require.False(t, MatchesSessions(summary, usage))
+		})
+	}
+	summary.SessionsIncomplete = new(true)
+	require.True(t, MatchesSessions(summary, generated.RunUsage{Sessions: priced, SessionsIncomplete: true}))
 }

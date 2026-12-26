@@ -595,10 +595,7 @@ func cronSummaryDetails(d *cronDoc, s generated.SummaryResponse) {
 			d.field("Cache", fmt.Sprintf("%d read, %d write", deref(u.CacheReadTokens), deref(u.CacheWriteTokens)))
 		}
 		if u.CostMicros != nil {
-			cost := *u.CostMicros
-			fraction := strings.TrimRight(fmt.Sprintf("%06d", cost%1000000), "0")
-			fraction += strings.Repeat("0", max(2-len(fraction), 0))
-			d.field("Cost", fmt.Sprintf("%d.%s %s", cost/1000000, fraction, deref(u.Currency)))
+			d.field("Cost", cronusage.RecordedCost(*u.CostMicros, deref(u.Currency)))
 		}
 	}
 	if s.Steps != nil {
@@ -677,7 +674,7 @@ func cronHistory(d *cronDoc, p cronData, ref cronRef) {
 		return
 	}
 	runs := cronProjectObservations(p.runs, ref)
-	d.text(cronObservationSummary(runs, p.skippedLeftOut), cronRef{})
+	d.text(cron.FormatRunSample(runs, p.skippedLeftOut), cronRef{})
 	d.section("Loaded run links · newest 100")
 	for _, r := range runs {
 		d.text(cronRunStatus(r)+" · "+r.CreatedAt.Format(time.RFC3339)+" · "+cronRunAttribution(r)+" · "+cronSummaryPreview(r.Summary), cronRef{cronRuns, r.UID})
@@ -848,7 +845,7 @@ func renderCron(m Model) string {
 		case query != "":
 			empty += " match " + fmt.Sprintf("%q", query)
 		case m.cron.tab == cronRuns && m.cron.data.skippedLeftOut:
-			empty = "no runs loaded. " + cronSkippedHint
+			empty = "no runs loaded. " + cron.SkippedRunsHint
 		}
 		for _, line := range termtext.Wrap(sanitizeForDisplay(empty), max(m.width, 1)) {
 			body = append(body, line)

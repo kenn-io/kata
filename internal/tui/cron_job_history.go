@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -248,7 +249,7 @@ func cronJobRuns(d *cronDoc, h *cronJobHistory, job string, events uint64) {
 	if h.older && h.successful != events {
 		d.text("Runs may have changed since loading; r reloads", cronRef{})
 	}
-	d.text(cronObservationSummary(h.runs, false), cronRef{})
+	d.text(cron.FormatRunSample(h.runs, false), cronRef{})
 	d.section("Run links · " + cronCount(len(h.runs), "loaded run"))
 	for _, r := range h.runs {
 		d.text(cronRunStatus(r)+" · "+r.CreatedAt.Format(time.RFC3339)+" · "+cronRunAttribution(r)+" · "+cronSummaryPreview(r.Summary), cronRef{cronRuns, r.UID})
