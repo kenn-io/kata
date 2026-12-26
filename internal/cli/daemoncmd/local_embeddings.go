@@ -9,12 +9,14 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -187,11 +189,11 @@ func enableRunningSearch(ctx context.Context, run localEmbeddingsRun) (string, e
 				return "", err
 			}
 			started, err := apiClient.TurnOnLocalEmbeddingsWithResponse(ctx)
+			if code := kataclient.StatusCode(err); code == http.StatusUnauthorized || code == http.StatusForbidden {
+				return "", nil
+			}
 			if err != nil {
 				return "", err
-			}
-			if started.JSON202 == nil {
-				return "", fmt.Errorf("turn on local search: HTTP %d: %s", started.StatusCode, started.Body)
 			}
 			status = started.JSON202
 		}
@@ -802,6 +804,27 @@ type localEmbeddingsSetup struct {
 	restarting  bool
 }
 
+type daemonSearch struct {
+	httpd.SearchState
+	settings config.EmbeddingsConfig
+}
+
+func (s *localEmbeddingsSetup) searchState(current *atomic.Pointer[daemonSearch]) httpd.SearchState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state := current.Load().SearchState
+	state.Downloading = state.Embedder == nil && s.job != nil && s.job.State == "downloading"
+	return state
+}
+
+func restoreLocalModel(ctx context.Context, model string) error {
+	saved, err := config.ReadSearchConfig()
+	if err != nil || saved.Embeddings.Off {
+		return err
+	}
+	return embedding.RestoreLocal(ctx, model, localEmbeddingsInspect, localEmbeddingsInstall)
+}
+
 func (s *localEmbeddingsSetup) canTurnOff(ctx context.Context, ec config.EmbeddingsConfig) (bool, error) {
 	if ec.Off {
 		return false, nil
@@ -1081,24 +1104,13 @@ func sharedNomicFallback(ctx context.Context, store db.Storage, current config.E
 	if !current.BuiltInDefault {
 		return current, nil, "", false, nil
 	}
+	var client *embedding.Client
+	var path string
 	nomic := current
-	nomic.Model, nomic.Dims = cmp.Or(current.PreviousNomicModel, embedlocal.TextModel), 768
-	client, path, err := PreflightEmbeddingStartup(nomic, dsn)
-	if err != nil {
-		return current, nil, "", false, err
-	}
-	if client == nil {
-		return current, nil, "", false, nil
-	}
-	recipe, err := client.ArtifactIdentity("", "", "")
-	if err != nil {
-		return current, nil, "", false, err
-	}
 	projects, err := store.ListProjects(ctx)
 	if err != nil {
 		return current, nil, "", false, err
 	}
-	needsNomic := false
 	for _, project := range projects {
 		pin, pinErr := store.RootAuthority(ctx, project.UID)
 		if pinErr != nil && !errors.Is(pinErr, db.ErrNotFound) {
@@ -1120,12 +1132,33 @@ func sharedNomicFallback(ctx context.Context, store db.Storage, current config.E
 		if localRoot && (producer == nil || producer.ProducerInstanceUID == store.InstanceUID()) {
 			return current, nil, "", false, nil
 		}
-		if producer != nil && producer.Recipe == recipe {
-			needsNomic = true
+		if client != nil || producer == nil || producer.Recipe.Model == "" {
+			continue
+		}
+		info, ok := embedlocal.TextInfoFor(producer.Recipe.Model)
+		if !ok || info.Name != embedlocal.TextModel {
+			continue
+		}
+		nomic.Model, nomic.Dims = producer.Recipe.Model, info.Dimensions
+		client, path, err = matchingNomicClient(nomic, dsn, producer.Recipe)
+		if err != nil {
+			return current, nil, "", false, err
 		}
 	}
-	if needsNomic {
+	if client != nil {
 		return nomic, client, path, true, nil
 	}
 	return current, nil, "", false, nil
+}
+
+func matchingNomicClient(nomic config.EmbeddingsConfig, dsn string, pinned embedding.ArtifactIdentity) (*embedding.Client, string, error) {
+	client, path, err := PreflightEmbeddingStartup(nomic, dsn)
+	if err != nil || client == nil {
+		return nil, "", err
+	}
+	recipe, err := client.ArtifactIdentity("", "", "")
+	if err != nil || recipe != pinned {
+		return nil, "", err
+	}
+	return client, path, nil
 }

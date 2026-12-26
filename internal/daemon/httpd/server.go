@@ -270,6 +270,7 @@ type Config struct {
 
 // SearchState keeps the index, client, and worker from one search startup together.
 type SearchState struct {
+	Downloading      bool
 	Embedder         *embedding.Client
 	VectorIndex      *vector.Index
 	ReconcilerHealth func() ReconcilerHealth

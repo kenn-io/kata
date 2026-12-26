@@ -102,7 +102,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 		} else {
 			params := search.HybridParams{
 				ProjectID: in.ProjectID, Query: in.Query, Limit: limit, ProbeLimit: probeLimit,
-				IncludeDeleted: in.IncludeDeleted, Requested: mode,
+				IncludeDeleted: in.IncludeDeleted, Requested: mode, Downloading: state.Downloading,
 				Labels: in.Labels, ExcludeLabels: in.ExcludeLabels, Status: in.Status,
 				IssueScope:              httpd.IssueScopeFromContext(ctx),
 				EmbeddingProjectAllowed: cfg.EmbeddingProjectAllowed,

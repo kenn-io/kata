@@ -159,6 +159,17 @@ func TestDaemonLifecycle(t *testing.T) {
 	fixture := daemonLifecycle(t)
 	t.Run("update", func(t *testing.T) { testUpdateInstallDaemonLifecycle(t, fixture) })
 	t.Run("restart", func(t *testing.T) { testDaemonRestartLifecycle(t, fixture) })
+	t.Run("restore search on read-only TCP", func(t *testing.T) {
+		home := clitest.SetupKataEnv(t)
+		require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[search.embeddings]\noff=true\nbase_url='http://127.0.0.1:1/v1'\nmodel='example'\n"), 0600))
+		f := fixture(t, "read-only TCP")
+		stubDaemonExecutable(t, func() (string, error) { return f.binary, nil })
+		_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings", "--yes")
+		require.NoError(t, err)
+		cfg, err := config.ReadSearchConfig()
+		require.NoError(t, err)
+		require.True(t, cfg.Embeddings.Enabled())
+	})
 	t.Run("Ollama without a built-in server", func(t *testing.T) {
 		home := clitest.SetupKataEnv(t)
 		f := fixture(t, "settings helper exit")

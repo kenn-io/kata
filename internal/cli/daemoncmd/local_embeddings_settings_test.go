@@ -179,6 +179,69 @@ func TestLocalEmbeddingsRestart(t *testing.T) {
 		}
 	})
 }
+func TestLocalEmbeddingsTurnOffStopsRestore(t *testing.T) {
+	clitest.ClearLocalEmbeddingsEnv(t)
+	old := localEmbeddingsInstall
+	t.Cleanup(func() { localEmbeddingsInstall = old })
+	var calls atomic.Int32
+	localEmbeddingsInstall = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		calls.Add(1)
+		return embedlocal.Installation{}, errors.New("offline")
+	}
+	base := startDaemonWithFederationConfig(t, "[search.embeddings]\nlocal=true\n")
+	require.Eventually(t, func() bool { return calls.Load() > 0 }, time.Second, 10*time.Millisecond) //nolint:kennlint // sleeptest: wait for the live daemon's first download
+	code, _, err := clitest.HTTPDoJSON(t.Context(), http.DefaultClient, "DELETE", base+"/api/v1/embeddings/local", nil)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusAccepted, code)
+	require.Never(t, func() bool { return calls.Load() > 1 }, 3*time.Second, 50*time.Millisecond) //nolint:kennlint // sleeptest: span the first retry of the live daemon
+}
+
+func TestLocalEmbeddingsSearchDuringDownload(t *testing.T) {
+	clitest.ClearLocalEmbeddingsEnv(t)
+	old := localEmbeddingsInstall
+	t.Cleanup(func() { localEmbeddingsInstall = old })
+	release := make(chan struct{})
+	localEmbeddingsInstall = func(ctx context.Context, _ embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return embedlocal.Installation{}, errors.New("offline")
+	}
+	base := startDaemonWithFederationConfig(t, "")
+	project := clitest.PostJSON[struct {
+		Project struct {
+			ID int64 `json:"id"`
+		} `json:"project"`
+	}](t, base+"/api/v1/projects", map[string]string{"name": "example-project", "actor": "tester"})
+	url := fmt.Sprintf("%s/api/v1/projects/%d", base, project.Project.ID)
+	clitest.PostJSONOK(t, url+"/issues", map[string]string{"title": "Repair bicycle brakes", "actor": "tester"})
+	local := base + "/api/v1/embeddings/local"
+	code, _, err := clitest.HTTPDoJSON(t.Context(), http.DefaultClient, "POST", local, nil)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusAccepted, code)
+	for _, mode := range []string{"auto", "hybrid", "semantic"} {
+		code, body, err := clitest.HTTPDoJSON(t.Context(), http.DefaultClient, "GET", url+"/search?q=bicycle&mode="+mode, nil)
+		require.NoError(t, err)
+		if mode == "semantic" {
+			assert.Equal(t, 503, code)
+		} else {
+			assert.Equal(t, 200, code)
+			assert.Contains(t, string(body), "Repair bicycle brakes")
+			assert.Contains(t, string(body), "degraded_reason")
+		}
+		assert.Contains(t, string(body), "downloading")
+	}
+	close(release)
+	require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: wait for setup to record the failed download
+		status := clitest.GetJSON[api.LocalEmbeddingsStatus](t, local)
+		return status.Job != nil && status.Job.State == "failed"
+	}, time.Second, 10*time.Millisecond)
+	code, _, err = clitest.HTTPDoJSON(t.Context(), http.DefaultClient, "GET", url+"/search?q=bicycle&mode=hybrid", nil)
+	require.NoError(t, err)
+	require.Equal(t, 400, code)
+}
+
 func TestLocalEmbeddingsSetupStartsSearch(t *testing.T) {
 	for _, tc := range []struct {
 		name     string

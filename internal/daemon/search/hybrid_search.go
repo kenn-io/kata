@@ -41,6 +41,7 @@ func MarkEmbeddingUnavailable(res *HybridResult, reason, mode string) {
 
 // HybridParams selects the issues and the search mode of one query.
 type HybridParams struct {
+	Downloading     bool
 	Status          string
 	ProjectID       int64
 	Query           string
@@ -112,7 +113,7 @@ func SetCandidateLimitsForTest(t interface{ Cleanup(func()) }, fetchCap, knnDeep
 func Hybrid(ctx context.Context, store db.Storage, idx *vector.Index, emb *embedding.Client, p HybridParams) (HybridResult, error) {
 	// Credential failures must be explained even before an index is ready.
 	// Otherwise retain the existing absent-index lexical-only contract.
-	configured := p.Hub != nil || emb != nil && (idx != nil || emb.CredentialHealth().Credential != "ok")
+	configured := p.Downloading || p.Hub != nil || emb != nil && (idx != nil || emb.CredentialHealth().Credential != "ok")
 	mode, err := resolveMode(p.Requested, configured)
 	if err != nil {
 		return HybridResult{}, &ModeError{status: 400, msg: err.Error()}
@@ -155,7 +156,9 @@ func Hybrid(ctx context.Context, store db.Storage, idx *vector.Index, emb *embed
 	var vector []db.SearchCandidate
 	var vecBounded bool
 	var vecErr error
-	if mode == ModeHybrid || mode == ModeSemantic {
+	if p.Downloading && p.Hub == nil && mode != ModeLexical {
+		vecErr = errors.New("downloading the local search model")
+	} else if mode == ModeHybrid || mode == ModeSemantic {
 		vector, vecBounded, vecErr = runVectorLeg(ctx, store, idx, emb, p, fetch)
 	}
 
@@ -164,10 +167,8 @@ func Hybrid(ctx context.Context, store db.Storage, idx *vector.Index, emb *embed
 	}
 
 	if vecErr != nil {
-		if strict {
-			if busy := httpd.ForwardedHubBusy(vecErr); busy != nil {
-				return HybridResult{}, busy
-			}
+		if busy := httpd.ForwardedHubBusy(vecErr); strict && busy != nil {
+			return HybridResult{}, busy
 		}
 		_, credential := errors.AsType[*embedding.CredentialError](vecErr)
 		if p.Requested == "semantic" || p.Requested == "hybrid" && credential {

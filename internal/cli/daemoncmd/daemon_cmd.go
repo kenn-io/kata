@@ -1835,10 +1835,6 @@ func runDaemonProcess(
 	workers.Go(func() { disp.SeedPruner(ctx) })
 	broadcaster := httpd.NewEventBroadcaster()
 	publisher := httpd.NewEventPublisher(broadcaster, disp)
-	type daemonSearch struct {
-		httpd.SearchState
-		settings config.EmbeddingsConfig
-	}
 	var current atomic.Pointer[daemonSearch]
 	startSearch := func(ec config.EmbeddingsConfig, client *embedding.Client, path string) (config.EmbeddingsConfig, *embedding.Client, error) {
 		if fallback, other, vectors, use, err := sharedNomicFallback(ctx, store, ec, dbPath); err != nil {
@@ -2093,7 +2089,7 @@ func runDaemonProcess(
 	srv := daemon.NewServer(httpd.Config{
 		CronExecution:             dcfg.Cron,
 		LocalEmbeddings:           localSetup,
-		CurrentSearch:             func() httpd.SearchState { return current.Load().SearchState },
+		CurrentSearch:             func() httpd.SearchState { return localSetup.searchState(&current) },
 		DaemonSettings:            settings,
 		AgentsView:                startup.AgentsView,
 		MCPHandler:                mcpHandler,
@@ -2595,7 +2591,7 @@ func PreflightEmbeddingStartup(
 	cfg := embedding.ClientConfig(ec)
 	if ec.UsesLocal() {
 		cfg.Restore = func(ctx context.Context) error {
-			return embedding.RestoreLocal(ctx, ec.Model, localEmbeddingsInspect, localEmbeddingsInstall)
+			return restoreLocalModel(ctx, ec.Model)
 		}
 		cfg.Endpoint = func(ctx context.Context) (string, error) {
 			return embedding.ResolveLocal(ctx, ec.Model, localEmbeddingsEndpoint, localEmbeddingsInstall)
