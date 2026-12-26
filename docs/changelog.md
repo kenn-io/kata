@@ -234,6 +234,15 @@ All notable changes to kata, grouped by release. Versioned releases start with
   become a `blocks` link. Run `kata import --source-format beads` again to
   correct a project you already imported. See
   [Migrating from Beads](guide/migrating-from-beads.md#re-running-is-safe).
+- Keep due dates, defer dates, design, acceptance criteria, notes, and external
+  references when you import from Beads. The import used to drop all six without
+  saying so. A due date becomes the issue's deadline, and a defer date its
+  scheduled date, so a deferred task stays out of `kata ready` until then. The
+  other four go in the issue body. Run `kata import --source-format beads` again
+  to add the dates to a project you already imported; the text fields arrive
+  when an issue changes in Beads. Upgrade the daemon as well: an older one
+  refuses the whole import. See
+  [Migrating from Beads](guide/migrating-from-beads.md#field-mapping).
 - Keep the source project's metadata, including the Inbox role, when you run
   `kata projects merge`. The target keeps its own value when both projects have
   a key, and the command prints the value it dropped. `--rename-target` now

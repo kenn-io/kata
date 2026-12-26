@@ -159,6 +159,9 @@ type IssueSyncImportGuard struct {
 // source-side identifier used for upsert via import_mappings; CreatedAt and
 // UpdatedAt drive timestamp fidelity and source-vs-local conflict resolution.
 type ImportItem struct {
+	// Nil leaves the date unobserved. An empty string records a source clear.
+	ScheduledOn           *string
+	DeadlineOn            *string
 	ClearAssignmentExpiry bool `json:"-"`
 	ExternalID            string
 	// LegacyExternalIDs are alternate keys a prior version may have used for

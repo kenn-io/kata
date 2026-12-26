@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
 
 	"github.com/danielgtaylor/huma/v2"
 
@@ -42,7 +41,9 @@ func registerImportsHandlers(humaAPI huma.API, cfg httpd.Config) {
 				ExternalID:   src.ExternalID,
 				Title:        src.Title,
 				Body:         src.Body,
-				SourceBody:   beadsSourceBody(in.Body.Source, src.Body),
+				ScheduledOn:  src.ScheduledOn,
+				DeadlineOn:   src.DeadlineOn,
+				SourceBody:   db.BeadsSourceBody(in.Body.Source, src.Body),
 				Author:       src.Author,
 				Owner:        src.Owner,
 				Priority:     src.Priority,
@@ -108,18 +109,6 @@ func registerImportsHandlers(humaAPI huma.API, cfg httpd.Config) {
 		out.Body = result
 		return out, nil
 	})
-}
-
-var beadsDependencyLines = regexp.MustCompile(`(?m)(^beads_external_dependency: .*\n?)+\z`)
-
-// beadsSourceBody omits the trailing dependency lines the Beads importer adds:
-// they can change while the Beads issue's updated_at does not.
-func beadsSourceBody(source, body string) *string {
-	if source != "beads" {
-		return nil
-	}
-	body = beadsDependencyLines.ReplaceAllString(body, "")
-	return &body
 }
 
 func requireFederatedImportClaims(
@@ -221,6 +210,7 @@ func importItemFederatedClaimState(
 		return importClaimItemState{}, httpd.InternalAPIError(err)
 	}
 	incoming := db.SnapshotImport(params, item)
+	dates, _ := db.ImportedDates(mapping, issue, item)
 	sourceNewer := db.ImportSourceNewer(mapping, issue, item, incoming)
 	return importClaimItemState{
 		item:          item,
@@ -228,7 +218,7 @@ func importItemFederatedClaimState(
 		issue:         issue,
 		mapped:        true,
 		sourceNewer:   sourceNewer,
-		needsClaim: sourceNewer || item.CreatedAt.Before(issue.CreatedAt) ||
+		needsClaim: len(dates) > 0 || sourceNewer || item.CreatedAt.Before(issue.CreatedAt) ||
 			db.ImportClosesPublished(mapping, issue, item) || db.ImportPresentationTitle(mapping, issue, item, incoming),
 	}, nil
 }

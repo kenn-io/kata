@@ -28,9 +28,17 @@ const (
 )
 
 type beadsIssue struct {
-	ID           string            `json:"id"`
-	Title        string            `json:"title"`
-	Description  string            `json:"description"`
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+
+	Design             string     `json:"design"`
+	AcceptanceCriteria string     `json:"acceptance_criteria"`
+	Notes              string     `json:"notes"`
+	ExternalRef        string     `json:"external_ref"`
+	DueAt              *time.Time `json:"due_at"`
+	DeferUntil         *time.Time `json:"defer_until"`
+
 	Status       string            `json:"status"`
 	Priority     int               `json:"priority"`
 	IssueType    string            `json:"issue_type"`
@@ -94,6 +102,9 @@ type beadsImportRequest struct {
 }
 
 type beadsImportIssueInput struct {
+	// Send empty dates explicitly so a reimport can clear them.
+	ScheduledOn  string                    `json:"scheduled_on"`
+	DeadlineOn   string                    `json:"deadline_on"`
 	ExternalID   string                    `json:"external_id"`
 	Title        string                    `json:"title"`
 	Body         string                    `json:"body"`
@@ -432,8 +443,10 @@ func buildBeadsImportRequest(r io.Reader, comments map[string][]beadsComment, ac
 		}
 		item := beadsImportIssueInput{
 			ExternalID:   b.ID,
+			ScheduledOn:  beadsDate(b.DeferUntil),
+			DeadlineOn:   beadsDate(b.DueAt),
 			Title:        b.Title,
-			Body:         strings.TrimRight(b.Description, "\n") + beadsFooter(b, commentCount),
+			Body:         beadsBody(b, commentCount),
 			Author:       author,
 			Owner:        cli.OptionalString(strings.TrimSpace(b.Assignee)),
 			Priority:     mapBeadsPriority(b.Priority),
@@ -531,6 +544,30 @@ func mapBeadsStatus(raw string) string {
 	}
 }
 
+func beadsBody(b beadsIssue, commentCount int) string {
+	var body strings.Builder
+	description := strings.TrimRight(b.Description, "\n")
+	body.WriteString(description)
+	for _, section := range []struct{ heading, text string }{
+		{"Design", b.Design},
+		{"Acceptance criteria", b.AcceptanceCriteria},
+		{"Notes", b.Notes},
+	} {
+		if strings.TrimSpace(section.text) == "" {
+			continue
+		}
+		if body.Len() > 0 {
+			body.WriteString("\n\n")
+		}
+		fmt.Fprintf(&body, "## %s\n\n%s", section.heading, strings.TrimRight(section.text, "\r\n"))
+	}
+	if body.Len() > len(description) {
+		body.WriteString("\n")
+	}
+	body.WriteString(beadsFooter(b, commentCount))
+	return body.String()
+}
+
 func beadsFooter(b beadsIssue, commentCount int) string {
 	labels, err := json.Marshal(b.Labels)
 	if err != nil {
@@ -540,7 +577,7 @@ func beadsFooter(b beadsIssue, commentCount int) string {
 	if b.ClosedAt != nil {
 		closedAt = b.ClosedAt.Format(time.RFC3339Nano)
 	}
-	return fmt.Sprintf("\n---\nImported from Beads\nbeads_id: %s\nbeads_type: %s\nbeads_original_labels: %s\nbeads_created_at: %s\nbeads_updated_at: %s\nbeads_closed_at: %s\nbeads_close_reason: %s\nbeads_comment_count: %d\n",
+	footer := fmt.Sprintf("\n---\nImported from Beads\nbeads_id: %s\nbeads_type: %s\nbeads_original_labels: %s\nbeads_created_at: %s\nbeads_updated_at: %s\nbeads_closed_at: %s\nbeads_close_reason: %s\nbeads_comment_count: %d\n",
 		b.ID,
 		b.IssueType,
 		string(labels),
@@ -550,6 +587,17 @@ func beadsFooter(b beadsIssue, commentCount int) string {
 		b.CloseReason,
 		commentCount,
 	)
+	if ref := strings.TrimSpace(b.ExternalRef); ref != "" {
+		footer += "beads_external_ref: " + ref + "\n"
+	}
+	return footer
+}
+
+func beadsDate(date *time.Time) string {
+	if date == nil {
+		return ""
+	}
+	return date.UTC().Format(time.RFC3339Nano)
 }
 
 // mapBeadsPriority maps the beads priority integer (0-N) to a kata

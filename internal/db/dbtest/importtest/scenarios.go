@@ -31,6 +31,8 @@ var Scenarios = []dbtest.Scenario{
 	dbtest.Check("external import presentation labels", checkImportPresentationLabels, "CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "LabelsByIssue", "AddLabel", "RemoveLabelAndEvent", "EditIssue"),
 	dbtest.Check("external import lifecycle", checkExternalImportLifecycle, "AddLabel", "ClaimIssueSyncBinding", "CommentsByIssue", "CreateLink", "CreateProject", "EventsAfter", "ImportBatch", "ImportMappingBySource", "IssueByID", "LabelsByIssue", "LinkByEndpoints", "LinkByID", "ListIssues", "UpsertFederationBinding", "UpsertIssueSyncBinding"),
 	dbtest.Check("external import edge cases", checkExternalImportEdgeCases, "CommentsByIssue", "CreateLink", "CreateProject", "EditIssue", "ImportBatch", "ImportMappingBySource", "IssueByID", "LinkByEndpoints", "LinkByID", "UpsertFederationBinding"),
+	dbtest.Check("beads import dates", checkBeadsImportDates, "CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "PatchIssueMetadata", "SoftDeleteIssue", "RestoreIssue", "EventsAfter"),
+	dbtest.Check("beads reimport expanded body", checkBeadsReimportExpandedBody, "CreateProject", "ImportBatch", "ImportMappingBySource", "EditIssue", "IssueByID"),
 	dbtest.Check("beads reimport", checkBeadsReimport, "CreateProject", "ImportBatch", "ImportMappingBySource", "CreateLink", "LinkByEndpoints", "DeleteLinkByID", "LinkByID", "ParentOf"),
 	dbtest.Check("external import parent cycle", checkImportParentCycle, "CreateLink", "CreateProject", "ImportBatch", "ImportMappingBySource", "IssueByID", "LinkByEndpoints", "LinkByID", "MaxEventID"),
 	dbtest.Check("external import parent swap", checkImportParentSwap, "CreateProject", "ImportBatch", "ImportMappingBySource", "LinkByEndpoints"),

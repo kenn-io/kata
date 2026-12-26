@@ -1,7 +1,7 @@
 ---
 title: Migrating from Beads
 description: Compare Kata with Beads and migrate Beads projects while preserving supported issue data.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # Migrating from Beads
@@ -39,7 +39,12 @@ The importer drives the Beads CLI directly, so make sure you have:
 
 - the `bd` binary on your `PATH`
 - a Beads project (a `.beads/` database) in the workspace you import from
-- Kata installed (see [Install](../get-started/install.md))
+- Kata installed (see [Install](../get-started/install.md)), with the daemon
+  upgraded along with the `kata` command
+
+A daemon from Kata 0.28.0 or earlier refuses the whole import from a newer
+`kata` command with `unexpected property`, even if no Beads issue has a date.
+Nothing is imported. Upgrade the daemon and run the import again.
 
 Kata supports Beads v0.9.11 and later, including SQLite-era workspaces, when
 the matching `bd` binary remains installed. It asks `bd` to read the workspace
@@ -99,13 +104,17 @@ internal import mapping, and a footer appended to the issue body.
 | `id` | new kata ULID + `short_id` | Beads ID kept as a `beads-id:<id>` label and a body footer. |
 | `title` | title | Required. An issue with no title aborts the import. |
 | `description` | body | A footer with Beads metadata is appended. |
+| `design`, `acceptance_criteria`, `notes` | body | Added after the description under `## Design`, `## Acceptance criteria`, and `## Notes`. Empty fields get no heading. |
+| `external_ref` | body footer | Kept as `beads_external_ref` when set. |
+| `due_at` | deadline (`deadline_on`) | See [Due and defer dates](#due-and-defer-dates). |
+| `defer_until` | scheduled date (`scheduled_on`) | Keeps the issue out of `kata ready` until then. |
 | `status` | `open` or `closed` | Kata has no in-progress state. See below. |
 | `priority` | priority (`0`–`4`) | Pass-through when `0`–`4`; values outside that range are dropped. |
 | `labels` | labels | Lowercased and normalized. `source:beads` and `beads-id:<id>` are always added. |
 | `assignee` | owner | Missing or blank values leave the issue unowned. |
 | `owner` | not imported | Names who created the issue, by git email, not who works on it. |
 | `created_by` | author | Falls back to `--as` / `$KATA_AUTHOR` when empty. |
-| `created_at` / `updated_at` | same | Preserved. A closed issue with no `closed_at` uses `updated_at`. |
+| `created_at` / `updated_at` | same | Preserved until a re-import changes a due or defer date, which sets `updated_at` to the import time. A closed issue with no `closed_at` uses `updated_at`. |
 | `close_reason` | close reason | `done`, `wontfix`, `duplicate` are kept; any other reason becomes `done`. |
 | `dependencies` | `blocks`, `parent`, or `related` links | Depends on the dependency type. See below. |
 | comments | comments | Pulled with `bd comments`; legacy numeric comment IDs are preserved as decimal strings. |
@@ -136,6 +145,13 @@ A Kata issue has at most one parent. If A already has a different parent in
 Kata, the importer keeps it and skips the Beads one. Parent links that would
 form a cycle abort the import.
 
+### Due and defer dates
+
+Each date keeps the exact moment Beads recorded, written in UTC. A task deferred
+to `2027-01-05T00:00:00-08:00` gets the scheduled date `2027-01-05T08:00:00Z`
+and can appear in `kata ready` from that moment. Read in another time zone, a
+date can fall on a different calendar day.
+
 ## What does not carry over
 
 - **Dolt history, branches, and merges.** The importer reads one current
@@ -149,21 +165,25 @@ form a cycle abort the import.
 - **Exact dependency types.** Kata keeps only the link in the table above. For
   example, `conditional-blocks` becomes a plain `blocks` link.
 - **In-progress states.** Kept as `beads-status:` labels, not as a Kata status.
+- **Deferral without a date.** The task stays ready in Kata.
+- **Deferral through a parent.** Children of a deferred parent stay ready in
+  Kata. Schedule each child you want to hold back.
 - **Out-of-range priorities.** Dropped; the original priority is not preserved
   in the body footer.
 - **Non-standard close reasons.** Normalized as above, with the original close
   reason preserved in the body footer.
 
 The footer on each issue records the Beads ID, type, original labels,
-timestamps, raw close reason, and comment count, so you can recover most
-normalized metadata by reading the issue.
+timestamps, raw close reason, and comment count, plus any external reference.
+You can recover most normalized metadata by reading the issue.
 
 ## Re-running is safe
 
 The import is idempotent. Because it keys each issue on its Beads ID, a second
 run updates issues whose Beads copy changed since the last import and leaves
-the content of the rest alone. You can run a staged migration: import, keep
-working in Beads, and re-import to catch up.
+the content of the rest alone. It checks due and defer dates on every issue,
+changed or not. You can run a staged migration: import, keep working in Beads,
+and re-import to catch up.
 
 When the Beads copy has changed, a title, status, owner, priority, or label you
 changed only in Kata keeps your value. If both sides changed the same field,
@@ -171,16 +191,21 @@ Beads wins, except that a reopen in Kata made after the Beads close keeps the
 issue open. Comments and labels you added in Kata stay and don't block the
 update.
 
+A deadline or scheduled date you changed in Kata also stays until Beads changes
+that date, and then Beads wins. If Beads clears a date, Kata clears it only if
+you haven't changed it.
+
 Any newer Beads version replaces the body, including your Kata edits to it,
 because the footer records the Beads update time. Put notes you want to keep in
 comments.
 
 After upgrading to schema 67, re-importing an unchanged Beads issue protects your
 other local edits from its next Beads update. If the first import already has a
-newer version, it can replace them.
+newer version, it can replace them, but not a deadline or scheduled date you set
+in Kata.
 
 Links you add or remove in Kata stay that way when the Beads issues haven't
-changed.
+changed, apart from the cases at the end of this section.
 
 Beads doesn't update an issue's timestamp when you add, move, or remove a
 dependency, so a re-import can miss it and keep the old link. To apply the
@@ -192,6 +217,23 @@ epic could block its own children. To correct a project imported that way,
 upgrade Kata, including the daemon, and run the import again from the same Beads
 workspace. It replaces the wrong `blocks` links with `parent` or `related` links.
 
+Kata 0.28.0 and earlier did not import due dates, defer dates, or four text
+fields: design, acceptance criteria, notes, and external reference. To add them
+to a project you already imported, upgrade Kata, including the daemon, and run
+the import again:
+
+- **Dates** are added even to issues that haven't changed in Beads. If you
+  already set that date in Kata, yours stays until Beads changes its date.
+- **Text fields** are added to the body of each issue whose Beads update time
+  has moved since your last import. Unchanged issues get them only if an older
+  `kata` command last imported them into a newer daemon and their Kata body is
+  unedited. For others, edit the Beads issue, such as its notes, so its
+  `updated_at` changes, then re-import.
+
+If an older command last imported an unchanged issue into a newer daemon, a
+re-import with a newer command can restore Beads links you removed in Kata, even
+if it keeps your edited body. Remove them again afterwards.
+
 Issues imported by an earlier Kata version may have the Beads creator as owner
 instead of the assignee. After v0.28.0 or older, the first import with a newer
 version corrects only issues that changed in Beads and have an assignee. Others
@@ -199,7 +241,7 @@ stay wrong until their assignee changes in Beads, so check owners and fix them
 with `kata assign <issue-ref> <owner>` or `kata unassign <issue-ref>`. Before
 importing again, note links you removed, owners you set, and claims in Kata, and
 redo them afterwards. The import can undo them on issues that changed in Beads,
-or on unchanged ones last imported by a development build made after v0.28.0.
+and on some unchanged ones.
 
 ## Not the same as a kata backup
 
