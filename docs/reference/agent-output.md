@@ -262,9 +262,9 @@ can inspect these read-only commands before running the separately confirmed
 `kata search` adds a `mode=` field to its header (`lexical`, `hybrid`, or
 `semantic`) to show which strategy actually ran. By default, if an embedding
 endpoint is configured but can't serve a query, the search falls back to lexical
-and adds `degraded=<reason>`. With `--mode hybrid` or `--mode semantic`, it
-returns an error instead. `degraded=` also appears without a fallback, when
-filters leave the semantic results incomplete. Result rows carry `matched=` listing the
+and adds `degraded=<reason>`. With `--hybrid` or `--semantic`, it returns an error
+instead. `degraded=` also appears without a fallback, when filters leave the
+semantic results incomplete. Result rows carry `matched=` listing the
 contributing FTS column names, and add `semantic` to that list when the vector
 leg matched the row:
 
