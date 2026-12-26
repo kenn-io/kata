@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/daemonruntime"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	kitdaemon "go.kenn.io/kit/daemon"
 )
 
@@ -56,15 +57,15 @@ func TestConfiguredUnixTUIStaysPinnedAfterDisconnect(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
 	a, _, aCalls := tuiUnixBackend(t, "default-a", "token-a")
 	b, serverB, _ := tuiUnixBackend(t, "selected-b", "token-b")
-	oldEnsure, oldRefresh := ensureResolvedForTUI, refreshLocalHTTPClientForTUI
+	oldEnsure, oldRefresh := ensureResolvedForTUI, tuiclient.RefreshLocalHTTPClient
 	oldLocal := ensureLocalRunningTargetForTUI
 	t.Cleanup(func() {
-		ensureResolvedForTUI, refreshLocalHTTPClientForTUI = oldEnsure, oldRefresh
+		ensureResolvedForTUI, tuiclient.RefreshLocalHTTPClient = oldEnsure, oldRefresh
 		ensureLocalRunningTargetForTUI = oldLocal
 	})
 	ensureResolvedForTUI = func(context.Context, string) (clientpkg.ResolvedDaemon, error) { return b, nil }
 	refreshes := 0
-	refreshLocalHTTPClientForTUI = func(ctx context.Context) (*http.Client, error) {
+	tuiclient.RefreshLocalHTTPClient = func(ctx context.Context) (*http.Client, error) {
 		refreshes++
 		return clientpkg.NewHTTPClientForResolved(ctx, a, clientpkg.Opts{})
 	}
@@ -118,10 +119,10 @@ func TestConfiguredUnixTUIUsesPathFreeBoot(t *testing.T) {
 				bootResolveScopeForTUI, bootResolveScopePathFreeForTUI = oldLocal, oldPathFree
 			})
 			ensureResolvedForTUI = func(context.Context, string) (clientpkg.ResolvedDaemon, error) { return resolved, nil }
-			bootResolveScopeForTUI = func(context.Context, *Client, string) (bootInit, error) {
+			bootResolveScopeForTUI = func(context.Context, *tuiclient.Client, string) (bootInit, error) {
 				return bootInit{}, fmt.Errorf("unsafe filesystem boot")
 			}
-			bootResolveScopePathFreeForTUI = func(ctx context.Context, c *Client, _ string) (bootInit, error) {
+			bootResolveScopePathFreeForTUI = func(ctx context.Context, c *tuiclient.Client, _ string) (bootInit, error) {
 				instance, err := c.GetInstance(ctx)
 				if err == nil {
 					assert.Equal(t, "selected", instance.InstanceUID)
@@ -165,13 +166,13 @@ func TestLocalUnixCredentialsStaySelectedBesideActiveUnixTarget(t *testing.T) {
 				hc, err := clientpkg.NewHTTPClient(t.Context(), clientpkg.UnixBase, clientpkg.Opts{})
 				require.NoError(t, err)
 				t.Cleanup(hc.CloseIdleConnections)
-				instance, err := NewClient(clientpkg.UnixBase, hc).GetInstance(t.Context())
+				instance, err := tuiclient.NewClient(clientpkg.UnixBase, hc).GetInstance(t.Context())
 				require.NoError(t, err)
 				assert.Equal(t, "selected-local", instance.InstanceUID)
 			} else {
-				oldEnsure, oldRefresh := ensureLocalRunningTargetForTUI, refreshLocalHTTPClientForTUI
+				oldEnsure, oldRefresh := ensureLocalRunningTargetForTUI, tuiclient.RefreshLocalHTTPClient
 				t.Cleanup(func() {
-					ensureLocalRunningTargetForTUI, refreshLocalHTTPClientForTUI = oldEnsure, oldRefresh
+					ensureLocalRunningTargetForTUI, tuiclient.RefreshLocalHTTPClient = oldEnsure, oldRefresh
 				})
 				localRefreshes, defaultRefreshes := 0, 0
 				ensureLocalRunningTargetForTUI = func(context.Context) (clientpkg.RunningDaemon, error) {
@@ -180,7 +181,7 @@ func TestLocalUnixCredentialsStaySelectedBesideActiveUnixTarget(t *testing.T) {
 					running.ConfiguredRemote = false
 					return running, nil
 				}
-				refreshLocalHTTPClientForTUI = func(ctx context.Context) (*http.Client, error) {
+				tuiclient.RefreshLocalHTTPClient = func(ctx context.Context) (*http.Client, error) {
 					defaultRefreshes++
 					// Model the generic current-home recovery result without
 					// authorizing any process launch from a failing test.

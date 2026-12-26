@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/splitlayout"
 )
 
@@ -227,7 +228,7 @@ func TestSplitTitleBarShowsDaemon(t *testing.T) {
 	m := resizeModel(newTestModel(), 130, 30)
 	m.layout = splitlayout.Split
 	m.activeDaemon = daemonTarget{Name: "shared"}
-	m.list.issues = []Issue{testIssue("abc1")}
+	m.list.issues = []tuiclient.Issue{testIssue("abc1")}
 	iss := testIssue("abc1")
 	m.detail.issue = &iss
 
@@ -415,12 +416,12 @@ func TestGroupBanding_ParentChildShareBand(t *testing.T) {
 func TestRenderListBody_UsesQueueRowsWithDisclosureAndChildCounts(t *testing.T) {
 	useNoColor(t)
 	parentSID := "p001"
-	lm := listModel{issues: []Issue{
+	lm := listModel{issues: []tuiclient.Issue{
 		{
 			ProjectID: 7, UID: "01TEST-p001", ShortID: parentSID, Title: "parent", Status: "open",
-			ChildCounts: &ChildCounts{Open: 1, Total: 2},
+			ChildCounts: &tuiclient.ChildCounts{Open: 1, Total: 2},
 		},
-		{ProjectID: 7, UID: "01TEST-c002", ShortID: "c002", Parent: &LinkPeer{UID: "01TEST-" + parentSID, ShortID: parentSID}, Title: "child", Status: "open"},
+		{ProjectID: 7, UID: "01TEST-c002", ShortID: "c002", Parent: &tuiclient.LinkPeer{UID: "01TEST-" + parentSID, ShortID: parentSID}, Title: "child", Status: "open"},
 	}}
 
 	collapsed := renderBodyNoColor(lm, 100, 6, viewChrome{})
@@ -436,11 +437,11 @@ func TestRenderListBody_ContextRowHasVisibleMarkerInNoColor(t *testing.T) {
 	useNoColor(t)
 	parentSID := "p001"
 	lm := listModel{
-		issues: []Issue{
+		issues: []tuiclient.Issue{
 			{ProjectID: 7, UID: "01TEST-p001", ShortID: parentSID, Title: "parent", Status: "open"},
-			{ProjectID: 7, UID: "01TEST-c002", ShortID: "c002", Parent: &LinkPeer{UID: "01TEST-" + parentSID, ShortID: parentSID}, Title: "child login", Status: "open"},
+			{ProjectID: 7, UID: "01TEST-c002", ShortID: "c002", Parent: &tuiclient.LinkPeer{UID: "01TEST-" + parentSID, ShortID: parentSID}, Title: "child login", Status: "open"},
 		},
-		filter: ListFilter{Search: "login"},
+		filter: tuiclient.ListFilter{Search: "login"},
 	}
 
 	got := renderBodyNoColor(lm, 100, 6, viewChrome{})
@@ -453,7 +454,7 @@ func TestRenderListBody_ContextRowHasVisibleMarkerInNoColor(t *testing.T) {
 // can tell which project a row belongs to without expanding detail.
 func TestRenderListBody_AllProjectsPrefixesTitle(t *testing.T) {
 	useNoColor(t)
-	lm := listModel{issues: []Issue{
+	lm := listModel{issues: []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-7aaa", ShortID: "7aaa", Title: "alpha bug", Status: "open"},
 		{ProjectID: 9, UID: "01TEST-9aaa", ShortID: "9aaa", Title: "beta bug", Status: "open"},
 	}}
@@ -471,7 +472,7 @@ func TestRenderListBody_AllProjectsPrefixesTitle(t *testing.T) {
 // than appearing nameless.
 func TestRenderListBody_AllProjectsFallsBackToPID(t *testing.T) {
 	useNoColor(t)
-	lm := listModel{issues: []Issue{
+	lm := listModel{issues: []tuiclient.Issue{
 		{ProjectID: 42, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "ghost project", Status: "open"},
 	}}
 	chrome := viewChrome{
@@ -489,7 +490,7 @@ func TestRenderListBody_AllProjectsFallsBackToPID(t *testing.T) {
 // same project, so repeating the name is noise).
 func TestRenderListBody_SingleProjectOmitsPrefix(t *testing.T) {
 	useNoColor(t)
-	lm := listModel{issues: []Issue{
+	lm := listModel{issues: []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "alpha bug", Status: "open"},
 	}}
 	chrome := viewChrome{
@@ -509,7 +510,7 @@ func TestRenderListBody_HeaderBackgroundReplacesSeparatorRule(t *testing.T) {
 		t.Fatal("tableHeaderStyle must carry a background in color modes")
 	}
 
-	lm := listModel{issues: []Issue{{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "row", Status: "open"}}}
+	lm := listModel{issues: []tuiclient.Issue{{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "row", Status: "open"}}}
 	got := stripANSI(lm.renderBody(80, 6, viewChrome{}))
 	for line := range strings.SplitSeq(got, "\n") {
 		if strings.Trim(line, "─") == "" && strings.Contains(line, "─") {
@@ -520,7 +521,7 @@ func TestRenderListBody_HeaderBackgroundReplacesSeparatorRule(t *testing.T) {
 
 func TestListView_BodyBudgetCountsOnlyTableHeader(t *testing.T) {
 	useNoColor(t)
-	lm := listModel{issues: []Issue{
+	lm := listModel{issues: []tuiclient.Issue{
 		{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "one", Status: "open"},
 		{UID: "01TEST-bbb2", ShortID: "bbb2", Title: "two", Status: "open"},
 		{UID: "01TEST-ccc3", ShortID: "ccc3", Title: "three", Status: "open"},
@@ -547,7 +548,7 @@ func TestRenderListBody_EmptyStateDoesNotRenderSeparatorRule(t *testing.T) {
 
 func TestRenderListInfoLine_TruncationNotice(t *testing.T) {
 	useNoColor(t)
-	lm := listModel{truncated: true, issues: []Issue{{UID: "01TEST-aaa1", ShortID: "aaa1", Status: "open"}}}
+	lm := listModel{truncated: true, issues: []tuiclient.Issue{{UID: "01TEST-aaa1", ShortID: "aaa1", Status: "open"}}}
 	got := stripANSI(renderListInfoLine(100, viewChrome{}, lm, 10))
 	want := "showing first 2000 issues; refine filters or raise [tui] limit"
 	if !strings.Contains(got, want) {
@@ -572,7 +573,7 @@ func TestShutdownErrorTellsUserToCheckAt80Columns(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(t.Context())
 	cancel(api.ErrShuttingDown)
 	refusal := api.NewRequestCanceledError(ctx)
-	shutdown := &APIError{Status: refusal.Status, Code: refusal.Code, Message: refusal.Message}
+	shutdown := &tuiclient.APIError{Status: refusal.Status, Code: refusal.Code, Message: refusal.Message}
 
 	for kind := range successTemplates {
 		t.Run(kind, func(t *testing.T) {
@@ -610,14 +611,14 @@ func TestBuildRows_FoldsSelectionContextAndDisclosureIntoNavCell(t *testing.T) {
 	applyColorMode(colorNone, false)
 	rows := buildRows([]queueRow{
 		{
-			issue:       Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Status: "open", Title: "context parent"},
+			issue:       tuiclient.Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Status: "open", Title: "context parent"},
 			hasChildren: true,
 			expanded:    true,
 			context:     true,
 		},
-		{issue: Issue{UID: "01TEST-bbb2", ShortID: "bbb2", Status: "open", Title: "context leaf"}, context: true},
+		{issue: tuiclient.Issue{UID: "01TEST-bbb2", ShortID: "bbb2", Status: "open", Title: "context leaf"}, context: true},
 		{
-			issue:       Issue{UID: "01TEST-ccc3", ShortID: "ccc3", Status: "open", Title: "context child parent"},
+			issue:       tuiclient.Issue{UID: "01TEST-ccc3", ShortID: "ccc3", Status: "open", Title: "context child parent"},
 			depth:       1,
 			hasChildren: true,
 			context:     true,
@@ -642,7 +643,7 @@ func TestBuildRows_FoldsSelectionContextAndDisclosureIntoNavCell(t *testing.T) {
 func TestListViews_LabelTruncatedIssueCounts(t *testing.T) {
 	useNoColor(t)
 	lm := listModel{
-		issues: []Issue{
+		issues: []tuiclient.Issue{
 			{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "open issue", Status: "open"},
 			{UID: "01TEST-aaa2", ShortID: "aaa2", Title: "closed issue", Status: "closed"},
 		},
@@ -665,4 +666,44 @@ func TestListViews_LabelTruncatedIssueCounts(t *testing.T) {
 	got := stripANSI(lm.View(100, 14, chrome))
 	assertContainsAll(t, got, "open: 1 · closed: 1 · all: 2")
 	assertStringsLack(t, got, "loaded: 2")
+}
+
+func TestListViews_StatsCountsLoadingFailedAndEmpty(t *testing.T) {
+	cases := []struct {
+		name string
+		lm   listModel
+		want string
+	}{
+		{
+			name: "first load",
+			lm:   listModel{loading: true},
+			want: "loading…",
+		},
+		{
+			name: "load failed with no rows",
+			lm:   listModel{err: context.DeadlineExceeded},
+			want: "issues not loaded",
+		},
+		{
+			name: "loaded empty project",
+			lm:   listModel{},
+			want: "no issues",
+		},
+		{
+			name: "reload failed with rows held",
+			lm: listModel{
+				issues: []tuiclient.Issue{
+					{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "open issue", Status: "open"},
+				},
+				err: context.DeadlineExceeded,
+			},
+			want: "open: 1 · closed: 0 · all: 1",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, statsCountsText(tc.lm.issueCounts()))
+		})
+	}
 }

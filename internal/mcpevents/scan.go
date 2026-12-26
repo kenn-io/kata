@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/mcpevent"
 )
 
 // Scan sizing: events read per page, and pages per pass before the worker
@@ -208,7 +209,7 @@ func (s *Service) markResets(ctx context.Context, subs []scanSubscription, posit
 // catalogEvents change which projects exist, so they can change any owner's
 // visible projects. Access audit events do the same from the hidden system
 // project.
-var catalogEvents = db.MCPEventsCatalogEventTypes
+var catalogEvents = mcpevent.MCPEventsCatalogEventTypes
 
 // refreshCatalogs recomputes every subscription's visible-project fingerprint
 // when (after, through] holds an event that can change it, and marks the
@@ -305,7 +306,7 @@ func catalogVersion(projects []string) string {
 // them. The pull commits remote events before it applies them, so the scan may
 // have matched them against projections the pull had not updated, or skipped
 // one whose issue did not exist yet; the applying transaction records the
-// range of applied events (db.RecordMCPEventsRematch) for every daemon. Pulled
+// range of applied events (mcpevent.RecordMCPEventsRematch) for every daemon. Pulled
 // events include this daemon's own, replayed after a federation reset.
 //
 // Only events up to the published scan position are matched again: a scan on

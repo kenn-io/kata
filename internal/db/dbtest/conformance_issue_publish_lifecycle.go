@@ -209,10 +209,10 @@ func checkIssuePublishFederatedLifecycle(t *testing.T, store db.Storage, _ Backe
 	// Receiving an ordinary remote edit remains permitted while creation is pending.
 	origin := "01ARZ3NDEKTSV4RRFFQ69G5FAY"
 	clock := time.Now().UTC().Add(time.Minute).UnixMilli()
-	edit := newRemoteEvent(t, project, &c.Issue.UID, "issue.updated", "worker", origin, clock, []byte(`{"body":"Remote local-project edit"}`))
+	edit := NewRemoteEvent(t, project, &c.Issue.UID, "issue.updated", "worker", origin, clock, []byte(`{"body":"Remote local-project edit"}`))
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: project.ID, SpokeInstanceUID: origin, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: 1, Event: edit}}})
 	require.NoError(t, err)
-	deletion := newRemoteEvent(t, project, &c.Issue.UID, "issue.soft_deleted", "worker", origin, clock+1, []byte(`{"deleted_at":"2026-10-18T22:00:00Z"}`))
+	deletion := NewRemoteEvent(t, project, &c.Issue.UID, "issue.soft_deleted", "worker", origin, clock+1, []byte(`{"deleted_at":"2026-10-18T22:00:00Z"}`))
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{ProjectID: project.ID, SpokeInstanceUID: origin, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: 2, Event: deletion}}})
 	require.Error(t, err, "federation cannot strand a pending publication by bypassing native delete")
 	require.Contains(t, err.Error(), pending.AttemptUID)

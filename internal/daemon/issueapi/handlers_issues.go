@@ -17,6 +17,7 @@ import (
 	"unicode"
 
 	"github.com/danielgtaylor/huma/v2"
+	"go.kenn.io/kit/textcut"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/commentref"
@@ -83,8 +84,8 @@ const compactRowMaxBytes = 64 << 10
 // identity and status and is marked oversized; the page cursor does not
 // depend on rows, so pagination still moves past it.
 func compactIssueOuts(outs []api.IssueOut, filters []db.MetaFilter) error {
+	omitIssueBodies(outs)
 	for i := range outs {
-		outs[i].Body = ""
 		if outs[i].Metadata == "" {
 			continue
 		}
@@ -118,6 +119,12 @@ func compactIssueOuts(outs []api.IssueOut, filters []db.MetaFilter) error {
 		outs[i] = stub
 	}
 	return nil
+}
+
+func omitIssueBodies(outs []api.IssueOut) {
+	for i := range outs {
+		outs[i].Body = ""
+	}
 }
 
 func parseMetaFilters(raw []string) ([]db.MetaFilter, error) {
@@ -410,6 +417,8 @@ func registerIssuesHandlers(humaAPI huma.API, cfg httpd.Config) {
 		out := &api.ListIssuesResponse{}
 		if err == nil && in.Compact {
 			err = compactIssueOuts(issueOuts, metaFilters)
+		} else if err == nil && in.OmitBody {
+			omitIssueBodies(issueOuts)
 		}
 		if err != nil {
 			return nil, httpd.InternalAPIError(err)
@@ -516,6 +525,8 @@ func registerIssuesHandlers(humaAPI huma.API, cfg httpd.Config) {
 		issueOuts, err := hydrateIssueOutsCrossProject(ctx, cfg.DB, cfg.EffectiveTimezone(), issues)
 		if err == nil && in.Compact {
 			err = compactIssueOuts(issueOuts, metaFilters)
+		} else if err == nil && in.OmitBody {
+			omitIssueBodies(issueOuts)
 		}
 		if err != nil {
 			return nil, httpd.InternalAPIError(err)
@@ -2038,7 +2049,7 @@ func lookalikeCandidates(ctx context.Context, cfg httpd.Config, projectID int64,
 		if issueLabels := labels[m.issue.ID]; issueLabels != nil {
 			candidate.Labels = issueLabels
 		}
-		candidate.CloseMessage = similarity.RunePrefix(closeMessages[m.issue.UID], lookalikeCloseMessageRunes)
+		candidate.CloseMessage = textcut.PrefixRunes(closeMessages[m.issue.UID], lookalikeCloseMessageRunes)
 		// The read does not expire timed leases; one past its expiry is not held.
 		if claim, ok := claims[m.issue.ID]; ok && (claim.ClaimKind != "timed" || claim.ExpiresAt == nil || claim.ExpiresAt.After(now)) {
 			candidate.Holder = claim.Holder

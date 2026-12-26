@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/guidecmd"
 	"go.kenn.io/kata/internal/cli/issuecmd"
 	"go.kenn.io/kata/internal/cli/setupcmd"
 )
@@ -57,8 +58,8 @@ func TestDryRunHelpBooleanValues(t *testing.T) {
 	}{
 		{"close", issuecmd.NewCloseCmd()},
 		{"move", issuecmd.NewMoveCmd()},
-		{"instructions install", setupcmd.NewAgentInstructionsActionCmd("install")},
-		{"instructions uninstall", setupcmd.NewAgentInstructionsActionCmd("uninstall")},
+		{"instructions install", guidecmd.NewAgentInstructionsActionCmd("install")},
+		{"instructions uninstall", guidecmd.NewAgentInstructionsActionCmd("uninstall")},
 		{"native install", setupcmd.NewNativeAgentHooksMutationCmd(false)},
 		{"native uninstall", setupcmd.NewNativeAgentHooksMutationCmd(true)},
 	} {

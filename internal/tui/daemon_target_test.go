@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/testfix"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kata/internal/version"
 	kitdaemon "go.kenn.io/kit/daemon"
 )
@@ -151,7 +152,7 @@ func TestConnectDaemonTargetLocalUsesLocalOnlyEnsurePath(t *testing.T) {
 	newHTTPClientForTUI = func(_ context.Context, _ string, _ daemonTarget, _ clientOptsKind) (*http.Client, error) {
 		return &http.Client{}, nil
 	}
-	bootResolveScopeForTUI = func(context.Context, *Client, string) (bootInit, error) {
+	bootResolveScopeForTUI = func(context.Context, *tuiclient.Client, string) (bootInit, error) {
 		return bootInit{view: viewEmpty, scope: scope{empty: true}}, nil
 	}
 
@@ -182,12 +183,12 @@ func TestConnectResolvedRemoteUsesPathFreeBoot(t *testing.T) {
 	) (*http.Client, error) {
 		return &http.Client{}, nil
 	}
-	bootResolveScopeForTUI = func(context.Context, *Client, string) (bootInit, error) {
+	bootResolveScopeForTUI = func(context.Context, *tuiclient.Client, string) (bootInit, error) {
 		t.Fatal("remote daemon must not use start_path-capable boot")
 		return bootInit{}, nil
 	}
 	var called bool
-	bootResolveScopePathFreeForTUI = func(context.Context, *Client, string) (bootInit, error) {
+	bootResolveScopePathFreeForTUI = func(context.Context, *tuiclient.Client, string) (bootInit, error) {
 		called = true
 		return bootInit{view: viewProjects}, nil
 	}
@@ -220,11 +221,11 @@ func TestConnectResolvedImplicitLoopbackUsesLocalBoot(t *testing.T) {
 		return &http.Client{}, nil
 	}
 	var called bool
-	bootResolveScopeForTUI = func(context.Context, *Client, string) (bootInit, error) {
+	bootResolveScopeForTUI = func(context.Context, *tuiclient.Client, string) (bootInit, error) {
 		called = true
 		return bootInit{view: viewEmpty, scope: scope{empty: true}}, nil
 	}
-	bootResolveScopePathFreeForTUI = func(context.Context, *Client, string) (bootInit, error) {
+	bootResolveScopePathFreeForTUI = func(context.Context, *tuiclient.Client, string) (bootInit, error) {
 		t.Fatal("implicit loopback daemon shares the client filesystem")
 		return bootInit{}, nil
 	}
@@ -288,12 +289,12 @@ func TestConnectImplicitConfiguredLoopbackUsesPathFreeBoot(t *testing.T) {
 			) (*http.Client, error) {
 				return &http.Client{}, nil
 			}
-			bootResolveScopeForTUI = func(context.Context, *Client, string) (bootInit, error) {
+			bootResolveScopeForTUI = func(context.Context, *tuiclient.Client, string) (bootInit, error) {
 				t.Fatal("configured loopback daemon must not use start_path-capable boot")
 				return bootInit{}, nil
 			}
 			var called bool
-			bootResolveScopePathFreeForTUI = func(context.Context, *Client, string) (bootInit, error) {
+			bootResolveScopePathFreeForTUI = func(context.Context, *tuiclient.Client, string) (bootInit, error) {
 				called = true
 				return bootInit{view: viewProjects}, nil
 			}
@@ -339,11 +340,11 @@ allow_insecure = true
 			Token: "workspace-token", AllowInsecure: true,
 		}, nil
 	}
-	bootResolveScopeForTUI = func(context.Context, *Client, string) (bootInit, error) {
+	bootResolveScopeForTUI = func(context.Context, *tuiclient.Client, string) (bootInit, error) {
 		t.Fatal("workspace-configured remote must use path-free boot")
 		return bootInit{}, nil
 	}
-	bootResolveScopePathFreeForTUI = func(context.Context, *Client, string) (bootInit, error) {
+	bootResolveScopePathFreeForTUI = func(context.Context, *tuiclient.Client, string) (bootInit, error) {
 		return bootInit{view: viewProjects}, nil
 	}
 
@@ -411,7 +412,7 @@ func TestBootDaemonConnectionWithoutActiveKeepsRemoteAwareEnsureRunningPath(t *t
 		return bootNotFoundClient(), nil
 	}
 	var resolvedWorkspace string
-	bootResolveScopeForTUI = func(_ context.Context, _ *Client, start string) (bootInit, error) {
+	bootResolveScopeForTUI = func(_ context.Context, _ *tuiclient.Client, start string) (bootInit, error) {
 		resolvedWorkspace = start
 		return bootInit{view: viewEmpty, scope: scope{empty: true}}, nil
 	}
@@ -448,7 +449,7 @@ func TestBootDaemonConnectionDefinitiveTargetSkipsCWDResolution(t *testing.T) {
 	newHTTPClientForTUI = func(_ context.Context, _ string, _ daemonTarget, _ clientOptsKind) (*http.Client, error) {
 		return &http.Client{}, nil
 	}
-	bootResolveScopeForTUI = func(context.Context, *Client, string) (bootInit, error) {
+	bootResolveScopeForTUI = func(context.Context, *tuiclient.Client, string) (bootInit, error) {
 		return bootInit{}, errors.New("malformed cwd binding")
 	}
 
@@ -530,7 +531,7 @@ func TestBootDaemonConnectionWithoutActiveLabelsImplicitRemoteEndpoint(t *testin
 	newHTTPClientForTUI = func(_ context.Context, _ string, _ daemonTarget, _ clientOptsKind) (*http.Client, error) {
 		return &http.Client{}, nil
 	}
-	bootResolveScopeForTUI = func(context.Context, *Client, string) (bootInit, error) {
+	bootResolveScopeForTUI = func(context.Context, *tuiclient.Client, string) (bootInit, error) {
 		return bootInit{view: viewEmpty, scope: scope{empty: true}}, nil
 	}
 	bootResolveScopePathFreeForTUI = bootResolveScopeForTUI
@@ -608,7 +609,7 @@ func TestConnectResolvedImplicitRemoteUsesEnvTokenForHTTPClient(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	bootResolveScopeForTUI = func(ctx context.Context, c *Client, _ string) (bootInit, error) {
+	bootResolveScopeForTUI = func(ctx context.Context, c *tuiclient.Client, _ string) (bootInit, error) {
 		_, err := c.GetInstance(ctx)
 		if err != nil {
 			return bootInit{}, err
@@ -848,7 +849,7 @@ func TestConnectDaemonTargetRemoteUsesPerDaemonAuth(t *testing.T) {
 		}
 		return &http.Client{}, nil
 	}
-	bootResolveScopeForTUI = func(context.Context, *Client, string) (bootInit, error) {
+	bootResolveScopeForTUI = func(context.Context, *tuiclient.Client, string) (bootInit, error) {
 		return bootInit{view: viewEmpty, scope: scope{empty: true}}, nil
 	}
 	bootResolveScopePathFreeForTUI = bootResolveScopeForTUI
@@ -900,7 +901,7 @@ token_env = "HUB_TOKEN_ENV"
 	) (*http.Client, error) {
 		return &http.Client{}, nil
 	}
-	bootResolveScopePathFreeForTUI = func(context.Context, *Client, string) (bootInit, error) {
+	bootResolveScopePathFreeForTUI = func(context.Context, *tuiclient.Client, string) (bootInit, error) {
 		return bootInit{view: viewProjects}, nil
 	}
 
@@ -944,7 +945,7 @@ func TestConnectDaemonTargetRemoteResolvesTokenEnvOnUse(t *testing.T) {
 		}
 		return &http.Client{}, nil
 	}
-	bootResolveScopeForTUI = func(context.Context, *Client, string) (bootInit, error) {
+	bootResolveScopeForTUI = func(context.Context, *tuiclient.Client, string) (bootInit, error) {
 		return bootInit{view: viewEmpty, scope: scope{empty: true}}, nil
 	}
 	bootResolveScopePathFreeForTUI = bootResolveScopeForTUI
@@ -988,7 +989,7 @@ func TestConnectDaemonTargetRemoteAuthTokenEnvOverridesUnsetTokenEnv(t *testing.
 		}
 		return &http.Client{}, nil
 	}
-	bootResolveScopeForTUI = func(context.Context, *Client, string) (bootInit, error) {
+	bootResolveScopeForTUI = func(context.Context, *tuiclient.Client, string) (bootInit, error) {
 		return bootInit{view: viewEmpty, scope: scope{empty: true}}, nil
 	}
 	bootResolveScopePathFreeForTUI = bootResolveScopeForTUI
@@ -1008,12 +1009,12 @@ func TestConnectResolvedLocalTargetRetryRefreshPreservesTargetToken(t *testing.T
 	oldEnsureLocal := ensureLocalRunningTargetForTUI
 	oldNewClient := newHTTPClientForTUI
 	oldBootScope := bootResolveScopeForTUI
-	oldRefresh := refreshLocalHTTPClientForTUI
+	oldRefresh := tuiclient.RefreshLocalHTTPClient
 	t.Cleanup(func() {
 		ensureLocalRunningTargetForTUI = oldEnsureLocal
 		newHTTPClientForTUI = oldNewClient
 		bootResolveScopeForTUI = oldBootScope
-		refreshLocalHTTPClientForTUI = oldRefresh
+		tuiclient.RefreshLocalHTTPClient = oldRefresh
 	})
 
 	t.Setenv("KATA_HOME", t.TempDir())
@@ -1042,11 +1043,11 @@ func TestConnectResolvedLocalTargetRetryRefreshPreservesTargetToken(t *testing.T
 			Network: "unix", Scheme: "http",
 		}, nil
 	}
-	refreshLocalHTTPClientForTUI = func(context.Context) (*http.Client, error) {
+	tuiclient.RefreshLocalHTTPClient = func(context.Context) (*http.Client, error) {
 		t.Fatal("local retry should refresh through the resolved daemon target")
 		return nil, nil
 	}
-	bootResolveScopeForTUI = func(context.Context, *Client, string) (bootInit, error) {
+	bootResolveScopeForTUI = func(context.Context, *tuiclient.Client, string) (bootInit, error) {
 		return bootInit{view: viewEmpty, scope: scope{empty: true}}, nil
 	}
 	var normalCalls int
@@ -1078,7 +1079,7 @@ func TestConnectResolvedLocalTargetRetryRefreshPreservesTargetToken(t *testing.T
 		clientpkg.UnixBase)
 	require.NoError(t, err)
 
-	_, err = conn.api.ListIssues(t.Context(), 7, ListFilter{Limit: 2001})
+	_, err = conn.api.ListIssues(t.Context(), 7, tuiclient.ListFilter{Limit: 2001})
 	require.NoError(t, err)
 	assert.Equal(t, "target-token", retryTarget.resolved.Token)
 	assert.Equal(t, clientpkg.DaemonSourceNamedCatalog, retryTarget.resolved.Source)
@@ -1119,7 +1120,7 @@ func TestBuildRunModelCarriesDaemonMetadata(t *testing.T) {
 		init:    bootInit{view: viewEmpty, scope: scope{empty: true}},
 	}
 
-	m := buildRunModel(Options{}, NewClient("http://daemon.example", nil), conn.init, conn)
+	m := buildRunModel(Options{}, tuiclient.NewClient("http://daemon.example", nil), conn.init, conn)
 
 	assert.Equal(t, "shared", m.activeDaemon.Name)
 	require.Len(t, m.daemonTargets, 2)
@@ -1249,9 +1250,9 @@ func TestLocalProfileAPIAndSSEUseSameSocketAndCredentialAfterReconnect(t *testin
 	conn, err := connectDaemonTarget(t.Context(), daemonTarget{Name: "work", Local: true, Home: work, skipInitialScope: true})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(personal, "config.toml"), []byte("[[daemon]]\nname=\"work\"\nlocal=true\n"), 0600))
-	refreshed, err := conn.api.localHTTPClientRefresh()(t.Context())
+	refreshed, err := conn.api.Reconnect()(t.Context())
 	require.NoError(t, err)
-	for _, hc := range []*http.Client{conn.api.httpClient(), conn.sseHC, refreshed} {
+	for _, hc := range []*http.Client{conn.api.HTTPClient(), conn.sseHC, refreshed} {
 		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, conn.endpoint+"/api/v1/events", nil)
 		require.NoError(t, err)
 		response, err := hc.Do(request)
@@ -1275,7 +1276,7 @@ func stubDaemonHTTPAndScope(t *testing.T) {
 	newHTTPClientForTUI = func(context.Context, string, daemonTarget, clientOptsKind) (*http.Client, error) {
 		return bootNotFoundClient(), nil
 	}
-	bootResolveScopeForTUI = func(context.Context, *Client, string) (bootInit, error) {
+	bootResolveScopeForTUI = func(context.Context, *tuiclient.Client, string) (bootInit, error) {
 		return bootInit{view: viewEmpty, scope: scope{empty: true}}, nil
 	}
 }
@@ -1471,4 +1472,9 @@ func TestImplicitRemoteKeepsEveryRowForItsURLCurrent(t *testing.T) {
 	assert.True(t, rows[1].current)
 	m, _ := Model{activeDaemon: conn.target}.selectFederationHub(conn.catalog[1])
 	require.EqualError(t, m.federation.op.err, "active daemon cannot be selected as hub")
+}
+
+func TestOptsForKindTimeout(t *testing.T) {
+	t.Setenv(clientpkg.HTTPTimeoutEnvVar, "45s")
+	assert.Equal(t, 45*time.Second, optsForKind(clientOptsNormal).Timeout)
 }

@@ -14,6 +14,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/textsafe"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kit/tui/splitlayout"
 )
@@ -50,7 +52,7 @@ const (
 // toastNow is a clock injection point: production uses time.Now, tests
 // replace it to drive deterministic toast expiry.
 type Model struct {
-	telemetry        *telemetryGate
+	telemetry        *tuiclient.TelemetryGate
 	searchQuery      string
 	searchCounted    string
 	telemetryScreen  string
@@ -153,7 +155,7 @@ type Model struct {
 	// projectStats is the per-project aggregate cache populated by
 	// fetchProjectsWithStats. nil-safe: viewProjects renders rows for
 	// projects in projectsByID even if their stats haven't loaded yet.
-	projectStats map[int64]ProjectStatsSummary
+	projectStats map[int64]tuiclient.ProjectStatsSummary
 	// projectIdentByID is retained as a per-project auxiliary label map for the
 	// projects view. It currently mirrors project names for compatibility with
 	// existing view plumbing.
@@ -213,7 +215,7 @@ type Model struct {
 	transfers                *transferTracker
 	authCapabilitiesRequired bool
 	tokenAuditRead           bool
-	activeAuth               AuthInfo
+	activeAuth               tuiclient.AuthInfo
 	activeAuthError          string
 	activeAuthRejected       bool
 	undoHistory              undoHistory
@@ -254,7 +256,7 @@ func initialModel(opts Options) Model {
 	uidFormat := parseUIDDisplayFormat(opts.DisplayUIDFormat)
 	return Model{
 		opts:                  opts,
-		telemetry:             newTelemetryGate(),
+		telemetry:             tuiclient.NewTelemetryGate(),
 		view:                  viewList,
 		keymap:                newKeymap(),
 		list:                  lm,
@@ -266,7 +268,7 @@ func initialModel(opts Options) Model {
 		projectLabels:         newLabelCache(),
 		authCapabilitiesReady: true,
 		projectsByID:          map[int64]string{},
-		projectStats:          map[int64]ProjectStatsSummary{},
+		projectStats:          map[int64]tuiclient.ProjectStatsSummary{},
 		projectIdentByID:      map[int64]string{},
 		layout:                splitlayout.Stacked,
 		focus:                 focusList,
@@ -358,7 +360,7 @@ func (m Model) fetchProjects() tea.Cmd {
 	api := m.api
 	connGen := m.connGen
 	return func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		summaries, err := api.ListProjects(ctx)
 		if err != nil {
@@ -402,10 +404,10 @@ func (m Model) fetchInitial() tea.Cmd {
 		allProjects: sc.allProjects, scopeGen: sc.scopeGen, projectID: sc.projectID, limit: filter.Limit,
 	}
 	return func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		var (
-			issues []Issue
+			issues []tuiclient.Issue
 			err    error
 		)
 		if sc.allProjects {
@@ -415,15 +417,6 @@ func (m Model) fetchInitial() tea.Cmd {
 		}
 		return initialFetchMsg{connGen: connGen, epoch: epoch, epochSet: true, dispatchKey: dispatchKey, issues: issues, err: err}
 	}
-}
-
-// initialFilter projects opts into the ListFilter the boot fetch uses.
-// Today there is nothing on Options that drives the boot filter, but
-// keeping this seam means future tasks can add it without re-shaping
-// fetchInitial. The wire request itself only carries Status because the
-// daemon's ListIssuesRequest accepts {status, limit} and nothing else.
-func initialFilter(_ Options) ListFilter {
-	return ListFilter{}
 }
 
 // Update routes messages to the active sub-view. Quit is handled at the
@@ -444,7 +437,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	previousConn, previousScope := m.connGen, m.scopeGen
 	m.detail.footer = m.detailFooter()
 	next, cmd := m.update(msg)
-	m = next.(Model).syncDaemonSearch()
+	m = next.(Model).syncDaemonSearch().followPickedSuggestion()
 	m.cancelOrphanedTransfer()
 	m.detail.footer = m.detailFooter()
 	if m.detail.attachmentsEnabled != m.attachmentsEnabled {
@@ -595,6 +588,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, toastExpireCmd(toastNoBindingTTL)
 		}
+		// Rows sort by latest activity, so remember the highlighted project
+		// before the new data moves it.
+		highlightedID, _, highlighted := m.selectedProjectsViewProject()
 		if pl.projects != nil {
 			m.projectsByID = pl.projects
 		}
@@ -613,16 +609,11 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// flag.
 			m.projectsStale = false
 		}
-		// A shrinking refetch (e.g. archive on another client) may leave
-		// m.projectsCursor past the end of the row list. Clamp here so
-		// Enter on the visually-highlighted row doesn't no-op against an
-		// out-of-range cursor in applyProjectsViewSelection.
-		rowCount := len(projectsRows(m.projectsByID, m.projectIdentByID, m.projectStats))
-		if m.projectsCursor >= rowCount {
-			m.projectsCursor = rowCount - 1
-		}
-		if m.projectsCursor < 0 {
-			m.projectsCursor = 0
+		// A project that is gone (e.g. archived on another client) puts the
+		// highlight on "All projects", so Enter can't open its neighbor.
+		if highlighted {
+			rows := projectsRows(m.projectsByID, m.projectIdentByID, m.projectStats)
+			m.projectsCursor = cursorForScope(rows, scope{projectID: highlightedID})
 		}
 		return m, nil
 	}
@@ -1393,6 +1384,10 @@ func (m Model) openBodyEditForm() Model {
 	if m.detail.issue == nil {
 		return m
 	}
+	if m.detail.issue.BodyOmitted && m.detail.issue.Body == "" {
+		m.detail.status = statusStyle.Render(bodyNotLoadedStatus)
+		return m
+	}
 	target := formTarget{
 		projectID:    m.detail.scopePID,
 		issueShortID: m.detail.issue.ShortID,
@@ -1625,7 +1620,7 @@ func (m Model) canRestoreSearchDetail(snapshot *detailModel) bool {
 
 // cachedIssue returns the list's current row for iss, or iss when the list
 // no longer holds it, so date checks see a refetch that moved the issue.
-func (lm listModel) cachedIssue(iss Issue) Issue {
+func (lm listModel) cachedIssue(iss tuiclient.Issue) tuiclient.Issue {
 	for _, cached := range lm.issues {
 		if cached.UID == iss.UID {
 			return cached
@@ -1753,31 +1748,49 @@ func (m Model) followHighlightedIssueIfNeeded(prior tea.Cmd) (Model, tea.Cmd) {
 // input layer signals "handled" for ↑/↓/⇥ but doesn't have the
 // suggestion list in scope; this is where the wrap + completion run.
 func (m Model) applyLabelPromptKey(msg tea.KeyPressMsg) Model {
-	all := m.suggestionsForPrompt(m.input)
-	buf := ""
-	if f := m.input.activeField(); f != nil {
-		buf = f.value()
-	}
-	visible := filterSuggestions(all, buf)
+	key := msg.String()
+	visible := filterSuggestions(m.suggestionsForPrompt(m.input), m.activeBuffer())
 	n := len(visible)
-	if n > 0 {
-		m.input.suggestHighlight = ((m.input.suggestHighlight % n) + n) % n
-	} else {
+	if n == 0 {
 		m.input.suggestHighlight = 0
+		return m
 	}
-	if msg.String() == "tab" && n > 0 {
-		picked := visible[m.input.suggestHighlight].Label
-		if f := m.input.activeField(); f != nil {
-			f.setValue(picked)
-			// SetCursor takes a rune index (clamped against the
-			// bubbles textinput's internal []rune buffer); use
-			// utf8.RuneCountInString so multi-byte labels position
-			// the cursor at the end visually rather than past it.
-			f.input.SetCursor(utf8.RuneCountInString(picked))
-			m.input.fields[m.input.active] = *f
-		}
+	m.input.suggestHighlight = ((m.input.suggestHighlight % n) + n) % n
+	picked := visible[m.input.suggestHighlight].Label
+	if key == "up" || key == "down" {
+		m.input.suggestPicked = picked
+	} else if f := m.input.activeField(); key == "tab" && f != nil {
+		f.setValue(picked)
+		// SetCursor takes a rune index (clamped against the
+		// bubbles textinput's internal []rune buffer); use
+		// utf8.RuneCountInString so multi-byte labels position
+		// the cursor at the end visually rather than past it.
+		f.input.SetCursor(utf8.RuneCountInString(picked))
+		m.input.fields[m.input.active] = *f
+		m.input.suggestPicked = ""
 	}
 	return m
+}
+
+// followPickedSuggestion moves the highlight back to the picked label
+// after an update reorders the menu.
+func (m Model) followPickedSuggestion() Model {
+	if i := m.pickedSuggestionRow(); i >= 0 {
+		m.input.suggestHighlight = i
+	}
+	return m
+}
+
+// pickedSuggestionRow is the menu row of the picked label, or -1 when
+// nothing is picked or the menu no longer lists it.
+func (m Model) pickedSuggestionRow() int {
+	if m.input.suggestPicked == "" {
+		return -1
+	}
+	visible := filterSuggestions(m.suggestionsForPrompt(m.input), m.activeBuffer())
+	return slices.IndexFunc(visible, func(lc tuiclient.LabelCount) bool {
+		return lc.Label == m.input.suggestPicked
+	})
 }
 
 // suggestionsForPrompt returns the suggestion source for an open
@@ -1785,7 +1798,7 @@ func (m Model) applyLabelPromptKey(msg tea.KeyPressMsg) Model {
 // the open detail's currently-attached labels (no separate fetch
 // needed — dm.issue.Labels is authoritative). Returns nil for any
 // other kind so callers can use the empty slice as a "no menu" gate.
-func (m Model) suggestionsForPrompt(s inputState) []LabelCount {
+func (m Model) suggestionsForPrompt(s inputState) []tuiclient.LabelCount {
 	switch s.kind {
 	case inputLabelPrompt:
 		if m.projectLabels == nil {
@@ -1797,11 +1810,11 @@ func (m Model) suggestionsForPrompt(s inputState) []LabelCount {
 		if m.detail.issue != nil {
 			attached = m.detail.issue.Labels
 		}
-		out := make([]LabelCount, len(attached))
+		out := make([]tuiclient.LabelCount, len(attached))
 		for i, l := range attached {
 			// Count is irrelevant for `-` — the renderer omits the
 			// count column when every entry has count==0.
-			out[i] = LabelCount{Label: l, Count: 0}
+			out[i] = tuiclient.LabelCount{Label: l, Count: 0}
 		}
 		return out
 	}
@@ -1812,8 +1825,8 @@ func (m Model) suggestionsForPrompt(s inputState) []LabelCount {
 // label asc, with a case-insensitive prefix filter applied. For `-`
 // where counts are 0, the count tie reduces the order to label asc
 // — the secondary sort is the effective one.
-func filterSuggestions(all []LabelCount, prefix string) []LabelCount {
-	out := make([]LabelCount, 0, len(all))
+func filterSuggestions(all []tuiclient.LabelCount, prefix string) []tuiclient.LabelCount {
+	out := make([]tuiclient.LabelCount, 0, len(all))
 	pfx := strings.ToLower(strings.TrimSpace(prefix))
 	for _, lc := range all {
 		if pfx == "" || strings.HasPrefix(strings.ToLower(lc.Label), pfx) {
@@ -2166,6 +2179,13 @@ func (m Model) commitInput() (Model, tea.Cmd) {
 		return m.commitFormInput(kind)
 	}
 	trimmed := strings.TrimSpace(rawBuf)
+	if picked := m.input.suggestPicked; picked != "" {
+		if m.pickedSuggestionRow() < 0 {
+			m.input.err = textsafe.Line(picked) + " is no longer listed"
+			return m, nil
+		}
+		trimmed = picked
+	}
 	if kind.isPanelPrompt() && trimmed != "" {
 		if isAttachmentPrompt(kind) {
 			return m.commitAttachmentPrompt(trimmed)
@@ -2230,7 +2250,7 @@ func (m Model) commitFilterForm(form inputState) (Model, tea.Cmd) {
 	}
 	prevPID, prevUID, prevHas := highlightedIdentity(m.list)
 	previousSearch := m.list.filter.Search
-	m.list.filter = ListFilter{
+	m.list.filter = tuiclient.ListFilter{
 		Status: form.fieldValue(fieldStatus),
 		Owner:  strings.TrimSpace(form.fieldValue(fieldOwner)),
 		Search: strings.TrimSpace(form.fieldValue(fieldSearch)),
@@ -2240,7 +2260,7 @@ func (m Model) commitFilterForm(form inputState) (Model, tea.Cmd) {
 	if m.list.filter.Date == "any" {
 		m.list.filter.Date = ""
 	}
-	m.list.filter = m.list.filter.stampDay()
+	m.list.filter = stampDay(m.list.filter)
 	// "all" is the surface label for "no Status filter"; the wire
 	// expects an empty string.
 	if m.list.filter.Status == "all" {
@@ -2286,7 +2306,7 @@ func (m *Model) checkDateFilter() tea.Cmd {
 
 func dateFilterCheckCommand(api dateFilterAPI, result dateFilterCheckedMsg) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		result.err = api.CheckDateFilter(ctx)
 		return result
@@ -2427,12 +2447,12 @@ func (s inputState) isRefusedDuplicate() bool {
 		s.fieldValue(fieldTitle) == s.target.submittedTitle && s.fieldValue(fieldBody) == s.target.submittedBody
 }
 
-func newIssueBodyFromForm(fields []inputField, actor string) (CreateIssueBody, error) {
+func newIssueBodyFromForm(fields []inputField, actor string) (tuiclient.CreateIssueBody, error) {
 	parent, err := normalizeParentRef(fieldValueByID(fields, fieldParent))
 	if err != nil {
-		return CreateIssueBody{}, err
+		return tuiclient.CreateIssueBody{}, err
 	}
-	body := CreateIssueBody{
+	body := tuiclient.CreateIssueBody{
 		Title:  fieldValueByID(fields, fieldTitle),
 		Body:   fieldValueByID(fields, fieldBody),
 		Labels: normalizeLabels(fieldValueByID(fields, fieldLabels)),
@@ -2440,7 +2460,7 @@ func newIssueBodyFromForm(fields []inputField, actor string) (CreateIssueBody, e
 		Actor:  actor,
 	}
 	if parent != "" {
-		body.Links = []CreateInitialLinkBody{{
+		body.Links = []tuiclient.CreateInitialLinkBody{{
 			Type:  "parent",
 			ToRef: parent,
 		}}
@@ -2496,13 +2516,13 @@ func normalizeOwner(buf string) *string {
 // Title is sent untrimmed; Labels and Owner have already been
 // normalized by commitNewIssueForm.
 func dispatchFormCreateIssue(
-	api listAPI, pid int64, body CreateIssueBody, formGen int64,
+	api listAPI, pid int64, body tuiclient.CreateIssueBody, formGen int64,
 ) tea.Cmd {
 	return func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		resp, err := api.CreateIssue(ctx, pid, body)
-		if refusal, ok := errors.AsType[*APIError](err); ok && refusal.Code == "duplicate_candidates" {
+		if refusal, ok := errors.AsType[*tuiclient.APIError](err); ok && refusal.Code == "duplicate_candidates" {
 			// The daemon's hint names the CLI's --force-new flag.
 			warning := *refusal
 			warning.Hint = "Ctrl+f creates it anyway"
@@ -2523,9 +2543,9 @@ func dispatchFormAddComment(
 ) tea.Cmd {
 	pid, ref := target.projectID, target.issueShortID
 	return func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
-		var resp *MutationResp
+		var resp *tuiclient.MutationResp
 		var err error
 		if target.replyUID != "" {
 			client, ok := api.(typedCommentAPI)
@@ -2567,7 +2587,7 @@ func dispatchFormEditBody(
 ) tea.Cmd {
 	pid, ref, expected := target.projectID, target.issueShortID, target.contentRevision
 	return func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		resp, err := api.EditBody(ctx, pid, ref, body, actor, &expected)
 		return mutationDoneMsg{
@@ -2989,7 +3009,7 @@ func (m Model) currentCacheKey() cacheKey {
 // fetchPayload extracts (dispatchKey, issues, err) from the two list-
 // fetch message shapes so populateCache can share one staleness +
 // cache-update path across them.
-func fetchPayload(msg tea.Msg) (cacheKey, []Issue, error) {
+func fetchPayload(msg tea.Msg) (cacheKey, []tuiclient.Issue, error) {
 	switch m := msg.(type) {
 	case initialFetchMsg:
 		return m.dispatchKey, m.issues, m.err
@@ -3014,9 +3034,9 @@ func cacheKeysEqual(a, b cacheKey) bool {
 // always re-arms the SSE bridge so the next frame is awaited.
 //
 // Affects-view: in single-project scope an event is interesting only
-// when it carries our projectID; in all-projects scope every event is
-// interesting. Cross-project (projectID == 0) events fall through as
-// "ignore" so an unscoped daemon push cannot churn an unrelated view.
+// when it carries our projectID or is a move; in all-projects scope every
+// event is interesting. Cross-project (projectID == 0) events fall through
+// as "ignore" so an unscoped daemon push cannot churn an unrelated view.
 //
 // Label-cache invalidation runs alongside the list/detail refetch
 // path: a label add/remove on the daemon side may have changed the
@@ -3102,7 +3122,9 @@ func (m Model) eventAffectsView(msg eventReceivedMsg) bool {
 	if m.scope.allProjects {
 		return true
 	}
-	return msg.projectID == m.scope.projectID
+	// A move is recorded under its destination, so an issue leaving the
+	// scoped project arrives with another projectID.
+	return msg.projectID == m.scope.projectID || msg.eventType == "issue.moved"
 }
 
 // maybeRefetchOpenDetail dispatches the four detail fetches (issue +
@@ -3188,7 +3210,7 @@ func (msg eventReceivedMsg) matchesIssue(ref, uid string) bool {
 	return false
 }
 
-func (msg eventReceivedMsg) matchesCommentInDetail(comments []CommentEntry) bool {
+func (msg eventReceivedMsg) matchesCommentInDetail(comments []tuiclient.CommentEntry) bool {
 	switch msg.eventType {
 	case "issue.commented", "issue.comment_edited", "issue.created", "issue.snapshot", "issue.restated":
 	default:
@@ -3220,7 +3242,7 @@ func (msg eventReceivedMsg) matchesCommentUID(uid string) bool {
 	return slices.Contains(msg.commentUIDs, uid)
 }
 
-func (msg eventReceivedMsg) matchesRelationLifecycleInDetail(comments []CommentEntry, detailProjectID int64) bool {
+func (msg eventReceivedMsg) matchesRelationLifecycleInDetail(comments []tuiclient.CommentEntry, detailProjectID int64) bool {
 	switch msg.eventType {
 	case "issue.restored", "issue.restated", "project.restored":
 		// A whole copy can delete or restore its issue without carrying the
@@ -3588,7 +3610,7 @@ func (m Model) handleOpenDetail(msg openDetailMsg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func (m Model) seedOpenDetail(iss Issue) Model {
+func (m Model) seedOpenDetail(iss tuiclient.Issue) Model {
 	m.detail.cancelReads()
 	pid := detailProjectID(iss, m.scope)
 	m.nextGen++
@@ -4234,7 +4256,7 @@ func activeDaemonDisplay(target daemonTarget) string {
 }
 
 type typedCommentAPI interface {
-	AddCommentReply(context.Context, int64, string, string, string, string, string, bool, string) (*MutationResp, error)
+	AddCommentReply(context.Context, int64, string, string, string, string, string, bool, string) (*tuiclient.MutationResp, error)
 }
 
 // commitSearchResults counts a search first submitted from the results list.

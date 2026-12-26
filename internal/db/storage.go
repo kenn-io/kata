@@ -84,7 +84,7 @@ type Storage interface {
 	// false, once a change that can alter visibility follows observedThrough.
 	UpdateMCPEventCatalogs(ctx context.Context, versions map[string]string, observedThrough int64) (bool, error)
 	// ForgetMCPEventCatalogs replaces active subscriptions' fingerprints with
-	// MCPEventCatalogUnknown, so the next update marks them dirty.
+	// mcpevent.CatalogUnknown, so the next update marks them dirty.
 	ForgetMCPEventCatalogs(ctx context.Context, ids []string) error
 	// MCPEventsScanPosition reads the daemon-wide event position the delivery
 	// worker has matched up to; ok is false before the first scan.

@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/splitlayout"
 )
 
@@ -16,7 +17,7 @@ type blockedDetailAPI struct {
 	returned        chan context.Context
 	mutationEntered chan context.Context
 	mutationRelease chan struct{}
-	mutationResult  *MutationResp
+	mutationResult  *tuiclient.MutationResp
 }
 
 func (a *blockedDetailAPI) read(ctx context.Context) error {
@@ -27,20 +28,20 @@ func (a *blockedDetailAPI) read(ctx context.Context) error {
 	}
 	return ctx.Err()
 }
-func (a *blockedDetailAPI) GetIssueDetail(ctx context.Context, _ int64, _ string) (*IssueDetail, error) {
+func (a *blockedDetailAPI) GetIssueDetail(ctx context.Context, _ int64, _ string) (*tuiclient.IssueDetail, error) {
 	return nil, a.read(ctx)
 }
-func (a *blockedDetailAPI) ListComments(ctx context.Context, _ int64, _ string) ([]CommentEntry, error) {
+func (a *blockedDetailAPI) ListComments(ctx context.Context, _ int64, _ string) ([]tuiclient.CommentEntry, error) {
 	return nil, a.read(ctx)
 }
-func (a *blockedDetailAPI) ListEvents(ctx context.Context, _ int64, _ string) ([]EventLogEntry, error) {
+func (a *blockedDetailAPI) ListEvents(ctx context.Context, _ int64, _ string) ([]tuiclient.EventLogEntry, error) {
 	return nil, a.read(ctx)
 }
-func (a *blockedDetailAPI) ListLinks(ctx context.Context, _ int64, _ string) ([]LinkEntry, error) {
+func (a *blockedDetailAPI) ListLinks(ctx context.Context, _ int64, _ string) ([]tuiclient.LinkEntry, error) {
 	return nil, a.read(ctx)
 }
 
-func (a *blockedDetailAPI) Close(ctx context.Context, _ int64, _, _ string) (*MutationResp, error) {
+func (a *blockedDetailAPI) Close(ctx context.Context, _ int64, _, _ string) (*tuiclient.MutationResp, error) {
 	a.mutationEntered <- ctx
 	select {
 	case <-a.mutationRelease:
@@ -103,7 +104,7 @@ func startBlockedDetail(t *testing.T) (Model, *blockedDetailAPI, []context.Conte
 
 func TestDetailReadsCancelWhenOpeningAnotherIssue(t *testing.T) {
 	m, _, contexts := startBlockedDetail(t)
-	m = m.seedOpenDetail(Issue{ProjectID: 7, ShortID: "def5", UID: "01UID-NEXT"})
+	m = m.seedOpenDetail(tuiclient.Issue{ProjectID: 7, ShortID: "def5", UID: "01UID-NEXT"})
 	for _, ctx := range contexts {
 		require.ErrorIs(t, ctx.Err(), context.Canceled)
 	}
@@ -143,7 +144,7 @@ func TestDetailCanceledQueuedCommandsDoNotCallAPI(t *testing.T) {
 	m.api = api
 	next, cmd := m.handleOpenDetail(openDetailMsg{issue: *m.detail.issue})
 	m = next.(Model)
-	m = m.seedOpenDetail(Issue{ProjectID: 7, ShortID: "def5", UID: "01UID-NEXT"})
+	m = m.seedOpenDetail(tuiclient.Issue{ProjectID: 7, ShortID: "def5", UID: "01UID-NEXT"})
 	done := make(chan struct{})
 	go func() {
 		for _, work := range cmd().(tea.BatchMsg) {
@@ -178,7 +179,7 @@ func TestDetailInitReadsRetainCancellationOwner(t *testing.T) {
 			t.Fatal("init read did not start")
 		}
 	}
-	m = m.seedOpenDetail(Issue{ProjectID: 7, ShortID: "def5", UID: "01UID-NEXT"})
+	m = m.seedOpenDetail(tuiclient.Issue{ProjectID: 7, ShortID: "def5", UID: "01UID-NEXT"})
 	for _, ctx := range contexts {
 		require.ErrorIs(t, ctx.Err(), context.Canceled)
 	}
@@ -216,7 +217,7 @@ func TestDetailReadCancellationDoesNotCancelMutation(t *testing.T) {
 		returned:        make(chan context.Context, 8),
 		mutationEntered: make(chan context.Context, 1),
 		mutationRelease: make(chan struct{}),
-		mutationResult:  &MutationResp{Issue: dm.issue},
+		mutationResult:  &tuiclient.MutationResp{Issue: dm.issue},
 	}
 	reads := dm.refetch(api)().(tea.BatchMsg)
 	for _, read := range reads {

@@ -372,7 +372,7 @@ func checkCloseVerificationFence(t *testing.T, store db.Storage) error {
 		`{"uid":%q,"title":"Remote issue with embedded refutation","author":"carol","status":"open","metadata":{},"comments":[{"comment_uid":%q,"author":"carol","body":"Refutes the claim via federated issue.created payload.","reply_to_uid":%q,"reply_kind":"refute","created_at":"2026-05-23T12:00:00Z"}]}`,
 		remoteIssueUID, remoteCommentUID, fedClaim.UID,
 	)
-	remoteCreated := newRemoteEvent(t, fedProject, &remoteIssueUID, "issue.created", "carol", origin, time.Now().Add(time.Hour).UnixMilli(), IssueDocument(t, remoteIssueUID, jsontext.Value(embeddedPayload)))
+	remoteCreated := NewRemoteEvent(t, fedProject, &remoteIssueUID, "issue.created", "carol", origin, time.Now().Add(time.Hour).UnixMilli(), IssueDocument(t, remoteIssueUID, jsontext.Value(embeddedPayload)))
 	_, err = store.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID:        fedProject.ID,
 		SpokeInstanceUID: origin,
@@ -452,7 +452,7 @@ func checkCloseVerificationFence(t *testing.T, store db.Storage) error {
 		`{"comment_uid":%q,"body":"Edited claim via delayed former-project event.","edited_at":"2026-05-23T12:05:00.000Z"}`,
 		movedClaim.UID,
 	)
-	delayedEdit := newRemoteEvent(
+	delayedEdit := NewRemoteEvent(
 		t, fedProject, &movedIssue.UID, "issue.comment_edited", "alice", editOrigin,
 		time.Now().Add(2*time.Hour).UnixMilli(), jsontext.Value(editPayload),
 	)

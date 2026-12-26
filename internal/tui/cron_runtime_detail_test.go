@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -107,7 +108,7 @@ func TestCronRuntimeDetailUnsupportedAndFailure(t *testing.T) {
 	// 404 from an older daemon reads as unsupported rather than read failure.
 	reader := &cronRuntimeReadTestAPI{
 		cronReadTestAPI: &cronReadTestAPI{KataAPI: &inboxTestAPI{}, data: *m.cron.data},
-		err:             &APIError{Status: http.StatusNotFound, Message: "404 page not found"},
+		err:             &tuiclient.APIError{Status: http.StatusNotFound, Message: "404 page not found"},
 	}
 	m.api = newUndoClient(reader)
 	var cmd tea.Cmd

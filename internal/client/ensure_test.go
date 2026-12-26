@@ -25,10 +25,11 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	kitdaemon "go.kenn.io/kit/daemon"
+
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
-	kitdaemon "go.kenn.io/kit/daemon"
 )
 
 func TestDiscoveryReplacesPlaceholderOnlyWithReleaseAssets(t *testing.T) {
@@ -601,6 +602,12 @@ func TestWithDaemonLogNamesTheLog(t *testing.T) {
 	assert.Equal(t, "start failed: reason; inspect "+path, got.Error())
 	assert.ErrorIs(t, got, failed)
 	assert.Equal(t, "start failed: reason; inspect "+path+"\nkata: earlier", WithDaemonLog(failed, dataDir, 0).Error())
+
+	// Each "é" is a letter and a combining accent. The last 4096 bytes of this
+	// log start at an accent.
+	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("e\u0301", 2000)+"\nkata: reason\n"), 0o600))
+	_, tail, _ := strings.Cut(WithDaemonLog(failed, dataDir, 0).Error(), "\n")
+	assert.True(t, strings.HasPrefix(tail, "e\u0301"), "tail starts %q", tail[:8])
 }
 
 func TestAutoStartReportsRestrictedStateDirectoryBeforeSpawn(t *testing.T) {

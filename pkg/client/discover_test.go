@@ -219,11 +219,17 @@ token = "local-token"
 // namespace where that profile's runtime records live.
 func pinnedProfile(t *testing.T, home string, server *katatest.Server) *daemonruntime.Namespace {
 	t.Helper()
+	return pinnedProfileAt(t, home, t.TempDir(), server)
+}
+
+// pinnedProfileAt is pinnedProfile with the profile's home at profileHome.
+func pinnedProfileAt(t *testing.T, home, profileHome string, server *katatest.Server) *daemonruntime.Namespace {
+	t.Helper()
 	instance, err := server.Client(t).InstanceWithResponse(t.Context())
 	require.NoError(t, err)
 	require.NotNil(t, instance.JSON200)
 	entry := config.CatalogDaemonConfig{
-		Name: "work", Local: true, Home: t.TempDir(), InstanceUID: instance.JSON200.InstanceUID,
+		Name: "work", Local: true, Home: profileHome, InstanceUID: instance.JSON200.InstanceUID,
 	}
 	writeDaemonCatalog(t, home, fmt.Sprintf("[[daemon]]\nname = %q\nlocal = true\nhome = %q\ninstance_uid = %q\n",
 		entry.Name, entry.Home, entry.InstanceUID))
@@ -347,4 +353,90 @@ func TestDiscoverWorkspaceDaemonPinsLocalProfileAsConfigured(t *testing.T) {
 	discovered, ok := api.Discovered()
 	require.True(t, ok)
 	assert.Equal(t, client.DiscoveredDaemon{Name: "work", Source: client.SourceConfigured}, discovered)
+}
+
+// linkedDir returns a link to target.
+func linkedDir(t *testing.T, target string) string {
+	t.Helper()
+	link := filepath.Join(t.TempDir(), "kata")
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	return link
+}
+
+// linkedKataHome is isolateKataHome with KATA_HOME reached through a link.
+func linkedKataHome(t *testing.T) string {
+	t.Helper()
+	home := linkedDir(t, isolateKataHome(t))
+	t.Setenv("KATA_HOME", home)
+	t.Setenv("KATA_DB", filepath.Join(home, "kata.db"))
+	return home
+}
+
+// typedPathNamespace is where a daemon built before links were followed
+// publishes, for the database at home/kata.db.
+func typedPathNamespace(t *testing.T, namespace *daemonruntime.Namespace, home string) *daemonruntime.Namespace {
+	t.Helper()
+	typed := *namespace
+	typed.DataDir = daemonruntime.TypedDataDir(namespace.DataDir, filepath.Join(home, "kata.db"))
+	require.NotEmpty(t, typed.DataDir)
+	return &typed
+}
+
+func TestDiscoverFindsOlderDaemonBehindLinkedHome(t *testing.T) {
+	home := linkedKataHome(t)
+	server := katatest.New(t, katatest.WithUnixSocket())
+	initProject(t, server.Client(t), "spoke-project")
+	namespace, err := daemonruntime.NewNamespace()
+	require.NoError(t, err)
+	typed := typedPathNamespace(t, namespace, home)
+
+	_, err = client.Discover(t.Context(), client.DiscoverOptions{})
+	require.ErrorIs(t, err, client.ErrDaemonUnavailable)
+	assert.NoDirExists(t, typed.DataDir)
+
+	publishRuntime(t, typed, server.Endpoint, nil)
+	api, err := client.Discover(t.Context(), client.DiscoverOptions{})
+	require.NoError(t, err)
+
+	projects := listProjects(t, api)
+	require.Len(t, projects, 1)
+	assert.Equal(t, "spoke-project", projects[0].Name)
+}
+
+func TestDiscoverFindsOlderPinnedProfileDaemonBehindLinkedHome(t *testing.T) {
+	home := isolateKataHome(t)
+	profileHome := linkedDir(t, t.TempDir())
+	work := katatest.New(t, katatest.WithUnixSocket())
+	initProject(t, work.Client(t), "work-project")
+	namespace := pinnedProfileAt(t, home, profileHome, work)
+	publishRuntime(t, typedPathNamespace(t, namespace, profileHome), work.Endpoint, nil)
+
+	api, err := client.Discover(t.Context(), client.DiscoverOptions{Daemon: "work"})
+	require.NoError(t, err)
+
+	projects := listProjects(t, api)
+	require.Len(t, projects, 1)
+	assert.Equal(t, "work-project", projects[0].Name)
+}
+
+// A link in KATA_DB can be repointed while a daemon still serves the database it
+// used to reach.
+func TestDiscoverSkipsTypedPathCopyOfAnotherDatabase(t *testing.T) {
+	home := isolateKataHome(t)
+	link := linkedDir(t, t.TempDir())
+	t.Setenv("KATA_HOME", home)
+	t.Setenv("KATA_DB", filepath.Join(link, "kata.db"))
+	server := katatest.New(t, katatest.WithUnixSocket())
+	namespace, err := daemonruntime.NewNamespace()
+	require.NoError(t, err)
+	publishRuntime(t, typedPathNamespace(t, namespace, link), server.Endpoint,
+		map[string]string{daemonruntime.RuntimeTypedPathKey: "1"})
+	require.NoError(t, os.Remove(link))
+	require.NoError(t, os.Symlink(t.TempDir(), link))
+
+	_, err = client.Discover(t.Context(), client.DiscoverOptions{})
+
+	require.ErrorIs(t, err, client.ErrDaemonUnavailable)
 }

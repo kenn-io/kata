@@ -247,20 +247,40 @@ func TestCronDefinitionResponsibilityIndependentOfHistory(t *testing.T) {
 
 func TestCronAttributionHostileTextProperty(t *testing.T) {
 	hegel.Test(t, func(ht *hegel.T) {
-		text := "\x1b]0;title\a\n\t" + hegel.Draw(ht, hegel.Text())
 		// Exercise the supported table sizes, including both sides of compact mode.
-		width := hegel.Draw(ht, hegel.Integers(40, 240))
-		for _, tab := range []rune{'2', '3', '4'} {
-			m := sendRune(cronFixture(t), tab)
-			m.width = width
-			m.cron.data.jobs[0].Name, m.cron.data.jobs[0].Author = text, text
-			m.cron.data.workflows[0].Name, m.cron.data.workflows[0].Author = text, text
-			m.cron.data.runs[0].Actor, m.cron.data.runs[0].ExecutorLabel = text, &text
-			_, _, lines := cronScreen(m)
-			require.Len(ht, lines, 1)
-			require.NotContains(ht, lines[0].text, "\n")
-			require.NotContains(ht, lines[0].text, "\x1b")
-			require.LessOrEqual(ht, ansi.StringWidth(lines[0].text)+2, width)
-		}
+		requireCronRowFits(ht, cronFixture(t), hegel.Draw(ht, hegel.Text()), hegel.Draw(ht, hegel.Integers(40, 240)))
 	}, hegel.WithTestCases(1000))
+}
+
+// A terminal can draw these two cells wide, although they start with a
+// character that is one cell wide on its own.
+func TestCronAttributionFitsTextWithAmbiguousWidth(t *testing.T) {
+	for name, text := range map[string]string{
+		"half of a flag": "\U0001F1E6",
+		"three halves":   "\U0001F1E6\U0001F1E7\U0001F1E8",
+		"emoji style":    "\u2764\uFE0F",
+		"keycap":         "1\uFE0F\u20E3",
+	} {
+		t.Run(name, func(t *testing.T) {
+			for width := 40; width <= 240; width++ {
+				requireCronRowFits(t, cronFixture(t), text, width)
+			}
+		})
+	}
+}
+
+func requireCronRowFits(t require.TestingT, fixture Model, drawn string, width int) {
+	text := "\x1b]0;title\a\n\t" + drawn
+	for _, tab := range []rune{'2', '3', '4'} {
+		m := sendRune(fixture, tab)
+		m.width = width
+		m.cron.data.jobs[0].Name, m.cron.data.jobs[0].Author = text, text
+		m.cron.data.workflows[0].Name, m.cron.data.workflows[0].Author = text, text
+		m.cron.data.runs[0].Actor, m.cron.data.runs[0].ExecutorLabel = text, &text
+		_, _, lines := cronScreen(m)
+		require.Len(t, lines, 1)
+		require.NotContains(t, lines[0].text, "\n")
+		require.NotContains(t, lines[0].text, "\x1b")
+		require.LessOrEqual(t, ansi.StringWidth(lines[0].text)+2, width)
+	}
 }

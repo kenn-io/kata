@@ -7,6 +7,7 @@ import (
 	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // inputKind discriminates which input shell is active. Plan 7 §"Input
@@ -200,12 +201,38 @@ type inputField struct {
 	// edited with tabMark for tabs and bare LF, and value restores both.
 	tabMark string
 	crlf    bool
+	// long is the whole text when it has more lines than area can hold. The
+	// area then only shows its start, and $EDITOR is the way to change it.
+	long string
+}
+
+// areaMaxLines is the most lines a bubbles textarea holds. It drops the rest
+// of any longer text without an error, and its limit is not exported.
+const areaMaxLines = 10_000
+
+// longPreviewLines is how much of a longer text the area shows. It fills the
+// tallest form.
+const longPreviewLines = 100
+
+// Both messages fit on one row of the narrowest centered form.
+const (
+	longTextMessage  = "Over 10,000 lines: ctrl+e to edit"
+	longPasteMessage = "Not pasted, over 10,000 lines: ctrl+e"
+)
+
+// lineBreaks counts the line breaks a textarea makes of s: CR and LF each
+// start a new line.
+func lineBreaks(s string) int {
+	return strings.Count(s, "\n") + strings.Count(s, "\r")
 }
 
 // value returns the current text from whichever bubbles model backs f.
 func (f *inputField) value() string {
 	switch f.kind {
 	case fieldMultiLine:
+		if f.long != "" {
+			return f.long
+		}
 		s := f.area.Value()
 		if f.tabMark != "" {
 			s = strings.ReplaceAll(s, f.tabMark, "\t")
@@ -280,7 +307,7 @@ func (f *inputField) setValue(s string) {
 	switch f.kind {
 	case fieldMultiLine:
 		f.area.Reset()
-		f.crlf, f.tabMark = false, ""
+		f.crlf, f.tabMark, f.long = false, "", ""
 		if f.id == fieldBody {
 			// Show tabs with a symbol the body doesn't already use.
 			for _, mark := range []string{"⇥", "↹", "␉"} {
@@ -290,7 +317,18 @@ func (f *inputField) setValue(s string) {
 				}
 			}
 		}
-		f.area.SetValue(f.encode(s))
+		text := f.encode(s)
+		if lineBreaks(text) >= areaMaxLines {
+			// The area redraws every line it holds, and only the first
+			// screen of a text that can't be edited here ever shows.
+			f.long = s
+			lines := strings.SplitN(strings.ReplaceAll(text, "\r", "\n"), "\n", longPreviewLines+1)
+			text = strings.Join(lines[:longPreviewLines], "\n")
+		}
+		f.area.SetValue(text)
+		if f.long != "" {
+			f.area.MoveToBegin()
+		}
 	case fieldRadio:
 		f.radio.set(s)
 	default:
@@ -314,13 +352,20 @@ func (f *inputField) encode(s string) string {
 	return s
 }
 
-// encodePaste applies encode to a paste before the textarea normalizes it.
-func (f *inputField) encodePaste(msg tea.Msg) tea.Msg {
-	if paste, ok := msg.(tea.PasteMsg); ok {
-		paste.Content = f.encode(paste.Content)
-		return paste
+// encodePaste applies encode to a paste before the textarea normalizes it. It
+// reports false, and leaves f as it was, for a paste the textarea would cut.
+func (f *inputField) encodePaste(msg tea.Msg) (tea.Msg, bool) {
+	paste, ok := msg.(tea.PasteMsg)
+	if !ok {
+		return msg, true
 	}
-	return msg
+	crlf := f.crlf
+	paste.Content = f.encode(paste.Content)
+	if f.area.LineCount()+lineBreaks(paste.Content) > areaMaxLines {
+		f.crlf = crlf
+		return nil, false
+	}
+	return paste, true
 }
 
 // focus / blur delegate to the bubbles model so cursor visibility +
@@ -391,7 +436,7 @@ type inputState struct {
 	err                    string
 	saving                 bool
 	initialFieldValues     []string
-	preFilter              ListFilter
+	preFilter              tuiclient.ListFilter
 	preRanked              rankedSearch
 	preListSelection       listSelectionSnapshot
 	restoreSplitDetail     bool
@@ -403,12 +448,16 @@ type inputState struct {
 	replaceParent    string
 	replaceRevision  int64
 	formGen          int64
-	attachments      []closeAttachment // close form: the issue's attachments, in radio order after "none"
+	attachments      []tuiclient.CloseAttachment // close form: the issue's attachments, in radio order after "none"
 	dates            datesFormState
 	del              deleteFormState
 	recurrence       recurrenceFormState
 	suggestHighlight int
 	suggestScroll    int
+	// suggestPicked is the label ↑/↓ moved to, cleared when the buffer
+	// changes. While set, the highlight follows it and Enter submits it,
+	// or refuses once it leaves the list.
+	suggestPicked string
 }
 
 type listSelectionSnapshot struct {
@@ -534,6 +583,7 @@ func (s inputState) Update(msg tea.KeyPressMsg) (inputState, inputAction) {
 		if f := s.activeField(); f != nil {
 			f.setValue("")
 		}
+		s.suggestPicked = ""
 		return s, actionNone
 	}
 	if isLabelPromptKind(s.kind) {
@@ -604,6 +654,9 @@ func (s inputState) handleSuggestKey(msg tea.KeyPressMsg) (inputState, bool) {
 // (zeros every field; preFilter intact for esc) and routes ←/→/space
 // through the radio when the Status field is active.
 func (s inputState) updateForm(msg tea.KeyPressMsg) (inputState, inputAction) {
+	if s.err == longPasteMessage {
+		s.err = "" // ctrl+e works only in the field that refused the paste
+	}
 	if next, action, handled := s.handleFormControlKey(msg); handled {
 		return next, action
 	}
@@ -817,16 +870,31 @@ func (s inputState) delegateToField(msg tea.Msg) (inputState, inputAction) {
 	}
 	switch f.kind {
 	case fieldMultiLine:
+		if f.long != "" {
+			return s, actionNone
+		}
+		input, fits := f.encodePaste(msg)
+		if !fits {
+			s.err = longPasteMessage
+			return s, actionNone
+		}
+		if s.err == longPasteMessage {
+			s.err = "" // this paste fits
+		}
 		var cmd tea.Cmd
-		f.area, cmd = f.area.Update(f.encodePaste(msg))
+		f.area, cmd = f.area.Update(input)
 		_ = cmd
 	case fieldRadio:
 		// no bubbles model to delegate to.
 		return s, actionNone
 	default:
+		before := f.input.Value()
 		var cmd tea.Cmd
 		f.input, cmd = f.input.Update(msg)
 		_ = cmd
+		if f.input.Value() != before {
+			s.suggestPicked = ""
+		}
 	}
 	s.fields[s.active] = *f
 	return s, actionNone
@@ -836,7 +904,7 @@ func (s inputState) delegateToField(msg tea.Msg) (inputState, inputAction) {
 // preFilter snapshots the caller's current filter so a cancel can
 // revert. The bar text input has no placeholder — empty bar reads as
 // "type to search."
-func newSearchBar(current ListFilter) inputState {
+func newSearchBar(current tuiclient.ListFilter) inputState {
 	ti := textinput.New()
 	ti.SetValue(current.Search)
 	ti.Focus()
@@ -945,7 +1013,7 @@ var closeEvidenceTypeChoices = []string{
 	"no-change-audit", "duplicate-of", "superseded-by",
 }
 
-func newCloseForm(target formTarget, attachments []closeAttachment) inputState {
+func newCloseForm(target formTarget, attachments []tuiclient.CloseAttachment) inputState {
 	message := newFormTextarea(fieldCloseMessage, "")
 	message.label = "Completion message"
 	message.required = true
@@ -1022,7 +1090,7 @@ var filterFormDateChoices = []string{"any", dateToday, dateScheduled}
 // text (no project label cache to source from); the deferral keeps
 // the same shape for the single-project case until the overlay
 // rework lands.
-func newFilterForm(current ListFilter, sc scope) inputState {
+func newFilterForm(current tuiclient.ListFilter, sc scope) inputState {
 	var fields []inputField
 	// The Inbox fetch carries Status=open (queueFetchFilterForScope),
 	// so the Status axis has nothing to offer there; the form stays

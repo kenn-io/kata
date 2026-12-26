@@ -34,6 +34,10 @@ func TestExcerptFoldsDiacriticsLikeSearch(t *testing.T) {
 
 	assert.Contains(t, Excerpt("cafe", prefix+"café useful context"), "café useful context")
 	assert.Contains(t, Excerpt("café", prefix+"cafe useful context"), "cafe useful context")
+	assert.Contains(t, Excerpt("strasse", prefix+"Straße useful context"), "Straße useful context")
+	assert.NotContains(t, Excerpt("заика", prefix+"Зайка useful context"), "Зайка")
+	assert.Contains(t, Excerpt("２０２４", prefix+"release 2024 useful context"), "release 2024 useful context")
+	assert.NotContains(t, Excerpt("２０２４", prefix+"x2024z useful context"), "x2024z")
 }
 
 func TestExcerptMixedCaseUnspaced(t *testing.T) {
@@ -53,4 +57,12 @@ func TestExcerptSplitsQueryListsLikeSearch(t *testing.T) {
 	for _, query := range []string{"amber,zephyr", "amber，zephyr", "amber;zephyr"} {
 		assert.Contains(t, Excerpt(query, body), "amber useful context")
 	}
+}
+
+func TestExcerptKeepsAccentedLettersWholeAtBothEnds(t *testing.T) {
+	// Each "é" is a letter and a combining accent, two code points.
+	accented := func(n int) string { return strings.Repeat("e\u0301", n) }
+
+	assert.Equal(t, "a"+accented(77)+" …", Excerpt("", "a"+accented(120)), "end")
+	assert.Equal(t, "… "+accented(74)+"-needle", Excerpt("needle", "x"+accented(150)+"-needle"), "start")
 }

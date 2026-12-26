@@ -9,44 +9,15 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-	"uuid"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
-	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/metadata"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
-
-func TestClientCloseWithEvidenceSendsAuthenticatedCompletion(t *testing.T) {
-	var got api.CloseActionRequestBody
-	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, "/api/v1/projects/7/issues/abc4/actions/close", r.URL.Path)
-		require.NoError(t, json.NewDecoder(r.Body).Decode(&got))
-		respondJSON(t, w, MutationResp{Changed: true})
-	})
-
-	_, err := c.CloseWithEvidence(t.Context(), 7, "abc4", CloseInput{
-		Actor:   "worker-a",
-		Reason:  "superseded",
-		Message: "Implemented the scoped worker flow and verified its behavior.",
-		Evidence: []api.Evidence{{
-			Type: api.EvidenceSupersededBy, IssueRef: "next1",
-		}},
-	})
-
-	require.NoError(t, err)
-	assert.Equal(t, "worker-a", got.Actor)
-	assert.Equal(t, "superseded", got.Reason)
-	assert.Equal(t, "tui", got.Source)
-	assert.Equal(t, "Implemented the scoped worker flow and verified its behavior.", got.Message)
-	require.Len(t, got.Evidence, 1)
-	assert.Equal(t, api.EvidenceSupersededBy, got.Evidence[0].Type)
-	assert.Equal(t, "next1", got.Evidence[0].IssueRef)
-}
 
 func TestCloseInputFromFormBuildsTypedEvidence(t *testing.T) {
 	s := newCloseForm(formTarget{projectID: 7, issueShortID: "abc4", origin: "detail"}, nil)
@@ -81,7 +52,7 @@ func TestIssueScopedCloseCapabilityOpensEvidenceForm(t *testing.T) {
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "/api/v1/instance", r.URL.Path)
 		future := time.Now().UTC().Add(time.Hour)
-		respondJSON(t, w, InstanceInfo{Auth: AuthInfo{
+		respondJSON(t, w, tuiclient.InstanceInfo{Auth: tuiclient.AuthInfo{
 			Kind:                  "db_token",
 			Scope:                 &api.TokenScopeOut{Kind: "issue_subtree", ProjectUID: "01HZNQ7VFPK1XGD8R5MABCD4EX", RootIssueUID: "01HZNQ7VFPK1XGD8R5MABCD5YZ"},
 			ExpiresAt:             &future,
@@ -93,7 +64,7 @@ func TestIssueScopedCloseCapabilityOpensEvidenceForm(t *testing.T) {
 	m.api = c
 	m.view = viewList
 	m.scope = scope{projectID: 7}
-	m.list.issues = []Issue{{ProjectID: 7, ShortID: "abc4", Status: "open"}}
+	m.list.issues = []tuiclient.Issue{{ProjectID: 7, ShortID: "abc4", Status: "open"}}
 
 	model, _ := m.Update(m.fetchAuthCapabilities()())
 	m = model.(Model)
@@ -111,7 +82,7 @@ func TestIssueScopedCapabilitiesSuppressParentEditing(t *testing.T) {
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "/api/v1/instance", r.URL.Path)
 		future := time.Now().UTC().Add(time.Hour)
-		respondJSON(t, w, InstanceInfo{Auth: AuthInfo{
+		respondJSON(t, w, tuiclient.InstanceInfo{Auth: tuiclient.AuthInfo{
 			Kind: "db_token",
 			Scope: &api.TokenScopeOut{
 				Kind: "issue_subtree", ProjectUID: "01HZNQ7VFPK1XGD8R5MABCD4EX", RootIssueUID: "01HZNQ7VFPK1XGD8R5MABCD5YZ",
@@ -123,7 +94,7 @@ func TestIssueScopedCapabilitiesSuppressParentEditing(t *testing.T) {
 	m := initialModel(Options{})
 	m.api = c
 	m.view = viewDetail
-	m.detail.issue = &Issue{ProjectID: 7, ShortID: "abc4", Status: "open"}
+	m.detail.issue = &tuiclient.Issue{ProjectID: 7, ShortID: "abc4", Status: "open"}
 
 	msg := m.fetchAuthCapabilities()()
 	model, _ := m.Update(msg)
@@ -138,7 +109,7 @@ func TestIssueScopedCapabilitiesSuppressParentEditing(t *testing.T) {
 func TestReadOnlyScopedCapabilitiesPreventClose(t *testing.T) {
 	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
 		future := time.Now().UTC().Add(time.Hour)
-		respondJSON(t, w, InstanceInfo{Auth: AuthInfo{
+		respondJSON(t, w, tuiclient.InstanceInfo{Auth: tuiclient.AuthInfo{
 			Kind: "db_token",
 			Scope: &api.TokenScopeOut{
 				Kind: "issue_subtree", ProjectUID: "01HZNQ7VFPK1XGD8R5MABCD4EX",
@@ -151,7 +122,7 @@ func TestReadOnlyScopedCapabilitiesPreventClose(t *testing.T) {
 	m.api = c
 	m.view = viewList
 	m.scope = scope{projectID: 7}
-	m.list.issues = []Issue{{ProjectID: 7, ShortID: "abc4", Status: "open"}}
+	m.list.issues = []tuiclient.Issue{{ProjectID: 7, ShortID: "abc4", Status: "open"}}
 
 	model, _ := m.Update(m.fetchAuthCapabilities()())
 	m = model.(Model)
@@ -166,7 +137,7 @@ func TestUnscopedCapabilityRefreshPreservesParentPrompt(t *testing.T) {
 	m := initialModel(Options{})
 	m.input = inputState{kind: inputParentPrompt}
 
-	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{Kind: "local"}})
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: tuiclient.AuthInfo{Kind: "local"}})
 
 	assert.Equal(t, inputParentPrompt, m.input.kind)
 }
@@ -178,12 +149,12 @@ func TestFailedCapabilityDiscoveryRetriesBeforeMutationKeys(t *testing.T) {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		respondJSON(t, w, InstanceInfo{Auth: AuthInfo{Kind: "local", AllowedActions: []string{"issue.edit"}}})
+		respondJSON(t, w, tuiclient.InstanceInfo{Auth: tuiclient.AuthInfo{Kind: "local", AllowedActions: []string{"issue.edit"}}})
 	})
 	m := initialModel(Options{})
 	m.api = c
 	m.view = viewDetail
-	m.detail.issue = &Issue{ProjectID: 7, ShortID: "abc4", Status: "open"}
+	m.detail.issue = &tuiclient.Issue{ProjectID: 7, ShortID: "abc4", Status: "open"}
 
 	model, _ := m.Update(m.fetchAuthCapabilities()())
 	m = model.(Model)
@@ -208,113 +179,16 @@ func TestFailedCapabilityDiscoveryRetriesBeforeMutationKeys(t *testing.T) {
 	assert.EqualValues(t, 2, calls.Load())
 }
 
-func TestGetInstanceRejectsPartialScopedCapabilities(t *testing.T) {
-	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
-		respondJSON(t, w, InstanceInfo{Auth: AuthInfo{
-			Kind:  "db_token",
-			Scope: &api.TokenScopeOut{Kind: "issue_subtree", ProjectUID: "01PROJECT", RootIssueUID: "01ROOT"},
-		}})
-	})
-
-	_, err := c.GetInstance(t.Context())
-
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "incomplete issue-scoped capabilities")
-}
-
-func TestGetInstanceRejectsExpiredScopedCapabilities(t *testing.T) {
-	expired := time.Now().UTC().Add(-time.Minute)
-	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
-		respondJSON(t, w, InstanceInfo{Auth: AuthInfo{
-			Kind: "db_token",
-			Scope: &api.TokenScopeOut{
-				Kind: "issue_subtree", ProjectUID: "01HZNQ7VFPK1XGD8R5MABCD4EX",
-				RootIssueUID: "01HZNQ7VFPK1XGD8R5MABCD5YZ",
-			},
-			ExpiresAt: &expired, AllowedActions: []string{"issue.read"}, CloseRequiresEvidence: true,
-		}})
-	})
-
-	_, err := c.GetInstance(t.Context())
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "incomplete issue-scoped capabilities")
-}
-
-func TestScopedTUIClientCompletesIssueWithEvidence(t *testing.T) {
-	ctx := t.Context()
-	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
-	project, err := env.DB.CreateProject(ctx, "example-project")
-	require.NoError(t, err)
-	root, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{
-		ProjectID: project.ID, Title: "Delegated work", Author: "coordinator",
-	})
-	require.NoError(t, err)
-	expiresAt := time.Now().UTC().Add(time.Hour)
-	_, _, err = env.DB.CreateAPIToken(ctx, db.CreateAPITokenParams{ //nolint:gosec // Deterministic test credential.
-		PlaintextToken: "scoped-tui-token",
-		Actor:          "worker-a",
-		AdminActor:     db.BootstrapActor,
-		Scope: &db.APITokenScope{
-			Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: root.UID,
-		},
-		ExpiresAt: &expiresAt,
-	})
-	require.NoError(t, err)
-
-	transport := env.HTTP.Transport
-	if transport == nil {
-		transport = http.DefaultTransport
-	}
-	hc := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		clone := r.Clone(r.Context())
-		clone.Header.Set("Authorization", "Bearer scoped-tui-token")
-		return transport.RoundTrip(clone)
-	})}
-	c := NewClient(env.URL, hc)
-
-	instance, err := c.GetInstance(ctx)
-	require.NoError(t, err)
-	require.True(t, instance.Auth.CloseRequiresEvidence)
-	_, err = c.CloseWithEvidence(ctx, project.ID, root.ShortID, CloseInput{
-		Actor:   "worker-a",
-		Message: "Implemented the delegated change and verified the complete behavior.",
-		Evidence: []api.Evidence{{
-			Type: api.EvidenceTest, Command: "go test ./internal/tui",
-		}},
-	})
-	require.NoError(t, err)
-
-	closed, err := env.DB.IssueByShortID(ctx, project.ID, root.ShortID, db.IncludeDeletedNo)
-	require.NoError(t, err)
-	assert.Equal(t, "closed", closed.Status)
-}
-
 const (
 	reportAttachmentID = "01KATTACH0000000000000REPT"
 	logAttachmentID    = "01KATTACH0000000000000LOGS"
 )
 
-func closeFormAttachments() []closeAttachment {
-	return []closeAttachment{
-		{id: reportAttachmentID, ref: metadata.Attachment{Name: "report.pdf", Size: 2048}},
-		{id: logAttachmentID, ref: metadata.Attachment{Name: "run.log", Size: 12}},
+func closeFormAttachments() []tuiclient.CloseAttachment {
+	return []tuiclient.CloseAttachment{
+		{ID: reportAttachmentID, Ref: metadata.Attachment{Name: "report.pdf", Size: 2048}},
+		{ID: logAttachmentID, Ref: metadata.Attachment{Name: "run.log", Size: 12}},
 	}
-}
-
-func TestIssueDecodesAttachmentReferencesFromMetadata(t *testing.T) {
-	raw := `{"short_id":"abc4","metadata":{
-		"scheduled_on":"2026-11-20",
-		"attachment.` + reportAttachmentID + `":{"name":"report.pdf","media_type":"application/pdf","size":2048,"docbank_version":"6f1c2e8a-2222-4222-8222-222222222222"},
-		"attachment.01KBROKEN":{"name":"no-size.txt"},
-		"other.key":{"name":"ignored"}}}`
-	var issue Issue
-	require.NoError(t, json.Unmarshal([]byte(raw), &issue))
-
-	assert.Equal(t, "2026-11-20", issue.scheduledOn())
-	assert.Equal(t, []closeAttachment{{id: reportAttachmentID, ref: metadata.Attachment{
-		Name: "report.pdf", MediaType: "application/pdf", Size: 2048,
-		DocbankVersion: uuid.MustParse("6f1c2e8a-2222-4222-8222-222222222222"),
-	}}}, issue.attachments())
 }
 
 func TestCloseFormWithoutAttachmentsHasNoAttachmentField(t *testing.T) {
@@ -384,9 +258,9 @@ func TestRouteCloseKeyOffersTheIssuesAttachments(t *testing.T) {
 	m.closeRequiresEvidence = true
 	m.view = viewList
 	m.scope = scope{projectID: 7}
-	var issue Issue
+	var issue tuiclient.Issue
 	require.NoError(t, json.Unmarshal([]byte(`{"project_id":7,"short_id":"abc4","status":"open","metadata":{"attachment.`+reportAttachmentID+`":{"name":"report.pdf","media_type":"application/pdf","size":2048,"docbank_version":"6f1c2e8a-2222-4222-8222-222222222222"}}}`), &issue))
-	m.list.issues = []Issue{issue}
+	m.list.issues = []tuiclient.Issue{issue}
 
 	got, _, handled := m.routeCloseKey(runeKey('x'))
 
@@ -395,9 +269,9 @@ func TestRouteCloseKeyOffersTheIssuesAttachments(t *testing.T) {
 	assert.Equal(t, []string{"none", "report.pdf · 2048 bytes"}, got.input.field(fieldCloseAttachment).radio.choices)
 }
 
-func attachmentIssue(t *testing.T, name string) Issue {
+func attachmentIssue(t *testing.T, name string) tuiclient.Issue {
 	t.Helper()
-	var issue Issue
+	var issue tuiclient.Issue
 	raw := `{"project_id":7,"short_id":"abc4","title":"Ship it","status":"open","metadata":{"attachment.` + reportAttachmentID +
 		`":{"name":"` + name + `","media_type":"application/pdf","size":2048,"docbank_version":"6f1c2e8a-2222-4222-8222-222222222222"}}}`
 	require.NoError(t, json.Unmarshal([]byte(raw), &issue))
@@ -405,9 +279,9 @@ func attachmentIssue(t *testing.T, name string) Issue {
 }
 
 // manyAttachmentIssue holds n attachments that share one long name.
-func manyAttachmentIssue(t *testing.T, name string, n int) Issue {
+func manyAttachmentIssue(t *testing.T, name string, n int) tuiclient.Issue {
 	t.Helper()
-	var issue Issue
+	var issue tuiclient.Issue
 	raw := `{"project_id":7,"short_id":"abc4","title":"Ship it","status":"open","metadata":{`
 	for i := range n {
 		if i > 0 {
@@ -431,7 +305,7 @@ func TestEvidenceKeyOpensTheCloseFormWithoutRequiredEvidence(t *testing.T) {
 	m := initialModel(Options{})
 	m.view = viewList
 	m.scope = scope{projectID: 7}
-	m.list.issues = []Issue{attachmentIssue(t, "report.pdf")}
+	m.list.issues = []tuiclient.Issue{attachmentIssue(t, "report.pdf")}
 
 	got, _, handled := m.routeCloseKey(runeKey('V'))
 
@@ -462,7 +336,7 @@ func TestCloseClearsThePriorityPrefix(t *testing.T) {
 			m.scope = scope{projectID: 7}
 			m.closeRequiresEvidence = tc.form
 			issue := attachmentIssue(t, "report.pdf")
-			m.list.issues = []Issue{issue}
+			m.list.issues = []tuiclient.Issue{issue}
 			m, _ = stepModel(m, runeKey('!'))
 			require.True(t, m.list.pendingPriority)
 			require.NotEmpty(t, m.list.status)
@@ -514,7 +388,7 @@ func TestCloseFormWithAttachmentsFitsEverySize(t *testing.T) {
 			m := initialModel(Options{})
 			m.view = viewList
 			m.scope = scope{projectID: 7, projectName: longProject}
-			m.list.issues = []Issue{manyAttachmentIssue(t, longName, 10)}
+			m.list.issues = []tuiclient.Issue{manyAttachmentIssue(t, longName, 10)}
 			m, _ = stepModel(m, tea.WindowSizeMsg{Width: tc.width, Height: tc.height})
 			m, _ = stepModel(m, runeKey('V'))
 			require.Equal(t, inputCloseForm, m.input.kind)
@@ -546,7 +420,7 @@ func TestCloseFormAttachmentSelectorCyclesThroughEveryAttachment(t *testing.T) {
 	m := initialModel(Options{})
 	m.view = viewList
 	m.scope = scope{projectID: 7}
-	m.list.issues = []Issue{manyAttachmentIssue(t, "report.pdf", 3)}
+	m.list.issues = []tuiclient.Issue{manyAttachmentIssue(t, "report.pdf", 3)}
 	m, _ = stepModel(m, tea.WindowSizeMsg{Width: 100, Height: 30})
 	m, _ = stepModel(m, runeKey('V'))
 	m = focusCloseAttachment(t, m)
@@ -571,8 +445,8 @@ func TestReadOnlyConnectionListIgnoresChildAndPriorityKeys(t *testing.T) {
 	m := initialModel(Options{})
 	m.view = viewList
 	m.scope = scope{projectID: 7}
-	m.list.issues = []Issue{attachmentIssue(t, "report.pdf")}
-	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{Kind: "db_token", Actor: "viewer", Access: "read"}})
+	m.list.issues = []tuiclient.Issue{attachmentIssue(t, "report.pdf")}
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: tuiclient.AuthInfo{Kind: "db_token", Actor: "viewer", Access: "read"}})
 
 	m, _ = stepModel(m, runeKey('!'))
 	assert.False(t, m.list.pendingPriority)
@@ -590,7 +464,7 @@ func TestCloseFormKeepsTheMessageWhenTheTaskWasAlreadyClosed(t *testing.T) {
 
 	out, _ := m.routeFormMutation(mutationDoneMsg{
 		origin: "form", kind: "close", formGen: m.input.formGen,
-		resp: &MutationResp{Issue: &Issue{ShortID: "abc4", Status: "closed"}},
+		resp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{ShortID: "abc4", Status: "closed"}},
 	})
 
 	got := out.(Model).input
@@ -605,15 +479,15 @@ func TestCloseFormKeepsTheMessageWhenTheTaskWasAlreadyClosed(t *testing.T) {
 func TestUndoCloseFormKeepsTheMessageWhenTheTaskWasAlreadyClosed(t *testing.T) {
 	const message = "Implemented the scoped worker flow and verified its behavior."
 	done, wontfix, uid := "done", "wontfix", "01JZ0000000000000000000001"
-	open := Issue{UID: uid, ProjectID: 7, ShortID: "abc4", Status: "open", Revision: 5}
-	closedAs := func(reason *string) Issue {
+	open := tuiclient.Issue{UID: uid, ProjectID: 7, ShortID: "abc4", Status: "open", Revision: 5}
+	closedAs := func(reason *string) tuiclient.Issue {
 		issue := open
 		issue.Status, issue.ClosedReason, issue.Revision = "closed", reason, 6
 		return issue
 	}
 	for name, tc := range map[string]struct {
-		current    Issue
-		closeAfter *Issue
+		current    tuiclient.Issue
+		closeAfter *tuiclient.Issue
 		closeCalls int
 	}{
 		"closed before the submit":                   {current: closedAs(&done)},
@@ -624,7 +498,7 @@ func TestUndoCloseFormKeepsTheMessageWhenTheTaskWasAlreadyClosed(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := &undoTestAPI{issue: tc.current, closeAfter: tc.closeAfter, closeResp: &MutationResp{Changed: false}}
+			f := &undoTestAPI{issue: tc.current, closeAfter: tc.closeAfter, closeResp: &tuiclient.MutationResp{Changed: false}}
 			m := initialModel(Options{})
 			m.api = newConnectedUndoClient(t, f)
 			m.view = viewList

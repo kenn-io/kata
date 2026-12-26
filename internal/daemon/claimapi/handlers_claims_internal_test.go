@@ -4,14 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
+	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -541,4 +545,21 @@ func TestApplyForwardedAssignmentClaimRecordsReloadedIssue(t *testing.T) {
 	_, _, err = store.SetProjectAccessPolicy(ctx, db.ProjectAccessPolicy{ProjectUID: project.UID, Visibility: "teams", TeamUIDs: []string{team.UID}}, "admin")
 	require.NoError(t, err)
 	require.ErrorContains(t, decision.RevalidateRelease(requestCtx), "not found", "a project the member lost withholds the reloaded issue")
+}
+
+func TestLongNonEnglishClaimHubErrorStaysReadable(t *testing.T) {
+	// The body limit lands inside a character.
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, strings.Repeat("界", 2000))
+	}))
+	t.Cleanup(hub.Close)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, hub.URL, nil)
+	require.NoError(t, err)
+
+	_, err = claimHubDoer{client: hub.Client()}.Do(t.Context(), req) //nolint:bodyclose // a refusal returns no response
+
+	refusal, ok := errors.AsType[*ClaimHubStatusError](err)
+	require.True(t, ok, "got %v", err)
+	assert.True(t, utf8.ValidString(refusal.Body))
 }

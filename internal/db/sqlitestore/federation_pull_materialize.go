@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/mcpevent"
 )
 
 // MaterializeFederatedEvents reconciles already-stored pulled events. The caller
@@ -268,7 +269,7 @@ func (d *Store) applyPulledFederationMaterialization(ctx context.Context, tx *sq
 	}); err != nil {
 		return err
 	}
-	if err := db.RecordMCPEventsRematch(txCtx, tx, eventUIDs); err != nil {
+	if err := mcpevent.RecordMCPEventsRematch(txCtx, tx, eventUIDs); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

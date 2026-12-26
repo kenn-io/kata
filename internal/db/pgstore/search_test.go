@@ -214,3 +214,63 @@ func TestSearchCommentPage(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
 	dbtest.CheckSearchCommentPage(t, store)
 }
+
+func TestSearchFTS_ExactUnaccentWords(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires isolated PostgreSQL")
+	}
+	ctx := t.Context()
+	dsn, cleanup := pgstoretest.NewDatabase(t, ctx)
+	t.Cleanup(cleanup)
+	store, err := pgstore.Open(ctx, dsn)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, store.Close()) })
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+
+	cases := []struct {
+		name string
+		word string
+	}{
+		{"greek_final_sigma", "κόσμος"},
+		{"greek_logos", "λόγος"},
+		{"micro_sign", "\u00b5s"},
+		{"phi_symbol", "\u03d5άση"},
+		{"armenian_ech_yiwn", "և"},
+		{"decomposed_cyrillic", "и\u0306од"},
+		{"decomposed_hiragana", "か\u3099"},
+		{"decomposed_hangul", "\u1112\u1161\u11ab\u1100\u1173\u11af"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			inTitle, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: project.ID, Title: tc.word, Author: "tester",
+			})
+			require.NoError(t, err)
+			inComment, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+				ProjectID: project.ID, Title: "comment-holder", Author: "tester",
+			})
+			require.NoError(t, err)
+			_, _, err = store.CreateComment(ctx, db.CreateCommentParams{
+				IssueID: inComment.ID, Body: tc.word, Author: "tester",
+			})
+			require.NoError(t, err)
+
+			hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: tc.word})
+			require.NoError(t, err)
+			require.Len(t, hits, 2, "all: query %+q", tc.word)
+			got := map[int64][]string{}
+			for _, hit := range hits {
+				got[hit.Issue.ID] = hit.MatchedIn
+			}
+			require.Equal(t, []string{"title"}, got[inTitle.ID], "all title: query %+q", tc.word)
+			require.Equal(t, []string{"comments"}, got[inComment.ID], "all comment: query %+q", tc.word)
+
+			anyHits, err := store.SearchFTSAny(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: tc.word})
+			require.NoError(t, err)
+			require.Len(t, anyHits, 1, "any: query %+q", tc.word)
+			require.Equal(t, inTitle.ID, anyHits[0].Issue.ID, "any: query %+q", tc.word)
+			require.Equal(t, []string{"title"}, anyHits[0].MatchedIn, "any: query %+q", tc.word)
+		})
+	}
+}

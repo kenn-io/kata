@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // newIssueFormFixture returns a Model already at the list view with a
@@ -49,7 +50,7 @@ func primeLabelCache(m *Model, projectID, gen int64) {
 	m.projectLabels = newLabelCache()
 	m.projectLabels.byProject[projectID] = labelCacheEntry{
 		pid: projectID, gen: gen,
-		labels: []LabelCount{{Label: "old", Count: 1}},
+		labels: []tuiclient.LabelCount{{Label: "old", Count: 1}},
 	}
 	m.nextLabelsGen = gen
 }
@@ -232,7 +233,7 @@ func TestNewIssueForm_CtrlOEmptyTitleSetsErrNoDispatch(t *testing.T) {
 // ctrl+s with only a Title dispatches CreateIssue with empty body,
 // nil owner, nil labels.
 func TestNewIssueForm_CtrlSTitleOnly_DispatchesWithMinimalPayload(t *testing.T) {
-	api := &fakeListAPI{createResult: &MutationResp{Issue: &Issue{UID: "01TEST-99zz", ShortID: "99zz"}}}
+	api := &fakeListAPI{createResult: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-99zz", ShortID: "99zz"}}}
 	m := openNewIssueForm(t, newIssueFormFixture())
 	m = typeString(m, "fix bug")
 	// Drive dispatchCreateIssue directly to assert the wire shape; the
@@ -267,7 +268,7 @@ func TestNewIssueForm_CtrlSTitleOnly_DispatchesWithMinimalPayload(t *testing.T) 
 // untrimmed, owner trimmed, empty label tokens dropped, whitespace-
 // only owner omitted.
 func TestNewIssueForm_CtrlSAllFields_NormalizedPayload(t *testing.T) {
-	api := &fakeListAPI{createResult: &MutationResp{Issue: &Issue{UID: "01TEST-99zz", ShortID: "99zz"}}}
+	api := &fakeListAPI{createResult: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-99zz", ShortID: "99zz"}}}
 	owner := "  alice  "
 	labels := normalizeLabels("bug, , prio-1 ,  , feature")
 	owned := normalizeOwner(owner)
@@ -400,7 +401,7 @@ func TestList_NewChild_NoSelectionNoOp(t *testing.T) {
 
 func TestList_NewChild_PrefillsSelectedParent(t *testing.T) {
 	m := newIssueFormFixture()
-	m.list.issues = []Issue{{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Title: "parent", Status: "open"}}
+	m.list.issues = []tuiclient.Issue{{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Title: "parent", Status: "open"}}
 	m, cmd := stepModel(m, runeKey('N'))
 	if cmd == nil {
 		t.Fatal("N on a selected row produced no open-input command")
@@ -657,7 +658,7 @@ func TestNewIssueForm_MutationSuccessRoutesToList(t *testing.T) {
 	m.input.saving = true
 	mut := mutationDoneMsg{
 		origin: "form", kind: "create", formGen: m.input.formGen,
-		resp: &MutationResp{Issue: &Issue{UID: "01TEST-99zz", ShortID: "99zz"}},
+		resp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-99zz", ShortID: "99zz"}},
 	}
 	nm, _ := stepModel(m, mut)
 	assertInputKind(t, nm, inputNone)
@@ -722,7 +723,7 @@ func TestNewIssueForm_MutationSuccessRefreshesLabelCache(t *testing.T) {
 	primeLabelCache(&m, 7, 1)
 	mut := mutationDoneMsg{
 		origin: "form", kind: "create", formGen: m.input.formGen,
-		resp: &MutationResp{Issue: &Issue{UID: "01TEST-99zz", ShortID: "99zz", ProjectID: 7}},
+		resp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-99zz", ShortID: "99zz", ProjectID: 7}},
 	}
 	nm, _ := stepModel(m, mut)
 	assertInputKind(t, nm, inputNone)
@@ -748,12 +749,12 @@ func TestNewIssueFormCreateRefetchCarriesConnGen(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	m := openNewIssueForm(t, newIssueFormFixture())
-	m.api = NewClient(srv.URL, srv.Client())
+	m.api = tuiclient.NewClient(srv.URL, srv.Client())
 	m.connGen = 4
 	m.input.saving = true
 	mut := mutationDoneMsg{
 		connGen: 4, origin: "form", kind: "create", formGen: m.input.formGen,
-		resp: &MutationResp{Issue: &Issue{UID: "01TEST-99zz", ShortID: "99zz", ProjectID: 7}},
+		resp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-99zz", ShortID: "99zz", ProjectID: 7}},
 	}
 
 	_, cmd := stepModel(m, mut)
@@ -820,7 +821,7 @@ func TestNewIssueForm_StaleResponseFromPriorFormDropped(t *testing.T) {
 	// Stale response from form A finally lands.
 	stale := mutationDoneMsg{
 		origin: "form", kind: "create", formGen: staleGen,
-		resp: &MutationResp{Issue: &Issue{UID: "01TEST-11bb", ShortID: "11bb", ProjectID: 7}},
+		resp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-11bb", ShortID: "11bb", ProjectID: 7}},
 	}
 	nm, _ := stepModel(m, stale)
 	// Form B must remain open and untouched.
@@ -886,7 +887,7 @@ func TestNewIssueForm_ForceCreateAppliesToWarnedDraft(t *testing.T) {
 	ctrlF := tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl}
 	var forced []bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body CreateIssueBody
+		var body tuiclient.CreateIssueBody
 		if !assert.NoError(t, json.UnmarshalRead(r.Body, &body)) {
 			return
 		}
@@ -897,7 +898,7 @@ func TestNewIssueForm_ForceCreateAppliesToWarnedDraft(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	m := newIssueFormFixture()
-	m.api = NewClient(srv.URL, srv.Client())
+	m.api = tuiclient.NewClient(srv.URL, srv.Client())
 	m = typeString(openNewIssueForm(t, m), "Weekly release")
 	press := func(key tea.KeyPressMsg) {
 		t.Helper()

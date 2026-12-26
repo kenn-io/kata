@@ -13,11 +13,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/clipperhouse/uax29/v2/graphemes"
+	kitdaemon "go.kenn.io/kit/daemon"
+	"golang.org/x/mod/semver"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/version"
-	kitdaemon "go.kenn.io/kit/daemon"
-	"golang.org/x/mod/semver"
 )
 
 // DiscoveredWebRuntime is the validated browser launch metadata for one live
@@ -800,7 +802,12 @@ func WithDaemonLog(err error, dataDir string, start int64) error {
 	body = body[start:]
 	const maxTail = 4096
 	if len(body) > maxTail {
-		body = body[len(body)-maxTail:]
+		// Start at the first whole character within the last maxTail bytes.
+		cut, head := len(body)-maxTail, 0
+		for chars := graphemes.FromBytes(body); head < cut && chars.Next(); {
+			head = chars.End()
+		}
+		body = body[head:]
 	}
 	tail := strings.TrimSpace(string(body))
 	if tail == "" {

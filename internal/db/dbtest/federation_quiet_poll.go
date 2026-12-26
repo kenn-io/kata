@@ -136,7 +136,7 @@ func (h *quietPollHub) unrelatedComment() {
 // unrelatedEvents appends n busy-project events.
 func (h *quietPollHub) unrelatedEvents(n int) {
 	h.t.Helper()
-	appendUnrelatedEvents(h.t, h.store, h.postgres, h.busy, h.busyIssue, h.inserted, n)
+	AppendUnrelatedEvents(h.t, h.store, h.postgres, h.busy, h.busyIssue, h.inserted, n)
 	h.inserted += n
 }
 
@@ -190,11 +190,11 @@ FROM issues WHERE project_id = ? ORDER BY id`, store.InstanceUID(), project.Name
 	require.NoError(t, tx.Commit())
 }
 
-// appendUnrelatedEvents appends n events about issue, stamped to project, in
+// AppendUnrelatedEvents appends n events about issue, stamped to project, in
 // one set-based SQL statement; creating thousands through the store API or
 // row-by-row round trips would dominate a test's run time. Event UIDs continue
 // from first, so each caller keeps its own count.
-func appendUnrelatedEvents(t *testing.T, store db.Storage, postgres bool, project db.Project, issue db.Issue, first, n int) {
+func AppendUnrelatedEvents(t *testing.T, store db.Storage, postgres bool, project db.Project, issue db.Issue, first, n int) {
 	t.Helper()
 	if n <= 0 {
 		return

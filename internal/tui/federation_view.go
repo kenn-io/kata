@@ -12,6 +12,7 @@ import (
 	clientpkg "go.kenn.io/kata/internal/client"
 	hubfederation "go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/httpurl"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 type federationMode int
@@ -55,7 +56,7 @@ type federationDraft struct {
 	CreateReplica        bool
 	SelectedLocalProject bool
 	HubTarget            daemonTarget
-	HubInstance          InstanceInfo
+	HubInstance          tuiclient.InstanceInfo
 	HubProjectID         int64
 	HubProjectName       string
 	RequestedActor       string
@@ -70,9 +71,9 @@ type federationDraft struct {
 type federationEnrollResult struct {
 	Draft      federationDraft
 	HubURL     string
-	Enrollment FederationEnrollment
-	Metadata   ProjectFederationMetadata
-	Replica    FederationReplicaResult
+	Enrollment tuiclient.FederationEnrollment
+	Metadata   tuiclient.ProjectFederationMetadata
+	Replica    tuiclient.FederationReplicaResult
 	Recovery   federationRecovery
 }
 
@@ -106,7 +107,7 @@ type federationLeaveResult struct {
 	// scope for this spoke: they still authorize the left project but are not
 	// auto-revoked, since they may serve other projects.
 	GlobalEnrollmentIDs []int64
-	Body                LeaveFederationReplicaResult
+	Body                tuiclient.LeaveFederationReplicaResult
 }
 
 // federationOpKind names the mutation flow an in-flight or completed
@@ -147,8 +148,8 @@ type federationOp struct {
 // merely absent.
 type federationState struct {
 	spokes              federationHubSpokesState
-	instance            InstanceInfo
-	statuses            []FederationProjectStatus
+	instance            tuiclient.InstanceInfo
+	statuses            []tuiclient.FederationProjectStatus
 	cursor              int
 	detailScroll        int
 	loading             bool
@@ -162,7 +163,7 @@ type federationState struct {
 	localProjectCursor  int
 	hubCursor           int
 	hubProjectCursor    int
-	hubProjects         []ProjectSummary
+	hubProjects         []tuiclient.ProjectSummary
 	hubProjectsLoading  bool
 	enrollGen           uint64
 	adoptConfirmInput   string
@@ -262,7 +263,7 @@ func (m Model) fetchFederationStatus() tea.Cmd {
 		if api == nil {
 			return federationLoadedMsg{connGen: connGen, gen: gen, err: errors.New("daemon client unavailable")}
 		}
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		instance, err := api.GetInstance(ctx)
 		if err != nil {
@@ -658,7 +659,7 @@ func (m Model) routeFederationResultKey(msg tea.KeyPressMsg) (Model, tea.Cmd) {
 // startFederationLeave builds the leave draft from a selected row and enters
 // the preview. Leave is spoke-only: a non-spoke row is a no-op (the guard).
 // The preview is the mutation boundary — nothing is torn down here.
-func (m Model) startFederationLeave(row FederationProjectStatus) (Model, tea.Cmd) {
+func (m Model) startFederationLeave(row tuiclient.FederationProjectStatus) (Model, tea.Cmd) {
 	if row.Role != "spoke" {
 		return m, nil
 	}
@@ -800,8 +801,8 @@ func runFederationLeave(
 		// disposition adds the open-issue refusal. A refusal discovered only
 		// after the revoke would strand the spoke locally bound with the hub
 		// side gone.
-		ctx, cancel := context.WithTimeout(parent, federationLeaveRequestTimeout)
-		preflight, err := spoke.LeaveFederationReplica(ctx, draft.ProjectID, LeaveFederationReplicaInput{
+		ctx, cancel := context.WithTimeout(parent, tuiclient.FederationLeaveRequestTimeout)
+		preflight, err := spoke.LeaveFederationReplica(ctx, draft.ProjectID, tuiclient.LeaveFederationReplicaInput{
 			Disposition: disposition,
 			Actor:       draft.Actor,
 			Preflight:   true,
@@ -827,9 +828,9 @@ func runFederationLeave(
 		result.RevokedCount = revoked
 		result.GlobalEnrollmentIDs = globals
 	}
-	ctx, cancel := context.WithTimeout(parent, federationLeaveRequestTimeout)
+	ctx, cancel := context.WithTimeout(parent, tuiclient.FederationLeaveRequestTimeout)
 	defer cancel()
-	body, err := spoke.LeaveFederationReplica(ctx, draft.ProjectID, LeaveFederationReplicaInput{
+	body, err := spoke.LeaveFederationReplica(ctx, draft.ProjectID, tuiclient.LeaveFederationReplicaInput{
 		Disposition: disposition,
 		Actor:       draft.Actor,
 	})
@@ -889,7 +890,7 @@ func revokeFederationLeaveEnrollments(
 // explicit --spoke-instance enroll), and silently proceeding would strand a
 // live token. Mirrors the CLI's revokeSpokeEnrollmentsOnHub selection.
 func matchFederationLeaveEnrollments(
-	enrollments []FederationEnrollment,
+	enrollments []tuiclient.FederationEnrollment,
 	instanceUID string,
 	hubProjectID int64,
 ) (ids, globals, foreign []int64) {
@@ -925,7 +926,7 @@ func federationLeaveHubError(err error) error {
 	return fmt.Errorf("hub revoke failed: %w; retry with local-only to tear down locally, then revoke on the hub later", err)
 }
 
-func (m Model) cursorMoveFederation(msg tea.KeyPressMsg, rows []FederationProjectStatus) (Model, bool) {
+func (m Model) cursorMoveFederation(msg tea.KeyPressMsg, rows []tuiclient.FederationProjectStatus) (Model, bool) {
 	switch msg.String() {
 	case "j", "down":
 		if m.federation.cursor < len(rows)-1 {
@@ -1080,21 +1081,21 @@ func (m Model) currentFederationProject() (int64, string, bool) {
 
 type federationLocalProjectRow struct {
 	createReplica bool
-	project       ProjectSummary
+	project       tuiclient.ProjectSummary
 }
 
 func federationLocalProjectRows(m Model) []federationLocalProjectRow {
 	rows := []federationLocalProjectRow{{createReplica: true}}
-	projects := make([]ProjectSummary, 0, len(m.projectsByID)+1)
+	projects := make([]tuiclient.ProjectSummary, 0, len(m.projectsByID)+1)
 	for id, name := range m.projectsByID {
-		projects = append(projects, ProjectSummary{ID: id, Name: name})
+		projects = append(projects, tuiclient.ProjectSummary{ID: id, Name: name})
 	}
 	// The boot project-list fetch is asynchronous and can fail, so the
 	// scoped/selected project must stay adoptable from scope state alone —
 	// an empty cache must not reduce the flow to "create replica" only.
 	if id, name, ok := m.defaultFederationProject(); ok {
 		if _, cached := m.projectsByID[id]; !cached {
-			projects = append(projects, ProjectSummary{ID: id, Name: name})
+			projects = append(projects, tuiclient.ProjectSummary{ID: id, Name: name})
 		}
 	}
 	sort.SliceStable(projects, func(i, j int) bool {
@@ -1121,7 +1122,7 @@ func federationLocalProjectRows(m Model) []federationLocalProjectRow {
 // above: build the rows once, then count, render and select off that list.
 type federationHubProjectRow struct {
 	sentinel bool
-	project  ProjectSummary
+	project  tuiclient.ProjectSummary
 	label    string
 }
 
@@ -1255,7 +1256,7 @@ func (m Model) fetchFederationHubProjects(target daemonTarget) tea.Cmd {
 	connGen := m.connGen
 	gen := m.federation.enrollGen
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), httpurl.TimeoutFor(target.URL, defaultHTTPTimeout))
+		ctx, cancel := context.WithTimeout(context.Background(), httpurl.TimeoutFor(target.URL, tuiclient.HTTPTimeout()))
 		defer cancel()
 		client, resolved, err := newFederationHubAdminClient(ctx, target)
 		if err != nil {
@@ -1324,7 +1325,7 @@ func runFederationEnrollment(
 	if err != nil {
 		return result, err
 	}
-	enrollment, err := hubAdmin.CreateFederationEnrollment(ctx, CreateFederationEnrollmentInput{
+	enrollment, err := hubAdmin.CreateFederationEnrollment(ctx, tuiclient.CreateFederationEnrollmentInput{
 		SpokeInstanceUID:             instanceUID,
 		SpokeName:                    draft.SpokeName,
 		ProjectID:                    &hubProject.ID,
@@ -1364,7 +1365,7 @@ func runFederationEnrollment(
 		result.Recovery = recovery
 		return result, recovery.Err
 	}
-	replica, err := spoke.CreateFederationReplica(ctx, CreateFederationReplicaInput{
+	replica, err := spoke.CreateFederationReplica(ctx, tuiclient.CreateFederationReplicaInput{
 		HubURL:                 hubURL,
 		HubProjectID:           hubProject.ID,
 		HubProjectUID:          metadata.ProjectUID,
@@ -1392,14 +1393,14 @@ func resolveFederationHubProject(
 	ctx context.Context,
 	hub federationHubAdminAPI,
 	draft federationDraft,
-) (ProjectSummary, error) {
+) (tuiclient.ProjectSummary, error) {
 	if draft.Operation == federationOperationAdoptSameName {
 		if draft.HubProjectID != 0 {
-			return ProjectSummary{ID: draft.HubProjectID, Name: draft.HubProjectName}, nil
+			return tuiclient.ProjectSummary{ID: draft.HubProjectID, Name: draft.HubProjectName}, nil
 		}
 		return hub.EnsureProject(ctx, draft.SpokeProjectName, draft.RequestedActor)
 	}
-	return ProjectSummary{ID: draft.HubProjectID, Name: draft.HubProjectName}, nil
+	return tuiclient.ProjectSummary{ID: draft.HubProjectID, Name: draft.HubProjectName}, nil
 }
 
 func federationReplicaProjectName(draft federationDraft, hubProjectName string) string {
@@ -1417,8 +1418,8 @@ func baseFederationRecovery(
 	active daemonTarget,
 	hub daemonTarget,
 	hubURL string,
-	hubProject ProjectSummary,
-	enrollment FederationEnrollment,
+	hubProject tuiclient.ProjectSummary,
+	enrollment tuiclient.FederationEnrollment,
 ) federationRecovery {
 	projectName := federationReplicaProjectName(draft, hubProject.Name)
 	return federationRecovery{
@@ -1544,13 +1545,13 @@ func (m Model) previewFederationEnrollment() (Model, tea.Cmd) {
 	return m, nil
 }
 
-func hubProjectByName(projects []ProjectSummary, name string) (ProjectSummary, bool) {
+func hubProjectByName(projects []tuiclient.ProjectSummary, name string) (tuiclient.ProjectSummary, bool) {
 	for _, project := range projects {
 		if project.Name == name {
 			return project, true
 		}
 	}
-	return ProjectSummary{}, false
+	return tuiclient.ProjectSummary{}, false
 }
 
 func localProjectNameExists(m Model, name string) bool {
@@ -1592,7 +1593,7 @@ func localProjectFederationBinding(
 	m Model,
 	projectID int64,
 	projectName string,
-) (FederationProjectStatus, bool) {
+) (tuiclient.FederationProjectStatus, bool) {
 	for _, status := range m.federation.statuses {
 		if status.Role == "" {
 			continue
@@ -1604,7 +1605,7 @@ func localProjectFederationBinding(
 			return status, true
 		}
 	}
-	return FederationProjectStatus{}, false
+	return tuiclient.FederationProjectStatus{}, false
 }
 
 func nextFederationCursor(msg tea.KeyPressMsg, cursor, count int) (int, bool) {
@@ -1647,8 +1648,8 @@ func (m Model) escFromFederationView() (Model, tea.Cmd) {
 	return m, nil
 }
 
-func federationSpokeStatuses(statuses []FederationProjectStatus) []FederationProjectStatus {
-	rows := make([]FederationProjectStatus, 0, len(statuses))
+func federationSpokeStatuses(statuses []tuiclient.FederationProjectStatus) []tuiclient.FederationProjectStatus {
+	rows := make([]tuiclient.FederationProjectStatus, 0, len(statuses))
 	for _, status := range statuses {
 		if status.Role == "spoke" {
 			rows = append(rows, status)
@@ -1657,7 +1658,7 @@ func federationSpokeStatuses(statuses []FederationProjectStatus) []FederationPro
 	return rows
 }
 
-func clampFederationCursor(cursor int, rows []FederationProjectStatus) int {
+func clampFederationCursor(cursor int, rows []tuiclient.FederationProjectStatus) int {
 	if len(rows) == 0 || cursor < 0 {
 		return 0
 	}
