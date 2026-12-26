@@ -229,7 +229,7 @@ is active, Kata skips a child's link to a parent outside the cutoff. When a
 later run first imports an issue created before the cutoff, Kata lists that
 issue's sub-issues and checks the parents of those in the same repository, so
 skipped links are restored. An idle incremental run makes no parent GraphQL
-requests. GitHub serves only the newest 30,000 repository issue events; if the
+requests unless an earlier run skipped a parent that would form a cycle. GitHub serves only the newest 30,000 repository issue events; if the
 events since the last cursor exceed that limit, for example after a long pause,
 the run falls back to a full repository parent scan.
 
@@ -407,6 +407,12 @@ Kata reconciles GitHub-sourced parent links only when the GitHub host exposes
 the parent fields it queries. On older GitHub Enterprise schemas without those
 fields, sync continues and keeps existing source-managed parent links. A GitHub
 parent never overwrites a local parent you set outside GitHub sync.
+
+If a GitHub parent would form a cycle with parents already in Kata, sync skips
+that link and imports everything else. `kata sync github once` prints a warning
+with the issue and the skipped parent, `--json` has it in the item's `reason`,
+and the daemon log records it. Kata checks the link again on every run, so
+remove the conflicting parent in Kata and the next sync adds the GitHub one.
 
 Because GitHub parent changes can happen without advancing a child issue's
 `updated_at`, Kata applies authoritative parent-scan data to already imported

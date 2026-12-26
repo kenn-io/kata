@@ -231,6 +231,12 @@ func (f *HTTPFetcher) fetchParentGraphQLPageOnce(ctx context.Context, client *ht
 	}
 	if numbers != nil {
 		page := parentGraphQLIssues{}
+		var repositoryID int64
+		if raw, ok := out.Data.Repository["databaseId"]; ok {
+			if err := json.Unmarshal(raw, &repositoryID); err != nil {
+				return page, gitHubRetry{}, fmt.Errorf("decode %s repository: %w", parentGraphQLResource, err)
+			}
+		}
 		for i, number := range numbers {
 			raw, ok := out.Data.Repository[fmt.Sprintf("i%d", i)]
 			if !ok {
@@ -252,6 +258,11 @@ func (f *HTTPFetcher) fetchParentGraphQLPageOnce(ctx context.Context, client *ht
 			var node parentGraphQLNode
 			if err := json.Unmarshal(raw, &node); err != nil {
 				return page, gitHubRetry{}, err
+			}
+			// GitHub follows a transferred issue to its new repository. Leave it
+			// unscanned, like a missing child, so its local parent stays as it is.
+			if repositoryID > 0 && node.Repository.DatabaseID != repositoryID {
+				continue
 			}
 			if node.Number != number {
 				return page, gitHubRetry{}, fmt.Errorf("%s returned child %d for requested %d", parentGraphQLResource, node.Number, number)
@@ -422,6 +433,9 @@ type parentGraphQLNode struct {
 	Number         int                  `json:"number"`
 	FullDatabaseID graphQLBigInt        `json:"fullDatabaseId"`
 	Parent         *parentGraphQLParent `json:"parent"`
+	Repository     struct {
+		DatabaseID int64 `json:"databaseId"`
+	} `json:"repository"`
 }
 
 type parentGraphQLParent struct {

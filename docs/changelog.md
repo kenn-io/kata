@@ -26,6 +26,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Read a task with many links faster over MCP from a remote daemon. `kata_show`
   and `kata_brief` now load linked tasks in one graph request instead of one
   request per link.
+- Keep syncing when a GitHub or GitLab parent would form a cycle with a parent
+  you set in Kata. Sync used to fail on every run and import nothing. It now
+  skips that one link, warns you which one, and adds it after you remove the
+  conflicting parent. Beads imports skip such links too. See
+  [GitHub sync](operations/github-sync.md#ownership-rules).
 - Open more than six Kata tabs over plain HTTP. In Chromium, a seventh tab used to
   stay blank, and the others stopped loading tasks. A hidden tab now pauses live
   updates and catches up when you show it. Each visible window still uses one of

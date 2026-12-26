@@ -40,13 +40,19 @@ func issueSyncPrintOnce(w io.Writer, raw []byte, provider string) error {
 		return err
 	}
 	if cli.CurrentOutputMode() == cli.OutputAgent {
-		return issueSyncPrintStatus(w, provider, "once", body.Status, &body.Binding, body.StatusUpdated)
+		if err := issueSyncPrintStatus(w, provider, "once", body.Status, &body.Binding, body.StatusUpdated); err != nil {
+			return err
+		}
+		return cli.PrintSkippedImportParents(w, body.Import.Items)
 	}
 	_, err := fmt.Fprintf(w, "%s sync ran: created=%d updated=%d unchanged=%d status_updated=%d\n", issueSyncLabel(provider), body.Import.Created, body.Import.Updated, body.Import.Unchanged, body.StatusUpdated)
 	if err == nil && body.Status.LastError != nil && *body.Status.LastError != "" {
 		_, err = fmt.Fprintf(w, "Warning: %s\n", textsafe.Block(*body.Status.LastError))
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return cli.PrintSkippedImportParents(w, body.Import.Items)
 }
 
 func issueSyncPrintStatus(w io.Writer, provider, action string, status generated.IssueSyncStatusOut, binding *generated.IssueSyncBindingOut, statusUpdated ...int64) error {

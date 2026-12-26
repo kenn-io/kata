@@ -1,7 +1,7 @@
 ---
 title: GitLab sync
 description: Mirror GitLab issues, notes, and task parents into Kata, with optional two-way close and reopen, host-scoped credentials, and recovery.
-last_edited: 2026-12-22
+last_edited: 2026-12-24
 ---
 
 # GitLab sync
@@ -196,6 +196,12 @@ Labels with non-English letters get a short code, as described in
 GitLab owns the title, description, labels, owner, imported notes, and
 GitLab-sourced parent links. Local edits to those fields stay local. A GitLab
 parent never overwrites a local parent you set outside sync.
+
+If a GitLab parent would form a cycle with parents already in Kata, sync skips
+that link and imports everything else. The daemon log names the issue and the
+skipped parent, and so does `kata sync gitlab once` when its run reads that
+parent. After you remove the conflicting parent in Kata, the next parent rescan
+adds the GitLab one.
 
 Kata compares the title, description, labels, first assignee, and one-way status with the last values it saw in GitLab. A field you changed only in Kata keeps your value. A local comment or label doesn't block a GitLab edit or close. If both sides change the same field, GitLab wins, except that a reopen in Kata made after GitLab closed the issue keeps the issue open. GitLab sync sends no priority, so a priority you set in Kata stays.
 

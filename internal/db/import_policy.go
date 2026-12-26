@@ -569,6 +569,17 @@ func ImportRelatedLinkHeir(issueID, linkID string, peer func(string) (ImportItem
 	return target, ImportLinkExternalID(target, link), true
 }
 
+// ImportParentCycleError names the source issues whose parent link closes a cycle.
+func ImportParentCycleError(item ImportItem, link ImportLink) error {
+	return fmt.Errorf("%w: issue %q under parent %q", ErrParentCycle, item.ExternalID, link.TargetExternalID)
+}
+
+// ImportParentCycleSkipReason is the ImportItemResult.Reason for a parent link
+// that PreserveLocalParentConflicts left out because it closes a cycle.
+func ImportParentCycleSkipReason(parentShortID string) string {
+	return fmt.Sprintf("skipped parent %s because it would create a parent cycle", parentShortID)
+}
+
 // ImportLinkReconcileFilter selects link types eligible for this import pass.
 func ImportLinkReconcileFilter(
 	params ImportBatchParams,

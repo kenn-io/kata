@@ -1,7 +1,7 @@
 ---
 title: Migrating from Beads
 description: Compare Kata with Beads and migrate Beads projects while preserving supported issue data.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # Migrating from Beads
@@ -133,8 +133,9 @@ In Beads, a blocked parent also blocks its subtasks. In Kata, subtasks
 can be ready even when their parent is blocked.
 
 A Kata issue has at most one parent. If A already has a different parent in
-Kata, the importer keeps it and skips the Beads one. Parent links that would
-form a cycle abort the import.
+Kata, the importer keeps it and skips the Beads one. It also skips a parent
+link that would form a cycle, and the import output names the issue and the
+parent it left out.
 
 ## What does not carry over
 
