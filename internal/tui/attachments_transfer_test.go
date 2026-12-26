@@ -661,7 +661,7 @@ func TestAttachmentPromptPathForms(t *testing.T) {
 		for _, dir := range []string{`private\ files`, " private files"} {
 			require.NoError(t, os.Mkdir(dir, 0o600))
 			path := filepath.Join(dir, "notes.txt")
-			if _, err := os.Lstat(path); !errors.Is(err, os.ErrPermission) {
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrPermission) {
 				t.Skip("directory search permissions aren't enforced")
 			}
 			m, rec := upload(t, path)
@@ -690,18 +690,6 @@ func TestAttachmentPromptPathForms(t *testing.T) {
 		m, rec := upload(t, "'notes.txt' ")
 		require.Len(t, rec.all(), 1, m.input.err)
 		assert.Equal(t, "hello", string(rec.all()[0].body))
-	})
-	t.Run("broken literal symlink", func(t *testing.T) {
-		if filepath.Separator == '\\' {
-			t.Skip("creating symlinks may require privileges on Windows")
-		}
-		dir := t.TempDir()
-		t.Chdir(dir)
-		src(t, dir, "notes.txt")
-		require.NoError(t, os.Symlink("missing", "'notes.txt'"))
-		m, rec := upload(t, "'notes.txt'")
-		assert.Empty(t, rec.all())
-		assert.Contains(t, m.input.err, "attachment.add failed")
 	})
 	t.Run("home relative", func(t *testing.T) {
 		home := setHome(t)

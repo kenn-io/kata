@@ -151,7 +151,7 @@ func formatAttachmentSize(n int64) string {
 func trimUploadPath(raw string) string {
 	if filepath.Separator != '\\' || raw == strings.TrimRightFunc(raw, unicode.IsSpace) {
 		if path, err := expandHome(raw); err == nil {
-			if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+			if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
 				return raw
 			}
 		}
@@ -174,7 +174,7 @@ func expandPromptPath(raw string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := os.Lstat(path); err == nil || errors.Is(err, os.ErrPermission) {
+	if _, err := os.Stat(path); err == nil || errors.Is(err, os.ErrPermission) {
 		return path, nil
 	}
 	switch {
