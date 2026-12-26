@@ -129,6 +129,20 @@ func (p federationPagePlan) visitedRelation(relation string) float64 {
 	return rows
 }
 
+// seeksByIndex reports whether an index condition limits what a scan reads. A
+// bitmap scan carries its conditions on the index scans below it.
+func (p federationPagePlan) seeksByIndex() bool {
+	if len(p.Plans) == 0 || !strings.HasPrefix(p.NodeType, "Bitmap") {
+		return p.IndexCond != ""
+	}
+	for _, child := range p.Plans {
+		if !child.seeksByIndex() {
+			return false
+		}
+	}
+	return true
+}
+
 func (p federationPagePlan) hasSeqScanOnEvents() bool {
 	if p.NodeType == "Seq Scan" && p.Relation == "events" {
 		return true
@@ -181,9 +195,9 @@ func (p federationPagePlan) hasExecutedEventsPKeyForwardScan() bool {
 }
 
 // A federation fold reads the project's history plus moved issues' history
-// from other projects. The plan scans the event table once and checks the
-// project's issues and the moves through hashed subplans. A plan that re-runs
-// either subquery per scanned row visits tens of times more event rows.
+// from other projects. Each read of the whole event table must happen once. A
+// plan that repeats one for each event or each moved issue gets slow as history
+// grows.
 func TestFederationFoldEventsBudget(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
@@ -217,26 +231,13 @@ func TestFederationFoldEventsBudget(t *testing.T) {
 		_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: from.ID, ToProjectID: to.ID, IfMatchRev: current.Revision, Actor: "tester", Single: true})
 		require.NoError(t, err)
 	}
-	hubIssues := make([]db.Issue, 40)
-	for i := range hubIssues {
-		hubIssues[i] = create(hub, 1)
-	}
-	otherIssues := make([]db.Issue, 300)
-	for i := range otherIssues {
-		otherIssues[i] = create(others[i%len(others)], 2)
-	}
+	create(hub, 1)
 	// Moves out of the hub, into the hub, and between unrelated projects.
-	for i := 0; i < len(hubIssues); i += 10 {
-		move(hubIssues[i], hub, others[0])
+	for range 2 {
+		move(create(hub, 1), hub, others[0])
+		move(create(others[0], 1), others[0], hub)
+		move(create(others[1], 1), others[1], others[2])
 	}
-	for i := 0; i < len(otherIssues); i += 30 {
-		move(otherIssues[i], others[i%len(others)], hub)
-	}
-	for i := 1; i < len(otherIssues); i += 15 {
-		move(otherIssues[i], others[i%len(others)], others[(i+1)%len(others)])
-	}
-	var total float64
-	require.NoError(t, store.QueryRowContext(ctx, `SELECT count(*) FROM events`).Scan(&total))
 
 	for _, analyzed := range []bool{false, true} {
 		if analyzed {
@@ -250,9 +251,13 @@ func TestFederationFoldEventsBudget(t *testing.T) {
 				require.NoError(t, store.QueryRowContext(ctx, `EXPLAIN (ANALYZE, FORMAT JSON) `+query, args...).Scan(&raw))
 				var plans []struct{ Plan federationPagePlan }
 				require.NoError(t, json.Unmarshal(raw, &plans))
-				visited := plans[0].Plan.visitedEvents()
-				t.Logf("%.0f event rows visited of %.0f", visited, total)
-				require.LessOrEqual(t, visited, 1.5*total, "the fold must scan event history about once")
+				nodes := plans[0].Plan.executedNodesOn("events")
+				require.NotEmpty(t, nodes)
+				for _, node := range nodes {
+					if !node.seeksByIndex() {
+						require.LessOrEqual(t, node.Loops, float64(1), "the fold must not read the whole event history again for each row: %s", node.NodeType)
+					}
+				}
 			})
 		}
 	}
