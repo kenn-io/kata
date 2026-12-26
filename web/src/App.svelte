@@ -1311,11 +1311,15 @@
   // two steps of one move; the renewed session is the same browser user, and
   // every guarded step still checks the revision, so nothing the board did not
   // show can be overwritten.
-  function moveBoardIssue(issue: KataTaskSummary, plan: BoardMovePlan): Promise<boolean> {
+  function moveBoardIssue(
+    issue: KataTaskSummary,
+    plan: BoardMovePlan,
+    run: typeof runTaskMutation = runMutation,
+  ): Promise<boolean> {
     const target = { projectId: issue.project_id, ref: issue.uid }
     const identityPolicy = authority?.snapshot?.capabilities.actor_policy === 'identity'
     const metadata = plan.clearAttention?.metadata ?? {}
-    return runMutation({ draft: plan }, async (context) => {
+    return run({ draft: plan }, async (context) => {
       let revision = issue.revision
       const expected = () => ({ headers: { 'If-Match': `"rev-${revision}"` } })
       const steps: (() => Promise<MutationResult>)[] = []
@@ -2189,6 +2193,7 @@
           onPatchRecurrence={patchRecurrence}
           onDeleteRecurrence={deleteRecurrence}
           onMoveBoardIssue={moveBoardIssue}
+          onMarkHandled={(issue, plan) => moveBoardIssue(issue, plan, runTaskMutation)}
           onCompleteBoardIssue={completeBoardIssue}
           onAskBoardIssue={askBoardIssue}
           onShowMoreBoardDone={showMoreBoardDone}

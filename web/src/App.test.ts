@@ -67,6 +67,16 @@ describe('App', () => {
     server.releaseList()
   })
 
+  it('allows another edit after Mark handled while the list is still reloading', async () => {
+    const server = stubTaskEdits({ fields: { labels: ['bug', 'needs-review'] } })
+    render(App)
+    await fireEvent.click(await screen.findByRole('button', { name: 'Mark handled' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Mark handled' })).toBeNull())
+    await addLabel('urgent')
+    await waitFor(() => expect(server.writes).toHaveLength(2))
+    server.releaseList()
+  })
+
   it.each([
     ['fails', () => new Response('', { status: 500 })],
     ['stalls', () => new Promise<Response>(() => {})],
@@ -7707,6 +7717,8 @@ function stubTaskEdits(
         data.cursor += 1
         task.revision += 1
         if (target.pathname.endsWith('/actions/priority')) Object.assign(task, { priority: 1 })
+        if (target.pathname.endsWith('/labels/needs-review'))
+          task.labels = task.labels.filter((label) => label !== 'needs-review')
         if (target.pathname.endsWith('/labels')) {
           const { label } = await jsonRecord(request.clone())
           task.labels = [...task.labels, String(label) as never]

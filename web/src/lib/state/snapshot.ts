@@ -57,7 +57,7 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
   #abort: AbortController | undefined
   #acceptedKey = ''
   #latestLoad: Promise<boolean> | undefined
-  // Aborted by clear(), so no patch read outlives the data it was for.
+  // Cancel pending patch reads when the list is replaced or cleared.
   #cleared = new AbortController()
   // The last read patched in, for a load that was already in flight then.
   #patched:
@@ -160,6 +160,8 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
         return true
       }
 
+      this.#cleared.abort()
+      this.#cleared = new AbortController()
       this.#acceptedKey = requestedKey
       // A load begun before a newer read was patched in must not undo it.
       const patched = this.#patched

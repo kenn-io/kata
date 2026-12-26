@@ -206,6 +206,7 @@
     onMoveBoardIssue?:
       | ((issue: KataTaskSummary, plan: BoardMovePlan) => Promise<boolean>)
       | undefined
+    onMarkHandled?: Props['onMoveBoardIssue']
     /** Sends a `kata notify` request from a board card. */
     onAskBoardIssue?:
       | ((issue: KataTaskSummary, to: string, message: string) => Promise<boolean>)
@@ -293,6 +294,7 @@
     onPatchRecurrence,
     onDeleteRecurrence,
     onMoveBoardIssue = async () => false,
+    onMarkHandled,
     onCompleteBoardIssue = async () => false,
     onAskBoardIssue = undefined,
     onShowMoreBoardDone = undefined,
@@ -1895,7 +1897,7 @@
         {onPatchMetadata}
         {onAddComment}
         mutationError={captureOpen ? undefined : mutationMessage}
-        onMarkHandled={canMutate ? onMoveBoardIssue : undefined}
+        onMarkHandled={canMutate ? onMarkHandled : undefined}
         {selectedCommentUID}
         {returnComment}
         {onEditIssue}

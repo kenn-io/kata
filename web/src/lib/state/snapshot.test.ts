@@ -77,6 +77,21 @@ describe('SnapshotController', () => {
     expect(controller.state).toMatchObject({ cursor: 4, snapshot: { value: 'other-list' } })
   })
 
+  it('cancels a stalled task read when the list catches up', async () => {
+    const { controller, reads, answer, merge } = patchable()
+    const load = controller.load({ key: 'list' })
+    answer(0, 'list', 1)
+    await load
+    const patch = controller.patch({ key: 'task' }, merge)
+    const reload = controller.load({ key: 'list' }, { full: true })
+    expect(reads[1]?.signal?.aborted).toBe(false)
+    answer(2, 'list', 2)
+    await reload
+    expect(reads[1]?.signal?.aborted).toBe(true)
+    answer(1, 'late', 3)
+    expect(await patch).toBe(false)
+  })
+
   it('drops a patch read that began before the data was cleared', async () => {
     const { controller, answer, merge } = patchable()
     const load = controller.load({ key: 'task' })
@@ -881,8 +896,9 @@ function snapshot(value: string, cursor: number): TestSnapshot {
 function patchable() {
   const reads: Array<ReturnType<typeof deferredSnapshot>> = []
   const controller = new SnapshotController<TestIntent, TestSnapshot>(
-    () => {
+    (_, options) => {
       const deferred = deferredSnapshot()
+      deferred.signal = options.signal
       reads.push(deferred)
       return deferred.promise
     },
