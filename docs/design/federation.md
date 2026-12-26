@@ -479,7 +479,10 @@ gate as other issue mutations.
 
 When a hub purge removes replay history, it records a reset boundary in
 `purge_log` and writes a fresh federation baseline for the remaining project
-state. A spoke whose pull cursor is below that boundary receives
+state. Each `issue.snapshot` in it takes an HLC one step past the issue's newest
+change, so older edits fold under it and newer offline edits fold over it. A
+snapshot stays one unit: it replaces every scalar field and the metadata of
+edits it is newer than. A spoke whose pull cursor is below that boundary receives
 `reset_required` and re-bootstrap from the current federation horizon. A
 push-enabled spoke refuses to reset while it has unaccepted local-origin events
 or an active quarantine. `kata federation status` reports these reset blockers.
