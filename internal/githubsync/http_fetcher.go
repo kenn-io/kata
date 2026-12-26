@@ -25,6 +25,8 @@ const (
 	githubRESTAcceptHeader = "application/vnd.github+json"
 	githubAPIVersionHeader = "2022-11-28"
 	maxGitHubErrorBodySize = 8192
+	// requestTimeout covers the whole response, including a full page of large issues.
+	requestTimeout = 60 * time.Second
 )
 
 // TransportResolver resolves the scoped transport used for one GitHub binding.
@@ -304,6 +306,9 @@ func (f *HTTPFetcher) clientForBinding(ctx context.Context, binding Binding) (*h
 	client := *f.client
 	if client.CheckRedirect == nil {
 		client.CheckRedirect = noFollowGitHubRedirects
+	}
+	if client.Timeout == 0 {
+		client.Timeout = requestTimeout
 	}
 	transport, err := f.resolver.Transport(ctx, binding, client.Transport)
 	if err != nil {

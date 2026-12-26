@@ -240,7 +240,7 @@ func (s *Store) NextIssueSyncDue(ctx context.Context, provider string, staleBefo
 		  JOIN issue_sync_status s ON s.binding_id = b.id
 		  JOIN projects p ON p.id = b.project_id
 		 WHERE b.provider = $1 AND b.enabled = 1 AND p.deleted_at IS NULL
-		   AND (s.sync_started_at IS NULL OR s.sync_started_at < $2)`, provider, storedTime(staleBefore)).Scan(&millis)
+		   AND (s.sync_started_at IS NULL OR (s.sync_started_at < $2 AND COALESCE(s.last_attempt_at, '') < $2))`, provider, storedTime(staleBefore)).Scan(&millis)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("next issue sync deadline: %w", err)
 	}
@@ -269,7 +269,7 @@ func (s *Store) ListDueIssueSyncBindings(
   JOIN issue_sync_status status ON status.binding_id=b.id
   JOIN projects project ON project.id=b.project_id
  WHERE b.provider=$1 AND b.enabled=1 AND project.deleted_at IS NULL
-   AND (status.sync_started_at IS NULL OR status.sync_started_at < $2)
+   AND (status.sync_started_at IS NULL OR (status.sync_started_at < $2 AND COALESCE(status.last_attempt_at, '') < $2))
    AND (status.last_attempt_at IS NULL OR
         status.last_attempt_at::timestamptz + make_interval(secs => b.interval_seconds) <= $3::timestamptz)
  ORDER BY COALESCE(status.last_attempt_at, ''), b.id
@@ -322,7 +322,7 @@ WHERE binding_id=$2
     JOIN projects project ON project.id=candidate.project_id
     WHERE candidate.id=issue_sync_status.binding_id AND candidate.provider=$3
       AND candidate.enabled=1 AND project.deleted_at IS NULL)
-  AND (sync_started_at IS NULL OR sync_started_at < $4)`,
+  AND (sync_started_at IS NULL OR (sync_started_at < $4 AND COALESCE(last_attempt_at, '') < $4))`,
 			storedTime(now), binding.ID, provider, storedTime(staleBefore))
 		if err != nil {
 			return mapSQLError(err, nil)
@@ -335,6 +335,26 @@ WHERE binding_id=$2
 		return nil
 	})
 	return binding, claimed, err
+}
+
+// RenewIssueSyncClaim extends a claim whose run made progress. The start time
+// stays the claim's identity, so renewal keeps every guard of the run valid.
+func (s *Store) RenewIssueSyncClaim(ctx context.Context, bindingID int64, startedAt, now time.Time) error {
+	return s.withSerializableTx(ctx, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `UPDATE issue_sync_status SET last_attempt_at=$1
+WHERE binding_id=$2 AND sync_started_at=$3`, storedTime(now), bindingID, storedTime(startedAt))
+		if err != nil {
+			return mapSQLError(err, nil)
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected == 0 {
+			return db.ErrIssueSyncAlreadyRunning
+		}
+		return nil
+	})
 }
 
 // RecordIssueSyncSuccess completes the exact claimed run and advances cursor.
@@ -352,7 +372,7 @@ func (s *Store) RecordIssueSyncSuccess(
 			return db.ErrIssueSyncBindingChanged
 		}
 		result, err := tx.ExecContext(ctx, `UPDATE issue_sync_status SET
- sync_started_at=CASE WHEN $8 THEN sync_started_at ELSE NULL END,
+ sync_started_at=CASE WHEN $8 THEN sync_started_at ELSE NULL END, last_attempt_at=sync_started_at,
  last_success_at=CASE WHEN $9 = '' THEN $1 ELSE last_success_at END,
  last_error_at=CASE WHEN $9 = '' THEN NULL ELSE $1 END, last_error=NULLIF($9, ''),
  last_created=CASE WHEN $9 = '' THEN $2 ELSE last_created END, last_updated=CASE WHEN $9 = '' THEN $3 ELSE last_updated END, last_unchanged=CASE WHEN $9 = '' THEN $4 ELSE last_unchanged END, last_comments=CASE WHEN $9 = '' THEN $5 ELSE last_comments END
@@ -394,7 +414,7 @@ func (s *Store) RecordIssueSyncError(
 			return err
 		}
 		result, err := tx.ExecContext(ctx, `UPDATE issue_sync_status SET
- sync_started_at=CASE WHEN $5 THEN sync_started_at ELSE NULL END, last_error_at=$1, last_error=$2
+ sync_started_at=CASE WHEN $5 THEN sync_started_at ELSE NULL END, last_attempt_at=sync_started_at, last_error_at=$1, last_error=$2
 WHERE binding_id=$3 AND sync_started_at=$4`,
 			storedTime(params.At), params.Error, params.BindingID, storedTime(params.StartedAt), params.RetainClaim)
 		if err != nil {

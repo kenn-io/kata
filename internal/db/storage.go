@@ -435,6 +435,7 @@ type Storage interface {
 	NextIssueSyncDue(ctx context.Context, provider string, staleBefore time.Time) (time.Time, error)
 	ListDueIssueSyncBindings(ctx context.Context, provider string, now, staleBefore time.Time, limit int) ([]IssueSyncBinding, error)
 	ClaimIssueSyncBinding(ctx context.Context, bindingID int64, provider string, now, staleBefore time.Time) (IssueSyncBinding, bool, error)
+	RenewIssueSyncClaim(ctx context.Context, bindingID int64, startedAt, now time.Time) error
 	RecordIssueSyncSuccess(ctx context.Context, p IssueSyncSuccessParams) (IssueSyncStatus, error)
 	RecordIssueSyncError(ctx context.Context, p IssueSyncErrorParams) (IssueSyncStatus, error)
 	RefreshIssueSyncBinding(ctx context.Context, p IssueSyncBindingUpdateParams) (IssueSyncBinding, error)

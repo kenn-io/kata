@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"go.kenn.io/kata/internal/activity"
@@ -23,6 +24,9 @@ const (
 const (
 	runnerDueLimit       = 100
 	runnerCleanupTimeout = 10 * time.Second
+	// unrecordedRunRetry paces attempts to end a finished run after the
+	// database was unavailable.
+	unrecordedRunRetry = 30 * time.Second
 )
 
 // Runner runs durable issue sync bindings through the import pipeline.
@@ -96,6 +100,9 @@ func NewRunner(config RunnerConfig) *Runner {
 	if config.InitialBatchSize <= 0 {
 		config.InitialBatchSize = DefaultInitialBatchSize
 	}
+	if config.Progress == nil {
+		config.Progress = NewProgressTracker()
+	}
 	if config.Adapter != nil {
 		config.Logger = config.Logger.With("provider", config.Adapter.Provider())
 	}
@@ -115,6 +122,7 @@ func (r *Runner) runOnce(
 	if err := r.validate(); err != nil {
 		return RunResult{}, err
 	}
+	r.recordFinishedRuns(ctx)
 	syncStartedAt := r.now().Truncate(time.Millisecond)
 	binding, claimed, err := r.config.Store.ClaimIssueSyncBinding(ctx, bindingID, r.config.Adapter.Provider(), syncStartedAt, syncStartedAt.Add(-r.staleLockTTL()))
 	if err != nil {
@@ -181,6 +189,9 @@ func (r *Runner) Run(ctx context.Context) error {
 			return nil
 		}
 		delay := r.config.Interval
+		if len(r.config.Progress.unrecordedRuns()) > 0 {
+			delay = min(delay, unrecordedRunRetry)
+		}
 		next, scheduleErr := r.nextDue(ctx)
 		if scheduleErr != nil {
 			r.config.Logger.Warn("issue sync scheduling failed", "error", scheduleErr)
@@ -226,6 +237,7 @@ func (r *Runner) runDue(ctx context.Context) (<-chan struct{}, bool, error) {
 		if scan != nil {
 			defer scan.Release()
 		}
+		r.recordFinishedRuns(ctx)
 		return r.config.Store.ListDueIssueSyncBindings(
 			ctx, r.config.Adapter.Provider(), now, now.Add(-r.staleLockTTL()), runnerDueLimit,
 		)
@@ -275,6 +287,13 @@ func (r *Runner) runClaimed(ctx context.Context, binding db.IssueSyncBinding, sy
 	statusUpdated := 0
 	defer func() { result.StatusUpdated = statusUpdated }()
 	binding, separateStatus, statusErr := r.runStatuses(ctx, binding, syncStartedAt, eventFork, &statusUpdated)
+	// After an uncertain provider write the claim must expire on its original
+	// schedule, so that recovery reads the provider only once the write settled.
+	if !ambiguousStatusError(statusErr) {
+		var stop context.CancelFunc
+		ctx, stop = r.renewClaimOnProgress(ctx, binding.ID, syncStartedAt)
+		defer stop()
+	}
 	prepared, err := r.config.Adapter.Prepare(ctx, binding, syncStartedAt)
 	if err != nil {
 		// A provider may have refreshed mutable metadata before a later read failed.
@@ -433,17 +452,73 @@ func (r *Runner) emitEvents(
 func (r *Runner) recordError(ctx context.Context, binding db.IssueSyncBinding, startedAt time.Time, cause error, importResult db.ImportBatchResult) (RunResult, error) {
 	cleanupCtx, cleanupCancel := r.cleanupContext(ctx)
 	defer cleanupCancel()
-	status, recordErr := r.config.Store.RecordIssueSyncError(cleanupCtx, db.IssueSyncErrorParams{
+	params := db.IssueSyncErrorParams{
 		RetainClaim: ambiguousStatusError(cause),
 		BindingID:   binding.ID,
 		StartedAt:   startedAt,
 		At:          r.now(),
 		Error:       storedErrorText(cause),
-	})
+	}
+	status, recordErr := r.config.Store.RecordIssueSyncError(cleanupCtx, params)
 	if recordErr != nil {
+		if !runAlreadyEnded(recordErr) {
+			r.config.Progress.keepUnrecorded(params)
+		}
 		return RunResult{Binding: binding, Import: importResult}, recordErr
 	}
 	return RunResult{Binding: binding, Status: status, Import: importResult}, cause
+}
+
+// runAlreadyEnded reports that the run no longer holds a claim to end.
+func runAlreadyEnded(err error) bool {
+	return errors.Is(err, db.ErrIssueSyncAlreadyRunning) || errors.Is(err, db.ErrNotFound)
+}
+
+// recordFinishedRuns ends runs whose own attempt failed, for example because
+// the database was away. Otherwise their claims block the project until they
+// go stale. A run that still cannot be ended stays for the next attempt.
+func (r *Runner) recordFinishedRuns(ctx context.Context) {
+	runs := r.config.Progress.unrecordedRuns()
+	if len(runs) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, runnerCleanupTimeout)
+	defer cancel()
+	for _, run := range runs {
+		if _, err := r.config.Store.RecordIssueSyncError(ctx, run); err != nil && !runAlreadyEnded(err) {
+			r.config.Logger.Warn("issue sync run end not recorded", "binding_id", run.BindingID, "error", err)
+			continue
+		}
+		r.config.Progress.forgetUnrecorded(run)
+	}
+}
+
+// renewClaimOnProgress keeps the claim fresh while the run reports progress. A
+// hung run reports none, so its claim still goes stale. The returned context is
+// canceled once another run has taken the claim.
+func (r *Runner) renewClaimOnProgress(parent context.Context, bindingID int64, startedAt time.Time) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(parent)
+	var mu sync.Mutex
+	last := startedAt
+	return WithProgressReporter(ctx, func(phase string, completed, total int) {
+		ReportProgress(parent, phase, completed, total)
+		mu.Lock()
+		defer mu.Unlock()
+		now := r.now()
+		if now.Sub(last) < r.staleLockTTL()/10 {
+			return
+		}
+		last = now
+		renewCtx, renewCancel := context.WithTimeout(ctx, runnerCleanupTimeout)
+		defer renewCancel()
+		err := r.config.Store.RenewIssueSyncClaim(renewCtx, bindingID, startedAt, now)
+		if errors.Is(err, db.ErrIssueSyncAlreadyRunning) {
+			r.config.Logger.Warn("issue sync claim lost to another run", "binding_id", bindingID)
+			cancel()
+		} else if err != nil {
+			r.config.Logger.Warn("issue sync claim not renewed", "binding_id", bindingID, "error", err)
+		}
+	}), cancel
 }
 
 const maxStoredErrorLines = 3

@@ -528,9 +528,16 @@ treats parent data as unsupported instead of deleting existing source-managed
 parent links.
 
 If `kata sync github once` returns `already running`, another sync holds the
-claim on the binding. Wait for it to finish, or check `sync_started_at` in
-`kata sync github status --json` and inspect the daemon logs if it stays running
-past the stale-lock timeout.
+claim on the binding. Wait for it to finish. A long import keeps its claim for
+as long as it makes progress, which status shows as `last_attempt_at`. If a
+daemon stops in the middle of a run, or a two-way status change ends with an
+unknown result, the claim expires after 30 minutes and the next sync continues.
+If the database is unavailable when a run ends, the daemon ends that run once
+the database is back.
+
+A GitHub request that gets no complete answer within 60 seconds fails. Kata
+tries it up to three times, then ends that run with an error and goes on to the
+next project.
 
 If `kata sync github enable` cannot infer a repository, pass `--repo owner/repo`.
 If it reports ambiguity, pass both `--host` and `--repo`.

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
@@ -871,4 +872,28 @@ func TestLongNonEnglishGitHubErrorStaysReadable(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.True(t, utf8.ValidString(statusErr.Error()))
+}
+
+type silentTransport struct{ requests int }
+
+func (s *silentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	s.requests++
+	<-req.Context().Done()
+	return nil, req.Context().Err()
+}
+
+// Projects sync one after another, so a request that never gets an answer must
+// end or it stops every other GitHub project.
+func TestHTTPFetcherEndsRequestsWithoutAnswer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		transport := &silentTransport{}
+		fetcher := NewHTTPFetcher(HTTPFetcherConfig{
+			Client: &http.Client{Transport: transport}, CredentialResolver: newStaticHTTPFetcherTestResolver("example-token"),
+		})
+
+		_, err := fetcher.Issues(t.Context(), Binding{Host: "github.com", Owner: "example-org", Repo: "example-repo"}, nil)
+
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.Equal(t, gitHubMaxRetryAttempts, transport.requests)
+	})
 }

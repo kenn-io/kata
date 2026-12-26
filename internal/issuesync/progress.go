@@ -3,8 +3,12 @@ package issuesync
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"sync"
 	"time"
+
+	"go.kenn.io/kata/internal/db"
 )
 
 // Progress is a live, phase-local count for one daemon-owned sync claim.
@@ -17,16 +21,20 @@ type Progress struct {
 	UpdatedAt time.Time
 }
 
-// ProgressTracker holds only active runs. It never persists progress.
+// ProgressTracker holds active runs and finished runs whose end the database
+// has not recorded yet. It never persists progress.
 type ProgressTracker struct {
-	mu     sync.RWMutex
-	active map[int64]Progress
+	mu         sync.RWMutex
+	active     map[int64]Progress
+	unrecorded map[int64]db.IssueSyncErrorParams
 	// OnResult receives each acquired pass result; set before runners start.
 	OnResult func(string, int64, error)
 }
 
 // NewProgressTracker creates a daemon-owned registry shared by its runners.
-func NewProgressTracker() *ProgressTracker { return &ProgressTracker{active: make(map[int64]Progress)} }
+func NewProgressTracker() *ProgressTracker {
+	return &ProgressTracker{active: make(map[int64]Progress), unrecorded: make(map[int64]db.IssueSyncErrorParams)}
+}
 
 // Begin starts a claim without replacing a newer run that has already started.
 func (t *ProgressTracker) Begin(id int64, at time.Time) {
@@ -73,6 +81,30 @@ func (t *ProgressTracker) Finish(id int64, at time.Time) {
 	defer t.mu.Unlock()
 	if old, ok := t.active[id]; ok && old.StartedAt.Equal(at) {
 		delete(t.active, id)
+	}
+}
+
+// keepUnrecorded remembers a finished run whose end could not be saved, so
+// that any runner sharing this tracker can save it later.
+func (t *ProgressTracker) keepUnrecorded(p db.IssueSyncErrorParams) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if old, ok := t.unrecorded[p.BindingID]; !ok || p.StartedAt.After(old.StartedAt) {
+		t.unrecorded[p.BindingID] = p
+	}
+}
+
+func (t *ProgressTracker) unrecordedRuns() []db.IssueSyncErrorParams {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return slices.Collect(maps.Values(t.unrecorded))
+}
+
+func (t *ProgressTracker) forgetUnrecorded(p db.IssueSyncErrorParams) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if old, ok := t.unrecorded[p.BindingID]; ok && old.StartedAt.Equal(p.StartedAt) {
+		delete(t.unrecorded, p.BindingID)
 	}
 }
 
