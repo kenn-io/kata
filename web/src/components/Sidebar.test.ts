@@ -215,6 +215,21 @@ describe('Sidebar', () => {
     expect(onOpenSettings).toHaveBeenCalledOnce()
   })
 
+  it('shows the Cron entry only when the app can open it, active on the Cron page', async () => {
+    const view = renderSidebar()
+    expect(screen.queryByRole('button', { name: 'Cron' })).toBeNull()
+    view.unmount()
+
+    const onOpenCron = vi.fn()
+    renderSidebar({ currentView: { name: 'all', groups: [] }, cronActive: true, onOpenCron })
+    const nav = screen.getByRole('navigation', { name: 'System views' })
+    const cron = within(nav).getByRole('button', { name: 'Cron' })
+    expect(cron.classList).toContain('active')
+    expect(screen.getByRole('button', { name: 'All open' }).classList).not.toContain('active')
+    await fireEvent.click(cron)
+    expect(onOpenCron).toHaveBeenCalledOnce()
+  })
+
   it('keeps area collapse state while mounted and resets it after remount', async () => {
     const view = renderSidebar()
     const personal = screen.getByRole('button', { name: /^Personal\s+1$/ })
