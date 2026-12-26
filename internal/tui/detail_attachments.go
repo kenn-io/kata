@@ -146,7 +146,15 @@ func formatAttachmentSize(n int64) string {
 	return fmt.Sprintf("%.1f %s", value, suffix)
 }
 
+// Off Windows, spaces at either end are kept when they are part of an existing filename.
 func trimUploadPath(raw string) string {
+	if filepath.Separator != '\\' {
+		if path, err := expandHome(raw); err == nil {
+			if _, err := os.Lstat(path); err == nil {
+				return raw
+			}
+		}
+	}
 	raw = strings.TrimLeftFunc(raw, unicode.IsSpace)
 	path := strings.TrimRightFunc(raw, unicode.IsSpace)
 	if filepath.Separator != '\\' && len(path) < len(raw) {
