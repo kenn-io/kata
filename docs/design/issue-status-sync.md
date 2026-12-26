@@ -426,9 +426,10 @@ writes that return 503. [Notion retry guidance](https://developers.notion.com/re
 
 Ordinary per-object errors, including server errors, advance the scan cursor and
 retry next lap. A rate limit ends the pass and leaves its object for the next
-run. Consecutive server errors that ask for more than 30 seconds of waiting also
-end the pass, so an outage does not hold back other projects. Store no
-per-object retry schedule or error history. Existing binding status records
+run. Three server errors in a row, or one that asks for a wait of more than 10
+seconds, also end the pass, so an outage does not hold back other projects. The
+next run continues after the failed objects. Store no per-object retry schedule
+or error history. Existing binding status records
 retain the latest sanitized run error. A blocked status attempt still advances
 the successfully imported content cursor and releases its claim, without
 recording overall success. Successful content imports must not hide

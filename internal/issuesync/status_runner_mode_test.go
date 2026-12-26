@@ -168,28 +168,30 @@ func TestStatusRunnerSummarizesManyBlockedItems(t *testing.T) {
 func TestStatusRunnerServerErrorsDoNotBlockOtherItems(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
+		closed     int
 		broken     func(item int) bool
 		retryAfter time.Duration
 		wantTried  int
 	}{
-		{name: "one broken task", broken: func(item int) bool { return item == 0 }, retryAfter: 8 * time.Second, wantTried: 6},
-		{name: "separate broken tasks", broken: func(item int) bool { return item%2 == 0 }, retryAfter: 20 * time.Second, wantTried: 6},
-		{name: "provider down", broken: func(int) bool { return true }, retryAfter: 8 * time.Second, wantTried: 4},
-		{name: "long delay requested", broken: func(int) bool { return true }, retryAfter: time.Minute, wantTried: 1},
+		{name: "one broken task", closed: 5, broken: func(item int) bool { return item == 0 }, retryAfter: 8 * time.Second, wantTried: 6},
+		{name: "separate broken tasks", closed: 5, broken: func(item int) bool { return item%2 == 0 }, retryAfter: 8 * time.Second, wantTried: 6},
+		{name: "provider down", closed: 6, broken: func(int) bool { return true }, retryAfter: time.Second, wantTried: 3},
+		{name: "long delay requested", closed: 5, broken: func(int) bool { return true }, retryAfter: time.Minute, wantTried: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, b, ms, at := statusFixture(t, 6)
 			items := map[int64]int{}
 			for i, m := range ms {
 				items[m.Mapping.ID] = i
-				if i < 5 {
+				if i < tc.closed {
 					_, _, _, err := s.CloseIssue(t.Context(), *m.Mapping.IssueID, "done", "worker", "Completed task", nil)
 					require.NoError(t, err)
 				}
 			}
-			tried := 0
+			tried, attempts := 0, map[int]int{}
 			attempt := func(m db.IssueStatusMapping) (StatusObservation, error) {
 				tried++
+				attempts[items[m.Mapping.ID]]++
 				if tc.broken(items[m.Mapping.ID]) {
 					return StatusObservation{}, &StatusError{Message: "HTTP 500", HTTPStatus: 500, RetryAfter: tc.retryAfter}
 				}
@@ -202,13 +204,14 @@ func TestStatusRunnerServerErrorsDoNotBlockOtherItems(t *testing.T) {
 				return attempt(m)
 			}}
 
-			_, err := NewRunner(RunnerConfig{Store: s, Adapter: statusAdapter(b, run), Clock: func() time.Time { return at }}).RunOnce(t.Context(), b.ID)
+			runner := NewRunner(RunnerConfig{Store: s, Adapter: statusAdapter(b, run), Clock: func() time.Time { return at }})
+			_, err := runner.RunOnce(t.Context(), b.ID)
 
 			first, issueErr := s.IssueByID(t.Context(), *ms[0].Mapping.IssueID)
 			require.NoError(t, issueErr)
 			require.ErrorContains(t, err, "status change for "+first.ShortID+" not sent: HTTP 500")
 			require.Equal(t, tc.wantTried, tried)
-			for i, m := range ms[:min(tc.wantTried, 5)] {
+			for i, m := range ms[:min(tc.wantTried, tc.closed)] {
 				require.Equal(t, tc.broken(i), privateMapping(t, s, m).PendingEventUID != nil)
 			}
 			last, issueErr := s.IssueByID(t.Context(), *ms[5].Mapping.IssueID)
@@ -217,11 +220,13 @@ func TestStatusRunnerServerErrorsDoNotBlockOtherItems(t *testing.T) {
 				require.Equal(t, "closed", last.Status, "changes from the provider still arrive")
 			}
 			if tc.name == "provider down" {
-				b, err := s.IssueSyncBindingByID(t.Context(), b.ID)
-				require.NoError(t, err)
-				scan, err := db.DecodeIssueStatusScan(b.Config)
-				require.NoError(t, err)
-				require.Equal(t, ms[3].Mapping.ID, scan.Pending.After, "the next run continues after the failed tasks")
+				// The second run tries the other tasks and ends its lap. The third starts over.
+				for run := 2; run <= 3; run++ {
+					_, err := runner.RunOnce(t.Context(), b.ID)
+					require.ErrorContains(t, err, "HTTP 500", "run %d", run)
+					require.Equal(t, 3*run, tried)
+				}
+				require.Equal(t, map[int]int{0: 2, 1: 2, 2: 2, 3: 1, 4: 1, 5: 1}, attempts)
 			}
 		})
 	}

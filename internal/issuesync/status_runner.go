@@ -32,10 +32,14 @@ type StatusPrefetchRun interface {
 const statusPageSize = 100
 const statusRunTimeout = 25 * time.Minute
 
-// maxServerErrorWait bounds the delays that consecutive server errors may add
-// to one status pass. One broken item must not hold back the others, but a
-// provider that is down must not hold back the other projects.
-const maxServerErrorWait = 30 * time.Second
+// One broken item must not hold back the others, but a provider that is down
+// must not hold back the other projects. The count detects an outage. A delay
+// longer than the clients' own retry delays comes from the server, and clients
+// wait it out before each attempt, so one such failure ends the pass.
+const (
+	maxConsecutiveServerErrors = 3
+	maxServerErrorDelay        = 10 * time.Second
+)
 
 var errStatusIntentChanged = errors.New("issue status intent changed before dispatch")
 
@@ -135,8 +139,8 @@ type statusPass struct {
 	startedAt time.Time
 	eventFork activity.Admission
 	updated   *int
-	// serverErrorWait sums the delays of server errors since the last other result.
-	serverErrorWait time.Duration
+	// serverErrors counts server errors since the last other result.
+	serverErrors int
 }
 
 func (p *statusPass) execute() error {
@@ -214,7 +218,7 @@ func (p *statusPass) lap(pending bool, attempted map[int64]bool, failures *[]err
 			prefetch.PrefetchStatuses(p.statusCtx, eligible)
 		}
 	}
-	for _, m := range page.Mappings {
+	for i, m := range page.Mappings {
 		if err := p.statusCtx.Err(); err != nil {
 			return true, err
 		}
@@ -233,22 +237,29 @@ func (p *statusPass) lap(pending bool, attempted map[int64]bool, failures *[]err
 		// A rate limit fails every later request fast. Leave this mapping for
 		// the next run rather than consuming the rest of the lap as failures.
 		rateLimited := IsRateLimit(itemErr)
+		unavailable := false
 		if failure, ok := errors.AsType[*StatusError](itemErr); ok && failure.HTTPStatus >= 500 {
-			p.serverErrorWait += failure.RetryAfter
+			p.serverErrors++
+			unavailable = p.serverErrors >= maxConsecutiveServerErrors || failure.RetryAfter > maxServerErrorDelay
 		} else {
-			p.serverErrorWait = 0
+			p.serverErrors = 0
 		}
+		next := cursor
 		if rateLimited {
-			cursor.After = previousAfter
+			next.After = previousAfter
+		} else if i == len(page.Mappings)-1 && lapFinished(page, cursor) {
+			// The pass may stop here. A saved cursor at the end of its lap would
+			// give the next run an empty page, which looks like success.
+			next = db.IssueStatusScanCursor{}
 		}
-		if err := p.checkpoint(pending, cursor); err != nil {
+		if err := p.checkpoint(pending, next); err != nil {
 			return true, err
 		}
-		if rateLimited || p.serverErrorWait > maxServerErrorWait || itemErr != nil && (ambiguousStatusError(itemErr) || p.stopsPass(itemErr)) {
+		if rateLimited || unavailable || itemErr != nil && (ambiguousStatusError(itemErr) || p.stopsPass(itemErr)) {
 			return true, nil
 		}
 	}
-	if len(page.Mappings) < statusPageSize || cursor.After >= cursor.Through {
+	if lapFinished(page, cursor) {
 		cursor = db.IssueStatusScanCursor{}
 	}
 	p.setCursor(pending, cursor)
@@ -258,6 +269,11 @@ func (p *statusPass) lap(pending bool, attempted map[int64]bool, failures *[]err
 	}
 	p.binding = refreshed
 	return false, nil
+}
+
+// lapFinished reports whether no mapping is left once the page is visited.
+func lapFinished(page db.IssueStatusPage, cursor db.IssueStatusScanCursor) bool {
+	return len(page.Mappings) < statusPageSize || cursor.After >= cursor.Through
 }
 
 func (p *statusPass) setCursor(pending bool, cursor db.IssueStatusScanCursor) {
