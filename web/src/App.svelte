@@ -2,6 +2,7 @@
   import { Button, cleanupTheme, initTheme, setThemeMode, Spinner } from '@kenn-io/kit-ui'
   import { startBrowserTelemetry } from '@kenn-io/kit-ui/utils/browser-telemetry'
   import { onMount } from 'svelte'
+  import { SvelteMap } from 'svelte/reactivity'
 
   import { commentRetryIdentity } from './lib/kata/commentRetry'
   import { TaskDrafts } from './lib/kata/taskDrafts'
@@ -847,7 +848,7 @@
       return
     const { detail, data } = mutationState
     const candidates = data?.candidates as MatchingTask[]
-    mutationState = { kind: 'idle' }
+    takeMutationState()
     return { detail, candidates }
   }
 
@@ -1007,7 +1008,7 @@
   // A missing Docbank is a known failure that Attachments names, so it doesn't
   // leave the banner calling the write uncertain.
   function attachmentError(failure: string | undefined): string {
-    if (failure) mutationState = { kind: 'idle' }
+    if (failure) takeMutationState()
     return failure ?? mutationMessage(mutationState) ?? 'attachment_upload_failed'
   }
 
@@ -1496,11 +1497,10 @@
     controller: MutationController = mutations,
   ): Promise<boolean> {
     mutationPending = true
-    const startedOn = visit
+    const startedOn = mutationLocation
     try {
       const result = await controller.execute(options, mutate)
-      mutationVisit = startedOn
-      mutationState = { ...controller.state }
+      recordMutation(startedOn, controller.state)
       if (options.actionKind && mutationMessage(controller.state))
         reportOutcome('error_shown', options.actionKind)
       return result !== false
@@ -1523,21 +1523,34 @@
     return runMutation(options, mutate, controller)
   }
 
-  const mutationLocation = $derived(
-    route.kind === 'route-error'
-      ? route.path
-      : JSON.stringify([
-          activeDaemonID,
-          route.view,
-          route.section,
-          route.projectUID,
-          route.issueUID,
-          route.board,
-        ]),
+  const mutationMessages = new SvelteMap<string, string>()
+  let lastMutationLocation: string
+  const mutationLocation = $derived.by(() => {
+    const shown = acceptedRoute ?? route
+    if (shown.kind === 'route-error') return shown.path
+    const account = authority?.snapshot?.capabilities.account
+    const target = shown.issueUID ?? [shown.view, shown.section, shown.projectUID, shown.board]
+    return JSON.stringify([activeDaemonID, account, target])
+  })
+
+  function recordMutation(location: string, state: MutationState) {
+    lastMutationLocation = location
+    mutationState = { ...state }
+    const message = mutationMessage(state)
+    if (message) mutationMessages.set(location, message)
+    else mutationMessages.delete(location)
+  }
+
+  // Keep late results until their task is shown. A pending route still shows the old task.
+  const shownLocation = $derived(
+    mode === 'ready' && acceptedRoute === route ? mutationLocation : undefined,
   )
-  // Returning to the same task starts a new visit, even if a write is still pending.
-  const visit = $derived({ location: mutationLocation })
-  let mutationVisit = $state.raw<typeof visit>()
+  $effect(() => {
+    const location = shownLocation
+    return () => {
+      if (location) mutationMessages.delete(location)
+    }
+  })
 
   function selectedIssue(): NonNullable<UISnapshot['selected']>['issue'] | undefined {
     return authority?.snapshot?.selected?.issue
@@ -1593,6 +1606,7 @@
 
   function takeMutationState(): MutationState {
     const state = mutationState
+    mutationMessages.delete(lastMutationLocation)
     mutationState = { kind: 'idle' }
     return state
   }
@@ -2144,8 +2158,8 @@
           canMutate={authority.canMutate}
           {mutationPending}
           listBehind={authority.listBehind}
-          mutationMessage={mutationVisit === visit ? mutationMessage(mutationState) : undefined}
-          onDismissMutationMessage={() => (mutationVisit = undefined)}
+          mutationMessage={shownLocation && mutationMessages.get(shownLocation)}
+          onDismissMutationMessage={() => mutationMessages.delete(mutationLocation)}
           draftResetGeneration={authority.cursor}
           {draftFenceGeneration}
           {preferences}

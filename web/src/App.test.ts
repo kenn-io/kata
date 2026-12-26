@@ -113,6 +113,37 @@ describe('App', () => {
     await waitFor(() => expect(add.disabled).toBe(false))
   })
 
+  it.each([400, 503])('shows a late write failure (%i) once on the edited task', async (status) => {
+    const reply = Promise.withResolvers<Response>()
+    const server = stubTaskEdits({ write: () => reply.promise })
+    render(App)
+    await setPriority('P2', 'P1')
+    await waitFor(() => expect(server.writes).toHaveLength(1))
+    async function open(title: string) {
+      await fireEvent.click(screen.getByRole('button', { name: new RegExp(title) }))
+      await screen.findByRole('heading', { name: title })
+    }
+    await open('Second issue')
+    reply.resolve(
+      Response.json({ error: { code: 'validation', message: 'Priority refused' } }, { status }),
+    )
+    const add = await screen.findByRole<HTMLButtonElement>('button', { name: 'Add label' })
+    await waitFor(() => expect(add.disabled).toBe(false))
+    expect(document.querySelector('.mutation-message')).toBeNull()
+
+    await open('Example issue')
+    const message = status === 400 ? /Priority refused/ : /write result is uncertain/
+    await screen.findByText(message)
+    if (status === 400) {
+      await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+      expect(screen.queryByText(message)).toBeNull()
+    }
+    await open('Second issue')
+    expect(screen.queryByText(message)).toBeNull()
+    await open('Example issue')
+    expect(screen.queryByText(message)).toBeNull()
+  })
+
   it('keeps board cards still until a list that holds the edit arrives', async () => {
     const server = stubTaskEdits({
       path: '/kata?scope=01J00000000000000000000002&layout=board&issue=01J00000000000000000000001',
@@ -7807,7 +7838,7 @@ async function pickScheduledDay(day: RegExp) {
 function stubTaskEdits(
   hooks: {
     taskRead?: () => Response | Promise<Response> | undefined
-    write?: () => Promise<void>
+    write?: () => Promise<void | Response>
     path?: string
     fields?: Record<string, unknown>
   } = {},
@@ -7850,6 +7881,8 @@ function stubTaskEdits(
         return Response.json({ issues: [], labels: [], owners: [], projects: [] })
       if (request.method !== 'GET') {
         writes.push(request)
+        const failure = await hooks.write?.()
+        if (failure) return failure
         data.cursor += 1
         task.revision += 1
         if (target.pathname.endsWith('/actions/priority')) Object.assign(task, { priority: 1 })
@@ -7864,7 +7897,6 @@ function stubTaskEdits(
           Object.assign(task.metadata, patch)
           Object.assign(task, { scheduled_on_date: (task.metadata as never)['scheduled_on'] })
         }
-        await hooks.write?.()
         saved = true
         return Response.json({ changed: true, issue: task })
       }
