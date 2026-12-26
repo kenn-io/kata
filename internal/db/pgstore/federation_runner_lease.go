@@ -14,7 +14,10 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-const federationRunnerLeasePollInterval = 100 * time.Millisecond
+// A standby takes over within this long after the leader's session ends. Every
+// standby polls for as long as the leader runs, so a short interval costs
+// queries on an idle database.
+const federationRunnerLeasePollInterval = time.Second
 
 type federationRunnerLeaseState struct {
 	// A lease connection is a single PostgreSQL session. Serialize every query
