@@ -61,9 +61,7 @@ func TestRemoteClient_DaemonOnTCPClientViaKATA_SERVER(t *testing.T) {
 	t.Cleanup(func() { stopDaemon(daemon) })
 
 	// Wait for /api/v1/ping to answer on the bound address.
-	deadline := time.Now().Add(5 * time.Second)
-	addr := waitForDaemonTCPAddress(t, serverHome, daemon.Process.Pid, deadline)
-	waitForPing(t, "http://"+addr, time.Until(deadline))
+	addr := waitForDaemonTCPAddress(t, serverHome, daemon.Process.Pid, daemonStderr, 5*time.Second)
 
 	// Client-side state: separate KATA_HOME, separate workspace.
 	clientHome := t.TempDir()
@@ -142,9 +140,7 @@ func TestRemoteInit_PathFreeWireShape(t *testing.T) {
 		}
 	})
 	t.Cleanup(func() { stopDaemon(daemon) })
-	deadline := time.Now().Add(5 * time.Second)
-	addr := waitForDaemonTCPAddress(t, serverHome, daemon.Process.Pid, deadline)
-	waitForPing(t, "http://"+addr, time.Until(deadline))
+	addr := waitForDaemonTCPAddress(t, serverHome, daemon.Process.Pid, daemonStderr, 5*time.Second)
 
 	// Recording reverse-proxy: forwards every request to the daemon
 	// while capturing POST /api/v1/projects bodies for inspection.
@@ -227,9 +223,7 @@ func TestRemoteResolve_PathFreeWireShape(t *testing.T) {
 		}
 	})
 	t.Cleanup(func() { stopDaemon(daemon) })
-	deadline := time.Now().Add(5 * time.Second)
-	addr := waitForDaemonTCPAddress(t, serverHome, daemon.Process.Pid, deadline)
-	waitForPing(t, "http://"+addr, time.Until(deadline))
+	addr := waitForDaemonTCPAddress(t, serverHome, daemon.Process.Pid, daemonStderr, 5*time.Second)
 
 	target, err := url.Parse("http://" + addr)
 	require.NoError(t, err)
@@ -283,24 +277,34 @@ func TestRemoteResolve_PathFreeWireShape(t *testing.T) {
 		"remote resolve must not leak the client filesystem path to the daemon (issue #35)")
 }
 
-// waitForDaemonTCPAddress reads the address published after the daemon binds.
-// Letting the daemon choose its port avoids releasing a reserved port before exec.
-func waitForDaemonTCPAddress(t *testing.T, home string, pid int, deadline time.Time) string {
+// waitForDaemonTCPAddress waits until the daemon with this PID publishes the TCP
+// address it bound and answers a ping there, and returns that address. Starting
+// the daemon on port 0 avoids releasing a reserved port before it binds.
+func waitForDaemonTCPAddress(t *testing.T, home string, pid int, stderr *safeBuffer, timeout time.Duration) string {
 	t.Helper()
+	deadline := time.Now().Add(timeout)
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
+	defer cancel()
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
 	store := kitdaemon.RuntimeStore{Dir: filepath.Join(home, "runtime", config.DBHash(filepath.Join(home, "kata.db")))}
-	for time.Now().Before(deadline) {
+	for {
 		records, err := store.List()
-		require.NoError(t, err)
-		for _, record := range records {
-			endpoint := record.Endpoint()
-			if record.PID == pid && endpoint.Network == kitdaemon.NetworkTCP {
-				return endpoint.Address
+		if err == nil {
+			for _, record := range records {
+				endpoint := record.Endpoint()
+				if record.PID == pid && endpoint.Network == kitdaemon.NetworkTCP {
+					waitForPing(t, "http://"+endpoint.Address, time.Until(deadline))
+					return endpoint.Address
+				}
 			}
 		}
-		time.Sleep(50 * time.Millisecond) //nolint:kennlint // sleeptest: an external daemon publishes its runtime record outside synctest.
+		select {
+		case <-ctx.Done():
+			t.Fatalf("daemon pid=%d did not publish a TCP address within %s (last list error: %v)\nstderr: %s", pid, timeout, err, stderr.String())
+		case <-tick.C:
+		}
 	}
-	t.Fatal("daemon did not publish a TCP address before the readiness deadline")
-	return ""
 }
 
 // freeTCPPort binds 127.0.0.1:0, captures the bound port, and closes.

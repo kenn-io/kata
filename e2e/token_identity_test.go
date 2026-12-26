@@ -269,9 +269,7 @@ func startIdentityDaemon(t *testing.T, bin string) (addr, serverHome string, sto
 		stop()
 	})
 
-	deadline := time.Now().Add(15 * time.Second)
-	addr = waitForDaemonTCPAddress(t, serverHome, cmd.Process.Pid, deadline)
-	waitForPing(t, "http://"+addr, time.Until(deadline))
+	addr = waitForDaemonTCPAddress(t, serverHome, cmd.Process.Pid, stderr, 15*time.Second)
 	return addr, serverHome, stop
 }
 
