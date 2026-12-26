@@ -8,7 +8,7 @@
   <a href="go.mod"><img src="https://img.shields.io/github/go-mod/go-version/kenn-io/kata" alt="Go version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
   <a href="https://katatracker.com/docs/"><img src="https://img.shields.io/badge/Docs-katatracker.com-blue" alt="Documentation"></a>
-  <a href="https://discord.gg/fDnmxB8Wkq"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
+  <a href="https://discord.gg/nEB7VaAnU9"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
 </p>
 
 <p align="center">
