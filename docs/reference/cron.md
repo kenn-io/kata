@@ -1488,8 +1488,23 @@ to include its cost, and set `sessions_incomplete` when the list may omit sessio
 Kata never infers or counts an unrecorded session. Matching canonical session IDs
 are counted once.
 
-Every open fetches current usage from AgentsView. If a session has not been
-indexed yet, it reads “not in AgentsView yet”; run the command again.
+Each `kata cron run usage` command fetches usage for recorded sessions from
+AgentsView. If a session has not been indexed yet, it reads "not in AgentsView
+yet"; run the command again.
+
+In `kata tui`, open a run from the **Runs** tab or a job's history to see
+**Live cost** below its sessions. The separate **Cost** in the **Usage**
+section comes from the adapter. An incomplete session list can make the live
+cost a lower bound. When AgentsView is off, the TUI omits **Live cost** and
+makes no usage request.
+
+Press `r` to refresh the run list and live cost. For the same revision, the TUI
+keeps the last known cost visible while the request is pending. If the request
+fails, it marks that cost stale and shows the error. When an open run from the
+**Runs** tab changes revision, the TUI fetches the updated cost. A run opened
+from job history keeps its loaded observation. If its sessions no longer match,
+return to the job, press `r` to refresh history, and reopen the run. Leaving
+the run detail discards its loaded cost.
 
 ### Issue transcript in the TUI
 

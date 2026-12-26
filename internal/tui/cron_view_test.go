@@ -144,7 +144,7 @@ func deliverCronReads(m Model, msgs []tea.Msg) (Model, tea.Cmd) {
 	var next tea.Cmd
 	for _, msg := range msgs {
 		switch msg.(type) {
-		case cronLoadedMsg, cronHistoryMsg, cronStatsMsg, cronRuntimesMsg, cronTranscriptMsg, cronRunCommentMsg:
+		case cronLoadedMsg, cronHistoryMsg, cronStatsMsg, cronRuntimesMsg, cronUsageMsg, cronTranscriptMsg, cronRunCommentMsg:
 			var cmd tea.Cmd
 			m, cmd = updateModel(m, msg)
 			next = combineCmds(next, cmd)
@@ -424,6 +424,9 @@ func TestCronPageDownMatchesVisibleRunRowsWithConnectionNotice(t *testing.T) {
 
 // Only the read boundary is doubled; assertions exercise Update and rendering.
 type cronReadTestAPI struct {
+	usage      generated.RunUsage
+	usageErr   error
+	usageReads []string
 	KataAPI
 	data  cronData
 	calls int
@@ -436,6 +439,16 @@ type cronReadTestAPI struct {
 	statsErr  error
 	statsUIDs []string
 	statsGate chan struct{}
+}
+
+func (a *cronReadTestAPI) CronRunUsage(_ context.Context, _ int64, uid string) (generated.RunUsage, error) {
+	a.usageReads = append(a.usageReads, uid)
+	usage := a.usage
+	usage.RunUID, usage.FetchedAt = uid, snapshotFixedNow
+	if usage.Sessions == nil {
+		usage.Sessions = []generated.RunSession{}
+	}
+	return usage, a.usageErr
 }
 
 // listed mimics the daemon: archived definitions come back only when asked.
@@ -881,6 +894,7 @@ func TestSnapshot_Cron(t *testing.T) {
 				m = sendRune(m, '3')
 				m = sendKey(m, tea.KeyEnter)
 				// Render loaded data directly; reads are covered in cron_transcript_test.go.
+				m.cron.usage.loading, m.cron.usage.result = false, &generated.RunUsage{State: generated.RunUsageStateNoSessions}
 				m.cron.stack[0].transcript = &cronTranscript{issueUID: transcriptIssueUID, url: transcriptURL}
 				m.cron.stack[0].comment = &cronRunComment{issueUID: transcriptIssueUID, loaded: true}
 			case "workflow-detail":

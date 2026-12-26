@@ -15,6 +15,7 @@ import (
 	"github.com/mattn/go-runewidth"
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/cronusage"
 	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kata/pkg/client/generated"
 	"go.kenn.io/kit/tui/helplayout"
@@ -46,63 +47,6 @@ func cronTabs(tab int) string {
 	names[tab] = tabActive.Render("[" + names[tab] + "]")
 	return strings.Join(names, " ")
 }
-func cronSchedule(t generated.TriggerResponse) string {
-	return formatCronSchedule(t, false)
-}
-
-func formatCronSchedule(t generated.TriggerResponse, includeRaw bool) string {
-	value := t.Kind
-	switch t.Kind {
-	case "cron":
-		value = deref(t.Cron)
-		if label, ok := cronScheduleLabel(value); ok {
-			if includeRaw {
-				value = label + " · " + value
-			} else {
-				value = label
-			}
-		}
-	case "interval":
-		value = "every " + (time.Duration(deref(t.IntervalSeconds)) * time.Second).String()
-	case "once":
-		value = "once " + deref(t.At)
-		if at, err := time.Parse(time.RFC3339Nano, deref(t.At)); err == nil {
-			zone := time.UTC
-			if deref(t.Timezone) != "" {
-				if loc, err := time.LoadLocation(deref(t.Timezone)); err == nil {
-					zone = loc
-				}
-			}
-			value = "once " + at.In(zone).Format("2006-01-02 15:04")
-		}
-	case "issue-deadline":
-		if lead := deref(t.LeadSeconds); lead > 0 {
-			value += ", " + cronLead(lead) + " before"
-		}
-	}
-	if zone := deref(t.Timezone); zone != "" && zone != "UTC" {
-		value += " (" + zone + ")"
-	}
-	return value
-}
-
-func cronLead(seconds int64) string {
-	for _, unit := range []struct {
-		seconds int64
-		name    string
-	}{{86400, "day"}, {3600, "hour"}, {60, "minute"}, {1, "second"}} {
-		if seconds%unit.seconds == 0 {
-			count := seconds / unit.seconds
-			name := unit.name
-			if count != 1 {
-				name += "s"
-			}
-			return fmt.Sprintf("%d %s", count, name)
-		}
-	}
-	return ""
-}
-
 func cronAction(p cronData, j generated.CronJob) string {
 	if j.Definition.Action.Kind == "notify" {
 		return "notify"
@@ -327,7 +271,7 @@ func cronScreen(m Model) (string, string, []cronLine) {
 					continue
 				}
 				r, _ := cronJobResponsibility(j)
-				cells := []string{j.Name, cronJobState(j), cronSchedule(j.Definition.Trigger), cronAction(*p, j), last, authorname.Display(j.Author)}
+				cells := []string{j.Name, cronJobState(j), cron.FormatTrigger(j.Definition.Trigger, false), cronAction(*p, j), last, authorname.Display(j.Author)}
 				add(j.UID, cells, cronPreferenceSearch(r))
 			}
 		case cronRuns:
@@ -435,7 +379,7 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 			r, ok := cronJobResponsibility(*j)
 			cronResponsibilityFields(&d, j.Author, j.Definition.Version, r, ok)
 			d.field("State", cronJobState(*j))
-			d.field("Schedule", cronScheduleDetail(j.Definition.Trigger))
+			d.field("Schedule", cron.FormatTrigger(j.Definition.Trigger, true))
 			if label, times := cronNextRuns(p, *j, renderNow()); len(times) > 0 && j.DeletedAt == nil {
 				d.fields(label, times)
 			}
@@ -506,6 +450,14 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 				sessions = append(sessions, "incomplete")
 			}
 			d.fields("Sessions", sessions)
+			switch {
+			case p.projectErr != nil:
+				// The existing project policy error already explains the unavailable state.
+			case m.cron.usage.uid == r.UID:
+				cronUsageField(&d, m.cron.usage)
+			case p.project.AgentsView && p.runsErr != nil:
+				cronUsageField(&d, cronUsage{err: p.runsErr})
+			}
 			d.field("Log ref", deref(r.Summary.LogRef))
 			cronSummaryDetails(&d, r.Summary)
 			d.section("Message")
@@ -572,6 +524,40 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 	}
 	return cronTabNames[ref.kind] + " / " + sanitizeForLine(name), "", d.lines
 }
+func cronUsageField(d *cronDoc, u cronUsage) {
+	switch {
+	case u.err != nil:
+		message := "unavailable: " + sanitizeForLine(u.err.Error())
+		if !errors.Is(u.err, errCronPinnedSessionsChanged) {
+			message += " · r: refresh"
+		}
+		if u.result == nil {
+			d.field("Live cost", message)
+			return
+		}
+		d.field("Live cost", cronusage.Total(*u.result)+" · last known (stale) · "+message)
+		return
+	case u.result == nil:
+		d.field("Live cost", "loading…")
+		return
+	}
+	usage := *u.result
+	total := cronusage.Total(usage)
+	if usage.SessionsIncomplete {
+		total += " (session list incomplete)"
+	}
+	if u.loading {
+		total += " · refreshing…"
+	}
+	lines := []string{total}
+	for _, s := range usage.Sessions {
+		if s.State != generated.RunSessionStatePriced {
+			lines = append(lines, s.Agent+" "+s.SessionID[:min(8, len(s.SessionID))]+": "+cronusage.Session(s, usage.State == "partial"))
+		}
+	}
+	d.fields("Live cost", lines)
+}
+
 func cronSummaryReason(s generated.SummaryResponse) (string, bool) {
 	return cron.RunReason(cron.Summary{Reason: deref(s.Reason), Message: deref(s.Message)})
 }
@@ -609,10 +595,7 @@ func cronSummaryDetails(d *cronDoc, s generated.SummaryResponse) {
 			d.field("Cache", fmt.Sprintf("%d read, %d write", deref(u.CacheReadTokens), deref(u.CacheWriteTokens)))
 		}
 		if u.CostMicros != nil {
-			cost := *u.CostMicros
-			fraction := strings.TrimRight(fmt.Sprintf("%06d", cost%1000000), "0")
-			fraction += strings.Repeat("0", max(2-len(fraction), 0))
-			d.field("Cost", fmt.Sprintf("%d.%s %s", cost/1000000, fraction, deref(u.Currency)))
+			d.field("Cost", cronusage.RecordedCost(*u.CostMicros, deref(u.Currency)))
 		}
 	}
 	if s.Steps != nil {
@@ -691,7 +674,7 @@ func cronHistory(d *cronDoc, p cronData, ref cronRef) {
 		return
 	}
 	runs := cronProjectObservations(p.runs, ref)
-	d.text(cronObservationSummary(runs, p.skippedLeftOut), cronRef{})
+	d.text(cron.FormatRunSample(runs, p.skippedLeftOut), cronRef{})
 	d.section("Loaded run links · newest 100")
 	for _, r := range runs {
 		d.text(cronRunStatus(r)+" · "+r.CreatedAt.Format(time.RFC3339)+" · "+cronRunAttribution(r)+" · "+cronSummaryPreview(r.Summary), cronRef{cronRuns, r.UID})
@@ -862,7 +845,7 @@ func renderCron(m Model) string {
 		case query != "":
 			empty += " match " + fmt.Sprintf("%q", query)
 		case m.cron.tab == cronRuns && m.cron.data.skippedLeftOut:
-			empty = "no runs loaded. " + cronSkippedHint
+			empty = "no runs loaded. " + cron.SkippedRunsHint
 		}
 		for _, line := range termtext.Wrap(sanitizeForDisplay(empty), max(m.width, 1)) {
 			body = append(body, line)
