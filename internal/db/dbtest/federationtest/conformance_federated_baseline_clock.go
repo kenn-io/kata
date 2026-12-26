@@ -12,7 +12,8 @@ import (
 // checkFederatedBaselineClock proves that a baseline a hub writes after an
 // unrelated purge keeps the order of edits: a spoke edit made after the hub's
 // last change to the issue wins although it arrives later, and one made before
-// it loses. The hub and its replicas agree in every arrival order.
+// it loses. An edit at the same clock follows the usual origin order. The hub
+// and its replicas agree in every arrival order.
 func checkFederatedBaselineClock(t *testing.T, hub db.Storage, backend dbtest.Backend) error {
 	ctx := t.Context()
 	replicas := [2]db.Storage{backend.Open(t), backend.Open(t)}
@@ -26,10 +27,12 @@ func checkFederatedBaselineClock(t *testing.T, hub db.Storage, backend dbtest.Ba
 		counter int64 // the spoke edit's distance from the hub's last change
 		title   string
 	}{
-		{name: "newer-spoke-edit", origin: lowestOrigin, counter: 2, title: "spoke title"},
+		// A spoke whose own clock is behind dates its next edit one step later.
+		{name: "next-step-low-origin", origin: lowestOrigin, counter: 1, title: "spoke title"},
+		{name: "next-step-high-origin", origin: highestOrigin, counter: 1, title: "spoke title"},
 		{name: "older-spoke-edit", origin: highestOrigin, counter: -1, title: "hub title"},
 		{name: "same-clock-low-origin", origin: lowestOrigin, title: "hub title"},
-		{name: "same-clock-high-origin", origin: highestOrigin, title: "hub title"},
+		{name: "same-clock-high-origin", origin: highestOrigin, title: "spoke title"},
 	} {
 		project, err := hub.CreateProject(ctx, tc.name)
 		require.NoError(t, err)

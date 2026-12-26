@@ -1652,10 +1652,10 @@ func TestEnableProjectFederationEmitsBaselineSnapshotsAtHorizon(t *testing.T) {
 	assert.Equal(t, binding.ReplayHorizonEventID, enableEvent.ID)
 	require.Len(t, snapshots, 2)
 
-	// A snapshot is dated one step past its issue's last change.
+	// A snapshot is dated at its issue's last change.
 	for issueUID, change := range map[string]db.Event{active.UID: metaOut.Event, deleted.UID: *deleteEvent} {
 		assert.Equal(t, change.HLCPhysicalMS, snapshots[issueUID].HLCPhysicalMS)
-		assert.Equal(t, change.HLCCounter+1, snapshots[issueUID].HLCCounter)
+		assert.Equal(t, change.HLCCounter, snapshots[issueUID].HLCCounter)
 	}
 
 	activePayload := unmarshalPayload[federationSnapshotPayload](t, snapshots[active.UID].Payload)
