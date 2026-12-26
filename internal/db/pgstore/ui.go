@@ -1435,10 +1435,13 @@ func readUIReferenceIssues(ctx context.Context, tx *sql.Tx, query db.UIReference
 		}
 		statement += ` AND i.uid IN (` + strings.Join(placeholders, ",") + `)` // #nosec G202 -- only SQL placeholders are constructed.
 	}
-	if query.Query != "" {
-		args = append(args, textmatch.Fold(query.Query))
-		statement += fmt.Sprintf(` AND (strpos(s.title_fold, $%[1]d) > 0
-			OR strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), $%[1]d) > 0)`, len(args))
+	if words := db.FoldSearchWords(query.Query); len(words) > 0 {
+		args = append(args, words)
+		statement += fmt.Sprintf(` AND NOT EXISTS (
+			SELECT 1 FROM unnest($%d::text[]) AS word
+			WHERE strpos(COALESCE(s.title_fold, ''), word) = 0
+				AND strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), word) = 0
+		)`, len(args))
 	}
 	args = append(args, limit)
 	statement += fmt.Sprintf(` ORDER BY p.name, i.short_id LIMIT $%d`, len(args)) // #nosec G202 -- only a generated placeholder number is interpolated.

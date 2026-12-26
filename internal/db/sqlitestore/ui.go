@@ -1554,11 +1554,14 @@ func readUIReferenceIssues(
 			args = append(args, issueUID)
 		}
 	}
-	if query.Query != "" {
-		needle := textmatch.Fold(query.Query)
-		statement += ` AND (kata_contains(i.title, ?)
-			OR kata_contains(p.name || '#' || i.short_id, ?))`
-		args = append(args, needle, needle)
+	if words := db.FoldSearchWords(query.Query); len(words) > 0 {
+		encoded, _ := json.Marshal(words)
+		args = append(args, string(encoded))
+		statement += ` AND NOT EXISTS (
+			SELECT 1 FROM json_each(?) AS word
+			WHERE NOT kata_contains(i.title, word.value)
+				AND NOT kata_contains(p.name || '#' || i.short_id, word.value)
+		)`
 	}
 	statement += ` ORDER BY p.name, i.short_id LIMIT ?`
 	args = append(args, limit)

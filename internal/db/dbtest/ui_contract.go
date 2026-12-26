@@ -539,12 +539,18 @@ func RunUIReferenceSearchContract(t *testing.T, open func(*testing.T) db.Storage
 	other := createCursorProject(ctx, t, store)
 	createCursorIssue(ctx, t, store, other.ID, "snakeXcase done")
 
-	for _, query := range []string{"Отчёт", "отчёт", "snake_case", "équipe", "équipe#" + report.ShortID} {
+	for _, query := range []string{
+		"Отчёт", "отчёт", "snake_case", "équipe", "équipe#" + report.ShortID,
+		"отчёт done", "done отчёт", "équipe#" + report.ShortID + " done",
+	} {
 		references, err := uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: query, Limit: 20})
 		require.NoError(t, err)
 		require.Len(t, references.Issues, 1, "query %q", query)
 		require.Equal(t, report.UID, references.Issues[0].UID, "query %q", query)
 	}
+	references, err := uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: "отчёт missing", Limit: 20})
+	require.NoError(t, err)
+	require.Empty(t, references.Issues)
 }
 
 // RunUISnapshotChildLinkContract verifies that the parent links in a browser
