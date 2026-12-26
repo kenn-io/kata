@@ -506,15 +506,15 @@
     const popstate = () => {
       logbookLimit = logbookPageSize
       const next = parseRoute(new URL(window.location.href))
-      if (route.kind !== 'route-error' && route.view === 'settings' && route.section === 'access')
-        fenceCredentialAudit()
+      const current = route.kind === 'kata' ? route : undefined
+      if (current?.view === 'settings' && current.section === 'access') fenceCredentialAudit()
       route = next
       if (next.kind === 'route-error') {
         mode = 'route-error'
         return
       }
       mode = (authority?.snapshot || preview) && !next.link ? 'ready' : 'loading'
-      loadRoute()
+      if (!keepsOpeningList(current, next)) loadRoute()
     }
     // A tab opened in the background has no change event to report that it is hidden.
     scheduler.visibilityChanged(!document.hidden)
@@ -648,7 +648,17 @@
     route = next
     if (activeDaemonID) saveDaemonRoute(activeDaemonID, serializeRoute(next))
     mode = authority?.snapshot || preview ? 'ready' : 'loading'
-    loadRoute()
+    if (!keepsOpeningList(current, next)) loadRoute()
+  }
+
+  function keepsOpeningList(current: AppRoute | undefined, next: AppRoute): boolean {
+    return (
+      preview !== undefined &&
+      current !== undefined &&
+      !next.link &&
+      uiSnapshotIntentKey(requestIntentForRoute(current)) ===
+        uiSnapshotIntentKey(requestIntentForRoute(next))
+    )
   }
 
   // Shows a list the accepted snapshot already holds, such as another project,

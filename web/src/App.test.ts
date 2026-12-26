@@ -117,14 +117,14 @@ describe('App', () => {
     expect(requests[0]!.searchParams.has('limit')).toBe(false)
   })
 
-  it.each(['project', 'task'])('waits for the new list after an early %s click', async (target) => {
+  it.each(['project', 'task', 'history'])('handles early %s navigation', async (target) => {
     sessionStorage.setItem(
       'kata.web.session.v1',
       JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
     )
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
     const data = snapshot()
-    data.capabilities.updates = 'sse'
+    if (target === 'task') data.capabilities.updates = 'sse'
     const project = data.catalog[0]!
     data.catalog.push({
       ...project,
@@ -136,6 +136,7 @@ describe('App', () => {
       },
     })
     const requests: Request[] = []
+    const full = Promise.withResolvers<Response>()
     const stream = vi.fn()
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = requestOf(input, init)
@@ -146,24 +147,34 @@ describe('App', () => {
       if (!url.pathname.endsWith('/snapshot')) return Response.json({})
       requests.push(request)
       if (url.searchParams.get('limit') === '200') return Response.json(data)
-      return new Promise<Response>((_, reject) => {
-        request.signal.addEventListener('abort', () =>
-          reject(new DOMException('Aborted', 'AbortError')),
-        )
-      })
+      return full.promise
     })
     render(App)
     const row = await screen.findByRole('button', { name: /Example issue/ })
-    await fireEvent.click(
-      target === 'task' ? row : screen.getByRole('button', { name: /other-project 1/ }),
-    )
-    await waitFor(() => expect(requests).toHaveLength(3))
-    expect(requests[1]!.signal.aborted).toBe(true)
-    expect(new URL(requests[2]!.url).searchParams.has('selected_issue_uid')).toBe(target === 'task')
+    if (target === 'history') {
+      history.replaceState(null, '', '/kata?view=all-open')
+      await fireEvent(window, new PopStateEvent('popstate'))
+    } else {
+      await fireEvent.click(
+        target === 'task' ? row : screen.getByRole('button', { name: /other-project 1/ }),
+      )
+    }
     expect(screen.queryByText('0 tasks')).toBeNull()
     expect(screen.getByText('Loading…')).toBeTruthy()
     expect(row.isConnected).toBe(true)
     expect(stream).not.toHaveBeenCalled()
+    if (target === 'task') {
+      await waitFor(() => expect(requests).toHaveLength(3))
+      expect(requests[1]!.signal.aborted).toBe(true)
+      expect(new URL(requests[2]!.url).searchParams.has('selected_issue_uid')).toBe(true)
+      return
+    }
+    expect(requests).toHaveLength(2)
+    expect(requests[1]!.signal.aborted).toBe(false)
+    full.resolve(Response.json(data))
+    await screen.findByRole('heading', {
+      name: target === 'history' ? 'All open' : 'other-project',
+    })
   })
 
   it('takes further edits, with the new revision, while the task list is still reloading', async () => {
