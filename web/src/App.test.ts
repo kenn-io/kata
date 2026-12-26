@@ -113,6 +113,71 @@ describe('App', () => {
     await waitFor(() => expect(add.disabled).toBe(false))
   })
 
+  it.each([400, 503])('shows a late write failure (%i) once on the edited task', async (status) => {
+    const reply = Promise.withResolvers<Response>()
+    const server = stubTaskEdits({ write: () => reply.promise })
+    render(App)
+    await setPriority('P2', 'P1')
+    await waitFor(() => expect(server.writes).toHaveLength(1))
+    async function open(title: string) {
+      await fireEvent.click(screen.getByRole('button', { name: new RegExp(title) }))
+      await screen.findByRole('heading', { name: title })
+    }
+    await open('Second issue')
+    reply.resolve(
+      Response.json({ error: { code: 'validation', message: 'Priority refused' } }, { status }),
+    )
+    const add = await screen.findByRole<HTMLButtonElement>('button', { name: 'Add label' })
+    await waitFor(() => expect(add.disabled).toBe(false))
+    expect(document.querySelector('.mutation-message')).toBeNull()
+
+    await open('Example issue')
+    const message = status === 400 ? /Priority refused/ : /write result is uncertain/
+    await screen.findByText(message)
+    await fireEvent.click(screen.getByRole('button', { name: 'Graph' }))
+    await screen.findByRole('region', { name: 'Reachable task graph' })
+    expect(screen.getByText(message)).toBeTruthy()
+    if (status === 400) {
+      await fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+      expect(screen.queryByText(message)).toBeNull()
+    }
+    history.back()
+    await waitFor(() =>
+      expect(screen.queryByRole('region', { name: 'Reachable task graph' })).toBeNull(),
+    )
+    if (status === 503) expect(screen.getByText(message)).toBeTruthy()
+    history.back()
+    await screen.findByRole('heading', { name: 'Second issue' })
+    expect(screen.queryByText(message)).toBeNull()
+    await open('Example issue')
+    expect(screen.queryByText(message)).toBeNull()
+  })
+
+  it('consumes a late attachment failure after switching tasks', async () => {
+    const reply = Promise.withResolvers<Response>()
+    const server = stubTaskEdits({ write: () => reply.promise })
+    Object.assign(server.capabilities, { attachments: true })
+    const view = render(App)
+    await screen.findByRole('button', { name: 'Attach files' })
+    await fireEvent.change(view.container.querySelector('input[type="file"]')!, {
+      target: { files: [new File(['image'], 'screen.png', { type: 'image/png' })] },
+    })
+    await waitFor(() => expect(server.writes).toHaveLength(1))
+    await fireEvent.click(screen.getByRole('button', { name: /Second issue/ }))
+    await screen.findByRole('heading', { name: 'Second issue' })
+    reply.resolve(Response.json({ error: { code: 'docbank_not_configured' } }, { status: 503 }))
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Edit title' }).disabled).toBe(
+        false,
+      ),
+    )
+    await fireEvent.click(screen.getByRole('button', { name: /Example issue/ }))
+    await screen.findByRole('heading', { name: 'Example issue' })
+    await fireEvent.click(screen.getByRole('button', { name: 'Graph' }))
+    await screen.findByRole('region', { name: 'Reachable task graph' })
+    expect(screen.queryByText(/write result is uncertain/)).toBeNull()
+  })
+
   it('keeps board cards still until a list that holds the edit arrives', async () => {
     const server = stubTaskEdits({
       path: '/kata?scope=01J00000000000000000000002&layout=board&issue=01J00000000000000000000001',
@@ -2983,6 +3048,42 @@ describe('App', () => {
     },
   )
 
+  it('shows a failed team change once when the authority refresh fails', async () => {
+    history.replaceState(null, '', '/kata?view=settings&section=access#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const current = snapshot()
+    Object.assign(current.capabilities, { token_audit_read: true, access_admin: true })
+    let submitted = false
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = requestOf(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/api/v1/ui/telemetry') return telemetryAccepted()
+      if (path === '/api/v1/ui/daemons') return Response.json(daemonRoster())
+      if (path === '/api/v1/teams' && request.method === 'POST') submitted = true
+      if (submitted) return new Response('', { status: 503 })
+      if (path === '/api/v1/teams') return Response.json({ teams: [] })
+      if (path === '/api/v1/tokens') return Response.json({ tokens: [] })
+      if (path.endsWith('/access'))
+        return Response.json({ policy: { visibility: 'all', team_uids: [], revision: 1 } })
+      return Response.json(current, { headers: { ETag: '"snapshot"' } })
+    })
+    render(App)
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'New team' }).disabled).toBe(
+        false,
+      ),
+    )
+    await fireEvent.click(screen.getByRole('button', { name: 'New team' }))
+    const field = screen.getByLabelText<HTMLInputElement>('New team name')
+    await fireEvent.input(field, { target: { value: 'Example team' } })
+    await fireEvent.submit(field.form!)
+    expect(await screen.findAllByText(/write result is uncertain/)).toHaveLength(1)
+    expect(submitted).toBe(true)
+  })
+
   it('aborts and fences a delayed credential response after leaving the route', async () => {
     history.replaceState(null, '', '/kata?view=credentials#direct=1')
     sessionStorage.setItem(
@@ -5388,7 +5489,7 @@ describe('App', () => {
     await fireEvent.input(input, { target: { value: 'Renew passport' } })
     await fireEvent.keyDown(input, { key: 'Enter' })
     await waitFor(() =>
-      expect(document.querySelector('.mutation-message')?.textContent).toBe(
+      expect(document.querySelector('.mutation-message')?.textContent).toContain(
         'conflict: project name taken',
       ),
     )
@@ -5414,12 +5515,12 @@ describe('App', () => {
     const input = await screen.findByRole('textbox', { name: 'Quick capture' })
     await fireEvent.input(input, { target: { value: 'Renew passport' } })
     await fireEvent.keyDown(input, { key: 'Enter' })
-    await waitFor(() => expect(banner()).toBe('conflict: project name taken'))
+    await waitFor(() => expect(banner()).toContain('conflict: project name taken'))
     const before = snapshots
     importing.resolve(Response.json({ created: true }))
     await waitFor(() => expect(snapshots).toBeGreaterThan(before))
     await new Promise((resolve) => setTimeout(resolve))
-    expect(banner()).toBe('conflict: project name taken')
+    expect(banner()).toContain('conflict: project name taken')
   })
 
   function stubFirstRunWrites({
@@ -6207,7 +6308,8 @@ describe('App', () => {
     })
   })
 
-  it('preserves a comment draft during transparent session renewal', async () => {
+  it('preserves a comment draft and its error during transparent session renewal', async () => {
+    const renewal = Promise.withResolvers<void>()
     history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -6244,6 +6346,7 @@ describe('App', () => {
           })
         }
         if (target.pathname === '/api/v1/ui/session/local') {
+          await renewal.promise
           return Response.json({
             session: 'renewed-session',
             csrf: 'renewed-csrf',
@@ -6271,6 +6374,8 @@ describe('App', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
 
     await waitFor(() => expect(commentRejected).toBe(true))
+    await screen.findByText("Can't make changes. Refresh or check access.")
+    renewal.resolve()
     await waitFor(() =>
       expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Comment' }).value).toBe(
         'Keep this draft',
@@ -7737,7 +7842,7 @@ async function pickScheduledDay(day: RegExp) {
 function stubTaskEdits(
   hooks: {
     taskRead?: () => Response | Promise<Response> | undefined
-    write?: () => Promise<void>
+    write?: () => Promise<void | Response>
     path?: string
     fields?: Record<string, unknown>
   } = {},
@@ -7767,8 +7872,7 @@ function stubTaskEdits(
   const writes: Request[] = []
   const taskReads: URL[] = []
   let saved = false
-  let release!: () => void
-  const held = new Promise<void>((resolve) => (release = resolve))
+  const { promise: held, resolve: release } = Promise.withResolvers<void>()
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -7780,6 +7884,8 @@ function stubTaskEdits(
         return Response.json({ issues: [], labels: [], owners: [], projects: [] })
       if (request.method !== 'GET') {
         writes.push(request)
+        const failure = await hooks.write?.()
+        if (failure) return failure
         data.cursor += 1
         task.revision += 1
         if (target.pathname.endsWith('/actions/priority')) Object.assign(task, { priority: 1 })
@@ -7794,7 +7900,6 @@ function stubTaskEdits(
           Object.assign(task.metadata, patch)
           Object.assign(task, { scheduled_on_date: (task.metadata as never)['scheduled_on'] })
         }
-        await hooks.write?.()
         saved = true
         return Response.json({ changed: true, issue: task })
       }
@@ -7816,6 +7921,9 @@ function stubTaskEdits(
       }))
       const answer = JSON.stringify({
         ...data,
+        ...(target.searchParams.get('include_graph') === 'true'
+          ? { graph: { issues: data.collection, links: [], edges: [], unresolved_refs: [] } }
+          : {}),
         ...(selected ? { selected: { ...availableSelection(selected), labels } } : {}),
       })
       const headers = { 'Content-Type': 'application/json', ETag: `"snapshot-${data.cursor}"` }
@@ -7824,6 +7932,7 @@ function stubTaskEdits(
     }),
   )
   return {
+    capabilities: data.capabilities,
     writes,
     taskReads,
     saved: () => saved,

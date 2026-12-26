@@ -2,6 +2,7 @@
   import { Button, cleanupTheme, initTheme, setThemeMode, Spinner } from '@kenn-io/kit-ui'
   import { startBrowserTelemetry } from '@kenn-io/kit-ui/utils/browser-telemetry'
   import { onMount } from 'svelte'
+  import { SvelteMap } from 'svelte/reactivity'
 
   import { commentRetryIdentity } from './lib/kata/commentRetry'
   import { TaskDrafts } from './lib/kata/taskDrafts'
@@ -847,7 +848,7 @@
       return
     const { detail, data } = mutationState
     const candidates = data?.candidates as MatchingTask[]
-    mutationState = { kind: 'idle' }
+    takeMutationState()
     return { detail, candidates }
   }
 
@@ -1007,7 +1008,7 @@
   // A missing Docbank is a known failure that Attachments names, so it doesn't
   // leave the banner calling the write uncertain.
   function attachmentError(failure: string | undefined): string {
-    if (failure) mutationState = { kind: 'idle' }
+    if (failure) takeMutationState()
     return failure ?? mutationMessage(mutationState) ?? 'attachment_upload_failed'
   }
 
@@ -1496,11 +1497,14 @@
     controller: MutationController = mutations,
   ): Promise<boolean> {
     mutationPending = true
+    const startedOn = mutationLocation
     try {
       const result = await controller.execute(options, mutate)
       mutationState = { ...controller.state }
-      if (options.actionKind && mutationMessage(controller.state))
-        reportOutcome('error_shown', options.actionKind)
+      const message = mutationMessage(mutationState)
+      if (message) mutationMessages.set(startedOn, mutationState)
+      else mutationMessages.delete(startedOn)
+      if (options.actionKind && message) reportOutcome('error_shown', options.actionKind)
       return result !== false
     } finally {
       mutationPending = false
@@ -1520,6 +1524,26 @@
     })
     return runMutation(options, mutate, controller)
   }
+
+  const mutationMessages = new SvelteMap<string, MutationState>()
+  function locationFor(shown: KataRoute): string {
+    if (shown.kind === 'route-error') return shown.path
+    const account = authority?.snapshot?.capabilities.account
+    const target = shown.issueUID ?? [shown.view, shown.section, shown.projectUID, shown.board]
+    return JSON.stringify([activeDaemonID, account, target])
+  }
+  const mutationLocation = $derived(locationFor(acceptedRoute ?? route))
+
+  // Keep late results until their task is shown. A pending route still shows the old task.
+  const shownLocation = $derived(
+    mode === 'ready' && mutationLocation === locationFor(route) ? mutationLocation : undefined,
+  )
+  $effect(() => {
+    const location = shownLocation
+    return () => {
+      if (location) mutationMessages.delete(location)
+    }
+  })
 
   function selectedIssue(): NonNullable<UISnapshot['selected']>['issue'] | undefined {
     return authority?.snapshot?.selected?.issue
@@ -1575,6 +1599,7 @@
 
   function takeMutationState(): MutationState {
     const state = mutationState
+    mutationMessages.forEach((entry, key) => entry === state && mutationMessages.delete(key))
     mutationState = { kind: 'idle' }
     return state
   }
@@ -1592,7 +1617,7 @@
     return mutationMessage(state) ?? fallback
   }
 
-  function mutationMessage(state: MutationState): string | undefined {
+  function mutationMessage(state: MutationState = { kind: 'idle' }): string | undefined {
     if (state.kind === 'revision-conflict') {
       return `${state.code}: ${state.detail} Your draft was preserved.`
     }
@@ -2126,7 +2151,8 @@
           canMutate={authority.canMutate}
           {mutationPending}
           listBehind={authority.listBehind}
-          mutationMessage={mutationMessage(mutationState)}
+          mutationMessage={shownLocation && mutationMessage(mutationMessages.get(shownLocation))}
+          onDismissMutationMessage={() => mutationMessages.delete(mutationLocation)}
           draftResetGeneration={authority.cursor}
           {draftFenceGeneration}
           {preferences}

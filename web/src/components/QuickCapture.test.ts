@@ -9,7 +9,8 @@ describe('QuickCapture', () => {
   afterEach(cleanup)
 
   it('captures a trimmed inline title and deduplicates the mutation alert', async () => {
-    const onSubmit = vi.fn().mockRejectedValue(new Error('Server unavailable'))
+    const submission = Promise.withResolvers<void>()
+    const onSubmit = vi.fn(() => submission.promise)
     const view = render(QuickCapture, {
       props: {
         open: true,
@@ -25,9 +26,12 @@ describe('QuickCapture', () => {
     const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
     await fireEvent.input(input, { target: { value: '  Renew passport  ' } })
     await fireEvent.keyDown(input, { key: 'Enter' })
-    expect((await screen.findByRole('alert')).textContent).toBe('Server unavailable')
     expect(onSubmit).toHaveBeenCalledWith('Renew passport')
     await view.rerender({ mutationMessage: 'Server unavailable' })
+    submission.reject(new Error('Server unavailable'))
+    await waitFor(() => expect(input.disabled).toBe(false))
+    expect(screen.queryByRole('alert')).toBeNull()
+    await view.rerender({ mutationMessage: undefined })
     expect(screen.queryByRole('alert')).toBeNull()
   })
 

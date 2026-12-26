@@ -109,7 +109,8 @@
       else {
         // A failed forced Add keeps the warning, so the retry is one click.
         if (!forceNew) matches = undefined
-        error = err instanceof Error ? err.message : 'Could not create task.'
+        const message = err instanceof Error ? err.message : 'Could not create task.'
+        if (!inline || message !== mutationMessage) error = message
       }
     } finally {
       pending = false
@@ -147,9 +148,9 @@
         disabled={pending || disabled}
       />
     </label>
-    {#if error && (!inline || error !== mutationMessage)}<p class="capture-error" role="alert">
-        {error}
-      </p>{/if}
+    {#if error}
+      <p class="capture-error" role="alert">{error}</p>
+    {/if}
     {#if matches}
       <MatchingTasks tasks={matches.tasks} {taskHref} {onOpenIssue} />
     {/if}
