@@ -1661,10 +1661,15 @@ kata close <ref> --done \
 External evidence is an attributable account, not independently verified proof,
 and it stays visible as `external` in `kata audit closes` evidence types.
 
-Closing the last open child of an open parent prints a hint on stderr naming
-the parent. An exact retry with the same `--idempotency-key` prints no hint.
-JSON output includes a `parent_ready` entry in `hints`; `--quiet` hides the
-stderr hint. Kata leaves the parent open. The web UI, TUI, and MCP do not
+When you close the last open child of an open parent, Kata leaves the parent
+open. The CLI suggests reviewing the parent with `kata show <parent>` and lists
+any visible open issues that directly block it. If the lookup fails, the close
+still succeeds and you still get the review hint.
+
+In human and agent modes, the CLI prints the hint to stderr unless you
+pass `--quiet`. In JSON mode, the CLI includes a `parent_ready` entry in
+the response's `hints` array even with `--quiet`. An exact retry with the
+same `--idempotency-key` prints no hint. The web UI, TUI, and MCP do not
 display this hint.
 
 Closing an issue with `--duplicate-of` or `--superseded-by` can leave issues it
