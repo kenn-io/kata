@@ -15,7 +15,7 @@ it.each([
   ['FREQ=YEARLY;BYEASTER=-81;COUNT=1', 'advanced'],
   ['FREQ=YEARLY;BYEASTER=0,', 'invalid'],
   ['FREQ=YEARLY;BYEASTER=1,x', 'invalid'],
-  ['FREQ=MONTHLY;BYDAY=+53MO', 'advanced'],
+  ['FREQ=YEARLY;BYDAY=+53MO', 'advanced'],
   ['FREQ=MONTHLY;BYDAY=+54MO', 'invalid'],
   ['FREQ=DAILY;BYSECOND=+59', 'advanced'],
   ['FREQ=DAILY;BYSECOND=+60', 'invalid'],
