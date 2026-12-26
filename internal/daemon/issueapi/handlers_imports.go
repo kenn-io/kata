@@ -194,7 +194,8 @@ type importClaimItemState struct {
 	mapped        bool
 	sourceNewer   bool
 	sourceCurrent bool
-	needsClaim    bool // the import would edit the issue itself
+	needsClaim    bool               // the import would edit the issue itself
+	recorded      *db.SourceSnapshot // from the previous import
 }
 
 func importItemFederatedClaimState(
@@ -223,6 +224,7 @@ func importItemFederatedClaimState(
 	incoming := db.SnapshotImport(params, item)
 	sourceNewer := db.ImportSourceNewer(mapping, issue, item, incoming)
 	return importClaimItemState{
+		recorded:      mapping.SourceSnapshot,
 		item:          item,
 		sourceCurrent: db.ImportSourceCurrent(mapping.SourceUpdatedAt, item.UpdatedAt),
 		issue:         issue,
@@ -276,21 +278,23 @@ func importItemLinkClaimPeers(
 		}
 		out = append(out, peer)
 	}
-	if state.mapped && !state.sourceNewer {
-		if len(out) != 0 {
-			out = append(out, state.issue)
-		}
-		return out, nil
-	}
+	unchanged := state.mapped && !state.sourceNewer
+	changesLinks := len(out) != 0
 	for _, importLink := range item.Links {
+		if source == "beads" && state.mapped && importLink.Type == "blocks" {
+			waiting, ok := states[importLink.TargetExternalID]
+			created := ok && !waiting.mapped
+			if !created && !state.recorded.AddsBlock(importLink.TargetExternalID, state.sourceNewer, state.sourceCurrent) {
+				continue
+			}
+		} else if unchanged {
+			continue
+		}
 		target, mapped, err := importLinkClaimTarget(ctx, store, projectID, source, importLink.TargetExternalID, states)
 		if err != nil {
 			return nil, err
 		}
-		if !mapped {
-			continue
-		}
-		if state.mapped {
+		if mapped && state.mapped {
 			fromID, toID := state.issue.ID, target.ID
 			if importLink.Type == "related" && fromID > toID {
 				fromID, toID = toID, fromID
@@ -301,7 +305,13 @@ func importItemLinkClaimPeers(
 				return nil, httpd.InternalAPIError(err)
 			}
 		}
-		out = append(out, target)
+		changesLinks = true
+		if mapped {
+			out = append(out, target)
+		}
+	}
+	if unchanged && changesLinks {
+		out = append(out, state.issue)
 	}
 	return out, nil
 }
