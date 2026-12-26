@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"testing"
