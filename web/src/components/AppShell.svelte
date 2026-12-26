@@ -2223,6 +2223,11 @@
     border-radius: 0;
   }
 
+  :is(.kata-feature, .drawer-detail) :global(.mutation-message .kit-notice__message) {
+    max-height: 30dvh;
+    overflow-y: auto;
+  }
+
   .kata-layout {
     min-height: 0;
     flex: 1;
