@@ -301,8 +301,6 @@ func checkImportOccurrenceClearsClose(t *testing.T, store db.Storage) error {
 	checkOccurrenceClearsClose(t, store, "ticktick", "0#", -time.Minute)
 	checkOccurrenceClearsClose(t, store, "todoist", "open#", -time.Minute)
 	checkOccurrenceClearsClose(t, store, "todoist", "open#", time.Hour)
-	// Todoist can report a new date without a newer update time.
-	checkOccurrenceClearsClose(t, store, "todoist", "open#", -3*time.Minute)
 	return nil
 }
 
@@ -352,7 +350,7 @@ func checkOccurrenceClearsClose(t *testing.T, store db.Storage, provider, openRa
 	require.NoError(t, err)
 	require.Equal(t, "open", issue.Status)
 	require.Equal(t, "Newer local work", issue.Body)
-	if provider == "todoist" && moved > -2*time.Minute {
+	if provider == "todoist" {
 		require.Equal(t, "Renamed", issue.Title)
 		labels, err := store.LabelsForIssue(ctx, issue.ID)
 		require.NoError(t, err)

@@ -162,6 +162,9 @@ changes, the next sync reopens the closed issue for the new occurrence.
   pending until the task moves on again.
 - **Rescheduling also reopens the issue.** Kata does not tell a postponed task
   from a new occurrence.
+- **The date needs a newer update time.** If Todoist reports a new date without
+  one, the closed issue stays closed with a pending change. Run
+  `kata reopen <ref>`.
 - **One-way mode does not track dates.** An issue you close in Kata stays closed
   until you run `kata reopen <ref>`.
 

@@ -91,15 +91,3 @@ func TestTickTickSeparateRolloverReplay(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, plan.Apply)
 }
-
-// A task that starts to repeat can keep an update time older than the last
-// status read. Without its first date, a later move could not be recognized.
-func TestFirstOccurrenceDateIsSavedWithOlderVersion(t *testing.T) {
-	p := db.ImportBatchParams{Source: "todoist:project", ManageStatusSeparately: true}
-	current := db.IssueStatusObservation{Raw: new("open"), Version: time.Now()}
-	incoming := db.IssueStatusObservation{Raw: new("open#2026-03-20"), Version: current.Version.Add(-time.Hour)}
-	plan, err := p.PlanImportStatusObservation(&current, &incoming)
-	require.NoError(t, err)
-	require.Equal(t, db.ImportStatusPlan{Save: true}, plan)
-	require.True(t, incoming.Version.After(current.Version), "the saved version must not go back")
-}

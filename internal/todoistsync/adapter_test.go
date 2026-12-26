@@ -332,13 +332,11 @@ func TestRunnerMissingTaskDoesNotReuseClosedResultForOpenIssue(t *testing.T) {
 // until the task moves to its next date in Todoist. That sync drops the close
 // and reopens the issue; a close made for the new date stays.
 func TestRunnerReopensIssueWhenRepeatingTaskMovesOn(t *testing.T) {
-	for _, scenario := range []string{"known update time", "null update time", "same update time", "update time becomes known"} {
-		t.Run(scenario, func(t *testing.T) {
+	for name, nullFields := range map[string][]string{"known update time": nil, "null update time": {"updated_at"}} {
+		t.Run(name, func(t *testing.T) {
 			ctx := t.Context()
 			store, binding, f := newRunnerFixture(t, "two-way")
-			if scenario == "null update time" || scenario == "update time becomes known" {
-				f.nullFields = []string{"updated_at"}
-			}
+			f.nullFields = nullFields
 			f.row.Recurring, f.row.OccurrenceDate = true, "2026-10-07"
 			f.now = time.Now().UTC()
 			sync := func() error {
@@ -371,15 +369,7 @@ func TestRunnerReopensIssueWhenRepeatingTaskMovesOn(t *testing.T) {
 			requireState("closed", 1)
 
 			f.mu.Lock()
-			f.row.OccurrenceDate = "2026-10-08"
-			switch scenario {
-			case "same update time":
-			case "update time becomes known":
-				// Todoist's clock is behind the time of the last sync.
-				f.nullFields, f.row.UpdatedAt = nil, f.now.Add(-time.Hour)
-			default:
-				f.row.UpdatedAt = f.now
-			}
+			f.row.OccurrenceDate, f.row.UpdatedAt = "2026-10-08", f.now
 			f.mu.Unlock()
 			require.Error(t, sync(), "the pending close is still refused before the import drops it")
 			requireState("open", 0)

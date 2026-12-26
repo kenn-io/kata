@@ -124,15 +124,7 @@ func (p ImportBatchParams) PlanImportStatusObservation(current, incoming *IssueS
 		}
 		return ImportStatusPlan{Save: true, Apply: true}, nil
 	}
-	if equalImportOptionalString(current.Raw, incoming.Raw) {
-		return plan, nil
-	}
-	if p.hasNewOccurrenceDate(current.Raw, incoming.Raw) && !incoming.Version.After(current.Version) {
-		// The date itself shows that this read is newer. A provider can move
-		// it without a newer update time, and the sync claim fences older runs.
-		incoming.Version = current.Version.Add(time.Millisecond)
-	}
-	if incoming.Version.Before(current.Version) {
+	if equalImportOptionalString(current.Raw, incoming.Raw) || incoming.Version.Before(current.Version) {
 		return plan, nil
 	}
 	if p.tracksOccurrences() && current.Raw != nil && incoming.Raw != nil {
@@ -159,17 +151,6 @@ func (p ImportBatchParams) PlanImportStatusObservation(current, incoming *IssueS
 		return plan, fmt.Errorf("%w: status observation changed at the same timestamp", ErrImportValidation)
 	}
 	return ImportStatusPlan{Save: true, Apply: true}, nil
-}
-
-// hasNewOccurrenceDate reports whether a claimed two-way import read another
-// date for a repeating task than the one imported before.
-func (p ImportBatchParams) hasNewOccurrenceDate(current, incoming *string) bool {
-	if !p.ManageStatusSeparately || !p.tracksOccurrences() || current == nil || incoming == nil {
-		return false
-	}
-	_, oldDate, _ := strings.Cut(*current, "#")
-	_, date, _ := strings.Cut(*incoming, "#")
-	return date != "" && date != oldDate
 }
 
 // ImportAppliesStatusOnly reports whether an applied status observation leaves
