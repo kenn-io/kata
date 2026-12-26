@@ -170,7 +170,7 @@ func printAuditClosesTable(cmd *cobra.Command, bs []byte) error {
 		if _, err := fmt.Fprintf(w, "%-20s  %-12s  %-6s  %-7s  %-15s  %-15s  %s\n",
 			r.Time, textsafe.Line(authorname.Display(r.Actor)), textsafe.Line(r.Issue), textsafe.Line(parent), textsafe.Line(r.Reason),
 			textsafe.Line(strings.Join(r.EvidenceTypes, ",")),
-			flagsCol); err != nil {
+			textsafe.Line(flagsCol)); err != nil {
 			return err
 		}
 	}
