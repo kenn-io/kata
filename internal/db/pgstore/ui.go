@@ -688,10 +688,10 @@ func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 			WHERE strpos(s.title_fold, word) = 0
 				AND strpos(s.body_fold, word) = 0
 				AND strpos(LOWER(i.short_id), word) = 0
-				AND NOT (
-					(strpos(word, '#' || LOWER(i.short_id)) > 0 OR strpos($%d, kata_fold(p.name) || '#' || LOWER(i.short_id)) > 0)
-					AND strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), word) > 0
-				)
+				AND NOT (strpos(word, '#' || LOWER(i.short_id)) > 0
+					AND strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), word) > 0)
+				AND NOT (strpos($%d, kata_fold(p.name) || '#' || LOWER(i.short_id)) > 0
+					AND strpos(' ' || kata_fold(p.name) || ' ', ' ' || word || ' ') > 0)
 				AND NOT EXISTS (
 					SELECT 1 FROM comments c
 					WHERE c.issue_id = i.id AND strpos(c.body_fold, word) > 0

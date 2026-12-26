@@ -510,7 +510,11 @@ func RunUISnapshotCollectionContract(t *testing.T, open func(*testing.T) db.Stor
 		require.Equal(t, []string{searchTarget.UID}, uiIssueUIDs(found.Issues), "text %q", text)
 	}
 
-	for _, text := range []string{"#", "E#", "north equipe", "North Équipe#" + searchTarget.ShortID + " beta"} {
+	for _, text := range []string{
+		"#", "E#", "north equipe",
+		"North Équipe#" + searchTarget.ShortID + " beta",
+		"North Équipe#" + searchTarget.ShortID + " quipe",
+	} {
 		found, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Text: text})
 		require.NoError(t, err)
 		assert.Empty(t, uiIssueUIDs(found.Issues), "text %q", text)
