@@ -1565,7 +1565,7 @@ func readUIReferenceIssues(
 		) OR ` + idMatch + `)`
 		args = append(args, string(encoded), phrase)
 	} else if len(words) > 0 {
-		statement += " AND (" + titleMatch + strings.Repeat(" AND "+titleMatch, len(words)-1) + " OR " + idMatch + ")"
+		statement += " AND (" + titleMatch + strings.Repeat(" AND "+titleMatch, len(words)-1) + " OR " + idMatch + ")" // #nosec G202 -- only constant SQL and placeholders are concatenated.
 		for _, word := range words {
 			args = append(args, word)
 		}
