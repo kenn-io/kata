@@ -239,6 +239,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   newer version, that version can replace them. Todoist title and label changes
   arrive even when Todoist reports no update time. See
   [schema 67](development/postgres-migrations.md#schema-67-import-owner-snapshots).
+- Keep text you add in Kata to a [Notion](operations/notion-sync.md) task whose
+  page has an uploaded image or file. Notion signs file addresses again on each
+  read, and sync took that for an edit and deleted your text. Paragraphs, quotes,
+  lists, and dividers from Notion also stay separate now, so a note below a quote
+  no longer looks like part of it. A page you already imported gets this when its
+  text next changes in Notion.
 - Import Beads parent-child dependencies as `parent` links and non-blocking
   ones, such as `discovered-from`, as `related` links. Every dependency used to
   become a `blocks` link. Run `kata import --source-format beads` again to
