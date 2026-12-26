@@ -1,7 +1,7 @@
 import { authorName } from '@kenn-io/kata-ui'
 
 import { buildAttentionGroups, type AttentionViewer } from './attention'
-import { firstPageSize, type UISnapshot } from '../state/snapshot'
+import type { UISnapshot } from '../state/snapshot'
 import { localDateString } from './dates'
 import type {
   KataProjectSummary,
@@ -95,19 +95,17 @@ export function kataViewIncludesDates(
   return true
 }
 
-export function newestTopLevel(page: UISnapshot, inbox = false): UISnapshot | null | undefined {
-  if (page.collection.length < firstPageSize) return undefined
+export function newestTopLevel(page: UISnapshot, inbox = false): UISnapshot | undefined {
   const today = localDateString()
   const hidden = new Set<string>()
   for (const link of page.collection_links) {
     if (link.type !== 'parent' || link.to_status !== 'open') continue
-    if (inbox && link.to_scheduled_on_date && link.to_scheduled_on_date > today) continue
     hidden.add(link.from_issue_uid)
   }
   const collection = page.collection.filter(
     (issue) => !hidden.has(issue.uid) && (!inbox || kataViewIncludesDates('inbox', issue, today)),
   )
-  return collection.length ? { ...page, collection } : null
+  return collection.length ? { ...page, collection } : undefined
 }
 
 const defaultCollator = new Intl.Collator()

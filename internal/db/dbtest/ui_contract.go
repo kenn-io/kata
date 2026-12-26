@@ -2,7 +2,6 @@ package dbtest
 
 import (
 	"context"
-	"database/sql"
 	_ "embed"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -162,65 +161,6 @@ func RunUISnapshotUnresolvedGraphContract(t *testing.T, store db.Storage, exec f
 		{FromUID: missingParent, ToUID: source.UID, Kind: "parent", Layout: true},
 		{FromUID: source.UID, ToUID: missingChild, Kind: "parent", Layout: true},
 	}, snapshot.GraphEdges)
-}
-
-// RunUISnapshotOpenPageContract checks that a page ends on the same row as the browser list.
-func RunUISnapshotOpenPageContract(t *testing.T, store interface {
-	db.Storage
-	db.UIStore
-	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}, newestStamp string) {
-	t.Helper()
-	ctx := t.Context()
-	project := createCursorProject(ctx, t, store)
-	issues := make([]db.Issue, 4)
-	for i := range issues {
-		issues[i] = createCursorIssue(ctx, t, store, project.ID, fmt.Sprintf("Task %d", i))
-	}
-	slices.SortFunc(issues, func(a, b db.Issue) int { return strings.Compare(a.UID, b.UID) })
-	for i, stamp := range []string{
-		newestStamp, "2026-10-01T20:00:00.123001Z",
-		"2026-10-01T20:00:00.123999Z", "2026-10-01T01:00:00Z",
-	} {
-		_, err := store.ExecContext(ctx, `UPDATE issues SET updated_at=$1 WHERE id=$2`, stamp, issues[i].ID)
-		require.NoError(t, err)
-	}
-	ordinary, err := store.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Limit: 2})
-	require.NoError(t, err)
-	assert.Equal(t, []string{issues[2].UID, issues[1].UID}, uiIssueUIDs(ordinary.Issues))
-	want := []string{issues[0].UID, issues[1].UID}
-	for _, query := range []db.UISnapshotQuery{
-		{Limit: 1}, {Limit: 2}, {Limit: 2, Statuses: []string{"ready"}},
-	} {
-		query.View, query.Preview = "all-open", true
-		page, err := store.ReadUISnapshot(ctx, query)
-		require.NoError(t, err)
-		assert.Equal(t, want[:query.Limit], uiIssueUIDs(page.Issues), "%+v", query)
-	}
-
-	parent := issues[3]
-	_, err = store.ExecContext(ctx, `UPDATE issues SET metadata='{"scheduled_on":"2099-01-02T01:00:00Z"}' WHERE id=$1`, parent.ID)
-	require.NoError(t, err)
-	createCursorLink(ctx, t, store, issues[0], parent, "parent")
-	createCursorLink(ctx, t, store, issues[1], parent, "related")
-	for _, want := range []string{"2099-01-01", ""} {
-		if want == "" {
-			for _, issue := range []db.Issue{issues[0], parent} {
-				_, _, _, err = store.CloseIssue(ctx, issue.ID, "done", "user-a", "Completed", nil)
-				require.NoError(t, err)
-			}
-		}
-		page, err := store.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Statuses: []string{"all"}, Limit: 4, Preview: true, TimeZone: "America/New_York"})
-		require.NoError(t, err)
-		require.Len(t, page.CollectionLinks, 2)
-		for _, link := range page.CollectionLinks {
-			if link.Type == "parent" {
-				assert.Equal(t, want, link.ToScheduledOnDate)
-			} else {
-				assert.Empty(t, link.ToScheduledOnDate)
-			}
-		}
-	}
 }
 
 // RunUISnapshotCompletenessContract verifies that an unbounded browser

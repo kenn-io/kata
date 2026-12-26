@@ -16,8 +16,6 @@ export interface UILink {
   to_issue_id: number
   to_issue_uid: string
   to_qualified_id: string
-  /** Start date of an open parent in the requested time zone, on preview pages. */
-  to_scheduled_on_date?: string
   /** Current status of the to_issue_uid issue. */
   to_status: string
   /** Current title of the to_issue_uid issue. Present only in selected.links. */

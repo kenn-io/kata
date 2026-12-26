@@ -16,11 +16,6 @@ import (
 	"go.kenn.io/kata/internal/db/dbtest/searchfold"
 )
 
-func TestUISnapshotOpenPageContract(t *testing.T) {
-	t.Parallel()
-	dbtest.RunUISnapshotOpenPageContract(t, openUIStore(t), "2026-10-01 21:00:00 +0000 UTC")
-}
-
 func TestUISnapshotGraphReachContract(t *testing.T) {
 	t.Parallel()
 	dbtest.RunUISnapshotGraphReachContract(t, func(t *testing.T) db.Storage {

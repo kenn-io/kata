@@ -71,7 +71,7 @@ func (s *Store) ReadUISnapshot(ctx context.Context, query db.UISnapshotQuery) (d
 		if err != nil {
 			return db.UISnapshotData{}, err
 		}
-		data.CollectionLinks, err = readUICollectionLinks(ctx, tx, data.Issues, query, s.uiLinkDetailRead)
+		data.CollectionLinks, err = readUICollectionLinks(ctx, tx, data.Issues, query.AllowedIssueIDs, s.uiLinkDetailRead)
 		if err != nil {
 			return db.UISnapshotData{}, err
 		}
@@ -298,11 +298,11 @@ func readUIDescendants(
 	childSet := uiPostgresIssueAllowlist(&linkArgs, "l.from_issue_id", childIDs)
 	parentSet := uiPostgresIssueAllowlist(&linkArgs, "l.to_issue_id", slices.Concat(childIDs, seedIDs))
 	linkRows, err := tx.QueryContext(ctx,
-		db.UILinkSelect+` WHERE l.type = 'parent' AND `+childSet+` AND `+parentSet+` ORDER BY l.id`, linkArgs...)
+		uiLinkSelect+` WHERE l.type = 'parent' AND `+childSet+` AND `+parentSet+` ORDER BY l.id`, linkArgs...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read UI descendant links: %w", mapSQLError(err, nil))
 	}
-	links, err := collectUIDetailedLinks(linkRows, db.UISnapshotQuery{})
+	links, err := collectUIDetailedLinks(linkRows)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -803,12 +803,7 @@ func readUIIssues(ctx context.Context, tx *sql.Tx, query db.UISnapshotQuery,
 		}
 		closedTotal = &total
 	} else {
-		if query.Preview {
-			// Match the browser's millisecond precision and UID tie break at the page boundary.
-			statement += ` ORDER BY substr(` + instantKeySQL("i", "updated_at") + `, 1, 23) DESC, i.uid ASC`
-		} else {
-			statement += ` ORDER BY i.updated_at DESC, i.id DESC`
-		}
+		statement += ` ORDER BY i.updated_at DESC, i.id DESC`
 		if limit > 0 && !postFiltered {
 			args = append(args, limit)
 			statement += fmt.Sprintf(` LIMIT $%d`, len(args)) // #nosec G202 -- only a generated placeholder number is interpolated.
@@ -1018,7 +1013,7 @@ func readUILinksForIssue(ctx context.Context, tx *sql.Tx, issueID int64, allowed
 	// statistics it expects few live issues, and joins every pair of them
 	// before it looks at a link.
 	statement := `WITH links AS MATERIALIZED (` + linkSelect + ` WHERE from_issue_id = $1 OR to_issue_id = $1)
-		` + db.UILinkSelect + `
+		` + uiLinkSelect + `
 		WHERE fi.deleted_at IS NULL AND fp.deleted_at IS NULL
 		AND ti.deleted_at IS NULL AND tp.deleted_at IS NULL`
 	if allow := uiPostgresIssueAllowlist(&args, `l.from_issue_id`, allowedIssueIDs); allow != "" {
@@ -1034,7 +1029,7 @@ func readUILinksForIssue(ctx context.Context, tx *sql.Tx, issueID int64, allowed
 	if err != nil {
 		return nil, fmt.Errorf("read selected UI links: %w", mapSQLError(err, nil))
 	}
-	links, err := collectUIDetailedLinks(rows, db.UISnapshotQuery{})
+	links, err := collectUIDetailedLinks(rows)
 	if err != nil {
 		return nil, err
 	}
@@ -1167,11 +1162,11 @@ func readUIGraphLinks(ctx context.Context, tx *sql.Tx, issues []db.UIIssue) ([]d
 	args := make([]any, 0, 2)
 	fromSet := uiPostgresIssueAllowlist(&args, "l.from_issue_id", ids)
 	toSet := uiPostgresIssueAllowlist(&args, "l.to_issue_id", ids)
-	rows, err := tx.QueryContext(ctx, db.UILinkSelect+` WHERE `+fromSet+` AND `+toSet+` ORDER BY l.id`, args...)
+	rows, err := tx.QueryContext(ctx, uiLinkSelect+` WHERE `+fromSet+` AND `+toSet+` ORDER BY l.id`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("read UI graph links: %w", mapSQLError(err, nil))
 	}
-	links, err := collectUIDetailedLinks(rows, db.UISnapshotQuery{})
+	links, err := collectUIDetailedLinks(rows)
 	if err != nil {
 		return nil, err
 	}
@@ -1272,7 +1267,7 @@ func readUIExistingIssueIDs(ctx context.Context, tx *sql.Tx, issueIDs []int64) (
 }
 
 func readUICollectionLinks(
-	ctx context.Context, tx *sql.Tx, issues []db.UIIssue, query db.UISnapshotQuery,
+	ctx context.Context, tx *sql.Tx, issues []db.UIIssue, allowedIssueIDs []int64,
 	onDetailRead func(),
 ) ([]db.UILink, error) {
 	if len(issues) == 0 {
@@ -1285,13 +1280,13 @@ func readUICollectionLinks(
 	args := make([]any, 0, 2)
 	fromSet := uiPostgresIssueAllowlist(&args, "l.from_issue_id", ids)
 	toSet := uiPostgresIssueAllowlist(&args, "l.to_issue_id", ids)
-	statement := query.CollectionLinkSelect() + ` WHERE (` + fromSet + ` OR ` + toSet + `)
+	statement := uiLinkSelect + ` WHERE (` + fromSet + ` OR ` + toSet + `)
 		AND fi.deleted_at IS NULL AND fp.deleted_at IS NULL
 		AND ti.deleted_at IS NULL AND tp.deleted_at IS NULL` // #nosec G202 -- endpoint predicates use fixed column names and bound issue ID sets.
-	if allow := uiPostgresIssueAllowlist(&args, `l.from_issue_id`, query.AllowedIssueIDs); allow != "" {
+	if allow := uiPostgresIssueAllowlist(&args, `l.from_issue_id`, allowedIssueIDs); allow != "" {
 		statement += ` AND ` + allow
 	}
-	if allow := uiPostgresIssueAllowlist(&args, `l.to_issue_id`, query.AllowedIssueIDs); allow != "" {
+	if allow := uiPostgresIssueAllowlist(&args, `l.to_issue_id`, allowedIssueIDs); allow != "" {
 		statement += ` AND ` + allow
 	}
 	statement += " AND " + authorizedLinkPredicate(ctx, "l.", &args)
@@ -1303,7 +1298,7 @@ func readUICollectionLinks(
 	if err != nil {
 		return nil, fmt.Errorf("read UI collection links: %w", mapSQLError(err, nil))
 	}
-	links, err := collectUIDetailedLinks(rows, query)
+	links, err := collectUIDetailedLinks(rows)
 	if err != nil {
 		return nil, err
 	}
@@ -1327,13 +1322,27 @@ func uiPostgresIssueAllowlist(args *[]any, column string, issueIDs []int64) stri
 	return fmt.Sprintf(`%s = ANY($%d::bigint[])`, column, len(*args))
 }
 
-func collectUIDetailedLinks(rows *sql.Rows, query db.UISnapshotQuery) ([]db.UILink, error) {
+const uiLinkSelect = `SELECT l.id, l.from_issue_id, l.from_issue_uid,
+	l.to_issue_id, l.to_issue_uid, l.type, l.author, l.created_at,
+	fp.name, fi.short_id, fi.status, tp.name, ti.short_id, ti.status
+	FROM links l
+	JOIN issues fi ON fi.id = l.from_issue_id
+	JOIN projects fp ON fp.id = fi.project_id
+	JOIN issues ti ON ti.id = l.to_issue_id
+	JOIN projects tp ON tp.id = ti.project_id`
+
+func collectUIDetailedLinks(rows *sql.Rows) ([]db.UILink, error) {
 	defer func() { _ = rows.Close() }()
 	links := []db.UILink{}
 	for rows.Next() {
 		var link db.UILink
+		var fromProject, fromShort, toProject, toShort string
 		var createdAt string
-		if err := query.ScanUILink(rows, &link, &createdAt); err != nil {
+		if err := rows.Scan(
+			&link.ID, &link.FromIssueID, &link.FromIssueUID,
+			&link.ToIssueID, &link.ToIssueUID, &link.Type, &link.Author, &createdAt,
+			&fromProject, &fromShort, &link.FromStatus, &toProject, &toShort, &link.ToStatus,
+		); err != nil {
 			return nil, fmt.Errorf("scan detailed UI link: %w", mapSQLError(err, nil))
 		}
 		var err error
@@ -1341,6 +1350,8 @@ func collectUIDetailedLinks(rows *sql.Rows, query db.UISnapshotQuery) ([]db.UILi
 		if err != nil {
 			return nil, fmt.Errorf("parse detailed UI link created_at: %w", err)
 		}
+		link.FromQualifiedID = fromProject + "#" + fromShort
+		link.ToQualifiedID = toProject + "#" + toShort
 		links = append(links, link)
 	}
 	if err := rows.Err(); err != nil {

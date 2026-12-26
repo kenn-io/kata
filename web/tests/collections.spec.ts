@@ -181,7 +181,8 @@ test('project creation and quick capture use the designated inbox project', asyn
 test('keeps focus, scroll, and newest rows while the rest load', async ({ page, kata }) => {
   const credentials = await kata.launch(page)
   await page.goto('about:blank')
-  for (let i = 0; i < 199; i++) {
+  await page.setViewportSize({ width: 1280, height: 360 })
+  for (let i = 0; i < 9; i++) {
     await kata.seedIssue(page, credentials, { title: `Task ${i}` })
   }
   const parent = await kata.seedIssue(page, credentials, { title: 'Newest parent' })
@@ -197,7 +198,7 @@ test('keeps focus, scroll, and newest rows while the rest load', async ({ page, 
   })
   const rows = page.locator('.issue-row')
   const firstRows = () =>
-    rows.evaluateAll((items) => items.slice(0, 30).map((item) => item.getAttribute('data-uid')))
+    rows.evaluateAll((items) => items.slice(0, 10).map((item) => item.getAttribute('data-uid')))
   const body = page.locator('.table-body')
   const parentRow = page.getByRole('button', { name: /Newest parent/ })
   try {
@@ -205,12 +206,16 @@ test('keeps focus, scroll, and newest rows while the rest load', async ({ page, 
     await expect(parentRow).toBeVisible()
     await expect(parentRow).not.toHaveAttribute('aria-expanded')
     const before = await firstRows()
-    expect(before).toHaveLength(30)
-    await rows.nth(20).focus()
-    const scroll = await body.evaluate((element) => (element.scrollTop = 320))
+    expect(before).toHaveLength(10)
+    await rows.nth(5).focus()
+    const scroll = await body.evaluate((element) => {
+      element.scrollTop = 80
+      return element.scrollTop
+    })
+    expect(scroll).toBeGreaterThan(0)
     held.resolve()
     await expect(parentRow).toHaveAttribute('aria-expanded', 'false')
-    await expect(rows.nth(20)).toBeFocused()
+    await expect(rows.nth(5)).toBeFocused()
     expect(await body.evaluate((element) => element.scrollTop)).toBe(scroll)
     expect(await firstRows()).toEqual(before)
     await parentRow.press('ArrowRight')

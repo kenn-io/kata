@@ -26,10 +26,6 @@ export type ReadUISnapshotParams = {
   time_zone?: string
   limit?: number
   /**
-   * With limit and without closed_limit, return the newest updates first to the millisecond, breaking ties by ascending UID. Include open parent start dates on collection links.
-   */
-  preview?: boolean
-  /**
    * When set (1-1000), collection holds every matching open issue but only this many of the most recently closed matching issues, and closed_total counts every matching closed issue. Not accepted for the today, upcoming, deadlines, and delegated views.
    */
   closed_limit?: number

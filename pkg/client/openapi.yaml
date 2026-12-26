@@ -9835,9 +9835,6 @@ components:
           type: string
         to_qualified_id:
           type: string
-        to_scheduled_on_date:
-          description: Start date of an open parent in the requested time zone, on preview pages.
-          type: string
         to_status:
           description: Current status of the to_issue_uid issue.
           type: string
@@ -17428,13 +17425,6 @@ paths:
           schema:
             format: int64
             type: integer
-        - description: With limit and without closed_limit, return the newest updates first to the millisecond, breaking ties by ascending UID. Include open parent start dates on collection links.
-          explode: false
-          in: query
-          name: preview
-          schema:
-            description: With limit and without closed_limit, return the newest updates first to the millisecond, breaking ties by ascending UID. Include open parent start dates on collection links.
-            type: boolean
         - description: When set (1-1000), collection holds every matching open issue but only this many of the most recently closed matching issues, and closed_total counts every matching closed issue. Not accepted for the today, upcoming, deadlines, and delegated views.
           explode: false
           in: query

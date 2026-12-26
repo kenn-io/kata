@@ -13087,7 +13087,6 @@ func (c *Client) ReadUISnapshot(ctx context.Context, options *ReadUISnapshotRequ
 		"limit":               {Style: "form", Explode: &[]bool{false}[0]},
 		"list_version":        {Style: "form", Explode: &[]bool{false}[0]},
 		"local_date":          {Style: "form", Explode: &[]bool{false}[0]},
-		"preview":             {Style: "form", Explode: &[]bool{false}[0]},
 		"project_uid":         {Style: "form", Explode: &[]bool{false}[0]},
 		"selected_issue_uid":  {Style: "form", Explode: &[]bool{false}[0]},
 		"text":                {Style: "form", Explode: &[]bool{false}[0]},

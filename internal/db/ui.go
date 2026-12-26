@@ -5,8 +5,6 @@ import (
 	"context"
 	"slices"
 	"time"
-
-	"go.kenn.io/kata/internal/metadata"
 )
 
 // UIEventCursorSQL reads the latest visible event or retained reset cursor.
@@ -54,7 +52,6 @@ type UISnapshotQuery struct {
 	ReadyAt         string
 	DefaultTimezone string
 	Limit           int
-	Preview         bool
 	// ClosedLimit, when positive, returns every matching open issue but only
 	// the ClosedLimit most recently closed matching issues, and reports the
 	// number of matching closed issues in UISnapshotData.ClosedTotal. Views
@@ -132,58 +129,14 @@ func ProjectUIPlanningDates(issue *UIIssue, query UISnapshotQuery, scheduledDefa
 // UILink enriches a stored link with stable display references for each end.
 type UILink struct {
 	Link
-	FromQualifiedID   string `json:"from_qualified_id"`
-	FromStatus        string `json:"from_status" doc:"Current status of the from_issue_uid issue."`
-	ToQualifiedID     string `json:"to_qualified_id"`
-	ToStatus          string `json:"to_status" doc:"Current status of the to_issue_uid issue."`
-	ToScheduledOnDate string `json:"to_scheduled_on_date,omitempty" doc:"Start date of an open parent in the requested time zone, on preview pages."`
+	FromQualifiedID string `json:"from_qualified_id"`
+	FromStatus      string `json:"from_status" doc:"Current status of the from_issue_uid issue."`
+	ToQualifiedID   string `json:"to_qualified_id"`
+	ToStatus        string `json:"to_status" doc:"Current status of the to_issue_uid issue."`
 	// Only the selected issue's links carry titles, so a large collection's
 	// links stay small.
 	FromTitle string `json:"from_title,omitempty" doc:"Current title of the from_issue_uid issue. Present only in selected.links."`
 	ToTitle   string `json:"to_title,omitempty" doc:"Current title of the to_issue_uid issue. Present only in selected.links."`
-}
-
-const uiLinkColumns = `SELECT l.id, l.from_issue_id, l.from_issue_uid,
-	l.to_issue_id, l.to_issue_uid, l.type, l.author, l.created_at,
-	fp.name, fi.short_id, fi.status, tp.name, ti.short_id, ti.status`
-
-const uiLinkJoins = ` FROM links l
-	JOIN issues fi ON fi.id = l.from_issue_id
-	JOIN projects fp ON fp.id = fi.project_id
-	JOIN issues ti ON ti.id = l.to_issue_id
-	JOIN projects tp ON tp.id = ti.project_id`
-
-const UILinkSelect = uiLinkColumns + uiLinkJoins
-
-// CollectionLinkSelect includes scheduling data for parents outside the opening page.
-func (q UISnapshotQuery) CollectionLinkSelect() string {
-	if !q.Preview {
-		return UILinkSelect
-	}
-	return uiLinkColumns + `,
-		CASE WHEN l.type = 'parent' AND ti.status = 'open' THEN ti.metadata ELSE '' END,
-		COALESCE(r.timezone, '')` + uiLinkJoins + ` LEFT JOIN recurrences r ON r.id = ti.recurrence_id`
-}
-
-// ScanUILink projects the parent's start in the same zone as the collection.
-func (q UISnapshotQuery) ScanUILink(row interface{ Scan(...any) error }, link *UILink, createdAt any) error {
-	var fromProject, fromShort, toProject, toShort, raw, zone string
-	fields := []any{
-		&link.ID, &link.FromIssueID, &link.FromIssueUID,
-		&link.ToIssueID, &link.ToIssueUID, &link.Type, &link.Author, createdAt,
-		&fromProject, &fromShort, &link.FromStatus, &toProject, &toShort, &link.ToStatus,
-	}
-	if q.Preview {
-		fields = append(fields, &raw, &zone)
-	}
-	if err := row.Scan(fields...); err != nil {
-		return err
-	}
-	link.FromQualifiedID = fromProject + "#" + fromShort
-	link.ToQualifiedID = toProject + "#" + toShort
-	var err error
-	link.ToScheduledOnDate, _, err = metadata.CalendarDate(raw, "scheduled_on", &q.TimeZone, cmp.Or(zone, q.DefaultTimezone))
-	return err
 }
 
 // UIGraphEdge carries a canonical directed edge when one endpoint is not

@@ -10506,9 +10506,6 @@ type UILink struct {
 	ToIssueUID    string  `json:"to_issue_uid" validate:"required"`
 	ToQualifiedID string  `json:"to_qualified_id" validate:"required"`
 
-	// ToScheduledOnDate Start date of an open parent in the requested time zone, on preview pages.
-	ToScheduledOnDate *string `json:"to_scheduled_on_date,omitempty"`
-
 	// ToStatus Current status of the to_issue_uid issue.
 	ToStatus string `json:"to_status" validate:"required"`
 

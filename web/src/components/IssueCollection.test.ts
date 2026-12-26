@@ -132,10 +132,7 @@ describe('IssueCollection', () => {
     })
     await fireEvent.click(screen.getByRole('button', { name: /Sort by Title/ }))
     expect(visibleRows()[0]?.textContent).toContain('Zebra')
-    await view.rerender({ loading: false })
-    expect(screen.getByText('Newest tasks only')).toBeTruthy()
-    expect(visibleRows()[0]?.textContent).toContain('Zebra')
-    await view.rerender({ partial: false })
+    await view.rerender({ partial: false, loading: false })
     expect(visibleRows()[0]?.textContent).toContain(baseIssues[0]!.title)
   })
 

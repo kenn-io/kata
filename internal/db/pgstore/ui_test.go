@@ -16,11 +16,6 @@ import (
 	"go.kenn.io/kata/internal/testenv/sqlcount"
 )
 
-func TestUISnapshotOpenPageContract(t *testing.T) {
-	ParallelTestSlot(t)
-	dbtest.RunUISnapshotOpenPageContract(t, openUIStore(t), "2026-10-01T17:00:00-04:00")
-}
-
 func TestUISnapshotGraphReachContract(t *testing.T) {
 	ParallelTestSlot(t)
 	dbtest.RunUISnapshotGraphReachContract(t, func(t *testing.T) db.Storage {
@@ -115,7 +110,7 @@ func TestUIIssueSetReadersBindIssueSetAsOneArray(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = tx.Rollback() })
 
-	collection, err := readUICollectionLinks(ctx, tx, issues, db.UISnapshotQuery{AllowedIssueIDs: ids}, nil)
+	collection, err := readUICollectionLinks(ctx, tx, issues, ids, nil)
 	require.NoError(t, err)
 	graph, err := readUIGraphLinks(ctx, tx, issues)
 	require.NoError(t, err)

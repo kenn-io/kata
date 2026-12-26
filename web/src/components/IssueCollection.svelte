@@ -1208,7 +1208,7 @@
         {#snippet trailing()}
           <span class="count">
             {#if partial}
-              {loading ? 'Loading…' : 'Newest tasks only'}
+              Loading…
             {:else}
               {totalFilteredIssues()} {totalFilteredIssues() === 1 ? 'task' : 'tasks'}
             {/if}

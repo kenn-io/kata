@@ -8,36 +8,27 @@ import type { KataProjectSummary, KataTaskSummary } from './types'
 
 test('waits for the full Inbox when every task on the first page starts later', () => {
   const page = {
-    collection: Array.from({ length: 200 }, (_, i) => ({
+    collection: Array.from({ length: 2 }, (_, i) => ({
       uid: String(i),
       scheduled_on_date: '2099-01-01',
       metadata: {},
     })),
     collection_links: [],
   } as unknown as UISnapshot
-  expect(newestTopLevel(page, true)).toBeNull()
-  expect(newestTopLevel(page, false)?.collection).toHaveLength(200)
+  expect(newestTopLevel(page, true)).toBeUndefined()
+  expect(newestTopLevel(page, false)?.collection).toHaveLength(2)
 })
 
 test('shows subtasks only when their parent is outside the view', () => {
   const page = {
-    collection: Array.from({ length: 200 }, (_, i) => ({ uid: String(i), metadata: {} })),
+    collection: Array.from({ length: 2 }, (_, i) => ({ uid: String(i), metadata: {} })),
     collection_links: [
       { type: 'parent', from_issue_uid: '0', to_status: 'open' },
       { type: 'parent', from_issue_uid: '1', to_status: 'closed' },
-      {
-        type: 'parent',
-        from_issue_uid: '2',
-        to_status: 'open',
-        to_scheduled_on_date: '2099-01-01',
-      },
     ],
   } as unknown as UISnapshot
   expect(newestTopLevel(page, true)?.collection).toEqual(page.collection.slice(1))
-  expect(newestTopLevel(page, false)?.collection).toEqual([
-    page.collection[1],
-    ...page.collection.slice(3),
-  ])
+  expect(newestTopLevel(page, false)?.collection).toEqual(page.collection.slice(1))
 })
 
 const today = '2026-05-15'
