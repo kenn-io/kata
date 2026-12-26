@@ -260,7 +260,7 @@ var BuiltInAvailable = func() bool {
 }
 
 func stockOllama(e EmbeddingsConfig) bool {
-	if e.BaseURL == "" || e.Model == "" || (e.API != "" && e.API != embedconfig.APIOpenAI) || e.APIKey != "" || e.APIKeyFile != "" || e.APIKeyEnv != "" {
+	if (e.API != "" && e.API != embedconfig.APIOpenAI) || e.APIKey != "" || e.APIKeyFile != "" || e.APIKeyEnv != "" {
 		return false
 	}
 	endpoint, err := embedconfig.CanonicalEndpoint(e.BaseURL, false)

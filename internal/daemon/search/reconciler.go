@@ -219,12 +219,8 @@ func (r *Reconciler) restoreModel(ctx context.Context) {
 			backoff = r.cfg.MinBackoff
 		}
 		r.mu.Lock()
-		recovered := r.restoreErr != nil && err == nil
 		r.restoreErr = err
 		r.mu.Unlock()
-		if recovered {
-			r.RetryNow()
-		}
 		timer.Reset(delay)
 	}
 }

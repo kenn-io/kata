@@ -146,7 +146,7 @@ func daemonLocalEmbeddingsCmd() *cobra.Command {
 	return cmd
 }
 
-// An empty index leaves offline setup and provider switches to the file-based path.
+// An empty index leaves offline setup, provider switches, and pending restarts to the file-based path.
 func enableRunningSearch(ctx context.Context, run localEmbeddingsRun) (string, error) {
 	ns, err := daemonruntime.NewNamespace()
 	if err != nil {
@@ -205,23 +205,14 @@ func enableRunningSearch(ctx context.Context, run localEmbeddingsRun) (string, e
 			}
 			return "", errors.New("search setup failed")
 		case "restart":
-			if status.Job.TurningOff != nil && *status.Job.TurningOff {
-				return "", nil
-			}
-			err := run.restart(ctx, func() error { return nil })
-			if err != nil {
-				return "", fmt.Errorf("search settings saved; they take effect when the service restarts: %w", err)
-			}
-			return "new", nil
-		case "downloading":
+			return "", nil
+		default:
 			waiting = true
 			select {
 			case <-ctx.Done():
 				return "", ctx.Err()
 			case <-time.After(250 * time.Millisecond):
 			}
-		default:
-			return "", fmt.Errorf("unexpected search setup state %q", status.Job.State)
 		}
 	}
 }
@@ -346,10 +337,8 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 			return "", err
 		}
 		if switchProvider && !confirmed {
-			if yes, err := confirm(ctx, 0); err != nil {
+			if _, err := confirm(ctx, 0); err != nil {
 				return "", err
-			} else if !yes {
-				return "", errors.New("local embeddings setup cancelled")
 			}
 		}
 		if _, err := localEmbeddingsEndpoint(ctx, embedlocal.Options{SkipOllama: true, Executable: installed.Executable}); err != nil {

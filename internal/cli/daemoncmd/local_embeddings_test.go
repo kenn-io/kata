@@ -541,7 +541,6 @@ func TestLocalEmbeddingsRestartRollback(t *testing.T) {
 			})
 			out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings", "--yes")
 			if scenario == "older managed daemon" {
-				require.ErrorContains(t, err, "search settings saved; they take effect when the service restarts")
 				requireActivationManagerRefusal(t, err, "systemd")
 				return
 			}
