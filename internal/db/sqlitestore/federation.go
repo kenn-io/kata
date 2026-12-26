@@ -352,8 +352,8 @@ func (d *Store) CountActiveFederationEnrollments(ctx context.Context, projectID 
 
 // SkipFederationQuarantine marks a quarantine skipped and advances the matching
 // cursor. Push quarantine skip never deletes local events; it records that the
-// operator intentionally moved the outbound cursor past them and marks them
-// local-only, so a later hub reset keeps them.
+// operator intentionally moved the outbound cursor past them and marks the ones
+// a later hub reset keeps.
 func (d *Store) SkipFederationQuarantine(ctx context.Context, p db.SkipFederationQuarantineParams) (db.FederationQuarantine, error) {
 	return retryWrite1(ctx, d, func() (db.FederationQuarantine, error) {
 		return d.skipFederationQuarantine(ctx, p)

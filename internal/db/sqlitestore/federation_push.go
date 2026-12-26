@@ -50,6 +50,18 @@ func (d *Store) KeepFederationCommentDependentLocal(ctx context.Context, project
 	return kept, err
 }
 
+// FederationSentCursor returns the last pushed creation batch the hub may have.
+func (d *Store) FederationSentCursor(ctx context.Context, projectID int64) (int64, error) {
+	return db.FederationSentCursor(ctx, d, projectID)
+}
+
+// SetFederationSentCursor stores the cursor FederationSentCursor returns.
+func (d *Store) SetFederationSentCursor(ctx context.Context, projectID, cursor int64) error {
+	return d.relayTx(ctx, func(tx *sql.Tx) error {
+		return db.SetFederationSentCursorTx(ctx, tx, projectID, cursor)
+	})
+}
+
 // FederationKeptIssue reports whether a task's creation is retained locally.
 func (d *Store) FederationKeptIssue(ctx context.Context, projectID int64, issueUID string) (bool, error) {
 	return db.FederationKeptIssue(ctx, d, projectID, issueUID)

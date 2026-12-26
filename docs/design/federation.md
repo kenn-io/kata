@@ -462,8 +462,8 @@ quarantines and negotiated relay quarantines. A legacy pull retry returns
 `federation_quarantine_retry_unsupported`.
 
 Only legacy push quarantine supports an intentional skip. It advances past the
-batch without delivering that work, and marks the skipped events local-only so a
-later reset does not delete their history. Negotiated relays reject skip because a
+batch without delivering that work, and marks the part a later reset keeps.
+Negotiated relays reject skip because a
 legacy cursor change cannot satisfy their acknowledgement and root-acceptance
 rules. See [Quarantine](../operations/federation.md#quarantine) for commands,
 confirmation phrases and recovery choices.
@@ -485,17 +485,17 @@ state. A spoke whose pull cursor is below that boundary receives
 push-enabled spoke refuses to reset while it has unaccepted local-origin events
 or an active quarantine. `kata federation status` reports these reset blockers.
 A read-only spoke has no push that could clear a blocker, so its reset runs and
-keeps the events held since it last left. After clearing the project, a reset
-rebuilds it from the held and local-only events.
+keeps the edits held since it last left.
 
-Where an issue came from decides what survives. An issue the hub never had keeps
-its whole history in every project it moved through. For any other issue, a reset
-deletes the hub's history and this spoke's moves, because a move carries the whole
-issue and would bring back one the hub purged. Held and local-only edits stay in
-the event log, but the baseline written by the purge has a later clock, so it wins
-over every older field change. Only comments, comment edits, and added labels and
-links still show. Edits to an issue the hub does not send again stay in the event
-log without an issue. See
+A reset must not bring back a task the hub purged. It keeps a creation only if
+the hub cannot have received it, so before each push with a creation the spoke
+stores the push's last event ID, and takes it back only when the hub refuses the
+push or the connection fails. Tasks that ever moved between projects get no
+protection, because a spoke cannot tell from its log whether the hub still has
+them. On other shared tasks, skipped comments, comment edits, and added labels
+and links stay. Other skipped edits go, because one newer than the hub's snapshot
+would show a state the hub never gets. Held edits all stay in the log, and the
+ordinary clock order decides which version shows. See
 [What a reset keeps](../operations/federation.md#what-a-reset-keeps).
 
 ## Cron Replay And Compatibility

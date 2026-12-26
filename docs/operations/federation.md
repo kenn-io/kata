@@ -2509,7 +2509,7 @@ apply.
 
 A read-only rejoin keeps held offline tasks and edits local until push is
 enabled. If the hub purges a task in the project before that, the project resets
-and [only some of those edits stay](#what-a-reset-keeps).
+and [only some of that work stays](#what-a-reset-keeps).
 
 If you run `join` naming a *different* project while a local project still
 holds the hub project's UID, Kata refuses the join with
@@ -3100,14 +3100,14 @@ kata federation quarantine skip <id> \
 
 For a legacy spoke, skipping advances its push cursor past the quarantined
 event range. It does not delete local events, and it does not make skipped work
-appear on the hub. The skipped work stays on this computer until the project
-resets, and [part of it stays after that](#what-a-reset-keeps).
+appear on the hub. If the hub later purges a task in the project, the project
+resets and [only some of the skipped work stays](#what-a-reset-keeps).
 
-A skipped task never reaches the hub, and neither do later changes to it. To
-share it, create it again as a new task. While the project still contains a task
-with skipped work, the spoke refuses to move any task into or out of it with
-`federated_move_unsupported`, because a move sends the task's comments to the
-hub. Move the task on the hub instead.
+A skipped task that stays local never reaches the hub, and neither do later
+changes to it. To share it, create it again as a new task. A move sends the
+task's comments to the hub, so after a skip the spoke can refuse to move tasks
+into or out of the project, and refuses to move a task with a skipped comment,
+with `federated_move_unsupported`. Move the task on the hub instead.
 
 ### Withheld creations after a root checkpoint
 
@@ -3192,26 +3192,23 @@ events or an active quarantine. Negotiated relays use the full
 ### What a reset keeps
 
 A reset replaces a direct spoke's copy of the project with the hub's current
-version. It then adds back undelivered work: batches passed over with
+version. It keeps some work that never reached the hub: batches passed over with
 [`quarantine skip`](#other-validation-quarantines), and offline work held by a
 [read-only rejoin](#rejoining-after-a-leave).
 
-| Work on this computer that the hub never accepted | After the reset |
+| Skipped or held work | After the reset |
 | --- | --- |
-| Tasks created here that the hub never had | Kept in full, in the project you moved them to |
-| New comments and edits to comments on shared tasks | Kept |
-| Labels and links added to shared tasks | Kept |
-| Title, body, owner, priority, metadata, close, reopen, or delete on shared tasks | Replaced by the hub's version |
-| Labels and links removed from shared tasks | Back again |
-| Moves of shared tasks to another project | Dropped, together with comments added after the move |
-| Any work on a task that the hub purged | Gone from the project |
+| Tasks created here that the hub cannot have received | Kept in full |
+| Comments, comment edits, and added labels and links on shared tasks | Kept |
+| Skipped: other changes to shared tasks, such as a new title, a close, or a removed label or link | Dropped |
+| Held: other changes to shared tasks | The newer of your change and the hub's version shows, on the hub too once push is enabled |
+| Any work on a task that the hub purged | Gone |
+| Any work on a task that ever moved between projects | Can be lost |
 
-Turning push on later does not bring replaced edits back. The hub's version is
-newer, so it wins there too. Run `kata export` before the reset if you need them.
-
-After a dropped move, the task is missing on this computer until its original
-project resets as well. The hub still has it. If the hub purged a task that you
-moved here, your copy stays until the project you moved it to resets.
+A new task is also lost if a push that contained it ended without an answer, for
+example because the connection broke or a proxy returned an error. Kata cannot
+tell whether the hub received that task and purged it. Work skipped with an older
+version of Kata is lost too. Run `kata export` first if you need any of it.
 
 ## Consistency limitations
 

@@ -559,6 +559,10 @@ type Storage interface {
 	HasKeptFederationEvents(ctx context.Context, projectID int64) (bool, error)
 	KeepFederationCommentDependentLocal(ctx context.Context, projectID, eventID int64) (bool, error)
 	FederationKeptIssue(ctx context.Context, projectID int64, issueUID string) (bool, error)
+	// FederationSentCursor returns the last event of a push with a creation that
+	// the hub may have received. A reset keeps only creations after it.
+	FederationSentCursor(ctx context.Context, projectID int64) (int64, error)
+	SetFederationSentCursor(ctx context.Context, projectID, cursor int64) error
 	PendingFederationPushStats(ctx context.Context, projectID int64, originInstanceUID string, afterID int64) (int64, int64, error)
 	AdvanceFederationPushCursor(ctx context.Context, projectID, nextCursor int64) error
 	// AcknowledgeFederationPush advances the push cursor. It also deletes this

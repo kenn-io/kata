@@ -70,7 +70,7 @@ var Scenarios = []dbtest.Scenario{
 	dbtest.CheckWithBackend("expired assignment federation replay", checkExpiredAssignmentFederationReplay),
 	dbtest.Check("federation rejoin cron dependents", checkFederationRejoinCronDependents),
 	dbtest.Check("federation rejoin reset retention", checkFederationRejoinResetRetention),
-	dbtest.Check("federation reset keeps local work", checkFederationResetKeepsLocalWork),
+	dbtest.Check("federation reset keeps local work", checkFederationResetKeepsLocalWork, "FederationSentCursor", "SetFederationSentCursor"),
 	dbtest.Check("federation rejoin move gate", checkFederationRejoinMoveGate),
 	dbtest.Check("federation rejoin comment reply", checkFederationRejoinCommentReply, "KeepFederationCommentDependentLocal"),
 	dbtest.Check("federation materializing event", checkFederationMaterializingEvent, "CreateProject", "CreateIssue", "UpsertFederationBinding", "MoveIssueProject", "PendingFederationPushEvents", "EventsAfter", "IsFederationEventAcknowledged", "AcknowledgeFederationPushEvents"),
