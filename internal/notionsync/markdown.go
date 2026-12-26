@@ -5,14 +5,24 @@ import (
 	"strings"
 )
 
-// Notion signs the address of an uploaded file again on each read. The path
-// identifies the file; the signed query expires within an hour.
-var signedFileQuery = regexp.MustCompile(`(?i)(https://[^\s<>"?]+)\?(?:[^\s<>"')\]#]*[&;])?(?:x-amz-)?signature=[^\s<>"')\]#]*`)
+// Notion signs the address of an uploaded file again on each read, which
+// changes the values of the signing parameters and nothing else.
+var (
+	signedFileAddress = regexp.MustCompile(`(?i)https://[^\s<>"?]+\?(?:[^\s<>"')\]#]*[&;])?x-amz-signature=[^\s<>"')\]#]*`)
+	signingValue      = regexp.MustCompile(`(?i)([?&;]x-amz-(?:algorithm|credential|date|expires|security-token|signature|signedheaders)=)[^&]*`)
+)
 
 // sameMarkdown reports whether two reads of a page have the same content.
 func sameMarkdown(previous, current string) bool {
-	return previous == current ||
-		signedFileQuery.ReplaceAllString(previous, "$1") == signedFileQuery.ReplaceAllString(current, "$1")
+	return previous == current || withoutSigningValues(previous) == withoutSigningValues(current)
+}
+
+// withoutSigningValues keeps the parameter names, so that a signed address
+// still differs from an unsigned one.
+func withoutSigningValues(markdown string) string {
+	return signedFileAddress.ReplaceAllStringFunc(markdown, func(address string) string {
+		return signingValue.ReplaceAllString(address, "$1")
+	})
 }
 
 var markdownListItem = regexp.MustCompile(`^(?:[-*+]|\d+[.)])\s`)

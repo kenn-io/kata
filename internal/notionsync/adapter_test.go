@@ -708,7 +708,7 @@ func TestNotionKeepsLocalBodyWhenFileAddressesChange(t *testing.T) {
 	const file = "https://files.example/space/image_(1).png"
 	body := func(address string) string { return "Steps\n![Screenshot](" + address + ")\nExpected result" }
 	signed := func(n int) string {
-		return fmt.Sprintf("%s?X-Amz-Date=2026010%dT000000Z&X-Amz-Signature=%d&x-id=GetObject", file, n, n)
+		return fmt.Sprintf("%s?X-Amz-Credential=key%d&X-Amz-Date=2026010%dT000000Z&X-Amz-Expires=3600&X-Amz-Signature=%d&x-id=GetObject", file, n, n, n)
 	}
 	for name, tc := range map[string]struct {
 		markdown string
@@ -717,6 +717,9 @@ func TestNotionKeepsLocalBodyWhenFileAddressesChange(t *testing.T) {
 		"signed again":              {body(signed(2)), true},
 		"text changed":              {body(signed(2)) + " changed", false},
 		"file replaced":             {strings.ReplaceAll(body(signed(2)), "image_(1)", "image_(2)"), false},
+		"signature removed":         {body(file), false},
+		"own parameter added":       {body(signed(2) + "&version=2"), false},
+		"own parameter changed":     {strings.ReplaceAll(body(signed(2)), "GetObject", "HeadObject"), false},
 		"unsigned address replaced": {body(file + "?version=2"), false},
 	} {
 		t.Run(name, func(t *testing.T) {
