@@ -1968,13 +1968,13 @@
     if (snapshotRoute.kind === 'route-error') return false
     const loaded = snapshots.state.intent
     const intent = requestIntentForRoute(snapshotRoute, loaded)
-    const page =
+    const pageAbort =
       !snapshots.state.snapshot && !preview && showNewestFirst(snapshotRoute)
-        ? requestSnapshot(
-            { ...intent, limit: 200 },
-            { signal: new AbortController().signal, full: true },
-          )
+        ? new AbortController()
         : undefined
+    const page =
+      pageAbort &&
+      requestSnapshot({ ...intent, limit: 200 }, { signal: pageAbort.signal, full: true })
     const load = snapshots.load(intent, { full })
     const generation = snapshots.state.generation
     void page
@@ -1996,7 +1996,7 @@
       .catch(() => {
         // The full request handles errors and retries.
       })
-    const accepted = await load
+    const accepted = await load.finally(() => pageAbort?.abort())
     if (snapshots.state.authenticationRequired) {
       requireAuthentication()
       return false

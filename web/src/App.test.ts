@@ -51,15 +51,19 @@ describe('App', () => {
     )
     const page = Promise.withResolvers<Response>()
     const full = Promise.withResolvers<Response>()
+    const pageAborted = vi.fn()
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(requestOf(input, init).url)
+      const request = requestOf(input, init)
+      const url = new URL(request.url)
       if (url.pathname.endsWith('/daemons')) return Response.json(daemonRoster())
       if (url.pathname.endsWith('/telemetry')) return telemetryAccepted()
       if (!url.pathname.endsWith('/snapshot')) return Response.json({})
-      return url.searchParams.get('limit') === '200' ? page.promise : full.promise
+      if (url.searchParams.get('limit') !== '200') return full.promise
+      request.signal.addEventListener('abort', pageAborted)
+      return page.promise
     })
     render(App)
-    return { page, full }
+    return { page, full, pageAborted }
   }
 
   it('shows the newest top-level tasks without editing or counts until the list arrives', async () => {
@@ -108,10 +112,11 @@ describe('App', () => {
     expect(screen.queryByText('Example issue')).toBeNull()
   })
 
-  it('ignores a late opening page after the full list arrives', async () => {
-    const { page, full } = openingLists()
+  it('cancels the opening page and ignores a late response after the full list arrives', async () => {
+    const { page, full, pageAborted } = openingLists()
     full.resolve(Response.json(snapshot()))
     await screen.findByText('1 task')
+    expect(pageAborted).toHaveBeenCalledOnce()
     const late = snapshot()
     late.collection[0]!.title = 'Late task'
     page.resolve(Response.json(late))
