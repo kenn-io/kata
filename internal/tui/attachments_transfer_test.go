@@ -635,13 +635,39 @@ func TestAttachmentPromptPathForms(t *testing.T) {
 			assert.Equal(t, "hello", string(rec.all()[0].body))
 		}
 	})
+	t.Run("escaped trailing space", func(t *testing.T) {
+		if filepath.Separator == '\\' {
+			t.Skip("Windows paths use backslashes as separators")
+		}
+		dir := t.TempDir()
+		t.Chdir(dir)
+		src(t, dir, "notes.txt ")
+		require.NoError(t, os.WriteFile(`notes.txt\`, []byte("wrong"), 0o600))
+		for _, form := range []string{`notes.txt\ `, `notes.txt\  `} {
+			m, rec := upload(t, form)
+			require.Len(t, rec.all(), 1, m.input.err)
+			assert.Equal(t, "hello", string(rec.all()[0].body))
+		}
+	})
 	t.Run("literal filename takes precedence", func(t *testing.T) {
 		dir := t.TempDir()
 		t.Chdir(dir)
-		src(t, dir, " 'notes.txt'")
-		m, rec := upload(t, " 'notes.txt'")
+		src(t, dir, "'notes.txt'")
+		m, rec := upload(t, "'notes.txt' ")
 		require.Len(t, rec.all(), 1, m.input.err)
 		assert.Equal(t, "hello", string(rec.all()[0].body))
+	})
+	t.Run("broken literal symlink", func(t *testing.T) {
+		if filepath.Separator == '\\' {
+			t.Skip("creating symlinks may require privileges on Windows")
+		}
+		dir := t.TempDir()
+		t.Chdir(dir)
+		src(t, dir, "notes.txt")
+		require.NoError(t, os.Symlink("missing", "'notes.txt'"))
+		m, rec := upload(t, "'notes.txt'")
+		assert.Empty(t, rec.all())
+		assert.Contains(t, m.input.err, "attachment.add failed")
 	})
 	t.Run("home relative", func(t *testing.T) {
 		home := setHome(t)

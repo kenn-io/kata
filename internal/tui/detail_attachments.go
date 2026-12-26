@@ -10,11 +10,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/tui/tuiclient"
-	"go.kenn.io/kit/fsname"
 )
 
 // attachmentRows lists the issue's valid attachment references for the
@@ -145,35 +146,44 @@ func formatAttachmentSize(n int64) string {
 	return fmt.Sprintf("%.1f %s", value, suffix)
 }
 
+func trimUploadPath(raw string) string {
+	raw = strings.TrimLeftFunc(raw, unicode.IsSpace)
+	path := strings.TrimRightFunc(raw, unicode.IsSpace)
+	if filepath.Separator != '\\' && len(path) < len(raw) {
+		// An odd run of backslashes protects the first trailing space.
+		if (len(path)-len(strings.TrimRight(path, `\`)))%2 != 0 {
+			_, size := utf8.DecodeRuneInString(raw[len(path):])
+			return raw[:len(path)+size]
+		}
+	}
+	return path
+}
+
 // Prefer the literal upload path before interpreting terminal drag-and-drop quoting.
 func expandPromptPath(raw string) (string, error) {
-	path, err := expandHome(raw)
+	path, err := expandHome(trimUploadPath(raw))
 	if err != nil {
 		return "", err
 	}
-	if _, err := os.Stat(path); err == nil {
+	if _, err := os.Lstat(path); err == nil {
 		return path, nil
 	}
-	raw = strings.TrimSpace(raw)
 	switch {
-	case len(raw) >= 2 && raw[0] == '\'' && raw[len(raw)-1] == '\'':
-		raw = strings.ReplaceAll(raw[1:len(raw)-1], `'\''`, "'")
-	case filepath.Separator == '\\':
-		raw = fsname.UnquoteWindowsPath(raw)
-	default:
-		if len(raw) >= 2 && raw[0] == '"' && raw[len(raw)-1] == '"' {
-			raw = raw[1 : len(raw)-1]
-		}
+	case len(path) >= 2 && path[0] == '\'' && path[len(path)-1] == '\'':
+		path = strings.ReplaceAll(path[1:len(path)-1], `'\''`, "'")
+	case len(path) >= 2 && path[0] == '"' && path[len(path)-1] == '"':
+		path = path[1 : len(path)-1]
+	case filepath.Separator != '\\':
 		var b strings.Builder
-		for i := 0; i < len(raw); i++ {
-			if raw[i] == '\\' && i+1 < len(raw) {
+		for i := 0; i < len(path); i++ {
+			if path[i] == '\\' && i+1 < len(path) {
 				i++
 			}
-			b.WriteByte(raw[i])
+			b.WriteByte(path[i])
 		}
-		raw = b.String()
+		path = b.String()
 	}
-	return expandHome(raw)
+	return path, nil
 }
 
 func expandHome(raw string) (string, error) {
