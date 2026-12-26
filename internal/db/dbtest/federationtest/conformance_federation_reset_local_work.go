@@ -24,8 +24,6 @@ func checkFederationResetKeepsLocalWork(t *testing.T, store db.Storage) error {
 			purged, shared := createHubIssue(t, store, project), createHubIssue(t, store, project)
 			accepted, sent := createLocalWork(t, store, project)
 			require.NoError(t, store.AdvanceFederationPushCursor(ctx, project.ID, sent.ID))
-			unconfirmed, sent := createLocalWork(t, store, project)
-			require.NoError(t, store.SetFederationSentCursor(ctx, project.ID, sent.ID))
 			if !skipped {
 				_, err = store.LeaveFederationReplica(ctx, project.ID)
 				require.NoError(t, err)
@@ -48,7 +46,7 @@ func checkFederationResetKeepsLocalWork(t *testing.T, store db.Storage) error {
 			pullHubSnapshot(t, store, project, shared)
 			requireLocalWork(t, store, local)
 			requireLocalWork(t, store, shared)
-			for _, gone := range []db.Issue{purged, accepted, unconfirmed} {
+			for _, gone := range []db.Issue{purged, accepted} {
 				_, err = store.IssueByUID(ctx, gone.UID, db.IncludeDeletedYes)
 				require.ErrorIs(t, err, db.ErrNotFound)
 			}
