@@ -1102,10 +1102,6 @@ func sortUIReferences(data *db.UIReferencesData) {
 		return data.Projects[i].Name < data.Projects[j].Name ||
 			(data.Projects[i].Name == data.Projects[j].Name && data.Projects[i].UID < data.Projects[j].UID)
 	})
-	sort.Slice(data.Issues, func(i, j int) bool {
-		return data.Issues[i].QualifiedID < data.Issues[j].QualifiedID ||
-			(data.Issues[i].QualifiedID == data.Issues[j].QualifiedID && data.Issues[i].UID < data.Issues[j].UID)
-	})
 	sort.Strings(data.Owners)
 	sort.Strings(data.Labels)
 }
