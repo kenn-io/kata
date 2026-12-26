@@ -882,7 +882,7 @@ func readUIIssues(
 		}
 		closedTotal = &total
 	} else {
-		if limit > 1 && query.ClosedLimit == 0 {
+		if limit > 0 && query.ClosedLimit == 0 {
 			// Match the browser's millisecond precision and UID tie break at the page boundary.
 			statement += ` ORDER BY substr(` + instantKeySQL("i", "updated_at") + `, 1, 23) DESC, i.uid ASC`
 		} else {

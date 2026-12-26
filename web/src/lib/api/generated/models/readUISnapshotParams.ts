@@ -25,7 +25,7 @@ export type ReadUISnapshotParams = {
   local_date?: string
   time_zone?: string
   /**
-   * Without closed_limit, values above 1 keep the most recently updated matching issues, comparing times to the millisecond and breaking ties by ascending UID.
+   * Without closed_limit, limit keeps the most recently updated matching issues, comparing times to the millisecond and breaking ties by ascending UID.
    */
   limit?: number
   /**

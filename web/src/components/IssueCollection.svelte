@@ -16,6 +16,7 @@
   import type { KataTaskSearchFilters, KataTaskSummary } from '../lib/kata/types'
   import type { KataCurrentView } from '../lib/kata/authority'
   import {
+    DEFAULT_KATA_TASK_SORT,
     sortSetting,
     sortKataTasks,
     toggleKataTaskSort,
@@ -276,7 +277,7 @@
   })
   // null is Logbook's order, last closed first, which no saved sort changes.
   const effectiveSort = $derived.by((): KataTaskSort | null => {
-    if (logbookView) return null
+    if (logbookView || partial) return logbookView ? null : DEFAULT_KATA_TASK_SORT
     const keyColumn = optionalColumnForSort(sort.key)
     return keyColumn &&
       keyColumn !== 'id' &&

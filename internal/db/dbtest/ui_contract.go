@@ -191,7 +191,11 @@ func RunUISnapshotOpenPageContract(t *testing.T, store interface {
 		query.View, query.Limit = "all-open", 2
 		page, err := store.ReadUISnapshot(ctx, query)
 		require.NoError(t, err)
-		assert.Equal(t, []string{issues[0].UID, issues[1].UID}, uiIssueUIDs(page.Issues), "%+v", query)
+		require.Equal(t, []string{issues[0].UID, issues[1].UID}, uiIssueUIDs(page.Issues), "%+v", query)
+		query.Limit = 1
+		first, err := store.ReadUISnapshot(ctx, query)
+		require.NoError(t, err)
+		assert.Equal(t, uiIssueUIDs(page.Issues[:1]), uiIssueUIDs(first.Issues), "%+v", query)
 	}
 
 	parent := issues[3]

@@ -902,7 +902,7 @@ type ReadUISnapshotQuery struct {
 	LocalDate          *string `json:"local_date,omitempty"`
 	TimeZone           *string `json:"time_zone,omitempty"`
 
-	// Limit Without closed_limit, values above 1 keep the most recently updated matching issues, comparing times to the millisecond and breaking ties by ascending UID.
+	// Limit Without closed_limit, limit keeps the most recently updated matching issues, comparing times to the millisecond and breaking ties by ascending UID.
 	Limit *int64 `json:"limit,omitempty"`
 
 	// ClosedLimit When set (1-1000), collection holds every matching open issue but only this many of the most recently closed matching issues, and closed_total counts every matching closed issue. Not accepted for the today, upcoming, deadlines, and delegated views.

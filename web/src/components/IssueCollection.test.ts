@@ -120,6 +120,24 @@ describe('IssueCollection', () => {
     expect(within(heading).getByText('2')).toBeTruthy()
   })
 
+  it('defers a new sort until the rest of the tasks arrive', async () => {
+    const newest = { ...baseIssues[1]!, title: 'Zebra' }
+    const view = render(IssueCollection, {
+      props: {
+        currentView: viewWithIssues([newest, baseIssues[0]!]),
+        partial: true,
+        loading: true,
+        onSelect: vi.fn(),
+      },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: /Sort by Title/ }))
+    expect(visibleRows()[0]?.textContent).toContain('Zebra')
+    await view.rerender({ loading: false })
+    expect(visibleRows()[0]?.textContent).toContain('Zebra')
+    await view.rerender({ partial: false })
+    expect(visibleRows()[0]?.textContent).toContain(baseIssues[0]!.title)
+  })
+
   it('keeps the focused newest row when more projects arrive', async () => {
     const first = { id: 'workspace', title: 'Workspace', issues: [baseIssues[1]!] }
     const second = { id: 'example', title: 'Example', issues: [baseIssues[0]!] }

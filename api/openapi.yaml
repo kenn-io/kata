@@ -17760,12 +17760,12 @@ paths:
           name: time_zone
           schema:
             type: string
-        - description: Without closed_limit, values above 1 keep the most recently updated matching issues, comparing times to the millisecond and breaking ties by ascending UID.
+        - description: Without closed_limit, limit keeps the most recently updated matching issues, comparing times to the millisecond and breaking ties by ascending UID.
           explode: false
           in: query
           name: limit
           schema:
-            description: Without closed_limit, values above 1 keep the most recently updated matching issues, comparing times to the millisecond and breaking ties by ascending UID.
+            description: Without closed_limit, limit keeps the most recently updated matching issues, comparing times to the millisecond and breaking ties by ascending UID.
             format: int64
             type: integer
         - description: When set (1-1000), collection holds every matching open issue but only this many of the most recently closed matching issues, and closed_total counts every matching closed issue. Not accepted for the today, upcoming, deadlines, and delegated views.
