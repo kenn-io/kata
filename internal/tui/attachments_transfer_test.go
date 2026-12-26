@@ -635,6 +635,21 @@ func TestAttachmentPromptPathForms(t *testing.T) {
 			assert.Equal(t, "hello", string(rec.all()[0].body))
 		}
 	})
+	t.Run("literal spaces in filename", func(t *testing.T) {
+		if filepath.Separator == '\\' {
+			t.Skip("Windows ignores trailing spaces in filenames")
+		}
+		home := setHome(t)
+		t.Chdir(home)
+		require.NoError(t, os.WriteFile("notes.txt", []byte("wrong"), 0o600))
+		src(t, home, "notes.txt ")
+		src(t, home, " notes.txt")
+		for _, form := range []string{"~/notes.txt ", " notes.txt"} {
+			m, rec := upload(t, form)
+			require.Len(t, rec.all(), 1, "%q: %s", form, m.input.err)
+			assert.Equal(t, "hello", string(rec.all()[0].body), "%q", form)
+		}
+	})
 	t.Run("escaped trailing space", func(t *testing.T) {
 		if filepath.Separator == '\\' {
 			t.Skip("Windows paths use backslashes as separators")
