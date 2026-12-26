@@ -1,0 +1,596 @@
+<script lang="ts">
+  import {
+    Button,
+    Chip,
+    DetailDrawer,
+    EmptyState,
+    FilterDropdown,
+    LoadError,
+    SegmentedControl,
+    SelectDropdown,
+    Spinner,
+    StatusDot,
+    Table,
+  } from '@kenn-io/kit-ui'
+  import { untrack } from 'svelte'
+
+  import { listAllCronJobs, listAllCronRuns } from '../lib/api/generated/default/default'
+  import type { CronFleetProject, CronJob, CronRun } from '../lib/api/generated'
+  import type { ListAllCronRunsStatusItem } from '../lib/api/generated/models'
+  import { deliversIssues, runStatus, scheduleText } from '../lib/cron/format'
+  import {
+    cronStatusesFor,
+    type CronRouteState,
+    type CronStatus,
+    type CronTab,
+  } from '../lib/cron/route'
+  import { formatDateTime, relativeTime } from '../lib/kata/dates'
+
+  interface Props {
+    route: CronRouteState
+    /** The projects this session can read. */
+    projects: readonly { id: number; uid: string; name: string; cronPaused: boolean }[]
+    onRoute: (next: CronRouteState) => void
+    onOpenIssue: (projectUID: string, issueUID: string) => void
+  }
+
+  let { route, projects, onRoute, onOpenIssue }: Props = $props()
+
+  interface JobRow {
+    job: CronJob
+    last: CronRun | undefined
+  }
+  interface Failure {
+    code: string | number | undefined
+    message: string | undefined
+    unreachable: boolean
+  }
+
+  const pageSize = 50
+
+  let jobs = $state<JobRow[]>([])
+  let runs = $state<CronRun[]>([])
+  let nextBeforeUID = $state<string | undefined>()
+  // The projects the fleet reads answered with; the catalog omits some readable ones.
+  let fleetProjects = $state<readonly CronFleetProject[]>([])
+  let loading = $state(true)
+  let loadingMore = $state(false)
+  let moreFailed = $state(false)
+  let failure = $state<Failure | undefined>()
+  let reloads = $state(0)
+  let selected = $state<CronRun | undefined>()
+  let generation = 0
+
+  const projectIDs = $derived.by(() => {
+    const project = projects.find((candidate) => candidate.uid === route.projectUID)
+    return project ? [project.id] : []
+  })
+  // The reads depend on this key rather than on the arrays behind it, so a
+  // snapshot refresh that leaves the filters alone does not reload the page.
+  // An unreadable project and All projects both have no ids, so the key
+  // tells them apart: clearing that filter must read every project.
+  const readKey = $derived(
+    JSON.stringify([
+      route.tab,
+      route.projectUID === undefined ? null : projectIDs,
+      route.statuses,
+      route.jobUID ?? '',
+    ]),
+  )
+  const filtered = $derived(
+    route.projectUID !== undefined || route.statuses.length > 0 || route.jobUID !== undefined,
+  )
+  // Never the job's UID: a reload into the filter has neither list loaded.
+  const jobName = $derived(
+    runs.find((run) => run.job_uid === route.jobUID)?.job_name ??
+      jobs.find((row) => row.job.uid === route.jobUID)?.job.name ??
+      'Selected job',
+  )
+
+  function projectName(id: number): string {
+    return fleetProjects.find((project) => project.id === id)?.name ?? `Project ${id}`
+  }
+
+  function projectUID(id: number): string | undefined {
+    return fleetProjects.find((project) => project.id === id)?.uid
+  }
+
+  function projectPaused(id: number): boolean {
+    return projects.find((project) => project.id === id)?.cronPaused ?? false
+  }
+
+  class ReadFailure extends Error {
+    constructor(
+      readonly status: number | undefined,
+      message: string | undefined,
+    ) {
+      super(message)
+    }
+  }
+
+  /** Fails a read the daemon answered with anything but 200, by its HTTP status. */
+  function failRead(result: { status: number; data: unknown }): never {
+    // An error body is not always the daemon's envelope: a proxy or router may
+    // answer with plain text or nothing, and that still is a server that answered.
+    const envelope = result.data as { error?: { message?: unknown } } | undefined
+    const message = envelope?.error?.message
+    throw new ReadFailure(result.status, typeof message === 'string' ? message : undefined)
+  }
+
+  function describeFailure(error: unknown): Failure {
+    if (error instanceof ReadFailure) {
+      return { code: error.status, message: error.message, unreachable: false }
+    }
+    return { code: undefined, message: undefined, unreachable: true }
+  }
+
+  function runParams(before?: string) {
+    return {
+      limit: pageSize,
+      ...(projectIDs.length > 0 ? { project_ids: projectIDs } : {}),
+      // On Runs the address parse, the tab change and the Status menu admit only
+      // run statuses, so the Jobs-only `never_ran` never reaches this read.
+      ...(route.statuses.length > 0
+        ? { status: route.statuses as ListAllCronRunsStatusItem[] }
+        : {}),
+      ...(route.jobUID ? { job_uid: route.jobUID } : {}),
+      ...(before ? { before_uid: before } : {}),
+    }
+  }
+
+  async function read(current: number, signal: AbortSignal): Promise<void> {
+    // A project in the address that this session cannot read selects nothing:
+    // asking with no project ids would list every project instead.
+    if (route.projectUID !== undefined && projectIDs.length === 0) {
+      jobs = []
+      runs = []
+      nextBeforeUID = undefined
+      return
+    }
+    if (route.tab === 'jobs') {
+      const result = await listAllCronJobs(
+        {
+          ...(projectIDs.length > 0 ? { project_ids: projectIDs } : {}),
+          ...(route.statuses.length > 0 ? { status: route.statuses } : {}),
+        },
+        { signal },
+      )
+      if (result.status !== 200) failRead(result)
+      if (current !== generation) return
+      const { data } = result
+      // A daemon older than API 0.117 sends no last_runs and ignores the Status
+      // filter, so its answer cannot say which jobs ran or match the filter.
+      const lastRuns = data.last_runs
+      if (lastRuns === undefined) {
+        throw new ReadFailure(undefined, 'Cron jobs need a daemon with API 0.117 or later')
+      }
+      jobs = data.jobs.map((job) => ({ job, last: lastRuns[job.uid] }))
+      fleetProjects = data.projects
+    } else {
+      const result = await listAllCronRuns(runParams(), { signal })
+      if (result.status !== 200) failRead(result)
+      if (current !== generation) return
+      runs = result.data.runs
+      fleetProjects = result.data.projects
+      nextBeforeUID = result.data.next_before_uid
+    }
+  }
+
+  $effect(() => {
+    void readKey
+    void reloads
+    const controller = new AbortController()
+    const current = ++generation
+    untrack(() => {
+      loading = true
+      failure = undefined
+      moreFailed = false
+      loadingMore = false
+      selected = undefined
+      read(current, controller.signal)
+        .catch((error: unknown) => {
+          if (current === generation) failure = describeFailure(error)
+        })
+        .finally(() => {
+          if (current === generation) loading = false
+        })
+    })
+    return () => {
+      controller.abort()
+      generation++
+    }
+  })
+
+  async function loadMore(): Promise<void> {
+    const before = nextBeforeUID
+    if (!before || loadingMore) return
+    const current = generation
+    loadingMore = true
+    moreFailed = false
+    try {
+      const result = await listAllCronRuns(runParams(before))
+      if (result.status !== 200) failRead(result)
+      if (current !== generation) return
+      runs = [...runs, ...result.data.runs]
+      nextBeforeUID = result.data.next_before_uid
+      const known = new Set(fleetProjects.map((project) => project.id))
+      fleetProjects = [
+        ...fleetProjects,
+        ...result.data.projects.filter((project) => !known.has(project.id)),
+      ]
+    } catch {
+      if (current === generation) moreFailed = true
+    } finally {
+      if (current === generation) loadingMore = false
+    }
+  }
+
+  function changeTab(tab: CronTab): void {
+    const allowed = cronStatusesFor(tab)
+    onRoute({
+      tab,
+      projectUID: route.projectUID,
+      statuses: route.statuses.filter((s) => allowed.includes(s)),
+    })
+  }
+
+  function changeProject(uid: string): void {
+    onRoute({ ...route, projectUID: uid || undefined })
+  }
+
+  function toggleStatus(status: CronStatus): void {
+    onRoute({
+      ...route,
+      statuses: route.statuses.includes(status)
+        ? route.statuses.filter((value) => value !== status)
+        : [...route.statuses, status],
+    })
+  }
+
+  function openJobRuns(job: CronJob): void {
+    onRoute({
+      tab: 'runs',
+      projectUID: route.projectUID,
+      // Status filters a job by its latest run on Jobs, but a run by itself on
+      // Runs, so it does not carry over.
+      statuses: [],
+      jobUID: job.uid,
+    })
+  }
+
+  function clearJob(): void {
+    onRoute({ tab: route.tab, projectUID: route.projectUID, statuses: route.statuses })
+  }
+
+  function firstLine(run: CronRun): string {
+    return run.summary.message?.split('\n', 1)[0] ?? ''
+  }
+
+  function moment(iso: string | undefined): string {
+    return iso ? formatDateTime(iso) : '-'
+  }
+
+  function when(run: CronRun | undefined): string {
+    return run ? relativeTime(run.ended_at ?? run.started_at ?? run.created_at) : ''
+  }
+
+  const emptyTitle = $derived(
+    `No cron ${route.tab} ${filtered ? 'match these filters' : 'in readable projects'}`,
+  )
+</script>
+
+<section class="cron-page" aria-label="Cron">
+  <header>
+    <h2>Cron</h2>
+    <Button label="Refresh" disabled={loading} onclick={() => reloads++} />
+  </header>
+  <div class="tabs">
+    <SegmentedControl
+      ariaLabel="Cron views"
+      options={[
+        { value: 'jobs', label: 'Jobs' },
+        { value: 'runs', label: 'Runs' },
+      ]}
+      value={route.tab}
+      onchange={(value) => changeTab(value as CronTab)}
+    />
+  </div>
+  <div class="filters">
+    <SelectDropdown
+      title="Project"
+      value={route.projectUID ?? ''}
+      options={[
+        { value: '', label: 'All projects' },
+        ...projects.map((project) => ({ value: project.uid, label: project.name })),
+      ]}
+      onchange={changeProject}
+    />
+    <FilterDropdown
+      label="Status"
+      badgeCount={route.statuses.length}
+      sections={[
+        {
+          items: cronStatusesFor(route.tab).map((status) => ({
+            id: status,
+            label: status === 'never_ran' ? 'Never ran' : status,
+            active: route.statuses.includes(status),
+            onSelect: () => toggleStatus(status),
+          })),
+        },
+      ]}
+      onDeselectAll={() => onRoute({ ...route, statuses: [] })}
+    />
+    {#if route.tab === 'runs' && route.jobUID}
+      <Chip interactive uppercase={false} ariaLabel="Clear job filter" onclick={clearJob}>
+        <span>Job: {jobName}</span><span aria-hidden="true"> ×</span>
+      </Chip>
+    {/if}
+  </div>
+
+  {#if loading}
+    <div class="state" role="status"><Spinner size={20} label="Loading cron" /></div>
+  {:else if failure}
+    <LoadError
+      title={failure.code === undefined && !failure.unreachable && failure.message
+        ? failure.message
+        : `Can't load cron ${route.tab}`}
+      code={failure.code}
+      unreachable={failure.unreachable}
+      message={failure.message}
+      align="top"
+      onretry={() => reloads++}
+    />
+  {:else if route.tab === 'jobs' ? jobs.length === 0 : runs.length === 0}
+    <EmptyState align="top" title={emptyTitle} />
+  {:else}
+    <div class="table-scroll">
+      {#if route.tab === 'jobs'}
+        <Table bare unsorted aria-label="Cron jobs">
+          <thead>
+            <tr><th>Last run</th><th>Job</th><th>Project</th><th>Schedule</th></tr>
+          </thead>
+          <tbody>
+            {#each jobs as { job, last } (job.uid)}
+              <tr>
+                <td>
+                  {#if last}
+                    {@const status = runStatus(last)}
+                    <StatusDot status={status.dot} label={status.label} />
+                    <span class="gap">{status.label}</span>
+                    <span class="muted gap" title={last.ended_at ?? last.created_at}
+                      >{when(last)}</span
+                    >
+                  {:else if deliversIssues(job)}
+                    <span class="muted">Creates issues</span>
+                  {:else}
+                    <span class="muted">Never ran</span>
+                  {/if}
+                </td>
+                <td>
+                  <button type="button" class="link" onclick={() => openJobRuns(job)}
+                    >{job.name}</button
+                  >
+                  {#if !job.definition.enabled}<span class="muted gap">Paused</span>{/if}
+                  {#if projectPaused(job.project_id)}<span class="muted gap">Project paused</span
+                    >{/if}
+                </td>
+                <td>{projectName(job.project_id)}</td>
+                <td>{scheduleText(job.definition.trigger)}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </Table>
+      {:else}
+        <Table bare unsorted aria-label="Cron runs">
+          <thead>
+            <tr
+              ><th>Status</th><th>Job or workflow</th><th>Project</th><th>Recorded</th><th
+                >Summary</th
+              ><th>Issue</th></tr
+            >
+          </thead>
+          <tbody>
+            {#each runs as run (run.uid)}
+              {@const status = runStatus(run)}
+              <tr>
+                <td>
+                  <StatusDot status={status.dot} label={status.label} />
+                  <span class="gap">{status.label}</span>
+                </td>
+                <td>
+                  <button type="button" class="link" onclick={() => (selected = run)}
+                    >{run.job_name ?? run.workflow_name ?? run.job_uid ?? run.uid}</button
+                  >
+                </td>
+                <td>{projectName(run.project_id)}</td>
+                <td class="muted" title={run.created_at}>{relativeTime(run.created_at)}</td>
+                <td class="summary">{firstLine(run)}</td>
+                <td>
+                  {#if run.issue_uid && projectUID(run.project_id)}
+                    <button
+                      type="button"
+                      class="link"
+                      onclick={() => onOpenIssue(projectUID(run.project_id)!, run.issue_uid!)}
+                      >{run.issue_short_id ?? 'Issue'}</button
+                    >
+                  {/if}
+                </td>
+              </tr>
+            {/each}
+          </tbody>
+        </Table>
+      {/if}
+    </div>
+    {#if route.tab === 'runs' && nextBeforeUID}
+      <div class="more">
+        <Button
+          label="Load more"
+          disabled={loadingMore}
+          busy={loadingMore}
+          onclick={() => void loadMore()}
+        />
+        {#if moreFailed}<span class="note" role="status">Couldn't load more runs.</span>{/if}
+      </div>
+    {/if}
+  {/if}
+
+  {#if selected}
+    {@const run = selected}
+    {@const status = runStatus(run)}
+    <DetailDrawer title="Run detail" ariaLabel="Run detail" onclose={() => (selected = undefined)}>
+      <div class="run-detail">
+        <p class="status">
+          <StatusDot status={status.dot} label={status.label} /><strong>{status.label}</strong>
+        </p>
+        <p class="message">{run.summary.message ?? 'No run summary was recorded.'}</p>
+        <dl>
+          {#if run.summary.reason}<dt>Reason</dt>
+            <dd>{run.summary.reason}</dd>{/if}
+          <dt>{run.workflow_name && !run.job_name ? 'Workflow' : 'Job'}</dt>
+          <dd>{run.job_name ?? run.workflow_name ?? '-'}</dd>
+          <dt>Project</dt>
+          <dd>{projectName(run.project_id)}</dd>
+          {#if run.summary.trigger}<dt>Trigger</dt>
+            <dd>{run.summary.trigger}</dd>{/if}
+          {#if run.executor_label}<dt>Executor</dt>
+            <dd>{run.executor_label}</dd>{/if}
+          <dt>Started</dt>
+          <dd>{moment(run.started_at)}</dd>
+          <dt>Ended</dt>
+          <dd>{moment(run.ended_at)}</dd>
+          <dt>Recorded</dt>
+          <dd>{moment(run.created_at)}</dd>
+        </dl>
+        {#if run.issue_uid && projectUID(run.project_id)}
+          <Button
+            label={`Open issue ${run.issue_short_id ?? ''}`.trim()}
+            onclick={() => onOpenIssue(projectUID(run.project_id)!, run.issue_uid!)}
+          />
+        {/if}
+      </div>
+    </DetailDrawer>
+  {/if}
+</section>
+
+<style>
+  .cron-page {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    min-width: 0;
+    height: 100%;
+    padding: var(--space-5);
+    overflow: auto;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  h2 {
+    margin: 0;
+  }
+  .tabs {
+    align-self: flex-start;
+    max-width: 100%;
+  }
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+  }
+  .state {
+    display: flex;
+    justify-content: center;
+    padding: var(--space-6);
+  }
+  .table-scroll {
+    overflow-x: auto;
+  }
+  .table-scroll :global(table) {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--font-size-sm);
+  }
+  th,
+  td {
+    padding: var(--space-3);
+    border-bottom: 1px solid var(--border-muted);
+    text-align: left;
+    white-space: nowrap;
+  }
+  th {
+    color: var(--text-muted);
+    font-weight: 500;
+  }
+  .muted,
+  .note {
+    color: var(--text-muted);
+  }
+  .gap {
+    margin-left: var(--space-2);
+  }
+  .summary {
+    max-width: 32ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .link {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--accent-blue);
+    font: inherit;
+    cursor: pointer;
+    text-align: left;
+  }
+  .link:hover {
+    text-decoration: underline;
+  }
+  .more {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+  }
+  .note {
+    margin: 0;
+    font-size: var(--font-size-sm);
+  }
+  .run-detail {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+    padding: var(--space-4);
+    overflow-wrap: anywhere;
+  }
+  .status {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin: 0;
+  }
+  .message {
+    margin: 0;
+    white-space: pre-wrap;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--space-2) var(--space-4);
+    margin: 0;
+  }
+  dt {
+    color: var(--text-muted);
+  }
+  dd {
+    margin: 0;
+  }
+  @media (max-width: 640px) {
+    .cron-page {
+      padding: var(--space-3);
+    }
+  }
+</style>

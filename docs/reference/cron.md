@@ -1548,6 +1548,36 @@ Fleet reads use local data as replicated. A personal hub shows its replicas as o
 
 To build each page, a fleet read sorts every run in the selected projects that matches its filters, so a page takes longer as history grows. To keep reads fast on a large history, narrow them with `project_ids`, `since`, `status`, `issue_uid`, `executor_label`, or `teammate`.
 
+## Inspect cron in the web UI
+
+Open **Cron** in the web sidebar to view cron jobs and runs on the selected
+daemon. It has two tabs:
+
+- **Jobs** lists each job with its project, schedule, and latest run status and
+  age, or **Never ran** if it has no runs. A `running` run that the daemon marks
+  stale reads `running · stale`. A [native recurring job](#delivery-status)
+  records no runs, so it reads **Creates issues**. **Paused** marks an
+  individual paused job (`kata cron job pause`), and **Project paused** marks
+  every job in a paused project (`kata cron pause`). Select a job to open its
+  runs. This tab needs daemon API `0.117.0` or later.
+- **Runs** lists recorded runs newest first, with the first line of each summary
+  and a link to the run's issue. Select a run to read its full summary, reason,
+  trigger, executor, and times in a drawer. Select **Load more** to load older
+  runs.
+
+Filter by project and status. The URL keeps the tab and filters, so reloading or
+sharing the link returns to the same view. The page does not update
+automatically. It refreshes only when you select **Refresh** or change the tab
+or a filter.
+
+The page uses the two [fleet read](#read-cron-across-projects) routes,
+`GET /api/v1/cron/jobs` and `GET /api/v1/cron/runs`. Those two GET routes are
+the only cron routes a local (owner-local) browser session can call. Every cron
+write, dispatch, pause, and per-project read stays closed to local browser
+sessions. A browser session signed in with a token follows that token's grants.
+Credentials limited to one issue subtree cannot read cron, so they do not see
+the page.
+
 ## Native issue planning dates
 
 Run `kata show <issue-ref> --planning-dates --json` or send a GET request to `/api/v1/projects/{project_id}/issues/{ref}/planning-dates` to read one consistent issue revision with required nullable `scheduled_on` and `deadline_on` objects. Each present object contains `field`, raw `value`, resolved `timezone`, and a UTC `instant`. The flat response also contains `project_id`, `issue_uid`, and ordinary `revision`.

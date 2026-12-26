@@ -30,6 +30,7 @@
   import type { TokenOut, UIFoldersResponseBody, UIIssueReference } from '../lib/api/generated'
   import { applicationRoutePath } from '../lib/applicationBase'
   import { loadLoginID } from '../lib/auth/session'
+  import { defaultCronRoute, type CronRouteState } from '../lib/cron/route'
   import type { WebDaemonInfo } from '../lib/daemons/client'
   import {
     serializeRoute,
@@ -98,6 +99,7 @@
   import ProjectRecurrences from './ProjectRecurrences.svelte'
   import SearchSettings from './SearchSettings.svelte'
   import SettingsView from './SettingsView.svelte'
+  import CronPage from './CronPage.svelte'
   import DaemonSettings from './DaemonSettings.svelte'
   import DocbankSettings from './DocbankSettings.svelte'
   import Sidebar from './Sidebar.svelte'
@@ -403,6 +405,16 @@
   const account = $derived(snapshot.capabilities.account)
   let viewer = $derived(attentionViewer(account))
   let daemonRoute = $derived(route.view === 'settings')
+  let cronRoute = $derived(route.view === 'cron')
+  let cronProjects = $derived(
+    snapshot.catalog.map(({ project }) => ({
+      id: project.id,
+      uid: project.uid,
+      name: project.name,
+      // Any value but null pauses the project, as the daemon reads it.
+      cronPaused: (project.metadata?.['cron.pause'] ?? null) !== null,
+    })),
+  )
   let settingsHost = $derived.by(() => {
     const remote = activeConnection && !activeConnection.local ? activeConnection.url : undefined
     const host = remote ? new URL(remote).hostname : globalThis.location?.hostname
@@ -639,6 +651,25 @@
     })
   }
 
+  function openCron(): void {
+    closeNavigation()
+    navigateCron(defaultCronRoute())
+  }
+
+  function navigateCron(cron: CronRouteState): void {
+    navigate({ kind: 'kata', view: 'cron', cron, graph: false, filters: emptyShareableFilters() })
+  }
+
+  function openCronIssue(projectUID: string, issueUID: string): void {
+    navigate({
+      kind: 'kata',
+      projectUID,
+      issueUID,
+      graph: false,
+      filters: emptyShareableFilters(),
+    })
+  }
+
   // Keep the selected section in the Settings address.
   function openSettingsSection(section: SettingsSectionID): void {
     if (
@@ -738,7 +769,7 @@
 
   function issueRoute(issueUID: string): AppRoute {
     const next: AppRoute = { ...withResolvedView(filterRoute), issueUID, graph: false }
-    if (next.view === 'settings') next.view = 'all-open'
+    if (next.view === 'settings' || next.view === 'cron') next.view = 'all-open'
     // A short link names the task it opened, so a route for another task drops it.
     delete next.link
     return next
@@ -1005,7 +1036,7 @@
   }
 
   function viewNameForRoute(current: AppRoute): KataTaskViewName {
-    if (current.view === 'settings') return 'all'
+    if (current.view === 'settings' || current.view === 'cron') return 'all'
     // The board spans a project or all open work, never a dated system view.
     if (current.board) return 'all'
     if (current.view) return current.view === 'all-open' ? 'all' : current.view
@@ -1103,6 +1134,7 @@
 
   function tabTitle(): string {
     if (route.view === 'settings') return 'Settings'
+    if (route.view === 'cron') return 'Cron'
     if (route.issueUID) {
       if (projection.selected_state === 'archived') return `Archived issue ${route.issueUID}`
       if (projection.selected_state === 'missing') return `Issue unavailable ${route.issueUID}`
@@ -1311,7 +1343,9 @@
     bind:creatingProject
     {draftFenceGeneration}
     settingsActive={daemonRoute}
+    cronActive={cronRoute}
     onOpenSettings={openSettings}
+    onOpenCron={scopedAuthority ? undefined : openCron}
     onOpenView={openView}
     onOpenProject={openProject}
     {onCreateProject}
@@ -1400,7 +1434,7 @@
             mobileNavigationOpen = true
           }}><MenuIcon size={18} /></IconButton
         >
-        <strong>{daemonRoute ? 'Settings' : scopeLabel()}</strong>
+        <strong>{daemonRoute ? 'Settings' : cronRoute ? 'Cron' : scopeLabel()}</strong>
       {/snippet}
       {#snippet right()}
         {#if mediumScreen.current}
@@ -1461,7 +1495,18 @@
           {/key}
         {/if}
       {/snippet}
-      {#if daemonRoute}
+      {#if cronRoute && scopedAuthority}
+        <EmptyState align="top" title="This credential can't read cron" />
+      {:else if cronRoute}
+        {#key `${activeDaemonID ?? 'direct'}:${draftFenceGeneration}`}
+          <CronPage
+            route={route.cron ?? defaultCronRoute()}
+            projects={cronProjects}
+            onRoute={navigateCron}
+            onOpenIssue={openCronIssue}
+          />
+        {/key}
+      {:else if daemonRoute}
         <SettingsView
           active={settingsSection}
           theme={preferences.theme}

@@ -504,6 +504,9 @@ func webLocalSPARequestAllowed(r *http.Request) bool {
 		return r.Method == http.MethodGet
 	case "/api/v1/ui/session":
 		return r.Method == http.MethodDelete
+	case "/api/v1/cron/jobs", "/api/v1/cron/runs":
+		// The Cron page reads the fleet history; every cron write stays closed.
+		return r.Method == http.MethodGet
 	case "/api/v1/projects", "/api/v1/ui/telemetry", "/api/v1/ui/github-import":
 		return r.Method == http.MethodPost
 	}

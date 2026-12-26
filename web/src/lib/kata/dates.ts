@@ -110,3 +110,11 @@ export function redate(saved: unknown, shown: string, picked: string): string {
   const shift = Date.parse(picked) - Date.parse(shown)
   return new Date(Date.parse(savedDay) + shift).toISOString().slice(0, 10) + saved.slice(10)
 }
+
+/** A day and the local time on it, for a moment recorded to the minute. */
+export function formatDateTime(value: string): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value
+  const time = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+  return `${formatDay(value)}, ${time}`
+}
