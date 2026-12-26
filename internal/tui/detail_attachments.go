@@ -12,8 +12,6 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"go.kenn.io/kata/internal/metadata"
@@ -154,45 +152,37 @@ func keepLiteralUploadPath(path string) bool {
 	return err == nil || errors.Is(err, fs.ErrPermission) || (filepath.Separator != '\\' && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENAMETOOLONG))
 }
 
-// Windows ignores trailing spaces during lookup, so a match wouldn't prove they're literal.
 func trimUploadPath(raw string) string {
-	if filepath.Separator == '\\' {
-		raw = strings.TrimRight(raw, " ")
-	}
-	if path, err := expandHome(raw); err == nil && keepLiteralUploadPath(path) {
-		return raw
-	}
-	raw = strings.TrimLeftFunc(raw, unicode.IsSpace)
-	path := strings.TrimRightFunc(raw, unicode.IsSpace)
+	raw = strings.TrimLeft(raw, " ")
+	path := strings.TrimRight(raw, " ")
 	// On Unix, an odd run of backslashes protects the first trailing space.
-	if len(path) < len(raw) && (len(path)-len(strings.TrimRight(path, `\`)))%2 != 0 {
-		_, size := utf8.DecodeRuneInString(raw[len(path):])
-		return raw[:len(path)+size]
+	if filepath.Separator != '\\' && len(path) < len(raw) && (len(path)-len(strings.TrimRight(path, `\`)))%2 != 0 {
+		return raw[:len(path)+1]
 	}
 	return path
 }
 
-// Prefer the literal upload path before interpreting terminal drag-and-drop quoting.
+// Only an exact literal match takes precedence over terminal quoting.
 func expandPromptPath(raw string) (string, error) {
-	raw = trimUploadPath(raw)
-	path, err := expandHome(raw)
-	if err != nil || keepLiteralUploadPath(path) {
+	trimmed := trimUploadPath(raw)
+	path, err := expandHome(trimmed)
+	if err != nil || raw == trimmed && keepLiteralUploadPath(path) {
 		return path, err
 	}
-	path = decodeUploadPath(raw)
-	if strings.HasPrefix(raw, "~") {
-		return expandHome(path)
+	decoded := decodeUploadPath(trimmed)
+	if path != trimmed {
+		return expandHome(decoded)
 	}
-	return path, nil
+	return decoded, nil
 }
 
 func decodeUploadPath(path string) string {
-	switch {
-	case len(path) >= 2 && path[0] == '\'' && path[len(path)-1] == '\'':
-		path = strings.ReplaceAll(path[1:len(path)-1], `'\''`, "'")
-	case len(path) >= 2 && path[0] == '"' && path[len(path)-1] == '"':
-		path = path[1 : len(path)-1]
-	case filepath.Separator != '\\':
+	switch quoted := len(path) >= 2 && path[0] == path[len(path)-1] && strings.IndexByte(`'"`, path[0]) >= 0; {
+	case quoted && path[0] == '\'' && !strings.Contains(strings.ReplaceAll(path[1:len(path)-1], `'\''`, ""), "'"):
+		return strings.ReplaceAll(path[1:len(path)-1], `'\''`, "'")
+	case quoted && path[0] == '"' && !strings.Contains(path[1:len(path)-1], `"`):
+		return path[1 : len(path)-1]
+	case filepath.Separator != '\\' && !quoted:
 		var b strings.Builder
 		for i := 0; i < len(path); i++ {
 			if path[i] == '\\' && i+1 < len(path) {
