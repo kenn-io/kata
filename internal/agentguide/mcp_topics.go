@@ -26,6 +26,41 @@ Call kata_load_cron first. Use these tools for the commands above:
   kata cron job next.
 `
 
+// MCPSandboxSteps follows the shared sandbox worker page in the MCP sandbox
+// guide. It maps that page's CLI steps to native tools; the page owns the advice.
+const MCPSandboxSteps = "## Follow these steps through MCP\n\n" + mcpScope + `
+
+Token tools exist only when the coordinator's server runs as
+kata mcp serve --all --enable-token-admin. Call ` + "`kata_load_tokens`" + ` first. If it is
+absent or returns available: false, stop and ask the operator to issue the
+tokens; do not share your own credential. Otherwise use these tools:
+
+- kata tokens create: ` + "`kata_token_create`" + ` with the fields shown below for an
+  issue-scoped token. Keep one token_actor per case, and use a new name and
+  token_file for each VM generation. token_file is a path on the MCP server's
+  host, in an existing owner-only directory. For --team, pass team_uids. The
+  tool cannot set an expiry on an account token, so create those with the CLI.
+- kata tokens list, revoke: ` + "`kata_tokens`, `kata_token_revoke`" + `.
+- kata projects list: ` + "`kata_projects` after `kata_load_projects`" + `. To see a new
+  account token's reach, run the CLI with that token instead.
+- kata projects access show, kata teams show: ` + "`kata_project_access_show`, `kata_team_show`" + `
+  after ` + "`kata_load_teams`" + `. ` + "`kata_teams`" + ` lists team UIDs.
+- kata teams members remove: ` + "`kata_team_member_set`" + ` with team_uid,
+  member_actor, and present: false.
+- kata federation enrollments list, revoke: ` + "`kata_federation_status`, `kata_federation_enrollment_revoke`" + `
+  after ` + "`kata_load_federation`" + `.
+
+` + "```json\n" + `{"tool":"kata_token_create","arguments":{"token_actor":"case-a","name":"case-a-g1","issue":"example-project#abc4","expires_in_seconds":14400,"token_file":"/run/user/1000/kata-workers/case-a-g1.token"}}
+` + "```" + `
+
+In the returned record, compare id, actor, scope.project_uid,
+scope.root_issue_uid, and expires_at with what you intended.
+
+Run the worker checks, and the offline copy's kata federation status check, from
+the VM with its own credential, not through this connection. kata
+federation enable, identity, enroll and join are CLI only.
+`
+
 // MCPGuide returns fixed, native tool guidance. It is independent of local
 // files and the server's actor/project binding; that authority stays on the
 // connection and is never copied into persistent instructions.
