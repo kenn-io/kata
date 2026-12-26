@@ -1525,13 +1525,13 @@
 
   const mutationMessages = new SvelteMap<string, string>()
   let lastMutationLocation: string
-  const mutationLocation = $derived.by(() => {
-    const shown = acceptedRoute ?? route
+  function locationFor(shown: KataRoute): string {
     if (shown.kind === 'route-error') return shown.path
     const account = authority?.snapshot?.capabilities.account
     const target = shown.issueUID ?? [shown.view, shown.section, shown.projectUID, shown.board]
     return JSON.stringify([activeDaemonID, account, target])
-  })
+  }
+  const mutationLocation = $derived(locationFor(acceptedRoute ?? route))
 
   function recordMutation(location: string, state: MutationState) {
     lastMutationLocation = location
@@ -1543,7 +1543,9 @@
 
   // Keep late results until their task is shown. A pending route still shows the old task.
   const shownLocation = $derived(
-    mode === 'ready' && acceptedRoute === route ? mutationLocation : undefined,
+    mode === 'ready' && acceptedRoute && mutationLocation === locationFor(route)
+      ? mutationLocation
+      : undefined,
   )
   $effect(() => {
     const location = shownLocation

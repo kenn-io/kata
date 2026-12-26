@@ -511,6 +511,7 @@
       : undefined
   })
   let boardRoute = $derived(route.board === true && !daemonRoute)
+  const drawerOpen = $derived(boardRoute && !!route.issueUID)
   let boardIssues = $derived(
     selectedProject
       ? projection.issues.filter((issue) => issue.project_uid === selectedProject.uid)
@@ -1348,6 +1349,17 @@
   </Sidebar>
 {/snippet}
 
+{#snippet mutationNotice(message: string)}
+  <Notice
+    class="mutation-message"
+    variant="inline"
+    tone="error"
+    {message}
+    actionLabel="Dismiss"
+    onaction={() => onDismissMutationMessage?.()}
+  />
+{/snippet}
+
 <section class="kata-feature" aria-label="Kata workspace">
   {#if newTaskBlockedReason}
     <span id={newTaskReasonID} class="kit-sr-only">{newTaskBlockedReason}</span>
@@ -1398,18 +1410,8 @@
       {/snippet}
     </TopBar>
   </div>
-  {#snippet mutationNotice(message: string)}
-    <Notice
-      class="mutation-message"
-      variant="inline"
-      tone="error"
-      {message}
-      actionLabel="Dismiss"
-      onaction={() => onDismissMutationMessage?.()}
-    />
-  {/snippet}
   <!-- In the page flow, so the message never covers a control. -->
-  {#if mutationMessage && !captureOpen && (settingsSection !== 'access' || !daemonRoute || !accessAdministrationAvailable || !onAccessMutation)}
+  {#if mutationMessage && !captureOpen && !drawerOpen && (settingsSection !== 'access' || !daemonRoute || !accessAdministrationAvailable || !onAccessMutation)}
     {@render mutationNotice(mutationMessage)}
   {/if}
   <div class="kata-layout" aria-busy={loading}>
@@ -1559,7 +1561,7 @@
   {/if}
 </section>
 
-{#if boardRoute && route.issueUID}
+{#if drawerOpen}
   <DetailDrawer
     title={projection.selected_detail?.issue.title ?? 'Issue'}
     ariaLabel="Issue detail"
@@ -1567,6 +1569,9 @@
     onclose={closeIssueDrawer}
   >
     <div class="drawer-detail">
+      {#if mutationMessage && !captureOpen}
+        {@render mutationNotice(mutationMessage)}
+      {/if}
       {@render detailPane()}
     </div>
   </DetailDrawer>
@@ -2343,7 +2348,12 @@
 
   .drawer-detail {
     display: flex;
+    flex-direction: column;
     min-height: 100%;
+  }
+
+  .drawer-detail > .detail-column {
+    flex: 1;
   }
 
   .detail-unavailable {

@@ -144,6 +144,36 @@ describe('App', () => {
     expect(screen.queryByText(message)).toBeNull()
   })
 
+  function refusePriority() {
+    return Promise.resolve(
+      Response.json({ error: { code: 'validation', message: 'Priority refused' } }, { status: 400 }),
+    )
+  }
+
+  it('keeps the refusal when opening Graph on the same task', async () => {
+    stubTaskEdits({ write: refusePriority })
+    render(App)
+    await setPriority('P2', 'P1')
+    await screen.findByText(/Priority refused/)
+    await fireEvent.click(screen.getByRole('button', { name: 'Graph' }))
+    await screen.findByRole('region', { name: 'Reachable task graph' })
+    expect(screen.getByText(/Priority refused/)).toBeTruthy()
+  })
+
+  it('shows a refused board edit once inside the task drawer', async () => {
+    stubTaskEdits({
+      path: '/kata?scope=01J00000000000000000000002&layout=board&issue=01J00000000000000000000001',
+      write: refusePriority,
+    })
+    render(App)
+    await setPriority('P2', 'P1')
+    const drawer = screen.getByRole('dialog', { name: 'Issue detail' })
+    const error = await screen.findByText(/Priority refused/)
+    expect(drawer.contains(error)).toBe(true)
+    await fireEvent.click(within(drawer).getByRole('button', { name: 'Dismiss' }))
+    expect(screen.queryByText(/Priority refused/)).toBeNull()
+  })
+
   it('keeps board cards still until a list that holds the edit arrives', async () => {
     const server = stubTaskEdits({
       path: '/kata?scope=01J00000000000000000000002&layout=board&issue=01J00000000000000000000001',
@@ -6308,7 +6338,8 @@ describe('App', () => {
     })
   })
 
-  it('preserves a comment draft during transparent session renewal', async () => {
+  it('preserves a comment draft and its error during transparent session renewal', async () => {
+    const renewal = Promise.withResolvers<void>()
     history.replaceState(null, '', '/kata?issue=01J00000000000000000000001')
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -6345,6 +6376,7 @@ describe('App', () => {
           })
         }
         if (target.pathname === '/api/v1/ui/session/local') {
+          await renewal.promise
           return Response.json({
             session: 'renewed-session',
             csrf: 'renewed-csrf',
@@ -6372,6 +6404,8 @@ describe('App', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Add comment' }))
 
     await waitFor(() => expect(commentRejected).toBe(true))
+    await screen.findByText("Can't make changes. Refresh or check access.")
+    renewal.resolve()
     await waitFor(() =>
       expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Comment' }).value).toBe(
         'Keep this draft',
@@ -7918,6 +7952,9 @@ function stubTaskEdits(
       }))
       const answer = JSON.stringify({
         ...data,
+        ...(target.searchParams.get('include_graph') === 'true'
+          ? { graph: { issues: data.collection, links: [], edges: [], unresolved_refs: [] } }
+          : {}),
         ...(selected ? { selected: { ...availableSelection(selected), labels } } : {}),
       })
       const headers = { 'Content-Type': 'application/json', ETag: `"snapshot-${data.cursor}"` }
