@@ -5,7 +5,9 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/notification"
@@ -136,4 +138,36 @@ func TestAttentionClientClearConflict(t *testing.T) {
 	require.ErrorAs(t, err, &apiErr)
 	require.Equal(t, 409, apiErr.Status)
 	require.Equal(t, "metadata_guard_failed", apiErr.Code)
+}
+
+// Exact recipients must stay distinct across arbitrary valid addresses.
+func FuzzAttentionClientExactRecipient(f *testing.F) {
+	f.Add("alex", "Review")
+	f.Add("alex/reviewer", "Check this")
+	f.Fuzz(func(t *testing.T, recipient, message string) {
+		if !utf8.ValidString(message) {
+			return
+		}
+		recipient, err := notification.NormalizeRecipient(recipient)
+		if err != nil {
+			return
+		}
+		key := notification.MetadataKey(recipient)
+		other := notification.MetadataKey(recipient + "/other")
+		raw, err := json.Marshal(map[string]string{"from": "sam", "message": message})
+		require.NoError(t, err)
+		c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+			respondJSON(t, w, map[string]any{"issues": []any{map[string]any{"status": "open", "short_id": "abc4", "metadata": map[string]any{key: jsontext.Value(raw)}}, map[string]any{"status": "open", "metadata": map[string]any{other: jsontext.Value(raw)}}}})
+		})
+		rows, skipped, err := c.ListAttentionRequests(t.Context(), nil, recipient)
+		require.NoError(t, err)
+		if strings.TrimSpace(message) == "" {
+			require.Empty(t, rows)
+			require.Equal(t, 1, skipped)
+		} else {
+			require.Equal(t, key, rows[0].Key)
+			require.Equal(t, message, rows[0].Message)
+			require.Len(t, rows, 1)
+		}
+	})
 }
