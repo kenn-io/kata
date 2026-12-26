@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"charm.land/bubbles/v2/textarea"
@@ -533,10 +534,15 @@ func (s *inputState) hasCommentDraft() bool {
 	return f != nil && strings.TrimSpace(f.value()) != ""
 }
 
-func normalizedFieldValues(fields []inputField) []string {
+// normalizedFieldValues trims the values, except a description: a change of its
+// indentation changes what it shows.
+func normalizedFieldValues(kind inputKind, fields []inputField) []string {
 	values := make([]string, len(fields))
 	for i := range fields {
-		values[i] = strings.TrimSpace(fields[i].value())
+		values[i] = fields[i].value()
+		if kind != inputBodyEditForm {
+			values[i] = strings.TrimSpace(values[i])
+		}
 	}
 	return values
 }
@@ -550,16 +556,7 @@ func (s *inputState) hasBodyOrCloseDraft() bool {
 }
 
 func (s *inputState) fieldsChanged() bool {
-	if len(s.fields) != len(s.initialFieldValues) {
-		return true
-	}
-	current := normalizedFieldValues(s.fields)
-	for i := range current {
-		if current[i] != s.initialFieldValues[i] {
-			return true
-		}
-	}
-	return false
+	return !slices.Equal(normalizedFieldValues(s.kind, s.fields), s.initialFieldValues)
 }
 
 // Update routes a key into the active field and reports the action
@@ -993,7 +990,7 @@ func newBodyEditForm(target formTarget, current string) inputState {
 		fields: []inputField{newFormTextarea(fieldBody, current)},
 		target: target,
 	}
-	s.initialFieldValues = normalizedFieldValues(s.fields)
+	s.initialFieldValues = normalizedFieldValues(s.kind, s.fields)
 	return s
 }
 
@@ -1048,7 +1045,7 @@ func newCloseForm(target formTarget, attachments []tuiclient.CloseAttachment) in
 		target:      target,
 		attachments: attachments,
 	}.syncCloseAttachmentField()
-	s.initialFieldValues = normalizedFieldValues(s.fields)
+	s.initialFieldValues = normalizedFieldValues(s.kind, s.fields)
 	return s
 }
 
@@ -1168,7 +1165,7 @@ func joinLabelsForFilterForm(labels []string) string {
 // compatible); esc cancels.
 func newNewIssueForm() inputState {
 	s := newNewIssueFormBase("new issue")
-	s.initialFieldValues = normalizedFieldValues(s.fields)
+	s.initialFieldValues = normalizedFieldValues(s.kind, s.fields)
 	return s
 }
 
@@ -1178,7 +1175,7 @@ func newNewIssueFormWithParent(parentShortID string) inputState {
 		f.setValue(parentShortID)
 		f.locked = true
 	}
-	s.initialFieldValues = normalizedFieldValues(s.fields)
+	s.initialFieldValues = normalizedFieldValues(s.kind, s.fields)
 	return s
 }
 

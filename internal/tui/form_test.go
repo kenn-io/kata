@@ -682,6 +682,15 @@ func TestCommentForm_RetryAfterLostAnswerReusesKey(t *testing.T) {
 	require.NotEqual(t, api.commentKeys[0], api.commentKeys[2])
 }
 
+// Indentation decides whether Markdown shows a code block.
+func TestBodyEditForm_EscAsksAfterIndentationChange(t *testing.T) {
+	m := formFixture().openBodyEditForm()
+	m.input.activeField().setValue("    current body")
+	m = sendKey(m, tea.KeyEsc)
+	require.Equal(t, modalDiscardEdit, m.modal)
+	require.Equal(t, "    current body", m.input.fieldValue(fieldBody))
+}
+
 func TestCommentDiscardModal_AbsorbsOtherKeys(t *testing.T) {
 	m := formFixture().openCommentForm()
 	m.input.activeField().setValue("draft comment")

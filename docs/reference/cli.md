@@ -3403,8 +3403,9 @@ comment in time, the form keeps the text and says that the comment may already
 be saved. Press `Ctrl+o` again without changing it: Kata saves it only once.
 
 While a one-line prompt or the dates or repeat form saves, Kata keeps the keys
-you press and uses them when the save is done, so you can go straight on to the
-next action. If the save fails, Kata drops them and shows the error.
+you press, including `Esc`, and uses them when the save is done, so you can go
+straight on to the next action. If the save fails, Kata drops them and shows the
+error. While an attachment transfers, `Esc` stops the transfer at once.
 
 In the detail **Comments** tab, press `R` to reply to the selected comment.
 Press `Ctrl+r` to change the reply kind and `Ctrl+o` to submit. After a

@@ -455,8 +455,9 @@ func (m Model) routeAttachmentTransferResult(mut mutationDoneMsg) (tea.Model, te
 	if promptOpen && !cancelled {
 		return m.routeFormMutation(mut)
 	}
+	var held []tea.Msg
 	if promptOpen {
-		m.input = inputState{}
+		held, m.input = m.input.held, inputState{}
 	}
 	if !cancelled {
 		mut.origin = "detail"
@@ -469,8 +470,8 @@ func (m Model) routeAttachmentTransferResult(mut mutationDoneMsg) (tea.Model, te
 		// The body may have been fully sent before the cancel, so the daemon
 		// may still have attached the file: the outcome is unknown.
 		m.detail.status = "upload cancelled; the file may already be attached"
-		return m, withConnGen(m.detail.refetch(m.api), m.connGen)
+		return m.replayHeld(held, withConnGen(m.detail.refetch(m.api), m.connGen))
 	}
 	m.detail.status = "attachment transfer cancelled"
-	return m, nil
+	return m.replayHeld(held, nil)
 }

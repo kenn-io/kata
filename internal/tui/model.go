@@ -111,9 +111,8 @@ type Model struct {
 	// centered form. inputNone means no input is open and global keys
 	// route normally. While an input is open, all non-Quit keys go to
 	// the input's bubbles model; canQuit() gates global keys.
-	input inputState
-	// heldInput is what was typed during a finished save and not used yet.
-	heldInput []tea.Msg
+	input     inputState
+	replaying bool // held keys are in use; see replayHeld
 	// modal is the active centered confirm/info overlay (quit confirm or
 	// dirty-draft discard confirm; future plans may add others).
 	// modalNone is the quiescent state. While a modal is open it
@@ -433,9 +432,6 @@ func (m Model) fetchInitial() tea.Cmd {
 // comments tab — but the list sub-model is untouched on pop, preserving
 // the user's cursor and filter state across the round trip.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if _, ok := msg.(replayHeldMsg); ok {
-		return m.useHeldKey()
-	}
 	m, held := m.holdInput(msg)
 	if held {
 		return m, nil
@@ -687,6 +683,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleCredentialsRefreshTick(tick)
 	}
 	next, cmd := m.dispatchToView(msg)
+	if _, ok := msg.(tea.KeyPressMsg); ok {
+		next, cmd = next.(Model).openAtOnce(cmd)
+	}
 	switch msg.(type) {
 	case initialFetchMsg, refetchedMsg:
 		settled, report := next.(Model).settleSearch()
@@ -2018,10 +2017,11 @@ func (m Model) routeFormMutation(mut mutationDoneMsg) (tea.Model, tea.Cmd) {
 	if mut.formGen != m.input.formGen {
 		return m, nil
 	}
-	if m.input.kind.holdsKeys() && mut.err != nil {
-		m = m.dropHeldKeys()
-	}
+	// After a failed save the input stays open, and the held keys were not
+	// meant for it.
 	held := m.input.held
+	m.input.held = nil
+	m.input.failedMidTyping = len(held) > 0
 	if m.input.kind == inputDatesForm && isRevisionConflict(mut.err) && mut.resp != nil && mut.resp.Issue != nil {
 		return m.reloadDatesForm(*mut.resp.Issue), nil
 	}
@@ -2094,9 +2094,8 @@ func (m Model) routeFormMutation(mut mutationDoneMsg) (tea.Model, tea.Cmd) {
 			mut.gen = m.detail.gen
 		}
 	}
-	m, replay := m.releaseHeldKeys(held)
 	next, cmd := m.routeMutation(mut)
-	return next, tea.Batch(cmd, replay)
+	return next.(Model).replayHeld(held, cmd)
 }
 
 // routeEditorReturn handles editorReturnedMsg at the Model level.

@@ -32,7 +32,8 @@ func (dm detailModel) handleMutationKey(
 			return dm, nil, true
 		}
 		dm.status = ""
-		return dm, openNewChildInputCmd(dm.issue.ShortID), true
+		dm.opens = openInputMsg{kind: inputNewIssueForm, parentShortID: new(dm.issue.ShortID)}
+		return dm, sendMsg(dm.opens), true
 	}
 	return dm.handleModalOpenKey(msg, km)
 }
@@ -81,7 +82,8 @@ func (dm detailModel) handleModalOpenKey(
 		return dm, nil, false
 	}
 	dm.status = ""
-	return dm, openInputCmd(kind), true
+	dm.opens = openInputMsg{kind: kind}
+	return dm, sendMsg(dm.opens), true
 }
 
 // dispatchPanelPromptCommit routes a panel-local prompt's committed

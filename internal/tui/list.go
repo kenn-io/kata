@@ -51,6 +51,7 @@ type listAPI interface {
 // bar (M3a) covers search/owner; the inline new-issue row (M3.5c)
 // covers `n`. All input flows now live on Model.input.
 type listModel struct {
+	opens             tea.Msg // see openAtOnce
 	issues            []tuiclient.Issue
 	rows              *queueRowsCache
 	inboxOnly         bool
@@ -383,7 +384,8 @@ func (lm listModel) applyOpenKey(
 		idx = len(rows) - 1
 	}
 	iss := rows[idx].issue
-	return lm, func() tea.Msg { return openDetailMsg{issue: iss} }, true
+	lm.opens = openDetailMsg{issue: iss}
+	return lm, sendMsg(lm.opens), true
 }
 
 // applyCursorKey handles the j/k/g/G/pgup/pgdown family. ok=true means
@@ -809,15 +811,18 @@ func (lm listModel) applyPromptKey(
 ) (listModel, tea.Cmd, bool) {
 	switch {
 	case km.Search.matches(msg):
-		return lm, openInputCmd(inputSearchBar), true
+		lm.opens = openInputMsg{kind: inputSearchBar}
+		return lm, sendMsg(lm.opens), true
 	case km.FilterForm.matches(msg):
-		return lm, openInputCmd(inputFilterForm), true
+		lm.opens = openInputMsg{kind: inputFilterForm}
+		return lm, sendMsg(lm.opens), true
 	case km.NewIssue.matches(msg):
 		if sc.allProjects {
 			lm.status = "cannot create from all-projects view; cd into a project"
 			return lm, nil, true
 		}
-		return lm, openInputCmd(inputNewIssueForm), true
+		lm.opens = openInputMsg{kind: inputNewIssueForm}
+		return lm, sendMsg(lm.opens), true
 	case km.NewChild.matches(msg):
 		if sc.allProjects {
 			lm.status = "cannot create from all-projects view; cd into a project"
@@ -827,25 +832,10 @@ func (lm listModel) applyPromptKey(
 		if !ok {
 			return lm, nil, true
 		}
-		return lm, openNewChildInputCmd(iss.ShortID), true
+		lm.opens = openInputMsg{kind: inputNewIssueForm, parentShortID: &iss.ShortID}
+		return lm, sendMsg(lm.opens), true
 	}
 	return lm, nil, false
-}
-
-// openInputCmd emits openInputMsg{kind} so Model.routeTopLevel can
-// hoist the state into m.input via the centralised openInput
-// constructor. Sub-views never construct inputState directly — the
-// centralisation keeps focus, snapshot/restore, and render
-// integration in one place.
-func openInputCmd(k inputKind) tea.Cmd {
-	return func() tea.Msg { return openInputMsg{kind: k} }
-}
-
-func openNewChildInputCmd(parentShortID string) tea.Cmd {
-	return func() tea.Msg {
-		ref := parentShortID
-		return openInputMsg{kind: inputNewIssueForm, parentShortID: &ref}
-	}
 }
 
 // clampCursorToFilter recomputes lm.cursor against the visible
