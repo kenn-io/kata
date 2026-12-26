@@ -618,6 +618,25 @@ func TestUISnapshotDerivesProjectAuthorityFromCachedGlobalCollection(t *testing.
 	require.Equal(t, directEnvelope.CollectionLinks, envelope.CollectionLinks)
 }
 
+func TestUIReferencesProjectSpacing(t *testing.T) {
+	store := daemontest.OpenTestDB(t).Db
+	project, err := store.CreateProject(t.Context(), "two  spaces")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Add login page", Author: "member"})
+	require.NoError(t, err)
+	ts := newUISnapshotServer(t, store, true)
+	for _, q := range []string{project.Name, project.Name + "#", project.Name + "#" + issue.ShortID} {
+		resp, body := getUIReferences(t, ts, url.Values{"q": {q}}, "")
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		var result struct {
+			Issues []db.UIIssueReference `json:"issues"`
+		}
+		require.NoError(t, json.Unmarshal(body, &result))
+		require.Len(t, result.Issues, 1, q)
+		require.Equal(t, issue.UID, result.Issues[0].UID)
+	}
+}
+
 func TestUIReferencesBoundedCapabilities(t *testing.T) {
 	store := &countingUIStore{
 		cursor: 7, snapshotCursor: 7,
