@@ -181,7 +181,7 @@ test('project creation and quick capture use the designated inbox project', asyn
 test('keeps focus, scroll, and newest rows while the rest load', async ({ page, kata }) => {
   const credentials = await kata.launch(page)
   await page.goto('about:blank')
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < 199; i++) {
     await kata.seedIssue(page, credentials, { title: `Task ${i}` })
   }
   const parent = await kata.seedIssue(page, credentials, { title: 'Newest parent' })

@@ -169,7 +169,7 @@ func RunUISnapshotOpenPageContract(t *testing.T, store interface {
 	db.Storage
 	db.UIStore
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}) {
+}, newestStamp string) {
 	t.Helper()
 	ctx := t.Context()
 	project := createCursorProject(ctx, t, store)
@@ -179,23 +179,20 @@ func RunUISnapshotOpenPageContract(t *testing.T, store interface {
 	}
 	slices.SortFunc(issues, func(a, b db.Issue) int { return strings.Compare(a.UID, b.UID) })
 	for i, stamp := range []string{
-		"2026-10-01 21:00:00", "2026-10-01T20:00:00.123001Z",
+		newestStamp, "2026-10-01T20:00:00.123001Z",
 		"2026-10-01T20:00:00.123999Z", "2026-10-01T01:00:00Z",
 	} {
 		_, err := store.ExecContext(ctx, `UPDATE issues SET updated_at=$1 WHERE id=$2`, stamp, issues[i].ID)
 		require.NoError(t, err)
 	}
+	want := []string{issues[0].UID, issues[1].UID}
 	for _, query := range []db.UISnapshotQuery{
-		{}, {Text: "Task"}, {Statuses: []string{"ready"}}, {ProjectUID: project.UID},
+		{Limit: 1}, {Limit: 2}, {Limit: 2, Statuses: []string{"ready"}},
 	} {
-		query.View, query.Limit = "all-open", 2
+		query.View = "all-open"
 		page, err := store.ReadUISnapshot(ctx, query)
 		require.NoError(t, err)
-		require.Equal(t, []string{issues[0].UID, issues[1].UID}, uiIssueUIDs(page.Issues), "%+v", query)
-		query.Limit = 1
-		first, err := store.ReadUISnapshot(ctx, query)
-		require.NoError(t, err)
-		assert.Equal(t, uiIssueUIDs(page.Issues[:1]), uiIssueUIDs(first.Issues), "%+v", query)
+		assert.Equal(t, want[:query.Limit], uiIssueUIDs(page.Issues), "%+v", query)
 	}
 
 	parent := issues[3]

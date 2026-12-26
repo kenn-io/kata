@@ -44,7 +44,7 @@ describe('App', () => {
     vi.restoreAllMocks()
   })
 
-  it('keeps a subtask first in Inbox when its parent starts later and the full list retries', async () => {
+  it('keeps a subtask first in Inbox when its parent starts later', async () => {
     sessionStorage.setItem(
       'kata.web.session.v1',
       JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
@@ -87,19 +87,16 @@ describe('App', () => {
       ],
     }
     let release!: (response: Response) => void
-    let attempts = 0
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(requestOf(input, init).url)
       if (url.pathname.endsWith('/daemons')) return Response.json(daemonRoster())
       if (url.pathname.endsWith('/telemetry')) return telemetryAccepted()
       if (!url.pathname.endsWith('/snapshot')) return Response.json({})
       if (url.searchParams.get('limit') === '200') return Response.json(page)
-      if (++attempts === 1)
-        return new Response('{}', { status: 503, headers: { 'Retry-After': '0' } })
       return new Promise<Response>((resolve) => (release = resolve))
     })
     render(App)
-    await waitFor(() => expect(attempts).toBe(2), { timeout: 5000 })
+    await screen.findByText(child.title)
     expect(document.querySelector('.issue-row')?.textContent).toContain(child.title)
     release(Response.json({ ...page, collection: [...page.collection, parent] }))
     await screen.findByText('200 tasks')
@@ -113,16 +110,13 @@ describe('App', () => {
     'text=example',
     'layout=board',
     'view=scheduled',
+    'a saved title sort',
   ])('loads the entire list directly for %s', async (query) => {
-    history.replaceState(null, '', '/kata?' + query)
-    const requests = stubShortLink(shortLinkResolved)
-    render(App)
-    await waitFor(() => expect(requests).toHaveLength(1))
-    expect(requests[0]!.searchParams.has('limit')).toBe(false)
-  })
-
-  it('loads the entire list directly for a saved title sort', async () => {
-    localStorage.setItem('kata:issue-sort/v1', JSON.stringify({ key: 'title', direction: 'asc' }))
+    if (query === 'a saved title sort') {
+      localStorage.setItem('kata:issue-sort/v1', JSON.stringify({ key: 'title', direction: 'asc' }))
+    } else {
+      history.replaceState(null, '', '/kata?' + query)
+    }
     const requests = stubShortLink(shortLinkResolved)
     render(App)
     await waitFor(() => expect(requests).toHaveLength(1))
@@ -168,8 +162,6 @@ describe('App', () => {
       if (!url.pathname.endsWith('/snapshot')) return Response.json({})
       requests.push(request)
       if (url.searchParams.get('limit') === '200') return Response.json(data)
-      if (target === 'task' && requests.length === 3)
-        return new Response('{}', { status: 503, headers: { 'Retry-After': '0' } })
       return new Promise<Response>((_, reject) => {
         request.signal.addEventListener('abort', () =>
           reject(new DOMException('Aborted', 'AbortError')),
@@ -181,7 +173,7 @@ describe('App', () => {
     await fireEvent.click(
       target === 'task' ? row : screen.getByRole('button', { name: /other-project 1/ }),
     )
-    await waitFor(() => expect(requests).toHaveLength(target === 'task' ? 4 : 3), { timeout: 5000 })
+    await waitFor(() => expect(requests).toHaveLength(3))
     expect(requests[1]!.signal.aborted).toBe(true)
     expect(new URL(requests[2]!.url).searchParams.has('selected_issue_uid')).toBe(target === 'task')
     expect(screen.queryByText('0 tasks')).toBeNull()

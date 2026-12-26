@@ -18,7 +18,7 @@ import (
 
 func TestUISnapshotOpenPageContract(t *testing.T) {
 	ParallelTestSlot(t)
-	dbtest.RunUISnapshotOpenPageContract(t, openUIStore(t))
+	dbtest.RunUISnapshotOpenPageContract(t, openUIStore(t), "2026-10-01T17:00:00-04:00")
 }
 
 func TestUISnapshotGraphReachContract(t *testing.T) {

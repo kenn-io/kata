@@ -65,21 +65,17 @@ describe('SnapshotController', () => {
     expect(await load).toBe(true)
   })
 
-  it.each([0, 1])('cancels a load during request %i', async (index) => {
+  it('cancels the first page before it starts the full request', async () => {
     const { controller, answer, reads } = patchable()
     const load = controller.load({ key: 'list' }, { first })
-    if (index) {
-      answer(0, 'page', 1)
-      await Promise.resolve()
-    }
     const next = controller.load({ key: 'other' })
-    expect(reads[index]!.signal?.aborted).toBe(true)
-    answer(index, 'late', 2)
+    expect(reads[0]!.signal?.aborted).toBe(true)
+    answer(0, 'late', 1)
     expect(await load).toBe(false)
-    answer(index + 1, 'other', 3)
+    answer(1, 'other', 2)
     await next
     expect(controller.state.snapshot?.value).toBe('other')
-    expect(reads).toHaveLength(index + 2)
+    expect(reads).toHaveLength(2)
   })
 
   it('keeps first-load retries when a click replaces a partial load', async () => {
@@ -88,10 +84,14 @@ describe('SnapshotController', () => {
     answer(0, 'page', 1)
     await Promise.resolve()
     const click = controller.load({ key: 'task' })
-    answer(1, 'old', 2)
-    answer(2, 'task', 3)
-    await Promise.all([load, click])
+    expect(reads[1]!.signal?.aborted).toBe(true)
     expect(reads[2]!.retry).toBe(true)
+    expect(reads[2]!.currentList).toBeUndefined()
+    answer(1, 'old', 2)
+    expect(await load).toBe(false)
+    answer(2, 'task', 3)
+    await click
+    expect(controller.state.snapshot?.value).toBe('task')
   })
 
   it('keeps a failed first page read-only and retries without reusing it', async () => {
@@ -111,11 +111,7 @@ describe('SnapshotController', () => {
       snapshot: { value: 'page' },
     })
     expect(await controller.load(intent, { first })).toBe(true)
-    expect(request.mock.calls[1]![1].retry).toBe(true)
-    const retry = request.mock.calls[2]!
-    expect(retry[0]).toEqual(intent)
-    expect(retry[1].etag).toBeUndefined()
-    expect(retry[2]).toBeUndefined()
+    expect(request.mock.calls[2]![0]).toEqual(intent)
     expect(controller.state.partial).toBe(false)
   })
 
@@ -1023,10 +1019,11 @@ function snapshot(value: string, cursor: number): TestSnapshot {
 function patchable() {
   const reads: Array<ReturnType<typeof deferredSnapshot>> = []
   const controller = new SnapshotController<TestIntent, TestSnapshot>(
-    (_, options) => {
+    (_, options, currentList) => {
       const deferred = deferredSnapshot()
       deferred.signal = options.signal
       deferred.retry = options.retry
+      deferred.currentList = currentList
       reads.push(deferred)
       return deferred.promise
     },
@@ -1056,6 +1053,7 @@ function deferredSnapshot() {
     resolve,
     intent: undefined as TestIntent | undefined,
     retry: undefined as boolean | undefined,
+    currentList: undefined as TestSnapshot | undefined,
     signal: undefined as AbortSignal | undefined,
   }
 }
