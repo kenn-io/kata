@@ -620,3 +620,17 @@ func TestSearchAgentCommentFieldOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestPrintSearchResults_AgentBlocked(t *testing.T) {
+	body := `{"query":"artifact","mode":"lexical","results":[` +
+		`{"issue":{"short_id":"blk1","title":"Publish artifact","body":"","status":"open","revision":2},"blocked":true,"score":1.5,"matched_in":["title"]},` +
+		`{"issue":{"short_id":"rdy2","title":"Verify artifact","body":"","status":"open","revision":1},"score":1.0,"matched_in":["title"]}` +
+		`]}`
+	out := renderSearch(t, cli.OutputAgent, body)
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	require.Len(t, lines, 3)
+	assert.Contains(t, lines[1], "issue=blk1")
+	assert.Contains(t, lines[1], "blocked=true")
+	assert.Contains(t, lines[2], "issue=rdy2")
+	assert.NotContains(t, lines[2], "blocked=")
+}

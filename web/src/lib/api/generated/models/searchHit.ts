@@ -6,6 +6,8 @@ import type { IssueRef } from './issueRef.ts'
 import type { SearchComment } from './searchComment.ts'
 
 export interface SearchHit {
+  /** Whether this issue is actively blocked per the ready predicate. */
+  blocked?: boolean
   issue: Issue
   /** One matching comment for a local hit found only in comments. */
   matched_comment?: SearchComment

@@ -177,9 +177,23 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 		out.Body.DegradedReason = res.DegradedReason
 		out.Body.Results = make([]api.SearchHit, 0, len(res.Hits))
 		names := &projectNames{store: cfg.DB, byID: map[int64]string{}}
+		localIDs := make([]int64, 0, len(res.Hits))
+		for _, c := range res.Hits {
+			if c.Issue.ID != 0 && !c.Remote {
+				localIDs = append(localIDs, c.Issue.ID)
+			}
+		}
+		var relationships map[int64]db.IssueRelationships
+		if len(localIDs) > 0 {
+			relationships, err = cfg.DB.RelationshipsByIssues(ctx, localIDs)
+			if err != nil {
+				return nil, httpd.InternalAPIError(err)
+			}
+		}
 		for _, c := range res.Hits {
 			webURL := remoteURLs[c.Issue.UID]
 			var successor *api.IssueRef
+			blocked := false
 			if c.Issue.ID != 0 {
 				webURL = httpd.IssueWebURL(cfg, c.Issue.UID)
 				// A hit taken from the hub carries the hub's status under the
@@ -190,11 +204,13 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 					if successor, err = closeSuccessor(ctx, cfg.DB, names, c.Issue); err != nil {
 						return nil, httpd.InternalAPIError(err)
 					}
+					blocked = relationships[c.Issue.ID].ActivelyBlocked
 				}
 			}
 			hit := api.SearchHit{
 				Issue:     c.Issue,
 				Successor: successor,
+				Blocked:   blocked,
 				WebURL:    webURL,
 				Score:     c.Score,
 				MatchedIn: c.MatchedIn,

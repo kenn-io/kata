@@ -185,7 +185,7 @@ OK list count=3
 - issue=j9k2 status=closed title="Old task" revision=3
 ```
 
-In `kata list`, `blocked=true` marks an open issue with an open blocker. Other
+In `kata list` and `kata search`, `blocked=true` marks an open issue with an open blocker. Other
 rows omit it.
 
 When the daemon returns page metadata, list and search headers include
