@@ -510,10 +510,11 @@ type CreateFederationReplicaRequest struct {
 
 // CreateFederationReplicaResponseBody is returned after binding a local spoke project.
 type CreateFederationReplicaResponseBody struct {
-	Project               ProjectOut           `json:"project"`
-	Binding               FederationBindingOut `json:"binding"`
-	Adopted               bool                 `json:"adopted,omitempty,omitzero"`
-	AdoptionSnapshotCount int64                `json:"adoption_snapshot_count,omitempty,omitzero"`
+	Project               ProjectOut                `json:"project"`
+	Binding               FederationBindingOut      `json:"binding"`
+	Adopted               bool                      `json:"adopted,omitempty,omitzero"`
+	AdoptionSnapshotCount int64                     `json:"adoption_snapshot_count,omitempty,omitzero"`
+	MovedIssues           []FederationMovedIssueOut `json:"moved_issues,omitempty" doc:"Issues that moved to another local project while this project was disconnected. They stay there and do not sync with the hub."`
 }
 
 // CreateFederationReplicaResponse wraps CreateFederationReplicaResponseBody.

@@ -1869,6 +1869,7 @@ func printFederationJoin(cmd *cobra.Command, bs []byte) error {
 			cli.AgentRowField("push_enabled", strconv.FormatBool(body.Binding.PushEnabled)),
 			cli.AgentRowField("adopted", strconv.FormatBool(body.Adopted)),
 			cli.AgentRowField("adoption_snapshots", strconv.FormatInt(body.AdoptionSnapshotCount, 10)),
+			agentMovedIssues(body.MovedIssues),
 		)
 	}
 	if cli.Flags.Quiet {
@@ -1878,11 +1879,16 @@ func printFederationJoin(cmd *cobra.Command, bs []byte) error {
 		_, err := fmt.Fprintf(cmd.OutOrStdout(),
 			"adopted existing project %s into federation\nqueued %d issue snapshots for hub push; closing records were kept; other local history from before the join was removed\nfuture edits remain local-first; acquire leases only for exclusive coordination\n",
 			textsafe.Line(body.Project.Name), body.AdoptionSnapshotCount)
+		if err != nil {
+			return err
+		}
+		return printMovedIssues(cmd, body.MovedIssues)
+	}
+	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "joined federation project %s (push-enabled: %t)\n",
+		textsafe.Line(body.Project.Name), body.Binding.PushEnabled); err != nil {
 		return err
 	}
-	_, err := fmt.Fprintf(cmd.OutOrStdout(), "joined federation project %s (push-enabled: %t)\n",
-		textsafe.Line(body.Project.Name), body.Binding.PushEnabled)
-	return err
+	return printMovedIssues(cmd, body.MovedIssues)
 }
 
 func normalizeFederationCapabilities(raw string) (internalCaps, displayCaps string, err error) {

@@ -688,7 +688,10 @@ type FederatedMoveDecision struct {
 	IssueUID, SourceUID, SourceName, SourceShortID string
 	IssueID, SourceID, TargetID                    int64
 	RecurrenceID                                   sql.NullInt64
-	Active, Joined, Exists                         bool
+	// Joined allows the target's stream to place the issue there. It is false
+	// when the target is not federated, and when a local move took the issue
+	// away from the target's hub.
+	Active, Joined, Exists bool
 	// Snapshot reports that a destination snapshot, not a retained move,
 	// relocates the issue.
 	Snapshot bool
@@ -759,6 +762,13 @@ func PlanFederatedMovedIssues(ctx context.Context, tx *sql.Tx, moves FederatedMo
 			return nil, nil, err
 		}
 		decision.Exists = err == nil
+		if decision.Joined && decision.Exists && decision.SourceID != decision.TargetID {
+			held, err := federationLocalMoveHolds(ctx, tx, issue.UID, decision.SourceID, decision.TargetID)
+			if err != nil {
+				return nil, nil, err
+			}
+			decision.Joined = !held
+		}
 		// An issue held in a standalone project keeps its local copy.
 		standalone := unbound && (active || !retained.Valid)
 		decision.Park = placeholder && !decision.Joined && decision.Exists && !standalone
@@ -878,7 +888,7 @@ func planFederatedSnapshotRelocations(ctx context.Context, tx *sql.Tx, moves Fed
 
 // federationNativeHubOrigin returns the hub origin of a project's direct spoke
 // binding, or "" when the project has none.
-func federationNativeHubOrigin(ctx context.Context, tx *sql.Tx, projectID int64) (string, error) {
+func federationNativeHubOrigin(ctx context.Context, tx MoveQuery, projectID int64) (string, error) {
 	var hubURL string
 	err := tx.QueryRowContext(ctx, `SELECT hub_url FROM federation_bindings
  WHERE project_id=$1 AND role='spoke' AND relay_config IS NULL`, projectID).Scan(&hubURL)

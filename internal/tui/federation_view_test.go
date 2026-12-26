@@ -2214,10 +2214,11 @@ func TestFederationResultScreenFollowsOperationKind(t *testing.T) {
 	enroll := base
 	enroll.federation.op = federationOp{
 		kind:   federationOpEnroll,
-		enroll: federationEnrollResult{HubURL: "https://hub.example"},
+		enroll: federationEnrollResult{HubURL: "https://hub.example", Replica: tuiclient.FederationReplicaResult{MovedIssues: []api.FederationMovedIssueOut{{ShortID: "abc4", Title: "Private task", ProjectName: "private-project"}}}},
 	}
 	rendered := stripANSI(renderFederation(enroll))
 	assert.Contains(t, rendered, "Enrollment Result")
+	assert.Contains(t, rendered, "private-project#abc4  Private task")
 	assert.NotContains(t, rendered, "Leave Result")
 
 	leave := base

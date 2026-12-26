@@ -187,6 +187,11 @@ updated_at=to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`,
 		if err != nil {
 			return err
 		}
+		if previous == nil && input.Role == db.FederationRoleSpoke {
+			if err := db.WithholdLocallyMovedIssueEvents(ctx, tx, input.ProjectID, s.InstanceUID()); err != nil {
+				return mapSQLError(err, nil)
+			}
+		}
 		if err := reconcileFederationBindingTransitionLinks(ctx, tx, previous, output); err != nil {
 			return err
 		}

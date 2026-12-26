@@ -597,6 +597,11 @@ func (d *Store) upsertFederationBinding(ctx context.Context, b db.FederationBind
 	if err != nil {
 		return db.FederationBinding{}, err
 	}
+	if previous == nil && b.Role == db.FederationRoleSpoke {
+		if err := db.WithholdLocallyMovedIssueEvents(ctx, tx, b.ProjectID, d.InstanceUID()); err != nil {
+			return db.FederationBinding{}, err
+		}
+	}
 	if err := reconcileFederationBindingTransitionLinks(ctx, tx, previous, binding); err != nil {
 		return db.FederationBinding{}, err
 	}
@@ -625,6 +630,16 @@ WHERE project_id=? AND active=1 LIMIT 1`, projectID).Scan(&bindingID)
 		return fmt.Errorf("check external root federation ownership: %w", err)
 	}
 	return db.ErrExternalRootFederationConflict
+}
+
+// LocallyMovedIssues lists issues syncing leaves in another local project.
+func (d *Store) LocallyMovedIssues(ctx context.Context, projectID int64) ([]db.LocallyMovedIssue, error) {
+	tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	return db.ListLocallyMovedIssues(ctx, tx, projectID)
 }
 
 // LeaveFederationReplica detaches a spoke project: it deletes the binding,

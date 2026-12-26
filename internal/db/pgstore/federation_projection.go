@@ -136,6 +136,18 @@ WHERE project_id=$3`, enableEvent.ID, enableEvent.ID-1, project.ID); err != nil 
 	return output, changed, err
 }
 
+// LocallyMovedIssues lists issues that syncing the project leaves in another
+// local project.
+func (s *Store) LocallyMovedIssues(ctx context.Context, projectID int64) ([]db.LocallyMovedIssue, error) {
+	tx, err := s.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return nil, mapSQLError(err, nil)
+	}
+	defer func() { _ = tx.Rollback() }()
+	issues, err := db.ListLocallyMovedIssues(ctx, tx, projectID)
+	return issues, mapSQLError(err, nil)
+}
+
 // LeaveFederationReplica detaches a spoke while preserving its materialized project state.
 func (s *Store) LeaveFederationReplica(ctx context.Context, projectID int64) (db.LeaveFederationResult, error) {
 	return s.leaveFederationReplica(ctx, projectID, false)

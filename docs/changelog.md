@@ -9,6 +9,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Keep a task private when you reconnect a shared project. A task you moved to
+  another local project while disconnected now stays there with its text, and
+  the hub gets nothing about it. Reconnecting used to move the task back,
+  replace its description with the hub's, and send later comments to the hub.
+  `kata federation bridge connect`, its `--preflight`, and
+  `kata federation join` list these tasks. Tasks that an earlier version already
+  moved back stay in the shared project. See
+  [Issues moved while disconnected](operations/federation.md#issues-moved-while-disconnected).
 - See recently updated tasks sooner when you open **Inbox** or **All open**
   in list layout with the default sort and no filters. The web app shows the newest tasks while the rest load.
 - Move an issue with many descendants, merge or purge a large project, or import

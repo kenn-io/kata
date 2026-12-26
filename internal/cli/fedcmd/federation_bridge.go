@@ -82,9 +82,12 @@ enrollment ID. Retrying after a lost response reuses the pending enrollment.`,
 				warning = "the hub did not check cross-project issue links; connect fails if the project has any"
 			}
 			if cli.CurrentOutputMode() == cli.OutputAgent {
-				return cli.WriteAgentOKLine(cmd.OutOrStdout(), "federation-bridge-connect", cli.AgentRowField("project", body.ProjectName), cli.AgentRowField("status", body.Status), cli.AgentRowField("direction", body.Direction), cli.AgentRowField("hub", body.HubCatalog), cli.AgentRowField("upstream_account", body.UpstreamAccount), cli.AgentRowField("local_account", body.LocalAccount), cli.AgentOptionalRowField("warning", &warning))
+				return cli.WriteAgentOKLine(cmd.OutOrStdout(), "federation-bridge-connect", cli.AgentRowField("project", body.ProjectName), cli.AgentRowField("status", body.Status), cli.AgentRowField("direction", body.Direction), cli.AgentRowField("hub", body.HubCatalog), cli.AgentRowField("upstream_account", body.UpstreamAccount), cli.AgentRowField("local_account", body.LocalAccount), agentMovedIssues(body.MovedIssues), cli.AgentOptionalRowField("warning", &warning))
 			}
 			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "bridge %s: %s (%s)\nhub: %s — account: %s; local account: %s\n", textsafe.Line(body.ProjectName), textsafe.Line(body.Status), textsafe.Line(body.Direction), textsafe.Line(body.HubCatalog), textsafe.Line(body.UpstreamAccount), textsafe.Line(body.LocalAccount)); err != nil {
+				return err
+			}
+			if err := printMovedIssues(cmd, body.MovedIssues); err != nil {
 				return err
 			}
 			if warning != "" {
@@ -195,4 +198,27 @@ func federationBridgeDisconnectCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&preflight, "preflight", false, "check local detach safety without contacting the hub or changing state")
 	cmd.Flags().BoolVar(&localOnly, "local-only", false, "detach without contacting a hub that is gone for good; discards undelivered relay work and leaves the hub grant for its operator to revoke")
 	return cmd
+}
+
+// agentMovedIssues names the issues that connecting leaves in other local projects.
+func agentMovedIssues(issues []api.FederationMovedIssueOut) cli.AgentField {
+	refs := make([]string, 0, len(issues))
+	for _, issue := range issues {
+		refs = append(refs, issue.ProjectName+"#"+issue.ShortID)
+	}
+	joined := strings.Join(refs, ",")
+	return cli.AgentOptionalRowField("moved_issues", &joined)
+}
+
+func printMovedIssues(cmd *cobra.Command, issues []api.FederationMovedIssueOut) error {
+	if len(issues) == 0 {
+		return nil
+	}
+	var out strings.Builder
+	out.WriteString("not synced (now in another local project):\n")
+	for _, issue := range issues {
+		fmt.Fprintf(&out, "  %s#%s  %s\n", textsafe.Line(issue.ProjectName), textsafe.Line(issue.ShortID), textsafe.Line(issue.Title))
+	}
+	_, err := fmt.Fprint(cmd.OutOrStdout(), out.String())
+	return err
 }
