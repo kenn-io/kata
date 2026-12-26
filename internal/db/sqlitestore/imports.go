@@ -409,7 +409,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		_, err := upsertImportMapping(ctx, tx, params)
 		return err
 	}
-	if statusPlan.Apply && !item.UpdatedAt.After(existing.UpdatedAt) && db.ImportedWorkflowStatusDiffers(existing, item) {
+	if db.ImportAppliesStatusOnly(statusPlan, mapping, existing, item, incoming) {
 		updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedStatusOnlyItem(existing, item), existing, projectName)
 		if err != nil {
 			return nil, nil, err

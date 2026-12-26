@@ -124,7 +124,15 @@ func (p ImportBatchParams) PlanImportStatusObservation(current, incoming *IssueS
 		}
 		return ImportStatusPlan{Save: true, Apply: true}, nil
 	}
-	if equalImportOptionalString(current.Raw, incoming.Raw) || incoming.Version.Before(current.Version) {
+	if equalImportOptionalString(current.Raw, incoming.Raw) {
+		return plan, nil
+	}
+	if p.hasNewOccurrenceDate(current.Raw, incoming.Raw) && !incoming.Version.After(current.Version) {
+		// The date itself shows that this read is newer. A provider can move
+		// it without a newer update time, and the sync claim fences older runs.
+		incoming.Version = current.Version.Add(time.Millisecond)
+	}
+	if incoming.Version.Before(current.Version) {
 		return plan, nil
 	}
 	if p.tracksOccurrences() && current.Raw != nil && incoming.Raw != nil {
@@ -151,6 +159,25 @@ func (p ImportBatchParams) PlanImportStatusObservation(current, incoming *IssueS
 		return plan, fmt.Errorf("%w: status observation changed at the same timestamp", ErrImportValidation)
 	}
 	return ImportStatusPlan{Save: true, Apply: true}, nil
+}
+
+// hasNewOccurrenceDate reports whether a claimed two-way import read another
+// date for a repeating task than the one imported before.
+func (p ImportBatchParams) hasNewOccurrenceDate(current, incoming *string) bool {
+	if !p.ManageStatusSeparately || !p.tracksOccurrences() || current == nil || incoming == nil {
+		return false
+	}
+	_, oldDate, _ := strings.Cut(*current, "#")
+	_, date, _ := strings.Cut(*incoming, "#")
+	return date != "" && date != oldDate
+}
+
+// ImportAppliesStatusOnly reports whether an applied status observation leaves
+// the other fields alone. When the source also changed content, the normal
+// merge has to run, because the import then saves that source version.
+func ImportAppliesStatusOnly(plan ImportStatusPlan, mapping ImportMapping, existing Issue, item ImportItem, incoming *SourceSnapshot) bool {
+	return plan.Apply && !item.UpdatedAt.After(existing.UpdatedAt) && ImportedWorkflowStatusDiffers(existing, item) &&
+		(incoming == nil || !ImportSourceNewer(mapping, existing, item, incoming))
 }
 
 // ImportKeepsNativeWorkflow reports whether an import with a status

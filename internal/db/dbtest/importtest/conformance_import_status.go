@@ -301,6 +301,8 @@ func checkImportOccurrenceClearsClose(t *testing.T, store db.Storage) error {
 	checkOccurrenceClearsClose(t, store, "ticktick", "0#", -time.Minute)
 	checkOccurrenceClearsClose(t, store, "todoist", "open#", -time.Minute)
 	checkOccurrenceClearsClose(t, store, "todoist", "open#", time.Hour)
+	// Todoist can report a new date without a newer update time.
+	checkOccurrenceClearsClose(t, store, "todoist", "open#", -3*time.Minute)
 	return nil
 }
 
@@ -317,7 +319,7 @@ func checkOccurrenceClearsClose(t *testing.T, store db.Storage, provider, openRa
 	require.True(t, ok)
 	guard := db.IssueSyncImportGuard{BindingID: b.ID, Provider: b.Provider, StartedAt: at, BindingUpdatedAt: &b.UpdatedAt}
 	const id = "task:example"
-	observe := func(date string, version time.Time) {
+	observe := func(date, title, label string, version time.Time) {
 		t.Helper()
 		body := "Notes"
 		if provider == "ticktick" {
@@ -325,12 +327,12 @@ func checkOccurrenceClearsClose(t *testing.T, store db.Storage, provider, openRa
 		}
 		_, _, err := store.ImportBatch(ctx, db.ImportBatchParams{
 			ProjectID: project.ID, Source: b.SourceKey, Actor: provider + "-sync", IssueSyncGuard: &guard, ManageStatusSeparately: true, SourceOwnsContent: provider == "todoist",
-			Items:                    []db.ImportItem{{ExternalID: id, Title: "Task", Body: body, Author: "worker", Status: "open", CreatedAt: at.Add(-time.Hour), UpdatedAt: version}},
+			Items:                    []db.ImportItem{{ExternalID: id, Title: title, Body: body, Labels: []string{label}, Author: "worker", Status: "open", CreatedAt: at.Add(-time.Hour), UpdatedAt: version}},
 			ImportStatusObservations: map[string]db.IssueStatusObservation{id: {Raw: new(openRaw + date), Version: version}},
 		})
 		require.NoError(t, err)
 	}
-	observe("2026-03-20", at.Add(-2*time.Minute))
+	observe("2026-03-20", "Task", "before", at.Add(-2*time.Minute))
 	m, err := store.ImportMappingBySource(ctx, project.ID, b.SourceKey, "issue", id)
 	require.NoError(t, err)
 	pending := func() string {
@@ -344,10 +346,16 @@ func checkOccurrenceClearsClose(t *testing.T, store db.Storage, provider, openRa
 	_, event, _, err := store.CloseIssue(ctx, *m.IssueID, "done", "worker", "Completed task", nil)
 	require.NoError(t, err)
 	require.Equal(t, event.UID, pending())
-	observe("2026-03-21", at.Add(moved))
+	observe("2026-03-21", "Renamed", "after", at.Add(moved))
 	require.Empty(t, pending())
 	issue, err := store.IssueByID(ctx, *m.IssueID)
 	require.NoError(t, err)
 	require.Equal(t, "open", issue.Status)
 	require.Equal(t, "Newer local work", issue.Body)
+	if provider == "todoist" && moved > -2*time.Minute {
+		require.Equal(t, "Renamed", issue.Title)
+		labels, err := store.LabelsForIssue(ctx, issue.ID)
+		require.NoError(t, err)
+		require.Equal(t, []string{"after"}, labels, "a source edit in the same update must arrive")
+	}
 }

@@ -71,7 +71,7 @@ func (a *Adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, star
 		return prepared, err
 	}
 	if c.StatusSync == "two-way" {
-		batch.ImportStatusObservations = occurrenceObservations(tasks, startedAt)
+		batch.ImportStatusObservations = occurrenceObservations(tasks)
 	}
 	issuesync.ReportProgress(ctx, "content", len(tasks), len(tasks))
 	name := project.Name
@@ -92,18 +92,13 @@ func (a *Adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, star
 // occurrenceObservations reports the current date of each open repeating task.
 // When the date differs from the one imported before, the import drops a
 // pending close and reopens the issue for the new occurrence.
-func occurrenceObservations(tasks []Task, startedAt time.Time) map[string]db.IssueStatusObservation {
+func occurrenceObservations(tasks []Task) map[string]db.IssueStatusObservation {
 	observations := map[string]db.IssueStatusObservation{}
 	for _, t := range tasks {
 		if t.Checked || t.OccurrenceDate == "" {
 			continue
 		}
-		version := t.UpdatedAt
-		if t.UpdatedAtUnknown {
-			// The fallback time does not change when the task moves on.
-			version = startedAt
-		}
-		observations["task:"+t.ID] = db.IssueStatusObservation{Raw: new("open#" + t.OccurrenceDate), Version: version.Truncate(time.Millisecond)}
+		observations["task:"+t.ID] = db.IssueStatusObservation{Raw: new("open#" + t.OccurrenceDate), Version: t.UpdatedAt.Truncate(time.Millisecond)}
 	}
 	return observations
 }
