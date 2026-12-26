@@ -2218,11 +2218,6 @@
     cursor: not-allowed;
   }
 
-  /* A full-width strip, unlike the same notice inside a pane. */
-  .kata-feature > :global(.mutation-message) {
-    border-radius: 0;
-  }
-
   :is(.kata-feature, .drawer-detail) :global(.mutation-message .kit-notice__message) {
     max-height: 30dvh;
     overflow-y: auto;

@@ -146,7 +146,10 @@ describe('App', () => {
 
   function refusePriority() {
     return Promise.resolve(
-      Response.json({ error: { code: 'validation', message: 'Priority refused' } }, { status: 400 }),
+      Response.json(
+        { error: { code: 'validation', message: 'Priority refused' } },
+        { status: 400 },
+      ),
     )
   }
 

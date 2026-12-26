@@ -1500,9 +1500,11 @@
     const startedOn = mutationLocation
     try {
       const result = await controller.execute(options, mutate)
-      recordMutation(startedOn, controller.state)
-      if (options.actionKind && mutationMessage(controller.state))
-        reportOutcome('error_shown', options.actionKind)
+      mutationState = { ...controller.state }
+      const message = mutationMessage(mutationState)
+      if (message) mutationMessages.set(startedOn, message)
+      else mutationMessages.delete(startedOn)
+      if (options.actionKind && message) reportOutcome('error_shown', options.actionKind)
       return result !== false
     } finally {
       mutationPending = false
@@ -1524,7 +1526,6 @@
   }
 
   const mutationMessages = new SvelteMap<string, string>()
-  let lastMutationLocation: string
   function locationFor(shown: KataRoute): string {
     if (shown.kind === 'route-error') return shown.path
     const account = authority?.snapshot?.capabilities.account
@@ -1533,19 +1534,9 @@
   }
   const mutationLocation = $derived(locationFor(acceptedRoute ?? route))
 
-  function recordMutation(location: string, state: MutationState) {
-    lastMutationLocation = location
-    mutationState = { ...state }
-    const message = mutationMessage(state)
-    if (message) mutationMessages.set(location, message)
-    else mutationMessages.delete(location)
-  }
-
   // Keep late results until their task is shown. A pending route still shows the old task.
   const shownLocation = $derived(
-    mode === 'ready' && acceptedRoute && mutationLocation === locationFor(route)
-      ? mutationLocation
-      : undefined,
+    mode === 'ready' && mutationLocation === locationFor(route) ? mutationLocation : undefined,
   )
   $effect(() => {
     const location = shownLocation
@@ -1608,7 +1599,7 @@
 
   function takeMutationState(): MutationState {
     const state = mutationState
-    mutationMessages.delete(lastMutationLocation)
+    mutationMessages.delete(mutationLocation)
     mutationState = { kind: 'idle' }
     return state
   }
