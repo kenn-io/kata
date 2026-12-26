@@ -678,6 +678,8 @@ func TestAttachmentPromptPathForms(t *testing.T) {
 		if filepath.Separator != '\\' {
 			src(t, home, "notes.txt ")
 			forms = append(forms, "~/notes.txt ")
+		} else {
+			forms = append(forms, " notes.txt ")
 		}
 		for _, form := range forms {
 			m, rec := upload(t, form)

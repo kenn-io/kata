@@ -156,19 +156,18 @@ func keepLiteralUploadPath(path string) bool {
 
 // Windows ignores trailing spaces during lookup, so a match wouldn't prove they're literal.
 func trimUploadPath(raw string) string {
-	if filepath.Separator != '\\' || raw == strings.TrimRightFunc(raw, unicode.IsSpace) {
-		if path, err := expandHome(raw); err == nil && keepLiteralUploadPath(path) {
-			return raw
-		}
+	if filepath.Separator == '\\' {
+		raw = strings.TrimRightFunc(raw, unicode.IsSpace)
+	}
+	if path, err := expandHome(raw); err == nil && keepLiteralUploadPath(path) {
+		return raw
 	}
 	raw = strings.TrimLeftFunc(raw, unicode.IsSpace)
 	path := strings.TrimRightFunc(raw, unicode.IsSpace)
-	if filepath.Separator != '\\' && len(path) < len(raw) {
-		// An odd run of backslashes protects the first trailing space.
-		if (len(path)-len(strings.TrimRight(path, `\`)))%2 != 0 {
-			_, size := utf8.DecodeRuneInString(raw[len(path):])
-			return raw[:len(path)+size]
-		}
+	// On Unix, an odd run of backslashes protects the first trailing space.
+	if len(path) < len(raw) && (len(path)-len(strings.TrimRight(path, `\`)))%2 != 0 {
+		_, size := utf8.DecodeRuneInString(raw[len(path):])
+		return raw[:len(path)+size]
 	}
 	return path
 }
