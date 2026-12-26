@@ -73,20 +73,22 @@ func (d *Store) mergeProjects(ctx context.Context, p db.MergeProjectsParams) (db
 	if err := db.CheckCronMergeCallerTx(ctx, tx, p.Access, source, target); err != nil {
 		return db.ProjectMergeResult{}, err
 	}
-	metadataEvent, err := d.cronSQL().MergeProjects(ctx, tx, source, target, p.Actor)
-	if err != nil {
+	// These refusals are permanent, so they come before the cron ones that ask
+	// the caller to change something and retry.
+	if err := rejectFederatedProjectMerge(ctx, tx, source.ID, target.ID); err != nil {
 		return db.ProjectMergeResult{}, err
 	}
-	if err := rejectFederatedProjectMerge(ctx, tx, source.ID, target.ID); err != nil {
+	if err := rejectIssueSyncProjectMerge(ctx, tx, source.ID, target.ID); err != nil {
+		return db.ProjectMergeResult{}, err
+	}
+	metadataEvent, err := d.cronSQL().MergeProjects(ctx, tx, source, target, p.Actor)
+	if err != nil {
 		return db.ProjectMergeResult{}, err
 	}
 	if err := feddb.CheckFederationProjectIdentityRetirement(ctx, tx, source); err != nil {
 		return db.ProjectMergeResult{}, err
 	}
 	if err := rejectProjectMergeAccessWideningTx(ctx, tx, source.UID, target.UID); err != nil {
-		return db.ProjectMergeResult{}, err
-	}
-	if err := rejectIssueSyncProjectMerge(ctx, tx, source.ID, target.ID); err != nil {
 		return db.ProjectMergeResult{}, err
 	}
 	if err := lockAndRejectFreshExternalRootClaimsForProjectTx(

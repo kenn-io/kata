@@ -367,6 +367,10 @@ func registerProjectsHandlers(humaAPI huma.API, cfg httpd.Config) {
 				"merge would widen the source project's team-restricted visibility",
 				"give the target the same teams-only access policy as the source, then merge", nil)
 		}
+		if pause, ok := errors.AsType[*db.CronPauseMergeError](err); ok {
+			return nil, api.NewError(409, "project_merge_cron_paused", pause.Error(),
+				fmt.Sprintf("pause the target with kata cron pause --project id:%d, or resume the source with kata cron resume --project id:%d, then merge", in.ProjectID, in.Body.SourceProjectID), nil)
+		}
 		if passover, ok := errors.AsType[*db.CronPassoverMergeError](err); ok {
 			hint := fmt.Sprintf("repair it with kata cron job resume %s --discard-missed --project id:%d, then merge; this also resumes the job if it is paused", passover.JobUID, in.Body.SourceProjectID)
 			if passover.ProjectWide {

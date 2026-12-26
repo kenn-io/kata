@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-25
+last_edited: 2026-12-26
 ---
 
 # CLI reference
@@ -2881,7 +2881,10 @@ values, the target keeps its own value and the command prints the source's
 value. With `--json`, compare `source.metadata`, which holds the source's old
 values, with `target.metadata`. A project-wide cron pause, pending cron run
 requests, and the `federation_embedding` setting are never copied; the command
-prints them too.
+prints them too. If the source's cron is paused, the target's is not, and the
+source has an enabled cron job, the merge fails with `project_merge_cron_paused`
+and changes nothing. Pause the target with `kata cron pause`, or resume the
+source with `kata cron resume`, then merge again.
 
 `--rename-target` and `projects rename` fail with `project_name_exists` if
 another project, active or archived, already has the name. A merge can give the
