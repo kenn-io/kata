@@ -1411,7 +1411,7 @@
     </TopBar>
   </div>
   <!-- In the page flow, so the message never covers a control. -->
-  {#if mutationMessage && !captureOpen && !drawerOpen && (settingsSection !== 'access' || !daemonRoute || !accessAdministrationAvailable || !onAccessMutation)}
+  {#if mutationMessage && !captureOpen && !drawerOpen && (settingsSection !== 'access' || !daemonRoute || !onAccessMutation)}
     {@render mutationNotice(mutationMessage)}
   {/if}
   <div class="kata-layout" aria-busy={loading}>

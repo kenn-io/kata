@@ -153,6 +153,31 @@ describe('App', () => {
     expect(screen.queryByText(message)).toBeNull()
   })
 
+  it('consumes a late attachment failure after switching tasks', async () => {
+    const reply = Promise.withResolvers<Response>()
+    const server = stubTaskEdits({ write: () => reply.promise })
+    Object.assign(server.capabilities, { attachments: true })
+    const view = render(App)
+    await screen.findByRole('button', { name: 'Attach files' })
+    await fireEvent.change(view.container.querySelector('input[type="file"]')!, {
+      target: { files: [new File(['image'], 'screen.png', { type: 'image/png' })] },
+    })
+    await waitFor(() => expect(server.writes).toHaveLength(1))
+    await fireEvent.click(screen.getByRole('button', { name: /Second issue/ }))
+    await screen.findByRole('heading', { name: 'Second issue' })
+    reply.resolve(Response.json({ error: { code: 'docbank_not_configured' } }, { status: 503 }))
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Edit title' }).disabled).toBe(
+        false,
+      ),
+    )
+    await fireEvent.click(screen.getByRole('button', { name: /Example issue/ }))
+    await screen.findByRole('heading', { name: 'Example issue' })
+    await fireEvent.click(screen.getByRole('button', { name: 'Graph' }))
+    await screen.findByRole('region', { name: 'Reachable task graph' })
+    expect(screen.queryByText(/write result is uncertain/)).toBeNull()
+  })
+
   it('keeps board cards still until a list that holds the edit arrives', async () => {
     const server = stubTaskEdits({
       path: '/kata?scope=01J00000000000000000000002&layout=board&issue=01J00000000000000000000001',
@@ -3022,6 +3047,42 @@ describe('App', () => {
       await waitFor(() => expect(window.location.search).toBe('?view=settings&section=appearance'))
     },
   )
+
+  it('shows a failed team change once when the authority refresh fails', async () => {
+    history.replaceState(null, '', '/kata?view=settings&section=access#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const current = snapshot()
+    Object.assign(current.capabilities, { token_audit_read: true, access_admin: true })
+    let submitted = false
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = requestOf(input, init)
+      const path = new URL(request.url).pathname
+      if (path === '/api/v1/ui/telemetry') return telemetryAccepted()
+      if (path === '/api/v1/ui/daemons') return Response.json(daemonRoster())
+      if (path === '/api/v1/teams' && request.method === 'POST') submitted = true
+      if (submitted) return new Response('', { status: 503 })
+      if (path === '/api/v1/teams') return Response.json({ teams: [] })
+      if (path === '/api/v1/tokens') return Response.json({ tokens: [] })
+      if (path.endsWith('/access'))
+        return Response.json({ policy: { visibility: 'all', team_uids: [], revision: 1 } })
+      return Response.json(current, { headers: { ETag: '"snapshot"' } })
+    })
+    render(App)
+    await waitFor(() =>
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: 'New team' }).disabled).toBe(
+        false,
+      ),
+    )
+    await fireEvent.click(screen.getByRole('button', { name: 'New team' }))
+    const field = screen.getByLabelText<HTMLInputElement>('New team name')
+    await fireEvent.input(field, { target: { value: 'Example team' } })
+    await fireEvent.submit(field.form!)
+    expect(await screen.findAllByText(/write result is uncertain/)).toHaveLength(1)
+    expect(submitted).toBe(true)
+  })
 
   it('aborts and fences a delayed credential response after leaving the route', async () => {
     history.replaceState(null, '', '/kata?view=credentials#direct=1')
@@ -7811,8 +7872,7 @@ function stubTaskEdits(
   const writes: Request[] = []
   const taskReads: URL[] = []
   let saved = false
-  let release!: () => void
-  const held = new Promise<void>((resolve) => (release = resolve))
+  const { promise: held, resolve: release } = Promise.withResolvers<void>()
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -7872,6 +7932,7 @@ function stubTaskEdits(
     }),
   )
   return {
+    capabilities: data.capabilities,
     writes,
     taskReads,
     saved: () => saved,

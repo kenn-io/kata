@@ -1502,7 +1502,7 @@
       const result = await controller.execute(options, mutate)
       mutationState = { ...controller.state }
       const message = mutationMessage(mutationState)
-      if (message) mutationMessages.set(startedOn, message)
+      if (message) mutationMessages.set(startedOn, mutationState)
       else mutationMessages.delete(startedOn)
       if (options.actionKind && message) reportOutcome('error_shown', options.actionKind)
       return result !== false
@@ -1525,7 +1525,7 @@
     return runMutation(options, mutate, controller)
   }
 
-  const mutationMessages = new SvelteMap<string, string>()
+  const mutationMessages = new SvelteMap<string, MutationState>()
   function locationFor(shown: KataRoute): string {
     if (shown.kind === 'route-error') return shown.path
     const account = authority?.snapshot?.capabilities.account
@@ -1599,7 +1599,7 @@
 
   function takeMutationState(): MutationState {
     const state = mutationState
-    mutationMessages.delete(mutationLocation)
+    mutationMessages.forEach((entry, key) => entry === state && mutationMessages.delete(key))
     mutationState = { kind: 'idle' }
     return state
   }
@@ -1617,7 +1617,7 @@
     return mutationMessage(state) ?? fallback
   }
 
-  function mutationMessage(state: MutationState): string | undefined {
+  function mutationMessage(state: MutationState = { kind: 'idle' }): string | undefined {
     if (state.kind === 'revision-conflict') {
       return `${state.code}: ${state.detail} Your draft was preserved.`
     }
@@ -2151,7 +2151,7 @@
           canMutate={authority.canMutate}
           {mutationPending}
           listBehind={authority.listBehind}
-          mutationMessage={shownLocation && mutationMessages.get(shownLocation)}
+          mutationMessage={shownLocation && mutationMessage(mutationMessages.get(shownLocation))}
           onDismissMutationMessage={() => mutationMessages.delete(mutationLocation)}
           draftResetGeneration={authority.cursor}
           {draftFenceGeneration}
