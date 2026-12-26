@@ -76,6 +76,15 @@ Export refuses --daemon, workspace profiles, and remote daemon targets.`,
 				return err
 			}
 			defer func() { _ = d.Close() }()
+			projectID, err = resolveExportProject(ctx, d, projectID)
+			if err != nil {
+				return err
+			}
+			// Create the folder before the source check: a path such as
+			// missing/../kata.db names the database only once missing exists.
+			if err := createBackupParent(output); err != nil {
+				return fmt.Errorf("create export output directory: %w", err)
+			}
 			if backend, _ := storeopen.BackendForDSN(dbPath); backend == storeopen.BackendSQLite {
 				sourcePath, err := filepath.EvalSymlinks(d.Path())
 				if err != nil {
@@ -94,13 +103,6 @@ Export refuses --daemon, workspace profiles, and remote daemon targets.`,
 						return &cli.Error{Message: fmt.Sprintf("--output %s is the source database; choose another path", output), Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 					}
 				}
-			}
-			projectID, err = resolveExportProject(ctx, d, projectID)
-			if err != nil {
-				return err
-			}
-			if err := createBackupParent(output); err != nil {
-				return fmt.Errorf("create export output directory: %w", err)
 			}
 			if err := WriteExportOutput(ctx, d, output, jsonl.ExportOptions{
 				ProjectID:      projectID,

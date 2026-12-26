@@ -94,7 +94,7 @@ func TestExportRejectsSourceDatabase(t *testing.T) {
 	before, err := os.ReadFile(path) //nolint:gosec // G304: database fixture in the isolated test home.
 	require.NoError(t, err)
 
-	for _, output := range []string{"kata.db", "kata.db-wal", "kata.db-shm"} {
+	for _, output := range []string{"kata.db", "kata.db-wal", "kata.db-shm", "missing/../kata.db"} {
 		t.Run(output, func(t *testing.T) {
 			_, err := realdaemon.RunCmdOutput(t, nil, "export", "--output", output)
 			ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
