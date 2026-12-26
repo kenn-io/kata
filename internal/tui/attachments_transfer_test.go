@@ -673,7 +673,8 @@ func TestAttachmentPromptPathForms(t *testing.T) {
 		{"terminal space", "notes.txt ", "notes.txt", "notes.txt "},
 		{"leading em space", " \u2003notes.txt", "\u2003notes.txt", "notes.txt"},
 		{"trailing em space", "notes.txt\u2003 ", "notes.txt\u2003", "notes.txt"},
-		{"escaped backslash", `notes.txt\\ `, `notes.txt\`, `notes.txt\\`},
+		{"escaped backslash", `notes.txt\\ `, `notes.txt\\`, `notes.txt\`},
+		{"quoted literal with terminal space", "'notes.txt' ", "'notes.txt'", "notes.txt"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if filepath.Separator == '\\' && (tc.name == "terminal space" || tc.name == "escaped backslash") {
@@ -687,6 +688,27 @@ func TestAttachmentPromptPathForms(t *testing.T) {
 			assert.Equal(t, "hello", string(rec.all()[0].body))
 		})
 	}
+	t.Run("pasted nonbreaking spaces", func(t *testing.T) {
+		dir := t.TempDir()
+		src(t, dir, "notes.txt")
+		m, rec := upload(t, "\u00a0"+filepath.Join(dir, "notes.txt")+"\u00a0")
+		require.Len(t, rec.all(), 1, m.input.err)
+		assert.Equal(t, "hello", string(rec.all()[0].body))
+	})
+	t.Run("literal backslash in dropped directory", func(t *testing.T) {
+		if filepath.Separator == '\\' {
+			t.Skip("Windows paths use backslashes as separators")
+		}
+		dir := t.TempDir()
+		literal, decoded := filepath.Join(dir, `w\x`), filepath.Join(dir, "wx")
+		require.NoError(t, os.Mkdir(literal, 0o700))
+		require.NoError(t, os.Mkdir(decoded, 0o700))
+		src(t, literal, "notes.txt")
+		require.NoError(t, os.WriteFile(filepath.Join(decoded, "notes.txt"), []byte("wrong"), 0o600))
+		m, rec := upload(t, filepath.Join(literal, "notes.txt")+" ")
+		require.Len(t, rec.all(), 1, m.input.err)
+		assert.Equal(t, "hello", string(rec.all()[0].body))
+	})
 	t.Run("separate quoted paths", func(t *testing.T) {
 		t.Chdir(t.TempDir())
 		for _, form := range []string{`'a' 'b'`, `"a" "b"`} {
