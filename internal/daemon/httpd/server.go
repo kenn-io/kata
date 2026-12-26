@@ -277,6 +277,7 @@ type SearchState struct {
 	EmbeddingsOff    bool
 }
 
+// Search returns the current search dependencies together, including any enabled since startup.
 func (c Config) Search() SearchState {
 	if c.CurrentSearch != nil {
 		return c.CurrentSearch()

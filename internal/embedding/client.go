@@ -139,6 +139,7 @@ func New(cfg Config) (*Client, error) {
 	return client, nil
 }
 
+// RestoreError reports the last failed attempt to restore the local model, or nil after recovery.
 func (c *Client) RestoreError() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

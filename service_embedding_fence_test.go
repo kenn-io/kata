@@ -56,7 +56,7 @@ func TestServiceRestoresLocalModelOnStandby(t *testing.T) {
 		t.Fatal("standby did not restore its local model")
 	}
 	cancel()
-	<-done
+	require.NoError(t, <-done)
 }
 
 func TestServiceEmbeddingHonorsRevokedWorkerFence(t *testing.T) {

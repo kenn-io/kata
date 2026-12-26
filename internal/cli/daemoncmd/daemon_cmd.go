@@ -1851,7 +1851,7 @@ func runDaemonProcess(
 		if err != nil {
 			return ec, nil, err
 		}
-		current.Store(&daemonSearch{settings: ec, SearchState: httpd.SearchState{Embedder: emb, VectorIndex: idx, ReconcilerHealth: health, EmbeddingWake: wake, EmbeddingsOff: ec.Off}})
+		current.Store(&daemonSearch{settings: ec, Embedder: emb, VectorIndex: idx, ReconcilerHealth: health, EmbeddingWake: wake, EmbeddingsOff: ec.Off})
 		return ec, emb, nil
 	}
 	if _, _, err := startSearch(dcfg.Search.Embeddings, startup.Embedder, startup.VectorsPath); err != nil {
@@ -1859,7 +1859,7 @@ func runDaemonProcess(
 			return err
 		}
 		daemonLog.Printf("shared embeddings choice: %v", err)
-		current.Store(&daemonSearch{settings: startup.SavedEmbedding, SearchState: httpd.SearchState{EmbeddingsOff: startup.SavedEmbedding.Off}})
+		current.Store(&daemonSearch{settings: startup.SavedEmbedding, EmbeddingsOff: startup.SavedEmbedding.Off})
 	}
 	embeddingWake := func() {
 		if wake := current.Load().EmbeddingWake; wake != nil {

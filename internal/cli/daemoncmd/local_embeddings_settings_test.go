@@ -367,7 +367,7 @@ func TestLocalEmbeddingsActivationFailure(t *testing.T) {
 	localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) { return "http://127.0.0.1:12345/v1", nil }
 	var run func(context.Context)
 	setup := &localEmbeddingsSetup{start: func(work func(context.Context)) bool { run = work; return true }}
-	setup.activate = func(ec config.EmbeddingsConfig, emb *embedding.Client, _ string) (config.EmbeddingsConfig, *embedding.Client, error) {
+	setup.activate = func(ec config.EmbeddingsConfig, _ *embedding.Client, _ string) (config.EmbeddingsConfig, *embedding.Client, error) {
 		status, err := setup.Status(t.Context())
 		require.NoError(t, err)
 		require.Equal(t, "downloading", status.Job.State)

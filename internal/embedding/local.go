@@ -7,6 +7,7 @@ import (
 	"go.kenn.io/kit/embedlocal"
 )
 
+// ErrModelMissing means the local server needs files that only the background worker downloads.
 var ErrModelMissing = errors.New("local search model files are missing")
 
 // ResolveLocal finds the shared server or starts it from installed assets.

@@ -87,9 +87,8 @@ func activatedSearch(t *testing.T, via string) {
 	go func() { done <- child.Wait(); close(done) }()
 	t.Cleanup(func() {
 		_ = child.Process.Kill()
-		<-done
-		if t.Failed() {
-			t.Log(logs.String())
+		if err := <-done; err != nil || t.Failed() {
+			t.Logf("activated daemon exited: %v\n%s", err, logs.String())
 		}
 	})
 	ns, err := daemonruntime.NewNamespace()
