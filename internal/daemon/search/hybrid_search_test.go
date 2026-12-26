@@ -269,7 +269,7 @@ func TestHybridSearchModelUnavailable(t *testing.T) {
 		t.Fatal(err)
 	}
 	idx := daemontest.OpenTestVectorIndex(t)
-	emb, err := embedding.New(embedding.Config{Model: "m", Dims: 2, Restore: func(context.Context) error { return errors.New("download failed") }, Endpoint: func(context.Context) (string, error) { return "", errors.New("offline") }})
+	emb, err := embedding.New(embedding.Config{Model: "m", Dims: 2, Restore: func(context.Context) error { return errors.New("download failed") }, Endpoint: func(context.Context) (string, error) { return "", embedding.ErrModelMissing }})
 	require.NoError(t, err)
 	params := HybridParams{ProjectID: proj.ID, Query: "login", Limit: 10, Requested: "hybrid"}
 	require.Error(t, emb.Restore(ctx))

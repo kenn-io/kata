@@ -7,6 +7,8 @@ import (
 	"go.kenn.io/kit/embedlocal"
 )
 
+var ErrModelMissing = errors.New("local search model files are missing")
+
 // ResolveLocal finds the shared server or starts it from installed assets.
 // Only the background worker downloads missing files.
 func ResolveLocal(ctx context.Context, model string, endpoint func(context.Context, embedlocal.Options) (string, error), install func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error)) (string, error) {
@@ -14,7 +16,7 @@ func ResolveLocal(ctx context.Context, model string, endpoint func(context.Conte
 	if !errors.Is(err, embedlocal.ErrNotFound) {
 		return url, err
 	}
-	installed, err := InstallLocal(ctx, model, install, func(context.Context, int64) (bool, error) { return false, nil }, nil)
+	installed, err := InstallLocal(ctx, model, install, func(context.Context, int64) (bool, error) { return false, ErrModelMissing }, nil)
 	if err != nil {
 		return "", err
 	}

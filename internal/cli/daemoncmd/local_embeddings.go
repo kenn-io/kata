@@ -103,7 +103,7 @@ func daemonLocalEmbeddingsCmd() *cobra.Command {
 			},
 		}
 		var index string
-		if named == nil {
+		if named == nil && config.BuiltInAvailable() {
 			index, err = enableRunningSearch(cmd.Context(), run)
 		}
 		if err == nil && index == "" {
@@ -206,7 +206,7 @@ func enableRunningSearch(ctx context.Context, run localEmbeddingsRun) (string, e
 			return "", errors.New("search setup failed")
 		case "restart":
 			if status.Job.TurningOff != nil && *status.Job.TurningOff {
-				return "", httpd.ErrLocalEmbeddingsBusy
+				return "", nil
 			}
 			err := run.restart(ctx, func() error { return nil })
 			if err != nil {

@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	kitdaemon "go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/selfupdate"
 
 	"go.kenn.io/kata/internal/api"
@@ -158,6 +159,26 @@ func TestDaemonLifecycle(t *testing.T) {
 	fixture := daemonLifecycle(t)
 	t.Run("update", func(t *testing.T) { testUpdateInstallDaemonLifecycle(t, fixture) })
 	t.Run("restart", func(t *testing.T) { testDaemonRestartLifecycle(t, fixture) })
+	t.Run("Ollama without a built-in server", func(t *testing.T) {
+		home := clitest.SetupKataEnv(t)
+		f := fixture(t, "settings helper exit")
+		stubDaemonExecutable(t, func() (string, error) { return f.binary, nil })
+		old, endpoint := config.BuiltInAvailable, localEmbeddingsEndpoint
+		t.Cleanup(func() { config.BuiltInAvailable, localEmbeddingsEndpoint = old, endpoint })
+		config.BuiltInAvailable = func() bool { return false }
+		localEmbeddingsEndpoint = func(_ context.Context, opts embedlocal.Options) (string, error) {
+			if opts.SkipOllama {
+				return "", embedlocal.ErrNotFound
+			}
+			return "http://127.0.0.1:11434/v1", nil
+		}
+		require.NoError(t, os.WriteFile(filepath.Join(home, ".kenn"), nil, 0600))
+		_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings")
+		require.NoError(t, err)
+		cfg, err := config.ReadSearchConfig()
+		require.NoError(t, err)
+		require.Equal(t, "http://127.0.0.1:11434/v1", cfg.Embeddings.BaseURL)
+	})
 	t.Run("settings helper exit", func(t *testing.T) {
 		clitest.SetupKataEnv(t)
 		f := fixture(t, "settings helper exit")
@@ -165,17 +186,22 @@ func TestDaemonLifecycle(t *testing.T) {
 		cfg := []byte("[search.embeddings]\nbase_url = 'http://127.0.0.1:1/v1'\nmodel = 'nomic-embed-text'\ndims = 768\n")
 		require.NoError(t, os.WriteFile(path, cfg, 0o600))
 		t.Cleanup(func() { _ = os.WriteFile(path, cfg, 0o600) })
-		httpClient, baseURL := client.LocalHTTPClient(f.record().Endpoint().ConfigAddress())
-		code, _, err := clitest.HTTPDoJSON(t.Context(), httpClient, http.MethodPost, baseURL+"/api/v1/embeddings/local", nil)
-		require.NoError(t, err)
-		require.Equal(t, http.StatusAccepted, code)
-		require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: observes the setup worker
-			_, body, err := clitest.HTTPDoJSON(t.Context(), httpClient, http.MethodGet, baseURL+"/api/v1/embeddings/local", nil)
-			var status api.LocalEmbeddingsStatus
-			return err == nil && json.Unmarshal(body, &status) == nil && status.Job != nil && status.Job.State == "restart"
-		}, 10*time.Second, 20*time.Millisecond)
+		stubDaemonExecutable(t, func() (string, error) { return f.binary, nil })
+		var httpClient *http.Client
+		var baseURL string
+		for range 2 {
+			_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings")
+			require.NoError(t, err)
+			settings, err := config.ReadSearchConfig()
+			require.NoError(t, err)
+			require.False(t, settings.Embeddings.Off)
+			httpClient, baseURL = client.LocalHTTPClient(f.record().Endpoint().ConfigAddress())
+			code, _, err := clitest.HTTPDoJSON(t.Context(), httpClient, http.MethodDelete, baseURL+"/api/v1/embeddings/local", nil)
+			require.NoError(t, err)
+			require.Equal(t, http.StatusAccepted, code)
+		}
 		require.NoError(t, os.WriteFile(path, []byte("[invalid"), 0o600))
-		code, _, err = clitest.HTTPDoJSON(t.Context(), httpClient, http.MethodPost, baseURL+"/api/v1/embeddings/local/restart", nil)
+		code, _, err := clitest.HTTPDoJSON(t.Context(), httpClient, http.MethodPost, baseURL+"/api/v1/embeddings/local/restart", nil)
 		require.NoError(t, err)
 		require.Equal(t, http.StatusAccepted, code)
 		require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: observes the detached helper exit

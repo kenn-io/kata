@@ -3,19 +3,49 @@ package embedding
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/embedlocal/embedassets"
 )
 
-func TestLocalQueryModelNotReady(t *testing.T) {
-	cause := errors.New("offline")
-	client, err := New(Config{Model: embedlocal.Granite30MModel, Dims: 384, Endpoint: func(context.Context) (string, error) { return "", cause }})
+func TestLocalQueryEndpointFailure(t *testing.T) {
+	client, err := New(Config{Model: embedlocal.Granite30MModel, Dims: 384, Endpoint: func(context.Context) (string, error) { return "", os.ErrPermission }})
 	require.NoError(t, err)
 	_, err = client.EmbedQuery(t.Context(), []string{"login"})
-	require.ErrorIs(t, err, cause)
-	require.ErrorContains(t, err, "local search model isn't ready yet")
+	require.ErrorIs(t, err, os.ErrPermission)
+	require.NotContains(t, err.Error(), "on its own")
+}
+
+func TestLocalMissingFiles(t *testing.T) {
+	if _, err := embedassets.CurrentBundle(); err != nil {
+		t.Skip("no built-in server for this platform")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	offline := errors.New("offline")
+	client, err := New(Config{Model: embedlocal.Granite30MModel, Dims: 384,
+		Endpoint: func(ctx context.Context) (string, error) {
+			return ResolveLocal(ctx, embedlocal.Granite30MModel, embedlocal.Endpoint, embedlocal.Install)
+		},
+		Restore: func(context.Context) error { return offline },
+	})
+	require.NoError(t, err)
+	_, err = client.Embed(t.Context(), []string{"document"})
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "approve")
+	assert.NotContains(t, client.CredentialHealth().LastError, "approve")
+	_, err = client.EmbedQuery(t.Context(), []string{"login"})
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "approve")
+	assert.ErrorContains(t, err, "local search model isn't ready yet")
+	require.ErrorIs(t, client.Restore(t.Context()), offline)
+	_, err = client.EmbedQuery(t.Context(), []string{"login"})
+	require.ErrorIs(t, err, offline)
 }
 
 func TestInstallLocalCallbacks(t *testing.T) {
@@ -83,9 +113,7 @@ func TestResolveLocalStartsInstalledServer(t *testing.T) {
 	}
 	install := func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
 		require.Equal(t, embedlocal.Granite30MModel, opts.Model)
-		approved, err := opts.Confirm(t.Context(), 200)
-		require.NoError(t, err)
-		require.False(t, approved)
+		require.NotNil(t, opts.Confirm)
 		installed = true
 		return embedlocal.Installation{Executable: "/example/kennembed"}, nil
 	}

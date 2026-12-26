@@ -1,6 +1,7 @@
 package embedding
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -206,8 +207,8 @@ func (c *Client) embed(ctx context.Context, role embedconfig.Role, texts []strin
 				c.credentialHealth.LastErrorStatus = 0
 			}
 			c.mu.Unlock()
-			if role == embedconfig.RoleQuery {
-				return nil, modelNotReady(err)
+			if role == embedconfig.RoleQuery && errors.Is(err, ErrModelMissing) {
+				return nil, cmp.Or(c.RestoreError(), modelNotReady(err))
 			}
 			return nil, err
 		}
