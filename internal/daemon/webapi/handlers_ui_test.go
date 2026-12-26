@@ -157,6 +157,19 @@ func getUISnapshot(t *testing.T, ts *httptest.Server, query url.Values, etag str
 	return resp, body
 }
 
+func TestUISnapshotPreviewHasSeparateValidators(t *testing.T) {
+	store := &countingUIStore{cursor: 41, snapshotCursor: 41}
+	ts := newUISnapshotServer(t, store, true)
+	query := url.Values{"view": {"all-open"}, "limit": {"200"}}
+	first, _ := getUISnapshot(t, ts, query, "")
+	require.Equal(t, http.StatusOK, first.StatusCode)
+	query.Set("preview", "true")
+	second, body := getUISnapshot(t, ts, query, first.Header.Get("ETag"))
+	require.Equal(t, http.StatusOK, second.StatusCode, string(body))
+	require.Equal(t, 2, store.snapshotReads)
+	require.True(t, store.lastSnapshot.Preview)
+}
+
 func TestUISnapshotETagFastPath(t *testing.T) {
 	store := &countingUIStore{cursor: 41, snapshotCursor: 41}
 	ts := newUISnapshotServer(t, store, true)

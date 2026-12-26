@@ -794,18 +794,18 @@ describe('createUISnapshotRequest', () => {
       uiSnapshotIntentKey,
     )
     await controller.load(intent, {
-      first: { intent: { ...intent, limit: 200 }, trim: newestTopLevel },
+      first: { intent: { ...intent, preview: true }, trim: newestTopLevel },
     })
     await controller.load(intent)
     expect(transport).toHaveBeenNthCalledWith(
       2,
-      expect.objectContaining({ limit: 200 }),
+      expect.objectContaining({ limit: 200, preview: true }),
       expect.objectContaining({ headers: { 'If-None-Match': 'short' } }),
     )
     await controller.load({ ...intent, selectedIssueUID: 'task' })
     expect(transport).toHaveBeenNthCalledWith(
       3,
-      expect.objectContaining({ limit: 200, list_version: 'v1' }),
+      expect.objectContaining({ limit: 200, preview: true, list_version: 'v1' }),
       expect.anything(),
     )
     expect(controller.state.snapshot?.collection).toHaveLength(201)

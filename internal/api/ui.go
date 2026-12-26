@@ -47,7 +47,8 @@ type UISnapshotRequest struct {
 	IncludeDescendants bool        `query:"include_descendants" doc:"When true, descendants holds every issue below a collection issue through parent links, at any depth and in any project the principal can read, whatever the view and filters. Issues already in collection are left out."`
 	LocalDate          string      `query:"local_date"`
 	TimeZone           string      `query:"time_zone"`
-	Limit              OptionalInt `query:"limit" doc:"Without closed_limit, limit keeps the most recently updated matching issues, comparing times to the millisecond and breaking ties by ascending UID."`
+	Limit              OptionalInt `query:"limit"`
+	Preview            bool        `query:"preview" doc:"With limit and without closed_limit, return the newest updates first to the millisecond, breaking ties by ascending UID. Include open parent start dates on collection links."`
 	ClosedLimit        OptionalInt `query:"closed_limit" doc:"When set (1-1000), collection holds every matching open issue but only this many of the most recently closed matching issues, and closed_total counts every matching closed issue. Not accepted for the today, upcoming, deadlines, and delegated views."`
 }
 

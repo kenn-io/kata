@@ -62,6 +62,7 @@ type normalizedUISnapshotIntent struct {
 	ReadyAt            string   `json:"ready_at,omitempty"`
 	DefaultTimezone    string   `json:"default_timezone,omitempty"`
 	Limit              int      `json:"limit"`
+	Preview            bool     `json:"preview,omitzero"`
 	ClosedLimit        int      `json:"closed_limit,omitempty"`
 	ProjectAccessActor string   `json:"project_access_actor,omitempty"`
 	ProjectAccessEpoch int64    `json:"project_access_epoch,omitempty"`
@@ -84,7 +85,7 @@ func (in normalizedUISnapshotIntent) storeQuery() db.UISnapshotQuery {
 		IncludeGraph: in.IncludeGraph, IncludeHistory: in.IncludeHistory,
 		IncludeDescendants: in.IncludeDescendants,
 		LocalDate:          in.LocalDate, TimeZone: in.TimeZone, ReadyAt: in.ReadyAt,
-		DefaultTimezone: in.DefaultTimezone, Limit: in.Limit, ClosedLimit: in.ClosedLimit,
+		DefaultTimezone: in.DefaultTimezone, Limit: in.Limit, Preview: in.Preview, ClosedLimit: in.ClosedLimit,
 	}
 	if len(in.Statuses) == 1 {
 		query.Status = in.Statuses[0]
@@ -517,7 +518,7 @@ func registerUIHandlers(humaAPI huma.API, cfg httpd.Config) {
 func uiMeaningMatches(ctx context.Context, cfg httpd.Config, query db.UISnapshotQuery) ([]int64, error) {
 	text := query.Text
 	// Filter before limiting, so tasks outside the view take no places.
-	query.Limit, query.ClosedLimit = 0, 0
+	query.Limit, query.ClosedLimit, query.Preview = 0, 0, false
 	query.SelectedIssueUID, query.IncludeGraph, query.IncludeHistory = "", false, false
 	// These rows only choose candidates, so the response does not expose them.
 	readCtx := db.WithoutIssueRegistries(ctx)
@@ -836,7 +837,7 @@ func normalizeUISnapshotIntent(in *api.UISnapshotRequest) (normalizedUISnapshotI
 		Text:          strings.TrimSpace(in.Text), SelectedIssueUID: selectedUID,
 		IncludeGraph: in.IncludeGraph, IncludeHistory: in.IncludeHistory,
 		IncludeDescendants: in.IncludeDescendants,
-		LocalDate:          localDate, TimeZone: timeZone, Limit: limit, ClosedLimit: closedLimit,
+		LocalDate:          localDate, TimeZone: timeZone, Limit: limit, ClosedLimit: closedLimit, Preview: in.Preview && limit > 0 && closedLimit == 0,
 	}, nil
 }
 

@@ -901,9 +901,10 @@ type ReadUISnapshotQuery struct {
 	IncludeDescendants *bool   `json:"include_descendants,omitempty"`
 	LocalDate          *string `json:"local_date,omitempty"`
 	TimeZone           *string `json:"time_zone,omitempty"`
+	Limit              *int64  `json:"limit,omitempty"`
 
-	// Limit Without closed_limit, limit keeps the most recently updated matching issues, comparing times to the millisecond and breaking ties by ascending UID.
-	Limit *int64 `json:"limit,omitempty"`
+	// Preview With limit and without closed_limit, return the newest updates first to the millisecond, breaking ties by ascending UID. Include open parent start dates on collection links.
+	Preview *bool `json:"preview,omitempty"`
 
 	// ClosedLimit When set (1-1000), collection holds every matching open issue but only this many of the most recently closed matching issues, and closed_total counts every matching closed issue. Not accepted for the today, upcoming, deadlines, and delegated views.
 	ClosedLimit *int64 `json:"closed_limit,omitempty"`

@@ -185,18 +185,21 @@ func RunUISnapshotOpenPageContract(t *testing.T, store interface {
 		_, err := store.ExecContext(ctx, `UPDATE issues SET updated_at=$1 WHERE id=$2`, stamp, issues[i].ID)
 		require.NoError(t, err)
 	}
+	ordinary, err := store.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Limit: 2})
+	require.NoError(t, err)
+	assert.Equal(t, []string{issues[2].UID, issues[1].UID}, uiIssueUIDs(ordinary.Issues))
 	want := []string{issues[0].UID, issues[1].UID}
 	for _, query := range []db.UISnapshotQuery{
 		{Limit: 1}, {Limit: 2}, {Limit: 2, Statuses: []string{"ready"}},
 	} {
-		query.View = "all-open"
+		query.View, query.Preview = "all-open", true
 		page, err := store.ReadUISnapshot(ctx, query)
 		require.NoError(t, err)
 		assert.Equal(t, want[:query.Limit], uiIssueUIDs(page.Issues), "%+v", query)
 	}
 
 	parent := issues[3]
-	_, err := store.ExecContext(ctx, `UPDATE issues SET metadata='{"scheduled_on":"2099-01-02T01:00:00Z"}' WHERE id=$1`, parent.ID)
+	_, err = store.ExecContext(ctx, `UPDATE issues SET metadata='{"scheduled_on":"2099-01-02T01:00:00Z"}' WHERE id=$1`, parent.ID)
 	require.NoError(t, err)
 	createCursorLink(ctx, t, store, issues[0], parent, "parent")
 	createCursorLink(ctx, t, store, issues[1], parent, "related")
@@ -207,7 +210,7 @@ func RunUISnapshotOpenPageContract(t *testing.T, store interface {
 				require.NoError(t, err)
 			}
 		}
-		page, err := store.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Statuses: []string{"all"}, Limit: 4, TimeZone: "America/New_York"})
+		page, err := store.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Statuses: []string{"all"}, Limit: 4, Preview: true, TimeZone: "America/New_York"})
 		require.NoError(t, err)
 		require.Len(t, page.CollectionLinks, 2)
 		for _, link := range page.CollectionLinks {

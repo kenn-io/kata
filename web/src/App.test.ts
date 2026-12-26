@@ -92,7 +92,7 @@ describe('App', () => {
       if (url.pathname.endsWith('/daemons')) return Response.json(daemonRoster())
       if (url.pathname.endsWith('/telemetry')) return telemetryAccepted()
       if (!url.pathname.endsWith('/snapshot')) return Response.json({})
-      if (url.searchParams.get('limit') === '200') return Response.json(page)
+      if (url.searchParams.get('preview') === 'true') return Response.json(page)
       return new Promise<Response>((resolve) => (release = resolve))
     })
     render(App)

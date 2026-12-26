@@ -54,6 +54,7 @@ type UISnapshotQuery struct {
 	ReadyAt         string
 	DefaultTimezone string
 	Limit           int
+	Preview         bool
 	// ClosedLimit, when positive, returns every matching open issue but only
 	// the ClosedLimit most recently closed matching issues, and reports the
 	// number of matching closed issues in UISnapshotData.ClosedTotal. Views
@@ -135,7 +136,7 @@ type UILink struct {
 	FromStatus        string `json:"from_status" doc:"Current status of the from_issue_uid issue."`
 	ToQualifiedID     string `json:"to_qualified_id"`
 	ToStatus          string `json:"to_status" doc:"Current status of the to_issue_uid issue."`
-	ToScheduledOnDate string `json:"to_scheduled_on_date,omitempty" doc:"Start date of an open parent in the requested time zone, on limited collection pages."`
+	ToScheduledOnDate string `json:"to_scheduled_on_date,omitempty" doc:"Start date of an open parent in the requested time zone, on preview pages."`
 	// Only the selected issue's links carry titles, so a large collection's
 	// links stay small.
 	FromTitle string `json:"from_title,omitempty" doc:"Current title of the from_issue_uid issue. Present only in selected.links."`
@@ -154,9 +155,9 @@ const uiLinkJoins = ` FROM links l
 
 const UILinkSelect = uiLinkColumns + uiLinkJoins
 
-// CollectionLinkSelect includes scheduling data only when a parent may fall outside the page.
+// CollectionLinkSelect includes scheduling data for parents outside the opening page.
 func (q UISnapshotQuery) CollectionLinkSelect() string {
-	if q.Limit <= 1 {
+	if !q.Preview {
 		return UILinkSelect
 	}
 	return uiLinkColumns + `,
@@ -172,7 +173,7 @@ func (q UISnapshotQuery) ScanUILink(row interface{ Scan(...any) error }, link *U
 		&link.ToIssueID, &link.ToIssueUID, &link.Type, &link.Author, createdAt,
 		&fromProject, &fromShort, &link.FromStatus, &toProject, &toShort, &link.ToStatus,
 	}
-	if q.Limit > 1 {
+	if q.Preview {
 		fields = append(fields, &raw, &zone)
 	}
 	if err := row.Scan(fields...); err != nil {

@@ -347,6 +347,7 @@ export interface UISnapshotIntent {
   timeZone?: string
   /** Board only: how many of the most recently closed issues to load. */
   closedLimit?: number
+  preview?: boolean
   limit?: number
 }
 
@@ -526,7 +527,7 @@ type ReadUISnapshot = typeof readUISnapshot
 export function createUISnapshotRequest(
   request: ReadUISnapshot = readUISnapshot,
 ): SnapshotRequest<UISnapshotIntent, UISnapshot> {
-  // A short first page is complete. Its validators are valid only with the same limit.
+  // A short first page is complete. Revalidate it with the same preview request.
   const shortLists = new WeakMap<UISnapshot['collection'], string>()
   const read = snapshotReader(request)
   return async (intent, options, currentList) => {
@@ -534,12 +535,12 @@ export function createUISnapshotRequest(
       currentList &&
       !intent.limit &&
       shortLists.get(currentList.collection) === collectionIntentKey(intent)
-    const query = recheck ? { ...intent, limit: firstPageSize } : intent
+    const query = recheck ? { ...intent, preview: true } : intent
     const response = await read(query, options, currentList)
-    if (response.status === 200 && query.limit === firstPageSize) {
+    if (response.status === 200 && query.preview) {
       if (response.snapshot.collection.length < firstPageSize) {
         const list = { ...query }
-        delete list.limit
+        delete list.preview
         shortLists.set(response.snapshot.collection, collectionIntentKey(list))
       } else if (recheck) {
         // The list grew. Don't accept the page as the entire list.
@@ -560,13 +561,12 @@ function snapshotReader(request: ReadUISnapshot): SnapshotRequest<UISnapshotInte
       relationship: intent.relationships as NonNullable<ReadUISnapshotParams['relationship']>,
       include_graph: intent.includeGraph,
       include_history: intent.includeHistory,
+      ...(intent.preview ? { preview: true, limit: firstPageSize } : {}),
     }
     if (intent.projectUID) params.project_uid = intent.projectUID
     if (intent.text) params.text = intent.text
     if (intent.selectedIssueUID) params.selected_issue_uid = intent.selectedIssueUID
-    if (currentList?.list_version) {
-      params.list_version = currentList.list_version
-    }
+    if (currentList?.list_version) params.list_version = currentList.list_version
     if (intent.localDate) params.local_date = intent.localDate
     if (intent.timeZone) params.time_zone = intent.timeZone
     if (intent.closedLimit) params.closed_limit = intent.closedLimit

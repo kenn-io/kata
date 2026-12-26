@@ -1360,8 +1360,8 @@ endpoint there:
 
 - `GET /api/v1/ui/snapshot` returns one coherent catalog, collection, optional
   selected detail/history/graph projection, capability envelope, durable event
-  cursor, and strong ETag. Without `closed_limit`, `limit` keeps the most recently updated matching tasks, comparing times to the millisecond and breaking ties by ascending UID.
-  With a `limit` above 1, collection links to an open parent include its start date in the requested time zone as `to_scheduled_on_date` when set.
+  cursor, and strong ETag. With `limit` and no `closed_limit`, set `preview=true` to get the most recently updated matching tasks, comparing times to the millisecond and breaking ties by ascending UID.
+  In previews, collection links to an open parent include its start date in the requested time zone as `to_scheduled_on_date` when set.
   `closed_limit` (1-1000) keeps every matching open
   issue but returns only that many of the most recently closed matching issues,
   newest close first, and adds `closed_total` with the number of matching

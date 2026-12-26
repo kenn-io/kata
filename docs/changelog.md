@@ -11,7 +11,6 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 - See recently updated tasks sooner when you open **Inbox** or **All open**
   in list layout with the default sort and no filters. The web app shows the newest tasks while the rest load.
-- Without `closed_limit`, `GET /api/v1/ui/snapshot` requests with `limit` now return the most recently updated matching tasks, comparing times to the millisecond and breaking ties by ascending UID.
 
 - Move an issue with many descendants, merge or purge a large project, or import
   a large Beads project without raising `KATA_HTTP_TIMEOUT`. `kata move`,

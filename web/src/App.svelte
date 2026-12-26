@@ -119,7 +119,6 @@
   import {
     collectionIntentKey,
     createUISnapshotRequest,
-    firstPageSize,
     projectUISnapshot,
     keepsEditingEnabled,
     SnapshotController,
@@ -1975,7 +1974,7 @@
       ...(showNewestFirst(snapshotRoute)
         ? {
             first: {
-              intent: { ...intent, limit: firstPageSize },
+              intent: { ...intent, preview: true },
               trim: (page) => newestTopLevel(page, snapshotRoute.view !== 'all-open'),
             },
           }
