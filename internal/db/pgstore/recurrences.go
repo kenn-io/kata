@@ -545,6 +545,23 @@ func (s *Store) MaterializeNext(
 	return output, err
 }
 
+// advanceRecurrenceTx creates the occurrence after issue, which the caller just
+// closed as done, and returns the events that follow afterEventID. It does
+// nothing when issue has no recurrence or is not its latest occurrence.
+func (s *Store) advanceRecurrenceTx(ctx context.Context, tx *sql.Tx, issue db.Issue, actor string, afterEventID int64) ([]db.Event, error) {
+	if issue.RecurrenceID == nil || issue.OccurrenceKey == nil {
+		return []db.Event{}, nil
+	}
+	if _, err := s.materializeNextTx(db.WithoutEventTeammate(ctx), tx, *issue.RecurrenceID, *issue.OccurrenceKey, true, actor); err != nil {
+		return nil, fmt.Errorf("materialize next recurrence: %w", err)
+	}
+	generated, err := eventsAfterTx(ctx, tx, afterEventID)
+	if err != nil {
+		return nil, fmt.Errorf("load recurrence materialization events: %w", err)
+	}
+	return generated, nil
+}
+
 func (s *Store) materializeNextTx(
 	ctx context.Context,
 	tx *sql.Tx,

@@ -1918,14 +1918,10 @@ func (d *Store) closeIssueGuarded(
 		events = append(events, auditEvents...)
 		lastEventID = auditEvents[len(auditEvents)-1].ID
 	}
-	if p.Reason == "done" && issue.RecurrenceID != nil && issue.OccurrenceKey != nil {
-		if _, err := d.materializeNextTx(db.WithoutEventTeammate(ctx), tx, *issue.RecurrenceID,
-			*issue.OccurrenceKey, true, p.Actor); err != nil {
-			return db.Issue{}, nil, false, fmt.Errorf("materialize next recurrence: %w", err)
-		}
-		generated, err := eventsAfterTx(ctx, tx, lastEventID)
+	if p.Reason == "done" {
+		generated, err := d.advanceRecurrenceTx(ctx, tx, issue, p.Actor, lastEventID)
 		if err != nil {
-			return db.Issue{}, nil, false, fmt.Errorf("load recurrence materialization events: %w", err)
+			return db.Issue{}, nil, false, err
 		}
 		events = append(events, generated...)
 	}

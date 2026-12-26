@@ -153,7 +153,7 @@ upstream body edit does not undo a local closure. Pending local intent wins
 until Kata verifies delivery upstream or you record a newer local action. A
 recreated GitHub issue with the same number cannot replace the saved GitHub
 issue identity. For a genuine upstream closure, Kata retains the GitHub close
-time and maps `not_planned` to `wontfix`. Same-state observations and delivery
+time and maps `not_planned` and `duplicate` to `wontfix`. Same-state observations and delivery
 acknowledgements preserve Kata's existing close reason, evidence, and close
 time.
 

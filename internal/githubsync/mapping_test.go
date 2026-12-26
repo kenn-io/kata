@@ -549,26 +549,27 @@ func TestBuildImportBatchComparesStateCaseInsensitively(t *testing.T) {
 	syncStartedAt := mustTime(t, "2026-06-22T10:00:00Z")
 	createdAt := mustTime(t, "2026-06-20T10:00:00Z")
 	updatedAt := mustTime(t, "2026-06-21T10:00:00Z")
-	stateReason := " NOT_PLANNED "
-	issue := Issue{
-		NodeID:      "I_case",
-		Number:      401,
-		HTMLURL:     "https://github.com/example-org/example-repo/issues/401",
-		Title:       "Case-insensitive state",
-		State:       " Closed ",
-		StateReason: &stateReason,
-		User:        &User{Login: "alice"},
-		CreatedAt:   &createdAt,
-		UpdatedAt:   &updatedAt,
-		ClosedAt:    &updatedAt,
+	for _, stateReason := range []string{" NOT_PLANNED ", "duplicate", "DUPLICATE"} {
+		issue := Issue{
+			NodeID:      "I_case",
+			Number:      401,
+			HTMLURL:     "https://github.com/example-org/example-repo/issues/401",
+			Title:       "Case-insensitive state",
+			State:       " Closed ",
+			StateReason: &stateReason,
+			User:        &User{Login: "alice"},
+			CreatedAt:   &createdAt,
+			UpdatedAt:   &updatedAt,
+			ClosedAt:    &updatedAt,
+		}
+
+		batch := BuildImportBatch("github:repo-node", []Issue{issue}, nil, syncStartedAt)
+
+		item := itemByExternalID(t, batch.Items, "issue:I_case")
+		assert.Equal(t, "closed", item.Status)
+		require.NotNil(t, item.ClosedReason)
+		assert.Equal(t, "wontfix", *item.ClosedReason)
 	}
-
-	batch := BuildImportBatch("github:repo-node", []Issue{issue}, nil, syncStartedAt)
-
-	item := itemByExternalID(t, batch.Items, "issue:I_case")
-	assert.Equal(t, "closed", item.Status)
-	require.NotNil(t, item.ClosedReason)
-	assert.Equal(t, "wontfix", *item.ClosedReason)
 }
 
 func itemByExternalID(t *testing.T, items []db.ImportItem, externalID string) db.ImportItem {
