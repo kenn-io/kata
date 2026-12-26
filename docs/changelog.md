@@ -188,6 +188,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
   you set `KATA_TEAMMATE`.
   [Session attribution](reference/cli.md#session-attribution)
   leaves reply routing unchanged. Set `KATA_TEAMMATE=` to opt out.
+- See which hub a project syncs with in `kata federation status`. Text and
+  `--agent` output now print the hub URL and its name in your daemon catalog,
+  and the API returns that name as `hub_catalog`. Only daemon owners see it.
+- `kata federation quarantine skip` no longer counts as a successful sync, so
+  the last sync time stays at the last real push or pull.
+- Bridge status shows the new catalog name after `kata federation rebind` moves
+  a spoke to a new hub endpoint, and reports `credential_status: missing` when
+  no credential is stored.
 - Find Chinese, Japanese, and Korean words inside unspaced text with
   `kata search`, so `登录` finds `修复登录页面崩溃问题`. Existing issues are
   searchable without a reindex. See

@@ -394,9 +394,7 @@ func (d *Store) skipFederationQuarantine(ctx context.Context, p db.SkipFederatio
 			   SET push_cursor_event_id = CASE
 			         WHEN push_cursor_event_id < ? THEN ?
 			         ELSE push_cursor_event_id
-			       END,
-			       last_sync_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
-			       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+			       END
 			 WHERE project_id = ?`,
 			q.LastEventID, q.LastEventID, q.ProjectID); err != nil {
 			return db.FederationQuarantine{}, fmt.Errorf("advance quarantine push cursor: %w", err)

@@ -2873,6 +2873,11 @@ hub's may hold changes older than the date shown. Hubs, relay spokes, and spokes
 that have not pulled the project yet show no date. `--agent` and `--json` output
 give the full time as `history_starts_at`.
 
+For a spoke project, status also prints the hub URL. Daemon owners also see the
+hub's name in the daemon catalog, read from the stored credential. The name is
+omitted when the project joined by URL, no credential is stored, or the
+credential belongs to a different hub or hub project.
+
 Pass `--project <name>` to show only that project's status. If the project has
 no federation status entry, the command exits with a not-found error. This
 filter applies to human, agent, and JSON output.
@@ -3098,7 +3103,7 @@ kata federation quarantine skip <id> \
 
 For a legacy spoke, skipping advances its push cursor past the quarantined
 event range. It does not delete local events, and it does not make skipped work
-appear on the hub.
+appear on the hub. The last successful sync time does not change.
 
 ### Withheld creations after a root checkpoint
 
