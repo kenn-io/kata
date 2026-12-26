@@ -1,7 +1,7 @@
 ---
 title: Todoist sync
 description: Import one Todoist project and optionally synchronize standalone task completion and reopening.
-last_edited: 2026-12-23
+last_edited: 2026-12-26
 ---
 
 # Todoist sync
@@ -27,7 +27,10 @@ kata sync todoist status
 ```
 
 The binding must be enabled for a new publication. Only the initial title and
-body are sent. Todoist then owns the imported content: the next ordinary sync
+body are sent. The title stays exactly as written: `@name`, `#name`, and dates in
+it remain text and don't set labels, projects, or due dates in Todoist.
+
+Todoist then owns the imported content: the next ordinary sync
 updates the same Kata issue UID, with the existing source formatting and
 source-newer rules. Local edits stay until Todoist changes the same field; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Kata keeps the issue's priority until it changes in Todoist, and its owner until Todoist assigns someone. Publishing preserves
 the binding's one-way or two-way status setting and adds no second binding.

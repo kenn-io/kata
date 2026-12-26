@@ -229,6 +229,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
   newer version, that version can replace them. Todoist title and label changes
   arrive even when Todoist reports no update time. See
   [schema 67](development/postgres-migrations.md#schema-67-import-owner-snapshots).
+- Keep words such as `@maria` in the title when you publish an issue to Todoist.
+  Todoist used to turn them into labels and remove them from the title, and the
+  next sync then removed them from the Kata issue too.
 - Import Beads parent-child dependencies as `parent` links and non-blocking
   ones, such as `discovered-from`, as `related` links. Every dependency used to
   become a `blocks` link. Run `kata import --source-format beads` again to

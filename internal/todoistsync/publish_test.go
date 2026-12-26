@@ -15,6 +15,28 @@ import (
 	"go.kenn.io/kata/internal/db"
 )
 
+// itemAdd is the item_add command of one Sync API request.
+type itemAdd struct {
+	Type   string         `json:"type"`
+	UUID   string         `json:"uuid"`
+	TempID string         `json:"temp_id"`
+	Args   map[string]any `json:"args"`
+}
+
+func readItemAdd(t *testing.T, r *http.Request) itemAdd {
+	t.Helper()
+	require.Equal(t, http.MethodPost, r.Method)
+	var commands []itemAdd
+	require.NoError(t, json.Unmarshal([]byte(r.PostFormValue("commands")), &commands))
+	require.Len(t, commands, 1)
+	require.Equal(t, "item_add", commands[0].Type)
+	return commands[0]
+}
+
+func (c itemAdd) created(id string) map[string]any {
+	return map[string]any{"sync_status": map[string]any{c.UUID: "ok"}, "temp_id_mapping": map[string]any{c.TempID: id}}
+}
+
 func TestPublishTodoist(t *testing.T) {
 	var redirectRequests atomic.Int64
 	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -22,7 +44,7 @@ func TestPublishTodoist(t *testing.T) {
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	defer destination.Close()
-	for _, scenario := range []string{"success", "empty_body", "null_updated", "wrong_project", "closed", "incomplete", "drop", "503", "empty_response", "malformed", "redirect", "admission"} {
+	for _, scenario := range []string{"success", "empty_body", "null_updated", "wrong_project", "refused", "drop", "503", "empty_response", "unmapped", "malformed", "redirect", "admission"} {
 		t.Run(scenario, func(t *testing.T) {
 			creates, admissions := 0, 0
 			cfg := testConfig()
@@ -36,17 +58,15 @@ func TestPublishTodoist(t *testing.T) {
 					reply(map[string]any{"id": cfg.AccountID})
 				case "/api/v1/projects/" + cfg.ProjectID:
 					reply(map[string]any{"id": cfg.ProjectID, "name": "Example tasks", "is_archived": false, "is_deleted": false})
-				case "/api/v1/tasks":
-					require.Equal(t, http.MethodPost, r.Method)
+				case "/api/v1/sync":
 					creates++
 					require.Equal(t, 1, admissions)
-					var payload map[string]any
-					require.NoError(t, json.UnmarshalRead(r.Body, &payload))
 					body := "**世界**\nBody"
 					if scenario == "empty_body" {
 						body = ""
 					}
-					require.Equal(t, map[string]any{"content": "Native 🐟", "description": body, "project_id": cfg.ProjectID}, payload)
+					command := readItemAdd(t, r)
+					require.Equal(t, map[string]any{"content": "Native 🐟 & 100%", "description": body, "project_id": cfg.ProjectID, "auto_parse_labels": false}, command.Args)
 					switch scenario {
 					case "drop":
 						conn, _, err := w.(http.Hijacker).Hijack()
@@ -57,29 +77,26 @@ func TestPublishTodoist(t *testing.T) {
 						w.WriteHeader(503)
 						_, _ = w.Write([]byte("secret diagnostic"))
 						return
+					case "refused":
+						reply(map[string]any{"sync_status": map[string]any{command.UUID: map[string]any{"error": "secret diagnostic", "error_code": 20, "http_code": 400}}, "temp_id_mapping": map[string]any{}})
+						return
 					case "empty_response":
 						w.WriteHeader(200)
 						return
 					case "malformed":
-						_, _ = w.Write([]byte(`{"id":`))
+						_, _ = w.Write([]byte(`{"sync_status":`))
 						return
 					case "redirect":
 						w.Header().Set("Location", destination.URL)
 						w.WriteHeader(307)
 						return
+					case "unmapped":
+						reply(map[string]any{"sync_status": map[string]any{command.UUID: "ok"}, "temp_id_mapping": map[string]any{}})
+						return
 					case "wrong_project":
 						row.ProjectID = "otherproject"
-					case "closed":
-						row.Checked = true
 					}
-					v := taskJSON(row)
-					if scenario == "null_updated" {
-						v["updated_at"] = nil
-					}
-					if scenario == "incomplete" {
-						delete(v, "checked")
-					}
-					reply(v)
+					reply(command.created(row.ID))
 				case "/api/v1/tasks/" + row.ID:
 					v := taskJSON(row)
 					if scenario == "null_updated" {
@@ -98,7 +115,7 @@ func TestPublishTodoist(t *testing.T) {
 			require.NoError(t, err)
 			session, err := NewAdapter(nil, client).OpenPublish(t.Context(), db.IssueSyncBinding{Provider: "todoist", SourceKey: cfg.SourceKey(), RemoteID: cfg.RemoteID(), Config: raw})
 			require.NoError(t, err)
-			issue := db.Issue{Title: "Native 🐟", Body: "**世界**\nBody", Status: "open"}
+			issue := db.Issue{Title: "Native 🐟 & 100%", Body: "**世界**\nBody", Status: "open"}
 			if scenario == "empty_body" {
 				issue.Body = ""
 			}
@@ -126,14 +143,11 @@ func TestPublishTodoist(t *testing.T) {
 				require.Equal(t, remote.ExternalID, adopted.ExternalID)
 			} else {
 				require.Error(t, err)
-				if scenario == "503" {
-					require.NotContains(t, err.Error(), "secret")
-				}
+				require.NotContains(t, err.Error(), "secret")
 				if scenario == "wrong_project" {
+					require.Equal(t, "task:"+row.ID, remote.ExternalID, "a created task keeps its ID for recovery")
+				} else {
 					require.Empty(t, remote.ExternalID)
-				}
-				if scenario == "incomplete" || scenario == "closed" {
-					require.Equal(t, "task:"+row.ID, remote.ExternalID)
 				}
 			}
 			if scenario == "admission" {

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -115,12 +116,17 @@ func (f *PublicationUpstream) RoundTrip(r *http.Request) (*http.Response, error)
 	}
 	path := r.URL.Path
 	var request map[string]any
+	var form url.Values
 	if r.Body != nil {
 		raw, err := io.ReadAll(r.Body)
 		if err != nil {
 			return nil, err
 		}
-		if len(raw) > 0 {
+		if r.Header.Get("Content-Type") == "application/x-www-form-urlencoded" {
+			if form, err = url.ParseQuery(string(raw)); err != nil {
+				return nil, err
+			}
+		} else if len(raw) > 0 {
 			if err := json.Unmarshal(raw, &request); err != nil {
 				return nil, err
 			}
@@ -189,8 +195,21 @@ func (f *PublicationUpstream) RoundTrip(r *http.Request) (*http.Response, error)
 			body = map[string]any{"id": "account-1"}
 		case "/api/v1/projects/project-1":
 			body = map[string]any{"id": "project-1", "name": "Example", "is_archived": false, "is_deleted": false}
-		case "/api/v1/tasks", "/api/v1/tasks/task-1":
-			create = r.Method == "POST"
+		case "/api/v1/sync":
+			create = true
+			var commands []struct {
+				UUID   string `json:"uuid"`
+				TempID string `json:"temp_id"`
+			}
+			if err := json.Unmarshal([]byte(form.Get("commands")), &commands); err != nil {
+				return nil, err
+			}
+			status, created := map[string]any{}, map[string]any{}
+			for _, command := range commands {
+				status[command.UUID], created[command.TempID] = "ok", "task-1"
+			}
+			body = map[string]any{"sync_status": status, "temp_id_mapping": created}
+		case "/api/v1/tasks/task-1":
 			body = map[string]any{"id": "task-1", "project_id": "project-1", "content": "Native issue", "description": "", "checked": false, "is_deleted": false, "priority": 1, "added_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z", "labels": []any{}}
 		}
 	case "twenty":
