@@ -691,6 +691,19 @@ func TestAttachmentPromptPathForms(t *testing.T) {
 		require.Len(t, rec.all(), 1, m.input.err)
 		assert.Equal(t, "hello", string(rec.all()[0].body))
 	})
+	t.Run("broken literal symlink", func(t *testing.T) {
+		if filepath.Separator == '\\' {
+			t.Skip("creating symlinks may require privileges on Windows")
+		}
+		t.Chdir(t.TempDir())
+		src(t, ".", "notes.txt")
+		for _, path := range []string{"'notes.txt'", "notes.txt "} {
+			require.NoError(t, os.Symlink("missing", path))
+			m, rec := upload(t, path)
+			assert.Empty(t, rec.all(), path)
+			assert.Contains(t, m.input.err, "attachment.add failed", path)
+		}
+	})
 	t.Run("home relative", func(t *testing.T) {
 		home := setHome(t)
 		src(t, home, "home.txt")
