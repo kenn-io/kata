@@ -88,13 +88,14 @@ guides cover issues, claiming, closing, teammates, scheduling and events.
 
 Search before creating; every query word must match. Start with one or two
 distinctive words. Reuse matching open work; create only when no issue covers it.
-If kata_search, kata_create, or kata_claim are absent, call kata_load_issue_discovery and kata_load_issue_mutation and refresh.
+If kata_search, kata_brief, kata_create, or kata_claim are absent, call kata_load_issue_discovery and kata_load_issue_mutation and refresh.
 ` + call("kata_search", `{"query":"example task","project":"spoke-project"}`) + `
 If creation is needed, use a stable key for this operation. Retry with the same
 key and arguments. A look-alike refusal means inspect/reuse the returned match;
 force_new is only for genuinely different work. Capture the returned issue ref
 and web_url. Replace spoke-project#abc4 below with that actual qualified ref.
-` + call("kata_create", `{"project":"spoke-project","title":"Complete example task","body":"Make the requested change and review the result.","idempotency_key":"example-task-create-1"}`) +
+` + call("kata_create", `{"project":"spoke-project","title":"Complete example task","body":"Make the requested change and review the result.","idempotency_key":"example-task-create-1"}`) + `
+Inspect an existing issue before claiming. ` + MCPBriefRule +
 			call("kata_claim", `{"ref":"spoke-project#abc4","if_unowned":true,"ttl_seconds":7200}`) +
 			call("kata_set_metadata", `{"ref":"spoke-project#abc4","patch":{"work.attention":"ok","work.attention_msg":"Implementing the requested change."}}`) + "\n" + MCPClaimRules + `Do the requested work. Record findings useful to the next reader with a new
 stable comment key; keep your own attention fields current. Read delegated
@@ -137,8 +138,8 @@ Use returned web_url values for links rather than constructing URLs.
 `, true
 	case "claiming":
 		return "# Pick up and own work\n\n" + scope + `
-Inspect an issue before claiming. If needed, load kata_load_issue_discovery for
-next/ready/show and kata_load_issue_mutation for claim.
+Inspect an issue before claiming. ` + MCPBriefRule + `If needed, load kata_load_issue_discovery for
+next/ready/show/brief and kata_load_issue_mutation for claim.
 ` + call("kata_next", `{"project":"spoke-project","unowned":true}`) +
 			call("kata_claim", `{"ref":"spoke-project#abc4","if_unowned":true,"ttl_seconds":7200}`) + `
 A current owner conflict is not permission to force takeover. if_unowned is an
