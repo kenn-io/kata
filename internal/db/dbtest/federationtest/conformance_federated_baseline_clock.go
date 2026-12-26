@@ -15,11 +15,9 @@ import (
 // it loses. The hub and its replicas agree in every arrival order.
 func checkFederatedBaselineClock(t *testing.T, hub db.Storage, backend dbtest.Backend) error {
 	ctx := t.Context()
-	var replicas []db.Storage
-	for range 2 {
-		replica := backend.Open(t)
+	replicas := [2]db.Storage{backend.Open(t), backend.Open(t)}
+	for _, replica := range replicas {
 		t.Cleanup(func() { require.NoError(t, replica.Close()) })
-		replicas = append(replicas, replica)
 	}
 	const lowestOrigin, highestOrigin = "00000000000000000000000001", "7ZZZZZZZZZZZZZZZZZZZZZZZZZ"
 	for _, tc := range []struct {
