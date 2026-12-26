@@ -157,7 +157,7 @@ func keepLiteralUploadPath(path string) bool {
 // Windows ignores trailing spaces during lookup, so a match wouldn't prove they're literal.
 func trimUploadPath(raw string) string {
 	if filepath.Separator == '\\' {
-		raw = strings.TrimRightFunc(raw, unicode.IsSpace)
+		raw = strings.TrimRight(raw, " ")
 	}
 	if path, err := expandHome(raw); err == nil && keepLiteralUploadPath(path) {
 		return raw
@@ -174,13 +174,19 @@ func trimUploadPath(raw string) string {
 
 // Prefer the literal upload path before interpreting terminal drag-and-drop quoting.
 func expandPromptPath(raw string) (string, error) {
-	path, err := expandHome(trimUploadPath(raw))
-	if err != nil {
-		return "", err
+	raw = trimUploadPath(raw)
+	path, err := expandHome(raw)
+	if err != nil || keepLiteralUploadPath(path) {
+		return path, err
 	}
-	if keepLiteralUploadPath(path) {
-		return path, nil
+	path = decodeUploadPath(raw)
+	if strings.HasPrefix(raw, "~") {
+		return expandHome(path)
 	}
+	return path, nil
+}
+
+func decodeUploadPath(path string) string {
 	switch {
 	case len(path) >= 2 && path[0] == '\'' && path[len(path)-1] == '\'':
 		path = strings.ReplaceAll(path[1:len(path)-1], `'\''`, "'")
@@ -196,7 +202,7 @@ func expandPromptPath(raw string) (string, error) {
 		}
 		path = b.String()
 	}
-	return path, nil
+	return path
 }
 
 func expandHome(raw string) (string, error) {

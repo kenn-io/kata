@@ -740,6 +740,32 @@ func TestAttachmentPromptPathForms(t *testing.T) {
 			assert.Contains(t, m.input.err, "attachment.add failed", path)
 		}
 	})
+	t.Run("literal trailing em space", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+		require.NoError(t, os.WriteFile("notes.txt", []byte("wrong"), 0o600))
+		src(t, ".", "notes.txt\u2003")
+		m, rec := upload(t, "notes.txt\u2003")
+		require.Len(t, rec.all(), 1, m.input.err)
+		assert.Equal(t, "hello", string(rec.all()[0].body))
+	})
+	t.Run("backslash in home directory", func(t *testing.T) {
+		if filepath.Separator == '\\' {
+			t.Skip("Windows paths use backslashes as separators")
+		}
+		dir := t.TempDir()
+		home := filepath.Join(dir, "a\\b")
+		require.NoError(t, os.Mkdir(home, 0o700))
+		t.Setenv("HOME", home)
+		require.NoError(t, os.Mkdir(filepath.Join(dir, "ab"), 0o700))
+		src(t, filepath.Join(dir, "ab"), "notes.txt")
+		m, rec := upload(t, "~/notes.txt")
+		assert.Empty(t, rec.all())
+		assert.Contains(t, m.input.err, "attachment.add failed")
+		src(t, home, "Screen Shot.png")
+		m, rec = upload(t, "~/Screen\\ Shot.png")
+		require.Len(t, rec.all(), 1, m.input.err)
+		assert.Equal(t, "hello", string(rec.all()[0].body))
+	})
 	t.Run("home relative", func(t *testing.T) {
 		home := setHome(t)
 		src(t, home, "home.txt")
