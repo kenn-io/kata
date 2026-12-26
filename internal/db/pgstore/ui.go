@@ -1446,8 +1446,8 @@ func readUIReferenceIssues(ctx context.Context, tx *sql.Tx, query db.UIReference
 	statement += " ORDER BY "
 	if len(words) > 0 && phrase != words[0] {
 		args = append(args, strings.Join(strings.Fields(phrase), " "))
-		statement += fmt.Sprintf(`(strpos(COALESCE(s.title_fold, ''), $%d) > 0
-			OR strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), $%d) > 0) DESC, `, len(args), len(args)-1)
+		statement += fmt.Sprintf(`(strpos(COALESCE(s.title_fold, ''), $%[1]d) > 0 OR strpos(COALESCE(s.title_fold, ''), $%[2]d) > 0
+			OR strpos(kata_fold(p.name) || '#' || LOWER(i.short_id), $%[2]d) > 0) DESC, `, len(args), len(args)-1)
 	}
 	args = append(args, limit)
 	statement += fmt.Sprintf(`p.name, i.short_id LIMIT $%d`, len(args)) // #nosec G202 -- only a generated placeholder number is interpolated.

@@ -563,6 +563,13 @@ func RunUIReferenceSearchContract(t *testing.T, open func(*testing.T) db.Storage
 	require.Len(t, references.Issues, 1)
 	require.Equal(t, phrase.UID, references.Issues[0].UID)
 
+	createCursorIssue(ctx, t, store, earlier.ID, "Form for signup")
+	literal := createCursorIssue(ctx, t, store, project.ID, "Add signup  form")
+	references, err = uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: "Signup  form", Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, references.Issues, 1)
+	require.Equal(t, literal.UID, references.Issues[0].UID)
+
 	var pasted strings.Builder
 	for i := range 1100 {
 		fmt.Fprintf(&pasted, "word%d ", i)
