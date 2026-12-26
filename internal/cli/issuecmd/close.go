@@ -542,7 +542,7 @@ func parentReadyHint(ref string) cli.Hint {
 	if project, short, ok := strings.Cut(ref, "#"); ok && cli.ShellQuote(project) == project && cli.ShellQuote(short) == short {
 		quoted = ref
 	}
-	command := "kata close " + quoted + moveBatchRecoveryFlags() + " --done …"
+	command := "kata close " + quoted + cli.DaemonScopeFlags() + " --done …"
 	return cli.Hint{Code: "parent_ready", Message: fmt.Sprintf("parent %s has no open children: close it with %s", ref, command)}
 }
 

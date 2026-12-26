@@ -56,6 +56,9 @@ func daemonLogsCmd() *cobra.Command {
 			if hookIndex < -1 {
 				return &cli.Error{Message: "--hook-index must be -1 (all) or a non-negative integer", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 			}
+			if cmd.Flags().Changed("event-type") && strings.TrimSpace(eventType) == "" {
+				return &cli.Error{Message: "--event-type must not be empty (omit the flag to show every event type)", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+			}
 			f := &hookLogFilter{failedOnly: failedOnly, eventType: eventType, hookIndex: hookIndex}
 			if tail {
 				return runHookLogTail(cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr(), limit, f)

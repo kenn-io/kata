@@ -16,7 +16,7 @@ import (
 func daemonDiagnoseCmd() *cobra.Command {
 	var expected string
 	cmd := &cobra.Command{Use: "diagnose", Short: "inspect the selected daemon without starting it", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		if err := validateExpectedProjectUID(expected); err != nil {
+		if err := validateExpectedProjectUID(cmd, expected); err != nil {
 			return err
 		}
 		result, _, _ := cli.DiagnoseDaemon(cmd.Context(), expected)
@@ -29,7 +29,7 @@ func daemonDiagnoseCmd() *cobra.Command {
 func daemonRecoverCmd() *cobra.Command {
 	var expected string
 	cmd := &cobra.Command{Use: "recover", Short: "reach the selected existing local profile and verify its identity", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
-		if err := validateExpectedProjectUID(expected); err != nil {
+		if err := validateExpectedProjectUID(cmd, expected); err != nil {
 			return err
 		}
 		result, selection, _ := cli.DiagnoseDaemon(cmd.Context(), expected)
@@ -62,8 +62,8 @@ func daemonRecoverCmd() *cobra.Command {
 	return cmd
 }
 
-func validateExpectedProjectUID(value string) error {
-	if value != "" {
+func validateExpectedProjectUID(cmd *cobra.Command, value string) error {
+	if cmd.Flags().Changed("expect-project-uid") {
 		if _, err := ulid.ParseStrict(value); err != nil {
 			return &cli.Error{Message: "--expect-project-uid must be a valid ULID", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
 		}

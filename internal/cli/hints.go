@@ -5,12 +5,16 @@ import (
 	"encoding/csv"
 	"encoding/json/v2"
 	"fmt"
+	"maps"
+	"runtime"
 	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"go.kenn.io/kit/agenthook"
+
+	"go.kenn.io/kata/internal/client"
 )
 
 // Hint suggests the next command to a person or an agent.
@@ -57,11 +61,59 @@ func RetryCommandArgs(cmd *cobra.Command, command string, set, keep, args []stri
 	return RetryCommandWithScope(cmd, command, set, keep, nil, args)
 }
 
+// daemonScope returns the --daemon and --workspace values that make a suggested
+// command reach the daemon this command used, whatever folder it runs from. A
+// daemon chosen by configuration is named by its catalog entry. A URL in
+// .kata.local.toml has no name, and may hold a credential, so its folder is
+// given instead. The default local daemon and KATA_SERVER add nothing. A typed
+// --workspace becomes absolute.
+func daemonScope() map[string]string {
+	scope := map[string]string{"daemon": Flags.Daemon, "workspace": Flags.Workspace}
+	urlOnly := false
+	if target := UseTarget.Load(); target != nil && Flags.Daemon == "" {
+		scope["daemon"] = target.Name
+		urlOnly = target.Name == "" && target.Source == client.DaemonSourceLocalConfig
+	}
+	if Flags.Workspace != "" || urlOnly {
+		if start, err := ResolveStartPath(Flags.Workspace); err == nil {
+			scope["workspace"] = start
+		}
+	}
+	return scope
+}
+
+// DaemonScopeFlags returns daemonScope as shell text to append to a suggested
+// command, or "" when the default selection is enough.
+func DaemonScopeFlags() string {
+	scope, flags := daemonScope(), ""
+	for _, name := range []string{"daemon", "workspace"} {
+		if value := scope[name]; value != "" {
+			quoted := ShellQuote(value)
+			if quoted != value && runtime.GOOS == "windows" {
+				// agenthook quotes an executable for PowerShell as it does an argument.
+				if command, err := agenthook.BuildCommand(value); err == nil {
+					quoted = strings.TrimPrefix(command.PowerShell, "& ")
+				}
+			}
+			flags += " --" + name + " " + quoted
+		}
+	}
+	return flags
+}
+
 // RetryCommandWithScope pins resolved flags for commands run from another workspace.
+// The daemon is pinned too; see daemonScope. The exception is a command that
+// keeps --all, which Kata refuses together with --workspace: when only a folder
+// could pin the daemon, that command must run from the folder.
 func RetryCommandWithScope(cmd *cobra.Command, command string, set, keep []string, overrides map[string]string, args []string) (agenthook.Commands, error) {
+	scope := daemonScope()
+	if all, _ := cmd.Flags().GetBool("all"); all && slices.Contains(keep, "all") {
+		delete(scope, "workspace")
+	}
+	maps.Copy(scope, overrides)
 	parts := append([]string{command}, set...)
 	for _, name := range slices.Concat([]string{"daemon", "project", "workspace", "format", "json", "agent", "quiet"}, keep) {
-		if value := overrides[name]; value != "" {
+		if value := scope[name]; value != "" {
 			parts = append(parts, "--"+name, value)
 			continue
 		}

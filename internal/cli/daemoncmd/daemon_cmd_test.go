@@ -267,21 +267,19 @@ local = true
 	assert.Equal(t, "http://"+addr, got.RequestBaseURL)
 }
 
-func TestDaemonLocate_JSONReportsBlankDaemonFlagAsDaemonFlag(t *testing.T) {
+// An unset shell variable must not make a command act on the default daemon.
+// The home is empty, so a regression has no daemon to stop.
+func TestBlankDaemonFlagIsRefused(t *testing.T) {
 	clitest.ResetFlags(t)
-	home := clitest.SetupKataEnv(t)
-	t.Setenv("KATA_SERVER", "")
-	addr, cleanup := realdaemon.PipeServer(t)
-	t.Cleanup(cleanup)
-	require.NoError(t, clitest.WriteRuntimeFor(home, addr))
-
-	out := clitest.ExecuteRoot(t, clitest.NewRootCmd(),
-		"--daemon", "  ", "daemon", "locate", "--json")
-
-	var got daemonLocateOutput
-	require.NoError(t, json.Unmarshal(out, &got))
-	assert.Equal(t, "daemon_flag", got.Source)
-	assert.Equal(t, "http://"+addr, got.RequestBaseURL)
+	clitest.SetupKataEnv(t)
+	for _, command := range []string{"daemon stop", "daemon locate"} {
+		for _, name := range []string{"", "  "} {
+			args := append([]string{"--daemon", name}, strings.Fields(command)...)
+			_, _, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
+			ce := clitest.RequireCLIError(t, err, cli.ExitValidation)
+			assert.Contains(t, ce.Message, "--daemon must not be empty")
+		}
+	}
 }
 
 func TestDaemonLocate_JSONReportsActiveRemoteWithoutResolvingCatalogToken(t *testing.T) {

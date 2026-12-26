@@ -84,7 +84,7 @@ func TestEditBlockingCycleUndo(t *testing.T) {
 }
 
 func TestEditBlockingCycleUndoFromAnotherWorkspace(t *testing.T) {
-	for _, source := range []string{"workspace", "relative", "unnamed runtime", "named", "workspace daemon", "active", "environment"} {
+	for _, source := range []string{"workspace", "relative", "unnamed runtime", "named", "named relative", "workspace daemon", "active", "environment"} {
 		t.Run(source, func(t *testing.T) {
 			second := testenv.New(t)
 			env, dir, _ := realdaemon.SetupCLIWorkspace(t)
@@ -109,6 +109,12 @@ func TestEditBlockingCycleUndoFromAnotherWorkspace(t *testing.T) {
 				start, err := filepath.Abs(".")
 				require.NoError(t, err)
 				want = append(want, "--project", "kata", "--workspace", start)
+			case "named relative":
+				args = append(args, realdaemon.SelectProjectResolutionRemote(t, env, dir, env.URL, "named")...)
+				args = append(args, "--workspace", ".", "--project", "kata")
+				start, err := filepath.Abs(".")
+				require.NoError(t, err)
+				want = append(want, "--daemon", "example-remote", "--project", "kata", "--workspace", start)
 			case "named", "workspace daemon", "active":
 				if source == "workspace daemon" {
 					realdaemon.SelectProjectResolutionRemote(t, env, dir, env.URL, "named")

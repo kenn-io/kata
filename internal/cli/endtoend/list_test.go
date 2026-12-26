@@ -82,3 +82,22 @@ func TestList_EmptyStatusHintRetryKeepsFilters(t *testing.T) {
 	assert.Contains(t, out, "hidden match")
 	assert.NotContains(t, out, "unrelated")
 }
+
+// Kata refuses --all with --workspace, so the retry must not pin a folder that
+// selects its daemon by URL. It works from that folder.
+func TestList_AllHintFromServerURLWorkspaceRuns(t *testing.T) {
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
+	realdaemon.CreateIssue(t, env, pid, "hidden match")
+	realdaemon.SelectProjectResolutionRemote(t, env, dir, env.URL, "workspace")
+	t.Chdir(dir)
+	out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "list", "--all", "--status", "closed", "--json")
+	require.NoError(t, err, stderr)
+	var got struct {
+		Hints []cli.Hint `json:"hints"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &got))
+	require.Len(t, got.Hints, 1)
+	out, stderr, err = clitest.ExecuteRootCapture(t, t.Context(), clitest.RetryShellArgs(t, got.Hints[0].Next)...)
+	require.NoError(t, err, stderr)
+	assert.Contains(t, out, "hidden match")
+}
