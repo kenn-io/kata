@@ -137,16 +137,19 @@ daemon again:
 
 ```sh
 kata daemon stop
+mkdir -p backups
 kata export --output backups/kata-$(date -u +%Y%m%d).jsonl
 kata daemon start
 ```
 
-If you omit `--output`, Kata writes a timestamped file in the current
-directory.
+`kata export --output` does not create missing parent directories, so the
+`mkdir -p` makes sure `backups/` exists. If you omit `--output`, Kata writes a
+timestamped file in the current directory.
 
 To take an online backup on the same host, run:
 
 ```sh
+mkdir -p backups
 kata export --allow-running-daemon --output backups/kata-$(date -u +%Y%m%d).jsonl
 ```
 
