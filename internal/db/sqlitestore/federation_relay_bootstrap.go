@@ -19,7 +19,7 @@ func (d *Store) seedRelayEnrollmentTx(ctx context.Context, tx *sql.Tx, grant db.
 		return db.ErrNotFound
 	}
 	projectID := *grant.ProjectID
-	compacted, err := relayHistoryNeedsResetTx(ctx, tx, projectID, projectUID)
+	compacted, err := d.relayHistoryNeedsResetTx(ctx, tx, projectID, projectUID)
 	if err != nil {
 		return err
 	}
@@ -30,7 +30,8 @@ func (d *Store) seedRelayEnrollmentTx(ctx context.Context, tx *sql.Tx, grant db.
 	if err != nil {
 		return err
 	}
-	if pin.AuthorityUID == d.instanceUID {
+	nonRootRelay := pin.AuthorityUID != d.instanceUID
+	if !nonRootRelay {
 		hasSpokeOrigin, err := relayHistoryHasSpokeOriginTx(ctx, tx, projectID, grant.SpokeInstanceUID)
 		if err != nil {
 			return err
@@ -74,7 +75,19 @@ func (d *Store) seedRelayEnrollmentTx(ctx context.Context, tx *sql.Tx, grant db.
 			if err != nil {
 				return err
 			}
-			body, err := db.EncodeRelaySourceEvent(db.RemoteEventFromStored(event))
+			source := db.RemoteEventFromStored(event)
+			if nonRootRelay {
+				skip, err := feddb.RelayShouldSkipSeededEvent(ctx, tx, d.instanceUID, projectUID, source, func(e db.RemoteEvent) (bool, error) {
+					return relayEventCrossesProjectTx(ctx, tx, projectID, e)
+				})
+				if err != nil {
+					return err
+				}
+				if skip {
+					continue
+				}
+			}
+			body, err := db.EncodeRelaySourceEvent(source)
 			if err != nil {
 				return err
 			}
@@ -249,7 +262,7 @@ func relayHistoryHasSpokeOriginTx(ctx context.Context, tx *sql.Tx, projectID int
 	return found, err
 }
 
-func relayHistoryNeedsResetTx(ctx context.Context, tx *sql.Tx, projectID int64, projectUID string) (bool, error) {
+func (d *Store) relayHistoryNeedsResetTx(ctx context.Context, tx *sql.Tx, projectID int64, projectUID string) (bool, error) {
 	var required bool
 	err := tx.QueryRowContext(ctx, `SELECT
  EXISTS(SELECT 1 FROM purge_log WHERE project_id=? AND purge_reset_after_event_id IS NOT NULL)
@@ -259,7 +272,7 @@ func relayHistoryNeedsResetTx(ctx context.Context, tx *sql.Tx, projectID int64, 
 	if err != nil || required {
 		return required, err
 	}
-	return relayHistoryHasBoundaryTx(ctx, tx, projectID)
+	return d.relayHistoryHasBoundaryTx(ctx, tx, projectID)
 }
 
 // Retained checkpoints are exact retry identities until a later root purge,

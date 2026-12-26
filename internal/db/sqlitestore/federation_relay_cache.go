@@ -65,12 +65,12 @@ func (d *Store) relayHistoryNeedsResetCachedTx(
 ) (bool, error) {
 	key := relayHistoryValidationKey{projectID: projectID}
 	var after int64
-	validateAfter := relayHistoryHasBoundaryAfterTx
+	validateAfter := d.relayHistoryHasBoundaryAfterTx
 	if checkpoint != nil {
 		// A root checkpoint already introduces existing issues, even when
 		// their raw history was compacted. Validate only later privacy
 		// crossings; the caller checks root purge boundaries.
-		validateAfter = relayHistoryCrossesProjectAfterTx
+		validateAfter = d.relayHistoryCrossesProjectAfterTx
 		key.bindingUID = checkpoint.Translation.Authority.BindingUID
 		after = checkpoint.Manifest.HistoryEventID
 	}
@@ -150,7 +150,7 @@ func (d *Store) relayHistoryNeedsResetCachedTx(
 	var reset bool
 	var err error
 	if full && checkpoint == nil {
-		reset, err = relayHistoryNeedsResetTx(ctx, tx, projectID, projectUID)
+		reset, err = d.relayHistoryNeedsResetTx(ctx, tx, projectID, projectUID)
 	} else {
 		reset, err = validateAfter(ctx, tx, projectID, from)
 	}

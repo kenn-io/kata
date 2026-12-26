@@ -878,9 +878,9 @@ func planFederatedSnapshotRelocations(ctx context.Context, tx *sql.Tx, moves Fed
 
 // federationNativeHubOrigin returns the hub origin of a project's direct spoke
 // binding, or "" when the project has none.
-func federationNativeHubOrigin(ctx context.Context, tx *sql.Tx, projectID int64) (string, error) {
+func federationNativeHubOrigin(ctx context.Context, q MoveQuery, projectID int64) (string, error) {
 	var hubURL string
-	err := tx.QueryRowContext(ctx, `SELECT hub_url FROM federation_bindings
+	err := q.QueryRowContext(ctx, `SELECT hub_url FROM federation_bindings
  WHERE project_id=$1 AND role='spoke' AND relay_config IS NULL`, projectID).Scan(&hubURL)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
@@ -893,6 +893,107 @@ func federationNativeHubOrigin(ctx context.Context, tx *sql.Tx, projectID int64)
 		return "", nil
 	}
 	return origin, nil
+}
+
+// RelayIssueHeldLocally reports whether issueUID belongs to the upstream hub
+// stream of spoke project streamUID and only a local move (without a hub
+// snapshot) took it into another local project outside that native hub.
+func RelayIssueHeldLocally(ctx context.Context, q MoveQuery, issueUID, streamUID string) (bool, error) {
+	if issueUID == "" || streamUID == "" {
+		return false, nil
+	}
+	var holderID, streamID int64
+	err := q.QueryRowContext(ctx, `SELECT i.project_id,p.id FROM projects p
+ JOIN federation_bindings b ON b.project_id=p.id AND b.role='spoke'
+ JOIN issues i ON i.uid=$1 AND i.project_id<>p.id
+ WHERE p.uid=$2`, issueUID, streamUID).Scan(&holderID, &streamID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var payload string
+	// The arithmetic keeps SQLite on idx_events_issue_uid_id instead of scanning
+	// every move into the holding project.
+	err = q.QueryRowContext(ctx, `SELECT payload FROM events
+ WHERE issue_uid=$1 AND project_id+0=$2 AND type='issue.moved' ORDER BY id DESC LIMIT 1`, issueUID, holderID).Scan(&payload)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	snapshot, ok := PayloadMap([]byte(payload))["snapshot"]
+	if ok && strings.TrimSpace(string(snapshot)) != "null" {
+		return false, nil
+	}
+	first, err := federationNativeHubOrigin(ctx, q, holderID)
+	if err != nil {
+		return false, err
+	}
+	if first != "" {
+		second, err := federationNativeHubOrigin(ctx, q, streamID)
+		if err != nil {
+			return false, err
+		}
+		if first == second {
+			return false, nil
+		}
+	}
+	var inHubStream bool
+	err = q.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM events e
+ WHERE e.issue_uid=$1 AND e.project_id+0=$2
+   AND (
+     e.origin_instance_uid<>(SELECT value FROM meta WHERE key='instance_uid')
+     OR EXISTS(
+       SELECT 1 FROM federation_event_provenance r
+       WHERE r.project_uid=$3 AND r.event_uid=e.uid AND r.content_hash=e.content_hash
+     )
+   )
+)`, issueUID, streamID, streamUID).Scan(&inHubStream)
+	return inHubStream, err
+}
+
+// RelayShortIDHeldLocally reports whether a bare short ID from spoke project
+// streamUID resolves to a locally moved hub-stream issue via idx_events_moved_from.
+func RelayShortIDHeldLocally(ctx context.Context, q MoveQuery, streamUID, shortID string, postgres bool) (bool, error) {
+	if streamUID == "" || shortID == "" {
+		return false, nil
+	}
+	query := `SELECT issue_uid FROM events
+ WHERE type='issue.moved' AND json_extract(payload,'$.from_project_uid')=$1 AND json_extract(payload,'$.from_short_id')=$2
+ ORDER BY id DESC LIMIT 1`
+	if postgres {
+		query = `SELECT issue_uid FROM events
+ WHERE type='issue.moved' AND payload::jsonb->>'from_project_uid'=$1 AND payload::jsonb->>'from_short_id'=$2
+ ORDER BY id DESC LIMIT 1`
+	}
+	var issueUID string
+	err := q.QueryRowContext(ctx, query, streamUID, shortID).Scan(&issueUID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return RelayIssueHeldLocally(ctx, q, issueUID, streamUID)
+}
+
+// RelayEventInHubStream reports whether event on a non-root relay belongs to
+// the upstream hub's shared stream (either originated elsewhere or attested by
+// a stored root receipt), rather than unaccepted local work.
+func RelayEventInHubStream(ctx context.Context, q MoveQuery, instanceUID, projectUID string, event RemoteEvent) (bool, error) {
+	if event.OriginInstanceUID != instanceUID {
+		return true, nil
+	}
+	var receipted bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(
+ SELECT 1 FROM federation_event_provenance
+ WHERE project_uid=$1 AND event_uid=$2 AND content_hash=$3
+)`, projectUID, event.EventUID, event.ContentHash).Scan(&receipted)
+	return receipted, err
 }
 
 // AppendFederatedRelocationHistory adds the holding project's events for each

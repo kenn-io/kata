@@ -8,6 +8,7 @@ import (
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
+	"go.kenn.io/kata/internal/shortid"
 )
 
 // RelayEventPeerProjects resolves the projects named by a source event.
@@ -116,6 +117,7 @@ func AuthorizeRelayRelease(ctx context.Context, tx db.Transaction, lookup *db.Ev
 
 // AuthorizeRelayReleasePrefix returns the first event that cannot be released.
 func AuthorizeRelayReleasePrefix(ctx context.Context, tx db.Transaction, lookup *db.EventIssueLookup, ownProjectUID string, events []db.RemoteEvent) (int, error) {
+	lookup = replicaStreamLookup(ctx, tx, lookup, ownProjectUID)
 	seen := map[string]bool{ownProjectUID: true}
 	visit := func(uid string, link bool) error {
 		if link && uid != ownProjectUID {
@@ -148,4 +150,179 @@ func AuthorizeRelayReleasePrefix(ctx context.Context, tx db.Transaction, lookup 
 		}
 	}
 	return len(events), nil
+}
+
+// RelayIssueRefHeldLocally reports whether ref (a ULID or bare short ID) names
+// a hub-stream issue of projectUID held locally in another project.
+func RelayIssueRefHeldLocally(ctx context.Context, tx db.Transaction, projectUID, ref string, postgres bool) (bool, error) {
+	parsed, err := shortid.Parse(ref)
+	if err != nil {
+		return false, nil
+	}
+	if parsed.ULID != "" {
+		return db.RelayIssueHeldLocally(ctx, tx, parsed.ULID, projectUID)
+	}
+	if parsed.Project == "" && parsed.ShortID != "" {
+		return db.RelayShortIDHeldLocally(ctx, tx, projectUID, parsed.ShortID, postgres)
+	}
+	return false, nil
+}
+
+// RelayCloseEvidenceCrossesProject reports whether close evidence in payload
+// references an issue outside projectID (allowing locally held hub-stream
+// issues when allowHeldLocal is set on a non-root relay).
+func RelayCloseEvidenceCrossesProject(
+	ctx context.Context,
+	tx db.Transaction,
+	projectID int64,
+	payload map[string]jsontext.Value,
+	allowHeldLocal bool,
+	postgres bool,
+	resolveRef func(context.Context, string, string) (db.Issue, error),
+) (bool, error) {
+	raw, ok := payload["evidence"]
+	if !ok {
+		return false, nil
+	}
+	var evidence []db.Evidence
+	if err := json.Unmarshal(raw, &evidence); err != nil {
+		return true, nil
+	}
+	if evidence == nil {
+		return true, nil
+	}
+	var projectUID string
+	if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1`, projectID).Scan(&projectUID); err != nil {
+		return false, err
+	}
+	for _, item := range evidence {
+		if item.Type != "duplicate-of" && item.Type != "superseded-by" {
+			continue
+		}
+		if item.IssueRef == "" {
+			return true, nil
+		}
+		target, err := resolveRef(ctx, projectUID, item.IssueRef)
+		if errors.Is(err, db.ErrNotFound) || (err == nil && target.ProjectID != projectID) {
+			if allowHeldLocal {
+				held, heldErr := RelayIssueRefHeldLocally(ctx, tx, projectUID, item.IssueRef, postgres)
+				if heldErr != nil {
+					return false, heldErr
+				}
+				if held {
+					continue
+				}
+			}
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
+// RelayCloseParentCrossesProject reports whether parent fields in a close
+// payload reference an issue outside projectID (allowing locally held
+// hub-stream issues when allowHeldLocal is set on a non-root relay).
+func RelayCloseParentCrossesProject(
+	ctx context.Context,
+	tx db.Transaction,
+	projectID int64,
+	projectUID string,
+	payload map[string]jsontext.Value,
+	allowHeldLocal bool,
+	postgres bool,
+) (bool, error) {
+	parentUID, uidPresent := db.StringValue(payload["parent_uid"])
+	parentShortID, shortIDPresent := db.StringValue(payload["parent_short_id"])
+	if _, exists := payload["parent_uid"]; exists && !uidPresent {
+		return true, nil
+	}
+	if _, exists := payload["parent_short_id"]; exists && !shortIDPresent {
+		return true, nil
+	}
+	if parentUID == "" && parentShortID == "" {
+		return false, nil
+	}
+	if parentUID != "" {
+		var own bool
+		query := `SELECT EXISTS(SELECT 1 FROM issues WHERE uid=$1 AND project_id=$2`
+		args := []any{parentUID, projectID}
+		if parentShortID != "" {
+			query += ` AND short_id=$3`
+			args = append(args, parentShortID)
+		}
+		query += `)`
+		if err := tx.QueryRowContext(ctx, query, args...).Scan(&own); err != nil {
+			return false, err
+		}
+		if !own && allowHeldLocal {
+			held, err := db.RelayIssueHeldLocally(ctx, tx, parentUID, projectUID)
+			if err != nil {
+				return false, err
+			}
+			return !held, nil
+		}
+		return !own, nil
+	}
+	var matches int
+	var resolvedProjectID int64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*), COALESCE(MIN(project_id),0) FROM issues WHERE short_id=$1`, parentShortID,
+	).Scan(&matches, &resolvedProjectID); err != nil {
+		return false, err
+	}
+	if matches == 1 && resolvedProjectID == projectID {
+		return false, nil
+	}
+	if allowHeldLocal {
+		held, err := db.RelayShortIDHeldLocally(ctx, tx, projectUID, parentShortID, postgres)
+		if err != nil {
+			return false, err
+		}
+		return !held, nil
+	}
+	return true, nil
+}
+
+// RelayShouldSkipSeededEvent reports whether a non-root relay should withhold
+// an unaccepted local event that crosses a project boundary instead of seeding
+// it to a downstream enrollment.
+func RelayShouldSkipSeededEvent(
+	ctx context.Context,
+	tx db.Transaction,
+	instanceUID, projectUID string,
+	event db.RemoteEvent,
+	crosses func(db.RemoteEvent) (bool, error),
+) (bool, error) {
+	inHubStream, err := db.RelayEventInHubStream(ctx, tx, instanceUID, projectUID, event)
+	if err != nil || inHubStream {
+		return false, err
+	}
+	return crosses(event)
+}
+
+// replicaStreamLookup resolves a hub-stream issue that left a replica through a
+// local move as part of the replica's stream. Downstream peers may receive the
+// hub's copy whether or not they may see the local project holding it.
+func replicaStreamLookup(ctx context.Context, tx db.Transaction, lookup *db.EventIssueLookup, streamUID string) *db.EventIssueLookup {
+	if lookup == nil || tx == nil || streamUID == "" {
+		return lookup
+	}
+	inStream := func(issue db.Issue, err error) (db.Issue, error) {
+		if err != nil || issue.ProjectUID == "" || issue.ProjectUID == streamUID {
+			return issue, err
+		}
+		held, err := db.RelayIssueHeldLocally(ctx, tx, issue.UID, streamUID)
+		if held {
+			issue.ProjectUID = streamUID
+		}
+		return issue, err
+	}
+	return db.NewEventIssueLookup(
+		func(uid string) (db.Issue, error) { return inStream(lookup.IssueByUID(uid)) },
+		func(projectUID, ref string) (db.Issue, error) { return inStream(lookup.IssueByRef(projectUID, ref)) },
+		func(uid string) (db.Issue, error) { return inStream(lookup.CommentIssueByUID(uid)) },
+	)
 }
