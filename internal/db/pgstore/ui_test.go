@@ -16,6 +16,11 @@ import (
 	"go.kenn.io/kata/internal/testenv/sqlcount"
 )
 
+func TestUISnapshotOpenPageContract(t *testing.T) {
+	ParallelTestSlot(t)
+	dbtest.RunUISnapshotOpenPageContract(t, openUIStore(t))
+}
+
 func TestUISnapshotGraphReachContract(t *testing.T) {
 	ParallelTestSlot(t)
 	dbtest.RunUISnapshotGraphReachContract(t, func(t *testing.T) db.Storage {

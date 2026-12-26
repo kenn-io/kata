@@ -882,7 +882,12 @@ func readUIIssues(
 		}
 		closedTotal = &total
 	} else {
-		statement += ` ORDER BY i.updated_at DESC, i.id DESC`
+		if limit > 1 && query.ClosedLimit == 0 {
+			// Match the browser's millisecond precision and UID tie break at the page boundary.
+			statement += ` ORDER BY substr(` + instantKeySQL("i", "updated_at") + `, 1, 23) DESC, i.uid ASC`
+		} else {
+			statement += ` ORDER BY i.updated_at DESC, i.id DESC`
+		}
 		if limit > 0 && !postFiltered {
 			statement += ` LIMIT ?`
 			args = append(args, limit)
@@ -1435,7 +1440,8 @@ func readUICollectionLinks(
 
 const uiLinkSelect = `SELECT l.id, l.from_issue_id, l.from_issue_uid,
 	l.to_issue_id, l.to_issue_uid, l.type, l.author, l.created_at,
-	fp.name, fi.short_id, fi.status, tp.name, ti.short_id, ti.status
+	fp.name, fi.short_id, fi.status, tp.name, ti.short_id, ti.status,
+	CASE WHEN l.type = 'parent' AND ti.status = 'open' THEN COALESCE(json_extract(ti.metadata, '$.scheduled_on'), '') ELSE '' END
 	FROM links l
 	JOIN issues fi ON fi.id = l.from_issue_id
 	JOIN projects fp ON fp.id = fi.project_id
@@ -1451,7 +1457,7 @@ func collectUIDetailedLinks(rows *sql.Rows) ([]db.UILink, error) {
 		if err := rows.Scan(
 			&link.ID, &link.FromIssueID, &link.FromIssueUID,
 			&link.ToIssueID, &link.ToIssueUID, &link.Type, &link.Author, &link.CreatedAt,
-			&fromProject, &fromShort, &link.FromStatus, &toProject, &toShort, &link.ToStatus,
+			&fromProject, &fromShort, &link.FromStatus, &toProject, &toShort, &link.ToStatus, &link.ToScheduledOn,
 		); err != nil {
 			return nil, fmt.Errorf("scan detailed UI link: %w", err)
 		}

@@ -14,6 +14,9 @@
   import { webActor } from './lib/kata/attention'
   import { defaultDoneLimit, maxDoneLimit, type BoardMovePlan } from './lib/kata/board'
   import { logbookPageSize } from './lib/kata/doneLimits'
+  import { newestTopLevel } from './lib/kata/view'
+  import { sortSetting } from './lib/kata/sort'
+  import { loadKataTaskColumnVisibility } from './lib/kata/columns'
   import AppShell from './components/AppShell.svelte'
   import KataDaemonSwitcher from './components/KataDaemonSwitcher.svelte'
   import LaunchHint from './components/LaunchHint.svelte'
@@ -116,6 +119,7 @@
   import {
     collectionIntentKey,
     createUISnapshotRequest,
+    firstPageSize,
     projectUISnapshot,
     keepsEditingEnabled,
     SnapshotController,
@@ -438,11 +442,12 @@
     authority = { ...state }
     if (
       state.snapshot &&
-      !state.loading &&
+      (state.partial || !state.loading) &&
       !state.authenticationRequired &&
       route.kind !== 'route-error' &&
       (!route.link || route.issueUID !== undefined)
     ) {
+      if (state.partial) acceptedRoute ??= route
       mode = 'ready'
     }
   })
@@ -1703,6 +1708,7 @@
     if (destroyed || !daemonAvailable) return false
     const accepted = await invalidations.resume()
     if (destroyed) return false
+    if (authority?.partial && authority.loading) return false
     if (authority?.authenticationRequired) return false
     if (authority?.snapshot) automaticSessionAttempted = undefined
     if (authority?.snapshot) void loadReferences()
@@ -1892,6 +1898,28 @@
     if (authenticationRecoveryCompletion === recovery) authenticationRecoveryCompletion = undefined
   }
 
+  function showNewestFirst(next: AppRoute): boolean {
+    if (
+      snapshots.state.snapshot ||
+      daemonSwitching ||
+      next.projectUID ||
+      next.issueUID ||
+      next.link ||
+      next.board ||
+      (next.view && next.view !== 'inbox' && next.view !== 'all-open') ||
+      next.filters.status.length ||
+      next.filters.owner.length ||
+      next.filters.label.length ||
+      next.filters.relationship.length ||
+      next.filters.text
+    )
+      return false
+    const sort = sortSetting().value
+    return (
+      sort.key === 'updated' && sort.direction === 'desc' && loadKataTaskColumnVisibility().updated
+    )
+  }
+
   async function refreshSnapshot(full: boolean): Promise<boolean> {
     if (route.kind === 'route-error') return false
     if (route.link && !route.issueUID) {
@@ -1942,7 +1970,18 @@
     const snapshotRoute = currentRoute()
     if (snapshotRoute.kind === 'route-error') return false
     const loaded = snapshots.state.intent
-    const accepted = await snapshots.load(requestIntentForRoute(snapshotRoute, loaded), { full })
+    const intent = requestIntentForRoute(snapshotRoute, loaded)
+    const accepted = await snapshots.load(intent, {
+      full,
+      ...(showNewestFirst(snapshotRoute)
+        ? {
+            first: {
+              intent: { ...intent, limit: firstPageSize },
+              trim: (page) => newestTopLevel(page, snapshotRoute.view !== 'all-open'),
+            },
+          }
+        : {}),
+    })
     if (snapshots.state.authenticationRequired) {
       requireAuthentication()
       return false
@@ -2122,6 +2161,7 @@
           selfActor={shellSnapshot!.capabilities.actor_policy === 'identity'
             ? shellSnapshot!.capabilities.account
             : requestActor}
+          partial={authority.partial}
           loading={authority.loading}
           canMutate={authority.canMutate}
           {mutationPending}

@@ -44,6 +44,150 @@ describe('App', () => {
     vi.restoreAllMocks()
   })
 
+  it('keeps a subtask first in Inbox when its parent starts later and the full list retries', async () => {
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const data = snapshot()
+    const child = data.collection[0]!
+    const parent = {
+      ...child,
+      id: 201,
+      uid: 'parent',
+      short_id: 'pp',
+      title: 'Later',
+      metadata: { scheduled_on: '2099-01-01' },
+    }
+    const page = {
+      ...data,
+      collection: Array.from({ length: 200 }, (_, i) =>
+        i === 0
+          ? { ...child, parent_short_id: 'pp' }
+          : {
+              ...child,
+              id: i + 1,
+              uid: String(i),
+              title: 'Task ' + i,
+              updated_at: child.created_at,
+            },
+      ),
+      collection_links: [
+        {
+          type: 'parent',
+          from_issue_uid: child.uid,
+          to_issue_uid: parent.uid,
+          from_issue_id: child.id,
+          to_issue_id: parent.id,
+          to_status: 'open',
+          from_qualified_id: child.qualified_id,
+          to_qualified_id: 'example-project#pp',
+          to_scheduled_on: parent.metadata.scheduled_on,
+        },
+      ],
+    }
+    let release!: (response: Response) => void
+    let attempts = 0
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(requestOf(input, init).url)
+      if (url.pathname.endsWith('/daemons')) return Response.json(daemonRoster())
+      if (url.pathname.endsWith('/telemetry')) return telemetryAccepted()
+      if (!url.pathname.endsWith('/snapshot')) return Response.json({})
+      if (url.searchParams.get('limit') === '200') return Response.json(page)
+      if (++attempts === 1)
+        return new Response('{}', { status: 503, headers: { 'Retry-After': '0' } })
+      return new Promise<Response>((resolve) => (release = resolve))
+    })
+    render(App)
+    await waitFor(() => expect(attempts).toBe(2), { timeout: 5000 })
+    expect(document.querySelector('.issue-row')?.textContent).toContain(child.title)
+    release(Response.json({ ...page, collection: [...page.collection, parent] }))
+    await screen.findByText('200 tasks')
+    expect(document.querySelector('.issue-row')?.textContent).toContain(child.title)
+  })
+
+  it.each([
+    'scope=01J00000000000000000000002',
+    'issue=01J00000000000000000000001',
+    'owner=user-a',
+    'text=example',
+    'layout=board',
+    'view=scheduled',
+  ])('loads the entire list directly for %s', async (query) => {
+    history.replaceState(null, '', '/kata?' + query)
+    const requests = stubShortLink(shortLinkResolved)
+    render(App)
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]!.searchParams.has('limit')).toBe(false)
+  })
+
+  it('loads the entire list directly for a saved title sort', async () => {
+    localStorage.setItem('kata:issue-sort/v1', JSON.stringify({ key: 'title', direction: 'asc' }))
+    const requests = stubShortLink(shortLinkResolved)
+    render(App)
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]!.searchParams.has('limit')).toBe(false)
+  })
+
+  it.each(['project', 'task'])('waits for the new list after an early %s click', async (target) => {
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    const data = snapshot()
+    data.capabilities.updates = 'sse'
+    const project = data.catalog[0]!
+    data.catalog.push({
+      ...project,
+      project: {
+        ...project.project,
+        id: 8,
+        uid: '01J00000000000000000000003',
+        name: 'other-project',
+      },
+    })
+    const task = data.collection[0]!
+    for (let i = 2; i <= 200; i++) {
+      data.collection.push({
+        ...task,
+        id: i,
+        uid: String(i),
+        title: 'Task ' + i,
+        updated_at: task.created_at,
+      })
+    }
+    const requests: Request[] = []
+    const stream = vi.fn()
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = requestOf(input, init)
+      const url = new URL(request.url)
+      if (url.pathname.endsWith('/daemons')) return Response.json(daemonRoster())
+      if (url.pathname.endsWith('/telemetry')) return telemetryAccepted()
+      if (url.pathname.endsWith('/events/stream')) stream()
+      if (!url.pathname.endsWith('/snapshot')) return Response.json({})
+      requests.push(request)
+      if (url.searchParams.get('limit') === '200') return Response.json(data)
+      return new Promise<Response>((_, reject) => {
+        request.signal.addEventListener('abort', () =>
+          reject(new DOMException('Aborted', 'AbortError')),
+        )
+      })
+    })
+    render(App)
+    const row = await screen.findByRole('button', { name: /Example issue/ })
+    await fireEvent.click(
+      target === 'task' ? row : screen.getByRole('button', { name: /other-project 1/ }),
+    )
+    await waitFor(() => expect(requests).toHaveLength(3))
+    expect(requests[1]!.signal.aborted).toBe(true)
+    expect(new URL(requests[2]!.url).searchParams.has('selected_issue_uid')).toBe(target === 'task')
+    expect(screen.queryByText('0 tasks')).toBeNull()
+    expect(screen.getByText('Loading…')).toBeTruthy()
+    expect(row.isConnected).toBe(true)
+    expect(stream).not.toHaveBeenCalled()
+  })
+
   it('takes further edits, with the new revision, while the task list is still reloading', async () => {
     const server = stubTaskEdits()
     render(App)
@@ -692,7 +836,8 @@ describe('App', () => {
     expect(screen.queryByRole('button', { name: /Example issue/ })).toBeNull()
     const refresh = new URL(snapshotRequests[1]!.url)
     expect(refresh.searchParams.get('project_uid')).toBeNull()
-    expect(snapshotRequests[1]!.headers.get('If-None-Match')).toBe('"snapshot-1"')
+    expect(new URL(snapshotRequests[0]!.url).searchParams.get('limit')).toBe('200')
+    expect(snapshotRequests[1]!.headers.has('If-None-Match')).toBe(false)
   })
 
   it('keeps New task available while a clicked task loads its snapshot', async () => {
@@ -816,6 +961,7 @@ describe('App', () => {
   })
 
   it('keeps the normalized collection when focus revalidation returns unchanged', async () => {
+    localStorage.setItem('kata:issue-sort/v1', JSON.stringify({ key: 'title', direction: 'asc' }))
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -858,6 +1004,7 @@ describe('App', () => {
   })
 
   it('keeps the normalized project list when the revalidation after a project click returns unchanged', async () => {
+    localStorage.setItem('kata:issue-sort/v1', JSON.stringify({ key: 'title', direction: 'asc' }))
     vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
     history.replaceState(null, '', '/kata?view=all-open')
     sessionStorage.setItem(
@@ -3618,6 +3765,7 @@ describe('App', () => {
         ),
       ).toBe(true)
     })
+    expect(new URL(snapshotRequests.at(-1)!.url).searchParams.has('limit')).toBe(false)
     releaseRemoteReferences()
     expect(window.location.search).toBe('?view=all-open')
     now += 10_000
@@ -6660,13 +6808,15 @@ describe('App', () => {
     )
 
     await waitFor(() => expect(snapshotRequests).toHaveLength(2))
-    expect(snapshotRequests[1]?.headers.get('If-None-Match')).toBe('"snapshot-1"')
+    expect(new URL(snapshotRequests[0]!.url).searchParams.get('limit')).toBe('200')
+    expect(snapshotRequests[1]!.headers.has('If-None-Match')).toBe(false)
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: /Revoked project issue/ })).toBeNull(),
     )
   })
 
   it('revalidates without normalizing again when SSE opens after load and row selection', async () => {
+    localStorage.setItem('kata:issue-sort/v1', JSON.stringify({ key: 'title', direction: 'asc' }))
     history.replaceState(null, '', '/kata?view=inbox#direct=1')
     sessionStorage.setItem(
       'kata.web.session.v1',

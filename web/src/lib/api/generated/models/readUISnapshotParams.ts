@@ -24,6 +24,9 @@ export type ReadUISnapshotParams = {
   include_descendants?: boolean
   local_date?: string
   time_zone?: string
+  /**
+   * Without closed_limit, values above 1 keep the most recently updated matching issues, comparing times to the millisecond and breaking ties by ascending UID.
+   */
   limit?: number
   /**
    * When set (1-1000), collection holds every matching open issue but only this many of the most recently closed matching issues, and closed_total counts every matching closed issue. Not accepted for the today, upcoming, deadlines, and delegated views.

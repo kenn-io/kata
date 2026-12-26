@@ -22,12 +22,113 @@ interface TestIntent {
 }
 
 interface TestSnapshot {
+  list_version?: string
   cursor: number
   capabilities: { writable: boolean; updates: 'sse' | 'poll' }
   value: string
 }
 
 describe('SnapshotController', () => {
+  const first = { intent: { key: 'page' }, trim: (page: TestSnapshot) => page }
+
+  it('shows a read-only first page until the full list arrives', async () => {
+    const { controller, answer } = patchable()
+    const load = controller.load({ key: 'list' }, { first })
+    answer(0, 'page', 1)
+    await Promise.resolve()
+    expect(controller.state).toMatchObject({
+      partial: true,
+      loading: true,
+      canMutate: false,
+      etag: undefined,
+      cursor: 1,
+      snapshot: { value: 'page' },
+    })
+    answer(1, 'list', 2)
+    await load
+    expect(controller.state).toMatchObject({
+      partial: false,
+      loading: false,
+      canMutate: true,
+      snapshot: { value: 'list' },
+    })
+  })
+
+  it('waits for the full list without showing an empty preview', async () => {
+    const { controller, answer, reads } = patchable()
+    const load = controller.load({ key: 'list' }, { first: { ...first, trim: () => null } })
+    answer(0, 'empty preview', 1)
+    await Promise.resolve()
+    expect(controller.state).toMatchObject({ snapshot: undefined, loading: true })
+    expect(reads).toHaveLength(2)
+    answer(1, 'list', 2)
+    expect(await load).toBe(true)
+  })
+
+  it('accepts a short first page without reusing its validators', async () => {
+    const request = vi.fn<SnapshotRequest<TestIntent, TestSnapshot>>().mockResolvedValue({
+      status: 200,
+      etag: 'limited',
+      snapshot: { ...snapshot('short', 1), list_version: 'limited' },
+    })
+    const controller = new SnapshotController(request, (intent) => intent.key)
+    const intent = { key: 'list' }
+    await controller.load(intent, { first: { ...first, trim: () => undefined } })
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(controller.state).toMatchObject({
+      partial: false,
+      canMutate: true,
+      intent,
+      etag: undefined,
+      snapshot: { list_version: '' },
+    })
+    await controller.load(intent)
+    expect(request.mock.calls[1]![1].etag).toBeUndefined()
+    expect(request.mock.calls[1]![2]).toMatchObject({ list_version: '' })
+  })
+
+  it.each([0, 1])('cancels a load during request %i', async (index) => {
+    const { controller, answer, reads } = patchable()
+    const load = controller.load({ key: 'list' }, { first })
+    if (index) {
+      answer(0, 'page', 1)
+      await Promise.resolve()
+    }
+    const next = controller.load({ key: 'other' })
+    expect(reads[index]!.signal?.aborted).toBe(true)
+    answer(index, 'late', 2)
+    expect(await load).toBe(false)
+    answer(index + 1, 'other', 3)
+    await next
+    expect(controller.state.snapshot?.value).toBe('other')
+    expect(reads).toHaveLength(index + 2)
+  })
+
+  it('keeps a failed first page read-only and retries without reusing it', async () => {
+    const request = vi
+      .fn<SnapshotRequest<TestIntent, TestSnapshot>>()
+      .mockResolvedValueOnce({ status: 200, etag: 'page', snapshot: snapshot('page', 1) })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ status: 200, etag: 'list', snapshot: snapshot('list', 2) })
+    const controller = new SnapshotController(request, (intent) => intent.key)
+    const intent = { key: 'list' }
+    expect(await controller.load(intent, { first })).toBe(false)
+    expect(controller.state).toMatchObject({
+      partial: true,
+      stale: true,
+      canMutate: false,
+      loading: false,
+      snapshot: { value: 'page' },
+    })
+    expect(await controller.load(intent, { first })).toBe(true)
+    expect(request.mock.calls[1]![1].retry).toBe(true)
+    const retry = request.mock.calls[2]!
+    expect(retry[0]).toEqual(intent)
+    expect(retry[1].etag).toBeUndefined()
+    expect(retry[2]).toBeUndefined()
+    expect(controller.state.partial).toBe(false)
+  })
+
   it('patches only the selected task and cursor, for the shown view, past older loads', async () => {
     const { controller, reads, answer, merge } = patchable()
     const load = controller.load({ key: 'list' })

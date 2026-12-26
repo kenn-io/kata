@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-24
+last_edited: 2026-12-26
 ---
 
 # Web UI
@@ -71,6 +71,11 @@ while the standalone `kata ui` command keeps its existing route.
 ## Navigate projects and collections
 
 ![Kata Web UI showing a synthetic project and issue hierarchy](/docs/assets/screenshots/web-ui/workspace.png)
+
+When you open **Inbox** or **All open** in list layout with the default sort and no filters,
+you can read recently updated tasks while the rest load. The task count,
+subtasks, and editing become available when the list finishes loading. If you
+see **Newest tasks only**, choose **Retry** to load the full list.
 
 The sidebar lists **Inbox**, **Needs attention**, **Scheduled**, **Delegated**, **All open**, and **Logbook**, then individual projects. **Settings** is at the bottom:
 

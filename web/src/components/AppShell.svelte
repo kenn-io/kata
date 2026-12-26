@@ -111,6 +111,7 @@
     requestedRoute?: AppRoute | undefined
     snapshot: UISnapshot
     selfActor?: string | undefined
+    partial?: boolean
     loading: boolean
     canMutate: boolean
     mutationPending: boolean
@@ -234,6 +235,7 @@
     requestedRoute = undefined,
     snapshot,
     selfActor = undefined,
+    partial = false,
     loading,
     canMutate,
     mutationPending,
@@ -912,7 +914,8 @@
       currentView.groups.every((group) => group.issues.length === 0),
   )
   let firstRun = $derived(
-    viewName === 'inbox' &&
+    !partial &&
+      viewName === 'inbox' &&
       !readOnly &&
       snapshot.capabilities.writable &&
       !scopedAuthority &&
@@ -1294,6 +1297,7 @@
 
 {#snippet navigationSidebar(collapsible: boolean)}
   <Sidebar
+    {partial}
     {areas}
     currentView={{
       name: currentView.view,
@@ -1671,6 +1675,10 @@
         </div>
       {/if}
       <IssueCollection
+        {partial}
+        openProjects={partial
+          ? projection.projects.filter((project) => project.open_count > 0).length
+          : 0}
         lead={firstRun ? firstTask : undefined}
         {viewer}
         toolbar={filtersToolbar}

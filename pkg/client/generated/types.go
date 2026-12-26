@@ -10506,6 +10506,9 @@ type UILink struct {
 	ToIssueUID    string  `json:"to_issue_uid" validate:"required"`
 	ToQualifiedID string  `json:"to_qualified_id" validate:"required"`
 
+	// ToScheduledOn Stored start date or time of an open parent task.
+	ToScheduledOn *string `json:"to_scheduled_on,omitempty"`
+
 	// ToStatus Current status of the to_issue_uid issue.
 	ToStatus string `json:"to_status" validate:"required"`
 

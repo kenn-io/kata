@@ -2,8 +2,30 @@ import { describe, expect, test } from 'vitest'
 
 import parity from '../../../../internal/db/dbtest/testdata/ui_view_parity.json'
 
-import { buildKataTaskView, httpURL } from './view'
+import type { UISnapshot } from '../state/snapshot'
+import { buildKataTaskView, httpURL, newestTopLevel } from './view'
 import type { KataProjectSummary, KataTaskSummary } from './types'
+
+test('shows subtasks only when their parent is outside the view', () => {
+  const page = {
+    collection: Array.from({ length: 200 }, (_, i) => ({ uid: String(i) })),
+    collection_links: [
+      { type: 'parent', from_issue_uid: '0', to_status: 'open' },
+      { type: 'parent', from_issue_uid: '1', to_status: 'closed' },
+      {
+        type: 'parent',
+        from_issue_uid: '2',
+        to_status: 'open',
+        to_scheduled_on: '2099-01-01T09:00',
+      },
+    ],
+  } as unknown as UISnapshot
+  expect(newestTopLevel(page, true)?.collection).toEqual(page.collection.slice(1))
+  expect(newestTopLevel(page, false)?.collection).toEqual([
+    page.collection[1],
+    ...page.collection.slice(3),
+  ])
+})
 
 const today = '2026-05-15'
 const fetchedAt = '2026-05-15T16:00:00.000Z'

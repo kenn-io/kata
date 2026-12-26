@@ -133,6 +133,7 @@ type UILink struct {
 	FromStatus      string `json:"from_status" doc:"Current status of the from_issue_uid issue."`
 	ToQualifiedID   string `json:"to_qualified_id"`
 	ToStatus        string `json:"to_status" doc:"Current status of the to_issue_uid issue."`
+	ToScheduledOn   string `json:"to_scheduled_on,omitempty" doc:"Stored start date or time of an open parent task."`
 	// Only the selected issue's links carry titles, so a large collection's
 	// links stay small.
 	FromTitle string `json:"from_title,omitempty" doc:"Current title of the from_issue_uid issue. Present only in selected.links."`

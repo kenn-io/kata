@@ -177,3 +177,45 @@ test('project creation and quick capture use the designated inbox project', asyn
   await page.getByRole('textbox', { name: 'Quick capture' }).press('Enter')
   await expect(page.getByRole('button', { name: /Captured example task/ })).toBeVisible()
 })
+
+test('keeps focus, scroll, and newest rows while the rest load', async ({ page, kata }) => {
+  const credentials = await kata.launch(page)
+  await page.goto('about:blank')
+  for (let i = 0; i < 200; i++) {
+    await kata.seedIssue(page, credentials, { title: `Task ${i}` })
+  }
+  const parent = await kata.seedIssue(page, credentials, { title: 'Newest parent' })
+  await kata.seedIssue(page, credentials, {
+    title: 'Newest child',
+    links: [{ type: 'parent', to_ref: parent.uid }],
+  })
+
+  const held = Promise.withResolvers<void>()
+  await page.route('**/api/v1/ui/snapshot?*', async (route) => {
+    if (!new URL(route.request().url()).searchParams.has('limit')) await held.promise
+    await route.continue()
+  })
+  const rows = page.locator('.issue-row')
+  const firstRows = () =>
+    rows.evaluateAll((items) => items.slice(0, 30).map((item) => item.getAttribute('data-uid')))
+  const body = page.locator('.table-body')
+  const parentRow = page.getByRole('button', { name: /Newest parent/ })
+  try {
+    await page.goto(`${kata.origin}/kata?view=all-open`)
+    await expect(parentRow).toBeVisible()
+    await expect(parentRow).not.toHaveAttribute('aria-expanded')
+    const before = await firstRows()
+    expect(before).toHaveLength(30)
+    await rows.nth(20).focus()
+    const scroll = await body.evaluate((element) => (element.scrollTop = 320))
+    held.resolve()
+    await expect(parentRow).toHaveAttribute('aria-expanded', 'false')
+    await expect(rows.nth(20)).toBeFocused()
+    expect(await body.evaluate((element) => element.scrollTop)).toBe(scroll)
+    expect(await firstRows()).toEqual(before)
+    await parentRow.press('ArrowRight')
+    await expect(page.getByRole('button', { name: /Newest child/ })).toBeVisible()
+  } finally {
+    held.resolve()
+  }
+})

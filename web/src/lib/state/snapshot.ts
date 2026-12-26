@@ -36,6 +36,7 @@ export interface SnapshotState<TIntent, TSnapshot extends SnapshotAuthority> {
   snapshot: TSnapshot | undefined
   etag: string | undefined
   cursor: number
+  partial: boolean
   loading: boolean
   stale: boolean
   error: string | undefined
@@ -43,6 +44,15 @@ export interface SnapshotState<TIntent, TSnapshot extends SnapshotAuthority> {
   authenticationRequired: boolean
   /** A write was read back on its own and no list load has arrived since. */
   listBehind: boolean
+}
+
+interface LoadOptions<TIntent, TSnapshot> {
+  full?: boolean
+  first?: {
+    intent: TIntent
+    // Undefined means complete; null means wait for the full list without showing a preview.
+    trim: (page: TSnapshot) => TSnapshot | null | undefined
+  }
 }
 
 type StateListener<TIntent, TSnapshot extends SnapshotAuthority> = (
@@ -70,6 +80,7 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
     snapshot: undefined,
     etag: undefined,
     cursor: 0,
+    partial: false,
     loading: false,
     stale: false,
     error: undefined,
@@ -93,7 +104,7 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
     return () => this.#listeners.delete(listener)
   }
 
-  load(intent: TIntent, options: { full?: boolean } = {}): Promise<boolean> {
+  load(intent: TIntent, options: LoadOptions<TIntent, TSnapshot> = {}): Promise<boolean> {
     this.#latestLoad = this.#load(intent, options)
     return this.#latestLoad
   }
@@ -108,7 +119,7 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
     }
   }
 
-  async #load(intent: TIntent, options: { full?: boolean }): Promise<boolean> {
+  async #load(intent: TIntent, options: LoadOptions<TIntent, TSnapshot>): Promise<boolean> {
     const generation = this.state.generation + 1
     const requestedKey = this.#key(intent)
     this.#abort?.abort()
@@ -117,7 +128,7 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
     const sameAuthority = requestedKey === this.#acceptedKey
     // A full reload still shows loading, but the shown list stays writable
     // until the reload fails or the daemon reports a change in access.
-    const usable = this.state.snapshot !== undefined && !this.state.stale
+    const usable = this.state.snapshot !== undefined && !this.state.stale && !this.state.partial
     const revalidation = options.full !== true && sameAuthority && usable
     const selection = this.state.intent !== undefined && this.#sameList(this.state.intent, intent)
     this.#setState({
@@ -139,7 +150,26 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
         requestOptions.etag = this.state.etag
       }
       const currentList = usable && !requestOptions.full ? this.state.snapshot : undefined
-      const response = await this.#request(intent, requestOptions, currentList)
+      const first = this.state.snapshot === undefined ? options.first : undefined
+      let response = await this.#request(first ? first.intent : intent, requestOptions, currentList)
+      if (first && response.status === 200) {
+        if (abort.signal.aborted || generation !== this.state.generation) return false
+        const page = first.trim(response.snapshot)
+        if (page) {
+          this.#setState({
+            ...this.state,
+            snapshot: Object.freeze(page),
+            cursor: page.cursor,
+            partial: true,
+          })
+        }
+        if (page === undefined) {
+          // The limited request's validators don't apply to the full list.
+          response = { ...response, snapshot: { ...response.snapshot, list_version: '' }, etag: '' }
+        } else if (!abort.signal.aborted) {
+          response = await this.#request(intent, requestOptions)
+        }
+      }
       if (abort.signal.aborted || generation !== this.state.generation) return false
 
       if (response.status === 304) {
@@ -174,8 +204,9 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
         generation,
         intent,
         snapshot,
-        etag: response.etag,
+        etag: response.etag || undefined,
         cursor: snapshot.cursor,
+        partial: false,
         loading: false,
         stale: false,
         error: undefined,
@@ -249,6 +280,7 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
       snapshot: undefined,
       etag: undefined,
       cursor: 0,
+      partial: false,
       loading: false,
       stale: false,
       error: undefined,
@@ -299,6 +331,8 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
 }
 
 export type UISnapshot = UISnapshotResponseBody
+
+export const firstPageSize = 200
 
 export interface UISnapshotIntent {
   daemonID?: string

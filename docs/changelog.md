@@ -1,13 +1,17 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-25
+last_edited: 2026-12-26
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
 0.5.0; earlier entries are a retroactive project history grouped by ISO week.
 
 ## Unreleased
+
+- See recently updated tasks sooner when you open **Inbox** or **All open**
+  in list layout with the default sort and no filters. The web app shows the newest tasks while the rest load.
+- Without `closed_limit`, `GET /api/v1/ui/snapshot` requests with `limit` above 1 now return the most recently updated matching tasks, comparing times to the millisecond and breaking ties by ascending UID.
 
 - Move an issue with many descendants, merge or purge a large project, or import
   a large Beads project without raising `KATA_HTTP_TIMEOUT`. `kata move`,

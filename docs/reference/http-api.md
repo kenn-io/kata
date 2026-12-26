@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-24
+last_edited: 2026-12-26
 ---
 
 # HTTP API schema
@@ -1360,7 +1360,9 @@ endpoint there:
 
 - `GET /api/v1/ui/snapshot` returns one coherent catalog, collection, optional
   selected detail/history/graph projection, capability envelope, durable event
-  cursor, and strong ETag. `closed_limit` (1-1000) keeps every matching open
+  cursor, and strong ETag. Without `closed_limit`, a `limit` above 1 keeps the most recently updated matching tasks, comparing times to the millisecond and breaking ties by ascending UID.
+  Links to an open parent include `to_scheduled_on` when the parent has a start date or time.
+  `closed_limit` (1-1000) keeps every matching open
   issue but returns only that many of the most recently closed matching issues,
   newest close first, and adds `closed_total` with the number of matching
   closed issues. The today, upcoming, deadlines, and delegated views reject

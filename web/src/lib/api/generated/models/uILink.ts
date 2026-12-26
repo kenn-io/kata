@@ -16,6 +16,8 @@ export interface UILink {
   to_issue_id: number
   to_issue_uid: string
   to_qualified_id: string
+  /** Stored start date or time of an open parent task. */
+  to_scheduled_on?: string
   /** Current status of the to_issue_uid issue. */
   to_status: string
   /** Current title of the to_issue_uid issue. Present only in selected.links. */
