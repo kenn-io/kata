@@ -28,91 +28,71 @@ interface TestSnapshot {
 }
 
 describe('SnapshotController', () => {
-  it('patches only the selected task and cursor, and only for the shown view', async () => {
-    const reads: Array<ReturnType<typeof deferredSnapshot>> = []
-    const controller = new SnapshotController<TestIntent, TestSnapshot>(
-      () => {
-        const deferred = deferredSnapshot()
-        reads.push(deferred)
-        return deferred.promise
-      },
-      (intent) => intent.key,
-    )
-    const answer = (value: string, cursor: number) =>
-      reads.at(-1)!.resolve({ status: 200, etag: `"${value}"`, snapshot: snapshot(value, cursor) })
-    const merge = (shown: TestSnapshot, read: TestSnapshot) => ({
-      ...shown,
-      cursor: read.cursor,
-      value: `${shown.value}+${read.value}`,
-    })
+  it('patches only the selected task and cursor, for the shown view, past older loads', async () => {
+    const { controller, reads, answer, merge } = patchable()
     const load = controller.load({ key: 'list' })
-    answer('list', 2)
+    answer(0, 'list', 2)
     await load
 
     const newer = controller.patch({ key: 'task' }, merge)
-    answer('task', 3)
+    answer(1, 'task', 3)
     expect(await newer).toBe(true)
     expect(controller.state).toMatchObject({
       intent: { key: 'list' },
       etag: '"list"',
       cursor: 3,
+      listBehind: true,
       snapshot: { value: 'list+task' },
     })
 
     const older = controller.patch({ key: 'task' }, merge)
-    answer('older', 1)
+    answer(2, 'older', 1)
     expect(await older).toBe(true)
     expect(controller.state.snapshot?.value).toBe('list+task')
 
-    const late = controller.patch({ key: 'task' }, merge)
-    const lateRead = reads.at(-1)!
-    const moved = controller.load({ key: 'other-list' })
-    answer('other-list', 4)
-    await moved
-    lateRead.resolve({ status: 200, etag: '"late"', snapshot: snapshot('late', 9) })
-    expect(await late).toBe(false)
-    expect(controller.state).toMatchObject({ cursor: 4, snapshot: { value: 'other-list' } })
-  })
-
-  it('keeps a patched read when an older load in flight finishes after it', async () => {
-    const reads: Array<ReturnType<typeof deferredSnapshot>> = []
-    const controller = new SnapshotController<TestIntent, TestSnapshot>(
-      () => {
-        const deferred = deferredSnapshot()
-        reads.push(deferred)
-        return deferred.promise
-      },
-      (intent) => intent.key,
-    )
-    const answer = (index: number, value: string, cursor: number) =>
-      reads[index]!.resolve({ status: 200, etag: '"ok"', snapshot: snapshot(value, cursor) })
-    const merge = (shown: TestSnapshot, read: TestSnapshot) => ({
-      ...shown,
-      cursor: read.cursor,
-      value: `${shown.value}+${read.value}`,
-    })
-    const first = controller.load({ key: 'list' })
-    answer(0, 'list', 1)
-    await first
-
     const reload = controller.load({ key: 'list' }, { full: true })
-    const patch = controller.patch({ key: 'task' }, merge)
-    answer(2, 'task', 3)
-    await patch
-    expect(controller.state.listBehind).toBe(true)
-    answer(1, 'reloaded', 2)
+    const during = controller.patch({ key: 'task' }, merge)
+    answer(4, 'during', 5)
+    await during
+    answer(3, 'reloaded', 4)
     await reload
-
     expect(controller.state).toMatchObject({
-      cursor: 3,
+      cursor: 5,
       listBehind: false,
-      snapshot: { value: 'reloaded+task' },
+      snapshot: { value: 'reloaded+during' },
     })
 
     const later = controller.load({ key: 'list' }, { full: true })
-    answer(3, 'restored', 1)
+    answer(5, 'restored', 1)
     await later
     expect(controller.state.snapshot?.value).toBe('restored')
+
+    const late = controller.patch({ key: 'task' }, merge)
+    const moved = controller.load({ key: 'other-list' })
+    answer(7, 'other-list', 4)
+    await moved
+    answer(6, 'late', 9)
+    expect(await late).toBe(false)
+    expect(reads).toHaveLength(8)
+    expect(controller.state).toMatchObject({ cursor: 4, snapshot: { value: 'other-list' } })
+  })
+
+  it('drops a patch read that began before the data was cleared', async () => {
+    const { controller, answer, merge } = patchable()
+    const load = controller.load({ key: 'task' })
+    answer(0, 'earlier', 2)
+    await load
+    const patch = controller.patch({ key: 'task' }, merge)
+
+    // Signing in again clears, then loads the same route.
+    controller.clear()
+    const reload = controller.load({ key: 'task' })
+    answer(2, 'signed-in', 3)
+    await reload
+    answer(1, 'earlier-task', 9)
+
+    expect(await patch).toBe(false)
+    expect(controller.state).toMatchObject({ cursor: 3, snapshot: { value: 'signed-in' } })
   })
 
   it('aborts the previous generation and rejects a slow old route', async () => {
@@ -895,6 +875,27 @@ describe('createUISnapshotRequest', () => {
 
 function snapshot(value: string, cursor: number): TestSnapshot {
   return { cursor, value, capabilities: { writable: true, updates: 'sse' } }
+}
+
+// A controller whose reads are answered by hand, in the order they were sent.
+function patchable() {
+  const reads: Array<ReturnType<typeof deferredSnapshot>> = []
+  const controller = new SnapshotController<TestIntent, TestSnapshot>(
+    () => {
+      const deferred = deferredSnapshot()
+      reads.push(deferred)
+      return deferred.promise
+    },
+    (intent) => intent.key,
+  )
+  const answer = (index: number, value: string, cursor: number) =>
+    reads[index]!.resolve({ status: 200, etag: `"${value}"`, snapshot: snapshot(value, cursor) })
+  const merge = (shown: TestSnapshot, read: TestSnapshot) => ({
+    ...shown,
+    cursor: read.cursor,
+    value: `${shown.value}+${read.value}`,
+  })
+  return { controller, reads, answer, merge }
 }
 
 function deferredSnapshot() {
