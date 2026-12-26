@@ -1,13 +1,9 @@
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { expect, test } from '@playwright/test'
+import { expect, test } from './fixtures'
 
 test('repository dialog browses folders and retains typed paths during refresh', async ({
   page,
+  kata,
 }, testInfo) => {
-  const runtime = JSON.parse(
-    await readFile(join(process.cwd(), '..', '.kata-web-dev', 'active.json'), 'utf8'),
-  ) as { publicOrigin: string }
   let releaseRefresh: (() => void) | undefined
   let holdRefresh = false
   await page.route('**/api/v1/ui/folders*', async (route) => {
@@ -24,7 +20,7 @@ test('repository dialog browses folders and retains typed paths during refresh',
       },
     })
   })
-  await page.goto(`${runtime.publicOrigin}/kata?view=all-open`)
+  await kata.launch(page)
   await page.getByRole('button', { name: 'Add repository', exact: true }).first().click()
   const dialog = page.getByRole('dialog', { name: 'Add repository' })
   const path = dialog.getByRole('textbox', { name: 'Folder path' })
