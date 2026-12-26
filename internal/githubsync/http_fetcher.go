@@ -161,6 +161,8 @@ func fetchRESTPagesWithClient[T any](ctx context.Context, f *HTTPFetcher, client
 		out = append(out, page...)
 		if phase != "" {
 			reportProgress(ctx, phase, len(out), 0)
+		} else {
+			issuesync.ReportActivity(ctx)
 		}
 		nextURL, err = nextGitHubLinkURL(currentURL, headers.Get("Link"))
 		if err != nil {

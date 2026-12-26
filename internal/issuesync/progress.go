@@ -54,7 +54,8 @@ func (t *ProgressTracker) BeginWithPhase(id int64, at time.Time, phase string) {
 	t.active[id] = Progress{Phase: phase, StartedAt: at, UpdatedAt: at}
 }
 
-// Update publishes completed work only for the entry owned by this claim.
+// Update publishes completed work only for the entry owned by this claim. An
+// empty phase keeps the displayed counts.
 func (t *ProgressTracker) Update(id int64, at time.Time, phase string, completed, total int, updatedAt time.Time) {
 	if t == nil {
 		return
@@ -65,9 +66,9 @@ func (t *ProgressTracker) Update(id int64, at time.Time, phase string, completed
 	if !ok || !old.StartedAt.Equal(at) {
 		return
 	}
-	old.Phase = phase
-	old.Completed = completed
-	old.Total = total
+	if phase != "" {
+		old.Phase, old.Completed, old.Total = phase, completed, total
+	}
 	old.UpdatedAt = updatedAt
 	t.active[id] = old
 }
@@ -136,3 +137,8 @@ func ReportProgress(ctx context.Context, phase string, completed, total int) {
 		report(phase, completed, total)
 	}
 }
+
+// ReportActivity shows that a long phase is alive without changing its counts.
+// Call it after each successful page, request, or saved item, because a claim
+// expires when its run stays silent for too long.
+func ReportActivity(ctx context.Context) { ReportProgress(ctx, "", 0, 0) }

@@ -3,8 +3,10 @@ package issuesync
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
 func claimAsAnotherDaemon(t *testing.T, s db.Storage, b db.IssueSyncBinding) (time.Time, bool) {
@@ -65,6 +68,65 @@ func TestRunnerClaimLastsWhileImportProgresses(t *testing.T) {
 				require.Equal(t, 1, result.Import.Created)
 				require.Nil(t, result.Status.SyncStartedAt)
 				require.Equal(t, &start, result.Status.LastAttemptAt)
+			})
+		})
+	}
+}
+
+type locatorImportAdapter struct{ *statusErrorTestAdapter }
+
+func (*locatorImportAdapter) Provider() string { return "github" }
+
+type slowLocatorStore struct {
+	*sqlitestore.Store
+	beforeSave func()
+}
+
+func (s *slowLocatorStore) SaveIssueStatusLocator(ctx context.Context, guard db.IssueSyncImportGuard, locator db.IssueStatusLocator) (bool, error) {
+	s.beforeSave()
+	return s.Store.SaveIssueStatusLocator(ctx, guard, locator)
+}
+
+func TestRunnerClaimLastsWhileIssueNumbersAreSaved(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		statusErr *StatusError
+		wantTaken bool
+	}{
+		{name: "saved numbers renew the claim", statusErr: &StatusError{Message: "status read blocked", Blocked: true}},
+		{name: "an uncertain status write keeps the original expiry", statusErr: &StatusError{Message: "write outcome unavailable", Ambiguous: true}, wantTaken: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := testStore(t)
+				b := testBinding(t, s, "example-project", "github")
+				b, err := s.UpsertIssueSyncBinding(t.Context(), db.UpsertIssueSyncBindingParams{ProjectID: b.ProjectID, Provider: b.Provider, SourceKey: b.SourceKey, RemoteID: b.RemoteID, DisplayName: b.DisplayName, Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 300})
+				require.NoError(t, err)
+				saves, taken := 0, false
+				store := &slowLocatorStore{Store: s, beforeSave: func() {
+					saves++
+					time.Sleep(10 * time.Minute)
+					if _, claimed := claimAsAnotherDaemon(t, s, b); claimed {
+						taken = true
+					}
+				}}
+				a := &locatorImportAdapter{&statusErrorTestAdapter{statusErr: tc.statusErr, testAdapter: &testAdapter{prepare: func(_ context.Context, binding db.IssueSyncBinding, at time.Time) (Prepared, error) {
+					prepared := testPrepared(binding, at)
+					for i := range 5 {
+						prepared.Locators = append(prepared.Locators, db.IssueStatusLocator{ExternalID: fmt.Sprintf("issue-id:%d", i+1), Locator: strconv.Itoa(i + 1)})
+					}
+					return prepared, nil
+				}}}}
+
+				_, err = NewRunner(RunnerConfig{Store: store, Adapter: a, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}).RunOnce(t.Context(), b.ID)
+
+				require.Equal(t, tc.wantTaken, taken)
+				if tc.wantTaken {
+					require.ErrorIs(t, err, db.ErrIssueSyncAlreadyRunning)
+				} else {
+					require.ErrorIs(t, err, tc.statusErr)
+					require.Equal(t, 5, saves)
+				}
 			})
 		})
 	}
@@ -146,15 +208,15 @@ func (s *outageStore) NextIssueSyncDue(ctx context.Context, provider string, sta
 func TestRunnerSchedulerEndsRunAfterDatabaseReturns(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := &outageStore{Storage: testStore(t)}
+		wake := make(chan struct{}, 1)
 		interrupted := testBinding(t, s, "example-interrupted", "synthetic")
-		other := testBinding(t, s, "example-other", "synthetic")
 		a := &testAdapter{prepare: func(_ context.Context, binding db.IssueSyncBinding, at time.Time) (Prepared, error) {
 			if binding.ID == interrupted.ID {
 				s.away.Store(true)
 			}
 			return testPrepared(binding, at), nil
 		}}
-		r := NewRunner(RunnerConfig{Store: s, Adapter: a, Interval: 5 * time.Minute, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+		r := NewRunner(RunnerConfig{Store: s, Adapter: a, Interval: 5 * time.Minute, Wake: wake, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
 		go func() { done <- r.Run(ctx) }()
@@ -172,6 +234,12 @@ func TestRunnerSchedulerEndsRunAfterDatabaseReturns(t *testing.T) {
 		require.NoError(t, err)
 		require.Nil(t, status.SyncStartedAt)
 		require.Contains(t, status.LastError, errDatabaseAway.Error())
+
+		// A due project would end the interrupted run by itself, so add it only now.
+		other := testBinding(t, s, "example-other", "synthetic")
+		wake <- struct{}{}
+		time.Sleep(time.Second)
+		synctest.Wait()
 		status, err = s.IssueSyncStatusByBinding(t.Context(), other.ID)
 		require.NoError(t, err)
 		require.NotNil(t, status.LastSuccessAt)
