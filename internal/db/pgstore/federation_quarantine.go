@@ -104,8 +104,8 @@ func (s *Store) ActiveFederationQuarantinesByProject(ctx context.Context, projec
 }
 
 // SkipFederationQuarantine resolves exactly the events a push quarantine lists,
-// marks the skipped events local-only so a later hub reset keeps them, and
-// advances the cursor past the resolved prefix.
+// marks the skipped work that a later hub reset keeps, and advances the cursor
+// past the resolved prefix.
 func (s *Store) SkipFederationQuarantine(
 	ctx context.Context,
 	input db.SkipFederationQuarantineParams,

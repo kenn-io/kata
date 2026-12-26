@@ -214,6 +214,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
   the error names the task. That one task used to stop the status sync of all
   others. A server error in answer to the change itself still pauses the sync,
   because Kata can't tell whether the change arrived.
+- Keep new tasks that exist only on your computer when the team hub purges
+  another task. The purge used to delete tasks you had passed over with
+  `kata federation quarantine skip`, and tasks you created offline before joining
+  again without `--push`. Comments, and labels and links you added to shared
+  tasks, stay too. Work on tasks that ever moved between projects can still be
+  lost. After a skip, move tasks on the hub, because your computer can refuse to
+  move them. See [What a reset keeps](operations/federation.md#what-a-reset-keeps).
 - Sync one project with different providers, such as GitHub and Notion, at the
   same time. A project can have one source for each provider, and that source
   stays fixed. Schema 71 rebuilds SQLite's issue sync bindings in
@@ -227,15 +234,6 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `done`, so they don't continue a series.
   To resume one that already stopped, see
   [Resume a stopped series](reference/cli.md#resume-a-stopped-series).
-- Keep tasks that exist only on your computer when the team hub purges another
-  task. The purge used to delete tasks you had passed over with
-  `kata federation quarantine skip`, and tasks you created offline before joining
-  again without `--push`. Your comments, and labels and links you added to shared
-  tasks, stay too. The hub's version still replaces your other offline changes to
-  shared tasks, such as a new title or a close. Read-only projects also no longer
-  stop syncing after a purge because of offline work. After a skip, move tasks on
-  the hub, because the project refuses moves while it holds skipped work. See
-  [What a reset keeps](operations/federation.md#what-a-reset-keeps).
 - Read an issue's brief even when its `context.paths` or `context.urls` isn't a
   list of strings. `kata brief` and the MCP `kata_brief` tool used to fail; they
   now leave out that list and show a warning naming the key. See
