@@ -489,7 +489,9 @@ meets the similarity floor and either the result is short or the chunk outranks
 the last retained issue. The candidate ceiling warning appears when that
 retry still leaves relevant chunks unread and too few issues to fill the page.
 Status or label filters can cause this, as can issues with many matching
-chunks. Only filters make an explicit mode return 503.
+chunks. The ceiling makes an explicit mode return 503 only when the page is
+short because of filters or, on a direct spoke, because the hub's hits include
+issues deleted locally.
 
 Both legs start concurrently; the FTS leg never waits on the embedder.
 Per-leg output depth is `max(limit*3, 50)`, capped at 200. The vector leg

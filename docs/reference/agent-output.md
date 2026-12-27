@@ -201,13 +201,12 @@ A ranked search reports `complete=true` when every match it found fits in the
 results, neither words nor meaning reached the 200-match limit, and the header
 has no `degraded=`. It covers only what the meaning index already holds: issues
 and comments that are new, recently edited, or skipped by the indexer may be
-missing from meaning matches.
+missing from meaning matches. In a project synced directly from a hub, that is
+the hub's index, so changes the hub hasn't received or indexed may be missing
+too.
 
-A hybrid or semantic search always reports `complete=false` in two cases:
-
-- With `--include-deleted`, because deleted issues match only by words.
-- In a project synced directly from a hub, while this daemon has changes it
-  hasn't sent. The hub runs the meaning search and can't see them yet.
+A hybrid or semantic search with `--include-deleted` always reports
+`complete=false`, because deleted issues match only by words.
 
 When a search header says `complete=false`, check for a cursor:
 
