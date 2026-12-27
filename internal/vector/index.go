@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"sync"
 	"sync/atomic"
 
@@ -132,6 +133,15 @@ func (ix *Index) SetCommentEmbeddings(enabled bool) {
 // CommentEmbeddingsEnabled reports the daemon's startup policy for comments.
 func (ix *Index) CommentEmbeddingsEnabled() bool {
 	return ix.commentsEnabled.Load()
+}
+
+// Retire releases idle SQLite connections while admitted searches finish.
+// Stop the pool's opener goroutine once the last reader drops the index.
+func (ix *Index) Retire() {
+	if ix.pg == nil {
+		ix.db.SetMaxIdleConns(0)
+		runtime.AddCleanup(ix, func(db *sql.DB) { _ = db.Close() }, ix.db)
+	}
 }
 
 // Close releases the sidecar handle. A Postgres-backed index runs on the

@@ -175,8 +175,15 @@ func TestLocalEmbeddingsSetupStartsSearch(t *testing.T) {
 			newTelemetryReporter = func(telemetry.Options) telemetry.Client { return &clitest.FakeTelemetryReporter{} }
 			t.Cleanup(func() { newTelemetryReporter = oldTelemetry })
 			var first, second, calls atomic.Int32
+			started, resume := make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(resume) })
+			defer release()
 			provider := testenv.NewEmbeddingServer(t, func(input string) []float32 {
 				calls.Add(1)
+				if strings.Contains(input, "pedaling") {
+					close(started)
+					<-resume
+				}
 				if strings.Contains(input, "bicycle") {
 					first.Add(1)
 				}
@@ -290,7 +297,26 @@ func TestLocalEmbeddingsSetupStartsSearch(t *testing.T) {
 				return
 			}
 			search("hybrid", 1)
+			result := make(chan error, 1)
+			go func() {
+				mode := generated.Semantic
+				response, err := kata.SearchIssuesWithResponse(t.Context(), &generated.SearchIssuesRequestOptions{
+					PathParams: &generated.SearchIssuesPath{ProjectID: project.Project.ID},
+					Query:      &generated.SearchIssuesQuery{Q: "pedaling", Mode: &mode},
+				})
+				if err == nil && (response.JSON200 == nil || len(response.JSON200.Results) != 1) {
+					err = fmt.Errorf("semantic search: %s", response.Body)
+				}
+				result <- err
+			}()
+			select {
+			case <-started:
+			case err := <-result:
+				t.Fatalf("search ended before reaching the provider: %v", err)
+			}
 			request("DELETE", "/api/v1/embeddings/local", "", 202, &status)
+			release()
+			require.NoError(t, <-result)
 			before := calls.Load()
 			search("lexical", 0)
 			require.Nil(t, status.Job)
@@ -782,6 +808,33 @@ func TestLocalEmbeddingsSavedChangesNeedFileSetup(t *testing.T) {
 			require.Empty(t, index, "let file setup reconcile the saved provider")
 		})
 	}
+}
+
+func TestLocalEmbeddingsTurnOnSharedDownload(t *testing.T) {
+	clitest.ClearLocalEmbeddingsEnv(t)
+	home := clitest.SetupKataEnv(t)
+	var work func(context.Context)
+	setup := &localEmbeddingsSetup{activate: acceptSearch, start: func(f func(context.Context)) bool { work = f; return true }}
+	require.NoError(t, embedlocal.RecordChoice())
+	var notice string
+	run := localEmbeddingsRun{dsn: "kata.db", notice: func(message string) error { notice = message; return nil }}
+	_, err := run.runningSearchIndex(t.Context(), 35_000_000)
+	require.NoError(t, err)
+	assert.Contains(t, notice, "Download about 35 MB")
+
+	oldInstall := localEmbeddingsInstall
+	t.Cleanup(func() { localEmbeddingsInstall = oldInstall })
+	localEmbeddingsInstall = func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		opts.Progress(10, 35)
+		return embedlocal.Installation{}, syscall.ENOSPC
+	}
+	require.NoError(t, setup.TurnOn(t.Context()))
+	work(t.Context())
+	require.NotNil(t, setup.job)
+	require.Equal(t, "failed", setup.job.State)
+	require.EqualValues(t, 10, setup.job.Downloaded)
+	require.Contains(t, setup.job.Error, "Not enough disk space")
+	require.NoFileExists(t, filepath.Join(home, "config.toml"))
 }
 
 func TestLocalEmbeddingsTurnOnFollowsSharedServer(t *testing.T) {

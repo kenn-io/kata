@@ -56,9 +56,8 @@ status.
 
 To return to word matching, open **Settings › Search by meaning** and choose
 **Turn off**. The next search matches words only, indexing stops, and everyone
-stays connected. A search already running when you turn it off can return word
-matches marked degraded, or an error if it's semantic-only. On a direct
-federation spoke, **Turn off** stops hub-forwarded search by meaning too.
+stays connected. On a direct federation spoke, **Turn off** stops hub-forwarded
+search by meaning too.
 
 **Turn off** writes `off = true` under `[search.embeddings]`, so search by
 meaning stays off after a restart. Kata keeps your provider settings, the

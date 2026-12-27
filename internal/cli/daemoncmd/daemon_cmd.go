@@ -1861,7 +1861,7 @@ func runDaemonProcess(
 		stop := func() {
 			cancel()
 			if idx != nil {
-				_ = idx.Close()
+				idx.Retire()
 			}
 		}
 		old := current.Swap(&daemonSearch{settings: ec, stop: stop, Embedder: emb, VectorIndex: idx, ReconcilerHealth: health, EmbeddingWake: wake, EmbeddingsOff: ec.Off})

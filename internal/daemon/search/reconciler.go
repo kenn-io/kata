@@ -461,6 +461,9 @@ func (r *Reconciler) markSuccess() {
 }
 
 func (r *Reconciler) markError(err error) {
+	if errors.Is(err, context.Canceled) {
+		return
+	}
 	cause := failureCause(err)
 	if cause == unknownFailureCause {
 		slog.Error("search indexing failed", "err", err)

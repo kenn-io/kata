@@ -2178,7 +2178,7 @@ describe('AppShell', () => {
         },
       ],
       activeDaemonID: 'local',
-      expected: 'Restart the server to finish.',
+      expected: /Downloads 290 MB once, shared/,
     },
     {
       name: 'a reserved origin without a routable address',
@@ -2186,7 +2186,7 @@ describe('AppShell', () => {
       origin: 'https://app.invalid',
       daemons: [],
       activeDaemonID: undefined,
-      expected: 'Restart the server to finish.',
+      expected: /Downloads 290 MB once, shared/,
     },
     {
       name: 'no selected daemon',
@@ -2194,7 +2194,7 @@ describe('AppShell', () => {
       origin: 'http://127.0.0.1:7777',
       daemons: [],
       activeDaemonID: undefined,
-      expected: 'Restart the server to finish.',
+      expected: /Downloads 290 MB once, shared/,
     },
     {
       name: 'a direct remote server',
@@ -2202,10 +2202,10 @@ describe('AppShell', () => {
       origin: 'https://daemon.example',
       daemons: [],
       activeDaemonID: undefined,
-      expected: 'Restart the server on daemon.example to finish.',
+      expected: 'Downloads 290 MB once to daemon.example',
     },
   ])(
-    'formats restart guidance for $name',
+    'formats download guidance for $name',
     async ({ location, origin, daemons, activeDaemonID, expected }) => {
       vi.stubGlobal('location', new URL(location))
       const current = snapshot()
@@ -2217,8 +2217,6 @@ describe('AppShell', () => {
           ollama_available: false,
           rebuild: false,
           can_change: false,
-          can_restart: false,
-          job: { state: 'restart', downloaded: 290_000_000, total: 290_000_000 },
         }),
       )
       render(AppShell, {
