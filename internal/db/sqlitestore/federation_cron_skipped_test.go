@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 )
 
 func cronPullStatusRun(t testing.TB, p db.Project, workflow db.RemoteEvent, uid, status string, revision int64, clock int64) db.RemoteEvent {
@@ -42,7 +43,7 @@ func TestCronPullRefusesSkippedStatusChange(t *testing.T) {
 			_, err := d.InsertRemoteEvents(ctx, p.ID, []db.RemoteEvent{workflow, original})
 			require.NoError(t, err)
 			require.NoError(t, d.MaterializeFederatedProject(ctx, p.ID))
-			before, err := (db.CronSQL{Query: d}).Run(ctx, p.ID, runUID)
+			before, err := (crondb.CronSQL{Query: d}).Run(ctx, p.ID, runUID)
 			require.NoError(t, err)
 			require.Equal(t, tc.first, before.Status)
 
@@ -50,7 +51,7 @@ func TestCronPullRefusesSkippedStatusChange(t *testing.T) {
 			_, err = d.InsertRemoteEvents(ctx, p.ID, []db.RemoteEvent{changed})
 			require.ErrorIs(t, err, db.ErrFederationIngestValidation)
 			require.ErrorContains(t, err, "skipped run status changed")
-			after, err := (db.CronSQL{Query: d}).Run(ctx, p.ID, runUID)
+			after, err := (crondb.CronSQL{Query: d}).Run(ctx, p.ID, runUID)
 			require.NoError(t, err)
 			require.Equal(t, before, after)
 		})
@@ -74,18 +75,18 @@ func TestCronMaterializeRefusesSkippedStatusChange(t *testing.T) {
 			_, err := d.InsertRemoteEvents(ctx, p.ID, []db.RemoteEvent{workflow, original})
 			require.NoError(t, err)
 			require.NoError(t, d.MaterializeFederatedProject(ctx, p.ID))
-			before, err := (db.CronSQL{Query: d}).Run(ctx, p.ID, runUID)
+			before, err := (crondb.CronSQL{Query: d}).Run(ctx, p.ID, runUID)
 			require.NoError(t, err)
 
 			changed := cronPullStatusRun(t, p, workflow, runUID, tc.later, 2, 9_000_001_000_002)
 			fold := db.FoldEvents([]db.FoldEvent{{UID: changed.EventUID, ProjectUID: p.UID, OriginInstanceUID: changed.OriginInstanceUID, Type: changed.Type, HLCPhysicalMS: changed.HLCPhysicalMS, HLCCounter: changed.HLCCounter, Payload: changed.Payload}})
 			tx, err := d.BeginTx(ctx, nil)
 			require.NoError(t, err)
-			err = db.MaterializeCronDefinitions(ctx, tx, p.ID, p.UID, fold, db.NewCronReplayValidator(tx, false))
+			err = crondb.MaterializeCronDefinitions(ctx, tx, p.ID, p.UID, fold, crondb.NewCronReplayValidator(tx, false))
 			require.ErrorIs(t, err, db.ErrFederationIngestValidation)
 			require.ErrorContains(t, err, "skipped run status changed")
 			require.NoError(t, tx.Rollback())
-			after, err := (db.CronSQL{Query: d}).Run(ctx, p.ID, runUID)
+			after, err := (crondb.CronSQL{Query: d}).Run(ctx, p.ID, runUID)
 			require.NoError(t, err)
 			require.Equal(t, before, after)
 		})

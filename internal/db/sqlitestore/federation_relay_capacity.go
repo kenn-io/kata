@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 )
@@ -146,7 +147,7 @@ func (d *Store) relayCheckpointSizeTx(ctx context.Context, tx *sql.Tx, project d
 	if err != nil {
 		return db.RelayCheckpointSize{}, err
 	}
-	cron, err := db.CronDefinitionSnapshots(ctx, tx, project)
+	cron, err := crondb.CronDefinitionSnapshots(ctx, tx, project)
 	if err != nil {
 		return db.RelayCheckpointSize{}, err
 	}

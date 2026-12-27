@@ -114,10 +114,9 @@ func inputHelpRows(input inputState, daemon daemonSearchHint) [][]helplayout.Hel
 	}
 	kind := input.kind
 	switch {
+	case input.saving:
+		return nil
 	case kind.isPanelPrompt():
-		if input.saving {
-			return nil
-		}
 		return [][]helplayout.HelpItem{{
 			{Key: "enter", Description: "commit"},
 			{Key: "esc", Description: "cancel"},
@@ -129,9 +128,6 @@ func inputHelpRows(input inputState, daemon daemonSearchHint) [][]helplayout.Hel
 			{Key: "ctrl+r", Description: "reset"},
 		}}
 	case kind == inputDeleteForm:
-		if input.saving {
-			return nil
-		}
 		return [][]helplayout.HelpItem{{
 			{Key: "enter", Description: "delete"},
 			{Key: "esc", Description: "cancel"},

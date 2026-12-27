@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -58,7 +59,7 @@ func checkArgvCompatStoredReads(t *testing.T, store db.Storage, backend dbtest.B
 			}
 			tx, err := q.BeginTx(ctx, nil)
 			require.NoError(t, err)
-			snapshot, snapshotErr := db.CronDefinitionSnapshots(ctx, tx, project)
+			snapshot, snapshotErr := crondb.CronDefinitionSnapshots(ctx, tx, project)
 			require.NoError(t, tx.Rollback())
 			require.Error(t, snapshotErr)
 			require.Empty(t, snapshot)
@@ -85,7 +86,7 @@ func checkArgvCompatStoredReads(t *testing.T, store db.Storage, backend dbtest.B
 	projection := db.FoldEvents([]db.FoldEvent{{UID: olderUID, ProjectUID: project.UID, OriginInstanceUID: originUID, Type: "cron.workflow.created", HLCPhysicalMS: 1, Payload: payload}})
 	tx, err := q.BeginTx(ctx, nil)
 	require.NoError(t, err)
-	require.NoError(t, db.MaterializeCronDefinitions(ctx, tx, project.ID, project.UID, projection, db.NewCronReplayValidator(tx, backend.Name == "postgres")))
+	require.NoError(t, crondb.MaterializeCronDefinitions(ctx, tx, project.ID, project.UID, projection, crondb.NewCronReplayValidator(tx, backend.Name == "postgres")))
 	require.NoError(t, tx.Commit())
 	_, err = store.CronWorkflow(ctx, project.ID, workflow.UID)
 	require.Error(t, err, "replay of older history must not replace a held projection")
@@ -123,9 +124,9 @@ func checkArgvCompatStoredReads(t *testing.T, store db.Storage, backend dbtest.B
 		require.NoError(t, err)
 		tx, err := q.BeginTx(ctx, nil)
 		require.NoError(t, err)
-		_, err = db.CronDefinitionSnapshots(ctx, tx, project)
+		_, err = crondb.CronDefinitionSnapshots(ctx, tx, project)
 		require.Error(t, err, "snapshot must refuse retained %s", document)
-		_, err = db.PrepareCronAdoption(ctx, tx, project, project.UID, false)
+		_, err = crondb.PrepareCronAdoption(ctx, tx, project, project.UID, false)
 		require.Error(t, err, "adoption must refuse retained %s", document)
 		require.NoError(t, tx.Rollback())
 		var retained string
@@ -151,7 +152,7 @@ func checkArgvCompatRetainedMaterialization(t *testing.T, store db.Storage, back
 	})
 	tx, err := q.BeginTx(ctx, nil)
 	require.NoError(t, err)
-	require.NoError(t, db.MaterializeCronDefinitions(ctx, tx, project.ID, project.UID, validFold, db.NewCronReplayValidator(tx, backend.Name == "postgres")))
+	require.NoError(t, crondb.MaterializeCronDefinitions(ctx, tx, project.ID, project.UID, validFold, crondb.NewCronReplayValidator(tx, backend.Name == "postgres")))
 	require.NoError(t, tx.Commit())
 
 	// Undecodable future workflow fields still block materialization for that project only.
@@ -159,11 +160,11 @@ func checkArgvCompatRetainedMaterialization(t *testing.T, store db.Storage, back
 	fold := db.FoldEvents([]db.FoldEvent{{UID: event.EventUID, ProjectUID: project.UID, OriginInstanceUID: origin, Type: event.Type, HLCPhysicalMS: event.HLCPhysicalMS, Payload: event.Payload}})
 	tx, err = q.BeginTx(ctx, nil)
 	require.NoError(t, err)
-	require.Error(t, db.MaterializeCronDefinitions(ctx, tx, project.ID, project.UID, fold, db.NewCronReplayValidator(tx, backend.Name == "postgres")))
+	require.Error(t, crondb.MaterializeCronDefinitions(ctx, tx, project.ID, project.UID, fold, crondb.NewCronReplayValidator(tx, backend.Name == "postgres")))
 	require.NoError(t, tx.Rollback())
 	tx, err = q.BeginTx(ctx, nil)
 	require.NoError(t, err)
-	require.NoError(t, db.MaterializeCronDefinitions(ctx, tx, other.ID, other.UID, fold, db.NewCronReplayValidator(tx, backend.Name == "postgres")), "another project's history does not block this project")
+	require.NoError(t, crondb.MaterializeCronDefinitions(ctx, tx, other.ID, other.UID, fold, crondb.NewCronReplayValidator(tx, backend.Name == "postgres")), "another project's history does not block this project")
 	require.NoError(t, tx.Rollback())
 	// A future field on an update or deletion cannot make the earlier
 	// runnable definition eligible for materialization.
@@ -180,7 +181,7 @@ func checkArgvCompatRetainedMaterialization(t *testing.T, store db.Storage, back
 		fold := db.FoldEvents([]db.FoldEvent{{UID: bad.EventUID, ProjectUID: project.UID, OriginInstanceUID: origin, Type: kind, HLCPhysicalMS: bad.HLCPhysicalMS, Payload: bad.Payload}})
 		tx, err = q.BeginTx(ctx, nil)
 		require.NoError(t, err)
-		require.ErrorIs(t, db.MaterializeCronDefinitions(ctx, tx, project.ID, project.UID, fold, db.NewCronReplayValidator(tx, backend.Name == "postgres")), db.ErrFederationIngestValidation)
+		require.ErrorIs(t, crondb.MaterializeCronDefinitions(ctx, tx, project.ID, project.UID, fold, crondb.NewCronReplayValidator(tx, backend.Name == "postgres")), db.ErrFederationIngestValidation)
 		require.NoError(t, tx.Rollback())
 	}
 	for _, document := range []string{`null`, `{"steps":[]}`, `{"version":1,"steps":[{"kind":"command","future":true}]}`} {
@@ -188,7 +189,7 @@ func checkArgvCompatRetainedMaterialization(t *testing.T, store db.Storage, back
 		projection := db.FoldEvents([]db.FoldEvent{{UID: bad.EventUID, ProjectUID: project.UID, OriginInstanceUID: origin, Type: bad.Type, HLCPhysicalMS: bad.HLCPhysicalMS, Payload: bad.Payload}})
 		tx, err = q.BeginTx(ctx, nil)
 		require.NoError(t, err)
-		err = db.MaterializeCronDefinitions(ctx, tx, project.ID, project.UID, projection, db.NewCronReplayValidator(tx, backend.Name == "postgres"))
+		err = crondb.MaterializeCronDefinitions(ctx, tx, project.ID, project.UID, projection, crondb.NewCronReplayValidator(tx, backend.Name == "postgres"))
 		require.ErrorIs(t, err, db.ErrFederationIngestValidation, "unrepresentable historical document %s must fence replay before SQL", document)
 		require.NoError(t, tx.Rollback())
 	}

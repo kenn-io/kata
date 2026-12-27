@@ -565,6 +565,45 @@ func TestForm_CtrlO_SetsSavingGate(t *testing.T) {
 	}
 }
 
+func TestForm_IgnoresEditsWhileSaving(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		open func(Model) Model
+	}{
+		{"comment", Model.openCommentForm},
+		{"description", Model.openBodyEditForm},
+		{"new issue", func(m Model) Model {
+			m.input = focusNewIssueField(newNewIssueForm(), fieldBody)
+			m.input.field(fieldTitle).setValue("Issue title")
+			return m
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := tc.open(formFixture())
+			m.input.activeField().setValue("draft")
+			m, cmd := stepModel(m, ctrlKey('o'))
+			if cmd == nil || !m.input.saving {
+				t.Fatal("expected save to start")
+			}
+			if rows := inputHelpRows(m.input, daemonSearchHint{}); len(rows) != 0 {
+				t.Errorf("unexpected hints while saving: %v", rows)
+			}
+			if _, cmd := stepModel(m, ctrlKey('e')); cmd != nil {
+				t.Error("ctrl+e requested editor while saving")
+			}
+			for _, msg := range []tea.Msg{
+				runeKey('x'),
+				tea.PasteMsg{Content: "more text"},
+			} {
+				m, _ = stepModel(m, msg)
+				if got := m.input.activeField().value(); got != "draft" {
+					t.Errorf("after %T while saving, got %q, want unchanged draft", msg, got)
+				}
+			}
+		})
+	}
+}
+
 func TestCommentForm_EscEmptyClosesImmediately(t *testing.T) {
 	m := formFixture().openCommentForm()
 	out, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
@@ -933,8 +972,9 @@ func TestForm_LongTextIsNeverSavedShortened(t *testing.T) {
 		t.Helper()
 		api := &undoTestAPI{}
 		m.api = api
-		_, cmd := m.Update(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
+		m, cmd := updateModel(m, tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
 		require.NotNil(t, cmd)
+		require.NotContains(t, renderFormStatus(m.input), longTextMessage)
 		cmd()
 		return api.writes
 	}

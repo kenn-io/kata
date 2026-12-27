@@ -715,19 +715,21 @@ func TestDoctorHookNamesPATHMismatch(t *testing.T) {
 func TestDoctorAgentsViewState(t *testing.T) {
 	for _, tc := range []struct {
 		state       string
+		version     *int64
 		status      diagnostics.Status
 		fixContains []string
 	}{
-		{"off", diagnostics.StatusInfo, nil},
-		{"ok", diagnostics.StatusOK, nil},
-		{"unauthorized", diagnostics.StatusWarn, []string{"token"}},
-		{"unreachable", diagnostics.StatusWarn, []string{"url", "connect"}},
-		{"not_agentsview", diagnostics.StatusWarn, []string{"agentsview", "base", "0.47.0", "0.48.0"}},
+		{"off", nil, diagnostics.StatusInfo, nil},
+		{"ok", nil, diagnostics.StatusOK, nil},
+		{"unauthorized", nil, diagnostics.StatusWarn, []string{"token"}},
+		{"unreachable", nil, diagnostics.StatusWarn, []string{"url", "connect"}},
+		{"not_agentsview", nil, diagnostics.StatusWarn, []string{"agentsview", "base", "0.47.0", "or newer"}},
+		{"unsupported_version", new(int64(12)), diagnostics.StatusWarn, []string{"update agentsview", "0.47.0 or newer"}},
 	} {
 		t.Run(tc.state, func(t *testing.T) {
-			got := doctorAgentsView(tc.state)
+			got := doctorAgentsView(tc.state, tc.version)
 			require.Equal(t, tc.status, got.Status)
-			require.Contains(t, got.Details, "Raw session IDs require AgentsView v0.47.0 or v0.48.0.")
+			require.Contains(t, got.Details, "Raw session IDs require AgentsView v0.47.0 or newer.")
 			if tc.fixContains == nil {
 				require.Empty(t, got.Fix)
 			} else {
@@ -746,6 +748,7 @@ func TestDoctorAgentsViewSelectedDaemonResponse(t *testing.T) {
 		status              int
 	}{
 		{"enabled", `{"hooks":{"available":true,"hooks":[]},"agentsview":{"state":"ok"}}`, "AgentsView usage: ok", 0},
+		{"older API", `{"hooks":{"available":true,"hooks":[]},"agentsview":{"state":"unsupported_version","api_version":12}}`, "AgentsView API 12 is not supported (supported: 15 or newer)", 0},
 		{"old daemon", `{"hooks":{"available":true,"hooks":[]}}`, "AgentsView usage: unavailable from selected daemon", 0},
 		{"unavailable", "", "AgentsView usage: unavailable from selected daemon", http.StatusServiceUnavailable},
 	} {

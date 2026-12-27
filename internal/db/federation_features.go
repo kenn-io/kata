@@ -89,7 +89,7 @@ func PayloadRequiredFeatures(kind, payload string) (string, error) {
 		return MergeEventFeatures(AdoptionClosesEventFeature, features), err
 	}
 	argv, argvErr := payloadHasArgvWorkflow(kind, payload)
-	native, nativeErr := payloadHasNativeRecurringState(kind, payload)
+	native, nativeErr := PayloadHasNativeRecurringState(kind, payload)
 	zone, zoneErr := payloadZonedDateFeature(kind, payload)
 	origin, originErr := payloadDocbankOriginFeature(kind, payload)
 	skipped, skippedErr := payloadCronRunSkippedFeature(kind, payload)
@@ -235,9 +235,9 @@ func payloadZonedDateFeature(kind, payload string) (string, error) {
 	return "", nil
 }
 
-// payloadHasNativeRecurringState identifies hub-owned state independently of
+// PayloadHasNativeRecurringState identifies hub-owned state independently of
 // the wire capability shared with portable cron.
-func payloadHasNativeRecurringState(kind, payload string) (bool, error) {
+func PayloadHasNativeRecurringState(kind, payload string) (bool, error) {
 	issueState := kind == "projection.issue" || strings.HasPrefix(kind, "issue.")
 	jobDefinition := kind == "projection.job" || strings.HasPrefix(kind, "cron.job.")
 	// Delivery state lives only in issue metadata and native job definitions;
@@ -270,7 +270,7 @@ func nativeIssueMetadata(body map[string]jsontext.Value) (bool, error) {
 				return false, err
 			}
 			for key := range keys {
-				if recurringMetadataKey(key) {
+				if RecurringMetadataKey(key) {
 					return true, nil
 				}
 			}
@@ -423,9 +423,9 @@ func ProjectRequiredEventFeatures(ctx context.Context, q interface {
 
 const nativeCronJobsQuery = `SELECT 'projection.job',j.definition_json FROM cron_jobs j JOIN projects p ON p.id=j.project_id WHERE p.uid=$1 AND ((j.definition_json LIKE '%"notify"%' AND j.definition_json LIKE '%"per-run"%') OR j.definition_json LIKE '%\u%' ESCAPE '!')`
 
-// projectHasNativeStateForAdoption also checks current issue metadata, because
+// ProjectHasNativeStateForAdoption also checks current issue metadata, because
 // adoption replaces local event history before establishing the spoke.
-func projectHasNativeStateForAdoption(ctx context.Context, q interface {
+func ProjectHasNativeStateForAdoption(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }, projectUID string) (bool, error) {
 	native, err := nativeProjectionRequired(ctx, q, nativeCronJobsQuery, projectUID)
@@ -457,7 +457,7 @@ func nativeProjectionRequired(ctx context.Context, q interface {
 		} else {
 			payload = `{"metadata":` + payload + `}`
 		}
-		native, err := payloadHasNativeRecurringState(kind, payload)
+		native, err := PayloadHasNativeRecurringState(kind, payload)
 		if err != nil {
 			return false, err
 		}
@@ -745,7 +745,7 @@ func RefusedCurrentRunSessionEvents(
 		if event.Type != "cron.run.observed" && event.Type != "cron.run.snapshot" {
 			continue
 		}
-		parsed, err := parseCronRunObservation(FoldEvent{
+		parsed, err := ParseCronRunObservation(FoldEvent{
 			UID:               event.EventUID,
 			ProjectUID:        event.ProjectUID,
 			OriginInstanceUID: event.OriginInstanceUID,
@@ -768,7 +768,7 @@ func RefusedCurrentRunSessionEvents(
 	for runUID := range uidSet {
 		var summary string
 		var updatedAt time.Time
-		err := tx.QueryRowContext(ctx, `SELECT summary_json, updated_at FROM cron_runs WHERE project_id=$1 AND uid=$2`, projectID, runUID).Scan(&summary, cronTime{&updatedAt})
+		err := tx.QueryRowContext(ctx, `SELECT summary_json, updated_at FROM cron_runs WHERE project_id=$1 AND uid=$2`, projectID, runUID).Scan(&summary, CronTime{&updatedAt})
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -814,7 +814,7 @@ func RefusedCurrentRunSessionEvents(
 				return fmt.Errorf("%w: %v", ErrFederationIngestValidation, err)
 			}
 			stored.ProjectUID = body.ProjectUID
-			parsed, err := parseCronRunObservation(stored)
+			parsed, err := ParseCronRunObservation(stored)
 			if err != nil {
 				return fmt.Errorf("%w: %v", ErrFederationIngestValidation, err)
 			}

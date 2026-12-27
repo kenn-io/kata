@@ -325,12 +325,12 @@ func (p *FoldProjection) applyIssueRestated(e FoldEvent) {
 func replaceOrdinaryMetadata(current, replacement jsontext.Value) jsontext.Value {
 	out := map[string]jsontext.Value{}
 	for key, value := range parseRawObject(replacement) {
-		if !recurringMetadataKey(key) {
+		if !RecurringMetadataKey(key) {
 			out[key] = canonicalJSON(value)
 		}
 	}
 	for key, value := range parseRawObject(current) {
-		if recurringMetadataKey(key) {
+		if RecurringMetadataKey(key) {
 			out[key] = value
 		}
 	}
@@ -960,7 +960,7 @@ func checklistItems(raw jsontext.Value) ([]string, map[string]jsontext.Value, bo
 }
 
 func mergeChecklist(current, from, to jsontext.Value) jsontext.Value {
-	if jsonRawEqual(current, from) || (len(current) == 0 && string(from) == "null") {
+	if JSONRawEqual(current, from) || (len(current) == 0 && string(from) == "null") {
 		return to
 	}
 	order, live, ok := checklistItems(current)
@@ -1062,7 +1062,7 @@ func mergeMetadataObject(
 	for key, fromVal := range from {
 		seen[key] = struct{}{}
 		toVal, ok := to[key]
-		if ok && jsonRawEqual(fromVal, toVal) {
+		if ok && JSONRawEqual(fromVal, toVal) {
 			continue
 		}
 		if !ok {
@@ -1119,7 +1119,9 @@ func mustMarshalRawObject(obj map[string]jsontext.Value) jsontext.Value {
 	return out
 }
 
-func jsonRawEqual(a, b jsontext.Value) bool {
+// JSONRawEqual compares two values in canonical form. Numbers keep their exact
+// text.
+func JSONRawEqual(a, b jsontext.Value) bool {
 	ca, errA := canonicalJSONPreserveNumbers(a)
 	cb, errB := canonicalJSONPreserveNumbers(b)
 	if errA != nil || errB != nil {

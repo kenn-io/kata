@@ -45,8 +45,8 @@ import (
 //  4. editing the issue onto an unrelated topic makes it findable under a new
 //     paraphrase and no longer findable under the old one, proving the edit
 //     was actually re-embedded rather than served from a stale vector;
-//  5. kill the embedder → an auto search returns results with mode=lexical and
-//     degraded=true, and an explicit --hybrid request is rejected 503.
+//  5. kill the embedder → auto and hybrid return labeled keyword matches,
+//     and semantic returns 503.
 //
 // The deterministic embedder maps inputs to fixed unit vectors by topic, so a
 // paraphrase lands on the same axis as its source (cosine 1.0, clearing the
@@ -144,21 +144,19 @@ func TestE2E_SemanticSearch_HybridAndDegraded(t *testing.T) {
 	require.Falsef(t, containsIssue(staleCheck, short),
 		"issue must no longer match its old topic after being re-embedded onto a new one: %+v", staleCheck)
 
-	// 5. Kill the embedder. An auto/hybrid request can no longer embed the
-	// query, so the vector leg fails. auto degrades to labeled lexical; an
-	// explicit hybrid request is an honest 503 rather than a silent downgrade.
+	// 5. Only semantic search requires the embedder to answer.
 	embedder.Close()
 
-	degraded := searchHybrid(t, client, baseURL, pidStr, editedParaphrase, "")
-	require.Equal(t, "lexical", degraded.Mode,
-		"auto must fall back to lexical when the embedder is down: %+v", degraded)
-	require.True(t, degraded.Degraded,
-		"the fallback must be labeled degraded, not silent: %+v", degraded)
-	require.NotEmpty(t, degraded.DegradedReason, "degraded responses must carry a reason")
+	for _, mode := range []string{"", "hybrid"} {
+		degraded := searchHybrid(t, client, baseURL, pidStr, "CSV", mode)
+		require.Equal(t, "lexical", degraded.Mode)
+		require.True(t, degraded.Degraded)
+		require.NotEmpty(t, degraded.DegradedReason)
+		require.True(t, containsIssue(degraded, short))
+	}
 
-	status, body := searchStatus(t, client, baseURL, pidStr, editedParaphrase, "hybrid")
-	require.Equalf(t, http.StatusServiceUnavailable, status,
-		"explicit hybrid with a dead embedder must be 503, not a downgrade: %s", body)
+	status, body := searchStatus(t, client, baseURL, pidStr, "CSV", "semantic")
+	require.Equal(t, http.StatusServiceUnavailable, status, string(body))
 
 	// 6. Label filters end to end through the real `kata` binary. Two issues
 	// share a token that appears nowhere else in this test ("zorblatt"), so
@@ -393,7 +391,7 @@ func searchHybrid(t *testing.T, client *http.Client, baseURL, pidStr, query, mod
 }
 
 // searchStatus issues GET /search and returns the status code + raw body so
-// callers can assert non-200 paths (the explicit-hybrid 503).
+// callers can assert non-200 paths.
 func searchStatus(t *testing.T, client *http.Client, baseURL, pidStr, query, mode string) (int, []byte) {
 	t.Helper()
 	q := url.Values{"q": {query}}

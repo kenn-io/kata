@@ -113,6 +113,8 @@ prompt context:
   Ed25519 request signing for federation enrollments
 - [Cron for teams](https://katatracker.com/docs/operations/cron-teams.md):
   operate shared cron across a company hub, personal hubs, and adapter runtimes
+- [Give sandbox workers access](https://katatracker.com/docs/operations/sandbox-workers.md):
+  choose, issue, check, replace, and revoke access for temporary workers
 - [Agent orchestration](https://katatracker.com/docs/operations/agent-orchestration.md):
   fan-out/join, attention hooks, and supervision dashboards
 - [MCP Events webhooks](https://katatracker.com/docs/operations/mcp-events.md):

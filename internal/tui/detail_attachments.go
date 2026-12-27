@@ -4,12 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"go.kenn.io/kata/internal/metadata"
@@ -144,10 +148,55 @@ func formatAttachmentSize(n int64) string {
 	return fmt.Sprintf("%.1f %s", value, suffix)
 }
 
-// expandPromptPath turns the text typed into a path prompt into a filesystem
-// path: a leading ~/ (or ~\ on Windows) is the home directory, and a relative
-// path stays relative to the TUI's working directory.
+// Windows can report an invalid name for a quoted path instead of a missing file.
+func keepLiteralUploadPath(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil || errors.Is(err, fs.ErrPermission) || (filepath.Separator != '\\' && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENAMETOOLONG))
+}
+
+// On Unix, an odd run of backslashes protects the first trailing space.
+func trimUploadPath(raw string) string {
+	raw = strings.TrimLeftFunc(raw, unicode.IsSpace)
+	path := strings.TrimRightFunc(raw, unicode.IsSpace)
+	if filepath.Separator != '\\' && len(path) < len(raw) && (len(path)-len(strings.TrimRight(path, `\`)))%2 != 0 {
+		_, size := utf8.DecodeRuneInString(raw[len(path):])
+		return raw[:len(path)+size]
+	}
+	return path
+}
+
+// An existing file wins over terminal quoting and escaping.
 func expandPromptPath(raw string) (string, error) {
+	trimmed := trimUploadPath(raw)
+	switch path, err := expandHome(trimmed); {
+	case err != nil || keepLiteralUploadPath(path):
+		return path, err
+	case path != trimmed:
+		return expandHome(decodeUploadPath(trimmed))
+	}
+	return decodeUploadPath(trimmed), nil
+}
+
+func decodeUploadPath(path string) string {
+	switch quoted := len(path) >= 2 && path[0] == path[len(path)-1] && strings.IndexByte(`'"`, path[0]) >= 0; {
+	case quoted && path[0] == '\'' && !strings.Contains(strings.ReplaceAll(path[1:len(path)-1], `'\''`, ""), "'"):
+		return strings.ReplaceAll(path[1:len(path)-1], `'\''`, "'")
+	case quoted && path[0] == '"' && !strings.Contains(path[1:len(path)-1], `"`):
+		return path[1 : len(path)-1]
+	case filepath.Separator != '\\' && !quoted:
+		var b strings.Builder
+		for i := 0; i < len(path); i++ {
+			if path[i] == '\\' && i+1 < len(path) {
+				i++
+			}
+			b.WriteByte(path[i])
+		}
+		path = b.String()
+	}
+	return path
+}
+
+func expandHome(raw string) (string, error) {
 	if raw != "~" && !strings.HasPrefix(raw, "~/") && !strings.HasPrefix(raw, "~"+string(filepath.Separator)) {
 		return raw, nil
 	}
@@ -175,13 +224,13 @@ func (dm detailModel) dispatchAttachmentPrompt(
 		return mutationDoneMsg{origin: "detail", gen: gen, kind: kind, resp: resp, err: err}
 	}
 	transfer, ok := api.(attachmentAPI)
-	path, pathErr := expandPromptPath(buf)
 	switch kind {
 	case inputAttachmentUploadPrompt:
 		return func() tea.Msg {
 			if !ok {
 				return done("attachment.add", nil, errors.New("connected client cannot upload attachments"))
 			}
+			path, pathErr := expandPromptPath(buf)
 			if pathErr != nil {
 				return done("attachment.add", nil, pathErr)
 			}
@@ -189,6 +238,7 @@ func (dm detailModel) dispatchAttachmentPrompt(
 			return done("attachment.add", resp, err)
 		}
 	case inputAttachmentSavePrompt:
+		path, pathErr := expandHome(buf)
 		var entry metadata.Attachment
 		var found bool
 		if dm.issue != nil {

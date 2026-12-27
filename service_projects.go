@@ -266,7 +266,9 @@ func (s *Service) PurgeArchivedProject(
 		return ProjectPurgeResult{}, fmt.Errorf("kata: purge project: %w", err)
 	}
 	if log.PurgeResetAfterEventID != nil {
-		s.publish.Reset(existing.ID, *log.PurgeResetAfterEventID)
+		for _, projectID := range log.ResetProjectIDs {
+			s.publish.Reset(projectID, *log.PurgeResetAfterEventID)
+		}
 	}
 	return ProjectPurgeResult{
 		Project: publicProject(existing), PurgeLogUID: log.UID,

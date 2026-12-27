@@ -2367,6 +2367,12 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 			fmt.Sprintf("unresolved violations: %d", status.UnresolvedViolationCount),
 			fmt.Sprintf("recent violations: %d", status.RecentViolationCount),
 		}
+		if status.HubURL != "" {
+			lines = append(lines, "hub: "+textsafe.Line(status.HubURL))
+		}
+		if status.HubCatalog != "" {
+			lines = append(lines, "hub catalog: "+textsafe.Line(status.HubCatalog))
+		}
 		if status.ProviderStatus != "" {
 			provider := formatProviderStatus(status.ProviderStatus)
 			if federationprovider.Status(status.ProviderStatus) == federationprovider.StatusReleased && status.Role == "spoke" {
@@ -2620,6 +2626,8 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			cli.AgentOptionalRowField("relay_checkpoint_error", &checkpointError),
 			cli.AgentRowField("unresolved_violations", strconv.FormatInt(status.UnresolvedViolationCount, 10)),
 			cli.AgentRowField("recent_violations", strconv.FormatInt(status.RecentViolationCount, 10)),
+			cli.AgentOptionalRowField("hub_url", &status.HubURL),
+			cli.AgentOptionalRowField("hub_catalog", &status.HubCatalog),
 		); err != nil {
 			return err
 		}

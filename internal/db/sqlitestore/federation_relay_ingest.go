@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/feddb"
 )
 
@@ -106,7 +107,7 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 		// Relay ingress applies the same cron replay identity checks as legacy
 		// ingest: a definition version or run reference must not name an
 		// unrelated event or another project's definition.
-		cronValidator := db.NewCronReplayValidator(tx, false)
+		cronValidator := crondb.NewCronReplayValidator(tx, false)
 		linksAffected := false
 		for _, envelope := range batch.Envelopes {
 			if err := db.ValidateRelayEnvelope(authority, envelope); err != nil {
@@ -191,7 +192,7 @@ func (d *Store) AcceptRelayDeliveries(ctx context.Context, bindingUID string, ba
 				sourceInserted := false
 				if errors.Is(err, db.ErrNotFound) {
 					if grant.ID > 0 {
-						if err := db.RequireFederationCronGrant(ctx, tx, projectID, projectUID, grant.Actor, source); err != nil {
+						if err := crondb.RequireFederationCronGrant(ctx, tx, projectID, projectUID, grant.Actor, source); err != nil {
 							return err
 						}
 					}
@@ -384,7 +385,7 @@ func (d *Store) materializeRelayAcceptedEventsTx(
 	insertedEvents []db.Event,
 	insertedEventUIDs []string,
 	linksAffected bool,
-	cronValidator *db.CronReplayValidator,
+	cronValidator *crondb.CronReplayValidator,
 ) error {
 	var issueScope []string
 	seen := map[string]struct{}{}
