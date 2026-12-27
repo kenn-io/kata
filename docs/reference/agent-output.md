@@ -197,7 +197,18 @@ as opaque and pass the same filters on the next request. See the
 [CLI reference](cli.md) for the CLI flags and
 [HTTP listing](http-api.md#listing-issues) for the scan contract.
 
-Ranked searches report `complete=true` when all matches fit and neither search method hit its candidate limit or fell back to keywords.
+A ranked search reports `complete=true` when every match it found fits in the
+results, neither words nor meaning reached the 200-match limit, and the header
+has no `degraded=`. It covers only what the meaning index already holds: issues
+and comments that are new, recently edited, or skipped by the indexer may be
+missing from meaning matches.
+
+A hybrid or semantic search always reports `complete=false` in two cases:
+
+- With `--include-deleted`, because deleted issues match only by words.
+- In a project synced directly from a hub, while this daemon has changes it
+  hasn't sent. The hub runs the meaning search and can't see them yet.
+
 When a search header says `complete=false`, check for a cursor:
 
 - With `next_cursor=<cursor>`, more matches follow. Repeat the same query and
@@ -264,10 +275,10 @@ can inspect these read-only commands before running the separately confirmed
 `semantic`) to show which strategy actually ran. By default, if an embedding
 endpoint is configured but can't serve a query, the search falls back to lexical
 and adds `degraded=<reason>`. With `--hybrid` or `--semantic`, it returns an error
-instead. `degraded=` also appears without a fallback, when filters leave the
-semantic results incomplete. Result rows carry `matched=` listing the
-contributing FTS column names, and add `semantic` to that list when the vector
-leg matched the row:
+instead. `degraded=` also appears without a fallback, when filters or issues with
+many matching passages leave the semantic results incomplete. Result rows carry
+`matched=` listing the contributing FTS column names, and add `semantic` to that
+list when the vector leg matched the row:
 
 ```text
 OK search count=1 query="login safari" mode=hybrid complete=true

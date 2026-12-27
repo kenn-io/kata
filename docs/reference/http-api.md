@@ -1286,8 +1286,9 @@ provide `total`.
 
 Other searches keep ranked ordering and bounded candidate retrieval with no
 continuation cursor. `complete` is false for truncated or degraded results and
-whenever ranked retrieval cannot confirm exhaustion; do not treat a full
-candidate window as the whole matching set.
+when retrieval reaches its candidate limit. A true value doesn't cover issues
+or comments still missing from the meaning index; see
+[Agent output](agent-output.md#reads) for the exact conditions.
 
 ## Compatibility expectations
 

@@ -374,10 +374,12 @@ exact-priority filter, and `max_priority` excludes issues with no priority.
 A single-project `kata_search` with explicit `mode: "lexical"` supports the
 same `cursor`, `next_cursor`, and `complete` fields in oldest-creation order
 and requires API `0.27.0`. Other search modes and multi-project searches
-return ranked, bounded results without continuation. Check `complete` before
-treating those results as exhaustive; truncation or degraded retrieval sets it
-to `false`. Against daemons older than API `0.27.0`, searches without
-continuation keep the legacy extra-row probe to report truncation.
+return ranked, bounded results without continuation. Truncation or degraded
+retrieval sets `complete` to `false`, but `true` doesn't cover issues or
+comments still missing from the meaning index; see
+[Agent output](agent-output.md#reads). Against daemons older than API `0.27.0`,
+searches without continuation keep the legacy extra-row probe to report
+truncation.
 
 Cursors are opaque and bound to the daemon, project selection, authorization
 scope, sort, and filters; changing any of them rejects the cursor. You can

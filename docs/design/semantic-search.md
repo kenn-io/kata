@@ -486,8 +486,10 @@ batches, skipping hits below the similarity floor. A full comment window
 with no extra chunk to probe needs no deeper search on its own.
 Kata retries at 1,000 chunks per source if the next chunk in either window
 meets the similarity floor and either the result is short or the chunk outranks
-the last retained issue. Only status or
-label filters can trigger the candidate ceiling warning.
+the last retained issue. The candidate ceiling warning appears when that
+retry still leaves relevant chunks unread and too few issues to fill the page.
+Status or label filters can cause this, as can issues with many matching
+chunks. Only filters make an explicit mode return 503.
 
 Both legs start concurrently; the FTS leg never waits on the embedder.
 Per-leg output depth is `max(limit*3, 50)`, capped at 200. The vector leg
