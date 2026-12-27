@@ -331,9 +331,6 @@ func EmbedQuery(ctx context.Context, idx *vector.Index, emb *embedding.Client, t
 		if h := emb.CredentialHealth(); h.Credential != "ok" {
 			return "", nil, &embedding.CredentialError{Reason: h.CredentialReason}
 		}
-		if err := emb.RestoreError(); err != nil {
-			return "", nil, err
-		}
 		return "", nil, errors.New("no active embedding generation (backfill in progress)")
 	}
 	// The active generation must match the configured embedder's fingerprint.
@@ -348,9 +345,6 @@ func EmbedQuery(ctx context.Context, idx *vector.Index, emb *embedding.Client, t
 	if !matches || key != emb.Generation().Fingerprint() {
 		if h := emb.CredentialHealth(); h.Credential != "ok" {
 			return "", nil, &embedding.CredentialError{Reason: h.CredentialReason}
-		}
-		if err := emb.RestoreError(); err != nil {
-			return "", nil, err
 		}
 		return "", nil, errors.New("embedding configuration changed; new index is backfilling")
 	}

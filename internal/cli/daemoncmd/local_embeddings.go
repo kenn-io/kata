@@ -44,6 +44,10 @@ var localEmbeddingsInstall = embedlocal.Install
 var localEmbeddingsInspect = embedlocal.Inspect
 var utf8BOM = []byte{0xef, 0xbb, 0xbf}
 
+func resolveLocalEmbeddings(ctx context.Context, model string, confirm func(context.Context, int64) (bool, error)) (string, error) {
+	return embedding.ResolveLocal(ctx, model, localEmbeddingsEndpoint, localEmbeddingsInstall, confirm)
+}
+
 func installLocalEmbeddings(ctx context.Context, model string, confirm func(context.Context, int64) (bool, error), progress func(int64, int64)) (embedlocal.Installation, error) {
 	return embedding.InstallLocal(ctx, model, localEmbeddingsInstall, confirm, progress)
 }
@@ -814,14 +818,6 @@ func (s *localEmbeddingsSetup) searchState(current *atomic.Pointer[daemonSearch]
 	return state
 }
 
-func restoreLocalModel(ctx context.Context, model string) error {
-	saved, err := config.ReadSearchConfig()
-	if err != nil || saved.Embeddings.Off {
-		return err
-	}
-	return embedding.RestoreLocal(ctx, model, localEmbeddingsInspect, localEmbeddingsInstall)
-}
-
 func (s *localEmbeddingsSetup) canTurnOff(ctx context.Context, ec config.EmbeddingsConfig) (bool, error) {
 	if ec.Off {
 		return false, nil
@@ -970,7 +966,7 @@ func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 		if err == nil {
 			_, err = enableLocalEmbeddings(ctx, localEmbeddingsRun{
 				dsn:          s.dsn,
-				confirm:      embedding.ApproveDownload,
+				confirm:      func(context.Context, int64) (bool, error) { return true, nil },
 				notice:       func(string) error { return nil },
 				keepProvider: true,
 				bindings:     s.bindings,

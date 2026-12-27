@@ -266,29 +266,24 @@ func TestHybridSearchModelUnavailable(t *testing.T) {
 		t.Fatal(err)
 	}
 	idx := daemontest.OpenTestVectorIndex(t)
-	emb, err := embedding.New(embedding.Config{Model: "m", Dims: 2, Restore: func(context.Context) error { return errors.New("download failed") }, Endpoint: func(context.Context) (string, error) { return "", embedding.ErrModelMissing }})
+	emb, err := embedding.New(embedding.Config{Model: "m", Dims: 2, Endpoint: func(context.Context) (string, error) { return "", errors.New("download failed") }})
 	require.NoError(t, err)
 	params := HybridParams{ProjectID: proj.ID, Query: "login", Limit: 10, Requested: "hybrid"}
-	require.Error(t, emb.Restore(ctx))
-	res, err := Hybrid(ctx, store, idx, emb, params)
-	require.NoError(t, err)
-	require.Contains(t, res.DegradedReason, "download failed")
 	key := emb.Generation().Fingerprint()
 	require.NoError(t, idx.EnsureBuilding(ctx, key, emb.Generation()))
 	require.NoError(t, idx.CutOver(ctx, key))
-	res, err = Hybrid(ctx, store, idx, emb, params)
+	res, err := Hybrid(ctx, store, idx, emb, params)
 	require.NoError(t, err)
 	require.Equal(t, ModeLexical, res.Mode)
 	require.Len(t, res.Hits, 1)
 	require.True(t, res.Degraded)
-	require.Contains(t, res.DegradedReason, "local search model isn't ready yet")
+	require.Contains(t, res.DegradedReason, "download failed")
 	params.Requested = "semantic"
 	_, err = Hybrid(ctx, store, idx, emb, params)
 	var me *ModeError
 	require.ErrorAs(t, err, &me)
 	require.Equal(t, 503, me.Status())
-	require.ErrorContains(t, err, "local search model isn't ready yet")
-
+	require.ErrorContains(t, err, "download failed")
 }
 
 func TestVectorLegUnavailable_CredentialFailureWithNilIndexPreservesReason(t *testing.T) {

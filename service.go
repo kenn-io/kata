@@ -285,7 +285,6 @@ type serviceDeps struct {
 	tickTickSyncFetcher        tickticksync.Fetcher
 	tickTickSyncFetcherFactory func(config.TickTickSyncConfig) tickticksync.Fetcher
 	gitLabSyncFetcher          gitlabsync.Fetcher
-	localEmbeddingsInstall     func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error)
 	// mcpEventsWebhook replaces the production webhook client in tests.
 	mcpEventsWebhook *mcpevents.WebhookClient
 }
@@ -448,15 +447,8 @@ func newService(ctx context.Context, cfg Config, deps serviceDeps) (*Service, er
 	if cfg.Embeddings.Enabled() {
 		ec := embedding.ClientConfig(cfg.Embeddings)
 		if cfg.Embeddings.UsesLocal() {
-			install := deps.localEmbeddingsInstall
-			if install == nil {
-				install = embedlocal.Install
-			}
 			ec.Endpoint = func(ctx context.Context) (string, error) {
-				return embedding.ResolveLocal(ctx, ec.Model, embedlocal.Endpoint, install)
-			}
-			ec.Restore = func(ctx context.Context) error {
-				return embedding.RestoreLocal(ctx, ec.Model, embedlocal.Inspect, install)
+				return embedding.ResolveLocal(ctx, ec.Model, embedlocal.Endpoint, embedlocal.Install, nil)
 			}
 		}
 		embedder, err = embedding.New(ec)

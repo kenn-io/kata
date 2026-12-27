@@ -1523,8 +1523,10 @@ root moves. A `base_url` from any source, including `KATA_SEARCH_EMBEDDINGS_BASE
 precedence over `local = true`. Kata ignores API key settings only while the
 built-in server is selected. The setup command refuses to run while that
 environment variable is set and restores the config if a provider switch fails. On SQLite, a recorded shared choice enables the built-in server when
-no provider is configured, while PostgreSQL requires explicit setup. Once built-in search is on, the daemon restores missing files automatically
-and retries failed downloads. Older Kata releases reject the
+no provider is configured, while PostgreSQL requires explicit setup. The daemon
+reuses installed files. On SQLite, a saved stock built-in configuration or a
+recorded shared choice allows it to download missing built-in files; otherwise,
+run the setup command to approve the download. Older Kata releases reject the
 `local` key.
 
 Set `off = true` in `[search.embeddings]` and restart the daemon to use word

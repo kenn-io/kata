@@ -179,23 +179,6 @@ func TestLocalEmbeddingsRestart(t *testing.T) {
 		}
 	})
 }
-func TestLocalEmbeddingsTurnOffStopsRestore(t *testing.T) {
-	clitest.ClearLocalEmbeddingsEnv(t)
-	old := localEmbeddingsInstall
-	t.Cleanup(func() { localEmbeddingsInstall = old })
-	var calls atomic.Int32
-	localEmbeddingsInstall = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
-		calls.Add(1)
-		return embedlocal.Installation{}, errors.New("offline")
-	}
-	base := startDaemonWithFederationConfig(t, "[search.embeddings]\nlocal=true\n")
-	require.Eventually(t, func() bool { return calls.Load() > 0 }, time.Second, 10*time.Millisecond) //nolint:kennlint // sleeptest: wait for the live daemon's first download
-	code, _, err := clitest.HTTPDoJSON(t.Context(), http.DefaultClient, "DELETE", base+"/api/v1/embeddings/local", nil)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusAccepted, code)
-	require.Never(t, func() bool { return calls.Load() > 1 }, 3*time.Second, 50*time.Millisecond) //nolint:kennlint // sleeptest: span the first retry of the live daemon
-}
-
 func TestLocalEmbeddingsSearchDuringDownload(t *testing.T) {
 	clitest.ClearLocalEmbeddingsEnv(t)
 	old := localEmbeddingsInstall

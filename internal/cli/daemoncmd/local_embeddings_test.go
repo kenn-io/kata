@@ -332,21 +332,59 @@ func TestLocalEmbeddingsSetupRefusesChangedConfig(t *testing.T) {
 	}
 }
 
-func TestLocalEmbeddingsDaemonRestoreInstallsMissingModel(t *testing.T) {
-	clitest.ClearLocalEmbeddingsEnv(t)
-	home := clitest.SetupKataEnv(t)
-	oldInstall, oldInspect := localEmbeddingsInstall, localEmbeddingsInspect
-	t.Cleanup(func() { localEmbeddingsInstall, localEmbeddingsInspect = oldInstall, oldInspect })
-	localEmbeddingsInspect = func(context.Context, embedlocal.Options) (embedlocal.Status, error) {
-		return embedlocal.Status{DownloadBytes: 200}, nil
+func TestLocalEmbeddingsDaemonDownloadConsent(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		chosen   bool
+		postgres bool
+		stock    bool
+		fallback bool
+	}{
+		{name: "no choice"}, {name: "recorded choice", chosen: true}, {name: "postgres recorded choice", chosen: true, postgres: true}, {name: "saved stock", stock: true}, {name: "postgres saved stock", stock: true, postgres: true}, {name: "built-in Nomic fallback without choice", fallback: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clitest.ClearLocalEmbeddingsEnv(t)
+			home := clitest.SetupKataEnv(t)
+			if tc.chosen {
+				require.NoError(t, embedlocal.RecordChoice())
+			}
+			oldEndpoint, oldInstall := localEmbeddingsEndpoint, localEmbeddingsInstall
+			t.Cleanup(func() { localEmbeddingsEndpoint, localEmbeddingsInstall = oldEndpoint, oldInstall })
+			localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) {
+				return "", embedlocal.ErrNotFound
+			}
+			localEmbeddingsInstall = func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+				approved, err := opts.Confirm(ctx, 290_000_000)
+				require.Equal(t, tc.stock || tc.fallback || tc.chosen && !tc.postgres, approved)
+				if err != nil {
+					return embedlocal.Installation{}, err
+				}
+				return embedlocal.Installation{}, errors.New("installation reached")
+			}
+			text := "[search.embeddings]\nlocal = true\nmodel = 'nomic-embed-text'\ndims = 768\n"
+			if !tc.stock {
+				text += "batch_size = 16\n"
+			}
+			cfg, err := config.ParseSearchConfig([]byte(text))
+			require.NoError(t, err)
+			if tc.fallback {
+				cfg.Embeddings.BuiltInDefault = true
+				cfg.Embeddings.Model = "nomic-embed-text"
+			}
+			dsn := filepath.Join(home, "kata.db")
+			if tc.postgres {
+				dsn = "postgres://example.invalid/kata"
+			}
+			client, _, err := PreflightEmbeddingStartup(cfg.Embeddings, dsn)
+			require.NoError(t, err)
+			_, err = client.Embed(t.Context(), []string{"x"})
+			if tc.stock || tc.fallback || tc.chosen && !tc.postgres {
+				require.ErrorContains(t, err, "installation reached")
+			} else {
+				require.ErrorContains(t, err, "kata daemon local-embeddings")
+			}
+		})
 	}
-	reached := errors.New("installation reached")
-	localEmbeddingsInstall = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
-		return embedlocal.Installation{}, reached
-	}
-	client, _, err := PreflightEmbeddingStartup(config.EmbeddingsConfig{Local: true, Model: embedlocal.Granite30MModel, Dims: 384}, filepath.Join(home, "kata.db"))
-	require.NoError(t, err)
-	require.ErrorIs(t, client.Restore(t.Context()), reached)
 }
 
 func TestLocalEmbeddingsSwitchRecipe(t *testing.T) {

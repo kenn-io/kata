@@ -29,6 +29,7 @@ import (
 
 	"github.com/spf13/cobra"
 	kitdaemon "go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/safefileio"
 
 	"go.kenn.io/kata/internal/activity"
@@ -1842,6 +1843,13 @@ func runDaemonProcess(
 		} else if use {
 			ec, client, path = fallback, other, vectors
 			daemonLog.Printf("using Nomic until the shared project's embedding producer moves to Granite")
+			// Receivers may have no documents to embed before the first query.
+			workers.Go(func() {
+				_, err := installLocalEmbeddings(ctx, fallback.Model, func(context.Context, int64) (bool, error) { return true, nil }, nil)
+				if err != nil {
+					daemonLog.Printf("install shared Nomic model: %v", err)
+				}
+			})
 		}
 		emb, idx, health, wake, err := startEmbeddingReconciler(ctx, workers, waitableDrainAdmission, ec, client, path, store, broadcaster, daemonLog, publisher)
 		if err != nil {
@@ -2590,11 +2598,24 @@ func PreflightEmbeddingStartup(
 	}
 	cfg := embedding.ClientConfig(ec)
 	if ec.UsesLocal() {
-		cfg.Restore = func(ctx context.Context) error {
-			return restoreLocalModel(ctx, ec.Model)
-		}
 		cfg.Endpoint = func(ctx context.Context) (string, error) {
-			return embedding.ResolveLocal(ctx, ec.Model, localEmbeddingsEndpoint, localEmbeddingsInstall)
+			return resolveLocalEmbeddings(ctx, ec.Model, func(context.Context, int64) (bool, error) {
+				backend, err := storeopen.BackendForDSN(dbPath)
+				if err != nil {
+					return false, err
+				}
+				if ec.BuiltInDefault {
+					return true, nil
+				}
+				chosen := false
+				if backend == storeopen.BackendSQLite {
+					chosen, err = embedlocal.ChoiceRecorded()
+				}
+				if err == nil && !chosen {
+					err = errors.New("run kata daemon local-embeddings to approve the download")
+				}
+				return chosen, err
+			})
 		}
 	}
 	embedder, err := embedding.New(cfg)

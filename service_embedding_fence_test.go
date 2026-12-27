@@ -9,55 +9,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/testenv/pgenv"
-	"go.kenn.io/kata/internal/vector"
-	"go.kenn.io/kit/embedlocal"
 )
-
-func TestServiceRestoresLocalModelOnStandby(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	dsn, cleanup := pgenv.NewPostgresWithPgvectorContainer(t, t.Context())
-	t.Cleanup(cleanup)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	installed := make(chan string, 1)
-	service, err := newService(ctx, Config{
-		DSN: dsn, Postgres: PostgresConfig{Schema: "kata", SchemaMode: PostgresSchemaBootstrap},
-		Auth:       AuthConfig{TrustCallerAuthentication: true},
-		Embeddings: EmbeddingsConfig{Local: true, Dims: 384},
-	}, serviceDeps{
-		localEmbeddingsInstall: func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
-			if yes, err := opts.Confirm(ctx, 200); err != nil || !yes {
-				return embedlocal.Installation{}, errors.New("not approved")
-			}
-			installed <- opts.Model
-			return embedlocal.Installation{}, nil
-		},
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, service.Close()) })
-	leader, err := vector.OpenPostgres(ctx, service.store.(*pgstore.Store).DB)
-	require.NoError(t, err)
-	release, err := leader.AcquireReconcilerLease(ctx)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, release()) }()
-	done := make(chan error, 1)
-	go func() { done <- service.RunSemanticIndex(ctx) }()
-	select {
-	case model := <-installed:
-		require.Equal(t, embedlocal.Granite30MModel, model)
-	case err := <-done:
-		t.Fatalf("standby stopped: %v", err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("standby did not restore its local model")
-	}
-	cancel()
-	require.NoError(t, <-done)
-}
 
 func TestServiceEmbeddingHonorsRevokedWorkerFence(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)

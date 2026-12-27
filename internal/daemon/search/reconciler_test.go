@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
 	"path/filepath"
 	"sync"
 	"syscall"
@@ -744,44 +743,6 @@ func (f *flakyEmbedder) callCount() int {
 	return f.calls
 }
 
-func TestRestoreLocalModelOnCleanIndex(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		calls := 0
-		r := NewReconciler(newReconcilerTestStore(t), daemontest.OpenTestVectorIndex(t), &flakyEmbedder{model: "m1", dims: 2}, ReconcilerConfig{
-			Restore: func(context.Context) error {
-				calls++
-				if calls == 1 {
-					return &net.OpError{Op: "dial", Err: syscall.ECONNREFUSED}
-				}
-				return nil
-			},
-		})
-		done := make(chan error, 1)
-		go func() { done <- r.Run(ctx) }()
-		defer func() { cancel(); synctest.Wait(); require.ErrorIs(t, <-done, context.Canceled) }()
-		time.Sleep(time.Nanosecond)
-		synctest.Wait()
-		require.Contains(t, r.Health().FailureCause, "network")
-		require.NotNil(t, r.Health().LastSuccessAt, "indexing continues while the model download retries")
-		time.Sleep(time.Second)
-		r.Wake()
-		synctest.Wait()
-		require.Equal(t, 1, calls)
-		time.Sleep(time.Second)
-		synctest.Wait()
-		require.Equal(t, 2, calls)
-		require.Empty(t, r.Health().FailureCause)
-		time.Sleep(5*time.Minute - time.Second)
-		r.Wake()
-		synctest.Wait()
-		require.Equal(t, 2, calls)
-		time.Sleep(time.Second)
-		synctest.Wait()
-		require.Equal(t, 3, calls)
-	})
-}
-
 func TestRunEventWakeRespectsRejectionBackoff(t *testing.T) {
 	for _, status := range []int{400, 401, 422} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
@@ -943,8 +904,6 @@ func TestReconcilerFailureCause(t *testing.T) {
 	}{
 		{name: "unknown", err: errors.New("private task text"), want: "Kata couldn't finish preparing search for an unknown reason.", logContains: "private task text"},
 		{name: "disk full", err: fmt.Errorf("write: %w", syscall.ENOSPC), want: diskFull},
-		{name: "model file error", err: fmt.Errorf("%w: %w", errRestoreModel, syscall.EIO), want: "Kata couldn't restore the local search model. Kata will retry automatically."},
-		{name: "model permissions", err: fmt.Errorf("%w: %w", errRestoreModel, syscall.EACCES), want: "Kata couldn't access the local search model. Check file and directory permissions."},
 		{name: "credentials", err: &embedding.CredentialError{Reason: "no embedding API key"}, want: "Embedding credentials need attention.", logOmits: "no embedding API key"},
 		{name: "forbidden", err: &embedding.CredentialError{Reason: "env SECRET_KEY", Provider: &embedclient.APIError{StatusCode: 403}}, want: "The embedding provider denied access (403). Check provider permissions and model access."},
 		{name: "unauthorized", err: &embedding.CredentialError{Reason: "path /secret/key", Provider: &embedclient.APIError{StatusCode: 401}}, want: "The embedding provider requires valid credentials (401). Check the configured credentials."},

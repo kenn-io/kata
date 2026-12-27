@@ -79,8 +79,10 @@ For another model that needs prefixes, such as Gemini Embedding 2, set
 `base_url`, `model`, `document_prefix`, and `query_prefix` directly in Kata.
 Prefix settings alone are ignored for a named server with an unknown model.
 A provider configured in Kata takes precedence over both. PostgreSQL requires
-explicit setup in Kata. When built-in search is on, Kata downloads
-missing files automatically and retries failed downloads.
+explicit setup in Kata. A saved built-in setting also starts with installed
+files. If those files are missing, SQLite downloads them for a saved stock
+configuration or a recorded shared choice. Otherwise, run
+`kata daemon local-embeddings` to approve the download.
 
 Kata records the shared choice after setup succeeds. If Kata cannot confirm
 that the choice was saved, setup still succeeds and Kata logs the failure,
