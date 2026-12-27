@@ -13,12 +13,13 @@ import (
 const federationArtifactStatusLimit = 32
 
 func addFederationEmbeddingStatus(ctx context.Context, cfg httpd.Config, body *api.FederationStatusBody) error {
+	state := cfg.Search()
 	for i := range body.Statuses {
 		project, err := cfg.DB.ProjectByUID(ctx, body.Statuses[i].ProjectUID)
 		if err != nil {
 			return httpd.InternalAPIError(err)
 		}
-		status, err := federationEmbeddingStatus(ctx, cfg, project)
+		status, err := federationEmbeddingStatus(ctx, cfg, state, project)
 		if err != nil {
 			return httpd.InternalAPIError(err)
 		}
@@ -27,7 +28,7 @@ func addFederationEmbeddingStatus(ctx context.Context, cfg httpd.Config, body *a
 	return nil
 }
 
-func federationEmbeddingStatus(ctx context.Context, cfg httpd.Config, project db.Project) (*api.FederationEmbeddingStatus, error) {
+func federationEmbeddingStatus(ctx context.Context, cfg httpd.Config, state httpd.SearchState, project db.Project) (*api.FederationEmbeddingStatus, error) {
 	if !db.ProjectAttributionVisible(ctx, project.UID) {
 		return nil, db.ErrNotFound
 	}
@@ -60,8 +61,8 @@ func federationEmbeddingStatus(ctx context.Context, cfg httpd.Config, project db
 	}
 	status.Limited = len(manifests) == federationArtifactStatusLimit
 	var localRecipe *embedding.ArtifactIdentity
-	if cfg.Embedder != nil {
-		recipe, err := cfg.Embedder.ArtifactIdentity("", "", "")
+	if state.Embedder != nil {
+		recipe, err := state.Embedder.ArtifactIdentity("", "", "")
 		if err != nil {
 			return nil, err
 		}
@@ -76,8 +77,8 @@ func federationEmbeddingStatus(ctx context.Context, cfg httpd.Config, project db
 	}
 	// A failure belongs to the selection it was observed under. Another
 	// producer, or a newer selection, makes it obsolete.
-	if status.Reason == "" && producer != nil && producer.ProducerInstanceUID == cfg.DB.InstanceUID() && cfg.ReconcilerHealth != nil {
-		if failure, ok := cfg.ReconcilerHealth().ProducerErrors[project.UID]; ok && failure.Message != "" && failure.Producer == *producer {
+	if status.Reason == "" && producer != nil && producer.ProducerInstanceUID == cfg.DB.InstanceUID() && state.ReconcilerHealth != nil {
+		if failure, ok := state.ReconcilerHealth().ProducerErrors[project.UID]; ok && failure.Message != "" && failure.Producer == *producer {
 			status.Reason, status.LastError = "producer_unavailable", failure.Message
 		}
 	}
@@ -97,7 +98,7 @@ func federationEmbeddingStatus(ctx context.Context, cfg httpd.Config, project db
 		}
 		inputHash := embedding.ArtifactInputHash(embedding.EmbedText(issue.Title, issue.Body))
 		inputHashes[manifest.IssueUID] = inputHash
-		artifact := classifyEmbeddingArtifact(cfg, localRecipe, inputHash, manifest)
+		artifact := classifyEmbeddingArtifact(cfg.DB.InstanceUID(), state, localRecipe, inputHash, manifest)
 		status.Artifacts = append(status.Artifacts, artifact)
 		if artifact.State == "generated" || artifact.State == "reused" {
 			healthy[artifact.IssueUID] = true
@@ -107,14 +108,14 @@ func federationEmbeddingStatus(ctx context.Context, cfg httpd.Config, project db
 		}
 	}
 	for _, artifact := range status.Artifacts {
-		if !healthy[artifact.IssueUID] && status.Limited && localRecipe != nil && cfg.VectorIndex != nil {
+		if !healthy[artifact.IssueUID] && status.Limited && localRecipe != nil && state.VectorIndex != nil {
 			identity := *localRecipe
 			identity.ProjectUID, identity.IssueUID, identity.InputHash = project.UID, artifact.IssueUID, inputHashes[artifact.IssueUID]
 			for candidate, err := range artifacts.EmbeddingArtifactCandidates(ctx, identity) {
 				if err != nil {
 					return nil, err
 				}
-				state := classifyEmbeddingArtifact(cfg, localRecipe, identity.InputHash, candidate).State
+				state := classifyEmbeddingArtifact(cfg.DB.InstanceUID(), state, localRecipe, identity.InputHash, candidate).State
 				if state == "generated" || state == "reused" {
 					healthy[artifact.IssueUID] = true
 					if firstHealthy == "" {
@@ -138,9 +139,9 @@ func federationEmbeddingStatus(ctx context.Context, cfg httpd.Config, project db
 	return status, nil
 }
 
-func classifyEmbeddingArtifact(cfg httpd.Config, localRecipe *embedding.ArtifactIdentity, inputHash string, manifest embedding.ArtifactManifest) api.FederationEmbeddingArtifactStatus {
+func classifyEmbeddingArtifact(instanceUID string, state httpd.SearchState, localRecipe *embedding.ArtifactIdentity, inputHash string, manifest embedding.ArtifactManifest) api.FederationEmbeddingArtifactStatus {
 	artifact := api.FederationEmbeddingArtifactStatus{IssueUID: manifest.IssueUID, Digest: manifest.Digest, State: "reused"}
-	if manifest.ProducerInstanceUID == cfg.DB.InstanceUID() {
+	if manifest.ProducerInstanceUID == instanceUID {
 		artifact.State = "generated"
 	}
 	matchesRecipe := false
@@ -153,11 +154,11 @@ func classifyEmbeddingArtifact(cfg httpd.Config, localRecipe *embedding.Artifact
 	switch {
 	case manifest.InputHash != inputHash:
 		artifact.State, artifact.Reason = "incompatible", "input_changed"
-	case cfg.VectorIndex == nil || cfg.Embedder == nil || !cfg.VectorIndex.ArtifactDimensionsSupported(manifest.Dimensions):
+	case state.VectorIndex == nil || state.Embedder == nil || !state.VectorIndex.ArtifactDimensionsSupported(manifest.Dimensions):
 		artifact.State, artifact.Reason = "stored_unindexed", "index_unavailable"
 	case !matchesRecipe:
 		artifact.State, artifact.Reason = "incompatible", "recipe_mismatch"
-	case cfg.VectorIndex.ArtifactRejected(manifest.Digest):
+	case state.VectorIndex.ArtifactRejected(manifest.Digest):
 		artifact.State, artifact.Reason = "incompatible", "invalid_artifact"
 	}
 	return artifact
