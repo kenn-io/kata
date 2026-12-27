@@ -139,7 +139,9 @@ func checkFederationDetachedRoundTripMove(t *testing.T, store db.Storage) error 
 	require.Equal(t, fedMove.Event.UID, pending[0].UID)
 
 	// After acknowledging the federated move, a second detached round-trip with
-	// no following edit must not block ResetFederatedProjectIfNoPendingPush.
+	// a standalone comment must not block ResetFederatedProjectIfNoPendingPush,
+	// must clear the stale move-out record, and must preserve the standalone
+	// comment in its original project stream without queueing it for push.
 	require.NoError(t, store.AdvanceFederationPushCursor(ctx, shared.ID, fedMove.Event.ID))
 	_, err = store.LeaveFederationReplica(ctx, shared.ID)
 	require.NoError(t, err)
@@ -153,11 +155,19 @@ func checkFederationDetachedRoundTripMove(t *testing.T, store db.Storage) error 
 		Actor:         "worker",
 	})
 	require.NoError(t, err)
+	_, standaloneComment, err := store.CreateComment(ctx, db.CreateCommentParams{
+		IssueID: movedOut2.Issue.ID,
+		Body:    "standalone comment preserved across reset",
+		Author:  "worker",
+	})
+	require.NoError(t, err)
+	current, err = store.IssueByUID(ctx, hubTask.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
 	_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{
-		IssueID:       movedOut2.Issue.ID,
+		IssueID:       current.ID,
 		FromProjectID: localOnly.ID,
 		ToProjectID:   shared.ID,
-		IfMatchRev:    movedOut2.Issue.Revision,
+		IfMatchRev:    current.Revision,
 		Actor:         "worker",
 	})
 	require.NoError(t, err)
@@ -173,6 +183,16 @@ func checkFederationDetachedRoundTripMove(t *testing.T, store db.Storage) error 
 	})
 	require.NoError(t, err)
 	require.NoError(t, store.ResetFederatedProjectIfNoPendingPush(ctx, shared.ID, 10, 9, store.InstanceUID(), binding.PushCursorEventID))
+
+	retained, err := store.EventsByUIDs(ctx, localOnly.ID, []string{standaloneComment.UID})
+	require.NoError(t, err, "standalone comment must remain in localOnly after reset")
+	require.Len(t, retained, 1)
+	require.Equal(t, standaloneComment.ContentHash, retained[0].ContentHash)
+	_, err = store.EventsByUIDs(ctx, localOnly.ID, []string{movedOut2.Event.UID})
+	require.ErrorIs(t, err, db.ErrNotFound, "stale move-out event must be cleared by reset")
+	pending, err = store.PendingFederationPushEvents(ctx, shared.ID, store.InstanceUID(), binding.PushCursorEventID, 100)
+	require.NoError(t, err)
+	require.Empty(t, pending, "standalone comment must not be queued for push from shared")
 
 	return nil
 }

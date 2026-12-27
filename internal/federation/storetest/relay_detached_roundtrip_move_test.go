@@ -66,18 +66,21 @@ func reconnectRelayNode(t *testing.T, upstream, local *federationtest.RelayMatri
 
 func TestRelayDetachedRoundTripMove(t *testing.T) {
 	type scenario struct {
-		name         string
-		hubOrigin    bool
-		twoWindows   bool
-		editAfter    bool
-		triggerReset bool
+		name           string
+		hubOrigin      bool
+		twoWindows     bool
+		commentInLocal bool
+		editAfter      bool
+		triggerReset   bool
 	}
 	scenarios := []scenario{
 		{name: "single window hub origin with edit", hubOrigin: true, twoWindows: false, editAfter: true},
 		{name: "single window hub origin with checkpoint reset and no edit", hubOrigin: true, twoWindows: false, editAfter: false, triggerReset: true},
+		{name: "single window hub origin with standalone comment and checkpoint reset", hubOrigin: true, twoWindows: false, commentInLocal: true, editAfter: false, triggerReset: true},
 		{name: "single window local task with edit", hubOrigin: false, twoWindows: false, editAfter: true},
 		{name: "two windows hub origin with edit", hubOrigin: true, twoWindows: true, editAfter: true},
 		{name: "two windows local task with checkpoint reset", hubOrigin: false, twoWindows: true, editAfter: true, triggerReset: true},
+		{name: "two windows local task with standalone comment and checkpoint reset", hubOrigin: false, twoWindows: true, commentInLocal: true, editAfter: true, triggerReset: true},
 	}
 
 	for _, backend := range []string{"sqlite", "postgres"} {
@@ -161,6 +164,16 @@ func TestRelayDetachedRoundTripMove(t *testing.T) {
 					})
 					require.NoError(t, err)
 
+					var standaloneComment db.Event
+					if tc.commentInLocal {
+						_, standaloneComment, err = spoke.Store.CreateComment(ctx, db.CreateCommentParams{
+							IssueID: movedOut.Issue.ID,
+							Body:    "standalone note during round-trip",
+							Author:  spoke.Account,
+						})
+						require.NoError(t, err)
+					}
+
 					if tc.twoWindows {
 						reconnectRelayNode(t, root, spoke, false)
 						federationtest.SyncRelayMatrixNode(t, spoke)
@@ -169,11 +182,13 @@ func TestRelayDetachedRoundTripMove(t *testing.T) {
 					}
 
 					// Move back to shared project while detached.
+					currentInLocal, err := spoke.Store.IssueByUID(ctx, issueUID, db.IncludeDeletedNo)
+					require.NoError(t, err)
 					movedBack, err := spoke.Store.MoveIssueProject(ctx, db.MoveIssueProjectIn{
-						IssueID:       movedOut.Issue.ID,
+						IssueID:       currentInLocal.ID,
 						FromProjectID: localOnly.ID,
 						ToProjectID:   spoke.Project.ID,
-						IfMatchRev:    movedOut.Issue.Revision,
+						IfMatchRev:    currentInLocal.Revision,
 						Actor:         spoke.Account,
 					})
 					require.NoError(t, err)
@@ -206,6 +221,38 @@ func TestRelayDetachedRoundTripMove(t *testing.T) {
 					require.NoError(t, err)
 					require.Equal(t, spoke.Project.ID, spokeIssue.ProjectID)
 					require.Equal(t, wantTitle, spokeIssue.Title)
+
+					if tc.commentInLocal {
+						retained, err := spoke.Store.EventsByUIDs(ctx, localOnly.ID, []string{standaloneComment.UID})
+						require.NoError(t, err, "standalone comment must remain in its original project stream after checkpoint reset")
+						require.Len(t, retained, 1)
+						require.Equal(t, standaloneComment.ContentHash, retained[0].ContentHash)
+						require.Equal(t, localOnly.ID, retained[0].ProjectID)
+
+						if tc.triggerReset {
+							_, err = spoke.Store.EventsByUIDs(ctx, localOnly.ID, []string{movedOut.Event.UID})
+							require.ErrorIs(t, err, db.ErrNotFound, "stale move-out event must be cleared by checkpoint reset")
+						}
+
+						_, err = root.Store.EventsByUIDs(ctx, project.ID, []string{standaloneComment.UID})
+						require.ErrorIs(t, err, db.ErrNotFound, "standalone comment must not be sent upstream")
+						rootComments, err := root.Store.CommentsByIssue(ctx, hubIssue.ID)
+						require.NoError(t, err)
+						require.Empty(t, rootComments, "standalone comment must not appear on the hub issue")
+
+						// Subsequent shared edits continue syncing cleanly after the reset.
+						_, _, _, err = spoke.Store.EditIssue(ctx, db.EditIssueParams{
+							IssueID: spokeIssue.ID,
+							Title:   new("follow-up after checkpoint reset"),
+							Actor:   spoke.Account,
+						})
+						require.NoError(t, err)
+						federationtest.SyncRelayMatrixNode(t, spoke)
+
+						hubIssue, err = root.Store.IssueByUID(ctx, issueUID, db.IncludeDeletedNo)
+						require.NoError(t, err)
+						require.Equal(t, "follow-up after checkpoint reset", hubIssue.Title)
+					}
 				})
 			}
 		})

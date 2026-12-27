@@ -343,9 +343,9 @@ func relayEventCrossesProjectTx(ctx context.Context, tx *sql.Tx, projectID int64
 	}
 	payload := db.PayloadMap(event.Payload)
 	if event.Type == "issue.closed" {
-		crossing, err := relayCloseParentCrossesProjectTx(ctx, tx, projectID, payload)
+		crossing, err := feddb.RelayCloseParentCrossesProjectTx(ctx, tx, projectID, payload)
 		if err != nil || crossing {
-			return crossing, err
+			return crossing, mapSQLError(err, nil)
 		}
 		crossing, err = relayCloseEvidenceCrossesProjectTx(ctx, tx, projectID, payload)
 		if err != nil || crossing {
@@ -469,47 +469,6 @@ func relayCloseEvidenceCrossesProjectTx(
 		}
 	}
 	return false, nil
-}
-
-func relayCloseParentCrossesProjectTx(
-	ctx context.Context,
-	tx *sql.Tx,
-	projectID int64,
-	payload map[string]jsontext.Value,
-) (bool, error) {
-	parentUID, uidPresent := db.StringValue(payload["parent_uid"])
-	parentShortID, shortIDPresent := db.StringValue(payload["parent_short_id"])
-	if _, exists := payload["parent_uid"]; exists && !uidPresent {
-		return true, nil
-	}
-	if _, exists := payload["parent_short_id"]; exists && !shortIDPresent {
-		return true, nil
-	}
-	if parentUID == "" && parentShortID == "" {
-		return false, nil
-	}
-	var own bool
-	if parentUID != "" {
-		query := `SELECT EXISTS(SELECT 1 FROM issues WHERE uid=$1 AND project_id=$2`
-		args := []any{parentUID, projectID}
-		if parentShortID != "" {
-			query += ` AND short_id=$3`
-			args = append(args, parentShortID)
-		}
-		query += `)`
-		if err := tx.QueryRowContext(ctx, query, args...).Scan(&own); err != nil {
-			return false, mapSQLError(err, nil)
-		}
-		return !own, nil
-	}
-	var matches int
-	var resolvedProjectID int64
-	if err := tx.QueryRowContext(ctx,
-		`SELECT COUNT(*), COALESCE(MIN(project_id),0) FROM issues WHERE short_id=$1`, parentShortID,
-	).Scan(&matches, &resolvedProjectID); err != nil {
-		return false, mapSQLError(err, nil)
-	}
-	return matches != 1 || resolvedProjectID != projectID, nil
 }
 
 func relayHistoryHasBoundaryTx(ctx context.Context, tx *sql.Tx, projectID int64) (bool, error) {

@@ -1167,12 +1167,28 @@ func ClearFederatedMovedIssueHistory(ctx context.Context, tx *sql.Tx, projectID 
 	if err := PreserveFederationProjectIdentityDependencies(ctx, tx, projectID); err != nil {
 		return fmt.Errorf("preserve former project identity dependencies: %w", err)
 	}
-	// Keep this spoke's edits that a left project never had acknowledged.
-	//nolint:gosec // Only the fixed snapshot type list is joined; values are bound.
+	// Keep this spoke's unaccepted non-move edits from left, peer-bound, or
+	// standalone projects while clearing stale move records and baselines.
+	//nolint:gosec // Only the fixed snapshot type list and static SQL clauses are joined; values are bound.
 	_, err = tx.ExecContext(ctx, `DELETE FROM events AS e WHERE e.issue_uid IN (SELECT uid FROM issues WHERE project_id=$1)
  AND NOT (`+federationKeptLocalSQL("e")+`)
- AND NOT (e.origin_instance_uid=$2 AND e.type NOT IN ('issue.created','issue.moved',`+FederationSnapshotEventTypesSQL()+`) AND (`+FederationHeldEventSQL("e")+` OR (EXISTS (SELECT 1 FROM federation_bindings b WHERE b.project_id=e.project_id AND e.id>b.push_cursor_event_id) AND `+FederationEventReferencesMovedIssueSQL("e", postgres)+`)))`, projectID, originInstanceUID)
+ AND NOT (e.origin_instance_uid=$2 AND e.type NOT IN ('issue.created','issue.moved',`+FederationSnapshotEventTypesSQL()+`) AND (`+FederationHeldEventSQL("e")+` OR (EXISTS (SELECT 1 FROM federation_bindings b WHERE b.project_id=e.project_id AND e.id>b.push_cursor_event_id) AND `+FederationEventReferencesMovedIssueSQL("e", postgres)+`) OR (`+federationStandaloneUnacceptedEventSQL("e", "$1")+`)))`, projectID, originInstanceUID)
 	return err
+}
+
+// federationStandaloneUnacceptedEventSQL selects unaccepted events authored in
+// another standalone project (never bound, no departed held cursor, and not a
+// retained federation placeholder). It lets resets clear stale move records
+// without discarding local discussion or edits made while an issue lived in a
+// standalone project.
+func federationStandaloneUnacceptedEventSQL(alias, resetProjectParam string) string {
+	return alias + `.project_id<>` + resetProjectParam + `
+ AND NOT EXISTS (SELECT 1 FROM federation_bindings b WHERE b.project_id=` + alias + `.project_id)
+ AND EXISTS (SELECT 1 FROM projects p WHERE p.id=` + alias + `.project_id
+ AND NOT EXISTS (SELECT 1 FROM meta h WHERE h.key='` + FederationHeldCursorPrefix + `' || p.uid)
+ AND NOT EXISTS (SELECT 1 FROM meta r WHERE r.key='` + FederationRetainedProjectPrefix + `' || p.uid)
+ AND NOT EXISTS (SELECT 1 FROM federation_event_provenance fp WHERE fp.project_uid=p.uid AND fp.event_uid=` + alias + `.uid)
+ AND NOT EXISTS (SELECT 1 FROM meta ack WHERE ack.key='` + FederationAcknowledgedEventPrefix + `' || p.uid || '.' || ` + alias + `.uid AND ack.value='1'))`
 }
 
 // FederationHeldEventSQL selects local edits beyond a departed source's cursor.

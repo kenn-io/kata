@@ -2,6 +2,7 @@ package feddb
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -148,4 +149,47 @@ func AuthorizeRelayReleasePrefix(ctx context.Context, tx db.Transaction, lookup 
 		}
 	}
 	return len(events), nil
+}
+
+// RelayCloseParentCrossesProjectTx reports whether an issue.closed payload
+// names a parent issue outside projectID.
+func RelayCloseParentCrossesProjectTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	projectID int64,
+	payload map[string]jsontext.Value,
+) (bool, error) {
+	parentUID, uidPresent := db.StringValue(payload["parent_uid"])
+	parentShortID, shortIDPresent := db.StringValue(payload["parent_short_id"])
+	if _, exists := payload["parent_uid"]; exists && !uidPresent {
+		return true, nil
+	}
+	if _, exists := payload["parent_short_id"]; exists && !shortIDPresent {
+		return true, nil
+	}
+	if parentUID == "" && parentShortID == "" {
+		return false, nil
+	}
+	var own bool
+	if parentUID != "" {
+		query := `SELECT EXISTS(SELECT 1 FROM issues WHERE uid=$1 AND project_id=$2`
+		args := []any{parentUID, projectID}
+		if parentShortID != "" {
+			query += ` AND short_id=$3`
+			args = append(args, parentShortID)
+		}
+		query += `)`
+		if err := tx.QueryRowContext(ctx, query, args...).Scan(&own); err != nil {
+			return false, err
+		}
+		return !own, nil
+	}
+	var matches int
+	var resolvedProjectID int64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COUNT(*), COALESCE(MIN(project_id),0) FROM issues WHERE short_id=$1`, parentShortID,
+	).Scan(&matches, &resolvedProjectID); err != nil {
+		return false, err
+	}
+	return matches != 1 || resolvedProjectID != projectID, nil
 }
