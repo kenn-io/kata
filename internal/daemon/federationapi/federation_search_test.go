@@ -76,7 +76,7 @@ func TestDirectSpokeSearchUsesHubResults(t *testing.T) {
 }
 
 func TestDirectSpokeSearchCompleteness(t *testing.T) {
-	spoke, replica, _, _ := daemontest.NewDirectSpokeSearchFixture(t)
+	spoke, replica, issue, _ := daemontest.NewDirectSpokeSearchFixture(t)
 	check := func(query string, complete bool) {
 		t.Helper()
 		resp, raw := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=concept&%s", replica.ID, query))
@@ -88,10 +88,10 @@ func TestDirectSpokeSearchCompleteness(t *testing.T) {
 	}
 	check("mode=semantic&include_deleted=true", false)
 	check("mode=hybrid&include_deleted=true", false)
-	_, _, err := spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: replica.ID, Title: "pending concept", Author: "tester"})
+	_, _, err := spoke.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Body: "unrelated update", Author: "tester"})
 	require.NoError(t, err)
-	check("mode=semantic", false)
-	check("mode=hybrid", false)
+	check("mode=semantic", true)
+	check("mode=hybrid", true)
 	check("mode=lexical&include_deleted=true", true)
 }
 
@@ -105,6 +105,29 @@ func TestDirectSpokeSearchAtCandidateCap(t *testing.T) {
 	require.Len(t, body.Body.Results, 1)
 	require.False(t, body.Body.Complete)
 	require.True(t, body.Body.Truncated)
+}
+
+func TestDirectSpokeSearchUnfilteredHubCeiling(t *testing.T) {
+	search.SetCandidateLimitsForTest(t, 2, 3)
+	ctx := t.Context()
+	idx := daemontest.OpenTestVectorIndex(t)
+	emb := daemontest.FixedVectorEmbedClient(t, []float32{1, 0, 0, 0})
+	hub, spoke, project, replica, issue, token := daemontest.CreateClaimForwardingPair(t, "pull", func(cfg *httpd.Config) { cfg.Embedder, cfg.VectorIndex = emb, idx })
+	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: project.ID, Token: token}))
+	// Comments fill the hub's deep window but collapse to one issue on the spoke.
+	for range search.KnnDeepLimit + 1 {
+		_, _, err := hub.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: "first reply"})
+		require.NoError(t, err)
+	}
+	idx.SetCommentEmbeddings(true)
+	require.NoError(t, search.NewReconciler(hub.DB, idx, emb, search.ReconcilerConfig{BatchSize: 64}).ReconcileOnce(ctx))
+
+	var page api.SearchResponse
+	daemontest.EnvGetJSON(t, spoke, daemontest.ProjectPath(replica.ID)+"/search?q=concept&mode=semantic&limit=2", &page.Body)
+	require.Len(t, page.Body.Results, 1)
+	require.Contains(t, page.Body.DegradedReason, "hub search: semantic search reached the candidate ceiling")
+	require.False(t, page.Body.Complete)
+	require.True(t, page.Body.Truncated)
 }
 
 func TestDirectSpokeSearchHybridCandidateCeiling(t *testing.T) {

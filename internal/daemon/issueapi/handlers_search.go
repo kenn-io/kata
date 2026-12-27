@@ -153,17 +153,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 			res.Degraded, res.DegradedReason = true, "hub search: "+hubDegradedReason
 		}
 		more := len(res.Hits) > limit
-		incomplete := more || res.Degraded || res.CandidateCapReached
-		if res.Mode != search.ModeLexical {
-			incomplete = incomplete || in.IncludeDeleted
-			if !incomplete && direct && binding.PushEnabled {
-				pending, _, err := cfg.DB.PendingFederationPushStats(ctx, in.ProjectID, cfg.DB.InstanceUID(), binding.PushCursorEventID)
-				if err != nil {
-					return nil, httpd.InternalAPIError(err)
-				}
-				incomplete = pending > 0
-			}
-		}
+		incomplete := more || res.Degraded || res.CandidateCapReached || (res.Mode != search.ModeLexical && in.IncludeDeleted)
 		page := api.PageMetadata{Complete: !incomplete, Truncated: incomplete}
 		if more {
 			res.Hits = res.Hits[:limit]
