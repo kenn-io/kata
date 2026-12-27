@@ -234,6 +234,10 @@ If an older command last imported an unchanged issue into a newer daemon, a
 re-import with a newer command can restore Beads links you removed in Kata, even
 if it keeps your edited body. Remove them again afterwards.
 
+An older command doesn't send dates or the four text fields. If a newer command
+already imported an issue, an older one leaves its body and dates alone, and the
+next import with a newer command brings them up to date.
+
 Issues imported by an earlier Kata version may have the Beads creator as owner
 instead of the assignee. After v0.28.0 or older, the first import with a newer
 version corrects only issues that changed in Beads and have an assignee. Others

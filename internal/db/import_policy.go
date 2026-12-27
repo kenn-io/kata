@@ -452,9 +452,9 @@ func ImportSourceNewer(mapping ImportMapping, existing Issue, item ImportItem, i
 	if mapping.SourceUpdatedAt == nil || !SameImportTimestamp(item.UpdatedAt, *mapping.SourceUpdatedAt) {
 		return true
 	}
-	// Edits can share a timestamp. Older mappings lack a snapshot. Older Beads commands omit dates and sections.
+	// Edits can share a timestamp. Older mappings lack a snapshot.
 	previous := mapping.SourceSnapshot
-	return previous != nil && previous.Title != nil && (mapping.Source != "beads" || previous.ScheduledOn == nil || item.ScheduledOn != nil) && (!equalImportOptionalString(previous.Title, incoming.Title) ||
+	return previous != nil && previous.Title != nil && !mapping.fromOlderBeadsCommand(item) && (!equalImportOptionalString(previous.Title, incoming.Title) ||
 		!equalImportOptionalString(previous.Body, incoming.Body) ||
 		!equalImportOptionalString(previous.State, incoming.State) ||
 		!equalImportOptionalString(previous.Assignee, incoming.Assignee) ||
@@ -484,6 +484,12 @@ func BeadsSourceBody(source, body string) *string {
 	return &body
 }
 
+// fromOlderBeadsCommand reports whether a Beads command that omits dates and
+// body sections sent item after a newer one imported the issue.
+func (m ImportMapping) fromOlderBeadsCommand(item ImportItem) bool {
+	return m.Source == "beads" && m.SourceSnapshot != nil && m.SourceSnapshot.ScheduledOn != nil && item.ScheduledOn == nil
+}
+
 func (m ImportMapping) keepEditedBeadsBody(previous *string, body string, updatedAt time.Time) bool {
 	return m.Source == "beads" && previous != nil && equalImportOptionalTime(m.SourceUpdatedAt, &updatedAt) &&
 		beadsDependencyLines.ReplaceAllString(body, "") != *previous
@@ -501,6 +507,10 @@ func ImportedContent(params ImportBatchParams, mapping ImportMapping, existing I
 	}
 	if equalImportOptionalString(previous.Title, incoming.Title) && !previous.matchesTitle(item, existing.Title) {
 		item.Title = existing.Title
+	}
+	if mapping.fromOlderBeadsCommand(item) {
+		// Its body lacks sections. Keep ours until a newer command imports again.
+		incoming.Body = previous.Body
 	}
 	if equalImportOptionalString(previous.Body, incoming.Body) || mapping.keepEditedBeadsBody(previous.Body, existing.Body, item.UpdatedAt) {
 		item.Body = existing.Body

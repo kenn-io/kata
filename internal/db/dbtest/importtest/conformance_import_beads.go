@@ -23,8 +23,9 @@ func checkBeadsImportDates(t *testing.T, d db.Storage) error {
 	local := "2026-06-01T10:00:00Z"
 	moved := "2026-07-01T10:00:00Z"
 	empty := ""
+	fullBody := "Description\n\nDesign"
 	batch := db.ImportBatchParams{ProjectID: p.ID, Source: "beads", SourceOwnsContent: true, Actor: "importer", Items: []db.ImportItem{
-		{ExternalID: "task", Title: "Task", Author: "alice", Status: "open", CreatedAt: ts, UpdatedAt: ts, ScheduledOn: &schedule, DeadlineOn: &deadline},
+		{ExternalID: "task", Title: "Task", Body: fullBody, Author: "alice", Status: "open", CreatedAt: ts, UpdatedAt: ts, ScheduledOn: &schedule, DeadlineOn: &deadline},
 	}}
 	item := &batch.Items[0]
 	apply := func(status string) []db.Event {
@@ -86,14 +87,19 @@ func checkBeadsImportDates(t *testing.T, d db.Storage) error {
 	require.Len(t, events, 1)
 	assert.Equal(t, "issue.metadata_updated", events[0].Type)
 	check(schedule, moved)
+	// An older command omits the dates and body sections even when Beads changed.
 	item.ScheduledOn, item.DeadlineOn = nil, nil
 	item.UpdatedAt = ts.Add(time.Minute)
+	item.Title, item.Body = "Renamed again", "Description"
 	apply("updated")
-	check(schedule, moved)
+	issue = check(schedule, moved)
+	assert.Equal(t, item.Title, issue.Title)
+	assert.Equal(t, fullBody, issue.Body)
 	edit()
 	item.ScheduledOn, item.DeadlineOn = &empty, &empty
+	item.Body = "New description\n\nDesign"
 	apply("updated")
-	check("", local)
+	assert.Equal(t, item.Body, check("", local).Body)
 	item.DeadlineOn = &deadline
 	apply("updated")
 	check("", deadline)
