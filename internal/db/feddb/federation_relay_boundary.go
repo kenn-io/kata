@@ -286,10 +286,56 @@ func RelayCloseParentCrossesProject(
 	return true, nil
 }
 
-// RelayShouldSkipSeededEvent reports whether a non-root relay should withhold
-// an unaccepted local event that crosses a project boundary instead of seeding
-// it to a downstream enrollment.
-func RelayShouldSkipSeededEvent(
+// RelaySeedFilter tracks issues whose introduction event was withheld while
+// seeding ordered relay history so follow-up events for an unintroduced issue
+// (or unaccepted local events referencing it) are not emitted to peers that
+// never saw the issue created.
+type RelaySeedFilter struct {
+	introduced map[string]bool
+	withheld   map[string]bool
+}
+
+// IsWithheld reports whether issueUID had its introduction event withheld and
+// has not been introduced into the seeded stream.
+func (f *RelaySeedFilter) IsWithheld(issueUID string) bool {
+	return f != nil && issueUID != "" && f.withheld[issueUID]
+}
+
+// ObserveIntroduced records an issue whose creation or snapshot is already
+// present in the seeded stream or an installed checkpoint.
+func (f *RelaySeedFilter) ObserveIntroduced(event db.RemoteEvent) {
+	if event.Type != "issue.created" && event.Type != "issue.snapshot" {
+		return
+	}
+	issueUID := db.EventIssueUID(event.IssueUID)
+	if issueUID == "" {
+		return
+	}
+	if f.introduced == nil {
+		f.introduced = map[string]bool{}
+	}
+	f.introduced[issueUID] = true
+	delete(f.withheld, issueUID)
+}
+
+func (f *RelaySeedFilter) observeWithheld(event db.RemoteEvent) {
+	if event.Type != "issue.created" && event.Type != "issue.snapshot" {
+		return
+	}
+	issueUID := db.EventIssueUID(event.IssueUID)
+	if issueUID == "" || f.introduced[issueUID] {
+		return
+	}
+	if f.withheld == nil {
+		f.withheld = map[string]bool{}
+	}
+	f.withheld[issueUID] = true
+}
+
+// ShouldSkipSeededEvent reports whether a non-root relay should withhold an
+// unaccepted local event that crosses a project boundary or depends on an
+// issue whose introduction was withheld earlier in the ordered stream.
+func (f *RelaySeedFilter) ShouldSkipSeededEvent(
 	ctx context.Context,
 	tx db.Transaction,
 	instanceUID, projectUID string,
@@ -297,10 +343,113 @@ func RelayShouldSkipSeededEvent(
 	crosses func(db.RemoteEvent) (bool, error),
 ) (bool, error) {
 	inHubStream, err := db.RelayEventInHubStream(ctx, tx, instanceUID, projectUID, event)
-	if err != nil || inHubStream {
+	if err != nil {
 		return false, err
 	}
-	return crosses(event)
+	if inHubStream {
+		f.ObserveIntroduced(event)
+		return false, nil
+	}
+	return f.ShouldSkipLocalEvent(event, crosses)
+}
+
+// ShouldSkipLocalEvent reports whether an unaccepted local event should be
+// withheld because it crosses a project boundary or depends on an issue whose
+// introduction was withheld earlier in the ordered stream.
+func (f *RelaySeedFilter) ShouldSkipLocalEvent(
+	event db.RemoteEvent,
+	crosses func(db.RemoteEvent) (bool, error),
+) (bool, error) {
+	if f.referencesWithheld(event) {
+		f.observeWithheld(event)
+		return true, nil
+	}
+	crossing, err := crosses(event)
+	if err != nil {
+		return false, err
+	}
+	if crossing {
+		f.observeWithheld(event)
+		return true, nil
+	}
+	f.ObserveIntroduced(event)
+	return false, nil
+}
+
+func (f *RelaySeedFilter) referencesWithheld(event db.RemoteEvent) bool {
+	if len(f.withheld) == 0 {
+		return false
+	}
+	issueUID := db.EventIssueUID(event.IssueUID)
+	isIntro := event.Type == "issue.created" || event.Type == "issue.snapshot"
+	if !isIntro && issueUID != "" && f.withheld[issueUID] {
+		return true
+	}
+	if event.RelatedIssueUID != nil && f.withheld[*event.RelatedIssueUID] {
+		return true
+	}
+	payload := db.PayloadMap(event.Payload)
+	if len(payload) == 0 {
+		return false
+	}
+	for _, key := range []string{"from_uid", "to_uid", "from_issue_uid", "to_issue_uid", "link_from_uid", "link_to_uid", "parent_uid"} {
+		if uid, ok := db.StringValue(payload[key]); ok && f.withheld[uid] {
+			return true
+		}
+	}
+	if event.Type == "issue.links_changed" {
+		for _, key := range []string{"parent_set_uid", "parent_removed_uid"} {
+			if uid, ok := db.StringValue(payload[key]); ok && f.withheld[uid] {
+				return true
+			}
+		}
+		for _, key := range []string{
+			"blocks_added_uids", "blocks_removed_uids",
+			"blocked_by_added_uids", "blocked_by_removed_uids",
+			"related_added_uids", "related_removed_uids",
+		} {
+			raw, found := payload[key]
+			if !found {
+				continue
+			}
+			var uids []string
+			if json.Unmarshal(raw, &uids) == nil {
+				for _, uid := range uids {
+					if f.withheld[uid] {
+						return true
+					}
+				}
+			}
+		}
+	}
+	if isIntro || event.Type == db.RepeatedImportEventType {
+		if raw, found := payload["links"]; found {
+			var links []db.IssueDocumentLink
+			if json.Unmarshal(raw, &links) == nil {
+				for _, link := range links {
+					if f.withheld[link.ToIssueUID] {
+						return true
+					}
+				}
+			}
+		}
+	}
+	if event.Type == "issue.closed" || event.Type == "issue.close_history" {
+		if raw, found := payload["evidence"]; found {
+			var evidence []db.Evidence
+			if json.Unmarshal(raw, &evidence) == nil {
+				for _, item := range evidence {
+					if item.Type != "duplicate-of" && item.Type != "superseded-by" {
+						continue
+					}
+					if parsed, err := shortid.Parse(item.IssueRef); err == nil && parsed.ULID != "" && f.withheld[parsed.ULID] {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 // replicaStreamLookup resolves a hub-stream issue that left a replica through a

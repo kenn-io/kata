@@ -1,9 +1,11 @@
 package storetest
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"encoding/json/v2"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federation/federationtest"
+	"go.kenn.io/kata/internal/jsonl"
 	"go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -270,6 +273,305 @@ func TestRootHubStillResetsAndOmitsMovedIssue(t *testing.T) {
 			require.ErrorIs(t, err, db.ErrNotFound, "a task moved out of the root hub must never reach downstream replicas")
 		})
 	}
+}
+
+// After exporting a disconnected replica, restoring with --new-instance, and
+// re-enrolling as a relay, former local identities recorded under
+// former_instance_uid.* must still require a root receipt to count as part of
+// the hub stream. Unaccepted former-local work must not leak to downstream
+// leaves, while genuinely receipted former-local work and remote hub work
+// continue forwarding.
+func TestRelayBootstrapAfterNewInstanceRestoreWithholdsFormerLocalWork(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			checkRelayBootstrapAfterNewInstanceRestore(t, backend)
+		})
+	}
+}
+
+func checkRelayBootstrapAfterNewInstanceRestore(t *testing.T, backend string) {
+	t.Helper()
+	ctx := t.Context()
+	root := federationtest.NewRecoveryRoot(t, backend)
+	rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+
+	shared, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+		ProjectID: root.Project.ID,
+		Title:     "Shared hub task",
+		Body:      "hub body",
+		Author:    root.Account,
+	})
+	require.NoError(t, err)
+
+	relay := federationtest.NewRelayMatrixNode(t, backend, "relay-member")
+	federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+	federationtest.SyncRelayMatrixNode(t, relay)
+
+	// Author a task on the relay and sync it so the root hub issues a receipt.
+	acceptedFromRelay, _, err := relay.Store.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: relay.Project.ID,
+		Title:     "Accepted relay task",
+		Body:      "accepted relay body",
+		Author:    relay.Account,
+	})
+	require.NoError(t, err)
+	federationtest.SyncRelayMatrixNode(t, relay)
+
+	// Disconnect, add unaccepted local work, and move tasks into a restricted project.
+	_, err = relay.Store.LeaveFederationReplica(ctx, relay.Project.ID)
+	require.NoError(t, err)
+
+	localShared, err := relay.Store.IssueByUID(ctx, shared.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	_, _, err = relay.Store.CreateComment(ctx, db.CreateCommentParams{
+		IssueID: localShared.ID,
+		Author:  relay.Account,
+		Body:    "former-instance pre-move comment on hub task",
+	})
+	require.NoError(t, err)
+
+	localAccepted, err := relay.Store.IssueByUID(ctx, acceptedFromRelay.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	_, _, err = relay.Store.CreateComment(ctx, db.CreateCommentParams{
+		IssueID: localAccepted.ID,
+		Author:  relay.Account,
+		Body:    "former-instance pre-move comment on accepted task",
+	})
+	require.NoError(t, err)
+
+	offlineOnly, _, err := relay.Store.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: relay.Project.ID,
+		Title:     "Former-instance offline-only task",
+		Body:      "private offline-only body",
+		Author:    relay.Account,
+	})
+	require.NoError(t, err)
+
+	private, err := relay.Store.CreateProject(ctx, "private-project")
+	require.NoError(t, err)
+	for _, issue := range []db.Issue{localShared, localAccepted, offlineOnly} {
+		_, err = relay.Store.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+			IssueID:       issue.ID,
+			FromProjectID: relay.Project.ID,
+			ToProjectID:   private.ID,
+			IfMatchRev:    issue.Revision,
+			Actor:         relay.Account,
+		})
+		require.NoError(t, err)
+	}
+	_, _, err = relay.Store.SetProjectAccessPolicy(ctx, db.ProjectAccessPolicy{
+		ProjectUID: private.UID,
+		Visibility: "teams",
+		Revision:   1,
+	}, "admin")
+	require.NoError(t, err)
+
+	// Export the disconnected replica and restore with --new-instance.
+	var backup bytes.Buffer
+	require.NoError(t, jsonl.Export(ctx, relay.Store, &backup, jsonl.ExportOptions{IncludeDeleted: true}))
+	restoredStore := federationtest.OpenRelayMatrixStore(t, backend, false)
+	require.NoError(t, jsonl.ImportWithOptions(ctx, bytes.NewReader(backup.Bytes()), restoredStore, jsonl.ImportOptions{
+		RequireFreshTarget: true,
+		NewInstance:        true,
+	}))
+	require.NotEqual(t, relay.Store.InstanceUID(), restoredStore.InstanceUID())
+	former, err := restoredStore.FormerInstanceUIDs(ctx)
+	require.NoError(t, err)
+	require.Contains(t, former, relay.Store.InstanceUID())
+
+	_, restoredKey, err := ed25519.GenerateKey(nil)
+	require.NoError(t, err)
+	restored := &federationtest.RelayMatrixNode{
+		Store:       restoredStore,
+		Signer:      db.RootAttributionSigner{AuthorityUID: restoredStore.InstanceUID(), PrivateKey: restoredKey},
+		UserToken:   relay.UserToken,
+		Account:     "relay-member",
+		Credentials: federationtest.NewFakeCredentialStore(),
+	}
+	restored.Serve(t)
+	restoredHTTP := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		(*restored.Handler.Load()).ServeHTTP(w, r)
+	}))
+	t.Cleanup(restoredHTTP.Close)
+	restored.HTTP = restoredHTTP
+	restoredProject, err := restored.Store.ProjectByUID(ctx, root.Project.UID)
+	require.NoError(t, err)
+	restored.Project = restoredProject
+
+	reconnectRelayReplica(t, root, restored)
+	_, _, err = root.Store.CreateComment(rootCtx, db.CreateCommentParams{
+		IssueID: shared.ID,
+		Author:  root.Account,
+		Body:    "hub comment after restore",
+	})
+	require.NoError(t, err)
+	federationtest.SyncRelayMatrixNode(t, restored)
+
+	leaf := federationtest.NewRelayMatrixNode(t, backend, "leaf-member")
+	//nolint:gosec // Deterministic fixture credential, never an operational secret.
+	_, _, err = restored.Store.CreateAPIToken(ctx, db.CreateAPITokenParams{
+		Actor:          "leaf-member",
+		AdminActor:     "admin",
+		PlaintextToken: "leaf-on-restored-relay-test-token",
+	})
+	require.NoError(t, err)
+	restored.UserToken = "leaf-on-restored-relay-test-token"
+	federationtest.EnrollRelayMatrixReplica(t, restored, leaf, "leaf-project", false)
+
+	leafBinding, err := leaf.Store.FederationBindingByProject(ctx, leaf.Project.ID)
+	require.NoError(t, err)
+	required, err := restored.Store.(db.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, leafBinding.RelayConfig.BindingUID)
+	require.NoError(t, err)
+	assert.False(t, required)
+
+	federationtest.SyncRelayMatrixNode(t, leaf)
+
+	copiedShared, err := leaf.Store.IssueByUID(ctx, shared.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, "hub body", copiedShared.Body)
+	sharedComments, err := leaf.Store.CommentsByIssue(ctx, copiedShared.ID)
+	require.NoError(t, err)
+	require.Len(t, sharedComments, 1)
+	require.Equal(t, "hub comment after restore", sharedComments[0].Body)
+
+	copiedAccepted, err := leaf.Store.IssueByUID(ctx, acceptedFromRelay.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, "accepted relay body", copiedAccepted.Body)
+	acceptedComments, err := leaf.Store.CommentsByIssue(ctx, copiedAccepted.ID)
+	require.NoError(t, err)
+	require.Empty(t, acceptedComments, "unaccepted former-instance pre-move comment must not leak")
+
+	_, err = leaf.Store.IssueByUID(ctx, offlineOnly.UID, db.IncludeDeletedYes)
+	require.ErrorIs(t, err, db.ErrNotFound, "former-instance local-only task moved to a private project must not leak")
+}
+
+// Creating an issue offline with a link to a private project, then unlinking
+// and editing it, must not emit follow-up unlink/edit events for an issue whose
+// creation was withheld, either upstream to the root or downstream to a leaf.
+func TestRelayBootstrapWithholdsFollowUpEventsForWithheldOfflineIssue(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			checkRelayBootstrapWithheldOfflineIssueFollowUps(t, backend)
+		})
+	}
+}
+
+func checkRelayBootstrapWithheldOfflineIssueFollowUps(t *testing.T, backend string) {
+	t.Helper()
+	ctx := t.Context()
+	root := federationtest.NewRecoveryRoot(t, backend)
+	rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+
+	hubTask, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{
+		ProjectID: root.Project.ID,
+		Title:     "Hub task",
+		Body:      "hub text",
+		Author:    root.Account,
+	})
+	require.NoError(t, err)
+
+	relay := federationtest.NewRelayMatrixNode(t, backend, "relay-member")
+	federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+	federationtest.SyncRelayMatrixNode(t, relay)
+
+	// Disconnect and create an offline issue initially linked to a private project.
+	_, err = relay.Store.LeaveFederationReplica(ctx, relay.Project.ID)
+	require.NoError(t, err)
+
+	private, err := relay.Store.CreateProject(ctx, "private-project")
+	require.NoError(t, err)
+	privIssue, _, err := relay.Store.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: private.ID,
+		Title:     "Private peer",
+		Author:    relay.Account,
+	})
+	require.NoError(t, err)
+
+	offlineLinked, _, err := relay.Store.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: relay.Project.ID,
+		Title:     "Offline linked task",
+		Body:      "initial offline body",
+		Author:    relay.Account,
+		Links:     []db.InitialLink{{Type: "related", ToNumber: privIssue.ID}},
+	})
+	require.NoError(t, err)
+	links, err := relay.Store.LinksByIssue(ctx, offlineLinked.ID)
+	require.NoError(t, err)
+	require.Len(t, links, 1)
+	_, err = relay.Store.DeleteLinkAndEvent(ctx, links[0], db.LinkEventParams{
+		EventType:    "issue.unlinked",
+		EventIssueID: offlineLinked.ID,
+		Actor:        relay.Account,
+		FromUID:      offlineLinked.UID,
+		ToUID:        privIssue.UID,
+		FromShortID:  offlineLinked.ShortID,
+		ToShortID:    privIssue.ShortID,
+	})
+	require.NoError(t, err)
+	editedBody := "edited after unlinking"
+	_, _, _, err = relay.Store.EditIssue(ctx, db.EditIssueParams{
+		IssueID: offlineLinked.ID,
+		Body:    &editedBody,
+		Actor:   relay.Account,
+	})
+	require.NoError(t, err)
+	_, _, err = relay.Store.CreateComment(ctx, db.CreateCommentParams{
+		IssueID: offlineLinked.ID,
+		Author:  relay.Account,
+		Body:    "comment after unlinking",
+	})
+	require.NoError(t, err)
+
+	// A clean offline issue created without crossing boundaries should still sync.
+	offlineClean, _, err := relay.Store.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: relay.Project.ID,
+		Title:     "Offline clean task",
+		Body:      "clean initial",
+		Author:    relay.Account,
+	})
+	require.NoError(t, err)
+	cleanEdited := "clean edited"
+	_, _, _, err = relay.Store.EditIssue(ctx, db.EditIssueParams{
+		IssueID: offlineClean.ID,
+		Body:    &cleanEdited,
+		Actor:   relay.Account,
+	})
+	require.NoError(t, err)
+
+	// Reconnect to root, enroll a downstream leaf, and sync both hops.
+	reconnectRelayReplica(t, root, relay)
+	federationtest.SyncRelayMatrixNode(t, relay)
+
+	leaf := federationtest.NewRelayMatrixNode(t, backend, "leaf-member")
+	federationtest.EnrollRelayMatrixReplica(t, relay, leaf, "leaf-project", false)
+	leafBinding, err := leaf.Store.FederationBindingByProject(ctx, leaf.Project.ID)
+	require.NoError(t, err)
+	required, err := relay.Store.(db.RelayResetBootstrapStore).RelayEnrollmentNeedsReset(ctx, leafBinding.RelayConfig.BindingUID)
+	require.NoError(t, err)
+	assert.False(t, required)
+
+	federationtest.SyncRelayMatrixNode(t, leaf)
+
+	gotHub, err := leaf.Store.IssueByUID(ctx, hubTask.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, "hub text", gotHub.Body)
+
+	gotClean, err := leaf.Store.IssueByUID(ctx, offlineClean.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, cleanEdited, gotClean.Body)
+
+	_, err = leaf.Store.IssueByUID(ctx, offlineLinked.UID, db.IncludeDeletedYes)
+	require.ErrorIs(t, err, db.ErrNotFound, "offline issue with withheld creation must not appear on leaf")
+	_, err = root.Store.IssueByUID(ctx, offlineLinked.UID, db.IncludeDeletedYes)
+	require.ErrorIs(t, err, db.ErrNotFound, "offline issue with withheld creation must not appear on root")
+
+	quarantines, err := leaf.Store.ActiveFederationQuarantinesByProject(ctx, leaf.Project.ID)
+	require.NoError(t, err)
+	require.Empty(t, quarantines)
+
+	localHeld, err := relay.Store.IssueByUID(ctx, offlineLinked.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, editedBody, localHeld.Body)
 }
 
 // reconnectRelayReplica re-enrolls an existing relay project against upstream.

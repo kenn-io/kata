@@ -946,13 +946,19 @@ func RelayIssueHeldLocally(ctx context.Context, q MoveQuery, issueUID, streamUID
  SELECT 1 FROM events e
  WHERE e.issue_uid=$1 AND e.project_id+0=$2
    AND (
-     e.origin_instance_uid<>(SELECT value FROM meta WHERE key='instance_uid')
+     (
+       e.origin_instance_uid<>(SELECT value FROM meta WHERE key='instance_uid')
+       AND NOT EXISTS(
+         SELECT 1 FROM meta former
+         WHERE former.key=$4 || e.origin_instance_uid
+       )
+     )
      OR EXISTS(
        SELECT 1 FROM federation_event_provenance r
        WHERE r.project_uid=$3 AND r.event_uid=e.uid AND r.content_hash=e.content_hash
      )
    )
-)`, issueUID, streamID, streamUID).Scan(&inHubStream)
+)`, issueUID, streamID, streamUID, FormerInstanceUIDMetaPrefix).Scan(&inHubStream)
 	return inHubStream, err
 }
 
@@ -982,11 +988,19 @@ func RelayShortIDHeldLocally(ctx context.Context, q MoveQuery, streamUID, shortI
 }
 
 // RelayEventInHubStream reports whether event on a non-root relay belongs to
-// the upstream hub's shared stream (either originated elsewhere or attested by
-// a stored root receipt), rather than unaccepted local work.
+// the upstream hub's shared stream (either originated at a remote instance or
+// attested by a stored root receipt), rather than unaccepted local work
+// authored under this store's current or former instance identities.
 func RelayEventInHubStream(ctx context.Context, q MoveQuery, instanceUID, projectUID string, event RemoteEvent) (bool, error) {
 	if event.OriginInstanceUID != instanceUID {
-		return true, nil
+		var inHubStream bool
+		err := q.QueryRowContext(ctx, `SELECT
+ NOT EXISTS(SELECT 1 FROM meta WHERE key=$1)
+ OR EXISTS(
+   SELECT 1 FROM federation_event_provenance
+   WHERE project_uid=$2 AND event_uid=$3 AND content_hash=$4
+ )`, FormerInstanceUIDMetaPrefix+event.OriginInstanceUID, projectUID, event.EventUID, event.ContentHash).Scan(&inHubStream)
+		return inHubStream, err
 	}
 	var receipted bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS(
