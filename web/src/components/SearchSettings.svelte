@@ -14,7 +14,6 @@
   import { orvalFetch } from '../lib/api/client'
   import {
     getLocalEmbeddings,
-    getRestartLocalEmbeddingsUrl,
     getTurnOffLocalEmbeddingsUrl,
     getTurnOnLocalEmbeddingsUrl,
     type LocalEmbeddingsStatus,
@@ -26,8 +25,8 @@
   interface Props {
     canAdministerDaemon: boolean
     /**
-     * Whether this session may write. Turn off needs it; Turn on and restart
-     * also admit an access administrator, such as the bootstrap session.
+     * Whether this session may write. Turn off needs it; Turn on also admits
+     * an access administrator, such as the bootstrap session.
      */
     writable: boolean
     /**
@@ -42,12 +41,11 @@
   let { canAdministerDaemon, writable, postFetch, remoteHost = undefined }: Props = $props()
 
   const pollMs = 2000
-  const restartWaitMs = 120_000
   // Ollama shows its status only; switching to the built-in server comes later.
   // The section already says Search by meaning, so the row names its status.
   const labels = { name: 'Status', keepsIndex: '', indexing: 'Preparing {done} of {total} {items}' }
-  // Count-free indexing and a saved setting waiting on a restart use the
-  // row's one state with no progress bar, so they say only that it's turning on.
+  // Count-free indexing uses the row's one state with no progress bar, so it
+  // says only that it's turning on.
   const turningOn: SearchByMeaningState = { kind: 'downloaded' }
   const turningOnLabels = {
     name: 'Status',
@@ -60,14 +58,11 @@
   let status = $state<LocalEmbeddingsStatus>()
   let loading = $state(true)
   let posting = $state(false)
-  let restartRequestPending = false
-  let restartDeadline = $state(0)
-  let restartPending = $derived(restartDeadline > 0)
   // Set when a Turn on request fails; a read showing a job clears it.
   let requestError = $state<string>()
   // Aborted when the page goes away.
   let page: AbortController | undefined
-  // Fences reads across setup requests and settled restart responses.
+  // Fences reads across setup requests.
   let posts = 0
   let reads = 0
   // The newest read whose response was adopted; older responses are dropped.
@@ -76,71 +71,31 @@
 
   let job = $derived(status?.job)
   let setupDetails = $derived(
-    canAdministerDaemon &&
-      !requestError &&
-      !restartPending &&
-      (job?.state === 'failed' || job?.state === 'restart')
-      ? job.error
-      : undefined,
+    canAdministerDaemon && !requestError && job?.state === 'failed' ? job.error : undefined,
   )
-  let restarting = $derived(job?.state === 'restart')
-  let turningOff = $derived(job?.turning_off === true)
   let base = $derived(status ? rowState(status) : undefined)
   let countFree = $derived(base?.kind === 'indexing' && !base.total)
-  let turning = $derived(restarting || countFree)
-  let row = $derived(turning ? turningOn : base)
+  let row = $derived(countFree ? turningOn : base)
   let count = $derived(row?.kind === 'indexing' ? row.total : 0)
+  // The daemon reports an endpoint only for its active server, which stays in
+  // use while it rebuilds existing tasks.
   let server = $derived(
-    // The daemon reports an endpoint only for its active server, which stays
-    // in use while it rebuilds existing tasks.
-    !restarting && status?.endpoint
+    status?.endpoint
       ? [status.endpoint, status.model, status.dimensions ? `${status.dimensions} dimensions` : '']
           .filter(Boolean)
           .join(' · ')
       : '',
   )
-  let restartLabels = $derived({
-    name: 'Status',
-    off:
-      restartPending || status?.restart_in_progress
-        ? 'Restarting…'
-        : turningOff
-          ? 'Turning off'
-          : 'Turning on',
-    turnOn: 'Restart Kata…',
-    downloaded:
-      status?.restart_in_progress || restartPending
-        ? ''
-        : status?.can_restart && canAdministerDaemon
-          ? remoteHost
-            ? `Restart Kata on ${remoteHost} to finish.`
-            : 'Restart Kata to finish.'
-          : remoteHost
-            ? `Restart the server on ${remoteHost} to finish.`
-            : 'Restart the server to finish.',
-  })
-  let failure = $derived(
-    requestError ??
-      (!restartPending && (job?.state === 'failed' || job?.state === 'restart')
-        ? job.error
-        : undefined),
-  )
+  let failure = $derived(requestError ?? (job?.state === 'failed' ? job.error : undefined))
   // Indexing keeps polling while failed, so the note clears once a pass succeeds.
   let indexingFailed = $derived(status?.indexing?.failed === true)
 
   // Turn off sits beside the status while search by meaning is active and idle.
   // The daemon that answers the read says whether it applies, so one that
   // predates the field never shows it.
-  let canTurnOff = $derived(
-    canAdministerDaemon && writable && status?.can_turn_off === true && !restartPending,
-  )
+  let canTurnOff = $derived(canAdministerDaemon && writable && status?.can_turn_off === true)
 
-  // The borrowed state offers an action only when restart is available.
-  let readonly = $derived(
-    restarting
-      ? !(status?.can_restart && canAdministerDaemon && !restartPending)
-      : turning || !(status?.can_change && canAdministerDaemon),
-  )
+  let readonly = $derived(countFree || !(status?.can_change && canAdministerDaemon))
 
   $effect(() => {
     const abort = new AbortController()
@@ -192,8 +147,7 @@
 
   // Polling runs only while something is under way.
   function active(current: LocalEmbeddingsStatus | undefined): boolean {
-    const state = current?.job?.state
-    return state === 'downloading' || state === 'restart' || !!current?.indexing
+    return current?.job?.state === 'downloading' || !!current?.indexing
   }
 
   // Adopts every successful read and keeps the last one through failed reads.
@@ -215,31 +169,13 @@
     if (next) {
       adopted = read
       if (
-        next.restart_in_progress ||
         next.job?.error !== status?.job?.error ||
         next.job?.state !== status?.job?.state ||
         next.provider !== status?.provider ||
         next.indexing
       )
         requestError = undefined
-      if (next.restart_in_progress) restartDeadline = Date.now() + restartWaitMs
-      if (
-        restartPending &&
-        (next.job?.state !== 'restart' ||
-          ((next.job?.error || next.can_restart) &&
-            (!restartRequestPending || status?.restart_in_progress)))
-      ) {
-        restartDeadline = 0
-        posts++
-        if (next.can_restart && !next.job?.error)
-          requestError = "Couldn't confirm restart. Try again."
-      }
       status = next
-    }
-    if (restartPending && !next?.can_restart && Date.now() >= restartDeadline) {
-      requestError = remoteHost
-        ? `Couldn't reach ${remoteHost}. Kata keeps trying. If its address changed, ask your administrator for the new address and open Kata there.`
-        : "Couldn't reconnect. Open Kata again."
     }
     loading = false
     poll()
@@ -247,42 +183,8 @@
 
   function poll(): void {
     clearTimeout(timer)
-    if (page?.signal.aborted || posting || (!restartPending && !active(status))) return
+    if (page?.signal.aborted || posting || !active(status)) return
     timer = setTimeout(() => void refresh(), pollMs)
-  }
-
-  async function restartDaemon(): Promise<void> {
-    if (posting || restartPending || !page) return
-    if (
-      !confirm(
-        "Restart Kata? It reconnects in a moment. If anyone else is connected, they disconnect briefly. If you sign in with a token, you'll need to enter it again.",
-      )
-    )
-      return
-    const signal = page.signal
-    restartDeadline = Date.now() + restartWaitMs
-    requestError = undefined
-    const post = ++posts
-    restartRequestPending = true
-    poll()
-    try {
-      const response = await postFetch(getRestartLocalEmbeddingsUrl(), {
-        method: 'POST',
-        signal: AbortSignal.any([signal, AbortSignal.timeout(pollMs * 5)]),
-      })
-      if (post === posts && !response.ok) {
-        restartDeadline = 0
-        requestError = "Couldn't restart Kata. Try again."
-      }
-    } catch {
-      // A lost response can mean the daemon is restarting.
-    } finally {
-      if (post === posts) {
-        restartRequestPending = false
-        posts++
-        if (!signal.aborted) poll()
-      }
-    }
   }
 
   function turnOn(): Promise<void> {
@@ -332,15 +234,15 @@
 <div class="search-settings">
   <SettingsSection title="Search by meaning">
     {#if row}
-      <div class="search-row" class:turning-on={turning}>
+      <div class="search-row" class:turning-on={countFree}>
         <!-- Disables Turn on and Turn off while a request is in flight. -->
         <fieldset class="row-actions" class:has-turn-off={canTurnOff} disabled={posting}>
           <SearchByMeaningRow
             state={row}
             itemNoun={count === 1 ? 'task' : 'tasks'}
-            labels={restarting ? restartLabels : countFree ? turningOnLabels : labels}
+            labels={countFree ? turningOnLabels : labels}
             {readonly}
-            onturnon={restarting ? restartDaemon : turnOn}
+            onturnon={turnOn}
             onusebuiltin={() => {}}
           />
           {#if canTurnOff}
@@ -358,11 +260,7 @@
             live
             tone="error"
             icon={errorIcon}
-            message={setupDetails
-              ? restarting
-                ? "Couldn't restart Kata. Try again."
-                : "Couldn't turn on search by meaning."
-              : failure}
+            message={setupDetails ? "Couldn't turn on search by meaning." : failure}
           />
           {#if setupDetails}
             <Disclosure variant="plain" title="Details" class="search-details">
@@ -421,8 +319,8 @@
     row-gap: var(--space-4);
   }
 
-  /* Count-free indexing and a pending restart borrow the Off chip, so they
-     take the info tone indexing's own Turning on chip wears. */
+  /* Count-free indexing borrows the Off chip, so it takes the info tone
+     indexing's own Turning on chip wears. */
   .turning-on :global(.kit-chip--tone-muted) {
     background: color-mix(in srgb, var(--accent-blue) 15%, transparent);
     color: color-mix(in srgb, var(--accent-blue) 65%, var(--text-primary));
