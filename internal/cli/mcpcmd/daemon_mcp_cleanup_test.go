@@ -30,7 +30,7 @@ func TestDaemonMCPShutdownJoinsActivity(t *testing.T) {
 			home := clitest.DeploymentHome(t)
 			store := realdaemon.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 			t.Cleanup(func() { require.NoError(t, store.Close()) })
-			_, _, err := store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "test-mcp-token", Actor: "example-agent", AdminActor: db.BootstrapActor})
+			_, _, err := store.CreateAPIToken(t.Context(), db.CreateAPITokenParams{PlaintextToken: "test-mcp-token", Actor: "example-agent", AdminActor: db.BootstrapActor}) //nolint:gosec // G101: fixture token used only by the in-memory test server.
 			require.NoError(t, err)
 			synctest.Test(t, func(t *testing.T) {
 				started, release := make(chan struct{}), make(chan struct{})
