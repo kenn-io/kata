@@ -1080,7 +1080,7 @@ func localEmbeddingsIndex(current, next config.EmbeddingsConfig) (string, error)
 
 // sharedNomicFallback keeps receivers compatible with a root that has not moved yet.
 func sharedNomicFallback(ctx context.Context, store db.Storage, current config.EmbeddingsConfig, dsn string) (config.EmbeddingsConfig, *embedding.Client, string, bool, error) {
-	if current.Off || !current.BuiltInDefault {
+	if !current.BuiltInDefault {
 		return current, nil, "", false, nil
 	}
 	var client *embedding.Client

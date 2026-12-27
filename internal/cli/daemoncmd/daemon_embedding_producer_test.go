@@ -133,11 +133,6 @@ func TestSharedNomicFallback(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, use)
 	require.Equal(t, nomic.Model, taggedFallback.Model)
-	off := current
-	off.Off = true
-	_, _, _, use, err = sharedNomicFallback(ctx, store, off, filepath.Join(home, "kata.db"))
-	require.NoError(t, err)
-	require.False(t, use)
 	setProducer(other, recipe)
 	fallback, _, _, use, err := sharedNomicFallback(ctx, store, tagged.Embeddings, filepath.Join(home, "kata.db"))
 	require.NoError(t, err)
