@@ -154,6 +154,16 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 		}
 		more := len(res.Hits) > limit
 		incomplete := more || res.Degraded || res.CandidateCapReached
+		if res.Mode != search.ModeLexical {
+			incomplete = incomplete || in.IncludeDeleted
+			if !incomplete && direct && binding.PushEnabled {
+				pending, _, err := cfg.DB.PendingFederationPushStats(ctx, in.ProjectID, cfg.DB.InstanceUID(), binding.PushCursorEventID)
+				if err != nil {
+					return nil, httpd.InternalAPIError(err)
+				}
+				incomplete = pending > 0
+			}
+		}
 		page := api.PageMetadata{Complete: !incomplete, Truncated: incomplete}
 		if more {
 			res.Hits = res.Hits[:limit]

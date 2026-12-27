@@ -75,6 +75,26 @@ func TestDirectSpokeSearchUsesHubResults(t *testing.T) {
 	require.True(t, body.Truncated)
 }
 
+func TestDirectSpokeSearchCompleteness(t *testing.T) {
+	spoke, replica, _, _ := daemontest.NewDirectSpokeSearchFixture(t)
+	check := func(query string, complete bool) {
+		t.Helper()
+		resp, raw := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=concept&%s", replica.ID, query))
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+		var body api.SearchResponse
+		require.NoError(t, json.Unmarshal(raw, &body.Body))
+		assert.Equal(t, complete, body.Body.Complete, query)
+		assert.Equal(t, !complete, body.Body.Truncated, query)
+	}
+	check("mode=semantic&include_deleted=true", false)
+	check("mode=hybrid&include_deleted=true", false)
+	_, _, err := spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: replica.ID, Title: "pending concept", Author: "tester"})
+	require.NoError(t, err)
+	check("mode=semantic", false)
+	check("mode=hybrid", false)
+	check("mode=lexical&include_deleted=true", true)
+}
+
 func TestDirectSpokeSearchAtCandidateCap(t *testing.T) {
 	search.SetCandidateLimitsForTest(t, 1, 3)
 	spoke, replica, _, _ := daemontest.NewDirectSpokeSearchFixture(t)
