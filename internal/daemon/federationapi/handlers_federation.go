@@ -141,7 +141,8 @@ func registerFederationHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if in.Auto {
 			mode = "auto"
 		}
-		res, err := search.Hybrid(ctx, cfg.DB, cfg.VectorIndex, cfg.Embedder, search.HybridParams{ProjectID: in.ProjectID, Query: in.Query, ProbeLimit: limit, Requested: mode, Status: in.Status, Labels: in.Labels, ExcludeLabels: in.ExcludeLabels, EmbeddingProjectAllowed: cfg.EmbeddingProjectAllowed})
+		state := cfg.Search()
+		res, err := search.Hybrid(ctx, cfg.DB, state.VectorIndex, state.Embedder, search.HybridParams{ProjectID: in.ProjectID, Query: in.Query, ProbeLimit: limit, Requested: mode, Downloading: state.Downloading, Status: in.Status, Labels: in.Labels, ExcludeLabels: in.ExcludeLabels, EmbeddingProjectAllowed: cfg.EmbeddingProjectAllowed})
 		if err != nil {
 			if me, ok := errors.AsType[*search.ModeError](err); ok {
 				return nil, api.NewError(me.Status(), "unavailable", me.Error(), "", nil)
@@ -1910,10 +1911,14 @@ func buildProjectFederationBody(ctx context.Context, store db.Storage, projectID
 			return api.ProjectFederationBody{}, httpd.InternalAPIError(err)
 		}
 		if resetTo > 0 {
-			binding, _, err = store.RefreshProjectFederationBaseline(ctx, projectID, "federation")
+			// The reset may only tell local clients to reload. The federation
+			// read refreshes the baseline only when history was lost: a needless
+			// refresh restamps every issue and overrides spokes' offline edits.
+			result, err := store.ReadFederation(ctx, db.FederationReadParams{ProjectID: projectID, Features: db.SupportedEventFeatures, Metadata: true})
 			if err != nil {
-				return api.ProjectFederationBody{}, httpd.InternalAPIError(err)
+				return api.ProjectFederationBody{}, replica.FederationError(err)
 			}
+			binding = result.Binding
 		}
 	}
 	through := binding.ReplayHorizonEventID

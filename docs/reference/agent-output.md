@@ -1,7 +1,7 @@
 ---
 title: Agent output format
 description: Reference Kata's compact, stable agent output format and its command-specific response contracts.
-last_edited: 2026-12-25
+last_edited: 2026-12-26
 ---
 
 # Agent output format
@@ -185,8 +185,10 @@ OK list count=3
 - issue=j9k2 status=closed title="Old task" revision=3
 ```
 
-In `kata list` and `kata search`, `blocked=true` marks an open issue with an open blocker. Other
-rows omit it.
+In `kata list` and `kata search`, `blocked=true` marks an open issue with an open
+blocker. Other rows omit it. In a project synced directly from a hub, semantic and
+hybrid searches also return the hub's own results, which never have the marker.
+There, a missing marker doesn't mean that the issue is ready.
 
 When the daemon returns page metadata, list and search headers include
 `complete=true|false`. A page you can continue adds `next_cursor=...`, and a
@@ -258,10 +260,11 @@ can inspect these read-only commands before running the separately confirmed
 `quarantine retry` or `quarantine skip` mutation.
 
 `kata search` adds a `mode=` field to its header (`lexical`, `hybrid`, or
-`semantic`) to show which strategy actually ran. If an embedding endpoint is
-configured but could not serve a query, the search falls back to lexical and
-adds `degraded=<reason>` after `complete=false`. When the query runs without
-fallback, Kata omits `degraded=`. Result rows carry `matched=` listing the
+`semantic`) to show which strategy actually ran. By default, if an embedding
+endpoint is configured but can't serve a query, the search falls back to lexical
+and adds `degraded=<reason>`. With `--hybrid` or `--semantic`, it returns an error
+instead. `degraded=` also appears without a fallback, when filters leave the
+semantic results incomplete. Result rows carry `matched=` listing the
 contributing FTS column names, and add `semantic` to that list when the vector
 leg matched the row:
 
