@@ -230,7 +230,7 @@ func foldFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID in
 		if err != nil {
 			return federationMaterialization{}, err
 		}
-		if decisionsNeedMoveApply(projectID, decisions, destinations) {
+		if db.FederatedDecisionsNeedMoveApply(projectID, decisions, destinations) {
 			return federationMaterialization{
 				scopedMoves:         true,
 				needsOwnershipFence: true,

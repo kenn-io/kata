@@ -593,14 +593,14 @@ func (d *Store) upsertFederationBinding(ctx context.Context, b db.FederationBind
 	if err != nil {
 		return db.FederationBinding{}, fmt.Errorf("upsert federation binding: %w", err)
 	}
-	binding, err := federationBindingByProject(ctx, tx, b.ProjectID)
-	if err != nil {
-		return db.FederationBinding{}, err
-	}
 	if previous == nil && b.Role == db.FederationRoleSpoke {
 		if err := db.WithholdLocallyMovedIssueEvents(ctx, tx, b.ProjectID, d.InstanceUID()); err != nil {
 			return db.FederationBinding{}, err
 		}
+	}
+	binding, err := federationBindingByProject(ctx, tx, b.ProjectID)
+	if err != nil {
+		return db.FederationBinding{}, err
 	}
 	if err := reconcileFederationBindingTransitionLinks(ctx, tx, previous, binding); err != nil {
 		return db.FederationBinding{}, err
@@ -1466,7 +1466,7 @@ func (d *Store) materializeFederatedProjectScopedTx(
 	if err != nil {
 		return err
 	}
-	if decisionsNeedMoveApply(projectID, decisions, destinations) {
+	if db.FederatedDecisionsNeedMoveApply(projectID, decisions, destinations) {
 		opts.reconcileLinks = true
 	}
 	if err := d.rehomeFederatedMovedIssues(ctx, tx, moved, projection, decisions, opts.acceptedEventUIDs); err != nil {
@@ -1483,7 +1483,7 @@ func (d *Store) materializeFederatedProjectScopedTx(
 				}
 				continue
 			}
-			destScope, err := scopedDestinationIssueUIDs(ctx, tx, pid, decisions, projection)
+			destScope, err := db.ScopedFederatedDestinationIssueUIDs(ctx, tx, pid, decisions, projection)
 			if err != nil {
 				return err
 			}
@@ -1573,49 +1573,6 @@ func (d *Store) materializeFederatedProjectScopedTx(
 		return updateFederatedProjectMetadataTx(ctx, tx, projectID, projection.ProjectMetadata[binding.HubProjectUID])
 	}
 	return deleteUnreferencedFederatedIssues(ctx, tx, stale)
-}
-
-func scopedDestinationIssueUIDs(ctx context.Context, tx *sql.Tx, destProjectID int64, decisions []db.FederatedMoveDecision, projection db.FoldProjection) ([]string, error) {
-	destUID, err := projectUIDTx(ctx, tx, destProjectID)
-	if err != nil {
-		return nil, err
-	}
-	seen := map[string]struct{}{}
-	var out []string
-	add := func(uid string) {
-		if uid == "" {
-			return
-		}
-		if _, ok := seen[uid]; !ok {
-			seen[uid] = struct{}{}
-			out = append(out, uid)
-		}
-	}
-	for _, decision := range decisions {
-		if decision.TargetID == destProjectID {
-			add(decision.IssueUID)
-		}
-	}
-	for uid, issue := range projection.Issues {
-		if issue.ProjectUID == destUID {
-			add(uid)
-		}
-	}
-	return out, nil
-}
-
-func decisionsNeedMoveApply(projectID int64, decisions []db.FederatedMoveDecision, destinations []int64) bool {
-	for _, pid := range destinations {
-		if pid != projectID {
-			return true
-		}
-	}
-	for _, d := range decisions {
-		if !d.Joined || !d.Exists || d.SourceID != d.TargetID || d.Park || !d.Active {
-			return true
-		}
-	}
-	return false
 }
 
 // planFederatedMaterialization folds a project's events and plans its moves.

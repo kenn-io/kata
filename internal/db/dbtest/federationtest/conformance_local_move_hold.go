@@ -89,6 +89,215 @@ func checkLocalMoveOutlivesHubStream(t *testing.T, store db.Storage) error {
 			require.Equal(t, before, after)
 		})
 	}
+	t.Run("holder shared while hub moves issue to unjoined project", func(t *testing.T) {
+		for _, mode := range []string{"holder as hub", "holder on another hub"} {
+			t.Run(mode, func(t *testing.T) {
+				ctx := t.Context()
+				shared, err := store.CreateProject(ctx, "shared-unjoined-"+mode)
+				require.NoError(t, err)
+				holder, err := store.CreateProject(ctx, "holder-unjoined-"+mode)
+				require.NoError(t, err)
+				bindRejoinSpokes(t, store, shared)
+				issue := createHubIssue(t, store, shared)
+				ordinary := createHubIssue(t, store, shared)
+				_, err = store.LeaveFederationReplica(ctx, shared.ID)
+				require.NoError(t, err)
+
+				issue = moveLocally(t, store, issue, shared, holder)
+				body := "private text"
+				_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: issue.ID, Body: &body, Actor: "new-actor"})
+				require.NoError(t, err)
+				peer, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: holder.ID, Title: "private peer", Author: "new-actor"})
+				require.NoError(t, err)
+				_, _, err = store.CreateLinkAndEvent(ctx,
+					db.CreateLinkParams{FromIssueID: issue.ID, ToIssueID: peer.ID, Type: "related", Author: "new-actor"},
+					db.LinkEventParams{EventType: "issue.linked", EventIssueID: issue.ID, FromShortID: issue.ShortID, FromUID: issue.UID, ToShortID: peer.ShortID, ToUID: peer.UID, Actor: "new-actor"},
+				)
+				require.NoError(t, err)
+				if mode == "holder as hub" {
+					_, err = store.EnableProjectFederation(ctx, holder.ID, "new-actor")
+					require.NoError(t, err)
+				} else {
+					_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+						ProjectID: holder.ID, Role: db.FederationRoleSpoke, HubURL: "https://other-hub.example",
+						HubProjectID: 9, HubProjectUID: holder.UID, Actor: "new-actor", Enabled: true, PushEnabled: true,
+					})
+					require.NoError(t, err)
+				}
+				before, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+
+				bindRejoinSpokes(t, store, shared)
+				unjoinedUID, err := uid.New()
+				require.NoError(t, err)
+				unjoined := db.Project{UID: unjoinedUID, Name: "unjoined-project"}
+				origin, err := uid.New()
+				require.NoError(t, err)
+				clock := before.UpdatedAt.UnixMilli() + 60_000
+				moveEvent := func(target db.Issue, ts int64) db.RemoteEvent {
+					hubCopy := target
+					hubCopy.Body = "hub text"
+					doc := relocationSnapshotDocument(t, hubCopy)
+					raw, err := json.Marshal(map[string]any{
+						"issue_uid": target.UID, "from_project_uid": shared.UID, "from_short_id": target.ShortID,
+						"to_project_uid": unjoinedUID, "to_short_id": target.ShortID, "snapshot": doc,
+					})
+					require.NoError(t, err)
+					return dbtest.NewRemoteEvent(t, unjoined, &target.UID, "issue.moved", "worker", origin, ts, jsontext.Value(raw))
+				}
+				_, err = store.InsertRemoteEvents(ctx, shared.ID, []db.RemoteEvent{
+					dbtest.NewRemoteEvent(t, shared, &issue.UID, "issue.updated", "worker", origin, clock-1, jsontext.Value(`{"body":"hub text"}`)),
+					moveEvent(issue, clock),
+					moveEvent(ordinary, clock+1),
+				})
+				require.NoError(t, err)
+				require.NoError(t, store.MaterializeFederatedProject(ctx, shared.ID))
+				if mode == "holder on another hub" {
+					require.NoError(t, store.MaterializeFederatedProject(ctx, holder.ID))
+				}
+
+				after, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+				require.Equal(t, before, after)
+				links, err := store.LinksByIssue(ctx, after.ID)
+				require.NoError(t, err)
+				require.Len(t, links, 1)
+
+				parkedProj, err := store.ProjectByUID(ctx, unjoinedUID)
+				require.NoError(t, err)
+				parkedIssue, err := store.IssueByUID(ctx, ordinary.UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+				require.Equal(t, parkedProj.ID, parkedIssue.ProjectID)
+			})
+		}
+	})
+	t.Run("ordinary hub move to unjoined project after earlier local move into shared", func(t *testing.T) {
+		ctx := t.Context()
+		localSrc, err := store.CreateProject(ctx, "local-src-before-join")
+		require.NoError(t, err)
+		shared, err := store.CreateProject(ctx, "shared-after-local-move")
+		require.NoError(t, err)
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: localSrc.ID, Title: "moved before join", Author: "new-actor"})
+		require.NoError(t, err)
+		issue = moveLocally(t, store, issue, localSrc, shared)
+		bindRejoinSpokes(t, store, shared)
+
+		unjoinedUID, err := uid.New()
+		require.NoError(t, err)
+		unjoined := db.Project{UID: unjoinedUID, Name: "unjoined-ordinary"}
+		origin, err := uid.New()
+		require.NoError(t, err)
+		clock := issue.UpdatedAt.UnixMilli() + 60_000
+		doc := relocationSnapshotDocument(t, issue)
+		raw, err := json.Marshal(map[string]any{
+			"issue_uid": issue.UID, "from_project_uid": shared.UID, "from_short_id": issue.ShortID,
+			"to_project_uid": unjoinedUID, "to_short_id": issue.ShortID, "snapshot": doc,
+		})
+		require.NoError(t, err)
+		_, err = store.InsertRemoteEvents(ctx, shared.ID, []db.RemoteEvent{
+			dbtest.NewRemoteEvent(t, unjoined, &issue.UID, "issue.moved", "worker", origin, clock, jsontext.Value(raw)),
+		})
+		require.NoError(t, err)
+		require.NoError(t, store.MaterializeFederatedProject(ctx, shared.ID))
+
+		parkedProj, err := store.ProjectByUID(ctx, unjoinedUID)
+		require.NoError(t, err)
+		after, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		require.Equal(t, parkedProj.ID, after.ProjectID)
+	})
+	t.Run("hub replays A to B to A after local move", func(t *testing.T) {
+		ctx := t.Context()
+		shared, err := store.CreateProject(ctx, "shared-aba")
+		require.NoError(t, err)
+		holder, err := store.CreateProject(ctx, "holder-aba")
+		require.NoError(t, err)
+		bindRejoinSpokes(t, store, shared, holder)
+		issue := createHubIssue(t, store, shared)
+		_, err = store.LeaveFederationReplica(ctx, shared.ID)
+		require.NoError(t, err)
+		_, err = store.LeaveFederationReplica(ctx, holder.ID)
+		require.NoError(t, err)
+
+		issue = moveLocally(t, store, issue, shared, holder)
+		body := "private text"
+		_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: issue.ID, Body: &body, Actor: "new-actor"})
+		require.NoError(t, err)
+		before, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+
+		bindRejoinSpokes(t, store, shared)
+		origin, err := uid.New()
+		require.NoError(t, err)
+		clock := before.UpdatedAt.UnixMilli() + 60_000
+		hubCopy := issue
+		hubCopy.Body = "hub text"
+		doc := relocationSnapshotDocument(t, hubCopy)
+		rawAB, err := json.Marshal(map[string]any{
+			"issue_uid": issue.UID, "from_project_uid": shared.UID, "from_short_id": issue.ShortID,
+			"to_project_uid": holder.UID, "to_short_id": issue.ShortID, "snapshot": doc,
+		})
+		require.NoError(t, err)
+		rawBA, err := json.Marshal(map[string]any{
+			"issue_uid": issue.UID, "from_project_uid": holder.UID, "from_short_id": issue.ShortID,
+			"to_project_uid": shared.UID, "to_short_id": issue.ShortID, "snapshot": doc,
+		})
+		require.NoError(t, err)
+		_, err = store.InsertRemoteEvents(ctx, shared.ID, []db.RemoteEvent{
+			dbtest.NewRemoteEvent(t, holder, &issue.UID, "issue.moved", "worker", origin, clock, jsontext.Value(rawAB)),
+			dbtest.NewRemoteEvent(t, shared, &issue.UID, "issue.moved", "worker", origin, clock+1, jsontext.Value(rawBA)),
+		})
+		require.NoError(t, err)
+		require.NoError(t, store.MaterializeFederatedProject(ctx, shared.ID))
+
+		after, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		require.Equal(t, before, after)
+
+		moved, err := store.LocallyMovedIssues(ctx, shared.ID)
+		require.NoError(t, err)
+		require.Len(t, moved, 1)
+		require.Equal(t, issue.UID, moved[0].UID)
+		require.Equal(t, holder.Name, moved[0].ProjectName)
+
+		// Reconnecting again after hub move history is stored must still protect and report it.
+		_, err = store.LeaveFederationReplica(ctx, shared.ID)
+		require.NoError(t, err)
+		bindRejoinSpokes(t, store, shared)
+		moved, err = store.LocallyMovedIssues(ctx, shared.ID)
+		require.NoError(t, err)
+		require.Len(t, moved, 1)
+		require.Equal(t, issue.UID, moved[0].UID)
+		_, err = store.InsertRemoteEvents(ctx, shared.ID, []db.RemoteEvent{
+			dbtest.NewRemoteEvent(t, shared, &issue.UID, "issue.snapshot", "worker", origin, clock+2, doc),
+		})
+		require.NoError(t, err)
+		require.NoError(t, store.MaterializeFederatedProject(ctx, shared.ID))
+		after, err = store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		require.Equal(t, before, after)
+
+		// An actual local relocation back to shared relinquishes the earlier hold.
+		_, err = store.LeaveFederationReplica(ctx, shared.ID)
+		require.NoError(t, err)
+		returned := moveLocally(t, store, after, holder, shared)
+		bindRejoinSpokes(t, store, shared, holder)
+		rawAB2, err := json.Marshal(map[string]any{
+			"issue_uid": returned.UID, "from_project_uid": shared.UID, "from_short_id": returned.ShortID,
+			"to_project_uid": holder.UID, "to_short_id": returned.ShortID, "snapshot": doc,
+		})
+		require.NoError(t, err)
+		_, err = store.InsertRemoteEvents(ctx, holder.ID, []db.RemoteEvent{
+			dbtest.NewRemoteEvent(t, holder, &returned.UID, "issue.moved", "worker", origin, clock+10, jsontext.Value(rawAB2)),
+		})
+		require.NoError(t, err)
+		require.NoError(t, store.MaterializeFederatedProject(ctx, holder.ID))
+		_, err = store.LeaveFederationReplica(ctx, holder.ID)
+		require.NoError(t, err)
+		moved, err = store.LocallyMovedIssues(ctx, shared.ID)
+		require.NoError(t, err)
+		require.Empty(t, moved)
+	})
 	t.Run("returned issue is published again", func(t *testing.T) {
 		ctx := t.Context()
 		shared, err := store.CreateProject(ctx, "shared-with-return")
@@ -97,21 +306,70 @@ func checkLocalMoveOutlivesHubStream(t *testing.T, store db.Storage) error {
 		require.NoError(t, err)
 		issue, creation, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: shared.ID, Title: "offline", Author: "new-actor"})
 		require.NoError(t, err)
-		pending := func() []db.Event {
-			bindRejoinSpokes(t, store, shared)
-			events, err := store.PendingFederationPushEvents(ctx, shared.ID, store.InstanceUID(), 0, 100)
+		_, earlyComment, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "new-actor", Body: "early note"})
+		require.NoError(t, err)
+		stillAway, stillAwayCreation, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: shared.ID, Title: "stays private", Author: "new-actor"})
+		require.NoError(t, err)
+		bind := func() db.FederationBinding {
+			binding, err := store.UpsertFederationBinding(ctx, db.FederationBinding{
+				ProjectID: shared.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+				HubProjectID: 1, HubProjectUID: shared.UID, Actor: "new-actor", Enabled: true, PushEnabled: true,
+			})
 			require.NoError(t, err)
-			return events
+			return binding
 		}
 		issue = moveLocally(t, store, issue, shared, holder)
-		require.Empty(t, pending())
+		stillAway = moveLocally(t, store, stillAway, shared, holder)
+
+		binding := bind()
+		events, err := store.PendingFederationPushEvents(ctx, shared.ID, store.InstanceUID(), binding.PushCursorEventID, 100)
+		require.NoError(t, err)
+		require.Empty(t, events)
+
+		// Acknowledge unrelated work so push_cursor_event_id advances past the withheld events.
+		_, unrelated, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: shared.ID, Title: "unrelated shared work", Author: "new-actor"})
+		require.NoError(t, err)
+		events, err = store.PendingFederationPushEvents(ctx, shared.ID, store.InstanceUID(), binding.PushCursorEventID, 100)
+		require.NoError(t, err)
+		require.Equal(t, []string{unrelated.UID}, eventUIDs(events))
+		require.NoError(t, store.AcknowledgeFederationPush(ctx, shared.ID, unrelated.ID, nil))
+		ackUnrelated, err := store.IsFederationEventAcknowledged(ctx, shared.ID, unrelated.UID)
+		require.NoError(t, err)
+		require.True(t, ackUnrelated)
+		ackWithheld, err := store.IsFederationEventAcknowledged(ctx, shared.ID, creation.UID)
+		require.NoError(t, err)
+		require.False(t, ackWithheld)
+
 		_, err = store.LeaveFederationReplica(ctx, shared.ID)
 		require.NoError(t, err)
 		moveLocally(t, store, issue, holder, shared)
-		events := pending()
-		require.NotEmpty(t, events)
-		require.Equal(t, creation.UID, events[0].UID)
+		binding = bind()
+		events, err = store.PendingFederationPushEvents(ctx, shared.ID, store.InstanceUID(), binding.PushCursorEventID, 100)
+		require.NoError(t, err)
+		got := eventUIDs(events)
+		require.Contains(t, got, creation.UID)
+		require.Contains(t, got, earlyComment.UID)
+		require.NotContains(t, got, unrelated.UID)
+		require.NotContains(t, got, stillAwayCreation.UID)
+		ackUnrelated, err = store.IsFederationEventAcknowledged(ctx, shared.ID, unrelated.UID)
+		require.NoError(t, err)
+		require.True(t, ackUnrelated)
 		moved, err := store.LocallyMovedIssues(ctx, shared.ID)
+		require.NoError(t, err)
+		require.Len(t, moved, 1)
+		require.Equal(t, stillAway.UID, moved[0].UID)
+
+		// Returning the second issue on a later reconnect also replays its creation.
+		require.NoError(t, store.AcknowledgeFederationPush(ctx, shared.ID, earlyComment.ID, nil))
+		_, err = store.LeaveFederationReplica(ctx, shared.ID)
+		require.NoError(t, err)
+		moveLocally(t, store, stillAway, holder, shared)
+		binding = bind()
+		events, err = store.PendingFederationPushEvents(ctx, shared.ID, store.InstanceUID(), binding.PushCursorEventID, 100)
+		require.NoError(t, err)
+		require.Contains(t, eventUIDs(events), stillAwayCreation.UID)
+		require.NotContains(t, eventUIDs(events), unrelated.UID)
+		moved, err = store.LocallyMovedIssues(ctx, shared.ID)
 		require.NoError(t, err)
 		require.Empty(t, moved)
 	})
