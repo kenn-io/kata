@@ -91,7 +91,7 @@ func TestPublishLinearCreateAndRead(t *testing.T) {
 	}
 }
 func TestPublishLinearOneSendAndIdentityFences(t *testing.T) {
-	for _, scenario := range []string{"drop", "503", "false", "errors", "malformed", "redirect", "wrong_team", "wrong_project", "incomplete", "admission", "oversize", "no_open"} {
+	for _, scenario := range []string{"drop", "503", "false", "errors", "refused", "null_data", "rate_limited", "malformed", "redirect", "wrong_team", "wrong_project", "incomplete", "admission", "oversize", "no_open"} {
 		t.Run(scenario, func(t *testing.T) {
 			creates := 0
 			cfg := testConfig()
@@ -120,6 +120,12 @@ func TestPublishLinearOneSendAndIdentityFences(t *testing.T) {
 					return response(200, `{"data":`), nil
 				case "errors":
 					return response(200, `{"errors":[{"message":"secret failure"}]}`), nil
+				case "refused":
+					return response(400, `{"errors":[{"message":"secret failure"}]}`), nil
+				case "null_data":
+					return response(400, `{"data":null,"errors":[{"message":"secret failure"}]}`), nil
+				case "rate_limited":
+					return response(400, `{"errors":[{"extensions":{"code":"RATELIMITED"}}]}`), nil
 				case "redirect":
 					res := response(307, `{}`)
 					res.Header.Set("Location", "https://untrusted.example")
@@ -147,7 +153,9 @@ func TestPublishLinearOneSendAndIdentityFences(t *testing.T) {
 				return
 			}
 			require.Error(t, err)
-			if scenario == "errors" {
+			_, definitive := errors.AsType[*issuesync.DefinitiveCreateError](err)
+			require.Equal(t, scenario == "refused", definitive, "only a proven rejection may allow another create")
+			if scenario == "errors" || scenario == "refused" {
 				require.NotContains(t, err.Error(), "secret")
 			}
 			if scenario == "admission" {
