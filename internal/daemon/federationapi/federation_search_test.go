@@ -37,12 +37,15 @@ func TestDirectSpokeSearchUsesHubResults(t *testing.T) {
 	resp, raw := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=concept&mode=semantic", replica.ID))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	var body struct {
+		api.PageMetadata
 		Results []struct {
 			Issue  db.Issue `json:"issue"`
 			WebURL string   `json:"web_url"`
 		} `json:"results"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &body))
+	require.True(t, body.Complete)
+	require.False(t, body.Truncated)
 	require.Len(t, body.Results, 2)
 	seen := make(map[string]bool)
 	for _, hit := range body.Results {
@@ -61,6 +64,27 @@ func TestDirectSpokeSearchUsesHubResults(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	require.NoError(t, json.Unmarshal(raw, &body))
 	require.Empty(t, body.Results)
+	require.True(t, body.Complete)
+	require.False(t, body.Truncated)
+
+	resp, raw = daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=concept&mode=semantic&limit=1", replica.ID))
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	require.NoError(t, json.Unmarshal(raw, &body))
+	require.Len(t, body.Results, 1)
+	require.False(t, body.Complete)
+	require.True(t, body.Truncated)
+}
+
+func TestDirectSpokeSearchAtCandidateCap(t *testing.T) {
+	search.SetCandidateLimitsForTest(t, 1, 3)
+	spoke, replica, _, _ := daemontest.NewDirectSpokeSearchFixture(t)
+	resp, raw := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=concept&mode=semantic&limit=2", replica.ID))
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	var body api.SearchResponse
+	require.NoError(t, json.Unmarshal(raw, &body.Body))
+	require.Len(t, body.Body.Results, 1)
+	require.False(t, body.Body.Complete)
+	require.True(t, body.Body.Truncated)
 }
 
 func TestDirectSpokeSearchHybridCandidateCeiling(t *testing.T) {
@@ -90,6 +114,7 @@ func TestDirectSpokeSearchHubWithoutEmbeddings(t *testing.T) {
 		resp, raw := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=zebra%s", replica.ID, mode))
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 		var body struct {
+			api.PageMetadata
 			Mode           string `json:"mode"`
 			Degraded       bool   `json:"degraded"`
 			DegradedReason string `json:"degraded_reason"`
@@ -101,6 +126,8 @@ func TestDirectSpokeSearchHubWithoutEmbeddings(t *testing.T) {
 		require.NoError(t, json.Unmarshal(raw, &body))
 		require.Equal(t, "lexical", body.Mode)
 		require.True(t, body.Degraded)
+		require.False(t, body.Complete)
+		require.True(t, body.Truncated)
 		require.Contains(t, body.DegradedReason, "hub search: semantic search is unavailable; results are keyword-only")
 		require.Len(t, body.Results, 1)
 		require.Equal(t, issue.UID, body.Results[0].Issue.UID)

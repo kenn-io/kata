@@ -197,6 +197,7 @@ as opaque and pass the same filters on the next request. See the
 [CLI reference](cli.md) for the CLI flags and
 [HTTP listing](http-api.md#listing-issues) for the scan contract.
 
+Ranked searches report `complete=true` when all matches fit and neither search method hit its candidate limit or fell back to keywords.
 When a search header says `complete=false`, check for a cursor:
 
 - With `next_cursor=<cursor>`, more matches follow. Repeat the same query and
@@ -269,7 +270,7 @@ contributing FTS column names, and add `semantic` to that list when the vector
 leg matched the row:
 
 ```text
-OK search count=1 query="login safari" mode=hybrid complete=false
+OK search count=1 query="login safari" mode=hybrid complete=true
 - issue=abc4 score=0.0328 status=open matched=semantic,title title="Login callback double-submits on Safari" owner=agent-a priority=1 revision=4 excerpt="The callback can submit twice after the auth redirect."
 ```
 

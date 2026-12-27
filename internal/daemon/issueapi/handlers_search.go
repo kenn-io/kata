@@ -153,11 +153,8 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 			res.Degraded, res.DegradedReason = true, "hub search: "+hubDegradedReason
 		}
 		more := len(res.Hits) > limit
-		page := api.PageMetadata{Complete: !more, Truncated: more}
-		if !stable && (res.Mode != search.ModeLexical || res.Degraded || len(res.Hits) >= 200) {
-			page.Complete = false
-			page.Truncated = true
-		}
+		incomplete := more || res.Degraded || res.CandidateCapReached
+		page := api.PageMetadata{Complete: !incomplete, Truncated: incomplete}
 		if more {
 			res.Hits = res.Hits[:limit]
 			if stable {

@@ -109,14 +109,15 @@ func TestSearchEndpointHybridHonorsRequestedLimitAboveCandidateCap(t *testing.T)
 	require.Equal(t, http.StatusOK, response.StatusCode)
 
 	var got struct {
-		Truncated bool `json:"truncated"`
-		Results   []struct {
+		api.PageMetadata
+		Results []struct {
 			Issue db.Issue `json:"issue"`
 		} `json:"results"`
 	}
 	require.NoError(t, json.NewDecoder(response.Body).Decode(&got))
 	require.Equal(t, perLeg*2, len(got.Results), "hybrid merge should honor the requested result limit across both candidate legs")
-	require.True(t, got.Truncated, "hybrid search remains conservatively incomplete without a continuation cursor")
+	require.True(t, got.Complete, "neither leg reached the candidate cap")
+	require.False(t, got.Truncated)
 }
 
 func TestSearchEndpointHybridCommentOnly(t *testing.T) {
@@ -145,11 +146,14 @@ func TestSearchEndpointHybridCommentOnly(t *testing.T) {
 	defer func() { _ = response.Body.Close() }()
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	var got struct {
+		api.PageMetadata
 		Mode    string          `json:"mode"`
 		Results []api.SearchHit `json:"results"`
 	}
 	require.NoError(t, json.NewDecoder(response.Body).Decode(&got))
 	require.Equal(t, "hybrid", got.Mode)
+	require.True(t, got.Complete)
+	require.False(t, got.Truncated)
 	require.Len(t, got.Results, 2)
 	for _, hit := range got.Results {
 		switch hit.Issue.ID {
