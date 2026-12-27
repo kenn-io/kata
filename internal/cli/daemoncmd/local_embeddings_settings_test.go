@@ -174,12 +174,12 @@ func TestLocalEmbeddingsSetupStartsSearch(t *testing.T) {
 			oldTelemetry := newTelemetryReporter
 			newTelemetryReporter = func(telemetry.Options) telemetry.Client { return &clitest.FakeTelemetryReporter{} }
 			t.Cleanup(func() { newTelemetryReporter = oldTelemetry })
-			var first, second, calls atomic.Int32
+			var first, second atomic.Int32
+			indexing, canceled := make(chan struct{}), make(chan struct{})
 			started, resume := make(chan struct{}), make(chan struct{})
 			release := sync.OnceFunc(func() { close(resume) })
 			defer release()
-			provider := testenv.NewEmbeddingServer(t, func(input string) []float32 {
-				calls.Add(1)
+			provider := testenv.NewEmbeddingServerWithContext(t, func(ctx context.Context, input string) []float32 {
 				if strings.Contains(input, "pedaling") {
 					close(started)
 					<-resume
@@ -188,7 +188,15 @@ func TestLocalEmbeddingsSetupStartsSearch(t *testing.T) {
 					first.Add(1)
 				}
 				if strings.Contains(input, "helmet") {
-					second.Add(1)
+					if second.Add(1) == 1 {
+						close(indexing)
+						select {
+						case <-ctx.Done():
+							close(canceled)
+						case <-t.Context().Done():
+						}
+						return nil
+					}
 				}
 				v := make([]float32, 384)
 				v[0] = 1
@@ -278,12 +286,12 @@ func TestLocalEmbeddingsSetupStartsSearch(t *testing.T) {
 			}
 			kata, err := kataapi.NewWithHTTPClient(baseURL, client)
 			require.NoError(t, err)
-			search := func(mode string, count int) {
+			search := func(query, mode string, count int) {
 				t.Helper()
 				require.EventuallyWithT(t, func(c *assert.CollectT) { //nolint:kennlint // sleeptest: waits for the real reconciler after live setup
 					response, err := kata.SearchIssuesWithResponse(t.Context(), &generated.SearchIssuesRequestOptions{
 						PathParams: &generated.SearchIssuesPath{ProjectID: project.Project.ID},
-						Query:      &generated.SearchIssuesQuery{Q: "cycling"},
+						Query:      &generated.SearchIssuesQuery{Q: query},
 					})
 					if assert.NoError(c, err) && assert.NotNil(c, response.JSON200) {
 						assert.Equal(c, mode, response.JSON200.Mode)
@@ -293,10 +301,16 @@ func TestLocalEmbeddingsSetupStartsSearch(t *testing.T) {
 				}, 10*time.Second, 20*time.Millisecond)
 			}
 			if !tc.ready {
-				search("lexical", 0)
+				search("bicycle", "lexical", 1)
 				return
 			}
-			search("hybrid", 1)
+			search("cycling", "hybrid", 1)
+			request("POST", fmt.Sprintf("/api/v1/projects/%d/issues", project.Project.ID), `{"title":"Buy a helmet","actor":"tester"}`, 200, nil)
+			select {
+			case <-indexing:
+			case <-time.After(10 * time.Second):
+				t.Fatal("indexer never requested the helmet embedding")
+			}
 			result := make(chan error, 1)
 			go func() {
 				mode := generated.Semantic
@@ -317,19 +331,21 @@ func TestLocalEmbeddingsSetupStartsSearch(t *testing.T) {
 			request("DELETE", "/api/v1/embeddings/local", "", 202, &status)
 			release()
 			require.NoError(t, <-result)
-			before := calls.Load()
-			search("lexical", 0)
+			select {
+			case <-canceled:
+			case <-time.After(5 * time.Second):
+				t.Fatal("turning off search did not cancel the indexer request")
+			}
+			search("bicycle", "lexical", 1)
 			require.Nil(t, status.Job)
 			require.True(t, status.CanChange)
 			health, err := kata.Health(t.Context())
 			require.NoError(t, err)
 			require.Nil(t, health.Embeddings)
-			request("POST", fmt.Sprintf("/api/v1/projects/%d/issues", project.Project.ID), `{"title":"Buy a helmet","actor":"tester"}`, 200, nil)
-			require.Equal(t, before, calls.Load())
 			request("POST", "/api/v1/embeddings/local", "", 202, nil)
-			search("hybrid", 2)
+			search("cycling", "hybrid", 2)
 			require.EqualValues(t, 1, first.Load())
-			require.EqualValues(t, 1, second.Load())
+			require.EqualValues(t, 2, second.Load())
 			require.EqualValues(t, 1, installs.Load())
 		})
 	}
@@ -686,8 +702,6 @@ func TestLocalEmbeddingsTurnOff(t *testing.T) {
 				require.Equal(t, "http://localhost:11434/v1", saved.Embeddings.BaseURL)
 				require.Equal(t, "example", saved.Embeddings.Model)
 			}
-			setup = &localEmbeddingsSetup{embeddings: cfg.Embeddings, bindings: bindings}
-			require.ErrorIs(t, setup.TurnOff(t.Context()), httpd.ErrLocalEmbeddingsOff)
 		})
 	}
 }

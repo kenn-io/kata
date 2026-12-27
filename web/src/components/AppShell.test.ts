@@ -2216,7 +2216,7 @@ describe('AppShell', () => {
           download_bytes: 290_000_000,
           ollama_available: false,
           rebuild: false,
-          can_change: false,
+          can_change: true,
         }),
       )
       render(AppShell, {

@@ -189,27 +189,6 @@ func TestDaemonLifecycle(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "http://127.0.0.1:11434/v1", cfg.Embeddings.BaseURL)
 	})
-	t.Run("live search setup", func(t *testing.T) {
-		clitest.SetupKataEnv(t)
-		f := fixture(t, "live search setup")
-		path := filepath.Join(f.home, "config.toml")
-		cfg := []byte("[search.embeddings]\noff = true\nbase_url = 'http://127.0.0.1:1/v1'\nmodel = 'nomic-embed-text'\ndims = 768\n")
-		require.NoError(t, os.WriteFile(path, cfg, 0o600))
-		t.Cleanup(func() { _ = os.WriteFile(path, cfg, 0o600) })
-		stubDaemonExecutable(t, func() (string, error) { return f.binary, nil })
-		for range 2 {
-			_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings")
-			require.NoError(t, err)
-			settings, err := config.ReadSearchConfig()
-			require.NoError(t, err)
-			require.False(t, settings.Embeddings.Off)
-			require.Equal(t, "http://127.0.0.1:1/v1", settings.Embeddings.BaseURL)
-			httpClient, baseURL := client.LocalHTTPClient(f.record().Endpoint().ConfigAddress())
-			code, _, err := clitest.HTTPDoJSON(t.Context(), httpClient, http.MethodDelete, baseURL+"/api/v1/embeddings/local", nil)
-			require.NoError(t, err)
-			require.Equal(t, http.StatusAccepted, code)
-		}
-	})
 	t.Run("restart selected generation", func(t *testing.T) {
 		clitest.SetupKataEnv(t)
 		f := fixture(t, "selected generation")

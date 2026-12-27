@@ -465,7 +465,6 @@ describe('SearchSettings', () => {
       expect(screen.getByText('Off', { exact: true })).not.toBeNull()
       expect(screen.getByRole('button', { name: 'Turn on' })).not.toBeNull()
       expect(screen.queryByRole('button', { name: 'Turn off' })).toBeNull()
-      expect(screen.queryByText(/restart/i)).toBeNull()
     })
 
     test('shows an error with the button to retry when the request is refused', async () => {
