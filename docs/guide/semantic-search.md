@@ -1,7 +1,7 @@
 ---
 title: Semantic search
 description: Configure hybrid semantic search and understand embeddings, ranking, fallbacks, and operations.
-last_edited: 2026-12-22
+last_edited: 2026-12-27
 ---
 
 # Semantic search
@@ -55,11 +55,16 @@ Other viewers, including viewers connected through the daemon switcher, see the
 status.
 
 To return to word matching, open **Settings › Search by meaning** and choose
-**Turn off**, then restart Kata when prompted. **Turn off** writes `off = true`
-under `[search.embeddings]` while keeping your saved provider settings so
-turning search by meaning back on skips re-downloading built-in files; on a
-direct federation spoke, it stops hub-forwarded search by meaning too. Older
-Kata releases reject the `off` key.
+**Turn off**. The next search matches words only, indexing stops, and everyone
+stays connected. A search already running when you turn it off can return word
+matches marked degraded, or an error if it's semantic-only. On a direct
+federation spoke, **Turn off** stops hub-forwarded search by meaning too.
+
+**Turn off** writes `off = true` under `[search.embeddings]`, so search by
+meaning stays off after a restart. Kata keeps your provider settings, the
+downloaded files, and the index. When you choose **Turn on** again with the same
+model, Kata indexes only what changed while it was off. Older Kata releases
+reject the `off` key.
 
 If you use PostgreSQL, prepare pgvector and Kata's semantic-search tables first
 by following the [PostgreSQL setup guide](../operations/postgres.md), then
@@ -70,7 +75,10 @@ When another supported app enables it, a SQLite daemon starts indexing on its
 next start unless Kata already has a configured provider. Another app can also
 name an embedding server for Kata to use; a SQLite daemon uses it on its next
 start when the server's app list includes Kata and Kata has no provider of its
-own.
+own. To use either choice without restarting, choose **Turn on**. If search by
+meaning is already on, choose **Turn off** first. While Kata is turned off, it
+stays off when another app turns on search by meaning.
+
 Kata sends Kit requests to `/embed`, marking issue chunks as documents and
 searches as queries. It supplies the role prefixes Kit describes for each known
 model, including the

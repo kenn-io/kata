@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-25
+last_edited: 2026-12-27
 ---
 
 # Configuration
@@ -1529,10 +1529,12 @@ recorded shared choice allows it to download missing built-in files; otherwise,
 run the setup command to approve the download. Older Kata releases reject the
 `local` key.
 
-Set `off = true` in `[search.embeddings]` and restart the daemon to use word
-matching. This overrides saved, environment, and shared providers while keeping
-their settings. Turn on search by meaning to remove `off` and restore the
-provider. Older Kata releases reject the `off` key.
+To use word matching, choose **Turn off** in Settings, which sets `off = true` in
+`[search.embeddings]` and takes effect without a restart. If you edit the file
+yourself, restart the daemon. `off` overrides saved, environment, and shared
+providers while keeping their settings. Turn on search by meaning to remove `off`
+and restore the provider. On SQLite, if Kata has no provider of its own, it uses
+the current shared choice. Older Kata releases reject the `off` key.
 
 Set `comments = true` to [find decisions in comments](../guide/semantic-search.md#find-decisions-in-comments).
 The default is `false`. Restart the daemon after changing this setting.
