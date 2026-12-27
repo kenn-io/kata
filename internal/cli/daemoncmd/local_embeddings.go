@@ -178,14 +178,11 @@ func enableRunningSearch(ctx context.Context, run localEmbeddingsRun) (string, e
 			return "", fmt.Errorf("read local search status: HTTP %d: %s", res.StatusCode, res.Body)
 		}
 		if !waiting && (status.Job == nil || status.Job.State == "failed") {
-			if status.Provider == "built_in" {
-				return "kept", nil
-			}
 			if status.Provider != "none" {
 				return "", nil
 			}
 			index, err = run.runningSearchIndex(ctx, status.DownloadBytes)
-			if err != nil {
+			if err != nil || index == "" {
 				return "", err
 			}
 			started, err := apiClient.TurnOnLocalEmbeddingsWithResponse(ctx)
@@ -236,7 +233,7 @@ type localEmbeddingsRun struct {
 // Read the saved choice before Turn on clears off and starts the job.
 func (run localEmbeddingsRun) runningSearchIndex(ctx context.Context, downloadBytes int64) (string, error) {
 	saved, err := config.ReadSearchConfig()
-	if err != nil {
+	if err != nil || (saved.Embeddings.Enabled() && !saved.Embeddings.UsesLocal()) {
 		return "", err
 	}
 	if saved.Embeddings.Off {

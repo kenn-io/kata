@@ -844,6 +844,27 @@ func TestLocalEmbeddingsRestoreRejectsInvalidEnvironment(t *testing.T) {
 	}
 }
 
+func TestLocalEmbeddingsSavedChangesNeedFileSetup(t *testing.T) {
+	if !config.BuiltInAvailable() {
+		t.Skip("no built-in server for this platform")
+	}
+	for _, tc := range []struct{ name, startup, saved string }{
+		{"provider added", "", "base_url = 'http://127.0.0.1:1/v1'\nmodel = 'example'\ndims = 768\n"},
+		{"built-in turned off", "local = true\n", "off = true\nlocal = true\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clitest.ClearLocalEmbeddingsEnv(t)
+			stubLocalEmbeddingsInstall(t)
+			const section = "[search.embeddings]\n"
+			startDaemonWithFederationConfig(t, section+tc.startup)
+			require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("KATA_HOME"), "config.toml"), []byte(section+tc.saved), 0o600))
+			index, err := enableRunningSearch(t.Context(), localEmbeddingsRun{notice: func(string) error { return nil }})
+			require.NoError(t, err)
+			require.Empty(t, index, "let file setup reconcile the saved provider")
+		})
+	}
+}
+
 func TestLocalEmbeddingsCommandRestoresRunningIndex(t *testing.T) {
 	clitest.ClearLocalEmbeddingsEnv(t)
 	startDaemonWithFederationConfig(t, "[search.embeddings]\noff = true\nbase_url = 'http://127.0.0.1:1/v1'\nmodel = 'example'\n")
