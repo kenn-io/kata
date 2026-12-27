@@ -170,7 +170,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if commentsErr != nil {
 			cfg.EffectiveLogger().WarnContext(ctx, "search results omitted matching comments", "err", commentsErr)
 		}
-		out := &api.SearchResponse{EmbeddingsConfigured: strconv.FormatBool(state.Embedder != nil || direct)}
+		out := &api.SearchResponse{EmbeddingsConfigured: strconv.FormatBool(state.Embedder != nil || direct || state.Downloading)}
 		out.Body.PageMetadata = page
 		out.Body.Query = in.Query
 		out.Body.Mode = string(res.Mode)
