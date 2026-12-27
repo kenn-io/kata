@@ -130,7 +130,7 @@ func Hybrid(ctx context.Context, store db.Storage, idx *vector.Index, emb *embed
 	strict := p.Requested == "hybrid" || p.Requested == "semantic"
 
 	probeLimit := p.retrievalLimit()
-	fetch := min(max(probeLimit*3, fetchFloor), FetchCap)
+	fetch := min(max(min(probeLimit, FetchCap)*3, fetchFloor), FetchCap)
 
 	// Lexical leg (skip for explicit semantic). It runs in a goroutine so the
 	// vector leg's embed round-trip never blocks FTS.

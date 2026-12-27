@@ -3,6 +3,7 @@ package issueapi
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -62,6 +63,32 @@ func TestSearchEndpointReturnsAvailablePageAtCandidateCeiling(t *testing.T) {
 	for _, result := range got.Results {
 		require.Contains(t, result.Issue.Title, "labeled login race")
 	}
+}
+
+func TestSearchEndpointSemanticLargeLimit(t *testing.T) {
+	ctx := t.Context()
+	idx := daemontest.OpenTestVectorIndex(t)
+	emb := daemontest.FixedVectorEmbedClient(t, []float32{1, 0, 0, 0})
+	env := testenv.New(t, func(cfg *httpd.Config) { cfg.VectorIndex, cfg.Embedder = idx, emb })
+	pid := daemontest.InitLocalWorkspace(t, env, "example-project")
+	const matches = 51 // One more than the minimum candidate fetch.
+	for i := range matches {
+		_, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: pid, Title: fmt.Sprintf("login %d", i), Author: "tester"})
+		require.NoError(t, err)
+	}
+	require.NoError(t, search.NewReconciler(env.DB, idx, emb, search.ReconcilerConfig{BatchSize: 64}).ReconcileOnce(ctx))
+
+	path := fmt.Sprintf("%s/search?q=login&mode=semantic&limit=%d", daemontest.ProjectPath(pid), math.MaxInt/2)
+	resp, body := daemontest.EnvGetRaw(t, env, path)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	var got struct {
+		api.PageMetadata
+		Results []api.SearchHit `json:"results"`
+	}
+	require.NoError(t, json.Unmarshal(body, &got))
+	require.Equal(t, matches, len(got.Results))
+	require.True(t, got.Complete)
+	require.False(t, got.Truncated)
 }
 
 func TestSearchEndpointHybridHonorsRequestedLimitAboveCandidateCap(t *testing.T) {
