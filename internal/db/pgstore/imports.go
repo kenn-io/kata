@@ -135,12 +135,13 @@ func (s *Store) ImportBatch(
 		// Prune every item's dropped links before adding any, so a batch is
 		// judged on its end state rather than on the order of its items.
 		type plannedLinks struct {
+			index int
 			state *importIssueState
 			item  db.ImportItem
 			plan  importLinkPlan
 		}
 		var linkPlans []plannedLinks
-		for _, item := range attemptParams.Items {
+		for i, item := range attemptParams.Items {
 			state := states[item.ExternalID]
 			if state == nil {
 				continue
@@ -158,10 +159,10 @@ func (s *Store) ImportBatch(
 				return err
 			}
 			recordLinkEvents(linkEvents)
-			linkPlans = append(linkPlans, plannedLinks{state: state, item: item, plan: plan})
+			linkPlans = append(linkPlans, plannedLinks{index: i, state: state, item: item, plan: plan})
 		}
 		for _, planned := range linkPlans {
-			linkEvents, count, err := s.addImportLinks(
+			linkEvents, count, skipped, err := s.addImportLinks(
 				ctx, tx, attemptParams, planned.state.issue, planned.item, states, project, planned.plan,
 			)
 			if err != nil {
@@ -169,6 +170,7 @@ func (s *Store) ImportBatch(
 			}
 			recordLinkEvents(linkEvents)
 			result.Links += count
+			result.Items[planned.index].Reason = skipped
 		}
 		if len(pendingRevisions) > 0 {
 			toBump := make([]int64, 0, len(pendingRevisions))

@@ -79,7 +79,7 @@ type Prepared struct {
 	Binding  db.IssueSyncBinding
 	Batch    db.ImportBatchParams
 	Locators []db.IssueStatusLocator
-	Finalize func(context.Context) (db.IssueSyncBinding, error)
+	Finalize func(context.Context, db.ImportBatchResult) (db.IssueSyncBinding, error)
 }
 
 // NewRunner returns a runner with defaults applied.
@@ -296,6 +296,11 @@ func (r *Runner) runClaimed(ctx context.Context, binding db.IssueSyncBinding, sy
 	if err != nil {
 		return r.recordError(ctx, binding, syncStartedAt, errors.Join(statusErr, err), importResult)
 	}
+	for _, item := range importResult.Items {
+		if item.Reason != "" {
+			r.config.Logger.Warn("issue sync skipped parent link", "binding_id", binding.ID, "source", batch.Source, "external_id", item.ExternalID, "issue", item.IssueShortID, "reason", item.Reason)
+		}
+	}
 	if separateStatus && len(prepared.Locators) > 0 {
 		if err := r.saveStatusLocators(ctx, *batch.IssueSyncGuard, prepared.Locators); err != nil {
 			return r.recordError(ctx, binding, syncStartedAt, errors.Join(statusErr, err), importResult)
@@ -313,7 +318,7 @@ func (r *Runner) runClaimed(ctx context.Context, binding db.IssueSyncBinding, sy
 		return r.recordError(ctx, binding, syncStartedAt, errors.Join(statusErr, err), importResult)
 	}
 	if prepared.Finalize != nil {
-		refreshed, err := prepared.Finalize(finalizeCtx)
+		refreshed, err := prepared.Finalize(finalizeCtx, importResult)
 		if err != nil {
 			return r.recordError(ctx, binding, syncStartedAt, errors.Join(statusErr, err), importResult)
 		}

@@ -195,8 +195,8 @@ func (a *Adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, star
 
 // recordParentRescan stages the rescan time in the provider checkpoint after a
 // successful import. The checkpoint never changes the content cursor.
-func (a *Adapter) recordParentRescan(binding db.IssueSyncBinding, startedAt time.Time) func(context.Context) (db.IssueSyncBinding, error) {
-	return func(ctx context.Context) (db.IssueSyncBinding, error) {
+func (a *Adapter) recordParentRescan(binding db.IssueSyncBinding, startedAt time.Time) func(context.Context, db.ImportBatchResult) (db.IssueSyncBinding, error) {
+	return func(ctx context.Context, _ db.ImportBatchResult) (db.IssueSyncBinding, error) {
 		raw, err := withCheckpoint(binding.Config, Checkpoint{ParentsReconciledAt: new(startedAt.UTC())})
 		if err != nil {
 			return binding, err
