@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -572,4 +574,27 @@ func TestBeadsDependencyTypes(t *testing.T) {
 	for _, item := range req.Items[1:] {
 		assert.Equal(t, []beadsImportLinkInput{{Type: "blocks", TargetExternalID: "child"}}, item.Links)
 	}
+}
+
+func TestImportBeadsAllowsLongRunningRequest(t *testing.T) {
+	realdaemon.InstallFakeBD(t)
+	t.Setenv("KATA_HTTP_TIMEOUT", "100ms")
+	synctest.Test(t, func(t *testing.T) {
+		clitest.ResetFlags(t)
+		d := clitest.NewFakeDaemon(t)
+		d.Handle("POST /api/v1/projects/resolve", func(w http.ResponseWriter, _ *http.Request) {
+			clitest.WriteJSON(w, http.StatusOK, map[string]any{
+				"project": map[string]any{"id": 7, "uid": "01HZNQ7VFPK1XGD8R5MABCD4BD", "name": "beads-project"},
+			})
+		})
+		d.Handle("POST /api/v1/projects/7/imports", func(w http.ResponseWriter, _ *http.Request) {
+			time.Sleep(300 * time.Millisecond)
+			clitest.WriteJSON(w, http.StatusOK, map[string]any{
+				"source": "beads", "created": 1, "updated": 0, "unchanged": 0, "comments": 1, "links": 0,
+			})
+		})
+
+		out := d.Output("--workspace", d.Dir, "--as", "importer", "import", "--source-format", "beads")
+		assert.Contains(t, out, "imported beads: created 1, updated 0, unchanged 0, comments 1, links 0")
+	})
 }

@@ -18,7 +18,7 @@ const (
 	// the daemon per burst of keystrokes.
 	daemonSearchDebounce = 250 * time.Millisecond
 	// A meaning search embeds the query first, which is slower than a list read.
-	daemonSearchTimeout = 15 * time.Second
+	daemonSearchTimeout = tuiclient.SearchIssuesTimeout
 )
 
 // rankedSearch is the daemon's ranked answer to the search bar's query and the
@@ -249,7 +249,7 @@ func (m Model) askDaemonIfStale() (Model, tea.Cmd) {
 	ask := tuiclient.SearchQuery{Query: query, Limit: daemonSearchLimit}
 	api, pid, connGen := m.api, m.scope.projectID, m.connGen
 	return m, func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), daemonSearchTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), max(daemonSearchTimeout, tuiclient.RequestTimeoutFor(api)))
 		defer cancel()
 		answer, err := api.SearchIssues(ctx, pid, ask)
 		return daemonSearchDoneMsg{req: req, connGen: connGen, query: ask, answer: answer, err: err}

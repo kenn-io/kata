@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -399,17 +400,19 @@ func TestMoveBatchReportsAFailedWrite(t *testing.T) {
 	for _, tc := range []struct {
 		name, want string
 		exit       int
+		refs       []string
 		overrides  map[string]http.HandlerFunc
 	}{
-		{"refused", clitest.ErrCLISearchWrite.Error(), cli.ExitConflict, nil},
+		{"refused", clitest.ErrCLISearchWrite.Error(), cli.ExitConflict, []string{issue.UID, "invalid"}, nil},
 		// Without a summary on screen, the error has to give the count.
-		{"unsent", "1 rows not attempted", cli.ExitDaemonUnavail, map[string]http.HandlerFunc{
+		// An invalid second row could be refused or left unattempted when the lookup fails.
+		{"unsent", "1 rows not attempted", cli.ExitDaemonUnavail, []string{issue.UID}, map[string]http.HandlerFunc{
 			"GET /api/v1/issues/" + issue.UID: jsonReply(http.StatusServiceUnavailable, fakeError(http.StatusServiceUnavailable, "unavailable", "unavailable")),
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newBatchFakeDaemon(t, tc.overrides, issue)
-			args := []string{"move", fakeTargetName, "--refs-from", writeRefs(t, issue.UID, "invalid")}
+			args := []string{"move", fakeTargetName, "--refs-from", writeRefs(t, tc.refs...)}
 			cmd := clitest.NewRootCmd()
 			cmd.SetOut(clitest.CLISearchErrorWriter{})
 			cmd.SetErr(io.Discard)
@@ -422,4 +425,25 @@ func TestMoveBatchReportsAFailedWrite(t *testing.T) {
 			assert.Contains(t, stderr.String(), tc.want)
 		})
 	}
+}
+
+func TestMoveBatchAllowsLongRunningRequest(t *testing.T) {
+	t.Setenv("KATA_HTTP_TIMEOUT", "100ms")
+	synctest.Test(t, func(t *testing.T) {
+		first, second := fakeStoredIssue("aaa1", "first"), fakeStoredIssue("bbb2", "second")
+		slowMove := func(issue db.Issue, newShortID string) http.HandlerFunc {
+			return func(w http.ResponseWriter, _ *http.Request) {
+				time.Sleep(300 * time.Millisecond)
+				clitest.WriteJSON(w, http.StatusOK, movedReply(issue, newShortID).Body)
+			}
+		}
+		d := newBatchFakeDaemon(t, map[string]http.HandlerFunc{
+			"POST " + movePath("aaa1"): slowMove(first, "gaaa1"),
+			"POST " + movePath("bbb2"): slowMove(second, "gbbb2"),
+		}, first, second)
+
+		reply, _, err := runMoveBatchJSON(t, d, fakeProjectName+"#aaa1", fakeProjectName+"#bbb2", fakeTargetName)
+		require.NoError(t, err)
+		assert.Equal(t, moveBatchSummary{Moved: 2}, reply.Summary)
+	})
 }

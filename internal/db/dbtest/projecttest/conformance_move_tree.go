@@ -2,7 +2,10 @@ package projecttest
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -326,11 +329,15 @@ func checkMoveTreeMappingCollision(t *testing.T, store db.Storage) error {
 	return nil
 }
 
-// Contract: merges must reserve both an old short ID and longer replacement
-// candidates belonging to issues that have moved out of the target project.
+// Contract: merges must reserve an old short ID, longer replacement
+// candidates belonging to issues that have moved out of the target project,
+// and short IDs claimed by a sync.reset_required event referencing a live
+// moved issue and its retained move event.
 func checkMergeMoveReservations(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	target, err := store.CreateProject(ctx, "reservation-target")
+	require.NoError(t, err)
+	other, err := store.CreateProject(ctx, "reservation-other")
 	require.NoError(t, err)
 	away, err := store.CreateProject(ctx, "reservation-away")
 	require.NoError(t, err)
@@ -346,19 +353,53 @@ func checkMergeMoveReservations(t *testing.T, store db.Storage) error {
 	}
 	require.Equal(t, "d4ex", historical[0].ShortID)
 	require.Equal(t, "xd4ex", historical[1].ShortID)
+
+	resetMoved, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: other.ID, UID: "01HZNQ7VFPK1XGD8R5MABJR9K2", Title: "reset moved task", Author: "worker"})
+	require.NoError(t, err)
+	moveRes, err := store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: resetMoved.ID, FromProjectID: other.ID, ToProjectID: away.ID, IfMatchRev: resetMoved.Revision, Actor: "worker"})
+	require.NoError(t, err)
+	events, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: away.ID, AfterID: moveRes.EventID - 1, Limit: 10})
+	require.NoError(t, err)
+	var moveEventUID string
+	for _, e := range events {
+		if e.ID == moveRes.EventID {
+			moveEventUID = e.UID
+			break
+		}
+	}
+	require.NotEmpty(t, moveEventUID)
+	execer := store.(interface {
+		ExecContext(context.Context, string, ...any) (sql.Result, error)
+	})
+	payload := fmt.Sprintf(`{"from_project_uid":%q,"from_short_id":"r9k2","move_event_uid":%q}`, target.UID, moveEventUID)
+	_, err = execer.ExecContext(ctx, `INSERT INTO events(
+uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash
+) VALUES($1,$2,$3,$4,$5,'sync.reset_required','system',$6,1,0,$7)`,
+		"01HZNQ7VFPK1XGD8R5MRESET01", store.InstanceUID(), target.ID, target.Name, resetMoved.UID, payload, strings.Repeat("r", 64))
+	require.NoError(t, err)
+
 	incoming, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, UID: "01HZNQ7VFPK1XGD8R5MEFXD4EX", Title: "incoming", Author: "worker"})
 	require.NoError(t, err)
 	require.Equal(t, "d4ex", incoming.ShortID)
+	resetIncoming, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: source.ID, UID: "01HZNQ7VFPK1XGD8R5MCDQR9K2", Title: "reset incoming", Author: "worker"})
+	require.NoError(t, err)
+	require.Equal(t, "r9k2", resetIncoming.ShortID)
 	_, err = store.MergeProjects(ctx, db.MergeProjectsParams{SourceProjectID: source.ID, TargetProjectID: target.ID, Actor: "worker"})
 	require.NoError(t, err)
 	got, err := store.IssueByID(ctx, incoming.ID)
 	require.NoError(t, err)
 	require.Equal(t, "fxd4ex", got.ShortID)
+	gotReset, err := store.IssueByID(ctx, resetIncoming.ID)
+	require.NoError(t, err)
+	require.Equal(t, "qr9k2", gotReset.ShortID)
 	for _, before := range historical {
 		resolved, err := store.IssueByShortID(ctx, target.ID, before.ShortID, db.IncludeDeletedNo)
 		require.NoError(t, err)
 		require.Equal(t, before.UID, resolved.UID)
 	}
+	resolved, err := store.IssueByShortID(ctx, target.ID, "r9k2", db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, resetMoved.UID, resolved.UID)
 	return nil
 }
 

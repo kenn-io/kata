@@ -10,14 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	kitdaemon "go.kenn.io/kit/daemon"
-	embedlocal "go.kenn.io/kit/embedlocal"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli/clitest"
@@ -30,7 +28,7 @@ import (
 func TestSilentRestartHelperReason(t *testing.T) {
 	clitest.ClearLocalEmbeddingsEnv(t)
 	clitest.ResetFlags(t)
-	clitest.SetupKataEnv(t)
+	home := clitest.SetupKataEnv(t)
 	for _, key := range []string{"PORT", "KATA_SERVER", "KATA_DSN", "KATA_AUTH_TOKEN"} {
 		t.Setenv(key, "")
 	}
@@ -38,20 +36,9 @@ func TestSilentRestartHelperReason(t *testing.T) {
 	oldTelemetry := newTelemetryReporter
 	newTelemetryReporter = func(telemetry.Options) telemetry.Client { return &clitest.FakeTelemetryReporter{} }
 	t.Cleanup(func() { newTelemetryReporter = oldTelemetry })
-	oldEndpoint, oldInstall := localEmbeddingsEndpoint, localEmbeddingsInstall
-	t.Cleanup(func() { localEmbeddingsEndpoint, localEmbeddingsInstall = oldEndpoint, oldInstall })
 	provider := testenv.NewEmbeddingServer(t, func(string) []float32 { return make([]float32, 384) })
-	var installed atomic.Bool
-	localEmbeddingsEndpoint = func(context.Context, embedlocal.Options) (string, error) {
-		if !installed.Load() {
-			return "", embedlocal.ErrNotFound
-		}
-		return provider.URL, nil
-	}
-	localEmbeddingsInstall = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
-		installed.Store(true)
-		return embedlocal.Installation{Executable: "/example/kennembed"}, nil
-	}
+	cfg := []byte("[search.embeddings]\nbase_url = '" + provider.URL + "'\nmodel = 'example'\ndims = 384\n")
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), cfg, 0o600))
 	helper := filepath.Join(t.TempDir(), "kata")
 	require.NoError(t, os.WriteFile(helper, []byte("#!/bin/sh\nkill -9 $$\n"), 0o700)) //nolint:gosec // test-owned helper
 	stubDaemonExecutable(t, func() (string, error) { return helper, nil })
@@ -101,7 +88,7 @@ func TestSilentRestartHelperReason(t *testing.T) {
 			return status.Job != nil && ready()
 		}, 10*time.Second, 10*time.Millisecond)
 	}
-	request("POST", "/api/v1/embeddings/local", 202, nil)
+	request("DELETE", "/api/v1/embeddings/local", 202, nil)
 	waitFor(func() bool { return status.Job.State == "restart" })
 	request("POST", "/api/v1/embeddings/local/restart", 202, nil)
 	waitFor(func() bool { return status.Job.Error != "" })

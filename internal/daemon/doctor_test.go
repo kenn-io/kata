@@ -3,6 +3,7 @@ package daemon_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -198,10 +199,10 @@ func TestDoctorEndpointDoesNotInventCustomSinkHealth(t *testing.T) {
 
 func TestDoctorAgentsViewSource(t *testing.T) {
 	env := testenv.New(t)
-	var calls atomic.Int32
+	var calls, version atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/version" {
-			_, _ = w.Write([]byte(`{"api_version":15}`))
+			_, _ = fmt.Fprintf(w, `{"api_version":%d}`, version.Load())
 			return
 		}
 		calls.Add(1)
@@ -210,13 +211,17 @@ func TestDoctorAgentsViewSource(t *testing.T) {
 	}))
 	t.Cleanup(upstream.Close)
 	for _, tc := range []struct {
-		name, url, state string
-		calls            int32
+		name, url, want string
+		version         int32
+		calls           int32
 	}{
-		{"off", "", "off", 0},
-		{"on", upstream.URL, "ok", 1},
+		{"off", "", `{"state":"off"}`, 0, 0},
+		{"on", upstream.URL, `{"state":"ok"}`, 15, 1},
+		{"older", upstream.URL, `{"state":"unsupported_version","api_version":12}`, 12, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			version.Store(tc.version)
+			calls.Store(0)
 			service, err := agentsview.NewService(config.ResolvedAgentsView{URL: tc.url, BrowserURL: tc.url}, false)
 			require.NoError(t, err)
 			server := testenv.NewServer(httpd.Config{DB: env.DB, AgentsView: service})
@@ -224,7 +229,7 @@ func TestDoctorAgentsViewSource(t *testing.T) {
 			out := httptest.NewRecorder()
 			server.Handler().ServeHTTP(out, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/v1/doctor", nil))
 			require.Equal(t, http.StatusOK, out.Code, out.Body.String())
-			require.Contains(t, out.Body.String(), `"agentsview":{"state":"`+tc.state+`"}`)
+			require.Contains(t, out.Body.String(), `"agentsview":`+tc.want)
 			require.Equal(t, tc.calls, calls.Load())
 		})
 	}

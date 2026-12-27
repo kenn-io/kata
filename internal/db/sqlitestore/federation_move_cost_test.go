@@ -1,0 +1,48 @@
+package sqlitestore_test
+
+import (
+	"database/sql"
+	"fmt"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/sqlitestore"
+)
+
+func seedProjectEventsForKeptCheck(t testing.TB, unrelated int) (*sqlitestore.Store, *sql.DB, db.Project) {
+	t.Helper()
+	d, path := openTestDBWithPath(t)
+	ctx := t.Context()
+	project := createProject(ctx, t, d, "busy-project")
+	issue, _ := createTesterIssue(ctx, t, d, project.ID, "Busy issue")
+	seedBusyProjectUpdateEvents(t, d, project, issue, unrelated)
+	// Seed a non-local acknowledgment marker so meta has keys in the prefix range.
+	_, err := d.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,'1')`,
+		db.FederationAcknowledgedEventPrefix+project.UID+"."+fmt.Sprintf("%026d", 1))
+	require.NoError(t, err)
+	store, raw := openSingleConnStore(t, path)
+	return store, raw, project
+}
+
+// HasKeptFederationEvents runs during issue moves and must start from the meta
+// markers rather than scanning every event of the project.
+func TestHasKeptFederationEvents_PageBudget(t *testing.T) {
+	store, raw, project := seedProjectEventsForKeptCheck(t, 2_000)
+	ctx := t.Context()
+	conn, err := raw.Conn(ctx)
+	require.NoError(t, err)
+	sqlitePageFetches(t, conn, true)
+	require.NoError(t, conn.Close())
+
+	kept, err := db.HasKeptFederationEvents(ctx, store, project.ID)
+	require.NoError(t, err)
+	require.False(t, kept)
+
+	conn, err = raw.Conn(ctx)
+	require.NoError(t, err)
+	pages := sqlitePageFetches(t, conn, false)
+	require.NoError(t, conn.Close())
+	t.Logf("2k unrelated events: %d page fetches", pages)
+	require.LessOrEqual(t, pages, 32, "kept-event check must not scan unrelated project events")
+}

@@ -97,9 +97,9 @@ func TestDocSectionsRespectClosingFences(t *testing.T) {
 	}
 }
 
-// The cron guide links into the published site; each link must name an
+// The embedded guides link into the published site; each link must name an
 // embedded page, and a fragment must name one of that page's sections.
-func TestCronGuideLinksResolve(t *testing.T) {
+func TestSkillGuideLinksResolve(t *testing.T) {
 	sections, err := docSections()
 	require.NoError(t, err)
 	urls := map[string]bool{}
@@ -108,20 +108,24 @@ func TestCronGuideLinksResolve(t *testing.T) {
 		page, _, _ := strings.Cut(section.url, "#")
 		urls[page] = true
 	}
-	md, ok := SkillMarkdown("cron")
-	require.True(t, ok)
-	source := []byte(md)
-	var links []string
-	require.NoError(t, ast.Walk(goldmark.DefaultParser().Parse(text.NewReader(source)), func(node ast.Node, entering bool) (ast.WalkStatus, error) {
-		if link, ok := node.(*ast.Link); ok && entering {
-			links = append(links, string(link.Destination))
-		}
-		return ast.WalkContinue, nil
-	}))
-	require.NotEmpty(t, links)
-	for _, link := range links {
-		require.True(t, strings.HasPrefix(link, docsBaseURL), "guide output leaves the site, so links must be absolute: %s", link)
-		require.True(t, urls[link], "no embedded page or section for %s", link)
+	for _, name := range []string{"cron", "sandbox"} {
+		t.Run(name, func(t *testing.T) {
+			md, ok := SkillMarkdown(name)
+			require.True(t, ok)
+			source := []byte(md)
+			var links []string
+			require.NoError(t, ast.Walk(goldmark.DefaultParser().Parse(text.NewReader(source)), func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+				if link, ok := node.(*ast.Link); ok && entering {
+					links = append(links, string(link.Destination))
+				}
+				return ast.WalkContinue, nil
+			}))
+			require.NotEmpty(t, links)
+			for _, link := range links {
+				require.True(t, strings.HasPrefix(link, docsBaseURL), "guide output leaves the site, so links must be absolute: %s", link)
+				require.True(t, urls[link], "no embedded page or section for %s", link)
+			}
+		})
 	}
 }
 

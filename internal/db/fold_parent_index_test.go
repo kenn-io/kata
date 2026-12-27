@@ -24,7 +24,7 @@ func TestFoldParentLinksMatchFullScan(t *testing.T) {
 		// The pre-index algorithm scanned all links to clear older parents.
 		if typ == "parent" && present {
 			for key, state := range reference.Links {
-				if key.Type == "parent" && key.FromUID == child && key.ToUID != parent && state.Present && compareClock(state.Clock, clock) <= 0 {
+				if key.Type == "parent" && key.FromUID == child && key.ToUID != parent && state.Present && CompareClock(state.Clock, clock) <= 0 {
 					reference.Links[key] = FoldElementState{Present: false, Clock: clock, Author: state.Author}
 				}
 			}

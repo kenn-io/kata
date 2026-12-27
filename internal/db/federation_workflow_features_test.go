@@ -12,17 +12,17 @@ import (
 // workflow type is fenced and no other declared type is.
 func TestWorkflowDefinitionEventFollowsRegistry(t *testing.T) {
 	workflows := 0
-	for _, declared := range federationEventTypes {
-		isWorkflow := strings.HasPrefix(declared.name, "cron.workflow.")
-		assert.Equal(t, isWorkflow, workflowDefinitionEvent(declared.name), declared.name)
+	for _, declared := range FederationEventTypes {
+		isWorkflow := strings.HasPrefix(declared.Name, "cron.workflow.")
+		assert.Equal(t, isWorkflow, WorkflowDefinitionEvent(declared.Name), declared.Name)
 		if !isWorkflow {
 			continue
 		}
 		workflows++
-		argv, err := payloadHasArgvWorkflow(declared.name, `{"definition":{"version":1,"steps":[{"kind":"argv"}]}}`)
-		require.NoError(t, err, declared.name)
-		assert.True(t, argv, declared.name)
+		argv, err := payloadHasArgvWorkflow(declared.Name, `{"definition":{"version":1,"steps":[{"kind":"argv"}]}}`)
+		require.NoError(t, err, declared.Name)
+		assert.True(t, argv, declared.Name)
 	}
 	require.NotZero(t, workflows)
-	assert.False(t, workflowDefinitionEvent("cron.workflow.undeclared"))
+	assert.False(t, WorkflowDefinitionEvent("cron.workflow.undeclared"))
 }

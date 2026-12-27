@@ -155,7 +155,7 @@ func runBeadsImport(cmd *cobra.Command) error {
 		return err
 	}
 
-	client, err := cli.HTTPClientFor(ctx, baseURL)
+	client, err := cli.LongRunningClientFor(ctx, baseURL)
 	if err != nil {
 		return err
 	}

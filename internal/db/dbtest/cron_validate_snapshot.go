@@ -10,12 +10,13 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 )
 
 // CheckCronValidateSnapshot coordinates a dependency change after the read
 // snapshot is established. The writer must commit while that snapshot is open,
 // and validation must use the dependency revision from the same snapshot.
-func CheckCronValidateSnapshot(t *testing.T, reader db.CronSQL, writer db.Storage) {
+func CheckCronValidateSnapshot(t *testing.T, reader crondb.CronSQL, writer db.Storage) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()

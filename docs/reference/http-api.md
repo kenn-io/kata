@@ -601,6 +601,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.159.0` | `GET /api/v1/doctor` reports `agentsview.state` as `unsupported_version` when AgentsView is older than Kata supports, with the version it reported in `agentsview.api_version`. AgentsView API versions from 15 up are accepted, not only 15 and 29. See [AgentsView usage](configuration.md#agentsview-usage). |
 | `0.158.0` | Close audit rows include recorded transcripts and accept `issue` and `session` filters. |
 | `0.157.0` | Claim the next ready issue in one request. See [Claim the next ready issue](#claim-the-next-ready-issue). Federation status can also report `history_starts_at`, when a direct spoke's copy of the project's history starts. |
 | `0.156.0` | Issue edits can report open blocking cycles through newly added links in `blocking_cycles`. |
@@ -1249,6 +1250,10 @@ to read. If a compact row exceeds 64 KiB, it carries only the issue's identity
 and status along with `oversized: true`, so a page of up to 100 compact rows
 stays under 8 MiB and still reaches the next cursor. `compact=true` requires
 API 0.43.0; older daemons ignore it and return full rows.
+
+Pass `omit_body=true` to return each row with an empty `body` (`""`). Rows keep
+all their metadata, and large rows are not stubbed. Older daemons ignore it and
+return full rows.
 
 To filter for issues with unset priority, pass `priority=none`. That filter is
 mutually exclusive with `max_priority`; numeric `priority` accepts 0 through 4,

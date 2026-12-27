@@ -112,6 +112,7 @@ type detailModel struct {
 	recurrenceErr error
 	detailFocus   detailFocus
 	loading       bool
+	bodyLoadErr   bool
 	err           error
 	gen           int64
 	fetchSeq      detailFetchSequences
@@ -211,6 +212,7 @@ func (dm detailModel) invalidated() detailModel {
 	dm.cancelReads()
 	dm.parent, dm.children, dm.comments, dm.events, dm.links = nil, nil, nil, nil, nil
 	dm.loading, dm.commentsLoading, dm.eventsLoading, dm.linksLoading = true, true, true, true
+	dm.bodyLoadErr = false
 	return dm
 }
 
@@ -343,6 +345,8 @@ func (dm detailModel) applyFetched(msg tea.Msg) detailModel {
 	return dm
 }
 
+const bodyNotLoadedStatus = "description not loaded yet"
+
 // applyFetchedIfFresh applies a generation-matched result only when no newer
 // request for the same component has already completed. requestSeq is assigned
 // when a real fetch command is created; zero remains accepted for synthetic
@@ -364,10 +368,14 @@ func (dm detailModel) applyFetchedIfFresh(msg tea.Msg) (detailModel, bool) {
 			dm.issue = m.issue
 			dm.recurrence = m.recurrence
 			dm.recurrenceErr = m.recurrenceErr
+			if (!m.issue.BodyOmitted || m.issue.Body != "") && dm.status == statusStyle.Render(bodyNotLoadedStatus) {
+				dm.status = ""
+			}
 		}
 		dm.parent = m.parent
 		dm.children = m.children
 		dm = dm.clampChildFocus().keepAttachmentCursor(selectedAttachment)
+		dm.bodyLoadErr = m.err != nil
 		dm.err = mergeErr(dm.err, m.err)
 	case commentsFetchedMsg:
 		if m.gen != dm.gen || detailFetchResultIsOlder(m.requestSeq, dm.fetchSeq.comments) {

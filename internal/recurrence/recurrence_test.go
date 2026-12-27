@@ -69,6 +69,16 @@ func TestWalk_InvalidRRuleReturnsError(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestNext_RuleOutsideCalendarReturnsError(t *testing.T) {
+	for _, tc := range []struct{ rule, dtstart string }{
+		{"FREQ=MONTHLY;BYDAY=+53MO", "2026-02-01"},
+		{"FREQ=YEARLY;BYEASTER=-90", "2027-01-01"},
+	} {
+		_, err := Next(tc.rule, tc.dtstart, "UTC")
+		assert.Error(t, err, tc.rule)
+	}
+}
+
 func TestWalk_HonorsTimezoneForBoundaries(t *testing.T) {
 	next, err := Walk("FREQ=WEEKLY;BYDAY=MO", "2026-05-11", "America/New_York", "2026-05-11")
 	require.NoError(t, err)

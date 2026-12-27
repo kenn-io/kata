@@ -298,6 +298,7 @@ func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) er
 				ClosedReason *string `json:"closed_reason"`
 			} `json:"issue"`
 			Successor      *cli.SuccessorForCLI    `json:"successor"`
+			Blocked        bool                    `json:"blocked"`
 			Score          float64                 `json:"score"`
 			MatchedComment generated.SearchComment `json:"matched_comment"`
 			MatchedIn      []string                `json:"matched_in"`
@@ -312,6 +313,12 @@ func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) er
 	// rather than emitting a bare "# mode=" / "mode=" line.
 	if b.Mode == "" {
 		b.Mode = "lexical"
+	}
+	// RRF and cosine scores cluster around 0.01-0.03, which two decimals would
+	// flatten. Degraded-lexical results are ordinary BM25 and keep two.
+	scoreDecimals := 2
+	if b.Mode == "hybrid" || b.Mode == "semantic" {
+		scoreDecimals = 4
 	}
 	if mode == cli.OutputAgent {
 		out := cmd.OutOrStdout()
@@ -331,9 +338,13 @@ func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) er
 		for _, r := range b.Results {
 			excerpt := searchexcerpt.Excerpt(b.Query, r.Issue.Body)
 			successor := cli.SuccessorDisplay(r.Successor, subjectProject)
+			var blocked cli.AgentField
+			if r.Blocked {
+				blocked = cli.AgentRowField("blocked", "true")
+			}
 			fields := []cli.AgentField{
 				cli.AgentRowField("issue", r.Issue.ShortID),
-				cli.AgentRowFloatField("score", r.Score),
+				cli.AgentRowFloatField("score", r.Score, scoreDecimals),
 				cli.AgentRowField("status", r.Issue.Status),
 				cli.AgentOptionalRowField("reason", r.Issue.ClosedReason),
 				cli.AgentOptionalRowField("successor", &successor),
@@ -342,6 +353,7 @@ func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) er
 				cli.AgentOptionalRowField("owner", r.Issue.Owner),
 				cli.AgentRowIntField("priority", r.Issue.Priority),
 				cli.AgentRowField("revision", fmt.Sprint(r.Issue.Revision)),
+				blocked,
 				cli.AgentOptionalRowField("excerpt", &excerpt),
 				cli.AgentOptionalRowField("web_url", &r.WebURL),
 				cli.AgentOptionalRowField("comment", &r.MatchedComment.Handle),
@@ -392,13 +404,6 @@ func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) er
 		_, err := fmt.Fprintln(cmd.OutOrStdout(), "no matches")
 		return err
 	}
-	// RRF and cosine scores cluster around 0.01-0.03, which %.2f would flatten;
-	// hybrid/semantic use %.4f. Degraded-lexical results are ordinary BM25 and
-	// keep %.2f.
-	scoreFmt := "%.2f"
-	if b.Mode == "hybrid" || b.Mode == "semantic" {
-		scoreFmt = "%.4f"
-	}
 	statuses := make([]string, len(b.Results))
 	statusWidth := 8
 	for i, r := range b.Results {
@@ -409,8 +414,8 @@ func printSearchResults(cmd *cobra.Command, bs []byte, subjectProject string) er
 		statusWidth = max(statusWidth, utf8.RuneCountInString(statuses[i]))
 	}
 	for i, r := range b.Results {
-		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%-8s  "+scoreFmt+"  %-*s  %s  (%s)\n",
-			r.Issue.ShortID, r.Score, statusWidth, statuses[i],
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%-8s  %.*f  %-*s  %s  (%s)\n",
+			r.Issue.ShortID, scoreDecimals, r.Score, statusWidth, statuses[i],
 			textsafe.Line(r.Issue.Title),
 			strings.Join(r.MatchedIn, ",")); err != nil {
 			return err

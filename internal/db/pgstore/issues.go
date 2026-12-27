@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/shortid"
 	katauid "go.kenn.io/kata/internal/uid"
@@ -43,7 +44,7 @@ func (s *Store) CreateIssue(ctx context.Context, params db.CreateIssueParams) (d
 }
 
 func (s *Store) createIssueTx(ctx context.Context, tx *sql.Tx, params db.CreateIssueParams) (db.Issue, db.Event, error) {
-	if err := db.CheckRecurringMetadataWrite(ctx, params.Metadata); err != nil {
+	if err := crondb.CheckRecurringMetadataWrite(ctx, params.Metadata); err != nil {
 		return db.Issue{}, db.Event{}, err
 	}
 	metadataBlob, err := composeCreateMetadata(params.Metadata)

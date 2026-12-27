@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/dbtest/searchfold"
 )
 
 func TestUISnapshotGraphReachContract(t *testing.T) {
@@ -630,4 +631,11 @@ func TestUISnapshotClosedPageOrdersMixedTimestampFormats(t *testing.T) {
 func TestReadCronDeliveryConsistent(t *testing.T) {
 	store := openUIStore(t)
 	dbtest.CheckCronDeliveryConsistent(t, store, func(stage func(context.Context) error) { store.uiReadStage = stage })
+}
+
+func TestSearchFoldContract(t *testing.T) {
+	t.Parallel()
+	searchfold.Run(t, func(t *testing.T) db.Storage {
+		return openUIStore(t)
+	}, true, map[string]bool{"й": true, "и\u0306": true, "s": true})
 }

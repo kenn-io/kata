@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -22,7 +23,7 @@ func prepareAdoptionBaseline(t *testing.T, store db.Storage, project db.Project,
 		BeginTx(context.Context, *sql.TxOptions) (*sql.Tx, error)
 	}).BeginTx(t.Context(), nil)
 	require.NoError(t, err)
-	baseline, err := db.PrepareCronAdoption(t.Context(), tx, project, hubUID, false)
+	baseline, err := crondb.PrepareCronAdoption(t.Context(), tx, project, hubUID, false)
 	require.NoError(t, err)
 	require.NoError(t, tx.Rollback())
 	return baseline
