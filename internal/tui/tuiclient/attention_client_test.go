@@ -144,6 +144,7 @@ func TestAttentionClientClearConflict(t *testing.T) {
 func FuzzAttentionClientExactRecipient(f *testing.F) {
 	f.Add("alex", "Review")
 	f.Add("alex/reviewer", "Check this")
+	f.Add("alex", "a\rb") // shown without the control character
 	f.Fuzz(func(t *testing.T, recipient, message string) {
 		if !utf8.ValidString(message) {
 			return
@@ -166,7 +167,7 @@ func FuzzAttentionClientExactRecipient(f *testing.F) {
 			require.Equal(t, 1, skipped)
 		} else {
 			require.Equal(t, key, rows[0].Key)
-			require.Equal(t, message, rows[0].Message)
+			require.JSONEq(t, string(raw), string(rows[0].Raw))
 			require.Len(t, rows, 1)
 		}
 	})
