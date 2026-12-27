@@ -164,6 +164,14 @@ func runMoveBatch(cmd *cobra.Command, args []string, refsFrom string) error {
 	if err != nil {
 		return errors.Join(err, printMoveBatch(cmd, results))
 	}
+	moveHTTPClient, err := cli.LongRunningClientForResolved(a.Ctx, a.Resolved)
+	if err != nil {
+		return errors.Join(err, printMoveBatch(cmd, results))
+	}
+	moveClient, err := kataclient.NewWithHTTPClient(a.BaseURL, moveHTTPClient)
+	if err != nil {
+		return errors.Join(err, printMoveBatch(cmd, results))
+	}
 	subtreeSupported := true
 	if err := cli.RequireDaemonAPIVersion(a.Ctx, a.Client, a.BaseURL, cli.APIVersionMoveSubtree, "subtree move"); err != nil {
 		compatibility, old := errors.AsType[*cli.Error](err)
@@ -181,7 +189,7 @@ func runMoveBatch(cmd *cobra.Command, args []string, refsFrom string) error {
 	refuseDuplicateMoveBatchRows(prepared, results)
 	runMoveBatchJobs(a, &halt, len(rows), func(i int) {
 		if prepared[i] != nil {
-			moveBatchOne(a, client, prepared[i], &results[i], actor, subtreeSupported, &halt)
+			moveBatchOne(a, moveClient, prepared[i], &results[i], actor, subtreeSupported, &halt)
 		}
 	})
 	commentErrs := postMoveBatchComments(cmd, a, results, actor, comment, handle)

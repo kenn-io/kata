@@ -17,6 +17,10 @@ export type ListIssuesParams = {
    * Leave out issue bodies and keep only the metadata keys meta filters name, so a large issue cannot make the page too large to read
    */
   compact?: boolean
+  /**
+   * Leave out issue bodies while keeping metadata whole
+   */
+  omit_body?: boolean
   status?: ListIssuesStatus
   /**
    * exact priority filter (0..4 or none for unset); empty = no filter

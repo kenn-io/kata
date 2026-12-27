@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func ensureRelayLinkBoundaryTx(ctx context.Context, tx *sql.Tx, fromID, toID int64) error {
@@ -37,7 +38,7 @@ func ensureRelayLinkBoundaryTx(ctx context.Context, tx *sql.Tx, fromID, toID int
 		}
 		return errors.Join(db.ErrFederatedReadOnly, db.ErrFederationCrossProjectBoundary)
 	}
-	return db.CheckLinkSameServer(ctx, tx, fromProject, toProject)
+	return feddb.CheckLinkSameServer(ctx, tx, fromProject, toProject)
 }
 
 func relayProjectsActiveTx(ctx context.Context, tx *sql.Tx, fromProject, toProject int64) (bool, error) {
@@ -53,7 +54,7 @@ func validateLegacyRelayAdmissionTx(ctx context.Context, tx *sql.Tx, projectID i
 		}
 		return relayProjectsActiveTx(ctx, tx, projectID, peerProject)
 	}
-	return db.ValidateLegacyRelayAdmission(ctx, event, func(ctx context.Context, peer string) (bool, error) {
+	return feddb.ValidateLegacyRelayAdmission(ctx, event, func(ctx context.Context, peer string) (bool, error) {
 		var peerProject int64
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT project_id FROM issues WHERE uid=$1),$2)`, peer, projectID).Scan(&peerProject); err != nil {
 			return false, err
@@ -93,7 +94,7 @@ func (d *Store) CheckRelayProjectLinks(ctx context.Context, projectID int64) err
 	defer func() { _ = tx.Rollback() }()
 	var projectUID string
 	if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1 AND deleted_at IS NULL`, projectID).Scan(&projectUID); err != nil {
-		return db.RelayProjectLookupError(err)
+		return feddb.RelayProjectLookupError(err)
 	}
 	if !db.ProjectAttributionVisible(ctx, projectUID) {
 		return db.ErrNotFound
@@ -267,7 +268,7 @@ func relayPeerRetainedWithConfigTx(ctx context.Context, tx *sql.Tx, projectID, p
 	if err != nil || shared {
 		return shared, err
 	}
-	if target, ok := db.RelayConnectTargetFromContext(ctx); ok && pendingConfig == nil {
+	if target, ok := feddb.RelayConnectTargetFromContext(ctx); ok && pendingConfig == nil {
 		return relayConnectTargetPeerAllowedTx(ctx, tx, projectID, peerID, target)
 	}
 	return false, nil
@@ -355,7 +356,7 @@ func relayEventCrossesProjectTx(ctx context.Context, tx *sql.Tx, projectID int64
 	}
 	rootLink := false
 	legacyCleanup := false
-	if db.FederationEventAffectsLinks(event.Type) {
+	if feddb.FederationEventAffectsLinks(event.Type) {
 		pin, pinErr := rootPinTx(ctx, tx, event.ProjectUID, "")
 		if pinErr != nil && !errors.Is(pinErr, db.ErrNotFound) {
 			return false, pinErr
@@ -367,7 +368,7 @@ func relayEventCrossesProjectTx(ctx context.Context, tx *sql.Tx, projectID int64
 				err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issues WHERE uid=$1 AND project_id=$2)`, peer, projectID).Scan(&own)
 				return !own, err
 			}
-			err := db.ValidateLegacyRelayAdmission(ctx, event, crosses, func(context.Context, string) (bool, error) { return false, nil }, func(context.Context, string) (bool, error) { return false, nil })
+			err := feddb.ValidateLegacyRelayAdmission(ctx, event, crosses, func(context.Context, string) (bool, error) { return false, nil }, func(context.Context, string) (bool, error) { return false, nil })
 			if err != nil && !errors.Is(err, db.ErrFederationCrossProjectBoundary) {
 				return false, err
 			}

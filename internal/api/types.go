@@ -615,6 +615,7 @@ type ListIssuesRequest struct {
 	Cursor       string `query:"cursor,omitempty" doc:"Opaque next_cursor from a matching stable-order page"`
 	IncludeTotal bool   `query:"include_total,omitempty" doc:"Count all matching issues, ignoring cursor and limit"`
 	Compact      bool   `query:"compact,omitempty" doc:"Leave out issue bodies and keep only the metadata keys meta filters name, so a large issue cannot make the page too large to read"`
+	OmitBody     bool   `query:"omit_body,omitempty" doc:"Leave out issue bodies while keeping metadata whole"`
 
 	ProjectID     int64    `path:"project_id" required:"true"`
 	Status        string   `query:"status,omitempty" enum:"open,closed,"`
@@ -643,6 +644,7 @@ type ListAllIssuesRequest struct {
 	Cursor       string `query:"cursor,omitempty" doc:"Opaque next_cursor from a matching stable-order page"`
 	IncludeTotal bool   `query:"include_total,omitempty" doc:"Count all matching issues, ignoring cursor and limit"`
 	Compact      bool   `query:"compact,omitempty" doc:"Leave out issue bodies and keep only the metadata keys meta filters name, so a large issue cannot make the page too large to read"`
+	OmitBody     bool   `query:"omit_body,omitempty" doc:"Leave out issue bodies while keeping metadata whole"`
 
 	ProjectID     int64    `query:"project_id,omitempty"`
 	Status        string   `query:"status,omitempty" enum:"open,closed,"`
@@ -1633,6 +1635,7 @@ type SearchHit struct {
 	WebURL         string         `json:"web_url,omitempty" doc:"Browser URL for this issue in the owning daemon."`
 	Issue          db.Issue       `json:"issue"`
 	Successor      *IssueRef      `json:"successor,omitempty" doc:"For an issue closed as duplicate or superseded: the issue its close names, when the caller may see it."`
+	Blocked        bool           `json:"blocked,omitempty,omitzero" doc:"Whether this issue is actively blocked per the ready predicate."`
 	Score          float64        `json:"score"`
 	MatchedIn      []string       `json:"matched_in"`
 	MatchedComment *SearchComment `json:"matched_comment,omitempty" doc:"One matching comment for a local hit found only in comments."`

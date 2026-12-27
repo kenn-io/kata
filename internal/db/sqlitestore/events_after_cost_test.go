@@ -11,6 +11,24 @@ import (
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
+func seedBusyProjectUpdateEvents(t testing.TB, d *sqlitestore.Store, project db.Project, issue db.Issue, count int) {
+	t.Helper()
+	_, err := d.ExecContext(t.Context(), `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<?)
+ INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_id,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
+ SELECT printf('%026d',x),?,?,?,?,?,'issue.updated','tester',json_object('title',printf('Update %d',x)),1,0,? FROM n`,
+		count, d.InstanceUID(), project.ID, project.Name, issue.ID, issue.UID, strings.Repeat("a", 64))
+	require.NoError(t, err)
+}
+
+func openSingleConnStore(t testing.TB, path string) (*sqlitestore.Store, *sql.DB) {
+	t.Helper()
+	raw, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, raw.Close()) })
+	raw.SetMaxOpenConns(1)
+	return &sqlitestore.Store{DB: raw}, raw
+}
+
 func seedQuietProjectEvents(t testing.TB, unrelated int) (*sqlitestore.Store, *sql.DB, db.Project, []int64) {
 	t.Helper()
 	d, path := openTestDBWithPath(t)
@@ -20,18 +38,12 @@ func seedQuietProjectEvents(t testing.TB, unrelated int) (*sqlitestore.Store, *s
 	quietCreatedID, err := d.MaxEventID(ctx)
 	require.NoError(t, err)
 	busyIssue, _ := createTesterIssue(ctx, t, d, busy.ID, "Busy issue")
-	_, err = d.ExecContext(ctx, `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<?)
- INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_id,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
- SELECT printf('%026d',x),?,?,'busy-project',?,?,'issue.updated','tester',json_object('title',printf('Update %d',x)),1,0,? FROM n`, unrelated, d.InstanceUID(), busy.ID, busyIssue.ID, busyIssue.UID, strings.Repeat("a", 64))
-	require.NoError(t, err)
+	seedBusyProjectUpdateEvents(t, d, busy, busyIssue, unrelated)
 	issue, created := createTesterIssue(ctx, t, d, quiet.ID, "Moving issue")
 	move, err := d.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: quiet.ID, ToProjectID: busy.ID, IfMatchRev: issue.Revision, Actor: "tester"})
 	require.NoError(t, err)
-	raw, err := sql.Open("sqlite", path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, raw.Close()) })
-	raw.SetMaxOpenConns(1)
-	return &sqlitestore.Store{DB: raw}, raw, quiet, []int64{quietCreatedID, created.ID, move.EventID}
+	store, raw := openSingleConnStore(t, path)
+	return store, raw, quiet, []int64{quietCreatedID, created.ID, move.EventID}
 }
 
 func TestEventsAfter_QuietProjectPageBudget(t *testing.T) {
@@ -95,11 +107,8 @@ func seedDepartureBacklogEvents(t testing.TB, departures int) (*sqlitestore.Stor
 	_, err = d.ExecContext(ctx, `INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_id,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
  SELECT uid,?,?,'busy-project',id,uid,'issue.moved','tester',json_object('issue_uid',uid,'from_project_uid',?,'from_short_id',short_id,'to_project_uid',?,'to_short_id',short_id,'updated_at',updated_at),1,0,? FROM issues WHERE project_id=? ORDER BY id`, d.InstanceUID(), target.ID, source.UID, target.UID, strings.Repeat("a", 64), target.ID)
 	require.NoError(t, err)
-	raw, err := sql.Open("sqlite", path)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, raw.Close()) })
-	raw.SetMaxOpenConns(1)
-	return &sqlitestore.Store{DB: raw}, raw, source, base
+	store, raw := openSingleConnStore(t, path)
+	return store, raw, source, base
 }
 
 // Project polling must bound page work even when many issues left the project.

@@ -101,11 +101,21 @@ Export refuses --daemon, workspace profiles, and remote daemon targets.`,
 			if err != nil {
 				return err
 			}
-			if err := WriteExportOutput(ctx, d, output, jsonl.ExportOptions{
+			var attachments int
+			opts := jsonl.ExportOptions{
 				ProjectID:      projectID,
 				IncludeDeleted: includeDeleted,
-			}); err != nil {
+			}
+			if !cli.Flags.Quiet {
+				opts.AttachmentCount = &attachments
+			}
+			if err := WriteExportOutput(ctx, d, output, opts); err != nil {
 				return err
+			}
+			if attachments == 1 {
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "warning: 1 attached file is in Docbank and isn't in this export")
+			} else if attachments > 1 {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %d attached files are in Docbank and aren't in this export\n", attachments)
 			}
 			if cli.Flags.Quiet || cli.CurrentOutputMode() == cli.OutputJSON {
 				return nil

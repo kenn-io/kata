@@ -499,7 +499,9 @@ func registerProjectsHandlers(humaAPI huma.API, cfg httpd.Config) {
 			return nil, httpd.InternalAPIError(err)
 		}
 		if pl.PurgeResetAfterEventID != nil {
-			cfg.Publish().Reset(in.ProjectID, *pl.PurgeResetAfterEventID)
+			for _, projectID := range pl.ResetProjectIDs {
+				cfg.Publish().Reset(projectID, *pl.PurgeResetAfterEventID)
+			}
 		}
 		out := &api.ProjectPurgeResponse{}
 		out.Body.ProjectPurgeLog = pl

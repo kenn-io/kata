@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 )
 
@@ -69,7 +71,7 @@ func (d *Store) mergeProjects(ctx context.Context, p db.MergeProjectsParams) (db
 			return db.ProjectMergeResult{}, err
 		}
 	}
-	if err := db.CheckCronMergeCallerTx(ctx, tx, p.Access, source, target); err != nil {
+	if err := crondb.CheckCronMergeCallerTx(ctx, tx, p.Access, source, target); err != nil {
 		return db.ProjectMergeResult{}, err
 	}
 	metadataEvent, err := d.cronSQL().MergeProjects(ctx, tx, source, target, p.Actor)
@@ -79,7 +81,7 @@ func (d *Store) mergeProjects(ctx context.Context, p db.MergeProjectsParams) (db
 	if err := rejectFederatedProjectMerge(ctx, tx, source.ID, target.ID); err != nil {
 		return db.ProjectMergeResult{}, err
 	}
-	if err := db.CheckFederationProjectIdentityRetirement(ctx, tx, source); err != nil {
+	if err := feddb.CheckFederationProjectIdentityRetirement(ctx, tx, source); err != nil {
 		return db.ProjectMergeResult{}, err
 	}
 	if err := rejectProjectMergeAccessWideningTx(ctx, tx, source.UID, target.UID); err != nil {
@@ -107,7 +109,7 @@ func (d *Store) mergeProjects(ctx context.Context, p db.MergeProjectsParams) (db
 	// the move at the database layer. Each source-side issue is rewritten to
 	// its smallest non-colliding length across both projects in ULID-ascending
 	// order so the result is deterministic (spec §5.2).
-	extensions, err := extendCollidingSourceShortIDs(ctx, tx, source.ID, target.ID)
+	extensions, err := extendCollidingSourceShortIDs(ctx, tx, source.ID, target.ID, target.UID)
 	if err != nil {
 		return db.ProjectMergeResult{}, err
 	}
@@ -178,7 +180,7 @@ func (d *Store) mergeProjects(ctx context.Context, p db.MergeProjectsParams) (db
 	if err := deleteProjectRelayMetadata(ctx, tx, source.UID); err != nil {
 		return db.ProjectMergeResult{}, fmt.Errorf("delete source project relay metadata: %w", err)
 	}
-	if err := db.ClearFederationRetainedProject(ctx, tx, source.UID); err != nil {
+	if err := feddb.ClearFederationRetainedProject(ctx, tx, source.UID); err != nil {
 		return db.ProjectMergeResult{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ?`, source.ID); err != nil {
@@ -377,6 +379,7 @@ func extendCollidingSourceShortIDs(
 	ctx context.Context,
 	tx *sql.Tx,
 	sourceID, targetID int64,
+	targetUID string,
 ) ([]db.ShortIDExtension, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT s.id, s.uid, s.short_id
@@ -388,18 +391,25 @@ func extendCollidingSourceShortIDs(
 		    OR
 		    EXISTS (SELECT 1 FROM purge_log p
 		             WHERE p.project_id = ? AND p.short_id = s.short_id)
-            OR EXISTS (SELECT 1 FROM events e JOIN projects p
-                       ON p.uid=json_extract(e.payload, '$.from_project_uid')
-                       WHERE p.id=? AND (e.type='issue.moved' OR
-                         (e.type='sync.reset_required'
-                          AND EXISTS(SELECT 1 FROM issues referenced WHERE referenced.uid=e.issue_uid)
-                          AND EXISTS(SELECT 1 FROM events retained_move
-                            WHERE retained_move.uid=json_extract(e.payload, '$.move_event_uid')
-                              AND retained_move.type IN ('issue.moved','issue.snapshot') AND retained_move.issue_uid=e.issue_uid)))
-                         AND json_extract(e.payload, '$.from_short_id')=s.short_id
-                         AND e.issue_uid<>s.uid)
+		    OR
+		    EXISTS (SELECT 1 FROM events e
+		             WHERE e.type = 'issue.moved'
+		               AND json_extract(e.payload, '$.from_project_uid') = ?
+		               AND json_extract(e.payload, '$.from_short_id') = +s.short_id
+		               AND e.issue_uid <> s.uid)
+		    OR
+		    EXISTS (SELECT 1 FROM events e
+		             WHERE e.type = 'sync.reset_required'
+		               AND json_extract(e.payload, '$.from_project_uid') = ?
+		               AND json_extract(e.payload, '$.from_short_id') = +s.short_id
+		               AND e.issue_uid <> s.uid
+		               AND EXISTS (SELECT 1 FROM issues referenced WHERE referenced.uid = e.issue_uid)
+		               AND EXISTS (SELECT 1 FROM events retained_move
+		                            WHERE retained_move.uid = json_extract(e.payload, '$.move_event_uid')
+		                              AND retained_move.type IN ('issue.moved','issue.snapshot')
+		                              AND retained_move.issue_uid = e.issue_uid))
 		  )
-		ORDER BY s.uid ASC`, sourceID, targetID, targetID, targetID)
+		ORDER BY s.uid ASC`, sourceID, targetID, targetID, targetUID, targetUID)
 	if err != nil {
 		return nil, fmt.Errorf("scan source/target short_id collisions: %w", err)
 	}

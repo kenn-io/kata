@@ -806,3 +806,29 @@ alone. Preparing the schema after installing pgvector creates both catalogs.
 Apply the [runtime role grants](../operations/postgres.md) to the new tables
 and sequence before restarting. Older binaries cannot open schema 72.
 Rollback requires the pre-upgrade backup and matching older binary.
+
+## Schema 74: search folding
+
+Board search and task pickers ignore the same
+[case and accent differences](../reference/cli.md#case-and-accents) on
+PostgreSQL and SQLite. The 73→74 migration adds the function `kata_fold(text)`,
+which removes those differences from text before it is stored or compared. The
+function requires a database with `UTF8` encoding and a PostgreSQL build with
+ICU support (PostgreSQL's default). The migration refuses a database with
+another encoding, and operators
+[convert it to UTF-8](../operations/postgres.md#convert-a-database-to-utf-8).
+
+Stop daemons and imports, back up the database, and run
+`kata storage postgres migrate` as the schema owner. Allow a stopped window
+that grows with the amount of issue and comment text. The migration stores
+folded titles, bodies, and comments in new columns and rewrites the `comments`
+table. Full-text search (`kata search`) keeps using PostgreSQL's `unaccent`
+configuration without rebuilding search vectors or the close message index.
+
+No new grants are needed unless you revoked the default `EXECUTE` privilege on
+functions. If you did, grant the runtime role `EXECUTE` on `kata_fold(text)`
+before restarting. Older binaries cannot open schema 74. Rollback requires the
+pre-upgrade backup and matching older binary.
+
+SQLite upgrades
+[in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).

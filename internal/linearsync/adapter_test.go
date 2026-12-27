@@ -382,3 +382,173 @@ func TestStatusSweepReusesPreviousContentRead(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, 1, source.statusReads)
 }
+
+func batchWireIssues(total int) ([]map[string]any, map[string]map[string]any) {
+	issues := make([]map[string]any, total)
+	byID := make(map[string]map[string]any, total)
+	for n := range total {
+		i := wireIssue()
+		id := fmt.Sprintf("%08x-1111-4111-8111-111111111111", n+1)
+		i["id"] = id
+		i["identifier"] = fmt.Sprintf("EX-%d", n+1)
+		i["title"] = fmt.Sprintf("Example task %d", n+1)
+		issues[n] = i
+		byID[id] = i
+	}
+	return issues, byID
+}
+
+func teamIssuesResponse(issues []map[string]any) *http.Response {
+	nodes := make([]any, len(issues))
+	for n, i := range issues {
+		nodes[n] = i
+	}
+	return dataResponse(map[string]any{"team": map[string]any{"issues": map[string]any{"nodes": nodes, "pageInfo": map[string]any{"hasNextPage": false}}}})
+}
+
+func TestClientRunnerOnceBatchesStatusSweep(t *testing.T) {
+	ctx := t.Context()
+	store := adapterStore(t)
+	b := adapterBinding(t, store, statusConfig())
+
+	issues, byID := batchWireIssues(2)
+
+	batchReads := 0
+	singleReads := 0
+	statusAPI := statusTransport(t, nil, wireIssue)
+	client := mockClient(t, func(r *http.Request) (*http.Response, error) {
+		raw, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		switch {
+		case bytes.Contains(raw, []byte("KataLinearIssues")):
+			return teamIssuesResponse(issues), nil
+		case bytes.Contains(raw, []byte("KataLinearBatchStatus")):
+			_, v := requestBody(t, r)
+			batchReads++
+			filter := v["filter"].(map[string]any)["id"].(map[string]any)["in"].([]any)
+			nodes := make([]any, 0, len(filter))
+			for _, rawID := range filter {
+				if item, ok := byID[rawID.(string)]; ok {
+					nodes = append(nodes, item)
+				}
+			}
+			return dataResponse(map[string]any{"issues": map[string]any{"nodes": nodes, "pageInfo": map[string]any{"hasNextPage": false}}}), nil
+		case bytes.Contains(raw, []byte("KataLinearStatus")):
+			_, v := requestBody(t, r)
+			singleReads++
+			return dataResponse(map[string]any{"issue": byID[v["id"].(string)]}), nil
+		}
+		return statusAPI(r)
+	})
+
+	_, err := NewRunner(RunnerConfig{Store: store, Fetcher: client}).RunOnce(ctx, b.ID)
+	require.NoError(t, err)
+
+	closedID := issues[0]["id"].(string)
+	issues[0]["state"] = map[string]any{"id": closedStateID}
+	issues[0]["updatedAt"] = "2026-01-03T00:00:00Z"
+	issues[0]["completedAt"] = "2026-01-03T00:00:00Z"
+
+	batchReads = 0
+	singleReads = 0
+	_, err = NewRunner(RunnerConfig{Store: store, Fetcher: client}).RunOnce(ctx, b.ID)
+	require.NoError(t, err)
+	require.Equal(t, 1, batchReads)
+	require.Zero(t, singleReads)
+	require.Equal(t, "closed", mappedIssue(t, store, b, closedID).Status)
+}
+
+func TestClientRunnerStatusBatchFailurePreservesUnreachedCachedObservations(t *testing.T) {
+	ctx := t.Context()
+	store := adapterStore(t)
+	b := adapterBinding(t, store, statusConfig())
+
+	issues, byID := batchWireIssues(3)
+
+	contentIssues := issues
+	failContent := false
+	failBatch := false
+	singleReads := 0
+	var requestedIDs []string
+	statusAPI := statusTransport(t, nil, wireIssue)
+	client := mockClient(t, func(r *http.Request) (*http.Response, error) {
+		raw, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		switch {
+		case bytes.Contains(raw, []byte("KataLinearIssues")):
+			if failContent {
+				return response(500, `{}`), nil
+			}
+			return teamIssuesResponse(contentIssues), nil
+		case bytes.Contains(raw, []byte("KataLinearBatchStatus")):
+			if failBatch {
+				res := response(429, `{}`)
+				res.Header.Set("Retry-After", "60")
+				return res, nil
+			}
+			_, v := requestBody(t, r)
+			filter := v["filter"].(map[string]any)["id"].(map[string]any)["in"].([]any)
+			nodes := make([]any, 0, len(filter))
+			for _, rawID := range filter {
+				id := rawID.(string)
+				requestedIDs = append(requestedIDs, id)
+				if item, ok := byID[id]; ok {
+					nodes = append(nodes, item)
+				}
+			}
+			return dataResponse(map[string]any{"issues": map[string]any{"nodes": nodes, "pageInfo": map[string]any{"hasNextPage": false}}}), nil
+		case bytes.Contains(raw, []byte("KataLinearStatus")):
+			singleReads++
+		}
+		return statusAPI(r)
+	})
+
+	runner := NewRunner(RunnerConfig{Store: store, Fetcher: client})
+	_, err := runner.RunOnce(ctx, b.ID)
+	require.NoError(t, err)
+
+	// Omit issues[1] from content so the next sweep page is ordered cached,
+	// uncached, cached.
+	firstCachedID := issues[0]["id"].(string)
+	uncachedID := issues[1]["id"].(string)
+	thirdCachedID := issues[2]["id"].(string)
+	for _, i := range []map[string]any{issues[0], issues[2]} {
+		i["state"] = map[string]any{"id": closedStateID}
+		i["updatedAt"] = "2026-01-03T00:00:00Z"
+		i["completedAt"] = "2026-01-03T00:00:00Z"
+	}
+	contentIssues = []map[string]any{issues[0], issues[2]}
+
+	_, err = runner.RunOnce(ctx, b.ID)
+	require.NoError(t, err)
+	require.Equal(t, "open", mappedIssue(t, store, b, firstCachedID).Status)
+	require.Equal(t, "open", mappedIssue(t, store, b, thirdCachedID).Status)
+
+	// Fail both the batch read and content refresh so issues[0] closes from the
+	// cache, issues[1] stops the sweep before issues[2] is reached, and no new
+	// content read can refill observed.
+	failBatch = true
+	failContent = true
+	singleReads = 0
+	_, err = runner.RunOnce(ctx, b.ID)
+	var classified *issuesync.StatusError
+	require.ErrorAs(t, err, &classified)
+	require.Equal(t, 429, classified.HTTPStatus)
+	require.Zero(t, singleReads)
+	require.Equal(t, "closed", mappedIssue(t, store, b, firstCachedID).Status)
+	require.Equal(t, "open", mappedIssue(t, store, b, thirdCachedID).Status)
+
+	// Once batch status recovers, only issues[1] is requested from Linear and
+	// the preserved cached observation for issues[2] closes it.
+	failBatch = false
+	failContent = false
+	requestedIDs = nil
+	singleReads = 0
+	_, err = runner.RunOnce(ctx, b.ID)
+	require.NoError(t, err)
+	require.Equal(t, []string{uncachedID}, requestedIDs)
+	require.Zero(t, singleReads)
+	require.Equal(t, "closed", mappedIssue(t, store, b, thirdCachedID).Status)
+}

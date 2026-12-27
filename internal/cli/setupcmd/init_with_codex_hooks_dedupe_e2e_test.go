@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/agenthook"
 
+	"go.kenn.io/kata/internal/agentguide"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/testenv"
@@ -58,7 +59,7 @@ func TestE2E_InitWithCodexHooksRunsOwnershipMarkedCommands(t *testing.T) {
 		} `json:"hookSpecificOutput"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(contract), &response))
-	assert.Equal(t, agentContractText, response.HookSpecificOutput.AdditionalContext)
+	assert.Equal(t, agentguide.Contract, response.HookSpecificOutput.AdditionalContext)
 }
 
 func TestE2E_InitWithCodexHooks_DedupeAndRestore(t *testing.T) {

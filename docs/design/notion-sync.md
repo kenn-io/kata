@@ -268,7 +268,7 @@ request headers, or transport dumps in durable errors or logs.
 | --- | --- |
 | Page UUID | Stable `page:<uuid>` import mapping under the data source key |
 | Title property's complete plain text | `[Notion] <title>` by default; `--title-prefix=false` retains the title and adds the `notion` label. Empty text becomes `(untitled)`, prefixed when enabled. |
-| Enhanced markdown | Body followed by `\n---\nImported from Notion: <page-url>` |
+| Enhanced markdown | Body with an empty line between top-level blocks, followed by `\n\n---\nImported from Notion: <page-url>`. Sync compares the text Notion returned, without the signatures in file addresses. |
 | Selected completed status option ID | `status=closed`, `closed_reason=done` |
 | Any other valid status option, or null status | `status=open`, no closed fields |
 | First person in complete selected people property | Owner `notion:<user_uuid>`; empty means unassigned |

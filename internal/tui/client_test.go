@@ -437,7 +437,7 @@ func TestModel_FetchInitialHonorsConfiguredLimit(t *testing.T) {
 		m.scope = scope{projectID: 7}
 		fetched := m.fetchInitial()().(initialFetchMsg)
 		require.NoError(t, fetched.err)
-		assert.Equal(t, "limit=5001", gotQuery)
+		assert.Equal(t, "limit=5001&omit_body=true", gotQuery)
 		assert.Equal(t, cacheKey{projectID: 7, limit: 5001}, fetched.dispatchKey)
 		assert.Equal(t, cacheKey{projectID: 7, limit: 5001}, m.currentCacheKey())
 	})
@@ -453,7 +453,7 @@ func TestModel_FetchInitialHonorsConfiguredLimit(t *testing.T) {
 		m.scope = scope{projectID: 7}
 		fetched := m.fetchInitial()().(initialFetchMsg)
 		require.NoError(t, fetched.err)
-		assert.Empty(t, gotQuery)
+		assert.Equal(t, "omit_body=true", gotQuery)
 		assert.Equal(t, cacheKey{projectID: 7, limit: 0}, fetched.dispatchKey)
 		assert.Equal(t, cacheKey{projectID: 7, limit: 0}, m.currentCacheKey())
 	})
@@ -474,12 +474,12 @@ func TestModel_ConfiguredLimitSurvivesScopeSwitches(t *testing.T) {
 	require.NotNil(t, cmd)
 	fetched := cmd().(initialFetchMsg)
 	require.NoError(t, fetched.err)
-	assert.Equal(t, []string{"limit=3501"}, queries)
+	assert.Equal(t, []string{"limit=3501&omit_body=true"}, queries)
 	assert.Equal(t, cacheKey{projectID: 2, scopeGen: next.scope.scopeGen, limit: 3501}, next.currentCacheKey())
 
 	refetched := next.list.refetchCmd(c, next.scope)().(refetchedMsg)
 	require.NoError(t, refetched.err)
-	assert.Equal(t, []string{"limit=3501", "limit=3501"}, queries)
+	assert.Equal(t, []string{"limit=3501&omit_body=true", "limit=3501&omit_body=true"}, queries)
 	assert.Equal(t, cacheKey{projectID: 2, scopeGen: next.scope.scopeGen, limit: 3501}, refetched.dispatchKey)
 
 	next.inboxPending = true
@@ -490,7 +490,7 @@ func TestModel_ConfiguredLimitSurvivesScopeSwitches(t *testing.T) {
 	require.NotNil(t, inboxCmd)
 	inboxFetched := inboxCmd().(initialFetchMsg)
 	require.NoError(t, inboxFetched.err)
-	assert.Equal(t, []string{"limit=3501", "limit=3501", "limit=3501&status=open"}, queries)
+	assert.Equal(t, []string{"limit=3501&omit_body=true", "limit=3501&omit_body=true", "limit=3501&omit_body=true&status=open"}, queries)
 	assert.Equal(t, cacheKey{projectID: 9, scopeGen: inboxModel.scope.scopeGen, limit: 3501}, inboxModel.currentCacheKey())
 }
 
@@ -523,6 +523,7 @@ func TestRecurrenceHistoricalRefUsesCurrentProject(t *testing.T) {
 // past an address that never answers, including through the undo wrapper the
 // model holds; the local daemon keeps the 5 s budget.
 func TestRequestTimeoutForFollowsTarget(t *testing.T) {
+	t.Setenv(clientpkg.HTTPTimeoutEnvVar, "")
 	remote := tuiclient.NewClient("https://daemon.example", nil)
 	local := tuiclient.NewClient("http://kata.invalid", nil)
 	assert.Equal(t, 11*time.Second, tuiclient.RequestTimeoutFor(remote))
@@ -530,6 +531,13 @@ func TestRequestTimeoutForFollowsTarget(t *testing.T) {
 	assert.Equal(t, 5*time.Second, tuiclient.RequestTimeoutFor(local))
 	assert.Equal(t, 5*time.Second, tuiclient.RequestTimeoutFor(newUndoClient(local)))
 	assert.Equal(t, 5*time.Second, tuiclient.RequestTimeoutFor(struct{}{}))
+
+	t.Setenv(clientpkg.HTTPTimeoutEnvVar, "30s")
+	assert.Equal(t, 30*time.Second, tuiclient.RequestTimeoutFor(local))
+	assert.Equal(t, 30*time.Second, tuiclient.RequestTimeoutFor(struct{}{}))
+
+	t.Setenv(clientpkg.HTTPTimeoutEnvVar, "1s")
+	assert.Equal(t, 11*time.Second, tuiclient.RequestTimeoutFor(remote))
 }
 
 // A timed claim on a spoke waits for the daemon's hub forward, which can take

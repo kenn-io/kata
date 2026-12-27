@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/agenthook"
 
+	"go.kenn.io/kata/internal/agentguide"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 )
@@ -37,7 +38,7 @@ func contractHookPayload(agent agenthook.Agent) string {
 
 func assertNativeContract(t *testing.T, agent agenthook.Agent, output string) {
 	t.Helper()
-	assertNativePrompt(t, agent, output, agentContractText)
+	assertNativePrompt(t, agent, output, agentguide.Contract)
 }
 
 func assertNativePrompt(t *testing.T, agent agenthook.Agent, output, expected string) {
@@ -223,7 +224,7 @@ func TestAgentHooksContractOnlyInKataWorkspaces(t *testing.T) {
 		t.Run(tc.agent, func(t *testing.T) {
 			out, stderr, err := clitest.ExecuteAgentHook(t, strings.NewReader(tc.payload(nested)), "agent-hook", "contract", tc.agent)
 			require.NoError(t, err, stderr)
-			tc.want(t, out, agentContractText)
+			tc.want(t, out, agentguide.Contract)
 
 			out, stderr, err = clitest.ExecuteAgentHook(t, strings.NewReader(tc.payload(outside)), "agent-hook", "contract", tc.agent)
 			require.NoError(t, err, stderr)
@@ -240,7 +241,7 @@ func TestAgentHooksContractOnlyInKataWorkspaces(t *testing.T) {
 		t.Chdir(nested)
 		out, stderr, err = clitest.ExecuteAgentHook(t, strings.NewReader(payload), "agent-hook", "contract", "codex")
 		require.NoError(t, err, stderr)
-		assertNativePrompt(t, agenthook.AgentCodex, out, agentContractText)
+		assertNativePrompt(t, agenthook.AgentCodex, out, agentguide.Contract)
 	})
 }
 

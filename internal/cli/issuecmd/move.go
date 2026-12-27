@@ -137,7 +137,11 @@ func runMove(cmd *cobra.Command, rawRef, targetProject string, dryRun, single bo
 		}
 	}
 	actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
-	apiClient, err := kataclient.NewWithHTTPClient(baseURL, client)
+	moveClient, err := cli.LongRunningClientFor(ctx, baseURL)
+	if err != nil {
+		return err
+	}
+	apiClient, err := kataclient.NewWithHTTPClient(baseURL, moveClient)
 	if err != nil {
 		return err
 	}

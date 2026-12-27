@@ -6,10 +6,11 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 )
 
-func (s *Store) cronSQL() db.CronSQL {
-	return db.CronSQL{PruneGate: func(ctx context.Context, tx *sql.Tx, project db.Project) error {
+func (s *Store) cronSQL() crondb.CronSQL {
+	return crondb.CronSQL{PruneGate: func(ctx context.Context, tx *sql.Tx, project db.Project) error {
 		return rejectPendingRelayResetTx(ctx, tx, project)
 	}, ReserveResetCursor: func(ctx context.Context, tx *sql.Tx) (int64, error) {
 		if err := lockEventSequenceTx(ctx, tx); err != nil {
@@ -74,6 +75,7 @@ func (s *Store) ListRecurringCronJobs(ctx context.Context, after string, limit i
 func (s *Store) DispatchRecurringCron(ctx context.Context, in db.DispatchRecurringCronIn) (db.DispatchRecurringCronOut, error) {
 	return s.cronSQL().DispatchRecurring(ctx, in)
 }
+
 // ExplainRecurringCron evaluates one consistent read without mutation fences.
 func (s *Store) ExplainRecurringCron(ctx context.Context, projectID int64, jobUID string, now time.Time) (db.RecurringExplanation, error) {
 	return s.cronSQL().ExplainRecurring(ctx, projectID, jobUID, now)
@@ -118,6 +120,7 @@ func (s *Store) CronJobControlRead(ctx context.Context, pid int64, id string) (d
 func (s *Store) ListCronJobControlReads(ctx context.Context, pid int64, includeDeleted bool) ([]db.CronJobControlRead, error) {
 	return s.cronSQL().JobControlReads(ctx, pid, includeDeleted)
 }
+
 // ListAllCronJobs lists jobs across active authorized projects.
 func (s *Store) ListAllCronJobs(ctx context.Context, in db.CronAllList) ([]db.CronFleetJob, error) {
 	return s.cronSQL().AllJobs(ctx, in)
@@ -156,7 +159,7 @@ func (s *Store) recurringChildTx(ctx context.Context, tx *sql.Tx, parentID int64
 	if err != nil {
 		return nil, err
 	}
-	return db.LastRecurringChild(ctx, rows)
+	return crondb.LastRecurringChild(ctx, rows)
 }
 
 func recurringChildQuery(ctx context.Context, parentID int64, jobUID string) (string, []any) {

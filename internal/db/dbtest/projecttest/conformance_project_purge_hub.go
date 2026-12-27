@@ -97,3 +97,76 @@ func checkProjectPurgeKeepsSpokeRefusal(t *testing.T, store db.Storage) error {
 	require.Equal(t, db.FederationRoleSpoke, federated.Role)
 	return nil
 }
+
+// Purging an archived project records each issue's event count and min/max
+// event IDs in purge_log, counting both issue_id and related_issue_id events
+// in that project and excluding events from other projects.
+func checkProjectPurgeIssueEventBounds(t *testing.T, store db.Storage) error {
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "purge-bounds-project")
+	require.NoError(t, err)
+	other, err := store.CreateProject(ctx, "purge-bounds-other")
+	require.NoError(t, err)
+
+	first, firstCreated, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "first", Author: "operator"})
+	require.NoError(t, err)
+	second, secondCreated, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "second", Author: "operator"})
+	require.NoError(t, err)
+	otherIssue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: other.ID, Title: "other", Author: "operator"})
+	require.NoError(t, err)
+
+	_, firstCommented, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: first.ID, Author: "operator", Body: "note"})
+	require.NoError(t, err)
+	_, linkEvent, err := store.CreateLinkAndEvent(ctx,
+		db.CreateLinkParams{FromIssueID: first.ID, ToIssueID: second.ID, Type: "blocks", Author: "operator"},
+		db.LinkEventParams{
+			EventType: "issue.linked", EventIssueID: first.ID,
+			FromShortID: first.ShortID, FromUID: first.UID,
+			ToShortID: second.ShortID, ToUID: second.UID,
+			Actor: "operator",
+		},
+	)
+	require.NoError(t, err)
+	// Cross-project link recorded in other's stream must not be counted in project's purge_log.
+	_, _, err = store.CreateLinkAndEvent(ctx,
+		db.CreateLinkParams{FromIssueID: otherIssue.ID, ToIssueID: second.ID, Type: "blocks", Author: "operator"},
+		db.LinkEventParams{
+			EventType: "issue.linked", EventIssueID: otherIssue.ID,
+			FromShortID: otherIssue.ShortID, FromUID: otherIssue.UID,
+			ToShortID: second.ShortID, ToUID: second.UID,
+			Actor: "operator",
+		},
+	)
+	require.NoError(t, err)
+
+	_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: project.ID, Actor: "operator", Force: true})
+	require.NoError(t, err)
+	_, err = store.PurgeProject(ctx, db.PurgeProjectParams{ProjectID: project.ID, Actor: "operator"})
+	require.NoError(t, err)
+
+	byUID := make(map[string]db.PurgeLogExport)
+	for entry, err := range store.ExportPurgeLog(ctx, db.ExportFilter{}) {
+		require.NoError(t, err)
+		if entry.IssueUID != nil {
+			byUID[*entry.IssueUID] = entry
+		}
+	}
+
+	firstLog, ok := byUID[first.UID]
+	require.True(t, ok, "missing purge_log entry for first issue")
+	require.EqualValues(t, 3, firstLog.EventCount)
+	require.NotNil(t, firstLog.EventsDeletedMinID)
+	require.NotNil(t, firstLog.EventsDeletedMaxID)
+	require.Equal(t, firstCreated.ID, *firstLog.EventsDeletedMinID)
+	require.Equal(t, linkEvent.ID, *firstLog.EventsDeletedMaxID)
+	require.Greater(t, linkEvent.ID, firstCommented.ID)
+
+	secondLog, ok := byUID[second.UID]
+	require.True(t, ok, "missing purge_log entry for second issue")
+	require.EqualValues(t, 2, secondLog.EventCount)
+	require.NotNil(t, secondLog.EventsDeletedMinID)
+	require.NotNil(t, secondLog.EventsDeletedMaxID)
+	require.Equal(t, secondCreated.ID, *secondLog.EventsDeletedMinID)
+	require.Equal(t, linkEvent.ID, *secondLog.EventsDeletedMaxID)
+	return nil
+}

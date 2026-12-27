@@ -49,7 +49,11 @@ func projectsPurgeCmd() *cobra.Command {
 				return err
 			}
 			actor, _ := cli.ResolveActor(ctx, cli.Flags.As, nil)
-			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
+			purgeClient, err := cli.LongRunningClientForResolved(cmd.Context(), a.Resolved)
+			if err != nil {
+				return err
+			}
+			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, purgeClient)
 			if err != nil {
 				return err
 			}

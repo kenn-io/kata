@@ -8,8 +8,8 @@ import (
 
 	"github.com/clipperhouse/uax29/v2/graphemes"
 	"go.kenn.io/kit/search/lexical"
+	"go.kenn.io/kit/search/textmatch"
 	"go.kenn.io/kit/textcut"
-	"golang.org/x/text/unicode/norm"
 )
 
 const agentSearchExcerptLimit = 160
@@ -115,16 +115,15 @@ func matchPhrase(tokens, phrase []searchExcerptToken) (int, int, bool) {
 		if !lexical.ContainsUnspaced(term.value) {
 			return 0, 0, false
 		}
-		raw := strings.ToLower(token.raw)
-		at := strings.Index(raw, strings.ToLower(term.raw))
-		if at < 0 {
+		from, to, _ := textmatch.Find(token.raw, term.raw, true)
+		if from < 0 {
 			return 0, 0, false
 		}
-		offset := token.runeOffset + utf8.RuneCountInString(raw[:at])
+		offset := token.runeOffset + utf8.RuneCountInString(token.raw[:from])
 		if i == 0 {
 			start = offset
 		}
-		end = offset + term.runeLength
+		end = offset + utf8.RuneCountInString(token.raw[from:to])
 	}
 	return start, end, true
 }
@@ -144,25 +143,12 @@ func tokenizeSearchExcerpt(value string) []searchExcerptToken {
 		raw := string(runes[start:i])
 		tokens = append(tokens, searchExcerptToken{
 			raw:        raw,
-			value:      foldSearchExcerptToken(raw),
+			value:      textmatch.Fold(raw),
 			runeOffset: start,
 			runeLength: i - start,
 		})
 	}
 	return tokens
-}
-
-// foldSearchExcerptToken lowercases and strips combining marks so excerpt
-// matching folds diacritics the way both lexical search backends do.
-func foldSearchExcerptToken(value string) string {
-	var b strings.Builder
-	for _, r := range norm.NFD.String(value) {
-		if unicode.Is(unicode.Mn, r) {
-			continue
-		}
-		b.WriteRune(unicode.ToLower(r))
-	}
-	return b.String()
 }
 
 func isSearchExcerptTokenRune(r rune) bool {

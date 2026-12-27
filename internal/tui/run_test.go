@@ -762,3 +762,54 @@ func TestInitialDetail_InitAddsFourDetailFetches(t *testing.T) {
 	require.True(t, ok)
 	assert.Len(t, detailBatch, 4, "initial detail must fetch issue, comments, events, and links")
 }
+
+func TestRunWarnsOnceOnInvalidHTTPTimeout(t *testing.T) {
+	terminal, tty, err := pty.Open()
+	if errors.Is(err, pty.ErrUnsupported) {
+		t.Skip("PTYs are unsupported on this platform")
+	}
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = tty.Close()
+		_ = terminal.Close()
+	})
+	stdin := os.Stdin
+	os.Stdin = tty
+	t.Cleanup(func() { os.Stdin = stdin })
+
+	sentinel := errors.New("stop after timeout check")
+	oldBoot := bootDaemonConnectionForTUI
+	bootDaemonConnectionForTUI = func(context.Context, Options) (daemonConnection, error) {
+		return daemonConnection{}, sentinel
+	}
+	t.Cleanup(func() { bootDaemonConnectionForTUI = oldBoot })
+
+	cases := []struct {
+		name     string
+		env      string
+		wantWarn string
+	}{
+		{
+			name:     "invalid prints warning once",
+			env:      "30",
+			wantWarn: "kata: ignoring invalid KATA_HTTP_TIMEOUT=\"30\" (expected a Go duration like 30s or 2m); using default 5s\n",
+		},
+		{
+			name: "valid prints nothing",
+			env:  "15s",
+		},
+		{
+			name: "empty prints nothing",
+			env:  "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("KATA_HTTP_TIMEOUT", tc.env)
+			var stderr bytes.Buffer
+			err := Run(t.Context(), Options{Stdout: tty, Stderr: &stderr})
+			require.ErrorIs(t, err, sentinel)
+			assert.Equal(t, tc.wantWarn, stderr.String())
+		})
+	}
+}

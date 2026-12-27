@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -139,20 +140,33 @@ func TestClient_ListIssues_BuildsExpectedURLAndDecodes(t *testing.T) {
 }
 
 func TestClient_ListIssues_SendsLimit(t *testing.T) {
-	var gotQuery string
+	var gotURLs []string
 	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-		gotQuery = r.URL.RawQuery
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"issues":[]}`))
+		gotURLs = append(gotURLs, r.URL.Path+"?"+r.URL.RawQuery)
+		respondJSON(t, w, map[string]any{
+			"issues": []map[string]any{
+				{"short_id": "aaa1", "title": "a", "status": "open"},
+			},
+		})
 	})
-	_, err := c.ListIssues(t.Context(), 7, ListFilter{Limit: 2001})
+
+	issues, err := c.ListIssues(t.Context(), 7, ListFilter{Limit: 2001})
 	require.NoError(t, err)
-	if !strings.Contains(gotQuery, "limit=2001") {
-		t.Fatalf("limit not sent: %q", gotQuery)
-	}
-	if strings.Contains(gotQuery, "status=") {
-		t.Fatalf("empty status must not be sent: %q", gotQuery)
-	}
+	require.Len(t, issues, 1)
+	assert.True(t, issues[0].BodyOmitted)
+
+	allIssues, err := c.ListAllIssues(t.Context(), ListFilter{})
+	require.NoError(t, err)
+	require.Len(t, allIssues, 1)
+	assert.True(t, allIssues[0].BodyOmitted)
+
+	require.Len(t, gotURLs, 2)
+	assert.Contains(t, gotURLs[0], "/api/v1/projects/7/issues?")
+	assert.Contains(t, gotURLs[0], "limit=2001")
+	assert.NotContains(t, gotURLs[0], "status=")
+	assert.Contains(t, gotURLs[0], "omit_body=true")
+	assert.Contains(t, gotURLs[1], "/api/v1/issues?")
+	assert.Contains(t, gotURLs[1], "omit_body=true")
 }
 
 func TestClient_LocalUnixTransportFailureRetriesWithRefreshedClient(t *testing.T) {
@@ -1153,4 +1167,36 @@ func TestTelemetrySkipsLocalDaemonRecovery(t *testing.T) {
 	})
 	require.Error(t, c.ReportScreenViewed(t.Context(), "issues"))
 	require.False(t, refreshed)
+}
+
+func TestClient_SearchIssues_UsesSearchTimeoutOverShorterHTTPTimeout(t *testing.T) {
+	t.Setenv(clientpkg.HTTPTimeoutEnvVar, "20ms")
+	synctest.Test(t, func(t *testing.T) {
+		hc := &http.Client{
+			Timeout: HTTPTimeout(),
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				select {
+				case <-time.After(120 * time.Millisecond):
+				case <-r.Context().Done():
+					return nil, r.Context().Err()
+				}
+				return jsonResponse(t, map[string]any{
+					"mode": "semantic",
+					"results": []map[string]any{
+						{"issue": map[string]any{"short_id": "aaa1", "title": "slow match", "status": "open"}},
+					},
+				}), nil
+			}),
+		}
+		require.Equal(t, 20*time.Millisecond, hc.Timeout)
+		c := NewClient("http://127.0.0.1:1", hc)
+
+		ans, err := c.SearchIssues(t.Context(), 7, SearchQuery{Query: "match"})
+		require.NoError(t, err)
+		require.NotNil(t, ans)
+		assert.Equal(t, "semantic", ans.Mode)
+		require.Len(t, ans.Issues, 1)
+		assert.Equal(t, "aaa1", ans.Issues[0].ShortID)
+		assert.Equal(t, 20*time.Millisecond, c.HTTPClient().Timeout, "SearchIssues must not mutate shared hc.Timeout")
+	})
 }

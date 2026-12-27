@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // ValidateRelayLifecycle checks retained federation work before lifecycle changes.
@@ -114,7 +115,7 @@ WHERE o.project_uid=$1 AND o.binding_uid=$2 AND o.acknowledged=0)`, projectUID, 
 	return owed, err
 }
 
-func (b relayResetBackend) RelayLocalEventsAwaitingReceipt(ctx context.Context, projectUID, bindingUID string, epoch int64, originUID string) ([]db.RelayEventRef, error) {
+func (b relayResetBackend) RelayLocalEventsAwaitingReceipt(ctx context.Context, projectUID, bindingUID string, epoch int64, originUID string) ([]feddb.RelayEventRef, error) {
 	rows, err := b.tx.QueryContext(ctx, `SELECT o.source_uid,o.source_hash FROM federation_relay_outbox o
 WHERE o.project_uid=$1 AND o.binding_uid=$2 AND o.reset_epoch=$3 AND o.stream='events'
   AND o.envelope::jsonb->'path'->>0=$4
@@ -124,9 +125,9 @@ ORDER BY o.id`, projectUID, bindingUID, epoch, originUID)
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	var refs []db.RelayEventRef
+	var refs []feddb.RelayEventRef
 	for rows.Next() {
-		var ref db.RelayEventRef
+		var ref feddb.RelayEventRef
 		if err := rows.Scan(&ref.EventUID, &ref.ContentHash); err != nil {
 			return nil, err
 		}

@@ -18,7 +18,9 @@ type StatusSession interface {
 	WriteStatus(context.Context, Config, string, string, func() error) (issuesync.StatusObservation, error)
 }
 
-const statusQuery = `query KataLinearStatus($id: String!) { issue(id: $id) { id updatedAt archivedAt trashed completedAt canceledAt team { id } project { id } state { id } } }`
+const statusFields = `id updatedAt archivedAt trashed completedAt canceledAt team { id } project { id } state { id }`
+const statusQuery = `query KataLinearStatus($id: String!) { issue(id: $id) { ` + statusFields + ` } }`
+const statusBatchQuery = `query KataLinearBatchStatus($after: String, $filter: IssueFilter!) { issues(first: 100, after: $after, includeArchived: true, filter: $filter) { nodes { ` + statusFields + ` } pageInfo { hasNextPage endCursor } } }`
 const updateQuery = `mutation KataLinearUpdate($id: String!, $input: IssueUpdateInput!) { issueUpdate(id: $id, input: $input) { success issue { id } } }`
 
 func (s *clientSession) statusSchema(ctx context.Context, c Config) (statusSchema, error) {
@@ -31,6 +33,19 @@ func (s *clientSession) statusSchema(ctx context.Context, c Config) (statusSchem
 	}
 	return resolveStatusSchema(states)
 }
+func (s *clientSession) ensureStatusSchema(ctx context.Context, c Config, cache *statusSchema) (statusSchema, error) {
+	if cache != nil && cache.types != nil {
+		return *cache, nil
+	}
+	schema, err := s.statusSchema(ctx, c)
+	if err != nil {
+		return statusSchema{}, err
+	}
+	if cache != nil {
+		*cache = schema
+	}
+	return schema, nil
+}
 func (s *clientSession) readStatusCached(ctx context.Context, c Config, id string, cache *statusSchema) (issuesync.StatusObservation, statusSchema, error) {
 	var zero issuesync.StatusObservation
 	canonical, err := CanonicalID(id)
@@ -40,17 +55,9 @@ func (s *clientSession) readStatusCached(ctx context.Context, c Config, id strin
 	if err := s.validate(c); err != nil {
 		return zero, statusSchema{}, statusReadError(err)
 	}
-	var schema statusSchema
-	if cache != nil && cache.types != nil {
-		schema = *cache
-	} else {
-		schema, err = s.statusSchema(ctx, c)
-		if err != nil {
-			return zero, schema, err
-		}
-		if cache != nil {
-			*cache = schema
-		}
+	schema, err := s.ensureStatusSchema(ctx, c, cache)
+	if err != nil {
+		return zero, schema, err
 	}
 	raw, err := s.query(ctx, statusQuery, map[string]any{"id": canonical})
 	if err != nil {
@@ -99,6 +106,33 @@ func statusObservation(i Issue, typ string) (issuesync.StatusObservation, error)
 		obs.ClosedReason = *reason
 	}
 	return obs, nil
+}
+func (s *clientSession) ReadStatuses(ctx context.Context, c Config, ids []string, cache *statusSchema) (map[string]issuesync.StatusObservation, error) {
+	schema, err := s.ensureStatusSchema(ctx, c, cache)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := readCollection(ctx, s, statusBatchQuery, map[string]any{"filter": map[string]any{"id": map[string]any{"in": ids}}}, "issues")
+	if err != nil {
+		return nil, statusReadError(err)
+	}
+	out := make(map[string]issuesync.StatusObservation, len(rows))
+	for _, raw := range rows {
+		i, err := decodeIssue(raw, c, false)
+		if err != nil || i.Trashed {
+			continue
+		}
+		typ, ok := schema.types[i.StateID]
+		if !ok {
+			continue
+		}
+		obs, err := statusObservation(i, typ)
+		if err != nil {
+			continue
+		}
+		out[i.ID] = obs
+	}
+	return out, nil
 }
 func (s *clientSession) ReadStatus(ctx context.Context, c Config, id string) (issuesync.StatusObservation, error) {
 	obs, _, err := s.readStatusCached(ctx, c, id, nil)

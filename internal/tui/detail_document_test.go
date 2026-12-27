@@ -78,6 +78,35 @@ func TestDetailCompactSheet_UsesDenseRhythmAndNoDecorativeRules(t *testing.T) {
 	assertMaxGap(t, got, "Click the login button twice.", "Activity", 3)
 }
 
+func TestDetailRenderBodyFull_MutationErrorDoesNotClaimBodyLoadFailed(t *testing.T) {
+	useNoColor(t)
+	iss := tuiclient.Issue{ProjectID: 7, ShortID: "42aa", Title: "omitted body", BodyOmitted: true}
+	dm := newDetailModel()
+	dm.issue = &iss
+	dm.gen = 3
+	dm.loading = true
+
+	dm, _ = dm.Update(mutationDoneMsg{
+		origin: "detail",
+		gen:    3,
+		kind:   "close",
+		err:    errStub("permission denied"),
+	}, newKeymap(), nil)
+	assert.Error(t, dm.err)
+	assert.Contains(t, stripANSI(dm.renderBodyFull(80)), "(loading…)")
+
+	dm, _ = dm.Update(detailFetchedMsg{
+		gen: 3,
+		err: errStub("context deadline exceeded"),
+	}, newKeymap(), nil)
+	assert.Contains(t, stripANSI(dm.renderBodyFull(80)), "(description not loaded)")
+
+	// Older daemons ignore omit_body and return the body inline.
+	withBody := tuiclient.Issue{ShortID: "42aa", BodyOmitted: true, Body: "already here"}
+	dmWithBody := detailModel{issue: &withBody}
+	assert.Contains(t, stripANSI(dmWithBody.renderBodyFull(80)), "already here")
+}
+
 // TestDetailCompactSheet_AdaptiveSurfaces locks down the redesigned
 // surface choices: only the markdown code block keeps a subtle
 // background in color modes; the metadata band and section header

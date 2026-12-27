@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/shortid"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -296,7 +297,7 @@ func TestFullPulledMaterializationRetriesChanges(t *testing.T) {
 				if attempts != 1 {
 					return
 				}
-				canonical, err := db.CanonicalizeFederationSnapshotAuthors(siblingLink, siblingLink.Actor)
+				canonical, err := feddb.CanonicalizeFederationSnapshotAuthors(siblingLink, siblingLink.Actor)
 				require.NoError(t, err)
 				reconciled, err := d.ReconcileLocalFederationEcho(ctx, sibling.ID, canonical)
 				require.NoError(t, err)
@@ -358,7 +359,7 @@ func TestFullPulledMaterializationRetriesChanges(t *testing.T) {
 			d.federationIngestPrepared = func() {
 				attempts++
 				if attempts == 1 {
-					canonical, err := db.CanonicalizeFederationSnapshotAuthors(issueEvent, issueEvent.Actor)
+					canonical, err := feddb.CanonicalizeFederationSnapshotAuthors(issueEvent, issueEvent.Actor)
 					require.NoError(t, err)
 					reconciled, err := d.ReconcileLocalFederationEcho(ctx, p.ID, canonical)
 					require.NoError(t, err)

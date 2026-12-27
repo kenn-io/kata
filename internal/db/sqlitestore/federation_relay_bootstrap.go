@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 )
 
@@ -37,7 +38,7 @@ func (d *Store) seedRelayEnrollmentTx(ctx context.Context, tx *sql.Tx, grant db.
 		if hasSpokeOrigin {
 			// Self-origin events cannot be emitted in the relay event stream
 			// without violating path cycle checks; bootstrap via signed reset.
-			if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,'1') ON CONFLICT(key) DO UPDATE SET value=excluded.value`, db.RelayResetBootstrapMetadataKey(projectUID, grant.RelayBindingUID)); err != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES(?,'1') ON CONFLICT(key) DO UPDATE SET value=excluded.value`, feddb.RelayResetBootstrapMetadataKey(projectUID, grant.RelayBindingUID)); err != nil {
 				return err
 			}
 			return nil
@@ -225,7 +226,7 @@ func (d *Store) RelayEnrollmentNeedsReset(ctx context.Context, bindingUID string
 		// A relay also records local adoption resets with complete history.
 		if pin.AuthorityUID == d.instanceUID {
 			var bootstrapRequired bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key=?)`, db.RelayResetBootstrapMetadataKey(projectUID, bindingUID)).Scan(&bootstrapRequired); err != nil || bootstrapRequired {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key=?)`, feddb.RelayResetBootstrapMetadataKey(projectUID, bindingUID)).Scan(&bootstrapRequired); err != nil || bootstrapRequired {
 				required = bootstrapRequired
 				return err
 			}
