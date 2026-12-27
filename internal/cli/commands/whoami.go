@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/textsafe"
 )
 
 // whoamiIdentity is the actor kata whoami reports. ClientActor and
@@ -58,7 +59,7 @@ actor. It never starts a daemon.`,
 				return err
 			}
 			_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\n",
-				strings.TrimPrefix(whoamiFields(id, func(s string) string { return s }, " "), " "))
+				strings.TrimPrefix(whoamiFields(id, textsafe.Line, " "), " "))
 			return err
 		},
 	}
