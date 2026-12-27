@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/daemon"
 	"go.kenn.io/kit/embedlocal"
 	"go.kenn.io/kit/embedlocal/embedassets"
 )
@@ -43,6 +46,32 @@ func TestLocalMissingFiles(t *testing.T) {
 		_, err = client.EmbedQuery(t.Context(), []string{"login"})
 		require.ErrorIs(t, err, offline)
 	})
+}
+
+func TestQueryDuringLocalInstall(t *testing.T) {
+	if _, err := embedassets.CurrentBundle(); err != nil {
+		t.Skip("no built-in server for this platform")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	dir, err := embedlocal.DefaultDir()
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, ".install-active"), 0o700))
+	release, err := (daemon.RuntimeStore{Dir: dir, Prefix: "kit-embed-install"}).AcquireStartLock(t.Context())
+	require.NoError(t, err)
+	t.Cleanup(release)
+	status, err := embedlocal.Inspect(t.Context(), embedlocal.Options{Model: embedlocal.Granite30MModel, SkipOllama: true})
+	require.NoError(t, err)
+	require.True(t, status.Installing)
+	client, err := New(Config{Model: embedlocal.Granite30MModel, Dims: 384, Endpoint: func(ctx context.Context) (string, error) {
+		return ResolveLocal(ctx, embedlocal.Granite30MModel, embedlocal.Endpoint, embedlocal.Install)
+	}})
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	_, err = client.EmbedQuery(ctx, []string{"login"})
+	require.ErrorIs(t, err, ErrModelMissing)
 }
 
 func TestInstallLocalCallbacks(t *testing.T) {

@@ -17,11 +17,25 @@ func ResolveLocal(ctx context.Context, model string, endpoint func(context.Conte
 	if !errors.Is(err, embedlocal.ErrNotFound) {
 		return url, err
 	}
-	installed, err := InstallLocal(ctx, model, install, func(context.Context, int64) (bool, error) { return false, ErrModelMissing }, nil)
+	installed, err := InstallLocal(ctx, model, unlessInstalling(install), func(context.Context, int64) (bool, error) { return false, ErrModelMissing }, nil)
 	if err != nil {
 		return "", err
 	}
 	return endpoint(ctx, embedlocal.Options{SkipOllama: true, Executable: installed.Executable})
+}
+
+// unlessInstalling refuses instead of waiting while another installer holds kit's lock.
+func unlessInstalling(install func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error)) func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
+	return func(ctx context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+		status, err := embedlocal.Inspect(ctx, embedlocal.Options{DataDir: opts.DataDir, Model: opts.Model, SkipOllama: true})
+		if err != nil {
+			return embedlocal.Installation{}, err
+		}
+		if status.Installing {
+			return embedlocal.Installation{}, ErrModelMissing
+		}
+		return install(ctx, opts)
+	}
 }
 
 // RestoreLocal checks for missing assets before taking the installation lock.
