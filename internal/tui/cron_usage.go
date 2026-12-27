@@ -128,11 +128,12 @@ func (m Model) cronUsageLoaded(msg cronUsageMsg) Model {
 			}
 		}
 	}
+	old := m
 	m.cron.usage.loading, m.cron.usage.err = false, msg.err
 	if msg.err == nil {
 		m.cron.usage.result = &msg.usage
 	} else if mismatch || invalid {
 		m.cron.usage.result = nil
 	}
-	return m
+	return m.cronKeepLink(old, len(m.cron.stack)-1)
 }

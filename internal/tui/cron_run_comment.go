@@ -76,15 +76,7 @@ func (m Model) cronRunCommentLoaded(msg cronRunCommentMsg) Model {
 	if i < 0 {
 		return m
 	}
-	// Preserve a selected definition link when the comment changes height.
-	view := m
-	view.cron.stack = m.cron.stack[:i+1]
-	_, _, before := cronScreen(view)
-	cursor := m.cron.stack[i].cursor
-	var target cronRef
-	if cursor >= 0 && cursor < len(before) {
-		target = before[cursor].target
-	}
+	old := m
 	c := *m.cron.stack[i].comment
 	c.out, c.loaded, c.err, c.latest = false, true, msg.err, nil
 	if msg.err == nil && len(msg.comments) > 0 {
@@ -92,13 +84,24 @@ func (m Model) cronRunCommentLoaded(msg cronRunCommentMsg) Model {
 	}
 	m.cron.stack = slices.Clone(m.cron.stack)
 	m.cron.stack[i].comment = &c
-	if target.uid != "" {
-		view = m
-		view.cron.stack = m.cron.stack[:i+1]
-		_, _, after := cronScreen(view)
-		if n := slices.IndexFunc(after, func(line cronLine) bool { return line.target == target }); n >= 0 {
-			m.cron.stack[i].cursor = n
-		}
+	return m.cronKeepLink(old, i)
+}
+
+// cronKeepLink keeps page i's cursor on the link it had in old, when text above
+// that link changes height.
+func (m Model) cronKeepLink(old Model, i int) Model {
+	page := func(m Model) []cronLine {
+		m.cron.stack = m.cron.stack[:i+1]
+		_, _, lines := cronScreen(m)
+		return lines
+	}
+	before, cursor := page(old), old.cron.stack[i].cursor
+	if cursor < 0 || cursor >= len(before) || before[cursor].target.uid == "" {
+		return m
+	}
+	if n := slices.IndexFunc(page(m), func(line cronLine) bool { return line.target == before[cursor].target }); n >= 0 {
+		m.cron.stack = slices.Clone(m.cron.stack)
+		m.cron.stack[i].cursor = n
 	}
 	return m
 }

@@ -356,6 +356,22 @@ func TestCronRunUsageStates(t *testing.T) {
 	}
 }
 
+// A partly priced answer adds a line above the links, which must not move the
+// selection to another one.
+func TestCronRunUsageKeepsSelectedLink(t *testing.T) {
+	m, _, cmd := cronUsageModel(t, generated.RunUsage{State: generated.RunUsageStatePartial, CostMicrodollars: new(int64(1205000)), Sessions: cronUsageSessions("reported", 1205000, generated.RunSessionStatePriced, generated.RunSessionStateUnpriced)})
+	workflow := cronRef{cronWorkflows, m.cron.data.workflows[0].UID}
+	m = cursorOn(t, m, workflow)
+	before := m.cron.stack[0].cursor
+	for _, msg := range cronUsageRead(cmd) {
+		m, _ = updateModel(m, msg)
+	}
+	require.Contains(t, stripANSI(m.viewBody()), "codex 00000000: unpriced")
+	require.NotEqual(t, before, m.cron.stack[0].cursor)
+	m, _ = pressEnter(m)
+	require.Equal(t, workflow, m.cron.stack[len(m.cron.stack)-1].ref)
+}
+
 func TestCronRunUsageFromJobHistory(t *testing.T) {
 	const uid = "01ARZ3NDEKTSV4RRFFQ69G5FAX"
 	shown := historyRun(uid, "succeeded", "Older run", time.Hour)
