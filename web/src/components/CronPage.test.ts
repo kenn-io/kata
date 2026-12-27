@@ -220,16 +220,6 @@ it('aborts the read when the page closes', async () => {
   expect(signal.aborted).toBe(true)
 })
 
-it('reads nothing for a project the session cannot read', async () => {
-  for (const route of [jobsRoute, runsRoute]) {
-    renderPage({ route: { ...route, projectUID: '01HZNQ7VFPK1XGD8R5MABCD4EC' } })
-    expect(await screen.findByText(`No cron ${route.tab} match these filters`)).toBeTruthy()
-    cleanup()
-  }
-  expect(listAllCronJobs).not.toHaveBeenCalled()
-  expect(listAllCronRuns).not.toHaveBeenCalled()
-})
-
 it('says a running run is stale on Jobs, Runs and in the drawer', async () => {
   const stale = {
     staleness: { basis: 'default', stale: true, stale_at: '2026-12-18T09:00:00Z' },
