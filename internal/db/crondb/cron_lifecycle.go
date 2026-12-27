@@ -80,8 +80,8 @@ func (a CronSQL) MergeProjects(ctx context.Context, tx *sql.Tx, source, target d
 // checkCronMergePause refuses a merge that would start jobs the source's cron
 // pause holds back. The pause is project policy and does not move, so enabled
 // jobs would follow an unpaused target. Disabled and deleted jobs stay quiet.
-func checkCronMergePause(ctx context.Context, tx *sql.Tx, source, target Project) error {
-	if CronProjectPauseFromMetadata(source.Metadata) == nil || CronProjectPauseFromMetadata(target.Metadata) != nil {
+func checkCronMergePause(ctx context.Context, tx *sql.Tx, source, target db.Project) error {
+	if db.CronProjectPauseFromMetadata(source.Metadata) == nil || db.CronProjectPauseFromMetadata(target.Metadata) != nil {
 		return nil
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT definition_json FROM cron_jobs WHERE project_id=$1 AND deleted_at IS NULL`, source.ID)
@@ -96,7 +96,7 @@ func checkCronMergePause(ctx context.Context, tx *sql.Tx, source, target Project
 		}
 		// A definition this version cannot read might be enabled, so it refuses too.
 		if job, err := cron.DecodeJob([]byte(document)); err != nil || job.Enabled {
-			return &CronPauseMergeError{SourceProject: source.Name, TargetProject: target.Name}
+			return &db.CronPauseMergeError{SourceProject: source.Name, TargetProject: target.Name}
 		}
 	}
 	return rows.Err()
