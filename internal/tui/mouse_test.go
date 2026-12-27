@@ -2,9 +2,11 @@ package tui
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/splitlayout"
@@ -54,30 +56,50 @@ func TestMouseDisabledIgnoresMouseMsg(t *testing.T) {
 	}
 }
 
-func TestMouseClickSelectsIssueListRow(t *testing.T) {
-	m := resizeModel(newTestModel(), 120, 30)
-	m.opts.Mouse = true
-	m.list.issues = makeTestIssues(5)
+// TestMouseClickSelectsTheRowUnderThePointer clicks every row where the
+// screen draws it, so a header or info line that moves the rows fails here.
+func TestMouseClickSelectsTheRowUnderThePointer(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		width, height, issues int
+		connectionRow         bool
+	}{
+		{name: "narrow", width: 80, height: 24, issues: 3},
+		{name: "narrow scrolled", width: 80, height: 24, issues: 60},
+		{name: "wide stacked scrolled", width: 139, height: 30, issues: 60},
+		{name: "too short for the footer", width: 80, height: 9, issues: 60},
+		{name: "split", width: 160, height: 40, issues: 3},
+		{name: "split scrolled", width: 160, height: 40, issues: 60},
+		{name: "connection row", width: 80, height: 24, issues: 60, connectionRow: true},
+		{name: "split connection row", width: 160, height: 40, issues: 60, connectionRow: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newTestModel()
+			m.opts.Mouse = true
+			m.authCapabilitiesRequired = tc.connectionRow
+			m.list.issues = makeTestIssues(tc.issues)
+			m = resizeModel(m, tc.width, tc.height)
+			m.list.cursor = tc.issues / 2
+			m = m.applyListViewportCache()
+			m.list = m.list.ensureCursorVisible(tc.issues).syncSelection(m.list.visibleRows())
 
-	nm, cmd := updateModel(m, mouseLeftClick(4, 6)) // stacked list row 3: title, stats, header, rule, row0...
-	if cmd != nil {
-		t.Fatalf("single click returned cmd %T, want nil", cmd())
-	}
-	if nm.list.cursor != 2 || nm.list.selectedUID != "01TEST-r003" {
-		t.Fatalf("cursor=%d selected=%q, want cursor=2 selected r003", nm.list.cursor, nm.list.selectedUID)
-	}
-}
-
-func TestMouseSplitClickFirstIssueRowSelectsFirstVisibleRow(t *testing.T) {
-	m := resizeModel(newTestModel(), 160, 30)
-	m.opts.Mouse = true
-	m.layout = splitlayout.Split
-	m.list.issues = makeTestIssues(5)
-	m.list.cursor = 0
-
-	nm, _ := updateModel(m, mouseLeftClick(4, 4)) // title, pane border, table header, rule, first row
-	if nm.list.cursor != 0 || nm.list.selectedUID != "01TEST-r001" {
-		t.Fatalf("cursor=%d selected=%q, want first visible issue", nm.list.cursor, nm.list.selectedUID)
+			clicked := 0
+			for y, line := range strings.Split(stripANSI(m.viewContent()), "\n") {
+				if m.layout == splitlayout.Split {
+					line = ansi.Truncate(line, splitConfig.ListWidth(m.width), "")
+				}
+				for i, issue := range m.list.issues {
+					if !strings.Contains(line, issue.ShortID) {
+						continue
+					}
+					next, _ := updateModel(m, mouseLeftClick(4, y))
+					require.Equal(t, issue.UID, next.list.selectedUID, "click on screen line %d: %q", y, line)
+					require.Equal(t, i, next.list.cursor)
+					clicked++
+				}
+			}
+			require.Equal(t, min(tc.issues, m.listRenderedDataRows()), clicked)
+		})
 	}
 }
 
@@ -244,8 +266,8 @@ func TestListNavigationCancelsPriority(t *testing.T) {
 	}{
 		{"j", runeKey('j'), 1},
 		{"down", tea.KeyPressMsg{Code: tea.KeyDown}, 1},
-		{"click", mouseLeftClick(4, 5), 1},
-		{"selected row", mouseLeftClick(4, 4), 0},
+		{"click", mouseLeftClick(4, stackedListDataRowY+1), 1},
+		{"selected row", mouseLeftClick(4, stackedListDataRowY), 0},
 		{"wheel", mouseWheelDown(), 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

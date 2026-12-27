@@ -6,7 +6,7 @@ import (
 )
 
 const (
-	stackedListDataRowY   = 4
+	stackedListDataRowY   = 3
 	splitListDataRowY     = 4
 	projectsFirstRowY     = 4
 	mouseWheelScrollLines = 3
@@ -164,9 +164,7 @@ func (m Model) mouseLeftClick(x, y int) (Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.view == viewList {
-		if m.contentHeight() < listMinHeight {
-			return m.mouseListClick(y - 3) // Title, search and table header precede compact rows.
-		}
+		// Title, search and table header precede the first row.
 		return m.mouseListClick(y - stackedListDataRowY)
 	}
 	return m, nil
@@ -185,8 +183,7 @@ func (m Model) mouseListClick(row int) (Model, tea.Cmd) {
 	if len(rows) == 0 {
 		return m, nil
 	}
-	budget := m.listDataBudget()
-	start, end := m.list.windowBounds(len(rows), budget)
+	start, end := m.list.windowBounds(len(rows), m.listRenderedDataRows())
 	idx := start + row
 	if idx < start || idx >= end || idx >= len(rows) {
 		return m, nil
@@ -197,19 +194,6 @@ func (m Model) mouseListClick(row int) (Model, tea.Cmd) {
 		return m.scheduleDetailFollow()
 	}
 	return m, nil
-}
-
-func (m Model) listDataBudget() int {
-	if m.layout == splitlayout.Split {
-		innerH := max(m.splitGeometry().ListInnerH, 2)
-		return innerH - 2
-	}
-	if m.contentHeight() < listMinHeight {
-		return m.listRenderedDataRows()
-	}
-	footerLines := helpLines(listHelpRows(m.list, m.chrome()), m.width)
-	bodyRows := max(m.contentHeight()-2-1-footerLines, listBodyFloor)
-	return bodyRows - 2
 }
 
 func (m Model) mouseProjectsClick(y int) (Model, tea.Cmd) {

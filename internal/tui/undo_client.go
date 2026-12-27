@@ -377,9 +377,9 @@ func (c *undoClient) CreateIssue(ctx context.Context, projectID int64, body tuic
 	})
 }
 
-func (c *undoClient) AddComment(ctx context.Context, projectID int64, ref, body, actor string) (*tuiclient.MutationResp, error) {
+func (c *undoClient) AddComment(ctx context.Context, projectID int64, ref, body, actor, idempotencyKey string) (*tuiclient.MutationResp, error) {
 	return c.boundaryWrite(ctx, "comment addition cannot be undone", func() (*tuiclient.MutationResp, error) {
-		return c.KataAPI.AddComment(ctx, projectID, ref, body, actor)
+		return c.KataAPI.AddComment(ctx, projectID, ref, body, actor, idempotencyKey)
 	})
 }
 

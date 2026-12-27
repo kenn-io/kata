@@ -30,7 +30,7 @@ func TestCommentFormPreventsUndoingEarlierEdit(t *testing.T) {
 				ProjectID: project.ID, Title: "Example", Body: "before", Author: "alice",
 			})
 			require.NoError(t, err)
-			_, err = base.AddComment(ctx, project.ID, issue.UID, "Original finding", "alice")
+			_, err = base.AddComment(ctx, project.ID, issue.UID, "Original finding", "alice", "")
 			require.NoError(t, err)
 			comments, err := base.ListComments(ctx, project.ID, issue.UID)
 			require.NoError(t, err)

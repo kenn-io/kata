@@ -10,7 +10,7 @@ import (
 
 // modalKind names which centered confirm/info modal is active.
 // modalNone is the quiescent state. The current cases confirm quitting
-// and discarding dirty comment or new-issue drafts; future confirmations
+// and discarding dirty form drafts; future confirmations
 // extend the enum.
 type modalKind int
 
@@ -19,6 +19,7 @@ const (
 	modalQuitConfirm
 	modalDiscardComment
 	modalDiscardNewIssue
+	modalDiscardEdit // a changed description or closing form
 	modalDiscardCronJob
 	modalReopenBacklog
 	modalMoveIssue
@@ -71,7 +72,7 @@ func renderConfirmModal(kind modalKind, reopen *reopenPrompt) string {
 		return renderDiscardCommentModal()
 	case modalDiscardNewIssue:
 		return renderDiscardNewIssueModal()
-	case modalDiscardCronJob:
+	case modalDiscardEdit, modalDiscardCronJob:
 		return renderDiscardDraftModal("Discard draft?", "Your unsaved changes will be lost.")
 	}
 	return ""
