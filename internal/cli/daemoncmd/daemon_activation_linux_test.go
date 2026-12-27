@@ -120,6 +120,11 @@ func TestSocketActivationInheritedAuthenticatedReadback(t *testing.T) {
 	project := fmt.Sprintf("/api/v1/projects/%d", created.Project.ID)
 	status, body = request("POST", project+"/issues", `{"title":"Repair bicycle brakes","actor":"operator"}`, "activation-test-secret")
 	require.Equal(t, http.StatusOK, status, body)
+	t.Run("provider override in CLI only", func(t *testing.T) {
+		t.Setenv("KATA_SEARCH_EMBEDDINGS_BASE_URL", provider.URL)
+		_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings")
+		require.ErrorIs(t, err, errSearchProviderOverride)
+	})
 	_, _, err = clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings")
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: waits for the child's index to become searchable

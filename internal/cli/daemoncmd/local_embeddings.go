@@ -105,7 +105,7 @@ func daemonLocalEmbeddingsCmd() *cobra.Command {
 			},
 		}
 		var index string
-		if named == nil && config.BuiltInAvailable() {
+		if named == nil && config.BuiltInAvailable() && strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) == "" {
 			index, err = enableRunningSearch(cmd.Context(), run)
 		}
 		if err == nil && index == "" {

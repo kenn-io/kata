@@ -490,7 +490,7 @@ jobs:
             TestLocalProfilePostgresStorageInspectionRetainsUnsupportedSchema|\
             TestBroadcastHistoryIncludesFractionalBoundaryPostgres|\
             TestProjectAccessMCPScopeRefresh|TestExternalRootBridgeEndToEnd|\
-            TestLocalEmbeddingsSetupSavesUntilManualRestart|TestFederationMixedBackendMatrix|\
+            TestLocalEmbeddingsSetupStartsSearch|TestFederationMixedBackendMatrix|\
             TestDirectSpokePushPendingPublishesAdoptionResetPostgres|\
             TestEmbeddingSelectedRelayProducer|\
             TestOnDemandSyncRecoversRevokedUpstreamAcrossTurns|\
