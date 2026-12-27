@@ -15,12 +15,33 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/mcpevent"
+	"go.kenn.io/kata/internal/metadata"
 )
 
 // ExportOptions controls which rows are exported.
 type ExportOptions struct {
 	ProjectID      int64
 	IncludeDeleted bool
+	// AttachmentCount, when set, accumulates valid references on exported issues.
+	AttachmentCount *int
+}
+
+func (opts ExportOptions) countAttachments(raw jsontext.Value) {
+	if opts.AttachmentCount == nil || string(raw) == "{}" {
+		return
+	}
+	var values map[string]jsontext.Value
+	if json.Unmarshal(raw, &values) != nil {
+		return
+	}
+	for key, value := range values {
+		if !strings.HasPrefix(key, metadata.AttachmentPrefix) {
+			continue
+		}
+		if _, valid := metadata.Valid(value); valid {
+			*opts.AttachmentCount++
+		}
+	}
 }
 
 type exportQuerier interface {
@@ -872,6 +893,7 @@ func exportIssues(ctx context.Context, d exportQuerier, enc *Encoder, opts Expor
 			return rec, fmt.Errorf("issue %d metadata is invalid JSON", rec.ID)
 		}
 		rec.Metadata = jsontext.Value(metadata)
+		opts.countAttachments(rec.Metadata)
 		return rec, nil
 	})
 }

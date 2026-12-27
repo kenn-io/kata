@@ -238,6 +238,21 @@ func TestUISnapshotSearchByMeaningFailureStillAnswers(t *testing.T) {
 	assert.Empty(t, got.titles)
 }
 
+func TestUISnapshotSearchByMeaningEnabledLive(t *testing.T) {
+	f := newUISemanticFixture(t)
+	f.fill(t)
+	var state httpd.SearchState
+	read := uiSemanticServer(t, httpd.Config{DB: f.store, CurrentSearch: func() httpd.SearchState { return state }})(uiWebLocal)
+	query := uiSearch("all-open", uiSemanticQuery)
+	before := read(query, "")
+	require.Empty(t, before.titles)
+	state = f.config().Search()
+	after := read(query, before.etag)
+	require.Equal(t, http.StatusOK, after.status)
+	require.Equal(t, []string{uiSemanticTarget}, after.titles)
+	require.NotEqual(t, before.capabilities, after.capabilities)
+}
+
 func TestUISnapshotSearchByMeaningListsTasksIndexedSinceTheLastRead(t *testing.T) {
 	f := newUISemanticFixture(t)
 	f.fill(t)

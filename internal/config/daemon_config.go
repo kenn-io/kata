@@ -18,6 +18,7 @@ import (
 	"github.com/BurntSushi/toml"
 	"go.kenn.io/kit/embedconfig"
 	"go.kenn.io/kit/embedlocal"
+	"go.kenn.io/kit/embedlocal/embedassets"
 )
 
 // DaemonConfig is the parsed contents of <KATA_HOME>/config.toml. The
@@ -251,12 +252,28 @@ func (e EmbeddingsConfig) LocalRecipeCompatible() bool {
 	return ok && (e.Dims == 0 || e.Dims == info.Dimensions || info.Name == embedlocal.TextModel && e.Dims > 0 && e.Dims < info.Dimensions && e.RequestDimensions)
 }
 
+// BuiltInAvailable reports whether this platform has a built-in search server.
+var BuiltInAvailable = func() bool {
+	_, err := embedassets.CurrentBundle()
+	return err == nil
+}
+
+func stockOllama(e EmbeddingsConfig) bool {
+	if (e.API != "" && e.API != embedconfig.APIOpenAI) || e.APIKey != "" || e.APIKeyFile != "" || e.APIKeyEnv != "" {
+		return false
+	}
+	endpoint, err := embedconfig.CanonicalEndpoint(e.BaseURL, false)
+	return err == nil && (endpoint == "http://127.0.0.1:11434/v1" || endpoint == "http://localhost:11434/v1") && BuiltInAvailable()
+}
+
 func resolveBuiltInDefault(cfg *DaemonConfig) {
 	e := &cfg.Search.Embeddings
 	selectedLocal := e.Local && strings.TrimSpace(e.BaseURL) == ""
 	info, known := embedlocal.TextInfoFor(e.Model)
-	stock := selectedLocal && known && info.Name == embedlocal.TextModel && (e.Dims == 0 || e.Dims == 768) && !e.RequestDimensions && e.DocumentPrefix == "" && e.DocumentSuffix == "" && e.QueryPrefix == "" && e.QuerySuffix == "" && e.FingerprintSalt == "" && e.ModelContextTokens == 0 && e.MaxBatchTokens == 0 && e.BatchSize == 0 && e.TimeoutSeconds == 0
+	ollama := strings.TrimSpace(e.Model) != "" && cfg.Sources["search_embeddings_base_url"] != "KATA_SEARCH_EMBEDDINGS_BASE_URL" && stockOllama(*e)
+	stock := (selectedLocal || ollama) && known && info.Name == embedlocal.TextModel && (e.Dims == 0 || e.Dims == 768) && !e.RequestDimensions && e.DocumentPrefix == "" && e.DocumentSuffix == "" && e.QueryPrefix == "" && e.QuerySuffix == "" && e.FingerprintSalt == "" && e.ModelContextTokens == 0 && e.MaxBatchTokens == 0 && e.BatchSize == 0 && e.TimeoutSeconds == 0
 	if stock && cfg.Sources["search_embeddings_model"] != "KATA_SEARCH_EMBEDDINGS_MODEL" && cfg.Sources["search_embeddings_dims"] != "KATA_SEARCH_EMBEDDINGS_DIMS" {
+		e.Local, e.BaseURL = true, ""
 		granite, _ := embedlocal.TextInfoFor(embedlocal.Granite30MModel)
 		e.Model, e.Dims, e.BuiltInDefault = embedlocal.Granite30MModel, granite.Dimensions, true
 	} else if e.Model == "" && (selectedLocal || e.Local && cfg.Sources["search_embeddings_base_url"] == "KATA_SEARCH_EMBEDDINGS_BASE_URL") {
