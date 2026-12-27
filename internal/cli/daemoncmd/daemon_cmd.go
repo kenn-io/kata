@@ -2057,7 +2057,11 @@ func runDaemonProcess(
 	docbankClient := docbank.New(dcfg.Docbank)
 	var mcpHandler http.Handler
 	if dcfg.MCP.Enabled {
-		mcpHandler, err = mcpcmd.NewDaemonMCPHandler(ctx, store, dcfg.MCP, startup.MCPToken, runtimeEndpoint, dcfg.Auth)
+		handler, stopMCP, err := mcpcmd.NewDaemonMCPHandler(ctx, store, dcfg.MCP, startup.MCPToken, runtimeEndpoint, dcfg.Auth)
+		mcpHandler = handler
+		if err == nil {
+			defer stopMCP()
+		}
 		rec.Metadata["mcp"] = "serving"
 		if err != nil {
 			mcpHandler = mcpcmd.DaemonMCPUnavailableHandler(err)

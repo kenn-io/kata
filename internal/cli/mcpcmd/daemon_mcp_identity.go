@@ -49,7 +49,7 @@ func (s *modernTokenStates) get(ctx context.Context, id string, expiration time.
 	return state
 }
 
-func newDaemonMCPIdentityHandler(ctx context.Context, store db.Storage, cfg config.MCPConfig, scope *mcpserver.Scope, endpoint kitdaemon.Endpoint, auth config.AuthConfig) (http.Handler, error) {
+func newDaemonMCPIdentityHandler(ctx context.Context, store db.Storage, cfg config.MCPConfig, scope *mcpserver.Scope, endpoint kitdaemon.Endpoint, auth config.AuthConfig, reporters *daemonMCPReporters) (http.Handler, error) {
 	// Each legacy session or modern request owns its clients and reporter.
 	// The daemon's Unix listener never times out idle connections, so a
 	// session that kept its pool would hold them forever.
@@ -81,7 +81,7 @@ func newDaemonMCPIdentityHandler(ctx context.Context, store db.Storage, cfg conf
 		}
 		// Reporting outlives initialize and modern request cleanup, so it uses
 		// the mount context, which still cancels all reporting on shutdown.
-		observe, stopReporting := StartMCPAgentUseReporter(ctx, apiClient, resolved, modern)
+		observe, stopReporting := reporters.start(ctx, apiClient, resolved, modern)
 		release := func() {
 			stopReporting()
 			httpClient.CloseIdleConnections()
