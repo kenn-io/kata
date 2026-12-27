@@ -424,6 +424,9 @@ func (s *Store) addImportLinks(
 			FromIssueID: fromID, ToIssueID: toID, Type: importLink.Type, Author: params.Actor,
 		}
 		if err := prepareLinkInsertTx(ctx, tx, linkParams, true); err != nil {
+			if errors.Is(err, db.ErrSelfLink) && importLink.Type == "parent" {
+				err = db.ErrParentCycle // an issue under itself is the shortest cycle
+			}
 			if errors.Is(err, db.ErrParentAlreadySet) && params.PreserveLocalParentConflicts {
 				continue
 			}

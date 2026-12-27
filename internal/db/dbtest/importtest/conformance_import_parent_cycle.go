@@ -80,7 +80,8 @@ func checkImportParentCycle(t *testing.T, store db.Storage) error {
 	assert.ErrorIs(t, err, db.ErrNotFound, "a refused import must not create batch issues")
 
 	// Skipping only the link lets the rest of the batch in. The new issues also
-	// form a cycle inside the batch: its first link is kept.
+	// form a cycle inside the batch: its first link is kept. An issue under itself
+	// is a cycle too.
 	skipItems := append([]db.ImportItem{}, cycleItems...)
 	skipItems = append(skipItems,
 		db.ImportItem{
@@ -90,6 +91,10 @@ func checkImportParentCycle(t *testing.T, store db.Storage) error {
 		db.ImportItem{
 			ExternalID: "loop-2", Title: "Loop 2", Author: "user-a", Status: "open", CreatedAt: later, UpdatedAt: later,
 			Links: []db.ImportLink{{Type: "parent", TargetExternalID: "loop-1"}},
+		},
+		db.ImportItem{
+			ExternalID: "self", Title: "Self", Author: "user-a", Status: "open", CreatedAt: later, UpdatedAt: later,
+			Links: []db.ImportLink{{Type: "parent", TargetExternalID: "self"}},
 		},
 	)
 	reasons := func(result db.ImportBatchResult) map[string]string {
@@ -108,16 +113,19 @@ func checkImportParentCycle(t *testing.T, store db.Storage) error {
 	}
 	result, _, err := store.ImportBatch(ctx, preserving)
 	require.NoError(t, err)
-	assert.Equal(t, 3, result.Created)
+	assert.Equal(t, 4, result.Created)
 	assert.Equal(t, 1, result.Updated)
 	assert.Equal(t, 1, result.Links)
 	c, err := store.IssueByID(ctx, issueC)
 	require.NoError(t, err)
 	loop1, err := store.IssueByID(ctx, issueID("loop-1"))
 	require.NoError(t, err)
+	self, err := store.IssueByID(ctx, issueID("self"))
+	require.NoError(t, err)
 	wantReasons := map[string]string{
 		"issue-a": db.ImportParentCycleSkipReason(c.ShortID),
 		"loop-2":  db.ImportParentCycleSkipReason(loop1.ShortID),
+		"self":    db.ImportParentCycleSkipReason(self.ShortID),
 	}
 	assert.Equal(t, wantReasons, reasons(result))
 	_, err = store.LinkByID(ctx, localParent.ID)
@@ -135,7 +143,8 @@ func checkImportParentCycle(t *testing.T, store db.Storage) error {
 	require.NoError(t, store.DeleteLinkByID(ctx, localParent.ID))
 	result, _, err = store.ImportBatch(ctx, preserving)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"loop-2": wantReasons["loop-2"]}, reasons(result))
+	delete(wantReasons, "issue-a")
+	assert.Equal(t, wantReasons, reasons(result))
 	added, err := store.LinkByEndpoints(ctx, issueA, issueC, "parent")
 	require.NoError(t, err)
 
