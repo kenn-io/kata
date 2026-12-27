@@ -5889,8 +5889,6 @@ components:
         total:
           format: int64
           type: integer
-        turning_off:
-          type: boolean
       required:
         - state
         - downloaded
@@ -5899,8 +5897,6 @@ components:
     LocalEmbeddingsStatus:
       properties:
         can_change:
-          type: boolean
-        can_restart:
           type: boolean
         can_turn_off:
           type: boolean
@@ -5927,8 +5923,6 @@ components:
             - built_in
             - other
           type: string
-        restart_in_progress:
-          type: boolean
       required:
         - provider
         - download_bytes
@@ -10104,7 +10098,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.159.0
+  version: 0.160.0
 openapi: 3.0.3
 paths:
   /api/v1/audit/closes:
@@ -10691,36 +10685,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LocalEmbeddingsStatus"
-          description: Accepted
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-          description: Forbidden
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-          description: Conflict
-        "500":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorEnvelope"
-          description: Internal Server Error
-  /api/v1/embeddings/local/restart:
-    post:
-      operationId: restartLocalEmbeddings
-      responses:
-        "202":
           description: Accepted
         "403":
           content:

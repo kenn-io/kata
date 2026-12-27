@@ -1838,7 +1838,9 @@ func runDaemonProcess(
 	publisher := httpd.NewEventPublisher(broadcaster, disp)
 	var current atomic.Pointer[daemonSearch]
 	startSearch := func(ec config.EmbeddingsConfig, client *embedding.Client, path string) (config.EmbeddingsConfig, *embedding.Client, error) {
+		ctx, cancel := context.WithCancel(ctx)
 		if fallback, other, vectors, use, err := sharedNomicFallback(ctx, store, ec, dbPath); err != nil {
+			cancel()
 			return ec, nil, fmt.Errorf("select shared embedding model: %w", err)
 		} else if use {
 			ec, client, path = fallback, other, vectors
@@ -1853,9 +1855,19 @@ func runDaemonProcess(
 		}
 		emb, idx, health, wake, err := startEmbeddingReconciler(ctx, workers, waitableDrainAdmission, ec, client, path, store, broadcaster, daemonLog, publisher)
 		if err != nil {
+			cancel()
 			return ec, nil, err
 		}
-		current.Store(&daemonSearch{settings: ec, Embedder: emb, VectorIndex: idx, ReconcilerHealth: health, EmbeddingWake: wake, EmbeddingsOff: ec.Off})
+		stop := func() {
+			cancel()
+			if idx != nil {
+				_ = idx.Close()
+			}
+		}
+		old := current.Swap(&daemonSearch{settings: ec, stop: stop, Embedder: emb, VectorIndex: idx, ReconcilerHealth: health, EmbeddingWake: wake, EmbeddingsOff: ec.Off})
+		if old != nil && old.stop != nil {
+			old.stop()
+		}
 		return ec, emb, nil
 	}
 	if _, _, err := startSearch(dcfg.Search.Embeddings, startup.Embedder, startup.VectorsPath); err != nil {
@@ -2035,7 +2047,7 @@ func runDaemonProcess(
 		slog.Warn(warning)
 	}
 	localSetup := &localEmbeddingsSetup{
-		dataDir: ns.DataDir, dsn: dbPath, embeddings: current.Load().settings, embedder: current.Load().Embedder, activate: startSearch, idle: idleAdmission, bindings: store.ListFederationBindings,
+		dsn: dbPath, embeddings: current.Load().settings, embedder: current.Load().Embedder, activate: startSearch, idle: idleAdmission, bindings: store.ListFederationBindings,
 		start: func(work func(context.Context)) bool { return workers.Go(func() { work(ctx) }) },
 	}
 	if restart != nil {
@@ -2070,7 +2082,6 @@ func runDaemonProcess(
 				},
 			})
 		}
-		localSetup.restart = func() error { return startRestart(localSetup.restartExited) }
 		settings.restart = func(requestCtx context.Context) error {
 			if err := validateDaemonReplacement(requestCtx, restart.executable, nil); err != nil {
 				return err

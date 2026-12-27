@@ -100,14 +100,6 @@ type TurnOnLocalEmbeddingsErrorResponseJSON409 = ErrorEnvelope
 
 type TurnOnLocalEmbeddingsErrorResponseJSON500 = ErrorEnvelope
 
-type RestartLocalEmbeddingsErrorResponse = ErrorEnvelope
-
-type RestartLocalEmbeddingsErrorResponseJSON = ErrorEnvelope
-
-type RestartLocalEmbeddingsErrorResponseJSON409 = ErrorEnvelope
-
-type RestartLocalEmbeddingsErrorResponseJSON500 = ErrorEnvelope
-
 type PollEventsResponse = PollEventsBody
 
 type PollEventsErrorResponse = ErrorEnvelope
@@ -981,16 +973,6 @@ type TurnOnLocalEmbeddingsResp struct {
 	JSON404      *TurnOnLocalEmbeddingsErrorResponseJSON
 	JSON409      *TurnOnLocalEmbeddingsErrorResponseJSON409
 	JSON500      *TurnOnLocalEmbeddingsErrorResponseJSON500
-}
-
-type RestartLocalEmbeddingsResp struct {
-	HTTPResponse *http.Response
-	Body         []byte
-	StatusCode   int
-	JSON403      *RestartLocalEmbeddingsErrorResponse
-	JSON404      *RestartLocalEmbeddingsErrorResponseJSON
-	JSON409      *RestartLocalEmbeddingsErrorResponseJSON409
-	JSON500      *RestartLocalEmbeddingsErrorResponseJSON500
 }
 
 type PollEventsResp200Headers struct {

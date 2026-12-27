@@ -2009,28 +2009,24 @@ const (
 
 // LocalEmbeddingsStatus reports daemon-wide search setup and its current work.
 type LocalEmbeddingsStatus struct {
-	Provider          string                   `json:"provider" enum:"none,ollama,built_in,other"`
-	Endpoint          string                   `json:"endpoint,omitempty"`
-	Model             string                   `json:"model,omitempty"`
-	Dimensions        int                      `json:"dimensions,omitempty"`
-	DownloadBytes     int64                    `json:"download_bytes"`
-	OllamaAvailable   bool                     `json:"ollama_available"`
-	CanChange         bool                     `json:"can_change"`
-	CanTurnOff        bool                     `json:"can_turn_off,omitempty"`
-	CanRestart        bool                     `json:"can_restart,omitempty"`
-	RestartInProgress bool                     `json:"restart_in_progress,omitempty"`
-	Job               *LocalEmbeddingsJob      `json:"job,omitempty"`
-	Indexing          *LocalEmbeddingsIndexing `json:"indexing,omitempty"`
+	Provider        string                   `json:"provider" enum:"none,ollama,built_in,other"`
+	Endpoint        string                   `json:"endpoint,omitempty"`
+	Model           string                   `json:"model,omitempty"`
+	Dimensions      int                      `json:"dimensions,omitempty"`
+	DownloadBytes   int64                    `json:"download_bytes"`
+	OllamaAvailable bool                     `json:"ollama_available"`
+	CanChange       bool                     `json:"can_change"`
+	CanTurnOff      bool                     `json:"can_turn_off,omitempty"`
+	Job             *LocalEmbeddingsJob      `json:"job,omitempty"`
+	Indexing        *LocalEmbeddingsIndexing `json:"indexing,omitempty"`
 }
 
-// LocalEmbeddingsJob reports the current installation or restart.
+// LocalEmbeddingsJob reports the current installation.
 type LocalEmbeddingsJob struct {
 	State      string `json:"state"`
 	Downloaded int64  `json:"downloaded"`
 	Total      int64  `json:"total"`
 	Error      string `json:"error,omitempty"`
-	// TurningOff marks a restart that applies a saved Turn off.
-	TurningOff bool `json:"turning_off,omitempty"`
 }
 
 // LocalEmbeddingsIndexing reports indexing progress.

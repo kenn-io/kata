@@ -148,25 +148,15 @@ func TestLocalEmbeddingsAdministration(t *testing.T) {
 					require.Equal(t, 1, fixture.Calls)
 				}
 			}
-			fixture.Restartable.Store(true)
+			fixture.Configured = true
 			rec := httptest.NewRecorder()
 			mux.ServeHTTP(rec, httptest.NewRequestWithContext(httpd.WithPrincipal(t.Context(), httpd.Principal{Kind: tc.kind}), http.MethodGet, "/api/v1/embeddings/local", nil))
 			require.Equal(t, http.StatusOK, rec.Code)
-			var restartStatus api.LocalEmbeddingsStatus
-			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &restartStatus))
-			require.Equal(t, tc.allowed, restartStatus.CanRestart)
-			require.Equal(t, tc.allowed, restartStatus.Endpoint != "", "endpoint")
-			require.Equal(t, tc.allowed, restartStatus.Model != "", "model")
-			require.Equal(t, tc.allowed, restartStatus.Dimensions != 0, "dimensions")
-			response := httptest.NewRecorder()
-			mux.ServeHTTP(response, httptest.NewRequestWithContext(httpd.WithPrincipal(t.Context(), httpd.Principal{Kind: tc.kind}), http.MethodPost, "/api/v1/embeddings/local/restart", nil))
-			if tc.allowed {
-				require.Equal(t, http.StatusAccepted, response.Code)
-				require.Equal(t, 1, fixture.Restarts)
-			} else {
-				require.Equal(t, http.StatusForbidden, response.Code)
-				require.Zero(t, fixture.Restarts)
-			}
+			var configured api.LocalEmbeddingsStatus
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &configured))
+			require.Equal(t, tc.allowed, configured.Endpoint != "", "endpoint")
+			require.Equal(t, tc.allowed, configured.Model != "", "model")
+			require.Equal(t, tc.allowed, configured.Dimensions != 0, "dimensions")
 		})
 	}
 	t.Run("unavailable", func(t *testing.T) {
@@ -177,19 +167,13 @@ func TestLocalEmbeddingsAdministration(t *testing.T) {
 			mux.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), method, "/api/v1/embeddings/local", nil))
 			require.Equal(t, 404, rec.Code)
 		}
-		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, httptest.NewRequestWithContext(httpd.WithPrincipal(t.Context(), httpd.Principal{Kind: httpd.PrincipalWebLocal}), http.MethodPost, "/api/v1/embeddings/local/restart", nil))
-		require.Equal(t, http.StatusNotFound, rec.Code)
 	})
 	t.Run("busy", func(t *testing.T) {
 		mux := http.NewServeMux()
-		registerLocalEmbeddingsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), httpd.Config{LocalEmbeddings: &daemontest.LocalEmbeddingsFixture{Busy: true, RestartErr: httpd.ErrLocalEmbeddingsBusy}})
+		registerLocalEmbeddingsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), httpd.Config{LocalEmbeddings: &daemontest.LocalEmbeddingsFixture{Busy: true}})
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequestWithContext(httpd.WithPrincipal(t.Context(), httpd.Principal{Kind: httpd.PrincipalWebLocal}), "POST", "/api/v1/embeddings/local", nil))
 		require.Equal(t, 409, rec.Code)
-		rec = httptest.NewRecorder()
-		mux.ServeHTTP(rec, httptest.NewRequestWithContext(httpd.WithPrincipal(t.Context(), httpd.Principal{Kind: httpd.PrincipalWebLocal}), http.MethodPost, "/api/v1/embeddings/local/restart", nil))
-		require.Equal(t, http.StatusConflict, rec.Code)
 	})
 }
 
