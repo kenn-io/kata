@@ -3,9 +3,7 @@ package sqlitestore_test
 import (
 	"context"
 	"database/sql"
-	"encoding/json/jsontext"
 	"fmt"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -308,7 +306,7 @@ func TestReadUISnapshotOrdersLegacyCommentTimestamps(t *testing.T) {
 	_, err = store.ExecContext(ctx,
 		`INSERT INTO comments(uid, issue_id, author, body, created_at) VALUES(?,?,?,?,?)`,
 		"01CANONICALCOMMENT00000000", issue.ID, "tester", "canonical",
-		canonicalAt.Format(sqliteCommentTimeFormat))
+		canonicalAt.Format("2006-01-02T15:04:05.000000000Z"))
 	require.NoError(t, err)
 	_, err = store.ExecContext(ctx,
 		`INSERT INTO comments(uid, issue_id, author, body, created_at) VALUES(?,?,?,?,?)`,
