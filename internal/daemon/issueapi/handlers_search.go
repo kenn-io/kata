@@ -117,11 +117,6 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 					if err != nil {
 						return nil, false, wrapHubSearchError(err)
 					}
-					// Let the hub return unsynced keyword hits within the same
-					// request, even if embedding uses the whole query timeout.
-					if p.Requested == "hybrid" {
-						p.Requested = "auto"
-					}
 					body, err := client.SearchShared(ctx, cred.HubProjectID, p, fetch)
 					if err != nil {
 						return nil, false, wrapHubSearchError(err)

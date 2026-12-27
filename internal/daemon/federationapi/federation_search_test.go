@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/httpurl"
@@ -62,6 +63,22 @@ func TestDirectSpokeSearchUsesHubResults(t *testing.T) {
 	require.Empty(t, body.Results)
 }
 
+func TestDirectSpokeSearchHybridCandidateCeiling(t *testing.T) {
+	search.SetCandidateLimitsForTest(t, 20, 60)
+	ctx := t.Context()
+	idx := daemontest.OpenTestVectorIndex(t)
+	emb := daemontest.FixedVectorEmbedClient(t, []float32{1, 0, 0, 0})
+	hub, spoke, project, replica, _, token := daemontest.CreateClaimForwardingPair(t, "pull", func(cfg *httpd.Config) { cfg.Embedder, cfg.VectorIndex = emb, idx })
+	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: project.ID, Token: token}))
+	daemontest.SeedLabelCeilingCorpus(ctx, t, hub.DB, project.ID, search.KnnDeepLimit)
+	require.NoError(t, search.NewReconciler(hub.DB, idx, daemontest.LabelAxisEmbedClient(t), search.ReconcilerConfig{BatchSize: 64}).ReconcileOnce(ctx))
+
+	// Only a keyword match can fill the last slot past the vector ceiling.
+	resp, raw := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=target&mode=hybrid&label=bug&limit=%d", replica.ID, daemontest.CeilingSurvivors+1))
+	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, string(raw))
+	require.Contains(t, string(raw), search.FilterCeilingReason)
+}
+
 func TestDirectSpokeSearchHubWithoutEmbeddings(t *testing.T) {
 	ctx := t.Context()
 	hub, spoke, project, replica, _, token := daemontest.CreateClaimForwardingPair(t, "pull")
@@ -69,7 +86,7 @@ func TestDirectSpokeSearchHubWithoutEmbeddings(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: project.ID, Token: token}))
 
-	for _, mode := range []string{"", "&mode=auto", "&mode=hybrid"} {
+	for _, mode := range []string{"", "&mode=auto"} {
 		resp, raw := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=zebra%s", replica.ID, mode))
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 		var body struct {
@@ -89,6 +106,10 @@ func TestDirectSpokeSearchHubWithoutEmbeddings(t *testing.T) {
 		require.Equal(t, issue.UID, body.Results[0].Issue.UID)
 		require.Equal(t, []string{"title"}, body.Results[0].MatchedIn)
 	}
+	resp, raw := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=claim&mode=hybrid", replica.ID))
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	require.Contains(t, string(raw), "claim target")
+	require.Contains(t, string(raw), "embeddings are not configured")
 }
 
 func TestFederationSearchIndexUnavailable(t *testing.T) {
@@ -271,12 +292,10 @@ func TestDirectSpokeSearchHybridSlowProvider(t *testing.T) {
 	require.NoError(t, idx.CutOver(ctx, key))
 	hub, spoke, project, replica, _, token := daemontest.CreateClaimForwardingPair(t, "pull", func(cfg *httpd.Config) { cfg.Embedder, cfg.VectorIndex = emb, idx })
 	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: project.ID, Token: token}))
-	issue, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "unsynced zebra", Author: "tester"})
-	require.NoError(t, err)
-	resp, raw := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=zebra&mode=hybrid", replica.ID))
+	resp, raw := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=claim&mode=hybrid", replica.ID))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
-	require.Contains(t, string(raw), issue.UID)
-	require.Contains(t, string(raw), "hub search: ")
+	require.Contains(t, string(raw), "claim target")
+	require.Contains(t, string(raw), "hub search failed: ")
 	require.Contains(t, string(raw), "deadline exceeded")
 	require.EqualValues(t, 1, calls.Load())
 }

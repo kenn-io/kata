@@ -387,8 +387,9 @@ searches shared projects by meaning through its hub instead of embedding them.
 The spoke sends the query text to the hub, which sends it to its configured
 embedding provider. If the hub is unreachable or too old, automatic and hybrid
 searches return local keyword matches with a reason. If the hub lacks a model
-or its provider rejects its key, the hub can still return keyword matches,
-including issues you haven't synced yet. The reason explains the hub's error.
+or its provider rejects its key, hybrid search returns local keyword matches
+and explains the error. Automatic search can still return keyword matches
+from the hub, including issues you haven't synced yet.
 Semantic search fails in these cases. The root and daemons joined with
 `kata federation bridge connect` reuse vectors from one selected producer when
 the input and recipe match, and only that producer generates missing shared
