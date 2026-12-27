@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/recurrence"
 	katauid "go.kenn.io/kata/internal/uid"
 )
@@ -35,14 +36,14 @@ type recurrenceDiffEntry struct {
 // CreateRecurrence persists a validated recurrence and returns it with the
 // creation event committed by the same transaction.
 func (s *Store) CreateRecurrence(ctx context.Context, input db.CreateRecurrenceIn) (db.Recurrence, db.Event, error) {
-	labels, err := db.NormalizeRecurrenceLabels(input.Template.Labels)
+	labels, err := crondb.NormalizeRecurrenceLabels(input.Template.Labels)
 	if err != nil {
 		return db.Recurrence{}, db.Event{}, fmt.Errorf("validate template_labels: %w", err)
 	}
-	if err := db.ValidateRecurrenceTemplate(input.Template.Title, input.Template.Metadata); err != nil {
+	if err := crondb.ValidateRecurrenceTemplate(input.Template.Title, input.Template.Metadata); err != nil {
 		return db.Recurrence{}, db.Event{}, err
 	}
-	firstOccurrence, err := db.ValidateRecurrenceCore(input.Rule, input.DTStart, input.Timezone)
+	firstOccurrence, err := crondb.ValidateRecurrenceCore(input.Rule, input.DTStart, input.Timezone)
 	if err != nil {
 		return db.Recurrence{}, db.Event{}, err
 	}
@@ -124,14 +125,14 @@ func (s *Store) CreateRecurrenceForIssue(
 	ctx context.Context, input db.CreateRecurrenceForIssueIn,
 ) (db.CreateRecurrenceForIssueOut, error) {
 	create := input.Recurrence
-	labels, err := db.NormalizeRecurrenceLabels(create.Template.Labels)
+	labels, err := crondb.NormalizeRecurrenceLabels(create.Template.Labels)
 	if err != nil {
 		return db.CreateRecurrenceForIssueOut{}, fmt.Errorf("validate template_labels: %w", err)
 	}
-	if err := db.ValidateRecurrenceTemplate(create.Template.Title, create.Template.Metadata); err != nil {
+	if err := crondb.ValidateRecurrenceTemplate(create.Template.Title, create.Template.Metadata); err != nil {
 		return db.CreateRecurrenceForIssueOut{}, err
 	}
-	firstOccurrence, err := db.ValidateRecurrenceCore(create.Rule, create.DTStart, create.Timezone)
+	firstOccurrence, err := crondb.ValidateRecurrenceCore(create.Rule, create.DTStart, create.Timezone)
 	if err != nil {
 		return db.CreateRecurrenceForIssueOut{}, err
 	}
@@ -225,7 +226,7 @@ func (s *Store) CreateRecurrenceForIssue(
 		if err != nil {
 			return fmt.Errorf("walk after initial occurrence: %w", err)
 		}
-		updatedMetadata, err := db.ComposeExistingRecurrenceIssueMetadata(
+		updatedMetadata, err := crondb.ComposeExistingRecurrenceIssueMetadata(
 			jsontext.Value(issue.Metadata), *firstOccurrence, create.Timezone,
 		)
 		if err != nil {
@@ -243,7 +244,7 @@ last_materialized_uid=$2, revision=revision+1, updated_at=$3 WHERE id=$4`,
 			return mapSQLError(err, nil)
 		}
 		events := []db.Event{created}
-		schedule, err := db.RecurrenceSchedulePayload(jsontext.Value(issue.Metadata), updatedMetadata, issue.Revision+1, updatedAt)
+		schedule, err := crondb.RecurrenceSchedulePayload(jsontext.Value(issue.Metadata), updatedMetadata, issue.Revision+1, updatedAt)
 		if err != nil {
 			return err
 		}
@@ -393,7 +394,7 @@ func (s *Store) PatchRecurrence(ctx context.Context, input db.PatchRecurrenceIn)
 			next.TemplatePriority = &nextPriority
 		}
 		if value := input.Update.TemplateLabels; value != nil {
-			normalized, err := db.NormalizeRecurrenceLabels(*value)
+			normalized, err := crondb.NormalizeRecurrenceLabels(*value)
 			if err != nil {
 				return fmt.Errorf("validate template_labels: %w", err)
 			}
@@ -410,11 +411,11 @@ func (s *Store) PatchRecurrence(ctx context.Context, input db.PatchRecurrenceIn)
 			addDiff("template_metadata", jsontext.Value(current.TemplateMetadata), *value)
 			next.TemplateMetadata = db.JSONBlob(*value)
 		}
-		if err := db.ValidateRecurrenceTemplatePatch(next.TemplateTitle, jsontext.Value(current.TemplateMetadata), input.Update.TemplateMetadata); err != nil {
+		if err := crondb.ValidateRecurrenceTemplatePatch(next.TemplateTitle, jsontext.Value(current.TemplateMetadata), input.Update.TemplateMetadata); err != nil {
 			return err
 		}
 		if input.Update.Rule != nil || input.Update.DTStart != nil || input.Update.Timezone != nil {
-			if _, err := db.ValidateRecurrenceCore(next.RRule, next.DTStart, next.Timezone); err != nil {
+			if _, err := crondb.ValidateRecurrenceCore(next.RRule, next.DTStart, next.Timezone); err != nil {
 				return err
 			}
 		}
@@ -438,7 +439,7 @@ func (s *Store) PatchRecurrence(ctx context.Context, input db.PatchRecurrenceIn)
 				}
 				lastOccurrenceKey = &key
 			}
-			nextCursor, err := db.RecomputeRecurrenceCursor(
+			nextCursor, err := crondb.RecomputeRecurrenceCursor(
 				next.RRule, next.DTStart, next.Timezone, lastOccurrenceKey,
 			)
 			if err != nil {
@@ -615,7 +616,7 @@ func (s *Store) materializeOccurrenceTx(
 	occurrenceKey string,
 	actor string,
 ) (db.MaterializeNextOut, error) {
-	issueMetadata, err := db.ComposeRecurrenceIssueMetadata(
+	issueMetadata, err := crondb.ComposeRecurrenceIssueMetadata(
 		jsontext.Value(current.TemplateMetadata), occurrenceKey, current.Timezone,
 	)
 	if err != nil {
@@ -655,7 +656,7 @@ DO NOTHING RETURNING id`,
 	if err := json.Unmarshal([]byte(current.TemplateLabels), &labels); err != nil {
 		return db.MaterializeNextOut{}, fmt.Errorf("parse template labels: %w", err)
 	}
-	labels, err = db.NormalizeRecurrenceLabels(labels)
+	labels, err = crondb.NormalizeRecurrenceLabels(labels)
 	if err != nil {
 		return db.MaterializeNextOut{}, fmt.Errorf("normalize stored labels: %w", err)
 	}

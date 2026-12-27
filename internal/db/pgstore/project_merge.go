@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/shortid"
@@ -72,7 +73,7 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 				return mapSQLError(err, nil)
 			}
 		}
-		if err := db.CheckCronMergeCallerTx(ctx, tx, params.Access, source, target); err != nil {
+		if err := crondb.CheckCronMergeCallerTx(ctx, tx, params.Access, source, target); err != nil {
 			return err
 		}
 		metadataEvent, err := s.cronSQL().MergeProjects(ctx, tx, source, target, params.Actor)

@@ -177,6 +177,7 @@ func (h toolHandlers) search(ctx context.Context, _ *sdkmcp.CallToolRequest, inp
 		for rank, hit := range response.Results {
 			summary := h.summaryFromIssue(projects[index], hit.Issue)
 			summary.WebURL = hit.WebURL
+			summary.Blocked = hit.Blocked
 			ranked = append(ranked, rankedHit{rank: rank, hit: SearchHit{
 				Issue:          IssueReadSummary{IssueSummary: summary, ClosedReason: hit.Issue.ClosedReason, Successor: successorSummary(h.options.Scope.Mode(), hit.Successor)},
 				Score:          hit.Score,

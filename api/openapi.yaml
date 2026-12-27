@@ -2914,6 +2914,9 @@ components:
     DoctorAgentsView:
       additionalProperties: true
       properties:
+        api_version:
+          format: int64
+          type: integer
         state:
           enum:
             - "off"
@@ -2921,6 +2924,7 @@ components:
             - unreachable
             - unauthorized
             - not_agentsview
+            - unsupported_version
           type: string
       required:
         - state
@@ -4086,6 +4090,9 @@ components:
         history_starts_at:
           description: When this spoke's copy of the project's history starts. The hub may have older history. Omitted for hubs, relay spokes, and spokes that have not pulled the project yet.
           format: date-time
+          type: string
+        hub_catalog:
+          description: Name of the hub in this daemon's catalog, recorded when the project joined or was last rebound to a new hub address. Returned only to daemon owners, and only while the stored credential matches the bound hub and hub project.
           type: string
         hub_project_id:
           format: int64
@@ -8954,6 +8961,9 @@ components:
     SearchHit:
       additionalProperties: true
       properties:
+        blocked:
+          description: Whether this issue is actively blocked per the ready predicate.
+          type: boolean
         issue:
           $ref: "#/components/schemas/Issue"
         matched_comment:
@@ -10432,7 +10442,7 @@ components:
       type: object
 info:
   title: kata
-  version: 0.158.0
+  version: 0.159.0
 openapi: 3.1.0
 paths:
   /api/v1/audit/closes:
@@ -17114,7 +17124,7 @@ paths:
           description: Error
   /api/v1/projects/{project_id}/search:
     get:
-      description: Explicit semantic/hybrid modes return a validation error (400) when a configured embedding credential source is unusable or the provider rejects authentication or access. Default search returns lexical results with degraded_reason instead. Transient vector failures return unavailable (503) in explicit modes.
+      description: Semantic search fails when search by meaning cannot run. Hybrid search returns keyword matches with degraded_reason unless local provider credentials fail, search by meaning is off, the hub is busy, the index is unavailable, credentials restrict issue access, or filters exhaust the candidate limit. A shared project's hub can return keyword matches with its provider's credential error as the reason.
       operationId: searchIssues
       parameters:
         - description: Continuation for explicit lexical search with sort=oldest

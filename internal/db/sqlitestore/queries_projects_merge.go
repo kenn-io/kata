@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 )
@@ -70,7 +71,7 @@ func (d *Store) mergeProjects(ctx context.Context, p db.MergeProjectsParams) (db
 			return db.ProjectMergeResult{}, err
 		}
 	}
-	if err := db.CheckCronMergeCallerTx(ctx, tx, p.Access, source, target); err != nil {
+	if err := crondb.CheckCronMergeCallerTx(ctx, tx, p.Access, source, target); err != nil {
 		return db.ProjectMergeResult{}, err
 	}
 	metadataEvent, err := d.cronSQL().MergeProjects(ctx, tx, source, target, p.Actor)

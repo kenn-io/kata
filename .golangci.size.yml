@@ -20,7 +20,6 @@ linters:
           packagesize:
             # Lower a ceiling when a package shrinks; do not raise it.
             ceilings:
-              - go.kenn.io/kata/internal/db=37000
               - go.kenn.io/kata/internal/db/pgstore=44000
               - go.kenn.io/kata/internal/db/sqlitestore=50000
               - go.kenn.io/kata/internal/tui=81500

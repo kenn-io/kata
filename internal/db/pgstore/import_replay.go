@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/mcpevent"
 )
@@ -25,7 +26,7 @@ func (s *Store) ImportReplay(ctx context.Context, records []db.ImportRecord, opt
 		return err
 	}
 	if !opts.MergeProject {
-		records = db.ReconcileOwnerCronWorkflowReplay(records)
+		records = crondb.ReconcileOwnerCronWorkflowReplay(records)
 	}
 	var finalInstanceUID string
 	err := s.withTx(ctx, sql.LevelReadCommitted, func(tx *sql.Tx) error {
@@ -262,7 +263,7 @@ func (s *Store) importReplayRecord(
 ) (replayLinkSkip, error) {
 	switch rec := record.(type) {
 	case *db.CronJobExport, *db.CronWorkflowExport, *db.CronRunExport:
-		return replayLinkInserted, db.ReplayCronRecord(ctx, tx, rec, true)
+		return replayLinkInserted, crondb.ReplayCronRecord(ctx, tx, rec, true)
 	case *db.MCPEventSubscriptionExport:
 		if opts.MergeProject {
 			return replayLinkInserted, fmt.Errorf("%s records cannot be merged into a project", db.ImportKindMCPEventSubscription)
@@ -291,7 +292,7 @@ func (s *Store) importReplayRecord(
 		_, err := tx.ExecContext(ctx, `INSERT INTO team_memberships(team_uid,actor) VALUES($1,$2)`, rec.TeamUID, rec.Actor)
 		return replayLinkInserted, err
 	case *db.ProjectCronAccessPolicy:
-		return replayLinkInserted, db.ImportCronAccessPolicyTx(ctx, tx, *rec)
+		return replayLinkInserted, crondb.ImportCronAccessPolicyTx(ctx, tx, *rec)
 	case *db.ProjectAccessPolicy:
 		if _, err := tx.ExecContext(ctx, `INSERT INTO project_access_policies(project_uid,visibility,revision) VALUES($1,$2,$3)`, rec.ProjectUID, rec.Visibility, rec.Revision); err != nil {
 			return replayLinkInserted, err

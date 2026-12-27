@@ -1,7 +1,7 @@
 ---
 title: Remote daemon
 description: Serve Kata to trusted private-network clients with explicit authentication and transport settings.
-last_edited: 2026-12-09
+last_edited: 2026-12-24
 ---
 
 # Remote daemon
@@ -297,6 +297,9 @@ issuance output, not an authentication input. If the file is missing or
 unreadable, stop startup without falling back to a coordinator credential.
 Supply a local workspace binding so the worker does not need project
 initialization on the hub, and revoke the grant during teardown.
+
+To choose between an issue-scoped token, an account token, and an offline copy,
+or to run many workers, see [Give sandbox workers access](sandbox-workers.md).
 
 If a shared token is configured without `require_token_identity = true`,
 `tokens create` refuses before minting. A token created in that legacy mode

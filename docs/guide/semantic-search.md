@@ -45,20 +45,14 @@ You can turn on search by meaning from the web UI or from the CLI.
 
 To enable it in the web UI, open `kata ui`, open **Settings** at the bottom of the sidebar,
 and choose **Turn on** under **Search by meaning**. **Settings** applies to
-every project on the daemon. **Turn on** downloads any missing files and saves
-the setting. When prompted, choose **Restart Kata…** and confirm.
+every project on the daemon. **Turn on** downloads any missing files, saves
+the setting, and starts indexing without restarting Kata. Watch the task counts
+in **Settings**. If the download fails, fix the reported problem and choose
+**Turn on** again.
 
-Anyone else connected to the daemon disconnects briefly during the restart.
-At a stable browser address, a direct local session reconnects automatically,
-while token-login users log in again. If the address changes, run `kata ui` to
-reopen it; if the daemon uses a custom home, set `KATA_HOME` first. Only a
-local owner session or a daemon access administrator can use this action. Other
-viewers, including viewers connected through the daemon switcher, see the
+Only a local owner session or a daemon access administrator can use this action.
+Other viewers, including viewers connected through the daemon switcher, see the
 status.
-
-If **Settings** shows no **Restart Kata…** button, run `kata daemon restart` on the daemon's
-host or restart it through its service manager. Reopen `kata ui` to watch
-indexing progress and any retry errors.
 
 To return to word matching, open **Settings › Search by meaning** and choose
 **Turn off**, then restart Kata when prompted. **Turn off** writes `off = true`
@@ -102,18 +96,14 @@ You can also turn on search by meaning from the CLI:
 kata daemon local-embeddings
 ```
 
-For a home without embeddings configured, the command uses a running Ollama
-without downloading anything. Otherwise, it shows the missing download size,
-about 62 MB for the model, plus the server on a fresh install, and asks before downloading the built-in
-server. All Kenn apps share those files. Pass `--yes` for unattended setup. The
-command restarts a running daemon, which embeds existing issues in the
-background, while a stopped daemon picks up the setting on its next start. You
-can watch progress with `kata health --json`.
+Kata shows the download size and installs the built-in model and server
+without asking for confirmation. The model takes about 62 MB. On platforms
+without a built-in server, such as Intel Macs, Kata looks for a running Ollama.
+A running daemon starts indexing right away. A stopped daemon picks up the setting
+on its next start. Watch indexing progress with `kata health --json`.
 
-Run the command again to switch a configured Ollama home to the built-in
-server. It asks before starting the server, even when the shared files are
-already installed. If no Ollama is running and the shared files are installed,
-a fresh home enables the built-in server without a prompt.
+If you already use another provider, Kata asks before switching to the built-in
+server. Pass `--yes` to approve the switch in a script.
 
 On a SQLite home where search by meaning is already enabled, pass `--server`,
 `--model`, and `--dimension` matching a recorded shared server to comment out
@@ -121,9 +111,10 @@ Kata's own provider settings and follow that shared choice instead. See the
 [CLI reference](../reference/cli.md#daemon-and-diagnostics) for details.
 
 The built-in default uses Granite with 384 dimensions. A saved stock Nomic
-configuration moves to Granite in the background. Automatic search returns
-keyword matches until the new index is ready. Explicit semantic or hybrid
-search is unavailable during the rebuild. Customized Nomic settings and other
+configuration moves to Granite in the background, including Nomic at Ollama's
+default local address on platforms with a built-in server. Automatic and
+hybrid searches return keyword matches until the new index is ready.
+Semantic search is unavailable during the rebuild. Customized Nomic settings and other
 models stay in place. A shared-project receiver stays on Nomic while its root
 pins the stock Nomic recipe, and switches after the root changes the pin and the
 receiver's daemon restarts. A non-root pinned producer also stays on Nomic until
@@ -132,10 +123,9 @@ other projects it receives from a root still on Nomic use keyword search until
 that root moves.
 
 The setup command preserves comments and formatting outside the rewritten
-settings. It checks that running daemons support restart before writing, then
-waits for them to restart. If a restart fails, run the command again to retry;
-if a daemon refuses its restart, setup restores the configuration file. Older Kata releases reject the `local` config key. Use the updated binary after
-enabling it.
+settings. Switching providers still requires a restart. If the daemon refuses
+the switch, setup restores the configuration file. Older Kata releases reject
+the `local` config key. Use the updated binary after enabling it.
 
 A `base_url` from any source takes precedence over `local = true`. The setup
 command refuses to run while `KATA_SEARCH_EMBEDDINGS_BASE_URL` is set; unset
@@ -149,7 +139,7 @@ built-in server is selected.
    [Ollama](https://ollama.com) and pull an embedding model:
 
    ```sh
-   ollama pull nomic-embed-text
+   ollama pull mxbai-embed-large
    ```
 
 2. Add a `[search.embeddings]` block to `<KATA_HOME>/config.toml`, or replace
@@ -157,8 +147,9 @@ built-in server is selected.
 
    ```toml
    [search.embeddings]
-   base_url = "http://localhost:11434/v1"   # any OpenAI-compatible /embeddings
-   model    = "nomic-embed-text"
+   base_url = "http://localhost:11434/v1"
+   model    = "mxbai-embed-large"
+   dims     = 1024
    ```
 
    An external provider requires both `base_url` and `model`. When no
@@ -288,9 +279,11 @@ the search mode:
   fallback is never silent. Human output prints a `# mode=lexical degraded: …`
   note, `--json` includes `degraded` and `degraded_reason`, and `--agent`
   includes `degraded=<reason>`.
-- **Explicit `--hybrid` or `--semantic`.** Does not degrade and returns HTTP
-  503 so callers asking for semantic results know they did not get them. When
-  embeddings are not configured at all, these modes return HTTP 400.
+- **`--hybrid`.** Returns keyword matches with a reason when the model isn't
+  ready or the index is rebuilding. It still fails if search by meaning is off,
+  local provider credentials fail, the index can't open, the hub is busy,
+  credentials restrict issue access, or filters exhaust the candidate limit.
+- **`--semantic`.** Returns an error whenever search by meaning can't run.
 
 Search accepts `--status open`, `--status closed` or `--status all` in every
 mode. Omitting the flag uses `[search].default_status` from the client's config
@@ -328,8 +321,8 @@ existing generation.
 
 While that backfill runs, the vector leg is **unavailable**. Queries embedded
 under the new configuration cannot be scored against the old generation's
-vectors, so auto mode serves labeled degraded lexical results and explicit
-`--hybrid` and `--semantic` requests return HTTP 503. Lexical search keeps
+vectors, so auto and hybrid searches return keyword matches with a reason.
+Semantic searches return HTTP 503. Lexical search keeps
 working throughout. Once the new generation finishes filling, Kata cuts over to
 it automatically, semantic results resume, and Kata reclaims the old
 generation's storage. If you keep the same model name but its weights change
@@ -390,14 +383,19 @@ The hub's setting controls comment matches for direct spokes. Relay spokes
 keep issue-only vectors for relayed projects. Shared embedding artifacts
 contain only issue vectors.
 
-The search index is local derived state, and it is not copied to a direct
-spoke. A direct spoke searches shared projects by meaning through its hub and
-embeds only its local projects. The spoke sends the query text to the hub,
-which sends it to its configured embedding provider. Each search costs the hub
-one query embedding. If the hub is unavailable or too old, automatic search
-returns word matches with a reason, and explicit semantic or hybrid search
-returns an error. Relays can reuse vectors from one selected producer when the
-recipe matches, and only that producer generates missing shared vectors; see
+Each daemon embeds its own private, unshared projects. The search index is
+local derived state, and it is not copied to a direct spoke. A direct spoke
+searches shared projects by meaning through its hub instead of embedding them.
+The spoke sends the query text to the hub, which sends it to its configured
+embedding provider. If the hub is unreachable or too old, automatic and hybrid
+searches return local keyword matches with a reason. If the hub lacks a model
+or its provider rejects its key, hybrid search returns local keyword matches
+and explains the error. Automatic search can still return keyword matches
+from the hub, including issues you haven't synced yet.
+Semantic search fails in these cases. The root and daemons joined with
+`kata federation bridge connect` reuse vectors from one selected producer when
+the input and recipe match, and only that producer generates missing shared
+vectors; see
 [Sharing embedding vectors](../operations/federation.md#sharing-embedding-vectors).
 An all-project MCP semantic or hybrid search returns available results and
 names local projects without embeddings.
@@ -447,7 +445,7 @@ denied access, which does not necessarily mean the key is invalid. Later
 queries and background embedding attempts can retry after these provider
 responses, and a successful request clears the error.
 
-Credential errors cause `kata search --semantic` and `--hybrid` to fail with a
+Local provider credential errors cause `kata search --semantic` and `--hybrid` to fail with a
 readable validation error. Default search falls back to lexical results with
 one `# mode=lexical degraded: …` header in human output and no extra stderr
 warning. JSON and agent formats carry the degradation reason. An unconfigured

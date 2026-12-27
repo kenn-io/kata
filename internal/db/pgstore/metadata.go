@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/metadata"
 )
 
@@ -32,7 +33,7 @@ func (s *Store) patchIssueMetadata(
 	run metadataTxRunner,
 ) (db.PatchIssueMetadataOut, error) {
 	var output db.PatchIssueMetadataOut
-	if err := db.CheckRecurringMetadataWrite(ctx, input.Patch); err != nil {
+	if err := crondb.CheckRecurringMetadataWrite(ctx, input.Patch); err != nil {
 		return output, err
 	}
 	for key, raw := range input.Patch {
@@ -56,7 +57,7 @@ func (s *Store) patchIssueMetadata(
 		if err != nil {
 			return err
 		}
-		if err := db.CheckRecurringMetadataWrite(ctx, patch); err != nil {
+		if err := crondb.CheckRecurringMetadataWrite(ctx, patch); err != nil {
 			return err
 		}
 		for key, raw := range patch {
@@ -112,7 +113,7 @@ func (s *Store) patchProjectMetadata(
 	run metadataTxRunner,
 ) (db.PatchProjectMetadataOut, error) {
 	var output db.PatchProjectMetadataOut
-	if err := db.CheckCronProjectMetadataWrite(input.Patch); err != nil {
+	if err := crondb.CheckCronProjectMetadataWrite(input.Patch); err != nil {
 		return output, err
 	}
 	for key, raw := range input.Patch {

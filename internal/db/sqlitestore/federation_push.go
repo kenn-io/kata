@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/feddb"
 )
 
@@ -320,7 +321,7 @@ func (d *Store) enableFederationPush(ctx context.Context, projectID int64, curso
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+	if err := crondb.LockCronProject(ctx, tx, projectID); err != nil {
 		return db.FederationBinding{}, err
 	}
 	existing, err := scanFederationBinding(tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id=?`, projectID))
@@ -382,7 +383,7 @@ func (d *Store) disableFederationPushWhenSettled(ctx context.Context, projectID 
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+	if err := crondb.LockCronProject(ctx, tx, projectID); err != nil {
 		return db.FederationBinding{}, err
 	}
 	existing, err := scanFederationBinding(tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id=?`, projectID))
@@ -508,7 +509,7 @@ func (d *Store) replaceFederationBoundActorWhenSettled(ctx context.Context, proj
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+	if err := crondb.LockCronProject(ctx, tx, projectID); err != nil {
 		return db.FederationBinding{}, err
 	}
 	existing, err := scanFederationBinding(tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id=?`, projectID))

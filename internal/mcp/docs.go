@@ -249,7 +249,11 @@ func splitDocSections(name, text string) []docSection {
 // The CLI prints it and the MCP cron guide begins with it, so both match the
 // installed binary.
 func CronGuide() (string, error) {
-	raw, err := katadocs.FS.ReadFile("guide/cron-authoring.md")
+	return guidePage("guide/cron-authoring.md")
+}
+
+func guidePage(path string) (string, error) {
+	raw, err := katadocs.FS.ReadFile(path)
 	if err != nil {
 		return "", err
 	}

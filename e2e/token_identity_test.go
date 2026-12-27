@@ -237,15 +237,13 @@ func doJSONWithBearer(t *testing.T, client *http.Client, method, url, bearer str
 
 func startIdentityDaemon(t *testing.T, bin string) (addr, serverHome string, stop func()) {
 	t.Helper()
-	port := freeTCPPort(t)
-	addr = fmt.Sprintf("127.0.0.1:%d", port)
 	serverHome = t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(serverHome, "config.toml"),
 		[]byte("[auth]\ntoken = \""+identityBootstrapToken+"\"\nrequire_token_identity = true\n"), 0o600))
 
 	stderr := &safeBuffer{}
 	// t.Cleanup owns this process; t.Context() would kill it before that runs.
-	cmd := exec.CommandContext(context.WithoutCancel(t.Context()), bin, "daemon", "start", "--foreground", "--listen", addr) //nolint:gosec
+	cmd := exec.CommandContext(context.WithoutCancel(t.Context()), bin, "daemon", "start", "--foreground", "--listen", "127.0.0.1:0") //nolint:gosec
 	cmd.Env = append(os.Environ(),
 		"KATA_HOME="+serverHome,
 		"KATA_DB="+filepath.Join(serverHome, "kata.db"),
@@ -271,7 +269,7 @@ func startIdentityDaemon(t *testing.T, bin string) (addr, serverHome string, sto
 		stop()
 	})
 
-	waitForPing(t, "http://"+addr, 15*time.Second)
+	addr = waitForDaemonTCPAddress(t, serverHome, cmd.Process.Pid, stderr, 15*time.Second)
 	return addr, serverHome, stop
 }
 

@@ -2,6 +2,7 @@
   import { Button, cleanupTheme, initTheme, setThemeMode, Spinner } from '@kenn-io/kit-ui'
   import { startBrowserTelemetry } from '@kenn-io/kit-ui/utils/browser-telemetry'
   import { onMount } from 'svelte'
+  import { SvelteMap } from 'svelte/reactivity'
 
   import { commentRetryIdentity } from './lib/kata/commentRetry'
   import { TaskDrafts } from './lib/kata/taskDrafts'
@@ -14,6 +15,9 @@
   import { webActor } from './lib/kata/attention'
   import { defaultDoneLimit, maxDoneLimit, type BoardMovePlan } from './lib/kata/board'
   import { logbookPageSize } from './lib/kata/doneLimits'
+  import { newestTopLevel } from './lib/kata/view'
+  import { sortSetting } from './lib/kata/sort'
+  import { loadKataTaskColumnVisibility } from './lib/kata/columns'
   import AppShell from './components/AppShell.svelte'
   import KataDaemonSwitcher from './components/KataDaemonSwitcher.svelte'
   import LaunchHint from './components/LaunchHint.svelte'
@@ -153,6 +157,7 @@
   let route = $state(initialRoute)
   let linkUpgradeRequired = false
   let acceptedRoute = $state<AppRoute | undefined>()
+  let preview = $state.raw<{ snapshot: UISnapshot; route: AppRoute } | undefined>()
   let returnPath = $state(launch.returnPath)
   let mode = $state(initialMode(launch, initialRoute, selectedAuthentication))
   let authority = $state.raw<SnapshotState<UISnapshotIntent, UISnapshot> | undefined>()
@@ -174,7 +179,7 @@
   // share of them. The same inputs keep the same object, so an unchanged
   // revalidation does not re-render the list.
   const shellSnapshot = $derived.by(() => {
-    const source = authority?.snapshot
+    const source = authority?.snapshot ?? preview?.snapshot
     if (!source) return undefined
     // A list shown from a task's snapshot leaves that task's detail behind.
     const listOnly = acceptedRoute !== undefined && acceptedRoute === listFromLoadedSnapshot
@@ -339,8 +344,9 @@
   $effect(() => {
     reportScreenViewed()
   })
+  const requestSnapshot = createUISnapshotRequest()
   const snapshots = new SnapshotController(
-    createUISnapshotRequest(),
+    requestSnapshot,
     uiSnapshotIntentKey,
     keepsEditingEnabled,
   )
@@ -436,6 +442,10 @@
   }
   const unsubscribe = snapshots.subscribe((state) => {
     authority = { ...state }
+    if (preview && (state.snapshot || !state.loading)) {
+      preview = undefined
+      if (!state.snapshot) mode = 'loading'
+    }
     if (
       state.snapshot &&
       !state.loading &&
@@ -474,12 +484,7 @@
   })
 
   $effect(() => {
-    if (
-      versionMismatch ||
-      mode === 'loading' ||
-      route.kind === 'route-error' ||
-      !authority?.snapshot
-    ) {
+    if (versionMismatch || mode === 'loading' || route.kind === 'route-error' || !shellSnapshot) {
       document.title = 'Kata'
     }
   })
@@ -502,15 +507,15 @@
     const popstate = () => {
       logbookLimit = logbookPageSize
       const next = parseRoute(new URL(window.location.href))
-      if (route.kind !== 'route-error' && route.view === 'settings' && route.section === 'access')
-        fenceCredentialAudit()
+      const current = route.kind === 'kata' ? route : undefined
+      if (current?.view === 'settings' && current.section === 'access') fenceCredentialAudit()
       route = next
       if (next.kind === 'route-error') {
         mode = 'route-error'
         return
       }
-      mode = authority?.snapshot && !next.link ? 'ready' : 'loading'
-      loadRoute()
+      mode = (authority?.snapshot || preview) && !next.link ? 'ready' : 'loading'
+      if (!keepsOpeningList(current, next)) loadRoute()
     }
     // A tab opened in the background has no change event to report that it is hidden.
     scheduler.visibilityChanged(!document.hidden)
@@ -643,8 +648,18 @@
     if (next.view !== 'logbook') logbookLimit = logbookPageSize
     route = next
     if (activeDaemonID) saveDaemonRoute(activeDaemonID, serializeRoute(next))
-    mode = authority?.snapshot ? 'ready' : 'loading'
-    loadRoute()
+    mode = authority?.snapshot || preview ? 'ready' : 'loading'
+    if (!keepsOpeningList(current, next)) loadRoute()
+  }
+
+  function keepsOpeningList(current: AppRoute | undefined, next: AppRoute): boolean {
+    return (
+      preview !== undefined &&
+      current !== undefined &&
+      !next.link &&
+      uiSnapshotIntentKey(requestIntentForRoute(current)) ===
+        uiSnapshotIntentKey(requestIntentForRoute(next))
+    )
   }
 
   // Shows a list the accepted snapshot already holds, such as another project,
@@ -847,7 +862,7 @@
       return
     const { detail, data } = mutationState
     const candidates = data?.candidates as MatchingTask[]
-    mutationState = { kind: 'idle' }
+    takeMutationState()
     return { detail, candidates }
   }
 
@@ -1007,7 +1022,7 @@
   // A missing Docbank is a known failure that Attachments names, so it doesn't
   // leave the banner calling the write uncertain.
   function attachmentError(failure: string | undefined): string {
-    if (failure) mutationState = { kind: 'idle' }
+    if (failure) takeMutationState()
     return failure ?? mutationMessage(mutationState) ?? 'attachment_upload_failed'
   }
 
@@ -1496,11 +1511,14 @@
     controller: MutationController = mutations,
   ): Promise<boolean> {
     mutationPending = true
+    const startedOn = mutationLocation
     try {
       const result = await controller.execute(options, mutate)
       mutationState = { ...controller.state }
-      if (options.actionKind && mutationMessage(controller.state))
-        reportOutcome('error_shown', options.actionKind)
+      const message = mutationMessage(mutationState)
+      if (message) mutationMessages.set(startedOn, mutationState)
+      else mutationMessages.delete(startedOn)
+      if (options.actionKind && message) reportOutcome('error_shown', options.actionKind)
       return result !== false
     } finally {
       mutationPending = false
@@ -1520,6 +1538,26 @@
     })
     return runMutation(options, mutate, controller)
   }
+
+  const mutationMessages = new SvelteMap<string, MutationState>()
+  function locationFor(shown: KataRoute): string {
+    if (shown.kind === 'route-error') return shown.path
+    const account = authority?.snapshot?.capabilities.account
+    const target = shown.issueUID ?? [shown.view, shown.section, shown.projectUID, shown.board]
+    return JSON.stringify([activeDaemonID, account, target])
+  }
+  const mutationLocation = $derived(locationFor(acceptedRoute ?? route))
+
+  // Keep late results until their task is shown. A pending route still shows the old task.
+  const shownLocation = $derived(
+    mode === 'ready' && mutationLocation === locationFor(route) ? mutationLocation : undefined,
+  )
+  $effect(() => {
+    const location = shownLocation
+    return () => {
+      if (location) mutationMessages.delete(location)
+    }
+  })
 
   function selectedIssue(): NonNullable<UISnapshot['selected']>['issue'] | undefined {
     return authority?.snapshot?.selected?.issue
@@ -1575,6 +1613,7 @@
 
   function takeMutationState(): MutationState {
     const state = mutationState
+    mutationMessages.forEach((entry, key) => entry === state && mutationMessages.delete(key))
     mutationState = { kind: 'idle' }
     return state
   }
@@ -1592,7 +1631,7 @@
     return mutationMessage(state) ?? fallback
   }
 
-  function mutationMessage(state: MutationState): string | undefined {
+  function mutationMessage(state: MutationState = { kind: 'idle' }): string | undefined {
     if (state.kind === 'revision-conflict') {
       return `${state.code}: ${state.detail} Your draft was preserved.`
     }
@@ -1892,6 +1931,27 @@
     if (authenticationRecoveryCompletion === recovery) authenticationRecoveryCompletion = undefined
   }
 
+  function showNewestFirst(next: AppRoute): boolean {
+    if (
+      daemonSwitching ||
+      next.projectUID ||
+      next.issueUID ||
+      next.link ||
+      next.board ||
+      (next.view && next.view !== 'inbox' && next.view !== 'all-open') ||
+      next.filters.status.length ||
+      next.filters.owner.length ||
+      next.filters.label.length ||
+      next.filters.relationship.length ||
+      next.filters.text
+    )
+      return false
+    const sort = sortSetting().value
+    return (
+      sort.key === 'updated' && sort.direction === 'desc' && loadKataTaskColumnVisibility().updated
+    )
+  }
+
   async function refreshSnapshot(full: boolean): Promise<boolean> {
     if (route.kind === 'route-error') return false
     if (route.link && !route.issueUID) {
@@ -1942,7 +2002,31 @@
     const snapshotRoute = currentRoute()
     if (snapshotRoute.kind === 'route-error') return false
     const loaded = snapshots.state.intent
-    const accepted = await snapshots.load(requestIntentForRoute(snapshotRoute, loaded), { full })
+    const intent = requestIntentForRoute(snapshotRoute, loaded)
+    const pageAbort =
+      !snapshots.state.snapshot && !preview && showNewestFirst(snapshotRoute)
+        ? new AbortController()
+        : undefined
+    const page =
+      pageAbort &&
+      requestSnapshot({ ...intent, limit: 200 }, { signal: pageAbort.signal, full: true })
+    const load = snapshots.load(intent, { full })
+    const generation = snapshots.state.generation
+    void page
+      ?.then((response) => {
+        const state = snapshots.state
+        if (state.generation !== generation || !state.loading || response.status !== 200) return
+        const snapshot = newestTopLevel(response.snapshot, snapshotRoute.view !== 'all-open')
+        if (snapshot) {
+          preview = { snapshot, route: snapshotRoute }
+          mode = 'ready'
+        }
+      })
+      .catch(() => {
+        // The full request handles errors and retries.
+      })
+    const accepted = await load
+    pageAbort?.abort()
     if (snapshots.state.authenticationRequired) {
       requireAuthentication()
       return false
@@ -2109,24 +2193,27 @@
         onOpen={() => void refreshDaemonRoster()}
       />
     {/if}
-    {#if authority?.snapshot && mode === 'ready'}
+    {#if shellSnapshot && authority && mode === 'ready'}
+      {@const shownRoute = acceptedRoute ?? preview?.route ?? route}
       <!-- A new account starts with nothing the last one typed. -->
-      {#key shellSnapshot!.capabilities.account}
+      {#key shellSnapshot.capabilities.account}
         <AppShell
           {syncRefreshGeneration}
           {searchSettingsPostFetch}
-          route={acceptedRoute ?? route}
-          requestedRoute={route !== acceptedRoute ? route : undefined}
+          route={shownRoute}
+          requestedRoute={route !== shownRoute ? route : undefined}
           onSearchEmpty={() => reportOutcome('search_empty')}
-          snapshot={shellSnapshot!}
-          selfActor={shellSnapshot!.capabilities.actor_policy === 'identity'
-            ? shellSnapshot!.capabilities.account
+          snapshot={shellSnapshot}
+          selfActor={shellSnapshot.capabilities.actor_policy === 'identity'
+            ? shellSnapshot.capabilities.account
             : requestActor}
+          partial={preview !== undefined}
           loading={authority.loading}
           canMutate={authority.canMutate}
           {mutationPending}
           listBehind={authority.listBehind}
-          mutationMessage={mutationMessage(mutationState)}
+          mutationMessage={shownLocation && mutationMessage(mutationMessages.get(shownLocation))}
+          onDismissMutationMessage={() => mutationMessages.delete(mutationLocation)}
           draftResetGeneration={authority.cursor}
           {draftFenceGeneration}
           {preferences}
@@ -2137,7 +2224,7 @@
           {daemonSwitching}
           reconnecting={liveUpdatesReconnecting}
           stale={authority.stale}
-          readOnly={!authority.snapshot.capabilities.writable}
+          readOnly={!shellSnapshot.capabilities.writable}
           {daemonError}
           {credentialTokens}
           {credentialLoading}
@@ -2146,7 +2233,7 @@
           !authority.stale &&
           !authority.authenticationRequired &&
           issued?.daemonID === activeDaemonID &&
-          issued?.account === authority.snapshot.capabilities.account
+          issued?.account === shellSnapshot.capabilities.account
             ? issued?.plaintext
             : undefined}
           onIssued={(

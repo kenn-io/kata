@@ -375,7 +375,7 @@ func renderFormFooterHint(s inputState, innerW int, hint string) string {
 // here. Empty when no status to show.
 func renderFormStatus(s inputState) string {
 	if s.err == "" {
-		if f := s.activeField(); f != nil && f.long != "" {
+		if f := s.activeField(); !s.saving && f != nil && f.long != "" {
 			return errorStyle.Render(longTextMessage)
 		}
 		return ""

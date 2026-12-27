@@ -1,7 +1,7 @@
 ---
 title: Workspaces and projects
 description: Understand how workspaces resolve Kata projects and configure local or remote daemon targets.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # Workspaces and projects
@@ -140,8 +140,16 @@ Permanently delete an archived project:
 kata projects purge old-lab --force --confirm "PURGE old-lab"
 ```
 
-`projects purge` is irreversible. It deletes all project data and frees the
-name so `kata init --project old-lab` works again afterward.
+`projects purge` is irreversible. It deletes the project's issues, comments,
+links, labels, and events, and frees the name so `kata init --project old-lab`
+works again afterward. Links from issues in other projects go too, and clients
+following those projects are told to reload.
+
+An audit record of the purge stays and is part of every later full export. It
+holds the project name, who purged it and why, and each issue's ID, author, and
+row counts, but not the issue titles. Titles do stay in the records of issues
+you purged one by one with `kata purge`, and of projects purged with Kata
+0.28.0 or older.
 
 Archive the project first with `kata projects remove`. Purging an active
 project fails with `project_not_archived`.

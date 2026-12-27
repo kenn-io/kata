@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-25
+last_edited: 2026-12-26
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,6 +9,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- See recently updated tasks sooner when you open **Inbox** or **All open**
+  in list layout with the default sort and no filters. The web app shows the newest tasks while the rest load.
 - Move an issue with many descendants, merge or purge a large project, or import
   a large Beads project without raising `KATA_HTTP_TIMEOUT`. `kata move`,
   `kata projects merge`, `kata projects purge`, and
@@ -191,6 +193,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
   you set `KATA_TEAMMATE`.
   [Session attribution](reference/cli.md#session-attribution)
   leaves reply routing unchanged. Set `KATA_TEAMMATE=` to opt out.
+- See which hub a project syncs with in `kata federation status`. Text and
+  `--agent` output now print the hub URL and its name in your daemon catalog,
+  and the API returns that name as `hub_catalog`. Only daemon owners see it.
+- `kata federation quarantine skip` no longer counts as a successful sync, so
+  the last sync time stays at the last real push or pull.
+- Bridge status shows the new catalog name after `kata federation rebind` moves
+  a spoke to a new hub endpoint, and reports `credential_status: missing` when
+  no credential is stored.
 - Find Chinese, Japanese, and Korean words inside unspaced text with
   `kata search`, so `登录` finds `修复登录页面崩溃问题`. Existing issues are
   searchable without a reindex. See
@@ -234,6 +244,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   newer version, that version can replace them. Todoist title and label changes
   arrive even when Todoist reports no update time. See
   [schema 67](development/postgres-migrations.md#schema-67-import-owner-snapshots).
+- Keep text you add in Kata to a [Notion](operations/notion-sync.md) task whose
+  page has an uploaded image or file. Notion signs file addresses again on each
+  read, and sync took that for an edit and deleted your text. Paragraphs, quotes,
+  lists, and dividers from Notion also stay separate now, so a note below a quote
+  no longer looks like part of it. A page you already imported gets this when its
+  text next changes in Notion.
 - Import Beads parent-child dependencies as `parent` links and non-blocking
   ones, such as `discovered-from`, as `related` links. Every dependency used to
   become a `blocks` link. Run `kata import --source-format beads` again to
@@ -304,6 +320,15 @@ All notable changes to kata, grouped by release. Versioned releases start with
   now runs the new version before installing it. If that fails, it leaves the
   installed version in place and shows the reason. It used to replace the
   working version without checking the new one.
+
+- Learn that a blocker or parent is gone when it was purged from another
+  project. After `kata purge` or `kata projects purge`, `kata events` and open
+  clients of every project that lost a link are told to reload. Before, they
+  kept showing the old link.
+- `kata projects purge` no longer copies issue titles into the audit record, so
+  later full exports don't contain them. Records from earlier purges keep their
+  titles. See
+  [Project commands](guide/workspaces-projects.md#project-commands) for what stays.
 
 ## 0.28.0
 <small>2026-12-23</small>

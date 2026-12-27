@@ -18,7 +18,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	kitdaemon "go.kenn.io/kit/daemon"
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
@@ -109,39 +108,12 @@ func TestLocalProfileTwoHomeRecovery(t *testing.T) {
 		}
 		return string(data)
 	}
-	waitForTCPAddr := func(home string, pid int, logs *safeBuffer) string {
-		t.Helper()
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-		defer cancel()
-		tick := time.NewTicker(25 * time.Millisecond)
-		defer tick.Stop()
-		for {
-			records, err := (kitdaemon.RuntimeStore{Dir: runtimeDir(home)}).List()
-			if err == nil {
-				for _, rec := range records {
-					if rec.PID != pid || rec.Endpoint().Network != kitdaemon.NetworkTCP {
-						continue
-					}
-					_, port, splitErr := net.SplitHostPort(rec.Address)
-					if splitErr == nil && port != "" && port != "0" {
-						waitForPing(t, "http://"+rec.Address, 10*time.Second)
-						return rec.Address
-					}
-				}
-			}
-			select {
-			case <-ctx.Done():
-				t.Fatalf("daemon pid=%d never published TCP runtime record:\nstderr: %s\ndaemon.log: %s", pid, logs.String(), readDaemonLog(home))
-			case <-tick.C:
-			}
-		}
-	}
 	personalProcess, personalLog := startDaemonCmd(t, bin, env(personalHome))
-	personalAddr := waitForTCPAddr(personalHome, personalProcess.Process.Pid, personalLog)
+	personalAddr := waitForDaemonTCPAddress(t, personalHome, personalProcess.Process.Pid, personalLog, 10*time.Second)
 	// Start then stop the work process: this models an existing stopped spoke,
 	// not a new profile requiring bootstrap or enrollment.
 	workProcess, workLog := startDaemonCmd(t, bin, env(workHome))
-	workAddr := waitForTCPAddr(workHome, workProcess.Process.Pid, workLog)
+	workAddr := waitForDaemonTCPAddress(t, workHome, workProcess.Process.Pid, workLog, 10*time.Second)
 	require.NotEqual(t, personalAddr, workAddr)
 	stopDaemon(workProcess)
 	workProcess.Process = nil // startDaemonCmd cleanup must not wait twice.
