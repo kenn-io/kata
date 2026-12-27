@@ -857,7 +857,9 @@ func TestLocalEmbeddingsSavedChangesNeedFileSetup(t *testing.T) {
 			stubLocalEmbeddingsInstall(t)
 			const section = "[search.embeddings]\n"
 			startDaemonWithFederationConfig(t, section+tc.startup)
-			require.NoError(t, os.WriteFile(filepath.Join(os.Getenv("KATA_HOME"), "config.toml"), []byte(section+tc.saved), 0o600))
+			path, err := config.DaemonConfigPath()
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(path, []byte(section+tc.saved), 0o600))
 			index, err := enableRunningSearch(t.Context(), localEmbeddingsRun{notice: func(string) error { return nil }})
 			require.NoError(t, err)
 			require.Empty(t, index, "let file setup reconcile the saved provider")
