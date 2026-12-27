@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/tui/schedtext"
 	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -218,10 +219,10 @@ func TestCronScheduleNamesDeadlineLead(t *testing.T) {
 		{1, "1 second"},
 	} {
 		t.Run(tc.want, func(t *testing.T) {
-			require.Equal(t, "issue-deadline, "+tc.want+" before", cronSchedule(generated.TriggerResponse{Kind: "issue-deadline", LeadSeconds: &tc.seconds}))
+			require.Equal(t, "issue-deadline, "+tc.want+" before", schedtext.Cron(generated.TriggerResponse{Kind: "issue-deadline", LeadSeconds: &tc.seconds}))
 		})
 	}
-	require.Equal(t, "issue-deadline", cronSchedule(generated.TriggerResponse{Kind: "issue-deadline"}))
+	require.Equal(t, "issue-deadline", schedtext.Cron(generated.TriggerResponse{Kind: "issue-deadline"}))
 }
 
 type cronProgressTestAPI struct {

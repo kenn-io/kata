@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
+	"go.kenn.io/kata/internal/tui/schedtext"
 	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/termtext"
 )
@@ -103,7 +104,7 @@ func (m Model) commitRecurrenceForm() (Model, tea.Cmd) {
 	if state.rec != nil && rule == "" {
 		return m.saveRecurrence(tuiclient.RecurrenceInput{Stop: true, Recurrence: state.rec, Actor: m.list.actor})
 	}
-	start, err := resolveDateInput(m.input.fieldValue(fieldStart), m.toastNow())
+	start, err := schedtext.ResolveDate(m.input.fieldValue(fieldStart), m.toastNow())
 	if err == nil && start == "" {
 		m.input.err = "Start is required."
 		return m, nil
@@ -167,7 +168,7 @@ func renderRecurrenceForm(s inputState, innerW, height int, now time.Time) strin
 			parts = append(parts, subtleStyle.Render("blank rule stops repeating"))
 		}
 		if s.fields[idx].id == fieldStart {
-			parts = append(parts, subtleStyle.Render(sanitizeForDisplay(datePreview(s.fields[idx].value(), now))))
+			parts = append(parts, subtleStyle.Render(sanitizeForDisplay(schedtext.DatePreview(s.fields[idx].value(), now))))
 		}
 	}
 	footer := renderRecurrenceFooter(s, innerW)
