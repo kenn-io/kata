@@ -3,7 +3,6 @@ package search
 import (
 	"context"
 	"errors"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -361,7 +360,6 @@ func EmbedQuery(ctx context.Context, idx *vector.Index, emb *embedding.Client, t
 // QueryIndex ranks the generation's chunks against query within the
 // projects ctx admits, then hydrates and filters them by p.
 func QueryIndex(ctx context.Context, store db.Storage, idx *vector.Index, key string, query kitvec.Vector, p HybridParams, fetch int) ([]db.SearchCandidate, bool, error) {
-	defer runtime.KeepAlive(idx) // A retired index still owns the pool used by both queries.
 	if fetch <= 0 {
 		return nil, false, nil
 	}

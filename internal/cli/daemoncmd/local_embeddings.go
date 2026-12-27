@@ -139,7 +139,7 @@ func daemonLocalEmbeddingsCmd() *cobra.Command {
 			if named != nil {
 				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Embeddings configured for %s in config.toml, index %s. Check indexing progress with kata health --json.\n", named.Model, index)
 			} else {
-				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Embeddings configured in config.toml, index %s. Check indexing progress with kata health --json.\n", index)
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Embeddings configured, index %s. Check indexing progress with kata health --json.\n", index)
 			}
 		}
 		return err
@@ -255,7 +255,7 @@ func (run localEmbeddingsRun) runningSearchIndex(ctx context.Context, downloadBy
 			return "", err
 		}
 		if effective.Enabled() && !effective.UsesLocal() {
-			return "kept", nil
+			return "new", nil
 		}
 	}
 	if downloadBytes > 0 {

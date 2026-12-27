@@ -854,20 +854,17 @@ func TestLocalEmbeddingsTurnOnFollowsSharedServer(t *testing.T) {
 		server.URL, server.Model, server.Dimensions, server.Apps = "http://127.0.0.1:12345/v1", model, 4, []string{"kata"}
 		require.NoError(t, embedlocal.RecordServer(t.Context(), server))
 		var notice string
-		run := localEmbeddingsRun{dsn: "kata.db", notice: func(message string) error { notice = message; return nil }}
 		if i == 0 {
-			postgres := run
-			postgres.dsn = "postgres://localhost/example"
+			postgres := localEmbeddingsRun{dsn: "postgres://localhost/example", notice: func(message string) error { notice = message; return nil }}
 			index, err := postgres.runningSearchIndex(t.Context(), 35_000_000)
 			require.NoError(t, err)
 			require.Equal(t, "new", index)
 			require.NotEmpty(t, notice)
-			notice = ""
 		}
-		index, err := enableRunningSearch(t.Context(), run)
+		out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "local-embeddings", "--yes")
 		require.NoError(t, err)
-		require.Empty(t, notice)
-		require.Equal(t, "kept", index)
+		require.NotContains(t, stderr, "Download")
+		require.Contains(t, out, "Embeddings configured, index "+[]string{"new", "kept"}[i])
 		status := clitest.GetJSON[api.LocalEmbeddingsStatus](t, baseURL+"/api/v1/embeddings/local")
 		require.Equal(t, model, status.Model)
 		require.Equal(t, server.URL, status.Endpoint)
