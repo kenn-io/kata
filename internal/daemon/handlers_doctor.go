@@ -28,7 +28,7 @@ func registerDoctorHandlers(humaAPI huma.API, cfg httpd.Config) {
 		out := &api.DoctorResponse{}
 		out.Body.AgentsView = &api.DoctorAgentsView{State: "off"}
 		if cfg.AgentsView != nil {
-			out.Body.AgentsView.State = cfg.AgentsView.Probe(ctx)
+			out.Body.AgentsView.State, out.Body.AgentsView.APIVersion = cfg.AgentsView.Probe(ctx)
 		}
 		out.Body.Hooks.Hooks = []diagnostics.Hook{}
 		if source, ok := cfg.Hooks.(interface{ Diagnostics() diagnostics.Hooks }); ok {

@@ -48,6 +48,7 @@ import (
 // through). Hooks is optional and defaults to hooks.NewNoop() when nil so
 // mutation handlers can fan out events unconditionally.
 type Config struct {
+	CurrentSearch func() SearchState
 	// CronExecution is daemon-local replica execution policy.
 	CronExecution           config.CronConfig
 	EmbeddingProjectAllowed func(context.Context, string) (bool, error)
@@ -265,6 +266,24 @@ type Config struct {
 	// lifecycle is owned by a mounting application. The standalone daemon uses
 	// the zero value and retains every route.
 	EmbeddingProfile EmbeddingProfile
+}
+
+// SearchState keeps the index, client, and worker from one search startup together.
+type SearchState struct {
+	Downloading      bool
+	Embedder         *embedding.Client
+	VectorIndex      *vector.Index
+	ReconcilerHealth func() ReconcilerHealth
+	EmbeddingWake    func()
+	EmbeddingsOff    bool
+}
+
+// Search returns the current search dependencies together, including any enabled since startup.
+func (c Config) Search() SearchState {
+	if c.CurrentSearch != nil {
+		return c.CurrentSearch()
+	}
+	return SearchState{Embedder: c.Embedder, VectorIndex: c.VectorIndex, ReconcilerHealth: c.ReconcilerHealth, EmbeddingWake: c.EmbeddingWake, EmbeddingsOff: c.EmbeddingsOff}
 }
 
 // authPolicy returns the resolved bearer-auth policy in the form the

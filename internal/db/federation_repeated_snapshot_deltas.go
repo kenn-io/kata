@@ -182,7 +182,7 @@ func RepeatedSnapshotDeltas(actor string, current, incoming jsontext.Value, look
 		restated.Labels = []string{}
 	}
 	for key, value := range parseRawObject(want.Metadata) {
-		if !recurringMetadataKey(key) {
+		if !RecurringMetadataKey(key) {
 			restated.Metadata[key] = value
 		}
 	}

@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -25,6 +24,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/config"
+	kitdaemon "go.kenn.io/kit/daemon"
 )
 
 // TestRemoteClient_DaemonOnTCPClientViaKATA_SERVER spins up a daemon
@@ -38,18 +39,12 @@ func TestRemoteClient_DaemonOnTCPClientViaKATA_SERVER(t *testing.T) {
 	}
 	bin := buildKataBinary(t)
 
-	// Pre-allocate a free port. We can't use --listen 127.0.0.1:0
-	// because the runtime file is written before the daemon actually
-	// binds — endpoint.Address() returns the literal "127.0.0.1:0".
-	port := freeTCPPort(t)
-	addr := fmt.Sprintf("127.0.0.1:%d", port)
-
 	// Server-side state: its own KATA_HOME, runs the daemon.
 	serverHome := t.TempDir()
 
 	daemonStderr := &safeBuffer{}
 	// t.Cleanup owns this process; t.Context() would kill it before that runs.
-	daemon := exec.CommandContext(context.WithoutCancel(t.Context()), bin, "daemon", "start", "--foreground", "--listen", addr) //nolint:gosec
+	daemon := exec.CommandContext(context.WithoutCancel(t.Context()), bin, "daemon", "start", "--foreground", "--listen", "127.0.0.1:0") //nolint:gosec
 	daemon.Env = append(os.Environ(),
 		"KATA_HOME="+serverHome,
 		"KATA_DB="+filepath.Join(serverHome, "kata.db"),
@@ -66,7 +61,7 @@ func TestRemoteClient_DaemonOnTCPClientViaKATA_SERVER(t *testing.T) {
 	t.Cleanup(func() { stopDaemon(daemon) })
 
 	// Wait for /api/v1/ping to answer on the bound address.
-	waitForPing(t, "http://"+addr, 5*time.Second)
+	addr := waitForDaemonTCPAddress(t, serverHome, daemon.Process.Pid, daemonStderr, 5*time.Second)
 
 	// Client-side state: separate KATA_HOME, separate workspace.
 	clientHome := t.TempDir()
@@ -127,12 +122,10 @@ func TestRemoteInit_PathFreeWireShape(t *testing.T) {
 	}
 	bin := buildKataBinary(t)
 
-	port := freeTCPPort(t)
-	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	serverHome := t.TempDir()
 	daemonStderr := &safeBuffer{}
 	// t.Cleanup owns this process; t.Context() would kill it before that runs.
-	daemon := exec.CommandContext(context.WithoutCancel(t.Context()), bin, "daemon", "start", "--foreground", "--listen", addr) //nolint:gosec
+	daemon := exec.CommandContext(context.WithoutCancel(t.Context()), bin, "daemon", "start", "--foreground", "--listen", "127.0.0.1:0") //nolint:gosec
 	daemon.Env = append(os.Environ(),
 		"KATA_HOME="+serverHome,
 		"KATA_DB="+filepath.Join(serverHome, "kata.db"),
@@ -147,7 +140,7 @@ func TestRemoteInit_PathFreeWireShape(t *testing.T) {
 		}
 	})
 	t.Cleanup(func() { stopDaemon(daemon) })
-	waitForPing(t, "http://"+addr, 5*time.Second)
+	addr := waitForDaemonTCPAddress(t, serverHome, daemon.Process.Pid, daemonStderr, 5*time.Second)
 
 	// Recording reverse-proxy: forwards every request to the daemon
 	// while capturing POST /api/v1/projects bodies for inspection.
@@ -212,12 +205,10 @@ func TestRemoteResolve_PathFreeWireShape(t *testing.T) {
 	}
 	bin := buildKataBinary(t)
 
-	port := freeTCPPort(t)
-	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	serverHome := t.TempDir()
 	daemonStderr := &safeBuffer{}
 	// t.Cleanup owns this process; t.Context() would kill it before that runs.
-	daemon := exec.CommandContext(context.WithoutCancel(t.Context()), bin, "daemon", "start", "--foreground", "--listen", addr) //nolint:gosec
+	daemon := exec.CommandContext(context.WithoutCancel(t.Context()), bin, "daemon", "start", "--foreground", "--listen", "127.0.0.1:0") //nolint:gosec
 	daemon.Env = append(os.Environ(),
 		"KATA_HOME="+serverHome,
 		"KATA_DB="+filepath.Join(serverHome, "kata.db"),
@@ -232,7 +223,7 @@ func TestRemoteResolve_PathFreeWireShape(t *testing.T) {
 		}
 	})
 	t.Cleanup(func() { stopDaemon(daemon) })
-	waitForPing(t, "http://"+addr, 5*time.Second)
+	addr := waitForDaemonTCPAddress(t, serverHome, daemon.Process.Pid, daemonStderr, 5*time.Second)
 
 	target, err := url.Parse("http://" + addr)
 	require.NoError(t, err)
@@ -284,6 +275,36 @@ func TestRemoteResolve_PathFreeWireShape(t *testing.T) {
 		"client must send alias metadata so the daemon can do alias-first repair")
 	assert.NotContains(t, body, "start_path",
 		"remote resolve must not leak the client filesystem path to the daemon (issue #35)")
+}
+
+// waitForDaemonTCPAddress waits until the daemon with this PID publishes the TCP
+// address it bound and answers a ping there, and returns that address. Starting
+// the daemon on port 0 avoids releasing a reserved port before it binds.
+func waitForDaemonTCPAddress(t *testing.T, home string, pid int, stderr *safeBuffer, timeout time.Duration) string {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	ctx, cancel := context.WithDeadline(t.Context(), deadline)
+	defer cancel()
+	tick := time.NewTicker(25 * time.Millisecond)
+	defer tick.Stop()
+	store := kitdaemon.RuntimeStore{Dir: filepath.Join(home, "runtime", config.DBHash(filepath.Join(home, "kata.db")))}
+	for {
+		records, err := store.List()
+		if err == nil {
+			for _, record := range records {
+				endpoint := record.Endpoint()
+				if record.PID == pid && endpoint.Network == kitdaemon.NetworkTCP {
+					waitForPing(t, "http://"+endpoint.Address, time.Until(deadline))
+					return endpoint.Address
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("daemon pid=%d did not publish a TCP address within %s (last list error: %v)\nstderr: %s", pid, timeout, err, stderr.String())
+		case <-tick.C:
+		}
+	}
 }
 
 // freeTCPPort binds 127.0.0.1:0, captures the bound port, and closes.

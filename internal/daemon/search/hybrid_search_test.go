@@ -234,7 +234,7 @@ func fillGeneration(ctx context.Context, t *testing.T, store db.Storage, idx *ve
 	}
 }
 
-func TestHybridSearchAutoDegradesOnVectorFailure(t *testing.T) {
+func TestHybridSearchDegradesOnVectorFailure(t *testing.T) {
 	ctx := t.Context()
 	store := newReconcilerTestStore(t)
 	proj, _ := store.CreateProject(ctx, "spoke-project")
@@ -242,26 +242,23 @@ func TestHybridSearchAutoDegradesOnVectorFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	idx := daemontest.OpenTestVectorIndex(t)
-	activateFixedGeneration(ctx, t, store, idx)
-
-	res, err := Hybrid(ctx, store, idx, daemontest.FailingEmbedClient(t, http.StatusServiceUnavailable), HybridParams{
-		ProjectID: proj.ID, Query: "login", Limit: 10, Requested: "auto",
-	})
-	if err != nil {
-		t.Fatalf("auto must degrade, not error: %v", err)
-	}
-	if res.Mode != ModeLexical || !res.Degraded {
-		t.Fatalf("auto with a failing embedder should degrade to labeled lexical: %#v", res)
-	}
-	if res.DegradedReason == "" {
-		t.Fatal("degraded result must carry a reason")
-	}
-	if len(res.Hits) != 1 {
-		t.Fatalf("degraded lexical must still return the FTS hit, got %d", len(res.Hits))
+	emb := daemontest.FailingEmbedClient(t, http.StatusServiceUnavailable)
+	key := emb.Generation().Fingerprint()
+	require.NoError(t, idx.EnsureBuilding(ctx, key, emb.Generation()))
+	require.NoError(t, idx.CutOver(ctx, key))
+	for _, mode := range []string{"auto", "hybrid"} {
+		res, err := Hybrid(ctx, store, idx, emb, HybridParams{ProjectID: proj.ID, Query: "login", Limit: 10, Requested: mode})
+		require.NoError(t, err, mode)
+		require.Equal(t, ModeLexical, res.Mode, mode)
+		require.True(t, res.Degraded, mode)
+		require.NotEmpty(t, res.DegradedReason, mode)
+		require.NotContains(t, res.DegradedReason, "isn't ready yet", mode)
+		require.NotContains(t, res.DegradedReason, "backfilling", mode)
+		require.Len(t, res.Hits, 1, mode)
 	}
 }
 
-func TestHybridSearchExplicitHybridLegFailureReturns503(t *testing.T) {
+func TestHybridSearchModelUnavailable(t *testing.T) {
 	ctx := t.Context()
 	store := newReconcilerTestStore(t)
 	proj, _ := store.CreateProject(ctx, "spoke-project")
@@ -269,21 +266,24 @@ func TestHybridSearchExplicitHybridLegFailureReturns503(t *testing.T) {
 		t.Fatal(err)
 	}
 	idx := daemontest.OpenTestVectorIndex(t)
-	activateFixedGeneration(ctx, t, store, idx)
-
-	_, err := Hybrid(ctx, store, idx, daemontest.FailingEmbedClient(t, http.StatusServiceUnavailable), HybridParams{
-		ProjectID: proj.ID, Query: "login", Limit: 10, Requested: "hybrid",
-	})
-	if err == nil {
-		t.Fatal("explicit hybrid with a failing vector leg must error, not degrade")
-	}
+	emb, err := embedding.New(embedding.Config{Model: "m", Dims: 2, Endpoint: func(context.Context) (string, error) { return "", errors.New("download failed") }})
+	require.NoError(t, err)
+	params := HybridParams{ProjectID: proj.ID, Query: "login", Limit: 10, Requested: "hybrid"}
+	key := emb.Generation().Fingerprint()
+	require.NoError(t, idx.EnsureBuilding(ctx, key, emb.Generation()))
+	require.NoError(t, idx.CutOver(ctx, key))
+	res, err := Hybrid(ctx, store, idx, emb, params)
+	require.NoError(t, err)
+	require.Equal(t, ModeLexical, res.Mode)
+	require.Len(t, res.Hits, 1)
+	require.True(t, res.Degraded)
+	require.Contains(t, res.DegradedReason, "download failed")
+	params.Requested = "semantic"
+	_, err = Hybrid(ctx, store, idx, emb, params)
 	var me *ModeError
-	if !errors.As(err, &me) {
-		t.Fatalf("want *modeError, got %T: %v", err, err)
-	}
-	if me.Status() != 503 {
-		t.Fatalf("leg failure under an explicit mode should be 503, got %d", me.Status())
-	}
+	require.ErrorAs(t, err, &me)
+	require.Equal(t, 503, me.Status())
+	require.ErrorContains(t, err, "download failed")
 }
 
 func TestVectorLegUnavailable_CredentialFailureWithNilIndexPreservesReason(t *testing.T) {

@@ -1,7 +1,7 @@
 ---
 title: Backup and restore
 description: Back up, restore, and move Kata data safely with JSONL export and import workflows.
-last_edited: 2026-12-24
+last_edited: 2026-12-26
 ---
 
 # Backup and restore
@@ -21,6 +21,11 @@ Use `kata import` to rebuild a database from a backup or add one scoped
 project snapshot to an existing database.
 
 ## Use JSONL exports
+
+Back up Docbank separately before moving or deleting the original data.
+Kata exports references to attached files, but the files stay in Docbank.
+If the exported issues have attachments, `kata export` prints the count
+to stderr unless you use `--quiet`.
 
 Do not copy `~/.kata/kata.db` while the daemon is running. Kata uses SQLite WAL
 mode, so recent writes can live in `kata.db-wal`; a plain file copy can look

@@ -1305,16 +1305,16 @@ named label, and repeating `--no-label` excludes any result that carries any
 named label. These filters apply before the lexical limit, and hybrid and
 semantic searches apply the same rules while hydrating vector hits.
 
-`--hybrid` and `--semantic` require `[search.embeddings]` and return an error
-against a daemon without it instead of silently falling back. If the vector leg
-cannot run, or if bounded status or label filtering exhausts its candidate
-ceiling before filling the requested limit, only the default (auto) search
-returns a labeled `degraded` response. An unavailable leg falls back to lexical
-results, and a bounded filtered search returns its reachable hybrid results.
-`--json` and `--agent` output carry the effective `mode` and the degraded reason
-so the downgrade is never silent. Explicit `--hybrid` and `--semantic` do not
-degrade: they return HTTP 503 when the vector leg cannot run or complete, and
-HTTP 400 when embeddings are not configured at all.
+When the model isn't ready or the index is rebuilding, default and `--hybrid`
+searches return keyword matches with a reason. For shared projects, this
+includes a hub with no model or a rejected provider key. `--json` and `--agent`
+report the effective `mode` and the reason. `--semantic` fails whenever search
+by meaning can't run.
+
+Both explicit modes fail when search by meaning is off, local provider
+credentials fail, the hub is busy, the index can't open, or credentials restrict
+issue access. If filters exhaust the candidate limit, both return HTTP 503
+while default search returns the matches it found with a reason.
 
 Before sending filters that an older daemon could silently ignore, the CLI
 checks `api_schema_version`. Status-filtered search requires API 0.20.0 or
@@ -1661,10 +1661,15 @@ kata close <ref> --done \
 External evidence is an attributable account, not independently verified proof,
 and it stays visible as `external` in `kata audit closes` evidence types.
 
-Closing the last open child of an open parent prints a hint on stderr naming
-the parent. An exact retry with the same `--idempotency-key` prints no hint.
-JSON output includes a `parent_ready` entry in `hints`; `--quiet` hides the
-stderr hint. Kata leaves the parent open. The web UI, TUI, and MCP do not
+When you close the last open child of an open parent, Kata leaves the parent
+open. The CLI suggests reviewing the parent with `kata show <parent>` and lists
+any visible open issues that directly block it. If the lookup fails, the close
+still succeeds and you still get the review hint.
+
+In human and agent modes, the CLI prints the hint to stderr unless you
+pass `--quiet`. In JSON mode, the CLI includes a `parent_ready` entry in
+the response's `hints` array even with `--quiet`. An exact retry with the
+same `--idempotency-key` prints no hint. The web UI, TUI, and MCP do not
 display this hint.
 
 Closing an issue with `--duplicate-of` or `--superseded-by` can leave issues it
@@ -1700,10 +1705,14 @@ A as a duplicate of B. `--dry-run` reports the same error.
 
 Setting `verify.required` to JSON `true` (`kata meta set <ref> verify.required true --json-value`)
 requires at least one `--confirmed` citation on `--done`. Cite the claim
-comment itself, not the `confirm` or `refute` reply. A successful `--agent`
-close lists evidence in the returned close event. Claim citations use the full
-claim UID. File evidence shows only the source alias and relative path, without
-the local root path or file contents.
+comment itself, not the `confirm` or `refute` reply. The confirmation must be
+newer than the claim's last edit. If the claim changed after it was confirmed,
+ask the reviewer to recheck it and post a new confirmation, adding `--force` if
+they already confirmed it; editing the old confirmation does not count.
+
+A successful `--agent` close lists evidence in the returned close event. Claim
+citations use the full claim UID. File evidence shows only the source alias and
+relative path, without the local root path or file contents.
 
 For a runbook that will keep changing, use `--file <source>:<relative-path>`
 (short for `--evidence file:<source>:<relative-path>`, daemon API 0.127.0 or
@@ -1747,6 +1756,9 @@ kata purge <ref> --force --confirm "PURGE <qualified-id>"
 confirmation string is the issue's qualified short ID, for example
 `DELETE kata#abc4`. Agents must not run `delete` or `purge` unless the user
 explicitly asks for that exact operation and ref.
+
+`purge` keeps an audit record with the issue's title and author, and full
+exports include it. To remove a secret from a title, edit the title first.
 
 `delete --reason` records why on the issue's `issue.soft_deleted` event, so
 whoever reads the deleted issue's history before restoring it sees the reason.
@@ -2898,7 +2910,9 @@ or ID to `projects show`, Kata reports that it is archived and names the
 `projects purge` permanently deletes an archived project and frees its name.
 Archive the project first; purging an active project fails with
 `project_not_archived`. You must pass both `--force` and an exact
-`--confirm "PURGE <project>"` string. To record a note in the audit tombstone,
+`--confirm "PURGE <project>"` string. The
+[audit record that stays](../guide/workspaces-projects.md#project-commands) has the project name
+and issue authors but no issue titles. To record a note in the audit tombstone,
 pass `--reason`. To receive the tombstone with row counts, pass `--json`.
 
 You cannot purge a project that has a federation binding. Spokes must run
@@ -3161,11 +3175,12 @@ and use the current startup settings, run `kata daemon stop` followed by
 `kata daemon start`.
 
 `kata daemon local-embeddings` configures semantic search for the current
-`KATA_HOME` and rejects `--daemon`. For a home without embeddings configured,
-the command uses a running Ollama without a download. To switch that home to the
-built-in server, run the command again. Otherwise, it shows the missing download
-size, about 62 MB on a fresh install, and asks before downloading files shared
-by all Kenn apps. If you run the command without a terminal, pass `--yes`.
+`KATA_HOME` and rejects `--daemon`. Kata shows the download size and installs
+the built-in model and server without a prompt. On platforms without a built-in
+server, it looks for a running Ollama. To replace a configured provider without
+a terminal, pass `--yes`. Turning search on starts indexing immediately on a running
+daemon, including one using socket activation. A stopped daemon starts indexing
+when it next runs.
 
 To follow the shared embedding server recorded for Kata, pass `--server`,
 `--model`, and `--dimension` matching that choice. Search must already be enabled
@@ -3180,8 +3195,8 @@ The command rebuilds a stock Nomic index on Granite and keeps config comments
 and formatting outside the rewritten settings. It keeps widths below 768 only with
 `request_dimensions = true`. Other recipes show a rebuild warning. If this
 daemon shares embeddings, replicas need the same recipe before they can reuse
-its vectors. Running daemons must support restart before the command writes the
-config. The command waits for every restart; if a restart fails, rerun the
+its vectors. When switching providers, running daemons must support restart
+before the command writes the config. The command waits for every restart; if a restart fails, rerun the
 command to retry. A refused restart restores the configuration file. Older Kata
 releases reject the `local` config key.
 

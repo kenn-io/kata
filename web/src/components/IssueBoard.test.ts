@@ -495,9 +495,12 @@ describe('IssueBoard moves', () => {
     const dialog = screen.getByRole('dialog', { name: 'Ask user-b' })
     const send = within(dialog).getByRole('button', { name: 'Send request' })
     expect(send.hasAttribute('disabled')).toBe(true)
-    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Message' }), {
+    const message = within(dialog).getByRole('textbox', { name: 'Message' })
+    await fireEvent.input(message, {
       target: { value: '  Which parser API should ship?  ' },
     })
+    await fireEvent.keyDown(message, { key: 'Enter', keyCode: 229 })
+    expect(onAskIssue).not.toHaveBeenCalled()
     await fireEvent.click(send)
 
     expect(onAskIssue).toHaveBeenCalledWith(doing, 'user-b', 'Which parser API should ship?')
@@ -1339,6 +1342,8 @@ describe('IssueBoard add card', () => {
     const input = within(column('Open')).getByRole('textbox', { name: 'New card in Open' })
     expect(document.activeElement).toBe(input)
     await fireEvent.input(input, { target: { value: '  Write release notes  ' } })
+    await fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
+    expect(onAddCard).not.toHaveBeenCalled()
     await fireEvent.keyDown(input, { key: 'Enter' })
 
     expect(onAddCard).toHaveBeenCalledWith('Write release notes')

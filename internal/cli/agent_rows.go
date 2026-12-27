@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 )
 
@@ -36,9 +37,9 @@ func AgentRowIntField(name string, value *int64) AgentField {
 	return AgentField{Name: name, Value: &s}
 }
 
-// AgentRowFloatField returns a field with two decimals.
-func AgentRowFloatField(name string, value float64) AgentField {
-	s := fmt.Sprintf("%.2f", value)
+// AgentRowFloatField returns a field with the given number of decimals.
+func AgentRowFloatField(name string, value float64, decimals int) AgentField {
+	s := strconv.FormatFloat(value, 'f', decimals, 64)
 	return AgentField{Name: name, Value: &s}
 }
 

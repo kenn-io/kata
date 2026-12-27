@@ -7,7 +7,9 @@ import (
 	"time"
 )
 
-const reconcilerLeasePollInterval = 100 * time.Millisecond
+// A standby takes over within this long after the leader's session ends. Every
+// standby polls for as long as the leader runs.
+const reconcilerLeasePollInterval = time.Second
 
 // AcquireReconcilerLease elects one semantic-search reconciler for a
 // PostgreSQL database/schema pair. SQLite indexes are process-local and need

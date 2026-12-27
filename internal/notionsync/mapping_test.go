@@ -136,7 +136,7 @@ func TestMappingMarkdownUTF8ByteLimit(t *testing.T) {
 	p.Markdown = strings.Repeat("é", (1<<20)/2)
 	batch, err := BuildImportBatch("notion:"+sourceID, c, []PageContent{p})
 	require.NoError(t, err)
-	require.True(t, strings.HasPrefix(batch.Items[0].Body, p.Markdown+"\n---\n"))
+	require.True(t, strings.HasPrefix(batch.Items[0].Body, p.Markdown+"\n\n---\n"))
 	p.Markdown += "a"
 	_, err = BuildImportBatch("notion:"+sourceID, c, []PageContent{p})
 	require.ErrorContains(t, err, "markdown")
@@ -214,6 +214,36 @@ func TestMappingTitlePrefixWhitespace(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, tc.want, batch.Items[0].Title)
 			require.Equal(t, tc.labels, batch.Items[0].Labels)
+		})
+	}
+}
+
+// Contract: Notion's blocks stay separate for Markdown readers, and text that
+// is copied literally does not change.
+func TestMappingSeparatesBlocks(t *testing.T) {
+	for name, tc := range map[string]struct{ markdown, body string }{
+		"quote, list, and divider": {
+			"> Customer: we will cancel\nDo not tell them the date yet\n- First\n\t- Nested\n\tText in the item\n- Second\n1. Third\nAfter the list\n---\nLast",
+			"> Customer: we will cancel\n\nDo not tell them the date yet\n\n- First\n\t- Nested\n\tText in the item\n- Second\n1. Third\n\nAfter the list\n\n---\n\nLast",
+		},
+		"indented children": {
+			"<callout icon=\"!\">\n\tOne\n\tTwo\n</callout>\nAfter",
+			"<callout icon=\"!\">\n\tOne\n\tTwo\n\n</callout>\n\nAfter",
+		},
+		"code": {
+			"Before\n````go\na := 1\n```\nb := 2\n````\nAfter",
+			"Before\n\n````go\na := 1\n```\nb := 2\n````\n\nAfter",
+		},
+		"equation":          {"$$\na\nb\n$$\nAfter", "$$\na\nb\n$$\n\nAfter"},
+		"table":             {"<table header-row=\"true\">\n<tr>\n<td>A</td>\n</tr>\n</table>\nAfter", "<table header-row=\"true\">\n<tr>\n<td>A</td>\n</tr>\n</table>\n\nAfter"},
+		"table of contents": {"<table_of_contents/>\nOne\nTwo", "<table_of_contents/>\n\nOne\n\nTwo"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := pageFixture()
+			p.Markdown = tc.markdown
+			batch, err := BuildImportBatch("notion:"+sourceID, configFixture(t), []PageContent{p})
+			require.NoError(t, err)
+			require.Equal(t, tc.body+"\n\n---\nImported from Notion: "+p.Page.URL, batch.Items[0].Body)
 		})
 	}
 }

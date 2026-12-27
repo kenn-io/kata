@@ -41,6 +41,7 @@ func MarkEmbeddingUnavailable(res *HybridResult, reason, mode string) {
 
 // HybridParams selects the issues and the search mode of one query.
 type HybridParams struct {
+	Downloading     bool
 	Status          string
 	ProjectID       int64
 	Query           string
@@ -106,14 +107,13 @@ func SetCandidateLimitsForTest(t interface{ Cleanup(func()) }, fetchCap, knnDeep
 }
 
 // Hybrid runs the lexical and (when applicable) vector legs and merges
-// them. The lexical leg never waits on the embedder. A vector-leg failure in
-// an auto/hybrid request degrades to lexical with a reason; an explicit
-// hybrid/semantic request that cannot run returns a *ModeError for the handler
-// to map to 400 (unconfigured) or 503 (leg failure).
+// them. Auto and hybrid can return keyword matches with a failure reason.
+// Semantic requires the vector leg. Hybrid also reports local credential
+// failures and hub throttling as errors.
 func Hybrid(ctx context.Context, store db.Storage, idx *vector.Index, emb *embedding.Client, p HybridParams) (HybridResult, error) {
 	// Credential failures must be explained even before an index is ready.
 	// Otherwise retain the existing absent-index lexical-only contract.
-	configured := p.Hub != nil || emb != nil && (idx != nil || emb.CredentialHealth().Credential != "ok")
+	configured := p.Downloading || p.Hub != nil || emb != nil && (idx != nil || emb.CredentialHealth().Credential != "ok")
 	mode, err := resolveMode(p.Requested, configured)
 	if err != nil {
 		return HybridResult{}, &ModeError{status: 400, msg: err.Error()}
@@ -126,8 +126,7 @@ func Hybrid(ctx context.Context, store db.Storage, idx *vector.Index, emb *embed
 		mode = ModeLexical
 		scopedLexicalFallback = true
 	}
-	// strict = the caller explicitly asked for a leg that must run; a failure
-	// is 503, not a silent degrade. auto-resolved hybrid is not strict.
+	// Explicit modes enforce the candidate ceiling and forward hub throttling.
 	strict := p.Requested == "hybrid" || p.Requested == "semantic"
 
 	probeLimit := p.retrievalLimit()
@@ -157,7 +156,9 @@ func Hybrid(ctx context.Context, store db.Storage, idx *vector.Index, emb *embed
 	var vector []db.SearchCandidate
 	var vecBounded bool
 	var vecErr error
-	if mode == ModeHybrid || mode == ModeSemantic {
+	if p.Downloading && p.Hub == nil && mode != ModeLexical {
+		vecErr = errors.New("downloading the local search model")
+	} else if mode == ModeHybrid || mode == ModeSemantic {
 		vector, vecBounded, vecErr = runVectorLeg(ctx, store, idx, emb, p, fetch)
 	}
 
@@ -165,15 +166,14 @@ func Hybrid(ctx context.Context, store db.Storage, idx *vector.Index, emb *embed
 		return HybridResult{}, &ModeError{status: 500, msg: e.Error()}
 	}
 
-	// Handle vector-leg failure. Explicit hybrid/semantic → 503; auto → degrade
-	// to lexical, labeled (keeps "silent-but-labeled" honest).
 	if vecErr != nil {
-		if strict {
-			if busy := httpd.ForwardedHubBusy(vecErr); busy != nil {
-				return HybridResult{}, busy
-			}
+		if busy := httpd.ForwardedHubBusy(vecErr); strict && busy != nil {
+			return HybridResult{}, busy
+		}
+		_, credential := errors.AsType[*embedding.CredentialError](vecErr)
+		if p.Requested == "semantic" || p.Requested == "hybrid" && credential {
 			status := 503
-			if _, ok := errors.AsType[*embedding.CredentialError](vecErr); ok {
+			if credential {
 				status = 400
 			}
 			code := ""
