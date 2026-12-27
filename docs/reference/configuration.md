@@ -1498,10 +1498,11 @@ selected daemon's source.
 This section is the field reference. See the
 [Semantic search guide](../guide/semantic-search.md) for setup and behavior.
 
-Semantic search is opt-in. Run `kata daemon local-embeddings` to use a running
-Ollama in a home without embeddings configured, or to download the shared
-built-in server with your consent. Running it again switches a configured
-provider to the built-in server:
+Semantic search is opt-in. Choose **Turn on** in Settings or run
+`kata daemon local-embeddings`. Kata downloads the built-in server and model,
+saves the setting, and starts indexing on a running daemon. On platforms without a built-in
+server, Kata looks for a running Ollama. The command asks before replacing a
+configured provider. To configure the built-in server directly, set:
 
 ```toml
 [search.embeddings]
@@ -1509,8 +1510,11 @@ local = true
 ```
 
 `local` defaults to Granite with 384 dimensions. Saved stock Nomic settings
-move to Granite without changing the file. Customized Nomic settings remain on
-Nomic; widths below 768 require `request_dimensions = true`. A shared-project
+move to Granite without changing the file. On platforms with a built-in server,
+this includes stock Nomic at `http://127.0.0.1:11434/v1` or
+`http://localhost:11434/v1` without credentials. Set
+`KATA_SEARCH_EMBEDDINGS_BASE_URL` to keep using Ollama at that address.
+Customized Nomic settings remain on Nomic; widths below 768 require `request_dimensions = true`. A shared-project
 receiver stays on stock Nomic until its root changes the pin, then switches on
 its next daemon start. A non-root pinned producer also stays on Nomic until its
 root changes the pin. A daemon that roots any project moves to Granite; other
@@ -1518,8 +1522,7 @@ projects it receives from a root still on Nomic use keyword search until that
 root moves. A `base_url` from any source, including `KATA_SEARCH_EMBEDDINGS_BASE_URL`, takes
 precedence over `local = true`. Kata ignores API key settings only while the
 built-in server is selected. The setup command refuses to run while that
-environment variable is set and restores the config if a daemon refuses its
-restart. On SQLite, a recorded shared choice enables the built-in server when
+environment variable is set and restores the config if a provider switch fails. On SQLite, a recorded shared choice enables the built-in server when
 no provider is configured, while PostgreSQL requires explicit setup. The daemon
 reuses installed files. On SQLite, a saved stock built-in configuration or a
 recorded shared choice allows it to download missing built-in files; otherwise,
@@ -1542,7 +1545,8 @@ model:
 [search.embeddings]
 # api = "openai"              # openai (default) or vertex
 base_url = "http://localhost:11434/v1"  # any OpenAI-compatible /embeddings
-model    = "nomic-embed-text"
+model    = "mxbai-embed-large"
+dims     = 1024
 # api_key = "..."               # only for providers that require a key
 # api_key_file = "~/.config/kata/embedding.key"
 # api_key_env  = "VOYAGE_API_KEY"
@@ -1553,7 +1557,6 @@ model    = "nomic-embed-text"
 # query_suffix = ""
 # comments = false              # true sends comment bodies to the provider
 # request_dimensions = false    # send dims only if the provider supports it
-# dims                          # expected vector dimensionality (default 768)
 # batch_size                    # inputs per request (default 64; built-in server 8)
 # model_context_tokens          # model's maximum tokens for one input
 # max_batch_tokens              # provider's aggregate input-token cap per request
@@ -1803,10 +1806,10 @@ The rebuilt index starts serving immediately, so search returns partial
 semantic results while the backfill drains; the `embeddings` backlog in
 `/health` reports the remaining coverage. An ordinary reconciler backlog with
 an active index does not degrade search, though fresh or edited issues lack
-semantic recall until they are embedded. Search degrades (labeled in `auto`
-mode, 503 for explicit `--hybrid`/`--semantic`) when the vector leg is
-unavailable or when bounded label filtering exhausts its candidate ceiling
-before filling the requested result limit. Unavailability includes the period
+semantic recall until they are embedded. When the model isn't ready, automatic and hybrid
+searches return keyword matches with a reason and semantic search returns 503.
+Both explicit modes still return 503 if filters exhaust the candidate limit
+before filling the requested page. Unavailability includes the period
 before any index is activated (fresh vector storage before the first reconcile
 cycle) and embedding configuration changes while the replacement index is still
 backfilling.
@@ -1815,8 +1818,8 @@ Changing `model`, `dims`, `fingerprint_salt`, any literal affix, or
 `request_dimensions` builds a new index generation in the background and cuts
 over automatically once it finishes filling. During that backfill, the vector
 leg is unavailable (queries embedded under the new configuration cannot be
-scored against the old generation's vectors), so `auto` searches degrade to
-labeled lexical results and explicit `--hybrid`/`--semantic` requests return
+scored against the old generation's vectors), so automatic and hybrid searches
+return keyword matches with a reason and `--semantic` returns
 503 until the cutover.
 
 <a id="telemetry"></a><a id="reporting-rules"></a>

@@ -37,6 +37,20 @@ func TestSearchEndpoint_ReturnsHitsWithScores(t *testing.T) {
 		"unrelated issue should not appear in results")
 }
 
+func TestSearchEndpoint_DownloadingModel(t *testing.T) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
+		cfg.CurrentSearch = func() httpd.SearchState { return httpd.SearchState{Downloading: true} }
+	})
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	daemontest.CreateIssueViaHTTP(t, env, pid, "fix login crash")
+
+	resp, body := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q=login&mode=hybrid")
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	require.Contains(t, string(body), "fix login crash")
+	require.Contains(t, string(body), "downloading the local search model")
+	require.Equal(t, "true", resp.Header.Get("X-Kata-Embeddings-Configured"))
+}
+
 func TestSearchEndpoint_EmbeddingConfigurationHeaderAndReadonlyLexicalSearch(t *testing.T) {
 	var embeddingCalls atomic.Int32
 	embedderSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
