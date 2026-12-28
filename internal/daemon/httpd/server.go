@@ -469,7 +469,7 @@ func New(cfg Config, register RegisterRoutes) *Server {
 	s.stopFederationPollBridge = startFederationPollBridge(cfg)
 	registerPprofHandlers(mux)
 	if cfg.MCPHandler != nil {
-		mcpicon.RegisterRoutes(mux)
+		mcpicon.Register(mux, cfg.WebHandler == nil)
 		mux.Handle(mcpPath, cfg.MCPHandler)
 	}
 	if cfg.WebHandler != nil {

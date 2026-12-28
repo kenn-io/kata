@@ -8,6 +8,7 @@ import postcss from 'postcss'
 import parseCSSValue from 'postcss-value-parser'
 
 const manifestName = '.vite/manifest.json'
+const rootIcons = new Set(['favicon.ico', 'icon.svg', 'apple-touch-icon.png'])
 const hashedAssetName = /-[A-Za-z0-9_-]{8,}\.[A-Za-z0-9]+$/
 const credentialName =
   /(^|[-_.])(credential|credentials|secret|secrets|token|tokens|password|passwd|id_rsa|id_ed25519)([-_.]|$)/i
@@ -106,6 +107,7 @@ function validateDistributionName(name: string): void {
   if (
     name !== 'index.html' &&
     name !== manifestName &&
+    !rootIcons.has(name) &&
     !hashedAssetName.test(posix.basename(name))
   ) {
     throw new Error(`immutable release asset must have a hashed filename: ${name}`)
@@ -174,7 +176,12 @@ function htmlReferences(source: string): string[] {
         references.push(requireLocal(attributes.src, 'script'))
       if (element.tagName === 'link' && attributes.href) {
         const relationships = new Set((attributes.rel ?? '').toLowerCase().split(/\s+/))
-        if (relationships.has('stylesheet') || relationships.has('modulepreload')) {
+        if (
+          relationships.has('stylesheet') ||
+          relationships.has('modulepreload') ||
+          relationships.has('icon') ||
+          relationships.has('apple-touch-icon')
+        ) {
           references.push(requireLocal(attributes.href, 'style or module'))
         }
       }

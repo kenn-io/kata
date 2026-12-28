@@ -25,4 +25,5 @@ func TestMCPServeHTTPPublicIcon(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = session.Close() }()
 	clitest.AssertMCPHTTPPublicIcon(t, http.DefaultClient, endpoint, "", session.InitializeResult().ServerInfo)
+	clitest.AssertMCPHTTPFavicon(t, http.DefaultClient, endpoint)
 }

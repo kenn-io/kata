@@ -12,10 +12,12 @@ import (
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/assets/icons"
 )
 
 // AssertMCPHTTPPublicIcon checks that the server describes its website and
-// icon, and serves the icon.
+// icon, and serves the PNG icon.
 func AssertMCPHTTPPublicIcon(t *testing.T, client *http.Client, endpoint, host string, info *sdkmcp.Implementation) {
 	t.Helper()
 	require.Equal(t, "https://katatracker.com", info.WebsiteURL)
@@ -31,7 +33,7 @@ func AssertMCPHTTPPublicIcon(t *testing.T, client *http.Client, endpoint, host s
 	require.NoError(t, err)
 	require.Equal(t, 256, img.Bounds().Dx())
 	require.Equal(t, 256, img.Bounds().Dy())
-	for _, path := range []string{"/icon.png", "/favicon.ico"} {
+	for _, path := range []string{"/icon.png"} {
 		for _, method := range []string{http.MethodGet, http.MethodHead} {
 			t.Run(method+path, func(t *testing.T) {
 				request, err := http.NewRequestWithContext(t.Context(), method, strings.TrimSuffix(endpoint, "/mcp")+path, nil)
@@ -71,6 +73,29 @@ func AssertMCPHTTPPublicIcon(t *testing.T, client *http.Client, endpoint, host s
 	require.NoError(t, err)
 	require.NoError(t, response.Body.Close())
 	require.Contains(t, []int{http.StatusBadRequest, http.StatusForbidden}, response.StatusCode, "public icons must retain listener Host validation")
+}
+
+// AssertMCPHTTPFavicon checks the standalone listener serves the shared ICO
+// favicon. A daemon with a web handler serves the favicon from its built web
+// assets, which these tests do not embed.
+func AssertMCPHTTPFavicon(t *testing.T, client *http.Client, endpoint string) {
+	t.Helper()
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		request, err := http.NewRequestWithContext(t.Context(), method, strings.TrimSuffix(endpoint, "/mcp")+"/favicon.ico", nil)
+		require.NoError(t, err)
+		response, err := client.Do(request)
+		require.NoError(t, err)
+		body, err := io.ReadAll(response.Body)
+		require.NoError(t, err)
+		require.NoError(t, response.Body.Close())
+		require.Equal(t, http.StatusOK, response.StatusCode)
+		require.Equal(t, "image/x-icon", response.Header.Get("Content-Type"))
+		if method == http.MethodHead {
+			require.Empty(t, body)
+		} else {
+			require.Equal(t, icons.Favicon, body)
+		}
+	}
 }
 
 // NewMCPHTTPTestClient returns an MCP client with a fixed test name.
