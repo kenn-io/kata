@@ -13,6 +13,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   of `kata.exe` has a space or an apostrophe, as in `C:\Users\Ann Smith`. Run
   `kata agent-hook install` for the agent again to repair existing hooks.
 - Use Codex's Kata tools after moving your data folder. Run `kata agent setup codex --mcp` with `KATA_HOME` set to the new folder.
+- Use the database, server, and sign-in variables from Codex's environment, such as `KATA_DSN`, `KATA_SERVER`, and `KATA_AUTH_TOKEN`, in its Kata tools. Kata saves their names, never their values. Run `kata agent setup codex --mcp` again to update an existing setup. If you open Codex from a desktop icon, use Kata's config file instead. See [Agent setup](reference/cli.md#agent-setup).
 - See recently updated tasks sooner when you open **Inbox** or **All open**
   in list layout with the default sort and no filters. The web app shows the newest tasks while the rest load.
 - Move an issue with many descendants, merge or purge a large project, or import

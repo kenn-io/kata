@@ -370,6 +370,22 @@ If you move the folder, rerun `kata agent setup codex --mcp` with `KATA_HOME` se
 Rerunning setup with `KATA_HOME` unset keeps the saved path.
 To return to the default folder, run `KATA_HOME="$HOME/.kata" kata agent setup codex --mcp`.
 
+Codex also passes these variables from its own environment to Kata: `KATA_DSN`, `KATA_DB`, `KATA_SERVER`, `KATA_AUTH_TOKEN`, `KATA_AUTH_TOKEN_FILE`, `KATA_ALLOW_INSECURE`, and `KATA_TRUST_PRIVATE_NETWORK`.
+Setup saves only their names, never their values.
+If you set up Codex with an earlier version, run `kata agent setup codex --mcp` again to add them.
+
+Codex opened from a desktop icon doesn't see variables set in your shell. Put the settings in `<KATA_HOME>/config.toml` instead:
+
+| Variable | Config file setting |
+| --- | --- |
+| `KATA_DSN`, `KATA_DB` | `[storage].dsn` |
+| `KATA_SERVER` | `url` in a `[[daemon]]` entry, with `active_daemon` set to its `name` |
+| `KATA_AUTH_TOKEN`, `KATA_AUTH_TOKEN_FILE` | `token` or `token_file` in that `[[daemon]]` entry, or in `[auth]` for a local daemon |
+| `KATA_ALLOW_INSECURE` | `allow_insecure` in that `[[daemon]]` entry |
+| `KATA_TRUST_PRIVATE_NETWORK` | `[auth].trust_private_network` |
+
+See [Daemon config](configuration.md#daemon-config) for an example.
+
 The user-level server uses the session's Kata workspace and fails to
 start outside a workspace. For another scope, configure a separate custom MCP
 client manually with `--all`, `--project`, or `--workspace`. MCP checks inherit
