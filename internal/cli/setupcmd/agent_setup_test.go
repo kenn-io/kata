@@ -293,7 +293,10 @@ func TestAgentSetupMCPCodex(t *testing.T) {
 	t.Chdir(home)
 	require.NoError(t, os.Symlink(".", "alias"))
 	t.Setenv("KATA_HOME", filepath.Join("alias", "moved"))
-	t.Setenv("KATA_AUTH_TOKEN", "test-token")
+	names := []string{"KATA_DSN", "KATA_DB", "KATA_SERVER", "KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE", "KATA_ALLOW_INSECURE", "KATA_TRUST_PRIVATE_NETWORK"}
+	for _, name := range names {
+		t.Setenv(name, "private-"+name)
+	}
 	installCodexAgentFixture(t, "normal")
 	t.Setenv("TEST_HOOK_TRUST", "trusted")
 	for _, args := range [][]string{{"--mcp", "codex"}, {"--check", "--mcp", "codex"}} {
@@ -308,10 +311,15 @@ func TestAgentSetupMCPCodex(t *testing.T) {
 			Command string
 			Args    []string
 			Env     map[string]string
+			EnvVars []string `toml:"env_vars"`
 		} `toml:"mcp_servers"`
 	}
-	_, err := toml.DecodeFile(filepath.Join(home, "codex", "config.toml"), &cfg)
+	data, err := os.ReadFile(filepath.Join(home, "codex", "config.toml")) //nolint:gosec // Isolated test home.
 	require.NoError(t, err)
+	require.NotContains(t, string(data), "private-")
+	_, err = toml.Decode(string(data), &cfg)
+	require.NoError(t, err)
+	require.ElementsMatch(t, names, cfg.Servers["kata"].EnvVars)
 	opts, err := agentSetupOptionsInWorkspace("codex", "")
 	require.NoError(t, err)
 	require.Equal(t, opts.Executable, cfg.Servers["kata"].Command)

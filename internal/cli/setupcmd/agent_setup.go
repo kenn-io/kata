@@ -219,12 +219,15 @@ func agentSetupItemsWithWarnings(name, workspace string, mcp bool, warn func(str
 	items := []agentsetup.Item{item}
 	if mcp {
 		server := agentmcp.Server{Command: opts.Executable, Args: []string{"mcp", "serve"}}
-		if home := os.Getenv("KATA_HOME"); name == "codex" && home != "" {
-			abs, err := pathresolve.EvalSymlinksAllowMissing(filepath.Clean(home))
-			if err != nil {
-				return nil, fmt.Errorf("resolve KATA_HOME: %w", err)
+		if name == "codex" {
+			server.EnvVars = []string{"KATA_DSN", "KATA_DB", "KATA_SERVER", "KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE", "KATA_ALLOW_INSECURE", "KATA_TRUST_PRIVATE_NETWORK"}
+			if home := os.Getenv("KATA_HOME"); home != "" {
+				abs, err := pathresolve.EvalSymlinksAllowMissing(filepath.Clean(home))
+				if err != nil {
+					return nil, fmt.Errorf("resolve KATA_HOME: %w", err)
+				}
+				server.Env = map[string]string{"KATA_HOME": abs}
 			}
-			server.Env = map[string]string{"KATA_HOME": abs}
 		}
 		mcpItem := agentsetup.MCP(name, "kata", server)
 		install := mcpItem.Install
