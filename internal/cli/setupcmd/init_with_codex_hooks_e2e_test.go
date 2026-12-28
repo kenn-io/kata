@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/agentguide"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/testenv"
@@ -52,7 +53,7 @@ func TestE2E_InitWithCodexHooks_ComposesWithAgentsAndHooks(t *testing.T) {
 	// All three artifacts exist.
 	content, err := os.ReadFile(filepath.Join(dir, "AGENTS.md")) //nolint:gosec // test fixture under TempDir
 	require.NoError(t, err)
-	assert.Contains(t, string(content), agentsBlockBegin)
+	assert.Contains(t, string(content), agentguide.BlockBegin)
 
 	assert.Equal(t, map[string]any{
 		"hooks": map[string]any{

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -86,7 +87,7 @@ func registerImportsHandlers(humaAPI huma.API, cfg httpd.Config) {
 		case errors.Is(err, db.ErrParentCycle):
 			// Same code as POST /links for a cycle; the batch wrote nothing.
 			return nil, api.NewError(400, "validation",
-				"an imported parent link would create a parent cycle",
+				"an imported parent link would create a "+err.Error(),
 				"a parent link in this import points at one of its issue's descendants", nil)
 		case errors.Is(err, db.ErrParentAlreadySet):
 			// Same code as POST /links without replace; imports cannot replace.
@@ -158,9 +159,7 @@ func requireFederatedImportClaims(
 	for _, item := range items {
 		state := states[item.ExternalID]
 		if state.needsClaim {
-			// A hub reports no lease status for a deleted issue, so rely on the cached claim.
-			refresh := state.issue.DeletedAt == nil
-			if err := claimapi.RequireFederatedIssueClaimWithRefresh(ctx, cfg, state.issue, actor, refresh); err != nil {
+			if err := requireImportClaim(ctx, cfg, state.issue, actor); err != nil {
 				return err
 			}
 		}
@@ -176,6 +175,17 @@ func requireFederatedImportClaims(
 		}
 	}
 	return nil
+}
+
+// requireImportClaim refuses an import that would edit an issue which someone
+// else has leased. Hubs up to 0.28.0 do not find a deleted issue, so for those
+// the cached lease decides.
+func requireImportClaim(ctx context.Context, cfg httpd.Config, issue db.Issue, actor string) error {
+	err := claimapi.RequireFederatedIssueClaimWithRefresh(ctx, cfg, issue, actor, true)
+	if apiErr, ok := errors.AsType[*api.APIError](err); ok && apiErr.Status == http.StatusNotFound && issue.DeletedAt != nil {
+		return claimapi.RequireFederatedIssueClaimWithRefresh(ctx, cfg, issue, actor, false)
+	}
+	return err
 }
 
 type importClaimItemState struct {
@@ -237,12 +247,13 @@ func importItemLinkClaimPeers(
 	for _, link := range item.Links {
 		desired[db.ImportLinkExternalID(item.ExternalID, link)] = true
 	}
+	peerItem := func(target string) (db.ImportItem, bool) {
+		peer := states[target]
+		return peer.item, peer.sourceCurrent || peer.sourceNewer
+	}
 	var out []db.Issue
 	for _, mapping := range mappings {
-		if desired[mapping.ExternalID] || !db.ImportLinkCanPrune(source, state.sourceNewer, item.ExternalID, mapping.ExternalID, func(target string) (db.ImportItem, bool) {
-			peer := states[target]
-			return peer.item, peer.sourceCurrent
-		}) {
+		if desired[mapping.ExternalID] || !db.ImportLinkCanPrune(source, state.sourceNewer, item.ExternalID, mapping.ExternalID, peerItem) {
 			continue
 		}
 		link, err := store.LinkByID(ctx, *mapping.LinkID)
@@ -255,6 +266,9 @@ func importItemLinkClaimPeers(
 		peerID := link.ToIssueID
 		if peerID == state.issue.ID {
 			peerID = link.FromIssueID
+		}
+		if heir, _, kept := db.ImportRelatedLinkHeir(item.ExternalID, mapping.ExternalID, peerItem); kept && states[heir].issue.ID == peerID {
+			continue // The import keeps the link, because the other issue still lists it.
 		}
 		peer, err := store.IssueByID(ctx, peerID)
 		if err != nil {

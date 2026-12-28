@@ -12,7 +12,7 @@ import (
 
 func checkIssueStatusArchiveFence(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
-	f, err := createIssueFixture(ctx, store, "example-project", "Mapped task", "worker", nil)
+	f, err := CreateIssueFixture(ctx, store, "example-project", "Mapped task", "worker", nil)
 	require.NoError(t, err)
 	params := db.UpsertIssueSyncBindingParams{ProjectID: f.Project.ID, Provider: "notion", SourceKey: "notion:example-source", RemoteID: "example-source", DisplayName: "Example tasks", Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 60}
 	b, err := store.UpsertIssueSyncBinding(ctx, params)

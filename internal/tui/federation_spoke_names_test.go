@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // The hub operator must be able to rename and clear an enrolled instance
@@ -26,7 +27,7 @@ func TestFederationHubSpokeNames(t *testing.T) {
 				require.NoError(t, err)
 			}
 			m := setupFederationView()
-			m.api = NewClient(env.URL, env.HTTP)
+			m.api = tuiclient.NewClient(env.URL, env.HTTP)
 			m, cmd := updateModel(m, keyRune('s'))
 			require.NotNil(t, cmd, "s opens the hub's enrolled spokes")
 			m, _ = updateModel(m, cmd())
@@ -87,7 +88,7 @@ func TestFederationEnrollmentPreviewSpokeName(t *testing.T) {
 			var body map[string]any
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 			enrollmentName, _ = body["spoke_name"].(string)
-			respondJSON(t, w, FederationEnrollment{Token: enrollmentSecret(), Actor: "member"})
+			respondJSON(t, w, tuiclient.FederationEnrollment{Token: enrollmentSecret(), Actor: "member"})
 		},
 		"/api/v1/projects/42/federation/enable": func(w http.ResponseWriter, _ *http.Request) {
 			respondJSON(t, w, federationMetadataBody("spoke-project"))

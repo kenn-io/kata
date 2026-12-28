@@ -109,6 +109,10 @@ type CloseIssueParams struct {
 	// VerificationFenceEventID, when set, rejects closure if project comment or
 	// lifecycle events landed after close verification read the comment graph.
 	VerificationFenceEventID *int64
+	// EvidenceChain holds the issues that the evidence leads to, as the caller read
+	// them when it ruled out a loop. The close fails with ErrEvidenceTargetChanged
+	// if one of them changed.
+	EvidenceChain []IssueRevision
 	// DisallowRecurrenceEffects rejects a done-close whose transaction would
 	// advance a recurrence or materialize another issue.
 	DisallowRecurrenceEffects bool
@@ -331,6 +335,10 @@ type ReadyIssuesFilter struct {
 // status and label filters run inside the backend's SQL, before LIMIT, so a narrow
 // filter still fills the requested number of rows.
 type SearchFTSParams struct {
+	// SearchFTS with ProjectID zero searches active projects. Nil allows all,
+	// empty allows none. Omit nil to preserve single-project cursor hashes.
+	AllowedProjectIDs []int64 `json:",omitzero"`
+
 	CurrentProjectClosesOnly bool `json:",omitempty"`
 	StableOrder              bool // creation ascending, before candidate LIMIT
 	After                    *pagination.Position

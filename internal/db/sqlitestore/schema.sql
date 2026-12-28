@@ -570,53 +570,54 @@ INSERT INTO meta(key, value) VALUES ('created_by_version', '0.1.0');
 -- Index each issue, comment, and close message independently so writes only touch their document.
 CREATE VIRTUAL TABLE issues_fts USING fts5(
   title, body,
-  content='', tokenize='unicode61 remove_diacritics 2'
+  content='', tokenize='unicode61 remove_diacritics 0'
 );
 CREATE VIRTUAL TABLE comments_fts USING fts5(
   body,
-  content='', tokenize='unicode61 remove_diacritics 2'
+  content='', tokenize='unicode61 remove_diacritics 0'
 );
 
 CREATE VIRTUAL TABLE close_messages_fts USING fts5(
   message,
-  content='', tokenize='unicode61 remove_diacritics 2'
+  content='', tokenize='unicode61 remove_diacritics 0'
 );
 
--- Contentless FTS5 deletes require the previously indexed values.
+-- Contentless FTS5 deletes require the previously indexed values, so a change
+-- to what kata_fold returns needs a schema step that rebuilds these tables.
 -- Soft-deleted issues remain indexed for include-deleted searches.
 CREATE TRIGGER issues_ai_fts AFTER INSERT ON issues BEGIN
-  INSERT INTO issues_fts(rowid, title, body) VALUES (NEW.id, NEW.title, NEW.body);
+  INSERT INTO issues_fts(rowid, title, body) VALUES (NEW.id, kata_fold(NEW.title), kata_fold(NEW.body));
 END;
 CREATE TRIGGER issues_au_fts AFTER UPDATE OF title, body ON issues BEGIN
-  INSERT INTO issues_fts(issues_fts, rowid, title, body) VALUES ('delete', OLD.id, OLD.title, OLD.body);
-  INSERT INTO issues_fts(rowid, title, body) VALUES (NEW.id, NEW.title, NEW.body);
+  INSERT INTO issues_fts(issues_fts, rowid, title, body) VALUES ('delete', OLD.id, kata_fold(OLD.title), kata_fold(OLD.body));
+  INSERT INTO issues_fts(rowid, title, body) VALUES (NEW.id, kata_fold(NEW.title), kata_fold(NEW.body));
 END;
 CREATE TRIGGER issues_ad_fts AFTER DELETE ON issues BEGIN
-  INSERT INTO issues_fts(issues_fts, rowid, title, body) VALUES ('delete', OLD.id, OLD.title, OLD.body);
+  INSERT INTO issues_fts(issues_fts, rowid, title, body) VALUES ('delete', OLD.id, kata_fold(OLD.title), kata_fold(OLD.body));
 END;
 CREATE TRIGGER comments_ai_fts AFTER INSERT ON comments BEGIN
-  INSERT INTO comments_fts(rowid, body) VALUES (NEW.id, NEW.body);
+  INSERT INTO comments_fts(rowid, body) VALUES (NEW.id, kata_fold(NEW.body));
 END;
 CREATE TRIGGER comments_au_fts AFTER UPDATE OF body ON comments BEGIN
-  INSERT INTO comments_fts(comments_fts, rowid, body) VALUES ('delete', OLD.id, OLD.body);
-  INSERT INTO comments_fts(rowid, body) VALUES (NEW.id, NEW.body);
+  INSERT INTO comments_fts(comments_fts, rowid, body) VALUES ('delete', OLD.id, kata_fold(OLD.body));
+  INSERT INTO comments_fts(rowid, body) VALUES (NEW.id, kata_fold(NEW.body));
 END;
 CREATE TRIGGER comments_ad_fts AFTER DELETE ON comments BEGIN
-  INSERT INTO comments_fts(comments_fts, rowid, body) VALUES ('delete', OLD.id, OLD.body);
+  INSERT INTO comments_fts(comments_fts, rowid, body) VALUES ('delete', OLD.id, kata_fold(OLD.body));
 END;
 
 CREATE TRIGGER events_ai_close_fts AFTER INSERT ON events
 WHEN NEW.type = 'issue.closed' AND json_type(NEW.payload, '$.message') = 'text'
   AND json_extract(NEW.payload, '$.message') <> ''
 BEGIN
-  INSERT INTO close_messages_fts(rowid, message) VALUES (NEW.id, json_extract(NEW.payload, '$.message'));
+  INSERT INTO close_messages_fts(rowid, message) VALUES (NEW.id, kata_fold(json_extract(NEW.payload, '$.message')));
 END;
 CREATE TRIGGER events_ad_close_fts AFTER DELETE ON events
 WHEN OLD.type = 'issue.closed' AND json_type(OLD.payload, '$.message') = 'text'
   AND json_extract(OLD.payload, '$.message') <> ''
 BEGIN
   INSERT INTO close_messages_fts(close_messages_fts, rowid, message)
-    VALUES ('delete', OLD.id, json_extract(OLD.payload, '$.message'));
+    VALUES ('delete', OLD.id, kata_fold(json_extract(OLD.payload, '$.message')));
 END;
 
 CREATE TABLE import_mappings (

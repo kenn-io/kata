@@ -49,21 +49,21 @@ func TestParentReadyHint_QuotesRefAndCarriesDaemonSelection(t *testing.T) {
 		name, ref, daemon, workspace, want string
 	}{
 		{
-			name: "plain ref", ref: "kata#abc1", want: "parent kata#abc1 has no open children: close it with kata close kata#abc1 --done …",
+			name: "plain ref", ref: "kata#abc1", want: "parent kata#abc1 has no open children. Review it with kata show kata#abc1",
 		},
 		{
 			name:      "explicit daemon and workspace",
 			ref:       "My Project#abc1",
 			daemon:    "work laptop",
 			workspace: "/tmp/my repo",
-			want: "parent My Project#abc1 has no open children: close it with kata close 'My Project#abc1'" +
-				" --daemon 'work laptop' --workspace '/tmp/my repo' --done …",
+			want: "parent My Project#abc1 has no open children. Review it with kata show" +
+				" --daemon 'work laptop' --workspace '/tmp/my repo' 'My Project#abc1'",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clitest.ResetFlags(t)
 			cli.Flags.Daemon, cli.Flags.Workspace = tc.daemon, tc.workspace
-			hint := parentReadyHint(tc.ref)
+			hint := parentReadyHint(tc.ref, nil)
 			assert.Equal(t, "parent_ready", hint.Code)
 			assert.Equal(t, tc.want, hint.Message)
 		})
@@ -405,35 +405,52 @@ func (failingHintWriter) Write([]byte) (int, error) { return 0, errors.New("stde
 // The close is done when the hint or the comment fails, so neither failure may
 // hide the other result.
 func TestCloseCommentAndHintFailures(t *testing.T) {
-	const hint = "Hint: parent example-project#d4ex has no open children"
-	run := func(t *testing.T, commentStatus int, stderr io.Writer) error {
+	const hint = "Hint: parent example-project#d4ex has no open children. Review it with kata show"
+	run := func(t *testing.T, commentStatus, graphStatus int, stderr io.Writer, flags ...string) error {
 		d := newBoundFakeDaemon(t)
 		response := fakeClosed(t)
-		response.Body.ParentReady = &api.IssueRef{ShortID: "d4ex", QualifiedID: "example-project#d4ex"}
+		parent := fakeIssue("d4ex", "Parent")
+		response.Body.ParentReady = &api.IssueRef{UID: parent.UID, ShortID: parent.ShortID, QualifiedID: parent.QualifiedID}
 		d.Respond("POST "+closePath, response)
 		comments := fakeIssuePath(response.Body.Issue.UID, "/comments")
 		d.RespondStatus("POST "+comments, commentStatus, api.CommentResponse{})
+		graph := fakeIssuePath(parent.UID, "/graph")
+		d.RespondStatus("GET "+graph, graphStatus, api.ReachableGraphResponse{})
 		clitest.ResetFlags(t)
 		cmd := clitest.NewRootCmd()
-		cmd.SetOut(io.Discard)
+		var stdout bytes.Buffer
+		cmd.SetOut(&stdout)
 		cmd.SetErr(stderr)
-		cmd.SetArgs([]string{"close", "abc4", "--done", "-m", closeMessage, "--commit", "abc1234", "--comment", "follow-up note", "--idempotency-key", "close-child"})
+		cmd.SetArgs(append([]string{"close", "abc4", "--done", "-m", closeMessage, "--commit", "abc1234", "--comment", "follow-up note", "--idempotency-key", "close-child"}, flags...))
 		cmd.SetContext(d.Context())
 		err := cmd.Execute()
 		assert.Equal(t, []string{"follow-up note"}, commentBodies(t, d, comments))
+		if len(flags) == 0 {
+			d.Request(http.MethodGet, graph)
+		} else {
+			assert.Contains(t, stdout.String(), "abc4")
+		}
 		return err
 	}
 	t.Run("none", func(t *testing.T) {
 		var stderr bytes.Buffer
-		require.NoError(t, run(t, http.StatusOK, &stderr))
+		require.NoError(t, run(t, http.StatusOK, http.StatusOK, &stderr))
+		assert.Contains(t, stderr.String(), hint)
+	})
+	t.Run("graph", func(t *testing.T) {
+		var stderr bytes.Buffer
+		require.NoError(t, run(t, http.StatusOK, http.StatusServiceUnavailable, &stderr))
 		assert.Contains(t, stderr.String(), hint)
 	})
 	t.Run("stderr", func(t *testing.T) {
-		require.ErrorContains(t, run(t, http.StatusOK, failingHintWriter{}), "stderr unavailable")
+		require.ErrorContains(t, run(t, http.StatusOK, http.StatusOK, failingHintWriter{}), "stderr unavailable")
 	})
 	t.Run("comment", func(t *testing.T) {
 		var stderr bytes.Buffer
-		require.ErrorContains(t, run(t, http.StatusServiceUnavailable, &stderr), "appending --comment failed")
+		require.ErrorContains(t, run(t, http.StatusServiceUnavailable, http.StatusOK, &stderr), "appending --comment failed")
 		assert.Contains(t, stderr.String(), hint)
+	})
+	t.Run("quiet comment", func(t *testing.T) {
+		require.ErrorContains(t, run(t, http.StatusServiceUnavailable, http.StatusOK, io.Discard, "--quiet"), "appending --comment failed")
 	})
 }

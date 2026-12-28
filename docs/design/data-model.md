@@ -1,5 +1,5 @@
 ---
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # Data model and durability
@@ -61,6 +61,10 @@ separated:
    `purge_log` row that is intentionally **outside** the cascade so the audit of
    the deletion survives the data it describes.
 
+The `purge_log` row keeps the purged issue's title. Purging a whole project
+writes one row per issue too, so references from other projects still resolve
+as removed, but leaves the titles empty.
+
 Both destructive verbs require an exact confirmation string (or an interactive
 prompt with a TTY), so neither can fire by accident or from a careless script.
 
@@ -95,7 +99,12 @@ Two details make this correct rather than merely plausible:
 - **Resets are scoped per project.** A per-project stream adds the project
   predicate when searching for reset boundaries, so a purge in one project cannot
   invalidate a client following another. The cross-project stream omits the
-  predicate and sees every boundary.
+  predicate and sees every boundary. The exception is a purge that takes a
+  parent, blocker, or related link away from an issue in another project:
+  clients of that project get the same reset cursor, because their cached
+  relationships are stale. This reset is kept apart from the ones federation
+  reads, so losing a link never makes a spoke re-bootstrap or a hub write a new
+  baseline. A spoke still resets when the purge deletes events from its project.
 
 Saving daemon settings with a timezone also sends `sync.reset_required` to active
 streams, including project-filtered streams, so clients refresh dates computed
@@ -286,6 +295,16 @@ SQLite and PostgreSQL share one schema version. Schema 72 adds the optional
 PostgreSQL comment vector tables and advances only the version in the main
 SQLite database. Older binaries refuse to open that database after the
 upgrade. The SQLite vector sidecar adds its comment tables in place.
+
+Schema 74 indexes folded text in SQLite so `kata search`, the browser's board
+search, and task pickers ignore the same
+[case and accent differences](../reference/cli.md#case-and-accents). SQLite
+recreates its three full-text tables and their triggers and refills the tables
+in one transaction on first start. The triggers call `kata_fold`, a function
+Kata registers on its own connections, so another SQLite client can't add or
+delete issues, comments, or close events, or edit issue or comment text.
+PostgreSQL adds `kata_fold(text)` and stores folded titles, bodies, and comments
+for board search and task pickers while keeping its `unaccent` full-text search.
 
 Other changes to existing tables, triggers, or FTS indexes generally use JSONL cutover. Kata exports the current
 database to JSONL exactly as stored, imports that JSONL

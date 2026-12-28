@@ -618,23 +618,43 @@ func TestUISnapshotDerivesProjectAuthorityFromCachedGlobalCollection(t *testing.
 	require.Equal(t, directEnvelope.CollectionLinks, envelope.CollectionLinks)
 }
 
+func TestUIReferencesProjectSpacing(t *testing.T) {
+	store := daemontest.OpenTestDB(t).Db
+	project, err := store.CreateProject(t.Context(), "two  spaces")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Add login page", Author: "member"})
+	require.NoError(t, err)
+	ts := newUISnapshotServer(t, store, true)
+	for _, q := range []string{project.Name, project.Name + "#", project.Name + "#" + issue.ShortID} {
+		resp, body := getUIReferences(t, ts, url.Values{"q": {q}}, "")
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		var result struct {
+			Issues []db.UIIssueReference `json:"issues"`
+		}
+		require.NoError(t, json.Unmarshal(body, &result))
+		require.Len(t, result.Issues, 1, q)
+		require.Equal(t, issue.UID, result.Issues[0].UID)
+	}
+}
+
 func TestUIReferencesBoundedCapabilities(t *testing.T) {
 	store := &countingUIStore{
 		cursor: 7, snapshotCursor: 7,
 		references: db.UIReferencesData{
 			Projects: []db.Project{{Name: "z-project", UID: "01J00000000000000000000002"}, {Name: "a-project", UID: "01J00000000000000000000001"}},
 			Issues: []db.UIIssueReference{
-				{QualifiedID: "z-project#z9", UID: "01J00000000000000000000004"},
-				{QualifiedID: "a-project#a1", UID: "01J00000000000000000000003"},
+				{QualifiedID: "z-project#z9", UID: "01J00000000000000000000004", Title: "Add login page"},
+				{QualifiedID: "a-project#a1", UID: "01J00000000000000000000003", Title: "Page about login"},
 			},
 			Owners: []string{"user-b", "user-a"}, Labels: []string{"urgent", "backend"},
 		},
 	}
 	ts := newUISnapshotServer(t, store, false)
-	resp, body := getUIReferences(t, ts, url.Values{"q": {"example"}, "limit": {"999"}}, "")
+	resp, body := getUIReferences(t, ts, url.Values{"q": {" Login  page "}, "limit": {"999"}}, "")
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Equal(t, 1, store.referenceReads)
 	require.Equal(t, 200, store.lastReferences.Limit)
+	require.Equal(t, "Login  page", store.lastReferences.Query)
 	var envelope struct {
 		ContractVersion string `json:"contract_version"`
 		Origin          string `json:"origin"`
@@ -657,7 +677,7 @@ func TestUIReferencesBoundedCapabilities(t *testing.T) {
 	require.Equal(t, "sse", envelope.Capabilities.Updates)
 	require.Equal(t, "request", envelope.Capabilities.ActorPolicy)
 	require.Equal(t, []string{"a-project", "z-project"}, []string{envelope.Projects[0].Name, envelope.Projects[1].Name})
-	require.Equal(t, []string{"a-project#a1", "z-project#z9"}, []string{envelope.Issues[0].QualifiedID, envelope.Issues[1].QualifiedID})
+	require.Equal(t, []string{"Add login page", "Page about login"}, []string{envelope.Issues[0].Title, envelope.Issues[1].Title})
 	require.Equal(t, []string{"user-a", "user-b"}, envelope.Owners)
 	require.Equal(t, []string{"backend", "urgent"}, envelope.Labels)
 }

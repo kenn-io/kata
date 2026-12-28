@@ -195,8 +195,8 @@ func (a *Adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, star
 
 // recordParentRescan stages the rescan time in the provider checkpoint after a
 // successful import. The checkpoint never changes the content cursor.
-func (a *Adapter) recordParentRescan(binding db.IssueSyncBinding, startedAt time.Time) func(context.Context) (db.IssueSyncBinding, error) {
-	return func(ctx context.Context) (db.IssueSyncBinding, error) {
+func (a *Adapter) recordParentRescan(binding db.IssueSyncBinding, startedAt time.Time) func(context.Context, db.ImportBatchResult) (db.IssueSyncBinding, error) {
+	return func(ctx context.Context, _ db.ImportBatchResult) (db.IssueSyncBinding, error) {
 		raw, err := withCheckpoint(binding.Config, Checkpoint{ParentsReconciledAt: new(startedAt.UTC())})
 		if err != nil {
 			return binding, err
@@ -278,6 +278,7 @@ func excludedImports(ctx context.Context, session Session, eligible []Issue, map
 func (a *Adapter) appendParentReconcileItems(ctx context.Context, batch db.ImportBatchParams, excluded []Issue, parents ParentData) ([]db.ImportItem, error) {
 	items := batch.Items
 	for _, child := range excluded {
+		issuesync.ReportActivity(ctx)
 		externalID := IssueExternalID(child.ID)
 		mapping, err := a.store.ImportMappingBySource(ctx, batch.ProjectID, batch.Source, "issue", externalID)
 		if err != nil {
@@ -371,6 +372,7 @@ func (a *Adapter) dropUnresolvedParents(ctx context.Context, batch db.ImportBatc
 	}
 	items := append([]db.ImportItem(nil), batch.Items...)
 	for i := range items {
+		issuesync.ReportActivity(ctx)
 		links := items[i].Links[:0]
 		for _, link := range items[i].Links {
 			if link.Type != "parent" || inBatch[link.TargetExternalID] {

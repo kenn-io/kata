@@ -1,0 +1,88 @@
+package feddb
+
+import (
+	"fmt"
+	"strings"
+
+	"go.kenn.io/kata/internal/db"
+	katauid "go.kenn.io/kata/internal/uid"
+)
+
+// PreparedFederationEnrollment preserves whether the caller supplied the
+// plaintext token while carrying normalized storage parameters.
+type PreparedFederationEnrollment struct {
+	Params        db.CreateFederationEnrollmentParams
+	ExplicitToken bool
+}
+
+// PrepareFederationEnrollmentParams generates missing secret material and
+// normalizes the backend-neutral enrollment contract before any transaction
+// mutates federation state.
+func PrepareFederationEnrollmentParams(
+	input db.CreateFederationEnrollmentParams,
+) (PreparedFederationEnrollment, error) {
+	if input.SpokeName != "" {
+		if err := db.ValidateFederationSpokeName(input.SpokeInstanceUID, input.SpokeName); err != nil {
+			return PreparedFederationEnrollment{}, err
+		}
+	}
+	explicitToken := input.Token != ""
+	if input.Token == "" {
+		token, err := db.NewFederationToken()
+		if err != nil {
+			return PreparedFederationEnrollment{}, err
+		}
+		input.Token = token
+	}
+	if !katauid.Valid(input.SpokeInstanceUID) {
+		return PreparedFederationEnrollment{}, fmt.Errorf(
+			"invalid spoke instance uid %q", input.SpokeInstanceUID,
+		)
+	}
+	capabilities, err := db.CanonicalFederationCapabilities(input.Capabilities)
+	if err != nil {
+		return PreparedFederationEnrollment{}, err
+	}
+	input.Capabilities = capabilities
+	input.Actor = strings.TrimSpace(input.Actor)
+	if err := db.ValidateTokenActor(input.Actor); err != nil {
+		return PreparedFederationEnrollment{}, fmt.Errorf("federation enrollment actor: %w", err)
+	}
+	if input.AllowAdoptionSnapshotAuthors && input.ProjectID == nil {
+		return PreparedFederationEnrollment{}, fmt.Errorf(
+			"allow adoption snapshot authors requires project-scoped enrollment",
+		)
+	}
+	return PreparedFederationEnrollment{Params: input, ExplicitToken: explicitToken}, nil
+}
+
+// FederationEnrollmentMatchesCreate reports whether an active stored grant
+// is the exact normalized grant requested by an enrollment create.
+func FederationEnrollmentMatchesCreate(
+	enrollment db.FederationEnrollment,
+	input db.CreateFederationEnrollmentParams,
+) bool {
+	return enrollment.RelayProtocolVersion == 0 && enrollment.RevokedAt == nil &&
+		enrollment.SpokeInstanceUID == input.SpokeInstanceUID &&
+		db.SameOptionalInt64(enrollment.ProjectID, input.ProjectID) &&
+		enrollment.Capabilities == input.Capabilities &&
+		enrollment.Actor == input.Actor &&
+		enrollment.AllowAdoptionSnapshotAuthors == input.AllowAdoptionSnapshotAuthors
+}
+
+// ValidateFederationQuarantine validates the portable poisoned-batch shape.
+func ValidateFederationQuarantine(input db.RecordFederationQuarantineParams) error {
+	if input.ProjectID <= 0 {
+		return fmt.Errorf("federation quarantine project id is required")
+	}
+	if input.Direction != db.FederationQuarantineDirectionPush && input.Direction != db.FederationQuarantineDirectionPull {
+		return fmt.Errorf("federation quarantine direction must be push or pull")
+	}
+	if input.FirstEventID < 0 || input.LastEventID < input.FirstEventID {
+		return fmt.Errorf("federation quarantine event id range is invalid")
+	}
+	if strings.TrimSpace(input.Error) == "" {
+		return fmt.Errorf("federation quarantine error is required")
+	}
+	return nil
+}

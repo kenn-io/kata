@@ -3309,7 +3309,8 @@ func (d DocbankServiceCapabilities) Validate() error {
 }
 
 type DoctorAgentsView struct {
-	State DoctorAgentsViewState `json:"state" validate:"required"`
+	APIVersion *int64                `json:"api_version,omitempty"`
+	State      DoctorAgentsViewState `json:"state" validate:"required"`
 }
 
 func (d DoctorAgentsView) Validate() error {
@@ -4319,11 +4320,14 @@ type FederationProjectStatus struct {
 
 	// HistoryStartsAt When this spoke's copy of the project's history starts. The hub may have older history. Omitted for hubs, relay spokes, and spokes that have not pulled the project yet.
 	HistoryStartsAt *time.Time `json:"history_starts_at,omitempty"`
-	HubProjectID    *int64     `json:"hub_project_id,omitempty"`
-	HubProjectUID   *string    `json:"hub_project_uid,omitempty"`
-	HubURL          *string    `json:"hub_url,omitempty"`
-	LastError       *string    `json:"last_error,omitempty"`
-	LastErrorAt     *time.Time `json:"last_error_at,omitempty"`
+
+	// HubCatalog Name of the hub in this daemon's catalog, recorded when the project joined or was last rebound to a new hub address. Returned only to daemon owners, and only while the stored credential matches the bound hub and hub project.
+	HubCatalog    *string    `json:"hub_catalog,omitempty"`
+	HubProjectID  *int64     `json:"hub_project_id,omitempty"`
+	HubProjectUID *string    `json:"hub_project_uid,omitempty"`
+	HubURL        *string    `json:"hub_url,omitempty"`
+	LastError     *string    `json:"last_error,omitempty"`
+	LastErrorAt   *time.Time `json:"last_error_at,omitempty"`
 
 	// LastHubErrors Hub error responses in the last sync error, in order, with the code, message, hint, and data each hub sent. Absent when that error holds no hub error response or when omit_errors removed the error text.
 	LastHubErrors               []ErrorBody                           `json:"last_hub_errors,omitempty"`
@@ -4740,6 +4744,57 @@ func (g GetIssueMetadataResponseBody) Validate() error {
 	if v, ok := any(g.Issue).(runtime.Validator); ok {
 		if err := v.Validate(); err != nil {
 			errors = errors.Append("Issue", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type GlobalSearchHit struct {
+	// Blocked Whether this issue is actively blocked per the ready predicate.
+	Blocked        *bool          `json:"blocked,omitempty"`
+	Issue          Issue          `json:"issue"`
+	MatchedComment *SearchComment `json:"matched_comment,omitempty"`
+	MatchedIn      []string       `json:"matched_in" validate:"required"`
+	ProjectName    string         `json:"project_name" validate:"required"`
+	QualifiedID    string         `json:"qualified_id" validate:"required"`
+	Score          float64        `json:"score"`
+	Successor      *IssueRef      `json:"successor,omitempty"`
+
+	// WebURL Browser URL for this issue in the owning daemon.
+	WebURL *string `json:"web_url,omitempty"`
+}
+
+func (g GlobalSearchHit) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(g.Issue).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Issue", err)
+		}
+	}
+	if g.MatchedComment != nil {
+		if v, ok := any(g.MatchedComment).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("MatchedComment", err)
+			}
+		}
+	}
+	if err := typesValidator.Var(g.MatchedIn, "required"); err != nil {
+		errors = errors.Append("MatchedIn", err)
+	}
+	if err := typesValidator.Var(g.ProjectName, "required"); err != nil {
+		errors = errors.Append("ProjectName", err)
+	}
+	if err := typesValidator.Var(g.QualifiedID, "required"); err != nil {
+		errors = errors.Append("QualifiedID", err)
+	}
+	if g.Successor != nil {
+		if v, ok := any(g.Successor).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Successor", err)
+			}
 		}
 	}
 	if len(errors) == 0 {
@@ -9165,6 +9220,40 @@ func (s SchedulePreview) Validate() error {
 	return errors
 }
 
+type SearchAllResponseBody struct {
+	Complete   bool              `json:"complete"`
+	Mode       string            `json:"mode" validate:"required"`
+	NextCursor *string           `json:"next_cursor,omitempty"`
+	Query      string            `json:"query" validate:"required"`
+	Results    []GlobalSearchHit `json:"results" validate:"required"`
+	Total      *int64            `json:"total,omitempty"`
+	Truncated  bool              `json:"truncated"`
+}
+
+func (s SearchAllResponseBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(s.Mode, "required"); err != nil {
+		errors = errors.Append("Mode", err)
+	}
+	if err := typesValidator.Var(s.Query, "required"); err != nil {
+		errors = errors.Append("Query", err)
+	}
+	if err := typesValidator.Var(s.Results, "required"); err != nil {
+		errors = errors.Append("Results", err)
+	}
+	for i, item := range s.Results {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Results[%d]", i), err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type SearchComment struct {
 	// Excerpt Plain text around a matched term, limited to 160 characters.
 	Excerpt string `json:"excerpt" validate:"required"`
@@ -9178,6 +9267,8 @@ func (s SearchComment) Validate() error {
 }
 
 type SearchHit struct {
+	// Blocked Whether this issue is actively blocked per the ready predicate.
+	Blocked        *bool          `json:"blocked,omitempty"`
 	Issue          Issue          `json:"issue"`
 	MatchedComment *SearchComment `json:"matched_comment,omitempty"`
 	MatchedIn      []string       `json:"matched_in" validate:"required"`

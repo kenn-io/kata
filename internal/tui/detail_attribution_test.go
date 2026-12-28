@@ -10,12 +10,13 @@ import (
 
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 func TestDetailCreationAttribution(t *testing.T) {
 	for _, state := range []string{"verified", "pending", "legacy"} {
 		t.Run(state, func(t *testing.T) {
-			var issue Issue
+			var issue tuiclient.Issue
 			require.NoError(t, json.Unmarshal([]byte(`{"short_id":"abc1","title":"Example issue","status":"open","author":"source-agent","source_actor":"source-agent","teammate":"example-worker","verification":"`+state+`","accountable_actor":"member-one"}`), &issue))
 			model := detailModel{issue: &issue}
 			text := stripANSI(strings.Join(model.documentHeader(80, viewChrome{}), "\n"))
@@ -27,9 +28,9 @@ func TestDetailCreationAttribution(t *testing.T) {
 				require.NotContains(t, text, "member-one")
 			}
 
-			var comment CommentEntry
+			var comment tuiclient.CommentEntry
 			require.NoError(t, json.Unmarshal([]byte(`{"author":"comment-agent","source_actor":"comment-agent","teammate":"comment-worker","verification":"`+state+`","accountable_actor":"member-two","body":"Example comment"}`), &comment))
-			chunks := commentChunks([]CommentEntry{comment}, 80, 0, tabState{})
+			chunks := commentChunks([]tuiclient.CommentEntry{comment}, 80, 0, tabState{})
 			text = stripANSI(strings.Join(chunks[0].lines, "\n"))
 			requireCreationLine(t, text, state)
 			require.Contains(t, text, "comment-agent / comment-worker")
@@ -42,7 +43,7 @@ func TestDetailCreationAttribution(t *testing.T) {
 			for _, line := range model.documentHeader(30, viewChrome{}) {
 				require.LessOrEqual(t, runewidth.StringWidth(stripANSI(line)), 32)
 			}
-			for _, line := range commentChunks([]CommentEntry{comment}, 32, 0, tabState{})[0].lines {
+			for _, line := range commentChunks([]tuiclient.CommentEntry{comment}, 32, 0, tabState{})[0].lines {
 				require.LessOrEqual(t, runewidth.StringWidth(stripANSI(line)), 32)
 			}
 		})
@@ -63,15 +64,15 @@ func requireCreationLine(t *testing.T, text, state string) {
 // A legacy record whose author and source match and that has no owner shows
 // only its source label.
 func TestDetailLegacyCreationAttributionOmitsCreationLine(t *testing.T) {
-	issue := Issue{ShortID: "abc1", Title: "Example issue", Status: "open", Author: "source-agent",
+	issue := tuiclient.Issue{ShortID: "abc1", Title: "Example issue", Status: "open", Author: "source-agent",
 		Verification: "legacy", SourceActor: "source-agent"}
 	model := detailModel{issue: &issue}
 	text := stripANSI(strings.Join(model.documentHeader(80, viewChrome{}), "\n"))
 	require.NotContains(t, text, "creation:")
 	require.Contains(t, text, "source: source-agent")
 
-	comment := CommentEntry{Author: "source-agent", Body: "Example comment", Verification: "legacy", SourceActor: "source-agent"}
-	text = stripANSI(strings.Join(commentChunks([]CommentEntry{comment}, 80, 0, tabState{})[0].lines, "\n"))
+	comment := tuiclient.CommentEntry{Author: "source-agent", Body: "Example comment", Verification: "legacy", SourceActor: "source-agent"}
+	text = stripANSI(strings.Join(commentChunks([]tuiclient.CommentEntry{comment}, 80, 0, tabState{})[0].lines, "\n"))
 	require.NotContains(t, text, "creation:")
 	require.Contains(t, text, "source: source-agent")
 }
@@ -79,10 +80,10 @@ func TestDetailLegacyCreationAttributionOmitsCreationLine(t *testing.T) {
 func TestDetailCreationAttributionPage(t *testing.T) {
 	defer snapshotInit(t)()
 	model := detailModel{
-		issue: &Issue{ShortID: "abc1", Title: "Example issue", Status: "open", Author: "source-agent",
+		issue: &tuiclient.Issue{ShortID: "abc1", Title: "Example issue", Status: "open", Author: "source-agent",
 			CreatedAt: snapshotFixedNow, UpdatedAt: snapshotFixedNow,
 			Verification: "verified", AccountableActor: "member-one", SourceActor: "source-agent", Teammate: "example-worker"},
-		comments: []CommentEntry{{Author: "comment-agent", Teammate: "comment-worker", Body: "Example comment", CreatedAt: snapshotFixedNow,
+		comments: []tuiclient.CommentEntry{{Author: "comment-agent", Teammate: "comment-worker", Body: "Example comment", CreatedAt: snapshotFixedNow,
 			Verification: "pending", SourceActor: "comment-agent"}},
 		activeTab: tabComments,
 	}
@@ -116,7 +117,7 @@ func TestCreationAttributionDoesNotInventProofAndSanitizesLabels(t *testing.T) {
 func TestDetailFederatedAuthorDisplay(t *testing.T) {
 	const id = "11111111-1111-4111-8111-111111111111"
 	const suffix = " [member:" + id + "; enrollment:" + id + "]"
-	issue := Issue{ShortID: "abc1", Title: "Example issue", Status: "open", Author: "Ana" + suffix,
+	issue := tuiclient.Issue{ShortID: "abc1", Title: "Example issue", Status: "open", Author: "Ana" + suffix,
 		Verification: "pending", SourceActor: "Ana" + suffix}
 	model := detailModel{issue: &issue}
 	text := stripANSI(strings.Join(model.documentHeader(200, viewChrome{}), "\n"))
@@ -124,17 +125,17 @@ func TestDetailFederatedAuthorDisplay(t *testing.T) {
 	require.Contains(t, text, "source: Ana")
 	require.NotContains(t, text, "member:")
 
-	comment := CommentEntry{Author: "Bo" + suffix, Teammate: "worker", Body: "Example comment",
+	comment := tuiclient.CommentEntry{Author: "Bo" + suffix, Teammate: "worker", Body: "Example comment",
 		Verification: "pending", SourceActor: "Bo" + suffix,
 		Reply: &commentref.Link{Kind: "reply", Handle: "c1", Author: "Cy" + suffix}}
-	text = stripANSI(strings.Join(commentChunks([]CommentEntry{comment}, 200, 0, tabState{})[0].lines, "\n"))
+	text = stripANSI(strings.Join(commentChunks([]tuiclient.CommentEntry{comment}, 200, 0, tabState{})[0].lines, "\n"))
 	require.Contains(t, text, "Bo / worker")
 	require.Contains(t, text, "by Cy")
 	require.NotContains(t, text, "member:")
 
 	require.Equal(t, "c1  Cy  ", commentEvidenceHeader(commentref.Link{Handle: "c1", Author: "Cy" + suffix})[:8])
-	link := LinkEntry{Type: "blocks", Author: "Dee" + suffix}
-	text = stripANSI(strings.Join(linkChunks([]LinkEntry{link}, 200, 0, tabState{})[0].lines, "\n"))
+	link := tuiclient.LinkEntry{Type: "blocks", Author: "Dee" + suffix}
+	text = stripANSI(strings.Join(linkChunks([]tuiclient.LinkEntry{link}, 200, 0, tabState{})[0].lines, "\n"))
 	require.Contains(t, text, "by Dee @")
 }
 
@@ -149,7 +150,7 @@ func TestDetailFederatedAccountableAndEventActorDisplay(t *testing.T) {
 	require.Contains(t, text, "accountable: Ana")
 	require.NotContains(t, text, "member:")
 
-	lines := eventChunkLines(EventLogEntry{Type: "issue.commented", Actor: actor,
+	lines := eventChunkLines(tuiclient.EventLogEntry{Type: "issue.commented", Actor: actor,
 		Payload: map[string]any{"comment_id": float64(7)}}, 0, false, nil)
 	require.Len(t, lines, 1)
 	require.Contains(t, lines[0], " Ana — added comment")

@@ -7,6 +7,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // TestSmoke_ProjectsViewLoop covers the end-to-end happy path of
@@ -33,7 +34,7 @@ func TestSmoke_ProjectsViewLoop(t *testing.T) {
 			_, _ = w.Write([]byte(`{"issues":[]}`))
 		},
 	})
-	c := NewClient(srv.URL, srv.Client())
+	c := tuiclient.NewClient(srv.URL, srv.Client())
 
 	// 1. Boot resolves to viewProjects.
 	bi, err := bootResolveScope(t.Context(), c, "/tmp/unbound")

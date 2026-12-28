@@ -6,6 +6,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/mattn/go-runewidth"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/helplayout"
 )
 
@@ -81,7 +82,7 @@ func keyDisplay(k key) string {
 }
 
 // renderHelp builds the help overlay. width picks column count.
-func renderHelp(km keymap, width int, filter ListFilter) string {
+func renderHelp(km keymap, width int, filter tuiclient.ListFilter) string {
 	cols := chunkSections(helpSections(km), helpColumnCount(width))
 	rendered := make([]string, len(cols))
 	for i, g := range cols {

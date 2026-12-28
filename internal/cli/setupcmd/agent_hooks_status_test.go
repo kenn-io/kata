@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/agenthook"
 
+	"go.kenn.io/kata/internal/agentguide"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 )
@@ -166,7 +167,7 @@ func TestAgentHooksStatusCommittedOverlap(t *testing.T) {
 			clitest.RunGit(t, repo, "init", "-q")
 			clitest.RunGit(t, repo, "config", "user.name", "Example Actor")
 			clitest.RunGit(t, repo, "config", "user.email", "actor@example.invalid")
-			guidance := agentsBlockBegin + "\nfixture\n" + agentsBlockEnd + "\n"
+			guidance := agentguide.BlockBegin + "\nfixture\n" + agentguide.BlockEnd + "\n"
 			if state == "ordinary" {
 				guidance = "ordinary guidance\n"
 			}
@@ -237,7 +238,7 @@ func TestAgentHooksStatusHermesEventAndNestedGuidance(t *testing.T) {
 	clitest.RunGit(t, repo, "init", "-q")
 	clitest.RunGit(t, repo, "config", "user.name", "Example Actor")
 	clitest.RunGit(t, repo, "config", "user.email", "actor@example.invalid")
-	require.NoError(t, os.WriteFile(filepath.Join(workspace, "CLAUDE.md"), []byte(agentsBlockBegin+"\nfixture\n"+agentsBlockEnd), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(workspace, "CLAUDE.md"), []byte(agentguide.BlockBegin+"\nfixture\n"+agentguide.BlockEnd), 0o600))
 	clitest.RunGit(t, repo, "add", "workspace/CLAUDE.md")
 	clitest.RunGit(t, repo, "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
 	config, err := agenthook.ConfigPath(agenthook.AgentHermes)

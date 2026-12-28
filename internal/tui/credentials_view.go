@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 const credentialsRefreshInterval = 30 * time.Second
@@ -15,7 +16,7 @@ type credentialAuditState struct {
 	capabilityPending bool
 	loading           bool
 	err               error
-	tokens            []TokenInfo
+	tokens            []tuiclient.TokenInfo
 	observedAt        time.Time
 	cursor            int
 	gen               uint64
@@ -25,7 +26,7 @@ type credentialAuditState struct {
 type credentialsLoadedMsg struct {
 	connGen    uint64
 	gen        uint64
-	tokens     []TokenInfo
+	tokens     []tuiclient.TokenInfo
 	observedAt time.Time
 	err        error
 }
@@ -135,7 +136,7 @@ func (m Model) fetchCredentials(gen uint64) tea.Cmd {
 		}
 	}
 	return func() tea.Msg {
-		ctx, cancel := requestContext(apiClient)
+		ctx, cancel := tuiclient.RequestContext(apiClient)
 		defer cancel()
 		tokens, observedAt, err := apiClient.ListTokens(ctx)
 		return credentialsLoadedMsg{
@@ -152,7 +153,7 @@ func (m Model) handleCredentialsLoaded(msg credentialsLoadedMsg) (Model, tea.Cmd
 	m.credentials.loading = false
 	m.credentials.err = msg.err
 	if msg.err == nil {
-		m.credentials.tokens = append([]TokenInfo(nil), msg.tokens...)
+		m.credentials.tokens = append([]tuiclient.TokenInfo(nil), msg.tokens...)
 		sort.SliceStable(m.credentials.tokens, func(i, j int) bool {
 			if !m.credentials.tokens[i].CreatedAt.Equal(m.credentials.tokens[j].CreatedAt) {
 				return m.credentials.tokens[i].CreatedAt.After(m.credentials.tokens[j].CreatedAt)

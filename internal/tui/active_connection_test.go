@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/helplayout"
 )
 
@@ -21,7 +22,7 @@ func TestActiveConnectionHeaderEveryView(t *testing.T) {
 			m.height = 24
 			m.view = view
 			m.activeDaemon = daemonTarget{Name: "shared-hub"}
-			m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{Kind: "token", Actor: "member", TokenAuditRead: false}})
+			m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: tuiclient.AuthInfo{Kind: "token", Actor: "member", TokenAuditRead: false}})
 			m.sseStatus = sseReconnecting
 			rows := strings.Split(stripANSI(m.viewContent()), "\n")
 			header := rows[1]
@@ -45,16 +46,16 @@ func TestActiveConnectionHeaderFencesStaleReplies(t *testing.T) {
 	m.height = 24
 	m.connGen = 1
 	expiry := time.Now().Add(time.Hour)
-	m, cmd := m.handleAuthCapabilities(authCapabilitiesMsg{connGen: 1, auth: AuthInfo{Kind: "token", Actor: "member-one", ExpiresAt: &expiry}})
+	m, cmd := m.handleAuthCapabilities(authCapabilitiesMsg{connGen: 1, auth: tuiclient.AuthInfo{Kind: "token", Actor: "member-one", ExpiresAt: &expiry}})
 	require.NotNil(t, cmd, "finite credential expiry must schedule a UI update")
 	m.connGen = 2
 	m.authCapabilitiesReady = false
-	m.activeAuth = AuthInfo{}
+	m.activeAuth = tuiclient.AuthInfo{}
 	m.activeDaemon = daemonTarget{Name: "other-hub"}
-	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{connGen: 1, auth: AuthInfo{Actor: "old-reply"}})
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{connGen: 1, auth: tuiclient.AuthInfo{Actor: "old-reply"}})
 	require.Empty(t, m.activeAuth.Actor)
 	require.Contains(t, stripANSI(m.viewContent()), "Connecting")
-	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{connGen: 2, auth: AuthInfo{Kind: "token", Actor: "member-two"}})
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{connGen: 2, auth: tuiclient.AuthInfo{Kind: "token", Actor: "member-two"}})
 	require.True(t, m.authCapabilitiesReady)
 	require.Equal(t, "member-two", m.activeAuth.Actor)
 	require.NotContains(t, stripANSI(m.viewContent()), "Hub:")
@@ -70,7 +71,7 @@ func TestActiveConnectionHeaderDoesNotRepeatVisibleTitleContext(t *testing.T) {
 	m.height = 24
 	m.scope = scope{projectID: 7, projectName: "example-project"}
 	m.activeDaemon = daemonTarget{Name: "shared-hub", URL: "http://100.64.0.5:7777"}
-	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{Kind: "token", Actor: "member"}})
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: tuiclient.AuthInfo{Kind: "token", Actor: "member"}})
 	m.sseStatus = sseReconnecting
 	rows := strings.Split(stripANSI(m.viewContent()), "\n")
 	first, status := rows[0], rows[1]
@@ -95,7 +96,7 @@ func TestActiveConnectionHeaderKeepsTruncatedTitleContext(t *testing.T) {
 	m.activeDaemon = daemonTarget{Name: "d"}
 	m.authCapabilitiesRequired = true
 	m.authCapabilitiesReady = true
-	m.activeAuth = AuthInfo{Kind: "token", Actor: "member"}
+	m.activeAuth = tuiclient.AuthInfo{Kind: "token", Actor: "member"}
 	m.sseStatus = sseDisconnected
 	rows := strings.Split(stripANSI(m.viewContent()), "\n")
 	first, status := rows[0], rows[1]
@@ -131,7 +132,7 @@ func TestActiveConnectionHeaderHiddenWhenConnected(t *testing.T) {
 			m.height = 24
 			m.activeDaemon = daemonTarget{Name: "shared-hub"}
 			want, _, _ := strings.Cut(m.viewContent(), "\n")
-			m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{Kind: "token", Actor: "member"}})
+			m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: tuiclient.AuthInfo{Kind: "token", Actor: "member"}})
 			got, _, _ := strings.Cut(m.viewContent(), "\n")
 			require.Equal(t, want, got)
 		})
@@ -142,7 +143,7 @@ func TestActiveConnectionHeaderHiddenWhenConnected(t *testing.T) {
 func TestActiveConnectionHeaderAttentionStates(t *testing.T) {
 	for _, tc := range []struct {
 		status string
-		auth   AuthInfo
+		auth   tuiclient.AuthInfo
 		absent string
 		ready  bool
 		sse    sseConnState
@@ -151,8 +152,8 @@ func TestActiveConnectionHeaderAttentionStates(t *testing.T) {
 		{status: "Authentication required", err: "authentication required"},
 		{status: "Connection unavailable", err: "service unavailable"},
 		{status: "Connecting"},
-		{status: "Reconnecting", auth: AuthInfo{Kind: "insecure_readonly"}, absent: "Anonymous (read-only)", ready: true, sse: sseReconnecting},
-		{status: "Credential expired", auth: AuthInfo{Kind: "db_token", Actor: "expired-member", ExpiresAt: new(time.Now().Add(-time.Minute))}, absent: "expired-member", ready: true},
+		{status: "Reconnecting", auth: tuiclient.AuthInfo{Kind: "insecure_readonly"}, absent: "Anonymous (read-only)", ready: true, sse: sseReconnecting},
+		{status: "Credential expired", auth: tuiclient.AuthInfo{Kind: "db_token", Actor: "expired-member", ExpiresAt: new(time.Now().Add(-time.Minute))}, absent: "expired-member", ready: true},
 	} {
 		t.Run(tc.status, func(t *testing.T) {
 			m := newTestModel()
@@ -189,7 +190,7 @@ func TestActiveConnectionHeaderReadOnlyAccount(t *testing.T) {
 			m := newTestModel()
 			m.width = 160
 			m.height = 24
-			m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{Kind: tc.kind}})
+			m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: tuiclient.AuthInfo{Kind: tc.kind}})
 			header := connectionAttentionRow(t, m)
 			require.True(t, strings.HasPrefix(header, "Read-only · Hub: Local daemon · Account: "+tc.account) ||
 				strings.HasPrefix(header, "Read-only · Account: "+tc.account), "header: %s", header)
@@ -218,7 +219,7 @@ func TestActiveConnectionHeaderReadOnlyToken(t *testing.T) {
 	writeHints := []helplayout.HelpItem{
 		{Key: "N", Description: "child"}, {Key: "x", Description: "close"}, {Key: "!", Description: "priority"},
 	}
-	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{Kind: "db_token", Actor: "viewer", Access: "read"}})
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: tuiclient.AuthInfo{Kind: "db_token", Actor: "viewer", Access: "read"}})
 	require.False(t, m.mutationAllowed(true))
 	header := connectionAttentionRow(t, m)
 	require.True(t, strings.HasPrefix(header, "Read-only · Hub: Local daemon · Account: viewer") ||
@@ -231,7 +232,7 @@ func TestActiveConnectionHeaderReadOnlyToken(t *testing.T) {
 	assertHelpItemAbsent(t, flattenHelpRows(m.detailHelpRows()), helplayout.HelpItem{Key: "e", Description: "edit"})
 	require.Equal(t, key{}, m.helpKeymap().NewIssue)
 
-	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{Kind: "db_token", Actor: "writer", Access: "write"}})
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: tuiclient.AuthInfo{Kind: "db_token", Actor: "writer", Access: "write"}})
 	require.True(t, m.mutationAllowed(true))
 	for _, hint := range writeHints {
 		assertHelpItemPresent(t, flattenHelpRows(m.queueHelpRows()), hint)
@@ -247,7 +248,7 @@ func TestReadOnlyDetailScrollCountsDrawnFooter(t *testing.T) {
 	m := newTestModel()
 	m.view = viewDetail
 	m.detail = hierarchyDetailModel(focusChildren)
-	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{Kind: "db_token", Actor: "viewer", Access: "read"}})
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: tuiclient.AuthInfo{Kind: "db_token", Actor: "viewer", Access: "read"}})
 	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 	m = next.(Model)
 

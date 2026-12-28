@@ -155,7 +155,10 @@ type ListAllIssuesQuery struct {
 	IncludeTotal *bool `json:"include_total,omitempty"`
 
 	// Compact Leave out issue bodies and keep only the metadata keys meta filters name, so a large issue cannot make the page too large to read
-	Compact   *bool                     `json:"compact,omitempty"`
+	Compact *bool `json:"compact,omitempty"`
+
+	// OmitBody Leave out issue bodies while keeping metadata whole
+	OmitBody  *bool                     `json:"omit_body,omitempty"`
 	ProjectID *int64                    `json:"project_id,omitempty"`
 	Status    *ListAllIssuesQueryStatus `json:"status,omitempty"`
 
@@ -582,8 +585,11 @@ type ListIssuesQuery struct {
 	IncludeTotal *bool `json:"include_total,omitempty"`
 
 	// Compact Leave out issue bodies and keep only the metadata keys meta filters name, so a large issue cannot make the page too large to read
-	Compact *bool                  `json:"compact,omitempty"`
-	Status  *ListIssuesQueryStatus `json:"status,omitempty"`
+	Compact *bool `json:"compact,omitempty"`
+
+	// OmitBody Leave out issue bodies while keeping metadata whole
+	OmitBody *bool                  `json:"omit_body,omitempty"`
+	Status   *ListIssuesQueryStatus `json:"status,omitempty"`
 
 	// Priority exact priority filter (0..4 or none for unset); empty = no filter
 	Priority *string `json:"priority,omitempty"`
@@ -821,6 +827,45 @@ func (r ReadyIssuesGlobalQuery) Validate() error {
 		if v, ok := any(r.Sort).(runtime.Validator); ok {
 			if err := v.Validate(); err != nil {
 				errors = errors.Append("Sort", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type SearchAllIssuesQuery struct {
+	Q    string                   `json:"q" validate:"required"`
+	Mode SearchAllIssuesQueryMode `json:"mode" validate:"required"`
+
+	// ProjectIds Restrict to these positive project IDs
+	ProjectIds []int64 `json:"project_ids,omitempty"`
+	Cursor     *string `json:"cursor,omitempty"`
+
+	// Limit Maximum results per page, default 20
+	Limit          *int64                      `json:"limit,omitempty"`
+	Status         *SearchAllIssuesQueryStatus `json:"status,omitempty"`
+	IncludeDeleted *bool                       `json:"include_deleted,omitempty"`
+	Label          []string                    `json:"label,omitempty"`
+	ExcludeLabel   []string                    `json:"exclude_label,omitempty"`
+}
+
+func (s SearchAllIssuesQuery) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(s.Q, "required"); err != nil {
+		errors = errors.Append("Q", err)
+	}
+	if v, ok := any(s.Mode).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Mode", err)
+		}
+	}
+	if s.Status != nil {
+		if v, ok := any(s.Status).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Status", err)
 			}
 		}
 	}

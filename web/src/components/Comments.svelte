@@ -17,6 +17,7 @@
     MentionTextarea,
     SegmentedControl,
     type MentionOption,
+    type MentionTrigger,
   } from '@kenn-io/kit-ui'
   import {
     formatRelativeTime as timeAgo,
@@ -49,7 +50,7 @@
         ) => void)
       | undefined
     issue: KataTaskDetail
-    searchReferences: (query: string) => Promise<Reference[]>
+    searchReferences: (query: string, projectUID?: string) => Promise<Reference[]>
     actionsDisabled?: boolean | undefined
     draftResetGeneration?: number | undefined
     draftFenceGeneration?: number | undefined
@@ -317,8 +318,28 @@
     }
   }
 
+  let mentionFailed = $state(false)
+  let mentionGeneration = 0
+  // A getter changes the menu's message without restarting its search.
+  const mentionTriggers: MentionTrigger[] = [
+    {
+      char: '#',
+      search: searchTaskReferences,
+      get emptyLabel() {
+        return mentionFailed ? 'Could not search tasks.' : 'No matching tasks'
+      },
+    },
+  ]
+
   async function searchTaskReferences(query: string): Promise<MentionOption[]> {
-    const references = await searchReferences(query)
+    const generation = ++mentionGeneration
+    mentionFailed = false
+    const references = await searchReferences(query, issue.issue.project_uid).catch(
+      (error: unknown) => {
+        if (generation === mentionGeneration) mentionFailed = true
+        throw error
+      },
+    )
     const counts = new Map<string, number>()
     for (const task of references) counts.set(task.short_id, (counts.get(task.short_id) ?? 0) + 1)
     return references.map((task) => ({
@@ -366,8 +387,7 @@
       ariaLabel={replyDraft ? 'Reply evidence' : 'Comment'}
       rows={replyDraft || commentDraft ? 3 : 1}
       bind:value={() => commentDraft, updateCommentDraft}
-      search={searchTaskReferences}
-      emptyLabel="No matching tasks"
+      triggers={mentionTriggers}
       placeholder={replyDraft ? 'Add your reply' : 'Add a comment'}
       disabled={actionsDisabled}
     />

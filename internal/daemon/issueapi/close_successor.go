@@ -104,14 +104,45 @@ func successorFromEvent(ctx context.Context, store db.Storage, event *db.Event, 
 	return &target, nil
 }
 
-func checkSuccessorLoop(ctx context.Context, store db.Storage, closing, target db.Issue) (string, error) {
+// checkEvidenceLoops refuses resolved evidence that leads back to the issue being
+// closed. It returns the issues that it followed, which must still be unchanged
+// when the close commits.
+func checkEvidenceLoops(ctx context.Context, store db.Storage, closing db.Issue, evidence []db.Evidence) ([]db.IssueRevision, error) {
+	var chain []db.IssueRevision
+	for i, item := range evidence {
+		if item.Type != string(api.EvidenceDuplicateOf) && item.Type != string(api.EvidenceSupersededBy) {
+			continue
+		}
+		target, err := store.IssueByUID(ctx, item.IssueRef, db.IncludeDeletedNo)
+		if errors.Is(err, db.ErrNotFound) {
+			return nil, api.NewError(400, "validation", "evidence target issue was deleted before the close committed", "", nil)
+		}
+		if err != nil {
+			return nil, httpd.InternalAPIError(err)
+		}
+		refusal, followed, err := checkSuccessorLoop(ctx, store, closing, target)
+		if err != nil {
+			return nil, httpd.InternalAPIError(err)
+		}
+		if refusal != "" {
+			return nil, api.NewError(400, "validation", fmt.Sprintf("evidence[%d] %s: %s", i, item.Type, refusal), "", nil)
+		}
+		chain = append(chain, followed...)
+	}
+	return chain, nil
+}
+
+func checkSuccessorLoop(ctx context.Context, store db.Storage, closing, target db.Issue) (string, []db.IssueRevision, error) {
 	scan := db.WithoutIssueRegistries(db.WithAuthorizedProjects(ctx, nil))
 	seen := map[int64]bool{}
 	var path []db.Issue
+	var chain []db.IssueRevision
 	for current := &target; !seen[current.ID]; {
 		if current.ID == closing.ID {
-			return successorLoopMessage(ctx, store, closing, path)
+			message, err := successorLoopMessage(ctx, store, closing, path)
+			return message, nil, err
 		}
+		chain = append(chain, db.IssueRevision{IssueID: current.ID, Revision: current.Revision})
 		if current.Status != "closed" || current.ClosedReason == nil ||
 			(*current.ClosedReason != "duplicate" && *current.ClosedReason != "superseded") {
 			break
@@ -120,14 +151,14 @@ func checkSuccessorLoop(ctx context.Context, store db.Storage, closing, target d
 		path = append(path, *current)
 		event, err := httpd.FoldIssueCloseEvent(scan, store, *current, true)
 		if err != nil || event == nil {
-			return "", err
+			return "", chain, err
 		}
 		current, err = successorFromEvent(scan, store, event, db.IncludeDeletedYes)
 		if err != nil || current == nil {
-			return "", err
+			return "", chain, err
 		}
 	}
-	return "", nil
+	return "", chain, nil
 }
 
 func successorLoopMessage(ctx context.Context, store db.Storage, closing db.Issue, path []db.Issue) (string, error) {

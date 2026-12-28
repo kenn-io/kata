@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
+	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
 
@@ -130,7 +131,7 @@ func emitCronNext(cmd *cobra.Command, result cronNextResult) error {
 	if result.Basis == "adapter_trigger" {
 		label = "Adapter trigger times"
 	}
-	lines := []string{fmt.Sprintf("%s (%s, %s)", label, result.Timezone, strings.ReplaceAll(result.Status, "_", " "))}
+	lines := []string{fmt.Sprintf("%s (%s, %s)", label, textsafe.Line(result.Timezone), strings.ReplaceAll(result.Status, "_", " "))}
 	if len(result.Occurrences) > 0 {
 		lines[0] += ":"
 	}

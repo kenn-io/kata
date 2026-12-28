@@ -9,12 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/require"
-
-	"go.kenn.io/kata/internal/agentsview"
-	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon/httpd"
-	"go.kenn.io/kata/internal/testenv"
-	"go.kenn.io/kata/pkg/client/generated"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 const (
@@ -29,10 +24,10 @@ type cronTranscriptTestAPI struct {
 	reads []string
 }
 
-func (a *cronTranscriptTestAPI) readIssue(_ context.Context, projectID int64, ref string) (*IssueDetail, error) {
-	return &IssueDetail{
-		Issue:    &Issue{UID: ref, ProjectID: projectID},
-		Comments: []CommentEntry{{Body: "Run investigated", CreatedAt: snapshotFixedNow}},
+func (a *cronTranscriptTestAPI) ReadIssue(_ context.Context, projectID int64, ref string) (*tuiclient.IssueDetail, error) {
+	return &tuiclient.IssueDetail{
+		Issue:    &tuiclient.Issue{UID: ref, ProjectID: projectID},
+		Comments: []tuiclient.CommentEntry{{Body: "Run investigated", CreatedAt: snapshotFixedNow}},
 	}, nil
 }
 
@@ -49,7 +44,7 @@ func (a *cronTranscriptTestAPI) CronIssueTranscript(_ context.Context, projectID
 func transcriptFixture(t *testing.T) (Model, *cronTranscriptTestAPI, *[]string) {
 	t.Helper()
 	m := cronFixture(t)
-	m.cron.data.project.agentsView = true
+	m.cron.data.project.AgentsView = true
 	m.cron.data.runs[0].IssueUID, m.cron.data.runs[0].IssueShortID = new(transcriptIssueUID), new("a1b2")
 	api := &cronTranscriptTestAPI{cronReadTestAPI: &cronReadTestAPI{KataAPI: &inboxTestAPI{}, data: *m.cron.data}, url: transcriptURL}
 	m.api = newUndoClient(api)
@@ -99,7 +94,7 @@ func TestCronTranscriptHidden(t *testing.T) {
 		reads int
 	}{
 		{"agentsview off", func(m *Model, a *cronTranscriptTestAPI) {
-			m.cron.data.project.agentsView, a.data.project.agentsView = false, false
+			m.cron.data.project.AgentsView, a.data.project.AgentsView = false, false
 		}, 0},
 		{"run without issue", func(m *Model, a *cronTranscriptTestAPI) {
 			m.cron.data.runs = slices.Clone(m.cron.data.runs)
@@ -107,7 +102,9 @@ func TestCronTranscriptHidden(t *testing.T) {
 			a.data.runs = slices.Clone(m.cron.data.runs)
 		}, 0},
 		{"no recorded link", func(_ *Model, a *cronTranscriptTestAPI) { a.url = "" }, 1},
-		{"issue not found", func(_ *Model, a *cronTranscriptTestAPI) { a.err = &APIError{Status: 404, Code: "issue_not_found"} }, 1},
+		{"issue not found", func(_ *Model, a *cronTranscriptTestAPI) {
+			a.err = &tuiclient.APIError{Status: 404, Code: "issue_not_found"}
+		}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, api, _ := transcriptFixture(t)
@@ -200,67 +197,4 @@ func TestCronTranscriptCloseWhileChildOpen(t *testing.T) {
 	m, cmd = updateModel(m, keyRune('h'))
 	m = deliverCron(m, cmd)
 	require.Contains(t, cronDetailText(m), transcriptURL)
-}
-
-func TestClosingTranscriptURL(t *testing.T) {
-	closed := func(uid string, transcript any) EventLogEntry {
-		return EventLogEntry{UID: uid, Type: "issue.closed", Payload: map[string]any{"transcript": transcript}}
-	}
-	session := func(url string) map[string]any {
-		return map[string]any{"agent": "claude", "session_id": "0f3c1d2e-1111-4222-8333-444455556666", "url": url}
-	}
-	for _, tc := range []struct {
-		name   string
-		events []EventLogEntry
-		want   string
-	}{
-		{"no transcript", []EventLogEntry{closed("E2", nil)}, ""},
-		{"no url", []EventLogEntry{closed("E2", session(""))}, ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			require.Equal(t, tc.want, closingTranscriptURL(tc.events, "E2"))
-		})
-	}
-}
-
-// TestCronIssueTranscriptFromDaemon reads the link from a real daemon: it
-// follows the issue's effective close, and an open issue has none.
-func TestCronIssueTranscriptFromDaemon(t *testing.T) {
-	service, err := agentsview.NewService(config.ResolvedAgentsView{URL: "https://agentsview.example", BrowserURL: "https://agentsview.example"}, false)
-	require.NoError(t, err)
-	env := testenv.New(t, func(cfg *httpd.Config) { cfg.AgentsView = service })
-	c := NewClient(env.URL, env.HTTP)
-	ctx := t.Context()
-	project, err := c.EnsureProject(ctx, "transcript-example", "worker")
-	require.NoError(t, err)
-
-	created, err := c.CreateIssue(ctx, project.ID, CreateIssueBody{Title: "Nightly report failed", Actor: "worker"})
-	require.NoError(t, err)
-	issueUID := created.Issue.UID
-	client, err := c.generatedClient()
-	require.NoError(t, err)
-	closeWith := func(session, url string) {
-		t.Helper()
-		wire, err := client.CloseIssueWithResponse(ctx, &generated.CloseIssueRequestOptions{
-			PathParams: &generated.CloseIssuePath{ProjectID: project.ID, Ref: issueUID},
-			Body: &generated.CloseIssueBody{
-				Actor: new("worker"), Source: new(generated.CloseActionRequestBodySource("tui")), Reason: new(generated.CloseActionRequestBodyReason("done")),
-				Transcript: &generated.Transcript{Agent: "claude", SessionID: session, URL: &url},
-			},
-		})
-		require.NoError(t, err)
-		require.Equal(t, 200, wire.HTTPResponse.StatusCode, string(wire.Body))
-	}
-	first := "https://agentsview.example/sessions/0f3c1d2e-1111-4222-8333-444455556666"
-
-	closeWith("0f3c1d2e-1111-4222-8333-444455556666", first)
-	got, err := c.CronIssueTranscript(ctx, project.ID, issueUID)
-	require.NoError(t, err)
-	require.Equal(t, first, got)
-
-	_, err = c.Reopen(ctx, project.ID, issueUID, "worker")
-	require.NoError(t, err)
-	got, err = c.CronIssueTranscript(ctx, project.ID, issueUID)
-	require.NoError(t, err)
-	require.Empty(t, got, "an open issue has no closing session")
 }

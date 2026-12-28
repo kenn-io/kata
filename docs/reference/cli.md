@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-24
+last_edited: 2026-12-26
 ---
 
 # CLI reference
@@ -315,8 +315,9 @@ you later remove the user contract hook, rerun `kata init --with-codex-hooks` to
 restore the workspace contract hook.
 
 Removing the contract after the attention hook in the usual init order preserves
-attention's trust key. If removal shifts a remaining group or handler, init
-warns that Codex asks you to re-trust those hooks through `/hooks`.
+attention's trust key. A removed group leaves an empty one, so other groups keep
+theirs too. If removal shifts a handler in a shared group, init warns that Codex
+asks you to re-trust those hooks through `/hooks`.
 
 ## Agent contract output
 
@@ -994,7 +995,7 @@ kata show <issue-ref> --comment COMMENT|last
 kata brief <issue-ref>
 kata status <issue-ref>
 kata search <query> [--limit N] [--include-deleted]
-kata search <query> [--lexical [--cursor CURSOR] | --hybrid | --semantic]
+kata search <query> [--lexical [--all] [--cursor CURSOR] | --hybrid | --semantic]
 kata search <query> [--status open|closed|all] [--label LABEL] [--no-label LABEL]
 ```
 
@@ -1192,6 +1193,21 @@ to another project, close messages written before the move match only if you can
 access the project they were written in. Under a host access controller, they
 never match.
 
+<a id="case-and-accents"></a>
+The browser's board search and task pickers, the TUI's `/` filter, and
+`kata search` on SQLite ignore letter case in every script and accents on Latin
+and Greek letters, in both the query and the text: `muller` finds `Müller`, and
+`Müller` finds `Muller`. They also treat `ø` as `o`, `đ` as `d`, `ł` as `l`,
+`ß` as `ss`, `ё` as `е`, and full-width letters and digits as ordinary ones.
+Marks in other scripts still count, so `и` doesn't find `й` and `か` doesn't
+find `が`. On PostgreSQL, `kata search` uses PostgreSQL's `unaccent` dictionary.
+
+Lexical search matches whole words: `mull` doesn't find `Müller`, though the
+browser's search and pickers and the TUI's `/` filter match part of a word. It
+looks inside text only for the
+[scripts and full-width digits described below](#unspaced-text). On SQLite, it
+can also find part of a word in scripts such as Hindi: `नमस` finds `नमस्ते`.
+
 In a lexical search, an issue scores zero if any query word appears only in its
 close messages, and an extra match in a close message leaves an existing
 match's score unchanged. In ranked results for a project, issues that need a
@@ -1215,9 +1231,11 @@ On PostgreSQL, a part of a path or dotted name may not be found after 256 occurr
 
 On PostgreSQL, only words in the first 100,000 characters of a close message are guaranteed to match.
 
+<a id="unspaced-text"></a>
 Lexical search finds Chinese, Japanese, Korean, Thai, Lao, Khmer, and Burmese
 words, and words with full-width digits, inside unspaced text: `kata search 登录`
-finds `修复登录页面崩溃问题`. These limits apply:
+finds `修复登录页面崩溃问题`. A number typed in full-width digits also matches
+inside other words: `２０２４` finds `x2024z`. These limits apply:
 
 - An English word joined to such text isn't found on its own. `API超时` and
   `超时` find `修复API超时`, but `API` doesn't.
@@ -1229,8 +1247,6 @@ finds `修复登录页面崩溃问题`. These limits apply:
   Other punctuation must match as typed within unspaced text: `C#中` finds
   `学习C#中文`. Between separate words it is ignored, so
   `C#中` also finds `C 中`.
-- On SQLite, type accents and the case of non-ASCII letters as they appear in
-  the unspaced text. PostgreSQL ignores both.
 - The duplicate check in `kata create` doesn't look inside unspaced text.
 
 `--status` takes `open`, `closed` or `all`. When you omit it, `kata search` uses
@@ -1250,7 +1266,7 @@ such hint. `--quiet` suppresses it on stderr. JSON output, with or without
 scope, output, mode, limit, `--include-deleted` and label flags.
 
 When a local daemon has search by meaning turned off, the first page of
-`kata search` prints a setup hint to stderr, including with `--lexical`, naming
+a per-project search prints a setup hint to stderr, including with `--lexical`, naming
 **Settings** and `kata daemon local-embeddings`. `--quiet` and `--agent`
 suppress the hint, while JSON results keep it on stderr.
 
@@ -1262,6 +1278,11 @@ mutually exclusive mode flags:
 - `--lexical`: FTS only, in oldest-creation order with continuation (API 0.27.0).
 - `--hybrid`: fuse the lexical and vector legs (reciprocal rank fusion).
 - `--semantic`: vector (embedding) results only.
+
+Use `kata search "Retry-After" --lexical --all --agent` to search across
+visible active projects on the selected daemon. You
+cannot combine `--all` with `--project` or `--workspace`. Results use
+`project#ref` and share one oldest-first cursor across projects.
 
 For an exhaustive lexical scan, run `kata search` with `--lexical --json` and
 pass each `next_cursor` back with `--cursor` and the same query and filters
@@ -1292,16 +1313,16 @@ named label, and repeating `--no-label` excludes any result that carries any
 named label. These filters apply before the lexical limit, and hybrid and
 semantic searches apply the same rules while hydrating vector hits.
 
-`--hybrid` and `--semantic` require `[search.embeddings]` and return an error
-against a daemon without it instead of silently falling back. If the vector leg
-cannot run, or if bounded status or label filtering exhausts its candidate
-ceiling before filling the requested limit, only the default (auto) search
-returns a labeled `degraded` response. An unavailable leg falls back to lexical
-results, and a bounded filtered search returns its reachable hybrid results.
-`--json` and `--agent` output carry the effective `mode` and the degraded reason
-so the downgrade is never silent. Explicit `--hybrid` and `--semantic` do not
-degrade: they return HTTP 503 when the vector leg cannot run or complete, and
-HTTP 400 when embeddings are not configured at all.
+When the model isn't ready or the index is rebuilding, default and `--hybrid`
+searches return keyword matches with a reason. For shared projects, this
+includes a hub with no model or a rejected provider key. `--json` and `--agent`
+report the effective `mode` and the reason. `--semantic` fails whenever search
+by meaning can't run.
+
+Both explicit modes fail when search by meaning is off, local provider
+credentials fail, the hub is busy, the index can't open, or credentials restrict
+issue access. If filters exhaust the candidate limit, both return HTTP 503
+while default search returns the matches it found with a reason.
 
 Before sending filters that an older daemon could silently ignore, the CLI
 checks `api_schema_version`. Status-filtered search requires API 0.20.0 or
@@ -1648,10 +1669,15 @@ kata close <ref> --done \
 External evidence is an attributable account, not independently verified proof,
 and it stays visible as `external` in `kata audit closes` evidence types.
 
-Closing the last open child of an open parent prints a hint on stderr naming
-the parent. An exact retry with the same `--idempotency-key` prints no hint.
-JSON output includes a `parent_ready` entry in `hints`; `--quiet` hides the
-stderr hint. Kata leaves the parent open. The web UI, TUI, and MCP do not
+When you close the last open child of an open parent, Kata leaves the parent
+open. The CLI suggests reviewing the parent with `kata show <parent>` and lists
+any visible open issues that directly block it. If the lookup fails, the close
+still succeeds and you still get the review hint.
+
+In human and agent modes, the CLI prints the hint to stderr unless you
+pass `--quiet`. In JSON mode, the CLI includes a `parent_ready` entry in
+the response's `hints` array even with `--quiet`. An exact retry with the
+same `--idempotency-key` prints no hint. The web UI, TUI, and MCP do not
 display this hint.
 
 Closing an issue with `--duplicate-of` or `--superseded-by` can leave issues it
@@ -1687,10 +1713,14 @@ A as a duplicate of B. `--dry-run` reports the same error.
 
 Setting `verify.required` to JSON `true` (`kata meta set <ref> verify.required true --json-value`)
 requires at least one `--confirmed` citation on `--done`. Cite the claim
-comment itself, not the `confirm` or `refute` reply. A successful `--agent`
-close lists evidence in the returned close event. Claim citations use the full
-claim UID. File evidence shows only the source alias and relative path, without
-the local root path or file contents.
+comment itself, not the `confirm` or `refute` reply. The confirmation must be
+newer than the claim's last edit. If the claim changed after it was confirmed,
+ask the reviewer to recheck it and post a new confirmation, adding `--force` if
+they already confirmed it; editing the old confirmation does not count.
+
+A successful `--agent` close lists evidence in the returned close event. Claim
+citations use the full claim UID. File evidence shows only the source alias and
+relative path, without the local root path or file contents.
 
 For a runbook that will keep changing, use `--file <source>:<relative-path>`
 (short for `--evidence file:<source>:<relative-path>`, daemon API 0.127.0 or
@@ -1734,6 +1764,9 @@ kata purge <ref> --force --confirm "PURGE <qualified-id>"
 confirmation string is the issue's qualified short ID, for example
 `DELETE kata#abc4`. Agents must not run `delete` or `purge` unless the user
 explicitly asks for that exact operation and ref.
+
+`purge` keeps an audit record with the issue's title and author, and full
+exports include it. To remove a secret from a title, edit the title first.
 
 `delete --reason` records why on the issue's `issue.soft_deleted` event, so
 whoever reads the deleted issue's history before restoring it sees the reason.
@@ -1950,7 +1983,13 @@ the job. Put the repeating work under the issue with
 
 #### Resume a stopped series
 
-Only closing the latest task as done creates the next one. If you close it with
+Only closing the latest task as done creates the next one. A synced issue counts
+too: when its provider closes it as done, the next sync creates the next task in
+Kata. That task stays only in Kata unless you publish it. A provider close for
+any other reason, such as GitHub's "not planned" or "duplicate", stops the
+series.
+
+If you close the latest task in Kata with
 `--wontfix`, `--duplicate-of`, `--superseded-by`, or `--audit-no-change`, the
 series stops, and the CLI prints a hint on stderr with the missing date and the
 reopen command. JSON output includes the hint in `hints` with code
@@ -2391,6 +2430,16 @@ missing write permission, and incompatible fields or workflow targets. These
 checks cover all seven providers. Correct the reported setting or content and
 publish again. Provider response diagnostics remain private; an unclassified
 setup or preflight failure reports a generic binding/access hint.
+
+A provider can also refuse the create itself, for example because the body is
+over its limit. When the answer proves that nothing was created, Kata clears the
+attempt and names the reason: `publication_rejected`,
+`publication_write_permission_required`, or
+`publication_destination_unavailable`. Correct the cause and publish again; no
+recovery is needed. The proof is HTTP 400, 401, 403, 404, 410, 413, or 422, with
+two exceptions. Twenty can answer most of these after it has created the task,
+so only 401 and 413 count there. Linear must also report that it never ran the
+request. Every other failure is an uncertain result.
 
 #### Recover an uncertain result
 
@@ -2868,7 +2917,10 @@ values, the target keeps its own value and the command prints the source's
 value. With `--json`, compare `source.metadata`, which holds the source's old
 values, with `target.metadata`. A project-wide cron pause, pending cron run
 requests, and the `federation_embedding` setting are never copied; the command
-prints them too.
+prints them too. If the source's cron is paused, the target's is not, and the
+source has an enabled cron job, the merge fails with `project_merge_cron_paused`
+and changes nothing. Pause the target with `kata cron pause`, or resume the
+source with `kata cron resume`, then merge again.
 
 `--rename-target` and `projects rename` fail with `project_name_exists` if
 another project, active or archived, already has the name. A merge can give the
@@ -2882,7 +2934,9 @@ or ID to `projects show`, Kata reports that it is archived and names the
 `projects purge` permanently deletes an archived project and frees its name.
 Archive the project first; purging an active project fails with
 `project_not_archived`. You must pass both `--force` and an exact
-`--confirm "PURGE <project>"` string. To record a note in the audit tombstone,
+`--confirm "PURGE <project>"` string. The
+[audit record that stays](../guide/workspaces-projects.md#project-commands) has the project name
+and issue authors but no issue titles. To record a note in the audit tombstone,
 pass `--reason`. To receive the tombstone with row counts, pass `--json`.
 
 You cannot purge a project that has a federation binding. Spokes must run
@@ -3145,11 +3199,12 @@ and use the current startup settings, run `kata daemon stop` followed by
 `kata daemon start`.
 
 `kata daemon local-embeddings` configures semantic search for the current
-`KATA_HOME` and rejects `--daemon`. For a home without embeddings configured,
-the command uses a running Ollama without a download. To switch that home to the
-built-in server, run the command again. Otherwise, it shows the missing download
-size, about 62 MB on a fresh install, and asks before downloading files shared
-by all Kenn apps. If you run the command without a terminal, pass `--yes`.
+`KATA_HOME` and rejects `--daemon`. Kata shows the download size and installs
+the built-in model and server without a prompt. On platforms without a built-in
+server, it looks for a running Ollama. To replace a configured provider without
+a terminal, pass `--yes`. Turning search on starts indexing immediately on a running
+daemon, including one using socket activation. A stopped daemon starts indexing
+when it next runs.
 
 To follow the shared embedding server recorded for Kata, pass `--server`,
 `--model`, and `--dimension` matching that choice. Search must already be enabled
@@ -3164,8 +3219,8 @@ The command rebuilds a stock Nomic index on Granite and keeps config comments
 and formatting outside the rewritten settings. It keeps widths below 768 only with
 `request_dimensions = true`. Other recipes show a rebuild warning. If this
 daemon shares embeddings, replicas need the same recipe before they can reuse
-its vectors. Running daemons must support restart before the command writes the
-config. The command waits for every restart; if a restart fails, rerun the
+its vectors. When switching providers, running daemons must support restart
+before the command writes the config. The command waits for every restart; if a restart fails, rerun the
 command to retry. A refused restart restores the configuration file. Older Kata
 releases reject the `local` config key.
 
@@ -3378,6 +3433,11 @@ workflow, including definitions that have changed or disappeared.
 When a look-alike stops a new issue, press `Ctrl+f` in the form to create it
 anyway. If you change the title or body, the warning goes away and Kata checks
 the issue again when you save it.
+
+Text boxes in issue forms hold up to 10,000 lines. For a longer description or
+comment, press `Ctrl+e` to edit it in `$VISUAL` or `$EDITOR`, then `Ctrl+o` to
+save it in full. A paste that would pass the limit is refused, and your draft
+stays as it was.
 
 In the detail **Comments** tab, press `R` to reply to the selected comment.
 Press `Ctrl+r` to change the reply kind and `Ctrl+o` to submit. After a

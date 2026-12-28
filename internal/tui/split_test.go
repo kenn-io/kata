@@ -10,31 +10,32 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/splitlayout"
 )
 
 type splitSearchRestoreAPI struct {
 	KataAPI
-	issue        *Issue
+	issue        *tuiclient.Issue
 	issueCalls   int
 	lastIssueRef string
 }
 
-func (a *splitSearchRestoreAPI) GetIssueDetail(_ context.Context, _ int64, ref string) (*IssueDetail, error) {
+func (a *splitSearchRestoreAPI) GetIssueDetail(_ context.Context, _ int64, ref string) (*tuiclient.IssueDetail, error) {
 	a.issueCalls++
 	a.lastIssueRef = ref
-	return &IssueDetail{Issue: a.issue}, nil
+	return &tuiclient.IssueDetail{Issue: a.issue}, nil
 }
 
-func (*splitSearchRestoreAPI) ListComments(context.Context, int64, string) ([]CommentEntry, error) {
+func (*splitSearchRestoreAPI) ListComments(context.Context, int64, string) ([]tuiclient.CommentEntry, error) {
 	return nil, nil
 }
 
-func (*splitSearchRestoreAPI) ListEvents(context.Context, int64, string) ([]EventLogEntry, error) {
+func (*splitSearchRestoreAPI) ListEvents(context.Context, int64, string) ([]tuiclient.EventLogEntry, error) {
 	return nil, nil
 }
 
-func (*splitSearchRestoreAPI) ListLinks(context.Context, int64, string) ([]LinkEntry, error) {
+func (*splitSearchRestoreAPI) ListLinks(context.Context, int64, string) ([]tuiclient.LinkEntry, error) {
 	return nil, nil
 }
 
@@ -46,8 +47,8 @@ func TestSplit_InboxDetailNavEscPopsNavStack(t *testing.T) {
 	m.scope = scope{projectID: 2, projectName: "capture-project", inbox: true,
 		homeProjectID: 7, homeProjectName: "example-project", scopeGen: 1}
 	m.inboxReturn = &inboxReturnState{scope: homedScope(7, "example-project")}
-	current := Issue{ProjectID: 2, UID: "01TEST-nnn5", ShortID: "nnn5", Title: "jumped issue", Status: "open"}
-	prior := Issue{ProjectID: 2, UID: "01TEST-old9", ShortID: "old9", Title: "prior issue", Status: "open"}
+	current := tuiclient.Issue{ProjectID: 2, UID: "01TEST-nnn5", ShortID: "nnn5", Title: "jumped issue", Status: "open"}
+	prior := tuiclient.Issue{ProjectID: 2, UID: "01TEST-old9", ShortID: "old9", Title: "prior issue", Status: "open"}
 	m.detail = detailModel{
 		issue:    &current,
 		scopePID: 2,
@@ -79,7 +80,7 @@ func splitTestSetup(t *testing.T) (Model, func()) {
 	t.Setenv("NO_COLOR", "")
 	applyDefaultColorMode()
 	m := initialModel(Options{})
-	m.api = NewClient("http://daemon.example", nil)
+	m.api = tuiclient.NewClient("http://daemon.example", nil)
 	m.scope = scope{projectID: 7, projectName: "kata"}
 	m.list.loading = false
 	m.list.issues = snapListFixture()
@@ -152,7 +153,7 @@ func TestEmacsSectionSplitFocus(t *testing.T) {
 	m, cleanup := splitTestSetup(t)
 	defer cleanup()
 	m.detail = detailFixture()
-	m.detail.children = []Issue{{UID: "01TEST-child"}}
+	m.detail.children = []tuiclient.Issue{{UID: "01TEST-child"}}
 	m.list.cursor = 1
 	m.focus = focusList
 	next := tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl, Text: "j"}
@@ -177,7 +178,7 @@ func TestEmacsInputAndModalOwnNavigationKeys(t *testing.T) {
 		name  string
 		apply func(*Model)
 	}{
-		{"search", func(m *Model) { m.input = newSearchBar(ListFilter{}) }},
+		{"search", func(m *Model) { m.input = newSearchBar(tuiclient.ListFilter{}) }},
 		{"modal", func(m *Model) { m.modal = modalQuitConfirm }},
 	} {
 		t.Run(state.name, func(t *testing.T) {
@@ -250,7 +251,7 @@ func TestSplit_CursorMoveRetargetsDetail(t *testing.T) {
 func splitSearchTransitionFixture(t *testing.T) (Model, func()) {
 	t.Helper()
 	m, cleanup := splitTestSetup(t)
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "other row", Status: "open"},
 		{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "target row", Status: "open"},
 	}
@@ -296,7 +297,7 @@ func TestSplit_SearchEnterRetargetsDetailToFilteredResult(t *testing.T) {
 func TestSplit_SearchEnterWithNoResultsClearsDetail(t *testing.T) {
 	m, cleanup := splitTestSetup(t)
 	defer cleanup()
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "other row", Status: "open"},
 	}
 	m.list.cursor = 0
@@ -340,7 +341,7 @@ func TestStacked_SearchArrowNavigationDoesNotRetargetHiddenDetail(t *testing.T) 
 	m, cleanup := splitTestSetup(t)
 	defer cleanup()
 	m, _ = updateModel(m, tea.WindowSizeMsg{Width: 100, Height: 40})
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "first row", Status: "open"},
 		{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "second row", Status: "open"},
 	}
@@ -394,7 +395,7 @@ func TestSplit_ListRefreshFollowsSelectionAfterClose(t *testing.T) {
 				t.Run(tc.name+"/"+focusName+"/"+fetchKind, func(t *testing.T) {
 					m, cleanup := splitTestSetup(t)
 					defer cleanup()
-					m.list.issues = []Issue{
+					m.list.issues = []tuiclient.Issue{
 						testIssue("aaa1", withStatus("open")),
 						testIssue("bbb2", withStatus("open")),
 						testIssue("ccc3", withStatus("open")),
@@ -407,7 +408,7 @@ func TestSplit_ListRefreshFollowsSelectionAfterClose(t *testing.T) {
 					oldGen, oldFollowGen := m.detail.gen, m.nextDetailFollowGen
 
 					// The queue fetch includes closed issues; the open filter hides them.
-					issues := append([]Issue(nil), m.list.issues...)
+					issues := append([]tuiclient.Issue(nil), m.list.issues...)
 					issues[tc.cursor].Status = "closed"
 					var msg tea.Msg = refetchedMsg{dispatchKey: m.currentCacheKey(), issues: issues}
 					if fetchKind == "initial" {
@@ -463,7 +464,7 @@ func TestSplit_ListRefreshWaitsForEditingInput(t *testing.T) {
 				defer cleanup()
 				api, requestPath := captureCreateIssue(t)
 				m.api = api
-				m.list.issues = []Issue{
+				m.list.issues = []tuiclient.Issue{
 					testIssue("aaa1", withStatus("open")),
 					testIssue("bbb2", withStatus("open")),
 				}[:count]
@@ -476,7 +477,7 @@ func TestSplit_ListRefreshWaitsForEditingInput(t *testing.T) {
 					m, _ = m.openInput(inputPriorityPrompt)
 				}
 				m.input.activeField().setValue("2")
-				issues := append([]Issue(nil), m.list.issues...)
+				issues := append([]tuiclient.Issue(nil), m.list.issues...)
 				issues[0].Status = "closed"
 				m, _ = updateModel(m, refetchedMsg{dispatchKey: m.currentCacheKey(), issues: issues})
 				require.NotNil(t, m.detail.issue)
@@ -540,13 +541,13 @@ func TestSplit_PromptErrorKeepsEditingTarget(t *testing.T) {
 			defer cleanup()
 			api, requestPath := captureCreateIssue(t)
 			m.api = api
-			m.list.issues = []Issue{testIssue("aaa1", withStatus("open")), testIssue("bbb2", withStatus("open"))}
+			m.list.issues = []tuiclient.Issue{testIssue("aaa1", withStatus("open")), testIssue("bbb2", withStatus("open"))}
 			m.list.filter.Status = "open"
 			m, _ = m.scheduleDetailFollow()
 			m.focus = focusDetail
 			m, _ = m.openInput(inputPriorityPrompt)
 			m.input.activeField().setValue("9")
-			issues := append([]Issue(nil), m.list.issues...)
+			issues := append([]tuiclient.Issue(nil), m.list.issues...)
 			issues[0].Status = "closed"
 			m, _ = updateModel(m, refetchedMsg{dispatchKey: m.currentCacheKey(), issues: issues})
 
@@ -599,7 +600,7 @@ func TestSplit_ListRefreshPreservesDetailNavigation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m, cleanup := splitTestSetup(t)
 			defer cleanup()
-			m.list.issues = []Issue{
+			m.list.issues = []tuiclient.Issue{
 				testIssue("aaa1", withStatus("open")),
 				testIssue("bbb2", withStatus("open")),
 			}[:tc.count]
@@ -612,7 +613,7 @@ func TestSplit_ListRefreshPreservesDetailNavigation(t *testing.T) {
 				m, _ = updateModel(m, detailFetchedMsg{gen: m.detail.gen, issue: &issue})
 			}
 			jumped := m.detail
-			issues := append([]Issue(nil), m.list.issues...)
+			issues := append([]tuiclient.Issue(nil), m.list.issues...)
 			issues[0].Status = "closed"
 
 			m, cmd := updateModel(m, refetchedMsg{dispatchKey: m.currentCacheKey(), issues: issues})
@@ -634,7 +635,7 @@ func TestSplit_SearchResultsRefetchRetargetsChangedHighlight(t *testing.T) {
 
 	m, refetchCmd := stepModel(m, refetchedMsg{
 		dispatchKey: m.currentCacheKey(),
-		issues: []Issue{
+		issues: []tuiclient.Issue{
 			{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "other row", Status: "open"},
 			{ProjectID: 7, UID: "01TEST-ccc3", ShortID: "ccc3", Title: "target replacement", Status: "open"},
 		},
@@ -655,7 +656,7 @@ func TestSplit_SearchResultsRefetchClearsDetailWhenResultsDisappear(t *testing.T
 
 	m, refetchCmd := stepModel(m, refetchedMsg{
 		dispatchKey: m.currentCacheKey(),
-		issues: []Issue{
+		issues: []tuiclient.Issue{
 			{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "other row", Status: "open"},
 		},
 	})
@@ -679,7 +680,7 @@ func TestSplit_SearchResultsRefetchKeepsMatchingDetailWithoutFollow(t *testing.T
 
 	m, refetchCmd := stepModel(m, refetchedMsg{
 		dispatchKey: m.currentCacheKey(),
-		issues: []Issue{
+		issues: []tuiclient.Issue{
 			{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "target row refreshed", Status: "open"},
 			{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "other row", Status: "open"},
 		},
@@ -732,7 +733,7 @@ func TestSplit_SearchCancelRetargetsDetailToRestoredSelection(t *testing.T) {
 
 	m, _ = stepModel(m, refetchedMsg{
 		dispatchKey: m.currentCacheKey(),
-		issues: []Issue{
+		issues: []tuiclient.Issue{
 			{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "other row", Status: "open"},
 			{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "target row", Status: "open"},
 		},
@@ -808,7 +809,7 @@ func TestSplit_SearchCancelWhileStackedRestoresHiddenDetail(t *testing.T) {
 func TestSplit_SearchCancelRestoresDetailWhenPreFilterHasNoRows(t *testing.T) {
 	m, cleanup := splitTestSetup(t)
 	defer cleanup()
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "original detail", Status: "open"},
 		{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "target row", Status: "open"},
 	}
@@ -825,8 +826,8 @@ func TestSplit_SearchCancelRestoresDetailWhenPreFilterHasNoRows(t *testing.T) {
 		scopePID:  7,
 		gen:       41,
 		activeTab: tabEvents,
-		comments:  []CommentEntry{{ID: 1, Body: "original comment"}},
-		events: []EventLogEntry{{
+		comments:  []tuiclient.CommentEntry{{ID: 1, Body: "original comment"}},
+		events: []tuiclient.EventLogEntry{{
 			ID:      2,
 			Payload: map[string]any{"state": "original"},
 		}},
@@ -896,7 +897,7 @@ func TestSplit_SearchCancelRestoresDetailWhenPreFilterHasNoRows(t *testing.T) {
 	}
 	m, _ = stepModel(m, refetchedMsg{
 		dispatchKey: m.currentCacheKey(),
-		issues: []Issue{
+		issues: []tuiclient.Issue{
 			{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "original detail", Status: "open"},
 			{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "target row", Status: "open"},
 		},
@@ -916,7 +917,7 @@ func TestSplit_SearchCancelRestoresDetailWhenPreFilterHasNoRows(t *testing.T) {
 func TestSplit_SearchCancelDoesNotCaptureSearchCreatedDetailAfterResize(t *testing.T) {
 	m, cleanup := splitTestSetup(t)
 	defer cleanup()
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "other row", Status: "open"},
 		{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "target row", Status: "open"},
 	}
@@ -966,7 +967,7 @@ func TestSplit_SearchCancelDoesNotCaptureSearchCreatedDetailAfterResize(t *testi
 func TestSplit_SearchDetailSnapshotTracksAsyncCompletion(t *testing.T) {
 	m, cleanup := splitTestSetup(t)
 	defer cleanup()
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "loading detail", Status: "open"},
 		{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "target row", Status: "open"},
 	}
@@ -991,12 +992,12 @@ func TestSplit_SearchDetailSnapshotTracksAsyncCompletion(t *testing.T) {
 	m, _ = stepModel(m, detailFetchedMsg{
 		gen:      41,
 		issue:    &completed,
-		parent:   &IssueRef{UID: "01TEST-ppp3", ShortID: "ppp3", Title: "parent", Status: "open"},
-		children: []Issue{{ProjectID: 7, UID: "01TEST-ccc3", ShortID: "ccc3", Title: "child", Status: "open"}},
+		parent:   &tuiclient.IssueRef{UID: "01TEST-ppp3", ShortID: "ppp3", Title: "parent", Status: "open"},
+		children: []tuiclient.Issue{{ProjectID: 7, UID: "01TEST-ccc3", ShortID: "ccc3", Title: "child", Status: "open"}},
 	})
 	m, _ = stepModel(m, commentsFetchedMsg{
 		gen:      41,
-		comments: []CommentEntry{{ID: 1, Body: "fresh comment"}},
+		comments: []tuiclient.CommentEntry{{ID: 1, Body: "fresh comment"}},
 	})
 	eventsErr := errors.New("events temporarily unavailable")
 	m, _ = stepModel(m, eventsFetchedMsg{gen: 41, err: eventsErr})
@@ -1039,7 +1040,7 @@ func TestSplit_SearchDetailSnapshotTracksAsyncCompletion(t *testing.T) {
 func TestSplit_SearchCancelPrefersCompletedSnapshotOverStaleMatchingDetail(t *testing.T) {
 	m, cleanup := splitTestSetup(t)
 	defer cleanup()
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "loading detail", Status: "open"},
 		{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "target row", Status: "open"},
 	}
@@ -1112,7 +1113,7 @@ func TestSplit_SearchCancelPrefersCompletedSnapshotOverStaleMatchingDetail(t *te
 func TestStacked_SearchCancelRefetchesAndCompletesRestoredSnapshot(t *testing.T) {
 	m, cleanup := splitTestSetup(t)
 	defer cleanup()
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "loading detail", Status: "open"},
 		{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "target row", Status: "open"},
 	}
@@ -1166,9 +1167,9 @@ func TestStacked_SearchCancelRefetchesAndCompletesRestoredSnapshot(t *testing.T)
 			m.detail.commentsLoading, m.detail.eventsLoading, m.detail.linksLoading)
 	}
 
-	m, _ = stepModel(m, commentsFetchedMsg{gen: 41, comments: []CommentEntry{{ID: 1, Body: "fresh comment"}}})
-	m, _ = stepModel(m, eventsFetchedMsg{gen: 41, events: []EventLogEntry{{ID: 2}}})
-	m, _ = stepModel(m, linksFetchedMsg{gen: 41, links: []LinkEntry{{Type: "related"}}})
+	m, _ = stepModel(m, commentsFetchedMsg{gen: 41, comments: []tuiclient.CommentEntry{{ID: 1, Body: "fresh comment"}}})
+	m, _ = stepModel(m, eventsFetchedMsg{gen: 41, events: []tuiclient.EventLogEntry{{ID: 2}}})
+	m, _ = stepModel(m, linksFetchedMsg{gen: 41, links: []tuiclient.LinkEntry{{Type: "related"}}})
 	if m.detail.commentsLoading || m.detail.eventsLoading || m.detail.linksLoading {
 		t.Fatalf("late restored responses left loading flags = %v/%v/%v, want all false",
 			m.detail.commentsLoading, m.detail.eventsLoading, m.detail.linksLoading)
@@ -1183,7 +1184,7 @@ func TestStacked_SearchCancelRefetchesAndCompletesRestoredSnapshot(t *testing.T)
 func TestSplit_SearchCancelPreservesNewerMatchingLiveDetail(t *testing.T) {
 	m, cleanup := splitTestSetup(t)
 	defer cleanup()
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "loading detail", Status: "open"},
 		{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "target row", Status: "open"},
 	}
@@ -1191,12 +1192,12 @@ func TestSplit_SearchCancelPreservesNewerMatchingLiveDetail(t *testing.T) {
 	m.list.selectedUID = "01TEST-aaa1"
 	m.list.selectedProjectID = 7
 	seed := m.list.issues[0]
-	childOne := Issue{ProjectID: 7, UID: "01TEST-ccc3", ShortID: "ccc3", Title: "child one", Status: "open"}
-	childTwo := Issue{ProjectID: 7, UID: "01TEST-ddd4", ShortID: "ddd4", Title: "child two", Status: "open"}
-	navIssue := Issue{ProjectID: 7, UID: "01TEST-nnn5", ShortID: "nnn5", Title: "prior nav", Status: "open"}
+	childOne := tuiclient.Issue{ProjectID: 7, UID: "01TEST-ccc3", ShortID: "ccc3", Title: "child one", Status: "open"}
+	childTwo := tuiclient.Issue{ProjectID: 7, UID: "01TEST-ddd4", ShortID: "ddd4", Title: "child two", Status: "open"}
+	navIssue := tuiclient.Issue{ProjectID: 7, UID: "01TEST-nnn5", ShortID: "nnn5", Title: "prior nav", Status: "open"}
 	m.detail = detailModel{
 		issue:       &seed,
-		children:    []Issue{childOne, childTwo},
+		children:    []tuiclient.Issue{childOne, childTwo},
 		detailFocus: focusChildren,
 		loading:     true,
 		gen:         41,
@@ -1221,7 +1222,7 @@ func TestSplit_SearchCancelPreservesNewerMatchingLiveDetail(t *testing.T) {
 	completed := m.list.issues[0]
 	completed.Title = "older completed snapshot"
 	m, _ = stepModel(m, detailFetchedMsg{
-		gen: 41, issue: &completed, children: []Issue{childOne, childTwo},
+		gen: 41, issue: &completed, children: []tuiclient.Issue{childOne, childTwo},
 	})
 
 	m, toTargetCmd := updateModel(m, tea.WindowSizeMsg{Width: 160, Height: 40})
@@ -1242,10 +1243,10 @@ func TestSplit_SearchCancelPreservesNewerMatchingLiveDetail(t *testing.T) {
 	newest := m.list.issues[0]
 	newest.Title = "newest live detail"
 	m, _ = stepModel(m, detailFetchedMsg{
-		gen: newerGen, issue: &newest, children: []Issue{childOne, childTwo},
+		gen: newerGen, issue: &newest, children: []tuiclient.Issue{childOne, childTwo},
 	})
 	m, _ = stepModel(m, commentsFetchedMsg{
-		gen: newerGen, comments: []CommentEntry{{ID: 9, Body: "newest live comment"}},
+		gen: newerGen, comments: []tuiclient.CommentEntry{{ID: 9, Body: "newest live comment"}},
 	})
 
 	m, _ = stepModel(m, tea.KeyPressMsg{Code: tea.KeyEsc})
@@ -1292,7 +1293,7 @@ func TestSplit_SearchCancelMergesSnapshotMutationIntoNewerMatchingLiveDetail(t *
 			name: "success",
 			mutation: mutationDoneMsg{
 				origin: "detail", gen: 41, kind: "close",
-				resp: &MutationResp{Issue: &Issue{
+				resp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{
 					ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Status: "closed",
 				}},
 			},
@@ -1358,7 +1359,7 @@ func TestSplit_SearchCancelMergesSnapshotMutationIntoNewerMatchingLiveDetail(t *
 func TestSplit_SearchCancelSnapshotInvalidatesDifferentLiveFollow(t *testing.T) {
 	m, cleanup := splitTestSetup(t)
 	defer cleanup()
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "loading detail", Status: "open"},
 		{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "target row", Status: "open"},
 	}
@@ -1424,7 +1425,7 @@ func TestSplit_SearchCancelConvergesSnapshotWithSameGenerationMutation(t *testin
 			name: "success",
 			mutation: mutationDoneMsg{
 				origin: "detail", gen: 41, kind: "close",
-				resp: &MutationResp{Issue: &Issue{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Status: "closed"}},
+				resp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Status: "closed"}},
 			},
 			wantStatus: "closed #aaa1",
 		},
@@ -1433,7 +1434,7 @@ func TestSplit_SearchCancelConvergesSnapshotWithSameGenerationMutation(t *testin
 		t.Run(tc.name, func(t *testing.T) {
 			m, cleanup := splitTestSetup(t)
 			defer cleanup()
-			m.list.issues = []Issue{
+			m.list.issues = []tuiclient.Issue{
 				{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "loading detail", Status: "open"},
 				{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "target row", Status: "open"},
 			}
@@ -1486,7 +1487,7 @@ func TestSplit_SearchCancelConvergesSnapshotWithSameGenerationMutation(t *testin
 func TestSplit_SearchRetargetMutationDefersReadsUntilRestore(t *testing.T) {
 	m, cleanup := splitSearchTransitionFixture(t)
 	defer cleanup()
-	closed := Issue{
+	closed := tuiclient.Issue{
 		ProjectID: 7,
 		UID:       "01TEST-aaa1",
 		ShortID:   "aaa1",
@@ -1508,7 +1509,7 @@ func TestSplit_SearchRetargetMutationDefersReadsUntilRestore(t *testing.T) {
 		origin: "detail",
 		gen:    41,
 		kind:   "close",
-		resp: &MutationResp{Issue: &Issue{
+		resp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{
 			ProjectID: 7,
 			UID:       "01TEST-aaa1",
 			ShortID:   "aaa1",
@@ -1550,7 +1551,7 @@ func TestSplit_SearchRetargetMutationDefersReadsUntilRestore(t *testing.T) {
 
 	m, _ = stepModel(m, refetchedMsg{
 		dispatchKey: m.currentCacheKey(),
-		issues: []Issue{
+		issues: []tuiclient.Issue{
 			closed,
 			{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "target row", Status: "open"},
 		},
@@ -1563,7 +1564,7 @@ func TestSplit_SearchRetargetMutationDefersReadsUntilRestore(t *testing.T) {
 func TestSplit_SearchCancelRejectsOlderSameGenerationFetchResults(t *testing.T) {
 	m, cleanup := splitTestSetup(t)
 	defer cleanup()
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "initial detail", Status: "open"},
 		{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "target row", Status: "open"},
 	}
@@ -1580,12 +1581,12 @@ func TestSplit_SearchCancelRejectsOlderSameGenerationFetchResults(t *testing.T) 
 	}
 
 	oldAPI := &fakeDetailAPI{
-		getIssueResult: &Issue{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "older issue response", Status: "open"},
-		commentsResult: []CommentEntry{{ID: 1, Body: "older comment response"}},
+		getIssueResult: &tuiclient.Issue{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "older issue response", Status: "open"},
+		commentsResult: []tuiclient.CommentEntry{{ID: 1, Body: "older comment response"}},
 	}
 	newAPI := &fakeDetailAPI{
-		getIssueResult: &Issue{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "newer issue response", Status: "open"},
-		commentsResult: []CommentEntry{{ID: 2, Body: "newer comment response"}},
+		getIssueResult: &tuiclient.Issue{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "newer issue response", Status: "open"},
+		commentsResult: []tuiclient.CommentEntry{{ID: 2, Body: "newer comment response"}},
 	}
 	oldIssueCmd := fetchIssue(oldAPI, 7, "aaa1", 41)
 	oldCommentsCmd := fetchComments(oldAPI, 7, "aaa1", 41)
@@ -1622,7 +1623,7 @@ func TestSplit_SearchCancelRejectsOlderSameGenerationFetchResults(t *testing.T) 
 func TestSplit_SearchSnapshotRejectsAllDepartedFetches(t *testing.T) {
 	m, cleanup := splitTestSetup(t)
 	defer cleanup()
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "initial detail", Status: "open"},
 		{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "target row", Status: "open"},
 	}
@@ -1638,12 +1639,12 @@ func TestSplit_SearchSnapshotRejectsAllDepartedFetches(t *testing.T) {
 		m, _ = stepModel(m, runeKey(r))
 	}
 	oldAPI := &fakeDetailAPI{
-		getIssueResult: &Issue{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "older issue response", Status: "open"},
-		commentsResult: []CommentEntry{{ID: 1, Body: "older comment response"}},
+		getIssueResult: &tuiclient.Issue{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "older issue response", Status: "open"},
+		commentsResult: []tuiclient.CommentEntry{{ID: 1, Body: "older comment response"}},
 	}
 	newAPI := &fakeDetailAPI{
-		getIssueResult: &Issue{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "newer issue response", Status: "open"},
-		commentsResult: []CommentEntry{{ID: 2, Body: "newer comment response"}},
+		getIssueResult: &tuiclient.Issue{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "newer issue response", Status: "open"},
+		commentsResult: []tuiclient.CommentEntry{{ID: 2, Body: "newer comment response"}},
 	}
 	oldIssueCmd := fetchIssue(oldAPI, 7, "aaa1", 41)
 	oldCommentsCmd := fetchComments(oldAPI, 7, "aaa1", 41)
@@ -1684,10 +1685,10 @@ func stackedSearchTransitionFixture(t *testing.T) (Model, func()) {
 	applyDefaultColorMode()
 
 	m := initialModel(Options{})
-	m.api = NewClient("http://daemon.example", nil)
+	m.api = tuiclient.NewClient("http://daemon.example", nil)
 	m.scope = scope{projectID: 7, projectName: "example-project"}
 	m.list.loading = false
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "other row", Status: "open"},
 		{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "target row", Status: "open"},
 	}
@@ -1773,10 +1774,10 @@ func TestStacked_SearchResizeIntoSplitRetargetsInheritedDetail(t *testing.T) {
 	defer applyDefaultColorMode()
 
 	m := initialModel(Options{})
-	m.api = NewClient("http://daemon.example", nil)
+	m.api = tuiclient.NewClient("http://daemon.example", nil)
 	m.scope = scope{projectID: 7, projectName: "example-project"}
 	m.list.loading = false
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "other row", Status: "open"},
 		{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "target row", Status: "open"},
 	}
@@ -1878,7 +1879,7 @@ func TestSplit_InitialFetchBootstrapsDetailPane(t *testing.T) {
 	applyDefaultColorMode()
 	defer applyDefaultColorMode()
 	m := initialModel(Options{})
-	m.api = NewClient("http://daemon.example", nil)
+	m.api = tuiclient.NewClient("http://daemon.example", nil)
 	m.scope = scope{projectID: 7, projectName: "kata"}
 	m, _ = updateModel(m, tea.WindowSizeMsg{Width: 160, Height: 40})
 	if m.layout != splitlayout.Split {
@@ -1916,7 +1917,7 @@ func TestSplit_StackedToSplitResizeBootstrapsDetailPane(t *testing.T) {
 	applyDefaultColorMode()
 	defer applyDefaultColorMode()
 	m := initialModel(Options{})
-	m.api = NewClient("http://daemon.example", nil)
+	m.api = tuiclient.NewClient("http://daemon.example", nil)
 	m.scope = scope{projectID: 7, projectName: "kata"}
 	// Boot stacked, then deliver the list payload while still stacked.
 	m, _ = updateModel(m, tea.WindowSizeMsg{Width: 100, Height: 40})
@@ -1959,7 +1960,7 @@ func TestSplit_InitialFetchSkipsBootstrapInStacked(t *testing.T) {
 	applyDefaultColorMode()
 	defer applyDefaultColorMode()
 	m := initialModel(Options{})
-	m.api = NewClient("http://daemon.example", nil)
+	m.api = tuiclient.NewClient("http://daemon.example", nil)
 	m.scope = scope{projectID: 7, projectName: "kata"}
 	m, _ = updateModel(m, tea.WindowSizeMsg{Width: 100, Height: 40})
 	if m.layout != splitlayout.Stacked {
@@ -2126,7 +2127,7 @@ func TestSplit_SuggestionMenuClampedToDetailPane(t *testing.T) {
 	// Seed the label cache so the menu has a known row to find.
 	m.projectLabels.byProject[7] = labelCacheEntry{
 		pid: 7, gen: 1,
-		labels: []LabelCount{{Label: "alpha", Count: 1}},
+		labels: []tuiclient.LabelCount{{Label: "alpha", Count: 1}},
 	}
 	m, _ = m.openInput(inputLabelPrompt)
 	got := m.viewContent()
@@ -2265,7 +2266,7 @@ func TestSplit_ListMutation_LandsOnListWhileFocusDetail(t *testing.T) {
 	}
 	mut := mutationDoneMsg{
 		origin: "list", kind: "close",
-		resp: &MutationResp{Issue: &Issue{UID: "01TEST-42aa", ShortID: "42aa", Status: "closed"}},
+		resp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-42aa", ShortID: "42aa", Status: "closed"}},
 	}
 	nm, _ := updateModel(m, mut)
 	if nm.list.status == "" {
@@ -2285,7 +2286,7 @@ func TestSplit_ListMutation_LandsOnListWhileFocusDetail(t *testing.T) {
 func TestSplit_DetailMutation_LandsOnDetailWhileFocusList(t *testing.T) {
 	m, cleanup := splitTestSetup(t)
 	defer cleanup()
-	m.detail.issue = &Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Title: "to edit"}
+	m.detail.issue = &tuiclient.Issue{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Title: "to edit"}
 	m.detail.scopePID = 7
 	m.detail.gen = 5
 	m.focus = focusList
@@ -2294,7 +2295,7 @@ func TestSplit_DetailMutation_LandsOnDetailWhileFocusList(t *testing.T) {
 	}
 	mut := mutationDoneMsg{
 		origin: "detail", gen: 5, kind: "body.edit",
-		resp: &MutationResp{Issue: &Issue{UID: "01TEST-42aa", ShortID: "42aa", Body: "new"}},
+		resp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-42aa", ShortID: "42aa", Body: "new"}},
 	}
 	nm, _ := updateModel(m, mut)
 	if nm.detail.status == "" {
@@ -2368,7 +2369,7 @@ func TestSplit_CursorFollow_RetargetsOnSameShortIDDifferentProject(t *testing.T)
 	// cross-project case all-projects mode would surface. UIDs differ
 	// because UID is globally unique.
 	m.scope = scope{allProjects: true}
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-aaa1A", ShortID: "aaa1", Title: "row A in proj 7", Status: "open"},
 		{ProjectID: 8, UID: "01TEST-aaa1B", ShortID: "aaa1", Title: "row B in proj 8", Status: "open"},
 	}
@@ -2409,7 +2410,7 @@ func TestSearchRenderedRowsMatchPagingAndClicks(t *testing.T) {
 	for _, size := range [][2]int{{80, 1}, {80, 2}, {80, 3}, {80, 4}, {80, 9}, {160, 40}} {
 		m := resizeModel(newTestModel(), size[0], size[1])
 		m.authCapabilitiesRequired, m.authCapabilitiesReady = true, true
-		m.activeAuth = AuthInfo{Kind: "none"}
+		m.activeAuth = tuiclient.AuthInfo{Kind: "none"}
 		m.opts.Mouse = true
 		m.list.issues = makeTestIssues(60)
 		m = m.applyListViewportCache()

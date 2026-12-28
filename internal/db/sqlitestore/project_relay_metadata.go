@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 type contextExecer interface {
@@ -48,7 +49,7 @@ func deleteProjectRelayMetadata(ctx context.Context, execer contextExecer, proje
 	if err != nil {
 		return err
 	}
-	return db.ClearDisplacedRelayReceipts(ctx, execer, projectUID)
+	return feddb.ClearDisplacedRelayReceipts(ctx, execer, projectUID)
 }
 
 func retireProjectFederationUIDStateTx(ctx context.Context, tx *sql.Tx, projectUID string) error {

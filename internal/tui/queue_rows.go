@@ -5,6 +5,8 @@ import (
 	"maps"
 	"slices"
 	"sort"
+
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 type childSortMode int
@@ -15,7 +17,7 @@ const (
 	childSortPriority
 )
 
-func (m childSortMode) label() string {
+func (m childSortMode) Label() string {
 	switch m {
 	case childSortTemporal:
 		return "temporal"
@@ -45,7 +47,7 @@ const (
 	issueListViewFlat
 )
 
-func (m issueListViewMode) label() string {
+func (m issueListViewMode) Label() string {
 	if m == issueListViewFlat {
 		return "flat"
 	}
@@ -64,7 +66,7 @@ type issueKey struct {
 // issueKeysByUID indexes the loaded issues' keys by issue UID, for resolving
 // parent peers. Issues without a UID (a daemon predating the field) are not
 // indexed; their children render top-level.
-func issueKeysByUID(issues []Issue) map[string]issueKey {
+func issueKeysByUID(issues []tuiclient.Issue) map[string]issueKey {
 	keys := make(map[string]issueKey, len(issues))
 	for _, iss := range issues {
 		if iss.UID == "" {
@@ -80,7 +82,7 @@ func issueKeysByUID(issues []Issue) map[string]issueKey {
 // short_id match inside the child's project would be wrong twice over: it
 // misses the real parent and can capture an unrelated issue that reuses the
 // short_id.
-func parentKeyIn(iss Issue, keysByUID map[string]issueKey) (issueKey, bool) {
+func parentKeyIn(iss tuiclient.Issue, keysByUID map[string]issueKey) (issueKey, bool) {
 	if iss.Parent == nil || iss.Parent.UID == "" {
 		return issueKey{}, false
 	}
@@ -89,7 +91,7 @@ func parentKeyIn(iss Issue, keysByUID map[string]issueKey) (issueKey, bool) {
 }
 
 type queueRow struct {
-	issue       Issue
+	issue       tuiclient.Issue
 	key         issueKey
 	depth       int
 	hasChildren bool
@@ -100,19 +102,19 @@ type queueRow struct {
 
 type expansionSet map[issueKey]bool
 
-func buildQueueRows(issues []Issue, filter ListFilter, expanded expansionSet) []queueRow {
+func buildQueueRows(issues []tuiclient.Issue, filter tuiclient.ListFilter, expanded expansionSet) []queueRow {
 	return buildQueueRowsWithSort(issues, filter, expanded, childSortTopological)
 }
 
 func buildQueueRowsWithSort(
-	issues []Issue, filter ListFilter, expanded expansionSet, childSort childSortMode,
+	issues []tuiclient.Issue, filter tuiclient.ListFilter, expanded expansionSet, childSort childSortMode,
 ) []queueRow {
 	return buildQueueRowsWithView(issues, filter, expanded, childSort, issueListViewNested)
 }
 
 func buildQueueRowsWithView(
-	issues []Issue,
-	filter ListFilter,
+	issues []tuiclient.Issue,
+	filter tuiclient.ListFilter,
 	expanded expansionSet,
 	childSort childSortMode,
 	viewMode issueListViewMode,
@@ -140,7 +142,7 @@ func buildQueueRowsWithView(
 	return state.rows
 }
 
-func buildFlatQueueRows(issues []Issue, filter ListFilter) []queueRow {
+func buildFlatQueueRows(issues []tuiclient.Issue, filter tuiclient.ListFilter) []queueRow {
 	filterActive := hasActiveQueueFilter(filter)
 	rows := make([]queueRow, 0, len(issues))
 	for _, iss := range issues {
@@ -154,11 +156,11 @@ func buildFlatQueueRows(issues []Issue, filter ListFilter) []queueRow {
 }
 
 type queueBuildState struct {
-	byKey            map[issueKey]Issue
+	byKey            map[issueKey]tuiclient.Issue
 	keysByUID        map[string]issueKey
 	childrenByParent map[issueKey][]issueKey
 	order            []issueKey
-	filter           ListFilter
+	filter           tuiclient.ListFilter
 	filterActive     bool
 	revealMatches    bool
 	expanded         expansionSet
@@ -170,11 +172,11 @@ type queueBuildState struct {
 }
 
 func newQueueBuildState(
-	issues []Issue, filter ListFilter, expanded expansionSet, childSort childSortMode,
+	issues []tuiclient.Issue, filter tuiclient.ListFilter, expanded expansionSet, childSort childSortMode,
 ) *queueBuildState {
 	state := &queueBuildState{
 		rows:             make([]queueRow, 0, len(issues)),
-		byKey:            make(map[issueKey]Issue, len(issues)),
+		byKey:            make(map[issueKey]tuiclient.Issue, len(issues)),
 		keysByUID:        issueKeysByUID(issues),
 		childrenByParent: make(map[issueKey][]issueKey),
 		order:            make([]issueKey, 0, len(issues)),
@@ -229,7 +231,7 @@ func (s *queueBuildState) computeIncluded() {
 // parentKey returns the in-list key of iss's parent (matched by UID) and
 // ok=true; ok=false when the issue has no parent or the parent is not among
 // the loaded issues.
-func (s *queueBuildState) parentKey(iss Issue) (issueKey, bool) {
+func (s *queueBuildState) parentKey(iss tuiclient.Issue) (issueKey, bool) {
 	return parentKeyIn(iss, s.keysByUID)
 }
 
@@ -362,7 +364,7 @@ func (s *queueBuildState) priorityChildKeys(children []issueKey) []issueKey {
 	if len(children) < 2 {
 		return children
 	}
-	rank := func(iss Issue) int64 {
+	rank := func(iss tuiclient.Issue) int64 {
 		if iss.Priority == nil {
 			return 5
 		}
@@ -393,7 +395,7 @@ func (s *queueBuildState) topologicalChildKeys(children []issueKey) []issueKey {
 	// authoritative — siblings may span projects, so two of them can share a
 	// short_id. A peer without a UID (a daemon predating the field) falls
 	// back to short_id only while exactly one sibling carries it.
-	resolveBlocked := func(peer LinkPeer) (issueKey, bool) {
+	resolveBlocked := func(peer tuiclient.LinkPeer) (issueKey, bool) {
 		if peer.UID != "" {
 			key, ok := s.keysByUID[peer.UID]
 			if !ok {
@@ -476,10 +478,10 @@ func (s *queueBuildState) hasIncludedParent(key issueKey) bool {
 	return ok && s.included[pk]
 }
 
-func hasActiveQueueFilter(f ListFilter) bool {
+func hasActiveQueueFilter(f tuiclient.ListFilter) bool {
 	return f.Status != "" || f.Owner != "" || f.Author != "" || f.Search != "" || f.Date != "" || len(f.Labels) > 0
 }
 
-func hasRevealQueueFilter(f ListFilter) bool {
+func hasRevealQueueFilter(f tuiclient.ListFilter) bool {
 	return f.Owner != "" || f.Author != "" || f.Search != "" || f.Date != "" || len(f.Labels) > 0
 }

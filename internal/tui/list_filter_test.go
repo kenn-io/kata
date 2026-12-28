@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // fakeListAPI is the test double for listAPI. Each method records its
@@ -22,9 +23,9 @@ type fakeListAPI struct {
 	closeCalls         int
 	setPriorityCalls   int
 	lastListProjectID  int64
-	lastListFilter     ListFilter
+	lastListFilter     tuiclient.ListFilter
 	lastCreateProject  int64
-	lastCreateBody     CreateIssueBody
+	lastCreateBody     tuiclient.CreateIssueBody
 	lastCloseProjectID int64
 	lastCloseRef       string
 	lastCloseActor     string
@@ -32,36 +33,36 @@ type fakeListAPI struct {
 	lastPriorityRef    string
 	lastPriorityValue  *int64
 	lastPriorityActor  string
-	listIssuesResult   []Issue
-	listAllResult      []Issue
-	createResult       *MutationResp
-	closeResult        *MutationResp
-	setPriorityResult  *MutationResp
+	listIssuesResult   []tuiclient.Issue
+	listAllResult      []tuiclient.Issue
+	createResult       *tuiclient.MutationResp
+	closeResult        *tuiclient.MutationResp
+	setPriorityResult  *tuiclient.MutationResp
 	listIssuesErr      error
 	listAllErr         error
 	createErr          error
 	closeErr           error
 	setPriorityErr     error
 	// searchFn answers SearchIssues; the call is recorded first.
-	searchFn    func(SearchQuery) (*SearchAnswer, error)
-	searchCalls []SearchQuery
+	searchFn    func(tuiclient.SearchQuery) (*tuiclient.SearchAnswer, error)
+	searchCalls []tuiclient.SearchQuery
 	searchPIDs  []int64
 }
 
 func (f *fakeListAPI) SearchIssues(
-	_ context.Context, projectID int64, q SearchQuery,
-) (*SearchAnswer, error) {
+	_ context.Context, projectID int64, q tuiclient.SearchQuery,
+) (*tuiclient.SearchAnswer, error) {
 	f.searchCalls = append(f.searchCalls, q)
 	f.searchPIDs = append(f.searchPIDs, projectID)
 	if f.searchFn == nil {
-		return &SearchAnswer{Mode: "lexical"}, nil
+		return &tuiclient.SearchAnswer{Mode: "lexical"}, nil
 	}
 	return f.searchFn(q)
 }
 
 func (f *fakeListAPI) ListIssues(
-	_ context.Context, projectID int64, filter ListFilter,
-) ([]Issue, error) {
+	_ context.Context, projectID int64, filter tuiclient.ListFilter,
+) ([]tuiclient.Issue, error) {
 	f.listIssuesCalls++
 	f.lastListProjectID = projectID
 	f.lastListFilter = filter
@@ -69,16 +70,16 @@ func (f *fakeListAPI) ListIssues(
 }
 
 func (f *fakeListAPI) ListAllIssues(
-	_ context.Context, filter ListFilter,
-) ([]Issue, error) {
+	_ context.Context, filter tuiclient.ListFilter,
+) ([]tuiclient.Issue, error) {
 	f.listAllCalls++
 	f.lastListFilter = filter
 	return f.listAllResult, f.listAllErr
 }
 
 func (f *fakeListAPI) CreateIssue(
-	_ context.Context, projectID int64, body CreateIssueBody,
-) (*MutationResp, error) {
+	_ context.Context, projectID int64, body tuiclient.CreateIssueBody,
+) (*tuiclient.MutationResp, error) {
 	f.createCalls++
 	f.lastCreateProject = projectID
 	f.lastCreateBody = body
@@ -87,7 +88,7 @@ func (f *fakeListAPI) CreateIssue(
 
 func (f *fakeListAPI) Close(
 	_ context.Context, projectID int64, ref, actor string,
-) (*MutationResp, error) {
+) (*tuiclient.MutationResp, error) {
 	f.closeCalls++
 	f.lastCloseProjectID = projectID
 	f.lastCloseRef = ref
@@ -97,7 +98,7 @@ func (f *fakeListAPI) Close(
 
 func (f *fakeListAPI) SetPriority(
 	_ context.Context, projectID int64, ref string, priority *int64, actor string,
-) (*MutationResp, error) {
+) (*tuiclient.MutationResp, error) {
 	f.setPriorityCalls++
 	f.lastPriorityPID = projectID
 	f.lastPriorityRef = ref
@@ -140,7 +141,7 @@ func drainCmd(
 // refetching. Status now filters the cached all-status working set.
 func TestList_StatusCycle(t *testing.T) {
 	api, km, sc := newListEnv()
-	lm := listModel{issues: []Issue{
+	lm := listModel{issues: []tuiclient.Issue{
 		{UID: "01TEST-aaa1", ShortID: "aaa1", Status: "open"},
 		{UID: "01TEST-bbb2", ShortID: "bbb2", Status: "closed"},
 	}}
@@ -181,14 +182,14 @@ func TestList_StatusCycle(t *testing.T) {
 func TestList_StatusOpenDoesNotAutoExpandMatchingChildren(t *testing.T) {
 	api, km, sc := newListEnv()
 	parentSID := "p001"
-	lm := listModel{issues: []Issue{
+	lm := listModel{issues: []tuiclient.Issue{
 		{
 			ProjectID: 7, UID: "01TEST-" + parentSID, ShortID: parentSID, Status: "open",
-			Title: "parent", ChildCounts: &ChildCounts{Open: 1, Total: 1},
+			Title: "parent", ChildCounts: &tuiclient.ChildCounts{Open: 1, Total: 1},
 		},
 		{
 			ProjectID: 7, UID: "01TEST-c002", ShortID: "c002", Status: "open",
-			Title: "child", Parent: &LinkPeer{UID: "01TEST-" + parentSID, ShortID: parentSID},
+			Title: "child", Parent: &tuiclient.LinkPeer{UID: "01TEST-" + parentSID, ShortID: parentSID},
 		},
 	}}
 
@@ -211,14 +212,14 @@ func TestList_StatusOpenDoesNotAutoExpandMatchingChildren(t *testing.T) {
 func TestList_StatusOpenPromotesChildWhenParentClosed(t *testing.T) {
 	api, km, sc := newListEnv()
 	parentSID := "pp17"
-	lm := listModel{issues: []Issue{
+	lm := listModel{issues: []tuiclient.Issue{
 		{
 			ProjectID: 7, UID: "01TEST-pp17", ShortID: parentSID, Status: "closed",
-			Title: "closed parent", ChildCounts: &ChildCounts{Open: 1, Total: 1},
+			Title: "closed parent", ChildCounts: &tuiclient.ChildCounts{Open: 1, Total: 1},
 		},
 		{
 			ProjectID: 7, UID: "01TEST-c090", ShortID: "c090", Status: "open",
-			Title: "open child", Parent: &LinkPeer{UID: "01TEST-" + parentSID, ShortID: parentSID},
+			Title: "open child", Parent: &tuiclient.LinkPeer{UID: "01TEST-" + parentSID, ShortID: parentSID},
 		},
 	}}
 
@@ -238,11 +239,11 @@ func TestList_StatusOpenPromotesChildWhenParentClosed(t *testing.T) {
 func TestList_StatusOpenShowsNestedMatchingGrandchildContext(t *testing.T) {
 	parentSID := "p001"
 	childSID := "c002"
-	rows := buildQueueRows([]Issue{
+	rows := buildQueueRows([]tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-p001", ShortID: parentSID, Status: "open", Title: "parent"},
-		{ProjectID: 7, UID: "01TEST-c002", ShortID: childSID, Status: "closed", Title: "child", Parent: &LinkPeer{UID: "01TEST-" + parentSID, ShortID: parentSID}},
-		{ProjectID: 7, UID: "01TEST-g003", ShortID: "g003", Status: "open", Title: "grandchild", Parent: &LinkPeer{UID: "01TEST-" + childSID, ShortID: childSID}},
-	}, ListFilter{Status: "open"}, nil)
+		{ProjectID: 7, UID: "01TEST-c002", ShortID: childSID, Status: "closed", Title: "child", Parent: &tuiclient.LinkPeer{UID: "01TEST-" + parentSID, ShortID: parentSID}},
+		{ProjectID: 7, UID: "01TEST-g003", ShortID: "g003", Status: "open", Title: "grandchild", Parent: &tuiclient.LinkPeer{UID: "01TEST-" + childSID, ShortID: childSID}},
+	}, tuiclient.ListFilter{Status: "open"}, nil)
 
 	require.Len(t, rows, 3)
 	assert.Equal(t, parentSID, rows[0].issue.ShortID)
@@ -360,7 +361,7 @@ func openBarFromCmd(t *testing.T, m Model, key rune) Model {
 func searchNavigationFixture(t *testing.T) Model {
 	t.Helper()
 	m := mFixtureForBar()
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "fix alpha", Status: "open"},
 		{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "fix beta", Status: "open"},
 		{ProjectID: 7, UID: "01TEST-ccc3", ShortID: "ccc3", Title: "other", Status: "open"},
@@ -414,7 +415,7 @@ func TestSearch_EnterMovesToResultsThenCommitsFilter(t *testing.T) {
 
 func TestSearch_EnterSynchronizesSelectionAcrossRefetch(t *testing.T) {
 	m := mFixtureForBar()
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "other", Status: "open"},
 		{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "fix beta", Status: "open"},
 		{ProjectID: 7, UID: "01TEST-ccc3", ShortID: "ccc3", Title: "fix gamma", Status: "open"},
@@ -435,7 +436,7 @@ func TestSearch_EnterSynchronizesSelectionAcrossRefetch(t *testing.T) {
 	m, _ = stepModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
 	m, _ = stepModel(m, refetchedMsg{
 		dispatchKey: m.currentCacheKey(),
-		issues: []Issue{
+		issues: []tuiclient.Issue{
 			{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "other", Status: "open"},
 			{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "fix beta", Status: "open"},
 			{ProjectID: 7, UID: "01TEST-ccc3", ShortID: "ccc3", Title: "fix gamma", Status: "open"},
@@ -467,7 +468,7 @@ func TestSearch_EscReturnsToQueryThenCancels(t *testing.T) {
 
 func TestSearch_CancelRestoresSelectionAcrossRefetch(t *testing.T) {
 	m := mFixtureForBar()
-	m.list.issues = []Issue{
+	m.list.issues = []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "other alpha", Status: "open"},
 		{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "fix beta", Status: "open"},
 		{ProjectID: 7, UID: "01TEST-ccc3", ShortID: "ccc3", Title: "fix gamma", Status: "open"},
@@ -496,7 +497,7 @@ func TestSearch_CancelRestoresSelectionAcrossRefetch(t *testing.T) {
 
 	m, _ = stepModel(m, refetchedMsg{
 		dispatchKey: m.currentCacheKey(),
-		issues: []Issue{
+		issues: []tuiclient.Issue{
 			{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "other alpha", Status: "open"},
 			{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Title: "fix beta", Status: "open"},
 			{ProjectID: 7, UID: "01TEST-ccc3", ShortID: "ccc3", Title: "fix gamma", Status: "open"},
@@ -575,7 +576,7 @@ func TestSearch_ZeroResultsNavigationIsSafe(t *testing.T) {
 // ListFilter doc) so the post-state is the zero value.
 func TestList_ClearFilters_ZeroesEveryField(t *testing.T) {
 	api, km, sc := newListEnv()
-	lm := listModel{filter: ListFilter{
+	lm := listModel{filter: tuiclient.ListFilter{
 		Status: "open", Owner: "wes", Search: "bug",
 		Labels: []string{"prio-1"},
 	}}
@@ -590,10 +591,10 @@ func TestList_ClearFilters_ZeroesEveryField(t *testing.T) {
 }
 
 func TestList_ApplyFetched_SetsTruncatedAboveWorkingSetLimitAndTrims(t *testing.T) {
-	issues := make([]Issue, queueFetchLimit)
+	issues := make([]tuiclient.Issue, queueFetchLimit)
 	for i := range issues {
 		sid := fmt.Sprintf("w%03d", i+1)
-		issues[i] = Issue{UID: "01TEST-" + sid, ShortID: sid}
+		issues[i] = tuiclient.Issue{UID: "01TEST-" + sid, ShortID: sid}
 	}
 
 	lm := listModel{}.applyFetched(initialFetchMsg{issues: issues})
@@ -604,7 +605,7 @@ func TestList_ApplyFetched_SetsTruncatedAboveWorkingSetLimitAndTrims(t *testing.
 		t.Fatalf("len(lm.issues) = %d, want %d", len(lm.issues), queueWorkingSetLimit)
 	}
 
-	exact := make([]Issue, queueWorkingSetLimit)
+	exact := make([]tuiclient.Issue, queueWorkingSetLimit)
 	lm = listModel{}.applyFetched(initialFetchMsg{issues: exact})
 	if lm.truncated {
 		t.Fatal("truncated = true, want false when sentinel row is absent")
@@ -615,10 +616,10 @@ func TestList_ApplyFetched_SetsTruncatedAboveWorkingSetLimitAndTrims(t *testing.
 }
 
 func TestList_ConfiguredLimitTrimsOrDisablesTruncation(t *testing.T) {
-	issues := make([]Issue, queueWorkingSetLimit+5)
+	issues := make([]tuiclient.Issue, queueWorkingSetLimit+5)
 	for i := range issues {
 		sid := fmt.Sprintf("w%04d", i+1)
-		issues[i] = Issue{UID: "01TEST-" + sid, ShortID: sid}
+		issues[i] = tuiclient.Issue{UID: "01TEST-" + sid, ShortID: sid}
 	}
 
 	custom := initialModel(Options{Limit: new(3)}).list.applyFetched(initialFetchMsg{issues: issues[:4]})
@@ -645,8 +646,8 @@ func TestList_ConfiguredLimitTrimsOrDisablesTruncation(t *testing.T) {
 func TestList_Cursor_MovesInFilteredSpace(t *testing.T) {
 	api, km, sc := newListEnv()
 	lm := listModel{
-		filter: ListFilter{Owner: "alice"},
-		issues: []Issue{
+		filter: tuiclient.ListFilter{Owner: "alice"},
+		issues: []tuiclient.Issue{
 			{UID: "01TEST-aaa1", ShortID: "aaa1", Owner: new("alice"), Title: "a"},
 			{UID: "01TEST-bbb2", ShortID: "bbb2", Owner: new("bob"), Title: "b"},
 			{UID: "01TEST-ccc3", ShortID: "ccc3", Owner: new("alice"), Title: "c"},
@@ -674,9 +675,9 @@ func TestList_ExpandCollapse(t *testing.T) {
 	api, km, sc := newListEnv()
 	parentSID := "p001"
 	lm := listModel{
-		issues: []Issue{
-			{ProjectID: 7, UID: "01TEST-p001", ShortID: parentSID, ChildCounts: &ChildCounts{Open: 1, Total: 1}},
-			{ProjectID: 7, UID: "01TEST-c002", ShortID: "c002", Parent: &LinkPeer{UID: "01TEST-" + parentSID, ShortID: parentSID}},
+		issues: []tuiclient.Issue{
+			{ProjectID: 7, UID: "01TEST-p001", ShortID: parentSID, ChildCounts: &tuiclient.ChildCounts{Open: 1, Total: 1}},
+			{ProjectID: 7, UID: "01TEST-c002", ShortID: "c002", Parent: &tuiclient.LinkPeer{UID: "01TEST-" + parentSID, ShortID: parentSID}},
 		},
 	}
 
@@ -695,7 +696,7 @@ func TestList_ExpandCollapse(t *testing.T) {
 
 func TestList_ExpandCollapse_LeafNoOp(t *testing.T) {
 	api, km, sc := newListEnv()
-	lm := listModel{issues: []Issue{{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1"}}}
+	lm := listModel{issues: []tuiclient.Issue{{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1"}}}
 
 	next, cmd := lm.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}, km, api, sc)
 	if cmd != nil {
@@ -715,9 +716,9 @@ func TestList_ArrowExpandCollapse(t *testing.T) {
 	api, km, sc := newListEnv()
 	parentSID := "p001"
 	lm := listModel{
-		issues: []Issue{
-			{ProjectID: 7, UID: "01TEST-p001", ShortID: parentSID, ChildCounts: &ChildCounts{Open: 1, Total: 1}},
-			{ProjectID: 7, UID: "01TEST-c002", ShortID: "c002", Parent: &LinkPeer{UID: "01TEST-" + parentSID, ShortID: parentSID}},
+		issues: []tuiclient.Issue{
+			{ProjectID: 7, UID: "01TEST-p001", ShortID: parentSID, ChildCounts: &tuiclient.ChildCounts{Open: 1, Total: 1}},
+			{ProjectID: 7, UID: "01TEST-c002", ShortID: "c002", Parent: &tuiclient.LinkPeer{UID: "01TEST-" + parentSID, ShortID: parentSID}},
 		},
 	}
 
@@ -752,7 +753,7 @@ func TestList_ArrowExpandCollapse(t *testing.T) {
 // entry written to the expansion set.
 func TestList_ArrowExpandCollapse_LeafNoOp(t *testing.T) {
 	api, km, sc := newListEnv()
-	lm := listModel{issues: []Issue{{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1"}}}
+	lm := listModel{issues: []tuiclient.Issue{{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1"}}}
 
 	next, _ := lm.Update(tea.KeyPressMsg{Code: tea.KeyRight}, km, api, sc)
 	if len(next.expanded) != 0 {
@@ -769,7 +770,7 @@ func TestList_ExpandAll(t *testing.T) {
 	parentSID := "p001"
 	childSID := "c002"
 	lm := listModel{
-		issues: []Issue{
+		issues: []tuiclient.Issue{
 			testIssue(parentSID, withCounts(1, 2)),
 			testIssue(childSID, withParent(parentSID), withCounts(1, 1)),
 			testIssue("g003", withParent(childSID)),
@@ -794,7 +795,7 @@ func TestList_ExpandAllCollapsesWhenEverythingIsExpanded(t *testing.T) {
 	parentSID := "p001"
 	childSID := "c002"
 	lm := listModel{
-		issues: []Issue{
+		issues: []tuiclient.Issue{
 			testIssue(parentSID, withCounts(1, 2)),
 			testIssue(childSID, withParent(parentSID), withCounts(1, 1)),
 			testIssue("g003", withParent(childSID)),
@@ -824,7 +825,7 @@ func TestList_ExpandAllCollapseRestoresHiddenChildToNearestVisibleParent(t *test
 	parentSID := "p001"
 	childSID := "c002"
 	lm := listModel{
-		issues: []Issue{
+		issues: []tuiclient.Issue{
 			testIssue("aaa1"),
 			testIssue(parentSID, withCounts(1, 1)),
 			testIssue(childSID, withParent(parentSID)),
@@ -853,7 +854,7 @@ func TestList_ViewToggleShowsFlatPeersAndPreservesSelection(t *testing.T) {
 	api, km, sc := newListEnv()
 	parentSID := "p001"
 	lm := listModel{
-		issues: []Issue{
+		issues: []tuiclient.Issue{
 			testIssue("aaa1"),
 			testIssue("p001", withCounts(1, 1)),
 			testIssue("c002", withParent(parentSID)),
@@ -887,7 +888,7 @@ func TestList_ViewToggleFromFlatCollapsesNestedView(t *testing.T) {
 	api, km, sc := newListEnv()
 	parentSID := "p001"
 	lm := listModel{
-		issues: []Issue{
+		issues: []tuiclient.Issue{
 			testIssue(parentSID, withCounts(1, 1)),
 			testIssue("c002", withParent(parentSID)),
 			testIssue("solo"),
@@ -914,7 +915,7 @@ func TestList_ViewToggleFromFlatRestoresHiddenChildToNearestVisibleParent(t *tes
 	parentSID := "p001"
 	childSID := "c002"
 	lm := listModel{
-		issues: []Issue{
+		issues: []tuiclient.Issue{
 			testIssue("aaa1"),
 			testIssue(parentSID, withCounts(1, 1)),
 			testIssue(childSID, withParent(parentSID)),
@@ -943,14 +944,14 @@ func TestList_ViewToggleFromFlatRestoresHiddenChildToNearestVisibleParent(t *tes
 func TestList_SelectionPreservedAcrossRefetchWithParentInsertion(t *testing.T) {
 	parentSID := "p001"
 	lm := listModel{
-		issues:            []Issue{{ProjectID: 7, UID: "01TEST-c002", ShortID: "c002", Title: "child"}},
+		issues:            []tuiclient.Issue{{ProjectID: 7, UID: "01TEST-c002", ShortID: "c002", Title: "child"}},
 		selectedUID:       "01TEST-c002",
 		selectedProjectID: 7,
 	}
 
-	lm = lm.applyFetched(refetchedMsg{issues: []Issue{
-		{ProjectID: 7, UID: "01TEST-p001", ShortID: parentSID, Title: "parent", ChildCounts: &ChildCounts{Open: 1, Total: 1}},
-		{ProjectID: 7, UID: "01TEST-c002", ShortID: "c002", Title: "child", Parent: &LinkPeer{UID: "01TEST-" + parentSID, ShortID: parentSID}},
+	lm = lm.applyFetched(refetchedMsg{issues: []tuiclient.Issue{
+		{ProjectID: 7, UID: "01TEST-p001", ShortID: parentSID, Title: "parent", ChildCounts: &tuiclient.ChildCounts{Open: 1, Total: 1}},
+		{ProjectID: 7, UID: "01TEST-c002", ShortID: "c002", Title: "child", Parent: &tuiclient.LinkPeer{UID: "01TEST-" + parentSID, ShortID: parentSID}},
 	}})
 	iss, ok := lm.targetRow()
 	if !ok || iss.ShortID != "c002" {
@@ -984,7 +985,7 @@ func TestList_PriorityBeforeCreateRefetchTargetsHintedIssue(t *testing.T) {
 	issues := makeTestIssues(2)
 	lm := listModel{}.applyFetched(refetchedMsg{issues: issues[1:]})
 	lm, _ = lm.applyMutation(mutationDoneMsg{
-		origin: "list", kind: "create", resp: &MutationResp{Issue: &issues[0]},
+		origin: "list", kind: "create", resp: &tuiclient.MutationResp{Issue: &issues[0]},
 	}, api, sc)
 	lm, _ = lm.Update(runeKey('!'), km, api, sc)
 	require.Contains(t, lm.status, "#"+issues[1].ShortID)
@@ -999,13 +1000,13 @@ func TestList_PriorityBeforeCreateRefetchTargetsHintedIssue(t *testing.T) {
 
 func TestList_SelectionClampsWhenFilterHidesSelectedChild(t *testing.T) {
 	lm := listModel{
-		filter:            ListFilter{Status: "closed"},
+		filter:            tuiclient.ListFilter{Status: "closed"},
 		cursor:            1,
 		selectedUID:       "01TEST-bbb2",
 		selectedProjectID: 7,
 	}
 
-	lm = lm.applyFetched(refetchedMsg{issues: []Issue{
+	lm = lm.applyFetched(refetchedMsg{issues: []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Status: "closed", Title: "visible"},
 		{ProjectID: 7, UID: "01TEST-bbb2", ShortID: "bbb2", Status: "open", Title: "hidden"},
 	}})
@@ -1028,7 +1029,7 @@ func TestList_SelectionClampsWhenFilterHidesSelectedChild(t *testing.T) {
 func TestList_NewIssueCreateSeedsSelectionToNewIssue(t *testing.T) {
 	api := &fakeListAPI{}
 	lm := listModel{
-		issues: []Issue{
+		issues: []tuiclient.Issue{
 			{UID: "01TEST-eee5", ShortID: "eee5"},
 			{UID: "01TEST-ddd4", ShortID: "ddd4"},
 			{UID: "01TEST-ccc3", ShortID: "ccc3"},
@@ -1038,7 +1039,7 @@ func TestList_NewIssueCreateSeedsSelectionToNewIssue(t *testing.T) {
 	}
 	mut := mutationDoneMsg{
 		origin: "list", kind: "create",
-		resp: &MutationResp{Issue: &Issue{UID: "01TEST-99zz", ShortID: "99zz"}},
+		resp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-99zz", ShortID: "99zz"}},
 	}
 	out, _ := lm.applyMutation(mut, api, scope{projectID: 7})
 	if out.selectedUID != "01TEST-99zz" {
@@ -1145,7 +1146,7 @@ func TestList_RefetchUsesQueueFetchFilter(t *testing.T) {
 	api := &fakeListAPI{}
 	sc := scope{projectID: 7}
 	lm := listModel{
-		filter: ListFilter{Status: "closed", Owner: "alice", Search: "bug", Labels: []string{"ux"}},
+		filter: tuiclient.ListFilter{Status: "closed", Owner: "alice", Search: "bug", Labels: []string{"ux"}},
 	}
 
 	cmd := lm.refetchCmd(api, sc)
@@ -1179,12 +1180,12 @@ func lmFromUpdate(
 // branch (alice matches twice, bob is filtered out, nil-owner case is
 // covered by TestList_NoFilter_PassThrough).
 func TestList_OwnerFilter_NarrowsDisplay(t *testing.T) {
-	issues := []Issue{
+	issues := []tuiclient.Issue{
 		{UID: "01TEST-aaa1", ShortID: "aaa1", Owner: new("alice"), Title: "a"},
 		{UID: "01TEST-bbb2", ShortID: "bbb2", Owner: new("bob"), Title: "b"},
 		{UID: "01TEST-ccc3", ShortID: "ccc3", Owner: new("alice"), Title: "c"},
 	}
-	out := filteredIssues(issues, ListFilter{Owner: "alice"})
+	out := filteredIssues(issues, tuiclient.ListFilter{Owner: "alice"})
 	if len(out) != 2 {
 		t.Fatalf("got %d, want 2", len(out))
 	}
@@ -1198,11 +1199,11 @@ func TestList_OwnerFilter_NarrowsDisplay(t *testing.T) {
 // empty. (Empty filter is the no-filter fast path; non-empty plus nil
 // owner is the case under test here.)
 func TestList_OwnerFilter_NilOwnerNeverMatches(t *testing.T) {
-	issues := []Issue{
+	issues := []tuiclient.Issue{
 		{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "no owner"},
 		{UID: "01TEST-bbb2", ShortID: "bbb2", Owner: new("alice"), Title: "owned"},
 	}
-	out := filteredIssues(issues, ListFilter{Owner: "alice"})
+	out := filteredIssues(issues, tuiclient.ListFilter{Owner: "alice"})
 	if len(out) != 1 || out[0].ShortID != "bbb2" {
 		t.Fatalf("expected only bbb2, got %+v", out)
 	}
@@ -1211,11 +1212,11 @@ func TestList_OwnerFilter_NilOwnerNeverMatches(t *testing.T) {
 // TestList_SearchFilter_CaseInsensitive: the search box is forgiving
 // about case so users typing "login" find "LOGIN bug" and vice versa.
 func TestList_SearchFilter_CaseInsensitive(t *testing.T) {
-	issues := []Issue{
+	issues := []tuiclient.Issue{
 		{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "Fix LOGIN bug"},
 		{UID: "01TEST-bbb2", ShortID: "bbb2", Title: "deploy"},
 	}
-	out := filteredIssues(issues, ListFilter{Search: "login"})
+	out := filteredIssues(issues, tuiclient.ListFilter{Search: "login"})
 	if len(out) != 1 || out[0].ShortID != "aaa1" {
 		t.Fatalf("expected aaa1 only, got %+v", out)
 	}
@@ -1225,11 +1226,11 @@ func TestList_SearchFilter_CaseInsensitive(t *testing.T) {
 // fast path returns the input unchanged so the steady state pays no
 // per-render allocation.
 func TestList_NoFilter_PassThrough(t *testing.T) {
-	issues := []Issue{
+	issues := []tuiclient.Issue{
 		{UID: "01TEST-aaa1", ShortID: "aaa1", Owner: new("alice"), Title: "a"},
 		{UID: "01TEST-bbb2", ShortID: "bbb2", Title: "b"},
 	}
-	out := filteredIssues(issues, ListFilter{})
+	out := filteredIssues(issues, tuiclient.ListFilter{})
 	if len(out) != 2 {
 		t.Fatalf("expected pass-through, got %d", len(out))
 	}
@@ -1241,8 +1242,8 @@ func TestList_NoFilter_PassThrough(t *testing.T) {
 // included. Pre-fix the early-return ignored f.Labels, so a
 // label-only filter narrowed nothing on the steady path.
 func TestFilteredIssues_FastPathIncludesLabels(t *testing.T) {
-	f := ListFilter{Labels: []string{"bug"}}
-	issues := []Issue{
+	f := tuiclient.ListFilter{Labels: []string{"bug"}}
+	issues := []tuiclient.Issue{
 		{UID: "01TEST-aaa1", ShortID: "aaa1", Labels: []string{"bug"}},
 		{UID: "01TEST-bbb2", ShortID: "bbb2", Labels: []string{"feature"}},
 	}
@@ -1261,17 +1262,17 @@ func TestFilteredIssues_FastPathIncludesLabels(t *testing.T) {
 // the filter's Labels slice. Empty filter Labels is the no-filter
 // case (every issue matches).
 func TestMatchesFilter_LabelsAnyOfSemantics(t *testing.T) {
-	iss := Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Labels: []string{"bug", "prio-1"}}
+	iss := tuiclient.Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Labels: []string{"bug", "prio-1"}}
 	cases := []struct {
 		name   string
-		filter ListFilter
+		filter tuiclient.ListFilter
 		want   bool
 	}{
-		{"single matching label", ListFilter{Labels: []string{"bug"}}, true},
-		{"any-of mixed match/miss", ListFilter{Labels: []string{"bug", "foo"}}, true},
-		{"no overlap", ListFilter{Labels: []string{"foo"}}, false},
-		{"empty filter is no filter", ListFilter{Labels: []string{}}, true},
-		{"nil filter is no filter", ListFilter{Labels: nil}, true},
+		{"single matching label", tuiclient.ListFilter{Labels: []string{"bug"}}, true},
+		{"any-of mixed match/miss", tuiclient.ListFilter{Labels: []string{"bug", "foo"}}, true},
+		{"no overlap", tuiclient.ListFilter{Labels: []string{"foo"}}, false},
+		{"empty filter is no filter", tuiclient.ListFilter{Labels: []string{}}, true},
+		{"nil filter is no filter", tuiclient.ListFilter{Labels: nil}, true},
 	}
 	for _, c := range cases {
 		got := matchesFilter(iss, c.filter)
@@ -1285,8 +1286,8 @@ func TestMatchesFilter_LabelsAnyOfSemantics(t *testing.T) {
 // labels can never match a non-empty Labels filter (the any-of set is
 // empty, so no overlap with any non-empty filter slice).
 func TestMatchesFilter_LabelsAnyOf_EmptyIssueLabels(t *testing.T) {
-	iss := Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Labels: nil}
-	if matchesFilter(iss, ListFilter{Labels: []string{"bug"}}) {
+	iss := tuiclient.Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Labels: nil}
+	if matchesFilter(iss, tuiclient.ListFilter{Labels: []string{"bug"}}) {
 		t.Fatal("issue with no labels must not match any non-empty Labels filter")
 	}
 }
@@ -1297,12 +1298,12 @@ func TestMatchesFilter_LabelsAnyOf_EmptyIssueLabels(t *testing.T) {
 // honors it. When a future task adds an `a` keystroke to filter by
 // author, this test guards the wiring.
 func TestList_AuthorFilter_NarrowsDisplay(t *testing.T) {
-	issues := []Issue{
+	issues := []tuiclient.Issue{
 		{UID: "01TEST-aaa1", ShortID: "aaa1", Author: "wes", Title: "a"},
 		{UID: "01TEST-bbb2", ShortID: "bbb2", Author: "claude", Title: "b"},
 		{UID: "01TEST-ccc3", ShortID: "ccc3", Author: "wes", Title: "c"},
 	}
-	out := filteredIssues(issues, ListFilter{Author: "wes"})
+	out := filteredIssues(issues, tuiclient.ListFilter{Author: "wes"})
 	if len(out) != 2 || out[0].ShortID != "aaa1" || out[1].ShortID != "ccc3" {
 		t.Fatalf("wrong issues filtered: %+v", out)
 	}
@@ -1314,10 +1315,10 @@ func TestList_AuthorFilter_NarrowsDisplay(t *testing.T) {
 // dispatch so the success status text is what the user sees.
 func TestList_SetPriority_PendingThenDigit(t *testing.T) {
 	api, km, sc := newListEnv()
-	api.setPriorityResult = &MutationResp{Issue: &Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Status: "open"}}
+	api.setPriorityResult = &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Status: "open"}}
 	lm := listModel{
 		actor: "tester",
-		issues: []Issue{
+		issues: []tuiclient.Issue{
 			{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "issue"},
 		},
 	}
@@ -1359,11 +1360,11 @@ func TestList_SetPriority_PendingThenDigit(t *testing.T) {
 // priority via a nil pointer.
 func TestList_SetPriority_ClearWithDash(t *testing.T) {
 	api, km, sc := newListEnv()
-	api.setPriorityResult = &MutationResp{Issue: &Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Status: "open"}}
+	api.setPriorityResult = &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Status: "open"}}
 	priority := int64(3)
 	lm := listModel{
 		actor: "tester",
-		issues: []Issue{
+		issues: []tuiclient.Issue{
 			{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "issue", Priority: &priority},
 		},
 	}
@@ -1388,7 +1389,7 @@ func TestList_SetPriority_EscCancels(t *testing.T) {
 	api, km, sc := newListEnv()
 	lm := listModel{
 		actor: "tester",
-		issues: []Issue{
+		issues: []tuiclient.Issue{
 			{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "issue"},
 		},
 	}
@@ -1441,7 +1442,7 @@ func TestList_Close_EmptyListNoOp(t *testing.T) {
 // qualified `<project>#<short_id>` form. Title-only search forced users
 // to remember exact wording when they only had the id at hand.
 func TestMatchesFilter_SearchAcrossIDs(t *testing.T) {
-	iss := Issue{
+	iss := tuiclient.Issue{
 		UID:         "01TEST-aaa1",
 		ShortID:     "abc4",
 		QualifiedID: "kata#abc4",
@@ -1463,7 +1464,7 @@ func TestMatchesFilter_SearchAcrossIDs(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			f := ListFilter{Search: c.search}
+			f := tuiclient.ListFilter{Search: c.search}
 			got := matchesFilter(iss, f)
 			if got != c.want {
 				t.Errorf("matchesFilter(search=%q) = %v, want %v", c.search, got, c.want)
@@ -1476,11 +1477,11 @@ func TestMatchesFilter_SearchAcrossIDs(t *testing.T) {
 // short_id or qualified_id populated (older fixtures, partial decode)
 // must still pass title-only searches without panicking.
 func TestMatchesFilter_SearchEmptyIdentifiers(t *testing.T) {
-	iss := Issue{Title: "hello world"}
-	if !matchesFilter(iss, ListFilter{Search: "hello"}) {
+	iss := tuiclient.Issue{Title: "hello world"}
+	if !matchesFilter(iss, tuiclient.ListFilter{Search: "hello"}) {
 		t.Fatal("title-only issue must still match a title-substring search")
 	}
-	if matchesFilter(iss, ListFilter{Search: "abc4"}) {
+	if matchesFilter(iss, tuiclient.ListFilter{Search: "abc4"}) {
 		t.Fatal("missing identifiers must not match an id-shaped search")
 	}
 }

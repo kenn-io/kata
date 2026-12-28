@@ -380,7 +380,7 @@ func lockLiveDaemons(ctx context.Context, ns *daemonruntime.Namespace, stderr io
 	if err != nil {
 		return nil, nil, err
 	}
-	records, err := store.List()
+	records, err := daemonruntime.ListRuntimeRecords(ns.DataDir)
 	if err != nil {
 		release()
 		return nil, nil, err

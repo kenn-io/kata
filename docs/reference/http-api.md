@@ -28,7 +28,7 @@ non-cacheable. Read cron capabilities first: `usage.source` is `agentsview` or
 
 ## Search configuration header
 
-When the answering daemon has an embeddings provider, search responses include
+When the answering daemon has an embeddings provider, per-project search responses include
 `X-Kata-Embeddings-Configured: true`, even if the index is empty or read-only
 mode forces lexical search. When no provider is configured, the header is
 `false`. The response body does not change.
@@ -601,6 +601,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.159.0` | `GET /api/v1/doctor` reports `agentsview.state` as `unsupported_version` when AgentsView is older than Kata supports, with the version it reported in `agentsview.api_version`. AgentsView API versions from 15 up are accepted, not only 15 and 29. See [AgentsView usage](configuration.md#agentsview-usage). |
 | `0.158.0` | Close audit rows include recorded transcripts and accept `issue` and `session` filters. |
 | `0.157.0` | Claim the next ready issue in one request. See [Claim the next ready issue](#claim-the-next-ready-issue). Federation status can also report `history_starts_at`, when a direct spoke's copy of the project's history starts. |
 | `0.156.0` | Issue edits can report open blocking cycles through newly added links in `blocking_cycles`. |
@@ -1250,6 +1251,10 @@ and status along with `oversized: true`, so a page of up to 100 compact rows
 stays under 8 MiB and still reaches the next cursor. `compact=true` requires
 API 0.43.0; older daemons ignore it and return full rows.
 
+Pass `omit_body=true` to return each row with an empty `body` (`""`). Rows keep
+all their metadata, and large rows are not stubbed. Older daemons ignore it and
+return full rows.
+
 To filter for issues with unset priority, pass `priority=none`. That filter is
 mutually exclusive with `max_priority`; numeric `priority` accepts 0 through 4,
 and `max_priority` excludes unset priorities. The global route also accepts
@@ -1278,6 +1283,16 @@ same `next_cursor`, `complete`, and `truncated` fields, without the
 200-candidate ceiling of ranked search. The query, filters, daemon, and
 authorization scope must stay the same across pages, and search does not
 provide `total`.
+
+`GET /api/v1/search?q=Retry-After&mode=lexical`
+returns one oldest-first page across all visible active projects. It requires
+`mode=lexical` and accepts `status`, `include_deleted`, `limit` (default 20),
+`cursor`, and repeated `label`, `exclude_label`, and `project_ids` parameters.
+The singular `project_id` is rejected; use `project_ids` to restrict the scope.
+Each hit includes `project_name`, `qualified_id` (`project#ref`), and
+`issue.project_uid`. Use `next_cursor` with the same query, filters, and
+scope. Archived projects stay excluded even with `include_deleted=true`.
+Issue-scoped tokens cannot use this endpoint.
 
 Other searches keep ranked ordering and bounded candidate retrieval with no
 continuation cursor. `complete` is false for truncated or degraded results and

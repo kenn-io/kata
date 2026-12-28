@@ -189,7 +189,7 @@ func waitForDaemonReplacement(
 	var replacement kitdaemon.RuntimeRecord
 	wait := daemonReplacementCheckTimeout + daemonShutdownDrainTimeout + daemonOwnerLockWait + 5*time.Second
 	err := client.WaitForDaemonStartup(ctx, nil, wait, nil, func(context.Context) (bool, error) {
-		records, err := store.List()
+		records, err := daemonruntime.ListRuntimeRecords(store.Dir)
 		if err != nil {
 			return false, err
 		}

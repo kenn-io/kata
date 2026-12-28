@@ -10,8 +10,8 @@ import (
 
 func checkCommentEmbeddingContent(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
-	create := func(name string) (issueFixture, db.Comment) {
-		f, err := createIssueFixture(ctx, store, name, "question", "tester", nil)
+	create := func(name string) (IssueFixture, db.Comment) {
+		f, err := CreateIssueFixture(ctx, store, name, "question", "tester", nil)
 		require.NoError(t, err)
 		c, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: f.Issue.ID, Author: "tester", Body: name + " decision"})
 		require.NoError(t, err)

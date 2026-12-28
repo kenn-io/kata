@@ -369,6 +369,8 @@ import type {
   RunIssueSyncOnceResponseBody,
   RunUsage,
   RuntimeInventory,
+  SearchAllIssuesParams,
+  SearchAllResponseBody,
   SearchFederationProjectParams,
   SearchFederationProjectPathParameters,
   SearchIssuesParams,
@@ -8880,7 +8882,7 @@ export const getSearchIssuesUrl = (
 }
 
 /**
- * Explicit semantic/hybrid modes return a validation error (400) when a configured embedding credential source is unusable or the provider rejects authentication or access. Default search returns lexical results with degraded_reason instead. Transient vector failures return unavailable (503) in explicit modes.
+ * Semantic search fails when search by meaning cannot run. Hybrid search returns keyword matches with degraded_reason unless local provider credentials fail, search by meaning is off, the hub is busy, the index is unavailable, credentials restrict issue access, or filters exhaust the candidate limit. A shared project's hub can return keyword matches with its provider's credential error as the reason.
  */
 export const searchIssues = async (
   { projectId }: SearchIssuesPathParameters,
@@ -8942,6 +8944,93 @@ export const readyIssuesGlobal = async (
   options?: Parameters<typeof orvalFetch>[1],
 ): Promise<readyIssuesGlobalResponse> => {
   return orvalFetch<readyIssuesGlobalResponse>(getReadyIssuesGlobalUrl(params), {
+    ...options,
+    method: 'GET',
+  })
+}
+
+export type searchAllIssuesResponse200 = {
+  data: SearchAllResponseBody
+  status: 200
+}
+
+export type searchAllIssuesResponse400 = {
+  data: ErrorEnvelope
+  status: 400
+}
+
+export type searchAllIssuesResponse401 = {
+  data: ErrorEnvelope
+  status: 401
+}
+
+export type searchAllIssuesResponse403 = {
+  data: ErrorEnvelope
+  status: 403
+}
+
+export type searchAllIssuesResponse422 = {
+  data: ErrorEnvelope
+  status: 422
+}
+
+export type searchAllIssuesResponse500 = {
+  data: ErrorEnvelope
+  status: 500
+}
+
+export type searchAllIssuesResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 200 | 400 | 401 | 403 | 422 | 500>
+}
+
+export type searchAllIssuesResponseSuccess = searchAllIssuesResponse200 & {
+  headers: Headers
+}
+export type searchAllIssuesResponseError = (
+  | searchAllIssuesResponse400
+  | searchAllIssuesResponse401
+  | searchAllIssuesResponse403
+  | searchAllIssuesResponse422
+  | searchAllIssuesResponse500
+  | searchAllIssuesResponseDefault
+) & {
+  headers: Headers
+}
+
+export type searchAllIssuesResponse = searchAllIssuesResponseSuccess | searchAllIssuesResponseError
+
+export const getSearchAllIssuesUrl = (params: SearchAllIssuesParams) => {
+  const normalizedParams = new URLSearchParams()
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    const explodeParameters = ['project_ids', 'label', 'exclude_label']
+
+    if (Array.isArray(value) && explodeParameters.includes(key)) {
+      value.forEach((v) => {
+        normalizedParams.append(key, v === null ? 'null' : String(v))
+      })
+      return
+    }
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  })
+
+  const stringifiedParams = normalizedParams.toString()
+
+  return stringifiedParams.length > 0 ? `/api/v1/search?${stringifiedParams}` : `/api/v1/search`
+}
+
+/**
+ * Search active projects visible to the caller, oldest issues first. Only lexical search is supported.
+ */
+export const searchAllIssues = async (
+  params: SearchAllIssuesParams,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<searchAllIssuesResponse> => {
+  return orvalFetch<searchAllIssuesResponse>(getSearchAllIssuesUrl(params), {
     ...options,
     method: 'GET',
   })

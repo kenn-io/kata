@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // deleteProjectRelayMetadataTx removes every meta row keyed by the project
@@ -40,7 +41,7 @@ func deleteProjectRelayMetadataTx(ctx context.Context, tx *sql.Tx, projectUID st
 	if err != nil {
 		return mapSQLError(err, nil)
 	}
-	return db.ClearDisplacedRelayReceipts(ctx, tx, projectUID)
+	return feddb.ClearDisplacedRelayReceipts(ctx, tx, projectUID)
 }
 
 func retireProjectFederationUIDStateTx(ctx context.Context, tx *sql.Tx, projectUID string) error {

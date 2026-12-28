@@ -17,7 +17,7 @@ import (
 	"go.kenn.io/kata/internal/cli/mcpcmd"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/hooks"
-	"go.kenn.io/kata/internal/tui"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
 
@@ -47,9 +47,9 @@ func TestDisabledTelemetrySharedAcrossTerminalCallers(t *testing.T) {
 						cli.UseTarget.Store(&client.ResolvedDaemon{BaseURL: target.URL})
 						cli.ReportCLIOutcome(cmd, "search_empty", "")
 					case "tui-outcome":
-						require.NoError(t, tui.NewClient(target.URL, http.DefaultClient).ReportOutcome(t.Context(), "search_empty", ""))
+						require.NoError(t, tuiclient.NewClient(target.URL, http.DefaultClient).ReportOutcome(t.Context(), "search_empty", ""))
 					case "tui":
-						require.NoError(t, tui.NewClient(target.URL, http.DefaultClient).ReportScreenViewed(t.Context(), "issues"))
+						require.NoError(t, tuiclient.NewClient(target.URL, http.DefaultClient).ReportScreenViewed(t.Context(), "issues"))
 					default:
 						t.Setenv(hooks.HookVersionEnv, "")
 						if caller == "hook" {

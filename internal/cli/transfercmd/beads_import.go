@@ -129,6 +129,8 @@ type beadsImportSummary struct {
 	Unchanged int    `json:"unchanged"`
 	Comments  int    `json:"comments"`
 	Links     int    `json:"links"`
+
+	Items []generated.ImportItemResult `json:"items"`
 }
 
 func runBeadsImport(cmd *cobra.Command) error {
@@ -155,7 +157,7 @@ func runBeadsImport(cmd *cobra.Command) error {
 		return err
 	}
 
-	client, err := cli.HTTPClientFor(ctx, baseURL)
+	client, err := cli.LongRunningClientFor(ctx, baseURL)
 	if err != nil {
 		return err
 	}
@@ -306,8 +308,10 @@ func printBeadsImportResult(cmd *cobra.Command, bs []byte, projectID int64, skip
 	if skipped > 0 {
 		format += label + strconv.Itoa(skipped)
 	}
-	_, err := fmt.Fprintf(cmd.OutOrStdout(), format+"\n", args...)
-	return err
+	if _, err := fmt.Fprintf(cmd.OutOrStdout(), format+"\n", args...); err != nil {
+		return err
+	}
+	return cli.PrintSkippedImportParents(cmd.OutOrStdout(), summary.Items)
 }
 
 // withSkippedExternalDependencies adds a non-zero skip count to the import response.

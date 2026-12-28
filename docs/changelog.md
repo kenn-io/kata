@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-24
+last_edited: 2026-12-26
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,6 +9,44 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Start the hooks for Gemini CLI, Cursor, and Qwen Code on Windows when the path
+  of `kata.exe` has a space or an apostrophe, as in `C:\Users\Ann Smith`. Run
+  `kata agent-hook install` for the agent again to repair existing hooks.
+- See recently updated tasks sooner when you open **Inbox** or **All open**
+  in list layout with the default sort and no filters. The web app shows the newest tasks while the rest load.
+- Move an issue with many descendants, merge or purge a large project, or import
+  a large Beads project without raising `KATA_HTTP_TIMEOUT`. `kata move`,
+  `kata projects merge`, `kata projects purge`, and
+  `kata import --source-format beads` now wait for the work to finish. They used
+  to give up after 5 seconds by default without saying whether the change was
+  saved. On SQLite, moves, merges, and purges are also faster in projects with a
+  long history. See
+  [Environment variables](reference/configuration.md#environment-variables).
+- Open `kata tui` over slower connections and transfer less on every refresh.
+  The task list now loads without descriptions, `KATA_HTTP_TIMEOUT` lengthens
+  the TUI's request wait, and the header shows `loading…` or `issues not loaded`
+  instead of `no issues` while loading or after a load fails.
+- Wait less for `kata sync linear once` on a two-way sync. It no longer waits
+  1.5 seconds per linked issue to check status.
+- Rely on automatic sync after a network or database problem. A GitHub request
+  that never gets an answer now fails after 60 seconds, so it no longer stops the
+  sync of all other GitHub projects until you restart the daemon. If the database
+  is away as a run ends, the project can sync again once it's back, not 30
+  minutes later. A first import that takes longer than 30 minutes keeps going
+  instead of starting over, and publishing tasks no longer postpones the next
+  sync. If several daemons share a database, upgrade all of them.
+- Read a task with many links faster over MCP from a remote daemon. `kata_show`
+  and `kata_brief` now load linked tasks in one graph request instead of one
+  request per link.
+- Keep syncing when a GitHub or GitLab parent would form a cycle with a parent
+  you set in Kata. Sync used to fail on every run and import nothing. It now
+  skips that one link, warns you which one, and adds it after you remove the
+  conflicting parent. Beads imports skip such links too. See
+  [GitHub sync](operations/github-sync.md#ownership-rules).
+- Open more than six Kata tabs over plain HTTP. In Chromium, a seventh tab used to
+  stay blank, and the others stopped loading tasks. A hidden tab now pauses live
+  updates and catches up when you show it. Each visible window still uses one of
+  the connections, commonly six, that a browser allows per address over HTTP/1.1.
 - See how to upgrade your database after you update kata. If the default database
   still needs upgrading, `kata daemon status` now says to run
   `kata daemon restart`, or gives the steps for PostgreSQL or a service manager.
@@ -32,6 +70,16 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `kata close` names each issue left with no open blocker while the replacement
   is still open, so you can decide whether the issue should wait for the
   replacement.
+- Read other writers' names and errors safely. `kata events`,
+  `kata audit closes`, `kata labels`, assignment, claim and lease results, and
+  error messages no longer pass terminal escape sequences through, which could
+  change your window title or clear the screen. `--json` output is unchanged.
+- Write long descriptions and comments in the TUI. Its text areas now
+  take up to 10,000 lines instead of refusing new ones past 99.
+- Read Persian and Indic words and joined emoji such as 👨‍💻 as written in
+  titles and in plain or `--agent` output. Descriptions and comments that Kata
+  formats as Markdown on a terminal still lose the joining characters. See
+  [Agent output](reference/agent-output.md).
 - Keep using the same daemon when you open a Git repository's folder through a
   link from outside that repository. If `~/api` links to `~/work/repo/sub`,
   commands run in `~/api` now follow the `.kata.local.toml` in `sub` or a folder
@@ -55,7 +103,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
   [Database selection](reference/configuration.md#database-selection).
 - Reach a running daemon when `KATA_HOME` is a link to its real folder.
   `kata daemon status` used to say the daemon was stopped, and
-  `kata daemon start` failed because the database was in use.
+  `kata daemon start` failed because the database was in use. Apps that connect
+  to Kata still find the daemon.
 
     **Before you upgrade**, check whether this applies to you. The daemon's
     storage ID, which names its folder under `<KATA_HOME>/runtime/`, changes if
@@ -64,8 +113,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
     differently from the name on disk, such as in different letter case. If so:
 
     1. Run `kata daemon diagnose --json` and note `storage_id`.
-    2. Stop the daemon with `kata daemon stop`. The new version can't find a
-       daemon that the old version started.
+    2. Stop the daemon with `kata daemon stop`. The new version's `kata`
+       commands can't find a daemon that the old version started.
     3. If `dsn` starts with `~/` or `sqlite://~/`, look for a folder literally
        named `~` in the folder the daemon was started from. Older versions put
        the database there, so both `~/kata.db` and `sqlite://~/kata.db` opened
@@ -102,6 +151,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   prints the date its local history starts, so you know when to look on the hub
   instead. `--json` and `--agent` include it as `history_starts_at`. See
   [Federation](operations/federation.md#operator-commands).
+- Keep two-way status sync going when Plane, Twenty, or Linear answers with a
+  server error as Kata reads the status of one task. Changes from the provider
+  still arrive, closes and reopens of other tasks are sent by the next runs, and
+  the error names the task. That one task used to stop the status sync of all
+  others. A server error in answer to the change itself still pauses the sync,
+  because Kata can't tell whether the change arrived.
 - Sync one project with different providers, such as GitHub and Notion, at the
   same time. A project can have one source for each provider, and that source
   stays fixed. Schema 71 rebuilds SQLite's issue sync bindings in
@@ -109,6 +164,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   starting the new binary. See
   [schema 71](development/postgres-migrations.md#schema-71-issue-sync-binding-identity)
   and the [PostgreSQL upgrade procedure](operations/postgres.md#upgrade-ceremony).
+- Get the next task when a synced issue with a Kata repeat is closed as done in
+  GitHub, Linear, or another provider. The series used to stop without notice.
+  Issues that GitHub closed as duplicates now import as `wontfix` instead of
+  `done`, so they don't continue a series.
+  To resume one that already stopped, see
+  [Resume a stopped series](reference/cli.md#resume-a-stopped-series).
 - Read an issue's brief even when its `context.paths` or `context.urls` isn't a
   list of strings. `kata brief` and the MCP `kata_brief` tool used to fail; they
   now leave out that list and show a warning naming the key. See
@@ -154,6 +215,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Find issues by file name, path component, or part of a dotted name on
   PostgreSQL as well as SQLite. The PostgreSQL upgrade rebuilds search data
   for existing issues and comments.
+- Correct an issue and publish it again when Todoist, Linear, Notion, Plane,
+  TickTick, or Twenty clearly refuses it, for example because the body is too
+  long. Kata used to report the result as unconfirmed and block the retry.
+  Answers that don't prove nothing was created still need recovery. See
+  [Publish a native issue](reference/cli.md#publish-a-native-issue).
+- Keep text in angle brackets, such as `<ref>` and `Vec<String>`, when you
+  publish an issue to Plane. It used to disappear there, and a later import could
+  then remove it from the Kata issue too.
 - See why the daemon did not start when its socket path is too long for the
   operating system, and that setting `XDG_RUNTIME_DIR` to a short directory
   fixes it. Commands that start the daemon automatically now show the daemon's
@@ -164,6 +233,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
   you set `KATA_TEAMMATE`.
   [Session attribution](reference/cli.md#session-attribution)
   leaves reply routing unchanged. Set `KATA_TEAMMATE=` to opt out.
+- See which hub a project syncs with in `kata federation status`. Text and
+  `--agent` output now print the hub URL and its name in your daemon catalog,
+  and the API returns that name as `hub_catalog`. Only daemon owners see it.
+- `kata federation quarantine skip` no longer counts as a successful sync, so
+  the last sync time stays at the last real push or pull.
+- Bridge status shows the new catalog name after `kata federation rebind` moves
+  a spoke to a new hub endpoint, and reports `credential_status: missing` when
+  no credential is stored.
 - Find Chinese, Japanese, and Korean words inside unspaced text with
   `kata search`, so `登录` finds `修复登录页面崩溃问题`. Existing issues are
   searchable without a reindex. See
@@ -174,6 +251,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   used to stop with `identity contains disallowed characters`. Upgrade a shared
   daemon as well. See
   [Workspaces and projects](guide/workspaces-projects.md#initialize).
+- Edit descriptions longer than 10,000 lines in `kata tui` without losing the
+  rest. The built-in editor used to drop everything past that line when you
+  saved. It now keeps the full text and asks you to edit it with `Ctrl+e`, and
+  it refuses a paste that would go over the limit instead of cutting it.
 - See when a repeating task has stopped and how to resume it. Only closing the
   latest task as done creates the next one, but closing it as `wontfix` or for
   another reason used to end the series silently while `kata show` still gave a
@@ -191,6 +272,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
   repeating issues, which creates the next occurrence there and pushes it to the
   hub, and can stop the recurrence with `kata schedule <ref> --repeat -`.
   See [federation](operations/federation.md).
+- Work with repeating Todoist tasks in two-way sync. When you complete one in
+  Todoist, its closed Kata issue now reopens for the next date. It used to stay
+  closed with a pending change and an error. See
+  [Repeating tasks](operations/todoist-sync.md#repeating-tasks).
+- Close and reopen Todoist tasks from Kata without a false `write failed
+  (HTTP 204)` error, and without blocking sync for 30 minutes when the daemon's
+  clock is slow.
 - Receive upstream edits and closes from Linear, Notion, Plane, Todoist, Twenty,
   GitLab, the import API, and `kata import --source-format beads` after someone
   comments on or labels the issue in Kata. A field changed only in Kata keeps
@@ -203,6 +291,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   newer version, that version can replace them. Todoist title and label changes
   arrive even when Todoist reports no update time. See
   [schema 67](development/postgres-migrations.md#schema-67-import-owner-snapshots).
+- Keep text you add in Kata to a [Notion](operations/notion-sync.md) task whose
+  page has an uploaded image or file. Notion signs file addresses again on each
+  read, and sync took that for an edit and deleted your text. Paragraphs, quotes,
+  lists, and dividers from Notion also stay separate now, so a note below a quote
+  no longer looks like part of it. A page you already imported gets this when its
+  text next changes in Notion.
 - Import Beads parent-child dependencies as `parent` links and non-blocking
   ones, such as `discovered-from`, as `related` links. Every dependency used to
   become a `blocks` link. Run `kata import --source-format beads` again to
@@ -214,6 +308,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   accepts the source's name. Renaming a project to a taken name says which
   project has it instead of showing a database error. See
   [Projects](reference/cli.md#projects).
+- Merge a project whose cron is paused without starting its jobs by surprise.
+  `kata projects merge` used to drop the pause, so enabled jobs could start in
+  the target. It now refuses if the target isn't paused, and says how to pause
+  the target or resume the source first.
 - **Numbers no longer pick the wrong project.** When a number is one project's
   ID and another's name, commands could change the wrong one.
   `kata projects rename 2 garden` used to rename the project
@@ -262,10 +360,32 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `kata projects create`, `kata projects rename`, and
   `kata projects merge --rename-target` now say that names cannot contain `#`
   instead of showing a database error.
+- Find text without matching its letter case or accents. `muller` already found
+  `Müller` in `kata search`; now it does in the browser's board search and task
+  pickers and the TUI's `/` filter too. On SQLite, `kata search` uses the same
+  rule, so `strasse` finds `Straße` and `отчет` finds `ОТЧЁТ`, while marks
+  outside Latin and Greek still count (`и` doesn't find `й`). `kata search`
+  still matches whole words, except in the unspaced scripts it already searched
+  inside text, while the browser's search and pickers and the TUI's `/` filter
+  also match part of a word. Schema 74 rebuilds SQLite's search indexes in place
+  at startup. On PostgreSQL, the database must use `UTF8` encoding with ICU
+  support; run `kata storage postgres migrate` before starting the new binary
+  (PostgreSQL `kata search` keeps using `unaccent`). See
+  [Case and accents](reference/cli.md#case-and-accents) and
+  [schema 74](development/postgres-migrations.md#schema-74-search-folding).
 - Keep a working Kata when an update can't start on your computer. `kata update`
   now runs the new version before installing it. If that fails, it leaves the
   installed version in place and shows the reason. It used to replace the
   working version without checking the new one.
+
+- Learn that a blocker or parent is gone when it was purged from another
+  project. After `kata purge` or `kata projects purge`, `kata events` and open
+  clients of every project that lost a link are told to reload. Before, they
+  kept showing the old link.
+- `kata projects purge` no longer copies issue titles into the audit record, so
+  later full exports don't contain them. Records from earlier purges keep their
+  titles. See
+  [Project commands](guide/workspaces-projects.md#project-commands) for what stays.
 
 ## 0.28.0
 <small>2026-12-23</small>

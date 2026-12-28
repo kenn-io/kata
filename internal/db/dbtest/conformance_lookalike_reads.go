@@ -20,7 +20,7 @@ func checkLiveClaimsByIssues(t *testing.T, store db.Storage) error {
 	released := createCursorIssue(ctx, t, store, project.ID, "released work")
 	unclaimed := createCursorIssue(ctx, t, store, project.ID, "unclaimed work")
 	elsewhere := createCursorIssue(ctx, t, store, other.ID, "work in another project")
-	principal := db.ClaimPrincipal{HolderInstanceUID: mustUID(t), Holder: "alice", ClientKind: "agent"}
+	principal := db.ClaimPrincipal{HolderInstanceUID: MustUID(t), Holder: "alice", ClientKind: "agent"}
 	now := time.Date(2026, 7, 15, 20, 0, 0, 0, time.UTC)
 	for _, target := range []db.Issue{held, released, elsewhere} {
 		_, err := store.AcquireClaim(ctx, db.AcquireClaimParams{
@@ -101,9 +101,9 @@ func checkEffectiveCloseMessages(t *testing.T, store db.Storage) error {
 		require.True(t, changed)
 	}
 	// So does a restatement of the issue that a hub accepted from a repeated import.
-	origin := mustUID(t)
+	origin := MustUID(t)
 	for i, status := range []string{"open", "closed"} {
-		event := newRemoteEvent(t, project, &restated.UID, db.RepeatedImportEventType, "hub-actor", origin,
+		event := NewRemoteEvent(t, project, &restated.UID, db.RepeatedImportEventType, "hub-actor", origin,
 			time.Now().Add(time.Duration(i+1)*time.Hour).UnixMilli(),
 			IssueDocument(t, restated.UID, jsontext.Value(`{"title":"`+restated.Title+`","status":"`+status+`"}`)))
 		inserted, err := store.InsertRemoteEvent(ctx, project.ID, event)
