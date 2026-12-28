@@ -178,7 +178,8 @@ func (fx *federationStressFixture) drawRunningSpoke(t *federationStressCase) (*f
 	if len(running) == 0 {
 		return nil, false
 	}
-	return hegel.Draw(t, hegel.SampledFrom(running)), true
+	// Draw an index: a failure report prints drawn values, and a node is large.
+	return running[hegel.Draw(t, hegel.Integers(0, len(running)-1))], true
 }
 
 func (fx *federationStressFixture) drawSpokeLiveIssue(t *federationStressCase) (*federationStressNode, federationStressIssue, bool) {

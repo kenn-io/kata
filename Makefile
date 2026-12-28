@@ -124,10 +124,12 @@ test-short:
 	env -u KATA_AUTH_TOKEN -u KATA_TRUST_PRIVATE_NETWORK go test -short $(GOFLAGS_TEST) ./...
 
 # Hegel reads these settings. Shrinking reruns a workload thousands of times, so
-# leave that phase out: a failure still prints an option that replays it. Hegel
-# fixes its seed in CI, so ask for new workloads on every run.
+# leave that phase out: a failure still prints an option that replays it. In CI
+# Hegel fixes its seed and saves no failures, so ask for new workloads on every
+# run and a database, which lets a rerun repeat the failure it follows.
 test-stress:
-	HEGEL_TEST_CASES=5 HEGEL_PHASES=explicit,reuse,generate HEGEL_DERANDOMIZE=false go tool gotestsum --format pkgname-and-test-fails --format-icons text \
+	HEGEL_TEST_CASES=5 HEGEL_PHASES=explicit,reuse,generate HEGEL_DERANDOMIZE=false HEGEL_DATABASE=.hegel/examples \
+		go tool gotestsum --format pkgname-and-test-fails --format-icons text \
 		--jsonfile gotestsum/federation-stress.json --rerun-fails=2 \
 		--rerun-fails-report gotestsum/federation-stress-reruns.txt --packages ./e2e -- \
 		-tags federation_stress -run 'TestFederationStress|TestFederationFailpoint' -count=1 -timeout $(FEDERATION_STRESS_TIMEOUT)

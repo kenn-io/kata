@@ -338,8 +338,8 @@ reruns a failed test up to twice, lists those reruns in its summary, and writes
 the test events to `gotestsum/`. The target sets `HEGEL_TEST_CASES=5`; a direct
 test run defaults to 100 generated cases. It also sets
 `HEGEL_PHASES=explicit,reuse,generate` to skip shrinking, which would rerun the
-workload thousands of times, and `HEGEL_DERANDOMIZE=false` so that CI tries new
-workloads on every run.
+workload thousands of times. `HEGEL_DERANDOMIZE=false` makes CI try new workloads
+on every run, and `HEGEL_DATABASE` saves a failure there, so the rerun repeats it.
 
 A failure prints a `hegel.WithReplay("...")` option. To reproduce it, add that
 option to the `hegel.Test` call in `TestFederationStressRandomizedWorkload`,
@@ -368,8 +368,8 @@ Native `Fuzz*` targets stay for coverage-guided byte input.
   overrides `HEGEL_TEST_CASES`, and `go test -short` overrides both with 10 cases.
 - A failure shrinks, then prints a `hegel.WithReplay` option. Outside CI, Hegel
   also saves it in `.hegel/`, which Git ignores, and tries it first on the next
-  run. In CI it saves nothing and uses a fixed seed, so a rerun repeats the same
-  cases.
+  run. In CI it saves nothing by default and uses a fixed seed, so a rerun repeats
+  the same cases.
 
 ## Documentation checks
 
