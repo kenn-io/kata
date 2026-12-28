@@ -249,8 +249,8 @@ func agentSetupItemsWithWarnings(name, workspace string, mcp bool, warn func(str
 }
 
 func codexMCPHome(home string) (string, error) {
-	if filepath.IsAbs(home) {
-		return filepath.Clean(home), nil
+	if filepath.VolumeName(home) != "" || (len(home) > 0 && os.IsPathSeparator(home[0])) {
+		return filepath.Abs(home)
 	}
 	cwd, err := os.Getwd()
 	if err != nil {

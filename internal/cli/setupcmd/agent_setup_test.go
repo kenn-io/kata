@@ -333,6 +333,24 @@ func TestAgentSetupMCPCodex(t *testing.T) {
 	require.Contains(t, report.Rows[1].Reason, "MCP startup failed")
 }
 
+func TestAgentSetupMCPCodexWindowsHome(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows path semantics")
+	}
+	t.Chdir(t.TempDir())
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	drive := filepath.VolumeName(cwd)
+	for home, want := range map[string]string{
+		`\data\kata`:   drive + `\data\kata`,
+		drive + "data": filepath.Join(cwd, "data"),
+	} {
+		got, err := codexMCPHome(home)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, home)
+	}
+}
+
 func TestAgentSetupMCPCodexHomeSymlink(t *testing.T) {
 	for _, kind := range []string{"absolute", "relative"} {
 		t.Run(kind, func(t *testing.T) {
