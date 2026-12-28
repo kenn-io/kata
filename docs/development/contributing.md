@@ -39,6 +39,34 @@ documented.
 
 ## Building
 
+### Icon assets
+
+`docs/website/favicon.svg` is the canonical icon. After editing it, run
+`scripts/generate-icons.sh` to update the committed assets, or run the script
+with `--check` to compare without changing files. Generation uses
+`rsvg-convert` (librsvg 2.63.5, Cairo 1.18.6), `icotool` (icoutils
+0.32.3), and ImageMagick 7.1.2-36 to losslessly optimize the MCP PNG;
+rendering libraries and encoders can affect the bytes. The ICO
+contains 16, 32, and 48 pixel images. The Apple icon uses the SVG's
+near-black background (`#0a0a0a`) to fill its transparent corners. Ordinary
+builds consume the committed files and do not need these tools.
+
+For the pinned CI environment, build `scripts/icons.Dockerfile` for
+`linux/amd64` and run the generator in that image with the repository mounted
+at `/work`. The image uses the 2025-02-24 Debian package snapshot, including
+librsvg 2.54.7, icoutils 0.32.3, and ImageMagick 6.9.11. Its output matches
+the versions above. To regenerate using that environment:
+
+```sh
+docker build --platform linux/amd64 -f scripts/icons.Dockerfile -t kata-icon-generator .
+docker run --rm --platform linux/amd64 --network none --user "$(id -u):$(id -g)" \
+  --volume "$PWD:/work" --workdir /work kata-icon-generator scripts/generate-icons.sh
+```
+
+The pinned Docker `--check` is the authoritative byte-for-byte verification.
+For verification, append `--check` to the second command and mount the
+checkout read-only with `--volume "$PWD:/work:ro"`.
+
 Release binaries are pure Go (`CGO_ENABLED=0`): `modernc.org/sqlite` provides
 the database driver and `modernc.org/sqlite/vec` provides the sqlite-vec
 extension. Development builds on machines with a C toolchain default to
