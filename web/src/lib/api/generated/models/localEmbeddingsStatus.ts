@@ -7,7 +7,6 @@ import type { LocalEmbeddingsStatusProvider } from './localEmbeddingsStatusProvi
 
 export interface LocalEmbeddingsStatus {
   can_change: boolean
-  can_restart?: boolean
   can_turn_off?: boolean
   dimensions?: number
   download_bytes: number
@@ -17,6 +16,5 @@ export interface LocalEmbeddingsStatus {
   model?: string
   ollama_available: boolean
   provider: LocalEmbeddingsStatusProvider
-  restart_in_progress?: boolean
   [key: string]: unknown
 }

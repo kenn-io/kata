@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-24
+last_edited: 2026-12-27
 ---
 
 # HTTP API schema
@@ -42,8 +42,8 @@ aliases or filesystem paths.
 ## Local embeddings setup
 
 `GET /api/v1/embeddings/local` returns the configured provider, missing download
-bytes, Ollama availability, setup job, indexing progress, `can_change`,
-`can_turn_off`, and `can_restart`. While the daemon keeps retrying after an
+bytes, Ollama availability, setup job, indexing progress, `can_change`, and
+`can_turn_off`. While the daemon keeps retrying after an
 indexing error, `indexing.failed` reports that error. Daemon administrators also
 see aggregate indexing counts, time estimates, and detailed setup errors. The
 provider's endpoint, model, and dimensions are shown to administrators and to
@@ -54,27 +54,23 @@ reading status does not start a server.
 
 To start setup, call `POST /api/v1/embeddings/local`. It returns `202` with the
 same status payload, runs the same download and config checks as the CLI, saves
-the setting, and reports the `restart` job state until the daemon restarts. To
-turn search by meaning off while keeping saved provider settings (API
-`0.132.0`), call `DELETE /api/v1/embeddings/local`. It returns `202` with the
-status payload, writes `off = true` under `[search.embeddings]`, and reports a
-`restart` job with `turning_off: true` until the daemon restarts (returning
-`403` without daemon administration, `404` when setup is unavailable, and `409`
-when a job is already active or search by meaning is already off). When
-`can_restart` is true, a daemon administrator can call
-`POST /api/v1/embeddings/local/restart`. That route returns `202` with an empty
-body, keeps the job state at `restart`, sets `restart_in_progress`, disables
-`can_restart`, and briefly disconnects all projects and clients. It returns
-`404` if setup is unavailable, `403` if the caller lacks daemon administration,
-and `409` if restart is unavailable or setup is not ready. You cannot trigger a
-restart through the daemon switcher. For other daemons, run
-`kata daemon restart` on the host or use your service manager. Afterward, if the
-address changed, reopen `kata ui`, or sign in again to check indexing progress.
+the setting, and starts indexing without a restart. `job.state` is `downloading`
+during setup and `failed` if setup fails, and `job` is omitted once search by
+meaning is on.
 
-Setup is available only when no embeddings provider is configured and no setup
-job is active. You need a local owner browser session, a bootstrap token, or a
-static daemon token, along with a writable browser session manager when one is
-present. The route returns `403` for other viewers and through the daemon
+To turn search by meaning off while keeping saved provider settings (API
+`0.132.0`), call `DELETE /api/v1/embeddings/local`. It writes `off = true` under
+`[search.embeddings]`, stops indexing, and returns `202` with the finished
+status: `provider` is `none`, and `job` is omitted. Later searches match words
+only. The route returns `403` without daemon administration, `404` when setup is
+unavailable, and `409` when a job is already active or search by meaning is
+already off. Before API `0.160.0`, it reported a `restart` job, and the change
+waited for a daemon restart.
+
+Setup is available only when search by meaning is off or no embeddings provider
+is configured, and no setup job is active. You need a local owner browser
+session, a bootstrap token, or a static daemon token, along with a writable
+browser session manager when one is present. The route returns `403` for other viewers and through the daemon
 switcher proxy, `404` when setup is unavailable, and `409` while setup is
 already running. Status reads are allowed through the switcher proxy.
 
@@ -601,6 +597,7 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.160.0` | `DELETE /api/v1/embeddings/local` turns off search by meaning immediately and returns the finished status. Removes `POST /api/v1/embeddings/local/restart` and the `can_restart`, `restart_in_progress`, and `job.turning_off` status fields. |
 | `0.159.0` | `GET /api/v1/doctor` reports `agentsview.state` as `unsupported_version` when AgentsView is older than Kata supports, with the version it reported in `agentsview.api_version`. AgentsView API versions from 15 up are accepted, not only 15 and 29. See [AgentsView usage](configuration.md#agentsview-usage). |
 | `0.158.0` | Close audit rows include recorded transcripts and accept `issue` and `session` filters. |
 | `0.157.0` | Claim the next ready issue in one request. See [Claim the next ready issue](#claim-the-next-ready-issue). Federation status can also report `history_starts_at`, when a direct spoke's copy of the project's history starts. |
