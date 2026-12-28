@@ -315,8 +315,9 @@ you later remove the user contract hook, rerun `kata init --with-codex-hooks` to
 restore the workspace contract hook.
 
 Removing the contract after the attention hook in the usual init order preserves
-attention's trust key. If removal shifts a remaining group or handler, init
-warns that Codex asks you to re-trust those hooks through `/hooks`.
+attention's trust key. A removed group leaves an empty one, so other groups keep
+theirs too. If removal shifts a handler in a shared group, init warns that Codex
+asks you to re-trust those hooks through `/hooks`.
 
 ## Agent contract output
 
