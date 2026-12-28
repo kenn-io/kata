@@ -291,9 +291,8 @@ func TestAgentSetupMCPForeign(t *testing.T) {
 func TestAgentSetupMCPCodex(t *testing.T) {
 	home := isolateAgentHookHomes(t)
 	t.Chdir(home)
-	require.NoError(t, os.Symlink(".", "alias"))
-	t.Setenv("KATA_HOME", filepath.Join("alias", "moved"))
-	names := []string{"KATA_DSN", "KATA_DB", "KATA_SERVER", "KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE", "KATA_ALLOW_INSECURE", "KATA_TRUST_PRIVATE_NETWORK"}
+	t.Setenv("KATA_HOME", "moved")
+	names := []string{"KATA_DSN", "KATA_DB", "KATA_SERVER", "KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE", "KATA_ALLOW_INSECURE", "KATA_TRUST_PRIVATE_NETWORK", "KATA_POSTGRES_SCHEMA", "KATA_POSTGRES_SCHEMA_MODE", "KATA_POSTGRES_SCHEMA_OWNER", "KATA_POSTGRES_ALLOW_INSECURE"}
 	for _, name := range names {
 		t.Setenv(name, "private-"+name)
 	}
@@ -332,6 +331,36 @@ func TestAgentSetupMCPCodex(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, "failed", report.Rows[1].State)
 	require.Contains(t, report.Rows[1].Reason, "MCP startup failed")
+}
+
+func TestAgentSetupMCPCodexHomeSymlink(t *testing.T) {
+	for _, kind := range []string{"absolute", "relative"} {
+		t.Run(kind, func(t *testing.T) {
+			home := isolateAgentHookHomes(t)
+			cwd, err := filepath.EvalSymlinks(home)
+			require.NoError(t, err)
+			if err := os.Symlink(home, filepath.Join(home, "alias")); err != nil {
+				t.Skipf("directory symlink unavailable: %v", err)
+			}
+			t.Chdir(filepath.Join(home, "alias"))
+			want := filepath.Join(cwd, "alias", "moved")
+			if kind == "absolute" {
+				t.Setenv("KATA_HOME", want)
+			} else {
+				t.Setenv("KATA_HOME", filepath.Join("alias", "moved"))
+			}
+			installCodexAgentFixture(t, "normal")
+			t.Setenv("TEST_HOOK_TRUST", "trusted")
+			report, err := runAgentSetup(t, "--mcp", "codex")
+			require.NoError(t, err, report.Rows)
+			var cfg struct {
+				Servers map[string]struct{ Env map[string]string } `toml:"mcp_servers"`
+			}
+			_, err = toml.DecodeFile(filepath.Join(home, "codex", "config.toml"), &cfg)
+			require.NoError(t, err)
+			require.Equal(t, want, cfg.Servers["kata"].Env["KATA_HOME"])
+		})
+	}
 }
 
 func TestAgentSetupKeepsLegacyOwnershipMarkers(t *testing.T) {

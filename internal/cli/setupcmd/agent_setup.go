@@ -220,9 +220,9 @@ func agentSetupItemsWithWarnings(name, workspace string, mcp bool, warn func(str
 	if mcp {
 		server := agentmcp.Server{Command: opts.Executable, Args: []string{"mcp", "serve"}}
 		if name == "codex" {
-			server.EnvVars = []string{"KATA_DSN", "KATA_DB", "KATA_SERVER", "KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE", "KATA_ALLOW_INSECURE", "KATA_TRUST_PRIVATE_NETWORK"}
+			server.EnvVars = []string{"KATA_DSN", "KATA_DB", "KATA_SERVER", "KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE", "KATA_ALLOW_INSECURE", "KATA_TRUST_PRIVATE_NETWORK", "KATA_POSTGRES_SCHEMA", "KATA_POSTGRES_SCHEMA_MODE", "KATA_POSTGRES_SCHEMA_OWNER", "KATA_POSTGRES_ALLOW_INSECURE"}
 			if home := os.Getenv("KATA_HOME"); home != "" {
-				abs, err := pathresolve.EvalSymlinksAllowMissing(filepath.Clean(home))
+				abs, err := codexMCPHome(home)
 				if err != nil {
 					return nil, fmt.Errorf("resolve KATA_HOME: %w", err)
 				}
@@ -246,6 +246,21 @@ func agentSetupItemsWithWarnings(name, workspace string, mcp bool, warn func(str
 		items = append(items, mcpItem)
 	}
 	return items, nil
+}
+
+func codexMCPHome(home string) (string, error) {
+	if filepath.IsAbs(home) {
+		return filepath.Clean(home), nil
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	cwd, err = pathresolve.EvalSymlinks(cwd)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(cwd, home), nil
 }
 
 func checkAgentSetup(ctx context.Context, name string) (agentsetup.Status, error) {
