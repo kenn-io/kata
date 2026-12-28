@@ -332,10 +332,7 @@ func lookupScopedTokenIssue(a cli.DaemonAPI, start, raw string) (int64, cli.Reso
 			ExitCode: cli.ExitValidation,
 		}
 	}
-	if workspaceBound {
-		parsed.ProjectName = ""
-	}
-	projectID, projectName, err := cli.ResolveProjectIDAndNameForRef(a, start, parsed.ProjectName, false)
+	projectID, projectName, err := cli.ResolveCommandRefProject(a, start, parsed, workspaceBound, false)
 	if err != nil {
 		return 0, cli.ResolvedIssueRef{}, err
 	}

@@ -154,6 +154,10 @@ func resolveUIIssuePath(cmd *cobra.Command, prepared client.PreparedWebUI, rawRe
 }
 
 func resolveUIProject(a cli.DaemonAPI, start, name string, workspaceBound, direct bool, headers map[string]string) (int64, error) {
+	if name == "" {
+		id, _, err := cli.ResolveUnnamedRefProject(a, start, headers)
+		return id, err
+	}
 	body := map[string]any{"name": name}
 	if workspaceBound {
 		full, _, err := cli.BuildResolveRequest(a.Ctx, start)

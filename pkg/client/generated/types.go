@@ -284,6 +284,56 @@ func (a AssignRequestBody) Validate() error {
 	return runtime.ConvertValidatorError(typesValidator.Struct(a))
 }
 
+type AttachProjectAliasRequestBody struct {
+	Actor *string `json:"actor,omitempty"`
+
+	// Identity alias identity (normalized git remote or local://<abs>)
+	Identity string `json:"identity" validate:"required"`
+
+	// Kind "git" or "local"
+	Kind     string `json:"kind" validate:"required"`
+	Reassign *bool  `json:"reassign,omitempty"`
+}
+
+func (a AttachProjectAliasRequestBody) Validate() error {
+	return runtime.ConvertValidatorError(typesValidator.Struct(a))
+}
+
+type AttachProjectAliasResponseBody struct {
+	Alias   ProjectAlias `json:"alias"`
+	Changed bool         `json:"changed"`
+	Events  []Event      `json:"events" validate:"required"`
+	Project ProjectOut   `json:"project"`
+}
+
+func (a AttachProjectAliasResponseBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(a.Alias).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Alias", err)
+		}
+	}
+	if err := typesValidator.Var(a.Events, "required"); err != nil {
+		errors = errors.Append("Events", err)
+	}
+	for i, item := range a.Events {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Events[%d]", i), err)
+			}
+		}
+	}
+	if v, ok := any(a.Project).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Project", err)
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type Attachment struct {
 	DocbankVersion uuid.UUID `json:"docbank_version" validate:"required"`
 	MediaType      string    `json:"media_type" validate:"required"`

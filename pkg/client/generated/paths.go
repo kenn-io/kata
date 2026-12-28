@@ -146,6 +146,10 @@ type RewriteAuthorIdentityPath struct {
 	ProjectID int64 `json:"project_id"`
 }
 
+type AttachProjectAliasPath struct {
+	ProjectID int64 `json:"project_id"`
+}
+
 type DetachProjectAliasPath struct {
 	ProjectID int64 `json:"project_id"`
 	AliasID   int64 `json:"alias_id"`

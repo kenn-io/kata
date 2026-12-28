@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-26
+last_edited: 2026-12-28
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,6 +9,15 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Attach a workspace to an existing project with `kata projects attach <project>`,
+  which writes no file. It refuses an alias that another project holds unless
+  you pass `--reassign`, and a conflicting `.kata.toml`. An older
+  daemon must be upgraded first. A change records `project.alias_attached`;
+  direct federation spokes no longer receive alias events, which can hold a
+  local path. See [Projects](reference/cli.md#projects) for when it refuses and
+  for folders without Git. Short issue IDs, as in `kata show abc4`, now work in
+  every Git repository whose alias is attached; without a `.kata.toml` they used
+  to be refused, and a write in a terminal asked to run `kata init`.
 - Start the hooks for Gemini CLI, Cursor, and Qwen Code on Windows when the path
   of `kata.exe` has a space or an apostrophe, as in `C:\Users\Ann Smith`. Run
   `kata agent-hook install` for the agent again to repair existing hooks.

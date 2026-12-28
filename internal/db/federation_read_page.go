@@ -7,6 +7,11 @@ import (
 	"math"
 )
 
+// federationEventSharedSQL leaves out project events a direct spoke does not
+// get: reset markers, and alias records, whose identity can be a path on this
+// machine. Relays leave alias records out through RelayEventIsLocalAudit.
+const federationEventSharedSQL = `e.type NOT IN ('sync.reset_required','project.alias_attached','project.alias_removed')`
+
 func federationCandidates(postgres bool) (string, string) {
 	if postgres {
 		movedFrom := `e.payload::jsonb->>'from_project_uid'`
@@ -14,7 +19,7 @@ func federationCandidates(postgres bool) (string, string) {
 		// PostgreSQL cannot drop it from ORDER BY <key>, e.id LIMIT 1 and fall
 		// back to walking events_pkey through unrelated history after ANALYZE
 		// or under a cached generic plan.
-		candidates := `SELECT (SELECT e.id FROM events e WHERE (e.project_id, e.id)>($1, $2) AND e.project_id<=$1 AND e.type<>'sync.reset_required' ORDER BY e.project_id, e.id LIMIT 1) AS id
+		candidates := `SELECT (SELECT e.id FROM events e WHERE (e.project_id, e.id)>($1, $2) AND e.project_id<=$1 AND ` + federationEventSharedSQL + ` ORDER BY e.project_id, e.id LIMIT 1) AS id
  UNION ALL SELECT (SELECT e.id FROM events e WHERE e.type='issue.moved' AND (` + movedFrom + `, e.id)>($3, $2) AND ` + movedFrom + `<=$3 ORDER BY ` + movedFrom + `, e.id LIMIT 1)
  UNION ALL SELECT (SELECT e.id FROM events e WHERE e.issue_uid IS NOT NULL AND (e.issue_uid, e.id)>(subject.uid, $2) AND e.issue_uid<=subject.uid AND e.type<>'sync.reset_required' ORDER BY e.issue_uid, e.id LIMIT 1)
  FROM issues subject WHERE subject.project_id=$1`
@@ -22,7 +27,7 @@ func federationCandidates(postgres bool) (string, string) {
 	}
 	movedFrom := `json_extract(e.payload,'$.from_project_uid')`
 	// ANALYZE can otherwise favor an ID walk through unrelated history.
-	candidates := `SELECT (SELECT e.id FROM events e INDEXED BY idx_events_project WHERE e.project_id=$1 AND e.id>$2 AND e.type<>'sync.reset_required' ORDER BY e.id LIMIT 1) AS id
+	candidates := `SELECT (SELECT e.id FROM events e INDEXED BY idx_events_project WHERE e.project_id=$1 AND e.id>$2 AND ` + federationEventSharedSQL + ` ORDER BY e.id LIMIT 1) AS id
  UNION ALL SELECT (SELECT e.id FROM events e INDEXED BY idx_events_moved_from_id WHERE e.type='issue.moved' AND ` + movedFrom + `=$3 AND e.id>$2 ORDER BY e.id LIMIT 1)
  UNION ALL SELECT (SELECT e.id FROM events e INDEXED BY idx_events_issue_uid_id WHERE e.issue_uid=+subject.uid AND e.id>$2 AND e.type<>'sync.reset_required' ORDER BY e.id LIMIT 1)
  FROM issues subject WHERE subject.project_id=$1`
@@ -67,7 +72,7 @@ func ReadFederationEventPage(ctx context.Context, tx *sql.Tx, project Project, i
 			owned = ownedByEvent
 		}
 		visible := `(e.project_id=$1 OR ` + owned + `
- OR (e.type='issue.moved' AND ` + movedFrom + `=(SELECT uid FROM projects WHERE id=$1))) AND e.type<>'sync.reset_required'`
+ OR (e.type='issue.moved' AND ` + movedFrom + `=(SELECT uid FROM projects WHERE id=$1))) AND ` + federationEventSharedSQL
 		page, err := query(` WHERE `+visible+` AND e.id>$2 AND e.id<=$3 ORDER BY e.id LIMIT $4`, project.ID, pos, end, limit-len(events))
 		if err != nil {
 			return nil, err

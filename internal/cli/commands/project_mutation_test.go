@@ -295,6 +295,32 @@ func TestIssueRefsAfterWorkspaceRename(t *testing.T) {
 	}
 }
 
+func TestUIBareRefUsesTheAliasWithoutABinding(t *testing.T) {
+	for _, route := range []string{"remote", "gateway"} {
+		t.Run(route, func(t *testing.T) {
+			env, dir := offerEnv(t)
+			prepared := client.PreparedWebUI{BaseURL: env.URL, Client: env.HTTP, ConfiguredRemote: route == "remote"}
+			cli.Flags.Workspace = dir
+			cmd := &cobra.Command{Use: "ui"}
+			cmd.SetContext(t.Context())
+
+			_, err := resolveUIIssuePath(cmd, prepared, "abc4")
+			assert.Contains(t, clitest.RequireCLIError(t, err, cli.ExitValidation).Message, "no project bound to this workspace")
+
+			_, issue := registeredCheckout(t, env, dir)
+			path, err := resolveUIIssuePath(cmd, prepared, issue.ShortID)
+			require.NoError(t, err)
+			assert.Contains(t, path, issue.UID)
+
+			// Without a repository there is nothing to ask the daemon.
+			cli.Flags.Workspace = t.TempDir()
+			prepared.BaseURL = "http://127.0.0.1:1"
+			_, err = resolveUIIssuePath(cmd, prepared, issue.ShortID)
+			assert.Contains(t, clitest.RequireCLIError(t, err, cli.ExitValidation).Message, "no project bound to this workspace")
+		})
+	}
+}
+
 func TestBareWorkspaceRefLookup(t *testing.T) {
 	for _, operation := range []string{"ui", "local-ui"} {
 		t.Run(operation, func(t *testing.T) {

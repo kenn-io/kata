@@ -53,6 +53,17 @@ func registeredCheckout(t *testing.T, env *testenv.Env, dir string) (db.Project,
 	return project, issue
 }
 
+// unattachedIssue registers spoke-project with one issue and no alias, so a
+// checkout named after it still needs kata init.
+func unattachedIssue(t *testing.T, env *testenv.Env) db.Issue {
+	t.Helper()
+	project, err := env.DB.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "existing task", Author: "tester"})
+	require.NoError(t, err)
+	return issue
+}
+
 // aliasedProject creates spoke-project with this checkout's alias attached.
 func aliasedProject(t *testing.T, env *testenv.Env, dir string) db.Project {
 	t.Helper()
@@ -208,7 +219,7 @@ func TestInitOfferTypedBodyIsKeptExactly(t *testing.T) {
 	})
 	t.Run("comment", func(t *testing.T) {
 		env, dir := offerEnv(t)
-		_, issue := registeredCheckout(t, env, dir)
+		issue := unattachedIssue(t, env)
 
 		_, stderr, err := runAtPTY(t, env, dir, typed, "comment", issue.ShortID, "--body-stdin")
 
@@ -221,7 +232,7 @@ func TestInitOfferTypedBodyIsKeptExactly(t *testing.T) {
 	})
 	t.Run("comment edit", func(t *testing.T) {
 		env, dir := offerEnv(t)
-		_, issue := registeredCheckout(t, env, dir)
+		issue := unattachedIssue(t, env)
 		comment, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: "draft"})
 		require.NoError(t, err)
 
@@ -236,7 +247,7 @@ func TestInitOfferTypedBodyIsKeptExactly(t *testing.T) {
 	})
 	t.Run("edit", func(t *testing.T) {
 		env, dir := offerEnv(t)
-		_, issue := registeredCheckout(t, env, dir)
+		issue := unattachedIssue(t, env)
 
 		_, stderr, err := runAtPTY(t, env, dir, typed, "edit", issue.ShortID, "--body-stdin")
 
@@ -312,7 +323,7 @@ func TestInitOfferSendDoesNotAskAfterTransportFailure(t *testing.T) {
 func TestInitOfferOtherLookups(t *testing.T) {
 	t.Run("close", func(t *testing.T) {
 		env, dir := offerEnv(t)
-		_, issue := registeredCheckout(t, env, dir)
+		issue := unattachedIssue(t, env)
 
 		_, stderr, err := realdaemon.RunAtTerminal(t, env, dir, "y\n", "close", issue.ShortID, "--wontfix",
 			"-m", "superseded by the rewritten login flow tracked in another task now")
@@ -372,7 +383,7 @@ func TestInitOfferOtherLookups(t *testing.T) {
 		})
 		require.NoError(t, err)
 		t.Setenv("KATA_AUTH_TOKEN", "operator-token")
-		_, issue := registeredCheckout(t, env, dir)
+		issue := unattachedIssue(t, env)
 
 		_, stderr, err := realdaemon.RunAtTerminal(t, env, dir, "y\n", "tokens", "create", "--issue", issue.ShortID,
 			"--actor", "worker", "--expires-in", "1h", "--token-file", clitest.PrivateTokenFilePath(t))
@@ -413,8 +424,8 @@ func TestInitOfferDoesNotAsk(t *testing.T) {
 		return func(*testing.T, *testenv.Env, string) []string { return args }
 	}
 	withIssue := func(build func(short string) []string) func(*testing.T, *testenv.Env, string) []string {
-		return func(t *testing.T, env *testenv.Env, dir string) []string {
-			_, issue := registeredCheckout(t, env, dir)
+		return func(t *testing.T, env *testenv.Env, _ string) []string {
+			issue := unattachedIssue(t, env)
 			return build(issue.ShortID)
 		}
 	}
@@ -428,19 +439,23 @@ func TestInitOfferDoesNotAsk(t *testing.T) {
 		// noProject marks cases that must leave no project behind.
 		noProject bool
 	}{
-		"json":              {setup: unlinked("create", "fix login", "--json"), terminal: true, fails: true},
-		"agent":             {setup: unlinked("create", "fix login", "--agent"), terminal: true, fails: true},
-		"quiet":             {setup: unlinked("create", "fix login", "--quiet"), terminal: true, fails: true},
-		"piped stdin":       {setup: unlinked("create", "fix login"), fails: true},
-		"close --dry":       {setup: unlinked("close", "abc4", "--wontfix", "-m", closeReason, "--dry"), terminal: true, fails: true, noProject: true},
-		"move --dry":        {setup: unlinked("move", "abc4", "other-project", "--dry"), terminal: true, fails: true, noProject: true},
-		"invalid priority":  {setup: unlinked("create", "fix login", "--priority", "42"), terminal: true, fails: true},
-		"other project":     {setup: unlinked("comment", "other-project#abc4", "-m", "hi"), terminal: true, fails: true},
-		"--project":         {setup: unlinked("create", "fix login", "--project", "missing-project"), terminal: true, fails: true},
-		"no git":            {setup: unlinked("create", "fix login"), terminal: true, noGit: true, fails: true},
-		"archived":          {setup: archivedCheckout("comment", "abc4", "-m", "done here"), terminal: true, fails: true},
-		"archived create":   {setup: archivedCheckout("create", "fix login"), terminal: true, fails: true},
-		"show":              {setup: withIssue(func(s string) []string { return []string{"show", s} }), terminal: true, fails: true},
+		"json":             {setup: unlinked("create", "fix login", "--json"), terminal: true, fails: true},
+		"agent":            {setup: unlinked("create", "fix login", "--agent"), terminal: true, fails: true},
+		"quiet":            {setup: unlinked("create", "fix login", "--quiet"), terminal: true, fails: true},
+		"piped stdin":      {setup: unlinked("create", "fix login"), fails: true},
+		"close --dry":      {setup: unlinked("close", "abc4", "--wontfix", "-m", closeReason, "--dry"), terminal: true, fails: true, noProject: true},
+		"move --dry":       {setup: unlinked("move", "abc4", "other-project", "--dry"), terminal: true, fails: true, noProject: true},
+		"invalid priority": {setup: unlinked("create", "fix login", "--priority", "42"), terminal: true, fails: true},
+		"other project":    {setup: unlinked("comment", "other-project#abc4", "-m", "hi"), terminal: true, fails: true},
+		"--project":        {setup: unlinked("create", "fix login", "--project", "missing-project"), terminal: true, fails: true},
+		"no git":           {setup: unlinked("create", "fix login"), terminal: true, noGit: true, fails: true},
+		"archived":         {setup: archivedCheckout("comment", "abc4", "-m", "done here"), terminal: true, fails: true},
+		"archived create":  {setup: archivedCheckout("create", "fix login"), terminal: true, fails: true},
+		"show":             {setup: withIssue(func(s string) []string { return []string{"show", s} }), terminal: true, fails: true},
+		"attached alias": {setup: func(t *testing.T, env *testenv.Env, dir string) []string {
+			_, issue := registeredCheckout(t, env, dir)
+			return []string{"comment", issue.ShortID, "-m", "done here"}
+		}, terminal: true},
 		"cron request list": {setup: unlinked("cron", "request", "list"), terminal: true, fails: true, noProject: true},
 	}
 	for name, tc := range cases {
@@ -465,6 +480,8 @@ func TestInitOfferDoesNotAsk(t *testing.T) {
 			assert.NoFileExists(t, filepath.Join(dir, config.ProjectConfigFilename))
 			if tc.fails {
 				assert.Equal(t, want.Message, clitest.RequireCLIError(t, err, want.ExitCode).Message)
+			} else {
+				require.NoError(t, err)
 			}
 			if tc.noProject {
 				_, err := env.DB.ProjectByName(t.Context(), "spoke-project")

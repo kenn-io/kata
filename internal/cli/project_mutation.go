@@ -75,7 +75,7 @@ func PrepareIssueMutation(cmd *cobra.Command, ref string, resolveNow bool) (*Pro
 		return nil, ResolvedIssueRef{}, err
 	}
 	p, issue, err := prepareIssueMutationWith(cmd, a, start, ref, resolveNow)
-	if !errors.Is(err, errNoWorkspaceProject) {
+	if !errors.Is(err, ErrNoWorkspaceProject) {
 		return p, issue, err
 	}
 	if err := CheckUnlinkedFolder(cmd, a, start, err); err != nil {
@@ -89,12 +89,24 @@ func prepareIssueMutationWith(cmd *cobra.Command, a DaemonAPI, start, ref string
 	if err != nil {
 		return nil, ResolvedIssueRef{}, RefError(err)
 	}
-	if workspaceBound {
+	if workspaceBound && parsed.ProjectName != "" {
 		p, err := PrepareProjectMutation(cmd, a, start, resolveNow)
 		if err != nil {
 			return nil, ResolvedIssueRef{}, err
 		}
 		//nolint:fatcontext // This request context must carry the resolved workspace project.
+		p.API.Ctx = selection.WithTranscriptProject(p.API.Ctx, p.Name)
+		return p, ResolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: p.Name}, nil
+	}
+	if workspaceBound {
+		// Look the alias up before the write, so a folder without a project
+		// gets the same refusal as a read.
+		p := &ProjectMutation{API: a, Start: start}
+		p.ID, p.Name, err = ResolveCommandRefProject(a, start, parsed, true, false)
+		if err != nil {
+			return nil, ResolvedIssueRef{}, err
+		}
+		p.Selector = strconv.FormatInt(p.ID, 10)
 		p.API.Ctx = selection.WithTranscriptProject(p.API.Ctx, p.Name)
 		return p, ResolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: p.Name}, nil
 	}

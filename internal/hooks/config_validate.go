@@ -33,7 +33,7 @@ var knownEventTypes = map[string]struct{}{
 	"issue.external_field_conflicted": {},
 	"issue.external_field_resolved":   {},
 	"project.created":                 {}, "project.renamed": {}, "project.merged": {},
-	"project.removed": {}, "project.restored": {}, "project.alias_removed": {},
+	"project.removed": {}, "project.restored": {}, "project.alias_attached": {}, "project.alias_removed": {},
 	"project.author_rewritten": {}, "project.cron_runs_pruned": {}, "project.federation_enabled": {},
 	"recurrence.created": {}, "recurrence.updated": {}, "recurrence.deleted": {},
 	"recurrence.materialized": {}, "recurrence.materialization_skipped": {},

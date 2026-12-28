@@ -8,9 +8,9 @@ import (
 	"go.kenn.io/kata/internal/shortid"
 )
 
-// errNoWorkspaceProject is ResolveRef's error for a bare ref in a folder
-// with no .kata.toml.
-var errNoWorkspaceProject = errors.New("no project bound to this workspace; use a qualified ref (e.g. kata#abc4)")
+// ErrNoWorkspaceProject reports a bare ref in a folder with no active project:
+// .kata.toml names none, and neither does the workspace alias.
+var ErrNoWorkspaceProject = errors.New("no project bound to this workspace; use a qualified ref (e.g. kata#abc4)")
 
 // ResolvedRef is what a CLI command passes to the API: the project
 // identifier (always a name string; the daemon resolves it to a project_id)
@@ -22,8 +22,8 @@ type ResolvedRef struct {
 
 // ResolveRef parses a positional CLI argument as either a qualified short_id
 // ("kata#abc4"), a bare short_id ("abc4"), or a 26-char ULID. workspaceProject
-// is the project name read from .kata.toml; it is required for the bare and
-// ULID forms.
+// is the project name for the bare and ULID forms. It is empty when .kata.toml
+// names none, and the workspace alias then decides the project.
 //
 // All-digit refs shorter than shortid.MinLength ("12", "kata#42") are
 // rejected with a guidance message because no valid short_id is that short
@@ -46,8 +46,6 @@ func ResolveRef(arg, workspaceProject string) (ResolvedRef, error) {
 	switch {
 	case parsed.Project != "":
 		return ResolvedRef{ProjectName: parsed.Project, RefForAPI: parsed.ShortID}, nil
-	case workspaceProject == "":
-		return ResolvedRef{}, errNoWorkspaceProject
 	case parsed.ULID != "":
 		return ResolvedRef{ProjectName: workspaceProject, RefForAPI: parsed.ULID}, nil
 	default:

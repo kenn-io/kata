@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -26,8 +27,8 @@ import (
 // A qualified ref ("kata#abc4") overrides the workspace's project binding so
 // `kata show kata#abc4` works from any workspace. A bare short_id / ULID
 // inherits the workspace's bound project. When neither source supplies a
-// project name, the daemon is asked to resolve from the workspace's
-// .kata.toml binding via start_path.
+// project name, the daemon is asked for the workspace's alias; without one
+// the ref is refused.
 //
 // Destructive verbs that operate on soft-deleted issues get that tolerance
 // from their subsequent HydrateRefWithQualified call with includeDeleted=true;
@@ -108,12 +109,7 @@ func lookupIssueRef(
 	if numeric {
 		return project.ID, ResolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: project.Name}, nil
 	}
-	if workspaceBound {
-		parsed.ProjectName = ""
-	}
-	pid, projectName, err := ResolveProjectIDAndNameForRef(
-		a, start, parsed.ProjectName, includeArchivedProject,
-	)
+	pid, projectName, err := ResolveCommandRefProject(a, start, parsed, workspaceBound, includeArchivedProject)
 	if err != nil {
 		return 0, ResolvedIssueRef{}, err
 	}
@@ -121,6 +117,39 @@ func lookupIssueRef(
 		RefForAPI:   parsed.RefForAPI,
 		ProjectName: projectName,
 	}, nil
+}
+
+// ResolveCommandRefProject resolves the project of a ref that ParseCommandRef
+// parsed. A workspace-bound ref resolves through the workspace alias, also when
+// no .kata.toml names a project.
+func ResolveCommandRefProject(
+	a DaemonAPI, start string, parsed ResolvedRef, workspaceBound, includeArchived bool,
+) (int64, string, error) {
+	if parsed.ProjectName == "" {
+		return ResolveUnnamedRefProject(a, start, nil)
+	}
+	name := parsed.ProjectName
+	if workspaceBound {
+		name = ""
+	}
+	return ResolveProjectIDAndNameForRef(a, start, name, includeArchived)
+}
+
+// ResolveUnnamedRefProject resolves the project of a bare ref by alias alone,
+// for a workspace whose .kata.toml names no project. It returns
+// ErrNoWorkspaceProject when there is no usable alias or the daemon answers 404:
+// no active project holds it, or none the caller may see. Every other failure
+// stays as it is, a 404 without Kata's error code included.
+func ResolveUnnamedRefProject(a DaemonAPI, start string, headers map[string]string) (int64, string, error) {
+	body, _, err := BuildResolveRequest(a.Ctx, start)
+	if err != nil || body["alias"] == nil {
+		return 0, "", RefError(ErrNoWorkspaceProject)
+	}
+	pid, name, err := PostProjectResolve(a, body, headers)
+	if ce, ok := errors.AsType[*Error](err); ok && ce.HTTPStatus == http.StatusNotFound && ce.Code != "" {
+		return 0, "", RefError(ErrNoWorkspaceProject)
+	}
+	return pid, name, err
 }
 
 // resolveNumericRefProject supports numeric project IDs for bare UIDs in show, brief and comment.
@@ -236,8 +265,7 @@ func HydrateRefWithQualified(ctx context.Context, baseURL string, pid int64, ref
 
 // WorkspaceProjectName reads .kata.toml at startPath and returns its project
 // name. Returns "" when no readable .kata.toml is found or when it has no
-// name binding; callers downstream treat that as "no workspace project" and
-// require qualified refs.
+// name binding.
 func WorkspaceProjectName(startPath string) string {
 	cfg, _, err := config.FindProjectConfig(startPath)
 	if err != nil || cfg == nil {
@@ -259,11 +287,7 @@ func RefToWire(ref, flagName, currentProject string) (string, error) {
 			ExitCode: ExitValidation,
 		}
 	}
-	fallbackProject := currentProject
-	if fallbackProject == "" {
-		fallbackProject = "anything"
-	}
-	parsed, err := ResolveRef(ref, fallbackProject)
+	parsed, err := ResolveRef(ref, currentProject)
 	if err != nil {
 		return "", &Error{
 			Message:  fmt.Sprintf("%s: %s", flagName, err.Error()),

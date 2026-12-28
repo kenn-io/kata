@@ -184,6 +184,18 @@ Pass `--json` to receive the audit tombstone with row counts as JSON.
     archived, the `PURGE <project>` confirmation string is your last check
     before deletion.
 
+To attach the current workspace to an existing project without writing any file,
+run:
+
+```sh
+kata projects attach product
+```
+
+Add `--reassign` when the workspace's alias belongs to another project. In a
+folder with no Git repository and no `.kata.toml`, commands still need
+`--project` or `kata init` afterwards. See
+[Projects](../reference/cli.md#projects).
+
 To detach an alias when a workspace identity was attached to the wrong project,
 run:
 

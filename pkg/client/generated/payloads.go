@@ -48,6 +48,8 @@ type PurgeProjectBody = ProjectPurgeRequestBody
 
 type RewriteAuthorIdentityBody = RewriteAuthorIdentityRequestBody
 
+type AttachProjectAliasBody = AttachProjectAliasRequestBody
+
 type SetCronAccessBody = SetCronAccessRequestBody
 
 type CreateCronJobBody = PutCronJobBody
