@@ -279,6 +279,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
   accepts the source's name. Renaming a project to a taken name says which
   project has it instead of showing a database error. See
   [Projects](reference/cli.md#projects).
+- Merge a project whose cron is paused without starting its jobs by surprise.
+  `kata projects merge` used to drop the pause, so enabled jobs could start in
+  the target. It now refuses if the target isn't paused, and says how to pause
+  the target or resume the source first.
 - **Numbers no longer pick the wrong project.** When a number is one project's
   ID and another's name, commands could change the wrong one.
   `kata projects rename 2 garden` used to rename the project
