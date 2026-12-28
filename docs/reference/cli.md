@@ -2991,8 +2991,9 @@ survive renames, moves, and status changes.
 
 By default, local Unix-socket daemons bind an available loopback browser port.
 Daemons with a non-loopback `listen` address do too, with the
-[exceptions in Configuration](configuration.md#daemon-config). For a Unix-socket
-daemon, an explicit `[web].listen` setting takes precedence; port `0` also asks the
+[exceptions in Configuration](configuration.md#daemon-config). An explicit
+`[web].listen` setting takes precedence, but beside a non-loopback `listen` it
+must be a loopback address. Port `0` also asks the
 operating system to assign an available port, while a nonzero port keeps the
 browser origin fixed. `kata daemon status` reports the resolved web UI URL. With
 an assigned port, bookmarks and origin-local preferences belong to that origin

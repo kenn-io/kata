@@ -50,13 +50,13 @@ unsupported. See [hosted mode](hosted-mode.md) for proxy, probe, and shutdown
 requirements.
 
 The shared TCP listener serves both API and browser traffic. `KATA_WEB_LISTEN`
-configures a separate browser listener when the API uses a Unix socket; it does
-not open a second port alongside a shared TCP API. Without
+configures a separate browser listener when the API uses a Unix socket. Without
 `KATA_WEB_PUBLIC_ORIGIN`, a non-loopback `KATA_LISTEN` also opens a loopback
 browser address inside the container's network namespace that
-[needs no token](../guide/web-ui.md#browser-authority-and-deployment). With host
-networking, anyone logged in to the host can reach it. In a host-network
-deployment, `KATA_LISTEN=iface:overlay0:7777` selects an active interface with exactly one
+[needs no token](../guide/web-ui.md#browser-authority-and-deployment). Set
+`KATA_WEB_LISTEN` to a loopback address to fix its port. With host networking,
+anyone logged in to the host can reach it. In a host-network deployment,
+`KATA_LISTEN=iface:overlay0:7777` selects an active interface with exactly one
 eligible non-public IPv4 address and fails without fallback if that interface is
 unavailable.
 

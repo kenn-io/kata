@@ -1462,7 +1462,9 @@ local-web session. A static daemon token
 does not disable this owner-local path. The mint normally requires the exact
 Origin; an embedded owner-local browser may omit or send an empty Origin only
 on this endpoint, while cross-site Fetch Metadata remains forbidden. Exact Host
-validation runs first and remains the DNS-rebinding boundary.
+validation runs first and remains the DNS-rebinding boundary. A non-loopback
+`listen` address refuses a local-web session with `401` and code
+`web_session_required`.
 
 Both the URL from `kata daemon status` and local `kata ui` open that loopback
 origin directly. Configured origins exchange a bearer or identity token at

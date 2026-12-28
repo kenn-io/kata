@@ -13,7 +13,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `listen` is a network address such as a Tailscale IP. `kata ui` and
   `kata daemon status` now use a loopback address there, and other computers
   still need the token. Anyone logged in to that computer can use the loopback
-  address. See
+  address. To fix its port, set `[web].listen` to a loopback address. See
   [Browser authority and deployment](guide/web-ui.md#browser-authority-and-deployment).
 - See recently updated tasks sooner when you open **Inbox** or **All open**
   in list layout with the default sort and no filters. The web app shows the newest tasks while the rest load.
