@@ -614,7 +614,7 @@ func writeAgentSetupReportText(w io.Writer, report agentsetup.Report, checkComma
 			}
 			detail += row.NextStep
 		}
-		rows = append(rows, []string{agentSetupTextCell(row.AgentName), agentSetupTextCell(row.Piece), agentSetupTextCell(state), agentSetupTextCell(detail)})
+		rows = append(rows, []string{row.AgentName, row.Piece, state, detail})
 	}
 	if err := termtext.WriteTable(w, rows); err != nil {
 		return err
@@ -628,10 +628,6 @@ func writeAgentSetupReportText(w io.Writer, report agentsetup.Report, checkComma
 	}
 	_, err := fmt.Fprintln(w, summary)
 	return err
-}
-
-func agentSetupTextCell(s string) string {
-	return strings.NewReplacer("\n", " ", "\r", " ", "\t", " ", "\v", " ", "\f", " ", "\xff", " ").Replace(s)
 }
 
 func agentSetupCount(n int, noun string) string {
