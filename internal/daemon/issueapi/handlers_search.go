@@ -149,7 +149,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if !direct {
 			search.MarkEmbeddingUnavailable(&res, cfg.EmbeddingUnavailableReason, mode)
 		}
-		if hubDegradedReason != "" {
+		if hubDegradedReason != "" && !(hubDegradedReason == search.SemanticCeilingReason && res.SemanticProbeFilled) {
 			res.Degraded, res.DegradedReason = true, "hub search: "+hubDegradedReason
 		}
 		hits, page := searchPage(res.Hits, limit, hash)

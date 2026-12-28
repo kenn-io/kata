@@ -108,12 +108,33 @@ func TestDirectSpokeSearchAtCandidateCap(t *testing.T) {
 }
 
 func TestDirectSpokeSearchUnfilteredHubCeiling(t *testing.T) {
-	search.SetCandidateLimitsForTest(t, 2, 3)
+	page := spokeCeilingPage(t, 1, 2)
+	require.Len(t, page.Body.Results, 1)
+	require.Contains(t, page.Body.DegradedReason, "hub search: semantic search reached the candidate ceiling")
+	require.False(t, page.Body.Complete)
+	require.True(t, page.Body.Truncated)
+}
+
+func TestDirectSpokeSearchFullProbe(t *testing.T) {
+	page := spokeCeilingPage(t, 3, 1)
+	require.Len(t, page.Body.Results, 1)
+	require.False(t, page.Body.Degraded, page.Body.DegradedReason)
+	require.False(t, page.Body.Complete)
+	require.True(t, page.Body.Truncated)
+}
+
+func spokeCeilingPage(t *testing.T, issues, limit int) api.SearchResponse {
+	t.Helper()
+	search.SetCandidateLimitsForTest(t, 4, 6)
 	ctx := t.Context()
 	idx := daemontest.OpenTestVectorIndex(t)
 	emb := daemontest.FixedVectorEmbedClient(t, []float32{1, 0, 0, 0})
 	hub, spoke, project, replica, issue, token := daemontest.CreateClaimForwardingPair(t, "pull", func(cfg *httpd.Config) { cfg.Embedder, cfg.VectorIndex = emb, idx })
 	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: project.ID, Token: token}))
+	for i := 1; i < issues; i++ {
+		_, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("another issue %d", i), Author: "tester"})
+		require.NoError(t, err)
+	}
 	// Comments fill the hub's deep window but collapse to one issue on the spoke.
 	for range search.KnnDeepLimit + 1 {
 		_, _, err := hub.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: "first reply"})
@@ -123,11 +144,8 @@ func TestDirectSpokeSearchUnfilteredHubCeiling(t *testing.T) {
 	require.NoError(t, search.NewReconciler(hub.DB, idx, emb, search.ReconcilerConfig{BatchSize: 64}).ReconcileOnce(ctx))
 
 	var page api.SearchResponse
-	daemontest.EnvGetJSON(t, spoke, daemontest.ProjectPath(replica.ID)+"/search?q=concept&mode=semantic&limit=2", &page.Body)
-	require.Len(t, page.Body.Results, 1)
-	require.Contains(t, page.Body.DegradedReason, "hub search: semantic search reached the candidate ceiling")
-	require.False(t, page.Body.Complete)
-	require.True(t, page.Body.Truncated)
+	daemontest.EnvGetJSON(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=concept&mode=semantic&limit=%d", replica.ID, limit), &page.Body)
+	return page
 }
 
 func TestDirectSpokeSearchHybridCandidateCeiling(t *testing.T) {

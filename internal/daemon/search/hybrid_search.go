@@ -62,6 +62,7 @@ type HybridParams struct {
 // HybridResult is the ranked hits and how the search produced them.
 type HybridResult struct {
 	CandidateCapReached bool
+	SemanticProbeFilled bool
 	Mode                searchMode
 	Degraded            bool
 	DegradedReason      string
@@ -90,6 +91,9 @@ const cosineFloor = 0.3
 // KnnDeepLimit candidate ceiling and leave matching issues ranked beyond it.
 // The results returned are real; the caller is told they may be incomplete.
 const FilterCeilingReason = "search filters exhausted the semantic candidate ceiling; semantic results may be incomplete"
+
+// SemanticCeilingReason reports a short probe caused by repeated matching passages.
+const SemanticCeilingReason = "semantic search reached the candidate ceiling; results may be incomplete"
 
 const scopedSemanticUnavailableReason = "semantic search is unavailable for issue-scoped credentials because the vector index cannot enforce the subtree candidate set"
 
@@ -218,14 +222,14 @@ func Hybrid(ctx context.Context, store db.Storage, idx *vector.Index, emb *embed
 	}
 	// The merged list can exceed the cap even when both legs ran out of matches.
 	res.CandidateCapReached = len(lexical) >= FetchCap || len(vector) >= FetchCap
+	res.SemanticProbeFilled = len(vector) >= probeLimit
 	if scopedLexicalFallback {
 		res.Degraded = true
 		res.DegradedReason = scopedSemanticUnavailableReason
 	}
 	// Even a full page can fall short of the one-row retrieval probe.
 	if vecBounded {
-		res.Degraded = true
-		res.DegradedReason = "semantic search reached the candidate ceiling; results may be incomplete"
+		res.Degraded, res.DegradedReason = true, SemanticCeilingReason
 		if filterCeiling {
 			res.DegradedReason = FilterCeilingReason
 		}
