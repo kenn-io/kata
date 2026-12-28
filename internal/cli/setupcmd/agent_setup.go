@@ -592,7 +592,7 @@ func writeAgentSetupReportText(w io.Writer, report agentsetup.Report, checkComma
 	rows := make([][]string, 0, len(report.Rows))
 	failures := 0
 	for _, row := range report.Rows {
-		state, detail := string(row.State), row.Reason
+		state, detail := string(row.State), termtext.SanitizeLine(row.Reason)
 		if row.State == agentsetup.StateUntrusted || row.State == agentsetup.StateModified {
 			state = "needs you"
 		}
@@ -602,7 +602,7 @@ func writeAgentSetupReportText(w io.Writer, report agentsetup.Report, checkComma
 		case row.State == agentsetup.StateOK && row.HookCount > 0:
 			detail = fmt.Sprintf("%s in %s", agentSetupCount(row.HookCount, "hook"), agentSetupHomePath(row.ConfigPath))
 			if row.Reason != "" {
-				detail += " (" + row.Reason + ")"
+				detail += " (" + termtext.SanitizeLine(row.Reason) + ")"
 			}
 		case row.State != agentsetup.StateOK:
 			failures++
