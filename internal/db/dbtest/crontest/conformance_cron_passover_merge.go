@@ -87,5 +87,51 @@ func checkCronPassoverMerge(t *testing.T, _ db.Storage, b dbtest.Backend) error 
 			require.Equal(t, p.ID, moved.ProjectID)
 		})
 	}
+	// Contract: a source's cron pause does not move, so a merge that would start
+	// its enabled jobs in an unpaused target is refused and changes nothing.
+	for _, tc := range []struct {
+		name                  string
+		enabled, targetPaused bool
+		refused               bool
+	}{
+		{name: "enabled job", enabled: true, refused: true},
+		{name: "disabled job"},
+		{name: "enabled job into paused target", enabled: true, targetPaused: true},
+	} {
+		t.Run("paused source/"+tc.name, func(t *testing.T) {
+			s := b.Open(t)
+			t.Cleanup(func() { require.NoError(t, s.Close()) })
+			p, _, job, _ := dbtest.RecurringFixture(t, s, "all")
+			if !tc.enabled {
+				def := job.Definition
+				def.Enabled = false
+				_, _, err := s.PutCronJob(t.Context(), db.PutCronJob{ProjectID: p.ID, UID: job.UID, ExpectedEventUID: job.DefinitionEventUID, Name: job.Name, Actor: "operator", Definition: def})
+				require.NoError(t, err)
+			}
+			target, err := s.CreateProject(t.Context(), "merge-target")
+			require.NoError(t, err)
+			paused := []int64{p.ID}
+			if tc.targetPaused {
+				paused = append(paused, target.ID)
+			}
+			for _, id := range paused {
+				_, err := s.SetCronProjectPause(t.Context(), db.SetCronProjectPauseIn{ProjectID: id, Actor: "operator", Paused: true})
+				require.NoError(t, err)
+			}
+			_, err = s.MergeProjects(t.Context(), db.MergeProjectsParams{SourceProjectID: p.ID, TargetProjectID: target.ID, Actor: "operator"})
+			if !tc.refused {
+				require.NoError(t, err)
+				return
+			}
+			refused, ok := errors.AsType[*db.CronPauseMergeError](err)
+			require.True(t, ok, "got %v", err)
+			require.Equal(t, db.CronPauseMergeError{SourceProject: p.Name, TargetProject: target.Name}, *refused)
+			source, err := s.ProjectByID(t.Context(), p.ID)
+			require.NoError(t, err, "a refused merge keeps the source")
+			require.NotNil(t, db.CronProjectPauseFromMetadata(source.Metadata), "a refused merge keeps the pause")
+			_, err = s.CronJob(t.Context(), p.ID, job.UID)
+			require.NoError(t, err, "a refused merge leaves the job on its source")
+		})
+	}
 	return nil
 }

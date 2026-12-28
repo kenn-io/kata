@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/dbtest/faultsql"
 )
 
@@ -37,7 +38,7 @@ func TestCronReferenceReadReceivesWholeTransactionRetry(t *testing.T) {
 				if attempts == 2 {
 					require.Equal(t, int64(1), script.Rollbacks.Load(), "failed transaction rolls back before retry")
 				}
-				err := db.NewCronReplayValidator(tx, true).Validate(t.Context(), 1, event)
+				err := crondb.NewCronReplayValidator(tx, true).Validate(t.Context(), 1, event)
 				if attempts == 1 {
 					assert.True(t, IsTransient(err), "the index error retains its SQLState")
 				}

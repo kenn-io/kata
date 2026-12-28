@@ -84,8 +84,8 @@ const compactRowMaxBytes = 64 << 10
 // identity and status and is marked oversized; the page cursor does not
 // depend on rows, so pagination still moves past it.
 func compactIssueOuts(outs []api.IssueOut, filters []db.MetaFilter) error {
+	omitIssueBodies(outs)
 	for i := range outs {
-		outs[i].Body = ""
 		if outs[i].Metadata == "" {
 			continue
 		}
@@ -119,6 +119,12 @@ func compactIssueOuts(outs []api.IssueOut, filters []db.MetaFilter) error {
 		outs[i] = stub
 	}
 	return nil
+}
+
+func omitIssueBodies(outs []api.IssueOut) {
+	for i := range outs {
+		outs[i].Body = ""
+	}
 }
 
 func parseMetaFilters(raw []string) ([]db.MetaFilter, error) {
@@ -411,6 +417,8 @@ func registerIssuesHandlers(humaAPI huma.API, cfg httpd.Config) {
 		out := &api.ListIssuesResponse{}
 		if err == nil && in.Compact {
 			err = compactIssueOuts(issueOuts, metaFilters)
+		} else if err == nil && in.OmitBody {
+			omitIssueBodies(issueOuts)
 		}
 		if err != nil {
 			return nil, httpd.InternalAPIError(err)
@@ -517,6 +525,8 @@ func registerIssuesHandlers(humaAPI huma.API, cfg httpd.Config) {
 		issueOuts, err := hydrateIssueOutsCrossProject(ctx, cfg.DB, cfg.EffectiveTimezone(), issues)
 		if err == nil && in.Compact {
 			err = compactIssueOuts(issueOuts, metaFilters)
+		} else if err == nil && in.OmitBody {
+			omitIssueBodies(issueOuts)
 		}
 		if err != nil {
 			return nil, httpd.InternalAPIError(err)

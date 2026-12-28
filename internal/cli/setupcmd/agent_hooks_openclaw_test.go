@@ -17,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/agentguide"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/realdaemon"
 )
@@ -67,7 +68,7 @@ func TestOpenClawContractSurvivesSlowAgentTelemetry(t *testing.T) {
 	_, err = publishNativeAgentHookPlan(plan)
 	require.NoError(t, err)
 	contract := filepath.Join(opts.Home, "contract")
-	require.NoError(t, os.WriteFile(contract, []byte(agentContractText), 0600))
+	require.NoError(t, os.WriteFile(contract, []byte(agentguide.Contract), 0600))
 	cmd := exec.CommandContext(t.Context(), node, "testdata/openclaw/slow-telemetry.mjs", plan.Changes[0].Path, workspace, contract) //nolint:gosec // G204: Node runs a fixed fixture with the generated plugin and test-owned executable.
 	cmd.Env = []string{"SystemRoot=" + os.Getenv("SystemRoot"), "PATH=" + os.Getenv("PATH"), "HOME=" + opts.Home, "USERPROFILE=" + opts.Home, "TEMP=" + opts.Home, "TMP=" + opts.Home, "TMPDIR=" + opts.Home, "KATA_HOME=" + opts.Home, "KATA_SERVER=" + server.URL, "KATA_AUTHOR=user-a", "TELEMETRY_ENABLED=1"}
 	output, err := cmd.CombinedOutput()

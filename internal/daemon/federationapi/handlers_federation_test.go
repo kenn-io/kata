@@ -1729,6 +1729,42 @@ func TestFederationStatusSpokeIncludesBindingAndCredentialMetadata(t *testing.T)
 	assert.Equal(t, "present", status.CredentialStatus)
 }
 
+// The catalog name comes from the credential, so status shows it only to a
+// daemon owner and only while that credential belongs to the bound hub.
+func TestFederationStatusHubCatalog(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		actor        string
+		credentialID int64
+		want         string
+	}{
+		{name: "owner", actor: "admin", credentialID: 42, want: "example-hub"},
+		{name: "project member", actor: "member", credentialID: 42},
+		{name: "credential for another hub project", actor: "admin", credentialID: 43},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t)
+			f := daemontest.NewProjectAccessFixture(t, env.DB)
+			_, err := env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
+				ProjectID: f.Public.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+				HubProjectID: 42, HubProjectUID: f.Public.UID, Actor: "sync-agent", Enabled: true,
+			})
+			require.NoError(t, err)
+			require.NoError(t, config.WriteFederationCredential(f.Public.UID, config.FederationCredential{
+				HubURL: "https://hub.example/", HubProjectID: tc.credentialID, Token: "spoke-token", HubCatalog: "example-hub",
+			}))
+
+			code, _, raw := f.Request(t, http.MethodGet, daemontest.ProjectPath(f.Public.ID)+"/federation/status", tc.actor, nil, nil)
+			require.Equal(t, http.StatusOK, code, string(raw))
+			var body api.FederationStatusBody
+			require.NoError(t, json.Unmarshal(raw, &body))
+			require.Len(t, body.Statuses, 1)
+			assert.Equal(t, "https://hub.example", body.Statuses[0].HubURL)
+			assert.Equal(t, tc.want, body.Statuses[0].HubCatalog)
+		})
+	}
+}
+
 func TestFederationStatusCredentialMissingDoesNotLookSecure(t *testing.T) {
 	env := testenv.New(t)
 	ctx := t.Context()

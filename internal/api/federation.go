@@ -164,6 +164,7 @@ type FederationProjectStatus struct {
 	PushEnabled                 bool                                  `json:"push_enabled"`
 	BoundActor                  string                                `json:"bound_actor,omitempty"`
 	HubURL                      string                                `json:"hub_url,omitempty"`
+	HubCatalog                  string                                `json:"hub_catalog,omitempty" doc:"Name of the hub in this daemon's catalog, recorded when the project joined or was last rebound to a new hub address. Returned only to daemon owners, and only while the stored credential matches the bound hub and hub project."`
 	HubProjectID                int64                                 `json:"hub_project_id,omitempty,omitzero"`
 	HubProjectUID               string                                `json:"hub_project_uid,omitempty"`
 	Capabilities                string                                `json:"capabilities,omitempty"`

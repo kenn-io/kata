@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/mcpevent"
 )
 
 var mcpEventsNow = time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
@@ -955,7 +956,7 @@ func checkMCPEventsUpdateCatalogs(t *testing.T, s db.Storage) error {
 	assert.True(t, before.UpdatedAt.Equal(got.UpdatedAt), "updated_at is left alone")
 
 	require.NoError(t, s.ForgetMCPEventCatalogs(ctx, []string{active.ID, ended.ID}))
-	assert.Equal(t, db.MCPEventCatalogUnknown, mcpEventGet(t, s, active.ID).CatalogVersion)
+	assert.Equal(t, mcpevent.CatalogUnknown, mcpEventGet(t, s, active.ID).CatalogVersion)
 	assert.Empty(t, mcpEventGet(t, s, ended.ID).CatalogVersion, "ended rows are left alone")
 	mcpEventImport(t, s, func() db.MCPEventSubscription {
 		row := mcpEventGet(t, s, active.ID)
@@ -1021,7 +1022,7 @@ func mcpEventsRecordApplied(t *testing.T, s db.Storage, eventUIDs ...string) {
 	require.True(t, ok)
 	tx, err := beginner.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
-	require.NoError(t, db.RecordMCPEventsRematch(t.Context(), tx, eventUIDs))
+	require.NoError(t, mcpevent.RecordMCPEventsRematch(t.Context(), tx, eventUIDs))
 	require.NoError(t, tx.Commit())
 }
 

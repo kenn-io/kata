@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/dbtest"
 )
 
@@ -54,7 +55,7 @@ func checkCronControlReads(t *testing.T, _ db.Storage, b dbtest.Backend) error {
 				QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 				QueryRowContext(context.Context, string, ...any) *sql.Row
 			}), reached: make(chan struct{}), release: make(chan struct{})}
-			reader := db.CronSQL{Query: q}
+			reader := crondb.CronSQL{Query: q}
 			type result struct {
 				read db.CronJobControlRead
 				err  error

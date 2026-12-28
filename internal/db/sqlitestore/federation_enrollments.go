@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // CreateFederationEnrollment inserts an active enrollment. When p.Token is
@@ -16,7 +17,7 @@ func (d *Store) CreateFederationEnrollment(
 	ctx context.Context,
 	p db.CreateFederationEnrollmentParams,
 ) (db.CreatedFederationEnrollment, error) {
-	prepared, err := db.PrepareFederationEnrollmentParams(p)
+	prepared, err := feddb.PrepareFederationEnrollmentParams(p)
 	if err != nil {
 		return db.CreatedFederationEnrollment{}, err
 	}
@@ -31,7 +32,7 @@ func (d *Store) CreateProjectFederationEnrollment(
 	ctx context.Context,
 	p db.CreateFederationEnrollmentParams,
 ) (db.CreatedFederationEnrollment, error) {
-	prepared, err := db.PrepareFederationEnrollmentParams(p)
+	prepared, err := feddb.PrepareFederationEnrollmentParams(p)
 	if err != nil {
 		return db.CreatedFederationEnrollment{}, err
 	}
@@ -52,7 +53,7 @@ func (d *Store) RotateFederationEnrollment(
 	if p.Token == "" {
 		return db.CreatedFederationEnrollment{}, fmt.Errorf("federation enrollment rotation requires replacement token")
 	}
-	prepared, err := db.PrepareFederationEnrollmentParams(p)
+	prepared, err := feddb.PrepareFederationEnrollmentParams(p)
 	if err != nil {
 		return db.CreatedFederationEnrollment{}, err
 	}
@@ -68,7 +69,7 @@ func (d *Store) RotateFederationEnrollment(
 
 func (d *Store) createFederationEnrollment(
 	ctx context.Context,
-	prepared db.PreparedFederationEnrollment,
+	prepared feddb.PreparedFederationEnrollment,
 ) (db.CreatedFederationEnrollment, error) {
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
@@ -87,7 +88,7 @@ func (d *Store) createFederationEnrollment(
 
 func (d *Store) rotateFederationEnrollment(
 	ctx context.Context,
-	prepared db.PreparedFederationEnrollment,
+	prepared feddb.PreparedFederationEnrollment,
 ) (db.CreatedFederationEnrollment, error) {
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
@@ -100,7 +101,7 @@ func (d *Store) rotateFederationEnrollment(
 		federationEnrollmentSelect+` WHERE token_hash = ?`, db.FederationTokenHash(p.Token)))
 	matched := err == nil
 	if matched {
-		if !db.FederationEnrollmentMatchesCreate(existing, p) {
+		if !feddb.FederationEnrollmentMatchesCreate(existing, p) {
 			return db.CreatedFederationEnrollment{}, db.ErrFederationEnrollmentTokenConflict
 		}
 	} else if !errors.Is(err, db.ErrNotFound) {
@@ -152,7 +153,7 @@ func (d *Store) rotateFederationEnrollment(
 
 func (d *Store) createProjectFederationEnrollment(
 	ctx context.Context,
-	prepared db.PreparedFederationEnrollment,
+	prepared feddb.PreparedFederationEnrollment,
 ) (db.CreatedFederationEnrollment, error) {
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
@@ -165,7 +166,7 @@ func (d *Store) createProjectFederationEnrollment(
 		existing, err := scanFederationEnrollment(tx.QueryRowContext(ctx,
 			federationEnrollmentSelect+` WHERE token_hash = ?`, db.FederationTokenHash(p.Token)))
 		if err == nil {
-			if !db.FederationEnrollmentMatchesCreate(existing, p) {
+			if !feddb.FederationEnrollmentMatchesCreate(existing, p) {
 				return db.CreatedFederationEnrollment{}, db.ErrFederationEnrollmentTokenConflict
 			}
 			if err := tx.Commit(); err != nil {
@@ -190,7 +191,7 @@ func (d *Store) createProjectFederationEnrollment(
 	return created, nil
 }
 
-func createFederationEnrollmentTx(ctx context.Context, tx *sql.Tx, prepared db.PreparedFederationEnrollment) (db.CreatedFederationEnrollment, error) {
+func createFederationEnrollmentTx(ctx context.Context, tx *sql.Tx, prepared feddb.PreparedFederationEnrollment) (db.CreatedFederationEnrollment, error) {
 	if prepared.Params.SpokeName != "" {
 		if err := lockSpokeNames(ctx, tx); err != nil {
 			return db.CreatedFederationEnrollment{}, err
@@ -211,7 +212,7 @@ func createFederationEnrollmentTx(ctx context.Context, tx *sql.Tx, prepared db.P
 func insertFederationEnrollmentTx(
 	ctx context.Context,
 	tx *sql.Tx,
-	prepared db.PreparedFederationEnrollment,
+	prepared feddb.PreparedFederationEnrollment,
 ) (db.CreatedFederationEnrollment, error) {
 	p := prepared.Params
 	var projectID any
@@ -244,7 +245,7 @@ func insertFederationEnrollmentTx(
 		if selectErr != nil {
 			return db.CreatedFederationEnrollment{}, selectErr
 		}
-		if !db.FederationEnrollmentMatchesCreate(enrollment, p) {
+		if !feddb.FederationEnrollmentMatchesCreate(enrollment, p) {
 			return db.CreatedFederationEnrollment{}, db.ErrFederationEnrollmentTokenConflict
 		}
 		return db.CreatedFederationEnrollment{Enrollment: enrollment, Token: p.Token}, nil

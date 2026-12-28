@@ -162,7 +162,7 @@ func (lm listModel) renderBodyArea(width, bodyRows int, chrome viewChrome) strin
 	case lm.loading:
 		body = statusStyle.Render("loading…")
 	case lm.err != nil:
-		body = errorStyle.Render(lm.err.Error())
+		body = errorStyle.Render(sanitizeProse(lm.err.Error()))
 	default:
 		body = lm.renderBody(width, bodyRows-1 /* header */, chrome)
 	}
@@ -262,10 +262,18 @@ func renderStatsLine(width int, c issueCounts, f tuiclient.ListFilter, input inp
 
 // statsCountsText reads the open/closed/all counts from issueCounts
 // and labels counts from a truncated working set as loaded. A complete
-// empty list renders as "no issues" instead of a blank stats line.
+// empty list renders as "no issues" instead of a blank stats line, while
+// an initial load or failed load with no rows shows its state instead.
 func statsCountsText(c issueCounts) string {
 	if c.all == 0 {
-		return "no issues"
+		switch {
+		case c.loading:
+			return "loading…"
+		case c.failed:
+			return "issues not loaded"
+		default:
+			return "no issues"
+		}
 	}
 	if c.truncated {
 		return fmt.Sprintf("loaded: %d · open: %d · closed: %d", c.all, c.open, c.closed)
@@ -298,7 +306,7 @@ func renderListInfoLine(width int, chrome viewChrome, lm listModel, dataBudget i
 	case chrome.sseStatus != sseConnected:
 		body = sseDegradedFlash(chrome.sseStatus)
 	case chrome.toast != nil:
-		body = chrome.toast.text
+		body = sanitizeProseLine(chrome.toast.text)
 	case lm.truncated:
 		body = fmt.Sprintf("showing first %d issues; refine filters or raise [tui] limit", lm.workingSetLimit())
 	default:
@@ -425,10 +433,11 @@ func stripANSI(s string) string { return textsafe.StripANSI(s) }
 type issueCounts struct {
 	open, closed, deleted, all int
 	truncated                  bool
+	loading, failed            bool
 }
 
 func (lm listModel) issueCounts() issueCounts {
-	c := issueCounts{all: len(lm.issues), truncated: lm.truncated}
+	c := issueCounts{all: len(lm.issues), truncated: lm.truncated, loading: lm.loading, failed: lm.err != nil}
 	for _, iss := range lm.issues {
 		if iss.DeletedAt != nil {
 			c.deleted++
@@ -716,9 +725,9 @@ func renderToast(t *toast) string {
 		return ""
 	}
 	if t.level == toastError {
-		return errorStyle.Render(t.text)
+		return errorStyle.Render(sanitizeProseLine(t.text))
 	}
-	return toastStyle.Render(t.text)
+	return toastStyle.Render(sanitizeProseLine(t.text))
 }
 
 // renderChips returns one chip per active filter slot. Inactive
@@ -923,7 +932,7 @@ func buildRows(queueRows []queueRow, cursor, titleW int, narrow bool, chrome vie
 // In single-project scope the prefix is omitted — every row belongs to
 // the same project so repeating the name on every line is noise.
 func titleForRow(iss tuiclient.Issue, chrome viewChrome, titleW int) string {
-	clean := sanitizeForDisplay(iss.Title)
+	clean := sanitizeProse(iss.Title)
 	if chrome.scope.allProjects {
 		clean = projectPrefix(iss.ProjectID, chrome.projectsByID) + clean
 	}

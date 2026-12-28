@@ -17,6 +17,7 @@ var Scenarios = []dbtest.Scenario{
 	dbtest.Check("eventless archived project purge advances snapshot cursor", checkEventlessArchivedProjectPurgeAdvancesSnapshotCursor, "ImportReplay", "ProjectByUID", "PurgeProject"),
 	dbtest.Check("project purge retires hub binding", checkProjectPurgeRetiresHubBinding, "PurgeProject", "RemoveProject", "EnableProjectFederation", "ListFederationEnrollments"),
 	dbtest.Check("project purge keeps spoke refusal", checkProjectPurgeKeepsSpokeRefusal, "PurgeProject", "AdoptProjectIntoFederation"),
+	dbtest.Check("project purge issue event bounds", checkProjectPurgeIssueEventBounds, "PurgeProject", "RemoveProject", "ExportPurgeLog"),
 	dbtest.Check("issue move old refs", checkMoveOldRefs, "MoveIssueProject"),
 	dbtest.Check("issue move reused old refs", checkMoveReusedOldRefs, "CreateProject", "CreateIssue", "MoveIssueProject", "IssueByShortID", "IssueByUID", "SoftDeleteIssue", "RestoreIssue", "PurgeIssue"),
 	dbtest.Check("issue move tree external claim", checkMoveTreeExternalClaim, "MoveIssueProject"),

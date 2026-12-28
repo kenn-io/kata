@@ -1,0 +1,1 @@
+Fold stored search text so search ignores accents on both backends.

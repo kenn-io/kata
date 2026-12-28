@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func (b relayResetBackend) RelayActiveDownstreamGrants(ctx context.Context, projectID int64) ([]db.FederationEnrollment, error) {
@@ -26,7 +27,7 @@ func (b relayResetBackend) RelayActiveDownstreamGrants(ctx context.Context, proj
 	return grants, rows.Close()
 }
 
-func (b relayResetBackend) RelayUnacknowledgedDeliveries(ctx context.Context, bindingUID string, epoch int64) ([]db.RelayDeliveryRow, error) {
+func (b relayResetBackend) RelayUnacknowledgedDeliveries(ctx context.Context, bindingUID string, epoch int64) ([]feddb.RelayDeliveryRow, error) {
 	rows, err := b.tx.QueryContext(ctx, `SELECT o.stream,o.source_uid,o.source_hash,
   EXISTS(SELECT 1 FROM federation_event_provenance p WHERE p.project_uid=o.project_uid AND p.event_uid=o.source_uid AND p.content_hash=o.source_hash)
 FROM federation_relay_outbox o
@@ -36,9 +37,9 @@ ORDER BY o.id`, bindingUID, epoch)
 		return nil, err
 	}
 	defer func() { _ = rows.Close() }()
-	var deliveries []db.RelayDeliveryRow
+	var deliveries []feddb.RelayDeliveryRow
 	for rows.Next() {
-		var delivery db.RelayDeliveryRow
+		var delivery feddb.RelayDeliveryRow
 		if err := rows.Scan(&delivery.Stream, &delivery.SourceUID, &delivery.SourceHash, &delivery.HasReceipt); err != nil {
 			return nil, err
 		}
@@ -50,8 +51,8 @@ ORDER BY o.id`, bindingUID, epoch)
 	return deliveries, rows.Close()
 }
 
-func (b relayResetBackend) RelayOutboxEpochSummary(ctx context.Context, bindingUID string, epoch int64) (db.RelayOutboxEpochSummary, error) {
-	var summary db.RelayOutboxEpochSummary
+func (b relayResetBackend) RelayOutboxEpochSummary(ctx context.Context, bindingUID string, epoch int64) (feddb.RelayOutboxEpochSummary, error) {
+	var summary feddb.RelayOutboxEpochSummary
 	err := b.tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id),0),
  COALESCE(SUM(CASE WHEN acknowledged=0 AND stream=? THEN 1 ELSE 0 END),0),
  COALESCE(SUM(CASE WHEN acknowledged=0 AND stream=? THEN 1 ELSE 0 END),0)

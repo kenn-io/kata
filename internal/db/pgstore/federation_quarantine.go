@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 const federationQuarantineSelect = `SELECT id, project_id, direction,
@@ -21,7 +22,7 @@ func (s *Store) RecordFederationQuarantine(
 	ctx context.Context,
 	input db.RecordFederationQuarantineParams,
 ) (db.FederationQuarantine, error) {
-	if err := db.ValidateFederationQuarantine(input); err != nil {
+	if err := feddb.ValidateFederationQuarantine(input); err != nil {
 		return db.FederationQuarantine{}, err
 	}
 	eventUIDs, err := encodeStringList(input.EventUIDs)
@@ -127,9 +128,7 @@ func (s *Store) SkipFederationQuarantine(
 			return fmt.Errorf("skip federation quarantine: unsupported direction %q", quarantine.Direction)
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE federation_bindings SET
-push_cursor_event_id=GREATEST(push_cursor_event_id,$1),
-last_sync_at=to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-updated_at=to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+push_cursor_event_id=GREATEST(push_cursor_event_id,$1)
 WHERE project_id=$2`, quarantine.LastEventID, quarantine.ProjectID); err != nil {
 			return mapSQLError(err, nil)
 		}

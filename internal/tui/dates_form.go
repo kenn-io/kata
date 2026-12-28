@@ -11,6 +11,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/tui/schedtext"
 	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
@@ -83,7 +84,7 @@ func datesInputFromForm(s inputState, now time.Time, actor string) (tuiclient.Da
 		if text == f.opened {
 			continue
 		}
-		value, err := resolveDateInput(text, now)
+		value, err := schedtext.ResolveDate(text, now)
 		if err != nil {
 			return tuiclient.DatesInput{}, errors.New(f.label + " " + err.Error() + ".")
 		}
@@ -217,7 +218,7 @@ func renderDatesForm(s inputState, innerW int, now time.Time) string {
 	parts := []string{titleStyle.Render(s.title)}
 	for idx := range s.fields {
 		parts = append(parts, renderNewIssueField(s, idx, innerW))
-		parts = append(parts, subtleStyle.Render(sanitizeForDisplay(datePreview(s.fields[idx].value(), now))))
+		parts = append(parts, subtleStyle.Render(sanitizeForDisplay(schedtext.DatePreview(s.fields[idx].value(), now))))
 	}
 	if status := renderFormStatus(s); status != "" {
 		parts = append(parts, status)

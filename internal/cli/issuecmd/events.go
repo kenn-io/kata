@@ -22,6 +22,7 @@ import (
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -279,7 +280,8 @@ func printEventsHuman(cmd *cobra.Command, bs []byte, opts eventsPollOptions) err
 		}
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(),
 			"%-6d  %-22s  proj=%-3d  %-8s  by %s  %s\n",
-			e.EventID, e.Type, e.ProjectID, issueStr, commentAttribution(e.Actor, db.LegacyDisplayContribution(e.AttributedTeammate)), e.CreatedAt); err != nil {
+			e.EventID, textsafe.Line(e.Type), e.ProjectID, textsafe.Line(issueStr),
+			textsafe.Line(commentAttribution(e.Actor, db.LegacyDisplayContribution(e.AttributedTeammate))), e.CreatedAt); err != nil {
 			return err
 		}
 		lastDisplayed = e.EventID
@@ -442,7 +444,7 @@ func runEventsTail(cmd *cobra.Command, opts eventsTailOptions) error {
 	}, backoff.WithBackOff(bo), backoff.WithMaxTries(0), backoff.WithMaxElapsedTime(0),
 		backoff.WithNotify(func(_ error, delay time.Duration) {
 			if streamErr != nil && !cli.Flags.Quiet {
-				fmt.Fprintln(os.Stderr, "kata: stream error:", streamErr, "(reconnecting in", delay.Round(time.Second), ")")
+				fmt.Fprintln(os.Stderr, "kata: stream error:", textsafe.Line(streamErr.Error()), "(reconnecting in", delay.Round(time.Second), ")")
 			}
 		}))
 	if err != nil {
@@ -498,7 +500,7 @@ func (f *frameState) flush(out io.Writer, mode cli.OutputMode) (streamResult, er
 	if mode == cli.OutputAgent {
 		return f.flushAgentEvent(out)
 	}
-	if _, err := fmt.Fprintln(out, f.data); err != nil {
+	if _, err := fmt.Fprintln(out, cli.JSONForDisplay(out, mode, f.data)); err != nil {
 		return streamResult{}, err
 	}
 	n, _ := strconv.ParseInt(f.id, 10, 64)

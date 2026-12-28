@@ -1,6 +1,8 @@
 package sqlitestore
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -9,9 +11,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
+	"go.kenn.io/kata/internal/testenv/sqlcount"
 )
 
-func seedFederationAdoptionSiblings(t testing.TB, siblingCount, eventsPerSibling int) (*Store, db.Project, []int64) {
+func seedFederationAdoptionSiblings(t testing.TB, siblingCount, eventsPerSibling, noiseEvents int) (*Store, db.Project, []int64) {
 	t.Helper()
 	d, err := Open(t.Context(), filepath.Join(t.TempDir(), "test.db"))
 	require.NoError(t, err)
@@ -58,7 +62,7 @@ SELECT printf('01J%023d',x),printf('%08d',x),$1,'local noise issue','tester' FRO
 INSERT INTO events(uid,origin_instance_uid,project_id,project_name,issue_uid,type,actor,payload,hlc_physical_ms,hlc_counter,content_hash)
 SELECT printf('01N%023d',x),$2,$3,$4,printf('01J%023d',1+(x%10)),'issue.updated','tester',
 json_object('issue_uid',printf('01J%023d',1+(x%10)),'title','local noise'),x+900000,0,$5 FROM n`,
-		1000, d.InstanceUID(), noise.ID, noise.Name, strings.Repeat("b", 64))
+		noiseEvents, d.InstanceUID(), noise.ID, noise.Name, strings.Repeat("b", 64))
 	require.NoError(t, err)
 
 	local, err := d.CreateProject(ctx, "adopting-project")
@@ -75,71 +79,98 @@ json_object('issue_uid',printf('01J%023d',1+(x%10)),'title','local noise'),x+900
 	return d, local, groupIDs
 }
 
-func TestFederationAdoptionIdentityCheckPageBudget(t *testing.T) {
-	d, local, _ := seedFederationAdoptionSiblings(t, 21, 100)
-	conn := pageCountingConn(t, d)
+// queryRecorder keeps the statements that run through a transaction.
+type queryRecorder struct {
+	*sql.Tx
+	queries []string
+	args    [][]any
+}
+
+func (r *queryRecorder) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	r.queries, r.args = append(r.queries, query), append(r.args, args)
+	return r.Tx.QueryContext(ctx, query, args...)
+}
+
+// Other projects can have long histories. The check must find their moves
+// through the index for moves and never read the rest.
+func TestFederationAdoptionIdentityCheckUsesMoveIndex(t *testing.T) {
+	d, local, groupIDs := seedFederationAdoptionSiblings(t, 2, 2, 2)
+	joinedIDs := groupIDs[:2]
 	for _, analyzed := range []bool{false, true} {
 		if analyzed {
-			_, err := conn.ExecContext(t.Context(), "ANALYZE")
+			_, err := d.ExecContext(t.Context(), "ANALYZE")
 			require.NoError(t, err)
 		}
 		t.Run(fmt.Sprintf("analyzed=%t", analyzed), func(t *testing.T) {
-			tx, err := conn.BeginTx(t.Context(), nil)
+			tx, err := d.BeginTx(t.Context(), nil)
 			require.NoError(t, err)
-			defer func() { require.NoError(t, tx.Rollback()) }()
-			cronPullPageFetches(t, conn, true)
-			require.NoError(t, db.CheckFederationProjectIdentityRetirement(t.Context(), tx, local))
-			pages := cronPullPageFetches(t, conn, false)
-			t.Logf("CheckFederationProjectIdentityRetirement: %d page fetches", pages)
-			require.LessOrEqual(t, pages, 150, "identity retirement check must not full-scan events across unrelated projects")
+			recorder := &queryRecorder{Tx: tx}
+			err = feddb.CheckFederationProjectIdentityRetirement(t.Context(), recorder, local)
+			require.NoError(t, tx.Rollback())
+			require.NoError(t, err)
+
+			var checked []int64
+			for i, query := range recorder.queries {
+				if !strings.Contains(query, "FROM events") {
+					continue
+				}
+				plan := explainQueryPlan(t, d, query, recorder.args[i]...)
+				if recorder.args[i][0] == local.ID {
+					require.Contains(t, plan, "SEARCH e USING INDEX idx_events_project ", "plan: %s", plan)
+					continue
+				}
+				checked = append(checked, recorder.args[i][0].(int64))
+				require.Contains(t, plan, "SEARCH e USING INDEX idx_events_project_moves ", "plan: %s", plan)
+			}
+			require.Subset(t, checked, joinedIDs)
 		})
 	}
 }
 
-func TestFederationGroupFoldProjectionPageBudget(t *testing.T) {
-	d, _, groupIDs := seedFederationAdoptionSiblings(t, 21, 100)
-	conn := pageCountingConn(t, d)
+func TestFederationGroupFoldProjectionPlan(t *testing.T) {
+	d, _, groupIDs := seedFederationAdoptionSiblings(t, 2, 2, 2)
 	for _, analyzed := range []bool{false, true} {
 		if analyzed {
-			_, err := conn.ExecContext(t.Context(), "ANALYZE")
+			_, err := d.ExecContext(t.Context(), "ANALYZE")
 			require.NoError(t, err)
 		}
 		t.Run(fmt.Sprintf("analyzed=%t", analyzed), func(t *testing.T) {
 			query, args := federationFoldEventsForProjectsQuery(groupIDs, nil, true)
-			planRows, err := conn.QueryContext(t.Context(), "EXPLAIN QUERY PLAN "+query, args...)
-			require.NoError(t, err)
-			var details []string
-			for planRows.Next() {
-				var id, parent, notused int
-				var detail string
-				require.NoError(t, planRows.Scan(&id, &parent, &notused, &detail))
-				details = append(details, detail)
-			}
-			require.NoError(t, planRows.Close())
-			plan := strings.Join(details, "\n")
+			plan := explainQueryPlan(t, d, query, args...)
 			t.Logf("plan:\n%s", plan)
-			require.NotContains(t, plan, "SCAN e\n", "group fold must not full-scan events")
-			require.NotContains(t, plan, "SCAN reset\n", "group fold must use the reset partial index")
 			require.NotContains(t, plan, "SEARCH reset USING INDEX idx_events_issue_uid", "group fold must not scan all issue events for resets")
-			for _, line := range details {
-				require.NotEqual(t, "SCAN e", line, "group fold must not full-scan events")
+			require.Contains(t, plan, "SEARCH m USING INDEX idx_events_project_moves ", "group fold must find moves without reading each project's history")
+			for line := range strings.SplitSeq(plan, "\n") {
+				// A scan through an index still reads every event.
+				require.NotRegexp(t, `^SCAN (e|h|m)( |$)`, line, "group fold must not full-scan events")
+				if strings.HasPrefix(line, "SCAN reset") {
+					require.Contains(t, line, "idx_events_reset_from", "group fold must use the reset partial index")
+				}
 			}
-
-			tx, err := conn.BeginTx(t.Context(), nil)
-			require.NoError(t, err)
-			defer func() { require.NoError(t, tx.Rollback()) }()
-			cronPullPageFetches(t, conn, true)
-			_, err = federationGroupFoldProjection(t.Context(), tx, groupIDs)
-			require.NoError(t, err)
-			pages := cronPullPageFetches(t, conn, false)
-			t.Logf("federationGroupFoldProjection (22 projects, 3100 events): %d page fetches", pages)
-			require.LessOrEqual(t, pages, 350, "group link fold must read each group project once without full-scanning events")
 		})
 	}
 }
 
+// A larger group must not take more statements.
+func TestFederationGroupFoldProjectionReadsGroupOnce(t *testing.T) {
+	// Not parallel: the test swaps a package-wide driver hook.
+	t.Cleanup(CountStatementsForTest())
+	statements := func(siblings int) int64 {
+		d, _, groupIDs := seedFederationAdoptionSiblings(t, siblings, 2, 2)
+		tx, err := d.BeginTx(t.Context(), nil)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, tx.Rollback()) }()
+		var counter sqlcount.Counter
+		_, err = federationGroupFoldProjection(counter.Context(t.Context()), tx, groupIDs)
+		require.NoError(t, err)
+		return counter.Count()
+	}
+	require.Positive(t, statements(1))
+	require.Equal(t, statements(1), statements(3))
+}
+
 func TestLinkHistoryPayload(t *testing.T) {
-	d, _, _ := seedFederationAdoptionSiblings(t, 0, 0)
+	d, _, _ := seedFederationAdoptionSiblings(t, 0, 0, 0)
 	dbtest.CheckLinkHistoryPayload(t, d, func(id int64) (string, []any) {
 		return federationFoldEventsForProjectsQuery([]int64{id}, nil, true)
 	})
