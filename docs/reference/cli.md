@@ -395,7 +395,7 @@ Codex doesn't pass Kata any other variables you set, including `PGPASSWORD`, `PG
 To pass one, add its name to the `env_vars` list under `[mcp_servers.kata]` in `~/.codex/config.toml`, then restart Codex.
 For example, if Kata's config file has `token_env = "KATA_SHARED_TOKEN"`, add `"KATA_SHARED_TOKEN"` to the list.
 Rerunning setup keeps the names you add.
-If you open Codex from a desktop icon, use `token_file` or `api_key_file` where the section supports it, or put the PostgreSQL password in `~/.pgpass`.
+If you open Codex from a desktop icon, use `token_file` or `api_key_file` where the section supports it, or put the PostgreSQL password in PostgreSQL's password file: `~/.pgpass`, or `%APPDATA%\postgresql\pgpass.conf` on Windows.
 
 The user-level server uses the session's Kata workspace and fails to
 start outside a workspace. For another scope, configure a separate custom MCP
