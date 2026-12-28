@@ -95,11 +95,20 @@ func checkBeadsImportDates(t *testing.T, d db.Storage) error {
 	issue = check(schedule, moved)
 	assert.Equal(t, item.Title, issue.Title)
 	assert.Equal(t, fullBody, issue.Body)
+	// A body edited here must not hide the Beads text that command left out.
+	edited := "Local notes"
+	_, _, _, err = d.EditIssue(ctx, db.EditIssueParams{IssueID: id, Body: &edited, Actor: "local"})
+	require.NoError(t, err)
 	edit()
 	item.ScheduledOn, item.DeadlineOn = &empty, &empty
 	item.Body = "New description\n\nDesign"
 	apply("updated")
 	assert.Equal(t, item.Body, check("", local).Body)
+	// Now the Beads text is in, so a later local edit stays.
+	_, _, _, err = d.EditIssue(ctx, db.EditIssueParams{IssueID: id, Body: &edited, Actor: "local"})
+	require.NoError(t, err)
+	apply("unchanged")
+	assert.Equal(t, edited, check("", local).Body)
 	item.DeadlineOn = &deadline
 	apply("updated")
 	check("", deadline)

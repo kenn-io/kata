@@ -287,6 +287,8 @@ type SourceSnapshot struct {
 	Priority           *int64   `json:"priority,omitzero"`
 	Assignee           *string  `json:"assignee,omitzero"`
 	Labels             []string `json:"labels,omitzero"`
+	// BodyBehind marks a source version whose body an older Beads command left out.
+	BodyBehind bool `json:"body_behind,omitzero"`
 }
 
 // Value encodes the snapshot as JSON text for storage.
@@ -508,7 +510,7 @@ func (m ImportMapping) fromOlderBeadsCommand(item ImportItem) bool {
 }
 
 func (m ImportMapping) keepEditedBeadsBody(previous *string, body string, updatedAt time.Time) bool {
-	return m.Source == "beads" && previous != nil && equalImportOptionalTime(m.SourceUpdatedAt, &updatedAt) &&
+	return m.Source == "beads" && previous != nil && !m.SourceSnapshot.BodyBehind && equalImportOptionalTime(m.SourceUpdatedAt, &updatedAt) &&
 		beadsDependencyLines.ReplaceAllString(body, "") != *previous
 }
 
@@ -531,7 +533,7 @@ func ImportedContent(params ImportBatchParams, mapping ImportMapping, existing I
 	}
 	if mapping.fromOlderBeadsCommand(item) {
 		// Its body lacks sections. Keep ours until a newer command imports again.
-		incoming.Body = previous.Body
+		incoming.Body, incoming.BodyBehind = previous.Body, true
 	}
 	if equalImportOptionalString(previous.Body, incoming.Body) || mapping.keepEditedBeadsBody(previous.Body, existing.Body, item.UpdatedAt) {
 		item.Body = existing.Body
