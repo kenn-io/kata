@@ -170,6 +170,9 @@ func (s *clientSession) WriteStatus(ctx context.Context, c Config, t StatusTarge
 	if observed.Status == desired {
 		return observed, nil
 	}
+	if row.Recurring && desired == "open" {
+		return zero, blocked("Kata can't reopen repeating Todoist tasks; reopen it in Todoist")
+	}
 	if row.Recurring {
 		return zero, blocked("Kata can't complete repeating Todoist tasks; if you haven't completed this occurrence in Todoist, complete it there")
 	}

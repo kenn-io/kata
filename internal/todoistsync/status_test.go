@@ -49,16 +49,21 @@ func TestStatusCloseVerifyAndReopen(t *testing.T) {
 // Contract: Kata refuses writes that Todoist would apply to more than the
 // mapped task, and nothing is sent when delivery admission fails.
 func TestStatusGuardsBeforeMutation(t *testing.T) {
-	for _, kind := range []string{"recurring", "child cascade", "ancestor cascade", "archived section", "admission", "moved", "empty subtask reply", "empty section reply"} {
+	for _, kind := range []string{"recurring", "completed recurring", "child cascade", "ancestor cascade", "archived section", "admission", "moved", "empty subtask reply", "empty section reply"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newAPIFixture(t)
 			s, c := statusSession(t, f)
-			desired := "closed"
+			desired, reason := "closed", ""
 			admit := admitAll
 			closed := func() { f.row.Checked, f.row.CompletedAt = true, new(f.row.UpdatedAt); desired = "open" }
 			switch kind {
 			case "recurring":
 				f.row.Recurring = true
+				reason = "complete it there"
+			case "completed recurring":
+				closed()
+				f.row.Recurring = true
+				reason = "reopen it in Todoist"
 			case "child cascade":
 				f.child = true
 			case "ancestor cascade":
@@ -81,7 +86,7 @@ func TestStatusGuardsBeforeMutation(t *testing.T) {
 				f.empty = map[string]bool{"/api/v1/sections/section123": true}
 			}
 			_, err := s.WriteStatus(t.Context(), c, StatusTarget{ID: f.row.ID}, desired, admit)
-			require.Error(t, err)
+			require.ErrorContains(t, err, reason)
 			require.Empty(t, f.posts)
 		})
 	}
