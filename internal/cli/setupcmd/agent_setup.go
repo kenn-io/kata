@@ -17,6 +17,7 @@ import (
 	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/agentmcp"
 	"go.kenn.io/kit/agentsetup"
+	"go.kenn.io/kit/pathresolve"
 	"go.kenn.io/kit/tui/termtext"
 
 	"go.kenn.io/kata/internal/cli"
@@ -217,7 +218,18 @@ func agentSetupItemsWithWarnings(name, workspace string, mcp bool, warn func(str
 	}
 	items := []agentsetup.Item{item}
 	if mcp {
-		mcpItem := agentsetup.MCP(name, "kata", agentmcp.Server{Command: opts.Executable, Args: []string{"mcp", "serve"}})
+		server := agentmcp.Server{Command: opts.Executable, Args: []string{"mcp", "serve"}}
+		if name == "codex" {
+			server.EnvVars = []string{"KATA_DSN", "KATA_DB", "KATA_SERVER", "KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE", "KATA_ALLOW_INSECURE", "KATA_TRUST_PRIVATE_NETWORK", "KATA_POSTGRES_SCHEMA", "KATA_POSTGRES_SCHEMA_MODE", "KATA_POSTGRES_SCHEMA_OWNER", "KATA_POSTGRES_ALLOW_INSECURE"}
+			if home := os.Getenv("KATA_HOME"); home != "" {
+				abs, err := codexMCPHome(home)
+				if err != nil {
+					return nil, fmt.Errorf("resolve KATA_HOME: %w", err)
+				}
+				server.Env = map[string]string{"KATA_HOME": abs}
+			}
+		}
+		mcpItem := agentsetup.MCP(name, "kata", server)
 		install := mcpItem.Install
 		mcpItem.Install = func(ctx context.Context) (err error) {
 			path, err := agentmcp.ConfigPath(agentmcp.Agent(name))
@@ -234,6 +246,21 @@ func agentSetupItemsWithWarnings(name, workspace string, mcp bool, warn func(str
 		items = append(items, mcpItem)
 	}
 	return items, nil
+}
+
+func codexMCPHome(home string) (string, error) {
+	if filepath.VolumeName(home) != "" || (len(home) > 0 && os.IsPathSeparator(home[0])) {
+		return filepath.Abs(home)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	cwd, err = pathresolve.EvalSymlinks(cwd)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(cwd, home), nil
 }
 
 func checkAgentSetup(ctx context.Context, name string) (agentsetup.Status, error) {

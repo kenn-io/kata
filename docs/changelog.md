@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-26
+last_edited: 2026-12-28
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -12,6 +12,8 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Start the hooks for Gemini CLI, Cursor, and Qwen Code on Windows when the path
   of `kata.exe` has a space or an apostrophe, as in `C:\Users\Ann Smith`. Run
   `kata agent-hook install` for the agent again to repair existing hooks.
+- Use Codex's Kata tools after moving your data folder. Run `kata agent setup codex --mcp` with `KATA_HOME` set to the new folder.
+- Use the database, server, and sign-in variables from Codex's environment, such as `KATA_DSN`, `KATA_SERVER`, and `KATA_AUTH_TOKEN`, in its Kata tools. Kata saves their names, never their values. Run `kata agent setup codex --mcp` again to update an existing setup. If you open Codex from a desktop icon, use Kata's config file instead. See [Agent setup](reference/cli.md#agent-setup).
 - See recently updated tasks sooner when you open **Inbox** or **All open**
   in list layout with the default sort and no filters. The web app shows the newest tasks while the rest load.
 - Move an issue with many descendants, merge or purge a large project, or import
@@ -338,6 +340,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
     A numeric name that is no project's ID now works alone.
     See [Projects](reference/cli.md#projects).
+- Run Kata in a smaller container with no shell or package manager. The image is
+  now distroless, still runs as UID and GID `1000`, and opens existing volumes
+  without changes. **Before upgrading**, check for anything that relied on
+  Alpine. `docker exec kata sh`, hooks or connectors written as shell scripts,
+  and images that add packages with `apk` no longer work on this base. Run Kata
+  commands directly, such as `docker exec kata kata health`, or
+  [build your own image](operations/containers.md#add-your-own-programs) from
+  the published binary.
 - Handle a repeated issue title without leaving the tool you're in. When
   `kata_create` is refused over MCP, the error names the existing issues. In the
   TUI, `Ctrl+f` creates the issue anyway. Create also recognizes a repeated

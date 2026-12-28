@@ -231,7 +231,7 @@ jobs:
           fi
           cli=$(node -p "require.resolve('@playwright/test/cli')")
           kit-retry 3 5 docker pull "$PLAYWRIGHT_IMAGE"
-          container_id=$(docker run --detach --interactive --init --network host --ipc host \
+          container_id=$(docker run --detach --interactive --init --user pwuser --network host --ipc host \
             --volume "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE:ro" \
             --workdir "$GITHUB_WORKSPACE/web" \
             "$PLAYWRIGHT_IMAGE" node "$cli" run-server --host 127.0.0.1 --port 3000)
@@ -795,7 +795,7 @@ jobs:
           # Every test package shares this server. Together their serializable
           # transactions need more predicate locks than the default of 64 allows.
           # Keep this in line with internal/testenv/pgenv.
-          docker run -d --name kata-postgres --tmpfs /pgdata -p 5432:5432 \
+          docker run -d --name kata-postgres --user postgres --tmpfs /pgdata -p 5432:5432 \
             -e POSTGRES_DB=kata_test -e POSTGRES_USER=kata -e POSTGRES_PASSWORD=kata \
             -e PGDATA=/pgdata/data "$POSTGRES_IMAGE" \
             -c fsync=off -c synchronous_commit=off -c full_page_writes=off \
