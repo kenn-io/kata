@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-25
+last_edited: 2026-12-26
 ---
 
 # CLI reference
@@ -1975,7 +1975,13 @@ the job. Put the repeating work under the issue with
 
 #### Resume a stopped series
 
-Only closing the latest task as done creates the next one. If you close it with
+Only closing the latest task as done creates the next one. A synced issue counts
+too: when its provider closes it as done, the next sync creates the next task in
+Kata. That task stays only in Kata unless you publish it. A provider close for
+any other reason, such as GitHub's "not planned" or "duplicate", stops the
+series.
+
+If you close the latest task in Kata with
 `--wontfix`, `--duplicate-of`, `--superseded-by`, or `--audit-no-change`, the
 series stops, and the CLI prints a hint on stderr with the missing date and the
 reopen command. JSON output includes the hint in `hints` with code
@@ -2903,7 +2909,10 @@ values, the target keeps its own value and the command prints the source's
 value. With `--json`, compare `source.metadata`, which holds the source's old
 values, with `target.metadata`. A project-wide cron pause, pending cron run
 requests, and the `federation_embedding` setting are never copied; the command
-prints them too.
+prints them too. If the source's cron is paused, the target's is not, and the
+source has an enabled cron job, the merge fails with `project_merge_cron_paused`
+and changes nothing. Pause the target with `kata cron pause`, or resume the
+source with `kata cron resume`, then merge again.
 
 `--rename-target` and `projects rename` fail with `project_name_exists` if
 another project, active or archived, already has the name. A merge can give the

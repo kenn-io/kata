@@ -332,6 +332,7 @@ func (r *adapter) firstImportsBefore(ctx context.Context, binding db.IssueSyncBi
 	}
 	var numbers []int
 	for _, issue := range issues {
+		issuesync.ReportActivity(ctx)
 		if IsPullRequestIssue(issue) || issue.Number <= 0 || issue.CreatedAt == nil || issue.CreatedAt.After(*before) {
 			continue
 		}
@@ -363,6 +364,7 @@ func (r *adapter) appendScannedParentReconcileItems(ctx context.Context, batch d
 	sort.Ints(numbers)
 	items := append([]db.ImportItem(nil), batch.Items...)
 	for _, number := range numbers {
+		issuesync.ReportActivity(ctx)
 		childExternalID := fmt.Sprintf("issue-id:%d", parentData.ScannedChildIDs[number])
 		if _, ok := present[childExternalID]; ok {
 			continue
@@ -421,6 +423,7 @@ func (r *adapter) filterUnresolvableParentLinks(ctx context.Context, batch db.Im
 	}
 	items := append([]db.ImportItem(nil), batch.Items...)
 	for i := range items {
+		issuesync.ReportActivity(ctx)
 		if len(items[i].Links) == 0 {
 			continue
 		}

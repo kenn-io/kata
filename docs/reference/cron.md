@@ -1,7 +1,7 @@
 ---
 title: Cron
 description: Recurring child issues, shared job definitions, and attributed run evidence.
-last_edited: 2026-12-23
+last_edited: 2026-12-26
 ---
 
 Kata creates recurring child issues and inbox requests from enabled native notification jobs, and stores portable job definitions, workflow definitions, and independent run observations.
@@ -930,7 +930,7 @@ Only the project's root (a local project or a hub) offers the last four, because
 
 `--discard-missed` on `kata cron job resume` or `kata cron resume` records a discard cutoff at the time of the write. Delivery then skips every occurrence at or before the cutoff, including older backlog, and keeps the job's schedule anchor. Discard is root-only and requires a retained revision: the job's `definition_event_uid` or the project revision, which the CLI and MCP read for you when you omit it. Cutoffs only move forward, and a malformed cutoff blocks the job until another discard repairs it.
 
-Project merge carries each moved job's cutoff to the target, but not a project pause: `kata projects merge` prints the pause it dropped, and moved jobs follow the target's own pause. If a source cutoff is unreadable, the merge fails with `project_merge_cron_passover`; repair it with a discard first. Adopting a project into another hub drops cutoffs that no live job uses. It refuses while a live job still has one; delete that job, or enable federation on this project as the hub instead.
+Project merge carries each moved job's cutoff to the target, but not a project pause: moved jobs follow the target's own pause. If the source is paused, the target is not, and the source has an enabled job, the merge fails with `project_merge_cron_paused` and changes nothing, so no job starts unexpectedly. Pause the target or resume the source, then merge again. If a source cutoff is unreadable, the merge fails with `project_merge_cron_passover`; repair it with a discard first. Adopting a project into another hub drops cutoffs that no live job uses. It refuses while a live job still has one; delete that job, or enable federation on this project as the hub instead.
 
 ### Runtime requests
 

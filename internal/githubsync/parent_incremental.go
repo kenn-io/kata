@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/lazyre"
 )
 
@@ -234,6 +235,7 @@ func (f *HTTPFetcher) parentEventChildren(ctx context.Context, client *http.Clie
 		if err != nil {
 			return nil, false, err
 		}
+		issuesync.ReportActivity(ctx)
 		lastPageFull = len(page) >= parentEventsPageSize
 		crossed := false
 		// GitHub's repository issue-event feed is observed newest first. Validate
