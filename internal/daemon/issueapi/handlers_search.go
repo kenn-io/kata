@@ -170,18 +170,9 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 		out.Body.DegradedReason = res.DegradedReason
 		out.Body.Results = make([]api.SearchHit, 0, len(hits))
 		names := &projectNames{store: cfg.DB, byID: map[int64]string{}}
-		localIDs := make([]int64, 0, len(hits))
-		for _, c := range hits {
-			if c.Issue.ID != 0 && !c.Remote {
-				localIDs = append(localIDs, c.Issue.ID)
-			}
-		}
-		var relationships map[int64]db.IssueRelationships
-		if len(localIDs) > 0 {
-			relationships, err = cfg.DB.RelationshipsByIssues(ctx, localIDs)
-			if err != nil {
-				return nil, httpd.InternalAPIError(err)
-			}
+		relationships, err := searchRelationships(ctx, cfg.DB, hits)
+		if err != nil {
+			return nil, httpd.InternalAPIError(err)
 		}
 		for _, c := range hits {
 			webURL := remoteURLs[c.Issue.UID]
@@ -270,6 +261,10 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 		out.Body.Query, out.Body.Mode = in.Query, in.Mode
 		out.Body.Results = make([]api.GlobalSearchHit, 0, len(hits))
 		names := &projectNames{store: cfg.DB}
+		relationships, err := searchRelationships(ctx, cfg.DB, hits)
+		if err != nil {
+			return nil, httpd.InternalAPIError(err)
+		}
 		for _, hit := range hits {
 			name, err := names.name(ctx, hit.Issue.ProjectID)
 			if err != nil {
@@ -281,7 +276,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 			}
 			result := api.GlobalSearchHit{
 				Issue: hit.Issue, Successor: successor, WebURL: httpd.IssueWebURL(cfg, hit.Issue.UID), Score: hit.Score, MatchedIn: hit.MatchedIn,
-				ProjectName: name, QualifiedID: httpd.QualifiedID(name, hit.Issue.ShortID),
+				ProjectName: name, QualifiedID: httpd.QualifiedID(name, hit.Issue.ShortID), Blocked: relationships[hit.Issue.ID].ActivelyBlocked,
 			}
 			if commentsErr == nil {
 				result.MatchedComment = matchedComment(hit)
@@ -290,6 +285,20 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 		}
 		return out, nil
 	})
+}
+
+// searchRelationships reads the relationships of the hits stored here.
+func searchRelationships(ctx context.Context, store db.Storage, hits []db.SearchCandidate) (map[int64]db.IssueRelationships, error) {
+	var ids []int64
+	for _, hit := range hits {
+		if hit.Issue.ID != 0 && !hit.Remote {
+			ids = append(ids, hit.Issue.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return store.RelationshipsByIssues(ctx, ids)
 }
 
 // matchedComment returns the comment to show for a hit found only in comments.

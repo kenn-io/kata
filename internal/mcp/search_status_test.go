@@ -137,7 +137,7 @@ func TestMCPSearchAll(t *testing.T) {
 				return
 			}
 			mcpserver.WriteJSON(w, map[string]any{"mode": "lexical", "query": "history", "next_cursor": "next", "complete": false, "results": []any{
-				map[string]any{"issue": mcpserver.IssueJSON(1, "spoke-project", "spk1"), "project_name": "spoke-project", "qualified_id": "spoke-project#spk1", "score": 1, "matched_in": []string{"title"}},
+				map[string]any{"issue": mcpserver.IssueJSON(1, "spoke-project", "spk1"), "project_name": "spoke-project", "qualified_id": "spoke-project#spk1", "blocked": true, "score": 1, "matched_in": []string{"title"}},
 			}})
 		default:
 			assert.Contains(t, r.URL.Path, "/projects/")
@@ -153,6 +153,7 @@ func TestMCPSearchAll(t *testing.T) {
 	out := mcpserver.CallWorkflowTool(t, session, "kata_search", args)
 	require.Len(t, out["results"], 1)
 	assert.Contains(t, string(mcpserver.MustJSON(t, out["results"])), "spoke-project#spk1")
+	assert.Contains(t, string(mcpserver.MustJSON(t, out["results"])), `"blocked":true`)
 	require.Equal(t, "next", out["next_cursor"])
 	args["cursor"] = out["next_cursor"]
 	out = mcpserver.CallWorkflowTool(t, session, "kata_search", args)

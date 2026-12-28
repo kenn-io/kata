@@ -367,19 +367,25 @@ func TestSearchEndpoint_IncludesBlockedState(t *testing.T) {
 			Blocked bool `json:"blocked"`
 		} `json:"results"`
 	}
-	daemontest.EnvGetJSON(t, env, daemontest.ProjectPath(pid)+"/search?q=zzzblocked", &out)
-	byID := map[int64]bool{}
-	for _, hit := range out.Results {
-		byID[hit.Issue.ID] = hit.Blocked
+	paths := []string{daemontest.ProjectPath(pid) + "/search?q=zzzblocked", "/api/v1/search?q=zzzblocked&mode=lexical"}
+	for _, path := range paths {
+		out.Results = nil
+		daemontest.EnvGetJSON(t, env, path, &out)
+		byID := map[int64]bool{}
+		for _, hit := range out.Results {
+			byID[hit.Issue.ID] = hit.Blocked
+		}
+		assert.Equal(t, map[int64]bool{blockedID: true, readyID: false}, byID, path)
 	}
-	assert.True(t, byID[blockedID], "blocked search hit should report blocked=true")
-	assert.False(t, byID[readyID], "unblocked search hit should report blocked=false")
 
 	_, _, _, err = env.DB.CloseIssue(t.Context(), blockerID, "done", "alice", "", nil)
 	require.NoError(t, err)
-	out.Results = nil
-	daemontest.EnvGetJSON(t, env, daemontest.ProjectPath(pid)+"/search?q=zzzblocked", &out)
-	for _, hit := range out.Results {
-		assert.False(t, hit.Blocked, "search hit %d should be unblocked after blocker closes", hit.Issue.ID)
+	for _, path := range paths {
+		out.Results = nil
+		daemontest.EnvGetJSON(t, env, path, &out)
+		assert.Len(t, out.Results, 2, path)
+		for _, hit := range out.Results {
+			assert.False(t, hit.Blocked, "search hit %d should be unblocked after blocker closes", hit.Issue.ID)
+		}
 	}
 }
