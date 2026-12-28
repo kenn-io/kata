@@ -363,7 +363,13 @@ readiness report. If another manager owns a conflicting `kata` entry, setup
 reports `foreign` and leaves the entry in place. Explicitly naming another
 agent with `--mcp` is an error. Automatic selection still checks other hook
 agents, but requires Claude Code or Codex for MCP. Setup records the resolved Kata executable path, which must remain
-available. If you set `KATA_HOME`, setup saves its absolute path in the MCP server's environment. Rerun setup if you move the folder.
+available.
+
+If you set `KATA_HOME`, setup saves the resolved absolute path only in Codex's MCP entry.
+If you move the folder, rerun `kata agent setup codex --mcp` with `KATA_HOME` set to the new location.
+Rerunning setup with `KATA_HOME` unset keeps the saved path.
+To return to the default folder, run `KATA_HOME="$HOME/.kata" kata agent setup codex --mcp`.
+
 The user-level server uses the session's Kata workspace and fails to
 start outside a workspace. For another scope, configure a separate custom MCP
 client manually with `--all`, `--project`, or `--workspace`. MCP checks inherit

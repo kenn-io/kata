@@ -18,6 +18,7 @@ import (
 	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/agentmcp"
 	"go.kenn.io/kit/agentsetup"
+	"go.kenn.io/kit/pathresolve"
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
@@ -218,8 +219,8 @@ func agentSetupItemsWithWarnings(name, workspace string, mcp bool, warn func(str
 	items := []agentsetup.Item{item}
 	if mcp {
 		server := agentmcp.Server{Command: opts.Executable, Args: []string{"mcp", "serve"}}
-		if home := os.Getenv("KATA_HOME"); home != "" {
-			abs, err := filepath.Abs(home)
+		if home := os.Getenv("KATA_HOME"); name == "codex" && home != "" {
+			abs, err := pathresolve.EvalSymlinksAllowMissing(filepath.Clean(home))
 			if err != nil {
 				return nil, fmt.Errorf("resolve KATA_HOME: %w", err)
 			}
