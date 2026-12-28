@@ -166,6 +166,13 @@ func ImportedWorkflowStatusDiffers(existing Issue, item ImportItem) bool {
 		!equalImportOptionalTime(item.ClosedAt, existing.ClosedAt)
 }
 
+// ImportFinishedIssue reports whether an import closed an open issue as done,
+// which advances a recurrence as closing it in Kata does. Imports also update
+// deleted issues, but Kata cannot close those, so they advance nothing.
+func ImportFinishedIssue(before, after Issue) bool {
+	return after.DeletedAt == nil && before.Status == "open" && after.Status == "closed" && after.ClosedReason != nil && *after.ClosedReason == "done"
+}
+
 // ImportOwnsSameSourceVersionTitle reports whether an importer may correct a
 // presentation-only title without advancing the source timestamp.
 func ImportOwnsSameSourceVersionTitle(mapping ImportMapping, existing Issue, item ImportItem) bool {
