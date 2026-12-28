@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-26
+last_edited: 2026-12-27
 ---
 
 # CLI reference
@@ -2964,7 +2964,9 @@ printed URL manually. Cancelling the command still returns an error.
 Kata resolves the ref before launching and opens the stable
 `/kata?scope=<project-uid>&issue=<issue-uid>` route. A default loopback daemon
 opens directly, and the browser transparently creates its local-web session on
-that origin, including when the daemon also has a static API token.
+that origin, including when the daemon also has a static API token. A daemon with
+a non-loopback `listen` address opens the same way on its own computer, through a
+separate loopback address.
 
 The remaining browser-session authority is split between an HttpOnly cookie and
 same-tab session storage. Reloading that tab keeps the session. A fresh tab on
@@ -2988,7 +2990,9 @@ to UIDs when you select another issue, close it, or change scope. Full UIDs
 survive renames, moves, and status changes.
 
 By default, local Unix-socket daemons bind an available loopback browser port.
-An explicit `[web].listen` setting takes precedence; port `0` also asks the
+Daemons with a non-loopback `listen` address do too, with the
+[exceptions in Configuration](configuration.md#daemon-config). For a Unix-socket
+daemon, an explicit `[web].listen` setting takes precedence; port `0` also asks the
 operating system to assign an available port, while a nonzero port keeps the
 browser origin fixed. `kata daemon status` reports the resolved web UI URL. With
 an assigned port, bookmarks and origin-local preferences belong to that origin

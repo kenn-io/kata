@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-25
+last_edited: 2026-12-27
 ---
 
 # Configuration
@@ -923,13 +923,22 @@ operating system assign an available port, and publishes the resolved URL
 through `kata daemon status`. Setting `[web].listen` with port `0` behaves the
 same way; set a nonzero port when you need a fixed browser origin. The
 top-level `listen` remains the daemon API listener and is shared with the
-browser when it is TCP, including on Windows and in hosted mode.
+browser when it is TCP, including on Windows and in hosted mode. Kata ignores
+`[web].listen` in that case.
+
+When the TCP `listen` address is non-loopback, Kata also opens a browser address
+on `127.0.0.1` with an available port and reports it through `kata daemon status`.
+`kata daemon restart` keeps the port; stopping and starting the daemon can change
+it. Kata does not open this address with `[auth].require_token_identity`,
+trusted-proxy authentication, `[web].public_origin`, or `--insecure-readonly`.
+See [Browser authority and deployment](../guide/web-ui.md#browser-authority-and-deployment)
+for who can use it.
 
 On a direct-loopback origin, a fresh browser tab transparently receives a
 local-web session. A static daemon token does not disable this owner-local
-path. Kata disables it when the listener or public origin is non-loopback, a
-forwarding header is present, or identity or trusted-proxy authentication is
-configured. Authenticated browser requests still require both the HttpOnly
+path. Kata disables it when the address you open or the public origin is
+non-loopback, a forwarding header is present, or identity or trusted-proxy
+authentication is configured. Authenticated browser requests still require both the HttpOnly
 cookie and the tab-local session header. If the browser listener is itself
 named in `[auth.proxy].trusted_proxy_listeners`, the browser transparently
 exchanges the proxy-asserted actor for that tab-scoped session instead of

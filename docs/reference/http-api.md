@@ -1,7 +1,7 @@
 ---
 title: HTTP API schema
 description: Generate clients and inspect Kata's versioned OpenAPI schema, compatibility rules, and authentication.
-last_edited: 2026-12-24
+last_edited: 2026-12-27
 ---
 
 # HTTP API schema
@@ -1481,8 +1481,8 @@ Ordinary API requests without browser credentials use daemon bearer
 authentication on both browser and shared TCP listeners. Host validation still
 applies, and requests carrying browser credentials or Fetch Metadata go through
 browser session and Origin checks. On session-authentication errors, the daemon
-returns the canonical browser origin in `X-Kata-Web-Origin` and its `loopback`
-or `login` mode in `X-Kata-Web-Authentication`, so `kata ui` can tell a
+returns the browser origin of the listener that received the request in
+`X-Kata-Web-Origin` and its `loopback` or `login` mode in `X-Kata-Web-Authentication`, so `kata ui` can tell a
 configured direct loopback URL apart from a login-only deployment without
 carrying a launch credential.
 

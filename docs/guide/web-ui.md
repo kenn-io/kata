@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-26
+last_edited: 2026-12-27
 ---
 
 # Web UI
@@ -506,13 +506,24 @@ combine the resulting tab-local credential with an HttpOnly instance cookie,
 and later mutations also require exact-origin CSRF validation. Restarting the
 daemon invalidates its browser sessions.
 
-On a shared host, any local user who can reach the browser listener can list
-and link paths as the daemon owner. Use identity or proxy authentication to
-disable the local-web session mint.
+When you set `listen` to a network address, such as `100.64.0.5:7777`, Kata also
+opens a loopback browser address on that computer. `kata ui` and
+`kata daemon status` use it, and it signs you in without the token. Other
+computers use the network address and its configured sign-in. Issue links in CLI,
+API, and MCP results keep the network address so they work on every computer. If
+Kata has a token, those links ask for it even on this one. Setting `require_token_identity`, proxy
+sign-in, or `[web].public_origin` turns the extra address off.
 
-Non-loopback, identity-authenticated, and proxied deployments do not receive
-local-web authority automatically. They require the configured login mechanism
-and an exact public origin. A static daemon token does not disable the direct
+Local sign-in can't manage tokens. To do that when Kata has a shared token, open
+the network address and sign in with the token.
+
+On a shared host, any local user who can reach the loopback browser address can
+use Kata without the token, and can list and link paths as the daemon owner. Use
+identity or proxy authentication to disable local sign-in.
+
+Network addresses and identity-authenticated or proxied deployments do not
+receive local-web authority automatically. They require the configured login
+mechanism, and a proxied deployment also needs an exact public origin. A static daemon token does not disable the direct
 loopback session, so `kata ui` remains local and passwordless when API clients
 also use that token. Plain HTTP outside loopback is limited to an explicitly
 trusted private network; otherwise, terminate HTTPS at the same origin.
