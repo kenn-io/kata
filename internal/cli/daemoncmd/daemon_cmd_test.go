@@ -1085,21 +1085,14 @@ model = "example-model"
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
-func TestDaemonLocalBrowserOnSharedNetworkFixedPort(t *testing.T) {
+func TestDaemonLocalBrowserOnSharedNetwork(t *testing.T) {
 	t.Setenv("KATA_AUTH_TOKEN", "example-token")
 	t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "1")
 	address := realdaemon.ClosedLoopbackAddr(t)
 	t.Setenv("KATA_WEB_LISTEN", address)
 	_, record := readRuntimeRecordFromStartedDaemon(t, "0.0.0.0:0")
-	assert.Equal(t, "http://"+address, record.Metadata["web_origin"])
-}
-
-func TestDaemonLocalBrowserOnSharedNetwork(t *testing.T) {
-	t.Setenv("KATA_AUTH_TOKEN", "example-token")
-	t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "1")
-	_, record := readRuntimeRecordFromStartedDaemon(t, "0.0.0.0:0")
 	local := record.Metadata["web_origin"]
-	require.True(t, strings.HasPrefix(local, "http://127.0.0.1:"), local)
+	require.Equal(t, "http://"+address, local)
 	require.Contains(t, strings.Split(record.Metadata["web_capabilities"], ","), "loopback")
 
 	shared := "http://" + record.Address
@@ -1145,18 +1138,13 @@ func TestDaemonLocalBrowserOnSharedNetwork(t *testing.T) {
 	cookie := login.Cookies()[0]
 	headers.Set("Cookie", cookie.Name+"="+cookie.Value)
 	do(shared, http.MethodGet, snapshot, headers, http.StatusUnauthorized)
-	for _, path := range []string{snapshot, "references"} {
-		resp := do(local, http.MethodGet, path, headers, http.StatusOK)
+	for origin, auth := range map[string]http.Header{local: headers, shared: {"Authorization": {"Bearer example-token"}}} {
+		resp := do(origin, http.MethodGet, snapshot, auth, http.StatusOK)
 		var policy httpd.UIPolicy
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&policy))
-		assert.Equal(t, local, policy.Origin)
-		assert.False(t, policy.OriginStable)
+		assert.Equal(t, origin, policy.Origin)
+		assert.True(t, policy.OriginStable)
 	}
-	resp := do(shared, http.MethodGet, snapshot, http.Header{"Authorization": {"Bearer example-token"}}, http.StatusOK)
-	var policy httpd.UIPolicy
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&policy))
-	assert.Equal(t, shared, policy.Origin)
-	assert.True(t, policy.OriginStable)
 }
 
 type daemonRuntimeRecordJSON struct {

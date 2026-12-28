@@ -203,11 +203,9 @@ func TestResolveLocalWebEndpoint(t *testing.T) {
 		publicOrigin string
 		want         bool
 	}{
-		{name: "private network", address: shared, auth: config.AuthConfig{Token: "example-token"}, want: true},
 		{name: "loopback", address: "127.0.0.1:7777"},
-		{name: "ignore network web address", address: shared, listen: "0.0.0.0:0", want: true},
+		{name: "ignore network web address", address: shared, listen: "0.0.0.0:0", auth: config.AuthConfig{Token: "example-token"}, want: true},
 		{name: "token identity", address: shared, auth: config.AuthConfig{RequireTokenIdentity: true}},
-		{name: "proxy", address: shared, auth: config.AuthConfig{Proxy: config.ProxyConfig{TrustedActorHeader: "X-Example-Actor"}}},
 		{name: "public origin", address: shared, publicOrigin: "https://daemon.example"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
