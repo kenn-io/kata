@@ -3,6 +3,7 @@ package daemoncmd
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"log/slog"
@@ -18,6 +19,7 @@ import (
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/daemonruntime"
 )
 
@@ -151,6 +153,11 @@ func TestForegroundDaemonLoggingSinks(t *testing.T) {
 					entrypoint.Stderr = stderr
 				}
 				require.Error(t, entrypoint.Run())
+				if mode == "same-file" {
+					startErr := client.WithDaemonLog(errors.New("start failed"), ns.DataDir, int64(len(contents)))
+					require.ErrorContains(t, startErr, "invalid --listen value")
+					assert.NotContains(t, startErr.Error(), "previous diagnostic")
+				}
 				paths := []string{path}
 				if mode == "separate" {
 					paths = append(paths, stderrPath)
