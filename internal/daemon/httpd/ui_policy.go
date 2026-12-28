@@ -97,6 +97,11 @@ func EffectiveUIPolicy(ctx context.Context, cfg Config, anyEnabledSpoke bool) UI
 		principal, _ := PrincipalFromContext(ctx)
 		policy.Capabilities.Writable = cfg.WebSessions.CanWrite(principal)
 		policy.Capabilities.Updates = cfg.WebSessions.Updates()
+	}
+	if listener, ok := ctx.Value(webListenerContextKey{}).(ListenerPolicy); ok {
+		policy.Origin = listener.Origin
+		policy.OriginStable = listener.OriginStable
+	} else if cfg.WebSessions != nil {
 		policy.Origin = cfg.WebSessions.Origin()
 		policy.OriginStable = cfg.WebSessions.OriginStable()
 	}

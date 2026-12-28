@@ -1085,9 +1085,74 @@ model = "example-model"
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
+func TestDaemonLocalBrowserOnSharedNetwork(t *testing.T) {
+	t.Setenv("KATA_AUTH_TOKEN", "example-token")
+	t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "1")
+	_, record := readRuntimeRecordFromStartedDaemon(t, "0.0.0.0:0")
+	local := record.Metadata["web_origin"]
+	require.True(t, strings.HasPrefix(local, "http://127.0.0.1:"), local)
+	require.Contains(t, strings.Split(record.Metadata["web_capabilities"], ","), "loopback")
+
+	shared := "http://" + record.Address
+	_, port, err := net.SplitHostPort(record.Address)
+	require.NoError(t, err)
+	do := func(origin, method, path string, headers http.Header, want int) *http.Response {
+		t.Helper()
+		target := origin
+		if origin == shared {
+			// Connect to the wildcard listener over loopback while preserving its Host.
+			target = "http://127.0.0.1:" + port
+		}
+		var body io.Reader
+		if method == http.MethodPost {
+			body = strings.NewReader("{}")
+		}
+		req, err := http.NewRequestWithContext(t.Context(), method, target+"/api/v1/ui/"+path, body)
+		require.NoError(t, err)
+		req.Host = strings.TrimPrefix(origin, "http://")
+		req.Header = headers.Clone()
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = resp.Body.Close() })
+		require.Equal(t, want, resp.StatusCode, "%s %s", origin, path)
+		return resp
+	}
+
+	const snapshot = "snapshot?view=all-open"
+	for origin, auth := range map[string]string{local: "loopback", shared: "login"} {
+		resp := do(origin, http.MethodGet, snapshot, http.Header{"Origin": {origin}}, http.StatusUnauthorized)
+		assert.Equal(t, origin, resp.Header.Get(daemonruntime.WebOriginHeader))
+		assert.Equal(t, auth, resp.Header.Get(daemonruntime.WebAuthenticationHeader))
+	}
+	do(shared, http.MethodPost, "session/local", http.Header{"Origin": {shared}}, http.StatusNotFound)
+	login := do(local, http.MethodPost, "session/local", http.Header{"Origin": {local}}, http.StatusOK)
+	var session api.UISessionResponse
+	require.NoError(t, json.NewDecoder(login.Body).Decode(&session))
+	require.NotEmpty(t, login.Cookies())
+	headers := http.Header{httpd.WebSessionHeader: {session.Session}}
+	cookie := login.Cookies()[0]
+	headers.Set("Cookie", cookie.Name+"="+cookie.Value)
+	for _, path := range []string{snapshot, "references"} {
+		resp := do(local, http.MethodGet, path, headers, http.StatusOK)
+		var policy httpd.UIPolicy
+		require.NoError(t, json.NewDecoder(resp.Body).Decode(&policy))
+		assert.Equal(t, local, policy.Origin)
+		assert.False(t, policy.OriginStable)
+	}
+	resp := do(shared, http.MethodGet, snapshot, http.Header{"Authorization": {"Bearer example-token"}}, http.StatusOK)
+	var policy httpd.UIPolicy
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&policy))
+	assert.Equal(t, shared, policy.Origin)
+	assert.True(t, policy.OriginStable)
+}
+
 type daemonRuntimeRecordJSON struct {
-	Network string `json:"network"`
-	Address string `json:"address"`
+	Metadata map[string]string `json:"metadata"`
+	Network  string            `json:"network"`
+	Address  string            `json:"address"`
 }
 
 func readRuntimeRecordFromStartedDaemon(t *testing.T, listen string) (*daemonruntime.Namespace, daemonRuntimeRecordJSON) {

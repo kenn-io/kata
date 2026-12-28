@@ -192,3 +192,37 @@ func TestWebEndpointRequiresCanonicalTrustedProxyListenerAddress(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveLocalWebEndpoint(t *testing.T) {
+	shared := WebEndpoint{Shared: true, Endpoint: kitdaemon.Endpoint{Network: kitdaemon.NetworkTCP, Address: "100.64.0.5:7777"}}
+	loopback := shared
+	loopback.Endpoint.Address = "127.0.0.1:7777"
+	for _, tc := range []struct {
+		name         string
+		endpoint     WebEndpoint
+		auth         config.AuthConfig
+		publicOrigin string
+		want         bool
+	}{
+		{name: "private network", endpoint: shared, auth: config.AuthConfig{Token: "example-token"}, want: true},
+		{name: "loopback", endpoint: loopback},
+		{name: "dedicated browser", endpoint: WebEndpoint{Endpoint: kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix}}},
+		{name: "token identity", endpoint: shared, auth: config.AuthConfig{RequireTokenIdentity: true}},
+		{name: "proxy", endpoint: shared, auth: config.AuthConfig{Proxy: config.ProxyConfig{TrustedActorHeader: "X-Example-Actor"}}},
+		{name: "public origin", endpoint: shared, publicOrigin: "https://daemon.example"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			options := WebEndpointOptions{NamespaceID: "example", Config: config.WebConfig{PublicOrigin: tc.publicOrigin}}
+			local, err := ResolveLocalWebEndpoint(tc.endpoint, options, tc.auth)
+			require.NoError(t, err)
+			if !tc.want {
+				assert.Empty(t, local)
+				return
+			}
+			require.NotNil(t, local.Listener)
+			defer func() { _ = local.Listener.Close() }()
+			assert.True(t, local.AllowsLocalSession(tc.auth))
+			assert.False(t, local.OriginStable)
+		})
+	}
+}

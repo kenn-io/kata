@@ -126,6 +126,30 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// ResolveLocalWebEndpoint adds a direct browser listener when a shared
+// network address cannot offer local sign-in.
+func ResolveLocalWebEndpoint(shared WebEndpoint, options WebEndpointOptions, auth config.AuthConfig) (WebEndpoint, error) {
+	if !shared.Shared || options.Config.PublicOrigin != "" {
+		return WebEndpoint{}, nil
+	}
+	host, _, err := net.SplitHostPort(shared.Endpoint.Address)
+	if err != nil || isLoopbackHost(host) {
+		return WebEndpoint{}, nil
+	}
+	local := WebEndpoint{
+		Endpoint: kitdaemon.Endpoint{Network: kitdaemon.NetworkTCP, Address: "127.0.0.1:0"},
+		Origin:   "http://127.0.0.1:0",
+	}
+	if !local.AllowsLocalSession(auth) {
+		return WebEndpoint{}, nil
+	}
+	return ResolveWebEndpoint(WebEndpointOptions{
+		NamespaceID: options.NamespaceID,
+		ReuseAddr:   options.ReuseAddr,
+		Daemon:      kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix},
+	})
+}
+
 // ResolveWebEndpoint binds the browser's secondary listener when the daemon
 // transport cannot be shared. The returned listener belongs to the caller.
 func ResolveWebEndpoint(options WebEndpointOptions) (WebEndpoint, error) {

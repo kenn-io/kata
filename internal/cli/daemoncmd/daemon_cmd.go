@@ -1647,26 +1647,39 @@ func runDaemonProcess(
 	}
 
 	runtimeEndpoint := runtimeEndpointForListener(endpoint, listener)
-	webEndpoint, err := httpd.ResolveWebEndpoint(httpd.WebEndpointOptions{
+	webOptions := httpd.WebEndpointOptions{
 		NamespaceID: ns.DBHash,
 		ReuseAddr:   startedForRestartWeb,
 		GOOS:        runtime.GOOS,
 		Daemon:      runtimeEndpoint,
 		Config:      startup.Web,
-	})
+	}
+	webEndpoint, err := httpd.ResolveWebEndpoint(webOptions)
 	if err != nil {
 		return err
 	}
 	if webEndpoint.Listener != nil {
 		defer func() { _ = webEndpoint.Listener.Close() }()
 	}
+	browserEndpoint := webEndpoint
+	if webEndpoint.Shared && !insecureReadonly {
+		local, err := httpd.ResolveLocalWebEndpoint(webEndpoint, webOptions, dcfg.Auth)
+		if err != nil {
+			return err
+		}
+		if local.Listener != nil {
+			defer func() { _ = local.Listener.Close() }()
+			browserEndpoint = local
+		}
+	}
 	if restart != nil && startup.Web.PublicOrigin == "" {
 		if webEndpoint.Shared {
 			if httpd.PreferredRestartAddress(endpoint.Address, runtimeEndpoint.Address) != "" {
 				restart.primaryAddr = runtimeEndpoint.Address
 			}
-		} else if !webEndpoint.OriginStable {
-			restart.webAddr = webEndpoint.Endpoint.Address
+		}
+		if !browserEndpoint.OriginStable {
+			restart.webAddr = browserEndpoint.Endpoint.Address
 		}
 	}
 	autostarted := os.Getenv(daemonruntime.AutoStartMarkerEnv) == "1"
@@ -1749,7 +1762,11 @@ func runDaemonProcess(
 	webAuthentication := webAuthenticationMode(
 		insecureReadonly, allowLocalSession, allowTrustedProxySession, dcfg.Auth.Token,
 	)
-	webCapabilities := []string{webAuthentication, updates}
+	browserAuthentication := webAuthentication
+	if webEndpoint.Shared && browserEndpoint.Listener != nil {
+		browserAuthentication = "loopback"
+	}
+	webCapabilities := []string{browserAuthentication, updates}
 	webHandler, releaseAssets, err := kataweb.NewEmbeddedHandlerWithReleaseStatus()
 	if err != nil {
 		return fmt.Errorf("build embedded web handler: %w", err)
@@ -1758,8 +1775,8 @@ func runDaemonProcess(
 		webCapabilities = append(webCapabilities, daemonruntime.WebCapabilityPlaceholderAssets)
 	}
 	webRuntime, err := httpd.NewWebRuntime(httpd.WebRuntimeOptions{
-		Origin:       webEndpoint.Origin,
-		OriginStable: webEndpoint.OriginStable,
+		Origin:       browserEndpoint.Origin,
+		OriginStable: browserEndpoint.OriginStable,
 		Capabilities: webCapabilities,
 	})
 	if err != nil {
@@ -2220,21 +2237,24 @@ func runDaemonProcess(
 		bindings[0].Policy = httpd.ListenerPolicy{
 			Kind:                  httpd.ListenerSharedTCP,
 			Origin:                webEndpoint.Origin,
+			OriginStable:          webEndpoint.OriginStable,
 			BackendAuthority:      runtimeEndpoint.Address,
 			AllowedHosts:          append([]string(nil), dcfg.Web.AllowedHosts...),
 			RequireBrowserSession: true,
 			AllowLocalSession:     allowLocalSession,
 			WebAuthentication:     webAuthentication,
 		}
-	} else {
+	}
+	if browserEndpoint.Listener != nil {
 		bindings = append(bindings, httpd.ListenerBinding{
-			Listener: webEndpoint.Listener,
+			Listener: browserEndpoint.Listener,
 			Policy: httpd.ListenerPolicy{
 				Kind:                  httpd.ListenerBrowser,
-				Origin:                webEndpoint.Origin,
+				Origin:                browserEndpoint.Origin,
+				OriginStable:          browserEndpoint.OriginStable,
 				RequireBrowserSession: true,
-				AllowLocalSession:     allowLocalSession,
-				WebAuthentication:     webAuthentication,
+				AllowLocalSession:     browserEndpoint.AllowsLocalSession(dcfg.Auth),
+				WebAuthentication:     browserAuthentication,
 			},
 		})
 	}
