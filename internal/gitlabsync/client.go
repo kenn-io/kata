@@ -351,6 +351,9 @@ func (s *httpSession) read(ctx context.Context, r request) (http.Header, error) 
 	var slept time.Duration
 	for attempt := 1; ; attempt++ {
 		headers, err := s.do(ctx, r)
+		if err == nil {
+			issuesync.ReportActivity(ctx)
+		}
 		if err == nil || attempt >= maxReadAttempts || ctx.Err() != nil {
 			return headers, err
 		}

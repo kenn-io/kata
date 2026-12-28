@@ -1,4 +1,6 @@
-package tui
+// Package schedtext reads the dates people type in the TUI and words dates and
+// cron schedules for its screens.
+package schedtext
 
 import (
 	"encoding/json/v2"
@@ -12,20 +14,20 @@ import (
 	"go.kenn.io/kata/internal/metadata"
 )
 
-// dateInputHint names the forms the Dates form reads, for the message that
+// DateHint names the forms the Dates form reads, for the message that
 // refuses anything else.
-const dateInputHint = "YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS] with optional [IANA/Zone], YYYY-MM-DDTHH:MM:SSZ, today, tomorrow, +Nd or +Nw"
+const DateHint = "YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS] with optional [IANA/Zone], YYYY-MM-DDTHH:MM:SSZ, today, tomorrow, +Nd or +Nw"
 
 var relativeDate = lazyre.New(`^\+(\d{1,4})([dw])$`)
 
-// resolveDateInput reads one Dates form field. Blank input returns "", which
+// ResolveDate reads one Dates form field. Blank input returns "", which
 // means no date. today, tomorrow, +Nd and +Nw count from the calendar day of
 // now in now's own zone and resolve to YYYY-MM-DD; they exist only in the TUI,
 // so only the resolved day ever reaches the daemon. Every other text must
 // already be a value the daemon stores for scheduled_on and deadline_on, the
 // same set kata schedule and kata deadline accept. The error does not name a
 // field; the caller adds the label.
-func resolveDateInput(input string, now time.Time) (string, error) {
+func ResolveDate(input string, now time.Time) (string, error) {
 	text := strings.TrimSpace(input)
 	if text == "" {
 		return "", nil
@@ -43,7 +45,7 @@ func resolveDateInput(input string, now time.Time) (string, error) {
 		}
 	default:
 		if !validStoredDate(text) {
-			return "", errors.New("must be " + dateInputHint)
+			return "", errors.New("must be " + DateHint)
 		}
 		return text, nil
 	}
@@ -61,13 +63,13 @@ func validStoredDate(text string) bool {
 	return metadata.Validate(metadata.IssueRegistry, api.MetadataKeyScheduledOn, encoded) == nil
 }
 
-// datePreview is the muted line under a date field: the day the text resolves
+// DatePreview is the muted line under a date field: the day the text resolves
 // to with its weekday ("2026-11-05 Thu"), "no date" for blank, and nothing for
 // text that saving would refuse. A local time keeps its clock time; a UTC
 // instant is shown as typed because its calendar day depends on the zone it
 // is read in.
-func datePreview(input string, now time.Time) string {
-	value, err := resolveDateInput(input, now)
+func DatePreview(input string, now time.Time) string {
+	value, err := ResolveDate(input, now)
 	switch {
 	case err != nil:
 		return ""

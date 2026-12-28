@@ -57,6 +57,11 @@ jobs:
               - 'docs/index.md'
               - 'docs/{get-started,guide,workflows,reference,operations}/*.md'
             frontend:
+              - 'assets/icons/**'
+              - 'docs/website/favicon.svg'
+              - 'internal/mcpicon/assets/icon.png'
+              - 'scripts/generate-icons.sh'
+              - 'scripts/icons.Dockerfile'
               - 'web/**'
               - 'packages/**'
               - '.github/**'
@@ -80,6 +85,7 @@ jobs:
             # Pull requests that touch these run the Windows tests. main always does.
             windows:
               - '**/*windows*'
+              - 'internal/cli/**'
               - 'scripts/install.ps1'
               - 'scripts/install_ps1_test.ps1'
               - 'internal/db/dbtest/**'
@@ -90,6 +96,22 @@ jobs:
               - 'scripts/install.sh'
               - 'scripts/install.ps1'
               - '.github/workflows/**'
+
+  icons:
+    name: Generated icons
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build pinned icon generator
+        run: docker build --platform linux/amd64 -f scripts/icons.Dockerfile -t kata-icon-generator .
+      - name: Compare generated assets
+        run: |
+          docker run --rm --platform linux/amd64 --network none \
+            --volume "$PWD:/work:ro" --workdir /work kata-icon-generator \
+            scripts/generate-icons.sh --check
 
   release-commands:
     needs: changes
@@ -120,7 +142,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.73.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -187,7 +209,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.73.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -316,7 +338,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.3.2
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.73.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -331,8 +353,14 @@ jobs:
             '.version == $version and .commit == $commit and .built == $built and .distribution == ""' \
             "$RUNNER_TEMP/version.json"
 
+      - name: Fetch the docs screenshots
+        run: kit-retry 3 5 bash docs/screenshots/hydrate-assets.sh
+
       - name: Build the docs site
         run: make docs-install docs-build
+
+      - name: Validate the built site
+        run: python3 docs/scripts/check_built_site.py
 
       # Check the web UI as the daemon serves it.
       - name: Start an isolated daemon
@@ -356,7 +384,7 @@ jobs:
       # and the check's fetch does not ask for it. /index.html is the same page
       # with the same headers.
       - name: Check first paint
-        uses: kenn-io/actions/first-paint@a809afd35b47f3836058c763291001e8388354cb  # main
+        uses: kenn-io/actions/first-paint@78d49523ebfe7bf95833c6d3132607105343e6a0  # main
         with:
           dist: docs/site
           urls: http://127.0.0.1:7777/index.html
@@ -421,7 +449,7 @@ jobs:
         with:
           node-version: 26.12.1
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.73.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       - name: Check Huma API conventions
         run: |
@@ -632,7 +660,7 @@ jobs:
         with:
           node-version: 26.12.1
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.73.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       # Exercise the declared minimum native APIs without running package scripts.
       - name: Install published native APIs
@@ -754,7 +782,7 @@ jobs:
         uses: actions/cache/restore@v6.1.0
         with: *linux-go-cache
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.73.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       - name: Configure Docker Hub mirror
         uses: ./.github/actions/configure-docker-mirror
@@ -783,6 +811,8 @@ jobs:
           exit 1
 
       - name: Run PostgreSQL backend and operator tests
+        # Each package runs parallel tests against isolated databases on one
+        # server. Overlapping packages exhaust its shared predicate-lock table.
         env: &postgres-test-env
           KATA_TEST_FAST_SQLITE: "1"
           KATA_TEST_POSTGRES_DSN: postgres://kata:kata@127.0.0.1:5432/kata_test?sslmode=disable
@@ -794,7 +824,7 @@ jobs:
           go tool gotestsum --format pkgname-and-test-fails --format-icons text
           --jsonfile "gotestsum/postgres-pg17.json" --rerun-fails=2
           --rerun-fails-report "gotestsum/postgres-pg17-reruns.txt"
-          --packages "$POSTGRES_PACKAGES" -- -count=1 -p 4
+          --packages "$POSTGRES_PACKAGES" -- -count=1 -p 1
 
       - name: Upload PostgreSQL test results
         if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-pg17-reruns.txt') != ''
@@ -814,7 +844,7 @@ jobs:
           --jsonfile "gotestsum/postgres-pg17-cli.json" --rerun-fails=2
           --rerun-fails-report "gotestsum/postgres-pg17-cli-reruns.txt"
           --packages "./internal/cli/daemoncmd ./internal/cli/transfercmd ./internal/client ./internal/daemon/issueapi ./internal/federation
-          ./internal/mcp ./internal/rootbridge ./e2e" -- -count=1 -p 4 -run "Postgres|$POSTGRES_TESTS"
+          ./internal/mcp ./internal/rootbridge ./e2e" -- -count=1 -p 1 -run "Postgres|$POSTGRES_TESTS"
 
       - name: Upload PostgreSQL CLI test results
         if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-pg17-cli-reruns.txt') != ''
@@ -968,7 +998,7 @@ jobs:
           install: false
           env: false
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.73.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       - name: Install mise tools
         env:

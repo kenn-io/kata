@@ -72,7 +72,7 @@ func attentionMessageViewport(s attentionState, width, budget int) ([]string, in
 	if len(context) > 0 {
 		text = strings.Join(context, " · ") + "\n" + text
 	}
-	message := wrapBody(strings.ReplaceAll(sanitizeForDisplay(text), "\t", "    "), width)
+	message := wrapBody(strings.ReplaceAll(sanitizeProse(text), "\t", "    "), width)
 	panel := min(len(message), max(3, budget/3))
 	return message, min(panel, max(budget-3, 0))
 }
@@ -111,7 +111,7 @@ func renderAttentionRows(s attentionState, width, budget int) []string {
 		if i == s.cursor {
 			nav = "▶"
 		}
-		rows = append(rows, []string{nav, truncate(sanitizeForLine(ref), issueWidth), truncate(sanitizeForLine(attention), attentionWidth), truncate(sanitizeForLine(r.Issue.Title), titleWidth), truncate(owner, ownerWidth)})
+		rows = append(rows, []string{nav, truncate(sanitizeForLine(ref), issueWidth), truncate(sanitizeForLine(attention), attentionWidth), truncate(sanitizeProseLine(r.Issue.Title), titleWidth), truncate(owner, ownerWidth)})
 	}
 	// Match the issue list's table cells, row backgrounds, and plain ref,
 	// title, and owner styling. Only attention has a semantic foreground.
