@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 
@@ -26,8 +27,8 @@ import (
 // A qualified ref ("kata#abc4") overrides the workspace's project binding so
 // `kata show kata#abc4` works from any workspace. A bare short_id / ULID
 // inherits the workspace's bound project. When neither source supplies a
-// project name, the daemon is asked for the workspace's alias, or for
-// start_path outside a Git repository.
+// project name, the daemon is asked for the workspace's alias; without one
+// the ref is refused.
 //
 // Destructive verbs that operate on soft-deleted issues get that tolerance
 // from their subsequent HydrateRefWithQualified call with includeDeleted=true;
@@ -136,20 +137,17 @@ func ResolveCommandRefProject(
 
 // ResolveUnnamedRefProject resolves the project of a bare ref by alias alone,
 // for a workspace whose .kata.toml names no project. It returns
-// ErrNoWorkspaceProject when there is no usable alias or the daemon finds no
-// project for it. Connection and access failures stay as they are.
+// ErrNoWorkspaceProject when there is no usable alias or the daemon answers 404:
+// no active project holds it, or none the caller may see. Every other failure
+// stays as it is.
 func ResolveUnnamedRefProject(a DaemonAPI, start string, headers map[string]string) (int64, string, error) {
 	body, _, err := BuildResolveRequest(a.Ctx, start)
 	if err != nil || body["alias"] == nil {
 		return 0, "", RefError(ErrNoWorkspaceProject)
 	}
 	pid, name, err := PostProjectResolve(a, body, headers)
-	if ce, ok := errors.AsType[*Error](err); ok {
-		switch ce.Code {
-		case "project_not_initialized", "project_not_found", "validation",
-			"scoped_operation_forbidden": // an older daemon's answer to an issue-scoped token
-			return 0, "", RefError(ErrNoWorkspaceProject)
-		}
+	if ce, ok := errors.AsType[*Error](err); ok && ce.HTTPStatus == http.StatusNotFound {
+		return 0, "", RefError(ErrNoWorkspaceProject)
 	}
 	return pid, name, err
 }

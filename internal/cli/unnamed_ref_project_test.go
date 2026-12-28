@@ -21,11 +21,8 @@ func TestUnnamedRefProjectReplacesOnlyMissingProjectAnswers(t *testing.T) {
 		status  int
 		replace bool
 	}{
-		{"project_not_initialized", http.StatusNotFound, true},
-		{"project_not_found", http.StatusNotFound, true},
-		{"validation", http.StatusBadRequest, true},
-		{"scoped_operation_forbidden", http.StatusForbidden, true},
-		{"actor_header_required", http.StatusBadRequest, false},
+		{"not_found", http.StatusNotFound, true},
+		{"validation", http.StatusBadRequest, false},
 		{"daemon_auth_required", http.StatusBadGateway, false},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
