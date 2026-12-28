@@ -157,8 +157,7 @@ func (p ImportBatchParams) PlanImportStatusObservation(current, incoming *IssueS
 // the other fields alone. When the source also changed content, the normal
 // merge has to run, because the import then saves that source version.
 func ImportAppliesStatusOnly(plan ImportStatusPlan, mapping ImportMapping, existing Issue, item ImportItem, incoming *SourceSnapshot) bool {
-	return plan.Apply && !item.UpdatedAt.After(existing.UpdatedAt) && ImportedWorkflowStatusDiffers(existing, item) &&
-		(incoming == nil || !ImportSourceNewer(mapping, existing, item, incoming))
+	return plan.Apply && ImportedWorkflowStatusDiffers(existing, item) && !ImportSourceNewer(mapping, existing, item, incoming)
 }
 
 // ImportKeepsNativeWorkflow reports whether an import with a status

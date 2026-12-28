@@ -298,16 +298,19 @@ func checkImportDerivedStatus(t *testing.T, store db.Storage) error {
 func checkImportOccurrenceClearsClose(t *testing.T, store db.Storage) error {
 	// Todoist merges each field with its last imported value, and its task can
 	// change before or after the local close.
-	checkOccurrenceClearsClose(t, store, "ticktick", "0#", -time.Minute)
-	checkOccurrenceClearsClose(t, store, "todoist", "open#", -time.Minute)
-	checkOccurrenceClearsClose(t, store, "todoist", "open#", time.Hour)
+	checkOccurrenceClearsClose(t, store, "ticktick", "0#", -2*time.Minute, -time.Minute)
+	checkOccurrenceClearsClose(t, store, "todoist", "open#", -2*time.Minute, -time.Minute)
+	checkOccurrenceClearsClose(t, store, "todoist", "open#", -2*time.Minute, time.Hour)
+	// Without an update time, the task keeps its last version when it moves on.
+	checkOccurrenceClearsClose(t, store, "todoist", "open#", -2*time.Minute, -2*time.Minute)
+	checkOccurrenceClearsClose(t, store, "todoist", "open#", time.Hour, time.Hour)
 	return nil
 }
 
-func checkOccurrenceClearsClose(t *testing.T, store db.Storage, provider, openRaw string, moved time.Duration) {
+func checkOccurrenceClearsClose(t *testing.T, store db.Storage, provider, openRaw string, imported, moved time.Duration) {
 	t.Helper()
 	ctx := t.Context()
-	project, err := store.CreateProject(ctx, "import-occurrence-"+provider+moved.String())
+	project, err := store.CreateProject(ctx, "import-occurrence-"+provider+imported.String()+moved.String())
 	require.NoError(t, err)
 	b, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: provider, SourceKey: provider + ":example", RemoteID: "example", DisplayName: "Example", Config: []byte(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
 	require.NoError(t, err)
@@ -330,7 +333,7 @@ func checkOccurrenceClearsClose(t *testing.T, store db.Storage, provider, openRa
 		})
 		require.NoError(t, err)
 	}
-	observe("2026-03-20", "Task", "before", at.Add(-2*time.Minute))
+	observe("2026-03-20", "Task", "before", at.Add(imported))
 	m, err := store.ImportMappingBySource(ctx, project.ID, b.SourceKey, "issue", id)
 	require.NoError(t, err)
 	pending := func() string {
@@ -344,16 +347,20 @@ func checkOccurrenceClearsClose(t *testing.T, store db.Storage, provider, openRa
 	_, event, _, err := store.CloseIssue(ctx, *m.IssueID, "done", "worker", "Completed task", nil)
 	require.NoError(t, err)
 	require.Equal(t, event.UID, pending())
-	observe("2026-03-21", "Renamed", "after", at.Add(moved))
+	title, label := "Renamed", "after"
+	if moved == imported {
+		title, label = "Task", "before"
+	}
+	observe("2026-03-21", title, label, at.Add(moved))
 	require.Empty(t, pending())
 	issue, err := store.IssueByID(ctx, *m.IssueID)
 	require.NoError(t, err)
 	require.Equal(t, "open", issue.Status)
 	require.Equal(t, "Newer local work", issue.Body)
 	if provider == "todoist" {
-		require.Equal(t, "Renamed", issue.Title)
+		require.Equal(t, title, issue.Title)
 		labels, err := store.LabelsForIssue(ctx, issue.ID)
 		require.NoError(t, err)
-		require.Equal(t, []string{"after"}, labels, "a source edit in the same update must arrive")
+		require.Equal(t, []string{label}, labels, "a source edit in the same update must arrive")
 	}
 }
