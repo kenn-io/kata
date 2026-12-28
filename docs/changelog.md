@@ -17,7 +17,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
   local path. See [Projects](reference/cli.md#projects) for when it refuses and
   for folders without Git. Short issue IDs, as in `kata show abc4`, now work in
   every Git repository whose alias is attached; without a `.kata.toml` they used
-  to be refused or, in a terminal, to ask for `kata init`.
+  to be refused, and a write in a terminal asked to run `kata init`.
 - Start the hooks for Gemini CLI, Cursor, and Qwen Code on Windows when the path
   of `kata.exe` has a space or an apostrophe, as in `C:\Users\Ann Smith`. Run
   `kata agent-hook install` for the agent again to repair existing hooks.

@@ -8,8 +8,8 @@ import (
 	"go.kenn.io/kata/internal/shortid"
 )
 
-// ErrNoWorkspaceProject reports a bare ref in a folder with no .kata.toml and
-// no alias that the daemon knows.
+// ErrNoWorkspaceProject reports a bare ref in a folder with no active project:
+// .kata.toml names none, and neither does the workspace alias.
 var ErrNoWorkspaceProject = errors.New("no project bound to this workspace; use a qualified ref (e.g. kata#abc4)")
 
 // ResolvedRef is what a CLI command passes to the API: the project

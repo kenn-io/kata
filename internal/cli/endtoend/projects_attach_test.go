@@ -62,11 +62,10 @@ func TestBareRefsUseTheAttachedAlias(t *testing.T) {
 	_, err = realdaemon.RunCLICapture(t, env, dir, "comment", issue.ShortID, "-m", "too early")
 	assert.Equal(t, before.Message, clitest.RequireCLIError(t, err, cli.ExitValidation).Message)
 
-	// A remote Kata can't turn into an alias must not hide the advice either.
-	odd := t.TempDir()
-	clitest.RunGit(t, odd, "init", "--quiet")
-	clitest.RunGit(t, odd, "remote", "add", "origin", "/srv/git/example.git")
-	_, err = realdaemon.RunCLICapture(t, env, odd, "show", issue.ShortID)
+	// A folder whose .kata.toml can't be read has no alias to ask about.
+	broken := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(broken, config.ProjectConfigFilename), []byte("not toml"), 0o600))
+	_, err = realdaemon.RunCLICapture(t, env, broken, "show", issue.ShortID)
 	assert.Equal(t, before.Message, clitest.RequireCLIError(t, err, cli.ExitValidation).Message)
 
 	realdaemon.RunCLI(t, env, dir, "projects", "attach", "alpha")

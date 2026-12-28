@@ -124,29 +124,34 @@ func lookupIssueRef(
 func ResolveCommandRefProject(
 	a DaemonAPI, start string, parsed ResolvedRef, workspaceBound, includeArchived bool,
 ) (int64, string, error) {
+	if parsed.ProjectName == "" {
+		return ResolveUnnamedRefProject(a, start, nil)
+	}
 	name := parsed.ProjectName
 	if workspaceBound {
 		name = ""
 	}
-	unnamed := parsed.ProjectName == ""
-	// The archived lookup goes by name, so it can't serve an unnamed ref.
-	pid, projectName, err := ResolveProjectIDAndNameForRef(a, start, name, includeArchived && !unnamed)
-	if unnamed {
-		err = UnnamedRefError(err)
-	}
-	return pid, projectName, err
+	return ResolveProjectIDAndNameForRef(a, start, name, includeArchived)
 }
 
-// UnnamedRefError replaces every refusal to find a project for a workspace that
-// names none with ErrNoWorkspaceProject: the ref still works when qualified,
-// whatever is wrong with the alias. Older daemons refuse the alias lookup of an
-// issue-scoped token. Connection, sign-in, and server failures stay as they are.
-func UnnamedRefError(err error) error {
-	ce, ok := errors.AsType[*Error](err)
-	if ok && (ce.Kind == KindNotFound || ce.Kind == KindValidation || ce.Code == "scoped_operation_forbidden") {
-		return RefError(ErrNoWorkspaceProject)
+// ResolveUnnamedRefProject resolves the project of a bare ref by alias alone,
+// for a workspace whose .kata.toml names no project. It returns
+// ErrNoWorkspaceProject when there is no usable alias or the daemon finds no
+// project for it. Connection and access failures stay as they are.
+func ResolveUnnamedRefProject(a DaemonAPI, start string, headers map[string]string) (int64, string, error) {
+	body, _, err := BuildResolveRequest(a.Ctx, start)
+	if err != nil || body["alias"] == nil {
+		return 0, "", RefError(ErrNoWorkspaceProject)
 	}
-	return err
+	pid, name, err := PostProjectResolve(a, body, headers)
+	if ce, ok := errors.AsType[*Error](err); ok {
+		switch ce.Code {
+		case "project_not_initialized", "project_not_found", "validation",
+			"scoped_operation_forbidden": // an older daemon's answer to an issue-scoped token
+			return 0, "", RefError(ErrNoWorkspaceProject)
+		}
+	}
+	return pid, name, err
 }
 
 // resolveNumericRefProject supports numeric project IDs for bare UIDs in show, brief and comment.

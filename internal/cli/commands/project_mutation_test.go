@@ -312,7 +312,9 @@ func TestUIBareRefUsesTheAliasWithoutABinding(t *testing.T) {
 			require.NoError(t, err)
 			assert.Contains(t, path, issue.UID)
 
+			// Without a repository there is nothing to ask the daemon.
 			cli.Flags.Workspace = t.TempDir()
+			prepared.BaseURL = "http://127.0.0.1:1"
 			_, err = resolveUIIssuePath(cmd, prepared, issue.ShortID)
 			assert.Contains(t, clitest.RequireCLIError(t, err, cli.ExitValidation).Message, "no project bound to this workspace")
 		})

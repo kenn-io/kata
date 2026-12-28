@@ -113,9 +113,6 @@ func resolveUIIssuePath(cmd *cobra.Command, prepared client.PreparedWebUI, rawRe
 	}
 	a := cli.DaemonAPI{Ctx: cmd.Context(), Client: httpClient, BaseURL: resolutionBaseURL}
 	projectID, err := resolveUIProject(a, start, parsed.ProjectName, workspaceBound, prepared.ConfiguredRemote, gatewayHeaders)
-	if parsed.ProjectName == "" {
-		err = cli.UnnamedRefError(err)
-	}
 	if err != nil {
 		return "", err
 	}
@@ -157,25 +154,22 @@ func resolveUIIssuePath(cmd *cobra.Command, prepared client.PreparedWebUI, rawRe
 }
 
 func resolveUIProject(a cli.DaemonAPI, start, name string, workspaceBound, direct bool, headers map[string]string) (int64, error) {
+	if name == "" {
+		id, _, err := cli.ResolveUnnamedRefProject(a, start, headers)
+		return id, err
+	}
 	body := map[string]any{"name": name}
 	if workspaceBound {
 		full, _, err := cli.BuildResolveRequest(a.Ctx, start)
 		if err != nil {
 			return 0, err
 		}
-		alias := full["alias"]
-		if name == "" && alias == nil {
-			return 0, cli.RefError(cli.ErrNoWorkspaceProject)
-		}
 		if direct {
 			body = full
-		} else if alias != nil {
+		} else if alias := full["alias"]; alias != nil {
 			id, _, err := cli.PostProjectResolve(a, map[string]any{"alias": alias}, headers)
 			if !retryUIProjectByName(err) {
 				return id, err
-			}
-			if name == "" {
-				return 0, cli.RefError(cli.ErrNoWorkspaceProject)
 			}
 		}
 	}

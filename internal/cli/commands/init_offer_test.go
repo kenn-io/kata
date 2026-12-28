@@ -480,6 +480,8 @@ func TestInitOfferDoesNotAsk(t *testing.T) {
 			assert.NoFileExists(t, filepath.Join(dir, config.ProjectConfigFilename))
 			if tc.fails {
 				assert.Equal(t, want.Message, clitest.RequireCLIError(t, err, want.ExitCode).Message)
+			} else {
+				require.NoError(t, err)
 			}
 			if tc.noProject {
 				_, err := env.DB.ProjectByName(t.Context(), "spoke-project")
