@@ -259,7 +259,7 @@ none.
 | `KATA_AUTH_TOKEN` | Bearer token for daemon API auth. |
 | `KATA_AUTH_TOKEN_FILE` | Overrides `[auth].token_file`. A nonempty `KATA_AUTH_TOKEN` continues to win. A selected file failure stops startup and client construction. |
 | `KATA_LISTEN` | Daemon API bind address. Overrides `listen` in the daemon config; `--listen` wins over both. |
-| `KATA_WEB_LISTEN` | Overrides `[web].listen`, the separate browser listener used with a Unix-socket API, or a loopback one beside a non-loopback `listen`. |
+| `KATA_WEB_LISTEN` | Overrides `[web].listen`, the separate browser listener used with a Unix-socket API. |
 | `KATA_WEB_PUBLIC_ORIGIN` | Overrides `[web].public_origin`, the exact root browser origin. Non-loopback plain HTTP requires private-network trust. |
 | `KATA_MCP_ENABLED` | Overrides `[mcp].enabled`. Takes a boolean; an invalid value stops startup. |
 | `KATA_AGENT_LINE_WIDTH` | Overrides `[agent_output].line_width` for `kata show --agent`, `kata next --full --agent`, and `kata brief --agent`. See [Agent output layout](#agent-output-layout). |
@@ -921,16 +921,17 @@ target's authenticated capabilities.
 cannot also serve HTTP. If you omit it, Kata binds `127.0.0.1:0`, lets the
 operating system assign an available port, and publishes the resolved URL
 through `kata daemon status`. Setting `[web].listen` with port `0` behaves the
-same way; set a nonzero port when you need a fixed browser origin. The
-top-level `listen` remains the daemon API listener and is shared with the
-browser when it is TCP, including on Windows and in hosted mode. With a loopback
-TCP `listen`, Kata ignores `[web].listen`.
+same way; with a Unix-socket API, set a nonzero port when you need a fixed
+browser origin. The top-level `listen` remains the daemon API listener and is
+shared with the browser when it is TCP, including on Windows and in hosted mode.
+With a TCP `listen`, Kata doesn't open `[web].listen`, but startup still rejects
+a value that isn't allowed.
 
 When the TCP `listen` address is non-loopback, Kata also opens a browser address
 on `127.0.0.1` with an available port and reports it through `kata daemon status`.
-`kata daemon restart` keeps the port; stopping and starting the daemon can change
-it. To fix the port, set `[web].listen` to a loopback address with a nonzero port,
-such as `127.0.0.1:27777`. Kata ignores a non-loopback `[web].listen` here.
+`kata daemon restart` keeps the port unless another program has taken it, and
+then picks another. Stopping and starting the daemon can also change it. A changed
+port [resets browser preferences and breaks bookmarks](../guide/web-ui.md#browser-authority-and-deployment).
 Kata does not open this address with `[auth].require_token_identity`,
 trusted-proxy authentication, `[web].public_origin`, or `--insecure-readonly`.
 See [Browser authority and deployment](../guide/web-ui.md#browser-authority-and-deployment)

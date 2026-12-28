@@ -512,9 +512,13 @@ opens a loopback browser address on that computer. `kata ui` and
 computers use the network address and its configured sign-in. Issue links in CLI,
 API, and MCP results keep the network address so they work on every computer. If
 Kata has a token, those links ask for it even on this one. Setting `require_token_identity`, proxy
-sign-in, or `[web].public_origin` turns the extra address off. To keep its port
-the same, set [`[web].listen`](../reference/configuration.md#daemon-config) to a
-loopback address with a fixed port.
+sign-in, or `[web].public_origin` turns the extra address off.
+
+Kata picks the port for the loopback address. `kata daemon restart` keeps it
+unless another program has taken it, and then picks another. Stopping and
+starting the daemon can also change it. When the port changes, bookmarks to the
+old address stop working and your browser preferences reset. Run `kata ui` to
+open the current address.
 
 Local sign-in works only at the loopback address; the network address refuses
 that session. It also can't manage tokens. To do that when Kata has a shared

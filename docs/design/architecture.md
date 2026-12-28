@@ -180,13 +180,13 @@ changes must preserve these boundaries:
   ordinary UI authority, never token administration, and is disabled for
   proxied and identity-authenticated deployments.
 - **A network listener keeps a separate local browser address.** When `listen`
-  is non-loopback, the daemon also binds a loopback `web.listen` address, or
-  `127.0.0.1` on an available port when none is set, and advertises that
-  origin to local programs, so the person at that computer doesn't need the token
-  there. The network address never mints a local-web
-  session, even for a loopback peer, and refuses one created at the loopback
-  address. Anyone logged in to the computer can use the
-  loopback address without the token. Token identity, proxy authentication, or
+  is non-loopback, the daemon also binds `127.0.0.1` on an available port and
+  advertises that origin to local programs, so the person at that computer
+  doesn't need the token there. It doesn't bind `web.listen` with any TCP
+  `listen`, so a `web.listen` port already in use can't stop the daemon from
+  starting. The network address never mints a local-web session, even for a
+  loopback peer, and refuses one created at the loopback address. Anyone logged
+  in to the computer can use the loopback address without the token. Token identity, proxy authentication, or
   any `web.public_origin` turns the address off, and `--insecure-readonly` doesn't
   need it. Managing tokens still takes a token sign-in at the network address.
   Both addresses share one session manager, so each response reports the origin

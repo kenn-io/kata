@@ -88,7 +88,7 @@ without a container or with host networking, can use Kata there as the daemon
 owner. Visitors to the network address still need its configured sign-in. Setting
 `KATA_WEB_PUBLIC_ORIGIN` turns the loopback address off; see
 [Configuration](../reference/configuration.md#daemon-config) for the other
-settings that do and for how to fix its port.
+settings that do.
 
 If you open a hosted deep link without browser authority, Kata shows token login
 and returns you to that path after exchange. The browser retains only its paired
