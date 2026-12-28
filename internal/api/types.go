@@ -1648,11 +1648,12 @@ type SearchComment struct {
 }
 
 // SearchResponse mirrors spec §4.10. Mode is the effective mode actually run
-// (always present). Degraded is true either when an auto request fell back to
-// lexical because the vector leg could not run, or when an auto-resolved
-// hybrid search exhausted the label-filtered vector candidate ceiling and may
-// be incomplete. Explicit hybrid/semantic requests return 503 for either
-// condition instead. DegradedReason carries the underlying cause. Both
+// (always present). Degraded signals a lexical fallback or a candidate limit
+// that may have hidden semantic matches. Even explicit hybrid and semantic
+// searches can return degraded results when many matching comments on one
+// issue exhaust the limit without filters. If filters leave too few semantic
+// hits to fill the page at that limit, explicit searches return 503.
+// DegradedReason carries the underlying cause. Both
 // degraded fields are omitted on the baseline path so an unconfigured daemon's
 // response is byte-identical to its pre-semantic shape apart from the
 // always-present mode echo.

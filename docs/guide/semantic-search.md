@@ -294,11 +294,15 @@ closing or reopening an issue takes effect without waiting for embeddings to
 refresh. Comments match by word by default. You can also
 [include comments in searches by meaning](#find-decisions-in-comments).
 
-Status- and label-filtered vector retrieval is bounded. If filtering exhausts
-that candidate ceiling before filling the requested result limit, an auto
-search returns the reachable results with `degraded` set. Explicit `--hybrid`
-and `--semantic` searches return HTTP 503 instead, because they cannot
-guarantee a complete result page. Kata also warns when a filter leaves too few candidates to check for another page.
+Kata limits how many matching passages it checks. Even without filters, many
+matching comments on one issue can use up that limit before Kata finds other
+issues. In that case, even `--hybrid` and `--semantic` return the matches found
+with `degraded` set.
+
+If status or label filters exhaust the limit before Kata fills the requested
+page of semantic matches, an auto search returns the available results with
+`degraded` set. Explicit `--hybrid` and `--semantic` searches return HTTP 503
+instead. Kata also warns when it fills the page but can't check for more matches.
 
 A persistent endpoint problem shows up in health output as a growing `backlog`
 and a stale `last_success_at`, while the reconciler backs off and retries. When
