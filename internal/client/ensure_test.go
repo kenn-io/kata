@@ -599,7 +599,7 @@ func TestWithDaemonLogNamesTheLog(t *testing.T) {
 	assert.Equal(t, "start failed; inspect "+path+"\nhint: run it again", named.Error())
 	assert.ErrorIs(t, named, failed)
 	got := WithDaemonLog(failed, dataDir, int64(len("Error: earlier\n")))
-	assert.Equal(t, "start failed: reason; inspect "+path+"\ndetails", got.Error())
+	assert.Equal(t, "start failed: reason details; inspect "+path, got.Error())
 	assert.ErrorIs(t, got, failed)
 
 	require.NoError(t, os.WriteFile(path, []byte("Error: earlier\nstarting\n"), 0o600))

@@ -768,14 +768,11 @@ type logNamedError struct {
 
 func (e logNamedError) Error() string {
 	first, rest, more := strings.Cut(e.err.Error(), "\n")
-	reason, details, _ := strings.Cut(e.reason, "\n")
+	reason := strings.Join(strings.Fields(e.reason), " ")
 	if reason != "" {
 		first += ": " + reason
 	}
 	first += "; inspect " + e.path
-	if details != "" {
-		first += "\n" + details
-	}
 	if more {
 		first += "\n" + rest
 	}
