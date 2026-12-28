@@ -217,7 +217,15 @@ func agentSetupItemsWithWarnings(name, workspace string, mcp bool, warn func(str
 	}
 	items := []agentsetup.Item{item}
 	if mcp {
-		mcpItem := agentsetup.MCP(name, "kata", agentmcp.Server{Command: opts.Executable, Args: []string{"mcp", "serve"}})
+		server := agentmcp.Server{Command: opts.Executable, Args: []string{"mcp", "serve"}}
+		if home := os.Getenv("KATA_HOME"); home != "" {
+			abs, err := filepath.Abs(home)
+			if err != nil {
+				return nil, fmt.Errorf("resolve KATA_HOME: %w", err)
+			}
+			server.Env = map[string]string{"KATA_HOME": abs}
+		}
+		mcpItem := agentsetup.MCP(name, "kata", server)
 		install := mcpItem.Install
 		mcpItem.Install = func(ctx context.Context) (err error) {
 			path, err := agentmcp.ConfigPath(agentmcp.Agent(name))

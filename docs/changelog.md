@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-26
+last_edited: 2026-12-28
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -12,6 +12,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Start the hooks for Gemini CLI, Cursor, and Qwen Code on Windows when the path
   of `kata.exe` has a space or an apostrophe, as in `C:\Users\Ann Smith`. Run
   `kata agent-hook install` for the agent again to repair existing hooks.
+- Use Codex's Kata tools after moving your data folder. Run `kata agent setup codex --mcp` with `KATA_HOME` set to the new folder.
 - See recently updated tasks sooner when you open **Inbox** or **All open**
   in list layout with the default sort and no filters. The web app shows the newest tasks while the rest load.
 - Move an issue with many descendants, merge or purge a large project, or import

@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-26
+last_edited: 2026-12-28
 ---
 
 # CLI reference
@@ -363,7 +363,8 @@ readiness report. If another manager owns a conflicting `kata` entry, setup
 reports `foreign` and leaves the entry in place. Explicitly naming another
 agent with `--mcp` is an error. Automatic selection still checks other hook
 agents, but requires Claude Code or Codex for MCP. Setup records the resolved Kata executable path, which must remain
-available. The user-level server uses the session's Kata workspace and fails to
+available. If you set `KATA_HOME`, setup saves its absolute path in the MCP server's environment. Rerun setup if you move the folder.
+The user-level server uses the session's Kata workspace and fails to
 start outside a workspace. For another scope, configure a separate custom MCP
 client manually with `--all`, `--project`, or `--workspace`. MCP checks inherit
 the current directory. When using `--mcp` with `--workspace`, run setup from

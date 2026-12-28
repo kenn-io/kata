@@ -85,6 +85,7 @@ func TestAgentSetupInstallsClaudeHooks(t *testing.T) {
 
 func TestAgentSetupMCPClaude(t *testing.T) {
 	home := isolateAgentHookHomes(t)
+	t.Setenv("KATA_HOME", "")
 	fixtureDir := t.TempDir()
 	realdaemon.InstallProgram(t, filepath.Join(fixtureDir, "claude"))
 	t.Setenv("PATH", t.TempDir())
@@ -115,6 +116,7 @@ func TestAgentSetupMCPClaude(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, opts.Executable, server["command"])
 	require.Equal(t, []any{"mcp", "serve"}, server["args"])
+	require.NotContains(t, server, "env")
 
 	t.Setenv("PATH", fixtureDir)
 	t.Setenv("KATA_TEST_CLAUDE_MCP", "connected")
@@ -289,6 +291,9 @@ func TestAgentSetupMCPForeign(t *testing.T) {
 
 func TestAgentSetupMCPCodex(t *testing.T) {
 	home := isolateAgentHookHomes(t)
+	t.Chdir(home)
+	t.Setenv("KATA_HOME", "moved")
+	t.Setenv("KATA_AUTH_TOKEN", "test-token")
 	installCodexAgentFixture(t, "normal")
 	t.Setenv("TEST_HOOK_TRUST", "trusted")
 	for _, args := range [][]string{{"--mcp", "codex"}, {"--check", "--mcp", "codex"}} {
@@ -302,6 +307,7 @@ func TestAgentSetupMCPCodex(t *testing.T) {
 		Servers map[string]struct {
 			Command string
 			Args    []string
+			Env     map[string]string
 		} `toml:"mcp_servers"`
 	}
 	_, err := toml.DecodeFile(filepath.Join(home, "codex", "config.toml"), &cfg)
@@ -310,6 +316,7 @@ func TestAgentSetupMCPCodex(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, opts.Executable, cfg.Servers["kata"].Command)
 	require.Equal(t, []string{"mcp", "serve"}, cfg.Servers["kata"].Args)
+	require.Equal(t, map[string]string{"KATA_HOME": filepath.Join(home, "moved")}, cfg.Servers["kata"].Env)
 	t.Setenv("KATA_TEST_CODEX_AGENT", "mcp-failure")
 	report, err := runAgentSetup(t, "--check", "--mcp", "codex")
 	require.Error(t, err)
