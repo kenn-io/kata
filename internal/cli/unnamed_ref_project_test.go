@@ -16,20 +16,21 @@ func TestUnnamedRefProjectReplacesOnlyMissingProjectAnswers(t *testing.T) {
 		out, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...).CombinedOutput() //nolint:gosec // fixed test arguments
 		require.NoError(t, err, string(out))
 	}
+	const refusal = `{"error":{"code":"refused_code","message":"refused"}}`
 	for _, tc := range []struct {
-		code    string
+		name    string
+		body    string
 		status  int
 		replace bool
 	}{
-		{"not_found", http.StatusNotFound, true},
-		{"validation", http.StatusBadRequest, false},
-		{"daemon_auth_required", http.StatusBadGateway, false},
+		{"no project", refusal, http.StatusNotFound, true},
+		{"another refusal", refusal, http.StatusBadRequest, false},
+		{"a proxy's 404", "page not found", http.StatusNotFound, false},
 	} {
-		t.Run(tc.code, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(tc.status)
-				_, _ = w.Write([]byte(`{"error":{"code":"` + tc.code + `","message":"refused"}}`))
+				_, _ = w.Write([]byte(tc.body))
 			}))
 			t.Cleanup(server.Close)
 
@@ -41,7 +42,7 @@ func TestUnnamedRefProjectReplacesOnlyMissingProjectAnswers(t *testing.T) {
 			}
 			var refused *Error
 			require.ErrorAs(t, err, &refused)
-			assert.Equal(t, tc.code, refused.Code)
+			assert.Equal(t, tc.status, refused.HTTPStatus)
 		})
 	}
 }

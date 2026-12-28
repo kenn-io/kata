@@ -139,14 +139,14 @@ func ResolveCommandRefProject(
 // for a workspace whose .kata.toml names no project. It returns
 // ErrNoWorkspaceProject when there is no usable alias or the daemon answers 404:
 // no active project holds it, or none the caller may see. Every other failure
-// stays as it is.
+// stays as it is, a 404 without Kata's error code included.
 func ResolveUnnamedRefProject(a DaemonAPI, start string, headers map[string]string) (int64, string, error) {
 	body, _, err := BuildResolveRequest(a.Ctx, start)
 	if err != nil || body["alias"] == nil {
 		return 0, "", RefError(ErrNoWorkspaceProject)
 	}
 	pid, name, err := PostProjectResolve(a, body, headers)
-	if ce, ok := errors.AsType[*Error](err); ok && ce.HTTPStatus == http.StatusNotFound {
+	if ce, ok := errors.AsType[*Error](err); ok && ce.HTTPStatus == http.StatusNotFound && ce.Code != "" {
 		return 0, "", RefError(ErrNoWorkspaceProject)
 	}
 	return pid, name, err
