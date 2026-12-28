@@ -439,19 +439,23 @@ func TestInitOfferDoesNotAsk(t *testing.T) {
 		// noProject marks cases that must leave no project behind.
 		noProject bool
 	}{
-		"json":              {setup: unlinked("create", "fix login", "--json"), terminal: true, fails: true},
-		"agent":             {setup: unlinked("create", "fix login", "--agent"), terminal: true, fails: true},
-		"quiet":             {setup: unlinked("create", "fix login", "--quiet"), terminal: true, fails: true},
-		"piped stdin":       {setup: unlinked("create", "fix login"), fails: true},
-		"close --dry":       {setup: unlinked("close", "abc4", "--wontfix", "-m", closeReason, "--dry"), terminal: true, fails: true, noProject: true},
-		"move --dry":        {setup: unlinked("move", "abc4", "other-project", "--dry"), terminal: true, fails: true, noProject: true},
-		"invalid priority":  {setup: unlinked("create", "fix login", "--priority", "42"), terminal: true, fails: true},
-		"other project":     {setup: unlinked("comment", "other-project#abc4", "-m", "hi"), terminal: true, fails: true},
-		"--project":         {setup: unlinked("create", "fix login", "--project", "missing-project"), terminal: true, fails: true},
-		"no git":            {setup: unlinked("create", "fix login"), terminal: true, noGit: true, fails: true},
-		"archived":          {setup: archivedCheckout("comment", "abc4", "-m", "done here"), terminal: true, fails: true},
-		"archived create":   {setup: archivedCheckout("create", "fix login"), terminal: true, fails: true},
-		"show":              {setup: withIssue(func(s string) []string { return []string{"show", s} }), terminal: true, fails: true},
+		"json":             {setup: unlinked("create", "fix login", "--json"), terminal: true, fails: true},
+		"agent":            {setup: unlinked("create", "fix login", "--agent"), terminal: true, fails: true},
+		"quiet":            {setup: unlinked("create", "fix login", "--quiet"), terminal: true, fails: true},
+		"piped stdin":      {setup: unlinked("create", "fix login"), fails: true},
+		"close --dry":      {setup: unlinked("close", "abc4", "--wontfix", "-m", closeReason, "--dry"), terminal: true, fails: true, noProject: true},
+		"move --dry":       {setup: unlinked("move", "abc4", "other-project", "--dry"), terminal: true, fails: true, noProject: true},
+		"invalid priority": {setup: unlinked("create", "fix login", "--priority", "42"), terminal: true, fails: true},
+		"other project":    {setup: unlinked("comment", "other-project#abc4", "-m", "hi"), terminal: true, fails: true},
+		"--project":        {setup: unlinked("create", "fix login", "--project", "missing-project"), terminal: true, fails: true},
+		"no git":           {setup: unlinked("create", "fix login"), terminal: true, noGit: true, fails: true},
+		"archived":         {setup: archivedCheckout("comment", "abc4", "-m", "done here"), terminal: true, fails: true},
+		"archived create":  {setup: archivedCheckout("create", "fix login"), terminal: true, fails: true},
+		"show":             {setup: withIssue(func(s string) []string { return []string{"show", s} }), terminal: true, fails: true},
+		"attached alias": {setup: func(t *testing.T, env *testenv.Env, dir string) []string {
+			_, issue := registeredCheckout(t, env, dir)
+			return []string{"comment", issue.ShortID, "-m", "done here"}
+		}, terminal: true},
 		"cron request list": {setup: unlinked("cron", "request", "list"), terminal: true, fails: true, noProject: true},
 	}
 	for name, tc := range cases {

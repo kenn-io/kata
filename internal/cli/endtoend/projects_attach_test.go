@@ -45,8 +45,7 @@ func TestProjectsAttachAttachesWorkspaceAliasWithoutWritingFiles(t *testing.T) {
 	assert.Equal(t, []string{".git"}, dirEntries(t, dir))
 }
 
-// An attached alias is enough for a bare issue ref: no command may need the
-// .kata.toml that attach leaves out.
+// An attached alias is enough for a bare issue ref, in a read and in a write.
 func TestBareRefsUseTheAttachedAlias(t *testing.T) {
 	env := testenv.New(t)
 	project, err := env.DB.CreateProject(t.Context(), "alpha")
@@ -61,6 +60,13 @@ func TestBareRefsUseTheAttachedAlias(t *testing.T) {
 	before := clitest.RequireCLIError(t, err, cli.ExitValidation)
 	assert.Equal(t, "no project bound to this workspace; use a qualified ref (e.g. kata#abc4)", before.Message)
 	_, err = realdaemon.RunCLICapture(t, env, dir, "comment", issue.ShortID, "-m", "too early")
+	assert.Equal(t, before.Message, clitest.RequireCLIError(t, err, cli.ExitValidation).Message)
+
+	// A remote Kata can't turn into an alias must not hide the advice either.
+	odd := t.TempDir()
+	clitest.RunGit(t, odd, "init", "--quiet")
+	clitest.RunGit(t, odd, "remote", "add", "origin", "/srv/git/example.git")
+	_, err = realdaemon.RunCLICapture(t, env, odd, "show", issue.ShortID)
 	assert.Equal(t, before.Message, clitest.RequireCLIError(t, err, cli.ExitValidation).Message)
 
 	realdaemon.RunCLI(t, env, dir, "projects", "attach", "alpha")

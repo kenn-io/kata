@@ -163,15 +163,20 @@ func resolveUIProject(a cli.DaemonAPI, start, name string, workspaceBound, direc
 		if err != nil {
 			return 0, err
 		}
+		alias := full["alias"]
+		if name == "" && alias == nil {
+			return 0, cli.RefError(cli.ErrNoWorkspaceProject)
+		}
 		if direct {
 			body = full
-		} else if alias := full["alias"]; alias != nil {
+		} else if alias != nil {
 			id, _, err := cli.PostProjectResolve(a, map[string]any{"alias": alias}, headers)
-			if name == "" || !retryUIProjectByName(err) {
+			if !retryUIProjectByName(err) {
 				return id, err
 			}
-		} else if name == "" {
-			return 0, cli.RefError(cli.ErrNoWorkspaceProject)
+			if name == "" {
+				return 0, cli.RefError(cli.ErrNoWorkspaceProject)
+			}
 		}
 	}
 	id, _, err := cli.PostProjectResolve(a, body, headers)

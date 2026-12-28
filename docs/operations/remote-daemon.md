@@ -121,9 +121,10 @@ Starting with API `0.17.0`, simple `create`, `edit`, `comment`, and `label add`
 commands resolve the project inside the mutation itself, so each needs only one
 HTTP request. Relationship flags retain their separate project resolution and
 any necessary target checks, path-only workspaces and bare issue refs in a
-workspace without `.kata.toml` still call the explicit resolve endpoint, and `--comment` sends its own comment request after the
-mutation. Upgrade the remote daemon alongside the CLI. Older daemons reject
-named project selectors instead of silently performing a different operation.
+workspace without `.kata.toml` still call the explicit resolve endpoint, and
+`--comment` sends its own comment request after the mutation. Upgrade the remote
+daemon alongside the CLI. Older daemons reject named project selectors instead
+of silently performing a different operation.
 
 When a mutation resolves a renamed workspace through its alias, the CLI repairs
 `.kata.toml` from the successful response. If that local repair fails, the CLI

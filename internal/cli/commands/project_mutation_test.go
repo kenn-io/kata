@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -297,10 +296,10 @@ func TestIssueRefsAfterWorkspaceRename(t *testing.T) {
 }
 
 func TestUIBareRefUsesTheAliasWithoutABinding(t *testing.T) {
-	for _, remote := range []bool{true, false} {
-		t.Run(strconv.FormatBool(remote), func(t *testing.T) {
+	for _, route := range []string{"remote", "gateway"} {
+		t.Run(route, func(t *testing.T) {
 			env, dir := offerEnv(t)
-			prepared := client.PreparedWebUI{BaseURL: env.URL, Client: env.HTTP, ConfiguredRemote: remote}
+			prepared := client.PreparedWebUI{BaseURL: env.URL, Client: env.HTTP, ConfiguredRemote: route == "remote"}
 			cli.Flags.Workspace = dir
 			cmd := &cobra.Command{Use: "ui"}
 			cmd.SetContext(t.Context())

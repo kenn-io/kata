@@ -23,13 +23,7 @@ const InitOfferPrompt = "No Kata project here. Run kata init now? [y/N] "
 // initFixes reports whether running kata init in this folder clears err.
 func initFixes(err error) bool {
 	ce, ok := errors.AsType[*Error](err)
-	return ok && folderUnlinked(ce) && strings.Contains(ce.Hint, "kata init")
-}
-
-// folderUnlinked reports whether ce says that the folder has no project, as
-// opposed to an archived one.
-func folderUnlinked(ce *Error) bool {
-	return ce.Code == "project_not_initialized" &&
+	return ok && ce.Code == "project_not_initialized" && strings.Contains(ce.Hint, "kata init") &&
 		!restoreHint(ce) && !strings.HasSuffix(ce.Message, " points at an archived project")
 }
 

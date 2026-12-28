@@ -26,8 +26,8 @@ import (
 // A qualified ref ("kata#abc4") overrides the workspace's project binding so
 // `kata show kata#abc4` works from any workspace. A bare short_id / ULID
 // inherits the workspace's bound project. When neither source supplies a
-// project name, the daemon is asked to resolve from the workspace's
-// .kata.toml binding via start_path.
+// project name, the daemon is asked for the workspace's alias, or for
+// start_path outside a Git repository.
 //
 // Destructive verbs that operate on soft-deleted issues get that tolerance
 // from their subsequent HydrateRefWithQualified call with includeDeleted=true;
@@ -129,6 +129,7 @@ func ResolveCommandRefProject(
 		name = ""
 	}
 	unnamed := parsed.ProjectName == ""
+	// The archived lookup goes by name, so it can't serve an unnamed ref.
 	pid, projectName, err := ResolveProjectIDAndNameForRef(a, start, name, includeArchived && !unnamed)
 	if unnamed {
 		err = UnnamedRefError(err)
@@ -136,13 +137,13 @@ func ResolveCommandRefProject(
 	return pid, projectName, err
 }
 
-// UnnamedRefError turns the daemon's answer that a workspace without a project
-// name has no project into ErrNoWorkspaceProject, whose advice to qualify the
-// ref also helps callers who can't run kata init. Older daemons refuse the
-// alias lookup of an issue-scoped token instead.
+// UnnamedRefError replaces every refusal to find a project for a workspace that
+// names none with ErrNoWorkspaceProject: the ref still works when qualified,
+// whatever is wrong with the alias. Older daemons refuse the alias lookup of an
+// issue-scoped token. Connection, sign-in, and server failures stay as they are.
 func UnnamedRefError(err error) error {
 	ce, ok := errors.AsType[*Error](err)
-	if ok && (folderUnlinked(ce) || ce.Code == "scoped_operation_forbidden") {
+	if ok && (ce.Kind == KindNotFound || ce.Kind == KindValidation || ce.Code == "scoped_operation_forbidden") {
 		return RefError(ErrNoWorkspaceProject)
 	}
 	return err
@@ -261,7 +262,7 @@ func HydrateRefWithQualified(ctx context.Context, baseURL string, pid int64, ref
 
 // WorkspaceProjectName reads .kata.toml at startPath and returns its project
 // name. Returns "" when no readable .kata.toml is found or when it has no
-// name binding; bare refs then resolve through the workspace alias.
+// name binding.
 func WorkspaceProjectName(startPath string) string {
 	cfg, _, err := config.FindProjectConfig(startPath)
 	if err != nil || cfg == nil {

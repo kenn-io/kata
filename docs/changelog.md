@@ -15,11 +15,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
   daemon must be upgraded first. A change records `project.alias_attached`;
   direct federation spokes no longer receive alias events, which can hold a
   local path. See [Projects](reference/cli.md#projects) for when it refuses and
-  for folders without Git.
-- Use short issue IDs in a Git repository that is attached to a project but has
-  no `.kata.toml`. `kata show abc4`, `kata close`, `kata comment` and other
-  commands that take an issue now find the project as `kata list` does. They
-  used to refuse the ID or, in a terminal, ask to run `kata init`.
+  for folders without Git. Short issue IDs, as in `kata show abc4`, now work in
+  every Git repository whose alias is attached; without a `.kata.toml` they used
+  to be refused or, in a terminal, to ask for `kata init`.
 - Start the hooks for Gemini CLI, Cursor, and Qwen Code on Windows when the path
   of `kata.exe` has a space or an apostrophe, as in `C:\Users\Ann Smith`. Run
   `kata agent-hook install` for the agent again to repair existing hooks.
