@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/teammate/selection"
+	"go.kenn.io/kata/internal/textsafe"
 	"go.kenn.io/kata/internal/transcript"
 	"go.kenn.io/kit/cliargs"
 )
@@ -279,11 +280,11 @@ func EmitHumanError(w io.Writer, err error, runEReached bool) {
 		if cli.Code == "duplicate_candidates" {
 			message = appendCreateConflictRefs(message, cli)
 		}
-		_, _ = fmt.Fprintln(w, "kata:", message) //nolint:gosec // G705: CLI stderr error text, not HTML.
+		_, _ = fmt.Fprintln(w, "kata:", textsafe.Prose(message)) //nolint:gosec // G705: CLI stderr error text, not HTML.
 	}
 	// The parent-close message already lists the children with their titles.
 	if cli.Code != "parent_has_open_children" && cli.Hint != "" {
-		_, _ = fmt.Fprintln(w, "hint:", cli.Hint)
+		_, _ = fmt.Fprintln(w, "hint:", textsafe.Prose(cli.Hint))
 	}
 }
 

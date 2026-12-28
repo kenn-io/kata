@@ -87,7 +87,7 @@ func registerImportsHandlers(humaAPI huma.API, cfg httpd.Config) {
 		case errors.Is(err, db.ErrParentCycle):
 			// Same code as POST /links for a cycle; the batch wrote nothing.
 			return nil, api.NewError(400, "validation",
-				"an imported parent link would create a parent cycle",
+				"an imported parent link would create a "+err.Error(),
 				"a parent link in this import points at one of its issue's descendants", nil)
 		case errors.Is(err, db.ErrParentAlreadySet):
 			// Same code as POST /links without replace; imports cannot replace.

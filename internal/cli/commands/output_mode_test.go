@@ -278,6 +278,12 @@ func TestAgentValue_Quoting(t *testing.T) {
 	assert.Equal(t, strconv.Quote("bad\nline"), cli.AgentValue("bad\nline"))
 }
 
+func TestAgentText_KeepsVisibleJoiners(t *testing.T) {
+	assert.Equal(t, "\"می\u200cشود 👨\u200d💻\"", cli.AgentText("می\u200cشود 👨\u200d💻"))
+	assert.Equal(t, `"spelled out: \\u200d"`, cli.AgentText(`spelled out: \u200d`))
+	assert.Equal(t, "میشود", cli.AgentValue("می\u200cشود"), "names never keep a joiner")
+}
+
 func TestAgentFencedText_ExtendsFenceForBackticks(t *testing.T) {
 	got := cli.AgentFencedText("``` inside", 0)
 	assert.Contains(t, got, "````text\n")

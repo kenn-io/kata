@@ -166,6 +166,13 @@ func ImportedWorkflowStatusDiffers(existing Issue, item ImportItem) bool {
 		!equalImportOptionalTime(item.ClosedAt, existing.ClosedAt)
 }
 
+// ImportFinishedIssue reports whether an import closed an open issue as done,
+// which advances a recurrence as closing it in Kata does. Imports also update
+// deleted issues, but Kata cannot close those, so they advance nothing.
+func ImportFinishedIssue(before, after Issue) bool {
+	return after.DeletedAt == nil && before.Status == "open" && after.Status == "closed" && after.ClosedReason != nil && *after.ClosedReason == "done"
+}
+
 // ImportOwnsSameSourceVersionTitle reports whether an importer may correct a
 // presentation-only title without advancing the source timestamp.
 func ImportOwnsSameSourceVersionTitle(mapping ImportMapping, existing Issue, item ImportItem) bool {
@@ -612,6 +619,17 @@ func ImportRelatedLinkHeir(issueID, linkID string, peer func(string) (ImportItem
 		return "", "", false
 	}
 	return target, ImportLinkExternalID(target, link), true
+}
+
+// ImportParentCycleError names the source issues whose parent link closes a cycle.
+func ImportParentCycleError(item ImportItem, link ImportLink) error {
+	return fmt.Errorf("%w: issue %q under parent %q", ErrParentCycle, item.ExternalID, link.TargetExternalID)
+}
+
+// ImportParentCycleSkipReason is the ImportItemResult.Reason for a parent link
+// that PreserveLocalParentConflicts left out because it closes a cycle.
+func ImportParentCycleSkipReason(parentShortID string) string {
+	return fmt.Sprintf("skipped parent %s because it would create a parent cycle", parentShortID)
 }
 
 // ImportLinkReconcileFilter selects link types eligible for this import pass.
