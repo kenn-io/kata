@@ -41,7 +41,7 @@ var Scenarios = []dbtest.Scenario{
 	dbtest.CheckWithBackend("cron passover", checkCronPassover, "DispatchRecurringCron", "CreateProject", "CreateIssue", "PutCronJob", "IssueByID", "ListIssues", "ChildrenOfIssue"),
 	dbtest.CheckWithBackend("cron discard resume", checkCronDiscardResume, "ResumeCronJob", "SetCronProjectPause", "PutCronJob", "CronJob", "ProjectByID", "CreateProject"),
 	dbtest.CheckWithBackend("cron discard relay", checkCronDiscardRelay, "ResumeCronJob", "PutCronJob", "PutCronWorkflow", "CreateProject", "CreateProjectWithUID", "EnableProjectFederation", "PinRootAuthority", "UpsertFederationBinding", "CreateAPIToken", "CreateRelayEnrollment", "SetRelayBindingConfig", "PendingRelayDeliveries", "AcceptRelayDeliveries", "AckRelayDeliveries", "CronJob", "ProjectByID"),
-	dbtest.CheckWithBackend("cron passover merge", checkCronPassoverMerge, "DispatchRecurringCron", "CreateProject", "CreateIssue", "PutCronJob", "IssueByID", "ProjectByID", "CloseIssue", "ReopenIssue", "ResumeCronJob", "MergeProjects", "ChildrenOfIssue", "CronJob"),
+	dbtest.CheckWithBackend("cron passover merge", checkCronPassoverMerge, "DispatchRecurringCron", "CreateProject", "CreateIssue", "PutCronJob", "IssueByID", "ProjectByID", "CloseIssue", "ReopenIssue", "ResumeCronJob", "MergeProjects", "ChildrenOfIssue", "CronJob", "SetCronProjectPause"),
 	dbtest.Check("cron control ingress", checkCronControlIngress, "CreateProject", "UpsertFederationBinding", "IngestFederationEvents", "ProjectByID", "PinRootAuthority", "SetRelayBindingConfig", "CreateAPIToken", "CreateRelayEnrollment", "AcceptRelayDeliveries"),
 	dbtest.Check("recurring adoption snapshots", checkRecurringAdoptionSnapshots),
 	dbtest.Check("recurring tombstone adoption", checkRecurringTombstoneAdoption),

@@ -1,4 +1,4 @@
-package tui
+package schedtext
 
 import (
 	"fmt"
@@ -23,7 +23,7 @@ func TestCronScheduleLabels(t *testing.T) {
 		{"@midnight", "Daily 00:00"}, {"@weekly", "Sundays 00:00"},
 	} {
 		t.Run(tc.expr, func(t *testing.T) {
-			require.Equal(t, tc.want, cronSchedule(generated.TriggerResponse{Kind: "cron", Cron: new(tc.expr)}))
+			require.Equal(t, tc.want, Cron(generated.TriggerResponse{Kind: "cron", Cron: new(tc.expr)}))
 		})
 	}
 	for _, expr := range []string{
@@ -38,7 +38,7 @@ func TestCronScheduleLabels(t *testing.T) {
 		"0 9 * * *\x00", "0 9 * * * extra",
 	} {
 		t.Run(expr+" raw", func(t *testing.T) {
-			require.Equal(t, expr, cronSchedule(generated.TriggerResponse{Kind: "cron", Cron: new(expr)}))
+			require.Equal(t, expr, Cron(generated.TriggerResponse{Kind: "cron", Cron: new(expr)}))
 		})
 	}
 }
@@ -57,8 +57,8 @@ func TestCronScheduleZonesAndDetail(t *testing.T) {
 			if zone != "" {
 				trigger.Timezone = new(zone)
 			}
-			require.Equal(t, tc.list+suffix, cronSchedule(trigger))
-			require.Equal(t, tc.detail+suffix, cronScheduleDetail(trigger))
+			require.Equal(t, tc.list+suffix, Cron(trigger))
+			require.Equal(t, tc.detail+suffix, CronDetail(trigger))
 		}
 	}
 }
@@ -104,7 +104,7 @@ func TestCronScheduleSupportedGrammar(t *testing.T) {
 	})
 	hegel.Test(t, func(ht *hegel.T) {
 		tc := hegel.Draw(ht, hegel.OneOf(grammar, arbitrary))
-		got := cronSchedule(generated.TriggerResponse{Kind: "cron", Cron: new(tc.expr)})
+		got := Cron(generated.TriggerResponse{Kind: "cron", Cron: new(tc.expr)})
 		if tc.want != "" {
 			require.Equal(ht, tc.want, got)
 		}

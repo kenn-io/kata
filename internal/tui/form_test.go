@@ -11,6 +11,8 @@ import (
 	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/splitlayout"
@@ -1019,4 +1021,29 @@ func TestForm_LongTextIsNeverSavedShortened(t *testing.T) {
 		require.Empty(t, renderFormStatus(m.input))
 		require.Equal(t, []string{"body draft\n" + strings.TrimPrefix(full, "a\n")}, save(t, m))
 	})
+}
+
+// The text box gives up rows for a long error, so the key hints below it stay
+// on the screen.
+func TestFormKeepsKeyHintsBelowALongError(t *testing.T) {
+	few := "cannot close: open children\n  - abc1 Write the guide\n  - abc2 Check the links"
+	for name, s := range map[string]inputState{
+		"close":     newCloseForm(formTarget{}, nil),
+		"comment":   newCommentForm(formTarget{}),
+		"new issue": newNewIssueForm(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			rows := func(err string, height int) string {
+				s.err = err
+				out := ansi.Strip(renderCenteredForm(s, 60, height, time.Time{}))
+				require.Contains(t, out, "ctrl+o save")
+				return out
+			}
+			for _, height := range []int{24, 34} {
+				short := lipgloss.Height(rows("cannot close", height))
+				require.Equal(t, short, lipgloss.Height(rows(strings.Repeat(few, 9), height)))
+			}
+			require.Contains(t, rows(few, 34), "links")
+		})
+	}
 }

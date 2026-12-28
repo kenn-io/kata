@@ -138,7 +138,7 @@ func agentHookCommandForPlatform(agent agenthook.Agent, entry agentHookEntry, go
 			return command, false
 		}
 	}
-	return entry.Command, false
+	return entry.Command, goos == "windows" && strings.HasPrefix(strings.TrimSpace(entry.Command), "& ")
 }
 
 func collectAgentHookWorkspaceStatus(ctx context.Context, workspace string) agentHookStatusReport {

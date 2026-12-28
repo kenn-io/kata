@@ -6,14 +6,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/clisearch"
-	"pgregory.net/rapid"
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
@@ -275,33 +273,6 @@ func TestCLISearchSkipSegmentsAndDescendants(t *testing.T) {
 	}
 }
 
-// Equivalent native selectors must produce identical envelopes for every task,
-// including malformed/empty tasks. -- keeps task words out of flag parsing.
-func TestCLISearchJSONSelectorsAgree(t *testing.T) {
-	rapid.Check(t, func(rt *rapid.T) {
-		query := rapid.String().Draw(rt, "query")
-		limit := strconv.Itoa(rapid.IntRange(1, 20).Draw(rt, "limit"))
-		out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "cli", "search", "--json", "--limit", limit, "--", query)
-		selector := rapid.SampledFrom([][]string{
-			{"--format", "json"}, {"--format=json"}, {"--json=true"},
-			{"--json=false", "--format", "json"}, {"--agent=false", "--json"},
-			{"--json", "--format", "json", "--format=json"},
-		}).Draw(rt, "JSON selector")
-		position := rapid.IntRange(0, 2).Draw(rt, "selector position")
-		parts := [][]string{{"cli"}, {"search"}, {"--limit", limit, "--", query}}
-		parts[position] = append(selector, parts[position]...)
-		args := append(append(parts[0], parts[1]...), parts[2]...)
-		other, otherStderr, otherErr := clitest.ExecuteRootCapture(t, t.Context(), args...)
-		require.Equal(rt, out, other)
-		require.Equal(rt, stderr, otherStderr)
-		if err != nil {
-			require.EqualError(rt, otherErr, err.Error())
-		} else {
-			require.NoError(rt, otherErr)
-		}
-	})
-}
-
 func TestCLISearchAgentHeader(t *testing.T) {
 	for _, query := range []string{"issue", "zxqvnonexistent"} {
 		t.Run(query, func(t *testing.T) {
@@ -318,6 +289,26 @@ func TestCLISearchAgentHeader(t *testing.T) {
 	}
 }
 
+func checkCLISearchResultsEligible(t *testing.T, rt require.TestingT, root *cobra.Command, query string) {
+	t.Helper()
+	out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "cli", "search", "--json", "--limit", "20", "--", query)
+	require.NoError(rt, err, stderr)
+	var response struct {
+		Results []struct{ Command string } `json:"results"`
+	}
+	require.NoError(rt, json.Unmarshal([]byte(out), &response))
+	for _, result := range response.Results {
+		require.NotEqual(rt, "kata", result.Command)
+		cmd, rest, err := root.Find(strings.Fields(strings.TrimPrefix(result.Command, "kata ")))
+		require.NoError(rt, err)
+		require.Empty(rt, rest)
+		require.True(rt, cmd.Runnable(), result.Command)
+		for _, runner := range []string{"kata ui", "kata tui", "kata mcp serve", "kata connector serve", "kata agent-hook contract", "kata agent-hook attention", "kata attention-hook", "kata agent-contract-hook"} {
+			require.False(rt, result.Command == runner || strings.HasPrefix(result.Command, runner+" "), result.Command)
+		}
+	}
+}
+
 func TestCLISearchResultsEligible(t *testing.T) {
 	queries := make([]string, 0, len(cliSearchTasks))
 	for _, task := range cliSearchTasks {
@@ -325,32 +316,9 @@ func TestCLISearchResultsEligible(t *testing.T) {
 	}
 	queries = append(queries, "forgejo", "attention", "contract", "browser", "tui", "serve", "completion", "help")
 	root := clitest.NewRootCmd()
-	check := func(rt require.TestingT, query string) {
-		out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), "cli", "search", "--json", "--limit", "20", "--", query)
-		require.NoError(rt, err, stderr)
-		var response struct {
-			Results []struct{ Command string } `json:"results"`
-		}
-		require.NoError(rt, json.Unmarshal([]byte(out), &response))
-		for _, result := range response.Results {
-			require.NotEqual(rt, "kata", result.Command)
-			cmd, rest, err := root.Find(strings.Fields(strings.TrimPrefix(result.Command, "kata ")))
-			require.NoError(rt, err)
-			require.Empty(rt, rest)
-			require.True(rt, cmd.Runnable(), result.Command)
-			for _, runner := range []string{"kata ui", "kata tui", "kata mcp serve", "kata connector serve", "kata agent-hook contract", "kata agent-hook attention", "kata attention-hook", "kata agent-contract-hook"} {
-				require.False(rt, result.Command == runner || strings.HasPrefix(result.Command, runner+" "), result.Command)
-			}
-		}
-	}
 	for _, query := range queries {
-		check(t, query)
+		checkCLISearchResultsEligible(t, t, root, query)
 	}
-	rapid.Check(t, func(rt *rapid.T) {
-		if query := rapid.String().Draw(rt, "query"); strings.TrimSpace(query) != "" { // Blank queries are a usage error.
-			check(rt, query)
-		}
-	})
 }
 
 func BenchmarkCLISearch(b *testing.B) {

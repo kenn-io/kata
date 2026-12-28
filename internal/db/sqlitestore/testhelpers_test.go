@@ -18,7 +18,7 @@ import (
 
 // openTestDB opens a fresh database in a temporary directory and registers
 // cleanup to close it when the test ends.
-func openTestDB(t *testing.T) *sqlitestore.Store {
+func openTestDB(t testing.TB) *sqlitestore.Store {
 	t.Helper()
 	d, _ := openTestDBWithPath(t)
 	return d

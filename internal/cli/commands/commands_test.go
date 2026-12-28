@@ -225,6 +225,21 @@ func TestEmitError_AgentMode_CommandError(t *testing.T) {
 	assert.Equal(t, "ERR comment validation: comment body is required\n", buf.String())
 }
 
+func TestEmitError_StripsControlsFromDaemonText(t *testing.T) {
+	cliErr := &cli.Error{
+		Message:  "lease denied: mal\x1b]0;owned\alory already holds abc4\nsecond line",
+		Hint:     "ask mal\x1b[2Jlory",
+		Code:     "claim_denied",
+		Kind:     cli.KindConflict,
+		ExitCode: cli.ExitConflict,
+	}
+	var human, agent bytes.Buffer
+	cli.EmitErrorForMode(&human, cliErr, cli.OutputHuman, true)
+	assert.Equal(t, "kata: lease denied: mallory already holds abc4\nsecond line\nhint: ask mallory\n", human.String())
+	cli.EmitAgentError(&agent, "lease", cliErr)
+	assert.Equal(t, "ERR lease conflict: lease denied: mallory already holds abc4\nHint: ask mallory\n", agent.String())
+}
+
 func TestEmitError_AgentMode_ParseErrorSingleLine(t *testing.T) {
 	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)
