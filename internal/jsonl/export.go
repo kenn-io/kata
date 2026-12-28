@@ -13,12 +13,35 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/mcpevent"
+	"go.kenn.io/kata/internal/metadata"
 )
 
 // ExportOptions controls which rows are exported.
 type ExportOptions struct {
 	ProjectID      int64
 	IncludeDeleted bool
+	// AttachmentCount, when set, accumulates valid references on exported issues.
+	AttachmentCount *int
+}
+
+func (opts ExportOptions) countAttachments(raw jsontext.Value) {
+	if opts.AttachmentCount == nil || string(raw) == "{}" {
+		return
+	}
+	var values map[string]jsontext.Value
+	if json.Unmarshal(raw, &values) != nil {
+		return
+	}
+	for key, value := range values {
+		if !strings.HasPrefix(key, metadata.AttachmentPrefix) {
+			continue
+		}
+		if _, valid := metadata.Valid(value); valid {
+			*opts.AttachmentCount++
+		}
+	}
 }
 
 type exportQuerier interface {
@@ -150,13 +173,13 @@ func exportSnapshot(ctx context.Context, d exportQuerier, w io.Writer, opts Expo
 		if opts.ProjectID > 0 {
 			f.ProjectID = &opts.ProjectID
 		}
-		if err := streamExport(enc, KindCronJob, db.ExportCronJobsSQL(ctx, d.QueryContext, f)); err != nil {
+		if err := streamExport(enc, KindCronJob, crondb.ExportCronJobsSQL(ctx, d.QueryContext, f)); err != nil {
 			return err
 		}
-		if err := streamExport(enc, KindCronWorkflow, db.ExportCronWorkflowsSQL(ctx, d.QueryContext, f)); err != nil {
+		if err := streamExport(enc, KindCronWorkflow, crondb.ExportCronWorkflowsSQL(ctx, d.QueryContext, f)); err != nil {
 			return err
 		}
-		if err := streamExport(enc, KindCronRun, db.ExportCronRunsSQL(ctx, d.QueryContext, f)); err != nil {
+		if err := streamExport(enc, KindCronRun, crondb.ExportCronRunsSQL(ctx, d.QueryContext, f)); err != nil {
 			return err
 		}
 	}
@@ -236,7 +259,7 @@ func exportSnapshot(ctx context.Context, d exportQuerier, w io.Writer, opts Expo
 	// Schema 50 introduced the table; earlier sources have nothing to export.
 	// Subscriptions travel only in full exports and cutover.
 	if sourceSchemaVersion >= 50 && opts.ProjectID == 0 {
-		return streamExport(enc, KindMCPEventSubscription, db.ExportMCPEventSubscriptionsSQL(ctx, d.QueryContext, db.ExportFilter{IncludeDeleted: opts.IncludeDeleted}))
+		return streamExport(enc, KindMCPEventSubscription, mcpevent.ExportMCPEventSubscriptionsSQL(ctx, d.QueryContext, db.ExportFilter{IncludeDeleted: opts.IncludeDeleted}))
 	}
 	return nil
 }
@@ -299,7 +322,7 @@ func exportMeta(ctx context.Context, d exportQuerier, enc *Encoder, opts ExportO
 		}
 		// The Events scan position never travels: a restored database marks
 		// every active subscription dirty once instead.
-		if rec.Key == db.MetaKeyMCPEventsScanPosition || rec.Key == db.MetaKeyMCPEventsRematch {
+		if rec.Key == db.MetaKeyMCPEventsScanPosition || rec.Key == mcpevent.MetaKeyMCPEventsRematch {
 			continue
 		}
 		if opts.ProjectID != 0 && strings.HasPrefix(rec.Key, db.RootKeyTransitionMetadataPrefix) && (selectedProjectUID == "" || !strings.HasPrefix(rec.Key, db.RootKeyTransitionMetadataPrefix+selectedProjectUID+".")) {
@@ -870,6 +893,7 @@ func exportIssues(ctx context.Context, d exportQuerier, enc *Encoder, opts Expor
 			return rec, fmt.Errorf("issue %d metadata is invalid JSON", rec.ID)
 		}
 		rec.Metadata = jsontext.Value(metadata)
+		opts.countAttachments(rec.Metadata)
 		return rec, nil
 	})
 }
@@ -1186,6 +1210,11 @@ func exportImportMappings(ctx context.Context, d exportQuerier, enc *Encoder, op
 	if sourceSchemaVersion >= 30 {
 		statusColumns = "observed_status,CAST(observed_status_at AS TEXT),pending_event_uid,remote_locator"
 	}
+	if sourceSchemaVersion >= 66 {
+		statusColumns += ",source_snapshot"
+	} else {
+		statusColumns += ",NULL"
+	}
 
 	query := `SELECT id, source, external_id, object_type, project_id, issue_id, comment_id, link_id, label,
 	                 CAST(source_updated_at AS TEXT), CAST(imported_at AS TEXT), ` + statusColumns + `
@@ -1219,7 +1248,7 @@ func exportImportMappings(ctx context.Context, d exportQuerier, enc *Encoder, op
 		var rec db.ImportMappingExport
 		err := rows.Scan(&rec.ID, &rec.Source, &rec.ExternalID, &rec.ObjectType, &rec.ProjectID,
 			&rec.IssueID, &rec.CommentID, &rec.LinkID, &rec.Label, &rec.SourceUpdatedAt, &rec.ImportedAt,
-			&rec.ObservedStatus, &rec.ObservedStatusAt, &rec.PendingEventUID, &rec.RemoteLocator)
+			&rec.ObservedStatus, &rec.ObservedStatusAt, &rec.PendingEventUID, &rec.RemoteLocator, &rec.SourceSnapshot)
 		if err != nil {
 			return rec, err
 		}

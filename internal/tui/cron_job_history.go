@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -113,7 +114,7 @@ func (m Model) cronReadHistory(cursor string) (Model, tea.Cmd) {
 	m.cron.stack[len(m.cron.stack)-1].hist = &h
 	msg := cronHistoryMsg{conn: m.connGen, scope: m.scopeGen, seq: h.seq, cursor: cursor}
 	histCmd := func() tea.Msg {
-		ctx, cancel := requestContext(reader)
+		ctx, cancel := tuiclient.RequestContext(reader)
 		defer cancel()
 		msg.runs, msg.next, msg.err = reader.ListCronJobRuns(ctx, id, job, cursor, cronJobPageSize)
 		return msg

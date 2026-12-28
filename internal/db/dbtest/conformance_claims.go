@@ -671,7 +671,7 @@ func checkPendingClaimAndCacheLifecycle(t *testing.T, store db.Storage, backend 
 	assert.Equal(t, int64(1), otherCount)
 
 	filter := db.ExportFilter{ProjectID: &project.ID}
-	pendingExports, err := collectExport(store.ExportPendingClaimRequests(ctx, filter))
+	pendingExports, err := CollectExport(store.ExportPendingClaimRequests(ctx, filter))
 	if err != nil {
 		return err
 	}
@@ -682,12 +682,12 @@ func checkPendingClaimAndCacheLifecycle(t *testing.T, store db.Storage, backend 
 	require.NotNil(t, pendingExports[1].RejectedAt)
 	assert.True(t, pendingExports[1].AcceptedUpstream)
 	withDeleted := db.ExportFilter{ProjectID: &project.ID, IncludeDeleted: true}
-	pendingExports, err = collectExport(store.ExportPendingClaimRequests(ctx, withDeleted))
+	pendingExports, err = CollectExport(store.ExportPendingClaimRequests(ctx, withDeleted))
 	if err != nil {
 		return err
 	}
 	assert.Len(t, pendingExports, 3)
-	claimExports, err := collectExport(store.ExportIssueClaims(ctx, filter))
+	claimExports, err := CollectExport(store.ExportIssueClaims(ctx, filter))
 	if err != nil {
 		return err
 	}
@@ -765,7 +765,7 @@ func checkClaimCleanup(t *testing.T, store db.Storage) error {
 		return err
 	}
 	assert.Empty(t, got)
-	exported, err := collectExport(store.ExportPendingClaimRequests(ctx, db.ExportFilter{ProjectID: &project.ID}))
+	exported, err := CollectExport(store.ExportPendingClaimRequests(ctx, db.ExportFilter{ProjectID: &project.ID}))
 	if err != nil {
 		return err
 	}

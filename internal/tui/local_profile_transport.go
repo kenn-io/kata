@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // A profile connection shares its endpoint snapshot across API and SSE. The
@@ -87,6 +88,9 @@ type localProfileTransport struct {
 	kind  clientOptsKind
 }
 
+// RecoversConnection tells the client not to retry on its own.
+func (localProfileTransport) RecoversConnection() {}
+
 func (t localProfileTransport) roundTrip(req *http.Request) (*http.Response, uint64, error) {
 	t.state.mu.Lock()
 	base, generation := t.state.target.resolved.BaseURL, t.state.generation
@@ -111,13 +115,13 @@ func (t localProfileTransport) RoundTrip(req *http.Request) (*http.Response, err
 		return nil, fmt.Errorf("local profile request has an unexpected origin")
 	}
 	resp, generation, err := t.roundTrip(req)
-	if err == nil || req.Context().Err() != nil || isTelemetryRequest(req.Context()) {
+	if err == nil || req.Context().Err() != nil || tuiclient.IsTelemetryRequest(req.Context()) {
 		return resp, err
 	}
 	if refreshErr := t.state.refresh(req.Context(), generation); refreshErr != nil {
 		return nil, refreshErr
 	}
-	if !canRetryLocalTransport(req.Method, map[string]string{"Idempotency-Key": req.Header.Get("Idempotency-Key")}) {
+	if !tuiclient.CanRetryLocalTransport(req.Method, map[string]string{"Idempotency-Key": req.Header.Get("Idempotency-Key")}) {
 		return nil, err
 	}
 	clone := req.Clone(req.Context())

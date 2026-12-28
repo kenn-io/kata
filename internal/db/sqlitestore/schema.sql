@@ -233,6 +233,10 @@ CREATE TABLE events (
   CHECK (length(content_hash) = 64)
 );
 CREATE INDEX idx_events_project ON events(project_id, id);
+CREATE INDEX idx_events_link_history ON events(
+  project_id, id, uid, origin_instance_uid, issue_uid, related_issue_uid, type, actor,
+  hlc_physical_ms, hlc_counter, created_at
+) WHERE type IN ('issue.created','issue.linked','issue.links_changed','issue.moved','issue.restored','issue.snapshot','issue.soft_deleted','issue.unlinked','project.author_rewritten');
 CREATE INDEX idx_events_issue   ON events(issue_id, id) WHERE issue_id IS NOT NULL;
 CREATE INDEX idx_events_related ON events(related_issue_id, id) WHERE related_issue_id IS NOT NULL;
 CREATE INDEX idx_events_issue_uid ON events(issue_uid) WHERE issue_uid IS NOT NULL;
@@ -393,7 +397,7 @@ CREATE TABLE federation_sync_status (
 
 CREATE TABLE issue_sync_bindings (
   id               INTEGER PRIMARY KEY AUTOINCREMENT,
-  project_id       INTEGER NOT NULL UNIQUE REFERENCES projects(id) ON DELETE CASCADE,
+  project_id       INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   provider         TEXT NOT NULL,
   source_key       TEXT NOT NULL,
   remote_id        TEXT NOT NULL,
@@ -410,6 +414,10 @@ CREATE TABLE issue_sync_bindings (
   CHECK (length(trim(display_name)) > 0),
   CHECK (interval_seconds > 0)
 );
+CREATE UNIQUE INDEX idx_issue_sync_bindings_identity
+  ON issue_sync_bindings(project_id, source_key);
+CREATE UNIQUE INDEX idx_issue_sync_bindings_provider
+  ON issue_sync_bindings(project_id, provider);
 CREATE INDEX idx_issue_sync_bindings_due
   ON issue_sync_bindings(enabled, project_id, interval_seconds);
 
@@ -519,6 +527,7 @@ CREATE TABLE issue_claims (
 CREATE UNIQUE INDEX uniq_issue_claims_live_issue
   ON issue_claims(issue_uid)
   WHERE released_at IS NULL;
+CREATE INDEX idx_issue_claims_issue ON issue_claims(issue_id);
 CREATE INDEX idx_issue_claims_project_issue
   ON issue_claims(project_id, issue_id, released_at);
 CREATE INDEX idx_issue_claims_timed_expiry
@@ -550,6 +559,7 @@ CREATE TABLE pending_claim_requests (
 CREATE UNIQUE INDEX uniq_pending_claim_active
   ON pending_claim_requests(issue_uid, holder_instance_uid, holder, client_kind)
   WHERE rejected_at IS NULL AND resolved_at IS NULL;
+CREATE INDEX idx_pending_claim_requests_issue ON pending_claim_requests(issue_id);
 
 CREATE TABLE meta (
   key   TEXT PRIMARY KEY,
@@ -557,37 +567,57 @@ CREATE TABLE meta (
 );
 INSERT INTO meta(key, value) VALUES ('created_by_version', '0.1.0');
 
--- Index each issue and comment independently so writes only touch their document.
+-- Index each issue, comment, and close message independently so writes only touch their document.
 CREATE VIRTUAL TABLE issues_fts USING fts5(
   title, body,
-  content='', tokenize='unicode61 remove_diacritics 2'
+  content='', tokenize='unicode61 remove_diacritics 0'
 );
 CREATE VIRTUAL TABLE comments_fts USING fts5(
   body,
-  content='', tokenize='unicode61 remove_diacritics 2'
+  content='', tokenize='unicode61 remove_diacritics 0'
 );
 
--- Contentless FTS5 deletes require the previously indexed values.
+CREATE VIRTUAL TABLE close_messages_fts USING fts5(
+  message,
+  content='', tokenize='unicode61 remove_diacritics 0'
+);
+
+-- Contentless FTS5 deletes require the previously indexed values, so a change
+-- to what kata_fold returns needs a schema step that rebuilds these tables.
 -- Soft-deleted issues remain indexed for include-deleted searches.
 CREATE TRIGGER issues_ai_fts AFTER INSERT ON issues BEGIN
-  INSERT INTO issues_fts(rowid, title, body) VALUES (NEW.id, NEW.title, NEW.body);
+  INSERT INTO issues_fts(rowid, title, body) VALUES (NEW.id, kata_fold(NEW.title), kata_fold(NEW.body));
 END;
 CREATE TRIGGER issues_au_fts AFTER UPDATE OF title, body ON issues BEGIN
-  INSERT INTO issues_fts(issues_fts, rowid, title, body) VALUES ('delete', OLD.id, OLD.title, OLD.body);
-  INSERT INTO issues_fts(rowid, title, body) VALUES (NEW.id, NEW.title, NEW.body);
+  INSERT INTO issues_fts(issues_fts, rowid, title, body) VALUES ('delete', OLD.id, kata_fold(OLD.title), kata_fold(OLD.body));
+  INSERT INTO issues_fts(rowid, title, body) VALUES (NEW.id, kata_fold(NEW.title), kata_fold(NEW.body));
 END;
 CREATE TRIGGER issues_ad_fts AFTER DELETE ON issues BEGIN
-  INSERT INTO issues_fts(issues_fts, rowid, title, body) VALUES ('delete', OLD.id, OLD.title, OLD.body);
+  INSERT INTO issues_fts(issues_fts, rowid, title, body) VALUES ('delete', OLD.id, kata_fold(OLD.title), kata_fold(OLD.body));
 END;
 CREATE TRIGGER comments_ai_fts AFTER INSERT ON comments BEGIN
-  INSERT INTO comments_fts(rowid, body) VALUES (NEW.id, NEW.body);
+  INSERT INTO comments_fts(rowid, body) VALUES (NEW.id, kata_fold(NEW.body));
 END;
 CREATE TRIGGER comments_au_fts AFTER UPDATE OF body ON comments BEGIN
-  INSERT INTO comments_fts(comments_fts, rowid, body) VALUES ('delete', OLD.id, OLD.body);
-  INSERT INTO comments_fts(rowid, body) VALUES (NEW.id, NEW.body);
+  INSERT INTO comments_fts(comments_fts, rowid, body) VALUES ('delete', OLD.id, kata_fold(OLD.body));
+  INSERT INTO comments_fts(rowid, body) VALUES (NEW.id, kata_fold(NEW.body));
 END;
 CREATE TRIGGER comments_ad_fts AFTER DELETE ON comments BEGIN
-  INSERT INTO comments_fts(comments_fts, rowid, body) VALUES ('delete', OLD.id, OLD.body);
+  INSERT INTO comments_fts(comments_fts, rowid, body) VALUES ('delete', OLD.id, kata_fold(OLD.body));
+END;
+
+CREATE TRIGGER events_ai_close_fts AFTER INSERT ON events
+WHEN NEW.type = 'issue.closed' AND json_type(NEW.payload, '$.message') = 'text'
+  AND json_extract(NEW.payload, '$.message') <> ''
+BEGIN
+  INSERT INTO close_messages_fts(rowid, message) VALUES (NEW.id, kata_fold(json_extract(NEW.payload, '$.message')));
+END;
+CREATE TRIGGER events_ad_close_fts AFTER DELETE ON events
+WHEN OLD.type = 'issue.closed' AND json_type(OLD.payload, '$.message') = 'text'
+  AND json_extract(OLD.payload, '$.message') <> ''
+BEGIN
+  INSERT INTO close_messages_fts(close_messages_fts, rowid, message)
+    VALUES ('delete', OLD.id, kata_fold(json_extract(OLD.payload, '$.message')));
 END;
 
 CREATE TABLE import_mappings (
@@ -606,6 +636,7 @@ CREATE TABLE import_mappings (
   observed_status_at DATETIME,
   pending_event_uid  TEXT,
   remote_locator     TEXT,
+  source_snapshot       TEXT,
   UNIQUE(source, external_id, object_type, project_id),
   CHECK (length(trim(source)) > 0),
   CHECK (length(trim(external_id)) > 0),
@@ -927,3 +958,5 @@ CREATE TABLE mcp_event_subscriptions (
 CREATE INDEX idx_mcp_event_subscriptions_due ON mcp_event_subscriptions(state, next_attempt_at);
 CREATE INDEX idx_mcp_event_subscriptions_principal_callback ON mcp_event_subscriptions(principal_key, callback_url);
 CREATE INDEX idx_mcp_event_subscriptions_ended ON mcp_event_subscriptions(state, ended_at);
+
+CREATE INDEX idx_events_next_claim ON events(project_id, json_extract(payload, '$.idempotency_key'), id DESC) WHERE type = 'issue.assigned';

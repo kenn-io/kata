@@ -9,7 +9,8 @@ describe('QuickCapture', () => {
   afterEach(cleanup)
 
   it('captures a trimmed inline title and deduplicates the mutation alert', async () => {
-    const onSubmit = vi.fn().mockRejectedValue(new Error('Server unavailable'))
+    const submission = Promise.withResolvers<void>()
+    const onSubmit = vi.fn(() => submission.promise)
     const view = render(QuickCapture, {
       props: {
         open: true,
@@ -24,47 +25,43 @@ describe('QuickCapture', () => {
     expect(screen.queryByRole('button', { name: 'Add' })).toBeNull()
     const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
     await fireEvent.input(input, { target: { value: '  Renew passport  ' } })
+    await fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
+    expect(onSubmit).not.toHaveBeenCalled()
     await fireEvent.keyDown(input, { key: 'Enter' })
-    expect((await screen.findByRole('alert')).textContent).toBe('Server unavailable')
     expect(onSubmit).toHaveBeenCalledWith('Renew passport')
     await view.rerender({ mutationMessage: 'Server unavailable' })
+    submission.reject(new Error('Server unavailable'))
+    await waitFor(() => expect(input.disabled).toBe(false))
+    expect(screen.queryByRole('alert')).toBeNull()
+    await view.rerender({ mutationMessage: undefined })
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('selects the only project without an Inbox and keeps an explicit pick when the list shrinks', async () => {
+  it('never moves a task to another project when the picked one goes away', async () => {
     const onSubmit = vi.fn().mockResolvedValue(undefined)
-    const projects = [
-      { uid: 'a', name: 'Alpha' },
-      { uid: 'b', name: 'Beta' },
-    ]
+    const alpha = { uid: 'a', name: 'Alpha' }
     const view = render(QuickCapture, {
       props: {
         open: true,
-        defaultProjectUID: 'gone',
-        projects: [{ uid: 'a', name: 'Alpha' }],
+        defaultProjectUID: 'a',
+        projects: [alpha, { uid: 'b', name: 'Beta' }],
         onClose: vi.fn(),
         onSubmit,
         taskHref,
         onOpenIssue: vi.fn(),
       },
     })
-    expect(screen.getByRole('combobox', { name: 'Project: Alpha' })).toBeTruthy()
     await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
       target: { value: 'Draft task' },
     })
-    const add = screen.getByRole<HTMLButtonElement>('button', { name: 'Add' })
-    expect(add.disabled).toBe(false)
-    await fireEvent.click(add)
-    expect(onSubmit).toHaveBeenCalledWith('Draft task', 'a')
-    await fireEvent.input(screen.getByRole('textbox', { name: 'Quick capture' }), {
-      target: { value: 'Draft task' },
-    })
-    await view.rerender({ projects })
-    await fireEvent.click(screen.getByRole('combobox', { name: 'Project: Choose a project' }))
+    await fireEvent.click(screen.getByRole('combobox', { name: 'Project: Alpha' }))
     await fireEvent.click(screen.getByRole('option', { name: 'Beta' }))
-    await view.rerender({ projects: [{ uid: 'a', name: 'Alpha' }] })
+
+    // The parent binds the pick, so it hands it back with each update.
+    await view.rerender({ projects: [alpha], projectUID: 'b' })
+
     expect(screen.getByRole('combobox', { name: 'Project: Choose a project' })).toBeTruthy()
-    expect(add.disabled).toBe(true)
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Add' }).disabled).toBe(true)
   })
 
   it('selects a project and falls back to the Inbox', async () => {
@@ -331,7 +328,7 @@ describe('QuickCapture', () => {
     )
   })
 
-  it('resets a task draft after authentication authority changes', async () => {
+  it('keeps a task draft after authentication renews', async () => {
     const view = render(QuickCapture, {
       props: {
         open: true,
@@ -348,6 +345,8 @@ describe('QuickCapture', () => {
 
     await view.rerender({ draftFenceGeneration: 1 })
 
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe('')
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe(
+      'Old authority task',
+    )
   })
 })

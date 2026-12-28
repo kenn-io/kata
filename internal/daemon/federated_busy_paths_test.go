@@ -9,11 +9,13 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 )
 
 func TestFederatedDocbankBusy(t *testing.T) {
-	hub, spoke, project, replica, issue, token := createClaimForwardingPair(t, "claim,push,pull")
+	hub, spoke, project, replica, issue, token := daemontest.CreateClaimForwardingPair(t, "claim,push,pull")
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		busy := strings.Contains(r.URL.Path, "/federation/docbank/")
 		if busy {
@@ -42,9 +44,9 @@ func TestFederatedDocbankBusy(t *testing.T) {
 		_, _ = io.Copy(w, resp.Body)
 	}))
 	t.Cleanup(proxy.Close)
-	setClaimBindingHubURL(t, spoke, replica.ID, proxy.URL)
+	daemontest.SetClaimBindingHubURL(t, spoke, replica.ID, proxy.URL)
 	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{HubURL: proxy.URL, HubProjectID: project.ID, Token: token, Actor: "tester", Capabilities: "claim,push,pull"}))
 	path := fmt.Sprintf("/api/v1/projects/%d/issues/%s/attachments/links", replica.ID, issue.ShortID)
-	resp, raw := envDoRaw(t, spoke, http.MethodPost, path, map[string]string{"path": "/example.txt", "actor": "tester"}, nil)
-	assertAPIError(t, resp.StatusCode, raw, http.StatusTooManyRequests, "server_busy")
+	resp, raw := daemontest.EnvDoRaw(t, spoke, http.MethodPost, path, map[string]string{"path": "/example.txt", "actor": "tester"}, nil)
+	daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusTooManyRequests, "server_busy")
 }

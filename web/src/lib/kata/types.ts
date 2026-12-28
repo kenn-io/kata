@@ -55,6 +55,7 @@ export interface KataOpenBlocker extends KataLinkPeer {
 
 export interface KataTaskLinkPeer extends KataLinkPeer {
   qualified_id: string
+  title?: string | undefined
   status: 'open' | 'closed'
 }
 
@@ -353,6 +354,9 @@ export interface KataTaskCloseRequest {
   message: string
   evidence: import('../api/generated').Evidence[]
 }
+
+/** 'already-closed': someone else closed the task first, so nothing was saved. */
+export type KataTaskCloseResult = boolean | 'already-closed'
 
 export interface KataTaskMutationResponse {
   changed: boolean

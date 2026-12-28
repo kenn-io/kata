@@ -31,9 +31,10 @@ type IssueStatusScanCursor struct {
 // IssueStatusScanState stores daemon-owned scan progress outside the content
 // cursor, without a per-object retry schedule or provider metadata.
 type IssueStatusScanState struct {
-	Pending     IssueStatusScanCursor `json:"pending"`
-	Sweep       IssueStatusScanCursor `json:"sweep"`
-	LocatorPage int                   `json:"locator_page,omitzero"`
+	Pending      IssueStatusScanCursor `json:"pending"`
+	Sweep        IssueStatusScanCursor `json:"sweep"`
+	LocatorAfter string                `json:"locator_after,omitzero"`
+	LocatorPage  int                   `json:"locator_page,omitzero"`
 }
 
 // IssueStatusScanStore persists the fenced scan checkpoint for a binding.

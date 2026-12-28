@@ -2,9 +2,8 @@
   import { Button, Notice } from '@kenn-io/kit-ui'
 
   import Modal from './Modal.svelte'
-  import { formatDay } from '../lib/kata/dates'
   import type { KataRecurrence } from '../lib/kata/types'
-  import { formatRRule } from '../lib/recurrence/rrule'
+  import { formatNextOccurrence, formatRRule } from '../lib/recurrence/rrule'
 
   interface Props {
     open: boolean
@@ -48,9 +47,9 @@
   <div class="rule" class:changed={!!onReviewChange}>
     <strong>{recurrence.template_title}</strong>
     <span
-      >{formatRRule(recurrence.rrule)} · {recurrence.next_occurrence_key
-        ? `Next ${formatDay(recurrence.next_occurrence_key)}`
-        : 'Ended'}</span
+      >{formatRRule(recurrence.rrule)} · {formatNextOccurrence(
+        recurrence.next_occurrence_key,
+      )}</span
     >
     {#if template}<span>{template}</span>{/if}
     {#if recurrence.last_materialized_uid}<span

@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
+	"slices"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	kitvec "go.kenn.io/kit/vector"
 )
 
 type fakeStorage struct {
@@ -30,6 +34,18 @@ func (f *fakeStorage) ListIssueContent(_ context.Context, afterID int64, limit i
 		}
 	}
 	return out, nil
+}
+
+func TestRefreshMirrorStartsAfterZero(t *testing.T) {
+	st := &fakeStorage{issues: []db.IssueContent{
+		{ID: -1, UID: "negative", ProjectUID: "p1", ContentRevision: 1},
+		{ID: 0, UID: "zero", ProjectUID: "p1", ContentRevision: 1},
+		{ID: 1, UID: "positive", ProjectUID: "p1", ContentRevision: 1},
+	}}
+	changed, err := openTestIndex(t).RefreshMirror(t.Context(), st, nil)
+	if err != nil || changed != 1 {
+		t.Fatalf("refresh = (%d, %v), want only the positive issue ID", changed, err)
+	}
 }
 
 func TestRefreshMirrorFeedFailureKeepsUnseenRows(t *testing.T) {
@@ -169,6 +185,65 @@ func TestRefreshMirrorUpsertsAndDeletes(t *testing.T) {
 	}
 	if rev != 2 {
 		t.Fatalf("revision = %d, want 2", rev)
+	}
+}
+
+// A failure partway through a batch must keep every issue in it whole, with both
+// its mirror row and its vectors.
+func TestPruneMirrorFailureKeepsWholeBatch(t *testing.T) {
+	for _, tc := range []struct{ name, trigger string }{
+		{"mirror row", `CREATE TRIGGER fail_prune BEFORE DELETE ON issue_mirror
+			WHEN OLD.issue_uid = 'u2' BEGIN SELECT RAISE(ABORT, 'prune interrupted'); END`},
+		{"vectors", `CREATE TRIGGER fail_prune BEFORE DELETE ON issue_vectors_chunks
+			WHEN OLD.doc_key = 'u2' BEGIN SELECT RAISE(ABORT, 'prune interrupted'); END`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			ix := openTestIndex(t)
+			uids := []string{"u1", "u2"}
+			st := &fakeStorage{}
+			for i, uid := range uids {
+				st.issues = append(st.issues, db.IssueContent{ID: int64(i + 1), UID: uid, ProjectUID: "p1", Title: uid, ContentRevision: 1})
+			}
+			_, err := ix.RefreshMirror(ctx, st, nil)
+			require.NoError(t, err)
+			gen := kitvec.Generation{Model: "example", Dimensions: 2}
+			key := gen.Fingerprint()
+			require.NoError(t, ix.EnsureBuilding(ctx, key, gen))
+			_, err = ix.Fill(ctx, key, func(_ context.Context, texts []string) ([][]float32, error) {
+				vectors := make([][]float32, len(texts))
+				for i := range vectors {
+					vectors[i] = []float32{1, 0}
+				}
+				return vectors, nil
+			}, 0, nil, nil)
+			require.NoError(t, err)
+			_, err = ix.db.ExecContext(ctx, tc.trigger)
+			require.NoError(t, err)
+
+			require.ErrorContains(t, ix.pruneMirror(ctx, ix.documentStore, uids), "prune interrupted")
+			changed, err := ix.RefreshMirror(ctx, &fakeStorage{}, nil)
+			require.ErrorContains(t, err, "prune interrupted")
+			require.Zero(t, changed)
+			rows, err := ix.MirrorRowsForTest(ctx)
+			require.NoError(t, err)
+			require.ElementsMatch(t, uids, slices.Collect(maps.Keys(rows)))
+			count, err := ix.VectorCountForTest(ctx)
+			require.NoError(t, err)
+			require.Equal(t, 2, count)
+
+			_, err = ix.db.ExecContext(ctx, `DROP TRIGGER fail_prune`)
+			require.NoError(t, err)
+			changed, err = ix.RefreshMirror(ctx, &fakeStorage{}, nil)
+			require.NoError(t, err)
+			require.Equal(t, 2, changed)
+			rows, err = ix.MirrorRowsForTest(ctx)
+			require.NoError(t, err)
+			require.Empty(t, rows)
+			count, err = ix.VectorCountForTest(ctx)
+			require.NoError(t, err)
+			require.Zero(t, count)
+		})
 	}
 }
 

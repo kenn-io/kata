@@ -91,14 +91,30 @@ func (c *boundaryClient) Describe(ctx context.Context) (connector.Description, e
 	return result, connectorBoundaryError(ctx, err)
 }
 
+// ErrExternalRootMissing marks a missing root, not a missing account or field.
+var ErrExternalRootMissing = errors.New("external root not found")
+
+type missingRootError struct{ error }
+
+func (e missingRootError) Unwrap() error        { return e.error }
+func (e missingRootError) Is(target error) bool { return target == ErrExternalRootMissing }
+
+func rootLookupError(ctx context.Context, err error) error {
+	err = connectorBoundaryError(ctx, err)
+	if isMissingExternalRoot(err) {
+		return missingRootError{err}
+	}
+	return err
+}
+
 func (c *boundaryClient) ResolveRoot(ctx context.Context, params connector.ResolveRootParams) (connector.Root, error) {
 	result, err := c.client.ResolveRoot(ctx, params)
-	return result, connectorBoundaryError(ctx, err)
+	return result, rootLookupError(ctx, err)
 }
 
 func (c *boundaryClient) ReadRoot(ctx context.Context, params connector.ReadRootParams) (connector.Root, error) {
 	result, err := c.client.ReadRoot(ctx, params)
-	return result, connectorBoundaryError(ctx, err)
+	return result, rootLookupError(ctx, err)
 }
 
 func (c *boundaryClient) ListComments(ctx context.Context, params connector.ListCommentsParams) (connector.ListCommentsResult, error) {

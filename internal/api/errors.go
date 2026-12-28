@@ -48,6 +48,7 @@ const (
 	StatusClientClosedRequest = 499
 
 	CodeClientClosed = "client_closed"
+	CodeShuttingDown = "shutting_down"
 	CodeServerBusy   = "server_busy"
 	CodeClaimPending = "claim_pending"
 
@@ -112,14 +113,26 @@ func NewError(status int, code, message, hint string, data map[string]any) *APIE
 	return &APIError{Status: status, Code: code, Message: message, Hint: hint, Data: data}
 }
 
-// NewClientClosedError constructs the 499 client_closed APIError.
-func NewClientClosedError() *APIError {
+// ErrShuttingDown is the cancel cause for requests ended by server shutdown.
+// It wraps context.Canceled because net/http returns the cause from outbound
+// calls, and callers must still recognize those errors as cancellation.
+var ErrShuttingDown = fmt.Errorf("server is shutting down: %w", context.Canceled)
+
+// NewRequestCanceledError constructs the response for a canceled request: 503
+// shutting_down when the server ended it, otherwise 499 client_closed. The
+// client of a request ended by shutdown is still connected and must not read
+// the response as a rejection, because a write may already have committed.
+func NewRequestCanceledError(ctx context.Context) *APIError {
+	if context.Cause(ctx) == ErrShuttingDown {
+		return NewError(http.StatusServiceUnavailable, CodeShuttingDown,
+			"stopping; check any change was saved", "", nil)
+	}
 	return NewError(StatusClientClosedRequest, CodeClientClosed, "client closed request", "", nil)
 }
 
 // NewInternalError constructs a 500 internal APIError, remembering whether
 // every branch of err is context.Canceled so Huma or middleware with request
-// context can classify pure client cancellation as 499 client_closed.
+// context can classify pure cancellation with NewRequestCanceledError.
 func NewInternalError(err error) *APIError {
 	return &APIError{
 		Status:       http.StatusInternalServerError,
@@ -129,17 +142,22 @@ func NewInternalError(err error) *APIError {
 	}
 }
 
-// IsClientCanceledContext reports whether ctx ended due to plain cancellation
-// rather than a deadline or a custom cancel cause.
-func IsClientCanceledContext(ctx context.Context) bool {
-	return ctx != nil && context.Cause(ctx) == context.Canceled
+// IsRequestCanceledContext reports whether ctx ended due to plain cancellation
+// or server shutdown rather than a deadline or another cancel cause.
+func IsRequestCanceledContext(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	cause := context.Cause(ctx)
+	return cause == context.Canceled || cause == ErrShuttingDown
 }
 
-// IsClientCanceled reports whether ctx ended due to plain cancellation and
-// every branch of err is context.Canceled. Mixed joined errors, deadlines,
-// and custom cancel causes return false so real failures are never masked.
-func IsClientCanceled(ctx context.Context, err error) bool {
-	return IsClientCanceledContext(ctx) && isPureCanceledError(err)
+// IsRequestCanceled reports whether ctx ended due to plain cancellation or
+// server shutdown and every branch of err is context.Canceled. Mixed joined
+// errors, deadlines, and other cancel causes return false so real failures are
+// never masked.
+func IsRequestCanceled(ctx context.Context, err error) bool {
+	return IsRequestCanceledContext(ctx) && isPureCanceledError(err)
 }
 
 func isPureCanceledError(err error) bool {
@@ -242,15 +260,16 @@ func (c *errorContext) SetStatus(status int) {
 
 // TransformHumaError converts framework-generated errors to Kata's stable
 // envelope. Explicit APIError values pass through unchanged unless they wrap a
-// pure context.Canceled error on a client-canceled request. Setting the
+// pure context.Canceled error on a canceled request. Setting the
 // content type here also prevents Huma's default ErrorModel from leaving an
 // application/problem+json header behind after transformation.
 func TransformHumaError(ctx huma.Context, _ string, value any) (any, error) {
 	if apiErr, ok := value.(*APIError); ok {
-		if IsClientCanceled(ctx.Context(), apiErr) {
+		if IsRequestCanceled(ctx.Context(), apiErr) {
+			canceled := NewRequestCanceledError(ctx.Context())
 			ctx.SetHeader("Content-Type", "application/json")
-			ctx.SetStatus(StatusClientClosedRequest)
-			return NewClientClosedError(), nil
+			ctx.SetStatus(canceled.Status)
+			return canceled, nil
 		}
 		return value, nil
 	}
@@ -365,9 +384,10 @@ func WriteEnvelope(w http.ResponseWriter, status int, code, message string) {
 	_, _ = w.Write(body)
 }
 
-// WriteClientClosed writes the 499 client_closed ErrorEnvelope.
-func WriteClientClosed(w http.ResponseWriter) {
-	WriteEnvelope(w, StatusClientClosedRequest, CodeClientClosed, "client closed request")
+// WriteRequestCanceled writes the NewRequestCanceledError envelope.
+func WriteRequestCanceled(ctx context.Context, w http.ResponseWriter) {
+	canceled := NewRequestCanceledError(ctx)
+	WriteEnvelope(w, canceled.Status, canceled.Code, canceled.Message)
 }
 
 // NewRelayCrossProjectLinksError identifies the side whose links block relay setup or reset.

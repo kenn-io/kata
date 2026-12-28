@@ -282,3 +282,65 @@ func (s *Store) OpenChildrenOf(
 	}
 	return children, total, nil
 }
+
+// LinkedIssuesByIDs applies IssueByID's filters to a batch, keyed by ID.
+func (s *Store) LinkedIssuesByIDs(ctx context.Context, issueIDs []int64) (map[int64]db.LinkedIssue, error) {
+	issues := make(map[int64]db.LinkedIssue, len(issueIDs))
+	if len(issueIDs) == 0 {
+		return issues, nil
+	}
+	args := []any{issueIDs}
+	query := `SELECT i.id, i.uid, i.project_id, i.short_id, i.status
+		FROM issues i
+		WHERE i.id = ANY($1::bigint[])
+		  AND ` + authorizedIssuePredicate(ctx, "i.project_id", &args)
+	rows, err := s.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, mapSQLError(err, nil)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var issue db.LinkedIssue
+		if err := rows.Scan(&issue.ID, &issue.UID, &issue.ProjectID, &issue.ShortID, &issue.Status); err != nil {
+			return nil, mapSQLError(err, nil)
+		}
+		db.RecordExposedIssue(ctx, issue.ID)
+		issues[issue.ID] = issue
+	}
+	return issues, mapSQLError(rows.Err(), nil)
+}
+
+// LinkedChildrenByIssues applies ChildrenOfIssue's filters to a batch of
+// parents, keyed by parent ID.
+func (s *Store) LinkedChildrenByIssues(ctx context.Context, parentIssueIDs []int64) (map[int64][]db.LinkedIssue, error) {
+	children := map[int64][]db.LinkedIssue{}
+	if len(parentIssueIDs) == 0 {
+		return children, nil
+	}
+	args := []any{parentIssueIDs}
+	query := `SELECT l.to_issue_id, child.id, child.uid, child.project_id, child.short_id, child.status
+		FROM links l
+		JOIN issues child ON child.id = l.from_issue_id
+		JOIN projects child_project ON child_project.id = child.project_id
+		WHERE l.type = 'parent'
+		  AND l.to_issue_id = ANY($1::bigint[])
+		  AND child.deleted_at IS NULL
+		  AND child_project.deleted_at IS NULL
+		  AND ` + authorizedLinkPredicate(ctx, "l.", &args) + `
+		ORDER BY l.to_issue_id, child.id`
+	rows, err := s.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, mapSQLError(err, nil)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var parentID int64
+		var child db.LinkedIssue
+		if err := rows.Scan(&parentID, &child.ID, &child.UID, &child.ProjectID, &child.ShortID, &child.Status); err != nil {
+			return nil, mapSQLError(err, nil)
+		}
+		db.RecordExposedIssue(ctx, child.ID)
+		children[parentID] = append(children[parentID], child)
+	}
+	return children, mapSQLError(rows.Err(), nil)
+}

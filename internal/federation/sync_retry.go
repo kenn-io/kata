@@ -105,8 +105,9 @@ type syncRetry struct {
 	// held marks a schedule a held poll recorded. Its identity leaves out the
 	// sync-progress timestamps, so a push that lands while the refusal is being
 	// recorded cannot erase it. blockedFor compares it that way.
-	held      bool
-	updatedAt time.Time
+	held        bool
+	retryOnTick bool
+	updatedAt   time.Time
 }
 
 // NewSyncRetries returns an empty schedule set with random jitter.
@@ -175,13 +176,19 @@ func (s *SyncRetries) snapshot(bindings []db.FederationBinding) map[int64]api.Fe
 
 // waiting returns the reason of the binding's schedule, or "" when it has
 // none, so the caller knows whether blocked needs the credential's identity.
-func (s *SyncRetries) waiting(projectID int64) string {
+func (s *SyncRetries) waiting(projectID int64, regular bool) string {
 	if s == nil {
 		return ""
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.states[projectID].Reason
+	state := s.states[projectID]
+	// A tick can arrive just before the deadline measured from completion.
+	// All wakes still observe that deadline.
+	if regular && state.retryOnTick {
+		return ""
+	}
+	return state.Reason
 }
 
 // blocked reports whether the runner must skip the binding now. A schedule
@@ -275,9 +282,7 @@ func (s *SyncRetries) recordSchedule(projectID int64, identity, target [32]byte,
 	if ok && started != nil && previous.version != *started && previous.target != target {
 		return
 	}
-	if ok && (previous.Reason != reason || previous.target != target) {
-		ok = false
-	}
+	ok = ok && previous.Reason == reason && previous.target == target
 	s.next++
 	next := syncRetry{identity: identity, target: target, held: held, version: s.next, updatedAt: updatedAt}
 	if hadPrevious && started != nil && previous.version != *started && previous.target == target {
@@ -305,14 +310,25 @@ func (s *SyncRetries) recordSchedule(projectID int64, identity, target [32]byte,
 		next.delay = nextRetryDelay(previous.delay, ok, max(refusedRetryInitialDelay, interval), max(refusedRetryMaxDelay, interval))
 		wait = max(next.delay-s.jitter(next.delay/4), interval, min(retryAfter, maxHonoredRetryAfter))
 	case syncRetryUnavailable:
-		next.delay = nextRetryDelay(previous.delay, ok, interval, max(unavailableRetryMaxDelay, interval))
+		limit := unavailableRetryMaxDelay
+		if fastHubFailure(status, err) {
+			limit = interval
+			next.retryOnTick = retryAfter == 0
+		}
+		next.delay = nextRetryDelay(previous.delay, ok, interval, max(limit, interval))
 		wait = max(next.delay-s.jitter(next.delay/4), interval, min(retryAfter, maxHonoredRetryAfter))
 	}
 	next.NextAttemptAt = completed.Add(wait).UTC()
-	if hadPrevious && previous.target == target && previous.NextAttemptAt.After(next.NextAttemptAt) {
-		next.NextAttemptAt = previous.NextAttemptAt
+	keepWait := next.retryOnTick && !previous.retryOnTick && previous.NextAttemptAt.After(completed)
+	if hadPrevious && previous.target == target && (keepWait || previous.NextAttemptAt.After(next.NextAttemptAt)) {
+		next.NextAttemptAt, next.retryOnTick = previous.NextAttemptAt, previous.retryOnTick
 	}
 	s.states[projectID] = next
+}
+
+func fastHubFailure(status int, err error) bool {
+	return status == http.StatusBadGateway ||
+		status == 0 && (errors.Is(err, connRefused) || errors.Is(err, connReset))
 }
 
 func nextRetryDelay(previous time.Duration, continuing bool, initial, limit time.Duration) time.Duration {

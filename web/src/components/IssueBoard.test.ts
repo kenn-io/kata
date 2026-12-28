@@ -495,9 +495,12 @@ describe('IssueBoard moves', () => {
     const dialog = screen.getByRole('dialog', { name: 'Ask user-b' })
     const send = within(dialog).getByRole('button', { name: 'Send request' })
     expect(send.hasAttribute('disabled')).toBe(true)
-    await fireEvent.input(within(dialog).getByRole('textbox', { name: 'Message' }), {
+    const message = within(dialog).getByRole('textbox', { name: 'Message' })
+    await fireEvent.input(message, {
       target: { value: '  Which parser API should ship?  ' },
     })
+    await fireEvent.keyDown(message, { key: 'Enter', keyCode: 229 })
+    expect(onAskIssue).not.toHaveBeenCalled()
     await fireEvent.click(send)
 
     expect(onAskIssue).toHaveBeenCalledWith(doing, 'user-b', 'Which parser API should ship?')
@@ -774,7 +777,7 @@ describe('IssueBoard moves', () => {
     expect(within(column('Open')).queryByRole('button', { name: 'Clear filters' })).toBeNull()
   })
 
-  it('closes the form when the refreshed board shows the task closed', async () => {
+  it('keeps the note when the refreshed board shows the task already completed', async () => {
     const board: { view?: ReturnType<typeof render> } = {}
     const onCompleteIssue = vi.fn<(issue: KataTaskSummary) => Promise<boolean>>(async () => {
       // The close saved but its response was lost, or someone else closed it first.
@@ -803,11 +806,19 @@ describe('IssueBoard moves', () => {
     await fireEvent.keyDown(cardButton('Write the parser'), { key: 'ArrowRight', altKey: true })
     const dialog = screen.getByRole('dialog', { name: 'Complete task' })
     await fillCompletion(dialog)
+    const note = within(dialog).getByRole<HTMLTextAreaElement>('textbox', {
+      name: /Completion note/,
+    }).value
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Complete' }))
 
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Complete task' })).toBeNull())
-    expect(await screen.findByText('Write the parser is closed.')).toBeTruthy()
-    expect(within(column('Closed')).getByText('Write the parser')).toBeTruthy()
+    expect((await within(dialog).findByRole('alert')).textContent).toContain('already completed')
+    expect(
+      within(dialog).getByRole<HTMLTextAreaElement>('textbox', { name: /Completion note/ }).value,
+    ).toBe(note)
+    const button = await within(dialog).findByRole<HTMLButtonElement>('button', {
+      name: 'Complete',
+    })
+    expect(button.disabled).toBe(true)
     expect(onCompleteIssue).toHaveBeenCalledOnce()
   })
 
@@ -969,7 +980,7 @@ describe('IssueBoard moves', () => {
     expect(onAddCard).not.toHaveBeenCalled()
   })
 
-  it('closes the completion form when the app fences drafts', async () => {
+  it('keeps the completion form open when the app fences drafts', async () => {
     const view = render(IssueBoard, { props: baseProps() })
 
     await fireEvent.keyDown(cardButton('Write the parser'), { key: 'ArrowRight', altKey: true })
@@ -977,7 +988,7 @@ describe('IssueBoard moves', () => {
 
     await view.rerender({ draftFenceGeneration: 1 })
 
-    expect(screen.queryByRole('dialog', { name: 'Complete task' })).toBeNull()
+    expect(screen.getByRole('dialog', { name: 'Complete task' })).toBeTruthy()
   })
 
   it('does not move cards and says why when changes are blocked', async () => {
@@ -1331,6 +1342,8 @@ describe('IssueBoard add card', () => {
     const input = within(column('Open')).getByRole('textbox', { name: 'New card in Open' })
     expect(document.activeElement).toBe(input)
     await fireEvent.input(input, { target: { value: '  Write release notes  ' } })
+    await fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
+    expect(onAddCard).not.toHaveBeenCalled()
     await fireEvent.keyDown(input, { key: 'Enter' })
 
     expect(onAddCard).toHaveBeenCalledWith('Write release notes')

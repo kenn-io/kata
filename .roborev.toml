@@ -20,9 +20,9 @@ Imports using `go.kenn.io/kata/...` are correct for this repository.
 
 ## Federation CLI is registered
 
-`cmd/kata/main.go` includes `newFederationCmd()` in the root command list,
-with implementation in `cmd/kata/federation.go` and lease subcommands in
-`cmd/kata/federation_lease.go`. `cmd/kata/main_test.go` pins that registration.
+`internal/cli/commands/commands.go` includes `fedcmd.NewFederationCmd()` in the root command list,
+with implementation in `internal/cli/fedcmd/federation.go` and lease subcommands in
+`internal/cli/fedcmd/federation_lease.go`. `internal/cli/commands/commands_test.go` pins that registration.
 Do not flag public `kata federation ...` docs as advertising an unavailable
 command unless those registrations or tests are removed.
 
@@ -236,18 +236,12 @@ self-update contract, missing assets in a successful release, or code/docs
 that claim signed updates exist before signing is implemented.
 
 Releases are published by an external release process. This repository keeps
-the build and packaging definitions (`.goreleaser.yaml`, `cmd/release-artifacts`,
-`docker/release`, `docker-bake.hcl`), and `workflow-validation.yml` builds a
-GoReleaser snapshot in pull requests that touch them. Pushing a tag here
-publishes nothing. Flag a change that adds a local script or workflow that
+the container image definition (`docker/release`, `docker-bake.hcl`), and
+`release-validation.yml` builds the image in pull requests that touch it.
+Pushing a tag here publishes nothing. Flag a change that adds a local script or workflow that
 creates tags or publishes releases (`docs/development/packaging.md#release-ownership`). Renaming a
-Homebrew archive breaks the tap updater's archive-name contract in
-`docs/development/packaging.md`; flag a rename without that coordination.
-
-Every GoReleaser entry point runs `make web-release-check` and must provision
-the pinned Node/Bun toolchain plus frozen web dependencies before creating or
-uploading a release. Missing those prerequisites is a valid release-blocking
-finding.
+Homebrew archive breaks the tap formula, which downloads the names listed in
+`docs/development/packaging.md`; flag a rename without a matching formula change.
 
 Stronger release provenance such as GPG tag verification, artifact signing, or
 SLSA-style attestations is future hardening work. Do not block current release
@@ -302,7 +296,7 @@ checks file naming and immutability; review the SQL itself.
 ## Pre-transaction close guards: accepted v1 trade-off
 
 `CheckSiblingCloseThrottle` and `CheckRepeatedMessageGuard` in
-`internal/daemon/close_guards.go` read before the `CloseIssueGuarded`
+`internal/daemon/issueapi/close_guards.go` read before the `CloseIssueGuarded`
 write tx, so concurrent closes can momentarily exceed the limit by one.
 Both guards run only when `[close.throttle] enabled = true`. The
 function comments document this trade-off; agents are
@@ -312,7 +306,7 @@ path exists, name it concretely.
 
 ## TUI close bypass: intentional trust-on-claim, scoped to reason=done
 
-`tuiBypassAllowed` in `internal/daemon/identity.go` skips
+`tuiBypassAllowed` in `internal/daemon/httpd/identity.go` skips
 substance/evidence validation only when `source == "tui"` AND
 `reason == "done"` (the only shape the interactive close keystroke
 produces) and the request arrived over owner-local transport (the Unix

@@ -9,7 +9,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 // Released schema 32: main with comment replies, before project hub relay.
@@ -20,7 +20,7 @@ var projectHubRelaySchema32 string
 func TestProjectHubRelayMigrationUpgradesVersion32(t *testing.T) {
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)

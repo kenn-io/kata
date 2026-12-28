@@ -8,13 +8,12 @@
   } from '@kenn-io/kit-ui'
   import { tick } from 'svelte'
   import { listRecurrences } from '../lib/api/generated/default/default'
-  import { formatDay } from '../lib/kata/dates'
   import type {
     KataCreateRecurrenceInput,
     KataPatchRecurrenceInput,
     KataRecurrence,
   } from '../lib/kata/types'
-  import { formatRRule } from '../lib/recurrence/rrule'
+  import { formatNextOccurrence, formatRRule } from '../lib/recurrence/rrule'
   import RecurrenceDialogs from './RecurrenceDialogs.svelte'
 
   interface Props {
@@ -155,9 +154,9 @@
           <div class="row">
             <strong>{recurrence.template_title}</strong>
             <span
-              >{formatRRule(recurrence.rrule)} · {recurrence.next_occurrence_key
-                ? `Next ${formatDay(recurrence.next_occurrence_key)}`
-                : 'Ended'}</span
+              >{formatRRule(recurrence.rrule)} · {formatNextOccurrence(
+                recurrence.next_occurrence_key,
+              )}</span
             >
             {#if recurrence.last_materialized_uid}<span
                 >Latest task <code>{recurrence.last_materialized_uid}</code></span

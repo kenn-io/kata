@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -912,6 +913,21 @@ type parentGraphQLTestRequest struct {
 	Repo    string
 	After   *string
 	RawBody []byte
+}
+
+func TestLongNonEnglishGitHubParentErrorStaysReadable(t *testing.T) {
+	// The body limit lands inside a character.
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, "a"+strings.Repeat("界", 4000))
+	}))
+	defer server.Close()
+	fetcher := newParentGraphQLTestFetcher(server.URL + "/graphql")
+
+	_, err := fetcher.ParentData(t.Context(), Binding{Host: "github.com", Owner: "example-owner", Repo: "example-repo"}, ParentRequest{})
+
+	require.Error(t, err)
+	assert.True(t, utf8.ValidString(err.Error()))
 }
 
 func newParentGraphQLTestFetcher(graphQLURL string) *HTTPFetcher {

@@ -43,6 +43,7 @@ test('Logbook counts only closed rows when open tasks are listed', async ({ page
   await expect(page.getByText('100 of 102 closed tasks')).toBeVisible()
   await page.locator('button.row').first().press('End')
   await expect(page.getByRole('button', { name: /Open example/ })).toHaveCount(1)
+  await expect(page.locator('button.row').last()).toHaveAccessibleName(/Open example/)
 })
 
 test('a failed page keeps the shown page on selection requests and off-page children stay reachable', async ({
@@ -66,7 +67,7 @@ test('a failed page keeps the shown page on selection requests and off-page chil
   await expect(page.getByRole('heading', { name: 'Completed 0902' })).toBeVisible()
   const child = page.getByRole('group', { name: 'Child' })
   await child.getByText('1 closed').click()
-  await child.getByText(/0901/).click()
+  await child.getByText('Completed 0901').click()
   await expect(page.getByRole('heading', { name: 'Completed 0901' })).toBeVisible()
   await expect(page.getByText('100 of 102 closed tasks')).toBeVisible()
   await page.getByRole('button', { name: 'Show more', exact: true }).click()
@@ -84,7 +85,6 @@ test('a failed page keeps the shown page on selection requests and off-page chil
   await expect(page.getByRole('heading', { name: 'Completed 1001' })).toBeVisible()
   await expect(parent).toBeInViewport()
   await parent.locator('.cell-title').click()
-  await parent.press('ArrowRight')
   await expect(page.getByRole('button', { name: /Completed 0901/ })).toBeVisible()
 })
 

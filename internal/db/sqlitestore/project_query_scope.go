@@ -119,7 +119,7 @@ func authorizedEventPredicate(ctx context.Context, args *[]any) string {
    CASE WHEN link.type='object' THEN link.value ELSE '{}' END,'$.to_issue_uid') AND ` + createdPeers + `))))`
 	closedPeers := authorizedIssuePredicate(ctx, "endpoint.project_id", args)
 	closedEvidencePeers := authorizedIssuePredicate(ctx, "endpoint.project_id", args)
-	predicate += ` AND (e.type<>'issue.closed' OR (
+	predicate += ` AND (e.type NOT IN ('issue.closed','issue.close_history') OR (
 	((COALESCE(json_extract(e.payload,'$.parent_uid'),'')='' AND
 	  COALESCE(json_extract(e.payload,'$.parent_short_id'),'')='')
 	 OR (COALESCE(json_type(e.payload,'$.parent_uid'),'')='text' AND

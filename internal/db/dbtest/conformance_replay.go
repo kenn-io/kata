@@ -18,11 +18,11 @@ func checkSnapshotReplayRejectsMalformedEventEntries(t *testing.T, store db.Stor
 	ctx := t.Context()
 	const created = "2026-07-15T12:00:00.000Z"
 	project := &db.ProjectExport{
-		ID: 5, UID: replayProjectUID, Name: "replay-project", CreatedAt: created,
+		ID: 5, UID: ReplayProjectUID, Name: "replay-project", CreatedAt: created,
 		Metadata: jsontext.Value(`{}`), Revision: 1,
 	}
 	issue := &db.IssueExport{
-		ID: 6, UID: replayIssueUID, ProjectID: project.ID, ShortID: "zz12",
+		ID: 6, UID: ReplayIssueUID, ProjectID: project.ID, ShortID: "zz12",
 		Title: "Replay validation", Status: "open", Author: "fixture-author",
 		CreatedAt: created, UpdatedAt: created, Metadata: jsontext.Value(`{}`), Revision: 1,
 	}
@@ -35,7 +35,7 @@ func checkSnapshotReplayRejectsMalformedEventEntries(t *testing.T, store db.Stor
 		{"issue.snapshot", `{"title":"Replay validation","comments":[{"teammate":"reviewer-7","body":"checked"}]}`},
 	} {
 		event := &db.EventExport{
-			ID: 10, UID: replayEventUID, OriginInstanceUID: replayInstanceUID,
+			ID: 10, UID: ReplayEventUID, OriginInstanceUID: ReplayInstanceUID,
 			ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
 			IssueID: &issue.ID, IssueUID: &issue.UID, Type: fixture.eventType,
 			Actor: "fixture-author", HLCPhysicalMS: 1784102400000, CreatedAt: created,
@@ -130,11 +130,12 @@ func checkSnapshotReplayCore(t *testing.T, target db.Storage, backend Backend) e
 		return err
 	}
 	if _, err := source.UpsertImportMapping(ctx, db.ImportMappingParams{
-		Source:     "example-tracker",
-		ExternalID: "issue-42",
-		ObjectType: "issue",
-		ProjectID:  project.ID,
-		IssueID:    &first.ID,
+		Source:         "example-tracker",
+		ExternalID:     "issue-42",
+		SourceSnapshot: &db.SourceSnapshot{Assignee: new("agent")},
+		ObjectType:     "issue",
+		ProjectID:      project.ID,
+		IssueID:        &first.ID,
 	}); err != nil {
 		return err
 	}
@@ -249,6 +250,7 @@ func checkSnapshotReplayCore(t *testing.T, target db.Storage, backend Backend) e
 	}
 	require.NotNil(t, mapping.IssueID)
 	assert.Equal(t, first.ID, *mapping.IssueID)
+	assert.Equal(t, new("agent"), mapping.SourceSnapshot.Assignee)
 
 	projectEventUIDs := replayEventUIDs(records, project.ID)
 	events, err := target.EventsByUIDs(ctx, project.ID, projectEventUIDs)

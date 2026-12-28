@@ -129,7 +129,7 @@ request_dimensions = true
 
 func TestDeploymentInvalidBoolEnvFailsLoudly(t *testing.T) {
 	t.Setenv("KATA_HOME", t.TempDir())
-	for _, name := range []string{"KATA_SEARCH_EMBEDDINGS_REQUEST_DIMENSIONS", "KATA_MCP_ENABLED", "KATA_MCP_ALL_PROJECTS"} {
+	for _, name := range []string{"KATA_SEARCH_EMBEDDINGS_COMMENTS", "KATA_SEARCH_EMBEDDINGS_REQUEST_DIMENSIONS", "KATA_MCP_ENABLED", "KATA_MCP_ALL_PROJECTS"} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv(name, "sometimes")
 			_, err := config.ReadDaemonConfig()
@@ -139,7 +139,7 @@ func TestDeploymentInvalidBoolEnvFailsLoudly(t *testing.T) {
 }
 
 func TestLocalProfileRejectsDeploymentControlReferences(t *testing.T) {
-	for _, key := range []string{"KATA_LISTEN", "KATA_WEB_LISTEN", "KATA_WEB_PUBLIC_ORIGIN", "KATA_MCP_ENABLED", "KATA_MCP_ACTOR", "KATA_MCP_PROJECTS", "KATA_MCP_ALL_PROJECTS", "KATA_MCP_STARTUP_SECTIONS", "KATA_MCP_TOKEN_FILE", "KATA_AUTH_TOKEN_FILE", "KATA_DOCBANK_URL", "KATA_DOCBANK_API_KEY_FILE", "KATA_DOCBANK_FOLDER", "KATA_DOCBANK_TRUST_PRIVATE_NETWORK", "KATA_SEARCH_EMBEDDINGS_API", "KATA_SEARCH_EMBEDDINGS_BASE_URL", "KATA_SEARCH_EMBEDDINGS_MODEL", "KATA_SEARCH_EMBEDDINGS_DIMS", "KATA_SEARCH_EMBEDDINGS_API_KEY_FILE", "KATA_SEARCH_EMBEDDINGS_DOCUMENT_PREFIX", "KATA_SEARCH_EMBEDDINGS_DOCUMENT_SUFFIX", "KATA_SEARCH_EMBEDDINGS_QUERY_PREFIX", "KATA_SEARCH_EMBEDDINGS_QUERY_SUFFIX", "KATA_SEARCH_EMBEDDINGS_REQUEST_DIMENSIONS", "KATA_BACKUP_DIR", "KATA_BACKUP_INTERVAL", "KATA_BACKUP_RETAIN"} {
+	for _, key := range []string{"KATA_LISTEN", "KATA_WEB_LISTEN", "KATA_WEB_PUBLIC_ORIGIN", "KATA_MCP_ENABLED", "KATA_MCP_ACTOR", "KATA_MCP_PROJECTS", "KATA_MCP_ALL_PROJECTS", "KATA_MCP_STARTUP_SECTIONS", "KATA_MCP_TOKEN_FILE", "KATA_AUTH_TOKEN_FILE", "KATA_DOCBANK_URL", "KATA_DOCBANK_API_KEY_FILE", "KATA_DOCBANK_FOLDER", "KATA_DOCBANK_TRUST_PRIVATE_NETWORK", "KATA_SEARCH_EMBEDDINGS_API", "KATA_SEARCH_EMBEDDINGS_BASE_URL", "KATA_SEARCH_EMBEDDINGS_MODEL", "KATA_SEARCH_EMBEDDINGS_DIMS", "KATA_SEARCH_EMBEDDINGS_API_KEY_FILE", "KATA_SEARCH_EMBEDDINGS_DOCUMENT_PREFIX", "KATA_SEARCH_EMBEDDINGS_DOCUMENT_SUFFIX", "KATA_SEARCH_EMBEDDINGS_QUERY_PREFIX", "KATA_SEARCH_EMBEDDINGS_QUERY_SUFFIX", "KATA_SEARCH_EMBEDDINGS_COMMENTS", "KATA_SEARCH_EMBEDDINGS_REQUEST_DIMENSIONS", "KATA_BACKUP_DIR", "KATA_BACKUP_INTERVAL", "KATA_BACKUP_RETAIN"} {
 		t.Run(key, func(t *testing.T) {
 			_, err := config.LocalProfileEnvironment(config.LocalProfileConfig{Home: t.TempDir(), Catalog: config.CatalogDaemonConfig{TokenEnv: key}}, true)
 			require.ErrorContains(t, err, "reserved environment key")
@@ -202,4 +202,22 @@ func TestDeploymentDocbankPrivateNetworkEnvironment(t *testing.T) {
 	cfg, err := config.ReadDaemonConfig()
 	require.NoError(t, err)
 	require.True(t, cfg.Docbank.TrustPrivateNetwork)
+}
+
+func TestCommentEmbeddingConsent(t *testing.T) {
+	clearEmbeddingEnv(t)
+	t.Setenv("KATA_HOME", t.TempDir())
+	const name = "KATA_SEARCH_EMBEDDINGS_COMMENTS"
+	for _, tc := range []struct {
+		file, env string
+		want      bool
+	}{
+		{"", "", false}, {"comments = true", "", true}, {"comments = true", " false ", false}, {"", "true", true},
+	} {
+		t.Setenv(name, tc.env)
+		cfg, err := config.ParseSearchConfig([]byte("[search.embeddings]\n" + tc.file + "\n"))
+		require.NoError(t, err)
+		require.Equal(t, tc.want, cfg.Embeddings.Comments)
+		require.False(t, cfg.Embeddings.Enabled())
+	}
 }

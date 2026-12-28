@@ -313,7 +313,7 @@ func (d *Store) CreateExternalRootBinding(
  WHERE connector_instance=? AND external_root_key=? ORDER BY id LIMIT 1`,
 			params.ConnectorInstance, params.ExternalRootKey).Scan(&historicalIssueID)
 		if historyErr == nil && historicalIssueID != issueID {
-			return db.ExternalRootBinding{}, db.Event{}, db.ErrExternalRootAlreadyBound
+			return db.ExternalRootBinding{}, db.Event{}, &db.ExternalRootHolderError{IssueID: historicalIssueID}
 		}
 		if historyErr != nil && !errors.Is(historyErr, sql.ErrNoRows) {
 			return db.ExternalRootBinding{}, db.Event{}, historyErr
@@ -321,8 +321,8 @@ func (d *Store) CreateExternalRootBinding(
 		existingMapping, mappingErr := importMappingBySource(
 			ctx, tx, params.ProjectID, "connector:"+params.ConnectorInstance, "issue", params.ExternalRootKey,
 		)
-		if mappingErr == nil && (existingMapping.IssueID == nil || *existingMapping.IssueID != issueID) {
-			return db.ExternalRootBinding{}, db.Event{}, db.ErrExternalRootAlreadyBound
+		if mappingErr == nil && existingMapping.IssueID != nil && *existingMapping.IssueID != issueID {
+			return db.ExternalRootBinding{}, db.Event{}, &db.ExternalRootHolderError{IssueID: *existingMapping.IssueID}
 		}
 		if mappingErr != nil && !errors.Is(mappingErr, db.ErrNotFound) {
 			return db.ExternalRootBinding{}, db.Event{}, mappingErr
@@ -1322,7 +1322,8 @@ func (d *Store) ResumeExternalRootBinding(
 	params db.ExternalRootActionParams,
 ) (db.ExternalRootBinding, db.Event, error) {
 	return d.externalRootAction(ctx, params, "resumed", "issue.external_root_resumed", `
- enabled=1, paused_reason='', next_attempt_at=NULL, updated_at=?`)
+ enabled=1, paused_reason='', next_attempt_at=NULL, last_error='', last_error_at=NULL,
+ consecutive_failures=0, updated_at=?`)
 }
 
 func (d *Store) UnbindExternalRootBinding(
@@ -1698,7 +1699,7 @@ func upsertPendingExternalCommentMapping(
 		imported_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
 	WHERE import_mappings.issue_id=excluded.issue_id
 	  AND import_mappings.comment_id=excluded.comment_id
-	RETURNING id, source, external_id, object_type, project_id, issue_id, comment_id, link_id, label, source_updated_at, imported_at`,
+	RETURNING id, source, external_id, object_type, project_id, issue_id, comment_id, link_id, label, source_updated_at, imported_at, source_snapshot`,
 		mapping.Source, mapping.ExternalID, mapping.ObjectType, mapping.ProjectID,
 		mapping.IssueID, mapping.CommentID, mapping.LinkID, mapping.Label, mapping.SourceUpdatedAt))
 	if errors.Is(err, db.ErrNotFound) {
@@ -1789,7 +1790,7 @@ func (d *Store) ApplyExternalFieldProjection(
  SET metadata=?, revision=?, updated_at=? WHERE id=?`, string(updated), newRevision, updatedAt, issue.ID); err != nil {
 			return db.Issue{}, nil, false, fmt.Errorf("apply external field projection: %w", err)
 		}
-		payload, err := marshalIssueMetadataUpdatePayload(diff, newRevision, updatedAt)
+		payload, err := db.MarshalIssueMetadataUpdatePayload(diff, newRevision, updatedAt)
 		if err != nil {
 			return db.Issue{}, nil, false, fmt.Errorf("marshal external field projection event: %w", err)
 		}

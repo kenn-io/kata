@@ -725,6 +725,10 @@ type ReadyIssuesResponse = ReadyResponseBody
 
 type ReadyIssuesErrorResponse = ErrorEnvelope
 
+type ClaimNextReadyIssueResponse = ClaimNextReadyIssueResponseBody
+
+type ClaimNextReadyIssueErrorResponse = ErrorEnvelope
+
 type ListRecurrencesResponse = ListRecurrencesResponseBody
 
 type ListRecurrencesErrorResponse = ErrorEnvelope
@@ -768,6 +772,20 @@ type SearchIssuesErrorResponseJSONDefault = ErrorEnvelope
 type ReadyIssuesGlobalResponse = ReadyGlobalResponseBody
 
 type ReadyIssuesGlobalErrorResponse = ErrorEnvelope
+
+type SearchAllIssuesResponse = SearchAllResponseBody
+
+type SearchAllIssuesErrorResponse = ErrorEnvelope
+
+type SearchAllIssuesErrorResponseJSON = ErrorEnvelope
+
+type SearchAllIssuesErrorResponseJSON403 = ErrorEnvelope
+
+type SearchAllIssuesErrorResponseJSON422 = ErrorEnvelope
+
+type SearchAllIssuesErrorResponseJSON500 = ErrorEnvelope
+
+type SearchAllIssuesErrorResponseJSONDefault = ErrorEnvelope
 
 type ListTeamsResponse = ListTeamsResponseBody
 
@@ -2365,6 +2383,14 @@ type ReadyIssuesResp struct {
 	JSONDefault  *ReadyIssuesErrorResponse
 }
 
+type ClaimNextReadyIssueResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *ClaimNextReadyIssueResponse
+	JSONDefault  *ClaimNextReadyIssueErrorResponse
+}
+
 type ListRecurrencesResp struct {
 	HTTPResponse *http.Response
 	Body         []byte
@@ -2443,6 +2469,19 @@ type ReadyIssuesGlobalResp struct {
 	StatusCode   int
 	JSON200      *ReadyIssuesGlobalResponse
 	JSONDefault  *ReadyIssuesGlobalErrorResponse
+}
+
+type SearchAllIssuesResp struct {
+	HTTPResponse *http.Response
+	Body         []byte
+	StatusCode   int
+	JSON200      *SearchAllIssuesResponse
+	JSON400      *SearchAllIssuesErrorResponse
+	JSON401      *SearchAllIssuesErrorResponseJSON
+	JSON403      *SearchAllIssuesErrorResponseJSON403
+	JSON422      *SearchAllIssuesErrorResponseJSON422
+	JSON500      *SearchAllIssuesErrorResponseJSON500
+	JSONDefault  *SearchAllIssuesErrorResponseJSONDefault
 }
 
 type ListTeamsResp struct {

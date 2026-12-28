@@ -273,7 +273,14 @@ func (d *Store) ResolveAPIToken(ctx context.Context, plaintext string) (db.APITo
 	if err != nil {
 		return db.APIToken{}, err
 	}
-	res, err := d.ExecContext(ctx, `
+	if tok.LastUsedAt != nil && time.Since(*tok.LastUsedAt) < time.Hour {
+		return tok, nil
+	}
+
+	// A later request can record usage if another writer holds the lock.
+	updateCtx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	res, err := d.ExecContext(updateCtx, `
 		 UPDATE api_tokens
 		   SET last_used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
 		 WHERE id = ?

@@ -25,4 +25,18 @@ jobs:
     steps:
       - env:
           RUN_RESULT: ${{ needs.run.result }}
-        run: test "$RUN_RESULT" = success
+          QUEUE_RESULTS: ${{ needs.run.outputs.queue-results }}
+        # A skipped job does not fail the reusable workflow, so check the
+        # queue's jobs one by one. Pull requests may skip jobs by path.
+        run: |
+          echo "run=$RUN_RESULT $QUEUE_RESULTS"
+          test "$RUN_RESULT" = success
+          if [ "$GITHUB_EVENT_NAME" = merge_group ]; then
+            test -n "$QUEUE_RESULTS"
+            for result in $QUEUE_RESULTS; do
+              if [ "${result#*=}" != success ]; then
+                echo "::error::Merge queue job did not succeed: $result"
+                exit 1
+              fi
+            done
+          fi

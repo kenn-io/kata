@@ -72,7 +72,10 @@ func (s *linearPublishSession) Create(ctx context.Context, issue db.Issue, admit
 	if err != nil {
 		return zero, err
 	}
-	data, mutationErr := s.session.mutate(ctx, payload, func() error { return admit(ctx) })
+	data, refused, mutationErr := s.session.mutate(ctx, payload, func() error { return admit(ctx) })
+	if refused != 0 {
+		return zero, issuesync.RejectedCreate(&issuesync.StatusError{Message: "linear refused the creation request", HTTPStatus: refused, Cause: mutationErr})
+	}
 	var result struct {
 		Create *struct {
 			Success *bool          `json:"success"`
@@ -142,6 +145,9 @@ func linearPublicationObservation(cfg Config, schema statusSchema, raw jsontext.
 	obs, err := statusObservation(issue, typ)
 	if err != nil {
 		return remote, err
+	}
+	if issue.AssigneeID == "" {
+		remote.SourceSnapshot = &db.SourceSnapshot{KeepPublishedOwner: true}
 	}
 	remote.Status = obs.Status
 	remote.RawStatus = obs.RawStatus

@@ -16,9 +16,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -104,7 +105,7 @@ func TestServiceRunWakesFederationOnCommittedEvent(t *testing.T) {
 		ProjectID: spokeProject.ID, Title: "wake federation", Author: "example-user",
 	})
 	require.NoError(t, err)
-	spokeService.broadcaster.Broadcast(daemon.NewEventMsg(spokeProject.ID, event))
+	spokeService.broadcaster.Broadcast(httpd.NewEventMsg(spokeProject.ID, event))
 
 	require.Eventually(t, func() bool {
 		_, issueErr := hubService.store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
@@ -292,7 +293,7 @@ func TestServiceRunEnqueuesHooksForFederationPulledEvents(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, spokeService.Close()) })
 	sink := &recordingHookSink{}
-	spokeService.publish = daemon.NewEventPublisher(spokeService.broadcaster, sink)
+	spokeService.publish = httpd.NewEventPublisher(spokeService.broadcaster, sink)
 
 	spokeProject, err := spokeService.store.CreateProjectWithUID(ctx, "spoke-project", hubProject.UID)
 	require.NoError(t, err)

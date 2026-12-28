@@ -27,6 +27,10 @@ func TestStorageConformance(t *testing.T) {
 			t.Helper()
 			store, err := testfix.OpenSQLite(t.Context(), filepath.Join(t.TempDir(), "kata.db"))
 			require.NoError(t, err)
+			t.Cleanup(func() {
+				// Check before removing the directory: Unix allows unlinking open databases.
+				require.Zero(t, store.Stats().OpenConnections, "scenario must close its database")
+			})
 			return store
 		},
 		OpenSame: func(t *testing.T, existing db.Storage) db.Storage {
@@ -40,13 +44,6 @@ func TestStorageConformance(t *testing.T) {
 		},
 		InstallRelayHistoryFullScanObserver: func(store db.Storage, observe func()) func() {
 			return sqlitestore.InstallRelayHistoryFullScanObserverForTest(store.(*sqlitestore.Store), observe)
-		},
-		OpenWithRelayCheckpointCapacity: func(t *testing.T, capacity int64) db.Storage {
-			t.Helper()
-			store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "kata.db"), db.WithRelayCheckpointCapacity(capacity))
-			require.NoError(t, err)
-			t.Cleanup(func() { _ = store.Close() })
-			return store
 		},
 		BackdateCommentCreated: backdateCommentCreated,
 		SeedLegacyPendingClaim: func(ctx context.Context, store db.Storage, requestUID string) error {

@@ -58,20 +58,6 @@ type RelayCursorExport struct {
 // ImportKind identifies this record for JSONL import and export.
 func (*RelayCursorExport) ImportKind() string { return "federation_relay_cursors" }
 
-// RelayDeliveryRecordBindingUID names the relay binding a delivery record
-// belongs to, or "" for a record that is not a relay delivery row.
-func RelayDeliveryRecordBindingUID(record ImportRecord) string {
-	switch r := record.(type) {
-	case *RelayOutboxExport:
-		return r.BindingUID
-	case *RelayInboxExport:
-		return r.BindingUID
-	case *RelayCursorExport:
-		return r.BindingUID
-	}
-	return ""
-}
-
 // ValidateRelayDeliveryRecord checks backup delivery fields against their retained hop envelope.
 func ValidateRelayDeliveryRecord(record ImportRecord) error {
 	var project, binding, stream, source, hash, digest, raw string

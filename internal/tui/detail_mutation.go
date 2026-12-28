@@ -8,6 +8,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // handleMutationKey dispatches the mutation bindings. Close/reopen and
@@ -93,7 +94,7 @@ func (dm detailModel) handleModalOpenKey(
 // even though no dm field is mutated (the dispatch is purely a
 // command).
 func (dm detailModel) dispatchPanelPromptCommit(
-	api detailAPI, kind inputKind, buf string,
+	api detailAPI, kind inputKind, buf string, replaceRevision int64,
 ) (detailModel, tea.Cmd) {
 	switch kind {
 	case inputLabelPrompt:
@@ -105,11 +106,11 @@ func (dm detailModel) dispatchPanelPromptCommit(
 	case inputAssignmentTTLPrompt:
 		return dm, dm.dispatchTimedAssignment(api, buf)
 	case inputParentPrompt:
-		return dm, dm.dispatchLink(api, "parent", buf)
+		return dm, dm.dispatchLink(api, "parent", buf, replaceRevision)
 	case inputBlockerPrompt:
-		return dm, dm.dispatchLink(api, "blocks", buf)
+		return dm, dm.dispatchLink(api, "blocks", buf, 0)
 	case inputLinkPrompt:
-		return dm, dm.dispatchLink(api, "related", buf)
+		return dm, dm.dispatchLink(api, "related", buf, 0)
 	case inputPriorityPrompt:
 		return dm, dm.dispatchSetPriority(api, buf)
 	}
@@ -157,7 +158,7 @@ func (dm detailModel) applyMutationState(m mutationDoneMsg) (detailModel, bool) 
 	if m.err != nil {
 		dm.err = m.err
 		dm.status = errorStyle.Render(
-			fmt.Sprintf("%s failed: %s", m.kind, m.err.Error()),
+			fmt.Sprintf("%s failed: %s", m.kind, sanitizeProseLine(m.err.Error())),
 		)
 		return dm, true
 	}
@@ -195,7 +196,7 @@ var successTemplates = map[string]struct{ success, failure string }{
 // carry it (the daemon's mutation envelope embeds the issue, but the
 // test fakes don't always populate that — and dm.issue is
 // authoritative).
-func mutationSuccessText(m mutationDoneMsg, iss *Issue) string {
+func mutationSuccessText(m mutationDoneMsg, iss *tuiclient.Issue) string {
 	ref := ""
 	if iss != nil {
 		ref = iss.ShortID
@@ -233,7 +234,7 @@ func (dm detailModel) dispatchClose(api detailAPI) tea.Cmd {
 	}
 	pid, ref, actor, gen := dm.scopePID, dm.issue.ShortID, dm.actor, dm.gen
 	return func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		resp, err := api.Close(ctx, pid, ref, actor)
 		return mutationDoneMsg{
@@ -251,10 +252,10 @@ func (dm detailModel) dispatchLabel(
 	}
 	pid, ref, actor, gen := dm.scopePID, dm.issue.ShortID, dm.actor, dm.gen
 	return func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		var (
-			resp *MutationResp
+			resp *tuiclient.MutationResp
 			err  error
 			kind string
 		)
@@ -283,7 +284,7 @@ func (dm detailModel) dispatchAssign(api detailAPI, owner string) tea.Cmd {
 		kind = "owner.clear"
 	}
 	return func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		resp, err := api.Assign(ctx, pid, ref, owner, actor)
 		return mutationDoneMsg{
@@ -307,7 +308,7 @@ func (dm detailModel) dispatchTimedAssignment(api detailAPI, value string) tea.C
 	}
 	pid, ref, actor, gen := dm.scopePID, dm.issue.ShortID, dm.actor, dm.gen
 	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), claimTimedAssignmentTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), tuiclient.ClaimTimedAssignmentTimeout)
 		defer cancel()
 		resp, err := api.ClaimTimedAssignment(ctx, pid, ref, actor, timeout)
 		return mutationDoneMsg{
@@ -323,7 +324,7 @@ func (dm detailModel) dispatchTimedAssignment(api detailAPI, value string) tea.C
 // and the ref shape, so we don't pre-validate the short_id format
 // here.
 func (dm detailModel) dispatchLink(
-	api detailAPI, linkType, target string,
+	api detailAPI, linkType, target string, replaceRevision int64,
 ) tea.Cmd {
 	if dm.issue == nil {
 		return nil
@@ -337,15 +338,38 @@ func (dm detailModel) dispatchLink(
 	if linkType == "related" {
 		kind = "link.relates"
 	}
-	body := LinkBody{Type: linkType, ToRef: toRef}
+	// A non-zero replaceRevision is a parent swap the user confirmed.
+	// The typed issue is the blocker of the open one, not the other way round.
+	body := tuiclient.LinkBody{Type: linkType, ToRef: toRef, Incoming: linkType == "blocks",
+		Replace: replaceRevision != 0, IfMatchRevision: replaceRevision}
 	return func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		resp, err := api.AddLink(ctx, pid, ref, body, actor)
 		return mutationDoneMsg{
 			origin: "detail", gen: gen, kind: kind, resp: resp, err: err,
 		}
 	}
+}
+
+// changesParent reports whether typed names something other than the current
+// parent. A bare "#" names nothing.
+func changesParent(childProject string, parent *tuiclient.IssueRef, typed string) bool {
+	if parent == nil {
+		return false
+	}
+	ref, _ := normalizeParentRef(typed)
+	return ref != "" && ref != parentRefFrom(childProject, parent) && ref != parent.QualifiedID && ref != parent.UID
+}
+
+// parentRefFrom names parent as a ref typed on child resolves it: a bare
+// short ID means child's project, so a parent elsewhere stays qualified.
+func parentRefFrom(childProject string, parent *tuiclient.IssueRef) string {
+	parentProject, _, _ := strings.Cut(parent.QualifiedID, "#")
+	if parentProject == childProject {
+		return parent.ShortID
+	}
+	return parent.QualifiedID
 }
 
 // dispatchSetPriority parses the priority prompt buffer. "-" clears,
@@ -374,7 +398,7 @@ func (dm detailModel) dispatchSetPriority(
 	}
 	pid, ref, actor, gen := dm.scopePID, dm.issue.ShortID, dm.actor, dm.gen
 	return func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		resp, err := api.SetPriority(ctx, pid, ref, priority, actor)
 		return mutationDoneMsg{

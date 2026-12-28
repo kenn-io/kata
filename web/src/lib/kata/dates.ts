@@ -87,3 +87,26 @@ export function formatDay(value: string): string {
     year: date.getFullYear() === new Date().getFullYear() ? undefined : 'numeric',
   })
 }
+
+// planningLabel names the shown day of a saved value and, when it has one, its
+// time. A value saved on another day than the one shown names that day too. A
+// value with no zone of its own is read in the task's zone, when it has one.
+export function planningLabel(saved: unknown, day: string, taskZone?: unknown): string {
+  const match =
+    typeof saved === 'string' ? /^(.{10})T([\d:.,]+?)(Z?)(?:\[(.+)\])?$/.exec(saved) : null
+  if (!match) return formatDay(day)
+  const ownZone = typeof taskZone === 'string' ? taskZone : ''
+  const [, savedDay = '', clock = '', utc, zone = utc ? 'UTC' : ownZone] = match
+  const time = `${clock.replace(/^(\d\d:\d\d):00$/, '$1')}${zone ? ` ${zone}` : ''}`
+  if (savedDay === day) return `${formatDay(day)}, ${time}`
+  return `${formatDay(day)} (${formatDay(savedDay)}, ${time})`
+}
+
+// ISO dates parse at UTC midnight, so the difference counts whole calendar days.
+export function redate(saved: unknown, shown: string, picked: string): string {
+  if (typeof saved !== 'string') return picked
+  const savedDay = saved.slice(0, 10)
+  if (!validISODate(savedDay) || !validISODate(shown) || !validISODate(picked)) return picked
+  const shift = Date.parse(picked) - Date.parse(shown)
+  return new Date(Date.parse(savedDay) + shift).toISOString().slice(0, 10) + saved.slice(10)
+}

@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	katauid "go.kenn.io/kata/internal/uid"
 	"modernc.org/sqlite"
 )
@@ -41,7 +42,7 @@ func TestCronPullMaterializesOnlyTouchedRuns(t *testing.T) {
 	_, err := d.InsertRemoteEvents(ctx, p.ID, []db.RemoteEvent{workflow, a, b})
 	require.NoError(t, err)
 	require.NoError(t, d.MaterializeFederatedProject(ctx, p.ID))
-	before, err := (db.CronSQL{Query: d}).Run(ctx, p.ID, "01ARZ3NDEKTSV4RRFFQ69G5FCC")
+	before, err := (crondb.CronSQL{Query: d}).Run(ctx, p.ID, "01ARZ3NDEKTSV4RRFFQ69G5FCC")
 	require.NoError(t, err)
 	// Admission can retain an observation before its pull page is materialized.
 	pendingB := cronPullRun(t, p, workflow, "01ARZ3NDEKTSV4RRFFQ69G5FCC", "pending B", 9_000_001_000_005)
@@ -53,12 +54,12 @@ func TestCronPullMaterializesOnlyTouchedRuns(t *testing.T) {
 	_, err = d.InsertRemoteEvents(ctx, p.ID, []db.RemoteEvent{c, later, older})
 	require.NoError(t, err)
 	require.NoError(t, d.MaterializeFederatedEvents(ctx, p.ID, []string{c.EventUID, later.EventUID, older.EventUID}))
-	after, err := (db.CronSQL{Query: d}).Run(ctx, p.ID, "01ARZ3NDEKTSV4RRFFQ69G5FCC")
+	after, err := (crondb.CronSQL{Query: d}).Run(ctx, p.ID, "01ARZ3NDEKTSV4RRFFQ69G5FCC")
 	require.NoError(t, err)
 	require.Equal(t, before, after, "a pull must leave runs outside its page unchanged")
 	// A page carrying only an older observation must keep the historical winner.
 	require.NoError(t, d.MaterializeFederatedEvents(ctx, p.ID, []string{older.EventUID}))
-	run, err := (db.CronSQL{Query: d}).Run(ctx, p.ID, "01ARZ3NDEKTSV4RRFFQ69G5FBB")
+	run, err := (crondb.CronSQL{Query: d}).Run(ctx, p.ID, "01ARZ3NDEKTSV4RRFFQ69G5FBB")
 	require.NoError(t, err)
 	require.Equal(t, "later A", run.Summary.Message)
 }
@@ -68,7 +69,7 @@ func seedCronPullHistory(t testing.TB, d *Store, p db.Project, count int) {
 	tx, err := d.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
-	validator := db.NewCronReplayValidator(tx, false)
+	validator := crondb.NewCronReplayValidator(tx, false)
 	var uid string
 	for i := range count {
 		typ := "issue.updated"
@@ -301,12 +302,12 @@ func TestCronPullConvergesAcrossSpokes(t *testing.T) {
 				require.NoError(t, store.MaterializeFederatedEvents(t.Context(), p.ID, []string{ev.EventUID}))
 			}
 		}
-		workflow, err := (db.CronSQL{Query: store}).Workflow(t.Context(), p.ID, "01ARZ3NDEKTSV4RRFFQ69G5FAA")
+		workflow, err := (crondb.CronSQL{Query: store}).Workflow(t.Context(), p.ID, "01ARZ3NDEKTSV4RRFFQ69G5FAA")
 		require.NoError(t, err)
 		require.Equal(t, "winner", workflow.Name)
 		require.Equal(t, "tester", workflow.Author)
 		require.Equal(t, updated.EventUID, workflow.DefinitionEventUID)
-		run, err := (db.CronSQL{Query: store}).Run(t.Context(), p.ID, "01ARZ3NDEKTSV4RRFFQ69G5FBB")
+		run, err := (crondb.CronSQL{Query: store}).Run(t.Context(), p.ID, "01ARZ3NDEKTSV4RRFFQ69G5FBB")
 		require.NoError(t, err)
 		require.Equal(t, "succeeded", run.Status)
 		require.Equal(t, &issue.UID, run.IssueUID)
@@ -349,11 +350,11 @@ func TestCronPullSnapshotsAndTombstones(t *testing.T) {
 		require.NoError(t, reference.MaterializeFederatedProject(t.Context(), p.ID))
 		require.Equal(t, cronPullRows(t, reference, p.ID), cronPullRows(t, d, p.ID))
 	}
-	workflow, err := (db.CronSQL{Query: d}).Workflow(t.Context(), p.ID, "01ARZ3NDEKTSV4RRFFQ69G5FAA")
+	workflow, err := (crondb.CronSQL{Query: d}).Workflow(t.Context(), p.ID, "01ARZ3NDEKTSV4RRFFQ69G5FAA")
 	require.NoError(t, err)
 	require.Equal(t, "winner", workflow.Name)
 	require.Equal(t, updated.EventUID, workflow.DefinitionEventUID)
-	storedJob, err := (db.CronSQL{Query: d}).Job(t.Context(), p.ID, "01ARZ3NDEKTSV4RRFFQ69G5FDD")
+	storedJob, err := (crondb.CronSQL{Query: d}).Job(t.Context(), p.ID, "01ARZ3NDEKTSV4RRFFQ69G5FDD")
 	require.NoError(t, err)
 	require.NotNil(t, storedJob.DeletedAt)
 	require.Equal(t, deleted.EventUID, storedJob.DefinitionEventUID)

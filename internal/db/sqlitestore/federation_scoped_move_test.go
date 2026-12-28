@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/shortid"
 	katauid "go.kenn.io/kata/internal/uid"
 )
@@ -684,7 +686,7 @@ func TestAcceptRelayDeliveriesStaysScopedForIssuesAndCron(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(3), cronAccepted.Through)
 
-	job, err := (db.CronSQL{Query: d}).Job(ctx, project.ID, jobUID)
+	job, err := (crondb.CronSQL{Query: d}).Job(ctx, project.ID, jobUID)
 	require.NoError(t, err)
 	require.Equal(t, "relayed-job", job.Name)
 
@@ -951,14 +953,14 @@ func TestAcknowledgeSupersededFederationSnapshotsReturnsAffectedIssueUIDs(t *tes
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
 
-	res, err := db.AcknowledgeSupersededFederationSnapshots(ctx, tx, p.ID, d.InstanceUID(), []string{snap1.EventUID, snap2.EventUID, "missing-event-uid"})
+	res, err := feddb.AcknowledgeSupersededFederationSnapshots(ctx, tx, p.ID, d.InstanceUID(), []string{snap1.EventUID, snap2.EventUID, "missing-event-uid"})
 	require.NoError(t, err)
 	require.Equal(t, int64(2), res.Deleted)
 	require.False(t, res.FullScope)
 	require.ElementsMatch(t, []string{first.UID, second.UID}, res.IssueUIDs)
 
 	// Calling again is a no-op with zero deleted rows and empty scope.
-	again, err := db.AcknowledgeSupersededFederationSnapshots(ctx, tx, p.ID, d.InstanceUID(), []string{snap1.EventUID, snap2.EventUID})
+	again, err := feddb.AcknowledgeSupersededFederationSnapshots(ctx, tx, p.ID, d.InstanceUID(), []string{snap1.EventUID, snap2.EventUID})
 	require.NoError(t, err)
 	require.Zero(t, again.Deleted)
 	require.False(t, again.FullScope)

@@ -326,3 +326,63 @@ url = "`+serverURL+`"
 	assert.False(t, ok, "a git-tracked .kata.local.toml must not be honored as a server override")
 	assert.Empty(t, path)
 }
+
+func TestFindLocalConfigLinkIntoRepository(t *testing.T) {
+	dir := initLocalDiscoveryGitRepo(t)
+	sub := filepath.Join(dir, "sub")
+	require.NoError(t, os.Mkdir(sub, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, LocalConfigFilename), nil, 0o600))
+	physical, err := filepath.EvalSymlinks(dir)
+	require.NoError(t, err)
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(sub, link); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+	_, path, ok, err := FindLocalConfig(t.Context(), link)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, filepath.Join(physical, LocalConfigFilename), path)
+}
+
+func TestFindLocalConfigMissingStart(t *testing.T) {
+	dir := initLocalDiscoveryGitRepo(t)
+	file := filepath.Join(dir, LocalConfigFilename)
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	_, path, ok, err := FindLocalConfig(t.Context(), filepath.Join(dir, "missing"))
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, file, path)
+}
+
+func TestFindLocalConfigGitDiscoveryError(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, ".git")
+	if err := os.Symlink(marker, marker); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+	link := filepath.Join(t.TempDir(), "workspace")
+	require.NoError(t, os.Symlink(dir, link))
+	_, _, ok, err := FindLocalConfig(t.Context(), link)
+	require.ErrorContains(t, err, filepath.Join(link, ".git"))
+	assert.False(t, ok)
+}
+
+func TestFindLocalConfigStopsAtWorkspaceBoundary(t *testing.T) {
+	parent, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	marker := filepath.Join(parent, ".git")
+	if err := os.Symlink(marker, marker); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+	dir := filepath.Join(parent, "workspace")
+	require.NoError(t, os.Mkdir(dir, 0o700))
+	writeLocalDiscoveryWorkspace(t, dir)
+	local := filepath.Join(dir, LocalConfigFilename)
+	require.NoError(t, os.WriteFile(local, nil, 0o600))
+
+	root, path, ok, err := FindLocalConfig(t.Context(), dir)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, dir, root)
+	assert.Equal(t, local, path)
+}

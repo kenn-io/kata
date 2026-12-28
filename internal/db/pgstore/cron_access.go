@@ -5,11 +5,12 @@ import (
 	"database/sql"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 )
 
 // CronAccessPolicy reads daemon-local cron authority.
 func (s *Store) CronAccessPolicy(ctx context.Context, projectUID string) (db.ProjectCronAccessPolicy, error) {
-	return db.ReadCronAccessPolicy(ctx, s, projectUID)
+	return crondb.ReadCronAccessPolicy(ctx, s, projectUID)
 }
 
 // SetCronAccessPolicy serializes CAS, epoch invalidation, and attributed audit.
@@ -21,7 +22,7 @@ func (s *Store) SetCronAccessPolicy(ctx context.Context, policy db.ProjectCronAc
 	var event db.Event
 	err := s.withProjectAccessTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		result, err = db.SetCronAccessPolicyTx(ctx, tx, policy)
+		result, err = crondb.SetCronAccessPolicyTx(ctx, tx, policy)
 		if err != nil {
 			return err
 		}
@@ -40,5 +41,5 @@ func (s *Store) SetCronAccessPolicy(ctx context.Context, policy db.ProjectCronAc
 // CronActorAccess reads the caller's effective grants in one read query without
 // taking the project-access lock. Callers intersect credential write authority separately.
 func (s *Store) CronActorAccess(ctx context.Context, projectUID, actor string) (db.CronAccess, error) {
-	return db.ReadCronActorAccess(ctx, s, projectUID, actor)
+	return crondb.ReadCronActorAccess(ctx, s, projectUID, actor)
 }

@@ -23,44 +23,6 @@ func layoutTestSetup(t *testing.T) (Model, func()) {
 	return m, cleanup
 }
 
-// TestLayout_PickLayout_Stacked verifies the stacked-fallback branch:
-// any width below the breakpoint OR any height below the breakpoint
-// must return splitlayout.Stacked. The post-Plan-8 thresholds are
-// width>=140, height>=36.
-func TestLayout_PickLayout_Stacked(t *testing.T) {
-	cases := []struct {
-		w, h int
-	}{
-		{100, 40}, // width below threshold
-		{160, 30}, // height below threshold
-		{139, 36}, // exactly one cell below width
-		{140, 35}, // exactly one row below height
-	}
-	for _, c := range cases {
-		if got := splitlayout.PickLayout(c.w, c.h); got != splitlayout.Stacked {
-			t.Errorf("splitlayout.PickLayout(%d, %d) = %v, want splitlayout.Stacked", c.w, c.h, got)
-		}
-	}
-}
-
-// TestLayout_PickLayout_Split verifies the split branch fires when
-// BOTH dimensions meet the breakpoint. 140x36 is the minimum split
-// terminal; 200x50 is comfortable.
-func TestLayout_PickLayout_Split(t *testing.T) {
-	cases := []struct {
-		w, h int
-	}{
-		{140, 36}, // exactly at breakpoint
-		{160, 40}, // typical wide
-		{200, 50}, // very wide
-	}
-	for _, c := range cases {
-		if got := splitlayout.PickLayout(c.w, c.h); got != splitlayout.Split {
-			t.Errorf("splitlayout.PickLayout(%d, %d) = %v, want splitlayout.Split", c.w, c.h, got)
-		}
-	}
-}
-
 // TestLayout_ResizeSplitToStacked_PreservesSelectionFocusDetail covers
 // the split → stacked transition while focusDetail is active. The
 // resulting m.view must be viewDetail (the user's focused pane), and
@@ -151,32 +113,6 @@ func TestLayout_ResizeStackedToSplit_PreservesFocusFromDetail(t *testing.T) {
 	}
 	if m.focus != focusDetail {
 		t.Errorf("focus=%v after stacked→split from viewDetail, want focusDetail", m.focus)
-	}
-}
-
-// TestLayout_SplitListPaneWidth_GrowsWithTerminal verifies the list
-// pane reclaims space on wide terminals so the title column stays
-// readable. The detail pane reserves documentSheetMaxWidth + gutter
-// + border (~100 cells) for the document sheet; everything beyond
-// that goes to the list pane up to a usability cap.
-func TestLayout_SplitListPaneWidth_GrowsWithTerminal(t *testing.T) {
-	cases := []struct {
-		termWidth int
-		want      int
-	}{
-		{140, 68},  // breakpoint minimum: floor at 68
-		{160, 68},  // still floored — detail wants ~100
-		{168, 68},  // exact transition: 168-100=68
-		{180, 80},  // grows: 180-100
-		{200, 100}, // user's terminal in the screenshot
-		{220, 110}, // capped at 110
-		{300, 110}, // still capped
-	}
-	for _, c := range cases {
-		got := splitConfig.ListWidth(c.termWidth)
-		if got != c.want {
-			t.Errorf("splitConfig.ListWidth(%d) = %d, want %d", c.termWidth, got, c.want)
-		}
 	}
 }
 

@@ -9,7 +9,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/google/jsonschema-go/jsonschema"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/agentguide"
@@ -88,10 +87,7 @@ func TestNativeGuideExamplesMatchCatalog(t *testing.T) {
 			for _, example := range examples {
 				tool := byName[example.Tool]
 				require.NotNil(t, tool, example.Tool)
-				var schema jsonschema.Schema
-				require.NoError(t, json.Unmarshal(mustJSON(t, tool.InputSchema), &schema))
-				resolved, err := schema.Resolve(nil)
-				require.NoError(t, err)
+				resolved := resolveToolInputSchema(t, tool.InputSchema)
 				require.NoError(t, resolved.Validate(example.Arguments), "%s: %s", example.Tool, mustJSON(t, example.Arguments))
 			}
 		})
@@ -99,6 +95,21 @@ func TestNativeGuideExamplesMatchCatalog(t *testing.T) {
 	md, _ := SkillMarkdown("workflow")
 	require.Contains(t, md, agentguide.MCPContract)
 	require.LessOrEqual(t, len(agentguide.MCPContract), 2000)
+	require.Contains(t, agentguide.MCPContract, "returned web_url")
+
+	checkBrief := func(name, text, claim string) {
+		t.Run(name+"/brief-before-claim", func(t *testing.T) {
+			before, _, found := strings.Cut(text, claim)
+			require.True(t, found, "missing %q", claim)
+			require.Contains(t, before, agentguide.MCPBriefRule)
+		})
+	}
+	checkBrief("MCPContract", agentguide.MCPContract, agentguide.MCPClaimRules)
+	for _, name := range []string{"quickstart", "claiming"} {
+		guide, ok := SkillMarkdown(name)
+		require.True(t, ok, name)
+		checkBrief(name, guide, `"tool":"kata_claim"`)
+	}
 }
 
 // An MCP-only client follows the published quickstart using fixture state.

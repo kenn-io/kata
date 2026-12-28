@@ -122,7 +122,7 @@ func (s *notionPublishSession) Create(ctx context.Context, issue db.Issue, admit
 	}
 	var wire wirePage
 	if err := s.session.requestWithAdmission(ctx, http.MethodPost, "/v1/pages", payload, &wire, func() error { return admit(ctx) }); err != nil {
-		return zero, err
+		return zero, issuesync.RejectedCreate(err)
 	}
 	return notionPublicationObservation(cfg, schema, wire, "")
 }

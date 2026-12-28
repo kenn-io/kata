@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/testfix"
 	"go.kenn.io/kit/atomicfile"
 )
 
@@ -118,44 +119,94 @@ func TestAutoCutoverRefusesSourceChangedAfterExport(t *testing.T) {
 	require.Empty(t, temps)
 }
 
-func TestAutoCutoverPreservesArtifactsWhenRestoreFails(t *testing.T) {
-	t.Setenv("KATA_HOME", t.TempDir())
-	ctx := t.Context()
-	path := filepath.Join(t.TempDir(), "kata.db")
-	source, err := sqlitestore.Open(ctx, path)
-	require.NoError(t, err)
-	_, err = source.ExecContext(ctx, `UPDATE meta SET value='28' WHERE key='schema_version'`)
-	require.NoError(t, err)
-	require.NoError(t, source.Close())
+// A failed install leaves the source retryable, or its backup when the restore
+// also fails, and keeps the cutover artifacts for inspection.
+func TestAutoCutoverInstallFailure(t *testing.T) {
+	stage := func(t *testing.T) string {
+		t.Helper()
+		t.Setenv("KATA_HOME", t.TempDir())
+		path := cutoverFilePath(filepath.Join(t.TempDir(), "kata.db"))
+		source, err := sqlitestore.Open(t.Context(), path)
+		require.NoError(t, err)
+		project, err := source.CreateProject(t.Context(), "example-project")
+		require.NoError(t, err)
+		_, _, err = source.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "backup issue", Author: "example-actor"})
+		require.NoError(t, err)
+		_, err = source.ExecContext(t.Context(), `UPDATE meta SET value='28' WHERE key='schema_version'`)
+		require.NoError(t, err)
+		require.NoError(t, source.Close())
+		return path
+	}
+	issueTitle := func(t *testing.T, path string) string {
+		t.Helper()
+		raw, err := sql.Open("sqlite", path)
+		require.NoError(t, err)
+		defer func() { require.NoError(t, raw.Close()) }()
+		var title string
+		require.NoError(t, raw.QueryRowContext(t.Context(), `SELECT title FROM issues WHERE title='backup issue'`).Scan(&title))
+		return title
+	}
 	installErr := errors.New("injected install failure")
-	restoreErr := errors.New("injected restore failure")
-	var backup string
-	err = autoCutover(ctx, path, cutoverOperations{
-		exportSource: exportCutoverSource,
-		replaceFile: func(from, to string) error {
-			if from == path {
-				backup = to
-				return atomicfile.Replace(from, to)
-			}
-			if from == backup {
-				return restoreErr
-			}
-			return installErr
-		},
+	run := func(path string, restore error) (backup string, err error) {
+		err = autoCutover(t.Context(), path, cutoverOperations{
+			exportSource: exportCutoverSource,
+			replaceFile: func(from, to string) error {
+				if from == path {
+					backup = to
+					return atomicfile.Replace(from, to)
+				}
+				if from == backup && restore != nil {
+					return restore
+				}
+				if from == backup {
+					return atomicfile.Replace(from, to)
+				}
+				return installErr
+			},
+		})
+		return backup, err
+	}
+
+	t.Run("restore fails", func(t *testing.T) {
+		path := stage(t)
+		restoreErr := errors.New("injected restore failure")
+		backup, err := run(path, restoreErr)
+		require.ErrorIs(t, err, installErr)
+		require.ErrorIs(t, err, restoreErr)
+		require.NoFileExists(t, path)
+		require.NotEmpty(t, backup)
+		require.FileExists(t, backup)
+		require.Equal(t, "backup issue", issueTitle(t, backup))
+		require.FileExists(t, path+".import.tmp.jsonl")
+		require.FileExists(t, path+".import.tmp.db")
+		require.ErrorIs(t, CheckCutoverSource(t.Context(), path), ErrCutoverInProgress)
 	})
-	require.ErrorIs(t, err, installErr)
-	require.ErrorIs(t, err, restoreErr)
-	require.NoFileExists(t, path)
-	require.FileExists(t, backup)
-	require.FileExists(t, path+".import.tmp.jsonl")
-	require.FileExists(t, path+".import.tmp.db")
-	require.ErrorIs(t, CheckCutoverSource(ctx, path), ErrCutoverInProgress)
+
+	t.Run("restore succeeds and retry upgrades", func(t *testing.T) {
+		path := stage(t)
+		backup, err := run(path, nil)
+		require.ErrorIs(t, err, installErr)
+		require.FileExists(t, path)
+		require.NotEmpty(t, backup)
+		require.NoFileExists(t, backup)
+		require.NoFileExists(t, path+".import.tmp.jsonl")
+		require.NoFileExists(t, path+".import.tmp.db")
+		version, err := sqlitestore.PeekSchemaVersion(t.Context(), path)
+		require.NoError(t, err)
+		require.Equal(t, 28, version)
+		require.Equal(t, "backup issue", issueTitle(t, path))
+		require.NoError(t, autoCutover(t.Context(), path, cutoverOperations{exportSource: exportCutoverSource, replaceFile: atomicfile.Replace}))
+		version, err = sqlitestore.PeekSchemaVersion(t.Context(), path)
+		require.NoError(t, err)
+		require.Equal(t, db.CurrentSchemaVersion(), version)
+		require.Equal(t, "backup issue", issueTitle(t, path))
+	})
 }
 
 // Index-only upgrades, and the one that adds the MCP Events table, must
 // match the fresh-store catalog without exporting.
 func TestAutoCutoverAddsIndexOnlyVersionsInPlace(t *testing.T) {
-	for _, version := range []int{41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 52} {
+	for _, version := range []int{41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 52, 71} {
 		t.Run(strconv.Itoa(version), func(t *testing.T) {
 			t.Setenv("KATA_HOME", t.TempDir())
 			path := indexOnlySource(t, version)
@@ -191,6 +242,9 @@ func TestAutoCutoverAddsIndexOnlyVersionsInPlace(t *testing.T) {
 					}
 					if entry[0].String == "table" && entry[1].String == "api_tokens" {
 						entry[3].String = strings.Replace(entry[3].String, ", access TEXT NOT NULL DEFAULT 'write',\n", ",\n  access       TEXT NOT NULL DEFAULT 'write',\n", 1)
+					}
+					if entry[0].String == "table" && entry[1].String == "import_mappings" {
+						entry[3].String = strings.Replace(entry[3].String, ", source_snapshot TEXT,\n", ",\n  source_snapshot       TEXT,\n", 1)
 					}
 					entries = append(entries, entry)
 				}
@@ -241,10 +295,14 @@ func indexOnlySource(t *testing.T, version int) string {
 	source, err := sqlitestore.Open(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = source.Close() })
-	_, err = source.ExecContext(t.Context(), `ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream`)
-	require.NoError(t, err)
-	_, err = source.ExecContext(t.Context(), `ALTER TABLE api_tokens DROP COLUMN access`)
-	require.NoError(t, err)
+	if version <= 52 {
+		_, err = source.ExecContext(t.Context(), testfix.DropCloseMessageSearchSQL+`ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream`)
+		require.NoError(t, err)
+		_, err = source.ExecContext(t.Context(), `ALTER TABLE api_tokens DROP COLUMN access`)
+		require.NoError(t, err)
+		_, err = source.ExecContext(t.Context(), `ALTER TABLE import_mappings DROP COLUMN source_snapshot`)
+		require.NoError(t, err)
+	}
 	if version < 51 {
 		// Schema 51 replaced the released schema 43 index with a header-UID index.
 		var raw []byte
@@ -277,6 +335,9 @@ func indexOnlySource(t *testing.T, version int) string {
 		{61, []string{"idx_cron_access_teams_team"}, []string{"cron_access_teams", "cron_access_policies"}},
 		{62, []string{"idx_events_close_idempotency"}, nil},
 		{63, []string{"idx_events_claim_violated"}, nil},
+		{65, []string{"idx_issue_claims_issue", "idx_pending_claim_requests_issue"}, nil},
+		{70, []string{"idx_events_link_history"}, nil},
+		{73, []string{"idx_events_next_claim"}, nil},
 	} {
 		if step.to > version {
 			for _, name := range step.indexes {
@@ -293,4 +354,46 @@ func indexOnlySource(t *testing.T, version int) string {
 	require.NoError(t, err)
 	require.NoError(t, source.Close())
 	return path
+}
+
+func TestAutoCutoverIndexesHistoricalCloseMessages(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "kata.db")
+	source, err := sqlitestore.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = source.Close() })
+	_, err = source.ExecContext(ctx, testfix.DropCloseMessageSearchSQL+`DROP INDEX idx_events_link_history; DROP INDEX idx_events_next_claim; UPDATE meta SET value='68' WHERE key='schema_version'`)
+	require.NoError(t, err)
+	project, err := source.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	issue, _, err := source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Upgrade", Author: "tester"})
+	require.NoError(t, err)
+	_, _, _, err = source.CloseIssue(ctx, issue.ID, "wontfix", "tester", "Retired the old formatter", nil)
+	require.NoError(t, err)
+	require.NoError(t, source.Close())
+
+	require.NoError(t, autoCutover(ctx, path, cutoverOperations{
+		exportSource: func(context.Context, string, string) (int64, error) {
+			t.Fatal("schema 68 must upgrade without exporting")
+			return 0, nil
+		},
+		replaceFile: atomicfile.Replace,
+	}))
+	upgraded, err := sqlitestore.Open(ctx, path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = upgraded.Close() })
+	version, err := upgraded.SchemaVersion(ctx)
+	require.NoError(t, err)
+	require.Equal(t, db.CurrentSchemaVersion(), version)
+	hits, err := upgraded.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: "formatter"})
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	require.Equal(t, issue.UID, hits[0].Issue.UID)
+	require.Equal(t, []string{"close_message"}, hits[0].MatchedIn)
+	_, err = upgraded.PurgeIssue(ctx, hits[0].Issue.ID, "tester", nil)
+	require.NoError(t, err)
+	var count int
+	require.NoError(t, upgraded.QueryRowContext(ctx, `SELECT count(*) FROM close_messages_fts WHERE close_messages_fts MATCH 'formatter'`).Scan(&count))
+	require.Zero(t, count)
 }

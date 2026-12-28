@@ -36,9 +36,11 @@ type opaqueIsError struct{ cause error }
 func (opaqueIsError) Error() string          { return "opaque sql error" }
 func (e opaqueIsError) Is(target error) bool { return errors.Is(e.cause, target) }
 
-func TestIsClientCanceled(t *testing.T) {
+func TestIsRequestCanceled(t *testing.T) {
 	dbErr := errors.New("database unreachable")
 	canceled, deadline, customCause, wrappedCause := cancelTestContexts(t)
+	shutdown, cancelShutdown := context.WithCancelCause(t.Context())
+	cancelShutdown(api.ErrShuttingDown)
 
 	for _, tc := range []struct {
 		name string
@@ -60,16 +62,19 @@ func TestIsClientCanceled(t *testing.T) {
 		{"active context with canceled err", t.Context(), context.Canceled, false},
 		{"server deadline exceeded", deadline, context.DeadlineExceeded, false},
 		{"server deadline with canceled err", deadline, context.Canceled, false},
+		{"shutdown raw", shutdown, context.Canceled, true},
+		{"shutdown cause returned by outbound call", shutdown, fmt.Errorf("post: %w", api.ErrShuttingDown), true},
+		{"shutdown mixed joined", shutdown, errors.Join(dbErr, context.Canceled), false},
 		{"custom cancel cause", customCause, context.Canceled, false},
 		{"custom cancel cause wrapping canceled", wrappedCause, context.Canceled, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, api.IsClientCanceled(tc.ctx, tc.err))
+			assert.Equal(t, tc.want, api.IsRequestCanceled(tc.ctx, tc.err))
 		})
 	}
 }
 
-func TestTransformHumaErrorClientCancel(t *testing.T) {
+func TestTransformHumaErrorRequestCancel(t *testing.T) {
 	canceled, _, customCause, _ := cancelTestContexts(t)
 
 	mux := http.NewServeMux()
@@ -95,8 +100,4 @@ func TestTransformHumaErrorClientCancel(t *testing.T) {
 		assert.Equal(t, tc.wantStatus, rec.Code)
 		assert.Equal(t, tc.wantCode, env.Error.Code)
 	}
-
-	rec := httptest.NewRecorder()
-	api.WriteClientClosed(rec)
-	assert.Equal(t, api.StatusClientClosedRequest, rec.Code)
 }

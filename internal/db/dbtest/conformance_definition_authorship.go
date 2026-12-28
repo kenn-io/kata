@@ -19,7 +19,7 @@ func checkPushedDefinitionAuthorship(t *testing.T, hub db.Storage) error {
 	require.NoError(t, err)
 	_, err = hub.EnableProjectFederation(ctx, project.ID, "hub-user")
 	require.NoError(t, err)
-	_, workflow := nativeFederationDefinitionsAs(t, hub, project, "hub-user")
+	_, workflow := NativeFederationDefinitionsAs(t, hub, project, "hub-user")
 	events, err := hub.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
 	require.NoError(t, err)
 	var created db.Event
@@ -38,7 +38,7 @@ func checkPushedDefinitionAuthorship(t *testing.T, hub db.Storage) error {
 		edit(&payload)
 		raw, err := json.Marshal(payload)
 		require.NoError(t, err)
-		event := portableNativeEvent(created)
+		event := PortableNativeEvent(created)
 		event.EventUID, err = uid.New()
 		require.NoError(t, err)
 		event.Type = kind
@@ -46,7 +46,7 @@ func checkPushedDefinitionAuthorship(t *testing.T, hub db.Storage) error {
 		event.Actor = "worker"
 		event.HLCPhysicalMS = physicalMS
 		event.Payload = jsontext.Value(raw)
-		resignNativeEvent(t, &event)
+		ResignNativeEvent(t, &event)
 		sourceEventID++
 		_, err = hub.IngestFederationEvents(ctx, db.FederationIngestParams{EventFeatures: db.CronEventFeature, ProjectID: project.ID, SpokeInstanceUID: spokeUID, BoundActor: "worker", Events: []db.FederationIngestEvent{{SourceEventID: sourceEventID, Event: event}}})
 		return err

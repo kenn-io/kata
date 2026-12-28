@@ -1,13 +1,17 @@
 package tui
 
-import "testing"
+import (
+	"testing"
+
+	"go.kenn.io/kata/internal/tui/tuiclient"
+)
 
 // setupSeededCache returns a cache pre-populated with one issue for the
 // canonical test project, plus the key used to seed it.
 func setupSeededCache() (*issueCache, cacheKey) {
 	c := newIssueCache()
 	k := cacheKey{projectID: 7}
-	c.put(k, []Issue{{ShortID: "aaa1"}})
+	c.put(k, []tuiclient.Issue{{ShortID: "aaa1"}})
 	return c, k
 }
 
@@ -26,7 +30,7 @@ func TestCache_PutThenStaleThenRefetch(t *testing.T) {
 	assertStale(t, c, false)
 	c.markStale()
 	assertStale(t, c, true)
-	c.put(k, []Issue{{ShortID: "bbb2"}})
+	c.put(k, []tuiclient.Issue{{ShortID: "bbb2"}})
 	assertStale(t, c, false)
 	if len(c.data) != 1 || c.data[0].ShortID != "bbb2" {
 		t.Fatalf("data = %+v, want [{ShortID:bbb2}]", c.data)
@@ -62,7 +66,7 @@ func TestCache_MarkStaleIdempotent(t *testing.T) {
 func TestCache_RenderFilterDoesNotChangeSlotKey(t *testing.T) {
 	m := Model{
 		scope: scope{projectID: 7},
-		list: listModel{filter: ListFilter{
+		list: listModel{filter: tuiclient.ListFilter{
 			Status: "open", Owner: "alice", Search: "bug", Labels: []string{"prio-1"},
 		}},
 	}

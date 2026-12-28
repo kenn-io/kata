@@ -11,7 +11,7 @@ func checkCloseRemovesNeedsReview(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
 	project, err := store.CreateProject(ctx, "example-project")
 	require.NoError(t, err)
-	issue, err := createFixtureIssue(ctx, store, project.ID, "Example issue", "worker", nil)
+	issue, err := CreateFixtureIssue(ctx, store, project.ID, "Example issue", "worker", nil)
 	require.NoError(t, err)
 	for _, label := range []string{"needs-review", "bug"} {
 		_, _, err := store.AddLabelAndEvent(ctx, issue.ID, db.LabelEventParams{Label: label, EventType: "issue.labeled", Actor: "worker"})

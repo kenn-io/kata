@@ -8,11 +8,14 @@ import (
 	"fmt"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/testenv/sqlcount"
 )
 
 // RunUISnapshotGraphReachContract checks that graph traversal stays within visible issues.
@@ -80,6 +83,84 @@ func RunUISnapshotGraphReachContract(t *testing.T, open func(*testing.T) db.Stor
 			require.ElementsMatch(t, tc.links, links)
 		})
 	}
+}
+
+// RunUISnapshotGraphStatementsContract checks that a selected issue's links and
+// graph cost the same number of statements however many links they hold. store
+// must count statements run under a sqlcount.Counter context.
+func RunUISnapshotGraphStatementsContract(t *testing.T, store db.Storage) {
+	t.Helper()
+	ctx := t.Context()
+	project := createCursorProject(ctx, t, store)
+	source := createCursorIssue(ctx, t, store, project.ID, "Source")
+	link := func(count int) {
+		for range count {
+			createCursorLink(ctx, t, store, source, createCursorIssue(ctx, t, store, project.ID, "Peer"), "blocks")
+		}
+		// A deleted peer is outside the graph but still exists, so its link is
+		// neither a graph link nor an unresolved reference.
+		deleted := createCursorIssue(ctx, t, store, project.ID, "Deleted peer")
+		createCursorLink(ctx, t, store, source, deleted, "blocks")
+		_, _, _, err := store.SoftDeleteIssue(ctx, deleted.ID, "user-a", "")
+		require.NoError(t, err)
+	}
+	statements := func(wantLinks int) int64 {
+		var counter sqlcount.Counter
+		snapshot, err := store.(db.UIStore).ReadUISnapshot(counter.Context(ctx), db.UISnapshotQuery{
+			View: "all-open", SelectedIssueUID: source.UID, IncludeGraph: true,
+		})
+		require.NoError(t, err)
+		require.Len(t, snapshot.SelectedLinks, wantLinks)
+		require.Len(t, snapshot.GraphLinks, wantLinks)
+		require.Empty(t, snapshot.GraphUnresolvedRefs)
+		return counter.Count()
+	}
+	link(1)
+	few := statements(1)
+	require.Positive(t, few)
+	link(4)
+	require.Equal(t, few, statements(5))
+}
+
+// RunUISnapshotUnresolvedGraphContract checks which end of a graph link is
+// reported when that end's issue no longer exists. exec must run statements
+// with foreign keys and link triggers off.
+func RunUISnapshotUnresolvedGraphContract(t *testing.T, store db.Storage, exec func(statement string)) {
+	t.Helper()
+	ctx := t.Context()
+	project := createCursorProject(ctx, t, store)
+	source := createCursorIssue(ctx, t, store, project.ID, "Source")
+	const missingBlocked, missingBlocker = "01J00000000000000000000001", "01J00000000000000000000002"
+	const missingParent, missingChild = "01J00000000000000000000003", "01J00000000000000000000004"
+	for _, link := range []struct {
+		fromID, toID   int64
+		fromUID, toUID string
+		kind           string
+	}{
+		{source.ID, 9001, source.UID, missingBlocked, "blocks"},
+		{9002, source.ID, missingBlocker, source.UID, "blocks"},
+		{source.ID, 9003, source.UID, missingParent, "parent"},
+		{9004, source.ID, missingChild, source.UID, "parent"},
+	} {
+		exec(fmt.Sprintf(`INSERT INTO links(from_issue_id, to_issue_id, from_issue_uid, to_issue_uid, type, author)
+			VALUES(%d, %d, '%s', '%s', '%s', 'user-a')`, link.fromID, link.toID, link.fromUID, link.toUID, link.kind))
+	}
+	snapshot, err := store.(db.UIStore).ReadUISnapshot(ctx, db.UISnapshotQuery{
+		View: "all-open", SelectedIssueUID: source.UID, IncludeGraph: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, []db.UIGraphUnresolvedRef{
+		{UID: missingBlocked, Side: "to", Kind: "blocks", OtherUID: source.UID},
+		{UID: missingBlocker, Side: "from", Kind: "blocks", OtherUID: source.UID},
+		{UID: missingParent, Side: "from", Kind: "parent", OtherUID: source.UID},
+		{UID: missingChild, Side: "to", Kind: "parent", OtherUID: source.UID},
+	}, snapshot.GraphUnresolvedRefs)
+	require.Equal(t, []db.UIGraphEdge{
+		{FromUID: source.UID, ToUID: missingBlocked, Kind: "blocks", Layout: true},
+		{FromUID: missingBlocker, ToUID: source.UID, Kind: "blocks", Layout: true},
+		{FromUID: missingParent, ToUID: source.UID, Kind: "parent", Layout: true},
+		{FromUID: source.UID, ToUID: missingChild, Kind: "parent", Layout: true},
+	}, snapshot.GraphEdges)
 }
 
 // RunUISnapshotCompletenessContract verifies that an unbounded browser
@@ -399,6 +480,15 @@ func RunUISnapshotCollectionContract(t *testing.T, open func(*testing.T) db.Stor
 	require.NoError(t, err)
 	require.True(t, changed)
 
+	for status, want := range map[string]string{"open": parent.UID, "closed": closedLinked.UID} {
+		references, err := uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{
+			AllowedIssueIDs: []int64{parent.ID, closedLinked.ID}, Status: status, Limit: 1,
+		})
+		require.NoError(t, err)
+		require.Len(t, references.Issues, 1)
+		require.Equal(t, want, references.Issues[0].UID)
+	}
+
 	graph, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{
 		View: "all-open", SelectedIssueUID: parent.UID, IncludeGraph: true,
 	})
@@ -406,6 +496,87 @@ func RunUISnapshotCollectionContract(t *testing.T, open func(*testing.T) db.Stor
 	require.Contains(t, uiIssueUIDs(graph.GraphIssues), closedLinked.UID,
 		"graph authority must not inherit the collection's open-status filter")
 	require.NotEmpty(t, graph.GraphLinks)
+
+	searchProject, err := store.CreateProject(ctx, "North Équipe")
+	require.NoError(t, err)
+	searchTarget := createCursorIssue(ctx, t, store, searchProject.ID, "Alpha task")
+	createCursorIssue(ctx, t, store, searchProject.ID, "Beta task")
+	for _, text := range []string{
+		"north equipe#" + strings.ToUpper(searchTarget.ShortID) + " alpha",
+		"#" + searchTarget.ShortID,
+	} {
+		found, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Text: text})
+		require.NoError(t, err)
+		require.Equal(t, []string{searchTarget.UID}, uiIssueUIDs(found.Issues), "text %q", text)
+	}
+
+	for _, text := range []string{
+		"#", "E#", "north equipe",
+		"North Équipe#" + searchTarget.ShortID + " beta",
+		"North Équipe#" + searchTarget.ShortID + " quipe",
+	} {
+		found, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Text: text})
+		require.NoError(t, err)
+		assert.Empty(t, uiIssueUIDs(found.Issues), "text %q", text)
+	}
+
+	addCursorLabel(ctx, t, store, searchTarget, "ui")
+	labeled, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Labels: []string{"UI"}})
+	require.NoError(t, err)
+	require.Equal(t, []string{searchTarget.UID}, uiIssueUIDs(labeled.Issues))
+}
+
+// RunUIReferenceSearchContract checks case-insensitive task picker searches.
+func RunUIReferenceSearchContract(t *testing.T, open func(*testing.T) db.Storage) {
+	t.Helper()
+	store := open(t)
+	uiStore, ok := store.(db.UIStore)
+	require.True(t, ok)
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "Équipe")
+	require.NoError(t, err)
+	report := createCursorIssue(ctx, t, store, project.ID, "Отчёт по продажам: snake_case done")
+	other := createCursorProject(ctx, t, store)
+	createCursorIssue(ctx, t, store, other.ID, "snakeXcase done")
+
+	for _, query := range []string{
+		"Отчёт", "отчёт", "snake_case", "équipe", "équipe#" + report.ShortID,
+		"отчёт done", "done отчёт",
+	} {
+		references, err := uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: query, Limit: 20})
+		require.NoError(t, err)
+		require.Len(t, references.Issues, 1, "query %q", query)
+		require.Equal(t, report.UID, references.Issues[0].UID, "query %q", query)
+	}
+	for _, query := range []string{"отчёт missing", "équipe done"} {
+		references, err := uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: query, Limit: 20})
+		require.NoError(t, err)
+		require.Empty(t, references.Issues, "query %q", query)
+	}
+
+	earlier, err := store.CreateProject(ctx, "Aardvark")
+	require.NoError(t, err)
+	createCursorIssue(ctx, t, store, earlier.ID, "Page about login")
+	phrase := createCursorIssue(ctx, t, store, project.ID, "Add login page")
+	references, err := uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: "Login  page", Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, references.Issues, 1)
+	require.Equal(t, phrase.UID, references.Issues[0].UID)
+
+	createCursorIssue(ctx, t, store, earlier.ID, "Form for signup")
+	literal := createCursorIssue(ctx, t, store, project.ID, "Add signup  form")
+	references, err = uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: "Signup  form", Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, references.Issues, 1)
+	require.Equal(t, literal.UID, references.Issues[0].UID)
+
+	var pasted strings.Builder
+	for i := range 1100 {
+		fmt.Fprintf(&pasted, "word%d ", i)
+	}
+	references, err = uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: pasted.String(), Limit: 1})
+	require.NoError(t, err)
+	require.Empty(t, references.Issues)
 }
 
 // RunUISnapshotChildLinkContract verifies that the parent links in a browser
@@ -519,6 +690,49 @@ func RunUISnapshotChildLinkContract(t *testing.T, open func(*testing.T) db.Stora
 		require.Equal(t, db.ChildCounts{}, scopedRels[lonelyParent.ID].Children)
 		require.Equal(t, db.ChildCounts{}, uiParentLinkCounts(snap.CollectionLinks, lonelyParent.UID))
 	})
+}
+
+// RunUISnapshotSelectedLinkTitleContract verifies that the selected issue's
+// links name peers the collection's status filter omits, within the caller's
+// authorized issues.
+func RunUISnapshotSelectedLinkTitleContract(t *testing.T, open func(*testing.T) db.Storage) {
+	t.Helper()
+	store := open(t)
+	uiStore, ok := store.(db.UIStore)
+	require.True(t, ok, "storage backend must implement db.UIStore")
+	ctx := t.Context()
+	project := createCursorProject(ctx, t, store)
+	selected := createCursorIssue(ctx, t, store, project.ID, "Selected issue")
+	closed := createCursorIssue(ctx, t, store, project.ID, "Closed peer")
+	hidden := createCursorIssue(ctx, t, store, project.ID, "Hidden peer")
+	createCursorLink(ctx, t, store, closed, selected, "blocks")
+	createCursorLink(ctx, t, store, selected, hidden, "related")
+	_, _, _, err := store.CloseIssue(ctx, closed.ID, "done", "user-a", "Finished the example work", nil)
+	require.NoError(t, err)
+
+	type titles struct{ from, to string }
+	for _, tc := range []struct {
+		name    string
+		allowed []int64
+		want    []titles
+	}{
+		{"unrestricted", nil, []titles{{"Closed peer", "Selected issue"}, {"Selected issue", "Hidden peer"}}},
+		{"allowlist", []int64{selected.ID, closed.ID}, []titles{{"Closed peer", "Selected issue"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snapshot, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{
+				View: "all-open", Statuses: []string{"open"},
+				SelectedIssueUID: selected.UID, AllowedIssueIDs: tc.allowed,
+			})
+			require.NoError(t, err)
+			require.NotContains(t, uiIssueUIDs(snapshot.Issues), closed.UID)
+			got := make([]titles, 0, len(snapshot.SelectedLinks))
+			for _, link := range snapshot.SelectedLinks {
+				got = append(got, titles{link.FromTitle, link.ToTitle})
+			}
+			require.ElementsMatch(t, tc.want, got)
+		})
+	}
 }
 
 // RunUISnapshotDescendantsContract verifies that IncludeDescendants adds every
@@ -853,6 +1067,10 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 		}
 	})
 
+	t.Run("text matches every word in any order", func(t *testing.T) {
+		checkSearchWords(t, open(t))
+	})
+
 	t.Run("meaning matches pass the text filter only", func(t *testing.T) {
 		store := open(t)
 		uiStore := store.(db.UIStore)
@@ -1060,7 +1278,7 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 		require.Equal(t, "2026-08-31", snapshot.Issues[0].DeadlineOnDate)
 	})
 
-	t.Run("selected issue keeps bare schedule unprojected", func(t *testing.T) {
+	t.Run("selected issue projects bare timed schedule", func(t *testing.T) {
 		store := open(t)
 		ctx := t.Context()
 		project := createCursorProject(ctx, t, store)
@@ -1075,8 +1293,50 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 		})
 		require.NoError(t, err)
 		require.NotNil(t, snapshot.SelectedIssue)
-		require.Empty(t, snapshot.SelectedIssue.ScheduledOnDate)
+		require.Equal(t, "2026-11-13", snapshot.SelectedIssue.ScheduledOnDate)
 		require.Equal(t, "2026-11-13", snapshot.Issues[0].ScheduledOnDate)
+	})
+
+	t.Run("selected issue reads a bare schedule in the recurrence timezone", func(t *testing.T) {
+		store := open(t)
+		ctx := t.Context()
+		project := createCursorProject(ctx, t, store)
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+			ProjectID: project.ID, Title: "Recurrence schedule", Author: "user-a",
+			Metadata: map[string]jsontext.Value{
+				"scheduled_on": jsontext.Value(`"2026-08-01T23:30"`),
+				"deadline_on":  jsontext.Value(`"2026-08-01T23:30"`),
+			},
+		})
+		require.NoError(t, err)
+		_, err = store.CreateRecurrenceForIssue(ctx, db.CreateRecurrenceForIssueIn{
+			IssueID: issue.ID,
+			Recurrence: db.CreateRecurrenceIn{
+				ProjectID: project.ID, Actor: "user-a", Rule: "FREQ=DAILY;COUNT=2",
+				DTStart: "2026-08-01", Timezone: "America/Los_Angeles",
+				Template: db.RecurrenceTemplate{Title: issue.Title},
+			},
+		})
+		require.NoError(t, err)
+		_, err = store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
+			IssueID: issue.ID, Actor: "user-a",
+			Patch: map[string]jsontext.Value{
+				"scheduled_on": jsontext.Value(`"2026-08-01T23:30"`),
+				"timezone":     jsontext.Value(`null`),
+			},
+		})
+		require.NoError(t, err)
+
+		snapshot, err := store.(db.UIStore).ReadUISnapshot(ctx, db.UISnapshotQuery{
+			ProjectUID: project.UID, View: "all-open", SelectedIssueUID: issue.UID,
+			TimeZone: "UTC", DefaultTimezone: "UTC",
+		})
+		require.NoError(t, err)
+		require.NotNil(t, snapshot.SelectedIssue)
+		require.Len(t, snapshot.Issues, 1)
+		require.Equal(t, "2026-08-02", snapshot.Issues[0].ScheduledOnDate)
+		require.Equal(t, "2026-08-02", snapshot.SelectedIssue.ScheduledOnDate)
+		require.Equal(t, "2026-08-01", snapshot.SelectedIssue.DeadlineOnDate)
 	})
 
 	t.Run("selected issues project timed planning dates", func(t *testing.T) {
@@ -1239,6 +1499,54 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 		require.NoError(t, err)
 		require.Empty(t, selected.SelectedLinks)
 	})
+}
+
+func createSearchIssueWithComment(t *testing.T, store db.Storage, projectID int64) db.Issue {
+	t.Helper()
+	ctx := t.Context()
+	safari, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+		ProjectID: projectID, Title: "Safari login callback fails", Author: "user-a", Body: "Échec de connexion",
+	})
+	require.NoError(t, err)
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{
+		IssueID: safari.ID, Author: "user-a", Body: `Причина: stale nonce cookie in cache\login_100%`,
+	})
+	require.NoError(t, err)
+	return safari
+}
+
+func checkSearchWords(t *testing.T, store db.Storage) {
+	t.Helper()
+	ctx := t.Context()
+	project := createCursorProject(ctx, t, store)
+	milk := createCursorIssue(ctx, t, store, project.ID, "Buy oat milk")
+	createCursorIssue(ctx, t, store, project.ID, "Buy oat flour")
+	createCursorIssue(ctx, t, store, project.ID, "Warm milk")
+	safari := createSearchIssueWithComment(t, store, project.ID)
+	login := createCursorIssue(ctx, t, store, project.ID, "Ошибка входа в систему")
+	city := createCursorIssue(ctx, t, store, project.ID, "İstanbul")
+	for _, tc := range []struct {
+		query string
+		want  []string
+	}{
+		{"buy milk", []string{milk.UID}},
+		{"milk oat", []string{milk.UID}},
+		{"safari nonce", []string{safari.UID}},
+		{"причина", []string{safari.UID}},
+		{`échec cache\login_100%`, []string{safari.UID}},
+		{"échec milk", nil},
+		{"Ошибка", []string{login.UID}},
+		{"ошибка", []string{login.UID}},
+		{"İstanbul", []string{city.UID}},
+		{strings.Repeat("x", 50000), nil},
+		{"buy oat_milk", nil},
+		{"buy oat%milk", nil},
+		{strings.Repeat("buy ", 65535) + "milk", []string{milk.UID}},
+	} {
+		snapshot, err := store.(db.UIStore).ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Text: tc.query})
+		require.NoError(t, err)
+		assert.ElementsMatch(t, tc.want, uiIssueUIDs(snapshot.Issues))
+	}
 }
 
 func createCursorLink(

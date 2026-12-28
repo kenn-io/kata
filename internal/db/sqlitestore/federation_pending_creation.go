@@ -7,12 +7,13 @@ import (
 	"errors"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // Only new local creation under a negotiated upstream earns pending status.
 // Historical snapshots and replay cannot promote source labels into proof.
 func (d *Store) retainPendingCreationTx(ctx context.Context, tx *sql.Tx, event db.Event) error {
-	if db.RelayStateCapture(ctx) || event.OriginInstanceUID != d.instanceUID {
+	if feddb.RelayStateCapture(ctx) || event.OriginInstanceUID != d.instanceUID {
 		return nil
 	}
 	_, refs, err := db.EventCreationProvenance(db.RemoteEventFromStored(event))

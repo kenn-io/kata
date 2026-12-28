@@ -21,6 +21,7 @@ import (
 	"time"
 
 	kitdaemon "go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/pathenv"
 	"go.kenn.io/kit/pathresolve"
 )
 
@@ -57,7 +58,7 @@ func (Local) Found(ctx context.Context) bool {
 			return true
 		}
 	}
-	_, err := exec.LookPath("docbank")
+	_, err := pathenv.LookPath("docbank")
 	return err == nil
 }
 
@@ -217,7 +218,7 @@ func discoverDocbank(ctx context.Context, home string) (kitdaemon.RuntimeRecord,
 }
 
 func startDocbank(ctx context.Context, home string) error {
-	bin, err := exec.LookPath("docbank")
+	bin, err := pathenv.LookPath("docbank")
 	if err != nil {
 		return errors.New("docbank is not running and the docbank command is not on PATH; install Docbank or start it yourself")
 	}

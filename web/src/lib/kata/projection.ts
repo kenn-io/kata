@@ -40,10 +40,10 @@ export interface KataUISnapshotProjection {
   readonly selected_pending?: boolean
 }
 
-export function normalizeKataUISnapshot(
-  snapshot: UISnapshot,
+export function normalizeKataUIList(
+  snapshot: Pick<UISnapshot, 'catalog' | 'collection' | 'collection_links'>,
   fetchedAt = new Date().toISOString(),
-): KataUISnapshotProjection {
+) {
   const projects = (snapshot.catalog ?? []).map(({ project, stats }) => ({
     id: project.id,
     uid: project.uid,
@@ -58,23 +58,34 @@ export function normalizeKataUISnapshot(
   const issues = (snapshot.collection ?? []).map((issue) => normalizeIssue(issue, projectsByID))
   enrichRelationships(issues, snapshot.collection_links ?? [])
   const memberIssueUIDs = Object.freeze(issues.map((issue) => issue.uid))
+  return {
+    fetched_at: fetchedAt,
+    projects: freezeInPlace(projects) as readonly KataProjectSummary[],
+    issues: freezeInPlace(issues) as readonly KataTaskSummary[],
+    member_issue_uids: memberIssueUIDs,
+    member_issue_uid_set: immutableSet(memberIssueUIDs),
+  }
+}
+
+export function normalizeKataUISnapshot(
+  snapshot: UISnapshot,
+  fetchedAt = new Date().toISOString(),
+  list = normalizeKataUIList(snapshot, fetchedAt),
+): KataUISnapshotProjection {
+  const projectsByID = new Map(list.projects.map((project) => [project.id, project]))
   const selectedIssue = snapshot.selected?.issue
     ? normalizeIssue(snapshot.selected.issue, projectsByID)
     : undefined
   if (selectedIssue) enrichRelationships([selectedIssue], snapshot.selected?.links ?? [])
   const selectedDetail = selectedIssue
-    ? normalizeSelectedDetail(selectedIssue, snapshot.selected!, issues)
+    ? normalizeSelectedDetail(selectedIssue, snapshot.selected!, list.issues)
     : undefined
   const selectedGraph = selectedIssue
     ? normalizeGraph(snapshot.graph, selectedIssue.uid, projectsByID, fetchedAt)
     : undefined
 
   return Object.freeze({
-    fetched_at: fetchedAt,
-    projects: freezeInPlace(projects) as readonly KataProjectSummary[],
-    issues: freezeInPlace(issues) as readonly KataTaskSummary[],
-    member_issue_uids: memberIssueUIDs,
-    member_issue_uid_set: immutableSet(memberIssueUIDs),
+    ...list,
     ...(snapshot.selected ? { selected_state: snapshot.selected.state } : {}),
     ...(selectedIssue ? { selected_revision: `"rev-${selectedIssue.revision}"` } : {}),
     ...(selectedDetail ? { selected_detail: freezeInPlace(selectedDetail) as KataTaskDetail } : {}),
@@ -181,7 +192,7 @@ function normalizeGraph(
   }
 }
 
-// Keep in sync with markTransitiveBlockLayout in internal/daemon/handlers_graph.go.
+// Keep in sync with markTransitiveBlockLayout in internal/daemon/issueapi/handlers_graph.go.
 function markTransitiveBlockLayout(edges: KataReachableGraphEdge[]): void {
   const ids = new Map<string, number>()
   const idOf = (uid: string): number => {
@@ -391,8 +402,8 @@ function normalizeSelectedDetail(
   selected: NonNullable<UISnapshot['selected']>,
   collection: readonly KataTaskSummary[],
 ): KataTaskDetail {
-  const issuesByUID = new Map(collection.map((issue) => [issue.uid, issue]))
-  const parent = selectedIssue.parent ? issuesByUID.get(selectedIssue.parent.uid) : undefined
+  const parentUID = selectedIssue.parent?.uid
+  const parent = parentUID ? collection.find((issue) => issue.uid === parentUID) : undefined
   return {
     issue: { ...selectedIssue, body: selectedIssue.body ?? '' },
     ...(selected.effective_close_event
@@ -427,8 +438,13 @@ function normalizeSelectedDetail(
         {
           id: link.id,
           project_id: selectedIssue.project_id,
-          from: linkEndpoint(link.from_issue_uid, link.from_qualified_id, link.from_status),
-          to: linkEndpoint(link.to_issue_uid, link.to_qualified_id, link.to_status),
+          from: linkEndpoint(
+            link.from_issue_uid,
+            link.from_qualified_id,
+            link.from_status,
+            link.from_title,
+          ),
+          to: linkEndpoint(link.to_issue_uid, link.to_qualified_id, link.to_status, link.to_title),
           type,
           author: link.author,
           created_at: link.created_at,
@@ -554,7 +570,12 @@ function linkPeer(uid: string, qualifiedID: string): KataLinkPeer {
   return { uid, short_id: separator === -1 ? qualifiedID : qualifiedID.slice(separator + 1) }
 }
 
-function linkEndpoint(uid: string, qualifiedID: string, status: string): KataTaskLink['from'] {
+function linkEndpoint(
+  uid: string,
+  qualifiedID: string,
+  status: string,
+  title: string | undefined,
+): KataTaskLink['from'] {
   if (status !== 'open' && status !== 'closed') {
     throw new Error(`Invalid Kata snapshot link endpoint status: ${status}`)
   }
@@ -563,6 +584,7 @@ function linkEndpoint(uid: string, qualifiedID: string, status: string): KataTas
     uid,
     short_id: separator === -1 ? qualifiedID : qualifiedID.slice(separator + 1),
     qualified_id: qualifiedID,
+    ...(title === undefined ? {} : { title }),
     status,
   }
 }

@@ -99,10 +99,7 @@ func TestUpgradeInPlaceRebuildsCronRunsWithoutStatusCheck(t *testing.T) {
 	require.NoError(t, err)
 	_, err = d.ExecContext(ctx, `INSERT INTO cron_runs(uid,project_id,job_uid,definition_event_uid,actor,status) VALUES('01ARZ3NDEKTSV4RRFFQ69G5FB0',?,?,?,'worker','skipped')`, project.ID, cronRunStatusJob, cronRunStatusEvent)
 	require.Error(t, err, "schema 58 rejects skipped")
-	_, err = d.ExecContext(ctx, `ALTER TABLE api_tokens DROP COLUMN access`)
-	require.NoError(t, err)
-	_, err = d.ExecContext(ctx, `DROP INDEX idx_events_claim_violated; UPDATE meta SET value='58' WHERE key='schema_version'`)
-	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, d, 58)
 	require.NoError(t, d.Close())
 
 	require.NoError(t, sqlitestore.UpgradeInPlace(ctx, path))
@@ -140,10 +137,7 @@ func stage58(t *testing.T, prepare func(ctx context.Context, d *sqlitestore.Stor
 	_, err = d.ExecContext(ctx, `DROP INDEX idx_events_close_idempotency; DROP TABLE cron_access_teams; DROP TABLE cron_access_policies`)
 	require.NoError(t, err)
 	prepare(ctx, d)
-	_, err = d.ExecContext(ctx, `ALTER TABLE api_tokens DROP COLUMN access`)
-	require.NoError(t, err)
-	_, err = d.ExecContext(ctx, `DROP INDEX idx_events_claim_violated; UPDATE meta SET value='58' WHERE key='schema_version'`)
-	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, d, 58)
 	require.NoError(t, d.Close())
 	return path
 }

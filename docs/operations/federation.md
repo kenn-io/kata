@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-16
+last_edited: 2026-12-24
 ---
 
 # Federation
@@ -37,7 +37,26 @@ and durable offline queues. Each participant can use SQLite or PostgreSQL
 independently, without backend-specific federation flags.
 
 Workspace aliases and per-issue recurrence schedules stay local, while issues
-created by a recurrence synchronize as ordinary content.
+created by a recurrence synchronize as ordinary content. The daemon holding a
+recurrence creates its next occurrence:
+
+- If the hub holds it, closing the current occurrence as done on a push-enabled
+  spoke makes the hub create the next one when the close arrives, directly or
+  through a relay. Only a new close that determines the final status of the
+  latest occurrence advances the rule.
+- If a spoke held it before joining with `--adopt-existing`, closing the current
+  occurrence as done on that spoke creates the next one there and pushes it to
+  the hub. Closing it elsewhere won't advance the spoke's rule. A relay
+  forwards a close to the hub without creating another occurrence.
+
+A push-enabled spoke can stop a recurrence it held before joining with
+`kata schedule <ref> --repeat -`. Spokes cannot start or change one.
+
+The hub does not show a recurrence that a spoke holds. Starting another on the
+same issue at the hub makes both daemons create the next occurrence. Stop the
+spoke's recurrence first. A close made while a spoke was detached does not
+advance the hub's rule when the spoke rejoins with `--adopt-existing`.
+
 [Cron](../reference/cron.md) job and workflow definitions and run evidence
 synchronize, and only the owning hub delivers their recurring child issues.
 Local catalog, scheduling, and claim audit records stay on their source daemon.
@@ -69,8 +88,6 @@ Roles apply to a single project, not an entire daemon.
 
 You can move an issue and its active descendants between projects on the same
 hub:
-
-The examples use `--dry-run` from unreleased main. On Kata 0.27.0, use `--dry`.
 
 ```sh
 kata move intake-project#abc4 repository-project --dry-run
@@ -164,6 +181,16 @@ enrollment credential alongside the destination credential, and only to their
 shared hub origin. Both grants must permit push for the same spoke and actor.
 Joining both projects supplies these credentials automatically, with no extra
 setup.
+
+Kata refuses to move an issue that the hub syncs with an external service such
+as GitHub or TickTick, even while that sync is disabled. A spoke doesn't have the
+hub's sync settings, so a move made there, or its `--dry-run`, can succeed
+locally. The hub then rejects the push, and the spoke
+[quarantines](#quarantine) it, which stops the destination project's later
+changes from reaching the hub. The issue stays in its original project on the
+hub, and retrying the same move fails again. To let later changes through, use
+`kata federation quarantine skip`; the spoke then still shows the issue in the
+destination project. Move only issues the hub doesn't sync.
 
 Moves between different hubs, mixed local and federated projects, and paused
 bindings return `federated_move_unsupported`. Create an issue in the target
@@ -459,8 +486,8 @@ managed with `kata tokens ...`.
 Federation enrollment tokens authorize spoke-to-hub transport routes and are
 created by bridge connection or direct enrollment. The hub stores them hashed,
 and only spoke federation credentials store them in plaintext. They authorize
-pull, push, join metadata fetches, forwarded lease actions, and native
-recurring job writes.
+pull, push, join metadata fetches, forwarded lease actions, forwarded issue
+claims, and native recurring job writes.
 
 Each enrollment is bound to one account. Direct-spoke transport authors local
 events and lease requests as that account, and the hub rejects any different
@@ -767,22 +794,32 @@ reset checkpoint; a later turn does.
 
 ### Refused and unavailable hubs
 
-In Kata 0.24.0 and later, the runner backs off a project whose hub keeps
-turning it away, so a spoke with many projects stops sending the hub a request
-for each one on every interval and every local write:
+In Kata 0.24.0 and later, a project whose hub turns it away or doesn't answer
+waits before it tries again:
 
 | Hub response | First wait | Longest wait | Retries at once when |
 | --- | --- | --- | --- |
 | `401` or `403`, the credential was refused | 1 minute | 15 minutes | the credential, binding, or enabled state changes, or another sync of the project succeeds |
-| `429`, `500`, `502`, `503`, `504`, or no answer, the hub is throttling or unavailable | the sync interval | 5 minutes, or longer when the hub sends `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
+| `502` or a refused or reset connection | the sync interval | the sync interval, or longer when the hub sends `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
+| `429`, `500`, `503`, `504`, a timeout, or any other missing answer | the sync interval | 5 minutes, or longer when the hub sends `Retry-After` | the credential, binding, or enabled state changes, or another sync of the project succeeds |
 
-Each per-project wait doubles after a failure of the same kind, and Kata
-subtracts up to a quarter at random so spokes spread out their retries. A
-`Retry-After` hint, in seconds or as an HTTP date, sets the shortest wait and is
-capped at one hour. When a turn gets several hints, the longest one counts, even
-when a refusal in the same turn sets the reason. A success clears the
-schedule. A wait never shortens the sync interval, and a wake from a local write
-does not bring a waiting project forward. A refused move of one pushed issue,
+After a refused or reset connection, or a `502` without `Retry-After`, every
+scheduled pass tries again, so sync resumes within about one interval of the
+hub's return. With 50 projects and the default 30-second interval, that's up to
+about 6,000 tries an hour while the hub is down.
+
+Other waits double after each failure of the same kind, minus up to a quarter
+at random so spokes spread out their retries. A frozen hub causes
+these waits, whether the try times out or a gateway in front of the hub answers
+`504`. Projects sync one at a time, so each try that times out holds up the rest
+for a full request timeout (60 seconds by default). After a long freeze, a
+project can take up to 5 minutes to try again.
+
+A `Retry-After` hint, in seconds or as an HTTP date, sets the shortest wait and
+is capped at one hour. When a turn gets several hints, the longest one counts,
+even when a refusal in the same turn sets the reason. A success clears the
+schedule. No wait is set shorter than the sync interval, and a local write does
+not bring a waiting project forward. A refused move of one pushed issue,
 `403 federation_project_not_enrolled`, does not count as a refused credential.
 
 Queued lease requests retry at most once every 15 minutes after a credential
@@ -2133,10 +2170,28 @@ with the hub selector.
 
 Adoption preserves the current state of your local issues, including closed and
 soft-deleted issues, comments, labels, metadata, priority, owner, and links. It
-does not preserve the old local event history. Instead, Kata removes those
-pre-adoption local events, queues fresh snapshots for the hub with each issue's
-links embedded in the snapshot payloads, and reports how many snapshots it
-queued.
+also keeps each issue's closing records: the message, evidence, who closed it,
+and when. They stay on the spoke, including after it leaves and rejoins, and the
+hub receives them when the project syncs. If someone later purges an issue on the
+hub, the resulting [reset](#purge-and-reset) deletes the project's closing
+records from the spoke, including those of other issues. Servers connected to
+that hub as relays do not receive the restored old closing records live.
+
+Kata removes the rest of the old local event history, queues fresh snapshots for
+the hub with each issue's links embedded in the snapshot payloads, and reports
+how many snapshots it queued.
+
+If the project has closing records and the hub is too old to store them, Kata
+refuses the join before anything changes. Upgrade the hub, then join again.
+
+Before you join, upgrade Kata for teammates already on the hub project.
+Otherwise, their `issue.closed` hooks fire once for each of your old closes.
+
+`kata projects rewrite-author` does not rewrite who closed an issue, so the
+original names in closing records reach the hub.
+
+If the project has synced issues, upgrade the hub and join it directly, not through a relay.
+See [GitHub sync](github-sync.md) for the steps.
 
 The hub stores a cross-project link event even when its peer issue has not
 arrived yet, and materializes the edge after both endpoint projects reach the
@@ -2165,7 +2220,7 @@ comments so they do not delay unrelated writes by rewriting the same rows.
 > in-place history merge. If you need the old local event timeline for audit or
 > rollback context, run `kata --project <project> export --output <path>.jsonl`
 > before `kata federation join --adopt-existing`. kata does not currently keep
-> a separate in-product archive of pre-adoption events.
+> a separate in-product archive of the events it removes.
 
 After adoption, the issues become ordinary federated spoke issues. You can keep
 editing them locally, and acquire a hub lease only when you want exclusive
@@ -2652,6 +2707,26 @@ Ingest audits current lease state, not authority at the time an offline edit
 was made. An edit covered by a lease locally can arrive after another holder
 acquires a lease and be recorded as a violation.
 
+### Claiming the next issue from a spoke
+
+`kata next --claim` on a writable spoke asks the hub to pick and claim the next
+ready issue, so agents on different computers can't take the same one. It needs:
+
+- a hub that
+  reports `claim_next_ready: true` in project federation metadata
+- a spoke connected directly to the project's root hub, not through a relay
+- push enabled on the spoke, and an enrollment with the `pull`, `push`, and
+  `lease` capabilities
+- a caller with access to the whole project, not only one issue and its
+  children
+
+If any of these is missing, or the hub is offline, the command fails. The spoke
+doesn't claim from its own copy instead. The issue's owner is the enrollment's
+actor.
+
+See [Claim from a spoke](../reference/cli.md#claim-from-a-spoke) for errors and
+retries.
+
 ## Root signing key
 
 A hub signs a root receipt for every attributed write to a project it roots.
@@ -2787,6 +2862,21 @@ daemon can sign root receipts for each hub project it roots. Run
 `kata federation quarantine show <id>` to see its complete retained event UID
 list and error. The TUI shows the same retained errors in a spoke row's detail
 view.
+
+For a project pulled directly from a hub, a line such as `history on this spoke
+starts on 2026-11-14 UTC` gives the date when this computer's copy of the
+project's history begins. The date can be earlier than the day you joined.
+Look on the hub for older changes, though a purge there may have deleted them.
+The date marks only the start, so a spoke that left and later rejoined can be
+missing changes after it. A spoke joined with a `--replay-horizon` lower than the
+hub's may hold changes older than the date shown. Hubs, relay spokes, and spokes
+that have not pulled the project yet show no date. `--agent` and `--json` output
+give the full time as `history_starts_at`.
+
+For a spoke project, status also prints the hub URL. Daemon owners also see the
+hub's name in the daemon catalog, read from the stored credential. The name is
+omitted when the project joined by URL, no credential is stored, or the
+credential belongs to a different hub or hub project.
 
 Pass `--project <name>` to show only that project's status. If the project has
 no federation status entry, the command exits with a not-found error. This
@@ -3013,7 +3103,7 @@ kata federation quarantine skip <id> \
 
 For a legacy spoke, skipping advances its push cursor past the quarantined
 event range. It does not delete local events, and it does not make skipped work
-appear on the hub.
+appear on the hub. The last successful sync time does not change.
 
 ### Withheld creations after a root checkpoint
 

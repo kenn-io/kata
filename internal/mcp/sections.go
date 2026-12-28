@@ -159,7 +159,7 @@ func toolSections(storageAvailable, tokenAdminAvailable bool) []toolSection {
 		{
 			loader: "kata.load_cron", section: "cron", title: "Load cron tools",
 			description: "Load native recurring notification jobs and external-adapter execution definitions. Run evidence does not launch work. Distinct from RRULE recurrence tools; refresh the MCP tool list. Read kata_skills {\"name\":\"cron\"} first.",
-			tools:       []string{"kata.cron_export", "kata.cron_import", "kata.cron_job_request_run", "kata.cron_run_request_cancel", "kata.cron_request_list", "kata.cron_capabilities", "kata.cron_runtimes", "kata.cron_project_pause", "kata.cron_project_resume", "kata.cron_new_uid", "kata.cron_jobs", "kata.cron_job", "kata.cron_job_dispatch", "kata.cron_job_history", "kata.cron_job_inputs", "kata.cron_job_create", "kata.cron_job_update", "kata.cron_job_delete", "kata.cron_job_restore", "kata.cron_job_validate", "kata.cron_job_pause", "kata.cron_job_resume", "kata.cron_workflows", "kata.cron_workflow", "kata.cron_workflow_create", "kata.cron_workflow_update", "kata.cron_workflow_delete", "kata.cron_workflow_restore", "kata.cron_workflow_validate", "kata.cron_runs", "kata.cron_run_stats", "kata.cron_run", "kata.cron_run_observe"},
+			tools:       []string{"kata.cron_export", "kata.cron_import", "kata.cron_job_request_run", "kata.cron_run_request_cancel", "kata.cron_request_list", "kata.cron_capabilities", "kata.cron_runtimes", "kata.cron_project_pause", "kata.cron_project_resume", "kata.cron_new_uid", "kata.cron_jobs", "kata.cron_job", "kata.cron_job_dispatch", "kata.cron_job_history", "kata.cron_job_inputs", "kata.cron_job_create", "kata.cron_job_update", "kata.cron_job_delete", "kata.cron_job_restore", "kata.cron_job_validate", "kata.cron_job_pause", "kata.cron_job_resume", "kata.cron_workflows", "kata.cron_workflow", "kata.cron_workflow_create", "kata.cron_workflow_update", "kata.cron_workflow_delete", "kata.cron_workflow_restore", "kata.cron_workflow_validate", "kata.cron_runs", "kata.cron_run_stats", "kata.cron_run", "kata.cron_run_observe", "kata.cron_run_usage"},
 			available:   true, register: registerCronTools,
 		},
 		{
@@ -203,8 +203,8 @@ func toolSections(storageAvailable, tokenAdminAvailable bool) []toolSection {
 		},
 		{
 			loader: "kata.load_issue_mutation", section: "issue_mutation", title: "Load issue mutation tools",
-			description: "Load typed issue creation, edit, comment, claim, label, metadata, planning-date, and move tools, then refresh the MCP tool list.",
-			tools:       []string{"kata.claim", "kata.comment", "kata.create", "kata.edit", "kata.edit_comment", "kata.move", "kata.set_deadline", "kata.set_label", "kata.set_metadata", "kata.set_schedule"},
+			description: "Load typed issue creation, edit, comment, claim, label, checklist, metadata, planning-date, and move tools, then refresh the MCP tool list.",
+			tools:       []string{"kata.checklist", "kata.claim", "kata.comment", "kata.create", "kata.edit", "kata.edit_comment", "kata.move", "kata.set_deadline", "kata.set_label", "kata.set_metadata", "kata.set_schedule"},
 			available:   true, register: registerIssueMutationTools,
 		},
 		{

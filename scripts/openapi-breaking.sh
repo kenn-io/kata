@@ -14,6 +14,11 @@ specs=(
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
+cat >"$tmp/severity" <<'EOF'
+response-optional-property-removed	err
+optional-response-header-removed	err
+EOF
+
 status=0
 
 api_version() {
@@ -47,7 +52,7 @@ for spec in "${specs[@]}"; do
     base_copy="$tmp/${spec//\//_}"
     git show "$base_ref:$spec" >"$base_copy"
     echo "openapi-breaking: checking $spec against $base_ref"
-    if go tool oasdiff breaking "$base_copy" "$spec" --fail-on ERR; then
+    if go tool oasdiff breaking "$base_copy" "$spec" --fail-on WARN --severity-levels "$tmp/severity"; then
         continue
     else
         oasdiff_status=$?

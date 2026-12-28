@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/metadata"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // TestEventChunkLines_CloseDetail covers the events-tab rendering for
@@ -170,7 +171,7 @@ func TestEventChunkLines_CloseDetail(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			e := EventLogEntry{Type: "issue.closed", Payload: tc.payload}
+			e := tuiclient.EventLogEntry{Type: "issue.closed", Payload: tc.payload}
 			// width=0 keeps the rows un-wrapped so these table cases
 			// can assert the unwrapped shape. The wrapping behaviour
 			// has its own dedicated test below.
@@ -185,7 +186,7 @@ func TestEventChunkLines_CloseDetail(t *testing.T) {
 // closed events get the close-detail tail, others don't.
 func TestEventChunkLines_HeaderShape(t *testing.T) {
 	t.Run("non_close_event_single_line", func(t *testing.T) {
-		e := EventLogEntry{
+		e := tuiclient.EventLogEntry{
 			Type:    "issue.commented",
 			Actor:   "wes",
 			Payload: map[string]any{"comment_id": float64(7)},
@@ -198,7 +199,7 @@ func TestEventChunkLines_HeaderShape(t *testing.T) {
 	})
 
 	t.Run("close_event_with_detail_multi_line", func(t *testing.T) {
-		e := EventLogEntry{
+		e := tuiclient.EventLogEntry{
 			Type:  "issue.closed",
 			Actor: "wes",
 			Payload: map[string]any{
@@ -219,7 +220,7 @@ func TestEventChunkLines_HeaderShape(t *testing.T) {
 	})
 
 	t.Run("close_event_no_detail_single_line", func(t *testing.T) {
-		e := EventLogEntry{
+		e := tuiclient.EventLogEntry{
 			Type:    "issue.closed",
 			Actor:   "wes",
 			Payload: map[string]any{"reason": "done"},
@@ -235,7 +236,7 @@ func TestEventChunkLines_HeaderShape(t *testing.T) {
 // of getting clipped to "... rates and fall…". Reported by the user
 // after the initial close-detail commit landed.
 func TestCloseDetailLines_Wrap(t *testing.T) {
-	e := EventLogEntry{
+	e := tuiclient.EventLogEntry{
 		Type: "issue.closed",
 		Payload: map[string]any{
 			"reason":  "done",

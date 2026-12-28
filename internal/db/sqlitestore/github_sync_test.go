@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/githubsync"
 )
@@ -41,7 +42,7 @@ func TestGitHubSyncEnableAndReenableSameRepository(t *testing.T) {
 	assert.Equal(t, 300, binding.IntervalSeconds)
 	assert.Nil(t, binding.LastCursorAt)
 
-	status, err := d.IssueSyncStatusByProject(ctx, p.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(ctx, d, p.ID)
 	require.NoError(t, err)
 	assert.Equal(t, binding.ID, status.BindingID)
 	assert.Equal(t, p.ID, status.ProjectID)
@@ -123,14 +124,14 @@ func TestGitHubSyncDisablePreservesStatusAndMappings(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	disabled, err := d.DisableIssueSyncBinding(ctx, p.ID)
+	disabled, err := syncfixture.DisableSingleIssueSyncBinding(ctx, d, p.ID)
 	require.NoError(t, err)
 	assert.False(t, disabled.Enabled)
 	assert.Equal(t, binding.ID, disabled.ID)
 	require.NotNil(t, disabled.LastCursorAt)
 	assert.Equal(t, started, *disabled.LastCursorAt)
 
-	gotStatus, err := d.IssueSyncStatusByProject(ctx, p.ID)
+	gotStatus, err := syncfixture.SingleIssueSyncStatus(ctx, d, p.ID)
 	require.NoError(t, err)
 	assert.Equal(t, status.BindingID, gotStatus.BindingID)
 	assert.Equal(t, 5, gotStatus.LastCreated)
@@ -170,7 +171,7 @@ func TestGitHubSyncDueListing(t *testing.T) {
 
 	disabledProject := createProject(ctx, t, d, "disabled-project")
 	disabled := mustUpsertIssueSyncBinding(ctx, t, d, disabledProject.ID)
-	_, err = d.DisableIssueSyncBinding(ctx, disabled.ProjectID)
+	_, err = syncfixture.DisableSingleIssueSyncBinding(ctx, d, disabled.ProjectID)
 	require.NoError(t, err)
 
 	archivedProject := createProject(ctx, t, d, "archived-project")
@@ -215,7 +216,7 @@ func TestGitHubSyncClaimRejectsBindingDisabledOrProjectArchivedAfterListing(t *t
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []int64{disabled.ID, archived.ID}, gitHubSyncBindingIDs(due))
 
-	_, err = d.DisableIssueSyncBinding(ctx, disabled.ProjectID)
+	_, err = syncfixture.DisableSingleIssueSyncBinding(ctx, d, disabled.ProjectID)
 	require.NoError(t, err)
 	_, _, err = d.RemoveProject(ctx, db.RemoveProjectParams{
 		ProjectID: archived.ProjectID,
@@ -246,7 +247,7 @@ func TestGitHubSyncClaimRejectsDifferentProvider(t *testing.T) {
 	assert.False(t, ok)
 	assert.Equal(t, "linear", got.Provider)
 
-	status, err := d.IssueSyncStatusByProject(ctx, p.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(ctx, d, p.ID)
 	require.NoError(t, err)
 	assert.Nil(t, status.SyncStartedAt)
 }
@@ -350,7 +351,7 @@ func TestGitHubSyncRecordSuccessRejectsStaleWorker(t *testing.T) {
 	})
 	require.ErrorIs(t, err, db.ErrIssueSyncAlreadyRunning)
 
-	status, err := d.IssueSyncStatusByProject(ctx, p.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(ctx, d, p.ID)
 	require.NoError(t, err)
 	require.NotNil(t, status.SyncStartedAt)
 	assert.Equal(t, secondStarted, *status.SyncStartedAt)
@@ -384,7 +385,7 @@ func TestGitHubSyncRecordErrorRejectsStaleWorker(t *testing.T) {
 	})
 	require.ErrorIs(t, err, db.ErrIssueSyncAlreadyRunning)
 
-	status, err := d.IssueSyncStatusByProject(ctx, p.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(ctx, d, p.ID)
 	require.NoError(t, err)
 	require.NotNil(t, status.SyncStartedAt)
 	assert.Equal(t, secondStarted, *status.SyncStartedAt)
@@ -455,7 +456,7 @@ func TestEnableProjectFederationAllowsDisabledIssueSyncBinding(t *testing.T) {
 	t.Parallel()
 	d, ctx, p := setupGitHubSyncProject(t)
 	_ = mustUpsertIssueSyncBinding(ctx, t, d, p.ID)
-	_, err := d.DisableIssueSyncBinding(ctx, p.ID)
+	_, err := syncfixture.DisableSingleIssueSyncBinding(ctx, d, p.ID)
 	require.NoError(t, err)
 
 	_, err = d.EnableProjectFederation(ctx, p.ID, "tester")
@@ -470,7 +471,7 @@ func TestGitHubSyncImportGuardRejectsDisabledBinding(t *testing.T) {
 	_, ok, err := d.ClaimIssueSyncBinding(ctx, binding.ID, "github", started, started.Add(-time.Hour))
 	require.NoError(t, err)
 	require.True(t, ok)
-	_, err = d.DisableIssueSyncBinding(ctx, p.ID)
+	_, err = syncfixture.DisableSingleIssueSyncBinding(ctx, d, p.ID)
 	require.NoError(t, err)
 
 	_, _, err = d.ImportBatch(ctx, guardedGitHubImport(p.ID, binding, started))
@@ -489,7 +490,7 @@ func TestGitHubSyncImportGuardRejectsOldBindingAfterDisableReenable(t *testing.T
 	_, ok, err := d.ClaimIssueSyncBinding(ctx, binding.ID, "github", started, started.Add(-time.Hour))
 	require.NoError(t, err)
 	require.True(t, ok)
-	_, err = d.DisableIssueSyncBinding(ctx, p.ID)
+	_, err = syncfixture.DisableSingleIssueSyncBinding(ctx, d, p.ID)
 	require.NoError(t, err)
 	_, err = d.UpsertIssueSyncBinding(ctx, githubSyncBindingParams(p.ID))
 	require.NoError(t, err)
@@ -497,7 +498,7 @@ func TestGitHubSyncImportGuardRejectsOldBindingAfterDisableReenable(t *testing.T
 	_, _, err = d.ImportBatch(ctx, guardedGitHubImport(p.ID, binding, started))
 	require.ErrorIs(t, err, db.ErrIssueSyncBindingChanged)
 
-	status, err := d.IssueSyncStatusByProject(ctx, p.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(ctx, d, p.ID)
 	require.NoError(t, err)
 	assert.Equal(t, &started, status.SyncStartedAt)
 	mappings, err := d.ImportMappingsByProjectSource(ctx, p.ID, binding.SourceKey)

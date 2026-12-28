@@ -255,7 +255,7 @@ function byPriorityThenUpdated(a: KataTaskSummary, b: KataTaskSummary): number {
   return newerFirst(a.updated_at, b.updated_at)
 }
 
-function byClosedDesc(a: KataTaskSummary, b: KataTaskSummary): number {
+export function byClosedDesc(a: KataTaskSummary, b: KataTaskSummary): number {
   return newerFirst(a.closed_at ?? a.updated_at, b.closed_at ?? b.updated_at)
 }
 

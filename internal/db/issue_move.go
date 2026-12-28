@@ -10,6 +10,16 @@ import (
 	"go.kenn.io/kata/internal/shortid"
 )
 
+// IssueMoveSyncError identifies the sync that would lose its issue mapping.
+type IssueMoveSyncError struct {
+	DisplayName string
+	SourceKey   string
+}
+
+func (e *IssueMoveSyncError) Error() string {
+	return fmt.Sprintf("cannot move issue: it is synced with %s (%s) through its current project; after a move, that sync would lose track of it and could import a second copy", e.DisplayName, e.SourceKey)
+}
+
 // ErrIssueMoveDescendantArchived refuses a subtree whose descendant lives in an
 // archived project. Restore the project or detach the descendant first.
 var ErrIssueMoveDescendantArchived = errors.New("descendant is in an archived project")

@@ -7,8 +7,9 @@ import (
 	"testing/synctest"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 )
@@ -25,12 +26,12 @@ func TestConfiguredAdoptionPublishesFormerProjectResetBeforeCredentialFailure(t 
 		_, err = store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: issue.ID, FromProjectID: source.ID, ToProjectID: target.ID, IfMatchRev: issue.Revision, Actor: "worker"})
 		require.NoError(t, err)
 		credentials := newFakeCredentialStore()
-		credentials.storeErr = errors.New("credential persistence unavailable")
-		credentials.failStoreAt = 1
-		broadcaster := daemon.NewEventBroadcaster()
-		subscription := broadcaster.Subscribe(daemon.SubFilter{ProjectID: source.ID})
+		credentials.StoreErr = errors.New("credential persistence unavailable")
+		credentials.FailStoreAt = 1
+		broadcaster := httpd.NewEventBroadcaster()
+		subscription := broadcaster.Subscribe(httpd.SubFilter{ProjectID: source.ID})
 		defer subscription.Unsub()
-		publisher := daemon.EventPublisher{Broadcaster: broadcaster}
+		publisher := httpd.EventPublisher{Broadcaster: broadcaster}
 		reconciler := federation.NewReconciler(federation.ReconcilerConfig{
 			Store: store, Credentials: credentials,
 			Targets:          []federation.Target{{Catalog: testCatalog(), Mapping: testMapping()}},
@@ -51,7 +52,7 @@ func TestConfiguredAdoptionPublishesFormerProjectResetBeforeCredentialFailure(t 
 		require.Equal(t, hubProjectUID, adopted.UID, "adoption committed before credentials failed")
 		select {
 		case message := <-subscription.Ch:
-			require.Equal(t, daemon.StreamKindReset, message.Kind)
+			require.Equal(t, httpd.StreamKindReset, message.Kind)
 			reset, err := store.PurgeResetCheck(t.Context(), 0, source.ID)
 			require.NoError(t, err)
 			require.Equal(t, reset, message.ResetID)

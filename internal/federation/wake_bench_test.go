@@ -7,7 +7,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -54,8 +55,8 @@ func BenchmarkLocalWriteWakeToPass(b *testing.B) {
 	ctx, cancel := context.WithCancel(b.Context())
 	defer cancel()
 	// Connect the runner to local events the way the daemon does.
-	events := daemon.NewEventBroadcaster()
-	go daemon.SubscribeFederationWakes(events, spoke, wake.WakeProject, wake.WakeAll)(ctx)
+	events := httpd.NewEventBroadcaster()
+	go httpd.SubscribeFederationWakes(events, spoke, wake.WakeProject, wake.WakeAll)(ctx)
 	go func() { _ = runner.Run(ctx) }()
 	select {
 	case <-firstPass:
@@ -70,7 +71,7 @@ func BenchmarkLocalWriteWakeToPass(b *testing.B) {
 		// publisher does after a local write commits.
 		_, event, err := spoke.CreateIssue(ctx, db.CreateIssueParams{ProjectID: written.ID, Title: "benchmark write", Author: "tester"})
 		require.NoError(b, err)
-		events.Broadcast(daemon.NewEventMsg(written.ID, event))
+		events.Broadcast(httpd.NewEventMsg(written.ID, event))
 		// The runner starts this debounce only after the previous pass ended,
 		// so no push from that pass can still arrive.
 		timer := <-debounces

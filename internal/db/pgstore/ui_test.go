@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/dbtest/searchfold"
 	"go.kenn.io/kata/internal/testenv/sqlcount"
 )
 
@@ -19,6 +20,33 @@ func TestUISnapshotGraphReachContract(t *testing.T) {
 	ParallelTestSlot(t)
 	dbtest.RunUISnapshotGraphReachContract(t, func(t *testing.T) db.Storage {
 		return openUIStore(t)
+	})
+}
+
+func TestUISnapshotGraphStatementsContract(t *testing.T) {
+	// Not parallel: the test swaps a package-wide connector hook.
+	t.Cleanup(CountStatementsForTest())
+	dbtest.RunUISnapshotGraphStatementsContract(t, openUIStore(t))
+}
+
+func BenchmarkUISnapshotGraph(b *testing.B) {
+	b.Cleanup(CountStatementsForTest())
+	store := openUIStore(b)
+	dbtest.BenchmarkUISnapshotGraph(b, store, func() {
+		// Autovacuum would do this on a database in use.
+		_, err := store.ExecContext(b.Context(), `ANALYZE`)
+		require.NoError(b, err)
+	})
+}
+
+func TestUISnapshotUnresolvedGraphContract(t *testing.T) {
+	ParallelTestSlot(t)
+	store := openUIStore(t)
+	_, err := store.ExecContext(t.Context(), `ALTER TABLE links DISABLE TRIGGER ALL`)
+	require.NoError(t, err)
+	dbtest.RunUISnapshotUnresolvedGraphContract(t, store, func(statement string) {
+		_, err := store.ExecContext(t.Context(), statement)
+		require.NoError(t, err)
 	})
 }
 
@@ -124,6 +152,13 @@ func TestUISnapshotAuthorityReuseContract(t *testing.T) {
 	})
 }
 
+func TestUISnapshotSelectedLinkTitleContract(t *testing.T) {
+	ParallelTestSlot(t)
+	dbtest.RunUISnapshotSelectedLinkTitleContract(t, func(t *testing.T) db.Storage {
+		return openUIStore(t)
+	})
+}
+
 func TestUISnapshotScopedAuthorityContract(t *testing.T) {
 	ParallelTestSlot(t)
 	dbtest.RunUISnapshotScopedAuthorityContract(t, func(t *testing.T) db.Storage {
@@ -223,6 +258,13 @@ func TestUISnapshotReadsCollectionLinkDetailsInOneBatch(t *testing.T) {
 func TestUISnapshotReadyAssignmentExpiryContract(t *testing.T) {
 	ParallelTestSlot(t)
 	dbtest.RunUISnapshotReadyAssignmentExpiryContract(t, func(t *testing.T) db.Storage {
+		return openUIStore(t)
+	})
+}
+
+func TestUIReferenceSearchContract(t *testing.T) {
+	ParallelTestSlot(t)
+	dbtest.RunUIReferenceSearchContract(t, func(t *testing.T) db.Storage {
 		return openUIStore(t)
 	})
 }
@@ -507,7 +549,7 @@ func TestReadUIReferencesFiltersIssueUIDs(t *testing.T) {
 	require.Equal(t, first.UID, projectReferences.Issues[0].UID)
 }
 
-func openUIStore(t *testing.T) *Store {
+func openUIStore(t testing.TB) *Store {
 	t.Helper()
 	ctx := t.Context()
 	dsn, cleanup := defaultSchemaTemplate.NewDatabase(t, ctx)
@@ -577,4 +619,11 @@ func TestUISnapshotClosedPageOrdersMixedTimestampFormats(t *testing.T) {
 func TestReadCronDeliveryConsistent(t *testing.T) {
 	store := openUIStore(t)
 	dbtest.CheckCronDeliveryConsistent(t, store, func(stage func(context.Context) error) { store.uiReadStage = stage })
+}
+
+func TestSearchFoldContract(t *testing.T) {
+	ParallelTestSlot(t)
+	searchfold.Run(t, func(t *testing.T) db.Storage {
+		return openUIStore(t)
+	}, false, nil)
 }

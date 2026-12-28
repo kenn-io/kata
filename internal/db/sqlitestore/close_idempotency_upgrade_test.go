@@ -42,10 +42,7 @@ func TestCloseIdempotencyIndexUpgradeVersion61InPlace(t *testing.T) {
 	require.NotEmpty(t, fresh)
 	_, err = d.ExecContext(ctx, `DROP INDEX idx_events_close_idempotency`)
 	require.NoError(t, err)
-	_, err = d.ExecContext(ctx, `ALTER TABLE api_tokens DROP COLUMN access`)
-	require.NoError(t, err)
-	_, err = d.ExecContext(ctx, `DROP INDEX idx_events_claim_violated; UPDATE meta SET value='61' WHERE key='schema_version'`)
-	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, d, 61)
 	require.NoError(t, d.Close())
 
 	require.True(t, sqlitestore.UpgradesInPlace(61))

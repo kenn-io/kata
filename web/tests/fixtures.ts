@@ -232,6 +232,11 @@ listen = "127.0.0.1:${port}"
     seedLogbook(first = 1) {
       const database = new DatabaseSync(join(home, 'kata.db'))
       try {
+        // The search triggers call kata_fold, which only the daemon registers.
+        // Lowercasing matches it for these ASCII rows.
+        database.function('kata_fold', { deterministic: true }, (text) =>
+          typeof text === 'string' ? text.toLowerCase() : null,
+        )
         database.exec(`WITH RECURSIVE rows(n) AS (VALUES(${first}) UNION ALL SELECT n+1 FROM rows WHERE n<1001)
           INSERT INTO issues(uid, project_id, short_id, title, status, closed_reason, closed_at, author)
           SELECT printf('%026d', n), ${project.id}, printf('%04d', n), printf('Completed %04d', n),

@@ -4,6 +4,14 @@
 
 export type PollProjectEventsParams = {
   /**
+   * Include event types starting with any of these literal, case-sensitive prefixes. Repeat for multiple prefixes.
+   */
+  type?: string[]
+  /**
+   * Exclude event types starting with any of these literal, case-sensitive prefixes. Exclusions win. Reset signals always pass.
+   */
+  exclude_type?: string[]
+  /**
    * Filter subject history by issue short ID, qualified ref, or UID.
    */
   issue?: string

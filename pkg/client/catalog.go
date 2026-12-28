@@ -44,9 +44,8 @@ type CatalogDaemon struct {
 	Active bool
 }
 
-// DaemonCatalog returns the daemon catalog in file order, as kata tui's daemon
-// switcher lists it. A missing config file yields no entries; an invalid
-// catalog returns kata's configuration error.
+// DaemonCatalog returns the daemon catalog in file order. A missing config file
+// yields no entries; an invalid catalog returns kata's configuration error.
 func DaemonCatalog() ([]CatalogDaemon, error) {
 	cfg, err := config.ReadDaemonCatalogAndAuthPolicy()
 	if err != nil {

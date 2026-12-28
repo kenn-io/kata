@@ -14,7 +14,9 @@ import (
 
 	"github.com/cenkalti/backoff/v7"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/issuesync"
 	"go.kenn.io/kata/internal/linearsync"
 	"go.kenn.io/kata/internal/notionsync"
@@ -98,7 +100,7 @@ func TestOutcomesLinearSemanticReasons(t *testing.T) {
 		t.Run(tc.provider+"/"+tc.code, func(t *testing.T) {
 			now := time.Now()
 			lookup := func(string) (string, bool) { return "example-token", true }
-			transport := outcomeTransport(func(r *http.Request) (*http.Response, error) {
+			transport := daemontest.OutcomeTransport(func(r *http.Request) (*http.Response, error) {
 				if tc.provider == "twenty" {
 					require.Equal(t, "/metadata", r.URL.Path)
 				}
@@ -125,10 +127,6 @@ func TestOutcomesLinearSemanticReasons(t *testing.T) {
 		})
 	}
 }
-
-type outcomeTransport func(*http.Request) (*http.Response, error)
-
-func (rt outcomeTransport) RoundTrip(r *http.Request) (*http.Response, error) { return rt(r) }
 
 func TestOutcomesProviderTransportReasons(t *testing.T) {
 	lookup := func(string) (string, bool) { return "example-token", true }
@@ -191,7 +189,7 @@ func TestOutcomesProviderTransportReasons(t *testing.T) {
 			{"body deadline", context.DeadlineExceeded, "timeout", true},
 		} {
 			t.Run(provider.name+"/"+failure.name, func(t *testing.T) {
-				err := provider.read(t, outcomeTransport(func(*http.Request) (*http.Response, error) {
+				err := provider.read(t, daemontest.OutcomeTransport(func(*http.Request) (*http.Response, error) {
 					if failure.body {
 						return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(iotest.ErrReader(failure.err))}, nil
 					}
@@ -216,7 +214,7 @@ func TestOutcomesNotionHTTPReasons(t *testing.T) {
 	}{{429, "rate_limit"}, {503, "server"}} {
 		t.Run(tc.reason, func(t *testing.T) {
 			requests := 0
-			err := readOutcomeNotionDatabase(t, outcomeTransport(func(*http.Request) (*http.Response, error) {
+			err := readOutcomeNotionDatabase(t, daemontest.OutcomeTransport(func(*http.Request) (*http.Response, error) {
 				requests++
 				return &http.Response{StatusCode: tc.status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"code":"service_unavailable"}`))}, nil
 			}))
