@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/issuesync"
 )
 
 func TestGitHubStatusLocatorsUseBoundedIndependentPages(t *testing.T) {
@@ -26,14 +28,20 @@ func TestGitHubStatusLocatorsUseBoundedIndependentPages(t *testing.T) {
 		require.Equal(t, "100", query.Get("per_page"))
 		require.Empty(t, query.Get("since"))
 		switch query.Get("page") {
-		case "1":
-			w.Header().Set("Link", fmt.Sprintf(`<%s/repositories/123/issues?state=all&sort=created&direction=asc&per_page=100&page=2>; rel="next"`, server.URL))
+		case "99":
+			w.Header().Set("Link", fmt.Sprintf(`<%s/repositories/123/issues?page=100>; rel="next"`, server.URL))
+			require.NoError(t, json.MarshalWrite(w, []any{statusIssueWire("open")}))
+		case "100":
+			require.False(t, query.Has("after"))
+			w.Header().Set("Link", fmt.Sprintf(`<%s/repositories/123/issues?state=all&sort=created&direction=asc&per_page=100&after=Y3Vyc29yOnYyOpIBZA%%3D%%3D&page=101>; rel="next"`, server.URL))
 			pr := statusIssueWire("open")
 			pr["id"] = 457
 			pr["number"] = 8
 			pr["pull_request"] = map[string]any{"url": "https://api.github.com/repos/example-owner/example-repo/pulls/8"}
 			require.NoError(t, json.MarshalWrite(w, []any{statusIssueWire("open"), pr}))
-		case "2":
+		case "":
+			require.False(t, query.Has("page"))
+			require.Equal(t, "Y3Vyc29yOnYyOpIBZA==", query.Get("after"))
 			issue := statusIssueWire("closed")
 			issue["id"] = 458
 			issue["number"] = 9
@@ -50,9 +58,13 @@ func TestGitHubStatusLocatorsUseBoundedIndependentPages(t *testing.T) {
 	cfg := statusConfig()
 	cfg.Since = "2026-09-03"
 	session := raw.(StatusLocatorSession)
-	locators, next, err := session.StatusLocators(t.Context(), cfg, 1)
+	locators, next, err := session.StatusLocators(t.Context(), cfg, issuesync.LocatorCursor{Page: 99})
 	require.NoError(t, err)
-	require.Equal(t, 2, next)
+	require.Len(t, locators, 1)
+	require.Equal(t, issuesync.LocatorCursor{Page: 100}, next)
+	locators, next, err = session.StatusLocators(t.Context(), cfg, next)
+	require.NoError(t, err)
+	require.Equal(t, issuesync.LocatorCursor{After: "Y3Vyc29yOnYyOpIBZA=="}, next)
 	require.Equal(t, []StatusLocator{{ExternalID: "issue-id:456", LegacyExternalIDs: []string{"issue:I_example", "issue-number:7"}, Number: 7}}, locators)
 	locators, next, err = session.StatusLocators(t.Context(), cfg, next)
 	require.NoError(t, err)
@@ -64,6 +76,8 @@ func TestGitHubStatusLocatorsRejectUntrustedPagination(t *testing.T) {
 	for _, target := range []string{
 		"https://other.example/repos/example-owner/example-repo/issues?page=2",
 		"/repositories/124/issues?page=2",
+		"/repositories/123/issues?after=",
+		"/repositories/123/issues?after=a&after=b",
 		"/repos/example-owner/other-repo/issues?page=2",
 		"/repos/example-owner/example-repo/issues?page=1",
 		"/repos/example-owner/example-repo/issues?page=2&since=2026-09-03",
@@ -82,7 +96,7 @@ func TestGitHubStatusLocatorsRejectUntrustedPagination(t *testing.T) {
 			f := NewHTTPFetcher(HTTPFetcherConfig{Client: server.Client(), CredentialResolver: newStaticHTTPFetcherTestResolver("test-token"), RESTBaseURLOverride: server.URL})
 			raw, err := f.ForBinding(t.Context(), statusConfig().Binding())
 			require.NoError(t, err)
-			_, _, err = raw.(StatusLocatorSession).StatusLocators(t.Context(), statusConfig(), 1)
+			_, _, err = raw.(StatusLocatorSession).StatusLocators(t.Context(), statusConfig(), issuesync.LocatorCursor{Page: 1})
 			require.Error(t, err)
 		})
 	}
@@ -121,7 +135,7 @@ func TestGitHubStatusLocatorsRejectMalformedRows(t *testing.T) {
 			f := NewHTTPFetcher(HTTPFetcherConfig{Client: server.Client(), CredentialResolver: newStaticHTTPFetcherTestResolver("test-token"), RESTBaseURLOverride: server.URL})
 			raw, err := f.ForBinding(t.Context(), statusConfig().Binding())
 			require.NoError(t, err)
-			_, _, err = raw.(StatusLocatorSession).StatusLocators(t.Context(), statusConfig(), 1)
+			_, _, err = raw.(StatusLocatorSession).StatusLocators(t.Context(), statusConfig(), issuesync.LocatorCursor{Page: 1})
 			require.Error(t, err)
 		})
 	}

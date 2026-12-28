@@ -18,10 +18,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
@@ -93,7 +95,7 @@ func TestClaim_TimedAssignmentPush(t *testing.T) {
 			t.Cleanup(func() { _ = storage.Close() })
 
 			store := &claimPushStore{Storage: storage}
-			cfg := daemon.ServerConfig{DB: store}
+			cfg := httpd.Config{DB: store}
 			push := federation.DirectSpokePushPending(store, cfg.Publish().Events)
 			calls := 0
 			var pushBudget time.Duration
@@ -307,4 +309,52 @@ func TestClaim_TimedAssignmentPush(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A timed claim waits only until the hub has the claimed issue. Events that come
+// after it in the push queue must not delay the claim.
+func TestClaim_TimedAssignmentStopsPushingAfterTheTarget(t *testing.T) {
+	hub := testenv.New(t)
+	hubProject := daemontest.CreateFederatedHubProject(t, hub, "hub-project")
+	target, err := url.Parse(hub.URL)
+	require.NoError(t, err)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	var ingests atomic.Int32
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/federation/events:ingest") {
+			ingests.Add(1)
+		}
+		r.Host = target.Host
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(front.Close)
+	spoke := testenv.New(t, func(cfg *httpd.Config) {
+		cfg.FederationPushPending = federation.DirectSpokePushPending(cfg.DB, cfg.Publish().Events)
+	})
+	project, err := spoke.DB.CreateProjectWithUID(t.Context(), "spoke-project", hubProject.UID)
+	require.NoError(t, err)
+	_, err = spoke.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: front.URL, HubProjectID: hubProject.ID, HubProjectUID: hubProject.UID, ReplayHorizonEventID: 1, Actor: "tester", Enabled: true, PushEnabled: true})
+	require.NoError(t, err)
+	grant, err := hub.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{SpokeInstanceUID: spoke.DB.InstanceUID(), ProjectID: &hubProject.ID, Capabilities: "claim,push", Actor: "tester"})
+	require.NoError(t, err)
+	require.NoError(t, config.WriteFederationCredential(project.UID, config.FederationCredential{HubURL: front.URL, HubProjectID: hubProject.ID, Token: grant.Token, Capabilities: "claim,push"}))
+	issue, _, err := spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Target", Author: "tester"})
+	require.NoError(t, err)
+	federation.SetPushPageLimitForTest(t, 1)
+	_, _, err = spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Later", Author: "tester"})
+	require.NoError(t, err)
+
+	response, raw := daemontest.EnvDoRaw(t, spoke, http.MethodPost, daemontest.IssuePathRef(project.ID, issue.ShortID, "actions/claim"), map[string]any{"actor": "tester", "ttl_seconds": 7200}, nil)
+	require.Equal(t, http.StatusOK, response.StatusCode, string(raw))
+
+	require.EqualValues(t, 1, ingests.Load())
+	binding, err := spoke.DB.FederationBindingByProject(t.Context(), project.ID)
+	require.NoError(t, err)
+	pending, err := spoke.DB.PendingFederationPushEvents(t.Context(), project.ID, spoke.DB.InstanceUID(), binding.PushCursorEventID, 1000)
+	require.NoError(t, err)
+	require.NotEmpty(t, pending)
+	remote, err := hub.DB.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.NotNil(t, remote.Owner)
+	require.Equal(t, "tester", *remote.Owner)
 }

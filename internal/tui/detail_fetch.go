@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"go.kenn.io/kata/internal/recurrence/recurrenceclient"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // nextDetailFetchRequestSeq orders detail requests independently of the
@@ -28,9 +29,9 @@ func fetchIssue(api detailAPI, projectID int64, ref string, gen int64, parents .
 			return detailFetchedMsg{gen: gen, requestSeq: requestSeq, err: err}
 		}
 		detail, err := api.GetIssueDetail(ctx, projectID, ref)
-		var issue *Issue
-		var parent *IssueRef
-		var children []Issue
+		var issue *tuiclient.Issue
+		var parent *tuiclient.IssueRef
+		var children []tuiclient.Issue
 		var rec *recurrenceclient.View
 		var recErr error
 		if detail != nil {
@@ -97,5 +98,5 @@ func detailReadContext(api any, parents []context.Context) (context.Context, con
 	if len(parents) > 0 {
 		parent = parents[0]
 	}
-	return context.WithTimeout(parent, requestTimeoutFor(api))
+	return context.WithTimeout(parent, tuiclient.RequestTimeoutFor(api))
 }

@@ -14,6 +14,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/feddb"
 	katauid "go.kenn.io/kata/internal/uid"
 )
 
@@ -140,11 +142,11 @@ func TestFederationStatusIntentFollowsAcceptedCloseEvent(t *testing.T) {
 	t.Parallel()
 	d, p, issue := incrementalTestStore(t)
 	ctx := t.Context()
-	_, err := d.ExecContext(t.Context(), `INSERT INTO issue_sync_bindings(project_id,provider,source_key,remote_id,display_name,config_json,interval_seconds)
-VALUES(?,'example','example:remote','remote','Remote','{"status_sync":"two-way"}',60)`, p.ID)
+	bindingResult, err := d.ExecContext(t.Context(), `INSERT INTO issue_sync_bindings(project_id,provider,source_key,remote_id,display_name,config_json,interval_seconds)
+VALUES(?,'github','github:remote','remote','Remote','{"status_sync":"two-way"}',60)`, p.ID)
 	require.NoError(t, err)
 	res, err := d.ExecContext(t.Context(), `INSERT INTO import_mappings(source,external_id,object_type,project_id,issue_id)
-VALUES('example:remote','remote-issue','issue',?,?)`, p.ID, issue.ID)
+VALUES('github:remote','remote-issue','issue',?,?)`, p.ID, issue.ID)
 	require.NoError(t, err)
 	mappingID, err := res.LastInsertId()
 	require.NoError(t, err)
@@ -168,7 +170,9 @@ VALUES('example:remote','remote-issue','issue',?,?)`, p.ID, issue.ID)
 	tx, err := d.BeginTx(ctx, nil)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
-	binding, err := issueSyncBindingByProject(ctx, tx, p.ID)
+	bindingID, err := bindingResult.LastInsertId()
+	require.NoError(t, err)
+	binding, err := issueSyncBindingByID(ctx, tx, bindingID)
 	require.NoError(t, err)
 	loaded, err := loadIssueStatusMappingTx(ctx, tx, binding, mappingID)
 	require.NoError(t, err)
@@ -203,7 +207,7 @@ func ingestFullRebuildReference(ctx context.Context, d *Store, p db.FederationIn
 	defer func() { _ = tx.Rollback() }()
 	result := db.FederationIngestResult{}
 	links := false
-	validator := db.NewCronReplayValidator(tx, false)
+	validator := crondb.NewCronReplayValidator(tx, false)
 	for _, in := range p.Events {
 		inserted, err := insertFederationEventTx(ctx, tx, p.ProjectID, in.Event.ProjectName, in.Event, validator)
 		if err != nil {
@@ -226,7 +230,7 @@ func ingestFullRebuildReference(ctx context.Context, d *Store, p db.FederationIn
 		for _, ev := range audit {
 			result.InsertedEventUIDs = append(result.InsertedEventUIDs, ev.UID)
 		}
-		links = links || db.FederationEventAffectsLinks(in.Event.Type)
+		links = links || feddb.FederationEventAffectsLinks(in.Event.Type)
 	}
 	if result.Accepted > 0 {
 		if err := d.materializeFederatedProjectTx(ctx, tx, p.ProjectID, links, result.InsertedEventUIDs, validator); err != nil {
@@ -353,9 +357,9 @@ func checkFederationSequence(t *testing.T, data []byte) {
 	}
 	d, p, initial := incrementalTestStore(t)
 	// Exercise status-intent pointers on one mapped issue in every run.
-	_, err := d.ExecContext(t.Context(), `INSERT INTO issue_sync_bindings(project_id,provider,source_key,remote_id,display_name,config_json,interval_seconds) VALUES(?,'example','example','example','Example','{"status_sync":"two-way"}',60)`, p.ID)
+	_, err := d.ExecContext(t.Context(), `INSERT INTO issue_sync_bindings(project_id,provider,source_key,remote_id,display_name,config_json,interval_seconds) VALUES(?,'github','github:remote','remote','Remote','{"status_sync":"two-way"}',60)`, p.ID)
 	require.NoError(t, err)
-	_, err = d.ExecContext(t.Context(), `INSERT INTO import_mappings(source,external_id,object_type,project_id,issue_id) VALUES('example','mapped','issue',?,?)`, p.ID, initial.ID)
+	_, err = d.ExecContext(t.Context(), `INSERT INTO import_mappings(source,external_id,object_type,project_id,issue_id) VALUES('github:remote','mapped','issue',?,?)`, p.ID, initial.ID)
 	require.NoError(t, err)
 	reference := cloneIncrementalStore(t, d)
 	uids := []string{initial.UID, "01HZNQ7VFPK1XGD8R5MABC0001", "01HZNQ7VFPK1XGD8R5MABC0002", "01HZNQ7VFPK1XGD8R5MABC0003"}

@@ -3,16 +3,18 @@ package tui
 import (
 	"testing"
 	"time"
+
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 func TestBuildQueueRows_CollapsedShowsTopLevelOnly(t *testing.T) {
-	issues := []Issue{
+	issues := []tuiclient.Issue{
 		testIssue("aaa1", withCounts(1, 1)),
 		testIssue("bbb2", withParent("aaa1")),
 		testIssue("ccc3"),
 	}
 
-	rows := buildQueueRows(issues, ListFilter{}, nil)
+	rows := buildQueueRows(issues, tuiclient.ListFilter{}, nil)
 	assertQueueShortIDs(t, rows, []string{"aaa1", "ccc3"})
 	if !rows[0].hasChildren {
 		t.Fatal("parent row should report children")
@@ -20,20 +22,20 @@ func TestBuildQueueRows_CollapsedShowsTopLevelOnly(t *testing.T) {
 }
 
 func TestBuildQueueRows_ExpandedShowsDirectChildren(t *testing.T) {
-	issues := []Issue{
+	issues := []tuiclient.Issue{
 		testIssue("aaa1", withCounts(2, 2)),
 		testIssue("bbb2", withParent("aaa1"), withCounts(1, 1)),
 		testIssue("ccc3", withParent("aaa1")),
 		testIssue("ddd4", withParent("bbb2")),
 	}
 
-	rows := buildQueueRows(issues, ListFilter{}, expansionSet{{projectID: 7, shortID: "aaa1"}: true})
+	rows := buildQueueRows(issues, tuiclient.ListFilter{}, expansionSet{{projectID: 7, shortID: "aaa1"}: true})
 	assertQueueShortIDs(t, rows, []string{"aaa1", "bbb2", "ccc3"})
 	if rows[1].depth != 1 || rows[2].depth != 1 {
 		t.Fatalf("children depths = %d/%d, want 1/1", rows[1].depth, rows[2].depth)
 	}
 
-	rows = buildQueueRows(issues, ListFilter{}, expansionSet{
+	rows = buildQueueRows(issues, tuiclient.ListFilter{}, expansionSet{
 		{projectID: 7, shortID: "aaa1"}: true,
 		{projectID: 7, shortID: "bbb2"}: true,
 	})
@@ -52,7 +54,7 @@ func TestBuildQueueRows_CrossProjectParentNestsByUID(t *testing.T) {
 	child := testIssue("bbb2", inProject(9), withParentPeer(parent))
 	impostor := testIssue("aaa1", inProject(9), withUID("01TEST-imp1"))
 
-	rows := buildQueueRows([]Issue{parent, child, impostor}, ListFilter{},
+	rows := buildQueueRows([]tuiclient.Issue{parent, child, impostor}, tuiclient.ListFilter{},
 		expansionSet{{projectID: testIssueProjectID, shortID: "aaa1"}: true})
 
 	assertQueueShortIDs(t, rows, []string{"aaa1", "bbb2", "aaa1"})
@@ -78,7 +80,7 @@ func TestBuildQueueRows_TopologicalSortResolvesBlockersByUID(t *testing.T) {
 	blocker := testIssue("win1", inProject(9), withUID("01TEST-win1"),
 		withParentPeer(parent), withBlocksPeer(blockedV9))
 
-	rows := buildQueueRows([]Issue{parent, blockedV9, otherV7, blocker}, ListFilter{},
+	rows := buildQueueRows([]tuiclient.Issue{parent, blockedV9, otherV7, blocker}, tuiclient.ListFilter{},
 		expansionSet{{projectID: testIssueProjectID, shortID: "ppp1"}: true})
 
 	type rowID struct {
@@ -112,14 +114,14 @@ func TestBuildQueueRows_TopologicalSortShortIDFallback(t *testing.T) {
 	parent := testIssue("ppp1", withCounts(2, 2))
 	blocked := testIssue("aaa1", withParentPeer(parent))
 	blocker := testIssue("bbb2", withParentPeer(parent))
-	blocker.Blocks = []LinkPeer{{ShortID: "aaa1"}}
+	blocker.Blocks = []tuiclient.LinkPeer{{ShortID: "aaa1"}}
 
-	rows := buildQueueRows([]Issue{parent, blocked, blocker}, ListFilter{},
+	rows := buildQueueRows([]tuiclient.Issue{parent, blocked, blocker}, tuiclient.ListFilter{},
 		expansionSet{{projectID: testIssueProjectID, shortID: "ppp1"}: true})
 	assertQueueShortIDs(t, rows, []string{"ppp1", "bbb2", "aaa1"})
 
 	ambiguousTwin := testIssue("aaa1", inProject(9), withUID("01TEST-twin"), withParentPeer(parent))
-	rows = buildQueueRows([]Issue{parent, blocked, ambiguousTwin, blocker}, ListFilter{},
+	rows = buildQueueRows([]tuiclient.Issue{parent, blocked, ambiguousTwin, blocker}, tuiclient.ListFilter{},
 		expansionSet{{projectID: testIssueProjectID, shortID: "ppp1"}: true})
 	assertQueueShortIDs(t, rows, []string{"ppp1", "aaa1", "aaa1", "bbb2"})
 }
@@ -128,7 +130,7 @@ func TestBuildQueueRows_CrossProjectParentAbsentRendersChildTopLevel(t *testing.
 	foreignParent := testIssue("zzz9", inProject(3))
 	child := testIssue("bbb2", withParentPeer(foreignParent))
 
-	rows := buildQueueRows([]Issue{child}, ListFilter{}, nil)
+	rows := buildQueueRows([]tuiclient.Issue{child}, tuiclient.ListFilter{}, nil)
 	assertQueueShortIDs(t, rows, []string{"bbb2"})
 	if rows[0].depth != 0 {
 		t.Fatalf("child of an unfetched parent must render top-level, got depth %d", rows[0].depth)
@@ -136,19 +138,19 @@ func TestBuildQueueRows_CrossProjectParentAbsentRendersChildTopLevel(t *testing.
 }
 
 func TestBuildQueueRows_DefaultsExpandedChildrenToTopologicalOrder(t *testing.T) {
-	issues := []Issue{
+	issues := []tuiclient.Issue{
 		testIssue("aaa1", withCounts(3, 3)),
 		testIssue("bbb2", withParent("aaa1")),
 		testIssue("ccc3", withParent("aaa1"), withBlocks("bbb2")),
 		testIssue("ddd4", withParent("aaa1")),
 	}
 
-	rows := buildQueueRows(issues, ListFilter{}, expansionSet{{projectID: 7, shortID: "aaa1"}: true})
+	rows := buildQueueRows(issues, tuiclient.ListFilter{}, expansionSet{{projectID: 7, shortID: "aaa1"}: true})
 	assertQueueShortIDs(t, rows, []string{"aaa1", "ccc3", "bbb2", "ddd4"})
 }
 
 func TestBuildQueueRows_TemporalChildSortPreservesFetchOrder(t *testing.T) {
-	issues := []Issue{
+	issues := []tuiclient.Issue{
 		testIssue("aaa1", withCounts(3, 3)),
 		testIssue("bbb2", withParent("aaa1")),
 		testIssue("ccc3", withParent("aaa1"), withBlocks("bbb2")),
@@ -157,7 +159,7 @@ func TestBuildQueueRows_TemporalChildSortPreservesFetchOrder(t *testing.T) {
 
 	rows := buildQueueRowsWithSort(
 		issues,
-		ListFilter{},
+		tuiclient.ListFilter{},
 		expansionSet{{projectID: 7, shortID: "aaa1"}: true},
 		childSortTemporal,
 	)
@@ -167,12 +169,12 @@ func TestBuildQueueRows_TemporalChildSortPreservesFetchOrder(t *testing.T) {
 func TestBuildQueueRows_PriorityChildSortOrdersByPriorityThenRecency(t *testing.T) {
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	at := func(hours int) issueOpt {
-		return func(i *Issue) { i.UpdatedAt = base.Add(time.Duration(hours) * time.Hour) }
+		return func(i *tuiclient.Issue) { i.UpdatedAt = base.Add(time.Duration(hours) * time.Hour) }
 	}
 	prio := func(p int64) issueOpt {
-		return func(i *Issue) { i.Priority = &p }
+		return func(i *tuiclient.Issue) { i.Priority = &p }
 	}
-	issues := []Issue{
+	issues := []tuiclient.Issue{
 		testIssue("aaa1", withCounts(6, 6)),
 		testIssue("bbb2", withParent("aaa1"), prio(3), at(1)),
 		testIssue("ccc3", withParent("aaa1"), at(9)),
@@ -184,7 +186,7 @@ func TestBuildQueueRows_PriorityChildSortOrdersByPriorityThenRecency(t *testing.
 
 	rows := buildQueueRowsWithSort(
 		issues,
-		ListFilter{},
+		tuiclient.ListFilter{},
 		expansionSet{{projectID: 7, shortID: "aaa1"}: true},
 		childSortPriority,
 	)
@@ -192,7 +194,7 @@ func TestBuildQueueRows_PriorityChildSortOrdersByPriorityThenRecency(t *testing.
 }
 
 func TestBuildQueueRows_FlatModePreservesFetchOrder(t *testing.T) {
-	issues := []Issue{
+	issues := []tuiclient.Issue{
 		testIssue("aaa1", withCounts(1, 1)),
 		testIssue("bbb2", withParent("aaa1")),
 		testIssue("ccc3"),
@@ -200,7 +202,7 @@ func TestBuildQueueRows_FlatModePreservesFetchOrder(t *testing.T) {
 
 	rows := buildQueueRowsWithView(
 		issues,
-		ListFilter{},
+		tuiclient.ListFilter{},
 		expansionSet{{projectID: 7, shortID: "aaa1"}: true},
 		childSortTopological,
 		issueListViewFlat,
@@ -215,13 +217,13 @@ func TestBuildQueueRows_FlatModePreservesFetchOrder(t *testing.T) {
 }
 
 func TestBuildQueueRows_FilteredChildAutoShowsAncestorContext(t *testing.T) {
-	issues := []Issue{
+	issues := []tuiclient.Issue{
 		testIssue("aaa1"),
 		testIssue("bbb2", withTitle("detail hint bars incomplete"), withParent("aaa1")),
 		testIssue("ccc3"),
 	}
 
-	rows := buildQueueRows(issues, ListFilter{Search: "hint bars"}, nil)
+	rows := buildQueueRows(issues, tuiclient.ListFilter{Search: "hint bars"}, nil)
 	assertQueueShortIDs(t, rows, []string{"aaa1", "bbb2"})
 	if !rows[0].context {
 		t.Fatal("non-matching ancestor should be a context row")
@@ -235,22 +237,22 @@ func TestBuildQueueRows_FilteredChildAutoShowsAncestorContext(t *testing.T) {
 }
 
 func TestBuildQueueRows_StatusFilterIsClientSide(t *testing.T) {
-	issues := []Issue{
+	issues := []tuiclient.Issue{
 		testIssue("aaa1", withStatus("open")),
 		testIssue("bbb2", withStatus("closed")),
 	}
 
-	rows := buildQueueRows(issues, ListFilter{Status: "closed"}, nil)
+	rows := buildQueueRows(issues, tuiclient.ListFilter{Status: "closed"}, nil)
 	assertQueueShortIDs(t, rows, []string{"bbb2"})
 }
 
 func TestBuildQueueRows_LabelsFilterAnyOf(t *testing.T) {
-	issues := []Issue{
+	issues := []tuiclient.Issue{
 		testIssue("aaa1", withLabels("bug", "ux")),
 		testIssue("bbb2", withLabels("daemon")),
 	}
 
-	rows := buildQueueRows(issues, ListFilter{Labels: []string{"ux", "docs"}}, nil)
+	rows := buildQueueRows(issues, tuiclient.ListFilter{Labels: []string{"ux", "docs"}}, nil)
 	assertQueueShortIDs(t, rows, []string{"aaa1"})
 }
 

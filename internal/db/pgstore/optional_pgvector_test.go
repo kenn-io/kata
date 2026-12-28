@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func TestPostgresBootstrapDoesNotInstallAvailablePgvector(t *testing.T) {
@@ -21,7 +21,7 @@ func TestPostgresBootstrapDoesNotInstallAvailablePgvector(t *testing.T) {
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 
 	admin, err := sql.Open("pgx", dsn)
@@ -89,7 +89,7 @@ func TestPostgresBootstrapDoesNotRequirePgvector(t *testing.T) {
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPlainPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPlainPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 
 	store, err := pgstore.Open(ctx, dsn)
@@ -117,7 +117,7 @@ func TestPostgresBootstrapDoesNotRequireHalfvec(t *testing.T) {
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresWithPgvectorContainer(t, ctx)
 	t.Cleanup(cleanup)
 
 	admin, err := sql.Open("pgx", dsn)

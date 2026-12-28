@@ -7,6 +7,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/issuesync"
 )
@@ -112,7 +113,7 @@ func TestRunnerHistoryResumesFromLastCursor(t *testing.T) {
 	store, binding, f := newRunnerFixture(t, "one-way")
 	_, err := f.runner(store).RunOnce(ctx, binding.ID)
 	require.NoError(t, err)
-	binding, err = store.IssueSyncBindingByProject(ctx, binding.ProjectID)
+	binding, err = syncfixture.SingleIssueSyncBinding(ctx, store, binding.ProjectID)
 	require.NoError(t, err)
 	require.NotNil(t, binding.LastCursorAt)
 	f.completeInTodoist()
@@ -161,7 +162,7 @@ func TestRunnerEmptyHistoryReplyKeepsSyncPoint(t *testing.T) {
 	store, binding, f := newRunnerFixture(t, "one-way")
 	_, err := f.runner(store).RunOnce(ctx, binding.ID)
 	require.NoError(t, err)
-	binding, err = store.IssueSyncBindingByProject(ctx, binding.ProjectID)
+	binding, err = syncfixture.SingleIssueSyncBinding(ctx, store, binding.ProjectID)
 	require.NoError(t, err)
 	require.NotNil(t, binding.LastCursorAt)
 	saved := *binding.LastCursorAt
@@ -171,7 +172,7 @@ func TestRunnerEmptyHistoryReplyKeepsSyncPoint(t *testing.T) {
 	f.mu.Unlock()
 	_, err = f.runner(store).RunOnce(ctx, binding.ID)
 	require.Error(t, err)
-	binding, err = store.IssueSyncBindingByProject(ctx, binding.ProjectID)
+	binding, err = syncfixture.SingleIssueSyncBinding(ctx, store, binding.ProjectID)
 	require.NoError(t, err)
 	require.True(t, binding.LastCursorAt.Equal(saved))
 }
@@ -325,4 +326,59 @@ func TestRunnerMissingTaskDoesNotReuseClosedResultForOpenIssue(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "open", issue.Status)
 	require.Empty(t, f.posts)
+}
+
+// Contract: Kata cannot complete a repeating task, so its close stays pending
+// until the task moves to its next date in Todoist. That sync drops the close
+// and reopens the issue; a close made for the new date stays.
+func TestRunnerReopensIssueWhenRepeatingTaskMovesOn(t *testing.T) {
+	for name, nullFields := range map[string][]string{"known update time": nil, "null update time": {"updated_at"}} {
+		t.Run(name, func(t *testing.T) {
+			ctx := t.Context()
+			store, binding, f := newRunnerFixture(t, "two-way")
+			f.nullFields = nullFields
+			f.row.Recurring, f.row.OccurrenceDate = true, "2026-10-07"
+			f.now = time.Now().UTC()
+			sync := func() error {
+				f.mu.Lock()
+				f.now = f.now.Add(time.Minute)
+				f.mu.Unlock()
+				_, err := f.runner(store).RunOnce(ctx, binding.ID)
+				return err
+			}
+			require.NoError(t, sync())
+			require.NoError(t, sync())
+			mapping, err := store.ImportMappingBySource(ctx, binding.ProjectID, binding.SourceKey, "issue", "task:"+f.row.ID)
+			require.NoError(t, err)
+			closeIssue := func() {
+				_, _, changed, err := store.CloseIssueWithEvents(ctx, *mapping.IssueID, "done", "worker", "Completed this occurrence", nil)
+				require.NoError(t, err)
+				require.True(t, changed)
+			}
+			requireState := func(status string, pending int) {
+				t.Helper()
+				issue, err := store.IssueByID(ctx, *mapping.IssueID)
+				require.NoError(t, err)
+				require.Equal(t, status, issue.Status)
+				count, err := store.CountPendingIssueStatuses(ctx, binding.ID)
+				require.NoError(t, err)
+				require.Equal(t, pending, count)
+			}
+			closeIssue()
+			require.Error(t, sync())
+			requireState("closed", 1)
+
+			f.mu.Lock()
+			f.row.OccurrenceDate, f.row.UpdatedAt = "2026-10-08", f.now
+			f.mu.Unlock()
+			require.Error(t, sync(), "the pending close is still refused before the import drops it")
+			requireState("open", 0)
+			require.NoError(t, sync())
+
+			closeIssue()
+			require.Error(t, sync())
+			requireState("closed", 1)
+			require.Empty(t, f.posts)
+		})
+	}
 }

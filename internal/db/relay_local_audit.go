@@ -21,5 +21,5 @@ func RelayEventIsLocalAudit(eventType string) bool {
 // catalog, carry no root receipt, and never feed the replica projection fold,
 // unlike an author rewrite, which the authoritative snapshot supersedes.
 func RelayResetRetainedEventTypesSQL() string {
-	return sqlStringList([]string{"project.created", "project.renamed", "project.merged", "project.alias_removed", "project.removed", "project.restored"})
+	return SQLStringList([]string{"project.created", "project.renamed", "project.merged", "project.alias_removed", "project.removed", "project.restored"})
 }

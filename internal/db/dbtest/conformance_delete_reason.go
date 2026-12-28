@@ -39,7 +39,7 @@ func checkSoftDeleteReasonFederates(t *testing.T, hub db.Storage, backend Backen
 
 	accepted, err := hub.IngestFederationEvents(ctx, db.FederationIngestParams{
 		ProjectID: hubProject.ID, SpokeInstanceUID: spoke.InstanceUID(), BoundActor: "tester",
-		Events: []db.FederationIngestEvent{{SourceEventID: deleteEvent.ID, Event: remoteEventFromStored(*deleteEvent)}},
+		Events: []db.FederationIngestEvent{{SourceEventID: deleteEvent.ID, Event: RemoteEventFromStored(*deleteEvent)}},
 	})
 	require.NoError(t, err)
 	assert.Equal(t, 1, accepted.Accepted)

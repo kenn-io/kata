@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/mcpevent"
 	"go.kenn.io/kata/internal/mcpevents"
 	"go.kenn.io/kata/internal/notification"
 )
@@ -1064,7 +1065,7 @@ func recordApplied(t *testing.T, store db.Storage, eventUIDs ...string) {
 	require.True(t, ok)
 	tx, err := beginner.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
-	require.NoError(t, db.RecordMCPEventsRematch(t.Context(), tx, eventUIDs))
+	require.NoError(t, mcpevent.RecordMCPEventsRematch(t.Context(), tx, eventUIDs))
 	require.NoError(t, tx.Commit())
 }
 

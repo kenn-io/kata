@@ -8,7 +8,8 @@ import (
 	"uuid"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/docbank/docbanktest"
 	"go.kenn.io/kata/internal/metadata"
@@ -20,7 +21,7 @@ func AttachmentEnv(t *testing.T) (*testenv.Env, *docbanktest.Fake) {
 	t.Helper()
 	f := docbanktest.New(t)
 	client := docbank.NewClient(f.Server.URL, func() (string, error) { return "test-key", nil })
-	return testenv.New(t, func(cfg *daemon.ServerConfig) { cfg.Docbank = client; cfg.DocbankFolder = "/kata" }), f
+	return testenv.New(t, func(cfg *httpd.Config) { cfg.Docbank = client; cfg.DocbankFolder = "/kata" }), f
 }
 
 // AttachmentUpload uploads data as name and returns the status and body.

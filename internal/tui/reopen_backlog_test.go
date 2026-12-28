@@ -2,10 +2,7 @@ package tui
 
 import (
 	"context"
-	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"strings"
@@ -18,8 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
-	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/splitlayout"
 )
 
@@ -65,12 +61,12 @@ func (j backlogJob) progress() cron.RecurringProgress {
 
 // backlogDaemon serves the two reads the reopen check makes: the issue's
 // metadata and each job named by a progress key.
-func backlogDaemon(t *testing.T, extraMeta map[string]any, jobs ...backlogJob) *Client {
+func backlogDaemon(t *testing.T, extraMeta map[string]any, jobs ...backlogJob) *tuiclient.Client {
 	t.Helper()
 	metadata := map[string]any{}
 	byUID := map[string]backlogJob{}
 	for _, j := range jobs {
-		metadata[cronProgressPrefix+j.uid] = j.progress()
+		metadata[tuiclient.CronProgressPrefix+j.uid] = j.progress()
 		byUID[j.uid] = j
 	}
 	maps.Copy(metadata, extraMeta)
@@ -92,61 +88,18 @@ func backlogDaemon(t *testing.T, extraMeta map[string]any, jobs ...backlogJob) *
 	})
 }
 
-func TestReopenBacklogCountsRecurringJobs(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		meta map[string]any
-		jobs []backlogJob
-		want int
-	}{
-		{"no cron progress", map[string]any{"note": "text"}, nil, 0},
-		{"all job missed several", nil, []backlogJob{{uid: "job-a", catchup: "all", missed: 3}}, 3},
-		{"jobs on one parent are summed", nil, []backlogJob{
-			{uid: "job-a", catchup: "all", missed: 3},
-			{uid: "job-b", catchup: "all", missed: 4},
-		}, 7},
-		{"skip with several occurrences inside grace", nil, []backlogJob{{uid: "job-a", catchup: "skip", grace: 300, missed: 800}}, 5},
-		{"latest delivers one", nil, []backlogJob{{uid: "job-a", catchup: "latest", missed: 500}}, 1},
-		{"skip delivers only what is inside grace", nil, []backlogJob{{uid: "job-a", catchup: "skip", grace: 60, missed: 500}}, 1},
-		{"nothing missed", nil, []backlogJob{{uid: "job-a", catchup: "all", missed: 0}}, 0},
-		{"count is exact beyond one thousand", nil, []backlogJob{{uid: "job-a", catchup: "all", missed: 2503}}, 2503},
-		{"deleted and unreadable jobs are ignored", nil, []backlogJob{
-			{uid: "job-a", catchup: "all", missed: 3},
-			{uid: "job-b", catchup: "all", missed: 9, deleted: true},
-			{uid: "job-c", catchup: "all", missed: 9, unreadable: true},
-		}, 3},
-		{"latest and all mix", nil, []backlogJob{
-			{uid: "job-a", catchup: "latest", missed: 50},
-			{uid: "job-b", catchup: "all", missed: 2},
-		}, 3},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			c := backlogDaemon(t, tc.meta, tc.jobs...)
-			got, err := c.ReopenBacklog(t.Context(), 7, "abcd")
-			require.NoError(t, err)
-			require.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestReopenBacklogReportsMetadataFailure(t *testing.T) {
-	c := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "boom", http.StatusInternalServerError) })
-	_, err := c.ReopenBacklog(t.Context(), 7, "abcd")
-	require.Error(t, err)
-}
-
 // reopenSpyAPI counts the reopens the model sends to the daemon.
 type reopenSpyAPI struct {
-	*Client
+	*tuiclient.Client
 	reopens    int
 	project    int64
 	ref, actor string
 }
 
-func (s *reopenSpyAPI) Reopen(_ context.Context, projectID int64, ref, actor string) (*MutationResp, error) {
+func (s *reopenSpyAPI) Reopen(_ context.Context, projectID int64, ref, actor string) (*tuiclient.MutationResp, error) {
 	s.reopens++
 	s.project, s.ref, s.actor = projectID, ref, actor
-	return &MutationResp{Issue: &Issue{UID: "01TEST-abcd", ShortID: "abcd", Status: "open"}, Changed: true}, nil
+	return &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-abcd", ShortID: "abcd", Status: "open"}, Changed: true}, nil
 }
 
 func listReopenModel(t *testing.T, spy *reopenSpyAPI) Model {
@@ -155,7 +108,7 @@ func listReopenModel(t *testing.T, spy *reopenSpyAPI) Model {
 	m.api = spy
 	m.view = viewList
 	m.list.actor = "tester"
-	m.list.issues = []Issue{{ProjectID: 7, ShortID: "abcd", Status: "closed", Title: "Parent"}}
+	m.list.issues = []tuiclient.Issue{{ProjectID: 7, ShortID: "abcd", Status: "closed", Title: "Parent"}}
 	return m
 }
 
@@ -167,7 +120,7 @@ func detailReopenModel(t *testing.T, spy *reopenSpyAPI) Model {
 	m.detail.actor = "tester"
 	m.detail.scopePID = 7
 	m.detail.gen = 4
-	m.detail.issue = &Issue{ProjectID: 7, ShortID: "abcd", Status: "closed", Title: "Parent"}
+	m.detail.issue = &tuiclient.Issue{ProjectID: 7, ShortID: "abcd", Status: "closed", Title: "Parent"}
 	return m
 }
 
@@ -270,7 +223,7 @@ func TestReopenBacklogAnswerForMovedSelectionIsDropped(t *testing.T) {
 	m := listReopenModel(t, spy)
 	m, cmd := updateModel(m, runeKey('r'))
 	msg := cmd().(reopenBacklogMsg)
-	m.list.issues = []Issue{{ProjectID: 7, ShortID: "wxyz", Status: "closed"}}
+	m.list.issues = []tuiclient.Issue{{ProjectID: 7, ShortID: "wxyz", Status: "closed"}}
 	m, cmd = updateModel(m, msg)
 	require.Nil(t, cmd)
 	require.Equal(t, modalNone, m.modal)
@@ -292,13 +245,13 @@ func undoCloseModel(t *testing.T, count int, err error) (Model, *undoTestAPI) {
 	t.Helper()
 	done := "done"
 	uid := "01JZ0000000000000000000001"
-	f := &undoTestAPI{issue: Issue{UID: uid, ProjectID: 7, ShortID: "abc4", Status: "closed", ClosedReason: &done, Revision: 4},
-		writeResp: &MutationResp{Issue: &Issue{UID: uid, ProjectID: 7, Status: "open", Revision: 5}, Changed: true}}
+	f := &undoTestAPI{issue: tuiclient.Issue{UID: uid, ProjectID: 7, ShortID: "abc4", Status: "closed", ClosedReason: &done, Revision: 4},
+		writeResp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: uid, ProjectID: 7, Status: "open", Revision: 5}, Changed: true}}
 	m := initialModel(Options{})
 	m.api = newConnectedUndoClient(t, &backlogUndoAPI{undoTestAPI: f, count: count, err: err})
 	m.view = viewList
 	m.undoHistory.push(undoEntry{kind: "close", uid: uid, projectID: 7, instanceUID: "instance-1", actor: "bob",
-		before: Issue{Status: "open", Revision: 3}, after: f.issue, revision: 4})
+		before: tuiclient.Issue{Status: "open", Revision: 3}, after: f.issue, revision: 4})
 	return m, f
 }
 
@@ -525,7 +478,7 @@ func (s *slowBacklogUndoAPI) ReopenBacklog(ctx context.Context, _ int64, _ strin
 	return 0, ctx.Err()
 }
 
-func (s *slowBacklogUndoAPI) Reopen(ctx context.Context, projectID int64, ref, actor string) (*MutationResp, error) {
+func (s *slowBacklogUndoAPI) Reopen(ctx context.Context, projectID int64, ref, actor string) (*tuiclient.MutationResp, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -554,66 +507,6 @@ func TestUndoCloseSlowBacklogLookupStillReopens(t *testing.T) {
 	require.Equal(t, 1, f.reopenCalls)
 }
 
-// The lookup must read what a real daemon serves: a drift in the metadata or
-// cron job responses would otherwise be swallowed as a zero backlog and the
-// prompt would silently vanish.
-func TestReopenBacklogAgainstRealDaemon(t *testing.T) {
-	ctx := t.Context()
-	env := testenv.New(t)
-	project, err := env.DB.CreateProject(ctx, "spoke-project")
-	require.NoError(t, err)
-	parent, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Ongoing review", Author: "operator"})
-	require.NoError(t, err)
-
-	request := fmt.Sprintf(`{"actor":"operator","name":"Review every minute","definition":{"version":1,"kind":"job","enabled":true,`+
-		`"trigger":{"kind":"interval","interval_seconds":60},"action":{"kind":"notify","recipient":"operator/consumer"},`+
-		`"issue":{"kind":"per-run","parent_uid":%q,"title":"Review service"},"overlap":"allow","catchup":"all"}}`, parent.UID)
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		fmt.Sprintf("%s/api/v1/projects/%d/cron/jobs", env.URL, project.ID), strings.NewReader(request))
-	require.NoError(t, err)
-	httpReq.Header.Set("Content-Type", "application/json")
-	resp, err := env.HTTP.Do(httpReq)
-	require.NoError(t, err)
-	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(resp.Body)
-	require.NoError(t, err)
-	require.Equal(t, http.StatusCreated, resp.StatusCode, string(body))
-	var created struct {
-		Job api.CronJob `json:"job"`
-	}
-	require.NoError(t, json.Unmarshal(body, &created))
-
-	client := NewClient(env.URL, env.HTTP)
-	_, err = client.Close(ctx, project.ID, parent.ShortID, "operator")
-	require.NoError(t, err)
-
-	// Closing pauses the job; move the progress the daemon stored back so
-	// three occurrences came due while the parent was closed. The daemon's own
-	// key is kept so a client reading a different key finds no backlog.
-	stored, err := env.DB.IssueByID(ctx, parent.ID)
-	require.NoError(t, err)
-	var values map[string]jsontext.Value
-	require.NoError(t, json.Unmarshal([]byte(stored.Metadata), &values))
-	var progressKeys []string
-	for key := range values {
-		if strings.HasSuffix(key, created.Job.UID) {
-			progressKeys = append(progressKeys, key)
-		}
-	}
-	require.Len(t, progressKeys, 1, "job creation stores one progress checkpoint on the parent")
-	stale, err := json.Marshal(backlogJob{uid: created.Job.UID, missed: 3}.progress())
-	require.NoError(t, err)
-	values[progressKeys[0]] = stale
-	raw, err := json.Marshal(values)
-	require.NoError(t, err)
-	_, err = env.DB.ExecContext(ctx, `UPDATE issues SET metadata=? WHERE id=?`, string(raw), parent.ID)
-	require.NoError(t, err)
-
-	count, err := client.ReopenBacklog(ctx, project.ID, parent.ShortID)
-	require.NoError(t, err)
-	require.Equal(t, 3, count)
-}
-
 // `r` after `!` cancels the priority prompt, as any other key does, so a digit
 // typed after the reopen prompt is answered does not change the priority.
 func TestReopenKeyCancelsPendingPriority(t *testing.T) {
@@ -637,7 +530,7 @@ func TestReopenKeyCancelsPendingPriority(t *testing.T) {
 func reopenOwnerModel(t *testing.T) (Model, *undoTestAPI) {
 	t.Helper()
 	m, f := undoCloseModel(t, 5, nil)
-	m.list.issues = []Issue{{ProjectID: 7, ShortID: "abc4", Status: "closed", Title: "Parent"}}
+	m.list.issues = []tuiclient.Issue{{ProjectID: 7, ShortID: "abc4", Status: "closed", Title: "Parent"}}
 	return m, f
 }
 
@@ -706,7 +599,7 @@ type slowPreflightUndoAPI struct {
 	delay time.Duration
 }
 
-func (s *slowPreflightUndoAPI) readIssue(ctx context.Context, projectID int64, ref string) (*IssueDetail, error) {
+func (s *slowPreflightUndoAPI) ReadIssue(ctx context.Context, projectID int64, ref string) (*tuiclient.IssueDetail, error) {
 	<-time.After(s.delay)
 	return s.undoTestAPI.GetIssueDetail(ctx, projectID, ref)
 }
@@ -899,31 +792,6 @@ func TestReopenBacklogConfirmationFitsSupportedSizes(t *testing.T) {
 			require.Contains(t, text, fmt.Sprintf("%d recurring child issues", tc.count))
 			require.Contains(t, lines[len(lines)-1], "y reopen")
 			require.Contains(t, lines[len(lines)-1], "n/esc cancel")
-		})
-	}
-}
-
-// A passover cutoff past the missed occurrences leaves nothing to deliver,
-// and an invalid cutoff fails the lookup instead of counting discarded work.
-func TestReopenBacklogPassover(t *testing.T) {
-	for _, invalid := range []bool{false, true} {
-		t.Run(fmt.Sprint(invalid), func(t *testing.T) {
-			job := backlogJob{uid: backlogParentUID, catchup: "all", missed: 5}
-			cutoff := time.Now().UTC().Add(time.Hour)
-			client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-				if strings.HasSuffix(r.URL.Path, "/metadata") {
-					respondJSON(t, w, map[string]any{"issue": map[string]any{"metadata": map[string]any{cronProgressPrefix + job.uid: job.progress()}}})
-					return
-				}
-				respondJSON(t, w, map[string]any{"job": job.definition(), "passover": db.CronPassoverState{Through: cutoff, Invalid: invalid}})
-			})
-			count, err := client.ReopenBacklog(t.Context(), 7, "abcd")
-			require.Zero(t, count)
-			if invalid {
-				require.Error(t, err)
-			} else {
-				require.NoError(t, err)
-			}
 		})
 	}
 }

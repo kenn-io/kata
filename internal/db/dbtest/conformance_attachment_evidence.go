@@ -15,7 +15,7 @@ import (
 // transaction, using the same contract on SQLite and PostgreSQL.
 func checkAttachmentCloseEvidence(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
-	f, err := createIssueFixture(ctx, store, "example-project", "Deliver final report", "operator", nil)
+	f, err := CreateIssueFixture(ctx, store, "example-project", "Deliver final report", "operator", nil)
 	if err != nil {
 		return err
 	}

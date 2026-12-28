@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	clientpkg "go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/splitlayout"
 )
 
@@ -46,7 +47,7 @@ func TestDaemonTargetsMatchImplicitLocalToNamedLocal(t *testing.T) {
 func TestDaemonView_EscReturnsToPreviousView(t *testing.T) {
 	m := setupDaemonViewSource()
 	m.view = viewDetail
-	m.detail = detailModel{issue: &Issue{ShortID: "abc1"}}
+	m.detail = detailModel{issue: &tuiclient.Issue{ShortID: "abc1"}}
 
 	out, _ := updateModel(m, keyRune('D'))
 	out, cmd := out.routeDaemonsViewKey(tea.KeyPressMsg{Code: tea.KeyEsc})
@@ -107,7 +108,7 @@ func TestDaemonView_RenderKeepsConfiguredTextSingleLine(t *testing.T) {
 }
 
 func TestDaemonView_HelpIncludesDaemonBinding(t *testing.T) {
-	out := stripANSI(renderHelp(newKeymap(), 100, ListFilter{}))
+	out := stripANSI(renderHelp(newKeymap(), 100, tuiclient.ListFilter{}))
 
 	assertContains(t, out, "D", "help overlay missing daemon binding")
 	assertContains(t, out, "daemons", "help overlay missing daemon description")
@@ -118,7 +119,7 @@ func TestDaemonView_EnterDispatchesSwitchCommand(t *testing.T) {
 	t.Cleanup(func() { connectDaemonTargetForTUI = oldConnect })
 	connectDaemonTargetForTUI = func(_ context.Context, target daemonTarget) (daemonConnection, error) {
 		return daemonConnection{
-			api:      NewClient("http://daemon.example", nil),
+			api:      tuiclient.NewClient("http://daemon.example", nil),
 			endpoint: target.URL,
 			target:   target,
 			init:     bootInit{view: viewEmpty, scope: scope{empty: true}},
@@ -146,7 +147,7 @@ func TestDaemonSwitchDropsOutOfOrderAttempt(t *testing.T) {
 	m.daemonSwitchAttempt = 2
 	m.activeDaemon = daemonTarget{Name: "current", URL: "https://current.example"}
 	conn := daemonConnection{
-		api:    NewClient("http://daemon.example", nil),
+		api:    tuiclient.NewClient("http://daemon.example", nil),
 		target: daemonTarget{Name: "older", URL: "https://older.example"},
 		init:   bootInit{view: viewList, scope: homedScope(9, "older")},
 	}
@@ -162,24 +163,24 @@ func TestDaemonSwitchSuccessResetsDaemonLocalState(t *testing.T) {
 	restarted := false
 	m := setupDaemonViewSource()
 	m.connGen = 4
-	m.api = NewClient("http://daemon.example", nil)
+	m.api = tuiclient.NewClient("http://daemon.example", nil)
 	m.scope = homedScope(7, "old")
 	m.layout = splitlayout.Split
 	m.focus = focusDetail
 	m.view = viewDetail
 	m.list = newListModel()
 	m.list.actor = "tester"
-	m.list.issues = []Issue{testIssue("old1")}
-	m.detail = detailModel{issue: &Issue{ProjectID: 7, ShortID: "old1"}}
-	m.cache.put(cacheKey{projectID: 7, limit: queueFetchLimit}, []Issue{testIssue("old1")})
+	m.list.issues = []tuiclient.Issue{testIssue("old1")}
+	m.detail = detailModel{issue: &tuiclient.Issue{ProjectID: 7, ShortID: "old1"}}
+	m.cache.put(cacheKey{projectID: 7, limit: queueFetchLimit}, []tuiclient.Issue{testIssue("old1")})
 	m.projectLabels = newLabelCache()
-	m.projectLabels.byProject[7] = labelCacheEntry{labels: []LabelCount{{Label: "old", Count: 1}}}
+	m.projectLabels.byProject[7] = labelCacheEntry{labels: []tuiclient.LabelCount{{Label: "old", Count: 1}}}
 	m.projectsByID[7] = "old"
-	m.projectStats[7] = ProjectStatsSummary{Open: 1}
+	m.projectStats[7] = tuiclient.ProjectStatsSummary{Open: 1}
 	m.pendingRefetch = true
 	m.projectsStale = true
 	m.projectsRefetchPending = true
-	m.input = newSearchBar(ListFilter{})
+	m.input = newSearchBar(tuiclient.ListFilter{})
 	m.modal = modalQuitConfirm
 	m.sseRestart = func(daemonConnection, uint64, chan tea.Msg) tea.Cmd {
 		return func() tea.Msg {
@@ -188,7 +189,7 @@ func TestDaemonSwitchSuccessResetsDaemonLocalState(t *testing.T) {
 		}
 	}
 	conn := daemonConnection{
-		api:      NewClient("http://daemon.example", nil),
+		api:      tuiclient.NewClient("http://daemon.example", nil),
 		sseHC:    &http.Client{},
 		endpoint: "https://new.example",
 		target:   daemonTarget{Name: "new", URL: "https://new.example"},
@@ -231,12 +232,12 @@ func TestDaemonSwitchClearsAllFederationState(t *testing.T) {
 	m := setupDaemonViewSource()
 	m.view = viewFederation
 	m.federation = federationState{
-		instance:            InstanceInfo{InstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EA"},
-		statuses:            []FederationProjectStatus{federationStatusFixture("spoke-project", "spoke")},
+		instance:            tuiclient.InstanceInfo{InstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EA"},
+		statuses:            []tuiclient.FederationProjectStatus{federationStatusFixture("spoke-project", "spoke")},
 		cursor:              1,
 		mode:                federationModeResult,
 		draft:               federationDraft{SpokeProjectName: "spoke-project"},
-		hubProjects:         []ProjectSummary{{ID: 42, Name: "hub-project"}},
+		hubProjects:         []tuiclient.ProjectSummary{{ID: 42, Name: "hub-project"}},
 		hubProjectCursor:    1,
 		adoptConfirmInput:   "spoke-project",
 		leaveDraft:          federationLeaveDraft{ProjectID: 7, ProjectName: "spoke-project"},
@@ -249,7 +250,7 @@ func TestDaemonSwitchClearsAllFederationState(t *testing.T) {
 		},
 	}
 	conn := daemonConnection{
-		api:    NewClient("http://daemon.example", nil),
+		api:    tuiclient.NewClient("http://daemon.example", nil),
 		target: daemonTarget{Name: "other", URL: "https://other.example"},
 		init:   bootInit{view: viewList, scope: homedScope(9, "other-project")},
 	}
@@ -264,7 +265,7 @@ func TestDaemonSwitchClearsAllFederationState(t *testing.T) {
 func TestDaemonSwitchToEmptyDaemonEscReturnsToSelector(t *testing.T) {
 	m := setupDaemonView()
 	conn := daemonConnection{
-		api:     NewClient("http://daemon.example", nil),
+		api:     tuiclient.NewClient("http://daemon.example", nil),
 		target:  daemonTarget{Name: "empty", URL: "https://empty.example"},
 		catalog: m.daemonTargets,
 		init: bootInit{
@@ -288,7 +289,7 @@ func TestDaemonSwitchFailureKeepsCurrentSession(t *testing.T) {
 	m := setupDaemonViewSource()
 	m.connGen = 2
 	m.scope = homedScope(7, "old")
-	m.cache.put(cacheKey{projectID: 7, limit: queueFetchLimit}, []Issue{testIssue("old1")})
+	m.cache.put(cacheKey{projectID: 7, limit: queueFetchLimit}, []tuiclient.Issue{testIssue("old1")})
 	active := m.activeDaemon
 
 	out, cmd := updateModel(m, daemonSwitchResultMsg{
@@ -323,7 +324,7 @@ func TestDaemonSwitchFailureSanitizesToast(t *testing.T) {
 func TestDaemonSwitchDropsOldSSEMessages(t *testing.T) {
 	m := newTestModel()
 	m.connGen = 2
-	m.cache.put(cacheKey{projectID: 7, limit: queueFetchLimit}, []Issue{testIssue("old1")})
+	m.cache.put(cacheKey{projectID: 7, limit: queueFetchLimit}, []tuiclient.Issue{testIssue("old1")})
 
 	out, cmd := updateModel(m, eventReceivedMsg{gen: 1, eventType: "issue.created", projectID: 7})
 
@@ -335,14 +336,14 @@ func TestDaemonSwitchDropsOldSSEMessages(t *testing.T) {
 func TestDaemonSwitchDropsOldListFetch(t *testing.T) {
 	m := newTestModel()
 	m.connGen = 2
-	keep := []Issue{testIssue("keep")}
+	keep := []tuiclient.Issue{testIssue("keep")}
 	m.list.issues = keep
 	m.cache.put(cacheKey{projectID: 7, limit: queueFetchLimit}, keep)
 
 	out, cmd := updateModel(m, refetchedMsg{
 		connGen:     1,
 		dispatchKey: cacheKey{projectID: 7, limit: queueFetchLimit},
-		issues:      []Issue{testIssue("stale")},
+		issues:      []tuiclient.Issue{testIssue("stale")},
 	})
 
 	assert.Nil(t, cmd)
@@ -372,7 +373,7 @@ func TestDaemonSwitchDropsOldOpenDetail(t *testing.T) {
 
 	out, cmd := updateModel(m, openDetailMsg{
 		connGen: 1,
-		issue:   Issue{ProjectID: 7, UID: "old-uid", ShortID: "old1", Title: "old"},
+		issue:   tuiclient.Issue{ProjectID: 7, UID: "old-uid", ShortID: "old1", Title: "old"},
 	})
 
 	assert.Nil(t, cmd)
@@ -384,7 +385,7 @@ func TestDaemonSwitchDropsOldJumpDetail(t *testing.T) {
 	m := newTestModel()
 	m.connGen = 2
 	m.view = viewDetail
-	m.detail.issue = &Issue{ProjectID: 7, UID: "new-uid", ShortID: "new1", Title: "new"}
+	m.detail.issue = &tuiclient.Issue{ProjectID: 7, UID: "new-uid", ShortID: "new1", Title: "new"}
 	m.detail.scopePID = 7
 	m.detail.gen = 4
 
@@ -402,7 +403,7 @@ func TestDaemonSwitchDropsOldPopDetail(t *testing.T) {
 	m.connGen = 2
 	m.view = viewDetail
 	m.focus = focusDetail
-	m.detail.issue = &Issue{ProjectID: 7, UID: "new-uid", ShortID: "new1", Title: "new"}
+	m.detail.issue = &tuiclient.Issue{ProjectID: 7, UID: "new-uid", ShortID: "new1", Title: "new"}
 
 	out, cmd := updateModel(m, popDetailMsg{connGen: 1})
 
@@ -433,7 +434,7 @@ func TestDaemonSwitchResetsProjectsGeneration(t *testing.T) {
 	m.projectsGen = 5
 	m.projectsByID = map[int64]string{7: "old"}
 	conn := daemonConnection{
-		api:    NewClient("http://daemon.example", nil),
+		api:    tuiclient.NewClient("http://daemon.example", nil),
 		target: daemonTarget{Name: "new", URL: "https://new.example"},
 		init: bootInit{
 			view:  viewList,
@@ -452,7 +453,7 @@ func TestSwitchDaemonCmdReappliesProjectSelector(t *testing.T) {
 			_, _ = w.Write([]byte(`{"projects":[{"id":9,"name":"project-b"}]}`))
 		},
 	})
-	client := NewClient(srv.URL, srv.Client())
+	client := tuiclient.NewClient(srv.URL, srv.Client())
 	oldConnect := connectDaemonTargetForTUI
 	t.Cleanup(func() { connectDaemonTargetForTUI = oldConnect })
 	connectDaemonTargetForTUI = func(_ context.Context, target daemonTarget) (daemonConnection, error) {
@@ -480,7 +481,7 @@ func TestSwitchDaemonCmdPreservesWorkspaceSelector(t *testing.T) {
 		assert.Equal(t, workspace, target.workspaceStart)
 		assert.False(t, target.skipInitialScope)
 		return daemonConnection{
-			api:    NewClient("http://daemon.example", nil),
+			api:    tuiclient.NewClient("http://daemon.example", nil),
 			target: target,
 			init: bootInit{
 				view:  viewList,

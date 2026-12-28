@@ -5,6 +5,8 @@ import type { RelayHandshake } from './relayHandshake.ts'
 
 export interface ProjectFederationBody {
   baseline_through_event_id: number
+  /** Supports claiming the next ready issue from a spoke. */
+  claim_next_ready?: boolean
   /** Supports native recurring job writes using direct project-scoped push enrollments. */
   native_cron_writes?: boolean
   project_id: number

@@ -1,0 +1,148 @@
+package webapi
+
+import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
+)
+
+func TestBrowserSessionsRemainIndependentAcrossTabs(t *testing.T) {
+	entropy := bytes.Join([][]byte{
+		bytes.Repeat([]byte{0x61}, 32),
+		bytes.Repeat([]byte{0x62}, 32),
+		bytes.Repeat([]byte{0x63}, 32),
+		bytes.Repeat([]byte{0x64}, 32),
+		bytes.Repeat([]byte{0x65}, 32),
+	}, nil)
+	manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
+		Origin:     "http://127.0.0.1:27123",
+		InstanceID: "instance_a",
+		Entropy:    bytes.NewReader(entropy),
+		Writable:   true,
+	})
+	require.NoError(t, err)
+	first, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/views/inbox")
+	require.NoError(t, err)
+	second, err := manager.IssueSession(httpd.Principal{Kind: httpd.PrincipalWebLocal}, "/views/today")
+	require.NoError(t, err)
+	require.Equal(t, first.Cookie, second.Cookie)
+
+	mux := http.NewServeMux()
+	registerUISessionHandlers(mux, manager)
+	policy := httpd.ListenerPolicy{
+		Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true,
+	}
+	handler := httpd.RequireBrowserSession(manager, policy, mux)
+	logout := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "http://127.0.0.1:27123/api/v1/ui/session", nil)
+	logout.AddCookie(manager.Cookie(first.Cookie))
+	logout.Header.Set(httpd.WebSessionHeader, first.Session)
+	logout.Header.Set(httpd.WebCSRFHeader, first.CSRF)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, logout)
+	require.Equal(t, http.StatusNoContent, response.Code)
+	assert.Empty(t, response.Header().Values("Set-Cookie"))
+
+	_, err = manager.Authenticate(t.Context(), first.Cookie, first.Session)
+	assert.ErrorIs(t, err, httpd.ErrWebSessionInvalid)
+	_, err = manager.Authenticate(t.Context(), second.Cookie, second.Session)
+	assert.NoError(t, err)
+}
+
+func TestEffectiveUIPolicyUsesBrowserSessionPrincipal(t *testing.T) {
+	manager := daemontest.NewUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
+	cfg := httpd.Config{WebSessions: manager}
+
+	bootstrap := httpd.EffectiveUIPolicy(httpd.WithPrincipal(t.Context(), httpd.Principal{
+		Kind: httpd.PrincipalBootstrap,
+	}), cfg, false)
+	assert.False(t, bootstrap.Capabilities.Writable)
+
+	local := httpd.EffectiveUIPolicy(httpd.WithPrincipal(t.Context(), httpd.Principal{
+		Kind: httpd.PrincipalWebLocal,
+	}), cfg, false)
+	assert.True(t, local.Capabilities.Writable)
+	assert.False(t, local.Capabilities.DaemonSettings)
+	cfg.DaemonSettings = &daemontest.DaemonSettingsFixture{}
+	local = httpd.EffectiveUIPolicy(httpd.WithPrincipal(t.Context(), httpd.Principal{Kind: httpd.PrincipalWebLocal}), cfg, false)
+	assert.True(t, local.Capabilities.DaemonSettings)
+	remote := httpd.EffectiveUIPolicy(httpd.WithPrincipal(t.Context(), httpd.Principal{Kind: httpd.PrincipalDBToken}), cfg, false)
+	assert.False(t, remote.Capabilities.DaemonSettings)
+}
+
+func TestBrowserSessionLogoutInvalidatesPairAndHasNoRefresh(t *testing.T) {
+	manager := daemontest.NewUISessionManager(t, "http://127.0.0.1:27123", "instance_a")
+	issued, err := manager.IssueSession(httpd.Principal{}, "/views/inbox")
+	require.NoError(t, err)
+	mux := http.NewServeMux()
+	registerUISessionHandlers(mux, manager)
+	mux.HandleFunc(http.MethodGet+" /api/v1/data", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	policy := httpd.ListenerPolicy{
+		Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true,
+	}
+	handler := httpd.RequireBrowserSession(manager, policy, mux)
+
+	logout := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "http://127.0.0.1:27123/api/v1/ui/session", nil)
+	logout.AddCookie(manager.Cookie(issued.Cookie))
+	logout.Header.Set(httpd.WebSessionHeader, issued.Session)
+	logout.Header.Set(httpd.WebCSRFHeader, issued.CSRF)
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, logout)
+	require.Equal(t, http.StatusNoContent, response.Code)
+
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:27123/api/v1/data", nil)
+	request.AddCookie(manager.Cookie(issued.Cookie))
+	request.Header.Set(httpd.WebSessionHeader, issued.Session)
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	assert.Equal(t, http.StatusUnauthorized, response.Code)
+
+	refresh := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/v1/ui/session/refresh", nil)
+	response = httptest.NewRecorder()
+	mux.ServeHTTP(response, refresh)
+	assert.Equal(t, http.StatusNotFound, response.Code)
+}
+
+func TestBrowserSessionLogoutAllowsReadOnlyAndBootstrapPrincipals(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		writable  bool
+		principal httpd.Principal
+	}{
+		{name: "read only", principal: httpd.Principal{}},
+		{name: "bootstrap", writable: true, principal: httpd.Principal{Kind: httpd.PrincipalBootstrap}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			manager, err := httpd.NewWebSessionManager(httpd.WebSessionManagerConfig{
+				Origin: "http://127.0.0.1:27123", InstanceID: "instance_a", Writable: tc.writable, Updates: "sse",
+			})
+			require.NoError(t, err)
+			issued, err := manager.IssueSession(tc.principal, "/views/inbox")
+			require.NoError(t, err)
+			mux := http.NewServeMux()
+			registerUISessionHandlers(mux, manager)
+			policy := httpd.ListenerPolicy{
+				Kind: httpd.ListenerBrowser, Origin: "http://127.0.0.1:27123", RequireBrowserSession: true,
+			}
+			handler, err := httpd.ApplyListenerPolicy(httpd.RequireBrowserSession(manager, policy, mux), policy)
+			require.NoError(t, err)
+
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodDelete, "http://127.0.0.1:27123/api/v1/ui/session", nil)
+			request.AddCookie(manager.Cookie(issued.Cookie))
+			request.Header.Set("Origin", policy.Origin)
+			request.Header.Set(httpd.WebSessionHeader, issued.Session)
+			request.Header.Set(httpd.WebCSRFHeader, issued.CSRF)
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			require.Equal(t, http.StatusNoContent, response.Code)
+		})
+	}
+}

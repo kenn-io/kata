@@ -21,6 +21,8 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/issueapi"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
@@ -146,6 +148,66 @@ func TestCloseVerification_ConfirmedAndVerifyRequired(t *testing.T) {
 	assert.NotEmpty(t, afterClose.CloseEventUID)
 }
 
+func TestCloseVerification_ConfirmationPredatesClaimEdit(t *testing.T) {
+	env := testenv.New(t)
+	p, iss := daemontest.SeedProjectAndIssue(t, env)
+	claim := postComment(t, env, p.ID, iss.ShortID, "alice", "The first CSV column is named date.", "", "")
+	reply := postComment(t, env, p.ID, iss.ShortID, "bob", "I opened the sample export and verified the first column is named date.", claim.Handle, "confirm")
+
+	closeURL := fmt.Sprintf("/api/v1/projects/%d/issues/%s/actions/close", p.ID, iss.ShortID)
+	payload := map[string]any{
+		"actor": "alice", "reason": "done", "dry_run": true,
+		"message":  "Checked the expected column names on the export fixture with a second reviewer.",
+		"evidence": []any{map[string]any{"type": "confirmed", "comment": claim.Handle}},
+	}
+	resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, closeURL, payload, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+
+	for _, edit := range []db.EditCommentParams{
+		{IssueID: iss.ID, CommentUID: claim.UID, Actor: "alice", Body: "The first CSV column is named timestamp."},
+		{IssueID: iss.ID, CommentUID: reply.UID, Actor: "bob", Body: "I opened a new export and verified the first column is named timestamp."},
+	} {
+		_, _, changed, err := env.DB.EditComment(t.Context(), edit)
+		require.NoError(t, err)
+		require.True(t, changed)
+	}
+
+	postComment(t, env, p.ID, iss.ShortID, "alice", "I checked my own export again and the first column is named timestamp.", claim.Handle, "confirm")
+
+	for _, dryRun := range []bool{true, false} {
+		payload["dry_run"] = dryRun
+		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, closeURL, payload, nil)
+		refusal := daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
+		assert.Contains(t, refusal.Error.Message, claim.Handle)
+		assert.Contains(t, refusal.Error.Message, "no qualifying confirmation newer than the claim's last edit")
+		assert.Contains(t, refusal.Error.Message, "recheck")
+		assert.Contains(t, refusal.Error.Message, "new confirmation")
+		assert.Contains(t, refusal.Error.Message, "own teammate name")
+		assert.Contains(t, refusal.Error.Message, "kata comment '"+p.Name+"#"+iss.ShortID+"' --confirm "+claim.Handle+` -m "<what you rechecked>"`)
+		assert.Contains(t, refusal.Error.Message, "--force")
+	}
+
+	_, _, changed, err := env.DB.EditComment(t.Context(), db.EditCommentParams{
+		IssueID: iss.ID, CommentUID: reply.UID, Actor: "bob", Body: "ok",
+	})
+	require.NoError(t, err)
+	require.True(t, changed)
+
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, closeURL, payload, nil)
+	refusal := daemontest.AssertAPIError(t, resp.StatusCode, raw, http.StatusBadRequest, "validation")
+	assert.Contains(t, refusal.Error.Message, "at least 40 characters after whitespace normalization")
+	assert.NotContains(t, refusal.Error.Message+" "+refusal.Error.Hint, "--force")
+
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, fmt.Sprintf("/api/v1/projects/%d/issues/%s/comments", p.ID, iss.ShortID), map[string]any{
+		"actor": "bob", "reply_to": claim.Handle, "kind": "confirm", "force": true,
+		"body": "I rechecked the current export and verified the first column is named timestamp.",
+	}, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+
+	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodPost, closeURL, payload, nil)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+}
+
 func TestCloseVerification_EditedVerdict(t *testing.T) {
 	for _, tc := range []struct{ kind, reason, evidence, replacement, rejection string }{
 		{"confirm", "done", "confirmed", "ok", "no confirmation from another teammate or author"},
@@ -195,7 +257,7 @@ func (s *closeVerificationRaceStore) CloseIssueGuarded(ctx context.Context, p db
 
 func TestCloseVerification_RejectsConcurrentClaimEditAndVerifyRequired(t *testing.T) {
 	var race *closeVerificationRaceStore
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		race = &closeVerificationRaceStore{Storage: cfg.DB}
 		cfg.DB = race
 	})
@@ -213,10 +275,10 @@ func TestCloseVerification_PostgresConcurrentInvalidation(t *testing.T) {
 	t.Cleanup(func() { _ = store.Close() })
 
 	race := &closeVerificationRaceStore{Storage: store}
-	d := daemon.NewServer(daemon.ServerConfig{
+	d := daemon.NewServer(httpd.Config{
 		DB:          race,
 		StartedAt:   time.Now().UTC(),
-		Broadcaster: daemon.NewEventBroadcaster(),
+		Broadcaster: httpd.NewEventBroadcaster(),
 	})
 	t.Cleanup(func() { _ = d.Close() })
 	ts := httptest.NewServer(d.Handler())
@@ -457,7 +519,7 @@ func exerciseCloseVerificationConcurrency(t *testing.T, env *testenv.Env, store 
 func TestCloseVerification_ScopedTokenRejectsConcurrentParentExpansion(t *testing.T) {
 	ctx := t.Context()
 	var race *closeVerificationRaceStore
-	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(), func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity(), func(cfg *httpd.Config) {
 		race = &closeVerificationRaceStore{Storage: cfg.DB}
 		cfg.DB = race
 	})
@@ -574,7 +636,7 @@ func TestCloseVerification_RefutedOnWontfixAndRejectedOnDone(t *testing.T) {
 
 func TestFileEvidence_CaptureVerifyDetectChangeAndUnverified(t *testing.T) {
 	root := t.TempDir()
-	env := testenv.New(t, func(cfg *daemon.ServerConfig) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
 		cfg.FileEvidence = config.FileEvidenceConfig{
 			Sources: map[string]config.FileEvidenceSource{
 				"docs":   {Root: root, SHA256: true},
@@ -604,10 +666,10 @@ func TestFileEvidence_PostgresCaptureAndVerify(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	d := daemon.NewServer(daemon.ServerConfig{
+	d := daemon.NewServer(httpd.Config{
 		DB:          store,
 		StartedAt:   time.Now().UTC(),
-		Broadcaster: daemon.NewEventBroadcaster(),
+		Broadcaster: httpd.NewEventBroadcaster(),
 		FileEvidence: config.FileEvidenceConfig{
 			Sources: map[string]config.FileEvidenceSource{
 				"docs":   {Root: root, SHA256: true},
@@ -649,7 +711,7 @@ func exerciseFileEvidenceRoundTrip(t *testing.T, env *testenv.Env, root string, 
 	evURL := fmt.Sprintf("/api/v1/projects/%d/issues/%s/file-evidence", projectID, issueRef)
 	resp, raw = daemontest.EnvDoRaw(t, env, http.MethodGet, evURL+"?index=0", nil, nil)
 	require.Equal(t, 200, resp.StatusCode, string(raw))
-	var body daemon.FileEvidenceBody
+	var body issueapi.FileEvidenceBody
 	require.NoError(t, json.Unmarshal(raw, &body))
 	assert.Equal(t, "unchanged", body.Status)
 	assert.Empty(t, body.Content)

@@ -1,7 +1,7 @@
 ---
 title: Remote daemon
 description: Serve Kata to trusted private-network clients with explicit authentication and transport settings.
-last_edited: 2026-12-09
+last_edited: 2026-12-24
 ---
 
 # Remote daemon
@@ -159,7 +159,8 @@ never automatically converted or removed.
 Running `kata ui` with no arguments opens a selected local profile directly;
 otherwise, it starts or discovers the local browser gateway and does not use
 `KATA_SERVER`. When `active_daemon` is configured, the gateway selects it
-initially.
+initially. When it is unset, `kata ui` opens your local tasks, and you can
+reach configured servers from the daemon switcher.
 
 To open a remote daemon directly, add it as a named `[[daemon]]` entry and run
 `kata ui --daemon <name>`. If you configured the remote only through
@@ -296,6 +297,9 @@ issuance output, not an authentication input. If the file is missing or
 unreadable, stop startup without falling back to a coordinator credential.
 Supply a local workspace binding so the worker does not need project
 initialization on the hub, and revoke the grant during teardown.
+
+To choose between an issue-scoped token, an account token, and an offline copy,
+or to run many workers, see [Give sandbox workers access](sandbox-workers.md).
 
 If a shared token is configured without `require_token_identity = true`,
 `tokens create` refuses before minting. A token created in that legacy mode
@@ -444,9 +448,12 @@ To run an unauthenticated read-only experiment on a private network:
 kata daemon start --foreground --listen 100.64.0.5:7777 --insecure-readonly
 ```
 
-This permits GET requests only; mutations and the event stream still require
-authentication. In this development mode, network ACLs, VPNs, or tailnet policy
-are your access boundary.
+Anyone who can reach this address can read your issues without a token, using
+`kata list`, `ready`, `next`, `show`, and `search`.
+
+For them, the daemon refuses changes, the live event stream, semantic search,
+and administration. Use network ACLs, a VPN, or tailnet policy to control who
+can connect.
 
 Clients of a plaintext private-network daemon must opt into the same trust as
 the server, even when no token is configured:

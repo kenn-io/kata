@@ -9,9 +9,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -47,7 +49,7 @@ func TestFederationPullKeepsNotificationPayloadsVerbatim(t *testing.T) {
 		}})
 		require.NoError(t, err)
 
-		server := daemon.NewServer(daemon.ServerConfig{DB: store})
+		server := daemon.NewServer(httpd.Config{DB: store})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
 			daemontest.ProjectPath(project.ID)+"/federation/events?after_id=0&limit=100", nil)

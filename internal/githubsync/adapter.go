@@ -133,21 +133,8 @@ func (r *adapter) Prepare(ctx context.Context, binding db.IssueSyncBinding, sync
 		}
 	}
 
-	if parentLinkBackfill {
-		prepared.Finalize = func(ctx context.Context) (db.IssueSyncBinding, error) {
-			backfilledConfig := ghConfig.WithParentLinksBackfilled()
-			configJSON, err := EncodeConfig(backfilledConfig)
-			if err != nil {
-				return binding, err
-			}
-			return r.config.Store.RefreshIssueSyncBinding(ctx, db.IssueSyncBindingUpdateParams{
-				BindingID:        binding.ID,
-				DisplayName:      backfilledConfig.DisplayName(),
-				Config:           configJSON,
-				StartedAt:        &syncStartedAt,
-				BindingUpdatedAt: new(binding.UpdatedAt),
-			})
-		}
+	prepared.Finalize = func(ctx context.Context, result db.ImportBatchResult) (db.IssueSyncBinding, error) {
+		return r.finalize(ctx, binding, ghConfig, parentData, parentLinkBackfill, syncStartedAt, result)
 	}
 	return prepared, nil
 }
@@ -178,6 +165,11 @@ func (r *adapter) parentRequest(ctx context.Context, binding db.IssueSyncBinding
 	if err != nil {
 		return ParentRequest{}, err
 	}
+	skipped, err := skippedParentChildren(binding.Config)
+	if err != nil {
+		return ParentRequest{}, err
+	}
+	numbers = append(numbers, skipped...)
 	return ParentRequest{Since: syncSince(binding.LastCursorAt), IssueNumbers: numbers, ChildrenOf: childrenOf}, nil
 }
 
@@ -340,6 +332,7 @@ func (r *adapter) firstImportsBefore(ctx context.Context, binding db.IssueSyncBi
 	}
 	var numbers []int
 	for _, issue := range issues {
+		issuesync.ReportActivity(ctx)
 		if IsPullRequestIssue(issue) || issue.Number <= 0 || issue.CreatedAt == nil || issue.CreatedAt.After(*before) {
 			continue
 		}
@@ -371,6 +364,7 @@ func (r *adapter) appendScannedParentReconcileItems(ctx context.Context, batch d
 	sort.Ints(numbers)
 	items := append([]db.ImportItem(nil), batch.Items...)
 	for _, number := range numbers {
+		issuesync.ReportActivity(ctx)
 		childExternalID := fmt.Sprintf("issue-id:%d", parentData.ScannedChildIDs[number])
 		if _, ok := present[childExternalID]; ok {
 			continue
@@ -429,6 +423,7 @@ func (r *adapter) filterUnresolvableParentLinks(ctx context.Context, batch db.Im
 	}
 	items := append([]db.ImportItem(nil), batch.Items...)
 	for i := range items {
+		issuesync.ReportActivity(ctx)
 		if len(items[i].Links) == 0 {
 			continue
 		}

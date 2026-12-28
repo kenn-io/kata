@@ -92,7 +92,12 @@ export function attentionReasons(
   }
   for (const key of Object.keys(metadata).sort()) {
     if (!key.startsWith(notifyPrefix)) continue
-    const request = notifyRequest(key.slice(notifyPrefix.length), metadata[key], viewer)
+    const request = notifyRequest(
+      key.slice(notifyPrefix.length),
+      metadata[key],
+      viewer,
+      Boolean(issue.open_blocked_by?.length),
+    )
     if (request) reasons.push({ kind: 'request', key, text: request })
   }
   if (issue.labels?.includes(needsReviewLabel)) {
@@ -136,10 +141,21 @@ export function buildAttentionGroups(
     }))
 }
 
+function hasAutomaticBlockers(blockers: unknown): boolean {
+  if (!Array.isArray(blockers) || blockers.length === 0) return false
+  return blockers.every(
+    (uid, i) =>
+      typeof uid === 'string' &&
+      (uid.length === 26 || (i === 0 && uid === '*')) &&
+      (i === 0 || blockers[i - 1] < uid),
+  )
+}
+
 function notifyRequest(
   encodedRecipient: string,
   value: unknown,
   viewer: AttentionViewer | undefined,
+  blocked: boolean,
 ): string | undefined {
   const recipient = decodeRecipient(encodedRecipient)
   if (!recipient || typeof value !== 'object' || value === null || Array.isArray(value)) {
@@ -147,6 +163,15 @@ function notifyRequest(
   }
   if (viewer?.inbox !== undefined && recipient !== viewer.inbox) return undefined
   const fields = value as Record<string, unknown>
+  if (
+    blocked &&
+    fields.from === 'system' &&
+    fields.message === 'No open blockers remain.' &&
+    hasAutomaticBlockers(fields.blockers) &&
+    Object.keys(fields).length === 3
+  ) {
+    return undefined
+  }
   const kind = textValue(fields.kind)
   if (kind && replyReportKinds.has(kind)) return undefined
   const message = textValue(fields.message)

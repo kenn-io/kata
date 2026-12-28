@@ -12,10 +12,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federation"
@@ -236,7 +238,7 @@ func TestRelayRootClaimAuthority(t *testing.T) {
 			federationtest.EnrollRelayMatrixReplica(t, root, personal, "personal-alias", true)
 			federationtest.EnrollRelayMatrixReplica(t, personal, first, "first-alias", false)
 			federationtest.EnrollRelayMatrixReplica(t, personal, second, "second-alias", false)
-			owner := daemon.NewServer(daemon.ServerConfig{DB: personal.Store, FederationCredentials: personal.Credentials, Auth: config.AuthConfig{Token: "lifecycle-owner-test-token"}})
+			owner := daemon.NewServer(httpd.Config{DB: personal.Store, FederationCredentials: personal.Credentials, Auth: config.AuthConfig{Token: "lifecycle-owner-test-token"}})
 			t.Cleanup(func() { require.NoError(t, owner.Close()) })
 			ownerHTTP := httptest.NewServer(owner.Handler())
 			t.Cleanup(ownerHTTP.Close)

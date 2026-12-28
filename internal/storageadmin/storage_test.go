@@ -13,7 +13,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/storeopen"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func TestResolveArtifactRejectsPathEscape(t *testing.T) {
@@ -342,7 +342,7 @@ func TestFailedPostgresImportRemovesFreshSchema(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
-	dsn, cleanup := testenv.NewPostgresContainer(t, t.Context())
+	dsn, cleanup := pgenv.NewPostgresContainer(t, t.Context())
 	t.Cleanup(cleanup)
 	t.Setenv("KATA_HOME", t.TempDir())
 	t.Setenv("KATA_POSTGRES_SCHEMA", "mcp_restore_cleanup")
@@ -367,7 +367,7 @@ func TestPostgresImportRejectsInitializedTargetWithoutMutation(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
-	dsn, cleanup := testenv.NewPostgresContainer(t, t.Context())
+	dsn, cleanup := pgenv.NewPostgresContainer(t, t.Context())
 	t.Cleanup(cleanup)
 	t.Setenv("KATA_HOME", t.TempDir())
 	t.Setenv("KATA_POSTGRES_SCHEMA", "mcp_restore_initialized")
@@ -402,7 +402,7 @@ func TestPostgresImportRefusesActiveDatabaseByIdentity(t *testing.T) {
 	if testing.Short() {
 		t.Skip("requires postgres testcontainer")
 	}
-	dsn, cleanup := testenv.NewPostgresContainer(t, t.Context())
+	dsn, cleanup := pgenv.NewPostgresContainer(t, t.Context())
 	t.Cleanup(cleanup)
 	t.Setenv("KATA_HOME", t.TempDir())
 	t.Setenv("KATA_POSTGRES_SCHEMA", "mcp_restore_identity")

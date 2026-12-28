@@ -60,3 +60,12 @@ func ensureFederatedSpokeUnsupportedTx(ctx context.Context, query rowQueryer, pr
 	}
 	return nil
 }
+
+// ensureRecurrenceCreateTx reports a pull-only replica as read-only before
+// the replica limit on repeats, whose guidance needs push access.
+func ensureRecurrenceCreateTx(ctx context.Context, query rowQueryer, projectID int64) error {
+	if err := ensureProjectWritableTx(ctx, query, projectID); err != nil {
+		return err
+	}
+	return ensureFederatedSpokeUnsupportedTx(ctx, query, projectID)
+}

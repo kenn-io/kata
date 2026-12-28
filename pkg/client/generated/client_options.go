@@ -8410,6 +8410,68 @@ func (o *ReadyIssuesRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 
+// ClaimNextReadyIssueRequestOptions is the options needed to make a request to ClaimNextReadyIssue.
+type ClaimNextReadyIssueRequestOptions struct {
+	PathParams *ClaimNextReadyIssuePath
+	Body       *ClaimNextReadyIssueBody
+	Header     *ClaimNextReadyIssueHeaders
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *ClaimNextReadyIssueRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.PathParams != nil {
+		if v, ok := any(o.PathParams).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("PathParams", err)
+			}
+		}
+	}
+
+	if o.Body != nil {
+		if v, ok := any(o.Body).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Body", err)
+			}
+		}
+	}
+
+	if o.Header != nil {
+		if v, ok := any(o.Header).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Header", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *ClaimNextReadyIssueRequestOptions) GetPathParams() (map[string]any, error) {
+	return runtime.AsMap[any](o.PathParams)
+}
+
+// GetQuery returns the query params as a map.
+func (o *ClaimNextReadyIssueRequestOptions) GetQuery() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *ClaimNextReadyIssueRequestOptions) GetBody() any {
+	return o.Body
+}
+
+// GetHeader returns the headers as a map.
+func (o *ClaimNextReadyIssueRequestOptions) GetHeader() (map[string]string, error) {
+	return runtime.AsMap[string](o.Header)
+}
+
 // ListRecurrencesRequestOptions is the options needed to make a request to ListRecurrences.
 type ListRecurrencesRequestOptions struct {
 	PathParams *ListRecurrencesPath
@@ -8831,6 +8893,50 @@ func (o *ReadyIssuesGlobalRequestOptions) GetBody() any {
 
 // GetHeader returns the headers as a map.
 func (o *ReadyIssuesGlobalRequestOptions) GetHeader() (map[string]string, error) {
+	return nil, nil
+}
+
+// SearchAllIssuesRequestOptions is the options needed to make a request to SearchAllIssues.
+type SearchAllIssuesRequestOptions struct {
+	Query *SearchAllIssuesQuery
+}
+
+// Validate validates all the fields in the options.
+// Use it if fields validation was not run.
+func (o *SearchAllIssuesRequestOptions) Validate() error {
+	var errors runtime.ValidationErrors
+
+	if o.Query != nil {
+		if v, ok := any(o.Query).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Query", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+
+	return errors
+}
+
+// GetPathParams returns the path params as a map.
+func (o *SearchAllIssuesRequestOptions) GetPathParams() (map[string]any, error) {
+	return nil, nil
+}
+
+// GetQuery returns the query params as a map.
+func (o *SearchAllIssuesRequestOptions) GetQuery() (map[string]any, error) {
+	return runtime.AsMap[any](o.Query)
+}
+
+// GetBody returns the payload in any type that can be marshalled to JSON by the client.
+func (o *SearchAllIssuesRequestOptions) GetBody() any {
+	return nil
+}
+
+// GetHeader returns the headers as a map.
+func (o *SearchAllIssuesRequestOptions) GetHeader() (map[string]string, error) {
 	return nil, nil
 }
 

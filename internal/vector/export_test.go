@@ -80,3 +80,13 @@ func (ix *Index) VectorCountForTest(ctx context.Context) (int, error) {
 	err := ix.db.QueryRowContext(ctx, `SELECT count(*) FROM `+table).Scan(&count)
 	return count, err
 }
+
+func (ix *Index) CommentCountsForTest(ctx context.Context) (int, int, error) {
+	query := `SELECT (SELECT count(*) FROM comment_mirror), (SELECT count(*) FROM comment_vectors_chunks)`
+	if ix.pg != nil {
+		query = `SELECT (SELECT count(*) FROM comment_vector_mirror), (SELECT count(*) FROM comment_vector_chunks)`
+	}
+	var docs, chunks int
+	err := ix.db.QueryRowContext(ctx, query).Scan(&docs, &chunks)
+	return docs, chunks, err
+}

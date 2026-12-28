@@ -68,3 +68,8 @@ func buildSQLiteTemplate(ctx context.Context) ([]byte, error) {
 	}
 	return os.ReadFile(path) //nolint:gosec // template path is inside our temporary directory
 }
+
+// DropCloseMessageSearchSQL restores the pre-69 layout in SQLite upgrade fixtures.
+const DropCloseMessageSearchSQL = `DROP TRIGGER events_ai_close_fts;
+ DROP TRIGGER events_ad_close_fts;
+ DROP TABLE close_messages_fts;`

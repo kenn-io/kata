@@ -1,0 +1,1 @@
+Allow one issue sync binding per provider on a project.

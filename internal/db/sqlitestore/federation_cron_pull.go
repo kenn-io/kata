@@ -7,6 +7,8 @@ import (
 	"fmt"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // Cron rows derive only from cron events. A cron-only page still folds their
@@ -28,8 +30,8 @@ func prepareCronFederationMaterialization(ctx context.Context, tx *sql.Tx, proje
 	return federationMaterialization{binding: binding, projection: db.FoldEvents(events), cronOnly: true, cronAffected: true}, nil
 }
 
-func materializeCronOnlyTx(ctx context.Context, tx *sql.Tx, projectID int64, validator *db.CronReplayValidator) error {
-	if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+func materializeCronOnlyTx(ctx context.Context, tx *sql.Tx, projectID int64, validator *crondb.CronReplayValidator) error {
+	if err := crondb.LockCronProject(ctx, tx, projectID); err != nil {
 		return err
 	}
 	binding, err := scanFederationBinding(tx.QueryRowContext(ctx, federationBindingSelect+` WHERE project_id = ?`, projectID))
@@ -41,9 +43,9 @@ func materializeCronOnlyTx(ctx context.Context, tx *sql.Tx, projectID int64, val
 		return err
 	}
 	if validator == nil {
-		validator = db.NewCronReplayValidator(tx, false)
+		validator = crondb.NewCronReplayValidator(tx, false)
 	}
-	return db.MaterializeCronDefinitions(ctx, tx, projectID, m.binding.HubProjectUID, m.projection, validator)
+	return crondb.MaterializeCronDefinitions(ctx, tx, projectID, m.binding.HubProjectUID, m.projection, validator)
 }
 
 func federationCronFoldEvents(ctx context.Context, tx *sql.Tx, projectID int64) ([]db.FoldEvent, error) {
@@ -88,7 +90,7 @@ func prepareCronPullMaterialization(ctx context.Context, tx *sql.Tx, projectID i
 	//nolint:gosec // Only fixed SQL and registered event types are concatenated; values are bound.
 	query := `SELECT uid, origin_instance_uid, project_uid, issue_uid, related_issue_uid,
  type, actor, payload, hlc_physical_ms, hlc_counter, created_at FROM (
- SELECT e.id, ` + columns + source + `e.type LIKE 'cron.%' AND e.type IN (` + db.CronDefinitionEventTypesSQL() + `)
+ SELECT e.id, ` + columns + source + `e.type LIKE 'cron.%' AND e.type IN (` + feddb.CronDefinitionEventTypesSQL() + `)
  UNION ALL
  SELECT e.id, ` + columns + source + db.CronRunHistoryPredicateSQL(false) + `) ORDER BY +id`
 	rows, err := tx.QueryContext(ctx, query, projectID, string(runJSON))

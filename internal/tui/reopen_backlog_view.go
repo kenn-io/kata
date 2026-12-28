@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/termtext"
 )
 
@@ -72,7 +73,7 @@ func (m Model) routeReopenKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	m.reopenLookupPending = true
 	connGen := m.connGen
 	return m, func() tea.Msg {
-		ctx, cancel := requestContext(checker)
+		ctx, cancel := tuiclient.RequestContext(checker)
 		defer cancel()
 		count, err := checker.ReopenBacklog(ctx, target.projectID, target.issueShortID)
 		if err != nil {
@@ -117,7 +118,7 @@ func (m Model) dispatchReopen(target formTarget) tea.Cmd {
 		actor = m.detail.actor
 	}
 	return withConnGen(func() tea.Msg {
-		ctx, cancel := requestContext(apiClient)
+		ctx, cancel := tuiclient.RequestContext(apiClient)
 		defer cancel()
 		resp, err := apiClient.Reopen(ctx, target.projectID, target.issueShortID, actor)
 		return mutationDoneMsg{origin: target.origin, gen: target.detailGen, kind: "reopen", resp: resp, err: err}

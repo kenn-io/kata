@@ -7,6 +7,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -57,27 +58,18 @@ func (s *Store) EventsAfter(ctx context.Context, params db.EventsAfterParams) ([
 	args := []any{params.AfterID, db.SystemProjectName}
 	conditions = append(conditions, authorizedEventStreamPredicate(ctx, &args))
 	if params.ProjectID != 0 {
-		args = append(args, params.ProjectID)
-		projectPosition := len(args)
-		args = append(args, params.ProjectID)
-		conditions = append(conditions, fmt.Sprintf(`(e.project_id = $%d OR (e.type='issue.moved' AND
-            e.payload::jsonb->>'from_project_uid' = (SELECT uid FROM projects WHERE id = $%d)))`, projectPosition, len(args)))
+		conditions = append(conditions, projectEventsPredicate(params, &args))
 	}
 	if params.ThroughID != 0 {
 		args = append(args, params.ThroughID)
 		conditions = append(conditions, fmt.Sprintf("e.id <= $%d", len(args)))
 	}
-	if params.IssueUID != "" {
-		args = append(args, params.IssueUID)
-		conditions = append(conditions, fmt.Sprintf("e.issue_uid = $%d", len(args)))
-	}
-	if len(params.Types) > 0 {
-		positions := make([]string, 0, len(params.Types))
-		for _, eventType := range params.Types {
-			args = append(args, eventType)
-			positions = append(positions, fmt.Sprintf("$%d", len(args)))
-		}
-		conditions = append(conditions, "e.type IN ("+strings.Join(positions, ",")+")")
+	conditions, args = eventSubjectAndTypeFilters(conditions, args, params.IssueUID, params.Types)
+	if params.TypeFilter.Active() {
+		bind := numberedArg(&args)
+		conditions = append(conditions, params.TypeFilter.Predicate(func(prefixes []string) string {
+			return "EXISTS (SELECT 1 FROM unnest(" + bind(prefixes) + "::text[]) AS prefix WHERE starts_with(e.type, prefix))"
+		}))
 	}
 	args = append(args, params.Limit)
 	query := eventSelect + ` WHERE ` + strings.Join(conditions, " AND ") +
@@ -126,6 +118,19 @@ func (s *Store) EventsAfter(ctx context.Context, params db.EventsAfterParams) ([
 		projected = append(projected, event)
 	}
 	return projected, nil
+}
+
+// projectEventsPredicate matches a project's events and, unless the requested
+// types rule them out, moves out of it. Leaving out the move branch lets
+// PostgreSQL use the project index instead of reading other projects' events.
+func projectEventsPredicate(params db.EventsAfterParams, args *[]any) string {
+	bind := numberedArg(args)
+	own := "e.project_id = " + bind(params.ProjectID)
+	if len(params.Types) > 0 && !slices.Contains(params.Types, "issue.moved") {
+		return own
+	}
+	return "(" + own + ` OR (e.type='issue.moved' AND e.payload::jsonb->>'from_project_uid' =
+            (SELECT uid FROM projects WHERE id = ` + bind(params.ProjectID) + `)))`
 }
 
 func eventsAfterTx(ctx context.Context, tx *sql.Tx, afterID int64) ([]db.Event, error) {
@@ -229,6 +234,7 @@ func (s *Store) EventsInWindow(ctx context.Context, params db.EventsInWindowPara
 		args = append(args, params.ProjectID)
 		conditions = append(conditions, fmt.Sprintf("e.project_id = $%d", len(args)))
 	}
+	conditions, args = eventSubjectAndTypeFilters(conditions, args, params.IssueUID, params.Types)
 	if len(params.Actors) > 0 {
 		positions := make([]string, 0, len(params.Actors))
 		for _, actor := range params.Actors {
@@ -414,14 +420,6 @@ func (s *Store) EffectiveCloseMessages(ctx context.Context, projectID int64, iss
 }
 
 func (s *Store) insertEventTx(ctx context.Context, tx *sql.Tx, input eventInsert) (db.Event, error) {
-	// Explicit event identity belongs to replay/ingest; never rewrite its bytes.
-	if input.UID == "" && input.OriginInstanceUID == "" && input.ContentHash == "" {
-		payload, err := db.StampEventTeammate(ctx, input.Type, input.Payload)
-		if err != nil {
-			return db.Event{}, err
-		}
-		input.Payload = payload
-	}
 	eventUID := input.UID
 	var err error
 	if eventUID == "" {
@@ -456,6 +454,17 @@ func (s *Store) insertEventTx(ctx context.Context, tx *sql.Tx, input eventInsert
 		hlc = *input.HLC
 	} else {
 		hlc, err = s.nextEventHLCTx(ctx, tx, time.Now().UTC())
+		if err != nil {
+			return db.Event{}, err
+		}
+	}
+	// Explicit event identity belongs to replay/ingest; never rewrite its bytes.
+	if input.UID == "" && input.OriginInstanceUID == "" && input.ContentHash == "" {
+		input.Payload, err = db.StampEventTeammate(ctx, input.Type, input.Payload)
+		if err != nil {
+			return db.Event{}, err
+		}
+		input.Payload, err = db.StampEventTranscript(ctx, input.Type, input.ProjectName, input.Payload)
 		if err != nil {
 			return db.Event{}, err
 		}
@@ -644,4 +653,15 @@ func scanEvent(row rowScanner) (db.Event, error) {
 		return db.Event{}, fmt.Errorf("parse event created_at: %w", err)
 	}
 	return event, nil
+}
+
+func eventSubjectAndTypeFilters(conditions []string, args []any, issueUID string, types []string) ([]string, []any) {
+	bind := numberedArg(&args)
+	if issueUID != "" {
+		conditions = append(conditions, "e.issue_uid = "+bind(issueUID))
+	}
+	if len(types) > 0 {
+		conditions = append(conditions, "e.type = ANY("+bind(types)+"::text[])")
+	}
+	return conditions, args
 }

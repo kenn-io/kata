@@ -28,13 +28,13 @@ func ReconcileFoldStatusIntent(previous, current FoldIssue, pendingUID string, a
 	projection := FoldEvents(nil)
 	projection.Issues[current.UID] = previous
 	ordered := append([]FoldEvent(nil), accepted...)
-	sort.SliceStable(ordered, func(i, j int) bool { return compareClock(clockOf(ordered[i]), clockOf(ordered[j])) < 0 })
+	sort.SliceStable(ordered, func(i, j int) bool { return CompareClock(ClockOf(ordered[i]), ClockOf(ordered[j])) < 0 })
 	for _, event := range ordered {
-		if compareClock(clockOf(event), previous.StatusClock) <= 0 || event.IssueUID != current.UID {
+		if CompareClock(ClockOf(event), previous.StatusClock) <= 0 || event.IssueUID != current.UID {
 			continue
 		}
 		if slices.Contains(FoldStatusEventTypes(), event.Type) {
-			projection.apply(event)
+			projection.Apply(event)
 		}
 	}
 	effective := projection.Issues[current.UID]

@@ -17,9 +17,11 @@ import (
 	"uuid"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/docbank"
 	"go.kenn.io/kata/internal/docbank/docbanktest"
@@ -115,10 +117,10 @@ func TestRelayDocbankWritesAfterRootNewInstanceRestore(t *testing.T) {
 
 func serveRelayDocbank(t *testing.T, node *federationtest.RelayMatrixNode, f *docbanktest.Fake, syncOverride ...func(context.Context, db.FederationBinding, config.FederationCredential) error) {
 	t.Helper()
-	cfg := daemon.ServerConfig{FederationSyncOnce: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
+	cfg := httpd.Config{FederationSyncOnce: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
 		return federation.SyncFederationOnce(ctx, node.Store, binding, credential, node.Credentials)
 	}, DB: node.Store, FederationCredentials: node.Credentials,
-		RootSigning: daemon.NewRootSigning(node.Signer), Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}, DocbankFolder: "/kata"}
+		RootSigning: httpd.NewRootSigning(node.Signer), Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}, DocbankFolder: "/kata"}
 	if len(syncOverride) > 0 {
 		cfg.FederationSyncOnce = syncOverride[0]
 	}

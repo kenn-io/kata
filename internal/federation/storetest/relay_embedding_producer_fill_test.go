@@ -14,8 +14,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/activity"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/embedding"
@@ -100,7 +101,7 @@ func TestEmbeddingProducerFillConnectionBounds(t *testing.T) {
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, ix.Close()) })
 				var checked atomic.Bool
-				worker := daemon.NewReconciler(relay.Store, ix, client, daemon.ReconcilerConfig{SweepEvery: time.Hour, FederationProducerAllowed: func(ctx context.Context, uid string, recipe embedding.ArtifactIdentity, _ activity.Admission, syncArtifacts bool) (bool, error) {
+				worker := search.NewReconciler(relay.Store, ix, client, search.ReconcilerConfig{SweepEvery: time.Hour, FederationProducerAllowed: func(ctx context.Context, uid string, recipe embedding.ArtifactIdentity, _ activity.Admission, syncArtifacts bool) (bool, error) {
 					var allowed bool
 					var err error
 					if syncArtifacts {

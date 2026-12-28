@@ -116,6 +116,10 @@ var (
 	// Force on the only remaining alias for a project.
 	ErrAliasIsLast = errors.New("alias is the last alias for its project")
 
+	// ErrProjectNameExists is returned when a rename asks for a name that
+	// another active or archived project holds.
+	ErrProjectNameExists = errors.New("project name already exists")
+
 	// ErrProjectMergeSameProject is returned when source and target are the
 	// same project row.
 	ErrProjectMergeSameProject = errors.New("cannot merge a project into itself")
@@ -171,6 +175,17 @@ func (e *CronPassoverMergeError) Error() string {
 // Unwrap lets callers match ErrProjectMergeCronPassover.
 func (e *CronPassoverMergeError) Unwrap() error { return ErrProjectMergeCronPassover }
 
+// CronPauseMergeError refuses a merge from a project whose cron is paused into
+// one whose cron is not, because the source's enabled jobs would start.
+type CronPauseMergeError struct {
+	SourceProject string
+	TargetProject string
+}
+
+func (e *CronPauseMergeError) Error() string {
+	return fmt.Sprintf("cron is paused in project %s but not in project %s, so the merge would start its enabled jobs", e.SourceProject, e.TargetProject)
+}
+
 // Issue sync sentinels.
 var (
 	// ErrIssueSyncNotEnabled is returned when issue sync state is required
@@ -182,8 +197,13 @@ var (
 	ErrIssueSyncAlreadyRunning = errors.New("issue sync already running")
 
 	// ErrIssueSyncProjectAlreadyBound is returned when a project is already
-	// bound to a different provider source.
-	ErrIssueSyncProjectAlreadyBound = errors.New("issue sync project already bound")
+	// bound to a different source for the same provider.
+	ErrIssueSyncProjectAlreadyBound = errors.New("issue sync provider already bound to another source")
+
+	// ErrIssueSyncSourceInUse is returned when another binding on the project
+	// already has the source key. Import mappings name a source by project and
+	// source key only, so two bindings cannot share one.
+	ErrIssueSyncSourceInUse = errors.New("another issue sync binding on this project already uses this source")
 
 	// ErrIssueSyncFederationBinding is returned when issue sync conflicts with
 	// a federation spoke binding. Issue sync may run on federation hubs.
@@ -519,3 +539,11 @@ func (e *FederationProjectNotEnrolledError) Error() string {
 }
 
 func (e *FederationProjectNotEnrolledError) Unwrap() error { return e.Err }
+
+// ExternalRootHolderError identifies the issue that owns a tracker issue's history.
+type ExternalRootHolderError struct {
+	IssueID int64
+}
+
+func (e *ExternalRootHolderError) Error() string { return ErrExternalRootAlreadyBound.Error() }
+func (e *ExternalRootHolderError) Unwrap() error { return ErrExternalRootAlreadyBound }

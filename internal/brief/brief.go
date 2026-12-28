@@ -37,7 +37,23 @@ type Context struct {
 	Findings []string `json:"findings,omitempty"`
 	Paths    []Path   `json:"paths,omitempty"`
 	URLs     []string `json:"urls,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
 	Guidance string   `json:"guidance"`
+}
+
+// LoadReadingList records malformed entries independently and returns paths for local resolution.
+func (c *Context) LoadReadingList(read func(string) ([]string, error)) []string {
+	values := func(key string) []string {
+		items, err := read(key)
+		if err != nil {
+			c.Warnings = append(c.Warnings, err.Error())
+			return nil
+		}
+		return items
+	}
+	paths := values("context.paths")
+	c.URLs = values("context.urls")
+	return paths
 }
 
 // Issue is a one-hop relationship included in a brief.
@@ -61,29 +77,38 @@ func New() Context {
 	return Context{Guidance: agentguide.HandoffRules + "\n" + agentguide.CloseRules}
 }
 
+// IncludesLinkKind reports whether a brief includes the peer of a link kind.
+func IncludesLinkKind(kind string) bool {
+	return kind == "parent" || kind == "blocked-by" || kind == "related"
+}
+
 // AddLink follows immutable UIDs so same-suffix issues in other projects
-// cannot be mistaken for one another. An already authorized response is reused.
-func (b *Context) AddLink(ctx context.Context, client *kataclient.Client, kind, ref, uid string, response *generated.ShowIssueByUIDResponse) error {
-	if kind != "parent" && kind != "blocked-by" && kind != "related" {
+// cannot be mistaken for one another. A preloaded graph node is reused.
+func (c *Context) AddLink(ctx context.Context, client *kataclient.Client, kind, ref, uid string, peer *generated.ReachableGraphNode) error {
+	if !IncludesLinkKind(kind) {
 		return nil
 	}
 	item := Issue{Kind: kind, Ref: ref, Status: "unavailable"}
-	var err error
-	if response == nil {
-		response, err = client.ShowIssueByUID(ctx, &generated.ShowIssueByUIDRequestOptions{PathParams: &generated.ShowIssueByUIDPath{UID: uid}})
-	}
-	if err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-	} else {
-		peer := response.Issue
-		item.Title, item.Status, item.Owner = peer.Title, peer.Status, peer.Owner
+	set := func(title, status string, owner *string, body string) {
+		item.Title, item.Status, item.Owner = title, status, owner
 		if kind == "parent" {
-			item.Body = peer.Body
+			item.Body = body
 		}
 	}
-	b.Issues = append(b.Issues, item)
+	if peer != nil {
+		set(peer.Title, peer.Status, peer.Owner, peer.Body)
+	} else {
+		response, err := client.ShowIssueByUID(ctx, &generated.ShowIssueByUIDRequestOptions{PathParams: &generated.ShowIssueByUIDPath{UID: uid}})
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+		} else {
+			issue := response.Issue
+			set(issue.Title, issue.Status, issue.Owner, issue.Body)
+		}
+	}
+	c.Issues = append(c.Issues, item)
 	return nil
 }
 

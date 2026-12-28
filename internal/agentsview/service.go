@@ -155,7 +155,10 @@ func (s *Service) Usage(ctx context.Context, uid string, summary cron.Summary) (
 	entries := *summary.Sessions
 	result.Sessions = make([]RunSession, len(entries))
 	facts := make([]SessionUsage, len(entries))
-	state := bounded(ctx, func(ctx context.Context) SessionUsage { return SessionUsage{State: client.versionState(ctx)} }).State
+	state := bounded(ctx, func(ctx context.Context) SessionUsage {
+		state, _ := client.versionState(ctx)
+		return SessionUsage{State: state}
+	}).State
 	var wg sync.WaitGroup
 	for i, entry := range entries {
 		wg.Add(1)
@@ -202,19 +205,19 @@ func bounded(ctx context.Context, call func(context.Context) SessionUsage) Sessi
 }
 
 // Probe performs the operator's explicit on-demand diagnostic, not a startup probe.
-func (s *Service) Probe(ctx context.Context) string {
+func (s *Service) Probe(ctx context.Context) (string, *int) {
 	s.mu.RLock()
 	client := s.current
 	s.mu.RUnlock()
 	if client == nil {
-		return "off"
+		return "off", nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	select {
 	case s.probeSlots <- struct{}{}:
 	case <-ctx.Done():
-		return "unreachable"
+		return "unreachable", nil
 	}
 	defer func() { <-s.probeSlots }()
 	return client.Probe(ctx)

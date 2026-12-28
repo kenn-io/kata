@@ -78,6 +78,7 @@ func TestMCPCoordinationWaitReplyBaseline(t *testing.T) {
 		frames                           []map[string]any
 		explicit                         bool
 	}{
+		{"answer", "startup-actor", "worker", "bound-actor", []map[string]any{{}, {notification.AnswerKey(key): map[string]any{"from": "reviewer", "message": "answer", "kind": "reply", "re": "01HAAAAAAAAAAAAAAAAAAAAAAA"}}}, true},
 		{"changed", "startup-actor", "worker", "bound-actor", []map[string]any{{key: map[string]any{"from": "reviewer", "message": "old"}}, {key: map[string]any{"from": "reviewer", "message": "new"}}}, true},
 		{"exact recipient", "startup-actor", "worker", "bound-actor", []map[string]any{{}, {other: map[string]any{"from": "reviewer", "message": "wrong inbox"}}, {key: map[string]any{"from": "reviewer", "message": "answer"}}}, false},
 		{"normalized default identity", "worker ", "review", "", []map[string]any{{}, {notification.MetadataKey("worker/review"): map[string]any{"from": "reviewer", "message": "answer"}}}, false},
@@ -113,6 +114,9 @@ func TestMCPCoordinationWaitReplyBaseline(t *testing.T) {
 			state := out["states"].([]any)[0].(map[string]any)
 			require.Equal(t, true, state["matched"])
 			require.Equal(t, "reply", state["reason"])
+			if tc.name == "answer" {
+				require.Equal(t, "01HAAAAAAAAAAAAAAAAAAAAAAA", state["re"])
+			}
 			if tc.explicit {
 				require.Zero(t, lookups.Load())
 			}
@@ -516,12 +520,14 @@ func TestMCPCoordinationWaitStatusPollsPastStalledPeer(t *testing.T) {
 	for _, nonmatchFirst := range []bool{false, true} {
 		t.Run(fmt.Sprintf("nonmatchFirst=%t", nonmatchFirst), func(t *testing.T) {
 			var aReads, bReads atomic.Int64
+			aFirst := make(chan struct{})
 			aSecond := make(chan struct{})
 			bSecond := make(chan struct{})
 			session := coordinationWaitSession(t, func(r *http.Request) map[string]any {
 				if strings.HasSuffix(r.URL.Path, "/abc1") {
 					issue := issueJSON(1, "spoke-project", "abc1")
 					if aReads.Add(1) == 1 {
+						close(aFirst)
 						if nonmatchFirst {
 							<-bSecond
 						}
@@ -535,7 +541,12 @@ func TestMCPCoordinationWaitStatusPollsPastStalledPeer(t *testing.T) {
 				issue := issueJSON(1, "spoke-project", "def1")
 				bRead := bReads.Add(1)
 				if bRead == 1 {
-					if !nonmatchFirst {
+					if nonmatchFirst {
+						// Start the matching read before returning the nonmatch.
+						// Otherwise both matching reads can start after it and
+						// legitimately complete a fresh status snapshot.
+						<-aFirst
+					} else {
 						<-aSecond
 					}
 					return issue

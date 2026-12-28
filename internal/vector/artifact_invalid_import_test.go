@@ -16,7 +16,7 @@ import (
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/embedding"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 	"go.kenn.io/kata/internal/vector"
 )
 
@@ -38,7 +38,7 @@ func TestEmbeddingInvalidRetainedArtifactDoesNotStopFill(t *testing.T) {
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, ix.Close()) })
 			} else {
-				dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
+				dsn, cleanup := pgenv.NewPostgresWithPgvectorContainer(t, ctx)
 				t.Cleanup(cleanup)
 				s, err := pgstore.Open(ctx, dsn)
 				require.NoError(t, err)

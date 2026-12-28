@@ -33,8 +33,8 @@ func TestEnsureSocketActivationNeverSpawnsOrReplaces(t *testing.T) {
 }
 
 // With autostart = false, a stopped socket-activated home has no supervisor
-// that a plain local selection can wake: only its socket can. The client must
-// say how to select that socket instead of waiting out the startup limit.
+// that a plain local selection can wake. The client must say how to start its
+// units, keeping the selection, instead of waiting out the startup limit.
 func TestSupervisedSocketActivationStoppedFailsFast(t *testing.T) {
 	const body = "autostart = false\nsocket_activation = \"systemd\"\n"
 	cases := map[string]func(t *testing.T) error{
@@ -60,7 +60,8 @@ func TestSupervisedSocketActivationStoppedFailsFast(t *testing.T) {
 				err := ensure(t)
 				require.Less(t, time.Since(started), daemonStartupWait)
 				require.ErrorContains(t, err, `socket_activation="systemd"`)
-				require.ErrorContains(t, err, "KATA_SERVER=unix://")
+				require.ErrorContains(t, err, "systemctl --user start kata-managed.socket kata-managed.service")
+				require.NotContains(t, err.Error(), "KATA_SERVER")
 			})
 		})
 	}

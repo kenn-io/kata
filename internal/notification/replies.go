@@ -126,19 +126,30 @@ func SettlePatch(slots map[string]jsontext.Value, sender Identity, answeredUID s
 	}
 	if requesterKey := MetadataKey(requester); linkSlotWritable(slots, requesterKey) {
 		patch[requesterKey] = link
+	} else {
+		patch[AnswerKey(requesterKey)] = link
 	}
 	return patch
 }
 
-// linkSlotWritable reports whether a reply notice may replace a slot. Only an
-// earlier reply notice, which always has a kind, is replaced. Requests, with
-// or without a comment reference, and malformed values are preserved: do not
-// silently destroy them.
+// linkSlotWritable reports whether a reply notice may replace a slot. An
+// earlier reply notice, which always has a kind, and an automatic reminder,
+// which the daemon writes again once the slot is empty, are replaced. Requests
+// from a person or agent, with or without a comment reference, and malformed
+// values are preserved: do not silently destroy them.
 func linkSlotWritable(slots map[string]jsontext.Value, key string) bool {
 	raw, ok := slots[key]
 	if !ok || string(raw) == "null" {
 		return true
 	}
-	var pending Value
-	return json.Unmarshal(raw, &pending) == nil && pending.Kind != ""
+	if _, automatic := ParseAutomatic(key, raw); automatic {
+		return true
+	}
+	return IsReplyNotice(raw)
+}
+
+// IsReplyNotice reports whether a slot value is a reply notice.
+func IsReplyNotice(raw jsontext.Value) bool {
+	var value Value
+	return json.Unmarshal(raw, &value) == nil && value.Kind != ""
 }

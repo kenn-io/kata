@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/issuesync"
 )
@@ -58,7 +59,7 @@ func (h *runnerHarness) bind(cfg Config, expected *db.IssueSyncBindingPreconditi
 
 func (h *runnerHarness) rebind(mutate func(*Config)) {
 	h.t.Helper()
-	current, err := h.store.IssueSyncBindingByProject(h.t.Context(), h.project.ID)
+	current, err := syncfixture.SingleIssueSyncBinding(h.t.Context(), h.store, h.project.ID)
 	require.NoError(h.t, err)
 	cfg, err := DecodeConfig(current.Config)
 	require.NoError(h.t, err)
@@ -95,7 +96,7 @@ func (h *runnerHarness) count() int {
 
 func (h *runnerHarness) cursor() *time.Time {
 	h.t.Helper()
-	b, err := h.store.IssueSyncBindingByProject(h.t.Context(), h.project.ID)
+	b, err := syncfixture.SingleIssueSyncBinding(h.t.Context(), h.store, h.project.ID)
 	require.NoError(h.t, err)
 	return b.LastCursorAt
 }
@@ -199,7 +200,7 @@ func TestPartialFailureKeepsCursorAndRecoversWithoutDuplicates(t *testing.T) {
 	_, err := h.run()
 	require.ErrorContains(t, err, "HTTP 500")
 	assert.Nil(t, h.cursor(), "a failed run never advances the cursor")
-	status, err := h.store.IssueSyncStatusByProject(t.Context(), h.project.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(t.Context(), h.store, h.project.ID)
 	require.NoError(t, err)
 	assert.Contains(t, status.LastError, "HTTP 500")
 	assert.NotContains(t, status.LastError, fakeToken)
@@ -232,7 +233,7 @@ func TestLastErrorNeverPersistsUnprefixedCredential(t *testing.T) {
 	_, err = runner.RunOnce(t.Context(), b.ID)
 	require.ErrorContains(t, err, "HTTP 401")
 	assert.NotContains(t, err.Error(), syntheticOAuthToken)
-	status, err := store.IssueSyncStatusByProject(t.Context(), project.ID)
+	status, err := syncfixture.SingleIssueSyncStatus(t.Context(), store, project.ID)
 	require.NoError(t, err)
 	assert.Contains(t, status.LastError, "HTTP 401")
 	assert.NotContains(t, status.LastError, syntheticOAuthToken, "persisted LastError")
@@ -691,7 +692,7 @@ func TestModeTransitionsHonourDisableAndCancellation(t *testing.T) {
 	h.seed()
 	_, err := h.run()
 	require.NoError(t, err)
-	_, err = h.store.DisableIssueSyncBinding(t.Context(), h.project.ID)
+	_, err = syncfixture.DisableSingleIssueSyncBinding(t.Context(), h.store, h.project.ID)
 	require.NoError(t, err)
 	_, _, _, err = h.store.CloseIssue(t.Context(), h.issue(5).ID, "done", "worker", "paused close", nil)
 	require.NoError(t, err)

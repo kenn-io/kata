@@ -79,7 +79,7 @@ func TestValidateScheduleValues(t *testing.T) {
 			assert.Error(t, Validate(IssueRegistry, key, jsontext.Value(`"2026-05-20T22:30:00Z[Europe/Paris]"`)))
 			assert.Error(t, Validate(IssueRegistry, key, jsontext.Value(`"2026-05-20T15:30:00-07:00"`)))
 			assert.Error(t, Validate(IssueRegistry, key, jsontext.Value(`"not-a-date"`)))
-			assert.Error(t, Validate(IssueRegistry, key, jsontext.Value(`"2026-13-01"`)))
+			assert.ErrorContains(t, Validate(IssueRegistry, key, jsontext.Value(`"2026-13-01"`)), key+` "2026-13-01"`)
 			assert.Error(t, Validate(IssueRegistry, key, jsontext.Value(`123`)))
 		})
 	}

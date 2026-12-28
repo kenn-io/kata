@@ -2,6 +2,7 @@ package daemonruntime
 
 import (
 	"math"
+	"slices"
 	"time"
 
 	kitdaemon "go.kenn.io/kit/daemon"
@@ -31,6 +32,25 @@ const RuntimeSocketActivationKey = "socket_activation"
 // RuntimeAutoStartKey marks a runtime record whose daemon was started with
 // AutoStartMarkerEnv. Records without it have an unknown startup origin.
 const RuntimeAutoStartKey = "autostart"
+
+// RuntimeTypedPathKey marks the copy of a record that a daemon writes for apps
+// that look under the database path as typed. That path can be repointed at
+// another database, so clients and daemon commands that follow links skip
+// marked records.
+const RuntimeTypedPathKey = "typed_path_copy"
+
+// IsTypedPathCopy reports whether record is a marked copy of another record.
+func IsTypedPathCopy(record kitdaemon.RuntimeRecord) bool {
+	return record.Metadata[RuntimeTypedPathKey] == "1"
+}
+
+// ListRuntimeRecords lists the records of the daemons that serve dir's
+// database. It leaves out marked copies, which a daemon of another database
+// writes there, so no caller reports, probes, or signals that daemon.
+func ListRuntimeRecords(dir string) ([]kitdaemon.RuntimeRecord, error) {
+	records, err := (kitdaemon.RuntimeStore{Dir: dir}).List()
+	return slices.DeleteFunc(records, IsTypedPathCopy), err
+}
 
 // RuntimeProcessAlive reports whether a runtime record still identifies a local
 // process that created it. For legacy records without an identity, a process
