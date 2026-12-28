@@ -768,7 +768,7 @@ type logNamedError struct {
 
 func (e logNamedError) Error() string {
 	first, rest, more := strings.Cut(e.err.Error(), "\n")
-	reason := strings.Join(strings.Fields(e.reason), " ")
+	reason := strings.ReplaceAll(e.reason, "\n", " ")
 	if reason != "" {
 		first += ": " + reason
 	}
