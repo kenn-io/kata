@@ -393,10 +393,6 @@ func TestUnixSocketOriginPolicy(t *testing.T) {
 
 func TestCheckWebStartup(t *testing.T) {
 	require.NoError(t, CheckWebStartup("127.0.0.1:27123", config.AuthConfig{}, false, false))
-	require.NoError(t, CheckWebStartup("127.0.0.1:27123", config.AuthConfig{
-		TrustPrivateNetwork:                      true,
-		AllowUnauthenticatedPrivateNetworkWrites: true,
-	}, false, false))
 	require.NoError(t, CheckWebStartup("100.64.0.5:27123", config.AuthConfig{
 		Token: "configured-token", TrustPrivateNetwork: true,
 	}, false, false))

@@ -137,9 +137,8 @@ func ResolveLocalWebEndpoint(options WebEndpointOptions, auth config.AuthConfig)
 	if err != nil || isLoopbackHost(host) || options.Config.PublicOrigin != "" || !authAllowsLocalSession(auth) {
 		return WebEndpoint{}, nil
 	}
-	if host, _, err := net.SplitHostPort(options.Config.Listen); err != nil || !isLoopbackHost(host) {
-		options.Config.Listen = ""
-	}
+	// As on the shared TCP listener, [web].listen doesn't select this address.
+	options.Config.Listen = ""
 	return bindWebEndpoint(options, net.Listen)
 }
 

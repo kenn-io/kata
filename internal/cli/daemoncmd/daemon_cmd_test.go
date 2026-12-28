@@ -1088,11 +1088,13 @@ model = "example-model"
 func TestDaemonLocalBrowserOnSharedNetwork(t *testing.T) {
 	t.Setenv("KATA_AUTH_TOKEN", "example-token")
 	t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "1")
-	address := realdaemon.ClosedLoopbackAddr(t)
-	t.Setenv("KATA_WEB_LISTEN", address)
+	occupied, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = occupied.Close() })
+	t.Setenv("KATA_WEB_LISTEN", occupied.Addr().String())
 	_, record := readRuntimeRecordFromStartedDaemon(t, "0.0.0.0:0")
 	local := record.Metadata["web_origin"]
-	require.Equal(t, "http://"+address, local)
+	require.True(t, strings.HasPrefix(local, "http://127.0.0.1:"), local)
 	require.Contains(t, strings.Split(record.Metadata["web_capabilities"], ","), "loopback")
 
 	shared := "http://" + record.Address
@@ -1143,8 +1145,16 @@ func TestDaemonLocalBrowserOnSharedNetwork(t *testing.T) {
 		var policy httpd.UIPolicy
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&policy))
 		assert.Equal(t, origin, policy.Origin)
-		assert.True(t, policy.OriginStable)
+		assert.Equal(t, origin == shared, policy.OriginStable)
 	}
+}
+
+func TestDaemonInsecureReadonlyKeepsSharedBrowserAddress(t *testing.T) {
+	t.Setenv("KATA_AUTH_TOKEN", "")
+	t.Setenv("KATA_AUTH_TOKEN_FILE", "")
+	_, record := readDaemonRuntimeRecord(t, "0.0.0.0:0", true)
+	require.Equal(t, "http://"+record.Address, record.Metadata["web_origin"])
+	require.Contains(t, strings.Split(record.Metadata["web_capabilities"], ","), "readonly")
 }
 
 type daemonRuntimeRecordJSON struct {
@@ -1155,12 +1165,17 @@ type daemonRuntimeRecordJSON struct {
 
 func readRuntimeRecordFromStartedDaemon(t *testing.T, listen string) (*daemonruntime.Namespace, daemonRuntimeRecordJSON) {
 	t.Helper()
+	return readDaemonRuntimeRecord(t, listen, false)
+}
+
+func readDaemonRuntimeRecord(t *testing.T, listen string, insecureReadonly bool) (*daemonruntime.Namespace, daemonRuntimeRecordJSON) {
+	t.Helper()
 	clitest.ResetFlags(t)
 	clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "")
 	t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
 
-	startTestDaemonWithListen(t, listen)
+	startTestDaemonWithMode(t, listen, insecureReadonly)
 
 	ns, err := daemonruntime.NewNamespace()
 	require.NoError(t, err)
@@ -2206,6 +2221,11 @@ func launchDaemonUntilExit(t *testing.T, startupTimeout time.Duration) (string, 
 
 func startTestDaemonWithListen(t *testing.T, listen string) <-chan error {
 	t.Helper()
+	return startTestDaemonWithMode(t, listen, false)
+}
+
+func startTestDaemonWithMode(t *testing.T, listen string, insecureReadonly bool) <-chan error {
+	t.Helper()
 	originalTelemetry := newTelemetryReporter
 	newTelemetryReporter = func(telemetry.Options) telemetry.Client {
 		return &clitest.FakeTelemetryReporter{}
@@ -2216,7 +2236,7 @@ func startTestDaemonWithListen(t *testing.T, listen string) <-chan error {
 	done := make(chan error, 1)
 	go func() {
 		defer close(done)
-		done <- runDaemonWithListen(ctx, listen, false, false)
+		done <- runDaemonWithListen(ctx, listen, insecureReadonly, false)
 	}()
 	t.Cleanup(func() {
 		cancel()
