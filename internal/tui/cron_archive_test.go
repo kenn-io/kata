@@ -2,7 +2,6 @@ package tui
 
 import (
 	"context"
-	"encoding/json/v2"
 	"net/http"
 	"strings"
 	"testing"
@@ -12,6 +11,7 @@ import (
 	"github.com/mattn/go-runewidth"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -54,14 +54,14 @@ func TestCronArchiveAsksThenWritesSelectedRevision(t *testing.T) {
 		name     string
 		tab      rune
 		detail   bool
-		want     CronArchiveChange
+		want     tuiclient.CronArchiveChange
 		notice   string
 		dialogue string
 	}{
-		{"job list", '2', false, CronArchiveChange{UID: archiveJobUID, ExpectedEventUID: archiveJobEvent, Actor: "alice"}, "Archived Daily summary", "Archive Daily summary?"},
-		{"job page", '2', true, CronArchiveChange{UID: archiveJobUID, ExpectedEventUID: archiveJobEvent, Actor: "alice"}, "Archived Daily summary", "Archive Daily summary?"},
-		{"workflow list", '4', false, CronArchiveChange{UID: archiveWorkflowUID, ExpectedEventUID: archiveWorkflowEvt, Actor: "alice", Workflow: true}, "Archived Summary flow", "Archive Summary flow?"},
-		{"workflow page", '4', true, CronArchiveChange{UID: archiveWorkflowUID, ExpectedEventUID: archiveWorkflowEvt, Actor: "alice", Workflow: true}, "Archived Summary flow", "Archive Summary flow?"},
+		{"job list", '2', false, tuiclient.CronArchiveChange{UID: archiveJobUID, ExpectedEventUID: archiveJobEvent, Actor: "alice"}, "Archived Daily summary", "Archive Daily summary?"},
+		{"job page", '2', true, tuiclient.CronArchiveChange{UID: archiveJobUID, ExpectedEventUID: archiveJobEvent, Actor: "alice"}, "Archived Daily summary", "Archive Daily summary?"},
+		{"workflow list", '4', false, tuiclient.CronArchiveChange{UID: archiveWorkflowUID, ExpectedEventUID: archiveWorkflowEvt, Actor: "alice", Workflow: true}, "Archived Summary flow", "Archive Summary flow?"},
+		{"workflow page", '4', true, tuiclient.CronArchiveChange{UID: archiveWorkflowUID, ExpectedEventUID: archiveWorkflowEvt, Actor: "alice", Workflow: true}, "Archived Summary flow", "Archive Summary flow?"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, api := archiveFixture(t)
@@ -76,7 +76,7 @@ func TestCronArchiveAsksThenWritesSelectedRevision(t *testing.T) {
 			require.Empty(t, api.archives, "x only asks")
 			m, write := m.routeModalKey(keyRune('y'))
 			m, _ = deliverEnabled(t, m, write)
-			require.Equal(t, []CronArchiveChange{tc.want}, api.archives)
+			require.Equal(t, []tuiclient.CronArchiveChange{tc.want}, api.archives)
 			require.Equal(t, tc.notice, m.toast.text)
 			require.Nil(t, m.cron.action)
 		})
@@ -99,11 +99,11 @@ func TestCronArchiveRestoresArchivedRow(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		tab  rune
-		want CronArchiveChange
+		want tuiclient.CronArchiveChange
 		verb string
 	}{
-		{"job", '2', CronArchiveChange{UID: archivedJobUID, ExpectedEventUID: "01ARZ3NDEKTSV4RRFFQ69G5FC1", Actor: "alice", Restore: true}, "Restored Old digest"},
-		{"workflow", '4', CronArchiveChange{UID: archivedFlowUID, ExpectedEventUID: "01ARZ3NDEKTSV4RRFFQ69G5FC2", Actor: "alice", Workflow: true, Restore: true}, "Restored Old flow"},
+		{"job", '2', tuiclient.CronArchiveChange{UID: archivedJobUID, ExpectedEventUID: "01ARZ3NDEKTSV4RRFFQ69G5FC1", Actor: "alice", Restore: true}, "Restored Old digest"},
+		{"workflow", '4', tuiclient.CronArchiveChange{UID: archivedFlowUID, ExpectedEventUID: "01ARZ3NDEKTSV4RRFFQ69G5FC2", Actor: "alice", Workflow: true, Restore: true}, "Restored Old flow"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m, api := archiveFixture(t)
@@ -115,7 +115,7 @@ func TestCronArchiveRestoresArchivedRow(t *testing.T) {
 			require.Contains(t, stripANSI(m.View().Content), "Restore "+strings.TrimPrefix(tc.verb, "Restored ")+"?")
 			m, write := m.routeModalKey(keyRune('y'))
 			m, _ = deliverEnabled(t, m, write)
-			require.Equal(t, []CronArchiveChange{tc.want}, api.archives)
+			require.Equal(t, []tuiclient.CronArchiveChange{tc.want}, api.archives)
 			require.Equal(t, tc.verb, m.toast.text)
 		})
 	}
@@ -177,7 +177,7 @@ func TestCronArchiveInvalidatedByDefinitionEvent(t *testing.T) {
 // reason is shown, and the screen reloads.
 func TestCronArchiveConflict(t *testing.T) {
 	m, api := archiveFixture(t)
-	api.archiveErr = &APIError{Status: http.StatusConflict, Code: "cron_conflict", Message: "The job changed; refresh before retrying"}
+	api.archiveErr = &tuiclient.APIError{Status: http.StatusConflict, Code: "cron_conflict", Message: "The job changed; refresh before retrying"}
 	m, _ = press(m, keyRune('x'))
 	events := m.cron.events
 	m, write := m.routeModalKey(keyRune('y'))
@@ -264,7 +264,7 @@ func TestCronArchiveHelpRows(t *testing.T) {
 	require.Regexp(t, `x\s+archive/restore`, stripANSI(help.viewBody()))
 
 	require.Contains(t, stripANSI(m.viewBody()), "n/e new/edit")
-	readOnly, _ := m.handleAuthCapabilities(authCapabilitiesMsg{connGen: m.connGen, auth: AuthInfo{Kind: "db_token", Actor: "viewer", Access: "read"}})
+	readOnly, _ := m.handleAuthCapabilities(authCapabilitiesMsg{connGen: m.connGen, auth: tuiclient.AuthInfo{Kind: "db_token", Actor: "viewer", Access: "read"}})
 	body := stripANSI(readOnly.viewBody())
 	require.NotContains(t, body, "n/e new/edit")
 	require.NotContains(t, body, "x archive")
@@ -450,12 +450,12 @@ func TestCronHintsMatchDispatch(t *testing.T) {
 		return false
 	}
 	m, api := archiveFixture(t)
-	api.data.project.controls = []string{"job_pause", "run_request"}
-	m.cron.data.project.controls = api.data.project.controls
+	api.data.project.Controls = []string{"job_pause", "run_request"}
+	m.cron.data.project.Controls = api.data.project.Controls
 	require.True(t, hint(m, "p") && hint(m, "R") && hint(m, "x") && hint(m, "a"))
 
 	archived := sendRune(showArchived(t, m), 'j')
-	require.Contains(t, archived.cron.data.project.controls, "run_request")
+	require.Contains(t, archived.cron.data.project.Controls, "run_request")
 	pausedTo, pause := press(archived, keyRune('p'))
 	runTo, run := press(archived, keyRune('R'))
 	require.Nil(t, pause)
@@ -541,7 +541,7 @@ func TestCronArchiveRestoreFromPageAndConflicts(t *testing.T) {
 	require.Contains(t, stripANSI(page.View().Content), "Restore Old digest?")
 	page, write := page.routeModalKey(keyRune('y'))
 	_, _ = deliverEnabled(t, page, write)
-	require.Equal(t, []CronArchiveChange{{UID: archivedJobUID, ExpectedEventUID: "01ARZ3NDEKTSV4RRFFQ69G5FC1", Actor: "alice", Restore: true}}, api.archives)
+	require.Equal(t, []tuiclient.CronArchiveChange{{UID: archivedJobUID, ExpectedEventUID: "01ARZ3NDEKTSV4RRFFQ69G5FC1", Actor: "alice", Restore: true}}, api.archives)
 
 	for _, tc := range []struct {
 		name    string
@@ -556,7 +556,7 @@ func TestCronArchiveRestoreFromPageAndConflicts(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m, api := archiveFixture(t)
 			noun := map[rune]string{'2': "job", '4': "workflow"}[tc.tab]
-			api.archiveErr = &APIError{Status: http.StatusConflict, Code: "cron_conflict", Message: "The " + noun + " changed; refresh before retrying"}
+			api.archiveErr = &tuiclient.APIError{Status: http.StatusConflict, Code: "cron_conflict", Message: "The " + noun + " changed; refresh before retrying"}
 			m = sendRune(m, tc.tab)
 			if tc.restore {
 				m = sendRune(showArchived(t, m), 'j')
@@ -582,56 +582,6 @@ func TestCronWorkflowEditIgnoredWhileArchiving(t *testing.T) {
 	m, cmd := press(m, keyRune('e'))
 	require.Nil(t, cmd)
 	require.Nil(t, m.cron.form)
-}
-
-// The daemon's answer must show the definition in the state asked for; a bare
-// 2xx from a proxy is not an archive.
-func TestCronClientArchiveChecksAnswer(t *testing.T) {
-	job, flow := pausedNative(), workflowRecord()
-	live, archived := time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC), time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC)
-	for _, tc := range []struct {
-		name   string
-		change CronArchiveChange
-		body   func() any
-		ok     bool
-	}{
-		{"empty answer", CronArchiveChange{UID: job.UID}, func() any { return map[string]any{} }, false},
-		{"job still live", CronArchiveChange{UID: job.UID}, func() any { return map[string]any{"job": api.CronJobFrom(job)} }, false},
-		{"job archived", CronArchiveChange{UID: job.UID}, func() any {
-			j := job
-			j.DeletedAt = &archived
-			return map[string]any{"job": api.CronJobFrom(j)}
-		}, true},
-		{"other job", CronArchiveChange{UID: cronTestIssue}, func() any {
-			j := job
-			j.DeletedAt = &archived
-			return map[string]any{"job": api.CronJobFrom(j)}
-		}, false},
-		{"job restore still archived", CronArchiveChange{UID: job.UID, Restore: true}, func() any {
-			j := job
-			j.DeletedAt = &archived
-			return map[string]any{"job": api.CronJobFrom(j)}
-		}, false},
-		{"job restored", CronArchiveChange{UID: job.UID, Restore: true}, func() any { return map[string]any{"job": api.CronJobFrom(job)} }, true},
-		{"workflow empty", CronArchiveChange{UID: flow.UID, Workflow: true}, func() any { return map[string]any{} }, false},
-		{"workflow still live", CronArchiveChange{UID: flow.UID, Workflow: true}, func() any { return map[string]any{"workflow": api.CronWorkflowFrom(flow)} }, false},
-		{"workflow archived", CronArchiveChange{UID: flow.UID, Workflow: true}, func() any {
-			f := flow
-			f.DeletedAt = &live
-			return map[string]any{"workflow": api.CronWorkflowFrom(f)}
-		}, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			client := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { respondJSON(t, w, tc.body()) })
-			tc.change.ExpectedEventUID = "01ARZ3NDEKTSV4RRFFQ69G5FB2"
-			err := client.ArchiveCronDefinition(t.Context(), 7, tc.change)
-			if tc.ok {
-				require.NoError(t, err)
-			} else {
-				require.Error(t, err)
-			}
-		})
-	}
 }
 
 // Runs read the same whether archived definitions are listed or not.
@@ -660,51 +610,12 @@ func TestCronListNamesIgnoreArchivedToggle(t *testing.T) {
 	require.Equal(t, cronAction(off, job), cronAction(on, job))
 }
 
-// withExtraMember adds a member a newer daemon might send to the answer's
-// job or workflow.
-func withExtraMember(t *testing.T, body map[string]any) map[string]any {
-	t.Helper()
-	for _, key := range []string{"job", "workflow"} {
-		if record, ok := body[key]; ok {
-			raw, err := json.Marshal(record)
-			require.NoError(t, err)
-			var fields map[string]any
-			require.NoError(t, json.Unmarshal(raw, &fields))
-			fields["next_gen_field"] = map[string]any{"v": 2}
-			body[key] = fields
-		}
-	}
-	return body
-}
-
-// A daemon that adds members to its answer still committed the change.
-func TestCronClientArchiveToleratesNewerAnswer(t *testing.T) {
-	archived := time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC)
-	job, flow := pausedNative(), workflowRecord()
-	job.DeletedAt, flow.DeletedAt = &archived, &archived
-	for _, tc := range []struct {
-		name   string
-		change CronArchiveChange
-		body   map[string]any
-	}{
-		{"job", CronArchiveChange{UID: job.UID}, map[string]any{"job": api.CronJobFrom(job)}},
-		{"workflow", CronArchiveChange{UID: flow.UID, Workflow: true}, map[string]any{"workflow": api.CronWorkflowFrom(flow)}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			body := withExtraMember(t, tc.body)
-			client := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { respondJSON(t, w, body) })
-			tc.change.ExpectedEventUID = "01ARZ3NDEKTSV4RRFFQ69G5FB2"
-			require.NoError(t, client.ArchiveCronDefinition(t.Context(), 7, tc.change))
-		})
-	}
-}
-
 type archiveThroughClient struct {
 	*cronWriteTestAPI
-	client *Client
+	client *tuiclient.Client
 }
 
-func (a archiveThroughClient) ArchiveCronDefinition(ctx context.Context, id int64, change CronArchiveChange) error {
+func (a archiveThroughClient) ArchiveCronDefinition(ctx context.Context, id int64, change tuiclient.CronArchiveChange) error {
 	return a.client.ArchiveCronDefinition(ctx, id, change)
 }
 

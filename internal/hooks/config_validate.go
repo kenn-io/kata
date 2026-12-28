@@ -19,7 +19,7 @@ var knownEventTypes = map[string]struct{}{
 	"issue.assigned": {}, "issue.unassigned": {},
 	"issue.assignment_renewed": {}, "issue.assignment_expired": {},
 	"issue.priority_set": {}, "issue.priority_cleared": {},
-	"issue.soft_deleted": {}, "issue.restored": {},
+	"issue.soft_deleted": {}, "issue.restored": {}, "issue.moved": {},
 	"issue.links_changed":             {},
 	"issue.publication_resolved":      {},
 	"issue.published":                 {},

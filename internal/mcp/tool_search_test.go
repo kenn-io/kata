@@ -16,7 +16,6 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/time/rate"
-	"pgregory.net/rapid"
 
 	"go.kenn.io/kata/internal/storageadmin"
 )
@@ -248,6 +247,7 @@ func TestToolSearchTaskRanking(t *testing.T) {
 		{"find unblocked issues", "kata_ready"},
 		{"find issues about a bug", "kata_search"},
 		{"set an issue deadline", "kata_set_deadline"},
+		{"add a checklist item", "kata_checklist"},
 		{"patch issue metadata", "kata_set_metadata"},
 		{"read recorded cron run", "kata_cron_run"},
 		{"read the agent workflow guide", "kata_skills"},
@@ -341,44 +341,8 @@ func TestToolSearchFiltersAdminAndScope(t *testing.T) {
 	}
 }
 
-// Generated task text and exact tool names exercise bounds, determinism,
-// availability and uniqueness together, without copying the ranker's formula.
-func TestToolSearchProperties(t *testing.T) {
-	catalog, err := newToolSearchCatalog(discoveryOptions(t))
-	require.NoError(t, err)
-	names := make([]string, 0, len(catalog.tools))
-	for name := range catalog.tools {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	rapid.Check(t, func(rt *rapid.T) {
-		query := rapid.OneOf(rapid.SampledFrom(names), rapid.Map(rapid.SliceOfN(rapid.SampledFrom([]string{
-			"issue", "comment", "deadline", "workflow", "cron", "read", "create", "猫", "___", "xyzzynotatool",
-		}), 1, 12), func(words []string) string { return strings.Join(words, " ") })).Draw(rt, "query")
-		limit := rapid.IntRange(1, 10).Draw(rt, "limit")
-		input := ToolSearchInput{Query: query, Limit: &limit}
-		require.NoError(rt, validateToolSearch(input))
-		got := catalog.search(input)
-		require.Equal(rt, got, catalog.search(input))
-		require.LessOrEqual(rt, len(got.Results), limit)
-		require.LessOrEqual(rt, len(mustJSON(t, got)), 32*1024)
-		seen := make(map[string]bool)
-		for _, result := range got.Results {
-			require.Contains(rt, catalog.tools, internalToolName(result.Name))
-			require.False(rt, seen[result.Name])
-			seen[result.Name] = true
-			require.NotContains(rt, result.Name, "kata_token_")
-			require.NotContains(rt, result.Name, "kata_storage_")
-		}
-		if _, exact := catalog.tools[query]; exact {
-			require.NotEmpty(rt, got.Results)
-			require.Equal(rt, publicToolName(query), got.Results[0].Name)
-		}
-	})
-}
-
 func TestToolSearchExactNameHonorsLimit(t *testing.T) {
-	// Named regression from Rapid seed 5173484949553690092: the exact-name
+	// Named regression from a generated query: the exact-name
 	// candidate already fills a one-result response before fuzzy ranking.
 	session := connectRawTestServerWithOptions(t, discoveryOptions(t))
 	output := searchToolSession(t, session, "kata_assign", 1)

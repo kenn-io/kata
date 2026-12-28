@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -13,9 +14,29 @@ import (
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/metadata"
+	"go.kenn.io/kit/search/textmatch"
+	"modernc.org/sqlite"
 )
 
 var _ db.UIStore = (*Store)(nil)
+
+func init() {
+	// The full-text triggers in schema.sql call kata_fold, so every connection
+	// that writes issues, comments, or events needs it.
+	sqlite.MustRegisterDeterministicScalarFunction("kata_fold", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		text, ok := args[0].(string)
+		if !ok {
+			return nil, nil
+		}
+		return textmatch.Fold(text), nil
+	})
+	// kata_contains folds the stored text. The caller passes a folded word.
+	sqlite.MustRegisterDeterministicScalarFunction("kata_contains", 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		text, textOK := args[0].(string)
+		word, wordOK := args[1].(string)
+		return textOK && wordOK && strings.Contains(textmatch.Fold(text), word), nil
+	})
+}
 
 // UIEventCursor returns the cheap durable high-water mark used for validators.
 func (d *Store) UIEventCursor(ctx context.Context) (int64, error) {
@@ -87,7 +108,7 @@ func (d *Store) ReadUISnapshot(ctx context.Context, query db.UISnapshotQuery) (d
 		}
 	}
 	if query.SelectedIssueUID != "" {
-		selected, err := readUIIssueByUID(ctx, tx, query.SelectedIssueUID, projectNames, query.AllowedIssueIDs)
+		selected, recurrenceTimezone, err := readUIIssueByUID(ctx, tx, query.SelectedIssueUID, projectNames, query.AllowedIssueIDs)
 		if err != nil {
 			if !errors.Is(err, db.ErrNotFound) {
 				return db.UISnapshotData{}, err
@@ -101,7 +122,7 @@ func (d *Store) ReadUISnapshot(ctx context.Context, query db.UISnapshotQuery) (d
 				}
 			}
 		} else {
-			if err := db.ProjectUIPlanningDates(&selected, query); err != nil {
+			if err := db.ProjectUIPlanningDates(&selected, query, scheduleDefaultTimezone(recurrenceTimezone, query.DefaultTimezone)); err != nil {
 				return db.UISnapshotData{}, fmt.Errorf(
 					"read UI selected issue %s dates: %w", selected.UID, err,
 				)
@@ -734,13 +755,26 @@ func readUIIssues(
 		statement += ` AND EXISTS (SELECT 1 FROM issue_labels il WHERE il.issue_id = i.id AND il.label IN (` +
 			uiSQLitePlaceholders(len(labels)) + `))`
 		for _, label := range labels {
-			args = append(args, label)
+			args = append(args, strings.ToLower(label))
 		}
 	}
-	if query.Text != "" {
-		predicate := `LOWER(i.title) LIKE ? OR LOWER(i.body) LIKE ? OR LOWER(i.short_id) LIKE ?`
-		needle := "%" + strings.ToLower(query.Text) + "%"
-		args = append(args, needle, needle, needle)
+	if words := db.FoldSearchWords(query.Text); len(words) > 0 {
+		encoded, _ := json.Marshal(words)
+		args = append(args, string(encoded), textmatch.Fold(query.Text))
+		predicate := `NOT EXISTS (
+			SELECT 1 FROM json_each(?) AS word
+			WHERE NOT kata_contains(i.title, word.value)
+				AND NOT kata_contains(i.body, word.value)
+				AND NOT kata_contains(i.short_id, word.value)
+				AND NOT (instr(word.value, '#' || i.short_id) > 0
+					AND kata_contains(p.name || '#' || i.short_id, word.value))
+				AND NOT (instr(?, kata_fold(p.name) || '#' || i.short_id) > 0
+					AND instr(' ' || kata_fold(p.name) || ' ', ' ' || word.value || ' ') > 0)
+				AND NOT EXISTS (
+					SELECT 1 FROM comments c
+					WHERE c.issue_id = i.id AND kata_contains(c.body, word.value)
+				)
+		)`
 		if len(query.TextMatchIDs) > 0 {
 			matchPredicate, matchArgs := uiSQLiteIssueAllowlist(`i.id`, query.TextMatchIDs)
 			predicate += ` OR ` + matchPredicate
@@ -1021,19 +1055,19 @@ func uiSQLiteRelationshipPredicates(ctx context.Context, relationships []string,
 
 func readUIIssueByUID(
 	ctx context.Context, tx *sql.Tx, issueUID string, projectNames map[int64]string, allowedIssueIDs []int64,
-) (db.UIIssue, error) {
-	statement := issueSelect + ` WHERE i.uid = ? AND i.deleted_at IS NULL AND p.deleted_at IS NULL AND p.name <> ?`
+) (db.UIIssue, string, error) {
+	statement := scheduledIssueSelect + ` WHERE i.uid = ? AND i.deleted_at IS NULL AND p.deleted_at IS NULL AND p.name <> ?`
 	statement, args := appendUIReferenceIssueScopeSQLite(statement, []any{issueUID, db.SystemProjectName}, allowedIssueIDs)
 	statement += " AND " + authorizedProjectPredicate(ctx, "p.uid", &args)
-	issue, err := scanIssue(ctx, tx.QueryRowContext(ctx, statement, args...))
+	issue, recurrenceTimezone, err := scanScheduledIssue(ctx, tx.QueryRowContext(ctx, statement, args...))
 	if err != nil {
-		return db.UIIssue{}, err
+		return db.UIIssue{}, "", err
 	}
 	labels, err := readUILabelStrings(ctx, tx, issue.ID)
 	if err != nil {
-		return db.UIIssue{}, err
+		return db.UIIssue{}, "", err
 	}
-	return makeUIIssue(issue, projectNames[issue.ProjectID], labels), nil
+	return makeUIIssue(issue, projectNames[issue.ProjectID], labels), recurrenceTimezone, nil
 }
 
 func readUISelectedState(ctx context.Context, tx *sql.Tx, issueUID string) (string, error) {
@@ -1508,6 +1542,10 @@ func readUIReferenceIssues(
 		statement += ` AND p.uid = ?`
 		args = append(args, query.ProjectUID)
 	}
+	if query.Status != "" {
+		statement += ` AND i.status = ?`
+		args = append(args, query.Status)
+	}
 	statement, args = appendUIReferenceIssueScopeSQLite(statement, args, query.AllowedIssueIDs)
 	if len(query.IssueUIDs) > 0 {
 		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(query.IssueUIDs)), ",")
@@ -1516,12 +1554,29 @@ func readUIReferenceIssues(
 			args = append(args, issueUID)
 		}
 	}
-	if query.Query != "" {
-		needle := "%" + strings.ToLower(query.Query) + "%"
-		statement += ` AND (LOWER(i.title) LIKE ? OR LOWER(i.short_id) LIKE ? OR LOWER(p.name) LIKE ? OR LOWER(p.name || '#' || i.short_id) LIKE ?)`
-		args = append(args, needle, needle, needle, needle)
+	words, phrase := db.FoldSearchWords(query.Query), textmatch.Fold(query.Query)
+	const titleMatch = "kata_contains(i.title, ?)"
+	const idMatch = `kata_contains(p.name || '#' || i.short_id, ?)`
+	// Keep long pasted queries below SQLite's expression depth limit.
+	if len(words) > 32 {
+		encoded, _ := json.Marshal(words)
+		statement += ` AND (NOT EXISTS (
+			SELECT 1 FROM json_each(?) AS word WHERE NOT kata_contains(i.title, word.value)
+		) OR ` + idMatch + `)`
+		args = append(args, string(encoded), phrase)
+	} else if len(words) > 0 {
+		statement += " AND (" + titleMatch + strings.Repeat(" AND "+titleMatch, len(words)-1) + " OR " + idMatch + ")" // #nosec G202 -- only constant SQL and placeholders are concatenated.
+		for _, word := range words {
+			args = append(args, word)
+		}
+		args = append(args, phrase)
 	}
-	statement += ` ORDER BY p.name, i.short_id LIMIT ?`
+	statement += " ORDER BY "
+	if len(words) > 0 && phrase != words[0] {
+		statement += "(" + titleMatch + " OR " + titleMatch + " OR " + idMatch + ") DESC, "
+		args = append(args, phrase, strings.Join(strings.Fields(phrase), " "), phrase)
+	}
+	statement += `p.name, i.short_id LIMIT ?`
 	args = append(args, limit)
 	rows, err := tx.QueryContext(ctx, statement, args...)
 	if err != nil {

@@ -16,7 +16,7 @@ func checkCloseTranscript(t *testing.T, store db.Storage) error {
 		return err
 	}
 	ref := &transcript.Transcript{Agent: "claude", SessionID: "00000000-0000-4000-8000-000000000001", URL: "https://agentsview.example/sessions/00000000-0000-4000-8000-000000000001"}
-	issue, err := createFixtureIssue(ctx, store, project.ID, "Completed example work", "worker", nil)
+	issue, err := CreateFixtureIssue(ctx, store, project.ID, "Completed example work", "worker", nil)
 	if err != nil {
 		return err
 	}

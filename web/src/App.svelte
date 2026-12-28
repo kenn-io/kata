@@ -2,6 +2,7 @@
   import { Button, cleanupTheme, initTheme, setThemeMode, Spinner } from '@kenn-io/kit-ui'
   import { startBrowserTelemetry } from '@kenn-io/kit-ui/utils/browser-telemetry'
   import { onMount } from 'svelte'
+  import { SvelteMap } from 'svelte/reactivity'
 
   import { commentRetryIdentity } from './lib/kata/commentRetry'
   import { TaskDrafts } from './lib/kata/taskDrafts'
@@ -10,9 +11,13 @@
     KataCreatedProject,
     KataTaskSummary,
   } from './lib/kata/types'
+  import { searchTaskReferences } from './lib/kata/referenceSearch'
   import { webActor } from './lib/kata/attention'
   import { defaultDoneLimit, maxDoneLimit, type BoardMovePlan } from './lib/kata/board'
   import { logbookPageSize } from './lib/kata/doneLimits'
+  import { newestTopLevel } from './lib/kata/view'
+  import { sortSetting } from './lib/kata/sort'
+  import { loadKataTaskColumnVisibility } from './lib/kata/columns'
   import AppShell from './components/AppShell.svelte'
   import KataDaemonSwitcher from './components/KataDaemonSwitcher.svelte'
   import LaunchHint from './components/LaunchHint.svelte'
@@ -72,7 +77,12 @@
     type WebDaemonInfo,
     type WebDaemonRoster,
   } from './lib/daemons/client'
-  import { loadDaemonRoute, saveDaemonRoute } from './lib/daemons/state'
+  import {
+    loadDaemonRoute,
+    loadDaemonSelection,
+    saveDaemonRoute,
+    saveDaemonSelection,
+  } from './lib/daemons/state'
   import {
     AuthenticationRequiredError,
     clearSessionCredentials,
@@ -98,6 +108,7 @@
     KataPatchRecurrenceInput,
     KataRecurrence,
     KataTaskCloseRequest,
+    KataTaskCloseResult,
     KataTaskEditPatch,
   } from './lib/kata/types'
   import {
@@ -110,13 +121,14 @@
     collectionIntentKey,
     createUISnapshotRequest,
     projectUISnapshot,
-    selectsInSameList,
+    keepsEditingEnabled,
     SnapshotController,
     isOpenSubview,
     reuseOpenSnapshotIntent,
     snapshotIntentForRoute,
     snapshotRequestIntent,
     uiSnapshotIntentKey,
+    withSelectedTask,
     type SnapshotState,
     type UISnapshot,
     type UISnapshotIntent,
@@ -137,13 +149,15 @@
     history.replaceState(null, '', `/kata${window.location.search}${window.location.hash}`)
   }
   const launch = consumeLaunchFragment(window.location, history.replaceState.bind(history))
-  const launchDaemonID = launch.daemonID
+  if (launch.daemonID) saveDaemonSelection(launch.daemonID)
+  const launchDaemonID = launch.daemonID ?? loadDaemonSelection()
   const directDaemonTarget = launch.directTarget === true || mountedApplication
   const selectedAuthentication = selectAuthenticationMode(launch)
   const initialRoute = parseRoute(new URL(window.location.href))
   let route = $state(initialRoute)
   let linkUpgradeRequired = false
   let acceptedRoute = $state<AppRoute | undefined>()
+  let preview = $state.raw<{ snapshot: UISnapshot; route: AppRoute } | undefined>()
   let returnPath = $state(launch.returnPath)
   let mode = $state(initialMode(launch, initialRoute, selectedAuthentication))
   let authority = $state.raw<SnapshotState<UISnapshotIntent, UISnapshot> | undefined>()
@@ -153,13 +167,20 @@
   let shownSnapshot:
     | { source: UISnapshot; projectUID: string | undefined; listOnly: boolean; value: UISnapshot }
     | undefined
+  const sourceRows = $derived(authority?.snapshot?.collection)
+  const sourceLinks = $derived(authority?.snapshot?.collection_links)
+  const projectUID = $derived(acceptedRoute?.projectUID)
+  const projectList = $derived(
+    projectUID && sourceRows && sourceLinks
+      ? projectUISnapshot({ collection: sourceRows, collection_links: sourceLinks }, projectUID)
+      : undefined,
+  )
   // The daemon sends every project's tasks; the shell shows the accepted route's
   // share of them. The same inputs keep the same object, so an unchanged
   // revalidation does not re-render the list.
   const shellSnapshot = $derived.by(() => {
-    const source = authority?.snapshot
+    const source = authority?.snapshot ?? preview?.snapshot
     if (!source) return undefined
-    const projectUID = acceptedRoute?.projectUID
     // A list shown from a task's snapshot leaves that task's detail behind.
     const listOnly = acceptedRoute !== undefined && acceptedRoute === listFromLoadedSnapshot
     if (
@@ -169,7 +190,7 @@
     ) {
       return shownSnapshot.value
     }
-    let value = projectUID ? projectUISnapshot(source, projectUID) : source
+    let value = projectList ? { ...source, ...projectList } : source
     if (listOnly && (value.selected || value.graph)) {
       value = { ...value }
       delete value.selected
@@ -323,16 +344,18 @@
   $effect(() => {
     reportScreenViewed()
   })
+  const requestSnapshot = createUISnapshotRequest()
   const snapshots = new SnapshotController(
-    createUISnapshotRequest(),
+    requestSnapshot,
     uiSnapshotIntentKey,
-    selectsInSameList,
+    keepsEditingEnabled,
   )
+  const mutationAuthority = () => ({
+    canMutate: authority?.canMutate ?? false,
+    actorPolicy: authority?.snapshot?.capabilities.actor_policy ?? 'readonly',
+  })
   const mutations = new MutationController({
-    authority: () => ({
-      canMutate: authority?.canMutate ?? false,
-      actorPolicy: authority?.snapshot?.capabilities.actor_policy ?? 'readonly',
-    }),
+    authority: mutationAuthority,
     refresh: refreshMutationAuthority,
     onAuthenticationRequired: requireAuthentication,
   })
@@ -394,13 +417,11 @@
     },
     onAuthenticationRequired: requireAuthentication,
     onState: (state) => {
-      const wasReconnecting = liveUpdatesReconnecting
+      if (state === 'connecting' || (state === 'stopped' && document.hidden)) return
+      const reconnect = state === 'reconnecting' || (state === 'online' && liveUpdatesReconnecting)
       liveUpdatesReconnecting = state === 'reconnecting'
-      if (state === 'reconnecting' || (state === 'online' && wasReconnecting)) {
-        invalidations.reconnect()
-      } else if (state === 'online') {
-        invalidations.refresh()
-      }
+      if (reconnect) invalidations.reconnect()
+      else if (state === 'online') invalidations.refresh()
     },
   })
   const scheduler = new RefreshScheduler({
@@ -408,6 +429,7 @@
     openEvents: () => {
       if (authority?.snapshot) stream.start(authority.cursor)
     },
+    closeEvents: () => stream.stop(),
     wallClockSensitive: () =>
       route.kind !== 'route-error' && route.filters.status.includes('ready'),
   })
@@ -420,6 +442,10 @@
   }
   const unsubscribe = snapshots.subscribe((state) => {
     authority = { ...state }
+    if (preview && (state.snapshot || !state.loading)) {
+      preview = undefined
+      if (!state.snapshot) mode = 'loading'
+    }
     if (
       state.snapshot &&
       !state.loading &&
@@ -458,12 +484,7 @@
   })
 
   $effect(() => {
-    if (
-      versionMismatch ||
-      mode === 'loading' ||
-      route.kind === 'route-error' ||
-      !authority?.snapshot
-    ) {
+    if (versionMismatch || mode === 'loading' || route.kind === 'route-error' || !shellSnapshot) {
       document.title = 'Kata'
     }
   })
@@ -486,16 +507,18 @@
     const popstate = () => {
       logbookLimit = logbookPageSize
       const next = parseRoute(new URL(window.location.href))
-      if (route.kind !== 'route-error' && route.view === 'settings' && route.section === 'access')
-        fenceCredentialAudit()
+      const current = route.kind === 'kata' ? route : undefined
+      if (current?.view === 'settings' && current.section === 'access') fenceCredentialAudit()
       route = next
       if (next.kind === 'route-error') {
         mode = 'route-error'
         return
       }
-      mode = authority?.snapshot && !next.link ? 'ready' : 'loading'
-      loadRoute()
+      mode = (authority?.snapshot || preview) && !next.link ? 'ready' : 'loading'
+      if (!keepsOpeningList(current, next)) loadRoute()
     }
+    // A tab opened in the background has no change event to report that it is hidden.
+    scheduler.visibilityChanged(!document.hidden)
     document.addEventListener('visibilitychange', visibility)
     window.addEventListener('focus', focus)
     window.addEventListener('pageshow', environment)
@@ -548,6 +571,9 @@
 
   async function login(token: string, requestedPath: string): Promise<void> {
     const session = await exchangeLoginToken(token, requestedPath)
+    // What is loaded may be another account's; show nothing until this sign-in's
+    // own data arrives.
+    clearLoadedData()
     invalidateDaemonRoster()
     await navigateAfterAuthentication(session.returnPath)
   }
@@ -557,6 +583,14 @@
     daemonRefreshAbort?.abort()
     directLinkingAbort?.abort()
     if (!directDaemonTarget) daemonRosterLoaded = false
+  }
+
+  function clearLoadedData(): void {
+    snapshots.clear()
+    referenceGeneration += 1
+    referenceAbort?.abort()
+    references = undefined
+    acceptedRoute = undefined
   }
 
   async function navigateAfterAuthentication(target: string): Promise<boolean> {
@@ -614,8 +648,18 @@
     if (next.view !== 'logbook') logbookLimit = logbookPageSize
     route = next
     if (activeDaemonID) saveDaemonRoute(activeDaemonID, serializeRoute(next))
-    mode = authority?.snapshot ? 'ready' : 'loading'
-    loadRoute()
+    mode = authority?.snapshot || preview ? 'ready' : 'loading'
+    if (!keepsOpeningList(current, next)) loadRoute()
+  }
+
+  function keepsOpeningList(current: AppRoute | undefined, next: AppRoute): boolean {
+    return (
+      preview !== undefined &&
+      current !== undefined &&
+      !next.link &&
+      uiSnapshotIntentKey(requestIntentForRoute(current)) ===
+        uiSnapshotIntentKey(requestIntentForRoute(next))
+    )
   }
 
   // Shows a list the accepted snapshot already holds, such as another project,
@@ -653,7 +697,7 @@
       !next.link &&
       !isDaemonView(next.view) &&
       accepted !== undefined &&
-      collectionIntentKey(accepted) === collectionIntentKey(requestIntentForRoute(next))
+      collectionIntentKey(accepted) === collectionIntentKey(requestIntentForRoute(next, accepted))
     )
   }
 
@@ -675,7 +719,7 @@
     return route
   }
 
-  function requestIntentForRoute(next: AppRoute): UISnapshotIntent {
+  function requestIntentForRoute(next: AppRoute, loaded?: UISnapshotIntent): UISnapshotIntent {
     const intent = snapshotRequestIntent(
       snapshotIntentForRoute(next, undefined, undefined, {
         closedLimit: boardClosedLimit,
@@ -683,7 +727,7 @@
       }),
     )
     const request = activeDaemonID ? { ...intent, daemonID: activeDaemonID } : intent
-    return reuseOpenSnapshotIntent(request, usableAcceptedIntent())
+    return reuseOpenSnapshotIntent(request, loaded)
   }
 
   async function createProject(name: string, makeInbox = false): Promise<KataCreatedProject> {
@@ -743,15 +787,16 @@
   }
 
   async function importGitHubIssues(repository: string): Promise<void> {
-    const accepted = await runMutation({}, (context) =>
+    const result = await mutations.execute({}, (context) =>
       importGitHubProject(context.body({ repository }, requestActor)),
     )
-    if (!accepted)
+    if (result === false)
       throw new Error(
         actionFailure(
           (detail) => detail.includes('no GitHub credentials for '),
           'Install GitHub CLI and run gh auth login on the computer that runs Kata, then try again. If you just installed GitHub CLI and it still fails, restart Kata.',
           'Could not import GitHub issues.',
+          mutations.state,
         ),
       )
   }
@@ -817,7 +862,7 @@
       return
     const { detail, data } = mutationState
     const candidates = data?.candidates as MatchingTask[]
-    mutationState = { kind: 'idle' }
+    takeMutationState()
     return { detail, candidates }
   }
 
@@ -885,8 +930,7 @@
 
   async function loadReferences(): Promise<void> {
     if (destroyed) return
-    const generation = referenceGeneration + 1
-    referenceGeneration = generation
+    const generation = referenceGeneration
     referenceAbort?.abort()
     const abort = new AbortController()
     referenceAbort = abort
@@ -909,11 +953,14 @@
     }
   }
 
-  async function searchReferences(query: string): Promise<UIIssueReference[]> {
+  async function searchReferences(query: string, projectUID?: string): Promise<UIIssueReference[]> {
     const generation = referenceGeneration
     const daemonID = activeDaemonID
+    const stale = () =>
+      destroyed || generation !== referenceGeneration || daemonID !== activeDaemonID
+    if (projectUID) return searchTaskReferences(query, stale, projectUID)
     const result = await readUIReferences({ q: query, limit: 20 })
-    if (destroyed || generation !== referenceGeneration || daemonID !== activeDaemonID) return []
+    if (stale()) return []
     return result.status === 200 ? (result.data.issues ?? []) : []
   }
 
@@ -922,7 +969,7 @@
     if (!target) return false
     const related = patch.links_delta?.add_related?.[0]
     if (related) {
-      return runMutation({ draft: patch }, (context) =>
+      return runTaskMutation({ draft: patch }, (context) =>
         createLink(
           { projectId: target.project_id, ref: target.ref },
           context.body({ type: 'related' as const, to_ref: related }, requestActor),
@@ -934,7 +981,7 @@
     if (patch.body !== undefined) body.body = patch.body
     if (patch.expected_content_revision !== undefined)
       body.expected_content_revision = patch.expected_content_revision
-    return runMutation({ draft: patch }, (context) =>
+    return runTaskMutation({ draft: patch }, (context) =>
       editIssueRequest(
         { projectId: String(target.project_id), ref: target.ref },
         context.body(body, requestActor),
@@ -946,7 +993,7 @@
     const target = selectedMutationTarget(uid)
     const revision = selectedRevision(uid)
     if (!target || !revision) return false
-    return runMutation({ draft: patch, revision }, (context) =>
+    return runTaskMutation({ draft: patch, revision }, (context) =>
       patchIssueMetadata(
         { projectId: target.project_id, ref: target.ref },
         context.body({ patch }, requestActor),
@@ -959,7 +1006,7 @@
     const target = selectedMutationTarget(uid)
     if (!target) throw new Error('issue_not_found')
     let failure: string | undefined
-    const accepted = await runMutation({ draft: file }, async (context) => {
+    const accepted = await runTaskMutation({ draft: file }, async (context) => {
       const result = await addAttachment(
         { projectId: target.project_id, ref: target.ref },
         file,
@@ -975,7 +1022,7 @@
   // A missing Docbank is a known failure that Attachments names, so it doesn't
   // leave the banner calling the write uncertain.
   function attachmentError(failure: string | undefined): string {
-    if (failure) mutationState = { kind: 'idle' }
+    if (failure) takeMutationState()
     return failure ?? mutationMessage(mutationState) ?? 'attachment_upload_failed'
   }
 
@@ -1003,7 +1050,7 @@
         ? pendingComment
         : { identity, key: crypto.randomUUID() }
     pendingComment = comment
-    const accepted = await runMutation({ draft: body }, (context) =>
+    const accepted = await runTaskMutation({ draft: body }, (context) =>
       createComment(
         { projectId: String(target.project_id), ref: target.ref },
         context.body(
@@ -1160,7 +1207,7 @@
   async function assignOwner(uid: string, owner: string): Promise<boolean> {
     const target = selectedMutationTarget(uid)
     if (!target) return false
-    return runMutation({ draft: owner }, (context) =>
+    return runTaskMutation({ draft: owner }, (context) =>
       assignIssue(
         { projectId: target.project_id, ref: target.ref },
         context.body({ owner }, requestActor),
@@ -1171,7 +1218,7 @@
   async function unassignOwner(uid: string): Promise<boolean> {
     const target = selectedMutationTarget(uid)
     if (!target) return false
-    return runMutation({}, (context) =>
+    return runTaskMutation({}, (context) =>
       unassignIssue(
         { projectId: target.project_id, ref: target.ref },
         context.body({}, requestActor),
@@ -1182,7 +1229,7 @@
   async function claimAssignment(uid: string, ttlSeconds: number): Promise<boolean> {
     const target = selectedMutationTarget(uid)
     if (!target) return false
-    return runMutation({ draft: ttlSeconds }, (context) =>
+    return runTaskMutation({ draft: ttlSeconds }, (context) =>
       claimIssueRequest(
         { projectId: target.project_id, ref: target.ref },
         context.body({ ttl_seconds: ttlSeconds }, requestActor),
@@ -1194,7 +1241,7 @@
   async function setPriority(uid: string, priority: number | null): Promise<boolean> {
     const target = selectedMutationTarget(uid)
     if (!target) return false
-    return runMutation({ draft: priority }, (context) =>
+    return runTaskMutation({ draft: priority }, (context) =>
       setIssuePriority(
         { projectId: target.project_id, ref: target.ref },
         context.body(priority === null ? {} : { priority }, requestActor),
@@ -1205,7 +1252,7 @@
   async function addLabel(uid: string, label: string): Promise<boolean> {
     const target = selectedMutationTarget(uid)
     if (!target) return false
-    return runMutation({ draft: label }, (context) =>
+    return runTaskMutation({ draft: label }, (context) =>
       addLabelRequest(
         { projectId: String(target.project_id), ref: target.ref },
         context.body({ label }, requestActor),
@@ -1216,7 +1263,7 @@
   async function removeLabel(uid: string, label: string): Promise<void> {
     const target = selectedMutationTarget(uid)
     if (!target) return
-    await runMutation({ draft: label }, () =>
+    await runTaskMutation({ draft: label }, () =>
       removeLabelRequest(
         { projectId: target.project_id, ref: target.ref, label },
         authority?.snapshot?.capabilities.actor_policy === 'identity'
@@ -1226,24 +1273,33 @@
     )
   }
 
-  async function closeIssue(request: KataTaskCloseRequest): Promise<boolean> {
+  async function closeIssue(request: KataTaskCloseRequest): Promise<KataTaskCloseResult> {
     const selected = selectedIssue()
     const target = selected ? selectedMutationTarget(selected.uid) : undefined
     if (!target) return false
-    return runMutation({ draft: request, actionKind: 'issue_closed' }, (context) =>
-      closeIssueRequest(
-        { projectId: target.project_id, ref: target.ref },
-        context.body({ ...request }, requestActor),
-        { headers: { 'X-Kata-Surface': 'web' } },
-      ),
+    // A repeat close answers success with changed=false and keeps none of this note.
+    let repeated = false
+    const ok = await runTaskMutation(
+      { draft: request, actionKind: 'issue_closed' },
+      async (context) => {
+        const result = await closeIssueRequest(
+          { projectId: target.project_id, ref: target.ref },
+          context.body({ ...request }, requestActor),
+          { headers: { 'X-Kata-Surface': 'web' } },
+        )
+        repeated = result.status === 200 && !result.data.changed
+        return result
+      },
     )
+    // The form says so itself, since the refreshed task can't when that refresh fails.
+    return ok && repeated ? 'already-closed' : ok
   }
 
   async function reopenIssue(): Promise<void> {
     const selected = selectedIssue()
     const target = selected ? selectedMutationTarget(selected.uid) : undefined
     if (!target) return
-    await runMutation({}, (context) =>
+    await runTaskMutation({}, (context) =>
       reopenIssueRequest(
         { projectId: target.project_id, ref: target.ref },
         context.body({}, requestActor),
@@ -1271,11 +1327,15 @@
   // two steps of one move; the renewed session is the same browser user, and
   // every guarded step still checks the revision, so nothing the board did not
   // show can be overwritten.
-  function moveBoardIssue(issue: KataTaskSummary, plan: BoardMovePlan): Promise<boolean> {
+  function moveBoardIssue(
+    issue: KataTaskSummary,
+    plan: BoardMovePlan,
+    run: typeof runTaskMutation = runMutation,
+  ): Promise<boolean> {
     const target = { projectId: issue.project_id, ref: issue.uid }
     const identityPolicy = authority?.snapshot?.capabilities.actor_policy === 'identity'
     const metadata = plan.clearAttention?.metadata ?? {}
-    return runMutation({ draft: plan }, async (context) => {
+    return run({ draft: plan }, async (context) => {
       let revision = issue.revision
       const expected = () => ({ headers: { 'If-Match': `"rev-${revision}"` } })
       const steps: (() => Promise<MutationResult>)[] = []
@@ -1451,16 +1511,53 @@
     controller: MutationController = mutations,
   ): Promise<boolean> {
     mutationPending = true
+    const startedOn = mutationLocation
     try {
       const result = await controller.execute(options, mutate)
       mutationState = { ...controller.state }
-      if (options.actionKind && mutationMessage(controller.state))
-        reportOutcome('error_shown', options.actionKind)
+      const message = mutationMessage(mutationState)
+      if (message) mutationMessages.set(startedOn, mutationState)
+      else mutationMessages.delete(startedOn)
+      if (options.actionKind && message) reportOutcome('error_shown', options.actionKind)
       return result !== false
     } finally {
       mutationPending = false
     }
   }
+
+  // A write to the open task, whose result shows in the task pane.
+  function runTaskMutation(
+    options: Parameters<typeof runMutation>[0],
+    mutate: (context: MutationContext) => Promise<MutationResult>,
+  ): Promise<boolean> {
+    const uid = selectedIssue()?.uid
+    const controller = new MutationController({
+      authority: mutationAuthority,
+      refresh: () => refreshEditedTask(uid),
+      onAuthenticationRequired: requireAuthentication,
+    })
+    return runMutation(options, mutate, controller)
+  }
+
+  const mutationMessages = new SvelteMap<string, MutationState>()
+  function locationFor(shown: KataRoute): string {
+    if (shown.kind === 'route-error') return shown.path
+    const account = authority?.snapshot?.capabilities.account
+    const target = shown.issueUID ?? [shown.view, shown.section, shown.projectUID, shown.board]
+    return JSON.stringify([activeDaemonID, account, target])
+  }
+  const mutationLocation = $derived(locationFor(acceptedRoute ?? route))
+
+  // Keep late results until their task is shown. A pending route still shows the old task.
+  const shownLocation = $derived(
+    mode === 'ready' && mutationLocation === locationFor(route) ? mutationLocation : undefined,
+  )
+  $effect(() => {
+    const location = shownLocation
+    return () => {
+      if (location) mutationMessages.delete(location)
+    }
+  })
 
   function selectedIssue(): NonNullable<UISnapshot['selected']>['issue'] | undefined {
     return authority?.snapshot?.selected?.issue
@@ -1487,21 +1584,54 @@
     return accepted && authority?.stale === false && authority.canMutate
   }
 
+  // Editing resumes once the edited task is read back or the list has reloaded,
+  // whichever comes first.
+  async function refreshEditedTask(uid: string | undefined): Promise<boolean> {
+    const selected = selectedIssue()
+    const shown = snapshots.state.intent
+    // Started first: it aborts any list load that began before the write.
+    const reload = refreshMutationAuthority()
+    // Another task may have been opened while the write was saving.
+    if (!selected || selected.uid !== uid || !shown) return reload
+    const intent: UISnapshotIntent = {
+      view: 'all-open',
+      statuses: [],
+      owners: [],
+      labels: [],
+      relationships: [],
+      selectedIssueUID: selected.uid,
+      includeGraph: false,
+      includeHistory: true,
+      limit: 1,
+    }
+    if (selected.project_uid) intent.projectUID = selected.project_uid
+    // The task's planning days are worked out in this zone.
+    if (shown.timeZone) intent.timeZone = shown.timeZone
+    const readBack = snapshots.patch(intent, withSelectedTask)
+    return Promise.race([reload, readBack.then((patched) => patched || reload)])
+  }
+
+  function takeMutationState(): MutationState {
+    const state = mutationState
+    mutationMessages.forEach((entry, key) => entry === state && mutationMessages.delete(key))
+    mutationState = { kind: 'idle' }
+    return state
+  }
+
   // The form or dialog that started the write shows its error, so the banner
   // stays quiet. A known validation detail becomes a next step for people.
   function actionFailure(
     recognises: (detail: string) => boolean,
     plain: string,
     fallback: string,
+    state = takeMutationState(),
   ): string {
-    const state = mutationState
-    mutationState = { kind: 'idle' }
     if (state.kind === 'domain-error' && state.code === 'validation' && recognises(state.detail))
       return plain
     return mutationMessage(state) ?? fallback
   }
 
-  function mutationMessage(state: MutationState): string | undefined {
+  function mutationMessage(state: MutationState = { kind: 'idle' }): string | undefined {
     if (state.kind === 'revision-conflict') {
       return `${state.code}: ${state.detail} Your draft was preserved.`
     }
@@ -1579,6 +1709,9 @@
           : await openLocalSession(requestedPath)
       if (destroyed) return false
       if (session) {
+        // A proxy may sign in another account, as a token login can; loopback
+        // cannot, so it keeps the screen and what is typed on it.
+        if (authentication === 'proxy') clearLoadedData()
         invalidateDaemonRoster()
         let accepted = false
         try {
@@ -1670,11 +1803,7 @@
         loadedDaemons.find((daemon) => daemon.health !== 'upgrade_required')?.id
       if (retainedDaemonID !== undefined && nextDaemonID !== retainedDaemonID) {
         logbookLimit = logbookPageSize
-        snapshots.clear()
-        referenceGeneration += 1
-        referenceAbort?.abort()
-        references = undefined
-        acceptedRoute = undefined
+        clearLoadedData()
         mode = 'loading'
       }
       daemonInfos = loadedDaemons
@@ -1705,11 +1834,7 @@
         daemonError = undefined
         return false
       }
-      snapshots.clear()
-      referenceGeneration += 1
-      referenceAbort?.abort()
-      references = undefined
-      acceptedRoute = undefined
+      clearLoadedData()
       mode = 'loading'
       daemonError = rosterUnavailable
       return false
@@ -1758,15 +1883,12 @@
     stream.stop()
     invalidations.pause()
     fenceCredentialAudit()
-    snapshots.clear()
-    referenceGeneration += 1
-    referenceAbort?.abort()
-    references = undefined
+    clearLoadedData()
     activeDaemonID = id
+    saveDaemonSelection(id)
     explicitDaemonID = id
     linkUpgradeRequired = false
     route = restored
-    acceptedRoute = undefined
     history.replaceState(null, '', serializeRoute(restored))
     mode = 'loading'
     authenticationRecoveryCompletion = undefined
@@ -1797,6 +1919,7 @@
     daemonError = `Could not connect to ${id}`
     if (sourceDaemon && sourceRoute) {
       activeDaemonID = sourceDaemon
+      saveDaemonSelection(sourceExplicitDaemon ?? '')
       explicitDaemonID = sourceExplicitDaemon
       route = sourceRoute
       acceptedRoute = undefined
@@ -1806,6 +1929,27 @@
     }
     daemonSwitching = false
     if (authenticationRecoveryCompletion === recovery) authenticationRecoveryCompletion = undefined
+  }
+
+  function showNewestFirst(next: AppRoute): boolean {
+    if (
+      daemonSwitching ||
+      next.projectUID ||
+      next.issueUID ||
+      next.link ||
+      next.board ||
+      (next.view && next.view !== 'inbox' && next.view !== 'all-open') ||
+      next.filters.status.length ||
+      next.filters.owner.length ||
+      next.filters.label.length ||
+      next.filters.relationship.length ||
+      next.filters.text
+    )
+      return false
+    const sort = sortSetting().value
+    return (
+      sort.key === 'updated' && sort.direction === 'desc' && loadKataTaskColumnVisibility().updated
+    )
   }
 
   async function refreshSnapshot(full: boolean): Promise<boolean> {
@@ -1857,21 +2001,45 @@
     }
     const snapshotRoute = currentRoute()
     if (snapshotRoute.kind === 'route-error') return false
-    const accepted = await snapshots.load(requestIntentForRoute(snapshotRoute), { full })
+    const loaded = snapshots.state.intent
+    const intent = requestIntentForRoute(snapshotRoute, loaded)
+    const pageAbort =
+      !snapshots.state.snapshot && !preview && showNewestFirst(snapshotRoute)
+        ? new AbortController()
+        : undefined
+    const page =
+      pageAbort &&
+      requestSnapshot({ ...intent, limit: 200 }, { signal: pageAbort.signal, full: true })
+    const load = snapshots.load(intent, { full })
+    const generation = snapshots.state.generation
+    void page
+      ?.then((response) => {
+        const state = snapshots.state
+        if (state.generation !== generation || !state.loading || response.status !== 200) return
+        const snapshot = newestTopLevel(response.snapshot, snapshotRoute.view !== 'all-open')
+        if (snapshot) {
+          preview = { snapshot, route: snapshotRoute }
+          mode = 'ready'
+        }
+      })
+      .catch(() => {
+        // The full request handles errors and retries.
+      })
+    const accepted = await load
+    pageAbort?.abort()
     if (snapshots.state.authenticationRequired) {
       requireAuthentication()
       return false
     }
-    // The route may have changed while this request ran. The snapshot serves
-    // the current route when that route requests the same snapshot, such as
-    // another project's list.
+    // Compare both routes against the list held before the load. Otherwise
+    // the click we just accepted looks like a refresh of the same task.
     const current = currentRoute()
     if (
       current.kind !== 'route-error' &&
       snapshots.state.snapshot &&
       snapshots.state.intent &&
       uiSnapshotIntentKey(snapshots.state.intent) ===
-        uiSnapshotIntentKey(requestIntentForRoute(current))
+        uiSnapshotIntentKey(requestIntentForRoute(current, loaded))
     ) {
       acceptedRoute = current
       return accepted
@@ -2025,91 +2193,103 @@
         onOpen={() => void refreshDaemonRoster()}
       />
     {/if}
-    {#if authority?.snapshot && mode === 'ready'}
-      <AppShell
-        {syncRefreshGeneration}
-        {searchSettingsPostFetch}
-        route={acceptedRoute ?? route}
-        requestedRoute={route !== acceptedRoute ? route : undefined}
-        onSearchEmpty={() => reportOutcome('search_empty')}
-        snapshot={shellSnapshot!}
-        selfActor={shellSnapshot!.capabilities.actor_policy === 'identity'
-          ? shellSnapshot!.capabilities.account
-          : requestActor}
-        loading={authority.loading}
-        canMutate={authority.canMutate}
-        {mutationPending}
-        mutationMessage={mutationMessage(mutationState)}
-        draftResetGeneration={authority.cursor}
-        {draftFenceGeneration}
-        {preferences}
-        daemons={daemonInfos}
-        {repositoryLinkingAllowed}
-        {activeDaemonID}
-        {directDaemonTarget}
-        {daemonSwitching}
-        reconnecting={liveUpdatesReconnecting}
-        stale={authority.stale}
-        readOnly={!authority.snapshot.capabilities.writable}
-        {daemonError}
-        {credentialTokens}
-        {credentialLoading}
-        {credentialError}
-        issuedToken={!authority.loading &&
-        !authority.stale &&
-        !authority.authenticationRequired &&
-        issued?.daemonID === activeDaemonID &&
-        issued?.account === authority.snapshot.capabilities.account
-          ? issued?.plaintext
-          : undefined}
-        onIssued={(plaintext: string, daemonID: string | undefined, account: string | undefined) =>
-          (issued = { daemonID, account, plaintext })}
-        onDismissIssued={() => (issued = undefined)}
-        onAccessMutation={(
-          draft: unknown,
-          mutate: (context: MutationContext) => Promise<MutationResult>,
-        ) => runMutation({ draft }, mutate, accessMutations)}
-        onRefreshCredentials={refreshCredentials}
-        canAdministerDaemon={canAdministerDaemon()}
-        daemonSettingsSelected={daemonSettingsSelected()}
-        onDaemonSettingsSaved={daemonSettingsChanged}
-        onSelectDaemon={(id: string) => void switchDaemon(id)}
-        onOpenDaemon={() => void refreshDaemonRoster()}
-        onRetryConnection={retryConnection}
-        onPreferencesChange={updatePreferences}
-        {ownerOptions}
-        onNavigate={navigate}
-        onShowAround={createGettingStarted}
-        onImportGitHub={importGitHubIssues}
-        onCreateProject={createProject}
-        onListFolders={listFolders}
-        onLinkRepository={linkRepository}
-        onCreateIssue={createIssue}
-        {searchReferences}
-        onMoveIssue={moveIssue}
-        onPatchMetadata={patchMetadata}
-        onUploadAttachment={attachFile}
-        onAddComment={addComment}
-        onEditIssue={editIssue}
-        onAssignOwner={assignOwner}
-        onClaimAssignment={claimAssignment}
-        onUnassignOwner={unassignOwner}
-        onSetPriority={setPriority}
-        onAddLabel={addLabel}
-        onRemoveLabel={removeLabel}
-        onCloseIssue={closeIssue}
-        onReopenIssue={reopenIssue}
-        {recurrenceRevision}
-        onCreateRecurrence={createRecurrence}
-        onPatchRecurrence={patchRecurrence}
-        onDeleteRecurrence={deleteRecurrence}
-        onMoveBoardIssue={moveBoardIssue}
-        onCompleteBoardIssue={completeBoardIssue}
-        onAskBoardIssue={askBoardIssue}
-        onShowMoreBoardDone={showMoreBoardDone}
-        onShowMoreLogbook={() => void showMoreLogbook()}
-        onCreateBoardIssue={createBoardIssue}
-      />
+    {#if shellSnapshot && authority && mode === 'ready'}
+      {@const shownRoute = acceptedRoute ?? preview?.route ?? route}
+      <!-- A new account starts with nothing the last one typed. -->
+      {#key shellSnapshot.capabilities.account}
+        <AppShell
+          {syncRefreshGeneration}
+          {searchSettingsPostFetch}
+          route={shownRoute}
+          requestedRoute={route !== shownRoute ? route : undefined}
+          onSearchEmpty={() => reportOutcome('search_empty')}
+          snapshot={shellSnapshot}
+          selfActor={shellSnapshot.capabilities.actor_policy === 'identity'
+            ? shellSnapshot.capabilities.account
+            : requestActor}
+          partial={preview !== undefined}
+          loading={authority.loading}
+          canMutate={authority.canMutate}
+          {mutationPending}
+          listBehind={authority.listBehind}
+          mutationMessage={shownLocation && mutationMessage(mutationMessages.get(shownLocation))}
+          onDismissMutationMessage={() => mutationMessages.delete(mutationLocation)}
+          draftResetGeneration={authority.cursor}
+          {draftFenceGeneration}
+          {preferences}
+          daemons={daemonInfos}
+          {repositoryLinkingAllowed}
+          {activeDaemonID}
+          {directDaemonTarget}
+          {daemonSwitching}
+          reconnecting={liveUpdatesReconnecting}
+          stale={authority.stale}
+          readOnly={!shellSnapshot.capabilities.writable}
+          {daemonError}
+          {credentialTokens}
+          {credentialLoading}
+          {credentialError}
+          issuedToken={!authority.loading &&
+          !authority.stale &&
+          !authority.authenticationRequired &&
+          issued?.daemonID === activeDaemonID &&
+          issued?.account === shellSnapshot.capabilities.account
+            ? issued?.plaintext
+            : undefined}
+          onIssued={(
+            plaintext: string,
+            daemonID: string | undefined,
+            account: string | undefined,
+          ) => (issued = { daemonID, account, plaintext })}
+          onDismissIssued={() => (issued = undefined)}
+          onAccessMutation={(
+            draft: unknown,
+            mutate: (context: MutationContext) => Promise<MutationResult>,
+          ) => runMutation({ draft }, mutate, accessMutations)}
+          onRefreshCredentials={refreshCredentials}
+          canAdministerDaemon={canAdministerDaemon()}
+          daemonSettingsSelected={daemonSettingsSelected()}
+          onDaemonSettingsSaved={daemonSettingsChanged}
+          onSelectDaemon={(id: string) => void switchDaemon(id)}
+          onOpenDaemon={() => void refreshDaemonRoster()}
+          onRetryConnection={retryConnection}
+          onPreferencesChange={updatePreferences}
+          {ownerOptions}
+          onNavigate={navigate}
+          onShowAround={createGettingStarted}
+          onImportGitHub={importGitHubIssues}
+          onCreateProject={createProject}
+          onListFolders={listFolders}
+          onLinkRepository={linkRepository}
+          onCreateIssue={createIssue}
+          {searchReferences}
+          onMoveIssue={moveIssue}
+          onPatchMetadata={patchMetadata}
+          onUploadAttachment={attachFile}
+          onAddComment={addComment}
+          onEditIssue={editIssue}
+          onAssignOwner={assignOwner}
+          onClaimAssignment={claimAssignment}
+          onUnassignOwner={unassignOwner}
+          onSetPriority={setPriority}
+          onAddLabel={addLabel}
+          onRemoveLabel={removeLabel}
+          onCloseIssue={closeIssue}
+          onReopenIssue={reopenIssue}
+          {recurrenceRevision}
+          onCreateRecurrence={createRecurrence}
+          onPatchRecurrence={patchRecurrence}
+          onDeleteRecurrence={deleteRecurrence}
+          onMoveBoardIssue={moveBoardIssue}
+          onMarkHandled={(issue: KataTaskSummary, plan: BoardMovePlan) =>
+            moveBoardIssue(issue, plan, runTaskMutation)}
+          onCompleteBoardIssue={completeBoardIssue}
+          onAskBoardIssue={askBoardIssue}
+          onShowMoreBoardDone={showMoreBoardDone}
+          onShowMoreLogbook={() => void showMoreLogbook()}
+          onCreateBoardIssue={createBoardIssue}
+        />
+      {/key}
     {/if}
   {/if}
 </main>

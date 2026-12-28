@@ -11,18 +11,12 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/tui/schedtext"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
-// DatesInput is one dates save: the keys to write and the revision the form
-// read. A nil value clears its key.
-type DatesInput struct {
-	Actor           string
-	IfMatchRevision int64
-	Set             map[string]*string
-}
-
 type datesAPI interface {
-	SetDates(ctx context.Context, projectID int64, ref string, in DatesInput) (*MutationResp, error)
+	SetDates(ctx context.Context, projectID int64, ref string, in tuiclient.DatesInput) (*tuiclient.MutationResp, error)
 }
 
 // datesFormState is what a Dates form needs beyond its fields: the revision it
@@ -36,7 +30,7 @@ type datesFormState struct {
 
 const datesChangedMessage = "The issue changed since the form opened; nothing was written. The form now shows the current dates."
 
-func newDatesForm(target formTarget, issue Issue) inputState {
+func newDatesForm(target formTarget, issue tuiclient.Issue) inputState {
 	s := inputState{
 		kind:   inputDatesForm,
 		title:  fmt.Sprintf("dates of #%s", target.issueShortID),
@@ -59,9 +53,9 @@ func newDatesForm(target formTarget, issue Issue) inputState {
 
 // loadDates fills the form from issue and records the revision a save is
 // guarded on.
-func (s inputState) loadDates(issue Issue) inputState {
+func (s inputState) loadDates(issue tuiclient.Issue) inputState {
 	s.dates.revision = issue.Revision
-	s.dates.scheduled, s.dates.deadline = issue.scheduledOn(), issue.deadlineOn()
+	s.dates.scheduled, s.dates.deadline = issue.ScheduledOn(), issue.DeadlineOn()
 	for i := range s.fields {
 		switch s.fields[i].id {
 		case fieldScheduled:
@@ -75,8 +69,8 @@ func (s inputState) loadDates(issue Issue) inputState {
 
 // datesInputFromForm reads the form into the keys a save writes. A field left
 // as opened writes nothing; a refused field is reported by label.
-func datesInputFromForm(s inputState, now time.Time, actor string) (DatesInput, error) {
-	in := DatesInput{Actor: actor, IfMatchRevision: s.dates.revision, Set: map[string]*string{}}
+func datesInputFromForm(s inputState, now time.Time, actor string) (tuiclient.DatesInput, error) {
+	in := tuiclient.DatesInput{Actor: actor, IfMatchRevision: s.dates.revision, Set: map[string]*string{}}
 	for _, f := range []struct {
 		id     fieldID
 		label  string
@@ -90,9 +84,9 @@ func datesInputFromForm(s inputState, now time.Time, actor string) (DatesInput, 
 		if text == f.opened {
 			continue
 		}
-		value, err := resolveDateInput(text, now)
+		value, err := schedtext.ResolveDate(text, now)
 		if err != nil {
-			return DatesInput{}, errors.New(f.label + " " + err.Error() + ".")
+			return tuiclient.DatesInput{}, errors.New(f.label + " " + err.Error() + ".")
 		}
 		if value == f.opened {
 			continue
@@ -114,6 +108,7 @@ func (m Model) routeDatesKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 	if !ok {
 		return m, nil, true
 	}
+	m.list = m.list.cancelPriorityPrompt()
 	m.nextFormGen++
 	m.input = newDatesForm(target, issue)
 	m.input.formGen = m.nextFormGen
@@ -134,7 +129,7 @@ func (m Model) commitDatesForm() (Model, tea.Cmd) {
 	return m, withConnGen(dispatchFormSetDates(m.api, m.input.target, in, m.input.formGen), m.connGen)
 }
 
-func dispatchFormSetDates(apiClient any, target formTarget, in DatesInput, formGen int64) tea.Cmd {
+func dispatchFormSetDates(apiClient any, target formTarget, in tuiclient.DatesInput, formGen int64) tea.Cmd {
 	return func() tea.Msg {
 		writer, ok := apiClient.(datesAPI)
 		if !ok {
@@ -143,7 +138,7 @@ func dispatchFormSetDates(apiClient any, target formTarget, in DatesInput, formG
 				err: errors.New("TUI client does not support editing dates"),
 			}
 		}
-		ctx, cancel := requestContext(writer)
+		ctx, cancel := tuiclient.RequestContext(writer)
 		defer cancel()
 		resp, err := writer.SetDates(ctx, target.projectID, target.issueShortID, in)
 		if isRevisionConflict(err) {
@@ -157,26 +152,26 @@ func dispatchFormSetDates(apiClient any, target formTarget, in DatesInput, formG
 }
 
 func isRevisionConflict(err error) bool {
-	apiErr, ok := errors.AsType[*APIError](err)
+	apiErr, ok := errors.AsType[*tuiclient.APIError](err)
 	return ok && apiErr != nil && apiErr.Status == http.StatusPreconditionFailed
 }
 
 // withCurrentIssue attaches the issue as the daemon holds it now to a refused
 // save, so the form can show the values that beat it. When the read fails the
 // response is returned unchanged and the form reports the refusal as it is.
-func withCurrentIssue(ctx context.Context, apiClient any, target formTarget, resp *MutationResp) *MutationResp {
+func withCurrentIssue(ctx context.Context, apiClient any, target formTarget, resp *tuiclient.MutationResp) *tuiclient.MutationResp {
 	reader, ok := apiClient.(interface {
-		readIssue(context.Context, int64, string) (*IssueDetail, error)
+		ReadIssue(context.Context, int64, string) (*tuiclient.IssueDetail, error)
 	})
 	if !ok {
 		return resp
 	}
-	detail, err := reader.readIssue(ctx, target.projectID, target.issueShortID)
+	detail, err := reader.ReadIssue(ctx, target.projectID, target.issueShortID)
 	if err != nil || detail == nil || detail.Issue == nil {
 		return resp
 	}
 	if resp == nil {
-		resp = &MutationResp{}
+		resp = &tuiclient.MutationResp{}
 	}
 	resp.Issue = detail.Issue
 	return resp
@@ -184,7 +179,7 @@ func withCurrentIssue(ctx context.Context, apiClient any, target formTarget, res
 
 // reloadDatesForm is the answer to a refused save: the form stays open, shows
 // the current dates, and the next save is guarded on the revision just read.
-func (m Model) reloadDatesForm(current Issue) Model {
+func (m Model) reloadDatesForm(current tuiclient.Issue) Model {
 	m.input = m.input.loadDates(current)
 	m.input.saving = false
 	m.input.err = datesChangedMessage
@@ -196,18 +191,21 @@ func (m Model) reloadDatesForm(current Issue) Model {
 }
 
 // withCurrentIssue refreshes conflict-owned fields while keeping list projections.
-func (lm listModel) withCurrentIssue(current Issue) listModel {
-	for _, issues := range [][]Issue{lm.issues, lm.ranked.hits} {
+func (lm listModel) withCurrentIssue(current tuiclient.Issue) listModel {
+	if lm.rows != nil {
+		lm.rows.rows = nil
+	}
+	for _, issues := range [][]tuiclient.Issue{lm.issues, lm.ranked.hits} {
 		for i := range issues {
 			if issues[i].UID == current.UID {
-				issues[i] = issues[i].withCurrentDates(current)
+				issues[i] = withCurrentDates(issues[i], current)
 			}
 		}
 	}
 	return lm
 }
 
-func (issue Issue) withCurrentDates(current Issue) Issue {
+func withCurrentDates(issue, current tuiclient.Issue) tuiclient.Issue {
 	issue.Metadata, issue.Revision = current.Metadata, current.Revision
 	issue.Status, issue.ClosedAt = current.Status, current.ClosedAt
 	issue.ScheduledOnDate, issue.DeadlineOnDate = current.ScheduledOnDate, current.DeadlineOnDate
@@ -220,7 +218,7 @@ func renderDatesForm(s inputState, innerW int, now time.Time) string {
 	parts := []string{titleStyle.Render(s.title)}
 	for idx := range s.fields {
 		parts = append(parts, renderNewIssueField(s, idx, innerW))
-		parts = append(parts, subtleStyle.Render(sanitizeForDisplay(datePreview(s.fields[idx].value(), now))))
+		parts = append(parts, subtleStyle.Render(sanitizeForDisplay(schedtext.DatePreview(s.fields[idx].value(), now))))
 	}
 	if status := renderFormStatus(s); status != "" {
 		parts = append(parts, status)

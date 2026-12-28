@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/yuin/goldmark"
+	"github.com/yuin/goldmark/parser"
+	"github.com/yuin/goldmark/util"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/issuesync"
 )
@@ -23,6 +26,19 @@ type planeCreatePayload struct {
 	Name            string `json:"name"`
 	DescriptionHTML string `json:"description_html"`
 	State           string `json:"state"`
+}
+
+// publishMarkdown treats raw HTML as ordinary text, which the renderer escapes.
+// Goldmark's own parser recognizes it and its renderer then omits it, so text
+// such as <ref> or Vec<String> would be lost.
+var publishMarkdown = goldmark.New(goldmark.WithParser(parser.NewParser(
+	parser.WithBlockParsers(without(parser.DefaultBlockParsers(), parser.NewHTMLBlockParser())...),
+	parser.WithInlineParsers(without(parser.DefaultInlineParsers(), parser.NewRawHTMLParser())...),
+	parser.WithParagraphTransformers(parser.DefaultParagraphTransformers()...),
+)))
+
+func without(parsers []util.PrioritizedValue, omit any) []util.PrioritizedValue {
+	return slices.DeleteFunc(parsers, func(p util.PrioritizedValue) bool { return p.Value == omit })
 }
 
 // OpenPublish captures a provider session for the configured source.
@@ -54,7 +70,7 @@ func (s *planePublishSession) Create(ctx context.Context, issue db.Issue, admit 
 		return zero, invalid
 	}
 	var body bytes.Buffer
-	if err := goldmark.Convert([]byte(issue.Body), &body); err != nil {
+	if err := publishMarkdown.Convert([]byte(issue.Body), &body); err != nil {
 		return zero, err
 	}
 	payload := planeCreatePayload{Name: issue.Title, DescriptionHTML: body.String()}
@@ -81,7 +97,7 @@ func (s *planePublishSession) Create(ctx context.Context, issue db.Issue, admit 
 	}
 	response, err := s.session.mutate(ctx, http.MethodPost, s.session.path()+"work-items/", encoded, func() error { return admit(ctx) })
 	if err != nil {
-		return zero, err
+		return zero, issuesync.RejectedCreate(err)
 	}
 	var identity struct {
 		ID      string `json:"id"`

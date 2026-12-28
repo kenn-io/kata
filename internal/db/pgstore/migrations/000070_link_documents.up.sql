@@ -1,0 +1,1 @@
+-- Schema 70 adds a SQLite link history index only.

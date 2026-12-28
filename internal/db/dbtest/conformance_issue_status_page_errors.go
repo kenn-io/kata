@@ -29,7 +29,7 @@ func checkIssueStatusPageIsolatesInvalidMapping(t *testing.T, store db.Storage) 
 	require.True(t, claimed)
 	guard := db.IssueSyncImportGuard{BindingID: binding.ID, Provider: "notion", StartedAt: now}
 	mapIssue := func() int64 {
-		issue, err := createFixtureIssue(ctx, store, project.ID, "Mapped task", "worker", nil)
+		issue, err := CreateFixtureIssue(ctx, store, project.ID, "Mapped task", "worker", nil)
 		require.NoError(t, err)
 		m, err := store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: project.ID, Source: binding.SourceKey, ExternalID: issue.UID, ObjectType: "issue", IssueID: &issue.ID})
 		require.NoError(t, err)

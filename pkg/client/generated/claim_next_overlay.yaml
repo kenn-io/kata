@@ -1,0 +1,8 @@
+overlay: 1.0.0
+info:
+  title: Reuse IssueOut for nullable claims and preserve comment verification constants
+  version: 1.0.0
+actions:
+  - target: $.components.schemas.ClaimNextReadyIssueResponseBody.properties.issue
+    update:
+      x-go-type: '*IssueOut'

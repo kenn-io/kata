@@ -33,12 +33,14 @@ func (a *Adapter) OpenStatus(ctx context.Context, b db.IssueSyncBinding, _ time.
 }
 
 type linearStatusRun struct {
-	session   Session
-	status    StatusSession
-	config    Config
-	cache     statusSchema
-	adapter   *Adapter
-	bindingID int64
+	session     Session
+	status      StatusSession
+	config      Config
+	cache       statusSchema
+	adapter     *Adapter
+	bindingID   int64
+	prefetched  map[string]issuesync.StatusObservation
+	prefetchErr error
 }
 
 func mappingID(m db.IssueStatusMapping) (string, error) {
@@ -47,6 +49,30 @@ func mappingID(m db.IssueStatusMapping) (string, error) {
 	}
 	id, err := CanonicalID(strings.TrimPrefix(m.Mapping.ExternalID, "issue:"))
 	return id, statusReadError(err)
+}
+func (r *linearStatusRun) PrefetchStatuses(ctx context.Context, mappings []db.IssueStatusMapping) {
+	r.prefetched = nil
+	r.prefetchErr = nil
+	var missing []string
+	for _, m := range mappings {
+		id, err := mappingID(m)
+		if err != nil {
+			continue
+		}
+		if r.adapter != nil && r.adapter.hasObservation(r.bindingID, r.config.SourceKey(), id, m.State.Observed) {
+			continue
+		}
+		missing = append(missing, id)
+	}
+	s, ok := r.session.(*clientSession)
+	if !ok || len(missing) == 0 {
+		return
+	}
+	prefetched, err := s.ReadStatuses(ctx, r.config, missing, &r.cache)
+	r.prefetched = prefetched
+	if issuesync.IsRateLimit(err) {
+		r.prefetchErr = err
+	}
 }
 func (r *linearStatusRun) ReadStatus(ctx context.Context, m db.IssueStatusMapping) (issuesync.StatusObservation, error) {
 	id, err := mappingID(m)
@@ -57,6 +83,12 @@ func (r *linearStatusRun) ReadStatus(ctx context.Context, m db.IssueStatusMappin
 		if obs, ok := r.adapter.takeObservation(r.bindingID, r.config.SourceKey(), id, m.State.Observed); ok {
 			return obs, nil
 		}
+	}
+	if obs, ok := r.prefetched[id]; ok {
+		return obs, nil
+	}
+	if r.prefetchErr != nil {
+		return issuesync.StatusObservation{}, r.prefetchErr
 	}
 	if s, ok := r.session.(*clientSession); ok {
 		obs, _, err := s.readStatusCached(ctx, r.config, id, &r.cache)
@@ -72,4 +104,7 @@ func (r *linearStatusRun) WriteStatus(ctx context.Context, m db.IssueStatusMappi
 	return r.status.WriteStatus(ctx, r.config, id, desired, admit)
 }
 
-var _ issuesync.StatusAdapter = (*Adapter)(nil)
+var (
+	_ issuesync.StatusAdapter     = (*Adapter)(nil)
+	_ issuesync.StatusPrefetchRun = (*linearStatusRun)(nil)
+)

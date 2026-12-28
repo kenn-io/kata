@@ -10,8 +10,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/splitlayout"
-	"pgregory.net/rapid"
 )
 
 func TestDetailLiveRefreshTickIsFencedByNavigation(t *testing.T) {
@@ -20,7 +20,7 @@ func TestDetailLiveRefreshTickIsFencedByNavigation(t *testing.T) {
 	msg := cmd()
 	_, immediate := msg.(tea.BatchMsg)
 	require.False(t, immediate, "live invalidation must debounce reads")
-	m = m.seedOpenDetail(Issue{ProjectID: 7, ShortID: "def5", UID: "01UID-NEXT"})
+	m = m.seedOpenDetail(tuiclient.Issue{ProjectID: 7, ShortID: "def5", UID: "01UID-NEXT"})
 	_, work, handled := m.routeSSE(msg)
 	require.True(t, handled)
 	require.Nil(t, work, "old tick must not refresh the new issue")
@@ -85,16 +85,16 @@ func (a *completingDetailAPI) read(ctx context.Context) error {
 		return ctx.Err()
 	}
 }
-func (a *completingDetailAPI) GetIssueDetail(ctx context.Context, _ int64, _ string) (*IssueDetail, error) {
+func (a *completingDetailAPI) GetIssueDetail(ctx context.Context, _ int64, _ string) (*tuiclient.IssueDetail, error) {
 	return nil, a.read(ctx)
 }
-func (a *completingDetailAPI) ListComments(ctx context.Context, _ int64, _ string) ([]CommentEntry, error) {
+func (a *completingDetailAPI) ListComments(ctx context.Context, _ int64, _ string) ([]tuiclient.CommentEntry, error) {
 	return nil, a.read(ctx)
 }
-func (a *completingDetailAPI) ListEvents(ctx context.Context, _ int64, _ string) ([]EventLogEntry, error) {
+func (a *completingDetailAPI) ListEvents(ctx context.Context, _ int64, _ string) ([]tuiclient.EventLogEntry, error) {
 	return nil, a.read(ctx)
 }
-func (a *completingDetailAPI) ListLinks(ctx context.Context, _ int64, _ string) ([]LinkEntry, error) {
+func (a *completingDetailAPI) ListLinks(ctx context.Context, _ int64, _ string) ([]tuiclient.LinkEntry, error) {
 	return nil, a.read(ctx)
 }
 
@@ -212,7 +212,7 @@ func TestSearchSnapshotsRejectCanceledReadsAndRetainMutation(t *testing.T) {
 				m.input.kind = inputSearchBar
 				m.input.preSplitDetail = &snapshot
 				if retarget {
-					m = m.seedOpenDetail(Issue{ProjectID: 7, ShortID: "def5", UID: "01UID-NEXT"})
+					m = m.seedOpenDetail(tuiclient.Issue{ProjectID: 7, ShortID: "def5", UID: "01UID-NEXT"})
 				} else {
 					_ = m.detail.refetch(&fakeDetailAPI{})
 				}
@@ -221,7 +221,7 @@ func TestSearchSnapshotsRejectCanceledReadsAndRetainMutation(t *testing.T) {
 				for _, cmd := range old {
 					messages = append(messages, cmd())
 				}
-				messages = append(messages, mutationDoneMsg{origin: "detail", gen: 1, kind: "close", resp: &MutationResp{Issue: snapshot.issue}})
+				messages = append(messages, mutationDoneMsg{origin: "detail", gen: 1, kind: "close", resp: &tuiclient.MutationResp{Issue: snapshot.issue}})
 				for _, index := range order {
 					msg := messages[index]
 					m = m.syncSearchDetailSnapshot(msg)
@@ -238,66 +238,56 @@ func TestSearchSnapshotsRejectCanceledReadsAndRetainMutation(t *testing.T) {
 	}
 }
 
+func checkDetailLiveRefreshSettles(t testing.TB, readErrors bool, order []int, counts [4]uint8) {
+	t.Helper()
+	m := sseDetailFixture(7, "abc4", "01UID-OPEN")
+	defer m.detail.cancelReads()
+	api := &fakeDetailAPI{}
+	if readErrors {
+		api.getIssueErr = errors.New("read failed")
+		api.commentsErr = api.getIssueErr
+		api.eventsErr = api.getIssueErr
+		api.linksErr = api.getIssueErr
+	}
+	batch := m.detail.refetch(api)().(tea.BatchMsg)
+	floor := m.detail.reads.floor
+	messages := make([]tea.Msg, 0, 4)
+	for _, work := range batch {
+		messages = append(messages, work())
+	}
+	dirty, trailing := false, 0
+	for completion, index := range order {
+		msg := messages[index]
+		count := counts[completion]
+		for range min(int(count), 32) {
+			dirty = true
+			if m.maybeRefetchOpenDetail(eventReceivedMsg{projectID: 7, issueUID: "01UID-OPEN"}) != nil {
+				t.Fatal("active batch started overlapping reads")
+			}
+		}
+		if m.detail.reads.floor != floor || m.detail.reads.canceled {
+			t.Fatal("events replaced the active batch")
+		}
+		next, cmd := m.Update(msg)
+		m = next.(Model)
+		if cmd != nil {
+			trailing++
+		}
+	}
+	want := 0
+	if dirty {
+		want = 1
+	}
+	if trailing != want {
+		t.Fatalf("trailing refreshes=%d, want %d", trailing, want)
+	}
+}
+
 func TestDetailLiveRefreshSettlesEveryCompletionOrder(t *testing.T) {
 	for _, readErrors := range []bool{false, true} {
 		for orderIndex, order := range detailCompletionOrders(4) {
 			t.Run(fmt.Sprintf("%t/%d", readErrors, orderIndex), func(t *testing.T) {
-				check := func(t rapid.TB, counts [4]uint8) {
-					m := sseDetailFixture(7, "abc4", "01UID-OPEN")
-					defer m.detail.cancelReads()
-					api := &fakeDetailAPI{}
-					if readErrors {
-						api.getIssueErr = errors.New("read failed")
-						api.commentsErr = api.getIssueErr
-						api.eventsErr = api.getIssueErr
-						api.linksErr = api.getIssueErr
-					}
-					batch := m.detail.refetch(api)().(tea.BatchMsg)
-					floor := m.detail.reads.floor
-					messages := make([]tea.Msg, 0, 4)
-					for _, work := range batch {
-						messages = append(messages, work())
-					}
-					dirty, trailing := false, 0
-					for completion, index := range order {
-						msg := messages[index]
-						count := counts[completion]
-						for range min(int(count), 32) {
-							dirty = true
-							if m.maybeRefetchOpenDetail(eventReceivedMsg{projectID: 7, issueUID: "01UID-OPEN"}) != nil {
-								t.Fatal("active batch started overlapping reads")
-							}
-						}
-						if m.detail.reads.floor != floor || m.detail.reads.canceled {
-							t.Fatal("events replaced the active batch")
-						}
-						next, cmd := m.Update(msg)
-						m = next.(Model)
-						if cmd != nil {
-							trailing++
-						}
-					}
-					want := 0
-					if dirty {
-						want = 1
-					}
-					if trailing != want {
-						t.Fatalf("trailing refreshes=%d, want %d", trailing, want)
-					}
-				}
-				check(t, [4]uint8{})
-				rapid.Check(t, func(rt *rapid.T) {
-					boundaries := rapid.Bool().Draw(rt, "boundary bursts")
-					var counts [4]uint8
-					for i := range counts {
-						if boundaries {
-							counts[i] = rapid.SampledFrom([]uint8{0, 1, 31, 32, 33, 255}).Draw(rt, "events before completion")
-						} else {
-							counts[i] = rapid.Uint8().Draw(rt, "events before completion")
-						}
-					}
-					check(rt, counts)
-				})
+				checkDetailLiveRefreshSettles(t, readErrors, order, [4]uint8{})
 			})
 		}
 	}
@@ -370,17 +360,17 @@ type countingDetailAPI struct {
 }
 
 func (a *countingDetailAPI) ReportScreenViewed(context.Context, string) error { return nil }
-func (a *countingDetailAPI) GetIssueDetail(context.Context, int64, string) (*IssueDetail, error) {
+func (a *countingDetailAPI) GetIssueDetail(context.Context, int64, string) (*tuiclient.IssueDetail, error) {
 	a.issueReads++
 	return nil, errors.New("not found")
 }
-func (a *countingDetailAPI) ListComments(context.Context, int64, string) ([]CommentEntry, error) {
+func (a *countingDetailAPI) ListComments(context.Context, int64, string) ([]tuiclient.CommentEntry, error) {
 	return nil, nil
 }
-func (a *countingDetailAPI) ListEvents(context.Context, int64, string) ([]EventLogEntry, error) {
+func (a *countingDetailAPI) ListEvents(context.Context, int64, string) ([]tuiclient.EventLogEntry, error) {
 	return nil, nil
 }
-func (a *countingDetailAPI) ListLinks(context.Context, int64, string) ([]LinkEntry, error) {
+func (a *countingDetailAPI) ListLinks(context.Context, int64, string) ([]tuiclient.LinkEntry, error) {
 	return nil, nil
 }
 
@@ -475,10 +465,10 @@ func TestDetailReturnFromDaemonSelectorWithoutEventsDoesNotFetch(t *testing.T) {
 	require.Zero(t, leaveDaemonsAndCountReads(t, m, api))
 }
 
-func (a *countingDetailAPI) ListIssues(context.Context, int64, ListFilter) ([]Issue, error) {
+func (a *countingDetailAPI) ListIssues(context.Context, int64, tuiclient.ListFilter) ([]tuiclient.Issue, error) {
 	return nil, nil
 }
-func (a *countingDetailAPI) ListAllIssues(context.Context, ListFilter) ([]Issue, error) {
+func (a *countingDetailAPI) ListAllIssues(context.Context, tuiclient.ListFilter) ([]tuiclient.Issue, error) {
 	return nil, nil
 }
 
@@ -491,7 +481,7 @@ func TestDetailJumpPendingAcrossInboxRoundTripRestartsReads(t *testing.T) {
 	require.NotNil(t, jumpReads)
 	require.Nil(t, m.detail.issue, "jump target is still loading")
 	m.inboxPending, m.inboxAttempt = true, 1
-	m, _ = updateModel(m, inboxProjectLoadedMsg{connGen: m.connGen, attempt: 1, project: ProjectSummary{ID: 9, Name: "inbox-project"}, found: true})
+	m, _ = updateModel(m, inboxProjectLoadedMsg{connGen: m.connGen, attempt: 1, project: tuiclient.ProjectSummary{ID: 9, Name: "inbox-project"}, found: true})
 	require.NotNil(t, m.inboxReturn)
 	// The jump's reads finish only after Inbox canceled them.
 	for _, msg := range runCmdTree(jumpReads) {

@@ -8,7 +8,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -25,7 +26,7 @@ func TestRootAttributionSignerStartup(t *testing.T) {
 		foreignPub, _, err := ed25519.GenerateKey(rand.Reader)
 		require.NoError(t, err)
 		require.NoError(t, store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: foreign.UID, AuthorityUID: "00000000000000000000000002", KeyID: db.RootPublicKeyID(foreignPub), PublicKey: foreignPub}))
-		first, err := daemon.LoadRootSigning(ctx, store, path)
+		first, err := httpd.LoadRootSigning(ctx, store, path)
 		require.NoError(t, err)
 		require.Equal(t, store.InstanceUID(), first.Signer().AuthorityUID)
 		require.Len(t, first.Signer().PrivateKey, ed25519.PrivateKeySize, "no local pin: the first start creates the key")
@@ -35,7 +36,7 @@ func TestRootAttributionSignerStartup(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: project.UID, AuthorityUID: store.InstanceUID(), KeyID: db.RootPublicKeyID(public), PublicKey: public}))
 		}
-		again, err := daemon.LoadRootSigning(ctx, store, path)
+		again, err := httpd.LoadRootSigning(ctx, store, path)
 		require.NoError(t, err)
 		require.Equal(t, first.Signer().PrivateKey, again.Signer().PrivateKey)
 		health, err := again.Health(ctx, store)
@@ -43,7 +44,7 @@ func TestRootAttributionSignerStartup(t *testing.T) {
 		require.Nil(t, health, "a matching key reports no problem")
 
 		require.NoError(t, os.Remove(path))
-		missing, err := daemon.LoadRootSigning(ctx, store, path)
+		missing, err := httpd.LoadRootSigning(ctx, store, path)
 		require.NoError(t, err, "a missing pinned key must not stop the daemon")
 		require.Empty(t, missing.Signer().PrivateKey)
 		_, err = os.Stat(path)
@@ -57,7 +58,7 @@ func TestRootAttributionSignerStartup(t *testing.T) {
 		require.Equal(t, []string{"other-root-project", "root-project"}, health.Projects)
 
 		require.NoError(t, os.WriteFile(path, []byte("invalid"), 0o600))
-		invalid, err := daemon.LoadRootSigning(ctx, store, path)
+		invalid, err := httpd.LoadRootSigning(ctx, store, path)
 		require.NoError(t, err)
 		health, err = invalid.Health(ctx, store)
 		require.NoError(t, err)
@@ -72,7 +73,7 @@ func TestRootAttributionSignerStartup(t *testing.T) {
 		require.NoError(t, err)
 		replacementPub := replacement.Public().(ed25519.PublicKey)
 		require.NoError(t, store.PinRootAuthority(ctx, db.RootKeyPin{ProjectUID: conflicting.UID, AuthorityUID: store.InstanceUID(), KeyID: db.RootPublicKeyID(replacementPub), PublicKey: replacementPub}))
-		mixed, err := daemon.LoadRootSigning(ctx, store, path)
+		mixed, err := httpd.LoadRootSigning(ctx, store, path)
 		require.NoError(t, err, "pins with different keys degrade instead of failing startup")
 		require.Equal(t, replacement, mixed.Signer().PrivateKey)
 		health, err = mixed.Health(ctx, store)

@@ -11,6 +11,7 @@ import (
 	kataapi "go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -118,7 +119,7 @@ func (m Model) routeCronWorkflowKey(key string, lines []cronLine, cursor int) (M
 	m.cron.editSeq++
 	api, pid, conn, scope, seq := m.api, m.scope.projectID, m.connGen, m.scopeGen, m.cron.editSeq
 	return m, func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		rec, err := api.ShowCronWorkflow(ctx, pid, selected)
 		return workflowOpenedMsg{conn: conn, scope: scope, seq: seq, uid: selected, record: rec, err: err}
@@ -148,7 +149,7 @@ func (m Model) workflowOpened(msg workflowOpenedMsg) (Model, tea.Cmd) {
 func (m Model) cronSaveWorkflowCmd(f cronForm) tea.Cmd {
 	api, pid, actor, conn, scope := m.api, m.scope.projectID, m.list.actor, m.connGen, m.scopeGen
 	return func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		fail := func(err error) tea.Msg { return cronSavedMsg{conn: conn, scope: scope, err: err} }
 		name, def, err := f.workflowBuild()
@@ -161,8 +162,8 @@ func (m Model) cronSaveWorkflowCmd(f cronForm) tea.Cmd {
 			write.ExpectedEventUID, notice = f.expected, "Saved "+name
 		}
 		if err := api.PutCronWorkflow(ctx, pid, f.uid, write); err != nil {
-			if raw, ok := cronConflictCurrent(err); ok {
-				current, readErr := decodeCronWorkflow(raw)
+			if raw, ok := tuiclient.CronConflictCurrent(err); ok {
+				current, readErr := tuiclient.DecodeCronWorkflow(raw)
 				if readErr == nil {
 					readErr = current.Definition.Validate()
 				}

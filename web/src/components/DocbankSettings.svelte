@@ -10,6 +10,7 @@
     type getDaemonSettingsResponse,
     type saveDaemonSettingsResponse,
   } from '../lib/api/generated'
+  import SlashWrap from './SlashWrap.svelte'
 
   interface Props {
     /** Task renders only the next step for a failed attachment; Settings renders its own section. */
@@ -185,7 +186,7 @@
       message="Couldn't connect Docbank."
     />
     <Disclosure variant="plain" title="Details" class="docbank-details">
-      <p class="settings-note">{failure}</p>
+      <p class="settings-note"><SlashWrap text={failure} /></p>
     </Disclosure>
   {/if}
 {/snippet}
@@ -271,6 +272,10 @@
 
   :global(.docbank-details) {
     margin-inline-start: 6px;
+  }
+
+  :global(.docbank-details p) {
+    overflow-wrap: anywhere;
   }
 
   .settings-actions {

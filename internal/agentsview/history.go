@@ -9,9 +9,9 @@ import (
 	"go.kenn.io/kata/internal/transcript"
 )
 
-// CloseHistoryURL returns a display locator for a close event when its recorded
+// HistoryURL returns a display locator for an event when its recorded
 // URL was produced from a configured former base.
-func (s *Service) CloseHistoryURL(payload string) string {
+func (s *Service) HistoryURL(payload string) string {
 	if s == nil {
 		return ""
 	}

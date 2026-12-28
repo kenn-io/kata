@@ -4,6 +4,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strings"
+	"unicode"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
 
 	"go.kenn.io/kata/internal/lazyre"
 )
@@ -21,24 +25,31 @@ func Normalize(s string) string {
 // NormalizeMax converts an external label into kata's import label alphabet
 // and bounds it to maxLen bytes.
 func NormalizeMax(s string, maxLen int) string {
-	normalized := strings.ToLower(strings.TrimSpace(s))
-	normalized = strings.Join(strings.Fields(normalized), "-")
-	normalized = invalidChar.ReplaceAllString(normalized, "-")
+	// Fold rather than lowercase, so Straße and STRASSE share a label.
+	s = cases.Fold().String(norm.NFC.String(strings.Join(strings.Fields(s), " ")))
+	normalized := invalidChar.ReplaceAllString(s, "-")
 	normalized = repeatedDash.ReplaceAllString(normalized, "-")
 	normalized = strings.Trim(normalized, "-._:")
+	lostName := strings.ContainsFunc(s, func(r rune) bool {
+		accent := unicode.Is(unicode.Mn, r) && !unicode.Is(unicode.Variation_Selector, r)
+		return r > unicode.MaxASCII && (normalized == "" || unicode.IsLetter(r) || unicode.IsNumber(r) || accent)
+	})
 	if normalized == "" {
 		normalized = "imported"
 	}
-	if len(normalized) <= maxLen {
+	digestInput := normalized
+	if lostName {
+		digestInput = s
+	} else if len(normalized) <= maxLen {
 		return normalized
 	}
-	sum := sha256.Sum256([]byte(normalized))
+	sum := sha256.Sum256([]byte(digestInput))
 	suffix := hex.EncodeToString(sum[:])[:8]
 	prefixLen := maxLen - len(suffix) - 1
 	if prefixLen < 1 {
 		return suffix[:maxLen]
 	}
-	prefix := strings.TrimRight(normalized[:prefixLen], "-._:")
+	prefix := strings.TrimRight(normalized[:min(prefixLen, len(normalized))], "-._:")
 	if prefix == "" {
 		prefix = "imported"
 	}

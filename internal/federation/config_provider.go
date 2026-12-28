@@ -10,7 +10,7 @@ import (
 
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/pkg/federationprovider"
 )
@@ -38,7 +38,7 @@ func reconcileProviderMapping(
 	if leaving, err := reconcileProviderLeave(ctx, store, credentials, mapping.SpokeProject, nil); leaving || err != nil {
 		return err
 	}
-	if daemon.FederationReplicaMappingSuppressed(store, mapping.SpokeProject) {
+	if replica.FederationReplicaMappingSuppressed(store, mapping.SpokeProject) {
 		return nil
 	}
 	_, event, err := resolveOrCreateLocalProject(ctx, store, mapping.SpokeProject)
@@ -50,14 +50,14 @@ func reconcileProviderMapping(
 	}
 	unconfirmedRefusal := false
 	if refusedRequestID != (uuid.UUID{}) {
-		ended, err := daemon.ConfirmEndedFederationProvider(ctx, store, credentials, catalog, mapping, refusedRequestID)
+		ended, err := replica.ConfirmEndedFederationProvider(ctx, store, credentials, catalog, mapping, refusedRequestID)
 		if err != nil {
 			return providerReconciliationError(err)
 		}
 		unconfirmedRefusal = !ended
 	}
 	for attempt := range 2 {
-		reservation, err := daemon.AuthorizeFederationProvider(ctx, store, credentials, catalog, mapping)
+		reservation, err := replica.AuthorizeFederationProvider(ctx, store, credentials, catalog, mapping)
 		if err != nil {
 			return providerReconciliationError(err)
 		}
@@ -67,7 +67,7 @@ func reconcileProviderMapping(
 		}
 		// Every daemon start reconciles every mapping. One that already matches
 		// its binding needs no hub round trip and no binding write.
-		if converged, err := daemon.FederationProviderReplicaConverged(ctx, store, mapping.SpokeProject, reservation); err != nil {
+		if converged, err := replica.FederationProviderReplicaConverged(ctx, store, mapping.SpokeProject, reservation); err != nil {
 			return reconcileError(ErrLocalStorage, "read local federation binding")
 		} else if converged {
 			if wake != nil && (!unconfirmedRefusal || decision.RequestID != refusedRequestID) {
@@ -79,7 +79,7 @@ func reconcileProviderMapping(
 			ctx, store, credentials, mapping, reservation, wake, projectEventSink, projectResetSink,
 		)
 		if attempt == 0 && authRefused {
-			ended, checkErr := daemon.ConfirmEndedFederationProvider(ctx, store, credentials, catalog, mapping, decision.RequestID)
+			ended, checkErr := replica.ConfirmEndedFederationProvider(ctx, store, credentials, catalog, mapping, decision.RequestID)
 			if checkErr != nil {
 				return providerReconciliationError(checkErr)
 			}
@@ -100,7 +100,7 @@ func attachApprovedProviderReplica(
 ) (authRefused bool, resultErr error) {
 	credential := reservation.Credential
 	decision := credential.Provider
-	finish, err := daemon.BeginFederationReplicaHubOperation(ctx, store, credentials, mapping.SpokeProject, reservation)
+	finish, err := replica.BeginFederationReplicaHubOperation(ctx, store, credentials, mapping.SpokeProject, reservation)
 	if err != nil {
 		return false, providerReconciliationError(err)
 	}
@@ -126,21 +126,21 @@ func attachApprovedProviderReplica(
 	if metadata.ProjectID != credential.HubProjectID || metadata.ProjectUID != decision.HubProjectUID || metadata.ReplayHorizonEventID <= 0 {
 		return false, reconcileError(ErrBindingConflict, "federation metadata differs from the approved project")
 	}
-	params := daemon.EnsureFederationReplicaParams{
+	params := replica.EnsureFederationReplicaParams{
 		HubClientFactory: CredentialHTTPClient,
 		HubURL:           credential.HubURL, HubProjectID: credential.HubProjectID, HubProjectUID: decision.HubProjectUID,
 		ProjectName: mapping.SpokeProject, ReplayHorizonEventID: metadata.ReplayHorizonEventID,
 		Credential: credential, PushEnabled: slices.Contains(strings.Split(credential.Capabilities, ","), "push"),
 		AdoptExisting: decision.Intent == federationprovider.IntentMigrate, AttachEmpty: decision.Intent != federationprovider.IntentMigrate,
-		ManagedReservation: &daemon.FederationReplicaManagedReservation{ProjectUID: reservation.ProjectUID, Expected: credential},
+		ManagedReservation: &replica.FederationReplicaManagedReservation{ProjectUID: reservation.ProjectUID, Expected: credential},
 		ProjectEventSink:   projectEventSink,
 		ProjectResetSink:   projectResetSink,
 		ReplacesBoundActor: decision.PreviousActor,
 	}
 	if reservation.ProjectUID != decision.HubProjectUID {
-		params.CredentialRekey = &daemon.FederationReplicaCredentialRekeySource{ProjectUID: reservation.ProjectUID, Expected: credential}
+		params.CredentialRekey = &replica.FederationReplicaCredentialRekeySource{ProjectUID: reservation.ProjectUID, Expected: credential}
 	}
-	_, err = daemon.EnsureFederationReplica(ctx, store, credentials, wake, params)
+	_, err = replica.EnsureFederationReplica(ctx, store, credentials, wake, params)
 	return false, providerReconciliationError(err)
 }
 
@@ -227,13 +227,13 @@ func reconcileProviderLeave(
 	if !found || saved.Credential.Provider == nil || (removed == nil && !saved.Credential.LeavePending) {
 		return false, nil
 	}
-	closed, project, err := daemon.ReleaseRemovedFederationProvider(ctx, store, managed, saved)
+	closed, project, err := replica.ReleaseRemovedFederationProvider(ctx, store, managed, saved)
 	if err != nil {
 		return true, providerReconciliationError(err)
 	}
 	if removed != nil {
 		if project.ID != 0 {
-			if _, err := daemon.LeaveFederationReplica(ctx, store, managed, nil, project.ID); err != nil {
+			if _, err := replica.LeaveFederationReplica(ctx, store, managed, nil, project.ID); err != nil {
 				return true, providerReconciliationError(err)
 			}
 		}
@@ -250,23 +250,23 @@ func providerReconciliationError(err error) error {
 		return nil
 	case errors.Is(err, federationprovider.ErrInvalidRequest):
 		return reconcileError(ErrConfigurationConflict, "federation provider rejected its input; check the helper command and protocol version")
-	case errors.Is(err, config.ErrFederationCredentialConflict), errors.Is(err, daemon.ErrFederationReplicaCredentialConflict):
+	case errors.Is(err, config.ErrFederationCredentialConflict), errors.Is(err, replica.ErrFederationReplicaCredentialConflict):
 		return reconcileError(ErrConfigurationConflict, "federation provider operation conflicts with local state")
 	case errors.Is(err, db.ErrExternalRootFederationConflict):
 		return reconcileError(ErrBindingConflict, "project has an active external root binding; unbind it before lowering this replica to read_only")
-	case errors.Is(err, daemon.ErrFederationProviderIntentChangeBlocked) && errors.Is(err, db.ErrFederationRunsActive):
+	case errors.Is(err, replica.ErrFederationProviderIntentChangeBlocked) && errors.Is(err, db.ErrFederationRunsActive):
 		return reconcileError(ErrBindingConflict, "changing federation intent waits until cron runs started by this replica's actor finish")
-	case errors.Is(err, daemon.ErrFederationProviderIntentChangeBlocked):
+	case errors.Is(err, replica.ErrFederationProviderIntentChangeBlocked):
 		return reconcileError(ErrBindingConflict, "changing federation intent waits until the hub accepts the local changes not yet sent and this replica's claims and claim requests are released; "+
 			"they stay on this computer and are not dropped. If the hub no longer accepts this replica's changes, get write access back and set the earlier intent so they can be sent; "+
 			"kata federation status shows what is waiting")
-	case errors.Is(err, db.ErrFederationProjectNotEmpty), errors.Is(err, daemon.ErrFederationReplicaBindingConflict):
+	case errors.Is(err, db.ErrFederationProjectNotEmpty), errors.Is(err, replica.ErrFederationReplicaBindingConflict):
 		return reconcileError(ErrBindingConflict, "federation attachment requires an empty project or explicit migration approval")
 	case errors.Is(err, db.ErrUnsupportedEventFeatures):
 		return reconcileError(ErrBindingConflict, err.Error())
-	case errors.Is(err, daemon.ErrFederationReplicaCredentialIO):
+	case errors.Is(err, replica.ErrFederationReplicaCredentialIO):
 		return reconcileError(ErrCredentialIO, "save federation provider operation")
-	case errors.Is(err, daemon.ErrFederationProviderStorage):
+	case errors.Is(err, replica.ErrFederationProviderStorage):
 		return reconcileError(ErrLocalStorage, "read retained provider project")
 	case errors.Is(err, federationprovider.ErrProviderFailed), errors.Is(err, federationprovider.ErrInvalidResponse):
 		return reconcileError(ErrProviderFailed, "federation credential provider failed")

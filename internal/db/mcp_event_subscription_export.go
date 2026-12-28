@@ -1,12 +1,6 @@
 package db
 
-import (
-	"context"
-	"database/sql"
-	"fmt"
-	"iter"
-	"time"
-)
+import "time"
 
 // ImportKindMCPEventSubscription is the JSONL kind of a stored MCP Events
 // subscription. Only full backups and cutover carry it.
@@ -56,22 +50,6 @@ type MCPEventSubscriptionExport struct {
 // ImportKind identifies a stored MCP Events subscription record.
 func (*MCPEventSubscriptionExport) ImportKind() string { return ImportKindMCPEventSubscription }
 
-// MCPEventSubscriptionExportOf converts a stored row to its export form.
-func MCPEventSubscriptionExportOf(s MCPEventSubscription) MCPEventSubscriptionExport {
-	return MCPEventSubscriptionExport{
-		ID: s.ID, PrincipalAuthority: s.PrincipalAuthority, PrincipalSubject: s.PrincipalSubject, PrincipalKey: s.PrincipalKey,
-		Actor: s.Actor, EventName: s.EventName, Arguments: string(s.Arguments), CallbackURL: s.CallbackURL,
-		SecretEnc: s.SecretEnc, PreviousSecretEnc: s.PreviousSecretEnc, PreviousSecretUntil: s.PreviousSecretUntil,
-		VerifiedAt: s.VerifiedAt, Incarnation: s.Incarnation, Generation: s.Generation,
-		State: string(s.State), EndReason: s.EndReason, ExpiresAt: s.ExpiresAt,
-		Dirty: s.Dirty, CatalogVersion: s.CatalogVersion, PendingKind: string(s.PendingKind), PendingMessageID: s.PendingMessageID,
-		PendingBody: s.PendingBody, AttemptCount: s.AttemptCount,
-		NextAttemptAt: s.NextAttemptAt, ClaimToken: s.ClaimToken, ClaimUntil: s.ClaimUntil, FailedSince: s.FailedSince,
-		FailedAttempts: s.FailedAttempts, LastDeliveryAt: s.LastDeliveryAt, LastError: s.LastError,
-		DeadLetterCount: s.DeadLetterCount, EndedAt: s.EndedAt, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
-	}
-}
-
 // Subscription converts the export form back to a stored row.
 func (e MCPEventSubscriptionExport) Subscription() MCPEventSubscription {
 	return MCPEventSubscription{
@@ -86,45 +64,4 @@ func (e MCPEventSubscriptionExport) Subscription() MCPEventSubscription {
 		FailedAttempts: e.FailedAttempts, LastDeliveryAt: e.LastDeliveryAt, LastError: e.LastError,
 		DeadLetterCount: e.DeadLetterCount, EndedAt: e.EndedAt, CreatedAt: e.CreatedAt, UpdatedAt: e.UpdatedAt,
 	}
-}
-
-// ExportMCPEventSubscriptionsSQL streams every subscription for a full
-// backup. A project-scoped filter yields nothing: subscriptions belong to
-// principals, not projects, and callbacks must not follow partial data.
-func ExportMCPEventSubscriptionsSQL(ctx context.Context, query CronQuery, filter ExportFilter) iter.Seq2[MCPEventSubscriptionExport, error] {
-	return func(yield func(MCPEventSubscriptionExport, error) bool) {
-		if filter.ProjectID != nil {
-			return
-		}
-		rows, err := query(ctx, "SELECT "+mcpEventColumns+" FROM mcp_event_subscriptions ORDER BY id")
-		if err != nil {
-			yield(MCPEventSubscriptionExport{}, err)
-			return
-		}
-		defer func() { _ = rows.Close() }()
-		for rows.Next() {
-			s, err := scanMCPEvent(rows)
-			if !yield(MCPEventSubscriptionExportOf(s), err) || err != nil {
-				return
-			}
-		}
-		if err := rows.Err(); err != nil {
-			yield(MCPEventSubscriptionExport{}, err)
-		}
-	}
-}
-
-// ReplayMCPEventSubscription validates and writes one backup row inside the
-// backend's restore transaction. Full restore and cutover only. The scan
-// position never travels in a backup, so the restored daemon marks every
-// active subscription dirty once: a restore can roll an inbox back.
-func ReplayMCPEventSubscription(ctx context.Context, tx *sql.Tx, record *MCPEventSubscriptionExport) error {
-	if record == nil {
-		return fmt.Errorf("nil mcp event subscription")
-	}
-	s := record.Subscription()
-	if err := ValidateMCPEventSubscription(s); err != nil {
-		return err
-	}
-	return mcpEventUpsertTx(ctx, tx, s)
 }

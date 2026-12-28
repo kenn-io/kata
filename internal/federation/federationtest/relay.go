@@ -14,15 +14,17 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federation"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 	"go.kenn.io/kata/internal/testfix"
 	"go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
@@ -45,9 +47,9 @@ type RelayMatrixNode struct {
 // Serve starts a daemon over the node's store with its current signer.
 func (n *RelayMatrixNode) Serve(t *testing.T) {
 	t.Helper()
-	server := daemon.NewServer(daemon.ServerConfig{FederationSyncOnce: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
+	server := daemon.NewServer(httpd.Config{FederationSyncOnce: func(ctx context.Context, binding db.FederationBinding, credential config.FederationCredential) error {
 		return federation.SyncFederationOnce(ctx, n.Store, binding, credential, n.Credentials)
-	}, DB: n.Store, FederationCredentials: n.Credentials, RootSigning: daemon.NewRootSigning(n.Signer), Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+	}, DB: n.Store, FederationCredentials: n.Credentials, RootSigning: httpd.NewRootSigning(n.Signer), Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	handler := server.Handler()
 	n.Handler.Store(&handler)
@@ -89,7 +91,7 @@ func OpenRelayMatrixStore(t *testing.T, backend string, withVectors bool, opts .
 		var dsn string
 		var cleanup func()
 		if withVectors {
-			dsn, cleanup = testenv.NewPostgresWithPgvectorContainer(t, t.Context())
+			dsn, cleanup = pgenv.NewPostgresWithPgvectorContainer(t, t.Context())
 		} else {
 			dsn, cleanup = pgstoretest.NewDatabase(t, t.Context())
 		}

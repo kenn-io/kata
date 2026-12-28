@@ -606,7 +606,7 @@ func TestSSE_IdleHandshakeClearsReconnectingAfterReset(t *testing.T) {
 		ch := make(chan tea.Msg, 8)
 		done := make(chan struct{})
 		go func() {
-			startSSEForConnection(ctx, hc, "http://kata.invalid", &projectID, ch, gen)
+			startSSEForConnection(ctx, hc, "http://kata.invalid", &projectID, ch, gen, 0)
 			close(done)
 		}()
 		defer func() {

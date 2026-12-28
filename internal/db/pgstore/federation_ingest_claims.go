@@ -11,7 +11,6 @@ import (
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
-	"go.kenn.io/kata/internal/teammate/selection"
 )
 
 type federationIngestClaimAuditIssue struct {
@@ -28,7 +27,7 @@ func (s *Store) annotateFederationIngestClaimWorkTx(
 ) ([]db.Event, error) {
 	// These audits describe federation ingest, so they must not inherit the
 	// sync request's display contribution.
-	ctx = selection.WithRequest(ctx, "")
+	ctx = db.WithoutEventTeammate(ctx)
 	issueUIDs, err := federationIngestClaimAuditIssueUIDs(event)
 	if err != nil || len(issueUIDs) == 0 {
 		return nil, err

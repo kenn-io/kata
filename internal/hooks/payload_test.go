@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"go.kenn.io/kata/internal/db"
 )
@@ -206,24 +205,17 @@ func TestBuildStdin_TitleTruncated(t *testing.T) {
 	}
 }
 
-func TestBuildStdin_TitleTruncation_RuneBoundary(t *testing.T) {
-	// 4-byte rune (😀 = U+1F600) repeated to overflow the 1KB title cap
-	// at a non-aligned offset. 257 runes = 1028 bytes, cap = 1024 means
-	// the cut lands inside the 257th rune.
-	bigTitle := strings.Repeat("😀", 257)
+func TestBuildStdin_TitleTruncation_CharacterBoundary(t *testing.T) {
+	// "é" written as a letter and a combining accent is 3 bytes, so the 1KB
+	// title cap lands inside the 342nd one, between the letter and the accent.
+	bigTitle := strings.Repeat("e\u0301", 400)
 	bigIssue := func(_ context.Context, _ int64) (IssueSnapshot, error) {
 		return IssueSnapshot{ShortID: "abc4", Title: bigTitle, Status: "open"}, nil
 	}
 	_, got, _ := runBuild(t, sampleEvent("issue.created"), withIssue(bigIssue))
 	issue := got["issue"].(map[string]any)
-	title := issue["title"].(string)
-	if !utf8.ValidString(title) {
-		t.Fatalf("truncated title is not valid UTF-8: %q", title)
-	}
-	// Truncated string must be ≤ limit and end on a rune boundary, so it
-	// should contain a whole number of 4-byte runes (≤ 256).
-	if len(title) > 1024 {
-		t.Fatalf("truncated length %d exceeds 1024", len(title))
+	if want := strings.Repeat("e\u0301", 341); issue["title"] != want {
+		t.Fatalf("truncated title = %q, want 341 whole characters", issue["title"])
 	}
 }
 

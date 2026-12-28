@@ -30,7 +30,7 @@ func TestCronNextPassover(t *testing.T) {
 			p.passovers[j.UID].Invalid = true
 			_, lines = cronNextRuns(p, j, now)
 			require.Equal(t, []string{"unavailable"}, lines)
-			p.project.pause = &db.CronProjectPause{PausedBy: "operator"}
+			p.project.Pause = &db.CronProjectPause{PausedBy: "operator"}
 			_, lines = cronNextRuns(p, j, now)
 			require.Equal(t, []string{"none while the project is paused"}, lines)
 		})

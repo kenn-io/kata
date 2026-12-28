@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
+	"go.kenn.io/kata/internal/federation/federationtest"
 )
 
 func TestRelayPendingClaimRetriesDuringBacklog(t *testing.T) {
@@ -47,4 +48,22 @@ func TestRelayPendingClaimRetriesDuringBacklog(t *testing.T) {
 	status, err := root.Store.ClaimStatusReadOnly(ctx, root.Project.ID, issue.UID, time.Now().UTC())
 	require.NoError(t, err)
 	require.True(t, status.Held)
+}
+
+func TestClaimNextReadyRelayPushBoundary(t *testing.T) {
+	root := federationtest.NewRecoveryRoot(t, "sqlite")
+	node := federationtest.NewRelayMatrixNode(t, "sqlite", "local-member")
+	federationtest.EnrollRelayMatrixReplica(t, root, node, "relay-project", false)
+	ctx := t.Context()
+	_, first, err := node.Store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: node.Project.ID, Title: "Existing work", Author: node.Account})
+	require.NoError(t, err)
+	_, _, err = node.Store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: node.Project.ID, Title: "Later work", Author: node.Account})
+	require.NoError(t, err)
+	binding, err := node.Store.FederationBindingByProject(ctx, node.Project.ID)
+	require.NoError(t, err)
+	require.NoError(t, federation.SyncFederationOnce(db.WithFederationPushThrough(ctx, first.ID), node.Store, binding, node.Credential))
+	events, err := root.Store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: root.Project.ID, Types: []string{"issue.created"}, Limit: 2})
+	require.NoError(t, err)
+	require.Len(t, events, 1)
+	require.Equal(t, first.UID, events[0].UID)
 }

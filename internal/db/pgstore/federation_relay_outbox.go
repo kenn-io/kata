@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/embedding"
 )
 
@@ -33,7 +34,7 @@ func (d *Store) RewindRelayDeliveries(ctx context.Context, bindingUID string, ep
 		if err != nil {
 			return err
 		}
-		if grant.ID != 0 || (grant.RelayResetEpoch != epoch && !db.RelayUpstreamEarlierEpoch(grant, stream, epoch)) || epoch <= 0 || through < 0 {
+		if grant.ID != 0 || (grant.RelayResetEpoch != epoch && !feddb.RelayUpstreamEarlierEpoch(grant, stream, epoch)) || epoch <= 0 || through < 0 {
 			return db.ErrFederationIngestValidation
 		}
 		var acknowledged int64
@@ -73,8 +74,8 @@ func (d *Store) PendingRelayDeliveries(ctx context.Context, bindingUID, stream s
 		if err != nil {
 			return err
 		}
-		requested := db.RelayRequestedEpoch(ctx)
-		if db.RelayUpstreamEarlierEpoch(grant, stream, requested) {
+		requested := feddb.RelayRequestedEpoch(ctx)
+		if feddb.RelayUpstreamEarlierEpoch(grant, stream, requested) {
 			grant.RelayResetEpoch = requested
 		}
 		var projectUID string
@@ -117,7 +118,7 @@ func (d *Store) PendingRelayDeliveries(ctx context.Context, bindingUID, stream s
 			if err = json.Unmarshal([]byte(raw), &e); err != nil {
 				break
 			}
-			if err = db.RequireRelayEnvelopeFeatures(ctx, e); err != nil {
+			if err = feddb.RequireRelayEnvelopeFeatures(ctx, e); err != nil {
 				break
 			}
 			if total+len(e.Body) > manifestLimit {
@@ -182,7 +183,7 @@ func (d *Store) AckRelayDeliveries(ctx context.Context, bindingUID string, epoch
 		if err != nil {
 			return err
 		}
-		previousEpoch := db.RelayUpstreamEarlierEpoch(grant, stream, epoch)
+		previousEpoch := feddb.RelayUpstreamEarlierEpoch(grant, stream, epoch)
 		if (epoch != grant.RelayResetEpoch && !previousEpoch) || through <= 0 {
 			return fmt.Errorf("%w: invalid relay ack epoch or endpoint", db.ErrFederationIngestValidation)
 		}
@@ -309,12 +310,12 @@ func (o artifactReoffer) sourceUIDFor(ctx context.Context, tx db.Transaction) (s
 // queueRelayBodyTx retains immutable bodies even after acknowledgment, so event
 // compaction and lost replies cannot change retry identity or creation history.
 func queueRelayBodyTx(ctx context.Context, tx db.Transaction, projectID int64, projectUID, stream, sourceUID, sourceHash string, body []byte, instanceUID string, selected ...db.FederationEnrollment) error {
-	if db.RelayStateCapture(ctx) {
+	if feddb.RelayStateCapture(ctx) {
 		return nil
 	}
 	var reoffer *artifactReoffer
 	if stream == db.RelayStreamArtifact {
-		if forwarded := db.RelayArtifactSourceUID(ctx); forwarded != "" {
+		if forwarded := feddb.RelayArtifactSourceUID(ctx); forwarded != "" {
 			sourceUID = forwarded
 		} else if sourceUID == sourceHash {
 			var manifest embedding.ArtifactManifest
@@ -380,7 +381,7 @@ func queueRelayBodyTx(ctx context.Context, tx db.Transaction, projectID int64, p
 	if err != nil {
 		return err
 	}
-	path := db.RelayForwardPath(ctx)
+	path := feddb.RelayForwardPath(ctx)
 	if len(path) == 0 {
 		path = []string{instanceUID}
 		if stream == db.RelayStreamEvent {
@@ -440,7 +441,7 @@ grantLoop:
 			if err := json.Unmarshal(body, &receipt); err != nil {
 				return err
 			}
-			revisionUID, err := db.RelayReceiptRevisionUID(receipt)
+			revisionUID, err := feddb.RelayReceiptRevisionUID(receipt)
 			if err != nil {
 				return err
 			}

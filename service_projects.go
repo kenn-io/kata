@@ -266,7 +266,9 @@ func (s *Service) PurgeArchivedProject(
 		return ProjectPurgeResult{}, fmt.Errorf("kata: purge project: %w", err)
 	}
 	if log.PurgeResetAfterEventID != nil {
-		s.publish.Reset(existing.ID, *log.PurgeResetAfterEventID)
+		for _, projectID := range log.ResetProjectIDs {
+			s.publish.Reset(projectID, *log.PurgeResetAfterEventID)
+		}
 	}
 	return ProjectPurgeResult{
 		Project: publicProject(existing), PurgeLogUID: log.UID,
@@ -279,7 +281,7 @@ func validateProjectSpec(spec ProjectSpec) error {
 	if !katauid.Valid(spec.UID) || spec.UID == db.SystemProjectUID {
 		return fmt.Errorf("kata: invalid project UID")
 	}
-	if spec.Name == db.SystemProjectName || strings.Contains(spec.Name, "#") {
+	if spec.Name == db.SystemProjectName {
 		return fmt.Errorf("kata: invalid project name")
 	}
 	if err := config.ValidateProjectName(spec.Name); err != nil {

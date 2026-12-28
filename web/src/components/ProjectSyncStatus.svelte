@@ -1,18 +1,9 @@
 <script lang="ts">
-  import { tick, untrack } from 'svelte'
-  import ChevronDownIcon from '@lucide/svelte/icons/chevron-down'
+  import { untrack } from 'svelte'
   import CircleAlertIcon from '@lucide/svelte/icons/circle-alert'
   import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert'
-  import {
-    Chip,
-    CopyCommand,
-    SegmentedControl,
-    autoReposition,
-    dismissable,
-    floatingPopoverStyle,
-    overlayScrollbars,
-  } from '@kenn-io/kit-ui'
-  import { formatRelativeTime, formatTimestamp } from '@kenn-io/kit-ui/utils/time'
+  import { CopyCommand, SegmentedControl } from '@kenn-io/kit-ui'
+  import { formatTimestamp } from '@kenn-io/kit-ui/utils/time'
   import {
     getProjectFederationStatus,
     type FederationProjectStatus,
@@ -20,6 +11,8 @@
     type FederationSyncRetryReason,
   } from '../lib/api/generated'
   import { markColor } from '../lib/marks'
+  import LastSync from './LastSync.svelte'
+  import SyncChip from './SyncChip.svelte'
 
   interface Props {
     projectID: number
@@ -43,11 +36,6 @@
   })
 
   let shell = $state<'bash' | 'powershell'>('bash')
-  let open = $state(false)
-  // The chip's host: placement measures it, and Escape focuses its button.
-  let trigger = $state<HTMLDivElement>()
-  let panel = $state<HTMLDivElement>()
-  let panelStyle = $state('')
   // The runner holds off contacting the hub; a disabled project has no runner.
   let held = $derived(status?.enabled ? status.sync_retry : undefined)
   let tone = $derived.by<'danger' | 'warning' | 'neutral'>(() => {
@@ -136,41 +124,6 @@
       .join(' · '),
   )
 
-  $effect(() => {
-    if (!open) return
-    const cleanups = [
-      dismissable({
-        owners: () => [trigger, panel],
-        dismiss: () => {
-          open = false
-        },
-        escapeFocus: () => trigger?.querySelector('button'),
-      }),
-      autoReposition(() => [panel, trigger?.parentElement], position),
-    ]
-    return () => cleanups.forEach((cleanup) => cleanup())
-  })
-
-  function position(): void {
-    if (!trigger || !panel) return
-    panelStyle = floatingPopoverStyle({
-      trigger: trigger.getBoundingClientRect(),
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
-      popoverWidth: panel.offsetWidth,
-      popoverHeight: panel.offsetHeight,
-      align: 'start',
-    })
-  }
-
-  async function toggle(): Promise<void> {
-    open = !open
-    if (!open) return
-    await tick()
-    position()
-    if (open) panel?.focus()
-  }
-
   function resetView(): void {
     status = undefined
     loading = true
@@ -245,7 +198,6 @@
         if (found && found.role !== 'hub' && found.role !== 'spoke' && found.role !== 'standalone')
           throw new Error()
         status = found?.role === 'hub' || found?.role === 'spoke' ? found : undefined
-        if (!status) open = false
         error = false
       } catch {
         if (!abort.signal.aborted && !disposed) {
@@ -272,188 +224,135 @@
   })
 </script>
 
+{#snippet toneIcon()}
+  {#if tone === 'danger'}
+    <CircleAlertIcon size={14} aria-hidden="true" />
+  {:else}
+    <TriangleAlertIcon size={14} aria-hidden="true" />
+  {/if}
+{/snippet}
+
 {#if visible}
-  <div class="project-sync" aria-busy={reading} bind:this={trigger}>
-    <Chip interactive uppercase={false} {tone} expanded={open} onclick={() => void toggle()}>
-      {#if tone === 'danger'}
-        <span class="chip-icon"><CircleAlertIcon size={14} aria-hidden="true" /></span>
-      {:else if tone === 'warning'}
-        <span class="chip-icon"><TriangleAlertIcon size={14} aria-hidden="true" /></span>
-      {/if}{chipLabel}
-      {#snippet trailing()}<ChevronDownIcon size={14} aria-hidden="true" />{/snippet}
-    </Chip>
-    {#if open}
-      <div
-        bind:this={panel}
-        class="sync-panel kit-popover-card"
-        style={panelStyle}
-        role="dialog"
-        aria-label="Project sync"
-        tabindex="-1"
-        {@attach overlayScrollbars({ axis: 'y' })}
+  <SyncChip
+    {tone}
+    label={chipLabel}
+    title="Project sync"
+    busy={reading}
+    icon={tone === 'neutral' ? undefined : toneIcon}
+  >
+    <header class="sync-panel-header">
+      <strong class="sync-panel-title"
+        >{#if status?.project_name}<span
+            class="project-mark"
+            style:background={markColor(status.project_name)}
+          ></span>{/if}Project sync</strong
       >
-        <header class="sync-panel-header">
-          <strong class="sync-panel-title"
-            >{#if status?.project_name}<span
-                class="project-mark"
-                style:background={markColor(status.project_name)}
-              ></span>{/if}Project sync</strong
-          >
-          <button
-            type="button"
-            class="sync-refresh"
-            disabled={loading}
-            onclick={() => refresh?.(true)}>Refresh</button
-          >
-        </header>
-        {#if loading}
-          <span role="status">Loading sync status…</span>
-        {:else if error}
-          <span role="status">Sync status unavailable. Refresh to try again.</span>
-        {:else if status}
-          <div class="sync-state">
-            <strong role="status">{stateLine}</strong>
-            {#if retryLine}<span class="sync-retry">{retryLine}</span>{/if}
-            {#if status.enabled}
-              <span>{hubLine}</span>
-            {/if}
-          </div>
-          {#if status.has_sync_error}
-            {@const bashCommand = `kata federation status --project '${status.project_name.replaceAll("'", "'\\''")}'`}
-            {@const powershellName = status.project_name.replace(/['‘’‚‛]/g, '$&$&')}
-            {@const legacyName = powershellName.replace(/(\\*)"/g, '$1$1\\"')}
-            {@const powershellCommand =
-              legacyName === powershellName
-                ? `kata federation status --project '${powershellName}'`
-                : `kata federation status --project $(if ($PSVersionTable.PSVersion -lt [version]'7.3' -or $PSNativeCommandArgumentPassing -eq 'Legacy') { '${legacyName}' } else { '${powershellName}' })`}
-            <div class="sync-attention">
-              <span>Connect the Kata CLI to this daemon with your own credential, then run:</span>
-              <span class="sync-note"
-                >For a remote daemon, select it with its --daemon profile or KATA_SERVER.</span
-              >
-              {#if bashCommand === powershellCommand}
-                <CopyCommand command={bashCommand} />
-              {:else}
-                <SegmentedControl
-                  class="shell-switch"
-                  ariaLabel="Shell"
-                  options={[
-                    { value: 'bash', label: 'Bash/Zsh' },
-                    { value: 'powershell', label: 'PowerShell' },
-                  ]}
-                  value={shell}
-                  onchange={(value) => (shell = value as 'bash' | 'powershell')}
-                />
-                <CopyCommand
-                  width="fill"
-                  label={shell === 'bash' ? 'Bash/Zsh command' : 'PowerShell command'}
-                  command={shell === 'bash' ? bashCommand : powershellCommand}
-                />
-              {/if}
-              <span class="sync-note"
-                >Project readers need daemon API 0.49.0 or later; owners can use older daemons.</span
-              >
-            </div>
-          {/if}
-          {#if status.last_successful_sync_at || status.credential_status || status.embedding}
-            <dl class="sync-facts">
-              {#if status.last_successful_sync_at}
-                <dt>Last sync</dt>
-                <dd>
-                  <time
-                    datetime={status.last_successful_sync_at}
-                    title={new Date(status.last_successful_sync_at).toLocaleString()}
-                    >{formatRelativeTime(status.last_successful_sync_at)}</time
-                  >
-                </dd>
-              {/if}
-              {#if status.credential_status}
-                <dt>Credential</dt>
-                <dd>{status.credential_status}</dd>
-              {/if}
-              {#if status.embedding}
-                <dt>Embeddings</dt>
-                <dd>{status.embedding.state}</dd>
-                <dt>Producer</dt>
-                <dd>
-                  {#if status.embedding.producer}
-                    <code>{status.embedding.producer.producer_instance_uid}</code>
-                  {:else}
-                    None selected
-                  {/if}
-                </dd>
-                {#if status.embedding.producer}
-                  <dt>Model</dt>
-                  <dd>
-                    {status.embedding.producer.recipe.model}, {status.embedding.producer.recipe
-                      .dimensions} dimensions
-                  </dd>
-                {/if}
-                {#if artifactSummary}
-                  <dt>Stored</dt>
-                  <dd>{artifactSummary}</dd>
-                {/if}
-                <dt>Retained</dt>
-                <dd>
-                  {status.embedding.artifacts.length} of {status.embedding.artifact_limit} embeddings{status
-                    .embedding.limited
-                    ? ', limited'
-                    : ''}
-                </dd>
-              {/if}
-            </dl>
-          {/if}
+      <button type="button" class="sync-refresh" disabled={loading} onclick={() => refresh?.(true)}
+        >Refresh</button
+      >
+    </header>
+    {#if loading}
+      <span role="status">Loading sync status…</span>
+    {:else if error}
+      <span role="status">Sync status unavailable. Refresh to try again.</span>
+    {:else if status}
+      <div class="sync-state">
+        <strong role="status">{stateLine}</strong>
+        {#if retryLine}<span class="sync-retry">{retryLine}</span>{/if}
+        {#if status.enabled}
+          <span>{hubLine}</span>
         {/if}
       </div>
+      {#if status.has_sync_error}
+        {@const bashCommand = `kata federation status --project '${status.project_name.replaceAll("'", "'\\''")}'`}
+        {@const powershellName = status.project_name.replace(/['‘’‚‛]/g, '$&$&')}
+        {@const legacyName = powershellName.replace(/(\\*)"/g, '$1$1\\"')}
+        {@const powershellCommand =
+          legacyName === powershellName
+            ? `kata federation status --project '${powershellName}'`
+            : `kata federation status --project $(if ($PSVersionTable.PSVersion -lt [version]'7.3' -or $PSNativeCommandArgumentPassing -eq 'Legacy') { '${legacyName}' } else { '${powershellName}' })`}
+        <div class="sync-attention">
+          <span>Connect the Kata CLI to this daemon with your own credential, then run:</span>
+          <span class="sync-note"
+            >For a remote daemon, select it with its --daemon profile or KATA_SERVER.</span
+          >
+          {#if bashCommand === powershellCommand}
+            <CopyCommand command={bashCommand} />
+          {:else}
+            <SegmentedControl
+              class="shell-switch"
+              ariaLabel="Shell"
+              options={[
+                { value: 'bash', label: 'Bash/Zsh' },
+                { value: 'powershell', label: 'PowerShell' },
+              ]}
+              value={shell}
+              onchange={(value) => (shell = value as 'bash' | 'powershell')}
+            />
+            <CopyCommand
+              width="fill"
+              label={shell === 'bash' ? 'Bash/Zsh command' : 'PowerShell command'}
+              command={shell === 'bash' ? bashCommand : powershellCommand}
+            />
+          {/if}
+          <span class="sync-note"
+            >Project readers need daemon API 0.49.0 or later; owners can use older daemons.</span
+          >
+        </div>
+      {/if}
+      {#if status.last_successful_sync_at || status.credential_status || status.embedding}
+        <dl class="sync-facts">
+          {#if status.last_successful_sync_at}
+            <dt>Last sync</dt>
+            <dd><LastSync at={status.last_successful_sync_at} /></dd>
+          {/if}
+          {#if status.credential_status}
+            <dt>Credential</dt>
+            <dd>{status.credential_status}</dd>
+          {/if}
+          {#if status.embedding}
+            <dt>Embeddings</dt>
+            <dd>{status.embedding.state}</dd>
+            <dt>Producer</dt>
+            <dd>
+              {#if status.embedding.producer}
+                <code>{status.embedding.producer.producer_instance_uid}</code>
+              {:else}
+                None selected
+              {/if}
+            </dd>
+            {#if status.embedding.producer}
+              <dt>Model</dt>
+              <dd>
+                {status.embedding.producer.recipe.model}, {status.embedding.producer.recipe
+                  .dimensions} dimensions
+              </dd>
+            {/if}
+            {#if artifactSummary}
+              <dt>Stored</dt>
+              <dd>{artifactSummary}</dd>
+            {/if}
+            <dt>Retained</dt>
+            <dd>
+              {status.embedding.artifacts.length} of {status.embedding.artifact_limit} embeddings{status
+                .embedding.limited
+                ? ', limited'
+                : ''}
+            </dd>
+          {/if}
+        </dl>
+      {/if}
     {/if}
-  </div>
+  </SyncChip>
 {/if}
 
 <style>
-  .project-sync {
-    display: inline-flex;
-    min-width: 0;
-  }
-  .chip-icon {
-    margin-inline-end: var(--space-2);
-  }
-  .sync-panel {
-    position: fixed;
-    z-index: var(--z-popover);
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-5);
-    /* As wide as its longest line, from 360px up to 560px; a command longer
-       than that wraps inside its own box. */
-    width: max-content;
-    min-width: min(360px, calc(100vw - var(--space-6)));
-    max-width: min(560px, calc(100vw - var(--space-6)));
-    max-height: calc(100vh - var(--space-6));
-    overflow-y: auto;
-    padding: var(--space-6);
-    color: var(--text-secondary);
-    font-size: var(--font-size-sm);
-    overflow-wrap: anywhere;
-  }
   .sync-panel-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--space-4);
     color: var(--text-primary);
-  }
-  .sync-panel-title {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-3);
-    font-weight: var(--font-weight-semibold);
-  }
-  /* The same square mark the sidebar shows beside the project. */
-  .project-mark {
-    flex: 0 0 10px;
-    width: 10px;
-    height: 10px;
-    border-radius: 3px;
   }
   /* A quiet text button whose label lines up with the panel's right edge. */
   .sync-refresh {
@@ -497,20 +396,7 @@
     color: var(--text-secondary);
     font-size: var(--font-size-xs);
   }
-  .sync-facts {
-    display: grid;
-    grid-template-columns: max-content minmax(0, 1fr);
-    gap: var(--space-2) var(--space-6);
-    margin: 0;
-    padding-top: var(--space-5);
-    border-top: 1px solid var(--border-default);
-  }
   .sync-facts dt {
     color: var(--text-secondary);
-  }
-  .sync-facts dd {
-    margin: 0;
-    min-width: 0;
-    color: var(--text-primary);
   }
 </style>

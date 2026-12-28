@@ -4,15 +4,8 @@ import (
 	"context"
 
 	tea "charm.land/bubbletea/v2"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
-
-// LabelCount mirrors the daemon's LabelsListResponse.Body.Labels wire
-// shape (db.LabelCount). Local definition keeps the TUI free of an
-// internal/db import — the package boundary stays at the wire layer.
-type LabelCount struct {
-	Label string `json:"label"`
-	Count int64  `json:"count"`
-}
 
 // labelCache holds per-project label aggregates feeding the `+`
 // suggestion menu. Keyed by projectID; each entry carries its own
@@ -30,7 +23,7 @@ type labelCache struct {
 // pid is redundant with the map key but kept on the entry so callers
 // (and tests) can assert the entry's identity without re-deriving it.
 type labelCacheEntry struct {
-	labels   []LabelCount
+	labels   []tuiclient.LabelCount
 	gen      int64
 	pid      int64
 	err      error
@@ -48,7 +41,7 @@ func newLabelCache() *labelCache {
 // directly) lets tests inject a fake without standing up an httptest
 // server — same pattern as listAPI / detailAPI.
 type labelLister interface {
-	ListLabels(ctx context.Context, projectID int64) ([]LabelCount, error)
+	ListLabels(ctx context.Context, projectID int64) ([]tuiclient.LabelCount, error)
 }
 
 // dispatchLabelFetch stamps the cache entry for pid with a fresh
@@ -89,7 +82,7 @@ func fetchLabelsCmd(api labelLister, pid, gen int64) tea.Cmd {
 		}
 	}
 	return func() tea.Msg {
-		ctx, cancel := requestContext(api)
+		ctx, cancel := tuiclient.RequestContext(api)
 		defer cancel()
 		labels, err := api.ListLabels(ctx, pid)
 		return labelsFetchedMsg{pid: pid, gen: gen, labels: labels, err: err}

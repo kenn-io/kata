@@ -93,11 +93,11 @@ func EventRequiresProjectScopeReset(
 		return false, nil
 	}
 	projectIsPrivate := func(uid string) (bool, error) { _, visible := allowed[uid]; return !visible, nil }
-	return walkEventProjectReferences(event, issueIsPrivate, issueIsPrivate, refIsPrivate, commentIsPrivate, projectIsPrivate)
+	return WalkEventProjectReferences(event, issueIsPrivate, issueIsPrivate, refIsPrivate, commentIsPrivate, projectIsPrivate)
 }
 
-// walkEventProjectReferences visits structured references without selecting a visibility policy.
-func walkEventProjectReferences(event Event, issueIsPrivate, linkIsPrivate func(string) (bool, error), refIsPrivate func(string) (bool, error), commentIsPrivate func(string, string) (bool, error), projectIsPrivate func(string) (bool, error)) (bool, error) {
+// WalkEventProjectReferences visits structured references without selecting a visibility policy.
+func WalkEventProjectReferences(event Event, issueIsPrivate, linkIsPrivate func(string) (bool, error), refIsPrivate func(string) (bool, error), commentIsPrivate func(string, string) (bool, error), projectIsPrivate func(string) (bool, error)) (bool, error) {
 	for _, relatedUID := range []*string{event.RelatedIssueUID} {
 		if relatedUID == nil {
 			continue
@@ -218,7 +218,7 @@ func walkEventProjectReferences(event Event, issueIsPrivate, linkIsPrivate func(
 			return true, nil
 		}
 		return checkSnapshotReferences(payload)
-	case "issue.closed":
+	case "issue.closed", "issue.close_history":
 		var payload struct {
 			ParentUID     *string    `json:"parent_uid"`
 			ParentShortID *string    `json:"parent_short_id"`

@@ -8,10 +8,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 )
 
 // Project administration follows project access: a principal that can see a
@@ -180,7 +183,7 @@ func TestProjectAccessAliasAndIssueSyncAdministration(t *testing.T) {
 			assert.Equal(t, http.StatusBadRequest, code, "%s: %s", action, body)
 			assert.Contains(t, string(body), `"validation"`)
 		}
-		_, err = store.IssueSyncBindingByProject(t.Context(), f.Private.ID)
+		_, err = syncfixture.SingleIssueSyncBinding(t.Context(), store, f.Private.ID)
 		assert.ErrorIs(t, err, db.ErrNotFound, "no sync binding was created")
 
 		detach := fmt.Sprintf("/api/v1/projects/%d/aliases/%d?force=true&actor=", f.Private.ID, alias.ID)
@@ -220,7 +223,7 @@ func TestProjectAccessTokenAdministrationRequiresOwner(t *testing.T) {
 			assert.Nil(t, token.RevokedAt, "denied revocation keeps %s active", token.Actor)
 		}
 
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token"}})
+		server := daemon.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token"}})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		ownerHTTP := httptest.NewServer(server.Handler())
 		t.Cleanup(ownerHTTP.Close)
@@ -244,7 +247,7 @@ func TestProjectAccessGatewayAllowsPrincipalWithNoHiddenProjects(t *testing.T) {
 			_, _ = w.Write([]byte(daemontest.ProjectAccessCanary))
 		}))
 		t.Cleanup(remote.Close)
-		server := daemon.NewServer(daemon.ServerConfig{
+		server := daemon.NewServer(httpd.Config{
 			DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true},
 			WebDaemons: []config.CatalogDaemonConfig{{Name: "remote-example", URL: remote.URL, Token: "remote-test-token"}},
 		})

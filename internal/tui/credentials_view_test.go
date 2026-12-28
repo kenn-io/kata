@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/helplayout"
 )
 
@@ -24,8 +25,8 @@ func TestCredentialsViewCapabilityGateDoesNotFetchWhenUnavailable(t *testing.T) 
 		},
 	})
 	m := newTestModel()
-	m.api = NewClient(srv.URL, srv.Client())
-	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{TokenAuditRead: false}})
+	m.api = tuiclient.NewClient(srv.URL, srv.Client())
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: tuiclient.AuthInfo{TokenAuditRead: false}})
 
 	out, cmd := updateModel(m, keyRune('C'))
 
@@ -44,8 +45,8 @@ func TestCredentialsViewLoadsThroughUndoClient(t *testing.T) {
 		},
 	})
 	m := newTestModel()
-	m.api = newUndoClient(NewClient(srv.URL, srv.Client()))
-	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{TokenAuditRead: true}})
+	m.api = newUndoClient(tuiclient.NewClient(srv.URL, srv.Client()))
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: tuiclient.AuthInfo{TokenAuditRead: true}})
 	_, cmd := updateModel(m, keyRune('C'))
 	require.NotNil(t, cmd)
 	loaded, ok := cmd().(credentialsLoadedMsg)
@@ -63,7 +64,7 @@ func TestCredentialsViewStartsLoadingWhenCapabilityDiscoveryCompletes(t *testing
 		},
 	})
 	m := newTestModel()
-	m.api = NewClient(srv.URL, srv.Client())
+	m.api = tuiclient.NewClient(srv.URL, srv.Client())
 	m.authCapabilitiesRequired = true
 	m.authCapabilitiesReady = false
 
@@ -76,7 +77,7 @@ func TestCredentialsViewStartsLoadingWhenCapabilityDiscoveryCompletes(t *testing
 
 	ready, fetchCmd := updateModel(opened, authCapabilitiesMsg{
 		connGen: opened.connGen,
-		auth:    AuthInfo{TokenAuditRead: true},
+		auth:    tuiclient.AuthInfo{TokenAuditRead: true},
 	})
 
 	assert.True(t, ready.credentials.available)
@@ -120,7 +121,7 @@ func TestCredentialsViewLoadsNewestFirstAndUsesServerState(t *testing.T) {
 	expiresLater := observed.Add(24 * time.Hour)
 	m := newTestModel()
 	m.width, m.height = 180, 32
-	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{TokenAuditRead: true}})
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: tuiclient.AuthInfo{TokenAuditRead: true}})
 	m, _ = updateModel(m, keyRune('C'))
 	gen := m.credentials.gen
 
@@ -128,7 +129,7 @@ func TestCredentialsViewLoadsNewestFirstAndUsesServerState(t *testing.T) {
 		connGen:    m.connGen,
 		gen:        gen,
 		observedAt: observed,
-		tokens: []TokenInfo{
+		tokens: []tuiclient.TokenInfo{
 			{ID: 1, Actor: "older-actor", CreatedAt: older, State: "live"},
 			{ID: 2, Actor: "newer-actor", CreatedAt: newer, ExpiresAt: &expiresLater, State: "expired"},
 		},
@@ -146,7 +147,7 @@ func TestCredentialsViewLoadsNewestFirstAndUsesServerState(t *testing.T) {
 
 func TestCredentialsViewManualAndPeriodicRefreshStayViewScoped(t *testing.T) {
 	m := newTestModel()
-	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{TokenAuditRead: true}})
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: tuiclient.AuthInfo{TokenAuditRead: true}})
 	m, enterCmd := updateModel(m, keyRune('C'))
 	require.NotNil(t, enterCmd)
 	gen := m.credentials.gen
@@ -172,22 +173,22 @@ func TestCredentialsViewManualAndPeriodicRefreshStayViewScoped(t *testing.T) {
 
 func TestCredentialsViewDropsResponsesAfterExitOrDaemonSwitch(t *testing.T) {
 	m := newTestModel()
-	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{TokenAuditRead: true}})
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: tuiclient.AuthInfo{TokenAuditRead: true}})
 	m, _ = updateModel(m, keyRune('C'))
 	gen := m.credentials.gen
-	m.credentials.tokens = []TokenInfo{{ID: 7, Actor: "current"}}
+	m.credentials.tokens = []tuiclient.TokenInfo{{ID: 7, Actor: "current"}}
 
 	exited, _ := updateModel(m, tea.KeyPressMsg{Code: tea.KeyEscape})
 	afterExit, _ := updateModel(exited, credentialsLoadedMsg{
 		connGen: exited.connGen, gen: gen,
-		tokens: []TokenInfo{{ID: 8, Actor: "stale-exit"}},
+		tokens: []tuiclient.TokenInfo{{ID: 8, Actor: "stale-exit"}},
 	})
 	require.Len(t, afterExit.credentials.tokens, 1)
 	assert.Equal(t, int64(7), afterExit.credentials.tokens[0].ID)
 
 	afterSwitch, _ := updateModel(m, credentialsLoadedMsg{
 		connGen: m.connGen + 1, gen: gen,
-		tokens: []TokenInfo{{ID: 9, Actor: "stale-daemon"}},
+		tokens: []tuiclient.TokenInfo{{ID: 9, Actor: "stale-daemon"}},
 	})
 	require.Len(t, afterSwitch.credentials.tokens, 1)
 	assert.Equal(t, int64(7), afterSwitch.credentials.tokens[0].ID)
@@ -196,7 +197,7 @@ func TestCredentialsViewDropsResponsesAfterExitOrDaemonSwitch(t *testing.T) {
 func TestCredentialsViewGlobalExitPreservesUnderlyingReturnView(t *testing.T) {
 	m := newTestModel()
 	m.daemonTargets = []daemonTarget{{Name: "local", Local: true}}
-	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{TokenAuditRead: true}})
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: tuiclient.AuthInfo{TokenAuditRead: true}})
 	m, _ = updateModel(m, keyRune('C'))
 	gen := m.credentials.gen
 
@@ -211,11 +212,11 @@ func TestCredentialsViewGlobalExitPreservesUnderlyingReturnView(t *testing.T) {
 // Opening Inbox leaves the credentials ledger. An unfinished credential
 // load must neither keep the next ledger visit loading nor populate it.
 func TestCredentialsViewInboxKeyExitsLedgerWithInFlightLoad(t *testing.T) {
-	inbox := ProjectSummary{ID: 2, Name: "example-project"}
+	inbox := tuiclient.ProjectSummary{ID: 2, Name: "example-project"}
 	inbox.Metadata.Role = jsontext.Value(`"inbox"`)
 	m := newTestModel()
-	m.api = &inboxTestAPI{projects: []ProjectSummary{inbox}}
-	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{TokenAuditRead: true}})
+	m.api = &inboxTestAPI{projects: []tuiclient.ProjectSummary{inbox}}
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: tuiclient.AuthInfo{TokenAuditRead: true}})
 	m, _ = updateModel(m, keyRune('C'))
 	gen := m.credentials.gen
 	require.True(t, m.credentials.loading, "setup: the ledger's initial fetch is in flight")
@@ -240,7 +241,7 @@ func TestCredentialsViewInboxKeyExitsLedgerWithInFlightLoad(t *testing.T) {
 	newGen := reentered.credentials.gen
 	afterStale, _ := updateModel(reentered, credentialsLoadedMsg{
 		connGen: reentered.connGen, gen: gen,
-		tokens: []TokenInfo{{ID: 5, Actor: "stale-actor", State: "live"}},
+		tokens: []tuiclient.TokenInfo{{ID: 5, Actor: "stale-actor", State: "live"}},
 	})
 	require.Empty(t, afterStale.credentials.tokens, "a pre-exit load must not repopulate the reopened ledger")
 	require.Equal(t, newGen, afterStale.credentials.gen)
@@ -249,11 +250,11 @@ func TestCredentialsViewInboxKeyExitsLedgerWithInFlightLoad(t *testing.T) {
 // Returning to credentials after an Inbox visit must resume periodic
 // refresh, even when a previously scheduled tick fired inside Inbox.
 func TestCredentialsViewInboxKeyDoesNotStrandScheduledRefresh(t *testing.T) {
-	inbox := ProjectSummary{ID: 2, Name: "example-project"}
+	inbox := tuiclient.ProjectSummary{ID: 2, Name: "example-project"}
 	inbox.Metadata.Role = jsontext.Value(`"inbox"`)
 	m := newTestModel()
-	m.api = &inboxTestAPI{projects: []ProjectSummary{inbox}}
-	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{TokenAuditRead: true}})
+	m.api = &inboxTestAPI{projects: []tuiclient.ProjectSummary{inbox}}
+	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{auth: tuiclient.AuthInfo{TokenAuditRead: true}})
 	m.view, m.prevView = viewCredentials, viewList
 	m.credentials = credentialAuditState{available: true, gen: 3}
 	m, _ = m.handleCredentialsLoaded(credentialsLoadedMsg{connGen: m.connGen, gen: 3})
@@ -310,9 +311,9 @@ func TestCredentialsViewRendersRedactedFieldsAndSanitizesTerminalContent(t *test
 	m.width, m.height = 180, 32
 	m.credentials.available = true
 	m.credentials.observedAt = created.Add(30 * time.Minute)
-	m.credentials.tokens = []TokenInfo{{
+	m.credentials.tokens = []tuiclient.TokenInfo{{
 		ID: 12, Name: &name, Actor: "agent\u202eactor", State: "revoked", Access: "read",
-		Scope:     &TokenScopeInfo{Kind: "issue_subtree", ProjectUID: "01PROJECT", RootIssueUID: "01ROOT"},
+		Scope:     &tuiclient.TokenScopeInfo{Kind: "issue_subtree", ProjectUID: "01PROJECT", RootIssueUID: "01ROOT"},
 		CreatedAt: created, ExpiresAt: &expires, LastUsedAt: &used, RevokedAt: &revoked,
 	}}
 
@@ -343,9 +344,9 @@ func TestCredentialsViewShowsAccessAtMinimumWidth(t *testing.T) {
 	m.view = viewCredentials
 	m.width, m.height = 80, 24
 	m.credentials.available = true
-	m.credentials.tokens = []TokenInfo{{
+	m.credentials.tokens = []tuiclient.TokenInfo{{
 		ID: 12, Name: &name, Actor: "example-automation-bot", State: "live", Access: "read",
-		Scope:     &TokenScopeInfo{Kind: "issue_subtree", ProjectUID: "01HZNQ7VFPK1XGD8R5MABCD4EX", RootIssueUID: "01HZNQ7VFPK1XGD8R5MABCD5YZ"},
+		Scope:     &tuiclient.TokenScopeInfo{Kind: "issue_subtree", ProjectUID: "01HZNQ7VFPK1XGD8R5MABCD4EX", RootIssueUID: "01HZNQ7VFPK1XGD8R5MABCD5YZ"},
 		CreatedAt: time.Date(2026, 9, 15, 10, 11, 12, 0, time.UTC),
 	}}
 

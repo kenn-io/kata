@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/uid"
 )
 
@@ -96,7 +97,7 @@ func TestRemoveProject_DisablesIssueSyncBinding(t *testing.T) {
 	_, _, err = d.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: p.ID, Actor: "tester"})
 	require.NoError(t, err)
 
-	got, err := d.IssueSyncBindingByProject(ctx, p.ID)
+	got, err := syncfixture.SingleIssueSyncBinding(ctx, d, p.ID)
 	require.NoError(t, err)
 	assert.False(t, got.Enabled)
 }
@@ -117,7 +118,7 @@ func TestRemoveProject_RefusedArchiveLeavesGitHubSyncEnabled(t *testing.T) {
 	_, _, err = d.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: p.ID, Actor: "tester"})
 	require.ErrorIs(t, err, db.ErrProjectHasOpenIssues)
 
-	got, err := d.IssueSyncBindingByProject(ctx, p.ID)
+	got, err := syncfixture.SingleIssueSyncBinding(ctx, d, p.ID)
 	require.NoError(t, err)
 	assert.True(t, got.Enabled)
 }
@@ -136,7 +137,7 @@ func TestRestoreProject_LeavesGitHubSyncDisabled(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, changed)
 
-	got, err := d.IssueSyncBindingByProject(ctx, p.ID)
+	got, err := syncfixture.SingleIssueSyncBinding(ctx, d, p.ID)
 	require.NoError(t, err)
 	assert.False(t, got.Enabled)
 }

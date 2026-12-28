@@ -8,9 +8,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -32,7 +34,7 @@ func TestRelayPendingCredentialDoesNotForwardClaims(t *testing.T) {
 		require.NoError(t, err)
 		credentials := daemontest.NewReplicaCredentialStore()
 		require.NoError(t, credentials.StoreFederationCredential(t.Context(), project.UID, config.FederationCredential{HubURL: upstream.URL, HubProjectID: 42, Token: "pending-claim-test-token", Actor: "local-member", Capabilities: "claim,pull,push", AllowInsecure: true, RelayEnrollmentPending: true}))
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "local-owner-test-token"}, FederationCredentials: credentials})
+		server := daemon.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "local-owner-test-token"}, FederationCredentials: credentials})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		local := httptest.NewServer(server.Handler())
 		t.Cleanup(local.Close)

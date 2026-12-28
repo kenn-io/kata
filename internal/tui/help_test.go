@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // TestHelpSections_AllBindingsCovered guards against drift between
@@ -46,7 +48,7 @@ func TestHelpSections_AllBindingsCovered(t *testing.T) {
 // help text used to claim "↑↓ move child cursor" which became stale
 // when the document-viewport keymap split landed.
 func TestRenderHelp_ChildrenSectionMatchesKeymap(t *testing.T) {
-	out := stripANSI(renderHelp(newKeymap(), 80, ListFilter{}))
+	out := stripANSI(renderHelp(newKeymap(), 80, tuiclient.ListFilter{}))
 	if !strings.Contains(out, "j/k") || !strings.Contains(out, "move child cursor") {
 		t.Errorf("help overlay should describe j/k as the child-cursor key; got:\n%s", out)
 	}
@@ -56,7 +58,7 @@ func TestRenderHelp_ChildrenSectionMatchesKeymap(t *testing.T) {
 }
 
 func TestRenderHelp_EmacsNavigationAliases(t *testing.T) {
-	out := stripANSI(renderHelp(newKeymap(), 60, ListFilter{}))
+	out := stripANSI(renderHelp(newKeymap(), 60, tuiclient.ListFilter{}))
 	for _, alias := range []string{
 		"pgup/M-v", "pgdown/C-v", "g/C-M-<", "G/C-M->",
 		"up/C-p", "down/C-n", "tab/C-j", "shift+tab/C-k",
@@ -71,7 +73,7 @@ func TestRenderHelp_EmacsNavigationAliases(t *testing.T) {
 // assert each section title appears on its own line so a future
 // regression that drops Detail (or any other section) is caught.
 func TestRenderHelp_NarrowWidth(t *testing.T) {
-	out := renderHelp(newKeymap(), 40, ListFilter{})
+	out := renderHelp(newKeymap(), 40, tuiclient.ListFilter{})
 	assertContainsAll(t, out, "Global", "Graph", "Detail", "Children", "Forms", "Filters")
 	if helpColumnCount(40) != 1 {
 		t.Fatalf("helpColumnCount(40)=%d, want 1", helpColumnCount(40))
@@ -85,7 +87,7 @@ func TestRenderHelp_WideWidth(t *testing.T) {
 	if helpColumnCount(130) != 3 {
 		t.Fatalf("helpColumnCount(130)=%d, want 3", helpColumnCount(130))
 	}
-	out := renderHelp(newKeymap(), 130, ListFilter{})
+	out := renderHelp(newKeymap(), 130, tuiclient.ListFilter{})
 	assertContainsAll(t, out,
 		"Global", "Graph", "Detail", "Children", "Forms", "Filters", "kata — keybindings",
 	)
@@ -95,7 +97,7 @@ func TestRenderHelp_WideWidth(t *testing.T) {
 // above the bindings so the user can see why their list looks the way
 // it does without leaving the help view.
 func TestRenderHelp_FilterChips(t *testing.T) {
-	out := renderHelp(newKeymap(), 100, ListFilter{Status: "open"})
+	out := renderHelp(newKeymap(), 100, tuiclient.ListFilter{Status: "open"})
 	if !strings.Contains(out, "status:open") {
 		t.Errorf("expected status chip in help output\n%s", out)
 	}
@@ -153,7 +155,7 @@ func TestHelpToggle_QuitFromHelp(t *testing.T) {
 // opening help. canQuit gates the global keys via m.input.kind.
 func TestHelp_GatedByInputting(t *testing.T) {
 	m := initialModel(Options{})
-	m.input = newSearchBar(ListFilter{})
+	m.input = newSearchBar(tuiclient.ListFilter{})
 	nm := sendRune(m, '?')
 	if nm.view == viewHelp {
 		t.Fatal("? opened help while bar was active; should be gated")
@@ -173,12 +175,12 @@ func TestHelp_GatedByInputting(t *testing.T) {
 func TestHelp_RefetchWhileOpen_KeepsListInSync(t *testing.T) {
 	m := initialModel(Options{})
 	m.scope = scope{projectID: 1}
-	m.list.issues = []Issue{{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "old"}}
+	m.list.issues = []tuiclient.Issue{{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "old"}}
 	m.prevView = viewList
 	m.view = viewHelp
 	nm, _ := updateModel(m, refetchedMsg{
 		dispatchKey: cacheKey{projectID: 1, limit: queueFetchLimit},
-		issues:      []Issue{{UID: "01TEST-bbb2", ShortID: "bbb2", Title: "new"}},
+		issues:      []tuiclient.Issue{{UID: "01TEST-bbb2", ShortID: "bbb2", Title: "new"}},
 	})
 	if got := len(nm.list.issues); got != 1 {
 		t.Fatalf("list.issues len = %d, want 1", got)
@@ -205,13 +207,13 @@ func TestHelp_RefetchWhileOpen_KeepsListInSync(t *testing.T) {
 func TestHelp_InitialFetchAfterScopeToggle_KeepsListInSync(t *testing.T) {
 	m := initialModel(Options{})
 	m.scope = scope{projectID: 1, homeProjectID: 1, homeProjectName: "home"}
-	m.list.issues = []Issue{{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "single-project"}}
+	m.list.issues = []tuiclient.Issue{{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "single-project"}}
 	m.prevView = viewList
 	m.view = viewHelp
 	// Simulate an initialFetchMsg from a scope-toggle's fetchInitial.
 	nm, _ := updateModel(m, initialFetchMsg{
 		dispatchKey: cacheKey{projectID: 1, limit: queueFetchLimit},
-		issues:      []Issue{{UID: "01TEST-99zz", ShortID: "99zz", Title: "all-projects row"}},
+		issues:      []tuiclient.Issue{{UID: "01TEST-99zz", ShortID: "99zz", Title: "all-projects row"}},
 	})
 	if got := len(nm.list.issues); got != 1 || nm.list.issues[0].ShortID != "99zz" {
 		t.Fatalf("list.issues = %+v, want [{ShortID:99zz ...}]", nm.list.issues)

@@ -22,6 +22,10 @@ export interface UISnapshotResponseBody {
   /** Present only when include_descendants is true. */
   descendants?: UIDescendants
   graph?: UIGraph
+  /** When true, catalog, collection, and collection_links are empty arrays. Keep those fields from the matching list. */
+  list_reused?: boolean
+  /** Opaque validator for this list across issue selections. */
+  list_version?: string
   origin: string
   origin_stable: boolean
   selected?: UISelectedAuthority

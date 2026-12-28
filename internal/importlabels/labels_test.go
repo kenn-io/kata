@@ -15,6 +15,10 @@ func TestNormalize(t *testing.T) {
 		{"whitespace to dash", " needs\treview \nnow ", "needs-review-now"},
 		{"invalid characters replaced", "Bad Label! @#$ ok", "bad-label-ok"},
 		{"empty fallback", "!!!", "imported"},
+		{"emoji prefix", "🐛 bug", "bug"},
+		{"emoji variation selector", "❤️ bug", "bug"},
+		{"non-Latin", "работа", "imported-4913b122"},
+		{"unicode punctuation", "needs—review", "needs-review"},
 		{"allowed punctuation preserved", "source:beads.release_1", "source:beads.release_1"},
 	}
 
@@ -50,5 +54,39 @@ func TestAppendNormalizedDeduplicates(t *testing.T) {
 	want := []string{"existing", "needs-review", "other"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("AppendNormalized() = %#v, want %#v", got, want)
+	}
+}
+
+func TestAppendNormalizedPreservesDistinctUnicodeLabels(t *testing.T) {
+	got := AppendNormalized(nil, map[string]struct{}{}, "работа", "покупки", "重要", " РАБОТА ", "Büro", "BÜRO", "Bäro", "b-ro", "b２ro", "🐛", "🎉", "два слова", "два  слова")
+	if len(got) != 10 {
+		t.Fatalf("want ten distinct labels, got %v", got)
+	}
+}
+
+func TestNormalizeDecomposedAccents(t *testing.T) {
+	if Normalize("cafe\u0301") == Normalize("cafe") {
+		t.Error("accented and unaccented labels merged")
+	}
+	if Normalize("m\u0300") == Normalize("m") {
+		t.Error("an accent with no single-character form was dropped")
+	}
+	if Normalize("Bu\u0308ro") != Normalize("Büro") {
+		t.Error("equivalent spellings of Büro produced different labels")
+	}
+}
+
+func TestNormalizeIgnoresUnicodeCase(t *testing.T) {
+	for _, pair := range [][2]string{{"ΚΟΣΜΟΣ", "κοσμος"}, {"Straße", "STRASSE"}, {"Büro Straße", "BÜRO STRASSE"}} {
+		if Normalize(pair[0]) != Normalize(pair[1]) {
+			t.Errorf("%q and %q produced different labels", pair[0], pair[1])
+		}
+	}
+}
+
+func TestAppendNormalizedPreservesDottedI(t *testing.T) {
+	got := AppendNormalized(nil, map[string]struct{}{}, "İş", "Iş")
+	if len(got) != 2 {
+		t.Fatalf("want two distinct labels, got %v", got)
 	}
 }

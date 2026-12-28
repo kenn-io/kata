@@ -63,7 +63,7 @@ func TestCronResumeInvalidation(t *testing.T) {
 					m, api := enabledFixture(t, job)
 					withEnabledBacklog(api)
 					if tc.name == "reopened" && !confirming {
-						api.parent.open = false // the closed parent suppressed the old count
+						api.parent.Open = false // the closed parent suppressed the old count
 					}
 					m, lookup := press(m, keyRune('p'))
 					reply := lookup().(cronActionMsg)
@@ -85,7 +85,7 @@ func TestCronResumeInvalidation(t *testing.T) {
 						if tc.relevant {
 							// The loaded data now reflects the change; the latch must not depend on it.
 							fresh.passovers = map[string]*db.CronPassoverState{uid: {Through: cutoff.Through, Scope: "project"}}
-							fresh.parentOpen, fresh.progress = map[string]bool{parent: true}, api.parent.progress
+							fresh.parentOpen, fresh.progress = map[string]bool{parent: true}, api.parent.Progress
 						}
 						m = m.cronLoaded(cronLoadedMsg(fresh))
 					}

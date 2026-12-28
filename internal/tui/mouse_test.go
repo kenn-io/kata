@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/splitlayout"
 )
 
@@ -190,7 +191,7 @@ func TestMouseSearchCancelsPendingPriority(t *testing.T) {
 		http.Error(w, "unexpected request", http.StatusBadRequest)
 	})
 	m.authCapabilitiesRequired, m.authCapabilitiesReady = true, true
-	m.activeAuth = AuthInfo{Kind: "none"}
+	m.activeAuth = tuiclient.AuthInfo{Kind: "none"}
 	m.list.issues = makeTestIssues(2)
 	m.list.issues[1].Title = "second"
 	m.list = m.list.syncSelection(m.list.visibleRows())
@@ -231,6 +232,40 @@ func TestMouseSearchVisibilityGuards(t *testing.T) {
 			if next.input.kind == inputSearchBar {
 				t.Fatal("invisible or blocked search accepted click")
 			}
+		})
+	}
+}
+
+func TestListNavigationCancelsPriority(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		msg    tea.Msg
+		cursor int
+	}{
+		{"j", runeKey('j'), 1},
+		{"down", tea.KeyPressMsg{Code: tea.KeyDown}, 1},
+		{"click", mouseLeftClick(4, 5), 1},
+		{"selected row", mouseLeftClick(4, 4), 0},
+		{"wheel", mouseWheelDown(), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := resizeModel(newTestModel(), 120, 30)
+			m.opts.Mouse = true
+			m.list.issues = makeTestIssues(2)
+			m = sendRune(m, '!')
+			require.True(t, m.list.pendingPriority)
+
+			hint := m.list.status
+			m, _ = updateModel(m, tc.msg)
+			require.Equal(t, tc.cursor, m.list.cursor)
+			if tc.cursor == 0 {
+				require.True(t, m.list.pendingPriority)
+				require.Equal(t, hint, m.list.status)
+				return
+			}
+			require.Empty(t, m.list.status)
+			_, cmd := updateModel(m, runeKey('0'))
+			require.Nil(t, cmd)
 		})
 	}
 }

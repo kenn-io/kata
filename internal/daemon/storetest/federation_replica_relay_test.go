@@ -9,8 +9,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
 )
@@ -38,7 +39,7 @@ func (s *relayReplicaBindingStartedStore) UpsertFederationBinding(ctx context.Co
 func TestEnsureFederationReplicaRelayDrainAllowsOtherProjects(t *testing.T) {
 	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
 		credentials := daemontest.NewReplicaCredentialStore()
-		base, err := daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, daemontest.ReplicaServiceParams())
+		base, err := replica.EnsureFederationReplica(t.Context(), store, credentials, nil, daemontest.ReplicaServiceParams())
 		require.NoError(t, err)
 		finish, err := federationcoord.BeginSync(t.Context(), federationcoord.Key(store.InstanceUID(), base.Project.ID), store, base.Project.ID)
 		require.NoError(t, err)
@@ -49,7 +50,7 @@ func TestEnsureFederationReplicaRelayDrainAllowsOtherProjects(t *testing.T) {
 		params := daemontest.RelayReplicaParams(t, store)
 		draining := make(chan error, 1)
 		go func() {
-			_, err := daemon.EnsureFederationReplica(t.Context(), started, credentials, nil, params)
+			_, err := replica.EnsureFederationReplica(t.Context(), started, credentials, nil, params)
 			draining <- err
 		}()
 		select {
@@ -64,7 +65,7 @@ func TestEnsureFederationReplicaRelayDrainAllowsOtherProjects(t *testing.T) {
 		other.Credential.HubProjectID = 43
 		done := make(chan error, 1)
 		go func() {
-			_, err := daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, other)
+			_, err := replica.EnsureFederationReplica(t.Context(), store, credentials, nil, other)
 			done <- err
 		}()
 		completedBeforeRelease := false
@@ -112,7 +113,7 @@ func (s *relayReplicaStartedStore) AcquireFederationProjectExclusiveLock(ctx con
 func TestEnsureFederationReplicaRelayDrainsExistingSync(t *testing.T) {
 	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
 		credentials := daemontest.NewReplicaCredentialStore()
-		base, err := daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, daemontest.ReplicaServiceParams())
+		base, err := replica.EnsureFederationReplica(t.Context(), store, credentials, nil, daemontest.ReplicaServiceParams())
 		require.NoError(t, err)
 		finish, err := federationcoord.BeginSync(t.Context(), federationcoord.Key(store.InstanceUID(), base.Project.ID), store, base.Project.ID)
 		require.NoError(t, err)
@@ -123,7 +124,7 @@ func TestEnsureFederationReplicaRelayDrainsExistingSync(t *testing.T) {
 		params := daemontest.RelayReplicaParams(t, store)
 		done := make(chan error, 1)
 		go func() {
-			_, err := daemon.EnsureFederationReplica(t.Context(), started, credentials, nil, params)
+			_, err := replica.EnsureFederationReplica(t.Context(), started, credentials, nil, params)
 			done <- err
 		}()
 		select {
@@ -175,8 +176,8 @@ func TestEnsureFederationReplicaNegotiatedRelay(t *testing.T) {
 		params := daemontest.RelayReplicaParams(t, store)
 		credentials := daemontest.NewReplicaCredentialStore()
 		credentials.StoreErr = errors.New("credential storage unavailable")
-		result, err := daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
-		require.ErrorIs(t, err, daemon.ErrFederationReplicaCredentialIO)
+		result, err := replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+		require.ErrorIs(t, err, replica.ErrFederationReplicaCredentialIO)
 		binding, err := store.FederationBindingByProject(t.Context(), result.Project.ID)
 		require.NoError(t, err)
 		require.NotNil(t, binding.RelayConfig, "relay state must precede credential persistence")
@@ -189,7 +190,7 @@ func TestEnsureFederationReplicaNegotiatedRelay(t *testing.T) {
 		require.Equal(t, params.Relay.Root, pin)
 		credentials.StoreErr = nil
 		wakes := 0
-		retry, err := daemon.EnsureFederationReplica(t.Context(), store, credentials, func() { wakes++ }, params)
+		retry, err := replica.EnsureFederationReplica(t.Context(), store, credentials, func() { wakes++ }, params)
 		require.NoError(t, err)
 		require.Equal(t, result.Project.ID, retry.Project.ID)
 		require.NotNil(t, retry.Binding.RelayConfig)
@@ -220,7 +221,7 @@ func TestEnsureFederationReplicaRejectsMalformedRelayBeforeMutation(t *testing.T
 					params.Credential.Capabilities = "push"
 				}
 				credentials := daemontest.NewReplicaCredentialStore()
-				_, err := daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+				_, err := replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
 				require.Error(t, err)
 				_, err = store.ProjectByUID(t.Context(), params.HubProjectUID)
 				require.ErrorIs(t, err, db.ErrNotFound)

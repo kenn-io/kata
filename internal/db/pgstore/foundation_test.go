@@ -22,7 +22,7 @@ import (
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func TestConfigValidatePostgresIdentifiers(t *testing.T) {
@@ -118,7 +118,7 @@ func TestExternalRootMigrationUpgradesVersion25(t *testing.T) {
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 
 	admin, err := sql.Open("pgx", dsn)
@@ -164,7 +164,7 @@ func TestCommentTeammateMigrationUpgradesVersion26(t *testing.T) {
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 
 	admin, err := sql.Open("pgx", dsn)
@@ -224,7 +224,7 @@ func TestIssueScopedTokensMigrationUpgradesVersion27(t *testing.T) {
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 
 	admin, err := sql.Open("pgx", dsn)
@@ -277,7 +277,7 @@ func TestExpiringAssignmentsMigrationUpgradesVersion28(t *testing.T) {
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 
 	admin, err := sql.Open("pgx", dsn)
@@ -344,7 +344,7 @@ func TestExternalRootMigrationRollsBackSchemaAndVersionTogether(t *testing.T) {
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 
 	admin, err := sql.Open("pgx", dsn)
@@ -470,7 +470,7 @@ func TestOpenWithConfigIsolatesAndValidatesSchema(t *testing.T) {
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 
 	admin, err := sql.Open("pgx", dsn)
@@ -579,6 +579,20 @@ func TestOpenWithConfigIsolatesAndValidatesSchema(t *testing.T) {
 	}, db.ReadOnly())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "schema_version 999 does not match")
+
+	// An older schema version that is missing columns added in newer migrations
+	// must report the schema_version mismatch rather than a missing column.
+	_, err = admin.ExecContext(ctx, `ALTER TABLE stale_store.comments DROP COLUMN tsv`)
+	require.NoError(t, err)
+	stampSchemaVersion(ctx, t, admin, "stale_store", "39")
+	_, err = pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{
+		Schema:      "stale_store",
+		SchemaMode:  pgstore.SchemaModeValidate,
+		SchemaOwner: schemaOwner,
+	}, db.ReadOnly())
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "schema_version 39 does not match")
+	assert.NotContains(t, err.Error(), "missing canonical column")
 }
 
 func TestValidationRejectsUnexpectedSchemaAndObjectOwnership(t *testing.T) {
@@ -587,7 +601,7 @@ func TestValidationRejectsUnexpectedSchemaAndObjectOwnership(t *testing.T) {
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
@@ -688,7 +702,7 @@ func TestRestrictedRuntimeRoleCanAdoptExistingProject(t *testing.T) {
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
@@ -808,7 +822,7 @@ func TestBootstrapMultipleSchemasSharesUnaccent(t *testing.T) {
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 
 	for _, schema := range []string{"first_store", "second_store"} {
@@ -832,7 +846,7 @@ func TestBootstrapRejectsPreexistingSchemaObjectsBeforeExecutingThem(t *testing.
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
@@ -874,7 +888,7 @@ func TestBootstrapRejectsUnshippedOlderPostgresVersion(t *testing.T) {
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
@@ -899,7 +913,7 @@ func TestReadOnlyOpenRequiresSystemProject(t *testing.T) {
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	store, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{
 		Schema: "missing_system_store", SchemaMode: pgstore.SchemaModeBootstrap,
@@ -956,7 +970,7 @@ func TestConcurrentBootstrapSerializesOneSchemaInstallation(t *testing.T) {
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 
 	const workers = 6
@@ -1007,7 +1021,7 @@ func TestValidatePreparedCanonicalSchema(t *testing.T) {
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 
 	for _, schema := range []string{"external_store", "a"} {
@@ -1040,7 +1054,7 @@ func TestValidationRejectsIncompleteCanonicalSchema(t *testing.T) {
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
@@ -1095,7 +1109,7 @@ func TestBootstrapRejectsIncompleteCurrentSchema(t *testing.T) {
 	}
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	store, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{
 		Schema: "bootstrap_manifest", SchemaMode: pgstore.SchemaModeBootstrap,

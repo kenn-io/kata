@@ -510,7 +510,7 @@ func TestWatchThrottleDelaysIntervalAndWatchRetries(t *testing.T) {
 	// Add a brand-new binding on the SAME hub after the 429; it was never in
 	// the throttled watch and has no per-project retry schedule.
 	freshSpoke, _ := h.addBinding(t, "throttle-fresh-project", frontURL)
-	require.Empty(t, retries.waiting(freshSpoke.ID), "fresh binding must have no per-project retry schedule")
+	require.Empty(t, retries.waiting(freshSpoke.ID, false), "fresh binding must have no per-project retry schedule")
 
 	watchesAfter := watches.Load()
 	pollsAfter := intervalPolls.Load()

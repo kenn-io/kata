@@ -14,10 +14,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
@@ -351,8 +353,8 @@ func TestDirectSpokePushPendingPublishesAdoptionResetPostgres(t *testing.T) {
 	require.NoError(t, err)
 	hubBinding, err := hub.DB.FederationBindingByProject(ctx, hubProject.ID)
 	require.NoError(t, err)
-	broadcaster := daemon.NewEventBroadcaster()
-	cfg := daemon.ServerConfig{DB: store, Broadcaster: broadcaster}
+	broadcaster := httpd.NewEventBroadcaster()
+	cfg := httpd.Config{DB: store, Broadcaster: broadcaster}
 	cfg.FederationPushPending = DirectSpokePushPending(store, cfg.Publish().Events)
 	home := httptest.NewServer(daemon.NewServer(cfg).Handler())
 	t.Cleanup(home.Close)
@@ -365,7 +367,7 @@ func TestDirectSpokePushPendingPublishesAdoptionResetPostgres(t *testing.T) {
 	require.NoError(t, SyncFederationPullOnlyOnce(ctx, store, binding, cred))
 	fresh, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: replica.Project.ID, Title: "new target", Author: "worker"})
 	require.NoError(t, err)
-	sub := broadcaster.Subscribe(daemon.SubFilter{ProjectID: replica.Project.ID})
+	sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: replica.Project.ID})
 	defer sub.Unsub()
 	path := fmt.Sprintf("%s/api/v1/projects/%d/issues/%s/actions/claim", home.URL, replica.Project.ID, fresh.ShortID)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, path, bytes.NewBufferString(`{"actor":"worker","ttl_seconds":120}`))
@@ -377,7 +379,7 @@ func TestDirectSpokePushPendingPublishesAdoptionResetPostgres(t *testing.T) {
 	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
 	select {
 	case msg := <-sub.Ch:
-		require.Equal(t, daemon.StreamKindReset, msg.Kind)
+		require.Equal(t, httpd.StreamKindReset, msg.Kind)
 		require.Positive(t, msg.ResetID)
 	case <-time.After(3 * time.Second):
 		t.Fatal("committed reset was not published")

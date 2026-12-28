@@ -11,7 +11,7 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// readStorageConfig returns the [storage] block from <KATA_HOME>/config.toml
+// readStorageConfig returns the [storage] block and its source path
 // using a narrow pre-pass that extracts only [storage] (and [storage.*])
 // section lines before decoding. The narrowing is deliberate: KataDSN runs
 // on every legacy KATA_DB call site, and routing those through the full
@@ -26,17 +26,17 @@ import (
 // string containing a leading "[" on its own line could confuse the
 // extractor. Operators carrying multi-line DSNs are not a real population;
 // the env path remains authoritative in that case.
-func readStorageConfig() (StorageConfig, error) {
+func readStorageConfig() (StorageConfig, string, error) {
 	path, err := DaemonConfigPath()
 	if err != nil {
-		return StorageConfig{}, err
+		return StorageConfig{}, "", err
 	}
 	data, err := os.ReadFile(path) //nolint:gosec // path derived from KATA_HOME
 	switch {
 	case errors.Is(err, os.ErrNotExist):
-		return StorageConfig{}, nil
+		return StorageConfig{}, path, nil
 	case err != nil:
-		return StorageConfig{}, fmt.Errorf("read %s: %w", path, err)
+		return StorageConfig{}, path, fmt.Errorf("read %s: %w", path, err)
 	}
 	if parsed := parseDaemonConfigCached(data); parsed.err == nil {
 		var unknown []string
@@ -46,17 +46,17 @@ func readStorageConfig() (StorageConfig, error) {
 			}
 		}
 		if len(unknown) > 0 {
-			return StorageConfig{}, fmt.Errorf("parse %s [storage]: unknown key(s): %s", path, strings.Join(unknown, ", "))
+			return StorageConfig{}, path, fmt.Errorf("parse %s [storage]: unknown key(s): %s", path, strings.Join(unknown, ", "))
 		}
 		storage := parsed.cfg.Storage
 		storage.DSN = strings.TrimSpace(storage.DSN)
 		storage.Postgres.Schema = strings.TrimSpace(storage.Postgres.Schema)
 		storage.Postgres.Mode = strings.TrimSpace(storage.Postgres.Mode)
-		return storage, nil
+		return storage, path, nil
 	}
 	subset := extractStorageSection(data)
 	if len(bytes.TrimSpace(subset)) == 0 {
-		return StorageConfig{}, nil
+		return StorageConfig{}, path, nil
 	}
 	// Decode against a single-field shadow struct. Since the pre-pass removed
 	// unrelated sections, every undecoded key here is an unsafe storage typo.
@@ -65,19 +65,19 @@ func readStorageConfig() (StorageConfig, error) {
 	}
 	metadata, err := toml.Decode(string(subset), &shadow)
 	if err != nil {
-		return StorageConfig{}, fmt.Errorf("parse %s [storage]: %w", path, err)
+		return StorageConfig{}, path, fmt.Errorf("parse %s [storage]: %w", path, err)
 	}
 	if undecoded := metadata.Undecoded(); len(undecoded) > 0 {
 		keys := make([]string, 0, len(undecoded))
 		for _, key := range undecoded {
 			keys = append(keys, key.String())
 		}
-		return StorageConfig{}, fmt.Errorf("parse %s [storage]: unknown key(s): %s", path, strings.Join(keys, ", "))
+		return StorageConfig{}, path, fmt.Errorf("parse %s [storage]: unknown key(s): %s", path, strings.Join(keys, ", "))
 	}
 	shadow.Storage.DSN = strings.TrimSpace(shadow.Storage.DSN)
 	shadow.Storage.Postgres.Schema = strings.TrimSpace(shadow.Storage.Postgres.Schema)
 	shadow.Storage.Postgres.Mode = strings.TrimSpace(shadow.Storage.Postgres.Mode)
-	return shadow.Storage, nil
+	return shadow.Storage, path, nil
 }
 
 // extractStorageSection returns the lines of data that belong to the

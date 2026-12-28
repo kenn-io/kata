@@ -7,8 +7,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -43,7 +44,7 @@ func TestCronAccessAdministrationAndEnforcement(t *testing.T) {
 			require.Zero(t, policy.Revision)
 		})
 		body := map[string]any{"define": grants["define"], "observe": grants["observe"], "revision": 0}
-		sub := f.Broadcaster.Subscribe(daemon.SubFilter{})
+		sub := f.Broadcaster.Subscribe(httpd.SubFilter{})
 		defer sub.Unsub()
 		code, _, raw = f.Request(t, http.MethodPut, base+"/access", "admin", body, nil)
 		require.Equal(t, 200, code, string(raw))

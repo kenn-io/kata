@@ -11,9 +11,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -76,12 +78,12 @@ func TestLinkMutationsPublishCommittedEventsBeforeResponseIssueLookup(t *testing
 				before, err := store.MaxEventID(ctx)
 				require.NoError(t, err)
 
-				broadcaster := daemon.NewEventBroadcaster()
-				sub := broadcaster.Subscribe(daemon.SubFilter{ProjectID: f.Public.ID})
+				broadcaster := httpd.NewEventBroadcaster()
+				sub := broadcaster.Subscribe(httpd.SubFilter{ProjectID: f.Public.ID})
 				defer sub.Unsub()
 				hooks := &daemontest.PublisherSink{}
 				wrapped := &postCommitIssueLookupFailureStore{Storage: store}
-				server := daemon.NewServer(daemon.ServerConfig{
+				server := daemon.NewServer(httpd.Config{
 					DB: wrapped, Broadcaster: broadcaster, Hooks: hooks,
 					Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true},
 				})
@@ -123,7 +125,7 @@ func TestLinkMutationsPublishCommittedEventsBeforeResponseIssueLookup(t *testing
 				assert.Contains(t, hooks.IDs(), committed.ID,
 					"the committed event must reach the mutation hook before response hydration")
 				msg := daemontest.ReceiveMsg(t, sub.Ch, time.Second, "committed link mutation event")
-				require.Equal(t, daemon.StreamKindEvent, msg.Kind)
+				require.Equal(t, httpd.StreamKindEvent, msg.Kind)
 				require.NotNil(t, msg.Event)
 				assert.Equal(t, committed.ID, msg.Event.ID)
 			})

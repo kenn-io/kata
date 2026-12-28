@@ -34,3 +34,25 @@ func TestPublishValidationServiceError(t *testing.T) {
 		})
 	}
 }
+
+// Only a status that proves nothing was created may release an attempt: a
+// wrong entry here lets the next publish create a duplicate.
+func TestRejectedCreateAcceptsOnlyProof(t *testing.T) {
+	reasons := map[int]PublicationValidation{
+		400: PublicationRejected, 413: PublicationRejected, 422: PublicationRejected,
+		401: PublicationWritePermissionRequired, 403: PublicationWritePermissionRequired,
+		404: PublicationDestinationUnavailable, 410: PublicationDestinationUnavailable,
+	}
+	for status := range 600 {
+		err := RejectedCreate(&StatusError{Message: "failed", HTTPStatus: status})
+		rejected, ok := errors.AsType[*DefinitiveCreateError](err)
+		reason, proven := reasons[status]
+		require.Equal(t, proven, ok, "HTTP %d", status)
+		if proven {
+			require.Equal(t, NewPublicationValidationError(reason), rejected.Cause, "HTTP %d", status)
+		}
+	}
+	for _, err := range []error{&StatusError{Message: "unreadable", HTTPStatus: 400, Ambiguous: true}, errors.New("connection lost")} {
+		require.Equal(t, err, RejectedCreate(err))
+	}
+}

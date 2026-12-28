@@ -138,6 +138,10 @@ Stopping only the service leaves its socket active; the next connection may
 start the service again. Stop both units when the daemon must remain unavailable.
 Kata never calls socket-level `shutdown` on the manager's shared listener.
 
+Turn on search by meaning in **Settings** or run `kata daemon local-embeddings`.
+A running service starts indexing without a restart. If an older daemon saves
+the setting but can't apply it, it takes effect on the next service restart.
+
 A binary update can install the new executable but requires a manager restart
 to apply it. `kata update` reports an error when the managed daemon is running,
 and leaves a stopped one stopped. Commands that promise to save configuration and restart refuse

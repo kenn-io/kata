@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func (d *Store) activateRelayCheckpointTx(ctx context.Context, tx *sql.Tx, grant db.FederationEnrollment) (db.FederationEnrollment, error) {
@@ -63,6 +64,6 @@ func (b relayResetBackend) SetRelayGrantEpoch(ctx context.Context, grantID, epoc
 	return err
 }
 
-func (b relayResetBackend) QueueRelayBody(ctx context.Context, body db.RelayQueuedBody) error {
+func (b relayResetBackend) QueueRelayBody(ctx context.Context, body feddb.RelayQueuedBody) error {
 	return queueRelayBodyTx(ctx, b.tx, body.ProjectID, body.ProjectUID, body.Stream, body.SourceUID, body.SourceHash, body.Body, b.d.instanceUID, body.Grant)
 }

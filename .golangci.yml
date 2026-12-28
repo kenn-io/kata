@@ -17,6 +17,7 @@ linters:
     - kennlint
     - kennnolint
     - nolintlint
+    - depguard
     - forbidigo
     - noctx
     - usetesting
@@ -32,6 +33,27 @@ linters:
     nolintlint:
       require-specific: true
       allow-unused: true
+    depguard:
+      rules:
+        issue-command-tests:
+          list-mode: lax
+          files:
+            - "**/internal/cli/issuecmd/*_test.go"
+          deny:
+            - pkg: go.kenn.io/kata/internal/cli/realdaemon
+              desc: Test flags, requests and output with clitest.FakeDaemon. A test that needs the real daemon belongs in internal/cli/endtoend.
+            - pkg: go.kenn.io/kata/internal/testenv
+              desc: Test flags, requests and output with clitest.FakeDaemon. A test that needs the real daemon belongs in internal/cli/endtoend.
+            - pkg: go.kenn.io/kata/internal/daemon$
+              desc: Test a rule that the daemon decides in the package of its route.
+            - pkg: go.kenn.io/kata/internal/daemon/
+              desc: Test a rule that the daemon decides in the package of its route.
+            - pkg: go.kenn.io/kata/internal/db/
+              desc: Test a rule that the database decides in internal/db/dbtest.
+            - pkg: os/exec
+              desc: Command tests start no process. Replace the function that starts it.
+            - pkg: net/http/httptest
+              desc: Command tests open no port. Use clitest.NewFakeDaemon or clitest.NewMemoryServer.
     forbidigo:
       analyze-types: true
       forbid:

@@ -19,9 +19,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
@@ -93,7 +95,7 @@ func newHubSpokeHarness(tb testing.TB, oldHub bool) *hubSpokeHarness {
 	h.spokeDB, err = sqlitestore.Open(ctx, filepath.Join(home, "spoke.db"))
 	require.NoError(tb, err)
 	tb.Cleanup(func() { _ = h.spokeDB.Close() })
-	hub := daemon.NewServer(daemon.ServerConfig{DB: h.hubDB, StartedAt: time.Now().UTC()})
+	hub := daemon.NewServer(httpd.Config{DB: h.hubDB, StartedAt: time.Now().UTC()})
 	tb.Cleanup(func() { _ = hub.Close() })
 	hubServer := httptest.NewServer(hub.Handler())
 	tb.Cleanup(hubServer.Close)

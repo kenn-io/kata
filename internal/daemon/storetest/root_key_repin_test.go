@@ -13,10 +13,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/federationcoord"
@@ -57,9 +59,9 @@ func newRootRepinFixture(t *testing.T, store db.Storage, keyFile ed25519.Private
 	if keyFile != nil {
 		require.NoError(t, os.WriteFile(f.keyFile, []byte(encodeRootKeySeed(keyFile)), 0o600))
 	}
-	signing, err := daemon.LoadRootSigning(ctx, store, f.keyFile)
+	signing, err := httpd.LoadRootSigning(ctx, store, f.keyFile)
 	require.NoError(t, err)
-	server := daemon.NewServer(daemon.ServerConfig{DB: store, RootSigning: signing})
+	server := daemon.NewServer(httpd.Config{DB: store, RootSigning: signing})
 	t.Cleanup(func() { require.NoError(t, server.Close()) })
 	f.server = httptest.NewServer(server.Handler())
 	t.Cleanup(f.server.Close)
@@ -129,7 +131,7 @@ func TestRootKeyRepinAfterKeyLoss(t *testing.T) {
 		require.Equal(t, http.StatusConflict, status, body)
 		require.Equal(t, "root_signing_key_unavailable", body["error"].(map[string]any)["code"])
 		require.Contains(t, body["error"].(map[string]any)["message"], "project hub-project")
-		require.Contains(t, body["error"].(map[string]any)["message"], "kata federation root-key repin --project hub-project")
+		require.Contains(t, body["error"].(map[string]any)["message"], fmt.Sprintf("kata federation root-key repin --project id:%d", f.hub.ID))
 		status, body = f.createIssue(t, f.standalone)
 		require.Equal(t, http.StatusOK, status, body)
 		require.Equal(t, &api.RootSigningHealth{KeyFile: f.keyFile, KeyLoaded: false, KeyProblem: "key file is missing", Projects: []string{"hub-project"}}, f.health(t))
@@ -294,7 +296,7 @@ func TestRelayEnrollmentAfterUnsignedRepin(t *testing.T) {
 
 		enroll := func(key ed25519.PrivateKey, spoke, token string) api.RelayHandshake {
 			t.Helper()
-			server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}, RootSigning: daemon.NewRootSigning(db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: key})})
+			server := daemon.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}, RootSigning: httpd.NewRootSigning(db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: key})})
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			endpoint := httptest.NewServer(server.Handler())
 			t.Cleanup(endpoint.Close)
@@ -344,7 +346,7 @@ func TestRelayResetReportsUnavailableRootKey(t *testing.T) {
 		_, private, err := ed25519.GenerateKey(rand.Reader)
 		require.NoError(t, err)
 		start := func(signer db.RootAttributionSigner) daemontest.ProjectAccessFixture {
-			server := daemon.NewServer(daemon.ServerConfig{DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}, RootSigning: daemon.NewRootSigning(signer)})
+			server := daemon.NewServer(httpd.Config{DB: store, Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}, RootSigning: httpd.NewRootSigning(signer)})
 			t.Cleanup(func() { require.NoError(t, server.Close()) })
 			endpoint := httptest.NewServer(server.Handler())
 			t.Cleanup(endpoint.Close)
@@ -359,7 +361,7 @@ func TestRelayResetReportsUnavailableRootKey(t *testing.T) {
 		code, _, raw = withoutKey.Request(t, http.MethodGet, fmt.Sprintf("/api/v1/projects/%d/federation/relay/reset", fixture.Private.ID), "", nil, map[string]string{"Authorization": "Bearer narrow-enrollment-test-token"})
 		require.Equal(t, http.StatusConflict, code, string(raw))
 		require.Contains(t, string(raw), "root_signing_key_unavailable")
-		require.Contains(t, string(raw), "kata federation root-key repin --project restricted-project")
+		require.Contains(t, string(raw), fmt.Sprintf("kata federation root-key repin --project id:%d", fixture.Private.ID))
 	})
 }
 

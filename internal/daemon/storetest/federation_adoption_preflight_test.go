@@ -10,9 +10,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/uid"
@@ -75,12 +76,12 @@ func TestAdoptionPreflightEmptyTokenUsesSavedCredential(t *testing.T) {
 					require.Equal(t, saved, c)
 					return server.Client(), nil
 				}
-				_, err = daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+				_, err = replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
 				success := name == "supporting hub" || name == "explicit signing" || name == "session-free"
 				if success {
 					require.NoError(t, err)
 				} else {
-					require.ErrorIs(t, err, daemon.ErrFederationReplicaCredentialConflict)
+					require.ErrorIs(t, err, replica.ErrFederationReplicaCredentialConflict)
 					if name == "replaced during probe" || name == "removed during probe" {
 						require.Contains(t, err.Error(), "federation credential changed while contacting the hub")
 					}

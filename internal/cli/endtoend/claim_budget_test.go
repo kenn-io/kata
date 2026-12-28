@@ -1,0 +1,121 @@
+package endtoend
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/api"
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/realdaemon"
+	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/federation"
+	"go.kenn.io/kata/internal/testenv"
+)
+
+func TestClaim_StalledHubClaimReturnsPendingAndRetryRecovers(t *testing.T) {
+	t.Setenv("KATA_HTTP_TIMEOUT", "1s")
+	hub := testenv.New(t)
+	hubProject, err := hub.DB.CreateProject(t.Context(), "hub-project")
+	require.NoError(t, err)
+	_, err = hub.DB.EnableProjectFederation(t.Context(), hubProject.ID, "tester")
+	require.NoError(t, err)
+
+	target, err := url.Parse(hub.URL)
+	require.NoError(t, err)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	var claimCalls atomic.Int32
+	firstEntered := make(chan struct{})
+	firstProceed := make(chan struct{})
+	firstDone := make(chan error, 1)
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/actions/claim") && claimCalls.Add(1) == 1 {
+			bodyBytes, readErr := io.ReadAll(r.Body)
+			close(firstEntered)
+			<-firstProceed
+			if readErr != nil {
+				firstDone <- readErr
+				return
+			}
+			fwd := r.Clone(context.WithoutCancel(r.Context()))
+			fwd.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+			fwd.ContentLength = int64(len(bodyBytes))
+			fwd.Host = target.Host
+			proxy.ServeHTTP(httptest.NewRecorder(), fwd)
+			firstDone <- nil
+			return
+		}
+		r.Host = target.Host
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(front.Close)
+
+	spoke := testenv.New(t, func(cfg *httpd.Config) {
+		cfg.FederationPushPending = federation.DirectSpokePushPending(cfg.DB, cfg.Publish().Events)
+	})
+	project, err := spoke.DB.CreateProjectWithUID(t.Context(), "spoke-project", hubProject.UID)
+	require.NoError(t, err)
+	dir := t.TempDir()
+	require.NoError(t, config.WriteProjectConfig(dir, project.Name))
+	_, err = spoke.DB.AttachAlias(t.Context(), project.ID, "local://"+dir, "local")
+	require.NoError(t, err)
+	binding, err := spoke.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
+		ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: front.URL,
+		HubProjectID: hubProject.ID, HubProjectUID: hubProject.UID,
+		ReplayHorizonEventID: 1, Actor: "tester", Enabled: true, PushEnabled: true,
+	})
+	require.NoError(t, err)
+	enrollment, err := hub.DB.CreateFederationEnrollment(t.Context(), db.CreateFederationEnrollmentParams{
+		SpokeInstanceUID: spoke.DB.InstanceUID(), ProjectID: &hubProject.ID, Capabilities: "claim,push", Actor: "tester",
+	})
+	require.NoError(t, err)
+	cred := config.FederationCredential{
+		HubURL: front.URL, HubProjectID: hubProject.ID, Token: enrollment.Token, Capabilities: "claim,push",
+	}
+	require.NoError(t, config.WriteFederationCredential(project.UID, cred))
+
+	issue, _, err := spoke.DB.CreateIssue(t.Context(), db.CreateIssueParams{
+		ProjectID: project.ID, Title: "Pending claim CLI issue", Author: "tester",
+	})
+	require.NoError(t, err)
+	require.NoError(t, federation.DirectSpokePushPending(spoke.DB, nil)(t.Context(), binding, cred))
+
+	_, err = realdaemon.RunCLICapture(t, spoke, dir, "--as", "tester", "claim", issue.ShortID, "--if-unowned", "--ttl", "2h")
+	<-firstEntered
+	require.Error(t, err)
+	cliErr := cli.ErrorFor(err, true)
+	assert.Equal(t, api.CodeClaimPending, cliErr.Code, "expected claim_pending, got %+v", cliErr)
+	assert.Equal(t, cli.KindClaimPending, cliErr.Kind)
+	assert.Equal(t, cli.ExitDaemonUnavail, cliErr.ExitCode)
+	assert.Contains(t, cliErr.Message, "spoke-project")
+
+	// Let Attempt 1 finish committing on the hub, then retry with the same command.
+	close(firstProceed)
+	require.NoError(t, <-firstDone)
+	t.Setenv("KATA_HTTP_TIMEOUT", "")
+	out, err := realdaemon.RunCLICapture(t, spoke, dir, "--as", "tester", "claim", issue.ShortID, "--if-unowned", "--ttl", "2h", "--json")
+	require.NoError(t, err, out)
+	var decoded struct {
+		Issue struct {
+			Owner               *string `json:"owner"`
+			AssignmentExpiresOn *string `json:"assignment_expires_on"`
+		} `json:"issue"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &decoded))
+	require.NotNil(t, decoded.Issue.Owner)
+	assert.Equal(t, "tester", *decoded.Issue.Owner)
+	require.NotNil(t, decoded.Issue.AssignmentExpiresOn)
+}
