@@ -1,10 +1,19 @@
-import type { KataRecurrence, KataRecurrenceTemplateInput } from '../lib/kata/types'
+import type {
+  KataRecurrence,
+  KataRecurrenceTemplateInput,
+  KataTaskChecklistItem,
+} from '../lib/kata/types'
 
 export type RecurrenceEditorMode =
   | {
       kind: 'create'
       projectID: number
       initialIssueRef: string
-      prefill?: Omit<KataRecurrenceTemplateInput, 'metadata'> | undefined
+      initialStartDate?: string | undefined
+      prefill?:
+        | (Omit<KataRecurrenceTemplateInput, 'metadata'> & {
+            checklist?: KataTaskChecklistItem[] | undefined
+          })
+        | undefined
     }
   | { kind: 'edit'; recurrence: KataRecurrence; etag: string }

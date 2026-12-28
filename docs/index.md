@@ -71,7 +71,7 @@ federation upgrade guidance.
 ```sh
 cd your-repo
 kata init                              # bind this workspace to a kata project
-kata create "fix login race"           # prints a short id, e.g. abc4
+kata create "fix login race"           # prints its ref, e.g. your-repo#abc4
 kata list                              # see open work
 
 # close only when the work is verified
@@ -82,7 +82,7 @@ kata tui                               # browse and triage interactively
 kata ui                                # open the browser application
 ```
 
-`kata create` prints each issue's short ID, which you use in later commands. If
+`kata create` prints each issue's ref. Use it, or just its short ID, in later commands. If
 you work with coding agents, run `kata init --with-agents` to write kata's
 operating contract into `AGENTS.md`/`CLAUDE.md`, and run `kata quickstart` to
 print the full agent contract. Follow the

@@ -4,34 +4,39 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"go.kenn.io/kata/internal/metadata"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // attachmentRows lists the issue's valid attachment references for the
 // Attachments section. It is empty while the daemon does not offer
 // attachments, so every consumer treats the section as absent.
-func (dm detailModel) attachmentRows() []closeAttachment {
+func (dm detailModel) attachmentRows() []tuiclient.CloseAttachment {
 	if !dm.attachmentsEnabled || dm.issue == nil {
 		return nil
 	}
-	return dm.issue.attachments()
+	return dm.issue.Attachments()
 }
 
-// hasAttachments reports whether the section has a row, stopping at the first
+// HasAttachments reports whether the section has a row, stopping at the first
 // valid reference instead of building and sorting the whole list.
-func (dm detailModel) hasAttachments() bool {
+func (dm detailModel) HasAttachments() bool {
 	if !dm.attachmentsEnabled || dm.issue == nil {
 		return false
 	}
-	return dm.issue.hasAttachments()
+	return dm.issue.HasAttachments()
 }
 
 // selectedAttachmentID is the ID of the row under the cursor, "" when the
@@ -41,7 +46,7 @@ func (dm detailModel) selectedAttachmentID() string {
 	if len(rows) == 0 {
 		return ""
 	}
-	return rows[clampInt(dm.attachmentCursor, 0, len(rows)-1)].id
+	return rows[clampInt(dm.attachmentCursor, 0, len(rows)-1)].ID
 }
 
 // keepAttachmentCursor moves the cursor to the row with the given ID, as the
@@ -49,7 +54,7 @@ func (dm detailModel) selectedAttachmentID() string {
 // gone the cursor keeps its index, clamped to the remaining rows.
 func (dm detailModel) keepAttachmentCursor(id string) detailModel {
 	if id != "" {
-		if i := slices.IndexFunc(dm.attachmentRows(), func(r closeAttachment) bool { return r.id == id }); i >= 0 {
+		if i := slices.IndexFunc(dm.attachmentRows(), func(r tuiclient.CloseAttachment) bool { return r.ID == id }); i >= 0 {
 			dm.attachmentCursor = i
 		}
 	}
@@ -79,19 +84,19 @@ func (dm detailModel) clampAttachmentFocus() detailModel {
 }
 
 // focusedAttachment is the row under the cursor while the section has focus.
-func (dm detailModel) focusedAttachment() (closeAttachment, bool) {
+func (dm detailModel) focusedAttachment() (tuiclient.CloseAttachment, bool) {
 	if dm.detailFocus != focusAttachments {
-		return closeAttachment{}, false
+		return tuiclient.CloseAttachment{}, false
 	}
 	rows := dm.attachmentRows()
 	if len(rows) == 0 {
-		return closeAttachment{}, false
+		return tuiclient.CloseAttachment{}, false
 	}
 	return rows[clampInt(dm.attachmentCursor, 0, len(rows)-1)], true
 }
 
 // renderAttachmentsFull draws one row per attachment: name, media type, size.
-func (dm detailModel) renderAttachmentsFull(rows []closeAttachment, width int) string {
+func (dm detailModel) renderAttachmentsFull(rows []tuiclient.CloseAttachment, width int) string {
 	const (
 		markerW = 2
 		typeW   = 28
@@ -108,9 +113,9 @@ func (dm detailModel) renderAttachmentsFull(rows []closeAttachment, width int) s
 		}
 		line := strings.Join([]string{
 			padToWidth(marker, markerW),
-			padToWidth(truncate(sanitizeForLine(row.ref.Name), nameW-1), nameW),
-			padToWidth(truncate(sanitizeForLine(row.ref.MediaType), typeW-1), typeW),
-			padToWidth(formatAttachmentSize(row.ref.Size), sizeW),
+			padToWidth(truncate(sanitizeForLine(row.Ref.Name), nameW-1), nameW),
+			padToWidth(truncate(sanitizeForLine(row.Ref.MediaType), typeW-1), typeW),
+			padToWidth(formatAttachmentSize(row.Ref.Size), sizeW),
 		}, "")
 		switch {
 		case selected:
@@ -143,10 +148,55 @@ func formatAttachmentSize(n int64) string {
 	return fmt.Sprintf("%.1f %s", value, suffix)
 }
 
-// expandPromptPath turns the text typed into a path prompt into a filesystem
-// path: a leading ~/ (or ~\ on Windows) is the home directory, and a relative
-// path stays relative to the TUI's working directory.
+// Windows can report an invalid name for a quoted path instead of a missing file.
+func keepLiteralUploadPath(path string) bool {
+	_, err := os.Lstat(path)
+	return err == nil || errors.Is(err, fs.ErrPermission) || (filepath.Separator != '\\' && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENAMETOOLONG))
+}
+
+// On Unix, an odd run of backslashes protects the first trailing space.
+func trimUploadPath(raw string) string {
+	raw = strings.TrimLeftFunc(raw, unicode.IsSpace)
+	path := strings.TrimRightFunc(raw, unicode.IsSpace)
+	if filepath.Separator != '\\' && len(path) < len(raw) && (len(path)-len(strings.TrimRight(path, `\`)))%2 != 0 {
+		_, size := utf8.DecodeRuneInString(raw[len(path):])
+		return raw[:len(path)+size]
+	}
+	return path
+}
+
+// An existing file wins over terminal quoting and escaping.
 func expandPromptPath(raw string) (string, error) {
+	trimmed := trimUploadPath(raw)
+	switch path, err := expandHome(trimmed); {
+	case err != nil || keepLiteralUploadPath(path):
+		return path, err
+	case path != trimmed:
+		return expandHome(decodeUploadPath(trimmed))
+	}
+	return decodeUploadPath(trimmed), nil
+}
+
+func decodeUploadPath(path string) string {
+	switch quoted := len(path) >= 2 && path[0] == path[len(path)-1] && strings.IndexByte(`'"`, path[0]) >= 0; {
+	case quoted && path[0] == '\'' && !strings.Contains(strings.ReplaceAll(path[1:len(path)-1], `'\''`, ""), "'"):
+		return strings.ReplaceAll(path[1:len(path)-1], `'\''`, "'")
+	case quoted && path[0] == '"' && !strings.Contains(path[1:len(path)-1], `"`):
+		return path[1 : len(path)-1]
+	case filepath.Separator != '\\' && !quoted:
+		var b strings.Builder
+		for i := 0; i < len(path); i++ {
+			if path[i] == '\\' && i+1 < len(path) {
+				i++
+			}
+			b.WriteByte(path[i])
+		}
+		path = b.String()
+	}
+	return path
+}
+
+func expandHome(raw string) (string, error) {
 	if raw != "~" && !strings.HasPrefix(raw, "~/") && !strings.HasPrefix(raw, "~"+string(filepath.Separator)) {
 		return raw, nil
 	}
@@ -167,20 +217,20 @@ func (dm detailModel) dispatchAttachmentPrompt(
 		return nil
 	}
 	pid, ref, actor, gen := dm.scopePID, dm.issue.ShortID, dm.actor, dm.gen
-	done := func(kind string, resp *MutationResp, err error) tea.Msg {
+	done := func(kind string, resp *tuiclient.MutationResp, err error) tea.Msg {
 		if err != nil && errors.Is(ctx.Err(), context.Canceled) {
 			err = context.Canceled
 		}
 		return mutationDoneMsg{origin: "detail", gen: gen, kind: kind, resp: resp, err: err}
 	}
 	transfer, ok := api.(attachmentAPI)
-	path, pathErr := expandPromptPath(buf)
 	switch kind {
 	case inputAttachmentUploadPrompt:
 		return func() tea.Msg {
 			if !ok {
 				return done("attachment.add", nil, errors.New("connected client cannot upload attachments"))
 			}
+			path, pathErr := expandPromptPath(buf)
 			if pathErr != nil {
 				return done("attachment.add", nil, pathErr)
 			}
@@ -188,10 +238,11 @@ func (dm detailModel) dispatchAttachmentPrompt(
 			return done("attachment.add", resp, err)
 		}
 	case inputAttachmentSavePrompt:
+		path, pathErr := expandHome(buf)
 		var entry metadata.Attachment
 		var found bool
 		if dm.issue != nil {
-			entry, found = dm.issue.attachmentRefs()[target.attachmentID]
+			entry, found = dm.issue.AttachmentRefs()[target.attachmentID]
 		}
 		return func() tea.Msg {
 			switch {
@@ -232,7 +283,7 @@ func (m Model) routeAttachmentKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 			return m, nil, false
 		}
 		m.detail.status = ""
-		return m.openAttachmentPrompt(inputAttachmentSavePrompt, entry.id, entry.ref.Name), nil, true
+		return m.openAttachmentPrompt(inputAttachmentSavePrompt, entry.ID, entry.Ref.Name), nil, true
 	case m.keymap.UnlinkAttachment.matches(msg):
 		entry, ok := m.detail.focusedAttachment()
 		if !ok {
@@ -240,7 +291,7 @@ func (m Model) routeAttachmentKey(msg tea.KeyPressMsg) (Model, tea.Cmd, bool) {
 		}
 		m.detail.status = ""
 		target, _, _ := m.activeIssueTarget()
-		m.unlinkPrompt = &unlinkPrompt{target: target, id: entry.id, name: entry.ref.Name, revision: m.detail.issue.Revision}
+		m.unlinkPrompt = &unlinkPrompt{target: target, id: entry.ID, name: entry.Ref.Name, revision: m.detail.issue.Revision}
 		m.modal = modalUnlinkAttachment
 		return m, nil, true
 	}
@@ -272,14 +323,14 @@ func (m Model) confirmUnlinkAttachment() (Model, tea.Cmd) {
 	}
 	apiClient, actor := m.api, m.detail.actor
 	return m, withConnGen(func() tea.Msg {
-		done := func(resp *MutationResp, err error) tea.Msg {
+		done := func(resp *tuiclient.MutationResp, err error) tea.Msg {
 			return mutationDoneMsg{origin: prompt.target.origin, gen: prompt.target.detailGen, kind: "attachment.unlink", resp: resp, err: err}
 		}
 		writer, ok := apiClient.(attachmentAPI)
 		if !ok {
 			return done(nil, errors.New("connected client cannot unlink attachments"))
 		}
-		ctx, cancel := requestContext(writer)
+		ctx, cancel := tuiclient.RequestContext(writer)
 		defer cancel()
 		resp, err := writer.UnlinkAttachment(ctx, prompt.target.projectID, prompt.target.issueShortID, prompt.id, actor, prompt.revision)
 		return done(resp, err)

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 func scanRootPin(row rowScanner) (db.RootKeyPin, error) {
@@ -155,7 +156,7 @@ func rootSigningKeyErrorTx(ctx context.Context, tx *sql.Tx, projectID int64) err
 	if err := tx.QueryRowContext(ctx, `SELECT name FROM projects WHERE id=$1`, projectID).Scan(&name); err != nil {
 		return fmt.Errorf("read project for root signing key error: %w", err)
 	}
-	return &db.RootSigningKeyError{Project: name}
+	return &db.RootSigningKeyError{ProjectID: projectID, Project: name}
 }
 
 func issueRootReceiptTx(ctx context.Context, tx *sql.Tx, projectID int64, event db.RemoteEvent, signer db.RootAttributionSigner, actor, ingress string, notifyUI bool) (db.AttributionReceipt, error) {
@@ -521,7 +522,7 @@ func (d *Store) recordNativeRootAttributionTx(ctx context.Context, tx *sql.Tx, e
 	if err != nil {
 		return err
 	}
-	if db.RootAttributionOwner(ctx) {
+	if feddb.RootAttributionOwner(ctx) {
 		actor = event.Actor // Existing actor convention on an admitted owner boundary.
 	} else if err := d.ProjectAccessTransactionFence(actor, []string{event.ProjectUID})(ctx, tx); err != nil {
 		return err

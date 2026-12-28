@@ -1,7 +1,7 @@
 ---
 title: Linear sync
 description: "Mirror one Linear team or project into Kata and optionally synchronize completion and reopen."
-last_edited: 2026-12-22
+last_edited: 2026-12-25
 ---
 
 # Linear sync
@@ -10,6 +10,9 @@ Linear sync mirrors issues from one Linear team into one Kata project, and you
 can narrow that team to a single Linear project. If you want to close or reopen
 those Linear issues from Kata, enable two-way status sync. The Kata daemon makes
 all API calls to Linear.
+
+A Kata project can have one Linear binding alongside bindings for other
+providers.
 
 ## Publish a native issue
 
@@ -49,7 +52,8 @@ before resuming sync or publishing.
    details, see [Linear's API permissions](https://linear.app/docs/api-and-webhooks).
 2. Set `KATA_LINEAR_TOKEN` in the environment that starts the Kata daemon. Keep
    the credential out of workspace files and command-line arguments.
-3. Restart the daemon after changing its environment.
+3. Stop and start the daemon after changing its environment. `kata daemon
+   restart` keeps the old one.
 
 To read the token from a different environment variable, add this block to
 `<KATA_HOME>/config.toml`:
@@ -190,10 +194,25 @@ Individual requests time out after 30 seconds, and an entire run has a 20-minute
 budget. Each two-way sweep handles at most 100 pending mappings and 100 other
 mappings per pass, so larger collections take multiple passes.
 
-To save quota, a two-way sweep reuses the status from the previous run's content
-read whenever it is current. It fetches the issue from Linear only when that run
-did not return the issue or the stored status is newer. A close or reopen made
-in Linear can therefore take one extra polling interval to show up in Kata.
+To save quota, an automatic two-way sync reuses the status from the previous
+run's content read whenever it is current. A close or reopen made in Linear can
+therefore take one extra polling interval to show up in Kata. To pick it up
+sooner, run `kata sync linear once`, which reads current status from Linear for
+up to 100 linked issues per run.
+
+Kata fetches statuses missing from the previous content read, or older than the
+stored ones, with up to 100 issues per request. It then reads an issue
+individually if the answer omits it or has no usable status for it.
+
+If the whole request or the workflow state lookup fails with a rate limit or 5xx
+response that leaves a wait before the next request, Kata reports the error and
+doesn't retry those issues individually. The status check stops at the first
+issue it couldn't check, and the next run resumes there. Statuses Kata already
+has are applied up to that point, and later ones wait for the next run.
+
+If the request or lookup fails without leaving a wait, such as on a network
+error, an HTTP 400, or a GraphQL error rejecting the query, Kata reads those
+issues individually instead.
 
 Two-way status sync runs independently of the content cutoff and can keep
 working even when content reads fail. In one-way mode, status updates arrive
@@ -202,7 +221,10 @@ keeping your mappings and pending intent, and re-enabling resumes it.
 
 If a Linear issue is archived, trashed, missing, or moved out of scope, Kata
 keeps its last imported local copy and blocks outbound updates until the issue
-is available in the same scope again. Kata never infers deletion, purges the
+is available in the same scope again. Archived issues sync without error, and
+two-way sync still applies their Linear status. If a pending close or reopen in
+Kata differs from that status, Kata keeps the change pending and reports an
+error until you unarchive the issue. Kata never infers deletion, purges the
 local issue, restores a remote issue, or unarchives it. A trashed Linear project
 also blocks its selected scope. See
 [Linear deletion and archives](https://linear.app/docs/delete-archive-issues)

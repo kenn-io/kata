@@ -4,14 +4,15 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
 	kitdaemon "go.kenn.io/kit/daemon"
+
+	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/daemon/httpd"
 )
 
 func TestAutostartIdleShutdownRequiresOwnerLocalExposure(t *testing.T) {
 	localDaemon := kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix, Address: "/tmp/kata.sock"}
-	localWeb := daemon.WebEndpoint{
+	localWeb := httpd.WebEndpoint{
 		Endpoint: kitdaemon.Endpoint{Network: kitdaemon.NetworkTCP, Address: "127.0.0.1:27123"},
 		Origin:   "http://127.0.0.1:27123",
 	}
@@ -19,7 +20,7 @@ func TestAutostartIdleShutdownRequiresOwnerLocalExposure(t *testing.T) {
 	tests := []struct {
 		name     string
 		daemon   kitdaemon.Endpoint
-		web      daemon.WebEndpoint
+		web      httpd.WebEndpoint
 		config   config.DaemonConfig
 		eligible bool
 	}{
@@ -32,7 +33,7 @@ func TestAutostartIdleShutdownRequiresOwnerLocalExposure(t *testing.T) {
 		{
 			name:   "externally published loopback listener",
 			daemon: localDaemon,
-			web: daemon.WebEndpoint{
+			web: httpd.WebEndpoint{
 				Endpoint: localWeb.Endpoint,
 				Origin:   "https://daemon.example",
 			},
@@ -65,7 +66,7 @@ func TestAutostartIdleShutdownRequiresOwnerLocalExposure(t *testing.T) {
 		{
 			name:   "shared listener with proxy host aliases",
 			daemon: localDaemon,
-			web: daemon.WebEndpoint{
+			web: httpd.WebEndpoint{
 				Endpoint: localWeb.Endpoint,
 				Origin:   localWeb.Origin,
 				Shared:   true,
@@ -78,7 +79,7 @@ func TestAutostartIdleShutdownRequiresOwnerLocalExposure(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.eligible, daemon.AutostartIdleShutdownEligible(tt.daemon, tt.web, tt.config))
+			assert.Equal(t, tt.eligible, httpd.AutostartIdleShutdownEligible(tt.daemon, tt.web, tt.config))
 		})
 	}
 }

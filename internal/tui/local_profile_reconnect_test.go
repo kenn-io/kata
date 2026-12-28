@@ -21,6 +21,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kata/internal/db/sqlitestore"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kata/internal/version"
 	kitdaemon "go.kenn.io/kit/daemon"
 )
@@ -111,7 +112,7 @@ func TestLocalProfileReconnectAcrossRuntimeEndpoints(t *testing.T) {
 			start("latest")
 			mutation, err := http.NewRequestWithContext(ctx, http.MethodPost, conn.endpoint+"/api/v1/projects", strings.NewReader(`{"name":"spoke-project"}`))
 			require.NoError(t, err)
-			_, err = conn.api.httpClient().Do(mutation)
+			_, err = conn.api.HTTPClient().Do(mutation)
 			require.Error(t, err, "a non-idempotent mutation must not be replayed after transport failure")
 			require.Zero(t, mutations.Load())
 			_, err = conn.api.GetInstance(ctx)
@@ -302,9 +303,9 @@ func TestTelemetrySkipsLocalProfileRecovery(t *testing.T) {
 		state := shareLocalProfileTransports(daemonTarget{resolved: client.ResolvedDaemon{BaseURL: "http://daemon.example"}}, hc, &http.Client{Transport: http.DefaultTransport})
 		// Block recovery as if an ordinary API request is already refreshing it.
 		state.refreshGate <- struct{}{}
-		c := NewClient("http://daemon.example", hc)
+		c := tuiclient.NewClient("http://daemon.example", hc)
 		started := time.Now()
-		require.ErrorContains(t, c.reportUsage(t.Context(), "session_ended", map[string]any{"surface": "tui", "duration_bucket": "1_to_5m"}), "original connection failure")
+		require.ErrorContains(t, c.ReportUsage(t.Context(), "session_ended", map[string]any{"surface": "tui", "duration_bucket": "1_to_5m"}), "original connection failure")
 		require.Zero(t, time.Since(started), "telemetry must return before waiting for profile recovery")
 	})
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/jsonl"
 )
 
@@ -87,13 +88,13 @@ func TestPlaneSyncRestoreRequiresLocalReenable(t *testing.T) {
 	fixture := exportPlaneFixture(t)
 	target := openImportTargetDB(t)
 	require.NoError(t, jsonl.Import(ctx, bytes.NewReader(fixture.exported), target))
-	b, err := target.IssueSyncBindingByProject(ctx, fixture.binding.ProjectID)
+	b, err := syncfixture.SingleIssueSyncBinding(ctx, target, fixture.binding.ProjectID)
 	require.NoError(t, err)
 	require.False(t, b.Enabled)
 	require.Equal(t, fixture.binding.SourceKey, b.SourceKey)
 	require.JSONEq(t, planeFixtureConfig, string(b.Config))
 	assertTimePtrEqual(t, *fixture.binding.LastCursorAt, b.LastCursorAt)
-	status, err := target.IssueSyncStatusByProject(ctx, b.ProjectID)
+	status, err := syncfixture.SingleIssueSyncStatus(ctx, target, b.ProjectID)
 	require.NoError(t, err)
 	require.Nil(t, status.SyncStartedAt, "ordinary restore drops the host-local provider claim")
 	mapping, err := target.ImportMappingBySource(ctx, b.ProjectID, b.SourceKey, "issue", "work-item:22222222-2222-4222-8222-222222222222")
@@ -105,7 +106,7 @@ func TestPlaneSyncRestoreRequiresLocalReenable(t *testing.T) {
 	b, err = target.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: b.ProjectID, Provider: b.Provider, SourceKey: b.SourceKey, RemoteID: b.RemoteID, DisplayName: b.DisplayName, Config: b.Config, IntervalSeconds: b.IntervalSeconds})
 	require.NoError(t, err)
 	require.True(t, b.Enabled)
-	status, err = target.IssueSyncStatusByProject(ctx, b.ProjectID)
+	status, err = syncfixture.SingleIssueSyncStatus(ctx, target, b.ProjectID)
 	require.NoError(t, err)
 	require.Nil(t, status.SyncStartedAt)
 	_, _, err = target.ImportBatch(ctx, batch)
@@ -125,11 +126,11 @@ func TestPlaneSyncTrustedCutoverPreservesEnabled(t *testing.T) {
 	fixture := exportPlaneFixture(t)
 	target := openImportTargetDB(t)
 	require.NoError(t, jsonl.ImportWithOptions(ctx, bytes.NewReader(fixture.exported), target, jsonl.ImportOptions{PreserveIssueSyncBindingEnabled: true}))
-	b, err := target.IssueSyncBindingByProject(ctx, fixture.binding.ProjectID)
+	b, err := syncfixture.SingleIssueSyncBinding(ctx, target, fixture.binding.ProjectID)
 	require.NoError(t, err)
 	require.True(t, b.Enabled)
 	require.JSONEq(t, planeFixtureConfig, string(b.Config))
-	status, err := target.IssueSyncStatusByProject(ctx, b.ProjectID)
+	status, err := syncfixture.SingleIssueSyncStatus(ctx, target, b.ProjectID)
 	require.NoError(t, err)
 	assertTimePtrEqual(t, fixture.claim, status.SyncStartedAt)
 }

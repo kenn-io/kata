@@ -14,14 +14,15 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	kitvec "go.kenn.io/kit/vector"
+
 	"go.kenn.io/kata/internal/activity"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/vector"
-	kitvec "go.kenn.io/kit/vector"
 )
 
 // R7: a root-selected connected relay may generate the preferred recipe using
@@ -142,7 +143,7 @@ func TestEmbeddingSelectedRelayProducer(t *testing.T) {
 					}
 					require.NoError(t, err)
 					t.Cleanup(func() { require.NoError(t, ix.Close()) })
-					worker := daemon.NewReconciler(node.Store, ix, client, daemon.ReconcilerConfig{SweepEvery: time.Hour, FederationProducerAllowed: func(ctx context.Context, uid string, recipe embedding.ArtifactIdentity, _ activity.Admission, syncArtifacts bool) (bool, error) {
+					worker := search.NewReconciler(node.Store, ix, client, search.ReconcilerConfig{SweepEvery: time.Hour, FederationProducerAllowed: func(ctx context.Context, uid string, recipe embedding.ArtifactIdentity, _ activity.Admission, syncArtifacts bool) (bool, error) {
 						if !syncArtifacts {
 							return federation.EmbeddingProducerAuthorized(ctx, node.Store, node.Credentials, uid, recipe)
 						}
@@ -176,8 +177,8 @@ func TestEmbeddingSelectedRelayProducer(t *testing.T) {
 							if !pendingOffer {
 								syncRelayMatrixNode(t, relay)
 							}
-							runReplay := func() *daemon.Reconciler {
-								replay := daemon.NewReconciler(node.Store, ix, client, daemon.ReconcilerConfig{SweepEvery: time.Hour, FederationProducerAllowed: func(ctx context.Context, uid string, recipe embedding.ArtifactIdentity, _ activity.Admission, syncArtifacts bool) (bool, error) {
+							runReplay := func() *search.Reconciler {
+								replay := search.NewReconciler(node.Store, ix, client, search.ReconcilerConfig{SweepEvery: time.Hour, FederationProducerAllowed: func(ctx context.Context, uid string, recipe embedding.ArtifactIdentity, _ activity.Admission, syncArtifacts bool) (bool, error) {
 									if !syncArtifacts {
 										return federation.EmbeddingProducerAuthorized(ctx, node.Store, node.Credentials, uid, recipe)
 									}

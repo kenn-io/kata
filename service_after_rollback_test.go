@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func TestHostDenialFinalizesAfterRollback(t *testing.T) {
@@ -26,7 +26,7 @@ func TestHostDenialFinalizesAfterRollback(t *testing.T) {
 			config := kata.Config{DSN: filepath.Join(t.TempDir(), "service.db")}
 			driver, prefix := "sqlite", ""
 			if backend == "postgres" {
-				dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+				dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 				t.Cleanup(cleanup)
 				config.DSN = dsn
 				config.Postgres = kata.PostgresConfig{Schema: "kata", SchemaMode: kata.PostgresSchemaBootstrap}

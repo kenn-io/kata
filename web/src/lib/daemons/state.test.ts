@@ -1,9 +1,14 @@
 import { beforeEach, describe, expect, test } from 'vitest'
 
-import { loadDaemonRoute, saveDaemonRoute } from './state'
+import { loadDaemonRoute, loadDaemonSelection, saveDaemonRoute, saveDaemonSelection } from './state'
 
 describe('daemon workspace state', () => {
   beforeEach(() => localStorage.clear())
+
+  test('restores a daemon name containing a tab', () => {
+    saveDaemonSelection('team\twest')
+    expect(loadDaemonSelection()).toBe('team\twest')
+  })
 
   test('restores independent canonical routes per daemon', () => {
     saveDaemonRoute('example-local', '/kata?scope=01J00000000000000000000001')

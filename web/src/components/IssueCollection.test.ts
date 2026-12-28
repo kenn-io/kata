@@ -110,6 +110,60 @@ describe('IssueCollection', () => {
     vi.useRealTimers()
   })
 
+  it('counts tasks in a project heading only when the list is complete', async () => {
+    const view = render(IssueCollection, {
+      props: { currentView: viewWithIssues(baseIssues), partial: true, onSelect: vi.fn() },
+    })
+    const heading = screen.getByRole('heading', { name: 'All Open' })
+    expect(within(heading).queryByText('2')).toBeNull()
+    await view.rerender({ partial: false })
+    expect(within(heading).getByText('2')).toBeTruthy()
+  })
+
+  it('defers a new sort until the rest of the tasks arrive', async () => {
+    const newest = { ...baseIssues[1]!, title: 'Zebra' }
+    const view = render(IssueCollection, {
+      props: {
+        currentView: viewWithIssues([newest, baseIssues[0]!]),
+        partial: true,
+        loading: true,
+        onSelect: vi.fn(),
+      },
+    })
+    await fireEvent.click(screen.getByRole('button', { name: /Sort by Title/ }))
+    expect(visibleRows()[0]?.textContent).toContain('Zebra')
+    await view.rerender({ partial: false, loading: false })
+    expect(visibleRows()[0]?.textContent).toContain(baseIssues[0]!.title)
+  })
+
+  it('keeps the focused newest row when more projects arrive', async () => {
+    const first = { id: 'workspace', title: 'Workspace', issues: [baseIssues[1]!] }
+    const second = { id: 'example', title: 'Example', issues: [baseIssues[0]!] }
+    const view = render(IssueCollection, {
+      props: {
+        currentView: { ...viewWithIssues([]), groups: [first] },
+        partial: true,
+        loading: true,
+        openProjects: 2,
+        onSelect: vi.fn(),
+      },
+    })
+    expect(screen.getByText('Loading…')).toBeTruthy()
+    expect(screen.queryByText('Workspace')).toBeNull()
+    expect(screen.queryByText('1 task')).toBeNull()
+    const row = visibleRows()[0]!
+    row.focus()
+    await view.rerender({
+      currentView: { ...viewWithIssues([]), groups: [first, second] },
+      issueCatalog: baseIssues,
+      partial: false,
+      loading: false,
+    })
+    expect(screen.getByText('2 tasks')).toBeTruthy()
+    expect(visibleRows()[0]).toBe(row)
+    expect(document.activeElement).toBe(row)
+  })
+
   it('keeps the lead mounted when switching between empty and populated views', async () => {
     const lead = createRawSnippet(() => ({ render: () => '<input aria-label="First task" />' }))
     const empty = createRawSnippet(() => ({ render: () => '<p>Empty workspace</p>' }))
@@ -1417,51 +1471,53 @@ describe('IssueCollection', () => {
     expect(visibleRowTitles()).toEqual(['Review example project', 'Prepare summary'])
   })
 
-  it('uses a visible sort when the saved sort column is hidden in Logbook', () => {
-    const oldDue = task({
+  it('lists the last closed task first in Logbook under any saved sort', async () => {
+    const zebra = task({
       uid: 'zebra-task',
       short_id: 'zebra-task',
       qualified_id: 'example-project#zebra-task',
       title: 'Zebra task',
+      parent_short_id: 'apple-task',
       status: 'closed',
-      closed_at: new Date(2026, 4, 16, 12).toISOString(),
-      updated_at: '2026-05-16T08:00:00Z',
-      metadata: { deadline_on: '2026-05-01' },
+      closed_at: new Date(2026, 4, 16, 13).toISOString(),
+      updated_at: new Date(2026, 4, 16, 13).toISOString(),
     })
-    const noDue = task({
+    const apple = task({
       uid: 'apple-task',
       short_id: 'apple-task',
       qualified_id: 'example-project#apple-task',
       title: 'Apple task',
       status: 'closed',
       closed_at: new Date(2026, 4, 16, 12).toISOString(),
-      updated_at: '2026-05-15T08:00:00Z',
+      updated_at: new Date(2026, 4, 16, 14).toISOString(),
     })
     const logbookView: KataCurrentView = {
       name: 'logbook',
       fetched_at: currentView.fetched_at,
-      groups: [{ id: '2026-05-16', title: 'May 16', issues: [oldDue, noDue] }],
+      groups: [{ id: '2026-05-16', title: 'May 16', issues: [apple, zebra] }],
     }
 
-    for (const savedSort of [null, JSON.stringify({ key: 'due', direction: 'asc' })]) {
+    for (const savedSort of [null, JSON.stringify({ key: 'title', direction: 'asc' })]) {
       window.localStorage.clear()
       if (savedSort) window.localStorage.setItem('kata:issue-sort/v1', savedSort)
       const { unmount } = render(IssueCollection, {
         props: {
           currentView: logbookView,
-          issueCatalog: [oldDue, noDue],
+          issueCatalog: [zebra, apple],
           selectedIssueUID: null,
           loading: false,
           onSelect: () => {},
         },
       })
 
-      expect(visibleRowTitles()).toEqual(['Apple task', 'Zebra task'])
+      await fireEvent.keyDown(screen.getByRole('button', { name: /Apple task/ }), {
+        key: 'ArrowRight',
+      })
       expect(
-        screen
-          .getByRole('button', { name: /Sort by Title, currently ascending/ })
-          .getAttribute('aria-pressed'),
-      ).toBe('true')
+        visibleRows().map((row) => row.querySelector('.title-text')?.textContent?.trim()),
+      ).toEqual(['Zebra task', 'Apple task'])
+      expect(screen.getByText('Sorted by Closed, newest first')).toBeTruthy()
+      expect(screen.queryByRole('button', { name: /^Sort by/ })).toBeNull()
       unmount()
     }
   })
@@ -2824,6 +2880,21 @@ describe('IssueCollection', () => {
 
     await fireEvent.focusOut(secondRow, { relatedTarget: null })
     expect(screen.queryByRole('button', { name: /Copy task ID/ })).toBeNull()
+  })
+
+  // A narrow list hides the ID column by CSS, so the copy control can't defer to it.
+  it('offers the hover copy control with the ID column on', async () => {
+    window.localStorage.setItem(KATA_TASK_COLUMNS_STORAGE_KEY, JSON.stringify(['id']))
+    render(IssueCollection, {
+      props: {
+        currentView: viewWithIssues(baseIssues),
+        issueCatalog: baseIssues,
+        onSelect: vi.fn(),
+      },
+    })
+
+    await fireEvent.pointerOver(screen.getByRole('button', { name: /Review example project/ }))
+    expect(screen.getByRole('button', { name: 'Copy task ID pay-rent' })).toBeTruthy()
   })
 })
 

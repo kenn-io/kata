@@ -13,9 +13,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 )
@@ -262,10 +264,10 @@ func TestRunnerCatchUpIgnoresWakesFromItsOwnPulls(t *testing.T) {
 				_, _, err := busy.Store.CreateIssue(db.WithRootAttribution(ctx, busy.Signer, busy.Account), db.CreateIssueParams{ProjectID: busy.Project.ID, Title: fmt.Sprintf("Busy backlog %d", i), Author: "assistant"})
 				require.NoError(t, err)
 			}
-			broadcaster := daemon.NewEventBroadcaster()
-			publisher := daemon.NewEventPublisher(broadcaster, nil)
+			broadcaster := httpd.NewEventBroadcaster()
+			publisher := httpd.NewEventPublisher(broadcaster, nil)
 			var published atomic.Int32
-			clients := broadcaster.Subscribe(daemon.SubFilter{})
+			clients := broadcaster.Subscribe(httpd.SubFilter{})
 			t.Cleanup(clients.Unsub)
 			go func() {
 				for range clients.Ch {
@@ -274,7 +276,7 @@ func TestRunnerCatchUpIgnoresWakesFromItsOwnPulls(t *testing.T) {
 			}()
 			wake := federation.NewWakeQueue()
 			runCtx, cancel := context.WithCancel(ctx)
-			go daemon.SubscribeFederationWakes(broadcaster, relay.Store, wake.WakeProject, wake.WakeAll)(runCtx)
+			go httpd.SubscribeFederationWakes(broadcaster, relay.Store, wake.WakeProject, wake.WakeAll)(runCtx)
 			runner := &federation.Runner{DB: relay.Store, Credentials: relay.Credentials, Interval: time.Hour, Wake: wake, OnPulledEventsFrom: func(projectID int64, events []db.Event, fork activity.Admission) {
 				publisher.EventsFrom(projectID, events, fork)
 			}}
@@ -454,7 +456,7 @@ func TestRunnerDeliversHeldPollAnswersDuringARelayBacklog(t *testing.T) {
 
 	// A direct hub that holds polls, joined by the same daemon.
 	hubStore := openRelayMatrixStore(t, "sqlite", false)
-	hub := daemon.NewServer(daemon.ServerConfig{DB: hubStore, StartedAt: time.Now().UTC()})
+	hub := daemon.NewServer(httpd.Config{DB: hubStore, StartedAt: time.Now().UTC()})
 	t.Cleanup(func() { require.NoError(t, hub.Close()) })
 	var held atomic.Int64
 	hubHandler := hub.Handler()

@@ -10,9 +10,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -31,7 +33,7 @@ func TestAttributionEntityWireProjection(t *testing.T) {
 		require.NoError(t, err)
 		comment, _, err := store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "comment-agent", Body: "Original comment", Teammate: "researcher"})
 		require.NoError(t, err)
-		server := daemon.NewServer(daemon.ServerConfig{DB: store, RootSigning: daemon.NewRootSigning(signer), Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
+		server := daemon.NewServer(httpd.Config{DB: store, RootSigning: httpd.NewRootSigning(signer), Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		httpServer := httptest.NewServer(server.Handler())
 		t.Cleanup(httpServer.Close)

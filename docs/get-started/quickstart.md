@@ -42,9 +42,9 @@ kata list
 kata show abc4
 ```
 
-`kata create` prints the issue's short ID, which you use in later commands.
-In the examples on this page, replace `abc4` with the short ID that kata
-returned.
+`kata create` prints the issue's ref, such as `your-repo#abc4`. Use it, or just
+its short ID, in later commands. In the examples on this page, replace `abc4`
+with the ref or short ID of your issue.
 
 Close an issue only after the work is complete and verified:
 
@@ -134,12 +134,11 @@ kata's section and leaves the rest of each file untouched. Because the flag is
 off by default, a plain `kata init` writes only `.kata.toml`.
 
 If `AGENTS.md` or a real, non-symlinked `CLAUDE.md` still has a Beads
-integration block, which is common when migrating off Beads, kata refuses to
-edit it in place. Instead, it leaves the original untouched and writes a
-`<file>.kata-proposed` sidecar with the Beads block removed and kata's block
-added, then prints where the sidecar landed. Review the sidecar, and either
-move `<file>.kata-proposed` over the original to adopt it or delete it to keep
-the original. For safety, kata refuses a symlinked `AGENTS.md` before reading it. Replace it
+integration or Codex setup block, kata leaves the original untouched and writes
+a `<file>.kata-proposed` sidecar with the Beads blocks removed and kata's block
+added. If the sidecar still mentions `bd`, kata prints where. Review the sidecar,
+then either move it over the original to adopt it or delete it to keep the
+original. For safety, kata refuses a symlinked `AGENTS.md` before reading it. Replace it
 with a regular file before using `--with-agents`.
 
 ## Set up a hookless agent

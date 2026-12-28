@@ -8,13 +8,30 @@ documented.
 
 | Path | Responsibility |
 | --- | --- |
-| `cmd/kata` | CLI commands and output modes. |
-| `internal/daemon` | HTTP routes, daemon runtime, auth, SSE, federation routes. |
+| `cmd/kata` | The main package. It only starts the CLI. |
+| `internal/cli` | What every command shares: global flags, output and error formats, the daemon client, and project and issue lookup. |
+| `internal/cli/setupcmd` | The commands that set up and check a folder and its agents: `init`, `agent`, and `agent-hook`. |
+| `internal/cli/guidecmd` | `quickstart`, and the instruction files for agents without hooks. |
+| `internal/cli/doctorcmd` | `doctor`, which checks the configuration, the agents, and the daemon. |
+| `internal/cli/issuecmd` | The commands that read and change issues, from `create` and `list` to `inbox` and `wait`. |
+| `internal/cli/daemoncmd` | The commands that run and look after the daemon: `daemon`, `update`, and embedding setup. |
+| `internal/cli/mcpcmd` | `kata mcp`, and the MCP endpoint and events that the daemon serves. |
+| `internal/cli/transfercmd` | `export`, `import`, and `storage`. |
+| `internal/cli/projectcmd`, `croncmd`, `synccmd`, `fedcmd` | One package each for projects, teams and tokens; cron; provider sync; and federation, bridges and connectors. |
+| `internal/cli/commands` | The root command that joins these packages, plus small commands such as `ui`, `tui`, and `health`. |
+| `internal/cli/clitest` | Fixtures that the command tests share, including a fake daemon that answers from memory. |
+| `internal/cli/endtoend`, `realdaemon` | The tests that run commands against a real daemon, and their fixtures. |
+| `internal/daemon` | The complete HTTP server, its OpenAPI document, and the routes that describe the daemon itself, such as health. |
+| `internal/daemon/httpd` | Server code that every route shares: configuration, auth, project authorization, and event publishing. |
+| `internal/daemon/*api` | One package for each area of routes, such as `issueapi`, `claimapi`, `cronapi`, `federationapi`, and `webapi`. |
+| `internal/daemon/replica`, `search`, `sweep` | Federation hub membership, ranking and embeddings, and background passes. |
 | `internal/db` | Storage contract, backend implementations, schemas, projections, events, queries, federation state. |
+| `internal/db/crondb`, `feddb`, `mcpevent` | Logic that both stores share, for recurring jobs, for federation and for MCP event subscriptions. |
 | `internal/embedding` | OpenAI-compatible embeddings client and text recipe (storage-free). |
 | `internal/vector` | Backend-native semantic index: SQLite sidecar/sqlite-vec or canonical PostgreSQL/pgvector tables, plus mirror, generation lifecycle, fill, and query. |
 | `internal/client` | Client discovery, auto-start, remote daemon, bearer handling. |
 | `internal/tui` | Bubble Tea TUI. |
+| `internal/tui/tuiclient` | Daemon client of the TUI. |
 | `web` | Svelte browser source, generated API types, component tests, Playwright fixtures, and asset tooling. |
 | `internal/jsonl` | Export/import, cutover, fixture compatibility. |
 | `internal/federation` | Spoke-side federation client and runner. |
@@ -48,16 +65,18 @@ docker run --rm --platform linux/amd64 --network none --user "$(id -u):$(id -g)"
 
 The pinned Docker `--check` is the authoritative byte-for-byte verification.
 For verification, append `--check` to the second command and mount the
-checkout read-only with `--volume "$PWD:/work:ro"`. Pull request CI runs the
-same check when the SVG, generated assets, or generator scripts change. The
-`icon-assets` pre-commit hook inspects the Git index (staged paths only) and
-does not run image tools locally. When icon-related paths are staged, it rejects
-generated binaries (`assets/icons/favicon.ico`, `assets/icons/apple-touch-icon.png`,
-and `internal/mcpicon/assets/icon.png`) unless `docs/website/favicon.svg` or a
-correct `docs/overrides/assets/images/favicon.svg` symlink is also staged, allows
-generator script or Dockerfile updates alongside generated files, and rejects
-replacing or deleting that symlink or repointing it away from the canonical SVG.
-Pull request CI verifies bytes with the pinned Docker environment.
+checkout read-only with `--volume "$PWD:/work:ro"`.
+
+Pull request CI runs the same check when the SVG, generated assets, or
+generator scripts change. The `icon-assets` pre-commit hook inspects the Git
+index (staged paths only) and does not run image tools locally. When
+icon-related paths are staged, it rejects generated binaries
+(`assets/icons/favicon.ico`, `assets/icons/apple-touch-icon.png`, and
+`internal/mcpicon/assets/icon.png`) unless `docs/website/favicon.svg` or a
+correct `docs/overrides/assets/images/favicon.svg` symlink is also staged,
+allows generator script or Dockerfile updates alongside generated files, and
+rejects replacing or deleting that symlink or repointing it away from the
+canonical SVG. Pull request CI verifies bytes with the pinned Docker environment.
 
 Release binaries are pure Go (`CGO_ENABLED=0`): `modernc.org/sqlite` provides
 the database driver and `modernc.org/sqlite/vec` provides the sqlite-vec
@@ -104,11 +123,11 @@ make nilaway
 ```
 
 `make lint` and `make nilaway` build a custom golangci-lint, `custom-gcl`, with
-the plugins listed in
+[fastgcl](https://github.com/kenn-io/fastgcl) and the plugins listed in
 [.custom-gcl.yml](https://github.com/kenn-io/kata/blob/main/.custom-gcl.yml):
 Kit's analyzers and [NilAway](https://github.com/uber-go/nilaway). The binary
 lands in `.cache/golangci-lint/` and is rebuilt only when `.custom-gcl.yml` or
-`go.mod` is newer than it. `make nilaway` runs it with
+`go.mod` is newer than it, or when the fastgcl version in the `Makefile` changes. `make nilaway` runs it with
 [.golangci.nilaway.yml](https://github.com/kenn-io/kata/blob/main/.golangci.nilaway.yml),
 which enables NilAway alone. Both targets cache each package's results in the
 same directory, so a later run analyzes only the packages your edits affect.
@@ -121,9 +140,9 @@ configuration or to `go.mod` analyzes every package, and so does each push to
 
 Pull requests select checks based on the changed files. See the filters and job conditions in [test.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/test.yml) for the selection rules. Pushes to `main` run every check except the API and schema history comparison, which needs a base commit.
 
-Documentation pages, web source, and npm dependency updates do not start the PostgreSQL, Windows, lint, or API jobs. Pages that the binary embeds still run the full Go tests job, and web changes run only its e2e tests. The release builds in [release-validation.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/release-validation.yml) run on pull requests that change release definitions or dependencies. They also run on `main` after any web change.
+Documentation pages, web source, and npm dependency updates do not start the PostgreSQL, Windows, lint, or API jobs. Pages that the binary embeds still run the Go tests job. The release builds in [release-validation.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/release-validation.yml) run on pull requests that change release definitions or dependencies. They also run on `main` after any web change.
 
-The PostgreSQL and federation Docker tests run in the merge queue and on `main`. A pull request runs them only when it changes `internal/db/pgstore`, the federation Docker files, or `test.yml`. Run the PostgreSQL tests locally before you queue a change to shared storage behavior, because a failure there removes the pull request from the queue.
+The PostgreSQL and federation Docker tests run in the merge queue and on `main`. A pull request runs them only when it changes `internal/db/pgstore`, the federation Docker files, or `test.yml`. On other pull requests the Go tests job runs the same PostgreSQL packages without a database, so only the tests that need one are skipped. Run the PostgreSQL tests locally before you queue a change to shared storage behavior, because a failure there removes the pull request from the queue.
 
 The Windows tests run on `main`. A pull request runs them only when it changes a file with `windows` in its name or `test.yml`. Lint and `go vet` for Windows still run on every Go pull request, but a test that fails only on Windows is found after merge.
 
@@ -133,7 +152,9 @@ The merge queue runs a smaller set, because each pull request has already passed
 
 Put tests that need a PostgreSQL database in a package of their own, so the PostgreSQL CI job does not repeat every other test. Daemon tests go in `internal/daemon/storetest` and federation tests in `internal/federation/storetest`. The fixtures they share with the general tests are in `internal/daemon/daemontest` and `internal/federation/federationtest`. Keep the SQLite and PostgreSQL cases of one test together there.
 
-`POSTGRES_PACKAGES` in [test.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/test.yml) lists the packages that the PostgreSQL job runs and the Go job leaves out. `POSTGRES_TESTS` does the same for single tests that remain in other packages, and `cmd/kata` tests with `Postgres` in their name are included too. Any other test that asks `internal/testenv` for PostgreSQL fails in the Go job, because it would run in no job. The Windows job has no database. It runs the SQLite cases in every package.
+Tests that start a server use `internal/testenv`. Each test package sets `testenv.NewServer` in an `init` function. Pass `testenv.Routes` only the route areas that the tests call, because Go reruns a test package when any package it imports changes. Use `daemon.NewServer` for tests of the whole server.
+
+`POSTGRES_PACKAGES` in [test.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/test.yml) lists the packages that the PostgreSQL job runs and the Go job leaves out. `POSTGRES_TESTS` does the same for single tests that remain in other packages, and tests with `Postgres` in their name in `internal/cli/daemoncmd` and `internal/cli/transfercmd` are included too. Any other test that asks `internal/testenv/pgenv` for PostgreSQL fails in the Go job, because it would run in no job. The Windows job has no database. It runs the SQLite cases in every package.
 
 On your machine these tests start a container, or use the server in `KATA_TEST_POSTGRES_DSN`. They skip when neither is available.
 
@@ -224,11 +245,19 @@ a range review covers, so read `roborev job list --json` instead.
 
 ### API contract changes
 
-Every HTTP wire-contract change, including an optional response field, needs a new `APISchemaVersion`.
+After every HTTP API edit, run `make api-generate`, then `make api-breaking` to compare the result with `origin/main`.
 
-1. Bump `APISchemaVersion` and run `make api-generate`.
+Keep the current `APISchemaVersion` for additive changes, such as an optional response field, a new endpoint, or an optional request input. Bump it only when:
+
+- The change breaks existing clients. This includes handler behavior that the OpenAPI document doesn't show, which `make api-breaking` can't detect.
+- A client must refuse an older daemon. For example, an older daemon could ignore a new filter and return unfiltered rows.
+
+To bump the version:
+
+1. Raise `APISchemaVersion` and run `make api-generate`.
 2. Run `go test ./internal/daemon -run '^TestAPISchemaVersionMatchesRecordedContract$'`.
 3. Add the suggested marker with a one-line summary. Keep all base markers and their summaries; you may correct a summary in its existing file.
+4. Run `make api-breaking`.
 
 If another change takes your version, move your marker and any feature minimum checks introduced by your change to the next minor version. Regenerate the combined contract and use its digest in the marker name, retaining the summary suffix.
 
@@ -435,7 +464,7 @@ too.
 When changing behavior:
 
 - update CLI help when flags or contracts change;
-  `go test ./cmd/kata -run 'TestHelp'` parses every
+  `go test ./internal/cli/commands -run 'TestHelp'` parses every
   advertised command without running it;
 - update `README.md` if the project overview or quickstart changes;
 - update `docs/` for public user/operator behavior;

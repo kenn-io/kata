@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 const undoLimit = 20
@@ -32,10 +33,10 @@ func (h *undoHistory) clear(reason string) {
 }
 
 func (m Model) recordUndoAttempt(mut mutationDoneMsg) Model {
-	if mut.resp == nil || mut.resp.undo == nil {
+	if mut.resp == nil || undoAttemptOf(mut.resp) == nil {
 		return m
 	}
-	attempt := mut.resp.undo
+	attempt := undoAttemptOf(mut.resp)
 	attempt.complete()
 	if m.api != attempt.client || m.staleConnMsg(mut.connGen) {
 		return m
@@ -63,11 +64,13 @@ type undoEntry struct {
 	projectUID  string
 	actor       string
 	instanceUID string
-	auth        AuthInfo
-	before      Issue
-	after       Issue
+	auth        tuiclient.AuthInfo
+	before      tuiclient.Issue
+	after       tuiclient.Issue
 	revision    int64
-	link        *LinkEntry
+	link        *tuiclient.LinkEntry
+	// priorParent is the UID of the parent a new parent link replaced.
+	priorParent string
 	label       string
 }
 
@@ -116,7 +119,7 @@ func (m Model) runUndo(opts undoOptions, wantEntryID uint64) (Model, tea.Cmd) {
 	m.undoInFlight = true
 	connGen := m.connGen
 	return m, func() tea.Msg {
-		ctx, cancel := requestContext(client)
+		ctx, cancel := tuiclient.RequestContext(client)
 		defer cancel()
 		return undoDoneMsg{connGen: connGen, entryID: entry.id, outcome: client.undo(ctx, entry, opts)}
 	}
@@ -151,10 +154,7 @@ func (m Model) handleUndoDone(msg undoDoneMsg) (Model, tea.Cmd) {
 			m.input.err = "undo failed: " + out.err.Error()
 			return m, nil
 		}
-		if out.changed || out.already || out.conflict != "" || (out.attempt != nil && out.attempt.unknown) {
-			m.input = inputState{}
-			m.undoCloseEntryID = 0
-		}
+		m = m.settleUndoCloseForm(out)
 	}
 	switch {
 	case out.needsEvidence:
@@ -190,6 +190,19 @@ func (m Model) handleUndoDone(msg undoDoneMsg) (Model, tea.Cmd) {
 	}
 }
 
+// settleUndoCloseForm closes the undo-close form once its undo is decided. It
+// stays open with the typed text when someone else closed the task first.
+func (m Model) settleUndoCloseForm(out undoOutcome) Model {
+	switch {
+	case out.already || out.conflict == undoStatusConflict:
+		m.input.err = closeRepeatedMessage
+	case out.changed || out.conflict != "" || (out.attempt != nil && out.attempt.unknown):
+		m.input = inputState{}
+		m.undoCloseEntryID = 0
+	}
+	return m
+}
+
 func (m Model) undoTarget(entry undoEntry, out undoOutcome) string {
 	ref := out.ref
 	if ref == "" {
@@ -210,7 +223,7 @@ func (m Model) undoTarget(entry undoEntry, out undoOutcome) string {
 	return ref
 }
 
-func (m Model) refreshAfterUndo(entry undoEntry, resp *MutationResp) (Model, tea.Cmd) {
+func (m Model) refreshAfterUndo(entry undoEntry, resp *tuiclient.MutationResp) (Model, tea.Cmd) {
 	if m.cache != nil {
 		m.cache.markStale()
 	}
@@ -221,7 +234,8 @@ func (m Model) refreshAfterUndo(entry undoEntry, resp *MutationResp) (Model, tea
 		cmds = append(cmds, refresh)
 	}
 	if m.detail.issue != nil && (entry.kind == "delete" || m.detail.issue.UID == entry.uid ||
-		(entry.link != nil && (m.detail.issue.UID == entry.link.From.UID || m.detail.issue.UID == entry.link.To.UID))) {
+		(entry.link != nil && (m.detail.issue.UID == entry.link.From.UID || m.detail.issue.UID == entry.link.To.UID)) ||
+		m.detail.issue.UID == entry.priorParent) {
 		if m.detail.issue.UID == entry.uid && resp != nil && resp.Issue != nil {
 			m.detail.issue = mergeUndoIssue(m.detail.issue, resp.Issue, entry)
 		}
@@ -242,9 +256,13 @@ func (m Model) refreshAfterUndo(entry undoEntry, resp *MutationResp) (Model, tea
 	return m, tea.Batch(cmds...)
 }
 
-func mergeUndoIssue(current, updated *Issue, entry undoEntry) *Issue {
+func mergeUndoIssue(current, updated *tuiclient.Issue, entry undoEntry) *tuiclient.Issue {
 	merged := *current
-	merged.Revision = updated.Revision
+	// Fields an earlier change left stale keep their old revision until the
+	// refetch, so a confirmation that names them is refused.
+	if current.Revision == entry.revision {
+		merged.Revision = updated.Revision
+	}
 	merged.UpdatedAt = updated.UpdatedAt
 	switch entry.kind {
 	case "close", "reopen":
@@ -264,6 +282,10 @@ func mergeUndoIssue(current, updated *Issue, entry undoEntry) *Issue {
 			merged.Labels = append(slices.Clone(merged.Labels), entry.label)
 			slices.Sort(merged.Labels)
 		}
+	default:
+		// No field to merge, so the view keeps its old revision: a confirmation
+		// made before the refetch is refused instead of acting on stale fields.
+		return current
 	}
 	return &merged
 }
@@ -275,7 +297,7 @@ func (m Model) undoNotice(message string, level toastLevel) (Model, tea.Cmd) {
 
 func (m Model) openUndoCloseForm() Model {
 	entry := m.undoHistory.entries[len(m.undoHistory.entries)-1]
-	m = m.openCloseForm(formTarget{projectID: entry.projectID, issueShortID: entry.uid, origin: "undo"}, entry.after.attachments())
+	m = m.openCloseForm(formTarget{projectID: entry.projectID, issueShortID: entry.uid, origin: "undo"}, entry.after.Attachments())
 	m.undoCloseEntryID = entry.id
 	m.input.title = "undo reopen — complete as done"
 	for i := range m.input.fields {
@@ -287,7 +309,7 @@ func (m Model) openUndoCloseForm() Model {
 	return m
 }
 
-func (m Model) dispatchUndoEvidenceClose(in CloseInput) (Model, tea.Cmd) {
+func (m Model) dispatchUndoEvidenceClose(in tuiclient.CloseInput) (Model, tea.Cmd) {
 	if len(m.undoHistory.entries) == 0 || m.undoHistory.entries[len(m.undoHistory.entries)-1].id != m.undoCloseEntryID {
 		m.input.err = "undo action is no longer available"
 		return m, nil
@@ -305,7 +327,7 @@ func (m Model) dispatchUndoEvidenceClose(in CloseInput) (Model, tea.Cmd) {
 	m.undoInFlight = true
 	connGen, formGen := m.connGen, m.input.formGen
 	return m, func() tea.Msg {
-		ctx, cancel := requestContext(client)
+		ctx, cancel := tuiclient.RequestContext(client)
 		defer cancel()
 		return undoDoneMsg{connGen: connGen, entryID: entry.id, formGen: formGen,
 			outcome: client.undo(ctx, entry, undoOptions{evidenceRequired: true, evidence: &in})}
@@ -341,20 +363,22 @@ func (m *Model) rebasePeerUndoRevision(entry undoEntry, delta int64) {
 	if entry.kind != "link.add" || delta != 1 {
 		return
 	}
-	peerUID := linkPeerUID(entry)
-	if peerUID == "" || peerUID == entry.uid {
-		return
-	}
-	for i := len(m.undoHistory.entries) - 1; i >= 0; i-- {
-		older := &m.undoHistory.entries[i]
-		if older.instanceUID == entry.instanceUID && older.uid == peerUID {
-			older.revision += delta
-			return
+	// A parent swap also bumps the parent it drops or restores.
+	for _, peerUID := range []string{linkPeerUID(entry), entry.priorParent} {
+		if peerUID == "" || peerUID == entry.uid {
+			continue
+		}
+		for i := len(m.undoHistory.entries) - 1; i >= 0; i-- {
+			older := &m.undoHistory.entries[i]
+			if older.instanceUID == entry.instanceUID && older.uid == peerUID {
+				older.revision += delta
+				break
+			}
 		}
 	}
 }
 
-func (m *Model) rebaseUndoRevisions(entry undoEntry, resp *MutationResp) {
+func (m *Model) rebaseUndoRevisions(entry undoEntry, resp *tuiclient.MutationResp) {
 	if resp == nil || resp.Issue == nil {
 		return
 	}
@@ -364,8 +388,15 @@ func (m *Model) rebaseUndoRevisions(entry undoEntry, resp *MutationResp) {
 	}
 	for i := range m.undoHistory.entries {
 		older := &m.undoHistory.entries[i]
-		if older.instanceUID == entry.instanceUID && older.projectID == entry.projectID && older.uid == entry.uid && older.revision == entry.before.Revision {
+		if older.instanceUID != entry.instanceUID || older.projectID != entry.projectID || older.uid != entry.uid {
+			continue
+		}
+		if older.revision == entry.before.Revision {
 			older.revision = resp.Issue.Revision
+		}
+		// Restoring a parent recreates its link under a new ID.
+		if sameLinkEndpoints(older.link, resp.Link) {
+			older.link = resp.Link
 		}
 	}
 	m.rebasePeerUndoRevision(entry, resp.Issue.Revision-entry.revision)

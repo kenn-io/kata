@@ -1,7 +1,7 @@
 ---
 title: Plane sync
 description: Mirror a Plane project into native Kata issues with daemon-owned API credentials and optional two-way status sync.
-last_edited: 2026-12-22
+last_edited: 2026-12-24
 ---
 
 # Plane sync
@@ -28,7 +28,7 @@ updates the same Kata issue UID, with the existing source formatting and
 source-newer rules. The first newer Plane version can replace local edits unless a sync has already read the issue unchanged; see the [recovery exception](../reference/cli.md#publish-a-native-issue). Publishing preserves
 the binding's one-way or two-way status setting and adds no second binding.
 
-The daemon API key needs work-item create access to the bound project. Publishing selects an open workflow state and sends the Markdown body as escaped readable HTML; it does not execute embedded HTML.
+The daemon API key needs work-item create access to the bound project. Publishing selects an open workflow state and sends the Markdown body as escaped readable HTML; it does not execute embedded HTML. Text in angle brackets, such as `<ref>`, `Vec<String>`, or an HTML tag, appears in Plane as you wrote it. When a later import updates the Kata body, that text reads the same but is stored in escaped form, such as `&lt;ref&gt;`.
 
 If the result is uncertain, inspect the pending attempt in `status` and inspect
 Plane before acting. To attach a confirmed object without creating another,
@@ -120,9 +120,9 @@ cutoff locally, so workflow schema changes and items missed during concurrent
 pagination can arrive on a later pass. This is eventual polling rather than an
 atomic Plane snapshot.
 
-Each native project has at most one external issue-sync binding. GitHub, Notion,
-and Plane bindings cannot replace one another, even after you disable them. A
-Plane binding's API origin, workspace, and project identity stay fixed. Changing
+A native Kata project can have one binding per provider, so Plane can sync alongside
+GitHub and Notion. A Plane binding's API origin, workspace, and project identity
+stay fixed, even after you disable the binding. Changing
 the daemon's API origin causes existing bindings to fail before credentials are
 resolved; use a separate Kata project for another source. Re-enabling can
 refresh the binding's web origin for links. Federation spokes receive imports

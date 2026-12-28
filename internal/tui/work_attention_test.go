@@ -2,17 +2,17 @@ package tui
 
 import (
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 func withWorkAttention(level, msg string) issueOpt {
-	return func(i *Issue) {
+	return func(i *tuiclient.Issue) {
 		if level != "" {
 			i.Metadata.WorkAttention = jsontext.Value(`"` + level + `"`)
 		}
@@ -27,7 +27,7 @@ func TestWorkAttention_OnlyOpenKnownLevelsReport(t *testing.T) {
 	at := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	deleted.DeletedAt = &at
 	for name, tc := range map[string]struct {
-		iss  Issue
+		iss  tuiclient.Issue
 		want string
 	}{
 		"ok":          {testIssue("a", withWorkAttention("ok", "m")), "ok"},
@@ -39,7 +39,7 @@ func TestWorkAttention_OnlyOpenKnownLevelsReport(t *testing.T) {
 		"deleted":     {deleted, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			level, msg := tc.iss.workAttention()
+			level, msg := tc.iss.WorkAttention()
 			assert.Equal(t, tc.want, level)
 			if tc.want == "" {
 				assert.Empty(t, msg)
@@ -71,7 +71,7 @@ func TestWorkAttention_ListRowMarkerKeepsTitleWidth(t *testing.T) {
 }
 
 func TestWorkAttention_DetailShowsValueAndMessage(t *testing.T) {
-	render := func(iss Issue) string {
+	render := func(iss tuiclient.Issue) string {
 		return stripANSI(strings.Join(renderDocumentMetadata(100, iss, nil, nil, scope{}, uidDisplayNone), "\n"))
 	}
 	got := render(testIssue("stk1", withWorkAttention("stuck", "waiting on the CI fix")))
@@ -99,16 +99,4 @@ func TestWorkAttention_DetailKeepsMessageOnOneRow(t *testing.T) {
 	assert.NotContains(t, attention[0], "\n")
 	assert.NotContains(t, attention[0], "\t")
 	assert.Contains(t, stripANSI(attention[0]), "second line")
-}
-
-func TestWorkAttention_WireDecodesFromOrdinaryListRow(t *testing.T) {
-	var resp struct {
-		Issues []Issue `json:"issues"`
-	}
-	body := `{"issues":[{"short_id":"abc4","status":"open","metadata":{"scheduled_on":"2026-11-02","work.attention":"stuck","work.attention_msg":"blocked"}}]}`
-	require.NoError(t, json.Unmarshal([]byte(body), &resp))
-	level, msg := resp.Issues[0].workAttention()
-	assert.Equal(t, "stuck", level)
-	assert.Equal(t, "blocked", msg)
-	assert.Equal(t, "2026-11-02", resp.Issues[0].scheduledOn())
 }

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,9 @@ import (
 
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // newIssueFormFixture returns a Model already at the list view with a
@@ -46,7 +50,7 @@ func primeLabelCache(m *Model, projectID, gen int64) {
 	m.projectLabels = newLabelCache()
 	m.projectLabels.byProject[projectID] = labelCacheEntry{
 		pid: projectID, gen: gen,
-		labels: []LabelCount{{Label: "old", Count: 1}},
+		labels: []tuiclient.LabelCount{{Label: "old", Count: 1}},
 	}
 	m.nextLabelsGen = gen
 }
@@ -229,7 +233,7 @@ func TestNewIssueForm_CtrlOEmptyTitleSetsErrNoDispatch(t *testing.T) {
 // ctrl+s with only a Title dispatches CreateIssue with empty body,
 // nil owner, nil labels.
 func TestNewIssueForm_CtrlSTitleOnly_DispatchesWithMinimalPayload(t *testing.T) {
-	api := &fakeListAPI{createResult: &MutationResp{Issue: &Issue{UID: "01TEST-99zz", ShortID: "99zz"}}}
+	api := &fakeListAPI{createResult: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-99zz", ShortID: "99zz"}}}
 	m := openNewIssueForm(t, newIssueFormFixture())
 	m = typeString(m, "fix bug")
 	// Drive dispatchCreateIssue directly to assert the wire shape; the
@@ -264,7 +268,7 @@ func TestNewIssueForm_CtrlSTitleOnly_DispatchesWithMinimalPayload(t *testing.T) 
 // untrimmed, owner trimmed, empty label tokens dropped, whitespace-
 // only owner omitted.
 func TestNewIssueForm_CtrlSAllFields_NormalizedPayload(t *testing.T) {
-	api := &fakeListAPI{createResult: &MutationResp{Issue: &Issue{UID: "01TEST-99zz", ShortID: "99zz"}}}
+	api := &fakeListAPI{createResult: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-99zz", ShortID: "99zz"}}}
 	owner := "  alice  "
 	labels := normalizeLabels("bug, , prio-1 ,  , feature")
 	owned := normalizeOwner(owner)
@@ -397,7 +401,7 @@ func TestList_NewChild_NoSelectionNoOp(t *testing.T) {
 
 func TestList_NewChild_PrefillsSelectedParent(t *testing.T) {
 	m := newIssueFormFixture()
-	m.list.issues = []Issue{{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Title: "parent", Status: "open"}}
+	m.list.issues = []tuiclient.Issue{{ProjectID: 7, UID: "01TEST-42aa", ShortID: "42aa", Title: "parent", Status: "open"}}
 	m, cmd := stepModel(m, runeKey('N'))
 	if cmd == nil {
 		t.Fatal("N on a selected row produced no open-input command")
@@ -422,6 +426,22 @@ func TestNewChildForm_ParentPrefillIgnoresEditsUntilCleared(t *testing.T) {
 	next, _ := s.Update(tea.KeyPressMsg{Code: '9', Text: "9"})
 	if got := next.fields[4].input.Value(); got != "42aa" {
 		t.Fatalf("locked parent accepted edit; got %q, want 42aa", got)
+	}
+}
+
+func TestNewChildForm_ParentPrefillIgnoresPasteUntilCleared(t *testing.T) {
+	m := newIssueFormFixture()
+	m.input = focusNewIssueField(newNewIssueFormWithParent("42aa"), fieldParent)
+	paste := tea.PasteMsg{Content: "abc4"}
+	m, _ = stepModel(m, paste)
+	if f := m.input.field(fieldParent); f.input.Value() != "42aa" || !f.locked {
+		t.Fatalf("after paste: parent = %q, locked = %v, want 42aa locked", f.input.Value(), f.locked)
+	}
+
+	m, _ = stepModel(m, tea.KeyPressMsg{Code: tea.KeyBackspace})
+	m, _ = stepModel(m, paste)
+	if got := m.input.field(fieldParent).input.Value(); got != "abc4" {
+		t.Fatalf("paste after clearing parent = %q, want abc4", got)
 	}
 }
 
@@ -638,7 +658,7 @@ func TestNewIssueForm_MutationSuccessRoutesToList(t *testing.T) {
 	m.input.saving = true
 	mut := mutationDoneMsg{
 		origin: "form", kind: "create", formGen: m.input.formGen,
-		resp: &MutationResp{Issue: &Issue{UID: "01TEST-99zz", ShortID: "99zz"}},
+		resp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-99zz", ShortID: "99zz"}},
 	}
 	nm, _ := stepModel(m, mut)
 	assertInputKind(t, nm, inputNone)
@@ -703,7 +723,7 @@ func TestNewIssueForm_MutationSuccessRefreshesLabelCache(t *testing.T) {
 	primeLabelCache(&m, 7, 1)
 	mut := mutationDoneMsg{
 		origin: "form", kind: "create", formGen: m.input.formGen,
-		resp: &MutationResp{Issue: &Issue{UID: "01TEST-99zz", ShortID: "99zz", ProjectID: 7}},
+		resp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-99zz", ShortID: "99zz", ProjectID: 7}},
 	}
 	nm, _ := stepModel(m, mut)
 	assertInputKind(t, nm, inputNone)
@@ -729,12 +749,12 @@ func TestNewIssueFormCreateRefetchCarriesConnGen(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	m := openNewIssueForm(t, newIssueFormFixture())
-	m.api = NewClient(srv.URL, srv.Client())
+	m.api = tuiclient.NewClient(srv.URL, srv.Client())
 	m.connGen = 4
 	m.input.saving = true
 	mut := mutationDoneMsg{
 		connGen: 4, origin: "form", kind: "create", formGen: m.input.formGen,
-		resp: &MutationResp{Issue: &Issue{UID: "01TEST-99zz", ShortID: "99zz", ProjectID: 7}},
+		resp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-99zz", ShortID: "99zz", ProjectID: 7}},
 	}
 
 	_, cmd := stepModel(m, mut)
@@ -801,7 +821,7 @@ func TestNewIssueForm_StaleResponseFromPriorFormDropped(t *testing.T) {
 	// Stale response from form A finally lands.
 	stale := mutationDoneMsg{
 		origin: "form", kind: "create", formGen: staleGen,
-		resp: &MutationResp{Issue: &Issue{UID: "01TEST-11bb", ShortID: "11bb", ProjectID: 7}},
+		resp: &tuiclient.MutationResp{Issue: &tuiclient.Issue{UID: "01TEST-11bb", ShortID: "11bb", ProjectID: 7}},
 	}
 	nm, _ := stepModel(m, stale)
 	// Form B must remain open and untouched.
@@ -859,4 +879,58 @@ func TestNewIssueForm_EditorHandoffFollowsBodyIdentity(t *testing.T) {
 	if !s.shouldAdvanceOnEnter() {
 		t.Error("enter on a single-line field must advance to the next field")
 	}
+}
+
+// Ctrl+f forces only the draft the daemon warned about. In an edited draft it
+// moves the cursor, and a second press while the create is in flight does nothing.
+func TestNewIssueForm_ForceCreateAppliesToWarnedDraft(t *testing.T) {
+	ctrlF := tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl}
+	var forced []bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body tuiclient.CreateIssueBody
+		if !assert.NoError(t, json.UnmarshalRead(r.Body, &body)) {
+			return
+		}
+		forced = append(forced, body.ForceNew)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"status":409,"error":{"code":"duplicate_candidates","message":"1 existing issue matches this title","hint":"pass --force-new to create anyway"}}`))
+	}))
+	t.Cleanup(srv.Close)
+	m := newIssueFormFixture()
+	m.api = tuiclient.NewClient(srv.URL, srv.Client())
+	m = typeString(openNewIssueForm(t, m), "Weekly release")
+	press := func(key tea.KeyPressMsg) {
+		t.Helper()
+		var cmd tea.Cmd
+		m, cmd = stepModel(m, key)
+		require.NotNil(t, cmd)
+		require.True(t, m.input.saving)
+		var second tea.Cmd
+		if m, second = stepModel(m, ctrlF); second != nil {
+			second()
+		}
+		m, _ = stepModel(m, cmd())
+		require.Contains(t, m.input.err, "Ctrl+f creates it anyway")
+		require.NotContains(t, m.input.err, "--force-new")
+	}
+
+	submit := tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl}
+	edited := func() {
+		t.Helper()
+		require.Empty(t, m.input.err, "the warning was about the earlier draft")
+		m, _ = stepModel(m, ctrlF)
+		require.False(t, m.input.saving, "an edited draft is not submitted")
+	}
+
+	press(submit)
+	press(ctrlF)
+	m = typeString(m, " two")
+	edited()
+	press(submit)
+	press(ctrlF)
+	m = typeString(pressTabN(m, 1), "Another body")
+	edited()
+
+	require.Equal(t, []bool{false, true, false, true}, forced)
 }

@@ -11,10 +11,14 @@ import (
 )
 
 func (ix *Index) EnsureBuilding(ctx context.Context, key string, gen kitvec.Generation) error {
+	return ix.ensureBuilding(ctx, ix.documentStore, key, gen)
+}
+
+func (ix *Index) ensureBuilding(ctx context.Context, docs documentStore, key string, gen kitvec.Generation) error {
 	if ix.pg != nil && gen.Dimensions > maxPostgresHalfvecDimensions {
 		return fmt.Errorf("vector: postgres halfvec dimensions must not exceed %d (got %d)", maxPostgresHalfvecDimensions, gen.Dimensions)
 	}
-	state, err := ix.generationState(ctx, key)
+	state, err := ix.generationState(ctx, docs, key)
 	if err != nil {
 		return err
 	}
@@ -29,7 +33,7 @@ func (ix *Index) EnsureBuilding(ctx context.Context, key string, gen kitvec.Gene
 		}
 		return nil
 	}
-	if err := ix.lifecycle.EnsureGeneration(ctx, key, gen, kitvec.StateBuilding); err != nil {
+	if err := docs.lifecycle.EnsureGeneration(ctx, key, gen, kitvec.StateBuilding); err != nil {
 		return fmt.Errorf("vector: ensure generation %s: %w", key, err)
 	}
 	return nil
@@ -55,7 +59,11 @@ func (ix *Index) CutOver(ctx context.Context, key string) error {
 	} else if err := ix.lifecycle.SetGenerationState(ctx, key, kitvec.StateActive); err != nil {
 		return err
 	}
-	keys, err := ix.generationKeys(ctx)
+	return ix.reclaimOthers(ctx, ix.documentStore, key, backlog != 0)
+}
+
+func (ix *Index) reclaimOthers(ctx context.Context, docs documentStore, key string, retire bool) error {
+	keys, err := ix.generationKeys(ctx, docs)
 	if err != nil {
 		return err
 	}
@@ -63,12 +71,12 @@ func (ix *Index) CutOver(ctx context.Context, key string) error {
 		if other == key {
 			continue
 		}
-		if backlog != 0 {
-			if err := ix.lifecycle.SetGenerationState(ctx, other, kitvec.StateRetired); err != nil {
+		if retire {
+			if err := docs.lifecycle.SetGenerationState(ctx, other, kitvec.StateRetired); err != nil {
 				return err
 			}
 		}
-		if err := ix.lifecycle.Reclaim(ctx, other); err != nil {
+		if err := docs.lifecycle.Reclaim(ctx, other); err != nil {
 			return err
 		}
 	}
@@ -77,7 +85,7 @@ func (ix *Index) CutOver(ctx context.Context, key string) error {
 
 func (ix *Index) Backlog(ctx context.Context, key string) (int64, error) {
 	if ix.pg != nil {
-		return ix.pg.backlog(ctx, key)
+		return ix.pg.backlog(ctx, key, "issue_vector", "issue_uid")
 	}
 	coverage, err := ix.store.Coverage(ctx, key, "")
 	return coverage.Backlog, err
@@ -91,11 +99,11 @@ func (ix *Index) Coverage(ctx context.Context, key string) (embedded, skipped, b
 	return coverage.Embedded, coverage.Skipped, coverage.Backlog, err
 }
 
-func (ix *Index) generationState(ctx context.Context, key string) (string, error) {
+func (ix *Index) generationState(ctx context.Context, docs documentStore, key string) (string, error) {
 	var state string
-	query := fmt.Sprintf(`SELECT state FROM %s_generations WHERE gen_key = ?`, vectorsPrefix)
+	query := `SELECT state FROM ` + docs.prefix + `_generations WHERE gen_key = ?`
 	if ix.pg != nil {
-		query = `SELECT state FROM issue_vector_generations WHERE gen_key = $1`
+		query = `SELECT state FROM ` + docs.prefix + `_generations WHERE gen_key = $1`
 	}
 	err := ix.db.QueryRowContext(ctx, query, key).Scan(&state)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -115,9 +123,9 @@ type lifecycleStore interface {
 	Reclaim(context.Context, string) error
 }
 
-func (ix *Index) generationKeys(ctx context.Context) ([]string, error) {
+func (ix *Index) generationKeys(ctx context.Context, docs documentStore) ([]string, error) {
 	if ix.pg == nil {
-		generations, err := ix.store.Generations(ctx)
+		generations, err := docs.store.Generations(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -129,9 +137,9 @@ func (ix *Index) generationKeys(ctx context.Context) ([]string, error) {
 	}
 	// A retired generation can retain stamps without chunks, or remain after a failed reclaim.
 	rows, err := ix.db.QueryContext(ctx, `
-		SELECT g.gen_key FROM issue_vector_generations g
+		SELECT g.gen_key FROM `+docs.prefix+`_generations g
 		WHERE g.state <> 'retired'
-		   OR EXISTS (SELECT 1 FROM issue_vector_stamps s WHERE s.generation_id = g.id)`)
+		   OR EXISTS (SELECT 1 FROM `+docs.prefix+`_stamps s WHERE s.generation_id = g.id)`)
 	if err != nil {
 		return nil, err
 	}

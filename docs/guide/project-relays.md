@@ -1,7 +1,7 @@
 ---
 title: Share projects between hubs
 description: Connect a selected project to another Kata daemon, relay it to your devices, and understand sync and recovery.
-last_edited: 2026-12-07
+last_edited: 2026-12-22
 ---
 
 # Share projects between hubs
@@ -202,7 +202,7 @@ Issue and comment creation show one of three states:
 | --- | --- |
 | `pending` | Created locally; still waiting for root proof. |
 | `verified` | The root receipt certifies the accountable actor. |
-| `legacy` | Historical content without creation proof. |
+| `legacy` | No creation proof is available. This can include new work, such as issues created on a spoke joined with `kata federation join` when the hub sends no receipt for them. |
 
 These states describe attribution, not review or approval of the work. Source
 actor and teammate labels stay visible while proof is pending. For work

@@ -70,7 +70,7 @@ adapter interface, not a registration framework.
 
 `internal/notionsync` owns canonical config, Notion reads, property resolution,
 mapping, and safe error translation. Both the CLI-started daemon
-(`cmd/kata/daemon_cmd.go`) and embedded service (`service.go`) install scheduled
+(`internal/cli/daemoncmd/daemon_cmd.go`) and embedded service (`service.go`) install scheduled
 Notion runs. HTTP/manual and scheduled runners share their daemon's progress
 tracker and credential-aware HTTP client. Both entry points retain activity
 admission, event forking, shutdown cancellation, and shared scheduled/manual
@@ -224,9 +224,10 @@ interval cannot overwrite a concurrent interval change with a stale value.
 A stale enable returns 409 without overwriting accepted mappings or scheduling. This is no
 schema change. GitHub callers omit it and retain their current behavior.
 
-One project still has at most one external issue source, including disabled
-bindings. A GitHub binding cannot be replaced with Notion, nor can a Notion
-binding be retargeted to a different source. Use another Kata project. `once`
+A project can have one binding per provider, including disabled bindings, so
+Notion can sync alongside other providers. A Notion binding cannot be
+retargeted to a different source; use another Kata project for a second Notion
+source. `once`
 requires an enabled binding. Disable preserves imports, mappings, cursor, and
 history while fencing further writes. Enabled federation spokes are rejected;
 a hub may import and replicate native Kata events to spokes.
@@ -267,7 +268,7 @@ request headers, or transport dumps in durable errors or logs.
 | --- | --- |
 | Page UUID | Stable `page:<uuid>` import mapping under the data source key |
 | Title property's complete plain text | `[Notion] <title>` by default; `--title-prefix=false` retains the title and adds the `notion` label. Empty text becomes `(untitled)`, prefixed when enabled. |
-| Enhanced markdown | Body followed by `\n---\nImported from Notion: <page-url>` |
+| Enhanced markdown | Body with an empty line between top-level blocks, followed by `\n\n---\nImported from Notion: <page-url>`. Sync compares the text Notion returned, without the signatures in file addresses. |
 | Selected completed status option ID | `status=closed`, `closed_reason=done` |
 | Any other valid status option, or null status | `status=open`, no closed fields |
 | First person in complete selected people property | Owner `notion:<user_uuid>`; empty means unassigned |

@@ -5,17 +5,18 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 func TestEventDescriptionOmitsDeleteReasonFromHeadRow(t *testing.T) {
-	withReason := EventLogEntry{Type: "issue.soft_deleted", Payload: map[string]any{
+	withReason := tuiclient.EventLogEntry{Type: "issue.soft_deleted", Payload: map[string]any{
 		"deleted_at": "2026-09-15T01:02:03Z", "reason": "duplicate of the import task",
 	}}
 	assert.Equal(t, "deleted", eventDescription(withReason))
 }
 
 func TestEventChunkWrapsLongDeleteReasonOnNarrowPane(t *testing.T) {
-	e := EventLogEntry{Type: "issue.soft_deleted", Actor: "reviewer", Payload: map[string]any{
+	e := tuiclient.EventLogEntry{Type: "issue.soft_deleted", Actor: "reviewer", Payload: map[string]any{
 		"deleted_at": "2026-09-15T01:02:03Z",
 		"reason":     "duplicate of the import task tracked upstream, trailing-marker",
 	}}
@@ -31,14 +32,14 @@ func TestEventChunkWrapsLongDeleteReasonOnNarrowPane(t *testing.T) {
 }
 
 func TestEventChunkWithoutDeleteReasonIsSingleRow(t *testing.T) {
-	e := EventLogEntry{Type: "issue.soft_deleted", Actor: "reviewer", Payload: map[string]any{
+	e := tuiclient.EventLogEntry{Type: "issue.soft_deleted", Actor: "reviewer", Payload: map[string]any{
 		"deleted_at": "2026-09-15T01:02:03Z",
 	}}
 	assert.Len(t, eventChunkLines(e, 40, false, nil), 1)
 }
 
 func TestEventChunkKeepsMultilineDeleteReasonOnOneRow(t *testing.T) {
-	e := EventLogEntry{Type: "issue.soft_deleted", Actor: "reviewer", Payload: map[string]any{
+	e := tuiclient.EventLogEntry{Type: "issue.soft_deleted", Actor: "reviewer", Payload: map[string]any{
 		"deleted_at": "2026-09-15T01:02:03Z", "reason": "duplicate of the import task\nsee the thread",
 	}}
 	lines := eventChunkLines(e, 200, false, nil)

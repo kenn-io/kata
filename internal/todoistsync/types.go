@@ -48,6 +48,8 @@ type Task struct {
 	Checked     bool
 	Deleted     bool
 	Recurring   bool
+	// OccurrenceDate is the due date of a repeating task's current occurrence.
+	OccurrenceDate string
 	// UpdatedAtUnknown records that Todoist reported updated_at as null, so
 	// UpdatedAt holds a fallback that cannot order observations.
 	UpdatedAtUnknown bool

@@ -12,7 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -42,7 +43,7 @@ func TestServiceCloseTerminatesActiveEventStream(t *testing.T) {
 		Author:    "example-user",
 	})
 	require.NoError(t, err)
-	service.broadcaster.Broadcast(daemon.NewEventMsg(project.ID, event))
+	service.broadcaster.Broadcast(httpd.NewEventMsg(project.ID, event))
 
 	reader := bufio.NewReader(response.Body)
 	eventSeen := make(chan error, 1)
@@ -104,8 +105,8 @@ func TestServiceEnsureProjectBroadcastsAndEnqueuesExactCreatedEvent(t *testing.T
 	t.Cleanup(func() { require.NoError(t, service.Close()) })
 
 	sink := &serviceRecordingSink{}
-	service.publish = daemon.NewEventPublisher(service.broadcaster, sink)
-	subscription := service.broadcaster.Subscribe(daemon.SubFilter{})
+	service.publish = httpd.NewEventPublisher(service.broadcaster, sink)
+	subscription := service.broadcaster.Subscribe(httpd.SubFilter{})
 	defer subscription.Unsub()
 
 	result, err := service.EnsureProject(t.Context(), ProjectSpec{
@@ -114,13 +115,13 @@ func TestServiceEnsureProjectBroadcastsAndEnqueuesExactCreatedEvent(t *testing.T
 	require.NoError(t, err)
 	require.True(t, result.Created)
 
-	var msg daemon.StreamMsg
+	var msg httpd.StreamMsg
 	select {
 	case msg = <-subscription.Ch:
 	case <-time.After(time.Second):
 		t.Fatal("project creation event was not broadcast")
 	}
-	require.Equal(t, daemon.StreamKindEvent, msg.Kind)
+	require.Equal(t, httpd.StreamKindEvent, msg.Kind)
 	require.NotNil(t, msg.Event)
 	assert.Equal(t, "project.created", msg.Event.Type)
 	assert.Equal(t, db.SystemActor, msg.Event.Actor)

@@ -189,12 +189,14 @@ func EnsureProjectConfigHeader(path string) (bool, error) {
 	return true, nil
 }
 
-// ValidateProjectName rejects names that can spoof terminal output when echoed
-// by CLI/TUI surfaces. Names may contain printable Unicode and spaces, but not
-// control characters, ESC, newlines, or other non-printable runes.
+// ValidateProjectName reserves # for issue references and rejects characters
+// that can spoof terminal output.
 func ValidateProjectName(name string) error {
 	if strings.TrimSpace(name) == "" {
 		return fmt.Errorf("name must be non-empty")
+	}
+	if strings.Contains(name, "#") {
+		return fmt.Errorf("project names cannot contain #")
 	}
 	for _, r := range name {
 		if unicode.IsControl(r) || !unicode.IsPrint(r) {

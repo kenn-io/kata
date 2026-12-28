@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/metadata"
 )
 
@@ -112,13 +113,13 @@ func (s *Store) ReconcileDueNotification(ctx context.Context, input db.Reconcile
 				return err
 			}
 		}
-		var unblocked db.Unblocked
-		if db.NotifyOnUnblock(jsontext.Value(issue.Metadata)) {
+		var unblocked crondb.Unblocked
+		if crondb.NotifyOnUnblock(jsontext.Value(issue.Metadata)) {
 			if unblocked, err = blockerStatesTx(ctx, tx, issue.ID); err != nil {
 				return err
 			}
 		}
-		patch, err := db.PlanDueNotification(
+		patch, err := crondb.PlanDueNotification(
 			jsontext.Value(issue.Metadata), owner, issue.Author, input.Now,
 			input.DefaultTimezone, scheduledTimezone, history, unblocked,
 		)
@@ -147,7 +148,7 @@ func (s *Store) ReconcileDueNotification(ctx context.Context, input db.Reconcile
 				return fmt.Errorf("validate %q: %w", key, err)
 			}
 		}
-		updated, diff, err := patchedMetadata(issue.Metadata, patch)
+		updated, diff, err := patchAndDiffMetadata(issue.Metadata, patch)
 		if err != nil {
 			return err
 		}
@@ -161,11 +162,7 @@ func (s *Store) ReconcileDueNotification(ctx context.Context, input db.Reconcile
 			string(updated), newRevision, updatedAt, issue.ID); err != nil {
 			return mapSQLError(err, nil)
 		}
-		payload, err := json.Marshal(struct {
-			Diff        map[string]metadataKeyDiffPayload `json:"diff"`
-			RevisionNew int64                             `json:"revision_new"`
-			UpdatedAt   string                            `json:"updated_at"`
-		}{Diff: diff, RevisionNew: newRevision, UpdatedAt: updatedAt})
+		payload, err := db.MarshalIssueMetadataUpdatePayload(diff, newRevision, updatedAt)
 		if err != nil {
 			return fmt.Errorf("marshal due notification event: %w", err)
 		}
@@ -219,24 +216,24 @@ var blockerStatesSQL = `
 
 // blockerStatesTx returns the departure of the blocker that stopped blocking
 // last, or the zero value when the issue has no blockers or any is still open.
-func blockerStatesTx(ctx context.Context, tx *sql.Tx, issueID int64) (db.Unblocked, error) {
+func blockerStatesTx(ctx context.Context, tx *sql.Tx, issueID int64) (crondb.Unblocked, error) {
 	rows, err := tx.QueryContext(ctx, blockerStatesSQL, issueID)
 	if err != nil {
-		return db.Unblocked{}, fmt.Errorf("read due notification blockers: %w", mapSQLError(err, nil))
+		return crondb.Unblocked{}, fmt.Errorf("read due notification blockers: %w", mapSQLError(err, nil))
 	}
 	defer func() { _ = rows.Close() }()
-	var blockers []db.BlockerState
+	var blockers []crondb.BlockerState
 	for rows.Next() {
-		var b db.BlockerState
+		var b crondb.BlockerState
 		if err := rows.Scan(&b.UID, &b.OtherProject, &b.Closed, &b.Deleted, &b.Archived, &b.ClosedEvent, &b.DeletedEvent, &b.ArchiveEvent); err != nil {
-			return db.Unblocked{}, fmt.Errorf("scan due notification blocker: %w", mapSQLError(err, nil))
+			return crondb.Unblocked{}, fmt.Errorf("scan due notification blocker: %w", mapSQLError(err, nil))
 		}
 		blockers = append(blockers, b)
 	}
 	if err := rows.Err(); err != nil {
-		return db.Unblocked{}, fmt.Errorf("read due notification blockers: %w", mapSQLError(err, nil))
+		return crondb.Unblocked{}, fmt.Errorf("read due notification blockers: %w", mapSQLError(err, nil))
 	}
-	return db.LastDeparture(blockers), nil
+	return crondb.LastDeparture(blockers), nil
 }
 
 func issueMetadataHistoryTx(ctx context.Context, tx *sql.Tx, issueID int64, issueUID string) ([]db.Event, error) {

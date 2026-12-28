@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func TestReadyIndexMigrationUpgrades(t *testing.T) {
@@ -20,7 +20,7 @@ func TestReadyIndexMigrationUpgrades(t *testing.T) {
 	for _, sourceVersion := range []int{45, 46, 48} {
 		t.Run(fmt.Sprint(sourceVersion), func(t *testing.T) {
 			ctx := t.Context()
-			dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+			dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 			t.Cleanup(cleanup)
 			const schema = "ready_priority_upgrade"
 			store, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: schema, SchemaMode: pgstore.SchemaModeBootstrap})

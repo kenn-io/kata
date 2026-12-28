@@ -16,7 +16,15 @@ type AuditClosesQuery struct {
 
 	// Until RFC3339 timestamp (default: now)
 	Until *string `json:"until,omitempty"`
+
+	// Actor Filter by the actor who closed the issue
 	Actor *string `json:"actor,omitempty"`
+
+	// Issue Issue reference in the audited project
+	Issue *string `json:"issue,omitempty"`
+
+	// Session Exact session_id recorded on the close
+	Session *string `json:"session,omitempty"`
 
 	// Parent filter to closes of children of parent <ref>
 	Parent     *string `json:"parent,omitempty"`
@@ -109,8 +117,13 @@ func (d DigestGlobalQuery) Validate() error {
 }
 
 type PollEventsQuery struct {
-	AfterID *int64 `json:"after_id,omitempty"`
-	Limit   *int64 `json:"limit,omitempty"`
+	// Type Include event types starting with any of these literal, case-sensitive prefixes. Repeat for multiple prefixes.
+	Type []string `json:"type,omitempty"`
+
+	// ExcludeType Exclude event types starting with any of these literal, case-sensitive prefixes. Exclusions win. Reset signals always pass.
+	ExcludeType []string `json:"exclude_type,omitempty"`
+	AfterID     *int64   `json:"after_id,omitempty"`
+	Limit       *int64   `json:"limit,omitempty"`
 }
 
 type StreamEventsQuery struct {
@@ -119,6 +132,12 @@ type StreamEventsQuery struct {
 
 	// ProjectID Optional project ID filter. Omit to stream all visible project events.
 	ProjectID *int64 `json:"project_id,omitempty"`
+
+	// Type Include event types starting with any of these literal, case-sensitive prefixes. Repeat for multiple prefixes.
+	Type []string `json:"type,omitempty"`
+
+	// ExcludeType Exclude event types starting with any of these literal, case-sensitive prefixes. Exclusions win. Reset signals always pass.
+	ExcludeType []string `json:"exclude_type,omitempty"`
 }
 
 type GetFederationStatusQuery struct {
@@ -136,7 +155,10 @@ type ListAllIssuesQuery struct {
 	IncludeTotal *bool `json:"include_total,omitempty"`
 
 	// Compact Leave out issue bodies and keep only the metadata keys meta filters name, so a large issue cannot make the page too large to read
-	Compact   *bool                     `json:"compact,omitempty"`
+	Compact *bool `json:"compact,omitempty"`
+
+	// OmitBody Leave out issue bodies while keeping metadata whole
+	OmitBody  *bool                     `json:"omit_body,omitempty"`
 	ProjectID *int64                    `json:"project_id,omitempty"`
 	Status    *ListAllIssuesQueryStatus `json:"status,omitempty"`
 
@@ -389,6 +411,12 @@ func (d DigestProjectQuery) Validate() error {
 }
 
 type PollProjectEventsQuery struct {
+	// Type Include event types starting with any of these literal, case-sensitive prefixes. Repeat for multiple prefixes.
+	Type []string `json:"type,omitempty"`
+
+	// ExcludeType Exclude event types starting with any of these literal, case-sensitive prefixes. Exclusions win. Reset signals always pass.
+	ExcludeType []string `json:"exclude_type,omitempty"`
+
 	// Issue Filter subject history by issue short ID, qualified ref, or UID.
 	Issue   *string `json:"issue,omitempty"`
 	AfterID *int64  `json:"after_id,omitempty"`
@@ -557,8 +585,11 @@ type ListIssuesQuery struct {
 	IncludeTotal *bool `json:"include_total,omitempty"`
 
 	// Compact Leave out issue bodies and keep only the metadata keys meta filters name, so a large issue cannot make the page too large to read
-	Compact *bool                  `json:"compact,omitempty"`
-	Status  *ListIssuesQueryStatus `json:"status,omitempty"`
+	Compact *bool `json:"compact,omitempty"`
+
+	// OmitBody Leave out issue bodies while keeping metadata whole
+	OmitBody *bool                  `json:"omit_body,omitempty"`
+	Status   *ListIssuesQueryStatus `json:"status,omitempty"`
 
 	// Priority exact priority filter (0..4 or none for unset); empty = no filter
 	Priority *string `json:"priority,omitempty"`
@@ -805,6 +836,45 @@ func (r ReadyIssuesGlobalQuery) Validate() error {
 	return errors
 }
 
+type SearchAllIssuesQuery struct {
+	Q    string                   `json:"q" validate:"required"`
+	Mode SearchAllIssuesQueryMode `json:"mode" validate:"required"`
+
+	// ProjectIds Restrict to these positive project IDs
+	ProjectIds []int64 `json:"project_ids,omitempty"`
+	Cursor     *string `json:"cursor,omitempty"`
+
+	// Limit Maximum results per page, default 20
+	Limit          *int64                      `json:"limit,omitempty"`
+	Status         *SearchAllIssuesQueryStatus `json:"status,omitempty"`
+	IncludeDeleted *bool                       `json:"include_deleted,omitempty"`
+	Label          []string                    `json:"label,omitempty"`
+	ExcludeLabel   []string                    `json:"exclude_label,omitempty"`
+}
+
+func (s SearchAllIssuesQuery) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(s.Q, "required"); err != nil {
+		errors = errors.Append("Q", err)
+	}
+	if v, ok := any(s.Mode).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Mode", err)
+		}
+	}
+	if s.Status != nil {
+		if v, ok := any(s.Status).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Status", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type ListUIFoldersQuery struct {
 	Path *string `json:"path,omitempty"`
 }
@@ -828,13 +898,33 @@ func (r ReadUILaunchTargetQuery) Validate() error {
 }
 
 type ReadUIReferencesQuery struct {
-	Q          *string  `json:"q,omitempty"`
-	ProjectUID *string  `json:"project_uid,omitempty"`
-	IssueUID   []string `json:"issue_uid,omitempty"`
-	Limit      *int64   `json:"limit,omitempty"`
+	Q *string `json:"q,omitempty"`
+
+	// Status Issue status; omit to search open and closed issues
+	Status     *ReadUIReferencesQueryStatus `json:"status,omitempty"`
+	ProjectUID *string                      `json:"project_uid,omitempty"`
+	IssueUID   []string                     `json:"issue_uid,omitempty"`
+	Limit      *int64                       `json:"limit,omitempty"`
+}
+
+func (r ReadUIReferencesQuery) Validate() error {
+	var errors runtime.ValidationErrors
+	if r.Status != nil {
+		if v, ok := any(r.Status).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Status", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
 }
 
 type ReadUISnapshotQuery struct {
+	// ListVersion Version of the list held by the browser when selecting an issue.
+	ListVersion      *string                           `json:"list_version,omitempty"`
 	View             *string                           `json:"view,omitempty"`
 	ProjectUID       *string                           `json:"project_uid,omitempty"`
 	Status           []string                          `json:"status,omitempty"`

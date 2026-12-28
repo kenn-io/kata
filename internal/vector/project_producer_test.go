@@ -13,15 +13,16 @@ import (
 	"testing"
 	"time"
 
-	"go.kenn.io/kata/internal/activity"
-
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/activity"
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/embedding"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 	"go.kenn.io/kata/internal/vector"
 )
 
@@ -43,7 +44,7 @@ func TestEmbeddingProjectWaitsForDesignatedProducer(t *testing.T) {
 					require.NoError(t, err)
 					t.Cleanup(func() { require.NoError(t, ix.Close()) })
 				} else {
-					dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
+					dsn, cleanup := pgenv.NewPostgresWithPgvectorContainer(t, ctx)
 					t.Cleanup(cleanup)
 					s, err := pgstore.Open(ctx, dsn)
 					require.NoError(t, err)
@@ -117,11 +118,11 @@ func TestEmbeddingProjectWaitsForDesignatedProducer(t *testing.T) {
 					_, _, err = source.CreateIssue(ctx, db.CreateIssueParams{ProjectID: privateProject.ID, Title: "Private local content", Author: "member"})
 					require.NoError(t, err)
 				}
-				broadcast := daemon.NewEventBroadcaster()
-				publisher := daemon.NewEventPublisher(broadcast, nil)
-				sub := broadcast.Subscribe(daemon.SubFilter{ProjectID: project.ID})
+				broadcast := httpd.NewEventBroadcaster()
+				publisher := httpd.NewEventPublisher(broadcast, nil)
+				sub := broadcast.Subscribe(httpd.SubFilter{ProjectID: project.ID})
 				t.Cleanup(sub.Unsub)
-				reconciler := daemon.NewReconciler(source, ix, client, daemon.ReconcilerConfig{SweepEvery: time.Hour, BatchSize: 1, OnProjectEvent: func(event db.Event, fork activity.Admission) { publisher.EventFrom(event.ProjectID, event, fork) }})
+				reconciler := search.NewReconciler(source, ix, client, search.ReconcilerConfig{SweepEvery: time.Hour, BatchSize: 1, OnProjectEvent: func(event db.Event, fork activity.Admission) { publisher.EventFrom(event.ProjectID, event, fork) }})
 				runCtx, cancel := context.WithCancel(ctx)
 				t.Cleanup(cancel)
 				done := make(chan error, 1)
@@ -173,7 +174,7 @@ func TestEmbeddingProjectWaitsForDesignatedProducer(t *testing.T) {
 				if mode == "local_producer" || mode == "paused_local" || mode == "root_default" {
 					_, err := source.PatchProjectMetadata(ctx, db.PatchProjectMetadataIn{ProjectID: project.ID, Actor: "member", Patch: map[string]jsontext.Value{"area": jsontext.Value(`"example-area"`)}})
 					require.NoError(t, err)
-					replay := daemon.NewReconciler(source, ix, client, daemon.ReconcilerConfig{SweepEvery: time.Hour})
+					replay := search.NewReconciler(source, ix, client, search.ReconcilerConfig{SweepEvery: time.Hour})
 					replayCtx, stop := context.WithCancel(ctx)
 					t.Cleanup(stop)
 					replayed := make(chan error, 1)

@@ -16,6 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"go.kenn.io/kit/stacktest"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/diagnostics"
 	"go.kenn.io/kata/internal/mcpevents"
@@ -185,4 +188,56 @@ func (*DoctorSink) Enqueue(db.Event) {}
 func (s *DoctorSink) Diagnostics() diagnostics.Hooks {
 	s.Reads.Add(1)
 	return diagnostics.Hooks{Available: true, Hooks: []diagnostics.Hook{}}
+}
+
+// CaptureHookSink records the events that would run hooks.
+type CaptureHookSink struct {
+	Events []db.Event
+}
+
+// Enqueue records evt.
+func (s *CaptureHookSink) Enqueue(evt db.Event) {
+	s.Events = append(s.Events, evt)
+}
+
+// AssertNoReceive asserts that no StreamMsg arrives on ch within the timeout.
+// A delivery is reported via t.Fatalf, surfacing the offending message.
+func AssertNoReceive(t *testing.T, ch <-chan httpd.StreamMsg, timeout time.Duration, label string) {
+	t.Helper()
+	select {
+	case got := <-ch:
+		t.Fatalf("%s: unexpected delivery %+v", label, got)
+	case <-time.After(timeout):
+	}
+}
+
+// AssertChannelClosed waits up to timeout for ch to be closed, draining any
+// values delivered in the meantime. Any value received before the close is
+// discarded — callers that care about delivered values should drain explicitly.
+func AssertChannelClosed(t *testing.T, ch <-chan httpd.StreamMsg, timeout time.Duration, label string) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			break
+		}
+		select {
+		case _, ok := <-ch:
+			if !ok {
+				return
+			}
+		case <-time.After(remaining):
+		}
+	}
+	stacktest.Dump(t)
+	t.Fatalf("%s: channel was not closed within %s", label, timeout)
+}
+
+// BroadcastEvent constructs a synthetic issue.created event with the given
+// IDs and broadcasts it through b.
+func BroadcastEvent(b *httpd.EventBroadcaster, projectID, eventID int64) {
+	b.Broadcast(httpd.NewEventMsg(projectID, db.Event{
+		ID: eventID, ProjectID: projectID, Type: "issue.created",
+	}))
 }

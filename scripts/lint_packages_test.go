@@ -102,6 +102,20 @@ func TestLintPackagesFollowsTargetPlatform(t *testing.T) {
 	assert.Equal(t, []string{"./platform"}, onWindows)
 }
 
+func TestLintPackagesForSeveralPlatforms(t *testing.T) {
+	t.Setenv("LINT_GOOS", "linux,windows")
+	repo := newLintRepo(t)
+	repo.write(t, "changed/a.go", "package changed\n\nvar A int\n")
+	both, err := repo.packages(t, "HEAD", "linux")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"./changed"}, both)
+
+	repo.write(t, "platform/a_windows.go", "package platform\n")
+	different, err := repo.packages(t, "HEAD", "linux")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"./..."}, different, "no list of packages fits both")
+}
+
 func TestLintPackagesSelectsEverythingForLinterChanges(t *testing.T) {
 	for _, name := range []string{"go.mod", ".golangci.yml", "Makefile"} {
 		t.Run(name, func(t *testing.T) {

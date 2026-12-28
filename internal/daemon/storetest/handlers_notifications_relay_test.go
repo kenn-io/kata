@@ -10,8 +10,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/notification"
 )
@@ -24,7 +27,7 @@ func TestNotifyRelayPreservesSourceActor(t *testing.T) {
 		params := daemontest.RelayReplicaParams(t, store)
 		params.HubURL = "http://127.0.0.1:1"
 		params.Credential.HubURL = params.HubURL
-		replica, err := daemon.EnsureFederationReplica(ctx, store, credentials, nil, params)
+		replica, err := replica.EnsureFederationReplica(ctx, store, credentials, nil, params)
 		require.NoError(t, err)
 		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
 			ProjectID: replica.Project.ID, Title: "Review finding", Author: "source-assistant", Owner: new("sync-agent"),
@@ -34,7 +37,7 @@ func TestNotifyRelayPreservesSourceActor(t *testing.T) {
 			_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: actor, Body: "Finding"})
 			require.NoError(t, err)
 		}
-		d := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now(), FederationCredentials: credentials})
+		d := daemon.NewServer(httpd.Config{DB: store, StartedAt: time.Now(), FederationCredentials: credentials})
 		t.Cleanup(func() { _ = d.Close() })
 		server := httptest.NewServer(d.Handler())
 		t.Cleanup(server.Close)

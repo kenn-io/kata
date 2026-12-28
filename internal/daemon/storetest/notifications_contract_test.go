@@ -13,12 +13,14 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 // These are the broadcast product contracts: local direct-child discovery,
@@ -32,7 +34,7 @@ func TestNotifyBroadcastBackendContracts(t *testing.T) {
 				if testing.Short() {
 					t.Skip("requires postgres testcontainer")
 				}
-				dsn, cleanup := testenv.NewPostgresContainer(t, t.Context())
+				dsn, cleanup := pgenv.NewPostgresContainer(t, t.Context())
 				t.Cleanup(cleanup)
 				store, err = pgstore.Open(t.Context(), dsn)
 			} else {
@@ -40,7 +42,7 @@ func TestNotifyBroadcastBackendContracts(t *testing.T) {
 			}
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = store.Close() })
-			d := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now().UTC()})
+			d := daemon.NewServer(httpd.Config{DB: store, StartedAt: time.Now().UTC()})
 			t.Cleanup(func() { _ = d.Close() })
 			server := httptest.NewServer(d.Handler())
 			t.Cleanup(server.Close)
@@ -159,7 +161,7 @@ func TestNotifyGuardBackendContracts(t *testing.T) {
 				if testing.Short() {
 					t.Skip("requires postgres testcontainer")
 				}
-				dsn, cleanup := testenv.NewPostgresContainer(t, t.Context())
+				dsn, cleanup := pgenv.NewPostgresContainer(t, t.Context())
 				t.Cleanup(cleanup)
 				store, err = pgstore.Open(t.Context(), dsn)
 			} else {
@@ -167,7 +169,7 @@ func TestNotifyGuardBackendContracts(t *testing.T) {
 			}
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = store.Close() })
-			d := daemon.NewServer(daemon.ServerConfig{DB: store, StartedAt: time.Now().UTC()})
+			d := daemon.NewServer(httpd.Config{DB: store, StartedAt: time.Now().UTC()})
 			t.Cleanup(func() { _ = d.Close() })
 			server := httptest.NewServer(d.Handler())
 			t.Cleanup(server.Close)

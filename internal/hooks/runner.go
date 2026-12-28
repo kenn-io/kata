@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/processtree"
 	"go.kenn.io/kit/consolewindow"
+	"go.kenn.io/kit/processtree"
 )
 
 // runRecord is the JSONL line shape for runs.jsonl. The dispatcher's
@@ -329,7 +329,8 @@ func buildEnv(baseEnv, userEnv []string, evt db.Event, asnap AliasSnapshot, hasA
 	env := make([]string, 0, len(baseEnv)+len(userEnv)+8)
 	for _, variable := range baseEnv {
 		name, _, _ := strings.Cut(variable, "=")
-		if strings.EqualFold(name, "KATA_TEAMMATE") {
+		switch strings.ToUpper(name) {
+		case "KATA_TEAMMATE", "KATA_TRANSCRIPT_AGENT", "KATA_TRANSCRIPT_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID":
 			continue
 		}
 		env = append(env, variable)

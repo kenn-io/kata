@@ -13,8 +13,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -22,7 +24,7 @@ type notificationReadHostAccess struct {
 	daemontest.CommentProjectHostAccess
 }
 
-func (a notificationReadHostAccess) Authorize(ctx context.Context, request daemon.HostAccessRequest) (daemon.HostAccessDecision, error) {
+func (a notificationReadHostAccess) Authorize(ctx context.Context, request httpd.HostAccessRequest) (httpd.HostAccessDecision, error) {
 	decision, err := a.CommentProjectHostAccess.Authorize(ctx, request)
 	decision.Revalidate = func(context.Context) error { return nil }
 	return decision, err
@@ -37,10 +39,10 @@ func TestNotificationReferencesFollowProjectAccess(t *testing.T) {
 				actor := "nonmember"
 				if authority == "host" {
 					actor = "member" // Native project access permits the target; the host denies it.
-					d := daemon.NewServer(daemon.ServerConfig{DB: store, HostAccess: notificationReadHostAccess{daemontest.CommentProjectHostAccess{DeniedProjectID: f.Private.ID}}})
+					d := daemon.NewServer(httpd.Config{DB: store, HostAccess: notificationReadHostAccess{daemontest.CommentProjectHostAccess{DeniedProjectID: f.Private.ID}}})
 					t.Cleanup(func() { _ = d.Close() })
 					f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-						r = r.WithContext(daemon.WithPrincipal(r.Context(), daemon.Principal{Kind: daemon.PrincipalHost, Subject: "reader", Actor: actor}))
+						r = r.WithContext(httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "reader", Actor: actor}))
 						d.Handler().ServeHTTP(w, r)
 					}))
 					t.Cleanup(f.Server.Close)

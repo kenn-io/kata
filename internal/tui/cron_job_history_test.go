@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kata/pkg/client/generated"
 )
 
@@ -127,7 +128,7 @@ type cronReloadReadAPI struct {
 	projectRunReads int
 }
 
-func (a *cronReloadReadAPI) ListCronRuns(ctx context.Context, id int64) (CronRunPage, error) {
+func (a *cronReloadReadAPI) ListCronRuns(ctx context.Context, id int64) (tuiclient.CronRunPage, error) {
 	a.projectRunReads++
 	return a.cronReadTestAPI.ListCronRuns(ctx, id)
 }

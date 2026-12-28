@@ -1,0 +1,706 @@
+package commands
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
+	"go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/hooks"
+	"go.kenn.io/kata/internal/telemetry"
+	"go.kenn.io/kata/internal/version"
+)
+
+func waitCLIUseMarker(t *testing.T, prefix string) {
+	t.Helper()
+	target := cli.UseTarget.Load()
+	require.NotNil(t, target)
+	marker := client.TelemetryDayMarkerPath(*target, prefix)
+	waitCLIUseMarkerPath(t, marker)
+}
+
+func waitCLIUseMarkerPath(t *testing.T, marker string) {
+	t.Helper()
+	day := cli.CLIUseNow().UTC().Format(time.DateOnly)
+	//nolint:kennlint // sleeptest: The daily marker signals that the real HTTP response was handled.
+	require.Eventually(t, func() bool { return client.ReadTelemetryDayMarker(marker) == day }, 5*time.Second, time.Millisecond)
+}
+
+var cliSurface = []map[string]any{{"surface": "cli"}}
+
+func TestCLIUseSkipsTaggedGoInstall(t *testing.T) {
+	oldVersion, oldCommit := version.Version, version.Commit
+	version.Version, version.Commit = "v0.23.0", "unknown"
+	t.Cleanup(func() { version.Version, version.Commit = oldVersion, oldCommit })
+	t.Setenv("TELEMETRY_ENABLED", "1")
+	t.Setenv("KATA_TELEMETRY_ENABLED", "")
+	t.Setenv(hooks.HookVersionEnv, "")
+	t.Setenv("KATA_HOME", t.TempDir())
+	clitest.StubIsTTY(t, true)
+	assert.False(t, cli.ReportsCLIUse(clitest.FindCommand(t, "projects", "list")))
+	target := clitest.NewCLIUseDaemon(t)
+	clitest.SettledCLIUse(t, func(t *testing.T) {
+		cmd := clitest.FindCommand(t, "agent-contract-hook")
+		cmd.SetContext(t.Context())
+		cli.UseTarget.Store(&client.ResolvedDaemon{BaseURL: target.URL})
+		t.Cleanup(func() { cli.UseTarget.Store(nil) })
+		require.True(t, cli.ReportsAgentUse(cmd))
+		cli.ReportCLIUse(cmd)
+		synctest.Wait()
+		assert.Zero(t, target.Posts.Load())
+		version.Commit = "1234567"
+		require.True(t, telemetry.Eligible())
+		cli.ReportCLIUse(cmd)
+		synctest.Wait()
+		target.WaitForPosts(t, 1)
+	})
+}
+
+func TestCLIUseReportsThroughDaemon(t *testing.T) {
+	baseline, err := realdaemon.RunCmdOutput(t, realdaemon.NewCLIUseEnv(t, nil), "projects", "list")
+	require.NoError(t, err)
+	capture := &clitest.CLIUseTelemetry{}
+	env := realdaemon.NewCLIUseEnv(t, capture)
+
+	first, err := realdaemon.RunCmdOutput(t, env, "projects", "list")
+	require.NoError(t, err)
+	target := cli.UseTarget.Load()
+	require.NotNil(t, target, "the command's own resolution records its target")
+	assert.Equal(t, env.URL, target.BaseURL)
+	assert.Equal(t, client.DaemonSourceInjected, target.Source)
+	waitCLIUseMarker(t, "cli-opened-")
+
+	assert.Equal(t, baseline, first)
+	assert.Equal(t, cliSurface, capture.Recorded(), "the daemon forwards the command's cli open")
+}
+
+func TestCLIUseSkipsAgentCallers(t *testing.T) {
+	t.Run("agent output modes and hook children", func(t *testing.T) {
+		for _, test := range []struct {
+			name string
+			hook string
+			args []string
+		}{
+			{name: "agent flag", args: []string{"projects", "list", "--agent"}},
+			{name: "agent format", args: []string{"projects", "list", "--format", "agent"}},
+			{name: "daemon hook child", hook: "1", args: []string{"projects", "list"}},
+			{name: "harness context", args: []string{"inbox", "--context", "--all", "--for", "actor/teammate"}},
+		} {
+			t.Run(test.name, func(t *testing.T) {
+				capture := &clitest.CLIUseTelemetry{}
+				env := realdaemon.NewCLIUseEnv(t, capture)
+				t.Setenv(hooks.HookVersionEnv, test.hook)
+
+				clitest.SettledCLIUse(t, func(t *testing.T) {
+					_, err := realdaemon.RunCmdOutput(t, env, test.args...)
+					require.NoError(t, err)
+				})
+				require.NotNil(t, cli.UseTarget.Load(), "the command resolved a daemon")
+				if test.hook != "" {
+					assert.Equal(t, []map[string]any{{"call_count_bucket": "1-10"}}, capture.Recorded())
+				} else {
+					assert.Empty(t, capture.Recorded())
+				}
+			})
+		}
+	})
+
+	for _, args := range [][]string{{"attention-hook", "start"}, {"agent-hook", "attention", "start"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			capture := &clitest.CLIUseTelemetry{}
+			env, dir, pid := realdaemon.SetupCLIWorkspaceOptions(t, func(cfg *httpd.Config) { cfg.Telemetry = capture })
+			t.Setenv(hooks.HookVersionEnv, "")
+			t.Cleanup(func() { cli.UseTarget.Store(nil) })
+			if args[0] == "attention-hook" {
+				t.Setenv("KATA_SERVER", env.URL)
+				t.Setenv("KATA_REF", "")
+				t.Setenv("CLAUDE_PROJECT_DIR", dir)
+				for _, args := range [][]string{
+					{"attention-hook", "--help"},
+					{"attention-hook", "foo"},
+					{"attention-hook", "start"},
+					{"agent-hook", "attention", "start"},
+				} {
+					clitest.SettledCLIUse(t, func(t *testing.T) {
+						_, _, err := realdaemon.RunCmdCapture(t, env, args...)
+						require.NoError(t, err)
+					})
+					require.Nil(t, cli.UseTarget.Load(), args)
+					require.Empty(t, capture.Recorded(), args)
+				}
+				clitest.SettledCLIUse(t, func(t *testing.T) {
+					_, _, err := clitest.ExecuteAgentHook(t, strings.NewReader(`{}`), "agent-hook", "attention-native", "claude", "start")
+					require.NoError(t, err)
+				})
+				require.Nil(t, cli.UseTarget.Load())
+				require.Empty(t, capture.Recorded())
+			}
+			t.Setenv("KATA_REF", realdaemon.CreateIssue(t, env, pid, "launcher-tracked work"))
+
+			clitest.SettledCLIUse(t, func(t *testing.T) {
+				require.NoError(t, realdaemon.RunAttnHook(t, env, dir, args...))
+			})
+
+			require.NotNil(t, cli.UseTarget.Load(), "the hook resolved a daemon")
+			assert.Equal(t, []map[string]any{{"call_count_bucket": "1-10"}}, capture.Recorded())
+		})
+	}
+
+	t.Run("command classification", func(t *testing.T) {
+		t.Setenv(hooks.HookVersionEnv, "")
+		clitest.StubIsTTY(t, true)
+		for _, test := range []struct {
+			path []string
+			want bool
+		}{
+			{path: []string{"mcp", "serve"}, want: false},
+			{path: []string{"agent-hook", "attention", "start"}, want: false},
+			{path: []string{"agent-hook", "contract"}, want: false},
+			{path: []string{"agent-contract-hook"}, want: false},
+			{path: []string{"projects", "list"}, want: true},
+			{path: []string{"create"}, want: true},
+			{path: []string{"mcp", "status"}, want: true},
+		} {
+			t.Run(strings.Join(test.path, " "), func(t *testing.T) {
+				assert.Equal(t, test.want, cli.ReportsCLIUse(clitest.FindCommand(t, test.path...)))
+			})
+		}
+	})
+}
+
+func TestCLIUseNeverStartsDaemon(t *testing.T) {
+	t.Run("command against an unreachable daemon", func(t *testing.T) {
+		t.Setenv("KATA_HOME", t.TempDir())
+		t.Setenv("KATA_AUTH_TOKEN", "")
+		t.Setenv(hooks.HookVersionEnv, "")
+		t.Setenv("KATA_SERVER", "http://"+realdaemon.ClosedLoopbackAddr(t))
+
+		_, err := realdaemon.RunCmdOutput(t, nil, "projects", "list")
+
+		require.Error(t, err)
+		assert.Equal(t, cli.ExitDaemonUnavail, cli.ExitCodeForErr(err, true))
+		t.Setenv("KATA_SERVER", "")
+		_, err = cli.DiscoverDaemon(t.Context())
+		var ce *cli.Error
+		require.ErrorAs(t, err, &ce)
+		assert.Contains(t, ce.Message, "no daemon running")
+	})
+
+	t.Run("report against an unreachable target", func(t *testing.T) {
+		t.Setenv("KATA_HOME", t.TempDir())
+		t.Setenv("KATA_SERVER", "")
+		t.Setenv(hooks.HookVersionEnv, "")
+		clitest.StubIsTTY(t, true)
+		cmd := clitest.FindCommand(t, "projects", "list")
+		cli.UseTarget.Store(&client.ResolvedDaemon{BaseURL: "http://" + realdaemon.ClosedLoopbackAddr(t)})
+		t.Cleanup(func() { cli.UseTarget.Store(nil) })
+		var stdout, stderr bytes.Buffer
+		cmd.SetOut(&stdout)
+		cmd.SetErr(&stderr)
+		cmd.SetContext(t.Context())
+
+		clitest.SettledCLIUse(t, func(*testing.T) { cli.ReportCLIUse(cmd) })
+
+		assert.Empty(t, stdout.String())
+		assert.Empty(t, stderr.String())
+		_, err := cli.DiscoverDaemon(t.Context())
+		var ce *cli.Error
+		require.ErrorAs(t, err, &ce)
+		assert.Contains(t, ce.Message, "no daemon running")
+	})
+	t.Run("contract hook discovery", func(t *testing.T) {
+		t.Setenv("KATA_HOME", t.TempDir())
+		t.Setenv("KATA_SERVER", "http://"+realdaemon.ClosedLoopbackAddr(t))
+		t.Setenv("KATA_AUTH_TOKEN", "")
+		output, stderr, err := realdaemon.RunCmdCapture(t, nil, "agent-contract-hook")
+		require.NoError(t, err)
+		require.Contains(t, output, "SessionStart")
+		require.Empty(t, stderr)
+		t.Setenv("KATA_SERVER", "")
+		_, err = cli.DiscoverDaemon(t.Context())
+		require.ErrorContains(t, err, "no daemon running")
+	})
+}
+
+func TestCLIUseSkipsProbes(t *testing.T) {
+	capture := &clitest.CLIUseTelemetry{}
+	env := realdaemon.NewCLIUseEnv(t, capture)
+	t.Setenv("KATA_SERVER", env.URL)
+	for _, test := range []struct {
+		hook string
+		args []string
+	}{
+		{"", []string{"health"}},
+		{"1", []string{"version"}},
+		{"1", []string{"projects", "list", "--help"}},
+	} {
+		t.Setenv(hooks.HookVersionEnv, test.hook)
+		cli.UseTarget.Store(nil)
+		clitest.SettledCLIUse(t, func(t *testing.T) {
+			_, err := realdaemon.RunCmdOutput(t, env, test.args...)
+			require.NoError(t, err)
+		})
+		assert.Nil(t, cli.UseTarget.Load())
+		assert.Empty(t, capture.Recorded())
+	}
+}
+
+func TestCLIUseReportsAfterCanceledContext(t *testing.T) {
+	capture := &clitest.CLIUseTelemetry{}
+	env := realdaemon.NewCLIUseEnv(t, capture)
+	cmd := clitest.FindCommand(t, "events")
+	cli.UseTarget.Store(&client.ResolvedDaemon{BaseURL: env.URL})
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	cmd.SetContext(ctx)
+
+	cli.ReportCLIUse(cmd)
+	waitCLIUseMarker(t, "cli-opened-")
+
+	assert.Equal(t, cliSurface, capture.Recorded())
+}
+
+func TestCLIUseReportsOncePerDayPerDaemon(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv(hooks.HookVersionEnv, "")
+	clitest.StubIsTTY(t, true)
+	first, second := clitest.NewCLIUseDaemon(t), clitest.NewCLIUseDaemon(t)
+	clitest.SetCLIUseClock(t, time.Date(2026, 10, 2, 23, 0, 0, 0, time.UTC))
+
+	clitest.ReportCLIUseTo(t, first.URL)
+	waitCLIUseMarker(t, "cli-opened-")
+	clitest.ReportCLIUseTo(t, first.URL)
+	clitest.ReportCLIUseTo(t, second.URL)
+	waitCLIUseMarker(t, "cli-opened-")
+	assert.Equal(t, int32(1), first.Posts.Load(), "a later command the same day sends nothing")
+	assert.Equal(t, int32(1), second.Posts.Load(), "each daemon counts its own day")
+
+	clitest.SetCLIUseClock(t, time.Date(2026, 10, 3, 0, 1, 0, 0, time.UTC))
+	clitest.ReportCLIUseTo(t, first.URL)
+	waitCLIUseMarker(t, "cli-opened-")
+	assert.Equal(t, int32(2), first.Posts.Load(), "the next UTC day reports again")
+}
+
+func TestCLIUseRetriesUntilTheDaemonAccepts(t *testing.T) {
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv(hooks.HookVersionEnv, "")
+	clitest.StubIsTTY(t, true)
+	target := clitest.NewCLIUseDaemon(t)
+	target.Status.Store(http.StatusServiceUnavailable)
+
+	clitest.ReportCLIUseTo(t, target.URL)
+	target.WaitForPosts(t, 1)
+	attempt := client.TelemetryDayMarkerPath(*cli.UseTarget.Load(), "cli-opened-try-")
+	//nolint:kennlint // sleeptest: Observe the handled failure before invoking the next command.
+	require.Eventually(t, func() bool { return client.ReadTelemetryDayMarker(attempt) == "" }, 5*time.Second, time.Millisecond)
+	target.Status.Store(http.StatusAccepted)
+	clitest.ReportCLIUseTo(t, target.URL)
+	waitCLIUseMarker(t, "cli-opened-")
+	clitest.ReportCLIUseTo(t, target.URL)
+
+	assert.Equal(t, int32(2), target.Posts.Load(), "only an accepted report ends the day's reporting")
+}
+
+func TestCLIUseBacksOffUnobservedReports(t *testing.T) {
+	for _, test := range []struct{ first, second, retry string }{
+		{"2026-10-02T12:00:00Z", "2026-10-02T12:01:00Z", "2026-10-02T12:16:00Z"},
+		{"2026-10-02T23:59:00Z", "2026-10-02T23:59:30Z", "2026-10-03T00:00:00Z"},
+	} {
+		t.Run(test.retry, func(t *testing.T) {
+			t.Setenv("KATA_HOME", t.TempDir())
+			held, started := make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(held) })
+			var posts atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "/api/v1/ui/telemetry", r.URL.Path)
+				if posts.Add(1) == 1 {
+					close(started)
+					<-held
+				}
+				w.WriteHeader(http.StatusAccepted)
+				_, _ = w.Write([]byte(`{"status":"queued"}`))
+			}))
+			t.Cleanup(server.Close)
+			t.Cleanup(release)
+			run := func(now, mode string) *exec.Cmd {
+				process := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestCLIUseBackoffProcess$") //nolint:gosec // Current test executable with fixed fixture arguments.
+				process.Env = append(os.Environ(), "KATA_CLI_USE_TEST_SERVER="+server.URL, "KATA_CLI_USE_TEST_NOW="+now, "KATA_CLI_USE_TEST_MODE="+mode, "GORACE=atexit_sleep_ms=0")
+				return process
+			}
+			first := run(test.first, "exit")
+			stdin, err := first.StdinPipe()
+			require.NoError(t, err)
+			var output bytes.Buffer
+			first.Stdout, first.Stderr = &output, &output
+			require.NoError(t, first.Start())
+			select {
+			case <-started:
+			case <-time.After(10 * time.Second):
+				_ = stdin.Close()
+				release()
+				_ = first.Wait()
+				t.Fatal("first process did not reach the held telemetry response")
+			}
+			require.NoError(t, stdin.Close())
+			require.NoError(t, first.Wait(), "%s", output.String())
+			release()
+
+			// Nil stdin gives the follow-up child an immediate EOF for its exit-mode wait.
+			outputBytes, err := run(test.second, "exit").CombinedOutput()
+			require.NoError(t, err, "%s", outputBytes)
+			require.EqualValues(t, 1, posts.Load(), "a new process skips a report whose unseen outcome is still in backoff")
+			attempt := client.TelemetryDayMarkerPath(client.ResolvedDaemon{BaseURL: server.URL}, "cli-opened-try-")
+			require.Equal(t, test.first, client.ReadTelemetryDayMarker(attempt), "a skipped report leaves the unseen attempt in place")
+
+			outputBytes, err = run(test.retry, "accepted").CombinedOutput()
+			require.NoError(t, err, "%s", outputBytes)
+			require.EqualValues(t, 2, posts.Load(), "backoff expiry or a new UTC day permits a retry")
+		})
+	}
+}
+
+func TestCLIUseBackoffProcess(t *testing.T) {
+	url := os.Getenv("KATA_CLI_USE_TEST_SERVER")
+	if url == "" {
+		return
+	}
+	t.Setenv("KATA_AUTH_TOKEN", "")
+	t.Setenv(hooks.HookVersionEnv, "")
+	clitest.StubIsTTY(t, true)
+	now, err := time.Parse(time.RFC3339, os.Getenv("KATA_CLI_USE_TEST_NOW"))
+	require.NoError(t, err)
+	clitest.SetCLIUseClock(t, now)
+	mode := os.Getenv("KATA_CLI_USE_TEST_MODE")
+	cli.UseReportTimeout = 30 * time.Second
+	clitest.ReportCLIUseTo(t, url)
+	if mode == "exit" {
+		_, err := io.Copy(io.Discard, os.Stdin)
+		require.NoError(t, err)
+	}
+	if mode == "accepted" {
+		waitCLIUseMarker(t, "cli-opened-")
+	}
+}
+
+func TestCLIUseBoundsExitWait(t *testing.T) {
+	for _, hook := range []string{"", "1"} {
+		t.Run("hook="+hook, func(t *testing.T) {
+			t.Setenv("KATA_HOME", t.TempDir())
+			t.Setenv("KATA_AUTH_TOKEN", "")
+			t.Setenv(hooks.HookVersionEnv, hook)
+			clitest.StubIsTTY(t, true)
+			synctest.Test(t, func(t *testing.T) {
+				release := make(chan struct{})
+				server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					require.Equal(t, "/api/v1/ui/telemetry", r.URL.Path)
+					<-release
+					w.WriteHeader(http.StatusAccepted)
+					_, _ = w.Write([]byte(`{"status":"queued"}`))
+				}))
+				saved := http.DefaultTransport
+				http.DefaultTransport = server.Client().Transport
+				defer func() { http.DefaultTransport = saved }()
+				start := time.Now()
+				clitest.ReportCLIUseTo(t, "http://127.0.0.1:7777")
+				assert.Equal(t, 50*time.Millisecond, time.Since(start))
+				close(release)
+				synctest.Wait()
+			})
+		})
+	}
+}
+
+func TestAgentUseExitWaitsForTheReportToBeWritten(t *testing.T) {
+	// A slow dial stands in for a busy machine where the report has not left
+	// the hook process when the exit wait ends.
+	for _, test := range []struct {
+		name        string
+		dial, after time.Duration
+		posts       int32
+	}{
+		{"dial ends after the exit wait", 70 * time.Millisecond, 70 * time.Millisecond, 1},
+		{"dial outlasts the report timeout", 300 * time.Millisecond, cli.AgentUseReportTimeout, 0},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("KATA_HOME", t.TempDir())
+			t.Setenv("KATA_AUTH_TOKEN", "")
+			t.Setenv(hooks.HookVersionEnv, "1")
+			clitest.StubIsTTY(t, true)
+			synctest.Test(t, func(t *testing.T) {
+				var posts atomic.Int32
+				release := make(chan struct{})
+				server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					posts.Add(1)
+					<-release
+					w.WriteHeader(http.StatusAccepted)
+				}))
+				transport, ok := server.Client().Transport.(*http.Transport)
+				require.True(t, ok)
+				transport = transport.Clone()
+				dial := transport.DialContext
+				transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+					time.Sleep(test.dial)
+					return dial(ctx, network, addr)
+				}
+				saved := http.DefaultTransport
+				http.DefaultTransport = transport
+				defer func() { http.DefaultTransport = saved }()
+				start := time.Now()
+				clitest.ReportCLIUseTo(t, "http://127.0.0.1:7777")
+				assert.Equal(t, test.after, time.Since(start), "the hook waits for its report to be written, never for the reply")
+				synctest.Wait()
+				assert.Equal(t, test.posts, posts.Load())
+				close(release)
+				// Let the background report get its reply or reach its timeout.
+				time.Sleep(time.Second)
+				synctest.Wait()
+			})
+		})
+	}
+}
+
+func TestCLIUseSkipsOutputThatIsNotATerminal(t *testing.T) {
+	t.Setenv(hooks.HookVersionEnv, "")
+	clitest.StubIsTTY(t, false)
+
+	assert.False(t, cli.ReportsCLIUse(clitest.FindCommand(t, "projects", "list")),
+		"agents and scripts read output through a pipe")
+}
+
+func TestAgentContractUsePreservesOutput(t *testing.T) {
+	baseline, err := realdaemon.RunCmdOutput(t, realdaemon.NewCLIUseEnv(t, nil), "agent-contract-hook")
+	require.NoError(t, err)
+	capture := &clitest.CLIUseTelemetry{}
+	env := realdaemon.NewCLIUseEnv(t, capture)
+	var output, stderr string
+	clitest.SettledCLIUse(t, func(t *testing.T) {
+		output, stderr, err = realdaemon.RunCmdCapture(t, env, "agent-contract-hook")
+	})
+	require.NoError(t, err)
+	require.Equal(t, baseline, output)
+	require.Empty(t, stderr)
+	require.Equal(t, []map[string]any{{"call_count_bucket": "1-10"}}, capture.Recorded())
+}
+
+func TestAgentUseFullDay(t *testing.T) {
+	for _, test := range []struct {
+		name, receipt string
+		want          int32
+	}{
+		{"full", "full", 1},
+		{"telemetry disabled", "disabled", 1},
+		{"older daemon queued", "queued", 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("KATA_HOME", t.TempDir())
+			t.Setenv("KATA_AUTH_TOKEN", "")
+			t.Setenv(hooks.HookVersionEnv, "1")
+			clitest.SetCLIUseClock(t, time.Date(2026, 10, 2, 23, 59, 0, 0, time.UTC))
+			target := clitest.NewCLIUseDaemon(t)
+			target.Receipt.Store(test.receipt)
+			clitest.ReportCLIUseTo(t, target.URL)
+			target.WaitForPosts(t, 1)
+			if test.want == 1 {
+				waitCLIUseMarker(t, "agent-full-")
+			}
+			clitest.ReportCLIUseTo(t, target.URL)
+			if test.want == 2 {
+				target.WaitForPosts(t, 2)
+			}
+			require.Equal(t, test.want, target.Posts.Load())
+			clitest.SetCLIUseClock(t, time.Date(2026, 10, 3, 0, 0, 0, 0, time.UTC))
+			clitest.ReportCLIUseTo(t, target.URL)
+			target.WaitForPosts(t, test.want+1)
+			if test.want == 1 {
+				waitCLIUseMarker(t, "agent-full-")
+			}
+			require.Equal(t, test.want+1, target.Posts.Load(), "UTC rollover resumes reporting")
+		})
+	}
+}
+
+func TestContractHookQuietPreflightProcess(t *testing.T) {
+	url := os.Getenv("KATA_AGENT_USE_TEST_SERVER")
+	if url == "" {
+		return
+	}
+	cli.AgentUseReportTimeout = 5 * time.Second
+	clitest.SetCLIUseClock(t, time.Date(2026, 10, 2, 23, 59, 0, 0, time.UTC))
+	cmd := clitest.FindCommand(t, "agent-contract-hook")
+	cli.Flags.Daemon = os.Getenv("KATA_AGENT_USE_TEST_DAEMON")
+	if os.Getenv("KATA_AGENT_USE_TEST_INJECT") == "1" {
+		cmd.SetContext(context.WithValue(t.Context(), client.BaseURLKey{}, url))
+	}
+	cli.ReportCLIUse(cmd)
+	// Discovery does not store UseTarget. Wait for its daily receipt
+	// before this fixture process exits and kills the background worker.
+	marker := client.TelemetryDayMarkerPath(client.ResolvedDaemon{BaseURL: url}, "agent-full-")
+	waitCLIUseMarkerPath(t, marker)
+}
+
+func TestOutcomesEmptySearchCLI(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		tty  bool
+		want int
+	}{
+		{"human", []string{"search", "missing", "--format", "human"}, true, 1},
+		{"json", []string{"search", "missing", "--json"}, true, 0},
+		{"agent", []string{"search", "missing", "--agent"}, false, 0},
+		{"piped", []string{"search", "missing", "--format", "human"}, false, 0},
+		{"continuation page", []string{"search", "needle", "--lexical", "--limit", "1", "--format", "human"}, true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			capture := &clitest.CLIUseTelemetry{}
+			env := realdaemon.NewCLIUseEnv(t, capture)
+			clitest.StubIsTTY(t, tc.tty)
+			if tc.name == "continuation page" {
+				project, err := env.DB.CreateProject(t.Context(), "kata")
+				require.NoError(t, err)
+				var issues []db.Issue
+				for range 2 {
+					issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "matching needle", Author: "example-user"})
+					require.NoError(t, err)
+					issues = append(issues, issue)
+				}
+				output, err := realdaemon.RunCmdOutput(t, env, "search", "needle", "--lexical", "--limit", "1", "--json")
+				require.NoError(t, err)
+				var page struct {
+					Next string `json:"next_cursor"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(output), &page))
+				require.NotEmpty(t, page.Next)
+				for _, issue := range issues {
+					_, _, _, err := env.DB.SoftDeleteIssue(t.Context(), issue.ID, "example-user", "")
+					require.NoError(t, err)
+				}
+				tc.args = append(tc.args, "--cursor", page.Next)
+			} else {
+				_, err := env.DB.CreateProject(t.Context(), "kata")
+				require.NoError(t, err)
+			}
+			clitest.SettledCLIUse(t, func(t *testing.T) {
+				transport := http.DefaultTransport
+				http.DefaultTransport = clitest.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					if r.URL.Path != "/api/v1/ui/telemetry" {
+						return transport.RoundTrip(r)
+					}
+					var body struct {
+						Event      string         `json:"event"`
+						Properties map[string]any `json:"properties"`
+					}
+					require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+					require.NoError(t, capture.Capture(body.Event, body.Properties))
+					return &http.Response{StatusCode: 202, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"status":"queued"}`)), Request: r}, nil
+				})
+				defer func() { http.DefaultTransport = transport }()
+				output, err := realdaemon.RunCmdOutput(t, env, tc.args...)
+				require.NoError(t, err)
+				if tc.name == "continuation page" {
+					require.Contains(t, output, "no matches")
+				}
+				if tc.want > 0 {
+					args := append([]string(nil), tc.args...)
+					args[1] = "other"
+					_, err = realdaemon.RunCmdOutput(t, env, args...)
+					require.NoError(t, err)
+					tc.want = 2
+				} else {
+					// A control report proves the transport is observable in suppressed modes.
+					cmd := clitest.FindCommand(t, "search")
+					cli.RecordCLIUseTarget(client.ResolvedDaemon{BaseURL: env.URL})
+					cli.SendCLIEvent(cmd, cli.OutcomeBody("app_opened", ""), false, "")
+				}
+			})
+			capture.Mu.Lock()
+			defer capture.Mu.Unlock()
+			count := 0
+			for _, event := range capture.Events {
+				if event == "search_empty" {
+					count++
+				}
+			}
+			require.Equal(t, tc.want, count)
+		})
+	}
+}
+
+func TestOutcomesCLIShownErrors(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want int
+	}{
+		{[]string{"create", "", "--format", "human"}, 1},
+		{[]string{"close", "missing", "--format", "human"}, 1},
+		{[]string{"create", "Example task", "--unknown-flag", "--format", "human"}, 0},
+		{[]string{"close", "missing", "--unknown-flag", "--format", "human"}, 0},
+		{[]string{"close", "--format", "human"}, 0},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			env := realdaemon.NewCLIUseEnv(t, nil)
+			t.Setenv("KATA_SERVER", env.URL)
+			type report struct {
+				Event      string         `json:"event"`
+				Properties map[string]any `json:"properties"`
+			}
+			var (
+				mu     sync.Mutex
+				events []report
+				stderr bytes.Buffer
+				code   int
+			)
+			clitest.SettledCLIUse(t, func(t *testing.T) {
+				transport := http.DefaultTransport
+				http.DefaultTransport = clitest.RoundTripFunc(func(r *http.Request) (*http.Response, error) {
+					if r.URL.Path != "/api/v1/ui/telemetry" {
+						return transport.RoundTrip(r)
+					}
+					var event report
+					require.NoError(t, json.NewDecoder(r.Body).Decode(&event))
+					mu.Lock()
+					events = append(events, event)
+					mu.Unlock()
+					return &http.Response{StatusCode: 202, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"status":"queued"}`)), Request: r}, nil
+				})
+				defer func() { http.DefaultTransport = transport }()
+				// A control report proves the transport is observable before the command runs.
+				cmd := clitest.FindCommand(t, "create")
+				cli.RecordCLIUseTarget(client.ResolvedDaemon{BaseURL: env.URL})
+				cli.SendCLIEvent(cmd, cli.OutcomeBody("app_opened", ""), false, "")
+				synctest.Wait()
+				code = cli.ExecuteRootCmd(t.Context(), clitest.NewRootCmd(), tc.args, &stderr)
+			})
+			require.NotZero(t, code)
+			require.NotEmpty(t, stderr.String())
+			require.NotEmpty(t, events)
+			require.Equal(t, "app_opened", events[0].Event, "the control request reached the transport before main")
+			require.Len(t, events, 1+tc.want)
+			if tc.want > 0 {
+				require.Equal(t, "error_shown", events[1].Event)
+				kind := map[string]string{"create": "issue_created", "close": "issue_closed"}[tc.args[0]]
+				require.Equal(t, map[string]any{"surface": "cli", "kind": kind}, events[1].Properties)
+			}
+		})
+	}
+}

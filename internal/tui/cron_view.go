@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kata/pkg/client/generated"
 	"go.kenn.io/kit/tui/splitlayout"
 )
@@ -40,7 +41,7 @@ type cronList struct {
 type cronData struct {
 	requests                          []db.CronRequest
 	requestsErr                       error
-	project                           cronProjectState
+	project                           tuiclient.CronProjectState
 	projectErr                        error
 	conn, scope, events, parentEvents uint64
 	runEvents                         uint64 // the run events its runs were read at
@@ -217,11 +218,11 @@ func (m Model) fetchCron() tea.Cmd {
 		}
 	}
 	return func() tea.Msg {
-		data.project, data.projectErr = cronRead(reader, reader.readCronProjectState, id)
-		if slices.Contains(data.project.controls, "run_request") || slices.Contains(data.project.controls, "cancel_request") {
+		data.project, data.projectErr = cronRead(reader, reader.ReadCronProjectState, id)
+		if slices.Contains(data.project.Controls, "run_request") || slices.Contains(data.project.Controls, "cancel_request") {
 			data.requests, data.requestsErr = cronRead(reader, reader.ListCronRequests, id)
 		}
-		jobs, err := cronRead(reader, func(ctx context.Context, id int64) (CronJobsRead, error) {
+		jobs, err := cronRead(reader, func(ctx context.Context, id int64) (tuiclient.CronJobsRead, error) {
 			return reader.ListCronJobs(ctx, id, archived)
 		}, id)
 		data.jobs, data.passovers, data.jobsErr = jobs.Jobs, jobs.Passovers, err
@@ -231,7 +232,7 @@ func (m Model) fetchCron() tea.Cmd {
 		}, id)
 		if readRuns {
 			list, err := cronRead(reader, reader.ListCronRuns, id)
-			data.runs, data.skippedLeftOut, data.runsErr = list.runs, list.filtered, err
+			data.runs, data.skippedLeftOut, data.runsErr = list.Runs, list.Filtered, err
 		}
 		switch {
 		case data.jobsErr != nil:
@@ -254,7 +255,7 @@ func (m *Model) invalidateCronParentCache() {
 }
 
 func cronRead[T any](api any, read func(context.Context, int64) (T, error), id int64) (T, error) {
-	ctx, cancel := requestContext(api)
+	ctx, cancel := tuiclient.RequestContext(api)
 	defer cancel()
 	return read(ctx, id)
 }
@@ -276,15 +277,15 @@ func cronReadParents(reader cronAPI, id int64, jobs []generated.CronJob) (map[st
 			continue
 		}
 		seen[parent] = true
-		ctx, cancel := requestContext(reader)
-		read, err := reader.readCronParent(ctx, id, parent)
+		ctx, cancel := tuiclient.RequestContext(reader)
+		read, err := reader.ReadCronParent(ctx, id, parent)
 		cancel()
 		if err != nil {
 			incomplete = true
 			continue
 		}
-		maps.Copy(progress, read.progress)
-		open[parent] = read.open
+		maps.Copy(progress, read.Progress)
+		open[parent] = read.Open
 	}
 	return progress, open, incomplete
 }

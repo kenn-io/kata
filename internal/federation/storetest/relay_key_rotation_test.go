@@ -15,9 +15,11 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federation/federationtest"
@@ -465,7 +467,7 @@ func TestRelayRootKeyTransitionSignedOffer(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, verifier.Close()) })
 		root.Signer.PrivateKey = private
-		server := daemon.NewServer(daemon.ServerConfig{DB: root.Store, FederationCredentials: root.Credentials, RootSigning: daemon.NewRootSigning(root.Signer), Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}, FederationSigning: verifier, FederationSigningRequired: true})
+		server := daemon.NewServer(httpd.Config{DB: root.Store, FederationCredentials: root.Credentials, RootSigning: httpd.NewRootSigning(root.Signer), Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}, FederationSigning: verifier, FederationSigningRequired: true})
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		handler := server.Handler()
 		root.Handler.Store(&handler)

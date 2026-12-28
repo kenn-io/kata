@@ -15,7 +15,8 @@
     clearable?: boolean
     clearLabel?: string
     initiallyOpen?: boolean
-    onEscape?: () => void
+    /** The user left the calendar without picking: outside click, Escape, or the trigger. */
+    onDismiss?: () => void
     class?: string
   }
 
@@ -28,7 +29,7 @@
     clearable = false,
     clearLabel,
     initiallyOpen = false,
-    onEscape,
+    onDismiss,
     class: className = '',
   }: Props = $props()
 
@@ -37,33 +38,51 @@
   let buttonEl = $state<HTMLButtonElement>()
   let calendarMonth = $derived(validISODate(value) ? value : todayStr())
 
-  const popoverID = `date-picker-${Math.random().toString(36).slice(2)}`
+  const popoverID = $props.id()
   const displayValue = $derived(value ? formatDay(value) : placeholder)
   const selectedDate = $derived(validISODate(value) ? value : '')
 
   $effect(() => {
     if (!open) return
 
-    function handleMousedown(event: MouseEvent): void {
-      const target = event.target as Node
-      if (rootEl?.contains(target)) return
-      open = false
+    // A drag out of the calendar ends in a click outside it, so remember where
+    // the press began.
+    let pressedInside = false
+
+    function handlePointerdown(event: PointerEvent): void {
+      pressedInside = rootEl?.contains(event.target as Node) ?? false
+    }
+
+    function handleClick(event: MouseEvent): void {
+      if (pressedInside || rootEl?.contains(event.target as Node)) return
+      dismiss()
     }
 
     function handleKeydown(event: KeyboardEvent): void {
-      if (event.key === 'Escape') {
-        open = false
-        buttonEl?.focus()
+      pressedInside = false
+      if (event.key === 'Escape' && !event.defaultPrevented) {
+        dismiss()
       }
     }
 
-    document.addEventListener('mousedown', handleMousedown)
+    // Capture the click, not the mousedown: dismissing can remove the row, which
+    // would move the pressed control away before its click and undo its action.
+    // Right and middle buttons send no click.
+    const clickEvents = ['click', 'auxclick', 'contextmenu'] as const
+    for (const type of clickEvents) document.addEventListener(type, handleClick, true)
+    document.addEventListener('pointerdown', handlePointerdown, true)
     document.addEventListener('keydown', handleKeydown)
     return () => {
-      document.removeEventListener('mousedown', handleMousedown)
+      for (const type of clickEvents) document.removeEventListener(type, handleClick, true)
+      document.removeEventListener('pointerdown', handlePointerdown, true)
       document.removeEventListener('keydown', handleKeydown)
     }
   })
+
+  function dismiss(): void {
+    open = false
+    onDismiss?.()
+  }
 
   function pick(date: string): void {
     onchange(date)
@@ -79,12 +98,11 @@
 
   function handleDatePickerKeydown(event: KeyboardEvent): void {
     if (event.key !== 'Escape') return
-    if (!open && !onEscape) return
+    if (!open && !onDismiss) return
     event.preventDefault()
     event.stopPropagation()
-    open = false
     buttonEl?.focus()
-    onEscape?.()
+    dismiss()
   }
 </script>
 
@@ -105,7 +123,9 @@
       ariaLabel={`${ariaLabel}: ${displayValue}`}
       ariaExpanded={open}
       onclick={() => {
-        if (!disabled) open = !open
+        if (disabled) return
+        if (open) dismiss()
+        else open = true
       }}
       {disabled}
     >

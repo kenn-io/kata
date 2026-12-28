@@ -13,6 +13,7 @@ import (
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	kataclient "go.kenn.io/kata/pkg/client"
@@ -42,7 +43,7 @@ func TestMCPCloseVerificationAndFileEvidence(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	srv := daemon.NewServer(daemon.ServerConfig{
+	srv := daemon.NewServer(httpd.Config{
 		DB:        store,
 		StartedAt: time.Now(),
 		FileEvidence: config.FileEvidenceConfig{

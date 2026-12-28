@@ -6,8 +6,9 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationcoord"
 )
@@ -17,7 +18,7 @@ import (
 func TestEnsureFederationReplicaRelayRechecksCredentialAfterDrain(t *testing.T) {
 	projectAccessBackends(t, func(t *testing.T, store db.Storage) {
 		credentials := daemontest.NewReplicaCredentialStore()
-		base, err := daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, daemontest.ReplicaServiceParams())
+		base, err := replica.EnsureFederationReplica(t.Context(), store, credentials, nil, daemontest.ReplicaServiceParams())
 		require.NoError(t, err)
 		finish, err := federationcoord.BeginSync(t.Context(), federationcoord.Key(store.InstanceUID(), base.Project.ID), store, base.Project.ID)
 		require.NoError(t, err)
@@ -28,7 +29,7 @@ func TestEnsureFederationReplicaRelayRechecksCredentialAfterDrain(t *testing.T) 
 		params := daemontest.RelayReplicaParams(t, store)
 		done := make(chan error, 1)
 		go func() {
-			_, err := daemon.EnsureFederationReplica(t.Context(), started, credentials, nil, params)
+			_, err := replica.EnsureFederationReplica(t.Context(), started, credentials, nil, params)
 			done <- err
 		}()
 		select {
@@ -43,7 +44,7 @@ func TestEnsureFederationReplicaRelayRechecksCredentialAfterDrain(t *testing.T) 
 		other.ProjectName = "unrelated-replica"
 		other.HubProjectID = 43
 		other.Credential.HubProjectID = 43
-		_, err = daemon.EnsureFederationReplica(t.Context(), store, credentials, nil, other)
+		_, err = replica.EnsureFederationReplica(t.Context(), store, credentials, nil, other)
 		require.NoError(t, err)
 		current, found, err := credentials.FederationCredential(t.Context(), base.Project.UID)
 		require.NoError(t, err)
@@ -53,7 +54,7 @@ func TestEnsureFederationReplicaRelayRechecksCredentialAfterDrain(t *testing.T) 
 		release()
 		select {
 		case err := <-done:
-			require.ErrorIs(t, err, daemon.ErrFederationReplicaReservationChanged)
+			require.ErrorIs(t, err, replica.ErrFederationReplicaReservationChanged)
 		case <-time.After(5 * time.Second):
 			t.Fatal("relay setup did not finish after drain")
 		}

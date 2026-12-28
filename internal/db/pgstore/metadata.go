@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/metadata"
 )
 
@@ -32,7 +33,7 @@ func (s *Store) patchIssueMetadata(
 	run metadataTxRunner,
 ) (db.PatchIssueMetadataOut, error) {
 	var output db.PatchIssueMetadataOut
-	if err := db.CheckRecurringMetadataWrite(ctx, input.Patch); err != nil {
+	if err := crondb.CheckRecurringMetadataWrite(ctx, input.Patch); err != nil {
 		return output, err
 	}
 	for key, raw := range input.Patch {
@@ -56,7 +57,7 @@ func (s *Store) patchIssueMetadata(
 		if err != nil {
 			return err
 		}
-		if err := db.CheckRecurringMetadataWrite(ctx, patch); err != nil {
+		if err := crondb.CheckRecurringMetadataWrite(ctx, patch); err != nil {
 			return err
 		}
 		for key, raw := range patch {
@@ -67,7 +68,7 @@ func (s *Store) patchIssueMetadata(
 		if err := db.CheckMetadataPatchGuard(jsontext.Value(current.Metadata), patch, input.Guard); err != nil {
 			return err
 		}
-		updated, diff, err := patchedMetadata(current.Metadata, patch)
+		updated, diff, err := patchAndDiffMetadata(current.Metadata, patch)
 		if err != nil {
 			return err
 		}
@@ -83,11 +84,7 @@ SET metadata = $1, revision = $2, updated_at = $3 WHERE id = $4`,
 			string(updated), newRevision, updatedAt, current.ID); err != nil {
 			return mapSQLError(err, nil)
 		}
-		payload, err := json.Marshal(struct {
-			Diff        map[string]metadataKeyDiffPayload `json:"diff"`
-			RevisionNew int64                             `json:"revision_new"`
-			UpdatedAt   string                            `json:"updated_at"`
-		}{Diff: diff, RevisionNew: newRevision, UpdatedAt: updatedAt})
+		payload, err := db.MarshalIssueMetadataUpdatePayload(diff, newRevision, updatedAt)
 		if err != nil {
 			return fmt.Errorf("marshal issue metadata event: %w", err)
 		}
@@ -116,7 +113,7 @@ func (s *Store) patchProjectMetadata(
 	run metadataTxRunner,
 ) (db.PatchProjectMetadataOut, error) {
 	var output db.PatchProjectMetadataOut
-	if err := db.CheckCronProjectMetadataWrite(input.Patch); err != nil {
+	if err := crondb.CheckCronProjectMetadataWrite(input.Patch); err != nil {
 		return output, err
 	}
 	for key, raw := range input.Patch {
@@ -292,10 +289,10 @@ func (s *Store) DesignateInboxProject(ctx context.Context, input db.DesignateInb
 	return output, err
 }
 
-func patchedMetadata(
+func patchAndDiffMetadata(
 	current db.JSONBlob,
 	patch map[string]jsontext.Value,
-) (jsontext.Value, map[string]metadataKeyDiffPayload, error) {
+) (jsontext.Value, map[string]metadata.KeyDiff, error) {
 	updated, err := db.ApplyMetadataPatch(jsontext.Value(current), patch)
 	if err != nil {
 		return nil, nil, fmt.Errorf("apply metadata patch: %w", err)
@@ -303,6 +300,14 @@ func patchedMetadata(
 	diff, err := metadata.Diff(jsontext.Value(current), updated)
 	if err != nil {
 		return nil, nil, fmt.Errorf("compute metadata diff: %w", err)
+	}
+	return updated, diff, nil
+}
+
+func patchedMetadata(current db.JSONBlob, patch map[string]jsontext.Value) (jsontext.Value, map[string]metadataKeyDiffPayload, error) {
+	updated, diff, err := patchAndDiffMetadata(current, patch)
+	if err != nil {
+		return nil, nil, err
 	}
 	payload := make(map[string]metadataKeyDiffPayload, len(diff))
 	for key, value := range diff {

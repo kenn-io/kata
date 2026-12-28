@@ -10,12 +10,11 @@ import (
 	"time"
 	"uuid"
 
-	"go.kenn.io/kata/internal/httpurl"
-
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/replica"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/httpurl"
 	katauid "go.kenn.io/kata/internal/uid"
 	"go.kenn.io/kata/pkg/federationprovider"
 )
@@ -613,7 +612,7 @@ func reconcileMapping(
 			"credential store does not support managed federation operations",
 		)
 	}
-	if daemon.FederationReplicaMappingSuppressed(store, mapping.SpokeProject) {
+	if replica.FederationReplicaMappingSuppressed(store, mapping.SpokeProject) {
 		return nil
 	}
 	if handled, err := reconcilePendingLeave(
@@ -627,7 +626,7 @@ func reconcileMapping(
 	if err != nil {
 		return err
 	}
-	endHubOperation, err := daemon.BeginFederationReplicaHubOperation(
+	endHubOperation, err := replica.BeginFederationReplicaHubOperation(
 		ctx,
 		store,
 		credentials,
@@ -639,9 +638,9 @@ func reconcileMapping(
 	)
 	if err != nil {
 		switch {
-		case errors.Is(err, daemon.ErrFederationReplicaLeavePending):
+		case errors.Is(err, replica.ErrFederationReplicaLeavePending):
 			return nil
-		case errors.Is(err, daemon.ErrFederationReplicaCredentialIO):
+		case errors.Is(err, replica.ErrFederationReplicaCredentialIO):
 			return reconcileError(ErrCredentialIO, "read federation credential before enrollment")
 		default:
 			return reconcileError(
@@ -718,12 +717,12 @@ func compensateEnrollment(
 	enrollmentID int64,
 ) (bool, error) {
 	suppressed := func() bool {
-		return daemon.FederationReplicaMappingSuppressed(store, mapping.SpokeProject)
+		return replica.FederationReplicaMappingSuppressed(store, mapping.SpokeProject)
 	}
 	if enrollmentID <= 0 {
 		return suppressed(), nil
 	}
-	pendingFound, err := daemon.RecordFederationReplicaPendingEnrollment(
+	pendingFound, err := replica.RecordFederationReplicaPendingEnrollment(
 		ctx, credentials, mapping.SpokeProject, enrollmentID,
 	)
 	if err != nil {
@@ -816,7 +815,7 @@ func reconcilePendingLeave(
 		)
 	}
 	if pending.Credential.PendingEnrollmentID == 0 {
-		endRecovery, beginErr := daemon.BeginFederationReplicaLeaveRecovery(
+		endRecovery, beginErr := replica.BeginFederationReplicaLeaveRecovery(
 			ctx,
 			store,
 			managed,
@@ -825,9 +824,9 @@ func reconcilePendingLeave(
 		)
 		if beginErr != nil {
 			switch {
-			case errors.Is(beginErr, daemon.ErrFederationReplicaLeavePending):
+			case errors.Is(beginErr, replica.ErrFederationReplicaLeavePending):
 				return true, nil
-			case errors.Is(beginErr, daemon.ErrFederationReplicaCredentialIO):
+			case errors.Is(beginErr, replica.ErrFederationReplicaCredentialIO):
 				return true, reconcileError(
 					ErrCredentialIO,
 					"read pending enrollment recovery credential",
@@ -1294,7 +1293,7 @@ func convergeLocalMapping(
 		return false, nil
 	}
 
-	params := daemon.EnsureFederationReplicaParams{
+	params := replica.EnsureFederationReplicaParams{
 		HubClientFactory:     CredentialHTTPClient,
 		HubURL:               preflight.hubBaseURL,
 		HubProjectID:         preflight.hubProject.ID,
@@ -1309,12 +1308,12 @@ func convergeLocalMapping(
 	}
 	if preflight.credential.key != "" &&
 		preflight.credential.key != preflight.hubProject.UID {
-		params.CredentialRekey = &daemon.FederationReplicaCredentialRekeySource{
+		params.CredentialRekey = &replica.FederationReplicaCredentialRekeySource{
 			ProjectUID: preflight.credential.key,
 			Expected:   preflight.credential.credential,
 		}
 	} else if preflight.hasReservation {
-		params.ManagedReservation = &daemon.FederationReplicaManagedReservation{
+		params.ManagedReservation = &replica.FederationReplicaManagedReservation{
 			ProjectUID: preflight.managedReservation.ProjectUID,
 			Expected:   preflight.managedReservation.Credential,
 		}
@@ -1325,27 +1324,27 @@ func convergeLocalMapping(
 		bindingOperational(preflight.binding, preflight.credential.credential) {
 		localWake = nil
 	}
-	_, err := daemon.EnsureFederationReplica(ctx, store, credentials, localWake, params)
+	_, err := replica.EnsureFederationReplica(ctx, store, credentials, localWake, params)
 	if err != nil {
 		switch {
-		case errors.Is(err, daemon.ErrFederationReplicaReservationChanged):
+		case errors.Is(err, replica.ErrFederationReplicaReservationChanged):
 			return true, reconcileError(
 				ErrConfigurationConflict,
 				"federation credential changed during local convergence",
 			)
-		case errors.Is(err, daemon.ErrFederationReplicaCredentialIO):
+		case errors.Is(err, replica.ErrFederationReplicaCredentialIO):
 			return false, reconcileError(ErrCredentialIO, "update local federation credential")
-		case errors.Is(err, daemon.ErrFederationReplicaCredentialConflict),
+		case errors.Is(err, replica.ErrFederationReplicaCredentialConflict),
 			errors.Is(err, config.ErrFederationCredentialConflict):
 			return false, reconcileError(
 				ErrConfigurationConflict,
 				"federation credential changed during local convergence",
 			)
-		case errors.Is(err, daemon.ErrFederationReplicaBindingConflict):
+		case errors.Is(err, replica.ErrFederationReplicaBindingConflict):
 			return false, reconcileError(ErrBindingConflict, "existing federation binding is incompatible")
 		case errors.Is(err, db.ErrUnsupportedEventFeatures):
 			return false, reconcileError(ErrBindingConflict, err.Error())
-		case errors.Is(err, daemon.ErrFederationReplicaHubUnavailable):
+		case errors.Is(err, replica.ErrFederationReplicaHubUnavailable):
 			return false, reconcileError(ErrHubUnavailable, "hub metadata is unavailable during local convergence")
 		default:
 			return false, reconcileError(ErrLocalStorage, "ensure local federation replica")
@@ -1390,11 +1389,11 @@ func reserveManagedFederationCredential(
 	credential config.FederationCredential,
 	expectedBound bool,
 ) error {
-	err := daemon.ReserveFederationReplicaCredential(
+	err := replica.ReserveFederationReplicaCredential(
 		ctx,
 		store,
 		managed,
-		daemon.ReserveFederationReplicaCredentialParams{
+		replica.ReserveFederationReplicaCredentialParams{
 			HubProjectUID: hubProjectUID,
 			ProjectName:   projectName,
 			Credential:    credential,
@@ -1404,11 +1403,11 @@ func reserveManagedFederationCredential(
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, daemon.ErrFederationReplicaCredentialIO):
+	case errors.Is(err, replica.ErrFederationReplicaCredentialIO):
 		return reconcileError(ErrCredentialIO, "reserve federation enrollment credential")
-	case errors.Is(err, daemon.ErrFederationReplicaCredentialConflict):
+	case errors.Is(err, replica.ErrFederationReplicaCredentialConflict):
 		return reconcileError(ErrConfigurationConflict, "federation credential reservation conflict")
-	case errors.Is(err, daemon.ErrFederationReplicaBindingConflict):
+	case errors.Is(err, replica.ErrFederationReplicaBindingConflict):
 		return reconcileError(ErrBindingConflict, "local federation binding changed before credential reservation")
 	default:
 		return reconcileError(ErrLocalStorage, "reserve federation enrollment credential")

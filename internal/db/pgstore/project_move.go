@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 )
 
 // errMovePreview rolls back provisional validation updates on a successful preview.
@@ -85,7 +86,7 @@ func (s *Store) moveIssueProjectTx(ctx context.Context, tx *sql.Tx, input db.Mov
 		if current.RecurrenceID != nil {
 			return &db.RecurrencePinnedError{}
 		}
-		if err := db.CheckNativeRecurringParentMove(ctx, tx, true, input.FromProjectID, current.UID); err != nil {
+		if err := crondb.CheckNativeRecurringParentMove(ctx, tx, true, input.FromProjectID, current.UID); err != nil {
 			return err
 		}
 		if err := lockAndRejectFreshExternalRootClaimsForIssueTx(

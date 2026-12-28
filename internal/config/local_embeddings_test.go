@@ -11,9 +11,7 @@ import (
 )
 
 func TestLocalEmbeddingsConfig(t *testing.T) {
-	for _, key := range []string{"KATA_SEARCH_EMBEDDINGS_API", "KATA_SEARCH_EMBEDDINGS_BASE_URL", "KATA_SEARCH_EMBEDDINGS_MODEL", "KATA_SEARCH_EMBEDDINGS_DIMS", "KATA_SEARCH_EMBEDDINGS_API_KEY_FILE", "KATA_SEARCH_EMBEDDINGS_DOCUMENT_PREFIX", "KATA_SEARCH_EMBEDDINGS_DOCUMENT_SUFFIX", "KATA_SEARCH_EMBEDDINGS_QUERY_PREFIX", "KATA_SEARCH_EMBEDDINGS_QUERY_SUFFIX", "KATA_SEARCH_EMBEDDINGS_REQUEST_DIMENSIONS"} {
-		t.Setenv(key, "")
-	}
+	clearEmbeddingEnv(t)
 	const invalidLocal = "search.embeddings: local requires a supported built-in model and its width (Nomic also supports smaller requested widths)"
 	for _, tt := range []struct {
 		name, text, wantError, wantModel, wantURL string
@@ -23,6 +21,7 @@ func TestLocalEmbeddingsConfig(t *testing.T) {
 	}{
 		{name: "enabled", text: "local = true", wantModel: embedlocal.Granite30MModel, wantLocal: true, wantBuiltIn: true, wantDims: 384},
 		{name: "configured server", text: "local = true", wantModel: "mxbai-embed-large", wantURL: "http://127.0.0.1:11434/v1", env: map[string]string{"KATA_SEARCH_EMBEDDINGS_BASE_URL": "http://127.0.0.1:11434/v1", "KATA_SEARCH_EMBEDDINGS_MODEL": "mxbai-embed-large"}},
+		{name: "Ollama without model", text: "base_url = 'http://localhost:11434/v1'", wantError: "search.embeddings: base_url and model must both be set or both omitted"},
 		{name: "wrong model", text: "local = true\nmodel = 'mxbai-embed-large'", wantError: invalidLocal},
 		{name: "too wide", text: "local = true\ndims = 769", wantError: invalidLocal},
 		{name: "smaller width requested", text: "local = true\ndims = 512\nrequest_dimensions = true", wantModel: "nomic-embed-text", wantLocal: true, wantDims: 512},
@@ -44,6 +43,45 @@ func TestLocalEmbeddingsConfig(t *testing.T) {
 			require.Equal(t, tt.wantModel, cfg.Embeddings.Model)
 			require.Equal(t, tt.wantDims, cfg.Embeddings.Dims)
 			require.Equal(t, tt.wantBuiltIn, cfg.Embeddings.BuiltInDefault)
+		})
+	}
+}
+
+func TestStockOllama(t *testing.T) {
+	clearEmbeddingEnv(t)
+	const local = "http://127.0.0.1:11434/v1"
+	old := config.BuiltInAvailable
+	t.Cleanup(func() { config.BuiltInAvailable = old })
+	for _, tc := range []struct {
+		name, url, extra       string
+		env, unsupported, move bool
+	}{
+		{name: "loopback", url: local, move: true},
+		{name: "localhost", url: "http://localhost:11434/v1", move: true},
+		{name: "port", url: "http://localhost:11435/v1"},
+		{name: "host", url: "http://127.0.0.2:11434/v1"},
+		{name: "query prefix", url: local, extra: "query_prefix='custom'"},
+		{name: "key", url: local, extra: "api_key='custom'"},
+		{name: "file", url: local, extra: "api_key_file='/example/key'"},
+		{name: "variable", url: local, extra: "api_key_env='EXAMPLE_KEY'"},
+		{name: "environment", url: local, env: true},
+		{name: "unsupported", url: local, unsupported: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			config.BuiltInAvailable = func() bool { return !tc.unsupported }
+			if tc.env {
+				t.Setenv("KATA_SEARCH_EMBEDDINGS_BASE_URL", tc.url)
+			}
+			cfg, err := config.ParseSearchConfig([]byte("[search.embeddings]\nmodel='nomic-embed-text'\ndims=768\nbase_url='" + tc.url + "'\n" + tc.extra))
+			require.NoError(t, err)
+			require.Equal(t, tc.move, cfg.Embeddings.BuiltInDefault)
+			require.Equal(t, tc.move, cfg.Embeddings.UsesLocal())
+			if tc.move {
+				require.Empty(t, cfg.Embeddings.BaseURL)
+				require.Equal(t, embedlocal.Granite30MModel, cfg.Embeddings.Model)
+			} else {
+				require.Equal(t, tc.url, cfg.Embeddings.BaseURL)
+			}
 		})
 	}
 }

@@ -13,12 +13,14 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/daemon"
+
+	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/embedding"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 	"go.kenn.io/kata/internal/vector"
 )
 
@@ -43,7 +45,7 @@ func TestEmbeddingRootSelfSelectionFollowsRecipeChange(t *testing.T) {
 					require.NoError(t, err)
 					t.Cleanup(func() { require.NoError(t, ix.Close()) })
 				} else {
-					dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
+					dsn, cleanup := pgenv.NewPostgresWithPgvectorContainer(t, ctx)
 					t.Cleanup(cleanup)
 					s, err := pgstore.Open(ctx, dsn)
 					require.NoError(t, err)
@@ -118,9 +120,9 @@ func TestEmbeddingRootSelfSelectionFollowsRecipeChange(t *testing.T) {
 	}
 }
 
-func runReconcilerOnce(t *testing.T, source db.Storage, ix *vector.Index, client *embedding.Client) daemon.ReconcilerHealth {
+func runReconcilerOnce(t *testing.T, source db.Storage, ix *vector.Index, client *embedding.Client) httpd.ReconcilerHealth {
 	t.Helper()
-	reconciler := daemon.NewReconciler(source, ix, client, daemon.ReconcilerConfig{SweepEvery: time.Hour})
+	reconciler := search.NewReconciler(source, ix, client, search.ReconcilerConfig{SweepEvery: time.Hour})
 	runCtx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	done := make(chan error, 1)

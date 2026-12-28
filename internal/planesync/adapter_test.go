@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/dbtest/syncfixture"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/issuesync"
 )
@@ -190,7 +191,7 @@ func TestAdapterFailsPreparationBeforeImportAndKeepsCursor(t *testing.T) {
 				source.beforeItems = func(context.Context) error { return errors.New("incomplete upstream read") }
 			case "disabled":
 				source.beforeItems = func(ctx context.Context) error {
-					_, err := store.DisableIssueSyncBinding(ctx, binding.ProjectID)
+					_, err := syncfixture.DisableSingleIssueSyncBinding(ctx, store, binding.ProjectID)
 					return err
 				}
 			}
@@ -199,10 +200,10 @@ func TestAdapterFailsPreparationBeforeImportAndKeepsCursor(t *testing.T) {
 			require.Error(t, err)
 			_, err = store.ImportMappingBySource(ctx, binding.ProjectID, binding.SourceKey, "issue", "work-item:"+testItemID)
 			require.ErrorIs(t, err, db.ErrNotFound)
-			stored, err := store.IssueSyncBindingByProject(ctx, binding.ProjectID)
+			stored, err := syncfixture.SingleIssueSyncBinding(ctx, store, binding.ProjectID)
 			require.NoError(t, err)
 			require.Nil(t, stored.LastCursorAt)
-			status, err := store.IssueSyncStatusByProject(ctx, binding.ProjectID)
+			status, err := syncfixture.SingleIssueSyncStatus(ctx, store, binding.ProjectID)
 			require.NoError(t, err)
 			require.Nil(t, status.SyncStartedAt)
 		})
@@ -218,7 +219,7 @@ func TestAdapterBlankProjectNameUsesIdentifier(t *testing.T) {
 	result, err := runner.RunOnce(t.Context(), binding.ID)
 	require.NoError(t, err)
 	require.Equal(t, "EX", result.Binding.DisplayName)
-	stored, err := store.IssueSyncBindingByProject(t.Context(), binding.ProjectID)
+	stored, err := syncfixture.SingleIssueSyncBinding(t.Context(), store, binding.ProjectID)
 	require.NoError(t, err)
 	require.Equal(t, "EX", stored.DisplayName)
 }
@@ -263,7 +264,7 @@ func TestAdapterCutoffAndProgress(t *testing.T) {
 	tracker := issuesync.NewProgressTracker()
 	at := time.Date(2026, 9, 2, 10, 0, 0, 0, time.UTC)
 	source.beforeItems = func(context.Context) error {
-		status, err := store.IssueSyncStatusByProject(ctx, binding.ProjectID)
+		status, err := syncfixture.SingleIssueSyncStatus(ctx, store, binding.ProjectID)
 		require.NoError(t, err)
 		require.NotNil(t, status.SyncStartedAt)
 		progress := tracker.Snapshot(binding.ID, *status.SyncStartedAt)

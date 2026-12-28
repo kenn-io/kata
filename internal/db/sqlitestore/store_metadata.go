@@ -10,33 +10,9 @@ import (
 	"slices"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/metadata"
 )
-
-type metadataKeyDiffPayload struct {
-	From jsontext.Value `json:"from"`
-	To   jsontext.Value `json:"to"`
-}
-
-type issueMetadataUpdatePayload struct {
-	Diff        map[string]metadataKeyDiffPayload `json:"diff"`
-	RevisionNew int64                             `json:"revision_new"`
-	UpdatedAt   string                            `json:"updated_at"`
-}
-
-func marshalIssueMetadataUpdatePayload(
-	diff map[string]metadata.KeyDiff,
-	revision int64,
-	updatedAt string,
-) ([]byte, error) {
-	payloadDiff := make(map[string]metadataKeyDiffPayload, len(diff))
-	for key, value := range diff {
-		payloadDiff[key] = metadataKeyDiffPayload{From: value.From, To: value.To}
-	}
-	return json.Marshal(issueMetadataUpdatePayload{
-		Diff: payloadDiff, RevisionNew: revision, UpdatedAt: updatedAt,
-	})
-}
 
 // PatchIssueMetadata applies a per-key patch to issues.metadata inside a single
 // transaction. It validates all patch keys against metadata.IssueRegistry before
@@ -52,7 +28,7 @@ func (d *Store) PatchIssueMetadata(ctx context.Context, in db.PatchIssueMetadata
 
 func (d *Store) patchIssueMetadata(ctx context.Context, in db.PatchIssueMetadataIn) (db.PatchIssueMetadataOut, error) {
 	var out db.PatchIssueMetadataOut
-	if err := db.CheckRecurringMetadataWrite(ctx, in.Patch); err != nil {
+	if err := crondb.CheckRecurringMetadataWrite(ctx, in.Patch); err != nil {
 		return out, err
 	}
 
@@ -121,7 +97,7 @@ func (d *Store) patchIssueMetadataTx(ctx context.Context, tx *sql.Tx, in db.Patc
 	if err != nil {
 		return out, err
 	}
-	if err := db.CheckRecurringMetadataWrite(ctx, in.Patch); err != nil {
+	if err := crondb.CheckRecurringMetadataWrite(ctx, in.Patch); err != nil {
 		return out, err
 	}
 	for key, raw := range in.Patch {
@@ -170,7 +146,7 @@ func (d *Store) patchIssueMetadataTx(ctx context.Context, tx *sql.Tx, in db.Patc
 		return out, fmt.Errorf("update issue metadata: %w", err)
 	}
 
-	payload, err := marshalIssueMetadataUpdatePayload(diff, newRev, ts)
+	payload, err := db.MarshalIssueMetadataUpdatePayload(diff, newRev, ts)
 	if err != nil {
 		return out, fmt.Errorf("marshal event payload: %w", err)
 	}
@@ -212,7 +188,7 @@ func (d *Store) PatchProjectMetadata(ctx context.Context, in db.PatchProjectMeta
 
 func (d *Store) patchProjectMetadata(ctx context.Context, in db.PatchProjectMetadataIn) (db.PatchProjectMetadataOut, error) {
 	var out db.PatchProjectMetadataOut
-	if err := db.CheckCronProjectMetadataWrite(in.Patch); err != nil {
+	if err := crondb.CheckCronProjectMetadataWrite(in.Patch); err != nil {
 		return out, err
 	}
 

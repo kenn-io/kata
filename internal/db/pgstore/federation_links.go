@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 type federatedLinkRow struct {
@@ -249,7 +250,7 @@ func federationGroupFoldProjection(
 	for _, projectID := range m.groupProjectIDs {
 		if cached, ok := m.events[projectID]; ok {
 			for _, event := range cached {
-				if db.FederationEventAffectsLinks(event.Type) {
+				if feddb.FederationEventAffectsLinks(event.Type) {
 					events = append(events, event)
 				}
 			}
@@ -264,13 +265,10 @@ func federationGroupFoldProjection(
 			}
 		}
 		fetched, err := federationFoldEventsForProjects(
-			ctx, tx, uncached, db.FederationLinkAffectingEventTypes(),
+			ctx, tx, uncached, feddb.FederationLinkAffectingEventTypes(),
 		)
 		if err != nil {
 			return db.FoldProjection{}, err
-		}
-		if len(uncached) == 1 {
-			m.events[uncached[0]] = fetched
 		}
 		events = append(events, fetched...)
 	}
@@ -301,7 +299,7 @@ func federationFoldEventsForProjects(
 	if len(projectIDs) == 0 {
 		return nil, nil
 	}
-	query, args := federationFoldEventsForProjectsQuery(projectIDs, eventTypes)
+	query, args := federationFoldEventsForProjectsQuery(projectIDs, eventTypes, true)
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, mapSQLError(err, nil)
@@ -359,7 +357,7 @@ e.related_issue_uid,e.type,e.actor,e.payload,e.hlc_physical_ms,e.hlc_counter,e.c
 	//nolint:gosec // Only fixed SQL and registered event types are concatenated; values stay bound.
 	query := `SELECT uid,origin_instance_uid,project_uid,issue_uid,related_issue_uid,
 type,actor,payload,hlc_physical_ms,hlc_counter,created_at FROM (
-SELECT e.id,` + columns + source + `e.type LIKE 'cron.%' AND e.type IN (` + db.CronDefinitionEventTypesSQL() + `)
+SELECT e.id,` + columns + source + `e.type LIKE 'cron.%' AND e.type IN (` + feddb.CronDefinitionEventTypesSQL() + `)
 UNION ALL
 SELECT e.id,` + columns + source + db.CronRunHistoryPredicateSQL(true) + `) combined ORDER BY id ASC`
 	rows, err := tx.QueryContext(ctx, query, projectID, string(runJSON))
@@ -391,7 +389,7 @@ func scanFederationFoldEvents(rows *sql.Rows) ([]db.FoldEvent, error) {
 		event.CreatedAt = createdAt
 		output = append(output, event)
 	}
-	return db.FederationMoveBaselineEvents(output), mapSQLError(rows.Err(), nil)
+	return feddb.FederationMoveBaselineEvents(output), mapSQLError(rows.Err(), nil)
 }
 
 // federationFoldEventsQuery builds the full-project fold query. PostgreSQL
@@ -478,12 +476,23 @@ FROM (
 ORDER BY id ASC`
 		return query, args
 	}
-	return federationFoldEventsForProjectsQuery([]int64{projectID}, eventTypes)
+	return federationFoldEventsForProjectsQuery([]int64{projectID}, eventTypes, false)
 }
 
-func federationFoldEventsForProjectsQuery(projectIDs []int64, eventTypes []string) (string, []any) {
+// Keep document clocks and ownership for move baselines and author rewrites.
+const linkHistoryPayload = `CASE
+   WHEN e.type NOT IN ('issue.created','issue.snapshot') THEN e.payload
+   WHEN COALESCE(e.payload::jsonb->'links','null'::jsonb) IN ('null'::jsonb,'[]'::jsonb) THEN '{}'
+   ELSE jsonb_build_object('links', e.payload::jsonb->'links')::text
+ END`
+
+func federationFoldEventsForProjectsQuery(projectIDs []int64, eventTypes []string, linksOnly bool) (string, []any) {
 	args := []any{projectIDs}
 	typeClause := ""
+	payload, order := "e.payload", " ORDER BY id ASC"
+	if linksOnly {
+		payload, order = linkHistoryPayload, "" // FoldEvents sorts by logical clock.
+	}
 	if len(eventTypes) > 0 {
 		args = append(args, eventTypes)
 		typeClause = fmt.Sprintf(` AND e.type = ANY($%d::text[])`, len(args))
@@ -523,14 +532,14 @@ SELECT uid, origin_instance_uid, project_uid, issue_uid, related_issue_uid,
        type, actor, payload, hlc_physical_ms, hlc_counter, created_at
 FROM (
   SELECT e.id, e.uid, e.origin_instance_uid, p.uid AS project_uid, e.issue_uid,
-         e.related_issue_uid, e.type, e.actor, e.payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
+         e.related_issue_uid, e.type, e.actor, ` + payload + ` AS payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
   FROM target_projects tp
   JOIN events e ON e.project_id = tp.id
   JOIN projects p ON p.id = e.project_id
   WHERE 1=1` + typeClause + `
   UNION ALL
   SELECT e.id, e.uid, e.origin_instance_uid, p.uid AS project_uid, e.issue_uid,
-         e.related_issue_uid, e.type, e.actor, e.payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
+         e.related_issue_uid, e.type, e.actor, ` + payload + ` AS payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
   FROM ext_uids u
   JOIN events e ON e.issue_uid = u.uid
   JOIN projects p ON p.id = e.project_id
@@ -547,8 +556,7 @@ FROM (
                   > (rr.hlc_physical_ms, rr.hlc_counter, rr.origin_instance_uid COLLATE "C", rr.move_uid COLLATE "C")
                 AND (back.hlc_physical_ms, back.hlc_counter, back.origin_instance_uid COLLATE "C", back.move_uid COLLATE "C")
                   <= (e.hlc_physical_ms, e.hlc_counter, e.origin_instance_uid COLLATE "C", e.uid COLLATE "C"))))))
-) combined
-ORDER BY id ASC`
+) combined` + order
 	return query, args
 }
 

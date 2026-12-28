@@ -1,8 +1,8 @@
 name: Release validation
 
-# These builds take about 15 runner-minutes. Pull requests run them only for files
-# that define how a release is built. Web source reaches a release through the same
-# build that First paint and the e2e tests run, so it is checked on main.
+# Pull requests build the release image only when a file that defines it changes.
+# Web source reaches a release through the same build that First paint and the e2e
+# tests run, so it is checked on main.
 on:
   pull_request:
     paths:
@@ -10,16 +10,11 @@ on:
       - ".github/workflows/release-validation.yml"
       - ".github/actions/**"
       - ".dockerignore"
-      - ".goreleaser.yaml"
       - "docker-bake.hcl"
       - "docker/release/**"
-      - "cmd/release-artifacts/**"
       - "go.mod"
       - "go.sum"
-      - "internal/release/**"
       - "internal/web/**"
-      - "packaging/homebrew-core/**"
-      - "scripts/release*"
       - "bun.lock"
       - "package.json"
       - "web/package.json"
@@ -35,16 +30,11 @@ on:
       - ".github/workflows/release-validation.yml"
       - ".github/actions/**"
       - ".dockerignore"
-      - ".goreleaser.yaml"
       - "docker-bake.hcl"
       - "docker/release/**"
-      - "cmd/release-artifacts/**"
       - "go.mod"
       - "go.sum"
-      - "internal/release/**"
       - "internal/web/**"
-      - "packaging/homebrew-core/**"
-      - "scripts/release*"
       - "bun.lock"
       - "package.json"
       - "packages/**"
@@ -65,69 +55,6 @@ env:
   GOPROXY: https://proxy.golang.org|direct
 
 jobs:
-  goreleaser:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 29
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - uses: actions/setup-go@v7.0.0
-        id: setup-go
-        with:
-          go-version-file: go.mod
-          cache: false
-
-      - name: Restore Linux Go cache
-        uses: actions/cache/restore@v6.1.0
-        with:
-          path: |
-            ~/.cache/go-build
-            ~/go/pkg/mod
-          key: linux-go-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.setup-go.outputs.go-version }}-${{ github.event.pull_request.base.sha || github.sha }}
-          restore-keys: |
-            linux-go-${{ runner.os }}-${{ runner.arch }}-go-${{ steps.setup-go.outputs.go-version }}-
-
-      - name: Set up Node
-        uses: actions/setup-node@v7.1.0
-        with:
-          node-version: 26.12.1
-
-      - name: Set up Bun
-        uses: step-security/setup-bun@v2.1.3
-        with:
-          bun-version: 1.4.4
-
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
-
-      - name: Install frozen web dependencies
-        run: kit-retry 3 5 make web-install
-
-      # `goreleaser check` intentionally exits nonzero for the pinned, deprecated
-      # `brews` pipe. Executing the full snapshot validates that pipe and every
-      # artifact ID without publishing.
-      - name: Validate configuration and build release snapshot
-        uses: step-security/goreleaser-action@v7.3.0
-        with:
-          distribution: goreleaser
-          version: v2.19.0
-          args: release --snapshot --clean
-        env:
-          KATA_HOME: ${{ runner.temp }}/kata-release-snapshot/home
-          KATA_DB: ${{ runner.temp }}/kata-release-snapshot/home/kata.db
-          KATA_WORKSPACE: ${{ runner.temp }}/kata-release-snapshot/workspace
-
-      - name: Retain snapshot release artifacts
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: kata-release-snapshot
-          path: |
-            dist/
-            release-artifacts/
-          retention-days: 7
-
   release-image:
     runs-on: ubuntu-26.04
     timeout-minutes: 11

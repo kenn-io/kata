@@ -12,8 +12,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federation/federationtest"
@@ -145,7 +147,7 @@ func TestRelayQuarantineOperatorHTTP(t *testing.T) {
 				require.NoError(t, err)
 				q, err := personal.Store.RecordFederationQuarantine(t.Context(), db.RecordFederationQuarantineParams{ProjectID: personal.Project.ID, Direction: direction, FirstEventID: 1, LastEventID: 1, EventUIDs: []string{personal.Project.UID}, Error: "incompatible peer", RelayBindingUID: binding.RelayConfig.BindingUID, RelayResetEpoch: binding.RelayConfig.ResetEpoch})
 				require.NoError(t, err)
-				server := daemon.NewServer(daemon.ServerConfig{DB: personal.Store, Auth: config.AuthConfig{Token: "owner-quarantine-test-token"}})
+				server := daemon.NewServer(httpd.Config{DB: personal.Store, Auth: config.AuthConfig{Token: "owner-quarantine-test-token"}})
 				t.Cleanup(func() { require.NoError(t, server.Close()) })
 				endpoint := httptest.NewServer(server.Handler())
 				t.Cleanup(endpoint.Close)

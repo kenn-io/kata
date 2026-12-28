@@ -55,6 +55,21 @@ func NewNamespace() (*Namespace, error) {
 	}, nil
 }
 
+// TypedDataDir is the folder beside dataDir named by the hash of the SQLite
+// database path as typed. Daemons and apps built before links were followed
+// use it for runtime records. It is empty for PostgreSQL and when following
+// links doesn't change the hash.
+func TypedDataDir(dataDir, dsn string) string {
+	if config.IsPostgresDSN(dsn) {
+		return ""
+	}
+	typed := config.TypedDBHash(dsn)
+	if typed == config.DBHash(dsn) {
+		return ""
+	}
+	return filepath.Join(filepath.Dir(dataDir), typed)
+}
+
 // socketParent returns the per-dbhash socket directory, preferring
 // $XDG_RUNTIME_DIR and falling back to $TMPDIR (or os.TempDir) under
 // kata-<userTag>/<dbhash>. userTag is the numeric uid on Unix and a

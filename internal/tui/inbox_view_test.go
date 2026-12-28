@@ -10,18 +10,19 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/helplayout"
 	"go.kenn.io/kit/tui/splitlayout"
 )
 
 type inboxTestAPI struct {
 	KataAPI
-	projects      []ProjectSummary
-	issues        []Issue
-	detail        *IssueDetail
-	comments      []CommentEntry
-	events        []EventLogEntry
-	links         []LinkEntry
+	projects      []tuiclient.ProjectSummary
+	issues        []tuiclient.Issue
+	detail        *tuiclient.IssueDetail
+	comments      []tuiclient.CommentEntry
+	events        []tuiclient.EventLogEntry
+	links         []tuiclient.LinkEntry
 	listProjectID int64
 	listStatus    string
 	detailCalls   int
@@ -30,14 +31,14 @@ type inboxTestAPI struct {
 	linkCalls     int
 }
 
-func (a *inboxTestAPI) ListProjects(context.Context) ([]ProjectSummary, error) {
+func (a *inboxTestAPI) ListProjects(context.Context) ([]tuiclient.ProjectSummary, error) {
 	return a.projects, nil
 }
 
-func (a *inboxTestAPI) ListIssues(_ context.Context, projectID int64, filter ListFilter) ([]Issue, error) {
+func (a *inboxTestAPI) ListIssues(_ context.Context, projectID int64, filter tuiclient.ListFilter) ([]tuiclient.Issue, error) {
 	a.listProjectID = projectID
 	a.listStatus = filter.Status
-	var issues []Issue
+	var issues []tuiclient.Issue
 	for _, issue := range a.issues {
 		if filter.Status == "" || issue.Status == filter.Status {
 			issues = append(issues, issue)
@@ -46,26 +47,26 @@ func (a *inboxTestAPI) ListIssues(_ context.Context, projectID int64, filter Lis
 	return issues, nil
 }
 
-func (a *inboxTestAPI) ListAllIssues(_ context.Context, _ ListFilter) ([]Issue, error) {
+func (a *inboxTestAPI) ListAllIssues(_ context.Context, _ tuiclient.ListFilter) ([]tuiclient.Issue, error) {
 	return a.issues, nil
 }
 
-func (a *inboxTestAPI) GetIssueDetail(_ context.Context, _ int64, _ string) (*IssueDetail, error) {
+func (a *inboxTestAPI) GetIssueDetail(_ context.Context, _ int64, _ string) (*tuiclient.IssueDetail, error) {
 	a.detailCalls++
 	return a.detail, nil
 }
 
-func (a *inboxTestAPI) ListComments(_ context.Context, _ int64, _ string) ([]CommentEntry, error) {
+func (a *inboxTestAPI) ListComments(_ context.Context, _ int64, _ string) ([]tuiclient.CommentEntry, error) {
 	a.commentCalls++
 	return a.comments, nil
 }
 
-func (a *inboxTestAPI) ListEvents(_ context.Context, _ int64, _ string) ([]EventLogEntry, error) {
+func (a *inboxTestAPI) ListEvents(_ context.Context, _ int64, _ string) ([]tuiclient.EventLogEntry, error) {
 	a.eventCalls++
 	return a.events, nil
 }
 
-func (a *inboxTestAPI) ListLinks(_ context.Context, _ int64, _ string) ([]LinkEntry, error) {
+func (a *inboxTestAPI) ListLinks(_ context.Context, _ int64, _ string) ([]tuiclient.LinkEntry, error) {
 	a.linkCalls++
 	return a.links, nil
 }
@@ -108,11 +109,11 @@ func TestListProjectsRetainsInboxDesignation(t *testing.T) {
 
 func TestInboxViewShowsDesignatedProjectOpenTasksAndRestoresList(t *testing.T) {
 	useNoColor(t)
-	actualInbox := ProjectSummary{ID: 2, Name: "example-project"}
+	actualInbox := tuiclient.ProjectSummary{ID: 2, Name: "example-project"}
 	actualInbox.Metadata.Role = jsontext.Value(`"inbox"`)
 	api := &inboxTestAPI{
-		projects: []ProjectSummary{{ID: 1, Name: "Inbox"}, actualInbox},
-		issues: []Issue{
+		projects: []tuiclient.ProjectSummary{{ID: 1, Name: "Inbox"}, actualInbox},
+		issues: []tuiclient.Issue{
 			{UID: "01TEST-open", ProjectID: 2, ShortID: "open", Title: "Capture task", Status: "open"},
 			{UID: "01TEST-done", ProjectID: 2, ShortID: "done", Title: "Completed task", Status: "closed"},
 		},
@@ -120,7 +121,7 @@ func TestInboxViewShowsDesignatedProjectOpenTasksAndRestoresList(t *testing.T) {
 	m := newTestModel()
 	m.api = api
 	m.scope = homedScope(1, "spoke-project")
-	m.list.issues = []Issue{{UID: "01TEST-old", ProjectID: 1, ShortID: "old", Title: "Prior work", Status: "open"}}
+	m.list.issues = []tuiclient.Issue{{UID: "01TEST-old", ProjectID: 1, ShortID: "old", Title: "Prior work", Status: "open"}}
 	m.list.filter.Search = "Prior"
 	m.width, m.height = 120, 30
 
@@ -151,7 +152,7 @@ func TestInboxViewShowsDesignatedProjectOpenTasksAndRestoresList(t *testing.T) {
 }
 
 func TestInboxViewRequiresRoleDesignation(t *testing.T) {
-	api := &inboxTestAPI{projects: []ProjectSummary{{ID: 1, Name: "Inbox"}}}
+	api := &inboxTestAPI{projects: []tuiclient.ProjectSummary{{ID: 1, Name: "Inbox"}}}
 	m := newTestModel()
 	m.api = api
 	m.scope = homedScope(1, "spoke-project")
@@ -183,7 +184,7 @@ func TestInboxMissingProjectAllowsEscape(t *testing.T) {
 				"code": "project_not_found", "message": "project not found",
 			}})
 		case "/api/v1/projects/1/issues":
-			respondJSON(t, w, map[string]any{"issues": []Issue{
+			respondJSON(t, w, map[string]any{"issues": []tuiclient.Issue{
 				{UID: "01TEST-prior", ProjectID: 1, Title: "Prior task", Status: "open"},
 			}})
 		default:
@@ -207,10 +208,10 @@ func TestInboxMissingProjectAllowsEscape(t *testing.T) {
 }
 
 func TestInboxViewWorksWithoutBoundWorkspaceAndReturnsToProjects(t *testing.T) {
-	project := ProjectSummary{ID: 2, Name: "example-project"}
+	project := tuiclient.ProjectSummary{ID: 2, Name: "example-project"}
 	project.Metadata.Role = jsontext.Value(`"inbox"`)
 	m := newTestModel()
-	m.api = &inboxTestAPI{projects: []ProjectSummary{project}}
+	m.api = &inboxTestAPI{projects: []tuiclient.ProjectSummary{project}}
 	m.scope = scope{empty: true}
 	m.view = viewProjects
 	m, lookup := updateModel(m, keyRune('I'))
@@ -225,33 +226,33 @@ func TestInboxViewWorksWithoutBoundWorkspaceAndReturnsToProjects(t *testing.T) {
 
 func TestInboxViewDropsPriorUnfilteredFetchForSameProject(t *testing.T) {
 	m := newTestModel()
-	project := ProjectSummary{ID: 7, Name: "example-project"}
+	project := tuiclient.ProjectSummary{ID: 7, Name: "example-project"}
 	project.Metadata.Role = jsontext.Value(`"inbox"`)
-	m.api = &inboxTestAPI{projects: []ProjectSummary{project}}
+	m.api = &inboxTestAPI{projects: []tuiclient.ProjectSummary{project}}
 	m = enterInboxForTest(t, m)
-	m.list.issues = []Issue{{UID: "01TEST-new", ProjectID: 7, ShortID: "new", Title: "Inbox task", Status: "open"}}
+	m.list.issues = []tuiclient.Issue{{UID: "01TEST-new", ProjectID: 7, ShortID: "new", Title: "Inbox task", Status: "open"}}
 	m, _ = updateModel(m, initialFetchMsg{
 		dispatchKey: cacheKey{projectID: 7, limit: queueFetchLimit},
-		issues:      []Issue{{UID: "01TEST-old", ProjectID: 7, ShortID: "old", Title: "Stale task", Status: "open"}},
+		issues:      []tuiclient.Issue{{UID: "01TEST-old", ProjectID: 7, ShortID: "old", Title: "Stale task", Status: "open"}},
 	})
 	require.Equal(t, "Inbox task", m.list.issues[0].Title)
 }
 
 func TestInboxViewDropsFetchFromEarlierVisit(t *testing.T) {
-	project := ProjectSummary{ID: 7, Name: "example-project"}
+	project := tuiclient.ProjectSummary{ID: 7, Name: "example-project"}
 	project.Metadata.Role = jsontext.Value(`"inbox"`)
-	api := &inboxTestAPI{projects: []ProjectSummary{project}}
+	api := &inboxTestAPI{projects: []tuiclient.ProjectSummary{project}}
 	m := newTestModel()
 	m.api = api
 	m.scope = homedScope(1, "spoke-project")
 	m, firstLookup := updateModel(m, keyRune('I'))
 	m, oldFetch := updateModel(m, firstLookup())
-	api.issues = []Issue{{UID: "01TEST-old", ProjectID: 7, Title: "Old task", Status: "open"}}
+	api.issues = []tuiclient.Issue{{UID: "01TEST-old", ProjectID: 7, Title: "Old task", Status: "open"}}
 	oldResult := oldFetch()
 	m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEsc})
 	m, secondLookup := updateModel(m, keyRune('I'))
 	m, newFetch := updateModel(m, secondLookup())
-	api.issues = []Issue{{UID: "01TEST-new", ProjectID: 7, Title: "New task", Status: "open"}}
+	api.issues = []tuiclient.Issue{{UID: "01TEST-new", ProjectID: 7, Title: "New task", Status: "open"}}
 	m, _ = updateModel(m, newFetch())
 	m, _ = updateModel(m, oldResult)
 	require.Equal(t, "New task", m.list.issues[0].Title)
@@ -260,11 +261,11 @@ func TestInboxViewDropsFetchFromEarlierVisit(t *testing.T) {
 // A list reply from before Inbox entry must not overwrite the refreshed
 // list or cache after leaving Inbox.
 func TestInboxLeaveDropsPreInboxFetchArrivingAfterRestore(t *testing.T) {
-	inbox := ProjectSummary{ID: 2, Name: "example-project"}
+	inbox := tuiclient.ProjectSummary{ID: 2, Name: "example-project"}
 	inbox.Metadata.Role = jsontext.Value(`"inbox"`)
 	api := &inboxTestAPI{
-		projects: []ProjectSummary{{ID: 1, Name: "spoke-project"}, inbox},
-		issues: []Issue{
+		projects: []tuiclient.ProjectSummary{{ID: 1, Name: "spoke-project"}, inbox},
+		issues: []tuiclient.Issue{
 			{UID: "01TEST-pre", ProjectID: 1, ShortID: "pre", Title: "Pre-Inbox task", Status: "open"},
 		},
 	}
@@ -277,7 +278,7 @@ func TestInboxLeaveDropsPreInboxFetchArrivingAfterRestore(t *testing.T) {
 	oldFetch := m.fetchInitial()
 	require.NotNil(t, oldFetch)
 
-	api.issues = []Issue{
+	api.issues = []tuiclient.Issue{
 		{UID: "01TEST-inbox", ProjectID: 2, ShortID: "inbox", Title: "Capture task", Status: "open"},
 	}
 	m, lookup := updateModel(m, keyRune('I'))
@@ -288,7 +289,7 @@ func TestInboxLeaveDropsPreInboxFetchArrivingAfterRestore(t *testing.T) {
 	require.True(t, m.scope.inbox)
 
 	// Daemon state moves while the Inbox is open.
-	api.issues = []Issue{
+	api.issues = []tuiclient.Issue{
 		{UID: "01TEST-fresh", ProjectID: 1, ShortID: "fresh", Title: "Fresh task", Status: "open"},
 	}
 	m, back := updateModel(m, tea.KeyPressMsg{Code: tea.KeyEsc})
@@ -298,7 +299,7 @@ func TestInboxLeaveDropsPreInboxFetchArrivingAfterRestore(t *testing.T) {
 	require.Equal(t, "Fresh task", m.list.issues[0].Title)
 
 	// The pre-Inbox reply lands after the fresh restore result.
-	api.issues = []Issue{
+	api.issues = []tuiclient.Issue{
 		{UID: "01TEST-pre", ProjectID: 1, ShortID: "pre", Title: "Pre-Inbox task", Status: "open"},
 	}
 	m = runInboxRestoreCmd(m, oldFetch)
@@ -311,11 +312,11 @@ func TestInboxLeaveDropsPreInboxFetchArrivingAfterRestore(t *testing.T) {
 
 // Esc cancels an active priority prompt first. A second Esc leaves Inbox.
 func TestInboxEscCancelsPendingPriorityBeforeLeaving(t *testing.T) {
-	inbox := ProjectSummary{ID: 2, Name: "example-project"}
+	inbox := tuiclient.ProjectSummary{ID: 2, Name: "example-project"}
 	inbox.Metadata.Role = jsontext.Value(`"inbox"`)
 	api := &inboxTestAPI{
-		projects: []ProjectSummary{{ID: 1, Name: "spoke-project"}, inbox},
-		issues: []Issue{
+		projects: []tuiclient.ProjectSummary{{ID: 1, Name: "spoke-project"}, inbox},
+		issues: []tuiclient.Issue{
 			{UID: "01TEST-aaa1", ProjectID: 2, ShortID: "aaa1", Title: "Capture task", Status: "open"},
 		},
 	}
@@ -355,10 +356,10 @@ func TestInboxEscCancelsPendingPriorityBeforeLeaving(t *testing.T) {
 }
 
 func TestInboxViewPreservesHelpReturnNavigation(t *testing.T) {
-	project := ProjectSummary{ID: 7, Name: "example-project"}
+	project := tuiclient.ProjectSummary{ID: 7, Name: "example-project"}
 	project.Metadata.Role = jsontext.Value(`"inbox"`)
 	m := newTestModel()
-	m.api = &inboxTestAPI{projects: []ProjectSummary{project}}
+	m.api = &inboxTestAPI{projects: []tuiclient.ProjectSummary{project}}
 	m.view, m.prevView = viewHelp, viewDaemons
 	m, lookup := updateModel(m, keyRune('I'))
 	m, _ = updateModel(m, lookup())
@@ -373,7 +374,7 @@ func TestInboxViewPreservesHelpReturnNavigation(t *testing.T) {
 func TestInboxNoticeVisibleOverOldStatus(t *testing.T) {
 	useNoColor(t)
 	m := newTestModel()
-	m.api = &inboxTestAPI{projects: []ProjectSummary{{ID: 1, Name: "Inbox"}}}
+	m.api = &inboxTestAPI{projects: []tuiclient.ProjectSummary{{ID: 1, Name: "Inbox"}}}
 	m.list.status = "old status"
 	m, lookup := updateModel(m, keyRune('I'))
 	m, _ = updateModel(m, lookup())
@@ -384,17 +385,17 @@ func TestInboxNoticeVisibleOverOldStatus(t *testing.T) {
 // Leaving Inbox refreshes the restored issue, comments, events, and links.
 func TestInboxLeaveRefetchesRestoredDetail(t *testing.T) {
 	useNoColor(t)
-	inbox := ProjectSummary{ID: 2, Name: "example-project"}
+	inbox := tuiclient.ProjectSummary{ID: 2, Name: "example-project"}
 	inbox.Metadata.Role = jsontext.Value(`"inbox"`)
 	stale := testIssue("aaa1", withTitle("Stale title"))
-	api := &inboxTestAPI{projects: []ProjectSummary{inbox}, issues: []Issue{stale}}
+	api := &inboxTestAPI{projects: []tuiclient.ProjectSummary{inbox}, issues: []tuiclient.Issue{stale}}
 	m := newTestModel()
 	m.api = api
 	m.scope = homedScope(1, "spoke-project")
 	m.width, m.height = 120, 30
 	m.view = viewDetail
 	m.detail = detailModel{issue: &stale, scopePID: 1}
-	m.detail.comments = []CommentEntry{{ID: 1, Author: "avery", Body: "old comment"}}
+	m.detail.comments = []tuiclient.CommentEntry{{ID: 1, Author: "avery", Body: "old comment"}}
 
 	m, lookup := updateModel(m, keyRune('I'))
 	require.NotNil(t, lookup)
@@ -405,13 +406,13 @@ func TestInboxLeaveRefetchesRestoredDetail(t *testing.T) {
 
 	// Daemon state moves while the Inbox is open.
 	fresh := testIssue("aaa1", withTitle("Fresh title"))
-	api.detail = &IssueDetail{Issue: &fresh}
-	api.comments = []CommentEntry{
+	api.detail = &tuiclient.IssueDetail{Issue: &fresh}
+	api.comments = []tuiclient.CommentEntry{
 		{ID: 1, Author: "avery", Body: "old comment"},
 		{ID: 2, Author: "kai", Body: "new comment"},
 	}
-	api.events = []EventLogEntry{{ID: 9, Type: "issue.updated"}}
-	api.links = []LinkEntry{{ID: 4, Type: "related"}}
+	api.events = []tuiclient.EventLogEntry{{ID: 9, Type: "issue.updated"}}
+	api.links = []tuiclient.LinkEntry{{ID: 4, Type: "related"}}
 
 	m, back := updateModel(m, tea.KeyPressMsg{Code: tea.KeyEsc})
 	require.Equal(t, viewDetail, m.view)
@@ -431,10 +432,10 @@ func TestInboxLeaveRefetchesRestoredDetail(t *testing.T) {
 
 // Leaving Inbox refreshes the detail pane visible beside the restored list.
 func TestInboxLeaveRefetchesRestoredSplitDetail(t *testing.T) {
-	inbox := ProjectSummary{ID: 2, Name: "example-project"}
+	inbox := tuiclient.ProjectSummary{ID: 2, Name: "example-project"}
 	inbox.Metadata.Role = jsontext.Value(`"inbox"`)
 	stale := testIssue("aaa1", withTitle("Stale title"))
-	api := &inboxTestAPI{projects: []ProjectSummary{inbox}, issues: []Issue{stale}}
+	api := &inboxTestAPI{projects: []tuiclient.ProjectSummary{inbox}, issues: []tuiclient.Issue{stale}}
 	m := newTestModel()
 	m.api = api
 	m.scope = homedScope(1, "spoke-project")
@@ -452,7 +453,7 @@ func TestInboxLeaveRefetchesRestoredSplitDetail(t *testing.T) {
 	require.True(t, m.scope.inbox)
 
 	fresh := testIssue("aaa1", withTitle("Fresh title"))
-	api.detail = &IssueDetail{Issue: &fresh}
+	api.detail = &tuiclient.IssueDetail{Issue: &fresh}
 
 	m, back := updateModel(m, tea.KeyPressMsg{Code: tea.KeyEsc})
 	require.Equal(t, viewList, m.view)
@@ -492,7 +493,7 @@ func runInboxRestoreCmd(m Model, cmd tea.Cmd) Model {
 func TestInboxStatusCycleUnavailable(t *testing.T) {
 	api, km, sc := newListEnv()
 	sc.inbox = true
-	lm := listModel{inboxOnly: true, issues: []Issue{
+	lm := listModel{inboxOnly: true, issues: []tuiclient.Issue{
 		{UID: "01TEST-aaa1", ShortID: "aaa1", Status: "open"},
 		{UID: "01TEST-bbb2", ShortID: "bbb2", Status: "closed"},
 	}}
@@ -512,7 +513,7 @@ func TestInboxFilterFormOmitsStatusAxis(t *testing.T) {
 	m := filterFormFixture()
 	m.scope = scope{projectID: 7, projectName: "kata", inbox: true}
 	m.list.inboxOnly = true
-	m.list.filter = ListFilter{Owner: "avery", Search: "login", Labels: []string{"bug"}}
+	m.list.filter = tuiclient.ListFilter{Owner: "avery", Search: "login", Labels: []string{"bug"}}
 	m = openFilterForm(t, m)
 
 	require.Nil(t, m.input.field(fieldStatus),
@@ -528,7 +529,7 @@ func TestInboxFilterFormOmitsStatusAxis(t *testing.T) {
 
 	out, _ := m.commitFilterForm(m.input)
 	require.True(t, listFilterEqual(out.list.filter,
-		ListFilter{Owner: "avery", Search: "login", Labels: []string{"bug"}}),
+		tuiclient.ListFilter{Owner: "avery", Search: "login", Labels: []string{"bug"}}),
 		"committing the Inbox filter form must preserve owner/search/labels and set no status")
 }
 
@@ -542,6 +543,29 @@ func TestInboxFooterHidesStatusKey(t *testing.T) {
 	other := Model{}
 	assertHelpItemPresent(t, flattenHelpRows(other.queueHelpRows()),
 		helplayout.HelpItem{Key: "s", Description: "status"})
+}
+
+// A newly designated Inbox that the list doesn't hold yet must not shift the
+// rows under the highlight the user returns to.
+func TestInboxVisitKeepsProjectsHighlight(t *testing.T) {
+	inbox := tuiclient.ProjectSummary{ID: 2, Name: "alpha"}
+	inbox.Metadata.Role = jsontext.Value(`"inbox"`)
+	m := setupProjectsView(mockProject{ID: 1, Name: "billing", Ident: "..."})
+	m.api = &inboxTestAPI{projects: []tuiclient.ProjectSummary{inbox}}
+	m.scope = homedScope(1, "billing")
+	m.projectsCursor = 1
+
+	visit := enterInboxForTest(t, m)
+	back, _ := updateModel(visit, tea.KeyPressMsg{Code: tea.KeyEsc})
+	require.Equal(t, viewProjects, back.view)
+	require.Equal(t, cursorForTestProject(t, back, 1), back.projectsCursor)
+
+	// All projects stays chosen even when the list arrives during the visit.
+	m.projectsCursor = 0
+	visit = enterInboxForTest(t, m)
+	visit, _ = updateModel(visit, projectsLoadedMsg{projects: map[int64]string{1: "billing", 2: "alpha"}})
+	back, _ = updateModel(visit, tea.KeyPressMsg{Code: tea.KeyEsc})
+	require.Zero(t, back.projectsCursor)
 }
 
 // enterInboxForTest enters the Inbox scope through the real I-key path
@@ -561,18 +585,18 @@ func enterInboxForTest(t *testing.T, m Model) Model {
 // Help reveals current tasks without waiting for another event.
 func TestInboxLeaveRefreshesRestoredScopeUnderHelp(t *testing.T) {
 	useNoColor(t)
-	inbox := ProjectSummary{ID: 2, Name: "example-project"}
+	inbox := tuiclient.ProjectSummary{ID: 2, Name: "example-project"}
 	inbox.Metadata.Role = jsontext.Value(`"inbox"`)
 	api := &inboxTestAPI{
-		projects: []ProjectSummary{{ID: 1, Name: "spoke-project"}, inbox},
-		issues: []Issue{
+		projects: []tuiclient.ProjectSummary{{ID: 1, Name: "spoke-project"}, inbox},
+		issues: []tuiclient.Issue{
 			{UID: "01TEST-inbox", ProjectID: 2, ShortID: "inbox", Title: "Capture task", Status: "open"},
 		},
 	}
 	m := newTestModel()
 	m.api = api
 	m.scope = homedScope(1, "spoke-project")
-	m.list.issues = []Issue{{UID: "01TEST-old", ProjectID: 1, ShortID: "old", Title: "Prior work", Status: "open"}}
+	m.list.issues = []tuiclient.Issue{{UID: "01TEST-old", ProjectID: 1, ShortID: "old", Title: "Prior work", Status: "open"}}
 	// Help entered from the list: exiting Help (? from viewHelp) returns
 	// to the restored list view.
 	m.view, m.prevView = viewHelp, viewList
@@ -581,7 +605,7 @@ func TestInboxLeaveRefreshesRestoredScopeUnderHelp(t *testing.T) {
 	m = enterInboxForTest(t, m)
 
 	// Daemon state for the restored scope moves during the Inbox era.
-	api.issues = []Issue{{UID: "01TEST-fresh", ProjectID: 1, ShortID: "fresh", Title: "Fresh task", Status: "open"}}
+	api.issues = []tuiclient.Issue{{UID: "01TEST-fresh", ProjectID: 1, ShortID: "fresh", Title: "Fresh task", Status: "open"}}
 
 	m, back := updateModel(m, tea.KeyPressMsg{Code: tea.KeyEsc})
 	require.Equal(t, viewHelp, m.view, "leaving Inbox must restore, not close, the foreground Help view")
@@ -612,11 +636,11 @@ func TestInboxLeaveRefreshesHiddenScopeFromEachOverlayEntry(t *testing.T) {
 		{"federation", viewFederation, viewList},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			inbox := ProjectSummary{ID: 2, Name: "example-project"}
+			inbox := tuiclient.ProjectSummary{ID: 2, Name: "example-project"}
 			inbox.Metadata.Role = jsontext.Value(`"inbox"`)
 			api := &inboxTestAPI{
-				projects: []ProjectSummary{{ID: 1, Name: "spoke-project"}, inbox},
-				issues: []Issue{
+				projects: []tuiclient.ProjectSummary{{ID: 1, Name: "spoke-project"}, inbox},
+				issues: []tuiclient.Issue{
 					{UID: "01TEST-inbox", ProjectID: 2, ShortID: "inbox", Title: "Capture task", Status: "open"},
 				},
 			}
@@ -627,7 +651,7 @@ func TestInboxLeaveRefreshesHiddenScopeFromEachOverlayEntry(t *testing.T) {
 			m.width, m.height = 120, 30
 
 			m = enterInboxForTest(t, m)
-			api.issues = []Issue{{UID: "01TEST-fresh", ProjectID: 1, ShortID: "fresh", Title: "Fresh task", Status: "open"}}
+			api.issues = []tuiclient.Issue{{UID: "01TEST-fresh", ProjectID: 1, ShortID: "fresh", Title: "Fresh task", Status: "open"}}
 
 			m, back := updateModel(m, tea.KeyPressMsg{Code: tea.KeyEsc})
 			require.Equal(t, tc.view, m.view, "leaving must restore, not close, the overlay foreground")
@@ -647,17 +671,17 @@ func TestInboxLeaveRefreshesHiddenScopeFromEachOverlayEntry(t *testing.T) {
 // Help. Closing Help then reveals the current issue and activity.
 func TestInboxLeaveRefetchesRetainedDetailBehindHelp(t *testing.T) {
 	useNoColor(t)
-	inbox := ProjectSummary{ID: 2, Name: "example-project"}
+	inbox := tuiclient.ProjectSummary{ID: 2, Name: "example-project"}
 	inbox.Metadata.Role = jsontext.Value(`"inbox"`)
 	stale := testIssue("aaa1", withTitle("Stale title"))
-	api := &inboxTestAPI{projects: []ProjectSummary{inbox}, issues: []Issue{stale}}
+	api := &inboxTestAPI{projects: []tuiclient.ProjectSummary{inbox}, issues: []tuiclient.Issue{stale}}
 	m := newTestModel()
 	m.api = api
 	m.scope = homedScope(1, "spoke-project")
 	m.width, m.height = 120, 30
 	m.view = viewDetail
 	m.detail = detailModel{issue: &stale, scopePID: 1}
-	m.detail.comments = []CommentEntry{{ID: 1, Author: "avery", Body: "old comment"}}
+	m.detail.comments = []tuiclient.CommentEntry{{ID: 1, Author: "avery", Body: "old comment"}}
 
 	// Help covers the detail pane, and the Inbox opens on top of Help.
 	m, _ = updateModel(m, keyRune('?'))
@@ -667,13 +691,13 @@ func TestInboxLeaveRefetchesRetainedDetailBehindHelp(t *testing.T) {
 
 	// Daemon state moves while the Inbox covers everything.
 	fresh := testIssue("aaa1", withTitle("Fresh title"))
-	api.detail = &IssueDetail{Issue: &fresh}
-	api.comments = []CommentEntry{
+	api.detail = &tuiclient.IssueDetail{Issue: &fresh}
+	api.comments = []tuiclient.CommentEntry{
 		{ID: 1, Author: "avery", Body: "old comment"},
 		{ID: 2, Author: "kai", Body: "new comment"},
 	}
-	api.events = []EventLogEntry{{ID: 9, Type: "issue.updated"}}
-	api.links = []LinkEntry{{ID: 4, Type: "related"}}
+	api.events = []tuiclient.EventLogEntry{{ID: 9, Type: "issue.updated"}}
+	api.links = []tuiclient.LinkEntry{{ID: 4, Type: "related"}}
 
 	m, back := updateModel(m, tea.KeyPressMsg{Code: tea.KeyEsc})
 	require.Equal(t, viewHelp, m.view, "leaving must restore, not close, the Help foreground")
@@ -698,10 +722,10 @@ func TestInboxLeaveRefetchesRetainedDetailBehindHelp(t *testing.T) {
 
 // Leaving Inbox refreshes the split detail pane retained behind Help.
 func TestInboxLeaveRefetchesRetainedSplitDetailBehindHelp(t *testing.T) {
-	inbox := ProjectSummary{ID: 2, Name: "example-project"}
+	inbox := tuiclient.ProjectSummary{ID: 2, Name: "example-project"}
 	inbox.Metadata.Role = jsontext.Value(`"inbox"`)
 	stale := testIssue("aaa1", withTitle("Stale title"))
-	api := &inboxTestAPI{projects: []ProjectSummary{inbox}, issues: []Issue{stale}}
+	api := &inboxTestAPI{projects: []tuiclient.ProjectSummary{inbox}, issues: []tuiclient.Issue{stale}}
 	m := newTestModel()
 	m.api = api
 	m.scope = homedScope(1, "spoke-project")
@@ -717,7 +741,7 @@ func TestInboxLeaveRefetchesRetainedSplitDetailBehindHelp(t *testing.T) {
 	m = enterInboxForTest(t, m)
 
 	fresh := testIssue("aaa1", withTitle("Fresh title"))
-	api.detail = &IssueDetail{Issue: &fresh}
+	api.detail = &tuiclient.IssueDetail{Issue: &fresh}
 
 	m, back := updateModel(m, tea.KeyPressMsg{Code: tea.KeyEsc})
 	require.Equal(t, viewHelp, m.view)
@@ -734,10 +758,10 @@ func TestInboxLeaveRefetchesRetainedSplitDetailBehindHelp(t *testing.T) {
 }
 
 func TestInboxLeaveRefetchesSplitDetailBehindProjectsAfterHelp(t *testing.T) {
-	inbox := ProjectSummary{ID: 2, Name: "example-project"}
+	inbox := tuiclient.ProjectSummary{ID: 2, Name: "example-project"}
 	inbox.Metadata.Role = jsontext.Value(`"inbox"`)
 	stale := testIssue("aaa1", withTitle("Stale title"))
-	api := &inboxTestAPI{projects: []ProjectSummary{{ID: 1, Name: "spoke-project"}, inbox}, issues: []Issue{stale}}
+	api := &inboxTestAPI{projects: []tuiclient.ProjectSummary{{ID: 1, Name: "spoke-project"}, inbox}, issues: []tuiclient.Issue{stale}}
 	m := newTestModel()
 	m.api = api
 	m.scope = homedScope(1, "spoke-project")
@@ -756,7 +780,7 @@ func TestInboxLeaveRefetchesSplitDetailBehindProjectsAfterHelp(t *testing.T) {
 	m = enterInboxForTest(t, m)
 
 	fresh := testIssue("aaa1", withTitle("Fresh title"))
-	api.detail = &IssueDetail{Issue: &fresh}
+	api.detail = &tuiclient.IssueDetail{Issue: &fresh}
 	m, back := updateModel(m, keyRune('I'))
 	require.Equal(t, viewProjects, m.view)
 	m = drainInboxCmds(m, back)
@@ -770,11 +794,11 @@ func TestInboxLeaveRefetchesSplitDetailBehindProjectsAfterHelp(t *testing.T) {
 // An issue event does not cancel a pending Inbox entry.
 func TestInboxPendingEntryUnaffectedByIssueEvent(t *testing.T) {
 	useNoColor(t)
-	inbox := ProjectSummary{ID: 2, Name: "example-project"}
+	inbox := tuiclient.ProjectSummary{ID: 2, Name: "example-project"}
 	inbox.Metadata.Role = jsontext.Value(`"inbox"`)
 	api := &inboxTestAPI{
-		projects: []ProjectSummary{{ID: 1, Name: "spoke-project"}, inbox},
-		issues: []Issue{
+		projects: []tuiclient.ProjectSummary{{ID: 1, Name: "spoke-project"}, inbox},
+		issues: []tuiclient.Issue{
 			{UID: "01TEST-inbox", ProjectID: 2, ShortID: "inbox", Title: "Capture task", Status: "open"},
 		},
 	}
@@ -800,11 +824,11 @@ func TestInboxPendingEntryUnaffectedByIssueEvent(t *testing.T) {
 // Cursor and scroll keys keep a pending Inbox entry active on every view.
 func TestInboxPendingEntrySurvivesCursorAndScrollKeys(t *testing.T) {
 	useNoColor(t)
-	inbox := ProjectSummary{ID: 2, Name: "example-project"}
+	inbox := tuiclient.ProjectSummary{ID: 2, Name: "example-project"}
 	inbox.Metadata.Role = jsontext.Value(`"inbox"`)
 	api := &inboxTestAPI{
-		projects: []ProjectSummary{{ID: 1, Name: "spoke-project"}, inbox},
-		issues: []Issue{
+		projects: []tuiclient.ProjectSummary{{ID: 1, Name: "spoke-project"}, inbox},
+		issues: []tuiclient.Issue{
 			{UID: "01TEST-inbox", ProjectID: 2, ShortID: "inbox", Title: "Capture task", Status: "open"},
 		},
 	}
@@ -860,11 +884,11 @@ func TestInboxPendingEntrySurvivesCursorAndScrollKeys(t *testing.T) {
 // A late reply must not replace the new foreground.
 func TestInboxPendingEntryCancelledByForegroundKeys(t *testing.T) {
 	useNoColor(t)
-	inbox := ProjectSummary{ID: 2, Name: "example-project"}
+	inbox := tuiclient.ProjectSummary{ID: 2, Name: "example-project"}
 	inbox.Metadata.Role = jsontext.Value(`"inbox"`)
 	api := &inboxTestAPI{
-		projects: []ProjectSummary{{ID: 1, Name: "spoke-project"}, inbox},
-		issues: []Issue{
+		projects: []tuiclient.ProjectSummary{{ID: 1, Name: "spoke-project"}, inbox},
+		issues: []tuiclient.Issue{
 			{UID: "01TEST-inbox", ProjectID: 2, ShortID: "inbox", Title: "Capture task", Status: "open"},
 		},
 	}
@@ -908,11 +932,11 @@ func TestInboxPendingEntryCancelledByForegroundKeys(t *testing.T) {
 func TestMouseSearchCancelsPendingInbox(t *testing.T) {
 	for _, tab := range []rune{'1', '2'} {
 		t.Run(string(tab), func(t *testing.T) {
-			inbox := ProjectSummary{ID: 2, Name: "example-project"}
+			inbox := tuiclient.ProjectSummary{ID: 2, Name: "example-project"}
 			inbox.Metadata.Role = jsontext.Value(`"inbox"`)
 			m := resizeModel(newTestModel(), 80, 24)
 			m.opts.Mouse = true
-			m.api = &inboxTestAPI{projects: []ProjectSummary{inbox}}
+			m.api = &inboxTestAPI{projects: []tuiclient.ProjectSummary{inbox}}
 			m.scope = homedScope(7, "spoke-project")
 			m.list.issues = makeTestIssues(2)
 			m.list.filter.Search = "row"
@@ -951,19 +975,19 @@ func TestInboxDesignationChangesApplyOnNextVisit(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			useInstantTicks(t)
-			first := ProjectSummary{ID: 7, Name: "example-project"}
+			first := tuiclient.ProjectSummary{ID: 7, Name: "example-project"}
 			first.Metadata.Role = jsontext.Value(`"inbox"`)
-			second := ProjectSummary{ID: 8, Name: "spoke-project"}
+			second := tuiclient.ProjectSummary{ID: 8, Name: "spoke-project"}
 			second.Metadata.Role = jsontext.Value(`"inbox"`)
-			api := &inboxTestAPI{projects: []ProjectSummary{first}}
+			api := &inboxTestAPI{projects: []tuiclient.ProjectSummary{first}}
 			m := newTestModel()
 			m.api = api
 			m.scope = homedScope(1, "hub-project")
 			m.sseCh = nil
 			m = enterInboxForTest(t, m)
 
-			api.projects = []ProjectSummary{second}
-			api.issues = []Issue{{UID: "01TEST-fresh", ProjectID: 7, Title: "Updated capture", Status: "open"}}
+			api.projects = []tuiclient.ProjectSummary{second}
+			api.issues = []tuiclient.Issue{{UID: "01TEST-fresh", ProjectID: 7, Title: "Updated capture", Status: "open"}}
 			m, refresh := updateModel(m, tc.msg)
 			m = runInboxRestoreCmd(m, refresh)
 			require.Equal(t, int64(7), m.scope.projectID)
@@ -974,7 +998,7 @@ func TestInboxDesignationChangesApplyOnNextVisit(t *testing.T) {
 
 			m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEsc})
 			require.Equal(t, int64(1), m.scope.projectID)
-			api.issues = []Issue{{UID: "01TEST-next", ProjectID: 8, Title: "New Inbox capture", Status: "open"}}
+			api.issues = []tuiclient.Issue{{UID: "01TEST-next", ProjectID: 8, Title: "New Inbox capture", Status: "open"}}
 			m = enterInboxForTest(t, m)
 			require.Equal(t, int64(8), api.listProjectID)
 			require.Equal(t, "New Inbox capture", m.list.issues[0].Title)

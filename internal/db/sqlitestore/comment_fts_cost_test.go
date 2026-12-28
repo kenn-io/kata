@@ -242,3 +242,29 @@ func sqlitePageFetches(t *testing.T, conn *sql.Conn, reset bool) int {
 	}))
 	return total
 }
+
+func TestSearchFTS_UnrelatedClosePageBudget(t *testing.T) {
+	ctx := t.Context()
+	store, raw, project := seedSearchFTSPageBudget(t, 2_000, 0, false, true, false)
+	_, err := raw.ExecContext(ctx, `INSERT INTO events
+ (uid, origin_instance_uid, project_id, project_name, issue_id, issue_uid,
+  type, actor, payload, hlc_physical_ms, hlc_counter, content_hash)
+ SELECT i.uid, i.uid, p.id, p.name, i.id, i.uid, 'issue.closed', 'tester',
+        '{"message":"login browser"}', 1, 0, printf('%064d', i.id)
+ FROM issues i JOIN projects p ON p.id=i.project_id WHERE p.id<>? ORDER BY i.id`, project.ID)
+	require.NoError(t, err)
+	conn, err := raw.Conn(ctx)
+	require.NoError(t, err)
+	sqlitePageFetches(t, conn, true)
+	require.NoError(t, conn.Close())
+	hits, err := store.SearchFTS(ctx, db.SearchFTSParams{ProjectID: project.ID, Query: "login"})
+	require.NoError(t, err)
+	require.Len(t, hits, 1)
+	require.Equal(t, []string{"title"}, hits[0].MatchedIn)
+	conn, err = raw.Conn(ctx)
+	require.NoError(t, err)
+	count := sqlitePageFetches(t, conn, false)
+	require.NoError(t, conn.Close())
+	t.Logf("2k unrelated closes: %d page fetches", count)
+	require.LessOrEqual(t, count, 350, "follow postings without scoring unrelated events")
+}

@@ -6,14 +6,15 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
-	"net/http/httptest"
-
 	"github.com/stretchr/testify/require"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 )
 
@@ -28,7 +29,7 @@ func TestRootAttributionRequestAuthority(t *testing.T) {
 		pub, key, err := ed25519.GenerateKey(rand.Reader)
 		require.NoError(t, err)
 		signer := db.RootAttributionSigner{AuthorityUID: store.InstanceUID(), PrivateKey: key}
-		cfg := daemon.ServerConfig{DB: store, RootSigning: daemon.NewRootSigning(signer), Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}}
+		cfg := httpd.Config{DB: store, RootSigning: httpd.NewRootSigning(signer), Auth: config.AuthConfig{Token: "bootstrap-test-token", RequireTokenIdentity: true}}
 		server := daemon.NewServer(cfg)
 		t.Cleanup(func() { require.NoError(t, server.Close()) })
 		httpServer := httptest.NewServer(server.Handler())
@@ -57,7 +58,7 @@ func TestRootAttributionRequestAuthority(t *testing.T) {
 
 		// A true socket/local owner may write a restricted project without borrowing
 		// a team membership. This is the existing local actor contract.
-		ownerServer := daemon.NewServer(daemon.ServerConfig{DB: store, RootSigning: daemon.NewRootSigning(signer)})
+		ownerServer := daemon.NewServer(httpd.Config{DB: store, RootSigning: httpd.NewRootSigning(signer)})
 		t.Cleanup(func() { require.NoError(t, ownerServer.Close()) })
 		ownerHTTP := httptest.NewServer(ownerServer.Handler())
 		t.Cleanup(ownerHTTP.Close)

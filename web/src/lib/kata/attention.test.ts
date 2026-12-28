@@ -30,6 +30,38 @@ const coordinatorKey = 'notify.Y29vcmRpbmF0b3I'
 const reviewerKey = 'notify.bGVhZC9yZXZpZXdlci0x'
 
 describe('attentionReasons', () => {
+  it('distinguishes a short blocker ID from an automatic unblock request', () => {
+    const issue = task('a', {
+      metadata: {
+        [coordinatorKey]: {
+          from: 'system',
+          message: 'No open blockers remain.',
+          blockers: ['abcd'],
+        },
+        [reviewerKey]: {
+          from: 'system',
+          message: 'No open blockers remain.',
+          blockers: ['01ARZ3NDEKTSV4RRFFQ69G5FAV'],
+        },
+      },
+      open_blocked_by: [{ uid: 'b', short_id: 'b', qualified_id: 'example-project#b' }],
+    })
+    expect(attentionReasons(issue).map((reason) => reason.key)).toEqual([coordinatorKey])
+  })
+
+  it('hides only the automatic unblock request while a blocker is open', () => {
+    const message = 'No open blockers remain.'
+    const issue = task('a', {
+      metadata: {
+        [coordinatorKey]: { from: 'system', message, blockers: ['*'] },
+        [reviewerKey]: { from: 'agent-a', message },
+      },
+      open_blocked_by: [{ uid: 'b', short_id: 'b', qualified_id: 'example-project#b' }],
+    })
+    expect(attentionReasons(issue).map((reason) => reason.key)).toEqual([reviewerKey])
+    expect(attentionReasons({ ...issue, open_blocked_by: [] })).toHaveLength(2)
+  })
+
   it('reads an agent attention signal with its message', () => {
     expect(
       attentionReasons(

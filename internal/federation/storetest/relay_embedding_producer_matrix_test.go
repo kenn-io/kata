@@ -17,16 +17,17 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	kitvec "go.kenn.io/kit/vector"
+
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/config"
-	"go.kenn.io/kata/internal/daemon"
+	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/federation"
 	"go.kenn.io/kata/internal/federation/federationtest"
 	"go.kenn.io/kata/internal/vector"
-	kitvec "go.kenn.io/kit/vector"
 )
 
 // A10/A12: five simultaneously running existing workers on all eight backend
@@ -113,11 +114,11 @@ func TestEmbeddingProjectSingleProducerBackendMatrix(t *testing.T) {
 						require.NoError(t, err)
 						syncAll()
 						indexes := make([]*vector.Index, len(nodes))
-						workers := make([]*daemon.Reconciler, len(nodes))
+						workers := make([]*search.Reconciler, len(nodes))
 						stops := make([]func(), len(nodes))
 						startWorker := func(i int, gate <-chan struct{}) {
 							node := nodes[i]
-							workers[i] = daemon.NewReconciler(node.Store, indexes[i], clients[i], daemon.ReconcilerConfig{SweepEvery: time.Hour, FederationProducerAllowed: func(ctx context.Context, uid string, recipe embedding.ArtifactIdentity, _ activity.Admission, syncArtifacts bool) (bool, error) {
+							workers[i] = search.NewReconciler(node.Store, indexes[i], clients[i], search.ReconcilerConfig{SweepEvery: time.Hour, FederationProducerAllowed: func(ctx context.Context, uid string, recipe embedding.ArtifactIdentity, _ activity.Admission, syncArtifacts bool) (bool, error) {
 								if !syncArtifacts {
 									return federation.EmbeddingProducerAuthorized(ctx, node.Store, node.Credentials, uid, recipe)
 								}

@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func dropNativeCronSchema(ctx context.Context, t *testing.T, admin *sql.DB, schema string) {
@@ -30,7 +30,7 @@ func dropNativeCronSchema(ctx context.Context, t *testing.T, admin *sql.DB, sche
 func TestNativeCronMigrationPreservesVersion30(t *testing.T) {
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	const schema = "cron_upgrade"
 	source, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: schema, SchemaMode: pgstore.SchemaModeBootstrap})
@@ -111,7 +111,7 @@ func cronPhysicalShape(ctx context.Context, t *testing.T, admin *sql.DB, schema 
 func TestNativeCronMigrationRollback(t *testing.T) {
 	pgstore.ParallelTestSlot(t)
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	const schema = "cron_rollback"
 	source, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: schema, SchemaMode: pgstore.SchemaModeBootstrap})
