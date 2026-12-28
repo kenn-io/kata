@@ -251,10 +251,7 @@ func (run localEmbeddingsRun) runningSearchIndex(ctx context.Context, downloadBy
 	}
 	if !saved.Embeddings.UsesLocal() {
 		effective, err := ApplySharedEmbeddingChoice(ctx, saved.Embeddings, run.dsn)
-		if err != nil {
-			return "", err
-		}
-		if effective.Enabled() && !effective.UsesLocal() {
+		if err == nil && effective.Enabled() && !effective.UsesLocal() {
 			return "new", nil
 		}
 	}
@@ -335,10 +332,7 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 	}
 	if run.keepProvider && !current.Embeddings.UsesLocal() {
 		effective, err := ApplySharedEmbeddingChoice(ctx, current.Embeddings, run.dsn)
-		if err != nil {
-			return "", err
-		}
-		if effective.Enabled() {
+		if err == nil && effective.Enabled() {
 			if effective.UsesLocal() {
 				if _, err := installLocalEmbeddings(ctx, effective.Model, run.confirm, run.progress); err != nil {
 					return "", err
