@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-24
+last_edited: 2026-12-28
 ---
 
 # Federation
@@ -1294,7 +1294,7 @@ proofs, and three stream baselines in one transaction. The snapshot carries the
 root's current issues, cron job and workflow definitions, and cron run history
 as snapshot records, so a replica that installs it holds the same definitions
 and runs as the root. The rebuild replaces relayed and issue-scoped history
-only; daemon-local catalog history such as project renames and alias removals
+only; daemon-local catalog history such as project renames and alias changes
 has no root receipt and stays in place. New enrollments also use this path when
 a purge boundary or missing creation history makes ordinary replay incomplete,
 while uncompacted enrollment keeps the existing small-batch replay.

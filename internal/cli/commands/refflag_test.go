@@ -36,7 +36,8 @@ func TestResolveRef_LegacyNumberFails(t *testing.T) {
 	assert.Contains(t, err.Error(), "looks like a legacy issue number")
 }
 
-func TestResolveRef_RequiresProjectForBare(t *testing.T) {
-	_, err := cli.ResolveRef("abc4", "")
-	assert.Error(t, err)
+func TestResolveRef_BareWithoutFallbackLeavesProjectOpen(t *testing.T) {
+	r, err := cli.ResolveRef("abc4", "")
+	require.NoError(t, err)
+	assert.Equal(t, cli.ResolvedRef{RefForAPI: "abc4"}, r)
 }

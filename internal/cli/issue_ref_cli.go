@@ -108,12 +108,7 @@ func lookupIssueRef(
 	if numeric {
 		return project.ID, ResolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: project.Name}, nil
 	}
-	if workspaceBound {
-		parsed.ProjectName = ""
-	}
-	pid, projectName, err := ResolveProjectIDAndNameForRef(
-		a, start, parsed.ProjectName, includeArchivedProject,
-	)
+	pid, projectName, err := ResolveCommandRefProject(a, start, parsed, workspaceBound, includeArchivedProject)
 	if err != nil {
 		return 0, ResolvedIssueRef{}, err
 	}
@@ -121,6 +116,36 @@ func lookupIssueRef(
 		RefForAPI:   parsed.RefForAPI,
 		ProjectName: projectName,
 	}, nil
+}
+
+// ResolveCommandRefProject resolves the project of a ref that ParseCommandRef
+// parsed. A workspace-bound ref resolves through the workspace alias, also when
+// no .kata.toml names a project.
+func ResolveCommandRefProject(
+	a DaemonAPI, start string, parsed ResolvedRef, workspaceBound, includeArchived bool,
+) (int64, string, error) {
+	name := parsed.ProjectName
+	if workspaceBound {
+		name = ""
+	}
+	unnamed := parsed.ProjectName == ""
+	pid, projectName, err := ResolveProjectIDAndNameForRef(a, start, name, includeArchived && !unnamed)
+	if unnamed {
+		err = UnnamedRefError(err)
+	}
+	return pid, projectName, err
+}
+
+// UnnamedRefError turns the daemon's answer that a workspace without a project
+// name has no project into ErrNoWorkspaceProject, whose advice to qualify the
+// ref also helps callers who can't run kata init. Older daemons refuse the
+// alias lookup of an issue-scoped token instead.
+func UnnamedRefError(err error) error {
+	ce, ok := errors.AsType[*Error](err)
+	if ok && (folderUnlinked(ce) || ce.Code == "scoped_operation_forbidden") {
+		return RefError(ErrNoWorkspaceProject)
+	}
+	return err
 }
 
 // resolveNumericRefProject supports numeric project IDs for bare UIDs in show, brief and comment.
@@ -236,8 +261,7 @@ func HydrateRefWithQualified(ctx context.Context, baseURL string, pid int64, ref
 
 // WorkspaceProjectName reads .kata.toml at startPath and returns its project
 // name. Returns "" when no readable .kata.toml is found or when it has no
-// name binding; callers downstream treat that as "no workspace project" and
-// require qualified refs.
+// name binding; bare refs then resolve through the workspace alias.
 func WorkspaceProjectName(startPath string) string {
 	cfg, _, err := config.FindProjectConfig(startPath)
 	if err != nil || cfg == nil {
@@ -259,11 +283,7 @@ func RefToWire(ref, flagName, currentProject string) (string, error) {
 			ExitCode: ExitValidation,
 		}
 	}
-	fallbackProject := currentProject
-	if fallbackProject == "" {
-		fallbackProject = "anything"
-	}
-	parsed, err := ResolveRef(ref, fallbackProject)
+	parsed, err := ResolveRef(ref, currentProject)
 	if err != nil {
 		return "", &Error{
 			Message:  fmt.Sprintf("%s: %s", flagName, err.Error()),

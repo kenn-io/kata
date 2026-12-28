@@ -53,6 +53,17 @@ func registeredCheckout(t *testing.T, env *testenv.Env, dir string) (db.Project,
 	return project, issue
 }
 
+// unattachedIssue registers spoke-project with one issue and no alias, so a
+// checkout named after it still needs kata init.
+func unattachedIssue(t *testing.T, env *testenv.Env) db.Issue {
+	t.Helper()
+	project, err := env.DB.CreateProject(t.Context(), "spoke-project")
+	require.NoError(t, err)
+	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "existing task", Author: "tester"})
+	require.NoError(t, err)
+	return issue
+}
+
 // aliasedProject creates spoke-project with this checkout's alias attached.
 func aliasedProject(t *testing.T, env *testenv.Env, dir string) db.Project {
 	t.Helper()
@@ -208,7 +219,7 @@ func TestInitOfferTypedBodyIsKeptExactly(t *testing.T) {
 	})
 	t.Run("comment", func(t *testing.T) {
 		env, dir := offerEnv(t)
-		_, issue := registeredCheckout(t, env, dir)
+		issue := unattachedIssue(t, env)
 
 		_, stderr, err := runAtPTY(t, env, dir, typed, "comment", issue.ShortID, "--body-stdin")
 
@@ -221,7 +232,7 @@ func TestInitOfferTypedBodyIsKeptExactly(t *testing.T) {
 	})
 	t.Run("comment edit", func(t *testing.T) {
 		env, dir := offerEnv(t)
-		_, issue := registeredCheckout(t, env, dir)
+		issue := unattachedIssue(t, env)
 		comment, _, err := env.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: "draft"})
 		require.NoError(t, err)
 
@@ -236,7 +247,7 @@ func TestInitOfferTypedBodyIsKeptExactly(t *testing.T) {
 	})
 	t.Run("edit", func(t *testing.T) {
 		env, dir := offerEnv(t)
-		_, issue := registeredCheckout(t, env, dir)
+		issue := unattachedIssue(t, env)
 
 		_, stderr, err := runAtPTY(t, env, dir, typed, "edit", issue.ShortID, "--body-stdin")
 
@@ -312,7 +323,7 @@ func TestInitOfferSendDoesNotAskAfterTransportFailure(t *testing.T) {
 func TestInitOfferOtherLookups(t *testing.T) {
 	t.Run("close", func(t *testing.T) {
 		env, dir := offerEnv(t)
-		_, issue := registeredCheckout(t, env, dir)
+		issue := unattachedIssue(t, env)
 
 		_, stderr, err := realdaemon.RunAtTerminal(t, env, dir, "y\n", "close", issue.ShortID, "--wontfix",
 			"-m", "superseded by the rewritten login flow tracked in another task now")
@@ -372,7 +383,7 @@ func TestInitOfferOtherLookups(t *testing.T) {
 		})
 		require.NoError(t, err)
 		t.Setenv("KATA_AUTH_TOKEN", "operator-token")
-		_, issue := registeredCheckout(t, env, dir)
+		issue := unattachedIssue(t, env)
 
 		_, stderr, err := realdaemon.RunAtTerminal(t, env, dir, "y\n", "tokens", "create", "--issue", issue.ShortID,
 			"--actor", "worker", "--expires-in", "1h", "--token-file", clitest.PrivateTokenFilePath(t))
@@ -413,8 +424,8 @@ func TestInitOfferDoesNotAsk(t *testing.T) {
 		return func(*testing.T, *testenv.Env, string) []string { return args }
 	}
 	withIssue := func(build func(short string) []string) func(*testing.T, *testenv.Env, string) []string {
-		return func(t *testing.T, env *testenv.Env, dir string) []string {
-			_, issue := registeredCheckout(t, env, dir)
+		return func(t *testing.T, env *testenv.Env, _ string) []string {
+			issue := unattachedIssue(t, env)
 			return build(issue.ShortID)
 		}
 	}

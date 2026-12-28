@@ -23,7 +23,13 @@ const InitOfferPrompt = "No Kata project here. Run kata init now? [y/N] "
 // initFixes reports whether running kata init in this folder clears err.
 func initFixes(err error) bool {
 	ce, ok := errors.AsType[*Error](err)
-	return ok && ce.Code == "project_not_initialized" && strings.Contains(ce.Hint, "kata init") &&
+	return ok && folderUnlinked(ce) && strings.Contains(ce.Hint, "kata init")
+}
+
+// folderUnlinked reports whether ce says that the folder has no project, as
+// opposed to an archived one.
+func folderUnlinked(ce *Error) bool {
+	return ce.Code == "project_not_initialized" &&
 		!restoreHint(ce) && !strings.HasSuffix(ce.Message, " points at an archived project")
 }
 
@@ -105,19 +111,19 @@ func OfferInit[T any](cmd *cobra.Command, a DaemonAPI, start string, offer bool,
 }
 
 // UnlinkedRef reports whether ref is a bare ID that failed because this
-// folder has no .kata.toml or its .kata.toml names an unknown project.
+// folder has no project or its .kata.toml names an unknown one.
 func UnlinkedRef(err error, ref string) bool {
 	if err == nil || strings.TrimSpace(Flags.Project) != "" || strings.Contains(ref, "#") {
 		return false
 	}
 	ce, ok := errors.AsType[*Error](err)
-	return errors.Is(err, errNoWorkspaceProject) || ok && ce.Code == "project_not_initialized"
+	return errors.Is(err, ErrNoWorkspaceProject) || ok && ce.Code == "project_not_initialized"
 }
 
 // CheckUnlinkedFolder decides whether to offer kata init when a bare ID found
-// no project. Both failures skip the daemon's alias lookup, so this asks it
-// with the alias alone, which never attaches the alias or rewrites
-// .kata.toml. It returns nil only when init ran.
+// no project. The failure doesn't say what the daemon knows about the alias, so
+// this asks it with the alias alone, which never attaches the alias or
+// rewrites .kata.toml. It returns nil only when init ran.
 func CheckUnlinkedFolder(cmd *cobra.Command, a DaemonAPI, start string, original error) error {
 	if !canOfferInit(cmd, start) {
 		return original

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -291,6 +292,30 @@ func TestIssueRefsAfterWorkspaceRename(t *testing.T) {
 				assert.Equal(t, issue.UID, got.UID)
 				assert.Equal(t, got.UID == closedUID, got.Status == "closed", issue.UID)
 			}
+		})
+	}
+}
+
+func TestUIBareRefUsesTheAliasWithoutABinding(t *testing.T) {
+	for _, remote := range []bool{true, false} {
+		t.Run(strconv.FormatBool(remote), func(t *testing.T) {
+			env, dir := offerEnv(t)
+			prepared := client.PreparedWebUI{BaseURL: env.URL, Client: env.HTTP, ConfiguredRemote: remote}
+			cli.Flags.Workspace = dir
+			cmd := &cobra.Command{Use: "ui"}
+			cmd.SetContext(t.Context())
+
+			_, err := resolveUIIssuePath(cmd, prepared, "abc4")
+			assert.Contains(t, clitest.RequireCLIError(t, err, cli.ExitValidation).Message, "no project bound to this workspace")
+
+			_, issue := registeredCheckout(t, env, dir)
+			path, err := resolveUIIssuePath(cmd, prepared, issue.ShortID)
+			require.NoError(t, err)
+			assert.Contains(t, path, issue.UID)
+
+			cli.Flags.Workspace = t.TempDir()
+			_, err = resolveUIIssuePath(cmd, prepared, issue.ShortID)
+			assert.Contains(t, clitest.RequireCLIError(t, err, cli.ExitValidation).Message, "no project bound to this workspace")
 		})
 	}
 }

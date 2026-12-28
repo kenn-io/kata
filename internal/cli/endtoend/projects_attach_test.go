@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 )
 
@@ -41,6 +42,36 @@ func TestProjectsAttachAttachesWorkspaceAliasWithoutWritingFiles(t *testing.T) {
 	alias, err := env.DB.AliasByIdentity(t.Context(), "example.com/org/example-workspace")
 	require.NoError(t, err)
 	assert.Equal(t, project.ID, alias.ProjectID)
+	assert.Equal(t, []string{".git"}, dirEntries(t, dir))
+}
+
+// An attached alias is enough for a bare issue ref: no command may need the
+// .kata.toml that attach leaves out.
+func TestBareRefsUseTheAttachedAlias(t *testing.T) {
+	env := testenv.New(t)
+	project, err := env.DB.CreateProject(t.Context(), "alpha")
+	require.NoError(t, err)
+	dir := t.TempDir()
+	clitest.RunGit(t, dir, "init", "--quiet")
+	clitest.RunGit(t, dir, "remote", "add", "origin", "https://example.com/org/example-workspace.git")
+	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "attached task", Author: "tester"})
+	require.NoError(t, err)
+
+	_, err = realdaemon.RunCLICapture(t, env, dir, "show", issue.ShortID)
+	before := clitest.RequireCLIError(t, err, cli.ExitValidation)
+	assert.Equal(t, "no project bound to this workspace; use a qualified ref (e.g. kata#abc4)", before.Message)
+	_, err = realdaemon.RunCLICapture(t, env, dir, "comment", issue.ShortID, "-m", "too early")
+	assert.Equal(t, before.Message, clitest.RequireCLIError(t, err, cli.ExitValidation).Message)
+
+	realdaemon.RunCLI(t, env, dir, "projects", "attach", "alpha")
+
+	assert.Contains(t, realdaemon.RunCLI(t, env, dir, "show", issue.ShortID), "attached task")
+	assert.Contains(t, realdaemon.RunCLI(t, env, dir, "show", issue.UID), "attached task")
+	realdaemon.RunCLI(t, env, dir, "comment", issue.ShortID, "-m", "through the alias")
+	comments, err := env.DB.CommentsByIssue(t.Context(), issue.ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 1)
+	assert.Equal(t, "through the alias", comments[0].Body)
 	assert.Equal(t, []string{".git"}, dirEntries(t, dir))
 }
 
