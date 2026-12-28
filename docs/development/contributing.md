@@ -335,17 +335,41 @@ migrations](postgres-migrations.md) before proposing a schema change.
 
 `make test-stress` runs randomized and failpoint tests through gotestsum. It
 reruns a failed test up to twice, lists those reruns in its summary, and writes
-the test events to `gotestsum/`. The target sets
-`RAPID_CHECKS=5`; a direct test run defaults to 100 generated cases. Rapid
-shrinks failing inputs, saves them for replay, and prints a failing seed.
-Reproduce a failure with that seed and the same case count:
+the test events to `gotestsum/`. The target sets `HEGEL_TEST_CASES=5`; a direct
+test run defaults to 100 generated cases. It also sets
+`HEGEL_PHASES=explicit,reuse,generate` to skip shrinking, which would rerun the
+workload thousands of times, and `HEGEL_DERANDOMIZE=false` so that CI tries new
+workloads on every run.
+
+A failure prints a `hegel.WithReplay("...")` option. To reproduce it, add that
+option to the `hegel.Test` call in `TestFederationStressRandomizedWorkload`,
+then run only that workload:
 
 ```sh
-RAPID_CHECKS=5 RAPID_SEED=<seed> go test -tags federation_stress ./e2e \
+go test -tags federation_stress ./e2e \
   -run TestFederationStressRandomizedWorkload \
   -count=1 \
   -timeout 2m
 ```
+
+Remove the option when the failure is fixed. Hegel fails a replay that no longer
+fails.
+
+### Property tests
+
+Write property tests with [Hegel](https://hegel.dev) (`hegel.dev/go/hegel`).
+Native `Fuzz*` targets stay for coverage-guided byte input.
+
+- Hegel has no engine for Intel Macs. Put properties in a file with Hegel's build
+  constraint, such as `internal/cron/passover_property_test.go`, and keep
+  deterministic tests in files without it.
+- Draw collections with `hegel.Lists`, so a failure can shrink to fewer elements.
+- A property runs 100 cases unless it sets `hegel.WithTestCases`. That option
+  overrides `HEGEL_TEST_CASES`, and `go test -short` overrides both with 10 cases.
+- A failure shrinks, then prints a `hegel.WithReplay` option. Outside CI, Hegel
+  also saves it in `.hegel/`, which Git ignores, and tries it first on the next
+  run. In CI it saves nothing and uses a fixed seed, so a rerun repeats the same
+  cases.
 
 ## Documentation checks
 

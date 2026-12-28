@@ -1,7 +1,6 @@
 package setupcmd
 
 import (
-	"bytes"
 	"encoding/json"
 	"maps"
 	"os"
@@ -13,7 +12,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/agenthook"
-	"pgregory.net/rapid"
 
 	"go.kenn.io/kata/internal/agentguide"
 	"go.kenn.io/kata/internal/cli/clitest"
@@ -257,32 +255,4 @@ func TestAgentHooksContractSourceAllHarnesses(t *testing.T) {
 			assertNoNativeContext(t, out)
 		})
 	}
-}
-
-func TestAgentContractHookPromptRoundTrip(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "prompt.txt")
-	rapid.Check(t, func(rt *rapid.T) {
-		prompt := rapid.String().Draw(rt, "prompt")
-		if err := os.WriteFile(path, []byte(prompt), 0o600); err != nil {
-			rt.Fatal(err)
-		}
-		cmd := NewAgentContractHookCmd()
-		var out bytes.Buffer
-		cmd.SetOut(&out)
-		cmd.SetArgs([]string{"--source", path})
-		if err := cmd.Execute(); err != nil {
-			rt.Fatal(err)
-		}
-		var response struct {
-			Output struct {
-				Text string `json:"additionalContext"`
-			} `json:"hookSpecificOutput"`
-		}
-		if err := json.Unmarshal(out.Bytes(), &response); err != nil {
-			rt.Fatal(err)
-		}
-		if response.Output.Text != prompt {
-			rt.Fatalf("prompt did not round-trip: want %q, got %q", prompt, response.Output.Text)
-		}
-	})
 }
