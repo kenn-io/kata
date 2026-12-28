@@ -10,7 +10,9 @@ documented.
 | --- | --- |
 | `cmd/kata` | The main package. It only starts the CLI. |
 | `internal/cli` | What every command shares: global flags, output and error formats, the daemon client, and project and issue lookup. |
-| `internal/cli/setupcmd` | The commands that set up and check a folder and its agents: `init`, `agent`, `agent-hook`, `doctor`, and `quickstart`. |
+| `internal/cli/setupcmd` | The commands that set up and check a folder and its agents: `init`, `agent`, and `agent-hook`. |
+| `internal/cli/guidecmd` | `quickstart`, and the instruction files for agents without hooks. |
+| `internal/cli/doctorcmd` | `doctor`, which checks the configuration, the agents, and the daemon. |
 | `internal/cli/issuecmd` | The commands that read and change issues, from `create` and `list` to `inbox` and `wait`. |
 | `internal/cli/daemoncmd` | The commands that run and look after the daemon: `daemon`, `update`, and embedding setup. |
 | `internal/cli/mcpcmd` | `kata mcp`, and the MCP endpoint and events that the daemon serves. |
@@ -24,10 +26,12 @@ documented.
 | `internal/daemon/*api` | One package for each area of routes, such as `issueapi`, `claimapi`, `cronapi`, `federationapi`, and `webapi`. |
 | `internal/daemon/replica`, `search`, `sweep` | Federation hub membership, ranking and embeddings, and background passes. |
 | `internal/db` | Storage contract, backend implementations, schemas, projections, events, queries, federation state. |
+| `internal/db/crondb`, `feddb`, `mcpevent` | Logic that both stores share, for recurring jobs, for federation and for MCP event subscriptions. |
 | `internal/embedding` | OpenAI-compatible embeddings client and text recipe (storage-free). |
 | `internal/vector` | Backend-native semantic index: SQLite sidecar/sqlite-vec or canonical PostgreSQL/pgvector tables, plus mirror, generation lifecycle, fill, and query. |
 | `internal/client` | Client discovery, auto-start, remote daemon, bearer handling. |
 | `internal/tui` | Bubble Tea TUI. |
+| `internal/tui/tuiclient` | Daemon client of the TUI. |
 | `web` | Svelte browser source, generated API types, component tests, Playwright fixtures, and asset tooling. |
 | `internal/jsonl` | Export/import, cutover, fixture compatibility. |
 | `internal/federation` | Spoke-side federation client and runner. |
@@ -111,7 +115,7 @@ Put tests that need a PostgreSQL database in a package of their own, so the Post
 
 Tests that start a server use `internal/testenv`. Each test package sets `testenv.NewServer` in an `init` function. Pass `testenv.Routes` only the route areas that the tests call, because Go reruns a test package when any package it imports changes. Use `daemon.NewServer` for tests of the whole server.
 
-`POSTGRES_PACKAGES` in [test.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/test.yml) lists the packages that the PostgreSQL job runs and the Go job leaves out. `POSTGRES_TESTS` does the same for single tests that remain in other packages, and tests with `Postgres` in their name in `internal/cli/daemoncmd` and `internal/cli/transfercmd` are included too. Any other test that asks `internal/testenv` for PostgreSQL fails in the Go job, because it would run in no job. The Windows job has no database. It runs the SQLite cases in every package.
+`POSTGRES_PACKAGES` in [test.yml](https://github.com/kenn-io/kata/blob/main/.github/workflows/test.yml) lists the packages that the PostgreSQL job runs and the Go job leaves out. `POSTGRES_TESTS` does the same for single tests that remain in other packages, and tests with `Postgres` in their name in `internal/cli/daemoncmd` and `internal/cli/transfercmd` are included too. Any other test that asks `internal/testenv/pgenv` for PostgreSQL fails in the Go job, because it would run in no job. The Windows job has no database. It runs the SQLite cases in every package.
 
 On your machine these tests start a container, or use the server in `KATA_TEST_POSTGRES_DSN`. They skip when neither is available.
 

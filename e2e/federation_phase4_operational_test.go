@@ -79,7 +79,7 @@ func TestFederationPhase4OperationalRecovery(t *testing.T) {
 
 	show := runKataWantExit(t, fx.bin, fx.spokeA.dirs, 4,
 		"--project", fx.hubProject.Name, "show", issueA.ShortID)
-	assert.Contains(t, show.stderr, "issue not found")
+	assert.Contains(t, show.stderr, "issue "+issueA.ShortID+" not found in project "+fx.hubProject.Name)
 }
 
 type e2eFederationStatusBody struct {

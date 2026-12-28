@@ -20,7 +20,7 @@ func TestIssuePublishDaemonStartupAllProviders(t *testing.T) {
 	_, record := readRuntimeRecordFromStartedDaemon(t, "127.0.0.1:0")
 	env := &testenv.Env{URL: "http://" + record.Address}
 	store := realdaemon.OpenKataTestDB(t, os.Getenv("KATA_DB"))
-	defer func() { _ = store.Close() }()
+	t.Cleanup(func() { _ = store.Close() })
 	client, err := kataclient.NewWithHTTPClient(env.URL, http.DefaultClient)
 	require.NoError(t, err)
 	clitest.InitBoundWorkspace(t, env.URL, "https://daemon.example/spoke-project.git")
@@ -28,6 +28,7 @@ func TestIssuePublishDaemonStartupAllProviders(t *testing.T) {
 	require.NoError(t, err)
 	for _, provider := range []string{"github", "notion", "linear", "plane", "ticktick", "todoist", "twenty"} {
 		t.Run(provider, func(t *testing.T) {
+			t.Parallel() // Each provider spaces out its requests, for up to five seconds.
 			// Each provider has its own project because a project binds one source.
 			project := p
 			if provider != "github" {

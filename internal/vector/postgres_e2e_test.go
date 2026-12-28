@@ -19,6 +19,7 @@ import (
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 	"go.kenn.io/kata/internal/vector"
 )
 
@@ -27,7 +28,7 @@ func TestPostgresPgvectorIndexesAndRanksSemanticIssue(t *testing.T) {
 		t.Skip("requires pgvector testcontainer")
 	}
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresWithPgvectorContainer(t, ctx)
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(ctx, dsn)
 	require.NoError(t, err)
@@ -93,7 +94,7 @@ func TestPostgresSemanticSearchReportsUnavailableWithoutPgvector(t *testing.T) {
 		t.Skip("requires postgres testcontainer")
 	}
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPlainPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPlainPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(ctx, dsn)
 	require.NoError(t, err)
@@ -125,7 +126,7 @@ func TestPostgresReconcilersElectOneLeaderPerSchema(t *testing.T) {
 		t.Skip("requires pgvector testcontainer")
 	}
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresWithPgvectorContainer(t, ctx)
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(ctx, dsn)
 	require.NoError(t, err)

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/mcpevent"
 )
 
 // exportSnapshotter is implemented by both stores so they
@@ -83,7 +84,7 @@ func Export(ctx context.Context, store db.Storage, w io.Writer, opts ExportOptio
 		}
 		// The Events scan position never travels: a restored database marks
 		// every active subscription dirty once instead.
-		if record.Key == db.MetaKeyMCPEventsScanPosition || record.Key == db.MetaKeyMCPEventsRematch {
+		if record.Key == db.MetaKeyMCPEventsScanPosition || record.Key == mcpevent.MetaKeyMCPEventsRematch {
 			continue
 		}
 		if opts.ProjectID > 0 && strings.HasPrefix(record.Key, db.RootKeyTransitionMetadataPrefix) && !strings.HasPrefix(record.Key, db.RootKeyTransitionMetadataPrefix+selectedProjectUID+".") {
@@ -109,8 +110,14 @@ func Export(ctx context.Context, store db.Storage, w io.Writer, opts ExportOptio
 	if err := streamExport(enc, KindRecurrence, store.ExportRecurrences(ctx, f)); err != nil {
 		return err
 	}
-	if err := streamExport(enc, KindIssue, store.ExportIssues(ctx, f)); err != nil {
-		return err
+	for issue, err := range store.ExportIssues(ctx, f) {
+		if err != nil {
+			return err
+		}
+		opts.countAttachments(issue.Metadata)
+		if err := writeRecord(enc, KindIssue, issue); err != nil {
+			return err
+		}
 	}
 	if err := streamExport(enc, KindComment, store.ExportComments(ctx, f)); err != nil {
 		return err

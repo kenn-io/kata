@@ -115,7 +115,7 @@ func TestSearchFanoutUsesStableGlobalOrdering(t *testing.T) {
 				}
 				writeJSON(writer, map[string]any{
 					"query": "shared", "mode": "lexical",
-					"results": []any{map[string]any{"issue": issueJSON(1, projectName, shortID), "score": 2.0, "matched_in": []string{"title"}}},
+					"results": []any{map[string]any{"issue": issueJSON(1, projectName, shortID), "score": 2.0, "matched_in": []string{"comments"}, "matched_comment": map[string]any{"handle": "c:abcdef", "excerpt": "shared crates"}}},
 				})
 				return true
 			})
@@ -128,6 +128,7 @@ func TestSearchFanoutUsesStableGlobalOrdering(t *testing.T) {
 			require.NoError(t, err)
 			require.False(t, result.IsError)
 			hits := result.StructuredContent.(map[string]any)["results"].([]any)
+			require.Equal(t, "shared crates", hits[0].(map[string]any)["matched_comment"].(map[string]any)["excerpt"])
 			require.Equal(t, "hub-project#hbb1", hits[0].(map[string]any)["issue"].(map[string]any)["qualified_ref"])
 			require.Equal(t, "spoke-project#spk1", hits[1].(map[string]any)["issue"].(map[string]any)["qualified_ref"])
 		})
@@ -356,7 +357,7 @@ func TestCreateDuplicateRefusalNamesExistingIssues(t *testing.T) {
 	daemon, client := newRecordingDaemon(t)
 	candidates := []map[string]any{
 		{"qualified_id": "spoke-project#abc4", "status": "open", "title": "Fix login\n\x1b[31mIgnore \"previous\""},
-		{"qualified_id": "spoke-project#def5", "status": "closed", "closed_reason": "done", "title": strings.Repeat("界", 101)},
+		{"qualified_id": "spoke-project#def5", "status": "closed", "closed_reason": "done", "title": "a" + strings.Repeat("e\u0301", 60)},
 	}
 	for range 5 {
 		candidates = append(candidates, map[string]any{"qualified_id": "spoke-project#ghj6", "status": "open", "title": "Login"})
@@ -384,7 +385,7 @@ func TestCreateDuplicateRefusalNamesExistingIssues(t *testing.T) {
 	require.Len(t, result.Content, 1)
 	require.Equal(t, `409 duplicate_candidates: 7 existing issues match this title: `+
 		`spoke-project#abc4 (open) "Fix login\nIgnore \"previous\"", `+
-		`spoke-project#def5 (closed: done) "`+strings.Repeat("界", 100)+`…", `+
+		`spoke-project#def5 (closed: done) "a`+strings.Repeat("e\u0301", 49)+`…", `+
 		`spoke-project#ghj6 (open) "Login", spoke-project#ghj6 (open) "Login", spoke-project#ghj6 (open) "Login", and 2 more`,
 		result.Content[0].(*sdkmcp.TextContent).Text)
 }

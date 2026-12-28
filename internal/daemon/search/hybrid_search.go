@@ -41,6 +41,7 @@ func MarkEmbeddingUnavailable(res *HybridResult, reason, mode string) {
 
 // HybridParams selects the issues and the search mode of one query.
 type HybridParams struct {
+	Downloading     bool
 	Status          string
 	ProjectID       int64
 	Query           string
@@ -92,8 +93,8 @@ const FilterCeilingReason = "search filters exhausted the semantic candidate cei
 
 const scopedSemanticUnavailableReason = "semantic search is unavailable for issue-scoped credentials because the vector index cannot enforce the subtree candidate set"
 
-// KnnDeepLimit caps the single retry when too few issues qualify and
-// the next chunk scores at least cosineFloor. The extra probe beyond
+// KnnDeepLimit caps the single retry when the next chunk can fill
+// a gap or outrank the last result. The extra probe beyond
 // this limit tells us whether filters may have hidden more matches.
 var KnnDeepLimit = 1000 // var for tests, like FetchCap
 
@@ -106,14 +107,13 @@ func SetCandidateLimitsForTest(t interface{ Cleanup(func()) }, fetchCap, knnDeep
 }
 
 // Hybrid runs the lexical and (when applicable) vector legs and merges
-// them. The lexical leg never waits on the embedder. A vector-leg failure in
-// an auto/hybrid request degrades to lexical with a reason; an explicit
-// hybrid/semantic request that cannot run returns a *ModeError for the handler
-// to map to 400 (unconfigured) or 503 (leg failure).
+// them. Auto and hybrid can return keyword matches with a failure reason.
+// Semantic requires the vector leg. Hybrid also reports local credential
+// failures and hub throttling as errors.
 func Hybrid(ctx context.Context, store db.Storage, idx *vector.Index, emb *embedding.Client, p HybridParams) (HybridResult, error) {
 	// Credential failures must be explained even before an index is ready.
 	// Otherwise retain the existing absent-index lexical-only contract.
-	configured := p.Hub != nil || emb != nil && (idx != nil || emb.CredentialHealth().Credential != "ok")
+	configured := p.Downloading || p.Hub != nil || emb != nil && (idx != nil || emb.CredentialHealth().Credential != "ok")
 	mode, err := resolveMode(p.Requested, configured)
 	if err != nil {
 		return HybridResult{}, &ModeError{status: 400, msg: err.Error()}
@@ -126,8 +126,7 @@ func Hybrid(ctx context.Context, store db.Storage, idx *vector.Index, emb *embed
 		mode = ModeLexical
 		scopedLexicalFallback = true
 	}
-	// strict = the caller explicitly asked for a leg that must run; a failure
-	// is 503, not a silent degrade. auto-resolved hybrid is not strict.
+	// Explicit modes enforce the candidate ceiling and forward hub throttling.
 	strict := p.Requested == "hybrid" || p.Requested == "semantic"
 
 	probeLimit := p.retrievalLimit()
@@ -157,7 +156,9 @@ func Hybrid(ctx context.Context, store db.Storage, idx *vector.Index, emb *embed
 	var vector []db.SearchCandidate
 	var vecBounded bool
 	var vecErr error
-	if mode == ModeHybrid || mode == ModeSemantic {
+	if p.Downloading && p.Hub == nil && mode != ModeLexical {
+		vecErr = errors.New("downloading the local search model")
+	} else if mode == ModeHybrid || mode == ModeSemantic {
 		vector, vecBounded, vecErr = runVectorLeg(ctx, store, idx, emb, p, fetch)
 	}
 
@@ -165,15 +166,14 @@ func Hybrid(ctx context.Context, store db.Storage, idx *vector.Index, emb *embed
 		return HybridResult{}, &ModeError{status: 500, msg: e.Error()}
 	}
 
-	// Handle vector-leg failure. Explicit hybrid/semantic → 503; auto → degrade
-	// to lexical, labeled (keeps "silent-but-labeled" honest).
 	if vecErr != nil {
-		if strict {
-			if busy := httpd.ForwardedHubBusy(vecErr); busy != nil {
-				return HybridResult{}, busy
-			}
+		if busy := httpd.ForwardedHubBusy(vecErr); strict && busy != nil {
+			return HybridResult{}, busy
+		}
+		_, credential := errors.AsType[*embedding.CredentialError](vecErr)
+		if p.Requested == "semantic" || p.Requested == "hybrid" && credential {
 			status := 503
-			if _, ok := errors.AsType[*embedding.CredentialError](vecErr); ok {
+			if credential {
 				status = 400
 			}
 			code := ""
@@ -240,7 +240,7 @@ func (p HybridParams) retrievalLimit() int {
 // chunk hits up to issues, and hydrates them against live canonical rows. The
 // index is daemon-global while search is project-scoped, so the leg fetches a
 // FetchCap raw window, filters by project and liveness afterwards, and retries
-// once at KnnDeepLimit when that window has more candidates but filters short;
+// once at KnnDeepLimit when another chunk could improve the result;
 // hydrating against kata.db (not the sidecar) preserves the guarantee that
 // soft-deleted or purged issues never leak, whatever the sidecar holds.
 //
@@ -360,27 +360,38 @@ func EmbedQuery(ctx context.Context, idx *vector.Index, emb *embedding.Client, t
 // QueryIndex ranks the generation's chunks against query within the
 // projects ctx admits, then hydrates and filters them by p.
 func QueryIndex(ctx context.Context, store db.Storage, idx *vector.Index, key string, query kitvec.Vector, p HybridParams, fetch int) ([]db.SearchCandidate, bool, error) {
+	if fetch <= 0 {
+		return nil, false, nil
+	}
 	labels := newLabelFilter(p.Labels, p.ExcludeLabels)
-	window, err := idx.QueryWithProbe(ctx, key, query, FetchCap)
+	read := func(depth int, probe bool) ([]kitvec.Hit[string], float32, error) {
+		var issues vector.QueryWindow
+		var err error
+		if probe {
+			issues, err = idx.QueryWithProbe(ctx, key, query, depth)
+		} else {
+			issues.Hits, err = idx.Query(ctx, key, query, depth)
+		}
+		if err != nil {
+			return nil, 0, err
+		}
+		comments, err := idx.QueryCommentsWithProbe(ctx, key, query, depth)
+		if err != nil {
+			return nil, 0, err
+		}
+		return append(issues.Hits, comments.Hits...), max(issues.ProbeScore, comments.ProbeScore), nil
+	}
+	hits, next, err := read(FetchCap, true)
 	if err != nil {
 		return nil, false, err
 	}
-	hits := window.Hits
 	out, err := hydrateVectorHits(ctx, store, hits, p, fetch, labels)
 	if err != nil {
 		return nil, false, err
 	}
-	// Retry deeper only if the next hit clears the score cutoff.
-	if len(out) < fetch && window.HasProbe && window.ProbeScore >= cosineFloor {
-		var boundedRelevant bool
-		if p.Status == "" && labels.empty() {
-			hits, err = idx.Query(ctx, key, query, KnnDeepLimit)
-		} else {
-			var deepWindow vector.QueryWindow
-			deepWindow, err = idx.QueryWithProbe(ctx, key, query, KnnDeepLimit)
-			hits = deepWindow.Hits
-			boundedRelevant = deepWindow.HasProbe && deepWindow.ProbeScore >= cosineFloor
-		}
+	if next >= cosineFloor && (len(out) < fetch || float64(next) > out[len(out)-1].Score) {
+		filtered := p.Status != "" || !labels.empty()
+		hits, deepNext, err := read(KnnDeepLimit, filtered)
 		if err != nil {
 			return nil, false, err
 		}
@@ -392,7 +403,7 @@ func QueryIndex(ctx context.Context, store db.Storage, idx *vector.Index, key st
 		// completely and its extra probe remained relevant: matching
 		// issues may sit past KnnDeepLimit. A missing or below-floor probe makes
 		// the short result exact instead.
-		if boundedRelevant && len(out) < p.retrievalLimit() {
+		if filtered && deepNext >= cosineFloor && len(out) < p.retrievalLimit() {
 			return out, true, nil
 		}
 	}

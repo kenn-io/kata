@@ -58,9 +58,9 @@ const (
 // so an event-driven fast path can replace the poll loop later without touching
 // the semantics.
 type issueState struct {
-	status    string
-	attention string
-	reply     jsontext.Value
+	status        string
+	attention     string
+	reply, answer jsontext.Value
 }
 
 // parseWaitMode validates the --until value.
@@ -79,6 +79,7 @@ func parseWaitMode(s string) (waitMode, error) {
 
 // waitResult is one ref's outcome in the --json payload.
 type waitResult struct {
+	wait.Change
 	Ref          string `json:"ref"`
 	Reason       string `json:"reason"`
 	Attention    string `json:"attention,omitempty"`
@@ -104,9 +105,8 @@ type waitJSONOutput struct {
 }
 
 // waitTargetState is a ref's position in the per-run lifecycle: pending →
-// satisfied, or pending → abandoned. One field rather than a done/abandoned
-// bool pair, which admitted the meaningless "done and abandoned" combination
-// and forced every reader to re-derive pending as !done && !abandoned.
+// satisfied or abandoned. With --recheck, satisfied refs return to pending
+// at the start of each pass.
 type waitTargetState int
 
 const (
@@ -141,6 +141,7 @@ type waitOptions struct {
 	until        string
 	timeout      time.Duration
 	pollInterval time.Duration
+	recheck      bool
 	anyMode      bool
 	allMode      bool
 }
@@ -148,6 +149,7 @@ type waitOptions struct {
 // waitRun is the immutable per-invocation plan: what each ref is waiting for,
 // how the refs join, and the single deadline every elapsed check reads.
 type waitRun struct {
+	recheck  bool
 	mode     waitMode
 	join     waitJoin
 	start    time.Time
@@ -184,9 +186,18 @@ attention modes (you cannot wait forever on a finished issue); the reason then
 reads "closed" rather than "attention". --until reply waits for your inbox slot
 to change after the first successful poll. Existing requests are the baseline.
 KATA_INBOX_USER selects an inbox; otherwise your actor and teammate select it.
+It also returns when someone answers a request you sent on the issue with
+notify --re while a request from a person or agent fills your slot; that
+request stays.
 
 With multiple refs, --all (default) waits for every ref and --any returns as
-soon as the first fires. On --timeout expiry the still-pending refs are reported
+soon as the first fires. By default, wait remembers each ref's first match and
+does not read that ref again, so an issue that closes and then reopens still
+counts as closed. With --recheck, every poll rereads the matched refs, and --all
+succeeds only when every ref matches in the same pass. Refs are read one at a
+time, so a change after a ref's read is missed, even in the pass that succeeds.
+
+On --timeout expiry the still-pending refs are reported
 and the command exits with a dedicated exit code (` + fmt.Sprint(ExitWaitTimeout) + `).
 SIGINT (Ctrl-C) and SIGTERM cancel the wait with error kind "canceled"
 and exit code ` + fmt.Sprint(ExitWaitCanceled) + `.
@@ -207,7 +218,11 @@ The --json output is a single object:
   }
 
 reason is "closed", "attention", or "reply"; attention/attention_msg are present only for
-attention completions; pending lists refs still unmet on timeout. abandoned
+attention completions. For reply, from and teammate name the sender, kind marks
+a comment reply, and re is the linked comment's UID. automatic identifies notices
+(scheduled_on, deadline_on, or unblocked), and cleared is true if your slot
+was emptied. --agent prints the
+same fields. pending lists refs still unmet on timeout. abandoned
 (present only when non-empty) lists refs dropped from an --any join after a
 permanent daemon error such as a deleted issue; in --all a permanent error
 aborts the whole wait with the daemon's exit code instead.`,
@@ -226,6 +241,8 @@ aborts the whole wait with the daemon's exit code instead.`,
 		"maximum time to wait (0 = wait forever)")
 	cmd.Flags().Var(cli.DurationFlag{D: &opts.pollInterval}, "poll-interval",
 		"state poll cadence (must be > 0)")
+	cmd.Flags().BoolVar(&opts.recheck, "recheck", false,
+		"reread matched refs; with --all, succeed only if all match in the same pass")
 	cmd.Flags().BoolVar(&opts.anyMode, "any", false,
 		"return as soon as the first ref's condition is met")
 	cmd.Flags().BoolVar(&opts.allMode, "all", false,
@@ -271,10 +288,11 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 
 	originalCtx := cmd.Context()
 	run := waitRun{
-		mode:  mode,
-		join:  join,
-		start: time.Now(),
-		poll:  opts.pollInterval,
+		recheck: opts.recheck,
+		mode:    mode,
+		join:    join,
+		start:   time.Now(),
+		poll:    opts.pollInterval,
 	}
 	ctx := originalCtx
 	var cancel context.CancelFunc
@@ -289,7 +307,7 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 		defer cmd.SetContext(originalCtx)
 	}
 
-	reporter := &waitReporter{mode: cli.CurrentOutputMode(), w: cmd.OutOrStdout()}
+	reporter := &waitReporter{hold: run.recheck, mode: cli.CurrentOutputMode(), w: cmd.OutOrStdout()}
 	targets := make([]*waitTarget, 0, len(args))
 	var baseURL string
 	for _, arg := range args {
@@ -344,8 +362,8 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 	// ref: leave the ref pending with its fails counter primed so the poll
 	// loop's tolerance absorbs a startup blip (e.g. a daemon restarting)
 	// instead of misreporting it as an unresolvable not-found.
-	var firstFetchErr error
-	var badRefs []string
+	var firstFetchErr *cli.Error
+	var badMessages []string
 	for _, t := range targets {
 		st, msg, ferr := waitFetchState(ctx, client, baseURL, t)
 		if ferr != nil {
@@ -353,14 +371,22 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 				return waitCanceledError()
 			}
 			if classifyFetchErr(ferr) {
+				cliErr, _ := errors.AsType[*cli.Error](ferr)
 				if firstFetchErr == nil {
-					firstFetchErr = ferr
+					firstFetchErr = cliErr
 				}
-				ref := t.arg
-				if reporter.mode != cli.OutputJSON {
-					ref = cli.AgentValue(ref)
+				if len(targets) > 1 {
+					ref := t.arg
+					if reporter.mode != cli.OutputJSON {
+						ref = cli.AgentValue(ref)
+					}
+					if project, found := strings.CutPrefix(cliErr.Message, "issue "+t.refForAPI+" not found in project "); found {
+						cliErr.Message = "issue " + ref + " not found in project " + project
+					} else {
+						cliErr.Message = ref + ": " + cliErr.Message
+					}
 				}
-				badRefs = append(badRefs, ref)
+				badMessages = append(badMessages, cliErr.Message)
 			} else {
 				t.fails = 1
 			}
@@ -383,16 +409,13 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 	// rather than failing on them. --all is unaffected (any bad ref still
 	// fails fast); in --any, bad refs still fail fast when the join is not
 	// yet satisfied.
-	if len(badRefs) > 0 && (run.join == joinAll || !waitComplete(targets, run.join)) {
-		if len(badRefs) == 1 {
-			if cli, ok := errors.AsType[*cli.Error](firstFetchErr); ok && len(targets) > 1 {
-				// All output modes read the daemon error's Message directly.
-				cli.Message = badRefs[0] + ": " + cli.Message
-			}
+	if firstFetchErr != nil && (run.join == joinAll || !waitComplete(targets, run.join)) {
+		if len(badMessages) == 1 {
 			return firstFetchErr
 		}
 		return &cli.Error{
-			Message:  "cannot resolve refs: " + strings.Join(badRefs, ", "),
+			Message:  "cannot resolve refs: " + strings.Join(badMessages, ", "),
+			Hint:     firstFetchErr.Hint,
 			Kind:     cli.KindNotFound,
 			ExitCode: cli.ExitNotFound,
 		}
@@ -402,6 +425,16 @@ func runWait(cmd *cobra.Command, args []string, opts waitOptions) error {
 		return err
 	}
 
+	if run.recheck {
+		reporter.hold = false
+		for _, t := range targets {
+			if t.state == targetSatisfied {
+				if err := reporter.report(t); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	timedOut := !waitComplete(targets, run.join)
 
 	if reporter.mode == cli.OutputJSON {
@@ -536,6 +569,14 @@ func waitPollLoop(
 		if stopped, err := run.pollStopped(ctx); stopped {
 			return err
 		}
+		if run.recheck {
+			// Reset the whole pass before a failed or interrupted read can leave stale matches.
+			for _, t := range targets {
+				if t.state == targetSatisfied {
+					t.state = targetPending
+				}
+			}
+		}
 		for _, t := range targets {
 			if t.state != targetPending {
 				continue
@@ -598,7 +639,7 @@ func evalTarget(run waitRun, t *waitTarget, st issueState, msg string) bool {
 		return false
 	}
 
-	satisfied, reason := t.evaluator.Eval(string(run.mode), st.status, st.attention, st.reply)
+	satisfied, reason, change := t.evaluator.Eval(string(run.mode), st.status, st.attention, t.replyKey, st.reply, st.answer)
 
 	if !satisfied {
 		return false
@@ -608,6 +649,9 @@ func evalTarget(run waitRun, t *waitTarget, st issueState, msg string) bool {
 		Ref:      t.arg,
 		Reason:   reason,
 		WaitedMs: time.Since(run.start).Milliseconds(),
+	}
+	if change != nil {
+		t.result.Change = *change
 	}
 	if reason == "attention" {
 		t.result.Attention = textsafe.Line(st.attention)
@@ -639,6 +683,7 @@ func waitFetchState(ctx context.Context, client *http.Client, baseURL string, t 
 	st := issueState{
 		status:    out.Issue.Status,
 		attention: cli.DecodeJSONString(out.Issue.Metadata[cli.AttentionKey]),
+		answer:    out.Issue.Metadata[notification.AnswerKey(t.replyKey)],
 		reply:     out.Issue.Metadata[t.replyKey],
 	}
 	return st, cli.DecodeJSONString(out.Issue.Metadata[cli.AttentionMsgKey]), nil
@@ -746,11 +791,15 @@ func firstAbandonErr(targets []*waitTarget) error {
 // modes. The JSON mode collects a single object at the end instead, so report
 // is a no-op there.
 type waitReporter struct {
+	hold bool
 	mode cli.OutputMode
 	w    io.Writer
 }
 
 func (r *waitReporter) report(t *waitTarget) error {
+	if r.hold {
+		return nil
+	}
 	switch r.mode {
 	case cli.OutputJSON:
 		return nil
@@ -812,6 +861,14 @@ func (r *waitReporter) reportHuman(t *waitTarget) error {
 func (r *waitReporter) reportAgent(t *waitTarget) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "OK wait %s reason=%s", cli.AgentValue(t.arg), t.result.Reason)
+	if t.result.Cleared {
+		b.WriteString(" cleared=true")
+	}
+	for _, field := range []struct{ name, value string }{{"from", t.result.From}, {"automatic", t.result.Automatic}, {"teammate", t.result.Teammate}, {"kind", t.result.Kind}, {"re", t.result.Re}} {
+		if field.value != "" {
+			fmt.Fprintf(&b, " %s=%s", field.name, cli.AgentValue(textsafe.Line(field.value)))
+		}
+	}
 	if t.result.Attention != "" {
 		fmt.Fprintf(&b, " attention=%s", cli.AgentValue(t.result.Attention))
 	}

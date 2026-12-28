@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/daemontest"
@@ -125,8 +126,11 @@ func TestUISnapshotReadyTimeAdvanceInvalidatesETagAndAuthorityCache(t *testing.T
 	ts := newUISnapshotServerWithClock(t, store, true, func() time.Time { return now })
 	query := url.Values{"view": {"all-open"}, "status": {"ready"}}
 
-	first, _ := getUISnapshot(t, ts, query, "")
+	first, firstBody := getUISnapshot(t, ts, query, "")
 	require.Equal(t, http.StatusOK, first.StatusCode)
+	var snapshot api.UISnapshotResponseBody
+	require.NoError(t, json.Unmarshal(firstBody, &snapshot))
+	require.Empty(t, snapshot.ListVersion)
 	require.Equal(t, "2026-08-08T23:59:00Z", store.lastSnapshot.ReadyAt)
 	require.Equal(t, 1, store.snapshotReads)
 
@@ -479,6 +483,51 @@ func TestUISnapshotCollectionOnlyOmitsCachedSelection(t *testing.T) {
 	require.Equal(t, 1, store.cursorReads, "the cache must be checked against the current cursor")
 }
 
+func TestUISnapshotReusesOnlyCurrentList(t *testing.T) {
+	store := &countingUIStore{cursor: 8, snapshotCursor: 8}
+	store.snapshot.Issues = []db.UIIssue{{Title: "First"}}
+	ts := newUISnapshotServer(t, store, true)
+	query := url.Values{"view": {"all-open"}}
+	read := func() api.UISnapshotResponseBody {
+		t.Helper()
+		resp, body := getUISnapshot(t, ts, query, "")
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		var snapshot api.UISnapshotResponseBody
+		require.NoError(t, json.Unmarshal(body, &snapshot))
+		return snapshot
+	}
+	list := read()
+	require.NotEmpty(t, list.ListVersion)
+	query.Set("list_version", list.ListVersion)
+	query.Set("selected_issue_uid", "01J00000000000000000000000")
+	query.Set("include_history", "true")
+	for range 2 { // First read and cached selection.
+		detail := read()
+		require.True(t, detail.ListReused)
+		require.Empty(t, detail.Collection)
+		require.NotNil(t, detail.Selected)
+	}
+	// A fresh server has the same empty caches as one whose entries expired.
+	ts = newUISnapshotServer(t, store, true)
+	require.True(t, read().ListReused)
+	require.Equal(t, &store.cursor, store.lastSnapshot.ReuseAuthorityCursor)
+	query.Del("selected_issue_uid")
+	query.Del("include_history")
+	require.True(t, read().ListReused)
+	require.Equal(t, &store.cursor, store.lastSnapshot.ReuseAuthorityCursor)
+	query.Del("list_version")
+	require.Len(t, read().Collection, 1, "reused lists must not populate the cache with empty rows")
+	query.Set("list_version", list.ListVersion)
+	query.Set("label", "urgent")
+	require.Len(t, read().Collection, 1)
+	query.Del("label")
+	store.cursor, store.snapshotCursor = 9, 9
+	store.snapshot.Issues[0].Title = "Edited"
+	updated := read()
+	require.False(t, updated.ListReused)
+	require.Equal(t, "Edited", updated.Collection[0].Title)
+}
+
 func TestUISnapshotReusesRecentSelectedEnrichment(t *testing.T) {
 	firstUID := "01J00000000000000000000000"
 	secondUID := "01J00000000000000000000001"
@@ -569,23 +618,43 @@ func TestUISnapshotDerivesProjectAuthorityFromCachedGlobalCollection(t *testing.
 	require.Equal(t, directEnvelope.CollectionLinks, envelope.CollectionLinks)
 }
 
+func TestUIReferencesProjectSpacing(t *testing.T) {
+	store := daemontest.OpenTestDB(t).Db
+	project, err := store.CreateProject(t.Context(), "two  spaces")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Add login page", Author: "member"})
+	require.NoError(t, err)
+	ts := newUISnapshotServer(t, store, true)
+	for _, q := range []string{project.Name, project.Name + "#", project.Name + "#" + issue.ShortID} {
+		resp, body := getUIReferences(t, ts, url.Values{"q": {q}}, "")
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		var result struct {
+			Issues []db.UIIssueReference `json:"issues"`
+		}
+		require.NoError(t, json.Unmarshal(body, &result))
+		require.Len(t, result.Issues, 1, q)
+		require.Equal(t, issue.UID, result.Issues[0].UID)
+	}
+}
+
 func TestUIReferencesBoundedCapabilities(t *testing.T) {
 	store := &countingUIStore{
 		cursor: 7, snapshotCursor: 7,
 		references: db.UIReferencesData{
 			Projects: []db.Project{{Name: "z-project", UID: "01J00000000000000000000002"}, {Name: "a-project", UID: "01J00000000000000000000001"}},
 			Issues: []db.UIIssueReference{
-				{QualifiedID: "z-project#z9", UID: "01J00000000000000000000004"},
-				{QualifiedID: "a-project#a1", UID: "01J00000000000000000000003"},
+				{QualifiedID: "z-project#z9", UID: "01J00000000000000000000004", Title: "Add login page"},
+				{QualifiedID: "a-project#a1", UID: "01J00000000000000000000003", Title: "Page about login"},
 			},
 			Owners: []string{"user-b", "user-a"}, Labels: []string{"urgent", "backend"},
 		},
 	}
 	ts := newUISnapshotServer(t, store, false)
-	resp, body := getUIReferences(t, ts, url.Values{"q": {"example"}, "limit": {"999"}}, "")
+	resp, body := getUIReferences(t, ts, url.Values{"q": {" Login  page "}, "limit": {"999"}}, "")
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Equal(t, 1, store.referenceReads)
 	require.Equal(t, 200, store.lastReferences.Limit)
+	require.Equal(t, "Login  page", store.lastReferences.Query)
 	var envelope struct {
 		ContractVersion string `json:"contract_version"`
 		Origin          string `json:"origin"`
@@ -608,7 +677,7 @@ func TestUIReferencesBoundedCapabilities(t *testing.T) {
 	require.Equal(t, "sse", envelope.Capabilities.Updates)
 	require.Equal(t, "request", envelope.Capabilities.ActorPolicy)
 	require.Equal(t, []string{"a-project", "z-project"}, []string{envelope.Projects[0].Name, envelope.Projects[1].Name})
-	require.Equal(t, []string{"a-project#a1", "z-project#z9"}, []string{envelope.Issues[0].QualifiedID, envelope.Issues[1].QualifiedID})
+	require.Equal(t, []string{"Add login page", "Page about login"}, []string{envelope.Issues[0].Title, envelope.Issues[1].Title})
 	require.Equal(t, []string{"user-a", "user-b"}, envelope.Owners)
 	require.Equal(t, []string{"backend", "urgent"}, envelope.Labels)
 }
@@ -906,6 +975,7 @@ func TestUISnapshotDescendantsSurviveAuthorityReuse(t *testing.T) {
 	}
 	ts := newUISnapshotServer(t, store, true)
 	type envelope struct {
+		ListVersion string `json:"list_version"`
 		Descendants *struct {
 			Issues []struct {
 				UID string `json:"uid"`
@@ -941,13 +1011,20 @@ func TestUISnapshotDescendantsSurviveAuthorityReuse(t *testing.T) {
 		require.Equal(t, childUID, got.Descendants.Links[0].FromIssueUID)
 		require.Equal(t, epicUID, got.Descendants.Links[0].ToIssueUID)
 	}
-	requireDescendants(read(query))
+	list := read(query)
+	requireDescendants(list)
 	require.True(t, store.lastSnapshot.IncludeDescendants)
 	require.Nil(t, store.lastSnapshot.ReuseAuthorityCursor)
 
 	query.Set("selected_issue_uid", epicUID)
 	requireDescendants(read(query))
 	require.NotNil(t, store.lastSnapshot.ReuseAuthorityCursor)
+
+	// After cache expiry the client retains the list, but not its descendants.
+	ts = newUISnapshotServer(t, store, true)
+	query.Set("list_version", list.ListVersion)
+	requireDescendants(read(query))
+	require.Empty(t, list.ListVersion)
 }
 
 func TestUISnapshotDescendantsProjectDoesNotReuseGlobalBuild(t *testing.T) {

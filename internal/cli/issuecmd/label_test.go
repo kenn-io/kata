@@ -29,7 +29,7 @@ func TestLabelAgentOutput(t *testing.T) {
 	d := newBoundFakeDaemon(t)
 	respondLabels(d)
 	output := func(action string) string {
-		return "OK label aaa1 changed=true\nIssue: aaa1 \"labeled issue\"\nStatus: open\nLabel: needs-review\nAction: " + action + "\n"
+		return "OK label example-project#aaa1 changed=true\nIssue: example-project#aaa1 \"labeled issue\"\nStatus: open\nLabel: needs-review\nAction: " + action + "\n"
 	}
 
 	assert.Equal(t, output("added"), d.Output("--as", "worker", "--agent", "label", "add", "aaa1", "needs-review"))
@@ -94,6 +94,18 @@ func TestCreate_RejectsWhitespaceLabel(t *testing.T) {
 func TestLabelFilters(t *testing.T) {
 	for _, command := range [][]string{{"list"}, {"ready"}, {"next"}, {"search", "candidate"}} {
 		t.Run(command[0], func(t *testing.T) {
+			emptyFlags := []string{"--label", "--no-label"}
+			if command[0] != "search" {
+				emptyFlags = append(emptyFlags, "--owner")
+			}
+			for _, flag := range emptyFlags {
+				t.Run("empty/"+flag, func(t *testing.T) {
+					_, _, err := newBoundFakeDaemon(t).Run(append(slices.Clone(command), flag, "")...)
+					got := clitest.RequireCLIError(t, err, cli.ExitValidation)
+					assert.Contains(t, got.Message, flag)
+				})
+			}
+
 			sent := func(flags ...string) url.Values {
 				t.Helper()
 				d := newBoundFakeDaemon(t)

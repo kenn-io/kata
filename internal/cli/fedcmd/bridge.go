@@ -429,19 +429,24 @@ func printBridgeRun(cmd *cobra.Command, raw []byte, run generated.ExternalRootRu
 		return nil
 	}
 	if cli.CurrentOutputMode() == cli.OutputAgent {
-		if err := printBridgeAgent(cmd, run.Bridge, map[string]string{
+		extra := map[string]string{
 			"comments_created": fmt.Sprint(run.CommentsCreated), "comments_edited": fmt.Sprint(run.CommentsEdited),
 			"completion_requests": fmt.Sprint(run.CompletionRequests), "field_conflicts": fmt.Sprint(run.FieldConflicts),
 			"paused": fmt.Sprint(run.Paused), "reopen_requests": fmt.Sprint(run.ReopenRequests),
 			"root_updated": fmt.Sprint(run.RootUpdated),
-		}); err != nil {
-			return err
 		}
-		return nil
+		if run.Paused {
+			extra["paused_reason"] = cli.OptionalExternalString(run.Bridge.PausedReason)
+		}
+		return printBridgeAgent(cmd, run.Bridge, extra)
+	}
+	heading := "Reconciled bridge."
+	if run.Paused {
+		heading = "Bridge paused."
 	}
 	if _, err := fmt.Fprintf(cmd.OutOrStdout(),
-		"Reconciled bridge.\nRoot updated: %t\nComments created: %d\nComments edited: %d\nField conflicts: %d\nCompletion requests: %d\nReopen requests: %d\nPaused: %t\n",
-		run.RootUpdated, run.CommentsCreated, run.CommentsEdited, run.FieldConflicts,
+		"%s\nRoot updated: %t\nComments created: %d\nComments edited: %d\nField conflicts: %d\nCompletion requests: %d\nReopen requests: %d\nPaused: %t\n",
+		heading, run.RootUpdated, run.CommentsCreated, run.CommentsEdited, run.FieldConflicts,
 		run.CompletionRequests, run.ReopenRequests, run.Paused); err != nil {
 		return err
 	}

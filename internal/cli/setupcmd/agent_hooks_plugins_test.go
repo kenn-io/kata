@@ -178,6 +178,8 @@ func TestNativePluginsRuntime(t *testing.T) {
 		modes = append(modes, "large-contract")
 		for _, mode := range modes {
 			t.Run(api+"/"+mode, func(t *testing.T) {
+				t.Parallel() // Node and the plugin time limits take most of the time.
+				var err error
 				root := t.TempDir()
 				workspace := filepath.Join(root, "native-workspace ")
 				otherWorkspace := filepath.Join(root, "other-workspace")

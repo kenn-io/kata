@@ -51,7 +51,7 @@ func TestCreate_LookalikeCandidatesSortedAndEnriched(t *testing.T) {
 		Owner: new("agent-2"), Labels: []string{"bug"}, Metadata: map[string]jsontext.Value{"work.branch": jsontext.Value(`"login-race"`)},
 	})
 	require.NoError(t, err)
-	_, _, _, err = env.DB.CloseIssue(t.Context(), closed.ID, "done", "agent-2", strings.Repeat("界", 200), nil)
+	_, _, _, err = env.DB.CloseIssue(t.Context(), closed.ID, "done", "agent-2", "a"+strings.Repeat("e\u0301", 100), nil)
 	require.NoError(t, err)
 
 	candidates := lookalikeConflict(t, env, pid, map[string]any{
@@ -62,7 +62,7 @@ func TestCreate_LookalikeCandidatesSortedAndEnriched(t *testing.T) {
 	assert.Equal(t, closed.ShortID, candidates[0]["short_id"], "the higher score comes first")
 	assert.Equal(t, "closed", candidates[0]["status"])
 	assert.Equal(t, "done", candidates[0]["closed_reason"])
-	assert.Equal(t, strings.Repeat("界", 160), candidates[0]["close_message"])
+	assert.Equal(t, "a"+strings.Repeat("e\u0301", 79), candidates[0]["close_message"])
 	assert.Equal(t, "agent-2", candidates[0]["owner"])
 	assert.Equal(t, []any{"bug"}, candidates[0]["labels"])
 	assert.Equal(t, map[string]any{"work.branch": "login-race"}, candidates[0]["metadata"])

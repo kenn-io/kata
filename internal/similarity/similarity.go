@@ -9,6 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"go.kenn.io/kit/textcut"
 	"golang.org/x/text/unicode/norm"
 )
 
@@ -202,28 +203,16 @@ func Score(titleA, bodyA, titleB, bodyB string) float64 {
 
 const lookalikePrefixRunes = 500
 
-// RunePrefix returns at most the first limit Unicode code points of value.
-func RunePrefix(value string, limit int) string {
-	count := 0
-	for i := range value {
-		if count == limit {
-			return value[:i]
-		}
-		count++
-	}
-	return value
-}
-
-// BodyPrefix returns the first 500 runes of body. If body has fewer than 500
-// runes, it is returned unchanged.
+// BodyPrefix returns the whole characters in the first 500 runes of body. A
+// body of 500 runes or fewer is returned unchanged.
 func BodyPrefix(body string) string {
-	return RunePrefix(body, lookalikePrefixRunes)
+	return textcut.PrefixRunes(body, lookalikePrefixRunes)
 }
 
-// TitlePrefix returns the first 500 runes of title. If title has fewer than
-// 500 runes, it is returned unchanged.
+// TitlePrefix returns the whole characters in the first 500 runes of title. A
+// title of 500 runes or fewer is returned unchanged.
 func TitlePrefix(title string) string {
-	return RunePrefix(title, lookalikePrefixRunes)
+	return textcut.PrefixRunes(title, lookalikePrefixRunes)
 }
 
 // LookalikeQuery returns the issue text used to retrieve look-alike

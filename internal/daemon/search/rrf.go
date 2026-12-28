@@ -53,6 +53,7 @@ func mergeRRF(lexical, vector []db.SearchCandidate, limit int) ([]db.SearchCandi
 	type agg struct {
 		issue   db.Issue
 		remote  bool
+		comment *db.SearchCommentMatch
 		matched map[string]bool
 	}
 	byID := map[string]agg{}
@@ -63,8 +64,11 @@ func mergeRRF(lexical, vector []db.SearchCandidate, limit int) ([]db.SearchCandi
 			a, exists := byID[c.Issue.UID]
 			if !exists {
 				a = agg{issue: c.Issue, remote: c.Remote, matched: map[string]bool{}}
-				byID[c.Issue.UID] = a
 			}
+			if a.comment == nil {
+				a.comment = c.MatchedComment
+			}
+			byID[c.Issue.UID] = a
 			for _, m := range c.MatchedIn {
 				a.matched[m] = true
 			}
@@ -87,7 +91,7 @@ func mergeRRF(lexical, vector []db.SearchCandidate, limit int) ([]db.SearchCandi
 			matched = append(matched, m)
 		}
 		sort.Strings(matched)
-		out = append(out, db.SearchCandidate{Issue: a.issue, Score: hit.Score, MatchedIn: matched, Remote: a.remote})
+		out = append(out, db.SearchCandidate{Issue: a.issue, Score: hit.Score, MatchedIn: matched, Remote: a.remote, MatchedComment: a.comment})
 	}
 	// Deterministic order: RRF score desc, then most-recently-updated first,
 	// then issue id asc as the final tiebreak (matches the design note).
@@ -108,6 +112,12 @@ func mergeRRF(lexical, vector []db.SearchCandidate, limit int) ([]db.SearchCandi
 
 // mergeLexical orders each issue by its best rank and preserves that source's score.
 func mergeLexical(local, hub []db.SearchCandidate, limit int) []db.SearchCandidate {
+	comments := make(map[string]*db.SearchCommentMatch)
+	for _, hit := range local {
+		if hit.MatchedComment != nil {
+			comments[hit.Issue.UID] = hit.MatchedComment
+		}
+	}
 	seen := make(map[string]bool, len(local)+len(hub))
 	var result []db.SearchCandidate
 	for rank := 0; rank < max(len(local), len(hub)); rank++ {
@@ -120,6 +130,9 @@ func mergeLexical(local, hub []db.SearchCandidate, limit int) []db.SearchCandida
 				continue
 			}
 			seen[hit.Issue.UID] = true
+			if hit.Remote {
+				hit.MatchedComment = comments[hit.Issue.UID]
+			}
 			result = append(result, hit)
 			if limit > 0 && len(result) == limit {
 				return result

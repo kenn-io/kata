@@ -16,8 +16,9 @@ type LinkPeerForCLI struct {
 	QualifiedID string `json:"qualified_id"`
 }
 
-// PeerRefForDisplay renders a peer's ref bare when it belongs to the same
-// project as the subject issue, and qualified ("project#short_id") otherwise.
+// PeerRefForDisplay renders a peer's ref bare when its project is
+// subjectProject, and qualified ("project#short_id") otherwise. An empty
+// subjectProject qualifies every ref.
 // QualifiedID embeds a project name — user-supplied data that can reach the
 // DB unvalidated through crafted import envelopes — and this helper feeds
 // human terminal sinks only (show link lines, create/edit echoes), so it

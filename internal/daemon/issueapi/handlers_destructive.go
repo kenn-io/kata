@@ -12,6 +12,7 @@ import (
 	"go.kenn.io/kata/internal/daemon/claimapi"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/shellquote"
 )
 
 // registerDestructiveHandlers installs /actions/delete, /actions/restore, and
@@ -50,7 +51,7 @@ func registerDestructiveHandlers(humaAPI huma.API, cfg httpd.Config) {
 			return nil, httpd.FederationReadOnlyError(err)
 		}
 		if errors.Is(err, db.ErrExternalRootContentOwned) {
-			return nil, externalRootContentOwnedAPIError()
+			return nil, externalRootDeletionAPIError(project.Name, issue.ShortID)
 		}
 		if err != nil {
 			return nil, httpd.InternalAPIError(err)
@@ -143,7 +144,7 @@ func registerDestructiveHandlers(humaAPI huma.API, cfg httpd.Config) {
 			return nil, httpd.FederationReadOnlyError(err)
 		}
 		if errors.Is(err, db.ErrExternalRootContentOwned) {
-			return nil, externalRootContentOwnedAPIError()
+			return nil, externalRootDeletionAPIError(project.Name, issue.ShortID)
 		}
 		if errors.Is(err, db.ErrFederationResetBlockedByPendingPush) {
 			return nil, api.NewError(409, "federation_pending_delivery", "relay delivery is still pending", "sync the retained deliveries or explicitly revoke their enrollments before purging", nil)
@@ -182,4 +183,9 @@ func refreshFederationBaselineAfterPurge(ctx context.Context, cfg httpd.Config, 
 // value → confirm_mismatch.
 func validateConfirm(got, verb, projectName, shortID string) error {
 	return httpd.ValidateExactConfirm(got, fmt.Sprintf("%s %s#%s", verb, projectName, shortID))
+}
+
+func externalRootDeletionAPIError(projectName, shortID string) error {
+	return api.NewError(409, "external_root_content_owned", "the issue is bound to an external root",
+		"run kata bridge unbind "+shellquote.Quote(projectName+"#"+shortID)+" before deleting or purging it", nil)
 }

@@ -39,9 +39,9 @@ func checkRunReferenceRestore(t *testing.T, source db.Storage, backend Backend) 
 	require.NoError(t, err)
 	foreign, err := source.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
-	job, workflow := nativeFederationDefinitions(t, source, project)
-	otherJob, otherWorkflow := nativeFederationDefinitions(t, source, project)
-	foreignJob, foreignWorkflow := nativeFederationDefinitions(t, source, foreign)
+	job, workflow := NativeFederationDefinitions(t, source, project)
+	otherJob, otherWorkflow := NativeFederationDefinitions(t, source, project)
+	foreignJob, foreignWorkflow := NativeFederationDefinitions(t, source, foreign)
 	_, ordinaryEvent, err := source.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Review", Author: "worker"})
 	require.NoError(t, err)
 	runUID, err := uid.New()
@@ -103,9 +103,9 @@ func checkRunReferenceFederation(t *testing.T, store db.Storage) error {
 	require.NoError(t, err)
 	foreign, err := store.CreateProject(t.Context(), "other-project")
 	require.NoError(t, err)
-	job, workflow := nativeFederationDefinitions(t, store, project)
-	otherJob, otherWorkflow := nativeFederationDefinitions(t, store, project)
-	foreignJob, foreignWorkflow := nativeFederationDefinitions(t, store, foreign)
+	job, workflow := NativeFederationDefinitions(t, store, project)
+	otherJob, otherWorkflow := NativeFederationDefinitions(t, store, project)
+	foreignJob, foreignWorkflow := NativeFederationDefinitions(t, store, foreign)
 	_, ordinaryEvent, err := store.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "Review", Author: "worker"})
 	require.NoError(t, err)
 	_, err = store.EnableProjectFederation(t.Context(), project.ID, "worker")
@@ -127,7 +127,7 @@ func checkRunReferenceFederation(t *testing.T, store db.Storage) error {
 				eventUID, err := uid.New()
 				require.NoError(t, err)
 				event := db.RemoteEvent{EventUID: eventUID, OriginInstanceUID: origin, ProjectUID: project.UID, ProjectName: project.Name, Actor: "worker", Type: "cron.run.observed", Payload: payload, CreatedAt: at, HLCPhysicalMS: at.UnixMilli()}
-				resignNativeEvent(t, &event)
+				ResignNativeEvent(t, &event)
 				before, err := store.MaxEventID(t.Context())
 				require.NoError(t, err)
 				if path == "pull" {
@@ -154,7 +154,7 @@ func checkRunCompactedProvenance(t *testing.T, _ db.Storage, backend Backend) er
 			t.Cleanup(func() { require.NoError(t, source.Close()) })
 			project, err := source.CreateProject(t.Context(), "hub-project")
 			require.NoError(t, err)
-			job, workflow := nativeFederationDefinitions(t, source, project)
+			job, workflow := NativeFederationDefinitions(t, source, project)
 			oldJobEvent, oldWorkflowEvent := job.DefinitionEventUID, workflow.DefinitionEventUID
 			id, err := uid.New()
 			require.NoError(t, err)
@@ -191,7 +191,7 @@ func checkRunCompactedProvenance(t *testing.T, _ db.Storage, backend Backend) er
 						if event.Type != kind {
 							continue
 						}
-						_, err := peer.InsertRemoteEvent(t.Context(), local.ID, portableNativeEvent(event))
+						_, err := peer.InsertRemoteEvent(t.Context(), local.ID, PortableNativeEvent(event))
 						require.NoError(t, err)
 						err = peer.MaterializeFederatedProject(t.Context(), local.ID)
 						require.NoError(t, err)

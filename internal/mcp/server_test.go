@@ -349,6 +349,7 @@ func TestServerPublishesCurrentToolsOnly(t *testing.T) {
 		"kata_bridge_resume",
 		"kata_bridge_show",
 		"kata_bridge_unbind",
+		"kata_checklist",
 		"kata_claim",
 		"kata_close",
 		"kata_comment",
@@ -390,6 +391,7 @@ func TestServerPublishesCurrentToolsOnly(t *testing.T) {
 		"kata_cron_run_stats",
 		"kata_cron_run",
 		"kata_cron_run_observe",
+		"kata_cron_run_usage",
 		"kata_delete",
 		"kata_digest",
 		"kata_edit",
@@ -466,7 +468,7 @@ func TestServerPublishesCurrentToolsOnly(t *testing.T) {
 	gotNames := make([]string, 0, len(result.Tools))
 	projectSelectors := map[string]bool{
 		"kata_cron_export": true, "kata_cron_import": true,
-		"kata_cron_workflows": true, "kata_cron_workflow": true, "kata_cron_workflow_create": true, "kata_cron_workflow_update": true, "kata_cron_workflow_delete": true, "kata_cron_workflow_restore": true, "kata_cron_workflow_validate": true, "kata_cron_runs": true, "kata_cron_run_stats": true, "kata_cron_run": true, "kata_cron_run_observe": true,
+		"kata_cron_workflows": true, "kata_cron_workflow": true, "kata_cron_workflow_create": true, "kata_cron_workflow_update": true, "kata_cron_workflow_delete": true, "kata_cron_workflow_restore": true, "kata_cron_workflow_validate": true, "kata_cron_runs": true, "kata_cron_run_stats": true, "kata_cron_run": true, "kata_cron_run_observe": true, "kata_cron_run_usage": true,
 		"kata_cron_job_request_run": true, "kata_cron_run_request_cancel": true, "kata_cron_request_list": true,
 		"kata_cron_project_pause": true, "kata_cron_project_resume": true,
 		"kata_cron_new_uid": true, "kata_cron_capabilities": true, "kata_cron_runtimes": true, "kata_cron_jobs": true, "kata_cron_job": true, "kata_cron_job_dispatch": true, "kata_cron_job_history": true, "kata_cron_job_inputs": true, "kata_cron_job_create": true, "kata_cron_job_update": true, "kata_cron_job_delete": true, "kata_cron_job_pause": true, "kata_cron_job_restore": true, "kata_cron_job_resume": true, "kata_cron_job_validate": true,
@@ -483,6 +485,7 @@ func TestServerPublishesCurrentToolsOnly(t *testing.T) {
 		"kata_search": true, "kata_sync_once": true, "kata_sync_status": true, "kata_sync_update": true,
 	}
 	openWorld := map[string]bool{
+		"kata_cron_run_usage":            true,
 		"kata_federation_bridge_connect": true, "kata_federation_bridge_disconnect": true, "kata_federation_bridge_status": true,
 		"kata_bridge_bind":                  true,
 		"kata_bridge_reconcile":             true,
@@ -539,7 +542,7 @@ func TestServerToolAnnotationsMatchMutationRisk(t *testing.T) {
 
 	readOnly := map[string]bool{
 		"kata_cron_export":    true,
-		"kata_cron_workflows": true, "kata_cron_workflow": true, "kata_cron_workflow_validate": true, "kata_cron_runs": true, "kata_cron_run_stats": true, "kata_cron_run": true,
+		"kata_cron_workflows": true, "kata_cron_workflow": true, "kata_cron_workflow_validate": true, "kata_cron_runs": true, "kata_cron_run_stats": true, "kata_cron_run": true, "kata_cron_run_usage": true,
 		"kata_cron_capabilities": true, "kata_cron_runtimes": true, "kata_cron_jobs": true, "kata_cron_job": true, "kata_cron_job_dispatch": true, "kata_cron_job_history": true, "kata_cron_job_inputs": true, "kata_cron_job_validate": true, "kata_cron_new_uid": true,
 		"kata_cron_request_list":        true,
 		"kata_skills":                   true,
@@ -591,6 +594,7 @@ func TestServerToolAnnotationsMatchMutationRisk(t *testing.T) {
 		"kata_restore": true, "kata_token_create": true,
 	}
 	nonIdempotentTools := map[string]bool{
+		"kata_checklist":    true, // Each add mints a new item ID.
 		"kata_cron_new_uid": true,
 		"kata_team_create":  true,
 		// Without request_uid each call mints a new runtime request.
@@ -1280,6 +1284,11 @@ func TestToolValidationStopsBeforeDaemonRequest(t *testing.T) {
 		{name: "conflicting deadline mutation", tool: "kata_set_deadline", arguments: map[string]any{"ref": "abc1", "deadline": "2026-09-01", "clear_deadline": true}},
 		{name: "missing schedule mutation", tool: "kata_set_schedule", arguments: map[string]any{"ref": "abc1"}},
 		{name: "conflicting schedule mutation", tool: "kata_set_schedule", arguments: map[string]any{"ref": "abc1", "schedule": "2026-09-01", "clear_schedule": true}},
+		{name: "null checklist revision", tool: "kata_checklist", arguments: map[string]any{"ref": "abc1", "action": "add", "text": "Read", "revision": nil}},
+		{name: "add with supplied item ID", tool: "kata_checklist", arguments: map[string]any{"ref": "abc1", "action": "add", "item_id": checklistItemID, "text": "Read"}},
+		{name: "rename without text", tool: "kata_checklist", arguments: map[string]any{"ref": "abc1", "action": "rename", "item_id": checklistItemID}},
+		{name: "remove without ID", tool: "kata_checklist", arguments: map[string]any{"ref": "abc1", "action": "remove"}},
+		{name: "done with text", tool: "kata_checklist", arguments: map[string]any{"ref": "abc1", "action": "done", "item_id": checklistItemID, "text": "Read"}},
 		{name: "empty metadata patch", tool: "kata_set_metadata", arguments: map[string]any{"ref": "abc1", "patch": map[string]any{}}},
 		{name: "invalid close reason", tool: "kata_close", arguments: map[string]any{"ref": "abc1", "reason": "finished", "message": "done", "evidence": []any{}}},
 		{name: "incomplete close evidence", tool: "kata_close", arguments: map[string]any{"ref": "abc1", "reason": "done", "message": "done", "evidence": []any{map[string]any{"type": "commit"}}}},

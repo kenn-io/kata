@@ -3,6 +3,7 @@ package issuecmd
 import (
 	"encoding/json/v2"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -86,7 +87,7 @@ func TestNextFull(t *testing.T) {
 		args = append([]string{"next", "--full"}, args[1:]...)
 
 		human := d.Output(args...)
-		assert.Contains(t, human, "bbb2  urgent fix  [open]  by tester\n")
+		assert.Contains(t, human, "example-project#bbb2  urgent fix  [open]  by tester\n")
 		assert.Contains(t, human, "Detailed issue context.\n")
 		assert.Contains(t, human, "--- comments ---\n")
 		assert.Contains(t, human, "Detailed comment record.\n")
@@ -96,8 +97,8 @@ func TestNextFull(t *testing.T) {
 		assert.NotContains(t, human, "• P0", "--full replaces the row")
 
 		agent := d.Output(append(args, "--agent")...)
-		assert.True(t, strings.HasPrefix(agent, "OK next bbb2\n"), agent)
-		assert.Contains(t, agent, "Issue: bbb2 \"urgent fix\"\n")
+		assert.True(t, strings.HasPrefix(agent, "OK next example-project#bbb2\n"), agent)
+		assert.Contains(t, agent, "Issue: example-project#bbb2 \"urgent fix\"\n")
 		assert.Contains(t, agent, "Status: open\n")
 		assert.Contains(t, agent, "Labels: bug,ready\n")
 		assert.Contains(t, agent, "Priority: 0\n")
@@ -165,4 +166,41 @@ func TestNextRejectsInvalidFlags(t *testing.T) {
 	}
 	_, _, err := clitest.NewFakeDaemon(t).Run("next", "--limit", "1")
 	assert.ErrorContains(t, err, "unknown flag: --limit")
+	for _, flag := range []string{"--label", "--no-label"} {
+		t.Run(flag, func(t *testing.T) {
+			d := newBoundFakeDaemon(t, withAPIVersion("0.156.0"))
+			_, _, err := d.Run("next", "--claim", "--ttl", "2h", flag, "")
+			require.ErrorContains(t, err, flag+" must not be empty")
+		})
+	}
+}
+
+func TestNextClaimOldDaemon(t *testing.T) {
+	d := newBoundFakeDaemon(t, withAPIVersion("0.156.0"))
+	_, _, err := d.Run("next", "--claim", "--ttl", "2h")
+	require.ErrorContains(t, err, "0.157.0")
+}
+
+func TestNextClaimResponse(t *testing.T) {
+	t.Setenv("KATA_HTTP_TIMEOUT", "")
+	d := newBoundFakeDaemon(t)
+	const path = "/api/v1/projects/7/ready/actions/claim"
+	d.Respond("POST "+path, api.ClaimNextReadyIssueResponseBody{Issue: &nextFixture, Held: true, Changed: true})
+	require.Equal(t, "bbb2\n", d.Output("next", "--claim", "--ttl", "2h", "--label", " bug", "--quiet", "--agent", "--idempotency-key", "run"))
+	req := d.Request("POST", path)
+	require.Equal(t, "run", req.Header.Get("Idempotency-Key"))
+	budget, err := strconv.Atoi(req.Header.Get(api.RequestTimeoutHeader))
+	require.NoError(t, err)
+	assert.Greater(t, budget, int(cli.DefaultHTTPTimeout.Milliseconds()))
+	assert.LessOrEqual(t, budget, 15_000)
+	var body api.ClaimNextReadyIssueRequestBody
+	req.Decode(t, &body)
+	require.Equal(t, []string{"bug"}, body.Labels)
+	require.Equal(t, int64(7200), body.TTLSeconds)
+
+	d = newBoundFakeDaemon(t)
+	d.Respond("POST "+path, api.ClaimNextReadyIssueResponseBody{Issue: &nextFixture})
+	stdout, _, err := d.Run("next", "--claim", "--ttl", "2h", "--idempotency-key", "run", "--agent")
+	require.ErrorContains(t, err, "no longer hold")
+	require.Contains(t, stdout, "changed=false held=false")
 }

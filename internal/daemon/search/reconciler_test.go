@@ -299,7 +299,7 @@ func TestReconcileOnceModelChangeCutsOver(t *testing.T) {
 	}
 }
 
-func TestReconcileRecipeChangeCutsOverEligibleProjectsWithDeferredSharedContent(t *testing.T) {
+func TestReconcileRecipeChangeCutsOverWhileSharedIssuesAndCommentsAreDeferred(t *testing.T) {
 	ctx := t.Context()
 	store := newReconcilerTestStore(t)
 	privateProject, err := store.CreateProject(ctx, "spoke-project")
@@ -311,13 +311,16 @@ func TestReconcileRecipeChangeCutsOverEligibleProjectsWithDeferredSharedContent(
 		HubProjectID: sharedProject.ID, HubProjectUID: sharedProject.UID, Enabled: true,
 	})
 	require.NoError(t, err)
-	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{
+	private, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
 		ProjectID: privateProject.ID, Title: "private search target", Author: "member",
 	})
 	require.NoError(t, err)
-	_, _, err = store.CreateIssue(ctx, db.CreateIssueParams{
+	shared, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
 		ProjectID: sharedProject.ID, Title: "shared search target", Author: "member",
 	})
+	require.NoError(t, err)
+
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: shared.ID, Author: "member", Body: "shared decision"})
 	require.NoError(t, err)
 
 	oldEmbedder := newReconcilerArtifactEmbedder(t, "example-model-v1")
@@ -333,6 +336,7 @@ func TestReconcileRecipeChangeCutsOverEligibleProjectsWithDeferredSharedContent(
 	require.NoError(t, err)
 
 	idx := daemontest.OpenTestVectorIndex(t)
+	idx.SetCommentEmbeddings(true)
 	oldReconciler := NewReconciler(store, idx, oldEmbedder, ReconcilerConfig{BatchSize: 64})
 	require.NoError(t, oldReconciler.ReconcileOnce(ctx))
 	oldKey := oldEmbedder.Generation().Fingerprint()
@@ -355,10 +359,8 @@ func TestReconcileRecipeChangeCutsOverEligibleProjectsWithDeferredSharedContent(
 	require.Zero(t, skipped)
 	require.EqualValues(t, 1, backlog, "deferred shared content remains pending")
 	require.EqualValues(t, 1, newReconciler.Health().Backlog)
-	encoded := newEmbedder.inputs()
-	require.Len(t, encoded, 1)
-	require.Contains(t, encoded[0][0], "private search target")
-	require.NotContains(t, encoded[0][0], "shared search target", "the worker must not generate for a project whose producer has not adopted the recipe")
+	privateInput := embedding.EmbedText(private.Title, private.Body)
+	require.Equal(t, [][]string{{privateInput}}, newEmbedder.inputs(), "only the private issue is eligible")
 
 	// An unchanged project policy remains deferred on the next pass rather than
 	// being stamped skipped or dispatched under the new recipe.
@@ -382,9 +384,11 @@ func TestReconcileRecipeChangeCutsOverEligibleProjectsWithDeferredSharedContent(
 	_, _, backlog, err = idx.Coverage(ctx, newKey)
 	require.NoError(t, err)
 	require.Zero(t, backlog, "shared content resumes after the root adopts the new recipe")
-	encoded = newEmbedder.inputs()
-	require.Len(t, encoded, 2)
-	require.Contains(t, encoded[1][0], "shared search target")
+	require.ElementsMatch(t, [][]string{
+		{privateInput},
+		{embedding.EmbedText(shared.Title, shared.Body)},
+		{"shared decision"},
+	}, newEmbedder.inputs())
 }
 
 type reconcilerArtifactEmbedder struct {
@@ -947,4 +951,213 @@ func TestReconcilerFailureCause(t *testing.T) {
 			require.Equal(t, diskFull, failureCause(fmt.Errorf("storage: %w", err)))
 		})
 	}
+}
+
+func TestCommentBackfillBeyondOnePageAndPurgeOnFailedModelChange(t *testing.T) {
+	ctx := t.Context()
+	store, idx := newReconcilerTestStore(t), daemontest.OpenTestVectorIndex(t)
+	project, err := store.CreateProject(ctx, "example")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "first", Author: "tester"})
+	require.NoError(t, err)
+	const comments = 501
+	for i := range comments {
+		_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Body: fmt.Sprintf("decision %d", i), Author: "tester"})
+		require.NoError(t, err)
+	}
+	emb := &fakeEmbedder{model: "test", dims: 2}
+	idx.SetCommentEmbeddings(true)
+	r := NewReconciler(store, idx, emb, ReconcilerConfig{BatchSize: 64})
+	emb.onCall = func(call int) {
+		if call == 2 {
+			assert.EqualValues(t, comments, r.Health().Backlog)
+			_, _, createErr := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "second", Author: "tester"})
+			assert.NoError(t, createErr)
+			r.Wake()
+		}
+	}
+	require.NoError(t, r.ReconcileOnce(ctx))
+	require.Positive(t, r.Health().Backlog)
+	require.Len(t, r.wake, 1)
+	assertIssueBeforeRemainingComments(t, emb, r)
+	<-r.wake
+	require.NoError(t, r.ReconcileOnce(ctx))
+	require.EqualValues(t, 2, r.Health().Embedded)
+	require.Zero(t, r.Health().Backlog, "finish the remaining batches without another mirror refresh")
+	require.Empty(t, r.wake)
+	require.Equal(t, 2+comments, emb.n)
+
+	// With consent withdrawn, even a failing replacement model must purge
+	// the old comments before it tries to embed the first issue.
+	idx.SetCommentEmbeddings(false)
+	replacement := &fakeEmbedder{model: "replacement", dims: 2, err: errors.New("provider failed")}
+	next := NewReconciler(store, idx, replacement, ReconcilerConfig{BatchSize: 64})
+	require.ErrorIs(t, next.ReconcileOnce(ctx), replacement.err)
+	key, active, err := idx.ActiveGeneration(ctx)
+	require.NoError(t, err)
+	require.True(t, active)
+	require.Equal(t, emb.Generation().Fingerprint(), key)
+	idx.SetCommentEmbeddings(true)
+	window, err := idx.QueryCommentsWithProbe(ctx, key, kitvec.Vector{1, 0}, 10)
+	require.NoError(t, err)
+	require.Empty(t, window.Hits, "the failed issue fill must not delay the purge")
+	before := emb.n
+	require.NoError(t, r.ReconcileOnce(ctx))
+	require.Zero(t, r.Health().Backlog)
+	require.Equal(t, comments, emb.n-before, "restoring consent should re-encode only the purged comments")
+}
+
+func assertIssueBeforeRemainingComments(t *testing.T, emb *fakeEmbedder, r *Reconciler) {
+	t.Helper()
+	firstCall := emb.calls + 1
+	pending := r.Health().Backlog
+	emb.onCall = func(call int) {
+		if call == firstCall {
+			assert.EqualValues(t, pending+1, r.Health().Backlog, "count the new issue and remaining comments")
+		}
+		if call == firstCall+1 {
+			assert.EqualValues(t, 2, r.Health().Embedded, "index the new issue before resuming comments")
+		}
+	}
+}
+
+func TestCommentOptOutPurgesBeforeIssueAdmission(t *testing.T) {
+	ctx := t.Context()
+	store, idx := newReconcilerTestStore(t), daemontest.OpenTestVectorIndex(t)
+	project, err := store.CreateProject(ctx, "example")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "question", Author: "tester"})
+	require.NoError(t, err)
+	emb := &fakeEmbedder{model: "example", dims: 4}
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Body: "decision", Author: "tester"})
+	require.NoError(t, err)
+	idx.SetCommentEmbeddings(true)
+	fillGeneration(ctx, t, store, idx, emb)
+	key := emb.Generation().Fingerprint()
+	query := kitvec.Vector{1, 0, 0, 0}
+	window, err := idx.QueryCommentsWithProbe(ctx, key, query, 1)
+	require.NoError(t, err)
+	require.Len(t, window.Hits, 1)
+
+	idx.SetCommentEmbeddings(false)
+	failure := errors.New("issue admission failed")
+	r := NewReconciler(store, idx, emb, ReconcilerConfig{
+		EmbeddingProjectAllowed: func(context.Context, string) (bool, error) { return false, failure },
+	})
+	require.ErrorIs(t, r.ReconcileOnce(ctx), failure)
+	idx.SetCommentEmbeddings(true)
+	window, err = idx.QueryCommentsWithProbe(ctx, key, query, 1)
+	require.NoError(t, err)
+	require.Empty(t, window.Hits)
+}
+
+func TestCommentConsentKeepsIssueArtifacts(t *testing.T) {
+	ctx := t.Context()
+	store, idx := newReconcilerTestStore(t), daemontest.OpenTestVectorIndex(t)
+	project, err := store.CreateProject(ctx, "example")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "question", Author: "tester"})
+	require.NoError(t, err)
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: "decision"})
+	require.NoError(t, err)
+	emb := newReconcilerArtifactEmbedder(t, "example")
+	r := NewReconciler(store, idx, emb, ReconcilerConfig{BatchSize: 64})
+	require.NoError(t, r.ReconcileOnce(ctx))
+	initial, err := store.EmbeddingArtifactManifests(ctx, project.UID, 10)
+	require.NoError(t, err)
+	require.Len(t, initial, 1)
+	for _, enabled := range []bool{true, false, true} {
+		idx.SetCommentEmbeddings(enabled)
+		require.NoError(t, r.ReconcileOnce(ctx))
+		key, ok, err := idx.ActiveGeneration(ctx)
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, emb.Generation().Fingerprint(), key)
+		got, err := store.EmbeddingArtifactManifests(ctx, project.UID, 10)
+		require.NoError(t, err)
+		require.Equal(t, initial, got)
+	}
+	require.Equal(t, [][]string{{embedding.EmbedText(issue.Title, issue.Body)}, {"decision"}, {"decision"}}, emb.inputs())
+}
+
+func TestCommentRollbackBeforeIssueCutover(t *testing.T) {
+	ctx := t.Context()
+	store, idx := newReconcilerTestStore(t), daemontest.OpenTestVectorIndex(t)
+	project, err := store.CreateProject(ctx, "example")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "question", Author: "tester"})
+	require.NoError(t, err)
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Body: "decision", Author: "tester"})
+	require.NoError(t, err)
+	original := &fakeEmbedder{model: "first", dims: 2}
+	idx.SetCommentEmbeddings(true)
+	fillGeneration(ctx, t, store, idx, original)
+
+	// Edit after the mirror reads its page. The portable fill rechecks the
+	// live issue and defers stale text, leaving eligible work before cutover.
+	replacement := newReconcilerArtifactEmbedder(t, "replacement")
+	var edited bool
+	r := NewReconciler(store, idx, replacement, ReconcilerConfig{
+		BatchSize: 64,
+		EmbeddingProjectAllowed: func(ctx context.Context, _ string) (bool, error) {
+			if edited {
+				return true, nil
+			}
+			edited = true
+			_, _, _, err := store.EditIssue(ctx, db.EditIssueParams{IssueID: issue.ID, Title: new("edited"), Actor: "tester"})
+			return true, err
+		},
+	})
+	require.NoError(t, r.ReconcileOnce(ctx))
+	require.EqualValues(t, 2, r.Health().Backlog, "both the issue and comment await the replacement model")
+	require.Empty(t, replacement.inputs())
+	key, active, err := idx.ActiveGeneration(ctx)
+	require.NoError(t, err)
+	require.True(t, active)
+	require.Equal(t, original.Generation().Fingerprint(), key)
+	before, err := idx.QueryCommentsWithProbe(ctx, key, kitvec.Vector{1, 0}, 1)
+	require.NoError(t, err)
+	require.Len(t, before.Hits, 1)
+	fillGeneration(ctx, t, store, idx, original)
+	after, err := idx.QueryCommentsWithProbe(ctx, key, kitvec.Vector{1, 0}, 1)
+	require.NoError(t, err)
+	require.Len(t, after.Hits, 1)
+	require.Equal(t, issue.UID, after.Hits[0].Doc)
+	require.Equal(t, 3, original.n, "only the edited issue needs encoding")
+}
+
+type failingCommentFeed struct {
+	db.Storage
+	err error
+}
+
+func (s failingCommentFeed) ListCommentContent(context.Context, int64, int) ([]db.CommentContent, error) {
+	return nil, s.err
+}
+
+func TestCommentMirrorFailureStillFillsIssues(t *testing.T) {
+	ctx := t.Context()
+	store, idx := newReconcilerTestStore(t), daemontest.OpenTestVectorIndex(t)
+	project, err := store.CreateProject(ctx, "example")
+	require.NoError(t, err)
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "question", Author: "tester"})
+	require.NoError(t, err)
+	_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Body: "pending comment", Author: "tester"})
+	require.NoError(t, err)
+	idx.SetCommentEmbeddings(true)
+	n, err := idx.RefreshCommentMirror(ctx, store, nil)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	broken := failingCommentFeed{store, errors.New("comment feed failed")}
+	emb := newReconcilerArtifactEmbedder(t, "example")
+	r := NewReconciler(broken, idx, emb, ReconcilerConfig{BatchSize: 64})
+	require.ErrorIs(t, r.ReconcileOnce(ctx), broken.err)
+	require.Contains(t, r.Health().LastError, broken.err.Error())
+	require.Nil(t, r.Health().LastSuccessAt)
+	require.Equal(t, [][]string{{embedding.EmbedText(issue.Title, issue.Body)}}, emb.inputs())
+	require.EqualValues(t, 1, r.Health().Embedded)
+	r.store = store
+	require.NoError(t, r.ReconcileOnce(ctx))
+	require.Equal(t, [][]string{{embedding.EmbedText(issue.Title, issue.Body)}, {"pending comment"}}, emb.inputs())
+	require.Empty(t, r.Health().LastError)
 }

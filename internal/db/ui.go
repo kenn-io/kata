@@ -3,11 +3,8 @@ package db
 import (
 	"cmp"
 	"context"
-	"encoding/json/v2"
 	"slices"
 	"time"
-
-	"go.kenn.io/kata/internal/metadata"
 )
 
 // UIEventCursorSQL reads the latest visible event or retained reset cursor.
@@ -118,28 +115,15 @@ func MatchUICalendarView(
 }
 
 // ProjectUIPlanningDates gives a selected issue the same dates as collection rows.
-func ProjectUIPlanningDates(issue *UIIssue, query UISnapshotQuery) error {
-	dates := resolvePlanningCalendarDates(string(issue.Metadata), &query.TimeZone, query.DefaultTimezone, query.DefaultTimezone)
+func ProjectUIPlanningDates(issue *UIIssue, query UISnapshotQuery, scheduledDefaultTimezone string) error {
+	dates := resolvePlanningCalendarDates(string(issue.Metadata), &query.TimeZone, scheduledDefaultTimezone, query.DefaultTimezone)
 	// A legacy schedule may be unreadable; it must not hide the selected issue.
 	if dates.deadlineErr != nil {
 		return dates.deadlineErr
 	}
-	issue.ScheduledOnDate = selectedZonedScheduleDate(issue.Metadata, dates.scheduledOn)
+	issue.ScheduledOnDate = dates.scheduledOn
 	issue.DeadlineOnDate = dates.deadlineOn
 	return nil
-}
-
-func selectedZonedScheduleDate(raw JSONBlob, date string) string {
-	var value struct {
-		ScheduledOn string `json:"scheduled_on"`
-	}
-	if json.Unmarshal([]byte(raw), &value) != nil {
-		return ""
-	}
-	if _, zone := metadata.SplitScheduleZone(value.ScheduledOn); zone != "" {
-		return date
-	}
-	return ""
 }
 
 // UILink enriches a stored link with stable display references for each end.

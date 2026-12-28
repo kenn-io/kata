@@ -272,13 +272,13 @@ func checkCronRunPrune(t *testing.T, store db.Storage) error {
 // without an existing checkpoint) and replicas refuse pruning.
 func checkCronPruneRelayReset(t *testing.T, store db.Storage, backend Backend) error {
 	ctx := t.Context()
-	fixture := newRelayLinkBoundaryFixture(t, store, "prune-root")
+	fixture := NewRelayLinkBoundaryFixture(t, store, "prune-root")
 	def, err := cron.ParseJob([]byte(`{"version":1,"kind":"job","trigger":{"kind":"manual"},"action":{"kind":"execute","prompt":"Review"},"issue":{"kind":"per-run","title":"Review"},"overlap":"forbid","catchup":"skip"}`))
 	require.NoError(t, err)
-	job, _, err := store.PutCronJob(ctx, db.PutCronJob{ProjectID: fixture.project.ID, Name: "Review", Actor: "operator", Definition: def})
+	job, _, err := store.PutCronJob(ctx, db.PutCronJob{ProjectID: fixture.Project.ID, Name: "Review", Actor: "operator", Definition: def})
 	require.NoError(t, err)
 	for i := range 2 {
-		ObserveAgedCronRun(t, store, fixture.project, job, "operator", time.Date(2026, 1, i+1, 0, 0, 0, 0, time.UTC))
+		ObserveAgedCronRun(t, store, fixture.Project, job, "operator", time.Date(2026, 1, i+1, 0, 0, 0, 0, time.UTC))
 	}
 	cutoff := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
 
@@ -289,32 +289,32 @@ func checkCronPruneRelayReset(t *testing.T, store db.Storage, backend Backend) e
 
 	// Enrollment 0 gets a checkpoint installed; enrollment 1 never gets one.
 	grant0, err := store.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{
-		ProjectID: fixture.project.ID, ParentTokenID: fixture.parentTokenID,
+		ProjectID: fixture.Project.ID, ParentTokenID: fixture.ParentTokenID,
 		SpokeInstanceUID: replica.InstanceUID(), ProtocolVersion: db.RelayProtocolVersion, ServeDownstream: true,
 	})
 	require.NoError(t, err)
-	_, err = store.PruneCronRuns(ctx, db.PruneCronRuns{ProjectID: fixture.project.ID, Actor: "operator", Before: cutoff, Keep: 1, DryRun: true})
+	_, err = store.PruneCronRuns(ctx, db.PruneCronRuns{ProjectID: fixture.Project.ID, Actor: "operator", Before: cutoff, Keep: 1, DryRun: true})
 	require.ErrorIs(t, err, db.ErrFederationResetBlockedByPendingPush)
 
-	drainRelayGrant(t, store, grant0.Enrollment.RelayBindingUID, grant0.Enrollment.RelayResetEpoch)
-	initial, err := store.(db.RelayResetStore).CreateRelayReset(ctx, grant0.Enrollment.RelayBindingUID, fixture.signer)
+	DrainRelayGrant(t, store, grant0.Enrollment.RelayBindingUID, grant0.Enrollment.RelayResetEpoch)
+	initial, err := store.(db.RelayResetStore).CreateRelayReset(ctx, grant0.Enrollment.RelayBindingUID, fixture.Signer)
 	require.NoError(t, err)
 	// Prepared reset blocks pruning until activated.
-	_, err = store.PruneCronRuns(ctx, db.PruneCronRuns{ProjectID: fixture.project.ID, Actor: "operator", Before: cutoff, Keep: 1})
+	_, err = store.PruneCronRuns(ctx, db.PruneCronRuns{ProjectID: fixture.Project.ID, Actor: "operator", Before: cutoff, Keep: 1})
 	require.ErrorIs(t, err, db.ErrFederationResetBlockedByPendingPush)
 	_, err = store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, initial.Translation.Authority.Epoch), grant0.Enrollment.RelayBindingUID, db.RelayStreamEvent, 100)
 	require.NoError(t, err)
-	drainRelayGrant(t, store, grant0.Enrollment.RelayBindingUID, initial.Translation.Authority.Epoch)
+	DrainRelayGrant(t, store, grant0.Enrollment.RelayBindingUID, initial.Translation.Authority.Epoch)
 
 	// Install replica and verify replica refuses pruning.
-	replicaProject, err := replica.CreateProjectWithUID(ctx, "replica-project", fixture.project.UID)
+	replicaProject, err := replica.CreateProjectWithUID(ctx, "replica-project", fixture.Project.UID)
 	require.NoError(t, err)
-	pin, err := store.RootAuthority(ctx, fixture.project.UID)
+	pin, err := store.RootAuthority(ctx, fixture.Project.UID)
 	require.NoError(t, err)
 	require.NoError(t, replica.PinRootAuthority(ctx, pin))
 	_, err = replica.UpsertFederationBinding(ctx, db.FederationBinding{
 		ProjectID: replicaProject.ID, Role: db.FederationRoleSpoke, HubURL: "https://daemon.example",
-		HubProjectID: fixture.project.ID, HubProjectUID: fixture.project.UID, Actor: "relay-member", Enabled: true, PushEnabled: true,
+		HubProjectID: fixture.Project.ID, HubProjectUID: fixture.Project.UID, Actor: "relay-member", Enabled: true, PushEnabled: true,
 	})
 	require.NoError(t, err)
 	_, err = replica.SetRelayBindingConfig(ctx, replicaProject.ID, db.RelayBindingConfig{
@@ -331,7 +331,7 @@ func checkCronPruneRelayReset(t *testing.T, store db.Storage, backend Backend) e
 	// Disabling federation on a replica must not transfer pruning authority.
 	_, err = replica.UpsertFederationBinding(ctx, db.FederationBinding{
 		ProjectID: replicaProject.ID, Role: db.FederationRoleSpoke, HubURL: "https://daemon.example",
-		HubProjectID: fixture.project.ID, HubProjectUID: fixture.project.UID, Actor: "relay-member", Enabled: false,
+		HubProjectID: fixture.Project.ID, HubProjectUID: fixture.Project.UID, Actor: "relay-member", Enabled: false,
 	})
 	require.NoError(t, err)
 	_, err = replica.PruneCronRuns(ctx, db.PruneCronRuns{ProjectID: replicaProject.ID, Actor: "operator", Before: cutoff, Keep: 1, DryRun: true})
@@ -341,11 +341,11 @@ func checkCronPruneRelayReset(t *testing.T, store db.Storage, backend Backend) e
 
 	// Enrollment 1 without a checkpoint.
 	grant1, err := store.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{
-		ProjectID: fixture.project.ID, ParentTokenID: fixture.parentTokenID,
+		ProjectID: fixture.Project.ID, ParentTokenID: fixture.ParentTokenID,
 		SpokeInstanceUID: otherPeer, ProtocolVersion: db.RelayProtocolVersion,
 	})
 	require.NoError(t, err)
-	drainRelayGrant(t, store, grant1.Enrollment.RelayBindingUID, grant1.Enrollment.RelayResetEpoch)
+	DrainRelayGrant(t, store, grant1.Enrollment.RelayBindingUID, grant1.Enrollment.RelayResetEpoch)
 
 	bootstrap := store.(db.RelayResetBootstrapStore)
 	needs0, err := bootstrap.RelayEnrollmentNeedsReset(ctx, grant0.Enrollment.RelayBindingUID)
@@ -356,7 +356,7 @@ func checkCronPruneRelayReset(t *testing.T, store db.Storage, backend Backend) e
 	require.False(t, needs1)
 
 	// Committed prune forces both enrollments to rebuild.
-	pruned, err := store.PruneCronRuns(ctx, db.PruneCronRuns{ProjectID: fixture.project.ID, Actor: "operator", Before: cutoff, Keep: 1})
+	pruned, err := store.PruneCronRuns(ctx, db.PruneCronRuns{ProjectID: fixture.Project.ID, Actor: "operator", Before: cutoff, Keep: 1})
 	require.NoError(t, err)
 	require.Equal(t, 1, pruned.Pruned)
 	require.Equal(t, 1, pruned.Retained)

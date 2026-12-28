@@ -11,6 +11,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/textsafe"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -164,7 +165,7 @@ func printAssignMutation(cmd *cobra.Command, bs []byte, unassign bool, requested
 	if !b.Changed {
 		state := "unassigned"
 		if b.Issue.Owner != nil {
-			state = "assigned to " + *b.Issue.Owner
+			state = "assigned to " + textsafe.Line(*b.Issue.Owner)
 		}
 		_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s already %s (no-op)\n", b.Issue.ShortID, state)
 		return err
@@ -175,7 +176,7 @@ func printAssignMutation(cmd *cobra.Command, bs []byte, unassign bool, requested
 	}
 	owner := ""
 	if b.Issue.Owner != nil {
-		owner = *b.Issue.Owner
+		owner = textsafe.Line(*b.Issue.Owner)
 	}
 	_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s assigned to %s\n", b.Issue.ShortID, owner)
 	return err

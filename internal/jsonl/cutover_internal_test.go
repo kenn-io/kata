@@ -206,7 +206,7 @@ func TestAutoCutoverInstallFailure(t *testing.T) {
 // Index-only upgrades, and the one that adds the MCP Events table, must
 // match the fresh-store catalog without exporting.
 func TestAutoCutoverAddsIndexOnlyVersionsInPlace(t *testing.T) {
-	for _, version := range []int{41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 52} {
+	for _, version := range []int{41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 52, 71} {
 		t.Run(strconv.Itoa(version), func(t *testing.T) {
 			t.Setenv("KATA_HOME", t.TempDir())
 			path := indexOnlySource(t, version)
@@ -295,12 +295,14 @@ func indexOnlySource(t *testing.T, version int) string {
 	source, err := sqlitestore.Open(t.Context(), path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = source.Close() })
-	_, err = source.ExecContext(t.Context(), testfix.DropCloseMessageSearchSQL+`ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream`)
-	require.NoError(t, err)
-	_, err = source.ExecContext(t.Context(), `ALTER TABLE api_tokens DROP COLUMN access`)
-	require.NoError(t, err)
-	_, err = source.ExecContext(t.Context(), `ALTER TABLE import_mappings DROP COLUMN source_snapshot`)
-	require.NoError(t, err)
+	if version <= 52 {
+		_, err = source.ExecContext(t.Context(), testfix.DropCloseMessageSearchSQL+`ALTER TABLE pending_claim_requests DROP COLUMN accepted_upstream`)
+		require.NoError(t, err)
+		_, err = source.ExecContext(t.Context(), `ALTER TABLE api_tokens DROP COLUMN access`)
+		require.NoError(t, err)
+		_, err = source.ExecContext(t.Context(), `ALTER TABLE import_mappings DROP COLUMN source_snapshot`)
+		require.NoError(t, err)
+	}
 	if version < 51 {
 		// Schema 51 replaced the released schema 43 index with a header-UID index.
 		var raw []byte
@@ -335,6 +337,7 @@ func indexOnlySource(t *testing.T, version int) string {
 		{63, []string{"idx_events_claim_violated"}, nil},
 		{65, []string{"idx_issue_claims_issue", "idx_pending_claim_requests_issue"}, nil},
 		{70, []string{"idx_events_link_history"}, nil},
+		{73, []string{"idx_events_next_claim"}, nil},
 	} {
 		if step.to > version {
 			for _, name := range step.indexes {
@@ -360,7 +363,7 @@ func TestAutoCutoverIndexesHistoricalCloseMessages(t *testing.T) {
 	source, err := sqlitestore.Open(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = source.Close() })
-	_, err = source.ExecContext(ctx, testfix.DropCloseMessageSearchSQL+`DROP INDEX idx_events_link_history; UPDATE meta SET value='68' WHERE key='schema_version'`)
+	_, err = source.ExecContext(ctx, testfix.DropCloseMessageSearchSQL+`DROP INDEX idx_events_link_history; DROP INDEX idx_events_next_claim; UPDATE meta SET value='68' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	project, err := source.CreateProject(ctx, "example-project")
 	require.NoError(t, err)

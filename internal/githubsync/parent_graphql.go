@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/issuesync"
@@ -188,7 +189,7 @@ func (f *HTTPFetcher) fetchParentGraphQLPageOnce(ctx context.Context, client *ht
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxGitHubErrorBodySize))
+		body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxGitHubErrorBodySize+utf8.UTFMax))
 		if readErr != nil {
 			return parentGraphQLIssues{}, gitHubRetry{}, fmt.Errorf("%s request failed: %s: read response body: %w",
 				parentGraphQLResource, resp.Status, readErr)
@@ -230,6 +231,12 @@ func (f *HTTPFetcher) fetchParentGraphQLPageOnce(ctx context.Context, client *ht
 	}
 	if numbers != nil {
 		page := parentGraphQLIssues{}
+		var repositoryID int64
+		if raw, ok := out.Data.Repository["databaseId"]; ok {
+			if err := json.Unmarshal(raw, &repositoryID); err != nil {
+				return page, gitHubRetry{}, fmt.Errorf("decode %s repository: %w", parentGraphQLResource, err)
+			}
+		}
 		for i, number := range numbers {
 			raw, ok := out.Data.Repository[fmt.Sprintf("i%d", i)]
 			if !ok {
@@ -251,6 +258,11 @@ func (f *HTTPFetcher) fetchParentGraphQLPageOnce(ctx context.Context, client *ht
 			var node parentGraphQLNode
 			if err := json.Unmarshal(raw, &node); err != nil {
 				return page, gitHubRetry{}, err
+			}
+			// GitHub follows a transferred issue to its new repository. Leave it
+			// unscanned, like a missing child, so its local parent stays as it is.
+			if repositoryID > 0 && node.Repository.DatabaseID != repositoryID {
+				continue
 			}
 			if node.Number != number {
 				return page, gitHubRetry{}, fmt.Errorf("%s returned child %d for requested %d", parentGraphQLResource, node.Number, number)
@@ -421,6 +433,9 @@ type parentGraphQLNode struct {
 	Number         int                  `json:"number"`
 	FullDatabaseID graphQLBigInt        `json:"fullDatabaseId"`
 	Parent         *parentGraphQLParent `json:"parent"`
+	Repository     struct {
+		DatabaseID int64 `json:"databaseId"`
+	} `json:"repository"`
 }
 
 type parentGraphQLParent struct {

@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # Model Context Protocol server
@@ -236,7 +236,7 @@ started in. To widen that boundary, pass an explicit startup flag:
 
 In multi-project mode, issue reads and writes use `project#ref`, and issue results return `ref` in that form.
 Project-list tools can read all projects in scope. Multi-project results carry
-a `projects` list and omit the singular `project` field. Multi-project search
+a `projects` list and omit the singular `project` field. By default, multi-project search
 interleaves each project's own ranking (per-project scores are not comparable)
 and reports `mode: "mixed"` when projects resolve different effective search
 modes. On a local stdio connection started in a linked repository, issue creation
@@ -282,6 +282,19 @@ one MCP process so one participant's handle cannot leak into another call. Comme
 `metadata.teammate`; comments store it in their dedicated field. Request
 contribution appears as `attributed_teammate` in existing native issue and
 live claim event payloads. Lease renewal does not create a history event.
+
+To find the tools that honor a per-call `teammate`, read each entry in
+`tools/list`. A tool honors it, including `""`, exactly when its
+`inputSchema` has a `teammate` property that is not in `required` and whose
+`type` is or includes `string`, and its annotations report
+`readOnlyHint: false`. Send `""` to turn the startup default off; `null` keeps
+it, like leaving `teammate` out. The property name alone is not enough: `kata_cron_runs`
+takes a `teammate` array as a filter, and the read-only `kata_bridge_show`
+accepts a `teammate` string but ignores it. The rule covers the startup list
+and every loaded section, in every project scope. List the tools again after
+loading a section. Lease renewal and `kata_bridge_reconcile` accept the value
+but record no teammate: a renewal has no history event, and reconciled changes
+belong to the external provider.
 
 `kata_edit`, `kata_move`, `kata_set_label`, `kata_set_metadata`,
 `kata_set_deadline`, `kata_set_schedule`, `kata_delete`, `kata_reopen`,
@@ -360,8 +373,20 @@ exact-priority filter, and `max_priority` excludes issues with no priority.
 
 A single-project `kata_search` with explicit `mode: "lexical"` supports the
 same `cursor`, `next_cursor`, and `complete` fields in oldest-creation order
-and requires API `0.27.0`. Other search modes and multi-project searches
-return ranked, bounded results without continuation. Check `complete` before
+and requires API `0.27.0`.
+
+In all-project or allowlist scope, call `kata_search` with
+`{"query":"Retry-After","mode":"lexical","all":true}` to page through all
+visible active projects in scope in one oldest-first order. Omit `project`.
+Set `include_deleted: true` on an `all: true` search to include deleted issues,
+whose hits carry `deleted_at`. Archived projects stay excluded.
+Each hit includes `project_name` and `project_uid`. Unrestricted searches
+omit the project catalog because it can change between pages.
+Pass the returned `next_cursor` as `cursor` on the next call.
+A bound server, a daemon without this endpoint, or an issue-scoped token returns an error.
+
+Other search modes and multi-project searches without `all: true` return
+ranked, bounded results without continuation. Check `complete` before
 treating those results as exhaustive; truncation or degraded retrieval sets it
 to `false`. Against daemons older than API `0.27.0`, searches without
 continuation keep the legacy extra-row probe to report truncation.
@@ -425,16 +450,16 @@ refresh the tool list when the server sends the standard
 tools to the catalog without loading every section up front.
 
 The first `tools/list` from the workspace-bound default `kata mcp serve` is
-about 103 KB for 39 tools. With every default-available section loaded, it
-grows to about 310 KB for 124 tools. Detailed storage, team, and token tools
+about 119 KB for 41 tools. With every default-available section loaded, it
+grows to about 354 KB for 132 tools. Detailed storage, team, and token tools
 require startup flags and fall outside these default catalogs.
 
 | Loader | Detailed tools |
 | --- | --- |
 | `kata_load_issue_discovery` | `kata_search`, `kata_list`, `kata_show`, `kata_brief`, `kata_ready`, `kata_next`, `kata_labels`, `kata_graph` |
-| `kata_load_issue_mutation` | `kata_create`, `kata_edit`, `kata_comment`, `kata_edit_comment`, `kata_claim`, `kata_set_label`, `kata_set_metadata`, `kata_set_schedule`, `kata_set_deadline`, `kata_move` |
+| `kata_load_issue_mutation` | `kata_create`, `kata_edit`, `kata_comment`, `kata_edit_comment`, `kata_claim`, `kata_set_label`, `kata_checklist`, `kata_set_metadata`, `kata_set_schedule`, `kata_set_deadline`, `kata_move` |
 | `kata_load_coordination` | `kata_assign`, `kata_unassign`, `kata_notify`, `kata_inbox`, `kata_status`, and `kata_event_subscriptions` when the server offers Events |
-| `kata_load_cron` | `kata_cron_export`, `kata_cron_import`, `kata_cron_capabilities`, `kata_cron_runtimes`, `kata_cron_new_uid`, `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_dispatch`, `kata_cron_job_history`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`, `kata_cron_job_validate`, `kata_cron_job_pause`, `kata_cron_job_resume`, `kata_cron_project_pause`, `kata_cron_project_resume`, `kata_cron_job_request_run`, `kata_cron_run_request_cancel`, `kata_cron_request_list`, `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore`, `kata_cron_workflow_validate`, `kata_cron_runs`, `kata_cron_run_stats`, `kata_cron_run`, `kata_cron_run_observe` |
+| `kata_load_cron` | `kata_cron_export`, `kata_cron_import`, `kata_cron_capabilities`, `kata_cron_runtimes`, `kata_cron_new_uid`, `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_dispatch`, `kata_cron_job_history`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`, `kata_cron_job_validate`, `kata_cron_job_pause`, `kata_cron_job_resume`, `kata_cron_project_pause`, `kata_cron_project_resume`, `kata_cron_job_request_run`, `kata_cron_run_request_cancel`, `kata_cron_request_list`, `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore`, `kata_cron_workflow_validate`, `kata_cron_runs`, `kata_cron_run_stats`, `kata_cron_run`, `kata_cron_run_observe`, `kata_cron_run_usage` |
 | `kata_load_issue_lifecycle` | `kata_close` (also in the first list), `kata_file_evidence`, `kata_reopen`, `kata_delete`, `kata_restore`, `kata_purge`, `kata_wait`, `kata_audit_closes` |
 | `kata_load_leases` | `kata_lease_status`, `kata_lease`, `kata_lease_force_release`, `kata_lease_steal` |
 | `kata_load_projects` | `kata_projects` (also in the first list), `kata_project_show`, `kata_project_create` (also in the first list with `--all`), `kata_project_update`, `kata_project_merge`, `kata_project_remove`, `kata_project_restore`, `kata_project_purge` |
@@ -498,6 +523,14 @@ at most 100 comments. Create and comment calls require idempotency keys, while
 `kata_close` accepts an optional `idempotency_key` for safe retries and an
 optional `revision` for a conditional close; an exact retry returns the
 original close event in the mutation output.
+
+Use `kata_audit_closes` with `issue` to find the sessions that closed an issue
+or with `session` to match an exact session ID across agents. In multi-project
+mode, pass `project` or a qualified `issue` within the server's scope.
+Either filter searches every project in that scope that the caller can access.
+Both filters require daemon API `0.158.0` or newer and apply before pagination.
+Each close that recorded a session returns its stored `transcript` with
+`agent`, `session_id`, and an optional `url` [as in the CLI](cli.md#events-and-audit).
 
 Call `kata_brief` with `ref` and an optional `comment_limit` (1–100, default
 20) and optional nonnegative `comment_offset` to get the `kata_show` result
@@ -612,7 +645,7 @@ See [runtime observations](cron.md#runtime-observations).
 | Pause and discard | `kata_cron_job_pause`, `kata_cron_job_resume`, `kata_cron_project_pause`, `kata_cron_project_resume` |
 | Runtime requests | `kata_cron_job_request_run`, `kata_cron_run_request_cancel`, `kata_cron_request_list` |
 | Copy definitions | `kata_cron_export`, `kata_cron_import` |
-| Run evidence | `kata_cron_runs`, `kata_cron_run_stats`, `kata_cron_run`, `kata_cron_run_observe` |
+| Run evidence | `kata_cron_runs`, `kata_cron_run_stats`, `kata_cron_run`, `kata_cron_run_observe`, `kata_cron_run_usage` |
 
 Every cron call uses the MCP server's configured daemon credentials, project
 scope, and accountable actor. In multi-project modes, pass `project`
@@ -726,6 +759,11 @@ usage and inert log references; see
 [run summaries](cron.md#structured-run-summaries) for validation, retry and
 coordinated peer-upgrade rules.
 
+Use `kata_cron_run_usage` with the run's `uid` to read its
+[live cost and per-session usage](cron.md#live-run-cost). It requires daemon
+API `0.100.0` or later and returns `usage_source_disabled` when the serving
+daemon has no [AgentsView source](configuration.md#agentsview-usage) configured.
+
 Enabled native `notify` jobs activate the existing daemon delivery, while
 execution jobs and workflows require an installed external adapter. Call
 `kata_cron_capabilities` to see what the selected daemon actually advertises;
@@ -748,9 +786,12 @@ In Kata 0.23.0 and later, the available guide names are `setup`, `quickstart`,
 `workflow`, `issues`, `claiming`, `closing`, `teammates`, `scheduling`, and
 `events`. Newer servers add `cron`, which returns the embedded
 [cron authoring guide](../guide/cron-authoring.md) that `kata cron guide`
-prints; read it before defining a cron job. Read `workflow` at the start of a
-session and before your first write. `quickstart` walks through search,
-creation, ownership, findings, and completion using native JSON tool calls.
+prints; read it before defining a cron job. They also add `sandbox`, which
+returns [Give sandbox workers access](../operations/sandbox-workers.md); read it
+before giving a temporary worker a credential or enrolling a spoke for it. Read
+`workflow` at the start of a session and before your first write. `quickstart`
+walks through search, creation, ownership, findings, and completion using native
+JSON tool calls.
 The guides describe the connected server's scope, section loaders, required
 idempotency keys, and typed close evidence without requiring shell commands.
 The Markdown body comes back once as text content, while structured content
@@ -847,6 +888,15 @@ the baseline; a later change or clear returns
 `reason: "reply"`. Existing requests, JSON property order changes, and absent
 versus null values do not wake it. Waiting never clears a request.
 
+The wait also returns when someone answers a request that recipient sent on the
+issue with `re` while a request from a person or agent fills the slot.
+`kata_inbox` doesn't list that answer. Upgrade the daemon that saves the reply too; an
+older one doesn't record the answer for the wait. In each state, `from` and `teammate` name the
+sender, `kind` marks a comment reply, and `re` is the linked comment's UID.
+`automatic` identifies a date reminder (`scheduled_on` or `deadline_on`) or a
+notice that no open blockers remain (`unblocked`).
+`cleared: true` means the slot was emptied.
+
 The default timeout is 30 seconds; `timeout_seconds` accepts 1–300 and covers
 setup as well as polling. Top-level `reason` remains `matched` or `timeout`.
 With `any: true`, an `until` wait returns after the first matching issue. A
@@ -859,6 +909,27 @@ If the deadline arrives without a match and an issue initially had a permanent
 lookup error, it returns that error.
 Before the deadline, a status wait returns a lookup error even if another issue
 matched.
+
+## Issue checklists
+
+Load `kata_load_issue_mutation` and call `kata_checklist` with an issue
+`ref` and an `action`. Use a child issue for work that needs its own owner,
+claim, or close evidence.
+
+| Action | Additional arguments |
+| --- | --- |
+| `add` | `text` |
+| `done`, `undone`, `remove` | `item_id` |
+| `rename` | `item_id` and `text` |
+
+The result includes `item_id`. Each `add` generates a new ID. If you lose the
+response, check `issue.metadata.checklist` in `kata_show` before adding again.
+
+Each action keeps unrecognized item fields and sends the issue revision it
+read; a stale edit fails with `revision_conflict` and changes nothing. To check
+an earlier read too, pass its integer `revision`. Omit the field if you have no
+earlier revision. On `revision_conflict`, review the latest issue before
+retrying.
 
 ## Scheduling and someday
 

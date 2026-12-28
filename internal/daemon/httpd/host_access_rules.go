@@ -69,10 +69,10 @@ func buildHostAccessRules() map[string]hostAccessRule {
 	registerHostAccessRules(rules, hostAccessRule{
 		SelfAuthenticated: true, AcceptsFederationBearer: true, URLProjectAuthority: true,
 	}, "pollFederationProjectEvents", "watchFederationProjectEvents")
-	registerHostAccessRules(rules, hostAccessRule{SelfAuthenticated: true},
-		"forceReleaseIssueLease")
+	registerHostAccessRules(rules, hostAccessRule{SelfAuthenticated: true, AcceptsFederationBearer: true, RequiresAllProjects: true}, "claimNextReadyIssue")
+	registerHostAccessRules(rules, hostAccessRule{SelfAuthenticated: true}, "forceReleaseIssueLease")
 	registerHostAccessRules(rules, hostAccessRule{ResolvedByHandler: true},
-		"mergeProject", "moveIssue", "listAllIssues", "listAllCronJobs", "listAllCronRuns", "readUIReferences", "resolveUIIssueReference", "readProjectByName",
+		"mergeProject", "moveIssue", "listAllIssues", "searchAllIssues", "listAllCronJobs", "listAllCronRuns", "readUIReferences", "resolveUIIssueReference", "readProjectByName",
 		"readUILaunchTarget", "patchProjectMetadata", "createFederationEnrollment",
 		"rotateFederationEnrollment", "getLocalEmbeddings", "turnOnLocalEmbeddings", "turnOffLocalEmbeddings", "getDaemonSettings", "saveDaemonSettings")
 	registerHostAccessRules(rules, hostAccessRule{RequiresAllProjects: true},

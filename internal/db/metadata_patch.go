@@ -80,9 +80,14 @@ func CheckMetadataPatchGuard(current jsontext.Value, patch map[string]jsontext.V
 	return nil
 }
 
+// checklistMergeByItemID marks a change that replay applies item by item.
+// Unmarked checklist changes, from older builds, replace the whole list.
+const checklistMergeByItemID = "item_id"
+
 type metadataKeyDiffPayload struct {
-	From jsontext.Value `json:"from"`
-	To   jsontext.Value `json:"to"`
+	From  jsontext.Value `json:"from"`
+	To    jsontext.Value `json:"to"`
+	Merge string         `json:"merge,omitempty"`
 }
 
 type issueMetadataUpdatePayload struct {
@@ -99,9 +104,16 @@ func MarshalIssueMetadataUpdatePayload(
 ) ([]byte, error) {
 	payloadDiff := make(map[string]metadataKeyDiffPayload, len(diff))
 	for key, value := range diff {
-		payloadDiff[key] = metadataKeyDiffPayload{From: value.From, To: value.To}
+		payloadDiff[key] = metadataKeyDiffPayload{From: value.From, To: value.To, Merge: issueMetadataMerge(key)}
 	}
 	return json.Marshal(issueMetadataUpdatePayload{
 		Diff: payloadDiff, RevisionNew: revision, UpdatedAt: updatedAt,
 	})
+}
+
+func issueMetadataMerge(key string) string {
+	if metadata.IssueRegistry[key].Type == metadata.TypeChecklist {
+		return checklistMergeByItemID
+	}
+	return ""
 }

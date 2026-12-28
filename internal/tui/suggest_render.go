@@ -7,6 +7,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/mattn/go-runewidth"
 	"go.kenn.io/kata/internal/textsafe"
+	"go.kenn.io/kata/internal/tui/tuiclient"
+	"go.kenn.io/kit/tui/screen"
 )
 
 // suggestMenuMaxRows caps the menu's visible-entry budget. The
@@ -38,7 +40,7 @@ const suggestMenuMaxWidth = 40
 // detail layout doesn't snap-bounce as the cache transitions —
 // loading -> populated re-uses the same menu height.
 func renderSuggestMenu(
-	s inputState, suggestions []LabelCount, entry labelCacheEntry,
+	s inputState, suggestions []tuiclient.LabelCount, entry labelCacheEntry,
 ) string {
 	rows, hasEntries := suggestMenuRows(s, suggestions, entry)
 	w := suggestMenuWidth(rows, hasEntries)
@@ -58,7 +60,7 @@ func renderSuggestMenu(
 // whether entries were rendered (so callers can choose between
 // counting visible entries or placeholder rows when reserving height).
 func suggestMenuRows(
-	s inputState, suggestions []LabelCount, entry labelCacheEntry,
+	s inputState, suggestions []tuiclient.LabelCount, entry labelCacheEntry,
 ) ([]string, bool) {
 	if rows, ok := placeholderRows(s, suggestions, entry); ok {
 		return rows, false
@@ -81,7 +83,7 @@ func suggestMenuRows(
 // match" hint so the user knows the typed prefix didn't hit
 // anything they could pick.
 func placeholderRows(
-	s inputState, suggestions []LabelCount, entry labelCacheEntry,
+	s inputState, suggestions []tuiclient.LabelCount, entry labelCacheEntry,
 ) ([]string, bool) {
 	if len(suggestions) > 0 {
 		return nil, false
@@ -111,7 +113,7 @@ func placeholderRows(
 // the cursor off-screen. Returns the visible slice AND the absolute
 // index of its first row so callers can map highlight back to the
 // rendered row.
-func windowedSuggestions(all []LabelCount, highlight, scroll int) ([]LabelCount, int) {
+func windowedSuggestions(all []tuiclient.LabelCount, highlight, scroll int) ([]tuiclient.LabelCount, int) {
 	n := len(all)
 	if n <= suggestMenuMaxRows {
 		return all, 0
@@ -136,7 +138,7 @@ func windowedSuggestions(all []LabelCount, highlight, scroll int) ([]LabelCount,
 // the `-` prompt's attached-labels list reads naturally without
 // spurious "(0)" labels. The label is sanitized via textsafe.Line so
 // agent-controlled label names cannot inject ANSI escapes.
-func renderSuggestRow(lc LabelCount, highlighted bool) string {
+func renderSuggestRow(lc tuiclient.LabelCount, highlighted bool) string {
 	label := textsafe.Line(lc.Label)
 	row := label
 	if lc.Count > 0 {
@@ -173,7 +175,7 @@ func suggestMenuWidth(rows []string, _ bool) int {
 // to compute the anchor row so the menu's bottom border lands exactly
 // one row above the info line. The body+tab area is NOT shrunk by
 // menuH — the menu overlays tab content; see detail_render.go::View.
-func suggestMenuHeight(s inputState, suggestions []LabelCount, entry labelCacheEntry) int {
+func suggestMenuHeight(s inputState, suggestions []tuiclient.LabelCount, entry labelCacheEntry) int {
 	rows, _ := suggestMenuRows(s, suggestions, entry)
 	body := max(len(rows), 1)
 	return body + 2 // top + bottom borders
@@ -182,9 +184,9 @@ func suggestMenuHeight(s inputState, suggestions []LabelCount, entry labelCacheE
 // overlayAtCorner splices a panel onto bg at (anchorRow, anchorCol).
 // Mirrors quit_modal.go::overlayModal but with explicit placement
 // instead of centering — the suggestion menu is right-anchored above
-// the info line, not centered. ANSI-aware row splicing uses the
-// same helpers as overlayModal so styled bg lines (lipgloss output)
-// don't get mis-counted by escape bytes.
+// the info line, not centered. Rows are spliced by cell width, as in
+// overlayModal, so styled bg lines (lipgloss output) don't get
+// mis-counted by escape bytes.
 //
 // width / height are for the underlying terminal; bg is the already-
 // rendered view. anchorRow / anchorCol are the panel's top-left
@@ -220,27 +222,7 @@ func overlayAtCorner(
 		if idx < 0 || idx >= len(bgLines) {
 			continue
 		}
-		bgLines[idx] = spliceRow(bgLines[idx], pLine, col, panelW)
+		bgLines[idx] = screen.Splice(bgLines[idx], pLine, col, panelW)
 	}
 	return strings.Join(bgLines, "\n")
-}
-
-// spliceRow places `panelLine` onto `bg` starting at column `col`
-// (cell-aware). The bg cells under the panel are replaced; cells to
-// the right (after col+panelW) are preserved. ANSI escapes in the
-// bg string are passed through verbatim so styling carries past the
-// splice point.
-func spliceRow(bg, panelLine string, col, panelW int) string {
-	var b strings.Builder
-	if col > 0 {
-		left, leftWidth := ansiAwarePrefix(bg, col)
-		b.WriteString(left)
-		if leftWidth < col {
-			b.WriteString(strings.Repeat(" ", col-leftWidth))
-		}
-	}
-	b.WriteString(panelLine)
-	rightStart := col + panelW
-	b.WriteString(ansiAwareSuffix(bg, rightStart))
-	return b.String()
 }

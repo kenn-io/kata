@@ -11,6 +11,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"go.kenn.io/kata/internal/api"
 	hubfederation "go.kenn.io/kata/internal/federation"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/termtext"
 )
 
@@ -378,7 +379,7 @@ func renderFederationRecovery(m Model) string {
 	// The token guess is only a plausible explanation for auth failures (or
 	// when no specific error was captured); blaming the token for a 409 sends
 	// the operator chasing the wrong problem.
-	var apiErr *APIError
+	var apiErr *tuiclient.APIError
 	if recovery.Err == nil || (errors.As(recovery.Err, &apiErr) &&
 		(apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusForbidden)) {
 		body = append(body, "the hub enrollment may be single-use, expired, revoked, or invalidated")
@@ -432,14 +433,14 @@ func appendFederationOpErr(body []string, m Model) []string {
 	return append(body, "", errorStyle.Render(sanitizeForLine(m.federation.op.err.Error())))
 }
 
-func federationDefaultHubProjectLabel(draft federationDraft, hubProjects []ProjectSummary) string {
+func federationDefaultHubProjectLabel(draft federationDraft, hubProjects []tuiclient.ProjectSummary) string {
 	if _, ok := hubProjectByName(hubProjects, draft.SpokeProjectName); ok {
 		return fmt.Sprintf("use existing hub project %q; enable federation if needed", draft.SpokeProjectName)
 	}
 	return fmt.Sprintf("create hub project %q and enable federation", draft.SpokeProjectName)
 }
 
-func federationBrowseHubProjectLabel(project ProjectSummary) string {
+func federationBrowseHubProjectLabel(project tuiclient.ProjectSummary) string {
 	return fmt.Sprintf("%d %s", project.ID, project.Name)
 }
 
@@ -528,11 +529,11 @@ func shellWord(s string) string {
 }
 
 type federationVisibleRow struct {
-	row   FederationProjectStatus
+	row   tuiclient.FederationProjectStatus
 	index int
 }
 
-func clipFederationRows(rows []FederationProjectStatus, cursor, budget int) []federationVisibleRow {
+func clipFederationRows(rows []tuiclient.FederationProjectStatus, cursor, budget int) []federationVisibleRow {
 	if budget <= 0 || len(rows) == 0 {
 		return nil
 	}
@@ -599,7 +600,7 @@ func federationDaemonEndpoint(target daemonTarget) string {
 	return daemonEndpoint(target)
 }
 
-func federationAuthDisplay(target daemonTarget, auth AuthInfo) string {
+func federationAuthDisplay(target daemonTarget, auth tuiclient.AuthInfo) string {
 	base := federationAuthBase(target, auth)
 	actor := strings.TrimSpace(auth.Actor)
 	if actor != "" {
@@ -622,7 +623,7 @@ func federationAuthDisplay(target daemonTarget, auth AuthInfo) string {
 	}
 }
 
-func federationAuthBase(target daemonTarget, auth AuthInfo) string {
+func federationAuthBase(target daemonTarget, auth tuiclient.AuthInfo) string {
 	kind := strings.TrimSpace(auth.Kind)
 	switch kind {
 	case "db_token", "static_token", "bootstrap":
@@ -638,7 +639,7 @@ func renderFederationHeader(width int) string {
 	return federationRowLayout("Project", "Hub", "Actor", "Push", "Pending", "Sync", "Badges", width, false)
 }
 
-func renderFederationRow(row FederationProjectStatus, highlight bool, width int) string {
+func renderFederationRow(row tuiclient.FederationProjectStatus, highlight bool, width int) string {
 	push := "off"
 	if row.PushEnabled {
 		push = "push"
@@ -693,7 +694,7 @@ func federationRowLayout(project, hub, actor, push, pending, sync, badges string
 	return line
 }
 
-func federationBadges(row FederationProjectStatus) string {
+func federationBadges(row tuiclient.FederationProjectStatus) string {
 	badges := []string{}
 	if row.AllowInsecure {
 		badges = append(badges, "insecure")
@@ -713,7 +714,7 @@ func federationBadges(row FederationProjectStatus) string {
 	return strings.Join(badges, ",")
 }
 
-func federationFooter(row FederationProjectStatus, width int) string {
+func federationFooter(row tuiclient.FederationProjectStatus, width int) string {
 	text := fmt.Sprintf("hub %s/project %d · actor %s · credential %s",
 		sanitizeForLine(row.HubURL),
 		row.HubProjectID,
@@ -723,7 +724,7 @@ func federationFooter(row FederationProjectStatus, width int) string {
 	return truncate(text, width)
 }
 
-func renderFederationDetail(m Model, rows []FederationProjectStatus, cursor int) string {
+func renderFederationDetail(m Model, rows []tuiclient.FederationProjectStatus, cursor int) string {
 	body := []string{
 		titleStyle.Render("kata / federation"),
 		subtleStyle.Render(federationHeaderLine(m)),
@@ -873,7 +874,7 @@ func formatOptionalTime(t *time.Time) string {
 	return t.UTC().Format("2006-01-02 15:04:05Z")
 }
 
-func formatOptionalError(row FederationProjectStatus) string {
+func formatOptionalError(row tuiclient.FederationProjectStatus) string {
 	if row.LastError == nil {
 		return "-"
 	}

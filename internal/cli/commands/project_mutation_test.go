@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -14,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/projectcmd"
 	"go.kenn.io/kata/internal/cli/realdaemon"
+	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
@@ -246,4 +248,71 @@ func TestInlineMutationRepairFailureReportsCommittedWrite(t *testing.T) {
 	// Creation did actually commit; this is not only an error-message test.
 	output := realdaemon.RunCLI(t, env, dir, "list", "--json")
 	assert.Contains(t, output, "Example task")
+}
+
+func TestIssueRefsAfterWorkspaceRename(t *testing.T) {
+	for _, selector := range []string{"bare", "flag", "qualified", "free"} {
+		t.Run(selector, func(t *testing.T) {
+			env := testenv.New(t)
+			dir, pid := realdaemon.InitLocalBoundWorkspace(t, env, "orchard")
+			create := func(id int64, uid string) db.Issue {
+				t.Helper()
+				issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: id, UID: uid, Title: "Sample report", Author: "worker"})
+				require.NoError(t, err)
+				return issue
+			}
+			original := create(pid, "01HZNQ7VFPK1XGD8R5MABCD4EX")
+			_, err := env.DB.RenameProject(t.Context(), pid, "garden")
+			require.NoError(t, err)
+			if selector == "free" {
+				require.Contains(t, realdaemon.RunCLI(t, env, dir, "show", original.ShortID, "--json"), original.UID)
+				return
+			}
+			reused, err := env.DB.CreateProject(t.Context(), "orchard")
+			require.NoError(t, err)
+			replacement := create(reused.ID, "01HZNQ7VFPK1XGD8R5MABXD4EX")
+			require.Equal(t, original.ShortID, replacement.ShortID)
+			require.Equal(t, original.Revision, replacement.Revision)
+			args := []string{"close", original.ShortID, "--done", "--message", "Checked both sample reports and verified each of the synthetic rows.", "--test", "true", "--agent"}
+			switch selector {
+			case "flag":
+				args = append(args, "--project", "orchard")
+			case "qualified":
+				args[1] = "orchard#" + original.ShortID
+			}
+			realdaemon.RunCLI(t, env, dir, args...)
+			closedUID := replacement.UID
+			if selector == "bare" {
+				closedUID = original.UID
+			}
+			for _, issue := range []db.Issue{original, replacement} {
+				got, err := env.DB.IssueByID(t.Context(), issue.ID)
+				require.NoError(t, err)
+				assert.Equal(t, issue.UID, got.UID)
+				assert.Equal(t, got.UID == closedUID, got.Status == "closed", issue.UID)
+			}
+		})
+	}
+}
+
+func TestBareWorkspaceRefLookup(t *testing.T) {
+	for _, operation := range []string{"ui", "local-ui"} {
+		t.Run(operation, func(t *testing.T) {
+			env := testenv.New(t)
+			dir, pid := realdaemon.InitLocalBoundWorkspace(t, env, "old-project")
+			clitest.ResetFlags(t)
+			cli.Flags.Workspace = dir
+			cmd := &cobra.Command{Use: "unbind"}
+			cmd.SetContext(t.Context())
+			issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: pid, Title: "Original", Author: "user-a"})
+			require.NoError(t, err)
+			_, err = env.DB.RenameProject(t.Context(), pid, "current-project")
+			require.NoError(t, err)
+			_, err = env.DB.CreateProject(t.Context(), "old-project")
+			require.NoError(t, err)
+			path, err := resolveUIIssuePath(cmd, client.PreparedWebUI{BaseURL: env.URL, Client: env.HTTP, ConfiguredRemote: operation == "ui"}, issue.ShortID)
+			require.NoError(t, err)
+			assert.Contains(t, path, issue.UID)
+		})
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/mattn/go-runewidth"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/helplayout"
 	"go.kenn.io/kit/tui/splitlayout"
 )
@@ -20,7 +21,7 @@ func TestQueueHelpRows_ConditionalItems(t *testing.T) {
 		helplayout.HelpItem{Key: "X", Description: "delete"},
 		helplayout.HelpItem{Key: "o", Description: "order"})
 
-	leaf := Model{list: listModel{issues: []Issue{
+	leaf := Model{list: listModel{issues: []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-aaa1", ShortID: "aaa1", Title: "leaf", Status: "open"},
 	}}}
 	assertHelpItemAbsent(t, flattenHelpRows(leaf.queueHelpRows()),
@@ -51,7 +52,7 @@ func TestQueueHelpRows_ConditionalItems(t *testing.T) {
 // header (↑↓ child / ↵ open child) but keeps the action surface.
 func TestDetailHelpRows_Contexts(t *testing.T) {
 	activity := Model{detail: detailModel{
-		issue:       &Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "issue", Status: "open"},
+		issue:       &tuiclient.Issue{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "issue", Status: "open"},
 		detailFocus: focusActivity,
 		activeTab:   tabComments,
 	}}
@@ -471,18 +472,18 @@ func TestDetailViewFooterUsesAdaptiveChildrenFocusHints(t *testing.T) {
 // hierarchyIssues returns a parent (ShortID=p001) and one child (ShortID=c002)
 // under ProjectID 7, the standard fixture for tests that need a queue
 // or detail view with a parent/child relationship.
-func hierarchyIssues() []Issue {
+func hierarchyIssues() []tuiclient.Issue {
 	parentSID := "p001"
-	return []Issue{
+	return []tuiclient.Issue{
 		{ProjectID: 7, UID: "01TEST-p001", ShortID: parentSID, Title: "parent", Status: "open"},
-		{ProjectID: 7, UID: "01TEST-c002", ShortID: "c002", Parent: &LinkPeer{UID: "01TEST-" + parentSID, ShortID: parentSID}, Title: "child", Status: "open"},
+		{ProjectID: 7, UID: "01TEST-c002", ShortID: "c002", Parent: &tuiclient.LinkPeer{UID: "01TEST-" + parentSID, ShortID: parentSID}, Title: "child", Status: "open"},
 	}
 }
 
 func hierarchyDetailModel(focus detailFocus) detailModel {
 	return detailModel{
-		issue:       &Issue{UID: "01TEST-p001", ShortID: "p001", Title: "parent", Status: "open"},
-		children:    []Issue{{UID: "01TEST-c002", ShortID: "c002", Title: "child", Status: "open"}},
+		issue:       &tuiclient.Issue{UID: "01TEST-p001", ShortID: "p001", Title: "parent", Status: "open"},
+		children:    []tuiclient.Issue{{UID: "01TEST-c002", ShortID: "c002", Title: "child", Status: "open"}},
 		detailFocus: focus,
 	}
 }

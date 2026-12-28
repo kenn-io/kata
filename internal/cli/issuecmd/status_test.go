@@ -88,9 +88,9 @@ func TestStatusOutput(t *testing.T) {
 			status.Body.InstanceUID, status.Body.Auth = instance, api.AuthInfoOut{Kind: "db_token", Actor: "operator"}
 			d.Respond("GET /api/v1/instance", status)
 
-			assert.Equal(t, "abc4  [open]  hold="+tc.hold+"\nactor: operator (daemon; auth=db_token)\ninstance: "+instance+"\n"+tc.human,
+			assert.Equal(t, "example-project#abc4  [open]  hold="+tc.hold+"\nactor: operator (daemon; auth=db_token)\ninstance: "+instance+"\n"+tc.human,
 				d.Output("--as", "someone-else", "status", "abc4"))
-			assert.Equal(t, "OK status issue=abc4 project=example-project issue_status=open revision=1 actor=operator actor_source=daemon auth=db_token instance="+instance+tc.agent+"\n",
+			assert.Equal(t, "OK status issue=example-project#abc4 project=example-project issue_status=open revision=1 actor=operator actor_source=daemon auth=db_token instance="+instance+tc.agent+"\n",
 				d.Output("--agent", "status", "abc4"))
 
 			var got map[string]any

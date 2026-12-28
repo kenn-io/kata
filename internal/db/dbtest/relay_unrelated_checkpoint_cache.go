@@ -19,23 +19,23 @@ func RunRelayUnrelatedCheckpointCache(t *testing.T, backend Backend) {
 			ctx := t.Context()
 			store := backend.Open(t)
 			t.Cleanup(func() { require.NoError(t, store.Close()) })
-			var fixtures [2]relayLinkBoundaryFixture
+			var fixtures [2]RelayLinkBoundaryFixture
 			var grants [2]db.FederationEnrollment
 			for i, projectName := range []string{"cached-project", "checkpoint-project"} {
-				fixtures[i] = newRelayLinkBoundaryFixture(t, store, projectName)
-				_, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: fixtures[i].project.ID, Title: "Local history", Author: "member"})
+				fixtures[i] = NewRelayLinkBoundaryFixture(t, store, projectName)
+				_, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: fixtures[i].Project.ID, Title: "Local history", Author: "member"})
 				require.NoError(t, err)
 				peer, err := uid.New()
 				require.NoError(t, err)
 				grant, err := store.CreateRelayEnrollment(ctx, db.CreateRelayEnrollmentParams{
-					ProjectID: fixtures[i].project.ID, ParentTokenID: fixtures[i].parentTokenID,
+					ProjectID: fixtures[i].Project.ID, ParentTokenID: fixtures[i].ParentTokenID,
 					SpokeInstanceUID: peer, ProtocolVersion: db.RelayProtocolVersion,
 				})
 				require.NoError(t, err)
 				grants[i] = grant.Enrollment
 			}
 			if retained {
-				checkpoint, err := store.(db.RelayResetStore).CreateRelayReset(ctx, grants[0].RelayBindingUID, fixtures[0].signer)
+				checkpoint, err := store.(db.RelayResetStore).CreateRelayReset(ctx, grants[0].RelayBindingUID, fixtures[0].Signer)
 				require.NoError(t, err)
 				_, err = store.PendingRelayDeliveries(db.WithRelayRequestedEpoch(ctx, checkpoint.Translation.Authority.Epoch), grants[0].RelayBindingUID, db.RelayStreamEvent, 100)
 				require.NoError(t, err)
@@ -48,7 +48,7 @@ func RunRelayUnrelatedCheckpointCache(t *testing.T, backend Backend) {
 			defer backend.InstallRelayHistoryFullScanObserver(store, func() { fullScans++ })()
 
 			// This already-federated project has no checkpoint for its binding.
-			_, err = store.(db.RelayResetStore).CreateRelayReset(ctx, grants[1].RelayBindingUID, fixtures[1].signer)
+			_, err = store.(db.RelayResetStore).CreateRelayReset(ctx, grants[1].RelayBindingUID, fixtures[1].Signer)
 			require.NoError(t, err)
 			cached, err = bootstrap.RelayEnrollmentNeedsReset(ctx, grants[0].RelayBindingUID)
 			require.NoError(t, err)

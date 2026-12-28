@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/daemonruntime"
 )
 
@@ -114,4 +115,30 @@ func TestSocketActivationAutoStartIgnoresPORTAndRequiresManager(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = \"systemd\"\n"), 0600))
 	_, err := preflightDaemonStartup(t.Context(), "", false, false)
 	requireActivationManagerRefusal(t, err, "systemd")
+}
+
+func TestSocketActivationStoppedAdvice(t *testing.T) {
+	t.Run("selected profile", func(t *testing.T) {
+		home, _, _, _ := realdaemon.StoppedProfileCLI(t)
+		require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = 'systemd'\n"), 0600))
+		out, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "diagnose", "--json")
+		require.NoError(t, err)
+		assertDiagnosticState(t, out, "stopped_local_profile")
+		require.Contains(t, out, "systemctl --user start kata-managed.socket kata-managed.service")
+		require.NotContains(t, out, "kata daemon recover")
+	})
+	for _, args := range [][]string{{"daemon", "diagnose"}, {"health"}} {
+		t.Run(strings.Join(args, "-"), func(t *testing.T) {
+			clitest.ResetFlags(t)
+			home := clitest.SetupKataEnv(t)
+			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("socket_activation = 'systemd'\n"), 0600))
+			out, stderr, err := clitest.ExecuteRootCapture(t, t.Context(), args...)
+			message := string(out) + string(stderr)
+			if err != nil {
+				message += err.Error()
+			}
+			require.Contains(t, message, "systemctl --user start kata-managed.socket kata-managed.service")
+			require.NotContains(t, message, "kata daemon start")
+		})
+	}
 }

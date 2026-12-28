@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"go.kenn.io/kit/textcut"
+
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/httpurl"
 	"go.kenn.io/kata/internal/issuesync"
@@ -338,7 +340,7 @@ func errorDetail(raw []byte, redact func(string) string) string {
 	}
 	detail = strings.Join(strings.Fields(redact(detail)), " ")
 	if len(detail) > maxErrorDetailBytes {
-		detail = detail[:maxErrorDetailBytes] + "…"
+		detail = textcut.PrefixBytes(detail, maxErrorDetailBytes) + "…"
 	}
 	return detail
 }
@@ -349,6 +351,9 @@ func (s *httpSession) read(ctx context.Context, r request) (http.Header, error) 
 	var slept time.Duration
 	for attempt := 1; ; attempt++ {
 		headers, err := s.do(ctx, r)
+		if err == nil {
+			issuesync.ReportActivity(ctx)
+		}
 		if err == nil || attempt >= maxReadAttempts || ctx.Err() != nil {
 			return headers, err
 		}

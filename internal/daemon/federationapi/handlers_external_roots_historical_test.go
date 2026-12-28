@@ -64,6 +64,18 @@ func newHistoricalBridgeFixture(t *testing.T) historicalBridgeFixture {
 	return historicalBridgeFixture{store: database.Db, target: target, issue: moved.Issue, path: path, client: client, service: service, registry: registry, server: server}
 }
 
+func (f historicalBridgeFixture) deniedTargetServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	server := testenv.NewServer(httpd.Config{DB: f.store, ExternalRootService: f.service, ExternalRootRegistry: f.registry, HostAccess: daemontest.CommentProjectHostAccess{DeniedProjectID: f.target.ID}})
+	t.Cleanup(func() { require.NoError(t, server.Close()) })
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "operator"})
+		server.Handler().ServeHTTP(w, r.WithContext(ctx))
+	}))
+	t.Cleanup(ts.Close)
+	return ts
+}
+
 func (f historicalBridgeFixture) bind(t *testing.T) db.ExternalRootBinding {
 	t.Helper()
 	now := time.Now().UTC().Truncate(time.Millisecond)
@@ -181,13 +193,7 @@ func TestExternalRootHistoricalRouteCurrentProjectAuthorization(t *testing.T) {
 			if action == "resolve-comment" {
 				f.pendingComment(t, binding)
 			}
-			server := testenv.NewServer(httpd.Config{DB: f.store, ExternalRootService: f.service, ExternalRootRegistry: f.registry, HostAccess: daemontest.CommentProjectHostAccess{DeniedProjectID: f.target.ID}})
-			t.Cleanup(func() { require.NoError(t, server.Close()) })
-			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				ctx := httpd.WithPrincipal(r.Context(), httpd.Principal{Kind: httpd.PrincipalHost, Subject: "host-user", Actor: "operator"})
-				server.Handler().ServeHTTP(w, r.WithContext(ctx))
-			}))
-			t.Cleanup(ts.Close)
+			ts := f.deniedTargetServer(t)
 			path := f.path
 			method := http.MethodPost
 			body := map[string]any{"actor": "operator"}

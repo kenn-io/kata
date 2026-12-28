@@ -1,12 +1,12 @@
 package fedcmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -17,22 +17,96 @@ import (
 
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/config"
+	connectorclient "go.kenn.io/kata/internal/connector"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/rootbridge"
+	"go.kenn.io/kata/pkg/connector"
 )
 
-// TestForgejoRPCProcess exercises the real Cobra entry point as a process client.
-func TestForgejoRPCProcess(_ *testing.T) {
-	if os.Getenv("FORGEJO_TEST_PROCESS") != "1" {
-		return
-	}
+// commandConnector calls "kata connector serve forgejo" in this process, with the
+// request on standard input and the response on standard output.
+type commandConnector struct {
+	t   *testing.T
+	cfg config.ConnectorConfig
+}
+
+func callConnector[R any](ctx context.Context, c commandConnector, method string, params any) (R, error) {
+	var result R
+	settings, err := json.Marshal(c.cfg.Settings)
+	require.NoError(c.t, err)
+	encoded, err := json.Marshal(params)
+	require.NoError(c.t, err)
+	request, err := json.Marshal(connector.Request{Protocol: connector.ProtocolVersion, ID: "1", Method: method, Instance: c.cfg.ID, Settings: settings, Params: encoded})
+	require.NoError(c.t, err)
+	clitest.ResetFlags(c.t)
 	cmd := clitest.NewRootCmd()
+	var stdout bytes.Buffer
+	cmd.SetIn(bytes.NewReader(request))
+	cmd.SetOut(&stdout)
 	cmd.SetArgs([]string{"connector", "serve", "forgejo"})
-	if err := cmd.Execute(); err != nil {
-		os.Exit(1)
+	if err := cmd.ExecuteContext(ctx); err != nil {
+		return result, err
 	}
-	os.Exit(0)
+	var response connector.Response
+	require.NoError(c.t, json.Unmarshal(stdout.Bytes(), &response), stdout.String())
+	if response.Error != nil {
+		return result, response.Error
+	}
+	return result, json.Unmarshal(response.Result, &result)
+}
+
+func (c commandConnector) Describe(ctx context.Context) (connector.Description, error) {
+	return callConnector[connector.Description](ctx, c, "describe", connector.DescribeParams{})
+}
+
+func (c commandConnector) ResolveRoot(ctx context.Context, p connector.ResolveRootParams) (connector.Root, error) {
+	return callConnector[connector.Root](ctx, c, "resolve_root", p)
+}
+
+func (c commandConnector) ReadRoot(ctx context.Context, p connector.ReadRootParams) (connector.Root, error) {
+	return callConnector[connector.Root](ctx, c, "read_root", p)
+}
+
+func (c commandConnector) ListComments(ctx context.Context, p connector.ListCommentsParams) (connector.ListCommentsResult, error) {
+	return callConnector[connector.ListCommentsResult](ctx, c, "list_comments", p)
+}
+
+func (c commandConnector) CompleteRoot(ctx context.Context, p connector.CompleteRootParams) (connector.Root, error) {
+	return callConnector[connector.Root](ctx, c, "complete_root", p)
+}
+
+func (c commandConnector) PublishComment(ctx context.Context, p connector.PublishCommentParams) (connector.Comment, error) {
+	return callConnector[connector.Comment](ctx, c, "publish_comment", p)
+}
+
+func (c commandConnector) ListFields(ctx context.Context) (connector.ListFieldsResult, error) {
+	return callConnector[connector.ListFieldsResult](ctx, c, "list_fields", connector.ListFieldsParams{})
+}
+
+func (c commandConnector) ReadFields(ctx context.Context, p connector.ReadFieldsParams) (connector.ReadFieldsResult, error) {
+	return callConnector[connector.ReadFieldsResult](ctx, c, "read_fields", p)
+}
+
+func (c commandConnector) WriteFields(ctx context.Context, p connector.WriteFieldsParams) (connector.WriteFieldsResult, error) {
+	return callConnector[connector.WriteFieldsResult](ctx, c, "write_fields", p)
+}
+
+// newForgejoRegistry returns a registry with one Forgejo connector for the server
+// at origin.
+func newForgejoRegistry(t *testing.T, origin string) *rootbridge.Registry {
+	t.Helper()
+	t.Setenv("KATA_HOME", t.TempDir())
+	t.Setenv("FORGEJO_TOKEN", "example-token")
+	command, err := filepath.Abs("kata")
+	require.NoError(t, err)
+	registry, err := rootbridge.NewRegistry(t.Context(),
+		[]config.ConnectorConfig{{ID: "forgejo-example", Command: command, Settings: map[string]any{"origin": origin}}},
+		func(cfg config.ConnectorConfig) connectorclient.Client { return commandConnector{t, cfg} })
+	require.NoError(t, err)
+	_, err = registry.Refresh(t.Context(), "forgejo-example")
+	require.NoError(t, err)
+	return registry
 }
 
 type forgejoBridgeProvider struct {
@@ -94,28 +168,16 @@ func (f *forgejoBridgeProvider) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func TestForgejoConnectorProcessBridgeLoop(t *testing.T) {
-	t.Run("quiet", func(t *testing.T) { testForgejoConnectorProcessBridgeLoop(t, false) })
-	t.Run("publishing", func(t *testing.T) { testForgejoConnectorProcessBridgeLoop(t, true) })
+func TestForgejoConnectorBridgeLoop(t *testing.T) {
+	t.Run("quiet", func(t *testing.T) { testForgejoConnectorBridgeLoop(t, false) })
+	t.Run("publishing", func(t *testing.T) { testForgejoConnectorBridgeLoop(t, true) })
 }
 
-func testForgejoConnectorProcessBridgeLoop(t *testing.T, publish bool) {
-	t.Setenv("KATA_HOME", t.TempDir())
-	t.Setenv("FORGEJO_TEST_PROCESS", "1")
-	t.Setenv("FORGEJO_PROCESS_VALUE", "example-token")
+func testForgejoConnectorBridgeLoop(t *testing.T, publish bool) {
 	f := &forgejoBridgeProvider{state: "open", title: "External title", body: "External body", comments: []map[string]any{}, stamp: time.Now().UTC().Add(-time.Hour)}
 	provider := httptest.NewServer(http.HandlerFunc(f.serve))
 	defer provider.Close()
-	executable, err := os.Executable()
-	require.NoError(t, err)
-	registry, err := rootbridge.NewRegistry(t.Context(), []config.ConnectorConfig{{
-		ID: "forgejo-example", Command: executable, Args: []string{"-test.run=^TestForgejoRPCProcess$"},
-		Env:      map[string]string{"FORGEJO_TEST_PROCESS": "FORGEJO_TEST_PROCESS", "FORGEJO_TOKEN": "FORGEJO_PROCESS_VALUE", "KATA_HOME": "KATA_HOME", "KATA_TEST_HOME": "KATA_HOME"},
-		Settings: map[string]any{"origin": provider.URL},
-	}}, nil)
-	require.NoError(t, err)
-	_, err = registry.Refresh(t.Context(), "forgejo-example")
-	require.NoError(t, err)
+	registry := newForgejoRegistry(t, provider.URL)
 	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "example.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() {
@@ -211,9 +273,9 @@ func testForgejoConnectorProcessBridgeLoop(t *testing.T, publish bool) {
 	result, err = reconciler.Run(t.Context(), binding.ID, rootbridge.RunOptions{Manual: true})
 	require.NoError(t, err)
 	assert.Equal(t, 1, result.ReopenRequests)
-	_, _, _, err = store.CloseIssue(t.Context(), child.ID, "done", "verifier", "Verified child completion", []db.Evidence{{Type: "test", Command: "go test ./cmd/kata -run TestForgejoConnectorProcessBridgeLoop"}})
+	_, _, _, err = store.CloseIssue(t.Context(), child.ID, "done", "verifier", "Verified child completion", []db.Evidence{{Type: "test", Command: "go test ./internal/cli/fedcmd -run TestForgejoConnectorBridgeLoop"}})
 	require.NoError(t, err)
-	_, _, _, err = store.CloseIssue(t.Context(), issue.ID, "done", "verifier", "Verified external root completion", []db.Evidence{{Type: "test", Command: "go test ./cmd/kata -run TestForgejoConnectorProcessBridgeLoop"}})
+	_, _, _, err = store.CloseIssue(t.Context(), issue.ID, "done", "verifier", "Verified external root completion", []db.Evidence{{Type: "test", Command: "go test ./internal/cli/fedcmd -run TestForgejoConnectorBridgeLoop"}})
 	require.NoError(t, err)
 	_, err = reconciler.Run(t.Context(), binding.ID, rootbridge.RunOptions{Manual: true})
 	require.NoError(t, err)
@@ -233,23 +295,11 @@ func testForgejoConnectorProcessBridgeLoop(t *testing.T, publish bool) {
 
 // A Forgejo server whose clock runs ahead of the daemon stamps updated_at
 // later than the daemon's own observation time.
-func TestForgejoConnectorProcessBridgeAcceptsProviderClockAhead(t *testing.T) {
-	t.Setenv("KATA_HOME", t.TempDir())
-	t.Setenv("FORGEJO_TEST_PROCESS", "1")
-	t.Setenv("FORGEJO_PROCESS_VALUE", "example-token")
+func TestForgejoConnectorBridgeAcceptsProviderClockAhead(t *testing.T) {
 	f := &forgejoBridgeProvider{state: "open", title: "External title", body: "External body", comments: []map[string]any{}, stamp: time.Now().UTC().Add(5 * time.Minute)}
 	provider := httptest.NewServer(http.HandlerFunc(f.serve))
 	defer provider.Close()
-	executable, err := os.Executable()
-	require.NoError(t, err)
-	registry, err := rootbridge.NewRegistry(t.Context(), []config.ConnectorConfig{{
-		ID: "forgejo-example", Command: executable, Args: []string{"-test.run=^TestForgejoRPCProcess$"},
-		Env:      map[string]string{"FORGEJO_TEST_PROCESS": "FORGEJO_TEST_PROCESS", "FORGEJO_TOKEN": "FORGEJO_PROCESS_VALUE", "KATA_HOME": "KATA_HOME", "KATA_TEST_HOME": "KATA_HOME"},
-		Settings: map[string]any{"origin": provider.URL},
-	}}, nil)
-	require.NoError(t, err)
-	_, err = registry.Refresh(t.Context(), "forgejo-example")
-	require.NoError(t, err)
+	registry := newForgejoRegistry(t, provider.URL)
 	store, err := sqlitestore.Open(t.Context(), filepath.Join(t.TempDir(), "example.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() {
@@ -268,7 +318,7 @@ func TestForgejoConnectorProcessBridgeAcceptsProviderClockAhead(t *testing.T) {
 	})
 	binding, _, err := service.Bind(t.Context(), rootbridge.BindParams{ProjectID: project.ID, IssueID: issue.ID, ConnectorInstance: "forgejo-example", Locator: "example-owner/example-repo#42", Actor: "operator"})
 	require.NoError(t, err)
-	_, _, _, err = store.CloseIssue(t.Context(), issue.ID, "done", "verifier", "Verified external root completion", []db.Evidence{{Type: "test", Command: "go test ./cmd/kata -run TestForgejoConnectorProcessBridgeAcceptsProviderClockAhead"}})
+	_, _, _, err = store.CloseIssue(t.Context(), issue.ID, "done", "verifier", "Verified external root completion", []db.Evidence{{Type: "test", Command: "go test ./internal/cli/fedcmd -run TestForgejoConnectorBridgeAcceptsProviderClockAhead"}})
 	require.NoError(t, err)
 	_, err = reconciler.Run(t.Context(), binding.ID, rootbridge.RunOptions{Manual: true})
 	require.NoError(t, err)

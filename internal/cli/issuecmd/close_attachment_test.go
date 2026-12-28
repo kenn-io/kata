@@ -56,6 +56,18 @@ func TestCloseDocbankLinksThenCitesEachFileOnce(t *testing.T) {
 	require.Equal(t, []api.Evidence{{Type: api.EvidenceTest, Command: "document check"}, cited}, sentClose(t, d).Evidence)
 }
 
+// The link happens before the close, so the notice must not call the file lost.
+func TestCloseDocbankOfAClosedIssueSaysTheFilesStayAttached(t *testing.T) {
+	d := newBoundFakeDaemon(t)
+	respondAttachmentLink(d)
+	d.Respond("POST "+closePath, fakeRepeatClosed(t))
+
+	_, stderr, err := d.Run(append(closeAttachmentArgs, "--docbank", "42")...)
+
+	require.NoError(t, err)
+	require.Contains(t, stderr, "were not saved. Files linked with --docbank stay attached. ")
+}
+
 func TestCloseResolvesAnAttachmentSuffix(t *testing.T) {
 	d := newBoundFakeDaemon(t)
 	descriptor, err := json.Marshal(map[string]any{metadata.AttachmentPrefix + fakeAttachmentID: fakeAttachment})

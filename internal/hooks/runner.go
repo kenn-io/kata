@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
-	"go.kenn.io/kata/internal/processtree"
 	"go.kenn.io/kit/consolewindow"
+	"go.kenn.io/kit/processtree"
 )
 
 // runRecord is the JSONL line shape for runs.jsonl. The dispatcher's

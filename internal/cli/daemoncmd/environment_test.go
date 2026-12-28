@@ -26,6 +26,7 @@ func init() {
 }
 
 func TestMain(m *testing.M) {
+	realdaemon.PlayProgram(realdaemon.Programs{"kata": kataProgram})
 	if os.Getenv("KATA_RESTART_FIXTURE") == "1" && len(os.Args) > 1 && os.Args[1] == "daemon" {
 		cli.Main(testCommands)
 		return

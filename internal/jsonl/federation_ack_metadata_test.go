@@ -33,6 +33,10 @@ func TestFederationAcknowledgmentMetadataProjectExport(t *testing.T) {
 		_, err = store.ExecContext(ctx, query, fence, "{}")
 		require.NoError(t, err)
 		keys = append(keys, fence)
+		recurrence := db.FederationRecurrenceMetadataPrefix + project.UID + "." + issue.UID
+		_, err = store.ExecContext(ctx, query, recurrence, "1")
+		require.NoError(t, err)
+		keys = append(keys, recurrence)
 	}
 	for _, cutover := range []bool{false, true} {
 		name := "storage"

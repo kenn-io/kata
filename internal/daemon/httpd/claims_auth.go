@@ -39,7 +39,7 @@ func ResolveClaimPrincipal(
 	operation HostFederationOperation,
 	allowEnrollment bool,
 ) (context.Context, ClaimPrincipal, error) {
-	ctx, principal, err := ResolveCapabilityPrincipal(ctx, cfg, projectID, authz, body, operation, allowEnrollment, "claim", true)
+	ctx, principal, err := ResolveCapabilityPrincipal(ctx, cfg, projectID, authz, body, operation, allowEnrollment, "claim", operation.ID != "claimNextReadyIssue")
 	if err != nil {
 		return ctx, principal, err
 	}

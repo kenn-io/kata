@@ -18,6 +18,7 @@
     Tooltip,
     TopBar,
     type TypeaheadOption,
+    foldText,
   } from '@kenn-io/kit-ui'
   import KanbanIcon from '@lucide/svelte/icons/square-kanban'
   import ListIcon from '@lucide/svelte/icons/list'
@@ -27,7 +28,8 @@
   import PlusIcon from '@lucide/svelte/icons/plus'
 
   import type { TokenOut, UIFoldersResponseBody, UIIssueReference } from '../lib/api/generated'
-  import { loadLoginID, loadSessionCredentials } from '../lib/auth/session'
+  import { applicationRoutePath } from '../lib/applicationBase'
+  import { loadLoginID } from '../lib/auth/session'
   import type { WebDaemonInfo } from '../lib/daemons/client'
   import {
     serializeRoute,
@@ -44,14 +46,19 @@
   } from '../lib/kata/authority'
   import { type BoardColumnID, type BoardMovePlan } from '../lib/kata/board'
   import { attentionViewer } from '../lib/kata/attention'
-  import { TaskDrafts } from '../lib/kata/taskDrafts'
+  import { TaskDrafts, type ChildParent } from '../lib/kata/taskDrafts'
   import { createKataLinkFilters, type KataLinkFilters } from '../lib/kata/linkFilters'
-  import { normalizeKataUISnapshot, withPendingSelection } from '../lib/kata/projection'
+  import {
+    normalizeKataUIList,
+    normalizeKataUISnapshot,
+    withPendingSelection,
+  } from '../lib/kata/projection'
   import { localDateString } from '../lib/kata/dates'
   import type {
     KataCreatedProject,
     KataCommentReplyIntent,
     KataTaskCloseRequest,
+    KataTaskCloseResult,
     KataTaskEditPatch,
     KataTaskSearchFilters,
     KataTaskDetail,
@@ -78,6 +85,7 @@
   import type { MutationContext, MutationResult } from '../lib/mutations/controller'
   import CredentialAudit from './CredentialAudit.svelte'
   import ProjectSyncStatus from './ProjectSyncStatus.svelte'
+  import IssueSyncStatus from './IssueSyncStatus.svelte'
   import { maxDoneLimit } from '../lib/kata/doneLimits'
   import IssueCollection from './IssueCollection.svelte'
   import IssueDetail from './IssueDetail.svelte'
@@ -96,7 +104,6 @@
   import SplitLayout from './SplitLayout.svelte'
 
   type AppRoute = Exclude<KataRoute, { kind: 'route-error' }>
-  type ChildParent = { projectID: number; projectUID: string; issueUID: string }
 
   interface Props {
     syncRefreshGeneration?: number
@@ -104,10 +111,14 @@
     requestedRoute?: AppRoute | undefined
     snapshot: UISnapshot
     selfActor?: string | undefined
+    partial?: boolean
     loading: boolean
     canMutate: boolean
     mutationPending: boolean
+    /** The list, and so the board's revisions, predates the last edit. */
+    listBehind?: boolean | undefined
     mutationMessage?: string | undefined
+    onDismissMutationMessage?: (() => void) | undefined
     draftResetGeneration: number
     draftFenceGeneration?: number | undefined
     ownerOptions: TypeaheadOption[]
@@ -162,7 +173,7 @@
       target?: string | { id: number; uid: string },
       forceNew?: boolean,
     ) => void | Promise<void>
-    searchReferences: (query: string) => Promise<UIIssueReference[]>
+    searchReferences: (query: string, projectUID?: string) => Promise<UIIssueReference[]>
     onMoveIssue: (toProjectUID: string) => boolean | Promise<boolean>
     onPatchMetadata: (uid: string, patch: Record<string, unknown>) => boolean | Promise<boolean>
     onUploadAttachment?: ((uid: string, file: File) => Promise<void>) | undefined
@@ -180,7 +191,9 @@
     onSetPriority: (uid: string, priority: number | null) => boolean | Promise<boolean>
     onAddLabel: (uid: string, label: string) => boolean | Promise<boolean>
     onRemoveLabel: (uid: string, label: string) => void | Promise<void>
-    onCloseIssue: (request: KataTaskCloseRequest) => boolean | Promise<boolean>
+    onCloseIssue: (
+      request: KataTaskCloseRequest,
+    ) => KataTaskCloseResult | Promise<KataTaskCloseResult>
     onReopenIssue: () => void | Promise<void>
     recurrenceRevision?: number
     onCreateRecurrence: (
@@ -196,6 +209,7 @@
     onMoveBoardIssue?:
       | ((issue: KataTaskSummary, plan: BoardMovePlan) => Promise<boolean>)
       | undefined
+    onMarkHandled?: Props['onMoveBoardIssue']
     /** Sends a `kata notify` request from a board card. */
     onAskBoardIssue?:
       | ((issue: KataTaskSummary, to: string, message: string) => Promise<boolean>)
@@ -222,10 +236,13 @@
     requestedRoute = undefined,
     snapshot,
     selfActor = undefined,
+    partial = false,
     loading,
     canMutate,
     mutationPending,
+    listBehind = false,
     mutationMessage = undefined,
+    onDismissMutationMessage = undefined,
     draftResetGeneration,
     draftFenceGeneration = 0,
     ownerOptions,
@@ -282,6 +299,7 @@
     onPatchRecurrence,
     onDeleteRecurrence,
     onMoveBoardIssue = async () => false,
+    onMarkHandled,
     onCompleteBoardIssue = async () => false,
     onAskBoardIssue = undefined,
     onShowMoreBoardDone = undefined,
@@ -289,7 +307,15 @@
     onCreateBoardIssue = undefined,
   }: Props = $props()
 
-  let acceptedProjection = $derived(normalizeKataUISnapshot(snapshot))
+  // A detail response keeps the same list arrays. Track them independently
+  // so changing selection doesn't normalize and sort every task again.
+  const catalog = $derived(snapshot.catalog)
+  const collection = $derived(snapshot.collection)
+  const collectionLinks = $derived(snapshot.collection_links)
+  const list = $derived(
+    normalizeKataUIList({ catalog, collection, collection_links: collectionLinks }),
+  )
+  let acceptedProjection = $derived(normalizeKataUISnapshot(snapshot, list.fetched_at, list))
   // A click on another task in the loaded list shows that task at once, from the
   // list's copy of it, while App loads the snapshot that carries its comments,
   // links, and history. Any other route change waits for its snapshot.
@@ -374,7 +400,8 @@
   const mediumScreen = new MediaQuery(MEDIA.medium)
   let linkFilters = $state(createKataLinkFilters('all'))
   let navigationGeneration = $state(0)
-  let viewer = $derived(attentionViewer(snapshot.capabilities.account))
+  const account = $derived(snapshot.capabilities.account)
+  let viewer = $derived(attentionViewer(account))
   let daemonRoute = $derived(route.view === 'settings')
   let settingsHost = $derived.by(() => {
     const remote = activeConnection && !activeConnection.local ? activeConnection.url : undefined
@@ -439,12 +466,18 @@
         (route.board ? 'all' : defaultKataTaskSearchFilters(viewName).status),
     ),
   )
+  const listStatus = $derived(searchFilters.status)
+  const listProject = $derived(route.projectUID)
   let currentView = $derived(
     projectKataWorkspaceView({
       view: viewName,
-      filters: searchFilters,
-      snapshot: projection,
-      issues: projection.issues,
+      filters: {
+        ...defaultKataTaskSearchFilters(viewName),
+        status: listStatus,
+        scope: listProject ? { kind: 'project', project_uid: listProject } : { kind: 'all' },
+      },
+      snapshot: list,
+      issues: list.issues,
       today,
       viewer,
     }),
@@ -480,12 +513,18 @@
       : undefined
   })
   let boardRoute = $derived(route.board === true && !daemonRoute)
+  const drawerOpen = $derived(boardRoute && !!route.issueUID)
   let boardIssues = $derived(
     selectedProject
       ? projection.issues.filter((issue) => issue.project_uid === selectedProject.uid)
       : projection.issues,
   )
   let projectView = $derived(Boolean(route.projectUID && !route.view))
+  let defaultProjectUID = $derived(
+    (projectView && !searchFilters.query.trim() ? selectedProject?.uid : undefined) ??
+      inboxProject?.uid ??
+      (projection.projects.length === 1 ? projection.projects[0]?.uid : undefined),
+  )
   let selectedCommentUID = $state<string | undefined>()
   let returnComment = $state<{ issueUID: string; commentUID: string } | undefined>()
   let selectedIssueUID = $derived(route.issueUID ?? null)
@@ -637,14 +676,14 @@
   // relationship filter, hides it, and so does a search its title does not
   // match.
   function filtersHideNewCard(filters: ShareableFilters, title: string): boolean {
-    const words = filters.text?.toLowerCase().split(/\s+/) ?? []
-    const lowerTitle = title.toLowerCase()
+    const words = filters.text?.split(/\s+/) ?? []
+    const foldedTitle = foldText(title)
     return (
       (filters.status.length > 0 && filters.status.every((status) => status === 'closed')) ||
       filters.owner.length > 0 ||
       filters.label.length > 0 ||
       filters.relationship.length > 0 ||
-      words.some((word) => !lowerTitle.includes(word))
+      words.some((word) => !foldedTitle.includes(foldText(word)))
     )
   }
 
@@ -826,21 +865,45 @@
     githubRepository = ''
     githubError = ''
   })
-  // Unsaved description and comment text outlives a task view and a reload; a
-  // new login never sees it. A renewal clears descriptions here, while comments
-  // stay and the composer blocks posting them until edited.
-  const taskDrafts = new TaskDrafts(() => [activeDaemonID ?? 'direct'], loadLoginID)
-  let lastTaskDraftFence: number | null = null
+  // Unsaved descriptions, comments, titles, completion notes, and new tasks
+  // outlive a task view, a reload, and a sign-in renewal; another account never
+  // sees them. Without a reported account, any sign-in with the shared token
+  // does, and otherwise only the same login. A remote daemon reports its
+  // configured token's account, so there both must match. After a renewal, the
+  // composer blocks posting a kept comment until it's edited.
+  const taskDrafts = new TaskDrafts(
+    // Installations mounted under other paths on this address share tab storage.
+    () => [applicationRoutePath(), activeDaemonID ?? 'direct'],
+    () => {
+      const account = snapshot.capabilities.account
+      return daemons.find((daemon) => daemon.id === activeDaemonID)?.local === false
+        ? JSON.stringify([account, loadLoginID()])
+        : // Account names are never blank, so ' ' can stand for the shared token.
+          account || (snapshot.capabilities.auth_kind === 'static_token' ? ' ' : loadLoginID())
+    },
+  )
+  // New task stays open with its text through a restart or sign-in renewal.
+  const keptTask = untrack(() => taskDrafts.form('task'))
+  let captureDraft = $state(keptTask?.text ?? '')
+  let captureProjectUID = $state(keptTask?.projectUID)
+  if (keptTask) captureOpen = true
+  // A kept draft keeps its parent task, or none, whatever credential it returns to.
+  let captureParent = $state(keptTask?.parent)
+  let unsentTask = $derived(
+    captureOpen && captureDraft
+      ? {
+          text: captureDraft,
+          projectUID: captureProjectUID ?? defaultProjectUID,
+          parent: captureParent,
+        }
+      : undefined,
+  )
   $effect(() => {
-    const generation = draftFenceGeneration
-    if (lastTaskDraftFence !== null && generation !== lastTaskDraftFence) taskDrafts.bodies.clear()
-    lastTaskDraftFence = generation
+    const task = unsentTask
+    untrack(() => taskDrafts.keepForm('task', '', task))
   })
+
   let firstDraft = $state('')
-  let firstDraftKey: string | undefined
-  function firstTaskDraftKey(): string {
-    return `kata.web.first-task.${JSON.stringify([loadSessionCredentials()?.session ?? '', activeDaemonID ?? 'direct'])}`
-  }
   let workspaceEmpty = $derived(
     snapshot.catalog.every(({ stats }) => (stats?.Open ?? 0) + (stats?.Closed ?? 0) === 0),
   )
@@ -860,26 +923,14 @@
       !scopedAuthority &&
       (((!loading || canMutate) && emptyInbox) || firstDraft.trim() !== ''),
   )
-  let lastFirstDraftFence: number | undefined
+  // Kept like the New task dialog's text, for each server.
   $effect(() => {
-    const generation = draftFenceGeneration
-    const key = firstTaskDraftKey()
-    if (lastFirstDraftFence !== undefined && generation !== lastFirstDraftFence) {
-      if (firstDraftKey) sessionStorage.removeItem(firstDraftKey)
-      firstDraft = ''
-    } else if (firstDraftKey !== key) {
-      firstDraft = sessionStorage.getItem(key) ?? ''
-    }
-    firstDraftKey = key
-    lastFirstDraftFence = generation
+    void activeDaemonID
+    firstDraft = untrack(() => taskDrafts.form('task', 'first'))?.text ?? ''
   })
   $effect(() => {
     const draft = firstDraft
-    const key = untrack(() => firstDraftKey && firstTaskDraftKey())
-    if (!key) return
-    firstDraftKey = key
-    if (draft) sessionStorage.setItem(key, draft)
-    else sessionStorage.removeItem(key)
+    untrack(() => taskDrafts.keepForm('task', 'first', draft ? { text: draft } : undefined))
   })
 
   async function importGitHub(): Promise<void> {
@@ -901,16 +952,15 @@
   ): Promise<void> {
     const created = inboxProject ? undefined : (await onCreateProject('Inbox', true)).project
     await onCreateIssue(title, undefined, created, forceNew)
+    // This shell may be gone by now; an added task must not return as unsent.
+    taskDrafts.saved('task', 'first', title)
   }
 
   async function beginNewTask(): Promise<void> {
     if (newTaskBlockedReason) return
     closeNavigation()
-    if (scopedAuthority) {
-      captureOpen = true
-      return
-    }
-    if (projection.projects.length === 0) {
+    captureParent = scopedAuthority ? childParent : undefined
+    if (!scopedAuthority && projection.projects.length === 0) {
       // A task needs no project: the Inbox's first-task field saves it there.
       openView('inbox')
       await tick()
@@ -943,14 +993,15 @@
     openProject(projectUID)
   }
 
-  function submitCapture(
+  async function submitCapture(
     title: string,
     projectUID?: string,
     forceNew?: boolean,
-  ): void | Promise<void> {
-    return scopedAuthority && childParent
-      ? onCreateIssue(title, childParent, undefined, forceNew)
-      : onCreateIssue(title, undefined, projectUID, forceNew)
+  ): Promise<void> {
+    await (captureParent
+      ? onCreateIssue(title, captureParent, undefined, forceNew)
+      : onCreateIssue(title, undefined, projectUID, forceNew))
+    taskDrafts.saved('task', '', title)
   }
 
   function viewNameForRoute(current: AppRoute): KataTaskViewName {
@@ -1248,6 +1299,7 @@
 
 {#snippet navigationSidebar(collapsible: boolean)}
   <Sidebar
+    {partial}
     {areas}
     currentView={{
       name: currentView.view,
@@ -1300,6 +1352,17 @@
   </Sidebar>
 {/snippet}
 
+{#snippet mutationNotice(message: string)}
+  <Notice
+    class="mutation-message"
+    variant="inline"
+    tone="error"
+    {message}
+    actionLabel="Dismiss"
+    onaction={() => onDismissMutationMessage?.()}
+  />
+{/snippet}
+
 <section class="kata-feature" aria-label="Kata workspace">
   {#if newTaskBlockedReason}
     <span id={newTaskReasonID} class="kit-sr-only">{newTaskBlockedReason}</span>
@@ -1350,6 +1413,10 @@
       {/snippet}
     </TopBar>
   </div>
+  <!-- In the page flow, so the message never covers a control. -->
+  {#if mutationMessage && !captureOpen && !drawerOpen && (settingsSection !== 'access' || !daemonRoute || !onAccessMutation)}
+    {@render mutationNotice(mutationMessage)}
+  {/if}
   <div class="kata-layout" aria-busy={loading}>
     <div class="desktop-navigation" bind:this={navigationElement}>
       <!-- Hidden rather than unmounted, so collapsing keeps the sidebar's own state. -->
@@ -1382,9 +1449,6 @@
       {/if}
     </div>
     <div class="kata-main">
-      {#if mutationMessage && !captureOpen && (settingsSection !== 'access' || !daemonRoute || !accessAdministrationAvailable || !onAccessMutation)}
-        <p class="mutation-message" role="alert">{mutationMessage}</p>
-      {/if}
       {#snippet daemonSettings(part: 'general' | 'backups')}
         {#if daemonSettingsAvailable}
           {#key `${activeDaemonID ?? 'direct'}:${draftFenceGeneration}`}
@@ -1432,7 +1496,7 @@
           {/snippet}
           {#snippet accessNotice()}
             {#if mutationMessage && !captureOpen && onAccessMutation}
-              <Notice variant="inline" live tone="error" message={mutationMessage} />
+              {@render mutationNotice(mutationMessage)}
             {/if}
           {/snippet}
           {#snippet credentials()}
@@ -1500,7 +1564,7 @@
   {/if}
 </section>
 
-{#if boardRoute && route.issueUID}
+{#if drawerOpen}
   <DetailDrawer
     title={projection.selected_detail?.issue.title ?? 'Issue'}
     ariaLabel="Issue detail"
@@ -1508,6 +1572,9 @@
     onclose={closeIssueDrawer}
   >
     <div class="drawer-detail">
+      {#if mutationMessage && !captureOpen}
+        {@render mutationNotice(mutationMessage)}
+      {/if}
       {@render detailPane()}
     </div>
   </DetailDrawer>
@@ -1538,6 +1605,11 @@
       <ProjectSyncStatus
         projectID={selectedProject.id}
         projectUID={selectedProject.uid}
+        refreshGeneration={syncRefreshGeneration}
+      />
+      <IssueSyncStatus
+        projectID={selectedProject.id}
+        projectName={selectedProject.name}
         refreshGeneration={syncRefreshGeneration}
       />
     {/key}
@@ -1620,6 +1692,8 @@
         </div>
       {/if}
       <IssueCollection
+        {partial}
+        openProjects={projection.projects.filter((project) => project.open_count > 0).length}
         lead={firstRun ? firstTask : undefined}
         {viewer}
         toolbar={filtersToolbar}
@@ -1630,7 +1704,7 @@
         resultsKey={JSON.stringify([route.projectUID ?? null, route.filters])}
         {navigationGeneration}
         currentView={collectionView}
-        issueCatalog={projection.issues}
+        issueCatalog={list.issues}
         scopeLabel={scopeLabel()}
         scopedProjectName={selectedProject?.name ?? null}
         {projectView}
@@ -1639,8 +1713,8 @@
         onSplitDirectionChange={setSplitDirection}
         {selectedIssueUID}
         {loading}
-        statusFilter={searchFilters.status}
-        readyIssueUIDs={projection.member_issue_uid_set}
+        statusFilter={listStatus}
+        readyIssueUIDs={list.member_issue_uid_set}
         onSelect={(issue: KataTaskSummary) => selectIssue(issue.uid)}
         onStatusAction={canMutate && !mutationPending
           ? (issue: KataTaskSummary) => {
@@ -1704,6 +1778,9 @@
     <!-- The same header as the list, so switching layouts keeps every control in place. -->
     <div class="board-header">
       <PageHeader level={2} title={scopeLabel()}>
+        {#snippet trailing()}
+          {@render projectSync()}
+        {/snippet}
         {#snippet actions()}
           {@render layoutControl()}
           <DisplayMenu>
@@ -1755,12 +1832,14 @@
         onOpenMatch={selectIssue}
         onMoveIssue={onMoveBoardIssue}
         onCompleteIssue={onCompleteBoardIssue}
+        drafts={taskDrafts}
+        {searchReferences}
         onAskIssue={onAskBoardIssue}
         {viewer}
         doneTotal={snapshot.closed_total}
         onShowMoreDone={onShowMoreBoardDone}
         onOpenLogbook={() => openView('logbook')}
-        busy={mutationPending}
+        busy={mutationPending || listBehind}
         {draftFenceGeneration}
         compact={preferences.boardCompact}
         highlightRemoteChanges={preferences.boardHighlightRemote}
@@ -1812,7 +1891,7 @@
         {selfActor}
         attentionViewer={viewer}
         events={[...projection.selected_history]}
-        issueCatalog={projection.issues}
+        issueCatalog={list.issues}
         {searchReferences}
         {linkFilters}
         onLinkFiltersChange={(next: KataLinkFilters) => {
@@ -1842,7 +1921,7 @@
         {onPatchMetadata}
         {onAddComment}
         mutationError={captureOpen ? undefined : mutationMessage}
-        onMarkHandled={canMutate ? onMoveBoardIssue : undefined}
+        onMarkHandled={canMutate ? onMarkHandled : undefined}
         {selectedCommentUID}
         {returnComment}
         {onEditIssue}
@@ -1874,14 +1953,14 @@
 
 <QuickCapture
   open={captureOpen}
+  bind:draft={captureDraft}
+  bind:projectUID={captureProjectUID}
   disabled={newTaskBlockedReason !== undefined}
   {draftFenceGeneration}
-  projects={projectWideMutationAllowed
+  projects={projectWideMutationAllowed && !captureParent
     ? projection.projects.map((project) => ({ uid: project.uid, name: project.name }))
     : undefined}
-  defaultProjectUID={(projectView && !searchFilters.query.trim()
-    ? selectedProject?.uid
-    : undefined) ?? inboxProject?.uid}
+  {defaultProjectUID}
   onClose={() => {
     captureOpen = false
   }}
@@ -2144,6 +2223,11 @@
     cursor: not-allowed;
   }
 
+  :is(.kata-feature, .drawer-detail) :global(.mutation-message .kit-notice__message) {
+    max-height: 30dvh;
+    overflow-y: auto;
+  }
+
   .kata-layout {
     min-height: 0;
     flex: 1;
@@ -2269,7 +2353,12 @@
 
   .drawer-detail {
     display: flex;
+    flex-direction: column;
     min-height: 100%;
+  }
+
+  .drawer-detail > .detail-column {
+    flex: 1;
   }
 
   .detail-unavailable {
@@ -2277,21 +2366,6 @@
     padding: var(--space-6);
     color: var(--text-muted);
     text-align: center;
-  }
-
-  .mutation-message {
-    position: absolute;
-    z-index: 10;
-    top: var(--space-3);
-    right: var(--space-3);
-    max-width: min(420px, calc(100% - 24px));
-    margin: 0;
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-sm);
-    background: var(--bg-surface);
-    color: var(--text-primary);
-    padding: var(--space-3) var(--space-4);
-    font-size: var(--font-size-sm);
   }
 
   @media (max-width: 760px) {

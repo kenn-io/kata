@@ -13,6 +13,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/federationcoord"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 	"go.kenn.io/kata/internal/httpurl"
@@ -1244,19 +1245,30 @@ func preflightFederationAdoption(ctx context.Context, store db.Storage, credenti
 		if err != nil {
 			return "", nil, err
 		}
-		baseline, err = db.PrepareCronAdoption(ctx, tx, project, p.HubProjectUID, p.AttachEmpty)
+		baseline, err = crondb.PrepareCronAdoption(ctx, tx, project, p.HubProjectUID, p.AttachEmpty)
 		if err != nil {
 			return "", nil, db.FinishTransactionRollback(ctx, err, tx.Rollback())
+		}
+		required, err = db.AdoptionCloseFeatures(ctx, tx, project.ID)
+		if err != nil {
+			return "", nil, db.FinishTransactionRollback(ctx, err, tx.Rollback())
+		}
+		hasMappings, err := db.HasAdoptionMappings(ctx, tx, project.ID)
+		if err != nil {
+			return "", nil, db.FinishTransactionRollback(ctx, err, tx.Rollback())
+		}
+		if hasMappings {
+			required += "," + db.AdoptionMappingsFeature
 		}
 		if err = tx.Commit(); err != nil {
 			return "", nil, err
 		}
-		if db.RequireAdoptionEventFeatures("", baseline) == nil {
+		if required == "" && db.RequireAdoptionEventFeatures("", baseline) == nil {
 			return "", nil, nil
 		}
 		if p.Relay != nil {
 			return "", nil, NewFederationReplicaError(ErrFederationReplicaBindingConflict,
-				"adoption baseline contains session evidence or argv workflows and cannot be adopted through a relay",
+				"adoption baseline contains sync mappings, session evidence, or argv workflows and cannot be adopted through a relay",
 				"adopt the project through a compatible direct hub")
 		}
 	}

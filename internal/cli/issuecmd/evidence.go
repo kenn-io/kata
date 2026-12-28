@@ -54,7 +54,13 @@ func NewEvidenceCmd() *cobra.Command {
 			if err := cli.ExternalCLIResponseError(response.StatusCode, response.Body, callErr); err != nil {
 				return err
 			}
-			if cli.CurrentOutputMode() != cli.OutputHuman {
+			mode := cli.CurrentOutputMode()
+			if mode == cli.OutputAgent {
+				if err := cli.WriteAgentOKLine(cmd.OutOrStdout(), "evidence"); err != nil {
+					return err
+				}
+			}
+			if mode != cli.OutputHuman {
 				return cli.EmitJSON(cmd.OutOrStdout(), jsontext.Value(response.Body))
 			}
 			r := response.JSON200
@@ -62,7 +68,7 @@ func NewEvidenceCmd() *cobra.Command {
 				return fmt.Errorf("file evidence response missing")
 			}
 			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s:%s (event %s, file %d)\n",
-				textsafe.Line(r.Status), textsafe.Line(r.Reference.Source), textsafe.Line(r.Reference.Path), r.EventUID, r.Index); err != nil {
+				textsafe.Line(r.Status), textsafe.Line(r.Reference.Source), textsafe.Line(r.Reference.Path), textsafe.Line(r.EventUID), r.Index); err != nil {
 				return err
 			}
 			if r.Reference.Origin != nil {
@@ -71,7 +77,7 @@ func NewEvidenceCmd() *cobra.Command {
 				}
 			}
 			if r.Reference.Sha256 != nil {
-				if _, err := fmt.Fprintln(cmd.OutOrStdout(), "SHA256:", *r.Reference.Sha256); err != nil {
+				if _, err := fmt.Fprintln(cmd.OutOrStdout(), "SHA256:", textsafe.Line(*r.Reference.Sha256)); err != nil {
 					return err
 				}
 			}

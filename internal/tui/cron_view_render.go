@@ -15,6 +15,8 @@ import (
 	"github.com/mattn/go-runewidth"
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/cron"
+	"go.kenn.io/kata/internal/tui/schedtext"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kata/pkg/client/generated"
 	"go.kenn.io/kit/tui/helplayout"
 	"go.kenn.io/kit/tui/termtext"
@@ -45,63 +47,6 @@ func cronTabs(tab int) string {
 	names[tab] = tabActive.Render("[" + names[tab] + "]")
 	return strings.Join(names, " ")
 }
-func cronSchedule(t generated.TriggerResponse) string {
-	return formatCronSchedule(t, false)
-}
-
-func formatCronSchedule(t generated.TriggerResponse, includeRaw bool) string {
-	value := t.Kind
-	switch t.Kind {
-	case "cron":
-		value = deref(t.Cron)
-		if label, ok := cronScheduleLabel(value); ok {
-			if includeRaw {
-				value = label + " · " + value
-			} else {
-				value = label
-			}
-		}
-	case "interval":
-		value = "every " + (time.Duration(deref(t.IntervalSeconds)) * time.Second).String()
-	case "once":
-		value = "once " + deref(t.At)
-		if at, err := time.Parse(time.RFC3339Nano, deref(t.At)); err == nil {
-			zone := time.UTC
-			if deref(t.Timezone) != "" {
-				if loc, err := time.LoadLocation(deref(t.Timezone)); err == nil {
-					zone = loc
-				}
-			}
-			value = "once " + at.In(zone).Format("2006-01-02 15:04")
-		}
-	case "issue-deadline":
-		if lead := deref(t.LeadSeconds); lead > 0 {
-			value += ", " + cronLead(lead) + " before"
-		}
-	}
-	if zone := deref(t.Timezone); zone != "" && zone != "UTC" {
-		value += " (" + zone + ")"
-	}
-	return value
-}
-
-func cronLead(seconds int64) string {
-	for _, unit := range []struct {
-		seconds int64
-		name    string
-	}{{86400, "day"}, {3600, "hour"}, {60, "minute"}, {1, "second"}} {
-		if seconds%unit.seconds == 0 {
-			count := seconds / unit.seconds
-			name := unit.name
-			if count != 1 {
-				name += "s"
-			}
-			return fmt.Sprintf("%d %s", count, name)
-		}
-	}
-	return ""
-}
-
 func cronAction(p cronData, j generated.CronJob) string {
 	if j.Definition.Action.Kind == "notify" {
 		return "notify"
@@ -326,7 +271,7 @@ func cronScreen(m Model) (string, string, []cronLine) {
 					continue
 				}
 				r, _ := cronJobResponsibility(j)
-				cells := []string{j.Name, cronJobState(j), cronSchedule(j.Definition.Trigger), cronAction(*p, j), last, authorname.Display(j.Author)}
+				cells := []string{j.Name, cronJobState(j), schedtext.Cron(j.Definition.Trigger), cronAction(*p, j), last, authorname.Display(j.Author)}
 				add(j.UID, cells, cronPreferenceSearch(r))
 			}
 		case cronRuns:
@@ -434,7 +379,7 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 			r, ok := cronJobResponsibility(*j)
 			cronResponsibilityFields(&d, j.Author, j.Definition.Version, r, ok)
 			d.field("State", cronJobState(*j))
-			d.field("Schedule", cronScheduleDetail(j.Definition.Trigger))
+			d.field("Schedule", schedtext.CronDetail(j.Definition.Trigger))
 			if label, times := cronNextRuns(p, *j, renderNow()); len(times) > 0 && j.DeletedAt == nil {
 				d.fields(label, times)
 			}
@@ -731,7 +676,7 @@ func cronKeyRows(m Model) []helplayout.HelpItem {
 			rows = slices.Insert(rows, at, helplayout.HelpItem{Key: "n/e", Description: "new/edit"})
 			at++
 		}
-		if jobScope && m.cron.data != nil && slices.Contains(m.cron.data.project.controls, "job_pause") && (m.cron.help && canWrite || m.cronEnabledAvailable()) {
+		if jobScope && m.cron.data != nil && slices.Contains(m.cron.data.project.Controls, "job_pause") && (m.cron.help && canWrite || m.cronEnabledAvailable()) {
 			rows = slices.Insert(rows, at, helplayout.HelpItem{Key: "p", Description: "pause/resume"})
 			at++
 		}
@@ -750,10 +695,10 @@ func cronKeyRows(m Model) []helplayout.HelpItem {
 		rows = slices.Insert(rows, 3, helplayout.HelpItem{Key: "s", Description: "status"})
 	}
 	if m.cron.data != nil {
-		if jobScope && slices.Contains(m.cron.data.project.controls, "run_request") && (m.cron.help && canWrite || m.cronRunRequestAvailable()) {
+		if jobScope && slices.Contains(m.cron.data.project.Controls, "run_request") && (m.cron.help && canWrite || m.cronRunRequestAvailable()) {
 			rows = append(rows, helplayout.HelpItem{Key: "R", Description: "request run"})
 		}
-		if canWrite && slices.Contains(m.cron.data.project.controls, "cancel_request") && (m.cron.help || m.cron.tab == cronRuns || len(m.cron.stack) > 0 && m.cron.stack[len(m.cron.stack)-1].ref.kind == cronRuns) {
+		if canWrite && slices.Contains(m.cron.data.project.Controls, "cancel_request") && (m.cron.help || m.cron.tab == cronRuns || len(m.cron.stack) > 0 && m.cron.stack[len(m.cron.stack)-1].ref.kind == cronRuns) {
 			rows = append(rows, helplayout.HelpItem{Key: "X", Description: "request cancel"})
 		}
 	}
@@ -924,10 +869,10 @@ func cronHelp(m Model) string {
 }
 
 func cronProjectBanner(m Model) string {
-	if m.cron.data == nil || m.cron.data.project.pause == nil {
+	if m.cron.data == nil || m.cron.data.project.Pause == nil {
 		return ""
 	}
-	pause := m.cron.data.project.pause
+	pause := m.cron.data.project.Pause
 	text := "Project cron paused"
 	if pause.Invalid {
 		text += " · invalid policy; use kata cron resume to clear"
@@ -961,7 +906,7 @@ func observedRuntimeCount(runtimes []generated.Runtime, job generated.CronJob) i
 }
 
 func isHTTPNotFound(err error) bool {
-	apiErr, ok := errors.AsType[*APIError](err)
+	apiErr, ok := errors.AsType[*tuiclient.APIError](err)
 	return ok && apiErr.Status == http.StatusNotFound
 }
 

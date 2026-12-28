@@ -86,6 +86,17 @@ func (h auditHistory) closes(request api.AuditClosesRequest) []string {
 	return messages
 }
 
+func TestDoAuditCloses_RejectsUnknownReason(t *testing.T) {
+	h := newAuditHistory(t)
+	for _, reason := range []string{"wont-fix", "Done"} {
+		_, err := doAuditCloses(t.Context(), httpd.Config{DB: h.store}, &api.AuditClosesRequest{ProjectID: h.alpha.ID, Reason: reason})
+		var apiErr *api.APIError
+		require.ErrorAs(t, err, &apiErr)
+		assert.Equal(t, http.StatusBadRequest, apiErr.Status)
+		assert.Contains(t, apiErr.Message, "reason")
+	}
+}
+
 func TestDoAuditCloses_FiltersByReasonActorAndEvidence(t *testing.T) {
 	h := newAuditHistory(t)
 	h.close(h.issue(h.alpha, "a"), "agent-a", "done", "with evidence", db.Evidence{Type: "commit", SHA: "abc1234"})
@@ -312,4 +323,19 @@ func closeByAnotherActorAfterThrottle(h auditHistory, issue db.Issue) {
 	h.close(issue, "agent-b", "done", "other actor")
 	h.reopen(issue)
 	h.close(issue, "agent-a", "done", "second cycle")
+}
+
+func TestAuditAdoptedClose(t *testing.T) {
+	h := newAuditHistory(t)
+	issue := h.issue(h.alpha, "retry")
+	h.throttle(issue, "alice")
+	h.close(issue, "alice", "done", "retry")
+	before := h.audit(api.AuditClosesRequest{})
+	require.Len(t, before, 1)
+	require.Contains(t, before[0].Flags, "throttled")
+	_, err := h.store.AdoptProjectIntoFederation(t.Context(), db.AdoptProjectIntoFederationParams{ProjectID: h.alpha.ID, HubURL: "https://hub.example", HubProjectID: 42, HubProjectUID: "01HZZZZZZZZZZZZZZZZZZZZZ01", HubEventFeatures: db.SupportedEventFeatures, Actor: "operator"})
+	require.NoError(t, err)
+	after := h.audit(api.AuditClosesRequest{})
+	require.Len(t, after, 1)
+	assert.Contains(t, after[0].Flags, "throttled")
 }

@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
@@ -54,6 +56,7 @@ import (
 	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/telemetry"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 	"go.kenn.io/kata/internal/vector"
 	"go.kenn.io/kata/internal/version"
 )
@@ -831,7 +834,7 @@ func TestDaemonServesHealthFromPostgres(t *testing.T) {
 	t.Setenv("PORT", "")
 	t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	t.Setenv("KATA_DSN", dsn)
 
@@ -1116,6 +1119,99 @@ func readRuntimeRecordFromStartedDaemon(t *testing.T, listen string) (*daemonrun
 	var got daemonRuntimeRecordJSON
 	require.NoError(t, json.Unmarshal(body, &got))
 	return ns, got
+}
+
+// Apps built before links were followed look for the daemon under the hash of
+// the database path as typed.
+func TestDaemonStart_LinkedHomePublishesRecordUnderTypedPathHash(t *testing.T) {
+	clitest.ResetFlags(t)
+	clitest.SetupKataEnv(t)
+	t.Setenv("PORT", "")
+	t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
+	home := filepath.Join(t.TempDir(), "kata")
+	if err := os.Symlink(t.TempDir(), home); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	t.Setenv("KATA_HOME", home)
+	t.Setenv("KATA_DB", "")
+	sum := sha256.Sum256([]byte(filepath.Join(home, "kata.db")))
+	typedDir := filepath.Join(home, "runtime", hex.EncodeToString(sum[:])[:12])
+	namespace, err := daemonruntime.NewNamespace()
+	require.NoError(t, err)
+	require.NotEqual(t, typedDir, namespace.DataDir)
+	mainStore := kitdaemon.RuntimeStore{Dir: namespace.DataDir}
+	mainPath, err := mainStore.Path(os.Getpid())
+	require.NoError(t, err)
+	typedPath, err := (kitdaemon.RuntimeStore{Dir: typedDir}).Path(os.Getpid())
+	require.NoError(t, err)
+
+	t.Run("running", func(t *testing.T) {
+		startTestDaemonWithListen(t, "127.0.0.1:0")
+		require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: the daemon signals readiness through the runtime record
+			_, err := os.Stat(mainPath)
+			return err == nil
+		}, 3*time.Second, 10*time.Millisecond)
+
+		typed, err := (kitdaemon.RuntimeStore{Dir: typedDir}).List()
+		require.NoError(t, err)
+		require.Len(t, typed, 1)
+		main, err := mainStore.List()
+		require.NoError(t, err)
+		require.Len(t, main, 1)
+		assert.Equal(t, os.Getpid(), typed[0].PID)
+		assert.Equal(t, main[0].Address, typed[0].Address)
+		assert.NotEmpty(t, main[0].Metadata["web_origin"])
+		assert.NotContains(t, typed[0].Metadata, "web_origin")
+		assert.Equal(t, "1", typed[0].Metadata[daemonruntime.RuntimeTypedPathKey])
+		assert.NotContains(t, main[0].Metadata, daemonruntime.RuntimeTypedPathKey)
+	})
+
+	assert.NoFileExists(t, mainPath)
+	assert.NoFileExists(t, typedPath)
+}
+
+// A marked copy under this database's folder was written by a daemon of another
+// database, one a link used to lead to.
+func TestDaemonControlsIgnoreTypedPathCopyOfAnotherDatabase(t *testing.T) {
+	clitest.ResetFlags(t)
+	home := clitest.SetupKataEnv(t)
+	t.Setenv("PORT", "")
+	child := startSleepProcess(t)
+	writeRuntimePID(t, home, child.Process.Pid)
+	namespace, err := daemonruntime.NewNamespace()
+	require.NoError(t, err)
+	store := kitdaemon.RuntimeStore{Dir: namespace.DataDir}
+	records, err := store.List()
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+	records[0].Metadata = map[string]string{daemonruntime.RuntimeTypedPathKey: "1"}
+	_, err = store.Write(records[0])
+	require.NoError(t, err)
+	originalLaunch := launchDetachedDaemon
+	t.Cleanup(func() { launchDetachedDaemon = originalLaunch })
+	launchDetachedDaemon = func(context.Context, string, string, bool, bool, bool) (daemonStartOutput, error) {
+		return daemonStartOutput{Action: "started"}, nil
+	}
+
+	out, err := defaultStartDetachedDaemon(t.Context(), "", false, false, false)
+	require.NoError(t, err)
+	assert.Equal(t, "started", out.Action)
+	stopped := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "--agent", "daemon", "stop")
+	assert.Equal(t, "OK daemon action=stop stopped=0\n", string(stopped))
+	assert.True(t, kitdaemon.ProcessAlive(child.Process.Pid))
+
+	done := startTestDaemonWithListen(t, "127.0.0.1:0")
+	mainPath, err := store.Path(os.Getpid())
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { //nolint:kennlint // sleeptest: the daemon signals readiness through the runtime record
+		select {
+		case err := <-done:
+			require.NoError(t, err, "foreground start")
+		default:
+		}
+		_, err := os.Stat(mainPath)
+		return err == nil
+	}, 3*time.Second, 10*time.Millisecond)
 }
 
 func TestDaemonStart_RejectsAgentOutputBeforeStartup(t *testing.T) {
@@ -3597,9 +3693,14 @@ func TestDaemonWithoutConnectorsStartsExternalRootRunnerForDurableBindings(t *te
 	require.NoError(t, err)
 	require.NoError(t, seed.Close())
 
+	inspect := realdaemon.OpenKataTestDB(t, dbPath)
+	t.Cleanup(func() { require.NoError(t, inspect.Close()) })
+
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- runDaemonWithListen(ctx, "127.0.0.1:0", false, false) }()
+	// Cleanups run in reverse order: join the daemon before closing the
+	// inspection store so their truncating WAL checkpoints cannot race.
 	t.Cleanup(func() {
 		cancel()
 		select {
@@ -3621,8 +3722,6 @@ func TestDaemonWithoutConnectorsStartsExternalRootRunnerForDurableBindings(t *te
 		return statErr == nil
 	}, 3*time.Second, 10*time.Millisecond)
 
-	inspect := realdaemon.OpenKataTestDB(t, dbPath)
-	t.Cleanup(func() { require.NoError(t, inspect.Close()) })
 	require.Eventually(t, func() bool {
 		stored, readErr := inspect.ExternalRootBindingByID(t.Context(), binding.ID)
 		return readErr == nil && stored.Active && !stored.Enabled &&
@@ -4574,4 +4673,59 @@ func TestSetupHooksDropsConfiguredSession(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(home, "session"))
 	require.NoError(t, err)
 	require.Empty(t, string(data))
+}
+
+func TestDaemonRestart_SelectedProfileHome(t *testing.T) {
+	for _, scenario := range []string{"same home", "different home", "systemd", "missing home"} {
+		t.Run(scenario, func(t *testing.T) {
+			orig := startDetachedDaemon
+			t.Cleanup(func() { startDetachedDaemon = orig })
+			called := false
+			startDetachedDaemon = func(context.Context, string, bool, bool, bool) (daemonStartOutput, error) {
+				called = true
+				return daemonStartOutput{}, nil
+			}
+
+			var profile string
+			switch scenario {
+			case "systemd":
+				profile, _ = olderProfile(t)
+				require.NoError(t, os.WriteFile(filepath.Join(profile, "config.toml"), []byte("socket_activation = 'systemd'\n"), 0600))
+			case "missing home":
+				profile, _, _, _ = realdaemon.StoppedProfileCLI(t)
+				require.NoError(t, os.RemoveAll(profile))
+			default:
+				clitest.ResetFlags(t)
+				home := clitest.SetupKataEnv(t)
+				t.Chdir(t.TempDir())
+				profile = home
+				if scenario == "different home" {
+					profile = t.TempDir()
+				}
+				cfg := fmt.Sprintf(`active_daemon = "work"
+[[daemon]]
+name = "work"
+local = true
+home = %q
+instance_uid = "01HZZZZZZZZZZZZZZZZZZZZZ01"
+`, profile)
+				require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(cfg), 0600))
+			}
+			_, _, err := clitest.ExecuteRootCapture(t, t.Context(), "daemon", "restart")
+			assert.Equal(t, scenario == "same home", called)
+			if scenario == "same home" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, profile)
+			for _, want := range []string{
+				"run kata daemon diagnose with the profile selected and follow its next step",
+				"only if it reports ready",
+				"unset every KATA_* variable except KATA_HOME and the credential variables the profile's config.toml and credentials.toml use",
+			} {
+				assert.Contains(t, err.Error(), want)
+			}
+			assert.NotContains(t, err.Error(), "kata daemon restart")
+		})
+	}
 }

@@ -37,7 +37,7 @@ func TestPollProjectEventsIssuePulledClose(t *testing.T) {
 			EventUID: fmt.Sprintf("%026d", 1), OriginInstanceUID: "7ZZZZZZZZZZZZZZZZZZZZZZZZZ",
 			ProjectUID: f.Public.UID, ProjectName: f.Public.Name, IssueUID: &issue.UID,
 			Type: "issue.closed", Actor: "member", HLCPhysicalMS: closed[0].HLCPhysicalMS + 1,
-			Payload:   jsontext.Value(`{"reason":"done","evidence":[{"type":"commit","sha":"0123456789abcdef0123456789abcdef01234567"}]}`),
+			Payload:   jsontext.Value(`{"reason":"done","transcript":{"agent":"pi","session_id":"pulled-1"},"evidence":[{"type":"commit","sha":"0123456789abcdef0123456789abcdef01234567"}]}`),
 			CreatedAt: closed[0].CreatedAt,
 		}
 		remote.ContentHash, err = db.RemoteEventContentHash(remote)
@@ -63,6 +63,19 @@ func TestPollProjectEventsIssuePulledClose(t *testing.T) {
 			require.NotNil(t, selected.IssueUID)
 			require.Equal(t, issue.UID, *selected.IssueUID)
 			require.Contains(t, string(selected.Payload), "0123456789abcdef0123456789abcdef01234567")
+			for _, query := range []string{"session=pulled-1", "issue=" + issue.UID + "&session=pulled-1"} {
+				auditPath := fmt.Sprintf("/api/v1/audit/closes?project_id=%d&%s", f.Public.ID, query)
+				status, _, body := f.Request(t, http.MethodGet, auditPath, "", nil, map[string]string{"Authorization": "Bearer " + token})
+				require.Equal(t, http.StatusOK, status, string(body))
+				var audit api.AuditClosesResponse
+				require.NoError(t, json.Unmarshal(body, &audit.Body))
+				require.Len(t, audit.Body.Rows, 1, "%s: %s", token, body)
+				row := audit.Body.Rows[0]
+				require.Equal(t, issue.ShortID, row.Issue)
+				require.NotNil(t, row.Transcript)
+				require.Equal(t, "pulled-1", row.Transcript.SessionID)
+				require.Equal(t, []string{"commit"}, row.EvidenceTypes)
+			}
 		}
 	})
 }

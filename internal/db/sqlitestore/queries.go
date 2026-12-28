@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/teammate"
 	"go.kenn.io/kata/internal/transcript"
@@ -196,7 +198,7 @@ func (d *Store) HardDeleteProject(ctx context.Context, id int64) (int64, error) 
 
 // IsFederationRetainedProject reports whether a project is a retained placeholder.
 func (d *Store) IsFederationRetainedProject(ctx context.Context, uid string) (bool, error) {
-	return db.IsFederationRetainedProject(ctx, d, uid)
+	return feddb.IsFederationRetainedProject(ctx, d, uid)
 }
 
 // projectNameError names a taken project name in place of the raw constraint
@@ -581,7 +583,7 @@ func (d *Store) createIssue(ctx context.Context, p db.CreateIssueParams) (db.Iss
 }
 
 func (d *Store) createIssueTx(ctx context.Context, tx *sql.Tx, p db.CreateIssueParams) (int64, db.Event, error) {
-	if err := db.CheckRecurringMetadataWrite(ctx, p.Metadata); err != nil {
+	if err := crondb.CheckRecurringMetadataWrite(ctx, p.Metadata); err != nil {
 		return 0, db.Event{}, err
 	}
 	// Normalize: a non-nil pointer to "" is treated as no owner. The payload
@@ -1809,7 +1811,7 @@ func (d *Store) closeIssueGuarded(
 	} else if hasOpen {
 		return db.Issue{}, nil, false, db.ErrOpenChildren
 	}
-	if err := db.CheckEvidenceTargetsTx(ctx, tx, p.Evidence); err != nil {
+	if err := db.CheckEvidenceTargetsTx(ctx, tx, p.Evidence, p.EvidenceChain); err != nil {
 		return db.Issue{}, nil, false, err
 	}
 	evidence, err := db.ResolveAttachmentEvidence(issue, p.Evidence)
@@ -1917,14 +1919,10 @@ func (d *Store) closeIssueGuarded(
 		events = append(events, auditEvents...)
 		lastEventID = auditEvents[len(auditEvents)-1].ID
 	}
-	if p.Reason == "done" && issue.RecurrenceID != nil && issue.OccurrenceKey != nil {
-		if _, err := d.materializeNextTx(db.WithoutEventTeammate(ctx), tx, *issue.RecurrenceID,
-			*issue.OccurrenceKey, true, p.Actor); err != nil {
-			return db.Issue{}, nil, false, fmt.Errorf("materialize next recurrence: %w", err)
-		}
-		generated, err := eventsAfterTx(ctx, tx, lastEventID)
+	if p.Reason == "done" {
+		generated, err := d.advanceRecurrenceTx(ctx, tx, issue, p.Actor, lastEventID)
 		if err != nil {
-			return db.Issue{}, nil, false, fmt.Errorf("load recurrence materialization events: %w", err)
+			return db.Issue{}, nil, false, err
 		}
 		events = append(events, generated...)
 	}
@@ -2446,24 +2444,10 @@ func (d *Store) ClaimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.Claim
 }
 
 func (d *Store) claimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.ClaimResult, error) {
-	p.Actor = strings.TrimSpace(p.Actor)
 	if p.TTL < 0 {
 		return db.ClaimResult{}, fmt.Errorf("assignment timeout must not be negative")
 	}
-	now := p.Now
-	if now.IsZero() {
-		now = time.Now()
-	}
-	now = now.UTC()
-	nowText := now.Format(sqliteTimeFormat)
-	var newExpiry *time.Time
-	var newExpiryText any
-	if p.TTL > 0 {
-		expiresOn := now.Add(p.TTL).UTC()
-		newExpiry = &expiresOn
-		newExpiryText = expiresOn.Format(sqliteTimeFormat)
-	}
-
+	p.Now = db.ClaimNow(p.Now)
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
 		return db.ClaimResult{}, err
@@ -2474,6 +2458,33 @@ func (d *Store) claimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.Claim
 	issue, projectName, err := lookupIssueForEvent(ctx, tx, p.IssueID)
 	if err != nil {
 		return db.ClaimResult{}, err
+	}
+
+	result, err := d.claimOwnerTx(ctx, tx, p, issue, projectName)
+	if err != nil {
+		return result, err
+	}
+	if err := tx.Commit(); err != nil {
+		return db.ClaimResult{}, err
+	}
+	return result, nil
+}
+
+// claimOwnerTx writes ownership and its event batch from the stored row.
+// The caller commits only after the entire batch succeeds.
+func (d *Store) claimOwnerTx(
+	ctx context.Context, tx *sql.Tx, p db.ClaimOwnerParams,
+	issue db.Issue, projectName string,
+) (db.ClaimResult, error) {
+	p.Actor = strings.TrimSpace(p.Actor)
+	now := p.Now
+	nowText := now.Format(sqliteTimeFormat)
+	var newExpiry *time.Time
+	var newExpiryText any
+	if p.TTL > 0 {
+		expiresOn := now.Add(p.TTL).UTC()
+		newExpiry = &expiresOn
+		newExpiryText = expiresOn.Format(sqliteTimeFormat)
 	}
 
 	var previousOwner *string
@@ -2535,9 +2546,6 @@ func (d *Store) claimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.Claim
 		return db.ClaimResult{Issue: issue, CurrentOwner: issue.Owner}, db.ErrAlreadyAssigned
 	}
 	if issue.Owner != nil && *issue.Owner == p.Actor && p.TTL == 0 && !handedOff {
-		if err := tx.Commit(); err != nil {
-			return db.ClaimResult{}, err
-		}
 		return db.ClaimResult{Issue: issue}, nil
 	}
 	if issue.Owner != nil && *issue.Owner != p.Actor && !p.Force && !handedOff {
@@ -2546,6 +2554,10 @@ func (d *Store) claimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.Claim
 
 	eventType := "issue.assigned"
 	payload := map[string]any{"owner": p.Actor, "updated_at": nowText}
+	if p.IdempotencyKey != "" {
+		payload["idempotency_key"] = p.IdempotencyKey
+		payload["idempotency_fingerprint"] = p.IdempotencyFingerprint
+	}
 	if newExpiry != nil {
 		payload["assignment_expires_on"] = newExpiry.UTC().Format(sqliteTimeFormat)
 	}
@@ -2581,10 +2593,6 @@ func (d *Store) claimOwner(ctx context.Context, p db.ClaimOwnerParams) (db.Claim
 	}
 	issue, _, err = lookupIssueForEvent(ctx, tx, p.IssueID)
 	if err != nil {
-		return db.ClaimResult{}, err
-	}
-
-	if err := tx.Commit(); err != nil {
 		return db.ClaimResult{}, err
 	}
 
@@ -2657,12 +2665,16 @@ func buildReadyIssuesQuery(ctx context.Context, projectID int64, filter db.Ready
 // archived-project exclusion, so an active issue is not stranded behind hidden
 // archived work.
 func (d *Store) ReadyIssues(ctx context.Context, projectID int64, limit int, filter db.ReadyIssuesFilter) ([]db.Issue, error) {
+	return readyIssues(ctx, d, projectID, limit, filter)
+}
+
+func readyIssues(ctx context.Context, q readQuerier, projectID int64, limit int, filter db.ReadyIssuesFilter) ([]db.Issue, error) {
 	at := filter.At
 	if at.IsZero() {
 		at = time.Now()
 	}
 	query, args := buildReadyIssuesQuery(ctx, projectID, filter, at)
-	rows, err := d.QueryContext(ctx, query, args...)
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("ready issues: %w", err)
 	}

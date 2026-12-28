@@ -138,7 +138,7 @@ func (r *RowRenderer) renderRow(row IssueRow, id string, idWidth int) string {
 	idCell := r.idStyle.Render(id + strings.Repeat(" ", idWidth-lipgloss.Width(id)))
 	prio := r.priorityField(row.Priority)
 	chips := r.chipsField(row.Labels)
-	title := textsafe.Line(row.Title)
+	title := textsafe.ProseLine(row.Title)
 	owner := r.ownerStyle.Render("(" + textsafe.Line(row.Owner) + ")")
 	line := row.TreePrefix + glyph + " " + idCell + "  " + prio + "  " + chips + title + " " + owner
 	if row.ClosedLabel != "" {
@@ -153,8 +153,9 @@ type SuccessorForCLI struct {
 	QualifiedID string `json:"qualified_id"`
 }
 
-// SuccessorDisplay renders the successor bare when it lives in the subject's
-// project and qualified otherwise. It returns "" when there is none.
+// SuccessorDisplay renders the successor bare when it lives in subjectProject
+// and qualified otherwise. An empty subjectProject always qualifies it. It
+// returns "" when there is none.
 func SuccessorDisplay(ref *SuccessorForCLI, subjectProject string) string {
 	if ref == nil {
 		return ""

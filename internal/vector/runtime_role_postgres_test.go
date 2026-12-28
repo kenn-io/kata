@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 	"go.kenn.io/kata/internal/vector"
 	kitvec "go.kenn.io/kit/vector"
 )
@@ -20,7 +20,7 @@ func TestPostgresRuntimeRoleSwitchesModelsWithoutCreate(t *testing.T) {
 		t.Skip("requires pgvector testcontainer")
 	}
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresWithPgvectorContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresWithPgvectorContainer(t, ctx)
 	t.Cleanup(cleanup)
 	owner, err := pgstore.OpenWithConfig(ctx, dsn, pgstore.Config{Schema: "vector_runtime", SchemaMode: pgstore.SchemaModeBootstrap})
 	require.NoError(t, err)

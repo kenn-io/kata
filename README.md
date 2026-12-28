@@ -1,9 +1,14 @@
+<p align="center">
+  <img src="https://katatracker.com/favicon.svg" width="160" height="160" alt="kata logo">
+</p>
+
 <h1 align="center">kata カタ</h1>
 
 <p align="center">
   <a href="go.mod"><img src="https://img.shields.io/github/go-mod/go-version/kenn-io/kata" alt="Go version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
   <a href="https://katatracker.com/docs/"><img src="https://img.shields.io/badge/Docs-katatracker.com-blue" alt="Documentation"></a>
+  <a href="https://discord.gg/nEB7VaAnU9"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
 </p>
 
 <p align="center">
@@ -17,10 +22,14 @@
 Coding agents need somewhere durable to track work: not a chat thread, not a
 markdown to-do list. kata gives them a local task ledger they can drive from the
 CLI: create, claim, relate, and close issues with evidence. Humans supervise the
-same work in a terminal UI. By default, issue state lives in a local SQLite
+same work in a terminal or browser UI. By default, issue state lives in a local SQLite
 database, so your repo stays clean and no hosted tracker is required. When a team
 of humans and agents needs to share, you can opt into a remote daemon or
 federation; a shared daemon can use Postgres by setting `KATA_DSN`.
+
+<p align="center">
+  <img src="https://katatracker.com/docs/assets/screenshots/web-ui/issue-detail.png" alt="The kata web UI showing a synthetic issue with its status, blocker, checklist, links, and comments.">
+</p>
 
 ## What you can do
 
@@ -132,7 +141,7 @@ attention signals, and scheduling.
 ```sh
 cd your-repo
 kata init                              # bind this workspace to a kata project
-kata create "fix login race"           # prints a short id, e.g. abc4
+kata create "fix login race"           # prints its ref, e.g. your-repo#abc4
 kata list                              # see open work
 kata show abc4                         # inspect by short id
 kata tui                               # browse and triage interactively
@@ -140,7 +149,7 @@ kata tui abc4                          # open an issue directly in the TUI
 kata ui                                # open the same ledger in a browser
 ```
 
-`kata create` prints each issue's short id; use it in later commands. Close only
+`kata create` prints each issue's ref; use it, or just its short id, in later commands. Close only
 when the work is complete and verified:
 
 ```sh

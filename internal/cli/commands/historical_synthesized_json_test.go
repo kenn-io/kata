@@ -42,7 +42,7 @@ func TestHistoricalMetadataJSONReferenceRoundTrip(t *testing.T) {
 				}
 				require.NoError(t, json.Unmarshal([]byte(realdaemon.RunCLI(t, env, dir, "show", result.Ref, "--json")), &shown))
 				require.Equal(t, moved.UID, shown.Issue.UID, "metadata JSON must retain a usable reference from the source workspace")
-				require.Equal(t, requestedRef, result.Ref)
+				require.Equal(t, "source-project#"+oldRef, result.Ref)
 			})
 		}
 	}

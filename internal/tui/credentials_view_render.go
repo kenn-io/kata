@@ -7,6 +7,7 @@ import (
 
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/helplayout"
 )
 
@@ -65,7 +66,7 @@ func renderVisibleCredentialCards(m Model) []string {
 	return out
 }
 
-func renderCredentialCard(token TokenInfo, selected bool, width int) []string {
+func renderCredentialCard(token tuiclient.TokenInfo, selected bool, width int) []string {
 	marker := "  "
 	style := lipgloss.NewStyle()
 	if selected {

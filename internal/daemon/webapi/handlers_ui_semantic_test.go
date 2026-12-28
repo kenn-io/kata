@@ -238,6 +238,21 @@ func TestUISnapshotSearchByMeaningFailureStillAnswers(t *testing.T) {
 	assert.Empty(t, got.titles)
 }
 
+func TestUISnapshotSearchByMeaningEnabledLive(t *testing.T) {
+	f := newUISemanticFixture(t)
+	f.fill(t)
+	var state httpd.SearchState
+	read := uiSemanticServer(t, httpd.Config{DB: f.store, CurrentSearch: func() httpd.SearchState { return state }})(uiWebLocal)
+	query := uiSearch("all-open", uiSemanticQuery)
+	before := read(query, "")
+	require.Empty(t, before.titles)
+	state = f.config().Search()
+	after := read(query, before.etag)
+	require.Equal(t, http.StatusOK, after.status)
+	require.Equal(t, []string{uiSemanticTarget}, after.titles)
+	require.NotEqual(t, before.capabilities, after.capabilities)
+}
+
 func TestUISnapshotSearchByMeaningListsTasksIndexedSinceTheLastRead(t *testing.T) {
 	f := newUISemanticFixture(t)
 	f.fill(t)
@@ -317,4 +332,45 @@ func TestUISnapshotSearchByMeaningIsForThisComputersBrowser(t *testing.T) {
 		require.Equal(t, http.StatusOK, got.status)
 		assert.Empty(t, got.titles)
 	})
+}
+
+func TestDenseCommentThreadRetriesBeforeFiltering(t *testing.T) {
+	f := newUISemanticFixture(t)
+	ctx := t.Context()
+	search.SetCandidateLimitsForTest(t, 4, 8)
+	dense := f.create(t, f.other.ID, "long discussion")
+	target := f.create(t, f.other.ID, "decision")
+	_, err := f.store.AddLabel(ctx, target.ID, "important", "tester")
+	require.NoError(t, err)
+	p := search.HybridParams{
+		ProjectID: f.other.ID, Requested: "semantic", Query: uiSemanticQuery, Limit: 1,
+		Labels: []string{"important"},
+	}
+	for i := range 4 + 1 {
+		id, body := dense.ID, fmt.Sprintf("Rate limit path %d", i)
+		if i == 4 {
+			id, body = target.ID, uiSemanticTarget
+		}
+		_, _, err = f.store.CreateComment(ctx, db.CreateCommentParams{IssueID: id, Author: "tester", Body: body})
+		require.NoError(t, err)
+	}
+	f.idx.SetCommentEmbeddings(true)
+	f.fill(t)
+	res, err := search.Hybrid(ctx, f.store, f.idx, f.emb, p)
+	require.NoError(t, err)
+	require.False(t, res.Degraded)
+	require.Len(t, res.Hits, 1)
+	require.Equal(t, target.UID, res.Hits[0].Issue.UID)
+}
+
+func TestUISnapshotSearchByCommentMeaning(t *testing.T) {
+	f := newUISemanticFixture(t)
+	issue := f.create(t, f.other.ID, "decision")
+	_, _, err := f.store.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: uiSemanticTarget})
+	require.NoError(t, err)
+	f.idx.SetCommentEmbeddings(true)
+	f.fill(t)
+	snapshot := uiSemanticServer(t, f.config())(uiWebLocal)(uiSearch("all-open", uiSemanticQuery), "")
+	require.Equal(t, http.StatusOK, snapshot.status)
+	require.Contains(t, snapshot.titles, issue.Title)
 }

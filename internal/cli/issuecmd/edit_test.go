@@ -188,24 +188,24 @@ func TestEditOutput(t *testing.T) {
 			[]db.Event{{Type: "issue.updated", Payload: `{"title":"subject","owner":"worker"}`}, {Type: "issue.links_changed", Payload: `{}`}},
 			&api.LinkChanges{BlocksAdded: []api.LinkPeer{local}, RelatedAdded: []api.LinkPeer{foreign}},
 			[]string{"--title", "subject", "--owner", "worker", "--blocks", "d4ex", "--related", "spoke-project#f5gh"},
-			"abc4 subject [open] assigned to worker (no expiry) links: +blocks d4ex, +related spoke-project#f5gh\n",
-			"OK edit abc4 changed=true\nIssue: abc4 subject\nStatus: open\nChanges: title, owner, links\nOwner: worker\nAssignment-Expires-On: never\n",
+			"example-project#abc4 subject [open] assigned to worker (no expiry) links: +blocks d4ex, +related spoke-project#f5gh\n",
+			"OK edit example-project#abc4 changed=true\nIssue: example-project#abc4 subject\nStatus: open\nChanges: title, owner, links\nOwner: worker\nAssignment-Expires-On: never\n",
 		},
 		{
 			"a link that was already gone", false, []db.Event{{Type: "issue.updated", Payload: `{"title":"subject"}`}}, &api.LinkChanges{}, []string{"--title", "subject", "--remove-blocks", "d4ex"},
-			"abc4 subject [open]\n",
-			"OK edit abc4 changed=true\nIssue: abc4 subject\nStatus: open\nChanges: title\n",
+			"example-project#abc4 subject [open]\n",
+			"OK edit example-project#abc4 changed=true\nIssue: example-project#abc4 subject\nStatus: open\nChanges: title\n",
 		},
 		{
 			"a permanent owner instead of a timed claim", false, []db.Event{{Type: "issue.updated", Payload: `{"owner":"worker","old_owner":"worker"}`}}, nil,
 			[]string{"--owner", "worker"},
-			"abc4 subject [open] assigned to worker (no expiry)\n",
-			"OK edit abc4 changed=true\nIssue: abc4 subject\nStatus: open\nChanges: expiry\nOwner: worker\nAssignment-Expires-On: never\n",
+			"example-project#abc4 subject [open] assigned to worker (no expiry)\n",
+			"OK edit example-project#abc4 changed=true\nIssue: example-project#abc4 subject\nStatus: open\nChanges: expiry\nOwner: worker\nAssignment-Expires-On: never\n",
 		},
 		{
 			"nothing changed", true, nil, &api.LinkChanges{}, []string{"--remove-blocks", "d4ex"},
-			"abc4 subject [open] (no changes applied)\n",
-			"OK edit abc4 changed=false\nIssue: abc4 subject\nStatus: open\n",
+			"example-project#abc4 subject [open] (no changes applied)\n",
+			"OK edit example-project#abc4 changed=false\nIssue: example-project#abc4 subject\nStatus: open\n",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -229,12 +229,12 @@ func TestEditOutput(t *testing.T) {
 	}
 }
 
-// A link is stored once, so show names it from the side of the shown issue. Only
-// an issue in another project needs its project name.
+// A link is stored once, so show names it from the side of the shown issue, with
+// the project of the issue at the other end.
 func TestShowNamesLinksFromTheShownIssue(t *testing.T) {
 	shown := fakeIssue("abc4", "subject")
 	self := api.LinkPeer{UID: shown.UID, ShortID: "abc4", Project: fakeProjectName}
-	local := api.LinkPeer{UID: fakePeerUID, ShortID: "d4ex", Project: fakeProjectName}
+	local := api.LinkPeer{UID: fakePeerUID, ShortID: "d4ex", Project: fakeProjectName, QualifiedID: fakeProjectName + "#d4ex"}
 	foreign := api.LinkPeer{UID: "01HZNQ7VFPK1XGD8R5MABCF5GH", ShortID: "f5gh", Project: "hub-project", QualifiedID: "hub-project#f5gh"}
 	d := newBoundFakeDaemon(t)
 	d.Respond("GET "+fakeIssuePath("abc4", ""), fakeShow(shown, func(b *api.ShowIssueResponseBody) {
@@ -246,5 +246,5 @@ func TestShowNamesLinksFromTheShownIssue(t *testing.T) {
 			links = append(links, strings.TrimSpace(line))
 		}
 	}
-	assert.Equal(t, []string{"blocks: hub-project#f5gh", "blocked-by: hub-project#f5gh", "related: d4ex"}, links)
+	assert.Equal(t, []string{"blocks: hub-project#f5gh", "blocked-by: hub-project#f5gh", "related: example-project#d4ex"}, links)
 }

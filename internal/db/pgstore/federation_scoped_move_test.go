@@ -14,7 +14,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/dbtest"
+	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/shortid"
 	katauid "go.kenn.io/kata/internal/uid"
 )
@@ -209,7 +211,7 @@ func TestPGMaterializeFederatedEventsScopedSnapshotRelocationAndCronLeavesSiblin
 	require.NoError(t, err)
 	require.NoError(t, db.MaterializeFederatedEvents(ctx, store, dest.ID, []string{jobEv.EventUID}))
 
-	job, err := (db.CronSQL{Query: store}).Job(ctx, dest.ID, jobUID)
+	job, err := (crondb.CronSQL{Query: store}).Job(ctx, dest.ID, jobUID)
 	require.NoError(t, err)
 	require.Equal(t, "pulled-job", job.Name)
 	gotDestSib, err = store.IssueByUID(ctx, destSibling.UID, db.IncludeDeletedYes)
@@ -430,7 +432,7 @@ func TestPGIngestAckAndRelayStayScoped(t *testing.T) {
 		})
 		require.NoError(t, err)
 		require.Equal(t, int64(2), cronAccepted.Through)
-		job, err := (db.CronSQL{Query: store}).Job(ctx, project.ID, jobUID)
+		job, err := (crondb.CronSQL{Query: store}).Job(ctx, project.ID, jobUID)
 		require.NoError(t, err)
 		require.Equal(t, "pg-relayed-job", job.Name)
 		gotUntouched, err = store.IssueByUID(ctx, untouched.UID, db.IncludeDeletedNo)
@@ -852,13 +854,13 @@ func TestPGAcknowledgeSupersededFederationSnapshotsReturnsAffectedIssueUIDs(t *t
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
 
-	res, err := db.AcknowledgeSupersededFederationSnapshots(ctx, tx, project.ID, store.InstanceUID(), []string{snap1.EventUID, snap2.EventUID, "missing-event-uid"})
+	res, err := feddb.AcknowledgeSupersededFederationSnapshots(ctx, tx, project.ID, store.InstanceUID(), []string{snap1.EventUID, snap2.EventUID, "missing-event-uid"})
 	require.NoError(t, err)
 	require.Equal(t, int64(2), res.Deleted)
 	require.False(t, res.FullScope)
 	require.ElementsMatch(t, []string{first.UID, second.UID}, res.IssueUIDs)
 
-	again, err := db.AcknowledgeSupersededFederationSnapshots(ctx, tx, project.ID, store.InstanceUID(), []string{snap1.EventUID, snap2.EventUID})
+	again, err := feddb.AcknowledgeSupersededFederationSnapshots(ctx, tx, project.ID, store.InstanceUID(), []string{snap1.EventUID, snap2.EventUID})
 	require.NoError(t, err)
 	require.Zero(t, again.Deleted)
 	require.False(t, again.FullScope)

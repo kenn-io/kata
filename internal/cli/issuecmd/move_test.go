@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -95,12 +97,12 @@ func TestShowAndBriefOfAMovedIssueUseItsCurrentProject(t *testing.T) {
 			d := setup(t, fakeProjectName)
 			human := d.Output(command, "example-project#abc4")
 			assert.Contains(t, human, "target-project#gabc4  misfiled issue")
-			assert.Contains(t, human, "\nrelated: ppp1\nrelated: example-project#sss2\n")
+			assert.Contains(t, human, "\nrelated: target-project#ppp1\nrelated: example-project#sss2\n")
 			agent := d.Output(command, "example-project#abc4", "--agent")
 			assert.Contains(t, agent, "OK "+command+" target-project#gabc4\n")
-			assert.Contains(t, agent, "\n- type=related issue=ppp1\n- type=related issue=example-project#sss2\n")
+			assert.Contains(t, agent, "\n- type=related issue=target-project#ppp1\n- type=related issue=example-project#sss2\n")
 			if command == "brief" {
-				assert.Contains(t, agent, "\n- kind=related ref=ppp1 title=\"related target\" status=open\n- kind=related ref=example-project#sss2 title=\"related source\" status=open\n")
+				assert.Contains(t, agent, "\n- kind=related ref=target-project#ppp1 title=\"related target\" status=open\n- kind=related ref=example-project#sss2 title=\"related source\" status=open\n")
 			}
 		})
 	}
@@ -128,4 +130,21 @@ func TestMoveReportsARefusal(t *testing.T) {
 	out, _, err := d.Run("move", "abc4", fakeTargetName, "--comment", "must not be posted")
 	assert.ErrorContains(t, err, "issue revision is 2")
 	assert.Empty(t, out)
+}
+
+func TestMoveAllowsLongRunningRequest(t *testing.T) {
+	t.Setenv("KATA_HTTP_TIMEOUT", "100ms")
+	synctest.Test(t, func(t *testing.T) {
+		d := newBoundFakeDaemon(t)
+		respondProjects(d)
+		root := fakeStoredIssue("abc4", "large subtree")
+		respondShow(d, fakeShow(root))
+		d.Handle("POST "+movePath("abc4"), func(w http.ResponseWriter, _ *http.Request) {
+			time.Sleep(300 * time.Millisecond)
+			clitest.WriteJSON(w, http.StatusOK, movedReply(root, "gabc4").Body)
+		})
+
+		out := d.Output("--as", "worker", "move", "abc4", fakeTargetName)
+		assert.Contains(t, out, "moved example-project#abc4 to target-project#gabc4")
+	})
 }

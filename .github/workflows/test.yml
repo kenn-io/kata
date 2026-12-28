@@ -80,6 +80,7 @@ jobs:
             # Pull requests that touch these run the Windows tests. main always does.
             windows:
               - '**/*windows*'
+              - 'internal/cli/**'
               - 'scripts/install.ps1'
               - 'scripts/install_ps1_test.ps1'
               - 'internal/db/dbtest/**'
@@ -120,7 +121,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -187,7 +188,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -316,7 +317,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.3.2
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -356,7 +357,7 @@ jobs:
       # and the check's fetch does not ask for it. /index.html is the same page
       # with the same headers.
       - name: Check first paint
-        uses: kenn-io/actions/first-paint@92c1a4a35becdddd448d255a7144172e356b1666  # main
+        uses: kenn-io/actions/first-paint@78d49523ebfe7bf95833c6d3132607105343e6a0  # main
         with:
           dist: docs/site
           urls: http://127.0.0.1:7777/index.html
@@ -421,7 +422,7 @@ jobs:
         with:
           node-version: 26.12.1
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       - name: Check Huma API conventions
         run: |
@@ -467,6 +468,13 @@ jobs:
           POSTGRES_PACKAGES: &postgres-packages >-
             .
             ./internal/daemon/storetest
+            ./internal/db/dbtest/crontest
+            ./internal/db/dbtest/eventtest
+            ./internal/db/dbtest/externaltest
+            ./internal/db/dbtest/federationtest
+            ./internal/db/dbtest/importtest
+            ./internal/db/dbtest/projecttest
+            ./internal/db/dbtest/relaytest
             ./internal/db/pgstore
             ./internal/db/pgstore/pgstoretest
             ./internal/db/storeopen
@@ -474,7 +482,7 @@ jobs:
             ./internal/jsonl
             ./internal/mcpevents
             ./internal/storageadmin
-            ./internal/testenv
+            ./internal/testenv/pgenv
             ./internal/vector
           # PostgreSQL tests in packages that are not in POSTGRES_PACKAGES. Prefer a test
           # package such as internal/daemon/storetest over a new name here.
@@ -483,7 +491,7 @@ jobs:
             TestLocalProfilePostgresStorageInspectionRetainsUnsupportedSchema|\
             TestBroadcastHistoryIncludesFractionalBoundaryPostgres|\
             TestProjectAccessMCPScopeRefresh|TestExternalRootBridgeEndToEnd|\
-            TestLocalEmbeddingsSetupSavesUntilManualRestart|TestFederationMixedBackendMatrix|\
+            TestLocalEmbeddingsSetupStartsSearch|TestFederationMixedBackendMatrix|\
             TestDirectSpokePushPendingPublishesAdoptionResetPostgres|\
             TestEmbeddingSelectedRelayProducer|\
             TestOnDemandSyncRecoversRevokedUpstreamAcrossTurns|\
@@ -564,7 +572,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.restore-go-cache.outputs.cache-hit != 'true'
         run: |
           make web-embed
-          # Mirror .goreleaser.yaml's kata targets and flags: CGO_ENABLED=0, -trimpath, and -buildvcs=false.
+          # Match the release targets and flags: CGO_ENABLED=0, -trimpath, and -buildvcs=false.
           for os in linux darwin windows; do
             for arch in amd64 arm64; do
               CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -buildvcs=false -o /dev/null ./cmd/kata
@@ -625,7 +633,7 @@ jobs:
         with:
           node-version: 26.12.1
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       # Exercise the declared minimum native APIs without running package scripts.
       - name: Install published native APIs
@@ -747,7 +755,7 @@ jobs:
         uses: actions/cache/restore@v6.1.0
         with: *linux-go-cache
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       - name: Configure Docker Hub mirror
         uses: ./.github/actions/configure-docker-mirror
@@ -757,10 +765,14 @@ jobs:
           POSTGRES_IMAGE: pgvector/pgvector:1.0.0-pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
         run: |
           kit-retry 3 5 docker pull "$POSTGRES_IMAGE"
+          # Every test package shares this server. Together their serializable
+          # transactions need more predicate locks than the default of 64 allows.
+          # Keep this in line with internal/testenv/pgenv.
           docker run -d --name kata-postgres --tmpfs /pgdata -p 5432:5432 \
             -e POSTGRES_DB=kata_test -e POSTGRES_USER=kata -e POSTGRES_PASSWORD=kata \
             -e PGDATA=/pgdata/data "$POSTGRES_IMAGE" \
-            -c fsync=off -c synchronous_commit=off -c full_page_writes=off
+            -c fsync=off -c synchronous_commit=off -c full_page_writes=off \
+            -c max_pred_locks_per_transaction=256
           # TCP skips the socket-only server used during image initialization.
           for attempt in {1..60}; do
             if docker exec kata-postgres pg_isready -h 127.0.0.1 -U kata -d kata_test; then
@@ -772,6 +784,8 @@ jobs:
           exit 1
 
       - name: Run PostgreSQL backend and operator tests
+        # Each package runs parallel tests against isolated databases on one
+        # server. Overlapping packages exhaust its shared predicate-lock table.
         env: &postgres-test-env
           KATA_TEST_FAST_SQLITE: "1"
           KATA_TEST_POSTGRES_DSN: postgres://kata:kata@127.0.0.1:5432/kata_test?sslmode=disable
@@ -783,7 +797,7 @@ jobs:
           go tool gotestsum --format pkgname-and-test-fails --format-icons text
           --jsonfile "gotestsum/postgres-pg17.json" --rerun-fails=2
           --rerun-fails-report "gotestsum/postgres-pg17-reruns.txt"
-          --packages "$POSTGRES_PACKAGES" -- -count=1 -p 4
+          --packages "$POSTGRES_PACKAGES" -- -count=1 -p 1
 
       - name: Upload PostgreSQL test results
         if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-pg17-reruns.txt') != ''
@@ -803,7 +817,7 @@ jobs:
           --jsonfile "gotestsum/postgres-pg17-cli.json" --rerun-fails=2
           --rerun-fails-report "gotestsum/postgres-pg17-cli-reruns.txt"
           --packages "./internal/cli/daemoncmd ./internal/cli/transfercmd ./internal/client ./internal/daemon/issueapi ./internal/federation
-          ./internal/mcp ./internal/rootbridge ./e2e" -- -count=1 -p 4 -run "Postgres|$POSTGRES_TESTS"
+          ./internal/mcp ./internal/rootbridge ./e2e" -- -count=1 -p 1 -run "Postgres|$POSTGRES_TESTS"
 
       - name: Upload PostgreSQL CLI test results
         if: failure() || github.run_attempt > 1 || hashFiles('gotestsum/postgres-pg17-cli-reruns.txt') != ''
@@ -957,7 +971,7 @@ jobs:
           install: false
           env: false
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.69.1
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.74.1
 
       - name: Install mise tools
         env:

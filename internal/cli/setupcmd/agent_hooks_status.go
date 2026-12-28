@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/agenthook"
 
+	"go.kenn.io/kata/internal/agentguide"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/textsafe"
 )
@@ -137,7 +138,7 @@ func agentHookCommandForPlatform(agent agenthook.Agent, entry agentHookEntry, go
 			return command, false
 		}
 	}
-	return entry.Command, false
+	return entry.Command, goos == "windows" && strings.HasPrefix(strings.TrimSpace(entry.Command), "& ")
 }
 
 func collectAgentHookWorkspaceStatus(ctx context.Context, workspace string) agentHookStatusReport {
@@ -191,7 +192,7 @@ func readCommittedGuidance(ctx context.Context, workspace string) ([]string, err
 		if err != nil {
 			return nil, err
 		}
-		if bytes.Contains(data, []byte(agentsBlockBegin)) {
+		if bytes.Contains(data, []byte(agentguide.BlockBegin)) {
 			result = append(result, name)
 		}
 	}

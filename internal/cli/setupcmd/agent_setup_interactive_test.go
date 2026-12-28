@@ -17,9 +17,9 @@ import (
 	"go.kenn.io/kata/internal/cli/clitest"
 )
 
-func TestAgentSetupCodexInteractiveSlowSnapshot(t *testing.T) {
+func TestAgentSetupCodexInteractiveTrust(t *testing.T) {
 	home := isolateAgentHookHomes(t)
-	installCodexAgentFixture(t, "interactive-cold")
+	installCodexAgentFixture(t, "interactive")
 	t.Setenv("TEST_HOOK_TRUST", "untrusted")
 	writeAgentHookConfig(t, filepath.Join(home, "codex", "hooks.json"), map[string]any{"hooks": map[string]any{}})
 

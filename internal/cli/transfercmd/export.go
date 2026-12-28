@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -74,15 +75,44 @@ Export refuses --daemon, workspace profiles, and remote daemon targets.`,
 				return err
 			}
 			defer func() { _ = d.Close() }()
+			if backend, _ := storeopen.BackendForDSN(dbPath); backend == storeopen.BackendSQLite {
+				sourcePath, err := filepath.EvalSymlinks(d.Path())
+				if err != nil {
+					return fmt.Errorf("resolve source database: %w", err)
+				}
+				target, err := os.Stat(output)
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					return fmt.Errorf("inspect export output: %w", err)
+				}
+				for _, path := range sqliteFileSetPaths(sourcePath) {
+					source, err := os.Stat(path)
+					if err != nil && !errors.Is(err, os.ErrNotExist) {
+						return fmt.Errorf("inspect source database: %w", err)
+					}
+					if os.SameFile(source, target) {
+						return &cli.Error{Message: fmt.Sprintf("--output %s is the source database; choose another path", output), Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+					}
+				}
+			}
 			projectID, err = resolveExportProject(ctx, d, projectID)
 			if err != nil {
 				return err
 			}
-			if err := WriteExportOutput(ctx, d, output, jsonl.ExportOptions{
+			var attachments int
+			opts := jsonl.ExportOptions{
 				ProjectID:      projectID,
 				IncludeDeleted: includeDeleted,
-			}); err != nil {
+			}
+			if !cli.Flags.Quiet {
+				opts.AttachmentCount = &attachments
+			}
+			if err := WriteExportOutput(ctx, d, output, opts); err != nil {
 				return err
+			}
+			if attachments == 1 {
+				_, _ = fmt.Fprintln(cmd.ErrOrStderr(), "warning: 1 attached file is in Docbank and isn't in this export")
+			} else if attachments > 1 {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %d attached files are in Docbank and aren't in this export\n", attachments)
 			}
 			if cli.Flags.Quiet || cli.CurrentOutputMode() == cli.OutputJSON {
 				return nil

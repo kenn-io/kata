@@ -82,7 +82,10 @@ func TestSearch_ContinuationRendering(t *testing.T) {
 		{"no cursor", cli.OutputHuman, false, `{"complete":false,"results":[]}`, "search results are incomplete\n", ""},
 		{"quiet", cli.OutputHuman, true, `{"complete":false,"next_cursor":"next","results":[]}`, "", ""},
 		{"json", cli.OutputJSON, false, `{"complete":false,"next_cursor":"next","results":[]}`, "", ""},
-		{"agent", cli.OutputAgent, false, `{"complete":false,"next_cursor":"next","results":[]}`, "", "next_cursor=next"},
+		{"agent", cli.OutputAgent, false, `{"complete":false,"next_cursor":"next","results":[]}`, "", "complete=false next_cursor=next\n"},
+		{"agent hybrid", cli.OutputAgent, false, `{"mode":"hybrid","complete":false,"results":[]}`, "", "mode=hybrid complete=false\n"},
+		{"agent degraded", cli.OutputAgent, false, `{"complete":false,"degraded":true,"degraded_reason":"timeout","results":[]}`, "", "complete=false degraded=timeout\n"},
+		{"agent legacy", cli.OutputAgent, false, `{"results":[]}`, "", "mode=lexical\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clitest.ResetFlags(t)
@@ -262,35 +265,6 @@ func TestSearchAgentIncludesBoundedTaskContext(t *testing.T) {
 	assert.Contains(t, out, "needle nearby context")
 	assert.NotContains(t, out, "distant-tail")
 	assert.NotContains(t, out, "body=")
-}
-
-func TestSearchAgentExcerptKeepsMatchAfterLongContext(t *testing.T) {
-	prefix := strings.Repeat("supercalifragilisticexpialidociousword ", 8)
-	excerpt := searchAgentExcerpt("needle", prefix+"needle useful context after the match")
-
-	assert.Contains(t, excerpt, "needle")
-	assert.LessOrEqual(t, len([]rune(excerpt)), agentSearchExcerptLimit)
-}
-
-func TestSearchAgentExcerptSplitsQueryPunctuationLikeSearch(t *testing.T) {
-	prefix := strings.Repeat("prefix ", 30)
-	excerpt := searchAgentExcerpt("foo-bar", prefix+"foo bar useful context")
-
-	assert.Contains(t, excerpt, "foo bar useful context")
-}
-
-func TestSearchAgentExcerptDoesNotMatchInsideAnotherToken(t *testing.T) {
-	body := "catalog " + strings.Repeat("filler ", 30) + "log useful context"
-	excerpt := searchAgentExcerpt("log", body)
-
-	assert.Contains(t, excerpt, "log useful context")
-}
-
-func TestSearchAgentExcerptFoldsDiacriticsLikeSearch(t *testing.T) {
-	prefix := strings.Repeat("prefix ", 30)
-
-	assert.Contains(t, searchAgentExcerpt("cafe", prefix+"café useful context"), "café useful context")
-	assert.Contains(t, searchAgentExcerpt("café", prefix+"cafe useful context"), "cafe useful context")
 }
 
 // TestSearchHumanDegradedLexicalKeepsTwoDecimals pins that degraded-lexical
@@ -617,4 +591,46 @@ func TestSearch_DefaultStatusHintRequests(t *testing.T) {
 			assert.Equal(t, []any{map[string]any{"code": "excluded_" + hidden, "message": "no " + tt.config + " issues match; [search].default_status hides " + hidden + " matches; see " + next, "next": next}}, got["hints"])
 		})
 	}
+}
+
+func TestSearchAgentScorePrecision(t *testing.T) {
+	for _, tc := range []struct{ mode, first, second string }{
+		{"hybrid", "score=0.0328 ", "score=0.0323 "},
+		{"semantic", "score=0.0328 ", "score=0.0323 "},
+		{"lexical", "score=0.03 ", "score=0.03 "},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			out := renderSearch(t, cli.OutputAgent, `{"mode":"`+tc.mode+`","results":[
+				{"issue":{"short_id":"abc4","title":"Fix login","status":"open"},"score":0.032787},
+				{"issue":{"short_id":"abc5","title":"Update login docs","status":"open"},"score":0.032258}]}`)
+			assert.Contains(t, out, "issue=abc4 "+tc.first)
+			assert.Contains(t, out, "issue=abc5 "+tc.second)
+		})
+	}
+}
+
+func TestSearchAgentCommentFieldOrder(t *testing.T) {
+	for _, tc := range []struct{ name, url, expected string }{
+		{"without URL", "", `excerpt=body comment=c:abc123 comment_excerpt=decision`},
+		{"with URL", `,"web_url":"https://example.test/issue"`, `excerpt=body web_url=https://example.test/issue comment=c:abc123 comment_excerpt=decision`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{"query":"decision","mode":"lexical","results":[{"issue":{"id":1,"short_id":"abc1","title":"title","status":"open","body":"body"},"score":1,"matched_in":["comments"],"matched_comment":{"handle":"c:abc123","excerpt":"decision"}` + tc.url + `}]}`
+			assert.Contains(t, renderSearch(t, cli.OutputAgent, body), tc.expected)
+		})
+	}
+}
+
+func TestPrintSearchResults_AgentBlocked(t *testing.T) {
+	body := `{"query":"artifact","mode":"lexical","results":[` +
+		`{"issue":{"short_id":"blk1","title":"Publish artifact","body":"","status":"open","revision":2},"blocked":true,"score":1.5,"matched_in":["title"]},` +
+		`{"issue":{"short_id":"rdy2","title":"Verify artifact","body":"","status":"open","revision":1},"score":1.0,"matched_in":["title"]}` +
+		`]}`
+	out := renderSearch(t, cli.OutputAgent, body)
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	require.Len(t, lines, 3)
+	assert.Contains(t, lines[1], "issue=blk1")
+	assert.Contains(t, lines[1], "blocked=true")
+	assert.Contains(t, lines[2], "issue=rdy2")
+	assert.NotContains(t, lines[2], "blocked=")
 }

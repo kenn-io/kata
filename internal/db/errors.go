@@ -175,6 +175,17 @@ func (e *CronPassoverMergeError) Error() string {
 // Unwrap lets callers match ErrProjectMergeCronPassover.
 func (e *CronPassoverMergeError) Unwrap() error { return ErrProjectMergeCronPassover }
 
+// CronPauseMergeError refuses a merge from a project whose cron is paused into
+// one whose cron is not, because the source's enabled jobs would start.
+type CronPauseMergeError struct {
+	SourceProject string
+	TargetProject string
+}
+
+func (e *CronPauseMergeError) Error() string {
+	return fmt.Sprintf("cron is paused in project %s but not in project %s, so the merge would start its enabled jobs", e.SourceProject, e.TargetProject)
+}
+
 // Issue sync sentinels.
 var (
 	// ErrIssueSyncNotEnabled is returned when issue sync state is required
@@ -528,3 +539,11 @@ func (e *FederationProjectNotEnrolledError) Error() string {
 }
 
 func (e *FederationProjectNotEnrolledError) Unwrap() error { return e.Err }
+
+// ExternalRootHolderError identifies the issue that owns a tracker issue's history.
+type ExternalRootHolderError struct {
+	IssueID int64
+}
+
+func (e *ExternalRootHolderError) Error() string { return ErrExternalRootAlreadyBound.Error() }
+func (e *ExternalRootHolderError) Unwrap() error { return ErrExternalRootAlreadyBound }

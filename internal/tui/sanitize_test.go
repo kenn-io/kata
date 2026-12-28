@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // assertSafeRender fails if rendered output contains raw ESC or CR
@@ -122,7 +124,7 @@ func TestSanitizeForDisplay(t *testing.T) {
 func TestListView_SanitizesMaliciousTitle(t *testing.T) {
 	lm := newListModel()
 	lm.loading = false
-	lm.issues = []Issue{
+	lm.issues = []tuiclient.Issue{
 		{UID: "01TEST-aaa1", ShortID: "aaa1", Title: "\x1b]0;HIJACK\x07normal title", Status: "open"},
 	}
 	out := lm.View(120, 30, viewChrome{})
@@ -139,7 +141,7 @@ func TestListView_SanitizesMaliciousTitle(t *testing.T) {
 // CSI sequence must be stripped before reaching the body window.
 func TestDetailView_SanitizesMaliciousBody(t *testing.T) {
 	dm := detailModel{
-		issue: &Issue{
+		issue: &tuiclient.Issue{
 			UID: "01TEST-42aa", ShortID: "42aa", Title: "x", Status: "open",
 			Body: "first line\n\x1b[2Joverwrite-attack\nthird",
 		},
@@ -154,7 +156,7 @@ func TestDetailView_SanitizesMaliciousBody(t *testing.T) {
 // TestCommentsTab_SanitizesMaliciousAuthorAndBody: comment author and
 // body are agent-supplied; both render paths must sanitize.
 func TestCommentsTab_SanitizesMaliciousAuthorAndBody(t *testing.T) {
-	cs := []CommentEntry{{
+	cs := []tuiclient.CommentEntry{{
 		ID: 1, Author: "alice\x1b[31m",
 		Body: "body line\rOVERWRITE",
 	}}

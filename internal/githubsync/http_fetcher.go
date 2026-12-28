@@ -13,6 +13,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
+
+	"go.kenn.io/kit/textcut"
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/issuesync"
@@ -22,6 +25,8 @@ const (
 	githubRESTAcceptHeader = "application/vnd.github+json"
 	githubAPIVersionHeader = "2022-11-28"
 	maxGitHubErrorBodySize = 8192
+	// requestTimeout covers the whole response, including a full page of large issues.
+	requestTimeout = 60 * time.Second
 )
 
 // TransportResolver resolves the scoped transport used for one GitHub binding.
@@ -156,6 +161,8 @@ func fetchRESTPagesWithClient[T any](ctx context.Context, f *HTTPFetcher, client
 		out = append(out, page...)
 		if phase != "" {
 			reportProgress(ctx, phase, len(out), 0)
+		} else {
+			issuesync.ReportActivity(ctx)
 		}
 		nextURL, err = nextGitHubLinkURL(currentURL, headers.Get("Link"))
 		if err != nil {
@@ -302,6 +309,9 @@ func (f *HTTPFetcher) clientForBinding(ctx context.Context, binding Binding) (*h
 	if client.CheckRedirect == nil {
 		client.CheckRedirect = noFollowGitHubRedirects
 	}
+	if client.Timeout == 0 {
+		client.Timeout = requestTimeout
+	}
 	transport, err := f.resolver.Transport(ctx, binding, client.Transport)
 	if err != nil {
 		return nil, err
@@ -445,7 +455,7 @@ func gitHubRESTStatusRetryable(status int, header http.Header, body []byte) bool
 }
 
 func gitHubHTTPStatusError(resource string, resp *http.Response) (error, []byte, error) {
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxGitHubErrorBodySize))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxGitHubErrorBodySize+utf8.UTFMax))
 	closeErr := resp.Body.Close()
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s request failed: %s: read response body: %w", resource, resp.Status, err)
@@ -459,7 +469,7 @@ func gitHubHTTPStatusError(resource string, resp *http.Response) (error, []byte,
 // gitHubStatusError records whether GitHub rate-limited the request, since a 403 alone reads as an auth failure.
 func gitHubStatusError(resource string, resp *http.Response, body []byte) error {
 	message := fmt.Sprintf("%s request failed: %s", resource, resp.Status)
-	if detail := strings.TrimSpace(redactTokenMaterial(string(body))); detail != "" {
+	if detail := strings.TrimSpace(redactTokenMaterial(textcut.PrefixBytes(string(body), maxGitHubErrorBodySize))); detail != "" {
 		message += ": " + detail
 	}
 	limited := resp.StatusCode == http.StatusForbidden && gitHubRESTStatusRetryable(resp.StatusCode, resp.Header, body)

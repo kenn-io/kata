@@ -34,7 +34,6 @@ type beadsIssue struct {
 	Status       string            `json:"status"`
 	Priority     int               `json:"priority"`
 	IssueType    string            `json:"issue_type"`
-	Owner        string            `json:"owner"`
 	Assignee     string            `json:"assignee"`
 	CreatedAt    time.Time         `json:"created_at"`
 	CreatedBy    string            `json:"created_by"`
@@ -130,6 +129,8 @@ type beadsImportSummary struct {
 	Unchanged int    `json:"unchanged"`
 	Comments  int    `json:"comments"`
 	Links     int    `json:"links"`
+
+	Items []generated.ImportItemResult `json:"items"`
 }
 
 func runBeadsImport(cmd *cobra.Command) error {
@@ -156,7 +157,7 @@ func runBeadsImport(cmd *cobra.Command) error {
 		return err
 	}
 
-	client, err := cli.HTTPClientFor(ctx, baseURL)
+	client, err := cli.LongRunningClientFor(ctx, baseURL)
 	if err != nil {
 		return err
 	}
@@ -307,8 +308,10 @@ func printBeadsImportResult(cmd *cobra.Command, bs []byte, projectID int64, skip
 	if skipped > 0 {
 		format += label + strconv.Itoa(skipped)
 	}
-	_, err := fmt.Fprintf(cmd.OutOrStdout(), format+"\n", args...)
-	return err
+	if _, err := fmt.Fprintf(cmd.OutOrStdout(), format+"\n", args...); err != nil {
+		return err
+	}
+	return cli.PrintSkippedImportParents(cmd.OutOrStdout(), summary.Items)
 }
 
 // withSkippedExternalDependencies adds a non-zero skip count to the import response.
@@ -407,13 +410,6 @@ func buildBeadsImportRequest(r io.Reader, comments map[string][]beadsComment, ac
 			labels = importlabels.AppendNormalized(labels, seenLabels, label)
 		}
 
-		var owner *string
-		for _, candidate := range []string{b.Owner, b.Assignee} {
-			if trimmed := strings.TrimSpace(candidate); trimmed != "" {
-				owner = &trimmed
-				break
-			}
-		}
 		author := strings.TrimSpace(b.CreatedBy)
 		if author == "" {
 			author = actor
@@ -443,7 +439,7 @@ func buildBeadsImportRequest(r io.Reader, comments map[string][]beadsComment, ac
 			Title:        b.Title,
 			Body:         strings.TrimRight(b.Description, "\n") + beadsFooter(b, commentCount),
 			Author:       author,
-			Owner:        owner,
+			Owner:        cli.OptionalString(strings.TrimSpace(b.Assignee)),
 			Priority:     mapBeadsPriority(b.Priority),
 			Status:       status,
 			ClosedReason: closedReason,

@@ -13,13 +13,13 @@ import (
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/pgstore"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 func TestDirectSpokeSearchPostgresWithoutPgvector(t *testing.T) {
 	ctx := t.Context()
 	hub, _, project, issue, _ := daemontest.NewFederationSearchHub(t)
-	dsn, cleanup := testenv.NewPlainPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPlainPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	store, err := pgstore.Open(ctx, dsn)
 	require.NoError(t, err)

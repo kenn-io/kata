@@ -6,21 +6,23 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/BurntSushi/toml"
 	"github.com/gofrs/flock"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/agentsetup"
 
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/config"
 )
 
@@ -84,9 +86,7 @@ func TestAgentSetupInstallsClaudeHooks(t *testing.T) {
 func TestAgentSetupMCPClaude(t *testing.T) {
 	home := isolateAgentHookHomes(t)
 	fixtureDir := t.TempDir()
-	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(fixtureDir, executableName("claude")), "./testdata/codex-agent") //nolint:gosec // Test-controlled fixture.
-	output, err := cmd.CombinedOutput()
-	require.NoError(t, err, string(output))
+	realdaemon.InstallProgram(t, filepath.Join(fixtureDir, "claude"))
 	t.Setenv("PATH", t.TempDir())
 	path := filepath.Join(home, "claude", ".claude.json")
 	report, err := runAgentSetup(t, "claude")
@@ -486,12 +486,8 @@ func TestAgentSetupCodexTrustAndDeadlines(t *testing.T) {
 	require.Equal(t, 1, status.HookCount)
 	require.Contains(t, status.NextStep, "/hooks")
 	t.Setenv("TEST_HOOK_TRUST", "trusted")
-	t.Setenv("KATA_TEST_CODEX_AGENT", "slow")
-	status, err = checkAgentSetup(t.Context(), "codex")
-	require.NoError(t, err)
-	require.Equal(t, "ok", string(status.State), status.Reason)
 	t.Setenv("KATA_TEST_CODEX_AGENT", "hang")
-	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond) //nolint:kennlint // deadlinetest: this Codex never answers, so only the deadline can end the check
 	defer cancel()
 	status, err = checkAgentSetup(ctx, "codex")
 	require.NoError(t, err)
@@ -499,25 +495,31 @@ func TestAgentSetupCodexTrustAndDeadlines(t *testing.T) {
 	require.Contains(t, status.Reason, "deadline exceeded")
 }
 
-func TestAgentSetupCodexSlowFirstStart(t *testing.T) {
+// The first start of Codex can take longer than kata waits for other agents. Kit
+// limits a Codex check itself, so kata must not add a shorter limit.
+func TestAgentSetupTimeLimitPerAgent(t *testing.T) {
 	isolateAgentHookHomes(t)
-	installCodexAgentFixture(t, "cold")
-	t.Setenv("TEST_HOOK_TRUST", "trusted")
-
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	out, stderr, err := clitest.ExecuteRootCaptureWithInput(ctx, t, "", "agent", "setup", "codex", "--json")
-	var report agentSetupReport
-	require.NoError(t, json.Unmarshal([]byte(out), &report), out)
-	require.NoError(t, err, stderr, report.Rows)
-	require.Len(t, report.Rows, 1)
-	require.Equal(t, "ok", report.Rows[0].State)
-	require.Equal(t, 3, report.Rows[0].HookCount)
-
-	doctorCtx, doctorCancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer doctorCancel()
-	check := doctorAgent(doctorCtx, "codex")
-	require.Equal(t, "ok", string(check.Status), check.Summary)
+	for _, tc := range []struct {
+		agent   string
+		expires bool
+	}{{"codex", false}, {"claude", true}} {
+		t.Run(tc.agent, func(t *testing.T) {
+			saved := checkAgentHook
+			t.Cleanup(func() { checkAgentHook = saved })
+			synctest.Test(t, func(t *testing.T) {
+				calls := 0
+				checkAgentHook = func(ctx context.Context, _ agenthook.Agent, _ agenthook.InstallOptions) (agenthook.CheckResult, error) {
+					calls++
+					time.Sleep(20 * time.Second)
+					assert.Equal(t, tc.expires, ctx.Err() != nil)
+					return agenthook.CheckResult{State: agenthook.CheckOK}, nil
+				}
+				_, err := checkAgentSetup(t.Context(), tc.agent)
+				require.NoError(t, err)
+				require.Positive(t, calls)
+			})
+		})
+	}
 }
 
 func TestAgentSetupMovedExecutableGuidance(t *testing.T) {
@@ -1244,13 +1246,10 @@ func installClaudeAgentFixture(t *testing.T) {
 	t.Setenv("PATH", dir)
 }
 
-// installCodexAgentFixture builds a fake Codex app-server; Kit's fixture is internal to Kit.
+// installCodexAgentFixture puts a fake Codex app-server first on PATH.
 func installCodexAgentFixture(t *testing.T, mode string) {
 	t.Helper()
-	dir := t.TempDir()
-	cmd := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(dir, executableName("codex")), "./testdata/codex-agent") //nolint:gosec // Arguments and destination are test controlled.
-	out, err := cmd.CombinedOutput()
-	require.NoError(t, err, string(out))
+	dir := filepath.Dir(realdaemon.Program(t, "codex"))
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("KATA_TEST_CODEX_AGENT", mode)
 }

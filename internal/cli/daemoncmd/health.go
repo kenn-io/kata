@@ -72,7 +72,7 @@ func NewHealthCmd() *cobra.Command {
 			} else if selected.Kind == "local" {
 				selected.Home, _ = config.KataHome()
 			}
-			selected = cli.WithDiagnosisAction(selected)
+			selected = cli.WithDiagnosisAction(cmd.Context(), selected)
 			warning := func() error {
 				if b.Embeddings == nil || (b.Embeddings.Credential != "missing" && b.Embeddings.Credential != "rejected") {
 					return nil

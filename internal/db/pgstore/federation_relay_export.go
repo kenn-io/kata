@@ -7,6 +7,7 @@ import (
 	"iter"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/feddb"
 )
 
 // ExportRelayState is restricted to full owner backups by its JSONL callers.
@@ -126,7 +127,7 @@ func importRelayState(ctx context.Context, tx *sql.Tx, record db.ImportRecord) e
 	if err := db.ValidateRelayDeliveryRecord(record); err != nil {
 		return err
 	}
-	revoked, err := relayBindingRevokedTx(ctx, tx, db.RelayDeliveryRecordBindingUID(record))
+	revoked, err := relayBindingRevokedTx(ctx, tx, feddb.RelayDeliveryRecordBindingUID(record))
 	if err != nil || revoked {
 		return err
 	}

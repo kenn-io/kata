@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,6 +14,9 @@ import (
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/time/rate"
+
+	"go.kenn.io/kata/internal/storageadmin"
 	kataclient "go.kenn.io/kata/pkg/client"
 )
 
@@ -234,8 +238,9 @@ func mustBoundTeammateScope(t *testing.T) *Scope {
 	return s
 }
 
-// All registered native issue mutations share the same optional contribution
-// channel. Exercise the SDK schema and actual outgoing requests together.
+// Every write that lists teammate must honor it. Exercise the SDK schema and
+// actual outgoing requests together, then hold every listed tool to these cases:
+// a new write that lists teammate fails until it has a case here.
 func TestMCPDisplayContributionPerCall(t *testing.T) {
 	var mu sync.Mutex
 	var headers []string
@@ -246,6 +251,16 @@ func TestMCPDisplayContributionPerCall(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/api/v1/health" {
 			writeJSON(w, map[string]any{"ok": true, "api_schema_version": "0.18.0"})
+			return
+		}
+		if strings.Contains(r.URL.Path, "/cron/runs/") {
+			// Run evidence stores the contribution as a body field.
+			var body struct {
+				Teammate string `json:"teammate"`
+			}
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+			headers = append(headers, body.Teammate)
+			writeJSON(w, map[string]any{"replayed": false, "run": map[string]any{"uid": "01ARZ3NDEKTSV4RRFFQ69G5FAV"}})
 			return
 		}
 		if r.Method != http.MethodGet {
@@ -282,7 +297,7 @@ func TestMCPDisplayContributionPerCall(t *testing.T) {
 	defer daemon.Close()
 	client, err := kataclient.NewWithHTTPClient(daemon.URL, daemon.Client())
 	require.NoError(t, err)
-	session := connectTestServerWithOptions(t, Options{Client: client, LongRunningClient: client, Scope: NewAllScope(), Actor: "coordinator", Version: "test", Teammate: "default-1"})
+	session := connectTestServerWithOptions(t, Options{Client: client, LongRunningClient: client, Scope: NewAllScope(), Actor: "coordinator", Version: "test", Teammate: "default-1", Admission: newToolAdmission(rate.Inf, 1, 1)})
 	cases := []struct {
 		tool   string
 		args   map[string]any
@@ -307,6 +322,7 @@ func TestMCPDisplayContributionPerCall(t *testing.T) {
 		{"kata_claim", nil, 1},
 		{"kata_set_label", map[string]any{"label": "ready", "present": true}, 1},
 		{"kata_set_label", map[string]any{"label": "ready", "present": false}, 1},
+		{"kata_checklist", map[string]any{"action": "add", "text": "Read"}, 1},
 		{"kata_set_metadata", map[string]any{"patch": map[string]any{"context": "keep"}}, 1},
 		{"kata_set_deadline", map[string]any{"clear_deadline": true}, 1},
 		{"kata_set_schedule", map[string]any{"clear_schedule": true}, 1},
@@ -319,6 +335,7 @@ func TestMCPDisplayContributionPerCall(t *testing.T) {
 		{"kata_lease", map[string]any{"action": "release"}, 1},
 		{"kata_lease_force_release", map[string]any{"reason": "Operator handoff"}, 1},
 		{"kata_lease_steal", map[string]any{"reason": "Operator handoff"}, 3},
+		{"kata_cron_run_observe", map[string]any{"uid": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "project": "spoke-project", "expected_revision": 0, "status": "running", "summary": map[string]any{"version": 1}}, 1},
 	}
 	for _, tc := range cases {
 		t.Run(tc.tool+fmt.Sprint(tc.args), func(t *testing.T) {
@@ -334,7 +351,7 @@ func TestMCPDisplayContributionPerCall(t *testing.T) {
 				t.Run(selection.name, func(t *testing.T) {
 					args := map[string]any{"ref": "spoke-project#abc1"}
 					maps.Copy(args, tc.args)
-					if tc.tool == "kata_create" {
+					if tc.tool == "kata_create" || tc.tool == "kata_cron_run_observe" {
 						delete(args, "ref")
 					}
 					if selection.value != nil {
@@ -362,4 +379,57 @@ func TestMCPDisplayContributionPerCall(t *testing.T) {
 			}
 		})
 	}
+
+	honored := map[string]bool{}
+	for _, tc := range cases {
+		honored[tc.tool] = true
+	}
+	bound := mustBoundTeammateScope(t)
+	allowlist, err := NewAllowlistScope([]ProjectIdentity{
+		{ID: 42, UID: "01ARZ3NDEKTSV4RRFFQ69G5FAA", Name: "spoke-project"},
+		{ID: 43, UID: "01ARZ3NDEKTSV4RRFFQ69G5FAB", Name: "hub-project"},
+	})
+	require.NoError(t, err)
+	admin, err := storageadmin.New(storageadmin.Config{Root: t.TempDir(), SourceDSN: "source.db"})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, admin.Close()) })
+	for name, scope := range map[string]*Scope{"bound": bound, "allowlist": allowlist, "all": NewAllScope()} {
+		t.Run("listed tools/"+name, func(t *testing.T) {
+			options := Options{Client: inertTestClient(t), Scope: scope, Actor: "coordinator", Version: "test", Events: true, StorageAdmin: admin, EnableTokenAdmin: true, StartupSections: ServeStartupSections(), ServeStartup: true}
+			startup, err := connectRawTestServerWithOptions(t, options).ListTools(t.Context(), nil)
+			require.NoError(t, err)
+			loaded, err := connectTestServerWithOptions(t, options).ListTools(t.Context(), nil)
+			require.NoError(t, err)
+			require.Greater(t, len(loaded.Tools), len(startup.Tools))
+			for _, tool := range startup.Tools {
+				requireTeammateDiscovery(t, tool, honored[tool.Name])
+			}
+			listed := map[string]bool{}
+			for _, tool := range loaded.Tools {
+				requireTeammateDiscovery(t, tool, honored[tool.Name])
+				listed[tool.Name] = true
+			}
+			for tool := range honored {
+				require.True(t, listed[tool], "%s is not listed", tool)
+			}
+		})
+	}
+}
+
+// requireTeammateDiscovery applies the rule documented for MCP clients to one
+// listed tool and compares it with whether the tool honors a per-call teammate.
+func requireTeammateDiscovery(t *testing.T, tool *sdkmcp.Tool, honored bool) {
+	t.Helper()
+	schema := tool.InputSchema.(map[string]any)
+	properties, _ := schema["properties"].(map[string]any)
+	property, present := properties["teammate"].(map[string]any)
+	required, _ := schema["required"].([]any)
+	types, _ := property["type"].([]any)
+	optionalString := present && !slices.Contains(required, any("teammate")) &&
+		(property["type"] == "string" || slices.Contains(types, any("string")))
+	if !tool.Annotations.ReadOnlyHint {
+		require.Equal(t, present, optionalString, "%s: a write must list teammate as an optional string", tool.Name)
+	}
+	require.Equal(t, honored, optionalString && !tool.Annotations.ReadOnlyHint,
+		"%s: clients detect per-call teammate support from an optional string teammate and readOnlyHint false; add a case above for a write that lists teammate", tool.Name)
 }

@@ -4,12 +4,13 @@ import (
 	"bytes"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
+	"github.com/clipperhouse/uax29/v2/graphemes"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/text"
+	"go.kenn.io/kit/textcut"
 )
 
 // agentWrapMarker ends each piece of a line split where no space break is
@@ -152,7 +153,7 @@ func softWrapLine(b *strings.Builder, prefix, rest string, width int, split bool
 			cur = string(cont)
 			continue
 		}
-		n := RuneFloor(rest, room-len(agentWrapMarker))
+		n := runeFloor(rest, room-len(agentWrapMarker))
 		b.WriteString(cur)
 		b.WriteString(rest[:n])
 		if split {
@@ -206,10 +207,10 @@ func startsMarkdownBlock(s string) bool {
 }
 
 // hardSplitLine writes line in pieces of at most width bytes, marker included,
-// without splitting a UTF-8 character.
+// without splitting a character.
 func hardSplitLine(b *strings.Builder, line string, width int) {
 	for len(line) > width {
-		n := RuneFloor(line, width-len(agentWrapMarker))
+		n := runeFloor(line, width-len(agentWrapMarker))
 		b.WriteString(line[:n])
 		b.WriteString(agentWrapMarker)
 		b.WriteByte('\n')
@@ -218,17 +219,13 @@ func hardSplitLine(b *strings.Builder, line string, width int) {
 	b.WriteString(line)
 }
 
-// RuneFloor returns the largest n <= limit that ends on a character boundary
+// runeFloor returns the largest n <= limit that ends on a character boundary
 // of s, and at least one whole character so splitting always progresses.
-func RuneFloor(s string, limit int) int {
-	if limit >= len(s) {
-		return len(s)
+func runeFloor(s string, limit int) int {
+	if n := len(textcut.PrefixBytes(s, limit)); n > 0 {
+		return n
 	}
-	for n := limit; n > 0; n-- {
-		if utf8.RuneStart(s[n]) {
-			return n
-		}
-	}
-	_, size := utf8.DecodeRuneInString(s)
-	return size
+	chars := graphemes.FromString(s)
+	chars.Next()
+	return chars.End()
 }

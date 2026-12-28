@@ -66,6 +66,7 @@ func TestArchivedProject_SurfaceHandlersReturn404(t *testing.T) {
 		{"digestProject", http.MethodGet,
 			"/api/v1/projects/" + pid + "/digest?since=" +
 				url.QueryEscape(time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)), nil},
+		{"claimNextReadyIssue", http.MethodPost, "/api/v1/projects/" + pid + "/ready/actions/claim", map[string]any{"actor": "tester", "ttl_seconds": 300}},
 		{"readyIssues", http.MethodGet, "/api/v1/projects/" + pid + "/ready", nil},
 		{"listLabels", http.MethodGet, "/api/v1/projects/" + pid + "/labels", nil},
 		{"searchIssues", http.MethodGet, "/api/v1/projects/" + pid + "/search?q=anything", nil},

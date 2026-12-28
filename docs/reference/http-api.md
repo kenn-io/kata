@@ -28,7 +28,7 @@ non-cacheable. Read cron capabilities first: `usage.source` is `agentsview` or
 
 ## Search configuration header
 
-When the answering daemon has an embeddings provider, search responses include
+When the answering daemon has an embeddings provider, per-project search responses include
 `X-Kata-Embeddings-Configured: true`, even if the index is empty or read-only
 mode forces lexical search. When no provider is configured, the header is
 `false`. The response body does not change.
@@ -353,6 +353,23 @@ and the object stays intact in scoped responses and history. Automatic capture
 is a [CLI client preference](configuration.md#closing-session-transcripts), not
 daemon-side session discovery; see that reference for AgentsView compatibility.
 
+From API `0.158.0`, `GET /api/v1/audit/closes` returns the stored `transcript`
+on each close that recorded one. Supply `project_id` and optionally `issue`
+(a short ID, qualified ref in that project, or issue UID) or `session`
+(the exact, case-sensitive `session_id`). Encode `#` as `%23` in a query.
+All filters apply together. The session filter matches across agents.
+A malformed transcript is omitted and cannot match `session`.
+
+A close stays in the project that recorded it. With `issue`, the response
+includes the issue's closes from every project it has been in that the caller
+can access. With `session`, it includes the session's closes from every project
+the caller can access. Without either filter, it includes only closes recorded
+in `project_id`. If the issue now belongs to a project other than `project_id`,
+the row's `issue` field contains its current `project#short_id`.
+
+The `actor` filter selects who closed the issue. Check the daemon version
+before using these filters because older daemons can silently ignore them.
+
 Starting in API `0.52.0`, close requests accept `transcript_selection` with
 `project_id` and a required `record` flag. A recorded selection requires a
 candidate `transcript`, while an opt-out can omit it. When you supply a
@@ -373,6 +390,14 @@ Starting in API `0.69.0`, a successful close can include
 `parent_ready`, an issue reference for an open parent with no open children.
 The field is omitted for retries, dry runs, unchanged closes, inaccessible
 parents, and when the advisory lookup fails.
+
+Closing an issue as a duplicate or superseded, or
+previewing that close with `dry_run`, can include `successor` and `unblocked`.
+`successor` is an issue reference for the replacement, which is still open.
+`unblocked` lists references for the other open issues left with no open blocker.
+The two fields always appear together. They are omitted for retries, unchanged
+closes, and inaccessible issues, and when no issue is left without an open
+blocker or the advisory lookup fails.
 
 Starting in API `0.156.0`, a successful issue PATCH can include
 `blocking_cycles`, which lists cycles of open issues completed by newly added
@@ -576,6 +601,9 @@ This table highlights notable changes. Marker history starts at `0.44.0`.
 
 | Version | Change |
 | --- | --- |
+| `0.159.0` | `GET /api/v1/doctor` reports `agentsview.state` as `unsupported_version` when AgentsView is older than Kata supports, with the version it reported in `agentsview.api_version`. AgentsView API versions from 15 up are accepted, not only 15 and 29. See [AgentsView usage](configuration.md#agentsview-usage). |
+| `0.158.0` | Close audit rows include recorded transcripts and accept `issue` and `session` filters. |
+| `0.157.0` | Claim the next ready issue in one request. See [Claim the next ready issue](#claim-the-next-ready-issue). Federation status can also report `history_starts_at`, when a direct spoke's copy of the project's history starts. |
 | `0.156.0` | Issue edits can report open blocking cycles through newly added links in `blocking_cycles`. |
 | `0.155.0` | Filter issue references by status before applying the result limit. |
 | `0.154.0` | Filter event polls and streams by repeatable `type` and `exclude_type` prefixes. Older daemons ignore these parameters. See [Event type filters](#event-type-filters). |
@@ -767,6 +795,11 @@ estimated size of the signed reset checkpoint the root would build now and the
 capacity limit that refuses new relay enrollments and resets once exceeded. If
 the measurement fails, the project includes `relay_checkpoint_error` instead of
 the size fields, and the rest of the response is unaffected.
+
+A project pulled directly from a hub includes
+`history_starts_at`, the time the spoke's copy of the project's history starts.
+The field is absent for hubs, relay spokes, and spokes that have not pulled the
+project yet.
 
 A spoke's `last_error` is display text: each hub error response in it reads
 `code: message`. Starting with API 0.87.0, `last_hub_errors` lists those hub
@@ -1044,6 +1077,61 @@ To fetch the highest-priority due issue, combine `sort=priority` with
 check the API version first; against older daemons, they fall back to fetching
 the full queue and selecting on the client.
 
+## Claim the next ready issue
+
+`POST /api/v1/projects/{project_id}/ready/actions/claim` takes `ttl_seconds`
+(60 to 86400), optional `actor`, and optional `labels` and `exclude_labels`
+arrays. The daemon picks the highest-priority ready issue that has no owner and
+assigns it to the caller in one transaction, so two callers can't take the same
+issue.
+
+The response has three fields:
+
+- `issue` is the claimed issue, or `null` if no issue is ready.
+- `changed` is `true` if this request assigned the issue.
+- `held` is `true` if the issue is open, the caller's actor name owns it, and that
+  ownership hasn't expired. Start work only when it is `true`.
+
+To retry safely, send an `Idempotency-Key` header (up to 256 characters). Within
+a project, repeating a request with the same key returns the same issue, with
+its current details. If no issue was ready, the key stays unused and you can send
+it again. Purging the issue also removes its key, so the same key can then claim
+another issue.
+
+`held` compares actor names, not claims. A retry also reports `true` if the issue
+was released or expired and then claimed again under the same actor name. If
+concurrent runs need to tell their claims apart, use a different actor name for
+each run.
+
+The daemon returns HTTP 409 if:
+
+- the key was already used with a different actor or options, or from another
+  spoke
+- the issue claimed with the key was deleted or moved, or the caller can't
+  access it
+- the project is on a read-only spoke (`federated_read_only`)
+- the project is on a spoke that can't send the claim to its hub
+  (`federated_claim_next_unsupported`)
+
+A writable spoke sends its unsent changes and then the claim to its hub. It
+returns the issue after syncing the assignment, or `issue: null` if the hub has
+no ready issue. The owner is the enrollment's actor, whatever `actor` the
+request names. The spoke never picks an issue itself.
+
+After leaving the hub, a spoke can still replay the claims it sent, even with a
+different local actor. It can't replay claims made on the hub or another spoke.
+
+If the spoke gets no confirmed result, it returns one of these errors:
+
+| Status and code | `error.data` | What to do |
+| --- | --- | --- |
+| `503 federation_offline` | `sent: false` | This attempt sent no claim. Send the request again with the same `Idempotency-Key`. |
+| `504 claim_pending` | `sent: true`, `pending: true` | The hub may have assigned an issue. Repeat the request with the same `Idempotency-Key`. If you sent no key, check current assignments first. |
+
+See [Claiming the next issue from a spoke](../operations/federation.md#claiming-the-next-issue-from-a-spoke)
+for the requirements, and [Claim from a spoke](cli.md#claim-from-a-spoke) for
+retries after the spoke leaves its hub.
+
 ## Temporary assignments
 
 `POST /api/v1/projects/{project_id}/issues/{ref}/actions/claim` accepts an
@@ -1182,6 +1270,10 @@ and status along with `oversized: true`, so a page of up to 100 compact rows
 stays under 8 MiB and still reaches the next cursor. `compact=true` requires
 API 0.43.0; older daemons ignore it and return full rows.
 
+Pass `omit_body=true` to return each row with an empty `body` (`""`). Rows keep
+all their metadata, and large rows are not stubbed. Older daemons ignore it and
+return full rows.
+
 To filter for issues with unset priority, pass `priority=none`. That filter is
 mutually exclusive with `max_priority`; numeric `priority` accepts 0 through 4,
 and `max_priority` excludes unset priorities. The global route also accepts
@@ -1210,6 +1302,16 @@ same `next_cursor`, `complete`, and `truncated` fields, without the
 200-candidate ceiling of ranked search. The query, filters, daemon, and
 authorization scope must stay the same across pages, and search does not
 provide `total`.
+
+`GET /api/v1/search?q=Retry-After&mode=lexical`
+returns one oldest-first page across all visible active projects. It requires
+`mode=lexical` and accepts `status`, `include_deleted`, `limit` (default 20),
+`cursor`, and repeated `label`, `exclude_label`, and `project_ids` parameters.
+The singular `project_id` is rejected; use `project_ids` to restrict the scope.
+Each hit includes `project_name`, `qualified_id` (`project#ref`), and
+`issue.project_uid`. Use `next_cursor` with the same query, filters, and
+scope. Archived projects stay excluded even with `include_deleted=true`.
+Issue-scoped tokens cannot use this endpoint.
 
 Other searches keep ranked ordering and bounded candidate retrieval with no
 continuation cursor. `complete` is false for truncated or degraded results and
@@ -1356,6 +1458,21 @@ If a snapshot request sends a matching `If-None-Match`, the daemon returns
 daemon captures the response cursor in the same consistent storage read.
 Browser events act as invalidations: the SPA refreshes the snapshot instead of
 building a second state store from event payloads.
+
+To load another issue without downloading the same list again, pass the
+`list_version` from an earlier snapshot, unchanged, as the `list_version` query
+parameter. If the list is still current, the response has `list_reused: true`
+and empty `catalog`, `collection`, and `collection_links` arrays; keep those
+three from the snapshot that supplied the version. Keep its `closed_total` too,
+because a reused response can omit it even when you pass `closed_limit`.
+`selected` and the other fields are returned as usual.
+
+Changing `selected_issue_uid` or `include_history` keeps the version valid. A
+new event cursor, or a change to the view, filters, limits, or the caller's
+access, returns the full list with a new `list_version` and no `list_reused`.
+Requests with the Ready filter, requests with `include_descendants=true`, and text searches that report the
+`search_by_meaning` capability never reuse the list and omit both fields.
+Older daemons ignore the parameter and also omit both.
 
 An `issue.closed` event includes `actor_subject` when an embedding host supplies
 a nonempty closing principal subject that is valid UTF-8 without NUL bytes.

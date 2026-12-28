@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/daemontest"
+	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/vector"
@@ -233,7 +234,7 @@ func fillGeneration(ctx context.Context, t *testing.T, store db.Storage, idx *ve
 	}
 }
 
-func TestHybridSearchAutoDegradesOnVectorFailure(t *testing.T) {
+func TestHybridSearchDegradesOnVectorFailure(t *testing.T) {
 	ctx := t.Context()
 	store := newReconcilerTestStore(t)
 	proj, _ := store.CreateProject(ctx, "spoke-project")
@@ -241,26 +242,23 @@ func TestHybridSearchAutoDegradesOnVectorFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	idx := daemontest.OpenTestVectorIndex(t)
-	activateFixedGeneration(ctx, t, store, idx)
-
-	res, err := Hybrid(ctx, store, idx, daemontest.FailingEmbedClient(t, http.StatusServiceUnavailable), HybridParams{
-		ProjectID: proj.ID, Query: "login", Limit: 10, Requested: "auto",
-	})
-	if err != nil {
-		t.Fatalf("auto must degrade, not error: %v", err)
-	}
-	if res.Mode != ModeLexical || !res.Degraded {
-		t.Fatalf("auto with a failing embedder should degrade to labeled lexical: %#v", res)
-	}
-	if res.DegradedReason == "" {
-		t.Fatal("degraded result must carry a reason")
-	}
-	if len(res.Hits) != 1 {
-		t.Fatalf("degraded lexical must still return the FTS hit, got %d", len(res.Hits))
+	emb := daemontest.FailingEmbedClient(t, http.StatusServiceUnavailable)
+	key := emb.Generation().Fingerprint()
+	require.NoError(t, idx.EnsureBuilding(ctx, key, emb.Generation()))
+	require.NoError(t, idx.CutOver(ctx, key))
+	for _, mode := range []string{"auto", "hybrid"} {
+		res, err := Hybrid(ctx, store, idx, emb, HybridParams{ProjectID: proj.ID, Query: "login", Limit: 10, Requested: mode})
+		require.NoError(t, err, mode)
+		require.Equal(t, ModeLexical, res.Mode, mode)
+		require.True(t, res.Degraded, mode)
+		require.NotEmpty(t, res.DegradedReason, mode)
+		require.NotContains(t, res.DegradedReason, "isn't ready yet", mode)
+		require.NotContains(t, res.DegradedReason, "backfilling", mode)
+		require.Len(t, res.Hits, 1, mode)
 	}
 }
 
-func TestHybridSearchExplicitHybridLegFailureReturns503(t *testing.T) {
+func TestHybridSearchModelUnavailable(t *testing.T) {
 	ctx := t.Context()
 	store := newReconcilerTestStore(t)
 	proj, _ := store.CreateProject(ctx, "spoke-project")
@@ -268,21 +266,24 @@ func TestHybridSearchExplicitHybridLegFailureReturns503(t *testing.T) {
 		t.Fatal(err)
 	}
 	idx := daemontest.OpenTestVectorIndex(t)
-	activateFixedGeneration(ctx, t, store, idx)
-
-	_, err := Hybrid(ctx, store, idx, daemontest.FailingEmbedClient(t, http.StatusServiceUnavailable), HybridParams{
-		ProjectID: proj.ID, Query: "login", Limit: 10, Requested: "hybrid",
-	})
-	if err == nil {
-		t.Fatal("explicit hybrid with a failing vector leg must error, not degrade")
-	}
+	emb, err := embedding.New(embedding.Config{Model: "m", Dims: 2, Endpoint: func(context.Context) (string, error) { return "", errors.New("download failed") }})
+	require.NoError(t, err)
+	params := HybridParams{ProjectID: proj.ID, Query: "login", Limit: 10, Requested: "hybrid"}
+	key := emb.Generation().Fingerprint()
+	require.NoError(t, idx.EnsureBuilding(ctx, key, emb.Generation()))
+	require.NoError(t, idx.CutOver(ctx, key))
+	res, err := Hybrid(ctx, store, idx, emb, params)
+	require.NoError(t, err)
+	require.Equal(t, ModeLexical, res.Mode)
+	require.Len(t, res.Hits, 1)
+	require.True(t, res.Degraded)
+	require.Contains(t, res.DegradedReason, "download failed")
+	params.Requested = "semantic"
+	_, err = Hybrid(ctx, store, idx, emb, params)
 	var me *ModeError
-	if !errors.As(err, &me) {
-		t.Fatalf("want *modeError, got %T: %v", err, err)
-	}
-	if me.Status() != 503 {
-		t.Fatalf("leg failure under an explicit mode should be 503, got %d", me.Status())
-	}
+	require.ErrorAs(t, err, &me)
+	require.Equal(t, 503, me.Status())
+	require.ErrorContains(t, err, "download failed")
 }
 
 func TestVectorLegUnavailable_CredentialFailureWithNilIndexPreservesReason(t *testing.T) {
@@ -862,7 +863,13 @@ func TestSemanticSearchLabelANDAndExclusion(t *testing.T) {
 
 type labelsByIssuesCountingStore struct {
 	db.Storage
-	calls int
+	calls        int
+	issueBatches [][]string
+}
+
+func (s *labelsByIssuesCountingStore) IssuesByUIDs(ctx context.Context, uids []string, include db.IncludeDeleted) (map[string]db.Issue, error) {
+	s.issueBatches = append(s.issueBatches, slices.Clone(uids))
+	return s.Storage.IssuesByUIDs(ctx, uids, include)
 }
 
 func (s *labelsByIssuesCountingStore) LabelsByIssues(ctx context.Context, projectID int64, issueIDs []int64) (map[int64][]string, error) {
@@ -1328,4 +1335,74 @@ func TestHydrateVectorHitsStopsAfterLabeledBatch(t *testing.T) {
 	require.Len(t, got, 1)
 	require.Equal(t, target.UID, got[0].Issue.UID)
 	require.Equal(t, []int{1}, store.batchSizes)
+}
+
+func TestCommentEmbeddingSearch(t *testing.T) {
+	ctx := t.Context()
+	store := newReconcilerTestStore(t)
+	idx := daemontest.OpenTestVectorIndex(t)
+	project, err := store.CreateProject(ctx, "example-project")
+	require.NoError(t, err)
+	other, err := store.CreateProject(ctx, "other-project")
+	require.NoError(t, err)
+	create := func(id int64, title string, comments ...string) db.Issue {
+		t.Helper()
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: id, Title: title, Author: "tester"})
+		require.NoError(t, err)
+		for _, body := range comments {
+			_, _, err = store.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: body})
+			require.NoError(t, err)
+		}
+		return issue
+	}
+	issue := create(project.ID, "network behavior", "use exponential backoff", "retry later")
+	otherIssue := create(other.ID, "elsewhere", "use exponential backoff")
+	emb := daemontest.MappedVectorEmbedClient(t, "m", 4, func(text string) []float32 {
+		switch text {
+		case embedding.EmbedText("weak issue", ""):
+			return []float32{.6, .8, 0, 0}
+		case "reconnect storm", "first reply", "second reply":
+			return []float32{1, 0, 0, 0}
+		case "use exponential backoff":
+			return []float32{.8, .6, 0, 0}
+		case "retry later":
+			return []float32{.6, .8, 0, 0}
+		}
+		return []float32{0, 1, 0, 0}
+	})
+	cfg := config.EmbeddingsConfig{Comments: true}
+	r := NewConfiguredEmbeddingReconciler(store, idx, emb, cfg, httpd.EventPublisher{}, nil, nil, nil, nil, nil)
+	require.NoError(t, r.ReconcileOnce(ctx))
+	p := HybridParams{ProjectID: project.ID, Query: "reconnect storm", Limit: 10}
+	for _, mode := range []string{"semantic", "hybrid"} {
+		p.Requested = mode
+		counting := &labelsByIssuesCountingStore{Storage: store}
+		res, err := Hybrid(ctx, counting, idx, emb, p)
+		require.NoError(t, err)
+		require.Equal(t, [][]string{{issue.UID}}, counting.issueBatches)
+		require.Len(t, res.Hits, 1)
+		require.Equal(t, issue.UID, res.Hits[0].Issue.UID)
+		require.Equal(t, []string{"semantic"}, res.Hits[0].MatchedIn)
+		if mode == "semantic" {
+			require.InDelta(t, .8, res.Hits[0].Score, .001)
+		}
+	}
+	// UI meaning search passes its candidate IDs directly to the vector leg.
+	p.AllowedIssueIDs = []int64{otherIssue.ID}
+	hits, _, err := QueryIndex(ctx, store, idx, emb.Generation().Fingerprint(), []float32{1, 0, 0, 0}, p, 10)
+	require.NoError(t, err)
+	require.Empty(t, hits)
+
+	// Two comments on one issue fill the first window. Its next comment
+	// match beats the weaker issue that would otherwise fill the result.
+	create(project.ID, "weak issue")
+	strong := create(project.ID, "strong discussion", "first reply", "second reply")
+	require.NoError(t, r.ReconcileOnce(ctx))
+	SetCandidateLimitsForTest(t, 2, 10)
+	p.AllowedIssueIDs = nil
+	hits, _, err = QueryIndex(ctx, store, idx, emb.Generation().Fingerprint(), []float32{1, 0, 0, 0}, p, 2)
+	require.NoError(t, err)
+	require.Len(t, hits, 2)
+	require.Equal(t, strong.UID, hits[0].Issue.UID)
+	require.Equal(t, issue.UID, hits[1].Issue.UID)
 }

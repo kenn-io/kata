@@ -7,7 +7,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db/pgstore"
 	"go.kenn.io/kata/internal/db/pgstore/pgstoretest"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 )
 
 // Clones share the installed schema but not the instance identity, which
@@ -71,7 +71,7 @@ func TestNewDatabaseMatchesFreshInstallIDs(t *testing.T) {
 		require.NoError(t, err)
 		return [2]int64{system.ID, project.ID}
 	}
-	fresh := ids(t, testenv.NewPostgresContainer)
+	fresh := ids(t, pgenv.NewPostgresContainer)
 	clone := ids(t, func(t *testing.T, ctx context.Context) (string, func()) { return pgstoretest.NewDatabase(t, ctx) })
 	require.Equal(t, fresh, clone)
 }

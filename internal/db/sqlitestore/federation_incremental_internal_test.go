@@ -14,6 +14,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/feddb"
 	katauid "go.kenn.io/kata/internal/uid"
 )
 
@@ -205,7 +207,7 @@ func ingestFullRebuildReference(ctx context.Context, d *Store, p db.FederationIn
 	defer func() { _ = tx.Rollback() }()
 	result := db.FederationIngestResult{}
 	links := false
-	validator := db.NewCronReplayValidator(tx, false)
+	validator := crondb.NewCronReplayValidator(tx, false)
 	for _, in := range p.Events {
 		inserted, err := insertFederationEventTx(ctx, tx, p.ProjectID, in.Event.ProjectName, in.Event, validator)
 		if err != nil {
@@ -228,7 +230,7 @@ func ingestFullRebuildReference(ctx context.Context, d *Store, p db.FederationIn
 		for _, ev := range audit {
 			result.InsertedEventUIDs = append(result.InsertedEventUIDs, ev.UID)
 		}
-		links = links || db.FederationEventAffectsLinks(in.Event.Type)
+		links = links || feddb.FederationEventAffectsLinks(in.Event.Type)
 	}
 	if result.Accepted > 0 {
 		if err := d.materializeFederatedProjectTx(ctx, tx, p.ProjectID, links, result.InsertedEventUIDs, validator); err != nil {

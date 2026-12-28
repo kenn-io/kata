@@ -335,7 +335,11 @@ func projectsMergeCmd() *cobra.Command {
 			if strings.TrimSpace(targetName) != "" {
 				body.TargetName = new(strings.TrimSpace(targetName))
 			}
-			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, a.Client)
+			mergeClient, err := cli.LongRunningClientForResolved(cmd.Context(), a.Resolved)
+			if err != nil {
+				return err
+			}
+			apiClient, err := kataclient.NewWithHTTPClient(a.BaseURL, mergeClient)
 			if err != nil {
 				return err
 			}
@@ -421,8 +425,8 @@ func projectsMergeCmd() *cobra.Command {
 			for _, ext := range b.ShortIDExtensions {
 				if _, err := fmt.Fprintf(cmd.OutOrStdout(),
 					"extended %s#%s from %s to %s\n",
-					textsafe.Line(b.Target.Name), ext.PostMergeShortID,
-					ext.PreMergeShortID, ext.PostMergeShortID); err != nil {
+					textsafe.Line(b.Target.Name), textsafe.Line(ext.PostMergeShortID),
+					textsafe.Line(ext.PreMergeShortID), textsafe.Line(ext.PostMergeShortID)); err != nil {
 					return err
 				}
 			}

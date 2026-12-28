@@ -496,6 +496,87 @@ func RunUISnapshotCollectionContract(t *testing.T, open func(*testing.T) db.Stor
 	require.Contains(t, uiIssueUIDs(graph.GraphIssues), closedLinked.UID,
 		"graph authority must not inherit the collection's open-status filter")
 	require.NotEmpty(t, graph.GraphLinks)
+
+	searchProject, err := store.CreateProject(ctx, "North Équipe")
+	require.NoError(t, err)
+	searchTarget := createCursorIssue(ctx, t, store, searchProject.ID, "Alpha task")
+	createCursorIssue(ctx, t, store, searchProject.ID, "Beta task")
+	for _, text := range []string{
+		"north equipe#" + strings.ToUpper(searchTarget.ShortID) + " alpha",
+		"#" + searchTarget.ShortID,
+	} {
+		found, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Text: text})
+		require.NoError(t, err)
+		require.Equal(t, []string{searchTarget.UID}, uiIssueUIDs(found.Issues), "text %q", text)
+	}
+
+	for _, text := range []string{
+		"#", "E#", "north equipe",
+		"North Équipe#" + searchTarget.ShortID + " beta",
+		"North Équipe#" + searchTarget.ShortID + " quipe",
+	} {
+		found, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Text: text})
+		require.NoError(t, err)
+		assert.Empty(t, uiIssueUIDs(found.Issues), "text %q", text)
+	}
+
+	addCursorLabel(ctx, t, store, searchTarget, "ui")
+	labeled, err := uiStore.ReadUISnapshot(ctx, db.UISnapshotQuery{View: "all-open", Labels: []string{"UI"}})
+	require.NoError(t, err)
+	require.Equal(t, []string{searchTarget.UID}, uiIssueUIDs(labeled.Issues))
+}
+
+// RunUIReferenceSearchContract checks case-insensitive task picker searches.
+func RunUIReferenceSearchContract(t *testing.T, open func(*testing.T) db.Storage) {
+	t.Helper()
+	store := open(t)
+	uiStore, ok := store.(db.UIStore)
+	require.True(t, ok)
+	ctx := t.Context()
+	project, err := store.CreateProject(ctx, "Équipe")
+	require.NoError(t, err)
+	report := createCursorIssue(ctx, t, store, project.ID, "Отчёт по продажам: snake_case done")
+	other := createCursorProject(ctx, t, store)
+	createCursorIssue(ctx, t, store, other.ID, "snakeXcase done")
+
+	for _, query := range []string{
+		"Отчёт", "отчёт", "snake_case", "équipe", "équipe#" + report.ShortID,
+		"отчёт done", "done отчёт",
+	} {
+		references, err := uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: query, Limit: 20})
+		require.NoError(t, err)
+		require.Len(t, references.Issues, 1, "query %q", query)
+		require.Equal(t, report.UID, references.Issues[0].UID, "query %q", query)
+	}
+	for _, query := range []string{"отчёт missing", "équipe done"} {
+		references, err := uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: query, Limit: 20})
+		require.NoError(t, err)
+		require.Empty(t, references.Issues, "query %q", query)
+	}
+
+	earlier, err := store.CreateProject(ctx, "Aardvark")
+	require.NoError(t, err)
+	createCursorIssue(ctx, t, store, earlier.ID, "Page about login")
+	phrase := createCursorIssue(ctx, t, store, project.ID, "Add login page")
+	references, err := uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: "Login  page", Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, references.Issues, 1)
+	require.Equal(t, phrase.UID, references.Issues[0].UID)
+
+	createCursorIssue(ctx, t, store, earlier.ID, "Form for signup")
+	literal := createCursorIssue(ctx, t, store, project.ID, "Add signup  form")
+	references, err = uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: "Signup  form", Limit: 1})
+	require.NoError(t, err)
+	require.Len(t, references.Issues, 1)
+	require.Equal(t, literal.UID, references.Issues[0].UID)
+
+	var pasted strings.Builder
+	for i := range 1100 {
+		fmt.Fprintf(&pasted, "word%d ", i)
+	}
+	references, err = uiStore.ReadUIReferences(ctx, db.UIReferencesQuery{Query: pasted.String(), Limit: 1})
+	require.NoError(t, err)
+	require.Empty(t, references.Issues)
 }
 
 // RunUISnapshotChildLinkContract verifies that the parent links in a browser
@@ -1197,7 +1278,7 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 		require.Equal(t, "2026-08-31", snapshot.Issues[0].DeadlineOnDate)
 	})
 
-	t.Run("selected issue keeps bare schedule unprojected", func(t *testing.T) {
+	t.Run("selected issue projects bare timed schedule", func(t *testing.T) {
 		store := open(t)
 		ctx := t.Context()
 		project := createCursorProject(ctx, t, store)
@@ -1212,8 +1293,50 @@ func RunUISnapshotViewScopeContract(t *testing.T, open func(*testing.T) db.Stora
 		})
 		require.NoError(t, err)
 		require.NotNil(t, snapshot.SelectedIssue)
-		require.Empty(t, snapshot.SelectedIssue.ScheduledOnDate)
+		require.Equal(t, "2026-11-13", snapshot.SelectedIssue.ScheduledOnDate)
 		require.Equal(t, "2026-11-13", snapshot.Issues[0].ScheduledOnDate)
+	})
+
+	t.Run("selected issue reads a bare schedule in the recurrence timezone", func(t *testing.T) {
+		store := open(t)
+		ctx := t.Context()
+		project := createCursorProject(ctx, t, store)
+		issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{
+			ProjectID: project.ID, Title: "Recurrence schedule", Author: "user-a",
+			Metadata: map[string]jsontext.Value{
+				"scheduled_on": jsontext.Value(`"2026-08-01T23:30"`),
+				"deadline_on":  jsontext.Value(`"2026-08-01T23:30"`),
+			},
+		})
+		require.NoError(t, err)
+		_, err = store.CreateRecurrenceForIssue(ctx, db.CreateRecurrenceForIssueIn{
+			IssueID: issue.ID,
+			Recurrence: db.CreateRecurrenceIn{
+				ProjectID: project.ID, Actor: "user-a", Rule: "FREQ=DAILY;COUNT=2",
+				DTStart: "2026-08-01", Timezone: "America/Los_Angeles",
+				Template: db.RecurrenceTemplate{Title: issue.Title},
+			},
+		})
+		require.NoError(t, err)
+		_, err = store.PatchIssueMetadata(ctx, db.PatchIssueMetadataIn{
+			IssueID: issue.ID, Actor: "user-a",
+			Patch: map[string]jsontext.Value{
+				"scheduled_on": jsontext.Value(`"2026-08-01T23:30"`),
+				"timezone":     jsontext.Value(`null`),
+			},
+		})
+		require.NoError(t, err)
+
+		snapshot, err := store.(db.UIStore).ReadUISnapshot(ctx, db.UISnapshotQuery{
+			ProjectUID: project.UID, View: "all-open", SelectedIssueUID: issue.UID,
+			TimeZone: "UTC", DefaultTimezone: "UTC",
+		})
+		require.NoError(t, err)
+		require.NotNil(t, snapshot.SelectedIssue)
+		require.Len(t, snapshot.Issues, 1)
+		require.Equal(t, "2026-08-02", snapshot.Issues[0].ScheduledOnDate)
+		require.Equal(t, "2026-08-02", snapshot.SelectedIssue.ScheduledOnDate)
+		require.Equal(t, "2026-08-01", snapshot.SelectedIssue.DeadlineOnDate)
 	})
 
 	t.Run("selected issues project timed planning dates", func(t *testing.T) {

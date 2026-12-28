@@ -89,6 +89,13 @@ func TestCloseConfirmedAndFileEvidenceCLI(t *testing.T) {
 	require.NoError(t, err, out)
 	assert.Contains(t, out, "unchanged docs:artifact.txt")
 
+	out, err = runCloseVerification(t, env.URL, "evidence", issue.ShortID, "--agent")
+	require.NoError(t, err, out)
+	header, details, ok := strings.Cut(out, "\n")
+	require.True(t, ok)
+	assert.Equal(t, "OK evidence", header)
+	assert.Contains(t, details, "unchanged")
+
 	// Equal-length edit verifies SHA-256 digest detection rather than size alone.
 	require.NoError(t, os.WriteFile(filePath, []byte("mutated! output"), 0o600))
 	out, err = runCloseVerification(t, env.URL, "evidence", issue.ShortID, "--json")

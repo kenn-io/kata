@@ -41,7 +41,7 @@ func cronNextRuns(p cronData, j generated.CronJob, now time.Time) (label string,
 	if err != nil || decodeErr != nil {
 		return label, []string{"unavailable"}
 	}
-	controls := cron.PreviewControls{ProjectPaused: p.project.pause != nil}
+	controls := cron.PreviewControls{ProjectPaused: p.project.Pause != nil}
 	if passover := p.passovers[j.UID]; passover != nil {
 		controls.PassoverInvalid = passover.Invalid
 		if !passover.Invalid {

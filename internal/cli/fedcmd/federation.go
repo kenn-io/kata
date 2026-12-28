@@ -1876,7 +1876,7 @@ func printFederationJoin(cmd *cobra.Command, bs []byte) error {
 	}
 	if body.Adopted {
 		_, err := fmt.Fprintf(cmd.OutOrStdout(),
-			"adopted existing project %s into federation\nqueued %d issue snapshots for hub push; pre-adoption local event history was removed\nfuture edits remain local-first; acquire leases only for exclusive coordination\n",
+			"adopted existing project %s into federation\nqueued %d issue snapshots for hub push; closing records were kept; other local history from before the join was removed\nfuture edits remain local-first; acquire leases only for exclusive coordination\n",
 			textsafe.Line(body.Project.Name), body.AdoptionSnapshotCount)
 		return err
 	}
@@ -2367,6 +2367,12 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 			fmt.Sprintf("unresolved violations: %d", status.UnresolvedViolationCount),
 			fmt.Sprintf("recent violations: %d", status.RecentViolationCount),
 		}
+		if status.HubURL != "" {
+			lines = append(lines, "hub: "+textsafe.Line(status.HubURL))
+		}
+		if status.HubCatalog != "" {
+			lines = append(lines, "hub catalog: "+textsafe.Line(status.HubCatalog))
+		}
 		if status.ProviderStatus != "" {
 			provider := formatProviderStatus(status.ProviderStatus)
 			if federationprovider.Status(status.ProviderStatus) == federationprovider.StatusReleased && status.Role == "spoke" {
@@ -2388,6 +2394,9 @@ func printFederationStatus(cmd *cobra.Command, body api.FederationStatusBody) er
 		}
 		if status.CredentialExpiresAt != nil {
 			lines = append(lines, "access expires: "+formatFederationStatusTime(status.CredentialExpiresAt))
+		}
+		if status.HistoryStartsAt != nil {
+			lines = append(lines, "history on this spoke starts on "+status.HistoryStartsAt.UTC().Format(time.DateOnly)+" UTC")
 		}
 		if status.SyncRetry != nil {
 			lines = append(lines, "sync retry: "+formatFederationSyncRetry(*status.SyncRetry, status.ProviderStatus != ""))
@@ -2575,6 +2584,10 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			checkpointCapacity = strconv.FormatInt(status.RelayCheckpointCapacity, 10)
 		}
 		checkpointError := status.RelayCheckpointError
+		var historyStartsAt string
+		if status.HistoryStartsAt != nil {
+			historyStartsAt = formatFederationStatusTime(status.HistoryStartsAt)
+		}
 		var retryReason, retryStatus, retryFailures, retryNext string
 		if retry := status.SyncRetry; retry != nil {
 			retryReason, retryStatus, retryFailures = retry.Reason, strconv.Itoa(retry.HTTPStatus), strconv.Itoa(retry.Failures)
@@ -2598,6 +2611,7 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			cli.AgentRowField("enrollments", strconv.FormatInt(status.EnrollmentCount, 10)),
 			cli.AgentRowField("active_quarantine", strconv.FormatInt(status.ActiveQuarantineCount, 10)),
 			cli.AgentRowField("reset_blocker", formatFederationResetBlocker(status.ResetBlocker)),
+			cli.AgentOptionalRowField("history_starts_at", &historyStartsAt),
 			cli.AgentOptionalRowField("reconciliation", &recState),
 			cli.AgentOptionalRowField("reconciliation_error", &recError),
 			cli.AgentOptionalRowField("reconciliation_status", &recStatus),
@@ -2612,6 +2626,8 @@ func printFederationStatusAgent(cmd *cobra.Command, body api.FederationStatusBod
 			cli.AgentOptionalRowField("relay_checkpoint_error", &checkpointError),
 			cli.AgentRowField("unresolved_violations", strconv.FormatInt(status.UnresolvedViolationCount, 10)),
 			cli.AgentRowField("recent_violations", strconv.FormatInt(status.RecentViolationCount, 10)),
+			cli.AgentOptionalRowField("hub_url", &status.HubURL),
+			cli.AgentOptionalRowField("hub_catalog", &status.HubCatalog),
 		); err != nil {
 			return err
 		}

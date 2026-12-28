@@ -20,7 +20,7 @@ import (
 	"go.kenn.io/kata/internal/db/sqlitestore"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/jsonl"
-	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/testenv/pgenv"
 	_ "modernc.org/sqlite"
 )
 
@@ -95,7 +95,7 @@ func TestOpen_PostgresDSNRoundTripsThroughReadOnlyOpen(t *testing.T) {
 		t.Skip("requires postgres testcontainer")
 	}
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 
 	store, err := storeopen.Open(ctx, dsn)
@@ -119,7 +119,7 @@ func TestOpenWithConfig_PostgresValidateModeDoesNotInstallSchema(t *testing.T) {
 		t.Skip("requires postgres testcontainer")
 	}
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
@@ -148,7 +148,7 @@ func TestOpen_PostgresHonorsResolvedValidationPolicy(t *testing.T) {
 		t.Skip("requires postgres testcontainer")
 	}
 	ctx := t.Context()
-	dsn, cleanup := testenv.NewPostgresContainer(t, ctx)
+	dsn, cleanup := pgenv.NewPostgresContainer(t, ctx)
 	t.Cleanup(cleanup)
 	admin, err := sql.Open("pgx", dsn)
 	require.NoError(t, err)
@@ -248,7 +248,7 @@ func TestOpen_Schema70IssueSyncInPlaceUpgrade(t *testing.T) {
 	require.NoError(t, err)
 	_, err = raw.ExecContext(ctx, `INSERT INTO legacy_issue_sync_bindings SELECT * FROM issue_sync_bindings`)
 	require.NoError(t, err)
-	_, err = raw.ExecContext(ctx, `DROP TABLE issue_sync_bindings; ALTER TABLE legacy_issue_sync_bindings RENAME TO issue_sync_bindings; CREATE INDEX idx_issue_sync_bindings_due ON issue_sync_bindings(enabled, project_id, interval_seconds); UPDATE meta SET value='70' WHERE key='schema_version'`)
+	_, err = raw.ExecContext(ctx, `DROP TABLE issue_sync_bindings; ALTER TABLE legacy_issue_sync_bindings RENAME TO issue_sync_bindings; CREATE INDEX idx_issue_sync_bindings_due ON issue_sync_bindings(enabled, project_id, interval_seconds); DROP INDEX idx_events_next_claim; UPDATE meta SET value='70' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	var legacyDDL, legacyVersion string
 	require.NoError(t, raw.QueryRowContext(ctx, `SELECT sql FROM sqlite_master WHERE name='issue_sync_bindings'`).Scan(&legacyDDL))

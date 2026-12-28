@@ -2,8 +2,10 @@ package issuecmd
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -14,9 +16,57 @@ import (
 	"go.kenn.io/kata/internal/teammate/selection"
 )
 
+func TestTeammateSessionSelection(t *testing.T) {
+	for _, tc := range []struct {
+		name, claude, thread, session, pi string
+		env, flag                         *string
+		request, explicit                 string
+	}{
+		{name: "plain terminal"},
+		{name: "claude", claude: transcriptSessionOne, request: "claude"},
+		{name: "thread", thread: transcriptSessionOne, request: "codex"},
+		{name: "session", session: transcriptSessionOne, request: "codex"},
+		{name: "two codex IDs", thread: transcriptSessionOne, session: transcriptSessionTwo, request: "codex"},
+		{name: "mixed", claude: transcriptSessionOne, thread: transcriptSessionTwo},
+		{name: "pi and claude", pi: "pi-session", claude: transcriptSessionOne},
+		{name: "pi and codex", pi: "pi-session", thread: transcriptSessionOne},
+		{name: "pi and codex alias", pi: "pi-session", session: transcriptSessionOne},
+		{name: "pi explicit environment", pi: "pi-session", thread: transcriptSessionOne, env: new("worker"), request: "worker", explicit: "worker"},
+		{name: "pi explicit flag", pi: "pi-session", claude: transcriptSessionOne, flag: new("reviewer"), request: "reviewer", explicit: "reviewer"},
+		{name: "invalid", claude: "not-a-uuid"},
+		{name: "invalid alias", thread: transcriptSessionOne, session: "bad"},
+		{name: "environment", thread: transcriptSessionOne, env: new("worker"), request: "worker", explicit: "worker"},
+		{name: "empty environment", thread: transcriptSessionOne, env: new("")},
+		{name: "flag", thread: transcriptSessionOne, flag: new("reviewer"), request: "reviewer", explicit: "reviewer"},
+		{name: "empty flag", thread: transcriptSessionOne, flag: new("")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CLAUDE_CODE_SESSION_ID", tc.claude)
+			t.Setenv("CODEX_THREAD_ID", tc.thread)
+			t.Setenv("CODEX_SESSION_ID", tc.session)
+			t.Setenv("PI_SESSION_ID", tc.pi)
+			if tc.env != nil {
+				t.Setenv("KATA_TEAMMATE", *tc.env)
+			}
+			cmd := &cobra.Command{Use: "edit"}
+			cmd.Flags().String("teammate", "", "")
+			if tc.flag != nil {
+				require.NoError(t, cmd.Flags().Set("teammate", *tc.flag))
+			}
+			cmd.SetContext(t.Context())
+			handle, err := cli.ResolveTeammate(cmd)
+			require.NoError(t, err)
+			require.Equal(t, tc.explicit, handle)
+			request, ok := selection.FromRequest(cmd.Context())
+			require.True(t, ok)
+			require.Equal(t, tc.request, request)
+		})
+	}
+}
+
 func TestTeammateOldDaemonMutation(t *testing.T) {
-	t.Setenv("KATA_TEAMMATE", "worker-1")
-	var headers []string
+	t.Setenv("CODEX_THREAD_ID", transcriptSessionOne)
+	var headers [][]string
 	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/health" {
 			_, _ = w.Write([]byte(`{"ok":true,"api_schema_version":"0.17.0"}`))
@@ -26,15 +76,29 @@ func TestTeammateOldDaemonMutation(t *testing.T) {
 			_, _ = w.Write([]byte(`{"project":{"id":1,"name":"example-project"}}`))
 			return
 		}
-		if r.Method != http.MethodGet {
-			headers = append(headers, r.Header.Get("X-Kata-Teammate"))
+		if r.Method != http.MethodGet && strings.Contains(r.URL.Path, "/issues/") {
+			headers = append(headers, r.Header.Values(selection.Header))
 		}
 		_, _ = w.Write([]byte(`{"issue":{"id":1,"project_id":1,"short_id":"abc1"},"changed":true}`))
 	}))
 	defer server.Close()
-	_, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), server.URL), "--project", "example-project", "edit", "abc1", "--title", "Updated")
-	require.NoError(t, err)
-	require.Equal(t, []string{"worker-1"}, headers)
+	for _, tc := range []struct {
+		name string
+		args []string
+		want []string
+	}{
+		{"inferred", nil, []string{"codex"}},
+		{"explicit", []string{"--teammate", "worker-1"}, []string{"worker-1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := len(headers)
+			args := append([]string{"--project", "example-project", "edit", "abc1", "--title", "Updated"}, tc.args...)
+			_, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), server.URL), args...)
+			require.NoError(t, err)
+			require.Len(t, headers, before+1)
+			require.Equal(t, tc.want, headers[before])
+		})
+	}
 }
 
 func TestTeammateInvalidResolutionFrozen(t *testing.T) {

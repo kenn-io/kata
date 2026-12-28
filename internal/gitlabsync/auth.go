@@ -17,6 +17,7 @@ import (
 	"sync"
 
 	"go.kenn.io/kit/consolewindow"
+	"go.kenn.io/kit/pathenv"
 
 	"go.kenn.io/kata/internal/config"
 )
@@ -67,7 +68,7 @@ func (execCommandRunner) Run(ctx context.Context, name string, args ...string) (
 	if name != "glab" {
 		return nil, fmt.Errorf("unsupported command %q", name)
 	}
-	path, err := exec.LookPath("glab")
+	path, err := pathenv.LookPath("glab")
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +85,7 @@ func (execCommandRunner) Run(ctx context.Context, name string, args ...string) (
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, path, args...) // #nosec G204 -- name is fixed to glab and path comes from exec.LookPath.
+	cmd := exec.CommandContext(ctx, path, args...) // #nosec G204 -- name is fixed to glab and path comes from pathenv.LookPath.
 	cmd.Dir = resolved
 	cmd.Env = append(glabEnv(), "GIT_CEILING_DIRECTORIES="+filepath.Dir(resolved))
 	var stdout bytes.Buffer

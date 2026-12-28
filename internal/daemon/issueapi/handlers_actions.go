@@ -160,6 +160,10 @@ func registerActionsHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if err != nil {
 			return nil, err
 		}
+		evidenceChain, err := checkEvidenceLoops(ctx, cfg.DB, issue, dbEvidence)
+		if err != nil {
+			return nil, err
+		}
 		verificationFenceID, err := httpd.CheckCloseVerification(ctx, cfg, issue, in.Body, dbEvidence)
 		if err != nil {
 			return nil, err
@@ -220,6 +224,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if in.Body.DryRun {
 			out := &api.MutationResponse{}
 			out.Body.Issue = issue
+			addUnblocked(ctx, cfg.DB, issue, dbEvidence, out)
 			return out, nil
 		}
 		recordedTranscript := in.Body.Transcript
@@ -230,7 +235,7 @@ func registerActionsHandlers(humaAPI huma.API, cfg httpd.Config) {
 		var evt *db.Event
 		var events []db.Event
 		var changed bool
-		err = cfg.DB.RetryTransient(ctx, func() error {
+		closeOnce := func() error {
 			var err error
 			evt = nil
 			events = nil
@@ -242,13 +247,23 @@ func registerActionsHandlers(humaAPI huma.API, cfg httpd.Config) {
 				IdempotencyKey:            in.IdempotencyKey,
 				IdempotencyFingerprint:    idempotencyFingerprint,
 				VerificationFenceEventID:  verificationFenceID,
+				EvidenceChain:             evidenceChain,
 				DisallowRecurrenceEffects: httpd.IssueScopeFromContext(ctx) != nil,
 			})
 			if len(events) > 0 {
 				evt = &events[0]
 			}
 			return err
-		})
+		}
+		err = cfg.DB.RetryTransient(ctx, closeOnce)
+		// An issue that the evidence leads to changed since the loop check, for
+		// example because it was closed in favor of this one. Check again.
+		for attempt := 0; attempt < maxEvidenceRechecks && errors.Is(err, db.ErrEvidenceTargetChanged); attempt++ {
+			if evidenceChain, err = checkEvidenceLoops(ctx, cfg.DB, issue, dbEvidence); err != nil {
+				return nil, err
+			}
+			err = cfg.DB.RetryTransient(ctx, closeOnce)
+		}
 		if err == nil && changed {
 			cfg.Publish().EventsByProject(events)
 			httpd.CaptureCoreAction(ctx, cfg, "issue_closed", in.Surface)
@@ -314,6 +329,10 @@ func registerActionsHandlers(humaAPI huma.API, cfg httpd.Config) {
 					"comments or verification state changed before the close committed",
 					"recheck verification status and retry", nil)
 			}
+			if errors.Is(err, db.ErrEvidenceTargetChanged) {
+				return nil, api.NewError(409, "evidence_target_changed",
+					"an evidence target issue kept changing before the close committed", "retry the close", nil)
+			}
 			if errors.Is(err, db.ErrEvidenceTargetUnavailable) {
 				return nil, api.NewError(400, "validation", "evidence target issue was deleted before the close committed", "", nil)
 			}
@@ -343,6 +362,9 @@ func registerActionsHandlers(humaAPI huma.API, cfg httpd.Config) {
 		out.Body.Issue = updated
 		out.Body.Event = evt
 		out.Body.Changed = changed
+		if changed {
+			addUnblocked(ctx, cfg.DB, issue, dbEvidence, out)
+		}
 		return out, nil
 	}))
 
@@ -564,6 +586,10 @@ func closeIdempotencyFingerprint(
 	return hex.EncodeToString(sum[:])
 }
 
+// maxEvidenceRechecks bounds how often a close starts over because other requests
+// change the issues that its evidence leads to.
+const maxEvidenceRechecks = 5
+
 // resolveEvidenceTargets resolves duplicate-of and superseded-by issue
 // refs and rejects targets that are unavailable or that point at the issue
 // being closed. Bare refs resolve in the request project, while qualified
@@ -594,13 +620,6 @@ func resolveEvidenceTargets(
 		if target.ID == closing.ID {
 			return nil, api.NewError(400, "validation", fmt.Sprintf("evidence[%d] %s cannot reference the issue being closed (%s)",
 				i, e.Type, closing.ShortID), "", nil)
-		}
-		refusal, err := checkSuccessorLoop(ctx, store, closing, target)
-		if err != nil {
-			return nil, httpd.InternalAPIError(err)
-		}
-		if refusal != "" {
-			return nil, api.NewError(400, "validation", fmt.Sprintf("evidence[%d] %s: %s", i, e.Type, refusal), "", nil)
 		}
 		// The event belongs to the issue's current project. Retain the target
 		// identity resolved in the request project, independent of later moves.

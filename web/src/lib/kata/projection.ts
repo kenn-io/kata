@@ -40,10 +40,10 @@ export interface KataUISnapshotProjection {
   readonly selected_pending?: boolean
 }
 
-export function normalizeKataUISnapshot(
-  snapshot: UISnapshot,
+export function normalizeKataUIList(
+  snapshot: Pick<UISnapshot, 'catalog' | 'collection' | 'collection_links'>,
   fetchedAt = new Date().toISOString(),
-): KataUISnapshotProjection {
+) {
   const projects = (snapshot.catalog ?? []).map(({ project, stats }) => ({
     id: project.id,
     uid: project.uid,
@@ -58,23 +58,34 @@ export function normalizeKataUISnapshot(
   const issues = (snapshot.collection ?? []).map((issue) => normalizeIssue(issue, projectsByID))
   enrichRelationships(issues, snapshot.collection_links ?? [])
   const memberIssueUIDs = Object.freeze(issues.map((issue) => issue.uid))
+  return {
+    fetched_at: fetchedAt,
+    projects: freezeInPlace(projects) as readonly KataProjectSummary[],
+    issues: freezeInPlace(issues) as readonly KataTaskSummary[],
+    member_issue_uids: memberIssueUIDs,
+    member_issue_uid_set: immutableSet(memberIssueUIDs),
+  }
+}
+
+export function normalizeKataUISnapshot(
+  snapshot: UISnapshot,
+  fetchedAt = new Date().toISOString(),
+  list = normalizeKataUIList(snapshot, fetchedAt),
+): KataUISnapshotProjection {
+  const projectsByID = new Map(list.projects.map((project) => [project.id, project]))
   const selectedIssue = snapshot.selected?.issue
     ? normalizeIssue(snapshot.selected.issue, projectsByID)
     : undefined
   if (selectedIssue) enrichRelationships([selectedIssue], snapshot.selected?.links ?? [])
   const selectedDetail = selectedIssue
-    ? normalizeSelectedDetail(selectedIssue, snapshot.selected!, issues)
+    ? normalizeSelectedDetail(selectedIssue, snapshot.selected!, list.issues)
     : undefined
   const selectedGraph = selectedIssue
     ? normalizeGraph(snapshot.graph, selectedIssue.uid, projectsByID, fetchedAt)
     : undefined
 
   return Object.freeze({
-    fetched_at: fetchedAt,
-    projects: freezeInPlace(projects) as readonly KataProjectSummary[],
-    issues: freezeInPlace(issues) as readonly KataTaskSummary[],
-    member_issue_uids: memberIssueUIDs,
-    member_issue_uid_set: immutableSet(memberIssueUIDs),
+    ...list,
     ...(snapshot.selected ? { selected_state: snapshot.selected.state } : {}),
     ...(selectedIssue ? { selected_revision: `"rev-${selectedIssue.revision}"` } : {}),
     ...(selectedDetail ? { selected_detail: freezeInPlace(selectedDetail) as KataTaskDetail } : {}),
@@ -391,8 +402,8 @@ function normalizeSelectedDetail(
   selected: NonNullable<UISnapshot['selected']>,
   collection: readonly KataTaskSummary[],
 ): KataTaskDetail {
-  const issuesByUID = new Map(collection.map((issue) => [issue.uid, issue]))
-  const parent = selectedIssue.parent ? issuesByUID.get(selectedIssue.parent.uid) : undefined
+  const parentUID = selectedIssue.parent?.uid
+  const parent = parentUID ? collection.find((issue) => issue.uid === parentUID) : undefined
   return {
     issue: { ...selectedIssue, body: selectedIssue.body ?? '' },
     ...(selected.effective_close_event

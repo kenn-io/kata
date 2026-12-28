@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/api"
 	clientpkg "go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kata/pkg/federationprovider"
 	"go.kenn.io/kit/tui/helplayout"
 )
@@ -111,7 +112,7 @@ func TestFederationView_EnterOpensSelectedStatusDetail(t *testing.T) {
 
 func TestFederationView_RenderIncludesActiveSpokeStatus(t *testing.T) {
 	m := setupFederationViewWithStatuses(federationStatusFixture("spoke-proj", "spoke"))
-	m.federation.instance.Auth = AuthInfo{Kind: "db_token", Actor: "operator"}
+	m.federation.instance.Auth = tuiclient.AuthInfo{Kind: "db_token", Actor: "operator"}
 	rendered := stripANSI(renderFederation(m))
 
 	assert.Contains(t, rendered, "kata / federation")
@@ -135,7 +136,7 @@ func TestFederationView_RenderIncludesActiveSpokeStatus(t *testing.T) {
 func TestFederationView_ActiveLocalGlobalAuthDisplaysTokenActor(t *testing.T) {
 	m := setupFederationViewWithStatuses()
 	m.activeDaemon = daemonTarget{Name: "local", Local: true}
-	m.federation.instance.Auth = AuthInfo{Kind: "db_token", Actor: "operator"}
+	m.federation.instance.Auth = tuiclient.AuthInfo{Kind: "db_token", Actor: "operator"}
 
 	rendered := stripANSI(renderFederation(m))
 
@@ -156,7 +157,7 @@ func TestFederationView_ListShowsOnlySpokeBindings(t *testing.T) {
 }
 
 func TestFederationView_ListFitsTerminalHeight(t *testing.T) {
-	statuses := make([]FederationProjectStatus, 0, 10)
+	statuses := make([]tuiclient.FederationProjectStatus, 0, 10)
 	for i := range 10 {
 		status := federationStatusFixture("spoke-proj-"+strconv.Itoa(i), "spoke")
 		status.ProjectID = int64(i + 1)
@@ -196,7 +197,7 @@ func TestFederationView_MouseClickUsesFederationRowOffset(t *testing.T) {
 }
 
 func TestFederationView_HelpAndFooterIncludeFederationBinding(t *testing.T) {
-	help := stripANSI(renderHelp(newKeymap(), 100, ListFilter{}))
+	help := stripANSI(renderHelp(newKeymap(), 100, tuiclient.ListFilter{}))
 	assert.Contains(t, help, "F")
 	assert.Contains(t, help, "federation")
 
@@ -217,11 +218,11 @@ func TestFederationBrowse_SkipsLocalPickerTarget(t *testing.T) {
 }
 
 func TestFederationBrowse_BKeyListsCatalogHubProjectsWithoutSwitchingActiveDaemon(t *testing.T) {
-	spokeAPI := NewClient("http://daemon.example", nil)
+	spokeAPI := tuiclient.NewClient("http://daemon.example", nil)
 	spokeTarget := daemonTargetWithResolvedAuth("spoke", "https://spoke.example", "spoke-auth", false)
 	hubTarget := daemonTargetWithResolvedAuth("catalog-hub", "https://hub.example", "hub-auth", false)
 	hub := &recordingFederationHubAdmin{
-		projects: []ProjectSummary{
+		projects: []tuiclient.ProjectSummary{
 			{ID: 42, Name: "hub-project"},
 			{ID: 43, Name: "other-hub-project"},
 		},
@@ -271,7 +272,7 @@ func TestFederationBrowse_BKeyListsCatalogHubProjectsWithoutSwitchingActiveDaemo
 func TestFederationBrowse_ReadOnlyDoesNotCreateEnrollment(t *testing.T) {
 	hubTarget := daemonTargetWithResolvedAuth("catalog-hub", "https://hub.example", "hub-auth", false)
 	hub := &recordingFederationHubAdmin{
-		projects: []ProjectSummary{{ID: 42, Name: "hub-project"}},
+		projects: []tuiclient.ProjectSummary{{ID: 42, Name: "hub-project"}},
 	}
 	restoreFederationHubAdminClient(t, func(
 		_ context.Context,
@@ -280,7 +281,7 @@ func TestFederationBrowse_ReadOnlyDoesNotCreateEnrollment(t *testing.T) {
 		return hub, target, nil
 	})
 	m := setupFederationView()
-	m.api = NewClient("http://daemon.example", nil)
+	m.api = tuiclient.NewClient("http://daemon.example", nil)
 	m.activeDaemon = daemonTargetWithResolvedAuth("spoke", "https://spoke.example", "spoke-auth", false)
 	m.daemonTargets = []daemonTarget{m.activeDaemon, hubTarget}
 	m.federation.hubCursor = 1
@@ -412,8 +413,8 @@ func TestFederationEnroll_EscFromHubSelectionReturnsToLocalProjectSelection(t *t
 
 func TestFederationEnroll_SelectHubThenSelectSameNameHubProjectPreview(t *testing.T) {
 	m := setupFederationHubProjectSelection()
-	m.federation.draft.HubInstance = InstanceInfo{Auth: AuthInfo{Kind: "db_token", Actor: "hub-operator"}}
-	m.federation.hubProjects = []ProjectSummary{{ID: 42, Name: "spoke-project"}}
+	m.federation.draft.HubInstance = tuiclient.InstanceInfo{Auth: tuiclient.AuthInfo{Kind: "db_token", Actor: "hub-operator"}}
+	m.federation.hubProjects = []tuiclient.ProjectSummary{{ID: 42, Name: "spoke-project"}}
 
 	renderedSelection := stripANSI(renderFederation(m))
 	assert.Contains(t, renderedSelection, "hub auth: token actor hub-operator")
@@ -440,8 +441,8 @@ func TestFederationEnroll_SelectHubThenSelectSameNameHubProjectPreview(t *testin
 
 func TestFederationEnroll_SelectHubLoadsHubAuthPrincipal(t *testing.T) {
 	hub := &recordingFederationHubAdmin{
-		instance: InstanceInfo{Auth: AuthInfo{Kind: "db_token", Actor: "hub-operator"}},
-		projects: []ProjectSummary{
+		instance: tuiclient.InstanceInfo{Auth: tuiclient.AuthInfo{Kind: "db_token", Actor: "hub-operator"}},
+		projects: []tuiclient.ProjectSummary{
 			{ID: 42, Name: "spoke-project"},
 		},
 	}
@@ -480,7 +481,7 @@ func TestFederationEnroll_SelectHubLoadsHubAuthPrincipal(t *testing.T) {
 
 func TestFederationEnroll_SelectDifferentHubProjectSkipsSameNameDuplicate(t *testing.T) {
 	m := setupFederationHubProjectSelection()
-	m.federation.hubProjects = []ProjectSummary{
+	m.federation.hubProjects = []tuiclient.ProjectSummary{
 		{ID: 42, Name: "spoke-project"},
 		{ID: 77, Name: "team-hub-project"},
 	}
@@ -499,7 +500,7 @@ func TestFederationEnroll_SelectDifferentHubProjectSkipsSameNameDuplicate(t *tes
 
 func TestFederationEnroll_SelectDifferentExistingHubProjectStillAdoptsLocalProject(t *testing.T) {
 	m := setupFederationHubProjectSelection()
-	m.federation.hubProjects = []ProjectSummary{{ID: 42, Name: "hub-project"}}
+	m.federation.hubProjects = []tuiclient.ProjectSummary{{ID: 42, Name: "hub-project"}}
 	m.federation.hubProjectCursor = 1
 
 	out, cmd := enterThroughAdoptConfirm(t, m)
@@ -535,7 +536,7 @@ func TestFederationEnroll_CreateReplicaBranchDefaultsLocalNameFromHubProject(t *
 		connGen:  out.connGen,
 		gen:      out.federation.enrollGen,
 		target:   out.federation.draft.HubTarget,
-		projects: []ProjectSummary{{ID: 42, Name: "hub-project"}},
+		projects: []tuiclient.ProjectSummary{{ID: 42, Name: "hub-project"}},
 	})
 
 	out, cmd = out.routeFederationViewKey(tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -558,7 +559,7 @@ func TestFederationEnroll_CreateReplicaBranchPreflightsLocalNameConflict(t *test
 	m.federation.draft = newFederationDraft("anonymous")
 	m.federation.draft.CreateReplica = true
 	m.federation.draft.HubTarget = daemonTarget{Name: "hub", URL: "https://hub.example"}
-	m.federation.hubProjects = []ProjectSummary{{ID: 42, Name: "spoke-project"}}
+	m.federation.hubProjects = []tuiclient.ProjectSummary{{ID: 42, Name: "spoke-project"}}
 
 	out, cmd := enterThroughAdoptConfirm(t, m)
 
@@ -573,7 +574,7 @@ func TestFederationEnroll_SameNamePreviewClearsStaleSelectedHubProjectID(t *test
 	m.federation.draft.HubProjectID = 42
 	m.federation.draft.HubProjectName = "old-hub-project"
 	m.federation.hubProjectCursor = 0
-	m.federation.hubProjects = []ProjectSummary{{ID: 77, Name: "different-hub-project"}}
+	m.federation.hubProjects = []tuiclient.ProjectSummary{{ID: 77, Name: "different-hub-project"}}
 
 	out, cmd := m.previewFederationEnrollment()
 
@@ -585,8 +586,8 @@ func TestFederationEnroll_SameNamePreviewClearsStaleSelectedHubProjectID(t *test
 
 func TestFederationEnroll_ExistingLocalFederationBindingBlocksBeforeMutation(t *testing.T) {
 	m := setupFederationHubProjectSelection()
-	m.federation.statuses = []FederationProjectStatus{federationStatusFixture("spoke-project", "spoke")}
-	m.federation.hubProjects = []ProjectSummary{{ID: 42, Name: "spoke-project"}}
+	m.federation.statuses = []tuiclient.FederationProjectStatus{federationStatusFixture("spoke-project", "spoke")}
+	m.federation.hubProjects = []tuiclient.ProjectSummary{{ID: 42, Name: "spoke-project"}}
 
 	out, cmd := m.previewFederationEnrollment()
 	require.Nil(t, cmd)
@@ -939,7 +940,7 @@ func TestFederationEnroll_RecoveryCommandPreservesSpokeAuthOnlyAfterReveal(t *te
 }
 
 func TestFederationAuthDisplayShowsTrustedProxyMissingActor(t *testing.T) {
-	got := federationAuthDisplay(daemonTarget{Name: "hub"}, AuthInfo{Kind: "trusted_proxy_absent"})
+	got := federationAuthDisplay(daemonTarget{Name: "hub"}, tuiclient.AuthInfo{Kind: "trusted_proxy_absent"})
 
 	assert.Equal(t, "trusted-proxy missing actor", got)
 }
@@ -1070,7 +1071,7 @@ func TestFederationLeaveDelegatesProviderReleaseToSpoke(t *testing.T) {
 		gotDeadline, ok := req.Context().Deadline()
 		require.True(t, ok)
 		require.Equal(t, deadline, gotDeadline)
-		var body LeaveFederationReplicaInput
+		var body tuiclient.LeaveFederationReplicaInput
 		require.NoError(t, json.NewDecoder(req.Body).Decode(&body))
 		calls++
 		if body.Preflight {
@@ -1078,7 +1079,7 @@ func TestFederationLeaveDelegatesProviderReleaseToSpoke(t *testing.T) {
 		}
 		return jsonResponse(t, api.LeaveFederationReplicaResultBody{Detached: true, Disposition: "detach"}), nil
 	})}
-	result, err := runFederationLeave(ctx, federationLeaveDraft{ProjectID: 7, Actor: "Example User"}, daemonTarget{}, NewClient("http://daemon.example", hc))
+	result, err := runFederationLeave(ctx, federationLeaveDraft{ProjectID: 7, Actor: "Example User"}, daemonTarget{}, tuiclient.NewClient("http://daemon.example", hc))
 	require.NoError(t, err)
 	assert.Equal(t, 2, calls)
 	assert.True(t, result.Body.Detached)
@@ -1088,7 +1089,7 @@ func TestFederationLeaveDelegatesProviderReleaseToSpoke(t *testing.T) {
 func TestFederationLeaveEnterRevokesHubEnrollmentThenTearsDownSpoke(t *testing.T) {
 	hubProject := int64(42)
 	hub := &recordingFederationHubAdmin{
-		enrollments: []FederationEnrollment{
+		enrollments: []tuiclient.FederationEnrollment{
 			{ID: 11, SpokeInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EA", ProjectID: &hubProject},
 		},
 	}
@@ -1098,7 +1099,7 @@ func TestFederationLeaveEnterRevokesHubEnrollmentThenTearsDownSpoke(t *testing.T
 	) (federationHubAdminAPI, daemonTarget, error) {
 		return hub, target, nil
 	})
-	var leaveBody LeaveFederationReplicaInput
+	var leaveBody tuiclient.LeaveFederationReplicaInput
 	spoke := mockDaemon(t, map[string]http.HandlerFunc{
 		"/api/v1/federation/replicas/7/actions/leave": func(w http.ResponseWriter, r *http.Request) {
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&leaveBody))
@@ -1111,7 +1112,7 @@ func TestFederationLeaveEnterRevokesHubEnrollmentThenTearsDownSpoke(t *testing.T
 	})
 
 	m := setupFederationViewWithStatuses(federationStatusFixture("spoke-proj", "spoke"))
-	m.api = NewClient(spoke.URL, spoke.Client())
+	m.api = tuiclient.NewClient(spoke.URL, spoke.Client())
 	m.list.actor = "operator"
 	m.federation.cursor = 0
 	out, _ := m.routeFederationViewKey(keyRune('x'))
@@ -1144,7 +1145,7 @@ func TestFederationLeaveEnterRevokesHubEnrollmentThenTearsDownSpoke(t *testing.T
 func TestFederationLeaveAbortsWhenOnlyForeignEnrollmentsMatchProject(t *testing.T) {
 	hubProject := int64(42)
 	hub := &recordingFederationHubAdmin{
-		enrollments: []FederationEnrollment{
+		enrollments: []tuiclient.FederationEnrollment{
 			// Active, project-scoped, but for a different spoke instance.
 			{ID: 21, SpokeInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4FF", ProjectID: &hubProject},
 		},
@@ -1158,7 +1159,7 @@ func TestFederationLeaveAbortsWhenOnlyForeignEnrollmentsMatchProject(t *testing.
 	realLeaveRan := false
 	spoke := mockDaemon(t, map[string]http.HandlerFunc{
 		"/api/v1/federation/replicas/7/actions/leave": func(w http.ResponseWriter, r *http.Request) {
-			var body LeaveFederationReplicaInput
+			var body tuiclient.LeaveFederationReplicaInput
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 			// The non-mutating preflight legitimately precedes the revoke;
 			// only the real teardown must be blocked by the abort.
@@ -1170,7 +1171,7 @@ func TestFederationLeaveAbortsWhenOnlyForeignEnrollmentsMatchProject(t *testing.
 	})
 
 	m := setupFederationViewWithStatuses(federationStatusFixture("spoke-proj", "spoke"))
-	m.api = NewClient(spoke.URL, spoke.Client())
+	m.api = tuiclient.NewClient(spoke.URL, spoke.Client())
 	m.list.actor = "operator"
 	m.federation.cursor = 0
 	out, _ := m.routeFederationViewKey(keyRune('x'))
@@ -1195,7 +1196,7 @@ func TestFederationLeaveAbortsWhenOnlyForeignEnrollmentsMatchProject(t *testing.
 func TestFederationLeaveDetachPreflightRefusalSkipsRevoke(t *testing.T) {
 	hubProject := int64(42)
 	hub := &recordingFederationHubAdmin{
-		enrollments: []FederationEnrollment{
+		enrollments: []tuiclient.FederationEnrollment{
 			{ID: 11, SpokeInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EA", ProjectID: &hubProject},
 		},
 	}
@@ -1208,7 +1209,7 @@ func TestFederationLeaveDetachPreflightRefusalSkipsRevoke(t *testing.T) {
 	realLeaveRan := false
 	spoke := mockDaemon(t, map[string]http.HandlerFunc{
 		"/api/v1/federation/replicas/7/actions/leave": func(w http.ResponseWriter, r *http.Request) {
-			var body LeaveFederationReplicaInput
+			var body tuiclient.LeaveFederationReplicaInput
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 			if body.Preflight {
 				w.Header().Set("Content-Type", "application/json")
@@ -1222,7 +1223,7 @@ func TestFederationLeaveDetachPreflightRefusalSkipsRevoke(t *testing.T) {
 	})
 
 	m := setupFederationViewWithStatuses(federationStatusFixture("spoke-proj", "spoke"))
-	m.api = NewClient(spoke.URL, spoke.Client())
+	m.api = tuiclient.NewClient(spoke.URL, spoke.Client())
 	m.list.actor = "operator"
 	m.federation.cursor = 0
 	out, _ := m.routeFederationViewKey(keyRune('x'))
@@ -1247,7 +1248,7 @@ func TestFederationLeaveDetachPreflightRefusalSkipsRevoke(t *testing.T) {
 func TestFederationLeaveArchivePreflightRefusalSkipsRevoke(t *testing.T) {
 	hubProject := int64(42)
 	hub := &recordingFederationHubAdmin{
-		enrollments: []FederationEnrollment{
+		enrollments: []tuiclient.FederationEnrollment{
 			{ID: 11, SpokeInstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EA", ProjectID: &hubProject},
 		},
 	}
@@ -1260,7 +1261,7 @@ func TestFederationLeaveArchivePreflightRefusalSkipsRevoke(t *testing.T) {
 	realLeaveRan := false
 	spoke := mockDaemon(t, map[string]http.HandlerFunc{
 		"/api/v1/federation/replicas/7/actions/leave": func(w http.ResponseWriter, r *http.Request) {
-			var body LeaveFederationReplicaInput
+			var body tuiclient.LeaveFederationReplicaInput
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 			if body.Preflight {
 				w.Header().Set("Content-Type", "application/json")
@@ -1274,7 +1275,7 @@ func TestFederationLeaveArchivePreflightRefusalSkipsRevoke(t *testing.T) {
 	})
 
 	m := setupFederationViewWithStatuses(federationStatusFixture("spoke-proj", "spoke"))
-	m.api = NewClient(spoke.URL, spoke.Client())
+	m.api = tuiclient.NewClient(spoke.URL, spoke.Client())
 	m.list.actor = "operator"
 	m.federation.cursor = 0
 	out, _ := m.routeFederationViewKey(keyRune('x'))
@@ -1302,7 +1303,7 @@ func TestFederationLeaveLocalOnlySkipsHubRevoke(t *testing.T) {
 	) (federationHubAdminAPI, daemonTarget, error) {
 		return hub, target, nil
 	})
-	var leaveBody LeaveFederationReplicaInput
+	var leaveBody tuiclient.LeaveFederationReplicaInput
 	spoke := mockDaemon(t, map[string]http.HandlerFunc{
 		"/api/v1/federation/replicas/7/actions/leave": func(w http.ResponseWriter, r *http.Request) {
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&leaveBody))
@@ -1315,7 +1316,7 @@ func TestFederationLeaveLocalOnlySkipsHubRevoke(t *testing.T) {
 	})
 
 	m := setupFederationViewWithStatuses(federationStatusFixture("spoke-proj", "spoke"))
-	m.api = NewClient(spoke.URL, spoke.Client())
+	m.api = tuiclient.NewClient(spoke.URL, spoke.Client())
 	m.list.actor = "operator"
 	m.federation.cursor = 0
 	out, _ := m.routeFederationViewKey(keyRune('x'))
@@ -1345,7 +1346,7 @@ func TestFederationLeaveHubRevokeFailureReturnsToPreview(t *testing.T) {
 	var leaveCalled bool
 	spoke := mockDaemon(t, map[string]http.HandlerFunc{
 		"/api/v1/federation/replicas/7/actions/leave": func(w http.ResponseWriter, r *http.Request) {
-			var body LeaveFederationReplicaInput
+			var body tuiclient.LeaveFederationReplicaInput
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 			// The non-mutating preflight legitimately precedes the revoke;
 			// only the real teardown call must be blocked by the hub failure.
@@ -1357,7 +1358,7 @@ func TestFederationLeaveHubRevokeFailureReturnsToPreview(t *testing.T) {
 	})
 
 	m := setupFederationViewWithStatuses(federationStatusFixture("spoke-proj", "spoke"))
-	m.api = NewClient(spoke.URL, spoke.Client())
+	m.api = tuiclient.NewClient(spoke.URL, spoke.Client())
 	m.federation.cursor = 0
 	out, _ := m.routeFederationViewKey(keyRune('x'))
 
@@ -1377,7 +1378,7 @@ func TestFederationLeaveMatchesActiveEnrollmentsForSpokeInstanceAndHubProject(t 
 	hubProject := int64(42)
 	otherProject := int64(99)
 	revoked := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
-	enrollments := []FederationEnrollment{
+	enrollments := []tuiclient.FederationEnrollment{
 		{ID: 1, SpokeInstanceUID: "spoke-uid", ProjectID: &hubProject},
 		{ID: 2, SpokeInstanceUID: "spoke-uid", ProjectID: &hubProject, RevokedAt: &revoked},
 		{ID: 3, SpokeInstanceUID: "other-uid", ProjectID: &hubProject},
@@ -1474,9 +1475,9 @@ func setupFederationView() Model {
 	return m
 }
 
-func setupFederationViewWithStatuses(statuses ...FederationProjectStatus) Model {
+func setupFederationViewWithStatuses(statuses ...tuiclient.FederationProjectStatus) Model {
 	m := setupFederationView()
-	m.federation.instance = InstanceInfo{
+	m.federation.instance = tuiclient.InstanceInfo{
 		InstanceUID:   "01HZNQ7VFPK1XGD8R5MABCD4EA",
 		Version:       "dev",
 		SchemaVersion: 1,
@@ -1485,9 +1486,9 @@ func setupFederationViewWithStatuses(statuses ...FederationProjectStatus) Model 
 	return m
 }
 
-func federationStatusFixture(projectName, role string) FederationProjectStatus {
+func federationStatusFixture(projectName, role string) tuiclient.FederationProjectStatus {
 	last := time.Date(2026, 6, 2, 12, 0, 0, 0, time.UTC)
-	return FederationProjectStatus{
+	return tuiclient.FederationProjectStatus{
 		ProjectID:                   7,
 		ProjectUID:                  "01HZNQ7VFPK1XGD8R5MABCD4EP",
 		ProjectName:                 projectName,
@@ -1551,10 +1552,10 @@ func setupFederationHubProjectSelection() Model {
 // labels and selection all come off one row list, so they cannot drift
 // apart the way the four independent derivations used to.
 func TestFederationHubProjectRows(t *testing.T) {
-	sameName := ProjectSummary{ID: 42, Name: "spoke-project"}
-	other := ProjectSummary{ID: 77, Name: "hub-project"}
+	sameName := tuiclient.ProjectSummary{ID: 42, Name: "spoke-project"}
+	other := tuiclient.ProjectSummary{ID: 77, Name: "hub-project"}
 
-	setup := func(createReplica bool, projects []ProjectSummary) Model {
+	setup := func(createReplica bool, projects []tuiclient.ProjectSummary) Model {
 		m := setupFederationHubProjectSelection()
 		m.federation.draft.CreateReplica = createReplica
 		m.federation.hubProjects = projects
@@ -1569,7 +1570,7 @@ func TestFederationHubProjectRows(t *testing.T) {
 	})
 
 	t.Run("adopt/only-same-name", func(t *testing.T) {
-		rows := federationHubProjectRows(setup(false, []ProjectSummary{sameName}))
+		rows := federationHubProjectRows(setup(false, []tuiclient.ProjectSummary{sameName}))
 		require.Len(t, rows, 1, "the same-name project is folded into the sentinel row")
 		assert.True(t, rows[0].sentinel)
 		assert.Equal(t,
@@ -1578,7 +1579,7 @@ func TestFederationHubProjectRows(t *testing.T) {
 	})
 
 	t.Run("adopt/mixed", func(t *testing.T) {
-		m := setup(false, []ProjectSummary{sameName, other})
+		m := setup(false, []tuiclient.ProjectSummary{sameName, other})
 		rows := federationHubProjectRows(m)
 		require.Len(t, rows, 2)
 		assert.True(t, rows[0].sentinel)
@@ -1603,7 +1604,7 @@ func TestFederationHubProjectRows(t *testing.T) {
 	})
 
 	t.Run("create-replica/only-same-name", func(t *testing.T) {
-		m := setup(true, []ProjectSummary{sameName})
+		m := setup(true, []tuiclient.ProjectSummary{sameName})
 		rows := federationHubProjectRows(m)
 		require.Len(t, rows, 1, "create-replica does not filter the same-name project")
 		assert.False(t, rows[0].sentinel)
@@ -1616,7 +1617,7 @@ func TestFederationHubProjectRows(t *testing.T) {
 	})
 
 	t.Run("create-replica/mixed", func(t *testing.T) {
-		rows := federationHubProjectRows(setup(true, []ProjectSummary{sameName, other}))
+		rows := federationHubProjectRows(setup(true, []tuiclient.ProjectSummary{sameName, other}))
 		require.Len(t, rows, 2)
 		assert.Equal(t, int64(42), rows[0].project.ID)
 		assert.Equal(t, int64(77), rows[1].project.ID)
@@ -1627,14 +1628,14 @@ func TestFederationHubProjectRows(t *testing.T) {
 	})
 
 	t.Run("browse/only-same-name", func(t *testing.T) {
-		rows := federationBrowseHubProjectRows(setup(false, []ProjectSummary{sameName}))
+		rows := federationBrowseHubProjectRows(setup(false, []tuiclient.ProjectSummary{sameName}))
 		require.Len(t, rows, 1, "browse never filters and never prepends a sentinel")
 		assert.False(t, rows[0].sentinel)
 		assert.Equal(t, "42 spoke-project", rows[0].label)
 	})
 
 	t.Run("browse/mixed", func(t *testing.T) {
-		rows := federationBrowseHubProjectRows(setup(false, []ProjectSummary{sameName, other}))
+		rows := federationBrowseHubProjectRows(setup(false, []tuiclient.ProjectSummary{sameName, other}))
 		require.Len(t, rows, 2)
 		assert.Equal(t, "42 spoke-project", rows[0].label)
 		assert.Equal(t, "77 hub-project", rows[1].label)
@@ -1647,7 +1648,7 @@ func TestFederationHubProjectRows(t *testing.T) {
 // handleFederationHubProjectsLoaded used to need.
 func TestFederationHubProjectRowsForMode(t *testing.T) {
 	m := setupFederationHubProjectSelection()
-	m.federation.hubProjects = []ProjectSummary{{ID: 42, Name: "spoke-project"}}
+	m.federation.hubProjects = []tuiclient.ProjectSummary{{ID: 42, Name: "spoke-project"}}
 
 	m.federation.mode = federationModeSelectHubProject
 	assert.Len(t, federationHubProjectRowsForMode(m), 1)
@@ -1687,7 +1688,7 @@ func TestFederationSelectHubProject_EmptyCreateReplicaListIsNotSelectable(t *tes
 // disagree. Selection now clamps the same way.
 func TestFederationSelectHubProject_OutOfRangeCursorSelectsTheHighlightedRow(t *testing.T) {
 	m := setupFederationHubProjectSelection()
-	m.federation.hubProjects = []ProjectSummary{{ID: 77, Name: "hub-project"}}
+	m.federation.hubProjects = []tuiclient.ProjectSummary{{ID: 77, Name: "hub-project"}}
 	m.federation.hubProjectCursor = 99 // rows are [sentinel, hub-project]
 
 	out, cmd := m.previewFederationEnrollment()
@@ -1702,7 +1703,7 @@ func TestFederationSelectHubProject_OutOfRangeCursorSelectsTheHighlightedRow(t *
 // label change cannot land on one of the two lists only.
 func TestFederationSelectHubProject_RowLabelsDriveTheRenderedList(t *testing.T) {
 	m := setupFederationHubProjectSelection()
-	m.federation.hubProjects = []ProjectSummary{
+	m.federation.hubProjects = []tuiclient.ProjectSummary{
 		{ID: 42, Name: "spoke-project"},
 		{ID: 77, Name: "hub-project"},
 	}
@@ -1725,13 +1726,13 @@ type federationExecutionServerOptions struct {
 func setupFederationExecutionPreview(
 	t *testing.T,
 	opts federationExecutionServerOptions,
-) (Model, *CreateFederationReplicaInput) {
+) (Model, *tuiclient.CreateFederationReplicaInput) {
 	t.Helper()
 	hubProjectName := opts.hubProjectName
 	if hubProjectName == "" {
 		hubProjectName = "spoke-project"
 	}
-	var joinBody CreateFederationReplicaInput
+	var joinBody tuiclient.CreateFederationReplicaInput
 	spoke := mockDaemon(t, map[string]http.HandlerFunc{
 		"/api/v1/federation/replicas": func(w http.ResponseWriter, r *http.Request) {
 			if opts.joinStatus != 0 {
@@ -1778,9 +1779,9 @@ func setupFederationExecutionPreview(
 		},
 	})
 	m := setupFederationHubProjectSelection()
-	m.api = NewClient(spoke.URL, spoke.Client())
+	m.api = tuiclient.NewClient(spoke.URL, spoke.Client())
 	m.activeDaemon = daemonTarget{Name: "spoke", URL: spoke.URL}
-	m.federation.instance = InstanceInfo{InstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EA"}
+	m.federation.instance = tuiclient.InstanceInfo{InstanceUID: "01HZNQ7VFPK1XGD8R5MABCD4EA"}
 	m.federation.mode = federationModePreview
 	m.federation.draft.Operation = federationOperationAdoptSameName
 	m.federation.draft.HubProjectID = 42
@@ -1809,9 +1810,9 @@ func spokeAuthSecret() string {
 }
 
 type recordingFederationHubAdmin struct {
-	instance              InstanceInfo
-	projects              []ProjectSummary
-	enrollments           []FederationEnrollment
+	instance              tuiclient.InstanceInfo
+	projects              []tuiclient.ProjectSummary
+	enrollments           []tuiclient.FederationEnrollment
 	getInstanceCalls      int
 	listProjectsCalls     int
 	ensureProjectCalls    int
@@ -1821,12 +1822,12 @@ type recordingFederationHubAdmin struct {
 	revokedEnrollmentIDs  []int64
 }
 
-func (h *recordingFederationHubAdmin) GetInstance(_ context.Context) (InstanceInfo, error) {
+func (h *recordingFederationHubAdmin) GetInstance(_ context.Context) (tuiclient.InstanceInfo, error) {
 	h.getInstanceCalls++
 	return h.instance, nil
 }
 
-func (h *recordingFederationHubAdmin) ListProjects(_ context.Context) ([]ProjectSummary, error) {
+func (h *recordingFederationHubAdmin) ListProjects(_ context.Context) ([]tuiclient.ProjectSummary, error) {
 	h.listProjectsCalls++
 	return h.projects, nil
 }
@@ -1834,31 +1835,31 @@ func (h *recordingFederationHubAdmin) ListProjects(_ context.Context) ([]Project
 func (h *recordingFederationHubAdmin) EnsureProject(
 	_ context.Context,
 	name, _ string,
-) (ProjectSummary, error) {
+) (tuiclient.ProjectSummary, error) {
 	h.ensureProjectCalls++
-	return ProjectSummary{ID: 99, Name: name}, nil
+	return tuiclient.ProjectSummary{ID: 99, Name: name}, nil
 }
 
 func (h *recordingFederationHubAdmin) EnableFederation(
 	_ context.Context,
 	projectID int64,
 	_ string,
-) (ProjectFederationMetadata, error) {
+) (tuiclient.ProjectFederationMetadata, error) {
 	h.enableFederationCalls++
-	return ProjectFederationMetadata{ProjectID: projectID}, nil
+	return tuiclient.ProjectFederationMetadata{ProjectID: projectID}, nil
 }
 
 func (h *recordingFederationHubAdmin) CreateFederationEnrollment(
 	_ context.Context,
-	_ CreateFederationEnrollmentInput,
-) (FederationEnrollment, error) {
+	_ tuiclient.CreateFederationEnrollmentInput,
+) (tuiclient.FederationEnrollment, error) {
 	h.createEnrollmentCalls++
-	return FederationEnrollment{Token: enrollmentSecret()}, nil
+	return tuiclient.FederationEnrollment{Token: enrollmentSecret()}, nil
 }
 
 func (h *recordingFederationHubAdmin) ListFederationEnrollments(
 	_ context.Context,
-) ([]FederationEnrollment, error) {
+) ([]tuiclient.FederationEnrollment, error) {
 	h.listEnrollmentsCalls++
 	return h.enrollments, nil
 }
@@ -1892,7 +1893,7 @@ func TestFederationRecoveryShowsRealJoinError(t *testing.T) {
 	m.federation.mode = federationModeRecovery
 	m.federation.recovery = federationRecovery{
 		Stage: "join",
-		Err: fmt.Errorf("spoke: join failed: %w", &APIError{
+		Err: fmt.Errorf("spoke: join failed: %w", &tuiclient.APIError{
 			Status:  409,
 			Code:    "federation_rejoin_name_mismatch",
 			Message: `hub project UID is held by local project "spoke-project", which previously left this federation; rerun join with --project "spoke-project" to rejoin it`,
@@ -1913,7 +1914,7 @@ func TestFederationRecoveryKeepsTokenHintForAuthFailures(t *testing.T) {
 	m.federation.mode = federationModeRecovery
 	m.federation.recovery = federationRecovery{
 		Stage: "join",
-		Err:   fmt.Errorf("spoke: join failed: %w", &APIError{Status: 401, Code: "unauthorized", Message: "bearer token rejected"}),
+		Err:   fmt.Errorf("spoke: join failed: %w", &tuiclient.APIError{Status: 401, Code: "unauthorized", Message: "bearer token rejected"}),
 	}
 
 	rendered := stripANSI(renderFederation(m))
@@ -1930,7 +1931,7 @@ func TestFederationPreviewDetectsRejoinForUIDHolder(t *testing.T) {
 	m.projectsByID = map[int64]string{7: "spoke-project"}
 	m.projectUIDByID = map[int64]string{7: "01HZNQ7VFPK1XGD8R5MABCD4EX"}
 	m.federation.draft = federationDraft{CreateReplica: true}
-	m.federation.hubProjects = []ProjectSummary{{ID: 42, Name: "hub-project", UID: "01HZNQ7VFPK1XGD8R5MABCD4EX"}}
+	m.federation.hubProjects = []tuiclient.ProjectSummary{{ID: 42, Name: "hub-project", UID: "01HZNQ7VFPK1XGD8R5MABCD4EX"}}
 	m.federation.hubProjectCursor = 0
 
 	out, _ := m.previewFederationEnrollment()
@@ -1954,9 +1955,9 @@ func TestFederationPreviewBlocksRejoinWhenHolderStillBound(t *testing.T) {
 	m := setupFederationView()
 	m.projectsByID = map[int64]string{7: "spoke-project"}
 	m.projectUIDByID = map[int64]string{7: "01HZNQ7VFPK1XGD8R5MABCD4EX"}
-	m.federation.statuses = []FederationProjectStatus{{ProjectID: 7, ProjectName: "spoke-project", Role: "spoke"}}
+	m.federation.statuses = []tuiclient.FederationProjectStatus{{ProjectID: 7, ProjectName: "spoke-project", Role: "spoke"}}
 	m.federation.draft = federationDraft{CreateReplica: true}
-	m.federation.hubProjects = []ProjectSummary{{ID: 42, Name: "hub-project", UID: "01HZNQ7VFPK1XGD8R5MABCD4EX"}}
+	m.federation.hubProjects = []tuiclient.ProjectSummary{{ID: 42, Name: "hub-project", UID: "01HZNQ7VFPK1XGD8R5MABCD4EX"}}
 	m.federation.hubProjectCursor = 0
 
 	out, _ := m.previewFederationEnrollment()
@@ -1972,7 +1973,7 @@ func TestFederationPreviewCreateReplicaUnaffectedWithoutUIDMatch(t *testing.T) {
 	m.projectsByID = map[int64]string{7: "other-project"}
 	m.projectUIDByID = map[int64]string{7: "01HZNQ7VFPK1XGD8R5MABCD4ZZ"}
 	m.federation.draft = federationDraft{CreateReplica: true}
-	m.federation.hubProjects = []ProjectSummary{{ID: 42, Name: "hub-project", UID: "01HZNQ7VFPK1XGD8R5MABCD4EX"}}
+	m.federation.hubProjects = []tuiclient.ProjectSummary{{ID: 42, Name: "hub-project", UID: "01HZNQ7VFPK1XGD8R5MABCD4EX"}}
 	m.federation.hubProjectCursor = 0
 
 	out, _ := m.previewFederationEnrollment()
@@ -2087,7 +2088,7 @@ func TestFederationPreviewAdoptFlowBlocksWithoutLocalUID(t *testing.T) {
 	m.federation.draft = newFederationDraft("operator")
 	m.federation.draft.SpokeProjectID = 7
 	m.federation.draft.SpokeProjectName = "spoke-project"
-	m.federation.hubProjects = []ProjectSummary{{ID: 42, Name: "spoke-project", UID: "01HZNQ7VFPK1XGD8R5MABCD4EX"}}
+	m.federation.hubProjects = []tuiclient.ProjectSummary{{ID: 42, Name: "spoke-project", UID: "01HZNQ7VFPK1XGD8R5MABCD4EX"}}
 	m.federation.hubProjectCursor = 0 // adopt-same-name row
 
 	out, _ := m.previewFederationEnrollment()
@@ -2110,7 +2111,7 @@ func TestFederationPreviewAdoptFlowBlocksWithoutHubUID(t *testing.T) {
 	m.federation.draft.SpokeProjectID = 7
 	m.federation.draft.SpokeProjectName = "spoke-project"
 	// Hub row carries no UID (e.g. an older hub daemon's project list).
-	m.federation.hubProjects = []ProjectSummary{{ID: 42, Name: "spoke-project"}}
+	m.federation.hubProjects = []tuiclient.ProjectSummary{{ID: 42, Name: "spoke-project"}}
 	m.federation.hubProjectCursor = 0 // adopt-same-name row
 
 	out, _ := m.previewFederationEnrollment()
@@ -2134,7 +2135,7 @@ func TestFederationPreviewAdoptFlowDetectsRejoinForUIDHolder(t *testing.T) {
 	m.federation.draft = newFederationDraft("operator")
 	m.federation.draft.SpokeProjectID = 7
 	m.federation.draft.SpokeProjectName = "spoke-project"
-	m.federation.hubProjects = []ProjectSummary{{ID: 42, Name: "spoke-project", UID: "01HZNQ7VFPK1XGD8R5MABCD4EX"}}
+	m.federation.hubProjects = []tuiclient.ProjectSummary{{ID: 42, Name: "spoke-project", UID: "01HZNQ7VFPK1XGD8R5MABCD4EX"}}
 	m.federation.hubProjectCursor = 0 // adopt-same-name row
 
 	out, _ := m.previewFederationEnrollment()
@@ -2157,7 +2158,7 @@ func TestFederationPreviewAdoptFlowStaysAdoptWithoutUIDMatch(t *testing.T) {
 	m.federation.draft = newFederationDraft("operator")
 	m.federation.draft.SpokeProjectID = 7
 	m.federation.draft.SpokeProjectName = "spoke-project"
-	m.federation.hubProjects = []ProjectSummary{{ID: 42, Name: "spoke-project", UID: "01HZNQ7VFPK1XGD8R5MABCD4EX"}}
+	m.federation.hubProjects = []tuiclient.ProjectSummary{{ID: 42, Name: "spoke-project", UID: "01HZNQ7VFPK1XGD8R5MABCD4EX"}}
 	m.federation.hubProjectCursor = 0
 
 	out, _ := m.previewFederationEnrollment()
@@ -2177,7 +2178,7 @@ func TestFetchProjectsCarriesUIDs(t *testing.T) {
 		},
 	})
 	m := newTestModel()
-	m.api = NewClient(srv.URL, srv.Client())
+	m.api = tuiclient.NewClient(srv.URL, srv.Client())
 
 	msg, ok := m.fetchProjects()().(projectsLoadedMsg)
 	require.True(t, ok)
@@ -2290,7 +2291,7 @@ func TestFederationMergedHandlerRoutesErrorsToTheFlowsOwnPreview(t *testing.T) {
 // operation and therefore cannot replace the leave preview.
 func TestFederationKeyRouteSwitchFromEnrollToLeaveInvalidatesLateEnrollResult(t *testing.T) {
 	m, _ := setupFederationExecutionPreview(t, federationExecutionServerOptions{})
-	m.federation.statuses = []FederationProjectStatus{federationStatusFixture("spoke-project", "spoke")}
+	m.federation.statuses = []tuiclient.FederationProjectStatus{federationStatusFixture("spoke-project", "spoke")}
 
 	out, enrollCmd := enterThroughAdoptConfirm(t, m)
 	require.NotNil(t, enrollCmd)
@@ -2334,8 +2335,8 @@ func TestFederationKeyRouteSwitchFromEnrollToLeaveInvalidatesLateEnrollResult(t 
 // hub's projects through the command returned by Enter.
 func TestFederationKeyRouteSwitchFromLeaveToEnrollCanDispatchEnrollment(t *testing.T) {
 	hubAdmin := &recordingFederationHubAdmin{
-		instance: InstanceInfo{Auth: AuthInfo{Kind: "db_token", Actor: "hub-operator"}},
-		projects: []ProjectSummary{{ID: 42, Name: "spoke-project"}},
+		instance: tuiclient.InstanceInfo{Auth: tuiclient.AuthInfo{Kind: "db_token", Actor: "hub-operator"}},
+		projects: []tuiclient.ProjectSummary{{ID: 42, Name: "spoke-project"}},
 	}
 	restoreFederationHubAdminClient(t, func(
 		_ context.Context,
@@ -2345,7 +2346,7 @@ func TestFederationKeyRouteSwitchFromLeaveToEnrollCanDispatchEnrollment(t *testi
 	})
 	m, _ := setupFederationExecutionPreview(t, federationExecutionServerOptions{})
 	hubTarget := m.federation.draft.HubTarget
-	m.federation.statuses = []FederationProjectStatus{federationStatusFixture("spoke-project", "spoke")}
+	m.federation.statuses = []tuiclient.FederationProjectStatus{federationStatusFixture("spoke-project", "spoke")}
 	m.federation.mode = federationModeList
 	m.scope = homedScope(9, "other-project")
 	injectProjects(&m, mockProject{ID: 9, Name: "other-project"})

@@ -27,6 +27,7 @@ export type SnapshotResponse<TSnapshot> =
 export type SnapshotRequest<TIntent, TSnapshot> = (
   intent: TIntent,
   options: SnapshotRequestOptions,
+  currentList?: TSnapshot,
 ) => Promise<SnapshotResponse<TSnapshot>>
 
 export interface SnapshotState<TIntent, TSnapshot extends SnapshotAuthority> {
@@ -40,6 +41,8 @@ export interface SnapshotState<TIntent, TSnapshot extends SnapshotAuthority> {
   error: string | undefined
   canMutate: boolean
   authenticationRequired: boolean
+  /** A write was read back on its own and no list load has arrived since. */
+  listBehind: boolean
 }
 
 type StateListener<TIntent, TSnapshot extends SnapshotAuthority> = (
@@ -54,6 +57,12 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
   #abort: AbortController | undefined
   #acceptedKey = ''
   #latestLoad: Promise<boolean> | undefined
+  // Cancel pending patch reads when the list is replaced or cleared.
+  #cleared = new AbortController()
+  // The last read patched in, for a load that was already in flight then.
+  #patched:
+    | { generation: number; cursor: number; apply: (shown: TSnapshot) => TSnapshot | undefined }
+    | undefined
 
   state: SnapshotState<TIntent, TSnapshot> = {
     generation: 0,
@@ -66,6 +75,7 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
     error: undefined,
     canMutate: false,
     authenticationRequired: false,
+    listBehind: false,
   }
 
   constructor(
@@ -128,7 +138,8 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
       if (sameAuthority && this.state.etag && !requestOptions.full) {
         requestOptions.etag = this.state.etag
       }
-      const response = await this.#request(intent, requestOptions)
+      const currentList = usable && !requestOptions.full ? this.state.snapshot : undefined
+      const response = await this.#request(intent, requestOptions, currentList)
       if (abort.signal.aborted || generation !== this.state.generation) return false
 
       if (response.status === 304) {
@@ -141,6 +152,7 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
           loading: false,
           stale: false,
           error: undefined,
+          listBehind: false,
           etag: response.etag ?? this.state.etag,
           canMutate: this.state.snapshot.capabilities.writable,
           authenticationRequired: false,
@@ -148,8 +160,16 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
         return true
       }
 
+      this.#cleared.abort()
+      this.#cleared = new AbortController()
       this.#acceptedKey = requestedKey
-      const snapshot = Object.freeze(response.snapshot)
+      // A load begun before a newer read was patched in must not undo it.
+      const patched = this.#patched
+      const snapshot = Object.freeze(
+        (patched && generation <= patched.generation && response.snapshot.cursor < patched.cursor
+          ? patched.apply(response.snapshot)
+          : undefined) ?? response.snapshot,
+      )
       this.#setState({
         generation,
         intent,
@@ -161,6 +181,7 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
         error: undefined,
         canMutate: snapshot.capabilities.writable,
         authenticationRequired: false,
+        listBehind: false,
       })
       return true
     } catch (error) {
@@ -174,6 +195,44 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
     }
   }
 
+  // After a write, reads part of the shown view again and merges it in without
+  // aborting a load in flight. Resolves true once the shown snapshot is as new
+  // as the read. The list stays marked behind until a load is accepted.
+  async patch(
+    intent: TIntent,
+    merge: (shown: TSnapshot, read: TSnapshot) => TSnapshot | undefined,
+  ): Promise<boolean> {
+    if (this.state.intent === undefined) return false
+    const shownKey = this.#key(this.state.intent)
+    this.#setState({ ...this.state, listBehind: true })
+    const { signal } = this.#cleared
+    let response: SnapshotResponse<TSnapshot>
+    try {
+      response = await this.#request(intent, { signal, full: true })
+    } catch {
+      return false
+    }
+    if (signal.aborted) return false
+    const { intent: current, snapshot } = this.state
+    if (response.status !== 200 || current === undefined || snapshot === undefined) return false
+    if (this.#key(current) !== shownKey) return false
+    const merged = merge(snapshot, response.snapshot)
+    if (!merged) return false
+    if (this.state.cursor >= merged.cursor) return true
+    this.#patched = {
+      generation: this.state.generation,
+      cursor: merged.cursor,
+      apply: (older) => merge(older, response.snapshot),
+    }
+    this.#setState({
+      ...this.state,
+      snapshot: Object.freeze(merged),
+      cursor: merged.cursor,
+      canMutate: this.state.canMutate && response.snapshot.capabilities.writable,
+    })
+    return true
+  }
+
   abort(): void {
     this.#abort?.abort()
   }
@@ -181,6 +240,8 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
   clear(): void {
     this.#abort?.abort()
     this.#abort = undefined
+    this.#cleared.abort()
+    this.#cleared = new AbortController()
     this.#acceptedKey = ''
     this.#setState({
       generation: this.state.generation + 1,
@@ -193,6 +254,7 @@ export class SnapshotController<TIntent, TSnapshot extends SnapshotAuthority> {
       error: undefined,
       canMutate: false,
       authenticationRequired: false,
+      listBehind: false,
     })
   }
 
@@ -254,6 +316,7 @@ export interface UISnapshotIntent {
   timeZone?: string
   /** Board only: how many of the most recently closed issues to load. */
   closedLimit?: number
+  limit?: number
 }
 
 export function snapshotIntentForRoute(
@@ -331,12 +394,11 @@ export function reuseOpenSnapshotIntent(
   request: UISnapshotIntent,
   loaded?: UISnapshotIntent,
 ): UISnapshotIntent {
-  // Only the default open rows have the same membership in the browser and
-  // on the server. Keep the smaller server view on cold entry.
+  // Reuse default open rows for clicks, but refresh a selected task in its smaller view.
   if (
     loaded?.view === 'all-open' &&
+    (!request.selectedIssueUID || request.selectedIssueUID !== loaded.selectedIssueUID) &&
     isOpenSubview(request.view) &&
-    !request.selectedIssueUID &&
     !request.text &&
     request.closedLimit === undefined &&
     !request.statuses.length &&
@@ -346,7 +408,7 @@ export function reuseOpenSnapshotIntent(
   ) {
     const open = { ...request, view: 'all-open' }
     delete open.localDate
-    if (uiSnapshotIntentKey(open) === uiSnapshotIntentKey(loaded)) return loaded
+    if (selectsInSameList(loaded, open)) return open
   }
   return request
 }
@@ -354,7 +416,10 @@ export function reuseOpenSnapshotIntent(
 // Filters a snapshot of every project to one project the way the daemon's
 // project view does: that project's issues, and the links with an endpoint
 // among them.
-export function projectUISnapshot(snapshot: UISnapshot, projectUID: string): UISnapshot {
+export function projectUISnapshot<T extends Pick<UISnapshot, 'collection' | 'collection_links'>>(
+  snapshot: T,
+  projectUID: string,
+): T {
   const collection = snapshot.collection.filter((issue) => issue.project_uid === projectUID)
   const uids = new Set(collection.map((issue) => issue.uid))
   return {
@@ -364,6 +429,14 @@ export function projectUISnapshot(snapshot: UISnapshot, projectUID: string): UIS
       (link) => uids.has(link.from_issue_uid) || uids.has(link.to_issue_uid),
     ),
   }
+}
+
+// Puts a task read on its own into a snapshot that shows the same task. The
+// list and everything loaded with it stay as they are.
+export function withSelectedTask(shown: UISnapshot, read: UISnapshot): UISnapshot | undefined {
+  const selected = read.selected
+  if (!selected?.issue || shown.selected?.issue?.uid !== selected.issue.uid) return undefined
+  return { ...shown, selected, cursor: read.cursor }
 }
 
 export function uiSnapshotIntentKey(intent: UISnapshotIntent): string {
@@ -395,12 +468,34 @@ export function selectsInSameList(
   )
 }
 
+// Opening or closing the graph of the selected task keeps it writable. Opening a
+// graph from the board changes the list and replaces the detail pane, which would
+// discard a draft, so it doesn't count.
+export function keepsEditingEnabled(
+  accepted: UISnapshotIntent,
+  requested: UISnapshotIntent,
+): boolean {
+  return (
+    selectsInSameList(accepted, requested) ||
+    (accepted.includeGraph !== requested.includeGraph &&
+      accepted.selectedIssueUID === requested.selectedIssueUID &&
+      collectionIntentKey(accepted) === collectionIntentKey(requested)) ||
+    (accepted.view === 'all-open' &&
+      isOpenSubview(requested.view) &&
+      !accepted.includeGraph &&
+      !requested.includeGraph &&
+      accepted.daemonID === requested.daemonID &&
+      accepted.selectedIssueUID !== undefined &&
+      accepted.selectedIssueUID === requested.selectedIssueUID)
+  )
+}
+
 type ReadUISnapshot = typeof readUISnapshot
 
 export function createUISnapshotRequest(
   request: ReadUISnapshot = readUISnapshot,
 ): SnapshotRequest<UISnapshotIntent, UISnapshot> {
-  return async (intent, options) => {
+  return async (intent, options, currentList) => {
     const params: ReadUISnapshotParams = {
       view: intent.view,
       status: intent.statuses,
@@ -413,9 +508,13 @@ export function createUISnapshotRequest(
     if (intent.projectUID) params.project_uid = intent.projectUID
     if (intent.text) params.text = intent.text
     if (intent.selectedIssueUID) params.selected_issue_uid = intent.selectedIssueUID
+    if (currentList?.list_version) {
+      params.list_version = currentList.list_version
+    }
     if (intent.localDate) params.local_date = intent.localDate
     if (intent.timeZone) params.time_zone = intent.timeZone
     if (intent.closedLimit) params.closed_limit = intent.closedLimit
+    if (intent.limit) params.limit = intent.limit
     const response = await request(params, {
       signal: options.signal,
       ...(options.retry ? { retry: true } : {}),
@@ -428,14 +527,18 @@ export function createUISnapshotRequest(
     }
     if (status === 401) throw new AuthenticationRequiredError('Snapshot unavailable')
     if (status !== 200) throw new Error('Snapshot unavailable')
-    assertValidIssueScopedCapabilities(
-      (response.data as UISnapshot).capabilities,
-      'Invalid issue-scoped authority',
-    )
+    const snapshot = response.data as UISnapshot
+    assertValidIssueScopedCapabilities(snapshot.capabilities, 'Invalid issue-scoped authority')
+    if (snapshot.list_reused && currentList) {
+      if (currentList.closed_total !== undefined) snapshot.closed_total = currentList.closed_total
+      snapshot.catalog = currentList.catalog
+      snapshot.collection = currentList.collection
+      snapshot.collection_links = currentList.collection_links
+    }
     return {
       status: 200,
       etag: response.headers.get('ETag') ?? '',
-      snapshot: response.data as UISnapshot,
+      snapshot,
     }
   }
 }
