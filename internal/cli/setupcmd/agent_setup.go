@@ -11,13 +11,13 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/agentmcp"
 	"go.kenn.io/kit/agentsetup"
+	"go.kenn.io/kit/tui/termtext"
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
@@ -589,7 +589,7 @@ func writeAgentSetupReportText(w io.Writer, report agentsetup.Report, checkComma
 	if !hasOKNote {
 		return report.WriteText(w, checkCommand)
 	}
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	rows := make([][]string, 0, len(report.Rows))
 	failures := 0
 	for _, row := range report.Rows {
 		state, detail := string(row.State), row.Reason
@@ -614,11 +614,9 @@ func writeAgentSetupReportText(w io.Writer, report agentsetup.Report, checkComma
 			}
 			detail += row.NextStep
 		}
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", agentSetupTextCell(row.AgentName), agentSetupTextCell(row.Piece), agentSetupTextCell(state), agentSetupTextCell(detail)); err != nil {
-			return err
-		}
+		rows = append(rows, []string{agentSetupTextCell(row.AgentName), agentSetupTextCell(row.Piece), agentSetupTextCell(state), agentSetupTextCell(detail)})
 	}
-	if err := tw.Flush(); err != nil {
+	if err := termtext.WriteTable(w, rows); err != nil {
 		return err
 	}
 	summary := "Done."
