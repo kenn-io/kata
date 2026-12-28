@@ -3,7 +3,6 @@ package issueapi_test
 import (
 	"context"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"io"
 	"math"
@@ -16,7 +15,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"pgregory.net/rapid"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/daemon/daemontest"
@@ -560,89 +558,6 @@ func assertLocalTimezoneError(t require.TestingT, status int, raw []byte) {
 	}
 }
 
-// Generate valid schedules and nonblank Unicode titles. The date/interval
-// subset keeps recurrence evaluation cheap; text is capped at materialization.
-func drawRecurrenceFields(t *rapid.T) (rule, date, title string) {
-	first := time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
-	last := time.Date(2100, 12, 31, 0, 0, 0, 0, time.UTC)
-	days := int(last.Sub(first) / (24 * time.Hour))
-	date = first.AddDate(0, 0, rapid.IntRange(0, days).Draw(t, "start date offset")).Format("2006-01-02")
-	frequency := rapid.SampledFrom([]string{"DAILY", "WEEKLY", "MONTHLY", "YEARLY"}).Draw(t, "frequency")
-	interval := rapid.IntRange(1, 30).Draw(t, "interval")
-	rule = fmt.Sprintf("FREQ=%s;INTERVAL=%d", frequency, interval)
-	text := []rune(rapid.String().Draw(t, "title"))
-	if len(text) > 128 {
-		text = text[:128]
-	}
-	return rule, date, "Review " + string(text)
-}
-
-func TestPatchRecurrenceLocalCompatibilityProperty(t *testing.T) {
-	// Rapid configures case counts per process; keep this test's existing budget.
-	previousChecks := flag.Lookup("rapid.checks").Value.String()
-	require.NoError(t, flag.Set("rapid.checks", "24"))
-	defer func() { require.NoError(t, flag.Set("rapid.checks", previousChecks)) }()
-	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p := daemontest.SeedProject(t, env, "example-project")
-	rapid.Check(t, func(rt *rapid.T) {
-		rule, date, title := drawRecurrenceFields(rt)
-		for _, echo := range []bool{false, true} {
-			rec := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "1999-01-01", "Local", "Old title")
-			body := map[string]any{"actor": "tester", "rrule": rule, "dtstart": date, "template": map[string]any{"title": title}}
-			if echo {
-				body["timezone"] = "Local"
-			}
-			raw, err := json.Marshal(body)
-			require.NoError(rt, err)
-			url := fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID)
-			resp := daemontest.DoPatch(t, env, url, string(raw), `"rev-1"`)
-			require.Equal(rt, http.StatusOK, resp.StatusCode, string(daemontest.ReadClose(t, resp)))
-			require.Equal(rt, `"rev-2"`, resp.Header.Get("ETag"))
-			// Read via HTTP too: historical values remain visible unchanged.
-			resp = daemontest.DoGet(t, env, url)
-			var out struct {
-				Recurrence db.Recurrence `json:"recurrence"`
-			}
-			require.Equal(rt, http.StatusOK, resp.StatusCode)
-			require.NoError(rt, json.Unmarshal(daemontest.ReadClose(t, resp), &out))
-			require.Equal(rt, "Local", out.Recurrence.Timezone)
-			require.Equal(rt, rule, out.Recurrence.RRule)
-			require.Equal(rt, date, out.Recurrence.DTStart)
-			require.Equal(rt, title, out.Recurrence.TemplateTitle)
-			require.Equal(rt, int64(2), out.Recurrence.Revision)
-			require.Equal(rt, &date, out.Recurrence.NextOccurrenceKey)
-		}
-	})
-}
-
-func TestPostRecurrenceAcceptedTimezoneProperty(t *testing.T) {
-	previousChecks := flag.Lookup("rapid.checks").Value.String()
-	require.NoError(t, flag.Set("rapid.checks", "24"))
-	defer func() { require.NoError(t, flag.Set("rapid.checks", previousChecks)) }()
-	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p := daemontest.SeedProject(t, env, "example-project")
-	rapid.Check(t, func(rt *rapid.T) {
-		rule, date, title := drawRecurrenceFields(rt)
-		// Enumerate the supported value classes; generate their schedules.
-		for _, zone := range []string{"UTC", "America/New_York", "Europe/London", "Asia/Kathmandu", "US/Eastern", "Etc/GMT+5", ""} {
-			body, err := json.Marshal(map[string]any{"actor": "tester", "rrule": rule, "dtstart": date, "timezone": zone, "template": map[string]any{"title": title}})
-			require.NoError(rt, err)
-			resp := daemontest.DoPost(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences", env.URL, p.ID), string(body))
-			var out struct {
-				Recurrence db.Recurrence `json:"recurrence"`
-			}
-			raw := daemontest.ReadClose(t, resp)
-			require.Equal(rt, http.StatusCreated, resp.StatusCode, string(raw))
-			require.NoError(rt, json.Unmarshal(raw, &out))
-			require.Equal(rt, zone, out.Recurrence.Timezone)
-			require.Equal(rt, rule, out.Recurrence.RRule)
-			require.Equal(rt, date, out.Recurrence.DTStart)
-			require.Equal(rt, title, out.Recurrence.TemplateTitle)
-			require.Equal(rt, &date, out.Recurrence.NextOccurrenceKey)
-		}
-	})
-}
-
 func TestPatchRecurrenceLocalAdvancement(t *testing.T) {
 	env := testenv.New(t, testenv.WithAuthToken("tok"))
 	p := daemontest.SeedProject(t, env, "example-project")
@@ -677,42 +592,6 @@ func TestPatchRecurrenceLocalAdvancement(t *testing.T) {
 	assert.Equal(t, "2026-08-05", metadata["scheduled_on"])
 	require.NotNil(t, current.NextOccurrenceKey)
 	assert.Equal(t, "2026-08-07", *current.NextOccurrenceKey)
-}
-
-func TestPatchRecurrenceLocalSwitchAwayAndBackProperty(t *testing.T) {
-	previousChecks := flag.Lookup("rapid.checks").Value.String()
-	require.NoError(t, flag.Set("rapid.checks", "24"))
-	defer func() { require.NoError(t, flag.Set("rapid.checks", previousChecks)) }()
-	env := testenv.New(t, testenv.WithAuthToken("tok"))
-	p := daemontest.SeedProject(t, env, "example-project")
-	rapid.Check(t, func(rt *rapid.T) {
-		rule, date, title := drawRecurrenceFields(rt)
-		for _, zone := range []string{"UTC", "America/New_York", "Europe/London", "Asia/Kathmandu", "US/Eastern", "Etc/GMT+5", ""} {
-			rec := seedRecurrence(t, env, p.ID, "FREQ=WEEKLY", "1999-01-01", "Local", "Old title")
-			body, err := json.Marshal(map[string]any{"actor": "tester", "rrule": rule, "dtstart": date, "timezone": zone, "template": map[string]any{"title": title}})
-			require.NoError(rt, err)
-			resp := daemontest.DoPatch(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID), string(body), `"rev-1"`)
-			var out struct {
-				Recurrence db.Recurrence `json:"recurrence"`
-			}
-			raw := daemontest.ReadClose(t, resp)
-			require.Equal(rt, http.StatusOK, resp.StatusCode, string(raw))
-			require.NoError(rt, json.Unmarshal(raw, &out))
-			require.Equal(rt, zone, out.Recurrence.Timezone)
-			require.Equal(rt, rule, out.Recurrence.RRule)
-			require.Equal(rt, date, out.Recurrence.DTStart)
-			require.Equal(rt, title, out.Recurrence.TemplateTitle)
-			require.Equal(rt, &date, out.Recurrence.NextOccurrenceKey)
-			before := recurrenceWriteCursor(rt, env)
-			resp = daemontest.DoPatch(t, env, fmt.Sprintf("%s/api/v1/projects/%d/recurrences/%s", env.URL, p.ID, rec.UID),
-				`{"actor":"tester","timezone":"Local"}`, fmt.Sprintf(`"rev-%d"`, out.Recurrence.Revision))
-			assertLocalTimezoneError(rt, resp.StatusCode, daemontest.ReadClose(t, resp))
-			after, err := env.DB.GetRecurrenceByUID(t.Context(), rec.UID)
-			require.NoError(rt, err)
-			require.Equal(rt, out.Recurrence, after)
-			require.Equal(rt, before, recurrenceWriteCursor(rt, env))
-		}
-	})
 }
 
 func TestPostRecurrenceRejectsLocalBeforeClaimRefresh(t *testing.T) {

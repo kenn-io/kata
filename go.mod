@@ -55,9 +55,8 @@ require (
 	golang.org/x/text v0.45.0
 	golang.org/x/time v0.16.0
 	gopkg.in/yaml.v3 v3.0.1
-	hegel.dev/go/hegel v0.9.29
+	hegel.dev/go/hegel v0.11.2
 	modernc.org/sqlite v1.64.0
-	pgregory.net/rapid v1.3.0
 )
 
 require (

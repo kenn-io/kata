@@ -54,7 +54,7 @@ Apply these checks to every new or modified test:
 
 7. **Avoid mirror assertions**
    - Do not compute expected values with the same logic under test.
-   - Use literals, hand-checked fixtures, small examples, or invariant/property assertions (`pgregory.net/rapid` is already a dependency for property and stress tests).
+   - Use literals, hand-checked fixtures, small examples, or invariant/property assertions (`hegel.dev/go/hegel` is already a dependency for property and stress tests).
    - Keep test logic simple enough to review by inspection.
 
 8. **Do not test upstream functionality**
@@ -87,7 +87,7 @@ Use the narrowest test that can catch the break. The ladder in this repo:
 - **`cmd/kata` CLI tests**: assert user-visible output, exit codes, and written files — the CLI is a public contract.
 - **`e2e/`**: full workflows over HTTP (lifecycle, federation, hooks, remote-client). Keep them non-tautological: assert the workflow result, stored state, or API contract, not just that nothing crashed. Respect `-short` for slow ones.
 - **TUI golden snapshots** (`internal/tui`, `-update-goldens`): freeze time and color mode as the harness does; treat golden diffs as contract changes to review, not noise to regenerate.
-- **rapid property/stress tests** for invariants under generated inputs (see the federation stress harness).
+- **Hegel property/stress tests** for invariants under generated inputs (see the federation stress harness).
 
 Tests run with `-shuffle=on`, so no test may depend on execution order or state left behind by another test.
 

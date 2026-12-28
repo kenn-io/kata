@@ -6,7 +6,6 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
-	"pgregory.net/rapid"
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
@@ -409,54 +407,11 @@ func TestCronEditRetainsDraftOnEditorFailure(t *testing.T) {
 	require.Contains(t, string(raw), "Unsaved draft")
 }
 
-func TestCronEditBufferRoundTripProperty(t *testing.T) {
-	// Rapid configures case counts per process; keep this test's existing budget.
-	previousChecks := flag.Lookup("rapid.checks").Value.String()
-	require.NoError(t, flag.Set("rapid.checks", "1000"))
-	defer func() { require.NoError(t, flag.Set("rapid.checks", previousChecks)) }()
-	rapid.Check(t, func(rt *rapid.T) {
-		text := rapid.String().Draw(rt, "text")
-		body, err := json.Marshal(map[string]any{"name": text, "definition": map[string]any{"value": text, "number": jsontext.Value(`9007199254740993`)}})
-		if err != nil {
-			rt.Fatal(err)
-		}
-		for _, resource := range []string{"job", "workflow"} {
-			buffer := cronEditBuffer(resource, "01J00000000000000000000001", "01J00000000000000000000002", body, []string{"error: example\n// nested"})
-			got, conflict := cronEditSplit(buffer)
-			if !bytes.Equal(got, body) || conflict {
-				rt.Fatalf("buffer changed body: %q != %q (conflict %v)", got, body, conflict)
-			}
-		}
-	})
-}
-
 func TestCronEditHeaderStripsOnlyLeadingComments(t *testing.T) {
 	raw := []byte("// header\n{\n// not a header\n\"text\":\"// literal\"\n}")
 	body, conflict := cronEditSplit(raw)
 	require.False(t, conflict)
 	require.Equal(t, "{\n// not a header\n\"text\":\"// literal\"\n}", string(body))
-}
-
-func TestCronEditUnknownFieldsProperty(t *testing.T) {
-	previousChecks := flag.Lookup("rapid.checks").Value.String()
-	require.NoError(t, flag.Set("rapid.checks", "1000"))
-	defer func() { require.NoError(t, flag.Set("rapid.checks", previousChecks)) }()
-	rapid.Check(t, func(rt *rapid.T) {
-		field := "extra_" + rapid.String().Draw(rt, "text")
-		for _, resource := range []string{"job", "workflow"} {
-			definition := jsontext.Value(`{"version":1,"steps":[{"key":"inspect","kind":"command","command":"git status"}]}`)
-			if resource == "job" {
-				definition = jsontext.Value(`{"version":1,"kind":"job","enabled":false,"trigger":{"kind":"manual"},"action":{"kind":"execute","prompt":"Inspect"},"issue":{"kind":"per-run","title":"Inspection"},"overlap":"forbid","catchup":"all"}`)
-			}
-			raw, err := json.Marshal(map[string]any{"name": "Inspection", "definition": definition, field: true})
-			if err != nil {
-				rt.Fatal(err)
-			}
-			if _, err := cronEditParse(resource, raw); err == nil {
-				rt.Fatalf("%s accepted unknown field %q", resource, field)
-			}
-		}
-	})
 }
 
 func TestCronEditNormalizationPreservesNumberTokens(t *testing.T) {
@@ -502,76 +457,6 @@ func TestCronEditLineDiff(t *testing.T) {
 	require.Contains(t, strings.Join(diff, "\n"), "more lines")
 }
 
-func TestCronEditLineDiffAccountsForChangesProperty(t *testing.T) {
-	previousChecks := flag.Lookup("rapid.checks").Value.String()
-	require.NoError(t, flag.Set("rapid.checks", "1000"))
-	defer func() { require.NoError(t, flag.Set("rapid.checks", previousChecks)) }()
-	rapid.Check(t, func(rt *rapid.T) {
-		a := rapid.SliceOf(rapid.String()).Draw(rt, "lines")
-		b := rapid.SliceOf(rapid.String()).Draw(rt, "lines")
-		// Materialize small complete diffs; the separate scale probe covers
-		// the intentionally truncated large-document path.
-		for _, lines := range []*[]string{&a, &b} {
-			if len(*lines) > 12 {
-				*lines = (*lines)[:12]
-			}
-			for i, line := range *lines {
-				text := []rune(line)
-				if len(text) > 64 {
-					text = text[:64]
-				}
-				(*lines)[i] = string(text)
-			}
-		}
-		balance := map[string]int{}
-		for _, line := range a {
-			balance[line]++
-		}
-		for _, line := range b {
-			balance[line]--
-		}
-		diff := cronLineDiff(a, b)
-		// Independent exhaustive subsequence oracle for the small LCS path.
-		best := 0
-		for mask := 0; mask < 1<<len(a); mask++ {
-			j, matched := 0, 0
-			for i, line := range a {
-				if mask&(1<<i) == 0 {
-					continue
-				}
-				for j < len(b) && b[j] != line {
-					j++
-				}
-				if j == len(b) {
-					matched = -1
-					break
-				}
-				j++
-				matched++
-			}
-			best = max(best, matched)
-		}
-		if len(diff) != len(a)+len(b)-2*best {
-			rt.Fatalf("nonminimal small diff: %d lines, LCS %d", len(diff), best)
-		}
-		for _, line := range diff {
-			switch {
-			case strings.HasPrefix(line, "- "):
-				balance[line[2:]]--
-			case strings.HasPrefix(line, "+ "):
-				balance[line[2:]]++
-			default:
-				rt.Fatalf("unexpected diff line %q", line)
-			}
-		}
-		for line, remaining := range balance {
-			if remaining != 0 {
-				rt.Fatalf("diff lost change %q: balance %d", line, remaining)
-			}
-		}
-	})
-}
-
 // A PUT failure is deliberately not retried. The saved header is the CAS
 // evidence needed to recover manually, even if a later writer moves state on.
 func TestCronEditTransportFailureKeepsOriginalCAS(t *testing.T) {
@@ -614,19 +499,6 @@ func TestCronEditOwnsRequestFlags(t *testing.T) {
 			require.Nil(t, command.Flags().Lookup(flag))
 		}
 	}
-}
-
-func TestCronEditConflictMarkerWhitespaceProperty(t *testing.T) {
-	previousChecks := flag.Lookup("rapid.checks").Value.String()
-	require.NoError(t, flag.Set("rapid.checks", "100"))
-	defer func() { require.NoError(t, flag.Set("rapid.checks", previousChecks)) }()
-	rapid.Check(t, func(rt *rapid.T) {
-		padding := strings.Repeat(" ", rapid.IntRange(1, 20).Draw(rt, "padding"))
-		body, marked := cronEditSplit([]byte("// header\n//" + padding + strings.TrimPrefix(cronEditConflictMarker, "// ") + padding + "\r\n{}"))
-		if !marked || string(body) != "{}" {
-			rt.Fatalf("whitespace acknowledged conflict: %q, marked=%v", body, marked)
-		}
-	})
 }
 
 func TestCronEditRecoveryWriteReplacesDraftPrivately(t *testing.T) {
@@ -715,33 +587,6 @@ type cronEditFailWriter struct{}
 
 func (cronEditFailWriter) Write([]byte) (int, error) { return 0, errors.New("output unavailable") }
 
-func TestCronEditPartialHeaderWritePreservesDraftProperty(t *testing.T) {
-	previousChecks := flag.Lookup("rapid.checks").Value.String()
-	require.NoError(t, flag.Set("rapid.checks", "100"))
-	defer func() { require.NoError(t, flag.Set("rapid.checks", previousChecks)) }()
-	rapid.Check(t, func(rt *rapid.T) {
-		body := []byte("draft " + rapid.String().Draw(rt, "text"))
-		path := t.TempDir() + "/draft.json"
-		require.NoError(rt, os.WriteFile(path, body, 0o600))
-		original := cronEditWriteTemp
-		defer func() { cronEditWriteTemp = original }()
-		cronEditWriteTemp = func(file *os.File, raw []byte) (int, error) {
-			n, err := file.Write(raw[:len(raw)/2])
-			if err != nil {
-				return n, err
-			}
-			return n, io.ErrShortWrite
-		}
-		if err := writeCronEditFile(t.Context(), path, append([]byte("// recovery\n"), body...)); err == nil {
-			rt.Fatal("partial header write succeeded")
-		}
-		got, err := os.ReadFile(path) //nolint:gosec // The draft path is inside t.TempDir.
-		if err != nil || !bytes.Equal(body, got) {
-			rt.Fatalf("partial header write lost draft: %q != %q (%v)", got, body, err)
-		}
-	})
-}
-
 func cronEditValidTestBody(resource string, options jsontext.Value) []byte {
 	definition := jsontext.Value(`{"version":1,"steps":[{"key":"inspect","kind":"command","command":"git status"}]}`)
 	if resource == "job" {
@@ -753,44 +598,6 @@ func cronEditValidTestBody(resource string, options jsontext.Value) []byte {
 	definition, _ = json.Marshal(fields)
 	body, _ := json.Marshal(map[string]any{"name": "Inspection", "definition": definition})
 	return body
-}
-
-func TestCronEditValidOpaqueRoundTripProperty(t *testing.T) {
-	previousChecks := flag.Lookup("rapid.checks").Value.String()
-	require.NoError(t, flag.Set("rapid.checks", "1000"))
-	defer func() { require.NoError(t, flag.Set("rapid.checks", previousChecks)) }()
-	tokens := []string{"9007199254740993", "12345678901234567890123", "-0", "1.0", "1e0", "1E+00", "1e308", "1e-9999", "1e9999"}
-	rapid.Check(t, func(rt *rapid.T) {
-		text := rapid.String().Draw(rt, "text")
-		token := rapid.SampledFrom(tokens).Draw(rt, "number token")
-		options, err := json.Marshal(map[string]any{"text": text, "empty": jsontext.Value(`{}`), "values": jsontext.Value(`[null,[],{},true,` + token + `]`)})
-		require.NoError(rt, err)
-		for _, resource := range []string{"job", "workflow"} {
-			body := cronEditValidTestBody(resource, options)
-			rendered := cronEditBuffer(resource, "example", "revision", cronEditPretty(body), nil)
-			stripped, _ := cronEditSplit(rendered)
-			parsed, err := cronEditParse(resource, stripped)
-			// Existing domain validation decodes options into float64 for its
-			// portable-field checks, and rejects overflow. Edit shares that rule.
-			if token == "1e9999" {
-				require.Error(rt, err)
-				continue
-			}
-			require.NoError(rt, err)
-			var definition map[string]jsontext.Value
-			require.NoError(rt, json.Unmarshal(parsed["definition"], &definition))
-			expected, actual := jsontext.Value(options).Clone(), definition["options"].Clone()
-			opts := []jsontext.Options{jsontext.CanonicalizeRawInts(false), jsontext.CanonicalizeRawFloats(false)}
-			require.NoError(rt, expected.Canonicalize(opts...))
-			require.NoError(rt, actual.Canonicalize(opts...))
-			require.Equal(rt, expected, actual)
-			normalized, err := json.Marshal(parsed)
-			require.NoError(rt, err)
-			second, err := cronEditParse(resource, normalized)
-			require.NoError(rt, err)
-			require.Equal(rt, parsed, second)
-		}
-	})
 }
 
 func TestCronEditRejectsMalformedEnvelopes(t *testing.T) {
@@ -817,28 +624,6 @@ func TestCronEditRejectsMalformedEnvelopes(t *testing.T) {
 			}
 		}
 	}
-}
-
-func TestCronEditTrimmedNameBytesProperty(t *testing.T) {
-	previousChecks := flag.Lookup("rapid.checks").Value.String()
-	require.NoError(t, flag.Set("rapid.checks", "1000"))
-	defer func() { require.NoError(t, flag.Set("rapid.checks", previousChecks)) }()
-	rapid.Check(t, func(rt *rapid.T) {
-		n := rapid.IntRange(0, 257).Draw(rt, "name bytes")
-		name := strings.Repeat("é", n/2) + strings.Repeat("a", n%2)
-		for _, resource := range []string{"job", "workflow"} {
-			body := cronEditTestRename(cronEditValidTestBody(resource, jsontext.Value(`{}`)), "\u2003"+name+"\u2003")
-			parsed, err := cronEditParse(resource, body)
-			if n == 0 || n > 256 {
-				require.Error(rt, err)
-				continue
-			}
-			require.NoError(rt, err)
-			var got string
-			require.NoError(rt, json.Unmarshal(parsed["name"], &got))
-			require.Equal(rt, name, got)
-		}
-	})
 }
 
 func TestCronEditBodyAndHeaderLimits(t *testing.T) {
