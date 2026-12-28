@@ -6,10 +6,12 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -355,30 +357,29 @@ func TestListCronRuntimesInventoryResponses(t *testing.T) {
 }
 
 // The daemon answers with a partial total once its five-second pricing budget
-// ends, so the usage read alone outlasts the client's own request timeout.
+// ends, so the usage read alone outlasts the TUI's five-second request timeout.
 // Its caller can still cancel it.
 func TestCronRunUsageWaitsForPartialAnswer(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-time.After(100 * time.Millisecond):
-		case <-r.Context().Done():
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"run_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAY","state":"partial","cost_microdollars":2410000,"estimated":false,"sessions_incomplete":false,"fetched_at":"2026-01-01T00:00:00Z","sessions":[{"agent":"claude","session_id":"00000000-0000-4000-8000-000000000001","state":"priced","cost_microdollars":2410000,"cost_source":"reported"},{"agent":"codex","session_id":"00000000-0000-4000-8000-000000000002","state":"unavailable"}]}`))
-	}))
-	t.Cleanup(srv.Close)
-	c := NewClient(srv.URL, &http.Client{Timeout: 10 * time.Millisecond})
-	ctx, cancel := context.WithTimeout(t.Context(), CronUsageTimeout)
-	defer cancel()
-	usage, err := c.CronRunUsage(ctx, 7, "01ARZ3NDEKTSV4RRFFQ69G5FAY")
-	require.NoError(t, err)
-	require.Equal(t, generated.RunUsageStatePartial, usage.State)
+	synctest.Test(t, func(t *testing.T) {
+		c := NewClient("http://daemon.example", &http.Client{Timeout: DefaultHTTPTimeout, Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			select {
+			case <-time.After(DefaultHTTPTimeout + 500*time.Millisecond):
+			case <-r.Context().Done():
+				return nil, r.Context().Err()
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}}, Request: r, Body: io.NopCloser(strings.NewReader(`{"run_uid":"01ARZ3NDEKTSV4RRFFQ69G5FAY","state":"partial","cost_microdollars":2410000,"estimated":false,"sessions_incomplete":false,"fetched_at":"2026-01-01T00:00:00Z","sessions":[{"agent":"claude","session_id":"00000000-0000-4000-8000-000000000001","state":"priced","cost_microdollars":2410000,"cost_source":"reported"},{"agent":"codex","session_id":"00000000-0000-4000-8000-000000000002","state":"unavailable"}]}`))}, nil
+		})})
+		ctx, cancel := context.WithTimeout(t.Context(), CronUsageTimeout)
+		defer cancel()
+		usage, err := c.CronRunUsage(ctx, 7, "01ARZ3NDEKTSV4RRFFQ69G5FAY")
+		require.NoError(t, err)
+		require.Equal(t, generated.RunUsageStatePartial, usage.State)
 
-	ctx, cancel = context.WithCancel(t.Context())
-	cancel()
-	_, err = c.CronRunUsage(ctx, 7, "01ARZ3NDEKTSV4RRFFQ69G5FAY")
-	require.ErrorIs(t, err, context.Canceled)
+		ctx, cancel = context.WithCancel(t.Context())
+		cancel()
+		_, err = c.CronRunUsage(ctx, 7, "01ARZ3NDEKTSV4RRFFQ69G5FAY")
+		require.ErrorIs(t, err, context.Canceled)
+	})
 }
 
 func TestCronClientReadsStoredRecords(t *testing.T) {
