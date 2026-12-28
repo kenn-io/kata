@@ -494,6 +494,31 @@ func TestAgentSetupDetectsAndInstallsOhMyPi(t *testing.T) {
 	require.Equal(t, data, after)
 }
 
+func TestAgentSetupPreservesPortableNativeExecutable(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	opencode, _ := installOpenCodeVersionFixture(t, `printf '2.0.0\n'`)
+	running, err := os.Executable()
+	require.NoError(t, err)
+	require.NoError(t, os.Symlink(running, filepath.Join(filepath.Dir(opencode), "kata")))
+	for agent, path := range map[string]string{
+		"omp":      ".omp/agent/extensions/kata-omp.js",
+		"opencode": ".config/opencode/plugins/kata-user/index.js",
+	} {
+		t.Run(agent, func(t *testing.T) {
+			_, err := runHookSetup(t, "install", agent, "--executable", "kata")
+			require.NoError(t, err)
+			path = filepath.Join(home, path)
+			before, err := os.ReadFile(path) //nolint:gosec // Generated adapter under the isolated home.
+			require.NoError(t, err)
+			report, err := runAgentSetup(t, agent)
+			require.NoError(t, err, report.Rows)
+			after, err := os.ReadFile(path) //nolint:gosec // Same adapter after setup.
+			require.NoError(t, err)
+			require.Equal(t, string(before), string(after))
+		})
+	}
+}
+
 func TestAgentSetupRepairsMovedOmpExecutable(t *testing.T) {
 	home := isolateAgentHookHomes(t)
 	stale := filepath.Join(t.TempDir(), executableName("kata"))

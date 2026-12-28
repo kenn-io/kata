@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {dirname} from 'node:path';
 import {pathToFileURL} from 'node:url';
 const [projectPath, userPath, cwd] = process.argv.slice(2);
 const project = (await import(pathToFileURL(projectPath))).default;
@@ -17,7 +18,7 @@ const omp = host({zod: {}, async exec(exe, args, opts) {
   // below from the recorded calls instead.
   if (args[3] === 'daemon') return {code: 1, stdout: '', stderr: 'daemon is not running', killed: false};
   if (args[0] === 'agent-contract-hook') {
-    if (failContract) return {code: 1, stdout: '', stderr: 'failed', killed: false};
+    if (failContract && args.includes('--source')) return {code: 1, stdout: '', stderr: 'failed', killed: false};
     const text = args.includes('--source') ? contract : 'built-in contract';
     return {code: 0, stdout: JSON.stringify({hookSpecificOutput: {additionalContext: inWorkspace ? text : ''}}), stderr: '', killed: false};
   }
@@ -74,8 +75,17 @@ assert.deepEqual(await emit('before_agent_start', {type: 'before_agent_start', p
 assert.ok(!calls.slice(before).some(call => call.args[0] === 'inbox'));
 assert.deepEqual(notifications, []);
 
-inWorkspace = true;
 failContract = true;
+const outside = {...main, cwd: dirname(cwd)};
+const start = calls.length;
+assert.deepEqual(await emit('before_agent_start', {type: 'before_agent_start', systemPrompt: base}, outside), []);
+assert.deepEqual(calls.splice(start).map(({args, opts}) => [args, opts.cwd]), [
+  [['agent-contract-hook', '--source', 'user.txt', '--workspace', outside.cwd], outside.cwd],
+  [['agent-contract-hook'], outside.cwd],
+]);
+assert.deepEqual(notifications, []);
+
+inWorkspace = true;
 const [failed] = await emit('before_agent_start', {type: 'before_agent_start', prompt: 'hi', systemPrompt: base});
 assert.match(failed.systemPrompt[1], /Kata contract context is unavailable/);
 assert.equal(notifications.length, 1);

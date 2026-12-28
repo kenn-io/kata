@@ -133,12 +133,7 @@ func planExtensionAgentHooks(host extensionAgentHookHost, opts nativeAgentHookOp
 	if !remove {
 		// User options select additions. Omitted source and attention retain the
 		// installed choice, so a contract-only reinstall cannot disable tracking.
-		if opts.Executable != "" {
-			meta.Executable = opts.Executable
-		}
-		if meta.Executable == "" {
-			meta.Executable = "kata"
-		}
+		meta.Executable = opts.adapterExecutable(meta.Executable)
 		if opts.SourceSet {
 			meta.Source = opts.Source
 			meta.SourceSet = true

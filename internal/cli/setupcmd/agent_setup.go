@@ -114,6 +114,14 @@ func setupHookRegistration(opts nativeAgentHookOptions, kind agentHookKind, work
 	return registration
 }
 
+func matchesPortableAgentExecutable(name, executable string) bool {
+	if name != "kata" && name != "kata.exe" {
+		return false
+	}
+	path, err := exec.LookPath(name)
+	return err == nil && sameAgentHookFile(path, executable)
+}
+
 // portableAgentSetupExecutables keeps the spelling of existing portable hooks
 // when the invoking process resolves them to this Kata binary. Kit still
 // validates their registration, ownership, and runtime trust.
@@ -133,10 +141,7 @@ func portableAgentSetupExecutables(opts nativeAgentHookOptions) map[agentHookKin
 		if executable, _, execForm, _ := agentHookExecForm(agent, entry.Fields); execForm {
 			name, err = executable, nil
 		}
-		if err != nil || (name != "kata" && name != "kata.exe") {
-			continue
-		}
-		if path, err := exec.LookPath(name); err == nil && sameAgentHookFile(path, opts.Executable) {
+		if err == nil && matchesPortableAgentExecutable(name, opts.Executable) {
 			portable[entry.Kind] = name
 		}
 	}
@@ -316,6 +321,7 @@ func nativeAgentSetupOptions(capability agentHookCapability, workspace string) (
 	}
 	opts.Contract = capability.Contract && prefs.ContractEnabled(capability.Name)
 	opts.Attention = capability.AttentionStart || capability.AttentionEnd
+	opts.KeepPortableExecutable = true
 	return opts, nil
 }
 

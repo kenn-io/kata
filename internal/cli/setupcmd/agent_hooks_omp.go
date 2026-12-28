@@ -142,13 +142,9 @@ export default function kataHooks(omp) {
   }
   if (options.contract) omp.on("before_agent_start", async (event, ctx) => {
     if (ctx.agent?.kind === "sub" || !Array.isArray(event.systemPrompt) || !selected(ctx, "contract")) return;
-    async function read(args, kind, parse, cwd = ctx.cwd) {
-      try {
-        return parse(await run(args, cwd));
-      } catch {
-        ctx.ui?.notify("Kata " + kind + " context unavailable; refresh on the next prompt.", "warning");
-        return "Kata " + kind + " context is unavailable for this prompt.";
-      }
+    function unavailable(kind) {
+      ctx.ui?.notify("Kata " + kind + " context unavailable; refresh on the next prompt.", "warning");
+      return "Kata " + kind + " context is unavailable for this prompt.";
     }
     // A relative source resolves against the install workspace, but the
     // contract gate checks the session directory named by --workspace.
@@ -162,17 +158,21 @@ export default function kataHooks(omp) {
       if (typeof text !== "string") throw new Error("invalid contract response");
       return text;
     }
-    const contract = await read(args, "contract", parseContract, sourceCwd);
+    let contract;
+    try {
+      contract = parseContract(await run(args, sourceCwd));
+    } catch { /* A failed source read precedes workspace discovery. */ }
     const recipient = process.env.KATA_INBOX_USER;
     if (!contract) {
-      if (!recipient || !options.sourceSet) return;
-      // A custom prompt can be intentionally empty. Check the built-in
-      // contract in the session directory before reading the inbox.
+      if (!options.sourceSet || (contract === "" && !recipient)) return;
+      // An empty or unreadable custom prompt cannot confirm membership.
+      // Check the session directory before reporting errors or reading inbox.
       try {
         if (!parseContract(await run(["agent-contract-hook"], ctx.cwd))) return;
       } catch { return; }
+      contract ??= unavailable("contract");
     }
-    const inbox = recipient ? await read(["inbox", "--context", "--for", recipient], "inbox", stdout => stdout) : "";
+    const inbox = recipient ? await run(["inbox", "--context", "--for", recipient], ctx.cwd).catch(() => unavailable("inbox")) : "";
     const managed = [["kata_contract", contract], ["kata_inbox", inbox]].filter(([, text]) => text)
       .map(([name, text]) => "<" + name + ">\n" + text + "\n</" + name + ">");
     // omp chains the returned prompt through later extensions. Returning
