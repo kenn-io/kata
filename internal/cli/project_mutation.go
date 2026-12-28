@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
-	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -86,15 +85,7 @@ func PrepareIssueMutation(cmd *cobra.Command, ref string, resolveNow bool) (*Pro
 }
 
 func prepareIssueMutationWith(cmd *cobra.Command, a DaemonAPI, start, ref string, resolveNow bool) (*ProjectMutation, ResolvedIssueRef, error) {
-	project := strings.TrimSpace(Flags.Project)
-	// ResolveRef fills ProjectName for both explicit and inherited names.
-	// Preserve the source so workspace-bound refs retain alias resolution
-	// and binding repair after a project rename or merge.
-	workspaceBound := project == "" && !strings.Contains(ref, "#")
-	if project == "" {
-		project = WorkspaceProjectName(start)
-	}
-	parsed, err := ResolveRef(ref, project)
+	parsed, workspaceBound, err := ParseCommandRef(start, ref)
 	if err != nil {
 		return nil, ResolvedIssueRef{}, RefError(err)
 	}

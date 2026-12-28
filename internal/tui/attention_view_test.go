@@ -12,12 +12,13 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/notification"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/splitlayout"
 )
 
 type attentionTestAPI struct {
 	KataAPI
-	rows                           []attentionRequest
+	rows                           []tuiclient.AttentionRequest
 	skipped, listCalls, clearCalls int
 	lastProjectID                  *int64
 	recipient                      string
@@ -27,7 +28,7 @@ type attentionTestAPI struct {
 	clearIfValue                   jsontext.Value
 }
 
-func (a *attentionTestAPI) ListAttentionRequests(_ context.Context, pid *int64, recipient string) ([]attentionRequest, int, error) {
+func (a *attentionTestAPI) ListAttentionRequests(_ context.Context, pid *int64, recipient string) ([]tuiclient.AttentionRequest, int, error) {
 	a.listCalls++
 	a.lastProjectID = pid
 	a.recipient = recipient
@@ -48,9 +49,9 @@ type attentionCapabilitiesTestAPI struct {
 	tokenListCalls int
 }
 
-func (a *attentionCapabilitiesTestAPI) ListTokens(context.Context) ([]TokenInfo, time.Time, error) {
+func (a *attentionCapabilitiesTestAPI) ListTokens(context.Context) ([]tuiclient.TokenInfo, time.Time, error) {
 	a.tokenListCalls++
-	return []TokenInfo{{ID: 42, Actor: "member"}}, time.Time{}, nil
+	return []tuiclient.TokenInfo{{ID: 42, Actor: "member"}}, time.Time{}, nil
 }
 
 type attentionProjectsTestAPI struct {
@@ -58,22 +59,22 @@ type attentionProjectsTestAPI struct {
 	projectListCalls int
 }
 
-func (a *attentionProjectsTestAPI) ListProjectsWithStats(context.Context) ([]ProjectSummaryWithStats, error) {
+func (a *attentionProjectsTestAPI) ListProjectsWithStats(context.Context) ([]tuiclient.ProjectSummaryWithStats, error) {
 	a.projectListCalls++
-	return []ProjectSummaryWithStats{{
+	return []tuiclient.ProjectSummaryWithStats{{
 		ID:    7,
 		Name:  "example-project",
-		Stats: &ProjectStatsSummary{Open: 3, Closed: 1},
+		Stats: &tuiclient.ProjectStatsSummary{Open: 3, Closed: 1},
 	}}, nil
 }
 
 type attentionBrowseTestAPI struct {
 	*attentionTestAPI
-	allIssues []Issue
+	allIssues []tuiclient.Issue
 	allCalls  int
 }
 
-func (a *attentionBrowseTestAPI) ListAllIssues(context.Context, ListFilter) ([]Issue, error) {
+func (a *attentionBrowseTestAPI) ListAllIssues(context.Context, tuiclient.ListFilter) ([]tuiclient.Issue, error) {
 	a.allCalls++
 	return a.allIssues, nil
 }
@@ -86,7 +87,7 @@ func attentionFixture(t *testing.T) (Model, *attentionTestAPI) {
 	m.height = 40
 	m.list.actor = "alex"
 	m.scope.projectName = "example-project"
-	a := &attentionTestAPI{rows: []attentionRequest{{issue: testIssue("abc4"), from: "sam", message: "Please review", key: notification.MetadataKey("alex"), raw: jsontext.Value(`{"from":"sam","message":"Please review"}`)}, {issue: testIssue("def5", inProject(9)), from: "system", message: "Deadline reached", key: notification.MetadataKey("alex"), raw: jsontext.Value(`{"from":"system","message":"Deadline reached"}`)}}}
+	a := &attentionTestAPI{rows: []tuiclient.AttentionRequest{{Issue: testIssue("abc4"), From: "sam", Message: "Please review", Key: notification.MetadataKey("alex"), Raw: jsontext.Value(`{"from":"sam","message":"Please review"}`)}, {Issue: testIssue("def5", inProject(9)), From: "system", Message: "Deadline reached", Key: notification.MetadataKey("alex"), Raw: jsontext.Value(`{"from":"system","message":"Deadline reached"}`)}}}
 	m.api = a
 	return m, a
 }
@@ -154,7 +155,7 @@ func TestAttentionRecipient(t *testing.T) {
 	require.True(t, m.attention.capabilityPending)
 	require.Zero(t, a.listCalls)
 	require.NotNil(t, cmd)
-	m, cmd = m.handleAuthCapabilities(authCapabilitiesMsg{auth: AuthInfo{Actor: "member"}})
+	m, cmd = m.handleAuthCapabilities(authCapabilitiesMsg{auth: tuiclient.AuthInfo{Actor: "member"}})
 	m = loadAttention(m, cmd)
 	require.Equal(t, 1, a.listCalls)
 	require.Equal(t, "member", a.recipient)
@@ -178,8 +179,8 @@ func TestAttentionLoaded(t *testing.T) {
 	m, cmd := m.transitionToAttention()
 	m = loadAttention(m, cmd)
 	m = sendRune(m, 'j')
-	require.Equal(t, a.rows[1].issue.UID, m.attention.selectedUID)
-	a.rows = []attentionRequest{a.rows[1], a.rows[0]}
+	require.Equal(t, a.rows[1].Issue.UID, m.attention.selectedUID)
+	a.rows = []tuiclient.AttentionRequest{a.rows[1], a.rows[0]}
 	m, cmd = updateModel(m, keyRune('r'))
 	m = loadAttention(m, cmd)
 	require.Zero(t, m.attention.cursor)
@@ -193,7 +194,7 @@ func TestAttentionLoaded(t *testing.T) {
 	m, cmd = updateModel(m, keyRune('r'))
 	m = loadAttention(m, cmd)
 	require.Zero(t, m.attention.cursor)
-	require.Equal(t, a.rows[0].issue.UID, m.attention.selectedUID)
+	require.Equal(t, a.rows[0].Issue.UID, m.attention.selectedUID)
 	a.rows = nil
 	a.skipped = 2
 	m, cmd = updateModel(m, keyRune('r'))
@@ -237,7 +238,7 @@ func TestAttentionDaemonSwitch(t *testing.T) {
 	m, cmd := m.transitionToAttention()
 	m = loadAttention(m, cmd)
 	gen := m.attention.gen
-	m, _ = m.installDaemonConnection(daemonConnection{api: &Client{}})
+	m, _ = m.installDaemonConnection(daemonConnection{api: &tuiclient.Client{}})
 	require.Empty(t, m.attention.rows)
 	require.Greater(t, m.attention.gen, gen)
 }
@@ -257,15 +258,15 @@ func TestAttentionDetailReturn(t *testing.T) {
 			m, cmd = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
 			require.Equal(t, viewDetail, m.view)
 			require.NotNil(t, cmd)
-			require.Equal(t, selected.issue.UID, m.detail.issue.UID)
-			require.Equal(t, selected.issue.ProjectID, m.detail.scopePID)
+			require.Equal(t, selected.Issue.UID, m.detail.issue.UID)
+			require.Equal(t, selected.Issue.ProjectID, m.detail.scopePID)
 			// A nested reference uses the ordinary detail navigation stack.
 			next, _ := m.handleJumpDetail(jumpDetailMsg{ref: "nested", projectID: 7})
 			m = next.(Model)
 			require.Len(t, m.detail.navStack, 1)
 			m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEscape})
 			require.Empty(t, m.detail.navStack)
-			require.Equal(t, selected.issue.UID, m.detail.issue.UID)
+			require.Equal(t, selected.Issue.UID, m.detail.issue.UID)
 			m, cmd = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEscape})
 			if m.view == viewDetail {
 				require.NotNil(t, cmd)
@@ -273,7 +274,7 @@ func TestAttentionDetailReturn(t *testing.T) {
 			}
 			require.Equal(t, viewAttention, m.view)
 			m = loadAttention(m, cmd)
-			require.Equal(t, selected.issue.UID, m.attention.selectedUID)
+			require.Equal(t, selected.Issue.UID, m.attention.selectedUID)
 			require.Equal(t, originalReturn, m.attention.returnView)
 			require.Equal(t, 2, a.listCalls)
 		})
@@ -296,7 +297,7 @@ func TestAttentionRestoresDetailNavigationAndFocusAfterResize(t *testing.T) {
 	m, cmd := updateModel(m, keyRune('T'))
 	m = loadAttention(m, cmd)
 	m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
-	require.Equal(t, a.rows[0].issue.UID, m.detail.issue.UID)
+	require.Equal(t, a.rows[0].Issue.UID, m.detail.issue.UID)
 	m, cmd = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEscape})
 	m = loadAttention(m, cmd)
 	require.Equal(t, viewAttention, m.view)
@@ -407,12 +408,12 @@ func TestAttentionReconcilesListFocusedSplitDetailOnReturn(t *testing.T) {
 		original := testIssue("original")
 		current := testIssue("current")
 		m.view, m.focus = viewList, focusList
-		m.list.issues = []Issue{original}
+		m.list.issues = []tuiclient.Issue{original}
 		m.detail = detailModel{issue: &original, scopePID: original.ProjectID}
 		m.detail = m.applyDetailViewportCache(m.detail)
 		m, cmd := m.transitionToAttention()
 		m = loadAttention(m, cmd)
-		m.list.issues = []Issue{current}
+		m.list.issues = []tuiclient.Issue{current}
 		m, cmd = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEscape})
 
 		require.Equal(t, viewList, m.view)
@@ -426,7 +427,7 @@ func TestAttentionReconcilesListFocusedSplitDetailOnReturn(t *testing.T) {
 		m, _ := attentionFixture(t)
 		current := testIssue("current")
 		m.view, m.focus = viewList, focusList
-		m.list.issues = []Issue{current}
+		m.list.issues = []tuiclient.Issue{current}
 		m.detail = newDetailModel()
 		m, cmd := m.transitionToAttention()
 		m = loadAttention(m, cmd)
@@ -447,7 +448,7 @@ func TestAttentionRefreshesProjectsWhenReturning(t *testing.T) {
 	projectsAPI := &attentionProjectsTestAPI{attentionTestAPI: a}
 	m.api = projectsAPI
 	m.view = viewProjects
-	m.projectStats = map[int64]ProjectStatsSummary{7: {Open: 1}}
+	m.projectStats = map[int64]tuiclient.ProjectStatsSummary{7: {Open: 1}}
 	m, cmd := m.transitionToAttention()
 	m = loadAttention(m, cmd)
 	m, cmd = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEscape})
@@ -502,7 +503,7 @@ func TestAttentionProjectsOriginInitializesListBeforePaneNavigation(t *testing.T
 			m, attentionAPI := attentionFixture(t)
 			browseAPI := &attentionBrowseTestAPI{
 				attentionTestAPI: attentionAPI,
-				allIssues:        []Issue{attentionAPI.rows[0].issue},
+				allIssues:        []tuiclient.Issue{attentionAPI.rows[0].Issue},
 			}
 			m.api = browseAPI
 			m.scope = scope{}
@@ -540,7 +541,7 @@ func TestAttentionRestoresStackedDetailPaneFocusAfterAuxResize(t *testing.T) {
 	m, _ := attentionFixture(t)
 	m = resizeModel(m, 100, 40)
 	origin := testIssue("origin")
-	m.list.issues = []Issue{testIssue("first"), testIssue("second")}
+	m.list.issues = []tuiclient.Issue{testIssue("first"), testIssue("second")}
 	m.list.cursor = 0
 	m.list.selectedUID = m.list.issues[0].UID
 	m.view, m.prevView, m.focus = viewDetail, viewList, focusList
@@ -581,7 +582,7 @@ func TestAttentionCompletesPendingCredentialsCapabilities(t *testing.T) {
 
 	m, cmd = m.handleAuthCapabilities(authCapabilitiesMsg{
 		connGen: m.connGen,
-		auth:    AuthInfo{Actor: "member", TokenAuditRead: true},
+		auth:    tuiclient.AuthInfo{Actor: "member", TokenAuditRead: true},
 	})
 	require.False(t, m.credentials.capabilityPending)
 	require.True(t, m.credentials.available)
@@ -625,7 +626,7 @@ func TestAttentionRestartsCanceledSplitDetailFollow(t *testing.T) {
 	m, _ := attentionFixture(t)
 	m = resizeModel(m, 160, 40)
 	issue := testIssue("follow")
-	m.list.issues = []Issue{issue}
+	m.list.issues = []tuiclient.Issue{issue}
 	m, pending := m.scheduleDetailFollow()
 	require.NotNil(t, pending)
 	pendingGen := m.nextDetailFollowGen
@@ -651,7 +652,7 @@ func TestAttentionInspectDoesNotRetargetDetailOnListRefresh(t *testing.T) {
 	m = resizeModel(m, 160, 40)
 	ordinary := testIssue("ordinary")
 	inspected := testIssue("inspected")
-	m.list.issues = []Issue{ordinary}
+	m.list.issues = []tuiclient.Issue{ordinary}
 	m.detail = detailModel{issue: &inspected, scopePID: inspected.ProjectID}
 	m.view = viewDetail
 	m.focus = focusDetail
@@ -660,13 +661,13 @@ func TestAttentionInspectDoesNotRetargetDetailOnListRefresh(t *testing.T) {
 	// A list refresh removes the ordinary selection and highlights another row
 	// while the detail pane is inspecting a request opened from Attention.
 	replacement := testIssue("replacement")
-	m.list.issues = []Issue{replacement}
+	m.list.issues = []tuiclient.Issue{replacement}
 	m, cmd := m.reconcileSplitDetailAfterRefetch(ordinary.ProjectID, ordinary.UID, true)
 	require.Nil(t, cmd)
 	require.NotNil(t, m.detail.issue)
 	require.Equal(t, inspected.UID, m.detail.issue.UID)
 
-	m.list.issues = []Issue{replacement}
+	m.list.issues = []tuiclient.Issue{replacement}
 	m, cmd = m.scheduleDetailFollow()
 	require.Nil(t, cmd, "deferred detail-follow work must not retarget the inspected request")
 	require.Equal(t, inspected.UID, m.detail.issue.UID)
@@ -680,7 +681,7 @@ func TestAttentionCredentialsRefreshContinuesWhileHidden(t *testing.T) {
 	m = loadAttention(m, cmd)
 
 	loaded, tick := m.handleCredentialsLoaded(credentialsLoadedMsg{
-		connGen: m.connGen, gen: 7, tokens: []TokenInfo{{ID: 4, Actor: "example-agent"}},
+		connGen: m.connGen, gen: 7, tokens: []tuiclient.TokenInfo{{ID: 4, Actor: "example-agent"}},
 	})
 	require.False(t, loaded.credentials.loading)
 	require.True(t, loaded.credentials.refreshScheduled)
@@ -694,7 +695,7 @@ func TestAttentionCredentialsRefreshContinuesWhileHidden(t *testing.T) {
 	require.NotNil(t, fetch, "a refresh tick must run while Credentials is hidden")
 
 	refreshed, nextTick := refreshing.handleCredentialsLoaded(credentialsLoadedMsg{
-		connGen: m.connGen, gen: 7, tokens: []TokenInfo{{ID: 5, Actor: "example-agent"}},
+		connGen: m.connGen, gen: 7, tokens: []tuiclient.TokenInfo{{ID: 5, Actor: "example-agent"}},
 	})
 	require.False(t, refreshed.credentials.loading)
 	require.True(t, refreshed.credentials.refreshScheduled)
@@ -751,7 +752,7 @@ func TestAttentionRestoresAuxiliaryListDetailAfterWiden(t *testing.T) {
 	m, _ := attentionFixture(t)
 	m = resizeModel(m, 100, 40)
 	issue := testIssue("ordinary")
-	m.list.issues = []Issue{issue}
+	m.list.issues = []tuiclient.Issue{issue}
 	m.list.selectedUID = issue.UID
 	m.detail = newDetailModel()
 	m.daemonTargets = []daemonTarget{{Local: true}}
@@ -854,9 +855,9 @@ func TestAttentionClear(t *testing.T) {
 	msg := cmd()
 	require.Equal(t, 1, a.clearCalls)
 	require.Equal(t, int64(9), a.clearProjectID)
-	require.Equal(t, selected.issue.UID, a.clearRef)
-	require.Equal(t, selected.key, a.clearKey)
-	require.Equal(t, string(selected.raw), string(a.clearIfValue))
+	require.Equal(t, selected.Issue.UID, a.clearRef)
+	require.Equal(t, selected.Key, a.clearKey)
+	require.Equal(t, string(selected.Raw), string(a.clearIfValue))
 	require.Equal(t, m.list.actor, a.clearActor)
 	a.rows = a.rows[:1]
 	m, cmd = updateModel(m, msg)
@@ -868,7 +869,7 @@ func TestAttentionClear(t *testing.T) {
 }
 func TestAttentionClearConflict(t *testing.T) {
 	m, a := attentionFixture(t)
-	a.clearErr = &APIError{Status: 409, Code: "metadata_guard_failed"}
+	a.clearErr = &tuiclient.APIError{Status: 409, Code: "metadata_guard_failed"}
 	m, cmd := m.transitionToAttention()
 	m = loadAttention(m, cmd)
 	m, cmd = updateModel(m, keyRune('c'))
@@ -882,7 +883,7 @@ func TestAttentionClearConflict(t *testing.T) {
 	require.Len(t, m.attention.rows, 2)
 }
 func TestAttentionClearFailure(t *testing.T) {
-	for _, err := range []error{&mutationPreflightError{errors.New("requires 0.13.0")}, &APIError{Status: 403, Code: "forbidden"}, errors.New("connection lost")} {
+	for _, err := range []error{tuiclient.NewMutationPreflightError(errors.New("requires 0.13.0")), &tuiclient.APIError{Status: 403, Code: "forbidden"}, errors.New("connection lost")} {
 		t.Run(err.Error(), func(t *testing.T) {
 			m, a := attentionFixture(t)
 			a.clearErr = err
@@ -942,14 +943,14 @@ func TestAttentionClearRejectsPriorConnectionCompletion(t *testing.T) {
 	newModel, newAPI := attentionFixture(t)
 	previousConnGen := m.connGen
 	m, _ = m.installDaemonConnection(daemonConnection{
-		api:  &Client{},
+		api:  &tuiclient.Client{},
 		init: bootInit{view: viewList, scope: newModel.scope},
 	})
 	require.Equal(t, previousConnGen+1, m.connGen)
 	m.api = newAPI
 	m, _ = m.handleAuthCapabilities(authCapabilitiesMsg{
 		connGen: m.connGen,
-		auth:    AuthInfo{Actor: "alex"},
+		auth:    tuiclient.AuthInfo{Actor: "alex"},
 	})
 	m, cmd = m.transitionToAttention()
 	m = loadAttention(m, cmd)
@@ -981,7 +982,7 @@ func TestAttentionClearFencesEarlierRead(t *testing.T) {
 	m = loadAttention(m, cmd)
 	m, _ = updateModel(m, oldRead)
 	require.Len(t, m.attention.rows, 1)
-	require.Equal(t, a.rows[0].issue.UID, m.attention.rows[0].issue.UID)
+	require.Equal(t, a.rows[0].Issue.UID, m.attention.rows[0].Issue.UID)
 	require.Equal(t, 3, a.listCalls)
 }
 
@@ -1027,7 +1028,7 @@ func TestAttentionClearCompletionSurvivesReturnFetch(t *testing.T) {
 	m = loadAttention(m, cmd)
 
 	require.Len(t, m.attention.rows, 1)
-	require.Equal(t, a.rows[0].issue.UID, m.attention.rows[0].issue.UID)
+	require.Equal(t, a.rows[0].Issue.UID, m.attention.rows[0].Issue.UID)
 }
 
 func TestAttentionReturnContextReceivesMutationFailure(t *testing.T) {
@@ -1067,7 +1068,7 @@ func TestAttentionDetailFromEmptyScope(t *testing.T) {
 	m, cmd := m.transitionToAttention()
 	m = loadAttention(m, cmd)
 	m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
-	require.Equal(t, a.rows[0].issue.ProjectID, m.detail.scopePID)
+	require.Equal(t, a.rows[0].Issue.ProjectID, m.detail.scopePID)
 	require.True(t, m.detail.allProjects)
 }
 
@@ -1098,7 +1099,7 @@ func TestAttentionDetailActionsAndScrollReturn(t *testing.T) {
 				m, a := attentionFixture(t)
 				m = resizeModel(m, width, 24)
 				for i := range 50 {
-					a.rows = append(a.rows, attentionRequest{issue: testIssue(fmt.Sprintf("row%d", i)), from: "sam", message: "Review"})
+					a.rows = append(a.rows, tuiclient.AttentionRequest{Issue: testIssue(fmt.Sprintf("row%d", i)), From: "sam", Message: "Review"})
 				}
 				m, cmd := m.transitionToAttention()
 				m = loadAttention(m, cmd)
@@ -1140,7 +1141,7 @@ func TestAttentionMessagePaging(t *testing.T) {
 	for i := range 18 {
 		lines = append(lines, fmt.Sprintf("Request instruction %02d.", i))
 	}
-	a.rows[0].message = strings.Join(lines, "\n")
+	a.rows[0].Message = strings.Join(lines, "\n")
 	m, cmd := m.transitionToAttention()
 	m = loadAttention(m, cmd)
 	selected := m.attention.selectedUID
@@ -1185,7 +1186,7 @@ func TestAttentionMessagePagingAccountsForConnectionHeader(t *testing.T) {
 	for i := range 8 {
 		lines = append(lines, fmt.Sprintf("connection-page-line-%02d", i+1))
 	}
-	a.rows = []attentionRequest{{issue: testIssue("abc4"), from: "sam", message: strings.Join(lines, "\n")}}
+	a.rows = []tuiclient.AttentionRequest{{Issue: testIssue("abc4"), From: "sam", Message: strings.Join(lines, "\n")}}
 	m, cmd := m.transitionToAttention()
 	m = loadAttention(m, cmd)
 	footer := renderFooterHelpTable(modalFirstHelpRows(m.modal, attentionHelpRows(m)), m.width)
@@ -1205,13 +1206,13 @@ func TestAttentionMessagePagingAccountsForConnectionHeader(t *testing.T) {
 func TestAttentionMessagePagingAfterReplacement(t *testing.T) {
 	m, a := attentionFixture(t)
 	m = resizeModel(m, 80, 24)
-	a.rows[0].message = "Original request starts here.\n" + strings.Repeat("Original context line.\n", 18)
+	a.rows[0].Message = "Original request starts here.\n" + strings.Repeat("Original context line.\n", 18)
 	m, cmd := m.transitionToAttention()
 	m = loadAttention(m, cmd)
 	m = sendKey(m, tea.KeyPgDown)
 	require.NotContains(t, stripANSI(m.View().Content), "Original request starts here.")
-	a.rows = append([]attentionRequest(nil), a.rows...)
-	a.rows[0].message = "Replacement request starts here.\n" + strings.Repeat("New context line.\n", 18)
+	a.rows = append([]tuiclient.AttentionRequest(nil), a.rows...)
+	a.rows[0].Message = "Replacement request starts here.\n" + strings.Repeat("New context line.\n", 18)
 	m, cmd = updateModel(m, keyRune('r'))
 	m = loadAttention(m, cmd)
 	require.Contains(t, stripANSI(m.View().Content), "Replacement request starts here.")
@@ -1228,7 +1229,7 @@ func TestAttentionReturnIgnoresCanceledDetailReads(t *testing.T) {
 	m.detail.gen = 42
 	m.detail.issue = &parent
 	m.detail.scopePID = parent.ProjectID
-	m.detail.children = []Issue{testIssue("kid1"), testIssue("kid2")}
+	m.detail.children = []tuiclient.Issue{testIssue("kid1"), testIssue("kid2")}
 	m.detail.detailFocus = focusChildren
 	m.detail.childCursor = 1
 	staleReads := m.detail.refetch(m.api)

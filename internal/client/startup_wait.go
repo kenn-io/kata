@@ -113,7 +113,7 @@ func waitForDaemonStartupWithProbe(
 			}
 			continue
 		case <-ctx.Done():
-			return fmt.Errorf("stopped waiting for daemon readiness; detached daemon was left running; inspect kata daemon logs: %w", ctx.Err())
+			return fmt.Errorf("stopped waiting for daemon readiness without stopping the daemon: %w", ctx.Err())
 		case <-deadline.C:
 			// The lock can be released after this iteration's probe.
 			cutoverActive, released := observeCutover()
@@ -121,7 +121,7 @@ func waitForDaemonStartupWithProbe(
 				continue
 			}
 			if exitedWhileMigrating != nil && waitingAfterCutover && !cutoverActive {
-				return fmt.Errorf("daemon exited before readiness and the concurrent migration has stopped: %w; inspect kata daemon logs", exitedWhileMigrating)
+				return fmt.Errorf("daemon exited before readiness and the concurrent migration has stopped: %w", exitedWhileMigrating)
 			}
 			if exitedBeforeReadiness != nil {
 				if cutoverActive {
@@ -134,12 +134,12 @@ func waitForDaemonStartupWithProbe(
 					continue
 				}
 				if sawCutoverLock && waitingAfterCutover {
-					return fmt.Errorf("daemon exited before readiness and the concurrent migration has stopped: %w; inspect kata daemon logs", exitedBeforeReadiness)
+					return fmt.Errorf("daemon exited before readiness and the concurrent migration has stopped: %w", exitedBeforeReadiness)
 				}
 				if exitedWhileStoreOwned {
-					return fmt.Errorf("daemon exited before readiness while another daemon owned the store, and no compatible daemon became ready within %s: %w; inspect kata daemon logs", wait, exitedBeforeReadiness)
+					return fmt.Errorf("daemon exited before readiness while another daemon owned the store, and no compatible daemon became ready within %s: %w", wait, exitedBeforeReadiness)
 				}
-				return fmt.Errorf("daemon exited before readiness and no compatible daemon became ready within %s: %w; inspect kata daemon logs", daemonChildExitGrace, exitedBeforeReadiness)
+				return fmt.Errorf("daemon exited before readiness and no compatible daemon became ready within %s: %w", daemonChildExitGrace, exitedBeforeReadiness)
 			}
 			// Without a child exit to observe, an old schema alone cannot tell a
 			// pending migration from a replacement that failed before taking the lock.
@@ -148,7 +148,7 @@ func waitForDaemonStartupWithProbe(
 				deadline.Reset(wait)
 				continue
 			}
-			return fmt.Errorf("%w: daemon startup is still in progress after %s; detached daemon was left running; inspect kata daemon status and kata daemon logs", ErrLocalDaemonUnreachable, wait)
+			return fmt.Errorf("%w: daemon startup is still in progress after %s; detached daemon was left running; run kata daemon status to check whether it's ready", ErrLocalDaemonUnreachable, wait)
 		case <-tick.C:
 		}
 	}

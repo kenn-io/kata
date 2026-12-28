@@ -14,7 +14,7 @@ func TestNotifyAboutACommentAndBroadcast(t *testing.T) {
 	const comment = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 	d := newBoundFakeDaemon(t)
 	respondNotify(d, notifiedIssue(`{}`), true, "reader")
-	assert.Equal(t, "notified aaa1 for reader\n", d.Output("--as", "worker", "notify", "aaa1", "--to", "reader", "--re", comment, "--message", "inspect"))
+	assert.Equal(t, "notified example-project#aaa1 for reader\n", d.Output("--as", "worker", "notify", "aaa1", "--to", "reader", "--re", comment, "--message", "inspect"))
 	body := notifyRequest(t, d).Body
 	assert.Equal(t, "worker", body.Actor)
 	assert.Equal(t, "reader", body.To)
@@ -27,7 +27,7 @@ func TestNotifyAboutACommentAndBroadcast(t *testing.T) {
 	// The daemon chooses who a broadcast reaches, so the output names them.
 	d = newBoundFakeDaemon(t)
 	respondNotify(d, notifiedIssue(`{}`), true, "owner", "reader", "reader/review")
-	assert.Equal(t, "broadcast aaa1 for owner,reader,reader/review\n",
+	assert.Equal(t, "broadcast example-project#aaa1 for owner,reader,reader/review\n",
 		d.Output("notify", "aaa1", "--broadcast", "--teammates", "--re", comment, "--message", "all inspect"))
 	body = notifyRequest(t, d).Body
 	assert.True(t, body.Broadcast)

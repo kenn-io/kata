@@ -13,6 +13,12 @@ import (
 	"go.kenn.io/kata/internal/testfix"
 )
 
+func TestValidateProjectNameRejectsHash(t *testing.T) {
+	for _, name := range []string{"c#", "a#b"} {
+		assert.ErrorContains(t, config.ValidateProjectName(name), "#", name)
+	}
+}
+
 func setupKataProjectDir(t *testing.T, body string) string {
 	t.Helper()
 	dir := t.TempDir()

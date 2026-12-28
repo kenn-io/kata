@@ -17,39 +17,57 @@ import (
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 )
 
-// A session-bearing adoption probes the hub before any rekey. Session-free
-// adoption never probes; that is asserted by the saved-credential matrix below.
+var adoptionPreflightCases = []struct {
+	feature string
+	setup   func(*testing.T, db.Storage, db.Project)
+}{
+	{"cron_run_sessions_v1", func(t *testing.T, store db.Storage, project db.Project) {
+		daemontest.AdoptionRun(t, store, project, true)
+	}},
+	{db.AdoptionMappingsFeature, setupMappedAdoption},
+	{db.AdoptionClosesEventFeature, setupClosedAdoption},
+}
+
 func TestAdoptionPreflightBeforeRekeyRefusesUnsupportedHub(t *testing.T) {
-	store := daemontest.OpenReplicaServiceStore(t)
-	project, err := store.CreateProjectWithUID(t.Context(), "spoke-project", daemontest.ReplicaLocalProjectUID)
-	require.NoError(t, err)
-	daemontest.AdoptionRun(t, store, project, true)
-	gets := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		gets++
-		w.Header().Set(db.EventFeaturesHeader, db.CronEventFeature)
-		_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, daemontest.ReplicaHubProjectUID)
-	}))
-	t.Cleanup(server.Close)
-	params := daemontest.AdoptionParams(project, server.URL)
-	credentials := daemontest.NewReplicaCredentialStore()
-	source := params.Credential
-	source.Capabilities = "pull,push"
-	credentials.Put(project.UID, source)
-	params.HubClientFactory = func(_ context.Context, c config.FederationCredential) (*http.Client, error) {
-		require.Equal(t, params.Credential.Token, c.Token)
-		return server.Client(), nil
+	for _, tc := range adoptionPreflightCases {
+		t.Run(tc.feature, func(t *testing.T) {
+			store := daemontest.OpenReplicaServiceStore(t)
+			project, err := store.CreateProjectWithUID(t.Context(), "spoke-project", daemontest.ReplicaLocalProjectUID)
+			require.NoError(t, err)
+			tc.setup(t, store, project)
+			history, err := store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
+			require.NoError(t, err)
+			gets := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				gets++
+				w.Header().Set(db.EventFeaturesHeader, db.CronEventFeature)
+				_, _ = fmt.Fprintf(w, `{"project_id":42,"project_uid":%q}`, daemontest.ReplicaHubProjectUID)
+			}))
+			t.Cleanup(server.Close)
+			params := daemontest.AdoptionParams(project, server.URL)
+			credentials := daemontest.NewReplicaCredentialStore()
+			source := params.Credential
+			source.Capabilities = "pull,push"
+			credentials.Put(project.UID, source)
+			params.HubClientFactory = func(_ context.Context, c config.FederationCredential) (*http.Client, error) {
+				require.Equal(t, params.Credential.Token, c.Token)
+				return server.Client(), nil
+			}
+			_, err = replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
+			require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
+			require.Contains(t, err.Error(), tc.feature)
+			require.Equal(t, 1, gets)
+			require.Zero(t, credentials.RekeyCalls)
+			after, err := store.EventsAfter(t.Context(), db.EventsAfterParams{ProjectID: project.ID, Limit: 100})
+			require.NoError(t, err)
+			require.Equal(t, history, after)
+			current, err := store.ProjectByID(t.Context(), project.ID)
+			require.NoError(t, err)
+			require.Equal(t, project.UID, current.UID)
+			_, err = store.FederationBindingByProject(t.Context(), project.ID)
+			require.ErrorIs(t, err, db.ErrNotFound)
+		})
 	}
-	_, err = replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
-	require.ErrorIs(t, err, db.ErrUnsupportedEventFeatures)
-	require.Contains(t, err.Error(), "cron_run_sessions_v1")
-	require.Equal(t, 1, gets)
-	require.Zero(t, credentials.RekeyCalls)
-	current, err := store.ProjectByID(t.Context(), project.ID)
-	require.NoError(t, err)
-	require.Equal(t, project.UID, current.UID)
-	_, err = store.FederationBindingByProject(t.Context(), project.ID)
-	require.ErrorIs(t, err, db.ErrNotFound)
 }
 
 // lateSessionStore models a run row that reaches the store after the preflight
@@ -101,24 +119,28 @@ func TestAdoptionLateSessionRefusesAndCompatibleRetry(t *testing.T) {
 }
 
 func TestAdoptionRelaySessionsRefusedWithoutHubProbe(t *testing.T) {
-	store := daemontest.OpenReplicaServiceStore(t)
-	project, err := store.CreateProject(t.Context(), "spoke-project")
-	require.NoError(t, err)
-	daemontest.AdoptionRun(t, store, project, true)
-	params := daemontest.RelayReplicaParams(t, store)
-	params.ProjectName = project.Name
-	params.AdoptExisting = true
-	calls := 0
-	params.HubClientFactory = func(context.Context, config.FederationCredential) (*http.Client, error) { calls++; return nil, nil }
-	_, err = replica.EnsureFederationReplica(t.Context(), store, daemontest.NewReplicaCredentialStore(), nil, params)
-	require.ErrorIs(t, err, replica.ErrFederationReplicaBindingConflict)
-	require.Contains(t, err.Error(), "session evidence")
-	var classified *replica.FederationReplicaError
-	require.ErrorAs(t, err, &classified)
-	require.Contains(t, classified.Hint(), "compatible direct hub")
-	require.Zero(t, calls)
-	_, err = store.FederationBindingByProject(t.Context(), project.ID)
-	require.ErrorIs(t, err, db.ErrNotFound)
+	for _, tc := range adoptionPreflightCases {
+		t.Run(tc.feature, func(t *testing.T) {
+			store := daemontest.OpenReplicaServiceStore(t)
+			project, err := store.CreateProject(t.Context(), "spoke-project")
+			require.NoError(t, err)
+			tc.setup(t, store, project)
+			params := daemontest.RelayReplicaParams(t, store)
+			params.ProjectName = project.Name
+			params.AdoptExisting = true
+			calls := 0
+			params.HubClientFactory = func(context.Context, config.FederationCredential) (*http.Client, error) { calls++; return nil, nil }
+			_, err = replica.EnsureFederationReplica(t.Context(), store, daemontest.NewReplicaCredentialStore(), nil, params)
+			require.ErrorIs(t, err, replica.ErrFederationReplicaBindingConflict)
+			require.Contains(t, err.Error(), "cannot be adopted through a relay")
+			var classified *replica.FederationReplicaError
+			require.ErrorAs(t, err, &classified)
+			require.Contains(t, classified.Hint(), "compatible direct hub")
+			require.Zero(t, calls)
+			_, err = store.FederationBindingByProject(t.Context(), project.ID)
+			require.ErrorIs(t, err, db.ErrNotFound)
+		})
+	}
 }
 
 func TestAdoptionPreflightUsesEffectiveSigningAndChecksIdentity(t *testing.T) {
@@ -173,4 +195,26 @@ func TestAdoptionSameUIDSessionBaselineAndBoundRejoin(t *testing.T) {
 	_, err = replica.EnsureFederationReplica(t.Context(), store, credentials, nil, params)
 	require.NoError(t, err)
 	require.Equal(t, 1, gets)
+}
+
+func setupMappedAdoption(t *testing.T, store db.Storage, project db.Project) {
+	t.Helper()
+	ctx := t.Context()
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Imported", Author: "alice"})
+	require.NoError(t, err)
+	binding, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: project.ID, Provider: "github", SourceKey: "github:R", RemoteID: "R", DisplayName: "o/r", Config: []byte(`{}`), IntervalSeconds: 60})
+	require.NoError(t, err)
+	_, err = store.UpsertImportMapping(ctx, db.ImportMappingParams{ProjectID: project.ID, IssueID: &issue.ID, Source: binding.SourceKey, ExternalID: "I1", ObjectType: "issue"})
+	require.NoError(t, err)
+	_, err = store.DisableIssueSyncBindingByID(ctx, binding.ID)
+	require.NoError(t, err)
+}
+
+func setupClosedAdoption(t *testing.T, store db.Storage, project db.Project) {
+	t.Helper()
+	ctx := t.Context()
+	issue, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Completed", Author: "operator"})
+	require.NoError(t, err)
+	_, _, _, err = store.CloseIssue(ctx, issue.ID, "done", "operator", "Fixed", []db.Evidence{{Type: "commit", SHA: "abc1234"}})
+	require.NoError(t, err)
 }

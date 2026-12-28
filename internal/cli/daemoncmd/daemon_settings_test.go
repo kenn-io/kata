@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +17,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/docbank/docbanktest"
 )
@@ -230,10 +232,11 @@ func TestDaemonSettingsRequireTokenIdentityRefuses(t *testing.T) {
 		cannotRestart bool
 		restartErr    error
 		message       string
+		details       any    // the reason behind message, when there is one
 		config        string // config.toml before the save; original when empty
 		source        string // how the running token was loaded
 	}{
-		{name: "restart check fails", restartErr: errors.New("check replacement startup: exit status 1"), message: "Kata can't restart with per-person tokens, so nothing changed. The server log has the reason."},
+		{name: "restart check fails", restartErr: errors.New("check replacement startup: exit status 1: kata: storage is read-only"), message: "Couldn't switch to per-person tokens. Nothing changed.", details: "storage is read-only"},
 		{name: "cannot restart itself", cannotRestart: true, message: noRestart},
 		{name: "with a time zone", input: api.DaemonSettingsInput{Timezone: &paris}, message: "switch to per-person tokens on its own"},
 		{name: "with a backup", input: api.DaemonSettingsInput{Backup: &api.DaemonBackupInput{}}, message: "switch to per-person tokens on its own"},
@@ -265,6 +268,7 @@ func TestDaemonSettingsRequireTokenIdentityRefuses(t *testing.T) {
 			require.ErrorAs(t, err, &refusal)
 			require.Equal(t, 422, refusal.Status)
 			require.Contains(t, refusal.Message, tc.message)
+			require.Equal(t, tc.details, refusal.Data["details"])
 			data, _, err := cli.ReadDaemonConfig(path)
 			require.NoError(t, err)
 			require.Equal(t, text, string(data))
@@ -449,6 +453,16 @@ func TestDaemonSettingsConnectDocbankRunsSetupOnce(t *testing.T) {
 	require.True(t, status.Docbank.Connecting, "a failed setup can be retried")
 	require.Empty(t, status.Docbank.Error)
 	require.Len(t, runs, 2)
+
+	// Setup whose restart failed restores config.toml after the log is named.
+	settings.dataDir = t.TempDir()
+	logPath := filepath.Join(settings.dataDir, "daemon.log")
+	require.NoError(t, os.WriteFile(logPath, nil, 0o600))
+	restart := client.WithDaemonLog(errors.New("restart failed: unknown key"), settings.dataDir, -1)
+	exit(errors.New("exit status 1"), fmt.Sprintf("kata: %v; configuration restored\n", restart))
+	status, err = settings.Status(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, "restart failed: unknown key; configuration restored; inspect "+logPath, status.Docbank.Error)
 }
 
 func TestDaemonSettingsConnectDocbankWhenConnectedRunsNothing(t *testing.T) {
@@ -494,12 +508,16 @@ func TestDaemonSettingsConnectDocbankRestartsWhenSetupLeavesDaemonRunning(t *tes
 	require.Empty(t, status.Docbank.Error)
 	require.Equal(t, [][]string{{"docbank", "setup", "--yes"}, {"daemon", "restart", "--generation", "4242.1700000000000000000"}}, runs)
 
-	exits[1](errors.New("exit status 1"), "restarting\nkata: another restart is running\n")
+	settings.dataDir = t.TempDir()
+	logPath := filepath.Join(settings.dataDir, "daemon.log")
+	require.NoError(t, os.WriteFile(logPath, nil, 0o600))
+	exits[1](errors.New("exit status 1"),
+		"restarting\nkata: another restart is running\nhint: run \"kata daemon restart --help\"\n")
 
 	status, err = settings.Status(t.Context())
 	require.NoError(t, err)
 	require.False(t, status.Docbank.Connecting)
-	require.Equal(t, "another restart is running", status.Docbank.Error)
+	require.Equal(t, "another restart is running; inspect "+logPath, status.Docbank.Error)
 }
 
 func TestDaemonSettingsConnectDocbankCannotStart(t *testing.T) {
@@ -510,6 +528,9 @@ func TestDaemonSettingsConnectDocbankCannotStart(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			settingsHome(t, "")
 			settings := newDaemonSettings(config.DaemonConfig{}, "0123456789ab", nil)
+			settings.dataDir = t.TempDir()
+			logPath := filepath.Join(settings.dataDir, "daemon.log")
+			require.NoError(t, os.WriteFile(logPath, nil, 0o600))
 			var setupExited func(error, string)
 			if tc.fail != "" {
 				settings.startHelper = func(exited func(error, string), args ...string) error {
@@ -532,7 +553,7 @@ func TestDaemonSettingsConnectDocbankCannotStart(t *testing.T) {
 				require.NoError(t, err)
 			}
 			require.False(t, status.Docbank.Connecting)
-			require.Equal(t, "no such file", status.Docbank.Error)
+			require.Equal(t, "no such file; inspect "+logPath, status.Docbank.Error)
 		})
 	}
 }

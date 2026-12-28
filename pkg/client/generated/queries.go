@@ -16,7 +16,15 @@ type AuditClosesQuery struct {
 
 	// Until RFC3339 timestamp (default: now)
 	Until *string `json:"until,omitempty"`
+
+	// Actor Filter by the actor who closed the issue
 	Actor *string `json:"actor,omitempty"`
+
+	// Issue Issue reference in the audited project
+	Issue *string `json:"issue,omitempty"`
+
+	// Session Exact session_id recorded on the close
+	Session *string `json:"session,omitempty"`
 
 	// Parent filter to closes of children of parent <ref>
 	Parent     *string `json:"parent,omitempty"`
@@ -147,7 +155,10 @@ type ListAllIssuesQuery struct {
 	IncludeTotal *bool `json:"include_total,omitempty"`
 
 	// Compact Leave out issue bodies and keep only the metadata keys meta filters name, so a large issue cannot make the page too large to read
-	Compact   *bool                     `json:"compact,omitempty"`
+	Compact *bool `json:"compact,omitempty"`
+
+	// OmitBody Leave out issue bodies while keeping metadata whole
+	OmitBody  *bool                     `json:"omit_body,omitempty"`
 	ProjectID *int64                    `json:"project_id,omitempty"`
 	Status    *ListAllIssuesQueryStatus `json:"status,omitempty"`
 
@@ -574,8 +585,11 @@ type ListIssuesQuery struct {
 	IncludeTotal *bool `json:"include_total,omitempty"`
 
 	// Compact Leave out issue bodies and keep only the metadata keys meta filters name, so a large issue cannot make the page too large to read
-	Compact *bool                  `json:"compact,omitempty"`
-	Status  *ListIssuesQueryStatus `json:"status,omitempty"`
+	Compact *bool `json:"compact,omitempty"`
+
+	// OmitBody Leave out issue bodies while keeping metadata whole
+	OmitBody *bool                  `json:"omit_body,omitempty"`
+	Status   *ListIssuesQueryStatus `json:"status,omitempty"`
 
 	// Priority exact priority filter (0..4 or none for unset); empty = no filter
 	Priority *string `json:"priority,omitempty"`

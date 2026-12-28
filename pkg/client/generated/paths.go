@@ -978,6 +978,10 @@ type ReadyIssuesPath struct {
 	ProjectID int64 `json:"project_id"`
 }
 
+type ClaimNextReadyIssuePath struct {
+	ProjectID int64 `json:"project_id"`
+}
+
 type ListRecurrencesPath struct {
 	ProjectID int64 `json:"project_id"`
 }

@@ -183,6 +183,18 @@ func TestWrapAgentTextNeverSplitsInsideACharacter(t *testing.T) {
 	assert.Equal(t, in, strings.ReplaceAll(out, " ⏎\n", ""))
 }
 
+func TestWrapAgentTextNeverSplitsAnEmojiSequence(t *testing.T) {
+	// Three code points joined into one drawn character of 11 bytes.
+	const coder = "\U0001F469\u200d\U0001F4BB"
+	in := strings.Repeat(coder, 6)
+
+	out, wrapped := wrapAgentText(in, 30)
+
+	require.True(t, wrapped)
+	piece := strings.Repeat(coder, 2)
+	assert.Equal(t, piece+" ⏎\n"+piece+" ⏎\n"+piece, out)
+}
+
 func TestWrapAgentTextAddsNoMarkdownBreaks(t *testing.T) {
 	// A line ending in a backslash or a space is a Markdown hard break (or one
 	// half of it), so a soft wrap must not leave either at the end of a line.

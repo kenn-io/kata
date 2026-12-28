@@ -9,12 +9,14 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -26,6 +28,7 @@ import (
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
+	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon"
 	"go.kenn.io/kata/internal/daemon/httpd"
@@ -33,6 +36,7 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/db/storeopen"
 	"go.kenn.io/kata/internal/embedding"
+	kataclient "go.kenn.io/kata/pkg/client"
 )
 
 var localEmbeddingsEndpoint = embedlocal.Endpoint
@@ -56,12 +60,7 @@ func daemonLocalEmbeddingsCmd() *cobra.Command {
 		if err := requireCurrentHomeDaemonCommand(); err != nil {
 			return err
 		}
-		confirm := func(_ context.Context, size int64) (bool, error) {
-			if size > 0 {
-				if _, err := fmt.Fprintf(cmd.ErrOrStderr(), "Download about %.0f MB, shared by all Kenn apps.\n", float64(size)/1_000_000); err != nil {
-					return false, err
-				}
-			}
+		confirm := func(context.Context, int64) (bool, error) {
 			if !yes {
 				prompt := "Enable built-in embeddings? [y/N] "
 				if cmd.Flags().Changed("server") {
@@ -84,7 +83,7 @@ func daemonLocalEmbeddingsCmd() *cobra.Command {
 		if cmd.Flags().Changed("server") {
 			named = &embedlocal.Server{URL: server, Model: model, Dimensions: dimension}
 		}
-		index, err := enableLocalEmbeddings(cmd.Context(), localEmbeddingsRun{
+		run := localEmbeddingsRun{
 			server:  named,
 			dsn:     dsn,
 			confirm: confirm,
@@ -108,7 +107,14 @@ func daemonLocalEmbeddingsCmd() *cobra.Command {
 				_, _, err = restartRunningDaemons(ctx, ns, running, nil)
 				return err
 			},
-		})
+		}
+		var index string
+		if named == nil && config.BuiltInAvailable() && strings.TrimSpace(os.Getenv("KATA_SEARCH_EMBEDDINGS_BASE_URL")) == "" {
+			index, err = enableRunningSearch(cmd.Context(), run)
+		}
+		if err == nil && index == "" {
+			index, err = enableLocalEmbeddings(cmd.Context(), run)
+		}
 		if err != nil {
 			return err
 		}
@@ -138,12 +144,80 @@ func daemonLocalEmbeddingsCmd() *cobra.Command {
 		}
 		return err
 	}}
-	cmd.Flags().BoolVar(&yes, "yes", false, "approve the download and configuration change")
+	cmd.Flags().BoolVar(&yes, "yes", false, "approve switching search providers")
 	cmd.Flags().StringVar(&server, "server", "", "named embedding server URL")
 	cmd.Flags().StringVar(&model, "model", "", "embedding model name")
 	cmd.Flags().IntVar(&dimension, "dimension", 0, "embedding vector dimensions")
 	cmd.MarkFlagsRequiredTogether("server", "model", "dimension")
 	return cmd
+}
+
+// An empty index leaves offline setup, provider switches, and pending restarts to the file-based path.
+func enableRunningSearch(ctx context.Context, run localEmbeddingsRun) (string, error) {
+	ns, err := daemonruntime.NewNamespace()
+	if err != nil {
+		return "", err
+	}
+	target, found, err := client.DiscoverResolved(ctx, ns.DataDir)
+	if err != nil || !found {
+		return "", err
+	}
+	hc, err := client.NewHTTPClientForResolved(ctx, target, client.Opts{})
+	if err != nil {
+		return "", err
+	}
+	apiClient, err := kataclient.NewWithHTTPClient(target.BaseURL, hc)
+	if err != nil {
+		return "", err
+	}
+	waiting := false
+	index := "new"
+	for {
+		res, err := apiClient.GetLocalEmbeddingsWithResponse(ctx)
+		if err != nil {
+			return "", err
+		}
+		status := res.JSON200
+		if status == nil {
+			return "", fmt.Errorf("read local search status: HTTP %d: %s", res.StatusCode, res.Body)
+		}
+		if !waiting && (status.Job == nil || status.Job.State == "failed") {
+			if status.Provider != "none" {
+				return "", nil
+			}
+			index, err = run.runningSearchIndex(ctx, status.DownloadBytes)
+			if err != nil || index == "" {
+				return "", err
+			}
+			started, err := apiClient.TurnOnLocalEmbeddingsWithResponse(ctx)
+			if code := kataclient.StatusCode(err); code == http.StatusUnauthorized || code == http.StatusForbidden {
+				return "", nil
+			}
+			if err != nil {
+				return "", err
+			}
+			status = started.JSON202
+		}
+		if status.Job == nil {
+			return index, nil
+		}
+		switch status.Job.State {
+		case "failed":
+			if status.Job.ErrorData != nil {
+				return "", errors.New(*status.Job.ErrorData)
+			}
+			return "", errors.New("search setup failed")
+		case "restart":
+			return "", nil
+		default:
+			waiting = true
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-time.After(250 * time.Millisecond):
+			}
+		}
+	}
 }
 
 type localEmbeddingsRun struct {
@@ -158,6 +232,27 @@ type localEmbeddingsRun struct {
 	keepProvider bool
 	// bindings lists federation bindings; a direct spoke restores hub search.
 	bindings func(context.Context) ([]db.FederationBinding, error)
+}
+
+// Read the saved choice before Turn on clears off and starts the job.
+func (run localEmbeddingsRun) runningSearchIndex(ctx context.Context, downloadBytes int64) (string, error) {
+	saved, err := config.ReadSearchConfig()
+	if err != nil || (saved.Embeddings.Enabled() && !saved.Embeddings.UsesLocal()) {
+		return "", err
+	}
+	if saved.Embeddings.Off {
+		restore, err := localEmbeddingsRestore(ctx, saved.Embeddings, run.bindings, run.dsn)
+		if err != nil {
+			return "", err
+		}
+		if restore {
+			return "kept", nil
+		}
+	}
+	if downloadBytes > 0 {
+		return "new", run.notice(fmt.Sprintf("Download about %.0f MB, shared by all Kenn apps.", float64(downloadBytes)/1_000_000))
+	}
+	return "new", nil
 }
 
 // localEmbeddingsRestore reports whether turning search on again restores a
@@ -245,8 +340,17 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 	if err := noticeEmbeddingsIndex(run, index); err != nil {
 		return "", err
 	}
+	switchProvider := current.Embeddings.Enabled() && !current.Embeddings.UsesLocal()
 	confirmed := false
 	confirm := func(ctx context.Context, size int64) (bool, error) {
+		if size > 0 {
+			if err := run.notice(fmt.Sprintf("Download about %.0f MB, shared by all Kenn apps.", float64(size)/1_000_000)); err != nil {
+				return false, err
+			}
+		}
+		if !switchProvider {
+			return true, nil
+		}
 		yes, err := run.confirm(ctx, size)
 		confirmed = yes && err == nil
 		return yes, err
@@ -256,7 +360,7 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 		if err != nil {
 			return "", err
 		}
-		if !confirmed && current.Embeddings.Enabled() && !current.Embeddings.UsesLocal() {
+		if switchProvider && !confirmed {
 			if _, err := confirm(ctx, 0); err != nil {
 				return "", err
 			}
@@ -395,8 +499,7 @@ func restoreEmbeddings(ctx context.Context, run localEmbeddingsRun, path string,
 	return "kept", nil
 }
 
-// applyLocalEmbeddingsConfig writes proposed as the daemon restarts, and puts
-// original back when the restart fails after the write.
+// applyLocalEmbeddingsConfig writes proposed and puts original back if applying it fails.
 func applyLocalEmbeddingsConfig(ctx context.Context, run localEmbeddingsRun, path string, original []byte, originalExists bool, proposed []byte) error {
 	applied := false
 	err := run.restart(ctx, func() error {
@@ -500,7 +603,7 @@ func prepareLocalEmbeddingsConfig(ctx context.Context, current config.Embeddings
 		return prepared, err
 	}
 	baseURL := ""
-	if !current.Enabled() {
+	if !current.Enabled() && !config.BuiltInAvailable() {
 		endpoint, err := localEmbeddingsEndpoint(ctx, embedlocal.Options{})
 		if err != nil && !errors.Is(err, embedlocal.ErrNotFound) {
 			return prepared, err
@@ -687,6 +790,7 @@ func writeEmbeddingsFields(data []byte, document, search, fields, previous map[s
 // localEmbeddingsSetup owns one setup job for the daemon's lifetime. start
 // registers work with the daemon worker group using its shutdown context.
 type localEmbeddingsSetup struct {
+	dataDir     string // holds the daemon.log a failed restart names
 	dsn         string
 	embeddings  config.EmbeddingsConfig
 	bindings    func(context.Context) ([]db.FederationBinding, error)
@@ -694,17 +798,31 @@ type localEmbeddingsSetup struct {
 	idle        httpd.IdleForegroundAdmission
 	start       func(func(context.Context)) bool
 	vectorReady func(context.Context) error
+	activate    func(config.EmbeddingsConfig, *embedding.Client, string) (config.EmbeddingsConfig, *embedding.Client, error)
 	restart     func() error
 	mu          sync.Mutex
 	job         *api.LocalEmbeddingsJob
 	restarting  bool
 }
 
-func (s *localEmbeddingsSetup) canTurnOff(ctx context.Context) (bool, error) {
-	if s.embeddings.Off {
+type daemonSearch struct {
+	httpd.SearchState
+	settings config.EmbeddingsConfig
+}
+
+func (s *localEmbeddingsSetup) searchState(current *atomic.Pointer[daemonSearch]) httpd.SearchState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state := current.Load().SearchState
+	state.Downloading = state.Embedder == nil && s.job != nil && s.job.State == "downloading"
+	return state
+}
+
+func (s *localEmbeddingsSetup) canTurnOff(ctx context.Context, ec config.EmbeddingsConfig) (bool, error) {
+	if ec.Off {
 		return false, nil
 	}
-	if s.embeddings.Enabled() {
+	if ec.Enabled() {
 		return true, nil
 	}
 	return hasDirectSpoke(ctx, s.bindings)
@@ -712,44 +830,45 @@ func (s *localEmbeddingsSetup) canTurnOff(ctx context.Context) (bool, error) {
 
 func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsStatus, error) {
 	status := api.LocalEmbeddingsStatus{Provider: "none"}
-	canTurnOff, err := s.canTurnOff(ctx)
-	if err != nil {
-		return status, err
-	}
-	if s.embeddings.UsesLocal() {
-		status.Provider = "built_in"
-		if endpoint, err := localEmbeddingsEndpoint(ctx, embedlocal.Options{SkipOllama: true}); err == nil {
-			status.Endpoint = endpoint
-		}
-	} else if s.embeddings.Enabled() {
-		status.Provider = "other"
-		// Kit probes local availability; it doesn't classify configured endpoints.
-		endpoint, err := url.Parse(s.embeddings.BaseURL)
-		if err == nil && endpoint.Port() == "11434" && (endpoint.Hostname() == "localhost" || net.ParseIP(endpoint.Hostname()).IsLoopback()) {
-			status.Provider = "ollama"
-		}
-		if s.embedder != nil {
-			status.Endpoint = s.embedder.Space().Deployment.BaseURL
-		}
-	}
-	if s.embedder != nil {
-		status.Model, status.Dimensions = s.embedder.Space().Model.Name, s.embedder.Dims()
-	}
-	// Only an unconfigured daemon depends on the shared installation files.
-	if status.Provider == "none" {
-		inspected, err := localEmbeddingsInspect(ctx, embedlocal.Options{Model: embedlocal.Granite30MModel})
-		if err != nil {
-			return status, err
-		}
-		status.DownloadBytes, status.OllamaAvailable = inspected.DownloadBytes, inspected.OllamaAvailable
-	}
 	s.mu.Lock()
+	ec, emb := s.embeddings, s.embedder
 	if s.job != nil {
 		job := *s.job
 		status.Job = &job
 	}
 	status.CanRestart, status.RestartInProgress = s.restart != nil && s.job != nil && s.job.State == "restart" && !s.restarting, s.restarting
 	s.mu.Unlock()
+	canTurnOff, err := s.canTurnOff(ctx, ec)
+	if err != nil {
+		return status, err
+	}
+	if ec.UsesLocal() {
+		status.Provider = "built_in"
+		if endpoint, err := localEmbeddingsEndpoint(ctx, embedlocal.Options{SkipOllama: true}); err == nil {
+			status.Endpoint = endpoint
+		}
+	} else if ec.Enabled() {
+		status.Provider = "other"
+		// Kit probes local availability; it doesn't classify configured endpoints.
+		endpoint, err := url.Parse(ec.BaseURL)
+		if err == nil && endpoint.Port() == "11434" && (endpoint.Hostname() == "localhost" || net.ParseIP(endpoint.Hostname()).IsLoopback()) {
+			status.Provider = "ollama"
+		}
+		if emb != nil {
+			status.Endpoint = emb.Space().Deployment.BaseURL
+		}
+	}
+	if emb != nil {
+		status.Model, status.Dimensions = emb.Space().Model.Name, emb.Dims()
+	}
+	// Only an unconfigured daemon depends on the shared installation files.
+	if status.Provider == "none" {
+		inspected, err := localEmbeddingsInspect(ctx, embedlocal.Options{Model: embedlocal.Granite30MModel, SkipOllama: config.BuiltInAvailable()})
+		if err != nil {
+			return status, err
+		}
+		status.DownloadBytes, status.OllamaAvailable = inspected.DownloadBytes, inspected.OllamaAvailable
+	}
 	status.CanChange = status.Provider == "none" && !canTurnOff && (status.Job == nil || status.Job.State == "failed")
 	status.CanTurnOff = canTurnOff && status.Job == nil
 	return status, nil
@@ -770,7 +889,7 @@ func (s *localEmbeddingsSetup) Restart(_ context.Context) error {
 	if err := s.restart(); err != nil {
 		slog.Warn("search restart helper failed", "err", err)
 		s.mu.Lock()
-		s.restarting, s.job.Error = false, "The restart helper failed. Check the server logs for details."
+		s.restarting, s.job.Error = false, webRestartFailure(s.dataDir, err)
 		s.mu.Unlock()
 		return err
 	}
@@ -785,7 +904,7 @@ func (s *localEmbeddingsSetup) restartExited(err error) {
 	defer s.mu.Unlock()
 	if s.job != nil && s.restarting {
 		slog.Warn("search restart helper failed", "err", err)
-		s.restarting, s.job.Error = false, "The restart helper failed. Check the server logs for details."
+		s.restarting, s.job.Error = false, webRestartFailure(s.dataDir, err)
 	}
 }
 
@@ -795,7 +914,7 @@ func (s *localEmbeddingsSetup) TurnOff(ctx context.Context) error {
 	if s.job != nil {
 		return httpd.ErrLocalEmbeddingsBusy
 	}
-	canTurnOff, err := s.canTurnOff(ctx)
+	canTurnOff, err := s.canTurnOff(ctx, s.embeddings)
 	if err != nil {
 		return err
 	}
@@ -860,8 +979,24 @@ func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 					if err := apply(); err != nil {
 						return err
 					}
+					cfg, err := config.ReadSearchConfig()
+					if err != nil {
+						return err
+					}
+					ec, err := ApplySharedEmbeddingChoice(ctx, cfg.Embeddings, s.dsn)
+					if err != nil {
+						return err
+					}
+					emb, path, err := PreflightEmbeddingStartup(ec, s.dsn)
+					if err != nil {
+						return err
+					}
+					ec, emb, err = s.activate(ec, emb, path)
+					if err != nil {
+						return err
+					}
 					s.mu.Lock()
-					s.job.State = "restart"
+					s.embeddings, s.embedder, s.job = ec, emb, nil
 					s.mu.Unlock()
 					return nil
 				},
@@ -962,24 +1097,13 @@ func sharedNomicFallback(ctx context.Context, store db.Storage, current config.E
 	if !current.BuiltInDefault {
 		return current, nil, "", false, nil
 	}
+	var client *embedding.Client
+	var path string
 	nomic := current
-	nomic.Model, nomic.Dims = embedlocal.TextModel, 768
-	client, path, err := PreflightEmbeddingStartup(nomic, dsn)
-	if err != nil {
-		return current, nil, "", false, err
-	}
-	if client == nil {
-		return current, nil, "", false, nil
-	}
-	recipe, err := client.ArtifactIdentity("", "", "")
-	if err != nil {
-		return current, nil, "", false, err
-	}
 	projects, err := store.ListProjects(ctx)
 	if err != nil {
 		return current, nil, "", false, err
 	}
-	needsNomic := false
 	for _, project := range projects {
 		pin, pinErr := store.RootAuthority(ctx, project.UID)
 		if pinErr != nil && !errors.Is(pinErr, db.ErrNotFound) {
@@ -1001,12 +1125,33 @@ func sharedNomicFallback(ctx context.Context, store db.Storage, current config.E
 		if localRoot && (producer == nil || producer.ProducerInstanceUID == store.InstanceUID()) {
 			return current, nil, "", false, nil
 		}
-		if producer != nil && producer.Recipe == recipe {
-			needsNomic = true
+		if client != nil || producer == nil || producer.Recipe.Model == "" {
+			continue
+		}
+		info, ok := embedlocal.TextInfoFor(producer.Recipe.Model)
+		if !ok || info.Name != embedlocal.TextModel {
+			continue
+		}
+		nomic.Model, nomic.Dims = producer.Recipe.Model, info.Dimensions
+		client, path, err = matchingNomicClient(nomic, dsn, producer.Recipe)
+		if err != nil {
+			return current, nil, "", false, err
 		}
 	}
-	if needsNomic {
+	if client != nil {
 		return nomic, client, path, true, nil
 	}
 	return current, nil, "", false, nil
+}
+
+func matchingNomicClient(nomic config.EmbeddingsConfig, dsn string, pinned embedding.ArtifactIdentity) (*embedding.Client, string, error) {
+	client, path, err := PreflightEmbeddingStartup(nomic, dsn)
+	if err != nil || client == nil {
+		return nil, "", err
+	}
+	recipe, err := client.ArtifactIdentity("", "", "")
+	if err != nil || recipe != pinned {
+		return nil, "", err
+	}
+	return client, path, nil
 }

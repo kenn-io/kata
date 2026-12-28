@@ -48,7 +48,7 @@ func TestRunnerRetriesLeaseAcquisition(t *testing.T) {
 			}
 			store.failures = 1
 			store.lost.Store(true)
-			time.Sleep(100 * time.Millisecond)
+			time.Sleep(time.Second)
 			synctest.Wait()
 			require.Len(t, store.attempts, 5)
 			require.Contains(t, reported[len(reported)-1].Error(), "trying again in 1s")
@@ -102,39 +102,30 @@ func elapsedAttempts(start time.Time, attempts []time.Time) []time.Duration {
 }
 
 func TestRunnerCancelsInFlightPassWhenLeaseIsLost(t *testing.T) {
-	store := &blockingLeaseStore{
-		passStarted: make(chan struct{}),
-		released:    make(chan struct{}),
-	}
-	runnerErrors := make(chan error, 1)
-	var errorOnce sync.Once
-	runner := &Runner{DB: store, Interval: time.Hour, OnError: func(err error) {
-		errorOnce.Do(func() { runnerErrors <- err })
-	}}
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	go func() { done <- runner.Run(ctx) }()
+	synctest.Test(t, func(t *testing.T) {
+		store := &blockingLeaseStore{
+			passStarted: make(chan struct{}),
+			released:    make(chan struct{}),
+		}
+		runnerErrors := make(chan error, 1)
+		var errorOnce sync.Once
+		runner := &Runner{DB: store, Interval: time.Hour, OnError: func(err error) {
+			errorOnce.Do(func() { runnerErrors <- err })
+		}}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- runner.Run(ctx) }()
 
-	select {
-	case <-store.passStarted:
-	case <-time.After(2 * time.Second):
-		require.FailNow(t, "federation pass did not start")
-	}
-	store.lost.Store(true)
-	select {
-	case <-store.released:
-	case <-time.After(2 * time.Second):
-		require.FailNow(t, "lease loss did not cancel the in-flight pass")
-	}
-	select {
-	case err := <-runnerErrors:
-		assert.ErrorIs(t, err, errTestFederationLeaseLost)
-	case <-time.After(2 * time.Second):
-		require.FailNow(t, "lease loss was not reported")
-	}
+		<-store.passStarted
+		store.lost.Store(true)
+		lostAt := time.Now()
+		<-store.released
+		assert.LessOrEqual(t, time.Since(lostAt), time.Second, "a waiting pass must stop soon after the lease is lost")
+		assert.ErrorIs(t, <-runnerErrors, errTestFederationLeaseLost)
 
-	cancel()
-	assert.ErrorIs(t, <-done, context.Canceled)
+		cancel()
+		assert.ErrorIs(t, <-done, context.Canceled)
+	})
 }
 
 func TestLeadershipLossDoesNotWriteFederationSyncError(t *testing.T) {

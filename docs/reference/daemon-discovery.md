@@ -6,7 +6,7 @@ last_edited: 2026-12-24
 
 # Daemon discovery
 
-Run `kata daemon locate` from an external client to select the same daemon as the Kata CLI without reimplementing configuration precedence or local runtime discovery. If you are writing a Go program, you can call `client.Discover` from the [Go client](go-client.md) instead of running the command. Its `DiscoverOptions.Daemon` field matches `--daemon <name>`, and `Client.Discovered` reports the selecting catalog `Name`, a `Source` matching `source`, and whether `kind` is `remote`. A blank (whitespace-only) `Daemon` name counts as no name, while `locate --daemon " "` still labels its source `daemon_flag`. Unlike the command, Discover does not check whether a remote is reachable. Instead, the first request reports it.
+Run `kata daemon locate` from an external client to select the same daemon as the Kata CLI without reimplementing configuration precedence or local runtime discovery. If you are writing a Go program, you can call `client.Discover` from the [Go client](go-client.md) instead of running the command. Its `DiscoverOptions.Daemon` field matches `--daemon <name>`, and `Client.Discovered` reports the selecting catalog `Name`, a `Source` matching `source`, and whether `kind` is `remote`. A blank (whitespace-only) `Daemon` name counts as no name, while `locate --daemon " "` still labels its source `daemon_flag`. Unlike the command, Discover does not check whether a remote is reachable. Instead, the first request reports it. Also unlike the command, Discover finds a local daemon from before Kata followed links, one that an older Kata started with `KATA_HOME` or the database path reached through a link.
 
 For integrations, request JSON output:
 

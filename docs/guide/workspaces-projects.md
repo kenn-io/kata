@@ -1,7 +1,7 @@
 ---
 title: Workspaces and projects
 description: Understand how workspaces resolve Kata projects and configure local or remote daemon targets.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # Workspaces and projects
@@ -33,16 +33,22 @@ To choose the name yourself, pass `--project`:
 kata init --project product
 ```
 
+The name can't contain `#`, which separates project and issue in references such
+as `product#abc4`.
+
 Repositories already sharing a project stay shared, even when their paths differ. To split one off, run
 `kata init --project <new-name> --replace --reassign` in it; existing tasks stay
-in the old project.
+in the old project. Clones and worktrees with the same Git remote that use the
+same Kata database all move together, even if their `.kata.toml` still names the
+old project, so you can't split them this way.
 
 Kata matches remote URLs by their text, so a clone of the same repository under
 another URL, such as Azure DevOps SSH instead of HTTPS, can get its own project;
 commit `.kata.toml` or pass `--project` to keep one.
 
-The remote path can contain `~` and letters from any script, such as
-`git@git.sr.ht:~someone/tool`. A shared daemon must run a Kata version that
+The remote path can contain `~`, `&`, parentheses, and letters from any script,
+such as `git@git.sr.ht:~someone/tool` or an Azure DevOps project named `R&D` or
+`Web (Legacy)`. A shared daemon must run a Kata version that
 accepts them too; an older one reports `identity contains disallowed characters`.
 
 `kata init` writes `.kata.toml` and makes sure `.kata.local.toml` is ignored.
@@ -134,8 +140,16 @@ Permanently delete an archived project:
 kata projects purge old-lab --force --confirm "PURGE old-lab"
 ```
 
-`projects purge` is irreversible. It deletes all project data and frees the
-name so `kata init --project old-lab` works again afterward.
+`projects purge` is irreversible. It deletes the project's issues, comments,
+links, labels, and events, and frees the name so `kata init --project old-lab`
+works again afterward. Links from issues in other projects go too, and clients
+following those projects are told to reload.
+
+An audit record of the purge stays and is part of every later full export. It
+holds the project name, who purged it and why, and each issue's ID, author, and
+row counts, but not the issue titles. Titles do stay in the records of issues
+you purged one by one with `kata purge`, and of projects purged with Kata
+0.28.0 or older.
 
 Archive the project first with `kata projects remove`. Purging an active
 project fails with `project_not_archived`.

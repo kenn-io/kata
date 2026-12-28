@@ -1481,6 +1481,71 @@ func TestFederationStatusNoBindingsIsEmpty(t *testing.T) {
 	assert.Empty(t, scoped.Statuses)
 }
 
+func TestFederationStatusHistoryStartsAt(t *testing.T) {
+	ctx := t.Context()
+	hub := testenv.New(t)
+	project, err := hub.DB.CreateProject(ctx, "spoke-project")
+	require.NoError(t, err)
+	initial, err := hub.DB.EnableProjectFederation(ctx, project.ID, "tester")
+	require.NoError(t, err)
+	refreshed, ok, err := hub.DB.RefreshProjectFederationBaseline(ctx, project.ID, "tester")
+	require.NoError(t, err)
+	require.True(t, ok)
+	events, err := hub.DB.EventsAfter(ctx, db.EventsAfterParams{ProjectID: project.ID, AfterID: initial.ReplayHorizonEventID - 1, ThroughID: refreshed.ReplayHorizonEventID, Limit: 2})
+	require.NoError(t, err)
+	require.Len(t, events, 2)
+	var status api.FederationStatusBody
+	daemontest.EnvGetJSON(t, hub, "/api/v1/federation/status", &status)
+	require.Len(t, status.Statuses, 1)
+	require.Nil(t, status.Statuses[0].HistoryStartsAt)
+
+	first := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	next := first.AddDate(0, 1, 0)
+	for _, tc := range []struct {
+		name                      string
+		beforePull, reset, second bool
+		want                      *time.Time
+	}{
+		{name: "held both baselines", second: true, want: &first},
+		{name: "reset", reset: true, second: true, want: &next},
+		{name: "before first pull", beforePull: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t)
+			ctx := t.Context()
+			spoke, _ := newSpokeProject(t, env)
+			insert := func(event db.RemoteEvent, at time.Time) {
+				t.Helper()
+				event.ProjectUID = spoke.UID
+				event.CreatedAt = at
+				hash, err := db.RemoteEventContentHash(event)
+				require.NoError(t, err)
+				event.ContentHash = hash
+				_, err = env.DB.InsertRemoteEvents(ctx, spoke.ID, []db.RemoteEvent{event})
+				require.NoError(t, err)
+			}
+			if !tc.beforePull {
+				insert(db.RemoteEvent{
+					EventUID: "01HZNQ7VFPK1XGD8R5MABCD4EC", OriginInstanceUID: events[0].OriginInstanceUID,
+					ProjectName: spoke.Name, Type: "project.renamed", Actor: "tester",
+					Payload: jsontext.Value(`{}`), HLCPhysicalMS: first.Add(-time.Hour).UnixMilli(),
+				}, first.Add(-time.Hour))
+				insert(db.RemoteEventFromStored(events[0]), first)
+			}
+			if tc.reset {
+				require.NoError(t, env.DB.ResetFederatedProject(ctx, spoke.ID, 20, 19))
+			}
+			if tc.second {
+				insert(db.RemoteEventFromStored(events[1]), next)
+			}
+			var got api.FederationStatusBody
+			daemontest.EnvGetJSON(t, env, "/api/v1/federation/status", &got)
+			require.Len(t, got.Statuses, 1)
+			require.Equal(t, tc.want, got.Statuses[0].HistoryStartsAt)
+		})
+	}
+}
+
 func TestFederationStatusSpokeIncludesCursorsQueuesAndLastSync(t *testing.T) {
 	env := testenv.New(t)
 	ctx := t.Context()
@@ -1662,6 +1727,42 @@ func TestFederationStatusSpokeIncludesBindingAndCredentialMetadata(t *testing.T)
 	assert.Equal(t, "claim,pull,push", status.Capabilities)
 	assert.True(t, status.AllowInsecure)
 	assert.Equal(t, "present", status.CredentialStatus)
+}
+
+// The catalog name comes from the credential, so status shows it only to a
+// daemon owner and only while that credential belongs to the bound hub.
+func TestFederationStatusHubCatalog(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		actor        string
+		credentialID int64
+		want         string
+	}{
+		{name: "owner", actor: "admin", credentialID: 42, want: "example-hub"},
+		{name: "project member", actor: "member", credentialID: 42},
+		{name: "credential for another hub project", actor: "admin", credentialID: 43},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t)
+			f := daemontest.NewProjectAccessFixture(t, env.DB)
+			_, err := env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
+				ProjectID: f.Public.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+				HubProjectID: 42, HubProjectUID: f.Public.UID, Actor: "sync-agent", Enabled: true,
+			})
+			require.NoError(t, err)
+			require.NoError(t, config.WriteFederationCredential(f.Public.UID, config.FederationCredential{
+				HubURL: "https://hub.example/", HubProjectID: tc.credentialID, Token: "spoke-token", HubCatalog: "example-hub",
+			}))
+
+			code, _, raw := f.Request(t, http.MethodGet, daemontest.ProjectPath(f.Public.ID)+"/federation/status", tc.actor, nil, nil)
+			require.Equal(t, http.StatusOK, code, string(raw))
+			var body api.FederationStatusBody
+			require.NoError(t, json.Unmarshal(raw, &body))
+			require.Len(t, body.Statuses, 1)
+			assert.Equal(t, "https://hub.example", body.Statuses[0].HubURL)
+			assert.Equal(t, tc.want, body.Statuses[0].HubCatalog)
+		})
+	}
 }
 
 func TestFederationStatusCredentialMissingDoesNotLookSecure(t *testing.T) {

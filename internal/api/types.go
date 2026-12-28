@@ -5,6 +5,8 @@ import (
 	"cmp"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"go.kenn.io/kata/internal/commentref"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/transcript"
@@ -613,6 +615,7 @@ type ListIssuesRequest struct {
 	Cursor       string `query:"cursor,omitempty" doc:"Opaque next_cursor from a matching stable-order page"`
 	IncludeTotal bool   `query:"include_total,omitempty" doc:"Count all matching issues, ignoring cursor and limit"`
 	Compact      bool   `query:"compact,omitempty" doc:"Leave out issue bodies and keep only the metadata keys meta filters name, so a large issue cannot make the page too large to read"`
+	OmitBody     bool   `query:"omit_body,omitempty" doc:"Leave out issue bodies while keeping metadata whole"`
 
 	ProjectID     int64    `path:"project_id" required:"true"`
 	Status        string   `query:"status,omitempty" enum:"open,closed,"`
@@ -641,6 +644,7 @@ type ListAllIssuesRequest struct {
 	Cursor       string `query:"cursor,omitempty" doc:"Opaque next_cursor from a matching stable-order page"`
 	IncludeTotal bool   `query:"include_total,omitempty" doc:"Count all matching issues, ignoring cursor and limit"`
 	Compact      bool   `query:"compact,omitempty" doc:"Leave out issue bodies and keep only the metadata keys meta filters name, so a large issue cannot make the page too large to read"`
+	OmitBody     bool   `query:"omit_body,omitempty" doc:"Leave out issue bodies while keeping metadata whole"`
 
 	ProjectID     int64    `query:"project_id,omitempty"`
 	Status        string   `query:"status,omitempty" enum:"open,closed,"`
@@ -1397,6 +1401,43 @@ type ClaimResponseBody struct {
 	PreviousOwner *string    `json:"previous_owner,omitempty"`
 }
 
+// NextClaimAPIVersion is the first daemon API with atomic ready claims.
+const NextClaimAPIVersion = "0.157.0"
+
+// ClaimNextReadyIssueRequest selects and assigns one ready issue in the project.
+type ClaimNextReadyIssueRequest struct {
+	ProjectID      int64  `path:"project_id" required:"true"`
+	Authorization  string `header:"Authorization"`
+	IdempotencyKey string `header:"Idempotency-Key" maxLength:"256"`
+	Body           ClaimNextReadyIssueRequestBody
+}
+
+// ClaimNextReadyIssueRequestBody filters the unowned queue before selection.
+type ClaimNextReadyIssueRequestBody struct {
+	Actor         string   `json:"actor,omitempty"`
+	TTLSeconds    int64    `json:"ttl_seconds" minimum:"60" maximum:"86400"`
+	Labels        []string `json:"labels,omitempty"`
+	ExcludeLabels []string `json:"exclude_labels,omitempty"`
+}
+
+// ClaimNextReadyIssueResponse contains the selected issue or an empty result.
+type ClaimNextReadyIssueResponse struct {
+	Body ClaimNextReadyIssueResponseBody
+}
+
+// ClaimNextReadyIssueResponseBody reports the current assignment.
+type ClaimNextReadyIssueResponseBody struct {
+	Held    bool      `json:"held" doc:"True if the issue was open and its unexpired owner was the caller's actor name when the daemon answered, even if it was released or expired and claimed again under that name. Concurrent runs that need to tell their claims apart should use different actor names. Start work only when it is true. The issue can still be reassigned before the reply arrives."`
+	Issue   *IssueOut `json:"issue"`
+	Changed bool      `json:"changed"`
+}
+
+// TransformSchema preserves the required null value for an empty queue.
+func (ClaimNextReadyIssueResponseBody) TransformSchema(registry huma.Registry, schema *huma.Schema) *huma.Schema {
+	schema.Properties["issue"] = requiredNullableObjectSchema[IssueOut](registry)
+	return schema
+}
+
 // ReadyRequest is GET /api/v1/projects/{id}/ready.
 type ReadyRequest struct {
 	ProjectID     int64    `path:"project_id" required:"true"`
@@ -1594,6 +1635,7 @@ type SearchHit struct {
 	WebURL         string         `json:"web_url,omitempty" doc:"Browser URL for this issue in the owning daemon."`
 	Issue          db.Issue       `json:"issue"`
 	Successor      *IssueRef      `json:"successor,omitempty" doc:"For an issue closed as duplicate or superseded: the issue its close names, when the caller may see it."`
+	Blocked        bool           `json:"blocked,omitempty,omitzero" doc:"Whether this issue is actively blocked per the ready predicate."`
 	Score          float64        `json:"score"`
 	MatchedIn      []string       `json:"matched_in"`
 	MatchedComment *SearchComment `json:"matched_comment,omitempty" doc:"One matching comment for a local hit found only in comments."`
@@ -1706,6 +1748,9 @@ type ImportResponse struct {
 	Body db.ImportBatchResult
 }
 
+// AuditClosesFiltersAPIVersion is the first daemon API that filters closes by issue and session.
+const AuditClosesFiltersAPIVersion = "0.158.0"
+
 // AuditClosesRequest is GET /api/v1/audit/closes. The window defaults to
 // (zero, now). Filters compose via AND; all are optional. NoEvidence
 // narrows to closes whose `Flags` includes "no-evidence".
@@ -1713,7 +1758,9 @@ type AuditClosesRequest struct {
 	ProjectID  int64  `query:"project_id" required:"true"`
 	Since      string `query:"since,omitempty" doc:"RFC3339 timestamp (default: zero time)"`
 	Until      string `query:"until,omitempty" doc:"RFC3339 timestamp (default: now)"`
-	Actor      string `query:"actor,omitempty"`
+	Actor      string `query:"actor,omitempty" doc:"Filter by the actor who closed the issue"`
+	Issue      string `query:"issue,omitempty" doc:"Issue reference in the audited project"`
+	Session    string `query:"session,omitempty" doc:"Exact session_id recorded on the close"`
 	Parent     string `query:"parent,omitempty" doc:"filter to closes of children of parent <ref>"`
 	Reason     string `query:"reason,omitempty"`
 	NoEvidence bool   `query:"no_evidence,omitempty"`
@@ -1731,16 +1778,17 @@ type AuditClosesRequest struct {
 // the event recorded one, giving Parent's display ref immutable
 // provenance.
 type AuditCloseRow struct {
-	Time          string   `json:"time"`
-	Actor         string   `json:"actor"`
-	Issue         string   `json:"issue"`
-	Parent        string   `json:"parent,omitempty"`
-	ParentUID     string   `json:"parent_uid,omitempty"`
-	Reason        string   `json:"reason"`
-	EvidenceTypes []string `json:"evidence_types,omitempty"`
-	Flags         []string `json:"flags,omitempty"`
-	Message       string   `json:"message,omitempty"`
-	EventID       int64    `json:"event_id"`
+	Time          string                 `json:"time"`
+	Actor         string                 `json:"actor"`
+	Issue         string                 `json:"issue"`
+	Parent        string                 `json:"parent,omitempty"`
+	ParentUID     string                 `json:"parent_uid,omitempty"`
+	Reason        string                 `json:"reason"`
+	EvidenceTypes []string               `json:"evidence_types,omitempty"`
+	Flags         []string               `json:"flags,omitempty"`
+	Message       string                 `json:"message,omitempty"`
+	Transcript    *transcript.Transcript `json:"transcript,omitempty"`
+	EventID       int64                  `json:"event_id"`
 }
 
 // AuditClosesResponse wraps the AuditCloseRow list. Rows is never nil

@@ -1,7 +1,7 @@
 ---
 title: Migrating from Beads
 description: Compare Kata with Beads and migrate Beads projects while preserving supported issue data.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # Migrating from Beads
@@ -102,7 +102,8 @@ internal import mapping, and a footer appended to the issue body.
 | `status` | `open` or `closed` | Kata has no in-progress state. See below. |
 | `priority` | priority (`0`–`4`) | Pass-through when `0`–`4`; values outside that range are dropped. |
 | `labels` | labels | Lowercased and normalized. `source:beads` and `beads-id:<id>` are always added. |
-| `owner` / legacy `assignee` | owner | A non-blank `owner` wins; otherwise a non-blank `assignee` is used. |
+| `assignee` | owner | Missing or blank values leave the issue unowned. |
+| `owner` | not imported | Names who created the issue, by git email, not who works on it. |
 | `created_by` | author | Falls back to `--as` / `$KATA_AUTHOR` when empty. |
 | `created_at` / `updated_at` | same | Preserved. A closed issue with no `closed_at` uses `updated_at`. |
 | `close_reason` | close reason | `done`, `wontfix`, `duplicate` are kept; any other reason becomes `done`. |
@@ -132,8 +133,9 @@ In Beads, a blocked parent also blocks its subtasks. In Kata, subtasks
 can be ready even when their parent is blocked.
 
 A Kata issue has at most one parent. If A already has a different parent in
-Kata, the importer keeps it and skips the Beads one. Parent links that would
-form a cycle abort the import.
+Kata, the importer keeps it and skips the Beads one. It also skips a parent
+link that would form a cycle, and the import output names the issue and the
+parent it left out.
 
 ## What does not carry over
 
@@ -190,6 +192,15 @@ Earlier versions of Kata imported every dependency as a `blocks` link, so an
 epic could block its own children. To correct a project imported that way,
 upgrade Kata, including the daemon, and run the import again from the same Beads
 workspace. It replaces the wrong `blocks` links with `parent` or `related` links.
+
+Issues imported by an earlier Kata version may have the Beads creator as owner
+instead of the assignee. After v0.28.0 or older, the first import with a newer
+version corrects only issues that changed in Beads and have an assignee. Others
+stay wrong until their assignee changes in Beads, so check owners and fix them
+with `kata assign <issue-ref> <owner>` or `kata unassign <issue-ref>`. Before
+importing again, note links you removed, owners you set, and claims in Kata, and
+redo them afterwards. The import can undo them on issues that changed in Beads,
+or on unchanged ones last imported by a development build made after v0.28.0.
 
 ## Not the same as a kata backup
 

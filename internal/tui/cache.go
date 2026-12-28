@@ -1,5 +1,7 @@
 package tui
 
+import "go.kenn.io/kata/internal/tui/tuiclient"
+
 // issueCache is the listModel's single-slot result cache. v1 keeps one
 // snapshot of the most recently fetched list so SSE-driven refetches can
 // mark stale and short-circuit redundant work — multi-key caching by
@@ -11,7 +13,7 @@ package tui
 // state.
 type issueCache struct {
 	key   cacheKey
-	data  []Issue
+	data  []tuiclient.Issue
 	stale bool
 	set   bool
 }
@@ -29,7 +31,7 @@ type cacheKey struct {
 func newIssueCache() *issueCache { return &issueCache{} }
 
 // put replaces the slot with the provided key+data and clears stale.
-func (c *issueCache) put(k cacheKey, data []Issue) {
+func (c *issueCache) put(k cacheKey, data []tuiclient.Issue) {
 	c.key = k
 	c.data = data
 	c.stale = false

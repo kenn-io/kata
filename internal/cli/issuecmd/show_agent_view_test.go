@@ -39,7 +39,7 @@ func agentViewFixture() showResponseForCLI {
 func renderAgentView(t *testing.T, b showResponseForCLI, view showView) string {
 	t.Helper()
 	var out strings.Builder
-	require.NoError(t, printShowAgent(&out, b, "example-project", "show", view))
+	require.NoError(t, printShowAgent(&out, b, "show", view))
 	return out.String()
 }
 

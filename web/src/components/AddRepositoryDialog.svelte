@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, FolderBrowser, TextInput } from '@kenn-io/kit-ui'
+  import { Button, FolderBrowser, isComposingKey, TextInput } from '@kenn-io/kit-ui'
   import { untrack } from 'svelte'
   import Modal from './Modal.svelte'
   import type { UIFoldersResponseBody } from '../lib/api/generated'
@@ -137,7 +137,7 @@
         placeholder="Project name"
         disabled={linking}
         onkeydown={(event) => {
-          if (event.key === 'Enter') {
+          if (event.key === 'Enter' && !isComposingKey(event)) {
             event.preventDefault()
             void link()
           }

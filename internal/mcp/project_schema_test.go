@@ -2,12 +2,23 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"sync/atomic"
 	"testing"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/storageadmin"
 )
+
+func resolveToolInputSchema(t *testing.T, input any) *jsonschema.Resolved {
+	t.Helper()
+	var schema jsonschema.Schema
+	require.NoError(t, json.Unmarshal(mustJSON(t, input), &schema))
+	resolved, err := schema.Resolve(nil)
+	require.NoError(t, err)
+	return resolved
+}
 
 // Multi-project servers must tell clients when a project is needed on the first call.
 func TestProjectRequiredInToolSchemas(t *testing.T) {
@@ -19,7 +30,7 @@ func TestProjectRequiredInToolSchemas(t *testing.T) {
 	admin, err := storageadmin.New(storageadmin.Config{Root: t.TempDir(), SourceDSN: "source.db"})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, admin.Close()) })
-	optional := []string{"kata_search", "kata_list", "kata_ready", "kata_next", "kata_labels", "kata_digest", "kata_events", "kata_inbox", "kata_projects", "kata_storage_export", "kata_cron_jobs", "kata_cron_runs", "kata_cron_new_uid"}
+	optional := []string{"kata_audit_closes", "kata_search", "kata_list", "kata_ready", "kata_next", "kata_labels", "kata_digest", "kata_events", "kata_inbox", "kata_projects", "kata_storage_export", "kata_cron_jobs", "kata_cron_runs", "kata_cron_new_uid"}
 	for _, tc := range []struct {
 		name         string
 		scope        *Scope
@@ -60,6 +71,13 @@ func TestProjectRequiredInToolSchemas(t *testing.T) {
 			var optionalFound []string
 			foundCreate := false
 			for _, tool := range listed.Tools {
+				if tool.Name == "kata_audit_closes" && tc.scope != nil {
+					resolved := resolveToolInputSchema(t, tool.InputSchema)
+					require.NoError(t, resolved.Validate(map[string]any{"issue": "spoke-project#abc4"}))
+					require.NoError(t, resolved.Validate(map[string]any{"project": "spoke-project", "session": "example"}))
+					require.Error(t, resolved.Validate(map[string]any{"issue": "abc4"}))
+					require.Error(t, resolved.Validate(map[string]any{"session": "example"}))
+				}
 				inputs, err := toolSearchInputs(tool.InputSchema)
 				require.NoError(t, err)
 				for _, input := range inputs {

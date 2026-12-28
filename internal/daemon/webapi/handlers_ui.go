@@ -521,6 +521,7 @@ func uiMeaningMatches(ctx context.Context, cfg httpd.Config, query db.UISnapshot
 	query.SelectedIssueUID, query.IncludeGraph, query.IncludeHistory = "", false, false
 	// These rows only choose candidates, so the response does not expose them.
 	readCtx := db.WithoutIssueRegistries(ctx)
+	state := cfg.Search()
 	view, err := cfg.UIStore.ReadUISnapshot(readCtx, query)
 	if err != nil || len(view.Issues) > 0 {
 		return nil, err
@@ -564,12 +565,12 @@ func uiMeaningMatches(ctx context.Context, cfg httpd.Config, query db.UISnapshot
 			}
 		}
 		if embedded == nil {
-			if key, embedded, err = search.EmbedQuery(ctx, cfg.VectorIndex, cfg.Embedder, text); err != nil {
+			if key, embedded, err = search.EmbedQuery(ctx, state.VectorIndex, state.Embedder, text); err != nil {
 				return nil, err
 			}
 		}
 		hits, _, err := search.QueryIndex(db.WithAuthorizedProjects(ctx, []string{project.UID}),
-			cfg.DB, cfg.VectorIndex, key, embedded,
+			cfg.DB, state.VectorIndex, key, embedded,
 			search.HybridParams{ProjectID: project.ID, Limit: uiMeaningMatchLimit, AllowedIssueIDs: candidates[project.ID]},
 			uiMeaningMatchLimit)
 		if err != nil {
@@ -1101,10 +1102,6 @@ func sortUIReferences(data *db.UIReferencesData) {
 	sort.Slice(data.Projects, func(i, j int) bool {
 		return data.Projects[i].Name < data.Projects[j].Name ||
 			(data.Projects[i].Name == data.Projects[j].Name && data.Projects[i].UID < data.Projects[j].UID)
-	})
-	sort.Slice(data.Issues, func(i, j int) bool {
-		return data.Issues[i].QualifiedID < data.Issues[j].QualifiedID ||
-			(data.Issues[i].QualifiedID == data.Issues[j].QualifiedID && data.Issues[i].UID < data.Issues[j].UID)
 	})
 	sort.Strings(data.Owners)
 	sort.Strings(data.Labels)

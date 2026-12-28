@@ -14,6 +14,7 @@
     MenuTrigger,
     SelectDropdown,
     Typeahead,
+    isComposingKey,
     type TypeaheadOption,
   } from '@kenn-io/kit-ui'
   import { formatTimestamp } from '@kenn-io/kit-ui/utils/time'
@@ -377,7 +378,7 @@
   }
 
   function handleLabelKeydown(event: KeyboardEvent): void {
-    if (event.key === 'Enter') {
+    if (event.key === 'Enter' && !isComposingKey(event)) {
       event.preventDefault()
       void submitLabel()
     } else if (event.key === 'Escape') {

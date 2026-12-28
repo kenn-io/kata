@@ -20,7 +20,7 @@ func TestPlanningDateLeavesValidationToTheDaemon(t *testing.T) {
 		t.Run(command, func(t *testing.T) {
 			d := newBoundFakeDaemon(t)
 			respondMetadataPatch(d, fakeIssue("aaa1", "planned").Issue)
-			assert.Equal(t, "meta set aaa1 "+key+" rev-1\n", d.Output("--as", "worker", command, "aaa1", "2026-09-01T16:30:00Z"))
+			assert.Equal(t, "meta set example-project#aaa1 "+key+" rev-1\n", d.Output("--as", "worker", command, "aaa1", "2026-09-01T16:30:00Z"))
 			request, patch := metadataPatch(t, d, "aaa1")
 			assert.JSONEq(t, `{"actor":"worker","patch":{"`+key+`":"2026-09-01T16:30:00Z"}}`, string(request.Body))
 			assert.Empty(t, request.Header.Get("If-Match"), "without --if-match the last write wins")

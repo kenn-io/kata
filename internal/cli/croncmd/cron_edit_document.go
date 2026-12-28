@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"go.kenn.io/kit/textcut"
+
 	"go.kenn.io/kata/internal/cron"
 )
 
@@ -112,7 +114,7 @@ func cronEditBuffer(resource, identity, event string, body []byte, notes []strin
 
 func cronEditShortLine(line string) string {
 	if len(line) > 384 {
-		return strings.ToValidUTF8(line[:381], "") + "..."
+		return strings.ToValidUTF8(textcut.PrefixBytes(line, 381), "") + "..."
 	}
 	return line
 }

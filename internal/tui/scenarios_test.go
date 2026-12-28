@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/splitlayout"
 )
 
@@ -102,14 +103,14 @@ func scenarioOpenDetail(t *testing.T, m Model, body string) Model {
 	m = out.(Model)
 	out, _ = m.Update(commentsFetchedMsg{
 		gen: gen,
-		comments: []CommentEntry{
+		comments: []tuiclient.CommentEntry{
 			{ID: 1, Author: "alice", Body: "first comment"},
 		},
 	})
 	m = out.(Model)
 	out, _ = m.Update(eventsFetchedMsg{
 		gen: gen,
-		events: []EventLogEntry{
+		events: []tuiclient.EventLogEntry{
 			{ID: 9, Type: "issue.created", Actor: "alice", CreatedAt: time.Now()},
 		},
 	})
@@ -246,7 +247,7 @@ func TestScenario_EscReturnsFromSplitDetailToList(t *testing.T) {
 func TestScenario_EscPopsSplitDetailNavStackBeforeLeavingPane(t *testing.T) {
 	m := setupDetailScenario(t, 200, 40, "parent body")
 	parent := m.detail
-	child := Issue{ProjectID: 7, UID: "01TEST-c002", ShortID: "c002", Title: "child task", Status: "open"}
+	child := tuiclient.Issue{ProjectID: 7, UID: "01TEST-c002", ShortID: "c002", Title: "child task", Status: "open"}
 	m.detail = detailModel{
 		issue:    &child,
 		scopePID: 7,
@@ -443,7 +444,7 @@ func sendKeyAndDrain(t *testing.T, m Model, msg tea.KeyPressMsg) Model {
 // which proves the SSE → detail-refetch routing is intact.
 func TestScenario_ChildCreatedRefetchesParentDetail(t *testing.T) {
 	m := scenarioModel(t, 120, 30)
-	m.api = NewClient("http://kata.invalid", nil)
+	m.api = tuiclient.NewClient("http://kata.invalid", nil)
 	m = scenarioOpenDetail(t, m, "short body")
 	parentSID := m.detail.issue.ShortID
 	parentUID := m.detail.issue.UID
@@ -473,7 +474,7 @@ func TestScenario_BodyScrollWorksWhileChildrenFocused(t *testing.T) {
 	body := strings.Repeat("scrollable line\n", 60) + "BODY_TAIL"
 	m := setupDetailScenario(t, 120, 30, body)
 	// Seed a child so children focus is reachable.
-	m.detail.children = []Issue{{UID: "01TEST-c099", ShortID: "c099", Title: "child", Status: "open"}}
+	m.detail.children = []tuiclient.Issue{{UID: "01TEST-c099", ShortID: "c099", Title: "child", Status: "open"}}
 	// Cycle into children focus via Tab. The detail focus order is
 	// Children → Comments → Events → Links → Children, so one Tab
 	// from Comments gets us to Events, and Shift+Tab from Comments

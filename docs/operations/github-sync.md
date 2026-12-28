@@ -1,7 +1,7 @@
 ---
 title: GitHub sync
 description: Configure GitHub issue synchronization, optional two-way status, credentials, mappings, and operational recovery.
-last_edited: 2026-12-23
+last_edited: 2026-12-24
 ---
 
 # GitHub sync
@@ -153,7 +153,7 @@ upstream body edit does not undo a local closure. Pending local intent wins
 until Kata verifies delivery upstream or you record a newer local action. A
 recreated GitHub issue with the same number cannot replace the saved GitHub
 issue identity. For a genuine upstream closure, Kata retains the GitHub close
-time and maps `not_planned` to `wontfix`. Same-state observations and delivery
+time and maps `not_planned` and `duplicate` to `wontfix`. Same-state observations and delivery
 acknowledgements preserve Kata's existing close reason, evidence, and close
 time.
 
@@ -229,7 +229,7 @@ is active, Kata skips a child's link to a parent outside the cutoff. When a
 later run first imports an issue created before the cutoff, Kata lists that
 issue's sub-issues and checks the parents of those in the same repository, so
 skipped links are restored. An idle incremental run makes no parent GraphQL
-requests. GitHub serves only the newest 30,000 repository issue events; if the
+requests unless an earlier run skipped a parent that would form a cycle. GitHub serves only the newest 30,000 repository issue events; if the
 events since the last cursor exceed that limit, for example after a long pause,
 the run falls back to a full repository parent scan.
 
@@ -408,6 +408,12 @@ the parent fields it queries. On older GitHub Enterprise schemas without those
 fields, sync continues and keeps existing source-managed parent links. A GitHub
 parent never overwrites a local parent you set outside GitHub sync.
 
+If a GitHub parent would form a cycle with parents already in Kata, sync skips
+that link and imports everything else. `kata sync github once` prints a warning
+with the issue and the skipped parent, `--json` has it in the item's `reason`,
+and the daemon log records it. Kata checks the link again on every run, so
+remove the conflicting parent in Kata and the next sync adds the GitHub one.
+
 Because GitHub parent changes can happen without advancing a child issue's
 `updated_at`, Kata applies authoritative parent-scan data to already imported
 scanned children even when the incremental issue fetch does not return the issue
@@ -468,6 +474,27 @@ In this setup, the hub imports GitHub issues as normal Kata events, and
 federation replicates those events to spokes. Enable GitHub sync on the hub
 project, not on each spoke.
 
+If you already sync the repository on a laptop, upgrade the hub first.
+With two-way status sync, let pending closes and reopens reach GitHub before
+disabling sync; any still pending are never sent.
+Disable GitHub sync on the laptop, join directly with `--adopt-existing`, and
+wait for the initial push to finish before enabling sync on the hub.
+The hub uses the GitHub IDs to match existing issues and comments.
+It also removes synced labels when GitHub removes them. With
+two-way status sync, closing the original task also closes the GitHub issue.
+
+The hub keeps its existing links and imports links for issues it hasn't
+seen, including their comments and labels. If both computers imported the
+same issue independently, future syncs update the hub's copy.
+
+GitHub parent links that come over with the join become local links. Changing
+or removing the parent on GitHub later doesn't update them.
+
+From the time you disable laptop sync until the hub finishes its first
+sync, avoid closing or reopening synced tasks. GitHub's status can undo
+those changes. If that happens, close or reopen the task again after the
+sync finishes.
+
 Kata rejects direct GitHub sync on federation spokes. Because spokes are
 replicas of hub state, letting each spoke poll GitHub directly would create
 independent external writers for the same issue stream. If
@@ -507,9 +534,16 @@ treats parent data as unsupported instead of deleting existing source-managed
 parent links.
 
 If `kata sync github once` returns `already running`, another sync holds the
-claim on the binding. Wait for it to finish, or check `sync_started_at` in
-`kata sync github status --json` and inspect the daemon logs if it stays running
-past the stale-lock timeout.
+claim on the binding. Wait for it to finish. A long import keeps its claim for
+as long as it makes progress, which status shows as `last_attempt_at`. If a
+daemon stops in the middle of a run, or a two-way status change ends with an
+unknown result, the claim expires after 30 minutes and the next sync continues.
+If the database is unavailable when a run ends, the daemon ends that run once
+the database is back.
+
+A GitHub request that gets no complete answer within 60 seconds fails. Kata
+tries it up to three times, then ends that run with an error and goes on to the
+next project.
 
 If `kata sync github enable` cannot infer a repository, pass `--repo owner/repo`.
 If it reports ambiguity, pass both `--host` and `--repo`.

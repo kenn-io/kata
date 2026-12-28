@@ -122,7 +122,7 @@ func RunRelayEnrollmentHistoryValidationCache(t *testing.T, store db.Storage, ba
 		})
 		require.NoError(t, err)
 		requireReset(false, 2, "snapshot issue creation preserves validated history")
-		snapshot := newRemoteEvent(t, snapshotProject, &snapshotIssue.UID, "issue.snapshot", "member", peerUID, 550,
+		snapshot := NewRemoteEvent(t, snapshotProject, &snapshotIssue.UID, "issue.snapshot", "member", peerUID, 550,
 			jsontext.Value(fmt.Sprintf(`{"uid":%q,"short_id":%q,"title":"Snapshot issue","body":"","author":"member","status":"open","metadata":{},"comments":[],"labels":[],"links":[],"created_at":%q}`, snapshotIssue.UID, snapshotIssue.ShortID, snapshotIssue.CreatedAt.UTC().Format(db.EventTimestampFormat))))
 		_, err = store.InsertRemoteEvents(ctx, snapshotProject.ID, []db.RemoteEvent{snapshot})
 		require.NoError(t, err)
@@ -131,7 +131,7 @@ func RunRelayEnrollmentHistoryValidationCache(t *testing.T, store db.Storage, ba
 
 	missingUID, err := uid.New()
 	require.NoError(t, err)
-	missingClose := newRemoteEvent(t, project, &issue.UID, "issue.closed", "member", peerUID, 575,
+	missingClose := NewRemoteEvent(t, project, &issue.UID, "issue.closed", "member", peerUID, 575,
 		jsontext.Value(fmt.Sprintf(`{"reason":"done","parent_uid":%q}`, missingUID)))
 	_, err = store.InsertRemoteEvents(ctx, project.ID, []db.RemoteEvent{missingClose})
 	require.NoError(t, err)
@@ -144,7 +144,7 @@ func RunRelayEnrollmentHistoryValidationCache(t *testing.T, store db.Storage, ba
 	require.NoError(t, err)
 	child, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "Child", Author: "member"})
 	require.NoError(t, err)
-	legacyClose := newRemoteEvent(t, project, &child.UID, "issue.closed", "member", peerUID, 600,
+	legacyClose := NewRemoteEvent(t, project, &child.UID, "issue.closed", "member", peerUID, 600,
 		jsontext.Value(fmt.Sprintf(`{"reason":"done","closed_at":"2026-01-01T00:00:00Z","parent_short_id":%q}`, parentIssue.ShortID)))
 	_, err = store.InsertRemoteEvents(ctx, project.ID, []db.RemoteEvent{legacyClose})
 	require.NoError(t, err)

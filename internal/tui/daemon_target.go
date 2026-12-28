@@ -12,6 +12,7 @@ import (
 
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/config"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 type daemonTarget struct {
@@ -29,7 +30,7 @@ type daemonTarget struct {
 }
 
 type daemonConnection struct {
-	api      *Client
+	api      *tuiclient.Client
 	sseHC    *http.Client
 	endpoint string
 	target   daemonTarget
@@ -234,23 +235,23 @@ func connectResolvedDaemonTarget(ctx context.Context, target daemonTarget, endpo
 	if err != nil {
 		return daemonConnection{}, err
 	}
-	c := NewClient(endpoint, hc)
+	c := tuiclient.NewClient(endpoint, hc)
 	if key := client.TelemetryTargetKey(target.resolved); key != "" {
-		c.telemetryTarget = key
+		c.TelemetryTarget = key
 	}
 	if target.resolved.ConfiguredRemote() {
 		// A configured socket shares UnixBase with local discovery, but never
 		// authorizes recovery against the current home's daemon.
-		c.setLocalHTTPClientRefresh(nil)
+		c.SetReconnect(nil)
 	} else if target.resolved.LocalProfile != nil {
 		transports := shareLocalProfileTransports(target, hc, sseHC)
-		c.setLocalHTTPClientRefresh(transports.refreshAPI)
+		c.SetReconnect(transports.refreshAPI)
 	} else if endpoint == client.UnixBase {
-		c.setLocalHTTPClientRefresh(localHTTPClientRefreshForTarget(endpoint, target))
+		c.SetReconnect(localHTTPClientRefreshForTarget(endpoint, target))
 	}
 	// Scope resolution can read project counts. Replay edits from before
 	// that read, including when switching to another daemon.
-	eventID := c.currentEventID(ctx)
+	eventID := c.CurrentEventID(ctx)
 	var bi bootInit
 	if !target.skipInitialScope {
 		startPath := target.workspaceStart
@@ -353,5 +354,5 @@ func optsForKind(kind clientOptsKind) client.Opts {
 	if kind == clientOptsSSE {
 		return client.Opts{ResponseHeaderTimeout: client.SSEHandshakeTimeout}
 	}
-	return client.Opts{Timeout: defaultHTTPTimeout}
+	return client.Opts{Timeout: tuiclient.HTTPTimeout()}
 }

@@ -14,17 +14,27 @@ import (
 
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/metadata"
+	"go.kenn.io/kit/search/textmatch"
 	"modernc.org/sqlite"
 )
 
 var _ db.UIStore = (*Store)(nil)
 
 func init() {
-	// SQLite's built-in lower only handles ASCII. Search words are already lowercase.
-	sqlite.MustRegisterDeterministicScalarFunction("kata_contains_lower", 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+	// The full-text triggers in schema.sql call kata_fold, so every connection
+	// that writes issues, comments, or events needs it.
+	sqlite.MustRegisterDeterministicScalarFunction("kata_fold", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		text, ok := args[0].(string)
+		if !ok {
+			return nil, nil
+		}
+		return textmatch.Fold(text), nil
+	})
+	// kata_contains folds the stored text. The caller passes a folded word.
+	sqlite.MustRegisterDeterministicScalarFunction("kata_contains", 2, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 		text, textOK := args[0].(string)
 		word, wordOK := args[1].(string)
-		return textOK && wordOK && strings.Contains(strings.ToLower(text), word), nil
+		return textOK && wordOK && strings.Contains(textmatch.Fold(text), word), nil
 	})
 }
 
@@ -745,22 +755,24 @@ func readUIIssues(
 		statement += ` AND EXISTS (SELECT 1 FROM issue_labels il WHERE il.issue_id = i.id AND il.label IN (` +
 			uiSQLitePlaceholders(len(labels)) + `))`
 		for _, label := range labels {
-			args = append(args, label)
+			args = append(args, strings.ToLower(label))
 		}
 	}
-	if words := strings.Fields(strings.ToLower(query.Text)); len(words) > 0 {
-		slices.Sort(words)
-		words = slices.Compact(words)
+	if words := db.FoldSearchWords(query.Text); len(words) > 0 {
 		encoded, _ := json.Marshal(words)
-		args = append(args, string(encoded))
+		args = append(args, string(encoded), textmatch.Fold(query.Text))
 		predicate := `NOT EXISTS (
 			SELECT 1 FROM json_each(?) AS word
-			WHERE NOT kata_contains_lower(i.title, word.value)
-				AND NOT kata_contains_lower(i.body, word.value)
-				AND NOT kata_contains_lower(i.short_id, word.value)
+			WHERE NOT kata_contains(i.title, word.value)
+				AND NOT kata_contains(i.body, word.value)
+				AND NOT kata_contains(i.short_id, word.value)
+				AND NOT (instr(word.value, '#' || i.short_id) > 0
+					AND kata_contains(p.name || '#' || i.short_id, word.value))
+				AND NOT (instr(?, kata_fold(p.name) || '#' || i.short_id) > 0
+					AND instr(' ' || kata_fold(p.name) || ' ', ' ' || word.value || ' ') > 0)
 				AND NOT EXISTS (
 					SELECT 1 FROM comments c
-					WHERE c.issue_id = i.id AND kata_contains_lower(c.body, word.value)
+					WHERE c.issue_id = i.id AND kata_contains(c.body, word.value)
 				)
 		)`
 		if len(query.TextMatchIDs) > 0 {
@@ -1542,12 +1554,29 @@ func readUIReferenceIssues(
 			args = append(args, issueUID)
 		}
 	}
-	if query.Query != "" {
-		needle := "%" + strings.ToLower(query.Query) + "%"
-		statement += ` AND (LOWER(i.title) LIKE ? OR LOWER(i.short_id) LIKE ? OR LOWER(p.name) LIKE ? OR LOWER(p.name || '#' || i.short_id) LIKE ?)`
-		args = append(args, needle, needle, needle, needle)
+	words, phrase := db.FoldSearchWords(query.Query), textmatch.Fold(query.Query)
+	const titleMatch = "kata_contains(i.title, ?)"
+	const idMatch = `kata_contains(p.name || '#' || i.short_id, ?)`
+	// Keep long pasted queries below SQLite's expression depth limit.
+	if len(words) > 32 {
+		encoded, _ := json.Marshal(words)
+		statement += ` AND (NOT EXISTS (
+			SELECT 1 FROM json_each(?) AS word WHERE NOT kata_contains(i.title, word.value)
+		) OR ` + idMatch + `)`
+		args = append(args, string(encoded), phrase)
+	} else if len(words) > 0 {
+		statement += " AND (" + titleMatch + strings.Repeat(" AND "+titleMatch, len(words)-1) + " OR " + idMatch + ")" // #nosec G202 -- only constant SQL and placeholders are concatenated.
+		for _, word := range words {
+			args = append(args, word)
+		}
+		args = append(args, phrase)
 	}
-	statement += ` ORDER BY p.name, i.short_id LIMIT ?`
+	statement += " ORDER BY "
+	if len(words) > 0 && phrase != words[0] {
+		statement += "(" + titleMatch + " OR " + titleMatch + " OR " + idMatch + ") DESC, "
+		args = append(args, phrase, strings.Join(strings.Fields(phrase), " "), phrase)
+	}
+	statement += `p.name, i.short_id LIMIT ?`
 	args = append(args, limit)
 	rows, err := tx.QueryContext(ctx, statement, args...)
 	if err != nil {

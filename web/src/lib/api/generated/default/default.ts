@@ -33,6 +33,9 @@ import type {
   ClaimActionBody,
   ClaimActionResponseBody,
   ClaimIssuePathParameters,
+  ClaimNextReadyIssuePathParameters,
+  ClaimNextReadyIssueRequestBody,
+  ClaimNextReadyIssueResponseBody,
   ClaimRequestBody,
   ClaimResponseBody,
   ClaimStatusBody,
@@ -8476,6 +8479,52 @@ export const readyIssues = async (
   })
 }
 
+export type claimNextReadyIssueResponse200 = {
+  data: ClaimNextReadyIssueResponseBody
+  status: 200
+}
+
+export type claimNextReadyIssueResponseDefault = {
+  data: ErrorEnvelope
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type claimNextReadyIssueResponseSuccess = claimNextReadyIssueResponse200 & {
+  headers: Headers
+}
+export type claimNextReadyIssueResponseError = claimNextReadyIssueResponseDefault & {
+  headers: Headers
+}
+
+export type claimNextReadyIssueResponse =
+  | claimNextReadyIssueResponseSuccess
+  | claimNextReadyIssueResponseError
+
+export const getClaimNextReadyIssueUrl = ({ projectId }: ClaimNextReadyIssuePathParameters) => {
+  return `/api/v1/projects/${encodeURIComponent(String(projectId))}/ready/actions/claim`
+}
+
+export const claimNextReadyIssue = async (
+  { projectId }: ClaimNextReadyIssuePathParameters,
+  claimNextReadyIssueRequestBody: ClaimNextReadyIssueRequestBody,
+  options?: Parameters<typeof orvalFetch>[1],
+): Promise<claimNextReadyIssueResponse> => {
+  const getHeaders = (
+    h?: NonNullable<RequestInit['headers']>,
+  ): Record<string, string | readonly string[]> => {
+    if (!h) return {}
+    if (h instanceof Headers) return Object.fromEntries(h.entries())
+    if (Array.isArray(h)) return Object.fromEntries(h)
+    return h
+  }
+  return orvalFetch<claimNextReadyIssueResponse>(getClaimNextReadyIssueUrl({ projectId }), {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(claimNextReadyIssueRequestBody),
+  })
+}
+
 export type listRecurrencesResponse200 = {
   data: ListRecurrencesResponseBody
   status: 200
@@ -8833,7 +8882,7 @@ export const getSearchIssuesUrl = (
 }
 
 /**
- * Explicit semantic/hybrid modes return a validation error (400) when a configured embedding credential source is unusable or the provider rejects authentication or access. Default search returns lexical results with degraded_reason instead. Transient vector failures return unavailable (503) in explicit modes.
+ * Semantic search fails when search by meaning cannot run. Hybrid search returns keyword matches with degraded_reason unless local provider credentials fail, search by meaning is off, the hub is busy, the index is unavailable, credentials restrict issue access, or filters exhaust the candidate limit. A shared project's hub can return keyword matches with its provider's credential error as the reason.
  */
 export const searchIssues = async (
   { projectId }: SearchIssuesPathParameters,

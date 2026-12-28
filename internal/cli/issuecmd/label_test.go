@@ -29,7 +29,7 @@ func TestLabelAgentOutput(t *testing.T) {
 	d := newBoundFakeDaemon(t)
 	respondLabels(d)
 	output := func(action string) string {
-		return "OK label aaa1 changed=true\nIssue: aaa1 \"labeled issue\"\nStatus: open\nLabel: needs-review\nAction: " + action + "\n"
+		return "OK label example-project#aaa1 changed=true\nIssue: example-project#aaa1 \"labeled issue\"\nStatus: open\nLabel: needs-review\nAction: " + action + "\n"
 	}
 
 	assert.Equal(t, output("added"), d.Output("--as", "worker", "--agent", "label", "add", "aaa1", "needs-review"))

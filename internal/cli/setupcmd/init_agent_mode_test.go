@@ -27,21 +27,21 @@ func TestInitAgentModeSwitch(t *testing.T) {
 	prefix := "# Local rules\n\nKeep `kata list` in these unrelated notes.\n\n"
 	suffix := "\n\n## Other rules\nKeep this exactly."
 	path := filepath.Join(dir, "AGENTS.md")
-	require.NoError(t, os.WriteFile(path, []byte(prefix+agentsBlockBegin+"\nstale\n"+agentsBlockEnd+suffix), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte(prefix+agentguide.BlockBegin+"\nstale\n"+agentguide.BlockEnd+suffix), 0o600))
 	for _, mode := range []string{"mcp", "cli", "mcp"} {
 		_, err := realdaemon.RunCmdOutput(t, env, "--workspace", dir, "--project", "spoke-project", "init", "--with-agents", "--agent-mode", mode)
 		require.NoError(t, err)
 		data, err := os.ReadFile(path) //nolint:gosec // test fixture under t.TempDir
 		require.NoError(t, err)
 		text := string(data)
-		require.True(t, strings.HasPrefix(text, prefix+agentsBlockBegin+"\n"))
-		require.True(t, strings.HasSuffix(text, agentsBlockEnd+suffix))
-		require.Equal(t, 1, strings.Count(text, agentsBlockBegin))
-		body := text[len(prefix)+len(agentsBlockBegin)+1 : len(text)-len(suffix)-len(agentsBlockEnd)]
+		require.True(t, strings.HasPrefix(text, prefix+agentguide.BlockBegin+"\n"))
+		require.True(t, strings.HasSuffix(text, agentguide.BlockEnd+suffix))
+		require.Equal(t, 1, strings.Count(text, agentguide.BlockBegin))
+		body := text[len(prefix)+len(agentguide.BlockBegin)+1 : len(text)-len(suffix)-len(agentguide.BlockEnd)]
 		if mode == "mcp" {
 			require.Equal(t, agentguide.MCPContract, body)
 		} else {
-			require.Equal(t, agentContractText, body)
+			require.Equal(t, agentguide.Contract, body)
 		}
 		before, err := os.Stat(path)
 		require.NoError(t, err)
@@ -115,13 +115,13 @@ func TestInitMCPGuidanceSafety(t *testing.T) {
 			original := "# Local rules\n"
 			switch kind {
 			case "orphan end":
-				original += agentsBlockEnd
+				original += agentguide.BlockEnd
 			case "missing end":
-				original += agentsBlockBegin
+				original += agentguide.BlockBegin
 			case "duplicate":
-				original += agentsBlockBegin + "\nold\n" + agentsBlockEnd + "\n" + agentsBlockBegin + "\nold\n" + agentsBlockEnd
+				original += agentguide.BlockBegin + "\nold\n" + agentguide.BlockEnd + "\n" + agentguide.BlockBegin + "\nold\n" + agentguide.BlockEnd
 			case "reversed":
-				original += agentsBlockEnd + "\n" + agentsBlockBegin
+				original += agentguide.BlockEnd + "\n" + agentguide.BlockBegin
 			case "beads":
 				original += beadsFixtureBlock
 			}
@@ -176,7 +176,7 @@ func TestInitReportsGuidanceConflictInMachineOutput(t *testing.T) {
 	setup := func(t *testing.T) (*testenv.Env, string) {
 		t.Helper()
 		dir := t.TempDir()
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte(agentsBlockEnd+"\n"), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte(agentguide.BlockEnd+"\n"), 0o600))
 		return testenv.New(t), dir
 	}
 	t.Run("json", func(t *testing.T) {
@@ -204,7 +204,7 @@ func TestInitGuidanceConflictStillUpdatesOtherFile(t *testing.T) {
 	env := testenv.New(t)
 	dir := t.TempDir()
 	conflicted := filepath.Join(dir, "AGENTS.md")
-	original := "# Local rules\n" + agentsBlockEnd + "\n"
+	original := "# Local rules\n" + agentguide.BlockEnd + "\n"
 	require.NoError(t, os.WriteFile(conflicted, []byte(original), 0o600))
 	claude := filepath.Join(dir, "CLAUDE.md")
 	require.NoError(t, os.WriteFile(claude, []byte("# Claude rules\n"), 0o600))

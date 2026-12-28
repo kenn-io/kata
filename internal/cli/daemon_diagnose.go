@@ -175,6 +175,8 @@ func DiagnoseDaemonSelection(
 			return result, selection, err
 		}
 	}
+	backend, _ := storeopen.BackendForDSN(dsn)
+	result.Postgres = backend == storeopen.BackendPostgres
 	postgresLockCanAnnotate := func(state string) bool {
 		switch state {
 		case "ready", "wrong_database", "wrong_project", "missing_project":
@@ -218,12 +220,14 @@ func DiagnoseDaemonSelection(
 		result.Message = sqliteStorageLockMessage
 		return WithDiagnosisAction(ctx, result), selection, nil
 	}
+	var workspace string
 	result.Project = strings.TrimSpace(Flags.Project)
 	if result.Project == "" {
 		start, err := ResolveStartPath(Flags.Workspace)
 		if err != nil {
 			return result, selection, err
 		}
+		workspace = start
 		result.Project = WorkspaceProjectName(start)
 	}
 	var store db.Storage
@@ -245,8 +249,6 @@ func DiagnoseDaemonSelection(
 		}
 		if result.SchemaVersion != db.CurrentSchemaVersion() {
 			result.State = "version_mismatch"
-			backend, _ := storeopen.BackendForDSN(dsn)
-			result.Postgres = backend == storeopen.BackendPostgres
 			if live, _, err := ProbeDaemonSelection(ctx, result, selection); err == nil {
 				switch live.State {
 				case "wrong_database":
@@ -283,7 +285,7 @@ func DiagnoseDaemonSelection(
 			if err != nil && !absentBeforeOpen && !currentHomeStorageIsAbsent(dsn, err) &&
 				!currentHomeStorageInitializing(dsn, ownerLocks) {
 				if ctx.Err() == nil {
-					if backend, bErr := storeopen.BackendForDSN(dsn); bErr == nil && backend == storeopen.BackendPostgres {
+					if result.Postgres {
 						if version, peekErr := storeopen.PeekSchemaVersion(ctx, dsn); peekErr == nil && version > 0 && version != db.CurrentSchemaVersion() {
 							result.SchemaVersion = version
 							result.State = "version_mismatch"
@@ -330,7 +332,7 @@ func DiagnoseDaemonSelection(
 			result.State = "version_mismatch"
 			return report(), selection, nil
 		}
-		if !inspectDiagnosisProject(ctx, store, &result) {
+		if !inspectDiagnosisProject(ctx, store, workspace, &result) {
 			return report(), selection, nil
 		}
 	}
@@ -349,18 +351,33 @@ func DiagnoseDaemonSelection(
 	return WithDiagnosisAction(caller, result), selection, err
 }
 
-func inspectDiagnosisProject(ctx context.Context, store db.Storage, result *DaemonDiagnosis) bool {
-	if result.Project == "" {
-		if result.ExpectedProjectUID != "" {
-			result.State = "missing_project"
-			return false
+// Look up the binding without attaching a first-seen alias or repairing .kata.toml.
+func diagnosisProject(ctx context.Context, store db.Storage, workspace, name string) (db.Project, error) {
+	if workspace != "" {
+		disc, err := config.DiscoverPaths(workspace)
+		if err != nil {
+			return db.Project{}, err
 		}
-		return true
+		if info, err := config.ComputeAliasIdentity(ctx, disc); err == nil {
+			alias, err := store.AliasByIdentity(ctx, info.Identity)
+			if err == nil {
+				return store.ProjectByID(ctx, alias.ProjectID)
+			}
+			if !errors.Is(err, db.ErrNotFound) {
+				return db.Project{}, err
+			}
+		}
 	}
-	project, err := store.ProjectByName(ctx, result.Project)
+	return store.ProjectByName(ctx, name)
+}
+
+func inspectDiagnosisProject(ctx context.Context, store db.Storage, workspace string, result *DaemonDiagnosis) bool {
+	project, err := diagnosisProject(ctx, store, workspace, result.Project)
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
-			result.ProjectState = "missing_project"
+			if result.Project != "" {
+				result.ProjectState = "missing_project"
+			}
 			if result.ExpectedProjectUID == "" {
 				return true
 			}
@@ -371,6 +388,7 @@ func inspectDiagnosisProject(ctx context.Context, store db.Storage, result *Daem
 		}
 		return false
 	}
+	result.Project = project.Name
 	result.ProjectUID = project.UID
 	if result.ExpectedProjectUID != "" && project.UID != result.ExpectedProjectUID {
 		result.State = "wrong_project"
@@ -607,8 +625,13 @@ func WithDiagnosisAction(ctx context.Context, result DaemonDiagnosis) DaemonDiag
 	case "project_unverifiable":
 		result.NextAction = "project UID assertion requires readable local storage; restore it or select its pinned local profile"
 	case "version_mismatch":
-		if result.Kind == "local_profile" && result.SchemaVersion > 0 && result.SchemaVersion < db.CurrentSchemaVersion() {
-			result.NextAction = "this profile's database has an older schema; to upgrade it, set KATA_HOME to " + result.Home + " and " + ProfileEnvAdvice + ", then "
+		profile := result.Kind == "local_profile"
+		if (profile || result.Kind == "local") && result.SchemaVersion > 0 && result.SchemaVersion < db.CurrentSchemaVersion() {
+			if profile {
+				result.NextAction = "this profile's database has an older schema; to upgrade it, set KATA_HOME to " + result.Home + " and " + ProfileEnvAdvice + ", then "
+			} else {
+				result.NextAction = "your database still has the schema of an older kata version; to upgrade it, "
+			}
 			if mode, _ := config.ReadSocketActivationForHome(ctx, result.Home); mode == "systemd" {
 				result.NextAction += "stop the systemd socket and service units that run this home's daemon"
 				if result.Postgres {
@@ -616,6 +639,10 @@ func WithDiagnosisAction(ctx context.Context, result DaemonDiagnosis) DaemonDiag
 					break
 				}
 				result.NextAction += ", set the service unit to run this kata binary, reload systemd (systemctl daemon-reload, with --user for user units), and start both units again"
+				break
+			}
+			if !profile && !result.Postgres {
+				result.NextAction += "run kata daemon restart with this binary; if a service manager runs this daemon, use it to restart the daemon instead; if the restart fails, see https://katatracker.com/docs/operations/backup-restore/#slow-or-interrupted-upgrade-startup"
 				break
 			}
 			result.NextAction += "run kata daemon stop"
@@ -628,7 +655,7 @@ func WithDiagnosisAction(ctx context.Context, result DaemonDiagnosis) DaemonDiag
 			break
 		}
 		result.NextAction = "use a binary compatible with the storage schema"
-		if result.Kind == "local_profile" {
+		if profile {
 			result.NextAction += "; recover may replace a compatible profile process"
 		}
 	case "selection_error":

@@ -32,7 +32,7 @@ func wrapHubSearchError(err error) error {
 func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 	huma.Register(humaAPI, huma.Operation{
 		OperationID: "searchIssues",
-		Description: "Explicit semantic/hybrid modes return a validation error (400) when a configured embedding credential source is unusable or the provider rejects authentication or access. Default search returns lexical results with degraded_reason instead. Transient vector failures return unavailable (503) in explicit modes.",
+		Description: "Semantic search fails when search by meaning cannot run. Hybrid search returns keyword matches with degraded_reason unless local provider credentials fail, search by meaning is off, the hub is busy, the index is unavailable, credentials restrict issue access, or filters exhaust the candidate limit. A shared project's hub can return keyword matches with its provider's credential error as the reason.",
 		Errors:      []int{400, 401, 403, 404, 503},
 		Responses: map[string]*huma.Response{
 			"default": {Description: "Error"},
@@ -56,8 +56,9 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if bindingErr != nil && !errors.Is(bindingErr, db.ErrNotFound) {
 			return nil, httpd.InternalAPIError(bindingErr)
 		}
-		direct := bindingErr == nil && binding.IsDirectSpoke() && !cfg.EmbeddingsOff
-		if httpd.InsecureReadonlyRequest(ctx) && (cfg.Embedder != nil || direct) {
+		state := cfg.Search()
+		direct := bindingErr == nil && binding.IsDirectSpoke() && !state.EmbeddingsOff
+		if httpd.InsecureReadonlyRequest(ctx) && (state.Embedder != nil || direct) {
 			switch mode {
 			case "hybrid", "semantic":
 				return nil, api.NewError(401, "auth_required",
@@ -101,7 +102,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 		} else {
 			params := search.HybridParams{
 				ProjectID: in.ProjectID, Query: in.Query, Limit: limit, ProbeLimit: probeLimit,
-				IncludeDeleted: in.IncludeDeleted, Requested: mode,
+				IncludeDeleted: in.IncludeDeleted, Requested: mode, Downloading: state.Downloading,
 				Labels: in.Labels, ExcludeLabels: in.ExcludeLabels, Status: in.Status,
 				IssueScope:              httpd.IssueScopeFromContext(ctx),
 				EmbeddingProjectAllowed: cfg.EmbeddingProjectAllowed,
@@ -127,7 +128,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 					return body.Hits, body.Bounded, nil
 				}
 			}
-			res, err = search.Hybrid(ctx, cfg.DB, cfg.VectorIndex, cfg.Embedder, params)
+			res, err = search.Hybrid(ctx, cfg.DB, state.VectorIndex, state.Embedder, params)
 		}
 		if err != nil {
 			if busy := httpd.ForwardedHubBusy(err); busy != nil {
@@ -161,7 +162,7 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if commentsErr != nil {
 			cfg.EffectiveLogger().WarnContext(ctx, "search results omitted matching comments", "err", commentsErr)
 		}
-		out := &api.SearchResponse{EmbeddingsConfigured: strconv.FormatBool(cfg.Embedder != nil || direct)}
+		out := &api.SearchResponse{EmbeddingsConfigured: strconv.FormatBool(state.Embedder != nil || direct || state.Downloading)}
 		out.Body.PageMetadata = page
 		out.Body.Query = in.Query
 		out.Body.Mode = string(res.Mode)
@@ -169,9 +170,23 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 		out.Body.DegradedReason = res.DegradedReason
 		out.Body.Results = make([]api.SearchHit, 0, len(hits))
 		names := &projectNames{store: cfg.DB, byID: map[int64]string{}}
+		localIDs := make([]int64, 0, len(hits))
+		for _, c := range hits {
+			if c.Issue.ID != 0 && !c.Remote {
+				localIDs = append(localIDs, c.Issue.ID)
+			}
+		}
+		var relationships map[int64]db.IssueRelationships
+		if len(localIDs) > 0 {
+			relationships, err = cfg.DB.RelationshipsByIssues(ctx, localIDs)
+			if err != nil {
+				return nil, httpd.InternalAPIError(err)
+			}
+		}
 		for _, c := range hits {
 			webURL := remoteURLs[c.Issue.UID]
 			var successor *api.IssueRef
+			blocked := false
 			if c.Issue.ID != 0 {
 				webURL = httpd.IssueWebURL(cfg, c.Issue.UID)
 				// A hit taken from the hub carries the hub's status under the
@@ -182,11 +197,13 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 					if successor, err = closeSuccessor(ctx, cfg.DB, names, c.Issue); err != nil {
 						return nil, httpd.InternalAPIError(err)
 					}
+					blocked = relationships[c.Issue.ID].ActivelyBlocked
 				}
 			}
 			hit := api.SearchHit{
 				Issue:     c.Issue,
 				Successor: successor,
+				Blocked:   blocked,
 				WebURL:    webURL,
 				Score:     c.Score,
 				MatchedIn: c.MatchedIn,

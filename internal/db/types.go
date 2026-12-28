@@ -700,6 +700,9 @@ type PurgeLog struct {
 // ProjectPurgeLog is the durable audit tombstone written when a project is
 // permanently purged. No FK to projects: the row outlives the deleted project.
 type ProjectPurgeLog struct {
+	// ResetProjectIDs carries committed invalidations to the publisher only.
+	// It is neither persisted nor exposed in the purge audit wire format.
+	ResetProjectIDs          []int64   `json:"-"`
 	ID                       int64     `json:"id"`
 	UID                      string    `json:"uid"`
 	OriginInstanceUID        string    `json:"origin_instance_uid"`

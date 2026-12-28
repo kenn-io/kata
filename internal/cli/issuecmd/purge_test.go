@@ -21,7 +21,7 @@ func TestPurgeSendsItsConfirmationAndReason(t *testing.T) {
 	args := []string{"--as", "worker", "purge", "abc4", "--force", "--confirm", "PURGE example-project#abc4", "--reason", "spam test data"}
 
 	assert.Equal(t, "example-project#abc4 purged (irreversible)\n", d.Output(args...))
-	assert.Equal(t, "OK purge abc4\nIssue: abc4 vaporize\nStatus: purged\n", d.Output(append([]string{"--agent"}, args...)...))
+	assert.Equal(t, "OK purge example-project#abc4\nIssue: example-project#abc4 vaporize\nStatus: purged\n", d.Output(append([]string{"--agent"}, args...)...))
 
 	for _, r := range d.Requests(http.MethodPost, path) {
 		var got api.DestructiveActionRequest

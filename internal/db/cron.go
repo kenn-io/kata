@@ -1,7 +1,6 @@
 package db
 
 import (
-	"context"
 	"encoding/json/jsontext"
 	"errors"
 	"time"
@@ -86,16 +85,4 @@ type CronList struct {
 type CronWorkflowCatalog struct {
 	Workflows []CronWorkflow
 	HeldUIDs  []string
-}
-
-// CronDefinitions is the dormant shared configuration storage API.
-type CronDefinitions interface {
-	PutCronJob(context.Context, PutCronJob) (CronJob, []Event, error)
-	PutCronWorkflow(context.Context, PutCronWorkflow) (CronWorkflow, Event, error)
-	CronJob(context.Context, int64, string) (CronJob, error)
-	CronWorkflow(context.Context, int64, string) (CronWorkflow, error)
-	CronWorkflowMetadata(context.Context, int64, string) (CronDefinition, error)
-	ListCronJobs(context.Context, CronList) ([]CronJob, error)
-	ListCronWorkflows(context.Context, CronList) ([]CronWorkflow, error)
-	ListCronWorkflowCatalog(context.Context, CronList) (CronWorkflowCatalog, error)
 }

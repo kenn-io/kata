@@ -65,9 +65,11 @@ The standalone daemon listens on a Unix socket by default on Unix platforms
 TCP binds are validated as loopback unless an operator opts into a remote
 listener. Runtime state is namespaced per database: a `<dbhash>` derived from
 the absolute database path, with links resolved, keeps two databases from
-colliding on sockets, runtime files, or logs. Clients discover a running daemon
-by computing the `<dbhash>`, scanning its runtime files, probing `/api/v1/ping`,
-and auto-starting a daemon only if none is live.
+colliding on sockets, runtime files, or logs. If following links changes a
+SQLite path's hash, the daemon also writes its runtime record, without the web
+UI keys, under the hash of the path as typed, where older apps look. Clients
+discover a running daemon by computing the `<dbhash>`, scanning its runtime
+files, probing `/api/v1/ping`, and auto-starting a daemon only if none is live.
 
 The embedded service is listener-free. Its host application owns the network
 listener, TLS, signal handling, and process shutdown, and must choose a kata

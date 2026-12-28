@@ -20,7 +20,7 @@ func checkIssueStatusNativeIntent(t *testing.T, store db.Storage, backend Backen
 	})
 	for _, provider := range []string{"notion", "github", "plane", "linear", "twenty", "todoist", "ticktick", "gitlab"} {
 		for _, mode := range []string{"", "one-way", "two-way", "paused"} {
-			fixture, err := createIssueFixture(ctx, store, fmt.Sprintf("example-%s-%s", provider, mode), "Mapped task", "worker", nil)
+			fixture, err := CreateIssueFixture(ctx, store, fmt.Sprintf("example-%s-%s", provider, mode), "Mapped task", "worker", nil)
 			require.NoError(t, err)
 			config := `{}`
 			if mode != "" {

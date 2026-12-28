@@ -27,7 +27,7 @@ func registerTaskOperationPolicies(policies map[string]HostOperationPolicy) {
 	registerHostOperations(policies, HostOperationPolicy{
 		Kind: hostOperationTaskMutation, Capability: hostCapabilityWrite, Mutation: true,
 	}, "notifyIssue", "createIssue", "editIssue", "createComment", "editComment", "addLabel", "removeLabel", "updateLabels",
-		"createLink", "deleteLink", "assignIssue", "unassignIssue", "claimIssue",
+		"createLink", "deleteLink", "assignIssue", "unassignIssue", "claimIssue", "claimNextReadyIssue",
 		"setIssuePriority", "closeIssue", "reopenIssue", "deleteIssue", "restoreIssue",
 		"createRecurrence", "patchRecurrence", "deleteRecurrence", "patchIssueMetadata", "addAttachment", "linkAttachment",
 		"moveIssue", "importIssues", "acquireIssueLease", "renewIssueLease", "releaseIssueLease")

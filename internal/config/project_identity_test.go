@@ -183,6 +183,10 @@ func TestNormalizeRemoteURL(t *testing.T) {
 		// Percent-encoded paths (Azure DevOps, spaces in org/project names)
 		{"rtstnz@vs-ssh.visualstudio.com:v3/rtstnz/AI%20Experiments/AI%20Experiments", "vs-ssh.visualstudio.com/v3/rtstnz/AI-Experiments/AI-Experiments"},
 		{"https://dev.azure.com/org/My%20Project/_git/My%20Repo.git", "dev.azure.com/org/My-Project/_git/My-Repo"},
+		{"https://dev.azure.com/org/R%26D/_git/tool", "dev.azure.com/org/R&D/_git/tool"},
+		{"git@ssh.dev.azure.com:v3/org/R&D/tool", "ssh.dev.azure.com/v3/org/R&D/tool"},
+		{"https://dev.azure.com/org/Web%20%28Legacy%29/_git/tool", "dev.azure.com/org/Web-(Legacy)/_git/tool"},
+		{"git@ssh.dev.azure.com:v3/org/Web%20(Legacy)/tool", "ssh.dev.azure.com/v3/org/Web-(Legacy)/tool"},
 		{"git@git.sr.ht:~someone/tool", "git.sr.ht/~someone/tool"},
 		{"https://dev.azure.com/org/Caf%C3%A9/_git/tool", "dev.azure.com/org/Caf\u00e9/_git/tool"},
 		// Same look, different bytes: a different path on the server.
@@ -215,6 +219,14 @@ func TestComputeAliasIdentity_RespectsCanceledContext(t *testing.T) {
 	_, err := config.ComputeAliasIdentity(ctx, config.DiscoveredPaths{GitRoot: dir})
 	require.Error(t, err)
 	assert.ErrorIs(t, err, context.Canceled)
+}
+
+func TestDeriveProjectName_GitWithoutRemoteReplacesHash(t *testing.T) {
+	parent := t.TempDir()
+	testfix.RunGit(t, parent, "init", "c#")
+	name, err := config.DeriveProjectName(t.Context(), config.DiscoveredPaths{GitRoot: filepath.Join(parent, "c#")})
+	require.NoError(t, err)
+	assert.Equal(t, "c_", name)
 }
 
 func TestLocalOriginUsesCheckout(t *testing.T) {

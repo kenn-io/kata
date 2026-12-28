@@ -71,19 +71,6 @@ func ResolveProjectIDAndNameWithClient(
 	return ResolveProjectIDAndNameWithDaemonHeaders(a, startPath, nil)
 }
 
-// ResolveProjectIDAndNameWithClientHeaders is
-// ResolveProjectIDAndNameWithClient with extra request headers.
-func ResolveProjectIDAndNameWithClientHeaders(
-	ctx context.Context,
-	client *http.Client,
-	baseURL string,
-	startPath string,
-	headers map[string]string,
-) (int64, string, error) {
-	return ResolveProjectIDAndNameWithDaemonHeaders(
-		DaemonAPI{Ctx: ctx, Client: client, BaseURL: baseURL}, startPath, headers)
-}
-
 // ResolveProjectIDAndNameWithDaemonHeaders is
 // ResolveProjectIDAndNameWithClient with extra request headers.
 func ResolveProjectIDAndNameWithDaemonHeaders(
@@ -95,6 +82,21 @@ func ResolveProjectIDAndNameWithDaemonHeaders(
 	if err != nil {
 		return 0, "", err
 	}
+	id, name, err := PostProjectResolve(a, body, headers)
+	if err != nil {
+		return 0, "", err
+	}
+	if repair != nil {
+		if err := repair(name); err != nil {
+			return 0, "", err
+		}
+	}
+	return id, name, nil
+}
+
+// PostProjectResolve sends one project resolve request and returns the
+// project's ID and name.
+func PostProjectResolve(a DaemonAPI, body map[string]any, headers map[string]string) (int64, string, error) {
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return 0, "", err
@@ -129,11 +131,6 @@ func ResolveProjectIDAndNameWithDaemonHeaders(
 	}
 	if err := json.Unmarshal(bs, &b); err != nil {
 		return 0, "", err
-	}
-	if repair != nil {
-		if err := repair(b.Project.Name); err != nil {
-			return 0, "", err
-		}
 	}
 	return b.Project.ID, b.Project.Name, nil
 }
@@ -358,7 +355,7 @@ func PrintMutationWithApplied(cmd *cobra.Command, bs []byte, applied *MutationCh
 		return err
 	}
 	if _, err := fmt.Fprintf(cmd.OutOrStdout(), "%s %s [%s]",
-		b.Issue.ShortID, textsafe.Line(b.Issue.Title), b.Issue.Status); err != nil {
+		b.Issue.ShortID, textsafe.ProseLine(b.Issue.Title), b.Issue.Status); err != nil {
 		return err
 	}
 	if showOwner {

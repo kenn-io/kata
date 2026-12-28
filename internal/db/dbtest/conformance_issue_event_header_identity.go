@@ -24,9 +24,9 @@ func headerlessIssueEvents(t *testing.T, project db.Project, knownIssueUID, acto
 	newIssueUID, err := uid.New()
 	require.NoError(t, err)
 	return []db.RemoteEvent{
-		newRemoteEvent(t, project, nil, "issue.updated", actor, origin, 600,
+		NewRemoteEvent(t, project, nil, "issue.updated", actor, origin, 600,
 			jsontext.Value(`{"issue_uid":"`+knownIssueUID+`","title":"Header-less edit","updated_at":"2026-05-23T12:01:00.000Z"}`)),
-		newRemoteEvent(t, project, nil, "issue.created", actor, origin, 601, issueCreationPayload(newIssueUID, actor)),
+		NewRemoteEvent(t, project, nil, "issue.created", actor, origin, 601, issueCreationPayload(newIssueUID, actor)),
 	}
 }
 
@@ -50,7 +50,7 @@ func checkIssueEventsRequireHeaderIdentity(t *testing.T, store db.Storage) error
 		})
 	}
 
-	created := newRemoteEvent(t, project, &issueUID, "issue.created", "worker", origin, 500, issueCreationPayload(issueUID, "worker"))
+	created := NewRemoteEvent(t, project, &issueUID, "issue.created", "worker", origin, 500, issueCreationPayload(issueUID, "worker"))
 	result, err := push(1, created)
 	require.NoError(t, err)
 	require.Equal(t, 1, result.Accepted, "a creation with its issue UID in the header is accepted")
@@ -119,7 +119,7 @@ func RunRelayRejectsHeaderlessIssueEvents(t *testing.T, store db.Storage) {
 	issueUID, err := uid.New()
 	require.NoError(t, err)
 
-	created := newRemoteEvent(t, project, &issueUID, "issue.created", "relay-member", peer, 500, issueCreationPayload(issueUID, "relay-member"))
+	created := NewRemoteEvent(t, project, &issueUID, "issue.created", "relay-member", peer, 500, issueCreationPayload(issueUID, "relay-member"))
 	_, err = offer(1, created)
 	require.NoError(t, err, "a creation with its issue UID in the header is accepted")
 

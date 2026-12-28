@@ -20,7 +20,12 @@ function Invoke-WebRequest($Uri, $Method, $OutFile) {
 }
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+$originalPath = $env:Path
 try {
+    # Let where.exe find the staged program's --help argument for both releases.
+    New-Item -ItemType Directory -Path $env:KATA_INSTALL_DIR | Out-Null
+    New-Item -ItemType File -Path (Join-Path $env:KATA_INSTALL_DIR "--help.exe") | Out-Null
+    $env:Path = "$env:KATA_INSTALL_DIR;$originalPath"
     $release.program = "$env:SystemRoot\System32\where.exe"
     $release.tag = 'v0.13.0'
     & "$PSScriptRoot/install.ps1"
@@ -33,7 +38,7 @@ try {
             & "$PSScriptRoot/install.ps1"
             throw "Accepted invalid release $tag"
         } catch {
-            if ($_.Exception.Message -notlike '*validated Kata web UI*') { throw }
+            if ($_.Exception.Message -notlike '*cannot run on this computer or is missing its web UI*') { throw }
         }
         if ((Get-Content -LiteralPath $dest) -ne 'previous') { throw 'Replaced working program' }
     }
@@ -47,5 +52,6 @@ try {
         if ((Get-FileHash $dest).Hash -ne (Get-FileHash $release.program).Hash) { throw 'Current release was not installed' }
     } finally { Pop-Location }
 } finally {
+    $env:Path = $originalPath
     Remove-Item -LiteralPath $env:KATA_INSTALL_DIR -Recurse -Force -ErrorAction SilentlyContinue
 }

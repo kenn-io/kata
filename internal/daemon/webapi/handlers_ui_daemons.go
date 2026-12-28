@@ -395,7 +395,7 @@ func classifyWebDaemonProjectRequest(w http.ResponseWriter, r *http.Request) (re
 		if json.Unmarshal(body, &input.Body, json.MatchCaseInsensitiveNames(true)) != nil {
 			return false, false
 		}
-		if strings.TrimSpace(input.Body.Name) != "" && input.Body.Alias == nil &&
+		if (strings.TrimSpace(input.Body.Name) != "") != (input.Body.Alias != nil) &&
 			strings.TrimSpace(input.Body.StartPath) == "" {
 			return true, false
 		}
@@ -744,7 +744,7 @@ func (g *webDaemonGateway) proxy(d resolvedWebDaemon) (http.Handler, error) {
 				return errWebDaemonRedirectForbidden
 			}
 			if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
-				body := []byte(`{"error":{"code":"daemon_auth_required"}}`)
+				body := []byte(`{"error":{"code":"daemon_auth_required","message":"The selected daemon denied access."}}`)
 				_ = response.Body.Close()
 				response.StatusCode = http.StatusBadGateway
 				response.Status = "502 Bad Gateway"

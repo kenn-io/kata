@@ -144,23 +144,23 @@ func TestClaimOutput(t *testing.T) {
 	}{
 		{
 			"claimed", api.ClaimResponseBody{Issue: fakeIssue("abc4", "plain work", owned).Issue, Changed: true},
-			"abc4 assigned to worker\n",
-			"OK claim abc4\nIssue: abc4 \"plain work\"\nStatus: open\nOwner: worker\n",
+			"example-project#abc4 assigned to worker\n",
+			"OK claim example-project#abc4\nIssue: example-project#abc4 \"plain work\"\nStatus: open\nOwner: worker\n",
 		},
 		{
 			"timed", api.ClaimResponseBody{Issue: fakeIssue("abc4", "plain work", owned, timed).Issue, Changed: true},
-			"abc4 assigned to worker until 2026-09-17T21:30:00Z\n",
-			"OK claim abc4\nIssue: abc4 \"plain work\"\nStatus: open\nOwner: worker\nAssignment-Expires-On: 2026-09-17T21:30:00Z\n",
+			"example-project#abc4 assigned to worker until 2026-09-17T21:30:00Z\n",
+			"OK claim example-project#abc4\nIssue: example-project#abc4 \"plain work\"\nStatus: open\nOwner: worker\nAssignment-Expires-On: 2026-09-17T21:30:00Z\n",
 		},
 		{
 			"already owned", api.ClaimResponseBody{Issue: fakeIssue("abc4", "plain work", owned).Issue},
-			"abc4 already assigned to worker (no-op)\n",
-			"OK claim abc4 changed=false\nIssue: abc4 \"plain work\"\nStatus: open\nOwner: worker\n",
+			"example-project#abc4 already assigned to worker (no-op)\n",
+			"OK claim example-project#abc4 changed=false\nIssue: example-project#abc4 \"plain work\"\nStatus: open\nOwner: worker\n",
 		},
 		{
 			"taken over", api.ClaimResponseBody{Issue: fakeIssue("abc4", "plain work", owned).Issue, Changed: true, PreviousOwner: new("former-worker")},
-			"abc4 assigned to worker (was: former-worker)\n",
-			"OK claim abc4\nIssue: abc4 \"plain work\"\nStatus: open\nOwner: worker\nPrevious-Owner: former-worker\n",
+			"example-project#abc4 assigned to worker (was: former-worker)\n",
+			"OK claim example-project#abc4\nIssue: example-project#abc4 \"plain work\"\nStatus: open\nOwner: worker\nPrevious-Owner: former-worker\n",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

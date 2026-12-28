@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
+	"go.kenn.io/kata/internal/db/feddb"
 	katauid "go.kenn.io/kata/internal/uid"
 )
 
@@ -69,7 +71,7 @@ func (s *Store) AdoptProjectIntoFederation(
 		if err := rejectFederationSpokeProjectConflicts(ctx, tx, params.ProjectID); err != nil {
 			return err
 		}
-		if project, err = db.PrepareCronControlAdoption(ctx, tx, project); err != nil {
+		if project, err = crondb.PrepareCronControlAdoption(ctx, tx, project); err != nil {
 			return err
 		}
 		if params.EmptyOnly {
@@ -96,11 +98,11 @@ func (s *Store) AdoptProjectIntoFederation(
 			}
 		}
 		if project.UID != params.HubProjectUID {
-			if err := db.CheckFederationProjectIdentityRetirement(ctx, tx, project); err != nil {
+			if err := feddb.CheckFederationProjectIdentityRetirement(ctx, tx, project); err != nil {
 				return err
 			}
 		}
-		cron, err := db.PrepareCronAdoption(ctx, tx, project, params.HubProjectUID, params.EmptyOnly)
+		cron, err := crondb.PrepareCronAdoption(ctx, tx, project, params.HubProjectUID, params.EmptyOnly)
 		if err != nil {
 			return err
 		}
@@ -109,6 +111,10 @@ func (s *Store) AdoptProjectIntoFederation(
 			return err
 		}
 		issues, err := federationIssuesForSnapshot(ctx, tx, project.ID)
+		if err != nil {
+			return err
+		}
+		mappings, err := feddb.AdoptionMappings(ctx, tx, project.ID, params.HubEventFeatures)
 		if err != nil {
 			return err
 		}
@@ -141,19 +147,37 @@ func (s *Store) AdoptProjectIntoFederation(
 		if err := clearProjectClaimStateTx(ctx, tx, project.ID); err != nil {
 			return err
 		}
+		history, err := db.AdoptionCloses(ctx, tx, project.ID, params.HubEventFeatures)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, db.MarkAdoptionClosesSQL, project.ID); err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, db.AdoptionRetainedEventIDsSQL, project.ID)
+		if err != nil {
+			return err
+		}
+		retained, err := collectEventIDs(rows)
+		if err != nil {
+			return err
+		}
+		if err := recomputeEventContentHashesTx(ctx, tx, retained); err != nil {
+			return err
+		}
 		snapshotPayloads := make([]string, len(issues))
 		for i, issue := range issues {
 			payload, err := federationIssueSnapshotPayload(ctx, tx, issue)
 			if err != nil {
 				return err
 			}
-			snapshotPayloads[i], err = db.AdoptionSnapshotPayload(payload)
+			snapshotPayloads[i], err = db.AdoptionSnapshotPayload(payload, mappings[issue.ID])
 			if err != nil {
 				return err
 			}
 		}
 		// Old catalog events also carry a hash made with the local UID.
-		if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE project_id=$1`, project.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, db.DeleteAdoptionEventsSQL, project.ID); err != nil {
 			return fmt.Errorf("delete pre-adoption local events: %w", mapSQLError(err, nil))
 		}
 
@@ -220,6 +244,17 @@ push_cursor_event_id,bound_actor,allow_insecure,enabled
 			output.AdoptionSnapshotCount++
 		}
 
+		for _, close := range history {
+			payload, err := close.HistoryPayload()
+			if err != nil {
+				return err
+			}
+			inserted, err := s.insertEventTx(ctx, tx, eventInsert{ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, IssueID: &close.IssueID, IssueUID: &close.IssueUID, Type: "issue.close_history", Actor: actor, Payload: payload, HLC: &boundary, CreatedAt: baselineCreatedAt})
+			if err != nil {
+				return err
+			}
+			output.ResetAfterEventID = inserted.ID
+		}
 		for _, event := range cron {
 			inserted, err := s.insertEventTx(ctx, tx, eventInsert{ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name, Type: event.Type, Actor: actor, Payload: event.Payload, HLC: &boundary, CreatedAt: baselineCreatedAt})
 			if err != nil {
@@ -283,7 +318,7 @@ func replaceProjectUIDTx(ctx context.Context, tx *sql.Tx, projectID int64, proje
 	if err != nil {
 		return err
 	}
-	cronPolicy, err := db.TakeCronAccessPolicyForUIDRewriteTx(ctx, tx, oldUID)
+	cronPolicy, err := crondb.TakeCronAccessPolicyForUIDRewriteTx(ctx, tx, oldUID)
 	if err != nil {
 		return err
 	}
@@ -297,7 +332,7 @@ func replaceProjectUIDTx(ctx context.Context, tx *sql.Tx, projectID int64, proje
 	if err := restoreProjectAccessPolicyAfterUIDRewriteTx(ctx, tx, accessPolicy, projectUID); err != nil {
 		return err
 	}
-	if err := db.RestoreCronAccessPolicyAfterUIDRewriteTx(ctx, tx, cronPolicy, projectUID); err != nil {
+	if err := crondb.RestoreCronAccessPolicyAfterUIDRewriteTx(ctx, tx, cronPolicy, projectUID); err != nil {
 		return err
 	}
 	return restoreArtifactAdoptionTx(ctx, tx, projectUID)

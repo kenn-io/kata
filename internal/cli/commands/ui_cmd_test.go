@@ -8,17 +8,24 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/realdaemon"
 	"go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
 	"go.kenn.io/kata/internal/web"
 )
@@ -236,43 +243,151 @@ func TestUICommandResolvesBeforeOpening(t *testing.T) {
 		openedUIReturnPath)
 }
 
-func TestUICommandResolvesRefsThroughLocalDaemonGateway(t *testing.T) {
-	var calls []string
+func TestUICommandScopedRemoteAfterRename(t *testing.T) {
+	env := testenv.New(t, testenv.WithAuthToken("bootstrap-token"), testenv.WithRequireTokenIdentity())
+	workspace, id := realdaemon.InitLocalBoundWorkspace(t, env, "example-project")
+	project, err := env.DB.RenameProject(t.Context(), id, "current-project")
+	require.NoError(t, err)
+	issue, _, err := env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: id, Title: "Scoped issue", Author: "alice"})
+	require.NoError(t, err)
+	_, _, err = env.DB.CreateAPIToken(t.Context(), db.CreateAPITokenParams{
+		PlaintextToken: "worker-token", Actor: "worker", AdminActor: db.BootstrapActor,
+		Scope:     &db.APITokenScope{Kind: db.APITokenScopeIssueSubtree, ProjectUID: project.UID, RootIssueUID: issue.UID},
+		ExpiresAt: new(time.Now().UTC().Add(time.Hour)),
+	})
+	require.NoError(t, err)
+	t.Setenv("KATA_AUTH_TOKEN", "worker-token")
+	stubUICommandLaunch(t, client.PreparedWebUI{BaseURL: env.URL, ConfiguredRemote: true})
+	_, err = realdaemon.RunCmdOutput(t, nil, "--workspace", workspace, "ui", issue.ShortID)
+	require.NoError(t, err)
+	assert.Equal(t, "/kata?scope="+project.UID+"&issue="+issue.UID, openedUIReturnPath)
+
+	target, err := url.Parse(env.URL)
+	require.NoError(t, err)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "example-remote", r.Header.Get("X-Kata-Web-Daemon"))
+		r.Header.Set("Authorization", "Bearer worker-token")
+		http.StripPrefix("/api/v1/ui/proxy", proxy).ServeHTTP(w, r)
+	}))
+	t.Cleanup(gateway.Close)
+	fresh := t.TempDir()
+	require.NoError(t, config.WriteProjectConfig(fresh, project.Name))
+	for label, dir := range map[string]string{"renamed": workspace, "unregistered": fresh} {
+		t.Run(label, func(t *testing.T) {
+			stubUICommandLaunch(t, client.PreparedWebUI{
+				BaseURL: gateway.URL, Client: gateway.Client(), DaemonName: "example-remote",
+				Runtime: client.DiscoveredWebRuntime{Origin: gateway.URL, OriginStable: true, Capabilities: []string{"loopback", "sse"}},
+			})
+			_, err := realdaemon.RunCmdOutput(t, nil, "--workspace", dir, "ui", issue.ShortID)
+			require.NoError(t, err)
+			assert.Equal(t, "/kata?scope="+project.UID+"&issue="+issue.UID, openedUIReturnPath)
+		})
+	}
+	_, err = env.DB.AliasByIdentity(t.Context(), "local://"+fresh)
+	require.ErrorIs(t, err, db.ErrNotFound)
+}
+
+func TestResolveUIProjectRetriesNameForOlderScopedDaemon(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, config.WriteProjectConfig(dir, "example-project"))
+	var calls int
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "example-selected", r.Header.Get("X-Kata-Web-Daemon"))
+		calls++
 		w.Header().Set("Content-Type", "application/json")
-		switch {
-		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/ui/proxy/api/v1/projects/resolve":
-			calls = append(calls, "resolve")
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"project": map[string]any{"id": 7, "name": "example-project"},
-			})
-		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/ui/proxy/api/v1/ui/issue-reference" &&
-			r.URL.Query().Get("project_id") == "7" && r.URL.Query().Get("ref") == "abc4":
-			calls = append(calls, "issue")
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"issue": map[string]any{
-					"uid": "01HZNQ7VFPK1XGD8R5MABCD4EX", "project_uid": "01HZNQ7VFPK1XGD8R5MABCD4EY",
-				},
-			})
-		default:
-			http.NotFound(w, r)
+		var body map[string]any
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		if calls == 1 {
+			assert.Contains(t, body, "alias")
+			assert.NotContains(t, body, "name")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"error":{"code":"scoped_operation_forbidden","message":"name required"}}`)
+			return
 		}
+		assert.Equal(t, map[string]any{"name": "example-project"}, body)
+		_, _ = io.WriteString(w, `{"project":{"id":7,"name":"example-project"}}`)
 	}))
 	t.Cleanup(server.Close)
-
-	stubUICommandLaunch(t, client.PreparedWebUI{
-		BaseURL:    server.URL,
-		Client:     server.Client(),
-		DaemonName: "example-selected",
-		Runtime: client.DiscoveredWebRuntime{
-			Origin: server.URL, OriginStable: true,
-			Capabilities: []string{"loopback", "sse"},
-		},
+	gateway := testenv.New(t, func(cfg *httpd.Config) {
+		cfg.WebDaemons = []config.CatalogDaemonConfig{{
+			Name: "example-remote", URL: server.URL, Token: "worker-token", AllowInsecure: true,
+		}}
 	})
-	_, err := realdaemon.RunCmdOutput(t, nil, "--project", "example-project", "ui", "abc4")
+	a := cli.DaemonAPI{Ctx: t.Context(), BaseURL: gateway.URL + "/api/v1/ui/proxy", Client: gateway.HTTP}
+	id, err := resolveUIProject(a, dir, "example-project", true, false, map[string]string{"X-Kata-Web-Daemon": "example-remote"})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"resolve", "issue"}, calls)
+	assert.Equal(t, int64(7), id)
+	assert.Equal(t, 2, calls)
+}
+
+func TestResolveUIProjectPreservesAliasFailure(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, config.WriteProjectConfig(dir, "old-name"))
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, `{"error":{"code":"unavailable","message":"alias lookup unavailable"}}`)
+	}))
+	t.Cleanup(server.Close)
+	a := cli.DaemonAPI{Ctx: t.Context(), BaseURL: server.URL, Client: server.Client()}
+	_, err := resolveUIProject(a, dir, "old-name", true, false, nil)
+	require.ErrorContains(t, err, "alias lookup unavailable")
+	assert.Equal(t, 1, calls)
+}
+
+func TestUICommandResolvesRefsThroughLocalDaemonGateway(t *testing.T) {
+	env := testenv.New(t)
+	workspace, id := realdaemon.InitLocalBoundWorkspace(t, env, "example-project")
+	_, err := env.DB.RenameProject(t.Context(), id, "current-project")
+	require.NoError(t, err)
+	other, err := env.DB.CreateProject(t.Context(), "example-project")
+	require.NoError(t, err)
+	fresh := t.TempDir()
+	require.NoError(t, config.WriteProjectConfig(fresh, "example-project"))
+	checkout := t.TempDir()
+	clitest.RunGit(t, checkout, "init")
+	clitest.RunGit(t, checkout, "remote", "add", "origin", "https://git.example/team/repo.git")
+	require.NoError(t, config.WriteProjectConfig(checkout, "example-project"))
+	target, err := url.Parse(env.URL)
+	require.NoError(t, err)
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	for _, tc := range []struct {
+		dir       string
+		projectID int64
+		lookups   int
+	}{{workspace, id, 1}, {fresh, other.ID, 2}, {checkout, other.ID, 2}} {
+		t.Run(clitest.Itoa(tc.projectID), func(t *testing.T) {
+			var calls int
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "example-remote", r.Header.Get("X-Kata-Web-Daemon"))
+				switch r.URL.Path {
+				case "/api/v1/ui/proxy/api/v1/projects/resolve":
+					calls++
+					r.URL.Path = "/api/v1/projects/resolve"
+					proxy.ServeHTTP(w, r)
+				case "/api/v1/ui/proxy/api/v1/ui/issue-reference":
+					assert.Equal(t, strconv.FormatInt(tc.projectID, 10), r.URL.Query().Get("project_id"))
+					assert.Equal(t, "abc4", r.URL.Query().Get("ref"))
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = io.WriteString(w, `{"issue":{"uid":"01HZNQ7VFPK1XGD8R5MABCD4EX","project_uid":"01HZNQ7VFPK1XGD8R5MABCD4EY"}}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			stubUICommandLaunch(t, client.PreparedWebUI{
+				BaseURL: server.URL, Client: server.Client(), DaemonName: "example-remote",
+				Runtime: client.DiscoveredWebRuntime{Origin: server.URL, OriginStable: true, Capabilities: []string{"loopback", "sse"}},
+			})
+			_, err := realdaemon.RunCmdOutput(t, nil, "--workspace", tc.dir, "ui", "abc4")
+			require.NoError(t, err)
+			assert.Equal(t, tc.lookups, calls)
+		})
+	}
+	_, err = env.DB.AliasByIdentity(t.Context(), "local://"+fresh)
+	require.ErrorIs(t, err, db.ErrNotFound)
 }
 
 var (

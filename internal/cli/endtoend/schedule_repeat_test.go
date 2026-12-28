@@ -64,6 +64,40 @@ func TestScheduleRepeatStartsRecurrenceFromTheIssue(t *testing.T) {
 	require.JSONEq(t, `{"scheduled_on":"2026-11-02","timezone":"Europe/Paris"}`, string(issue.Issue.Metadata))
 }
 
+func TestScheduleRepeatResetsChecklistOnNextTask(t *testing.T) {
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
+	items := []map[string]any{
+		{"id": "01HZNQ7VFPK1XGD8R5MABCD4EX", "text": "Build", "done": true},
+		{"id": "01HZNQ7VFPK1XGD8R5MABCD4EY", "text": "Publish", "done": false},
+	}
+	created := clitest.PostJSON[metaIssueResponse](t, env.URL+"/api/v1/projects/"+clitest.Itoa(pid)+"/issues", map[string]any{
+		"actor": "tester", "title": "Weekly release",
+		"metadata": map[string]any{"checklist": items, "custom": "work"},
+	})
+	first := created.Issue.ShortID
+	realdaemon.RunCLI(t, env, dir, "schedule", first, "2027-01-04", "--repeat", "FREQ=WEEKLY", "--timezone", "UTC")
+	realdaemon.RunCLI(t, env, dir, "close", first, "--done", "-m", "Published the weekly release and recorded the outcome.", "--reviewed", "docs/release.md")
+
+	recs, err := env.DB.ListRecurrencesByProject(t.Context(), pid)
+	require.NoError(t, err)
+	require.Len(t, recs, 1)
+	require.NotNil(t, recs[0].LastMaterializedUID)
+	next, err := env.DB.IssueByUID(t.Context(), *recs[0].LastMaterializedUID, db.IncludeDeletedYes)
+	require.NoError(t, err)
+	require.NotEqual(t, first, next.ShortID)
+	metadata := func(ref string) map[string]any {
+		t.Helper()
+		var m map[string]any
+		require.NoError(t, json.Unmarshal(fetchMetaIssueViaHTTP(t, env, pid, ref).Issue.Metadata, &m))
+		return m
+	}
+	assert.Equal(t, []any{items[0], items[1]}, metadata(first)["checklist"])
+	items[0]["done"] = false
+	got := metadata(next.ShortID)
+	assert.Equal(t, []any{items[0], items[1]}, got["checklist"])
+	assert.NotContains(t, got, "custom")
+}
+
 func TestShowNamesTheRestoreWhenTheLatestTaskWasDeleted(t *testing.T) {
 	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
 	// A bare ref would resolve in the current folder's project, not the series'.

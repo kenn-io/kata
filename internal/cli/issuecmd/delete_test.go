@@ -22,7 +22,7 @@ func TestDelete_AgentUndoUsesQualifiedRef(t *testing.T) {
 	cmd.SetOut(&buf)
 	body := []byte(`{"issue":{"short_id":"abc4","qualified_id":"other#abc4","title":"to be deleted","status":"open"},"changed":true}`)
 
-	require.NoError(t, printDestructive(cmd, "other#abc4", "other", "delete", body))
+	require.NoError(t, printDestructive(cmd, "other#abc4", "delete", body))
 
 	out := buf.String()
 	assert.Contains(t, out, "Undo: kata restore other#abc4 --agent")
@@ -37,7 +37,7 @@ func TestDelete_AgentUndoQuotesQualifiedRefForShell(t *testing.T) {
 	cmd.SetOut(&buf)
 	body := []byte(`{"issue":{"short_id":"abc4","qualified_id":"Kata Tracker#abc4","title":"to be deleted","status":"open"},"changed":true}`)
 
-	require.NoError(t, printDestructive(cmd, "Kata Tracker#abc4", "Kata Tracker", "delete", body))
+	require.NoError(t, printDestructive(cmd, "Kata Tracker#abc4", "delete", body))
 
 	out := buf.String()
 	assert.Contains(t, out, "Undo: kata restore 'Kata Tracker#abc4' --agent")
@@ -53,7 +53,7 @@ func TestDeleteSendsItsConfirmationAndReason(t *testing.T) {
 	args := []string{"--as", "worker", "delete", "abc4", "--force", "--confirm", "DELETE example-project#abc4", "--reason", "duplicate of the import task"}
 
 	assert.Equal(t, "example-project#abc4 deleted (use `kata restore example-project#abc4` to undo)\n", d.Output(args...))
-	assert.Equal(t, "OK delete abc4\nIssue: abc4 \"to be deleted\"\nStatus: deleted\nDeleted: true\nUndo: kata restore example-project#abc4 --agent\n",
+	assert.Equal(t, "OK delete example-project#abc4\nIssue: example-project#abc4 \"to be deleted\"\nStatus: deleted\nDeleted: true\nUndo: kata restore example-project#abc4 --agent\n",
 		d.Output(append([]string{"--agent"}, args...)...))
 
 	for _, r := range d.Requests(http.MethodPost, deletePath) {

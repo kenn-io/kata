@@ -12,7 +12,7 @@ import (
 
 func checkIssueStatusContentIsolation(t *testing.T, store db.Storage) error {
 	ctx := t.Context()
-	fixture, err := createIssueFixture(ctx, store, "example-project", "Mapped task", "worker", nil)
+	fixture, err := CreateIssueFixture(ctx, store, "example-project", "Mapped task", "worker", nil)
 	require.NoError(t, err)
 	binding, err := store.UpsertIssueSyncBinding(ctx, db.UpsertIssueSyncBindingParams{ProjectID: fixture.Project.ID, Provider: "notion", SourceKey: "notion:example-source", RemoteID: "example-source", DisplayName: "Example tasks", Config: jsontext.Value(`{"status_sync":"two-way"}`), IntervalSeconds: 60})
 	require.NoError(t, err)

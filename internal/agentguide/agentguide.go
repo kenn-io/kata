@@ -10,11 +10,11 @@ import (
 // coding agent sees. Coordination detail lives in the quickstart fragments.
 const Contract = `Use kata for changes, not questions, explanations, or no-change reviews.
 
-Before a change, search for an issue:
+Search before a change; every word must match:
 
     kata search "<one or two distinctive words>" --agent
 
-Search matches every word. Reuse an open issue or create one:
+Reuse an open issue or create one:
 
     kata create "<title>" --body "<what and why>" --idempotency-key <key> --agent
 
@@ -23,14 +23,13 @@ Use --priority, not p0-p4 or priority: labels.
 Reuse look-alikes unless the work differs (--force-new).
 Link related work with --related <ref> or its parent with --parent <ref>.
 
-` + ClaimRules + `When asked only to record something, create the issue and stop.
+` + ClaimRules + `Asked only to record something? Create the issue and stop.
 
 ` + CommentRules + `
 ` + CloseRules + `
-Run kata delete or kata purge only when the user asks for that exact action.
+Run kata delete or purge only if the user asks for that exact action.
 
-For subagents, inboxes, attention signals, scheduling, and relationship rules,
-run kata quickstart.
+For subagents, inboxes, attention, scheduling and links, run kata quickstart.
 `
 
 // CloseRules describes the evidence needed to close verified work.
@@ -40,9 +39,13 @@ For work without a PR:
     kata close <ref> --done --message "<what changed and how you verified it>" --test "<command>" --agent
 `
 
-// ClaimRules says how to claim and renew. A timed claim lets Kata flag the
-// issue for a human when an agent stops without handing it off.
-const ClaimRules = `Claim before you work:
+// ClaimRules says what to read before claiming, and how to claim and renew. A
+// timed claim lets Kata flag the issue for a human when an agent stops without
+// handing it off.
+const ClaimRules = `Picking up an issue without its conversation history or brief? First run
+kata brief <ref> --agent.
+
+Claim before you work:
 
     kata claim <ref> --if-unowned --ttl 2h --agent
 
@@ -71,12 +74,11 @@ records open (including draft and queued PRs), merged, or closed.
 ` + HandoffRules
 
 // HandoffRules keeps incomplete work visible to the next agent.
-const HandoffRules = `A PR that is open and not merged is unfinished. If you stop before the work is
-done, leave the issue open, update work.attention and work.attention_msg, and
-run kata label add <ref> needs-review.
+const HandoffRules = `A PR that is open and not merged is unfinished. If you stop before finishing,
+leave the issue open, update work.attention and work.attention_msg, and run
+kata label add <ref> needs-review.
 
-Close a done issue that has a PR with --pr <url>; otherwise --commit <sha> or
---test "<command>" is valid evidence.
+Close done work: --pr <url> if it has a PR, else --commit <sha> or --test "<command>".
 `
 
 var quickstartOnce = sync.OnceValue(joinFragments)
@@ -177,7 +179,9 @@ const fragOutputFlags = `   Default to --agent for ordinary kata reads and mutat
 
 `
 
-const fragRealWork = `   Use kata for real repository work only.
+const fragRealWork = `   Track real work only, in a repository or not.
+   In a folder that is not a repository, use the project Kata resolves for it.
+   If none resolves, ask which project to use.
    Do not create practice, tutorial, example, or scratchpad issues unless the user explicitly asks for them.
    If the work belongs to another repository or project, use that project.
 
@@ -217,6 +221,13 @@ const fragSearchCreateUpdate = `3. Search before creating:
    kata label add abc4 safari --agent
    kata edit abc4 --blocks d4ex --agent
 
+   Use kata checklist for small steps in one issue. For an owner, claim or
+   close evidence, use a child issue.
+
+   kata checklist add abc4 "Review logs"
+   kata show abc4 --agent
+   kata checklist done abc4 <item-id>
+
    Answer a specific comment with a typed reply, using the handle shown
    by kata show. --confirm and --refute take evidence in the body. Use
    --reply, --confirm, --refute, or --supersede the same way:
@@ -235,9 +246,17 @@ const fragClaiming = `6. Find and claim available work (multi-agent environments
    # Inspect the filtered queue
    kata ready --unowned --label bug --no-label blocked --agent
 
+   # Picking up an issue without its conversation history or brief? Read this first.
+   kata brief <ref> --agent
+
    # Claim it with a time limit (fails if already assigned to another actor).
    # Renew before it expires by claiming again with --ttl, without --if-unowned.
    kata claim <ref> --if-unowned --ttl 2h
+
+   # Or choose and claim in one step, so no other agent can take it first.
+   # Use a new key for each issue you want. If the reply is lost, run the same
+   # command again. Start work only if the output says held=true.
+   kata next --claim --ttl 2h --idempotency-key <key> --agent
 
    # Release ownership only if you still own it
    kata unassign <ref> --expect-owner <your-actor>
@@ -259,7 +278,10 @@ const fragScheduling = `7. Use native planning dates deliberately:
    kata deadline <ref> <date-or-time>
    kata deadline <ref> -
 
-   # Park with no date. Remove the marker to return; do not store false.
+   # Park a new follow-up with no date as you create it.
+   kata create <title> --someday
+
+   # Park an existing issue with no date. Remove the marker to return; do not store false.
    kata meta set <ref> someday true --json-value
    kata meta unset <ref> someday
 
@@ -329,6 +351,13 @@ const fragTeammates = `9. Attribute swarm contributions and request attention wi
    kata notify abc4 --to coordinator/teammate-1 --message "Please check the update"
    kata inbox --for coordinator/teammate-1
    kata notify abc4 --to coordinator/teammate-1 --clear
+
+   For CLI writes from Claude Code or Codex, issue history can show
+   alice / claude or alice / codex. If one runs inside the other, it shows
+   alice alone; set KATA_TEAMMATE to name the inner agent.
+   Set KATA_TEAMMATE= to opt out. Inference
+   never changes the accountable actor, reply routing or inbox address.
+   That name is not an inbox: send requests to alice, not alice/codex.
 
    Comment creation stores the teammate in its dedicated field. New issue
    creation stores metadata.teammate. The author remains the accountable

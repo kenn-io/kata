@@ -12,6 +12,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // Every program exit — whether a quit key (ctrl+c, q then y) or SIGTERM
@@ -62,7 +63,7 @@ func TestRunProgramExitRemovesStalledSaveTempFile(t *testing.T) {
 				}
 				<-r.Context().Done()
 			})
-			m := attachmentModel(t, c, 2048, true, AuthInfo{})
+			m := attachmentModel(t, c, 2048, true, tuiclient.AuthInfo{})
 			dir := t.TempDir()
 
 			ctx := t.Context()

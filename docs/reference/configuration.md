@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-23
+last_edited: 2026-12-25
 ---
 
 # Configuration
@@ -250,7 +250,7 @@ none.
 | `KATA_POSTGRES_SCHEMA_OWNER` | Trusted owner role for the selected schema. Required in `validate` mode. |
 | `KATA_POSTGRES_ALLOW_INSECURE` | Set to `1` only to permit a non-loopback Postgres connection without server-identity-verified TLS. |
 | `KATA_AUTHOR` | Default actor for mutations. |
-| `KATA_TEAMMATE` | Optional contributor for requested CLI issue mutations. See [request contribution](http-api.md#request-contribution) for flag overrides and empty suppression. |
+| `KATA_TEAMMATE` | Default teammate for CLI issue writes. `--teammate` overrides it. Leave it unset to infer Claude Code or Codex for display only, or set `KATA_TEAMMATE=` to opt out of [session attribution](cli.md#session-attribution). |
 | `KATA_CLOSE_TRANSCRIPT_ENABLED` | Overrides `[close.transcript].enabled` for the process that runs `kata close`. Takes `true`, `false` or `auto`; `false` also ignores the file's other transcript settings. An invalid value warns and the close proceeds without a transcript. Set it again when retrying a keyed close that used it. |
 | `KATA_TRANSCRIPT_AGENT` | Agent name for an explicit `KATA_TRANSCRIPT_SESSION_ID`, using the token rules above; setting it skips variable discovery, and an agent alone warns and skips attachment. Preserves the original agent when replaying a keyed close from another shell. |
 | `KATA_TRANSCRIPT_SESSION_ID` | Explicit current closing session ID. Used only when close transcript attachment is enabled; overrides the configured session variables. |
@@ -284,7 +284,7 @@ none.
 | `KATA_ALLOW_UNAUTHENTICATED_PRIVATE_NETWORK_WRITES` | Set to `1` to permit tokenless writes and event streams on a literal private-IP daemon bind. |
 | `KATA_ALLOW_IDENTITY_CONNECTOR_ADMINISTRATION` | Set to `1` to let database-backed identity tokens administer connectors and external-root bridges. Off by default. |
 | `KATA_ALLOW_INSECURE` | Set to `1` or `true` to allow a configured remote daemon hostname over plain HTTP. Federation uses `kata federation enroll --allow-insecure` and `kata federation join --allow-insecure` instead because enrollment credentials are stored separately. |
-| `KATA_HTTP_TIMEOUT` | Timeout for configured-remote connectivity probes and non-streaming CLI requests, such as `30s` or `2m`. Defaults to `5s` per daemon request, `15s` for `kata claim`, and `25s` for `kata federation bridge connect`, `bridge disconnect`, and `rebind`, whose daemon request waits on the hub. After a busy refusal, Kata has `11s` by default to start retries; each daemon request has its own timeout. This variable overrides both. It also overrides the federation sync client's separate 60-second request budget, including in autostarted local-profile daemons; under `16s`, spokes stop holding polls at their hubs. Larger values increase how long an unreachable remote can delay a command or sync attempt. For a hub or daemon on another host, values under `11s` count as `11s`: each connection attempt gets 6 seconds across the addresses the hub name resolves to, and the request needs time left to finish on the next address. |
+| `KATA_HTTP_TIMEOUT` | Timeout for configured-remote connectivity probes and non-streaming CLI and `kata tui` requests, such as `30s` or `2m`. Defaults to `5s` per daemon request, `15s` for `kata claim`, and `25s` for `kata federation bridge connect`, `bridge disconnect`, and `rebind`, whose daemon request waits on the hub. After a busy refusal, Kata has `11s` by default to start retries; each daemon request has its own timeout. This variable overrides both. It also overrides the federation sync client's separate 60-second request budget, including in autostarted local-profile daemons; under `16s`, spokes stop holding polls at their hubs. In `kata tui`, this variable does not extend the `15s` limit on federation enrollment and on revoking enrollments when leaving, the `20s` limit on timed claims and on pausing, resuming, archiving, or restoring cron jobs, or the `135s` limit on the local daemon's part of leaving a federation. Larger values increase how long an unreachable remote can delay a command or sync attempt. For a hub or daemon on another host, values under `11s` count as `11s`: each connection attempt gets 6 seconds across the addresses the hub name resolves to, and the request needs time left to finish on the next address. Kata sets no time limit on the move requests of `kata move` (for one issue or several, and for `--dry-run`) or on the main request of `kata projects merge`, `kata projects purge`, and `kata import --source-format beads`. This variable still limits their other requests, such as looking up issues and projects or posting a move's `--comment`. |
 | `KATA_AUTOSTART` | Internal process marker for an automatically started daemon; it does not override the client `autostart` policy. |
 | `KATA_AUTOSTART_IDLE_TIMEOUT` | Overrides `autostart_idle_timeout`. Empty or `0` disables idle shutdown; positive values must be at least `10s`. |
 | `KATA_LINEAR_TOKEN` | Default daemon-owned Linear credential; `[linear_sync].token_env` selects another variable. |
@@ -888,6 +888,12 @@ until backups are disabled. If GitHub, GitLab, Notion, Plane, Linear, Twenty, or
 TickTick sync, federation, or timed-claim maintenance must stay continuously scheduled
 without a client present, run an explicit daemon service.
 
+A hidden browser tab closes its live update connection, so it doesn't keep the
+daemon running. With `autostart_idle_timeout` on, an auto-started daemon can exit
+while all your Kata tabs are hidden. Run `kata ui` to start it again. By default,
+it opens at a new address and the old tab stays disconnected, so copy any unsaved
+text from the old tab.
+
 The optional top-level `timezone` supplies the default for date-only and local
 date-time schedules and deadlines without an explicit zone or issue timezone.
 When neither is set, Kata uses UTC. UTC instants ending in `Z` do not use this
@@ -1448,8 +1454,9 @@ addresses. No environment variable grants callback trust.
 ## AgentsView usage
 
 The serving daemon can read live cost for recorded cron sessions from
-AgentsView v0.47.0 (API 15) or v0.48.0 (API 29):
-Kata refuses usage from other API versions until their contracts are supported.
+AgentsView v0.47.0 (API 15) or newer. Kata refuses usage from older versions.
+If a newer version's reply lacks a field Kata needs for the cost, usage reads as
+unavailable.
 
 ```toml
 [agentsview]
@@ -1491,10 +1498,11 @@ selected daemon's source.
 This section is the field reference. See the
 [Semantic search guide](../guide/semantic-search.md) for setup and behavior.
 
-Semantic search is opt-in. Run `kata daemon local-embeddings` to use a running
-Ollama in a home without embeddings configured, or to download the shared
-built-in server with your consent. Running it again switches a configured
-provider to the built-in server:
+Semantic search is opt-in. Choose **Turn on** in Settings or run
+`kata daemon local-embeddings`. Kata downloads the built-in server and model,
+saves the setting, and starts indexing on a running daemon. On platforms without a built-in
+server, Kata looks for a running Ollama. The command asks before replacing a
+configured provider. To configure the built-in server directly, set:
 
 ```toml
 [search.embeddings]
@@ -1502,8 +1510,11 @@ local = true
 ```
 
 `local` defaults to Granite with 384 dimensions. Saved stock Nomic settings
-move to Granite without changing the file. Customized Nomic settings remain on
-Nomic; widths below 768 require `request_dimensions = true`. A shared-project
+move to Granite without changing the file. On platforms with a built-in server,
+this includes stock Nomic at `http://127.0.0.1:11434/v1` or
+`http://localhost:11434/v1` without credentials. Set
+`KATA_SEARCH_EMBEDDINGS_BASE_URL` to keep using Ollama at that address.
+Customized Nomic settings remain on Nomic; widths below 768 require `request_dimensions = true`. A shared-project
 receiver stays on stock Nomic until its root changes the pin, then switches on
 its next daemon start. A non-root pinned producer also stays on Nomic until its
 root changes the pin. A daemon that roots any project moves to Granite; other
@@ -1511,8 +1522,7 @@ projects it receives from a root still on Nomic use keyword search until that
 root moves. A `base_url` from any source, including `KATA_SEARCH_EMBEDDINGS_BASE_URL`, takes
 precedence over `local = true`. Kata ignores API key settings only while the
 built-in server is selected. The setup command refuses to run while that
-environment variable is set and restores the config if a daemon refuses its
-restart. On SQLite, a recorded shared choice enables the built-in server when
+environment variable is set and restores the config if a provider switch fails. On SQLite, a recorded shared choice enables the built-in server when
 no provider is configured, while PostgreSQL requires explicit setup. The daemon
 reuses installed files. On SQLite, a saved stock built-in configuration or a
 recorded shared choice allows it to download missing built-in files; otherwise,
@@ -1535,7 +1545,8 @@ model:
 [search.embeddings]
 # api = "openai"              # openai (default) or vertex
 base_url = "http://localhost:11434/v1"  # any OpenAI-compatible /embeddings
-model    = "nomic-embed-text"
+model    = "mxbai-embed-large"
+dims     = 1024
 # api_key = "..."               # only for providers that require a key
 # api_key_file = "~/.config/kata/embedding.key"
 # api_key_env  = "VOYAGE_API_KEY"
@@ -1546,7 +1557,6 @@ model    = "nomic-embed-text"
 # query_suffix = ""
 # comments = false              # true sends comment bodies to the provider
 # request_dimensions = false    # send dims only if the provider supports it
-# dims                          # expected vector dimensionality (default 768)
 # batch_size                    # inputs per request (default 64; built-in server 8)
 # model_context_tokens          # model's maximum tokens for one input
 # max_batch_tokens              # provider's aggregate input-token cap per request
@@ -1756,10 +1766,11 @@ checks this during daemon startup before Kata processes documents.
 Configuring an endpoint sends issue titles and bodies to it on every embed.
 That is the privacy consent boundary: the operator who writes this section
 authorizes the data flow. For sensitive projects, prefer a local endpoint (for
-example Ollama on loopback) so issue text never leaves the host. Embeddings are
-local derived state and **do not federate**. Direct spokes use their hub to
-search shared projects and do not embed those projects locally, and no vectors
-are sent to or pulled from federated hubs.
+example Ollama on loopback) so issue text never leaves the host. Each daemon
+embeds its own private, unshared projects. Direct spokes use their hub to
+search shared projects and do not embed those projects locally. A shared
+project can use one producer whose issue vectors are reused; see
+[Sharing embedding vectors](../operations/federation.md#sharing-embedding-vectors).
 
 ### Index freshness
 
@@ -1781,19 +1792,24 @@ to the main database (`kata.vectors.db` for the default `kata.db`). With
 PostgreSQL, they live in `halfvec` tables in the selected Kata schema when the
 optional pgvector extension is installed; core PostgreSQL storage works without
 pgvector. See [PostgreSQL operations](../operations/postgres.md) for extension
-and role requirements. Both forms are derived state rebuilt by re-embedding,
-and portable JSONL exports do not include vectors.
+and role requirements. Both forms are derived state. The only vectors in
+JSONL exports are retained embedding artifacts. Issue vectors indexed before
+v0.19.0 and not re-embedded since or too large for an artifact are left out and
+embedded again after a restore. Comment vectors are also left out, and embedded
+again after a restore only when comment embeddings are enabled.
 
-When you upgrade to a Kata version that changes embedding storage, Kata
-re-embeds every issue from scratch on the first daemon start after the upgrade.
+When you upgrade to a Kata version that resets the SQLite sidecar, Kata rebuilds
+the index on the first daemon start after the upgrade, re-embedding issues
+without a matching embedding artifact and, when enabled, the comments this
+daemon embeds.
 The rebuilt index starts serving immediately, so search returns partial
 semantic results while the backfill drains; the `embeddings` backlog in
 `/health` reports the remaining coverage. An ordinary reconciler backlog with
 an active index does not degrade search, though fresh or edited issues lack
-semantic recall until they are embedded. Search degrades (labeled in `auto`
-mode, 503 for explicit `--hybrid`/`--semantic`) when the vector leg is
-unavailable or when bounded label filtering exhausts its candidate ceiling
-before filling the requested result limit. Unavailability includes the period
+semantic recall until they are embedded. When the model isn't ready, automatic and hybrid
+searches return keyword matches with a reason and semantic search returns 503.
+Both explicit modes still return 503 if filters exhaust the candidate limit
+before filling the requested page. Unavailability includes the period
 before any index is activated (fresh vector storage before the first reconcile
 cycle) and embedding configuration changes while the replacement index is still
 backfilling.
@@ -1802,8 +1818,8 @@ Changing `model`, `dims`, `fingerprint_salt`, any literal affix, or
 `request_dimensions` builds a new index generation in the background and cuts
 over automatically once it finishes filling. During that backfill, the vector
 leg is unavailable (queries embedded under the new configuration cannot be
-scored against the old generation's vectors), so `auto` searches degrade to
-labeled lexical results and explicit `--hybrid`/`--semantic` requests return
+scored against the old generation's vectors), so automatic and hybrid searches
+return keyword matches with a reason and `--semantic` returns
 503 until the cutover.
 
 <a id="telemetry"></a><a id="reporting-rules"></a>

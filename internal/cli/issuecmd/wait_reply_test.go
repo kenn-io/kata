@@ -135,7 +135,6 @@ func TestWaitReplyExplicitActorOverridesAuthenticatedActor(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	t.Setenv("KATA_INBOX_USER", "")
-	t.Setenv("KATA_TEAMMATE", "")
 	t.Setenv("KATA_AUTHOR", "")
 	t.Setenv("KATA_HTTP_TIMEOUT", "")
 	clitest.ResetFlags(t)
@@ -200,4 +199,17 @@ func TestWaitReplyInfersNormalizedTeammateInbox(t *testing.T) {
 	result := parseWaitJSON(t, stdout)
 	require.Len(t, result.Results, 1)
 	require.Equal(t, "reply", result.Results[0].Reason)
+}
+
+func TestWaitReplyAutomatic(t *testing.T) {
+	deadline, err := notification.MarshalSystem(notification.Deadline, "2026-09-16")
+	require.NoError(t, err)
+	target := &waitTarget{arg: "abc1", replyKey: notification.MetadataKey("reader")}
+	run := waitRun{mode: waitReply, start: time.Now()}
+	require.False(t, evalTarget(run, target, issueState{}, ""))
+	require.True(t, evalTarget(run, target, issueState{reply: deadline}, ""))
+	var out strings.Builder
+	reporter := waitReporter{w: &out}
+	require.NoError(t, reporter.reportAgent(target))
+	require.Equal(t, "OK wait abc1 reason=reply from=system automatic=deadline_on\n", out.String())
 }

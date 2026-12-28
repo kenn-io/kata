@@ -14,7 +14,7 @@ import (
 func TestSearchFTS_NormalizedDuplicateScores(t *testing.T) {
 	t.Parallel()
 	d, ctx, p := setupTestProject(t)
-	issue := createTesterIssueWithBody(ctx, t, d, p.ID, "login cafe pull request", "")
+	issue := createTesterIssueWithBody(ctx, t, d, p.ID, "login cafe pull request 2024", "")
 	for name, search := range map[string]func(context.Context, db.SearchFTSParams) ([]db.SearchCandidate, error){
 		"all": d.SearchFTS, "any": d.SearchFTSAny,
 	} {
@@ -23,6 +23,7 @@ func TestSearchFTS_NormalizedDuplicateScores(t *testing.T) {
 				{"login", "Login login"},
 				{"cafe", "café cafe"},
 				{"login", "login, login"},
+				{"2024", "2024 ２０２４"},
 				{"pull-request", "pull-request pull.request"},
 			} {
 				t.Run(tc.repeated, func(t *testing.T) {

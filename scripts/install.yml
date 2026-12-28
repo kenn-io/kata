@@ -17,7 +17,7 @@ unix:
         if printf '%s\n' "$version" | grep -Eq '^v0\.([0-9]|1[0-3])\.(0|[1-9][0-9]*)$'; then
             return 0
         fi
-        "$program" _web-assets-check >/dev/null 2>&1 || fail "Downloaded release does not contain the validated Kata web UI"
+        "$program" _web-assets-check >/dev/null 2>&1 || fail "The downloaded kata cannot run on this computer or is missing its web UI"
 windows:
   clean_short_backups: true
   verify: |2-
@@ -26,6 +26,6 @@ windows:
                   & $source '_web-assets-check' *> $null
                   if ($LASTEXITCODE -ne 0) { throw 'Web assets check failed' }
               } catch {
-                  throw 'Downloaded release does not contain the validated Kata web UI'
+                  throw 'The downloaded kata cannot run on this computer or is missing its web UI'
               }
           }

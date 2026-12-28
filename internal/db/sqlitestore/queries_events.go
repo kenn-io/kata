@@ -42,18 +42,7 @@ func (d *Store) EventsAfter(ctx context.Context, p db.EventsAfterParams) ([]db.E
 		conds = append(conds, "e.id <= ?")
 		args = append(args, p.ThroughID)
 	}
-	if p.IssueUID != "" {
-		conds = append(conds, "e.issue_uid = ?")
-		args = append(args, p.IssueUID)
-	}
-	if len(p.Types) > 0 {
-		placeholders := make([]string, len(p.Types))
-		for i, eventType := range p.Types {
-			placeholders[i] = "?"
-			args = append(args, eventType)
-		}
-		conds = append(conds, "e.type IN ("+strings.Join(placeholders, ",")+")")
-	}
+	conds, args = eventSubjectAndTypeFilters(conds, args, p.IssueUID, p.Types)
 	if p.TypeFilter.Active() {
 		conds = append(conds, p.TypeFilter.Predicate(func(prefixes []string) string {
 			encoded, _ := json.Marshal(prefixes)
@@ -261,6 +250,7 @@ func (d *Store) EventsInWindow(ctx context.Context, p db.EventsInWindowParams) (
 		conds = append(conds, "e.project_id = ?")
 		args = append(args, p.ProjectID)
 	}
+	conds, args = eventSubjectAndTypeFilters(conds, args, p.IssueUID, p.Types)
 	if len(p.Actors) > 0 {
 		placeholders := make([]string, len(p.Actors))
 		for i, a := range p.Actors {
@@ -544,4 +534,18 @@ func purgeResetProjectFilter(projectID int64) string {
 		return ""
 	}
 	return ` AND project_id = ?`
+}
+
+func eventSubjectAndTypeFilters(conds []string, args []any, issueUID string, types []string) ([]string, []any) {
+	if issueUID != "" {
+		conds = append(conds, "e.issue_uid = ?")
+		args = append(args, issueUID)
+	}
+	if len(types) > 0 {
+		conds = append(conds, "e.type IN ("+uiSQLitePlaceholders(len(types))+")")
+		for _, eventType := range types {
+			args = append(args, eventType)
+		}
+	}
+	return conds, args
 }

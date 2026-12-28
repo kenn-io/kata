@@ -269,7 +269,21 @@ describe('Comments', () => {
     await fireEvent.keyDown(composer, { key: 'Enter' })
 
     await waitFor(() => expect(composer.value).toBe('see #example-project#shared-1 '))
-    expect(searchReferences).toHaveBeenCalledWith('shared')
+    expect(searchReferences).toHaveBeenCalledWith('shared', issue().issue.project_uid)
+  })
+
+  it('says a task mention search failed', async () => {
+    const searchReferences = vi.fn(async () => [])
+    searchReferences.mockRejectedValueOnce(new Error('task search failed'))
+    renderComments({ searchReferences })
+
+    const composer = screen.getByLabelText<HTMLTextAreaElement>('Comment')
+    await fireEvent.input(composer, { target: { value: 'see #shared' } })
+    await screen.findByText('Could not search tasks.')
+    expect(searchReferences).toHaveBeenCalledTimes(1)
+
+    await fireEvent.input(composer, { target: { value: 'see #share' } })
+    await screen.findByText('No matching tasks')
   })
 
   it('renders accepted comments newest first', async () => {
@@ -333,6 +347,24 @@ describe('Comments', () => {
     const comment = screen.getByRole('article')
     expect(comment.querySelector('.author')?.textContent).toBe('Ana / worker')
     expect(comment.textContent).not.toContain('member:')
+  })
+
+  it('shows a whole first character in the avatar', () => {
+    const detail = issue()
+    detail.comments = [
+      {
+        id: 3,
+        issue_id: 1,
+        author: '𠮷野',
+        body: 'Comment',
+        created_at: '2026-08-01T13:00:00Z',
+      },
+    ]
+    renderComments({ issue: detail })
+
+    expect(screen.getByRole('article').querySelector('.kit-avatar__initials')?.textContent).toBe(
+      '𠮷',
+    )
   })
 
   it('offers force only for the draft that received a duplicate refusal', async () => {

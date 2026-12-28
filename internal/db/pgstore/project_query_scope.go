@@ -132,7 +132,7 @@ func authorizedEventPredicate(ctx context.Context, args *[]any) string {
  OR NOT EXISTS(SELECT 1 FROM issues endpoint WHERE endpoint.uid=link->>'to_issue_uid' AND ` + createdPeers + `))))`
 	closedPeers := authorizedIssuePredicate(ctx, "endpoint.project_id", args)
 	closedEvidencePeers := authorizedIssuePredicate(ctx, "endpoint.project_id", args)
-	predicate += ` AND (e.type<>'issue.closed' OR (
+	predicate += ` AND (e.type NOT IN ('issue.closed','issue.close_history') OR (
 	((COALESCE(e.payload::jsonb->>'parent_uid','')='' AND
 	  COALESCE(e.payload::jsonb->>'parent_short_id','')='')
 	 OR (jsonb_typeof(e.payload::jsonb->'parent_uid')='string' AND

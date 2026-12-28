@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/splitlayout"
 )
 
@@ -190,7 +191,7 @@ func TestMouseSearchCancelsPendingPriority(t *testing.T) {
 		http.Error(w, "unexpected request", http.StatusBadRequest)
 	})
 	m.authCapabilitiesRequired, m.authCapabilitiesReady = true, true
-	m.activeAuth = AuthInfo{Kind: "none"}
+	m.activeAuth = tuiclient.AuthInfo{Kind: "none"}
 	m.list.issues = makeTestIssues(2)
 	m.list.issues[1].Title = "second"
 	m.list = m.list.syncSelection(m.list.visibleRows())

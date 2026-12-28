@@ -222,7 +222,7 @@ func TestRunnerClaimFences(t *testing.T) {
 			a := &testAdapter{prepare: func(ctx context.Context, b db.IssueSyncBinding, started time.Time) (Prepared, error) {
 				p := testPrepared(b, at)
 				p.Batch.Items = append(p.Batch.Items, db.ImportItem{ExternalID: "item-2", Title: "second task", Author: "author", Status: "open", CreatedAt: at, UpdatedAt: at})
-				p.Finalize = func(ctx context.Context) (db.IssueSyncBinding, error) {
+				p.Finalize = func(ctx context.Context, _ db.ImportBatchResult) (db.IssueSyncBinding, error) {
 					finalized = true
 					if mode == "finalizer-failure" {
 						return b, errors.New("finalizer failed")
@@ -341,7 +341,7 @@ func TestRunnerBoundedFinalizerContext(t *testing.T) {
 			defer cancel()
 			a := &testAdapter{prepare: func(_ context.Context, binding db.IssueSyncBinding, _ time.Time) (Prepared, error) {
 				p := testPrepared(binding, at)
-				p.Finalize = func(ctx context.Context) (db.IssueSyncBinding, error) {
+				p.Finalize = func(ctx context.Context, _ db.ImportBatchResult) (db.IssueSyncBinding, error) {
 					entered <- struct{}{}
 					<-ctx.Done()
 					return binding, ctx.Err()
@@ -382,7 +382,7 @@ func TestRunnerBoundedFinalizerSuccessAfterCleanupWindow(t *testing.T) {
 				at := time.Now().UTC().Truncate(time.Millisecond)
 				a := &testAdapter{prepare: func(_ context.Context, binding db.IssueSyncBinding, _ time.Time) (Prepared, error) {
 					p := testPrepared(binding, at)
-					p.Finalize = func(ctx context.Context) (db.IssueSyncBinding, error) {
+					p.Finalize = func(ctx context.Context, _ db.ImportBatchResult) (db.IssueSyncBinding, error) {
 						select {
 						case <-ctx.Done():
 							return binding, ctx.Err()

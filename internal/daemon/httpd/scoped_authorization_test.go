@@ -137,7 +137,7 @@ func TestIssueScopedAuthorizationFollowsOnlyActiveParentContainment(t *testing.T
 }
 
 func TestScopedReportPayloadFailsClosedWhenSafePayloadIsNotJSONObject(t *testing.T) {
-	allowedUIDs := map[string]struct{}{"peer-issue-uid": {}}
+	allowedUIDs := map[string]int64{"peer-issue-uid": 1}
 
 	// A JSON null safe payload unmarshals without error but leaves the
 	// projection map nil; the enrichment write must fail closed to the safe

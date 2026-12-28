@@ -14,14 +14,16 @@ import (
 )
 
 type readyIssueForCLI struct {
-	Raw         jsontext.Value `json:"-"`
-	ProjectID   int64          `json:"project_id"`
-	ProjectName string         `json:"project_name"`
-	ShortID     string         `json:"short_id"`
-	Title       string         `json:"title"`
-	Owner       *string        `json:"owner,omitempty"`
-	Priority    *int64         `json:"priority,omitzero"`
-	Labels      []string       `json:"labels"`
+	Status              string         `json:"status"`
+	AssignmentExpiresOn *string        `json:"assignment_expires_on,omitempty"`
+	Raw                 jsontext.Value `json:"-"`
+	ProjectID           int64          `json:"project_id"`
+	ProjectName         string         `json:"project_name"`
+	ShortID             string         `json:"short_id"`
+	Title               string         `json:"title"`
+	Owner               *string        `json:"owner,omitempty"`
+	Priority            *int64         `json:"priority,omitzero"`
+	Labels              []string       `json:"labels"`
 }
 
 type readyOptions struct {

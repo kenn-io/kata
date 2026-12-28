@@ -1,7 +1,7 @@
 ---
 title: Agent output format
 description: Reference Kata's compact, stable agent output format and its command-specific response contracts.
-last_edited: 2026-12-22
+last_edited: 2026-12-26
 ---
 
 # Agent output format
@@ -64,6 +64,11 @@ structure:
   someone could legitimately choose those exact strings as an owner name.
 - Values containing whitespace, quotes, or control characters use double quotes
   with Go/JSON-style escaping. Simple tokens stay unquoted.
+- Terminal escape sequences, control characters, and invisible or
+  direction-changing characters are removed. Titles, bodies, and messages keep
+  U+200C and U+200D where they change how the text reads: in Persian and other
+  Arabic-script words, next to an Indic virama, and inside joined emoji. Names
+  and refs never keep them. Use `--json` for the exact text.
 
 ### Version
 
@@ -119,8 +124,8 @@ A mutation starts with a header line naming the action and the affected issue,
 with `changed=` and `reused=` flags where they apply, followed by block lines:
 
 ```text
-OK create abc4
-Issue: abc4 "Fix login race"
+OK create example-project#abc4
+Issue: example-project#abc4 "Fix login race"
 Status: open
 ```
 
@@ -129,26 +134,26 @@ existing issue the look-alike check matched, in the format the refusal line
 uses:
 
 ```text
-OK create abc5
-Issue: abc5 "Fix login race"
+OK create example-project#abc5
+Issue: example-project#abc5 "Fix login race"
 Status: open
 Lookalike: example-project#abc4 (closed: done)
 ```
 
 ```text
-OK close abc4
-Issue: abc4 "Fix login race"
+OK close example-project#abc4
+Issue: example-project#abc4 "Fix login race"
 Status: closed
 Reason: done
 Evidence: commit:3a401a8
 ```
 
 ```text
-OK delete abc4
-Issue: abc4 "Fix login race"
+OK delete example-project#abc4
+Issue: example-project#abc4 "Fix login race"
 Status: deleted
 Deleted: true
-Undo: kata restore abc4 --agent
+Undo: kata restore example-project#abc4 --agent
 ```
 
 An edit lists the fields it changed under `Changes:`, using `title`, `body`,
@@ -185,15 +190,26 @@ OK list count=3
 - issue=j9k2 status=closed title="Old task" revision=3
 ```
 
-In `kata list`, `blocked=true` marks an open issue with an open blocker. Other
-rows omit it.
+In `kata list` and `kata search`, `blocked=true` marks an open issue with an open
+blocker. Other rows omit it. In a project synced directly from a hub, semantic and
+hybrid searches also return the hub's own results, which never have the marker.
+There, a missing marker doesn't mean that the issue is ready.
 
 When the daemon returns page metadata, list and search headers include
-`complete=true|false`. A page with more results adds `next_cursor=...`, and a
+`complete=true|false`. A page you can continue adds `next_cursor=...`, and a
 list requested with `--include-total` also adds `total=<n>`. Treat the cursor
 as opaque and pass the same filters on the next request. See the
 [CLI reference](cli.md) for the CLI flags and
 [HTTP listing](http-api.md#listing-issues) for the scan contract.
+
+When a search header says `complete=false`, check for a cursor:
+
+- With `next_cursor=<cursor>`, more matches follow. Repeat the same query and
+  filters with `--lexical --cursor <cursor>`.
+- Without a cursor, the results are ranked, may omit matches, and have no next
+  page. If `count` equals `--limit`, raise it to see more, up to 200 matches by
+  words and 200 by meaning. To page through every issue in this project that has
+  all the query words, use `--lexical`, which does not match by meaning.
 
 When a read matches nothing, Kata emits the header with `count=0` and no rows:
 
@@ -249,17 +265,22 @@ can inspect these read-only commands before running the separately confirmed
 `quarantine retry` or `quarantine skip` mutation.
 
 `kata search` adds a `mode=` field to its header (`lexical`, `hybrid`, or
-`semantic`) to show which strategy actually ran. If an embedding endpoint is
-configured but could not serve a query, the search falls back to lexical and
-adds `degraded=<reason>` after `mode=`. When the query runs without
-fallback, Kata omits `degraded=`. Result rows carry `matched=` listing the
+`semantic`) to show which strategy actually ran. By default, if an embedding
+endpoint is configured but can't serve a query, the search falls back to lexical
+and adds `degraded=<reason>`. With `--hybrid` or `--semantic`, it returns an error
+instead. `degraded=` also appears without a fallback, when filters leave the
+semantic results incomplete. Result rows carry `matched=` listing the
 contributing FTS column names, and add `semantic` to that list when the vector
 leg matched the row:
 
 ```text
-OK search count=1 query="auth redirect duplicates" mode=hybrid
-- issue=abc4 score=0.0312 status=open matched=title,semantic title="Login callback double-submits on Safari" owner=agent-a priority=1 revision=4 excerpt="The callback can submit twice after the auth redirect."
+OK search count=1 query="login safari" mode=hybrid complete=false
+- issue=abc4 score=0.0328 status=open matched=semantic,title title="Login callback double-submits on Safari" owner=agent-a priority=1 revision=4 excerpt="The callback can submit twice after the auth redirect."
 ```
+
+Hybrid and semantic scores have four decimals, because they often differ only in
+the third or fourth. Compare them within one result page. A score is not the
+probability of a match.
 
 Search rows append owner, priority, revision, and a body excerpt when present.
 The body `excerpt` is at most 160 characters and centers the first query match when
@@ -280,6 +301,20 @@ after `Priority:`, while list rows append revision after title. Existing fields
 keep their names, positions, and meanings, so `agent_format` stays `1`. A
 daemon without `[search.embeddings]` reports `mode=lexical`, omits
 `degraded=`, and includes the same added issue context.
+
+#### Checklist items
+
+`kata show --agent` and `kata next --full --agent` keep the raw
+`key=checklist` row under `Metadata:`, including an empty array. When the
+checklist has items, both commands also list them in order under `Checklist:`.
+
+```text
+Checklist:
+- id=01ARZ3NDEKTSV4RRFFQ69G5FAV done=false text="Review logs"
+```
+
+`kata checklist <action> --agent` prints one `OK` line with `ref`, `item_id`,
+`revision`, and `changed`.
 
 #### Teams, project access, bridges and root keys
 
@@ -334,8 +369,8 @@ When you pass `--full`, the success header identifies the selected ref and is
 followed by the same detail fields and sections as `kata show --agent`:
 
 ````text
-OK next abc4
-Issue: abc4 "Fix callback race"
+OK next example-project#abc4
+Issue: example-project#abc4 "Fix callback race"
 Status: open
 Owner: agent-a
 Labels: bug
@@ -358,7 +393,7 @@ following their existing ordering and omission rules.
 lease state on one line while keeping them separate:
 
 ```text
-OK status issue=abc4 project=example-project issue_status=open revision=4 actor=agent-a actor_source=daemon auth=db_token instance=01HZNQ7VFPK1XGD8R5MABCD4AB owner=agent-a assignment_expires_on=2026-09-02T12:30:00Z hold=assigned
+OK status issue=example-project#abc4 project=example-project issue_status=open revision=4 actor=agent-a actor_source=daemon auth=db_token instance=01HZNQ7VFPK1XGD8R5MABCD4AB owner=agent-a assignment_expires_on=2026-09-02T12:30:00Z hold=assigned
 ```
 
 The fixed field order is `issue`, `project`, `issue_status`, `revision`,
@@ -414,8 +449,8 @@ multi-line blocks. When a live stream resets, it emits
 Bodies and comments appear inside fenced `text` blocks:
 
 ````text
-OK show abc4
-Issue: abc4 "Fix login race"
+OK show example-project#abc4
+Issue: example-project#abc4 "Fix login race"
 Status: open
 Revision: 4
 Content-Revision: 0

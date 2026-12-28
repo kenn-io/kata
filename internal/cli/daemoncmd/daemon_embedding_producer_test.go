@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -90,7 +91,13 @@ func TestSharedNomicFallback(t *testing.T) {
 	ctx := t.Context()
 	store := realdaemon.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
 	t.Cleanup(func() { require.NoError(t, store.Close()) })
-	current := config.EmbeddingsConfig{Local: true, BuiltInDefault: true, Model: embedlocal.Granite30MModel, Dims: 384}
+	old := config.BuiltInAvailable
+	t.Cleanup(func() { config.BuiltInAvailable = old })
+	config.BuiltInAvailable = func() bool { return true }
+	stockOllama := []byte("[search.embeddings]\nbase_url='http://localhost:11434/v1'\nmodel='nomic-embed-text'\ndims=768\n")
+	cfg, err := config.ParseSearchConfig(stockOllama)
+	require.NoError(t, err)
+	current := cfg.Embeddings
 	nomic := current
 	nomic.Model, nomic.Dims = embedlocal.TextModel, 768
 	client, _, err := PreflightEmbeddingStartup(nomic, filepath.Join(home, "kata.db"))
@@ -114,12 +121,53 @@ func TestSharedNomicFallback(t *testing.T) {
 	_, _, _, use, err := sharedNomicFallback(ctx, store, current, filepath.Join(home, "kata.db"))
 	require.NoError(t, err)
 	require.False(t, use)
+	tagged, err := config.ParseSearchConfig([]byte("[search.embeddings]\nbase_url='http://localhost:11434/v1'\nmodel='nomic-embed-text:latest'\ndims=768\n"))
+	require.NoError(t, err)
+	nomic.Model = "nomic-embed-text:latest"
+	taggedClient, _, err := PreflightEmbeddingStartup(nomic, filepath.Join(home, "kata.db"))
+	require.NoError(t, err)
+	taggedRecipe, err := taggedClient.ArtifactIdentity("", "", "")
+	require.NoError(t, err)
+	setProducer(other, taggedRecipe)
+	taggedFallback, _, _, use, err := sharedNomicFallback(ctx, store, current, filepath.Join(home, "kata.db"))
+	require.NoError(t, err)
+	require.True(t, use)
+	require.Equal(t, nomic.Model, taggedFallback.Model)
 	setProducer(other, recipe)
-	fallback, _, _, use, err := sharedNomicFallback(ctx, store, current, filepath.Join(home, "kata.db"))
+	fallback, _, _, use, err := sharedNomicFallback(ctx, store, tagged.Embeddings, filepath.Join(home, "kata.db"))
 	require.NoError(t, err)
 	require.True(t, use)
 	require.Equal(t, embedlocal.TextModel, fallback.Model)
 	require.Equal(t, embeddingProviderIdentity(current), embeddingProviderIdentity(fallback))
+	t.Run("receiver installs Nomic on startup", func(t *testing.T) {
+		clitest.ClearLocalEmbeddingsEnv(t)
+		clitest.ResetFlags(t)
+		t.Setenv("KATA_DSN", "")
+		require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), stockOllama, 0o600))
+		oldInstall := localEmbeddingsInstall
+		var calls atomic.Int32
+		t.Cleanup(func() {
+			localEmbeddingsInstall = oldInstall
+			require.EqualValues(t, 1, calls.Load())
+		})
+		installed := make(chan embedlocal.InstallOptions, 1)
+		localEmbeddingsInstall = func(_ context.Context, opts embedlocal.InstallOptions) (embedlocal.Installation, error) {
+			if calls.Add(1) == 1 {
+				installed <- opts
+			}
+			return embedlocal.Installation{}, nil
+		}
+		launchDaemonWithTimeout(t, 10*time.Second)
+		select {
+		case opts := <-installed:
+			require.Equal(t, embedlocal.TextModel, opts.Model)
+			approved, err := opts.Confirm(ctx, 1)
+			require.NoError(t, err)
+			require.True(t, approved)
+		case <-time.After(5 * time.Second):
+			t.Fatal("receiver did not install Nomic before its first query")
+		}
+	})
 	setProducer(store.InstanceUID(), recipe)
 	_, _, _, use, err = sharedNomicFallback(ctx, store, current, filepath.Join(home, "kata.db"))
 	require.NoError(t, err)

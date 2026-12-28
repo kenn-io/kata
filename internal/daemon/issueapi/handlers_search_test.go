@@ -39,6 +39,20 @@ func TestSearchEndpoint_ReturnsHitsWithScores(t *testing.T) {
 		"unrelated issue should not appear in results")
 }
 
+func TestSearchEndpoint_DownloadingModel(t *testing.T) {
+	env := testenv.New(t, func(cfg *httpd.Config) {
+		cfg.CurrentSearch = func() httpd.SearchState { return httpd.SearchState{Downloading: true} }
+	})
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+	daemontest.CreateIssueViaHTTP(t, env, pid, "fix login crash")
+
+	resp, body := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(pid)+"/search?q=login&mode=hybrid")
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	require.Contains(t, string(body), "fix login crash")
+	require.Contains(t, string(body), "downloading the local search model")
+	require.Equal(t, "true", resp.Header.Get("X-Kata-Embeddings-Configured"))
+}
+
 func TestSearchEndpoint_EmbeddingConfigurationHeaderAndReadonlyLexicalSearch(t *testing.T) {
 	var embeddingCalls atomic.Int32
 	embedderSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -327,5 +341,45 @@ func TestSearchAllValidation(t *testing.T) {
 			require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
 			assert.Contains(t, string(body), tc.message)
 		})
+	}
+}
+
+func TestSearchEndpoint_IncludesBlockedState(t *testing.T) {
+	env := testenv.New(t)
+	pid := daemontest.InitLocalWorkspace(t, env, "kata")
+
+	blockerID := daemontest.CreateIssueViaHTTP(t, env, pid, "Prepare artifact release")
+	blockedID := daemontest.CreateIssueViaHTTP(t, env, pid, "Publish artifact zzzblocked")
+	readyID := daemontest.CreateIssueViaHTTP(t, env, pid, "Verify artifact zzzblocked")
+	_, err := env.DB.CreateLink(t.Context(), db.CreateLinkParams{
+		FromIssueID: blockerID,
+		ToIssueID:   blockedID,
+		Type:        "blocks",
+		Author:      "alice",
+	})
+	require.NoError(t, err)
+
+	var out struct {
+		Results []struct {
+			Issue struct {
+				ID int64 `json:"id"`
+			} `json:"issue"`
+			Blocked bool `json:"blocked"`
+		} `json:"results"`
+	}
+	daemontest.EnvGetJSON(t, env, daemontest.ProjectPath(pid)+"/search?q=zzzblocked", &out)
+	byID := map[int64]bool{}
+	for _, hit := range out.Results {
+		byID[hit.Issue.ID] = hit.Blocked
+	}
+	assert.True(t, byID[blockedID], "blocked search hit should report blocked=true")
+	assert.False(t, byID[readyID], "unblocked search hit should report blocked=false")
+
+	_, _, _, err = env.DB.CloseIssue(t.Context(), blockerID, "done", "alice", "", nil)
+	require.NoError(t, err)
+	out.Results = nil
+	daemontest.EnvGetJSON(t, env, daemontest.ProjectPath(pid)+"/search?q=zzzblocked", &out)
+	for _, hit := range out.Results {
+		assert.False(t, hit.Blocked, "search hit %d should be unblocked after blocker closes", hit.Issue.ID)
 	}
 }

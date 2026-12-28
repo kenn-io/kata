@@ -175,7 +175,7 @@ func TestProjectIssueScopedEventAcceptsLifecycleAndMoveEvents(t *testing.T) {
 
 func TestScopedLinksChangedReportPayloadRequiresPairedAuthorizedUIDs(t *testing.T) {
 	payload := `{"related_added":["hidden-short-id"],"related_added_uids":[]}`
-	projected := scopedLinksChangedReportPayload(payload, map[string]struct{}{"allowed-uid": {}})
+	projected := scopedLinksChangedReportPayload(payload, map[string]int64{"allowed-uid": 1})
 	require.Empty(t, projected)
 	require.NotContains(t, projected, "hidden-short-id")
 }

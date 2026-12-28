@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"strings"
 
+	"go.kenn.io/kit/textcut"
+
 	"go.kenn.io/kata/internal/activity"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/db"
@@ -137,7 +139,7 @@ func (r *Reconciler) setProducerError(projectUID string, failure httpd.ProducerF
 		return
 	}
 	if len(failure.Message) > maxProducerErrorBytes {
-		failure.Message = strings.ToValidUTF8(failure.Message[:maxProducerErrorBytes], "")
+		failure.Message = strings.ToValidUTF8(textcut.PrefixBytes(failure.Message, maxProducerErrorBytes), "")
 	}
 	if r.health.ProducerErrors == nil {
 		r.health.ProducerErrors = make(map[string]httpd.ProducerFailure)

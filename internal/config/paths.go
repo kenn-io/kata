@@ -77,12 +77,24 @@ func DBHash(dbPath string) string {
 	}
 	abs, err := pathresolve.EvalSymlinksAllowMissing(path)
 	if err != nil {
-		abs, err = filepath.Abs(path)
-		if err != nil {
-			abs = path
-		}
+		return TypedDBHash(path)
 	}
-	sum := sha256.Sum256([]byte(abs))
+	return shortHash(abs)
+}
+
+// TypedDBHash is DBHash for a SQLite database path as typed, without following
+// links. Daemons and apps built before DBHash followed links use it.
+func TypedDBHash(dsn string) string {
+	path := strings.TrimPrefix(dsn, "sqlite://")
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		abs = path
+	}
+	return shortHash(abs)
+}
+
+func shortHash(s string) string {
+	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:])[:12]
 }
 

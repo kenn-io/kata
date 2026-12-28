@@ -49,21 +49,21 @@ func TestParentReadyHint_QuotesRefAndCarriesDaemonSelection(t *testing.T) {
 		name, ref, daemon, workspace, want string
 	}{
 		{
-			name: "plain ref", ref: "kata#abc1", want: "parent kata#abc1 has no open children: close it with kata close kata#abc1 --done …",
+			name: "plain ref", ref: "kata#abc1", want: "parent kata#abc1 has no open children. Review it with kata show kata#abc1",
 		},
 		{
 			name:      "explicit daemon and workspace",
 			ref:       "My Project#abc1",
 			daemon:    "work laptop",
 			workspace: "/tmp/my repo",
-			want: "parent My Project#abc1 has no open children: close it with kata close 'My Project#abc1'" +
-				" --daemon 'work laptop' --workspace '/tmp/my repo' --done …",
+			want: "parent My Project#abc1 has no open children. Review it with kata show" +
+				" --daemon 'work laptop' --workspace '/tmp/my repo' 'My Project#abc1'",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clitest.ResetFlags(t)
 			cli.Flags.Daemon, cli.Flags.Workspace = tc.daemon, tc.workspace
-			hint := parentReadyHint(tc.ref)
+			hint := parentReadyHint(tc.ref, nil)
 			assert.Equal(t, "parent_ready", hint.Code)
 			assert.Equal(t, tc.want, hint.Message)
 		})
@@ -81,6 +81,15 @@ func fakeClosed(t *testing.T, evidence ...api.Evidence) api.MutationResponse {
 	t.Helper()
 	issue := fakeIssue("abc4", "test issue", func(i *api.IssueOut) { i.Status, i.ClosedReason = "closed", new("done") })
 	return fakeMutationWith(t, issue, map[string]any{"evidence": evidence})
+}
+
+// fakeRepeatClosed is the daemon's answer to closing a closed issue: no change
+// and no event.
+func fakeRepeatClosed(t *testing.T) api.MutationResponse {
+	t.Helper()
+	repeat := fakeClosed(t)
+	repeat.Body.Changed, repeat.Body.Event = false, nil
+	return repeat
 }
 
 // sentClose returns the body of the only close request.
@@ -185,18 +194,18 @@ func TestCloseAndReopenOutput(t *testing.T) {
 	d.Respond("POST "+reopenPath, fakeMutationWith(t, fakeIssue("abc4", "test issue"), nil))
 	args := []string{"close", "abc4", "--done", "-m", closeMessage, "--commit", "abc1234"}
 
-	assert.Equal(t, "abc4 test issue [closed]\nReminder: "+closeReminder+"\n", d.Output(args...))
-	assert.Equal(t, "OK close abc4\nIssue: abc4 \"test issue\"\nStatus: closed\nReason: done\n"+
+	assert.Equal(t, "example-project#abc4 test issue [closed]\nReminder: "+closeReminder+"\n", d.Output(args...))
+	assert.Equal(t, "OK close example-project#abc4\nIssue: example-project#abc4 \"test issue\"\nStatus: closed\nReason: done\n"+
 		"Evidence: commit:abc1234\nEvidence: \"external:arranged by email; calendar hold sent\"\nReminder: \""+closeReminder+"\"\n",
 		d.Output(append([]string{"--agent"}, args...)...))
-	assert.Equal(t, "abc4 test issue [open]\n", d.Output("reopen", "abc4"))
-	assert.Equal(t, "OK reopen abc4\nIssue: abc4 \"test issue\"\nStatus: open\n", d.Output("--agent", "reopen", "abc4"))
+	assert.Equal(t, "example-project#abc4 test issue [open]\n", d.Output("reopen", "abc4"))
+	assert.Equal(t, "OK reopen example-project#abc4\nIssue: example-project#abc4 \"test issue\"\nStatus: open\n", d.Output("--agent", "reopen", "abc4"))
 
 	// A reopened issue keeps its owner, so the output names it.
 	d = newBoundFakeDaemon(t)
 	d.Respond("POST "+reopenPath, fakeMutationWith(t, fakeIssue("abc4", "test issue", func(i *api.IssueOut) { i.Owner = new("worker") }), nil))
-	assert.Equal(t, "abc4 test issue [open] assigned to worker (no expiry)\n", d.Output("reopen", "abc4"))
-	assert.Equal(t, "OK reopen abc4\nIssue: abc4 \"test issue\"\nStatus: open\nOwner: worker\nAssignment-Expires-On: never\n", d.Output("--agent", "reopen", "abc4"))
+	assert.Equal(t, "example-project#abc4 test issue [open] assigned to worker (no expiry)\n", d.Output("reopen", "abc4"))
+	assert.Equal(t, "OK reopen example-project#abc4\nIssue: example-project#abc4 \"test issue\"\nStatus: open\nOwner: worker\nAssignment-Expires-On: never\n", d.Output("--agent", "reopen", "abc4"))
 }
 
 // A dry run changes nothing, so it must not leave its comment either. The fake
@@ -208,8 +217,8 @@ func TestCloseDryRun(t *testing.T) {
 			var response api.MutationResponse
 			response.Body.Issue = fakeIssue("abc4", "test issue").Issue
 			for _, tc := range []struct{ mode, stdout, stderr string }{
-				{"human", "abc4 test issue [open]\n", "close: dry-run (no mutations will occur)\n"},
-				{"agent", "OK close abc4 changed=false\nIssue: abc4 \"test issue\"\nStatus: open\n", ""},
+				{"human", "example-project#abc4 test issue [open]\n", "close: dry-run (no mutations will occur)\n"},
+				{"agent", "OK close example-project#abc4 changed=false\nIssue: example-project#abc4 \"test issue\"\nStatus: open\n", ""},
 			} {
 				d := newBoundFakeDaemon(t)
 				d.Respond("POST "+closePath, response)
@@ -219,6 +228,48 @@ func TestCloseDryRun(t *testing.T) {
 				assert.Equal(t, tc.stderr, stderr)
 				assert.True(t, sentClose(t, d).DryRun)
 			}
+		})
+	}
+}
+
+func TestCloseOfAClosedIssueSaysNothingWasSaved(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{
+			"message and evidence",
+			[]string{"--teammate", "rex", "close", "abc4", "--done", "-m", closeMessage, "--test", "true"},
+			"the message and evidence from this command were not saved. Unless an earlier close saved the message, add it with `" +
+				printedCommand("kata comment --body '<message>' --as worker --teammate rex -- abc4",
+					"& 'kata' 'comment' '--body' '<message>' '--as' 'worker' '--teammate' 'rex' '--' 'abc4'") + "`\n",
+		},
+		{
+			"message only",
+			[]string{"close", "abc4", "--wontfix", "-m", closeMessage},
+			"the message from this command was not saved. Unless an earlier close saved the message, add it with `" +
+				printedCommand("kata comment --body '<message>' --as worker -- abc4",
+					"& 'kata' 'comment' '--body' '<message>' '--as' 'worker' '--' 'abc4'") + "`\n",
+		},
+		{"evidence only", []string{"close", "abc4", "--wontfix", "--evidence", "commit:abc1234"}, "the evidence from this command was not saved\n"},
+		{"neither", []string{"close", "abc4", "--wontfix"}, "this command did not close it\n"},
+		{
+			"comment",
+			[]string{"close", "abc4", "--wontfix", "--comment", "a note"},
+			"this command did not close it\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := newBoundFakeDaemon(t)
+			respondComment(t, d, fakeIssuePath("abc4", "/comments"), closePath)
+			d.Respond("POST "+closePath, fakeRepeatClosed(t))
+
+			stdout, stderr, err := d.Run(append([]string{"--as", "worker"}, tc.args...)...)
+
+			require.NoError(t, err)
+			assert.Equal(t, "example-project#abc4 test issue [closed]\n", stdout)
+			assert.Equal(t, "Hint: abc4 was already closed, so "+tc.want, stderr)
 		})
 	}
 }
@@ -274,7 +325,11 @@ func TestCloseRetrySendsItsHeadersAndPrintsTheReceipt(t *testing.T) {
 	assert.True(t, got.Body.Reused)
 	assert.Equal(t, receipt.Body.OriginalEvent, got.Body.OriginalEvent)
 
-	assert.Equal(t, "OK close abc4 reused=true changed=false\nIssue: abc4 \"test issue\"\nStatus: closed\nReason: done\n",
+	_, stderr, err := d.Run(args...)
+	require.NoError(t, err)
+	assert.NotContains(t, stderr, "already closed")
+
+	assert.Equal(t, "OK close example-project#abc4 reused=true changed=false\nIssue: example-project#abc4 \"test issue\"\nStatus: closed\nReason: done\n",
 		d.Output(append([]string{"--agent"}, args...)...))
 }
 
@@ -350,35 +405,52 @@ func (failingHintWriter) Write([]byte) (int, error) { return 0, errors.New("stde
 // The close is done when the hint or the comment fails, so neither failure may
 // hide the other result.
 func TestCloseCommentAndHintFailures(t *testing.T) {
-	const hint = "Hint: parent example-project#d4ex has no open children"
-	run := func(t *testing.T, commentStatus int, stderr io.Writer) error {
+	const hint = "Hint: parent example-project#d4ex has no open children. Review it with kata show"
+	run := func(t *testing.T, commentStatus, graphStatus int, stderr io.Writer, flags ...string) error {
 		d := newBoundFakeDaemon(t)
 		response := fakeClosed(t)
-		response.Body.ParentReady = &api.IssueRef{ShortID: "d4ex", QualifiedID: "example-project#d4ex"}
+		parent := fakeIssue("d4ex", "Parent")
+		response.Body.ParentReady = &api.IssueRef{UID: parent.UID, ShortID: parent.ShortID, QualifiedID: parent.QualifiedID}
 		d.Respond("POST "+closePath, response)
 		comments := fakeIssuePath(response.Body.Issue.UID, "/comments")
 		d.RespondStatus("POST "+comments, commentStatus, api.CommentResponse{})
+		graph := fakeIssuePath(parent.UID, "/graph")
+		d.RespondStatus("GET "+graph, graphStatus, api.ReachableGraphResponse{})
 		clitest.ResetFlags(t)
 		cmd := clitest.NewRootCmd()
-		cmd.SetOut(io.Discard)
+		var stdout bytes.Buffer
+		cmd.SetOut(&stdout)
 		cmd.SetErr(stderr)
-		cmd.SetArgs([]string{"close", "abc4", "--done", "-m", closeMessage, "--commit", "abc1234", "--comment", "follow-up note", "--idempotency-key", "close-child"})
+		cmd.SetArgs(append([]string{"close", "abc4", "--done", "-m", closeMessage, "--commit", "abc1234", "--comment", "follow-up note", "--idempotency-key", "close-child"}, flags...))
 		cmd.SetContext(d.Context())
 		err := cmd.Execute()
 		assert.Equal(t, []string{"follow-up note"}, commentBodies(t, d, comments))
+		if len(flags) == 0 {
+			d.Request(http.MethodGet, graph)
+		} else {
+			assert.Contains(t, stdout.String(), "abc4")
+		}
 		return err
 	}
 	t.Run("none", func(t *testing.T) {
 		var stderr bytes.Buffer
-		require.NoError(t, run(t, http.StatusOK, &stderr))
+		require.NoError(t, run(t, http.StatusOK, http.StatusOK, &stderr))
+		assert.Contains(t, stderr.String(), hint)
+	})
+	t.Run("graph", func(t *testing.T) {
+		var stderr bytes.Buffer
+		require.NoError(t, run(t, http.StatusOK, http.StatusServiceUnavailable, &stderr))
 		assert.Contains(t, stderr.String(), hint)
 	})
 	t.Run("stderr", func(t *testing.T) {
-		require.ErrorContains(t, run(t, http.StatusOK, failingHintWriter{}), "stderr unavailable")
+		require.ErrorContains(t, run(t, http.StatusOK, http.StatusOK, failingHintWriter{}), "stderr unavailable")
 	})
 	t.Run("comment", func(t *testing.T) {
 		var stderr bytes.Buffer
-		require.ErrorContains(t, run(t, http.StatusServiceUnavailable, &stderr), "appending --comment failed")
+		require.ErrorContains(t, run(t, http.StatusServiceUnavailable, http.StatusOK, &stderr), "appending --comment failed")
 		assert.Contains(t, stderr.String(), hint)
+	})
+	t.Run("quiet comment", func(t *testing.T) {
+		require.ErrorContains(t, run(t, http.StatusServiceUnavailable, http.StatusOK, io.Discard, "--quiet"), "appending --comment failed")
 	})
 }

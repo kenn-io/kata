@@ -4,11 +4,23 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
 	"go.kenn.io/kata/internal/searchexcerpt"
+	"go.kenn.io/kit/search/textmatch"
 )
+
+// FoldSearchWords splits text into distinct folded query words.
+func FoldSearchWords(text string) []string {
+	words := strings.Fields(text)
+	for i := range words {
+		words[i] = textmatch.Fold(words[i])
+	}
+	slices.Sort(words)
+	return slices.Compact(words)
+}
 
 // SearchCommentJoin selects the newest matching comment for each issue on the page.
 const SearchCommentJoin = `

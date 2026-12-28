@@ -1,7 +1,6 @@
 package issuecmd
 
 import (
-	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -292,7 +291,7 @@ func notificationAPIError(status int, body []byte) *cli.Error {
 		Message string `json:"message"`
 	}
 	if json.Unmarshal(err.Data, &held) == nil && held.From != "" {
-		err.Message = fmt.Sprintf("%s: from %s: %s", err.Message, textsafe.Line(held.From), textsafe.Line(held.Message))
+		err.Message = fmt.Sprintf("%s: from %s: %s", err.Message, textsafe.Line(held.From), textsafe.ProseLine(held.Message))
 	}
 	return err
 }
@@ -302,14 +301,6 @@ func notificationMetadataKey(recipient string) string {
 }
 
 func printNotificationMutation(cmd *cobra.Command, response []byte, verb, recipient, requestedProject string) error {
-	if cli.CurrentOutputMode() == cli.OutputJSON {
-		var output bytes.Buffer
-		if err := cli.EmitJSON(&output, jsontext.Value(response)); err != nil {
-			return err
-		}
-		_, err := fmt.Fprint(cmd.OutOrStdout(), output.String())
-		return err
-	}
 	var decoded metaPatchResponse
 	if err := json.Unmarshal(response, &decoded); err != nil {
 		return err
@@ -323,6 +314,16 @@ func printNotificationMutation(cmd *cobra.Command, response []byte, verb, recipi
 			}
 			scheduledOn = &date
 		}
+	}
+	var err error
+	if scheduledOn != nil {
+		response, err = scheduleSomedayHint(cmd, response, decoded.Issue)
+		if err != nil {
+			return err
+		}
+	}
+	if cli.CurrentOutputMode() == cli.OutputJSON {
+		return cli.EmitJSON(cmd.OutOrStdout(), jsontext.Value(response))
 	}
 	displayRef, err := cli.MutationIssueRefForOutput(cmd, response, requestedProject)
 	if err != nil {

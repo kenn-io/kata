@@ -336,6 +336,8 @@ requests retire; they revoke admission for further requests. Never admit a
 replacement worker while an older worker still has an active request. After
 an ambiguous write, stop further writes and retain the claim until recovery
 through the existing stale-claim horizon (30 minutes from claim acquisition).
+A content import renews its claim as it makes progress, but a run with an
+ambiguous write never does, so that wait is neither shortened nor extended.
 A crash already leaves the same durable claim behind. Success/error finalizers
 must preserve a retained claim after ambiguity. Recovery starts with a
 fresh provider read, never a blind PATCH retry. Bound runs and requests below

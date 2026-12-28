@@ -7,6 +7,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -75,4 +79,82 @@ func postJSONExpectOK(ctx context.Context, url string, body any) error {
 		return fmt.Errorf("POST %s: %d %s", url, resp.StatusCode, respBody)
 	}
 	return nil
+}
+
+func waitReadProxy(t *testing.T, env *testenv.Env, afterRead func(*http.Response) error) string {
+	t.Helper()
+	backend, err := url.Parse(env.URL)
+	require.NoError(t, err)
+	proxy := &httputil.ReverseProxy{
+		Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(backend) },
+		ModifyResponse: func(resp *http.Response) error {
+			if resp.Request.Method == http.MethodGet {
+				assert.NoError(t, afterRead(resp), "mutate issue after wait read")
+			}
+			return nil
+		},
+	}
+	srv := httptest.NewServer(proxy)
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+func TestWaitRecheck(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		remember, transient bool
+	}{
+		{name: "remember first match", remember: true},
+		{name: "closed again"},
+		{name: "failed reread", transient: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, dir, pid := realdaemon.SetupCLIWorkspace(t)
+			a := realdaemon.CreateIssue(t, env, pid, "first")
+			b := realdaemon.CreateIssue(t, env, pid, "second")
+			require.NoError(t, closeIssueHTTP(t.Context(), env, pid, a))
+			path := fmt.Sprintf("/api/v1/projects/%d/issues/", pid)
+			var readsA, readsB atomic.Int32
+			waitURL := waitReadProxy(t, env, func(resp *http.Response) error {
+				if resp.StatusCode != http.StatusOK {
+					return nil
+				}
+				ctx := resp.Request.Context()
+				switch resp.Request.URL.Path {
+				case path + b:
+					if readsB.Add(1) == 1 {
+						return closeIssueHTTP(ctx, env, pid, b)
+					}
+				case path + a:
+					switch readsA.Add(1) {
+					case 1:
+						if tc.transient {
+							return nil
+						}
+						return postJSONExpectOK(ctx, env.URL+path+a+"/actions/reopen", map[string]any{"actor": "tester", "source": "tui"})
+					case 2:
+						if tc.transient {
+							resp.StatusCode = http.StatusServiceUnavailable
+						} else {
+							return closeIssueHTTP(ctx, env, pid, a)
+						}
+					}
+				}
+				return nil
+			})
+			args := []string{"--workspace", dir, "wait", a, b, "--all"}
+			if !tc.remember {
+				args = append(args, "--recheck")
+			}
+			args = append(args, "--agent", "--poll-interval", waitFastPoll, "--timeout", clitest.WaitSafetyNet)
+			stdout, _, err := clitest.ExecuteRootCapture(t, clitest.ContextWithBaseURL(t.Context(), waitURL), args...)
+			require.NoError(t, err)
+			assert.Equal(t, fmt.Sprintf("OK wait %s reason=closed\nOK wait %s reason=closed\n", a, b), stdout)
+			if !tc.remember {
+				require.GreaterOrEqual(t, readsA.Load(), int32(3))
+			} else {
+				assert.Equal(t, int32(1), readsA.Load())
+			}
+		})
+	}
 }

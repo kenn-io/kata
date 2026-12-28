@@ -79,19 +79,25 @@ func RefError(err error) *Error {
 	return &Error{Message: err.Error(), Kind: KindValidation, ExitCode: ExitValidation, Cause: err}
 }
 
+// ParseCommandRef parses ref against --project or the workspace binding, and
+// reports whether the project came from the workspace binding.
+func ParseCommandRef(start, ref string) (ResolvedRef, bool, error) {
+	project := strings.TrimSpace(Flags.Project)
+	// ResolveRef fills ProjectName for both explicit and inherited names.
+	// Preserve the source so workspace-bound refs retain alias resolution
+	// and binding repair after a project rename or merge.
+	workspaceBound := project == "" && !strings.Contains(ref, "#")
+	if project == "" {
+		project = WorkspaceProjectName(start)
+	}
+	parsed, err := ResolveRef(ref, project)
+	return parsed, workspaceBound, err
+}
+
 func lookupIssueRef(
 	cmd *cobra.Command, a DaemonAPI, start, ref string, includeArchivedProject bool,
 ) (int64, ResolvedIssueRef, error) {
-	// Fallback chain for bare refs: --project flag → workspace binding → "".
-	// An explicit --project must override the workspace binding so users
-	// can target a different project from outside (or inside) a workspace
-	// without needing to qualify every ref. ResolveRef errors when both
-	// sources are empty — the caller hears "no project bound".
-	bareProject := strings.TrimSpace(Flags.Project)
-	if bareProject == "" {
-		bareProject = WorkspaceProjectName(start)
-	}
-	parsed, err := ResolveRef(ref, bareProject)
+	parsed, workspaceBound, err := ParseCommandRef(start, ref)
 	if err != nil {
 		return 0, ResolvedIssueRef{}, RefError(err)
 	}
@@ -101,6 +107,9 @@ func lookupIssueRef(
 	}
 	if numeric {
 		return project.ID, ResolvedIssueRef{RefForAPI: parsed.RefForAPI, ProjectName: project.Name}, nil
+	}
+	if workspaceBound {
+		parsed.ProjectName = ""
 	}
 	pid, projectName, err := ResolveProjectIDAndNameForRef(
 		a, start, parsed.ProjectName, includeArchivedProject,
@@ -145,9 +154,6 @@ func ResolveProjectIDAndNameForRef(
 	startPath, refProjectName string,
 	includeArchived bool,
 ) (int64, string, error) {
-	if strings.TrimSpace(refProjectName) == "" {
-		return ResolveProjectIDAndNameWithClient(a, startPath)
-	}
 	saved := Flags.Project
 	Flags.Project = refProjectName
 	defer func() { Flags.Project = saved }()
@@ -159,11 +165,11 @@ func ResolveProjectIDAndNameForRef(
 	if !errors.As(err, &cliErr) || cliErr.Kind != KindNotFound {
 		return 0, "", err
 	}
-	project, err := resolveArchivedRefProject(a, refProjectName)
-	if err != nil {
-		return 0, "", err
+	if refProjectName == "" {
+		refProjectName = WorkspaceProjectName(startPath)
 	}
-	return project.ID, project.Name, nil
+	project, err := resolveArchivedRefProject(a, refProjectName)
+	return project.ID, project.Name, err
 }
 
 // HydrateRefWithQualified does a daemon GET to resolve the issue's short_id

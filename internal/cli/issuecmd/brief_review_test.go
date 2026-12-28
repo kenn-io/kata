@@ -14,7 +14,7 @@ func TestBriefReadingListShapes(t *testing.T) {
 	for _, key := range []string{"context.paths", "context.urls"} {
 		for _, value := range []string{`"text"`, `["ok",3]`, `["ok",null]`, `{}`} {
 			t.Run(key+value, func(t *testing.T) {
-				packet, err := buildBrief(t.Context(), nil, []byte(fmt.Sprintf(`{"issue":{"metadata":{"%s":%s}}}`, key, value)), "example", "example")
+				packet, err := buildBrief(t.Context(), nil, []byte(fmt.Sprintf(`{"issue":{"metadata":{"%s":%s}}}`, key, value)), "example")
 				require.NoError(t, err)
 				require.Len(t, packet.Warnings, 1)
 				require.Contains(t, packet.Warnings[0], key)
@@ -26,32 +26,32 @@ func TestBriefReadingListShapes(t *testing.T) {
 		}
 		for _, value := range []string{`null`, `[]`, `["ok"]`} {
 			t.Run(key+value, func(t *testing.T) {
-				packet, err := buildBrief(t.Context(), nil, []byte(fmt.Sprintf(`{"issue":{"metadata":{"%s":%s}}}`, key, value)), "example", "example")
+				packet, err := buildBrief(t.Context(), nil, []byte(fmt.Sprintf(`{"issue":{"metadata":{"%s":%s}}}`, key, value)), "example")
 				require.NoError(t, err)
 				require.Empty(t, packet.Warnings)
 			})
 		}
 	}
-	packet, err := buildBrief(t.Context(), nil, []byte(`{"issue":{"metadata":{"context.paths":"README.md","context.urls":["https://example.com"]}}}`), "example", "example")
+	packet, err := buildBrief(t.Context(), nil, []byte(`{"issue":{"metadata":{"context.paths":"README.md","context.urls":["https://example.com"]}}}`), "example")
 	require.NoError(t, err)
 	require.Equal(t, []string{"https://example.com"}, packet.URLs)
 	require.Len(t, packet.Warnings, 1)
 	require.Contains(t, packet.Warnings[0], "context.paths")
 
-	packet, err = buildBrief(t.Context(), nil, []byte(`{"issue":{"metadata":{"context.paths":["README.md"],"context.urls":"bad"}}}`), "", "")
+	packet, err = buildBrief(t.Context(), nil, []byte(`{"issue":{"metadata":{"context.paths":["README.md"],"context.urls":"bad"}}}`), "")
 	require.NoError(t, err)
 	require.Len(t, packet.Paths, 1)
 	require.Equal(t, "README.md", packet.Paths[0].Path)
 	require.Len(t, packet.Warnings, 1)
 	require.Contains(t, packet.Warnings[0], "context.urls")
 
-	packet, err = buildBrief(t.Context(), nil, []byte(`{"issue":{"metadata":{"context.paths":"bad","context.urls":"bad"}}}`), "", "")
+	packet, err = buildBrief(t.Context(), nil, []byte(`{"issue":{"metadata":{"context.paths":"bad","context.urls":"bad"}}}`), "")
 	require.NoError(t, err)
 	require.Len(t, packet.Warnings, 2)
 	require.Contains(t, packet.Warnings[0], "context.paths")
 	require.Contains(t, packet.Warnings[1], "context.urls")
 
-	packet, err = buildBrief(t.Context(), nil, []byte(`{"issue":{}}`), "example", "example")
+	packet, err = buildBrief(t.Context(), nil, []byte(`{"issue":{}}`), "example")
 	require.NoError(t, err)
 	require.Empty(t, packet.Warnings)
 }

@@ -381,6 +381,7 @@ func (r *Runner) saveStatusLocators(ctx context.Context, guard db.IssueSyncImpor
 		if _, err := store.SaveIssueStatusLocator(ctx, guard, locator); err != nil {
 			return err
 		}
+		ReportActivity(ctx)
 	}
 	return nil
 }

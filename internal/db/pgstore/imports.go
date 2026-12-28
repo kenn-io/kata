@@ -24,6 +24,7 @@ type importIssueState struct {
 	presentationUpdated bool
 	sourceCurrent       bool
 	revisionBumped      bool
+	finished            bool
 	changedLabels       map[string]bool
 }
 
@@ -77,6 +78,13 @@ func (s *Store) ImportBatch(
 			}
 			if event != nil {
 				events = append(events, *event)
+				if state.finished {
+					generated, err := s.advanceRecurrenceTx(ctx, tx, state.issue, attemptParams.Actor, event.ID)
+					if err != nil {
+						return err
+					}
+					events = append(events, generated...)
+				}
 			}
 			states[item.ExternalID] = state
 			if state.created || state.revisionBumped {
@@ -135,12 +143,13 @@ func (s *Store) ImportBatch(
 		// Prune every item's dropped links before adding any, so a batch is
 		// judged on its end state rather than on the order of its items.
 		type plannedLinks struct {
+			index int
 			state *importIssueState
 			item  db.ImportItem
 			plan  importLinkPlan
 		}
 		var linkPlans []plannedLinks
-		for _, item := range attemptParams.Items {
+		for i, item := range attemptParams.Items {
 			state := states[item.ExternalID]
 			if state == nil {
 				continue
@@ -158,10 +167,10 @@ func (s *Store) ImportBatch(
 				return err
 			}
 			recordLinkEvents(linkEvents)
-			linkPlans = append(linkPlans, plannedLinks{state: state, item: item, plan: plan})
+			linkPlans = append(linkPlans, plannedLinks{index: i, state: state, item: item, plan: plan})
 		}
 		for _, planned := range linkPlans {
-			linkEvents, count, err := s.addImportLinks(
+			linkEvents, count, skipped, err := s.addImportLinks(
 				ctx, tx, attemptParams, planned.state.issue, planned.item, states, project, planned.plan,
 			)
 			if err != nil {
@@ -169,6 +178,7 @@ func (s *Store) ImportBatch(
 			}
 			recordLinkEvents(linkEvents)
 			result.Links += count
+			result.Items[planned.index].Reason = skipped
 		}
 		if len(pendingRevisions) > 0 {
 			toBump := make([]int64, 0, len(pendingRevisions))
@@ -272,26 +282,29 @@ func normalizeBoundFederationImportActorTx(
 func acknowledgeImportStatusObservationTx(
 	ctx context.Context,
 	tx *sql.Tx,
+	batch db.ImportBatchParams,
 	mappingID int64,
 	incoming db.IssueStatusObservation,
-) (bool, error) {
+) (db.ImportStatusPlan, error) {
 	var raw, observedAt *string
 	if err := tx.QueryRowContext(ctx, `SELECT observed_status,CAST(observed_status_at AS TEXT) FROM import_mappings WHERE id=$1 FOR UPDATE`, mappingID).Scan(&raw, &observedAt); err != nil {
-		return false, mapSQLError(err, nil)
+		return db.ImportStatusPlan{}, mapSQLError(err, nil)
 	}
 	state, err := db.DecodeIssueStatusColumns(raw, observedAt, nil, nil)
 	if err != nil {
-		return false, err
+		return db.ImportStatusPlan{}, err
 	}
-	newer, err := db.IsNewImportStatusObservation(state.Observed, incoming)
-	if err != nil || !newer {
-		return false, err
+	plan, err := batch.PlanImportStatusObservation(state.Observed, &incoming)
+	if err != nil || !plan.Save {
+		return db.ImportStatusPlan{}, err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE import_mappings SET observed_status=$1,observed_status_at=$2 WHERE id=$3`, incoming.Raw, incoming.Version.UTC().Format(time.RFC3339Nano), mappingID)
+	_, err = tx.ExecContext(ctx, `UPDATE import_mappings SET observed_status=$1,observed_status_at=$2,
+ pending_event_uid=CASE WHEN $3 AND EXISTS (SELECT 1 FROM events WHERE uid=import_mappings.pending_event_uid AND type='issue.closed') THEN NULL ELSE pending_event_uid END
+ WHERE id=$4`, incoming.Raw, incoming.Version.UTC().Format(time.RFC3339Nano), plan.ClearClose, mappingID)
 	if err != nil {
-		return false, mapSQLError(err, nil)
+		return db.ImportStatusPlan{}, mapSQLError(err, nil)
 	}
-	return true, nil
+	return plan, nil
 }
 
 // importTarget locks a mapped issue and loads its last reopen time when needed, zero if it was never reopened.
@@ -341,7 +354,7 @@ func (s *Store) importIssue(
 			return nil, nil, err
 		}
 		if observation, ok := params.ImportStatusObservations[item.ExternalID]; ok {
-			if _, err := acknowledgeImportStatusObservationTx(ctx, tx, createdMapping.ID, observation); err != nil {
+			if _, err := acknowledgeImportStatusObservationTx(ctx, tx, params, createdMapping.ID, observation); err != nil {
 				return nil, nil, err
 			}
 		}
@@ -350,21 +363,22 @@ func (s *Store) importIssue(
 	if mapping.IssueID == nil {
 		return nil, nil, fmt.Errorf("%w: issue mapping missing issue_id", db.ErrNotFound)
 	}
-	newStatusObservation := false
+	var statusPlan db.ImportStatusPlan
 	observation, hasStatusObservation := params.ImportStatusObservations[item.ExternalID]
 	if hasStatusObservation {
-		newStatusObservation, err = acknowledgeImportStatusObservationTx(ctx, tx, mapping.ID, observation)
+		statusPlan, err = acknowledgeImportStatusObservationTx(ctx, tx, params, mapping.ID, observation)
 		if err != nil {
 			return nil, nil, err
 		}
+		item.OccurrenceMoved = statusPlan.ClearClose
 	}
 	existing, reopenedAt, err := importTarget(ctx, tx, *mapping.IssueID, db.ImportNeedsReopenTime(mapping, item, incoming))
 	if err != nil {
 		return nil, nil, err
 	}
-	if params.ManageStatusSeparately {
+	if params.ManageStatusSeparately && !hasStatusObservation {
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
-	} else if hasStatusObservation && db.ImportKeepsNativeWorkflow(existing, item, newStatusObservation) {
+	} else if hasStatusObservation && db.ImportKeepsNativeWorkflow(existing, item, statusPlan.Apply) {
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 	}
 	sourceCurrent := db.ImportSourceCurrent(mapping.SourceUpdatedAt, item.UpdatedAt)
@@ -389,7 +403,7 @@ func (s *Store) importIssue(
 		_, err := upsertImportMappingTx(ctx, tx, mappingParams)
 		return err
 	}
-	if newStatusObservation && !item.UpdatedAt.After(existing.UpdatedAt) && db.ImportedWorkflowStatusDiffers(existing, item) {
+	if db.ImportAppliesStatusOnly(statusPlan, mapping, existing, item, incoming) {
 		updated, event, err := s.updateImportedIssue(ctx, tx, params, db.ImportedStatusOnlyItem(existing, item), existing, project)
 		if err != nil {
 			return nil, nil, err
@@ -401,7 +415,7 @@ func (s *Store) importIssue(
 		if err := updateMapping(updated.ID); err != nil {
 			return nil, nil, err
 		}
-		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &event, nil
+		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision, finished: db.ImportFinishedIssue(existing, updated)}, &event, nil
 	}
 	if content, newer := db.ImportedContent(params, mapping, existing, item, incoming, reopenedAt); newer {
 		record = incoming
@@ -412,7 +426,7 @@ func (s *Store) importIssue(
 		if err := updateMapping(updated.ID); err != nil {
 			return nil, nil, err
 		}
-		return &importIssueState{item: item, issue: updated, sourceNewer: true, revisionBumped: updated.Revision != existing.Revision, changedLabels: db.ImportChangedLabels(mapping.SourceSnapshot, incoming, presentationLabels)}, &event, nil
+		return &importIssueState{item: item, issue: updated, sourceNewer: true, revisionBumped: updated.Revision != existing.Revision, finished: db.ImportFinishedIssue(existing, updated), changedLabels: db.ImportChangedLabels(mapping.SourceSnapshot, incoming, presentationLabels)}, &event, nil
 	}
 	if db.ImportOwnsSameSourceVersionStatus(params, mapping, existing, item, reopenedAt) {
 		updated, event, err := s.updateImportedIssue(ctx, tx, params, db.ImportedStatusOnlyItem(existing, item), existing, project)
@@ -427,7 +441,7 @@ func (s *Store) importIssue(
 				return nil, nil, err
 			}
 		}
-		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &event, nil
+		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision, finished: db.ImportFinishedIssue(existing, updated)}, &event, nil
 	}
 	if item.CreatedAt.Before(existing.CreatedAt) {
 		healed, event, err := s.healImportedCreatedAt(ctx, tx, params, item, existing, project)

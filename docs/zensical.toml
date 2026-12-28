@@ -76,6 +76,7 @@ nav = [
     ]},
     {"Cron & agents" = [
       {"Cron for teams" = "operations/cron-teams.md"},
+      {"Sandbox workers" = "operations/sandbox-workers.md"},
       {"Agent orchestration" = "operations/agent-orchestration.md"},
       {"MCP Events webhooks" = "operations/mcp-events.md"},
     ]},

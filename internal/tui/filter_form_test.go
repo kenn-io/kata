@@ -7,6 +7,7 @@ import (
 
 	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
+	"go.kenn.io/kata/internal/tui/tuiclient"
 )
 
 // listFilterEqual compares two ListFilter values by every field. The
@@ -14,7 +15,7 @@ import (
 // uses element-wise equality so two label sets with the same contents
 // in the same order match. Direct == fails because ListFilter
 // contains a []string slice.
-func listFilterEqual(a, b ListFilter) bool {
+func listFilterEqual(a, b tuiclient.ListFilter) bool {
 	if a.Status != b.Status || a.Owner != b.Owner ||
 		a.Author != b.Author || a.Search != b.Search ||
 		a.Date != b.Date || a.Day != b.Day {
@@ -50,7 +51,7 @@ func filterFormFixture() Model {
 // with today.
 func TestFilterForm_OwnerCommitReadsThroughValueAccessor(t *testing.T) {
 	m := newTestModel()
-	s := newFilterForm(ListFilter{}, scope{})
+	s := newFilterForm(tuiclient.ListFilter{}, scope{})
 
 	ta := textarea.New()
 	ta.SetValue("  avery  ")
@@ -214,7 +215,7 @@ func TestFilterForm_CommitUsesDedicatedPath(t *testing.T) {
 	if cmd != nil {
 		t.Fatalf("commit produced cmd %T; filters should apply client-side", cmd)
 	}
-	want := ListFilter{Status: "open", Owner: "alice", Search: "login"}
+	want := tuiclient.ListFilter{Status: "open", Owner: "alice", Search: "login"}
 	if !listFilterEqual(nm.list.filter, want) {
 		t.Fatalf("list.filter = %+v, want %+v", nm.list.filter, want)
 	}
@@ -275,13 +276,13 @@ func TestFilterForm_CommitResetsCursorToZero(t *testing.T) {
 // Reset changes the draft fields while the applied filter stays intact.
 func TestFilterForm_CtrlRResetsFieldsOnly_AppliedFilterIntact(t *testing.T) {
 	m := filterFormFixture()
-	m.list.filter = ListFilter{
+	m.list.filter = tuiclient.ListFilter{
 		Status: "open", Owner: "wesm", Search: "bug",
 		Labels: []string{"prio-1", "needs-review"},
 		Date:   dateToday, Day: "2026-11-10",
 	}
 	m = openFilterForm(t, m)
-	want := ListFilter{
+	want := tuiclient.ListFilter{
 		Status: "open", Owner: "wesm", Search: "bug",
 		Labels: []string{"prio-1", "needs-review"},
 		Date:   dateToday, Day: "2026-11-10",
@@ -311,7 +312,7 @@ func TestFilterForm_CtrlRResetsFieldsOnly_AppliedFilterIntact(t *testing.T) {
 // Esc closes the form and leaves the applied filter intact.
 func TestFilterForm_EscKeepsAppliedFilter(t *testing.T) {
 	m := filterFormFixture()
-	m.list.filter = ListFilter{Status: "open", Owner: "wesm", Date: dateToday, Day: "2026-11-10"}
+	m.list.filter = tuiclient.ListFilter{Status: "open", Owner: "wesm", Date: dateToday, Day: "2026-11-10"}
 	m = openFilterForm(t, m)
 	// Make a change inside the form (just type into Owner via tab+keys).
 	m = pressTabN(m, 1)
@@ -319,7 +320,7 @@ func TestFilterForm_EscKeepsAppliedFilter(t *testing.T) {
 	// Esc cancels.
 	nm, _ := stepModel(m, tea.KeyPressMsg{Code: tea.KeyEsc})
 	assertInputKind(t, nm, inputNone)
-	want := ListFilter{Status: "open", Owner: "wesm", Date: dateToday, Day: "2026-11-10"}
+	want := tuiclient.ListFilter{Status: "open", Owner: "wesm", Date: dateToday, Day: "2026-11-10"}
 	if !listFilterEqual(nm.list.filter, want) {
 		t.Fatalf("applied filter changed on Esc: got %+v, want %+v", nm.list.filter, want)
 	}
@@ -387,7 +388,7 @@ func TestFilterForm_NoBranchInRouteFormMutation(t *testing.T) {
 // help text). It MUST contain "filter (form)" so the new entry is
 // discoverable.
 func TestHelpScreen_NoLongerMentionsO(t *testing.T) {
-	out := renderHelp(newKeymap(), 120, ListFilter{})
+	out := renderHelp(newKeymap(), 120, tuiclient.ListFilter{})
 	if strings.Contains(out, "filter by owner") {
 		t.Fatalf("help still mentions retired 'filter by owner':\n%s", out)
 	}
@@ -423,7 +424,7 @@ func TestFilterForm_LabelsField_AnyOfSemantics_AppliesViaCommit(t *testing.T) {
 
 	// Verify the any-of filter actually narrows: feed two issues, one
 	// with "bug", one with "feature"; only the bug row survives.
-	issues := []Issue{
+	issues := []tuiclient.Issue{
 		{UID: "01TEST-aaa1", ShortID: "aaa1", Labels: []string{"bug"}},
 		{UID: "01TEST-bbb2", ShortID: "bbb2", Labels: []string{"feature"}},
 	}
@@ -463,7 +464,7 @@ func TestFilterForm_LabelsField_FreeTypedInAllProjectsScope(t *testing.T) {
 // commit 5b unlocks them.
 func TestRenderChips_IncludesLabelChips(t *testing.T) {
 	defer snapshotInit(t)()
-	out := renderChips(ListFilter{
+	out := renderChips(tuiclient.ListFilter{
 		Status: "open", Owner: "alice",
 		Labels: []string{"bug", "prio-1"},
 	})
@@ -480,7 +481,7 @@ func TestRenderChips_IncludesLabelChips(t *testing.T) {
 // the active label bolded upstream.
 func TestSnapshot_FilterForm_AllAxes(t *testing.T) {
 	defer snapshotInit(t)()
-	s := newFilterForm(ListFilter{
+	s := newFilterForm(tuiclient.ListFilter{
 		Status: "open", Owner: "alice", Search: "login",
 	}, scope{})
 	got := renderCenteredForm(s, 120, 30, time.Time{})
@@ -492,7 +493,7 @@ func TestSnapshot_FilterForm_AllAxes(t *testing.T) {
 // Labels row pre-filled from a non-empty current.Labels slice.
 func TestSnapshot_FilterForm_WithLabelsAxis(t *testing.T) {
 	defer snapshotInit(t)()
-	s := newFilterForm(ListFilter{
+	s := newFilterForm(tuiclient.ListFilter{
 		Status: "open", Owner: "alice", Search: "login",
 		Labels: []string{"bug", "prio-1"},
 	}, scope{})
@@ -513,7 +514,7 @@ func TestSnapshot_List_WithFilterChipsFromModal(t *testing.T) {
 	defer snapshotInit(t)()
 	lm := newListModel()
 	lm.loading = false
-	lm.issues = []Issue{{
+	lm.issues = []tuiclient.Issue{{
 		UID:       "01TEST-42aa",
 		ShortID:   "42aa",
 		Title:     "fix login bug on Safari",
@@ -523,7 +524,7 @@ func TestSnapshot_List_WithFilterChipsFromModal(t *testing.T) {
 		UpdatedAt: snapshotFixedNow.Add(-30 * 60_000_000_000), // 30m
 	}}
 	// The modal commit produces this filter:
-	lm.filter = ListFilter{
+	lm.filter = tuiclient.ListFilter{
 		Status: "open", Owner: "alice", Search: "login",
 		Labels: []string{"bug"},
 	}

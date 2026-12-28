@@ -441,6 +441,8 @@ func TestWebDaemonProxyRestrictsDownstreamOperations(t *testing.T) {
 	}{
 		{name: "ordinary metadata", path: "/api/v1/projects/7/metadata", body: `{}`, want: http.StatusNoContent},
 		{name: "project lookup", path: "/api/v1/projects/resolve", body: `{"name":"example-project"}`, want: http.StatusNoContent},
+		{name: "alias lookup", path: "/api/v1/projects/resolve", body: `{"alias":{"identity":"daemon.example/project","kind":"git"}}`, want: http.StatusNoContent},
+		{name: "alias attachment", path: "/api/v1/projects/resolve", body: `{"name":"example-project","alias":{"identity":"daemon.example/project","kind":"git"}}`, want: http.StatusForbidden},
 		{name: "filesystem project", path: "/api/v1/projects", body: `{"start_path":" "}`, want: http.StatusForbidden},
 		{name: "local embeddings setup", path: "/api/v1/embeddings/local", body: `{}`, want: http.StatusForbidden},
 		{name: "local embeddings turn off", method: http.MethodDelete, path: "/api/v1/embeddings/local", want: http.StatusForbidden},
@@ -467,7 +469,7 @@ func TestWebDaemonProxyRestrictsDownstreamOperations(t *testing.T) {
 			assert.Equal(t, test.want, response.StatusCode)
 		})
 	}
-	assert.Equal(t, int64(2), calls.Load())
+	assert.Equal(t, int64(3), calls.Load())
 }
 
 func TestWebDaemonGatewayAllowsIssueReferenceLookup(t *testing.T) {

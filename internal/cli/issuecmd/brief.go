@@ -31,18 +31,14 @@ func NewBriefCmd() *cobra.Command {
 	}
 }
 
-func buildBrief(ctx context.Context, client *kataclient.Client, raw []byte, project, requestedProject string) (*brief.Context, error) {
+func buildBrief(ctx context.Context, client *kataclient.Client, raw []byte, project string) (*brief.Context, error) {
 	var b showResponseForCLI
 	if err := json.Unmarshal(raw, &b); err != nil {
 		return nil, err
 	}
 	packet := brief.New()
-	linkProject := project
-	if linkProject == "" {
-		linkProject = requestedProject
-	}
 	for _, link := range b.Links {
-		kind, ref := linkLabelFromPOV(link.Type, b.Issue.UID, linkProject, link.From, link.To)
+		kind, ref := linkLabelFromPOV(link.Type, b.Issue.UID, link.From, link.To)
 		peer := link.To
 		if peer.UID == b.Issue.UID {
 			peer = link.From
@@ -110,7 +106,7 @@ func printBrief(w io.Writer, packet *brief.Context, width int) error {
 	for _, issue := range packet.Issues {
 		if err := cli.WriteAgentKVRow(w,
 			cli.AgentRowField("kind", issue.Kind), cli.AgentRowField("ref", issue.Ref),
-			cli.AgentRowField("title", issue.Title), cli.AgentRowField("status", issue.Status),
+			cli.AgentRowField("title", issue.Title).Text(), cli.AgentRowField("status", issue.Status),
 			cli.AgentOptionalRowField("owner", issue.Owner),
 		); err != nil {
 			return err
