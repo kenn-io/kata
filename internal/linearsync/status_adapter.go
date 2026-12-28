@@ -2,7 +2,6 @@ package linearsync
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
@@ -71,7 +70,7 @@ func (r *linearStatusRun) PrefetchStatuses(ctx context.Context, mappings []db.Is
 	}
 	prefetched, err := s.ReadStatuses(ctx, r.config, missing, &r.cache)
 	r.prefetched = prefetched
-	if limited, ok := errors.AsType[*issuesync.StatusError](err); ok && limited != nil && limited.RetryAfter > 0 && !limited.Ambiguous {
+	if issuesync.IsRateLimit(err) {
 		r.prefetchErr = err
 	}
 }

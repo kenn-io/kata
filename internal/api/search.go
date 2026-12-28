@@ -19,3 +19,21 @@ func validateIssueStatusQuery(query url.Values) []error {
 	}
 	return nil
 }
+
+// Resolve rejects explicit empty filters before they can broaden global search.
+func (in *SearchAllRequest) Resolve(ctx huma.Context) []error {
+	u := ctx.URL()
+	q := u.Query()
+	if q.Has("project_id") {
+		return []error{NewError(400, "validation", "project_id is unsupported; use project_ids", "", nil)}
+	}
+	if errs := validateIssueStatusQuery(q); len(errs) != 0 {
+		return errs
+	}
+	ids, err := parseProjectIDs(q)
+	if err != nil {
+		return []error{err}
+	}
+	in.ProjectIDs = ids
+	return nil
+}

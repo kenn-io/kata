@@ -17,6 +17,8 @@ func TestApplyCodexHooks_DedupeTrustAndPreservation(t *testing.T) {
 	contract := map[string]any{"matcher": codexContractSessionStartMatcher, "hooks": []any{expectedCodexContractHandler()}}
 	foreignHandler := map[string]any{"command": "echo example", "type": "command", "timeout": json.Number("13")}
 	foreign := map[string]any{"matcher": "resume", "note": "retain group metadata", "hooks": []any{foreignHandler}}
+	// Codex remembers trust by position, so a removed group leaves an empty one.
+	freed := map[string]any{"hooks": []any{}}
 	mixed := func(handlers ...any) map[string]any {
 		return map[string]any{"matcher": codexSessionStartMatcher, "note": "keep mixed group", "hooks": handlers}
 	}
@@ -26,9 +28,9 @@ func TestApplyCodexHooks_DedupeTrustAndPreservation(t *testing.T) {
 		shifted       bool
 	}{
 		{"contract last", []any{foreign, attention, contract}, []any{foreign, attention}, false},
-		{"contract first", []any{contract, attention, foreign}, []any{attention, foreign}, true},
-		{"foreign after contract", []any{attention, contract, foreign}, []any{attention, foreign}, true},
-		{"foreign before between after", []any{foreign, attention, foreign, contract, foreign}, []any{foreign, attention, foreign, foreign}, true},
+		{"contract first", []any{contract, attention, foreign}, []any{freed, attention, foreign}, false},
+		{"foreign after contract", []any{attention, contract, foreign}, []any{attention, freed, foreign}, false},
+		{"foreign before between after", []any{foreign, attention, foreign, contract, foreign}, []any{foreign, attention, foreign, freed, foreign}, false},
 		{"repeated foreign before contract", []any{foreign, foreign, attention, contract}, []any{foreign, foreign, attention}, false},
 		{"mixed contract last", []any{mixed(foreignHandler, expectedCodexHandler(), expectedCodexContractHandler())}, []any{mixed(foreignHandler, expectedCodexHandler())}, false},
 		{"mixed contract first", []any{mixed(expectedCodexContractHandler(), foreignHandler, expectedCodexHandler())}, []any{mixed(foreignHandler, expectedCodexHandler())}, true},

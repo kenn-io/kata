@@ -91,7 +91,8 @@ func TestApplyCodexHooks_AdoptsPreviousCommand(t *testing.T) {
 	assert.Empty(t, warnings)
 	assert.Equal(t, map[string]any{
 		"hooks": map[string]any{
-			"SessionStart": expectedCodexSessionStartGroups(),
+			// Codex remembers trust by position, so the old group leaves an empty one.
+			"SessionStart": append([]any{map[string]any{"hooks": []any{}}}, expectedCodexSessionStartGroups()...),
 			"SessionEnd":   expectedCodexSessionEndGroups(),
 		},
 	}, readCodexHooks(t, dir))
