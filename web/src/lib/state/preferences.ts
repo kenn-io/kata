@@ -34,63 +34,37 @@ export const defaultPreferences: Preferences = {
   sidebarCollapsed: false,
 }
 
-function preferenceSetting(): Setting<Preferences> {
+export function preferenceSetting(): Setting<Preferences> {
   return new Setting(preferencesStorageKey, cloneDefaults(), {
     parse(raw) {
       try {
         const value = JSON.parse(raw) as Partial<Preferences>
         if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
-        return {
-          theme: value.theme === 'light' || value.theme === 'dark' ? value.theme : 'system',
-          columns: stringArray(value.columns, defaultPreferences.columns),
-          splitDirection: value.splitDirection === 'vertical' ? 'vertical' : 'horizontal',
-          splitSize:
-            typeof value.splitSize === 'number' && value.splitSize >= 160 && value.splitSize <= 4000
-              ? value.splitSize
-              : defaultPreferences.splitSize,
-          collapsedGroups: stringArray(value.collapsedGroups, []),
-          boardCompact: value.boardCompact === true,
-          collapsedBoardColumns: stringArray(value.collapsedBoardColumns, []),
-          boardHighlightRemote: value.boardHighlightRemote !== false,
-          sidebarWidth: sidebarWidth(value.sidebarWidth),
-          sidebarCollapsed: value.sidebarCollapsed === true,
-        }
+        return normalizePreferences(value)
       } catch {
         return undefined
       }
     },
-    format: JSON.stringify,
+    format: (value) => JSON.stringify(normalizePreferences(value)),
   })
 }
 
-export function loadPreferences(): Preferences {
-  return preferenceSetting().value
-}
-
-export function savePreferences(value: Preferences): void
-export function savePreferences(value: Partial<Preferences> & Record<string, unknown>): void
-export function savePreferences(value: Partial<Preferences>): void {
-  const setting = preferenceSetting()
-  const current = { ...setting.value, ...value }
-  const allowed: Preferences = {
-    theme:
-      current.theme === 'light' || current.theme === 'dark' || current.theme === 'system'
-        ? current.theme
-        : 'system',
-    columns: stringArray(current.columns, defaultPreferences.columns),
-    splitDirection: current.splitDirection === 'vertical' ? 'vertical' : 'horizontal',
+function normalizePreferences(value: Partial<Preferences>): Preferences {
+  return {
+    theme: value.theme === 'light' || value.theme === 'dark' ? value.theme : 'system',
+    columns: stringArray(value.columns, defaultPreferences.columns),
+    splitDirection: value.splitDirection === 'vertical' ? 'vertical' : 'horizontal',
     splitSize:
-      typeof current.splitSize === 'number' && current.splitSize >= 160 && current.splitSize <= 4000
-        ? current.splitSize
+      typeof value.splitSize === 'number' && value.splitSize >= 160 && value.splitSize <= 4000
+        ? value.splitSize
         : defaultPreferences.splitSize,
-    collapsedGroups: stringArray(current.collapsedGroups, []),
-    boardCompact: current.boardCompact === true,
-    collapsedBoardColumns: stringArray(current.collapsedBoardColumns, []),
-    boardHighlightRemote: current.boardHighlightRemote !== false,
-    sidebarWidth: sidebarWidth(current.sidebarWidth),
-    sidebarCollapsed: current.sidebarCollapsed === true,
+    collapsedGroups: stringArray(value.collapsedGroups, []),
+    boardCompact: value.boardCompact === true,
+    collapsedBoardColumns: stringArray(value.collapsedBoardColumns, []),
+    boardHighlightRemote: value.boardHighlightRemote !== false,
+    sidebarWidth: sidebarWidth(value.sidebarWidth),
+    sidebarCollapsed: value.sidebarCollapsed === true,
   }
-  setting.set(allowed)
 }
 
 export function originStabilityWarning(originStable: boolean): string | undefined {

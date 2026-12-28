@@ -564,7 +564,8 @@
       : current
   }
 
-  function setColumnVisibility(next: KataTaskColumnVisibility): void {
+  function setColumnVisibility(column: KataOptionalTaskColumn, checked: boolean): void {
+    const next = { ...columnVisibility, [column]: checked }
     const activeSortColumn = optionalColumnForSort(sort.key)
     const nextSort =
       activeSortColumn && columnVisibility[activeSortColumn]
@@ -575,7 +576,7 @@
       persistSort(sort)
     }
     columnVisibility = next
-    persistKataTaskColumnVisibility(next)
+    persistKataTaskColumnVisibility({ ...loadKataTaskColumnVisibility(), [column]: checked })
   }
 
   let resizeStartWidths: Partial<Record<KataOptionalTaskColumn | 'date' | 'closed', number>> = {}
@@ -625,7 +626,7 @@
     event: SplitResizeEvent,
   ): void {
     updateColumnWidth(column, event)
-    persistKataTaskColumnWidths(columnWidths)
+    persistKataTaskColumnWidths({ ...loadKataTaskColumnWidths(), [column]: columnWidths[column] })
   }
 
   function copyTaskID(issue: KataTaskSummary): void {

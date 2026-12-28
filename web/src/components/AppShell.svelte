@@ -146,7 +146,7 @@
     /** The page's own daemon is selected and signed in, even while its authority refreshes. */
     daemonSettingsSelected?: boolean | undefined
     onDaemonSettingsSaved?: (() => void) | undefined
-    onPreferencesChange?: ((changes: Partial<Preferences>) => void) | undefined
+    onPreferencesChange?: ((preferences: Preferences) => void) | undefined
     onSelectDaemon?: ((id: string) => void) | undefined
     onOpenDaemon?: (() => void) | undefined
     onRetryConnection?: (() => Promise<void>) | undefined
@@ -580,6 +580,7 @@
   function toggleBoardColumn(columnID: BoardColumnID): void {
     const collapsed = preferences.collapsedBoardColumns.includes(columnID)
     onPreferencesChange({
+      ...preferences,
       collapsedBoardColumns: collapsed
         ? preferences.collapsedBoardColumns.filter((id) => id !== columnID)
         : [...preferences.collapsedBoardColumns, columnID],
@@ -803,12 +804,13 @@
 
   function toggleSplitDirection(): void {
     onPreferencesChange({
+      ...preferences,
       splitDirection: preferences.splitDirection === 'vertical' ? 'horizontal' : 'vertical',
     })
   }
 
   function setSplitDirection(direction: 'horizontal' | 'vertical'): void {
-    onPreferencesChange({ splitDirection: direction })
+    onPreferencesChange({ ...preferences, splitDirection: direction })
   }
 
   // A drag shows its width at once and saves it when the pointer lets go.
@@ -821,7 +823,7 @@
   }
 
   function finishSidebarResize(event: SplitResizeEvent): void {
-    onPreferencesChange({ sidebarWidth: sidebarWidthAfter(event) })
+    onPreferencesChange({ ...preferences, sidebarWidth: sidebarWidthAfter(event) })
     sidebarDragWidth = null
   }
 
@@ -831,7 +833,7 @@
 
   function setSidebarCollapsed(collapsed: boolean): void {
     sidebarToggleFocus = collapsed
-    onPreferencesChange({ sidebarCollapsed: collapsed })
+    onPreferencesChange({ ...preferences, sidebarCollapsed: collapsed })
   }
 
   $effect(() => {
@@ -843,7 +845,7 @@
 
   function resizeSplit(size: number): void {
     if (route.graph) graphSize = size
-    else onPreferencesChange({ splitSize: size })
+    else onPreferencesChange({ ...preferences, splitSize: size })
   }
 
   let graphSize = $state<number | null>(null)
@@ -971,7 +973,8 @@
   function beginProjectCreation(): void {
     if (projectCreationBlockedReason) return
     if (mediumScreen.current) mobileNavigationOpen = true
-    else if (preferences.sidebarCollapsed) onPreferencesChange({ sidebarCollapsed: false })
+    else if (preferences.sidebarCollapsed)
+      onPreferencesChange({ ...preferences, sidebarCollapsed: false })
     creatingProject = true
   }
 
@@ -1462,7 +1465,8 @@
         <SettingsView
           active={settingsSection}
           theme={preferences.theme}
-          onThemeChange={(theme: Preferences['theme']) => onPreferencesChange({ theme })}
+          onThemeChange={(theme: Preferences['theme']) =>
+            onPreferencesChange({ ...preferences, theme })}
           credentialsAvailable={credentialAuditAvailable}
           accessAvailable={accessAdministrationAvailable}
           backupsAvailable={daemonSettingsAvailable}
@@ -1789,7 +1793,8 @@
                   { value: 'compact', label: 'Compact' },
                 ]}
                 value={preferences.boardCompact ? 'compact' : 'comfortable'}
-                onchange={(value) => onPreferencesChange({ boardCompact: value === 'compact' })}
+                onchange={(value) =>
+                  onPreferencesChange({ ...preferences, boardCompact: value === 'compact' })}
                 block
               />
             </div>
@@ -1797,7 +1802,8 @@
               <Checkbox
                 checked={preferences.boardHighlightRemote}
                 label="Highlight changes by others"
-                onchange={(checked) => onPreferencesChange({ boardHighlightRemote: checked })}
+                onchange={(checked) =>
+                  onPreferencesChange({ ...preferences, boardHighlightRemote: checked })}
               />
             </div>
           </DisplayMenu>

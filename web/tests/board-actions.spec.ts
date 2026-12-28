@@ -35,6 +35,22 @@ async function openBoard(page: Page, kata: KataFixture): Promise<void> {
   await expect(column(page, 'Open')).toBeVisible()
 }
 
+test('keeps both board columns collapsed across tabs', async ({ page, context, kata }) => {
+  const credentials = await kata.launch(page)
+  await kata.seedIssue(page, credentials, { title: 'Open task' })
+  await openBoard(page, kata)
+  const other = await context.newPage()
+  await openBoard(other, kata)
+
+  await page.getByRole('button', { name: 'Collapse Closed' }).click()
+  await expect(other.getByRole('button', { name: 'Expand Closed' })).toBeVisible()
+  await other.getByRole('button', { name: 'Collapse In progress' }).click()
+  await expect(page.getByRole('button', { name: 'Expand In progress' })).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Expand Closed' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Expand In progress' })).toBeVisible()
+})
+
 test('claims an Open card from the keyboard, and the daemon records the owner', async ({
   page,
   kata,
