@@ -126,7 +126,6 @@ func TestPassesWhenGeneratorAndGeneratedStaged(t *testing.T) {
 
 	writeFile(t, repo, mcpIconPNG, "generator paired png\n")
 	writeFile(t, repo, generateScript, "#!/bin/sh\necho updated generator\n")
-	require.NoError(t, os.Chmod(filepath.Join(repo, generateScript), 0o750))
 	stageFiles(t, mcpIconPNG, generateScript)
 
 	assertStagedPaths(t, mcpIconPNG, generateScript)
@@ -220,7 +219,6 @@ func initIconRepo(t *testing.T, symlinkTargets ...string) string {
 	writeFile(t, repo, "assets/icons/favicon.ico", "ico\n")
 	writeFile(t, repo, "assets/icons/apple-touch-icon.png", "png\n")
 	writeFile(t, repo, generateScript, "#!/bin/sh\nexit 0\n")
-	require.NoError(t, os.Chmod(filepath.Join(repo, generateScript), 0o750))
 	require.NoError(t, os.MkdirAll(filepath.Join(repo, filepath.Dir(docsIconSymlink)), 0o750))
 
 	gitCommandIn(t, repo, "init", "-q", "-b", "main")
