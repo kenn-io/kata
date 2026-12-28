@@ -208,13 +208,14 @@ func ordinaryAPIBearerRequest(r *http.Request) bool {
 		r.Header.Get("Cookie") == "" && !isBrowserRequest(r)
 }
 
-// CheckWebStartup applies the daemon's existing remote-access policy to a
-// configured browser bind, additionally refuses public literals/hostnames,
-// and accepts a tokenless listener only when its trusted-proxy session is
-// configured on an explicitly trusted private network.
+// CheckWebStartup rejects public browser addresses and applies the daemon's
+// remote-access policy only to non-loopback listeners.
 func CheckWebStartup(listen string, auth config.AuthConfig, insecureReadonly, trustedProxySession bool) error {
 	if err := daemonruntime.ValidateNonPublicAddress(listen); err != nil {
 		return err
+	}
+	if !isNonLoopbackTCP(listen) {
+		return nil
 	}
 	return checkAuthStartup(listen, authPolicy{
 		Token:                                    auth.Token,
