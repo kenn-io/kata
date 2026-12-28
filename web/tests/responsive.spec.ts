@@ -876,3 +876,33 @@ function iconOffsets(options: Locator) {
     }),
   )
 }
+
+test('resizing the sidebar keeps the theme chosen in another tab', async ({
+  page,
+  context,
+  kata,
+}) => {
+  await page.emulateMedia({ colorScheme: 'light' })
+  await kata.launch(page)
+  const settings = await context.newPage()
+  await settings.goto(page.url())
+  await settings.getByRole('button', { name: 'Settings', exact: true }).click()
+  await settings.getByRole('button', { name: 'General' }).click()
+  await settings.getByRole('radio', { name: 'Dark' }).click()
+  await expect(settings.locator('html')).toHaveClass(/\bdark\b/)
+
+  const sidebar = page.locator('.kata-sidebar')
+  const width = (await sidebar.boundingBox())!.width
+  const grip = (await page.getByRole('separator', { name: 'Resize sidebar' }).boundingBox())!
+  const x = grip.x + grip.width / 2
+  const y = grip.y + grip.height / 2
+  await page.mouse.move(x, y)
+  await page.mouse.down()
+  await page.mouse.move(x + 90, y, { steps: 5 })
+  await page.mouse.up()
+  await expect(sidebar).toHaveCSS('width', `${width + 90}px`)
+
+  await page.reload()
+  await expect(sidebar).toHaveCSS('width', `${width + 90}px`)
+  await expect(page.locator('html')).toHaveClass(/\bdark\b/)
+})

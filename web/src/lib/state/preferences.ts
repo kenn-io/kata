@@ -70,7 +70,8 @@ export function loadPreferences(): Preferences {
 export function savePreferences(value: Preferences): void
 export function savePreferences(value: Partial<Preferences> & Record<string, unknown>): void
 export function savePreferences(value: Partial<Preferences>): void {
-  const current = { ...cloneDefaults(), ...value }
+  const setting = preferenceSetting()
+  const current = { ...setting.value, ...value }
   const allowed: Preferences = {
     theme:
       current.theme === 'light' || current.theme === 'dark' || current.theme === 'system'
@@ -89,7 +90,7 @@ export function savePreferences(value: Partial<Preferences>): void {
     sidebarWidth: sidebarWidth(current.sidebarWidth),
     sidebarCollapsed: current.sidebarCollapsed === true,
   }
-  preferenceSetting().set(allowed)
+  setting.set(allowed)
 }
 
 export function originStabilityWarning(originStable: boolean): string | undefined {

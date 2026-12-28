@@ -2693,7 +2693,7 @@ describe('AppShell', () => {
       edges: [],
       unresolved_refs: [],
     }
-    const onPreferencesChange = vi.fn<(preferences: Preferences) => void>()
+    const onPreferencesChange = vi.fn<(changes: Partial<Preferences>) => void>()
     const view = render(AppShell, {
       props: {
         route: {
@@ -2865,7 +2865,7 @@ describe('AppShell', () => {
       recurrences: [],
       history: [],
     }
-    const onPreferencesChange = vi.fn<(preferences: Preferences) => void>()
+    const onPreferencesChange = vi.fn<(changes: Partial<Preferences>) => void>()
     const view = render(AppShell, {
       props: {
         route: {
@@ -2898,9 +2898,7 @@ describe('AppShell', () => {
     expect(screen.getByRole('separator', { name: 'Resize Kata panes' })).not.toBeNull()
     await fireEvent.click(screen.getByRole('button', { name: 'Display' }))
     await fireEvent.click(screen.getByRole('radio', { name: 'Below list' }))
-    expect(onPreferencesChange).toHaveBeenCalledWith(
-      expect.objectContaining({ splitDirection: 'vertical', splitSize: 420 }),
-    )
+    expect(onPreferencesChange).toHaveBeenCalledWith({ splitDirection: 'vertical' })
     await view.rerender({
       route: {
         kind: 'kata',
@@ -3294,7 +3292,7 @@ describe('AppShell', () => {
     const empty = snapshot()
     empty.catalog = []
     empty.collection = []
-    const onPreferencesChange = vi.fn<(preferences: Preferences) => void>()
+    const onPreferencesChange = vi.fn<(changes: Partial<Preferences>) => void>()
     render(AppShell, {
       props: {
         route: {
@@ -3322,7 +3320,7 @@ describe('AppShell', () => {
   })
 
   test('collapsing and expanding the sidebar moves focus to the other toggle', async () => {
-    const onPreferencesChange = vi.fn<(preferences: Preferences) => void>()
+    const onPreferencesChange = vi.fn<(changes: Partial<Preferences>) => void>()
     const view = render(AppShell, {
       props: {
         route: {
@@ -3344,12 +3342,16 @@ describe('AppShell', () => {
     const collapse = screen.getByRole('button', { name: 'Collapse sidebar' })
     collapse.focus()
     await fireEvent.click(collapse)
-    await view.rerender({ preferences: onPreferencesChange.mock.lastCall![0] })
+    await view.rerender({
+      preferences: { ...defaultPreferences, ...onPreferencesChange.mock.lastCall![0] },
+    })
     const expand = screen.getByRole('button', { name: 'Expand sidebar' })
     await waitFor(() => expect(document.activeElement).toBe(expand))
 
     await fireEvent.click(expand)
-    await view.rerender({ preferences: onPreferencesChange.mock.lastCall![0] })
+    await view.rerender({
+      preferences: { ...defaultPreferences, ...onPreferencesChange.mock.lastCall![0] },
+    })
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Collapse sidebar' })),
     )

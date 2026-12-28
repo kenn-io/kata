@@ -239,7 +239,7 @@
         ? 'host'
         : 'unavailable',
   )
-  let preferences = $state(loadPreferences())
+  const preferences = $state(loadPreferences())
   // How many closed issues the board's Closed column has loaded from the server.
   let boardClosedLimit = defaultDoneLimit
   let logbookLimit: number | 'all' = logbookPageSize
@@ -564,9 +564,9 @@
     }
   })
 
-  function updatePreferences(next: Preferences): void {
-    preferences = next
-    savePreferences(next)
+  function updatePreferences(changes: Partial<Preferences>): void {
+    Object.assign(preferences, changes)
+    savePreferences(changes)
   }
 
   async function login(token: string, requestedPath: string): Promise<void> {
