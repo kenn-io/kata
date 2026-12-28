@@ -205,8 +205,11 @@ func issueStatus(issue Issue) string {
 }
 
 func issueClosedReason(issue Issue) string {
-	if issue.StateReason != nil && strings.ToLower(strings.TrimSpace(*issue.StateReason)) == "not_planned" {
-		return "wontfix"
+	if issue.StateReason != nil {
+		switch strings.ToLower(strings.TrimSpace(*issue.StateReason)) {
+		case "not_planned", "duplicate":
+			return "wontfix"
+		}
 	}
 	return "done"
 }

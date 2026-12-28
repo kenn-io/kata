@@ -65,17 +65,17 @@ func PlanScheduledReached(current jsontext.Value, now, floor time.Time, defaultT
 		}
 	}
 	if instant.Before(floor) {
-		if _, setAt := scheduledValueSet(history, value); setAt.Before(floor) {
+		if _, setAt := ScheduledValueSet(history, value); setAt.Before(floor) {
 			return nil, nil
 		}
 	}
 	return &IssuePlanningDate{Field: "scheduled_on", Value: value, Timezone: timezone, Instant: instant}, nil
 }
 
-// scheduledValueSet returns who made the latest edit that set scheduled_on to
+// ScheduledValueSet returns who made the latest edit that set scheduled_on to
 // value, and when, or zero values when no edit did. A snapshot or restatement
 // copies an earlier value, so it is not an edit.
-func scheduledValueSet(history []Event, value string) (string, time.Time) {
+func ScheduledValueSet(history []Event, value string) (string, time.Time) {
 	var setValue, setBy string
 	var setAt time.Time
 	ordered := append([]Event(nil), history...)

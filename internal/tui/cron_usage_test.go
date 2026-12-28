@@ -1,86 +1,17 @@
 package tui
 
 import (
-	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"regexp"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/require"
-	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kata/pkg/client/generated"
 )
-
-// cronUsageDaemon is a fake daemon for project 7 serving the fixture's cron
-// lists, the capabilities document with the usage source currently in source
-// ("error" fails that read), and a complete $2.41 usage answer for the fixture
-// run. It counts usage requests.
-func cronUsageDaemon(t *testing.T, data cronData, source *atomic.Value) (*httptest.Server, *atomic.Int64) {
-	t.Helper()
-	var usage atomic.Int64
-	base := "/api/v1/projects/7/cron"
-	runUID := data.runs[0].UID
-	write := func(w http.ResponseWriter, body any) {
-		w.Header().Set("Content-Type", "application/json")
-		if err := json.MarshalWrite(w, body); err != nil {
-			t.Error(err)
-		}
-	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		source, _ := source.Load().(string)
-		switch {
-		case r.Method != http.MethodGet:
-			w.WriteHeader(http.StatusAccepted)
-			_, _ = w.Write([]byte(`{"status":"queued"}`))
-		case r.URL.Path == "/api/v1/health":
-			write(w, map[string]any{"ok": true, "api_schema_version": "0.100.0"})
-		case r.URL.Path == base+"/jobs":
-			write(w, map[string]any{"jobs": data.jobs})
-		case r.URL.Path == base+"/workflows":
-			write(w, map[string]any{"workflows": data.workflows})
-		case r.URL.Path == base+"/runs":
-			write(w, map[string]any{"runs": data.runs})
-		case r.URL.Path == base+"/capabilities" && source == "error":
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusInternalServerError)
-			_, _ = w.Write([]byte(`{"status":500,"error":{"code":"internal_error","message":"daemon busy"}}`))
-		case r.URL.Path == base+"/capabilities":
-			write(w, map[string]any{
-				"project_uid":    "01ARZ3NDEKTSV4RRFFQ69G5FB5",
-				"event_features": []string{"cron_v1", "cron_run_sessions_v1"},
-				"usage":          map[string]string{"source": source},
-			})
-		case r.URL.Path == base+"/runs/"+runUID+"/usage":
-			usage.Add(1)
-			if source != "agentsview" {
-				http.Error(w, `{"code":"usage_disabled"}`, http.StatusServiceUnavailable)
-				return
-			}
-			w.Header().Set("Cache-Control", "private, no-store")
-			write(w, map[string]any{
-				"run_uid": runUID, "state": "complete", "cost_microdollars": int64(2410000), "estimated": false,
-				"sessions_incomplete": false, "fetched_at": snapshotFixedNow,
-				"sessions": []map[string]any{{
-					"agent": "claude", "session_id": "00000000-0000-4000-8000-000000000001", "step": "main",
-					"state": "priced", "canonical_session_id": "00000000-0000-4000-8000-000000000001",
-					"cost_microdollars": int64(2410000), "cost_source": "reported",
-				}},
-			})
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(srv.Close)
-	return srv, &usage
-}
 
 // cronUsageSettle delivers each command's messages back through Update until
 // no command remains.
@@ -96,82 +27,22 @@ func cronUsageSettle(t *testing.T, m Model, cmd tea.Cmd) Model {
 	return m
 }
 
-// TestCronRunUsageOpenDetail covers the spec's done-when for the TUI run
-// detail: with usage on, opening a run with sessions shows its cost after one
-// usage request; with usage off there is no cost line and no usage request.
-// When the usage source could not be read, the cost says so and no usage
-// request is sent.
-func TestCronRunUsageOpenDetail(t *testing.T) {
-	for _, tc := range []struct {
-		source  string
-		enabled bool
-	}{
-		{"agentsview", true},
-		{"none", false},
-		{"error", false},
-	} {
-		t.Run(tc.source, func(t *testing.T) {
-			m := cronFixture(t)
-			m.sseCh = nil
-			m.height = 40
-			data := *m.cron.data
-			data.runs = slices.Clone(data.runs)
-			data.runs[0].Summary.Sessions = []generated.SessionResponse{{Agent: "claude", SessionID: "00000000-0000-4000-8000-000000000001", Step: new("main")}}
-			var source atomic.Value
-			source.Store(tc.source)
-			srv, usage := cronUsageDaemon(t, data, &source)
-			m.api = tuiclient.NewClient(srv.URL, srv.Client())
-
-			// The existing refresh key rereads the cron data from the daemon.
-			m, cmd := updateModel(m, keyRune('r'))
-			m = cronUsageSettle(t, m, cmd)
-			require.Zero(t, usage.Load(), "lists never read usage")
-			m = sendRune(m, '3')
-			m, cmd = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEnter})
-			m = cronUsageSettle(t, m, cmd)
-			require.Len(t, m.cron.stack, 1)
-			require.Equal(t, data.runs[0].UID, m.cron.stack[0].ref.uid)
-
-			body := stripANSI(m.viewBody())
-			if tc.source == "error" {
-				unavailable := regexp.MustCompile(`project policy: internal_error: daemon busy`)
-				require.Regexp(t, unavailable, body)
-				require.Zero(t, usage.Load())
-				// A source last read as off is not known to be off once its
-				// next read fails; r recovers when the daemon answers again.
-				for _, next := range []string{"none", "error", "agentsview"} {
-					source.Store(next)
-					m, cmd = updateModel(m, keyRune('r'))
-					m = cronUsageSettle(t, m, cmd)
-					body = stripANSI(m.viewBody())
-					switch next {
-					case "none":
-						require.NotContains(t, body, "Live cost:")
-					case "error":
-						require.Regexp(t, unavailable, body)
-					case "agentsview":
-						require.Regexp(t, regexp.MustCompile(`Live cost:\s+\$2\.41\b`), body)
-					}
-				}
-				require.Equal(t, int64(1), usage.Load())
-				return
-			}
-			if tc.enabled {
-				require.Regexp(t, regexp.MustCompile(`Live cost:\s+\$2\.41\b`), body)
-				require.Equal(t, int64(1), usage.Load())
-				m, cmd = updateModel(m, keyRune('r'))
-				m = cronUsageSettle(t, m, cmd)
-				require.Regexp(t, regexp.MustCompile(`Live cost:\s+\$2\.41\b`), stripANSI(m.viewBody()))
-				require.Equal(t, int64(2), usage.Load())
-				return
-			}
-			require.False(t, strings.Contains(body, "Live cost:"), body)
-			require.Zero(t, usage.Load())
-			m, cmd = updateModel(m, keyRune('r'))
-			m = cronUsageSettle(t, m, cmd)
-			require.NotContains(t, stripANSI(m.viewBody()), "Live cost:")
-			require.Zero(t, usage.Load(), "r with usage off reads no usage")
-		})
+// With AgentsView off, a run shows no cost and none is read. When the setting
+// was never read, the page says why instead of guessing.
+func TestCronRunUsageOff(t *testing.T) {
+	for _, failed := range []error{nil, errors.New("daemon busy")} {
+		m, a := historyFixture(t, nil)
+		a.data.projectErr = failed
+		m, cmd := updateModel(m, keyRune('r'))
+		m = cronUsageSettle(t, m, cmd)
+		m = sendRune(m, '3')
+		m, cmd = pressEnter(m)
+		m = cronUsageSettle(t, m, cmd)
+		body := stripANSI(m.viewBody())
+		require.Contains(t, body, "runs / "+a.data.runs[0].UID)
+		require.NotContains(t, body, "Live cost:")
+		require.Equal(t, failed != nil, strings.Contains(body, "project policy: daemon busy"))
+		require.Empty(t, a.usageReads)
 	}
 }
 
@@ -356,20 +227,34 @@ func TestCronRunUsageStates(t *testing.T) {
 	}
 }
 
-// A partly priced answer adds a line above the links, which must not move the
-// selection to another one.
+// Cost text above the links grows and shrinks as it loads, refreshes, and goes
+// stale. The selection must stay on its link at any width.
 func TestCronRunUsageKeepsSelectedLink(t *testing.T) {
-	m, _, cmd := cronUsageModel(t, generated.RunUsage{State: generated.RunUsageStatePartial, CostMicrodollars: new(int64(1205000)), Sessions: cronUsageSessions("reported", 1205000, generated.RunSessionStatePriced, generated.RunSessionStateUnpriced)})
-	workflow := cronRef{cronWorkflows, m.cron.data.workflows[0].UID}
-	m = cursorOn(t, m, workflow)
-	before := m.cron.stack[0].cursor
-	for _, msg := range cronUsageRead(cmd) {
-		m, _ = updateModel(m, msg)
+	for _, width := range []int{50, 80} {
+		for _, failed := range []string{"", "runs", "project"} {
+			t.Run(fmt.Sprint(width, failed), func(t *testing.T) {
+				m, a, cmd := cronUsageModel(t, generated.RunUsage{State: generated.RunUsageStatePartial, CostMicrodollars: new(int64(1205000)), Sessions: cronUsageSessions("reported", 1205000, generated.RunSessionStatePriced, generated.RunSessionStateUnpriced)})
+				m, _ = updateModel(m, tea.WindowSizeMsg{Width: width, Height: 60})
+				workflow := cronRef{cronWorkflows, m.cron.data.workflows[0].UID}
+				m = cursorOn(t, m, workflow)
+				before := m.cron.stack[0].cursor
+				m = cronUsageSettle(t, m, cmd)
+				require.Contains(t, stripANSI(m.viewBody()), "codex 00000000: unpriced")
+				require.NotEqual(t, before, m.cron.stack[0].cursor)
+				switch failed {
+				case "runs":
+					a.data.runsErr = errors.New("runs read failed")
+				case "project":
+					a.data.projectErr = errors.New("daemon offline")
+				}
+				m, cmd = updateModel(m, keyRune('r'))
+				m = cronUsageSettle(t, m, cmd)
+				require.Equal(t, failed != "", strings.Contains(stripANSI(m.viewBody()), "(stale)"))
+				m, _ = pressEnter(m)
+				require.Equal(t, workflow, m.cron.stack[len(m.cron.stack)-1].ref)
+			})
+		}
 	}
-	require.Contains(t, stripANSI(m.viewBody()), "codex 00000000: unpriced")
-	require.NotEqual(t, before, m.cron.stack[0].cursor)
-	m, _ = pressEnter(m)
-	require.Equal(t, workflow, m.cron.stack[len(m.cron.stack)-1].ref)
 }
 
 func TestCronRunUsageFromJobHistory(t *testing.T) {
@@ -469,9 +354,18 @@ func TestCronRunUsageRefreshCoalescesRevision(t *testing.T) {
 	}
 }
 
-// A failed runs list keeps the last cost on screen as stale, and the next
-// list that loads prices the run again, with or without r.
+// A failed read of the runs or of the AgentsView setting keeps the last cost on
+// screen as stale. The next read that works prices the run again, with or
+// without r.
 func TestCronRunUsageRefreshReloadError(t *testing.T) {
+	t.Run("runs", func(t *testing.T) { testCronUsageReloadError(t, func(data *cronData) *error { return &data.runsErr }) })
+	t.Run("project", func(t *testing.T) {
+		testCronUsageReloadError(t, func(data *cronData) *error { return &data.projectErr })
+	})
+}
+
+func testCronUsageReloadError(t *testing.T, failure func(*cronData) *error) {
+	t.Helper()
 	usage := generated.RunUsage{State: generated.RunUsageStateComplete, CostMicrodollars: new(int64(2410000)), Sessions: cronUsageSessions("reported", 1205000, generated.RunSessionStatePriced, generated.RunSessionStatePriced)}
 	m, a, cmd := cronUsageModel(t, usage)
 	m.width = 120
@@ -481,14 +375,14 @@ func TestCronRunUsageRefreshReloadError(t *testing.T) {
 		require.Contains(t, stripANSI(m.viewBody()), "Live cost:  $2.41 · refreshing…")
 		m = cronUsageSettle(t, m, cmd)
 	}
-	a.data.runsErr = errors.New("runs read failed")
+	*failure(&a.data) = errors.New("read failed")
 	for range 2 {
 		refresh()
 		require.False(t, m.cron.usage.loading)
-		require.Contains(t, stripANSI(m.viewBody()), "Live cost:  $2.41 · last known (stale) · unavailable: runs read failed · r: refresh")
+		require.Contains(t, stripANSI(m.viewBody()), "Live cost:  $2.41 · last known (stale) · unavailable: read failed · r: refresh")
 		require.Len(t, a.usageReads, 1)
 	}
-	a.data.runsErr = nil
+	*failure(&a.data) = nil
 	m.cron.events++
 	m, cmd = updateModel(m, tea.FocusMsg{})
 	m = cronUsageSettle(t, m, cmd)

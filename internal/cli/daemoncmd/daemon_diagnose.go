@@ -11,6 +11,7 @@ import (
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/daemon/federationapi"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/textsafe"
 )
 
 func daemonDiagnoseCmd() *cobra.Command {
@@ -98,7 +99,7 @@ func printDaemonDiagnosis(cmd *cobra.Command, result cli.DaemonDiagnosis) error 
 		}
 	}
 	if result.Message != "" {
-		if _, err = fmt.Fprintf(cmd.OutOrStdout(), "  reason: %s\n", result.Message); err != nil {
+		if _, err = fmt.Fprintf(cmd.OutOrStdout(), "  reason: %s\n", textsafe.Line(result.Message)); err != nil {
 			return err
 		}
 	}
@@ -128,7 +129,7 @@ func printDaemonDiagnosis(cmd *cobra.Command, result cli.DaemonDiagnosis) error 
 		}
 	}
 	if result.Project != "" {
-		if _, err = fmt.Fprintf(cmd.OutOrStdout(), "  project: %s (%s)\n", result.Project, result.ProjectUID); err != nil {
+		if _, err = fmt.Fprintf(cmd.OutOrStdout(), "  project: %s (%s)\n", textsafe.Line(result.Project), textsafe.Line(result.ProjectUID)); err != nil {
 			return err
 		}
 	}

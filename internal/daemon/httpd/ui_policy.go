@@ -127,8 +127,9 @@ func EffectiveUIPolicy(ctx context.Context, cfg Config, anyEnabledSpoke bool) UI
 			policy.Capabilities.AllowedActions = IssueScopedAllowedActions(policy.Capabilities.Writable)
 		}
 		// Only this computer's own browser searches by meaning across projects.
+		state := cfg.Search()
 		policy.Capabilities.SearchByMeaning = principal.Kind == PrincipalWebLocal &&
-			policy.Capabilities.Writable && cfg.Embedder != nil && cfg.VectorIndex != nil &&
+			policy.Capabilities.Writable && state.Embedder != nil && state.VectorIndex != nil &&
 			cfg.EmbeddingUnavailableReason == ""
 	}
 	return policy

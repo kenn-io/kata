@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/metadata"
 	"go.kenn.io/kata/internal/teammate"
@@ -582,7 +583,7 @@ func (d *Store) createIssue(ctx context.Context, p db.CreateIssueParams) (db.Iss
 }
 
 func (d *Store) createIssueTx(ctx context.Context, tx *sql.Tx, p db.CreateIssueParams) (int64, db.Event, error) {
-	if err := db.CheckRecurringMetadataWrite(ctx, p.Metadata); err != nil {
+	if err := crondb.CheckRecurringMetadataWrite(ctx, p.Metadata); err != nil {
 		return 0, db.Event{}, err
 	}
 	// Normalize: a non-nil pointer to "" is treated as no owner. The payload
@@ -1918,14 +1919,10 @@ func (d *Store) closeIssueGuarded(
 		events = append(events, auditEvents...)
 		lastEventID = auditEvents[len(auditEvents)-1].ID
 	}
-	if p.Reason == "done" && issue.RecurrenceID != nil && issue.OccurrenceKey != nil {
-		if _, err := d.materializeNextTx(db.WithoutEventTeammate(ctx), tx, *issue.RecurrenceID,
-			*issue.OccurrenceKey, true, p.Actor); err != nil {
-			return db.Issue{}, nil, false, fmt.Errorf("materialize next recurrence: %w", err)
-		}
-		generated, err := eventsAfterTx(ctx, tx, lastEventID)
+	if p.Reason == "done" {
+		generated, err := d.advanceRecurrenceTx(ctx, tx, issue, p.Actor, lastEventID)
 		if err != nil {
-			return db.Issue{}, nil, false, fmt.Errorf("load recurrence materialization events: %w", err)
+			return db.Issue{}, nil, false, err
 		}
 		events = append(events, generated...)
 	}

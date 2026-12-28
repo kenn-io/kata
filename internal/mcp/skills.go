@@ -27,6 +27,7 @@ var skillGuides = []skillGuide{
 	{name: "scheduling", title: "Park, schedule and set deadlines", summary: "Defer work, set deadlines and return deferred issues to the queue.", tools: []string{"kata.set_schedule", "kata.set_deadline", "kata.set_metadata"}},
 	{name: "events", title: "Follow activity with events", summary: "Resume activity from a cursor and recover from resets.", tools: []string{"kata.events"}},
 	{name: "cron", title: "Author cron jobs", summary: "Pick the job kind, use known IDs, choose agent and model, stagger, verify and report the next occurrence.", tools: []string{"kata.cron_capabilities", "kata.cron_new_uid", "kata.cron_jobs", "kata.cron_job", "kata.cron_job_validate", "kata.cron_job_create", "kata.cron_job_update", "kata.cron_job_delete", "kata.cron_job_restore", "kata.cron_job_pause", "kata.cron_job_resume", "kata.cron_workflows", "kata.cron_workflow", "kata.cron_workflow_create", "kata.cron_runs", "kata.cron_run"}},
+	{name: "sandbox", title: "Give sandbox workers access", summary: "Choose one assignment, project access or an offline copy, then issue, check, replace and revoke one credential per worker.", tools: []string{"kata.token_create", "kata.tokens", "kata.token_revoke", "kata.federation_enrollment_revoke", "kata.team_member_set"}},
 }
 
 // SkillGuides returns guide names in catalog order.
@@ -46,6 +47,13 @@ func SkillMarkdown(name string) (string, bool) {
 			return "", false
 		}
 		return page + "\n" + agentguide.MCPCronSteps, true
+	}
+	if name == "sandbox" {
+		page, err := guidePage("operations/sandbox-workers.md")
+		if err != nil {
+			return "", false
+		}
+		return page + "\n" + agentguide.MCPSandboxSteps, true
 	}
 	return agentguide.MCPGuide(name)
 }
@@ -69,7 +77,7 @@ type SkillsOutput struct {
 }
 
 func registerSkillsTool(server *sdkmcp.Server) {
-	addTool(server, "kata.skills", "Kata how-to guides", `Native guides for this server's Kata tools. Use name=setup for exact MCP-only managed instructions and a caller-side edit plan (no files are read/written); quickstart for typed examples; workflow before your first write. Other topics: issues, claiming, closing, teammates, scheduling, events, and cron before writing a cron job. Omit name for the catalog. Fixed content only; no arbitrary files or paths.`, toolHints(true, false, false), toolHandlers{}.skills)
+	addTool(server, "kata.skills", "Kata how-to guides", `Native guides for this server's Kata tools. Use name=setup for exact MCP-only managed instructions and a caller-side edit plan (no files are read/written); quickstart for typed examples; workflow before your first write. Other topics: issues, claiming, closing, teammates, scheduling, events, cron before writing a cron job, and sandbox before giving access to a temporary worker or VM, or enrolling a spoke for one. Omit name for the catalog. Fixed content only; no arbitrary files or paths.`, toolHints(true, false, false), toolHandlers{}.skills)
 }
 
 func (toolHandlers) skills(_ context.Context, _ *sdkmcp.CallToolRequest, input SkillsInput) (*sdkmcp.CallToolResult, SkillsOutput, error) {

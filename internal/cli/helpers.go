@@ -11,10 +11,13 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 	gitcmd "go.kenn.io/kit/git/cmd"
+
+	"go.kenn.io/kata/internal/textsafe"
 )
 
 // Exit codes per spec §4.7.
@@ -79,6 +82,11 @@ type gitUserFn func(context.Context) (string, error)
 
 // ResolveBody returns text from at most one source. It returns an empty string
 // for an empty source or no source, and an error if reading a source fails.
+// maxBodyFileBytes matches the daemon's 1 MiB request body limit so oversized
+// --body-file / --body-stdin inputs fail fast with a validation error naming
+// the input source rather than hitting a generic transport/internal error.
+const maxBodyFileBytes = 1 << 20
+
 func ResolveBody(b BodySources, stdin io.Reader) (string, error) {
 	count := 0
 	if b.BodySet {
@@ -98,20 +106,39 @@ func ResolveBody(b BodySources, stdin io.Reader) (string, error) {
 		return b.Body, nil
 	case b.FileSet:
 		//nolint:gosec // user-supplied path is the whole point of --body-file
-		bs, err := os.ReadFile(b.File)
+		f, err := os.Open(b.File)
 		if err != nil {
 			return "", &Error{Message: fmt.Sprintf("read %s: %v", b.File, err), Kind: KindValidation, ExitCode: ExitValidation}
+		}
+		defer func() { _ = f.Close() }()
+		bs, err := io.ReadAll(io.LimitReader(f, maxBodyFileBytes+1))
+		if err != nil {
+			return "", &Error{Message: fmt.Sprintf("read %s: %v", b.File, err), Kind: KindValidation, ExitCode: ExitValidation}
+		}
+		if len(bs) > maxBodyFileBytes {
+			return "", &Error{
+				Message:  fmt.Sprintf("body file %q exceeds %d bytes", b.File, maxBodyFileBytes),
+				Kind:     KindValidation,
+				ExitCode: ExitValidation,
+			}
 		}
 		return decodeBody(b.File, bs)
 	case b.Stdin:
 		if stdin == nil {
 			stdin = os.Stdin
 		}
-		var buf bytes.Buffer
-		if _, err := io.Copy(&buf, stdin); err != nil {
+		bs, err := io.ReadAll(io.LimitReader(stdin, maxBodyFileBytes+1))
+		if err != nil {
 			return "", &Error{Message: fmt.Sprintf("read stdin: %v", err), Kind: KindValidation, ExitCode: ExitValidation}
 		}
-		return decodeBody("stdin", buf.Bytes())
+		if len(bs) > maxBodyFileBytes {
+			return "", &Error{
+				Message:  fmt.Sprintf("stdin body exceeds %d bytes", maxBodyFileBytes),
+				Kind:     KindValidation,
+				ExitCode: ExitValidation,
+			}
+		}
+		return decodeBody("stdin", bs)
 	default:
 		return "", nil
 	}
@@ -200,6 +227,28 @@ func EmitJSON(w io.Writer, v any) error {
 		buf.Write(payload[1 : len(payload)-1])
 	}
 	buf.WriteString("}\n")
-	_, err = w.Write(buf.Bytes())
+	_, err = io.WriteString(w, JSONForDisplay(w, CurrentOutputMode(), buf.String()))
 	return err
+}
+
+// JSONForDisplay returns the JSON text to write to w. JSON escapes ESC but not
+// the C1 controls or invisible characters, so when a command prints JSON to a
+// terminal without --json, those are written as \u escapes. They occur only
+// inside JSON strings, so every parser still reads the exact text. Output for
+// --json, a pipe or a file is unchanged.
+func JSONForDisplay(w io.Writer, mode OutputMode, text string) string {
+	if _, terminal := OutputTerminal(w); !terminal || mode == OutputJSON {
+		return text
+	}
+	var b strings.Builder
+	for _, r := range text {
+		if !textsafe.IsUnsafeTerminalRune(r) {
+			b.WriteRune(r)
+			continue
+		}
+		for _, unit := range utf16.AppendRune(nil, r) {
+			fmt.Fprintf(&b, `\u%04x`, unit)
+		}
+	}
+	return b.String()
 }

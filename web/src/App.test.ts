@@ -44,6 +44,139 @@ describe('App', () => {
     vi.restoreAllMocks()
   })
 
+  function openingLists() {
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const page = Promise.withResolvers<Response>()
+    const full = Promise.withResolvers<Response>()
+    const pageAborted = vi.fn()
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = requestOf(input, init)
+      const url = new URL(request.url)
+      if (url.pathname.endsWith('/daemons')) return Response.json(daemonRoster())
+      if (url.pathname.endsWith('/telemetry')) return telemetryAccepted()
+      if (!url.pathname.endsWith('/snapshot')) return Response.json({})
+      if (url.searchParams.get('limit') !== '200') return full.promise
+      request.signal.addEventListener('abort', pageAborted)
+      return page.promise
+    })
+    render(App)
+    return { page, full, pageAborted }
+  }
+
+  it('keeps editing disabled while the newest tasks are loading', async () => {
+    const { page, full } = openingLists()
+    page.resolve(Response.json(snapshot()))
+    await screen.findByText('Loading…')
+    expect(screen.getByRole('button', { name: 'New task' }).getAttribute('aria-disabled')).toBe(
+      'true',
+    )
+    full.resolve(Response.json(snapshot()))
+    await screen.findByText('1 task')
+  })
+
+  it('offers Retry when the full list fails after the newest tasks appear', async () => {
+    const { page, full } = openingLists()
+    page.resolve(Response.json(snapshot()))
+    await screen.findByText('Example issue')
+    full.resolve(new Response('', { status: 400 }))
+    await screen.findByRole('button', { name: 'Retry' })
+    expect(screen.getByRole('alert').textContent).toContain("Couldn't load workspace")
+    expect(screen.queryByText('Example issue')).toBeNull()
+  })
+
+  it('cancels the opening page and ignores a late response after the full list arrives', async () => {
+    const { page, full, pageAborted } = openingLists()
+    full.resolve(Response.json(snapshot()))
+    await screen.findByText('1 task')
+    expect(pageAborted).toHaveBeenCalledOnce()
+    page.resolve(Response.json(snapshot()))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(screen.getByText('1 task')).toBeTruthy()
+  })
+
+  it.each([
+    'scope=01J00000000000000000000002',
+    'issue=01J00000000000000000000001',
+    'owner=user-a',
+    'text=example',
+    'layout=board',
+    'view=scheduled',
+    'a saved title sort',
+  ])('loads the entire list directly for %s', async (query) => {
+    if (query === 'a saved title sort') {
+      localStorage.setItem('kata:issue-sort/v1', JSON.stringify({ key: 'title', direction: 'asc' }))
+    } else {
+      history.replaceState(null, '', '/kata?' + query)
+    }
+    const requests = stubShortLink(shortLinkResolved)
+    render(App)
+    await waitFor(() => expect(requests).toHaveLength(1))
+    expect(requests[0]!.searchParams.has('limit')).toBe(false)
+  })
+
+  it.each(['project', 'task', 'history'])('handles early %s navigation', async (target) => {
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
+    const data = snapshot()
+    if (target === 'task') data.capabilities.updates = 'sse'
+    const project = data.catalog[0]!
+    data.catalog.push({
+      ...project,
+      project: {
+        ...project.project,
+        id: 8,
+        uid: '01J00000000000000000000003',
+        name: 'other-project',
+      },
+    })
+    const requests: Request[] = []
+    const full = Promise.withResolvers<Response>()
+    const stream = vi.fn()
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = requestOf(input, init)
+      const url = new URL(request.url)
+      if (url.pathname.endsWith('/daemons')) return Response.json(daemonRoster())
+      if (url.pathname.endsWith('/telemetry')) return telemetryAccepted()
+      if (url.pathname.endsWith('/events/stream')) stream()
+      if (!url.pathname.endsWith('/snapshot')) return Response.json({})
+      requests.push(request)
+      if (url.searchParams.get('limit') === '200') return Response.json(data)
+      return full.promise
+    })
+    render(App)
+    const row = await screen.findByRole('button', { name: /Example issue/ })
+    if (target === 'history') {
+      history.replaceState(null, '', '/kata?view=all-open')
+      await fireEvent(window, new PopStateEvent('popstate'))
+    } else {
+      await fireEvent.click(
+        target === 'task' ? row : screen.getByRole('button', { name: /other-project 1/ }),
+      )
+    }
+    expect(screen.queryByText('0 tasks')).toBeNull()
+    expect(screen.getByText('Loading…')).toBeTruthy()
+    expect(row.isConnected).toBe(true)
+    expect(stream).not.toHaveBeenCalled()
+    if (target === 'task') {
+      await waitFor(() => expect(requests).toHaveLength(3))
+      expect(requests[1]!.signal.aborted).toBe(true)
+      expect(new URL(requests[2]!.url).searchParams.has('selected_issue_uid')).toBe(true)
+      return
+    }
+    expect(requests).toHaveLength(2)
+    expect(requests[1]!.signal.aborted).toBe(false)
+    full.resolve(Response.json(data))
+    await screen.findByRole('heading', {
+      name: target === 'history' ? 'All open' : 'other-project',
+    })
+  })
+
   it('takes further edits, with the new revision, while the task list is still reloading', async () => {
     const server = stubTaskEdits()
     render(App)
@@ -585,6 +718,7 @@ describe('App', () => {
       vi.fn(async (input: RequestInfo | URL) => {
         const target = new URL(requestURL(input), window.location.origin)
         if (target.pathname !== '/api/v1/ui/snapshot') return Response.json({})
+        if (target.searchParams.get('limit') === '200') return emptyPage()
         snapshotReads++
         if (!healthy) return new Response('', { status: 503 })
         return Response.json(snapshot(), { headers: { ETag: `"snapshot-${snapshotReads}"` } })
@@ -724,6 +858,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotRequests.push(request)
           if (snapshotRequests.length === 1) {
             return Response.json(initial, { headers: { ETag: '"snapshot-1"' } })
@@ -778,6 +913,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotReads += 1
           // The clicked task's snapshot stays in flight.
           if (snapshotReads > 1) return new Promise<Response>(() => {})
@@ -1365,6 +1501,7 @@ describe('App', () => {
             })
           }
           if (url.pathname.endsWith('/api/v1/ui/snapshot')) {
+            if (url.searchParams.get('limit') === '200') return emptyPage()
             snapshotReads++
             return Response.json(snapshot(), { headers: { ETag: '"snapshot-1"' } })
           }
@@ -1545,6 +1682,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (path === '/api/v1/ui/snapshot') {
+          if (new URL(request.url).searchParams.get('limit') === '200') return emptyPage()
           snapshotRequests.push(request)
           return Response.json(snapshot(), {
             headers: { ETag: `"snapshot-${snapshotRequests.length}"` },
@@ -2124,6 +2262,7 @@ describe('App', () => {
         if (target.pathname.endsWith('/api/v1/ui/references')) {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
+        if (target.searchParams.get('limit') === '200') return emptyPage()
         snapshotReads += 1
         if (snapshotReads === 1)
           return new Response('', {
@@ -2232,6 +2371,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotReads += 1
           if (snapshotReads === 2) {
             return new Response('', {
@@ -2320,6 +2460,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotReads += 1
           snapshotRequests.push(request)
           if (snapshotReads === 2) {
@@ -2397,6 +2538,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotReads += 1
           snapshotDaemons.push(request.headers.get('X-Kata-Web-Daemon'))
           if (snapshotReads === 2) {
@@ -2472,6 +2614,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotReads += 1
           if (snapshotReads === 1) return Response.json(oldSnapshot, { headers: { ETag: '"old"' } })
           if (snapshotReads === 2) {
@@ -2541,6 +2684,7 @@ describe('App', () => {
         vi.fn(async (input: RequestInfo | URL) => {
           const target = new URL(requestURL(input), window.location.origin)
           if (target.pathname !== '/api/v1/ui/snapshot') return Response.json({})
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotReads++
           if (snapshotReads <= (exhausted ? 4 : 1)) return new Response('', { status: 503 })
           return Response.json(snapshot(), { headers: { ETag: '"snapshot-1"' } })
@@ -2600,6 +2744,7 @@ describe('App', () => {
     vi.stubGlobal('fetch', fetcher)
 
     render(App)
+    await screen.findByText('1 task')
     await fireEvent.click(await screen.findByRole('button', { name: 'New project' }))
     const input = screen.getByLabelText('New project name')
     await fireEvent.input(input, { target: { value: 'example-workspace' } })
@@ -2801,6 +2946,7 @@ describe('App', () => {
     )
 
     render(App)
+    await screen.findByText('1 task')
     await fireEvent.click(await screen.findByRole('button', { name: 'New project' }))
     const input = screen.getByLabelText('New project name')
     await fireEvent.input(input, { target: { value: 'example-workspace' } })
@@ -2936,6 +3082,7 @@ describe('App', () => {
         }
         if (target.pathname.endsWith('/api/v1/ui/snapshot')) {
           const view = target.searchParams.get('view')
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotViews.push(view)
           if (view === 'logbook') return new Promise<Response>(() => {})
           return Response.json(snapshot(), { headers: { ETag: '"snapshot-1"' } })
@@ -3719,6 +3866,13 @@ describe('App', () => {
         ),
       ).toBe(true)
     })
+    expect(
+      snapshotRequests.some(
+        (request) =>
+          request.headers.get('X-Kata-Web-Daemon') === 'example-remote' &&
+          new URL(request.url).searchParams.has('limit'),
+      ),
+    ).toBe(false)
     releaseRemoteReferences()
     expect(window.location.search).toBe('?view=all-open')
     now += 10_000
@@ -5853,6 +6007,7 @@ describe('App', () => {
       }),
     )
     render(App)
+    await screen.findByText('1 task')
     await fireEvent.click(await screen.findByRole('button', { name: 'New task' }))
     await fireEvent.click(screen.getByRole('combobox', { name: 'Project: example-project' }))
     await fireEvent.click(screen.getByRole('option', { name: 'example-workspace' }))
@@ -6486,6 +6641,7 @@ describe('App', () => {
           )
         }
         if (path === '/api/v1/ui/snapshot') {
+          if (new URL(request.url).searchParams.get('limit') === '200') return emptyPage()
           if (request.headers.has('If-None-Match')) return new Response(null, { status: 304 })
           if (++fullReads >= 2) return reload.promise
         }
@@ -6573,6 +6729,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname === '/api/v1/ui/snapshot') {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotRequests.push(request)
           if (snapshotRequests.length === 1) {
             return Response.json(initial, { headers: { ETag: '"snapshot-1"' } })
@@ -6732,6 +6889,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname === '/api/v1/ui/snapshot') {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotRequests.push(request)
           const etag = snapshotRequests.length === 1 ? '"snapshot-1"' : '"snapshot-2"'
           if (request.headers.get('If-None-Match') === etag) {
@@ -6801,6 +6959,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname === '/api/v1/ui/snapshot') {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotRequests.push(request)
           if (target.searchParams.has('selected_issue_uid')) {
             if (request.headers.get('If-None-Match') === '"snapshot-selected"') {
@@ -6928,6 +7087,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname === '/api/v1/ui/snapshot') {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotRequests.push(request)
           if (snapshotRequests.length === 1) {
             return Response.json(initial, { headers: { ETag: '"snapshot-1"' } })
@@ -7021,6 +7181,7 @@ describe('App', () => {
           return Response.json({ issues: [], labels: [], owners: [], projects: [] })
         }
         if (target.pathname === '/api/v1/ui/snapshot') {
+          if (target.searchParams.get('limit') === '200') return emptyPage()
           snapshotRequests.push(request)
           if (snapshotRequests.length === 1) {
             return Response.json(initial, { headers: { ETag: '"snapshot-1"' } })
@@ -7379,6 +7540,7 @@ describe('App', () => {
             )
           }
           if (path === '/api/v1/ui/references') return references()
+          if (new URL(request.url).searchParams.get('limit') === '200') return emptyPage()
           snapshotReads += 1
           live.cursor = 11 + snapshotReads
           return Response.json(live, { headers: { ETag: `"snapshot-${snapshotReads}"` } })
@@ -7716,6 +7878,10 @@ function availableSelection(issue: ReturnType<typeof snapshot>['collection'][num
     recurrences: [],
     history: [],
   }
+}
+
+function emptyPage() {
+  return Response.json({ ...snapshot(), collection: [] })
 }
 
 function snapshot() {

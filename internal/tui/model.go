@@ -478,7 +478,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	cmd = combineCmds(cmd, m.finishDetailRefresh())
 	var cronCmd tea.Cmd
 	m, cronCmd = m.cronSync()
-	m = m.cronKeepJobRunSelection(previousCron)
+	m = m.cronKeepJobRunSelection(previousCron).cronKeepRunLink(previousCron)
 	cmd = combineCmds(cmd, cronCmd)
 	screenCmd := m.screenViewCommand(visit)
 	return m, tea.Batch(cmd, screenCmd)
@@ -487,7 +487,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if checked, ok := msg.(dateFilterCheckedMsg); ok {
 		if m.isCurrentDateFilterCheck(checked) && checked.err != nil {
-			m.list.status = checked.err.Error()
+			m.list.status = sanitizeProseLine(checked.err.Error())
 		}
 		return m, nil
 	}
@@ -975,10 +975,10 @@ func (m Model) routeTopLevel(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		if m.input.kind == inputSearchBar && m.input.searchFocus == searchFocusResults {
 			return m, nil, true
 		}
+		if m.input.saving {
+			return m, nil, true
+		}
 		if m.input.kind.isPanelPrompt() {
-			if m.input.saving {
-				return m, nil, true
-			}
 			m.input.err = ""
 		}
 		if m.modal == modalMoveIssue {
@@ -2189,7 +2189,10 @@ func (m Model) commitInput() (Model, tea.Cmd) {
 		trimmed = picked
 	}
 	if kind.isPanelPrompt() && trimmed != "" {
-		if isAttachmentPrompt(kind) {
+		if kind == inputAttachmentUploadPrompt {
+			return m.commitAttachmentPrompt(rawBuf)
+		}
+		if kind == inputAttachmentSavePrompt {
 			return m.commitAttachmentPrompt(trimmed)
 		}
 		if kind == inputParentPrompt && m.modal != modalReplaceParent {

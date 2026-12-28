@@ -93,7 +93,7 @@ func DecodeRootResetPayload(pin RootKeyPin, snapshot RootResetSnapshot) ([]Remot
 			events = append(events, event)
 		}
 	}
-	if err := validateCronResetHistory(events[:len(sources)], events[len(sources):], pin.AuthorityUID); err != nil {
+	if err := ValidateCronResetHistory(events[:len(sources)], events[len(sources):], pin.AuthorityUID); err != nil {
 		return nil, provenance, err
 	}
 	receipts := map[string]AttributionReceipt{}

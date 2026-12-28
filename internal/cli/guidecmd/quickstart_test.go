@@ -70,6 +70,8 @@ func TestQuickstart_PrintsAgentInstructions(t *testing.T) {
 	out := string(clitest.ExecuteRoot(t, NewQuickstartCmd()))
 	assert.Contains(t, out, "kata agent quickstart")
 	assert.Contains(t, out, "Search before creating")
+	assert.Contains(t, out, "Track real work only, in a repository or not.")
+	assert.Contains(t, out, "In a folder that is not a repository, use the project Kata resolves for it.")
 	assert.Contains(t, out, "Do not create practice, tutorial, example, or scratchpad issues")
 	assert.Contains(t, out, "Do not run delete or purge")
 	assert.Contains(t, out, "Default to --agent for ordinary kata reads and mutations in agent logs.")

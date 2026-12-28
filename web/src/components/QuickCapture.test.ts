@@ -25,6 +25,8 @@ describe('QuickCapture', () => {
     expect(screen.queryByRole('button', { name: 'Add' })).toBeNull()
     const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
     await fireEvent.input(input, { target: { value: '  Renew passport  ' } })
+    await fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
+    expect(onSubmit).not.toHaveBeenCalled()
     await fireEvent.keyDown(input, { key: 'Enter' })
     expect(onSubmit).toHaveBeenCalledWith('Renew passport')
     await view.rerender({ mutationMessage: 'Server unavailable' })

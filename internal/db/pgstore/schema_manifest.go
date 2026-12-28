@@ -237,7 +237,13 @@ func (s *Store) validateCanonicalColumns(ctx context.Context, vectorsInstalled b
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("iterate postgres schema %q columns: %w", s.schema, err)
 	}
-	for table, columns := range expectedTables {
+	tables := make([]string, 0, len(expectedTables))
+	for table := range expectedTables {
+		tables = append(tables, table)
+	}
+	sort.Strings(tables)
+	for _, table := range tables {
+		columns := expectedTables[table]
 		expected := strings.Split(columns, ",")
 		if len(actual[table]) != len(expected) {
 			for _, column := range expected {

@@ -16,6 +16,7 @@ import (
 	"go.kenn.io/kata/internal/authorname"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/cronusage"
+	"go.kenn.io/kata/internal/tui/schedtext"
 	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kata/pkg/client/generated"
 	"go.kenn.io/kit/tui/helplayout"
@@ -271,7 +272,7 @@ func cronScreen(m Model) (string, string, []cronLine) {
 					continue
 				}
 				r, _ := cronJobResponsibility(j)
-				cells := []string{j.Name, cronJobState(j), cron.FormatTrigger(j.Definition.Trigger, false), cronAction(*p, j), last, authorname.Display(j.Author)}
+				cells := []string{j.Name, cronJobState(j), schedtext.Cron(j.Definition.Trigger), cronAction(*p, j), last, authorname.Display(j.Author)}
 				add(j.UID, cells, cronPreferenceSearch(r))
 			}
 		case cronRuns:
@@ -379,7 +380,7 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 			r, ok := cronJobResponsibility(*j)
 			cronResponsibilityFields(&d, j.Author, j.Definition.Version, r, ok)
 			d.field("State", cronJobState(*j))
-			d.field("Schedule", cron.FormatTrigger(j.Definition.Trigger, true))
+			d.field("Schedule", schedtext.CronDetail(j.Definition.Trigger))
 			if label, times := cronNextRuns(p, *j, renderNow()); len(times) > 0 && j.DeletedAt == nil {
 				d.fields(label, times)
 			}
@@ -451,10 +452,10 @@ func cronDetail(m Model, ref cronRef) (string, string, []cronLine) {
 			}
 			d.fields("Sessions", sessions)
 			switch {
-			case p.projectErr != nil:
-				// The existing project policy error already explains the unavailable state.
 			case m.cron.usage.uid == r.UID:
 				cronUsageField(&d, m.cron.usage)
+			case p.projectErr != nil:
+				// The existing project policy error already explains the unavailable state.
 			case p.project.AgentsView && p.runsErr != nil:
 				cronUsageField(&d, cronUsage{err: p.runsErr})
 			}

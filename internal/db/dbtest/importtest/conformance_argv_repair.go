@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/cron"
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/dbtest"
 	"go.kenn.io/kata/internal/uid"
 )
@@ -48,7 +49,7 @@ func checkArgvProjectionRepair(t *testing.T, store db.Storage, backend dbtest.Ba
 	materialize := func() {
 		tx, err := q.BeginTx(ctx, nil)
 		require.NoError(t, err)
-		require.NoError(t, db.MaterializeCronDefinitions(ctx, tx, project.ID, project.UID, projection, db.NewCronReplayValidator(tx, backend.Name == "postgres")))
+		require.NoError(t, crondb.MaterializeCronDefinitions(ctx, tx, project.ID, project.UID, projection, crondb.NewCronReplayValidator(tx, backend.Name == "postgres")))
 		require.NoError(t, tx.Commit())
 	}
 	var raw string

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"context"
 	"errors"
 
@@ -71,23 +72,23 @@ func (m Model) cronSyncUsage() (Model, tea.Cmd) {
 
 // cronUsageRun names the run whose cost to show, with its loaded revision: the
 // open run detail, when the daemon prices runs with AgentsView and the run is
-// in the loaded data. When the runs list failed, a run already priced here keeps
-// its place and the error says why its revision is unknown.
+// in the loaded data. When the runs list or the check for AgentsView failed, a
+// run already priced here keeps its place, and the error says why.
 func (m Model) cronUsageRun() (string, int64, error) {
 	n := len(m.cron.stack)
-	if m.view != viewCron || m.scope.allProjects || m.scope.projectID == 0 || n == 0 || m.cron.data == nil || m.cron.data.projectErr != nil {
+	if m.view != viewCron || m.scope.allProjects || m.scope.projectID == 0 || n == 0 || m.cron.data == nil {
 		return "", 0, nil
 	}
-	ref := m.cron.stack[n-1].ref
-	if ref.kind != cronRuns || !m.cron.data.project.AgentsView {
+	ref, data := m.cron.stack[n-1].ref, m.cron.data
+	if ref.kind != cronRuns || !data.project.AgentsView {
 		return "", 0, nil
 	}
 	run, ok := m.cronShownRun(ref.uid)
 	switch {
-	case ok:
+	case ok && data.projectErr == nil:
 		return run.UID, run.Revision, nil
-	case m.cron.data.runsErr != nil && ref.uid == m.cron.usage.uid:
-		return ref.uid, m.cron.usage.revision, m.cron.data.runsErr
+	case ref.uid == m.cron.usage.uid && (data.projectErr != nil || data.runsErr != nil):
+		return ref.uid, m.cron.usage.revision, cmp.Or(data.projectErr, data.runsErr)
 	}
 	return "", 0, nil
 }
@@ -128,12 +129,26 @@ func (m Model) cronUsageLoaded(msg cronUsageMsg) Model {
 			}
 		}
 	}
-	old := m
 	m.cron.usage.loading, m.cron.usage.err = false, msg.err
 	if msg.err == nil {
 		m.cron.usage.result = &msg.usage
 	} else if mismatch || invalid {
 		m.cron.usage.result = nil
 	}
-	return m.cronKeepLink(old, len(m.cron.stack)-1)
+	return m
+}
+
+// cronKeepRunLink keeps an open run's cursor on its link when a refresh, a
+// failed reload, a new cost, or a resize changes the text above it.
+func (m Model) cronKeepRunLink(old Model) Model {
+	i := len(m.cron.stack) - 1
+	if i < 0 || m.view != viewCron || old.view != viewCron || m.connGen != old.connGen || m.scopeGen != old.scopeGen || len(old.cron.stack) != i+1 ||
+		m.cron.stack[i].ref.kind != cronRuns || m.cron.stack[i].ref != old.cron.stack[i].ref || m.cron.stack[i].cursor != old.cron.stack[i].cursor {
+		return m
+	}
+	was, now := old.cron.usage, m.cron.usage
+	if m.cron.data == old.cron.data && m.width == old.width && now.uid == was.uid && now.loading == was.loading && now.result == was.result {
+		return m
+	}
+	return m.cronKeepLink(old, i)
 }

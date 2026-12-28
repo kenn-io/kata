@@ -111,6 +111,7 @@
     requestedRoute?: AppRoute | undefined
     snapshot: UISnapshot
     selfActor?: string | undefined
+    partial?: boolean
     loading: boolean
     canMutate: boolean
     mutationPending: boolean
@@ -235,6 +236,7 @@
     requestedRoute = undefined,
     snapshot,
     selfActor = undefined,
+    partial = false,
     loading,
     canMutate,
     mutationPending,
@@ -1297,6 +1299,7 @@
 
 {#snippet navigationSidebar(collapsible: boolean)}
   <Sidebar
+    {partial}
     {areas}
     currentView={{
       name: currentView.view,
@@ -1689,6 +1692,8 @@
         </div>
       {/if}
       <IssueCollection
+        {partial}
+        openProjects={projection.projects.filter((project) => project.open_count > 0).length}
         lead={firstRun ? firstTask : undefined}
         {viewer}
         toolbar={filtersToolbar}

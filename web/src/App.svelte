@@ -15,6 +15,9 @@
   import { webActor } from './lib/kata/attention'
   import { defaultDoneLimit, maxDoneLimit, type BoardMovePlan } from './lib/kata/board'
   import { logbookPageSize } from './lib/kata/doneLimits'
+  import { newestTopLevel } from './lib/kata/view'
+  import { sortSetting } from './lib/kata/sort'
+  import { loadKataTaskColumnVisibility } from './lib/kata/columns'
   import AppShell from './components/AppShell.svelte'
   import KataDaemonSwitcher from './components/KataDaemonSwitcher.svelte'
   import LaunchHint from './components/LaunchHint.svelte'
@@ -154,6 +157,7 @@
   let route = $state(initialRoute)
   let linkUpgradeRequired = false
   let acceptedRoute = $state<AppRoute | undefined>()
+  let preview = $state.raw<{ snapshot: UISnapshot; route: AppRoute } | undefined>()
   let returnPath = $state(launch.returnPath)
   let mode = $state(initialMode(launch, initialRoute, selectedAuthentication))
   let authority = $state.raw<SnapshotState<UISnapshotIntent, UISnapshot> | undefined>()
@@ -175,7 +179,7 @@
   // share of them. The same inputs keep the same object, so an unchanged
   // revalidation does not re-render the list.
   const shellSnapshot = $derived.by(() => {
-    const source = authority?.snapshot
+    const source = authority?.snapshot ?? preview?.snapshot
     if (!source) return undefined
     // A list shown from a task's snapshot leaves that task's detail behind.
     const listOnly = acceptedRoute !== undefined && acceptedRoute === listFromLoadedSnapshot
@@ -340,8 +344,9 @@
   $effect(() => {
     reportScreenViewed()
   })
+  const requestSnapshot = createUISnapshotRequest()
   const snapshots = new SnapshotController(
-    createUISnapshotRequest(),
+    requestSnapshot,
     uiSnapshotIntentKey,
     keepsEditingEnabled,
   )
@@ -437,6 +442,10 @@
   }
   const unsubscribe = snapshots.subscribe((state) => {
     authority = { ...state }
+    if (preview && (state.snapshot || !state.loading)) {
+      preview = undefined
+      if (!state.snapshot) mode = 'loading'
+    }
     if (
       state.snapshot &&
       !state.loading &&
@@ -475,12 +484,7 @@
   })
 
   $effect(() => {
-    if (
-      versionMismatch ||
-      mode === 'loading' ||
-      route.kind === 'route-error' ||
-      !authority?.snapshot
-    ) {
+    if (versionMismatch || mode === 'loading' || route.kind === 'route-error' || !shellSnapshot) {
       document.title = 'Kata'
     }
   })
@@ -503,15 +507,15 @@
     const popstate = () => {
       logbookLimit = logbookPageSize
       const next = parseRoute(new URL(window.location.href))
-      if (route.kind !== 'route-error' && route.view === 'settings' && route.section === 'access')
-        fenceCredentialAudit()
+      const current = route.kind === 'kata' ? route : undefined
+      if (current?.view === 'settings' && current.section === 'access') fenceCredentialAudit()
       route = next
       if (next.kind === 'route-error') {
         mode = 'route-error'
         return
       }
-      mode = authority?.snapshot && !next.link ? 'ready' : 'loading'
-      loadRoute()
+      mode = (authority?.snapshot || preview) && !next.link ? 'ready' : 'loading'
+      if (!keepsOpeningList(current, next)) loadRoute()
     }
     // A tab opened in the background has no change event to report that it is hidden.
     scheduler.visibilityChanged(!document.hidden)
@@ -644,8 +648,18 @@
     if (next.view !== 'logbook') logbookLimit = logbookPageSize
     route = next
     if (activeDaemonID) saveDaemonRoute(activeDaemonID, serializeRoute(next))
-    mode = authority?.snapshot ? 'ready' : 'loading'
-    loadRoute()
+    mode = authority?.snapshot || preview ? 'ready' : 'loading'
+    if (!keepsOpeningList(current, next)) loadRoute()
+  }
+
+  function keepsOpeningList(current: AppRoute | undefined, next: AppRoute): boolean {
+    return (
+      preview !== undefined &&
+      current !== undefined &&
+      !next.link &&
+      uiSnapshotIntentKey(requestIntentForRoute(current)) ===
+        uiSnapshotIntentKey(requestIntentForRoute(next))
+    )
   }
 
   // Shows a list the accepted snapshot already holds, such as another project,
@@ -1917,6 +1931,27 @@
     if (authenticationRecoveryCompletion === recovery) authenticationRecoveryCompletion = undefined
   }
 
+  function showNewestFirst(next: AppRoute): boolean {
+    if (
+      daemonSwitching ||
+      next.projectUID ||
+      next.issueUID ||
+      next.link ||
+      next.board ||
+      (next.view && next.view !== 'inbox' && next.view !== 'all-open') ||
+      next.filters.status.length ||
+      next.filters.owner.length ||
+      next.filters.label.length ||
+      next.filters.relationship.length ||
+      next.filters.text
+    )
+      return false
+    const sort = sortSetting().value
+    return (
+      sort.key === 'updated' && sort.direction === 'desc' && loadKataTaskColumnVisibility().updated
+    )
+  }
+
   async function refreshSnapshot(full: boolean): Promise<boolean> {
     if (route.kind === 'route-error') return false
     if (route.link && !route.issueUID) {
@@ -1967,7 +2002,31 @@
     const snapshotRoute = currentRoute()
     if (snapshotRoute.kind === 'route-error') return false
     const loaded = snapshots.state.intent
-    const accepted = await snapshots.load(requestIntentForRoute(snapshotRoute, loaded), { full })
+    const intent = requestIntentForRoute(snapshotRoute, loaded)
+    const pageAbort =
+      !snapshots.state.snapshot && !preview && showNewestFirst(snapshotRoute)
+        ? new AbortController()
+        : undefined
+    const page =
+      pageAbort &&
+      requestSnapshot({ ...intent, limit: 200 }, { signal: pageAbort.signal, full: true })
+    const load = snapshots.load(intent, { full })
+    const generation = snapshots.state.generation
+    void page
+      ?.then((response) => {
+        const state = snapshots.state
+        if (state.generation !== generation || !state.loading || response.status !== 200) return
+        const snapshot = newestTopLevel(response.snapshot, snapshotRoute.view !== 'all-open')
+        if (snapshot) {
+          preview = { snapshot, route: snapshotRoute }
+          mode = 'ready'
+        }
+      })
+      .catch(() => {
+        // The full request handles errors and retries.
+      })
+    const accepted = await load
+    pageAbort?.abort()
     if (snapshots.state.authenticationRequired) {
       requireAuthentication()
       return false
@@ -2134,19 +2193,21 @@
         onOpen={() => void refreshDaemonRoster()}
       />
     {/if}
-    {#if authority?.snapshot && mode === 'ready'}
+    {#if shellSnapshot && authority && mode === 'ready'}
+      {@const shownRoute = acceptedRoute ?? preview?.route ?? route}
       <!-- A new account starts with nothing the last one typed. -->
-      {#key shellSnapshot!.capabilities.account}
+      {#key shellSnapshot.capabilities.account}
         <AppShell
           {syncRefreshGeneration}
           {searchSettingsPostFetch}
-          route={acceptedRoute ?? route}
-          requestedRoute={route !== acceptedRoute ? route : undefined}
+          route={shownRoute}
+          requestedRoute={route !== shownRoute ? route : undefined}
           onSearchEmpty={() => reportOutcome('search_empty')}
-          snapshot={shellSnapshot!}
-          selfActor={shellSnapshot!.capabilities.actor_policy === 'identity'
-            ? shellSnapshot!.capabilities.account
+          snapshot={shellSnapshot}
+          selfActor={shellSnapshot.capabilities.actor_policy === 'identity'
+            ? shellSnapshot.capabilities.account
             : requestActor}
+          partial={preview !== undefined}
           loading={authority.loading}
           canMutate={authority.canMutate}
           {mutationPending}
@@ -2163,7 +2224,7 @@
           {daemonSwitching}
           reconnecting={liveUpdatesReconnecting}
           stale={authority.stale}
-          readOnly={!authority.snapshot.capabilities.writable}
+          readOnly={!shellSnapshot.capabilities.writable}
           {daemonError}
           {credentialTokens}
           {credentialLoading}
@@ -2172,7 +2233,7 @@
           !authority.stale &&
           !authority.authenticationRequired &&
           issued?.daemonID === activeDaemonID &&
-          issued?.account === authority.snapshot.capabilities.account
+          issued?.account === shellSnapshot.capabilities.account
             ? issued?.plaintext
             : undefined}
           onIssued={(
