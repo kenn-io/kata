@@ -194,26 +194,28 @@ func TestWebEndpointRequiresCanonicalTrustedProxyListenerAddress(t *testing.T) {
 }
 
 func TestResolveLocalWebEndpoint(t *testing.T) {
-	shared := WebEndpoint{Shared: true, Endpoint: kitdaemon.Endpoint{Network: kitdaemon.NetworkTCP, Address: "100.64.0.5:7777"}}
-	loopback := shared
-	loopback.Endpoint.Address = "127.0.0.1:7777"
+	const shared = "100.64.0.5:7777"
 	for _, tc := range []struct {
 		name         string
-		endpoint     WebEndpoint
+		address      string
+		listen       string
 		auth         config.AuthConfig
 		publicOrigin string
 		want         bool
 	}{
-		{name: "private network", endpoint: shared, auth: config.AuthConfig{Token: "example-token"}, want: true},
-		{name: "loopback", endpoint: loopback},
-		{name: "dedicated browser", endpoint: WebEndpoint{Endpoint: kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix}}},
-		{name: "token identity", endpoint: shared, auth: config.AuthConfig{RequireTokenIdentity: true}},
-		{name: "proxy", endpoint: shared, auth: config.AuthConfig{Proxy: config.ProxyConfig{TrustedActorHeader: "X-Example-Actor"}}},
-		{name: "public origin", endpoint: shared, publicOrigin: "https://daemon.example"},
+		{name: "private network", address: shared, auth: config.AuthConfig{Token: "example-token"}, want: true},
+		{name: "loopback", address: "127.0.0.1:7777"},
+		{name: "ignore network web address", address: shared, listen: "0.0.0.0:0", want: true},
+		{name: "token identity", address: shared, auth: config.AuthConfig{RequireTokenIdentity: true}},
+		{name: "proxy", address: shared, auth: config.AuthConfig{Proxy: config.ProxyConfig{TrustedActorHeader: "X-Example-Actor"}}},
+		{name: "public origin", address: shared, publicOrigin: "https://daemon.example"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			options := WebEndpointOptions{NamespaceID: "example", Config: config.WebConfig{PublicOrigin: tc.publicOrigin}}
-			local, err := ResolveLocalWebEndpoint(tc.endpoint, options, tc.auth)
+			options := WebEndpointOptions{
+				Daemon: kitdaemon.Endpoint{Network: kitdaemon.NetworkTCP, Address: tc.address},
+				Config: config.WebConfig{Listen: tc.listen, PublicOrigin: tc.publicOrigin},
+			}
+			local, err := ResolveLocalWebEndpoint(options, tc.auth)
 			require.NoError(t, err)
 			if !tc.want {
 				assert.Empty(t, local)

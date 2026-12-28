@@ -1085,6 +1085,15 @@ model = "example-model"
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
+func TestDaemonLocalBrowserOnSharedNetworkFixedPort(t *testing.T) {
+	t.Setenv("KATA_AUTH_TOKEN", "example-token")
+	t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "1")
+	address := realdaemon.ClosedLoopbackAddr(t)
+	t.Setenv("KATA_WEB_LISTEN", address)
+	_, record := readRuntimeRecordFromStartedDaemon(t, "0.0.0.0:0")
+	assert.Equal(t, "http://"+address, record.Metadata["web_origin"])
+}
+
 func TestDaemonLocalBrowserOnSharedNetwork(t *testing.T) {
 	t.Setenv("KATA_AUTH_TOKEN", "example-token")
 	t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "1")
@@ -1135,6 +1144,7 @@ func TestDaemonLocalBrowserOnSharedNetwork(t *testing.T) {
 	headers := http.Header{httpd.WebSessionHeader: {session.Session}}
 	cookie := login.Cookies()[0]
 	headers.Set("Cookie", cookie.Name+"="+cookie.Value)
+	do(shared, http.MethodGet, snapshot, headers, http.StatusUnauthorized)
 	for _, path := range []string{snapshot, "references"} {
 		resp := do(local, http.MethodGet, path, headers, http.StatusOK)
 		var policy httpd.UIPolicy

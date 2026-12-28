@@ -461,7 +461,7 @@ func RequireBrowserSession(manager *WebSessionManager, policy ListenerPolicy, ne
 		}
 		sessionValue := r.Header.Get(WebSessionHeader)
 		principal, err := manager.Authenticate(r.Context(), cookie.Value, sessionValue)
-		if err != nil {
+		if err != nil || (principal.Kind == PrincipalWebLocal && policy.Kind == ListenerSharedTCP && !policy.AllowLocalSession) {
 			writeWebSessionError(w, http.StatusUnauthorized, "web_session_required", policy)
 			return
 		}

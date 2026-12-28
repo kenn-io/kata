@@ -47,11 +47,15 @@ type WebEndpoint struct {
 	Shared       bool
 }
 
+func authAllowsLocalSession(auth config.AuthConfig) bool {
+	return !auth.RequireTokenIdentity && strings.TrimSpace(auth.Proxy.TrustedActorHeader) == "" &&
+		len(auth.Proxy.TrustedProxyListeners) == 0
+}
+
 // AllowsLocalSession reports whether this endpoint uses the direct, owner-local
 // loopback trust boundary for ordinary browser UI access.
 func (e WebEndpoint) AllowsLocalSession(auth config.AuthConfig) bool {
-	if auth.RequireTokenIdentity ||
-		strings.TrimSpace(auth.Proxy.TrustedActorHeader) != "" || len(auth.Proxy.TrustedProxyListeners) != 0 {
+	if !authAllowsLocalSession(auth) {
 		return false
 	}
 	endpointHost, _, err := net.SplitHostPort(e.Endpoint.Address)
@@ -128,26 +132,15 @@ func isLoopbackHost(host string) bool {
 
 // ResolveLocalWebEndpoint adds a direct browser listener when a shared
 // network address cannot offer local sign-in.
-func ResolveLocalWebEndpoint(shared WebEndpoint, options WebEndpointOptions, auth config.AuthConfig) (WebEndpoint, error) {
-	if !shared.Shared || options.Config.PublicOrigin != "" {
+func ResolveLocalWebEndpoint(options WebEndpointOptions, auth config.AuthConfig) (WebEndpoint, error) {
+	host, _, err := net.SplitHostPort(options.Daemon.Address)
+	if err != nil || isLoopbackHost(host) || options.Config.PublicOrigin != "" || !authAllowsLocalSession(auth) {
 		return WebEndpoint{}, nil
 	}
-	host, _, err := net.SplitHostPort(shared.Endpoint.Address)
-	if err != nil || isLoopbackHost(host) {
-		return WebEndpoint{}, nil
+	if host, _, err := net.SplitHostPort(options.Config.Listen); err != nil || !isLoopbackHost(host) {
+		options.Config.Listen = ""
 	}
-	local := WebEndpoint{
-		Endpoint: kitdaemon.Endpoint{Network: kitdaemon.NetworkTCP, Address: "127.0.0.1:0"},
-		Origin:   "http://127.0.0.1:0",
-	}
-	if !local.AllowsLocalSession(auth) {
-		return WebEndpoint{}, nil
-	}
-	return ResolveWebEndpoint(WebEndpointOptions{
-		NamespaceID: options.NamespaceID,
-		ReuseAddr:   options.ReuseAddr,
-		Daemon:      kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix},
-	})
+	return bindWebEndpoint(options, net.Listen)
 }
 
 // ResolveWebEndpoint binds the browser's secondary listener when the daemon
@@ -178,7 +171,10 @@ func resolveWebEndpoint(
 			Shared:       true,
 		}, nil
 	}
+	return bindWebEndpoint(options, listen)
+}
 
+func bindWebEndpoint(options WebEndpointOptions, listen func(network, address string) (net.Listener, error)) (WebEndpoint, error) {
 	address := options.Config.Listen
 	if address == "" {
 		address = "127.0.0.1:0"
