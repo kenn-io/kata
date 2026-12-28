@@ -4673,6 +4673,8 @@ components:
         created_at:
           format: date-time
           type: string
+        deadline_on:
+          type: string
         external_id:
           type: string
         labels:
@@ -4688,6 +4690,8 @@ components:
         priority:
           format: int64
           type: integer
+        scheduled_on:
+          type: string
         status:
           enum:
             - open
