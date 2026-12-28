@@ -9,6 +9,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Start the hooks for Gemini CLI, Cursor, and Qwen Code on Windows when the path
+  of `kata.exe` has a space or an apostrophe, as in `C:\Users\Ann Smith`. Run
+  `kata agent-hook install` for the agent again to repair existing hooks.
 - See recently updated tasks sooner when you open **Inbox** or **All open**
   in list layout with the default sort and no filters. The web app shows the newest tasks while the rest load.
 - Move an issue with many descendants, merge or purge a large project, or import
