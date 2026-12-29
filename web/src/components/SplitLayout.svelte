@@ -38,7 +38,6 @@
   let containerHeight = $state(0)
   let resizeStartSize = 0
   let resizeTotalSize = 0
-  let dragSize = $state<number | null>(null)
 
   const effectiveOrientation = $derived(
     orientation === 'horizontal' &&
@@ -49,7 +48,6 @@
   )
   $effect(() => {
     secondaryBeside = Boolean(secondary) && effectiveOrientation === 'horizontal'
-    if (!secondary) dragSize = null
   })
   const totalSize = $derived(effectiveOrientation === 'vertical' ? containerHeight : containerWidth)
 
@@ -87,18 +85,12 @@
     resizeTotalSize = axisSize(container.getBoundingClientRect())
   }
 
-  function sizeForEvent(event: SplitResizeEvent): number {
+  function handleResize(event: SplitResizeEvent): void {
     const multiplier = event.event instanceof KeyboardEvent && event.event.shiftKey ? 4 : 1
-    return clampSize(resizeStartSize + event.delta * multiplier, resizeTotalSize)
+    onResize(clampSize(resizeStartSize + event.delta * multiplier, resizeTotalSize))
   }
 
-  function finishResize(event: SplitResizeEvent): void {
-    dragSize = null
-    const size = sizeForEvent(event)
-    if (size !== resizeStartSize) onResize(size)
-  }
-
-  const desiredSize = $derived(dragSize ?? primarySize ?? totalSize * (defaultShare ?? 0))
+  const desiredSize = $derived(primarySize ?? totalSize * (defaultShare ?? 0))
   const appliedSize = $derived(totalSize > 0 ? clampSize(desiredSize, totalSize) : desiredSize)
   const valueMax = $derived(
     totalSize > 0 ? Math.max(minPrimary, totalSize - minSecondary) : minPrimary,
@@ -126,8 +118,7 @@
       ariaValueNow={Math.round(appliedSize)}
       keyboardStep={16}
       onResizeStart={startResize}
-      onResize={(event) => (dragSize = sizeForEvent(event))}
-      onResizeEnd={finishResize}
+      onResize={handleResize}
     />
     <div class="pane pane-secondary">
       {@render secondary()}

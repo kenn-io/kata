@@ -35,21 +35,6 @@ describe('SplitLayout', () => {
     vi.unstubAllGlobals()
   })
 
-  it('previews the pane size during a drag and saves only the release position', async () => {
-    mockRect()
-    const onResize = vi.fn()
-    render(SplitLayoutTestHarness, { props: { onResize } })
-    const handle = screen.getByRole('separator', { name: 'Resize Kata panes' })
-
-    await fireEvent.pointerDown(handle, { clientX: 300, button: 0, pointerId: 1 })
-    await fireEvent.pointerMove(handle, { clientX: 350, pointerId: 1 })
-    expect(handle.getAttribute('aria-valuenow')).toBe('350')
-    expect(onResize).not.toHaveBeenCalled()
-
-    await fireEvent.pointerUp(handle, { clientX: 375, pointerId: 1 })
-    expect(onResize).toHaveBeenCalledExactlyOnceWith(375)
-  })
-
   it('resizes horizontal panes with normal and accelerated keyboard steps', async () => {
     mockRect()
     const onResize = vi.fn()
