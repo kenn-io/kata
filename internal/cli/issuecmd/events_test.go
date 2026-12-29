@@ -241,6 +241,32 @@ func TestEventsTailStopsWhenStdinCloses(t *testing.T) {
 	})
 }
 
+func TestEventsTailStdinCloseDuringProjectLookup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := newFakeDaemon(t)
+		input, parent := io.Pipe()
+		d.Handle("POST /api/v1/projects/resolve", func(_ http.ResponseWriter, r *http.Request) {
+			_ = parent.Close()
+			<-r.Context().Done()
+		})
+		ctx, cancel := context.WithCancel(d.Context())
+		defer cancel()
+		cmd := clitest.NewRootCmd()
+		cmd.SetIn(input)
+		cmd.SetArgs([]string{"events", "--project", fakeProjectName, "--tail", "--exit-on-stdin-close"})
+		done := make(chan error, 1)
+		go func() { done <- cmd.ExecuteContext(ctx) }()
+		synctest.Wait()
+		require.Len(t, d.Requests(http.MethodPost, "/api/v1/projects/resolve"), 1)
+		select {
+		case err := <-done:
+			require.NoError(t, err)
+		default:
+			t.Error("stdin closed but the tail is still waiting for project lookup")
+		}
+	})
+}
+
 func TestEventsExitOnStdinCloseRequiresTail(t *testing.T) {
 	d := newBoundFakeDaemon(t)
 	_, _, err := d.Run("events", "--exit-on-stdin-close")

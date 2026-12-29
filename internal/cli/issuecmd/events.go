@@ -387,6 +387,26 @@ var errTerminalHTTP = errors.New("terminal HTTP status")
 
 func runEventsTail(cmd *cobra.Command, opts eventsTailOptions) error {
 	ctx := cmd.Context()
+	if !opts.ExitOnStdinClose {
+		return tailEventsUntilCanceled(ctx, cmd.OutOrStdout(), opts)
+	}
+
+	// Watch the parent's pipe during daemon setup as well as streaming.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	in := cmd.InOrStdin()
+	go func() {
+		_, _ = io.Copy(io.Discard, in)
+		cancel()
+	}()
+	err := tailEventsUntilCanceled(ctx, cmd.OutOrStdout(), opts)
+	if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+		return nil
+	}
+	return err
+}
+
+func tailEventsUntilCanceled(ctx context.Context, out io.Writer, opts eventsTailOptions) error {
 	ctx, baseURL, err := cli.EnsureDaemonContext(ctx)
 	if err != nil {
 		return err
@@ -415,19 +435,6 @@ func runEventsTail(cmd *cobra.Command, opts eventsTailOptions) error {
 	if err != nil {
 		return err
 	}
-	if opts.ExitOnStdinClose {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithCancel(ctx)
-		defer cancel()
-		// The parent holds the write end open. Cancel both an idle stream
-		// and any reconnect delay when the pipe closes.
-		in := cmd.InOrStdin()
-		go func() {
-			_, _ = io.Copy(io.Discard, in)
-			cancel()
-		}()
-	}
-	out := cmd.OutOrStdout()
 	mode := cli.CurrentOutputMode()
 	cursor := opts.LastEventID
 	bo := backoff.NewExponentialBackOff()
