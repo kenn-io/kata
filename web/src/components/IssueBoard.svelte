@@ -456,6 +456,7 @@
     // The banner is a status region, so it carries the success message.
     announcement = ''
     highlight(issue.uid)
+    // Every move is one kata action, so moving the card back reverses it.
     const effects = [
       plan.clearAttention ? 'marked it handled' : '',
       plan.release && issue.owner ? `released ${issue.owner}` : '',

@@ -1359,17 +1359,24 @@
           ),
         )
       }
-      if (plan.claim) steps.push(() => claimIssueRequest(target, context.body({}, requestActor)))
+      if (plan.claim) {
+        steps.push(() => claimIssueRequest(target, context.body({}, requestActor)))
+      }
       if (plan.release) {
         steps.push(() => unassignIssue(target, context.body({}, requestActor), expected()))
       }
       let result: MutationResult = { status: 204, headers: new Headers(), data: {} }
       for (const [index, step] of steps.entries()) {
         result = await step()
-        if (result.status < 200 || result.status >= 300 || index === steps.length - 1) break
+        if (result.status < 200 || result.status >= 300) break
+        if (index === steps.length - 1) break
         partial = true
-        // A jump of more than one means another write intervened. Check only
-        // before the next step: the final claim can clear an expired owner too.
+        // The check guards the next step, so the last step skips it: a claim
+        // that first clears an expired assignment moves the revision by two.
+        // Otherwise each write moves the revision by exactly one, or not at
+        // all when it changes nothing. Some routes read the issue back after
+        // committing, so a larger jump means someone else wrote in between:
+        // stop as the daemon would on a stale If-Match.
         const returned = returnedRevision(result.data)
         if (returned !== undefined && returned !== revision && returned !== revision + 1) {
           return {
