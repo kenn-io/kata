@@ -4607,12 +4607,7 @@ describe('App', () => {
     expect(new URL(writes[1]!.url).pathname).toBe(`${issuePath}/actions/claim`)
   })
 
-  it('shows a subtask in Open when clearing attention succeeds but claiming fails', async () => {
-    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
-    sessionStorage.setItem(
-      'kata.web.session.v1',
-      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
-    )
+  function boardWithFoldedParent() {
     const data = snapshot()
     const child = data.collection[0]!
     const parent = {
@@ -4624,14 +4619,50 @@ describe('App', () => {
       title: 'Parent',
     }
     data.collection.push(parent)
-    Object.assign(child, {
-      parent: { uid: parent.uid, short_id: parent.short_id },
-      metadata: { 'work.attention': 'needs-human' },
-    })
+    const link = {
+      id: 1,
+      from_issue_id: child.id,
+      from_issue_uid: child.uid,
+      from_qualified_id: child.qualified_id,
+      from_status: child.status,
+      to_issue_id: parent.id,
+      to_issue_uid: parent.uid,
+      to_qualified_id: parent.qualified_id,
+      to_status: parent.status,
+      type: 'parent',
+      author: child.author,
+      created_at: child.created_at,
+    }
     localStorage.setItem(
       preferencesStorageKey,
       JSON.stringify({ collapsedBoardParents: [parent.uid] }),
     )
+    return { data: { ...data, collection_links: [link] }, child }
+  }
+
+  it('shows matching subtasks when the board URL selects multiple statuses', async () => {
+    history.replaceState(
+      null,
+      '',
+      '/kata?scope=01J00000000000000000000002&layout=board&status=ready&status=closed#direct=1',
+    )
+    const { data, child } = boardWithFoldedParent()
+    vi.stubGlobal('fetch', async () => Response.json(data))
+
+    render(App)
+    await screen.findByRole('button', { name: 'Parent' })
+    expect(screen.queryByRole('button', { name: child.title })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /^(Show|Hide) subtasks of/ })).toBeNull()
+  })
+
+  it('shows a subtask in Open when clearing attention succeeds but claiming fails', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const { data, child } = boardWithFoldedParent()
+    child.metadata = { 'work.attention': 'needs-human' }
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const request = requestOf(input, init)
       if (request.method === 'POST' && request.url.endsWith('/metadata')) {

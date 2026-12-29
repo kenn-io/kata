@@ -462,6 +462,7 @@
       route.filters.owner.length ||
       route.filters.label.length ||
       route.filters.relationship.length ||
+      route.filters.status.length > 1 ||
       searchFilters.status !==
         (route.board ? 'all' : defaultKataTaskSearchFilters(viewName).status),
     ),
