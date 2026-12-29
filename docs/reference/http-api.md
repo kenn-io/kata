@@ -1609,6 +1609,11 @@ and adoption policy returns the same active enrollment. An attribute mismatch
 or a revoked replacement enrollment returns `409` with
 `federation_enrollment_token_conflict`.
 
+`POST /api/v1/federation/replicas` accepts an optional `certificate` field
+for an HTTPS `hub_url`. Supply one or more PEM-encoded X.509 certificates.
+The spoke stores the bundle with the project token and uses it in place
+of system roots for this hub. Invalid bundles fail before the replica is created.
+
 `POST /api/v1/federation/replicas/{project_id}/actions/leave` accepts three
 mutually exclusive coordination flags:
 

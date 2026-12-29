@@ -64,6 +64,7 @@ type webDaemonRosterResponse struct {
 }
 
 type resolvedWebDaemon struct {
+	transport            config.CatalogTransport
 	id, baseURL, token   string
 	local                bool
 	credentialConfigured bool
@@ -581,8 +582,10 @@ func (g *webDaemonGateway) selectDaemon(ctx context.Context, requested string) (
 
 func resolveWebDaemon(d config.CatalogDaemonConfig) (resolvedWebDaemon, error) {
 	resolved := resolvedWebDaemon{
-		id: d.Name, local: d.Local, credentialConfigured: webDaemonCredentialsConfigured(d),
-		allowInsecure: d.AllowInsecure,
+		id: d.Name, local: d.Local,
+		credentialConfigured: webDaemonCredentialsConfigured(d),
+		transport:            d.Transport,
+		allowInsecure:        d.AllowInsecure,
 	}
 	if d.Local {
 		return resolved, nil
@@ -812,7 +815,9 @@ func (g *webDaemonGateway) proxy(d resolvedWebDaemon) (http.Handler, error) {
 
 func webDaemonBearerTransport(d resolvedWebDaemon, trustPrivateNetwork bool) (http.RoundTripper, error) {
 	policy := config.BearerPolicy{
-		TrustPrivateNetwork: trustPrivateNetwork, AllowInsecurePlaintext: d.allowInsecure,
+		CatalogTransport:       d.transport,
+		TrustPrivateNetwork:    trustPrivateNetwork,
+		AllowInsecurePlaintext: d.allowInsecure,
 	}
 	client := &http.Client{Transport: httpurl.TransportFor(d.baseURL)}
 	if err := policy.ConfigureClient(client, d.baseURL, d.token); err != nil {

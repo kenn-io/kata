@@ -503,6 +503,7 @@ func pushDirectSpoke(
 	credentials config.FederationCredentialStore,
 	opts clientpkg.Opts,
 ) (retErr error) {
+	opts.FederationCertificate = client.certificate
 	if binding.PushEnabled {
 		through := db.FederationPushThrough(ctx)
 		flight, finishFlight, acquired, err := acquireDirectPushFlight(ctx, store, binding, through)
@@ -802,7 +803,7 @@ func PushDirectSpoke(ctx context.Context, store db.Storage, binding db.Federatio
 // CredentialHTTPClient builds a bearer-pinned, signing-aware HTTP client for
 // the hub a stored credential targets.
 func CredentialHTTPClient(ctx context.Context, credential config.FederationCredential) (*http.Client, error) {
-	client, err := NewClient(ctx, credential.HubURL, credential.Token, clientpkg.Opts{AllowInsecure: credential.AllowInsecure, FederationSigning: credential.Signing})
+	client, err := NewClient(ctx, credential.HubURL, credential.Token, clientpkg.Opts{AllowInsecure: credential.AllowInsecure, FederationSigning: credential.Signing, FederationCertificate: credential.Certificate})
 	if err != nil {
 		return nil, err
 	}
@@ -3101,6 +3102,7 @@ func recordFederationSyncErrorAt(ctx context.Context, store db.Storage, projectI
 
 func clientOptsForCredential(opts clientpkg.Opts, creds config.FederationCredential) clientpkg.Opts {
 	opts.FederationSigning = creds.Signing
+	opts.FederationCertificate = creds.Certificate
 	opts = clientOptsWithDefault(opts)
 	if creds.AllowInsecure {
 		opts.AllowInsecure = true
@@ -3595,7 +3597,9 @@ func federationMoveSourceTokens(ctx context.Context, store db.Storage, credentia
 		if !found || credential.Token == "" {
 			continue
 		}
-		if credential.LeavePending || credential.RelayEnrollmentPending || credential.ProviderAuthorizationPending() {
+		// Supplemental grants ride on the destination's connection. Do not
+		// send one when its project selected a different TLS trust bundle.
+		if credential.Certificate != opts.FederationCertificate || credential.LeavePending || credential.RelayEnrollmentPending || credential.ProviderAuthorizationPending() {
 			if requiredSources[fromUID] {
 				return nil, db.ErrFederationMoveSourceUnauthorized
 			}

@@ -2971,6 +2971,7 @@ func (c *synchronizedLogCapture) String() string {
 
 type manualClock struct {
 	mu        sync.Mutex
+	scheduled *sync.Cond
 	start     time.Time
 	now       time.Time
 	timers    []*manualTimer
@@ -2986,7 +2987,9 @@ type manualTimer struct {
 }
 
 func newManualClock(now time.Time) *manualClock {
-	return &manualClock{start: now, now: now}
+	clock := &manualClock{start: now, now: now}
+	clock.scheduled = sync.NewCond(&clock.mu)
+	return clock
 }
 
 func (c *manualClock) Now() time.Time {
@@ -3005,6 +3008,7 @@ func (c *manualClock) NewTimer(delay time.Duration) federation.Timer {
 	}
 	c.timers = append(c.timers, timer)
 	c.durations = append(c.durations, delay)
+	c.scheduled.Broadcast()
 	return timer
 }
 

@@ -98,8 +98,27 @@ func TestWorkspaceRemoteResolutionUsesCatalogCredential(t *testing.T) {
 	require.NoError(t, err)
 	resp, err := c.Do(req) //nolint:gosec // The target is the test's own server.
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = resp.Body.Close() })
+	require.NoError(t, resp.Body.Close())
 	assert.Equal(t, "Bearer remote-token", authorization)
+
+	// Callers retaining only the base URL still need the workspace entry
+	// when another, active entry has this same origin.
+	require.NoError(t, writeRawConfig(os.Getenv("KATA_HOME"), `active_daemon="other"
+[[daemon]]
+name="other"
+url="`+srv.URL+`"
+token="other-token"
+[[daemon]]
+name="remote"
+url="`+srv.URL+`"
+token="workspace-token"
+`))
+	legacy, err := NewHTTPClient(t.Context(), base, Opts{WorkspaceStart: root})
+	require.NoError(t, err)
+	resp, err = legacy.Do(req)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.Equal(t, "Bearer workspace-token", authorization)
 }
 
 func TestWorkspaceRemoteResolutionFailures(t *testing.T) {

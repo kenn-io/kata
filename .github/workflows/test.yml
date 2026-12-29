@@ -56,12 +56,13 @@ jobs:
               # Keep aligned with the go:embed directive in docs/docs.go.
               - 'docs/index.md'
               - 'docs/{get-started,guide,workflows,reference,operations}/*.md'
-            frontend:
-              - 'assets/icons/**'
+            icons:
               - 'docs/website/favicon.svg'
+              - 'assets/icons/**'
               - 'internal/mcpicon/assets/icon.png'
               - 'scripts/generate-icons.sh'
               - 'scripts/icons.Dockerfile'
+            frontend:
               - 'web/**'
               - 'packages/**'
               - '.github/**'
@@ -99,6 +100,8 @@ jobs:
 
   icons:
     name: Generated icons
+    needs: changes
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.result == 'success' && (needs.changes.outputs.all == 'true' || contains(fromJSON(needs.changes.outputs.groups), 'icons')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -1044,11 +1047,9 @@ jobs:
             cp -a "$RUNNER_TEMP/go-mod-cache/cache/download/sumdb" "$GOMODCACHE/cache/download/"
           fi
           printf 'GOPROXY=file://%s/go-mod-cache/cache/download|%s\n' "$RUNNER_TEMP" "$GOPROXY" >> "$GITHUB_ENV"
-          # Go and golangci-lint refresh entry mtimes at most hourly; age them so every use is recorded.
-          for cache in "$lint_cache" "$GOCACHE"; do
-            find "$cache" -mindepth 2 -maxdepth 2 -path "$cache/[0-9a-f][0-9a-f]/*" \( -name '*-a' -o -name '*-d' \) \
-              -exec touch -d '2 hours ago' -- {} +
-          done
+          # Go refreshes entry mtimes at most hourly; age them so every use is recorded.
+          find "$GOCACHE" -mindepth 2 -maxdepth 2 -path "$GOCACHE/[0-9a-f][0-9a-f]/*" \( -name '*-a' -o -name '*-d' \) \
+            -exec touch -d '2 hours ago' -- {} +
           touch "$RUNNER_TEMP/lint-cache-used-after"
 
       - name: Fetch Go checkers
@@ -1082,10 +1083,10 @@ jobs:
           lint_cache=.cache/golangci-lint
           echo 'Lint cache sizes before trimming:'
           du -sh "$lint_cache" "$GOCACHE" "$GOMODCACHE"
-          for cache in "$lint_cache" "$GOCACHE"; do
-            find "$cache" -mindepth 2 -maxdepth 2 -path "$cache/[0-9a-f][0-9a-f]/*" \( -name '*-a' -o -name '*-d' \) \
-              ! -newer "$RUNNER_TEMP/lint-cache-used-after" -exec rm -rf -- {} +
-          done
+          # Not golangci-lint's cache: a run without changes reads only part of the results
+          # that the next change needs. golangci-lint deletes old ones itself.
+          find "$GOCACHE" -mindepth 2 -maxdepth 2 -path "$GOCACHE/[0-9a-f][0-9a-f]/*" \( -name '*-a' -o -name '*-d' \) \
+            ! -newer "$RUNNER_TEMP/lint-cache-used-after" -exec rm -rf -- {} +
           echo 'Lint cache sizes after trimming:'
           du -sh "$lint_cache" "$GOCACHE" "$GOMODCACHE"
 

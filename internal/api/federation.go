@@ -490,21 +490,22 @@ type RevokeFederationEnrollmentResponse struct {
 // CreateFederationReplicaRequest creates a local spoke project bound to a hub.
 type CreateFederationReplicaRequest struct {
 	Body struct {
-		HubURL                 string `json:"hub_url"`
-		HubProjectID           int64  `json:"hub_project_id"`
-		HubProjectUID          string `json:"hub_project_uid"`
-		ProjectName            string `json:"project_name"`
-		ReplayHorizonEventID   int64  `json:"replay_horizon_event_id"`
-		BaselineThroughEventID int64  `json:"baseline_through_event_id,omitempty,omitzero"`
-		SigningKeyID           string `json:"signing_key_id,omitempty"`
-		SigningKeyFile         string `json:"signing_key_file,omitempty"`
-		SigningKeyEnv          string `json:"signing_key_env,omitempty"`
-		Token                  string `json:"token,omitempty"`
-		Capabilities           string `json:"capabilities,omitempty"`
-		Actor                  string `json:"actor,omitempty"`
-		AllowInsecure          bool   `json:"allow_insecure,omitempty,omitzero"`
-		PushEnabled            bool   `json:"push_enabled,omitempty,omitzero"`
-		AdoptExisting          bool   `json:"adopt_existing,omitempty,omitzero"`
+		HubURL                 string  `json:"hub_url"`
+		Certificate            *string `json:"certificate,omitempty" doc:"PEM certificates to trust instead of system roots for this HTTPS hub."`
+		HubProjectID           int64   `json:"hub_project_id"`
+		HubProjectUID          string  `json:"hub_project_uid"`
+		ProjectName            string  `json:"project_name"`
+		ReplayHorizonEventID   int64   `json:"replay_horizon_event_id"`
+		BaselineThroughEventID int64   `json:"baseline_through_event_id,omitempty,omitzero"`
+		SigningKeyID           string  `json:"signing_key_id,omitempty"`
+		SigningKeyFile         string  `json:"signing_key_file,omitempty"`
+		SigningKeyEnv          string  `json:"signing_key_env,omitempty"`
+		Token                  string  `json:"token,omitempty"`
+		Capabilities           string  `json:"capabilities,omitempty"`
+		Actor                  string  `json:"actor,omitempty"`
+		AllowInsecure          bool    `json:"allow_insecure,omitempty,omitzero"`
+		PushEnabled            bool    `json:"push_enabled,omitempty,omitzero"`
+		AdoptExisting          bool    `json:"adopt_existing,omitempty,omitzero"`
 	}
 }
 

@@ -1158,6 +1158,9 @@ components:
           type: integer
         capabilities:
           type: string
+        certificate:
+          description: PEM certificates to trust instead of system roots for this HTTPS hub.
+          type: string
         hub_project_id:
           format: int64
           type: integer

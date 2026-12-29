@@ -17,6 +17,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `kata federation join` list these tasks. Tasks that an earlier version already
   moved back stay in the shared project. See
   [Issues moved while disconnected](operations/federation.md#issues-moved-while-disconnected).
+- Open Kata's web page in dark mode without a white flash. The page is now dark
+  from the first frame. It used to show a white screen for a moment each time it
+  opened.
 - Change a display setting in one browser tab without undoing another setting you changed in a different tab.
 - Keep bookmarks and browser preferences after Kata stops and starts. Its web
   page now opens at the same address each time. If another program has taken the
