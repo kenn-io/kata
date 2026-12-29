@@ -27,10 +27,11 @@ func configuredEndpoint(source DaemonSource, name, address string, allowInsecure
 
 func probeConfigured(ctx context.Context, target ResolvedDaemon) bool {
 	if target.UnixSocket == "" {
-		return probeRemote(ctx, target.BaseURL)
+		return probeRemote(ctx, target)
 	}
 	timeout, _ := ParseHTTPTimeout(os.Getenv(HTTPTimeoutEnvVar), DefaultHTTPTimeout)
 	transport := UnixTransport(target.UnixSocket)
 	defer transport.CloseIdleConnections()
-	return Ping(ctx, &http.Client{Transport: transport, Timeout: timeout}, target.BaseURL)
+	client := &http.Client{Transport: transport, Timeout: timeout}
+	return ConfigureOriginPinnedRedirects(client, target.BaseURL) == nil && Ping(ctx, client, target.BaseURL)
 }

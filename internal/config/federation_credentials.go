@@ -32,6 +32,7 @@ type FederationCredentials struct {
 type FederationCredential struct {
 	Signing          *signingpolicy.Source `toml:"signing,omitempty"`
 	HubURL           string                `toml:"hub_url"`
+	Certificate      string                `toml:"certificate,omitempty"`
 	HubProjectID     int64                 `toml:"hub_project_id"`
 	Token            string                `toml:"token"`
 	Capabilities     string                `toml:"capabilities,omitempty"`
@@ -81,14 +82,16 @@ func FederationTransportCredential(
 ) FederationCredential {
 	credentialBaseURL, credentialURLErr := httpurl.CanonicalHTTPBaseURL(credential.HubURL)
 	bindingBaseURL, bindingURLErr := httpurl.CanonicalHTTPBaseURL(hubURL)
-	legacyAllowInsecure := credential.AllowInsecure &&
-		credential.HubProjectID == hubProjectID &&
+	sameTarget := credential.HubProjectID == hubProjectID &&
 		credentialURLErr == nil && bindingURLErr == nil &&
 		credentialBaseURL == bindingBaseURL
 
+	if !sameTarget {
+		credential.Certificate = ""
+	}
 	credential.HubURL = hubURL
 	credential.HubProjectID = hubProjectID
-	credential.AllowInsecure = allowInsecure || legacyAllowInsecure
+	credential.AllowInsecure = allowInsecure || sameTarget && credential.AllowInsecure
 	return credential
 }
 

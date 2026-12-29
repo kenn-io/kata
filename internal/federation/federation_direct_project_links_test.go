@@ -1,6 +1,7 @@
 package federation
 
 import (
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -28,6 +29,28 @@ func TestSupplementalProofStaysOnExactMount(t *testing.T) {
 			tokens, err = federationMoveSourceTokens(t.Context(), spoke.env.DB, spoke.credentials, binding, hub.URL+"/other", []db.Event{ev}, clientpkg.Opts{})
 			require.NoError(t, err)
 			require.Zero(t, len(tokens))
+
+			// A second project on the same mount can require different TLS trust.
+			server := httptest.NewTLSServer(http.NotFoundHandler())
+			t.Cleanup(server.Close)
+			for _, project := range spoke.projects[:2] {
+				b, err := spoke.env.DB.FederationBindingByProject(t.Context(), project.ID)
+				require.NoError(t, err)
+				b.HubURL = server.URL
+				_, err = spoke.env.DB.UpsertFederationBinding(t.Context(), b)
+				require.NoError(t, err)
+			}
+			binding.HubURL = server.URL
+			credential := spoke.credentials[projects[1].UID]
+			credential.HubURL = server.URL
+			credential.Certificate = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}))
+			spoke.credentials[projects[1].UID] = credential
+			tokens, err = federationMoveSourceTokens(t.Context(), spoke.env.DB, spoke.credentials, binding, server.URL, []db.Event{ev}, clientpkg.Opts{})
+			require.NoError(t, err)
+			require.Empty(t, tokens)
+			tokens, err = federationMoveSourceTokens(t.Context(), spoke.env.DB, spoke.credentials, binding, server.URL, []db.Event{ev}, clientpkg.Opts{FederationCertificate: credential.Certificate})
+			require.NoError(t, err)
+			require.Equal(t, map[string]string{projects[1].UID: credential.Token}, tokens)
 		})
 	}
 }
