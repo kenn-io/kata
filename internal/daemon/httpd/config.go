@@ -31,5 +31,5 @@ type LocalEmbeddings interface {
 // ErrLocalEmbeddingsBusy reports an already active setup job.
 var ErrLocalEmbeddingsBusy = errors.New("local embeddings setup is already running")
 
-// ErrLocalEmbeddingsOff reports a daemon with no active provider.
+// ErrLocalEmbeddingsOff reports that search by meaning was explicitly turned off.
 var ErrLocalEmbeddingsOff = errors.New("search by meaning is already off")
