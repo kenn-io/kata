@@ -445,17 +445,17 @@
       pending.delete(issue.uid)
       releaseOwnChange(issue.uid)
     }
+    // A failed move may have saved an earlier step in a different column.
+    const saved = issuesByUID.get(issue.uid) ?? issue
+    const destination = moved ? target : currentColumn(saved)
+    if (destination !== currentColumn(issue)) unfoldAbove(saved, destination)
     if (!moved) {
-      // A move can take several kata actions, and an earlier one (such as the
-      // reopen) may have saved; the refreshed board shows where the card is.
       announcement = `Could not finish moving ${issue.title}.`
       return false
     }
-    unfoldAbove(issue, target)
     // The banner is a status region, so it carries the success message.
     announcement = ''
     highlight(issue.uid)
-    // Every move is one kata action, so moving the card back reverses it.
     const effects = [
       plan.clearAttention ? 'marked it handled' : '',
       plan.release && issue.owner ? `released ${issue.owner}` : '',

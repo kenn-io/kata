@@ -4607,6 +4607,60 @@ describe('App', () => {
     expect(new URL(writes[1]!.url).pathname).toBe(`${issuePath}/actions/claim`)
   })
 
+  it('shows a subtask in Open when clearing attention succeeds but claiming fails', async () => {
+    history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
+    sessionStorage.setItem(
+      'kata.web.session.v1',
+      JSON.stringify({ session: 'tab-session', csrf: 'tab-csrf' }),
+    )
+    const data = snapshot()
+    const child = data.collection[0]!
+    const parent = {
+      ...child,
+      id: 2,
+      uid: '01J00000000000000000000003',
+      short_id: 'p1',
+      qualified_id: 'example-project#p1',
+      title: 'Parent',
+    }
+    data.collection.push(parent)
+    Object.assign(child, {
+      parent: { uid: parent.uid, short_id: parent.short_id },
+      metadata: { 'work.attention': 'needs-human' },
+    })
+    localStorage.setItem(
+      preferencesStorageKey,
+      JSON.stringify({ collapsedBoardParents: [parent.uid] }),
+    )
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = requestOf(input, init)
+      if (request.method === 'POST' && request.url.endsWith('/metadata')) {
+        child.metadata = { 'work.attention': 'ok' }
+        child.revision++
+        data.cursor++
+        return Response.json({ issue: child, changed: true })
+      }
+      if (request.url.endsWith('/actions/claim')) {
+        return Response.json(
+          { error: { code: 'conflict', message: 'Claim refused' } },
+          { status: 409 },
+        )
+      }
+      return Response.json(data, { headers: { ETag: `"snapshot-${data.cursor}"` } })
+    })
+
+    render(App)
+    const card = await screen.findByRole('button', { name: child.title })
+    await fireEvent.keyDown(card, { key: 'ArrowLeft', altKey: true })
+    await screen.findByText('Could not finish moving Example issue.')
+    expect(
+      screen
+        .queryByRole('button', { name: child.title })
+        ?.closest('[data-column]')
+        ?.getAttribute('data-column'),
+    ).toBe('open')
+  })
+
   it('reopens a Done card before clearing its old signals, guarded', async () => {
     history.replaceState(null, '', '/kata?scope=01J00000000000000000000002&layout=board#direct=1')
     sessionStorage.setItem(
