@@ -138,9 +138,14 @@ test.describe('on a touch screen', () => {
   })
 })
 
-// Priority, "Needs you", and the hidden count leave a one-line card little room.
-for (const width of [390, 320]) {
-  test.describe(`on a ${width}px touch screen with compact cards`, () => {
+// Priority, "Needs you", the hidden count, and "Epic" leave a narrow card little room.
+for (const [width, layout] of [
+  [390, 'compact'],
+  [320, 'compact'],
+  [390, 'comfortable'],
+  [320, 'comfortable'],
+] as const) {
+  test.describe(`on a ${width}px touch screen with ${layout} cards`, () => {
     test.use({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true })
 
     test('a parent keeps its title and its badges clear of the controls', async ({
@@ -159,13 +164,15 @@ for (const width of [390, 320]) {
         links: [{ type: 'parent', to_ref: parent.short_id }],
       })
       await page.goto(`${kata.origin}/kata?scope=${kata.projectUID}&layout=board`)
-      await page.getByRole('button', { name: 'Display' }).click()
-      await page.getByText('Compact', { exact: true }).click()
-      await page.keyboard.press('Escape')
+      if (layout === 'compact') {
+        await page.getByRole('button', { name: 'Display' }).click()
+        await page.getByText('Compact', { exact: true }).click()
+        await page.keyboard.press('Escape')
+      }
       const fold = page.getByRole('button', { name: `Hide subtasks of ${parent.title}` })
       await expect(fold).toBeVisible()
 
-      const card = page.locator('.card.compact.foldable')
+      const card = page.locator('.card.foldable')
       const expectRoom = async () => {
         const layout = await card.evaluate((element) => {
           const box = (selector: string) => element.querySelector(selector)!.getBoundingClientRect()

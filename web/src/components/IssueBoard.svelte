@@ -1721,8 +1721,8 @@
     margin-inline-start: 0;
   }
 
-  /* A parent's arrow takes room, so on a narrow card its badges wrap below the title. */
-  .card.compact.foldable .card-top {
+  /* A parent's arrow takes room, so on a narrow card its badges wrap. */
+  .card.foldable .card-top {
     flex-wrap: wrap;
   }
 
