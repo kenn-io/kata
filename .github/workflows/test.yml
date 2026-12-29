@@ -1074,9 +1074,7 @@ jobs:
         run: make nilaway
 
       - name: Vet for Windows
-        env:
-          GOOS: windows
-        run: make vet
+        run: make vet-windows
 
       - name: Trim unused lint cache entries
         if: *save-lint-cache
