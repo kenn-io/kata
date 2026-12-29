@@ -2249,9 +2249,7 @@ func runDaemonProcess(
 	}()
 
 	mainPolicy := httpd.ListenerPolicy{Kind: httpd.ListenerSocket}
-	if browserEndpoint.Shared {
-		mainPolicy = browserPolicy
-	} else if webEndpoint.Shared {
+	if webEndpoint.Shared {
 		mainPolicy = webPolicy(webEndpoint)
 	}
 	if err := backups.Start(dcfg.Backup); err != nil {

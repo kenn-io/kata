@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-27
+last_edited: 2026-12-28
 ---
 
 # Web UI
@@ -520,9 +520,10 @@ starting the daemon can also change it. When the port changes, bookmarks to the
 old address stop working and your browser preferences reset. Run `kata ui` to
 open the current address.
 
-Local sign-in works only at the loopback address; the network address refuses
-that session. It also can't manage tokens. To do that when Kata has a shared
-token, open the network address and sign in with the token.
+Local sign-in works only at the loopback address. You can't use that session to
+manage tokens, teams, or project access, or to view the token audit log. If Kata
+uses a shared token, open the network address and sign in with that token to
+perform those tasks.
 
 On a shared host, any local user who can reach the loopback browser address can
 use Kata without the token, and can list and link paths as the daemon owner. Use
