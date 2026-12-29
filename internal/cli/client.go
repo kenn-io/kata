@@ -208,6 +208,7 @@ func DaemonTargetError(err error) error {
 			Code:     code,
 			Kind:     KindDaemonUnavail,
 			ExitCode: ExitDaemonUnavail,
+			Cause:    err,
 		}
 	}
 	return err

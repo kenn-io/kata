@@ -9,6 +9,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync/atomic"
@@ -265,6 +267,14 @@ func TestEventsTailStdinCloseDuringProjectLookup(t *testing.T) {
 			t.Error("stdin closed but the tail is still waiting for project lookup")
 		}
 	})
+}
+
+func TestEventsTailStdinCloseWhileWaitingForManagedDaemon(t *testing.T) {
+	home := clitest.DeploymentHome(t)
+	t.Chdir(home)
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("autostart = false\n"), 0o600))
+	_, _, err := clitest.ExecuteRootCaptureWithInput(t.Context(), t, "", "events", "--all", "--tail", "--exit-on-stdin-close")
+	require.NoError(t, err)
 }
 
 func TestEventsExitOnStdinCloseRequiresTail(t *testing.T) {
