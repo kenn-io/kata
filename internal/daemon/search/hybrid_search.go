@@ -61,10 +61,12 @@ type HybridParams struct {
 
 // HybridResult is the ranked hits and how the search produced them.
 type HybridResult struct {
-	Mode           searchMode
-	Degraded       bool
-	DegradedReason string
-	Hits           []db.SearchCandidate
+	CandidateCapReached bool
+	SemanticProbeFilled bool
+	Mode                searchMode
+	Degraded            bool
+	DegradedReason      string
+	Hits                []db.SearchCandidate
 }
 
 // queryEmbedTimeout bounds the single query-embed call so a hung embedder can
@@ -85,11 +87,13 @@ var FetchCap = 200
 // L2-normalized, so the dot product is cosine similarity in [-1, 1].
 const cosineFloor = 0.3
 
-// FilterCeilingReason labels the one degrade that is not a leg failure. Search
-// filters run after the KNN, so a narrow filter can consume the whole
+// FilterCeilingReason reports when filters applied after KNN consume the whole
 // KnnDeepLimit candidate ceiling and leave matching issues ranked beyond it.
 // The results returned are real; the caller is told they may be incomplete.
 const FilterCeilingReason = "search filters exhausted the semantic candidate ceiling; semantic results may be incomplete"
+
+// SemanticCeilingReason reports a short probe caused by repeated matching passages.
+const SemanticCeilingReason = "semantic search reached the candidate ceiling; results may be incomplete"
 
 const scopedSemanticUnavailableReason = "semantic search is unavailable for issue-scoped credentials because the vector index cannot enforce the subtree candidate set"
 
@@ -130,7 +134,7 @@ func Hybrid(ctx context.Context, store db.Storage, idx *vector.Index, emb *embed
 	strict := p.Requested == "hybrid" || p.Requested == "semantic"
 
 	probeLimit := p.retrievalLimit()
-	fetch := min(max(probeLimit*3, fetchFloor), FetchCap)
+	fetch := min(max(min(probeLimit, FetchCap)*3, fetchFloor), FetchCap)
 
 	// Lexical leg (skip for explicit semantic). It runs in a goroutine so the
 	// vector leg's embed round-trip never blocks FTS.
@@ -191,10 +195,11 @@ func Hybrid(ctx context.Context, store db.Storage, idx *vector.Index, emb *embed
 			Hits: truncate(lexical, probeLimit),
 		}, nil
 	}
-	// A deep candidate ceiling only makes an explicit mode unavailable when
-	// the vector leg cannot fill the requested page. A one-row retrieval probe
-	// may still fall short while the requested page itself is usable.
-	if vecBounded && strict && len(vector) < p.Limit {
+	// Only filters can make an explicit mode fail with a short page. The hub
+	// reports bounded for filters, including locally deleted hits on the spoke.
+	// Repeated chunks alone can leave a short page usable but incomplete.
+	filterCeiling := vecBounded && (p.Hub != nil || p.Status != "" || len(p.Labels) > 0 || len(p.ExcludeLabels) > 0)
+	if filterCeiling && strict && len(vector) < p.Limit {
 		return HybridResult{}, &ModeError{status: 503, msg: FilterCeilingReason}
 	}
 
@@ -215,16 +220,19 @@ func Hybrid(ctx context.Context, store db.Storage, idx *vector.Index, emb *embed
 		}
 		res = HybridResult{Mode: ModeHybrid, Hits: hits}
 	}
+	// The merged list can exceed the cap even when both legs ran out of matches.
+	res.CandidateCapReached = len(lexical) >= FetchCap || len(vector) >= FetchCap
+	res.SemanticProbeFilled = len(vector) >= probeLimit
 	if scopedLexicalFallback {
 		res.Degraded = true
 		res.DegradedReason = scopedSemanticUnavailableReason
 	}
-	// A candidate ceiling marks results as degraded once it falls short of the
-	// retrieval probe. Explicit modes return a page only when the requested
-	// result count was satisfied above.
+	// Even a full page can fall short of the one-row retrieval probe.
 	if vecBounded {
-		res.Degraded = true
-		res.DegradedReason = FilterCeilingReason
+		res.Degraded, res.DegradedReason = true, SemanticCeilingReason
+		if filterCeiling {
+			res.DegradedReason = FilterCeilingReason
+		}
 	}
 	return res, nil
 }
@@ -244,9 +252,8 @@ func (p HybridParams) retrievalLimit() int {
 // hydrating against kata.db (not the sidecar) preserves the guarantee that
 // soft-deleted or purged issues never leak, whatever the sidecar holds.
 //
-// The second return reports that search filters consumed the deep candidate
-// ceiling, so the leg's short result is a limit of the retrieval depth rather
-// than of the corpus.
+// The second return reports when filters or repeated chunks consumed the
+// candidate window before the leg could fill the retrieval probe.
 func runVectorLeg(ctx context.Context, store db.Storage, idx *vector.Index, emb *embedding.Client, p HybridParams, fetch int) ([]db.SearchCandidate, bool, error) {
 	project, err := store.ProjectByID(ctx, p.ProjectID)
 	if err != nil {
@@ -364,14 +371,8 @@ func QueryIndex(ctx context.Context, store db.Storage, idx *vector.Index, key st
 		return nil, false, nil
 	}
 	labels := newLabelFilter(p.Labels, p.ExcludeLabels)
-	read := func(depth int, probe bool) ([]kitvec.Hit[string], float32, error) {
-		var issues vector.QueryWindow
-		var err error
-		if probe {
-			issues, err = idx.QueryWithProbe(ctx, key, query, depth)
-		} else {
-			issues.Hits, err = idx.Query(ctx, key, query, depth)
-		}
+	read := func(depth int) ([]kitvec.Hit[string], float32, error) {
+		issues, err := idx.QueryWithProbe(ctx, key, query, depth)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -381,7 +382,7 @@ func QueryIndex(ctx context.Context, store db.Storage, idx *vector.Index, key st
 		}
 		return append(issues.Hits, comments.Hits...), max(issues.ProbeScore, comments.ProbeScore), nil
 	}
-	hits, next, err := read(FetchCap, true)
+	hits, next, err := read(FetchCap)
 	if err != nil {
 		return nil, false, err
 	}
@@ -390,8 +391,7 @@ func QueryIndex(ctx context.Context, store db.Storage, idx *vector.Index, key st
 		return nil, false, err
 	}
 	if next >= cosineFloor && (len(out) < fetch || float64(next) > out[len(out)-1].Score) {
-		filtered := p.Status != "" || !labels.empty()
-		hits, deepNext, err := read(KnnDeepLimit, filtered)
+		hits, deepNext, err := read(KnnDeepLimit)
 		if err != nil {
 			return nil, false, err
 		}
@@ -403,7 +403,7 @@ func QueryIndex(ctx context.Context, store db.Storage, idx *vector.Index, key st
 		// completely and its extra probe remained relevant: matching
 		// issues may sit past KnnDeepLimit. A missing or below-floor probe makes
 		// the short result exact instead.
-		if filtered && deepNext >= cosineFloor && len(out) < p.retrievalLimit() {
+		if deepNext >= cosineFloor && len(out) < p.retrievalLimit() {
 			return out, true, nil
 		}
 	}

@@ -149,11 +149,11 @@ func registerSearchHandlers(humaAPI huma.API, cfg httpd.Config) {
 		if !direct {
 			search.MarkEmbeddingUnavailable(&res, cfg.EmbeddingUnavailableReason, mode)
 		}
-		if hubDegradedReason != "" {
+		if hubDegradedReason != "" && (hubDegradedReason != search.SemanticCeilingReason || !res.SemanticProbeFilled) {
 			res.Degraded, res.DegradedReason = true, "hub search: "+hubDegradedReason
 		}
 		hits, page := searchPage(res.Hits, limit, hash)
-		if !stable && (res.Mode != search.ModeLexical || res.Degraded || len(res.Hits) >= 200) {
+		if res.Degraded || res.CandidateCapReached || (res.Mode != search.ModeLexical && in.IncludeDeleted) {
 			page.Complete = false
 			page.Truncated = true
 		}

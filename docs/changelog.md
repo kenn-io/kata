@@ -10,6 +10,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 ## Unreleased
 
 - Change a display setting in one browser tab without undoing another setting you changed in a different tab.
+- Open Kata in a browser without the token on the computer it runs on, even when
+  `listen` is a network address such as a Tailscale IP. `kata ui` and
+  `kata daemon status` now use a loopback address there, and other computers
+  still need the token. Anyone logged in to that computer can use the loopback
+  address. See [Browser authority and deployment](guide/web-ui.md#browser-authority-and-deployment).
 - Fold subtasks under their parent on the board to shorten long columns. Your
   browser remembers which parents you folded.
 - Start the hooks for Gemini CLI, Cursor, and Qwen Code on Windows when the path

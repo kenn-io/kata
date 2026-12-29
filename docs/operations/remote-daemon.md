@@ -1,7 +1,7 @@
 ---
 title: Remote daemon
 description: Serve Kata to trusted private-network clients with explicit authentication and transport settings.
-last_edited: 2026-12-24
+last_edited: 2026-12-28
 ---
 
 # Remote daemon
@@ -155,6 +155,10 @@ loopback URL. Explicit URL overrides, including tunnels, stay pinned and are
 never automatically converted or removed.
 
 ## Browser access
+
+By default, even with a shared token, anyone logged in to the daemon host can
+open Kata at its [loopback address](../guide/web-ui.md#browser-authority-and-deployment)
+without the token.
 
 Running `kata ui` with no arguments opens a selected local profile directly;
 otherwise, it starts or discovers the local browser gateway and does not use
