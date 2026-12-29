@@ -8,6 +8,8 @@ export interface CreateFederationReplicaRequestBody {
   allow_insecure?: boolean
   baseline_through_event_id?: number
   capabilities?: string
+  /** PEM certificates to trust instead of system roots for this HTTPS hub. */
+  certificate?: string
   hub_project_id: number
   hub_project_uid: string
   hub_url: string
