@@ -108,6 +108,7 @@ describe('IssueGraph', () => {
     })
     const key = 'kata.graph.preferences.v1'
     localStorage.setItem(key, JSON.stringify({ layoutDirection: 'TB' }))
+    window.dispatchEvent(Object.assign(new Event('storage'), { key, storageArea: localStorage }))
     await fireEvent.click(screen.getByRole('button', { name: /Graph filters/ }))
     await fireEvent.click(screen.getByRole('button', { name: 'Up to 1 link away' }))
     expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({

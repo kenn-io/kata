@@ -9,6 +9,7 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Change a display setting in one browser tab without undoing another setting you changed in a different tab.
 - Fold subtasks under their parent on the board to shorten long columns. Your
   browser remembers which parents you folded.
 - Start the hooks for Gemini CLI, Cursor, and Qwen Code on Windows when the path

@@ -300,7 +300,6 @@
   }
 
   function writeGraphPreferences(change: Partial<KataGraphPreferences>): void {
-    Setting.sync(graphPreference, graphPreferencesStorageKey)
     graphPreference.set({ ...graphPreference.value, ...change })
   }
 
