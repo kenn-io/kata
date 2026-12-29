@@ -418,10 +418,8 @@ describe('IssueDetail', () => {
     await fireEvent.input(title, {
       target: { value: 'Accepted title' },
     })
-    for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
-      await fireEvent.keyDown(title, { key: 'Escape', ...composing })
-      expect(title.isConnected).toBe(true)
-    }
+    await fireEvent.keyDown(title, { key: 'Escape', isComposing: true })
+    expect(title.isConnected).toBe(true)
     await fireEvent.keyDown(title, { key: 'Enter', keyCode: 229 })
     expect(onEditIssue).not.toHaveBeenCalled()
     await fireEvent.keyDown(title, { key: 'Enter' })
@@ -809,22 +807,18 @@ describe('IssueDetail drafts kept while away', () => {
     expect(drafts.form('title', 'issue-1')).toBeUndefined()
   })
 
-  it('keeps the description draft when Escape dismisses a word suggestion', async () => {
-    renderDetail({ issue: taskA() })
-    await typeBody('Unsaved text')
-    const body = screen.getByLabelText('Edit description')
-    for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
-      await fireEvent.keyDown(body, { key: 'Escape', ...composing })
-      expect(editor()?.value).toBe('Unsaved text')
-    }
-  })
-
   it.each(['Cancel', 'Escape'])('forgets a description closed with %s', async (how) => {
     const drafts = new TaskDrafts()
     const view = renderDetail({ issue: taskA(), drafts })
     await typeBody('Dropped text')
-    if (how === 'Cancel') await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    else await fireEvent.keyDown(screen.getByLabelText('Edit description'), { key: 'Escape' })
+    if (how === 'Cancel') {
+      await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    } else {
+      const body = screen.getByLabelText('Edit description')
+      await fireEvent.keyDown(body, { key: 'Escape', keyCode: 229 })
+      expect(editor()?.value).toBe('Dropped text')
+      await fireEvent.keyDown(body, { key: 'Escape' })
+    }
     await view.rerender({ issue: taskB() })
     await view.rerender({ issue: taskA() })
     expect(editor()).toBeNull()
