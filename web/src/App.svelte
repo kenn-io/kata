@@ -134,6 +134,7 @@
     type UISnapshotIntent,
   } from './lib/state/snapshot'
   import { preferenceSetting, type Preferences } from './lib/state/preferences'
+  import { themeOptions } from './lib/state/theme'
   import { applicationRoutePath, currentApplicationBaseURL } from './lib/applicationBase'
   import { startSessionEndedReporting } from './lib/session-ended'
 
@@ -143,7 +144,7 @@
   const routePath = applicationRoutePath()
   const mountedApplication = currentApplicationBaseURL().pathname !== '/'
 
-  initTheme({ storageKey: 'kata.kit-ui.theme.v1' })
+  initTheme(themeOptions)
 
   if (window.location.pathname === '/') {
     history.replaceState(null, '', `/kata${window.location.search}${window.location.hash}`)
