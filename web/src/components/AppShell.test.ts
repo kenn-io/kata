@@ -627,6 +627,54 @@ describe('AppShell', () => {
       )
     })
 
+    test('shows matching subtasks until the label filter clears', async () => {
+      const current = snapshot()
+      const parent = current.collection[0]!
+      parent.labels = ['bug']
+      const child = {
+        ...parent,
+        id: 2,
+        uid: '01J00000000000000000000003',
+        short_id: 'a2',
+        qualified_id: 'example-project#a2',
+        title: 'Fix the parser',
+      }
+      current.collection.push(child)
+      current.collection_links = [
+        {
+          id: 1,
+          from_issue_id: child.id,
+          from_issue_uid: child.uid,
+          from_qualified_id: child.qualified_id,
+          from_status: child.status,
+          to_issue_id: parent.id,
+          to_issue_uid: parent.uid,
+          to_qualified_id: parent.qualified_id,
+          to_status: parent.status,
+          type: 'parent',
+          author: child.author,
+          created_at: child.created_at,
+        },
+      ]
+      const route: AppRoute = { kind: 'kata', projectUID, graph: false, board: true, filters }
+      const view = render(AppShell, {
+        props: {
+          route: { ...route, filters: { ...filters, label: ['bug'] } },
+          snapshot: current,
+          preferences: { ...defaultPreferences, collapsedBoardParents: [parent.uid] },
+          loading: false,
+          ...mutationProps(),
+          onNavigate: vi.fn(),
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+        },
+      })
+
+      expect(screen.getByText('Fix the parser')).toBeTruthy()
+      expect(screen.queryByRole('button', { name: /Hide subtasks/ })).toBeNull()
+      await view.rerender({ route })
+      expect(screen.queryByText('Fix the parser')).toBeNull()
+    })
+
     test('adds a card to the project from the Open column', async () => {
       const onCreateBoardIssue = vi.fn(async () => true)
       render(AppShell, {
@@ -2712,6 +2760,7 @@ describe('AppShell', () => {
           sidebarCollapsed: false,
           boardCompact: false,
           collapsedBoardColumns: [],
+          collapsedBoardParents: [],
           boardHighlightRemote: true,
         },
         onPreferencesChange,
@@ -2733,6 +2782,7 @@ describe('AppShell', () => {
       sidebarCollapsed: false,
       boardCompact: false,
       collapsedBoardColumns: [],
+      collapsedBoardParents: [],
       boardHighlightRemote: true,
     }
     await view.rerender({ preferences })
@@ -2882,6 +2932,7 @@ describe('AppShell', () => {
           collapsedGroups: [],
           boardCompact: false,
           collapsedBoardColumns: [],
+          collapsedBoardParents: [],
           boardHighlightRemote: true,
           sidebarWidth: 240,
           sidebarCollapsed: false,

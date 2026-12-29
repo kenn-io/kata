@@ -44,7 +44,7 @@
     projectKataWorkspaceView,
     type KataCurrentView,
   } from '../lib/kata/authority'
-  import { type BoardColumnID, type BoardMovePlan } from '../lib/kata/board'
+  import type { BoardMovePlan } from '../lib/kata/board'
   import { attentionViewer } from '../lib/kata/attention'
   import { TaskDrafts, type ChildParent } from '../lib/kata/taskDrafts'
   import { createKataLinkFilters, type KataLinkFilters } from '../lib/kata/linkFilters'
@@ -577,13 +577,14 @@
   let addRepositoryOpen = $state(false)
   let linkWarning = $state<{ projectUID: string; message: string }>()
 
-  function toggleBoardColumn(columnID: BoardColumnID): void {
-    const collapsed = preferences.collapsedBoardColumns.includes(columnID)
+  function toggleBoardFold(
+    key: 'collapsedBoardColumns' | 'collapsedBoardParents',
+    id: string,
+  ): void {
+    const collapsed = preferences[key]
     onPreferencesChange({
       ...preferences,
-      collapsedBoardColumns: collapsed
-        ? preferences.collapsedBoardColumns.filter((id) => id !== columnID)
-        : [...preferences.collapsedBoardColumns, columnID],
+      [key]: collapsed.includes(id) ? collapsed.filter((item) => item !== id) : [...collapsed, id],
     })
   }
 
@@ -1859,7 +1860,11 @@
         evidenceOptional={snapshot.capabilities.auth_kind === 'web_local'}
         onClearFilters={clearCardFilters}
         collapsedColumns={preferences.collapsedBoardColumns}
-        onToggleColumn={toggleBoardColumn}
+        onToggleColumn={(id: string) => toggleBoardFold('collapsedBoardColumns', id)}
+        foldedParents={filtered ? [] : preferences.collapsedBoardParents}
+        onToggleParent={filtered
+          ? undefined
+          : (uid: string) => toggleBoardFold('collapsedBoardParents', uid)}
       />
     {/key}
   </div>

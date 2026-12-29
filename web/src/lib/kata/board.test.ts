@@ -152,6 +152,37 @@ describe('buildBoard', () => {
     expect(isEpic(board.columns[0]!.issues[0]!)).toBe(true)
   })
 
+  it('folds only same-column descendants and keeps inner folds when the parent opens', () => {
+    const parent = { uid: 'epic', short_id: 'epic' }
+    const issues = [
+      issue('epic'),
+      issue('child', { parent }),
+      issue('grandchild', { parent: { uid: 'child', short_id: 'child' } }),
+      issue('elsewhere', { parent, owner: 'user-a' }),
+    ]
+    const folded = new Set(['epic', 'child'])
+    const board = buildBoard(issues, { now, folded })
+    const open = board.columns[0]!
+    expect(open.issues.map((i) => i.uid)).toEqual(['epic'])
+    expect(open.descendants.get('epic')).toBe(2)
+    expect(open.total).toBe(3)
+    expect(board.columns[1]!.issues.map((i) => i.uid)).toEqual(['elsewhere'])
+
+    folded.delete('epic')
+    const expanded = buildBoard(issues, { now, folded }).columns[0]!
+    expect(expanded.issues.map((i) => i.uid)).toEqual(['epic', 'child'])
+    expect(expanded.descendants.get('child')).toBe(1)
+  })
+
+  it('ignores saved folds in Closed', () => {
+    const issues = [
+      issue('epic', { status: 'closed' }),
+      issue('child', { status: 'closed', parent: { uid: 'epic', short_id: 'epic' } }),
+    ]
+    const done = buildBoard(issues, { now, folded: new Set(['epic']) }).columns[3]!
+    expect(done.issues.map((i) => i.uid)).toEqual(['epic', 'child'])
+  })
+
   it('pages Done locally or reports the server total', () => {
     const closed = Array.from({ length: defaultDoneLimit + 5 }, (_, n) =>
       issue(`c${n}`, {

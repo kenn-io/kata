@@ -119,6 +119,8 @@
     collapsedColumns?: readonly string[] | undefined
     /** Collapses or expands a column; collapse is offered for Closed and empty columns. */
     onToggleColumn?: ((columnID: BoardColumnID) => void) | undefined
+    foldedParents?: readonly string[] | undefined
+    onToggleParent?: ((uid: string) => void) | undefined
     /** Creates an issue from the Open column. */
     onAddCard?:
       | ((title: string, forceNew?: boolean) => Promise<boolean | { candidates: MatchingTask[] }>)
@@ -161,6 +163,8 @@
     onClearFilters = undefined,
     compact = false,
     collapsedColumns = [],
+    foldedParents = [],
+    onToggleParent = undefined,
     onToggleColumn = undefined,
     onAddCard = undefined,
     highlightRemoteChanges = true,
@@ -290,9 +294,11 @@
 
   let canMove = $derived(moveBlockedReason === undefined)
   let serverPaged = $derived(doneTotal !== undefined && onShowMoreDone !== undefined)
+  let folded = $derived(new Set(onToggleParent ? foldedParents : []))
   let board = $derived(
     buildBoard(issues, {
       doneLimit,
+      folded,
       pending,
       viewer,
       doneTotal: serverPaged ? doneTotal : undefined,
@@ -322,11 +328,11 @@
   let visibleColumns = $derived(
     board.columns.map((column) => {
       const limit = cardLimit(column.id)
-      if (column.id === 'done' || column.issues.length <= limit) return column
+      if (column.id === 'done' || column.issues.length <= limit) return { ...column, more: 0 }
       const page = column.issues.slice(0, limit)
       const moved = column.issues.findIndex((issue) => issue.uid === movedUID)
       if (moved >= limit) page.push(column.issues[moved]!)
-      return { ...column, issues: page }
+      return { ...column, issues: page, more: column.issues.length - page.length }
     }),
   )
   let collapsedSet = $derived(new Set(collapsedColumns))
@@ -1090,9 +1096,9 @@
                 {/each}
               </ul>
             {/if}
-            {#if column.id !== 'done' && column.total > column.issues.length}
+            {#if column.more > 0}
               <button type="button" class="column-more" onclick={() => showMoreCards(column.id)}
-                >Show {Math.min(cardPageSize, column.total - column.issues.length)} more</button
+                >Show {Math.min(cardPageSize, column.more)} more</button
               >
             {/if}
             {#if column.id === 'done' && serverPaged && column.issues.length >= maxDoneLimit && column.total > column.issues.length}

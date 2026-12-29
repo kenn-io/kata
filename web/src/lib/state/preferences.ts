@@ -12,6 +12,8 @@ export interface Preferences {
   boardCompact: boolean
   /** Board column IDs (such as `done`) shown as narrow strips. */
   collapsedBoardColumns: string[]
+  /** Parent UIDs whose subtasks are hidden on the board. */
+  collapsedBoardParents: string[]
   /** Flash board cards that someone else moved or added. */
   boardHighlightRemote: boolean
   sidebarWidth: number
@@ -29,6 +31,7 @@ export const defaultPreferences: Preferences = {
   collapsedGroups: [],
   boardCompact: false,
   collapsedBoardColumns: [],
+  collapsedBoardParents: [],
   boardHighlightRemote: true,
   sidebarWidth: 240,
   sidebarCollapsed: false,
@@ -51,6 +54,7 @@ function preferenceSetting(): Setting<Preferences> {
           collapsedGroups: stringArray(value.collapsedGroups, []),
           boardCompact: value.boardCompact === true,
           collapsedBoardColumns: stringArray(value.collapsedBoardColumns, []),
+          collapsedBoardParents: stringArray(value.collapsedBoardParents, []),
           boardHighlightRemote: value.boardHighlightRemote !== false,
           sidebarWidth: sidebarWidth(value.sidebarWidth),
           sidebarCollapsed: value.sidebarCollapsed === true,
@@ -85,6 +89,7 @@ export function savePreferences(value: Partial<Preferences>): void {
     collapsedGroups: stringArray(current.collapsedGroups, []),
     boardCompact: current.boardCompact === true,
     collapsedBoardColumns: stringArray(current.collapsedBoardColumns, []),
+    collapsedBoardParents: stringArray(current.collapsedBoardParents, []),
     boardHighlightRemote: current.boardHighlightRemote !== false,
     sidebarWidth: sidebarWidth(current.sidebarWidth),
     sidebarCollapsed: current.sidebarCollapsed === true,
@@ -103,6 +108,7 @@ function cloneDefaults(): Preferences {
     columns: [...defaultPreferences.columns],
     collapsedGroups: [...defaultPreferences.collapsedGroups],
     collapsedBoardColumns: [...defaultPreferences.collapsedBoardColumns],
+    collapsedBoardParents: [...defaultPreferences.collapsedBoardParents],
   }
 }
 

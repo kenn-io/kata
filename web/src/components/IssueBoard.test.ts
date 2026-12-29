@@ -1136,6 +1136,20 @@ describe('IssueBoard open column paging', () => {
     task({ id: 2000 + n, uid: `u-open-${n}`, short_id: `o${n}`, title: `Open ${n}` }),
   )
 
+  it('excludes folded subtasks from Show more but keeps them in the column total', () => {
+    const parent = { uid: triage.uid, short_id: triage.short_id }
+    const children = open.slice(60).map((card) => ({ ...card, parent }))
+    renderBoard({
+      issues: [triage, ...open.slice(0, 60), ...children],
+      foldedParents: [triage.uid],
+      onToggleParent: vi.fn(),
+    })
+
+    expect(column('Open').getAttribute('aria-label')).toBe('Open, 121 cards')
+    expect(within(column('Open')).getAllByRole('listitem')).toHaveLength(50)
+    expect(within(column('Open')).getByRole('button', { name: 'Show 11 more' })).toBeTruthy()
+  })
+
   it('renders a page of cards per column and shows more on request', async () => {
     renderBoard({ issues: open })
 
