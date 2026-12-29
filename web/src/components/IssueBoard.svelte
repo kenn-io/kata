@@ -1577,7 +1577,7 @@
      As tall as a badge, the row centers the arrow with or without one. */
   .card.foldable .card-top {
     min-height: 16px;
-    padding-inline-end: 46px;
+    padding-inline-end: 40px;
   }
 
   /* The count sits with the badges, clear of the ID. */
@@ -1593,6 +1593,11 @@
     color: var(--text-muted);
     font-family: var(--font-mono);
     font-size: var(--font-size-2xs);
+  }
+
+  /* The count belongs to the arrow, so the badge before it stands further off. */
+  :is(.card-attention, .card-epic):has(+ .card-hidden) {
+    margin-inline-end: var(--space-4);
   }
 
   /* Why a card is in Needs attention: a badge in the top row and, on
