@@ -879,15 +879,19 @@ func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsS
 		}
 		status.DownloadBytes, status.OllamaAvailable = inspected.DownloadBytes, inspected.OllamaAvailable
 	}
-	status.CanChange = status.Provider == "none" && !canTurnOff && (status.Job == nil || status.Job.State == "failed")
+	status.CanChange = status.Provider == "none" && !canTurnOff && !localEmbeddingsJobBusy(status.Job)
 	status.CanTurnOff = canTurnOff && status.Job == nil
 	return status, nil
+}
+
+func localEmbeddingsJobBusy(job *api.LocalEmbeddingsJob) bool {
+	return job != nil && job.State != "failed"
 }
 
 func (s *localEmbeddingsSetup) TurnOff(_ context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.job != nil && s.job.State != "failed" {
+	if localEmbeddingsJobBusy(s.job) {
 		return httpd.ErrLocalEmbeddingsBusy
 	}
 	// Without an explicit opt-out, startup can adopt a shared provider.
@@ -923,7 +927,7 @@ func (s *localEmbeddingsSetup) TurnOff(_ context.Context) error {
 func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.job != nil && s.job.State != "failed" {
+	if localEmbeddingsJobBusy(s.job) {
 		return httpd.ErrLocalEmbeddingsBusy
 	}
 	if s.embeddings.Enabled() {

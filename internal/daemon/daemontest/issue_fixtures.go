@@ -164,6 +164,7 @@ type LocalEmbeddingsFixture struct {
 	Calls      int
 	Busy       bool
 	Configured bool
+	Off        bool
 }
 
 // Status describes the state that the fixture's fields set.
@@ -183,13 +184,12 @@ func (f *LocalEmbeddingsFixture) TurnOn(context.Context) error {
 	return nil
 }
 
-// TurnOff counts the call, or fails when the fixture is busy or not
-// configured.
+// TurnOff counts the call, or fails when the fixture is busy or explicitly off.
 func (f *LocalEmbeddingsFixture) TurnOff(context.Context) error {
 	if f.Busy {
 		return httpd.ErrLocalEmbeddingsBusy
 	}
-	if !f.Configured {
+	if f.Off {
 		return httpd.ErrLocalEmbeddingsOff
 	}
 	f.Calls++
