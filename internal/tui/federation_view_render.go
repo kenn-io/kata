@@ -11,6 +11,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"go.kenn.io/kata/internal/api"
 	hubfederation "go.kenn.io/kata/internal/federation"
+	"go.kenn.io/kata/internal/federation/joincommand"
 	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/termtext"
 )
@@ -511,7 +512,7 @@ func federationRecoveryCommandString(cmd federationRecoveryCommand) string {
 	if cmd.AdoptExisting {
 		parts = append(parts, "--adopt-existing")
 	}
-	return strings.Join(parts, " ")
+	return joincommand.WithCertificate(strings.Join(parts, " "), cmd.Certificate)
 }
 
 func shellWord(s string) string {

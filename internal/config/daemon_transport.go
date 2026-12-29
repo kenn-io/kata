@@ -17,8 +17,9 @@ import (
 // CatalogTransport carries the trust roots and renewable credential of a
 // single catalog entry. Its zero value uses ordinary system trust.
 type CatalogTransport struct {
-	roots    *x509.CertPool
-	provider *daemonProvider
+	roots       *x509.CertPool
+	certificate string
+	provider    *daemonProvider
 }
 
 // HasProvider reports a configured helper without invoking it.
@@ -26,6 +27,9 @@ func (c CatalogTransport) HasProvider() bool { return c.provider != nil }
 
 // HasCertificate reports whether the entry replaces the system trust roots.
 func (c CatalogTransport) HasCertificate() bool { return c.roots != nil }
+
+// CertificatePEM returns only the validated trust bundle for a new project grant.
+func (c CatalogTransport) CertificatePEM() string { return c.certificate }
 
 // Anonymous keeps the selected trust roots for credential-free probes.
 func (c CatalogTransport) Anonymous() CatalogTransport {
@@ -52,7 +56,7 @@ func CertificateTransport(endpoint, certificate string) (CatalogTransport, error
 	if err != nil {
 		return CatalogTransport{}, err
 	}
-	return CatalogTransport{roots: roots}, nil
+	return CatalogTransport{roots: roots, certificate: certificate}, nil
 }
 
 func (d *CatalogDaemonConfig) prepareTransport() error {

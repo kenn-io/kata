@@ -1353,16 +1353,19 @@ type CreateFederationReplicaRequestBody struct {
 	AllowInsecure          *bool   `json:"allow_insecure,omitempty"`
 	BaselineThroughEventID *int64  `json:"baseline_through_event_id,omitempty"`
 	Capabilities           *string `json:"capabilities,omitempty"`
-	HubProjectID           int64   `json:"hub_project_id"`
-	HubProjectUID          string  `json:"hub_project_uid" validate:"required"`
-	HubURL                 string  `json:"hub_url" validate:"required"`
-	ProjectName            string  `json:"project_name" validate:"required"`
-	PushEnabled            *bool   `json:"push_enabled,omitempty"`
-	ReplayHorizonEventID   int64   `json:"replay_horizon_event_id"`
-	SigningKeyEnv          *string `json:"signing_key_env,omitempty"`
-	SigningKeyFile         *string `json:"signing_key_file,omitempty"`
-	SigningKeyID           *string `json:"signing_key_id,omitempty"`
-	Token                  *string `json:"token,omitempty"`
+
+	// Certificate PEM certificates to trust instead of system roots for this HTTPS hub.
+	Certificate          *string `json:"certificate,omitempty"`
+	HubProjectID         int64   `json:"hub_project_id"`
+	HubProjectUID        string  `json:"hub_project_uid" validate:"required"`
+	HubURL               string  `json:"hub_url" validate:"required"`
+	ProjectName          string  `json:"project_name" validate:"required"`
+	PushEnabled          *bool   `json:"push_enabled,omitempty"`
+	ReplayHorizonEventID int64   `json:"replay_horizon_event_id"`
+	SigningKeyEnv        *string `json:"signing_key_env,omitempty"`
+	SigningKeyFile       *string `json:"signing_key_file,omitempty"`
+	SigningKeyID         *string `json:"signing_key_id,omitempty"`
+	Token                *string `json:"token,omitempty"`
 }
 
 func (c CreateFederationReplicaRequestBody) Validate() error {

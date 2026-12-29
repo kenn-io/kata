@@ -71,6 +71,30 @@ local = true
 	assert.Empty(t, cfg.ActiveDaemon)
 }
 
+func TestDaemonRemotePlaintextHostnameRequiresOptIn(t *testing.T) {
+	path := filepath.Join(clitest.SetupKataEnv(t), "config.toml")
+	const entry = `{"version":1,"name":"team","url":"http://kata.example.test"`
+	configure := func(suffix string) error {
+		t.Helper()
+		_, _, err := clitest.ExecuteRootCaptureWithInput(t.Context(), t, entry+suffix+"}", "daemon", "remote", "configure")
+		return err
+	}
+	require.NoError(t, configure(`,"allow_insecure":true`))
+	cfg, err := config.ReadDaemonConfig()
+	require.NoError(t, err)
+	require.Len(t, cfg.Daemons, 1)
+	assert.Equal(t, "http://kata.example.test", cfg.Daemons[0].URL)
+	assert.True(t, cfg.Daemons[0].AllowInsecure)
+	original, _, err := cli.ReadDaemonConfig(path)
+	require.NoError(t, err)
+	for _, suffix := range []string{"", `,"allow_insecure":false`} {
+		assert.Equal(t, cli.KindUsage, clitest.RequireCLIError(t, configure(suffix), cli.ExitUsage).Kind)
+		data, _, err := cli.ReadDaemonConfig(path)
+		require.NoError(t, err)
+		assert.Equal(t, original, data)
+	}
+}
+
 func TestDaemonRemoteInvalidInputDoesNotWrite(t *testing.T) {
 	path := filepath.Join(clitest.SetupKataEnv(t), "config.toml")
 	const original = "[[daemon]]\nname = 'home'\nlocal = true\n"
@@ -78,6 +102,7 @@ func TestDaemonRemoteInvalidInputDoesNotWrite(t *testing.T) {
 	const start = `{"name":"team","url":"https://kata.example.test","version":1`
 	for _, doc := range []string{
 		`{}`, start + `,"unknown":true}`, start + `,"name":"other"}`, start + `,"activate":null}`,
+		start + `,"allow_insecure":"true"}`, start + `,"allow_insecure":null}`,
 		start + `,"credential_provider":[]}`, start + `,"credential_provider":["helper"],"token":"example-bearer"}`,
 		start + `,"certificate":""}`, start + `,"certificate":"-----BEGIN PRIVATE KEY-----\nYQ==\n-----END PRIVATE KEY-----"}`,
 		start + `,"token_file":"relative"}`, start + `,"token_env":" "}`, start + `}{}`, start + `}` + strings.Repeat(" ", 16<<10),

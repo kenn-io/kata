@@ -65,8 +65,14 @@ func readRemote(in io.Reader) (remoteChange, error) {
 		}
 		delete(row, "activate")
 	}
+	var allowInsecure bool
 	for key, value := range row {
 		switch key {
+		case "allow_insecure":
+			var ok bool
+			if allowInsecure, ok = value.(bool); !ok {
+				return change, remoteUsage("allow_insecure must be a boolean")
+			}
 		case "credential_provider":
 			args, ok := value.([]any)
 			if !ok || len(args) == 0 {
@@ -104,7 +110,7 @@ func readRemote(in io.Reader) (remoteChange, error) {
 			(u.Path != "" && u.Path != "/") || u.RawPath != "" || strings.ContainsAny(raw, "?#") {
 			return change, remoteUsage("url must be an HTTP(S) origin without user info, path, query or fragment")
 		}
-		origin, err := client.NormalizeRemoteURL(raw, false)
+		origin, err := client.NormalizeRemoteURL(raw, allowInsecure)
 		if err != nil {
 			return change, remoteUsage("invalid remote daemon url: " + err.Error())
 		}

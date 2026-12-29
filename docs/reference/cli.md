@@ -3130,7 +3130,9 @@ kata daemon remote remove team
 `version` (1), `name` and `url`. Use an HTTP(S) origin without user info,
 path, query or fragment, or an absolute `unix://` socket URL. Optional
 fields are `token`, `token_file`, `token_env`, `credential_provider`,
-`certificate` and the boolean `activate`. See
+`certificate` and the booleans `activate` and `allow_insecure`. A hostname
+over plain HTTP requires `allow_insecure: true`. This sends credentials
+without TLS encryption. Use HTTPS whenever possible. See
 [named remote daemons](configuration.md#named-remote-daemons) for certificate
 and credential rules. Invalid input exits 2 and leaves the file unchanged.
 Saving an inline `token` makes the file private to your account (mode
@@ -4180,8 +4182,16 @@ Outside identity mode, enrollment can create a missing project selected with
 daemon so the printed join command can include `--adopt-existing` when the
 spoke project already exists.
 
+For a hub with a pinned [certificate bundle](configuration.md#named-remote-daemons),
+`enroll --json` includes the PEM text in `join.certificate`. The printed join
+command and TUI recovery command carry it on one line as
+`--hub-certificate-base64`. The spoke uses those certificates to verify the
+hub when fetching metadata and saves them with the project token for sync.
+The command contains the project token. Share it only with the intended spoke.
+
 If a hub requires request signing, it prints its configured `external_url` in
-the join command with signing key placeholders. See
+the join command with signing key placeholders. The certificate bundle only
+carries over if that URL has the same origin as the enrollment URL. See
 [federation signing](../operations/federation-signing.md#prepare-the-hub-and-spoke)
 for replacing them and re-running enrollment. Each `enroll` call with a new
 token creates another grant and leaves earlier tokens valid. To replace a
