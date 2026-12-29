@@ -100,6 +100,13 @@ test.describe('on a touch screen', () => {
     const fold = page.getByRole('button', { name: `Hide subtasks of ${parent.title}` })
     await expect(fold).toBeVisible()
 
+    // The header's two icon buttons match.
+    const headerBox = async (name: string) => {
+      const { y, width, height } = (await page.getByRole('button', { name }).boundingBox())!
+      return { y, width, height }
+    }
+    expect(await headerBox('Collapse all tasks')).toEqual(await headerBox('Display'))
+
     // Distances from the card's top to the middle of its ID and of each control's icon.
     const rowCenters = (title: string) =>
       page

@@ -2355,6 +2355,15 @@
     align-items: center;
   }
 
+  /* Icon-only, the task tree button takes the Display button's size and top.
+     Scoped to the board so the list's header stays as it is. */
+  @container list (max-width: 420px) {
+    .board-header :global(.tree-action) {
+      align-self: flex-start;
+      width: 34px;
+    }
+  }
+
   .layout-segment {
     display: inline-flex;
     align-items: center;
