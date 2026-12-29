@@ -34,6 +34,9 @@ type WebEndpoint struct {
 	Origin       string
 	OriginStable bool
 	Shared       bool
+	// LocalOrigin marks an Origin hostname the operator declared local to this
+	// computer in [web].local_hostnames.
+	LocalOrigin bool
 }
 
 func authAllowsLocalSession(auth config.AuthConfig) bool {
@@ -55,8 +58,8 @@ func (e WebEndpoint) AllowsLocalSession(auth config.AuthConfig) bool {
 	if err != nil {
 		return false
 	}
-	originHost := origin.Hostname()
-	return (origin.Scheme == "http" || origin.Scheme == "https") && isLoopbackHost(originHost)
+	return (origin.Scheme == "http" || origin.Scheme == "https") &&
+		(e.LocalOrigin || isLoopbackHost(origin.Hostname()))
 }
 
 // AllowsTrustedProxySession reports whether the browser listener itself is a
@@ -158,6 +161,7 @@ func resolveWebEndpoint(
 			Origin:       origin,
 			OriginStable: true,
 			Shared:       true,
+			LocalOrigin:  options.Config.HasLocalPublicOrigin(),
 		}, nil
 	}
 	return bindWebEndpoint(ctx, options, "web.port", listen)
@@ -192,6 +196,7 @@ func bindWebEndpoint(ctx context.Context, options WebEndpointOptions, portFile s
 		Listener:     listener,
 		Origin:       origin,
 		OriginStable: true,
+		LocalOrigin:  options.Config.HasLocalPublicOrigin(),
 	}, nil
 }
 

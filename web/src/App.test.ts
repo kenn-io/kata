@@ -34,10 +34,13 @@ describe('App', () => {
     localStorage.clear()
     document.documentElement.classList.remove('dark')
     history.replaceState(null, '', '/kata')
+    // Browsers omit randomUUID on plain HTTP origins other than loopback.
+    Object.defineProperty(crypto, 'randomUUID', { value: undefined, configurable: true })
   })
 
   afterEach(() => {
     cleanup()
+    Reflect.deleteProperty(crypto, 'randomUUID')
     document.documentElement.classList.remove('dark')
     vi.unstubAllGlobals()
     vi.useRealTimers()
