@@ -1558,12 +1558,20 @@
     padding-inline-end: 22px;
   }
 
-  .card.foldable .card-top {
-    padding-inline-start: 22px;
+  /* The arrow has its own gutter, so the ID and title keep one left edge. */
+  .card.foldable {
+    padding-inline-start: 24px;
   }
 
+  /* As tall as a badge, so the arrow centers on this row with or without one. */
+  .card.foldable .card-top {
+    min-height: 16px;
+  }
+
+  /* The count sits with the badges, clear of the ID. */
   .card-hidden {
     flex: 0 0 auto;
+    margin-inline-start: auto;
     color: var(--text-muted);
     font-size: var(--font-size-2xs);
     white-space: nowrap;
@@ -1608,7 +1616,9 @@
     margin-inline-start: auto;
   }
 
-  .card-attention + .card-epic {
+  .card-attention + .card-epic,
+  .card-top .card-hidden ~ .card-attention,
+  .card-hidden ~ .card-epic {
     margin-inline-start: 0;
   }
 
@@ -1794,11 +1804,17 @@
     color: var(--text-primary);
   }
 
-  /* Mirrors the menu in the opposite corner, and is always visible. */
+  /* Centered on the ID row, or on a compact card's only row; always visible. */
   .card-fold {
     position: absolute;
-    top: 6px;
-    left: 6px;
+    top: calc(var(--space-3) - 3px);
+    left: 2px;
+  }
+
+  .card.compact .card-fold {
+    top: 0;
+    bottom: 0;
+    margin-block: auto;
   }
 
   .card-fold[aria-expanded='true'] :global(svg) {
@@ -1824,15 +1840,29 @@
       padding-inline-end: 36px;
     }
 
+    /* The glyph stays on its row and near the ID inside the larger target. */
     .card-fold {
       top: 0;
       left: 0;
+      align-items: flex-start;
+      justify-content: flex-start;
       width: 44px;
       height: 44px;
+      padding: calc(var(--space-3) + 2px) 0 0 10px;
     }
 
-    .card.foldable .card-top {
-      padding-inline-start: 36px;
+    .card.compact .card-fold {
+      align-items: center;
+      padding-block-start: 0;
+    }
+
+    /* A tap leaves hover on, and the target's fill would cover the ID. */
+    .card-fold:hover {
+      background: transparent;
+    }
+
+    .card.foldable {
+      padding-inline-start: 30px;
     }
 
     .card.compact {
