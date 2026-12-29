@@ -24,9 +24,9 @@
     {onclick}
   >
     {#if expanded}
-      <ListChevronsDownUpIcon size={13} strokeWidth={2} />
+      <ListChevronsDownUpIcon size={14} strokeWidth={2} />
     {:else}
-      <ListChevronsUpDownIcon size={13} strokeWidth={2} />
+      <ListChevronsUpDownIcon size={14} strokeWidth={2} />
     {/if}
     <span class="action-label">{label}</span>
   </button>
@@ -46,7 +46,7 @@
     justify-content: center;
     gap: var(--space-2);
     height: 24px;
-    padding: 0 8px;
+    padding: 0 9px;
     border: 1px solid var(--border-default);
     border-radius: var(--radius-md);
     background: var(--bg-surface);

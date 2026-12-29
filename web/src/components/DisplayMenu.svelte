@@ -82,6 +82,7 @@
 <style>
   .display-menu {
     position: relative;
+    display: flex;
     flex-shrink: 0;
   }
 
