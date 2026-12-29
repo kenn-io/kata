@@ -272,7 +272,8 @@
             readonly={createSaving}
             disabled={!createSaving && projectCreationBlockedReason !== undefined}
             onkeydown={(event) => {
-              if (event.key === 'Enter' && !isComposingKey(event)) {
+              if (isComposingKey(event)) return
+              if (event.key === 'Enter') {
                 event.preventDefault()
                 void submitCreateProject()
               } else if (event.key === 'Escape' && !createSaving) {

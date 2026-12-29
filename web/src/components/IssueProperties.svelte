@@ -378,7 +378,8 @@
   }
 
   function handleLabelKeydown(event: KeyboardEvent): void {
-    if (event.key === 'Enter' && !isComposingKey(event)) {
+    if (isComposingKey(event)) return
+    if (event.key === 'Enter') {
       event.preventDefault()
       void submitLabel()
     } else if (event.key === 'Escape') {

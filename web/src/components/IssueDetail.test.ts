@@ -418,6 +418,10 @@ describe('IssueDetail', () => {
     await fireEvent.input(title, {
       target: { value: 'Accepted title' },
     })
+    for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
+      await fireEvent.keyDown(title, { key: 'Escape', ...composing })
+      expect(title.isConnected).toBe(true)
+    }
     await fireEvent.keyDown(title, { key: 'Enter', keyCode: 229 })
     expect(onEditIssue).not.toHaveBeenCalled()
     await fireEvent.keyDown(title, { key: 'Enter' })
@@ -803,6 +807,16 @@ describe('IssueDetail drafts kept while away', () => {
     await settle()
     expect(screen.queryByRole('textbox', { name: 'Edit title' })).toBeNull()
     expect(drafts.form('title', 'issue-1')).toBeUndefined()
+  })
+
+  it('keeps the description draft when Escape dismisses a word suggestion', async () => {
+    renderDetail({ issue: taskA() })
+    await typeBody('Unsaved text')
+    const body = screen.getByLabelText('Edit description')
+    for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
+      await fireEvent.keyDown(body, { key: 'Escape', ...composing })
+      expect(editor()?.value).toBe('Unsaved text')
+    }
   })
 
   it.each(['Cancel', 'Escape'])('forgets a description closed with %s', async (how) => {

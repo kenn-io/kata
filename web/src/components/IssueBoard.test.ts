@@ -1434,6 +1434,10 @@ describe('IssueBoard add card', () => {
     const input = within(column('Open')).getByRole('textbox', { name: 'New card in Open' })
     expect(document.activeElement).toBe(input)
     await fireEvent.input(input, { target: { value: '  Write release notes  ' } })
+    for (const composing of [{ isComposing: true }, { keyCode: 229 }]) {
+      await fireEvent.keyDown(input, { key: 'Escape', ...composing })
+      expect(input.isConnected).toBe(true)
+    }
     await fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
     expect(onAddCard).not.toHaveBeenCalled()
     await fireEvent.keyDown(input, { key: 'Enter' })
