@@ -1876,12 +1876,9 @@
       top: 0;
     }
 
-    .card.foldable .card-top {
-      padding-inline-end: 76px;
-    }
-
-    /* The title stops short of both targets, which reach down beside it,
-       so a tap on it opens the card. */
+    /* The ID row and title stop short of both targets, so badges stay clear
+       of them and a tap on the title opens the card. */
+    .card.foldable .card-top,
     .card.foldable:not(.compact) .card-title {
       padding-inline-end: calc(88px - var(--space-4));
     }

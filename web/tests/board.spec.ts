@@ -143,7 +143,10 @@ for (const width of [390, 320]) {
   test.describe(`on a ${width}px touch screen with compact cards`, () => {
     test.use({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true })
 
-    test('a parent keeps its title and its badges clear of the controls', async ({ page, kata }) => {
+    test('a parent keeps its title and its badges clear of the controls', async ({
+      page,
+      kata,
+    }) => {
       const credentials = await kata.launch(page)
       const parent = await kata.seedIssue(page, credentials, {
         title: 'Parent card waiting on a person',
@@ -166,15 +169,16 @@ for (const width of [390, 320]) {
       const expectRoom = async () => {
         const layout = await card.evaluate((element) => {
           const box = (selector: string) => element.querySelector(selector)!.getBoundingClientRect()
-          const badges = [...element.querySelectorAll('.card-top > :not(.card-title)')]
+          const items = [...element.querySelectorAll('.card-top > *')]
           return {
             title: box('.card-title').width,
-            badgesEnd: Math.max(...badges.map((badge) => badge.getBoundingClientRect().right)),
-            arrowStart: box('.card-fold svg').left,
+            textEnd: Math.max(...items.map((item) => item.getBoundingClientRect().right)),
+            // The arrow's whole tap area, which is wider than its glyph.
+            tapStart: box('.card-fold').left,
           }
         })
         expect(layout.title).toBeGreaterThanOrEqual(24)
-        expect(layout.badgesEnd).toBeLessThanOrEqual(layout.arrowStart)
+        expect(layout.textEnd).toBeLessThanOrEqual(layout.tapStart)
       }
       await expectRoom()
 
