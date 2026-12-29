@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-26
+last_edited: 2026-12-28
 ---
 
 # CLI reference
@@ -365,7 +365,41 @@ readiness report. If another manager owns a conflicting `kata` entry, setup
 reports `foreign` and leaves the entry in place. Explicitly naming another
 agent with `--mcp` is an error. Automatic selection still checks other hook
 agents, but requires Claude Code or Codex for MCP. Setup records the resolved Kata executable path, which must remain
-available. The user-level server uses the session's Kata workspace and fails to
+available.
+
+If you set `KATA_HOME`, setup saves it as an absolute path, only in Codex's MCP entry.
+If the path is a symlink, setup saves the link itself, so you can point it at another folder without rerunning setup.
+If you move the folder, rerun `kata agent setup codex --mcp` with `KATA_HOME` set to the new location.
+Rerunning setup with `KATA_HOME` unset keeps the saved path.
+To return to the default folder, run `KATA_HOME="$HOME/.kata" kata agent setup codex --mcp`.
+
+Codex also passes these variables from its own environment to Kata: `KATA_DSN`, `KATA_DB`, `KATA_SERVER`, `KATA_AUTH_TOKEN`, `KATA_AUTH_TOKEN_FILE`, `KATA_ALLOW_INSECURE`, `KATA_TRUST_PRIVATE_NETWORK`, `KATA_POSTGRES_SCHEMA`, `KATA_POSTGRES_SCHEMA_MODE`, `KATA_POSTGRES_SCHEMA_OWNER`, and `KATA_POSTGRES_ALLOW_INSECURE`.
+Setup saves only their names, never their values.
+If you set up Codex with an earlier version, run `kata agent setup codex --mcp` again to add them.
+
+Codex opened from a desktop icon doesn't see variables set in your shell. Put the settings in `<KATA_HOME>/config.toml` instead:
+
+| Variable | Config file setting |
+| --- | --- |
+| `KATA_DSN`, `KATA_DB` | `[storage].dsn` |
+| `KATA_SERVER` | `url` in a `[[daemon]]` entry, with `active_daemon` set to its `name` |
+| `KATA_AUTH_TOKEN`, `KATA_AUTH_TOKEN_FILE` | `token` or `token_file` in that `[[daemon]]` entry, or in `[auth]` for a local daemon |
+| `KATA_ALLOW_INSECURE` | `allow_insecure` in that `[[daemon]]` entry |
+| `KATA_TRUST_PRIVATE_NETWORK` | `[auth].trust_private_network` |
+| `KATA_POSTGRES_SCHEMA` | `[storage.postgres].schema` |
+| `KATA_POSTGRES_SCHEMA_MODE` | `[storage.postgres].mode` |
+| `KATA_POSTGRES_SCHEMA_OWNER` | `[storage.postgres].schema_owner` |
+| `KATA_POSTGRES_ALLOW_INSECURE` | `[storage.postgres].allow_insecure` |
+
+See [Daemon config](configuration.md#daemon-config) for an example.
+
+Codex doesn't pass Kata any other variables you set, including `PGPASSWORD`, `PGPASSFILE`, and those named by `token_env` or `api_key_env` in Kata's config file.
+To pass one, add its name to the `env_vars` list under `[mcp_servers.kata]` in `~/.codex/config.toml`, then restart Codex.
+For example, if Kata's config file has `token_env = "KATA_SHARED_TOKEN"`, add `"KATA_SHARED_TOKEN"` to the list.
+Rerunning setup keeps the names you add.
+If you open Codex from a desktop icon, use `token_file` or `api_key_file` where the section supports it, or put the PostgreSQL password in PostgreSQL's password file: `~/.pgpass`, or `%APPDATA%\postgresql\pgpass.conf` on Windows.
+
+The user-level server uses the session's Kata workspace and fails to
 start outside a workspace. For another scope, configure a separate custom MCP
 client manually with `--all`, `--project`, or `--workspace`. MCP checks inherit
 the current directory. When using `--mcp` with `--workspace`, run setup from
@@ -1290,8 +1324,10 @@ until `complete` is true. Agent output also includes completeness and
 continuation, while human output prints a continuation command to stderr that
 keeps your query and filters and uses POSIX syntax on Unix or PowerShell syntax
 on Windows. Other modes return ranked, bounded results without continuation, and
-their `complete` field is false when retrieval is truncated, degraded, or cannot
-establish exhaustion.
+their `complete` field is false when retrieval is truncated, degraded, or reaches
+its candidate limit. A true value doesn't cover issues or comments still missing
+from the meaning index; see [Agent output](agent-output.md#reads) for the
+exact conditions.
 
 Search includes both open and closed issues by default, unless
 `[search].default_status` sets another default. To restrict results before the
@@ -3002,11 +3038,11 @@ to UIDs when you select another issue, close it, or change scope. Full UIDs
 survive renames, moves, and status changes.
 
 By default, local Unix-socket daemons bind an available loopback browser port.
-An explicit `[web].listen` setting takes precedence; port `0` also asks the
-operating system to assign an available port, while a nonzero port keeps the
-browser origin fixed. `kata daemon status` reports the resolved web UI URL. With
-an assigned port, bookmarks and origin-local preferences belong to that origin
-for the current daemon run.
+Kata saves that port and uses it again each time it starts, so bookmarks and
+browser preferences keep working. If another program has taken the port, Kata
+picks a free one and saves that instead. An explicit `[web].listen` setting takes
+precedence; port `0` also lets Kata pick the port, while a nonzero port keeps the
+browser origin fixed. `kata daemon status` reports the web UI URL.
 
 Without `--daemon`, `kata ui` opens the local browser gateway. The daemon
 selector lists the named targets from `<KATA_HOME>/config.toml`, initially
@@ -3137,8 +3173,9 @@ installed binary. The daemon re-executes with its own arguments and environment,
 so its listener, read-only mode, credentials, and effective auto-start idle
 timeout carry over, and the updater needs no daemon token. On Unix, the daemon
 keeps its PID, so service managers see the same process; on Windows, it starts a
-detached replacement and exits. A daemon started with an ephemeral `--listen`
-port binds a new port.
+detached replacement and exits. A daemon started with `--listen` and port `0`
+keeps its port unless another program has taken it. With `[web].public_origin`
+set, Kata doesn't save that port, so it can change.
 
 A stopped daemon stays stopped, and update checks and failed installs do not
 restart it. Restart output, including the new web UI address, goes to stderr so

@@ -418,6 +418,8 @@ describe('IssueDetail', () => {
     await fireEvent.input(title, {
       target: { value: 'Accepted title' },
     })
+    await fireEvent.keyDown(title, { key: 'Escape', isComposing: true })
+    expect(title.isConnected).toBe(true)
     await fireEvent.keyDown(title, { key: 'Enter', keyCode: 229 })
     expect(onEditIssue).not.toHaveBeenCalled()
     await fireEvent.keyDown(title, { key: 'Enter' })
@@ -809,8 +811,14 @@ describe('IssueDetail drafts kept while away', () => {
     const drafts = new TaskDrafts()
     const view = renderDetail({ issue: taskA(), drafts })
     await typeBody('Dropped text')
-    if (how === 'Cancel') await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    else await fireEvent.keyDown(screen.getByLabelText('Edit description'), { key: 'Escape' })
+    if (how === 'Cancel') {
+      await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    } else {
+      const body = screen.getByLabelText('Edit description')
+      await fireEvent.keyDown(body, { key: 'Escape', keyCode: 229 })
+      expect(editor()?.value).toBe('Dropped text')
+      await fireEvent.keyDown(body, { key: 'Escape' })
+    }
     await view.rerender({ issue: taskB() })
     await view.rerender({ issue: taskA() })
     expect(editor()).toBeNull()

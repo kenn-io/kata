@@ -257,6 +257,8 @@ describe('IssueProperties', () => {
     await fireEvent.input(label, {
       target: { value: 'blocked' },
     })
+    await fireEvent.keyDown(label, { key: 'Escape', isComposing: true })
+    expect(label.isConnected).toBe(true)
     await fireEvent.keyDown(label, { key: 'Enter', keyCode: 229 })
     expect(onAddLabel).not.toHaveBeenCalled()
     await fireEvent.keyDown(label, { key: 'Enter' })

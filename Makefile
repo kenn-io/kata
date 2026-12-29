@@ -123,9 +123,13 @@ openapi: api-generate
 test-short:
 	env -u KATA_AUTH_TOKEN -u KATA_TRUST_PRIVATE_NETWORK go test -short $(GOFLAGS_TEST) ./...
 
-# gotestsum places packages after Go flags, so use Rapid's environment setting.
+# Hegel reads these settings. Shrinking reruns a workload thousands of times, so
+# leave that phase out: a failure still prints an option that replays it. In CI
+# Hegel fixes its seed and saves no failures, so ask for new workloads on every
+# run and a database, which lets a rerun repeat the failure it follows.
 test-stress:
-	RAPID_CHECKS=5 go tool gotestsum --format pkgname-and-test-fails --format-icons text \
+	HEGEL_TEST_CASES=5 HEGEL_PHASES=explicit,reuse,generate HEGEL_DERANDOMIZE=false HEGEL_DATABASE=.hegel/examples \
+		go tool gotestsum --format pkgname-and-test-fails --format-icons text \
 		--jsonfile gotestsum/federation-stress.json --rerun-fails=2 \
 		--rerun-fails-report gotestsum/federation-stress-reruns.txt --packages ./e2e -- \
 		-tags federation_stress -run 'TestFederationStress|TestFederationFailpoint' -count=1 -timeout $(FEDERATION_STRESS_TIMEOUT)
@@ -177,7 +181,7 @@ endif
 # a faster engine. Each fastgcl release supports exactly one golangci-lint
 # version, so update both together. The directory also holds the per-package
 # results that lint and nilaway reuse.
-FASTGCL_VERSION := v0.0.4
+FASTGCL_VERSION := v0.0.6
 GOLANGCI_LINT_DIR := $(CURDIR)/.cache/golangci-lint
 CUSTOM_GCL := $(GOLANGCI_LINT_DIR)/custom-gcl-$(FASTGCL_VERSION)
 

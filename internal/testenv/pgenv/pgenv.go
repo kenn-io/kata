@@ -16,6 +16,7 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // register the pgx database/sql driver for explicit CI services
+	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -292,6 +293,7 @@ func startPostgresContainer(ctx context.Context, image string) sharedPostgresSer
 		postgres.WithDatabase("kata_test"),
 		postgres.WithUsername("kata"),
 		postgres.WithPassword("kata"),
+		testcontainers.WithConfigModifier(func(config *container.Config) { config.User = "postgres" }),
 		testcontainers.WithTmpfs(map[string]string{"/pgdata": "rw"}),
 		testcontainers.WithEnv(map[string]string{"PGDATA": "/pgdata/data"}),
 		// Parallel serializable transactions need more predicate locks than the default allows.

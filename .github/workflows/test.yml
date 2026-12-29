@@ -57,6 +57,11 @@ jobs:
               - 'docs/index.md'
               - 'docs/{get-started,guide,workflows,reference,operations}/*.md'
             frontend:
+              - 'assets/icons/**'
+              - 'docs/website/favicon.svg'
+              - 'internal/mcpicon/assets/icon.png'
+              - 'scripts/generate-icons.sh'
+              - 'scripts/icons.Dockerfile'
               - 'web/**'
               - 'packages/**'
               - '.github/**'
@@ -91,6 +96,22 @@ jobs:
               - 'scripts/install.sh'
               - 'scripts/install.ps1'
               - '.github/workflows/**'
+
+  icons:
+    name: Generated icons
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build pinned icon generator
+        run: docker build --platform linux/amd64 -f scripts/icons.Dockerfile -t kata-icon-generator .
+      - name: Compare generated assets
+        run: |
+          docker run --rm --platform linux/amd64 --network none \
+            --volume "$PWD:/work:ro" --workdir /work kata-icon-generator \
+            scripts/generate-icons.sh --check
 
   release-commands:
     needs: changes
@@ -210,7 +231,7 @@ jobs:
           fi
           cli=$(node -p "require.resolve('@playwright/test/cli')")
           kit-retry 3 5 docker pull "$PLAYWRIGHT_IMAGE"
-          container_id=$(docker run --detach --interactive --init --network host --ipc host \
+          container_id=$(docker run --detach --interactive --init --user pwuser --network host --ipc host \
             --volume "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE:ro" \
             --workdir "$GITHUB_WORKSPACE/web" \
             "$PLAYWRIGHT_IMAGE" node "$cli" run-server --host 127.0.0.1 --port 3000)
@@ -332,8 +353,14 @@ jobs:
             '.version == $version and .commit == $commit and .built == $built and .distribution == ""' \
             "$RUNNER_TEMP/version.json"
 
+      - name: Fetch the docs screenshots
+        run: kit-retry 3 5 bash docs/screenshots/hydrate-assets.sh
+
       - name: Build the docs site
         run: make docs-install docs-build
+
+      - name: Validate the built site
+        run: python3 docs/scripts/check_built_site.py
 
       # Check the web UI as the daemon serves it.
       - name: Start an isolated daemon
@@ -768,7 +795,7 @@ jobs:
           # Every test package shares this server. Together their serializable
           # transactions need more predicate locks than the default of 64 allows.
           # Keep this in line with internal/testenv/pgenv.
-          docker run -d --name kata-postgres --tmpfs /pgdata -p 5432:5432 \
+          docker run -d --name kata-postgres --user postgres --tmpfs /pgdata -p 5432:5432 \
             -e POSTGRES_DB=kata_test -e POSTGRES_USER=kata -e POSTGRES_PASSWORD=kata \
             -e PGDATA=/pgdata/data "$POSTGRES_IMAGE" \
             -c fsync=off -c synchronous_commit=off -c full_page_writes=off \

@@ -2,11 +2,15 @@ package db
 
 import (
 	"database/sql/driver"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+
+	"go.kenn.io/kata/internal/metadata"
 )
 
 // ValidateImportBatch validates backend-neutral import shape and timestamp rules.
@@ -23,8 +27,8 @@ func ValidateImportBatch(params ImportBatchParams) error {
 		if strings.TrimSpace(item.ExternalID) == "" || strings.TrimSpace(item.Title) == "" || strings.TrimSpace(item.Author) == "" {
 			return fmt.Errorf("%w: external_id, title, and author are required", ErrImportValidation)
 		}
-		if strings.ContainsRune(item.Title, '\x00') {
-			return fmt.Errorf("%w: title must not contain NUL bytes", ErrImportValidation)
+		if strings.ContainsRune(item.Title, '\x00') || strings.ContainsRune(item.Body, '\x00') {
+			return fmt.Errorf("%w: title and body must not contain NUL bytes", ErrImportValidation)
 		}
 		if item.CreatedAt.IsZero() || item.UpdatedAt.IsZero() {
 			return fmt.Errorf("%w: created_at and updated_at are required", ErrImportValidation)
@@ -53,6 +57,11 @@ func ValidateImportBatch(params ImportBatchParams) error {
 		}
 		if item.Priority != nil && (*item.Priority < 0 || *item.Priority > 4) {
 			return fmt.Errorf("%w: priority must be between 0 and 4", ErrImportValidation)
+		}
+		for key, value := range item.ImportDateMetadata() {
+			if err := metadata.Validate(metadata.IssueRegistry, key, value); err != nil {
+				return fmt.Errorf("%w: %s: %v", ErrImportValidation, key, err)
+			}
 		}
 		for _, label := range item.Labels {
 			if !ValidLabel(label) {
@@ -264,6 +273,8 @@ func ImportedCreatedAtHealedPayload(source, externalID string, existing Issue, i
 // SourceSnapshot records the last observed values, including an empty assignee
 // for unassigned issues. Labels omit the provider's own presentation labels.
 type SourceSnapshot struct {
+	ScheduledOn *string `json:"scheduled_on,omitzero"`
+	DeadlineOn  *string `json:"deadline_on,omitzero"`
 	// KeepPublishedOwner retains the native owner until the tracker assigns someone.
 	KeepPublishedOwner bool `json:"keep_published_owner,omitzero"`
 	// ClosedBeforeAttach marks an object that was closed upstream before its
@@ -276,6 +287,8 @@ type SourceSnapshot struct {
 	Priority           *int64   `json:"priority,omitzero"`
 	Assignee           *string  `json:"assignee,omitzero"`
 	Labels             []string `json:"labels,omitzero"`
+	// BodyBehind marks a source version whose body an older Beads command left out.
+	BodyBehind bool `json:"body_behind,omitzero"`
 }
 
 // Value encodes the snapshot as JSON text for storage.
@@ -320,7 +333,70 @@ func SnapshotImport(params ImportBatchParams, item ImportItem) *SourceSnapshot {
 	if item.SourceBody == nil {
 		item.SourceBody = &item.Body
 	}
-	return &SourceSnapshot{Title: item.SourceTitle, ImportedTitle: &item.Title, Body: item.SourceBody, State: &state, Assignee: owner, Priority: item.Priority, Labels: slices.Compact(labels)}
+	return &SourceSnapshot{
+		Title: item.SourceTitle, ImportedTitle: &item.Title, Body: item.SourceBody, State: &state,
+		Assignee: owner, Priority: item.Priority, Labels: slices.Compact(labels),
+		ScheduledOn: item.ScheduledOn, DeadlineOn: item.DeadlineOn,
+	}
+}
+
+// ImportDateMetadata returns only the dates present at creation.
+func (item ImportItem) ImportDateMetadata() map[string]jsontext.Value {
+	values := make(map[string]jsontext.Value)
+	for key, date := range map[string]*string{"scheduled_on": item.ScheduledOn, "deadline_on": item.DeadlineOn} {
+		if date != nil && *date != "" {
+			values[key], _ = json.Marshal(*date)
+		}
+	}
+	return values
+}
+
+// ImportedDates compares dates independently of the source content version.
+// A changed observation must be saved even when a local edit prevents a patch.
+func ImportedDates(mapping ImportMapping, existing Issue, item ImportItem) (map[string]jsontext.Value, *SourceSnapshot) {
+	if existing.DeletedAt != nil || (mapping.SourceUpdatedAt != nil && item.UpdatedAt.Before(*mapping.SourceUpdatedAt)) {
+		return nil, nil
+	}
+	var next SourceSnapshot
+	if mapping.SourceSnapshot != nil {
+		next = *mapping.SourceSnapshot
+	}
+	var current, patch map[string]jsontext.Value
+	observe := func(key string, previous, incoming *string) *string {
+		if incoming == nil || equalImportOptionalString(incoming, previous) {
+			return previous
+		}
+		if patch == nil {
+			current = parseRawObject(jsontext.Value(existing.Metadata))
+			patch = make(map[string]jsontext.Value)
+		}
+		local := scheduledString(current[key])
+		if local == *incoming {
+			return incoming
+		}
+		if *incoming == "" {
+			if previous != nil && local == *previous {
+				patch[key] = jsontext.Value(`null`)
+			}
+		} else if previous != nil || local == "" {
+			patch[key], _ = json.Marshal(*incoming)
+		}
+		return incoming
+	}
+	next.ScheduledOn = observe("scheduled_on", next.ScheduledOn, item.ScheduledOn)
+	next.DeadlineOn = observe("deadline_on", next.DeadlineOn, item.DeadlineOn)
+	if patch == nil {
+		return nil, nil
+	}
+	return patch, &next
+}
+
+// Mapped dates are reconciled separately, before any content changes.
+func (s *SourceSnapshot) keepImportedDates(previous *SourceSnapshot) {
+	s.ScheduledOn, s.DeadlineOn = nil, nil
+	if previous != nil {
+		s.ScheduledOn, s.DeadlineOn = previous.ScheduledOn, previous.DeadlineOn
+	}
 }
 
 // ImportChangedLabels lists the labels the source added or removed since the
@@ -377,6 +453,7 @@ func ImportBaseline(mapping ImportMapping, item ImportItem, incoming *SourceSnap
 		return nil
 	}
 	baseline := *incoming
+	baseline.keepImportedDates(previous)
 	if previous != nil {
 		baseline.KeepPublishedOwner = previous.KeepPublishedOwner
 	}
@@ -394,9 +471,9 @@ func ImportSourceNewer(mapping ImportMapping, existing Issue, item ImportItem, i
 	if mapping.SourceUpdatedAt == nil || !SameImportTimestamp(item.UpdatedAt, *mapping.SourceUpdatedAt) {
 		return true
 	}
-	// Two source edits can share a timestamp. Older mappings lack a full snapshot.
+	// Edits can share a timestamp. Older mappings lack a snapshot.
 	previous := mapping.SourceSnapshot
-	return previous != nil && previous.Title != nil && (!equalImportOptionalString(previous.Title, incoming.Title) ||
+	return previous != nil && previous.Title != nil && !mapping.fromOlderBeadsCommand(item) && (!equalImportOptionalString(previous.Title, incoming.Title) ||
 		!equalImportOptionalString(previous.Body, incoming.Body) ||
 		!equalImportOptionalString(previous.State, incoming.State) ||
 		!equalImportOptionalString(previous.Assignee, incoming.Assignee) ||
@@ -412,6 +489,29 @@ func ImportNeedsReopenTime(mapping ImportMapping, item ImportItem, incoming *Sou
 	previous := mapping.SourceSnapshot
 	return (previous != nil && previous.ClosedBeforeAttach) ||
 		((previous == nil || !equalImportOptionalString(previous.State, incoming.State)) && ImportSourceNewer(mapping, Issue{}, item, incoming))
+}
+
+var beadsDependencyLines = regexp.MustCompile(`(?m)(^beads_external_dependency: .*\n?)+\z`)
+
+// BeadsSourceBody omits the trailing dependency lines the Beads importer adds:
+// they can change while the Beads issue's updated_at does not.
+func BeadsSourceBody(source, body string) *string {
+	if source != "beads" {
+		return nil
+	}
+	body = beadsDependencyLines.ReplaceAllString(body, "")
+	return &body
+}
+
+// fromOlderBeadsCommand reports whether a Beads command that omits dates and
+// body sections sent item after a newer one imported the issue.
+func (m ImportMapping) fromOlderBeadsCommand(item ImportItem) bool {
+	return m.Source == "beads" && m.SourceSnapshot != nil && m.SourceSnapshot.ScheduledOn != nil && item.ScheduledOn == nil
+}
+
+func (m ImportMapping) keepEditedBeadsBody(previous *string, body string, updatedAt time.Time) bool {
+	return m.Source == "beads" && previous != nil && !m.SourceSnapshot.BodyBehind && equalImportOptionalTime(m.SourceUpdatedAt, &updatedAt) &&
+		beadsDependencyLines.ReplaceAllString(body, "") != *previous
 }
 
 // ImportedContent merges source changes with local edits and reports whether to apply the update.
@@ -431,12 +531,17 @@ func ImportedContent(params ImportBatchParams, mapping ImportMapping, existing I
 	if equalImportOptionalString(previous.Title, incoming.Title) && !previous.matchesTitle(item, existing.Title) {
 		item.Title = existing.Title
 	}
-	if equalImportOptionalString(previous.Body, incoming.Body) {
+	if mapping.fromOlderBeadsCommand(item) {
+		// Its body lacks sections. Keep ours until a newer command imports again.
+		incoming.Body, incoming.BodyBehind = previous.Body, true
+	}
+	if equalImportOptionalString(previous.Body, incoming.Body) || mapping.keepEditedBeadsBody(previous.Body, existing.Body, item.UpdatedAt) {
 		item.Body = existing.Body
 	}
 	if !item.OccurrenceMoved && (equalImportOptionalString(previous.State, incoming.State) || (item.Status == "closed" && reopenedAt.After(*item.ClosedAt))) {
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 	}
+	incoming.keepImportedDates(previous)
 	incoming.KeepPublishedOwner = previous.KeepPublishedOwner && *incoming.Assignee == ""
 	if incoming.KeepPublishedOwner || !params.SourceOwnsOwner && (equalImportOptionalString(previous.Assignee, incoming.Assignee) || (previous.Assignee == nil && *incoming.Assignee == "")) {
 		item.Owner = existing.Owner

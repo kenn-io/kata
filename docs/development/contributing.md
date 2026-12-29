@@ -4,6 +4,10 @@ kata is a Go project with a local daemon, CLI, TUI, SQLite store, JSONL
 import/export path, and federation tests. Keep changes small, verified, and
 documented.
 
+Only collaborators can open pull requests. Read the
+[contribution policy](https://github.com/kenn-io/kata/blob/main/CONTRIBUTING.md)
+to learn how to become one, report a bug, or request a feature.
+
 ## Repository layout
 
 | Path | Responsibility |
@@ -38,6 +42,34 @@ documented.
 | `docs` | Public Zensical documentation source and maintained design notes. |
 
 ## Building
+
+### Icon assets
+
+`docs/website/favicon.svg` is the canonical icon. After editing it, run
+`scripts/generate-icons.sh` to update the committed assets, or run the script
+with `--check` to compare without changing files. Generation uses
+`rsvg-convert` (librsvg 2.63.5, Cairo 1.18.6), `icotool` (icoutils
+0.32.3), and ImageMagick 7.1.2-36 to losslessly optimize the MCP PNG;
+rendering libraries and encoders can affect the bytes. The ICO
+contains 16, 32, and 48 pixel images. The Apple icon uses the SVG's
+near-black background (`#0a0a0a`) to fill its transparent corners. Ordinary
+builds consume the committed files and do not need these tools.
+
+For the pinned CI environment, build `scripts/icons.Dockerfile` for
+`linux/amd64` and run the generator in that image with the repository mounted
+at `/work`. The image uses the 2025-02-24 Debian package snapshot, including
+librsvg 2.54.7, icoutils 0.32.3, and ImageMagick 6.9.11. Its output matches
+the versions above. To regenerate using that environment:
+
+```sh
+docker build --platform linux/amd64 -f scripts/icons.Dockerfile -t kata-icon-generator .
+docker run --rm --platform linux/amd64 --network none --user "$(id -u):$(id -g)" \
+  --volume "$PWD:/work" --workdir /work kata-icon-generator scripts/generate-icons.sh
+```
+
+The pinned Docker `--check` is the authoritative byte-for-byte verification.
+For verification, append `--check` to the second command and mount the
+checkout read-only with `--volume "$PWD:/work:ro"`.
 
 Release binaries are pure Go (`CGO_ENABLED=0`): `modernc.org/sqlite` provides
 the database driver and `modernc.org/sqlite/vec` provides the sqlite-vec
@@ -307,17 +339,41 @@ migrations](postgres-migrations.md) before proposing a schema change.
 
 `make test-stress` runs randomized and failpoint tests through gotestsum. It
 reruns a failed test up to twice, lists those reruns in its summary, and writes
-the test events to `gotestsum/`. The target sets
-`RAPID_CHECKS=5`; a direct test run defaults to 100 generated cases. Rapid
-shrinks failing inputs, saves them for replay, and prints a failing seed.
-Reproduce a failure with that seed and the same case count:
+the test events to `gotestsum/`. The target sets `HEGEL_TEST_CASES=5`; a direct
+test run defaults to 100 generated cases. It also sets
+`HEGEL_PHASES=explicit,reuse,generate` to skip shrinking, which would rerun the
+workload thousands of times. `HEGEL_DERANDOMIZE=false` makes CI try new workloads
+on every run, and `HEGEL_DATABASE` saves a failure there, so the rerun repeats it.
+
+A failure prints a `hegel.WithReplay("...")` option. To reproduce it, add that
+option to the `hegel.Test` call in `TestFederationStressRandomizedWorkload`,
+then run only that workload:
 
 ```sh
-RAPID_CHECKS=5 RAPID_SEED=<seed> go test -tags federation_stress ./e2e \
+go test -tags federation_stress ./e2e \
   -run TestFederationStressRandomizedWorkload \
   -count=1 \
   -timeout 2m
 ```
+
+Remove the option when the failure is fixed. Hegel fails a replay that no longer
+fails.
+
+### Property tests
+
+Write property tests with [Hegel](https://hegel.dev) (`hegel.dev/go/hegel`).
+Native `Fuzz*` targets stay for coverage-guided byte input.
+
+- Hegel has no engine for Intel Macs. Put properties in a file with Hegel's build
+  constraint, such as `internal/cron/passover_property_test.go`, and keep
+  deterministic tests in files without it.
+- Draw collections with `hegel.Lists`, so a failure can shrink to fewer elements.
+- A property runs 100 cases unless it sets `hegel.WithTestCases`. That option
+  overrides `HEGEL_TEST_CASES`, and `go test -short` overrides both with 10 cases.
+- A failure shrinks, then prints a `hegel.WithReplay` option. Outside CI, Hegel
+  also saves it in `.hegel/`, which Git ignores, and tries it first on the next
+  run. In CI it saves nothing by default and uses a fixed seed, so a rerun repeats
+  the same cases.
 
 ## Documentation checks
 

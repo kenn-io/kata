@@ -388,8 +388,10 @@ A bound server, a daemon without this endpoint, or an issue-scoped token returns
 Other search modes and multi-project searches without `all: true` return
 ranked, bounded results without continuation. Check `complete` before
 treating those results as exhaustive; truncation or degraded retrieval sets it
-to `false`. Against daemons older than API `0.27.0`, searches without
-continuation keep the legacy extra-row probe to report truncation.
+to `false`. A `true` result doesn't cover issues or comments missing from the
+meaning index; see [Agent output](agent-output.md#reads). Against daemons
+older than API `0.27.0`, searches without continuation keep the legacy
+extra-row probe to report truncation.
 
 Cursors are opaque and bound to the daemon, project selection, authorization
 scope, sort, and filters; changing any of them rejects the cursor. You can
