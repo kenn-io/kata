@@ -12,38 +12,30 @@
   const label = $derived(expanded ? 'Collapse all' : 'Expand all')
 </script>
 
-<div class="tree-actions" aria-label="Task tree controls">
-  <button
-    class="tree-action"
-    type="button"
-    aria-label={`${label} tasks`}
-    title={`${label} tasks`}
-    {onclick}
-  >
-    {#if expanded}
-      <ListChevronsDownUpIcon size={14} strokeWidth={2} />
-    {:else}
-      <ListChevronsUpDownIcon size={14} strokeWidth={2} />
-    {/if}
-    <span class="action-label">{label}</span>
-  </button>
-</div>
+<button
+  class="tree-action"
+  type="button"
+  aria-label={`${label} tasks`}
+  title={`${label} tasks`}
+  {onclick}
+>
+  {#if expanded}
+    <ListChevronsDownUpIcon size={13} strokeWidth={2} />
+  {:else}
+    <ListChevronsUpDownIcon size={13} strokeWidth={2} />
+  {/if}
+  <span class="action-label">{label}</span>
+</button>
 
 <style>
-  .tree-actions {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-shrink: 0;
-  }
-
   .tree-action {
     display: inline-flex;
+    flex-shrink: 0;
     align-items: center;
     justify-content: center;
     gap: var(--space-2);
     height: 24px;
-    padding: 0 9px;
+    padding: 0 8px;
     border: 1px solid var(--border-default);
     border-radius: var(--radius-md);
     background: var(--bg-surface);
