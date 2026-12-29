@@ -277,14 +277,19 @@ func TestEventsTailStdinCloseWhileWaitingForManagedDaemon(t *testing.T) {
 	require.NoError(t, err)
 }
 
-func TestEventsTailCanceledBeforeGitProjectLookup(t *testing.T) {
-	d := newFakeDaemon(t)
-	writeGitDir(t, d.Dir)
-	// Stdin can reach EOF before the tail reads the Git remote.
-	ctx, cancel := context.WithCancel(d.Context())
-	cancel()
-	_, _, err := clitest.ExecuteRootCaptureWithInput(ctx, t, "", "events", "--tail", "--exit-on-stdin-close")
+func TestEventsTailStdinCloseDuringGitConfigCheck(t *testing.T) {
+	clitest.DeploymentHome(t)
+	dir := t.TempDir()
+	t.Chdir(dir)
+	clitest.RunGit(t, dir, "init", "-q")
+	// Git can't verify the local override once stdin cancels startup.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".kata.local.toml"),
+		[]byte("version = 1\n[server]\nurl = \"http://127.0.0.1:1\"\n"), 0o600))
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	_, _, err := clitest.ExecuteRootCaptureWithInput(ctx, t, "", "events", "--all", "--tail", "--exit-on-stdin-close")
 	require.NoError(t, err)
+	require.NoError(t, ctx.Err())
 }
 
 func TestEventsExitOnStdinCloseRequiresTail(t *testing.T) {

@@ -392,15 +392,17 @@ func runEventsTail(cmd *cobra.Command, opts eventsTailOptions) error {
 	}
 
 	// Watch the parent's pipe during daemon setup as well as streaming.
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
+	stdinClosed := errors.New("stdin closed")
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	in := cmd.InOrStdin()
 	go func() {
 		_, _ = io.Copy(io.Discard, in)
-		cancel()
+		cancel(stdinClosed)
 	}()
 	err := tailEventsUntilCanceled(ctx, cmd.OutOrStdout(), opts)
-	if ctx.Err() != nil && errors.Is(err, context.Canceled) {
+	// Stdin closure wins even if startup reports an unrelated error.
+	if errors.Is(context.Cause(ctx), stdinClosed) {
 		return nil
 	}
 	return err

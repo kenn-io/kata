@@ -2854,7 +2854,9 @@ signal with `reset_after_id` and reconnects from that cursor.
 If your program starts `kata events --tail --exit-on-stdin-close`, give Kata
 a pipe for stdin and keep the write end open. When the last writer closes
 the pipe, even if your program crashes, Kata exits with status 0 without
-waiting for another event. Kata discards any bytes sent through the pipe.
+waiting for another event. If Kata detects the closure during startup, it
+exits with status 0 even if startup also fails. Kata discards any bytes
+sent through the pipe.
 Keep reading stdout until Kata exits. A write to a full pipe can block shutdown.
 Without the flag, closing stdin has no effect.
 

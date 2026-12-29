@@ -200,7 +200,6 @@ func BuildResolveRequest(ctx context.Context, startPath string) (map[string]any,
 				Message:  derr.Error(),
 				Kind:     KindValidation,
 				ExitCode: ExitValidation,
-				Cause:    derr,
 			}
 		}
 	}
