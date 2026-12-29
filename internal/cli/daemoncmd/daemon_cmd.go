@@ -1555,19 +1555,39 @@ func runDaemonProcess(
 			return fmt.Errorf("daemon already running pid=%d; wait for it to exit before starting another daemon; runtime record: %s; remove that file if no kata daemon owns that PID", record.PID, record.SourcePath)
 		}
 	}
+	// Hold ownership until the listeners close. Otherwise a replacement
+	// could save a fallback port while this daemon still holds the old one.
+	closeDependencies := true
+	// A daemon in another PID namespace can share this store while its record
+	// does not block startup and its socket sits under a different runtime dir.
+	// The kernel file lock is visible across namespaces.
+	ownerLocks := daemonruntime.StoreOwnerLockPaths(ns.DataDir, startup.DBPath)
+	if err := daemonruntime.RefuseForeignStoreOwner(ctx, ns.DataDir, ownerLocks); err != nil {
+		return err
+	}
+	ownerCtx, ownerCancel := context.WithTimeout(ctx, daemonOwnerLockWait)
+	releaseOwner, err := daemonruntime.AcquireStoreOwnerLock(ownerCtx, ownerLocks)
+	ownerCancel()
+	if err != nil {
+		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("another kata daemon owns this store, possibly in another PID namespace; stop it before starting another daemon (owner lock %s)", strings.Join(ownerLocks, ", "))
+		}
+		return fmt.Errorf("acquire store owner lock %s: %w", strings.Join(ownerLocks, ", "), err)
+	}
+	defer func() {
+		// Unjoined workers still use storage, so ownership lasts until exit.
+		if closeDependencies {
+			releaseOwner()
+		}
+	}()
+
 	listener := startup.Listener
 	if listener == nil {
 		if endpoint.Network == kitdaemon.NetworkTCP && startup.Web.PublicOrigin == "" {
-			if preferred := httpd.PreferredRestartAddress(endpoint.Address, startedForRestartPrimary); preferred != "" {
-				preferredEndpoint := endpoint
-				preferredEndpoint.Address = preferred
-				listener, err = listenPrimaryDaemon(ctx, preferredEndpoint, kitdaemon.WithRuntimeStore(runtimeStore))
-				if err != nil {
-					slog.Warn("could not reuse daemon address after restart", "address", preferred, "error", err)
-				}
-			}
-		}
-		if listener == nil {
+			listener, err = kitdaemon.ListenWithSavedPort(ctx, endpoint.Address, filepath.Join(ns.DataDir, "daemon.port"), func(ctx context.Context, network, address string) (net.Listener, error) {
+				return listenPrimaryDaemon(ctx, kitdaemon.Endpoint{Network: network, Address: address}, kitdaemon.WithRuntimeStore(runtimeStore))
+			})
+		} else {
 			listener, err = listenPrimaryDaemon(ctx, endpoint, kitdaemon.WithRuntimeStore(runtimeStore))
 		}
 		// The address structure holds the path and its terminating zero.
@@ -1596,31 +1616,7 @@ func runDaemonProcess(
 	defer cancel()
 	shutdownTrigger := newDaemonShutdownTrigger(cancel)
 	workers := NewDaemonWorkerGroup()
-	closeDependencies := true
 	hooksClosed := false
-
-	// A daemon in another PID namespace can share this store while its record
-	// does not block startup and its socket sits under a different runtime dir.
-	// The kernel file lock is visible across namespaces.
-	ownerLocks := daemonruntime.StoreOwnerLockPaths(ns.DataDir, startup.DBPath)
-	if err := daemonruntime.RefuseForeignStoreOwner(ctx, ns.DataDir, ownerLocks); err != nil {
-		return err
-	}
-	ownerCtx, ownerCancel := context.WithTimeout(ctx, daemonOwnerLockWait)
-	releaseOwner, err := daemonruntime.AcquireStoreOwnerLock(ownerCtx, ownerLocks)
-	ownerCancel()
-	if err != nil {
-		if ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-			return fmt.Errorf("another kata daemon owns this store, possibly in another PID namespace; stop it before starting another daemon (owner lock %s)", strings.Join(ownerLocks, ", "))
-		}
-		return fmt.Errorf("acquire store owner lock %s: %w", strings.Join(ownerLocks, ", "), err)
-	}
-	defer func() {
-		// Unjoined workers still use storage, so ownership lasts until exit.
-		if closeDependencies {
-			releaseOwner()
-		}
-	}()
 
 	dbPath := startup.DBPath
 	startup.StoreConfig.RequireMigrationConsent = version.IsDevelopment() && !allowDevMigration
@@ -1649,12 +1645,12 @@ func runDaemonProcess(
 	runtimeEndpoint := runtimeEndpointForListener(endpoint, listener)
 	webOptions := httpd.WebEndpointOptions{
 		NamespaceID: ns.DBHash,
-		ReuseAddr:   startedForRestartWeb,
+		DataDir:     ns.DataDir,
 		GOOS:        runtime.GOOS,
 		Daemon:      runtimeEndpoint,
 		Config:      startup.Web,
 	}
-	webEndpoint, err := httpd.ResolveWebEndpoint(webOptions)
+	webEndpoint, err := httpd.ResolveWebEndpoint(ctx, webOptions)
 	if err != nil {
 		return err
 	}
@@ -1663,23 +1659,13 @@ func runDaemonProcess(
 	}
 	browserEndpoint := webEndpoint
 	if webEndpoint.Shared && !insecureReadonly {
-		local, err := httpd.ResolveLocalWebEndpoint(webOptions, dcfg.Auth)
+		local, err := httpd.ResolveLocalWebEndpoint(ctx, webOptions, dcfg.Auth)
 		if err != nil {
 			return err
 		}
 		if local.Listener != nil {
 			defer func() { _ = local.Listener.Close() }()
 			browserEndpoint = local
-		}
-	}
-	if restart != nil && startup.Web.PublicOrigin == "" {
-		if webEndpoint.Shared {
-			if httpd.PreferredRestartAddress(endpoint.Address, runtimeEndpoint.Address) != "" {
-				restart.primaryAddr = runtimeEndpoint.Address
-			}
-		}
-		if !browserEndpoint.OriginStable {
-			restart.webAddr = browserEndpoint.Endpoint.Address
 		}
 	}
 	autostarted := os.Getenv(daemonruntime.AutoStartMarkerEnv) == "1"
