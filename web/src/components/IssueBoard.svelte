@@ -466,9 +466,25 @@
     return true
   }
 
+  // Moved subtasks whose parent a filter hides, so its column is not known
+  // until the board shows it again.
+  const awaitingParent = new SvelteMap<string, { issue: KataTaskSummary; target: BoardColumnID }>()
+  $effect(() => {
+    for (const [childUID, { issue, target }] of awaitingParent) {
+      if (!issuesByUID.has(issue.parent!.uid)) continue
+      awaitingParent.delete(childUID)
+      unfoldAbove(issue, target)
+    }
+  })
+
   // Any folded parent above the card in its column would keep it hidden.
   // seen stops a parent cycle from looping forever.
   function unfoldAbove(issue: KataTaskSummary, target: BoardColumnID): void {
+    if (issue.parent && !issuesByUID.has(issue.parent.uid) && folded.has(issue.parent.uid)) {
+      awaitingParent.set(issue.uid, { issue, target })
+    } else {
+      awaitingParent.delete(issue.uid)
+    }
     const seen = new SvelteSet<string>()
     let parent = issue.parent ? issuesByUID.get(issue.parent.uid) : undefined
     while (parent && !seen.has(parent.uid) && currentColumn(parent) === target) {
@@ -1876,7 +1892,7 @@
     }
 
     .card.foldable {
-      padding-inline-start: 30px;
+      padding-inline-start: 44px;
     }
 
     .card.compact {

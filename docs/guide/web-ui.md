@@ -224,12 +224,12 @@ returns to the list.
 The board has four columns, and each one shows a state Kata already records.
 It adds no workflow vocabulary of its own, so there is nothing to configure:
 
-| Column | Holds | Moving a card here |
-| --- | --- | --- |
-| Open | Open issues nobody has claimed, or whose claim has expired | Releases the owner |
-| In progress | Open issues with an owner whose claim has not expired | Claims the issue for you if nobody owns it |
-| Needs attention | Open issues waiting on a human: an agent's `stuck` or `needs-human` signal, a `kata notify` request, or the `needs-review` label, as in the [Needs attention](#needs-attention) view | Not a move target; see below |
-| Closed | Closed issues, newest first, each card naming its close reason; the daemon sends 30 at a time and **Show more** loads the next 30, up to the newest 1,000, after which **Open Logbook** lets you browse the full history | Opens the **Complete task** form, which asks for a reason, note, and evidence before closing; in a local session, the note and evidence are optional for Done |
+| Column          | Holds                                                                                                                                                                                                                    | Moving a card here                                                                                                                                            |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Open            | Open issues nobody has claimed, or whose claim has expired                                                                                                                                                               | Releases the owner                                                                                                                                            |
+| In progress     | Open issues with an owner whose claim has not expired                                                                                                                                                                    | Claims the issue for you if nobody owns it                                                                                                                    |
+| Needs attention | Open issues waiting on a human: an agent's `stuck` or `needs-human` signal, a `kata notify` request, or the `needs-review` label, as in the [Needs attention](#needs-attention) view                                     | Not a move target; see below                                                                                                                                  |
+| Closed          | Closed issues, newest first, each card naming its close reason; the daemon sends 30 at a time and **Show more** loads the next 30, up to the newest 1,000, after which **Open Logbook** lets you browse the full history | Opens the **Complete task** form, which asks for a reason, note, and evidence before closing; in a local session, the note and evidence are optional for Done |
 
 Open, In progress, and Needs attention show 50 cards at a time; **Show more**
 adds the next 50. A card you move into a column stays in view below the
@@ -291,7 +291,9 @@ Use the arrow beside an epic's ID to hide or show its subtasks in that column.
 The count, such as **3 hidden**, includes nested subtasks. Your browser remembers
 which cards you folded. A filter or search shows every match until you clear it.
 Moving a subtask into its parent's column unfolds the parents the board is
-showing above it in that column. Cards in **Closed** always show their subtasks.
+showing above it in that column. If a filter hides the direct parent, it unfolds
+when the board next shows it there, unless you reload or leave the board first.
+Cards in **Closed** always show their subtasks.
 
 Move a card by dragging it, from its actions menu (**…**, the next **Tab** stop
 after the card), or by focusing it and pressing **Alt+←** or **Alt+→**, which
@@ -457,15 +459,15 @@ an account identity shows how it authenticated instead. The web summary uses
 these account labels, while the TUI's read-only state uses the bootstrap,
 proxy, and anonymous labels:
 
-| Connection | Account label |
-| --- | --- |
-| Owner-local socket or direct loopback browser tab | **Local connection** |
-| Shared `[auth].token` daemon token | **Shared daemon token** |
-| Bootstrap token in token-identity mode | **Bootstrap token** |
-| `--insecure-readonly` anonymous reader | **Anonymous (read-only)** |
-| Tokenless private-network writes | **Unauthenticated private network** |
-| Trusted proxy request without an asserted actor | **Proxy without account** |
-| Daemon too old to report how it authenticated | **Not reported by hub** |
+| Connection                                        | Account label                       |
+| ------------------------------------------------- | ----------------------------------- |
+| Owner-local socket or direct loopback browser tab | **Local connection**                |
+| Shared `[auth].token` daemon token                | **Shared daemon token**             |
+| Bootstrap token in token-identity mode            | **Bootstrap token**                 |
+| `--insecure-readonly` anonymous reader            | **Anonymous (read-only)**           |
+| Tokenless private-network writes                  | **Unauthenticated private network** |
+| Trusted proxy request without an asserted actor   | **Proxy without account**           |
+| Daemon too old to report how it authenticated     | **Not reported by hub**             |
 
 When a configured target's `[[daemon]]` token belongs to an account, changes
 you make through the switcher are recorded as that account, the same as
