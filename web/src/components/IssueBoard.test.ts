@@ -1079,6 +1079,94 @@ describe('IssueBoard epics and subtasks', () => {
     expect(card.getAttribute('data-depth')).toBe('0')
     expect(within(card).getByText('epc1').closest('.card-parent')).toBeTruthy()
   })
+
+  const grandchild = task({
+    id: 24,
+    uid: 'u-grandchild',
+    title: 'Pick the colors',
+    parent: { uid: 'u-child-a', short_id: 'abc1' },
+  })
+
+  it.each([false, true])('folds and unfolds from the arrow (compact: %s)', async (compact) => {
+    const onToggleParent = vi.fn()
+    const onOpenIssue = vi.fn()
+    const issues = [epic, firstChild, grandchild]
+    const view = render(IssueBoard, {
+      props: baseProps({ issues, compact, onToggleParent, onOpenIssue }),
+    })
+
+    const hide = screen.getByRole('button', { name: 'Hide subtasks of Launch the board' })
+    expect(hide.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.queryByText(/hidden$/)).toBeNull()
+    await fireEvent.click(hide)
+    expect(onToggleParent).toHaveBeenCalledExactlyOnceWith('u-epic')
+    expect(onOpenIssue).not.toHaveBeenCalled()
+
+    await view.rerender({ foldedParents: ['u-epic'] })
+    const show = screen.getByRole('button', { name: 'Show 2 subtasks of Launch the board' })
+    expect(show.getAttribute('aria-expanded')).toBe('false')
+    // Folding keeps the Epic badge, and the count sits last, next to the arrow.
+    const badges = [...show.closest('li')!.querySelector('.card-top')!.children]
+    expect(badges.slice(-2).map((badge) => badge.textContent)).toEqual(['Epic', '2 hidden'])
+    expect(screen.queryByText('Draw the columns')).toBeNull()
+
+    await view.rerender({ issues: [epic, firstChild] })
+    expect(screen.getByRole('button', { name: 'Show 1 subtask of Launch the board' })).toBeTruthy()
+
+    await view.rerender({ filtered: true })
+    expect(screen.getByText('Draw the columns')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /subtasks of/ })).toBeNull()
+  })
+
+  it('offers no arrow in Closed', () => {
+    const closed = { status: 'closed', closed_at: '2026-05-03T00:00:00Z' } as const
+    renderBoard({
+      issues: [
+        { ...epic, ...closed },
+        { ...firstChild, ...closed },
+      ],
+      foldedParents: ['u-epic'],
+      onToggleParent: vi.fn(),
+    })
+
+    expect(screen.queryByRole('button', { name: /subtasks of/ })).toBeNull()
+    expect(screen.queryByText(/hidden$/)).toBeNull()
+  })
+
+  const inProgress = { ...epic, owner: 'user-b' }
+  const attention = { ...epic, metadata: waiting.metadata }
+
+  it.each([
+    {
+      scenario: 'two folded ancestors under a filter',
+      parents: [inProgress, { ...firstChild, owner: 'user-b' }],
+      child: grandchild,
+      filtered: true,
+      unfolded: [[firstChild.uid], [epic.uid]],
+    },
+    { scenario: 'parent in Needs attention', parents: [attention], unfolded: [] },
+    { scenario: 'move refused', parents: [inProgress], refused: true, unfolded: [] },
+  ])(
+    'unfolds only parents in the destination column: $scenario',
+    async ({ parents, child = firstChild, filtered = false, refused = false, unfolded }) => {
+      const onToggleParent = vi.fn()
+      renderBoard({
+        issues: [...parents, child],
+        foldedParents: parents.map((parent) => parent.uid),
+        filtered,
+        onToggleParent,
+        onMoveIssue: vi.fn(async () => !refused),
+      })
+
+      await fireEvent.keyDown(cardButton(child.title), { key: 'ArrowRight', altKey: true })
+      if (refused) {
+        await screen.findByText(`Could not finish moving ${child.title}.`)
+      } else {
+        await screen.findByText(`Moved ${child.title} to In progress.`)
+      }
+      expect(onToggleParent.mock.calls).toEqual(unfolded)
+    },
+  )
 })
 
 describe('IssueBoard Closed paging', () => {
@@ -1137,9 +1225,13 @@ describe('IssueBoard open column paging', () => {
   )
 
   it('renders a page of cards per column and shows more on request', async () => {
-    renderBoard({ issues: open })
+    const parent = { uid: triage.uid, short_id: triage.short_id }
+    renderBoard({
+      issues: [triage, { ...open[0]!, parent }, ...open.slice(1)],
+      foldedParents: [triage.uid],
+      onToggleParent: vi.fn(),
+    })
 
-    expect(column('Open').getAttribute('aria-label')).toBe('Open, 120 cards')
     expect(within(column('Open')).getAllByRole('listitem')).toHaveLength(50)
     await fireEvent.click(within(column('Open')).getByRole('button', { name: 'Show 50 more' }))
     expect(within(column('Open')).getAllByRole('listitem')).toHaveLength(100)

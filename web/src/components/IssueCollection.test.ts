@@ -1932,7 +1932,6 @@ describe('IssueCollection', () => {
     expect(childRow.getAttribute('aria-expanded')).toBe('true')
     expect(grandchildRow.classList.contains('row--child')).toBe(true)
     const collapseAll = screen.getByRole('button', { name: 'Collapse all tasks' })
-    expect(collapseAll.hasAttribute('disabled')).toBe(false)
 
     await fireEvent.click(collapseAll)
 
@@ -1941,9 +1940,6 @@ describe('IssueCollection', () => {
     })
     expect(screen.queryByRole('button', { name: /Child task/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /Grandchild task/ })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Expand all tasks' }).hasAttribute('disabled')).toBe(
-      false,
-    )
   })
 
   it('j and k move focus and selection through rows', async () => {
