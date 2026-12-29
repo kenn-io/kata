@@ -3,6 +3,7 @@ package daemoncmd
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -1169,6 +1170,85 @@ func TestDaemonLocalBrowserOnSharedNetwork(t *testing.T) {
 	}
 }
 
+// A declared local hostname signs the browser in without a token, but only for
+// direct loopback requests that carry its exact Host and Origin.
+func TestDaemonLocalHostnameSignsInWithoutToken(t *testing.T) {
+	for _, listen := range []string{"", "127.0.0.1:0"} {
+		t.Run(cmp.Or(listen, "browser listener"), func(t *testing.T) {
+			clitest.ResetFlags(t)
+			home := clitest.SetupKataEnv(t)
+			t.Setenv("PORT", "")
+			t.Setenv("KATA_AUTH_TOKEN", "")
+			if listen == "" {
+				if runtime.GOOS == "windows" {
+					t.Skip("Windows uses the shared TCP listener")
+				}
+				// t.TempDir is too long for a Unix socket path.
+				runtimeDir, err := os.MkdirTemp("", "kata")
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = os.RemoveAll(runtimeDir) })
+				t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+			}
+			free, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			address := free.Addr().String()
+			require.NoError(t, free.Close())
+			if listen != "" {
+				listen = address
+			}
+			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(
+				"[web]\nlisten = \""+address+"\"\npublic_origin = \"http://kata.example\"\nlocal_hostnames = [\"kata.example\"]\n",
+			), 0o600))
+			_, record := startDaemonAndReadRuntimeRecord(t, listen, false)
+			assert.Equal(t, "http://kata.example", record.Metadata["web_origin"])
+			require.Contains(t, strings.Split(record.Metadata["web_capabilities"], ","), "loopback")
+
+			do := func(method, path, host string, headers http.Header, want int) *http.Response {
+				t.Helper()
+				var body io.Reader
+				if method == http.MethodPost {
+					body = strings.NewReader("{}")
+				}
+				req, err := http.NewRequestWithContext(t.Context(), method, "http://"+address+path, body)
+				require.NoError(t, err)
+				req.Host = host
+				req.Header = headers.Clone()
+				if body != nil {
+					req.Header.Set("Content-Type", "application/json")
+				}
+				resp, err := http.DefaultClient.Do(req)
+				require.NoError(t, err)
+				t.Cleanup(func() { _ = resp.Body.Close() })
+				require.Equal(t, want, resp.StatusCode, "%s %s", host, path)
+				return resp
+			}
+
+			const (
+				mint     = "/api/v1/ui/session/local"
+				snapshot = "/api/v1/ui/snapshot?view=all-open"
+			)
+			origin := http.Header{"Origin": {"http://kata.example"}}
+			challenge := do(http.MethodGet, snapshot, "kata.example", origin, http.StatusUnauthorized)
+			assert.Equal(t, "loopback", challenge.Header.Get(daemonruntime.WebAuthenticationHeader))
+			do(http.MethodPost, mint, "rebind.example", http.Header{"Origin": {"http://rebind.example"}}, http.StatusBadRequest)
+			do(http.MethodPost, mint, "kata.example", http.Header{"Origin": {"http://rebind.example"}}, http.StatusForbidden)
+			do(http.MethodPost, mint, "kata.example",
+				http.Header{"Origin": {"http://kata.example"}, "X-Forwarded-For": {"192.0.2.10"}}, http.StatusNotFound)
+
+			login := do(http.MethodPost, mint, "kata.example", origin, http.StatusOK)
+			var session api.UISessionResponse
+			require.NoError(t, json.NewDecoder(login.Body).Decode(&session))
+			require.NotEmpty(t, login.Cookies())
+			cookie := login.Cookies()[0]
+			do(http.MethodGet, snapshot, "kata.example", http.Header{
+				httpd.WebSessionHeader: {session.Session}, "Cookie": {cookie.Name + "=" + cookie.Value},
+			}, http.StatusOK)
+			_, err = os.Stat(filepath.Join(home, "auth-token"))
+			require.ErrorIs(t, err, os.ErrNotExist, "a local hostname needs no daemon token")
+		})
+	}
+}
+
 func TestDaemonInsecureReadonlyKeepsSharedBrowserAddress(t *testing.T) {
 	t.Setenv("KATA_AUTH_TOKEN", "")
 	t.Setenv("KATA_AUTH_TOKEN_FILE", "")
@@ -1194,7 +1274,11 @@ func readDaemonRuntimeRecord(t *testing.T, listen string, insecureReadonly bool)
 	clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "")
 	t.Setenv(daemonruntime.AutoStartMarkerEnv, "1")
+	return startDaemonAndReadRuntimeRecord(t, listen, insecureReadonly)
+}
 
+func startDaemonAndReadRuntimeRecord(t *testing.T, listen string, insecureReadonly bool) (*daemonruntime.Namespace, daemonRuntimeRecordJSON) {
+	t.Helper()
 	startTestDaemonWithMode(t, listen, insecureReadonly)
 
 	ns, err := daemonruntime.NewNamespace()

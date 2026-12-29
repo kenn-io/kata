@@ -206,6 +206,9 @@ When that browser listener is also a configured trusted-proxy listener, Kata
 exchanges the proxy-asserted actor for a browser session automatically instead
 of asking for a daemon token.
 
+If the proxy serves only your own computer, see
+[Use a local hostname](../guide/web-ui.md#use-a-local-hostname) to skip the token.
+
 If the shared TCP listener binds a wildcard address while clients use an
 intentional backend hostname (for example, a container-network alias), add that
 exact authority to `[web].allowed_hosts`. Unlike `public_origin`, this admits a

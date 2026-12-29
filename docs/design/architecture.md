@@ -138,7 +138,7 @@ as the DNS-rebinding boundary. All later data requests require both the HttpOnly
 instance cookie and tab-local session header; mutations also require its CSRF
 value and exact Origin. A static daemon token does not disable this path;
 identity authentication, proxy authentication, or a non-loopback public origin
-does. A non-loopback `listen` address never offers local sign-in itself. The
+does, unless the operator lists that origin's hostname in `web.local_hostnames`. A non-loopback `listen` address never offers local sign-in itself. The
 daemon opens a second, loopback browser address that does, unless identity
 authentication, proxy authentication, any `web.public_origin`, or
 `--insecure-readonly` is set. The network address still requires its configured
@@ -180,6 +180,17 @@ changes must preserve these boundaries:
   credential or CLI authorization ceremony. The local-session path grants
   ordinary UI authority, never token administration, and is disabled for
   proxied and identity-authenticated deployments.
+- **A local hostname is an operator declaration, never an inference.**
+  `web.local_hostnames` lets the exact `web.public_origin` hostname use local
+  sign-in and plain HTTP, for a loopback proxy or port redirect on the same
+  computer. It changes only how that origin is classified. Listener and peer
+  loopback checks stay literal, forwarding headers still refuse the mint, and the
+  exact `Host` and `Origin` checks still apply. The daemon refuses to start with a
+  non-loopback listener, `web.allowed_hosts`, proxy authentication, or tokenless
+  network writes. It cannot see who reaches the proxy, so keeping the proxy on
+  loopback is the operator's part of the boundary. Clients still reject a remote
+  daemon that advertises local sign-in on such a hostname, and an auto-started
+  daemon does not shut down when idle.
 - **A network listener keeps a separate local browser address.** When `listen`
   is non-loopback, the daemon also binds `127.0.0.1` on an available port and
   advertises that origin to local programs, so the person at that computer
@@ -267,7 +278,8 @@ changes must preserve these boundaries:
   be opted into with `all_projects = true`; the mount never registers token,
   team, or storage tools. An unmounted `/mcp` is an ordinary browser route.
 - **Plain HTTP is local or explicit private-network trust.** Loopback browser
-  origins may use HTTP. A non-loopback HTTP public origin requires
+  origins may use HTTP, as may a hostname in `web.local_hostnames` outside
+  identity mode. Any other non-loopback HTTP public origin requires
   `[auth].trust_private_network = true` and is intended only for an
   operator-trusted overlay; otherwise terminate HTTPS. Configured-remote UI
   login applies the same bearer-target validation before opening a page that can

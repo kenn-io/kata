@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-28
+last_edited: 2026-12-29
 ---
 
 # Web UI
@@ -529,7 +529,8 @@ has taken the port, Kata picks a free one and keeps that instead. When the port
 changes, bookmarks to the old address stop working and your browser preferences
 reset. Run `kata ui` to open the current address.
 
-Local sign-in works only at the loopback address. You can't use that session to
+Local sign-in works only at the loopback address or a
+[local hostname](#use-a-local-hostname). You can't use that session to
 manage tokens, teams, or project access, or to view the token audit log. If Kata
 uses a shared token, open the network address and sign in with that token to
 perform those tasks.
@@ -558,3 +559,74 @@ administrators, token, team, and project access management. It does not expose
 federation, integration, purge, or owner-filesystem administration. For the full
 boundary and reverse-proxy requirements, see [Remote daemon](../operations/remote-daemon.md) and the
 [HTTP API browser-session reference](../reference/http-api.md#browser-ui-endpoints).
+
+### Use a local hostname
+
+You can open Kata at a name such as `http://kata.localhost` on the computer it
+runs on, without a port number or a token. Use a name that ends in `.localhost`,
+or a name you control. If a name can belong to someone else, their site could
+reach Kata when your `/etc/hosts` entry is missing.
+
+1. Name the address in `config.toml`, and give the browser listener a fixed port:
+
+    ```toml
+    [web]
+    listen = "127.0.0.1:7788"
+    public_origin = "http://kata.localhost"
+    local_hostnames = ["kata.localhost"]
+    ```
+
+    If you set a TCP `listen` at the top level, the browser uses that address
+    instead of `[web].listen`. It must be a loopback address too.
+
+2. Make the name resolve to your computer. Add it to `/etc/hosts`:
+
+    ```text
+    127.0.0.1 kata.localhost
+    ```
+
+3. Send port 80 to Kata. With nginx, listen only on loopback, pass the browser's
+   `Host` through, and refuse other names:
+
+    ```nginx
+    server {
+        listen 127.0.0.1:80 default_server;
+        return 444;
+    }
+
+    server {
+        listen 127.0.0.1:80;
+        server_name kata.localhost;
+
+        location / {
+            proxy_pass http://127.0.0.1:7788;
+            proxy_http_version 1.1;
+            proxy_set_header Host $http_host;
+            proxy_buffering off;
+            proxy_read_timeout 1h;
+            client_max_body_size 0;
+        }
+    }
+    ```
+
+4. Run `kata daemon restart`, then `kata ui`. Kata opens at the new address and
+   signs you in.
+
+If Kata asks for a token, check that the proxy does not add `Forwarded`,
+`X-Forwarded-*`, or `X-Real-IP`. Kata refuses local sign-in when one of them is
+present. nginx adds none by default. A port redirect, such as a macOS `pf` rule,
+also works.
+
+!!! warning
+
+    Kata cannot see who connects to your proxy. If the proxy listens on a network
+    address, other computers can use Kata without a token. Keep it on loopback.
+
+Kata does not start if you combine `local_hostnames` with a non-loopback listen
+address, `[web].allowed_hosts`, `[auth.proxy]`, or
+`[auth].allow_unauthenticated_private_network_writes`. With
+`require_token_identity`, the name still works but each person signs in with
+their own token.
+
+The old `http://127.0.0.1:<port>` address stops signing you in, as with any
+`public_origin`.

@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-28
+last_edited: 2026-12-29
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,6 +9,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Open Kata at a name such as `http://kata.localhost` on your own computer
+  without entering the token. Put the name in `[web].local_hostnames` and
+  `[web].public_origin`, and point a local nginx or port redirect at Kata. Anyone
+  logged in to that computer can use the address. See
+  [Use a local hostname](guide/web-ui.md#use-a-local-hostname).
+- Create tasks and add comments when you open Kata over plain HTTP at an address
+  other than `localhost` or `127.0.0.1`. Both used to fail in the browser.
 - Open Kata's web page in dark mode without a white flash. The page is now dark
   from the first frame. It used to show a white screen for a moment each time it
   opened.
