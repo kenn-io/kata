@@ -1322,8 +1322,10 @@ until `complete` is true. Agent output also includes completeness and
 continuation, while human output prints a continuation command to stderr that
 keeps your query and filters and uses POSIX syntax on Unix or PowerShell syntax
 on Windows. Other modes return ranked, bounded results without continuation, and
-their `complete` field is false when retrieval is truncated, degraded, or cannot
-establish exhaustion.
+their `complete` field is false when retrieval is truncated, degraded, or reaches
+its candidate limit. A true value doesn't cover issues or comments still missing
+from the meaning index; see [Agent output](agent-output.md#reads) for the
+exact conditions.
 
 Search includes both open and closed issues by default, unless
 `[search].default_status` sets another default. To restrict results before the

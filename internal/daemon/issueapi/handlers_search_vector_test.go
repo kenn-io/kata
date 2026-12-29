@@ -3,6 +3,7 @@ package issueapi
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -64,6 +65,32 @@ func TestSearchEndpointReturnsAvailablePageAtCandidateCeiling(t *testing.T) {
 	}
 }
 
+func TestSearchEndpointSemanticLargeLimit(t *testing.T) {
+	ctx := t.Context()
+	idx := daemontest.OpenTestVectorIndex(t)
+	emb := daemontest.FixedVectorEmbedClient(t, []float32{1, 0, 0, 0})
+	env := testenv.New(t, func(cfg *httpd.Config) { cfg.VectorIndex, cfg.Embedder = idx, emb })
+	pid := daemontest.InitLocalWorkspace(t, env, "example-project")
+	const matches = 51 // One more than the minimum candidate fetch.
+	for i := range matches {
+		_, _, err := env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: pid, Title: fmt.Sprintf("login %d", i), Author: "tester"})
+		require.NoError(t, err)
+	}
+	require.NoError(t, search.NewReconciler(env.DB, idx, emb, search.ReconcilerConfig{BatchSize: 64}).ReconcileOnce(ctx))
+
+	path := fmt.Sprintf("%s/search?q=login&mode=semantic&limit=%d", daemontest.ProjectPath(pid), math.MaxInt/2)
+	resp, body := daemontest.EnvGetRaw(t, env, path)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	var got struct {
+		api.PageMetadata
+		Results []api.SearchHit `json:"results"`
+	}
+	require.NoError(t, json.Unmarshal(body, &got))
+	require.Equal(t, matches, len(got.Results))
+	require.True(t, got.Complete)
+	require.False(t, got.Truncated)
+}
+
 func TestSearchEndpointHybridHonorsRequestedLimitAboveCandidateCap(t *testing.T) {
 	search.SetCandidateLimitsForTest(t, 20, 60)
 	ctx := t.Context()
@@ -109,14 +136,15 @@ func TestSearchEndpointHybridHonorsRequestedLimitAboveCandidateCap(t *testing.T)
 	require.Equal(t, http.StatusOK, response.StatusCode)
 
 	var got struct {
-		Truncated bool `json:"truncated"`
-		Results   []struct {
+		api.PageMetadata
+		Results []struct {
 			Issue db.Issue `json:"issue"`
 		} `json:"results"`
 	}
 	require.NoError(t, json.NewDecoder(response.Body).Decode(&got))
 	require.Equal(t, perLeg*2, len(got.Results), "hybrid merge should honor the requested result limit across both candidate legs")
-	require.True(t, got.Truncated, "hybrid search remains conservatively incomplete without a continuation cursor")
+	require.True(t, got.Complete, "neither leg reached the candidate cap")
+	require.False(t, got.Truncated)
 }
 
 func TestSearchEndpointHybridCommentOnly(t *testing.T) {
@@ -145,11 +173,14 @@ func TestSearchEndpointHybridCommentOnly(t *testing.T) {
 	defer func() { _ = response.Body.Close() }()
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	var got struct {
+		api.PageMetadata
 		Mode    string          `json:"mode"`
 		Results []api.SearchHit `json:"results"`
 	}
 	require.NoError(t, json.NewDecoder(response.Body).Decode(&got))
 	require.Equal(t, "hybrid", got.Mode)
+	require.True(t, got.Complete)
+	require.False(t, got.Truncated)
 	require.Len(t, got.Results, 2)
 	for _, hit := range got.Results {
 		switch hit.Issue.ID {
