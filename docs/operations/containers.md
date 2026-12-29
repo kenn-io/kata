@@ -1,7 +1,7 @@
 ---
 title: Containers
 description: Run the stock Kata image using environment settings, mounted secrets, and persistent storage.
-last_edited: 2026-12-03
+last_edited: 2026-12-23
 ---
 
 # Containers
@@ -11,6 +11,11 @@ amd64 and arm64. The image runs the `kata` binary directly as UID and GID
 `1000`, with `KATA_HOME=/data` and `daemon start --foreground` as the default
 command. You do not need a pre-start hook, entrypoint script, config seed, or
 `.env` rewriting.
+
+Images released after 0.28.0 use a [distroless](https://github.com/GoogleContainerTools/distroless)
+base with no shell or package manager. Run Kata commands by name, for example
+`docker exec kata kata health`. To run hooks, connectors, or other programs
+beside the daemon, see [Add your own programs](#add-your-own-programs).
 
 Releases 0.19.0 and 0.20.0 did not publish an image. Image publication starts
 with the first release after 0.20.0; until then, you can build an image locally
@@ -105,6 +110,30 @@ To run a separate MCP HTTP service, override the image command with
 and configure its backend daemon through `KATA_SERVER` and an explicit daemon
 credential. The inbound MCP token is a separate secret; see the
 [MCP reference](../reference/mcp.md).
+
+## Add your own programs
+
+Kata starts [event hooks](../design/architecture.md#hooks-local-automation-with-a-hard-boundary)
+and [connectors](../reference/configuration.md#connector-instances) as direct
+child processes. In the stock image they must be static executables that you
+mount or copy in, such as `/usr/local/bin/kata` itself. A shell or Python script
+has no interpreter there, and `gh` and `glab` are not included.
+
+If you need an interpreter or a package, copy the static `kata` binary into a
+base that has it:
+
+```dockerfile
+FROM alpine:3.24.3
+RUN apk add --no-cache ca-certificates github-cli python3 \
+    && adduser -D -u 1000 kata \
+    && install -d -o 1000 -g 1000 /data
+COPY --from=ghcr.io/kenn-io/kata:<version> /usr/local/bin/kata /usr/local/bin/kata
+ENV KATA_HOME=/data
+WORKDIR /data
+USER 1000:1000
+ENTRYPOINT ["/usr/local/bin/kata"]
+CMD ["daemon", "start", "--foreground"]
+```
 
 ## Preserve backups
 

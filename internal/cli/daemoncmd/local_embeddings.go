@@ -139,7 +139,7 @@ func daemonLocalEmbeddingsCmd() *cobra.Command {
 			if named != nil {
 				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Embeddings configured for %s in config.toml, index %s. Check indexing progress with kata health --json.\n", named.Model, index)
 			} else {
-				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Embeddings configured in config.toml, index %s. Check indexing progress with kata health --json.\n", index)
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "Embeddings configured, index %s. Check indexing progress with kata health --json.\n", index)
 			}
 		}
 		return err
@@ -249,6 +249,12 @@ func (run localEmbeddingsRun) runningSearchIndex(ctx context.Context, downloadBy
 			return "kept", nil
 		}
 	}
+	if !saved.Embeddings.UsesLocal() {
+		effective, err := ApplySharedEmbeddingChoice(ctx, saved.Embeddings, run.dsn)
+		if err == nil && effective.Enabled() && !effective.UsesLocal() {
+			return "new", nil
+		}
+	}
 	if downloadBytes > 0 {
 		return "new", run.notice(fmt.Sprintf("Download about %.0f MB, shared by all Kenn apps.", float64(downloadBytes)/1_000_000))
 	}
@@ -324,12 +330,19 @@ func enableLocalEmbeddings(ctx context.Context, run localEmbeddingsRun) (string,
 	if err != nil {
 		return "", searchConfigError{fmt.Errorf("read search configuration, including KATA_SEARCH_EMBEDDINGS_* environment overrides: %w", err)}
 	}
-	if run.keepProvider && current.Embeddings.Enabled() && !current.Embeddings.UsesLocal() {
-		// A provider saved since the caller last looked takes effect on restart.
-		if err := run.restart(ctx, func() error { return nil }); err != nil {
-			return "", err
+	if run.keepProvider && !current.Embeddings.UsesLocal() {
+		effective, err := ApplySharedEmbeddingChoice(ctx, current.Embeddings, run.dsn)
+		if err == nil && effective.Enabled() {
+			if effective.UsesLocal() {
+				if _, err := installLocalEmbeddings(ctx, effective.Model, run.confirm, run.progress); err != nil {
+					return "", err
+				}
+			}
+			if err := run.restart(ctx, func() error { return nil }); err != nil {
+				return "", err
+			}
+			return "kept", nil
 		}
-		return "kept", nil
 	}
 	prepared, err := prepareLocalEmbeddingsConfig(ctx, current.Embeddings)
 	if err != nil {
@@ -790,7 +803,6 @@ func writeEmbeddingsFields(data []byte, document, search, fields, previous map[s
 // localEmbeddingsSetup owns one setup job for the daemon's lifetime. start
 // registers work with the daemon worker group using its shutdown context.
 type localEmbeddingsSetup struct {
-	dataDir     string // holds the daemon.log a failed restart names
 	dsn         string
 	embeddings  config.EmbeddingsConfig
 	bindings    func(context.Context) ([]db.FederationBinding, error)
@@ -799,15 +811,14 @@ type localEmbeddingsSetup struct {
 	start       func(func(context.Context)) bool
 	vectorReady func(context.Context) error
 	activate    func(config.EmbeddingsConfig, *embedding.Client, string) (config.EmbeddingsConfig, *embedding.Client, error)
-	restart     func() error
 	mu          sync.Mutex
 	job         *api.LocalEmbeddingsJob
-	restarting  bool
 }
 
 type daemonSearch struct {
 	httpd.SearchState
 	settings config.EmbeddingsConfig
+	stop     func()
 }
 
 func (s *localEmbeddingsSetup) searchState(current *atomic.Pointer[daemonSearch]) httpd.SearchState {
@@ -836,7 +847,6 @@ func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsS
 		job := *s.job
 		status.Job = &job
 	}
-	status.CanRestart, status.RestartInProgress = s.restart != nil && s.job != nil && s.job.State == "restart" && !s.restarting, s.restarting
 	s.mu.Unlock()
 	canTurnOff, err := s.canTurnOff(ctx, ec)
 	if err != nil {
@@ -874,40 +884,6 @@ func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsS
 	return status, nil
 }
 
-func (s *localEmbeddingsSetup) Restart(_ context.Context) error {
-	s.mu.Lock()
-	if s.restarting {
-		s.mu.Unlock()
-		return nil
-	}
-	if s.restart == nil || s.job == nil || s.job.State != "restart" {
-		s.mu.Unlock()
-		return httpd.ErrLocalEmbeddingsBusy
-	}
-	s.restarting, s.job.Error = true, ""
-	s.mu.Unlock()
-	if err := s.restart(); err != nil {
-		slog.Warn("search restart helper failed", "err", err)
-		s.mu.Lock()
-		s.restarting, s.job.Error = false, webRestartFailure(s.dataDir, err)
-		s.mu.Unlock()
-		return err
-	}
-	return nil
-}
-
-func (s *localEmbeddingsSetup) restartExited(err error) {
-	if err == nil {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.job != nil && s.restarting {
-		slog.Warn("search restart helper failed", "err", err)
-		s.restarting, s.job.Error = false, webRestartFailure(s.dataDir, err)
-	}
-}
-
 func (s *localEmbeddingsSetup) TurnOff(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -933,11 +909,15 @@ func (s *localEmbeddingsSetup) TurnOff(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	cfg, err := config.ParseSearchConfig(proposed)
+	if err != nil {
+		return err
+	}
 	if err := writeConfigSnapshot(path, original, exists, proposed); err != nil {
 		return err
 	}
-	s.job = &api.LocalEmbeddingsJob{State: "restart", TurningOff: true}
-	return nil
+	s.embeddings, s.embedder, err = s.activate(cfg.Embeddings, nil, "")
+	return err
 }
 
 func (s *localEmbeddingsSetup) TurnOn(_ context.Context) error {
@@ -1094,7 +1074,7 @@ func localEmbeddingsIndex(current, next config.EmbeddingsConfig) (string, error)
 
 // sharedNomicFallback keeps receivers compatible with a root that has not moved yet.
 func sharedNomicFallback(ctx context.Context, store db.Storage, current config.EmbeddingsConfig, dsn string) (config.EmbeddingsConfig, *embedding.Client, string, bool, error) {
-	if !current.BuiltInDefault {
+	if !current.BuiltInDefault || current.Off {
 		return current, nil, "", false, nil
 	}
 	var client *embedding.Client

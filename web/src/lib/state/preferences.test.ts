@@ -45,11 +45,13 @@ describe('origin-local preferences', () => {
       ...defaultPreferences,
       boardCompact: true,
       collapsedBoardColumns: ['done', 'attention', 'done'],
+      collapsedBoardParents: ['p2', 'p1', 'p2'],
     })
 
     expect(preferenceSetting().value).toMatchObject({
       boardCompact: true,
       collapsedBoardColumns: ['attention', 'done'],
+      collapsedBoardParents: ['p1', 'p2'],
     })
   })
 
@@ -57,6 +59,7 @@ describe('origin-local preferences', () => {
     expect(preferenceSetting().value).toMatchObject({
       boardCompact: false,
       collapsedBoardColumns: [],
+      collapsedBoardParents: [],
       boardHighlightRemote: true,
     })
   })
@@ -70,12 +73,17 @@ describe('origin-local preferences', () => {
   it('ignores malformed board settings', () => {
     localStorage.setItem(
       'kata.preferences.v1',
-      JSON.stringify({ boardCompact: 'yes', collapsedBoardColumns: [1, 2] }),
+      JSON.stringify({
+        boardCompact: 'yes',
+        collapsedBoardColumns: [1, 2],
+        collapsedBoardParents: false,
+      }),
     )
 
     expect(preferenceSetting().value).toMatchObject({
       boardCompact: false,
       collapsedBoardColumns: [],
+      collapsedBoardParents: [],
     })
   })
 

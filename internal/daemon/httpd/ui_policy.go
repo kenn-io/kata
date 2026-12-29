@@ -37,7 +37,6 @@ func LocalEmbeddingsAdministrator(ctx context.Context, insecureReadonly bool, se
 // the control itself is shown only to administrators.
 func RedactLocalEmbeddingsStatus(snapshot *api.LocalEmbeddingsStatus) {
 	snapshot.CanChange = false
-	snapshot.CanRestart = false
 	if snapshot.Job != nil && snapshot.Job.Error != "" {
 		snapshot.Job.Error = "Search by meaning could not be turned on. Ask a daemon administrator for details."
 	}

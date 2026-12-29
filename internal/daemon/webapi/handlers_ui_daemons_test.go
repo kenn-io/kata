@@ -446,7 +446,6 @@ func TestWebDaemonProxyRestrictsDownstreamOperations(t *testing.T) {
 		{name: "filesystem project", path: "/api/v1/projects", body: `{"start_path":" "}`, want: http.StatusForbidden},
 		{name: "local embeddings setup", path: "/api/v1/embeddings/local", body: `{}`, want: http.StatusForbidden},
 		{name: "local embeddings turn off", method: http.MethodDelete, path: "/api/v1/embeddings/local", want: http.StatusForbidden},
-		{name: "local embeddings restart", path: "/api/v1/embeddings/local/restart", body: `{}`, want: http.StatusForbidden},
 		{name: "daemon settings save", method: http.MethodPut, path: "/api/v1/daemon/settings", body: `{}`, want: http.StatusForbidden},
 		{name: "federation", path: "/api/v1/federation/replicas", body: `{}`, want: http.StatusForbidden},
 		{name: "GitHub import", path: "/api/v1/ui/github-import", body: `{}`, want: http.StatusForbidden},

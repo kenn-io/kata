@@ -902,6 +902,7 @@ func TestReconcilerFailureCause(t *testing.T) {
 		logContains string
 		logOmits    string
 	}{
+		{name: "stopped", err: fmt.Errorf("index: %w", context.Canceled), logOmits: "search indexing failed"},
 		{name: "unknown", err: errors.New("private task text"), want: "Kata couldn't finish preparing search for an unknown reason.", logContains: "private task text"},
 		{name: "disk full", err: fmt.Errorf("write: %w", syscall.ENOSPC), want: diskFull},
 		{name: "credentials", err: &embedding.CredentialError{Reason: "no embedding API key"}, want: "Embedding credentials need attention.", logOmits: "no embedding API key"},

@@ -8,6 +8,7 @@ import (
 	"os"
 	"runtime/debug"
 
+	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/client"
 	"go.kenn.io/kata/internal/daemonruntime"
 )
@@ -37,6 +38,7 @@ func startDaemonLogging(_ context.Context) (io.Writer, io.Writer, func()) {
 		}
 	}
 	if sameFile {
+		cli.DaemonLogStderr = true
 		writer = os.Stderr
 		errorFile = nil
 	} else if err := debug.SetCrashOutput(file, debug.CrashOptions{}); err != nil {

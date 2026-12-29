@@ -12,6 +12,8 @@ export interface Preferences {
   boardCompact: boolean
   /** Board column IDs (such as `done`) shown as narrow strips. */
   collapsedBoardColumns: string[]
+  /** Parent UIDs whose subtasks are hidden on the board. */
+  collapsedBoardParents: string[]
   /** Flash board cards that someone else moved or added. */
   boardHighlightRemote: boolean
   sidebarWidth: number
@@ -29,6 +31,7 @@ export const defaultPreferences: Preferences = {
   collapsedGroups: [],
   boardCompact: false,
   collapsedBoardColumns: [],
+  collapsedBoardParents: [],
   boardHighlightRemote: true,
   sidebarWidth: 240,
   sidebarCollapsed: false,
@@ -61,6 +64,7 @@ function normalizePreferences(value: Partial<Preferences>): Preferences {
     collapsedGroups: stringArray(value.collapsedGroups, []),
     boardCompact: value.boardCompact === true,
     collapsedBoardColumns: stringArray(value.collapsedBoardColumns, []),
+    collapsedBoardParents: stringArray(value.collapsedBoardParents, []),
     boardHighlightRemote: value.boardHighlightRemote !== false,
     sidebarWidth: sidebarWidth(value.sidebarWidth),
     sidebarCollapsed: value.sidebarCollapsed === true,
@@ -78,6 +82,7 @@ function cloneDefaults(): Preferences {
     columns: [...defaultPreferences.columns],
     collapsedGroups: [...defaultPreferences.collapsedGroups],
     collapsedBoardColumns: [...defaultPreferences.collapsedBoardColumns],
+    collapsedBoardParents: [...defaultPreferences.collapsedBoardParents],
   }
 }
 

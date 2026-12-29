@@ -1323,7 +1323,7 @@
   // two steps of one move; the renewed session is the same browser user, and
   // every guarded step still checks the revision, so nothing the board did not
   // show can be overwritten.
-  function moveBoardIssue(
+  async function moveBoardIssue(
     issue: KataTaskSummary,
     plan: BoardMovePlan,
     run: typeof runTaskMutation = runMutation,
@@ -1331,7 +1331,8 @@
     const target = { projectId: issue.project_id, ref: issue.uid }
     const identityPolicy = authority?.snapshot?.capabilities.actor_policy === 'identity'
     const metadata = plan.clearAttention?.metadata ?? {}
-    return run({ draft: plan }, async (context) => {
+    let partial = false
+    const accepted = await run({ draft: plan }, async (context) => {
       let revision = issue.revision
       const expected = () => ({ headers: { 'If-Match': `"rev-${revision}"` } })
       const steps: (() => Promise<MutationResult>)[] = []
@@ -1365,6 +1366,7 @@
         result = await step()
         if (result.status < 200 || result.status >= 300) break
         if (index === steps.length - 1) break
+        partial = true
         // The check guards the next step, so the last step skips it: a claim
         // that first clears an expired assignment moves the revision by two.
         // Otherwise each write moves the revision by exactly one, or not at
@@ -1383,6 +1385,8 @@
       }
       return result
     })
+    if (!accepted && partial && mutationState.kind === 'domain-error') await refreshSnapshot(true)
+    return accepted
   }
 
   // The issue revision a write returned, so the next step can expect it.

@@ -522,6 +522,9 @@ func uiMeaningMatches(ctx context.Context, cfg httpd.Config, query db.UISnapshot
 	// These rows only choose candidates, so the response does not expose them.
 	readCtx := db.WithoutIssueRegistries(ctx)
 	state := cfg.Search()
+	if state.Embedder == nil {
+		return nil, nil
+	}
 	view, err := cfg.UIStore.ReadUISnapshot(readCtx, query)
 	if err != nil || len(view.Issues) > 0 {
 		return nil, err

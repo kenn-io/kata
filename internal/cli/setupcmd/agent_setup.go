@@ -11,13 +11,14 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
 	"go.kenn.io/kit/agenthook"
 	"go.kenn.io/kit/agentmcp"
 	"go.kenn.io/kit/agentsetup"
+	"go.kenn.io/kit/pathresolve"
+	"go.kenn.io/kit/tui/termtext"
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
@@ -217,7 +218,18 @@ func agentSetupItemsWithWarnings(name, workspace string, mcp bool, warn func(str
 	}
 	items := []agentsetup.Item{item}
 	if mcp {
-		mcpItem := agentsetup.MCP(name, "kata", agentmcp.Server{Command: opts.Executable, Args: []string{"mcp", "serve"}})
+		server := agentmcp.Server{Command: opts.Executable, Args: []string{"mcp", "serve"}}
+		if name == "codex" {
+			server.EnvVars = []string{"KATA_DSN", "KATA_DB", "KATA_SERVER", "KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE", "KATA_ALLOW_INSECURE", "KATA_TRUST_PRIVATE_NETWORK", "KATA_POSTGRES_SCHEMA", "KATA_POSTGRES_SCHEMA_MODE", "KATA_POSTGRES_SCHEMA_OWNER", "KATA_POSTGRES_ALLOW_INSECURE"}
+			if home := os.Getenv("KATA_HOME"); home != "" {
+				abs, err := codexMCPHome(home)
+				if err != nil {
+					return nil, fmt.Errorf("resolve KATA_HOME: %w", err)
+				}
+				server.Env = map[string]string{"KATA_HOME": abs}
+			}
+		}
+		mcpItem := agentsetup.MCP(name, "kata", server)
 		install := mcpItem.Install
 		mcpItem.Install = func(ctx context.Context) (err error) {
 			path, err := agentmcp.ConfigPath(agentmcp.Agent(name))
@@ -234,6 +246,21 @@ func agentSetupItemsWithWarnings(name, workspace string, mcp bool, warn func(str
 		items = append(items, mcpItem)
 	}
 	return items, nil
+}
+
+func codexMCPHome(home string) (string, error) {
+	if filepath.VolumeName(home) != "" || (len(home) > 0 && os.IsPathSeparator(home[0])) {
+		return filepath.Abs(home)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	cwd, err = pathresolve.EvalSymlinks(cwd)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(cwd, home), nil
 }
 
 func checkAgentSetup(ctx context.Context, name string) (agentsetup.Status, error) {
@@ -589,10 +616,12 @@ func writeAgentSetupReportText(w io.Writer, report agentsetup.Report, checkComma
 	if !hasOKNote {
 		return report.WriteText(w, checkCommand)
 	}
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	rows := make([][]string, 0, len(report.Rows))
+	wordBreaks := strings.NewReplacer("\r", " ", "\v", " ", "\f", " ")
 	failures := 0
 	for _, row := range report.Rows {
-		state, detail := string(row.State), row.Reason
+		reason := termtext.SanitizeLine(wordBreaks.Replace(row.Reason))
+		state, detail := string(row.State), reason
 		if row.State == agentsetup.StateUntrusted || row.State == agentsetup.StateModified {
 			state = "needs you"
 		}
@@ -601,8 +630,8 @@ func writeAgentSetupReportText(w io.Writer, report agentsetup.Report, checkComma
 			detail = fmt.Sprintf("%d tools", *row.ToolCount)
 		case row.State == agentsetup.StateOK && row.HookCount > 0:
 			detail = fmt.Sprintf("%s in %s", agentSetupCount(row.HookCount, "hook"), agentSetupHomePath(row.ConfigPath))
-			if row.Reason != "" {
-				detail += " (" + row.Reason + ")"
+			if reason != "" {
+				detail += " (" + reason + ")"
 			}
 		case row.State != agentsetup.StateOK:
 			failures++
@@ -614,11 +643,9 @@ func writeAgentSetupReportText(w io.Writer, report agentsetup.Report, checkComma
 			}
 			detail += row.NextStep
 		}
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", agentSetupTextCell(row.AgentName), agentSetupTextCell(row.Piece), agentSetupTextCell(state), agentSetupTextCell(detail)); err != nil {
-			return err
-		}
+		rows = append(rows, []string{row.AgentName, row.Piece, state, detail})
 	}
-	if err := tw.Flush(); err != nil {
+	if err := termtext.WriteTable(w, rows); err != nil {
 		return err
 	}
 	summary := "Done."
@@ -630,10 +657,6 @@ func writeAgentSetupReportText(w io.Writer, report agentsetup.Report, checkComma
 	}
 	_, err := fmt.Fprintln(w, summary)
 	return err
-}
-
-func agentSetupTextCell(s string) string {
-	return strings.NewReplacer("\n", " ", "\r", " ", "\t", " ", "\v", " ", "\f", " ", "\xff", " ").Replace(s)
 }
 
 func agentSetupCount(n int, noun string) string {
