@@ -4,6 +4,7 @@ import type {
   KataCreationAttributionWire,
   KataIssueDetailModel,
   KataIssueDetailWire,
+  KataIssueWire,
 } from './types.js'
 
 export function creationFor(wire: KataCreationAttributionWire & { author?: string | undefined }): {
@@ -71,6 +72,20 @@ function validAttachment(value: unknown): value is KataAttachment {
   )
 }
 
+function projectAttachments(
+  metadata: KataIssueWire['metadata'],
+): Record<string, KataAttachment> {
+  const entries: Array<[string, KataAttachment]> = []
+  for (const [key, raw] of Object.entries(metadata ?? {})) {
+    if (!key.startsWith('attachment.') || !validAttachment(raw)) continue
+    entries.push([key.slice('attachment.'.length), raw])
+  }
+  // Keep attachment iteration deterministic by ID, matching the TUI and
+  // `kata docbank attachments ls`.
+  entries.sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+  return Object.fromEntries(entries)
+}
+
 export function projectIssueDetail(wire: KataIssueDetailWire): KataIssueDetailModel {
   const { issue } = wire
   const labels = issue.labels ?? wire.labels?.map((label) => label.label) ?? []
@@ -102,12 +117,7 @@ export function projectIssueDetail(wire: KataIssueDetailWire): KataIssueDetailMo
       reference: referenceFor(issue),
       title: issue.title,
       body: issue.body ?? '',
-      attachments: Object.fromEntries(
-        Object.entries(issue.metadata ?? {}).flatMap(([key, raw]) => {
-          if (!key.startsWith('attachment.') || !validAttachment(raw)) return []
-          return [[key.slice('attachment.'.length), raw]]
-        }),
-      ),
+      attachments: projectAttachments(issue.metadata),
       status: issue.status,
       ...creationFor(issue),
       ...(issue.owner === undefined ? {} : { owner: issue.owner }),

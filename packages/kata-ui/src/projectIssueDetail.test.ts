@@ -54,6 +54,22 @@ describe('projectIssueDetail', () => {
     })
   })
 
+  it('orders attachment keys by ID', () => {
+    const detail = projectIssueDetail({
+      issue: {
+        uid: '01TASK',
+        title: 'Files',
+        status: 'open',
+        metadata: {
+          'attachment.01KZ': attachment,
+          'attachment.01KA': attachment,
+          'attachment.01KM': attachment,
+        },
+      },
+    })
+    expect(Object.keys(detail.issue.attachments ?? {})).toEqual(['01KA', '01KM', '01KZ'])
+  })
+
   it.each(['verified', 'pending', 'legacy'])(
     'preserves %s creation attribution without inventing accountability',
     (verification) => {
