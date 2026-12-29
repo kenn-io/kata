@@ -1886,13 +1886,14 @@
       padding-inline-end: 76px;
     }
 
-    /* The title starts below both targets, so a tap on it opens the card. */
-    .card.foldable:not(.compact) .card-top {
-      min-height: calc(44px - var(--space-3) - var(--space-2));
+    /* The title stops short of both targets, which reach down beside it,
+       so a tap on it opens the card. */
+    .card.foldable:not(.compact) .card-title {
+      padding-inline-end: calc(88px - var(--space-4));
     }
 
-    /* Both glyphs sit on the ID row inside their larger targets. */
-    .card.foldable:not(.compact) :is(.card-fold, .card-menu) {
+    /* The glyphs sit on the ID row inside their larger targets. */
+    .card:not(.compact) :is(.card-fold, .card-menu) {
       align-items: flex-start;
       padding-block-start: calc(var(--space-3) + 2px);
     }

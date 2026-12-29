@@ -83,8 +83,12 @@ test('the phone column strip keeps the column in view named on screen', async ({
 test.describe('on a touch screen', () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
 
-  test("a tap on a parent's title under its fold arrow opens the card", async ({ page, kata }) => {
+  test("a parent's controls sit on its ID row and its title stays clear of them", async ({
+    page,
+    kata,
+  }) => {
     const credentials = await kata.launch(page)
+    const plain = await kata.seedIssue(page, credentials, { title: 'Plain card' })
     const parent = await kata.seedIssue(page, credentials, {
       title: 'Parent card with a title long enough to run under the arrow and the menu',
     })
@@ -93,14 +97,38 @@ test.describe('on a touch screen', () => {
       links: [{ type: 'parent', to_ref: parent.short_id }],
     })
     await page.goto(`${kata.origin}/kata?scope=${kata.projectUID}&layout=board`)
-
     const fold = page.getByRole('button', { name: `Hide subtasks of ${parent.title}` })
     await expect(fold).toBeVisible()
-    const title = page.locator('.card.foldable').getByText(parent.title, { exact: true })
-    const titleBox = (await title.boundingBox())!
+
+    // Distances from the card's top to the middle of its ID and of each control's icon.
+    const rowCenters = (title: string) =>
+      page
+        .getByRole('listitem')
+        .filter({ has: page.getByRole('button', { name: title, exact: true }) })
+        .evaluate((card) => {
+          const top = card.getBoundingClientRect().top
+          return [...card.querySelectorAll('.card-id, .card-fold svg, .card-menu svg')].map(
+            (element) => {
+              const box = element.getBoundingClientRect()
+              return box.top + box.height / 2 - top
+            },
+          )
+        })
+    const [idCenter] = await rowCenters(plain.title)
+    for (const center of [...(await rowCenters(plain.title)), ...(await rowCenters(parent.title))]) {
+      expect(Math.abs(center - idCenter!)).toBeLessThanOrEqual(1.5)
+    }
+
+    const title = page.locator('.card.foldable .card-title')
+    const textEnd = await title.evaluate((element) => {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      const lines = [...range.getClientRects()]
+      return { x: Math.max(...lines.map((line) => line.right)), y: lines[0]!.top + 4 }
+    })
     const foldBox = (await fold.boundingBox())!
-    // The first line of the title, straight below the arrow.
-    await page.touchscreen.tap(foldBox.x + foldBox.width / 2, titleBox.y + 4)
+    expect(textEnd.x).toBeLessThanOrEqual(foldBox.x)
+    await page.touchscreen.tap(textEnd.x - 4, textEnd.y)
 
     await expect(page.getByRole('dialog', { name: 'Issue detail' })).toBeVisible()
     await expect(page.locator('.card.foldable .card-fold')).toHaveAttribute('aria-expanded', 'true')
