@@ -218,6 +218,35 @@ func TestEventsTailFollowsResetRequired(t *testing.T) {
 	assert.Equal(t, []string{"", "100"}, cursors)
 }
 
+func TestEventsTailStopsWhenStdinCloses(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := newBoundFakeDaemon(t)
+		input, parent := io.Pipe()
+		defer func() { _ = input.Close() }()
+		d.Handle("GET /api/v1/events/stream", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.(http.Flusher).Flush()
+			_ = parent.Close()
+			<-r.Context().Done()
+		})
+		ctx, cancel := context.WithTimeout(d.Context(), 5*time.Second)
+		defer cancel()
+		clitest.ResetFlags(t)
+		cmd := clitest.NewRootCmd()
+		cmd.SetIn(input)
+		cmd.SetArgs([]string{"events", "--tail", "--exit-on-stdin-close"})
+		require.NoError(t, cmd.ExecuteContext(ctx))
+		require.NoError(t, ctx.Err(), "tail waited for the deadline after stdin closed")
+		require.Len(t, d.Requests(http.MethodGet, "/api/v1/events/stream"), 1)
+	})
+}
+
+func TestEventsExitOnStdinCloseRequiresTail(t *testing.T) {
+	d := newBoundFakeDaemon(t)
+	_, _, err := d.Run("events", "--exit-on-stdin-close")
+	require.ErrorContains(t, err, "--exit-on-stdin-close requires --tail")
+}
+
 func TestEvents_TailAgentProgressUsesSSEID(t *testing.T) {
 	input := strings.Join([]string{
 		"id: 42",

@@ -2820,7 +2820,7 @@ keeping the binding's history.
 
 ```sh
 kata events [--after N] [--limit N] [--project-id N | --all] [--type PREFIX ...] [--exclude-type PREFIX ...]
-kata events --tail [--last-event-id N] [--project-id N | --all] [--type PREFIX ...] [--exclude-type PREFIX ...]
+kata events --tail [--exit-on-stdin-close] [--last-event-id N] [--project-id N | --all] [--type PREFIX ...] [--exclude-type PREFIX ...]
 kata digest --since 24h [--until ...] [--project-id N | --all] [--actor NAME ...]
 kata audit closes [--issue REF] [--session SESSION_ID] [--actor NAME] [--reason done|wontfix|duplicate|superseded|audit-no-change]
 ```
@@ -2850,6 +2850,12 @@ scope, type filters, output, and `--limit` flags and omits `--as`.
 `kata events --tail` follows live events over SSE. When `--last-event-id` falls
 behind a purge or sits past the daemon's current head, the stream emits a reset
 signal with `reset_after_id` and reconnects from that cursor.
+
+If your program starts `kata events --tail --exit-on-stdin-close`, give Kata
+a pipe for stdin and keep the write end open. When the last writer closes
+the pipe, even if your program crashes, Kata exits with status 0 without
+waiting for another event. Kata discards any bytes sent through the pipe.
+Without the flag, closing stdin has no effect.
 
 `kata digest` groups recent activity by actor. Use `kata audit closes` to review
 close discipline and find lazy or duplicate closes. Each close has its own
