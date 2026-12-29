@@ -4,11 +4,9 @@
 
   let {
     expanded,
-    disabled = false,
     onclick,
   }: {
     expanded: boolean
-    disabled?: boolean
     onclick: () => void
   } = $props()
   const label = $derived(expanded ? 'Collapse all' : 'Expand all')
@@ -20,7 +18,6 @@
     type="button"
     aria-label={`${label} tasks`}
     title={`${label} tasks`}
-    {disabled}
     {onclick}
   >
     {#if expanded}
@@ -57,15 +54,10 @@
     cursor: pointer;
   }
 
-  .tree-action:hover:not(:disabled),
+  .tree-action:hover,
   .tree-action:focus-visible {
     border-color: var(--text-muted);
     color: var(--text-primary);
-  }
-
-  .tree-action:disabled {
-    cursor: default;
-    opacity: var(--opacity-disabled);
   }
 
   @container list (max-width: 420px) {

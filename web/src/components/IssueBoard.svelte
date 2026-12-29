@@ -308,10 +308,14 @@
       doneTotal: serverPaged ? doneTotal : undefined,
     }),
   )
+
+  function canFoldColumn(id: BoardColumnID): boolean {
+    return id !== 'done' && !filtered && onToggleParent !== undefined
+  }
+
   export function foldableParents(): string[] {
-    if (filtered || !onToggleParent) return []
     return board.columns.flatMap((column) =>
-      column.id === 'done' ? [] : [...column.descendants.keys()],
+      canFoldColumn(column.id) ? [...column.descendants.keys()] : [],
     )
   }
 
@@ -946,12 +950,7 @@
                       reasons.some((reason) => reason.text !== attentionGroupTitles[reason.kind]))}
                   {@const deadline = deadlineOf(issue)}
                   {@const below = column.descendants.get(issue.uid)}
-                  <!-- Closed never folds, and a filter or search takes the arrows away. -->
-                  {@const foldable =
-                    column.id !== 'done' &&
-                    !filtered &&
-                    onToggleParent !== undefined &&
-                    below !== undefined}
+                  {@const foldable = canFoldColumn(column.id) && below !== undefined}
                   {@const isFolded = foldable && folded.has(issue.uid)}
                   <li
                     class="card"

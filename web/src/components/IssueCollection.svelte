@@ -1219,7 +1219,6 @@
           {#if hasExpandableVisibleRows || hasAnyExpandedRows}
             <TaskTreeToggle
               expanded={allKnownExpandableRowsExpanded}
-              disabled={allKnownExpandableRowsExpanded && !hasAnyExpandedRows}
               onclick={allKnownExpandableRowsExpanded ? collapseAllVisible : expandAllVisible}
             />
           {/if}
@@ -2315,12 +2314,6 @@
 
     .table.table--keep-owner-sort {
       --table-min-width: 500px;
-    }
-  }
-
-  @container list (max-width: 420px) {
-    .pane-header :global(.action-label) {
-      display: none;
     }
   }
 
