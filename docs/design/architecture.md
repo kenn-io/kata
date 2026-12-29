@@ -167,7 +167,8 @@ changes must preserve these boundaries:
 
 - **Direct local browser authority trusts the loopback host.** On Unix, the
   daemon normally keeps its API on the owner-only socket and binds a separate
-  ephemeral loopback browser listener. A direct tab on that listener creates a
+  loopback browser listener on an automatically chosen port that it saves and
+  reuses. A direct tab on that listener creates a
   local-web session only when the exact `Host` matches, the request arrives
   directly from loopback, no forwarding headers are present, and daemon
   identity/proxy authentication is unconfigured. A static daemon token does not

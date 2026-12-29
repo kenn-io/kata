@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-27
+last_edited: 2026-12-28
 ---
 
 # Configuration
@@ -890,9 +890,9 @@ without a client present, run an explicit daemon service.
 
 A hidden browser tab closes its live update connection, so it doesn't keep the
 daemon running. With `autostart_idle_timeout` on, an auto-started daemon can exit
-while all your Kata tabs are hidden. Run `kata ui` to start it again. By default,
-it opens at a new address and the old tab stays disconnected, so copy any unsaved
-text from the old tab.
+while all your Kata tabs are hidden. Run `kata ui` to start it again. It opens at
+the same address unless another program has taken the port. If the address
+changes, the old tab stays disconnected, so copy any unsaved text from it.
 
 The optional top-level `timezone` supplies the default for date-only and local
 date-time schedules and deadlines without an explicit zone or issue timezone.
@@ -918,20 +918,20 @@ account-bound target records each write as the token's account, the same as
 target's authenticated capabilities.
 
 `[web].listen` selects the browser listener when the normal daemon transport
-cannot also serve HTTP. If you omit it, Kata binds `127.0.0.1:0`, lets the
-operating system assign an available port, and publishes the resolved URL
-through `kata daemon status`. Setting `[web].listen` with port `0` behaves the
-same way; with a Unix-socket API, set a nonzero port when you need a fixed
-browser origin. The top-level `listen` remains the daemon API listener and is
+cannot also serve HTTP. If you omit it, Kata uses `127.0.0.1` with a free port
+and shows the address in `kata daemon status`. It saves the port for each data
+folder and database, and uses it again each time it starts. If another program
+has taken the port, Kata picks a free one and saves that instead. Setting
+`[web].listen` with port `0` behaves the same way, but with `[web].public_origin`
+set, Kata doesn't save the port. With a Unix-socket API, set a nonzero port when
+the address must never change. The top-level `listen` remains the daemon API listener and is
 shared with the browser when it is TCP, including on Windows and in hosted mode.
 With a TCP `listen`, Kata doesn't open `[web].listen`, but startup still rejects
 a value that isn't allowed.
 
 When the TCP `listen` address is non-loopback, Kata also opens a browser address
-on `127.0.0.1` with an available port and reports it through `kata daemon status`.
-`kata daemon restart` keeps the port unless another program has taken it, and
-then picks another. Stopping and starting the daemon can also change it. A changed
-port [resets browser preferences and breaks bookmarks](../guide/web-ui.md#browser-authority-and-deployment).
+on `127.0.0.1` with a free port and reports it through `kata daemon status`.
+It saves and reuses this port in the same way. A changed port [resets browser preferences and breaks bookmarks](../guide/web-ui.md#browser-authority-and-deployment).
 Kata does not open this address with `[auth].require_token_identity`,
 trusted-proxy authentication, `[web].public_origin`, or `--insecure-readonly`.
 See [Browser authority and deployment](../guide/web-ui.md#browser-authority-and-deployment)
