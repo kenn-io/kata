@@ -9,8 +9,6 @@
   import { onDestroy, tick, untrack, type Snippet } from 'svelte'
   import ChevronDownIcon from '@lucide/svelte/icons/chevron-down'
   import ChevronUpIcon from '@lucide/svelte/icons/chevron-up'
-  import ListChevronsDownUpIcon from '@lucide/svelte/icons/list-chevrons-down-up'
-  import ListChevronsUpDownIcon from '@lucide/svelte/icons/list-chevrons-up-down'
   import { relativeTime, shortDate, localDateString } from '../lib/kata/dates'
   import { kataTaskStatusMatchesFilter } from '../lib/kata/filters'
   import type { KataTaskSearchFilters, KataTaskSummary } from '../lib/kata/types'
@@ -35,6 +33,7 @@
     showFlash,
     type SplitResizeEvent,
   } from '@kenn-io/kit-ui'
+  import TaskTreeToggle from './TaskTreeToggle.svelte'
   import ColumnPicker from './ColumnPicker.svelte'
   import {
     KATA_OPTIONAL_TASK_COLUMNS,
@@ -1218,26 +1217,10 @@
         {#snippet actions()}
           {@render layoutControl?.()}
           {#if hasExpandableVisibleRows || hasAnyExpandedRows}
-            <div class="tree-actions" aria-label="Task tree controls">
-              <button
-                class="tree-action"
-                type="button"
-                aria-label={allKnownExpandableRowsExpanded
-                  ? 'Collapse all tasks'
-                  : 'Expand all tasks'}
-                title={allKnownExpandableRowsExpanded ? 'Collapse all tasks' : 'Expand all tasks'}
-                disabled={allKnownExpandableRowsExpanded ? !hasAnyExpandedRows : false}
-                onclick={allKnownExpandableRowsExpanded ? collapseAllVisible : expandAllVisible}
-              >
-                {#if allKnownExpandableRowsExpanded}
-                  <ListChevronsDownUpIcon size={13} strokeWidth={2} />
-                  <span class="action-label">Collapse all</span>
-                {:else}
-                  <ListChevronsUpDownIcon size={13} strokeWidth={2} />
-                  <span class="action-label">Expand all</span>
-                {/if}
-              </button>
-            </div>
+            <TaskTreeToggle
+              expanded={allKnownExpandableRowsExpanded}
+              onclick={allKnownExpandableRowsExpanded ? collapseAllVisible : expandAllVisible}
+            />
           {/if}
           <ColumnPicker
             visibility={columnVisibility}
@@ -1702,41 +1685,6 @@
     color: var(--text-muted);
     font-size: var(--font-size-xs);
     font-variant-numeric: tabular-nums;
-  }
-
-  .tree-actions {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-shrink: 0;
-  }
-
-  .tree-action {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-2);
-    height: 24px;
-    padding: 0 8px;
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-md);
-    background: var(--bg-surface);
-    color: var(--text-secondary);
-    font-size: var(--font-size-sm);
-    font-weight: var(--font-weight-medium);
-    white-space: nowrap;
-    cursor: pointer;
-  }
-
-  .tree-action:hover:not(:disabled),
-  .tree-action:focus-visible {
-    border-color: var(--text-muted);
-    color: var(--text-primary);
-  }
-
-  .tree-action:disabled {
-    cursor: default;
-    opacity: var(--opacity-disabled);
   }
 
   .table {
@@ -2366,12 +2314,6 @@
 
     .table.table--keep-owner-sort {
       --table-min-width: 500px;
-    }
-  }
-
-  @container list (max-width: 420px) {
-    .pane-header :global(.action-label) {
-      display: none;
     }
   }
 

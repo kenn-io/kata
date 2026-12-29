@@ -41,7 +41,7 @@ func TestCronRunPruneCLIPreviewAndConfirmation(t *testing.T) {
 	require.NoError(t, err)
 	def, err := cron.ParseJob([]byte(`{"version":1,"kind":"job","trigger":{"kind":"manual"},"action":{"kind":"execute","prompt":"Review"},"issue":{"kind":"per-run","title":"Review"},"overlap":"forbid","catchup":"skip"}`))
 	require.NoError(t, err)
-	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "Review", Actor: "operator", Definition: def})
+	job, _, err := env.DB.PutCronJob(t.Context(), db.PutCronJob{ProjectID: project.ID, Name: "確認", Actor: "operator", Definition: def})
 	require.NoError(t, err)
 	for i := range 3 {
 		dbtest.ObserveAgedCronRun(t, env.DB, project, job, "operator", time.Now().Add(-72*time.Hour+time.Duration(i)*time.Minute).UTC())
@@ -64,7 +64,8 @@ func TestCronRunPruneCLIPreviewAndConfirmation(t *testing.T) {
 	require.NoError(t, err, human)
 	require.Contains(t, human, "Would prune 2 runs (1 retained) and 2 observation events (more: false).")
 	require.Contains(t, human, job.UID)
-	require.Contains(t, human, "Review")
+	require.Contains(t, human, "NAME  PRUNED")
+	require.Contains(t, human, "確認  2")
 	require.NotContains(t, human, "Replicas will rebuild.")
 
 	// --force without --confirm fails non-interactively.
