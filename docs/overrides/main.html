@@ -2,6 +2,8 @@
 
 {% block extrahead %}
   {{ super() }}
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   {% if page and page.canonical_url %}
     {% if page.canonical_url == config.site_url %}
       <link rel="alternate" type="text/markdown" href="{{ page.canonical_url }}index.md">

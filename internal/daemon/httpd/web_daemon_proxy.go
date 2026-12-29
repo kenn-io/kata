@@ -18,9 +18,6 @@ func WebDaemonProxyRequestAllowed(r *http.Request, path string) bool {
 	if path == "/api/v1/daemon/settings" {
 		return false
 	}
-	if path == "/api/v1/embeddings/local/restart" {
-		return false
-	}
 	if path == "/api/v1/embeddings/local" {
 		return r.Method == http.MethodGet
 	}

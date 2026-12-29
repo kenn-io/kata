@@ -26,7 +26,6 @@ type LocalEmbeddings interface {
 	Status(context.Context) (api.LocalEmbeddingsStatus, error)
 	TurnOn(context.Context) error
 	TurnOff(context.Context) error
-	Restart(context.Context) error
 }
 
 // ErrLocalEmbeddingsBusy reports an already active setup job.

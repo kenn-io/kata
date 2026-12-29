@@ -278,6 +278,7 @@ func excludedImports(ctx context.Context, session Session, eligible []Issue, map
 func (a *Adapter) appendParentReconcileItems(ctx context.Context, batch db.ImportBatchParams, excluded []Issue, parents ParentData) ([]db.ImportItem, error) {
 	items := batch.Items
 	for _, child := range excluded {
+		issuesync.ReportActivity(ctx)
 		externalID := IssueExternalID(child.ID)
 		mapping, err := a.store.ImportMappingBySource(ctx, batch.ProjectID, batch.Source, "issue", externalID)
 		if err != nil {
@@ -371,6 +372,7 @@ func (a *Adapter) dropUnresolvedParents(ctx context.Context, batch db.ImportBatc
 	}
 	items := append([]db.ImportItem(nil), batch.Items...)
 	for i := range items {
+		issuesync.ReportActivity(ctx)
 		links := items[i].Links[:0]
 		for _, link := range items[i].Links {
 			if link.Type != "parent" || inBatch[link.TargetExternalID] {

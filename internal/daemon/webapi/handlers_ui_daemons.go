@@ -887,7 +887,6 @@ func restrictWebDaemonLocalEmbeddings(response *http.Response, administrator boo
 		return fmt.Errorf("decode daemon embeddings response: %w", err)
 	}
 	status.CanChange = false
-	status.CanRestart = false
 	status.Endpoint, status.Model, status.Dimensions = "", "", 0
 	if !administrator {
 		httpd.RedactLocalEmbeddingsStatus(&status)

@@ -3,7 +3,6 @@ package sqlitestore
 import (
 	"context"
 	"database/sql"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -24,6 +23,7 @@ type importIssueState struct {
 	presentationUpdated bool
 	sourceCurrent       bool
 	revisionBumped      bool
+	finished            bool
 	changedLabels       map[string]bool
 }
 
@@ -82,12 +82,33 @@ func (d *Store) importBatch(ctx context.Context, p db.ImportBatchParams) (db.Imp
 	pendingRevisions := map[int64]struct{}{}
 
 	for _, item := range p.Items {
-		state, evt, err := d.importIssue(ctx, tx, p, item, projectName, projectUID)
+		var datePatch db.PatchIssueMetadataIn
+		state, evt, err := d.importIssue(ctx, tx, p, item, projectName, projectUID, &datePatch)
 		if err != nil {
 			return db.ImportBatchResult{}, nil, err
 		}
 		if evt != nil {
 			events = append(events, *evt)
+			if state.finished {
+				generated, err := d.advanceRecurrenceTx(ctx, tx, state.issue, p.Actor, evt.ID)
+				if err != nil {
+					return db.ImportBatchResult{}, nil, err
+				}
+				events = append(events, generated...)
+			}
+		}
+		// Apply dates last so the row and replay agree on updated_at.
+		if len(datePatch.Patch) > 0 {
+			out, err := d.patchIssueMetadataTx(ctx, tx, datePatch)
+			if err != nil {
+				return db.ImportBatchResult{}, nil, err
+			}
+			state.issue = out.Issue
+			if out.Changed {
+				events = append(events, out.Event)
+				state.revisionBumped = true
+				state.presentationUpdated = true
+			}
 		}
 		states[item.ExternalID] = state
 		if state.created || state.revisionBumped {
@@ -347,7 +368,7 @@ func importTarget(ctx context.Context, tx *sql.Tx, issueID int64, needReopen boo
 	return issue, reopenedAt, nil
 }
 
-func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, item db.ImportItem, projectName, projectUID string) (*importIssueState, *db.Event, error) {
+func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchParams, item db.ImportItem, projectName, projectUID string, datePatch *db.PatchIssueMetadataIn) (*importIssueState, *db.Event, error) {
 	mapping, found, err := adoptImportMapping(ctx, tx, p.ProjectID, p.Source, "issue", item.ExternalID, item.LegacyExternalIDs)
 	if err != nil {
 		return nil, nil, err
@@ -377,6 +398,18 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 	if err != nil {
 		return nil, nil, err
 	}
+	if patch, snapshot := db.ImportedDates(mapping, existing, item); snapshot != nil {
+		*datePatch = db.PatchIssueMetadataIn{IssueID: existing.ID, Actor: p.Actor, Patch: patch}
+		// Leave the source version for content reconciliation below.
+		mapping, err = upsertImportMapping(ctx, tx, db.ImportMappingParams{
+			ProjectID: p.ProjectID, Source: p.Source, ObjectType: "issue", ExternalID: item.ExternalID,
+			IssueID: mapping.IssueID, SourceUpdatedAt: mapping.SourceUpdatedAt, SourceSnapshot: snapshot,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
 	var statusPlan db.ImportStatusPlan
 	observation, hasStatusObservation := p.ImportStatusObservations[item.ExternalID]
 	if p.ManageStatusSeparately && !hasStatusObservation {
@@ -387,6 +420,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		if err != nil {
 			return nil, nil, err
 		}
+		item.OccurrenceMoved = statusPlan.ClearClose
 		if db.ImportKeepsNativeWorkflow(existing, item, statusPlan.Apply) {
 			item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
 		}
@@ -410,7 +444,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		_, err := upsertImportMapping(ctx, tx, params)
 		return err
 	}
-	if statusPlan.Apply && !item.UpdatedAt.After(existing.UpdatedAt) && db.ImportedWorkflowStatusDiffers(existing, item) {
+	if db.ImportAppliesStatusOnly(statusPlan, mapping, existing, item, incoming) {
 		updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedStatusOnlyItem(existing, item), existing, projectName)
 		if err != nil {
 			return nil, nil, err
@@ -422,7 +456,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		if err := updateMapping(updated.ID); err != nil {
 			return nil, nil, err
 		}
-		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &evt, nil
+		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision, finished: db.ImportFinishedIssue(existing, updated)}, &evt, nil
 	}
 	if content, newer := db.ImportedContent(p, mapping, existing, item, incoming, reopenedAt); newer {
 		record = incoming
@@ -434,7 +468,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 		if err != nil {
 			return nil, nil, err
 		}
-		return &importIssueState{item: item, issue: updated, sourceNewer: true, revisionBumped: updated.Revision != existing.Revision, changedLabels: db.ImportChangedLabels(mapping.SourceSnapshot, incoming, presentationLabels)}, &evt, nil
+		return &importIssueState{item: item, issue: updated, sourceNewer: true, revisionBumped: updated.Revision != existing.Revision, finished: db.ImportFinishedIssue(existing, updated), changedLabels: db.ImportChangedLabels(mapping.SourceSnapshot, incoming, presentationLabels)}, &evt, nil
 	}
 	if db.ImportOwnsSameSourceVersionStatus(p, mapping, existing, item, reopenedAt) {
 		updated, evt, err := d.updateImportedIssue(ctx, tx, p, db.ImportedStatusOnlyItem(existing, item), existing, projectName)
@@ -449,7 +483,7 @@ func (d *Store) importIssue(ctx context.Context, tx *sql.Tx, p db.ImportBatchPar
 				return nil, nil, err
 			}
 		}
-		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &evt, nil
+		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision, finished: db.ImportFinishedIssue(existing, updated)}, &evt, nil
 	}
 	// The source is not newer overall, but a corrected earlier created_at must
 	// still heal a row whose stored created_at was synthesized late by an older
@@ -498,6 +532,10 @@ func (d *Store) insertImportedIssue(ctx context.Context, tx *sql.Tx, p db.Import
 		}
 		return db.Issue{}, db.Event{}, fmt.Errorf("check project: %w", err)
 	}
+	dates, err := composeCreateMetadata(item.ImportDateMetadata())
+	if err != nil {
+		return db.Issue{}, db.Event{}, err
+	}
 	issueUID, err := katauid.New()
 	if err != nil {
 		return db.Issue{}, db.Event{}, fmt.Errorf("generate issue uid: %w", err)
@@ -506,9 +544,9 @@ func (d *Store) insertImportedIssue(ctx context.Context, tx *sql.Tx, p db.Import
 	if err != nil {
 		return db.Issue{}, db.Event{}, fmt.Errorf("assign import short_id: %w", err)
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO issues(uid, project_id, short_id, title, body, status, closed_reason, owner, author, created_at, updated_at, closed_at, priority)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		issueUID, p.ProjectID, shortID, item.Title, item.Body, item.Status, item.ClosedReason, db.NormalizeImportOwner(item.Owner), item.Author, item.CreatedAt, item.UpdatedAt, item.ClosedAt, item.Priority)
+	res, err := tx.ExecContext(ctx, `INSERT INTO issues(uid, project_id, short_id, title, body, status, closed_reason, owner, author, created_at, updated_at, closed_at, priority, metadata)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		issueUID, p.ProjectID, shortID, item.Title, item.Body, item.Status, item.ClosedReason, db.NormalizeImportOwner(item.Owner), item.Author, item.CreatedAt, item.UpdatedAt, item.ClosedAt, item.Priority, string(dates))
 	if err != nil {
 		return db.Issue{}, db.Event{}, fmt.Errorf("insert imported issue: %w", err)
 	}
@@ -527,7 +565,7 @@ func (d *Store) insertImportedIssue(ctx context.Context, tx *sql.Tx, p db.Import
 		Status:       item.Status,
 		ClosedReason: item.ClosedReason,
 		ClosedAt:     formatOptionalSQLiteTime(item.ClosedAt),
-		Metadata:     jsontext.Value(`{}`),
+		Metadata:     dates,
 		CreatedAt:    item.CreatedAt.UTC().Format(sqliteTimeFormat),
 		UpdatedAt:    item.UpdatedAt.UTC().Format(sqliteTimeFormat),
 		Source:       p.Source,
