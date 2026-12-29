@@ -1010,17 +1010,16 @@
                           <span>{issue.parent.short_id}</span>
                         </span>
                       {/if}
-                      {#if isFolded}
-                        <span class="card-hidden">{below} hidden</span>
-                      {/if}
                       {#if reasons.length > 0}
                         <span class={`card-attention attention-${reasons[0]!.kind}`}
                           >{attentionBadgeLabels[reasons[0]!.kind]}</span
                         >
                       {/if}
-                      <!-- A folded compact card's hidden count already marks a parent. -->
-                      {#if isEpic(issue) && !(compact && isFolded)}
+                      {#if isEpic(issue)}
                         <span class="card-epic">Epic</span>
+                      {/if}
+                      {#if isFolded}
+                        <span class="card-hidden">{below} hidden</span>
                       {/if}
                     </div>
                     <!-- The badges and compact cards leave these out of the button's
@@ -1630,8 +1629,8 @@
   }
 
   .card-attention + .card-epic,
-  .card-top .card-hidden ~ .card-attention,
-  .card-hidden ~ .card-epic {
+  .card-top .card-attention ~ .card-hidden,
+  .card-epic ~ .card-hidden {
     margin-inline-start: 0;
   }
 

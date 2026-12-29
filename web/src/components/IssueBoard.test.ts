@@ -1105,7 +1105,9 @@ describe('IssueBoard epics and subtasks', () => {
     await view.rerender({ foldedParents: ['u-epic'] })
     const show = screen.getByRole('button', { name: 'Show subtasks of Launch the board' })
     expect(show.getAttribute('aria-expanded')).toBe('false')
-    expect(screen.getByText('2 hidden')).toBeTruthy()
+    // Folding keeps the Epic badge, and the count sits last, next to the arrow.
+    const badges = [...show.closest('li')!.querySelector('.card-top')!.children]
+    expect(badges.slice(-2).map((badge) => badge.textContent)).toEqual(['Epic', '2 hidden'])
     expect(screen.queryByText('Draw the columns')).toBeNull()
 
     await view.rerender({ filtered: true })
