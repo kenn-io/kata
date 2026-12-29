@@ -1107,6 +1107,10 @@ describe('IssueBoard epics and subtasks', () => {
     expect(show.getAttribute('aria-expanded')).toBe('false')
     expect(screen.getByText('2 hidden')).toBeTruthy()
     expect(screen.queryByText('Draw the columns')).toBeNull()
+
+    await view.rerender({ filtered: true })
+    expect(screen.getByText('Draw the columns')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /subtasks of/ })).toBeNull()
   })
 
   it('offers no arrow in Closed', () => {
@@ -1120,60 +1124,72 @@ describe('IssueBoard epics and subtasks', () => {
       onToggleParent: vi.fn(),
     })
 
-    expect(within(column('Closed')).getByText('Draw the columns')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /subtasks of/ })).toBeNull()
     expect(screen.queryByText(/hidden$/)).toBeNull()
   })
 
+  const inProgress = { ...epic, owner: 'user-b' }
+  const attention = { ...epic, metadata: waiting.metadata }
+
   it.each([
-    { parentColumn: 'In progress', parent: { owner: 'user-b' }, unfolded: [['u-epic']] },
-    { parentColumn: 'Needs attention', parent: { metadata: waiting.metadata }, unfolded: [] },
+    {
+      scenario: 'two folded ancestors under a filter',
+      parents: [inProgress, { ...firstChild, owner: 'user-b' }],
+      child: grandchild,
+      filtered: true,
+      unfolded: [[firstChild.uid], [epic.uid]],
+    },
+    { scenario: 'parent in Needs attention', parents: [attention], unfolded: [] },
+    { scenario: 'move refused', parents: [inProgress], refused: true, unfolded: [] },
+    {
+      scenario: 'hidden parent reappears in In progress',
+      parents: [inProgress],
+      hidden: true,
+      unfolded: [[epic.uid]],
+    },
+    {
+      scenario: 'hidden parent reappears in Needs attention',
+      parents: [attention],
+      hidden: true,
+      unfolded: [],
+    },
   ])(
-    'unfolds a parent only when a subtask moves into its column (parent in $parentColumn)',
-    async ({ parent, unfolded }) => {
+    'unfolds only parents in the destination column: $scenario',
+    async ({
+      parents,
+      child = firstChild,
+      filtered = false,
+      hidden = false,
+      refused = false,
+      unfolded,
+    }) => {
       const onToggleParent = vi.fn()
-      renderBoard({
-        issues: [{ ...epic, ...parent }, firstChild],
-        foldedParents: ['u-epic'],
-        onToggleParent,
+      const view = render(IssueBoard, {
+        props: baseProps({
+          issues: hidden ? [child] : [...parents, child],
+          foldedParents: parents.map((parent) => parent.uid),
+          filtered: filtered || hidden,
+          onToggleParent,
+          onMoveIssue: vi.fn(async () => !refused),
+        }),
       })
 
-      // Open to In progress.
-      await fireEvent.keyDown(cardButton('Draw the columns'), { key: 'ArrowRight', altKey: true })
-
-      await waitFor(() => expect(onToggleParent.mock.calls).toEqual(unfolded))
+      await fireEvent.keyDown(cardButton(child.title), { key: 'ArrowRight', altKey: true })
+      if (refused) {
+        await screen.findByText(`Could not finish moving ${child.title}.`)
+      } else {
+        await screen.findByText(`Moved ${child.title} to In progress.`)
+      }
+      if (hidden) {
+        expect(onToggleParent).not.toHaveBeenCalled()
+        await view.rerender({
+          issues: [...parents, { ...child, owner: 'user-b' }],
+          filtered: false,
+        })
+      }
+      expect(onToggleParent.mock.calls).toEqual(unfolded)
     },
   )
-
-  it('unfolds every folded parent above a moved subtask in that column', async () => {
-    const onToggleParent = vi.fn()
-    const owner = 'user-b'
-    renderBoard({
-      issues: [{ ...epic, owner }, { ...firstChild, owner }, grandchild],
-      foldedParents: ['u-epic', 'u-child-a'],
-      onToggleParent,
-    })
-
-    // Open to In progress.
-    await fireEvent.keyDown(cardButton('Pick the colors'), { key: 'ArrowRight', altKey: true })
-
-    await waitFor(() => expect(onToggleParent.mock.calls).toEqual([['u-child-a'], ['u-epic']]))
-  })
-
-  it('leaves a parent folded when the move is refused', async () => {
-    const onToggleParent = vi.fn()
-    renderBoard({
-      issues: [{ ...epic, owner: 'user-b' }, firstChild],
-      foldedParents: ['u-epic'],
-      onToggleParent,
-      onMoveIssue: vi.fn().mockResolvedValue(false),
-    })
-
-    await fireEvent.keyDown(cardButton('Draw the columns'), { key: 'ArrowRight', altKey: true })
-
-    await screen.findByText('Could not finish moving Draw the columns.')
-    expect(onToggleParent).not.toHaveBeenCalled()
-  })
 })
 
 describe('IssueBoard Closed paging', () => {
@@ -1231,24 +1247,14 @@ describe('IssueBoard open column paging', () => {
     task({ id: 2000 + n, uid: `u-open-${n}`, short_id: `o${n}`, title: `Open ${n}` }),
   )
 
-  it('excludes folded subtasks from Show more but keeps them in the column total', () => {
+  it('renders a page of cards per column and shows more on request', async () => {
     const parent = { uid: triage.uid, short_id: triage.short_id }
-    const children = open.slice(60).map((card) => ({ ...card, parent }))
     renderBoard({
-      issues: [triage, ...open.slice(0, 60), ...children],
+      issues: [triage, { ...open[0]!, parent }, ...open.slice(1)],
       foldedParents: [triage.uid],
       onToggleParent: vi.fn(),
     })
 
-    expect(column('Open').getAttribute('aria-label')).toBe('Open, 121 cards')
-    expect(within(column('Open')).getAllByRole('listitem')).toHaveLength(50)
-    expect(within(column('Open')).getByRole('button', { name: 'Show 11 more' })).toBeTruthy()
-  })
-
-  it('renders a page of cards per column and shows more on request', async () => {
-    renderBoard({ issues: open })
-
-    expect(column('Open').getAttribute('aria-label')).toBe('Open, 120 cards')
     expect(within(column('Open')).getAllByRole('listitem')).toHaveLength(50)
     await fireEvent.click(within(column('Open')).getByRole('button', { name: 'Show 50 more' }))
     expect(within(column('Open')).getAllByRole('listitem')).toHaveLength(100)

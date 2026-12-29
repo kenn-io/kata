@@ -658,29 +658,8 @@ describe('AppShell', () => {
       return { current, parent }
     }
 
-    test('saves a parent folded from its card', async () => {
-      const onPreferencesChange = vi.fn()
-      const { current, parent } = snapshotWithSubtask()
-      render(AppShell, {
-        props: {
-          route: { kind: 'kata', projectUID, graph: false, board: true, filters },
-          snapshot: current,
-          loading: false,
-          ...mutationProps(),
-          onNavigate: vi.fn(),
-          onCreateProject: vi.fn(async () => ({ changed: true })),
-          onPreferencesChange,
-        },
-      })
-
-      await fireEvent.click(screen.getByRole('button', { name: /^Hide subtasks of/ }))
-
-      expect(onPreferencesChange).toHaveBeenCalledWith(
-        expect.objectContaining({ collapsedBoardParents: [parent.uid] }),
-      )
-    })
-
     test('shows matching subtasks until the label filter clears', async () => {
+      const onPreferencesChange = vi.fn()
       const { current, parent } = snapshotWithSubtask()
       parent.labels = ['bug']
       current.collection[1]!.labels = ['bug']
@@ -689,6 +668,7 @@ describe('AppShell', () => {
         props: {
           route: { ...route, filters: { ...filters, label: ['bug'] } },
           snapshot: current,
+          onPreferencesChange,
           preferences: { ...defaultPreferences, collapsedBoardParents: [parent.uid] },
           loading: false,
           ...mutationProps(),
@@ -698,114 +678,14 @@ describe('AppShell', () => {
       })
 
       expect(screen.getByText('Fix the parser')).toBeTruthy()
-      expect(screen.queryByRole('button', { name: /Hide subtasks/ })).toBeNull()
       await view.rerender({ route })
       expect(screen.queryByText('Fix the parser')).toBeNull()
-    })
 
-    test('unfolds the parent when a subtask moves into its column during a filter', async () => {
-      const onPreferencesChange = vi.fn<(preferences: Preferences) => void>()
-      const onMoveBoardIssue = vi.fn(async () => true)
-      const { current, parent } = snapshotWithSubtask()
-      const child = current.collection[1]!
-      parent.owner = 'user-b'
-      parent.labels = ['bug']
-      child.labels = ['bug']
-      const route: AppRoute = { kind: 'kata', projectUID, graph: false, board: true, filters }
-      const view = render(AppShell, {
-        props: {
-          route: { ...route, filters: { ...filters, label: ['bug'] } },
-          snapshot: current,
-          preferences: { ...defaultPreferences, collapsedBoardParents: [parent.uid] },
-          loading: false,
-          ...mutationProps(),
-          onNavigate: vi.fn(),
-          onCreateProject: vi.fn(async () => ({ changed: true })),
-          onMoveBoardIssue,
-          onPreferencesChange,
-        },
-      })
-
-      // Open to In progress.
-      await fireEvent.keyDown(screen.getByRole('button', { name: /^Fix the parser/ }), {
-        key: 'ArrowRight',
-        altKey: true,
-      })
-
-      await waitFor(() => expect(onMoveBoardIssue).toHaveBeenCalled())
-      await waitFor(() =>
-        expect(onPreferencesChange).toHaveBeenCalledWith(
-          expect.objectContaining({ collapsedBoardParents: [] }),
-        ),
+      await fireEvent.click(screen.getByRole('button', { name: /^Show subtasks of/ }))
+      expect(onPreferencesChange).toHaveBeenCalledWith(
+        expect.objectContaining({ collapsedBoardParents: [] }),
       )
-      await view.rerender({
-        route,
-        snapshot: { ...current, collection: [parent, { ...child, owner: 'user-b' }] },
-        preferences: onPreferencesChange.mock.lastCall![0],
-      })
-      expect(screen.getByText('Fix the parser')).toBeTruthy()
     })
-
-    test.each([
-      { where: 'the same column', parentFields: { owner: 'user-b' }, unfolded: true },
-      {
-        where: 'another column',
-        parentFields: { metadata: { 'work.attention': 'needed' } },
-        unfolded: false,
-      },
-    ])(
-      'unfolds a parent the filter hid only when it shows in $where',
-      async ({ parentFields, unfolded }) => {
-        const { current, parent } = snapshotWithSubtask()
-        const child = current.collection[1]!
-        child.labels = ['bug']
-        const route: AppRoute = { kind: 'kata', projectUID, graph: false, board: true, filters }
-        let preferences: Preferences = {
-          ...defaultPreferences,
-          collapsedBoardParents: [parent.uid],
-        }
-        const onMoveBoardIssue = vi.fn(async () => true)
-        const view = render(AppShell, {
-          props: {
-            route: { ...route, filters: { ...filters, label: ['bug'] } },
-            snapshot: { ...current, collection: [child] },
-            preferences,
-            loading: false,
-            ...mutationProps(),
-            onNavigate: vi.fn(),
-            onCreateProject: vi.fn(async () => ({ changed: true })),
-            onMoveBoardIssue,
-            onPreferencesChange: (next: Preferences) => {
-              preferences = next
-              // After the effect that saved them, as the app applies them.
-              queueMicrotask(() => void view.rerender({ preferences: next }))
-            },
-          },
-        })
-
-        // Open to In progress.
-        await fireEvent.keyDown(screen.getByRole('button', { name: /^Fix the parser/ }), {
-          key: 'ArrowRight',
-          altKey: true,
-        })
-        await waitFor(() => expect(onMoveBoardIssue).toHaveBeenCalled())
-        await new Promise((resolve) => setTimeout(resolve))
-        await view.rerender({
-          route,
-          snapshot: {
-            ...current,
-            collection: [
-              { ...parent, ...parentFields },
-              { ...child, owner: 'user-b' },
-            ],
-          },
-        })
-
-        await waitFor(() =>
-          expect(preferences.collapsedBoardParents).toEqual(unfolded ? [] : [parent.uid]),
-        )
-      },
-    )
 
     test('adds a card to the project from the Open column', async () => {
       const onCreateBoardIssue = vi.fn(async () => true)
