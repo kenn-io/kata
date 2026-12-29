@@ -1108,6 +1108,9 @@ describe('IssueBoard epics and subtasks', () => {
     expect(screen.getByText('2 hidden')).toBeTruthy()
     expect(screen.queryByText('Draw the columns')).toBeNull()
 
+    await view.rerender({ issues: [epic, firstChild] })
+    expect(screen.getByRole('button', { name: 'Show 1 subtask of Launch the board' })).toBeTruthy()
+
     await view.rerender({ filtered: true })
     expect(screen.getByText('Draw the columns')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /subtasks of/ })).toBeNull()
