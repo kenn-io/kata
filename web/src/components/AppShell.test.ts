@@ -270,6 +270,7 @@ describe('AppShell', () => {
         'Needs attention, 0 cards',
         'Closed, 0 cards',
       ])
+      expect(screen.queryByRole('button', { name: /^(Collapse|Expand) all tasks$/ })).toBeNull()
       expect(screen.queryByRole('button', { name: 'Edit board columns' })).toBeNull()
     })
 
@@ -658,6 +659,60 @@ describe('AppShell', () => {
       return { current, parent }
     }
 
+    test('folds every board parent and expands nested parents without changing other boards', async () => {
+      const { current, parent } = snapshotWithSubtask()
+      const child = current.collection[1]!
+      const leaf = {
+        ...child,
+        id: 3,
+        uid: '01J00000000000000000000004',
+        short_id: 'a3',
+        qualified_id: 'example-project#a3',
+        title: 'Parse dates',
+      }
+      current.collection.push(leaf)
+      current.collection_links.push({
+        ...current.collection_links[0]!,
+        id: 2,
+        from_issue_id: leaf.id,
+        from_issue_uid: leaf.uid,
+        from_qualified_id: leaf.qualified_id,
+        to_issue_id: child.id,
+        to_issue_uid: child.uid,
+        to_qualified_id: child.qualified_id,
+      })
+      const preferences = {
+        ...defaultPreferences,
+        collapsedBoardParents: ['another-project-parent'],
+      }
+      const onPreferencesChange = vi.fn<(next: Preferences) => void>()
+      const view = render(AppShell, {
+        props: {
+          route: { kind: 'kata', projectUID, graph: false, board: true, filters },
+          snapshot: current,
+          preferences,
+          onPreferencesChange,
+          loading: false,
+          ...mutationProps(),
+          onNavigate: vi.fn(),
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+        },
+      })
+
+      await fireEvent.click(screen.getByRole('button', { name: 'Collapse all tasks' }))
+      const saved = onPreferencesChange.mock.lastCall![0]
+      expect(new Set(saved.collapsedBoardParents)).toEqual(
+        new Set(['another-project-parent', parent.uid, child.uid]),
+      )
+      await view.rerender({ preferences: saved })
+      expect(screen.queryByText(leaf.title)).toBeNull()
+
+      await fireEvent.click(screen.getByRole('button', { name: 'Expand all tasks' }))
+      expect(onPreferencesChange.mock.lastCall![0]).toEqual(preferences)
+      await view.rerender({ preferences })
+      expect(screen.getByText(leaf.title)).toBeTruthy()
+    })
+
     test('shows matching subtasks until the label filter clears', async () => {
       const onPreferencesChange = vi.fn()
       const { current, parent } = snapshotWithSubtask()
@@ -678,10 +733,11 @@ describe('AppShell', () => {
       })
 
       expect(screen.getByText('Fix the parser')).toBeTruthy()
+      expect(screen.queryByRole('button', { name: /^(Collapse|Expand) all tasks$/ })).toBeNull()
       await view.rerender({ route })
       expect(screen.queryByText('Fix the parser')).toBeNull()
 
-      await fireEvent.click(screen.getByRole('button', { name: /^Show subtasks of/ }))
+      await fireEvent.click(screen.getByRole('button', { name: /^Show .* subtasks? of/ }))
       expect(onPreferencesChange).toHaveBeenCalledWith(
         expect.objectContaining({ collapsedBoardParents: [] }),
       )

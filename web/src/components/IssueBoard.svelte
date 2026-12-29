@@ -308,6 +308,17 @@
       doneTotal: serverPaged ? doneTotal : undefined,
     }),
   )
+
+  function canFoldColumn(id: BoardColumnID): boolean {
+    return id !== 'done' && !filtered && onToggleParent !== undefined
+  }
+
+  export function foldableParents(): string[] {
+    return board.columns.flatMap((column) =>
+      canFoldColumn(column.id) ? [...column.descendants.keys()] : [],
+    )
+  }
+
   // Columns render a page of cards at a time so a project with thousands of
   // open issues does not build thousands of cards at once. Closed pages itself.
   const cardPageSize = 50
@@ -939,12 +950,7 @@
                       reasons.some((reason) => reason.text !== attentionGroupTitles[reason.kind]))}
                   {@const deadline = deadlineOf(issue)}
                   {@const below = column.descendants.get(issue.uid)}
-                  <!-- Closed never folds, and a filter or search takes the arrows away. -->
-                  {@const foldable =
-                    column.id !== 'done' &&
-                    !filtered &&
-                    onToggleParent !== undefined &&
-                    below !== undefined}
+                  {@const foldable = canFoldColumn(column.id) && below !== undefined}
                   {@const isFolded = foldable && folded.has(issue.uid)}
                   <li
                     class="card"
@@ -1123,7 +1129,9 @@
                       </button>
                     {/if}
                     {#if foldable}
-                      {@const foldLabel = `${isFolded ? 'Show' : 'Hide'} subtasks of ${issue.title}`}
+                      {@const foldLabel = isFolded
+                        ? `Show ${below} ${below === 1 ? 'subtask' : 'subtasks'} of ${issue.title}`
+                        : `Hide subtasks of ${issue.title}`}
                       <button
                         type="button"
                         class="column-toggle card-fold"

@@ -81,6 +81,7 @@
   import AddRepositoryDialog from './AddRepositoryDialog.svelte'
   import AgentSetupPrompt from './AgentSetupPrompt.svelte'
   import DisplayMenu from './DisplayMenu.svelte'
+  import TaskTreeToggle from './TaskTreeToggle.svelte'
   import IssueBoard from './IssueBoard.svelte'
   import type { MutationContext, MutationResult } from '../lib/mutations/controller'
   import CredentialAudit from './CredentialAudit.svelte'
@@ -577,6 +578,22 @@
   )
   let addRepositoryOpen = $state(false)
   let linkWarning = $state<{ projectUID: string; message: string }>()
+
+  let boardView = $state<{ foldableParents: () => string[] }>()
+  const boardParents = $derived(new Set(boardView?.foldableParents()))
+  const boardExpanded = $derived(
+    !preferences.collapsedBoardParents.some((uid) => boardParents.has(uid)),
+  )
+
+  function toggleAllBoardParents(): void {
+    const saved = preferences.collapsedBoardParents
+    onPreferencesChange({
+      ...preferences,
+      collapsedBoardParents: boardExpanded
+        ? [...saved, ...boardParents]
+        : saved.filter((uid) => !boardParents.has(uid)),
+    })
+  }
 
   function toggleBoardFold(
     key: 'collapsedBoardColumns' | 'collapsedBoardParents',
@@ -1785,6 +1802,9 @@
         {/snippet}
         {#snippet actions()}
           {@render layoutControl()}
+          {#if boardParents.size}
+            <TaskTreeToggle expanded={boardExpanded} onclick={toggleAllBoardParents} />
+          {/if}
           <DisplayMenu>
             <div class="display-menu__section">
               <div class="display-menu__title">Cards</div>
@@ -1823,6 +1843,7 @@
          forms, so a card typed for one project is never created in another. -->
     {#key selectedProject?.uid ?? 'all'}
       <IssueBoard
+        bind:this={boardView}
         issues={boardIssues}
         {selectedIssueUID}
         showProject={!selectedProject}
@@ -2332,6 +2353,15 @@
   .board-header > :global(.kit-page-header) {
     flex: 1;
     align-items: center;
+  }
+
+  /* Icon-only, the task tree button takes the Display button's size and top.
+     Scoped to the board so the list's header stays as it is. */
+  @container list (max-width: 420px) {
+    .board-header :global(.tree-action) {
+      align-self: flex-start;
+      width: 34px;
+    }
   }
 
   .layout-segment {
