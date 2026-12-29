@@ -433,11 +433,6 @@
     plan: BoardMovePlan,
   ): Promise<boolean> {
     markOwnChange(issue.uid)
-    // Unfold first, so the card stays on screen while it saves.
-    const parent = issue.parent ? issuesByUID.get(issue.parent.uid) : undefined
-    if (parent && folded.has(parent.uid) && currentColumn(parent) === target) {
-      onToggleParent?.(parent.uid)
-    }
     pending.set(issue.uid, target)
     announcement = `Moving ${issue.title} to ${columnTitle(target)}…`
     let moved = false
@@ -453,6 +448,7 @@
       announcement = `Could not finish moving ${issue.title}.`
       return false
     }
+    unfoldAbove(issue, target)
     // The banner is a status region, so it carries the success message.
     announcement = ''
     highlight(issue.uid)
@@ -465,6 +461,18 @@
       `Moved ${issue.title} to ${columnTitle(target)}${effects.length > 0 ? ` and ${effects.join(' and ')}` : ''}.`,
     )
     return true
+  }
+
+  // Any folded parent above the card in its column would keep it hidden.
+  // seen stops a parent cycle from looping forever.
+  function unfoldAbove(issue: KataTaskSummary, target: BoardColumnID): void {
+    const seen = new Set<string>()
+    let parent = issue.parent ? issuesByUID.get(issue.parent.uid) : undefined
+    while (parent && !seen.has(parent.uid) && currentColumn(parent) === target) {
+      seen.add(parent.uid)
+      if (folded.has(parent.uid)) onToggleParent?.(parent.uid)
+      parent = parent.parent ? issuesByUID.get(parent.parent.uid) : undefined
+    }
   }
 
   // The menu names what a move does beyond changing columns.

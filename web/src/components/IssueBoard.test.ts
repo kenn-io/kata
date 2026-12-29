@@ -1141,9 +1141,39 @@ describe('IssueBoard epics and subtasks', () => {
       // Open to In progress.
       await fireEvent.keyDown(cardButton('Draw the columns'), { key: 'ArrowRight', altKey: true })
 
-      expect(onToggleParent.mock.calls).toEqual(unfolded)
+      await waitFor(() => expect(onToggleParent.mock.calls).toEqual(unfolded))
     },
   )
+
+  it('unfolds every folded parent above a moved subtask in that column', async () => {
+    const onToggleParent = vi.fn()
+    const owner = 'user-b'
+    renderBoard({
+      issues: [{ ...epic, owner }, { ...firstChild, owner }, grandchild],
+      foldedParents: ['u-epic', 'u-child-a'],
+      onToggleParent,
+    })
+
+    // Open to In progress.
+    await fireEvent.keyDown(cardButton('Pick the colors'), { key: 'ArrowRight', altKey: true })
+
+    await waitFor(() => expect(onToggleParent.mock.calls).toEqual([['u-child-a'], ['u-epic']]))
+  })
+
+  it('leaves a parent folded when the move is refused', async () => {
+    const onToggleParent = vi.fn()
+    renderBoard({
+      issues: [{ ...epic, owner: 'user-b' }, firstChild],
+      foldedParents: ['u-epic'],
+      onToggleParent,
+      onMoveIssue: vi.fn().mockResolvedValue(false),
+    })
+
+    await fireEvent.keyDown(cardButton('Draw the columns'), { key: 'ArrowRight', altKey: true })
+
+    await screen.findByText('Could not finish moving Draw the columns.')
+    expect(onToggleParent).not.toHaveBeenCalled()
+  })
 })
 
 describe('IssueBoard Closed paging', () => {
