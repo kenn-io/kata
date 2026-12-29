@@ -66,6 +66,9 @@ start it before you import, because `bd --readonly` does not start one. Beads
 refuses `--readonly` for projects in proxied server mode, so Kata cannot import
 those directly.
 
+The import works with or without `BD_JSON_ENVELOPE=1`. If `bd comments` returns
+JSON that Kata does not recognize, the import stops before it changes any issues.
+
 ## Migrate
 
 Run the import from the directory that holds the Beads project:

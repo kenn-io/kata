@@ -365,6 +365,41 @@ func TestParseBeadsCommentsJSONRejectsInvalidIDShape(t *testing.T) {
 	require.ErrorContains(t, err, "comment id")
 }
 
+func TestParseBeadsCommentsJSONAcceptsKnownShapes(t *testing.T) {
+	const list = `[{"id":"c1","issue_id":"b1","author":"user-a","text":"note","created_at":"2026-01-01T00:00:00Z"}]`
+	want := []beadsComment{{ID: "c1", IssueID: "b1", Author: "user-a", Text: "note", CreatedAt: mustParseTime(t, "2026-01-01T00:00:00Z")}}
+	for _, tc := range []struct {
+		name, input string
+		want        []beadsComment
+	}{
+		{"envelope", `{"schema_version":1,"data":` + list + `}`, want},
+		{"empty envelope", `{"schema_version":1,"data":[]}`, []beadsComment{}},
+		{"null from bd v0.9.11 without comments", `null`, nil},
+		{"comments field", `{"comments":` + list + `}`, want},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			comments, err := parseBeadsCommentsJSON(strings.NewReader(tc.input))
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, comments)
+		})
+	}
+}
+
+func TestParseBeadsCommentsJSONRejectsUnknownShapes(t *testing.T) {
+	for _, input := range []string{
+		`{"schema_version":2,"items":[{"id":"c1"}]}`,
+		`{"schema_version":1,"data":{"error":"unavailable"}}`,
+		`{"schema_version":1}`,
+	} {
+		t.Run(input, func(t *testing.T) {
+			_, err := parseBeadsCommentsJSON(strings.NewReader(input))
+
+			require.ErrorContains(t, err, "decode beads comments")
+		})
+	}
+}
+
 func TestBuildBeadsImportRequestLegacyFields(t *testing.T) {
 	comment := beadsComment{
 		ID:        "1",
