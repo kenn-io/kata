@@ -1555,9 +1555,41 @@ func runDaemonProcess(
 			return fmt.Errorf("daemon already running pid=%d; wait for it to exit before starting another daemon; runtime record: %s; remove that file if no kata daemon owns that PID", record.PID, record.SourcePath)
 		}
 	}
-	// Hold ownership until the listeners close. Otherwise a replacement
-	// could save a fallback port while this daemon still holds the old one.
+	// Competing starts must fail at the bind instead of queuing for ownership.
+	listener := startup.Listener
+	_, port, _ := net.SplitHostPort(endpoint.Address)
+	savePort := endpoint.Network == kitdaemon.NetworkTCP && port == "0" && startup.Web.PublicOrigin == ""
+	if listener == nil && !savePort {
+		listener, err = listenPrimaryDaemon(ctx, endpoint, kitdaemon.WithRuntimeStore(runtimeStore))
+		// The address structure holds the path and its terminating zero.
+		if limit := len(syscall.RawSockaddrUnix{}.Path) - 1; endpoint.IsUnix() && len(endpoint.Address) > limit && errors.Is(err, syscall.EINVAL) {
+			return fmt.Errorf("daemon socket path is too long for this operating system (%d bytes, limit %d): %s; set XDG_RUNTIME_DIR to a short directory",
+				len(endpoint.Address), limit, endpoint.Address)
+		}
+		if err != nil {
+			return err
+		}
+		if endpoint.IsUnix() {
+			// The bind leaves the mode to the umask; clients require owner-only.
+			if err := os.Chmod(endpoint.Address, 0o600); err != nil {
+				_ = listener.Close()
+				return fmt.Errorf("restrict daemon socket permissions: %w", err)
+			}
+		}
+		defer func() { _ = listener.Close() }()
+	}
+
+	// Wrap ctx with a local cancel so platform-specific shutdown watchers
+	// (e.g. the Windows named-event fired by `kata daemon stop`) can drive
+	// a graceful exit. On Unix this is a no-op; SIGTERM delivered to the
+	// process by main.go's signal.NotifyContext already cancels ctx.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	shutdownTrigger := newDaemonShutdownTrigger(cancel)
+	workers := NewDaemonWorkerGroup()
 	closeDependencies := true
+	hooksClosed := false
+
 	// A daemon in another PID namespace can share this store while its record
 	// does not block startup and its socket sits under a different runtime dir.
 	// The kernel file lock is visible across namespaces.
@@ -1581,42 +1613,17 @@ func runDaemonProcess(
 		}
 	}()
 
-	listener := startup.Listener
+	// Only the owner may replace the saved port. Close it before releasing
+	// ownership so a replacement can bind the same port.
 	if listener == nil {
-		if endpoint.Network == kitdaemon.NetworkTCP && startup.Web.PublicOrigin == "" {
-			listener, err = kitdaemon.ListenWithSavedPort(ctx, endpoint.Address, filepath.Join(ns.DataDir, "daemon.port"), func(ctx context.Context, network, address string) (net.Listener, error) {
-				return listenPrimaryDaemon(ctx, kitdaemon.Endpoint{Network: network, Address: address}, kitdaemon.WithRuntimeStore(runtimeStore))
-			})
-		} else {
-			listener, err = listenPrimaryDaemon(ctx, endpoint, kitdaemon.WithRuntimeStore(runtimeStore))
-		}
-		// The address structure holds the path and its terminating zero.
-		if limit := len(syscall.RawSockaddrUnix{}.Path) - 1; endpoint.IsUnix() && len(endpoint.Address) > limit && errors.Is(err, syscall.EINVAL) {
-			return fmt.Errorf("daemon socket path is too long for this operating system (%d bytes, limit %d): %s; set XDG_RUNTIME_DIR to a short directory",
-				len(endpoint.Address), limit, endpoint.Address)
-		}
+		listener, err = kitdaemon.ListenWithSavedPort(ctx, endpoint.Address, filepath.Join(ns.DataDir, "daemon.port"), func(ctx context.Context, network, address string) (net.Listener, error) {
+			return listenPrimaryDaemon(ctx, kitdaemon.Endpoint{Network: network, Address: address}, kitdaemon.WithRuntimeStore(runtimeStore))
+		})
 		if err != nil {
 			return err
 		}
-		if endpoint.IsUnix() {
-			// The bind leaves the mode to the umask; clients require owner-only.
-			if err := os.Chmod(endpoint.Address, 0o600); err != nil {
-				_ = listener.Close()
-				return fmt.Errorf("restrict daemon socket permissions: %w", err)
-			}
-		}
+		defer func() { _ = listener.Close() }()
 	}
-	defer func() { _ = listener.Close() }()
-
-	// Wrap ctx with a local cancel so platform-specific shutdown watchers
-	// (e.g. the Windows named-event fired by `kata daemon stop`) can drive
-	// a graceful exit. On Unix this is a no-op; SIGTERM delivered to the
-	// process by main.go's signal.NotifyContext already cancels ctx.
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	shutdownTrigger := newDaemonShutdownTrigger(cancel)
-	workers := NewDaemonWorkerGroup()
-	hooksClosed := false
 
 	dbPath := startup.DBPath
 	startup.StoreConfig.RequireMigrationConsent = version.IsDevelopment() && !allowDevMigration

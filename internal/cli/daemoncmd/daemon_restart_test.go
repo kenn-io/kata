@@ -101,10 +101,12 @@ func TestDaemonRestartPreservesBrowserAddress(t *testing.T) {
 func TestDaemonPrimaryBindUsesCurrentSettings(t *testing.T) {
 	for _, tc := range []struct {
 		name, listen, publicOrigin string
+		wantLocked                 bool
 		want                       []string
 	}{
-		{"automatic", "127.0.0.1:0", "", []string{"127.0.0.1:12345", "127.0.0.1:0"}},
-		{"public origin", "127.0.0.1:0", "http://127.0.0.1:9999", []string{"127.0.0.1:0"}},
+		{"automatic", "127.0.0.1:0", "", true, []string{"127.0.0.1:12345", "127.0.0.1:0"}},
+		{"fixed", "127.0.0.1:9999", "", false, []string{"127.0.0.1:9999"}},
+		{"public origin", "127.0.0.1:0", "http://127.0.0.1:9999", false, []string{"127.0.0.1:0"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := clitest.SetupKataEnv(t)
@@ -125,7 +127,7 @@ func TestDaemonPrimaryBindUsesCurrentSettings(t *testing.T) {
 			wantErr := errors.New("configured bind failed")
 			var addresses []string
 			listenPrimaryDaemon = func(_ context.Context, endpoint kitdaemon.Endpoint, _ ...kitdaemon.ListenOption) (net.Listener, error) {
-				require.True(t, daemonruntime.StoreOwnerLocked(daemonruntime.StoreOwnerLockPaths(ns.DataDir, dsn)))
+				require.Equal(t, tc.wantLocked, daemonruntime.StoreOwnerLocked(daemonruntime.StoreOwnerLockPaths(ns.DataDir, dsn)))
 				addresses = append(addresses, endpoint.Address)
 				return nil, wantErr
 			}

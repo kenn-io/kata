@@ -173,7 +173,7 @@ func bindWebEndpoint(ctx context.Context, options WebEndpointOptions, portFile s
 	}
 
 	var listener net.Listener
-	if options.Config.PublicOrigin == "" && options.DataDir != "" {
+	if options.Config.PublicOrigin == "" {
 		listener, err = kitdaemon.ListenWithSavedPort(ctx, address, filepath.Join(options.DataDir, portFile), listen)
 	} else {
 		listener, err = listen(ctx, "tcp", address)

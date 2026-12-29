@@ -1019,6 +1019,10 @@ func TestDaemonRestrictsUnixSocketToOwner(t *testing.T) {
 
 func TestDaemonDoesNotPublishRuntimeBeforeEmbeddingInitializationCompletes(t *testing.T) {
 	clitest.ResetFlags(t)
+	runtimeDir, err := os.MkdirTemp("", "kata-rt-")
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(runtimeDir)) })
+	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
 	home := clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "")
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(`
@@ -1049,7 +1053,7 @@ model = "example-model"
 	exited := make(chan struct{})
 	go func() {
 		defer close(exited)
-		done <- runDaemonWithListen(ctx, "127.0.0.1:0", false, false)
+		done <- runDaemonWithListen(ctx, "", false, false)
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -1073,6 +1077,15 @@ model = "example-model"
 	_, err = os.Stat(runtimePath)
 	require.ErrorIs(t, err, os.ErrNotExist,
 		"daemon advertised readiness while embedding initialization was blocked")
+
+	if runtime.GOOS != "windows" {
+		// A second start must lose at the socket while the first daemon
+		// owns the store but hasn't published its runtime record yet.
+		startCtx, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
+		err := runDaemonProcess(startCtx, "", false, false, false, nil, io.Discard)
+		require.ErrorContains(t, err, "already listening")
+	}
 
 	releaseOnce.Do(func() { close(releaseInitialization) })
 	select {

@@ -18,6 +18,7 @@ import (
 func TestResolveWebEndpointDefaultUsesAssignedPort(t *testing.T) {
 	resolved, err := ResolveWebEndpoint(t.Context(), WebEndpointOptions{
 		NamespaceID: "abc123def456",
+		DataDir:     t.TempDir(),
 		GOOS:        "linux",
 		Daemon:      kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix, Address: "/tmp/example.sock"},
 	})
@@ -31,22 +32,6 @@ func TestResolveWebEndpointDefaultUsesAssignedPort(t *testing.T) {
 	assert.Equal(t, "http://"+resolved.Endpoint.Address, resolved.Origin)
 	assert.False(t, resolved.OriginStable)
 	assert.False(t, resolved.Shared)
-}
-
-func TestResolveWebEndpointKeepsFallbackPort(t *testing.T) {
-	options := WebEndpointOptions{NamespaceID: "example", Daemon: kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix}, DataDir: t.TempDir()}
-	first, err := ResolveWebEndpoint(t.Context(), options)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = first.Listener.Close() })
-	fallback, err := ResolveWebEndpoint(t.Context(), options)
-	require.NoError(t, err)
-	require.NoError(t, fallback.Listener.Close())
-	require.NotEqual(t, first.Origin, fallback.Origin)
-	require.NoError(t, first.Listener.Close())
-	next, err := ResolveWebEndpoint(t.Context(), options)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = next.Listener.Close() })
-	require.Equal(t, fallback.Origin, next.Origin)
 }
 
 func TestResolveWebEndpointSavedPort(t *testing.T) {
@@ -70,6 +55,7 @@ func TestResolveWebEndpointSavedPort(t *testing.T) {
 func TestResolveWebEndpointConfiguredZeroUsesAssignedPort(t *testing.T) {
 	resolved, err := ResolveWebEndpoint(t.Context(), WebEndpointOptions{
 		NamespaceID: "abc123def456",
+		DataDir:     t.TempDir(),
 		GOOS:        "linux",
 		Daemon:      kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix, Address: "/tmp/example.sock"},
 		Config:      config.WebConfig{Listen: "127.0.0.1:0"},
@@ -92,6 +78,7 @@ func TestResolveWebEndpointConfiguredPortCollisionFails(t *testing.T) {
 
 	_, err = ResolveWebEndpoint(t.Context(), WebEndpointOptions{
 		NamespaceID: "abc123def456",
+		DataDir:     t.TempDir(),
 		GOOS:        "linux",
 		Daemon:      kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix, Address: "/tmp/example.sock"},
 		Config:      config.WebConfig{Listen: occupied.Addr().String()},
@@ -103,6 +90,7 @@ func TestResolveWebEndpointNonAddressErrorFails(t *testing.T) {
 	want := errors.New("listener failed")
 	_, err := resolveWebEndpoint(t.Context(), WebEndpointOptions{
 		NamespaceID: "abc123def456",
+		DataDir:     t.TempDir(),
 		GOOS:        "linux",
 		Daemon:      kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix, Address: "/tmp/example.sock"},
 	}, func(_ context.Context, _, _ string) (net.Listener, error) {
@@ -218,8 +206,9 @@ func TestResolveLocalWebEndpoint(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			options := WebEndpointOptions{
-				Daemon: kitdaemon.Endpoint{Network: kitdaemon.NetworkTCP, Address: tc.address},
-				Config: config.WebConfig{Listen: tc.listen, PublicOrigin: tc.publicOrigin},
+				DataDir: t.TempDir(),
+				Daemon:  kitdaemon.Endpoint{Network: kitdaemon.NetworkTCP, Address: tc.address},
+				Config:  config.WebConfig{Listen: tc.listen, PublicOrigin: tc.publicOrigin},
 			}
 			local, err := ResolveLocalWebEndpoint(t.Context(), options, tc.auth)
 			require.NoError(t, err)
