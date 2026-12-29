@@ -1079,6 +1079,71 @@ describe('IssueBoard epics and subtasks', () => {
     expect(card.getAttribute('data-depth')).toBe('0')
     expect(within(card).getByText('epc1').closest('.card-parent')).toBeTruthy()
   })
+
+  const grandchild = task({
+    id: 24,
+    uid: 'u-grandchild',
+    title: 'Pick the colors',
+    parent: { uid: 'u-child-a', short_id: 'abc1' },
+  })
+
+  it.each([false, true])('folds and unfolds from the arrow (compact: %s)', async (compact) => {
+    const onToggleParent = vi.fn()
+    const onOpenIssue = vi.fn()
+    const issues = [epic, firstChild, grandchild]
+    const view = render(IssueBoard, {
+      props: baseProps({ issues, compact, onToggleParent, onOpenIssue }),
+    })
+
+    const hide = screen.getByRole('button', { name: 'Hide subtasks of Launch the board' })
+    expect(hide.getAttribute('aria-expanded')).toBe('true')
+    expect(screen.queryByText(/hidden$/)).toBeNull()
+    await fireEvent.click(hide)
+    expect(onToggleParent).toHaveBeenCalledExactlyOnceWith('u-epic')
+    expect(onOpenIssue).not.toHaveBeenCalled()
+
+    await view.rerender({ foldedParents: ['u-epic'] })
+    const show = screen.getByRole('button', { name: 'Show subtasks of Launch the board' })
+    expect(show.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.getByText('2 hidden')).toBeTruthy()
+    expect(screen.queryByText('Draw the columns')).toBeNull()
+  })
+
+  it('offers no arrow in Closed', () => {
+    const closed = { status: 'closed', closed_at: '2026-05-03T00:00:00Z' } as const
+    renderBoard({
+      issues: [
+        { ...epic, ...closed },
+        { ...firstChild, ...closed },
+      ],
+      foldedParents: ['u-epic'],
+      onToggleParent: vi.fn(),
+    })
+
+    expect(within(column('Closed')).getByText('Draw the columns')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /subtasks of/ })).toBeNull()
+    expect(screen.queryByText(/hidden$/)).toBeNull()
+  })
+
+  it.each([
+    { parentColumn: 'In progress', parent: { owner: 'user-b' }, unfolded: [['u-epic']] },
+    { parentColumn: 'Needs attention', parent: { metadata: waiting.metadata }, unfolded: [] },
+  ])(
+    'unfolds a parent only when a subtask moves into its column (parent in $parentColumn)',
+    async ({ parent, unfolded }) => {
+      const onToggleParent = vi.fn()
+      renderBoard({
+        issues: [{ ...epic, ...parent }, firstChild],
+        foldedParents: ['u-epic'],
+        onToggleParent,
+      })
+
+      // Open to In progress.
+      await fireEvent.keyDown(cardButton('Draw the columns'), { key: 'ArrowRight', altKey: true })
+
+      expect(onToggleParent.mock.calls).toEqual(unfolded)
+    },
+  )
 })
 
 describe('IssueBoard Closed paging', () => {

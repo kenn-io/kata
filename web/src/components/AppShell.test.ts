@@ -627,10 +627,9 @@ describe('AppShell', () => {
       )
     })
 
-    test('shows matching subtasks until the label filter clears', async () => {
+    function snapshotWithSubtask() {
       const current = snapshot()
       const parent = current.collection[0]!
-      parent.labels = ['bug']
       const child = {
         ...parent,
         id: 2,
@@ -656,6 +655,35 @@ describe('AppShell', () => {
           created_at: child.created_at,
         },
       ]
+      return { current, parent }
+    }
+
+    test('saves a parent folded from its card', async () => {
+      const onPreferencesChange = vi.fn()
+      const { current, parent } = snapshotWithSubtask()
+      render(AppShell, {
+        props: {
+          route: { kind: 'kata', projectUID, graph: false, board: true, filters },
+          snapshot: current,
+          loading: false,
+          ...mutationProps(),
+          onNavigate: vi.fn(),
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+          onPreferencesChange,
+        },
+      })
+
+      await fireEvent.click(screen.getByRole('button', { name: /^Hide subtasks of/ }))
+
+      expect(onPreferencesChange).toHaveBeenCalledWith(
+        expect.objectContaining({ collapsedBoardParents: [parent.uid] }),
+      )
+    })
+
+    test('shows matching subtasks until the label filter clears', async () => {
+      const { current, parent } = snapshotWithSubtask()
+      parent.labels = ['bug']
+      current.collection[1]!.labels = ['bug']
       const route: AppRoute = { kind: 'kata', projectUID, graph: false, board: true, filters }
       const view = render(AppShell, {
         props: {

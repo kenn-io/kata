@@ -11,6 +11,7 @@
     type MenuAnchorPoint,
   } from '@kenn-io/kit-ui'
   import CalendarIcon from '@lucide/svelte/icons/calendar'
+  import ChevronRightIcon from '@lucide/svelte/icons/chevron-right'
   import CirclePauseIcon from '@lucide/svelte/icons/circle-pause'
   import HourglassIcon from '@lucide/svelte/icons/hourglass'
   import CornerDownRightIcon from '@lucide/svelte/icons/corner-down-right'
@@ -432,6 +433,11 @@
     plan: BoardMovePlan,
   ): Promise<boolean> {
     markOwnChange(issue.uid)
+    // Unfold first, so the card stays on screen while it saves.
+    const parent = issue.parent ? issuesByUID.get(issue.parent.uid) : undefined
+    if (parent && folded.has(parent.uid) && currentColumn(parent) === target) {
+      onToggleParent?.(parent.uid)
+    }
     pending.set(issue.uid, target)
     announcement = `Moving ${issue.title} to ${columnTitle(target)}…`
     let moved = false
@@ -920,6 +926,11 @@
                     (reasons.length > 1 ||
                       reasons.some((reason) => reason.text !== attentionGroupTitles[reason.kind]))}
                   {@const deadline = deadlineOf(issue)}
+                  {@const below = column.descendants.get(issue.uid)}
+                  <!-- Closed never folds, and a filter or search takes the arrows away. -->
+                  {@const foldable =
+                    column.id !== 'done' && onToggleParent !== undefined && below !== undefined}
+                  {@const isFolded = foldable && folded.has(issue.uid)}
                   <li
                     class="card"
                     class:selected={issue.uid === selectedIssueUID}
@@ -930,6 +941,7 @@
                     class:just-moved={justMoved.has(issue.uid)}
                     class:remote-change={remoteChanged.has(issue.uid)}
                     class:compact
+                    class:foldable
                     data-depth={depth}
                     style:--depth={Math.min(depth, 3)}
                     draggable={canMove ? 'true' : 'false'}
@@ -982,6 +994,9 @@
                           <CornerDownRightIcon size={11} strokeWidth={2} />
                           <span>{issue.parent.short_id}</span>
                         </span>
+                      {/if}
+                      {#if isFolded}
+                        <span class="card-hidden">{below} hidden</span>
                       {/if}
                       {#if reasons.length > 0}
                         <span class={`card-attention attention-${reasons[0]!.kind}`}
@@ -1090,6 +1105,19 @@
                         onclick={(event) => openMenu(event, issue)}
                       >
                         <EllipsisIcon size={14} strokeWidth={2} aria-hidden="true" />
+                      </button>
+                    {/if}
+                    {#if foldable}
+                      {@const foldLabel = `${isFolded ? 'Show' : 'Hide'} subtasks of ${issue.title}`}
+                      <button
+                        type="button"
+                        class="column-toggle card-fold"
+                        aria-label={foldLabel}
+                        aria-expanded={!isFolded}
+                        title={foldLabel}
+                        onclick={() => onToggleParent?.(issue.uid)}
+                      >
+                        <ChevronRightIcon size={14} strokeWidth={2} aria-hidden="true" />
                       </button>
                     {/if}
                   </li>
@@ -1530,6 +1558,17 @@
     padding-inline-end: 22px;
   }
 
+  .card.foldable .card-top {
+    padding-inline-start: 22px;
+  }
+
+  .card-hidden {
+    flex: 0 0 auto;
+    color: var(--text-muted);
+    font-size: var(--font-size-2xs);
+    white-space: nowrap;
+  }
+
   .card-id {
     color: var(--text-muted);
     font-family: var(--font-mono);
@@ -1755,13 +1794,24 @@
     color: var(--text-primary);
   }
 
+  /* Mirrors the menu in the opposite corner, and is always visible. */
+  .card-fold {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+  }
+
+  .card-fold[aria-expanded='true'] :global(svg) {
+    transform: rotate(90deg);
+  }
+
   @media (hover: none) {
     .card-menu {
       opacity: 1;
     }
   }
 
-  /* Touch: a 44×44 target for the card's move menu. */
+  /* Touch: 44×44 targets for the card's move menu and fold arrow. */
   @media (max-width: 640px), (pointer: coarse) {
     .card-menu {
       top: 0;
@@ -1772,6 +1822,17 @@
 
     .card-top {
       padding-inline-end: 36px;
+    }
+
+    .card-fold {
+      top: 0;
+      left: 0;
+      width: 44px;
+      height: 44px;
+    }
+
+    .card.foldable .card-top {
+      padding-inline-start: 36px;
     }
 
     .card.compact {
