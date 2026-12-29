@@ -96,6 +96,27 @@ describe('IssueGraph', () => {
     )
   })
 
+  it('keeps the direction saved in another tab when changing depth', async () => {
+    const root = task({ uid: 'issue-root', short_id: 'root' })
+    render(IssueGraph, {
+      props: {
+        graph: graphResponse(root, [root]),
+        sourceIssue: root,
+        onBack: () => {},
+        onSelectIssue: () => {},
+      },
+    })
+    const key = 'kata.graph.preferences.v1'
+    localStorage.setItem(key, JSON.stringify({ layoutDirection: 'TB' }))
+    window.dispatchEvent(Object.assign(new Event('storage'), { key, storageArea: localStorage }))
+    await fireEvent.click(screen.getByRole('button', { name: /Graph filters/ }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Up to 1 link away' }))
+    expect(JSON.parse(localStorage.getItem(key)!)).toMatchObject({
+      layoutDirection: 'TB',
+      depthLimit: '1',
+    })
+  })
+
   it('uses graph defaults for malformed saved JSON', () => {
     localStorage.setItem('kata.graph.preferences.v1', '{')
     const root = task({ uid: 'issue-root', short_id: 'root' })
