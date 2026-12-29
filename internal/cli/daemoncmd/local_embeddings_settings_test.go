@@ -659,6 +659,30 @@ func TestSharedServerDaemonStartup(t *testing.T) {
 	}
 }
 
+func TestLocalEmbeddingsTurnOffBeforeSetup(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		job  *api.LocalEmbeddingsJob
+	}{
+		{name: "never configured"},
+		{name: "failed setup", job: &api.LocalEmbeddingsJob{State: "failed"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clitest.ClearLocalEmbeddingsEnv(t)
+			clitest.SetupKataEnv(t)
+			setup := &localEmbeddingsSetup{activate: acceptSearch, job: tc.job}
+			require.NoError(t, setup.TurnOff(t.Context()))
+			cfg, err := config.ReadSearchConfig()
+			require.NoError(t, err)
+			require.True(t, cfg.Embeddings.Off)
+			status, err := setup.Status(t.Context())
+			require.NoError(t, err)
+			require.Nil(t, status.Job)
+			require.ErrorIs(t, setup.TurnOff(t.Context()), httpd.ErrLocalEmbeddingsOff)
+		})
+	}
+}
+
 func TestLocalEmbeddingsTurnOff(t *testing.T) {
 	for _, spoke := range []bool{false, true} {
 		t.Run(fmt.Sprintf("spoke=%t", spoke), func(t *testing.T) {

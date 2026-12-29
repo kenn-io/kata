@@ -884,17 +884,14 @@ func (s *localEmbeddingsSetup) Status(ctx context.Context) (api.LocalEmbeddingsS
 	return status, nil
 }
 
-func (s *localEmbeddingsSetup) TurnOff(ctx context.Context) error {
+func (s *localEmbeddingsSetup) TurnOff(_ context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.job != nil {
+	if s.job != nil && s.job.State != "failed" {
 		return httpd.ErrLocalEmbeddingsBusy
 	}
-	canTurnOff, err := s.canTurnOff(ctx, s.embeddings)
-	if err != nil {
-		return err
-	}
-	if !canTurnOff {
+	// Without an explicit opt-out, startup can adopt a shared provider.
+	if s.embeddings.Off {
 		return httpd.ErrLocalEmbeddingsOff
 	}
 	path, err := config.DaemonConfigPath()
@@ -917,6 +914,9 @@ func (s *localEmbeddingsSetup) TurnOff(ctx context.Context) error {
 		return err
 	}
 	s.embeddings, s.embedder, err = s.activate(cfg.Embeddings, nil, "")
+	if err == nil {
+		s.job = nil
+	}
 	return err
 }
 
