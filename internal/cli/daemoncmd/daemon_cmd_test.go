@@ -934,7 +934,8 @@ func TestDaemonStart_RuntimeRecordSerializesUnixAddressAsURL(t *testing.T) {
 }
 
 func TestDaemonStart_RuntimeRecordSerializesTCPAddressAsHostPort(t *testing.T) {
-	_, got := readRuntimeRecordFromStartedDaemon(t, "127.0.0.1:0")
+	ns, got := readRuntimeRecordFromStartedDaemon(t, "127.0.0.1:00")
+	assert.NotEqual(t, "127.0.0.1:00", got.Address)
 
 	host, port, err := net.SplitHostPort(got.Address)
 	require.NoError(t, err)
@@ -942,6 +943,10 @@ func TestDaemonStart_RuntimeRecordSerializesTCPAddressAsHostPort(t *testing.T) {
 	assert.Equal(t, "127.0.0.1", host)
 	assert.NotEqual(t, "0", port)
 	assert.NotContains(t, got.Address, "://")
+
+	saved, err := os.ReadFile(filepath.Join(ns.DataDir, "daemon.port"))
+	require.NoError(t, err)
+	assert.Equal(t, strings.TrimSpace(string(saved)), port)
 }
 
 func TestAutostartDaemonPublishesRuntimeThenExitsAfterIdleTimeout(t *testing.T) {
@@ -989,15 +994,20 @@ func TestAutostartDaemonPublishesRuntimeThenExitsAfterIdleTimeout(t *testing.T) 
 	require.ErrorIs(t, err, os.ErrNotExist, "idle exit left a discoverable runtime record")
 }
 
-func TestDaemonRestrictsUnixSocketToOwner(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows daemons listen on TCP")
-	}
+func useShortRuntimeDir(t *testing.T) {
+	t.Helper()
 	// Short, to stay within the Unix socket path limit.
 	runtimeDir, err := os.MkdirTemp("", "kata-rt-")
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(runtimeDir)) })
 	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+}
+
+func TestDaemonRestrictsUnixSocketToOwner(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows daemons listen on TCP")
+	}
+	useShortRuntimeDir(t)
 
 	// Leave the socket as umask 022 would, without changing the process umask.
 	originalListen := listenPrimaryDaemon
@@ -1019,6 +1029,7 @@ func TestDaemonRestrictsUnixSocketToOwner(t *testing.T) {
 
 func TestDaemonDoesNotPublishRuntimeBeforeEmbeddingInitializationCompletes(t *testing.T) {
 	clitest.ResetFlags(t)
+	useShortRuntimeDir(t)
 	home := clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "")
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(`
@@ -1049,7 +1060,7 @@ model = "example-model"
 	exited := make(chan struct{})
 	go func() {
 		defer close(exited)
-		done <- runDaemonWithListen(ctx, "127.0.0.1:0", false, false)
+		done <- runDaemonWithListen(ctx, "", false, false)
 	}()
 	t.Cleanup(func() {
 		cancel()
@@ -1073,6 +1084,15 @@ model = "example-model"
 	_, err = os.Stat(runtimePath)
 	require.ErrorIs(t, err, os.ErrNotExist,
 		"daemon advertised readiness while embedding initialization was blocked")
+
+	if runtime.GOOS != "windows" {
+		// A second start must lose at the socket while the first daemon
+		// owns the store but hasn't published its runtime record yet.
+		startCtx, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
+		err := runDaemonProcess(startCtx, "", false, false, false, nil, io.Discard)
+		require.ErrorContains(t, err, "already listening")
+	}
 
 	releaseOnce.Do(func() { close(releaseInitialization) })
 	select {
@@ -1145,7 +1165,7 @@ func TestDaemonLocalBrowserOnSharedNetwork(t *testing.T) {
 		var policy httpd.UIPolicy
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&policy))
 		assert.Equal(t, origin, policy.Origin)
-		assert.Equal(t, origin == shared, policy.OriginStable)
+		assert.True(t, policy.OriginStable)
 	}
 }
 

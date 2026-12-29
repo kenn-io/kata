@@ -1555,21 +1555,12 @@ func runDaemonProcess(
 			return fmt.Errorf("daemon already running pid=%d; wait for it to exit before starting another daemon; runtime record: %s; remove that file if no kata daemon owns that PID", record.PID, record.SourcePath)
 		}
 	}
+	// Competing starts must fail at the bind instead of queuing for ownership.
 	listener := startup.Listener
-	if listener == nil {
-		if endpoint.Network == kitdaemon.NetworkTCP && startup.Web.PublicOrigin == "" {
-			if preferred := httpd.PreferredRestartAddress(endpoint.Address, startedForRestartPrimary); preferred != "" {
-				preferredEndpoint := endpoint
-				preferredEndpoint.Address = preferred
-				listener, err = listenPrimaryDaemon(ctx, preferredEndpoint, kitdaemon.WithRuntimeStore(runtimeStore))
-				if err != nil {
-					slog.Warn("could not reuse daemon address after restart", "address", preferred, "error", err)
-				}
-			}
-		}
-		if listener == nil {
-			listener, err = listenPrimaryDaemon(ctx, endpoint, kitdaemon.WithRuntimeStore(runtimeStore))
-		}
+	_, port, _ := net.SplitHostPort(endpoint.Address)
+	n, portErr := strconv.Atoi(port)
+	if listener == nil && (endpoint.Network != kitdaemon.NetworkTCP || portErr != nil || n != 0 || startup.Web.PublicOrigin != "") {
+		listener, err = listenPrimaryDaemon(ctx, endpoint, kitdaemon.WithRuntimeStore(runtimeStore))
 		// The address structure holds the path and its terminating zero.
 		if limit := len(syscall.RawSockaddrUnix{}.Path) - 1; endpoint.IsUnix() && len(endpoint.Address) > limit && errors.Is(err, syscall.EINVAL) {
 			return fmt.Errorf("daemon socket path is too long for this operating system (%d bytes, limit %d): %s; set XDG_RUNTIME_DIR to a short directory",
@@ -1585,8 +1576,8 @@ func runDaemonProcess(
 				return fmt.Errorf("restrict daemon socket permissions: %w", err)
 			}
 		}
+		defer func() { _ = listener.Close() }()
 	}
-	defer func() { _ = listener.Close() }()
 
 	// Wrap ctx with a local cancel so platform-specific shutdown watchers
 	// (e.g. the Windows named-event fired by `kata daemon stop`) can drive
@@ -1622,6 +1613,18 @@ func runDaemonProcess(
 		}
 	}()
 
+	// Only the owner may replace the saved port. Close it before releasing
+	// ownership so a replacement can bind the same port.
+	if listener == nil {
+		listener, err = httpd.ListenWithSavedPort(ctx, endpoint.Address, filepath.Join(ns.DataDir, "daemon.port"), func(ctx context.Context, network, address string) (net.Listener, error) {
+			return listenPrimaryDaemon(ctx, kitdaemon.Endpoint{Network: network, Address: address}, kitdaemon.WithRuntimeStore(runtimeStore))
+		})
+		if err != nil {
+			return err
+		}
+		defer func() { _ = listener.Close() }()
+	}
+
 	dbPath := startup.DBPath
 	startup.StoreConfig.RequireMigrationConsent = version.IsDevelopment() && !allowDevMigration
 	store, err := storeopen.OpenWithConfig(ctx, dbPath, startup.StoreConfig, db.Serving())
@@ -1649,12 +1652,12 @@ func runDaemonProcess(
 	runtimeEndpoint := runtimeEndpointForListener(endpoint, listener)
 	webOptions := httpd.WebEndpointOptions{
 		NamespaceID: ns.DBHash,
-		ReuseAddr:   startedForRestartWeb,
+		DataDir:     ns.DataDir,
 		GOOS:        runtime.GOOS,
 		Daemon:      runtimeEndpoint,
 		Config:      startup.Web,
 	}
-	webEndpoint, err := httpd.ResolveWebEndpoint(webOptions)
+	webEndpoint, err := httpd.ResolveWebEndpoint(ctx, webOptions)
 	if err != nil {
 		return err
 	}
@@ -1663,23 +1666,13 @@ func runDaemonProcess(
 	}
 	browserEndpoint := webEndpoint
 	if webEndpoint.Shared && !insecureReadonly {
-		local, err := httpd.ResolveLocalWebEndpoint(webOptions, dcfg.Auth)
+		local, err := httpd.ResolveLocalWebEndpoint(ctx, webOptions, dcfg.Auth)
 		if err != nil {
 			return err
 		}
 		if local.Listener != nil {
 			defer func() { _ = local.Listener.Close() }()
 			browserEndpoint = local
-		}
-	}
-	if restart != nil && startup.Web.PublicOrigin == "" {
-		if webEndpoint.Shared {
-			if httpd.PreferredRestartAddress(endpoint.Address, runtimeEndpoint.Address) != "" {
-				restart.primaryAddr = runtimeEndpoint.Address
-			}
-		}
-		if !browserEndpoint.OriginStable {
-			restart.webAddr = browserEndpoint.Endpoint.Address
 		}
 	}
 	autostarted := os.Getenv(daemonruntime.AutoStartMarkerEnv) == "1"
@@ -2990,12 +2983,9 @@ func runtimeEndpointForListener(endpoint kitdaemon.Endpoint, listener net.Listen
 	if endpoint.Network != "tcp" {
 		return endpoint
 	}
-	host, port, err := net.SplitHostPort(endpoint.Address)
+	host, _, err := net.SplitHostPort(endpoint.Address)
 	if err != nil {
 		return kitdaemon.Endpoint{Network: kitdaemon.NetworkTCP, Address: listener.Addr().String()}
-	}
-	if port != "0" {
-		return endpoint
 	}
 	_, boundPort, err := net.SplitHostPort(listener.Addr().String())
 	if err != nil {

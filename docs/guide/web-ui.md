@@ -523,11 +523,11 @@ API, and MCP results keep the network address so they work on every computer. If
 Kata has a token, those links ask for it even on this one. Setting `require_token_identity`, proxy
 sign-in, or `[web].public_origin` turns the extra address off.
 
-Kata picks the port for the loopback address. `kata daemon restart` keeps it
-unless another program has taken it, and then picks another. Stopping and
-starting the daemon can also change it. When the port changes, bookmarks to the
-old address stop working and your browser preferences reset. Run `kata ui` to
-open the current address.
+Kata picks a free port for the loopback address the first time it starts with a
+new data folder, and uses that port again each time it starts. If another program
+has taken the port, Kata picks a free one and keeps that instead. When the port
+changes, bookmarks to the old address stop working and your browser preferences
+reset. Run `kata ui` to open the current address.
 
 Local sign-in works only at the loopback address. You can't use that session to
 manage tokens, teams, or project access, or to view the token audit log. If Kata

@@ -10,6 +10,11 @@ All notable changes to kata, grouped by release. Versioned releases start with
 ## Unreleased
 
 - Change a display setting in one browser tab without undoing another setting you changed in a different tab.
+- Keep bookmarks and browser preferences after Kata stops and starts. Its web
+  page now opens at the same address each time. If another program has taken the
+  port, Kata picks a free one and keeps that. A port you set in your config still
+  wins. The address can change once more when you update to this version. See
+  [Browser authority and deployment](guide/web-ui.md#browser-authority-and-deployment).
 - Open Kata in a browser without the token on the computer it runs on, even when
   `listen` is a network address such as a Tailscale IP. `kata ui` and
   `kata daemon status` now use a loopback address there, and other computers

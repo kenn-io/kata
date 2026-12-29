@@ -504,7 +504,8 @@
   }
 
   function handleTitleKeydown(event: KeyboardEvent): void {
-    if (event.key === 'Enter' && !isComposingKey(event)) {
+    if (isComposingKey(event)) return
+    if (event.key === 'Enter') {
       event.preventDefault()
       void commitTitle()
     } else if (event.key === 'Escape') {
@@ -569,6 +570,7 @@
   let detailFrame: HTMLDivElement | null = $state(null)
 
   function handleBodyKeydown(event: KeyboardEvent): void {
+    if (isComposingKey(event)) return
     if (event.key === 'Escape') {
       event.preventDefault()
       editingBody = false

@@ -217,20 +217,20 @@ func TestLocalEmbeddingsInitialIndexingProgress(t *testing.T) {
 
 func TestLocalEmbeddingsTurnOffAdministration(t *testing.T) {
 	for _, tc := range []struct {
-		name             string
-		kind             httpd.PrincipalKind
-		configured, busy bool
-		want             int
+		name    string
+		kind    httpd.PrincipalKind
+		fixture daemontest.LocalEmbeddingsFixture
+		want    int
 	}{
-		{"administrator", httpd.PrincipalWebLocal, true, false, http.StatusAccepted},
-		{"member", httpd.PrincipalDBToken, true, false, http.StatusForbidden},
-		{"off", httpd.PrincipalWebLocal, false, false, http.StatusConflict},
-		{"busy", httpd.PrincipalWebLocal, true, true, http.StatusConflict},
+		{"administrator", httpd.PrincipalWebLocal, daemontest.LocalEmbeddingsFixture{Configured: true}, http.StatusAccepted},
+		{"member", httpd.PrincipalDBToken, daemontest.LocalEmbeddingsFixture{Configured: true}, http.StatusForbidden},
+		{"before setup", httpd.PrincipalWebLocal, daemontest.LocalEmbeddingsFixture{}, http.StatusAccepted},
+		{"off", httpd.PrincipalWebLocal, daemontest.LocalEmbeddingsFixture{Off: true}, http.StatusConflict},
+		{"busy", httpd.PrincipalWebLocal, daemontest.LocalEmbeddingsFixture{Busy: true}, http.StatusConflict},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			fixture := &daemontest.LocalEmbeddingsFixture{Configured: tc.configured, Busy: tc.busy}
 			mux := http.NewServeMux()
-			registerLocalEmbeddingsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), httpd.Config{LocalEmbeddings: fixture})
+			registerLocalEmbeddingsHandlers(humago.New(mux, huma.DefaultConfig("test", "1")), httpd.Config{LocalEmbeddings: &tc.fixture})
 			response := httptest.NewRecorder()
 			mux.ServeHTTP(response, httptest.NewRequestWithContext(httpd.WithPrincipal(t.Context(), httpd.Principal{Kind: tc.kind}), http.MethodDelete, "/api/v1/embeddings/local", nil))
 			require.Equal(t, tc.want, response.Code, response.Body.String())
