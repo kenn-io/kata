@@ -746,6 +746,67 @@ describe('AppShell', () => {
       expect(screen.getByText('Fix the parser')).toBeTruthy()
     })
 
+    test.each([
+      { where: 'the same column', parentFields: { owner: 'user-b' }, unfolded: true },
+      {
+        where: 'another column',
+        parentFields: { metadata: { 'work.attention': 'needed' } },
+        unfolded: false,
+      },
+    ])(
+      'unfolds a parent the filter hid only when it shows in $where',
+      async ({ parentFields, unfolded }) => {
+        const { current, parent } = snapshotWithSubtask()
+        const child = current.collection[1]!
+        child.labels = ['bug']
+        const route: AppRoute = { kind: 'kata', projectUID, graph: false, board: true, filters }
+        let preferences: Preferences = {
+          ...defaultPreferences,
+          collapsedBoardParents: [parent.uid],
+        }
+        const onMoveBoardIssue = vi.fn(async () => true)
+        const view = render(AppShell, {
+          props: {
+            route: { ...route, filters: { ...filters, label: ['bug'] } },
+            snapshot: { ...current, collection: [child] },
+            preferences,
+            loading: false,
+            ...mutationProps(),
+            onNavigate: vi.fn(),
+            onCreateProject: vi.fn(async () => ({ changed: true })),
+            onMoveBoardIssue,
+            onPreferencesChange: (next: Preferences) => {
+              preferences = next
+              // After the effect that saved them, as the app applies them.
+              queueMicrotask(() => void view.rerender({ preferences: next }))
+            },
+          },
+        })
+
+        // Open to In progress.
+        await fireEvent.keyDown(screen.getByRole('button', { name: /^Fix the parser/ }), {
+          key: 'ArrowRight',
+          altKey: true,
+        })
+        await waitFor(() => expect(onMoveBoardIssue).toHaveBeenCalled())
+        await new Promise((resolve) => setTimeout(resolve))
+        await view.rerender({
+          route,
+          snapshot: {
+            ...current,
+            collection: [
+              { ...parent, ...parentFields },
+              { ...child, owner: 'user-b' },
+            ],
+          },
+        })
+
+        await waitFor(() =>
+          expect(preferences.collapsedBoardParents).toEqual(unfolded ? [] : [parent.uid]),
+        )
+      },
+    )
+
     test('adds a card to the project from the Open column', async () => {
       const onCreateBoardIssue = vi.fn(async () => true)
       render(AppShell, {
