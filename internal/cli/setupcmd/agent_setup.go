@@ -11,7 +11,6 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -19,6 +18,7 @@ import (
 	"go.kenn.io/kit/agentmcp"
 	"go.kenn.io/kit/agentsetup"
 	"go.kenn.io/kit/pathresolve"
+	"go.kenn.io/kit/tui/termtext"
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/config"
@@ -616,10 +616,12 @@ func writeAgentSetupReportText(w io.Writer, report agentsetup.Report, checkComma
 	if !hasOKNote {
 		return report.WriteText(w, checkCommand)
 	}
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	rows := make([][]string, 0, len(report.Rows))
+	wordBreaks := strings.NewReplacer("\r", " ", "\v", " ", "\f", " ")
 	failures := 0
 	for _, row := range report.Rows {
-		state, detail := string(row.State), row.Reason
+		reason := termtext.SanitizeLine(wordBreaks.Replace(row.Reason))
+		state, detail := string(row.State), reason
 		if row.State == agentsetup.StateUntrusted || row.State == agentsetup.StateModified {
 			state = "needs you"
 		}
@@ -628,8 +630,8 @@ func writeAgentSetupReportText(w io.Writer, report agentsetup.Report, checkComma
 			detail = fmt.Sprintf("%d tools", *row.ToolCount)
 		case row.State == agentsetup.StateOK && row.HookCount > 0:
 			detail = fmt.Sprintf("%s in %s", agentSetupCount(row.HookCount, "hook"), agentSetupHomePath(row.ConfigPath))
-			if row.Reason != "" {
-				detail += " (" + row.Reason + ")"
+			if reason != "" {
+				detail += " (" + reason + ")"
 			}
 		case row.State != agentsetup.StateOK:
 			failures++
@@ -641,11 +643,9 @@ func writeAgentSetupReportText(w io.Writer, report agentsetup.Report, checkComma
 			}
 			detail += row.NextStep
 		}
-		if _, err := fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", agentSetupTextCell(row.AgentName), agentSetupTextCell(row.Piece), agentSetupTextCell(state), agentSetupTextCell(detail)); err != nil {
-			return err
-		}
+		rows = append(rows, []string{row.AgentName, row.Piece, state, detail})
 	}
-	if err := tw.Flush(); err != nil {
+	if err := termtext.WriteTable(w, rows); err != nil {
 		return err
 	}
 	summary := "Done."
@@ -657,10 +657,6 @@ func writeAgentSetupReportText(w io.Writer, report agentsetup.Report, checkComma
 	}
 	_, err := fmt.Fprintln(w, summary)
 	return err
-}
-
-func agentSetupTextCell(s string) string {
-	return strings.NewReplacer("\n", " ", "\r", " ", "\t", " ", "\v", " ", "\f", " ", "\xff", " ").Replace(s)
 }
 
 func agentSetupCount(n int, noun string) string {
