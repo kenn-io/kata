@@ -131,9 +131,18 @@ func TestDaemonPrimaryBindUsesCurrentSettings(t *testing.T) {
 				addresses = append(addresses, endpoint.Address)
 				return nil, wantErr
 			}
+			var logs bytes.Buffer
+			defer log.SetOutput(log.Writer())
+			log.SetOutput(&logs)
 			err = runDaemonProcess(t.Context(), tc.listen, false, true, false, nil, io.Discard)
 			require.ErrorIs(t, err, wantErr)
 			require.Equal(t, tc.want, addresses)
+			if tc.name == "automatic" {
+				assert.Contains(t, logs.String(), "could not reuse")
+				assert.Contains(t, logs.String(), "127.0.0.1:12345")
+			} else {
+				assert.NotContains(t, logs.String(), "could not reuse")
+			}
 		})
 	}
 }

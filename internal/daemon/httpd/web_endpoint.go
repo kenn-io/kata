@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/url"
 	"path/filepath"
@@ -167,14 +168,14 @@ func bindWebEndpoint(ctx context.Context, options WebEndpointOptions, portFile s
 	if address == "" {
 		address = "127.0.0.1:0"
 	}
-	_, requestedPort, err := net.SplitHostPort(address)
+	_, _, err := net.SplitHostPort(address)
 	if err != nil {
 		return WebEndpoint{}, fmt.Errorf("web endpoint: invalid listen address %q: %w", address, err)
 	}
 
 	var listener net.Listener
 	if options.Config.PublicOrigin == "" {
-		listener, err = kitdaemon.ListenWithSavedPort(ctx, address, filepath.Join(options.DataDir, portFile), listen)
+		listener, err = ListenWithSavedPort(ctx, address, filepath.Join(options.DataDir, portFile), listen)
 	} else {
 		listener, err = listen(ctx, "tcp", address)
 	}
@@ -186,11 +187,21 @@ func bindWebEndpoint(ctx context.Context, options WebEndpointOptions, portFile s
 	if origin == "" {
 		origin = "http://" + actual
 	}
-	stable := requestedPort != "0" || options.Config.PublicOrigin != ""
 	return WebEndpoint{
 		Endpoint:     kitdaemon.Endpoint{Network: kitdaemon.NetworkTCP, Address: actual},
 		Listener:     listener,
 		Origin:       origin,
-		OriginStable: stable,
+		OriginStable: true,
 	}, nil
+}
+
+// ListenWithSavedPort warns when kit has to abandon a saved browser address.
+func ListenWithSavedPort(ctx context.Context, requested, portFile string, listen func(context.Context, string, string) (net.Listener, error)) (net.Listener, error) {
+	return kitdaemon.ListenWithSavedPort(ctx, requested, portFile, func(ctx context.Context, network, address string) (net.Listener, error) {
+		listener, err := listen(ctx, network, address)
+		if err != nil && address != requested {
+			slog.Warn("could not reuse saved browser address", "address", address, "error", err)
+		}
+		return listener, err
+	})
 }

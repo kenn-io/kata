@@ -1,8 +1,10 @@
 package httpd
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -30,7 +32,7 @@ func TestResolveWebEndpointDefaultUsesAssignedPort(t *testing.T) {
 	assert.Equal(t, "127.0.0.1", host)
 	assert.NotEqual(t, "0", port)
 	assert.Equal(t, "http://"+resolved.Endpoint.Address, resolved.Origin)
-	assert.False(t, resolved.OriginStable)
+	assert.True(t, resolved.OriginStable)
 	assert.False(t, resolved.Shared)
 }
 
@@ -42,9 +44,14 @@ func TestResolveWebEndpointSavedPort(t *testing.T) {
 		addresses = append(addresses, address)
 		return nil, errors.New("stop")
 	}
+	var logs bytes.Buffer
+	defer log.SetOutput(log.Writer())
+	log.SetOutput(&logs)
 	_, err := resolveWebEndpoint(t.Context(), options, listen)
 	require.Error(t, err)
 	assert.Equal(t, []string{"127.0.0.1:12345", "127.0.0.1:0"}, addresses)
+	assert.Contains(t, logs.String(), "could not reuse")
+	assert.Contains(t, logs.String(), "127.0.0.1:12345")
 	addresses = nil
 	options.Config.PublicOrigin = "https://daemon.example"
 	_, err = resolveWebEndpoint(t.Context(), options, listen)
@@ -67,7 +74,7 @@ func TestResolveWebEndpointConfiguredZeroUsesAssignedPort(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEqual(t, "0", port)
 	assert.Equal(t, "http://"+resolved.Endpoint.Address, resolved.Origin)
-	assert.False(t, resolved.OriginStable)
+	assert.True(t, resolved.OriginStable)
 	assert.False(t, resolved.Shared)
 }
 
@@ -219,7 +226,7 @@ func TestResolveLocalWebEndpoint(t *testing.T) {
 			require.NotNil(t, local.Listener)
 			defer func() { _ = local.Listener.Close() }()
 			assert.True(t, local.AllowsLocalSession(tc.auth))
-			assert.False(t, local.OriginStable)
+			assert.True(t, local.OriginStable)
 		})
 	}
 }

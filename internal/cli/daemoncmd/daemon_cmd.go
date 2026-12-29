@@ -1616,7 +1616,7 @@ func runDaemonProcess(
 	// Only the owner may replace the saved port. Close it before releasing
 	// ownership so a replacement can bind the same port.
 	if listener == nil {
-		listener, err = kitdaemon.ListenWithSavedPort(ctx, endpoint.Address, filepath.Join(ns.DataDir, "daemon.port"), func(ctx context.Context, network, address string) (net.Listener, error) {
+		listener, err = httpd.ListenWithSavedPort(ctx, endpoint.Address, filepath.Join(ns.DataDir, "daemon.port"), func(ctx context.Context, network, address string) (net.Listener, error) {
 			return listenPrimaryDaemon(ctx, kitdaemon.Endpoint{Network: network, Address: address}, kitdaemon.WithRuntimeStore(runtimeStore))
 		})
 		if err != nil {

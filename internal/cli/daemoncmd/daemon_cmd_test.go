@@ -989,15 +989,20 @@ func TestAutostartDaemonPublishesRuntimeThenExitsAfterIdleTimeout(t *testing.T) 
 	require.ErrorIs(t, err, os.ErrNotExist, "idle exit left a discoverable runtime record")
 }
 
-func TestDaemonRestrictsUnixSocketToOwner(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows daemons listen on TCP")
-	}
+func useShortRuntimeDir(t *testing.T) {
+	t.Helper()
 	// Short, to stay within the Unix socket path limit.
 	runtimeDir, err := os.MkdirTemp("", "kata-rt-")
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(runtimeDir)) })
 	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+}
+
+func TestDaemonRestrictsUnixSocketToOwner(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows daemons listen on TCP")
+	}
+	useShortRuntimeDir(t)
 
 	// Leave the socket as umask 022 would, without changing the process umask.
 	originalListen := listenPrimaryDaemon
@@ -1019,10 +1024,7 @@ func TestDaemonRestrictsUnixSocketToOwner(t *testing.T) {
 
 func TestDaemonDoesNotPublishRuntimeBeforeEmbeddingInitializationCompletes(t *testing.T) {
 	clitest.ResetFlags(t)
-	runtimeDir, err := os.MkdirTemp("", "kata-rt-")
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, os.RemoveAll(runtimeDir)) })
-	t.Setenv("XDG_RUNTIME_DIR", runtimeDir)
+	useShortRuntimeDir(t)
 	home := clitest.SetupKataEnv(t)
 	t.Setenv("PORT", "")
 	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(`
@@ -1107,6 +1109,7 @@ func TestDaemonLocalBrowserOnSharedNetwork(t *testing.T) {
 	t.Setenv("KATA_WEB_LISTEN", occupied.Addr().String())
 	_, record := readRuntimeRecordFromStartedDaemon(t, "0.0.0.0:0")
 	local := record.Metadata["web_origin"]
+	assert.Equal(t, "true", record.Metadata["web_origin_stable"])
 	require.True(t, strings.HasPrefix(local, "http://127.0.0.1:"), local)
 	require.Contains(t, strings.Split(record.Metadata["web_capabilities"], ","), "loopback")
 
@@ -1158,7 +1161,7 @@ func TestDaemonLocalBrowserOnSharedNetwork(t *testing.T) {
 		var policy httpd.UIPolicy
 		require.NoError(t, json.NewDecoder(resp.Body).Decode(&policy))
 		assert.Equal(t, origin, policy.Origin)
-		assert.Equal(t, origin == shared, policy.OriginStable)
+		assert.True(t, policy.OriginStable)
 	}
 }
 
