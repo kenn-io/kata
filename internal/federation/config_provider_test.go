@@ -160,9 +160,13 @@ func TestReconcileProviderProcess(_ *testing.T) {
 
 func waitForTimerCount(t *testing.T, clock *manualClock, count int) {
 	t.Helper()
-	require.Eventually(t, func() bool {
-		return len(clock.snapshotDurations()) == count
-	}, time.Second, time.Millisecond)
+	// The provider subprocess must finish before the retry is scheduled.
+	clock.mu.Lock()
+	defer clock.mu.Unlock()
+	for len(clock.durations) < count {
+		clock.scheduled.Wait()
+	}
+	require.Len(t, clock.durations, count)
 }
 
 func TestRemovedProviderCleanupDoesNotFollowReusedName(t *testing.T) {

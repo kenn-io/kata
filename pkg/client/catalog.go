@@ -56,12 +56,8 @@ func DaemonCatalog() ([]CatalogDaemon, error) {
 	}
 	daemons := make([]CatalogDaemon, 0, len(cfg.Daemons))
 	for _, d := range cfg.Daemons {
-		var certificate string
-		if d.Certificate != nil {
-			certificate = *d.Certificate
-		}
 		daemons = append(daemons, CatalogDaemon{
-			Certificate:   certificate,
+			Certificate:   d.CertificatePEM(),
 			Name:          d.Name,
 			Local:         d.Local,
 			Endpoint:      d.DisplayEndpoint(),

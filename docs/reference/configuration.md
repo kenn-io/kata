@@ -526,6 +526,12 @@ trust settings. Redirects must stay on the original scheme, host and port.
 To rotate trust, include both certificates during the transition, then
 remove the old one. Restart long-running clients to load changed settings.
 
+When you enroll a project or connect a bridge through this entry, Kata saves
+the certificate bundle with the project grant. Sync and disconnect use that
+bundle and the project's own token, even after a restart. After changing the
+bundle, let configured project mappings reconcile and reconnect existing
+bridges to refresh their saved certificates.
+
 A catalog entry's static bearer credential uses `token` > `token_file` > `token_env`.
 On a device, prefer `token_file` to keep the token out of `config.toml`:
 
@@ -1276,12 +1282,12 @@ credential_provider = ["access-helper", "credentials", "--profile", "work"]
 | `intent` | Required: `read_only`, `collaborate`, or `migrate`. |
 | `credential_provider` | Nonempty executable/argument array. Kata executes it directly, without a shell. |
 | `actor` | Must be absent; the provider supplies the approved actor. |
-| Catalog `token`, `token_file`, `token_env` | Must be absent for a provider mapping. |
+| Catalog `token`, `token_file`, `token_env`, `credential_provider` | Must be absent for a provider mapping. |
 
 Provider mappings require HTTPS even if the catalog sets `allow_insecure`. The
 helper approves a credential for an exact HTTPS destination, and the catalog's
-plaintext opt-in does not change that contract. When you use a private
-certificate authority, install the hub's CA in the daemon's trust store.
+plaintext opt-in does not change that contract. To trust a private certificate
+authority for this hub alone, set [`certificate` on the named daemon](#named-remote-daemons).
 
 Each `intent` value controls what the hub grants:
 

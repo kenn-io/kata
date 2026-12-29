@@ -33,17 +33,35 @@ func (c CatalogTransport) Anonymous() CatalogTransport {
 	return c
 }
 
+// CertificatePEM returns the entry's trust bundle without any credentials.
+func (d CatalogDaemonConfig) CertificatePEM() string {
+	if d.Certificate == nil {
+		return ""
+	}
+	return *d.Certificate
+}
+
+// CertificateTransport builds a TLS-only policy for a catalog entry or a
+// saved project grant. An invalid bundle must never fall back to system trust.
+func CertificateTransport(endpoint, certificate string) (CatalogTransport, error) {
+	origin, err := httpurl.CanonicalHTTPOrigin(endpoint)
+	if err != nil || !strings.HasPrefix(origin, "https://") {
+		return CatalogTransport{}, errors.New("certificate requires an HTTPS daemon URL")
+	}
+	roots, err := daemonCertificatePool(certificate)
+	if err != nil {
+		return CatalogTransport{}, err
+	}
+	return CatalogTransport{roots: roots}, nil
+}
+
 func (d *CatalogDaemonConfig) prepareTransport() error {
 	if d.Certificate != nil {
-		origin, err := httpurl.CanonicalHTTPOrigin(d.URL)
-		if err != nil || !strings.HasPrefix(origin, "https://") {
-			return errors.New("certificate requires an HTTPS daemon URL")
-		}
-		roots, err := daemonCertificatePool(*d.Certificate)
+		transport, err := CertificateTransport(d.URL, *d.Certificate)
 		if err != nil {
 			return err
 		}
-		d.Transport.roots = roots
+		d.Transport = transport
 	}
 	if args := d.CredentialProvider; args != nil {
 		if d.Local {

@@ -34,6 +34,20 @@ func (p BearerPolicy) ConfigureClient(c *http.Client, baseURL, token string) err
 	return nil
 }
 
+// ConfigureBearerClient uses only the project grant for authorization.
+// The grant retains the hub's TLS roots independently of catalog credentials.
+func (credential FederationCredential) ConfigureBearerClient(client *http.Client, trustPrivateNetwork bool) error {
+	p := BearerPolicy{AllowInsecurePlaintext: credential.AllowInsecure, TrustPrivateNetwork: trustPrivateNetwork}
+	if credential.Certificate != "" {
+		transport, err := CertificateTransport(credential.HubURL, credential.Certificate)
+		if err != nil {
+			return err
+		}
+		p.CatalogTransport = transport
+	}
+	return p.ConfigureClient(client, credential.HubURL, credential.Token)
+}
+
 // ResolvedBearerTrustPrivateNetwork reports the operator's configured
 // private-network trust decision ([auth].trust_private_network, or
 // KATA_TRUST_PRIVATE_NETWORK when the config cannot be read).

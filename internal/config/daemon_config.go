@@ -555,6 +555,27 @@ func ReadDaemonCatalogAndAuthPolicy() (*DaemonConfig, error) {
 	return ParseDaemonCatalog(path, data)
 }
 
+// ParseDaemonCatalogEdit checks a proposed catalog against dependent project
+// mappings. Ordinary catalog reads must still work to repair a broken mapping.
+func ParseDaemonCatalogEdit(path string, data []byte) (*DaemonConfig, error) {
+	cfg, err := ParseDaemonCatalog(path, data)
+	if err != nil {
+		return nil, err
+	}
+	var file struct {
+		Federation FederationConfig `toml:"federation"`
+	}
+	if _, err := toml.Decode(string(data), &file); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	cfg.Federation = file.Federation
+	trimFederationConfig(cfg)
+	if err := validateFederationConfig(cfg); err != nil {
+		return nil, fmt.Errorf("%w. Update the project mapping before changing its hub", err)
+	}
+	return cfg, nil
+}
+
 // ParseDaemonCatalog validates a config snapshot without reading any credentials.
 // Callers editing the catalog can check the proposed file before replacing it.
 func ParseDaemonCatalog(path string, data []byte) (*DaemonConfig, error) {

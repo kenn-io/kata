@@ -11,7 +11,6 @@ import (
 	"unicode"
 
 	"github.com/spf13/cobra"
-	"go.kenn.io/kit/atomicfile"
 	"go.kenn.io/kit/configedit"
 
 	"go.kenn.io/kata/internal/cli"
@@ -190,15 +189,11 @@ func editRemote(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	cfg, err := config.ParseDaemonCatalog(path, proposed)
+	cfg, err := config.ParseDaemonCatalogEdit(path, proposed)
 	if err != nil {
-		return remoteUsage(err.Error())
+		return remoteUsage(fmt.Sprintf("cannot %s remote %q: %v", cmd.Name(), change.name, err))
 	}
-	mode := atomicfile.WithPreserveMode()
-	if change.entry["token"] != nil {
-		mode = atomicfile.WithPrivate()
-	}
-	if err := writeConfigSnapshotWithMode(path, original, existed, proposed, mode); err != nil {
+	if err := writeConfigSnapshotWithMode(path, original, existed, proposed, change.entry["token"] != nil); err != nil {
 		return err
 	}
 	if cli.CurrentOutputMode() == cli.OutputJSON {

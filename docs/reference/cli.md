@@ -3133,7 +3133,8 @@ fields are `token`, `token_file`, `token_env`, `credential_provider`,
 `certificate` and the boolean `activate`. See
 [named remote daemons](configuration.md#named-remote-daemons) for certificate
 and credential rules. Invalid input exits 2 and leaves the file unchanged.
-Saving an inline `token` makes the file private to your account. Prefer
+Saving an inline `token` makes the file private to your account (mode
+`0600` on Unix), even when you resubmit the same settings. Prefer
 `token_file`, `token_env` or a helper to keep secrets out of this file.
 
 The command adds the entry or replaces it in place. Include every setting
@@ -3142,6 +3143,10 @@ intact. `activate: true` sets `active_daemon`. Omitting it or setting it to
 false leaves the selection unchanged. Use `select` to change the default
 without resubmitting credentials. Removing the active entry clears the
 default. Removing another entry leaves the default alone.
+
+If a `[[federation.project]]` mapping uses the remote as its hub, Kata
+rejects removal and any change that would invalidate the mapping. Update
+the mapping first. A rejected edit leaves the file and selection unchanged.
 
 `list --json` returns `active_daemon` and a `daemons` array in file order.
 Each remote includes `name`, `url`, `token_source` and `pinned`. Listing

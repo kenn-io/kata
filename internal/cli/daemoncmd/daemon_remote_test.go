@@ -99,3 +99,81 @@ func TestDaemonRemoteInvalidInputDoesNotWrite(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, original, string(data))
 }
+
+func TestDaemonRemoteIdenticalSettings(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix file modes")
+	}
+	path := filepath.Join(clitest.SetupKataEnv(t), "config.toml")
+	for _, tc := range []struct {
+		auth string
+		mode os.FileMode
+	}{
+		{`"token":"example-bearer"`, 0o600},
+		{`"token_env":"EXAMPLE_TOKEN"`, 0o644},
+	} {
+		input := `{"version":1,"name":"team","url":"https://kata.example.test",` + tc.auth + `}`
+		configure := func() {
+			t.Helper()
+			_, stderr, err := clitest.ExecuteRootCaptureWithInput(t.Context(), t, input, "daemon", "remote", "configure")
+			require.NoError(t, err, stderr)
+		}
+		configure()
+		before, _, err := cli.ReadDaemonConfig(path)
+		require.NoError(t, err)
+		require.NoError(t, os.Chmod(path, 0o644)) // #nosec G302 -- simulate an existing shared config.
+		original, err := os.Stat(path)
+		require.NoError(t, err)
+		configure()
+		after, _, err := cli.ReadDaemonConfig(path)
+		require.NoError(t, err)
+		assert.Equal(t, before, after)
+		current, err := os.Stat(path)
+		require.NoError(t, err)
+		assert.Equal(t, tc.mode, current.Mode().Perm())
+		if tc.mode == 0o644 {
+			assert.True(t, os.SameFile(original, current), "unchanged public settings should not replace the file")
+		}
+	}
+}
+
+func TestDaemonRemoteProtectsFederationMappings(t *testing.T) {
+	const original = `active_daemon = "team"
+[[daemon]]
+name = "team"
+url = "https://kata.example.test"
+[[federation.project]]
+hub = "team"
+spoke_project = "spoke-project"
+hub_project = "hub-project"
+intent = "collaborate"
+credential_provider = ["example-helper"]
+`
+	for _, tc := range []struct {
+		name, input, problem string
+	}{
+		{"remove", "", "team"},
+		{"token", `{"version":1,"name":"team","url":"https://kata.example.test","token":"example-bearer"}`, "credential_provider"},
+		{"provider", `{"version":1,"name":"team","url":"https://kata.example.test","credential_provider":["example-other"]}`, "credential_provider"},
+		{"plaintext", `{"version":1,"name":"team","url":"http://127.0.0.1:8443"}`, "HTTPS"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(clitest.SetupKataEnv(t), "config.toml")
+			require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+			_, err := config.ReadDaemonConfig()
+			require.NoError(t, err)
+			args := []string{"daemon", "remote", "configure", "--json"}
+			if tc.input == "" {
+				args = []string{"daemon", "remote", "remove", "team", "--json"}
+			}
+			out, stderr, err := clitest.ExecuteRootCaptureWithInput(t.Context(), t, tc.input, args...)
+			data, _, readErr := cli.ReadDaemonConfig(path)
+			require.NoError(t, readErr)
+			assert.Equal(t, original, string(data))
+			message := clitest.RequireCLIError(t, err, cli.ExitUsage).Message
+			assert.Contains(t, message, "federation.project")
+			assert.Contains(t, message, tc.problem)
+			assert.NotContains(t, out+stderr+message, "example-bearer")
+		})
+	}
+}

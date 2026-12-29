@@ -23,10 +23,10 @@ func (e configWriteError) Unwrap() error { return e.error }
 
 // writeConfigSnapshot refuses a changed config before atomically replacing it.
 func writeConfigSnapshot(path string, original []byte, existed bool, proposed []byte) error {
-	return writeConfigSnapshotWithMode(path, original, existed, proposed, atomicfile.WithPreserveMode())
+	return writeConfigSnapshotWithMode(path, original, existed, proposed, false)
 }
 
-func writeConfigSnapshotWithMode(path string, original []byte, existed bool, proposed []byte, mode atomicfile.Option) error {
+func writeConfigSnapshotWithMode(path string, original []byte, existed bool, proposed []byte, private bool) error {
 	latest, latestExists, err := cli.ReadDaemonConfig(path)
 	if err != nil {
 		return fmt.Errorf("read configuration before writing: %w", err)
@@ -34,7 +34,11 @@ func writeConfigSnapshotWithMode(path string, original []byte, existed bool, pro
 	if latestExists != existed || !bytes.Equal(latest, original) {
 		return fmt.Errorf("configuration %q changed; try again", path)
 	}
-	if bytes.Equal(original, proposed) {
+	mode := atomicfile.WithPreserveMode()
+	if private {
+		// An unchanged inline secret can still be in a readable file.
+		mode = atomicfile.WithPrivate()
+	} else if bytes.Equal(original, proposed) {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {

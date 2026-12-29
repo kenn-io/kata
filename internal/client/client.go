@@ -372,6 +372,7 @@ const SSEHandshakeTimeout = 10 * time.Second
 // is non-zero only for SSE clients.
 type Opts struct {
 	FederationSigning     *signingpolicy.Source
+	FederationCertificate string
 	Timeout               time.Duration
 	ResponseHeaderTimeout time.Duration
 	AllowInsecure         bool
