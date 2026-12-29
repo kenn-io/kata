@@ -1861,10 +1861,9 @@
         onClearFilters={clearCardFilters}
         collapsedColumns={preferences.collapsedBoardColumns}
         onToggleColumn={(id: string) => toggleBoardFold('collapsedBoardColumns', id)}
-        foldedParents={filtered ? [] : preferences.collapsedBoardParents}
-        onToggleParent={filtered
-          ? undefined
-          : (uid: string) => toggleBoardFold('collapsedBoardParents', uid)}
+        {filtered}
+        foldedParents={preferences.collapsedBoardParents}
+        onToggleParent={(uid: string) => toggleBoardFold('collapsedBoardParents', uid)}
       />
     {/key}
   </div>

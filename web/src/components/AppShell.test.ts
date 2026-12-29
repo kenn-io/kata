@@ -703,6 +703,49 @@ describe('AppShell', () => {
       expect(screen.queryByText('Fix the parser')).toBeNull()
     })
 
+    test('unfolds the parent when a subtask moves into its column during a filter', async () => {
+      const onPreferencesChange = vi.fn<(preferences: Preferences) => void>()
+      const onMoveBoardIssue = vi.fn(async () => true)
+      const { current, parent } = snapshotWithSubtask()
+      const child = current.collection[1]!
+      parent.owner = 'user-b'
+      parent.labels = ['bug']
+      child.labels = ['bug']
+      const route: AppRoute = { kind: 'kata', projectUID, graph: false, board: true, filters }
+      const view = render(AppShell, {
+        props: {
+          route: { ...route, filters: { ...filters, label: ['bug'] } },
+          snapshot: current,
+          preferences: { ...defaultPreferences, collapsedBoardParents: [parent.uid] },
+          loading: false,
+          ...mutationProps(),
+          onNavigate: vi.fn(),
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+          onMoveBoardIssue,
+          onPreferencesChange,
+        },
+      })
+
+      // Open to In progress.
+      await fireEvent.keyDown(screen.getByRole('button', { name: /^Fix the parser/ }), {
+        key: 'ArrowRight',
+        altKey: true,
+      })
+
+      await waitFor(() => expect(onMoveBoardIssue).toHaveBeenCalled())
+      await waitFor(() =>
+        expect(onPreferencesChange).toHaveBeenCalledWith(
+          expect.objectContaining({ collapsedBoardParents: [] }),
+        ),
+      )
+      await view.rerender({
+        route,
+        snapshot: { ...current, collection: [parent, { ...child, owner: 'user-b' }] },
+        preferences: onPreferencesChange.mock.lastCall![0],
+      })
+      expect(screen.getByText('Fix the parser')).toBeTruthy()
+    })
+
     test('adds a card to the project from the Open column', async () => {
       const onCreateBoardIssue = vi.fn(async () => true)
       render(AppShell, {

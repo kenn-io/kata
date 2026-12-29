@@ -122,6 +122,8 @@
     onToggleColumn?: ((columnID: BoardColumnID) => void) | undefined
     foldedParents?: readonly string[] | undefined
     onToggleParent?: ((uid: string) => void) | undefined
+    /** A filter or search is active: saved folds are ignored and arrows hidden. */
+    filtered?: boolean
     /** Creates an issue from the Open column. */
     onAddCard?:
       | ((title: string, forceNew?: boolean) => Promise<boolean | { candidates: MatchingTask[] }>)
@@ -166,6 +168,7 @@
     collapsedColumns = [],
     foldedParents = [],
     onToggleParent = undefined,
+    filtered = false,
     onToggleColumn = undefined,
     onAddCard = undefined,
     highlightRemoteChanges = true,
@@ -299,7 +302,7 @@
   let board = $derived(
     buildBoard(issues, {
       doneLimit,
-      folded,
+      ...(filtered ? {} : { folded }),
       pending,
       viewer,
       doneTotal: serverPaged ? doneTotal : undefined,
@@ -466,7 +469,7 @@
   // Any folded parent above the card in its column would keep it hidden.
   // seen stops a parent cycle from looping forever.
   function unfoldAbove(issue: KataTaskSummary, target: BoardColumnID): void {
-    const seen = new Set<string>()
+    const seen = new SvelteSet<string>()
     let parent = issue.parent ? issuesByUID.get(issue.parent.uid) : undefined
     while (parent && !seen.has(parent.uid) && currentColumn(parent) === target) {
       seen.add(parent.uid)
@@ -937,7 +940,10 @@
                   {@const below = column.descendants.get(issue.uid)}
                   <!-- Closed never folds, and a filter or search takes the arrows away. -->
                   {@const foldable =
-                    column.id !== 'done' && onToggleParent !== undefined && below !== undefined}
+                    column.id !== 'done' &&
+                    !filtered &&
+                    onToggleParent !== undefined &&
+                    below !== undefined}
                   {@const isFolded = foldable && folded.has(issue.uid)}
                   <li
                     class="card"
