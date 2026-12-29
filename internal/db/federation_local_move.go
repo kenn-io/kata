@@ -40,19 +40,19 @@ const federationMovedAwayMark = "moved"
 // queue a move that requires nonexistent source credentials.
 const federationLocalMoveMark = "local_move"
 
-// federationLocalMovePrefix stores durable local-move hold records keyed by
+// FederationLocalMovePrefix stores durable local-move hold records keyed by
 // immutable issue UID so protection survives --adopt-existing event deletion
 // and project UID replacement. The exclusive upper bound increments the final
 // letter so range scans agree across binary and locale-based collations.
 const (
-	federationLocalMovePrefix       = "federation_local_move."
+	FederationLocalMovePrefix       = "federation_local_move."
 	federationLocalMovePrefixEnd    = "federation_local_movf"
 	federationAcknowledgedPrefixEnd = "federation_acknowledged_evenu"
 )
 
 type preservedLocalMove struct {
-	HolderProjectID int64     `json:"holder_project_id"`
-	Clock           FoldClock `json:"clock"`
+	HolderProjectUID string    `json:"holder_project_uid"`
+	Clock            FoldClock `json:"clock"`
 }
 
 // federationUnacceptedLocalSQL identifies local events kept off the hub,
@@ -72,11 +72,16 @@ func isLocalMove(payload string) bool {
 // PreserveLocalMoveHoldsOnAdoption persists local-move protection for issues
 // held in projectID before adoption deletes pre-adoption local events and
 // replaces the project UID.
-func PreserveLocalMoveHoldsOnAdoption(ctx context.Context, tx *sql.Tx, projectID int64) error {
-	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT i.uid
- FROM events e
- JOIN issues i ON i.uid=e.issue_uid AND i.project_id=e.project_id
- WHERE e.project_id=$1 AND e.type='issue.moved' AND e.issue_uid IS NOT NULL`, projectID)
+func PreserveLocalMoveHoldsOnAdoption(ctx context.Context, tx *sql.Tx, projectID int64, oldProjectUID, newProjectUID string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT uid FROM (
+ SELECT i.uid FROM events e
+  JOIN issues i ON i.uid=e.issue_uid AND i.project_id=e.project_id
+  WHERE e.project_id=$1 AND e.type='issue.moved' AND e.issue_uid IS NOT NULL
+ UNION
+ SELECT i.uid FROM meta m
+  JOIN issues i ON i.uid=substr(m.key,length($2)+1) AND i.project_id=$1
+  WHERE m.key>=$2 AND m.key<$3 AND substr(m.key,1,length($2))=$2
+) c`, projectID, FederationLocalMovePrefix, federationLocalMovePrefixEnd)
 	if err != nil {
 		return fmt.Errorf("list issues for adoption local-move preservation: %w", err)
 	}
@@ -96,21 +101,35 @@ func PreserveLocalMoveHoldsOnAdoption(ctx context.Context, tx *sql.Tx, projectID
 		return err
 	}
 	for _, uid := range uids {
-		holds, clock, err := localMoveHoldsProject(ctx, tx, uid, projectID)
+		holds, clock, err := localMoveHoldsProjectUIDs(ctx, tx, uid, projectID, oldProjectUID, newProjectUID)
 		if err != nil {
 			return err
 		}
 		if !holds {
 			continue
 		}
-		raw, err := json.Marshal(preservedLocalMove{HolderProjectID: projectID, Clock: clock})
+		raw, err := json.Marshal(preservedLocalMove{HolderProjectUID: newProjectUID, Clock: clock})
 		if err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2)
- ON CONFLICT(key) DO UPDATE SET value=excluded.value`, federationLocalMovePrefix+uid, string(raw)); err != nil {
+ ON CONFLICT(key) DO UPDATE SET value=excluded.value`, FederationLocalMovePrefix+uid, string(raw)); err != nil {
 			return fmt.Errorf("preserve local move hold on adoption: %w", err)
 		}
+	}
+	return nil
+}
+
+// DeletePreservedLocalMoveHold removes any preserved adoption local-move hold
+// for issueUID when a later move replaces it or the issue is purged.
+func DeletePreservedLocalMoveHold(ctx context.Context, exec interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, issueUID string) error {
+	if issueUID == "" {
+		return nil
+	}
+	if _, err := exec.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, FederationLocalMovePrefix+issueUID); err != nil {
+		return fmt.Errorf("delete preserved local move hold: %w", err)
 	}
 	return nil
 }
@@ -120,27 +139,38 @@ func PreserveLocalMoveHoldsOnAdoption(ctx context.Context, tx *sql.Tx, projectID
 // Unapplied hub moves carry snapshots and originate elsewhere, so inserting
 // them during reconnect or rejoin cannot drop local protection.
 func localMoveHoldsProject(ctx context.Context, q MoveRowsQuery, issueUID string, holderID int64) (bool, FoldClock, error) {
+	var holderUID string
+	if err := q.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1`, holderID).Scan(&holderUID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, FoldClock{}, nil
+		}
+		return false, FoldClock{}, err
+	}
+	return localMoveHoldsProjectUIDs(ctx, q, issueUID, holderID, holderUID, holderUID)
+}
+
+func localMoveHoldsProjectUIDs(ctx context.Context, q MoveRowsQuery, issueUID string, holderID int64, matchUID, altMatchUID string) (bool, FoldClock, error) {
 	var localOrigin string
 	if err := q.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='instance_uid'`).Scan(&localOrigin); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, FoldClock{}, err
 	}
 	var (
-		hasLatest    bool
-		latestID     int64
-		latestProjID int64
-		latestLocal  bool
-		latestClock  FoldClock
+		hasLatest   bool
+		latestID    int64
+		latestMatch bool
+		latestLocal bool
+		latestClock FoldClock
 	)
 	var savedRaw string
-	err := q.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, federationLocalMovePrefix+issueUID).Scan(&savedRaw)
+	err := q.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, FederationLocalMovePrefix+issueUID).Scan(&savedRaw)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, FoldClock{}, err
 	}
 	if err == nil {
 		var saved preservedLocalMove
-		if unmarshalErr := json.Unmarshal([]byte(savedRaw), &saved); unmarshalErr == nil && saved.HolderProjectID != 0 {
+		if unmarshalErr := json.Unmarshal([]byte(savedRaw), &saved); unmarshalErr == nil && saved.HolderProjectUID != "" {
 			hasLatest = true
-			latestProjID = saved.HolderProjectID
+			latestMatch = saved.HolderProjectUID == matchUID || saved.HolderProjectUID == altMatchUID
 			latestLocal = true
 			latestClock = saved.Clock
 		}
@@ -169,7 +199,7 @@ func localMoveHoldsProject(ctx context.Context, q MoveRowsQuery, issueUID string
 		if !hasLatest || CompareClock(clock, latestClock) > 0 || (CompareClock(clock, latestClock) == 0 && id > latestID) {
 			hasLatest = true
 			latestID = id
-			latestProjID = projID
+			latestMatch = projID == holderID
 			latestLocal = localMove
 			latestClock = clock
 		}
@@ -177,7 +207,7 @@ func localMoveHoldsProject(ctx context.Context, q MoveRowsQuery, issueUID string
 	if err := rows.Err(); err != nil {
 		return false, FoldClock{}, err
 	}
-	if !hasLatest || !latestLocal || latestProjID != holderID {
+	if !hasLatest || !latestLocal || !latestMatch {
 		return false, FoldClock{}, nil
 	}
 	return true, latestClock, nil
@@ -350,7 +380,7 @@ func locallyMovedIssues(ctx context.Context, tx *sql.Tx, projectID int64) ([]hel
  JOIN issues i ON i.uid=m.issue_uid AND i.project_id=m.project_id
  JOIN projects p ON p.id=i.project_id
  WHERE EXISTS(SELECT 1 FROM events h WHERE h.issue_uid=i.uid AND h.project_id=$1)
- ORDER BY p.name,i.id`, projectID, federationLocalMovePrefix, federationLocalMovePrefixEnd)
+ ORDER BY p.name,i.id`, projectID, FederationLocalMovePrefix, federationLocalMovePrefixEnd)
 	if err != nil {
 		return nil, fmt.Errorf("list locally moved issues: %w", err)
 	}
@@ -404,7 +434,8 @@ func WithholdLocallyMovedIssueEvents(ctx context.Context, tx *sql.Tx, projectID 
 		return err
 	}
 	var pushCursor int64
-	if err := tx.QueryRowContext(ctx, `SELECT push_cursor_event_id FROM federation_bindings WHERE project_id=$1`, projectID).Scan(&pushCursor); err != nil {
+	var boundActor string
+	if err := tx.QueryRowContext(ctx, `SELECT push_cursor_event_id,bound_actor FROM federation_bindings WHERE project_id=$1`, projectID).Scan(&pushCursor, &boundActor); err != nil {
 		return err
 	}
 	var heldCursor sql.NullInt64
@@ -429,7 +460,7 @@ func WithholdLocallyMovedIssueEvents(ctx context.Context, tx *sql.Tx, projectID 
 	if minReturned.Valid && minReturned.Int64-1 < retireAfter {
 		retireAfter = minReturned.Int64 - 1
 	}
-	if err := retireLocalMoveEvents(ctx, tx, projectID, origin, prefix, retireAfter); err != nil {
+	if err := retireLocalMoveEvents(ctx, tx, projectID, origin, boundActor, prefix, retireAfter); err != nil {
 		return err
 	}
 	if minReturned.Valid && minReturned.Int64 <= effectiveCursor {
@@ -485,14 +516,32 @@ func WithholdLocallyMovedIssueEvents(ctx context.Context, tx *sql.Tx, projectID 
 	return nil
 }
 
-// retireLocalMoveEvents marks local (snapshotless) issue.moved events in
+// retireLocalMoveEvents marks snapshotless return issue.moved events in
 // projectID above afterID as unpushable local moves so returning an issue from
 // a private project does not stall sync asking for nonexistent source hub
-// credentials.
-func retireLocalMoveEvents(ctx context.Context, tx *sql.Tx, projectID int64, origin, ackPrefix string, afterID int64) error {
-	rows, err := tx.QueryContext(ctx, `SELECT uid,payload FROM events
- WHERE project_id=$1 AND origin_instance_uid=$2 AND type='issue.moved' AND id>$3`,
-		projectID, origin, afterID)
+// credentials. It only retires moves authored by boundActor for issues that
+// already lived in projectID and received no edits while in another project,
+// leaving old-actor moves for KeepFederationEventLocal and avoiding silent loss
+// of private-project tasks or edits.
+func retireLocalMoveEvents(ctx context.Context, tx *sql.Tx, projectID int64, origin, boundActor, ackPrefix string, afterID int64) error {
+	rows, err := tx.QueryContext(ctx, `SELECT e.uid,e.payload FROM events e
+ WHERE e.project_id=$1 AND e.origin_instance_uid=$2 AND e.type='issue.moved' AND e.id>$3
+ AND e.actor=$4 AND e.issue_uid IS NOT NULL
+ AND EXISTS (
+  SELECT 1 FROM events a
+  WHERE a.issue_uid=e.issue_uid AND a.project_id=$1 AND a.id<e.id
+    AND a.type IN ('issue.created','issue.snapshot')
+ )
+ AND NOT EXISTS (
+  SELECT 1 FROM events o
+  WHERE o.issue_uid=e.issue_uid AND o.project_id<>$1 AND o.type<>'issue.moved'
+    AND o.id<e.id
+    AND o.id>COALESCE((
+      SELECT MAX(a.id) FROM events a
+      WHERE a.issue_uid=e.issue_uid AND a.project_id=$1 AND a.id<e.id
+    ), 0)
+ )`,
+		projectID, origin, afterID, boundActor)
 	if err != nil {
 		return fmt.Errorf("list local move events to retire: %w", err)
 	}
@@ -522,6 +571,68 @@ func retireLocalMoveEvents(ctx context.Context, tx *sql.Tx, projectID int64, ori
 	return nil
 }
 
+// planPreservedLocalMoveHolds finds issues in p.Issues whose local move event
+// was deleted by --adopt-existing on another project, so the original hub's
+// materialization leaves them in place instead of hitting a unique constraint
+// or snapshot relocation error.
+func planPreservedLocalMoveHolds(ctx context.Context, tx *sql.Tx, moves FederatedMoveIndex, relocations map[string]FederatedMoveDecision, p FoldProjection, projectID int64) (map[string]FederatedMoveDecision, error) {
+	if len(p.Issues) == 0 {
+		return nil, nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT i.uid,i.project_id
+ FROM meta m
+ JOIN issues i ON i.uid=substr(m.key,length($1)+1) AND i.project_id<>$3
+ WHERE m.key>=$1 AND m.key<$2 AND substr(m.key,1,length($1))=$1`,
+		FederationLocalMovePrefix, federationLocalMovePrefixEnd, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("list preserved local-move holds: %w", err)
+	}
+	type row struct {
+		uid      string
+		holderID int64
+	}
+	var candidates []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.uid, &r.holderID); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		if _, inFold := p.Issues[r.uid]; !inFold {
+			continue
+		}
+		if _, inRelocations := relocations[r.uid]; inRelocations {
+			continue
+		}
+		if _, hasMove := moves.Moves[r.uid]; hasMove {
+			continue
+		}
+		candidates = append(candidates, r)
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil || len(candidates) == 0 {
+		return nil, err
+	}
+	out := map[string]FederatedMoveDecision{}
+	for _, c := range candidates {
+		held, err := federationLocalMoveHolds(ctx, tx, c.uid, c.holderID, projectID)
+		if err != nil {
+			return nil, err
+		}
+		if held {
+			out[c.uid] = FederatedMoveDecision{
+				IssueUID: c.uid,
+				TargetID: projectID,
+				SourceID: c.holderID,
+				Exists:   true,
+				Joined:   false,
+			}
+		}
+	}
+	return out, nil
+}
+
 type protectedLocalMove struct {
 	holderUID   string
 	moveClock   FoldClock
@@ -529,11 +640,69 @@ type protectedLocalMove struct {
 }
 
 // FilterProtectedLocalMoveEvents excludes post-move events from foreign hubs
-// when folding links for projectIDs, so parent or link edits on an original
-// server cannot replace or remove relationships of a locally moved task held
-// in one of projectIDs.
+// when folding or linking projectIDs, so edits on an original server cannot
+// overwrite or prune history for a locally moved task held in projectIDs.
 func FilterProtectedLocalMoveEvents(ctx context.Context, tx MoveRowsQuery, projectIDs []int64, events []FoldEvent) ([]FoldEvent, error) {
 	if len(projectIDs) == 0 || len(events) == 0 {
+		return events, nil
+	}
+	groupUIDs := make(map[string]bool, len(projectIDs))
+	for chunk := range slices.Chunk(projectIDs, 500) {
+		slots := make([]string, len(chunk))
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			slots[i] = fmt.Sprintf("$%d", i+1)
+			args[i] = id
+		}
+		//nolint:gosec // G202: only generated placeholders enter SQL; all values are bound.
+		rows, err := tx.QueryContext(ctx, `SELECT uid FROM projects WHERE id IN (`+strings.Join(slots, ",")+`)`, args...)
+		if err != nil {
+			return nil, fmt.Errorf("list project UIDs for local-move filter: %w", err)
+		}
+		for rows.Next() {
+			var uid string
+			if err := rows.Scan(&uid); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			groupUIDs[uid] = true
+		}
+		err = rows.Err()
+		_ = rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	hasExternal := false
+	for _, event := range events {
+		if !groupUIDs[event.ProjectUID] {
+			hasExternal = true
+			break
+		}
+	}
+	if !hasExternal {
+		return events, nil
+	}
+	allowedUIDs := groupUIDs
+	if len(projectIDs) == 1 {
+		sameHub, err := federationNativeHubProjectUIDs(ctx, tx, projectIDs[0])
+		if err != nil {
+			return nil, err
+		}
+		if sameHub != "" {
+			allowedUIDs = make(map[string]bool, len(groupUIDs)+4)
+			for uid := range groupUIDs {
+				allowedUIDs[uid] = true
+			}
+			for uid := range strings.SplitSeq(strings.Trim(sameHub, ","), ",") {
+				if uid != "" {
+					allowedUIDs[uid] = true
+				}
+			}
+		}
+	}
+	externalIssueUIDs := collectExternalEventIssueUIDs(events, allowedUIDs)
+	if len(externalIssueUIDs) == 0 {
 		return events, nil
 	}
 	type candidate struct {
@@ -541,29 +710,25 @@ func FilterProtectedLocalMoveEvents(ctx context.Context, tx MoveRowsQuery, proje
 		holderID  int64
 		holderUID string
 	}
+	projectSet := make(map[int64]bool, len(projectIDs))
+	for _, id := range projectIDs {
+		projectSet[id] = true
+	}
 	var candidates []candidate
-	for chunk := range slices.Chunk(projectIDs, 500) {
+	for chunk := range slices.Chunk(externalIssueUIDs, 500) {
 		slots := make([]string, len(chunk))
-		args := make([]any, 0, len(chunk)+2)
-		args = append(args, federationLocalMovePrefix, federationLocalMovePrefixEnd)
-		for i, id := range chunk {
-			slots[i] = fmt.Sprintf("$%d", i+3)
-			args = append(args, id)
+		args := make([]any, len(chunk))
+		for i, uid := range chunk {
+			slots[i] = fmt.Sprintf("$%d", i+1)
+			args[i] = uid
 		}
-		inList := strings.Join(slots, ",")
 		//nolint:gosec // G202: only generated placeholders enter SQL; all values are bound.
 		rows, err := tx.QueryContext(ctx, `SELECT i.uid,i.project_id,p.uid
- FROM (
-  SELECT e.issue_uid AS uid FROM events e
-   WHERE e.project_id IN (`+inList+`) AND e.type='issue.moved' AND e.issue_uid IS NOT NULL
-  UNION
-  SELECT substr(m.key,length($1)+1) AS uid FROM meta m
-   WHERE m.key>=$1 AND m.key<$2 AND substr(m.key,1,length($1))=$1
- ) c
- JOIN issues i ON i.uid=c.uid AND i.project_id IN (`+inList+`)
- JOIN projects p ON p.id=i.project_id`, args...)
+ FROM issues i
+ JOIN projects p ON p.id=i.project_id
+ WHERE i.uid IN (`+strings.Join(slots, ",")+`)`, args...)
 		if err != nil {
-			return nil, fmt.Errorf("list protected local-move issues for links: %w", err)
+			return nil, fmt.Errorf("list protected local-move issues for events: %w", err)
 		}
 		for rows.Next() {
 			var c candidate
@@ -571,7 +736,9 @@ func FilterProtectedLocalMoveEvents(ctx context.Context, tx MoveRowsQuery, proje
 				_ = rows.Close()
 				return nil, err
 			}
-			candidates = append(candidates, c)
+			if projectSet[c.holderID] {
+				candidates = append(candidates, c)
+			}
 		}
 		err = rows.Err()
 		_ = rows.Close()
@@ -582,12 +749,62 @@ func FilterProtectedLocalMoveEvents(ctx context.Context, tx MoveRowsQuery, proje
 	if len(candidates) == 0 {
 		return events, nil
 	}
+	var localOrigin string
+	if err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='instance_uid'`).Scan(&localOrigin); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	savedByIssue := map[string]preservedLocalMove{}
+	for chunk := range slices.Chunk(candidates, 500) {
+		slots := make([]string, len(chunk))
+		args := make([]any, len(chunk))
+		for i, c := range chunk {
+			slots[i] = fmt.Sprintf("$%d", i+1)
+			args[i] = FederationLocalMovePrefix + c.issueUID
+		}
+		//nolint:gosec // G202: only generated placeholders enter SQL; all values are bound.
+		rows, err := tx.QueryContext(ctx, `SELECT key,value FROM meta WHERE key IN (`+strings.Join(slots, ",")+`)`, args...)
+		if err != nil {
+			return nil, fmt.Errorf("load preserved local-move holds for filter: %w", err)
+		}
+		for rows.Next() {
+			var key, raw string
+			if err := rows.Scan(&key, &raw); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			var saved preservedLocalMove
+			if json.Unmarshal([]byte(raw), &saved) == nil && saved.HolderProjectUID != "" {
+				savedByIssue[strings.TrimPrefix(key, FederationLocalMovePrefix)] = saved
+			}
+		}
+		err = rows.Err()
+		_ = rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	movesByIssue := map[string][]FoldEvent{}
+	for _, event := range events {
+		if event.Type == "issue.moved" && event.IssueUID != "" {
+			movesByIssue[event.IssueUID] = append(movesByIssue[event.IssueUID], event)
+		}
+	}
 	sameHubByHolder := map[int64]string{}
 	protected := map[string]protectedLocalMove{}
 	for _, c := range candidates {
-		holds, clock, err := localMoveHoldsProject(ctx, tx, c.issueUID, c.holderID)
-		if err != nil {
-			return nil, err
+		var (
+			holds bool
+			clock FoldClock
+			err   error
+		)
+		if loadedMoves := movesByIssue[c.issueUID]; len(loadedMoves) > 0 {
+			saved, hasSaved := savedByIssue[c.issueUID]
+			holds, clock = localMoveHoldsFromMoves(c.holderUID, localOrigin, saved, hasSaved, loadedMoves)
+		} else {
+			holds, clock, err = localMoveHoldsProject(ctx, tx, c.issueUID, c.holderID)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if !holds {
 			continue
@@ -612,7 +829,7 @@ func FilterProtectedLocalMoveEvents(ctx context.Context, tx MoveRowsQuery, proje
 	joinedUIDs := map[string]bool{}
 	hasUnmatchedMove := false
 	for _, event := range events {
-		if event.Type == "issue.moved" {
+		if event.Type == "issue.moved" && !allowedUIDs[event.ProjectUID] {
 			hasUnmatchedMove = true
 			break
 		}
@@ -645,6 +862,98 @@ func FilterProtectedLocalMoveEvents(ctx context.Context, tx MoveRowsQuery, proje
 		filtered = append(filtered, kept)
 	}
 	return filtered, nil
+}
+
+func localMoveHoldsFromMoves(holderUID, localOrigin string, saved preservedLocalMove, hasSaved bool, moves []FoldEvent) (bool, FoldClock) {
+	var (
+		hasLatest   bool
+		latestMatch bool
+		latestLocal bool
+		latestClock FoldClock
+	)
+	if hasSaved && saved.HolderProjectUID != "" {
+		hasLatest = true
+		latestMatch = saved.HolderProjectUID == holderUID
+		latestLocal = true
+		latestClock = saved.Clock
+	}
+	for _, event := range moves {
+		localMove := isLocalMove(string(event.Payload))
+		if !localMove && (localOrigin == "" || event.OriginInstanceUID != localOrigin) {
+			continue
+		}
+		clock := ClockOf(event)
+		if !hasLatest || CompareClock(clock, latestClock) >= 0 {
+			hasLatest = true
+			latestMatch = event.ProjectUID == holderUID
+			latestLocal = localMove
+			latestClock = clock
+		}
+	}
+	if !hasLatest || !latestLocal || !latestMatch {
+		return false, FoldClock{}
+	}
+	return true, latestClock
+}
+
+func collectExternalEventIssueUIDs(events []FoldEvent, allowedUIDs map[string]bool) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(uid string) {
+		if uid == "" || seen[uid] {
+			return
+		}
+		seen[uid] = true
+		out = append(out, uid)
+	}
+	for _, event := range events {
+		if allowedUIDs[event.ProjectUID] {
+			continue
+		}
+		add(event.IssueUID)
+		add(event.RelatedIssueUID)
+		switch event.Type {
+		case "issue.linked", "issue.unlinked":
+			payload := PayloadMap(event.Payload)
+			for _, key := range []string{"from_uid", "to_uid", "link_from_uid", "link_to_uid"} {
+				if uid, ok := StringValue(payload[key]); ok {
+					add(uid)
+				}
+			}
+		case "issue.links_changed":
+			payload := PayloadMap(event.Payload)
+			for _, key := range []string{"parent_set_uid", "parent_removed_uid"} {
+				if uid, ok := StringValue(payload[key]); ok {
+					add(uid)
+				}
+			}
+			for _, key := range []string{
+				"blocks_added_uids", "blocks_removed_uids",
+				"blocked_by_added_uids", "blocked_by_removed_uids",
+				"related_added_uids", "related_removed_uids",
+			} {
+				var uids []string
+				if raw, ok := payload[key]; ok && len(raw) > 0 && string(raw) != "null" && json.Unmarshal(raw, &uids) == nil {
+					for _, uid := range uids {
+						add(uid)
+					}
+				}
+			}
+		case "issue.created", "issue.snapshot":
+			payload := PayloadMap(event.Payload)
+			if rawLinks, ok := payload["links"]; ok && len(rawLinks) > 0 && string(rawLinks) != "null" && string(rawLinks) != "[]" {
+				var links []struct {
+					ToIssueUID string `json:"to_issue_uid"`
+				}
+				if json.Unmarshal(rawLinks, &links) == nil {
+					for _, link := range links {
+						add(link.ToIssueUID)
+					}
+				}
+			}
+		}
+	}
+	return out
 }
 
 func filterProtectedLocalMoveEvent(event FoldEvent, protected map[string]protectedLocalMove, joinedUIDs map[string]bool) (FoldEvent, bool) {

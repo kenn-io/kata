@@ -172,6 +172,9 @@ WHERE id = $1 AND last_materialized_uid = $4`,
 		if _, err := tx.ExecContext(ctx, `DELETE FROM federation_embedding_artifacts WHERE issue_uid=$1`, issue.UID); err != nil {
 			return mapSQLError(err, nil)
 		}
+		if err := db.DeletePreservedLocalMoveHold(ctx, tx, issue.UID); err != nil {
+			return mapSQLError(err, nil)
+		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM issues WHERE id = $1`, issue.ID); err != nil {
 			return mapSQLError(err, nil)
 		}

@@ -538,6 +538,126 @@ func checkLocalMoveOutlivesHubStream(t *testing.T, store db.Storage) error {
 			})
 		}
 	})
+	t.Run("adopted holder protects across no hub event, edit only, snapshot only, and holder leave", func(t *testing.T) {
+		for _, scenario := range []string{"no hub event", "edit only", "snapshot only", "holder leaves second hub"} {
+			t.Run(scenario, func(t *testing.T) {
+				ctx := t.Context()
+				shared, err := store.CreateProject(ctx, "shared-adopt-"+scenario)
+				require.NoError(t, err)
+				holder, err := store.CreateProject(ctx, "holder-adopt-"+scenario)
+				require.NoError(t, err)
+				bindRejoinSpokes(t, store, shared)
+				issue := createHubIssue(t, store, shared)
+				_, err = store.LeaveFederationReplica(ctx, shared.ID)
+				require.NoError(t, err)
+
+				issue = moveLocally(t, store, issue, shared, holder)
+				body := "private adopted text"
+				_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: issue.ID, Body: &body, Actor: "new-actor"})
+				require.NoError(t, err)
+
+				hub2UID, err := uid.New()
+				require.NoError(t, err)
+				adopted, err := store.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{
+					ProjectID: holder.ID, HubURL: "https://other-hub.example", HubProjectID: 9,
+					HubProjectUID: hub2UID, ReplayHorizonEventID: 1, Actor: "new-actor",
+				})
+				require.NoError(t, err)
+				holder = adopted.Project
+				require.NoError(t, store.MaterializeFederatedProject(ctx, holder.ID))
+				if scenario == "holder leaves second hub" {
+					_, err = store.LeaveFederationReplica(ctx, holder.ID)
+					require.NoError(t, err)
+				}
+				before, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+
+				bindRejoinSpokes(t, store, shared)
+				moved, err := store.LocallyMovedIssues(ctx, shared.ID)
+				require.NoError(t, err)
+				require.Len(t, moved, 1)
+				require.Equal(t, issue.UID, moved[0].UID)
+
+				origin, err := uid.New()
+				require.NoError(t, err)
+				clock := before.UpdatedAt.UnixMilli() + 60_000
+				switch scenario {
+				case "edit only":
+					_, err = store.InsertRemoteEvents(ctx, shared.ID, []db.RemoteEvent{
+						dbtest.NewRemoteEvent(t, shared, &issue.UID, "issue.updated", "worker", origin, clock, jsontext.Value(`{"body":"hub edit"}`)),
+					})
+					require.NoError(t, err)
+				case "snapshot only", "holder leaves second hub":
+					hubCopy := issue
+					hubCopy.Body = "hub snapshot text"
+					doc := relocationSnapshotDocument(t, hubCopy)
+					_, err = store.InsertRemoteEvents(ctx, shared.ID, []db.RemoteEvent{
+						dbtest.NewRemoteEvent(t, shared, &issue.UID, "issue.snapshot", "worker", origin, clock, doc),
+					})
+					require.NoError(t, err)
+				}
+				require.NoError(t, store.MaterializeFederatedProject(ctx, shared.ID))
+				if scenario != "holder leaves second hub" {
+					require.NoError(t, store.MaterializeFederatedProject(ctx, holder.ID))
+				}
+
+				after, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+				require.Equal(t, before, after)
+
+				if scenario == "holder leaves second hub" {
+					// Purging the held issue cleans up its preserved hold without error.
+					_, err = store.PurgeIssue(ctx, after.ID, "new-actor", nil)
+					require.NoError(t, err)
+					moved, err = store.LocallyMovedIssues(ctx, shared.ID)
+					require.NoError(t, err)
+					require.Empty(t, moved)
+				}
+			})
+		}
+	})
+	t.Run("private-origin move and edited-in-private return are not silently retired", func(t *testing.T) {
+		ctx := t.Context()
+		shared, err := store.CreateProject(ctx, "shared-no-silent-retire")
+		require.NoError(t, err)
+		private, err := store.CreateProject(ctx, "private-no-silent-retire")
+		require.NoError(t, err)
+		bindRejoinSpokes(t, store, shared)
+		originIssue := createHubIssue(t, store, shared)
+		_, err = store.LeaveFederationReplica(ctx, shared.ID)
+		require.NoError(t, err)
+
+		// 1. Task created in private and moved into shared while disconnected.
+		privateTask, _, err := store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: private.ID, Title: "born private", Author: "new-actor"})
+		require.NoError(t, err)
+		privateMove, err := store.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+			IssueID: privateTask.ID, FromProjectID: private.ID, ToProjectID: shared.ID, IfMatchRev: privateTask.Revision, Actor: "new-actor",
+		})
+		require.NoError(t, err)
+
+		// 2. Shared task moved to private, edited while in private, then moved back.
+		away := moveLocally(t, store, originIssue, shared, private)
+		privateBody := "edited while private"
+		_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: away.ID, Body: &privateBody, Actor: "new-actor"})
+		require.NoError(t, err)
+		away, err = store.IssueByUID(ctx, away.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		editedReturnMove, err := store.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+			IssueID: away.ID, FromProjectID: private.ID, ToProjectID: shared.ID, IfMatchRev: away.Revision, Actor: "new-actor",
+		})
+		require.NoError(t, err)
+
+		binding, err := store.UpsertFederationBinding(ctx, db.FederationBinding{
+			ProjectID: shared.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+			HubProjectID: 1, HubProjectUID: shared.UID, Actor: "new-actor", Enabled: true, PushEnabled: true,
+		})
+		require.NoError(t, err)
+		pending, err := store.PendingFederationPushEvents(ctx, shared.ID, store.InstanceUID(), binding.PushCursorEventID, 100)
+		require.NoError(t, err)
+		got := eventUIDs(pending)
+		require.Contains(t, got, privateMove.Event.UID, "private-origin task move must stay visible instead of silently stranding the task")
+		require.Contains(t, got, editedReturnMove.Event.UID, "return move after edits in private project must not be silently retired")
+	})
 	return nil
 }
 

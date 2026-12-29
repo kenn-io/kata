@@ -209,6 +209,9 @@ SET project_id = $1 WHERE issue_id = $2`,
 		if err != nil {
 			return err
 		}
+		if err := db.DeletePreservedLocalMoveHold(ctx, tx, current.UID); err != nil {
+			return err
+		}
 		output.Issue, err = scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id = $1`, current.ID))
 		output.Event = &event
 		output.Events = []db.Event{event}

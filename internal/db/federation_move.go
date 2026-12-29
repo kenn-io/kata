@@ -743,6 +743,10 @@ func PlanFederatedMovedIssues(ctx context.Context, tx *sql.Tx, moves FederatedMo
 	if err != nil {
 		return nil, nil, err
 	}
+	preservedHolds, err := planPreservedLocalMoveHolds(ctx, tx, moves, relocations, p, projectID)
+	if err != nil {
+		return nil, nil, err
+	}
 	var decisions []FederatedMoveDecision
 	projects := map[int64]bool{}
 	var sameHubUIDs string
@@ -760,6 +764,10 @@ func PlanFederatedMovedIssues(ctx context.Context, tx *sql.Tx, moves FederatedMo
 	}
 	for _, issue := range p.SortedIssues() {
 		if decision, ok := relocations[issue.UID]; ok {
+			decisions = append(decisions, decision)
+			continue
+		}
+		if decision, ok := preservedHolds[issue.UID]; ok {
 			decisions = append(decisions, decision)
 			continue
 		}
@@ -924,7 +932,17 @@ func planFederatedSnapshotRelocations(ctx context.Context, tx *sql.Tx, moves Fed
 	if err != nil {
 		return nil, err
 	}
-	for _, decision := range relocations {
+	for uid, decision := range relocations {
+		held, err := federationLocalMoveHolds(ctx, tx, decision.IssueUID, decision.SourceID, projectID)
+		if err != nil {
+			return nil, err
+		}
+		if held {
+			decision.Joined = false
+			decision.Snapshot = false
+			relocations[uid] = decision
+			continue
+		}
 		// Only another replica of the same hub can hand its issue over.
 		source, err := federationNativeHubOrigin(ctx, tx, decision.SourceID)
 		if err != nil {
@@ -1152,6 +1170,9 @@ func RehomeFederatedMovedIssues(ctx context.Context, tx *sql.Tx, moves Federated
 			if _, err := tx.ExecContext(ctx, query, target, id); err != nil {
 				return err
 			}
+		}
+		if err := DeletePreservedLocalMoveHold(ctx, tx, issue.UID); err != nil {
+			return err
 		}
 		if decision.Park {
 			// Like any issue outside the joined projects, a parked issue keeps

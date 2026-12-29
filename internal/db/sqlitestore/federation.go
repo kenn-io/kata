@@ -3823,6 +3823,7 @@ func (d *Store) adoptProjectIntoFederation(
 		return db.AdoptProjectIntoFederationResult{}, err
 	}
 
+	oldProjectUID := project.UID
 	if project.UID != p.HubProjectUID {
 		if err := replaceProjectUIDTx(ctx, tx, project.ID, p.HubProjectUID); err != nil {
 			return db.AdoptProjectIntoFederationResult{}, err
@@ -3869,7 +3870,7 @@ func (d *Store) adoptProjectIntoFederation(
 			return db.AdoptProjectIntoFederationResult{}, err
 		}
 	}
-	if err := db.PreserveLocalMoveHoldsOnAdoption(ctx, tx, project.ID); err != nil {
+	if err := db.PreserveLocalMoveHoldsOnAdoption(ctx, tx, project.ID, oldProjectUID, project.UID); err != nil {
 		return db.AdoptProjectIntoFederationResult{}, err
 	}
 	// Old events were hashed with the local UID. Even an empty project's

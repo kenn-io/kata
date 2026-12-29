@@ -135,6 +135,7 @@ func (s *Store) AdoptProjectIntoFederation(
 		}
 		baselineCreatedAt := nowStoredTimestamp()
 
+		oldProjectUID := project.UID
 		if project.UID != params.HubProjectUID {
 			if err := replaceProjectUIDTx(ctx, tx, project.ID, params.HubProjectUID); err != nil {
 				return err
@@ -176,7 +177,7 @@ func (s *Store) AdoptProjectIntoFederation(
 				return err
 			}
 		}
-		if err := db.PreserveLocalMoveHoldsOnAdoption(ctx, tx, project.ID); err != nil {
+		if err := db.PreserveLocalMoveHoldsOnAdoption(ctx, tx, project.ID, oldProjectUID, project.UID); err != nil {
 			return err
 		}
 		// Old catalog events also carry a hash made with the local UID.

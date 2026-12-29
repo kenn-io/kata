@@ -33,6 +33,10 @@ func TestFederationAcknowledgmentMetadataProjectExport(t *testing.T) {
 		_, err = store.ExecContext(ctx, query, fence, "{}")
 		require.NoError(t, err)
 		keys = append(keys, fence)
+		localMove := db.FederationLocalMovePrefix + issue.UID
+		_, err = store.ExecContext(ctx, query, localMove, "{}")
+		require.NoError(t, err)
+		keys = append(keys, localMove)
 		recurrence := db.FederationRecurrenceMetadataPrefix + project.UID + "." + issue.UID
 		_, err = store.ExecContext(ctx, query, recurrence, "1")
 		require.NoError(t, err)

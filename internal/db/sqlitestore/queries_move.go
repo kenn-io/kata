@@ -265,6 +265,9 @@ func (d *Store) moveIssueProjectTx(ctx context.Context, tx *sql.Tx, in db.MoveIs
 	if err != nil {
 		return out, err
 	}
+	if err := db.DeletePreservedLocalMoveHold(ctx, tx, issueUID); err != nil {
+		return out, err
+	}
 
 	issue, err := issueByIDTx(ctx, tx, in.IssueID)
 	if err != nil {
