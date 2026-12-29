@@ -1558,8 +1558,8 @@ func runDaemonProcess(
 	// Competing starts must fail at the bind instead of queuing for ownership.
 	listener := startup.Listener
 	_, port, _ := net.SplitHostPort(endpoint.Address)
-	savePort := endpoint.Network == kitdaemon.NetworkTCP && port == "0" && startup.Web.PublicOrigin == ""
-	if listener == nil && !savePort {
+	n, portErr := strconv.Atoi(port)
+	if listener == nil && (endpoint.Network != kitdaemon.NetworkTCP || portErr != nil || n != 0 || startup.Web.PublicOrigin != "") {
 		listener, err = listenPrimaryDaemon(ctx, endpoint, kitdaemon.WithRuntimeStore(runtimeStore))
 		// The address structure holds the path and its terminating zero.
 		if limit := len(syscall.RawSockaddrUnix{}.Path) - 1; endpoint.IsUnix() && len(endpoint.Address) > limit && errors.Is(err, syscall.EINVAL) {
@@ -2983,12 +2983,9 @@ func runtimeEndpointForListener(endpoint kitdaemon.Endpoint, listener net.Listen
 	if endpoint.Network != "tcp" {
 		return endpoint
 	}
-	host, port, err := net.SplitHostPort(endpoint.Address)
+	host, _, err := net.SplitHostPort(endpoint.Address)
 	if err != nil {
 		return kitdaemon.Endpoint{Network: kitdaemon.NetworkTCP, Address: listener.Addr().String()}
-	}
-	if port != "0" {
-		return endpoint
 	}
 	_, boundPort, err := net.SplitHostPort(listener.Addr().String())
 	if err != nil {

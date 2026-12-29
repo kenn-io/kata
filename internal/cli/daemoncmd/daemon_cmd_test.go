@@ -933,6 +933,14 @@ func TestDaemonStart_RuntimeRecordSerializesUnixAddressAsURL(t *testing.T) {
 	assert.Equal(t, "unix://"+filepath.Join(ns.SocketDir, "daemon.sock"), got.Address)
 }
 
+func TestDaemonStart_PaddedZeroPublishesSavedPort(t *testing.T) {
+	ns, got := readRuntimeRecordFromStartedDaemon(t, "127.0.0.1:00")
+	assert.NotEqual(t, "127.0.0.1:00", got.Address)
+	saved, err := os.ReadFile(filepath.Join(ns.DataDir, "daemon.port"))
+	require.NoError(t, err)
+	assert.Equal(t, "127.0.0.1:"+strings.TrimSpace(string(saved)), got.Address)
+}
+
 func TestDaemonStart_RuntimeRecordSerializesTCPAddressAsHostPort(t *testing.T) {
 	_, got := readRuntimeRecordFromStartedDaemon(t, "127.0.0.1:0")
 
