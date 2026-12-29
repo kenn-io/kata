@@ -304,7 +304,15 @@ func federationFoldEventsForProjects(
 	if err != nil {
 		return nil, mapSQLError(err, nil)
 	}
-	return scanFederationFoldEvents(rows)
+	events, err := scanFederationFoldEventsRaw(rows)
+	if err != nil {
+		return nil, err
+	}
+	events, err = db.FilterProtectedLocalMoveEvents(ctx, tx, projectIDs, events)
+	if err != nil {
+		return nil, err
+	}
+	return feddb.FederationMoveBaselineEvents(events), nil
 }
 
 func federationFoldEvents(ctx context.Context, tx *sql.Tx, projectID int64) ([]db.FoldEvent, error) {
@@ -332,7 +340,15 @@ func federationFoldEventsScoped(
 	if err != nil {
 		return nil, mapSQLError(err, nil)
 	}
-	return scanFederationFoldEvents(rows)
+	events, err := scanFederationFoldEventsRaw(rows)
+	if err != nil {
+		return nil, err
+	}
+	events, err = db.FilterProtectedLocalMoveEvents(ctx, tx, []int64{projectID}, events)
+	if err != nil {
+		return nil, err
+	}
+	return feddb.FederationMoveBaselineEvents(events), nil
 }
 
 func federationCronFoldEvents(ctx context.Context, tx *sql.Tx, projectID int64) ([]db.FoldEvent, error) {
@@ -368,6 +384,14 @@ SELECT e.id,` + columns + source + db.CronRunHistoryPredicateSQL(true) + `) comb
 }
 
 func scanFederationFoldEvents(rows *sql.Rows) ([]db.FoldEvent, error) {
+	output, err := scanFederationFoldEventsRaw(rows)
+	if err != nil {
+		return nil, err
+	}
+	return feddb.FederationMoveBaselineEvents(output), nil
+}
+
+func scanFederationFoldEventsRaw(rows *sql.Rows) ([]db.FoldEvent, error) {
 	defer func() { _ = rows.Close() }()
 	var output []db.FoldEvent
 	for rows.Next() {
@@ -389,7 +413,7 @@ func scanFederationFoldEvents(rows *sql.Rows) ([]db.FoldEvent, error) {
 		event.CreatedAt = createdAt
 		output = append(output, event)
 	}
-	return feddb.FederationMoveBaselineEvents(output), mapSQLError(rows.Err(), nil)
+	return output, mapSQLError(rows.Err(), nil)
 }
 
 // federationFoldEventsQuery builds the full-project fold query. PostgreSQL

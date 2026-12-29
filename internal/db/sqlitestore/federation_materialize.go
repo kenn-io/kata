@@ -183,6 +183,10 @@ func foldFederationMaterialization(ctx context.Context, tx *sql.Tx, projectID in
 	if !alreadyStored {
 		events = append(events, fresh...)
 		if len(issueScope) > 0 {
+			events, err = db.FilterProtectedLocalMoveEvents(ctx, tx, []int64{projectID}, events)
+			if err != nil {
+				return federationMaterialization{}, err
+			}
 			events = feddb.FederationMoveBaselineEvents(events)
 		}
 	}

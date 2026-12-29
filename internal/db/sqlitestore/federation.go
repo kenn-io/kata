@@ -2177,7 +2177,18 @@ func federationFoldEventsForIssuesWithPending(
 	if err != nil {
 		return nil, fmt.Errorf("list federated events: %w", err)
 	}
-	return scanFederationFoldEventsWithBaseline(rows, applyMoveBaseline)
+	events, err := scanFederationFoldEventsWithBaseline(rows, false)
+	if err != nil {
+		return nil, err
+	}
+	if !applyMoveBaseline {
+		return events, nil
+	}
+	events, err = db.FilterProtectedLocalMoveEvents(ctx, tx, []int64{projectID}, events)
+	if err != nil {
+		return nil, err
+	}
+	return feddb.FederationMoveBaselineEvents(events), nil
 }
 
 func federationFoldEventsScoped(ctx context.Context, tx *sql.Tx, projectID int64, eventTypes, issueScope []string) ([]db.FoldEvent, error) {
@@ -2186,7 +2197,15 @@ func federationFoldEventsScoped(ctx context.Context, tx *sql.Tx, projectID int64
 	if err != nil {
 		return nil, fmt.Errorf("list federated events: %w", err)
 	}
-	return scanFederationFoldEvents(rows)
+	events, err := scanFederationFoldEventsWithBaseline(rows, false)
+	if err != nil {
+		return nil, err
+	}
+	events, err = db.FilterProtectedLocalMoveEvents(ctx, tx, []int64{projectID}, events)
+	if err != nil {
+		return nil, err
+	}
+	return feddb.FederationMoveBaselineEvents(events), nil
 }
 
 // federationFoldEventsQuery builds the fold query. Other projects' events join
@@ -2231,7 +2250,15 @@ func federationFoldEventsForProjects(
 	if err != nil {
 		return nil, fmt.Errorf("list federated events: %w", err)
 	}
-	return scanFederationFoldEvents(rows)
+	events, err := scanFederationFoldEventsWithBaseline(rows, false)
+	if err != nil {
+		return nil, err
+	}
+	events, err = db.FilterProtectedLocalMoveEvents(ctx, tx, projectIDs, events)
+	if err != nil {
+		return nil, err
+	}
+	return feddb.FederationMoveBaselineEvents(events), nil
 }
 
 // Keep document clocks and ownership for move baselines and author rewrites.
@@ -3841,6 +3868,9 @@ func (d *Store) adoptProjectIntoFederation(
 		if err != nil {
 			return db.AdoptProjectIntoFederationResult{}, err
 		}
+	}
+	if err := db.PreserveLocalMoveHoldsOnAdoption(ctx, tx, project.ID); err != nil {
+		return db.AdoptProjectIntoFederationResult{}, err
 	}
 	// Old events were hashed with the local UID. Even an empty project's
 	// catalog events must be replaced when it takes the hub identity.

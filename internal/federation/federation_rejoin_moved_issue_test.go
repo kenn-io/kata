@@ -89,3 +89,110 @@ func TestRejoinLeavesMovedIssuesInPlace(t *testing.T) {
 	_, err = hub.DB.IssueByUID(ctx, staying.UID, db.IncludeDeletedNo)
 	require.NoError(t, err, "tasks that stayed are still published")
 }
+
+// A hub accepts a spoke-pushed move between two hub projects even when the
+// issue originally entered the source project through a local move before
+// federation was enabled.
+func TestHubAcceptsSpokeMoveAfterEarlierLocalMove(t *testing.T) {
+	ctx := t.Context()
+	hub, _ := newMoveDeliveryHub(t)
+	localSrc, err := hub.DB.CreateProject(ctx, "hub-local-origin")
+	require.NoError(t, err)
+	hubSrc, err := hub.DB.CreateProject(ctx, "hub-src")
+	require.NoError(t, err)
+	hubDst, err := hub.DB.CreateProject(ctx, "hub-dst")
+	require.NoError(t, err)
+	issue, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: localSrc.ID, Title: "moved before enable", Author: "worker"})
+	require.NoError(t, err)
+	moved, err := hub.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+		IssueID: issue.ID, FromProjectID: localSrc.ID, ToProjectID: hubSrc.ID, IfMatchRev: issue.Revision, Actor: "worker",
+	})
+	require.NoError(t, err)
+	_, err = hub.DB.EnableProjectFederation(ctx, hubSrc.ID, "worker")
+	require.NoError(t, err)
+	_, err = hub.DB.EnableProjectFederation(ctx, hubDst.ID, "worker")
+	require.NoError(t, err)
+
+	spoke := newMoveDeliverySpoke(t, hub, []db.Project{hubSrc, hubDst})
+	require.NoError(t, spoke.sync(t, 0))
+	require.NoError(t, spoke.sync(t, 1))
+	spokeIssue, err := spoke.env.DB.IssueByUID(ctx, moved.Issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	spoke.move(t, spokeIssue, 0, 1)
+	require.NoError(t, spoke.sync(t, 1))
+
+	onHub, err := hub.DB.IssueByUID(ctx, moved.Issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, hubDst.ID, onHub.ProjectID)
+}
+
+// Returning an issue locally from a private project and rejoining must sync
+// cleanly without requesting nonexistent source credentials or stalling future
+// pushes.
+func TestRejoinReturnedIssueSyncsWithoutStalling(t *testing.T) {
+	ctx := t.Context()
+	hub, projects := newMoveDeliveryHub(t, "shared-return")
+	spoke := newMoveDeliverySpoke(t, hub, projects, "new-actor")
+	project := spoke.projects[0]
+	require.NoError(t, spoke.sync(t, 0))
+
+	private, err := spoke.env.DB.CreateProject(ctx, "private-return")
+	require.NoError(t, err)
+	_, err = spoke.env.DB.LeaveFederationReplica(ctx, project.ID)
+	require.NoError(t, err)
+
+	offline, _, err := spoke.env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "away then back", Author: "new-actor"})
+	require.NoError(t, err)
+	_, _, err = spoke.env.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: offline.ID, Author: "new-actor", Body: "early note"})
+	require.NoError(t, err)
+	movedAway, err := spoke.env.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+		IssueID: offline.ID, FromProjectID: project.ID, ToProjectID: private.ID, IfMatchRev: offline.Revision, Actor: "new-actor",
+	})
+	require.NoError(t, err)
+
+	rejoin := func() {
+		t.Helper()
+		_, err := spoke.env.DB.UpsertFederationBinding(ctx, db.FederationBinding{
+			ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL,
+			HubProjectID: projects[0].ID, HubProjectUID: projects[0].UID,
+			Actor: "new-actor", Enabled: true, PushEnabled: true,
+		})
+		require.NoError(t, err)
+	}
+
+	rejoin()
+	unrelated, _, err := spoke.env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "stays shared", Author: "new-actor"})
+	require.NoError(t, err)
+	require.NoError(t, spoke.sync(t, 0))
+	_, err = hub.DB.IssueByUID(ctx, unrelated.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	_, err = hub.DB.IssueByUID(ctx, offline.UID, db.IncludeDeletedYes)
+	require.ErrorIs(t, err, db.ErrNotFound)
+
+	_, err = spoke.env.DB.LeaveFederationReplica(ctx, project.ID)
+	require.NoError(t, err)
+	returned, err := spoke.env.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+		IssueID: movedAway.Issue.ID, FromProjectID: private.ID, ToProjectID: project.ID, IfMatchRev: movedAway.Issue.Revision, Actor: "new-actor",
+	})
+	require.NoError(t, err)
+	body := "edited after returning"
+	_, _, _, err = spoke.env.DB.EditIssue(ctx, db.EditIssueParams{IssueID: returned.Issue.ID, Body: &body, Actor: "new-actor"})
+	require.NoError(t, err)
+
+	rejoin()
+	require.NoError(t, spoke.sync(t, 0))
+	onHub, err := hub.DB.IssueByUID(ctx, offline.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, projects[0].ID, onHub.ProjectID)
+	require.Equal(t, body, onHub.Body)
+	comments, err := hub.DB.CommentsByIssue(ctx, onHub.ID)
+	require.NoError(t, err)
+	require.Len(t, comments, 1)
+	require.Equal(t, "early note", comments[0].Body)
+
+	followup, _, err := spoke.env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "after return", Author: "new-actor"})
+	require.NoError(t, err)
+	require.NoError(t, spoke.sync(t, 0))
+	_, err = hub.DB.IssueByUID(ctx, followup.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+}

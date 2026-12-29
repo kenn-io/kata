@@ -176,6 +176,9 @@ func (s *Store) AdoptProjectIntoFederation(
 				return err
 			}
 		}
+		if err := db.PreserveLocalMoveHoldsOnAdoption(ctx, tx, project.ID); err != nil {
+			return err
+		}
 		// Old catalog events also carry a hash made with the local UID.
 		if _, err := tx.ExecContext(ctx, db.DeleteAdoptionEventsSQL, project.ID); err != nil {
 			return fmt.Errorf("delete pre-adoption local events: %w", mapSQLError(err, nil))
