@@ -292,6 +292,44 @@ func TestEventsTailStdinCloseDuringGitConfigCheck(t *testing.T) {
 	require.NoError(t, ctx.Err())
 }
 
+func TestEventsTailStdinAlreadyClosedAtStartupError(t *testing.T) {
+	home := clitest.DeploymentHome(t)
+	t.Chdir(home)
+	require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("server = [broken"), 0o600))
+	synctest.Test(t, func(t *testing.T) {
+		args := []string{"events", "--all", "--tail", "--exit-on-stdin-close"}
+		_, _, err := clitest.ExecuteRootCaptureWithInput(t.Context(), t, "", args...)
+		require.NoError(t, err)
+
+		// With the parent still connected, the same error must reach the caller.
+		input, parent := io.Pipe()
+		defer func() { _ = parent.Close() }()
+		clitest.ResetFlags(t)
+		cmd := clitest.NewRootCmd()
+		cmd.SetIn(input)
+		cmd.SetArgs(args)
+		require.ErrorContains(t, cmd.ExecuteContext(t.Context()), "config.toml")
+	})
+}
+
+func TestEventsTailStdinCloseAfterParentCancellation(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d := newFakeDaemon(t)
+		ctx, cancel := context.WithCancel(d.Context())
+		defer cancel()
+		input, parent := io.Pipe()
+		d.Handle("POST /api/v1/projects/resolve", func(_ http.ResponseWriter, _ *http.Request) {
+			cancel()
+			_ = parent.Close()
+		})
+		cmd := clitest.NewRootCmd()
+		cmd.SetIn(input)
+		cmd.SetArgs([]string{"events", "--project", fakeProjectName, "--tail", "--exit-on-stdin-close"})
+		require.NoError(t, cmd.ExecuteContext(ctx))
+		require.Len(t, d.Requests(http.MethodPost, "/api/v1/projects/resolve"), 1)
+	})
+}
+
 func TestEventsExitOnStdinCloseRequiresTail(t *testing.T) {
 	d := newBoundFakeDaemon(t)
 	_, _, err := d.Run("events", "--exit-on-stdin-close")
