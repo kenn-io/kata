@@ -232,12 +232,7 @@ func planPluginAgentHooks(opts nativeAgentHookOptions, agent string, remove bool
 	}
 	originalMeta := meta
 	if !remove {
-		if opts.Executable != "" {
-			meta.Executable = opts.Executable
-		}
-		if meta.Executable == "" {
-			meta.Executable = "kata"
-		}
+		meta.Executable = opts.adapterExecutable(meta.Executable)
 		if opts.SourceSet {
 			meta.Source = opts.Source
 			meta.SourceSet = true
