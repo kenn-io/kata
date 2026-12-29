@@ -137,12 +137,17 @@ Metadata remains forbidden. Exact Host validation stays ahead of the exception
 as the DNS-rebinding boundary. All later data requests require both the HttpOnly
 instance cookie and tab-local session header; mutations also require its CSRF
 value and exact Origin. A static daemon token does not disable this path;
-identity authentication, proxy authentication, a proxy origin, or a non-loopback
-listener does. Other processes or users able to connect from the same host are
+identity authentication, proxy authentication, or a non-loopback public origin
+does. A non-loopback `listen` address never offers local sign-in itself. The
+daemon opens a second, loopback browser address that does, unless identity
+authentication, proxy authentication, any `web.public_origin`, or
+`--insecure-readonly` is set. The network address still requires its configured
+authentication. Other processes or users able to connect from the same host are
 inside this ordinary browser-UI boundary; local-web authority does not include
 token administration. On a shared host, any local user who can reach the browser
-listener can list and link paths as the daemon owner; use identity or proxy
-authentication to disable the local-web session mint.
+listener can use the web UI without the token, and can list and link paths as the
+daemon owner; use identity or proxy authentication to disable the local-web
+session mint.
 
 **Shared and remote modes** add a network boundary. They require a bearer token
 and an explicit trust opt-in before the daemon will put credentials on a
@@ -162,7 +167,8 @@ changes must preserve these boundaries:
 
 - **Direct local browser authority trusts the loopback host.** On Unix, the
   daemon normally keeps its API on the owner-only socket and binds a separate
-  ephemeral loopback browser listener. A direct tab on that listener creates a
+  loopback browser listener on an automatically chosen port that it saves and
+  reuses. A direct tab on that listener creates a
   local-web session only when the exact `Host` matches, the request arrives
   directly from loopback, no forwarding headers are present, and daemon
   identity/proxy authentication is unconfigured. A static daemon token does not
@@ -173,7 +179,19 @@ changes must preserve these boundaries:
   advertised by `kata daemon status` open this origin directly without a launch
   credential or CLI authorization ceremony. The local-session path grants
   ordinary UI authority, never token administration, and is disabled for
-  non-loopback, proxied, and identity-authenticated deployments.
+  proxied and identity-authenticated deployments.
+- **A network listener keeps a separate local browser address.** When `listen`
+  is non-loopback, the daemon also binds `127.0.0.1` on an available port and
+  advertises that origin to local programs, so the person at that computer
+  doesn't need the token there. It doesn't bind `web.listen` with any TCP
+  `listen`, so a `web.listen` port already in use can't stop the daemon from
+  starting. The network address never mints a local-web session, even for a
+  loopback peer, and refuses one created at the loopback address. Anyone logged
+  in to the computer can use the loopback address without the token. Token identity, proxy authentication, or
+  any `web.public_origin` turns the address off, and `--insecure-readonly` doesn't
+  need it. Managing tokens still takes a token sign-in at the network address.
+  Both addresses share one session manager, so each response reports the origin
+  of the listener that received the request.
 - **Browser sessions use split authority.** Every browser data request requires
   both the HttpOnly instance cookie and `X-Kata-Web-Session`; neither is
   sufficient alone. The cookie is ambient and shared across tabs for one daemon

@@ -63,8 +63,8 @@ To turn search by meaning off while keeping saved provider settings (API
 `[search.embeddings]`, stops indexing, and returns `202` with the finished
 status: `provider` is `none`, and `job` is omitted. Later searches match words
 only. The route returns `403` without daemon administration, `404` when setup is
-unavailable, and `409` when a job is already active or search by meaning is
-already off. Before API `0.160.0`, it reported a `restart` job, and the change
+unavailable, and `409` when a job is already active or the daemon has
+`off = true` loaded. Before API `0.160.0`, it reported a `restart` job, and the change
 waited for a daemon restart.
 
 Setup is available only when search by meaning is off or no embeddings provider
@@ -1293,8 +1293,9 @@ Issue-scoped tokens cannot use this endpoint.
 
 Other searches keep ranked ordering and bounded candidate retrieval with no
 continuation cursor. `complete` is false for truncated or degraded results and
-whenever ranked retrieval cannot confirm exhaustion; do not treat a full
-candidate window as the whole matching set.
+when retrieval reaches its candidate limit. A true value doesn't cover issues
+or comments still missing from the meaning index; see
+[Agent output](agent-output.md#reads) for the exact conditions.
 
 ## Compatibility expectations
 
@@ -1488,8 +1489,8 @@ Ordinary API requests without browser credentials use daemon bearer
 authentication on both browser and shared TCP listeners. Host validation still
 applies, and requests carrying browser credentials or Fetch Metadata go through
 browser session and Origin checks. On session-authentication errors, the daemon
-returns the canonical browser origin in `X-Kata-Web-Origin` and its `loopback`
-or `login` mode in `X-Kata-Web-Authentication`, so `kata ui` can tell a
+returns the browser origin of the listener that received the request in
+`X-Kata-Web-Origin` and its `loopback` or `login` mode in `X-Kata-Web-Authentication`, so `kata ui` can tell a
 configured direct loopback URL apart from a login-only deployment without
 carrying a launch credential.
 

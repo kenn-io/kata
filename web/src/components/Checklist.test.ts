@@ -109,6 +109,8 @@ describe('Checklist', () => {
     await fireEvent.input(rename, {
       target: { value: 'Send report' },
     })
+    await fireEvent.keyDown(rename, { key: 'Escape', isComposing: true })
+    expect(rename.isConnected).toBe(true)
     await fireEvent.keyDown(rename, { key: 'Enter', keyCode: 229 })
     expect(onPatchMetadata).not.toHaveBeenCalled()
     await fireEvent.keyDown(rename, { key: 'Enter' })

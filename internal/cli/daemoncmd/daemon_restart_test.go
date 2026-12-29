@@ -22,16 +22,21 @@ import (
 
 	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/httpd"
 	"go.kenn.io/kata/internal/daemonruntime"
 )
 
 func TestDaemonRestartPreservesBrowserAddress(t *testing.T) {
-	for _, listen := range []string{"127.0.0.1:0", ""} {
+	for _, listen := range []string{"127.0.0.1:0", "", "0.0.0.0:0"} {
 		t.Run("listen="+listen, func(t *testing.T) {
 			clitest.SetupKataEnv(t)
 			for _, key := range []string{"KATA_SERVER", "KATA_DSN", "KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE", "PORT"} {
 				t.Setenv(key, "")
+			}
+			if listen == "0.0.0.0:0" {
+				t.Setenv("KATA_AUTH_TOKEN", "example-token")
+				t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "1")
 			}
 			t.Setenv("KATA_RESTART_FIXTURE", "1")
 			exe := copyStartupFixtureExecutable(t)
@@ -39,55 +44,66 @@ func TestDaemonRestartPreservesBrowserAddress(t *testing.T) {
 			if listen != "" {
 				args = append(args, "--listen", listen)
 			}
-			cmd := exec.Command(exe, args...) //nolint:noctx,gosec // fixture is stopped and waited below
-			cmd.Env = os.Environ()
-			require.NoError(t, cmd.Start())
 			ns, err := daemonruntime.NewNamespace()
 			require.NoError(t, err)
 			store := kitdaemon.RuntimeStore{Dir: ns.DataDir}
-			t.Cleanup(func() {
-				records, _ := store.List()
-				for _, rec := range records {
-					_ = daemonruntime.SignalDaemonStop(rec, ns.DBHash)
-				}
-				_ = cmd.Process.Kill()
-				_ = cmd.Wait()
-			})
-			var before kitdaemon.RuntimeRecord
-			err = client.WaitForDaemonStartup(t.Context(), nil, 20*time.Second, nil, func(context.Context) (bool, error) {
-				records, err := store.List()
-				if err != nil || len(records) != 1 || records[0].Metadata["web_origin"] == "" {
-					return false, nil
-				}
-				before = records[0]
-				return true, nil
-			})
-			require.NoError(t, err)
-			origin := before.Metadata["web_origin"]
-			for range 2 {
-				after, err := requestDaemonRestart(t.Context(), ns, before, exe, nil)
+			start := func() (*exec.Cmd, kitdaemon.RuntimeRecord) {
+				cmd := exec.Command(exe, args...) //nolint:noctx,gosec // fixture is stopped and waited below
+				cmd.Env = os.Environ()
+				require.NoError(t, cmd.Start())
+				t.Cleanup(func() {
+					if cmd.ProcessState != nil {
+						return
+					}
+					records, _ := store.List()
+					for _, rec := range records {
+						_ = daemonruntime.SignalDaemonStop(rec, ns.DBHash)
+					}
+					_ = cmd.Process.Kill()
+					_ = cmd.Wait()
+				})
+				var before kitdaemon.RuntimeRecord
+				err := client.WaitForDaemonStartup(t.Context(), nil, 20*time.Second, nil, func(context.Context) (bool, error) {
+					records, err := store.List()
+					if err != nil || len(records) != 1 || records[0].Metadata["web_origin"] == "" {
+						return false, nil
+					}
+					before = records[0]
+					return true, nil
+				})
 				require.NoError(t, err)
-				require.NotEqual(t, restartGeneration(before), restartGeneration(after))
-				require.Equal(t, origin, after.Metadata["web_origin"])
-				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, origin+"/api/v1/ping", nil)
-				require.NoError(t, err)
-				resp, err := http.DefaultClient.Do(req)
-				require.NoError(t, err)
-				_ = resp.Body.Close()
-				require.Equal(t, http.StatusOK, resp.StatusCode)
-				before = after
+				return cmd, before
 			}
+			cmd, first := start()
+			require.NoError(t, daemonruntime.SignalDaemonStop(first, ns.DBHash))
+			require.NoError(t, cmd.Wait())
+			_, before := start()
+			require.Equal(t, first.Metadata["web_origin"], before.Metadata["web_origin"])
+			require.Equal(t, first.Address, before.Address)
+			origin := before.Metadata["web_origin"]
+			after, err := requestDaemonRestart(t.Context(), ns, before, exe, nil)
+			require.NoError(t, err)
+			require.NotEqual(t, restartGeneration(before), restartGeneration(after))
+			require.Equal(t, origin, after.Metadata["web_origin"])
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, origin+"/api/v1/ping", nil)
+			require.NoError(t, err)
+			resp, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			_ = resp.Body.Close()
+			require.Equal(t, http.StatusOK, resp.StatusCode)
 		})
 	}
 }
 
-func TestDaemonRestartPrimaryBindUsesCurrentSettings(t *testing.T) {
+func TestDaemonPrimaryBindUsesCurrentSettings(t *testing.T) {
 	for _, tc := range []struct {
-		name, listen, hint, publicOrigin string
-		want                             []string
+		name, listen, publicOrigin string
+		wantLocked                 bool
+		want                       []string
 	}{
-		{"automatic", "127.0.0.1:0", "127.0.0.1:12345", "", []string{"127.0.0.1:12345", "127.0.0.1:0"}},
-		{"public origin", "127.0.0.1:0", "127.0.0.1:12345", "http://127.0.0.1:9999", []string{"127.0.0.1:0"}},
+		{"automatic", "127.0.0.1:0", "", true, []string{"127.0.0.1:12345", "127.0.0.1:0"}},
+		{"fixed", "127.0.0.1:9999", "", false, []string{"127.0.0.1:9999"}},
+		{"public origin", "127.0.0.1:0", "http://127.0.0.1:9999", false, []string{"127.0.0.1:0"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := clitest.SetupKataEnv(t)
@@ -97,18 +113,31 @@ func TestDaemonRestartPrimaryBindUsesCurrentSettings(t *testing.T) {
 			if tc.publicOrigin != "" {
 				require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("[web]\npublic_origin = \""+tc.publicOrigin+"\"\n"), 0o600))
 			}
-			oldHint, oldListen := startedForRestartPrimary, listenPrimaryDaemon
-			t.Cleanup(func() { startedForRestartPrimary, listenPrimaryDaemon = oldHint, oldListen })
-			startedForRestartPrimary = tc.hint
+			ns, err := daemonruntime.NewNamespace()
+			require.NoError(t, err)
+			require.NoError(t, ns.EnsureDirs())
+			require.NoError(t, os.WriteFile(filepath.Join(ns.DataDir, "daemon.port"), []byte("12345"), 0o600))
+			dsn, err := config.KataDSN(t.Context())
+			require.NoError(t, err)
+			oldListen := listenPrimaryDaemon
+			t.Cleanup(func() { listenPrimaryDaemon = oldListen })
 			wantErr := errors.New("configured bind failed")
 			var addresses []string
 			listenPrimaryDaemon = func(_ context.Context, endpoint kitdaemon.Endpoint, _ ...kitdaemon.ListenOption) (net.Listener, error) {
+				require.Equal(t, tc.wantLocked, daemonruntime.StoreOwnerLocked(daemonruntime.StoreOwnerLockPaths(ns.DataDir, dsn)))
 				addresses = append(addresses, endpoint.Address)
 				return nil, wantErr
 			}
-			err := runDaemonProcess(t.Context(), tc.listen, false, true, false, nil, io.Discard)
+			var logs bytes.Buffer
+			defer log.SetOutput(log.Writer())
+			log.SetOutput(&logs)
+			err = runDaemonProcess(t.Context(), tc.listen, false, true, false, nil, io.Discard)
 			require.ErrorIs(t, err, wantErr)
 			require.Equal(t, tc.want, addresses)
+			if tc.name == "automatic" {
+				assert.Contains(t, logs.String(), "could not reuse")
+				assert.Contains(t, logs.String(), "127.0.0.1:12345")
+			}
 		})
 	}
 }
