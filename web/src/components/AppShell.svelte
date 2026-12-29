@@ -344,6 +344,11 @@
     return () => clearInterval(timer)
   })
   let activeConnection = $derived(daemons.find((daemon) => daemon.id === activeDaemonID))
+  // Name the selected remote daemon in commands the user copies, so they target
+  // that server rather than the local default.
+  let attachmentDaemonName = $derived(
+    activeConnection?.local === false ? activeConnection.id : undefined,
+  )
   // `kata init` and agent setup reach only a daemon on this machine, and only
   // when the CLI's active daemon is that one too. A server opened directly also
   // reports itself as its own local daemon.
@@ -1910,6 +1915,7 @@
         graphOpen={route.graph}
         onCloseGraph={closeGraph}
         attachmentsEnabled={Boolean(snapshot.capabilities.attachments)}
+        daemonName={attachmentDaemonName}
         {onUploadAttachment}
         docbankMissing={docbankConnect}
         administrativeActionsAllowed={!scopedAuthority}

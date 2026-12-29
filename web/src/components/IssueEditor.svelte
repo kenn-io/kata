@@ -44,6 +44,7 @@
     issue,
     selfActor = undefined,
     attachmentsEnabled = false,
+    daemonName = undefined,
     onUploadAttachment,
     docbankMissing,
     selectedCommentUID,
@@ -842,6 +843,7 @@
           showEmpty
           baseURL={`/api/v1/projects/${issue.issue.project_id}/issues/${issue.issue.uid}/attachments`}
           issueRef={issue.issue.qualified_id}
+          {daemonName}
           fetchAttachment={fetchAttachmentBlob}
           uploadAttachment={onUploadAttachment
             ? (file: File) => onUploadAttachment(issue.issue.uid, file)

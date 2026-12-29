@@ -103,6 +103,38 @@ it.each([
     await waitFor(() => expect(fetchAttachment).toHaveBeenCalledWith(`/attachments/${id}/content`))
   },
 )
+it('names a remote daemon in the large attachment command with shell quoting', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+  const largeID = id.slice(0, -1) + 'D'
+  render(IssueAttachments, {
+    attachmentsEnabled: true,
+    attachments: { [largeID]: { ...entry, name: 'large.png', size: 101 << 20 } },
+    baseURL: '/attachments',
+    issueRef: 'example project#abcd',
+    daemonName: 'team hub',
+    fetchAttachment: vi.fn(),
+  })
+  const command = `kata --daemon 'team hub' docbank attachments get 'example project#abcd' ${largeID}`
+  await fireEvent.click(
+    screen.getByRole('button', { name: `Copy download command for large.png: ${command}` }),
+  )
+  expect(writeText).toHaveBeenCalledWith(command)
+})
+
+it('names a remote daemon in the placeholder command without an issue reference', () => {
+  const { container } = render(IssueAttachments, {
+    attachmentsEnabled: true,
+    attachments: { [id]: { ...entry, name: 'large.png', size: 101 << 20 } },
+    baseURL: '/attachments',
+    daemonName: 'team hub',
+    fetchAttachment: vi.fn(),
+  })
+  expect(container.querySelector('code')?.textContent).toBe(
+    `kata --daemon 'team hub' docbank attachments get <issue> ${id}`,
+  )
+})
+
 it('caps image previews at 20 MiB and copies the CLI command above 100 MiB', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined)
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })

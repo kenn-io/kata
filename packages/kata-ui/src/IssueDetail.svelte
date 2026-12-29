@@ -11,6 +11,7 @@
   let {
     detail,
     attachmentBaseURL = '',
+    daemonName,
     fetchAttachment,
     uploadAttachment,
     attachmentsEnabled = false,
@@ -67,6 +68,7 @@
   <IssueAttachments
     attachments={detail.issue.attachments}
     baseURL={attachmentBaseURL}
+    {daemonName}
     {fetchAttachment}
     {uploadAttachment}
     {attachmentsEnabled}

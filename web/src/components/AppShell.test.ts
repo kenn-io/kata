@@ -4994,6 +4994,87 @@ describe('AppShell task selection', () => {
     return current
   }
 
+  test.each([
+    {
+      name: 'a remote selected daemon',
+      daemons: [
+        {
+          id: 'team hub',
+          url: 'https://daemon.example',
+          default: false,
+          local: false,
+          auth: 'token',
+          health: 'connected',
+        },
+      ] as WebDaemonInfo[],
+      activeDaemonID: 'team hub',
+      command: `kata --daemon 'team hub' docbank attachments get example-project#a1 01ATTACHMENT00000000000001`,
+    },
+    {
+      name: 'a local selected daemon',
+      daemons: [
+        {
+          id: 'local',
+          url: '',
+          default: true,
+          local: true,
+          auth: 'none',
+          health: 'connected',
+        },
+      ] as WebDaemonInfo[],
+      activeDaemonID: 'local',
+      command: 'kata docbank attachments get example-project#a1 01ATTACHMENT00000000000001',
+    },
+    {
+      name: 'the local fallback',
+      daemons: undefined,
+      activeDaemonID: undefined,
+      command: 'kata docbank attachments get example-project#a1 01ATTACHMENT00000000000001',
+    },
+  ])(
+    'names $name in large attachment download commands',
+    ({ daemons, activeDaemonID, command }) => {
+      const current = snapshot()
+      current.capabilities.attachments = true
+      current.selected = {
+        state: 'available',
+        issue: {
+          ...current.collection[0]!,
+          metadata: {
+            'attachment.01ATTACHMENT00000000000001': {
+              name: 'large.zip',
+              media_type: 'application/zip',
+              size: 101 << 20,
+              docbank_version: 'v1',
+            },
+          },
+        },
+        comments: [],
+        labels: [],
+        links: [],
+        recurrences: [],
+        history: [],
+      }
+      render(AppShell, {
+        props: {
+          route: { ...listRoute, issueUID: firstUID },
+          snapshot: current,
+          loading: false,
+          ...mutationProps(),
+          onNavigate: vi.fn(),
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+          daemons,
+          activeDaemonID,
+        },
+      })
+      expect(
+        screen.getByRole('button', {
+          name: `Copy download command for large.zip: ${command}`,
+        }),
+      ).toBeTruthy()
+    },
+  )
+
   test('shows a clicked task in the same frame, before its snapshot arrives', async () => {
     const onNavigate = vi.fn<(route: AppRoute) => void>()
     const props = {
