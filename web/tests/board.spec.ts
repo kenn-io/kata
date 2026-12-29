@@ -79,3 +79,119 @@ test('the phone column strip keeps the column in view named on screen', async ({
     .poll(() => done.evaluate((element) => element.getBoundingClientRect().right))
     .toBeLessThanOrEqual(390)
 })
+
+test.describe('on a touch screen', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+
+  test("a parent's controls sit on its ID row and its title stays clear of them", async ({
+    page,
+    kata,
+  }) => {
+    const credentials = await kata.launch(page)
+    const plain = await kata.seedIssue(page, credentials, { title: 'Plain card' })
+    const parent = await kata.seedIssue(page, credentials, {
+      title: 'Parent card with a title long enough to run under the arrow and the menu',
+    })
+    await kata.seedIssue(page, credentials, {
+      title: 'Subtask card',
+      links: [{ type: 'parent', to_ref: parent.short_id }],
+    })
+    await page.goto(`${kata.origin}/kata?scope=${kata.projectUID}&layout=board`)
+    const fold = page.getByRole('button', { name: `Hide subtasks of ${parent.title}` })
+    await expect(fold).toBeVisible()
+
+    // Distances from the card's top to the middle of its ID and of each control's icon.
+    const rowCenters = (title: string) =>
+      page
+        .getByRole('listitem')
+        .filter({ has: page.getByRole('button', { name: title, exact: true }) })
+        .evaluate((card) => {
+          const top = card.getBoundingClientRect().top
+          return [...card.querySelectorAll('.card-id, .card-fold svg, .card-menu svg')].map(
+            (element) => {
+              const box = element.getBoundingClientRect()
+              return box.top + box.height / 2 - top
+            },
+          )
+        })
+    const [idCenter] = await rowCenters(plain.title)
+    for (const center of [
+      ...(await rowCenters(plain.title)),
+      ...(await rowCenters(parent.title)),
+    ]) {
+      expect(Math.abs(center - idCenter!)).toBeLessThanOrEqual(1.5)
+    }
+
+    const title = page.locator('.card.foldable .card-title')
+    const textEnd = await title.evaluate((element) => {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      const lines = [...range.getClientRects()]
+      return { x: Math.max(...lines.map((line) => line.right)), y: lines[0]!.top + 4 }
+    })
+    const foldBox = (await fold.boundingBox())!
+    expect(textEnd.x).toBeLessThanOrEqual(foldBox.x)
+    await page.touchscreen.tap(textEnd.x - 4, textEnd.y)
+
+    await expect(page.getByRole('dialog', { name: 'Issue detail' })).toBeVisible()
+    await expect(page.locator('.card.foldable .card-fold')).toHaveAttribute('aria-expanded', 'true')
+  })
+})
+
+// Priority, "Needs you", the hidden count, and "Epic" leave a narrow card little room.
+for (const [width, layout] of [
+  [390, 'compact'],
+  [320, 'compact'],
+  [390, 'comfortable'],
+  [320, 'comfortable'],
+] as const) {
+  test.describe(`on a ${width}px touch screen with ${layout} cards`, () => {
+    test.use({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true })
+
+    test('a parent keeps its title and its badges clear of the controls', async ({
+      page,
+      kata,
+    }) => {
+      const credentials = await kata.launch(page)
+      const parent = await kata.seedIssue(page, credentials, {
+        title: 'Parent card waiting on a person',
+        priority: 1,
+        metadata: { 'work.attention': 'needs-human' },
+      })
+      await kata.seedIssue(page, credentials, {
+        title: 'Subtask card',
+        metadata: { 'work.attention': 'needs-human' },
+        links: [{ type: 'parent', to_ref: parent.short_id }],
+      })
+      await page.goto(`${kata.origin}/kata?scope=${kata.projectUID}&layout=board`)
+      if (layout === 'compact') {
+        await page.getByRole('button', { name: 'Display' }).click()
+        await page.getByText('Compact', { exact: true }).click()
+        await page.keyboard.press('Escape')
+      }
+      const fold = page.getByRole('button', { name: `Hide subtasks of ${parent.title}` })
+      await expect(fold).toBeVisible()
+
+      const card = page.locator('.card.foldable')
+      const expectRoom = async () => {
+        const layout = await card.evaluate((element) => {
+          const box = (selector: string) => element.querySelector(selector)!.getBoundingClientRect()
+          const items = [...element.querySelectorAll('.card-top > *')]
+          return {
+            title: box('.card-title').width,
+            textEnd: Math.max(...items.map((item) => item.getBoundingClientRect().right)),
+            // The arrow's whole tap area, which is wider than its glyph.
+            tapStart: box('.card-fold').left,
+          }
+        })
+        expect(layout.title).toBeGreaterThanOrEqual(24)
+        expect(layout.textEnd).toBeLessThanOrEqual(layout.tapStart)
+      }
+      await expectRoom()
+
+      await fold.click()
+      await expect(card.locator('.card-hidden')).toHaveText('1 hidden')
+      await expectRoom()
+    })
+  })
+}
