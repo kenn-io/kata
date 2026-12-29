@@ -253,6 +253,10 @@ func (d *Store) moveIssueProjectTx(ctx context.Context, tx *sql.Tx, in db.MoveIs
 		return out, err
 	}
 
+	if err := db.TransferPreservedLocalMoveHoldOnMove(ctx, tx, issueUID, in.FromProjectID, in.ToProjectID); err != nil {
+		return out, err
+	}
+
 	ev, err := d.insertEventTx(ctx, tx, eventInsert{
 		ProjectID:   in.ToProjectID,
 		ProjectName: toProjectName,
@@ -263,9 +267,6 @@ func (d *Store) moveIssueProjectTx(ctx context.Context, tx *sql.Tx, in db.MoveIs
 		Payload:     string(payload),
 	})
 	if err != nil {
-		return out, err
-	}
-	if err := db.DeletePreservedLocalMoveHold(ctx, tx, issueUID); err != nil {
 		return out, err
 	}
 

@@ -658,6 +658,169 @@ func checkLocalMoveOutlivesHubStream(t *testing.T, store db.Storage) error {
 		require.Contains(t, got, privateMove.Event.UID, "private-origin task move must stay visible instead of silently stranding the task")
 		require.Contains(t, got, editedReturnMove.Event.UID, "return move after edits in private project must not be silently retired")
 	})
+	t.Run("moving on a second hub preserves local move hold against original hub", func(t *testing.T) {
+		for _, mode := range []string{"local move on hub2", "remote move on hub2", "adopted then remote move on hub2"} {
+			t.Run(mode, func(t *testing.T) {
+				ctx := t.Context()
+				shared, err := store.CreateProject(ctx, "shared-hub2-move-"+mode)
+				require.NoError(t, err)
+				holderB, err := store.CreateProject(ctx, "holder-b-"+mode)
+				require.NoError(t, err)
+				holderC, err := store.CreateProject(ctx, "holder-c-"+mode)
+				require.NoError(t, err)
+				bindRejoinSpokes(t, store, shared)
+				issue := createHubIssue(t, store, shared)
+				_, err = store.LeaveFederationReplica(ctx, shared.ID)
+				require.NoError(t, err)
+
+				issue = moveLocally(t, store, issue, shared, holderB)
+				body := "private hub2 text"
+				_, editEv, _, err := store.EditIssue(ctx, db.EditIssueParams{IssueID: issue.ID, Body: &body, Actor: "new-actor"})
+				require.NoError(t, err)
+				baseClock := editEv.HLCPhysicalMS
+
+				if mode == "adopted then remote move on hub2" {
+					hub2UID, err := uid.New()
+					require.NoError(t, err)
+					adopted, err := store.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{
+						ProjectID: holderB.ID, HubURL: "https://other-hub.example", HubProjectID: 9,
+						HubProjectUID: hub2UID, ReplayHorizonEventID: 1, Actor: "new-actor",
+					})
+					require.NoError(t, err)
+					holderB = adopted.Project
+					require.NoError(t, store.MaterializeFederatedProject(ctx, holderB.ID))
+				} else {
+					_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+						ProjectID: holderB.ID, Role: db.FederationRoleSpoke, HubURL: "https://other-hub.example",
+						HubProjectID: 9, HubProjectUID: holderB.UID, Actor: "new-actor", Enabled: true, PushEnabled: true,
+					})
+					require.NoError(t, err)
+				}
+				_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{
+					ProjectID: holderC.ID, Role: db.FederationRoleSpoke, HubURL: "https://other-hub.example",
+					HubProjectID: 10, HubProjectUID: holderC.UID, Actor: "new-actor", Enabled: true, PushEnabled: true,
+				})
+				require.NoError(t, err)
+
+				issue, err = store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+				hub1Clock := baseClock + 120_000
+				if mode == "local move on hub2" {
+					movedC, err := store.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+						IssueID: issue.ID, FromProjectID: holderB.ID, ToProjectID: holderC.ID, IfMatchRev: issue.Revision, Actor: "new-actor",
+					})
+					require.NoError(t, err)
+					hub1Clock = max(hub1Clock, movedC.Event.HLCPhysicalMS+60_000)
+				} else {
+					hub2Origin, err := uid.New()
+					require.NoError(t, err)
+					hub2Clock := baseClock + 60_000
+					doc := relocationSnapshotDocument(t, issue)
+					raw, err := json.Marshal(map[string]any{
+						"issue_uid": issue.UID, "from_project_uid": holderB.UID, "from_short_id": issue.ShortID,
+						"to_project_uid": holderC.UID, "to_short_id": issue.ShortID, "snapshot": doc,
+					})
+					require.NoError(t, err)
+					_, err = store.InsertRemoteEvents(ctx, holderC.ID, []db.RemoteEvent{
+						dbtest.NewRemoteEvent(t, holderC, &issue.UID, "issue.moved", "new-actor", hub2Origin, hub2Clock, jsontext.Value(raw)),
+					})
+					require.NoError(t, err)
+					require.NoError(t, store.MaterializeFederatedProject(ctx, holderC.ID))
+					hub1Clock = hub2Clock + 60_000
+				}
+				before, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+				require.Equal(t, holderC.ID, before.ProjectID)
+				require.Equal(t, body, before.Body)
+
+				bindRejoinSpokes(t, store, shared)
+				moved, err := store.LocallyMovedIssues(ctx, shared.ID)
+				require.NoError(t, err)
+				require.Len(t, moved, 1)
+				require.Equal(t, issue.UID, moved[0].UID)
+				require.Equal(t, holderC.Name, moved[0].ProjectName)
+
+				// Hub 1 sends both an edit and a newer snapshot; C must keep the issue and its private text.
+				hub1Origin, err := uid.New()
+				require.NoError(t, err)
+				hubCopy := before
+				hubCopy.Body = "hub1 overwrite"
+				hubDoc := relocationSnapshotDocument(t, hubCopy)
+				_, err = store.InsertRemoteEvents(ctx, shared.ID, []db.RemoteEvent{
+					dbtest.NewRemoteEvent(t, shared, &issue.UID, "issue.updated", "worker", hub1Origin, hub1Clock, jsontext.Value(`{"body":"hub1 edit"}`)),
+					dbtest.NewRemoteEvent(t, shared, &issue.UID, "issue.snapshot", "worker", hub1Origin, hub1Clock+1, hubDoc),
+				})
+				require.NoError(t, err)
+				require.NoError(t, store.MaterializeFederatedProject(ctx, shared.ID))
+				require.NoError(t, store.MaterializeFederatedProject(ctx, holderC.ID))
+
+				after, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+				require.Equal(t, holderC.ID, after.ProjectID)
+				require.Equal(t, body, after.Body)
+			})
+		}
+	})
+	t.Run("merging an adopted holder preserves local move hold", func(t *testing.T) {
+		ctx := t.Context()
+		shared, err := store.CreateProject(ctx, "shared-merge-adopted")
+		require.NoError(t, err)
+		holderB, err := store.CreateProject(ctx, "holder-b-merge")
+		require.NoError(t, err)
+		holderC, err := store.CreateProject(ctx, "holder-c-merge")
+		require.NoError(t, err)
+		bindRejoinSpokes(t, store, shared)
+		issue := createHubIssue(t, store, shared)
+		_, err = store.LeaveFederationReplica(ctx, shared.ID)
+		require.NoError(t, err)
+
+		issue = moveLocally(t, store, issue, shared, holderB)
+		body := "private merged text"
+		_, _, _, err = store.EditIssue(ctx, db.EditIssueParams{IssueID: issue.ID, Body: &body, Actor: "new-actor"})
+		require.NoError(t, err)
+
+		hub2UID, err := uid.New()
+		require.NoError(t, err)
+		adopted, err := store.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{
+			ProjectID: holderB.ID, HubURL: "https://other-hub.example", HubProjectID: 9,
+			HubProjectUID: hub2UID, ReplayHorizonEventID: 1, Actor: "new-actor",
+		})
+		require.NoError(t, err)
+		holderB = adopted.Project
+		_, err = store.LeaveFederationReplica(ctx, holderB.ID)
+		require.NoError(t, err)
+		_, err = store.MergeProjects(ctx, db.MergeProjectsParams{
+			SourceProjectID: holderB.ID, TargetProjectID: holderC.ID, Actor: "new-actor",
+		})
+		require.NoError(t, err)
+		before, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		require.Equal(t, holderC.ID, before.ProjectID)
+
+		bindRejoinSpokes(t, store, shared)
+		moved, err := store.LocallyMovedIssues(ctx, shared.ID)
+		require.NoError(t, err)
+		require.Len(t, moved, 1)
+		require.Equal(t, issue.UID, moved[0].UID)
+		require.Equal(t, holderC.Name, moved[0].ProjectName)
+
+		// Reconnecting with no hub event and then with a hub snapshot must both succeed.
+		require.NoError(t, store.MaterializeFederatedProject(ctx, shared.ID))
+		hub1Origin, err := uid.New()
+		require.NoError(t, err)
+		hubCopy := before
+		hubCopy.Body = "hub1 snapshot"
+		doc := relocationSnapshotDocument(t, hubCopy)
+		_, err = store.InsertRemoteEvents(ctx, shared.ID, []db.RemoteEvent{
+			dbtest.NewRemoteEvent(t, shared, &issue.UID, "issue.snapshot", "worker", hub1Origin, before.UpdatedAt.UnixMilli()+60_000, doc),
+		})
+		require.NoError(t, err)
+		require.NoError(t, store.MaterializeFederatedProject(ctx, shared.ID))
+
+		after, err := store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		require.Equal(t, before, after)
+	})
 	return nil
 }
 

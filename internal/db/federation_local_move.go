@@ -134,6 +134,123 @@ func DeletePreservedLocalMoveHold(ctx context.Context, exec interface {
 	return nil
 }
 
+// TransferPreservedLocalMoveHoldOnMove carries a local-move hold forward when
+// an issue moves between two projects on the same hub while another hub still
+// has history for it, and clears any stale preserved hold otherwise. Callers
+// that insert a new local issue.moved event must call this before the insert
+// so fromProjectID's hold is evaluated against prior history.
+func TransferPreservedLocalMoveHoldOnMove(ctx context.Context, tx *sql.Tx, issueUID string, fromProjectID, toProjectID int64) error {
+	if issueUID == "" {
+		return nil
+	}
+	if fromProjectID != 0 && toProjectID != 0 && fromProjectID != toProjectID {
+		holds, clock, err := localMoveHoldsProject(ctx, tx, issueUID, fromProjectID)
+		if err != nil {
+			return err
+		}
+		if holds {
+			shared, err := sameNativeHub(ctx, tx, fromProjectID, toProjectID)
+			if err != nil {
+				return err
+			}
+			if shared {
+				foreign, err := issueHasForeignHubHistory(ctx, tx, issueUID, fromProjectID)
+				if err != nil {
+					return err
+				}
+				if foreign {
+					var toUID string
+					if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1`, toProjectID).Scan(&toUID); err != nil {
+						return err
+					}
+					raw, err := json.Marshal(preservedLocalMove{HolderProjectUID: toUID, Clock: clock})
+					if err != nil {
+						return err
+					}
+					if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2)
+ ON CONFLICT(key) DO UPDATE SET value=excluded.value`, FederationLocalMovePrefix+issueUID, string(raw)); err != nil {
+						return fmt.Errorf("transfer preserved local move hold: %w", err)
+					}
+					return nil
+				}
+			}
+		}
+	}
+	return DeletePreservedLocalMoveHold(ctx, tx, issueUID)
+}
+
+func issueHasForeignHubHistory(ctx context.Context, tx MoveRowsQuery, issueUID string, holderID int64) (bool, error) {
+	sameHubUIDs, err := federationNativeHubProjectUIDs(ctx, tx, holderID)
+	if err != nil {
+		return false, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT p.uid FROM events e
+ JOIN projects p ON p.id=e.project_id
+ WHERE e.issue_uid=$1`, issueUID)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var uid string
+		if err := rows.Scan(&uid); err != nil {
+			return false, err
+		}
+		if sameHubUIDs == "" || !strings.Contains(sameHubUIDs, ","+uid+",") {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+// TransferPreservedLocalMoveHoldsOnProjectMerge rewrites preserved local-move
+// holds from sourceProjectUID to targetProjectUID when two projects merge.
+func TransferPreservedLocalMoveHoldsOnProjectMerge(ctx context.Context, tx *sql.Tx, sourceProjectUID, targetProjectUID string) error {
+	if sourceProjectUID == "" || targetProjectUID == "" || sourceProjectUID == targetProjectUID {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT key,value FROM meta
+ WHERE key>=$1 AND key<$2 AND substr(key,1,length($1))=$1`,
+		FederationLocalMovePrefix, federationLocalMovePrefixEnd)
+	if err != nil {
+		return fmt.Errorf("list preserved local-move holds for merge: %w", err)
+	}
+	type update struct {
+		key string
+		val string
+	}
+	var updates []update
+	for rows.Next() {
+		var key, raw string
+		if err := rows.Scan(&key, &raw); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		var saved preservedLocalMove
+		if json.Unmarshal([]byte(raw), &saved) != nil || saved.HolderProjectUID != sourceProjectUID {
+			continue
+		}
+		saved.HolderProjectUID = targetProjectUID
+		encoded, err := json.Marshal(saved)
+		if err != nil {
+			_ = rows.Close()
+			return err
+		}
+		updates = append(updates, update{key: key, val: string(encoded)})
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, u := range updates {
+		if _, err := tx.ExecContext(ctx, `UPDATE meta SET value=$1 WHERE key=$2`, u.val, u.key); err != nil {
+			return fmt.Errorf("rewrite preserved local-move hold on merge: %w", err)
+		}
+	}
+	return nil
+}
+
 // localMoveHoldsProject reports whether holderID holds issueUID because of a
 // local (snapshotless) move that no later local relocation has relinquished.
 // Unapplied hub moves carry snapshots and originate elsewhere, so inserting
@@ -155,11 +272,13 @@ func localMoveHoldsProjectUIDs(ctx context.Context, q MoveRowsQuery, issueUID st
 		return false, FoldClock{}, err
 	}
 	var (
-		hasLatest   bool
-		latestID    int64
-		latestMatch bool
-		latestLocal bool
-		latestClock FoldClock
+		hasLatest          bool
+		hasSaved           bool
+		latestID           int64
+		latestMatch        bool
+		latestLocal        bool
+		latestClock        FoldClock
+		savedMatchesHolder bool
 	)
 	var savedRaw string
 	err := q.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, FederationLocalMovePrefix+issueUID).Scan(&savedRaw)
@@ -170,7 +289,9 @@ func localMoveHoldsProjectUIDs(ctx context.Context, q MoveRowsQuery, issueUID st
 		var saved preservedLocalMove
 		if unmarshalErr := json.Unmarshal([]byte(savedRaw), &saved); unmarshalErr == nil && saved.HolderProjectUID != "" {
 			hasLatest = true
+			hasSaved = true
 			latestMatch = saved.HolderProjectUID == matchUID || saved.HolderProjectUID == altMatchUID
+			savedMatchesHolder = latestMatch
 			latestLocal = true
 			latestClock = saved.Clock
 		}
@@ -192,12 +313,21 @@ func localMoveHoldsProjectUIDs(ctx context.Context, q MoveRowsQuery, issueUID st
 			return false, FoldClock{}, err
 		}
 		localMove := isLocalMove(payload)
-		if !localMove && (localOrigin == "" || origin != localOrigin) {
-			continue
+		if !localMove {
+			if localOrigin == "" || origin != localOrigin {
+				continue
+			}
+			// A same-hub federated move that transferred a preserved hold into
+			// holderID keeps that hold and its original local-move clock.
+			if savedMatchesHolder && projID == holderID {
+				continue
+			}
 		}
 		clock := FoldClock{HLCPhysicalMS: hlcMS, HLCCounter: hlcCnt, OriginInstanceUID: origin, EventUID: uid}
-		if !hasLatest || CompareClock(clock, latestClock) > 0 || (CompareClock(clock, latestClock) == 0 && id > latestID) {
+		cmp := CompareClock(clock, latestClock)
+		if !hasLatest || cmp > 0 || (cmp == 0 && !hasSaved && id > latestID) {
 			hasLatest = true
+			hasSaved = false
 			latestID = id
 			latestMatch = projID == holderID
 			latestLocal = localMove
@@ -579,40 +709,87 @@ func planPreservedLocalMoveHolds(ctx context.Context, tx *sql.Tx, moves Federate
 	if len(p.Issues) == 0 {
 		return nil, nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT i.uid,i.project_id
- FROM meta m
- JOIN issues i ON i.uid=substr(m.key,length($1)+1) AND i.project_id<>$3
- WHERE m.key>=$1 AND m.key<$2 AND substr(m.key,1,length($1))=$1`,
-		FederationLocalMovePrefix, federationLocalMovePrefixEnd, projectID)
-	if err != nil {
-		return nil, fmt.Errorf("list preserved local-move holds: %w", err)
+	var pendingUIDs []string
+	for uid := range p.Issues {
+		if _, inRelocations := relocations[uid]; inRelocations {
+			continue
+		}
+		if _, hasMove := moves.Moves[uid]; hasMove {
+			continue
+		}
+		pendingUIDs = append(pendingUIDs, uid)
+	}
+	if len(pendingUIDs) == 0 {
+		return nil, nil
 	}
 	type row struct {
 		uid      string
 		holderID int64
 	}
 	var candidates []row
-	for rows.Next() {
-		var r row
-		if err := rows.Scan(&r.uid, &r.holderID); err != nil {
-			_ = rows.Close()
+	if len(pendingUIDs) <= 8 {
+		slots := make([]string, len(pendingUIDs))
+		args := make([]any, 0, len(pendingUIDs)+2)
+		args = append(args, FederationLocalMovePrefix, projectID)
+		for i, uid := range pendingUIDs {
+			slots[i] = fmt.Sprintf("$%d", i+3)
+			args = append(args, FederationLocalMovePrefix+uid)
+		}
+		//nolint:gosec // G202: only generated placeholders enter SQL; all values are bound.
+		rows, err := tx.QueryContext(ctx, `SELECT i.uid,i.project_id
+ FROM meta m
+ JOIN issues i ON i.uid=substr(m.key,length($1)+1) AND i.project_id<>$2
+ WHERE m.key IN (`+strings.Join(slots, ",")+`)`, args...)
+		if err != nil {
+			return nil, fmt.Errorf("list preserved local-move holds: %w", err)
+		}
+		for rows.Next() {
+			var r row
+			if err := rows.Scan(&r.uid, &r.holderID); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			candidates = append(candidates, r)
+		}
+		err = rows.Err()
+		_ = rows.Close()
+		if err != nil {
 			return nil, err
 		}
-		if _, inFold := p.Issues[r.uid]; !inFold {
-			continue
+	} else {
+		rows, err := tx.QueryContext(ctx, `SELECT i.uid,i.project_id
+ FROM meta m
+ JOIN issues i ON i.uid=substr(m.key,length($1)+1) AND i.project_id<>$3
+ WHERE m.key>=$1 AND m.key<$2 AND substr(m.key,1,length($1))=$1`,
+			FederationLocalMovePrefix, federationLocalMovePrefixEnd, projectID)
+		if err != nil {
+			return nil, fmt.Errorf("list preserved local-move holds: %w", err)
 		}
-		if _, inRelocations := relocations[r.uid]; inRelocations {
-			continue
+		for rows.Next() {
+			var r row
+			if err := rows.Scan(&r.uid, &r.holderID); err != nil {
+				_ = rows.Close()
+				return nil, err
+			}
+			if _, inFold := p.Issues[r.uid]; !inFold {
+				continue
+			}
+			if _, inRelocations := relocations[r.uid]; inRelocations {
+				continue
+			}
+			if _, hasMove := moves.Moves[r.uid]; hasMove {
+				continue
+			}
+			candidates = append(candidates, r)
 		}
-		if _, hasMove := moves.Moves[r.uid]; hasMove {
-			continue
+		err = rows.Err()
+		_ = rows.Close()
+		if err != nil {
+			return nil, err
 		}
-		candidates = append(candidates, r)
 	}
-	err = rows.Err()
-	_ = rows.Close()
-	if err != nil || len(candidates) == 0 {
-		return nil, err
+	if len(candidates) == 0 {
+		return nil, nil
 	}
 	out := map[string]FederatedMoveDecision{}
 	for _, c := range candidates {
@@ -866,25 +1043,36 @@ func FilterProtectedLocalMoveEvents(ctx context.Context, tx MoveRowsQuery, proje
 
 func localMoveHoldsFromMoves(holderUID, localOrigin string, saved preservedLocalMove, hasSaved bool, moves []FoldEvent) (bool, FoldClock) {
 	var (
-		hasLatest   bool
-		latestMatch bool
-		latestLocal bool
-		latestClock FoldClock
+		hasLatest          bool
+		latestMatch        bool
+		latestLocal        bool
+		latestClock        FoldClock
+		savedMatchesHolder bool
 	)
+	fromSaved := false
 	if hasSaved && saved.HolderProjectUID != "" {
 		hasLatest = true
+		fromSaved = true
 		latestMatch = saved.HolderProjectUID == holderUID
+		savedMatchesHolder = latestMatch
 		latestLocal = true
 		latestClock = saved.Clock
 	}
 	for _, event := range moves {
 		localMove := isLocalMove(string(event.Payload))
-		if !localMove && (localOrigin == "" || event.OriginInstanceUID != localOrigin) {
-			continue
+		if !localMove {
+			if localOrigin == "" || event.OriginInstanceUID != localOrigin {
+				continue
+			}
+			if savedMatchesHolder && event.ProjectUID == holderUID {
+				continue
+			}
 		}
 		clock := ClockOf(event)
-		if !hasLatest || CompareClock(clock, latestClock) >= 0 {
+		cmp := CompareClock(clock, latestClock)
+		if !hasLatest || cmp > 0 || (cmp == 0 && !fromSaved) {
 			hasLatest = true
+			fromSaved = false
 			latestMatch = event.ProjectUID == holderUID
 			latestLocal = localMove
 			latestClock = clock

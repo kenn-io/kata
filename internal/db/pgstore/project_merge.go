@@ -189,6 +189,9 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 		if err != nil {
 			return fmt.Errorf("insert project merge event: %w", err)
 		}
+		if err := db.TransferPreservedLocalMoveHoldsOnProjectMerge(ctx, tx, source.UID, target.UID); err != nil {
+			return err
+		}
 		if err := bumpProjectAccess(ctx, tx); err != nil {
 			return err
 		}

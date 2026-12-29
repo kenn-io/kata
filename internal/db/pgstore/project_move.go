@@ -201,15 +201,15 @@ SET project_id = $1 WHERE issue_id = $2`,
 			return err
 		}
 
+		if err := db.TransferPreservedLocalMoveHoldOnMove(ctx, tx, current.UID, source.ID, target.ID); err != nil {
+			return err
+		}
 		event, err := s.insertEventTx(ctx, tx, eventInsert{
 			ProjectID: target.ID, ProjectUID: target.UID, ProjectName: target.Name,
 			IssueID: &current.ID, IssueUID: &current.UID,
 			Type: "issue.moved", Actor: input.Actor, Payload: string(payload),
 		})
 		if err != nil {
-			return err
-		}
-		if err := db.DeletePreservedLocalMoveHold(ctx, tx, current.UID); err != nil {
 			return err
 		}
 		output.Issue, err = scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id = $1`, current.ID))

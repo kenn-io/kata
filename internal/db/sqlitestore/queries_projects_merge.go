@@ -185,6 +185,9 @@ func (d *Store) mergeProjects(ctx context.Context, p db.MergeProjectsParams) (db
 	if err := feddb.ClearFederationRetainedProject(ctx, tx, source.UID); err != nil {
 		return db.ProjectMergeResult{}, err
 	}
+	if err := db.TransferPreservedLocalMoveHoldsOnProjectMerge(ctx, tx, source.UID, target.UID); err != nil {
+		return db.ProjectMergeResult{}, err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ?`, source.ID); err != nil {
 		return db.ProjectMergeResult{}, fmt.Errorf("delete source project: %w", err)
 	}

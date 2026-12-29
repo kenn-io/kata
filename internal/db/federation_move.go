@@ -1171,7 +1171,7 @@ func RehomeFederatedMovedIssues(ctx context.Context, tx *sql.Tx, moves Federated
 				return err
 			}
 		}
-		if err := DeletePreservedLocalMoveHold(ctx, tx, issue.UID); err != nil {
+		if err := TransferPreservedLocalMoveHoldOnMove(ctx, tx, issue.UID, source, target); err != nil {
 			return err
 		}
 		if decision.Park {
