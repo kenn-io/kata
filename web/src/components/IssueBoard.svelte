@@ -1588,14 +1588,11 @@
     padding-inline-end: 22px;
   }
 
-  /* The arrow has its own gutter, so the ID and title keep one left edge. */
-  .card.foldable {
-    padding-inline-start: 24px;
-  }
-
-  /* As tall as a badge, so the arrow centers on this row with or without one. */
+  /* The arrow sits beside the menu, so it never moves the card's text.
+     As tall as a badge, the row centers the arrow with or without one. */
   .card.foldable .card-top {
     min-height: 16px;
+    padding-inline-end: 46px;
   }
 
   /* The count sits with the badges, clear of the ID. */
@@ -1837,11 +1834,14 @@
   /* Centered on the ID row, or on a compact card's only row; always visible. */
   .card-fold {
     position: absolute;
-    top: calc(var(--space-3) - 3px);
-    left: 2px;
+    right: 26px;
   }
 
-  .card.compact .card-fold {
+  .card.foldable :is(.card-fold, .card-menu) {
+    top: calc(var(--space-3) - 3px);
+  }
+
+  .card.foldable.compact :is(.card-fold, .card-menu) {
     top: 0;
     bottom: 0;
     margin-block: auto;
@@ -1870,24 +1870,26 @@
       padding-inline-end: 36px;
     }
 
-    /* The glyph stays on its row and near the ID inside the larger target. */
+    /* The arrow's glyph sits by the menu's, and apart from the badges. */
     .card-fold {
-      top: 0;
-      left: 0;
-      align-items: flex-start;
-      justify-content: flex-start;
+      justify-content: flex-end;
+      right: 44px;
       width: 44px;
       height: 44px;
-      padding: calc(var(--space-3) + 2px) 0 0 10px;
     }
 
-    .card.compact .card-fold {
-      align-items: center;
-      padding-block-start: 0;
+    .card.foldable :is(.card-fold, .card-menu) {
+      top: 0;
     }
 
-    .card.foldable {
-      padding-inline-start: 44px;
+    .card.foldable .card-top {
+      padding-inline-end: 76px;
+    }
+
+    /* Both glyphs sit on the ID row inside their larger targets. */
+    .card.foldable:not(.compact) :is(.card-fold, .card-menu) {
+      align-items: flex-start;
+      padding-block-start: calc(var(--space-3) + 2px);
     }
 
     .card.compact {

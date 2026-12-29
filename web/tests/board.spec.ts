@@ -79,28 +79,3 @@ test('the phone column strip keeps the column in view named on screen', async ({
     .poll(() => done.evaluate((element) => element.getBoundingClientRect().right))
     .toBeLessThanOrEqual(390)
 })
-
-test.describe('on a touch screen', () => {
-  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
-
-  test("a tap on the start of a parent's ID opens it rather than folding it", async ({
-    page,
-    kata,
-  }) => {
-    const credentials = await kata.launch(page)
-    const parent = await kata.seedIssue(page, credentials, { title: 'Parent card' })
-    await kata.seedIssue(page, credentials, {
-      title: 'Subtask card',
-      links: [{ type: 'parent', to_ref: parent.short_id }],
-    })
-    await page.goto(`${kata.origin}/kata?scope=${kata.projectUID}&layout=board`)
-
-    const fold = page.getByRole('button', { name: `Hide subtasks of ${parent.title}` })
-    await expect(fold).toBeVisible()
-    const id = page.locator('.card.foldable').getByText(parent.short_id, { exact: true })
-    const box = (await id.boundingBox())!
-    await page.touchscreen.tap(box.x + 1, box.y + box.height / 2)
-
-    await expect(page.getByRole('dialog', { name: 'Issue detail' })).toBeVisible()
-  })
-})

@@ -287,7 +287,8 @@ subtasks in the same column are listed directly under it, indented one step per
 level. A subtask whose epic sits in another column shows that epic's ID beside
 its own. Subtasks still move on their own.
 
-Use the arrow beside an epic's ID to hide or show its subtasks in that column.
+Use the arrow at the top right of an epic's card to hide or show its subtasks in
+that column.
 The count, such as **3 hidden**, includes nested subtasks. Your browser remembers
 which cards you folded. A filter or search shows every match until you clear it.
 Moving a subtask into its parent's column unfolds the parents the board is
