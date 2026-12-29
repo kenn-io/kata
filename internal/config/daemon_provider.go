@@ -50,31 +50,36 @@ func (p *daemonProvider) acquire(ctx context.Context) (*daemonLease, error) {
 			p.mu.Unlock()
 			return lease, nil
 		}
-		if flight := p.refresh; flight != nil {
-			p.mu.Unlock()
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-flight.done:
-				if flight.err != nil {
-					return nil, flight.err
-				}
-				continue // A 401 may already have retired the new lease.
-			}
+		flight := p.refresh
+		if flight == nil {
+			flight = &daemonRefresh{done: make(chan struct{})}
+			p.refresh = flight
+			// Other requests may still need this refresh after the first
+			// caller leaves. fetch bounds the helper's lifetime independently.
+			go p.refreshLease(context.WithoutCancel(ctx), flight)
 		}
-		flight := &daemonRefresh{done: make(chan struct{})}
-		p.refresh = flight
 		p.mu.Unlock()
 
-		lease, err := p.fetch(ctx)
-		p.mu.Lock()
-		p.current = lease
-		p.refresh = nil
-		flight.err = err
-		close(flight.done)
-		p.mu.Unlock()
-		return lease, err
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-flight.done:
+			if flight.err != nil {
+				return nil, flight.err
+			}
+			// Recheck the lease in case a 401 already retired it.
+		}
 	}
+}
+
+func (p *daemonProvider) refreshLease(ctx context.Context, flight *daemonRefresh) {
+	lease, err := p.fetch(ctx)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.current = lease
+	p.refresh = nil
+	flight.err = err
+	close(flight.done)
 }
 
 func (p *daemonProvider) invalidate(lease *daemonLease) {
@@ -107,23 +112,35 @@ func (p *daemonProvider) fetch(parent context.Context) (*daemonLease, error) {
 			return nil, errors.New("daemon credential_provider: invalid expires_at")
 		}
 		now := time.Now()
-		if !lease.expiresAt.After(now) {
+		ttl := lease.expiresAt.Sub(now)
+		if ttl <= 0 {
 			return nil, errors.New("daemon credential_provider: expired token")
 		}
-		lease.deadline = now.Add(lease.expiresAt.Sub(now))
+		// Leave time for the request to reach the daemon on either clock.
+		early := min(30*time.Second, ttl/10)
+		lease.expiresAt = lease.expiresAt.Add(-early)
+		lease.deadline = now.Add(ttl - early)
 	}
 	return lease, nil
 }
 
-func runDaemonProvider(parent context.Context, args []string) ([]byte, error) {
+func runDaemonProvider(parent context.Context, args []string, endpoint string) ([]byte, error) {
+	input, err := json.Marshal(struct {
+		Version  int    `json:"version"`
+		Endpoint string `json:"endpoint"`
+	}{Version: 1, Endpoint: endpoint})
+	if err != nil {
+		return nil, errors.New("cannot encode credential_provider request")
+	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	cmd := consolewindow.CommandContext(ctx, args[0], args[1:]...)
+	cmd.Stdin = bytes.NewReader(append(input, '\n'))
 	out := providerOutput{cancel: cancel}
 	cmd.Stdout = &out
-	// Stdin and stderr use the null device. Never include helper output,
+	// Stderr uses the null device. Never include helper output,
 	// arguments or OS command errors (which can contain them) in diagnostics.
-	err := processtree.Run(ctx, cmd, processtree.Options{})
+	err = processtree.Run(ctx, cmd, processtree.Options{})
 	if out.overflow {
 		return nil, errors.New("stdout exceeds 16 KiB")
 	}

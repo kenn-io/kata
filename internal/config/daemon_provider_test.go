@@ -3,6 +3,7 @@ package config
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -53,6 +54,96 @@ func TestDaemonProviderSingleFlightAndExpiry(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "example-2", lease.token)
 	})
+}
+
+func TestDaemonProviderInitiatorCanCancelIndependently(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var calls atomic.Int32
+		release := make(chan struct{})
+		source := &daemonProvider{run: func(ctx context.Context) ([]byte, error) {
+			calls.Add(1)
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-release:
+				return []byte(`{"version":1,"token":"shared"}`), nil
+			}
+		}}
+		first, cancel := context.WithCancel(t.Context())
+		firstDone := make(chan error, 1)
+		go func() {
+			_, err := source.acquire(first)
+			firstDone <- err
+		}()
+		synctest.Wait() // The first caller started the helper.
+		secondDone := make(chan error, 1)
+		go func() {
+			lease, err := source.acquire(t.Context())
+			if err == nil {
+				assert.Equal(t, "shared", lease.token)
+			}
+			secondDone <- err
+		}()
+		synctest.Wait() // Both callers are waiting for the same refresh.
+		cancel()
+		synctest.Wait()
+		select {
+		case err := <-firstDone:
+			assert.ErrorIs(t, err, context.Canceled)
+		default:
+			t.Error("canceled caller is still waiting for the helper")
+		}
+		close(release)
+		require.NoError(t, <-secondDone)
+		assert.Equal(t, int32(1), calls.Load())
+	})
+}
+
+func TestDaemonProviderRenewsBeforeExpiry(t *testing.T) {
+	for _, tc := range []struct{ ttl, renewAfter time.Duration }{
+		{10 * time.Second, 9 * time.Second},
+		{time.Hour, time.Hour - 30*time.Second},
+	} {
+		t.Run(tc.ttl.String(), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				source := &daemonProvider{run: func(context.Context) ([]byte, error) {
+					return fmt.Appendf(nil, `{"version":1,"token":"example","expires_at":%q}`, time.Now().Add(tc.ttl).Format(time.RFC3339Nano)), nil
+				}}
+				initial, err := source.acquire(t.Context())
+				require.NoError(t, err)
+				time.Sleep(tc.renewAfter - time.Nanosecond)
+				cached, err := source.acquire(t.Context())
+				require.NoError(t, err)
+				require.Same(t, initial, cached)
+				time.Sleep(time.Nanosecond)
+				renewed, err := source.acquire(t.Context())
+				require.NoError(t, err)
+				require.NotSame(t, initial, renewed)
+			})
+		})
+	}
+}
+
+func TestDaemonProviderEndpointInput(t *testing.T) {
+	if os.Getenv("KATA_TEST_PROVIDER_INPUT") != "" {
+		input, err := io.ReadAll(os.Stdin)
+		if err != nil || string(input) != `{"version":1,"endpoint":"https://kata.example.test:8443"}`+"\n" {
+			os.Exit(1)
+		}
+		fmt.Print(`{"version":1,"token":"example"}`)
+		os.Exit(0)
+	}
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	t.Setenv("KATA_TEST_PROVIDER_INPUT", "1")
+	entry := CatalogDaemonConfig{
+		URL:                "https://kata.example.test:8443",
+		CredentialProvider: []string{exe, "-test.run=^TestDaemonProviderEndpointInput$"},
+	}
+	require.NoError(t, entry.prepareTransport())
+	lease, err := entry.Transport.provider.acquire(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, "example", lease.token)
 }
 
 func TestDaemonProviderDeadline(t *testing.T) {
@@ -158,7 +249,7 @@ func TestDaemonProviderProcessErrors(t *testing.T) {
 	require.NoError(t, err)
 	for _, mode := range []string{"oversized", "failed"} {
 		t.Setenv("KATA_TEST_PROVIDER_ERROR", mode)
-		_, err := runDaemonProvider(t.Context(), []string{exe, "-test.run=^TestDaemonProviderProcessErrors$"})
+		_, err := runDaemonProvider(t.Context(), []string{exe, "-test.run=^TestDaemonProviderProcessErrors$"}, "https://kata.example.test")
 		require.Error(t, err)
 		assert.NotErrorIs(t, err, context.Canceled)
 		assert.NotContains(t, err.Error(), "example-sensitive")

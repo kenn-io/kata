@@ -559,10 +559,17 @@ This helper supplies a bearer token for daemon API calls. A
 [federation project provider](#credential-provider) uses a separate protocol.
 
 Only configure a program you trust. Kata runs the argument array directly
-under your account with your environment, without a shell. The helper gets
-EOF on stdin. It must exit successfully and write one JSON object to stdout
-within 60 seconds or the request's shorter deadline. The limit is 16 KiB,
-including whitespace. Kata discards stderr.
+under your account with your environment, without a shell. It writes one
+newline-terminated JSON object to stdin with the configured daemon URL,
+then closes stdin. Helpers that don't need the endpoint can ignore this input.
+
+```json
+{"version":1,"endpoint":"https://kata.example.test"}
+```
+
+The helper has 60 seconds to write one JSON object to stdout and exit
+successfully. The output limit is 16 KiB, including whitespace. Kata
+discards stderr.
 
 ```json
 {"version":1,"token":"example-access","expires_at":"2030-01-01T12:00:00Z"}
@@ -570,10 +577,17 @@ including whitespace. Kata discards stderr.
 
 `token` must be nonempty printable ASCII without spaces. If supplied,
 `expires_at` must be a future RFC 3339 timestamp. Kata caches the token in
-memory for that connection and renews it on the next request after expiry.
-Concurrent requests share a refresh. Without an expiry, the token lasts
-until the client exits or the server rejects it. A 401 invalidates only the
-token lease used for that request. Kata returns the 401 without replaying
+memory for that connection. When it receives the token, Kata reserves 10%
+of its remaining lifetime, up to 30 seconds, for requests in transit. The
+first request in that window renews the token. For example, a token with
+one minute left renews six seconds before expiry if a request arrives then.
+Without an expiry, the token lasts until the client exits or the server
+rejects it.
+
+Concurrent requests share a refresh. Canceling a request or reaching its
+deadline stops that request's wait. The helper can finish for other callers
+within its own 60-second limit. A 401 invalidates only the token lease used
+for that request. Kata returns the 401 without replaying
 the request. The next request can obtain a new token. Helper failure stops
 the request without trying other credentials.
 

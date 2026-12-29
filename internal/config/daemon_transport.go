@@ -60,8 +60,10 @@ func (d *CatalogDaemonConfig) prepareTransport() error {
 				return errors.New("credential_provider arguments cannot contain NUL")
 			}
 		}
-		command := slices.Clone(args)
-		d.Transport.provider = &daemonProvider{run: func(ctx context.Context) ([]byte, error) { return runDaemonProvider(ctx, command) }}
+		command, endpoint := slices.Clone(args), d.URL
+		d.Transport.provider = &daemonProvider{run: func(ctx context.Context) ([]byte, error) {
+			return runDaemonProvider(ctx, command, endpoint)
+		}}
 	}
 	return nil
 }
