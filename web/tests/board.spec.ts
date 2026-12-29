@@ -115,7 +115,10 @@ test.describe('on a touch screen', () => {
           )
         })
     const [idCenter] = await rowCenters(plain.title)
-    for (const center of [...(await rowCenters(plain.title)), ...(await rowCenters(parent.title))]) {
+    for (const center of [
+      ...(await rowCenters(plain.title)),
+      ...(await rowCenters(parent.title)),
+    ]) {
       expect(Math.abs(center - idCenter!)).toBeLessThanOrEqual(1.5)
     }
 
