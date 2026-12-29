@@ -8,7 +8,10 @@ const developmentPort = Number.parseInt(process.env.KATA_WEB_DEV_PORT ?? '5173',
 
 export default defineConfig({
   base: './',
-  plugins: [themeFirstPaint(themeOptions), svelte({ preprocess: vitePreprocess({ script: true }) })],
+  plugins: [
+    themeFirstPaint(themeOptions),
+    svelte({ preprocess: vitePreprocess({ script: true }) }),
+  ],
   build: {
     manifest: true,
   },
