@@ -277,6 +277,16 @@ func TestEventsTailStdinCloseWhileWaitingForManagedDaemon(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestEventsTailCanceledBeforeGitProjectLookup(t *testing.T) {
+	d := newFakeDaemon(t)
+	writeGitDir(t, d.Dir)
+	// Stdin can reach EOF before the tail reads the Git remote.
+	ctx, cancel := context.WithCancel(d.Context())
+	cancel()
+	_, _, err := clitest.ExecuteRootCaptureWithInput(ctx, t, "", "events", "--tail", "--exit-on-stdin-close")
+	require.NoError(t, err)
+}
+
 func TestEventsExitOnStdinCloseRequiresTail(t *testing.T) {
 	d := newBoundFakeDaemon(t)
 	_, _, err := d.Run("events", "--exit-on-stdin-close")
