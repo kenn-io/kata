@@ -192,3 +192,37 @@ func TestWebEndpointRequiresCanonicalTrustedProxyListenerAddress(t *testing.T) {
 		})
 	}
 }
+
+func TestResolveLocalWebEndpoint(t *testing.T) {
+	const shared = "100.64.0.5:7777"
+	for _, tc := range []struct {
+		name         string
+		address      string
+		listen       string
+		auth         config.AuthConfig
+		publicOrigin string
+		want         bool
+	}{
+		{name: "loopback", address: "127.0.0.1:7777"},
+		{name: "ignore network web address", address: shared, listen: "0.0.0.0:0", auth: config.AuthConfig{Token: "example-token"}, want: true},
+		{name: "token identity", address: shared, auth: config.AuthConfig{RequireTokenIdentity: true}},
+		{name: "public origin", address: shared, publicOrigin: "https://daemon.example"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			options := WebEndpointOptions{
+				Daemon: kitdaemon.Endpoint{Network: kitdaemon.NetworkTCP, Address: tc.address},
+				Config: config.WebConfig{Listen: tc.listen, PublicOrigin: tc.publicOrigin},
+			}
+			local, err := ResolveLocalWebEndpoint(options, tc.auth)
+			require.NoError(t, err)
+			if !tc.want {
+				assert.Empty(t, local)
+				return
+			}
+			require.NotNil(t, local.Listener)
+			defer func() { _ = local.Listener.Close() }()
+			assert.True(t, local.AllowsLocalSession(tc.auth))
+			assert.False(t, local.OriginStable)
+		})
+	}
+}

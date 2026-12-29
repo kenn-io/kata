@@ -27,11 +27,15 @@ import (
 )
 
 func TestDaemonRestartPreservesBrowserAddress(t *testing.T) {
-	for _, listen := range []string{"127.0.0.1:0", ""} {
+	for _, listen := range []string{"127.0.0.1:0", "", "0.0.0.0:0"} {
 		t.Run("listen="+listen, func(t *testing.T) {
 			clitest.SetupKataEnv(t)
 			for _, key := range []string{"KATA_SERVER", "KATA_DSN", "KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE", "PORT"} {
 				t.Setenv(key, "")
+			}
+			if listen == "0.0.0.0:0" {
+				t.Setenv("KATA_AUTH_TOKEN", "example-token")
+				t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "1")
 			}
 			t.Setenv("KATA_RESTART_FIXTURE", "1")
 			exe := copyStartupFixtureExecutable(t)

@@ -47,11 +47,15 @@ type WebEndpoint struct {
 	Shared       bool
 }
 
+func authAllowsLocalSession(auth config.AuthConfig) bool {
+	return !auth.RequireTokenIdentity && strings.TrimSpace(auth.Proxy.TrustedActorHeader) == "" &&
+		len(auth.Proxy.TrustedProxyListeners) == 0
+}
+
 // AllowsLocalSession reports whether this endpoint uses the direct, owner-local
 // loopback trust boundary for ordinary browser UI access.
 func (e WebEndpoint) AllowsLocalSession(auth config.AuthConfig) bool {
-	if auth.RequireTokenIdentity ||
-		strings.TrimSpace(auth.Proxy.TrustedActorHeader) != "" || len(auth.Proxy.TrustedProxyListeners) != 0 {
+	if !authAllowsLocalSession(auth) {
 		return false
 	}
 	endpointHost, _, err := net.SplitHostPort(e.Endpoint.Address)
@@ -126,6 +130,18 @@ func isLoopbackHost(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// ResolveLocalWebEndpoint adds a direct browser listener when a shared
+// network address cannot offer local sign-in.
+func ResolveLocalWebEndpoint(options WebEndpointOptions, auth config.AuthConfig) (WebEndpoint, error) {
+	host, _, err := net.SplitHostPort(options.Daemon.Address)
+	if err != nil || isLoopbackHost(host) || options.Config.PublicOrigin != "" || !authAllowsLocalSession(auth) {
+		return WebEndpoint{}, nil
+	}
+	// As on the shared TCP listener, [web].listen doesn't select this address.
+	options.Config.Listen = ""
+	return bindWebEndpoint(options, net.Listen)
+}
+
 // ResolveWebEndpoint binds the browser's secondary listener when the daemon
 // transport cannot be shared. The returned listener belongs to the caller.
 func ResolveWebEndpoint(options WebEndpointOptions) (WebEndpoint, error) {
@@ -154,7 +170,10 @@ func resolveWebEndpoint(
 			Shared:       true,
 		}, nil
 	}
+	return bindWebEndpoint(options, listen)
+}
 
+func bindWebEndpoint(options WebEndpointOptions, listen func(network, address string) (net.Listener, error)) (WebEndpoint, error) {
 	address := options.Config.Listen
 	if address == "" {
 		address = "127.0.0.1:0"

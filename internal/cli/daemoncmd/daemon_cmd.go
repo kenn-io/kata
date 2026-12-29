@@ -1647,26 +1647,39 @@ func runDaemonProcess(
 	}
 
 	runtimeEndpoint := runtimeEndpointForListener(endpoint, listener)
-	webEndpoint, err := httpd.ResolveWebEndpoint(httpd.WebEndpointOptions{
+	webOptions := httpd.WebEndpointOptions{
 		NamespaceID: ns.DBHash,
 		ReuseAddr:   startedForRestartWeb,
 		GOOS:        runtime.GOOS,
 		Daemon:      runtimeEndpoint,
 		Config:      startup.Web,
-	})
+	}
+	webEndpoint, err := httpd.ResolveWebEndpoint(webOptions)
 	if err != nil {
 		return err
 	}
 	if webEndpoint.Listener != nil {
 		defer func() { _ = webEndpoint.Listener.Close() }()
 	}
+	browserEndpoint := webEndpoint
+	if webEndpoint.Shared && !insecureReadonly {
+		local, err := httpd.ResolveLocalWebEndpoint(webOptions, dcfg.Auth)
+		if err != nil {
+			return err
+		}
+		if local.Listener != nil {
+			defer func() { _ = local.Listener.Close() }()
+			browserEndpoint = local
+		}
+	}
 	if restart != nil && startup.Web.PublicOrigin == "" {
 		if webEndpoint.Shared {
 			if httpd.PreferredRestartAddress(endpoint.Address, runtimeEndpoint.Address) != "" {
 				restart.primaryAddr = runtimeEndpoint.Address
 			}
-		} else if !webEndpoint.OriginStable {
-			restart.webAddr = webEndpoint.Endpoint.Address
+		}
+		if !browserEndpoint.OriginStable {
+			restart.webAddr = browserEndpoint.Endpoint.Address
 		}
 	}
 	autostarted := os.Getenv(daemonruntime.AutoStartMarkerEnv) == "1"
@@ -1740,16 +1753,29 @@ func runDaemonProcess(
 		return err
 	}
 
-	allowLocalSession := webEndpoint.AllowsLocalSession(dcfg.Auth)
-	allowTrustedProxySession := webEndpoint.AllowsTrustedProxySession(dcfg.Auth)
+	webPolicy := func(endpoint httpd.WebEndpoint) httpd.ListenerPolicy {
+		allowLocal := endpoint.AllowsLocalSession(dcfg.Auth)
+		policy := httpd.ListenerPolicy{
+			Kind:                  httpd.ListenerBrowser,
+			Origin:                endpoint.Origin,
+			OriginStable:          endpoint.OriginStable,
+			RequireBrowserSession: true,
+			AllowLocalSession:     allowLocal,
+			WebAuthentication:     webAuthenticationMode(insecureReadonly, allowLocal, endpoint.AllowsTrustedProxySession(dcfg.Auth), dcfg.Auth.Token),
+		}
+		if endpoint.Shared {
+			policy.Kind = httpd.ListenerSharedTCP
+			policy.BackendAuthority = runtimeEndpoint.Address
+			policy.AllowedHosts = append([]string(nil), dcfg.Web.AllowedHosts...)
+		}
+		return policy
+	}
+	browserPolicy := webPolicy(browserEndpoint)
 	updates := "sse"
 	if insecureReadonly {
 		updates = "poll"
 	}
-	webAuthentication := webAuthenticationMode(
-		insecureReadonly, allowLocalSession, allowTrustedProxySession, dcfg.Auth.Token,
-	)
-	webCapabilities := []string{webAuthentication, updates}
+	webCapabilities := []string{browserPolicy.WebAuthentication, updates}
 	webHandler, releaseAssets, err := kataweb.NewEmbeddedHandlerWithReleaseStatus()
 	if err != nil {
 		return fmt.Errorf("build embedded web handler: %w", err)
@@ -1758,8 +1784,8 @@ func runDaemonProcess(
 		webCapabilities = append(webCapabilities, daemonruntime.WebCapabilityPlaceholderAssets)
 	}
 	webRuntime, err := httpd.NewWebRuntime(httpd.WebRuntimeOptions{
-		Origin:       webEndpoint.Origin,
-		OriginStable: webEndpoint.OriginStable,
+		Origin:       browserEndpoint.Origin,
+		OriginStable: browserEndpoint.OriginStable,
 		Capabilities: webCapabilities,
 	})
 	if err != nil {
@@ -2223,31 +2249,15 @@ func runDaemonProcess(
 	}()
 
 	mainPolicy := httpd.ListenerPolicy{Kind: httpd.ListenerSocket}
+	if webEndpoint.Shared {
+		mainPolicy = webPolicy(webEndpoint)
+	}
 	if err := backups.Start(dcfg.Backup); err != nil {
 		return err
 	}
 	bindings := []httpd.ListenerBinding{{Listener: listener, Policy: mainPolicy}}
-	if webEndpoint.Shared {
-		bindings[0].Policy = httpd.ListenerPolicy{
-			Kind:                  httpd.ListenerSharedTCP,
-			Origin:                webEndpoint.Origin,
-			BackendAuthority:      runtimeEndpoint.Address,
-			AllowedHosts:          append([]string(nil), dcfg.Web.AllowedHosts...),
-			RequireBrowserSession: true,
-			AllowLocalSession:     allowLocalSession,
-			WebAuthentication:     webAuthentication,
-		}
-	} else {
-		bindings = append(bindings, httpd.ListenerBinding{
-			Listener: webEndpoint.Listener,
-			Policy: httpd.ListenerPolicy{
-				Kind:                  httpd.ListenerBrowser,
-				Origin:                webEndpoint.Origin,
-				RequireBrowserSession: true,
-				AllowLocalSession:     allowLocalSession,
-				WebAuthentication:     webAuthentication,
-			},
-		})
+	if browserEndpoint.Listener != nil {
+		bindings = append(bindings, httpd.ListenerBinding{Listener: browserEndpoint.Listener, Policy: browserPolicy})
 	}
 
 	var federationIngressAddress string
