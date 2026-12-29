@@ -63,8 +63,8 @@ To turn search by meaning off while keeping saved provider settings (API
 `[search.embeddings]`, stops indexing, and returns `202` with the finished
 status: `provider` is `none`, and `job` is omitted. Later searches match words
 only. The route returns `403` without daemon administration, `404` when setup is
-unavailable, and `409` when a job is already active or search by meaning is
-already off. Before API `0.160.0`, it reported a `restart` job, and the change
+unavailable, and `409` when a job is already active or `off = true` is
+already saved. Before API `0.160.0`, it reported a `restart` job, and the change
 waited for a daemon restart.
 
 Setup is available only when search by meaning is off or no embeddings provider
