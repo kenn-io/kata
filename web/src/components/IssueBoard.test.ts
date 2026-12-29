@@ -1141,37 +1141,16 @@ describe('IssueBoard epics and subtasks', () => {
     },
     { scenario: 'parent in Needs attention', parents: [attention], unfolded: [] },
     { scenario: 'move refused', parents: [inProgress], refused: true, unfolded: [] },
-    {
-      scenario: 'hidden parent reappears in In progress',
-      parents: [inProgress],
-      hidden: true,
-      unfolded: [[epic.uid]],
-    },
-    {
-      scenario: 'hidden parent reappears in Needs attention',
-      parents: [attention],
-      hidden: true,
-      unfolded: [],
-    },
   ])(
     'unfolds only parents in the destination column: $scenario',
-    async ({
-      parents,
-      child = firstChild,
-      filtered = false,
-      hidden = false,
-      refused = false,
-      unfolded,
-    }) => {
+    async ({ parents, child = firstChild, filtered = false, refused = false, unfolded }) => {
       const onToggleParent = vi.fn()
-      const view = render(IssueBoard, {
-        props: baseProps({
-          issues: hidden ? [child] : [...parents, child],
-          foldedParents: parents.map((parent) => parent.uid),
-          filtered: filtered || hidden,
-          onToggleParent,
-          onMoveIssue: vi.fn(async () => !refused),
-        }),
+      renderBoard({
+        issues: [...parents, child],
+        foldedParents: parents.map((parent) => parent.uid),
+        filtered,
+        onToggleParent,
+        onMoveIssue: vi.fn(async () => !refused),
       })
 
       await fireEvent.keyDown(cardButton(child.title), { key: 'ArrowRight', altKey: true })
@@ -1179,13 +1158,6 @@ describe('IssueBoard epics and subtasks', () => {
         await screen.findByText(`Could not finish moving ${child.title}.`)
       } else {
         await screen.findByText(`Moved ${child.title} to In progress.`)
-      }
-      if (hidden) {
-        expect(onToggleParent).not.toHaveBeenCalled()
-        await view.rerender({
-          issues: [...parents, { ...child, owner: 'user-b' }],
-          filtered: false,
-        })
       }
       expect(onToggleParent.mock.calls).toEqual(unfolded)
     },

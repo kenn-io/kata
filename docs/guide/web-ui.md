@@ -288,13 +288,11 @@ level. A subtask whose epic sits in another column shows that epic's ID beside
 its own. Subtasks still move on their own.
 
 Use the arrow at the top right of an epic's card to hide or show its subtasks in
-that column.
-The count, such as **3 hidden**, includes nested subtasks. Your browser remembers
-which cards you folded. A filter or search shows every match until you clear it.
-Moving a subtask into its parent's column unfolds the parents the board is
-showing above it in that column. If a filter hides the direct parent, it unfolds
-when the board next shows it there, unless you reload or leave the board first.
-Cards in **Closed** always show their subtasks.
+that column. The count, such as **3 hidden**, includes nested subtasks. Your
+browser remembers which cards you folded. A filter or search shows every match
+until you clear it. Moving a subtask into its parent's column unfolds the parents
+the board is showing above it in that column. Cards in **Closed** always show
+their subtasks.
 
 Move a card by dragging it, from its actions menu (**…**, the next **Tab** stop
 after the card), or by focusing it and pressing **Alt+←** or **Alt+→**, which
