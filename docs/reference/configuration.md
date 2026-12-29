@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-28
+last_edited: 2026-12-29
 ---
 
 # Configuration
@@ -495,7 +495,38 @@ for registration, isolated credentials, PostgreSQL restrictions, and recovery.
 Committed `.kata.toml` files bind the project name only. Do not put daemon
 routing or tokens there.
 
-A catalog entry's bearer credential uses `token` > `token_file` > `token_env`.
+### Named remote daemons
+
+Use [`kata daemon remote`](cli.md#manage-named-remotes) to save an entry in
+`<KATA_HOME>/config.toml`. Select it with `--daemon team`, a workspace's
+`[server].daemon = "team"`, or the top-level `active_daemon`. A URL supplied
+through `KATA_SERVER` or `[server].url` does not select the entry, even if
+the addresses match.
+
+```toml
+active_daemon = "team"
+
+[[daemon]]
+name = "team"
+url = "https://kata.example.test"
+credential_provider = ["example-helper", "token", "--profile", "team"]
+```
+
+For an HTTPS server with a self-signed certificate or a private certificate
+authority, set `certificate` in the entry to the PEM **text** of one or more
+X.509 certificates. Use a TOML multiline string or
+[read the PEM from a file during setup](../operations/remote-daemon.md#client-setup).
+Get the certificates from a trusted administrator. Kata rejects empty
+bundles, private keys and other non-certificate blocks.
+
+When set, these certificates replace the system roots for this entry only.
+Kata requires TLS 1.2 or later and verifies the URL's DNS name or IP address
+against the certificate's subject alternative names. Probes use the same
+trust settings. Redirects must stay on the original scheme, host and port.
+To rotate trust, include both certificates during the transition, then
+remove the old one. Restart long-running clients to load changed settings.
+
+A catalog entry's static bearer credential uses `token` > `token_file` > `token_env`.
 On a device, prefer `token_file` to keep the token out of `config.toml`:
 
 ```toml
@@ -518,6 +549,35 @@ stops without fallback. `KATA_AUTH_TOKEN` replaces a remote entry's credential,
 so Kata does not read its file or variable in that case. Hub administration
 uses only the hub's catalog credential, and the local daemon's global token
 never replaces it.
+
+#### Renewable daemon tokens
+
+Use `credential_provider` on a URL entry instead of `token`, `token_file`
+or `token_env`. Combining them is an error. The usual remote
+`KATA_AUTH_TOKEN` override skips the helper and keeps the certificate policy.
+This helper supplies a bearer token for daemon API calls. A
+[federation project provider](#credential-provider) uses a separate protocol.
+
+Only configure a program you trust. Kata runs the argument array directly
+under your account with your environment, without a shell. The helper gets
+EOF on stdin. It must exit successfully and write one JSON object to stdout
+within 60 seconds or the request's shorter deadline. The limit is 16 KiB,
+including whitespace. Kata discards stderr.
+
+```json
+{"version":1,"token":"example-access","expires_at":"2030-01-01T12:00:00Z"}
+```
+
+`token` must be nonempty printable ASCII without spaces. If supplied,
+`expires_at` must be a future RFC 3339 timestamp. Kata caches the token in
+memory for that connection and renews it on the next request after expiry.
+Concurrent requests share a refresh. Without an expiry, the token lasts
+until the client exits or the server rejects it. A 401 invalidates only the
+token lease used for that request. Kata returns the 401 without replaying
+the request. The next request can obtain a new token. Helper failure stops
+the request without trying other credentials.
+
+### Plain HTTP for a workspace
 
 For trusted private-network hostnames that cannot be represented as literal
 non-public IP addresses, opt in per target:

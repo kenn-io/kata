@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-28
+last_edited: 2026-12-29
 ---
 
 # CLI reference
@@ -3074,6 +3074,10 @@ skipped record on stderr with its PID and reason, for example
 kata daemon start [--foreground] [--listen <host:port>] [--insecure-readonly] [--allow-dev-migration]
 kata daemon status
 kata daemon locate [--json | --agent]
+kata daemon remote configure [--json | --agent]
+kata daemon remote list [--json | --agent]
+kata daemon remote select <name> [--json | --agent]
+kata daemon remote remove <name> [--json | --agent]
 kata daemon diagnose [--expect-project-uid <uid>] [--json | --agent]
 kata daemon recover [--expect-project-uid <uid>] [--json | --agent]
 kata daemon stop
@@ -3106,6 +3110,44 @@ change the cap (`0` disables the limit). When the cap leaves issues out, the
 header labels the counts as **loaded**, not project totals. `kata tui` asks for
 confirmation when you press `q`. To quit immediately, set `[tui] confirm_quit = false`; see
 [TUI preferences](configuration.md#tui-preferences).
+
+### Manage named remotes
+
+`kata daemon remote` edits the current home's `config.toml` without contacting
+a daemon. It leaves local profiles alone. Omit the global `--daemon` flag.
+
+```sh
+kata daemon remote configure --json <<'EOF'
+{"version":1,"name":"team","url":"https://kata.example.test","token_env":"EXAMPLE_TOKEN","activate":true}
+EOF
+kata daemon remote list --json
+kata daemon remote select team
+kata --daemon team health
+kata daemon remote remove team
+```
+
+`configure` reads one JSON object of at most 16 KiB from stdin. Supply
+`version` (1), `name` and `url`. Use an HTTP(S) origin without user info,
+path, query or fragment, or an absolute `unix://` socket URL. Optional
+fields are `token`, `token_file`, `token_env`, `credential_provider`,
+`certificate` and the boolean `activate`. See
+[named remote daemons](configuration.md#named-remote-daemons) for certificate
+and credential rules. Invalid input exits 2 and leaves the file unchanged.
+Saving an inline `token` makes the file private to your account. Prefer
+`token_file`, `token_env` or a helper to keep secrets out of this file.
+
+The command adds the entry or replaces it in place. Include every setting
+you want to keep on that entry. Other entries and unrelated settings stay
+intact. `activate: true` sets `active_daemon`. Omitting it or setting it to
+false leaves the selection unchanged. Use `select` to change the default
+without resubmitting credentials. Removing the active entry clears the
+default. Removing another entry leaves the default alone.
+
+`list --json` returns `active_daemon` and a `daemons` array in file order.
+Each remote includes `name`, `url`, `token_source` and `pinned`. Listing
+doesn't run helpers or read credential files or variables. Changes return
+`action`, `name` and `active_daemon` in JSON mode. Output omits tokens,
+helper arguments and PEM contents.
 
 ### Diagnosing setup
 

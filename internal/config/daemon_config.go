@@ -455,8 +455,11 @@ type CatalogDaemonConfig struct {
 	// TokenEnv names an environment variable holding the bearer token, so
 	// the secret stays out of the config file. Resolved by clients only when
 	// they select this daemon target.
-	TokenEnv      string `toml:"token_env"`
-	AllowInsecure bool   `toml:"allow_insecure"`
+	TokenEnv           string           `toml:"token_env"`
+	Certificate        *string          `toml:"certificate"`
+	CredentialProvider []string         `toml:"credential_provider"`
+	Transport          CatalogTransport `toml:"-"`
+	AllowInsecure      bool             `toml:"allow_insecure"`
 }
 
 // CloseConfig is the [close] block of <KATA_HOME>/config.toml.
@@ -549,6 +552,12 @@ func ReadDaemonCatalogAndAuthPolicy() (*DaemonConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
+	return ParseDaemonCatalog(path, data)
+}
+
+// ParseDaemonCatalog validates a config snapshot without reading any credentials.
+// Callers editing the catalog can check the proposed file before replacing it.
+func ParseDaemonCatalog(path string, data []byte) (*DaemonConfig, error) {
 	var (
 		activeDaemon        string
 		trustPrivateNetwork bool
@@ -559,6 +568,13 @@ func ReadDaemonCatalogAndAuthPolicy() (*DaemonConfig, error) {
 		activeDaemon = parsed.cfg.ActiveDaemon
 		trustPrivateNetwork = parsed.cfg.Auth.TrustPrivateNetwork
 		daemons = slices.Clone(parsed.cfg.Daemons)
+		for i := range daemons {
+			d := &daemons[i]
+			d.CredentialProvider = slices.Clone(d.CredentialProvider)
+			if d.Certificate != nil {
+				d.Certificate = new(*d.Certificate)
+			}
+		}
 		undecoded = parsed.undecoded
 	} else {
 		var file struct {
@@ -1104,6 +1120,9 @@ func normalizeDaemonCatalog(cfg *DaemonConfig) error {
 		names[d.Name] = struct{}{}
 		if d.Local == (d.URL != "") {
 			return fmt.Errorf("daemon %q: exactly one of local or url is required", d.Name)
+		}
+		if err := d.prepareTransport(); err != nil {
+			return fmt.Errorf("daemon %q: %w", d.Name, err)
 		}
 		if err := normalizeLocalProfileEntry(d); err != nil {
 			return err

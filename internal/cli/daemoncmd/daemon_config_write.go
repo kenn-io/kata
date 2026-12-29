@@ -23,6 +23,10 @@ func (e configWriteError) Unwrap() error { return e.error }
 
 // writeConfigSnapshot refuses a changed config before atomically replacing it.
 func writeConfigSnapshot(path string, original []byte, existed bool, proposed []byte) error {
+	return writeConfigSnapshotWithMode(path, original, existed, proposed, atomicfile.WithPreserveMode())
+}
+
+func writeConfigSnapshotWithMode(path string, original []byte, existed bool, proposed []byte, mode atomicfile.Option) error {
 	latest, latestExists, err := cli.ReadDaemonConfig(path)
 	if err != nil {
 		return fmt.Errorf("read configuration before writing: %w", err)
@@ -36,7 +40,7 @@ func writeConfigSnapshot(path string, original []byte, existed bool, proposed []
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return configWriteError{err}
 	}
-	if err := atomicfile.WriteFile(path, proposed, atomicfile.WithPreserveMode(), atomicfile.WithFollowLink()); err != nil {
+	if err := atomicfile.WriteFile(path, proposed, mode, atomicfile.WithFollowLink()); err != nil {
 		return configWriteError{err}
 	}
 	return nil

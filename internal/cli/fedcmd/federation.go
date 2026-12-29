@@ -442,6 +442,7 @@ func federationSpokeTargetAuth(ctx context.Context, resolved clientpkg.ResolvedD
 		if err != nil || !same {
 			return auth, err
 		}
+		auth.Transport = entry.Transport
 		auth.Token, err = selectedCatalogToken(entry)
 		return auth, err
 	}
@@ -514,6 +515,7 @@ func federationSpokeHTTPClientForTarget(ctx context.Context, spokeURL string) (*
 		clientpkg.TargetAuth{
 			Token:               token,
 			AllowInsecure:       entry.AllowInsecure,
+			Transport:           entry.Transport,
 			TrustPrivateNetwork: config.ResolvedBearerTrustPrivateNetwork(),
 		}, opts)
 }
@@ -569,6 +571,7 @@ func federationImplicitSpokeTargetAuth(ctx context.Context, spokeURL string) (cl
 		return targetAuth, nil
 	}
 	targetAuth.AllowInsecure = entry.AllowInsecure
+	targetAuth.Transport = entry.Transport
 	token, err := selectedCatalogToken(entry)
 	if err != nil {
 		return clientpkg.TargetAuth{}, err

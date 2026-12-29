@@ -1,7 +1,7 @@
 ---
 title: Remote daemon
 description: Serve Kata to trusted private-network clients with explicit authentication and transport settings.
-last_edited: 2026-12-28
+last_edited: 2026-12-29
 ---
 
 # Remote daemon
@@ -67,6 +67,29 @@ an execution trace, capture `/debug/pprof/trace?seconds=5` and open it with
 `go tool trace`.
 
 ## Client setup
+
+### Named HTTPS remote
+
+For a named HTTPS daemon, save the server certificate or private CA bundle
+from your administrator as `daemon.pem`. With `jq`, you can load the PEM
+and configure the entry without putting a token in shell history.
+
+```sh
+jq -n --rawfile certificate daemon.pem \
+  '{version: 1, name: "team", url: "https://kata.example.test",
+    certificate: $certificate, token_env: "EXAMPLE_TOKEN"}' |
+  kata daemon remote configure
+kata daemon remote list
+kata --daemon team health
+```
+
+Set `EXAMPLE_TOKEN` in the client's environment before connecting. For
+short-lived tokens, replace `token_env` with a
+[`credential_provider` argument array](../reference/configuration.md#renewable-daemon-tokens).
+Use [`kata daemon remote select team`](../reference/cli.md#manage-named-remotes)
+to make this entry the default for the CLI, TUI and `kata mcp serve`.
+
+### Temporary URL override
 
 Point your CLI clients at the remote daemon:
 

@@ -3,6 +3,7 @@ package webapi_test
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net/http"
@@ -117,7 +118,7 @@ func TestWebDaemonProxyUploadAllowsBothMaximumTransferLegs(t *testing.T) {
 }
 
 func TestWebDaemonRosterIsSanitizedAndReportsHealth(t *testing.T) {
-	connected := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	connected := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/api/v1/instance", r.URL.Path)
 		assert.Equal(t, "Bearer target-token", r.Header.Get("Authorization"))
 		w.Header().Set("Content-Type", "application/json")
@@ -132,12 +133,15 @@ func TestWebDaemonRosterIsSanitizedAndReportsHealth(t *testing.T) {
 	}))
 	t.Cleanup(authRequired.Close)
 
+	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: connected.Certificate().Raw})
+	entries, err := config.ParseDaemonCatalog("config.toml", fmt.Appendf(nil, "[[daemon]]\nname='example-remote'\nurl=%q\ncertificate=%q\ntoken='target-token'\n", connected.URL, cert))
+	require.NoError(t, err)
 	d := daemontest.OpenTestDB(t)
 	server := daemontest.StartTestServer(t, httpd.Config{
 		DB: d.Db, StartedAt: d.Now, ActiveWebDaemon: "example-remote",
 		WebDaemons: []config.CatalogDaemonConfig{
 			{Name: "example-local", Local: true},
-			{Name: "example-remote", URL: connected.URL, Token: "target-token", AllowInsecure: true},
+			entries.Daemons[0],
 			{Name: "example-auth", URL: authRequired.URL, TokenEnv: "EXAMPLE_DAEMON_TOKEN", AllowInsecure: true},
 		},
 	})

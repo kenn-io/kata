@@ -59,13 +59,13 @@ func registerFederationBridgeConnect(humaAPI huma.API, cfg httpd.Config) {
 			}
 			return nil, api.NewError(400, "hub_credential_required", message, "", nil)
 		}
-		if token == "" {
+		if token == "" && !catalog.Transport.HasProvider() {
 			return nil, api.NewError(400, "hub_credential_required", "selected hub has no user credential", "", nil)
 		}
 		// Pin both the authorization header and secret-bearing enrollment body.
 		// No redirect is needed for the canonical root API paths.
 		httpClient := &http.Client{Transport: httpurl.TransportFor(hubURL), Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		policy := config.BearerPolicy{AllowInsecurePlaintext: catalog.AllowInsecure}
+		policy := config.BearerPolicy{CatalogTransport: catalog.Transport, AllowInsecurePlaintext: catalog.AllowInsecure}
 		if err := policy.ConfigureClient(httpClient, hubURL, token); err != nil {
 			return nil, api.NewError(400, "validation", "hub credential target violates transport policy", "", nil)
 		}
