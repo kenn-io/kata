@@ -168,7 +168,8 @@
         bind:value={renameDraft}
         disabled={disabled || checklistPending}
         onkeydown={(event) => {
-          if (event.key === 'Enter' && !isComposingKey(event)) void renameChecklistItem(item.id)
+          if (isComposingKey(event)) return
+          if (event.key === 'Enter') void renameChecklistItem(item.id)
           else if (event.key === 'Escape') renamingID = null
         }}
       />

@@ -797,7 +797,8 @@
   }
 
   function handleAddKeydown(event: KeyboardEvent, column: BoardColumn<KataTaskSummary>): void {
-    if (event.key === 'Enter' && !isComposingKey(event) && !event.shiftKey) {
+    if (isComposingKey(event)) return
+    if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault()
       void submitAddCard(column)
     } else if (event.key === 'Escape') {
