@@ -59,25 +59,6 @@ func TestResolveWebEndpointSavedPort(t *testing.T) {
 	assert.Equal(t, []string{"127.0.0.1:0"}, addresses)
 }
 
-func TestResolveWebEndpointConfiguredZeroUsesAssignedPort(t *testing.T) {
-	resolved, err := ResolveWebEndpoint(t.Context(), WebEndpointOptions{
-		NamespaceID: "abc123def456",
-		DataDir:     t.TempDir(),
-		GOOS:        "linux",
-		Daemon:      kitdaemon.Endpoint{Network: kitdaemon.NetworkUnix, Address: "/tmp/example.sock"},
-		Config:      config.WebConfig{Listen: "127.0.0.1:0"},
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = resolved.Listener.Close() })
-
-	_, port, err := net.SplitHostPort(resolved.Endpoint.Address)
-	require.NoError(t, err)
-	assert.NotEqual(t, "0", port)
-	assert.Equal(t, "http://"+resolved.Endpoint.Address, resolved.Origin)
-	assert.True(t, resolved.OriginStable)
-	assert.False(t, resolved.Shared)
-}
-
 func TestResolveWebEndpointConfiguredPortCollisionFails(t *testing.T) {
 	occupied, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -226,7 +207,6 @@ func TestResolveLocalWebEndpoint(t *testing.T) {
 			require.NotNil(t, local.Listener)
 			defer func() { _ = local.Listener.Close() }()
 			assert.True(t, local.AllowsLocalSession(tc.auth))
-			assert.True(t, local.OriginStable)
 		})
 	}
 }

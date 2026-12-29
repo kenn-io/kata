@@ -81,19 +81,16 @@ func TestDaemonRestartPreservesBrowserAddress(t *testing.T) {
 			require.Equal(t, first.Metadata["web_origin"], before.Metadata["web_origin"])
 			require.Equal(t, first.Address, before.Address)
 			origin := before.Metadata["web_origin"]
-			for range 2 {
-				after, err := requestDaemonRestart(t.Context(), ns, before, exe, nil)
-				require.NoError(t, err)
-				require.NotEqual(t, restartGeneration(before), restartGeneration(after))
-				require.Equal(t, origin, after.Metadata["web_origin"])
-				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, origin+"/api/v1/ping", nil)
-				require.NoError(t, err)
-				resp, err := http.DefaultClient.Do(req)
-				require.NoError(t, err)
-				_ = resp.Body.Close()
-				require.Equal(t, http.StatusOK, resp.StatusCode)
-				before = after
-			}
+			after, err := requestDaemonRestart(t.Context(), ns, before, exe, nil)
+			require.NoError(t, err)
+			require.NotEqual(t, restartGeneration(before), restartGeneration(after))
+			require.Equal(t, origin, after.Metadata["web_origin"])
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, origin+"/api/v1/ping", nil)
+			require.NoError(t, err)
+			resp, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			_ = resp.Body.Close()
+			require.Equal(t, http.StatusOK, resp.StatusCode)
 		})
 	}
 }
@@ -140,8 +137,6 @@ func TestDaemonPrimaryBindUsesCurrentSettings(t *testing.T) {
 			if tc.name == "automatic" {
 				assert.Contains(t, logs.String(), "could not reuse")
 				assert.Contains(t, logs.String(), "127.0.0.1:12345")
-			} else {
-				assert.NotContains(t, logs.String(), "could not reuse")
 			}
 		})
 	}

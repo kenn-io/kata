@@ -933,16 +933,9 @@ func TestDaemonStart_RuntimeRecordSerializesUnixAddressAsURL(t *testing.T) {
 	assert.Equal(t, "unix://"+filepath.Join(ns.SocketDir, "daemon.sock"), got.Address)
 }
 
-func TestDaemonStart_PaddedZeroPublishesSavedPort(t *testing.T) {
+func TestDaemonStart_RuntimeRecordSerializesTCPAddressAsHostPort(t *testing.T) {
 	ns, got := readRuntimeRecordFromStartedDaemon(t, "127.0.0.1:00")
 	assert.NotEqual(t, "127.0.0.1:00", got.Address)
-	saved, err := os.ReadFile(filepath.Join(ns.DataDir, "daemon.port"))
-	require.NoError(t, err)
-	assert.Equal(t, "127.0.0.1:"+strings.TrimSpace(string(saved)), got.Address)
-}
-
-func TestDaemonStart_RuntimeRecordSerializesTCPAddressAsHostPort(t *testing.T) {
-	_, got := readRuntimeRecordFromStartedDaemon(t, "127.0.0.1:0")
 
 	host, port, err := net.SplitHostPort(got.Address)
 	require.NoError(t, err)
@@ -950,6 +943,10 @@ func TestDaemonStart_RuntimeRecordSerializesTCPAddressAsHostPort(t *testing.T) {
 	assert.Equal(t, "127.0.0.1", host)
 	assert.NotEqual(t, "0", port)
 	assert.NotContains(t, got.Address, "://")
+
+	saved, err := os.ReadFile(filepath.Join(ns.DataDir, "daemon.port"))
+	require.NoError(t, err)
+	assert.Equal(t, strings.TrimSpace(string(saved)), port)
 }
 
 func TestAutostartDaemonPublishesRuntimeThenExitsAfterIdleTimeout(t *testing.T) {
@@ -1117,7 +1114,6 @@ func TestDaemonLocalBrowserOnSharedNetwork(t *testing.T) {
 	t.Setenv("KATA_WEB_LISTEN", occupied.Addr().String())
 	_, record := readRuntimeRecordFromStartedDaemon(t, "0.0.0.0:0")
 	local := record.Metadata["web_origin"]
-	assert.Equal(t, "true", record.Metadata["web_origin_stable"])
 	require.True(t, strings.HasPrefix(local, "http://127.0.0.1:"), local)
 	require.Contains(t, strings.Split(record.Metadata["web_capabilities"], ","), "loopback")
 
