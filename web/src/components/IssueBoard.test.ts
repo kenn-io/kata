@@ -1103,7 +1103,7 @@ describe('IssueBoard epics and subtasks', () => {
     expect(onOpenIssue).not.toHaveBeenCalled()
 
     await view.rerender({ foldedParents: ['u-epic'] })
-    const show = screen.getByRole('button', { name: 'Show subtasks of Launch the board' })
+    const show = screen.getByRole('button', { name: 'Show 2 subtasks of Launch the board' })
     expect(show.getAttribute('aria-expanded')).toBe('false')
     expect(screen.getByText('2 hidden')).toBeTruthy()
     expect(screen.queryByText('Draw the columns')).toBeNull()

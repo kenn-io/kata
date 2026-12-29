@@ -308,6 +308,13 @@
       doneTotal: serverPaged ? doneTotal : undefined,
     }),
   )
+  export function foldableParents(): string[] {
+    if (filtered || !onToggleParent) return []
+    return board.columns.flatMap((column) =>
+      column.id === 'done' ? [] : [...column.descendants.keys()],
+    )
+  }
+
   // Columns render a page of cards at a time so a project with thousands of
   // open issues does not build thousands of cards at once. Closed pages itself.
   const cardPageSize = 50
@@ -1124,7 +1131,9 @@
                       </button>
                     {/if}
                     {#if foldable}
-                      {@const foldLabel = `${isFolded ? 'Show' : 'Hide'} subtasks of ${issue.title}`}
+                      {@const foldLabel = isFolded
+                        ? `Show ${below} ${below === 1 ? 'subtask' : 'subtasks'} of ${issue.title}`
+                        : `Hide subtasks of ${issue.title}`}
                       <button
                         type="button"
                         class="column-toggle card-fold"

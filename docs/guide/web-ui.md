@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-26
+last_edited: 2026-12-28
 ---
 
 # Web UI
@@ -288,7 +288,9 @@ level. A subtask whose epic sits in another column shows that epic's ID beside
 its own. Subtasks still move on their own.
 
 Use the arrow at the top right of an epic's card to hide or show its subtasks in
-that column. The count, such as **3 hidden**, includes nested subtasks. Your
+that column. Use **Collapse all** or **Expand all** beside the layout switch to
+fold or unfold every parent outside **Closed**. The count on each folded card,
+such as **3 hidden**, includes nested subtasks. Your
 browser remembers which cards you folded. A filter or search shows every match
 until you clear it. Moving a subtask into its parent's column unfolds the parents
 the board is showing above it in that column. Cards in **Closed** always show
