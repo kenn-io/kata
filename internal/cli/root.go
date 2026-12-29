@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/teammate/selection"
+	"go.kenn.io/kata/internal/textsafe"
 	"go.kenn.io/kata/internal/transcript"
 	"go.kenn.io/kit/cliargs"
 )
@@ -49,6 +50,9 @@ var ErrorCommandName string
 // Foreground daemons retain the runtime's panic handling, including its stack.
 var DaemonProcessEntered bool
 
+// DaemonLogStderr tells the root error printer to use kit's startup log format.
+var DaemonLogStderr bool
+
 // NewRootCmd builds the kata command around the subcommands that build returns. It
 // calls build after it clears the global flags.
 func NewRootCmd(build func() []*cobra.Command) *cobra.Command {
@@ -56,6 +60,7 @@ func NewRootCmd(build func() []*cobra.Command) *cobra.Command {
 	RunEEntered = false
 	ErrorCommandName = ""
 	DaemonProcessEntered = false
+	DaemonLogStderr = false
 	UseTarget.Store(nil)
 	cmd := &cobra.Command{
 		Use:           "kata",
@@ -279,11 +284,15 @@ func EmitHumanError(w io.Writer, err error, runEReached bool) {
 		if cli.Code == "duplicate_candidates" {
 			message = appendCreateConflictRefs(message, cli)
 		}
-		_, _ = fmt.Fprintln(w, "kata:", message) //nolint:gosec // G705: CLI stderr error text, not HTML.
+		prefix := "kata:"
+		if DaemonLogStderr && w == os.Stderr {
+			prefix = "Error:"
+		}
+		_, _ = fmt.Fprintln(w, prefix, textsafe.Prose(message)) //nolint:gosec // G705: CLI stderr error text, not HTML.
 	}
 	// The parent-close message already lists the children with their titles.
 	if cli.Code != "parent_has_open_children" && cli.Hint != "" {
-		_, _ = fmt.Fprintln(w, "hint:", cli.Hint)
+		_, _ = fmt.Fprintln(w, "hint:", textsafe.Prose(cli.Hint))
 	}
 }
 

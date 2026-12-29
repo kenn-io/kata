@@ -4784,6 +4784,57 @@ func (g GetIssueMetadataResponseBody) Validate() error {
 	return errors
 }
 
+type GlobalSearchHit struct {
+	// Blocked Whether this issue is actively blocked per the ready predicate.
+	Blocked        *bool          `json:"blocked,omitempty"`
+	Issue          Issue          `json:"issue"`
+	MatchedComment *SearchComment `json:"matched_comment,omitempty"`
+	MatchedIn      []string       `json:"matched_in" validate:"required"`
+	ProjectName    string         `json:"project_name" validate:"required"`
+	QualifiedID    string         `json:"qualified_id" validate:"required"`
+	Score          float64        `json:"score"`
+	Successor      *IssueRef      `json:"successor,omitempty"`
+
+	// WebURL Browser URL for this issue in the owning daemon.
+	WebURL *string `json:"web_url,omitempty"`
+}
+
+func (g GlobalSearchHit) Validate() error {
+	var errors runtime.ValidationErrors
+	if v, ok := any(g.Issue).(runtime.Validator); ok {
+		if err := v.Validate(); err != nil {
+			errors = errors.Append("Issue", err)
+		}
+	}
+	if g.MatchedComment != nil {
+		if v, ok := any(g.MatchedComment).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("MatchedComment", err)
+			}
+		}
+	}
+	if err := typesValidator.Var(g.MatchedIn, "required"); err != nil {
+		errors = errors.Append("MatchedIn", err)
+	}
+	if err := typesValidator.Var(g.ProjectName, "required"); err != nil {
+		errors = errors.Append("ProjectName", err)
+	}
+	if err := typesValidator.Var(g.QualifiedID, "required"); err != nil {
+		errors = errors.Append("QualifiedID", err)
+	}
+	if g.Successor != nil {
+		if v, ok := any(g.Successor).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append("Successor", err)
+			}
+		}
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
 type HLC struct {
 	Counter           int64  `json:"counter"`
 	OriginInstanceUID string `json:"origin_instance_uid" validate:"required"`
@@ -4997,11 +5048,13 @@ type ImportIssueInput struct {
 	ClosedReason *ImportIssueInputClosedReason `json:"closed_reason,omitempty"`
 	Comments     []ImportCommentInput          `json:"comments,omitempty"`
 	CreatedAt    time.Time                     `json:"created_at" validate:"required"`
+	DeadlineOn   *string                       `json:"deadline_on,omitempty"`
 	ExternalID   string                        `json:"external_id" validate:"required"`
 	Labels       []string                      `json:"labels,omitempty"`
 	Links        []ImportLinkInput             `json:"links,omitempty"`
 	Owner        *string                       `json:"owner,omitempty"`
 	Priority     *int64                        `json:"priority,omitempty"`
+	ScheduledOn  *string                       `json:"scheduled_on,omitempty"`
 	Status       ImportIssueInputStatus        `json:"status" validate:"required"`
 	Title        string                        `json:"title" validate:"required"`
 	UpdatedAt    time.Time                     `json:"updated_at" validate:"required"`
@@ -6347,7 +6400,6 @@ type LocalEmbeddingsJob struct {
 	ErrorData  *string `json:"error,omitempty"`
 	State      string  `json:"state" validate:"required"`
 	Total      int64   `json:"total"`
-	TurningOff *bool   `json:"turning_off,omitempty"`
 }
 
 func (l LocalEmbeddingsJob) Validate() error {
@@ -6355,18 +6407,16 @@ func (l LocalEmbeddingsJob) Validate() error {
 }
 
 type LocalEmbeddingsStatus struct {
-	CanChange         bool                          `json:"can_change"`
-	CanRestart        *bool                         `json:"can_restart,omitempty"`
-	CanTurnOff        *bool                         `json:"can_turn_off,omitempty"`
-	Dimensions        *int64                        `json:"dimensions,omitempty"`
-	DownloadBytes     int64                         `json:"download_bytes"`
-	Endpoint          *string                       `json:"endpoint,omitempty"`
-	Indexing          *LocalEmbeddingsIndexing      `json:"indexing,omitempty"`
-	Job               *LocalEmbeddingsJob           `json:"job,omitempty"`
-	Model             *string                       `json:"model,omitempty"`
-	OllamaAvailable   bool                          `json:"ollama_available"`
-	Provider          LocalEmbeddingsStatusProvider `json:"provider" validate:"required"`
-	RestartInProgress *bool                         `json:"restart_in_progress,omitempty"`
+	CanChange       bool                          `json:"can_change"`
+	CanTurnOff      *bool                         `json:"can_turn_off,omitempty"`
+	Dimensions      *int64                        `json:"dimensions,omitempty"`
+	DownloadBytes   int64                         `json:"download_bytes"`
+	Endpoint        *string                       `json:"endpoint,omitempty"`
+	Indexing        *LocalEmbeddingsIndexing      `json:"indexing,omitempty"`
+	Job             *LocalEmbeddingsJob           `json:"job,omitempty"`
+	Model           *string                       `json:"model,omitempty"`
+	OllamaAvailable bool                          `json:"ollama_available"`
+	Provider        LocalEmbeddingsStatusProvider `json:"provider" validate:"required"`
 }
 
 func (l LocalEmbeddingsStatus) Validate() error {
@@ -9194,6 +9244,40 @@ func (s SchedulePreview) Validate() error {
 	}
 	if err := typesValidator.Var(s.Zone, "required"); err != nil {
 		errors = errors.Append("Zone", err)
+	}
+	if len(errors) == 0 {
+		return nil
+	}
+	return errors
+}
+
+type SearchAllResponseBody struct {
+	Complete   bool              `json:"complete"`
+	Mode       string            `json:"mode" validate:"required"`
+	NextCursor *string           `json:"next_cursor,omitempty"`
+	Query      string            `json:"query" validate:"required"`
+	Results    []GlobalSearchHit `json:"results" validate:"required"`
+	Total      *int64            `json:"total,omitempty"`
+	Truncated  bool              `json:"truncated"`
+}
+
+func (s SearchAllResponseBody) Validate() error {
+	var errors runtime.ValidationErrors
+	if err := typesValidator.Var(s.Mode, "required"); err != nil {
+		errors = errors.Append("Mode", err)
+	}
+	if err := typesValidator.Var(s.Query, "required"); err != nil {
+		errors = errors.Append("Query", err)
+	}
+	if err := typesValidator.Var(s.Results, "required"); err != nil {
+		errors = errors.Append("Results", err)
+	}
+	for i, item := range s.Results {
+		if v, ok := any(item).(runtime.Validator); ok {
+			if err := v.Validate(); err != nil {
+				errors = errors.Append(fmt.Sprintf("Results[%d]", i), err)
+			}
+		}
 	}
 	if len(errors) == 0 {
 		return nil

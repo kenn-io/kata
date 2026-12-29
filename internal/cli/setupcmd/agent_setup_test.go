@@ -115,6 +115,7 @@ func TestAgentSetupMCPClaude(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, opts.Executable, server["command"])
 	require.Equal(t, []any{"mcp", "serve"}, server["args"])
+	require.NotContains(t, server, "env")
 
 	t.Setenv("PATH", fixtureDir)
 	t.Setenv("KATA_TEST_CLAUDE_MCP", "connected")
@@ -289,6 +290,12 @@ func TestAgentSetupMCPForeign(t *testing.T) {
 
 func TestAgentSetupMCPCodex(t *testing.T) {
 	home := isolateAgentHookHomes(t)
+	t.Chdir(home)
+	t.Setenv("KATA_HOME", "moved")
+	names := []string{"KATA_DSN", "KATA_DB", "KATA_SERVER", "KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE", "KATA_ALLOW_INSECURE", "KATA_TRUST_PRIVATE_NETWORK", "KATA_POSTGRES_SCHEMA", "KATA_POSTGRES_SCHEMA_MODE", "KATA_POSTGRES_SCHEMA_OWNER", "KATA_POSTGRES_ALLOW_INSECURE"}
+	for _, name := range names {
+		t.Setenv(name, "private-"+name)
+	}
 	installCodexAgentFixture(t, "normal")
 	t.Setenv("TEST_HOOK_TRUST", "trusted")
 	for _, args := range [][]string{{"--mcp", "codex"}, {"--check", "--mcp", "codex"}} {
@@ -302,19 +309,76 @@ func TestAgentSetupMCPCodex(t *testing.T) {
 		Servers map[string]struct {
 			Command string
 			Args    []string
+			Env     map[string]string
+			EnvVars []string `toml:"env_vars"`
 		} `toml:"mcp_servers"`
 	}
-	_, err := toml.DecodeFile(filepath.Join(home, "codex", "config.toml"), &cfg)
+	data, err := os.ReadFile(filepath.Join(home, "codex", "config.toml")) //nolint:gosec // Isolated test home.
 	require.NoError(t, err)
+	require.NotContains(t, string(data), "private-")
+	_, err = toml.Decode(string(data), &cfg)
+	require.NoError(t, err)
+	require.ElementsMatch(t, names, cfg.Servers["kata"].EnvVars)
 	opts, err := agentSetupOptionsInWorkspace("codex", "")
 	require.NoError(t, err)
 	require.Equal(t, opts.Executable, cfg.Servers["kata"].Command)
 	require.Equal(t, []string{"mcp", "serve"}, cfg.Servers["kata"].Args)
+	resolvedHome, err := filepath.EvalSymlinks(home)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"KATA_HOME": filepath.Join(resolvedHome, "moved")}, cfg.Servers["kata"].Env)
 	t.Setenv("KATA_TEST_CODEX_AGENT", "mcp-failure")
 	report, err := runAgentSetup(t, "--check", "--mcp", "codex")
 	require.Error(t, err)
 	require.Equal(t, "failed", report.Rows[1].State)
 	require.Contains(t, report.Rows[1].Reason, "MCP startup failed")
+}
+
+func TestAgentSetupMCPCodexWindowsHome(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows path semantics")
+	}
+	t.Chdir(t.TempDir())
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	drive := filepath.VolumeName(cwd)
+	for home, want := range map[string]string{
+		`\data\kata`:   drive + `\data\kata`,
+		drive + "data": filepath.Join(cwd, "data"),
+	} {
+		got, err := codexMCPHome(home)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, home)
+	}
+}
+
+func TestAgentSetupMCPCodexHomeSymlink(t *testing.T) {
+	for _, kind := range []string{"absolute", "relative"} {
+		t.Run(kind, func(t *testing.T) {
+			home := isolateAgentHookHomes(t)
+			cwd, err := filepath.EvalSymlinks(home)
+			require.NoError(t, err)
+			if err := os.Symlink(home, filepath.Join(home, "alias")); err != nil {
+				t.Skipf("directory symlink unavailable: %v", err)
+			}
+			t.Chdir(filepath.Join(home, "alias"))
+			want := filepath.Join(cwd, "alias", "moved")
+			if kind == "absolute" {
+				t.Setenv("KATA_HOME", want)
+			} else {
+				t.Setenv("KATA_HOME", filepath.Join("alias", "moved"))
+			}
+			installCodexAgentFixture(t, "normal")
+			t.Setenv("TEST_HOOK_TRUST", "trusted")
+			report, err := runAgentSetup(t, "--mcp", "codex")
+			require.NoError(t, err, report.Rows)
+			var cfg struct {
+				Servers map[string]struct{ Env map[string]string } `toml:"mcp_servers"`
+			}
+			_, err = toml.DecodeFile(filepath.Join(home, "codex", "config.toml"), &cfg)
+			require.NoError(t, err)
+			require.Equal(t, want, cfg.Servers["kata"].Env["KATA_HOME"])
+		})
+	}
 }
 
 func TestAgentSetupKeepsLegacyOwnershipMarkers(t *testing.T) {

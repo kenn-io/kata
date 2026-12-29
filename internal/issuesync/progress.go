@@ -3,8 +3,12 @@ package issuesync
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"sync"
 	"time"
+
+	"go.kenn.io/kata/internal/db"
 )
 
 // Progress is a live, phase-local count for one daemon-owned sync claim.
@@ -17,16 +21,20 @@ type Progress struct {
 	UpdatedAt time.Time
 }
 
-// ProgressTracker holds only active runs. It never persists progress.
+// ProgressTracker holds active runs and finished runs whose end the database
+// has not recorded yet. It never persists progress.
 type ProgressTracker struct {
-	mu     sync.RWMutex
-	active map[int64]Progress
+	mu         sync.RWMutex
+	active     map[int64]Progress
+	unrecorded map[int64]db.IssueSyncErrorParams
 	// OnResult receives each acquired pass result; set before runners start.
 	OnResult func(string, int64, error)
 }
 
 // NewProgressTracker creates a daemon-owned registry shared by its runners.
-func NewProgressTracker() *ProgressTracker { return &ProgressTracker{active: make(map[int64]Progress)} }
+func NewProgressTracker() *ProgressTracker {
+	return &ProgressTracker{active: make(map[int64]Progress), unrecorded: make(map[int64]db.IssueSyncErrorParams)}
+}
 
 // Begin starts a claim without replacing a newer run that has already started.
 func (t *ProgressTracker) Begin(id int64, at time.Time) {
@@ -46,7 +54,8 @@ func (t *ProgressTracker) BeginWithPhase(id int64, at time.Time, phase string) {
 	t.active[id] = Progress{Phase: phase, StartedAt: at, UpdatedAt: at}
 }
 
-// Update publishes completed work only for the entry owned by this claim.
+// Update publishes completed work only for the entry owned by this claim. An
+// empty phase keeps the displayed counts.
 func (t *ProgressTracker) Update(id int64, at time.Time, phase string, completed, total int, updatedAt time.Time) {
 	if t == nil {
 		return
@@ -57,9 +66,9 @@ func (t *ProgressTracker) Update(id int64, at time.Time, phase string, completed
 	if !ok || !old.StartedAt.Equal(at) {
 		return
 	}
-	old.Phase = phase
-	old.Completed = completed
-	old.Total = total
+	if phase != "" {
+		old.Phase, old.Completed, old.Total = phase, completed, total
+	}
 	old.UpdatedAt = updatedAt
 	t.active[id] = old
 }
@@ -73,6 +82,30 @@ func (t *ProgressTracker) Finish(id int64, at time.Time) {
 	defer t.mu.Unlock()
 	if old, ok := t.active[id]; ok && old.StartedAt.Equal(at) {
 		delete(t.active, id)
+	}
+}
+
+// keepUnrecorded remembers a finished run whose end could not be saved, so
+// that any runner sharing this tracker can save it later.
+func (t *ProgressTracker) keepUnrecorded(p db.IssueSyncErrorParams) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if old, ok := t.unrecorded[p.BindingID]; !ok || p.StartedAt.After(old.StartedAt) {
+		t.unrecorded[p.BindingID] = p
+	}
+}
+
+func (t *ProgressTracker) unrecordedRuns() []db.IssueSyncErrorParams {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return slices.Collect(maps.Values(t.unrecorded))
+}
+
+func (t *ProgressTracker) forgetUnrecorded(p db.IssueSyncErrorParams) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if old, ok := t.unrecorded[p.BindingID]; ok && old.StartedAt.Equal(p.StartedAt) {
+		delete(t.unrecorded, p.BindingID)
 	}
 }
 
@@ -104,3 +137,8 @@ func ReportProgress(ctx context.Context, phase string, completed, total int) {
 		report(phase, completed, total)
 	}
 }
+
+// ReportActivity shows that a long phase is alive without changing its counts.
+// Call it after each successful page, request, or saved item, because a claim
+// expires when its run stays silent for too long.
+func ReportActivity(ctx context.Context) { ReportProgress(ctx, "", 0, 0) }

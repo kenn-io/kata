@@ -125,7 +125,13 @@ func (s *twentyPublishSession) Create(ctx context.Context, issue db.Issue, admit
 		s.session.client.deferRequests(response.Header.Get("Retry-After"), 0)
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return zero, fmt.Errorf("twenty creation failed (HTTP %d)", response.StatusCode)
+		failure := &issuesync.StatusError{Message: fmt.Sprintf("twenty creation failed (HTTP %d)", response.StatusCode), HTTPStatus: response.StatusCode}
+		// Twenty answers 400 for any internal error and 403 when the key cannot
+		// read back the task it just created. Only these two precede the create.
+		if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusRequestEntityTooLarge {
+			return zero, issuesync.RejectedCreate(failure)
+		}
+		return zero, failure
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
 	if err != nil || len(body) > maxResponseBytes {

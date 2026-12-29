@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-26
+last_edited: 2026-12-28
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -17,6 +17,24 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `kata federation join` list these tasks. Tasks that an earlier version already
   moved back stay in the shared project. See
   [Issues moved while disconnected](operations/federation.md#issues-moved-while-disconnected).
+- Change a display setting in one browser tab without undoing another setting you changed in a different tab.
+- Keep bookmarks and browser preferences after Kata stops and starts. Its web
+  page now opens at the same address each time. If another program has taken the
+  port, Kata picks a free one and keeps that. A port you set in your config still
+  wins. The address can change once more when you update to this version. See
+  [Browser authority and deployment](guide/web-ui.md#browser-authority-and-deployment).
+- Open Kata in a browser without the token on the computer it runs on, even when
+  `listen` is a network address such as a Tailscale IP. `kata ui` and
+  `kata daemon status` now use a loopback address there, and other computers
+  still need the token. Anyone logged in to that computer can use the loopback
+  address. See [Browser authority and deployment](guide/web-ui.md#browser-authority-and-deployment).
+- Fold subtasks under their parent on the board to shorten long columns. Your
+  browser remembers which parents you folded.
+- Start the hooks for Gemini CLI, Cursor, and Qwen Code on Windows when the path
+  of `kata.exe` has a space or an apostrophe, as in `C:\Users\Ann Smith`. Run
+  `kata agent-hook install` for the agent again to repair existing hooks.
+- Use Codex's Kata tools after moving your data folder. Run `kata agent setup codex --mcp` with `KATA_HOME` set to the new folder.
+- Use the database, server, and sign-in variables from Codex's environment, such as `KATA_DSN`, `KATA_SERVER`, and `KATA_AUTH_TOKEN`, in its Kata tools. Kata saves their names, never their values. Run `kata agent setup codex --mcp` again to update an existing setup. If you open Codex from a desktop icon, use Kata's config file instead. See [Agent setup](reference/cli.md#agent-setup).
 - See recently updated tasks sooner when you open **Inbox** or **All open**
   in list layout with the default sort and no filters. The web app shows the newest tasks while the rest load.
 - Move an issue with many descendants, merge or purge a large project, or import
@@ -33,9 +51,21 @@ All notable changes to kata, grouped by release. Versioned releases start with
   instead of `no issues` while loading or after a load fails.
 - Wait less for `kata sync linear once` on a two-way sync. It no longer waits
   1.5 seconds per linked issue to check status.
+- Rely on automatic sync after a network or database problem. A GitHub request
+  that never gets an answer now fails after 60 seconds, so it no longer stops the
+  sync of all other GitHub projects until you restart the daemon. If the database
+  is away as a run ends, the project can sync again once it's back, not 30
+  minutes later. A first import that takes longer than 30 minutes keeps going
+  instead of starting over, and publishing tasks no longer postpones the next
+  sync. If several daemons share a database, upgrade all of them.
 - Read a task with many links faster over MCP from a remote daemon. `kata_show`
   and `kata_brief` now load linked tasks in one graph request instead of one
   request per link.
+- Keep syncing when a GitHub or GitLab parent would form a cycle with a parent
+  you set in Kata. Sync used to fail on every run and import nothing. It now
+  skips that one link, warns you which one, and adds it after you remove the
+  conflicting parent. Beads imports skip such links too. See
+  [GitHub sync](operations/github-sync.md#ownership-rules).
 - Open more than six Kata tabs over plain HTTP. In Chromium, a seventh tab used to
   stay blank, and the others stopped loading tasks. A hidden tab now pauses live
   updates and catches up when you show it. Each visible window still uses one of
@@ -63,6 +93,16 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `kata close` names each issue left with no open blocker while the replacement
   is still open, so you can decide whether the issue should wait for the
   replacement.
+- Read other writers' names and errors safely. `kata events`,
+  `kata audit closes`, `kata labels`, assignment, claim and lease results, and
+  error messages no longer pass terminal escape sequences through, which could
+  change your window title or clear the screen. `--json` output is unchanged.
+- Write long descriptions and comments in the TUI. Its text areas now
+  take up to 10,000 lines instead of refusing new ones past 99.
+- Read Persian and Indic words and joined emoji such as 👨‍💻 as written in
+  titles and in plain or `--agent` output. Descriptions and comments that Kata
+  formats as Markdown on a terminal still lose the joining characters. See
+  [Agent output](reference/agent-output.md).
 - Keep using the same daemon when you open a Git repository's folder through a
   link from outside that repository. If `~/api` links to `~/work/repo/sub`,
   commands run in `~/api` now follow the `.kata.local.toml` in `sub` or a folder
@@ -134,6 +174,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   prints the date its local history starts, so you know when to look on the hub
   instead. `--json` and `--agent` include it as `history_starts_at`. See
   [Federation](operations/federation.md#operator-commands).
+- Keep two-way status sync going when Plane, Twenty, or Linear answers with a
+  server error as Kata reads the status of one task. Changes from the provider
+  still arrive, closes and reopens of other tasks are sent by the next runs, and
+  the error names the task. That one task used to stop the status sync of all
+  others. A server error in answer to the change itself still pauses the sync,
+  because Kata can't tell whether the change arrived.
 - Sync one project with different providers, such as GitHub and Notion, at the
   same time. A project can have one source for each provider, and that source
   stays fixed. Schema 71 rebuilds SQLite's issue sync bindings in
@@ -141,6 +187,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   starting the new binary. See
   [schema 71](development/postgres-migrations.md#schema-71-issue-sync-binding-identity)
   and the [PostgreSQL upgrade procedure](operations/postgres.md#upgrade-ceremony).
+- Get the next task when a synced issue with a Kata repeat is closed as done in
+  GitHub, Linear, or another provider. The series used to stop without notice.
+  Issues that GitHub closed as duplicates now import as `wontfix` instead of
+  `done`, so they don't continue a series.
+  To resume one that already stopped, see
+  [Resume a stopped series](reference/cli.md#resume-a-stopped-series).
 - Read an issue's brief even when its `context.paths` or `context.urls` isn't a
   list of strings. `kata brief` and the MCP `kata_brief` tool used to fail; they
   now leave out that list and show a warning naming the key. See
@@ -186,6 +238,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
 - Find issues by file name, path component, or part of a dotted name on
   PostgreSQL as well as SQLite. The PostgreSQL upgrade rebuilds search data
   for existing issues and comments.
+- Correct an issue and publish it again when Todoist, Linear, Notion, Plane,
+  TickTick, or Twenty clearly refuses it, for example because the body is too
+  long. Kata used to report the result as unconfirmed and block the retry.
+  Answers that don't prove nothing was created still need recovery. See
+  [Publish a native issue](reference/cli.md#publish-a-native-issue).
+- Keep text in angle brackets, such as `<ref>` and `Vec<String>`, when you
+  publish an issue to Plane. It used to disappear there, and a later import could
+  then remove it from the Kata issue too.
 - See why the daemon did not start when its socket path is too long for the
   operating system, and that setting `XDG_RUNTIME_DIR` to a short directory
   fixes it. Commands that start the daemon automatically now show the daemon's
@@ -235,6 +295,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
   repeating issues, which creates the next occurrence there and pushes it to the
   hub, and can stop the recurrence with `kata schedule <ref> --repeat -`.
   See [federation](operations/federation.md).
+- Work with repeating Todoist tasks in two-way sync. When you complete one in
+  Todoist, its closed Kata issue now reopens for the next date. It used to stay
+  closed with a pending change and an error. See
+  [Repeating tasks](operations/todoist-sync.md#repeating-tasks).
+- Close and reopen Todoist tasks from Kata without a false `write failed
+  (HTTP 204)` error, and without blocking sync for 30 minutes when the daemon's
+  clock is slow.
 - Receive upstream edits and closes from Linear, Notion, Plane, Todoist, Twenty,
   GitLab, the import API, and `kata import --source-format beads` after someone
   comments on or labels the issue in Kata. A field changed only in Kata keeps
@@ -258,12 +325,25 @@ All notable changes to kata, grouped by release. Versioned releases start with
   become a `blocks` link. Run `kata import --source-format beads` again to
   correct a project you already imported. See
   [Migrating from Beads](guide/migrating-from-beads.md#re-running-is-safe).
+- Keep due dates, defer dates, design, acceptance criteria, notes, and external
+  references when you import from Beads. The import used to drop all six without
+  saying so. A due date becomes the issue's deadline, and a defer date its
+  scheduled date, so a deferred task stays out of `kata ready` until then. The
+  other four go in the issue body. Run `kata import --source-format beads` again
+  to add the dates to a project you already imported; the text fields arrive
+  when an issue changes in Beads. Upgrade the daemon as well: an older one
+  refuses the whole import. See
+  [Migrating from Beads](guide/migrating-from-beads.md#field-mapping).
 - Keep the source project's metadata, including the Inbox role, when you run
   `kata projects merge`. The target keeps its own value when both projects have
   a key, and the command prints the value it dropped. `--rename-target` now
   accepts the source's name. Renaming a project to a taken name says which
   project has it instead of showing a database error. See
   [Projects](reference/cli.md#projects).
+- Merge a project whose cron is paused without starting its jobs by surprise.
+  `kata projects merge` used to drop the pause, so enabled jobs could start in
+  the target. It now refuses if the target isn't paused, and says how to pause
+  the target or resume the source first.
 - **Numbers no longer pick the wrong project.** When a number is one project's
   ID and another's name, commands could change the wrong one.
   `kata projects rename 2 garden` used to rename the project
@@ -281,6 +361,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
     A numeric name that is no project's ID now works alone.
     See [Projects](reference/cli.md#projects).
+- Run Kata in a smaller container with no shell or package manager. The image is
+  now distroless, still runs as UID and GID `1000`, and opens existing volumes
+  without changes. **Before upgrading**, check for anything that relied on
+  Alpine. `docker exec kata sh`, hooks or connectors written as shell scripts,
+  and images that add packages with `apk` no longer work on this base. Run Kata
+  commands directly, such as `docker exec kata kata health`, or
+  [build your own image](operations/containers.md#add-your-own-programs) from
+  the published binary.
 - Handle a repeated issue title without leaving the tool you're in. When
   `kata_create` is refused over MCP, the error names the existing issues. In the
   TUI, `Ctrl+f` creates the issue anyway. Create also recognizes a repeated

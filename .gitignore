@@ -11,6 +11,9 @@
 coverage.out
 /gotestsum/
 
+# Hegel property test failure databases
+.hegel/
+
 # Local data dir for manual testing
 /.kata/
 /.cache/golangci-lint/

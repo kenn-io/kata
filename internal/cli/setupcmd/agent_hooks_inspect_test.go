@@ -127,10 +127,14 @@ func TestAgentHooksInstallKitManagedProfiles(t *testing.T) {
 			if profile.Agent == agenthook.AgentCodex {
 				require.Equal(t, commands.PowerShell, owned["commandWindows"])
 			}
-			// Claude on Windows receives the executable and arguments separately.
-			if profile.Agent == agenthook.AgentClaude && runtime.GOOS == "windows" {
-				expected = executable
-				require.Equal(t, []any{"agent-hook", "contract", "claude", "--source", "kata-agent-contract-hook"}, owned["args"])
+			if runtime.GOOS == "windows" {
+				switch profile.Agent {
+				case agenthook.AgentClaude, agenthook.AgentQwen: // Executable and arguments apart.
+					expected = executable
+					require.Equal(t, []any{"agent-hook", "contract", string(profile.Agent), "--source", "kata-agent-contract-hook"}, owned["args"])
+				case agenthook.AgentGemini, agenthook.AgentCursor: // PowerShell
+					expected = "& '" + strings.ReplaceAll(executable, "'", "''") + "' agent-hook contract " + string(profile.Agent) + " --source kata-agent-contract-hook"
+				}
 			}
 			require.Equal(t, expected, command)
 			timeoutKey := "timeout"

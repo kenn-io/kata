@@ -291,7 +291,7 @@ func notificationAPIError(status int, body []byte) *cli.Error {
 		Message string `json:"message"`
 	}
 	if json.Unmarshal(err.Data, &held) == nil && held.From != "" {
-		err.Message = fmt.Sprintf("%s: from %s: %s", err.Message, textsafe.Line(held.From), textsafe.Line(held.Message))
+		err.Message = fmt.Sprintf("%s: from %s: %s", err.Message, textsafe.Line(held.From), textsafe.ProseLine(held.Message))
 	}
 	return err
 }

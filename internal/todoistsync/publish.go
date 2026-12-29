@@ -62,7 +62,7 @@ func (s *todoistPublishSession) Create(ctx context.Context, issue db.Issue, admi
 	// Validate scoped identity independently so an incomplete successful response
 	// can still be recovered without ever repeating the create request.
 	if resp == nil || resp.StatusCode != 200 {
-		return zero, responseErrorOrEmpty(err)
+		return zero, issuesync.RejectedCreate(responseErrorOrEmpty(err))
 	}
 	var identity struct {
 		ID        string `json:"id"`
