@@ -379,20 +379,30 @@ func parseBeadsCommentsJSON(r io.Reader) ([]beadsComment, error) {
 	if len(data) == 0 {
 		return nil, nil
 	}
-	if data[0] == '[' {
-		var comments []beadsComment
-		if err := json.Unmarshal(data, &comments); err != nil {
+	list := jsontext.Value(data)
+	if list.Kind() == '{' {
+		// bd wraps the list in "data" when BD_JSON_ENVELOPE=1.
+		var wrapped struct {
+			Data     jsontext.Value `json:"data"`
+			Comments jsontext.Value `json:"comments"`
+		}
+		if err := json.Unmarshal(data, &wrapped); err != nil {
 			return nil, fmt.Errorf("decode beads comments: %w", err)
 		}
-		return comments, nil
+		list = wrapped.Data
+		if list == nil {
+			list = wrapped.Comments
+		}
+		if list == nil {
+			return nil, errors.New(`decode beads comments: response has no "data" or "comments" list`)
+		}
 	}
-	var wrapped struct {
-		Comments []beadsComment `json:"comments"`
-	}
-	if err := json.Unmarshal(data, &wrapped); err != nil {
+	// Older bd versions print null for an issue without comments.
+	var comments []beadsComment
+	if err := json.Unmarshal(list, &comments); err != nil {
 		return nil, fmt.Errorf("decode beads comments: %w", err)
 	}
-	return wrapped.Comments, nil
+	return comments, nil
 }
 
 func buildBeadsImportRequest(r io.Reader, comments map[string][]beadsComment, actor string) (beadsImportRequest, error) {

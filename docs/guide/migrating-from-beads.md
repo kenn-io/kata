@@ -1,7 +1,7 @@
 ---
 title: Migrating from Beads
 description: Compare Kata with Beads and migrate Beads projects while preserving supported issue data.
-last_edited: 2026-12-24
+last_edited: 2026-12-29
 ---
 
 # Migrating from Beads
@@ -56,6 +56,9 @@ Kata reads Beads through `bd export` and `bd comments`. It runs
 `bd export --no-memories` when available and retries plain `bd export` for
 older versions that do not recognize that flag (those versions predate Beads
 memories). You do not need to export anything by hand.
+
+The import works with or without `BD_JSON_ENVELOPE=1`. If `bd comments` returns
+JSON that Kata does not recognize, the import stops before it changes any issues.
 
 ## Migrate
 
