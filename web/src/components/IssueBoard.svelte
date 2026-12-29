@@ -1017,7 +1017,8 @@
                           >{attentionBadgeLabels[reasons[0]!.kind]}</span
                         >
                       {/if}
-                      {#if isEpic(issue)}
+                      <!-- A folded compact card's hidden count already marks a parent. -->
+                      {#if isEpic(issue) && !(compact && isFolded)}
                         <span class="card-epic">Epic</span>
                       {/if}
                     </div>
@@ -1717,6 +1718,15 @@
 
   .card.compact .card-epic {
     margin-inline-start: 0;
+  }
+
+  /* A parent's arrow takes room, so on a narrow card its badges wrap below the title. */
+  .card.compact.foldable .card-top {
+    flex-wrap: wrap;
+  }
+
+  .card.foldable .card-title.card-title--inline {
+    flex-basis: 4em;
   }
 
   .card-title {

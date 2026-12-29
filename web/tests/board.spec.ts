@@ -137,3 +137,50 @@ test.describe('on a touch screen', () => {
     await expect(page.locator('.card.foldable .card-fold')).toHaveAttribute('aria-expanded', 'true')
   })
 })
+
+// Priority, "Needs you", and the hidden count leave a one-line card little room.
+for (const width of [390, 320]) {
+  test.describe(`on a ${width}px touch screen with compact cards`, () => {
+    test.use({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true })
+
+    test('a parent keeps its title and its badges clear of the controls', async ({ page, kata }) => {
+      const credentials = await kata.launch(page)
+      const parent = await kata.seedIssue(page, credentials, {
+        title: 'Parent card waiting on a person',
+        priority: 1,
+        metadata: { 'work.attention': 'needs-human' },
+      })
+      await kata.seedIssue(page, credentials, {
+        title: 'Subtask card',
+        metadata: { 'work.attention': 'needs-human' },
+        links: [{ type: 'parent', to_ref: parent.short_id }],
+      })
+      await page.goto(`${kata.origin}/kata?scope=${kata.projectUID}&layout=board`)
+      await page.getByRole('button', { name: 'Display' }).click()
+      await page.getByText('Compact', { exact: true }).click()
+      await page.keyboard.press('Escape')
+      const fold = page.getByRole('button', { name: `Hide subtasks of ${parent.title}` })
+      await expect(fold).toBeVisible()
+
+      const card = page.locator('.card.compact.foldable')
+      const expectRoom = async () => {
+        const layout = await card.evaluate((element) => {
+          const box = (selector: string) => element.querySelector(selector)!.getBoundingClientRect()
+          const badges = [...element.querySelectorAll('.card-top > :not(.card-title)')]
+          return {
+            title: box('.card-title').width,
+            badgesEnd: Math.max(...badges.map((badge) => badge.getBoundingClientRect().right)),
+            arrowStart: box('.card-fold svg').left,
+          }
+        })
+        expect(layout.title).toBeGreaterThanOrEqual(24)
+        expect(layout.badgesEnd).toBeLessThanOrEqual(layout.arrowStart)
+      }
+      await expectRoom()
+
+      await fold.click()
+      await expect(card.locator('.card-hidden')).toHaveText('1 hidden')
+      await expectRoom()
+    })
+  })
+}
