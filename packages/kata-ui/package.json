@@ -35,7 +35,7 @@
     "check:usage": "kit-ui-check src && bun run scripts/check-kit-ui-usage.ts src"
   },
   "dependencies": {
-    "@kenn-io/kit-ui": "github:kenn-io/kit-ui#4f2282daca621bb44d357260dad80ac50f6405f1"
+    "@kenn-io/kit-ui": "github:kenn-io/kit-ui#2bf6dd55a09444aaed8643fb11b350f95805ab1c"
   },
   "devDependencies": {
     "@eslint/js": "9.39.2",
