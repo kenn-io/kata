@@ -17,6 +17,14 @@ container_user="$(id -u):$(id -g)"
 case "$(docker info --format '{{.SecurityOptions}}')" in
 *name=rootless*) container_user=0:0 ;;
 esac
+# The build writes to its source tree. Mount the checkout read-only and build in
+# a copy, so a capture never changes the checkout or its node_modules.
 docker run --rm --init --user "$container_user" -e HOME=/tmp \
-    -v "$repo_root:/src" -v "$output:/out" -w /src "$image" \
-    bash -c 'cd web && bun install --frozen-lockfile && cd .. && bash docs/screenshots/generate.sh --out /out/assets'
+    -v "$repo_root:/checkout:ro" -v "$output:/out" "$image" \
+    bash -c 'set -euo pipefail
+        mkdir /tmp/src
+        tar -C /checkout --exclude=node_modules -cf - . | tar -C /tmp/src -xf -
+        cd /tmp/src/web
+        bun install --frozen-lockfile
+        cd ..
+        bash docs/screenshots/generate.sh --out /out/assets'
