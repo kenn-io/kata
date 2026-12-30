@@ -15,22 +15,23 @@
   let { tone, label, icon, title, busy, children }: Props = $props()
 </script>
 
-<div class="sync-chip" aria-busy={busy}>
-  <Popover
-    ariaLabel={title}
-    padding="none"
-    maxWidth="min(560px, calc(100vw - var(--space-6)))"
-    class="sync-panel"
-  >
-    {#snippet trigger({ open, toggle })}
+<!-- Directly in the header row, which the panel follows when text beside the chip changes. -->
+<Popover
+  ariaLabel={title}
+  padding="none"
+  maxWidth="min(560px, calc(100vw - var(--space-6)))"
+  class="sync-panel"
+>
+  {#snippet trigger({ open, toggle })}
+    <div class="sync-chip" aria-busy={busy}>
       <Chip interactive uppercase={false} {tone} expanded={open} onclick={toggle}>
         {#if icon}<span class="chip-icon">{@render icon()}</span>{/if}{label}
         {#snippet trailing()}<ChevronDownIcon size={14} aria-hidden="true" />{/snippet}
       </Chip>
-    {/snippet}
-    {@render children()}
-  </Popover>
-</div>
+    </div>
+  {/snippet}
+  {@render children()}
+</Popover>
 
 <style>
   .sync-chip {
@@ -40,7 +41,7 @@
   .chip-icon {
     margin-inline-end: var(--space-2);
   }
-  .sync-chip :global(.sync-panel) {
+  :global(.kit-popover.kit-popover-card.sync-panel) {
     display: flex;
     flex-direction: column;
     gap: var(--space-5);
@@ -50,7 +51,7 @@
     padding: var(--space-6);
     color: var(--text-secondary);
   }
-  .sync-chip :global(.sync-panel-title) {
+  :global(.sync-panel .sync-panel-title) {
     display: inline-flex;
     align-items: center;
     gap: var(--space-3);
@@ -58,13 +59,13 @@
     font-weight: var(--font-weight-semibold);
   }
   /* The same square mark the sidebar shows beside the project. */
-  .sync-chip :global(.project-mark) {
+  :global(.sync-panel .project-mark) {
     flex: 0 0 10px;
     width: 10px;
     height: 10px;
     border-radius: 3px;
   }
-  .sync-chip :global(.sync-facts) {
+  :global(.sync-panel .sync-facts) {
     display: grid;
     grid-template-columns: max-content minmax(0, 1fr);
     gap: var(--space-2) var(--space-6);
@@ -72,7 +73,7 @@
     padding-top: var(--space-5);
     border-top: 1px solid var(--border-default);
   }
-  .sync-chip :global(.sync-facts dd) {
+  :global(.sync-panel .sync-facts dd) {
     margin: 0;
     min-width: 0;
     color: var(--text-primary);
