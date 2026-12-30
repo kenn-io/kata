@@ -1,7 +1,7 @@
 ---
 title: Model Context Protocol server
 description: Configure Kata's MCP server and use its typed issue, administration, and event tools.
-last_edited: 2026-12-26
+last_edited: 2026-12-30
 ---
 
 # Model Context Protocol server
@@ -272,16 +272,19 @@ projects, scoped servers replace close-guard refusal messages
 (`parent_has_open_children`, `sibling_throttle`, `duplicate_message`) with
 scope-safe guidance.
 
-The process may take `--teammate` or `KATA_TEAMMATE` as its default
-participant attribution. Native issue mutation tools accept an optional
-per-call `teammate`, including `kata_assign`, `kata_unassign`, `kata_lease`,
-`kata_lease_force_release`, and `kata_lease_steal`. An explicit empty value
-suppresses the startup default. Use the per-call value when siblings share
-one MCP process so one participant's handle cannot leak into another call. Comment output keeps
-`author` and `teammate` separate. New issues store the teammate in initial
-`metadata.teammate`; comments store it in their dedicated field. Request
-contribution appears as `attributed_teammate` in existing native issue and
-live claim event payloads. Lease renewal does not create a history event.
+You can set a default participant attribution for the MCP server with
+`--teammate` or `KATA_TEAMMATE`. Native issue mutation tools, including
+`kata_assign`, `kata_unassign`, `kata_lease`, `kata_lease_force_release`, and
+`kata_lease_steal`, accept an optional per-call `teammate`, and an explicit
+empty value suppresses the startup default. When siblings share one MCP
+process, pass the per-call value so one participant's handle cannot leak into
+another call.
+
+New issues store the teammate in initial `metadata.teammate`, while comments
+store it in their dedicated field; comment output keeps `author` and `teammate`
+separate. Request contribution appears as `attributed_teammate` in existing
+native issue and live claim event payloads. Lease renewal does not create a
+history event.
 
 To find the tools that honor a per-call `teammate`, read each entry in
 `tools/list`. A tool honors it, including `""`, exactly when its
@@ -570,25 +573,33 @@ immutable UID.
 Recurrence patch and delete calls require the current positive `revision` and
 send it as `If-Match`. Create calls do not use a revision.
 
-`kata_create` supports `force_new`, and `lookalike_body: "ignore"` for a body
-that is fixed client text: the [look-alike check](cli.md#issue-lifecycle) then
-compares titles only. `lookalike_body` needs daemon API `0.152.0` or newer.
-When a look-alike stops the create, the error names up to five existing issues
-by qualified reference, status, and title, best match first.
-`kata_claim` supports `force`,
-`if_unowned`, and an optional `ttl_seconds` from 60 through 86400; a timed
-claim renews when the same actor repeats it, and the result includes the
-assignment expiry and previous owner when present. When a timed claim on an open issue expires while `work.attention` is `ok`, Kata sets it to `needs-human` with the message `claim expired without hand-off`. Renew before expiry by calling `kata_claim` again with `ttl_seconds`, without `if_unowned`. A new claim leaves the attention state and message unchanged. `kata_edit` supports field,
-owner, priority, relationship, scheduling, and generic metadata changes. Keep
-issue-field or relationship changes separate from metadata changes in distinct
-`kata_edit` calls so one failed request cannot leave a partial edit.
+`kata_create` supports `force_new` and `lookalike_body: "ignore"`. When the
+body is fixed client text, passing `lookalike_body: "ignore"` (daemon API
+`0.152.0` or newer) makes the [look-alike check](cli.md#issue-lifecycle)
+compare titles only. If a look-alike stops creation, the error names up to five
+existing issues by qualified reference, status, and title, best match first.
+
+`kata_claim` supports `force`, `if_unowned`, and an optional `ttl_seconds` from
+60 through 86400; the result includes the assignment expiry and previous owner
+when present. Repeating a timed claim as the same actor renews it: to renew
+before expiry, call `kata_claim` again with `ttl_seconds` and without
+`if_unowned`. If a timed claim on an open issue expires while `work.attention`
+is `ok`, Kata sets `work.attention` to `needs-human` with the message
+`claim expired without hand-off`; a new claim leaves the attention state and
+message unchanged.
+
+`kata_edit` supports field, owner, priority, relationship, scheduling, and
+generic metadata changes. Keep issue-field or relationship changes separate
+from metadata changes in distinct `kata_edit` calls so one failed request
+cannot leave a partial edit.
 
 When `add_blocks` or `add_blocked_by` completes a cycle of open issues,
-`kata_edit` still succeeds and can return `blocking_cycles`. Each `path` starts
-with the new link's blocker, then the issue it blocks. Each issue blocks the
-next, and the last blocks the first. To remove the new link, pass the `undo`
-fields to `kata_edit`: `ref` and either `remove_blocks` or `remove_blocked_by`.
-Kata returns only paths whose issues are all in the server's startup scope.
+`kata_edit` still succeeds and can return `blocking_cycles`. Kata includes only
+paths whose issues are all in the server's startup scope. Each `path` starts
+with the new link's blocker and then the issue it blocks, with each issue
+blocking the next and the last blocking the first. To remove the new link, pass
+the `undo` fields (`ref` and either `remove_blocks` or `remove_blocked_by`) to
+`kata_edit`.
 
 For issue-field edits, pass `expected_content_revision` from `kata_show` to reject the entire edit if the title or body changed since that read. Zero is valid; omit the field for an unconditional edit. The guard requires daemon API 0.53.0 or newer and cannot guard metadata edits. MCP issue reads include `content_revision`, but on older daemons it appears as 0 and is not meaningful. A guarded edit that resolves to no issue-field or relationship write is refused rather than checked. After a conflict, re-read and compare the issue before retrying; a previous attempt may have succeeded even if its response was lost.
 
@@ -693,46 +704,51 @@ through the target daemon's MCP server. Jobs include their workflows. `all`
 requires daemon API `0.112.0` or newer and fails while the project has held
 legacy workflows that the export would omit.
 
-Copies receive deterministic UIDs and new jobs start disabled unless
-`keep_enabled` is true. Cross-project issue references require
-`issue_mappings` from source issue UIDs to destination issue references. Use
-`dry_run` to predict outcomes without writes. With `replace`, import reads the
-authoritative conflict revision and attempts one guarded replacement; existing
-jobs keep their enablement unless `keep_enabled` is also true. A stopped import
-returns an error with its partial per-item report intact. Retry an interrupted
-import with the same bundle and options; `replace` can overwrite later edits to
-completed copies. The bundle archive limit is 16 MiB, while MCP messages are
-limited to 8 MiB. An export response includes both the structured bundle and its
-JSON text, plus the envelope, and all of them count toward that limit. Use
-[CLI export and import](cron.md#copy-jobs-and-workflows) for bundles too large
-for MCP.
+Copies receive deterministic UIDs, and new jobs start disabled unless
+`keep_enabled` is true. Cross-project issue references require `issue_mappings`
+from source issue UIDs to destination issue references. To predict outcomes
+without writes, use `dry_run`. With `replace`, import reads the authoritative
+conflict revision and attempts one guarded replacement, and existing jobs keep
+their enablement unless `keep_enabled` is also true. A stopped import returns
+an error with its partial per-item report intact. Retry an interrupted import
+with the same bundle and options, though `replace` can overwrite later edits to
+completed copies.
 
-`kata_cron_job_validate` and `kata_cron_workflow_validate` accept an unsaved
-`name` and raw `definition`, plus optional `uid` and `expected_event_uid` for
-an edit. Invalid documents and revision conflicts return `valid:false` with
-staged errors. Both tools are read-only and save nothing. Job validation also
-accepts `parent_ref`, `count` (1–100, default 5), and RFC3339 `from`, and returns
-hypothetical next fires. See [Validate before saving](cron.md#validate-before-saving)
-for stages, warnings, preview bases, and limits. Some MCP clients decode
-structured numbers as `float64`. When that decoder rejects an overflowing number
-in options, MCP returns the same `valid:false` document error with
-`definition: null`; HTTP and CLI return the retained document. Previewable jobs also return
-`schedule.collisions`, the same seven-day peer-set report exposed by HTTP and
-CLI. An absent report means it was not computed; empty `items` means no
-coincidences were found. `skipped` and `truncated` describe incomplete work;
-collisions do not change validity or tool success.
+The bundle archive limit is 16 MiB, while MCP messages are limited to 8 MiB. An
+export response includes the structured bundle, its JSON text, and the
+envelope, and all three count toward that 8 MiB limit. For bundles too large
+for MCP, use [CLI export and import](cron.md#copy-jobs-and-workflows).
+
+`kata_cron_job_validate` and `kata_cron_workflow_validate` are read-only tools
+that save nothing. Both accept an unsaved `name` and raw `definition`, along
+with optional `uid` and `expected_event_uid` for an edit, and return
+`valid:false` with staged errors on invalid documents and revision conflicts.
+Job validation also accepts `parent_ref`, `count` (1–100, default 5), and
+RFC3339 `from`, returning hypothetical next fires. See
+[Validate before saving](cron.md#validate-before-saving) for stages, warnings,
+preview bases, and limits. Some MCP clients decode structured numbers as
+`float64`; when that decoder rejects an overflowing number in options, MCP
+returns the same `valid:false` document error with `definition: null`, while
+HTTP and CLI return the retained document.
+
+Previewable jobs also return `schedule.collisions`, the same seven-day peer-set
+report exposed by HTTP and CLI. An absent report means it was not computed,
+while empty `items` means no coincidences were found. The `skipped` and
+`truncated` fields describe incomplete work, and collisions do not change
+validity or tool success.
 
 `kata_cron_run_stats` summarizes retained runs by time window, job, or workflow; see [Run statistics](cron.md#run-statistics) for its inputs and limits.
 
 `kata_cron_job_history` reads locally retained job definition history. Pass the
-full `uid` and, in multi-project modes, `project`. It defaults to 20 versions;
-`limit` accepts 1 through 100. Pass `next_before_event_uid` as
-`before_event_uid` for the next live page. Set `diff: true` for exact changes
-against the next older available version; omit it to leave changes out. An
-unsupported definition remains visible but cannot be compared. Paging and
-retention follow the [definition history reference](cron.md#definition-history).
-If a lookahead fails, the tool returns an error without a partial page.
-MCP history covers jobs; use the CLI or HTTP API for workflow history.
+full `uid` and, in multi-project modes, `project`. It defaults to 20 versions
+(`limit` accepts 1 through 100), and you can fetch the next live page by
+passing `next_before_event_uid` as `before_event_uid`. To get exact changes
+against the next older available version, set `diff: true`; omit it to leave
+changes out. An unsupported definition remains visible, though it cannot be
+compared. Paging and retention follow the
+[definition history reference](cron.md#definition-history), and if a lookahead
+fails, the tool returns an error without a partial page. MCP history covers
+jobs; for workflow history, use the CLI or HTTP API.
 
 `kata_cron_runs` defaults to 20 records, accepts `limit` from 1 through 100,
 and returns `next_before_uid` to pass back as `before_uid` for the next page.
@@ -847,48 +863,51 @@ In multi-project scope, use `project#ref` for existing-issue calls and pass
 
 ## Attention requests and waits
 
-Load `kata_load_coordination` to send or clear requests with `kata_notify`.
-Send `{ref, to, message}` to one exact `actor` or `actor/teammate` inbox.
-Messages must be nonblank and at most 1024 UTF-8 bytes. Optional `re` links a
-comment handle or UID that needs an answer. The daemon resolves that reference
-and fixes the sender's actor; `teammate` overrides the startup teammate, with
-an empty string suppressing it. Targeted identical retries make no change unless `no_replace` is true, in which case they return a conflict. Set
-`no_replace: true` on a direct send to preserve a held request and receive a
-conflict instead. The conflict names the held sender and message only when
-they are visible to the caller.
-`kata_notify` does not take a follow-up date; set one with a separate
-`kata_set_schedule` call.
+To send or clear attention requests with `kata_notify`, load
+`kata_load_coordination`. Send `{ref, to, message}` to one exact `actor` or
+`actor/teammate` inbox, with a nonblank message of at most 1024 UTF-8 bytes.
+You can pass optional `re` to link a comment handle or UID that needs an
+answer. The daemon resolves that reference and fixes the sender's actor, while
+`teammate` overrides the startup teammate and an empty string suppresses it.
+
+Unless `no_replace` is true, a targeted identical retry makes no change. On a
+direct send, set `no_replace: true` to preserve a held request and receive a
+conflict instead, including on an identical retry. That conflict names the held
+sender and message only when they are visible to the caller. `kata_notify` does
+not take a follow-up date; to set one, call `kata_set_schedule` separately.
 
 After handling a request, call `{ref, to, clear: true}` to remove only that
-recipient's slot. Add `if_from` with the exact stored sender actor to clear only
-if that sender still holds the slot. Use `from_address` from `kata_inbox`,
-removing the trailing `/` and `teammate` when a teammate is present; `from`
-may be shortened for display. A request from a different actor, an invisible request, or a request changed
-during the clear is left unchanged. A newer request from the same actor,
-including one from another teammate, matches and is cleared if present when
-the clear reads it. Clear cannot include `message`, `re`, `broadcast`, or
-`teammates`. To request attention from the daemon's bounded participant
-audience, use `broadcast: true` instead of `to`; optional `teammates: true`
-includes teammate inboxes. Broadcast retries remain rate limited.
-`kata_inbox` returns linked comment and reply-kind fields without consuming
-requests. Notifications do not change the delegated worker's `work.attention`.
+recipient's slot; clear calls cannot include `message`, `re`, `broadcast`, or
+`teammates`. To clear only if a specific sender still holds the slot, add
+`if_from` with the exact stored sender actor. Use `from_address` from
+`kata_inbox` and remove the trailing `/` and `teammate` when a teammate is
+present; `from` can be shortened for display. A request from a different actor,
+an invisible request, or a request changed during the clear stays unchanged. A
+newer request from the same actor, including one from another teammate, matches
+and is cleared if present when the clear reads it.
 
-Load `kata_load_issue_lifecycle` to use `kata_wait`. Pass `refs` and either
-`status: "open"|"closed"|"deleted"` or
-`until: "closed"|"attention"|"needs-human"|"stuck"|"reply"`.
-Omitting both waits for closed status. Attention matches any nonempty string
-other than `ok` in `work.attention`; the narrower levels match exactly.
-A closed issue completes every `until` mode with per-state `reason: "closed"`.
-Attention completions include `reason: "attention"`, `attention`, and the
+To request attention from the daemon's bounded participant audience, use
+`broadcast: true` instead of `to`, and pass optional `teammates: true` to
+include teammate inboxes. Broadcast retries remain rate limited. `kata_inbox`
+returns linked comment and reply-kind fields without consuming requests, and
+notifications do not change the delegated worker's `work.attention`.
+
+To use `kata_wait`, load `kata_load_issue_lifecycle`. Pass `refs` along with
+either `status: "open"|"closed"|"deleted"` or
+`until: "closed"|"attention"|"needs-human"|"stuck"|"reply"`, or omit both to
+wait for closed status. The `attention` mode matches any nonempty string other
+than `ok` in `work.attention`, while the narrower levels match exactly. A
+closed issue completes every `until` mode with per-state `reason: "closed"`,
+and attention completions include `reason: "attention"`, `attention`, and the
 available `attention_msg`.
 
-`until: "reply"` watches the exact notification slot named by optional `for`.
-It defaults to the daemon's effective actor plus the startup teammate (requiring
-daemon API `0.90.0` or newer; pass `for` explicitly against older daemons) and
-keeps that recipient if the issue moves. The first successful poll establishes
-the baseline; a later change or clear returns
+`until: "reply"` watches the exact notification slot named by optional `for`
+and keeps that recipient if the issue moves. When `for` is omitted, it defaults
+to the daemon's effective actor plus the startup teammate (requiring daemon API
+`0.90.0` or newer; against older daemons, pass `for` explicitly). The first
+successful poll establishes the baseline, and a later change or clear returns
 `reason: "reply"`. Existing requests, JSON property order changes, and absent
-versus null values do not wake it. Waiting never clears a request.
+versus null values do not wake the wait, and waiting never clears a request.
 
 The wait also returns when someone answers a request that recipient sent on the
 issue with `re` while a request from a person or agent fills the slot.

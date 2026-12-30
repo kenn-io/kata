@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-29
+last_edited: 2026-12-30
 ---
 
 # Configuration
@@ -512,19 +512,20 @@ url = "https://kata.example.test"
 credential_provider = ["example-helper", "token", "--profile", "team"]
 ```
 
-For an HTTPS server with a self-signed certificate or a private certificate
-authority, set `certificate` in the entry to the PEM **text** of one or more
-X.509 certificates. Use a TOML multiline string or
+If an HTTPS server uses a self-signed certificate or a private certificate
+authority, get the X.509 certificates from a trusted administrator and set
+`certificate` in the entry to their PEM **text**. You can put one or more
+certificates in a TOML multiline string, or
 [read the PEM from a file during setup](../operations/remote-daemon.md#client-setup).
-Get the certificates from a trusted administrator. Kata rejects empty
-bundles, private keys and other non-certificate blocks.
+Kata rejects empty bundles, private keys, and other non-certificate blocks.
 
-When set, these certificates replace the system roots for this entry only.
-Kata requires TLS 1.2 or later and verifies the URL's DNS name or IP address
-against the certificate's subject alternative names. Probes use the same
-trust settings. Redirects must stay on the original scheme, host and port.
-To rotate trust, include both certificates during the transition, then
-remove the old one. Restart long-running clients to load changed settings.
+When `certificate` is set, those certificates replace the system roots for that
+entry only. Kata requires TLS 1.2 or later, verifies the URL's DNS name or IP
+address against the certificate's subject alternative names, and uses the same
+trust settings for probes. Redirects must stay on the original scheme, host,
+and port. To rotate trust, include both certificates during the transition and
+then remove the old one. After changing these settings, restart long-running
+clients to load them.
 
 When you enroll a project or connect a bridge through this entry, Kata saves
 the certificate bundle with the project grant. Sync and disconnect use that
@@ -558,44 +559,45 @@ never replaces it.
 
 #### Renewable daemon tokens
 
-Use `credential_provider` on a URL entry instead of `token`, `token_file`
-or `token_env`. Combining them is an error. The usual remote
-`KATA_AUTH_TOKEN` override skips the helper and keeps the certificate policy.
-This helper supplies a bearer token for daemon API calls. A
+To get bearer tokens for daemon API calls from a helper program, set
+`credential_provider` on a URL entry instead of `token`, `token_file`, or
+`token_env`. Combining `credential_provider` with `token`, `token_file`, or
+`token_env` is an error. The usual remote `KATA_AUTH_TOKEN` override skips the
+helper and keeps the certificate policy. A
 [federation project provider](#credential-provider) uses a separate protocol.
 
-Only configure a program you trust. Kata runs the argument array directly
-under your account with your environment, without a shell. It writes one
-newline-terminated JSON object to stdin with the configured daemon URL,
-then closes stdin. Helpers that don't need the endpoint can ignore this input.
+Configure only a program you trust. Kata runs the argument array directly under
+your account with your environment, without a shell. It writes one
+newline-terminated JSON object containing the configured daemon URL to stdin
+and then closes stdin; helpers that do not need the endpoint can ignore this
+input.
 
 ```json
 {"version":1,"endpoint":"https://kata.example.test"}
 ```
 
-The helper has 60 seconds to write one JSON object to stdout and exit
-successfully. The output limit is 16 KiB, including whitespace. Kata
-discards stderr.
+The helper has 60 seconds to write one JSON object of at most 16 KiB (including
+whitespace) to stdout and exit successfully. Kata discards stderr.
 
 ```json
 {"version":1,"token":"example-access","expires_at":"2030-01-01T12:00:00Z"}
 ```
 
-`token` must be nonempty printable ASCII without spaces. If supplied,
-`expires_at` must be a future RFC 3339 timestamp. Kata caches the token in
-memory for that connection. When it receives the token, Kata reserves 10%
-of its remaining lifetime, up to 30 seconds, for requests in transit. The
-first request in that window renews the token. For example, a token with
-one minute left renews six seconds before expiry if a request arrives then.
-Without an expiry, the token lasts until the client exits or the server
-rejects it.
+In the response, `token` must be nonempty printable ASCII without spaces, and
+if `expires_at` is supplied, it must be a future RFC 3339 timestamp. Kata
+caches the token in memory for that connection. When Kata receives the token,
+it reserves 10% of the token's remaining lifetime, up to 30 seconds, for requests
+in transit, and the first request in that window renews the token. For example,
+a token with one minute left renews six seconds before expiry if a request
+arrives then. Without an expiry, the token lasts until the client exits or the
+server rejects it.
 
-Concurrent requests share a refresh. Canceling a request or reaching its
-deadline stops that request's wait. The helper can finish for other callers
-within its own 60-second limit. A 401 invalidates only the token lease used
-for that request. Kata returns the 401 without replaying
-the request. The next request can obtain a new token. Helper failure stops
-the request without trying other credentials.
+Concurrent requests share one refresh. Canceling a request or reaching its
+deadline ends that request's wait, while the helper can finish for other
+callers within its own 60-second limit. If the server returns 401, Kata
+invalidates only the token lease used for that request and returns the 401
+without replaying the request; the next request can obtain a new token. If the
+helper fails, Kata stops the request without trying other credentials.
 
 ### Plain HTTP for a workspace
 
@@ -974,14 +976,17 @@ while all your Kata tabs are hidden. Run `kata ui` to start it again. It opens a
 the same address unless another program has taken the port. If the address
 changes, the old tab stays disconnected, so copy any unsaved text from it.
 
-The optional top-level `timezone` supplies the default for date-only and local
-date-time schedules and deadlines without an explicit zone or issue timezone.
-When neither is set, Kata uses UTC. UTC instants ending in `Z` do not use this
-setting. Change the default in Settings under General; it applies at once. Run
-`kata daemon restart` after editing `timezone` or `[backup]` by hand. New
-repeats use this default, then the zone of the browser or terminal that created
-them, then UTC. Existing repeats keep their zone. Daemons sharing a database should use the same
-default time zone.
+The optional top-level `timezone` setting supplies the default for date-only
+and local date-time schedules and deadlines that have no explicit zone or issue
+timezone. If `timezone` is unset too, Kata uses UTC. UTC instants ending in `Z`
+do not use this setting.
+
+You can change the default in **Settings** under **General**, where it applies
+at once; if you edit `timezone` or `[backup]` by hand, run
+`kata daemon restart`. New repeats use this default first, then the zone of the
+browser or terminal that created them, and finally UTC, while existing repeats
+keep their zone. Daemons sharing a database should use the same default time
+zone.
 
 The web UI's daemon selector lists URL entries and home-less local entries.
 Home-bearing profiles are omitted and cannot alias the serving daemon. A plain
@@ -1585,12 +1590,12 @@ AgentsView for those sessions. A different valid agent reports an agent mismatch
 check the recorded agent. An invalid producer identity reports usage as
 unavailable.
 
-An empty `url` turns usage off, even when other keys are set. Kata does not
-resolve the token in that case. The URL may contain a base path, but no
-credentials, query, or fragment. Use HTTPS, loopback HTTP, or a literal
-private IP with `[auth].trust_private_network = true`. The browser URL follows
-[transcript link rules](#closing-session-transcripts). It does not change the
-separate closing-session transcript configuration.
+Leaving `url` empty turns usage off even when other keys are set, and Kata does
+not resolve the token in that case. A configured `url` can include a base path,
+but no credentials, query, or fragment. Use HTTPS, loopback HTTP, or a literal
+private IP with `[auth].trust_private_network = true`. The `browser_url`
+setting follows the [transcript link rules](#closing-session-transcripts) and
+does not change the separate closing-session transcript configuration.
 
 Set `former_urls` to previous AgentsView base URLs to rebuild matching close
 history links against `browser_url` from the recorded agent and session ID.
@@ -1599,23 +1604,24 @@ List each base the closing clients used; a link is rebuilt only when it was buil
 Escaped slashes remain distinct from path separators. You can set `browser_url` and `former_urls` without `url` when usage is disabled.
 You must set `browser_url` in that case.
 
-When both credential sources are set, `token_file` wins. A selected missing or
-unusable credential fails daemon startup. `kata daemon reload` rereads the
-credential for the same API and browser URLs. Changing either URL, the former
-URLs, or turning the source on or off requires a daemon restart. Reload keeps the running source. Startup logs the source state and
-origin host, never the token. [Doctor](../operations/doctor.md) probes the
-selected daemon's source.
+If both credential sources are set, `token_file` wins. If the selected
+credential is missing or unusable, daemon startup fails. When `url`,
+`browser_url`, and `former_urls` are unchanged, `kata daemon reload` rereads
+the credential. Changing any of those URLs or turning the source on or off
+requires a daemon restart; reload keeps the running source. At startup, Kata
+logs the source state and origin host, never the token, and
+[Doctor](../operations/doctor.md) probes the selected daemon's source.
 
 ## Semantic search
 
 This section is the field reference. See the
 [Semantic search guide](../guide/semantic-search.md) for setup and behavior.
 
-Semantic search is opt-in. Choose **Turn on** in Settings or run
-`kata daemon local-embeddings`. Kata downloads the built-in server and model,
-saves the setting, and starts indexing on a running daemon. On platforms without a built-in
-server, Kata looks for a running Ollama. The command asks before replacing a
-configured provider. To configure the built-in server directly, set:
+Semantic search is opt-in. To turn it on, choose **Turn on** in Settings or run
+`kata daemon local-embeddings`, which asks before replacing a configured
+provider. Kata downloads the built-in server and model, saves the setting, and
+starts indexing on a running daemon. On platforms without a built-in server,
+Kata looks for a running Ollama. To configure the built-in server directly, set:
 
 ```toml
 [search.embeddings]
@@ -2068,14 +2074,20 @@ name = "company-project"
 execute = "owned"
 ```
 
-`replica_execute` defaults to `none`; both mode fields accept `none`, `owned`
-or `all`. `owned` runs only jobs and workflows whose stored creator is this replica's member actor; the creator is preserved across edits, so a colleague's edit on the hub does not change eligibility.
-Each override needs a unique, valid local project name and an explicit
-`execute` mode. Names match exactly as stored, including leading or trailing
-spaces. Unknown names warn at startup and may match a later join. Overrides
-follow current names, including rename and name reuse. Local/hub projects
-always use `all` and warn about ineffective overrides. Neither the policy nor
-its capability advertisement replicates.
+Both `replica_execute` and each override's `execute` field accept `none`,
+`owned`, or `all`, and `replica_execute` defaults to `none`. The `owned` mode
+runs only jobs and workflows whose stored creator is this replica's member
+actor; the creator is preserved across edits, so a colleague's edit on the hub
+does not change eligibility. Neither the policy nor its capability
+advertisement replicates.
+
+Each `[[cron.project]]` override needs a unique, valid local project name and
+an explicit `execute` mode. Overrides match the current local project name
+exactly as stored, including leading or trailing spaces. Renaming a project
+removes its old match immediately, and reusing a name applies that name's
+override to the project that now has it. Unknown names warn at startup and can
+match a later join. Local/hub projects always use `all` and warn about
+ineffective overrides.
 
 Embedded hosts supply `kata.Config.CronExecution` using
 `kata.CronExecutionConfig` and `kata.CronExecutionProjectConfig`, rather than
