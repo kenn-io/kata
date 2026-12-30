@@ -453,6 +453,12 @@ first project back before you enable it. After another hub shared an issue, you
 can't move it back to the project it first left; create a new issue there
 instead.
 
+This rule covers only the project that the issue left. If you stay connected to
+another project on the first hub, and someone there moves the hub's old copy of
+the issue into it, the first hub can still take the issue and replace its text.
+Before you share the issue through a second hub, disconnect your other projects
+from the first one, or have its copy deleted there.
+
 Two more cases fail with `private_issues`: reconnecting a disconnected project
 that holds private issues from another one, and merging a project into the
 shared project its issues left. Move the issues back instead, so that the hub
