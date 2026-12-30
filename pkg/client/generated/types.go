@@ -1353,16 +1353,19 @@ type CreateFederationReplicaRequestBody struct {
 	AllowInsecure          *bool   `json:"allow_insecure,omitempty"`
 	BaselineThroughEventID *int64  `json:"baseline_through_event_id,omitempty"`
 	Capabilities           *string `json:"capabilities,omitempty"`
-	HubProjectID           int64   `json:"hub_project_id"`
-	HubProjectUID          string  `json:"hub_project_uid" validate:"required"`
-	HubURL                 string  `json:"hub_url" validate:"required"`
-	ProjectName            string  `json:"project_name" validate:"required"`
-	PushEnabled            *bool   `json:"push_enabled,omitempty"`
-	ReplayHorizonEventID   int64   `json:"replay_horizon_event_id"`
-	SigningKeyEnv          *string `json:"signing_key_env,omitempty"`
-	SigningKeyFile         *string `json:"signing_key_file,omitempty"`
-	SigningKeyID           *string `json:"signing_key_id,omitempty"`
-	Token                  *string `json:"token,omitempty"`
+
+	// Certificate PEM certificates to trust instead of system roots for this HTTPS hub.
+	Certificate          *string `json:"certificate,omitempty"`
+	HubProjectID         int64   `json:"hub_project_id"`
+	HubProjectUID        string  `json:"hub_project_uid" validate:"required"`
+	HubURL               string  `json:"hub_url" validate:"required"`
+	ProjectName          string  `json:"project_name" validate:"required"`
+	PushEnabled          *bool   `json:"push_enabled,omitempty"`
+	ReplayHorizonEventID int64   `json:"replay_horizon_event_id"`
+	SigningKeyEnv        *string `json:"signing_key_env,omitempty"`
+	SigningKeyFile       *string `json:"signing_key_file,omitempty"`
+	SigningKeyID         *string `json:"signing_key_id,omitempty"`
+	Token                *string `json:"token,omitempty"`
 }
 
 func (c CreateFederationReplicaRequestBody) Validate() error {
@@ -6368,7 +6371,6 @@ type LocalEmbeddingsJob struct {
 	ErrorData  *string `json:"error,omitempty"`
 	State      string  `json:"state" validate:"required"`
 	Total      int64   `json:"total"`
-	TurningOff *bool   `json:"turning_off,omitempty"`
 }
 
 func (l LocalEmbeddingsJob) Validate() error {
@@ -6376,18 +6378,16 @@ func (l LocalEmbeddingsJob) Validate() error {
 }
 
 type LocalEmbeddingsStatus struct {
-	CanChange         bool                          `json:"can_change"`
-	CanRestart        *bool                         `json:"can_restart,omitempty"`
-	CanTurnOff        *bool                         `json:"can_turn_off,omitempty"`
-	Dimensions        *int64                        `json:"dimensions,omitempty"`
-	DownloadBytes     int64                         `json:"download_bytes"`
-	Endpoint          *string                       `json:"endpoint,omitempty"`
-	Indexing          *LocalEmbeddingsIndexing      `json:"indexing,omitempty"`
-	Job               *LocalEmbeddingsJob           `json:"job,omitempty"`
-	Model             *string                       `json:"model,omitempty"`
-	OllamaAvailable   bool                          `json:"ollama_available"`
-	Provider          LocalEmbeddingsStatusProvider `json:"provider" validate:"required"`
-	RestartInProgress *bool                         `json:"restart_in_progress,omitempty"`
+	CanChange       bool                          `json:"can_change"`
+	CanTurnOff      *bool                         `json:"can_turn_off,omitempty"`
+	Dimensions      *int64                        `json:"dimensions,omitempty"`
+	DownloadBytes   int64                         `json:"download_bytes"`
+	Endpoint        *string                       `json:"endpoint,omitempty"`
+	Indexing        *LocalEmbeddingsIndexing      `json:"indexing,omitempty"`
+	Job             *LocalEmbeddingsJob           `json:"job,omitempty"`
+	Model           *string                       `json:"model,omitempty"`
+	OllamaAvailable bool                          `json:"ollama_available"`
+	Provider        LocalEmbeddingsStatusProvider `json:"provider" validate:"required"`
 }
 
 func (l LocalEmbeddingsStatus) Validate() error {

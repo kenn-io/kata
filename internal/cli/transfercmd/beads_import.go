@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -203,7 +204,7 @@ func collectBeadsImportRequest(ctx context.Context, workspace, actor string) (be
 			ExitCode: cli.ExitValidation,
 		}
 	}
-	exportData, err := runBeadsExport(ctx, workspace, bdPath)
+	exportData, readonly, err := runBeadsExport(ctx, workspace, bdPath)
 	if err != nil {
 		return beadsImportRequest{}, err
 	}
@@ -213,7 +214,11 @@ func collectBeadsImportRequest(ctx context.Context, workspace, actor string) (be
 	}
 	comments := make(map[string][]beadsComment, len(issues))
 	for _, issue := range issues {
-		data, err := runBD(ctx, workspace, bdPath, "comments", issue.ID, "--json")
+		args := []string{"comments", issue.ID, "--json"}
+		if readonly {
+			args = append(args, "--readonly")
+		}
+		data, err := runBD(ctx, workspace, bdPath, args...)
 		if err != nil {
 			return beadsImportRequest{}, err
 		}
@@ -226,16 +231,25 @@ func collectBeadsImportRequest(ctx context.Context, workspace, actor string) (be
 	return buildBeadsImportRequest(bytes.NewReader(exportData), comments, actor)
 }
 
-func runBeadsExport(ctx context.Context, workspace, bdPath string) ([]byte, error) {
-	out, err := runBD(ctx, workspace, bdPath, "export", "--no-memories")
-	if err == nil {
-		return out, nil
+// runBeadsExport exports the workspace without letting bd change it, dropping
+// only the flags an older bd does not recognize. It reports whether bd accepted
+// --readonly. Flags follow the subcommand because an older bd given an unknown
+// flag first can report an unknown command instead.
+func runBeadsExport(ctx context.Context, workspace, bdPath string) (data []byte, readonly bool, err error) {
+	flags := []string{"--readonly", "--no-memories"}
+	for {
+		data, err = runBD(ctx, workspace, bdPath, append([]string{"export"}, flags...)...)
+		rejected := slices.IndexFunc(flags, func(flag string) bool { return isUnknownBDFlag(err, flag) })
+		if rejected < 0 {
+			return data, slices.Contains(flags, "--readonly"), err
+		}
+		flags = slices.Delete(flags, rejected, rejected+1)
 	}
+}
+
+func isUnknownBDFlag(err error, flag string) bool {
 	var commandErr *bdCommandError
-	if !errors.As(err, &commandErr) || !strings.Contains(commandErr.stderr, "unknown flag: --no-memories") {
-		return nil, err
-	}
-	return runBD(ctx, workspace, bdPath, "export")
+	return errors.As(err, &commandErr) && strings.Contains(commandErr.stderr, "unknown flag: "+flag)
 }
 
 type bdCommandError struct {
@@ -379,20 +393,30 @@ func parseBeadsCommentsJSON(r io.Reader) ([]beadsComment, error) {
 	if len(data) == 0 {
 		return nil, nil
 	}
-	if data[0] == '[' {
-		var comments []beadsComment
-		if err := json.Unmarshal(data, &comments); err != nil {
+	list := jsontext.Value(data)
+	if list.Kind() == '{' {
+		// bd wraps the list in "data" when BD_JSON_ENVELOPE=1.
+		var wrapped struct {
+			Data     jsontext.Value `json:"data"`
+			Comments jsontext.Value `json:"comments"`
+		}
+		if err := json.Unmarshal(data, &wrapped); err != nil {
 			return nil, fmt.Errorf("decode beads comments: %w", err)
 		}
-		return comments, nil
+		list = wrapped.Data
+		if list == nil {
+			list = wrapped.Comments
+		}
+		if list == nil {
+			return nil, errors.New(`decode beads comments: response has no "data" or "comments" list`)
+		}
 	}
-	var wrapped struct {
-		Comments []beadsComment `json:"comments"`
-	}
-	if err := json.Unmarshal(data, &wrapped); err != nil {
+	// Older bd versions print null for an issue without comments.
+	var comments []beadsComment
+	if err := json.Unmarshal(list, &comments); err != nil {
 		return nil, fmt.Errorf("decode beads comments: %w", err)
 	}
-	return wrapped.Comments, nil
+	return comments, nil
 }
 
 func buildBeadsImportRequest(r io.Reader, comments map[string][]beadsComment, actor string) (beadsImportRequest, error) {

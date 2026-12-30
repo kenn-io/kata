@@ -486,8 +486,12 @@ batches, skipping hits below the similarity floor. A full comment window
 with no extra chunk to probe needs no deeper search on its own.
 Kata retries at 1,000 chunks per source if the next chunk in either window
 meets the similarity floor and either the result is short or the chunk outranks
-the last retained issue. Only status or
-label filters can trigger the candidate ceiling warning.
+the last retained issue. The candidate ceiling warning appears when that
+retry still leaves relevant chunks unread and too few issues to fill the page.
+Status or label filters can cause this, as can issues with many matching
+chunks. The ceiling makes an explicit mode return 503 only when the page is
+short because of filters or, on a direct spoke, because the hub's hits include
+issues deleted locally.
 
 Both legs start concurrently; the FTS leg never waits on the embedder.
 Per-leg output depth is `max(limit*3, 50)`, capped at 200. The vector leg
@@ -585,7 +589,8 @@ The CLI has three output surfaces, each handled to a precise shape:
 | Embeddings unconfigured | `auto` → lexical, `mode:"lexical"`, not degraded (it is the baseline); explicit `hybrid`/`semantic` → 400 |
 | Embedder unreachable at query | `auto` → lexical + `degraded:true` + reason; explicit `hybrid`/`semantic` → 503 |
 | Query embed dims ≠ configured dims | Treated as embed failure (degraded / 503) + health error |
-| Label-filtered candidate ceiling exhausted before filling the requested limit | `auto` → reachable hybrid results + `degraded:true` + reason; explicit `hybrid`/`semantic` → 503 |
+| Status or label filters exhaust the candidate ceiling before filling the requested limit | `auto` → reachable hybrid results + `degraded:true` + reason; explicit `hybrid`/`semantic` → 503 |
+| Multiple passages from the same issue exhaust the candidate ceiling without filters | `auto`, `hybrid`, and `semantic` return available results with `degraded:true` and a reason |
 | Embedder unreachable in reconciler | Backoff per failure class; backlog grows; search unaffected (FTS carries) |
 | Definitive 4xx in reconciler | Max backoff immediately + health error; no hot loop |
 | Rows not yet embedded (reconciler backlog) | Invisible to vector leg (not yet stamped in the active generation), carried by FTS leg; not degradation |

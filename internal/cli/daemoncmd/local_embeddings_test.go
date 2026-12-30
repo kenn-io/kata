@@ -133,6 +133,24 @@ func TestUnreadableSharedEmbeddingServerChoice(t *testing.T) {
 	got, err = ApplySharedEmbeddingChoice(t.Context(), current, "kata.db")
 	require.ErrorContains(t, err, "decode embedding server")
 	require.False(t, got.Enabled())
+
+	run := localEmbeddingsRun{dsn: "kata.db", keepProvider: true, notice: func(string) error { return nil }}
+	t.Run("running daemon", func(t *testing.T) {
+		index, err := run.runningSearchIndex(t.Context(), 35_000_000)
+		require.NoError(t, err)
+		require.Equal(t, "new", index)
+	})
+	t.Run("built-in setup", func(t *testing.T) {
+		oldInstall, oldAvailable := localEmbeddingsInstall, config.BuiltInAvailable
+		t.Cleanup(func() { localEmbeddingsInstall, config.BuiltInAvailable = oldInstall, oldAvailable })
+		config.BuiltInAvailable = func() bool { return true }
+		reached := errors.New("installation reached")
+		localEmbeddingsInstall = func(context.Context, embedlocal.InstallOptions) (embedlocal.Installation, error) {
+			return embedlocal.Installation{}, reached
+		}
+		_, err := enableLocalEmbeddings(t.Context(), run)
+		require.ErrorIs(t, err, reached)
+	})
 }
 
 func TestLocalEmbeddingsSetup(t *testing.T) {

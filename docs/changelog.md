@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-26
+last_edited: 2026-12-29
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,9 +9,34 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Open Kata at a name such as `http://kata.localhost` on your own computer
+  without entering the token. Put the name in `[web].local_hostnames` and
+  `[web].public_origin`, and point a local nginx or port redirect at Kata. Anyone
+  logged in to that computer can use the address. See
+  [Use a local hostname](guide/web-ui.md#use-a-local-hostname).
+- Create tasks and add comments when you open Kata over plain HTTP at an address
+  other than `localhost` or `127.0.0.1`. Both used to fail in the browser.
+- Open Kata's web page in dark mode without a white flash. The page is now dark
+  from the first frame. It used to show a white screen for a moment each time it
+  opened.
+- Change a display setting in one browser tab without undoing another setting you changed in a different tab.
+- Keep bookmarks and browser preferences after Kata stops and starts. Its web
+  page now opens at the same address each time. If another program has taken the
+  port, Kata picks a free one and keeps that. A port you set in your config still
+  wins. The address can change once more when you update to this version. See
+  [Browser authority and deployment](guide/web-ui.md#browser-authority-and-deployment).
+- Open Kata in a browser without the token on the computer it runs on, even when
+  `listen` is a network address such as a Tailscale IP. `kata ui` and
+  `kata daemon status` now use a loopback address there, and other computers
+  still need the token. Anyone logged in to that computer can use the loopback
+  address. See [Browser authority and deployment](guide/web-ui.md#browser-authority-and-deployment).
+- Fold subtasks under their parent on the board to shorten long columns. Your
+  browser remembers which parents you folded.
 - Start the hooks for Gemini CLI, Cursor, and Qwen Code on Windows when the path
   of `kata.exe` has a space or an apostrophe, as in `C:\Users\Ann Smith`. Run
   `kata agent-hook install` for the agent again to repair existing hooks.
+- Use Codex's Kata tools after moving your data folder. Run `kata agent setup codex --mcp` with `KATA_HOME` set to the new folder.
+- Use the database, server, and sign-in variables from Codex's environment, such as `KATA_DSN`, `KATA_SERVER`, and `KATA_AUTH_TOKEN`, in its Kata tools. Kata saves their names, never their values. Run `kata agent setup codex --mcp` again to update an existing setup. If you open Codex from a desktop icon, use Kata's config file instead. See [Agent setup](reference/cli.md#agent-setup).
 - See recently updated tasks sooner when you open **Inbox** or **All open**
   in list layout with the default sort and no filters. The web app shows the newest tasks while the rest load.
 - Move an issue with many descendants, merge or purge a large project, or import
@@ -338,6 +363,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
     A numeric name that is no project's ID now works alone.
     See [Projects](reference/cli.md#projects).
+- Run Kata in a smaller container with no shell or package manager. The image is
+  now distroless, still runs as UID and GID `1000`, and opens existing volumes
+  without changes. **Before upgrading**, check for anything that relied on
+  Alpine. `docker exec kata sh`, hooks or connectors written as shell scripts,
+  and images that add packages with `apk` no longer work on this base. Run Kata
+  commands directly, such as `docker exec kata kata health`, or
+  [build your own image](operations/containers.md#add-your-own-programs) from
+  the published binary.
 - Handle a repeated issue title without leaving the tool you're in. When
   `kata_create` is refused over MCP, the error names the existing issues. In the
   TUI, `Ctrl+f` creates the issue anyway. Create also recognizes a repeated
@@ -348,6 +381,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   comma split the name in two. Scripts that pass two people as `--actor a,b`
   must now use `--actor a --actor b`, and scripts that kept a name whole with
   `--actor '"Lee, Morgan"'` must drop the inner quotes.
+- `kata agent setup` now also detects oh-my-pi (`omp`) and OpenCode on PATH
+  and installs their Kata extensions. oh-my-pi gets a native extension that
+  adds the contract to the system prompt and tracks attention
+  (`kata agent-hook install omp`, `kata init --agent-hooks=omp`). `kata init`
+  names the agents it found when it suggests running setup. See
+  [Contract in every session](workflows/agents.md#contract-in-every-session).
 - Commands no longer do more than you asked when a word is misplaced or a shell
   variable is unset. `kata list closed`, `kata daemon stop other-profile`, and
   every other command that takes no arguments now exit 2 instead of ignoring the

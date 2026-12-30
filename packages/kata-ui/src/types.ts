@@ -194,8 +194,6 @@ export interface KataIssueHostAction {
 
 export interface KataIssueDetailProps {
   attachmentBaseURL?: string | undefined
-  /** Selected remote daemon name, for commands the user copies to a shell. */
-  daemonName?: string | undefined
   fetchAttachment?: ((url: string) => Promise<Blob>) | undefined
   uploadAttachment?: ((file: File) => Promise<void>) | undefined
   attachmentsEnabled?: boolean | undefined

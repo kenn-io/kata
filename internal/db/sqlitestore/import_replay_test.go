@@ -17,6 +17,34 @@ import (
 	"go.kenn.io/kata/internal/db/sqlitestore"
 )
 
+func TestImportReplayHoldsPagesUntilCommit(t *testing.T) {
+	t.Parallel()
+	src, ctx, _, _ := setupTestIssue(t)
+	recs := collectImportRecords(t, ctx, src)
+	lastEvent := tableMax(t, ctx, src, "events")
+
+	target, path := openTestDBWithPath(t)
+	target.SetMaxOpenConns(1)
+	// Start with no reusable WAL space and too little cache for this replay.
+	_, err := target.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	require.NoError(t, err)
+	_, err = target.ExecContext(ctx, `PRAGMA cache_size=10`)
+	require.NoError(t, err)
+	_, err = target.ExecContext(ctx, `CREATE TEMP TRIGGER stop_replay BEFORE INSERT ON events
+		WHEN NEW.id = `+strconv.FormatInt(lastEvent, 10)+`
+		BEGIN SELECT RAISE(ABORT, 'stop replay'); END`)
+	require.NoError(t, err)
+
+	// Rollback leaves spilled pages in the WAL. Abort before commit writes any.
+	before, err := os.Stat(path + "-wal")
+	require.NoError(t, err)
+	err = target.ImportReplay(ctx, recs, db.ImportOptions{})
+	require.ErrorContains(t, err, "stop replay")
+	after, err := os.Stat(path + "-wal")
+	require.NoError(t, err)
+	assert.Equal(t, before.Size(), after.Size())
+}
+
 func TestImportReplayInsertsGitHubSyncState(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

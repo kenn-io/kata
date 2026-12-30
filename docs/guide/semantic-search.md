@@ -1,7 +1,7 @@
 ---
 title: Semantic search
 description: Configure hybrid semantic search and understand embeddings, ranking, fallbacks, and operations.
-last_edited: 2026-12-22
+last_edited: 2026-12-27
 ---
 
 # Semantic search
@@ -55,11 +55,15 @@ Other viewers, including viewers connected through the daemon switcher, see the
 status.
 
 To return to word matching, open **Settings › Search by meaning** and choose
-**Turn off**, then restart Kata when prompted. **Turn off** writes `off = true`
-under `[search.embeddings]` while keeping your saved provider settings so
-turning search by meaning back on skips re-downloading built-in files; on a
-direct federation spoke, it stops hub-forwarded search by meaning too. Older
-Kata releases reject the `off` key.
+**Turn off**. The next search matches words only, indexing stops, and everyone
+stays connected. On a direct federation spoke, **Turn off** stops hub-forwarded
+search by meaning too.
+
+**Turn off** writes `off = true` under `[search.embeddings]`, so search by
+meaning stays off after a restart. Kata keeps your provider settings, the
+downloaded files, and the index. When you choose **Turn on** again with the same
+model, Kata indexes only what changed while it was off. Older Kata releases
+reject the `off` key.
 
 If you use PostgreSQL, prepare pgvector and Kata's semantic-search tables first
 by following the [PostgreSQL setup guide](../operations/postgres.md), then
@@ -70,7 +74,10 @@ When another supported app enables it, a SQLite daemon starts indexing on its
 next start unless Kata already has a configured provider. Another app can also
 name an embedding server for Kata to use; a SQLite daemon uses it on its next
 start when the server's app list includes Kata and Kata has no provider of its
-own.
+own. To use either choice without restarting, choose **Turn on**. If search by
+meaning is already on, choose **Turn off** first. While Kata is turned off, it
+stays off when another app turns on search by meaning.
+
 Kata sends Kit requests to `/embed`, marking issue chunks as documents and
 searches as queries. It supplies the role prefixes Kit describes for each known
 model, including the
@@ -294,11 +301,15 @@ closing or reopening an issue takes effect without waiting for embeddings to
 refresh. Comments match by word by default. You can also
 [include comments in searches by meaning](#find-decisions-in-comments).
 
-Status- and label-filtered vector retrieval is bounded. If filtering exhausts
-that candidate ceiling before filling the requested result limit, an auto
-search returns the reachable results with `degraded` set. Explicit `--hybrid`
-and `--semantic` searches return HTTP 503 instead, because they cannot
-guarantee a complete result page. Kata also warns when a filter leaves too few candidates to check for another page.
+Kata limits how many matching passages it checks. Even without filters, many
+matching comments on one issue can use up that limit before Kata finds other
+issues. In that case, even `--hybrid` and `--semantic` return the matches found
+with `degraded` set.
+
+If status or label filters exhaust the limit before Kata fills the requested
+page of semantic matches, an auto search returns the available results with
+`degraded` set. Explicit `--hybrid` and `--semantic` searches return HTTP 503
+instead. Kata also warns when it fills the page but can't check for more matches.
 
 A persistent endpoint problem shows up in health output as a growing `backlog`
 and a stale `last_success_at`, while the reconciler backs off and retries. When

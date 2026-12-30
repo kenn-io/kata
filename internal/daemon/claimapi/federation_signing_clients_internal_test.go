@@ -1,6 +1,7 @@
 package claimapi
 
 import (
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -8,7 +9,9 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/replica"
+	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
 )
 
@@ -25,10 +28,11 @@ func TestNativeLeaseAndRebindClientsSignEveryAttempt(t *testing.T) {
 		_, _ = w.Write([]byte(`{"project_id":1,"project_uid":"01HZNQ7VFPK1XGD8R5MABCD4EX"}`))
 	}))
 	defer hub.Close()
-	previous := http.DefaultTransport
-	http.DefaultTransport = hub.Client().Transport
-	t.Cleanup(func() { http.DefaultTransport = previous })
-	c, err := newClaimHubClient(t.Context(), hub.URL, "enrollment", false, &s)
+	credential := config.FederationCredential{
+		HubURL: hub.URL, HubProjectID: 1, Token: "enrollment", Signing: &s,
+		Certificate: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: hub.Certificate().Raw})),
+	}
+	c, _, err := NewClaimForwardClient(t.Context(), db.FederationBinding{HubURL: hub.URL, HubProjectID: 1}, credential)
 	require.NoError(t, err)
 	for range 2 {
 		req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, hub.URL, nil)
@@ -37,7 +41,7 @@ func TestNativeLeaseAndRebindClientsSignEveryAttempt(t *testing.T) {
 		require.NoError(t, err)
 		_ = r.Body.Close()
 	}
-	_, err = replica.FetchFederationRebindMetadata(t.Context(), hub.URL, "enrollment", 1, &s)
+	_, err = replica.FetchFederationRebindMetadata(t.Context(), credential)
 	require.NoError(t, err)
 	require.Len(t, inputs, 3)
 }

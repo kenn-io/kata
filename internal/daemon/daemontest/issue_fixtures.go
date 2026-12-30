@@ -11,7 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -162,19 +161,14 @@ func (c ContextHTTPClient) Do(ctx context.Context, req *http.Request) (*http.Res
 
 // LocalEmbeddingsFixture is a local embeddings service that counts its calls.
 type LocalEmbeddingsFixture struct {
-	Calls       int
-	Restarts    int
-	Busy        bool
-	Configured  bool
-	Restartable atomic.Bool
-	RestartErr  error
+	Calls      int
+	Busy       bool
+	Configured bool
+	Off        bool
 }
 
 // Status describes the state that the fixture's fields set.
 func (f *LocalEmbeddingsFixture) Status(context.Context) (api.LocalEmbeddingsStatus, error) {
-	if f.Restartable.Load() {
-		return api.LocalEmbeddingsStatus{Provider: "built_in", Endpoint: "http://127.0.0.1:1234/v1", Model: "nomic-embed-text", Dimensions: 768, CanRestart: true, Job: &api.LocalEmbeddingsJob{State: "restart"}}, nil
-	}
 	if f.Configured {
 		return api.LocalEmbeddingsStatus{Provider: "other", Endpoint: "https://embeddings.example/v1", Model: "example-model", Dimensions: 768, CanTurnOff: true}, nil
 	}
@@ -190,21 +184,17 @@ func (f *LocalEmbeddingsFixture) TurnOn(context.Context) error {
 	return nil
 }
 
-// TurnOff counts the call, or fails when the fixture is busy or not
-// configured.
+// TurnOff counts the call, or fails when the fixture is busy or explicitly off.
 func (f *LocalEmbeddingsFixture) TurnOff(context.Context) error {
 	if f.Busy {
 		return httpd.ErrLocalEmbeddingsBusy
 	}
-	if !f.Configured {
+	if f.Off {
 		return httpd.ErrLocalEmbeddingsOff
 	}
 	f.Calls++
 	return nil
 }
-
-// Restart counts the call and returns RestartErr.
-func (f *LocalEmbeddingsFixture) Restart(context.Context) error { f.Restarts++; return f.RestartErr }
 
 // SeedMovePair sets up two projects (src, tgt) and one issue in src.
 func SeedMovePair(t *testing.T, env *testenv.Env) (db.Project, db.Project, db.Issue) {

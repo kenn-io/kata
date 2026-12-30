@@ -8,7 +8,7 @@
     columns: readonly { id: KataOptionalTaskColumn; label: string }[]
     splitDirection: 'horizontal' | 'vertical'
     onSplitDirectionChange: (direction: 'horizontal' | 'vertical') => void
-    onchange: (visibility: KataTaskColumnVisibility) => void
+    onchange: (column: KataOptionalTaskColumn, checked: boolean) => void
   }
 
   let { visibility, columns, splitDirection, onSplitDirectionChange, onchange }: Props = $props()
@@ -34,7 +34,7 @@
       <Checkbox
         checked={visibility[column.id]}
         label={column.label}
-        onchange={(checked) => onchange({ ...visibility, [column.id]: checked })}
+        onchange={(checked) => onchange(column.id, checked)}
       />
     {/each}
   </div>

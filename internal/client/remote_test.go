@@ -915,7 +915,7 @@ func TestEnvAllowInsecure_Truthiness(t *testing.T) {
 func stubProbe(t *testing.T, ok bool) {
 	t.Helper()
 	saved := probeRemote
-	probeRemote = func(_ context.Context, _ string) bool { return ok }
+	probeRemote = func(_ context.Context, _ ResolvedDaemon) bool { return ok }
 	t.Cleanup(func() { probeRemote = saved })
 }
 

@@ -463,6 +463,7 @@ func ProbeDaemonSelection(
 	probeTarget := resolved
 	if result.Kind == "remote" {
 		probeTarget.Token = ""
+		probeTarget.Transport = resolved.Transport.Anonymous()
 	}
 	hc, err := client.NewHTTPClientForResolved(ctx, probeTarget, client.Opts{Timeout: EnvHTTPTimeout(DefaultHTTPTimeout)})
 	if err != nil {

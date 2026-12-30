@@ -121,6 +121,7 @@ func NewHubClient(
 		return nil, hubError(ErrHubValidation, "hub URL validation", 0)
 	}
 	httpClient, err := newHubHTTPClient(ctx, baseURL, client.TargetAuth{
+		Transport:     catalog.Transport,
 		Token:         token,
 		AllowInsecure: allowInsecure,
 	}, client.Opts{Timeout: hubRequestTimeout})

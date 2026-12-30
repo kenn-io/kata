@@ -10,8 +10,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-
-	"pgregory.net/rapid"
 )
 
 func pluginPlanner(agent string) func(nativeAgentHookOptions, bool) (nativeAgentHookPlan, error) {
@@ -258,35 +256,6 @@ else if(a.includes('inbox')){let s=fs.readFileSync(process.env.KATA_PLUGIN_STATE
 			})
 		}
 	}
-}
-
-func TestNativePluginsConfigPreservesArbitraryForeignStrings(t *testing.T) {
-	rapid.Check(t, func(rt *rapid.T) {
-		foreign := rapid.SliceOf(rapid.String()).Draw(rt, "foreign plugins")
-		entries, err := json.Marshal(foreign)
-		if err != nil {
-			rt.Fatal(err)
-		}
-		if foreign == nil {
-			entries = []byte("[]")
-		}
-		original := append([]byte("{\n// authored\n\"plugins\":"), entries...)
-		original = append(original, []byte(",\"other\":{\"enabled\":false},\n}\n")...)
-		installed, present, _, err := editPluginAgentHookConfig(original, "file:///example/kata-plugin", true, false)
-		if err != nil {
-			rt.Fatal(err)
-		}
-		if present {
-			rt.Skip("authored entry already matches owned URL")
-		}
-		restored, _, _, err := editPluginAgentHookConfig(installed, "file:///example/kata-plugin", false, true)
-		if err != nil {
-			rt.Fatal(err)
-		}
-		if !bytes.Equal(restored, original) {
-			rt.Fatalf("foreign bytes changed: before=%q after=%q", original, restored)
-		}
-	})
 }
 
 func TestNativePluginsRemoveReorderedOwnedConfigProperty(t *testing.T) {

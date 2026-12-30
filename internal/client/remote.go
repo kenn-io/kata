@@ -42,6 +42,7 @@ var ErrRemoteUnavailable = errors.New("kata server not responding")
 var ErrNamedDaemonNotFound = errors.New("named daemon not found")
 
 type namedDaemonTarget struct {
+	Transport     config.CatalogTransport
 	Name          string
 	Local         bool
 	BaseURL       string
@@ -212,7 +213,7 @@ func resolveRemoteSelection(
 func resolveActiveRemoteSelection(
 	ctx context.Context, mode remoteResolutionMode,
 ) (ResolvedDaemon, bool, error) {
-	target, ok, err := activeRemoteFromConfig()
+	target, ok, err := catalogRemoteFromConfig("")
 	if err != nil || !ok {
 		return ResolvedDaemon{}, false, err
 	}
@@ -287,24 +288,31 @@ func namedDaemonTargetFromCatalog(
 		BaseURL:       baseURL,
 		Token:         token,
 		AllowInsecure: daemon.AllowInsecure,
+		Transport:     daemon.Transport,
 	}, nil
 }
 
-func activeRemoteFromConfig() (activeRemoteTarget, bool, error) {
+func catalogRemoteFromConfig(name string) (activeRemoteTarget, bool, error) {
 	cfg, err := config.ReadDaemonCatalogAndAuthPolicy()
 	if err != nil {
 		return activeRemoteTarget{}, false, err
 	}
-	entry, ok := cfg.ActiveCatalogDaemon()
+	source := DaemonSourceLocalConfig
+	if name == "" {
+		name = cfg.ActiveDaemon
+		source = DaemonSourceActiveDaemon
+	}
+	entry, ok := cfg.CatalogDaemon(name)
 	if !ok || entry.Local {
 		return activeRemoteTarget{}, false, nil
 	}
-	resolved, err := configuredEndpoint(DaemonSourceActiveDaemon, entry.Name, entry.URL, entry.AllowInsecure)
+	resolved, err := configuredEndpoint(source, entry.Name, entry.URL, entry.AllowInsecure)
 	if err != nil {
 		return activeRemoteTarget{}, false,
 			fmt.Errorf("%s daemon %q url %q: %w",
 				daemonConfigSource(), entry.Name, remoteURLForError(entry.URL), err)
 	}
+	resolved.Transport = entry.Transport
 	return activeRemoteTarget{entry: entry, resolved: resolved}, true, nil
 }
 
@@ -314,17 +322,21 @@ func activeRemoteFromConfig() (activeRemoteTarget, bool, error) {
 // Deprecated: use EnsureResolvedInWorkspace and NewHTTPClientForResolved.
 func activeRemoteTargetAuthForBaseURL(ctx context.Context, baseURL, workspaceStart string) (TargetAuth, bool, error) {
 	baseURL = strings.TrimRight(baseURL, "/")
-	if baseURL == UnixBase || globalAuthTokenOverrideSet() || higherPriorityRemoteSourceMatchesBaseURL(ctx, baseURL, workspaceStart) {
+	if baseURL == UnixBase {
 		return TargetAuth{}, false, nil
 	}
-	target, ok, err := activeRemoteFromConfig()
+	name, direct := workspaceTargetForBaseURL(ctx, baseURL, workspaceStart)
+	if direct {
+		return TargetAuth{}, false, nil
+	}
+	target, ok, err := catalogRemoteFromConfig(name)
 	if err != nil || !ok {
 		return TargetAuth{}, false, err
 	}
 	if target.resolved.BaseURL != baseURL {
 		return TargetAuth{}, false, nil
 	}
-	token, err := target.entry.ClientToken()
+	token, err := catalogClientToken(target.entry)
 	if err != nil {
 		return TargetAuth{}, false, err
 	}
@@ -332,7 +344,11 @@ func activeRemoteTargetAuthForBaseURL(ctx context.Context, baseURL, workspaceSta
 	if err != nil {
 		return TargetAuth{}, false, err
 	}
+	if override := authTokenEnvOverride(); override != "" {
+		token = override
+	}
 	return TargetAuth{
+		Transport:           target.entry.Transport,
 		Token:               token,
 		AllowInsecure:       target.entry.AllowInsecure,
 		TrustPrivateNetwork: auth.TrustPrivateNetwork,
@@ -343,24 +359,28 @@ func globalAuthTokenOverrideSet() bool {
 	return strings.TrimSpace(os.Getenv("KATA_AUTH_TOKEN")) != ""
 }
 
-func higherPriorityRemoteSourceMatchesBaseURL(ctx context.Context, baseURL, workspaceStart string) bool {
-	baseURL = strings.TrimRight(baseURL, "/")
+// A direct URL has no catalog credentials. A workspace selector can name
+// a different credential or certificate for the same origin as the default.
+func workspaceTargetForBaseURL(ctx context.Context, baseURL, workspaceStart string) (name string, direct bool) {
 	if v := os.Getenv(remoteServerEnvVar); v != "" {
 		u, err := normalizeRemoteURL(v, envAllowInsecure())
-		return err == nil && u == baseURL
+		return "", err == nil && u == baseURL
 	}
 	// An unverifiable local config aborts resolution before a compatibility
 	// client is built, so no match is safer than guessing at its contents.
 	root, _, ok, findErr := config.FindLocalConfig(ctx, workspaceStart)
 	if findErr != nil || !ok {
-		return false
+		return "", false
 	}
 	cfg, err := config.ReadLocalConfig(root)
-	if err != nil || cfg == nil || cfg.Server.URL == "" {
-		return false
+	if err != nil || cfg == nil {
+		return "", false
+	}
+	if cfg.Server.URL == "" {
+		return cfg.Server.Daemon, false
 	}
 	u, err := normalizeRemoteURL(cfg.Server.URL, cfg.Server.AllowInsecure)
-	return err == nil && u == baseURL
+	return "", err == nil && u == baseURL
 }
 
 func daemonConfigSource() string {
@@ -381,7 +401,7 @@ func envAllowInsecure() bool {
 
 func remoteAllowInsecureForBaseURL(ctx context.Context, baseURL, workspaceStart string) bool {
 	activeAllows := func() bool {
-		target, ok, err := activeRemoteFromConfig()
+		target, ok, err := catalogRemoteFromConfig("")
 		return err == nil && ok && target.resolved.BaseURL == baseURL && target.entry.AllowInsecure
 	}
 	if v := os.Getenv(remoteServerEnvVar); v != "" {
@@ -477,8 +497,19 @@ func remoteURLForError(raw string) string {
 // Indirected through a package-level var so tests that exercise
 // resolution paths past the probe (e.g. allow_insecure bypass) can
 // stub the network call without dialing TEST-NET addresses.
-var probeRemote = func(ctx context.Context, base string) bool {
+var probeRemote = func(ctx context.Context, target ResolvedDaemon) bool {
+	base := target.BaseURL
 	timeout, _ := ParseHTTPTimeout(os.Getenv(HTTPTimeoutEnvVar), DefaultHTTPTimeout)
 	client := &http.Client{Transport: httpurl.TransportFor(base), Timeout: httpurl.TimeoutFor(base, timeout)}
+	if err := ConfigureOriginPinnedRedirects(client, base); err != nil {
+		return false
+	}
+	if target.Transport.HasCertificate() {
+		policy := config.BearerPolicy{CatalogTransport: target.Transport.Anonymous()}
+		if err := policy.ConfigureClient(client, base, ""); err != nil {
+			return false
+		}
+		defer client.CloseIdleConnections()
+	}
 	return Ping(ctx, client, base)
 }

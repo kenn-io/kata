@@ -40,7 +40,7 @@ func (p *directPush) push(ctx context.Context, binding *db.FederationBinding, cr
 		if through > 0 {
 			pushCtx = db.WithFederationPushThrough(ctx, through)
 		}
-		client, err := NewClient(pushCtx, credential.HubURL, credential.Token, clientpkg.Opts{AllowInsecure: credential.AllowInsecure, FederationSigning: credential.Signing})
+		client, err := NewClient(pushCtx, credential.HubURL, credential.Token, clientpkg.Opts{AllowInsecure: credential.AllowInsecure, FederationSigning: credential.Signing, FederationCertificate: credential.Certificate})
 		if err != nil {
 			return err
 		}

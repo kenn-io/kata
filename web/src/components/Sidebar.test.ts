@@ -289,6 +289,8 @@ describe('Sidebar', () => {
     const input = screen.getByRole('textbox', { name: 'New project name' })
     await waitFor(() => expect(input).toBe(document.activeElement))
     await fireEvent.input(input, { target: { value: 'New Project' } })
+    await fireEvent.keyDown(input, { key: 'Escape', isComposing: true })
+    expect(input.isConnected).toBe(true)
     await fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
     expect(onCreateProject).not.toHaveBeenCalled()
     await fireEvent.submit(input.closest('form')!)

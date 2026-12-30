@@ -270,6 +270,7 @@ describe('AppShell', () => {
         'Needs attention, 0 cards',
         'Closed, 0 cards',
       ])
+      expect(screen.queryByRole('button', { name: /^(Collapse|Expand) all tasks$/ })).toBeNull()
       expect(screen.queryByRole('button', { name: 'Edit board columns' })).toBeNull()
     })
 
@@ -624,6 +625,121 @@ describe('AppShell', () => {
 
       expect(onPreferencesChange).toHaveBeenCalledWith(
         expect.objectContaining({ collapsedBoardColumns: ['done'] }),
+      )
+    })
+
+    function snapshotWithSubtask() {
+      const current = snapshot()
+      const parent = current.collection[0]!
+      const child = {
+        ...parent,
+        id: 2,
+        uid: '01J00000000000000000000003',
+        short_id: 'a2',
+        qualified_id: 'example-project#a2',
+        title: 'Fix the parser',
+      }
+      current.collection.push(child)
+      current.collection_links = [
+        {
+          id: 1,
+          from_issue_id: child.id,
+          from_issue_uid: child.uid,
+          from_qualified_id: child.qualified_id,
+          from_status: child.status,
+          to_issue_id: parent.id,
+          to_issue_uid: parent.uid,
+          to_qualified_id: parent.qualified_id,
+          to_status: parent.status,
+          type: 'parent',
+          author: child.author,
+          created_at: child.created_at,
+        },
+      ]
+      return { current, parent }
+    }
+
+    test('folds every board parent and expands nested parents without changing other boards', async () => {
+      const { current, parent } = snapshotWithSubtask()
+      const child = current.collection[1]!
+      const leaf = {
+        ...child,
+        id: 3,
+        uid: '01J00000000000000000000004',
+        short_id: 'a3',
+        qualified_id: 'example-project#a3',
+        title: 'Parse dates',
+      }
+      current.collection.push(leaf)
+      current.collection_links.push({
+        ...current.collection_links[0]!,
+        id: 2,
+        from_issue_id: leaf.id,
+        from_issue_uid: leaf.uid,
+        from_qualified_id: leaf.qualified_id,
+        to_issue_id: child.id,
+        to_issue_uid: child.uid,
+        to_qualified_id: child.qualified_id,
+      })
+      const preferences = {
+        ...defaultPreferences,
+        collapsedBoardParents: ['another-project-parent'],
+      }
+      const onPreferencesChange = vi.fn<(next: Preferences) => void>()
+      const view = render(AppShell, {
+        props: {
+          route: { kind: 'kata', projectUID, graph: false, board: true, filters },
+          snapshot: current,
+          preferences,
+          onPreferencesChange,
+          loading: false,
+          ...mutationProps(),
+          onNavigate: vi.fn(),
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+        },
+      })
+
+      await fireEvent.click(screen.getByRole('button', { name: 'Collapse all tasks' }))
+      const saved = onPreferencesChange.mock.lastCall![0]
+      expect(new Set(saved.collapsedBoardParents)).toEqual(
+        new Set(['another-project-parent', parent.uid, child.uid]),
+      )
+      await view.rerender({ preferences: saved })
+      expect(screen.queryByText(leaf.title)).toBeNull()
+
+      await fireEvent.click(screen.getByRole('button', { name: 'Expand all tasks' }))
+      expect(onPreferencesChange.mock.lastCall![0]).toEqual(preferences)
+      await view.rerender({ preferences })
+      expect(screen.getByText(leaf.title)).toBeTruthy()
+    })
+
+    test('shows matching subtasks until the label filter clears', async () => {
+      const onPreferencesChange = vi.fn()
+      const { current, parent } = snapshotWithSubtask()
+      parent.labels = ['bug']
+      current.collection[1]!.labels = ['bug']
+      const route: AppRoute = { kind: 'kata', projectUID, graph: false, board: true, filters }
+      const view = render(AppShell, {
+        props: {
+          route: { ...route, filters: { ...filters, label: ['bug'] } },
+          snapshot: current,
+          onPreferencesChange,
+          preferences: { ...defaultPreferences, collapsedBoardParents: [parent.uid] },
+          loading: false,
+          ...mutationProps(),
+          onNavigate: vi.fn(),
+          onCreateProject: vi.fn(async () => ({ changed: true })),
+        },
+      })
+
+      expect(screen.getByText('Fix the parser')).toBeTruthy()
+      expect(screen.queryByRole('button', { name: /^(Collapse|Expand) all tasks$/ })).toBeNull()
+      await view.rerender({ route })
+      expect(screen.queryByText('Fix the parser')).toBeNull()
+
+      await fireEvent.click(screen.getByRole('button', { name: /^Show .* subtasks? of/ }))
+      expect(onPreferencesChange).toHaveBeenCalledWith(
+        expect.objectContaining({ collapsedBoardParents: [] }),
       )
     })
 
@@ -2178,7 +2294,7 @@ describe('AppShell', () => {
         },
       ],
       activeDaemonID: 'local',
-      expected: 'Restart the server to finish.',
+      expected: /Downloads 290 MB once, shared/,
     },
     {
       name: 'a reserved origin without a routable address',
@@ -2186,7 +2302,7 @@ describe('AppShell', () => {
       origin: 'https://app.invalid',
       daemons: [],
       activeDaemonID: undefined,
-      expected: 'Restart the server to finish.',
+      expected: /Downloads 290 MB once, shared/,
     },
     {
       name: 'no selected daemon',
@@ -2194,7 +2310,7 @@ describe('AppShell', () => {
       origin: 'http://127.0.0.1:7777',
       daemons: [],
       activeDaemonID: undefined,
-      expected: 'Restart the server to finish.',
+      expected: /Downloads 290 MB once, shared/,
     },
     {
       name: 'a direct remote server',
@@ -2202,10 +2318,10 @@ describe('AppShell', () => {
       origin: 'https://daemon.example',
       daemons: [],
       activeDaemonID: undefined,
-      expected: 'Restart the server on daemon.example to finish.',
+      expected: 'Downloads 290 MB once to daemon.example',
     },
   ])(
-    'formats restart guidance for $name',
+    'formats download guidance for $name',
     async ({ location, origin, daemons, activeDaemonID, expected }) => {
       vi.stubGlobal('location', new URL(location))
       const current = snapshot()
@@ -2216,9 +2332,7 @@ describe('AppShell', () => {
           download_bytes: 290_000_000,
           ollama_available: false,
           rebuild: false,
-          can_change: false,
-          can_restart: false,
-          job: { state: 'restart', downloaded: 290_000_000, total: 290_000_000 },
+          can_change: true,
         }),
       )
       render(AppShell, {
@@ -2714,6 +2828,7 @@ describe('AppShell', () => {
           sidebarCollapsed: false,
           boardCompact: false,
           collapsedBoardColumns: [],
+          collapsedBoardParents: [],
           boardHighlightRemote: true,
         },
         onPreferencesChange,
@@ -2735,6 +2850,7 @@ describe('AppShell', () => {
       sidebarCollapsed: false,
       boardCompact: false,
       collapsedBoardColumns: [],
+      collapsedBoardParents: [],
       boardHighlightRemote: true,
     }
     await view.rerender({ preferences })
@@ -2884,6 +3000,7 @@ describe('AppShell', () => {
           collapsedGroups: [],
           boardCompact: false,
           collapsedBoardColumns: [],
+          collapsedBoardParents: [],
           boardHighlightRemote: true,
           sidebarWidth: 240,
           sidebarCollapsed: false,

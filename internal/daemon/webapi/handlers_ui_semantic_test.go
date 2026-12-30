@@ -238,6 +238,16 @@ func TestUISnapshotSearchByMeaningFailureStillAnswers(t *testing.T) {
 	assert.Empty(t, got.titles)
 }
 
+func TestUIMeaningMatchesAfterTurnOff(t *testing.T) {
+	f := newUISemanticFixture(t)
+	cfg := f.config()
+	cfg.UIStore = f.store
+	cfg.CurrentSearch = func() httpd.SearchState { return httpd.SearchState{} }
+	ids, err := uiMeaningMatches(t.Context(), cfg, db.UISnapshotQuery{View: "all-open", Text: uiSemanticQuery})
+	require.NoError(t, err)
+	require.Nil(t, ids)
+}
+
 func TestUISnapshotSearchByMeaningEnabledLive(t *testing.T) {
 	f := newUISemanticFixture(t)
 	f.fill(t)

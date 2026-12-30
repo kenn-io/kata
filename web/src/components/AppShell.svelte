@@ -44,7 +44,7 @@
     projectKataWorkspaceView,
     type KataCurrentView,
   } from '../lib/kata/authority'
-  import { type BoardColumnID, type BoardMovePlan } from '../lib/kata/board'
+  import type { BoardMovePlan } from '../lib/kata/board'
   import { attentionViewer } from '../lib/kata/attention'
   import { TaskDrafts, type ChildParent } from '../lib/kata/taskDrafts'
   import { createKataLinkFilters, type KataLinkFilters } from '../lib/kata/linkFilters'
@@ -81,6 +81,7 @@
   import AddRepositoryDialog from './AddRepositoryDialog.svelte'
   import AgentSetupPrompt from './AgentSetupPrompt.svelte'
   import DisplayMenu from './DisplayMenu.svelte'
+  import TaskTreeToggle from './TaskTreeToggle.svelte'
   import IssueBoard from './IssueBoard.svelte'
   import type { MutationContext, MutationResult } from '../lib/mutations/controller'
   import CredentialAudit from './CredentialAudit.svelte'
@@ -467,6 +468,7 @@
       route.filters.owner.length ||
       route.filters.label.length ||
       route.filters.relationship.length ||
+      route.filters.status.length > 1 ||
       searchFilters.status !==
         (route.board ? 'all' : defaultKataTaskSearchFilters(viewName).status),
     ),
@@ -582,13 +584,30 @@
   let addRepositoryOpen = $state(false)
   let linkWarning = $state<{ projectUID: string; message: string }>()
 
-  function toggleBoardColumn(columnID: BoardColumnID): void {
-    const collapsed = preferences.collapsedBoardColumns.includes(columnID)
+  let boardView = $state<{ foldableParents: () => string[] }>()
+  const boardParents = $derived(new Set(boardView?.foldableParents()))
+  const boardExpanded = $derived(
+    !preferences.collapsedBoardParents.some((uid) => boardParents.has(uid)),
+  )
+
+  function toggleAllBoardParents(): void {
+    const saved = preferences.collapsedBoardParents
     onPreferencesChange({
       ...preferences,
-      collapsedBoardColumns: collapsed
-        ? preferences.collapsedBoardColumns.filter((id) => id !== columnID)
-        : [...preferences.collapsedBoardColumns, columnID],
+      collapsedBoardParents: boardExpanded
+        ? [...saved, ...boardParents]
+        : saved.filter((uid) => !boardParents.has(uid)),
+    })
+  }
+
+  function toggleBoardFold(
+    key: 'collapsedBoardColumns' | 'collapsedBoardParents',
+    id: string,
+  ): void {
+    const collapsed = preferences[key]
+    onPreferencesChange({
+      ...preferences,
+      [key]: collapsed.includes(id) ? collapsed.filter((item) => item !== id) : [...collapsed, id],
     })
   }
 
@@ -1788,6 +1807,9 @@
         {/snippet}
         {#snippet actions()}
           {@render layoutControl()}
+          {#if boardParents.size}
+            <TaskTreeToggle expanded={boardExpanded} onclick={toggleAllBoardParents} />
+          {/if}
           <DisplayMenu>
             <div class="display-menu__section">
               <div class="display-menu__title">Cards</div>
@@ -1826,6 +1848,7 @@
          forms, so a card typed for one project is never created in another. -->
     {#key selectedProject?.uid ?? 'all'}
       <IssueBoard
+        bind:this={boardView}
         issues={boardIssues}
         {selectedIssueUID}
         showProject={!selectedProject}
@@ -1864,7 +1887,10 @@
         evidenceOptional={snapshot.capabilities.auth_kind === 'web_local'}
         onClearFilters={clearCardFilters}
         collapsedColumns={preferences.collapsedBoardColumns}
-        onToggleColumn={toggleBoardColumn}
+        onToggleColumn={(id: string) => toggleBoardFold('collapsedBoardColumns', id)}
+        {filtered}
+        foldedParents={preferences.collapsedBoardParents}
+        onToggleParent={(uid: string) => toggleBoardFold('collapsedBoardParents', uid)}
       />
     {/key}
   </div>
@@ -2333,6 +2359,15 @@
   .board-header > :global(.kit-page-header) {
     flex: 1;
     align-items: center;
+  }
+
+  /* Icon-only, the task tree button takes the Display button's size and top.
+     Scoped to the board so the list's header stays as it is. */
+  @container list (max-width: 420px) {
+    .board-header :global(.tree-action) {
+      align-self: flex-start;
+      width: 34px;
+    }
   }
 
   .layout-segment {

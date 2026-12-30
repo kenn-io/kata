@@ -229,35 +229,6 @@ describe('IssueDetail', () => {
   })
 })
 
-it('names the remote daemon in a large attachment download command', () => {
-  const attachmentID = '01ATTACHMENT00000000000001'
-  render(IssueDetail, {
-    props: {
-      detail: {
-        ...detail,
-        issue: {
-          ...detail.issue,
-          attachments: {
-            [attachmentID]: {
-              name: 'large.zip',
-              media_type: 'application/zip',
-              size: 101 << 20,
-              docbank_version: 'v1',
-            },
-          },
-        },
-      },
-      attachmentsEnabled: true,
-      daemonName: 'team hub',
-    },
-  })
-  expect(
-    screen.getByText(
-      `kata --daemon 'team hub' docbank attachments get <issue> ${attachmentID}`,
-    ),
-  ).toBeTruthy()
-})
-
 it('opens a comment endpoint and starts a typed reply from its canonical UID', async () => {
   const onOpenComment = vi.fn()
   const onReplyComment = vi.fn()
