@@ -400,16 +400,18 @@ describe('Sidebar', () => {
     expect(onAddRepository).toHaveBeenCalledOnce()
   })
 
-  it('discards its local draft when shared project creation ends', async () => {
-    const view = renderSidebar({ creatingProject: true })
-    await fireEvent.input(screen.getByRole('textbox', { name: 'New project name' }), {
-      target: { value: 'cancelled-project' },
-    })
-    await view.rerender({ creatingProject: false })
-    await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'New project name' }).value).toBe(
-      '',
-    )
+  it('keeps a typed name after Escape until the project is created', async () => {
+    renderSidebar()
+    const input = await openCreateField()
+    await fireEvent.input(input, { target: { value: 'example-project' } })
+    await fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.queryByRole('textbox')).toBeNull()
+
+    const reopened = (await openCreateField()) as HTMLInputElement
+    expect(reopened.value).toBe('example-project')
+    await fireEvent.keyDown(reopened, { key: 'Enter' })
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
+    expect(((await openCreateField()) as HTMLInputElement).value).toBe('')
   })
 
   it('resets a project draft after authentication authority changes', async () => {

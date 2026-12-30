@@ -62,6 +62,11 @@ const command = () =>
   screen.queryByRole('button', { name: 'Copy setup command: kata docbank setup' })
 const connect = () => screen.queryByRole('button', { name: 'Connect Docbank' })
 
+async function askAndConnect(): Promise<void> {
+  await fireEvent.click(connect()!)
+  await fireEvent.click(screen.getByRole('button', { name: 'Connect and restart' }))
+}
+
 describe('DocbankSettings', () => {
   afterEach(() => {
     cleanup()
@@ -73,9 +78,6 @@ describe('DocbankSettings', () => {
     'connects in %s and waits for Kata to come back',
     async (part) => {
       vi.useFakeTimers()
-      const confirm = vi.fn().mockReturnValue(true)
-      if (part === 'settings') confirm.mockReturnValueOnce(false)
-      vi.stubGlobal('confirm', confirm)
       const { fetcher, puts } = daemon(
         found,
         new Error('restarting'),
@@ -91,13 +93,16 @@ describe('DocbankSettings', () => {
           screen.getByText('Store task attachments in the Docbank on the machine running Kata.'),
         ).toBeTruthy()
         await fireEvent.click(connect()!)
-        expect(confirm).toHaveBeenCalledWith(
-          `Every issue reader and metadata writer served by this daemon can read any file in the Docbank vault at ${vault}. Connect Docbank and restart Kata? Everyone using it disconnects briefly. If you sign in with a token, you'll enter it again.`,
-        )
+        expect(
+          screen.getByText(
+            `Every issue reader and metadata writer served by this daemon can read any file in the Docbank vault at ${vault}. Everyone using Kata disconnects briefly. If you sign in with a token, you'll enter it again.`,
+          ),
+        ).toBeTruthy()
+        await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
         expect(puts).toEqual([])
       }
 
-      await fireEvent.click(connect()!)
+      await askAndConnect()
       await settle()
       expect(puts).toEqual([{ connect_docbank: true }])
       expect(screen.getByRole('status').textContent).toBe('Restarting Kata…')
@@ -112,11 +117,10 @@ describe('DocbankSettings', () => {
 
   test('tells the person to open Kata again when it never comes back', async () => {
     vi.useFakeTimers()
-    vi.stubGlobal('confirm', () => true)
     const { fetcher } = daemon(found, new Error('gone'))
     render(DocbankSettings, { part: 'settings', postFetch: fetcher })
     await settle()
-    await fireEvent.click(connect()!)
+    await askAndConnect()
     await until(() => expect(screen.getByText("Couldn't reconnect. Open Kata again.")).toBeTruthy())
   })
 
@@ -127,12 +131,11 @@ describe('DocbankSettings', () => {
     ['task', notFound, false],
   ] as const)('shows why setup failed in %s', async (part, after, offeredAgain) => {
     vi.useFakeTimers()
-    vi.stubGlobal('confirm', () => true)
     const error = 'docbank vault is locked; inspect /srv/kata/daemon.log'
     const { fetcher } = daemon(found, { ...after, error })
     render(DocbankSettings, { part, postFetch: fetcher })
     await settle()
-    await fireEvent.click(connect()!)
+    await askAndConnect()
     await until(() => expect(screen.getByText("Couldn't connect Docbank.")).toBeTruthy())
     const reason = screen.getByText(error)
     // A long path wraps after a separator rather than inside its file name.
