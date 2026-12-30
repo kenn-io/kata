@@ -979,7 +979,11 @@
   async function beginNewTask(): Promise<void> {
     if (newTaskBlockedReason) return
     closeNavigation()
-    if (!captureDraft) captureParent = scopedAuthority ? childParent : undefined
+    if (!captureDraft) {
+      captureParent = scopedAuthority ? childParent : undefined
+      // Text typed for one project must not move to the next one opened.
+      captureProjectUID = defaultProjectUID
+    }
     if (!scopedAuthority && projection.projects.length === 0) {
       // A task needs no project: the Inbox's first-task field saves it there.
       openView('inbox')
@@ -988,12 +992,6 @@
       return
     }
     captureOpen = true
-  }
-
-  function closeCapture(): void {
-    // Text typed for one project must not move to the next one opened.
-    if (captureDraft) captureProjectUID ||= defaultProjectUID
-    captureOpen = false
   }
 
   function beginProjectCreation(): void {
@@ -1995,11 +1993,13 @@
     ? projection.projects.map((project) => ({ uid: project.uid, name: project.name }))
     : undefined}
   {defaultProjectUID}
-  onClose={closeCapture}
+  onClose={() => {
+    captureOpen = false
+  }}
   onSubmit={submitCapture}
   taskHref={matchHref}
   onOpenIssue={(uid: string) => {
-    closeCapture()
+    captureOpen = false
     selectIssue(uid)
   }}
 />

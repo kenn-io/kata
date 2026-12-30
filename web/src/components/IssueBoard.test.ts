@@ -1511,6 +1511,20 @@ describe('IssueBoard drafts', () => {
       expect(input()?.value).toBe('Typed text')
     })
 
+    it('closes when the app fences drafts, and sends nothing until reopened', async () => {
+      const onAddCard = vi.fn(async () => true)
+      const onAskIssue = vi.fn(async () => true)
+      const view = board({ onAddCard, onAskIssue })
+      await open()
+      await fireEvent.input(input()!, { target: { value: 'Typed text' } })
+      await view.rerender({ draftFenceGeneration: 1 })
+      expect(input()).toBeNull()
+      expect(onAddCard).not.toHaveBeenCalled()
+      expect(onAskIssue).not.toHaveBeenCalled()
+      await open()
+      expect(input()?.value).toBe('Typed text')
+    })
+
     it('forgets its text on Discard', async () => {
       board()
       await open()

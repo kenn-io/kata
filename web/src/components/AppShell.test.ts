@@ -4072,30 +4072,33 @@ describe('AppShell', () => {
       expect(input()?.value).toBe('Renew passport')
     })
 
-    test('keeps the project it was typed for', async () => {
-      const current = snapshot()
-      current.catalog.push({
-        ...current.catalog[0]!,
-        project: { ...current.catalog[0]!.project, id: 8, uid: 'other', name: 'other-project' },
-      })
-      const at = (projectUID: string) => ({
-        ...props(),
-        snapshot: current,
-        route: {
-          kind: 'kata' as const,
-          projectUID,
-          graph: false,
-          filters: { status: [], owner: [], label: [], relationship: [] },
-        },
-      })
-      const view = render(AppShell, { props: at('other') })
-      await open()
-      await fireEvent.input(input()!, { target: { value: 'Renew passport' } })
-      await fireEvent.keyDown(input()!, { key: 'Escape' })
-      await view.rerender(at(current.catalog[0]!.project.uid))
-      await open()
-      expect(screen.getByRole('combobox', { name: 'Project: other-project' })).toBeTruthy()
-    })
+    test.each(['open', 'closed'])(
+      'keeps its project when another opens while %s',
+      async (state) => {
+        const current = snapshot()
+        current.catalog.push({
+          ...current.catalog[0]!,
+          project: { ...current.catalog[0]!.project, id: 8, uid: 'other', name: 'other-project' },
+        })
+        const at = (projectUID: string) => ({
+          ...props(),
+          snapshot: current,
+          route: {
+            kind: 'kata' as const,
+            projectUID,
+            graph: false,
+            filters: { status: [], owner: [], label: [], relationship: [] },
+          },
+        })
+        const view = render(AppShell, { props: at('other') })
+        await open()
+        await fireEvent.input(input()!, { target: { value: 'Renew passport' } })
+        if (state === 'closed') await fireEvent.keyDown(input()!, { key: 'Escape' })
+        await view.rerender(at(current.catalog[0]!.project.uid))
+        if (state === 'closed') await open()
+        expect(screen.getByRole('combobox', { name: 'Project: other-project' })).toBeTruthy()
+      },
+    )
 
     test('forgets it only on Discard', async () => {
       const first = render(AppShell, { props: props() })
