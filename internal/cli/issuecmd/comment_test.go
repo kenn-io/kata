@@ -30,6 +30,18 @@ func TestPostFollowupCommentFailureRecommendsSafeKeyedRetry(t *testing.T) {
 	assert.Contains(t, err.Error(), "rerun the original kata close command with the same --idempotency-key")
 }
 
+// A moved issue has a new project, so a retry without it could comment on
+// another issue with the same short ID in the caller's own project.
+func TestPostFollowupCommentFailureNamesTheProject(t *testing.T) {
+	server := clitest.NewMemoryServer(t, http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		http.Error(writer, "temporary failure", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+
+	err := cli.PostFollowupComment(t.Context(), server.Client(), server.URL, 7, "abc1", "example-agent", "moved", "")
+	require.ErrorContains(t, err, "retry with: kata comment abc1 --project 7 --body ...")
+}
+
 func TestComment_RelationshipFlagSuggestsEditCommentComposition(t *testing.T) {
 	clitest.ResetRunEEntered(t)
 	clitest.ResetFlags(t)

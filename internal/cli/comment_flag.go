@@ -66,7 +66,7 @@ func PostFollowupCommentWithKey(
 		return nil
 	}
 
-	retryInstruction := fmt.Sprintf("retry with: kata comment %s --body ...%s", issueRef, DaemonScopeFlags())
+	retryInstruction := fmt.Sprintf("retry with: kata comment %s --project %d --body ...%s", issueRef, projectID, DaemonScopeFlags())
 	if idempotencyKey != "" {
 		retryInstruction = "rerun the original kata close command with the same --idempotency-key"
 	}
