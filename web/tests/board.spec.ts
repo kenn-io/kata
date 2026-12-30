@@ -175,8 +175,9 @@ test('a click that dismisses an empty date row still reaches a control below it'
 }) => {
   const credentials = await kata.launch(page)
   const issue = await kata.seedIssue(page, credentials, {
-    title: 'Card with a label',
-    labels: ['example'],
+    title: 'Card with labels',
+    // Enough to push Add label clear of the calendar, which covers the row's left part.
+    labels: ['example', 'area-frontend', 'needs-design', 'good-first-issue', 'release-blocker'],
   })
   await page.goto(`${kata.origin}/kata?scope=${kata.projectUID}&layout=board`)
   await page.getByRole('button', { name: issue.title, exact: true }).click()
@@ -185,7 +186,7 @@ test('a click that dismisses an empty date row still reaches a control below it'
   await drawer.getByRole('button', { name: 'Scheduled', exact: true }).click()
   const row = drawer.getByRole('button', { name: 'Scheduled: Pick date' })
   await expect(row).toBeVisible()
-  // Below the row, so it moves when the row goes. The calendar covers its left part.
+  // Below the date row, so it moves when that row goes.
   const addLabel = drawer.getByRole('button', { name: 'Add label' })
   const before = (await addLabel.boundingBox())!
 
