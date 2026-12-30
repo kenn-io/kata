@@ -146,6 +146,7 @@ it('refreshes the list after an edit conflict', async () => {
   await waitFor(() => expect(listRecurrences).toHaveBeenCalledTimes(3))
   await within(dialog).findByRole('alert')
   await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  await fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
   await fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
   expect(within(screen.getByRole('dialog')).getByLabelText<HTMLInputElement>('Title').value).toBe(
     'Their title',

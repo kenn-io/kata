@@ -76,7 +76,6 @@
 
   $effect(() => {
     if (creatingProject) queueMicrotask(() => createInput?.focus())
-    else createDraft = ''
   })
   let createDraft = $state('')
   let createSaving = $state(false)
@@ -92,6 +91,7 @@
     }
     if (nextGeneration === lastDraftFenceGeneration) return
     lastDraftFenceGeneration = nextGeneration
+    createDraft = ''
     cancelCreatingProject()
   })
 
@@ -160,6 +160,7 @@
       // The field stays read-only, not disabled, while saving, so it still has
       // focus here unless the user moved elsewhere.
       const stayed = document.activeElement === createInput
+      createDraft = ''
       cancelCreatingProject()
       if (stayed) await focusCreateProjectButton()
     } catch (err) {

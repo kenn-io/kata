@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Button } from '@kenn-io/kit-ui'
+  import { tick } from 'svelte'
 
   import Modal from './Modal.svelte'
   import RecurrenceEditor from './RecurrenceEditor.svelte'
@@ -27,7 +28,25 @@
   let { open, mode, actor, disabled = false, onClose, onCreate, onPatch }: Props = $props()
 
   let busy = $state(false)
-  let editorRef: { trySave: () => Promise<void>; canSave: () => boolean } | null = $state(null)
+  let editorRef: {
+    trySave: () => Promise<void>
+    canSave: () => boolean
+    hasChanges: () => boolean
+  } | null = $state(null)
+  let confirmingDiscard = $state(false)
+  let editedField: HTMLElement | null = null
+
+  // This form keeps no draft, so closing it asks first. Escape on the question returns to the form.
+  function close(): void {
+    if (busy) return
+    if (confirmingDiscard) {
+      confirmingDiscard = false
+      void tick().then(() => editedField?.focus())
+    } else if (editorRef?.hasChanges()) {
+      editedField = document.activeElement as HTMLElement | null
+      confirmingDiscard = true
+    } else onClose()
+  }
 
   async function handleSave() {
     if (disabled || !editorRef) return
@@ -44,19 +63,27 @@
 <Modal
   {open}
   title={mode.kind === 'create' ? 'Repeat' : 'Edit recurrence'}
-  onClose={busy ? () => {} : onClose}
+  onClose={close}
   width={560}
 >
   <RecurrenceEditor bind:this={editorRef} {mode} {actor} {onCreate} {onPatch} onSaved={onClose} />
   {#snippet footer()}
-    <Button size="sm" label="Cancel" disabled={busy} onclick={onClose} />
-    <Button
-      size="sm"
-      tone="info"
-      surface="solid"
-      label={busy ? 'Saving...' : 'Save'}
-      disabled={disabled || busy || !editorRef?.canSave()}
-      onclick={() => void handleSave()}
-    />
+    {#if confirmingDiscard}
+      <span role="alert">Discard your changes?</span>
+      <span {@attach (node: HTMLElement) => node.querySelector('button')?.focus()}>
+        <Button size="sm" label="Keep editing" onclick={close} />
+      </span>
+      <Button size="sm" tone="danger" surface="solid" label="Discard" onclick={onClose} />
+    {:else}
+      <Button size="sm" label="Cancel" disabled={busy} onclick={close} />
+      <Button
+        size="sm"
+        tone="info"
+        surface="solid"
+        label={busy ? 'Saving...' : 'Save'}
+        disabled={disabled || busy || !editorRef?.canSave()}
+        onclick={() => void handleSave()}
+      />
+    {/if}
   {/snippet}
 </Modal>
