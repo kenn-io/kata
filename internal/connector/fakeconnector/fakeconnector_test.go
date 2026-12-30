@@ -108,6 +108,8 @@ func TestStateUpdateDoesNotStealLiveLockAndRecoversAfterKill(t *testing.T) {
 		_ = command.Wait()
 	})
 
+	timeout := time.AfterFunc(30*time.Second, func() { _ = command.Process.Kill() })
+	defer timeout.Stop()
 	if _, err := bufio.NewReader(stdout).ReadString('\n'); err != nil {
 		t.Fatalf("state update probe did not acquire its lock: %v", err)
 	}

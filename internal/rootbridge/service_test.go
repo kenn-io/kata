@@ -939,6 +939,9 @@ func TestResolveFieldConflictBypassesFutureNextAttempt(t *testing.T) {
 
 func TestResolveFieldConflictRenewsClaimDuringLongConnectorWrite(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		// The fixture schedules its next attempt in August 2026. Start later, so
+		// that only the claim can refuse the competitor.
+		time.Sleep(time.Until(time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)))
 		h, service := prepareFieldConflict(t)
 		const staleAfter = 120 * time.Millisecond
 		service.claimStaleAfter = staleAfter

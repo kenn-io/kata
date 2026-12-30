@@ -68,8 +68,10 @@ func TestReconcileInboundRootUsesNativeEventAndPreservesAttention(t *testing.T) 
 
 func TestReconcileRenewsClaimDuringLongConnectorCall(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		// The harness publishes comments written after this date.
-		time.Sleep(time.Until(time.Date(2026, 8, 20, 10, 10, 0, 0, time.UTC)))
+		// The harness dates its fixture in August 2026. Start later, so that the
+		// comment is new enough to publish and only the claim can refuse the
+		// competitor.
+		time.Sleep(time.Until(time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)))
 		h := newPublishingReconcileHarness(t)
 		comment, _, err := h.store.CreateComment(t.Context(), db.CreateCommentParams{
 			IssueID: h.issue.ID, Author: "tester", Body: "Wait for publication",

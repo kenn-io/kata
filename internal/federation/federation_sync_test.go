@@ -3476,9 +3476,19 @@ func TestFederationRunnerRetriesWhenSpokeAdmissionReopens(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() { done <- runner.Run(ctx) }()
-	<-refused
+	waitFor := func(reached <-chan struct{}, what string) {
+		t.Helper()
+		select {
+		case <-reached:
+		case err := <-done:
+			t.Fatalf("runner ended before it %s: %v", what, err)
+		case <-time.After(10 * time.Second):
+			t.Fatalf("runner never %s", what)
+		}
+	}
+	waitFor(refused, "attempted the spoke")
 	close(reopened)
-	<-retried
+	waitFor(retried, "retried after admission reopened")
 	cancel()
 	require.ErrorIs(t, <-done, context.Canceled)
 }

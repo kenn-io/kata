@@ -160,9 +160,17 @@ func TestReconcileProviderProcess(_ *testing.T) {
 func waitForTimerCount(t *testing.T, clock *manualClock, count int) {
 	t.Helper()
 	// The provider subprocess must finish before the retry is scheduled.
+	expired := false
+	timeout := time.AfterFunc(2*federationprovider.AttemptTimeout, func() {
+		clock.mu.Lock()
+		defer clock.mu.Unlock()
+		expired = true
+		clock.scheduled.Broadcast()
+	})
+	defer timeout.Stop()
 	clock.mu.Lock()
 	defer clock.mu.Unlock()
-	for len(clock.durations) < count {
+	for len(clock.durations) < count && !expired {
 		clock.scheduled.Wait()
 	}
 	require.Len(t, clock.durations, count)
