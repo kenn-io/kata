@@ -55,8 +55,8 @@ test('owner settings manage teams and persist project visibility', async ({
   }
   await page.getByRole('button', { name: 'Remove example-member' }).click()
   await expect(teamMembers(page, 'Example team')).not.toContainText('example-member')
-  page.once('dialog', (dialog) => void dialog.accept())
   await page.getByRole('button', { name: 'Delete Example team' }).click()
+  await page.getByRole('button', { name: 'Delete team' }).click()
   await expect(teamRow(page, 'Example team')).toHaveCount(0)
 })
 
@@ -119,8 +119,8 @@ test('identity bootstrap manages access without ordinary write authority', async
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(token)
     await page.getByRole('button', { name: 'Done' }).click()
     await expect(page.getByText(/Copy this token now/)).toHaveCount(0)
-    page.once('dialog', (dialog) => void dialog.accept())
     await page.getByRole('button', { name: 'Revoke Example bot' }).click()
+    await page.getByRole('button', { name: 'Revoke token' }).click()
     await expect(page.locator('.credential').filter({ hasText: 'Example bot' })).toContainText(
       'Revoked',
     )
@@ -154,8 +154,8 @@ test('identity bootstrap manages access without ordinary write authority', async
     }
     await page.getByRole('button', { name: 'Remove example-member' }).click()
     await expect(teamMembers(page, 'Identity team')).not.toContainText('example-member')
-    page.once('dialog', (dialog) => void dialog.accept())
     await page.getByRole('button', { name: 'Delete Identity team' }).click()
+    await page.getByRole('button', { name: 'Delete team' }).click()
     await expect(teamRow(page, 'Identity team')).toHaveCount(0)
   } finally {
     await kata.restartIdentity(false)
