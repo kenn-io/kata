@@ -29,6 +29,7 @@ func TestRemoveFreshSchemaWaitsForServingLease(t *testing.T) {
 		result <- pgstore.RemoveFreshSchema(ctx, dsn, instanceUID)
 	}()
 
+	//nolint:kennlint // sleeptest: only the PostgreSQL catalog shows which session holds or awaits the lock; it sends no signal.
 	require.Eventually(t, func() bool {
 		var waiting bool
 		err := serving.QueryRowContext(ctx, `

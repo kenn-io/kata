@@ -3453,6 +3453,8 @@ func TestFederationRunnerRetriesWhenSpokeAdmissionReopens(t *testing.T) {
 	require.NoError(t, err)
 
 	reopened := make(chan struct{})
+	refused := make(chan struct{})
+	retried := make(chan struct{})
 	var attempts atomic.Int32
 	runner := &Runner{
 		DB:       spoke.DB,
@@ -3462,18 +3464,21 @@ func TestFederationRunnerRetriesWhenSpokeAdmissionReopens(t *testing.T) {
 			case 1, 3:
 				return activity.NewLease(func() {}, nil), true, nil // scans
 			case 2:
+				close(refused)
 				return nil, false, reopened // first spoke attempt
-			default:
+			case 4:
+				close(retried)
 				return nil, false, nil // prove retry without making a request
+			default:
+				return nil, false, nil
 			}
 		},
 	}
 	done := make(chan error, 1)
 	go func() { done <- runner.Run(ctx) }()
-	require.Eventually(t, func() bool { return attempts.Load() == 2 }, time.Second, time.Millisecond)
-
+	<-refused
 	close(reopened)
-	require.Eventually(t, func() bool { return attempts.Load() == 4 }, time.Second, time.Millisecond)
+	<-retried
 	cancel()
 	require.ErrorIs(t, <-done, context.Canceled)
 }
@@ -3656,11 +3661,20 @@ func TestFederationRunnerRetriesAfterSyncError(t *testing.T) {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	errCh := make(chan error, 1)
+	synced := make(chan struct{}, 1)
 	runner := &Runner{
 		DB:       spoke.DB,
 		Interval: time.Hour,
 		Wake:     wake,
 		Debounce: time.Millisecond,
+		OnSpokeResult: func(_ int64, err error) {
+			if err == nil {
+				select {
+				case synced <- struct{}{}:
+				default:
+				}
+			}
+		},
 	}
 	go func() {
 		errCh <- runner.Run(runCtx)
@@ -3681,10 +3695,13 @@ func TestFederationRunnerRetriesAfterSyncError(t *testing.T) {
 	require.NoError(t, err)
 	setFederationBindingHubURL(t, spoke.DB, binding, hub.URL)
 	wake.WakeAll()
-	require.Eventually(t, func() bool {
-		_, err := hub.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
-		return err == nil
-	}, time.Second, 10*time.Millisecond)
+	select {
+	case <-synced:
+	case <-time.After(10 * time.Second):
+		t.Fatal("runner did not sync after the hub came back")
+	}
+	_, err = hub.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
 
 	cancel()
 	require.ErrorIs(t, <-errCh, context.Canceled)

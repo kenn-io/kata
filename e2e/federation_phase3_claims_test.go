@@ -352,17 +352,14 @@ func runKataWithSQLiteBusyRetry(t *testing.T, bin string, dirs e2eDirs, args ...
 	t.Helper()
 	var res e2eClaimRun
 	var exitCode int
-	deadline := time.Now().Add(5 * time.Second)
-	for attempt := 0; ; attempt++ {
+	// These e2e tests run foreground CLI commands against the same daemon DB
+	// that background federation runners are polling. CI can occasionally hit
+	// SQLite's short busy window; retry only success-expected commands.
+	waitUntil(t, 5*time.Second, 50*time.Millisecond, func() bool {
 		res, exitCode = runKata(t, bin, dirs, args...)
-		if exitCode == 0 || !claimE2ESQLiteBusy(res) || time.Now().After(deadline) {
-			return res, exitCode
-		}
-		// These e2e tests run foreground CLI commands against the same daemon DB
-		// that background federation runners are polling. CI can occasionally hit
-		// SQLite's short busy window; retry only success-expected commands.
-		time.Sleep(time.Duration(attempt+1) * 50 * time.Millisecond)
-	}
+		return exitCode == 0 || !claimE2ESQLiteBusy(res)
+	})
+	return res, exitCode
 }
 
 func claimE2ESQLiteBusy(res e2eClaimRun) bool {

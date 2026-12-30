@@ -215,7 +215,9 @@ func TestWriteQueueCancellationRacesHandoff(t *testing.T) {
 			// Both signals are ready before the waiter can resume.
 			cancel()
 			q.release()
-			<-result
+			if err := <-result; err != nil {
+				require.ErrorIs(t, err, context.Canceled)
+			}
 			require.NoError(t, q.acquire(t.Context()), "canceled waiter must pass the slot on")
 			q.release()
 		}

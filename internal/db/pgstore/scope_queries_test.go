@@ -48,6 +48,7 @@ func TestIssueScopedFenceRejectsParentRemovalWhileWaiting(t *testing.T) {
 		_, _, err := store.CreateComment(fenced, db.CreateCommentParams{IssueID: child.ID, Body: "Must not land", Author: token.Actor})
 		result <- err
 	}()
+	//nolint:kennlint // sleeptest: only the PostgreSQL catalog shows which session holds or awaits the lock; it sends no signal.
 	require.Eventually(t, func() bool {
 		var waiting bool
 		err := store.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%locked_links AS%')`).Scan(&waiting)

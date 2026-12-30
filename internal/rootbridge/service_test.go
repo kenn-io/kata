@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -937,45 +938,47 @@ func TestResolveFieldConflictBypassesFutureNextAttempt(t *testing.T) {
 }
 
 func TestResolveFieldConflictRenewsClaimDuringLongConnectorWrite(t *testing.T) {
-	h, service := prepareFieldConflict(t)
-	const staleAfter = 120 * time.Millisecond
-	service.claimStaleAfter = staleAfter
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	h.client.beforeWriteFields = func() {
-		close(entered)
-		<-release
-	}
-	type outcome struct {
-		state  db.ExternalFieldState
-		events []db.Event
-		err    error
-	}
-	done := make(chan outcome, 1)
-	go func() {
-		state, events, err := service.ResolveFieldConflict(
-			t.Context(), h.issue.ID, "scheduled_on", "kata", "operator",
+	synctest.Test(t, func(t *testing.T) {
+		h, service := prepareFieldConflict(t)
+		const staleAfter = 120 * time.Millisecond
+		service.claimStaleAfter = staleAfter
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		h.client.beforeWriteFields = func() {
+			close(entered)
+			<-release
+		}
+		type outcome struct {
+			state  db.ExternalFieldState
+			events []db.Event
+			err    error
+		}
+		done := make(chan outcome, 1)
+		go func() {
+			state, events, err := service.ResolveFieldConflict(
+				t.Context(), h.issue.ID, "scheduled_on", "kata", "operator",
+			)
+			done <- outcome{state: state, events: events, err: err}
+		}()
+		select {
+		case <-entered:
+		case <-time.After(5 * time.Second):
+			require.FailNow(t, "field write did not start")
+		}
+		time.Sleep(3 * staleAfter)
+		now := time.Now().UTC()
+		_, acquired, err := h.store.ClaimExternalRootBinding(
+			t.Context(), h.binding.ID, "competing-field-resolution", now, now.Add(-staleAfter),
 		)
-		done <- outcome{state: state, events: events, err: err}
-	}()
-	select {
-	case <-entered:
-	case <-time.After(5 * time.Second):
-		require.FailNow(t, "field write did not start")
-	}
-	time.Sleep(3 * staleAfter)
-	now := time.Now().UTC()
-	_, acquired, err := h.store.ClaimExternalRootBinding(
-		t.Context(), h.binding.ID, "competing-field-resolution", now, now.Add(-staleAfter),
-	)
-	require.NoError(t, err)
-	close(release)
-	completed := <-done
+		require.NoError(t, err)
+		close(release)
+		completed := <-done
 
-	assert.False(t, acquired, "a valid manual field resolution must retain its exclusive claim")
-	require.NoError(t, completed.err)
-	assert.False(t, completed.state.Conflicted)
-	assert.Contains(t, eventTypes(completed.events), "issue.external_field_resolved")
+		assert.False(t, acquired, "a valid manual field resolution must retain its exclusive claim")
+		require.NoError(t, completed.err)
+		assert.False(t, completed.state.Conflicted)
+		assert.Contains(t, eventTypes(completed.events), "issue.external_field_resolved")
+	})
 }
 
 func TestResolveFieldConflictRejectsProviderDriftDuringWrite(t *testing.T) {
@@ -1304,38 +1307,42 @@ func (s *countingClaimRenewalStorage) RenewExternalRootClaim(
 }
 
 func TestResolvePendingCommentAdoptRenewsClaimDuringConnectorCalls(t *testing.T) {
-	h := newServiceHarness(t)
-	_, local, pendingAt := h.preparePendingComment(t, "Already created externally")
-	external := connector.Comment{
-		ID: "external-comment-slow", Body: local.Body,
-		Author:    connector.Actor{ID: h.client.description.SelfActorID},
-		CreatedAt: pendingAt, UpdatedAt: pendingAt,
-	}
-	h.client.comments = []connector.Comment{external}
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	h.client.beforeDescribeReturn = func() {
-		close(entered)
-		<-release
-	}
-	store := &countingClaimRenewalStorage{Storage: h.observed}
-	service := NewService(store, h.registry, nil)
-	service.claimStaleAfter = 30 * time.Millisecond
-	done := make(chan error, 1)
-	go func() {
-		_, _, err := service.ResolvePendingComment(t.Context(), ResolvePendingCommentParams{
-			IssueID: h.issue.ID, Actor: "tester", Action: "adopt", ExternalCommentID: external.ID,
-		})
-		done <- err
-	}()
-	select {
-	case <-entered:
-	case <-time.After(time.Second):
-		t.Fatal("adoption did not enter the connector call")
-	}
-	require.Eventually(t, func() bool { return store.renewals.Load() >= 2 }, time.Second, time.Millisecond)
-	close(release)
-	require.NoError(t, <-done)
+	synctest.Test(t, func(t *testing.T) {
+		h := newServiceHarness(t)
+		_, local, pendingAt := h.preparePendingComment(t, "Already created externally")
+		external := connector.Comment{
+			ID: "external-comment-slow", Body: local.Body,
+			Author:    connector.Actor{ID: h.client.description.SelfActorID},
+			CreatedAt: pendingAt, UpdatedAt: pendingAt,
+		}
+		h.client.comments = []connector.Comment{external}
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		h.client.beforeDescribeReturn = func() {
+			close(entered)
+			<-release
+		}
+		store := &countingClaimRenewalStorage{Storage: h.observed}
+		service := NewService(store, h.registry, nil)
+		service.claimStaleAfter = 30 * time.Millisecond
+		done := make(chan error, 1)
+		go func() {
+			_, _, err := service.ResolvePendingComment(t.Context(), ResolvePendingCommentParams{
+				IssueID: h.issue.ID, Actor: "tester", Action: "adopt", ExternalCommentID: external.ID,
+			})
+			done <- err
+		}()
+		select {
+		case <-entered:
+		case <-time.After(time.Second):
+			t.Fatal("adoption did not enter the connector call")
+		}
+		time.Sleep(service.claimStaleAfter)
+		synctest.Wait()
+		require.GreaterOrEqual(t, store.renewals.Load(), int64(2))
+		close(release)
+		require.NoError(t, <-done)
+	})
 }
 
 func TestResolvePendingCommentAdoptsExplicitSelfCommentDespiteBodyOrTimeVariance(t *testing.T) {

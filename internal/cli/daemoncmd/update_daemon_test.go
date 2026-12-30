@@ -130,7 +130,8 @@ func daemonLifecycle(t *testing.T) func(*testing.T, string) *daemonLifecycleFixt
 			t.Cleanup(func() {
 				_ = process.Process.Kill()
 				select {
-				case <-exited:
+				case err := <-exited:
+					t.Logf("daemon exit after kill: %v", err)
 				case <-time.After(10 * time.Second):
 					t.Error("original daemon did not exit")
 				}

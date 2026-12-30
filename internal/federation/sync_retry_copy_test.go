@@ -136,7 +136,7 @@ func TestSyncRetryCopierBlockedSaveDoesNotDelayLeaseChecks(t *testing.T) {
 		go func() { done <- monitorFederationRunnerLease(ctx, cancel, validate, afterCheck) }()
 		t.Cleanup(func() {
 			cancel(context.Canceled)
-			<-done
+			require.NoError(t, <-done)
 		})
 
 		<-checks

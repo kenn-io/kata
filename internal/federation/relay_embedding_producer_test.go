@@ -156,7 +156,8 @@ func TestEmbeddingSelectedRelayProducer(t *testing.T) {
 					require.Eventually(t, func() bool { return worker.Health().LastSuccessAt != nil }, 10*time.Second, 10*time.Millisecond)
 					cancel()
 					select {
-					case <-done:
+					case err := <-done:
+						require.ErrorIs(t, err, context.Canceled)
 					case <-time.After(10 * time.Second):
 						t.Fatal("producer worker did not stop")
 					}
@@ -192,7 +193,8 @@ func TestEmbeddingSelectedRelayProducer(t *testing.T) {
 								require.Eventually(t, func() bool { return replay.Health().LastSuccessAt != nil }, 10*time.Second, 10*time.Millisecond)
 								stop()
 								select {
-								case <-finished:
+								case err := <-finished:
+									require.ErrorIs(t, err, context.Canceled)
 								case <-time.After(10 * time.Second):
 									t.Fatal("reconnected producer worker did not stop")
 								}

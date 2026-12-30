@@ -110,7 +110,8 @@ func TestEmbeddingArtifactOnlyArrivalWakesWorker(t *testing.T) {
 				defer func() {
 					cancel()
 					select {
-					case <-done:
+					case err := <-done:
+						require.ErrorIs(t, err, context.Canceled)
 					case <-time.After(10 * time.Second):
 						t.Error("artifact worker did not stop")
 					}

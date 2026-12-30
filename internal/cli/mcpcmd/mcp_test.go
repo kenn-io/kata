@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -13,9 +14,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -106,8 +107,8 @@ func startMCPHTTPTestServerWithScope(t *testing.T, daemonURL string, scopeArgs [
 	case line := <-firstLine:
 		if !strings.HasPrefix(line, prefix) {
 			cancel()
-			<-done
-			t.Fatalf("unexpected MCP listener output %q", line)
+			err := <-done
+			t.Fatalf("unexpected MCP listener output %q: %v", line, err)
 		}
 		endpoint = strings.TrimPrefix(line, prefix)
 	case err := <-done:
@@ -535,39 +536,32 @@ func TestMCPServeRenewsAdvertisedAutostartDaemon(t *testing.T) {
 }
 
 func TestMCPIdleKeepaliveWaitsAFullIntervalAfterSlowFailure(t *testing.T) {
-	var requests atomic.Int32
-	var mu sync.Mutex
-	var secondCompleted time.Time
-	thirdStarted := make(chan time.Time, 1)
-	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
-		switch requests.Add(1) {
-		case 2:
-			time.Sleep(60 * time.Millisecond)
-			mu.Lock()
-			secondCompleted = time.Now()
-			mu.Unlock()
-			http.Error(writer, "temporary failure", http.StatusServiceUnavailable)
-		case 3:
-			thirdStarted <- time.Now()
-			writer.WriteHeader(http.StatusNoContent)
-		default:
-			writer.WriteHeader(http.StatusNoContent)
-		}
-	}))
-	t.Cleanup(server.Close)
+	synctest.Test(t, func(t *testing.T) {
+		const interval = time.Minute
+		started := make(chan time.Time, 3)
+		client := &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+			started <- time.Now()
+			if len(started) == 2 {
+				time.Sleep(3 * interval)
+				return nil, errors.New("temporary failure")
+			}
+			return &http.Response{StatusCode: http.StatusNoContent, Body: http.NoBody, Request: request}, nil
+		})}
 
-	cancel := startMCPIdleKeepaliveLoop(t.Context(), server.Client(), server.URL, 25*time.Millisecond)
-	t.Cleanup(cancel)
-	select {
-	case started := <-thirdStarted:
-		mu.Lock()
-		completed := secondCompleted
-		mu.Unlock()
-		require.GreaterOrEqual(t, started.Sub(completed), 20*time.Millisecond)
-	case <-time.After(time.Second):
-		t.Fatal("third keepalive did not arrive")
-	}
+		cancel := startMCPIdleKeepaliveLoop(t.Context(), client, "http://daemon.example", interval)
+		defer cancel()
+		time.Sleep(5 * interval)
+		synctest.Wait()
+		require.Len(t, started, 3)
+		<-started
+		second := <-started
+		require.Equal(t, 4*interval, (<-started).Sub(second), "a slow failure must be followed by a full interval")
+	})
 }
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) { return f(request) }
 
 func TestMCPServeRejectsDaemonBeforeRelationshipPinning(t *testing.T) {
 	clitest.SetupKataEnv(t)

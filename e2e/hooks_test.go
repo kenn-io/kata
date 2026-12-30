@@ -223,23 +223,21 @@ func stopDaemon(cmd *exec.Cmd) {
 func connectDaemon(t *testing.T, d e2eDirs, daemonStderr *safeBuffer) (string, *http.Client) {
 	t.Helper()
 	runtimeDir := filepath.Join(d.home, "runtime", config.DBHash(d.dbPath))
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
+	var client *http.Client
+	ready := waitUntil(t, 10*time.Second, 50*time.Millisecond, func() bool {
 		sockPath, ok := readDaemonSocketPath(runtimeDir)
-		if ok {
-			client := &http.Client{
-				Transport: newUnixTransport(sockPath),
-				Timeout:   5 * time.Second,
-			}
-			if pingDaemon(client) {
-				return "http://kata.invalid", client
-			}
+		if !ok {
+			return false
 		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	t.Fatalf("daemon never advertised a unix socket in %s\ndaemon stderr: %s",
+		client = &http.Client{
+			Transport: newUnixTransport(sockPath),
+			Timeout:   5 * time.Second,
+		}
+		return pingDaemon(client)
+	})
+	require.Truef(t, ready, "daemon never advertised a unix socket in %s\ndaemon stderr: %s",
 		runtimeDir, daemonStderr.String())
-	return "", nil
+	return "http://kata.invalid", client
 }
 
 // readDaemonSocketPath scans runtimeDir for a daemon.<pid>.json file
@@ -351,16 +349,14 @@ func createIssueE2E(t *testing.T, client *http.Client, baseURL string, pid int64
 // include daemon stderr so a queue-full or spawn error is visible.
 func waitForMarker(t *testing.T, marker string, daemonStderr *safeBuffer) string {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	var content string
+	fired := waitUntil(t, 5*time.Second, 50*time.Millisecond, func() bool {
 		b, err := os.ReadFile(marker) //nolint:gosec // path under test tempdir
-		if err == nil && len(bytes.TrimSpace(b)) > 0 {
-			return strings.TrimSpace(string(b))
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	t.Fatalf("hook never fired (no marker file). daemon stderr: %s", daemonStderr.String())
-	return ""
+		content = strings.TrimSpace(string(b))
+		return err == nil && content != ""
+	})
+	require.Truef(t, fired, "hook never fired (no marker file). daemon stderr: %s", daemonStderr.String())
+	return content
 }
 
 // verifyRunsJSONL polls runs.jsonl until it gains content, then asserts
@@ -371,17 +367,13 @@ func verifyRunsJSONL(t *testing.T, d e2eDirs) {
 	t.Helper()
 	dbHash := config.DBHash(d.dbPath)
 	runsPath := filepath.Join(d.home, "hooks", dbHash, "runs.jsonl")
-	deadline := time.Now().Add(2 * time.Second)
 	var content []byte
-	for time.Now().Before(deadline) {
-		b, err := os.ReadFile(runsPath) //nolint:gosec // path under test tempdir
-		if err == nil && len(bytes.TrimSpace(b)) > 0 {
-			content = b
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-	require.NotEmpty(t, content, "runs.jsonl never gained content at %s", runsPath)
+	recorded := waitUntil(t, 2*time.Second, 50*time.Millisecond, func() bool {
+		var err error
+		content, err = os.ReadFile(runsPath) //nolint:gosec // path under test tempdir
+		return err == nil && len(bytes.TrimSpace(content)) > 0
+	})
+	require.Truef(t, recorded, "runs.jsonl never gained content at %s", runsPath)
 	first := bytes.SplitN(content, []byte("\n"), 2)[0]
 	var rec map[string]any
 	require.NoError(t, json.Unmarshal(first, &rec), "runs.jsonl line: %s", first)

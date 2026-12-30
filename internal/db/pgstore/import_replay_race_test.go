@@ -50,6 +50,7 @@ func TestImportReplayFreshTargetRejectsConcurrentWriter(t *testing.T) {
 		}, db.ImportOptions{RequireFreshTarget: true})
 	}()
 
+	//nolint:kennlint // sleeptest: only the PostgreSQL catalog shows which session holds or awaits the lock; it sends no signal.
 	require.Eventually(t, func() bool {
 		var waiting bool
 		err := writer.QueryRowContext(ctx, `
@@ -118,6 +119,7 @@ func TestImportReplayWaitsForConcurrentSchemaMigration(t *testing.T) {
 		}, db.ImportOptions{})
 	}()
 
+	//nolint:kennlint // sleeptest: only the PostgreSQL catalog shows which session holds or awaits the lock; it sends no signal.
 	require.Eventually(t, func() bool {
 		var waiting bool
 		err := migrator.QueryRowContext(ctx, `
@@ -164,6 +166,7 @@ func TestImportReplayWaitsForServingDaemonAcrossConnections(t *testing.T) {
 		}, db.ImportOptions{})
 	}()
 
+	//nolint:kennlint // sleeptest: only the PostgreSQL catalog shows which session holds or awaits the lock; it sends no signal.
 	require.Eventually(t, func() bool {
 		var waiting bool
 		err := restore.QueryRowContext(ctx, `

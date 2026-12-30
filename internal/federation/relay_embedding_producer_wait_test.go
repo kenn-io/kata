@@ -94,7 +94,8 @@ func TestPendingOfferWaitRestartsAfterSyncDrains(t *testing.T) {
 				require.Eventually(t, func() bool { return worker.Health().LastSuccessAt != nil }, 20*time.Second, 10*time.Millisecond)
 				cancel()
 				select {
-				case <-done:
+				case err := <-done:
+					require.ErrorIs(t, err, context.Canceled)
 				case <-time.After(20 * time.Second):
 					t.Fatal("worker did not stop")
 				}

@@ -494,16 +494,13 @@ func TestDispatcher_Reload_AtomicWithEnqueue(t *testing.T) {
 	first := newTestHook(t, "*", "exit", "0")
 	cfg := defaultConfig()
 	d, _, _ := mustNewDispatcher(t, []ResolvedHook{first}, cfg)
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		enqueueEvents(d, "issue.created", 0, 200)
-	})
-	for range 50 {
+	for i := range 50 {
 		newHook := newTestHook(t, "issue.created", "exit", "0")
+		var wg sync.WaitGroup
+		wg.Go(func() { enqueueEvents(d, "issue.created", i*4, 4) })
 		d.Reload(LoadedConfig{Snapshot: Snapshot{Hooks: []ResolvedHook{newHook}}, Config: cfg})
-		time.Sleep(2 * time.Millisecond)
+		wg.Wait()
 	}
-	wg.Wait()
 }
 
 func TestDispatcher_AliasResolverContext_CancelsOnShutdown(t *testing.T) {
@@ -567,7 +564,7 @@ func waitForLines(t *testing.T, path string, n int, timeout time.Duration) bool 
 		if countJSONLLines(path) >= n {
 			return true
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond) //nolint:kennlint // sleeptest: hooks are real processes; the runs file is the output under test and sends no signal
 	}
 	return false
 }
@@ -579,7 +576,7 @@ func waitForInflight(t *testing.T, d *Dispatcher, n int32, timeout time.Duration
 		if d.inflight.Load() >= n {
 			return
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(10 * time.Millisecond) //nolint:kennlint // sleeptest: hooks are real processes; the dispatcher only counts them and sends no signal
 	}
 	t.Fatalf("timed out waiting for %d in-flight hook run(s); got %d", n, d.inflight.Load())
 }

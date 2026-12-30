@@ -1,9 +1,11 @@
 package hooks
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"log"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -253,13 +255,21 @@ func TestRunner_TimedOut_TermIgnore_Killed(t *testing.T) {
 func TestRunner_DaemonShutdown_BeforeWait(t *testing.T) {
 	rs := newRunnerSetup(t)
 	done := make(chan struct{})
+	ready, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ready.Close() })
 	go func() {
-		time.Sleep(50 * time.Millisecond)
-		close(done)
+		defer close(done)
+		if conn, err := ready.Accept(); err == nil {
+			_, _ = bufio.NewReader(conn).ReadString('\n')
+			_ = conn.Close()
+		}
 	}()
 	got := rs.runProbeWithDone(done, func(h *ResolvedHook) {
-		h.Args = []string{"sleep", "1s"}
-		h.Timeout = 5 * time.Second
+		h.Args = []string{"sleep", "30s", ready.Addr().String()}
+		h.Timeout = 20 * time.Second
 	})
 	if got.Result != "daemon_shutdown" {
 		t.Fatalf("result = %q, want daemon_shutdown", got.Result)
