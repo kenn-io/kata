@@ -1,7 +1,7 @@
 ---
 title: Web UI
 description: Browse and manage Kata projects and issues in the daemon-served browser application.
-last_edited: 2026-12-29
+last_edited: 2026-12-30
 ---
 
 # Web UI
@@ -79,40 +79,47 @@ subtasks, and editing become available when the list finishes loading.
 The sidebar lists **Inbox**, **Needs attention**, **Scheduled**, **Delegated**, **All open**, and **Logbook**, then individual projects. **Settings** is at the bottom:
 
 - **Inbox** shows open tasks from every project. A task with a future
-  `scheduled_on` stays out of Inbox until that day; a deadline never hides it.
-  Narrow Inbox to one project with the **Project** filter, and sort it
-  from the column headers. Choose a project in the **New task** dialog; each
-  task uses the choice you make there. On a project page, that project is the
-  initial choice. Elsewhere, the designated
-  [Inbox project](../reference/metadata.md#project-inbox-designation) is the
-  initial choice. If you have one project and no designated Inbox, **New task**
-  picks that project automatically. With no projects, **New task** opens the
-  Inbox with its task field focused. On an empty Inbox, type a
-  task and press Enter to save it in an Inbox project, or choose **Show me
-  around** to add a Getting started project. Until Kata has any tasks, an empty
-  Inbox served by the daemon on this machine explains what Kata does and offers
-  three starting paths—adding a task, linking a Git repository, or copying a
-  setup prompt for your coding agent—along with documentation links; the setup
-  panel clears once the workspace has a task. A direct local session links a
-  repository with **Add repository**, which opens the folder picker; other
-  local pages show `kata init` to run in the repository's folder.
-  Choose **Bring in GitHub issues** and enter `owner/repo` to import open issues and keep them in sync. Kata uses a GitHub credential available to the daemon. If GitHub sync fails, the selected project's header shows **GitHub sync failed** until a sync succeeds; choose it to see the error and when the last successful sync ran.
-  This is separate from `kata inbox`,
-  which reads
+  `scheduled_on` stays out of Inbox until that day, while a deadline never hides
+  it. Narrow Inbox to one project with the **Project** filter, and sort it from
+  the column headers. This view is separate from `kata inbox`, which reads
   [attention requests](../reference/cli.md#teammate-requests) for an actor or
   teammate.
+
+    Choose a project in the **New task** dialog; each task uses the choice you
+    make there. The initial choice is the current project on a project page, or
+    the designated
+    [Inbox project](../reference/metadata.md#project-inbox-designation) elsewhere.
+    If you have one project and no designated Inbox, **New task** picks that
+    project automatically. With no projects, **New task** opens the Inbox with its
+    task field focused.
+
+    On an empty Inbox, type a task and press **Enter** to save it in an Inbox
+    project, or choose **Show me around** to add a Getting started project. Until
+    Kata has any tasks, an empty Inbox served by the daemon on this machine
+    explains what Kata does, provides documentation links, and offers three
+    starting paths: adding a task, linking a Git repository, or copying a setup
+    prompt for your coding agent. The setup panel clears once the workspace has a
+    task. In a direct local session, you can link a repository with **Add
+    repository**, which opens the folder picker; other local pages show
+    `kata init` to run in the repository's folder.
+
+    To import open GitHub issues and keep them in sync, choose **Bring in GitHub
+    issues** and enter `owner/repo`. Kata uses a GitHub credential available to
+    the daemon. If GitHub sync fails, the selected project's header shows
+    **GitHub sync failed** until a sync succeeds; choose it to see the error and
+    when the last successful sync ran.
+
 - **Scheduled** is the agenda of every open task with a start date or deadline:
   missed deadlines under **Overdue**, actionable tasks under **Today**, then
   one group per future date.
 - **Delegated** groups open teammate work by its `author/teammate` attribution.
-- **All open** and **Logbook** are bookmarkable views for
-  active and completed work. Logbook starts with the 100 most recently closed
-  tasks. It always lists the last one closed first, under a heading for each
-  day, and can't be re-sorted. Choose **Show more** to
-  load another 100 at a time. After 1,000,
-  choose **Load all** to reach the rest of the matching history.
-  Open an older child directly from its parent's **Child** links in the detail
-  panel. A loaded subtask has its own row in Logbook.
+- **All open** and **Logbook** are bookmarkable views for active and completed
+  work. Logbook starts with the 100 most recently closed tasks, always listing
+  the last one closed first under a heading for each day, and can't be
+  re-sorted. Choose **Show more** to load another 100 at a time; after 1,000,
+  choose **Load all** to reach the rest of the matching history. A loaded
+  subtask has its own row in Logbook, and you can open an older child directly
+  from its parent's **Child** links in the detail panel.
 - **Projects.** Project entries scope the collection to one project, and
   projects without an `area` appear under **Projects**. Select **New project**
   to create a daemon project without changing any workspace files. In a direct
@@ -325,11 +332,12 @@ these choices.
 
 ## Manage an issue
 
-Select an issue to open its detail panel. Select its title or a property to
-edit it. Press **Esc** while editing the title or description to close the
+Select an issue to open its detail panel, then select its title or a property to
+edit it. While editing the title or description, press **Esc** to close the
 editor and keep your text as a draft, which returns when you open the editor
-again. **Discard** throws the draft away. The description and comments render Markdown. Parent, child, and
-linked issue references open the referenced issue. The panel also supports:
+again; choose **Discard** to throw the draft away. The description and comments
+render Markdown, and parent, child, and linked issue references open the
+referenced issue. The panel also supports:
 
 - starting or renewing a temporary assignment from the **Assignment** control;
   the owner row shows its expiry;
