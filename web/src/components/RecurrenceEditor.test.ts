@@ -184,6 +184,68 @@ describe('RecurrenceEditor — Common-mode rendering', () => {
   })
 })
 
+describe('RecurrenceEditorDialog — closing', () => {
+  function open(onCreate: CreateRecurrence = vi.fn()) {
+    const onClose = vi.fn()
+    render(RecurrenceEditorDialog, {
+      props: {
+        open: true,
+        mode: createMode,
+        actor: 'user-a',
+        onClose,
+        onCreate,
+        onPatch: vi.fn(),
+      },
+    })
+    return onClose
+  }
+  const title = () => screen.getByLabelText<HTMLInputElement>('Title')
+  async function press(name: string) {
+    const button = screen.getByRole('button', { name })
+    button.focus()
+    await fireEvent.click(button)
+  }
+  const escape = () => fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+
+  test.each(['Escape', 'Cancel'])('closes an untouched form at once on %s', async (how) => {
+    const onClose = open()
+    await (how === 'Escape' ? escape() : press('Cancel'))
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  test.each(['Escape', 'Cancel'])('asks before %s discards edits', async (how) => {
+    const onClose = open()
+    title().focus()
+    await fireEvent.input(title(), { target: { value: 'Weekly review' } })
+    await (how === 'Escape' ? escape() : press('Cancel'))
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Keep editing' }))
+
+    await escape()
+    expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull()
+    expect(title().value).toBe('Weekly review')
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(
+        how === 'Escape' ? title() : screen.getByRole('button', { name: 'Cancel' }),
+      ),
+    )
+    expect(onClose).not.toHaveBeenCalled()
+
+    await escape()
+    await press('Discard')
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
+  test('ignores Escape while saving', async () => {
+    const save = Promise.withResolvers<void>()
+    const onClose = open(() => save.promise)
+    await fireEvent.input(title(), { target: { value: 'Weekly review' } })
+    await press('Save')
+    await fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull()
+    expect(onClose).not.toHaveBeenCalled()
+  })
+})
+
 describe('RecurrenceEditor — delete', () => {
   test('confirms recoverable recurrence deletion and respects authority fencing', async () => {
     const onConfirm = vi.fn()

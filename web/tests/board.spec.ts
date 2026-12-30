@@ -43,6 +43,36 @@ test('a card opened on a phone fills the screen with a finger-sized close button
   await expect(drawer).toBeHidden()
 })
 
+test('Escape cancels a checklist rename before it closes the issue drawer', async ({
+  page,
+  kata,
+}) => {
+  const credentials = await kata.launch(page)
+  const issue = await kata.seedIssue(page, credentials, {
+    title: 'Card with a checklist',
+    metadata: {
+      checklist: [{ id: '01J00000000000000000000001', text: 'Send report', done: false }],
+    },
+  })
+  await page.goto(`${kata.origin}/kata?scope=${kata.projectUID}&layout=board`)
+  await page.getByRole('button', { name: issue.title, exact: true }).click()
+
+  const drawer = page.getByRole('dialog', { name: 'Issue detail' })
+  const renameButton = drawer.getByRole('button', { name: 'Rename Send report' })
+  await renameButton.click()
+  const rename = drawer.getByRole('textbox', { name: 'Rename checklist item' })
+  await expect(rename).toBeFocused()
+  await page.keyboard.type(' twice')
+
+  await page.keyboard.press('Escape')
+  await expect(rename).toBeHidden()
+  await expect(drawer).toBeVisible()
+  await expect(renameButton).toBeFocused()
+
+  await page.keyboard.press('Escape')
+  await expect(drawer).toBeHidden()
+})
+
 test('a keyboard-focused board card shows the focus ring', async ({ page, kata }) => {
   const credentials = await kata.launch(page)
   const issue = await kata.seedIssue(page, credentials, { title: 'Focusable board card' })

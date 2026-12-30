@@ -397,6 +397,7 @@
   let mobileNavigationOpen = $state(false)
   let detailBeside = $state(false)
   let creatingProject = $state(false)
+  let projectNameDraft = $state('')
   let firstTaskSection = $state<HTMLElement>()
   const mediumScreen = new MediaQuery(MEDIA.medium)
   let linkFilters = $state(createKataLinkFilters('all'))
@@ -901,19 +902,20 @@
           account || (snapshot.capabilities.auth_kind === 'static_token' ? ' ' : loadLoginID())
     },
   )
-  // New task stays open with its text through a restart or sign-in renewal.
+  // New task keeps its text through a restart or sign-in renewal, open if it was open.
   const keptTask = untrack(() => taskDrafts.form('task'))
   let captureDraft = $state(keptTask?.text ?? '')
   let captureProjectUID = $state(keptTask?.projectUID)
-  if (keptTask) captureOpen = true
+  if (keptTask && !keptTask.dismissed) captureOpen = true
   // A kept draft keeps its parent task, or none, whatever credential it returns to.
   let captureParent = $state(keptTask?.parent)
   let unsentTask = $derived(
-    captureOpen && captureDraft
+    captureDraft
       ? {
           text: captureDraft,
           projectUID: captureProjectUID ?? defaultProjectUID,
           parent: captureParent,
+          dismissed: !captureOpen,
         }
       : undefined,
   )
@@ -978,7 +980,11 @@
   async function beginNewTask(): Promise<void> {
     if (newTaskBlockedReason) return
     closeNavigation()
-    captureParent = scopedAuthority ? childParent : undefined
+    if (!captureDraft) {
+      captureParent = scopedAuthority ? childParent : undefined
+      // Text typed for one project must not move to the next one opened.
+      captureProjectUID = defaultProjectUID
+    }
     if (!scopedAuthority && projection.projects.length === 0) {
       // A task needs no project: the Inbox's first-task field saves it there.
       openView('inbox')
@@ -1328,6 +1334,7 @@
     {searchFilters}
     {projectCreationBlockedReason}
     bind:creatingProject
+    bind:createDraft={projectNameDraft}
     {draftFenceGeneration}
     settingsActive={daemonRoute}
     onOpenSettings={openSettings}
@@ -1856,6 +1863,7 @@
         onMoveIssue={onMoveBoardIssue}
         onCompleteIssue={onCompleteBoardIssue}
         drafts={taskDrafts}
+        cardDraftUID={selectedProject?.uid}
         {searchReferences}
         onAskIssue={onAskBoardIssue}
         {viewer}

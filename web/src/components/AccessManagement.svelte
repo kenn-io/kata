@@ -6,6 +6,7 @@
     Avatar,
     Button,
     Checkbox,
+    ConfirmDialog,
     Disclosure,
     Notice,
     SelectDropdown,
@@ -228,9 +229,11 @@
     }
   }
 
+  let removingTeam = $state('')
+
   async function removeTeam(uid: string): Promise<void> {
     const selectedProjectID = projectID
-    if (!uid || !confirm('Delete this team and revoke its project access?')) return
+    if (!uid) return
     if (
       await mutate({ teamUID: uid }, (context) =>
         deleteTeam({ teamUid: uid }, { headers: context.headers, signal: lifetime.signal }),
@@ -428,7 +431,7 @@
                   class="text-action"
                   aria-label={`Delete ${team.name}`}
                   disabled={disabled || teamLoading || loading}
-                  onclick={() => void removeTeam(team.uid)}>Delete…</button
+                  onclick={() => (removingTeam = team.uid)}>Delete…</button
                 >
               </div>
             {/if}
@@ -520,6 +523,19 @@
     {/if}
   </SettingsSection>
 </div>
+
+<ConfirmDialog
+  open={removingTeam !== ''}
+  title="Delete this team?"
+  message="This also revokes its project access."
+  confirmLabel="Delete team"
+  onconfirm={() => {
+    const uid = removingTeam
+    removingTeam = ''
+    void removeTeam(uid)
+  }}
+  oncancel={() => (removingTeam = '')}
+/>
 
 <style>
   .access-management {

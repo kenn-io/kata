@@ -1748,7 +1748,6 @@ describe('AppShell', () => {
           : { team: { uid: 'team-one', name: 'Example team', revision: 1 }, members },
       )
     })
-    vi.stubGlobal('confirm', () => true)
     render(AppShell, { props: accessProps(executeAccessMutation) })
     await openTeam('Example team')
     await screen.findByText('existing-member')
@@ -1760,6 +1759,7 @@ describe('AppShell', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Remove existing-member' }))
     await waitFor(() => expect(screen.queryByText('existing-member')).toBeNull())
     await fireEvent.click(screen.getByRole('button', { name: 'Delete Example team' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Delete team' }))
     await waitFor(() => expect(teamRow('Example team')).toBeNull())
     expect(writes).toEqual([
       { path: '/api/v1/teams/team-one/members/new-member', method: 'PUT' },
@@ -1788,7 +1788,6 @@ describe('AppShell', () => {
         members: ['user-a'],
       })
     })
-    vi.stubGlobal('confirm', () => true)
     render(AppShell, { props: accessProps(executeAccessMutation) })
     await vi.advanceTimersByTimeAsync(0)
     await fireEvent.click(teamRow('Example team')!)
@@ -1805,6 +1804,7 @@ describe('AppShell', () => {
     refreshFailed = false
     await vi.advanceTimersByTimeAsync(1000)
     await fireEvent.click(screen.getByRole('button', { name: 'Delete Example team' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Delete team' }))
     await vi.advanceTimersByTimeAsync(0)
     expect(deletes).toBe(1)
     expect(screen.queryByRole('button', { name: 'Delete Example team' })).toBeNull()
@@ -1841,12 +1841,12 @@ describe('AppShell', () => {
       }
       throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${path}`)
     })
-    vi.stubGlobal('confirm', () => true)
     render(AppShell, { props: accessProps(executeAccessMutation) })
     await openTeam('Example team')
     await waitFor(() => expect(visibilitySelect().disabled).toBe(false))
 
     await fireEvent.click(screen.getByRole('button', { name: 'Delete Example team' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Delete team' }))
     await waitFor(() => expect(teamRow('Example team')).toBeNull())
     // Deleting the last team keeps the project restricted to teams; only the
     // policy revision moves, so the refreshed form must not widen visibility.
@@ -3031,7 +3031,7 @@ describe('AppShell', () => {
     expect(onPreferencesChange).toHaveBeenCalledWith(expect.objectContaining({ theme: 'light' }))
   })
 
-  test('closing navigation for task capture discards the project form', async () => {
+  test('closing navigation for task capture closes the project form and keeps its name', async () => {
     vi.stubGlobal('matchMedia', (media: string) => ({
       matches: true,
       media,
@@ -3065,7 +3065,9 @@ describe('AppShell', () => {
       if (!this.closest('.desktop-navigation')) focus.call(this)
     })
     await fireEvent.click(within(drawer).getByRole('button', { name: 'New project' }))
-    expect(within(drawer).getByRole('textbox', { name: 'New project name' })).not.toBeNull()
+    await fireEvent.input(within(drawer).getByRole('textbox', { name: 'New project name' }), {
+      target: { value: 'example-new-project' },
+    })
     await fireEvent.click(within(drawer).getByRole('button', { name: 'New task' }))
     expect(screen.queryByRole('dialog', { name: 'Navigation' })).toBeNull()
     await fireEvent.keyDown(document, { key: 'Escape' })
@@ -3073,6 +3075,10 @@ describe('AppShell', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }))
     drawer = screen.getByRole('dialog', { name: 'Navigation' })
     expect(within(drawer).queryByRole('textbox', { name: 'New project name' })).toBeNull()
+    await fireEvent.click(within(drawer).getByRole('button', { name: 'New project' }))
+    expect(
+      within(drawer).getByRole<HTMLInputElement>('textbox', { name: 'New project name' }).value,
+    ).toBe('example-new-project')
   })
 
   test.each(['settings', 'today'] as const)(
@@ -4037,6 +4043,82 @@ describe('AppShell', () => {
         undefined,
       ),
     )
+  })
+
+  describe('a New task dialog closed with text in it', () => {
+    const input = () => screen.queryByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    const open = () => fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+    const props = () => ({
+      route: inboxRoute(),
+      snapshot: snapshot(),
+      loading: false,
+      ...mutationProps(),
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+    })
+
+    test.each(['Escape', 'Cancel'])('keeps it after %s and a reload', async (how) => {
+      const close = () =>
+        how === 'Cancel'
+          ? fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+          : fireEvent.keyDown(input()!, { key: 'Escape' })
+      const first = render(AppShell, { props: props() })
+      await open()
+      await fireEvent.input(input()!, { target: { value: 'Renew passport' } })
+      await close()
+      expect(input()).toBeNull()
+      await open()
+      expect(input()?.value).toBe('Renew passport')
+      await close()
+      first.unmount()
+
+      render(AppShell, { props: props() })
+      expect(input()).toBeNull()
+      await open()
+      expect(input()?.value).toBe('Renew passport')
+    })
+
+    test.each(['open', 'closed'])(
+      'keeps its project when another opens while %s',
+      async (state) => {
+        const current = snapshot()
+        current.catalog.push({
+          ...current.catalog[0]!,
+          project: { ...current.catalog[0]!.project, id: 8, uid: 'other', name: 'other-project' },
+        })
+        const at = (projectUID: string) => ({
+          ...props(),
+          snapshot: current,
+          route: {
+            kind: 'kata' as const,
+            projectUID,
+            graph: false,
+            filters: { status: [], owner: [], label: [], relationship: [] },
+          },
+        })
+        const view = render(AppShell, { props: at('other') })
+        await open()
+        await fireEvent.input(input()!, { target: { value: 'Renew passport' } })
+        if (state === 'closed') await fireEvent.keyDown(input()!, { key: 'Escape' })
+        await view.rerender(at(current.catalog[0]!.project.uid))
+        if (state === 'closed') await open()
+        expect(screen.getByRole('combobox', { name: 'Project: other-project' })).toBeTruthy()
+      },
+    )
+
+    test('forgets it only on Discard', async () => {
+      const first = render(AppShell, { props: props() })
+      await open()
+      expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull()
+      await fireEvent.input(input()!, { target: { value: 'Renew passport' } })
+      await fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+      expect(input()).toBeNull()
+      await open()
+      expect(input()?.value).toBe('')
+      first.unmount()
+      render(AppShell, { props: props() })
+      expect(input()).toBeNull()
+    })
   })
 
   test("doesn't turn a restored new task into a subtask of a task-restricted sign-in", async () => {
