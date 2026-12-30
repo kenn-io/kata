@@ -121,7 +121,7 @@ it('caps image previews at 20 MiB and copies the CLI command above 100 MiB', asy
   await fireEvent.click(screen.getByRole('button', { name: `Copy download command for large.png: ${command}` }))
   expect(writeText).toHaveBeenCalledWith(command)
 
-  for (const [daemonName, argument] of [["O'Brien", `'O'"'"'Brien'`], ['@team', '@team'], ['#team', "'#team'"]] as const) {
+  for (const [daemonName, argument] of [["O'Brien", `'O'"'"'Brien'`], ['O’Brien', `'O'"’"'Brien'`], ['@team', '@team'], ['#team', "'#team'"]] as const) {
     await view.rerender({ daemonName })
     const remoteCommand = `kata --daemon=${argument} docbank attachments get 'example project#abcd' ${id.slice(0, -1)}C`
     await fireEvent.click(screen.getByRole('button', { name: `Copy download command for large.png: ${remoteCommand}` }))

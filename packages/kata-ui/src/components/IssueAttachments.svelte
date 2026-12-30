@@ -104,7 +104,7 @@
   let previousBaseURL: string | undefined
   // Quote only what the shell would split, so the usual command reads plainly.
   function shellQuote(value: string): string {
-    return /^[\w.:/@+-][\w.#:/@+-]*$/.test(value) ? value : `'${value.replaceAll("'", `'"'"'`)}'`
+    return /^[\w.:/@+-][\w.#:/@+-]*$/.test(value) ? value : `'${value.replace(/['‘’‚‛]/g, `'"$&"'`)}'`
   }
   const daemonPrefix = $derived(daemonName ? `--daemon=${shellQuote(daemonName)} ` : '')
   // "64 B · text": size and kind as a person would say them, after the name.
