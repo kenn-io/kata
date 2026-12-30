@@ -3,6 +3,7 @@
  */
 import type { FederationBridgeBodyDirection } from './federationBridgeBodyDirection.ts'
 import type { FederationBridgeBodyStatus } from './federationBridgeBodyStatus.ts'
+import type { FederationMovedIssueOut } from './federationMovedIssueOut.ts'
 
 export interface FederationBridgeBody {
   direction: FederationBridgeBodyDirection
@@ -14,6 +15,8 @@ export interface FederationBridgeBody {
   hub_project_uid: string
   hub_url: string
   local_account: string
+  /** Issues that moved to another local project while this project was disconnected. They stay there and do not sync with the hub. */
+  moved_issues?: FederationMovedIssueOut[]
   project_id?: number
   project_name: string
   status: FederationBridgeBodyStatus

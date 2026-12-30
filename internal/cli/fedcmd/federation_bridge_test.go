@@ -109,3 +109,25 @@ func TestFederationBridgeAgentOutput(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "OK federation-bridge-disconnect project=shared-replica status=disconnected warning=\"the hub grant was not revoked\"\n", out)
 }
+
+// Connecting names the issues that stay in other local projects, on preflight
+// and on the real connection.
+func TestFederationBridgeConnectListsMovedIssues(t *testing.T) {
+	status := "ready"
+	server := newFederationRebindCLIServer(t, func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/api/v1/federation/bridges", r.URL.Path)
+		writeFederationRebindJSON(t, w, map[string]any{"hub_catalog": "example-hub", "hub_url": "https://hub.example", "hub_instance_uid": "00000000000000000000000002", "hub_project_uid": "00000000000000000000000003", "hub_project_id": 7, "project_name": "shared-replica", "upstream_account": "member", "local_account": "local-member", "direction": "bidirectional", "status": status, "hub_links_checked": true,
+			"moved_issues": []map[string]any{
+				{"uid": "00000000000000000000000004", "short_id": "abc4", "title": "Private task", "project_name": "private-project"},
+				{"uid": "00000000000000000000000005", "short_id": "def5", "title": "Other task", "project_name": "notes"},
+			}})
+	})
+	connect := []string{"--project", "shared-replica", "federation", "bridge", "connect", "--hub-daemon", "example-hub", "--hub-project", "shared-project"}
+	out, err := runFederationRebindAgainstServer(t, server.URL, append(connect, "--preflight")...)
+	require.NoError(t, err)
+	require.Contains(t, out, "not synced (now in another local project):\n  private-project#abc4  Private task\n  notes#def5  Other task\n")
+	status = "connected"
+	out, err = runFederationRebindAgainstServer(t, server.URL, append([]string{"--agent"}, connect...)...)
+	require.NoError(t, err)
+	require.Contains(t, out, "moved_issues=private-project#abc4,notes#def5")
+}

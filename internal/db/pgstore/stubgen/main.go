@@ -192,6 +192,7 @@ var alreadyImplemented = map[string]bool{
 	"SetFederationSpokeName":               true, // spoke_names.go
 	"ListFederationEnrollments":            true, // federation_control.go
 	"ListProjectFederationEnrollments":     true, // federation_control.go
+	"LocallyMovedIssues":                   true, // federation_projection.go
 	"LeaveFederationReplica":               true, // federation_projection.go
 	"MaterializeFederatedProject":          true, // federation_projection.go
 	"RecordFederationQuarantine":           true, // federation_quarantine.go

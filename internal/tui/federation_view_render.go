@@ -320,10 +320,18 @@ func renderFederationResult(m Model) string {
 		"hub URL: "+sanitizeForLine(result.HubURL),
 		fmt.Sprintf("hub project ID: %d", result.Metadata.ProjectID),
 		"hub project UID: "+sanitizeForLine(emptyDash(result.Metadata.ProjectUID)),
-		"",
-		renderAuxiliaryFooter(m, "[enter] list  [esc] list"),
 	)
-	return strings.Join(body, "\n")
+	moved := result.Replica.MovedIssues
+	if len(moved) == 0 {
+		body = append(body, "", renderAuxiliaryFooter(m, "[enter] list  [esc] list"))
+		return strings.Join(body, "\n")
+	}
+	body = append(body, fmt.Sprintf("not synced, private (%d):", len(moved)))
+	for _, issue := range moved {
+		body = append(body, "  "+sanitizeForLine(issue.ProjectName+"#"+issue.ShortID+"  "+issue.Title))
+	}
+	footer := strings.Split(renderAuxiliaryFooter(m, "[↑↓] scroll  [enter] list  [esc] list"), "\n")
+	return renderFederationScrollBody(m, append(body, ""), footer)
 }
 
 func renderFederationLeaveResult(m Model) string {
@@ -794,6 +802,11 @@ func renderFederationDetail(m Model, rows []tuiclient.FederationProjectStatus, c
 		footerText = "[↑↓] scroll  [esc] back\n[r] refresh  [q] quit  [?] help"
 	}
 	footer := strings.Split(renderAuxiliaryFooter(m, footerText), "\n")
+	return renderFederationScrollBody(m, body, footer)
+}
+
+// renderFederationScrollBody fits a detail or result screen to the window.
+func renderFederationScrollBody(m Model, body, footer []string) string {
 	if m.height <= 0 {
 		return renderFederationDetailWindow(body, footer, m.height, m.federation.detailScroll)
 	}

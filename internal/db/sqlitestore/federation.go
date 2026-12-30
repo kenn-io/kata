@@ -553,6 +553,12 @@ func (d *Store) upsertFederationBinding(ctx context.Context, b db.FederationBind
 	if err := feddb.CheckRelayBindingUpdate(previous, b); err != nil {
 		return db.FederationBinding{}, err
 	}
+	joining := previous == nil && b.Role == db.FederationRoleSpoke
+	if joining {
+		if err := db.PreparePrivateIssuesForShare(ctx, tx, b.ProjectID, true, d.privateIssueWriter(ctx, tx)); err != nil {
+			return db.FederationBinding{}, err
+		}
+	}
 	if b.PushEnabled && b.Enabled && b.RelayConfig == nil {
 		var prior int64
 		if previous != nil {
@@ -600,6 +606,33 @@ func (d *Store) upsertFederationBinding(ctx context.Context, b db.FederationBind
 	if err := reconcileFederationBindingTransitionLinks(ctx, tx, previous, binding); err != nil {
 		return db.FederationBinding{}, err
 	}
+	if joining {
+		returned, err := db.ReturnedPrivateIssues(ctx, tx, b.ProjectID)
+		if err != nil {
+			return db.FederationBinding{}, err
+		}
+		if len(returned) > 0 {
+			// The rebuild changes visible rows without an event of its own, so
+			// move every reader's cursor past the old state.
+			project, err := scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE id = ?`, b.ProjectID))
+			if err != nil {
+				return db.FederationBinding{}, err
+			}
+			reset, err := d.insertEventTx(ctx, tx, eventInsert{
+				ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
+				Type: db.ProjectScopeResetEventType, Actor: "system", Payload: "{}", SkipRelay: true,
+			})
+			if err != nil {
+				return db.FederationBinding{}, err
+			}
+			if err := feddb.RecordFederationProjectUIReset(ctx, tx, project, reset.ID); err != nil {
+				return db.FederationBinding{}, err
+			}
+			if err := d.materializeFederatedProjectScopedTx(ctx, tx, b.ProjectID, federatedMaterializeOptions{issueScope: returned, reconcileLinks: true}); err != nil {
+				return db.FederationBinding{}, err
+			}
+		}
+	}
 	if !db.PreserveFederationLeaveFenceOnStop(previous, b) {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=? || (SELECT uid FROM projects WHERE id=?)`, db.FederationLeaveFencePrefix, b.ProjectID); err != nil {
 			return db.FederationBinding{}, err
@@ -625,6 +658,16 @@ WHERE project_id=? AND active=1 LIMIT 1`, projectID).Scan(&bindingID)
 		return fmt.Errorf("check external root federation ownership: %w", err)
 	}
 	return db.ErrExternalRootFederationConflict
+}
+
+// LocallyMovedIssues lists issues that syncing leaves in another local project.
+func (d *Store) LocallyMovedIssues(ctx context.Context, projectID int64) ([]db.LocallyMovedIssue, error) {
+	tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	return db.ListLocallyMovedIssues(ctx, tx, projectID)
 }
 
 // LeaveFederationReplica detaches a spoke project: it deletes the binding,
@@ -1057,6 +1100,9 @@ func (d *Store) enableProjectFederationTx(
 		return db.FederationBinding{}, err
 	}
 
+	if err := db.PreparePrivateIssuesForShare(ctx, tx, project.ID, false, d.privateIssueWriter(ctx, tx)); err != nil {
+		return db.FederationBinding{}, err
+	}
 	enableEvent, err := d.insertFederationBaselineEventsTx(ctx, tx, project, actor)
 	if err != nil {
 		return db.FederationBinding{}, err
@@ -3771,6 +3817,9 @@ func (d *Store) adoptProjectIntoFederation(
 	if err := rejectExternalRootFederationProject(ctx, tx, p.ProjectID); err != nil {
 		return db.AdoptProjectIntoFederationResult{}, err
 	}
+	if err := db.PreparePrivateIssuesForShare(ctx, tx, p.ProjectID, false, d.privateIssueWriter(ctx, tx)); err != nil {
+		return db.AdoptProjectIntoFederationResult{}, err
+	}
 	if project, err = crondb.PrepareCronControlAdoption(ctx, tx, project); err != nil {
 		return db.AdoptProjectIntoFederationResult{}, err
 	}
@@ -4141,6 +4190,9 @@ func replaceProjectUIDTx(ctx context.Context, tx *sql.Tx, projectID int64, uid s
 		return err
 	}
 	if err := crondb.RestoreCronAccessPolicyAfterUIDRewriteTx(ctx, tx, cronPolicy, uid); err != nil {
+		return err
+	}
+	if err := db.ReplacePrivateIssueHome(ctx, tx, oldUID, uid); err != nil {
 		return err
 	}
 	return restoreArtifactAdoptionTx(ctx, tx, uid)

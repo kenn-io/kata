@@ -4121,6 +4121,9 @@ that daemon's catalog.
 sends the catalog name, project names, and local actor, while the hub credential
 stays in the daemon. Pass `--preflight` to preview the accounts, identity, and
 project and check cross-project issue links without issuing a grant. Preflight
+and connect also list issues that
+[moved to another local project](../operations/federation.md#issues-moved-while-disconnected)
+while the project was disconnected; those stay there and don't sync. Preflight
 warns you when a hub older than API `0.31.0` cannot run that check. Add
 `--serve-downstream` only when this daemon also relays the project to its own
 spokes; without `--serve-downstream`, the bridge is a leaf. If the hub requires
