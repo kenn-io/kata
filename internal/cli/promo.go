@@ -1,7 +1,7 @@
 package cli
 
 import (
-	"github.com/spf13/cobra"
+	"io"
 
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/promo"
@@ -10,7 +10,7 @@ import (
 // ShowPromo prints the one-time Kenn app notice after a command that set up
 // Kata or started its daemon. Machine output and --quiet skip it, and so does a
 // configuration that cannot be read.
-func ShowPromo(cmd *cobra.Command) {
+func ShowPromo(stdout, stderr io.Writer) {
 	if CurrentOutputMode() != OutputHuman || Flags.Quiet {
 		return
 	}
@@ -19,6 +19,6 @@ func ShowPromo(cmd *cobra.Command) {
 		return
 	}
 	if cfg, err := config.ReadDaemonConfig(); err == nil {
-		promo.Show(home, cfg.DisablePromo, cmd.OutOrStdout(), cmd.ErrOrStderr())
+		promo.Show(home, cfg.DisablePromo, stdout, stderr)
 	}
 }
