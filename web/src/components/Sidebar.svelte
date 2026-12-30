@@ -30,6 +30,8 @@
     /** Why project creation is blocked; undefined when it is allowed. */
     projectCreationBlockedReason: string | undefined
     creatingProject?: boolean
+    /** The unsent project name, shared so it outlives the navigation drawer. */
+    createDraft?: string
     draftFenceGeneration?: number | undefined
     settingsActive?: boolean | undefined
     header?: Snippet | undefined
@@ -48,6 +50,7 @@
     searchFilters,
     projectCreationBlockedReason,
     creatingProject = $bindable(false),
+    createDraft = $bindable(''),
     draftFenceGeneration = 0,
     settingsActive = false,
     header,
@@ -77,7 +80,6 @@
   $effect(() => {
     if (creatingProject) queueMicrotask(() => createInput?.focus())
   })
-  let createDraft = $state('')
   let createSaving = $state(false)
   let createInput = $state<HTMLInputElement>()
   let createProjectButtonEl = $state<HTMLButtonElement>()

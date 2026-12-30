@@ -35,13 +35,17 @@
   } | null = $state(null)
   let confirmingDiscard = $state(false)
   let editedField: HTMLElement | null = null
+  let cancelSlot: HTMLElement | null = $state(null)
 
   // This form keeps no draft, so closing it asks first. Escape on the question returns to the form.
   function close(): void {
     if (busy) return
     if (confirmingDiscard) {
       confirmingDiscard = false
-      void tick().then(() => editedField?.focus())
+      // Cancel was replaced by the question, so focus its new button when it asked.
+      void tick().then(() =>
+        (editedField?.isConnected ? editedField : cancelSlot?.querySelector('button'))?.focus(),
+      )
     } else if (editorRef?.hasChanges()) {
       editedField = document.activeElement as HTMLElement | null
       confirmingDiscard = true
@@ -75,7 +79,9 @@
       </span>
       <Button size="sm" tone="danger" surface="solid" label="Discard" onclick={onClose} />
     {:else}
-      <Button size="sm" label="Cancel" disabled={busy} onclick={close} />
+      <span bind:this={cancelSlot}>
+        <Button size="sm" label="Cancel" disabled={busy} onclick={close} />
+      </span>
       <Button
         size="sm"
         tone="info"

@@ -200,7 +200,11 @@ describe('RecurrenceEditorDialog — closing', () => {
     return onClose
   }
   const title = () => screen.getByLabelText<HTMLInputElement>('Title')
-  const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+  async function press(name: string) {
+    const button = screen.getByRole('button', { name })
+    button.focus()
+    await fireEvent.click(button)
+  }
   const escape = () => fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
 
   test.each(['Escape', 'Cancel'])('closes an untouched form at once on %s', async (how) => {
@@ -219,6 +223,11 @@ describe('RecurrenceEditorDialog — closing', () => {
     await escape()
     expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull()
     expect(title().value).toBe('Weekly review')
+    await vi.waitFor(() =>
+      expect(document.activeElement).toBe(
+        how === 'Escape' ? title() : screen.getByRole('button', { name: 'Cancel' }),
+      ),
+    )
     expect(onClose).not.toHaveBeenCalled()
 
     await escape()

@@ -397,6 +397,7 @@
   let mobileNavigationOpen = $state(false)
   let detailBeside = $state(false)
   let creatingProject = $state(false)
+  let projectNameDraft = $state('')
   let firstTaskSection = $state<HTMLElement>()
   const mediumScreen = new MediaQuery(MEDIA.medium)
   let linkFilters = $state(createKataLinkFilters('all'))
@@ -1328,6 +1329,7 @@
     {searchFilters}
     {projectCreationBlockedReason}
     bind:creatingProject
+    bind:createDraft={projectNameDraft}
     {draftFenceGeneration}
     settingsActive={daemonRoute}
     onOpenSettings={openSettings}
