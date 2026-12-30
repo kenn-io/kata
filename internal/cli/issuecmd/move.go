@@ -173,7 +173,7 @@ func runMove(cmd *cobra.Command, rawRef, targetProject string, dryRun, single bo
 		}
 		return printMovePreview(cmd, sourceProject, moved.Issue.ShortID, target.Name, moved.Issues, refs)
 	}
-	if err := cli.PostFollowupComment(ctx, client, baseURL, moved.Issue.ProjectID, moved.Issue.ShortID, actor, comment, handle); err != nil {
+	if err := cli.PostFollowupComment(ctx, client, baseURL, moved.Issue.ProjectID, moved.Issue.ShortID, actor, comment, handle, bs); err != nil {
 		return err
 	}
 	return printMove(cmd, bs, sourceProject, sourceIssue.ShortID, target.Name)

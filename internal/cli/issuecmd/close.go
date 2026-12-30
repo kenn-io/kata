@@ -486,7 +486,7 @@ func runActionWithHeaders(
 		}
 	}
 	commentErr := cli.PostFollowupCommentWithKey(
-		ctx, client, baseURL, commentProjectID, commentIssueRef, actor, comment, handle, commentKey,
+		ctx, client, baseURL, commentProjectID, commentIssueRef, actor, comment, handle, commentKey, bs,
 	)
 	if parent != nil && (!cli.Flags.Quiet || cli.CurrentOutputMode() == cli.OutputJSON) {
 		blockers := parentBlockers(ctx, apiClient, pid, issue.ProjectName, parent)
@@ -582,7 +582,7 @@ func parentReadyHint(ref string, blockers []string) cli.Hint {
 	if project, short, ok := strings.Cut(ref, "#"); ok && cli.ShellQuote(project) == project && cli.ShellQuote(short) == short {
 		quoted = ref
 	}
-	show := "kata show" + moveBatchRecoveryFlags() + " " + quoted
+	show := "kata show" + cli.DaemonScopeFlags() + " " + quoted
 	return cli.Hint{Code: "parent_ready", Message: message + ". Review it with " + show}
 }
 

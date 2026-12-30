@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -16,6 +18,7 @@ import (
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
+	"go.kenn.io/kata/internal/client"
 )
 
 func TestParseEvidenceFlags_RejectsEmptyDuplicateOf(t *testing.T) {
@@ -45,8 +48,11 @@ func TestCloseCmd_HelpBannerNamesObligation(t *testing.T) {
 }
 
 func TestParentReadyHint_QuotesRefAndCarriesDaemonSelection(t *testing.T) {
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
 	for _, tc := range []struct {
 		name, ref, daemon, workspace, want string
+		target                             client.ResolvedDaemon
 	}{
 		{
 			name: "plain ref", ref: "kata#abc1", want: "parent kata#abc1 has no open children. Review it with kata show kata#abc1",
@@ -55,14 +61,31 @@ func TestParentReadyHint_QuotesRefAndCarriesDaemonSelection(t *testing.T) {
 			name:      "explicit daemon and workspace",
 			ref:       "My Project#abc1",
 			daemon:    "work laptop",
-			workspace: "/tmp/my repo",
+			workspace: "my repo",
 			want: "parent My Project#abc1 has no open children. Review it with kata show" +
-				" --daemon 'work laptop' --workspace '/tmp/my repo' 'My Project#abc1'",
+				" --daemon 'work laptop' --workspace " + cli.ShellQuote(filepath.Join(cwd, "my repo")) + " 'My Project#abc1'",
+		},
+		{
+			name: "default local daemon", ref: "kata#abc1",
+			target: client.ResolvedDaemon{Source: client.DaemonSourceLocalRuntime, BaseURL: "http://127.0.0.1:7777"},
+			want:   "parent kata#abc1 has no open children. Review it with kata show kata#abc1",
+		},
+		{
+			name: "configured daemon name", ref: "kata#abc1",
+			target: client.ResolvedDaemon{Source: client.DaemonSourceActiveDaemon, Name: "team", BaseURL: "https://daemon.example"},
+			want:   "parent kata#abc1 has no open children. Review it with kata show --daemon team kata#abc1",
+		},
+		{
+			name: "workspace server URL", ref: "kata#abc1",
+			target: client.ResolvedDaemon{Source: client.DaemonSourceLocalConfig, BaseURL: "https://daemon.example"},
+			want:   "parent kata#abc1 has no open children. Review it with kata show --workspace " + cli.ShellQuote(cwd) + " kata#abc1",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			clitest.ResetFlags(t)
 			cli.Flags.Daemon, cli.Flags.Workspace = tc.daemon, tc.workspace
+			cli.RecordCLIUseTarget(tc.target)
+			t.Cleanup(func() { cli.UseTarget.Store(nil) })
 			hint := parentReadyHint(tc.ref, nil)
 			assert.Equal(t, "parent_ready", hint.Code)
 			assert.Equal(t, tc.want, hint.Message)
