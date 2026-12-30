@@ -116,6 +116,7 @@ func AuthorizeRelayRelease(ctx context.Context, tx db.Transaction, lookup *db.Ev
 
 // AuthorizeRelayReleasePrefix returns the first event that cannot be released.
 func AuthorizeRelayReleasePrefix(ctx context.Context, tx db.Transaction, lookup *db.EventIssueLookup, ownProjectUID string, events []db.RemoteEvent) (int, error) {
+	lookup = replicaStreamLookup(ctx, tx, lookup, ownProjectUID)
 	seen := map[string]bool{ownProjectUID: true}
 	visit := func(uid string, link bool) error {
 		if link && uid != ownProjectUID {
@@ -148,4 +149,25 @@ func AuthorizeRelayReleasePrefix(ctx context.Context, tx db.Transaction, lookup 
 		}
 	}
 	return len(events), nil
+}
+
+// replicaStreamLookup resolves a private issue as part of a replica's stream
+// when the hub has its own copy there. Peers of the relay may see that copy
+// whether or not they may see the project that holds the private one.
+func replicaStreamLookup(ctx context.Context, tx db.Transaction, lookup *db.EventIssueLookup, streamUID string) *db.EventIssueLookup {
+	inStream := func(issue db.Issue, err error) (db.Issue, error) {
+		if err != nil || issue.ProjectUID == "" || issue.ProjectUID == streamUID {
+			return issue, err
+		}
+		hubCopy, err := db.PrivateIssueInStream(ctx, tx, issue.UID, streamUID)
+		if hubCopy {
+			issue.ProjectUID = streamUID
+		}
+		return issue, err
+	}
+	return db.NewEventIssueLookup(
+		func(uid string) (db.Issue, error) { return inStream(lookup.IssueByUID(uid)) },
+		func(projectUID, ref string) (db.Issue, error) { return inStream(lookup.IssueByRef(projectUID, ref)) },
+		func(uid string) (db.Issue, error) { return inStream(lookup.CommentIssueByUID(uid)) },
+	)
 }
