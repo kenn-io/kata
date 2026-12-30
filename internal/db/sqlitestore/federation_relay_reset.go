@@ -64,6 +64,9 @@ func (b relayResetBackend) ReplaceRelayHistory(ctx context.Context, projectID in
 	if _, err := b.tx.ExecContext(ctx, `DELETE FROM events WHERE project_id=? AND NOT (type IN (`+db.RelayResetRetainedEventTypesSQL()+`) AND issue_uid IS NULL AND issue_id IS NULL AND NOT EXISTS(SELECT 1 FROM federation_event_provenance p WHERE p.project_uid=? AND p.event_uid=events.uid))`, projectID, projectUID); err != nil {
 		return err
 	}
+	if err := db.ClearReplacedIssueMoves(ctx, b.tx, projectID); err != nil {
+		return err
+	}
 	if err := db.DetachProjectIssueEvents(ctx, b.tx, projectID); err != nil {
 		return err
 	}

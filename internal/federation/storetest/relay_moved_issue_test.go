@@ -47,6 +47,12 @@ func checkRelayServesHubCopyOfLocallyMovedIssue(t *testing.T, backend string, re
 	require.NoError(t, err)
 	_, _, _, err = root.Store.CloseIssue(rootCtx, child.ID, "done", root.Account, "Done", []db.Evidence{{Type: "commit", SHA: "abc1234"}})
 	require.NoError(t, err)
+	for _, ref := range []string{issue.UID, issue.ShortID} {
+		duplicate, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Duplicate by " + ref, Author: root.Account})
+		require.NoError(t, err)
+		_, _, _, err = root.Store.CloseIssue(rootCtx, duplicate.ID, "done", root.Account, "Same task", []db.Evidence{{Type: "duplicate-of", IssueRef: ref}})
+		require.NoError(t, err)
+	}
 	_, err = root.Store.DeleteLinkAndEvent(rootCtx, link,
 		db.LinkEventParams{EventType: "issue.unlinked", EventIssueID: child.ID, FromShortID: child.ShortID, FromUID: child.UID, ToShortID: issue.ShortID, ToUID: issue.UID, Actor: root.Account})
 	require.NoError(t, err)
@@ -129,6 +135,41 @@ func checkRelayServesHubCopyOfLocallyMovedIssue(t *testing.T, backend string, re
 	pending, err := root.Store.PendingRelayDeliveries(ctx, binding.RelayConfig.BindingUID, db.RelayStreamArtifact, 32)
 	require.NoError(t, err)
 	require.Empty(t, pending)
+}
+
+// A task that leaves a disconnected bridge project and returns unedited is
+// still there after the reconnect replaces the project's history.
+func TestRelayResetKeepsIssueThatLeftAndReturned(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		t.Run(backend, func(t *testing.T) {
+			ctx := t.Context()
+			root := federationtest.NewRecoveryRoot(t, backend)
+			rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
+			issue, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Shared task", Author: root.Account})
+			require.NoError(t, err)
+			relay := federationtest.NewRelayMatrixNode(t, backend, "relay-member")
+			federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-project", true)
+			// Work from this relay makes the hub answer the next enrollment with a reset.
+			_, _, err = relay.Store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.Project.ID, Title: "Relay task", Author: relay.Account})
+			require.NoError(t, err)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			_, err = relay.Store.LeaveFederationReplica(ctx, relay.Project.ID)
+			require.NoError(t, err)
+			private, err := relay.Store.CreateProject(ctx, "private-project")
+			require.NoError(t, err)
+			for _, move := range [][2]int64{{relay.Project.ID, private.ID}, {private.ID, relay.Project.ID}} {
+				current, err := relay.Store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+				require.NoError(t, err)
+				_, err = relay.Store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: current.ID, FromProjectID: move[0], ToProjectID: move[1], IfMatchRev: current.Revision, Actor: relay.Account})
+				require.NoError(t, err)
+			}
+			reconnectRelay(t, root, relay)
+			federationtest.SyncRelayMatrixNode(t, relay)
+			kept, err := relay.Store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+			require.NoError(t, err)
+			require.Equal(t, relay.Project.ID, kept.ProjectID)
+		})
+	}
 }
 
 // reconnectRelay enrolls a relay again and binds its existing local project.

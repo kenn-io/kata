@@ -759,6 +759,41 @@ func PrivateIssueInStream(ctx context.Context, q MoveQuery, issueUID, streamUID 
 	return inStream, err
 }
 
+// PrivateIssueHadRef reports whether ref names one of the given issues, by UID
+// or by the short ID it had in the shared project it left. Closing records keep
+// such references, and a relay's peer may not see where the issue is now.
+func PrivateIssueHadRef(ctx context.Context, tx *sql.Tx, issues map[string]bool, projectUID, ref string) (bool, error) {
+	ref = ref[strings.LastIndex(ref, "#")+1:]
+	if issues[strings.ToUpper(ref)] {
+		return true, nil
+	}
+	for uid, shared := range issues {
+		if !shared {
+			continue
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT payload FROM events WHERE issue_uid=$1 AND type='issue.moved'`, uid)
+		if err != nil {
+			return false, fmt.Errorf("find former short ID: %w", err)
+		}
+		found := false
+		for rows.Next() {
+			var payload string
+			if err := rows.Scan(&payload); err != nil {
+				_ = rows.Close()
+				return false, err
+			}
+			fields := PayloadMap(jsontext.Value(payload))
+			from, _ := StringValue(fields["from_project_uid"])
+			short, _ := StringValue(fields["from_short_id"])
+			found = found || from == projectUID && short == ref
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil || found {
+			return found, err
+		}
+	}
+	return false, nil
+}
+
 // RelayPrivateHistory tells a relay which of a replica's retained events its
 // peers may get although they name an issue that is private on the relay.
 type RelayPrivateHistory struct {

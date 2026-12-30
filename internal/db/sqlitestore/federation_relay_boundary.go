@@ -464,7 +464,11 @@ func relayCloseEvidenceCrossesProjectTx(
 		}
 		target, err := eventIssueByRef(ctx, tx, projectUID, item.IssueRef)
 		if errors.Is(err, db.ErrNotFound) {
-			return true, nil
+			known, err := db.PrivateIssueHadRef(ctx, tx, ownIssues, projectUID, item.IssueRef)
+			if err != nil || !known {
+				return true, err
+			}
+			continue
 		}
 		if err != nil {
 			return false, err

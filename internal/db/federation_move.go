@@ -1181,6 +1181,15 @@ func ClearFederatedProjectEvents(ctx context.Context, tx *sql.Tx, projectID int6
 	return DetachProjectIssueEvents(ctx, tx, projectID)
 }
 
+// ClearReplacedIssueMoves removes moves that other projects recorded for the
+// issues of a project whose history a relay checkpoint replaces. Without the
+// move back, which that history held, an older move out would win.
+func ClearReplacedIssueMoves(ctx context.Context, tx *sql.Tx, projectID int64) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM events WHERE type='issue.moved' AND project_id<>$1
+ AND issue_uid IN (SELECT uid FROM issues WHERE project_id=$1)`, projectID)
+	return err
+}
+
 // DetachProjectIssueEvents lets a reset delete a project's issue rows.
 // Retained envelopes may still refer numerically to a peer being reset.
 // Portable UIDs and content hashes remain intact when local FKs detach.
