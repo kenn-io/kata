@@ -269,6 +269,16 @@ func checkPrivateIssueBlocksSharing(t *testing.T, store db.Storage) {
 		require.ErrorIs(t, err, db.ErrPrivateIssueSharedElsewhere)
 	}
 
+	// Sharing a project that a private issue only passed through does not count.
+	passed := newPrivateIssue(t, store, "passed through")
+	end, err := store.CreateProject(ctx, "after passing through")
+	require.NoError(t, err)
+	moveLocally(t, store, passed.issue, passed.holder, end)
+	for _, project := range []db.Project{passed.holder, end} {
+		_, err = store.EnableProjectFederation(ctx, project.ID, "new-actor")
+		require.NoError(t, err)
+	}
+
 	// Projects that were never shared do not mark the issues that leave them.
 	first, err := store.CreateProject(ctx, "never shared")
 	require.NoError(t, err)

@@ -332,12 +332,14 @@ func localDeparture(ctx context.Context, tx *sql.Tx, issueUID string, projectID 
 
 // checkHeldPrivateIssues refuses to share a project that holds an issue the
 // user moved there from another shared project. Unless all is set, only issues
-// that a connected project still knows count.
+// that a connected project still knows count. A project that an issue merely
+// passed through holds nothing but this computer's own moves of it.
 func checkHeldPrivateIssues(ctx context.Context, tx *sql.Tx, projectID int64, all bool) error {
 	//nolint:gosec // G202: only fixed fragments are concatenated; values are bound.
 	rows, err := tx.QueryContext(ctx, `SELECT i.uid,i.short_id,i.title,p.name,h.uid,h.name,
  EXISTS(SELECT 1 FROM federation_bindings b WHERE b.project_id=h.id
-  OR (b.project_id<>i.project_id AND EXISTS(SELECT 1 FROM events e WHERE e.issue_uid=i.uid AND e.project_id=b.project_id))) FROM `+privateIssueJoin+`
+  OR (b.project_id<>i.project_id AND EXISTS(SELECT 1 FROM events e WHERE e.issue_uid=i.uid AND e.project_id=b.project_id
+   AND NOT (e.type='issue.moved' AND e.origin_instance_uid=(SELECT value FROM meta WHERE key='instance_uid'))))) FROM `+privateIssueJoin+`
  JOIN projects p ON p.id=i.project_id JOIN projects h ON h.uid=substr(m.value,1,`+strconv.Itoa(privateIssueUIDLen)+`)
  WHERE i.project_id=$1 AND h.id<>$1 ORDER BY i.id`, projectID)
 	if err != nil {
