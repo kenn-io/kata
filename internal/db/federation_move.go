@@ -688,22 +688,13 @@ type FederatedMoveDecision struct {
 	IssueUID, SourceUID, SourceName, SourceShortID string
 	IssueID, SourceID, TargetID                    int64
 	RecurrenceID                                   sql.NullInt64
-	// Joined allows the target's stream to place the issue there. It is false
-	// when the target is not federated, and when a local move took the issue
-	// away from the target's hub.
-	Active, Joined, Exists bool
+	Active, Joined, Exists                         bool
 	// Snapshot reports that a destination snapshot, not a retained move,
 	// relocates the issue.
 	Snapshot bool
 	// Park moves the issue into the retained placeholder for a destination
 	// this spoke has not joined, so it leaves the joined source's lists.
 	Park bool
-	// keepInSource reports that the project being materialized holds this issue
-	// via a local move, so post-move events from another hub must be excluded
-	// from its fold before reconciling issues and links. Kept comparable.
-	keepInSource   bool
-	localMoveClock FoldClock
-	sameHubUIDs    string
 }
 
 // FederatedMoveIndex holds the events that can relocate each issue.
@@ -739,35 +730,17 @@ func IndexFederatedMoveEvents(events []FoldEvent) FederatedMoveIndex {
 // ProjectID names the project being materialized; its own pull also plans the
 // snapshot relocations described at planFederatedSnapshotRelocations.
 func PlanFederatedMovedIssues(ctx context.Context, tx *sql.Tx, moves FederatedMoveIndex, p FoldProjection, projectID int64) ([]FederatedMoveDecision, []int64, error) {
-	relocations, err := planFederatedSnapshotRelocations(ctx, tx, moves, p, projectID)
-	if err != nil {
+	if err := dropPrivateIssues(ctx, tx, p, projectID); err != nil {
 		return nil, nil, err
 	}
-	preservedHolds, err := planPreservedLocalMoveHolds(ctx, tx, moves, relocations, p, projectID)
+	relocations, err := planFederatedSnapshotRelocations(ctx, tx, moves, p, projectID)
 	if err != nil {
 		return nil, nil, err
 	}
 	var decisions []FederatedMoveDecision
 	projects := map[int64]bool{}
-	var sameHubUIDs string
-	sameHubLoaded := false
-	loadSameHub := func() (string, error) {
-		if !sameHubLoaded {
-			var err error
-			sameHubUIDs, err = federationNativeHubProjectUIDs(ctx, tx, projectID)
-			if err != nil {
-				return "", err
-			}
-			sameHubLoaded = true
-		}
-		return sameHubUIDs, nil
-	}
 	for _, issue := range p.SortedIssues() {
 		if decision, ok := relocations[issue.UID]; ok {
-			decisions = append(decisions, decision)
-			continue
-		}
-		if decision, ok := preservedHolds[issue.UID]; ok {
 			decisions = append(decisions, decision)
 			continue
 		}
@@ -789,48 +762,9 @@ func PlanFederatedMovedIssues(ctx context.Context, tx *sql.Tx, moves FederatedMo
 			return nil, nil, err
 		}
 		decision.Exists = err == nil
-		held := false
-		if decision.Exists && decision.SourceID != decision.TargetID {
-			peerID := decision.TargetID
-			if !decision.Joined {
-				peerID, err = federationMoveClaimProject(ctx, tx, moves.Moves[issue.UID], decision.SourceID, projectID)
-				if err != nil {
-					return nil, nil, err
-				}
-			}
-			var moveClock FoldClock
-			held, moveClock, err = federationLocalMoveHoldClock(ctx, tx, issue.UID, decision.SourceID, peerID)
-			if err != nil {
-				return nil, nil, err
-			}
-			if held {
-				decision.Joined = false
-				if decision.SourceID == projectID {
-					decision.keepInSource = true
-					decision.localMoveClock = moveClock
-					decision.sameHubUIDs, err = loadSameHub()
-					if err != nil {
-						return nil, nil, err
-					}
-				}
-			}
-		} else if decision.Exists && decision.SourceID == projectID {
-			holds, moveClock, err := localMoveHoldsProject(ctx, tx, issue.UID, projectID)
-			if err != nil {
-				return nil, nil, err
-			}
-			if holds {
-				decision.keepInSource = true
-				decision.localMoveClock = moveClock
-				decision.sameHubUIDs, err = loadSameHub()
-				if err != nil {
-					return nil, nil, err
-				}
-			}
-		}
 		// An issue held in a standalone project keeps its local copy.
 		standalone := unbound && (active || !retained.Valid)
-		decision.Park = placeholder && !decision.Joined && decision.Exists && !standalone && !held
+		decision.Park = placeholder && !decision.Joined && decision.Exists && !standalone
 		if decision.Joined && decision.Active {
 			projects[decision.TargetID] = true
 		}
@@ -932,17 +866,7 @@ func planFederatedSnapshotRelocations(ctx context.Context, tx *sql.Tx, moves Fed
 	if err != nil {
 		return nil, err
 	}
-	for uid, decision := range relocations {
-		held, err := federationLocalMoveHolds(ctx, tx, decision.IssueUID, decision.SourceID, projectID)
-		if err != nil {
-			return nil, err
-		}
-		if held {
-			decision.Joined = false
-			decision.Snapshot = false
-			relocations[uid] = decision
-			continue
-		}
+	for _, decision := range relocations {
 		// Only another replica of the same hub can hand its issue over.
 		source, err := federationNativeHubOrigin(ctx, tx, decision.SourceID)
 		if err != nil {
@@ -957,7 +881,7 @@ func planFederatedSnapshotRelocations(ctx context.Context, tx *sql.Tx, moves Fed
 
 // federationNativeHubOrigin returns the hub origin of a project's direct spoke
 // binding, or "" when the project has none.
-func federationNativeHubOrigin(ctx context.Context, tx MoveQuery, projectID int64) (string, error) {
+func federationNativeHubOrigin(ctx context.Context, tx *sql.Tx, projectID int64) (string, error) {
 	var hubURL string
 	err := tx.QueryRowContext(ctx, `SELECT hub_url FROM federation_bindings
  WHERE project_id=$1 AND role='spoke' AND relay_config IS NULL`, projectID).Scan(&hubURL)
@@ -980,13 +904,8 @@ func federationNativeHubOrigin(ctx context.Context, tx MoveQuery, projectID int6
 // would drop the issue's spoke-local discussion. It reports whether any history
 // was added, in which case the caller folds and plans once more.
 func AppendFederatedRelocationHistory(events []FoldEvent, decisions []FederatedMoveDecision, sourceEvents func(sourceID int64, issueUIDs []string) ([]FoldEvent, error)) ([]FoldEvent, bool, error) {
-	kept := map[string]FederatedMoveDecision{}
 	relocated := map[int64]map[string]bool{}
 	for _, decision := range decisions {
-		if decision.keepInSource {
-			kept[decision.IssueUID] = decision
-			continue
-		}
 		if decision.Snapshot && decision.Exists && decision.SourceID != decision.TargetID {
 			if relocated[decision.SourceID] == nil {
 				relocated[decision.SourceID] = map[string]bool{}
@@ -994,25 +913,14 @@ func AppendFederatedRelocationHistory(events []FoldEvent, decisions []FederatedM
 			relocated[decision.SourceID][decision.IssueUID] = true
 		}
 	}
-	changed := false
-	if len(kept) > 0 {
-		filtered := make([]FoldEvent, 0, len(events))
-		for _, event := range events {
-			if decision, ok := kept[event.IssueUID]; ok && event.ProjectUID != decision.SourceUID && !strings.Contains(decision.sameHubUIDs, ","+event.ProjectUID+",") && CompareClock(ClockOf(event), decision.localMoveClock) > 0 {
-				changed = true
-				continue
-			}
-			filtered = append(filtered, event)
-		}
-		events = filtered
-	}
 	if len(relocated) == 0 {
-		return events, changed, nil
+		return events, false, nil
 	}
 	seen := make(map[string]bool, len(events))
 	for _, event := range events {
 		seen[event.UID] = true
 	}
+	added := false
 	for _, sourceID := range slices.Sorted(maps.Keys(relocated)) {
 		history, err := sourceEvents(sourceID, slices.Sorted(maps.Keys(relocated[sourceID])))
 		if err != nil {
@@ -1022,62 +930,11 @@ func AppendFederatedRelocationHistory(events []FoldEvent, decisions []FederatedM
 			if relocated[sourceID][event.IssueUID] && !seen[event.UID] {
 				seen[event.UID] = true
 				events = append(events, event)
-				changed = true
+				added = true
 			}
 		}
 	}
-	return events, changed, nil
-}
-
-// FederatedDecisionsNeedMoveApply reports whether any planned move requires
-// rehoming, parking, or following another destination project.
-func FederatedDecisionsNeedMoveApply(projectID int64, decisions []FederatedMoveDecision, destinations []int64) bool {
-	for _, pid := range destinations {
-		if pid != projectID {
-			return true
-		}
-	}
-	for _, d := range decisions {
-		if !d.Joined || !d.Exists || d.SourceID != d.TargetID || d.Park || !d.Active {
-			return true
-		}
-	}
-	return false
-}
-
-// ScopedFederatedDestinationIssueUIDs returns the issue UIDs that a scoped
-// follow-up materialization of destProjectID must reconcile.
-func ScopedFederatedDestinationIssueUIDs(ctx context.Context, q MoveQuery, destProjectID int64, decisions []FederatedMoveDecision, projection FoldProjection) ([]string, error) {
-	var destUID string
-	err := q.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1`, destProjectID).Scan(&destUID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	seen := map[string]struct{}{}
-	var out []string
-	add := func(uid string) {
-		if uid == "" {
-			return
-		}
-		if _, ok := seen[uid]; !ok {
-			seen[uid] = struct{}{}
-			out = append(out, uid)
-		}
-	}
-	for _, decision := range decisions {
-		if decision.TargetID == destProjectID {
-			add(decision.IssueUID)
-		}
-	}
-	for uid, issue := range projection.Issues {
-		if issue.ProjectUID == destUID {
-			add(uid)
-		}
-	}
-	return out, nil
+	return events, added, nil
 }
 
 // RehomeFederatedMovedIssues preserves local row identities and connector/claim
@@ -1170,9 +1027,6 @@ func RehomeFederatedMovedIssues(ctx context.Context, tx *sql.Tx, moves Federated
 			if _, err := tx.ExecContext(ctx, query, target, id); err != nil {
 				return err
 			}
-		}
-		if err := TransferPreservedLocalMoveHoldOnMove(ctx, tx, issue.UID, source, target); err != nil {
-			return err
 		}
 		if decision.Park {
 			// Like any issue outside the joined projects, a parked issue keeps
@@ -1322,8 +1176,13 @@ func ClearFederatedProjectEvents(ctx context.Context, tx *sql.Tx, projectID int6
  AND NOT (e.origin_instance_uid=$2 AND `+FederationHeldEventSQL("e")+`)`, projectID, originInstanceUID); err != nil {
 		return err
 	}
-	// Retained envelopes may still refer numerically to a peer being reset.
-	// Portable UIDs and content hashes remain intact when local FKs detach.
+	return DetachProjectIssueEvents(ctx, tx, projectID)
+}
+
+// DetachProjectIssueEvents lets a reset delete a project's issue rows.
+// Retained envelopes may still refer numerically to a peer being reset.
+// Portable UIDs and content hashes remain intact when local FKs detach.
+func DetachProjectIssueEvents(ctx context.Context, tx *sql.Tx, projectID int64) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE events SET issue_id=NULL
  WHERE issue_id IN (SELECT id FROM issues WHERE project_id=$1)`, projectID); err != nil {
 		return err

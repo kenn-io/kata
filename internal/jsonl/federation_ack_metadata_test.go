@@ -33,7 +33,7 @@ func TestFederationAcknowledgmentMetadataProjectExport(t *testing.T) {
 		_, err = store.ExecContext(ctx, query, fence, "{}")
 		require.NoError(t, err)
 		keys = append(keys, fence)
-		localMove := db.FederationLocalMovePrefix + issue.UID
+		localMove := db.PrivateIssuePrefix + issue.UID
 		_, err = store.ExecContext(ctx, query, localMove, "{}")
 		require.NoError(t, err)
 		keys = append(keys, localMove)

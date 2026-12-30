@@ -50,7 +50,34 @@ func (s *Store) MoveIssueProject(ctx context.Context, input db.MoveIssueProjectI
 		if input.DryRun {
 			return errMovePreview
 		}
-		return nil
+		return mapSQLError(db.ApplyPrivateIssueMoves(ctx, tx, true, s.InstanceUID(), input.FromProjectID, input.ToProjectID, output.Events, db.PrivateIssueRecorder{
+			Event: func(event db.Event) error {
+				_, err := s.insertEventTx(ctx, tx, eventInsert{
+					ProjectID: input.ToProjectID, ProjectUID: output.Event.ProjectUID, ProjectName: output.Event.ProjectName,
+					IssueID: event.IssueID, IssueUID: event.IssueUID,
+					RelatedIssueID: event.RelatedIssueID, RelatedIssueUID: event.RelatedIssueUID,
+					Type: event.Type, Actor: event.Actor, Payload: event.Payload, UID: event.UID,
+					CreatedAt: event.CreatedAt.UTC().Format(db.EventTimestampFormat),
+				})
+				return err
+			},
+			Snapshot: func(move db.Event) error {
+				issue, err := scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id = $1`, *move.IssueID))
+				if err != nil {
+					return err
+				}
+				payload, err := federationIssueSnapshotPayload(ctx, tx, issue)
+				if err != nil {
+					return err
+				}
+				_, err = s.insertEventTx(ctx, tx, eventInsert{
+					ProjectID: input.ToProjectID, ProjectUID: move.ProjectUID, ProjectName: move.ProjectName,
+					IssueID: move.IssueID, IssueUID: move.IssueUID,
+					Type: "issue.snapshot", Actor: move.Actor, Payload: payload,
+				})
+				return err
+			},
+		}), nil)
 	})
 	if errors.Is(err, errMovePreview) {
 		return output, nil
@@ -201,9 +228,6 @@ SET project_id = $1 WHERE issue_id = $2`,
 			return err
 		}
 
-		if err := db.TransferPreservedLocalMoveHoldOnMove(ctx, tx, current.UID, source.ID, target.ID); err != nil {
-			return err
-		}
 		event, err := s.insertEventTx(ctx, tx, eventInsert{
 			ProjectID: target.ID, ProjectUID: target.UID, ProjectName: target.Name,
 			IssueID: &current.ID, IssueUID: &current.UID,

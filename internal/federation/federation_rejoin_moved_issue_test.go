@@ -134,6 +134,8 @@ func TestRejoinReturnedIssueSyncsWithoutStalling(t *testing.T) {
 	hub, projects := newMoveDeliveryHub(t, "shared-return")
 	spoke := newMoveDeliverySpoke(t, hub, projects, "new-actor")
 	project := spoke.projects[0]
+	known, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: projects[0].ID, Title: "known to the hub", Body: "hub text", Author: "worker"})
+	require.NoError(t, err)
 	require.NoError(t, spoke.sync(t, 0))
 
 	private, err := spoke.env.DB.CreateProject(ctx, "private-return")
@@ -142,6 +144,17 @@ func TestRejoinReturnedIssueSyncsWithoutStalling(t *testing.T) {
 	require.NoError(t, err)
 
 	offline, _, err := spoke.env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "away then back", Author: "new-actor"})
+	require.NoError(t, err)
+	knownLocal, err := spoke.env.DB.IssueByUID(ctx, known.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	knownAway, err := spoke.env.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+		IssueID: knownLocal.ID, FromProjectID: project.ID, ToProjectID: private.ID, IfMatchRev: knownLocal.Revision, Actor: "new-actor",
+	})
+	require.NoError(t, err)
+	privateBody := "edited while private"
+	_, _, _, err = spoke.env.DB.EditIssue(ctx, db.EditIssueParams{IssueID: knownLocal.ID, Body: &privateBody, Actor: "new-actor"})
+	require.NoError(t, err)
+	_, _, err = spoke.env.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: knownLocal.ID, Author: "new-actor", Body: "private note"})
 	require.NoError(t, err)
 	_, _, err = spoke.env.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: offline.ID, Author: "new-actor", Body: "early note"})
 	require.NoError(t, err)
@@ -160,6 +173,11 @@ func TestRejoinReturnedIssueSyncsWithoutStalling(t *testing.T) {
 		require.NoError(t, err)
 	}
 
+	// The hub's new baseline carries a copy that is newer than the private edits.
+	_, _, _, err = hub.DB.EditIssue(ctx, db.EditIssueParams{IssueID: known.ID, Title: new("renamed on the hub"), Actor: "worker"})
+	require.NoError(t, err)
+	_, _, err = hub.DB.RefreshProjectFederationBaseline(ctx, projects[0].ID, "worker")
+	require.NoError(t, err)
 	rejoin()
 	unrelated, _, err := spoke.env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "stays shared", Author: "new-actor"})
 	require.NoError(t, err)
@@ -173,6 +191,14 @@ func TestRejoinReturnedIssueSyncsWithoutStalling(t *testing.T) {
 	require.NoError(t, err)
 	returned, err := spoke.env.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
 		IssueID: movedAway.Issue.ID, FromProjectID: private.ID, ToProjectID: project.ID, IfMatchRev: movedAway.Issue.Revision, Actor: "new-actor",
+	})
+	require.NoError(t, err)
+	knownCurrent, err := spoke.env.DB.IssueByUID(ctx, known.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, privateBody, knownCurrent.Body)
+	require.Equal(t, knownAway.Issue.ProjectID, knownCurrent.ProjectID)
+	_, err = spoke.env.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{
+		IssueID: knownCurrent.ID, FromProjectID: private.ID, ToProjectID: project.ID, IfMatchRev: knownCurrent.Revision, Actor: "new-actor",
 	})
 	require.NoError(t, err)
 	body := "edited after returning"
@@ -189,6 +215,16 @@ func TestRejoinReturnedIssueSyncsWithoutStalling(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, comments, 1)
 	require.Equal(t, "early note", comments[0].Body)
+
+	for name, side := range map[string]db.Storage{"hub": hub.DB, "spoke": spoke.env.DB} {
+		merged, err := side.IssueByUID(ctx, known.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		require.Equal(t, privateBody, merged.Body, name+": what the user wrote while the task was private is published")
+		require.Equal(t, "renamed on the hub", merged.Title, name+": a field the user left alone keeps the hub's value")
+		comments, err := side.CommentsByIssue(ctx, merged.ID)
+		require.NoError(t, err)
+		require.Len(t, comments, 1)
+	}
 
 	followup, _, err := spoke.env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "after return", Author: "new-actor"})
 	require.NoError(t, err)

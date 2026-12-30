@@ -79,6 +79,9 @@ func (d *Store) mergeProjects(ctx context.Context, p db.MergeProjectsParams) (db
 	if err := rejectFederatedProjectMerge(ctx, tx, source.ID, target.ID); err != nil {
 		return db.ProjectMergeResult{}, err
 	}
+	if err := db.CheckPrivateIssueMerge(ctx, tx, source.ID, target.UID); err != nil {
+		return db.ProjectMergeResult{}, err
+	}
 	if err := rejectIssueSyncProjectMerge(ctx, tx, source.ID, target.ID); err != nil {
 		return db.ProjectMergeResult{}, err
 	}
@@ -185,7 +188,7 @@ func (d *Store) mergeProjects(ctx context.Context, p db.MergeProjectsParams) (db
 	if err := feddb.ClearFederationRetainedProject(ctx, tx, source.UID); err != nil {
 		return db.ProjectMergeResult{}, err
 	}
-	if err := db.TransferPreservedLocalMoveHoldsOnProjectMerge(ctx, tx, source.UID, target.UID); err != nil {
+	if err := db.ReplacePrivateIssueHome(ctx, tx, source.UID, target.UID); err != nil {
 		return db.ProjectMergeResult{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = ?`, source.ID); err != nil {

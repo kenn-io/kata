@@ -63,6 +63,35 @@ func (d *Store) moveIssueProject(ctx context.Context, in db.MoveIssueProjectIn) 
 	if in.DryRun {
 		return out, tx.Rollback()
 	}
+	if err := db.ApplyPrivateIssueMoves(ctx, tx, false, d.InstanceUID(), in.FromProjectID, in.ToProjectID, out.Events, db.PrivateIssueRecorder{
+		Event: func(event db.Event) error {
+			_, err := d.insertEventTx(ctx, tx, eventInsert{
+				ProjectID: in.ToProjectID,
+				IssueID:   event.IssueID, IssueUID: event.IssueUID,
+				RelatedIssueID: event.RelatedIssueID, RelatedIssueUID: event.RelatedIssueUID,
+				Type: event.Type, Actor: event.Actor, Payload: event.Payload, UID: event.UID,
+				CreatedAt: event.CreatedAt.UTC().Format(sqliteTimeFormat),
+			})
+			return err
+		},
+		Snapshot: func(move db.Event) error {
+			issue, err := issueByIDTx(ctx, tx, *move.IssueID)
+			if err != nil {
+				return err
+			}
+			payload, err := d.federationIssueSnapshotPayload(ctx, tx, issue)
+			if err != nil {
+				return err
+			}
+			_, err = d.insertEventTx(ctx, tx, eventInsert{
+				ProjectID: in.ToProjectID, IssueID: move.IssueID, IssueUID: move.IssueUID,
+				Type: "issue.snapshot", Actor: move.Actor, Payload: payload,
+			})
+			return err
+		},
+	}); err != nil {
+		return db.MoveIssueProjectOut{}, err
+	}
 	if err := tx.Commit(); err != nil {
 		return db.MoveIssueProjectOut{}, err
 	}
@@ -250,10 +279,6 @@ func (d *Store) moveIssueProjectTx(ctx context.Context, tx *sql.Tx, in db.MoveIs
 	}
 	payload, err := json.Marshal(payloadFields)
 	if err != nil {
-		return out, err
-	}
-
-	if err := db.TransferPreservedLocalMoveHoldOnMove(ctx, tx, issueUID, in.FromProjectID, in.ToProjectID); err != nil {
 		return out, err
 	}
 

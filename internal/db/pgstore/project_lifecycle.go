@@ -540,6 +540,7 @@ func deleteProjectScopedTx(ctx context.Context, tx *sql.Tx, project db.Project) 
 		`DELETE FROM issue_labels WHERE issue_id IN (SELECT id FROM issues WHERE project_id = $1)`,
 		`DELETE FROM issue_claims WHERE project_id = $1 OR issue_id IN (SELECT id FROM issues WHERE project_id = $1)`,
 		`DELETE FROM pending_claim_requests WHERE project_id = $1 OR issue_id IN (SELECT id FROM issues WHERE project_id = $1)`,
+		`DELETE FROM meta WHERE key IN (SELECT '` + db.PrivateIssuePrefix + `' || uid FROM issues WHERE project_id = $1)`,
 		`DELETE FROM issues WHERE project_id = $1`,
 		`DELETE FROM project_aliases WHERE project_id = $1`,
 		`DELETE FROM federation_sync_status WHERE project_id = $1`,

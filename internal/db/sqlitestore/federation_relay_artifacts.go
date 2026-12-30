@@ -126,8 +126,9 @@ func (d *Store) acceptRelayArtifacts(ctx context.Context, bindingUID string, bat
 					return err
 				}
 			} else if issueErr != nil {
-				// Issues kept in another local project never receive content here.
-				if retired, err = db.ReplicaIssueHeldLocally(ctx, tx, manifest.IssueUID, projectUID); err != nil {
+				// A private issue never takes the hub's content, so an offer
+				// for the hub's copy would wait for it forever.
+				if retired, err = db.PrivateIssueInStream(ctx, tx, manifest.IssueUID, projectUID); err != nil {
 					return err
 				}
 			}

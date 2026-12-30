@@ -2234,6 +2234,29 @@ func TestFederationResultScreenFollowsOperationKind(t *testing.T) {
 	assert.NotContains(t, rendered, "Enrollment Result")
 }
 
+func TestFederationResultScrollsPrivateIssues(t *testing.T) {
+	m := setupFederationView()
+	m.width, m.height = 80, 16
+	m.federation.mode = federationModeResult
+	var moved []api.FederationMovedIssueOut
+	for i := range 20 {
+		moved = append(moved, api.FederationMovedIssueOut{ShortID: fmt.Sprintf("ab%02d", i), Title: "Private task", ProjectName: "private-project"})
+	}
+	m.federation.op = federationOp{kind: federationOpEnroll, enroll: federationEnrollResult{Replica: tuiclient.FederationReplicaResult{MovedIssues: moved}}}
+	first := stripANSI(renderFederation(m))
+	require.Len(t, strings.Split(first, "\n"), m.height)
+	require.Contains(t, first, "scroll")
+	require.NotContains(t, first, "#ab19")
+	m, _ = m.routeFederationViewKey(tea.KeyPressMsg{Code: tea.KeyDown})
+	for range 40 {
+		m, _ = m.mouseWheelAt(1, 0)
+	}
+	last := stripANSI(renderFederation(m))
+	require.Contains(t, last, "#ab19")
+	m, _ = m.routeFederationViewKey(tea.KeyPressMsg{Code: tea.KeyUp})
+	require.NotEqual(t, last, stripANSI(renderFederation(m)), "one key press up moves off the end")
+}
+
 // TestFederationLateResultFromOtherFlowIsDiscarded: the two flows share one
 // attempt counter now, so starting a leave invalidates an in-flight enroll's
 // result. That is the intended reading of "the modes are mutually exclusive",

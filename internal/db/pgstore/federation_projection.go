@@ -67,6 +67,9 @@ func (s *Store) enableProjectFederationTx(
 	if !errors.Is(err, db.ErrNotFound) {
 		return db.FederationBinding{}, err
 	}
+	if err := db.PreparePrivateIssuesForShare(ctx, tx, project.ID, false); err != nil {
+		return db.FederationBinding{}, mapSQLError(err, nil)
+	}
 	enableEvent, err := s.insertFederationBaselineEventsTx(ctx, tx, project, actor)
 	if err != nil {
 		return db.FederationBinding{}, err
@@ -136,8 +139,7 @@ WHERE project_id=$3`, enableEvent.ID, enableEvent.ID-1, project.ID); err != nil 
 	return output, changed, err
 }
 
-// LocallyMovedIssues lists issues that syncing the project leaves in another
-// local project.
+// LocallyMovedIssues lists issues that syncing leaves in another local project.
 func (s *Store) LocallyMovedIssues(ctx context.Context, projectID int64) ([]db.LocallyMovedIssue, error) {
 	tx, err := s.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
@@ -854,7 +856,7 @@ func (s *Store) materializeFederatedProjectScopedTx(
 			return err
 		}
 	}
-	if db.FederatedDecisionsNeedMoveApply(projectID, decisions, destinations) {
+	if decisionsNeedMoveApply(projectID, decisions, destinations) {
 		if pgHasSharedProjectAccessLock(ctx) {
 			return errNeedsExclusiveOwnershipLock
 		}
@@ -941,9 +943,9 @@ func (s *Store) materializeFederatedProjectScopedTx(
 					}
 					continue
 				}
-				destScope, err := db.ScopedFederatedDestinationIssueUIDs(ctx, tx, pid, decisions, projection)
+				destScope, err := scopedDestinationIssueUIDs(ctx, tx, pid, decisions, projection)
 				if err != nil {
-					return mapSQLError(err, nil)
+					return err
 				}
 				if len(destScope) == 0 {
 					continue
@@ -1034,6 +1036,50 @@ WHERE id=$2 AND metadata IS DISTINCT FROM $1`, string(metadata), projectID)
 		}
 	}
 	return nil
+}
+
+func decisionsNeedMoveApply(projectID int64, decisions []db.FederatedMoveDecision, destinations []int64) bool {
+	for _, pid := range destinations {
+		if pid != projectID {
+			return true
+		}
+	}
+	for _, d := range decisions {
+		if !d.Joined || !d.Exists || d.SourceID != d.TargetID || d.Park || !d.Active {
+			return true
+		}
+	}
+	return false
+}
+
+func scopedDestinationIssueUIDs(ctx context.Context, tx *sql.Tx, destProjectID int64, decisions []db.FederatedMoveDecision, projection db.FoldProjection) ([]string, error) {
+	var destUID string
+	if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1`, destProjectID).Scan(&destUID); err != nil {
+		return nil, mapSQLError(err, nil)
+	}
+	seen := map[string]struct{}{}
+	var out []string
+	add := func(uid string) {
+		if uid == "" {
+			return
+		}
+		if _, ok := seen[uid]; ok {
+			return
+		}
+		seen[uid] = struct{}{}
+		out = append(out, uid)
+	}
+	for _, d := range decisions {
+		if d.TargetID == destProjectID {
+			add(d.IssueUID)
+		}
+	}
+	for uid, issue := range projection.Issues {
+		if issue.ProjectUID == destUID {
+			add(uid)
+		}
+	}
+	return out, nil
 }
 
 type federatedIssueRow struct {

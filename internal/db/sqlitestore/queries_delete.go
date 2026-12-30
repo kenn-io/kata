@@ -443,7 +443,7 @@ func purgeCascade(
 		`DELETE FROM issue_claims WHERE issue_id = ?`, issue.ID); err != nil {
 		return 0, fmt.Errorf("delete issue claims: %w", err)
 	}
-	if err := db.DeletePreservedLocalMoveHold(ctx, c, issue.UID); err != nil {
+	if err := db.DeletePrivateIssueMark(ctx, c, issue.UID); err != nil {
 		return 0, err
 	}
 	if issue.RecurrenceID != nil {

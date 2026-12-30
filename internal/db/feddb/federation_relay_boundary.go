@@ -151,16 +151,16 @@ func AuthorizeRelayReleasePrefix(ctx context.Context, tx db.Transaction, lookup 
 	return len(events), nil
 }
 
-// replicaStreamLookup resolves an issue that left a replica through a local
-// move as part of the replica's stream. Peers of the relay may see the hub's
-// copy whether or not they may see the project that holds the local one.
+// replicaStreamLookup resolves a private issue as part of a replica's stream
+// when the hub has its own copy there. Peers of the relay may see that copy
+// whether or not they may see the project that holds the private one.
 func replicaStreamLookup(ctx context.Context, tx db.Transaction, lookup *db.EventIssueLookup, streamUID string) *db.EventIssueLookup {
 	inStream := func(issue db.Issue, err error) (db.Issue, error) {
 		if err != nil || issue.ProjectUID == "" || issue.ProjectUID == streamUID {
 			return issue, err
 		}
-		held, err := db.ReplicaIssueHeldLocally(ctx, tx, issue.UID, streamUID)
-		if held {
+		hubCopy, err := db.PrivateIssueInStream(ctx, tx, issue.UID, streamUID)
+		if hubCopy {
 			issue.ProjectUID = streamUID
 		}
 		return issue, err

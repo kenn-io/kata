@@ -71,6 +71,9 @@ func (s *Store) AdoptProjectIntoFederation(
 		if err := rejectFederationSpokeProjectConflicts(ctx, tx, params.ProjectID); err != nil {
 			return err
 		}
+		if err := db.PreparePrivateIssuesForShare(ctx, tx, params.ProjectID, false); err != nil {
+			return mapSQLError(err, nil)
+		}
 		if project, err = crondb.PrepareCronControlAdoption(ctx, tx, project); err != nil {
 			return err
 		}
@@ -135,7 +138,6 @@ func (s *Store) AdoptProjectIntoFederation(
 		}
 		baselineCreatedAt := nowStoredTimestamp()
 
-		oldProjectUID := project.UID
 		if project.UID != params.HubProjectUID {
 			if err := replaceProjectUIDTx(ctx, tx, project.ID, params.HubProjectUID); err != nil {
 				return err
@@ -176,9 +178,6 @@ func (s *Store) AdoptProjectIntoFederation(
 			if err != nil {
 				return err
 			}
-		}
-		if err := db.PreserveLocalMoveHoldsOnAdoption(ctx, tx, project.ID, oldProjectUID, project.UID); err != nil {
-			return err
 		}
 		// Old catalog events also carry a hash made with the local UID.
 		if _, err := tx.ExecContext(ctx, db.DeleteAdoptionEventsSQL, project.ID); err != nil {
@@ -338,6 +337,9 @@ func replaceProjectUIDTx(ctx context.Context, tx *sql.Tx, projectID int64, proje
 	}
 	if err := crondb.RestoreCronAccessPolicyAfterUIDRewriteTx(ctx, tx, cronPolicy, projectUID); err != nil {
 		return err
+	}
+	if err := db.ReplacePrivateIssueHome(ctx, tx, oldUID, projectUID); err != nil {
+		return mapSQLError(err, nil)
 	}
 	return restoreArtifactAdoptionTx(ctx, tx, projectUID)
 }

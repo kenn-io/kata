@@ -336,6 +336,10 @@ func relayConnectTargetPeerAllowedTx(ctx context.Context, tx *sql.Tx, projectID,
 // sync uses a signed current-state checkpoint rather than rewriting or sharing
 // those historical private endpoints.
 func relayEventCrossesProjectTx(ctx context.Context, tx *sql.Tx, projectID int64, event db.RemoteEvent) (bool, error) {
+	return relayEventCrossesProjectCachedTx(ctx, tx, projectID, event, nil)
+}
+
+func relayEventCrossesProjectCachedTx(ctx context.Context, tx *sql.Tx, projectID int64, event db.RemoteEvent, ownIssues map[string]bool) (bool, error) {
 	payload := db.PayloadMap(event.Payload)
 	if event.Type == "issue.closed" {
 		crossing, err := relayCloseParentCrossesProjectTx(ctx, tx, projectID, payload)
@@ -397,9 +401,14 @@ func relayEventCrossesProjectTx(ctx context.Context, tx *sql.Tx, projectID int64
 				}
 			}
 		}
-		var own bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issues WHERE uid=$1 AND project_id=$2)`, ref, projectID).Scan(&own); err != nil {
-			return false, err
+		own, cached := ownIssues[ref]
+		if !cached {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM issues WHERE uid=$1 AND project_id=$2)`, ref, projectID).Scan(&own); err != nil {
+				return false, err
+			}
+			if ownIssues != nil {
+				ownIssues[ref] = own
+			}
 		}
 		if !own {
 			return true, nil
@@ -520,6 +529,7 @@ func relayHistoryHasBoundaryAfterTx(ctx context.Context, tx *sql.Tx, projectID, 
 		WHERE m.project_id=$1 AND m.id>$2 AND m.issue_uid IS NOT NULL
 		AND m.type LIKE 'issue.%' AND m.type NOT IN ('issue.created','issue.snapshot')
 		AND `+pgFederationPushEventTypeCondition("m.type")+`
+		AND NOT `+db.FederationPrivateEventSQL("m")+`
 		AND NOT EXISTS(SELECT 1 FROM events i WHERE i.project_id=m.project_id
 		AND i.issue_uid=m.issue_uid AND i.type IN ('issue.created','issue.snapshot') AND i.id<m.id))`, projectID, after).Scan(&outOfOrder); err != nil {
 		return false, err
@@ -531,6 +541,10 @@ func relayHistoryHasBoundaryAfterTx(ctx context.Context, tx *sql.Tx, projectID, 
 }
 
 func relayHistoryCrossesProjectAfterTx(ctx context.Context, tx *sql.Tx, projectID, after int64) (bool, error) {
+	private, err := db.LoadRelayPrivateHistory(ctx, tx, projectID)
+	if err != nil {
+		return false, err
+	}
 	for {
 		events, err := relayCheckpointEventPageTx(ctx, tx, projectID, after)
 		if err != nil {
@@ -541,6 +555,12 @@ func relayHistoryCrossesProjectAfterTx(ctx context.Context, tx *sql.Tx, projectI
 		}
 		for _, event := range events {
 			crossing, err := relayEventCrossesProjectTx(ctx, tx, projectID, db.RemoteEventFromStored(event))
+			if err == nil && crossing {
+				var shared map[string]bool
+				if shared, err = private.SharedIssues(ctx, tx, event.UID); err == nil && shared != nil {
+					crossing, err = relayEventCrossesProjectCachedTx(ctx, tx, projectID, db.RemoteEventFromStored(event), shared)
+				}
+			}
 			if err != nil || crossing {
 				return crossing, err
 			}

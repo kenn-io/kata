@@ -2,6 +2,7 @@ package storetest
 
 import (
 	"encoding/json/v2"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -22,11 +23,15 @@ import (
 // get nothing the relay wrote about the task while it was disconnected.
 func TestRelayServesHubCopyOfLocallyMovedIssue(t *testing.T) {
 	for _, backend := range []string{"sqlite", "postgres"} {
-		t.Run(backend, func(t *testing.T) { checkRelayServesHubCopyOfLocallyMovedIssue(t, backend) })
+		for _, reset := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/reset=%t", backend, reset), func(t *testing.T) {
+				checkRelayServesHubCopyOfLocallyMovedIssue(t, backend, reset)
+			})
+		}
 	}
 }
 
-func checkRelayServesHubCopyOfLocallyMovedIssue(t *testing.T, backend string) {
+func checkRelayServesHubCopyOfLocallyMovedIssue(t *testing.T, backend string, reset bool) {
 	t.Helper()
 	ctx := t.Context()
 	root := federationtest.NewRecoveryRoot(t, backend)
@@ -37,10 +42,12 @@ func checkRelayServesHubCopyOfLocallyMovedIssue(t *testing.T, backend string) {
 	federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-project", true)
 	federationtest.SyncRelayMatrixNode(t, relay)
 
-	// Work from this relay makes the hub answer the next enrollment with a reset.
-	_, _, err = relay.Store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.Project.ID, Title: "Relay task", Author: relay.Account})
-	require.NoError(t, err)
-	federationtest.SyncRelayMatrixNode(t, relay)
+	if reset {
+		// Work from this relay makes the hub answer the next enrollment with a reset.
+		_, _, err = relay.Store.CreateIssue(ctx, db.CreateIssueParams{ProjectID: relay.Project.ID, Title: "Relay task", Author: relay.Account})
+		require.NoError(t, err)
+		federationtest.SyncRelayMatrixNode(t, relay)
+	}
 
 	_, err = relay.Store.LeaveFederationReplica(ctx, relay.Project.ID)
 	require.NoError(t, err)

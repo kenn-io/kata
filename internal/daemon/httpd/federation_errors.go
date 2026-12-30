@@ -13,6 +13,9 @@ const owningHubHint = "Run the same command against the project's owning hub, fo
 // FederationReadOnlyError maps a write that a federated replica refuses to its
 // API error, or returns nil for any other error.
 func FederationReadOnlyError(err error) error {
+	if errors.Is(err, db.ErrPrivateIssueSharedElsewhere) {
+		return api.NewError(409, "private_issue_shared_elsewhere", db.ErrPrivateIssueSharedElsewhere.Error(), "", nil)
+	}
 	if errors.Is(err, db.ErrFederatedMoveUnsharedHistory) {
 		return api.NewError(409, "federated_move_unsupported", db.ErrFederatedMoveUnsharedHistory.Error(), "", nil)
 	}
