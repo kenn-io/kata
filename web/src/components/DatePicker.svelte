@@ -2,7 +2,14 @@
   import { untrack } from 'svelte'
   import CalendarIcon from '@lucide/svelte/icons/calendar'
   import XIcon from '@lucide/svelte/icons/x'
-  import { Button, Calendar, IconButton, todayStr } from '@kenn-io/kit-ui'
+  import {
+    Button,
+    Calendar,
+    escapeLayer,
+    IconButton,
+    isComposingKey,
+    todayStr,
+  } from '@kenn-io/kit-ui'
 
   import { formatDay, validISODate } from '../lib/kata/dates'
 
@@ -58,12 +65,16 @@
       dismiss()
     }
 
-    function handleKeydown(event: KeyboardEvent): void {
+    function handleKeydown(): void {
       pressedInside = false
-      if (event.key === 'Escape' && !event.defaultPrevented) {
-        dismiss()
-      }
     }
+
+    // On the stack shared with drawers and dialogs, so Escape closes the
+    // calendar before the surface around it, wherever focus is.
+    const removeLayer = escapeLayer(() => {
+      if (rootEl?.contains(document.activeElement)) buttonEl?.focus()
+      dismiss()
+    }, rootEl)
 
     // Capture the click, not the mousedown: dismissing can remove the row, which
     // would move the pressed control away before its click and undo its action.
@@ -73,6 +84,7 @@
     document.addEventListener('pointerdown', handlePointerdown, true)
     document.addEventListener('keydown', handleKeydown)
     return () => {
+      removeLayer()
       for (const type of clickEvents) document.removeEventListener(type, handleClick, true)
       document.removeEventListener('pointerdown', handlePointerdown, true)
       document.removeEventListener('keydown', handleKeydown)
@@ -96,9 +108,11 @@
     buttonEl?.focus()
   }
 
-  function handleDatePickerKeydown(event: KeyboardEvent): void {
-    if (event.key !== 'Escape') return
-    if (!open && !onDismiss) return
+  // An open calendar is an Escape layer. Closed, the picker can still be a row
+  // to leave, such as after a failed save.
+  function handleClosedKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Escape' || isComposingKey(event)) return
+    if (open || !onDismiss) return
     event.preventDefault()
     event.stopPropagation()
     buttonEl?.focus()
@@ -114,7 +128,7 @@
       if (!buttonEl) return
       buttonEl.setAttribute('aria-haspopup', 'dialog')
       buttonEl.setAttribute('aria-controls', popoverID)
-      buttonEl.onkeydown = handleDatePickerKeydown
+      buttonEl.onkeydown = handleClosedKeydown
     }}
   >
     <Button
@@ -139,7 +153,7 @@
       class="date-picker-clear-host"
       {@attach (element: HTMLSpanElement) => {
         const clearButton = element.querySelector<HTMLButtonElement>('button')
-        if (clearButton) clearButton.onkeydown = handleDatePickerKeydown
+        if (clearButton) clearButton.onkeydown = handleClosedKeydown
       }}
     >
       <IconButton
@@ -162,7 +176,6 @@
       role="dialog"
       aria-label={ariaLabel}
       tabindex="-1"
-      onkeydown={handleDatePickerKeydown}
     >
       <Calendar
         bind:month={calendarMonth}
