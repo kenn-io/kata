@@ -2,14 +2,11 @@
   import ChevronDownIcon from '@lucide/svelte/icons/chevron-down'
   import XIcon from '@lucide/svelte/icons/x'
   import {
+    Popover,
     SearchInput,
     SelectDropdown,
     Typeahead,
-    autoReposition,
-    dismissable,
-    floatingPopoverStyle,
     isComposingKey,
-    overlayScrollbars,
     type TypeaheadOption,
   } from '@kenn-io/kit-ui'
   import { tick } from 'svelte'
@@ -39,10 +36,6 @@
   }: Props = $props()
   let draftOverride = $state<KataTaskSearchFilters | null>(null)
   let draft = $derived(draftOverride ?? filters)
-  let open = $state(false)
-  let trigger = $state<HTMLButtonElement>()
-  let panel = $state<HTMLDivElement>()
-  let panelStyle = $state('')
   let lastFilters: KataTaskSearchFilters | null = null
 
   $effect(() => {
@@ -92,40 +85,6 @@
       (draft.label.trim() ? 1 : 0) +
       (draft.relationships?.length ? 1 : 0),
   )
-
-  $effect(() => {
-    if (!open) return
-    const cleanups = [
-      dismissable({ owners: () => [trigger, panel], dismiss: close, escapeFocus: () => trigger }),
-      autoReposition(() => [panel], position),
-    ]
-    return () => cleanups.forEach((cleanup) => cleanup())
-  })
-
-  function close(): void {
-    open = false
-  }
-
-  function position(): void {
-    if (!trigger || !panel) return
-    panelStyle = floatingPopoverStyle({
-      trigger: trigger.getBoundingClientRect(),
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
-      popoverWidth: panel.offsetWidth,
-      popoverHeight: panel.offsetHeight,
-      align: 'end',
-    })
-  }
-
-  async function toggle(): Promise<void> {
-    open = !open
-    if (!open) return
-    await tick()
-    position()
-    await tick()
-    position()
-  }
 
   function emit(changed: keyof KataTaskSearchFilters, next: Partial<KataTaskSearchFilters>): void {
     const nextFilters = {
@@ -184,79 +143,78 @@
     {/if}
 
     <div class="filter-menu">
-      <button
-        bind:this={trigger}
-        class="filter-trigger"
-        type="button"
-        aria-label={activeFilterCount ? `Filter, ${activeFilterCount} active` : 'Filter'}
-        aria-expanded={open}
-        onclick={() => void toggle()}
+      <Popover
+        ariaLabel="Filter tasks"
+        align="end"
+        padding="none"
+        maxWidth="calc(100vw - 16px)"
+        class="filter-popover"
       >
-        <span>Filter</span>
-        {#if activeFilterCount}<span class="filter-count">{activeFilterCount}</span>{/if}
-        <ChevronDownIcon size={13} strokeWidth={2} aria-hidden="true" />
-      </button>
-      {#if open}
-        <div
-          bind:this={panel}
-          class="filter-popover kit-popover-card"
-          style={panelStyle}
-          {@attach overlayScrollbars({ axis: 'y' })}
-        >
-          <div class="filter-popover__title">Filter tasks</div>
-          {#if !projectView}
-            <div class="filter-row filter-control-project">
-              <span>Project</span>
-              <Typeahead
-                options={projectOptions}
-                value={draft.scope.kind === 'project' ? draft.scope.project_uid : ''}
-                fallbackLabel="All projects"
-                placeholder="Project"
-                triggerPrefix="Project:"
-                allowClear
-                clearLabel="All projects"
-                emptyLabel="No matching projects"
-                onselect={(value) => {
-                  emit('scope', {
-                    scope: value === '' ? { kind: 'all' } : { kind: 'project', project_uid: value },
-                  })
-                }}
-              />
-            </div>
-          {/if}
-          <div class="filter-row">
-            <label for="task-owner-filter">Owner</label>
-            <input
-              id="task-owner-filter"
-              aria-label="Owner"
-              value={draft.owner}
-              placeholder="Any owner"
-              oninput={(event) => emit('owner', { owner: inputValue(event) })}
-              onchange={(event) => emit('owner', { owner: inputValue(event) })}
+        {#snippet trigger({ toggle })}
+          <button
+            class="filter-trigger"
+            type="button"
+            aria-label={activeFilterCount ? `Filter, ${activeFilterCount} active` : 'Filter'}
+            onclick={toggle}
+          >
+            <span>Filter</span>
+            {#if activeFilterCount}<span class="filter-count">{activeFilterCount}</span>{/if}
+            <ChevronDownIcon size={13} strokeWidth={2} aria-hidden="true" />
+          </button>
+        {/snippet}
+        <div class="filter-popover__title">Filter tasks</div>
+        {#if !projectView}
+          <div class="filter-row filter-control-project">
+            <span>Project</span>
+            <Typeahead
+              options={projectOptions}
+              value={draft.scope.kind === 'project' ? draft.scope.project_uid : ''}
+              fallbackLabel="All projects"
+              placeholder="Project"
+              triggerPrefix="Project:"
+              allowClear
+              clearLabel="All projects"
+              emptyLabel="No matching projects"
+              onselect={(value) => {
+                emit('scope', {
+                  scope: value === '' ? { kind: 'all' } : { kind: 'project', project_uid: value },
+                })
+              }}
             />
           </div>
-          <div class="filter-row">
-            <label for="task-label-filter">Label</label>
-            <input
-              id="task-label-filter"
-              aria-label="Label"
-              value={draft.label}
-              placeholder="Any label"
-              oninput={(event) => emit('label', { label: inputValue(event) })}
-              onchange={(event) => emit('label', { label: inputValue(event) })}
-            />
-          </div>
-          <div class="filter-row filter-control-relationship">
-            <span>Relationship</span>
-            <SelectDropdown
-              title="Relationship"
-              value={draft.relationships?.[0] ?? ''}
-              options={relationshipOptions}
-              onchange={(value) => emit('relationships', { relationships: value ? [value] : [] })}
-            />
-          </div>
+        {/if}
+        <div class="filter-row">
+          <label for="task-owner-filter">Owner</label>
+          <input
+            id="task-owner-filter"
+            aria-label="Owner"
+            value={draft.owner}
+            placeholder="Any owner"
+            oninput={(event) => emit('owner', { owner: inputValue(event) })}
+            onchange={(event) => emit('owner', { owner: inputValue(event) })}
+          />
         </div>
-      {/if}
+        <div class="filter-row">
+          <label for="task-label-filter">Label</label>
+          <input
+            id="task-label-filter"
+            aria-label="Label"
+            value={draft.label}
+            placeholder="Any label"
+            oninput={(event) => emit('label', { label: inputValue(event) })}
+            onchange={(event) => emit('label', { label: inputValue(event) })}
+          />
+        </div>
+        <div class="filter-row filter-control-relationship">
+          <span>Relationship</span>
+          <SelectDropdown
+            title="Relationship"
+            value={draft.relationships?.[0] ?? ''}
+            options={relationshipOptions}
+            onchange={(value) => emit('relationships', { relationships: value ? [value] : [] })}
+          />
+        </div>
+      </Popover>
     </div>
   </div>
 
@@ -389,7 +347,6 @@
   }
 
   .filter-menu {
-    position: relative;
     flex-shrink: 0;
   }
 
@@ -413,7 +370,7 @@
 
   .filter-trigger:hover,
   .filter-trigger:focus-visible,
-  .filter-trigger[aria-expanded='true'] {
+  .filter-trigger:global([aria-expanded='true']) {
     border-color: var(--text-muted);
     color: var(--text-primary);
   }
@@ -429,16 +386,11 @@
     text-align: center;
   }
 
-  .filter-popover {
-    position: fixed;
-    z-index: var(--z-popover);
+  .filter-menu :global(.filter-popover) {
     display: flex;
     flex-direction: column;
     gap: 8px;
     min-width: 280px;
-    max-width: calc(100vw - 16px);
-    max-height: calc(100vh - 16px);
-    overflow-y: auto;
     padding: var(--space-5);
   }
 
