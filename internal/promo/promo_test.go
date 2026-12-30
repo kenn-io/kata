@@ -92,13 +92,12 @@ func TestShowSkipsNonTerminalWriters(t *testing.T) {
 	isolate(t)
 	dir := t.TempDir()
 	// A redirected stream is still a file, so only a real one tests the check.
-	path := filepath.Join(t.TempDir(), "output")
-	output, err := os.Create(path)
+	output, err := os.CreateTemp(t.TempDir(), "output")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = output.Close() })
 	Show(dir, false, output, output)
-	written, err := os.ReadFile(path)
+	info, err := output.Stat()
 	require.NoError(t, err)
-	assert.Empty(t, written)
+	assert.Zero(t, info.Size())
 	assert.True(t, Claim(dir, false))
 }
