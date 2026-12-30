@@ -155,6 +155,7 @@ func federationMarkedEventSQL(alias, values string) string {
 func PreparePrivateIssuesForShare(ctx context.Context, tx *sql.Tx, projectID int64, rejoin bool) error {
 	// A purged home has no copy left to protect against, and no project to
 	// move the issue back to.
+	//nolint:gosec // G202: only fixed fragments are concatenated; values are bound.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key IN (SELECT m.key FROM `+privateIssueJoin+`
  WHERE i.project_id=$1 AND NOT EXISTS (SELECT 1 FROM projects h WHERE h.uid=substr(m.value,1,`+strconv.Itoa(privateIssueUIDLen)+`)))`, projectID); err != nil {
 		return fmt.Errorf("release issues of a purged shared project: %w", err)
@@ -221,6 +222,7 @@ type awayIssue struct {
 // privateIssuesOfProject returns the private issues that left projectID,
 // including unmarked ones that moved before marks existed.
 func privateIssuesOfProject(ctx context.Context, tx *sql.Tx, projectID int64) ([]awayIssue, error) {
+	//nolint:gosec // G202: only fixed fragments are concatenated; values are bound.
 	rows, err := tx.QueryContext(ctx, `SELECT i.uid,i.short_id,i.title,i.deleted_at IS NOT NULL,p.uid,p.name,
  `+sharedHolderSQL("p")+`,away.marked FROM (
   SELECT i.id,1 AS marked FROM `+privateIssueJoin+`
@@ -288,6 +290,7 @@ func privateIssuesOfProject(ctx context.Context, tx *sql.Tx, projectID int64) ([
 // user moved there from another shared project. Unless all is set, only issues
 // that a connected project still knows count.
 func checkHeldPrivateIssues(ctx context.Context, tx *sql.Tx, projectID int64, all bool) error {
+	//nolint:gosec // G202: only fixed fragments are concatenated; values are bound.
 	rows, err := tx.QueryContext(ctx, `SELECT i.uid,i.short_id,i.title,p.name,h.uid,h.name,
  EXISTS(SELECT 1 FROM federation_bindings b WHERE b.project_id=h.id
   OR (b.project_id<>i.project_id AND EXISTS(SELECT 1 FROM events e WHERE e.issue_uid=i.uid AND e.project_id=b.project_id))) FROM `+privateIssueJoin+`

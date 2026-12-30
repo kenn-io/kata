@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -46,6 +47,12 @@ func newPrivateIssue(t *testing.T, store db.Storage, name string) privateIssue {
 	require.NoError(t, err)
 	moveLocally(t, store, issue, shared, holder)
 	return privateIssue{shared: shared, holder: holder, issue: editPrivately(t, store, issue.UID, "private text"), early: early}
+}
+
+func requireHeldElsewhere(t *testing.T, err error) {
+	t.Helper()
+	refusal, ok := errors.AsType[*db.PrivateIssuesError](err)
+	require.True(t, ok && refusal.HeldElsewhere, "%v", err)
 }
 
 func editPrivately(t *testing.T, store db.Storage, issueUID, body string) db.Issue {
@@ -225,9 +232,7 @@ func checkPrivateIssueBlocksSharing(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	require.Equal(t, target.ID, moved.ProjectID)
 	_, err = store.LocallyMovedIssues(ctx, p.shared.ID)
-	var refusal *db.PrivateIssuesError
-	require.ErrorAs(t, err, &refusal)
-	require.True(t, refusal.HeldElsewhere)
+	requireHeldElsewhere(t, err)
 
 	// Leaving the second hub makes the issue private again.
 	last, err := store.MaxEventID(ctx)
@@ -365,9 +370,7 @@ func checkUnmarkedPrivateIssue(t *testing.T, store db.Storage) {
 	_, err = store.EnableProjectFederation(ctx, taken.holder.ID, "new-actor")
 	require.NoError(t, err)
 	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: taken.shared.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 1, HubProjectUID: taken.shared.UID, Actor: "new-actor", Enabled: true, PushEnabled: true})
-	var refusal *db.PrivateIssuesError
-	require.ErrorAs(t, err, &refusal)
-	require.True(t, refusal.HeldElsewhere)
+	requireHeldElsewhere(t, err)
 }
 
 func checkPrivateIssueHome(t *testing.T, store db.Storage) {
