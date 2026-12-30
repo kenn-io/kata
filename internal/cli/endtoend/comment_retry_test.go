@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"go.kenn.io/kata/internal/cli/clitest"
 	"go.kenn.io/kata/internal/cli/realdaemon"
 )
 
@@ -44,7 +43,8 @@ func TestFollowupCommentRetryReachesTheIssueFromAnotherProject(t *testing.T) {
 			_, retry, ok := strings.Cut(err.Error(), "retry with: ")
 			require.True(t, ok, err)
 			retry, _, _ = strings.Cut(retry, ")")
-			retried := clitest.RetryShellArgs(t, strings.Replace(retry, "...", "follow-up", 1))
+			// Only the workspace path can be quoted, and a test path has no spaces.
+			retried := strings.Fields(strings.NewReplacer("...", "follow-up", "'", "").Replace(retry))[1:]
 
 			realdaemon.RunCLI(t, env, other, retried...)
 			assert.Contains(t, realdaemon.RunCLI(t, env, other, "--agent", "show", issue.UID, "--project", retryProject(t, retried)), "follow-up")
