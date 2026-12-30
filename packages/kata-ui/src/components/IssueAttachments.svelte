@@ -464,6 +464,11 @@
     max-width: 100%;
     max-height: 320px;
   }
+  @container (max-width: 440px) {
+    li:has(:global(.attachment-get-command)) {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
   @container kata-issue-detail (max-width: 440px) {
     li {
       grid-template-columns: minmax(0, 1fr);
