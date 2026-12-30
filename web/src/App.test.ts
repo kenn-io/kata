@@ -5490,10 +5490,10 @@ describe('App', () => {
     )
     render(App)
     await fireEvent.click(await screen.findByRole('button', { name: 'Preview screen.png' }))
-    vi.stubGlobal('confirm', () => true)
     const connect = await screen.findByRole('button', { name: 'Connect Docbank' })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     await fireEvent.click(connect)
+    await fireEvent.click(screen.getByRole('button', { name: 'Connect and restart' }))
     await afterPolling(() => screen.queryByText('Docbank is connected. Try again.'))
     expect(put).toBe(true)
     expect(screen.queryByText(/isn't connected to Docbank/)).toBeNull()
@@ -5502,7 +5502,6 @@ describe('App', () => {
   // Connecting Docbank restarts Kata, which ends the page's session. The first
   // request to notice is the settings poll, which bypasses the daemon switcher.
   function stubDocbankRestart(authentication: 'loopback' | 'login') {
-    vi.stubGlobal('confirm', () => true)
     history.replaceState(null, '', '/kata?view=settings&section=attachments#direct=1')
     sessionStorage.setItem(
       'kata.web.session.v1',
@@ -5577,6 +5576,7 @@ describe('App', () => {
     const connect = await screen.findByRole('button', { name: 'Connect Docbank' })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     await fireEvent.click(connect)
+    await fireEvent.click(screen.getByRole('button', { name: 'Connect and restart' }))
     await afterPolling(() => screen.queryByText('Docbank is connected.'))
     expect(sessions.map(({ path, body }) => [path, body.return_path])).toEqual([
       ['/api/v1/ui/session/local', '/kata?view=settings&section=attachments'],
@@ -5591,6 +5591,7 @@ describe('App', () => {
     const connect = await screen.findByRole('button', { name: 'Connect Docbank' })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     await fireEvent.click(connect)
+    await fireEvent.click(screen.getByRole('button', { name: 'Connect and restart' }))
     await afterPolling(() => screen.queryByRole('form', { name: 'Log in' }))
     vi.useRealTimers()
     await fireEvent.input(screen.getByLabelText('Token'), { target: { value: 'example-token' } })

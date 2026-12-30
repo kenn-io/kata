@@ -1748,7 +1748,6 @@ describe('AppShell', () => {
           : { team: { uid: 'team-one', name: 'Example team', revision: 1 }, members },
       )
     })
-    vi.stubGlobal('confirm', () => true)
     render(AppShell, { props: accessProps(executeAccessMutation) })
     await openTeam('Example team')
     await screen.findByText('existing-member')
@@ -1760,6 +1759,7 @@ describe('AppShell', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Remove existing-member' }))
     await waitFor(() => expect(screen.queryByText('existing-member')).toBeNull())
     await fireEvent.click(screen.getByRole('button', { name: 'Delete Example team' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Delete team' }))
     await waitFor(() => expect(teamRow('Example team')).toBeNull())
     expect(writes).toEqual([
       { path: '/api/v1/teams/team-one/members/new-member', method: 'PUT' },
@@ -1788,7 +1788,6 @@ describe('AppShell', () => {
         members: ['user-a'],
       })
     })
-    vi.stubGlobal('confirm', () => true)
     render(AppShell, { props: accessProps(executeAccessMutation) })
     await vi.advanceTimersByTimeAsync(0)
     await fireEvent.click(teamRow('Example team')!)
@@ -1805,6 +1804,7 @@ describe('AppShell', () => {
     refreshFailed = false
     await vi.advanceTimersByTimeAsync(1000)
     await fireEvent.click(screen.getByRole('button', { name: 'Delete Example team' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Delete team' }))
     await vi.advanceTimersByTimeAsync(0)
     expect(deletes).toBe(1)
     expect(screen.queryByRole('button', { name: 'Delete Example team' })).toBeNull()
@@ -1841,12 +1841,12 @@ describe('AppShell', () => {
       }
       throw new Error(`Unexpected request: ${init?.method ?? 'GET'} ${path}`)
     })
-    vi.stubGlobal('confirm', () => true)
     render(AppShell, { props: accessProps(executeAccessMutation) })
     await openTeam('Example team')
     await waitFor(() => expect(visibilitySelect().disabled).toBe(false))
 
     await fireEvent.click(screen.getByRole('button', { name: 'Delete Example team' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Delete team' }))
     await waitFor(() => expect(teamRow('Example team')).toBeNull())
     // Deleting the last team keeps the project restricted to teams; only the
     // policy revision moves, so the refreshed form must not widen visibility.
