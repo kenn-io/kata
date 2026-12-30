@@ -73,3 +73,6 @@ func buildSQLiteTemplate(ctx context.Context) ([]byte, error) {
 const DropCloseMessageSearchSQL = `DROP TRIGGER events_ai_close_fts;
  DROP TRIGGER events_ad_close_fts;
  DROP TABLE close_messages_fts;`
+
+// LinkHistorySchema74SQL restores the pre-75 event index in SQLite upgrade fixtures.
+const LinkHistorySchema74SQL = `DROP INDEX idx_events_link_changes; CREATE INDEX idx_events_link_history ON events(project_id, id);`

@@ -2263,12 +2263,11 @@ func federationFoldEventsForProjects(
 }
 
 // Keep document clocks and ownership for move baselines and author rewrites.
-// Fetch payloads separately so the history scan can use the covering index.
-const linkHistoryPayload = `(SELECT CASE
-   WHEN e.type NOT IN ('issue.created','issue.snapshot') THEN payload
-   WHEN COALESCE(payload -> 'links', 'null') IN ('null','[]') THEN '{}'
-   ELSE json_object('links', payload -> 'links')
- END FROM events WHERE id = e.id)`
+const linkHistoryPayload = `CASE
+   WHEN e.type NOT IN ('issue.created','issue.snapshot') THEN e.payload
+   WHEN COALESCE(e.payload -> 'links', 'null') IN ('null','[]') THEN '{}'
+   ELSE json_object('links', e.payload -> 'links')
+ END`
 
 // federationFoldEventsForProjectsQuery reads own history for the target
 // projects through idx_events_project and external moved/relocated issue
@@ -2295,16 +2294,14 @@ func federationFoldEventsForProjectsQuery(projectIDs []int64, eventTypes []strin
 		typeFilter = " AND e.type IN (" + strings.Join(placeholders, ",") + ")"
 	}
 	payload, order := "e.payload", " ORDER BY id ASC"
-	external := "events e ON e.issue_uid = u.uid"
-	relocation := "events m ON m.uid = json_extract(reset.payload,'$.move_event_uid')"
 	if linksOnly {
 		payload, order = linkHistoryPayload, "" // FoldEvents sorts by logical clock.
-		// SQLite matches the partial index only with literal event types.
-		types := " IN (" + feddb.FederationLinkAffectingEventTypesSQL() + ")"
-		typeFilter = " AND e.type" + types
-		// Seek by issue or event UID, then read clocks past payload from the covering index.
-		external = "events h ON h.issue_uid = u.uid CROSS JOIN events e INDEXED BY idx_events_link_history ON e.project_id = h.project_id AND e.id = h.id"
-		relocation = "events h ON h.uid = json_extract(reset.payload,'$.move_event_uid') CROSS JOIN events m INDEXED BY idx_events_link_history ON m.project_id = h.project_id AND m.id = h.id AND m.type" + types
+		// SQLite uses idx_events_link_changes only when the query repeats its condition.
+		var types []string
+		for _, eventType := range feddb.FederationLinkAffectingEventTypes() {
+			types = append(types, "e.type='"+eventType+"'")
+		}
+		typeFilter = " AND (" + strings.Join(types, " OR ") + ") IS TRUE"
 	}
 	//nolint:gosec // G202: only fixed SQL clauses and bound placeholder indices are concatenated.
 	query := `
@@ -2327,7 +2324,7 @@ WITH target_projects(id) AS MATERIALIZED (
        SELECT reset.issue_uid, reset.project_id, m.project_id,
               m.hlc_physical_ms, m.hlc_counter, m.origin_instance_uid, m.uid
          FROM events reset
-         JOIN ` + relocation + ` AND m.type = 'issue.snapshot'
+         JOIN events m ON m.uid = json_extract(reset.payload,'$.move_event_uid') AND m.type = 'issue.snapshot'
         WHERE reset.type = 'sync.reset_required'
           AND +reset.issue_uid IS NOT NULL
           AND reset.issue_uid NOT IN (SELECT uid FROM moved_uids)
@@ -2352,7 +2349,7 @@ FROM (
   SELECT e.id, e.uid, e.origin_instance_uid, p.uid AS project_uid, e.issue_uid, e.related_issue_uid,
          e.type, e.actor, ` + payload + ` AS payload, e.hlc_physical_ms, e.hlc_counter, e.created_at
     FROM ext_uids u
-    CROSS JOIN ` + external + `
+    CROSS JOIN events e ON e.issue_uid = u.uid
     JOIN projects p ON p.id = e.project_id
    WHERE e.project_id NOT IN (SELECT id FROM target_projects)
      AND (e.issue_uid IN (SELECT uid FROM moved_uids)

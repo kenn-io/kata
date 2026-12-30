@@ -12,8 +12,3 @@ func CronDefinitionEventTypesSQL() string {
 	}
 	return db.SQLStringList(names)
 }
-
-// FederationLinkAffectingEventTypesSQL quotes the link event types for use inside IN (...).
-func FederationLinkAffectingEventTypesSQL() string {
-	return db.SQLStringList(FederationLinkAffectingEventTypes())
-}

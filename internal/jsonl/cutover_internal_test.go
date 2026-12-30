@@ -303,6 +303,8 @@ func indexOnlySource(t *testing.T, version int) string {
 		_, err = source.ExecContext(t.Context(), `ALTER TABLE import_mappings DROP COLUMN source_snapshot`)
 		require.NoError(t, err)
 	}
+	_, err = source.ExecContext(t.Context(), testfix.LinkHistorySchema74SQL)
+	require.NoError(t, err)
 	if version < 51 {
 		// Schema 51 replaced the released schema 43 index with a header-UID index.
 		var raw []byte
@@ -363,7 +365,7 @@ func TestAutoCutoverIndexesHistoricalCloseMessages(t *testing.T) {
 	source, err := sqlitestore.Open(ctx, path)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = source.Close() })
-	_, err = source.ExecContext(ctx, testfix.DropCloseMessageSearchSQL+`DROP INDEX idx_events_link_history; DROP INDEX idx_events_next_claim; UPDATE meta SET value='68' WHERE key='schema_version'`)
+	_, err = source.ExecContext(ctx, testfix.DropCloseMessageSearchSQL+`DROP INDEX idx_events_link_changes; DROP INDEX idx_events_next_claim; UPDATE meta SET value='68' WHERE key='schema_version'`)
 	require.NoError(t, err)
 	project, err := source.CreateProject(ctx, "example-project")
 	require.NoError(t, err)

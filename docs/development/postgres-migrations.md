@@ -832,3 +832,7 @@ pre-upgrade backup and matching older binary.
 
 SQLite upgrades
 [in place](../operations/backup-restore.md#slow-or-interrupted-upgrade-startup).
+
+## Schema 75: smaller SQLite link index
+
+Schema 75 advances the version without changing the PostgreSQL schema or data.

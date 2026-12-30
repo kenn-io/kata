@@ -287,6 +287,8 @@ index keys each message by event ID, so earlier close messages stay searchable
 after a reopen.
 
 Schema 70 adds `idx_events_link_history` to SQLite for federation link replay.
+Schema 75 replaces it with the smaller `idx_events_link_changes`; an upgrade that
+starts before schema 70 skips creating the index it would drop.
 
 Schema 71 rebuilds `issue_sync_bindings` in place to allow different
 providers on a project while preserving binding IDs and status rows.

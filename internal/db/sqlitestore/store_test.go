@@ -288,7 +288,7 @@ func checkIssueSyncBindingRebuild(t *testing.T, from int) {
 	}
 	assert.Equal(t, 1, count(`SELECT count(*) FROM pragma_foreign_key_list('issue_sync_status') WHERE "table"='issue_sync_bindings' AND "from"='binding_id' AND on_delete='CASCADE'`))
 	assert.Zero(t, count(`SELECT count(*) FROM pragma_foreign_key_check`))
-	assert.Equal(t, 1, count(linkHistory))
+	assert.Zero(t, count(linkHistory))
 
 	d, err := sqlitestore.Open(ctx, path)
 	require.NoError(t, err)

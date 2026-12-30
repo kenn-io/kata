@@ -1,0 +1,1 @@
+-- Schema 75 replaces a SQLite link history index only.
