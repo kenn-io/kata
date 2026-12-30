@@ -55,3 +55,18 @@ it.each([
   expect(document.querySelector('.promo-notice')).toBeNull()
   expect(onReport).not.toHaveBeenCalled()
 })
+
+it('waits for a background tab to become visible', async () => {
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+  const fetch = vi.fn(claimed)
+  component = mount(PromoNotice, { target: document.body, props: { fetch, onReport: vi.fn() } })
+  flushSync()
+  expect(fetch).not.toHaveBeenCalled()
+
+  visibility.mockReturnValue('visible')
+  document.dispatchEvent(new Event('visibilitychange'))
+  document.dispatchEvent(new Event('visibilitychange'))
+  await vi.waitFor(() => expect(document.querySelector('a')).not.toBeNull())
+  expect(fetch).toHaveBeenCalledOnce()
+  visibility.mockRestore()
+})
