@@ -250,6 +250,7 @@ none.
 | `KATA_POSTGRES_SCHEMA_OWNER` | Trusted owner role for the selected schema. Required in `validate` mode. |
 | `KATA_POSTGRES_ALLOW_INSECURE` | Set to `1` only to permit a non-loopback Postgres connection without server-identity-verified TLS. |
 | `KATA_AUTHOR` | Default actor for mutations. |
+| `KENN_NO_PROMO` | Set to `1` to never show the one-time [Kenn app notice](#kenn-app-notice). |
 | `KATA_TEAMMATE` | Default teammate for CLI issue writes. `--teammate` overrides it. Leave it unset to infer Claude Code or Codex for display only, or set `KATA_TEAMMATE=` to opt out of [session attribution](cli.md#session-attribution). |
 | `KATA_CLOSE_TRANSCRIPT_ENABLED` | Overrides `[close.transcript].enabled` for the process that runs `kata close`. Takes `true`, `false` or `auto`; `false` also ignores the file's other transcript settings. An invalid value warns and the close proceeds without a transcript. Set it again when retrying a keyed close that used it. |
 | `KATA_TRANSCRIPT_AGENT` | Agent name for an explicit `KATA_TRANSCRIPT_SESSION_ID`, using the token rules above; setting it skips variable discovery, and an agent alone warns and skips attachment. Preserves the original agent when replaying a keyed close from another shell. |
@@ -1946,6 +1947,25 @@ you opt in or set `TELEMETRY_ENABLED=1`. Setting any of
 `KATA_TELEMETRY_ENABLED=0`, `TELEMETRY_ENABLED=0`, `DO_NOT_TRACK`, or `CI`
 turns it off. Development builds never send telemetry.
 Tagged `go install` builds report their release version but send no usage telemetry because they lack version control revision metadata.
+
+## Kenn app notice
+
+Kata mentions the Kenn app private beta once per `KATA_HOME`. The notice appears
+as a line on stderr after `kata init`, `kata daemon start`, or
+`kata daemon restart` succeeds in a terminal, or as a banner in the web UI,
+whichever comes first. The banner appears only in your own browser on a daemon
+without accounts, never on a shared one. People who already have the Kenn app
+never see it: Kata checks for the `Kenn` folder that the app creates in your user
+config directory. The file `kenn-app-notice-seen` in `KATA_HOME` records that it
+was shown.
+
+If you turned on [usage reporting](#usage-reporting), Kata reports that the
+banner was shown and that its link was clicked, with no other details about the
+notice. Otherwise it reports nothing. The terminal line never reports anything.
+
+To never show it, set `disable_promo = true` at the top of
+`<KATA_HOME>/config.toml` or `KENN_NO_PROMO=1` in the environment of the daemon
+and your shell.
 
 ## Federation credentials
 

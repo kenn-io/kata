@@ -494,6 +494,9 @@ func RequireBrowserSession(manager *WebSessionManager, policy ListenerPolicy, ne
 	})
 }
 
+// PromoClaimPath is the browser-only route that claims the Kenn app notice.
+const PromoClaimPath = "/api/v1/ui/promo"
+
 func webLocalSPARequestAllowed(r *http.Request) bool {
 	switch r.URL.Path {
 	case "/api/v1/daemon/settings":
@@ -504,7 +507,7 @@ func webLocalSPARequestAllowed(r *http.Request) bool {
 		return r.Method == http.MethodGet
 	case "/api/v1/ui/session":
 		return r.Method == http.MethodDelete
-	case "/api/v1/projects", "/api/v1/ui/telemetry", "/api/v1/ui/github-import":
+	case "/api/v1/projects", "/api/v1/ui/telemetry", "/api/v1/ui/github-import", PromoClaimPath:
 		return r.Method == http.MethodPost
 	}
 	if strings.HasPrefix(r.URL.Path, WebDaemonProxyPrefix+"/") {

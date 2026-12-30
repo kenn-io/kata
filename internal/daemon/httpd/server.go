@@ -155,6 +155,8 @@ type Config struct {
 	// CloseThrottle controls whether the opt-in sibling-burst and repeated-
 	// message guards run on close. Zero-value means "guards off".
 	CloseThrottle CloseThrottlePolicy
+	// DisablePromo turns off the one-time Kenn app notice.
+	DisablePromo bool
 	// FileEvidence configures local roots allowed for file close evidence.
 	FileEvidence config.FileEvidenceConfig
 

@@ -9,6 +9,9 @@ vi.mock('./lib/kata/projection', async (importOriginal) => {
   return { ...original, normalizeKataUISnapshot: vi.fn(original.normalizeKataUISnapshot) }
 })
 
+// The notice posts once on load. These tests count the requests of the app itself.
+vi.mock('./components/PromoNotice.svelte', () => ({ default: () => {} }))
+
 import App from './App.svelte'
 import { TaskDrafts } from './lib/kata/taskDrafts'
 import { normalizeKataUISnapshot } from './lib/kata/projection'

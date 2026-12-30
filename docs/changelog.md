@@ -9,6 +9,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- `kata init`, `kata daemon start`, or the web UI now mentions the Kenn app
+  private beta once per `KATA_HOME`. Set `KENN_NO_PROMO=1` or
+  `disable_promo = true` to never see it. See
+  [Kenn app notice](reference/configuration.md#kenn-app-notice).
 - Set and clear several issue metadata keys in one [`kata meta set`](reference/metadata.md#kata-meta-set)
   command. Repeat `--meta key=value` and `--unset key` to apply all changes
   together. If any key fails validation, the issue stays unchanged.

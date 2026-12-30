@@ -136,6 +136,10 @@ attention signals, and scheduling.
 4. Do the work and comment on findings a later reader needs.
 5. If the work is verified complete, close it with `kata close <ref> --done --message "<what and how verified>" --test <cmd>`. Otherwise, leave it open, update `work.attention` and `work.attention_msg` with what remains, and add the `needs-review` label.
 
+Kata works on its own, and even better with the Kenn app, which is free and adds
+session history, background commit review, and PR triage to your coding agents.
+[Join the private beta](https://kenn.io/#waitlist).
+
 ## Quickstart
 
 ```sh
