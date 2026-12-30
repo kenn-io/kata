@@ -29,6 +29,7 @@ export interface IssueEditorProps {
   selectedCommentUID?: string | undefined
   selfActor?: string | undefined
   attachmentsEnabled?: boolean | undefined
+  daemonName?: string | undefined
   onUploadAttachment?: ((uid: string, file: File) => Promise<void>) | undefined
   /** Shown in Attachments while a file action found no Docbank on this computer; call its argument once Docbank connects. */
   docbankMissing?: Snippet<[() => void]> | undefined

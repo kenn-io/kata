@@ -55,18 +55,45 @@ func newMetaSetCmd() *cobra.Command {
 	var ifMatch string
 	var ifValue string
 	var ifAbsent bool
+	var sets, unsets []string
 	cmd := &cobra.Command{
-		Use:   "set <ref> <key> <value>",
-		Short: "set one metadata key",
+		Use:   "set <ref> (<key> <value> | [--meta key=value]... [--unset key]...)",
+		Short: "set or clear issue metadata keys together",
 		Long: `Set <key> to <value>. Values are strings unless --json-value. --if-absent,
 --if-value, and --if-match make the write conditional.
+
+To change several keys together, pass <ref> and one or more --meta key=value
+or --unset key flags. Give each key only once. --json-value applies to every
+--meta value. Use --if-match to require a revision for the whole patch.
+
 See kata meta --help for the keys agents use.`,
 		Example: `  kata meta set abc4 work.attention stuck --agent
   kata meta set abc4 work.attention_msg "waiting on schema review" --agent
-  kata meta set abc4 someday true --json-value --agent`,
-		Args: cobra.ExactArgs(3),
+  kata meta set abc4 someday true --json-value --agent
+  kata meta set abc4 --meta work.pr_url=https://example.com/pull/2 --unset work.pr_state --agent`,
+		Args: func(cmd *cobra.Command, args []string) error {
+			several := len(sets)+len(unsets) > 0
+			switch {
+			case several && len(args) != 1:
+				return &cli.Error{
+					Message: "pass only the issue ref with --meta or --unset",
+					Kind:    cli.KindUsage, ExitCode: cli.ExitUsage,
+				}
+			case !several && len(args) == 1:
+				return &cli.Error{
+					Message: "pass <key> <value> after the issue ref, or --meta or --unset",
+					Kind:    cli.KindUsage, ExitCode: cli.ExitUsage,
+				}
+			case !several:
+				return cobra.ExactArgs(3)(cmd, args)
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			value, err := parseMetaSetValue(args[1], args[2], jsonValue)
+			if len(args) == 1 {
+				return runMetaSetSeveral(cmd, args[0], sets, unsets, jsonValue, ifMatch)
+			}
+			value, err := parseMetaSetValue(args[1], args[2], jsonValue, "`kata meta unset`")
 			if err != nil {
 				return err
 			}
@@ -77,10 +104,12 @@ See kata meta --help for the keys agents use.`,
 			if err != nil {
 				return err
 			}
-			return runMetaPatchGuarded(cmd, args[0], args[1], value, ifMatch, "set", guard)
+			return runMetaPatchGuarded(cmd, args[0], []metaChange{{args[1], value}}, ifMatch, "set", guard)
 		},
 	}
-	cmd.Flags().BoolVar(&jsonValue, "json-value", false, "treat value and --if-value as raw JSON")
+	cmd.Flags().StringArrayVar(&sets, "meta", nil, "metadata key=value to set (repeatable)")
+	cmd.Flags().StringArrayVar(&unsets, "unset", nil, "metadata key to clear (repeatable)")
+	cmd.Flags().BoolVar(&jsonValue, "json-value", false, "treat value, --meta values, and --if-value as raw JSON")
 	cmd.Flags().StringVar(&ifMatch, "if-match", "", "expected issue revision (N or rev-N)")
 	cmd.Flags().StringVar(&ifValue, "if-value", "", "apply only when the key has this value")
 	cmd.Flags().BoolVar(&ifAbsent, "if-absent", false, "apply only when the key does not exist")
@@ -105,7 +134,7 @@ func newMetaUnsetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return runMetaPatchGuarded(cmd, args[0], args[1], jsontext.Value("null"), ifMatch, "unset", guard)
+			return runMetaPatchGuarded(cmd, args[0], []metaChange{{args[1], jsontext.Value("null")}}, ifMatch, "unset", guard)
 		},
 	}
 	cmd.Flags().StringVar(&ifMatch, "if-match", "", "expected issue revision (N or rev-N)")
@@ -173,8 +202,8 @@ type metaGetKeyJSON struct {
 	Value    jsontext.Value `json:"value"`
 }
 
-func parseMetaSetValue(key, raw string, asJSON bool) (jsontext.Value, error) {
-	message := "null is not allowed with --json-value; use `kata meta unset` to clear a key"
+func parseMetaSetValue(key, raw string, asJSON bool, clearWith string) (jsontext.Value, error) {
+	message := "null is not allowed with --json-value; use " + clearWith + " to clear a key"
 	switch metadata.IssueRegistry[key].Type {
 	case metadata.TypeAttention:
 		message = metadata.AttentionValuesMessage + "; " + message
@@ -247,19 +276,81 @@ func metaUnsetGuardFromFlags(
 	return &metaPatchGuard{Key: key, IfValue: &expectedJSON}, nil
 }
 
+// metaChange is one key of a metadata patch. A null value clears the key.
+type metaChange struct {
+	key   string
+	value jsontext.Value
+}
+
+func (c metaChange) action() string {
+	if c.value.Kind() == 'n' {
+		return "unset"
+	}
+	return "set"
+}
+
+// runMetaSetSeveral writes all --meta and --unset keys in one request, so the
+// issue gets at most one new revision and one event.
+func runMetaSetSeveral(cmd *cobra.Command, rawRef string, sets, unsets []string, asJSON bool, ifMatch string) error {
+	if cmd.Flags().Changed("if-value") || cmd.Flags().Changed("if-absent") {
+		return &cli.Error{
+			Message: "--if-value and --if-absent check a single key; use --if-match with --meta or --unset",
+			Kind:    cli.KindValidation, ExitCode: cli.ExitValidation,
+		}
+	}
+	if asJSON && len(sets) == 0 {
+		return &cli.Error{
+			Message: "--json-value requires --meta; --unset takes no value",
+			Kind:    cli.KindValidation, ExitCode: cli.ExitValidation,
+		}
+	}
+	if err := cli.ValidateMetaIfMatchFlag(cmd, ifMatch); err != nil {
+		return err
+	}
+	changes := make([]metaChange, 0, len(sets)+len(unsets))
+	for _, entry := range sets {
+		key, raw, err := splitMetaFlag(entry)
+		if err != nil {
+			return err
+		}
+		value, err := parseMetaSetValue(key, raw, asJSON, "--unset")
+		if err != nil {
+			return &cli.Error{
+				Message: fmt.Sprintf("--meta %q: %v", key, err),
+				Kind:    cli.KindValidation, ExitCode: cli.ExitValidation,
+			}
+		}
+		changes = append(changes, metaChange{key, value})
+	}
+	for _, key := range unsets {
+		changes = append(changes, metaChange{key, jsontext.Value("null")})
+	}
+	return runMetaPatchGuarded(cmd, rawRef, changes, ifMatch, "set", nil)
+}
+
 func runMetaPatch(cmd *cobra.Command, rawRef, key string, value jsontext.Value, ifMatch, verb string) error {
-	return runMetaPatchGuarded(cmd, rawRef, key, value, ifMatch, verb, nil)
+	return runMetaPatchGuarded(cmd, rawRef, []metaChange{{key, value}}, ifMatch, verb, nil)
 }
 
 func runMetaPatchGuarded(
 	cmd *cobra.Command,
-	rawRef, key string,
-	value jsontext.Value,
+	rawRef string,
+	changes []metaChange,
 	ifMatch, verb string,
 	guard *metaPatchGuard,
 ) error {
-	if strings.TrimSpace(key) == "" {
-		return &cli.Error{Message: "metadata key must not be empty", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+	patch := make(map[string]any, len(changes))
+	for _, change := range changes {
+		if strings.TrimSpace(change.key) == "" {
+			return &cli.Error{Message: "metadata key must not be empty", Kind: cli.KindValidation, ExitCode: cli.ExitValidation}
+		}
+		if _, exists := patch[change.key]; exists {
+			return &cli.Error{
+				Message: fmt.Sprintf("metadata key %q is given more than once", change.key),
+				Kind:    cli.KindValidation, ExitCode: cli.ExitValidation,
+			}
+		}
+		patch[change.key] = change.value
 	}
 	ctx, baseURL, pid, ref, err := cli.ResolveIssueRefForWrite(cmd, rawRef, false)
 	if err != nil {
@@ -279,7 +370,7 @@ func runMetaPatchGuarded(
 			return err
 		}
 	}
-	options := metadataclient.PatchOptions(pid, ref.RefForAPI, map[string]any{key: value}, etag)
+	options := metadataclient.PatchOptions(pid, ref.RefForAPI, patch, etag)
 
 	if guard != nil {
 		encoded, err := json.Marshal(guard)
@@ -294,12 +385,31 @@ func runMetaPatchGuarded(
 	bs, err := sendMetaPatch(ctx, client, baseURL, options)
 	if err != nil {
 		var apiErr *cli.Error
-		if errors.As(err, &apiErr) && apiErr.Code == "invalid_metadata_value" && metadata.IssueRegistry[key].Type == metadata.TypeBool && value.Kind() == '"' {
-			apiErr.Hint = "use true --json-value or false --json-value"
+		if errors.As(err, &apiErr) && apiErr.Code == "invalid_metadata_value" {
+			if hint := metaBooleanHint(cmd, changes); hint != "" {
+				apiErr.Hint = hint
+			}
 		}
 		return err
 	}
-	return printMetaPatch(cmd, bs, verb, key, ref.ProjectName)
+	return printMetaPatch(cmd, bs, verb, changes, ref.ProjectName)
+}
+
+// metaBooleanHint explains a refused boolean key that was sent as a string.
+func metaBooleanHint(cmd *cobra.Command, changes []metaChange) string {
+	for _, change := range changes {
+		if metadata.IssueRegistry[change.key].Type != metadata.TypeBool || change.value.Kind() != '"' {
+			continue
+		}
+		if cmd.Flags().Changed("meta") {
+			if asJSON, err := cmd.Flags().GetBool("json-value"); err == nil && asJSON {
+				return fmt.Sprintf("use --meta %[1]s=true or --meta %[1]s=false, without quotes around the value", change.key)
+			}
+			return change.key + " takes true or false as JSON; pass --json-value, which reads every --meta value as JSON"
+		}
+		return "use true --json-value or false --json-value"
+	}
+	return ""
 }
 
 func sendMetaPatch(ctx context.Context, client *http.Client, baseURL string, options *generated.PatchIssueMetadataRequestOptions) ([]byte, error) {
@@ -397,7 +507,7 @@ func scheduleSomedayHint(cmd *cobra.Command, body []byte, issue metadataclient.M
 	})
 }
 
-func printMetaPatch(cmd *cobra.Command, bs []byte, verb, key, requestedProject string) error {
+func printMetaPatch(cmd *cobra.Command, bs []byte, verb string, changes []metaChange, requestedProject string) error {
 	mode := cli.CurrentOutputMode()
 	if cmd.Name() == "schedule" && verb == "set" {
 		var out metaPatchResponse
@@ -413,13 +523,11 @@ func printMetaPatch(cmd *cobra.Command, bs []byte, verb, key, requestedProject s
 		return cli.EmitJSON(cmd.OutOrStdout(), jsontext.Value(bs))
 	}
 	display, rev, changed, err := metaPatchForOutput(cmd, bs, requestedProject)
-	if err != nil {
+	if err != nil || cli.Flags.Quiet {
 		return err
 	}
-	if mode == cli.OutputAgent {
-		if cli.Flags.Quiet {
-			return nil
-		}
+	if mode == cli.OutputAgent && !cmd.Flags().Changed("meta") && !cmd.Flags().Changed("unset") {
+		key := changes[0].key
 		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK meta %s %s key=%s revision=%s changed=%t\n",
 			textsafe.Line(verb), cli.AgentValue(display), cli.AgentValue(key), rev, changed); err != nil {
 			return err
@@ -431,12 +539,26 @@ func printMetaPatch(cmd *cobra.Command, bs []byte, verb, key, requestedProject s
 			cli.AgentRowField("changed", strconv.FormatBool(changed)),
 		)
 	}
-	if cli.Flags.Quiet {
-		return nil
+	if mode == cli.OutputAgent {
+		if _, err := fmt.Fprintf(cmd.OutOrStdout(), "OK meta set %s count=%d revision=%s changed=%t\n",
+			cli.AgentValue(display), len(changes), rev, changed); err != nil {
+			return err
+		}
 	}
-	_, err = fmt.Fprintf(cmd.OutOrStdout(), "meta %s %s %s %s\n",
-		textsafe.Line(verb), textsafe.Line(display), textsafe.Line(key), textsafe.Line(rev))
-	return err
+	for _, change := range changes {
+		if mode == cli.OutputAgent {
+			err = cli.WriteAgentKVRow(cmd.OutOrStdout(),
+				cli.AgentRowField("key", change.key),
+				cli.AgentRowField("action", change.action()))
+		} else {
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "meta %s %s %s %s\n",
+				change.action(), textsafe.Line(display), textsafe.Line(change.key), rev)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func printMetaGet(cmd *cobra.Command, issue metadataclient.MetaIssueWire, key string) error {

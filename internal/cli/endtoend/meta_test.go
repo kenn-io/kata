@@ -30,6 +30,28 @@ func TestMetaSetStoresJSONStringAndGetReturnsValue(t *testing.T) {
 	assert.Equal(t, "needs-human", getOut)
 }
 
+func TestMetaSetChangesSeveralKeysTogether(t *testing.T) {
+	env, dir, pid := realdaemon.SetupCLIWorkspace(t)
+	ref := realdaemon.CreateIssue(t, env, pid, "several metadata keys")
+	realdaemon.RunCLI(t, env, dir, "meta", "set", ref, "work.pr_state", "merged")
+
+	realdaemon.RunCLI(t, env, dir, "meta", "set", ref, "--if-match", "2",
+		"--meta", "work.pr_url=https://example.com/pull/2", "--meta", "work.attention=ok", "--unset", "work.pr_state")
+	issue := fetchMetaIssueViaHTTP(t, env, pid, ref)
+	require.JSONEq(t, `{"work.pr_url":"https://example.com/pull/2","work.attention":"ok"}`, string(issue.Issue.Metadata))
+	assert.Equal(t, int64(3), issue.Issue.Revision, "one write makes one revision")
+
+	_, err := realdaemon.RunCLICapture(t, env, dir, "meta", "set", ref, "--if-match", "rev-2",
+		"--meta", "work.attention=stuck", "--unset", "work.pr_url")
+	require.ErrorContains(t, err, "revision_conflict")
+	_, err = realdaemon.RunCLICapture(t, env, dir, "meta", "set", ref,
+		"--meta", "work.branch=topic", "--meta", "work.attention=invalid", "--unset", "work.pr_url")
+	require.ErrorContains(t, err, "invalid_metadata_value")
+	after := fetchMetaIssueViaHTTP(t, env, pid, ref)
+	assert.Equal(t, issue.Issue.Revision, after.Issue.Revision)
+	assert.JSONEq(t, string(issue.Issue.Metadata), string(after.Issue.Metadata))
+}
+
 type metaIssueResponse struct {
 	Issue struct {
 		ShortID  string         `json:"short_id"`
