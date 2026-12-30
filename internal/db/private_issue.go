@@ -536,10 +536,12 @@ func ReplacePrivateIssueHome(ctx context.Context, tx *sql.Tx, fromUID, toUID str
 		return nil
 	}
 	length := strconv.Itoa(privateIssueUIDLen)
+	//nolint:gosec // G202: only fixed fragments are concatenated; values are bound.
 	if _, err := tx.ExecContext(ctx, `UPDATE meta SET value=$1 || substr(value,`+strconv.Itoa(privateIssueUIDLen+1)+`)
  WHERE key IN (SELECT m.key FROM `+privateIssueJoin+` WHERE substr(m.value,1,`+length+`)=$2)`, toUID, fromUID); err != nil {
 		return fmt.Errorf("follow shared project of private issues: %w", err)
 	}
+	//nolint:gosec // G202: only fixed fragments are concatenated; values are bound.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key IN (SELECT m.key FROM `+privateIssueJoin+`
  JOIN projects p ON p.id=i.project_id WHERE p.uid=$1 AND substr(m.value,1,`+length+`)=$1)`, toUID); err != nil {
 		return fmt.Errorf("release issues of a merged shared project: %w", err)
@@ -574,6 +576,7 @@ func dropPrivateIssues(ctx context.Context, tx *sql.Tx, p FoldProjection, projec
 	if len(p.Issues) == 0 {
 		return nil
 	}
+	//nolint:gosec // G202: only fixed fragments are concatenated; values are bound.
 	rows, err := tx.QueryContext(ctx, `SELECT i.uid FROM `+privateIssueJoin+` JOIN projects p ON p.id=i.project_id
  WHERE i.project_id<>$1 AND NOT `+sharedHolderSQL("p"), projectID)
 	if err != nil {
