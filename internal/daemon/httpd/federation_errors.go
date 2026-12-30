@@ -16,6 +16,9 @@ func FederationReadOnlyError(err error) error {
 	if errors.Is(err, db.ErrPrivateIssueSharedElsewhere) {
 		return api.NewError(409, "private_issue_shared_elsewhere", db.ErrPrivateIssueSharedElsewhere.Error(), "", nil)
 	}
+	if errors.Is(err, db.ErrPrivateIssueGoneFromHub) {
+		return api.NewError(409, "private_issue_gone_from_hub", db.ErrPrivateIssueGoneFromHub.Error(), "", nil)
+	}
 	if errors.Is(err, db.ErrFederatedMoveUnsharedHistory) {
 		return api.NewError(409, "federated_move_unsupported", db.ErrFederatedMoveUnsharedHistory.Error(), "", nil)
 	}

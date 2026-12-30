@@ -233,9 +233,9 @@ func TestRejoinReturnedIssueSyncsWithoutStalling(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// A hub that purged a task while it was private gets the whole task when it
-// returns, instead of edits to a task it no longer knows.
-func TestRejoinReturnedIssueRestoresPurgedHubCopy(t *testing.T) {
+// A task that its hub purged while it was private cannot return. The hub would
+// refuse edits to a task it no longer knows and stop the project's uploads.
+func TestRejoinRefusesReturnOfPurgedIssue(t *testing.T) {
 	ctx := t.Context()
 	hub, projects := newMoveDeliveryHub(t, "shared-purge")
 	spoke := newMoveDeliverySpoke(t, hub, projects, "new-actor")
@@ -282,12 +282,14 @@ func TestRejoinReturnedIssueRestoresPurgedHubCopy(t *testing.T) {
 	require.Equal(t, private.ID, kept.ProjectID)
 	_, err = spoke.env.DB.LeaveFederationReplica(ctx, project.ID)
 	require.NoError(t, err)
-	move(private, project)
+	_, err = spoke.env.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: kept.ID, FromProjectID: private.ID, ToProjectID: project.ID, IfMatchRev: kept.Revision, Actor: "new-actor"})
+	require.ErrorIs(t, err, db.ErrPrivateIssueGoneFromHub)
+	unchanged, err := spoke.env.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, kept, unchanged)
+	followup, _, err := spoke.env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "still syncing", Author: "new-actor"})
+	require.NoError(t, err)
 	reconnect()
-	for name, side := range map[string]db.Storage{"hub": hub.DB, "spoke": spoke.env.DB} {
-		restored, err := side.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
-		require.NoError(t, err, name)
-		require.Equal(t, projects[0].UID, restored.ProjectUID, name)
-		require.Equal(t, body, restored.Body, name)
-	}
+	_, err = hub.DB.IssueByUID(ctx, followup.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
 }

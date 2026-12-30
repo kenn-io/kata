@@ -63,35 +63,15 @@ func (d *Store) moveIssueProject(ctx context.Context, in db.MoveIssueProjectIn) 
 	if in.DryRun {
 		return out, tx.Rollback()
 	}
-	if err := db.ApplyPrivateIssueMoves(ctx, tx, false, d.InstanceUID(), in.FromProjectID, in.ToProjectID, out.Events, db.PrivateIssueRecorder{
-		Event: func(event db.Event) error {
-			_, err := d.insertEventTx(ctx, tx, eventInsert{
-				ProjectID: in.ToProjectID,
-				IssueID:   event.IssueID, IssueUID: event.IssueUID,
-				RelatedIssueID: event.RelatedIssueID, RelatedIssueUID: event.RelatedIssueUID,
-				Type: event.Type, Actor: event.Actor, Payload: event.Payload, UID: event.UID,
-				CreatedAt: event.CreatedAt.UTC().Format(sqliteTimeFormat),
-			})
-			return err
-		},
-		Create: func(move db.Event) error {
-			issue, err := issueByIDTx(ctx, tx, *move.IssueID)
-			if err != nil {
-				return err
-			}
-			payload, err := d.federationIssueSnapshotPayload(ctx, tx, issue)
-			if err != nil {
-				return err
-			}
-			if payload, err = db.ReturnedIssuePayload(payload); err != nil {
-				return err
-			}
-			_, err = d.insertEventTx(ctx, tx, eventInsert{
-				ProjectID: in.ToProjectID, IssueID: move.IssueID, IssueUID: move.IssueUID,
-				Type: "issue.created", Actor: move.Actor, Payload: payload,
-			})
-			return err
-		},
+	if err := db.ApplyPrivateIssueMoves(ctx, tx, false, d.InstanceUID(), in.ToProjectID, out.Events, func(event db.Event) error {
+		_, err := d.insertEventTx(ctx, tx, eventInsert{
+			ProjectID: in.ToProjectID,
+			IssueID:   event.IssueID, IssueUID: event.IssueUID,
+			RelatedIssueID: event.RelatedIssueID, RelatedIssueUID: event.RelatedIssueUID,
+			Type: event.Type, Actor: event.Actor, Payload: event.Payload, UID: event.UID,
+			CreatedAt: event.CreatedAt.UTC().Format(sqliteTimeFormat),
+		})
+		return err
 	}); err != nil {
 		return db.MoveIssueProjectOut{}, err
 	}

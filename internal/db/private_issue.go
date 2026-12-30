@@ -5,7 +5,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
@@ -62,6 +61,10 @@ type LocallyMovedIssue struct {
 // after its holder was shared through another hub: the edits made there are not
 // this computer's to publish.
 var ErrPrivateIssueSharedElsewhere = errors.New("issue was shared through another hub after it left this project; create a new issue here and link to it instead")
+
+// ErrPrivateIssueGoneFromHub refuses to return an issue that the shared
+// project's hub left out of its latest history, usually because it purged it.
+var ErrPrivateIssueGoneFromHub = errors.New("this project's hub no longer has the issue; if you just reconnected, sync and retry, otherwise create a new issue here")
 
 // ErrPrivateIssues matches every PrivateIssuesError.
 var ErrPrivateIssues = errors.New("project sharing would expose or change private issues")
@@ -372,39 +375,14 @@ func WithholdPrivateIssueEvents(ctx context.Context, tx *sql.Tx, projectID int64
 	return nil
 }
 
-// PrivateIssueRecorder writes events to the shared project for returned issues.
-type PrivateIssueRecorder struct {
-	// Event stores an event that the hub did not get, under its existing UID.
-	Event func(Event) error
-	// Create stores the issue that move returned as a new one with its current
-	// state, for a hub that no longer has it. See ReturnedIssuePayload.
-	Create func(move Event) error
-}
-
-// ReturnedIssuePayload turns an issue snapshot into the payload of the
-// issue.created event for a hub that purged the issue. A hub takes snapshots
-// only as part of an adoption. Links stay local: their other ends may be
-// private.
-func ReturnedIssuePayload(snapshot string) (string, error) {
-	fields := PayloadMap(jsontext.Value(snapshot))
-	delete(fields, "links")
-	raw, err := json.Marshal(fields, json.Deterministic(true))
-	return string(raw), err
-}
-
 // ApplyPrivateIssueMoves updates the marks after a local move. An issue that
 // leaves a disconnected shared project becomes private. An issue that returns
 // to the shared project it left is published again: whatever the hub did not
 // get is recorded once more in that project, after everything the hub said in
-// the meantime.
-func ApplyPrivateIssueMoves(ctx context.Context, tx *sql.Tx, postgres bool, origin string, fromID, toID int64, moves []Event, record PrivateIssueRecorder) error {
-	var fromUID, toUID string
-	if err := tx.QueryRowContext(ctx, `SELECT f.uid,t.uid FROM projects f,projects t WHERE f.id=$1 AND t.id=$2`, fromID, toID).Scan(&fromUID, &toUID); err != nil {
-		return err
-	}
-	var leftShared bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta WHERE key=$1)
- AND NOT EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=$2)`, FederationHeldCursorPrefix+fromUID, fromID).Scan(&leftShared); err != nil {
+// the meantime. record stores one such event under its existing UID.
+func ApplyPrivateIssueMoves(ctx context.Context, tx *sql.Tx, postgres bool, origin string, toID int64, moves []Event, record func(Event) error) error {
+	var toUID string
+	if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1`, toID).Scan(&toUID); err != nil {
 		return err
 	}
 	var returned, unpublished []Event
@@ -413,6 +391,13 @@ func ApplyPrivateIssueMoves(ctx context.Context, tx *sql.Tx, postgres bool, orig
 		var mark string
 		err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, PrivateIssuePrefix+issueUID).Scan(&mark)
 		if errors.Is(err, sql.ErrNoRows) {
+			// A subtree can take descendants from other projects along.
+			fromUID, _ := StringValue(PayloadMap(jsontext.Value(move.Payload))["from_project_uid"])
+			var leftShared bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects p JOIN meta m ON m.key='`+FederationHeldCursorPrefix+`' || p.uid
+ WHERE p.uid=$1 AND NOT EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=p.id))`, fromUID).Scan(&leftShared); err != nil {
+				return err
+			}
 			if leftShared {
 				if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2)`, PrivateIssuePrefix+issueUID, fromUID+"."+move.UID); err != nil {
 					return fmt.Errorf("mark private issue: %w", err)
@@ -435,14 +420,13 @@ func ApplyPrivateIssueMoves(ctx context.Context, tx *sql.Tx, postgres bool, orig
 		// A hub that purged the issue replaced the project's history without
 		// it. Edits alone would then describe an issue that nobody created.
 		var introduced bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events WHERE issue_uid=$1 AND project_id=$2 AND id<>$3 AND type IN ('issue.created','issue.snapshot','issue.moved'))`, issueUID, toID, move.ID).Scan(&introduced); err != nil {
+		//nolint:gosec // G202: only fixed fragments are concatenated; values are bound.
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events e WHERE e.issue_uid=$1 AND e.project_id=$2 AND e.id<>$3
+ AND (e.type IN ('issue.created','issue.snapshot') OR (e.type='issue.moved' AND NOT `+FederationPrivateEventSQL("e")+`)))`, issueUID, toID, move.ID).Scan(&introduced); err != nil {
 			return err
 		}
 		if !introduced {
-			if err := record.Create(move); err != nil {
-				return fmt.Errorf("record returned issue: %w", err)
-			}
-			continue
+			return ErrPrivateIssueGoneFromHub
 		}
 		events, err := unpublishedPrivateEvents(ctx, tx, toID, issueUID, movedOut, origin)
 		if err != nil {
@@ -462,7 +446,7 @@ func ApplyPrivateIssueMoves(ctx context.Context, tx *sql.Tx, postgres bool, orig
 		if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE id=$1`, event.ID); err != nil {
 			return err
 		}
-		if err := record.Event(event); err != nil {
+		if err := record(event); err != nil {
 			return fmt.Errorf("record returned issue event: %w", err)
 		}
 	}

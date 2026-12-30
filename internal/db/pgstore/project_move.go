@@ -50,36 +50,15 @@ func (s *Store) MoveIssueProject(ctx context.Context, input db.MoveIssueProjectI
 		if input.DryRun {
 			return errMovePreview
 		}
-		return mapSQLError(db.ApplyPrivateIssueMoves(ctx, tx, true, s.InstanceUID(), input.FromProjectID, input.ToProjectID, output.Events, db.PrivateIssueRecorder{
-			Event: func(event db.Event) error {
-				_, err := s.insertEventTx(ctx, tx, eventInsert{
-					ProjectID: input.ToProjectID, ProjectUID: output.Event.ProjectUID, ProjectName: output.Event.ProjectName,
-					IssueID: event.IssueID, IssueUID: event.IssueUID,
-					RelatedIssueID: event.RelatedIssueID, RelatedIssueUID: event.RelatedIssueUID,
-					Type: event.Type, Actor: event.Actor, Payload: event.Payload, UID: event.UID,
-					CreatedAt: event.CreatedAt.UTC().Format(db.EventTimestampFormat),
-				})
-				return err
-			},
-			Create: func(move db.Event) error {
-				issue, err := scanIssue(ctx, tx.QueryRowContext(ctx, issueSelect+` WHERE i.id = $1`, *move.IssueID))
-				if err != nil {
-					return err
-				}
-				payload, err := federationIssueSnapshotPayload(ctx, tx, issue)
-				if err != nil {
-					return err
-				}
-				if payload, err = db.ReturnedIssuePayload(payload); err != nil {
-					return err
-				}
-				_, err = s.insertEventTx(ctx, tx, eventInsert{
-					ProjectID: input.ToProjectID, ProjectUID: move.ProjectUID, ProjectName: move.ProjectName,
-					IssueID: move.IssueID, IssueUID: move.IssueUID,
-					Type: "issue.created", Actor: move.Actor, Payload: payload,
-				})
-				return err
-			},
+		return mapSQLError(db.ApplyPrivateIssueMoves(ctx, tx, true, s.InstanceUID(), input.ToProjectID, output.Events, func(event db.Event) error {
+			_, err := s.insertEventTx(ctx, tx, eventInsert{
+				ProjectID: input.ToProjectID, ProjectUID: output.Event.ProjectUID, ProjectName: output.Event.ProjectName,
+				IssueID: event.IssueID, IssueUID: event.IssueUID,
+				RelatedIssueID: event.RelatedIssueID, RelatedIssueUID: event.RelatedIssueUID,
+				Type: event.Type, Actor: event.Actor, Payload: event.Payload, UID: event.UID,
+				CreatedAt: event.CreatedAt.UTC().Format(db.EventTimestampFormat),
+			})
+			return err
 		}), nil)
 	})
 	if errors.Is(err, errMovePreview) {

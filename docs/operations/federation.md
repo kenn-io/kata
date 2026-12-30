@@ -436,6 +436,9 @@ To share an issue again, disconnect the shared project, move the issue back, and
 reconnect. The hub then gets the edits and comments it missed, except links to
 issues that are still in other projects.
 
+Kata refuses the move back if the hub purged the issue while it was private.
+Create a new issue in the shared project instead.
+
 **Two servers never share a private issue at the same time.** While the project
 it left is connected, you can't enable the project that holds it as a hub
 project, or adopt that project into another hub. Kata refuses with

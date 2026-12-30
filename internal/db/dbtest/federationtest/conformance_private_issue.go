@@ -340,29 +340,57 @@ func checkReturnedPrivateIssue(t *testing.T, store db.Storage) {
 	require.Len(t, pending, 2)
 	require.Equal(t, quick.early.UID, pending[0].UID)
 	require.GreaterOrEqual(t, pending[1].HLCPhysicalMS, pending[0].HLCPhysicalMS)
-	require.Greater(t, pending[0].HLCPhysicalMS+int64(pending[0].HLCCounter), quick.early.HLCPhysicalMS, "the edit is dated at the return")
+	clock := func(event db.Event) db.FoldClock {
+		return db.FoldClock{HLCPhysicalMS: event.HLCPhysicalMS, HLCCounter: int64(event.HLCCounter)}
+	}
+	require.Positive(t, db.CompareClock(clock(pending[0]), clock(quick.early)), "the edit is dated at the return")
 	require.LessOrEqual(t, pending[1].HLCPhysicalMS, returnedAt)
 	resets, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: quick.shared.ID, AfterID: pending[1].ID, Types: []string{db.ProjectScopeResetEventType}, Limit: 10})
 	require.NoError(t, err)
 	require.Len(t, resets, 1, "open pages reload the rebuilt issue")
 
-	// The hub purged the issue in the meantime, so it needs the whole issue.
-	purged := newPrivateIssue(t, store, "purged on hub")
+	// A hub that purged the issue in the meantime has nothing to apply edits to,
+	// even when the issue left and returned before.
+	gone := quick
+	_, err = store.LeaveFederationReplica(ctx, gone.shared.ID)
+	require.NoError(t, err)
+	moveLocally(t, store, gone.issue, gone.shared, gone.holder)
 	_, err = store.(interface {
 		ExecContext(context.Context, string, ...any) (sql.Result, error)
-	}).ExecContext(ctx, `DELETE FROM events WHERE project_id=$1 AND issue_uid=$2`, purged.shared.ID, purged.issue.UID)
+	}).ExecContext(ctx, `DELETE FROM events WHERE project_id=$1 AND issue_uid=$2 AND type<>'issue.moved'`, gone.shared.ID, gone.issue.UID)
 	require.NoError(t, err)
-	moveLocally(t, store, purged.issue, purged.holder, purged.shared)
-	bindRejoinSpokes(t, store, purged.shared)
-	events := pendingPush(t, store, purged.shared)
-	require.Len(t, events, 1)
-	require.Equal(t, "issue.created", events[0].Type)
-	restored, err := store.IssueByUID(ctx, purged.issue.UID, db.IncludeDeletedNo)
+	current, err := store.IssueByUID(ctx, gone.issue.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
-	require.Equal(t, "private text", restored.Body)
-	comments, err = store.CommentsByIssue(ctx, restored.ID)
+	_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: current.ID, FromProjectID: gone.holder.ID, ToProjectID: gone.shared.ID, IfMatchRev: current.Revision, Actor: "new-actor"})
+	require.ErrorIs(t, err, db.ErrPrivateIssueGoneFromHub)
+
+	checkPrivateSubtree(t, store)
+}
+
+// A parent and child from two shared projects keep their own homes.
+func checkPrivateSubtree(t *testing.T, store db.Storage) {
+	t.Helper()
+	ctx := t.Context()
+	var projects []db.Project
+	for _, name := range []string{"parent home", "child home", "subtree holder"} {
+		project, err := store.CreateProject(ctx, name)
+		require.NoError(t, err)
+		projects = append(projects, project)
+	}
+	bindRejoinSpokes(t, store, projects[0], projects[1])
+	parent, child := createHubIssue(t, store, projects[0]), createHubIssue(t, store, projects[1])
+	for _, project := range projects[:2] {
+		_, err := store.LeaveFederationReplica(ctx, project.ID)
+		require.NoError(t, err)
+	}
+	_, _, err := store.CreateLinkAndEvent(ctx,
+		db.CreateLinkParams{FromIssueID: child.ID, ToIssueID: parent.ID, Type: "parent", Author: "new-actor"},
+		db.LinkEventParams{EventType: "issue.linked", EventIssueID: child.ID, FromShortID: child.ShortID, FromUID: child.UID, ToShortID: parent.ShortID, ToUID: parent.UID, Actor: "new-actor"})
 	require.NoError(t, err)
-	require.Len(t, comments, 1)
+	require.Len(t, moveLocally(t, store, parent, projects[0], projects[2]).Issues, 2)
+	moveLocally(t, store, child, projects[2], projects[1])
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: projects[1].ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 2, HubProjectUID: projects[1].UID, Actor: "new-actor", Enabled: true, PushEnabled: true})
+	require.NoError(t, err, "the returned child is no longer private")
 }
 
 func checkUnmarkedPrivateIssue(t *testing.T, store db.Storage) {
