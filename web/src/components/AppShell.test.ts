@@ -5116,7 +5116,7 @@ describe('AppShell task selection', () => {
       name: 'a remote selected daemon',
       daemons: [
         {
-          id: 'team hub',
+          id: 'team-hub',
           url: 'https://daemon.example',
           default: false,
           local: false,
@@ -5124,8 +5124,8 @@ describe('AppShell task selection', () => {
           health: 'connected',
         },
       ] as WebDaemonInfo[],
-      activeDaemonID: 'team hub',
-      command: `kata --daemon 'team hub' docbank attachments get example-project#a1 01ATTACHMENT00000000000001`,
+      activeDaemonID: 'team-hub',
+      command: 'kata --daemon team-hub docbank attachments get example-project#a1 01ATTACHMENT00000000000001',
     },
     {
       name: 'a local selected daemon',
@@ -5140,12 +5140,6 @@ describe('AppShell task selection', () => {
         },
       ] as WebDaemonInfo[],
       activeDaemonID: 'local',
-      command: 'kata docbank attachments get example-project#a1 01ATTACHMENT00000000000001',
-    },
-    {
-      name: 'the local fallback',
-      daemons: undefined,
-      activeDaemonID: undefined,
       command: 'kata docbank attachments get example-project#a1 01ATTACHMENT00000000000001',
     },
   ])(

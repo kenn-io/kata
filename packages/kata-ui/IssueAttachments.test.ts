@@ -103,29 +103,10 @@ it.each([
     await waitFor(() => expect(fetchAttachment).toHaveBeenCalledWith(`/attachments/${id}/content`))
   },
 )
-it('names a remote daemon in the large attachment command with shell quoting', async () => {
-  const writeText = vi.fn().mockResolvedValue(undefined)
-  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
-  const largeID = id.slice(0, -1) + 'D'
-  render(IssueAttachments, {
-    attachmentsEnabled: true,
-    attachments: { [largeID]: { ...entry, name: 'large.png', size: 101 << 20 } },
-    baseURL: '/attachments',
-    issueRef: 'example project#abcd',
-    daemonName: '#team',
-    fetchAttachment: vi.fn(),
-  })
-  const command = `kata --daemon '#team' docbank attachments get 'example project#abcd' ${largeID}`
-  await fireEvent.click(
-    screen.getByRole('button', { name: `Copy download command for large.png: ${command}` }),
-  )
-  expect(writeText).toHaveBeenCalledWith(command)
-})
-
 it('caps image previews at 20 MiB and copies the CLI command above 100 MiB', async () => {
   const writeText = vi.fn().mockResolvedValue(undefined)
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
-  render(IssueAttachments, {
+  const view = render(IssueAttachments, {
     attachmentsEnabled: true,
     attachments: {
       [id.slice(0, -1) + 'B']: { ...entry, size: 21 << 20 },
@@ -139,6 +120,11 @@ it('caps image previews at 20 MiB and copies the CLI command above 100 MiB', asy
   const command = `kata docbank attachments get 'example project#abcd' ${id.slice(0, -1)}C`
   await fireEvent.click(screen.getByRole('button', { name: `Copy download command for large.png: ${command}` }))
   expect(writeText).toHaveBeenCalledWith(command)
+
+  await view.rerender({ daemonName: '#team' })
+  const remoteCommand = `kata --daemon '#team' docbank attachments get 'example project#abcd' ${id.slice(0, -1)}C`
+  await fireEvent.click(screen.getByRole('button', { name: `Copy download command for large.png: ${remoteCommand}` }))
+  expect(writeText).toHaveBeenCalledWith(remoteCommand)
 })
 it('shows an unavailable state while preserving name, type and size', async () => {
   render(IssueAttachments, {
