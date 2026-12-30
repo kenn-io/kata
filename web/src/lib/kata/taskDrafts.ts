@@ -12,6 +12,8 @@ export interface BodyDraft {
   titleStart: string
   revision?: number | undefined
   conflict: boolean
+  // The user closed the editor, so it waits for them to open it again.
+  dismissed?: boolean | undefined
 }
 
 export interface CommentDraft {
@@ -29,6 +31,8 @@ export interface TitleDraft {
   bodyStart: string
   revision?: number | undefined
   conflict: boolean
+  // The user closed the editor, so it waits for them to open it again.
+  dismissed?: boolean | undefined
 }
 
 export interface NoteDraft {
