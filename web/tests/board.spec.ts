@@ -145,6 +145,58 @@ test.describe('on a touch screen', () => {
   })
 })
 
+test('Escape closes an open calendar before the issue drawer around it', async ({ page, kata }) => {
+  const credentials = await kata.launch(page)
+  const issue = await kata.seedIssue(page, credentials, {
+    title: 'Card with a due date',
+    metadata: { deadline_on: '2027-01-12' },
+  })
+  await page.goto(`${kata.origin}/kata?scope=${kata.projectUID}&layout=board`)
+  await page.getByRole('button', { name: issue.title, exact: true }).click()
+
+  const drawer = page.getByRole('dialog', { name: 'Issue detail' })
+  const edit = drawer.getByRole('button', { name: /^Edit due date:/ })
+  await edit.click()
+  const calendar = drawer.getByRole('dialog', { name: 'Due' })
+  await expect(calendar).toBeVisible()
+
+  await page.keyboard.press('Escape')
+  await expect(calendar).toBeHidden()
+  await expect(drawer).toBeVisible()
+  await expect(edit).toBeVisible()
+
+  await page.keyboard.press('Escape')
+  await expect(drawer).toBeHidden()
+})
+
+test('a click that dismisses an empty date row still reaches a control below it', async ({
+  page,
+  kata,
+}) => {
+  const credentials = await kata.launch(page)
+  const issue = await kata.seedIssue(page, credentials, {
+    title: 'Card with a label',
+    labels: ['example'],
+  })
+  await page.goto(`${kata.origin}/kata?scope=${kata.projectUID}&layout=board`)
+  await page.getByRole('button', { name: issue.title, exact: true }).click()
+
+  const drawer = page.getByRole('dialog', { name: 'Issue detail' })
+  await drawer.getByRole('button', { name: 'Scheduled', exact: true }).click()
+  const row = drawer.getByRole('button', { name: 'Scheduled: Pick date' })
+  await expect(row).toBeVisible()
+  // Below the row, so it moves when the row goes. The calendar covers its left part.
+  const addLabel = drawer.getByRole('button', { name: 'Add label' })
+  const before = (await addLabel.boundingBox())!
+
+  // Real mouse events with time between press and release, as a person clicks.
+  await addLabel.click({ delay: 100 })
+  await expect(row).toBeHidden()
+  const field = drawer.getByRole('textbox', { name: 'New label' })
+  await expect(field).toBeVisible()
+  expect((await field.boundingBox())!.y).toBeLessThan(before.y)
+})
+
 // Priority, "Needs you", the hidden count, and "Epic" leave a narrow card little room.
 for (const [width, layout] of [
   [390, 'compact'],
