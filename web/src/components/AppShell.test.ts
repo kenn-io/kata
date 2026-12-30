@@ -4045,6 +4045,82 @@ describe('AppShell', () => {
     )
   })
 
+  describe('a New task dialog closed with text in it', () => {
+    const input = () => screen.queryByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    const open = () => fireEvent.click(screen.getByRole('button', { name: 'New task' }))
+    const props = () => ({
+      route: inboxRoute(),
+      snapshot: snapshot(),
+      loading: false,
+      ...mutationProps(),
+      onNavigate: vi.fn(),
+      onCreateProject: vi.fn(async () => ({ changed: true })),
+    })
+
+    test.each(['Escape', 'Cancel'])('keeps it after %s and a reload', async (how) => {
+      const close = () =>
+        how === 'Cancel'
+          ? fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+          : fireEvent.keyDown(input()!, { key: 'Escape' })
+      const first = render(AppShell, { props: props() })
+      await open()
+      await fireEvent.input(input()!, { target: { value: 'Renew passport' } })
+      await close()
+      expect(input()).toBeNull()
+      await open()
+      expect(input()?.value).toBe('Renew passport')
+      await close()
+      first.unmount()
+
+      render(AppShell, { props: props() })
+      expect(input()).toBeNull()
+      await open()
+      expect(input()?.value).toBe('Renew passport')
+    })
+
+    test.each(['open', 'closed'])(
+      'keeps its project when another opens while %s',
+      async (state) => {
+        const current = snapshot()
+        current.catalog.push({
+          ...current.catalog[0]!,
+          project: { ...current.catalog[0]!.project, id: 8, uid: 'other', name: 'other-project' },
+        })
+        const at = (projectUID: string) => ({
+          ...props(),
+          snapshot: current,
+          route: {
+            kind: 'kata' as const,
+            projectUID,
+            graph: false,
+            filters: { status: [], owner: [], label: [], relationship: [] },
+          },
+        })
+        const view = render(AppShell, { props: at('other') })
+        await open()
+        await fireEvent.input(input()!, { target: { value: 'Renew passport' } })
+        if (state === 'closed') await fireEvent.keyDown(input()!, { key: 'Escape' })
+        await view.rerender(at(current.catalog[0]!.project.uid))
+        if (state === 'closed') await open()
+        expect(screen.getByRole('combobox', { name: 'Project: other-project' })).toBeTruthy()
+      },
+    )
+
+    test('forgets it only on Discard', async () => {
+      const first = render(AppShell, { props: props() })
+      await open()
+      expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull()
+      await fireEvent.input(input()!, { target: { value: 'Renew passport' } })
+      await fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+      expect(input()).toBeNull()
+      await open()
+      expect(input()?.value).toBe('')
+      first.unmount()
+      render(AppShell, { props: props() })
+      expect(input()).toBeNull()
+    })
+  })
+
   test("doesn't turn a restored new task into a subtask of a task-restricted sign-in", async () => {
     const onCreateIssue = vi.fn(async () => {})
     const props = {

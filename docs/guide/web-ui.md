@@ -307,7 +307,8 @@ back gesture closes it.
 
 On a project board, **Add card** at the foot of Open creates an issue in that
 project. Press **Enter** to add and keep typing the next card, or **Esc** to
-close the form. A new card is open and has no owner, labels, or links, so a
+close the form and keep the unsent title for next time. **Discard** throws it
+away. A new card is open and has no owner, labels, or links, so a
 **Closed** status filter or an owner, label, or relationship filter hides it,
 as does a search its title does not match. The board then says the card was
 added but is hidden, and offers **Clear filters**, which returns the board to
