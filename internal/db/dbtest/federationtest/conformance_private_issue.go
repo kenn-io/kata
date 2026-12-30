@@ -371,15 +371,15 @@ func checkReturnedPrivateIssue(t *testing.T, store db.Storage) {
 func checkPrivateSubtree(t *testing.T, store db.Storage) {
 	t.Helper()
 	ctx := t.Context()
-	var projects []db.Project
-	for _, name := range []string{"parent home", "child home", "subtree holder"} {
+	create := func(name string) db.Project {
 		project, err := store.CreateProject(ctx, name)
 		require.NoError(t, err)
-		projects = append(projects, project)
+		return project
 	}
-	bindRejoinSpokes(t, store, projects[0], projects[1])
-	parent, child := createHubIssue(t, store, projects[0]), createHubIssue(t, store, projects[1])
-	for _, project := range projects[:2] {
+	parentHome, childHome, holder := create("parent home"), create("child home"), create("subtree holder")
+	bindRejoinSpokes(t, store, parentHome, childHome)
+	parent, child := createHubIssue(t, store, parentHome), createHubIssue(t, store, childHome)
+	for _, project := range []db.Project{parentHome, childHome} {
 		_, err := store.LeaveFederationReplica(ctx, project.ID)
 		require.NoError(t, err)
 	}
@@ -387,9 +387,9 @@ func checkPrivateSubtree(t *testing.T, store db.Storage) {
 		db.CreateLinkParams{FromIssueID: child.ID, ToIssueID: parent.ID, Type: "parent", Author: "new-actor"},
 		db.LinkEventParams{EventType: "issue.linked", EventIssueID: child.ID, FromShortID: child.ShortID, FromUID: child.UID, ToShortID: parent.ShortID, ToUID: parent.UID, Actor: "new-actor"})
 	require.NoError(t, err)
-	require.Len(t, moveLocally(t, store, parent, projects[0], projects[2]).Issues, 2)
-	moveLocally(t, store, child, projects[2], projects[1])
-	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: projects[1].ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 2, HubProjectUID: projects[1].UID, Actor: "new-actor", Enabled: true, PushEnabled: true})
+	require.Len(t, moveLocally(t, store, parent, parentHome, holder).Issues, 2)
+	moveLocally(t, store, child, holder, childHome)
+	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: childHome.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 2, HubProjectUID: childHome.UID, Actor: "new-actor", Enabled: true, PushEnabled: true})
 	require.NoError(t, err, "the returned child is no longer private")
 }
 
