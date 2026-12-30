@@ -279,6 +279,50 @@ func checkPrivateIssueBlocksSharing(t *testing.T, store db.Storage) {
 		require.NoError(t, err)
 	}
 
+	// Nor does it keep a disconnected project it passed through from returning.
+	transit := newPrivateIssue(t, store, "transit home")
+	between, err := store.CreateProject(ctx, "transit between")
+	require.NoError(t, err)
+	bindRejoinSpokes(t, store, between)
+	_, err = store.LeaveFederationReplica(ctx, between.ID)
+	require.NoError(t, err)
+	moveLocally(t, store, transit.issue, transit.holder, between)
+	final, err := store.CreateProject(ctx, "transit end")
+	require.NoError(t, err)
+	moveLocally(t, store, transit.issue, between, final)
+	_, err = store.EnableProjectFederation(ctx, final.ID, "new-actor")
+	require.NoError(t, err)
+	unrelated, err := store.LocallyMovedIssues(ctx, between.ID)
+	require.NoError(t, err)
+	require.Empty(t, unrelated)
+	bindRejoinSpokes(t, store, between)
+	_, err = store.LocallyMovedIssues(ctx, transit.shared.ID)
+	requireHeldElsewhere(t, err)
+
+	// A move between two connected projects tells the hub, so it does count.
+	connectedA, err := store.CreateProject(ctx, "connected first")
+	require.NoError(t, err)
+	connectedB, err := store.CreateProject(ctx, "connected second")
+	require.NoError(t, err)
+	bindRejoinSpokes(t, store, connectedA, connectedB)
+	known := createHubIssue(t, store, connectedA)
+	moveLocally(t, store, known, connectedA, connectedB)
+	newest, err := store.MaxEventID(ctx)
+	require.NoError(t, err)
+	for _, project := range []db.Project{connectedA, connectedB} {
+		require.NoError(t, store.AcknowledgeFederationPush(ctx, project.ID, newest, nil))
+	}
+	_, err = store.LeaveFederationReplica(ctx, connectedB.ID)
+	require.NoError(t, err)
+	away, err := store.CreateProject(ctx, "after connected move")
+	require.NoError(t, err)
+	moveLocally(t, store, known, connectedB, away)
+	listed, err := store.LocallyMovedIssues(ctx, connectedB.ID)
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	_, err = store.EnableProjectFederation(ctx, away.ID, "new-actor")
+	require.ErrorIs(t, err, db.ErrPrivateIssues, "the first project is still connected and its hub knows the issue")
+
 	// Projects that were never shared do not mark the issues that leave them.
 	first, err := store.CreateProject(ctx, "never shared")
 	require.NoError(t, err)

@@ -246,10 +246,10 @@ func privateIssuesOfProject(ctx context.Context, tx *sql.Tx, projectID int64) ([
  `+sharedHolderSQL("p")+`,away.marked FROM (
   SELECT i.id,1 AS marked FROM `+privateIssueJoin+`
    WHERE i.project_id<>$1 AND (substr(m.value,1,`+strconv.Itoa(privateIssueUIDLen)+`)=(SELECT uid FROM projects WHERE id=$1)
-    OR EXISTS(SELECT 1 FROM events e WHERE e.issue_uid=i.uid AND e.project_id=$1))
+    OR EXISTS(SELECT 1 FROM events e WHERE e.issue_uid=i.uid AND e.project_id=$1 AND NOT `+localMoveSQL("e")+`))
   UNION ALL
   SELECT DISTINCT i.id,0 FROM events e JOIN issues i ON i.uid=e.issue_uid AND i.project_id<>$1
-   WHERE e.project_id=$1 AND NOT EXISTS(SELECT 1 FROM meta m WHERE m.key='`+PrivateIssuePrefix+`' || i.uid)
+   WHERE e.project_id=$1 AND NOT `+localMoveSQL("e")+` AND NOT EXISTS(SELECT 1 FROM meta m WHERE m.key='`+PrivateIssuePrefix+`' || i.uid)
  ) away JOIN issues i ON i.id=away.id JOIN projects p ON p.id=i.project_id ORDER BY p.name,i.id`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list issues moved out of a shared project: %w", err)
@@ -332,14 +332,12 @@ func localDeparture(ctx context.Context, tx *sql.Tx, issueUID string, projectID 
 
 // checkHeldPrivateIssues refuses to share a project that holds an issue the
 // user moved there from another shared project. Unless all is set, only issues
-// that a connected project still knows count. A project that an issue merely
-// passed through holds nothing but this computer's own moves of it.
+// that a connected project still knows count.
 func checkHeldPrivateIssues(ctx context.Context, tx *sql.Tx, projectID int64, all bool) error {
 	//nolint:gosec // G202: only fixed fragments are concatenated; values are bound.
 	rows, err := tx.QueryContext(ctx, `SELECT i.uid,i.short_id,i.title,p.name,h.uid,h.name,
  EXISTS(SELECT 1 FROM federation_bindings b WHERE b.project_id=h.id
-  OR (b.project_id<>i.project_id AND EXISTS(SELECT 1 FROM events e WHERE e.issue_uid=i.uid AND e.project_id=b.project_id
-   AND NOT (e.type='issue.moved' AND e.origin_instance_uid=(SELECT value FROM meta WHERE key='instance_uid'))))) FROM `+privateIssueJoin+`
+  OR (b.project_id<>i.project_id AND EXISTS(SELECT 1 FROM events e WHERE e.issue_uid=i.uid AND e.project_id=b.project_id AND NOT `+localMoveSQL("e")+`))) FROM `+privateIssueJoin+`
  JOIN projects p ON p.id=i.project_id JOIN projects h ON h.uid=substr(m.value,1,`+strconv.Itoa(privateIssueUIDLen)+`)
  WHERE i.project_id=$1 AND h.id<>$1 ORDER BY i.id`, projectID)
 	if err != nil {
@@ -378,6 +376,14 @@ func checkHeldPrivateIssues(ctx context.Context, tx *sql.Tx, projectID int64, al
 func isLocalMove(payload string) bool {
 	snapshot, ok := PayloadMap(jsontext.Value(payload))["snapshot"]
 	return !ok || strings.TrimSpace(string(snapshot)) == "null"
+}
+
+// localMoveSQL is isLocalMove for an event in SQL. A project whose only events
+// of an issue are such moves is one that the issue passed through, and its hub
+// knows nothing about the issue. Payloads are compact JSON, and a quoted key in
+// a text value is escaped, so the pattern matches only the snapshot field.
+func localMoveSQL(alias string) string {
+	return `(` + alias + `.type='issue.moved' AND ` + alias + `.payload NOT LIKE '%"snapshot":{%')`
 }
 
 func clockOfEvent(event Event) EventHLCTimestamp {
