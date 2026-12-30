@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte'
   import { Checkbox, Disclosure, isComposingKey, IconButton } from '@kenn-io/kit-ui'
   import DetailSection from './DetailSection.svelte'
   import PlusIcon from '@lucide/svelte/icons/plus'
@@ -133,6 +134,14 @@
     if (changed && uid === issue.issue.uid && renamingID === id) renamingID = null
   }
 
+  function cancelRename(event: KeyboardEvent & { currentTarget: HTMLInputElement }): void {
+    // Claim the key, or it also closes the drawer around the checklist.
+    event.preventDefault()
+    const row = event.currentTarget.closest('.checklist-row')
+    renamingID = null
+    void tick().then(() => row?.querySelector<HTMLElement>('.row-rename')?.focus())
+  }
+
   async function addChecklistItem(): Promise<void> {
     const text = checklistDraft.trim()
     if (!text) return
@@ -165,12 +174,13 @@
     {#if renamingID === item.id}
       <input
         aria-label="Rename checklist item"
+        {@attach (input: HTMLInputElement) => input.focus()}
         bind:value={renameDraft}
         disabled={disabled || checklistPending}
         onkeydown={(event) => {
           if (isComposingKey(event)) return
           if (event.key === 'Enter') void renameChecklistItem(item.id)
-          else if (event.key === 'Escape') renamingID = null
+          else if (event.key === 'Escape') cancelRename(event)
         }}
       />
     {:else}
@@ -183,7 +193,7 @@
       />
       <IconButton
         size="sm"
-        class="row-remove"
+        class="row-remove row-rename"
         ariaLabel={`Rename ${item.text}`}
         disabled={disabled || checklistPending}
         onclick={() => {
