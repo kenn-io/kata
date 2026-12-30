@@ -104,7 +104,7 @@
   let previousBaseURL: string | undefined
   // Quote only what the shell would split, so the usual command reads plainly.
   function shellQuote(value: string): string {
-    return /^[\w.#:/@+-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`
+    return /^[\w.:/@+-][\w.#:/@+-]*$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`
   }
   const daemonPrefix = $derived(daemonName ? `--daemon ${shellQuote(daemonName)} ` : '')
   // "64 B · text": size and kind as a person would say them, after the name.
@@ -280,7 +280,7 @@
                     {@const command = `kata ${daemonPrefix}docbank attachments get ${shellQuote(issueRef)} ${shellQuote(entry.id)}`}
                     <CopyCommand class="attachment-get-command" label={`download command for ${entry.name}`} {command} />
                   {:else}
-                    <code>kata {daemonPrefix}docbank attachments get &lt;issue&gt; {entry.id}</code>
+                    <code>kata docbank attachments get &lt;issue&gt; {entry.id}</code>
                   {/if}
                 {:else}
                   {#if (entry.image || entry.video) && !previews.has(entry.id)}

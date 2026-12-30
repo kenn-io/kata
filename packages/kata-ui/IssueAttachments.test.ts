@@ -112,27 +112,14 @@ it('names a remote daemon in the large attachment command with shell quoting', a
     attachments: { [largeID]: { ...entry, name: 'large.png', size: 101 << 20 } },
     baseURL: '/attachments',
     issueRef: 'example project#abcd',
-    daemonName: 'team hub',
+    daemonName: '#team',
     fetchAttachment: vi.fn(),
   })
-  const command = `kata --daemon 'team hub' docbank attachments get 'example project#abcd' ${largeID}`
+  const command = `kata --daemon '#team' docbank attachments get 'example project#abcd' ${largeID}`
   await fireEvent.click(
     screen.getByRole('button', { name: `Copy download command for large.png: ${command}` }),
   )
   expect(writeText).toHaveBeenCalledWith(command)
-})
-
-it('names a remote daemon in the placeholder command without an issue reference', () => {
-  const { container } = render(IssueAttachments, {
-    attachmentsEnabled: true,
-    attachments: { [id]: { ...entry, name: 'large.png', size: 101 << 20 } },
-    baseURL: '/attachments',
-    daemonName: 'team hub',
-    fetchAttachment: vi.fn(),
-  })
-  expect(container.querySelector('code')?.textContent).toBe(
-    `kata --daemon 'team hub' docbank attachments get <issue> ${id}`,
-  )
 })
 
 it('caps image previews at 20 MiB and copies the CLI command above 100 MiB', async () => {
