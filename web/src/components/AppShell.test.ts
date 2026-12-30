@@ -3031,7 +3031,7 @@ describe('AppShell', () => {
     expect(onPreferencesChange).toHaveBeenCalledWith(expect.objectContaining({ theme: 'light' }))
   })
 
-  test('closing navigation for task capture discards the project form', async () => {
+  test('closing navigation for task capture closes the project form and keeps its name', async () => {
     vi.stubGlobal('matchMedia', (media: string) => ({
       matches: true,
       media,
@@ -3065,7 +3065,9 @@ describe('AppShell', () => {
       if (!this.closest('.desktop-navigation')) focus.call(this)
     })
     await fireEvent.click(within(drawer).getByRole('button', { name: 'New project' }))
-    expect(within(drawer).getByRole('textbox', { name: 'New project name' })).not.toBeNull()
+    await fireEvent.input(within(drawer).getByRole('textbox', { name: 'New project name' }), {
+      target: { value: 'example-new-project' },
+    })
     await fireEvent.click(within(drawer).getByRole('button', { name: 'New task' }))
     expect(screen.queryByRole('dialog', { name: 'Navigation' })).toBeNull()
     await fireEvent.keyDown(document, { key: 'Escape' })
@@ -3073,6 +3075,10 @@ describe('AppShell', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }))
     drawer = screen.getByRole('dialog', { name: 'Navigation' })
     expect(within(drawer).queryByRole('textbox', { name: 'New project name' })).toBeNull()
+    await fireEvent.click(within(drawer).getByRole('button', { name: 'New project' }))
+    expect(
+      within(drawer).getByRole<HTMLInputElement>('textbox', { name: 'New project name' }).value,
+    ).toBe('example-new-project')
   })
 
   test.each(['settings', 'today'] as const)(

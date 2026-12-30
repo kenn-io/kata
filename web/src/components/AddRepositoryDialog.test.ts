@@ -48,6 +48,44 @@ function setup(
   return { onListFolders, onLink }
 }
 describe('AddRepositoryDialog', () => {
+  it('keeps the path and name after Escape until they are discarded or linked', async () => {
+    const onListFolders = vi.fn(async (path?: string) => folders[path ?? '/example/workspace']!)
+    const onClose = vi.fn()
+    const props = { open: true, projects, onListFolders, onLink: vi.fn(async () => {}), onClose }
+    const view = render(AddRepositoryDialog, { props })
+    const path = () => screen.getByRole<HTMLInputElement>('textbox', { name: 'Folder path' })
+    const name = () => screen.getByRole<HTMLInputElement>('combobox', { name: 'Project' })
+    const reopen = async () => {
+      await view.rerender({ open: false })
+      await view.rerender({ open: true })
+    }
+    const type = async () => {
+      await fireEvent.input(path(), { target: { value: '/example/workspace/example-repo' } })
+      await fireEvent.input(name(), { target: { value: 'example-project' } })
+    }
+    await waitFor(() => expect(path().value).toBe('/example/workspace'))
+    expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull()
+
+    await type()
+    await fireEvent.keyDown(name(), { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledOnce()
+    await reopen()
+    expect(path().value).toBe('/example/workspace/example-repo')
+    expect(name().value).toBe('example-project')
+
+    await fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    await reopen()
+    await waitFor(() => expect(path().value).toBe('/example/workspace'))
+    expect(name().value).toBe('')
+
+    await type()
+    await fireEvent.click(screen.getByRole('button', { name: 'Link' }))
+    await waitFor(() => expect(props.onLink).toHaveBeenCalledOnce())
+    await reopen()
+    await waitFor(() => expect(path().value).toBe('/example/workspace'))
+    expect(name().value).toBe('')
+  })
+
   it('keeps the hidden folder choice when reopened', async () => {
     const onListFolders = vi.fn(async () => folders['/example/hidden']!)
     const props = { open: true, projects, onListFolders, onLink: vi.fn(), onClose: vi.fn() }
