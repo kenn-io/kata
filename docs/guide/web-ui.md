@@ -325,7 +325,9 @@ these choices.
 ## Manage an issue
 
 Select an issue to open its detail panel. Select its title or a property to
-edit it. The description and comments render Markdown. Parent, child, and
+edit it. Press **Esc** while editing the title or description to close the
+editor and keep your text as a draft, which returns when you open the editor
+again. **Discard** throws the draft away. The description and comments render Markdown. Parent, child, and
 linked issue references open the referenced issue. The panel also supports:
 
 - starting or renewing a temporary assignment from the **Assignment** control;
