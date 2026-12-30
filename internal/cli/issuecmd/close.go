@@ -486,7 +486,7 @@ func runActionWithHeaders(
 		}
 	}
 	commentErr := cli.PostFollowupCommentWithKey(
-		ctx, client, baseURL, commentProjectID, commentIssueRef, actor, comment, handle, commentKey,
+		ctx, client, baseURL, commentProjectID, commentIssueRef, actor, comment, handle, commentKey, bs,
 	)
 	if parent != nil && (!cli.Flags.Quiet || cli.CurrentOutputMode() == cli.OutputJSON) {
 		blockers := parentBlockers(ctx, apiClient, pid, issue.ProjectName, parent)

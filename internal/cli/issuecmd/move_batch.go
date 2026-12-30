@@ -253,7 +253,7 @@ func postMoveBatchComments(cmd *cobra.Command, a cli.DaemonAPI, results []moveBa
 				}
 				err = a.Ctx.Err()
 				if err == nil {
-					err = cli.PostFollowupCommentWithKey(a.Ctx, a.Client, a.BaseURL, r.targetID, r.UID, actor, comment, handle, key)
+					err = cli.PostFollowupCommentWithKey(a.Ctx, a.Client, a.BaseURL, r.targetID, r.UID, actor, comment, handle, key, nil)
 				}
 				if err != nil {
 					detail := strings.Replace(err.Error(), " (rerun the original kata close command with the same --idempotency-key)", "", 1)
