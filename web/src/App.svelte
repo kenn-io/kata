@@ -13,6 +13,7 @@
   } from './lib/kata/types'
   import { searchTaskReferences } from './lib/kata/referenceSearch'
   import { webActor } from './lib/kata/attention'
+  import { createULID } from './lib/ulid'
   import { defaultDoneLimit, maxDoneLimit, type BoardMovePlan } from './lib/kata/board'
   import { logbookPageSize } from './lib/kata/doneLimits'
   import { newestTopLevel } from './lib/kata/view'
@@ -133,7 +134,8 @@
     type UISnapshot,
     type UISnapshotIntent,
   } from './lib/state/snapshot'
-  import { loadPreferences, savePreferences, type Preferences } from './lib/state/preferences'
+  import { preferenceSetting, type Preferences } from './lib/state/preferences'
+  import { themeOptions } from './lib/state/theme'
   import { applicationRoutePath, currentApplicationBaseURL } from './lib/applicationBase'
   import { startSessionEndedReporting } from './lib/session-ended'
 
@@ -143,7 +145,7 @@
   const routePath = applicationRoutePath()
   const mountedApplication = currentApplicationBaseURL().pathname !== '/'
 
-  initTheme({ storageKey: 'kata.kit-ui.theme.v1' })
+  initTheme(themeOptions)
 
   if (window.location.pathname === '/') {
     history.replaceState(null, '', `/kata${window.location.search}${window.location.hash}`)
@@ -239,7 +241,8 @@
         ? 'host'
         : 'unavailable',
   )
-  let preferences = $state(loadPreferences())
+  const setting = preferenceSetting()
+  const preferences = $derived(setting.value)
   // How many closed issues the board's Closed column has loaded from the server.
   let boardClosedLimit = defaultDoneLimit
   let logbookLimit: number | 'all' = logbookPageSize
@@ -564,11 +567,6 @@
     }
   })
 
-  function updatePreferences(next: Preferences): void {
-    preferences = next
-    savePreferences(next)
-  }
-
   async function login(token: string, requestedPath: string): Promise<void> {
     const session = await exchangeLoginToken(token, requestedPath)
     // What is loaded may be another account's; show nothing until this sign-in's
@@ -891,7 +889,7 @@
             title,
             projectUID: project.uid,
             ...(parent ? { parentIssueUID: parent.issueUID } : {}),
-            key: globalThis.crypto.randomUUID(),
+            key: createULID(),
           }
     pendingCreate = create
     const options = { draft: title, createKey: create.key, actionKind: 'issue_created' }
@@ -1046,9 +1044,7 @@
     if (!target) return false
     const identity = commentRetryIdentity(uid, body, reply)
     const comment =
-      pendingComment?.identity === identity
-        ? pendingComment
-        : { identity, key: crypto.randomUUID() }
+      pendingComment?.identity === identity ? pendingComment : { identity, key: createULID() }
     pendingComment = comment
     const accepted = await runTaskMutation({ draft: body }, (context) =>
       createComment(
@@ -1327,7 +1323,7 @@
   // two steps of one move; the renewed session is the same browser user, and
   // every guarded step still checks the revision, so nothing the board did not
   // show can be overwritten.
-  function moveBoardIssue(
+  async function moveBoardIssue(
     issue: KataTaskSummary,
     plan: BoardMovePlan,
     run: typeof runTaskMutation = runMutation,
@@ -1335,7 +1331,8 @@
     const target = { projectId: issue.project_id, ref: issue.uid }
     const identityPolicy = authority?.snapshot?.capabilities.actor_policy === 'identity'
     const metadata = plan.clearAttention?.metadata ?? {}
-    return run({ draft: plan }, async (context) => {
+    let partial = false
+    const accepted = await run({ draft: plan }, async (context) => {
       let revision = issue.revision
       const expected = () => ({ headers: { 'If-Match': `"rev-${revision}"` } })
       const steps: (() => Promise<MutationResult>)[] = []
@@ -1369,6 +1366,7 @@
         result = await step()
         if (result.status < 200 || result.status >= 300) break
         if (index === steps.length - 1) break
+        partial = true
         // The check guards the next step, so the last step skips it: a claim
         // that first clears an expired assignment moves the revision by two.
         // Otherwise each write moves the revision by exactly one, or not at
@@ -1387,6 +1385,8 @@
       }
       return result
     })
+    if (!accepted && partial && mutationState.kind === 'domain-error') await refreshSnapshot(true)
+    return accepted
   }
 
   // The issue revision a write returned, so the next step can expect it.
@@ -1457,7 +1457,7 @@
     const create =
       pendingBoardCreate?.identity === identity
         ? pendingBoardCreate
-        : { identity, key: globalThis.crypto.randomUUID() }
+        : { identity, key: createULID() }
     pendingBoardCreate = create
     const accepted = await runMutation(
       { draft: title, createKey: create.key, actionKind: 'issue_created' },
@@ -2253,7 +2253,7 @@
           onSelectDaemon={(id: string) => void switchDaemon(id)}
           onOpenDaemon={() => void refreshDaemonRoster()}
           onRetryConnection={retryConnection}
-          onPreferencesChange={updatePreferences}
+          onPreferencesChange={(next: Preferences) => setting.set(next)}
           {ownerOptions}
           onNavigate={navigate}
           onShowAround={createGettingStarted}

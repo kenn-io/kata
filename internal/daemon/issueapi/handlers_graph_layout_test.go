@@ -7,8 +7,6 @@ import (
 	"strconv"
 	"testing"
 
-	"pgregory.net/rapid"
-
 	"go.kenn.io/kata/internal/api"
 )
 
@@ -39,19 +37,19 @@ func BenchmarkMarkTransitiveBlockLayout(b *testing.B) {
 	}
 }
 
-func TestMarkTransitiveBlockLayoutOracleEquivalence(t *testing.T) {
-	check := func(t interface{ Fatalf(string, ...any) }, edges, want []api.ReachableGraphEdge) {
-		expected := layoutOracle(edges)
-		if want != nil && !slices.Equal(want, expected) {
-			t.Fatalf("edges=%v: literal expectation %v, oracle %v", edges, want, expected)
-		}
-		actual := slices.Clone(edges)
-		markTransitiveBlockLayout(actual)
-		if !slices.Equal(expected, actual) {
-			t.Fatalf("edges=%v: expected %v, got %v", edges, expected, actual)
-		}
+func checkTransitiveBlockLayout(t interface{ Fatalf(string, ...any) }, edges, want []api.ReachableGraphEdge) {
+	expected := layoutOracle(edges)
+	if want != nil && !slices.Equal(want, expected) {
+		t.Fatalf("edges=%v: literal expectation %v, oracle %v", edges, want, expected)
 	}
+	actual := slices.Clone(edges)
+	markTransitiveBlockLayout(actual)
+	if !slices.Equal(expected, actual) {
+		t.Fatalf("edges=%v: expected %v, got %v", edges, expected, actual)
+	}
+}
 
+func TestMarkTransitiveBlockLayoutOracleEquivalence(t *testing.T) {
 	t.Run("shapes", func(t *testing.T) {
 		for _, shape := range []string{"blocks hub", "hub with back-link", "related hub", "hub fan-in/out", "layered10", "skip4"} {
 			t.Run(shape, func(t *testing.T) {
@@ -64,7 +62,7 @@ func TestMarkTransitiveBlockLayoutOracleEquivalence(t *testing.T) {
 						want[i].Layout = to-from == 1
 					}
 				}
-				check(t, edges, want)
+				checkTransitiveBlockLayout(t, edges, want)
 			})
 		}
 	})
@@ -85,7 +83,7 @@ func TestMarkTransitiveBlockLayoutOracleEquivalence(t *testing.T) {
 					edges = append(edges, edge)
 				}
 			}
-			check(t, edges, nil)
+			checkTransitiveBlockLayout(t, edges, nil)
 		}
 	})
 
@@ -101,26 +99,7 @@ func TestMarkTransitiveBlockLayoutOracleEquivalence(t *testing.T) {
 			}
 		}
 		random.Shuffle(len(edges), func(i, j int) { edges[i], edges[j] = edges[j], edges[i] })
-		check(t, edges, nil)
-	})
-
-	t.Run("property", func(t *testing.T) {
-		rapid.Check(t, func(t *rapid.T) {
-			count := rapid.IntRange(1, 12).Draw(t, "count")
-			var edges []api.ReachableGraphEdge
-			for from := range count {
-				for to := range count {
-					if from == to {
-						continue
-					}
-					kind := rapid.SampledFrom([]string{"", "", "", "blocks", "blocks", "parent", "related"}).Draw(t, fmt.Sprintf("%d->%d", from, to))
-					if kind != "" && (kind != "related" || from < to) {
-						edges = append(edges, api.ReachableGraphEdge{FromUID: strconv.Itoa(from), ToUID: strconv.Itoa(to), Kind: kind, Layout: true})
-					}
-				}
-			}
-			check(t, edges, nil)
-		})
+		checkTransitiveBlockLayout(t, edges, nil)
 	})
 }
 

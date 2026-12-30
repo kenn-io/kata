@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Reference Kata's command-line flags, issue relationships, output modes, and administration workflows.
-last_edited: 2026-12-26
+last_edited: 2026-12-29
 ---
 
 # CLI reference
@@ -341,10 +341,12 @@ this text in a harness-native response. To load it in every session, see
 ## Agent setup
 
 In Kata 0.24.0 and later, `kata agent setup [<harness>...]` installs user hooks
-for Claude Code and Codex and checks readiness for any agents you name. If you
-pass no names, it selects installed Claude Code, Codex, and Antigravity CLI
-(`agy`). To check readiness without installing anything, add `--check`. For
-other Kata hook harnesses such as Pi and OpenCode, `kata agent setup --check <harness>`
+for Claude Code and Codex and checks readiness for any agents you name. In
+releases after 0.28.0 it also installs user extensions for oh-my-pi (`omp`) and
+OpenCode. If you pass no names, it selects installed Claude Code, Codex,
+Antigravity CLI (`agy`) and, in those later releases, oh-my-pi and OpenCode
+from PATH. To check readiness without installing anything, add `--check`. For
+other Kata hook harnesses such as Pi, `kata agent setup --check <harness>`
 inspects the owned user-scope artifacts offline using the same status check as
 `kata agent-hook status`, reporting `ok` with an offline caveat when configured
 and `kata agent-hook install <harness>` when hooks are missing (offline checks
@@ -363,7 +365,41 @@ readiness report. If another manager owns a conflicting `kata` entry, setup
 reports `foreign` and leaves the entry in place. Explicitly naming another
 agent with `--mcp` is an error. Automatic selection still checks other hook
 agents, but requires Claude Code or Codex for MCP. Setup records the resolved Kata executable path, which must remain
-available. The user-level server uses the session's Kata workspace and fails to
+available.
+
+If you set `KATA_HOME`, setup saves it as an absolute path, only in Codex's MCP entry.
+If the path is a symlink, setup saves the link itself, so you can point it at another folder without rerunning setup.
+If you move the folder, rerun `kata agent setup codex --mcp` with `KATA_HOME` set to the new location.
+Rerunning setup with `KATA_HOME` unset keeps the saved path.
+To return to the default folder, run `KATA_HOME="$HOME/.kata" kata agent setup codex --mcp`.
+
+Codex also passes these variables from its own environment to Kata: `KATA_DSN`, `KATA_DB`, `KATA_SERVER`, `KATA_AUTH_TOKEN`, `KATA_AUTH_TOKEN_FILE`, `KATA_ALLOW_INSECURE`, `KATA_TRUST_PRIVATE_NETWORK`, `KATA_POSTGRES_SCHEMA`, `KATA_POSTGRES_SCHEMA_MODE`, `KATA_POSTGRES_SCHEMA_OWNER`, and `KATA_POSTGRES_ALLOW_INSECURE`.
+Setup saves only their names, never their values.
+If you set up Codex with an earlier version, run `kata agent setup codex --mcp` again to add them.
+
+Codex opened from a desktop icon doesn't see variables set in your shell. Put the settings in `<KATA_HOME>/config.toml` instead:
+
+| Variable | Config file setting |
+| --- | --- |
+| `KATA_DSN`, `KATA_DB` | `[storage].dsn` |
+| `KATA_SERVER` | `url` in a `[[daemon]]` entry, with `active_daemon` set to its `name` |
+| `KATA_AUTH_TOKEN`, `KATA_AUTH_TOKEN_FILE` | `token` or `token_file` in that `[[daemon]]` entry, or in `[auth]` for a local daemon |
+| `KATA_ALLOW_INSECURE` | `allow_insecure` in that `[[daemon]]` entry |
+| `KATA_TRUST_PRIVATE_NETWORK` | `[auth].trust_private_network` |
+| `KATA_POSTGRES_SCHEMA` | `[storage.postgres].schema` |
+| `KATA_POSTGRES_SCHEMA_MODE` | `[storage.postgres].mode` |
+| `KATA_POSTGRES_SCHEMA_OWNER` | `[storage.postgres].schema_owner` |
+| `KATA_POSTGRES_ALLOW_INSECURE` | `[storage.postgres].allow_insecure` |
+
+See [Daemon config](configuration.md#daemon-config) for an example.
+
+Codex doesn't pass Kata any other variables you set, including `PGPASSWORD`, `PGPASSFILE`, and those named by `token_env` or `api_key_env` in Kata's config file.
+To pass one, add its name to the `env_vars` list under `[mcp_servers.kata]` in `~/.codex/config.toml`, then restart Codex.
+For example, if Kata's config file has `token_env = "KATA_SHARED_TOKEN"`, add `"KATA_SHARED_TOKEN"` to the list.
+Rerunning setup keeps the names you add.
+If you open Codex from a desktop icon, use `token_file` or `api_key_file` where the section supports it, or put the PostgreSQL password in PostgreSQL's password file: `~/.pgpass`, or `%APPDATA%\postgresql\pgpass.conf` on Windows.
+
+The user-level server uses the session's Kata workspace and fails to
 start outside a workspace. For another scope, configure a separate custom MCP
 client manually with `--all`, `--project`, or `--workspace`. MCP checks inherit
 the current directory. When using `--mcp` with `--workspace`, run setup from
@@ -1288,8 +1324,10 @@ until `complete` is true. Agent output also includes completeness and
 continuation, while human output prints a continuation command to stderr that
 keeps your query and filters and uses POSIX syntax on Unix or PowerShell syntax
 on Windows. Other modes return ranked, bounded results without continuation, and
-their `complete` field is false when retrieval is truncated, degraded, or cannot
-establish exhaustion.
+their `complete` field is false when retrieval is truncated, degraded, or reaches
+its candidate limit. A true value doesn't cover issues or comments still missing
+from the meaning index; see [Agent output](agent-output.md#reads) for the
+exact conditions.
 
 Search includes both open and closed issues by default, unless
 `[search].default_status` sets another default. To restrict results before the
@@ -2782,7 +2820,7 @@ keeping the binding's history.
 
 ```sh
 kata events [--after N] [--limit N] [--project-id N | --all] [--type PREFIX ...] [--exclude-type PREFIX ...]
-kata events --tail [--last-event-id N] [--project-id N | --all] [--type PREFIX ...] [--exclude-type PREFIX ...]
+kata events --tail [--exit-on-stdin-close] [--last-event-id N] [--project-id N | --all] [--type PREFIX ...] [--exclude-type PREFIX ...]
 kata digest --since 24h [--until ...] [--project-id N | --all] [--actor NAME ...]
 kata audit closes [--issue REF] [--session SESSION_ID] [--actor NAME] [--reason done|wontfix|duplicate|superseded|audit-no-change]
 ```
@@ -2812,6 +2850,15 @@ scope, type filters, output, and `--limit` flags and omits `--as`.
 `kata events --tail` follows live events over SSE. When `--last-event-id` falls
 behind a purge or sits past the daemon's current head, the stream emits a reset
 signal with `reset_after_id` and reconnects from that cursor.
+
+If your program starts `kata events --tail --exit-on-stdin-close`, give Kata
+a pipe for stdin and keep the write end open. When the last writer closes
+the pipe, even if your program crashes, Kata exits with status 0 without
+waiting for another event. If Kata detects the closure during startup, it
+exits with status 0 even if startup also fails. Kata discards any bytes
+sent through the pipe.
+Keep reading stdout until Kata exits. A write to a full pipe can block shutdown.
+Without the flag, closing stdin has no effect.
 
 `kata digest` groups recent activity by actor. Use `kata audit closes` to review
 close discipline and find lazy or duplicate closes. Each close has its own
@@ -3000,11 +3047,11 @@ to UIDs when you select another issue, close it, or change scope. Full UIDs
 survive renames, moves, and status changes.
 
 By default, local Unix-socket daemons bind an available loopback browser port.
-An explicit `[web].listen` setting takes precedence; port `0` also asks the
-operating system to assign an available port, while a nonzero port keeps the
-browser origin fixed. `kata daemon status` reports the resolved web UI URL. With
-an assigned port, bookmarks and origin-local preferences belong to that origin
-for the current daemon run.
+Kata saves that port and uses it again each time it starts, so bookmarks and
+browser preferences keep working. If another program has taken the port, Kata
+picks a free one and saves that instead. An explicit `[web].listen` setting takes
+precedence; port `0` also lets Kata pick the port, while a nonzero port keeps the
+browser origin fixed. `kata daemon status` reports the web UI URL.
 
 Without `--daemon`, `kata ui` opens the local browser gateway. The daemon
 selector lists the named targets from `<KATA_HOME>/config.toml`, initially
@@ -3038,6 +3085,10 @@ skipped record on stderr with its PID and reason, for example
 kata daemon start [--foreground] [--listen <host:port>] [--insecure-readonly] [--allow-dev-migration]
 kata daemon status
 kata daemon locate [--json | --agent]
+kata daemon remote configure [--json | --agent]
+kata daemon remote list [--json | --agent]
+kata daemon remote select <name> [--json | --agent]
+kata daemon remote remove <name> [--json | --agent]
 kata daemon diagnose [--expect-project-uid <uid>] [--json | --agent]
 kata daemon recover [--expect-project-uid <uid>] [--json | --agent]
 kata daemon stop
@@ -3070,6 +3121,51 @@ change the cap (`0` disables the limit). When the cap leaves issues out, the
 header labels the counts as **loaded**, not project totals. `kata tui` asks for
 confirmation when you press `q`. To quit immediately, set `[tui] confirm_quit = false`; see
 [TUI preferences](configuration.md#tui-preferences).
+
+### Manage named remotes
+
+`kata daemon remote` edits the current home's `config.toml` without contacting
+a daemon. It leaves local profiles alone. Omit the global `--daemon` flag.
+
+```sh
+kata daemon remote configure --json <<'EOF'
+{"version":1,"name":"team","url":"https://kata.example.test","token_env":"EXAMPLE_TOKEN","activate":true}
+EOF
+kata daemon remote list --json
+kata daemon remote select team
+kata --daemon team health
+kata daemon remote remove team
+```
+
+`configure` reads one JSON object of at most 16 KiB from stdin. Supply
+`version` (1), `name` and `url`. Use an HTTP(S) origin without user info,
+path, query or fragment, or an absolute `unix://` socket URL. Optional
+fields are `token`, `token_file`, `token_env`, `credential_provider`,
+`certificate` and the booleans `activate` and `allow_insecure`. A hostname
+over plain HTTP requires `allow_insecure: true`. This sends credentials
+without TLS encryption. Use HTTPS whenever possible. See
+[named remote daemons](configuration.md#named-remote-daemons) for certificate
+and credential rules. Invalid input exits 2 and leaves the file unchanged.
+Saving an inline `token` makes the file private to your account (mode
+`0600` on Unix), even when you resubmit the same settings. Prefer
+`token_file`, `token_env` or a helper to keep secrets out of this file.
+
+The command adds the entry or replaces it in place. Include every setting
+you want to keep on that entry. Other entries and unrelated settings stay
+intact. `activate: true` sets `active_daemon`. Omitting it or setting it to
+false leaves the selection unchanged. Use `select` to change the default
+without resubmitting credentials. Removing the active entry clears the
+default. Removing another entry leaves the default alone.
+
+If a `[[federation.project]]` mapping uses the remote as its hub, Kata
+rejects removal and any change that would invalidate the mapping. Update
+the mapping first. A rejected edit leaves the file and selection unchanged.
+
+`list --json` returns `active_daemon` and a `daemons` array in file order.
+Each remote includes `name`, `url`, `token_source` and `pinned`. Listing
+doesn't run helpers or read credential files or variables. Changes return
+`action`, `name` and `active_daemon` in JSON mode. Output omits tokens,
+helper arguments and PEM contents.
 
 ### Diagnosing setup
 
@@ -3135,8 +3231,9 @@ installed binary. The daemon re-executes with its own arguments and environment,
 so its listener, read-only mode, credentials, and effective auto-start idle
 timeout carry over, and the updater needs no daemon token. On Unix, the daemon
 keeps its PID, so service managers see the same process; on Windows, it starts a
-detached replacement and exits. A daemon started with an ephemeral `--listen`
-port binds a new port.
+detached replacement and exits. A daemon started with `--listen` and port `0`
+keeps its port unless another program has taken it. With `[web].public_origin`
+set, Kata doesn't save that port, so it can change.
 
 A stopped daemon stays stopped, and update checks and failed installs do not
 restart it. Restart output, including the new web UI address, goes to stderr so
@@ -4096,8 +4193,16 @@ Outside identity mode, enrollment can create a missing project selected with
 daemon so the printed join command can include `--adopt-existing` when the
 spoke project already exists.
 
+For a hub with a pinned [certificate bundle](configuration.md#named-remote-daemons),
+`enroll --json` includes the PEM text in `join.certificate`. The printed join
+command and TUI recovery command carry it on one line as
+`--hub-certificate-base64`. The spoke uses those certificates to verify the
+hub when fetching metadata and saves them with the project token for sync.
+The command contains the project token. Share it only with the intended spoke.
+
 If a hub requires request signing, it prints its configured `external_url` in
-the join command with signing key placeholders. See
+the join command with signing key placeholders. The certificate bundle only
+carries over if that URL has the same origin as the enrollment URL. See
 [federation signing](../operations/federation-signing.md#prepare-the-hub-and-spoke)
 for replacing them and re-running enrollment. Each `enroll` call with a new
 token creates another grant and leaves earlier tokens valid. To replace a

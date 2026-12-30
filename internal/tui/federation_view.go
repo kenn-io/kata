@@ -214,6 +214,7 @@ type federationRecovery struct {
 
 type federationRecoveryCommand struct {
 	HubURL                 string
+	Certificate            string
 	HubProjectID           int64
 	HubProjectUID          string
 	ProjectName            string
@@ -1338,8 +1339,10 @@ func runFederationEnrollment(
 	}
 	result.Enrollment = enrollment
 	result.Metadata = metadata
+	certificate := resolvedHub.resolved.Transport.CertificatePEM()
 	recovery := baseFederationRecovery(draft, active, resolvedHub, hubURL, hubProject, enrollment)
-	enrollmentClient, err := newFederationEnrollmentClient(ctx, hubURL, enrollment.Token, draft.AllowInsecure)
+	recovery.Command.Certificate = certificate
+	enrollmentClient, err := newFederationEnrollmentClient(ctx, hubURL, enrollment.Token, draft.AllowInsecure, certificate)
 	if err != nil {
 		recovery.Stage = "metadata"
 		recovery.Err = fmt.Errorf("hub %s: enrollment metadata fetch failed: %w", daemonName(resolvedHub), err)
@@ -1367,6 +1370,7 @@ func runFederationEnrollment(
 	}
 	replica, err := spoke.CreateFederationReplica(ctx, tuiclient.CreateFederationReplicaInput{
 		HubURL:                 hubURL,
+		Certificate:            certificate,
 		HubProjectID:           hubProject.ID,
 		HubProjectUID:          metadata.ProjectUID,
 		ProjectName:            replicaProjectName,

@@ -1,0 +1,9 @@
+version: "2"
+linters:
+  default: none
+  enable:
+    - govet
+issues:
+  # Report every finding, as go vet does.
+  max-issues-per-linter: 0
+  max-same-issues: 0

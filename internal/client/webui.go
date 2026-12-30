@@ -81,6 +81,7 @@ func PrepareWebUI(ctx context.Context, opts PrepareWebUIOptions) (PreparedWebUI,
 			return PreparedWebUI{}, err
 		}
 		anonymousClient, err := NewHTTPClientForTarget(ctx, baseURL, TargetAuth{
+			Transport:           resolved.Transport.Anonymous(),
 			TrustPrivateNetwork: prepared.TrustPrivateNetwork,
 			AllowInsecure:       allowInsecure,
 		}, Opts{

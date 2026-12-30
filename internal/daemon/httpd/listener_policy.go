@@ -33,6 +33,7 @@ const (
 type ListenerPolicy struct {
 	Kind                  ListenerKind
 	Origin                string
+	OriginStable          bool
 	BackendAuthority      string
 	AllowedHosts          []string
 	RequireBrowserSession bool

@@ -390,11 +390,21 @@ type AuthConfig struct {
 // the default ephemeral loopback browser address; port zero asks the OS to
 // assign an available port. PublicOrigin declares the exact browser authority
 // when Kata is served through an HTTPS terminator or development proxy; it is
-// never inferred from request headers.
+// never inferred from request headers. LocalHostnames declares that the public
+// origin's hostname reaches this daemon only from this computer.
 type WebConfig struct {
-	Listen       string   `toml:"listen"`
-	PublicOrigin string   `toml:"public_origin"`
-	AllowedHosts []string `toml:"allowed_hosts"`
+	Listen         string   `toml:"listen"`
+	PublicOrigin   string   `toml:"public_origin"`
+	AllowedHosts   []string `toml:"allowed_hosts"`
+	LocalHostnames []string `toml:"local_hostnames"`
+}
+
+// HasLocalPublicOrigin reports whether the operator declared the public
+// origin's hostname local to this computer. It says nothing about the listener
+// or the peer, which callers must still check.
+func (c WebConfig) HasLocalPublicOrigin() bool {
+	origin, err := url.Parse(c.PublicOrigin)
+	return err == nil && origin.Hostname() != "" && slices.Contains(c.LocalHostnames, origin.Hostname())
 }
 
 // ProxyConfig is the [auth.proxy] sub-table. Both keys empty/absent means
@@ -455,8 +465,11 @@ type CatalogDaemonConfig struct {
 	// TokenEnv names an environment variable holding the bearer token, so
 	// the secret stays out of the config file. Resolved by clients only when
 	// they select this daemon target.
-	TokenEnv      string `toml:"token_env"`
-	AllowInsecure bool   `toml:"allow_insecure"`
+	TokenEnv           string           `toml:"token_env"`
+	Certificate        *string          `toml:"certificate"`
+	CredentialProvider []string         `toml:"credential_provider"`
+	Transport          CatalogTransport `toml:"-"`
+	AllowInsecure      bool             `toml:"allow_insecure"`
 }
 
 // CloseConfig is the [close] block of <KATA_HOME>/config.toml.
@@ -549,6 +562,33 @@ func ReadDaemonCatalogAndAuthPolicy() (*DaemonConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
+	return ParseDaemonCatalog(path, data)
+}
+
+// ParseDaemonCatalogEdit checks a proposed catalog against dependent project
+// mappings. Ordinary catalog reads must still work to repair a broken mapping.
+func ParseDaemonCatalogEdit(path string, data []byte) (*DaemonConfig, error) {
+	cfg, err := ParseDaemonCatalog(path, data)
+	if err != nil {
+		return nil, err
+	}
+	var file struct {
+		Federation FederationConfig `toml:"federation"`
+	}
+	if _, err := toml.Decode(string(data), &file); err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	cfg.Federation = file.Federation
+	trimFederationConfig(cfg)
+	if err := validateFederationConfig(cfg); err != nil {
+		return nil, fmt.Errorf("%w. Update the project mapping before changing its hub", err)
+	}
+	return cfg, nil
+}
+
+// ParseDaemonCatalog validates a config snapshot without reading any credentials.
+// Callers editing the catalog can check the proposed file before replacing it.
+func ParseDaemonCatalog(path string, data []byte) (*DaemonConfig, error) {
 	var (
 		activeDaemon        string
 		trustPrivateNetwork bool
@@ -559,6 +599,13 @@ func ReadDaemonCatalogAndAuthPolicy() (*DaemonConfig, error) {
 		activeDaemon = parsed.cfg.ActiveDaemon
 		trustPrivateNetwork = parsed.cfg.Auth.TrustPrivateNetwork
 		daemons = slices.Clone(parsed.cfg.Daemons)
+		for i := range daemons {
+			d := &daemons[i]
+			d.CredentialProvider = slices.Clone(d.CredentialProvider)
+			if d.Certificate != nil {
+				d.Certificate = new(*d.Certificate)
+			}
+		}
 		undecoded = parsed.undecoded
 	} else {
 		var file struct {
@@ -676,7 +723,7 @@ func readDaemonConfig(path string, mergeEnv, skipSupervisedAuth bool) (*DaemonCo
 			return nil, fmt.Errorf("timezone %q is not a valid IANA timezone: %w", cfg.Timezone, err)
 		}
 	}
-	if err := normalizeWebConfig(&cfg.Web, cfg.Auth.TrustPrivateNetwork); err != nil {
+	if err := normalizeWebConfig(&cfg.Web, cfg.Auth); err != nil {
 		return nil, err
 	}
 	if err := validateAuthProxy(cfg.Auth.Proxy); err != nil {
@@ -899,13 +946,16 @@ func isClientConfigKey(key toml.Key) bool {
 	return len(key) > 0 && (key[0] == "display" || key[0] == "create" || key[0] == "agent_hooks" || key[0] == "agent_output")
 }
 
-func normalizeWebConfig(cfg *WebConfig, trustPrivateNetwork bool) error {
+func normalizeWebConfig(cfg *WebConfig, auth AuthConfig) error {
 	for i, raw := range cfg.AllowedHosts {
 		authority, err := NormalizeWebHostAuthority(raw)
 		if err != nil {
 			return fmt.Errorf("web.allowed_hosts: invalid authority %q", raw)
 		}
 		cfg.AllowedHosts[i] = authority
+	}
+	if err := normalizeLocalHostnames(cfg, auth); err != nil {
+		return err
 	}
 	if cfg.PublicOrigin == "" {
 		return nil
@@ -923,7 +973,14 @@ func normalizeWebConfig(cfg *WebConfig, trustPrivateNetwork bool) error {
 		return errors.New("web.public_origin must be an HTTP or HTTPS origin without credentials, path, query, or fragment")
 	}
 	u.Path = ""
-	if u.Scheme == "http" && !isLoopbackWebOrigin(u) && !trustPrivateNetwork {
+	localHostname := slices.Contains(cfg.LocalHostnames, u.Hostname())
+	if len(cfg.LocalHostnames) != 0 && !localHostname {
+		return errors.New("web.local_hostnames must include the hostname in web.public_origin")
+	}
+	// Token identity has no local sign-in, so its login token still needs a
+	// protected connection.
+	plaintextAllowed := isLoopbackWebOrigin(u) || (localHostname && !auth.RequireTokenIdentity)
+	if u.Scheme == "http" && !plaintextAllowed && !auth.TrustPrivateNetwork {
 		return errors.New("web.public_origin: non-loopback HTTP requires auth.trust_private_network = true")
 	}
 	canonical, err := httpurl.CanonicalHTTPOrigin(u.String())
@@ -931,6 +988,32 @@ func normalizeWebConfig(cfg *WebConfig, trustPrivateNetwork bool) error {
 		return fmt.Errorf("web.public_origin: %w", err)
 	}
 	cfg.PublicOrigin = canonical
+	return nil
+}
+
+// normalizeLocalHostnames canonicalizes web.local_hostnames and refuses settings
+// that serve the browser to other computers or name another trust boundary.
+func normalizeLocalHostnames(cfg *WebConfig, auth AuthConfig) error {
+	if len(cfg.LocalHostnames) == 0 {
+		return nil
+	}
+	for i, raw := range cfg.LocalHostnames {
+		host, err := NormalizeWebHostAuthority(raw)
+		if err != nil || strings.ContainsAny(host, "*:") || strings.HasPrefix(host, ".") || net.ParseIP(host) != nil {
+			return fmt.Errorf("web.local_hostnames: %q must be one exact hostname without a scheme, port, or wildcard", raw)
+		}
+		cfg.LocalHostnames[i] = host
+	}
+	switch {
+	case cfg.PublicOrigin == "":
+		return errors.New("web.local_hostnames requires web.public_origin")
+	case len(cfg.AllowedHosts) != 0:
+		return errors.New("web.local_hostnames cannot be combined with web.allowed_hosts")
+	case strings.TrimSpace(auth.Proxy.TrustedActorHeader) != "" || len(auth.Proxy.TrustedProxyListeners) != 0:
+		return errors.New("web.local_hostnames cannot be combined with auth.proxy")
+	case auth.AllowUnauthenticatedPrivateNetworkWrites:
+		return errors.New("web.local_hostnames cannot be combined with auth.allow_unauthenticated_private_network_writes")
+	}
 	return nil
 }
 
@@ -1104,6 +1187,9 @@ func normalizeDaemonCatalog(cfg *DaemonConfig) error {
 		names[d.Name] = struct{}{}
 		if d.Local == (d.URL != "") {
 			return fmt.Errorf("daemon %q: exactly one of local or url is required", d.Name)
+		}
+		if err := d.prepareTransport(); err != nil {
+			return fmt.Errorf("daemon %q: %w", d.Name, err)
 		}
 		if err := normalizeLocalProfileEntry(d); err != nil {
 			return err
