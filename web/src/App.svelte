@@ -13,6 +13,7 @@
   } from './lib/kata/types'
   import { searchTaskReferences } from './lib/kata/referenceSearch'
   import { webActor } from './lib/kata/attention'
+  import { createULID } from './lib/ulid'
   import { defaultDoneLimit, maxDoneLimit, type BoardMovePlan } from './lib/kata/board'
   import { logbookPageSize } from './lib/kata/doneLimits'
   import { newestTopLevel } from './lib/kata/view'
@@ -888,7 +889,7 @@
             title,
             projectUID: project.uid,
             ...(parent ? { parentIssueUID: parent.issueUID } : {}),
-            key: globalThis.crypto.randomUUID(),
+            key: createULID(),
           }
     pendingCreate = create
     const options = { draft: title, createKey: create.key, actionKind: 'issue_created' }
@@ -1043,9 +1044,7 @@
     if (!target) return false
     const identity = commentRetryIdentity(uid, body, reply)
     const comment =
-      pendingComment?.identity === identity
-        ? pendingComment
-        : { identity, key: crypto.randomUUID() }
+      pendingComment?.identity === identity ? pendingComment : { identity, key: createULID() }
     pendingComment = comment
     const accepted = await runTaskMutation({ draft: body }, (context) =>
       createComment(
@@ -1458,7 +1457,7 @@
     const create =
       pendingBoardCreate?.identity === identity
         ? pendingBoardCreate
-        : { identity, key: globalThis.crypto.randomUUID() }
+        : { identity, key: createULID() }
     pendingBoardCreate = create
     const accepted = await runMutation(
       { draft: title, createKey: create.key, actionKind: 'issue_created' },

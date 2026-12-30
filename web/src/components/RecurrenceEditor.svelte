@@ -322,6 +322,24 @@
     if (mode.kind === 'edit') return hasEditChanges()
     return true
   }
+  // What the user would lose by closing the form.
+  function formText(): string {
+    return JSON.stringify([
+      title,
+      body,
+      owner,
+      priority,
+      labelsText,
+      metadataText,
+      dtstart,
+      timezone,
+      activeRrule,
+    ])
+  }
+  const initialForm = formText()
+  export function hasChanges(): boolean {
+    return formText() !== initialForm
+  }
   export async function trySave(): Promise<void> {
     submitError = null
     if (mode_ === 'advanced' && parseRRule(advancedText).kind === 'invalid') return

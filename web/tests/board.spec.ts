@@ -43,6 +43,36 @@ test('a card opened on a phone fills the screen with a finger-sized close button
   await expect(drawer).toBeHidden()
 })
 
+test('Escape cancels a checklist rename before it closes the issue drawer', async ({
+  page,
+  kata,
+}) => {
+  const credentials = await kata.launch(page)
+  const issue = await kata.seedIssue(page, credentials, {
+    title: 'Card with a checklist',
+    metadata: {
+      checklist: [{ id: '01J00000000000000000000001', text: 'Send report', done: false }],
+    },
+  })
+  await page.goto(`${kata.origin}/kata?scope=${kata.projectUID}&layout=board`)
+  await page.getByRole('button', { name: issue.title, exact: true }).click()
+
+  const drawer = page.getByRole('dialog', { name: 'Issue detail' })
+  const renameButton = drawer.getByRole('button', { name: 'Rename Send report' })
+  await renameButton.click()
+  const rename = drawer.getByRole('textbox', { name: 'Rename checklist item' })
+  await expect(rename).toBeFocused()
+  await page.keyboard.type(' twice')
+
+  await page.keyboard.press('Escape')
+  await expect(rename).toBeHidden()
+  await expect(drawer).toBeVisible()
+  await expect(renameButton).toBeFocused()
+
+  await page.keyboard.press('Escape')
+  await expect(drawer).toBeHidden()
+})
+
 test('a keyboard-focused board card shows the focus ring', async ({ page, kata }) => {
   const credentials = await kata.launch(page)
   const issue = await kata.seedIssue(page, credentials, { title: 'Focusable board card' })
@@ -143,6 +173,59 @@ test.describe('on a touch screen', () => {
     await expect(page.getByRole('dialog', { name: 'Issue detail' })).toBeVisible()
     await expect(page.locator('.card.foldable .card-fold')).toHaveAttribute('aria-expanded', 'true')
   })
+})
+
+test('Escape closes an open calendar before the issue drawer around it', async ({ page, kata }) => {
+  const credentials = await kata.launch(page)
+  const issue = await kata.seedIssue(page, credentials, {
+    title: 'Card with a due date',
+    metadata: { deadline_on: '2027-01-12' },
+  })
+  await page.goto(`${kata.origin}/kata?scope=${kata.projectUID}&layout=board`)
+  await page.getByRole('button', { name: issue.title, exact: true }).click()
+
+  const drawer = page.getByRole('dialog', { name: 'Issue detail' })
+  const edit = drawer.getByRole('button', { name: /^Edit due date:/ })
+  await edit.click()
+  const calendar = drawer.getByRole('dialog', { name: 'Due' })
+  await expect(calendar).toBeVisible()
+
+  await page.keyboard.press('Escape')
+  await expect(calendar).toBeHidden()
+  await expect(drawer).toBeVisible()
+  await expect(edit).toBeVisible()
+
+  await page.keyboard.press('Escape')
+  await expect(drawer).toBeHidden()
+})
+
+test('a click that dismisses an empty date row still reaches a control below it', async ({
+  page,
+  kata,
+}) => {
+  const credentials = await kata.launch(page)
+  const issue = await kata.seedIssue(page, credentials, {
+    title: 'Card with labels',
+    // Enough to push Add label clear of the calendar, which covers the row's left part.
+    labels: ['example', 'area-frontend', 'needs-design', 'good-first-issue', 'release-blocker'],
+  })
+  await page.goto(`${kata.origin}/kata?scope=${kata.projectUID}&layout=board`)
+  await page.getByRole('button', { name: issue.title, exact: true }).click()
+
+  const drawer = page.getByRole('dialog', { name: 'Issue detail' })
+  await drawer.getByRole('button', { name: 'Scheduled', exact: true }).click()
+  const row = drawer.getByRole('button', { name: 'Scheduled: Pick date' })
+  await expect(row).toBeVisible()
+  // Below the date row, so it moves when that row goes.
+  const addLabel = drawer.getByRole('button', { name: 'Add label' })
+  const before = (await addLabel.boundingBox())!
+
+  // Real mouse events with time between press and release, as a person clicks.
+  await addLabel.click({ delay: 100 })
+  await expect(row).toBeHidden()
+  const field = drawer.getByRole('textbox', { name: 'New label' })
+  await expect(field).toBeVisible()
+  expect((await field.boundingBox())!.y).toBeLessThan(before.y)
 })
 
 // Priority, "Needs you", the hidden count, and "Epic" leave a narrow card little room.

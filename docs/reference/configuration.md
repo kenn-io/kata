@@ -1020,7 +1020,7 @@ for who can use it.
 On a direct-loopback origin, a fresh browser tab transparently receives a
 local-web session. A static daemon token does not disable this owner-local
 path. Kata disables it when the address you open or the public origin is
-non-loopback, a forwarding header is present, or identity or trusted-proxy
+non-loopback and not in `[web].local_hostnames`, a forwarding header is present, or identity or trusted-proxy
 authentication is configured. Authenticated browser requests still require both the HttpOnly
 cookie and the tab-local session header. If the browser listener is itself
 named in `[auth.proxy].trusted_proxy_listeners`, the browser transparently
@@ -1033,6 +1033,27 @@ Kata. It must contain only scheme and authority, with no credentials, path,
 query, or fragment. Kata never derives this security boundary from forwarded
 request headers. The proxy must preserve streaming for `/api/v1/events/stream`
 and route the SPA, assets, session endpoints, and data API to the same daemon.
+
+`[web].local_hostnames` lists exact hostnames that reach Kata only from the
+computer it runs on. When it includes the `public_origin` hostname, the browser
+signs in without a token, as it does on `127.0.0.1`, and plain HTTP does not need
+`trust_private_network`:
+
+```toml
+[web]
+listen = "127.0.0.1:7788"
+public_origin = "http://kata.localhost"
+local_hostnames = ["kata.localhost"]
+```
+
+Entries have no scheme, port, wildcard, or IP address. Every listen address must be
+loopback, and requests with a forwarding header still need a token. Kata does not
+start if `public_origin` is missing or names another host, or if you also set
+`allowed_hosts`, `[auth.proxy]`, or
+`[auth].allow_unauthenticated_private_network_writes`. With
+`require_token_identity`, the browser asks for a token, and plain HTTP needs
+`trust_private_network` as usual. See
+[Use a local hostname](../guide/web-ui.md#use-a-local-hostname) for the proxy setup.
 
 `[web].allowed_hosts` is an exact allowlist of additional HTTP `Host`
 authorities accepted by a shared TCP listener. Use it when a daemon bound to a

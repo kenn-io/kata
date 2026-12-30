@@ -30,13 +30,14 @@ import (
 // NewEventsCmd builds the `kata events` command.
 func NewEventsCmd() *cobra.Command {
 	var (
-		tail         bool
-		projectIDArg int64
-		allProjects  bool
-		afterID      int64
-		lastEventID  int64
-		limit        int
-		filter       db.EventTypeFilter
+		tail             bool
+		exitOnStdinClose bool
+		projectIDArg     int64
+		allProjects      bool
+		afterID          int64
+		lastEventID      int64
+		limit            int
+		filter           db.EventTypeFilter
 	)
 	cmd := &cobra.Command{
 		Use:   "events",
@@ -51,7 +52,8 @@ current head, one-shot mode sets reset_required and returns no events;
 reload current state, then resume with --after <reset_after_id>.
 With --tail, opens an SSE connection and emits one NDJSON envelope per
 line. The stream reconnects with exponential backoff on disconnect and
-runs until SIGINT/SIGTERM.`,
+runs until SIGINT/SIGTERM. With --exit-on-stdin-close, it also exits
+successfully when the parent closes its pipe to stdin.`,
 		Example: `  kata events --after 0 --limit 100 --agent
   kata events --tail --exclude-type cron.run. --agent`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -82,11 +84,15 @@ runs until SIGINT/SIGTERM.`,
 					return &cli.Error{Message: "--last-event-id must be a non-negative integer", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 				}
 				return runEventsTail(cmd, eventsTailOptions{
-					ProjectIDArg: projectIDArg,
-					AllProjects:  allProjects,
-					LastEventID:  lastEventID,
-					TypeFilter:   filter,
+					ExitOnStdinClose: exitOnStdinClose,
+					ProjectIDArg:     projectIDArg,
+					AllProjects:      allProjects,
+					LastEventID:      lastEventID,
+					TypeFilter:       filter,
 				})
+			}
+			if exitOnStdinClose {
+				return &cli.Error{Message: "--exit-on-stdin-close requires --tail", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
 			}
 			if cmd.Flags().Changed("last-event-id") {
 				return &cli.Error{Message: "--last-event-id applies only to --tail mode (use --after for one-shot)", Kind: cli.KindUsage, ExitCode: cli.ExitUsage}
@@ -109,6 +115,7 @@ runs until SIGINT/SIGTERM.`,
 	cmd.Flags().StringArrayVar(&filter.Prefixes, "type", nil, "include event types with this case-sensitive prefix (repeatable)")
 	cmd.Flags().StringArrayVar(&filter.ExcludePrefixes, "exclude-type", nil, "exclude event types with this case-sensitive prefix (repeatable, overrides --type)")
 	cmd.Flags().BoolVar(&tail, "tail", false, "stream events live over SSE")
+	cmd.Flags().BoolVar(&exitOnStdinClose, "exit-on-stdin-close", false, "stop when stdin closes (--tail only)")
 	cmd.Flags().Int64Var(&projectIDArg, "project-id", 0, "scope to a specific project id")
 	cmd.Flags().BoolVar(&allProjects, "all", false, "use the cross-project endpoint")
 	cmd.Flags().Int64Var(&afterID, "after", 0, "polling cursor (one-shot mode)")
@@ -344,10 +351,11 @@ func printEventsAgent(cmd *cobra.Command, bs []byte) error {
 }
 
 type eventsTailOptions struct {
-	TypeFilter   db.EventTypeFilter
-	ProjectIDArg int64
-	AllProjects  bool
-	LastEventID  int64
+	ExitOnStdinClose bool
+	TypeFilter       db.EventTypeFilter
+	ProjectIDArg     int64
+	AllProjects      bool
+	LastEventID      int64
 }
 
 const (
@@ -379,6 +387,35 @@ var errTerminalHTTP = errors.New("terminal HTTP status")
 
 func runEventsTail(cmd *cobra.Command, opts eventsTailOptions) error {
 	ctx := cmd.Context()
+	if !opts.ExitOnStdinClose {
+		return tailEventsUntilCanceled(ctx, cmd.OutOrStdout(), opts)
+	}
+
+	// Watch the parent's pipe during daemon setup as well as streaming.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	in := cmd.InOrStdin()
+	stdinClosed := make(chan struct{})
+	go func() {
+		_, _ = io.Copy(io.Discard, in)
+		close(stdinClosed)
+		cancel()
+	}()
+	err := tailEventsUntilCanceled(ctx, cmd.OutOrStdout(), opts)
+	if err == nil {
+		return nil
+	}
+	// Startup can fail before the first read, or a signal can cancel ctx
+	// first. Give the reader a short chance to report an already closed pipe.
+	select {
+	case <-stdinClosed:
+		return nil
+	case <-time.After(10 * time.Millisecond):
+		return err
+	}
+}
+
+func tailEventsUntilCanceled(ctx context.Context, out io.Writer, opts eventsTailOptions) error {
 	ctx, baseURL, err := cli.EnsureDaemonContext(ctx)
 	if err != nil {
 		return err
@@ -407,7 +444,6 @@ func runEventsTail(cmd *cobra.Command, opts eventsTailOptions) error {
 	if err != nil {
 		return err
 	}
-	out := cmd.OutOrStdout()
 	mode := cli.CurrentOutputMode()
 	cursor := opts.LastEventID
 	bo := backoff.NewExponentialBackOff()

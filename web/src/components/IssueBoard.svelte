@@ -22,7 +22,7 @@
   import ListTreeIcon from '@lucide/svelte/icons/list-tree'
   import OctagonAlertIcon from '@lucide/svelte/icons/octagon-alert'
   import PlusIcon from '@lucide/svelte/icons/plus'
-  import { tick } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import { SvelteMap, SvelteSet } from 'svelte/reactivity'
 
   import {
@@ -57,8 +57,10 @@
 
   interface Props {
     issues: readonly KataTaskSummary[]
-    /** Keeps the completion form through a restart or sign-in renewal. */
+    /** Keeps unsent notes, questions and card titles through a restart or sign-in renewal. */
     drafts?: TaskDrafts | undefined
+    /** The project a new card's title is kept for. */
+    cardDraftUID?: string | undefined
     selectedIssueUID: string | null
     /** Show each card's project, for boards that span projects. */
     showProject: boolean
@@ -85,8 +87,8 @@
     busy?: boolean | undefined
     /**
      * Rises when the app fences drafts, as after a lost session: open forms
-     * and menus close and drop what was typed, so nothing typed under the old
-     * authority is sent under the new one.
+     * and menus close, so text typed under the old authority is sent under the
+     * new one only after the user opens it again.
      */
     draftFenceGeneration?: number | undefined
     /**
@@ -148,6 +150,7 @@
     onMoveIssue,
     onCompleteIssue,
     drafts = undefined,
+    cardDraftUID = '',
     searchReferences = undefined,
     onAskIssue = undefined,
     viewer = undefined,
@@ -538,8 +541,24 @@
 
   function openAsk(issue: KataTaskSummary): void {
     asking = { issue, to: askRecipient(issue) }
-    askMessage = ''
+    askMessage = drafts?.form('ask', issue.uid)?.text ?? ''
     askRefused = false
+  }
+
+  $effect(() => {
+    if (!asking) return
+    const { uid } = asking.issue
+    const draft = askMessage ? { text: askMessage } : undefined
+    untrack(() => drafts?.keepForm('ask', uid, draft))
+  })
+
+  function closeAsk(): void {
+    if (!askSaving) asking = null
+  }
+
+  function discardAsk(): void {
+    drafts?.keepForm('ask', asking!.issue.uid, undefined)
+    asking = null
   }
 
   async function submitAsk(): Promise<void> {
@@ -550,6 +569,7 @@
     askRefused = false
     try {
       if (await onAskIssue(request.issue, request.to, message)) {
+        drafts?.saved('ask', request.issue.uid, message)
         asking = null
         showFlash(`Asked ${request.to} about ${request.issue.title}.`)
       } else {
@@ -738,9 +758,24 @@
   // The last card added that the current filters hide.
   let hiddenAdd = $state<string | null>(null)
 
+  const cardDraftKey = $derived(`card:${cardDraftUID}`)
+  let addDraftKey = untrack(() => cardDraftKey)
+  // A title stays with the project it was typed for.
+  $effect(() => {
+    if (cardDraftKey !== addDraftKey) {
+      addDraftKey = cardDraftKey
+      addingTo = null
+      addDraft = ''
+      return
+    }
+    if (!addingTo) return
+    const draft = addDraft ? { text: addDraft } : undefined
+    untrack(() => drafts?.keepForm('task', cardDraftKey, draft))
+  })
+
   function openAddCard(column: BoardColumn<KataTaskSummary>): void {
     addingTo = column.id
-    addDraft = ''
+    addDraft = drafts?.form('task', cardDraftKey)?.text ?? ''
     queueMicrotask(() => addInput()?.focus())
   }
 
@@ -749,6 +784,7 @@
   }
 
   function closeAddCard(column: BoardColumn<KataTaskSummary>): void {
+    if (addSaving) return
     addingTo = null
     addDraft = ''
     addMatches = undefined
@@ -758,9 +794,15 @@
     )
   }
 
+  function discardCard(column: BoardColumn<KataTaskSummary>): void {
+    drafts?.keepForm('task', cardDraftKey, undefined)
+    closeAddCard(column)
+  }
+
   async function submitAddCard(column: BoardColumn<KataTaskSummary>): Promise<void> {
     const title = addDraft.trim()
     if (!title || addSaving || busy || !onAddCard) return
+    const draftKey = cardDraftKey
     addSaving = true
     // The new card arrives in a refresh before its ID is known, so match its title.
     // That refresh lands before the request returns, so the title is claimed first.
@@ -771,13 +813,14 @@
       const result =
         addMatches?.title === title ? await onAddCard(title, true) : await onAddCard(title)
       if (typeof result === 'object') {
-        addMatches = { title, tasks: result.candidates }
+        if (draftKey === cardDraftKey) addMatches = { title, tasks: result.candidates }
         // The warning's own status role announces the match.
         announcement = ''
       } else if (result === true) {
         created = true
+        drafts?.saved('task', draftKey, title)
         // Stay open so several cards can be added in a row.
-        addDraft = ''
+        if (draftKey === cardDraftKey) addDraft = ''
         addMatches = undefined
         hiddenAdd = newCardHidden?.(title) ? title : null
         // The new card can sort past the cards shown on a large board, so
@@ -1201,7 +1244,20 @@
                   disabled={addSaving || busy || !addDraft.trim()}
                   onclick={() => void submitAddCard(column)}
                 />
-                <Button size="sm" label="Cancel" onclick={() => closeAddCard(column)} />
+                {#if addDraft}
+                  <Button
+                    size="sm"
+                    label="Discard"
+                    disabled={addSaving}
+                    onclick={() => discardCard(column)}
+                  />
+                {/if}
+                <Button
+                  size="sm"
+                  label="Cancel"
+                  disabled={addSaving}
+                  onclick={() => closeAddCard(column)}
+                />
               </div>
             </div>
             {#if hiddenAdd}
@@ -1264,9 +1320,7 @@
   open={asking !== null}
   title={asking ? `Ask ${asking.to}` : 'Ask'}
   width={440}
-  onClose={() => {
-    if (!askSaving) asking = null
-  }}
+  onClose={closeAsk}
 >
   <div class="ask-dialog">
     <p class="ask-context">{asking?.issue.title ?? ''}</p>
@@ -1295,14 +1349,10 @@
     <p class="ask-hint">Stays in {asking?.to}'s inbox until they clear it.</p>
   </div>
   {#snippet footer()}
-    <Button
-      size="sm"
-      label="Cancel"
-      disabled={askSaving}
-      onclick={() => {
-        asking = null
-      }}
-    />
+    {#if askMessage}
+      <Button size="sm" label="Discard" disabled={askSaving} onclick={discardAsk} />
+    {/if}
+    <Button size="sm" label="Cancel" disabled={askSaving} onclick={closeAsk} />
     <Button
       size="sm"
       tone="info"

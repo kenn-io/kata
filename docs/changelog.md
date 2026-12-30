@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-28
+last_edited: 2026-12-29
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -17,6 +17,13 @@ All notable changes to kata, grouped by release. Versioned releases start with
   `kata federation join` list these tasks. Tasks that an earlier version already
   moved back stay in the shared project. See
   [Issues moved while disconnected](operations/federation.md#issues-moved-while-disconnected).
+- Open Kata at a name such as `http://kata.localhost` on your own computer
+  without entering the token. Put the name in `[web].local_hostnames` and
+  `[web].public_origin`, and point a local nginx or port redirect at Kata. Anyone
+  logged in to that computer can use the address. See
+  [Use a local hostname](guide/web-ui.md#use-a-local-hostname).
+- Create tasks and add comments when you open Kata over plain HTTP at an address
+  other than `localhost` or `127.0.0.1`. Both used to fail in the browser.
 - Open Kata's web page in dark mode without a white flash. The page is now dark
   from the first frame. It used to show a white screen for a moment each time it
   opened.
@@ -382,6 +389,12 @@ All notable changes to kata, grouped by release. Versioned releases start with
   comma split the name in two. Scripts that pass two people as `--actor a,b`
   must now use `--actor a --actor b`, and scripts that kept a name whole with
   `--actor '"Lee, Morgan"'` must drop the inner quotes.
+- `kata agent setup` now also detects oh-my-pi (`omp`) and OpenCode on PATH
+  and installs their Kata extensions. oh-my-pi gets a native extension that
+  adds the contract to the system prompt and tracks attention
+  (`kata agent-hook install omp`, `kata init --agent-hooks=omp`). `kata init`
+  names the agents it found when it suggests running setup. See
+  [Contract in every session](workflows/agents.md#contract-in-every-session).
 - Commands no longer do more than you asked when a word is misplaced or a shell
   variable is unset. `kata list closed`, `kata daemon stop other-profile`, and
   every other command that takes no arguments now exit 2 instead of ignoring the
@@ -414,6 +427,14 @@ All notable changes to kata, grouped by release. Versioned releases start with
   now runs the new version before installing it. If that fails, it leaves the
   installed version in place and shows the reason. It used to replace the
   working version without checking the new one.
+- Suggested commands, such as the `kata restore` shown after a delete, now name
+  the daemon when a config file selected it. Before, running one from another
+  folder could act on a different daemon.
+- An empty `--daemon`, as from an unset shell variable, is now an error in every
+  command. Before, `kata daemon stop --daemon ""` stopped the local daemon. Kata
+  also refuses an empty `--output` in `kata export`, `--status` or `--meta` in
+  `kata list`, `--event-type` in `kata daemon logs`, and `--expect-project-uid`
+  in `kata daemon diagnose` and `recover`.
 
 - Learn that a blocker or parent is gone when it was purged from another
   project. After `kata purge` or `kata projects purge`, `kata events` and open

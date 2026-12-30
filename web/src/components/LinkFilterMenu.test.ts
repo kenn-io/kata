@@ -32,9 +32,10 @@ describe('LinkFilterMenu', () => {
 
     const trigger = screen.getByRole('button', { name: 'Filter links' })
     await fireEvent.click(trigger)
+    expect(screen.getByRole('dialog', { name: 'Link filters' })).not.toBeNull()
     await fireEvent.keyDown(document, { key: 'Escape' })
 
-    expect(screen.queryByRole('group', { name: 'Link filters' })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: 'Link filters' })).toBeNull()
     expect(document.activeElement).toBe(trigger)
   })
 })

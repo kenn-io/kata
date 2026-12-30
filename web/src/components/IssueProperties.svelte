@@ -361,7 +361,7 @@
   }
 
   async function submitLabel(): Promise<void> {
-    if (actionsDisabled) return
+    if (actionsDisabled || !addingLabel) return
     const label = labelDraft.trim().toLowerCase().replace(/\s+/g, '-')
     if (!label) {
       addingLabel = false
@@ -384,7 +384,7 @@
       void submitLabel()
     } else if (event.key === 'Escape') {
       event.preventDefault()
-      labelDraft = ''
+      // The text stays for the next Add label; leaving the closed field must not save it.
       addingLabel = false
     }
   }

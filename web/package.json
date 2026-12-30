@@ -24,7 +24,7 @@
   },
   "dependencies": {
     "@kenn-io/kata-ui": "workspace:*",
-    "@kenn-io/kit-ui": "github:kenn-io/kit-ui#4f2282daca621bb44d357260dad80ac50f6405f1",
+    "@kenn-io/kit-ui": "github:kenn-io/kit-ui#9f779d8cb2b3b77d39d00dc049b154e486bd5fa6",
     "@lucide/svelte": "1.21.0",
     "@xyflow/svelte": "1.6.1",
     "elkjs": "0.11.1",
@@ -52,8 +52,8 @@
     "svelte-check": "4.6.0",
     "typescript": "5.9.3",
     "typescript-eslint": "8.54.0",
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
-    "vite-plus": "1.8.0",
-    "vitest": "5.1.1"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000",
+    "vite-plus": "1.12.0",
+    "vitest": "5.1.2"
   }
 }

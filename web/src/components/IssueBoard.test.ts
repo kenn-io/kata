@@ -6,6 +6,7 @@ import { dismissFlash } from '@kenn-io/kit-ui'
 
 import type { KataTaskSummary } from '../lib/kata/types'
 import { maxDoneLimit } from '../lib/kata/board'
+import { TaskDrafts } from '../lib/kata/taskDrafts'
 import IssueBoard from './IssueBoard.svelte'
 
 function task(overrides: Partial<KataTaskSummary>): KataTaskSummary {
@@ -1457,5 +1458,123 @@ describe('IssueBoard add card', () => {
 
     await fireEvent.keyDown(input, { key: 'Escape' })
     expect(within(column('Open')).queryByRole('textbox')).toBeNull()
+  })
+})
+
+describe('IssueBoard drafts', () => {
+  const forms = {
+    'Add card': {
+      field: 'New card in Open',
+      open: () => fireEvent.click(screen.getByRole('button', { name: 'Add card to Open' })),
+      submit: 'Add',
+    },
+    Ask: {
+      field: 'Message',
+      open: async () => {
+        await fireEvent.click(screen.getByRole('button', { name: 'Actions for Write the parser' }))
+        await fireEvent.click(screen.getByRole('menuitem', { name: 'Ask user-b…' }))
+      },
+      submit: 'Send request',
+    },
+  }
+
+  describe.each(Object.entries(forms))('%s', (_name, { field, open, submit }) => {
+    const input = () => screen.queryByRole<HTMLTextAreaElement>('textbox', { name: field })
+    const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+    function board(overrides: Partial<Props> = {}) {
+      return render(IssueBoard, {
+        props: baseProps({
+          drafts: new TaskDrafts(),
+          cardDraftUID: 'project-1',
+          onAddCard: vi.fn(async () => true),
+          onAskIssue: vi.fn(async () => true),
+          ...overrides,
+        }),
+      })
+    }
+
+    it.each(['Escape', 'Cancel'])('keeps its text after %s and a reload', async (how) => {
+      const close = () =>
+        how === 'Cancel' ? press('Cancel') : fireEvent.keyDown(input()!, { key: 'Escape' })
+      const first = board()
+      await open()
+      await fireEvent.input(input()!, { target: { value: 'Typed text' } })
+      await close()
+      expect(input()).toBeNull()
+      await open()
+      expect(input()?.value).toBe('Typed text')
+      await close()
+      first.unmount()
+      board()
+      expect(input()).toBeNull()
+      await open()
+      expect(input()?.value).toBe('Typed text')
+    })
+
+    it('closes when the app fences drafts, and sends nothing until reopened', async () => {
+      const onAddCard = vi.fn(async () => true)
+      const onAskIssue = vi.fn(async () => true)
+      const view = board({ onAddCard, onAskIssue })
+      await open()
+      await fireEvent.input(input()!, { target: { value: 'Typed text' } })
+      await view.rerender({ draftFenceGeneration: 1 })
+      expect(input()).toBeNull()
+      expect(onAddCard).not.toHaveBeenCalled()
+      expect(onAskIssue).not.toHaveBeenCalled()
+      await open()
+      expect(input()?.value).toBe('Typed text')
+    })
+
+    it('forgets its text on Discard', async () => {
+      board()
+      await open()
+      expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull()
+      await fireEvent.input(input()!, { target: { value: 'Typed text' } })
+      await press('Discard')
+      expect(input()).toBeNull()
+      await open()
+      expect(input()?.value).toBe('')
+    })
+
+    it('stays open on Escape while saving, then forgets the saved text', async () => {
+      const save = Promise.withResolvers<boolean>()
+      const first = board({ onAddCard: () => save.promise, onAskIssue: () => save.promise })
+      await open()
+      await fireEvent.input(input()!, { target: { value: 'Typed text' } })
+      await press(submit)
+      expect(screen.getByRole('button', { name: 'Cancel' })).toHaveProperty('disabled', true)
+      await fireEvent.keyDown(input()!, { key: 'Escape' })
+      expect(input()?.value).toBe('Typed text')
+      save.resolve(true)
+      await waitFor(() => expect(input()?.value ?? '').toBe(''))
+      first.unmount()
+      board()
+      await open()
+      expect(input()?.value).toBe('')
+    })
+  })
+
+  it('keeps a card title with the project it was typed for', async () => {
+    const save = Promise.withResolvers<boolean>()
+    const props = baseProps({
+      drafts: new TaskDrafts(),
+      cardDraftUID: 'project-1',
+      onAddCard: () => save.promise,
+    })
+    const view = render(IssueBoard, { props })
+    const input = () =>
+      screen.queryByRole<HTMLTextAreaElement>('textbox', { name: 'New card in Open' })
+    await forms['Add card'].open()
+    await fireEvent.input(input()!, { target: { value: 'For project one' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    await view.rerender({ cardDraftUID: 'project-2' })
+    expect(input()).toBeNull()
+    save.resolve(false)
+    await waitFor(() => expect(screen.getByText('Could not add For project one.')).toBeTruthy())
+    await forms['Add card'].open()
+    expect(input()?.value).toBe('')
+    await view.rerender({ cardDraftUID: 'project-1' })
+    await forms['Add card'].open()
+    expect(input()?.value).toBe('For project one')
   })
 })

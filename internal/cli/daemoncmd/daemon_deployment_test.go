@@ -296,6 +296,39 @@ func TestDeploymentProxyListenersWithoutHeaderRequireToken(t *testing.T) {
 	}
 }
 
+func TestDeploymentLocalHostnameRequiresLoopbackListeners(t *testing.T) {
+	for _, tc := range []struct {
+		name, listen, webListen string
+		unixOnly, wantErr       bool
+	}{
+		{name: "loopback API listener", listen: "127.0.0.1:7777"},
+		{name: "network API listener", listen: "100.64.0.5:7777", wantErr: true},
+		{name: "wildcard API listener", listen: "0.0.0.0:7777", wantErr: true},
+		{name: "loopback browser listener", webListen: "127.0.0.1:7777", unixOnly: true},
+		{name: "network browser listener", webListen: "100.64.0.5:7777", unixOnly: true, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.unixOnly && runtime.GOOS == "windows" {
+				t.Skip("Windows uses the shared TCP listener")
+			}
+			home := clitest.DeploymentHome(t)
+			t.Setenv("KATA_WEB_LISTEN", tc.webListen)
+			// A token and network trust must not stand in for a loopback listener.
+			t.Setenv("KATA_AUTH_TOKEN", "example-token")
+			t.Setenv("KATA_TRUST_PRIVATE_NETWORK", "1")
+			require.NoError(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(
+				"[web]\npublic_origin = \"http://kata.example\"\nlocal_hostnames = [\"kata.example\"]\n",
+			), 0o600))
+			_, err := preflightDaemonStartup(t.Context(), tc.listen, false, false)
+			if tc.wantErr {
+				require.ErrorContains(t, err, "web.local_hostnames")
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestDeploymentProxyListenerMustMatchBoundAddress(t *testing.T) {
 	for _, tc := range []struct {
 		name, listen, trusted string

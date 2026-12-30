@@ -58,13 +58,20 @@ flag names compactly, and `kata --help` has their full descriptions.
 | --- | --- |
 | `--workspace <path>` | Resolve project context from a specific workspace. |
 | `--project <name-or-id>` | Select a project by name; `show` and `comment` also accept a numeric project ID for bare UID refs. Otherwise resolve `.kata.toml` at or above `--workspace`. Qualified refs select their project by exact name. |
-| `--daemon <name>` | Target a named daemon catalog entry. Without it, select `KATA_SERVER`, workspace config, `active_daemon`, then local. |
+| `--daemon <name>` | Target a named daemon catalog entry. Without it, select `KATA_SERVER`, workspace config, `active_daemon`, then local. Every command refuses an empty value, as from an unset shell variable. |
 | `--as <actor>` | Override the actor for this command. An explicitly empty value is a validation error; actor fallback applies only when the flag is absent. |
 | `--teammate <handle>` | Attribute native issue actions, supported comments, new issues, and cron run observations to one teammate under the accountable actor. Overrides `KATA_TEAMMATE`. An empty value also disables [automatic session attribution](#session-attribution). |
 | `--agent` | Emit an `OK` or `ERR` status line, then command-specific details. Use in agent sessions. |
 | `--json` | Emit the full JSON envelope for scripts. |
 | `--format <mode>` | Select an output mode explicitly. General commands accept `human`, `json`, or `agent`; `quickstart` also accepts `contract`. |
 | `--quiet` | Suppress non-essential output. |
+
+Commands that Kata suggests, such as the `kata restore` that undoes a delete,
+name the daemon you were using when a config file selected it. You can then run
+them from another folder. They pass `--daemon <name>`, or `--workspace <folder>`
+when that folder's `.kata.local.toml` gives only a URL. `--all` does not accept
+`--workspace`, so in that case run a suggested `--all` command from the same
+folder. Suggested commands do not repeat `KATA_SERVER`, so keep it set.
 
 When `kata create` refuses a look-alike issue in human mode, it includes the
 matching issues' qualified refs and status, as agent mode does.
@@ -341,10 +348,12 @@ this text in a harness-native response. To load it in every session, see
 ## Agent setup
 
 In Kata 0.24.0 and later, `kata agent setup [<harness>...]` installs user hooks
-for Claude Code and Codex and checks readiness for any agents you name. If you
-pass no names, it selects installed Claude Code, Codex, and Antigravity CLI
-(`agy`). To check readiness without installing anything, add `--check`. For
-other Kata hook harnesses such as Pi and OpenCode, `kata agent setup --check <harness>`
+for Claude Code and Codex and checks readiness for any agents you name. In
+releases after 0.28.0 it also installs user extensions for oh-my-pi (`omp`) and
+OpenCode. If you pass no names, it selects installed Claude Code, Codex,
+Antigravity CLI (`agy`) and, in those later releases, oh-my-pi and OpenCode
+from PATH. To check readiness without installing anything, add `--check`. For
+other Kata hook harnesses such as Pi, `kata agent setup --check <harness>`
 inspects the owned user-scope artifacts offline using the same status check as
 `kata agent-hook status`, reporting `ok` with an offline caveat when configured
 and `kata agent-hook install <harness>` when hooks are missing (offline checks
@@ -2818,7 +2827,7 @@ keeping the binding's history.
 
 ```sh
 kata events [--after N] [--limit N] [--project-id N | --all] [--type PREFIX ...] [--exclude-type PREFIX ...]
-kata events --tail [--last-event-id N] [--project-id N | --all] [--type PREFIX ...] [--exclude-type PREFIX ...]
+kata events --tail [--exit-on-stdin-close] [--last-event-id N] [--project-id N | --all] [--type PREFIX ...] [--exclude-type PREFIX ...]
 kata digest --since 24h [--until ...] [--project-id N | --all] [--actor NAME ...]
 kata audit closes [--issue REF] [--session SESSION_ID] [--actor NAME] [--reason done|wontfix|duplicate|superseded|audit-no-change]
 ```
@@ -2848,6 +2857,15 @@ scope, type filters, output, and `--limit` flags and omits `--as`.
 `kata events --tail` follows live events over SSE. When `--last-event-id` falls
 behind a purge or sits past the daemon's current head, the stream emits a reset
 signal with `reset_after_id` and reconnects from that cursor.
+
+If your program starts `kata events --tail --exit-on-stdin-close`, give Kata
+a pipe for stdin and keep the write end open. When the last writer closes
+the pipe, even if your program crashes, Kata exits with status 0 without
+waiting for another event. If Kata detects the closure during startup, it
+exits with status 0 even if startup also fails. Kata discards any bytes
+sent through the pipe.
+Keep reading stdout until Kata exits. A write to a full pipe can block shutdown.
+Without the flag, closing stdin has no effect.
 
 `kata digest` groups recent activity by actor. Use `kata audit closes` to review
 close discipline and find lazy or duplicate closes. Each close has its own
@@ -3796,8 +3814,8 @@ kata import --source-format beads
 
 Run `kata export` on the daemon host. It reads storage directly and refuses
 `--daemon`, workspace profile selections, and remote daemon targets. To export
-every project, omit `--project`; an empty value, as from an unset shell
-variable, is refused.
+every project, omit `--project`; to use a default file name, omit `--output`.
+Kata refuses an empty value for either, as from an unset shell variable.
 
 If `active_daemon` selects a local profile, specify the database with
 `KATA_DSN` or the legacy `KATA_DB`. Export uses the caller's environment and
