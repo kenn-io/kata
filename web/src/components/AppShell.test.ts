@@ -5125,7 +5125,7 @@ describe('AppShell task selection', () => {
         },
       ] as WebDaemonInfo[],
       activeDaemonID: 'team-hub',
-      command: 'kata --daemon team-hub docbank attachments get example-project#a1 01ATTACHMENT00000000000001',
+      command: 'kata --daemon=team-hub docbank attachments get example-project#a1 01ATTACHMENT00000000000001',
     },
     {
       name: 'a local selected daemon',
