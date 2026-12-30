@@ -16,3 +16,8 @@ func sanitizeForDisplay(s string) string { return textsafe.Block(s) }
 // cursor anchoring. Use for tab rows where one value owns one row
 // (events-tab close detail, link rows, etc.).
 func sanitizeForLine(s string) string { return textsafe.Line(s) }
+
+// sanitizeProse and sanitizeProseLine are the variants for titles, bodies and
+// messages, which may hold zero-width joiners. See textsafe.Prose.
+func sanitizeProse(s string) string     { return textsafe.Prose(s) }
+func sanitizeProseLine(s string) string { return textsafe.ProseLine(s) }

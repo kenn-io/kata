@@ -16,6 +16,7 @@ actions:
         - DoctorAgentsViewStateUnreachable
         - DoctorAgentsViewStateUnauthorized
         - DoctorAgentsViewStateNotAgentsView
+        - DoctorAgentsViewStateUnsupportedVersion
   - target: '$.components.schemas.RunUsage.properties.state'
     update:
       x-enum-names:

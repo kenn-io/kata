@@ -344,7 +344,7 @@ func browserAccessAdministrationRequest(r *http.Request) bool {
 	if !ok || len(parts) < 3 || parts[0] != "api" || parts[1] != "v1" {
 		return false
 	}
-	if (len(parts) == 4 || len(parts) == 5 && parts[4] == "restart") && parts[2] == "embeddings" && parts[3] == "local" {
+	if len(parts) == 4 && parts[2] == "embeddings" && parts[3] == "local" {
 		return r.Method == http.MethodPost
 	}
 	if parts[2] == "teams" {
@@ -396,6 +396,7 @@ func (m *WebSessionManager) Origin() string { return m.origin }
 // OriginStable reports whether browser origin-local state survives restarts.
 func (m *WebSessionManager) OriginStable() bool { return m.originStable }
 
+type webListenerContextKey struct{}
 type webSessionContextKey struct{}
 type webSessionRevalidationContextKey struct{}
 
@@ -448,38 +449,39 @@ func revalidateSSEAuthority(ctx context.Context) error {
 // and headers.
 func RequireBrowserSession(manager *WebSessionManager, policy ListenerPolicy, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(context.WithValue(r.Context(), webListenerContextKey{}, policy))
 		if !browserSessionRequired(r, policy, manager) {
 			next.ServeHTTP(w, r)
 			return
 		}
 		cookie, err := r.Cookie(manager.CookieName())
 		if err != nil {
-			writeWebSessionError(w, http.StatusUnauthorized, "web_session_required", manager.Origin(), policy)
+			writeWebSessionError(w, http.StatusUnauthorized, "web_session_required", policy)
 			return
 		}
 		sessionValue := r.Header.Get(WebSessionHeader)
 		principal, err := manager.Authenticate(r.Context(), cookie.Value, sessionValue)
-		if err != nil {
-			writeWebSessionError(w, http.StatusUnauthorized, "web_session_required", manager.Origin(), policy)
+		if err != nil || (principal.Kind == PrincipalWebLocal && policy.Kind == ListenerSharedTCP && !policy.AllowLocalSession) {
+			writeWebSessionError(w, http.StatusUnauthorized, "web_session_required", policy)
 			return
 		}
 		if principal.Scope != nil && !issueScopedRouteAllowed(r.Method, r.URL.Path) {
-			writeWebSessionError(w, http.StatusForbidden, "scoped_operation_forbidden", manager.Origin(), policy)
+			writeWebSessionError(w, http.StatusForbidden, "scoped_operation_forbidden", policy)
 			return
 		}
 		if principal.Kind == PrincipalWebLocal && !webLocalSPARequestAllowed(r) {
-			writeWebSessionError(w, http.StatusForbidden, "web_local_operation_forbidden", manager.Origin(), policy)
+			writeWebSessionError(w, http.StatusForbidden, "web_local_operation_forbidden", policy)
 			return
 		}
 		if IsMutation(r.Method) {
 			isLogout := r.Method == http.MethodDelete && r.URL.Path == "/api/v1/ui/session"
 			canWrite := manager.CanWrite(principal) || (manager.CanAdministerAccess(principal) && browserAccessAdministrationRequest(r))
 			if !isLogout && !canWrite {
-				writeWebSessionError(w, http.StatusForbidden, "read_only", manager.Origin(), policy)
+				writeWebSessionError(w, http.StatusForbidden, "read_only", policy)
 				return
 			}
 			if err := manager.CheckCSRF(sessionValue, r.Header.Get(WebCSRFHeader)); err != nil {
-				writeWebSessionError(w, http.StatusForbidden, "csrf_invalid", manager.Origin(), policy)
+				writeWebSessionError(w, http.StatusForbidden, "csrf_invalid", policy)
 				return
 			}
 		}
@@ -498,8 +500,6 @@ func webLocalSPARequestAllowed(r *http.Request) bool {
 		return r.Method == http.MethodGet || r.Method == http.MethodPut
 	case "/api/v1/embeddings/local":
 		return r.Method == http.MethodGet || r.Method == http.MethodPost || r.Method == http.MethodDelete
-	case "/api/v1/embeddings/local/restart":
-		return r.Method == http.MethodPost
 	case "/api/v1/ui/snapshot", "/api/v1/ui/references", "/api/v1/ui/issue-reference", "/api/v1/ui/daemons", "/api/v1/ui/folders", PathEventsStreamPath:
 		return r.Method == http.MethodGet
 	case "/api/v1/ui/session":
@@ -671,9 +671,9 @@ func directBackendRequest(r *http.Request, policy ListenerPolicy, allowPrivateNe
 	return ip != nil && ip.IsLoopback()
 }
 
-func writeWebSessionError(w http.ResponseWriter, status int, code, origin string, policy ListenerPolicy) {
-	if origin != "" {
-		w.Header().Set(daemonruntime.WebOriginHeader, origin)
+func writeWebSessionError(w http.ResponseWriter, status int, code string, policy ListenerPolicy) {
+	if policy.Origin != "" {
+		w.Header().Set(daemonruntime.WebOriginHeader, policy.Origin)
 	}
 	authentication := policy.WebAuthentication
 	if authentication == "" && policy.AllowLocalSession {

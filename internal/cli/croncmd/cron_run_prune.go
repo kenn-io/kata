@@ -6,10 +6,10 @@ import (
 	"io"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/spf13/cobra"
+	"go.kenn.io/kit/tui/termtext"
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/db"
@@ -150,10 +150,8 @@ func renderCronRunPrune(out io.Writer, result db.CronRunPruneResult) error {
 	if len(result.Groups) == 0 {
 		return nil
 	}
-	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	if _, err := fmt.Fprintln(w, "KIND\tUID\tNAME\tPRUNED\tRETAINED\tSUCCEEDED\tFAILED\tCANCELLED\tUNKNOWN\tSKIPPED\tOLDEST\tNEWEST"); err != nil {
-		return err
-	}
+	rows := make([][]string, 1, len(result.Groups)+1)
+	rows[0] = []string{"KIND", "UID", "NAME", "PRUNED", "RETAINED", "SUCCEEDED", "FAILED", "CANCELLED", "UNKNOWN", "SKIPPED", "OLDEST", "NEWEST"}
 	for _, group := range result.Groups {
 		var kind, id string
 		switch {
@@ -164,22 +162,20 @@ func renderCronRunPrune(out io.Writer, result db.CronRunPruneResult) error {
 		default:
 			continue
 		}
-		if _, err := fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%s\t%s\n",
+		rows = append(rows, []string{
 			kind,
 			textsafe.Line(id),
 			textsafe.Line(group.Name),
-			group.Pruned,
-			group.Retained,
-			group.Counts["succeeded"],
-			group.Counts["failed"],
-			group.Counts["cancelled"],
-			group.Counts["unknown"],
-			group.Counts["skipped"],
+			strconv.Itoa(group.Pruned),
+			strconv.Itoa(group.Retained),
+			strconv.Itoa(group.Counts["succeeded"]),
+			strconv.Itoa(group.Counts["failed"]),
+			strconv.Itoa(group.Counts["cancelled"]),
+			strconv.Itoa(group.Counts["unknown"]),
+			strconv.Itoa(group.Counts["skipped"]),
 			group.OldestCreatedAt.UTC().Format(time.RFC3339Nano),
 			group.NewestCreatedAt.UTC().Format(time.RFC3339Nano),
-		); err != nil {
-			return err
-		}
+		})
 	}
-	return w.Flush()
+	return termtext.WriteTable(out, rows)
 }

@@ -178,6 +178,10 @@ func TestGuidesSayCommentsCarryFindings(t *testing.T) {
 		guides["quickstart "+format] = string(out)
 	}
 	for name, text := range guides {
+		beforeClaim, _, found := strings.Cut(text, "kata claim <ref>")
+		require.True(t, found, name)
+		assert.Contains(t, beforeClaim, "without its conversation history or brief", name)
+		assert.Contains(t, beforeClaim, "kata brief <ref> --agent", name)
 		assert.Contains(t, text, "kata meta set <ref> work.attention_msg \"<what remains>\"", name)
 		assert.Contains(t, text, "leave the issue open, update work.attention and work.attention_msg", name)
 		assert.Contains(t, text, "kata label add <ref> needs-review", name)

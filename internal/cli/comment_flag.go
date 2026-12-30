@@ -2,12 +2,14 @@ package cli
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"go.kenn.io/kata/internal/uid"
 	kataclient "go.kenn.io/kata/pkg/client"
 	"go.kenn.io/kata/pkg/client/generated"
 )
@@ -40,8 +42,24 @@ func commentFromFlag(cmd *cobra.Command) (string, error) {
 	return raw, nil
 }
 
-// PostFollowupComment posts a comment after a successful mutation. No-op when
-// body is empty. The mutation already landed on the daemon, so a failure here
+// mutatedIssue returns the current project ID and the UID of the issue in a
+// mutation response, or the given values when the response lacks them. Unlike a
+// short ID, a UID names the same issue in every workspace and after a move.
+func mutatedIssue(response []byte, projectID int64, issueRef string) (int64, string) {
+	var body struct {
+		Issue struct {
+			ProjectID int64  `json:"project_id"`
+			UID       string `json:"uid"`
+		} `json:"issue"`
+	}
+	if json.Unmarshal(response, &body) != nil || body.Issue.ProjectID <= 0 || !uid.Valid(body.Issue.UID) {
+		return projectID, issueRef
+	}
+	return body.Issue.ProjectID, body.Issue.UID
+}
+
+// PostFollowupComment posts a comment after a successful mutation, whose
+// response identifies the issue in the suggested retry. No-op when body is empty. The mutation already landed on the daemon, so a failure here
 // is surfaced as a separate error pointing the user at the manual retry.
 func PostFollowupComment(
 	ctx context.Context,
@@ -49,8 +67,9 @@ func PostFollowupComment(
 	baseURL string,
 	projectID int64,
 	issueRef, actor, body, teammate string,
+	response []byte,
 ) error {
-	return PostFollowupCommentWithKey(ctx, client, baseURL, projectID, issueRef, actor, body, teammate, "")
+	return PostFollowupCommentWithKey(ctx, client, baseURL, projectID, issueRef, actor, body, teammate, "", response)
 }
 
 // PostFollowupCommentWithKey adds a comment after a write. The idempotency key
@@ -61,12 +80,18 @@ func PostFollowupCommentWithKey(
 	baseURL string,
 	projectID int64,
 	issueRef, actor, body, teammate, idempotencyKey string,
+	mutation []byte,
 ) error {
 	if body == "" {
 		return nil
 	}
 
-	retryInstruction := fmt.Sprintf("retry with: kata comment %s --body ...", issueRef)
+	retryProjectID, retryRef := mutatedIssue(mutation, projectID, issueRef)
+	project := ""
+	if uid.Valid(retryRef) { // --project takes an ID only with a full UID
+		project = fmt.Sprintf(" --project %d", retryProjectID)
+	}
+	retryInstruction := fmt.Sprintf("retry with: kata comment %s%s --body ...%s", retryRef, project, DaemonScopeFlags())
 	if idempotencyKey != "" {
 		retryInstruction = "rerun the original kata close command with the same --idempotency-key"
 	}

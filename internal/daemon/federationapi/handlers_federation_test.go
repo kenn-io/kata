@@ -481,6 +481,26 @@ func TestFederationReplicaCreatesProjectAndBinding(t *testing.T) {
 	assert.Empty(t, creds.Projects[out.Project.UID].RequestedActor)
 }
 
+func TestCreateFederationReplicaRejectsInvalidCertificateBeforeBinding(t *testing.T) {
+	env := testenv.New(t)
+	for _, tc := range []struct{ url, certificate string }{
+		{"https://kata.example.test", ""},
+		{"https://kata.example.test", "-----BEGIN PRIVATE KEY-----\nYQ==\n-----END PRIVATE KEY-----"},
+		{"http://127.0.0.1:8443", "invalid"},
+	} {
+		resp, raw := daemontest.EnvDoRaw(t, env, http.MethodPost, "/api/v1/federation/replicas", map[string]any{
+			"hub_url": tc.url, "certificate": tc.certificate, "hub_project_id": 42,
+			"hub_project_uid": "01HZNQ7VFPK1XGD8R5MABCD4EX", "project_name": "hub-project",
+			"replay_horizon_event_id": 9, "actor": "example-user", "token": "project-token",
+		}, nil)
+		require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(raw))
+		assert.NotContains(t, string(raw), "PRIVATE KEY")
+		assert.NotContains(t, string(raw), "project-token")
+	}
+	_, err := env.DB.ProjectByName(t.Context(), "hub-project")
+	require.ErrorIs(t, err, db.ErrNotFound)
+}
+
 func TestCreateFederationReplicaRoutePreservesHubURLPathPrefix(t *testing.T) {
 	env := testenv.New(t)
 
@@ -1727,6 +1747,42 @@ func TestFederationStatusSpokeIncludesBindingAndCredentialMetadata(t *testing.T)
 	assert.Equal(t, "claim,pull,push", status.Capabilities)
 	assert.True(t, status.AllowInsecure)
 	assert.Equal(t, "present", status.CredentialStatus)
+}
+
+// The catalog name comes from the credential, so status shows it only to a
+// daemon owner and only while that credential belongs to the bound hub.
+func TestFederationStatusHubCatalog(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		actor        string
+		credentialID int64
+		want         string
+	}{
+		{name: "owner", actor: "admin", credentialID: 42, want: "example-hub"},
+		{name: "project member", actor: "member", credentialID: 42},
+		{name: "credential for another hub project", actor: "admin", credentialID: 43},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := testenv.New(t)
+			f := daemontest.NewProjectAccessFixture(t, env.DB)
+			_, err := env.DB.UpsertFederationBinding(t.Context(), db.FederationBinding{
+				ProjectID: f.Public.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example",
+				HubProjectID: 42, HubProjectUID: f.Public.UID, Actor: "sync-agent", Enabled: true,
+			})
+			require.NoError(t, err)
+			require.NoError(t, config.WriteFederationCredential(f.Public.UID, config.FederationCredential{
+				HubURL: "https://hub.example/", HubProjectID: tc.credentialID, Token: "spoke-token", HubCatalog: "example-hub",
+			}))
+
+			code, _, raw := f.Request(t, http.MethodGet, daemontest.ProjectPath(f.Public.ID)+"/federation/status", tc.actor, nil, nil)
+			require.Equal(t, http.StatusOK, code, string(raw))
+			var body api.FederationStatusBody
+			require.NoError(t, json.Unmarshal(raw, &body))
+			require.Len(t, body.Statuses, 1)
+			assert.Equal(t, "https://hub.example", body.Statuses[0].HubURL)
+			assert.Equal(t, tc.want, body.Statuses[0].HubCatalog)
+		})
+	}
 }
 
 func TestFederationStatusCredentialMissingDoesNotLookSecure(t *testing.T) {

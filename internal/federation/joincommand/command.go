@@ -3,6 +3,7 @@
 package joincommand
 
 import (
+	"encoding/base64"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,6 +12,15 @@ import (
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/shellquote"
 )
+
+// WithCertificate keeps the selected hub's public PEM bundle on one shell
+// line, including when the spoke has no catalog entry for the hub.
+func WithCertificate(command, certificate string) string {
+	if command == "" || certificate == "" {
+		return command
+	}
+	return command + " --hub-certificate-base64 " + base64.StdEncoding.EncodeToString([]byte(certificate))
+}
 
 // Build returns a shell command for joining the supplied grant, or an empty
 // string when the instructions lack the authority or target needed for a join.

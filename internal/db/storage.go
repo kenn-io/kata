@@ -299,12 +299,12 @@ type Storage interface {
 	LabelsByIssue(ctx context.Context, issueID int64) ([]IssueLabel, error)
 	LabelsByIssues(ctx context.Context, projectID int64, issueIDs []int64) (map[int64][]string, error)
 	// LiveClaimsByIssues returns the unreleased claims of the given issues in
-	// projectID, keyed by issue ID, in one statement. Like ClaimStatusReadOnly
+	// ProjectID, keyed by issue ID, in one statement. Like ClaimStatusReadOnly
 	// it never expires a timed claim or writes; callers compare ExpiresAt
 	// themselves. Empty input returns an empty map without a query.
 	LiveClaimsByIssues(ctx context.Context, projectID int64, issueIDs []int64) (map[int64]IssueClaim, error)
 	// EffectiveCloseMessages returns, per issue UID, the message of the
-	// issue.closed event the closed status of that issue of projectID still
+	// issue.closed event the closed status of that issue of ProjectID still
 	// rests on, in one statement. An issue reopened since, never closed, or
 	// whose status a sync, import or restatement changed after its last close
 	// is absent.
@@ -435,6 +435,7 @@ type Storage interface {
 	NextIssueSyncDue(ctx context.Context, provider string, staleBefore time.Time) (time.Time, error)
 	ListDueIssueSyncBindings(ctx context.Context, provider string, now, staleBefore time.Time, limit int) ([]IssueSyncBinding, error)
 	ClaimIssueSyncBinding(ctx context.Context, bindingID int64, provider string, now, staleBefore time.Time) (IssueSyncBinding, bool, error)
+	RenewIssueSyncClaim(ctx context.Context, bindingID int64, startedAt, now time.Time) error
 	RecordIssueSyncSuccess(ctx context.Context, p IssueSyncSuccessParams) (IssueSyncStatus, error)
 	RecordIssueSyncError(ctx context.Context, p IssueSyncErrorParams) (IssueSyncStatus, error)
 	RefreshIssueSyncBinding(ctx context.Context, p IssueSyncBindingUpdateParams) (IssueSyncBinding, error)
@@ -572,7 +573,7 @@ type Storage interface {
 	// consecutive acknowledged events, keeping any earlier unresolved events
 	// pending.
 	AcknowledgeFederationPushEvents(ctx context.Context, projectID int64, eventUIDs []string) error
-	// IsFederationEventAcknowledged reports whether an event in projectID is
+	// IsFederationEventAcknowledged reports whether an event in ProjectID is
 	// already accepted on the hub (through the push cursor, an out-of-order
 	// acknowledgement marker, or a pulled remote event), excluding locally
 	// retained events and unpushed former-instance events.

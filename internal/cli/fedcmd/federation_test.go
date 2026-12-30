@@ -374,6 +374,19 @@ func TestFederationStatusTextOutputIncludesOperatorFields(t *testing.T) {
 	}
 }
 
+func TestFederationStatusShowsHub(t *testing.T) {
+	env, project := setupFederationStatusCLIState(t)
+	require.NoError(t, config.WriteFederationCredential(project.UID, config.FederationCredential{
+		HubURL: "http://127.0.0.1:7373", HubProjectID: 42, Token: "spoke-token", HubCatalog: "example-hub",
+	}))
+
+	text := realdaemon.RequireCmdOutput(t, env, "federation", "status")
+	assert.Contains(t, text, "  hub: http://127.0.0.1:7373\n  hub catalog: example-hub\n")
+
+	agent := realdaemon.RequireCmdOutput(t, env, "--agent", "federation", "status")
+	assert.Contains(t, agent, " hub_url=http://127.0.0.1:7373 hub_catalog=example-hub")
+}
+
 func TestFederationQuarantineListHumanAndShow(t *testing.T) {
 	env, project := setupFederationStatusCLIState(t)
 	q, err := env.DB.ActiveFederationQuarantine(
@@ -3491,6 +3504,58 @@ func TestFederationEnrollCLIJoinCommandBindsSpoke(t *testing.T) {
 	assert.Equal(t, "external-agent", binding.Actor)
 }
 
+func TestFederationEnrollCLIPinnedHubCarriesIntoJoin(t *testing.T) {
+	hub := testenv.New(t)
+	spoke := testenv.New(t)
+	server := daemon.NewServer(httpd.Config{DB: hub.DB, Auth: config.AuthConfig{Token: "hub-admin"}})
+	t.Cleanup(func() { require.NoError(t, server.Close()) })
+	var expected atomic.Value
+	var metadataRead atomic.Bool
+	handler := server.Handler()
+	endpoint := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if token := expected.Load(); token != nil {
+			assert.Equal(t, "Bearer "+token.(string), r.Header.Get("Authorization"))
+			if strings.HasSuffix(r.URL.Path, "/federation/metadata") {
+				metadataRead.Store(true)
+			}
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(endpoint.Close)
+	cert := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: endpoint.Certificate().Raw})
+	t.Setenv("KATA_HOME", hub.Home)
+	data := fmt.Appendf(nil, "[[daemon]]\nname='team'\nurl=%q\ncertificate=%q\ntoken='hub-admin'\n", endpoint.URL, cert)
+	require.NoError(t, os.WriteFile(filepath.Join(hub.Home, "config.toml"), data, 0o600))
+	out := realdaemon.RequireCmdOutput(t, hub, "--json", "--project", "hub-project", "federation", "enroll",
+		"--spoke-instance", spoke.DB.InstanceUID(), "--hub-url", endpoint.URL, "--actor", "example-user", "--capabilities", "pull")
+	var body struct {
+		Join struct {
+			Command     string `json:"join_command"`
+			Token       string `json:"token"`
+			Certificate string `json:"certificate"`
+		} `json:"join"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &body))
+	require.NotContains(t, out, "hub-admin")
+	require.NotEmpty(t, body.Join.Token)
+	assert.Equal(t, string(cert), body.Join.Certificate)
+
+	// The spoke need not have the hub administrator's catalog.
+	t.Setenv("KATA_HOME", spoke.Home)
+	expected.Store(body.Join.Token)
+	args := strings.Fields(body.Join.Command)
+	require.Greater(t, len(args), 1)
+	realdaemon.RequireCmdOutput(t, spoke, args[1:]...)
+	require.True(t, metadataRead.Load())
+	project, err := spoke.DB.ProjectByName(t.Context(), "hub-project")
+	require.NoError(t, err)
+	credentials, err := config.ReadFederationCredentials()
+	require.NoError(t, err)
+	grant := credentials.Projects[project.UID]
+	assert.Equal(t, body.Join.Token, grant.Token)
+	assert.Equal(t, string(cert), grant.Certificate)
+}
+
 func TestFederationEnrollCLICatalogPlaintextOptInCarriesIntoJoin(t *testing.T) {
 	for _, hostname := range []bool{false, true} {
 		t.Run(fmt.Sprintf("hostname=%t", hostname), func(t *testing.T) {
@@ -3593,6 +3658,33 @@ func TestFederationEnrollCLIUnauthorizedExplainsHubCredentials(t *testing.T) {
 				assert.Contains(t, cli.Message, "catalog")
 				assert.Contains(t, cli.Message, "KATA_AUTH_TOKEN")
 			})
+		}
+	}
+}
+
+func TestPrintFederationEnrollmentScopesCertificateToSelectedOrigin(t *testing.T) {
+	clitest.ResetFlags(t)
+	cmd := clitest.NewRootCmd()
+	cli.Flags.Mode = cli.OutputJSON
+	hub := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(hub.Close)
+	cert := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: hub.Certificate().Raw}))
+	for _, target := range []string{hub.URL, "https://kata.example.test"} {
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		join := &api.FederationJoinInstructions{HubURL: target, JoinCommand: "kata federation join --hub-url " + target}
+		err := printFederationEnrollment(cmd, "hub-project", "spoke", api.FederationEnrollmentOut{Join: join}, federationJoinBundle{HubURL: hub.URL, Certificate: cert})
+		require.NoError(t, err)
+		var body struct {
+			Join federationJoinBundle `json:"join"`
+		}
+		require.NoError(t, json.Unmarshal(out.Bytes(), &body))
+		if target == hub.URL {
+			assert.Equal(t, cert, body.Join.Certificate)
+			assert.Contains(t, body.Join.JoinCommand, "--hub-certificate-base64")
+		} else {
+			assert.Empty(t, body.Join.Certificate)
+			assert.NotContains(t, body.Join.JoinCommand, "--hub-certificate-base64")
 		}
 	}
 }

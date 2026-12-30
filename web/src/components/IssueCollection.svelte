@@ -9,14 +9,13 @@
   import { onDestroy, tick, untrack, type Snippet } from 'svelte'
   import ChevronDownIcon from '@lucide/svelte/icons/chevron-down'
   import ChevronUpIcon from '@lucide/svelte/icons/chevron-up'
-  import ListChevronsDownUpIcon from '@lucide/svelte/icons/list-chevrons-down-up'
-  import ListChevronsUpDownIcon from '@lucide/svelte/icons/list-chevrons-up-down'
   import { relativeTime, shortDate, localDateString } from '../lib/kata/dates'
   import { kataTaskStatusMatchesFilter } from '../lib/kata/filters'
   import type { KataTaskSearchFilters, KataTaskSummary } from '../lib/kata/types'
   import type { KataCurrentView } from '../lib/kata/authority'
   import {
     DEFAULT_KATA_TASK_SORT,
+    sortSetting,
     sortKataTasks,
     toggleKataTaskSort,
     type KataTaskSort,
@@ -29,13 +28,12 @@
     EmptyState,
     PageHeader,
     SplitResizeHandle,
-    Setting,
     copyToClipboard,
-    jsonCodec,
     overlayScrollbars,
     showFlash,
     type SplitResizeEvent,
   } from '@kenn-io/kit-ui'
+  import TaskTreeToggle from './TaskTreeToggle.svelte'
   import ColumnPicker from './ColumnPicker.svelte'
   import {
     KATA_OPTIONAL_TASK_COLUMNS,
@@ -77,6 +75,8 @@
     splitDirection?: 'horizontal' | 'vertical'
     onSplitDirectionChange?: (direction: 'horizontal' | 'vertical') => void
     selectedIssueUID?: string | null
+    partial?: boolean
+    openProjects?: number
     loading?: boolean
     statusFilter?: KataTaskSearchFilters['status']
     readyIssueUIDs?: ReadonlySet<string>
@@ -112,6 +112,8 @@
     splitDirection = 'horizontal',
     onSplitDirectionChange = () => {},
     selectedIssueUID = null,
+    partial = false,
+    openProjects = 0,
     loading = false,
     statusFilter = 'all',
     readyIssueUIDs = EMPTY_READY_ISSUE_UIDS,
@@ -126,7 +128,6 @@
     filtered = false,
   }: Props = $props()
 
-  const SORT_STORAGE_KEY = 'kata:issue-sort/v1'
   const restoredColumnVisibility = loadKataTaskColumnVisibility()
   const restoredColumnWidths = loadKataTaskColumnWidths()
   const sortPreference = sortSetting()
@@ -275,7 +276,7 @@
   })
   // null is Logbook's order, last closed first, which no saved sort changes.
   const effectiveSort = $derived.by((): KataTaskSort | null => {
-    if (logbookView) return null
+    if (logbookView || partial) return logbookView ? null : DEFAULT_KATA_TASK_SORT
     const keyColumn = optionalColumnForSort(sort.key)
     return keyColumn &&
       keyColumn !== 'id' &&
@@ -401,7 +402,7 @@
     !isProjectScoped &&
       !keepsSystemViewGroups &&
       (effectiveSort?.key === 'updated' || effectiveSort?.key === 'due') &&
-      candidateGroups.length > 1,
+      (candidateGroups.length > 1 || (partial && openProjects > 1)),
   )
 
   let childrenByParentUID = $derived.by(() => {
@@ -537,23 +538,6 @@
     showRows(pinnedRows)
   })
 
-  function sortSetting(): Setting<KataTaskSort> {
-    const validKeys: KataTaskSortKey[] = ['priority', 'title', 'updated', 'owner', 'id', 'due']
-    return new Setting(
-      SORT_STORAGE_KEY,
-      DEFAULT_KATA_TASK_SORT,
-      jsonCodec((value): value is KataTaskSort => {
-        if (!value || typeof value !== 'object') return false
-        const candidate = value as Partial<KataTaskSort>
-        return (
-          !!candidate.key &&
-          validKeys.includes(candidate.key) &&
-          (candidate.direction === 'asc' || candidate.direction === 'desc')
-        )
-      }),
-    )
-  }
-
   function persistSort(next: KataTaskSort) {
     sortPreference.set(next)
   }
@@ -579,7 +563,8 @@
       : current
   }
 
-  function setColumnVisibility(next: KataTaskColumnVisibility): void {
+  function setColumnVisibility(column: KataOptionalTaskColumn, checked: boolean): void {
+    const next = { ...columnVisibility, [column]: checked }
     const activeSortColumn = optionalColumnForSort(sort.key)
     const nextSort =
       activeSortColumn && columnVisibility[activeSortColumn]
@@ -590,7 +575,7 @@
       persistSort(sort)
     }
     columnVisibility = next
-    persistKataTaskColumnVisibility(next)
+    persistKataTaskColumnVisibility({ ...loadKataTaskColumnVisibility(), [column]: checked })
   }
 
   let resizeStartWidths: Partial<Record<KataOptionalTaskColumn | 'date' | 'closed', number>> = {}
@@ -640,7 +625,7 @@
     event: SplitResizeEvent,
   ): void {
     updateColumnWidth(column, event)
-    persistKataTaskColumnWidths(columnWidths)
+    persistKataTaskColumnWidths({ ...loadKataTaskColumnWidths(), [column]: columnWidths[column] })
   }
 
   function copyTaskID(issue: KataTaskSummary): void {
@@ -1221,34 +1206,22 @@
     {:else}
       <PageHeader level={2} title={viewTitle(currentView)}>
         {#snippet trailing()}
-          <span class="count"
-            >{totalFilteredIssues()} {totalFilteredIssues() === 1 ? 'task' : 'tasks'}</span
-          >
+          <span class="count">
+            {#if partial}
+              Loading…
+            {:else}
+              {totalFilteredIssues()} {totalFilteredIssues() === 1 ? 'task' : 'tasks'}
+            {/if}
+          </span>
           {@render headerAccessory?.()}
         {/snippet}
         {#snippet actions()}
           {@render layoutControl?.()}
           {#if hasExpandableVisibleRows || hasAnyExpandedRows}
-            <div class="tree-actions" aria-label="Task tree controls">
-              <button
-                class="tree-action"
-                type="button"
-                aria-label={allKnownExpandableRowsExpanded
-                  ? 'Collapse all tasks'
-                  : 'Expand all tasks'}
-                title={allKnownExpandableRowsExpanded ? 'Collapse all tasks' : 'Expand all tasks'}
-                disabled={allKnownExpandableRowsExpanded ? !hasAnyExpandedRows : false}
-                onclick={allKnownExpandableRowsExpanded ? collapseAllVisible : expandAllVisible}
-              >
-                {#if allKnownExpandableRowsExpanded}
-                  <ListChevronsDownUpIcon size={13} strokeWidth={2} />
-                  <span class="action-label">Collapse all</span>
-                {:else}
-                  <ListChevronsUpDownIcon size={13} strokeWidth={2} />
-                  <span class="action-label">Expand all</span>
-                {/if}
-              </button>
-            </div>
+            <TaskTreeToggle
+              expanded={allKnownExpandableRowsExpanded}
+              onclick={allKnownExpandableRowsExpanded ? collapseAllVisible : expandAllVisible}
+            />
           {/if}
           <ColumnPicker
             visibility={columnVisibility}
@@ -1438,7 +1411,7 @@
                     </span>
                   {/if}
                   <span>{group.title}</span>
-                  <span class="group-count">{group.total}</span>
+                  {#if !partial}<span class="group-count">{group.total}</span>{/if}
                 </h3>
                 {#each group.issues as issue (issue.uid)}
                   {@render row(issue)}
@@ -1713,41 +1686,6 @@
     color: var(--text-muted);
     font-size: var(--font-size-xs);
     font-variant-numeric: tabular-nums;
-  }
-
-  .tree-actions {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-shrink: 0;
-  }
-
-  .tree-action {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: var(--space-2);
-    height: 24px;
-    padding: 0 8px;
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-md);
-    background: var(--bg-surface);
-    color: var(--text-secondary);
-    font-size: var(--font-size-sm);
-    font-weight: var(--font-weight-medium);
-    white-space: nowrap;
-    cursor: pointer;
-  }
-
-  .tree-action:hover:not(:disabled),
-  .tree-action:focus-visible {
-    border-color: var(--text-muted);
-    color: var(--text-primary);
-  }
-
-  .tree-action:disabled {
-    cursor: default;
-    opacity: var(--opacity-disabled);
   }
 
   .table {
@@ -2377,12 +2315,6 @@
 
     .table.table--keep-owner-sort {
       --table-min-width: 500px;
-    }
-  }
-
-  @container list (max-width: 420px) {
-    .pane-header :global(.action-label) {
-      display: none;
     }
   }
 

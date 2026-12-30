@@ -44,14 +44,14 @@ func TestEmbeddingProjectPolicySearchEndpoint(t *testing.T) {
 	require.NoError(t, err)
 	_, _, err = env.DB.CreateIssue(t.Context(), db.CreateIssueParams{ProjectID: project.ID, Title: "example task", Author: "tester"})
 	require.NoError(t, err)
-	for _, mode := range []string{"semantic", "hybrid"} {
+	resp, body := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(project.ID)+"/search?q=example&mode=semantic")
+	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, string(body))
+	for _, mode := range []string{"auto", "hybrid"} {
 		resp, body := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(project.ID)+"/search?q=example&mode="+mode)
-		require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, string(body))
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+		require.Contains(t, string(body), "example task")
+		require.Contains(t, string(body), `"degraded":true`)
 	}
-	resp, body := daemontest.EnvGetRaw(t, env, daemontest.ProjectPath(project.ID)+"/search?q=example&mode=auto")
-	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-	require.Contains(t, string(body), "example task")
-	require.Contains(t, string(body), `"degraded":true`)
 	require.Zero(t, requests.Load())
 }
 

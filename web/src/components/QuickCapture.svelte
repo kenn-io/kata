@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, SelectDropdown } from '@kenn-io/kit-ui'
+  import { Button, isComposingKey, SelectDropdown } from '@kenn-io/kit-ui'
   import PlusIcon from '@lucide/svelte/icons/plus'
 
   import MatchingTasks, { type MatchingTask } from './MatchingTasks.svelte'
@@ -69,12 +69,12 @@
   })
 
   $effect(() => {
+    // Unsent text stays, with its project, until it's added or discarded.
     if (!open) {
-      title = ''
       pending = false
       error = null
       matches = undefined
-      selectedProjectUID = undefined
+      if (!title) selectedProjectUID = undefined
     }
   })
 
@@ -109,15 +109,25 @@
       else {
         // A failed forced Add keeps the warning, so the retry is one click.
         if (!forceNew) matches = undefined
-        error = err instanceof Error ? err.message : 'Could not create task.'
+        const message = err instanceof Error ? err.message : 'Could not create task.'
+        if (!inline || message !== mutationMessage) error = message
       }
     } finally {
       pending = false
     }
   }
 
+  function close(): void {
+    if (!pending) onClose()
+  }
+
+  function discard(): void {
+    title = ''
+    onClose()
+  }
+
   function handleKeydown(event: KeyboardEvent): void {
-    if (event.key === 'Enter' && !event.shiftKey) {
+    if (event.key === 'Enter' && !isComposingKey(event) && !event.shiftKey) {
       event.preventDefault()
       void submit()
     }
@@ -147,9 +157,9 @@
         disabled={pending || disabled}
       />
     </label>
-    {#if error && (!inline || error !== mutationMessage)}<p class="capture-error" role="alert">
-        {error}
-      </p>{/if}
+    {#if error}
+      <p class="capture-error" role="alert">{error}</p>
+    {/if}
     {#if matches}
       <MatchingTasks tasks={matches.tasks} {taskHref} {onOpenIssue} />
     {/if}
@@ -174,10 +184,13 @@
 {#if inline}
   {@render form()}
 {:else}
-  <Modal {open} title="New task" {onClose} width={560}>
+  <Modal {open} title="New task" onClose={close} width={560}>
     {@render form()}
     {#snippet footer()}
-      <Button size="sm" label="Cancel" onclick={onClose} disabled={pending} />
+      {#if title}
+        <Button size="sm" label="Discard" onclick={discard} disabled={pending} />
+      {/if}
+      <Button size="sm" label="Cancel" onclick={close} disabled={pending} />
       <Button
         size="sm"
         tone="info"

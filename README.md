@@ -1,9 +1,14 @@
+<p align="center">
+  <img src="https://katatracker.com/favicon.svg" width="160" height="160" alt="kata logo">
+</p>
+
 <h1 align="center">kata カタ</h1>
 
 <p align="center">
   <a href="go.mod"><img src="https://img.shields.io/github/go-mod/go-version/kenn-io/kata" alt="Go version"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT"></a>
   <a href="https://katatracker.com/docs/"><img src="https://img.shields.io/badge/Docs-katatracker.com-blue" alt="Documentation"></a>
+  <a href="https://discord.gg/nEB7VaAnU9"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
 </p>
 
 <p align="center">
@@ -17,10 +22,14 @@
 Coding agents need somewhere durable to track work: not a chat thread, not a
 markdown to-do list. kata gives them a local task ledger they can drive from the
 CLI: create, claim, relate, and close issues with evidence. Humans supervise the
-same work in a terminal UI. By default, issue state lives in a local SQLite
+same work in a terminal or browser UI. By default, issue state lives in a local SQLite
 database, so your repo stays clean and no hosted tracker is required. When a team
 of humans and agents needs to share, you can opt into a remote daemon or
 federation; a shared daemon can use Postgres by setting `KATA_DSN`.
+
+<p align="center">
+  <img src="https://katatracker.com/docs/assets/screenshots/web-ui/issue-detail.png" alt="The kata web UI showing a synthetic issue with its status, blocker, checklist, links, and comments.">
+</p>
 
 ## What you can do
 
@@ -270,7 +279,8 @@ contract in long form.
 
 In Kata 0.24.0 and later, install the contract for Claude Code and Codex
 sessions that start inside a kata workspace on this machine. Setup selects
-whichever are installed:
+whichever are installed, and in releases after 0.28.0 also oh-my-pi and
+OpenCode:
 
 ```sh
 kata agent setup
@@ -280,7 +290,7 @@ For Codex, open Codex and run `/hooks` to trust the hooks.
 
 `kata agent-hook` requires Kata 0.19.0 or later. See
 [Contract in every session](docs/workflows/agents.md#contract-in-every-session)
-for all 18 targets, runtime requirements, attention capabilities and additional
+for all 19 targets, runtime requirements, attention capabilities and additional
 Codex homes. Contract and available attention hooks are enabled by default;
 use `kata agent-hook install --contract-only` to opt out of attention, or
 `kata init --agent-hooks=codex,pi` for project setup.
@@ -312,8 +322,18 @@ deduplication and the separate attention lifecycle.
 [kata-plugin](https://github.com/Dangerboi/kata-plugin) tracks agent plans
 and delegated work in Kata. Kata does not ship or support it.
 
+## Development
+
+See the [development guide](docs/development/contributing.md) for the repository
+layout and local checks (`make test`, `make lint`, `make vet`, `make nilaway`).
+
 ## Contributing
 
-See [Contributing](docs/development/contributing.md) for the repository layout
-and local checks (`make test`, `make lint`, `make vet`, `make nilaway`).
+We welcome bug reports and feature requests from everyone. To protect our users'
+security, we accept pull requests only from trusted collaborators, so please do
+not send unsolicited ones. See [CONTRIBUTING.md](CONTRIBUTING.md) for how to
+report a problem, request a feature, or become a collaborator.
+
+## License
+
 Licensed under the terms in [LICENSE](LICENSE).

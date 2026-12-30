@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-25
+last_edited: 2026-12-29
 ---
 
 # Configuration
@@ -495,7 +495,44 @@ for registration, isolated credentials, PostgreSQL restrictions, and recovery.
 Committed `.kata.toml` files bind the project name only. Do not put daemon
 routing or tokens there.
 
-A catalog entry's bearer credential uses `token` > `token_file` > `token_env`.
+### Named remote daemons
+
+Use [`kata daemon remote`](cli.md#manage-named-remotes) to save an entry in
+`<KATA_HOME>/config.toml`. Select it with `--daemon team`, a workspace's
+`[server].daemon = "team"`, or the top-level `active_daemon`. A URL supplied
+through `KATA_SERVER` or `[server].url` does not select the entry, even if
+the addresses match.
+
+```toml
+active_daemon = "team"
+
+[[daemon]]
+name = "team"
+url = "https://kata.example.test"
+credential_provider = ["example-helper", "token", "--profile", "team"]
+```
+
+For an HTTPS server with a self-signed certificate or a private certificate
+authority, set `certificate` in the entry to the PEM **text** of one or more
+X.509 certificates. Use a TOML multiline string or
+[read the PEM from a file during setup](../operations/remote-daemon.md#client-setup).
+Get the certificates from a trusted administrator. Kata rejects empty
+bundles, private keys and other non-certificate blocks.
+
+When set, these certificates replace the system roots for this entry only.
+Kata requires TLS 1.2 or later and verifies the URL's DNS name or IP address
+against the certificate's subject alternative names. Probes use the same
+trust settings. Redirects must stay on the original scheme, host and port.
+To rotate trust, include both certificates during the transition, then
+remove the old one. Restart long-running clients to load changed settings.
+
+When you enroll a project or connect a bridge through this entry, Kata saves
+the certificate bundle with the project grant. Sync and disconnect use that
+bundle and the project's own token, even after a restart. After changing the
+bundle, let configured project mappings reconcile and reconnect existing
+bridges to refresh their saved certificates.
+
+A catalog entry's static bearer credential uses `token` > `token_file` > `token_env`.
 On a device, prefer `token_file` to keep the token out of `config.toml`:
 
 ```toml
@@ -518,6 +555,49 @@ stops without fallback. `KATA_AUTH_TOKEN` replaces a remote entry's credential,
 so Kata does not read its file or variable in that case. Hub administration
 uses only the hub's catalog credential, and the local daemon's global token
 never replaces it.
+
+#### Renewable daemon tokens
+
+Use `credential_provider` on a URL entry instead of `token`, `token_file`
+or `token_env`. Combining them is an error. The usual remote
+`KATA_AUTH_TOKEN` override skips the helper and keeps the certificate policy.
+This helper supplies a bearer token for daemon API calls. A
+[federation project provider](#credential-provider) uses a separate protocol.
+
+Only configure a program you trust. Kata runs the argument array directly
+under your account with your environment, without a shell. It writes one
+newline-terminated JSON object to stdin with the configured daemon URL,
+then closes stdin. Helpers that don't need the endpoint can ignore this input.
+
+```json
+{"version":1,"endpoint":"https://kata.example.test"}
+```
+
+The helper has 60 seconds to write one JSON object to stdout and exit
+successfully. The output limit is 16 KiB, including whitespace. Kata
+discards stderr.
+
+```json
+{"version":1,"token":"example-access","expires_at":"2030-01-01T12:00:00Z"}
+```
+
+`token` must be nonempty printable ASCII without spaces. If supplied,
+`expires_at` must be a future RFC 3339 timestamp. Kata caches the token in
+memory for that connection. When it receives the token, Kata reserves 10%
+of its remaining lifetime, up to 30 seconds, for requests in transit. The
+first request in that window renews the token. For example, a token with
+one minute left renews six seconds before expiry if a request arrives then.
+Without an expiry, the token lasts until the client exits or the server
+rejects it.
+
+Concurrent requests share a refresh. Canceling a request or reaching its
+deadline stops that request's wait. The helper can finish for other callers
+within its own 60-second limit. A 401 invalidates only the token lease used
+for that request. Kata returns the 401 without replaying
+the request. The next request can obtain a new token. Helper failure stops
+the request without trying other credentials.
+
+### Plain HTTP for a workspace
 
 For trusted private-network hostnames that cannot be represented as literal
 non-public IP addresses, opt in per target:
@@ -890,9 +970,9 @@ without a client present, run an explicit daemon service.
 
 A hidden browser tab closes its live update connection, so it doesn't keep the
 daemon running. With `autostart_idle_timeout` on, an auto-started daemon can exit
-while all your Kata tabs are hidden. Run `kata ui` to start it again. By default,
-it opens at a new address and the old tab stays disconnected, so copy any unsaved
-text from the old tab.
+while all your Kata tabs are hidden. Run `kata ui` to start it again. It opens at
+the same address unless another program has taken the port. If the address
+changes, the old tab stays disconnected, so copy any unsaved text from it.
 
 The optional top-level `timezone` supplies the default for date-only and local
 date-time schedules and deadlines without an explicit zone or issue timezone.
@@ -918,18 +998,30 @@ account-bound target records each write as the token's account, the same as
 target's authenticated capabilities.
 
 `[web].listen` selects the browser listener when the normal daemon transport
-cannot also serve HTTP. If you omit it, Kata binds `127.0.0.1:0`, lets the
-operating system assign an available port, and publishes the resolved URL
-through `kata daemon status`. Setting `[web].listen` with port `0` behaves the
-same way; set a nonzero port when you need a fixed browser origin. The
-top-level `listen` remains the daemon API listener and is shared with the
-browser when it is TCP, including on Windows and in hosted mode.
+cannot also serve HTTP. If you omit it, Kata uses `127.0.0.1` with a free port
+and shows the address in `kata daemon status`. It saves the port for each data
+folder and database, and uses it again each time it starts. If another program
+has taken the port, Kata picks a free one and saves that instead. Setting
+`[web].listen` with port `0` behaves the same way, but with `[web].public_origin`
+set, Kata doesn't save the port. With a Unix-socket API, set a nonzero port when
+the address must never change. The top-level `listen` remains the daemon API listener and is
+shared with the browser when it is TCP, including on Windows and in hosted mode.
+With a TCP `listen`, Kata doesn't open `[web].listen`, but startup still rejects
+a value that isn't allowed.
+
+When the TCP `listen` address is non-loopback, Kata also opens a browser address
+on `127.0.0.1` with a free port and reports it through `kata daemon status`.
+It saves and reuses this port in the same way. A changed port [resets browser preferences and breaks bookmarks](../guide/web-ui.md#browser-authority-and-deployment).
+Kata does not open this address with `[auth].require_token_identity`,
+trusted-proxy authentication, `[web].public_origin`, or `--insecure-readonly`.
+See [Browser authority and deployment](../guide/web-ui.md#browser-authority-and-deployment)
+for who can use it.
 
 On a direct-loopback origin, a fresh browser tab transparently receives a
 local-web session. A static daemon token does not disable this owner-local
-path. Kata disables it when the listener or public origin is non-loopback, a
-forwarding header is present, or identity or trusted-proxy authentication is
-configured. Authenticated browser requests still require both the HttpOnly
+path. Kata disables it when the address you open or the public origin is
+non-loopback and not in `[web].local_hostnames`, a forwarding header is present, or identity or trusted-proxy
+authentication is configured. Authenticated browser requests still require both the HttpOnly
 cookie and the tab-local session header. If the browser listener is itself
 named in `[auth.proxy].trusted_proxy_listeners`, the browser transparently
 exchanges the proxy-asserted actor for that tab-scoped session instead of
@@ -941,6 +1033,27 @@ Kata. It must contain only scheme and authority, with no credentials, path,
 query, or fragment. Kata never derives this security boundary from forwarded
 request headers. The proxy must preserve streaming for `/api/v1/events/stream`
 and route the SPA, assets, session endpoints, and data API to the same daemon.
+
+`[web].local_hostnames` lists exact hostnames that reach Kata only from the
+computer it runs on. When it includes the `public_origin` hostname, the browser
+signs in without a token, as it does on `127.0.0.1`, and plain HTTP does not need
+`trust_private_network`:
+
+```toml
+[web]
+listen = "127.0.0.1:7788"
+public_origin = "http://kata.localhost"
+local_hostnames = ["kata.localhost"]
+```
+
+Entries have no scheme, port, wildcard, or IP address. Every listen address must be
+loopback, and requests with a forwarding header still need a token. Kata does not
+start if `public_origin` is missing or names another host, or if you also set
+`allowed_hosts`, `[auth.proxy]`, or
+`[auth].allow_unauthenticated_private_network_writes`. With
+`require_token_identity`, the browser asks for a token, and plain HTTP needs
+`trust_private_network` as usual. See
+[Use a local hostname](../guide/web-ui.md#use-a-local-hostname) for the proxy setup.
 
 `[web].allowed_hosts` is an exact allowlist of additional HTTP `Host`
 authorities accepted by a shared TCP listener. Use it when a daemon bound to a
@@ -1190,12 +1303,12 @@ credential_provider = ["access-helper", "credentials", "--profile", "work"]
 | `intent` | Required: `read_only`, `collaborate`, or `migrate`. |
 | `credential_provider` | Nonempty executable/argument array. Kata executes it directly, without a shell. |
 | `actor` | Must be absent; the provider supplies the approved actor. |
-| Catalog `token`, `token_file`, `token_env` | Must be absent for a provider mapping. |
+| Catalog `token`, `token_file`, `token_env`, `credential_provider` | Must be absent for a provider mapping. |
 
 Provider mappings require HTTPS even if the catalog sets `allow_insecure`. The
 helper approves a credential for an exact HTTPS destination, and the catalog's
-plaintext opt-in does not change that contract. When you use a private
-certificate authority, install the hub's CA in the daemon's trust store.
+plaintext opt-in does not change that contract. To trust a private certificate
+authority for this hub alone, set [`certificate` on the named daemon](#named-remote-daemons).
 
 Each `intent` value controls what the hub grants:
 
@@ -1454,8 +1567,9 @@ addresses. No environment variable grants callback trust.
 ## AgentsView usage
 
 The serving daemon can read live cost for recorded cron sessions from
-AgentsView v0.47.0 (API 15) or v0.48.0 (API 29):
-Kata refuses usage from other API versions until their contracts are supported.
+AgentsView v0.47.0 (API 15) or newer. Kata refuses usage from older versions.
+If a newer version's reply lacks a field Kata needs for the cost, usage reads as
+unavailable.
 
 ```toml
 [agentsview]
@@ -1497,10 +1611,11 @@ selected daemon's source.
 This section is the field reference. See the
 [Semantic search guide](../guide/semantic-search.md) for setup and behavior.
 
-Semantic search is opt-in. Run `kata daemon local-embeddings` to use a running
-Ollama in a home without embeddings configured, or to download the shared
-built-in server with your consent. Running it again switches a configured
-provider to the built-in server:
+Semantic search is opt-in. Choose **Turn on** in Settings or run
+`kata daemon local-embeddings`. Kata downloads the built-in server and model,
+saves the setting, and starts indexing on a running daemon. On platforms without a built-in
+server, Kata looks for a running Ollama. The command asks before replacing a
+configured provider. To configure the built-in server directly, set:
 
 ```toml
 [search.embeddings]
@@ -1508,8 +1623,11 @@ local = true
 ```
 
 `local` defaults to Granite with 384 dimensions. Saved stock Nomic settings
-move to Granite without changing the file. Customized Nomic settings remain on
-Nomic; widths below 768 require `request_dimensions = true`. A shared-project
+move to Granite without changing the file. On platforms with a built-in server,
+this includes stock Nomic at `http://127.0.0.1:11434/v1` or
+`http://localhost:11434/v1` without credentials. Set
+`KATA_SEARCH_EMBEDDINGS_BASE_URL` to keep using Ollama at that address.
+Customized Nomic settings remain on Nomic; widths below 768 require `request_dimensions = true`. A shared-project
 receiver stays on stock Nomic until its root changes the pin, then switches on
 its next daemon start. A non-root pinned producer also stays on Nomic until its
 root changes the pin. A daemon that roots any project moves to Granite; other
@@ -1517,18 +1635,19 @@ projects it receives from a root still on Nomic use keyword search until that
 root moves. A `base_url` from any source, including `KATA_SEARCH_EMBEDDINGS_BASE_URL`, takes
 precedence over `local = true`. Kata ignores API key settings only while the
 built-in server is selected. The setup command refuses to run while that
-environment variable is set and restores the config if a daemon refuses its
-restart. On SQLite, a recorded shared choice enables the built-in server when
+environment variable is set and restores the config if a provider switch fails. On SQLite, a recorded shared choice enables the built-in server when
 no provider is configured, while PostgreSQL requires explicit setup. The daemon
 reuses installed files. On SQLite, a saved stock built-in configuration or a
 recorded shared choice allows it to download missing built-in files; otherwise,
 run the setup command to approve the download. Older Kata releases reject the
 `local` key.
 
-Set `off = true` in `[search.embeddings]` and restart the daemon to use word
-matching. This overrides saved, environment, and shared providers while keeping
-their settings. Turn on search by meaning to remove `off` and restore the
-provider. Older Kata releases reject the `off` key.
+To use word matching, choose **Turn off** in Settings, which sets `off = true` in
+`[search.embeddings]` and takes effect without a restart. If you edit the file
+yourself, restart the daemon. `off` overrides saved, environment, and shared
+providers while keeping their settings. Turn on search by meaning to remove `off`
+and restore the provider. On SQLite, if Kata has no provider of its own, it uses
+the current shared choice. Older Kata releases reject the `off` key.
 
 Set `comments = true` to [find decisions in comments](../guide/semantic-search.md#find-decisions-in-comments).
 The default is `false`. Restart the daemon after changing this setting.
@@ -1541,7 +1660,8 @@ model:
 [search.embeddings]
 # api = "openai"              # openai (default) or vertex
 base_url = "http://localhost:11434/v1"  # any OpenAI-compatible /embeddings
-model    = "nomic-embed-text"
+model    = "mxbai-embed-large"
+dims     = 1024
 # api_key = "..."               # only for providers that require a key
 # api_key_file = "~/.config/kata/embedding.key"
 # api_key_env  = "VOYAGE_API_KEY"
@@ -1552,7 +1672,6 @@ model    = "nomic-embed-text"
 # query_suffix = ""
 # comments = false              # true sends comment bodies to the provider
 # request_dimensions = false    # send dims only if the provider supports it
-# dims                          # expected vector dimensionality (default 768)
 # batch_size                    # inputs per request (default 64; built-in server 8)
 # model_context_tokens          # model's maximum tokens for one input
 # max_batch_tokens              # provider's aggregate input-token cap per request
@@ -1762,10 +1881,11 @@ checks this during daemon startup before Kata processes documents.
 Configuring an endpoint sends issue titles and bodies to it on every embed.
 That is the privacy consent boundary: the operator who writes this section
 authorizes the data flow. For sensitive projects, prefer a local endpoint (for
-example Ollama on loopback) so issue text never leaves the host. Embeddings are
-local derived state and **do not federate**. Direct spokes use their hub to
-search shared projects and do not embed those projects locally, and no vectors
-are sent to or pulled from federated hubs.
+example Ollama on loopback) so issue text never leaves the host. Each daemon
+embeds its own private, unshared projects. Direct spokes use their hub to
+search shared projects and do not embed those projects locally. A shared
+project can use one producer whose issue vectors are reused; see
+[Sharing embedding vectors](../operations/federation.md#sharing-embedding-vectors).
 
 ### Index freshness
 
@@ -1787,19 +1907,24 @@ to the main database (`kata.vectors.db` for the default `kata.db`). With
 PostgreSQL, they live in `halfvec` tables in the selected Kata schema when the
 optional pgvector extension is installed; core PostgreSQL storage works without
 pgvector. See [PostgreSQL operations](../operations/postgres.md) for extension
-and role requirements. Both forms are derived state rebuilt by re-embedding,
-and portable JSONL exports do not include vectors.
+and role requirements. Both forms are derived state. The only vectors in
+JSONL exports are retained embedding artifacts. Issue vectors indexed before
+v0.19.0 and not re-embedded since or too large for an artifact are left out and
+embedded again after a restore. Comment vectors are also left out, and embedded
+again after a restore only when comment embeddings are enabled.
 
-When you upgrade to a Kata version that changes embedding storage, Kata
-re-embeds every issue from scratch on the first daemon start after the upgrade.
+When you upgrade to a Kata version that resets the SQLite sidecar, Kata rebuilds
+the index on the first daemon start after the upgrade, re-embedding issues
+without a matching embedding artifact and, when enabled, the comments this
+daemon embeds.
 The rebuilt index starts serving immediately, so search returns partial
 semantic results while the backfill drains; the `embeddings` backlog in
 `/health` reports the remaining coverage. An ordinary reconciler backlog with
 an active index does not degrade search, though fresh or edited issues lack
-semantic recall until they are embedded. Search degrades (labeled in `auto`
-mode, 503 for explicit `--hybrid`/`--semantic`) when the vector leg is
-unavailable or when bounded label filtering exhausts its candidate ceiling
-before filling the requested result limit. Unavailability includes the period
+semantic recall until they are embedded. When the model isn't ready, automatic and hybrid
+searches return keyword matches with a reason and semantic search returns 503.
+Both explicit modes still return 503 if filters exhaust the candidate limit
+before filling the requested page. Unavailability includes the period
 before any index is activated (fresh vector storage before the first reconcile
 cycle) and embedding configuration changes while the replacement index is still
 backfilling.
@@ -1808,8 +1933,8 @@ Changing `model`, `dims`, `fingerprint_salt`, any literal affix, or
 `request_dimensions` builds a new index generation in the background and cuts
 over automatically once it finishes filling. During that backfill, the vector
 leg is unavailable (queries embedded under the new configuration cannot be
-scored against the old generation's vectors), so `auto` searches degrade to
-labeled lexical results and explicit `--hybrid`/`--semantic` requests return
+scored against the old generation's vectors), so automatic and hybrid searches
+return keyword matches with a reason and `--semantic` returns
 503 until the cutover.
 
 <a id="telemetry"></a><a id="reporting-rules"></a>

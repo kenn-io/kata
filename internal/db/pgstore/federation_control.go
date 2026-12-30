@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 	"go.kenn.io/kata/internal/db/feddb"
 	"go.kenn.io/kata/internal/db/mcpevent"
 )
@@ -61,7 +62,7 @@ func (s *Store) RebindFederationBinding(
 	var output db.FederationBinding
 	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
 		output = db.FederationBinding{}
-		if err := db.LockCronProject(ctx, tx, p.ProjectID); err != nil {
+		if err := crondb.LockCronProject(ctx, tx, p.ProjectID); err != nil {
 			return err
 		}
 		current, err := scanFederationBinding(tx.QueryRowContext(ctx,
@@ -400,7 +401,7 @@ func (s *Store) EnableFederationPush(ctx context.Context, projectID int64, curso
 	var output db.FederationBinding
 	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
 		output = db.FederationBinding{}
-		if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+		if err := crondb.LockCronProject(ctx, tx, projectID); err != nil {
 			return err
 		}
 		binding, err := scanFederationBinding(tx.QueryRowContext(ctx,
@@ -438,7 +439,7 @@ func (s *Store) DisableFederationPushWhenSettled(ctx context.Context, projectID 
 	var output db.FederationBinding
 	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
 		output = db.FederationBinding{}
-		if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+		if err := crondb.LockCronProject(ctx, tx, projectID); err != nil {
 			return err
 		}
 		binding, err := scanFederationBinding(tx.QueryRowContext(ctx,
@@ -543,7 +544,7 @@ func (s *Store) ReplaceFederationBoundActorWhenSettled(ctx context.Context, proj
 	var output db.FederationBinding
 	err := s.withSerializableTx(ctx, func(tx *sql.Tx) error {
 		output = db.FederationBinding{}
-		if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+		if err := crondb.LockCronProject(ctx, tx, projectID); err != nil {
 			return err
 		}
 		binding, err := scanFederationBinding(tx.QueryRowContext(ctx,

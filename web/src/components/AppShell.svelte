@@ -44,7 +44,7 @@
     projectKataWorkspaceView,
     type KataCurrentView,
   } from '../lib/kata/authority'
-  import { type BoardColumnID, type BoardMovePlan } from '../lib/kata/board'
+  import type { BoardMovePlan } from '../lib/kata/board'
   import { attentionViewer } from '../lib/kata/attention'
   import { TaskDrafts, type ChildParent } from '../lib/kata/taskDrafts'
   import { createKataLinkFilters, type KataLinkFilters } from '../lib/kata/linkFilters'
@@ -81,6 +81,7 @@
   import AddRepositoryDialog from './AddRepositoryDialog.svelte'
   import AgentSetupPrompt from './AgentSetupPrompt.svelte'
   import DisplayMenu from './DisplayMenu.svelte'
+  import TaskTreeToggle from './TaskTreeToggle.svelte'
   import IssueBoard from './IssueBoard.svelte'
   import type { MutationContext, MutationResult } from '../lib/mutations/controller'
   import CredentialAudit from './CredentialAudit.svelte'
@@ -111,12 +112,14 @@
     requestedRoute?: AppRoute | undefined
     snapshot: UISnapshot
     selfActor?: string | undefined
+    partial?: boolean
     loading: boolean
     canMutate: boolean
     mutationPending: boolean
     /** The list, and so the board's revisions, predates the last edit. */
     listBehind?: boolean | undefined
     mutationMessage?: string | undefined
+    onDismissMutationMessage?: (() => void) | undefined
     draftResetGeneration: number
     draftFenceGeneration?: number | undefined
     ownerOptions: TypeaheadOption[]
@@ -234,11 +237,13 @@
     requestedRoute = undefined,
     snapshot,
     selfActor = undefined,
+    partial = false,
     loading,
     canMutate,
     mutationPending,
     listBehind = false,
     mutationMessage = undefined,
+    onDismissMutationMessage = undefined,
     draftResetGeneration,
     draftFenceGeneration = 0,
     ownerOptions,
@@ -340,6 +345,11 @@
     return () => clearInterval(timer)
   })
   let activeConnection = $derived(daemons.find((daemon) => daemon.id === activeDaemonID))
+  // Name the selected remote daemon in commands the user copies, so they target
+  // that server rather than the local default.
+  let attachmentDaemonName = $derived(
+    activeConnection?.local === false ? activeConnection.id : undefined,
+  )
   // `kata init` and agent setup reach only a daemon on this machine, and only
   // when the CLI's active daemon is that one too. A server opened directly also
   // reports itself as its own local daemon.
@@ -392,6 +402,7 @@
   let mobileNavigationOpen = $state(false)
   let detailBeside = $state(false)
   let creatingProject = $state(false)
+  let projectNameDraft = $state('')
   let firstTaskSection = $state<HTMLElement>()
   const mediumScreen = new MediaQuery(MEDIA.medium)
   let linkFilters = $state(createKataLinkFilters('all'))
@@ -458,6 +469,7 @@
       route.filters.owner.length ||
       route.filters.label.length ||
       route.filters.relationship.length ||
+      route.filters.status.length > 1 ||
       searchFilters.status !==
         (route.board ? 'all' : defaultKataTaskSearchFilters(viewName).status),
     ),
@@ -509,6 +521,7 @@
       : undefined
   })
   let boardRoute = $derived(route.board === true && !daemonRoute)
+  const drawerOpen = $derived(boardRoute && !!route.issueUID)
   let boardIssues = $derived(
     selectedProject
       ? projection.issues.filter((issue) => issue.project_uid === selectedProject.uid)
@@ -572,13 +585,30 @@
   let addRepositoryOpen = $state(false)
   let linkWarning = $state<{ projectUID: string; message: string }>()
 
-  function toggleBoardColumn(columnID: BoardColumnID): void {
-    const collapsed = preferences.collapsedBoardColumns.includes(columnID)
+  let boardView = $state<{ foldableParents: () => string[] }>()
+  const boardParents = $derived(new Set(boardView?.foldableParents()))
+  const boardExpanded = $derived(
+    !preferences.collapsedBoardParents.some((uid) => boardParents.has(uid)),
+  )
+
+  function toggleAllBoardParents(): void {
+    const saved = preferences.collapsedBoardParents
     onPreferencesChange({
       ...preferences,
-      collapsedBoardColumns: collapsed
-        ? preferences.collapsedBoardColumns.filter((id) => id !== columnID)
-        : [...preferences.collapsedBoardColumns, columnID],
+      collapsedBoardParents: boardExpanded
+        ? [...saved, ...boardParents]
+        : saved.filter((uid) => !boardParents.has(uid)),
+    })
+  }
+
+  function toggleBoardFold(
+    key: 'collapsedBoardColumns' | 'collapsedBoardParents',
+    id: string,
+  ): void {
+    const collapsed = preferences[key]
+    onPreferencesChange({
+      ...preferences,
+      [key]: collapsed.includes(id) ? collapsed.filter((item) => item !== id) : [...collapsed, id],
     })
   }
 
@@ -877,19 +907,20 @@
           account || (snapshot.capabilities.auth_kind === 'static_token' ? ' ' : loadLoginID())
     },
   )
-  // New task stays open with its text through a restart or sign-in renewal.
+  // New task keeps its text through a restart or sign-in renewal, open if it was open.
   const keptTask = untrack(() => taskDrafts.form('task'))
   let captureDraft = $state(keptTask?.text ?? '')
   let captureProjectUID = $state(keptTask?.projectUID)
-  if (keptTask) captureOpen = true
+  if (keptTask && !keptTask.dismissed) captureOpen = true
   // A kept draft keeps its parent task, or none, whatever credential it returns to.
   let captureParent = $state(keptTask?.parent)
   let unsentTask = $derived(
-    captureOpen && captureDraft
+    captureDraft
       ? {
           text: captureDraft,
           projectUID: captureProjectUID ?? defaultProjectUID,
           parent: captureParent,
+          dismissed: !captureOpen,
         }
       : undefined,
   )
@@ -954,7 +985,11 @@
   async function beginNewTask(): Promise<void> {
     if (newTaskBlockedReason) return
     closeNavigation()
-    captureParent = scopedAuthority ? childParent : undefined
+    if (!captureDraft) {
+      captureParent = scopedAuthority ? childParent : undefined
+      // Text typed for one project must not move to the next one opened.
+      captureProjectUID = defaultProjectUID
+    }
     if (!scopedAuthority && projection.projects.length === 0) {
       // A task needs no project: the Inbox's first-task field saves it there.
       openView('inbox')
@@ -1294,6 +1329,7 @@
 
 {#snippet navigationSidebar(collapsible: boolean)}
   <Sidebar
+    {partial}
     {areas}
     currentView={{
       name: currentView.view,
@@ -1303,6 +1339,7 @@
     {searchFilters}
     {projectCreationBlockedReason}
     bind:creatingProject
+    bind:createDraft={projectNameDraft}
     {draftFenceGeneration}
     settingsActive={daemonRoute}
     onOpenSettings={openSettings}
@@ -1344,6 +1381,17 @@
       </div>
     {/snippet}
   </Sidebar>
+{/snippet}
+
+{#snippet mutationNotice(message: string)}
+  <Notice
+    class="mutation-message"
+    variant="inline"
+    tone="error"
+    {message}
+    actionLabel="Dismiss"
+    onaction={() => onDismissMutationMessage?.()}
+  />
 {/snippet}
 
 <section class="kata-feature" aria-label="Kata workspace">
@@ -1396,6 +1444,10 @@
       {/snippet}
     </TopBar>
   </div>
+  <!-- In the page flow, so the message never covers a control. -->
+  {#if mutationMessage && !captureOpen && !drawerOpen && (settingsSection !== 'access' || !daemonRoute || !onAccessMutation)}
+    {@render mutationNotice(mutationMessage)}
+  {/if}
   <div class="kata-layout" aria-busy={loading}>
     <div class="desktop-navigation" bind:this={navigationElement}>
       <!-- Hidden rather than unmounted, so collapsing keeps the sidebar's own state. -->
@@ -1428,9 +1480,6 @@
       {/if}
     </div>
     <div class="kata-main">
-      {#if mutationMessage && !captureOpen && (settingsSection !== 'access' || !daemonRoute || !accessAdministrationAvailable || !onAccessMutation)}
-        <p class="mutation-message" role="alert">{mutationMessage}</p>
-      {/if}
       {#snippet daemonSettings(part: 'general' | 'backups')}
         {#if daemonSettingsAvailable}
           {#key `${activeDaemonID ?? 'direct'}:${draftFenceGeneration}`}
@@ -1478,7 +1527,7 @@
           {/snippet}
           {#snippet accessNotice()}
             {#if mutationMessage && !captureOpen && onAccessMutation}
-              <Notice variant="inline" live tone="error" message={mutationMessage} />
+              {@render mutationNotice(mutationMessage)}
             {/if}
           {/snippet}
           {#snippet credentials()}
@@ -1546,7 +1595,7 @@
   {/if}
 </section>
 
-{#if boardRoute && route.issueUID}
+{#if drawerOpen}
   <DetailDrawer
     title={projection.selected_detail?.issue.title ?? 'Issue'}
     ariaLabel="Issue detail"
@@ -1554,6 +1603,9 @@
     onclose={closeIssueDrawer}
   >
     <div class="drawer-detail">
+      {#if mutationMessage && !captureOpen}
+        {@render mutationNotice(mutationMessage)}
+      {/if}
       {@render detailPane()}
     </div>
   </DetailDrawer>
@@ -1671,6 +1723,8 @@
         </div>
       {/if}
       <IssueCollection
+        {partial}
+        openProjects={projection.projects.filter((project) => project.open_count > 0).length}
         lead={firstRun ? firstTask : undefined}
         {viewer}
         toolbar={filtersToolbar}
@@ -1760,6 +1814,9 @@
         {/snippet}
         {#snippet actions()}
           {@render layoutControl()}
+          {#if boardParents.size}
+            <TaskTreeToggle expanded={boardExpanded} onclick={toggleAllBoardParents} />
+          {/if}
           <DisplayMenu>
             <div class="display-menu__section">
               <div class="display-menu__title">Cards</div>
@@ -1798,6 +1855,7 @@
          forms, so a card typed for one project is never created in another. -->
     {#key selectedProject?.uid ?? 'all'}
       <IssueBoard
+        bind:this={boardView}
         issues={boardIssues}
         {selectedIssueUID}
         showProject={!selectedProject}
@@ -1810,6 +1868,7 @@
         onMoveIssue={onMoveBoardIssue}
         onCompleteIssue={onCompleteBoardIssue}
         drafts={taskDrafts}
+        cardDraftUID={selectedProject?.uid}
         {searchReferences}
         onAskIssue={onAskBoardIssue}
         {viewer}
@@ -1836,7 +1895,10 @@
         evidenceOptional={snapshot.capabilities.auth_kind === 'web_local'}
         onClearFilters={clearCardFilters}
         collapsedColumns={preferences.collapsedBoardColumns}
-        onToggleColumn={toggleBoardColumn}
+        onToggleColumn={(id: string) => toggleBoardFold('collapsedBoardColumns', id)}
+        {filtered}
+        foldedParents={preferences.collapsedBoardParents}
+        onToggleParent={(uid: string) => toggleBoardFold('collapsedBoardParents', uid)}
       />
     {/key}
   </div>
@@ -1887,6 +1949,7 @@
         graphOpen={route.graph}
         onCloseGraph={closeGraph}
         attachmentsEnabled={Boolean(snapshot.capabilities.attachments)}
+        daemonName={attachmentDaemonName}
         {onUploadAttachment}
         docbankMissing={docbankConnect}
         administrativeActionsAllowed={!scopedAuthority}
@@ -2200,6 +2263,11 @@
     cursor: not-allowed;
   }
 
+  :is(.kata-feature, .drawer-detail) :global(.mutation-message .kit-notice__message) {
+    max-height: 30dvh;
+    overflow-y: auto;
+  }
+
   .kata-layout {
     min-height: 0;
     flex: 1;
@@ -2301,6 +2369,15 @@
     align-items: center;
   }
 
+  /* Icon-only, the task tree button takes the Display button's size and top.
+     Scoped to the board so the list's header stays as it is. */
+  @container list (max-width: 420px) {
+    .board-header :global(.tree-action) {
+      align-self: flex-start;
+      width: 34px;
+    }
+  }
+
   .layout-segment {
     display: inline-flex;
     align-items: center;
@@ -2325,7 +2402,12 @@
 
   .drawer-detail {
     display: flex;
+    flex-direction: column;
     min-height: 100%;
+  }
+
+  .drawer-detail > .detail-column {
+    flex: 1;
   }
 
   .detail-unavailable {
@@ -2333,21 +2415,6 @@
     padding: var(--space-6);
     color: var(--text-muted);
     text-align: center;
-  }
-
-  .mutation-message {
-    position: absolute;
-    z-index: 10;
-    top: var(--space-3);
-    right: var(--space-3);
-    max-width: min(420px, calc(100% - 24px));
-    margin: 0;
-    border: 1px solid var(--border-default);
-    border-radius: var(--radius-sm);
-    background: var(--bg-surface);
-    color: var(--text-primary);
-    padding: var(--space-3) var(--space-4);
-    font-size: var(--font-size-sm);
   }
 
   @media (max-width: 760px) {

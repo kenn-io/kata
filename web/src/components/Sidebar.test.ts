@@ -73,6 +73,13 @@ describe('Sidebar', () => {
     vi.restoreAllMocks()
   })
 
+  it('hides the Inbox count until the full list arrives', async () => {
+    const view = renderSidebar({ currentView: { ...currentView, name: 'inbox' }, partial: true })
+    expect(screen.getByRole('button', { name: 'Inbox' })).toBeTruthy()
+    await view.rerender({ partial: false })
+    expect(screen.getByRole('button', { name: 'Inbox 0' })).toBeTruthy()
+  })
+
   it('renders system views, expanded area groups, and project creation in order', () => {
     renderSidebar()
 
@@ -282,6 +289,10 @@ describe('Sidebar', () => {
     const input = screen.getByRole('textbox', { name: 'New project name' })
     await waitFor(() => expect(input).toBe(document.activeElement))
     await fireEvent.input(input, { target: { value: 'New Project' } })
+    await fireEvent.keyDown(input, { key: 'Escape', isComposing: true })
+    expect(input.isConnected).toBe(true)
+    await fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
+    expect(onCreateProject).not.toHaveBeenCalled()
     await fireEvent.submit(input.closest('form')!)
 
     expect(await screen.findByText('Project creation refused')).not.toBeNull()
@@ -389,16 +400,18 @@ describe('Sidebar', () => {
     expect(onAddRepository).toHaveBeenCalledOnce()
   })
 
-  it('discards its local draft when shared project creation ends', async () => {
-    const view = renderSidebar({ creatingProject: true })
-    await fireEvent.input(screen.getByRole('textbox', { name: 'New project name' }), {
-      target: { value: 'cancelled-project' },
-    })
-    await view.rerender({ creatingProject: false })
-    await fireEvent.click(screen.getByRole('button', { name: 'New project' }))
-    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'New project name' }).value).toBe(
-      '',
-    )
+  it('keeps a typed name after Escape until the project is created', async () => {
+    renderSidebar()
+    const input = await openCreateField()
+    await fireEvent.input(input, { target: { value: 'example-project' } })
+    await fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.queryByRole('textbox')).toBeNull()
+
+    const reopened = (await openCreateField()) as HTMLInputElement
+    expect(reopened.value).toBe('example-project')
+    await fireEvent.keyDown(reopened, { key: 'Enter' })
+    await waitFor(() => expect(screen.queryByRole('textbox')).toBeNull())
+    expect(((await openCreateField()) as HTMLInputElement).value).toBe('')
   })
 
   it('resets a project draft after authentication authority changes', async () => {

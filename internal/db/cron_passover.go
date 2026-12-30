@@ -38,17 +38,18 @@ func cronPassoverKey(key string) bool {
 	return key == CronPassoverMetadataKey || strings.HasPrefix(key, CronPassoverMetadataPrefix)
 }
 
-// validCronPassoverTime lets RFC3339 "+00:00" name UTC like "Z"; other offsets fail.
-func validCronPassoverTime(t time.Time) bool {
+// ValidCronPassoverTime lets RFC3339 "+00:00" name UTC like "Z"; other offsets fail.
+func ValidCronPassoverTime(t time.Time) bool {
 	_, offset := t.Zone()
 	return !t.IsZero() && offset == 0 && t.Year() >= 1 && t.Year() <= 9999
 }
 
-func decodeCronPassover(raw jsontext.Value) (CronPassover, error) {
+// DecodeCronPassover decodes and checks the stored cutoff for missed runs.
+func DecodeCronPassover(raw jsontext.Value) (CronPassover, error) {
 	var value CronPassover
 	members, err := decodeCronControl(raw, &value)
 	// A typed nil PausedAt cannot tell an explicit null from an absent member.
-	if err != nil || (members["paused_at"] != nil && value.PausedAt == nil) || value.Version != 1 || !validCronPassoverTime(value.Through) || strings.TrimSpace(value.By) == "" || len(value.By) > 256 || (value.PausedAt != nil && !validCronPassoverTime(*value.PausedAt)) {
+	if err != nil || (members["paused_at"] != nil && value.PausedAt == nil) || value.Version != 1 || !ValidCronPassoverTime(value.Through) || strings.TrimSpace(value.By) == "" || len(value.By) > 256 || (value.PausedAt != nil && !ValidCronPassoverTime(*value.PausedAt)) {
 		return CronPassover{}, fmt.Errorf("%w: invalid cron passover value", cron.ErrInvalid)
 	}
 	return value, nil
@@ -70,7 +71,7 @@ func CronPassoverFromMetadata(blob JSONBlob, jobUID string) *CronPassoverState {
 		if !ok || raw.Kind() == jsontext.KindNull {
 			continue
 		}
-		v, e := decodeCronPassover(raw)
+		v, e := DecodeCronPassover(raw)
 		if e != nil {
 			return &CronPassoverState{Invalid: true}
 		}
@@ -84,14 +85,14 @@ func CronPassoverFromMetadata(blob JSONBlob, jobUID string) *CronPassoverState {
 // ValidateCronPassoverChange enforces complete, nondecreasing values without a
 // receiver clock. Missing/malformed old values allow root baseline and repair.
 func ValidateCronPassoverChange(key string, from, to jsontext.Value) error {
-	if !cronPassoverKey(key) || (key != CronPassoverMetadataKey && !cronUID(strings.TrimPrefix(key, CronPassoverMetadataPrefix))) {
+	if !cronPassoverKey(key) || (key != CronPassoverMetadataKey && !CronUID(strings.TrimPrefix(key, CronPassoverMetadataPrefix))) {
 		return fmt.Errorf("%w: invalid cron passover key", cron.ErrInvalid)
 	}
-	next, err := decodeCronPassover(to)
+	next, err := DecodeCronPassover(to)
 	if err != nil {
 		return err
 	}
-	previous, err := decodeCronPassover(from)
+	previous, err := DecodeCronPassover(from)
 	if err == nil && next.Through.Before(previous.Through) {
 		return fmt.Errorf("%w: cron passover cannot decrease", cron.ErrInvalid)
 	}
@@ -101,11 +102,11 @@ func ValidateCronPassoverChange(key string, from, to jsontext.Value) error {
 // FoldCronPassover selects the complete maximum value, with canonical JSON
 // byte order breaking equal-time ties. Attribution never merges recursively.
 func FoldCronPassover(current, next jsontext.Value) (jsontext.Value, error) {
-	n, err := decodeCronPassover(next)
+	n, err := DecodeCronPassover(next)
 	if err != nil {
 		return nil, err
 	}
-	p, err := decodeCronPassover(current)
+	p, err := DecodeCronPassover(current)
 	if err != nil {
 		return canonicalJSON(next), nil
 	}

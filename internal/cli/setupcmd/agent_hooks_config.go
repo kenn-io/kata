@@ -102,7 +102,7 @@ func classifyAgentHookHandlerForGOOS(agent agenthook.Agent, handler map[string]a
 	return kind
 }
 
-// agentHookExecForm returns the executable and arguments of a Claude
+// agentHookExecForm returns the executable and arguments of a Claude or Qwen
 // exec-form handler, which runs command directly with its args. An empty args
 // array is not exec form. ok is false when args is malformed or not valid for
 // the agent.
@@ -119,7 +119,7 @@ func agentHookExecForm(agent agenthook.Agent, handler map[string]any) (executabl
 		return "", nil, false, true
 	}
 	executable, _ = handler["command"].(string)
-	if agent != agenthook.AgentClaude || executable == "" {
+	if agent != agenthook.AgentClaude && agent != agenthook.AgentQwen || executable == "" {
 		return "", nil, false, false
 	}
 	for _, value := range values {
@@ -138,8 +138,11 @@ func classifyAgentHookCommand(agent agenthook.Agent, command, field string) agen
 
 func classifyAgentHookCommandForGOOS(agent agenthook.Agent, command, field, goos string) agentHookKind {
 	command = strings.TrimSpace(command)
-	powershell := field == "powershell" || (field == "commandWindows" && strings.HasPrefix(command, "& "))
-	windows := (field == "commandWindows" && !powershell) || (field == "command" && goos == "windows")
+	onWindows := field == "commandWindows" || field == "command" && goos == "windows"
+	// Gemini and Cursor run command in PowerShell on Windows. Only PowerShell
+	// accepts a command that starts with "& ".
+	powershell := field == "powershell" || onWindows && strings.HasPrefix(command, "& ")
+	windows := onWindows && !powershell
 	return classifyAgentHookCommandWithSyntax(agent, command, powershell, windows)
 }
 

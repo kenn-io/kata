@@ -21,8 +21,9 @@ func (e *TokenEnvError) Error() string {
 	return fmt.Sprintf("daemon %q: token_env %q is unset or empty", e.Daemon, e.Env)
 }
 
-// ClientToken resolves token > token_file > token_env. A failed selected
-// source never falls back to another credential.
+// ClientToken resolves static credentials in token > token_file > token_env
+// order. The transport resolves provider credentials when sending requests.
+// A failed selected source never falls back to another credential.
 // An unset or empty selected token_env retains the *TokenEnvError contract.
 func (d CatalogDaemonConfig) ClientToken() (string, error) {
 	token, source, err := ResolveSecret(d.Token, d.TokenFile, d.TokenEnv)
@@ -38,7 +39,7 @@ func (d CatalogDaemonConfig) ClientToken() (string, error) {
 // HasClientToken reports a configured token selector without reading any
 // credential file or environment variable.
 func (d CatalogDaemonConfig) HasClientToken() bool {
-	return d.Token != "" || d.TokenFile != "" || d.TokenEnv != ""
+	return d.TokenKind() != TokenKindNone
 }
 
 // Token source kinds reported by TokenKind.
@@ -46,6 +47,7 @@ const (
 	TokenKindToken     = "token"
 	TokenKindTokenFile = "token_file"
 	TokenKindTokenEnv  = "token_env"
+	TokenKindProvider  = "credential_provider" // #nosec G101 -- configuration field name.
 	TokenKindNone      = "none"
 )
 
@@ -54,6 +56,8 @@ const (
 // variable. Blank selectors are empty because the catalog reader trims them.
 func (d CatalogDaemonConfig) TokenKind() string {
 	switch {
+	case d.CredentialProvider != nil:
+		return TokenKindProvider
 	case d.Token != "":
 		return TokenKindToken
 	case d.TokenFile != "":

@@ -9,7 +9,8 @@ describe('QuickCapture', () => {
   afterEach(cleanup)
 
   it('captures a trimmed inline title and deduplicates the mutation alert', async () => {
-    const onSubmit = vi.fn().mockRejectedValue(new Error('Server unavailable'))
+    const submission = Promise.withResolvers<void>()
+    const onSubmit = vi.fn(() => submission.promise)
     const view = render(QuickCapture, {
       props: {
         open: true,
@@ -24,10 +25,15 @@ describe('QuickCapture', () => {
     expect(screen.queryByRole('button', { name: 'Add' })).toBeNull()
     const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
     await fireEvent.input(input, { target: { value: '  Renew passport  ' } })
+    await fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
+    expect(onSubmit).not.toHaveBeenCalled()
     await fireEvent.keyDown(input, { key: 'Enter' })
-    expect((await screen.findByRole('alert')).textContent).toBe('Server unavailable')
     expect(onSubmit).toHaveBeenCalledWith('Renew passport')
     await view.rerender({ mutationMessage: 'Server unavailable' })
+    submission.reject(new Error('Server unavailable'))
+    await waitFor(() => expect(input.disabled).toBe(false))
+    expect(screen.queryByRole('alert')).toBeNull()
+    await view.rerender({ mutationMessage: undefined })
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
@@ -342,5 +348,31 @@ describe('QuickCapture', () => {
     expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' }).value).toBe(
       'Old authority task',
     )
+  })
+
+  it('ignores Escape while adding, as Cancel does', async () => {
+    const submission = Promise.withResolvers<void>()
+    const onClose = vi.fn()
+    render(QuickCapture, {
+      props: {
+        open: true,
+        onClose,
+        onSubmit: () => submission.promise,
+        taskHref,
+        onOpenIssue: vi.fn(),
+      },
+    })
+    const input = screen.getByRole<HTMLInputElement>('textbox', { name: 'Quick capture' })
+    await fireEvent.input(input, { target: { value: 'Draft task' } })
+    await fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveProperty('disabled', true)
+    await fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(onClose).not.toHaveBeenCalled()
+
+    submission.reject(new Error('Server unavailable'))
+    await screen.findByRole('alert')
+    expect(input.value).toBe('Draft task')
+    await fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledOnce()
   })
 })

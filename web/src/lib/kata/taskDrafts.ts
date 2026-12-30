@@ -12,6 +12,8 @@ export interface BodyDraft {
   titleStart: string
   revision?: number | undefined
   conflict: boolean
+  // The user closed the editor, so it waits for them to open it again.
+  dismissed?: boolean | undefined
 }
 
 export interface CommentDraft {
@@ -29,6 +31,8 @@ export interface TitleDraft {
   bodyStart: string
   revision?: number | undefined
   conflict: boolean
+  // The user closed the editor, so it waits for them to open it again.
+  dismissed?: boolean | undefined
 }
 
 export interface NoteDraft {
@@ -52,13 +56,20 @@ export interface NewTaskDraft {
   projectUID?: string | undefined
   // Set when the text was typed as a subtask.
   parent?: ChildParent | undefined
+  // The user closed the dialog, so it waits for them to open it again.
+  dismissed?: boolean | undefined
 }
 
-// Forms with one unsent value: a title edit, a completion note, and a new task.
+export interface AskDraft {
+  text: string
+}
+
+// Forms with one unsent value: a title edit, a completion note, a new task, and a question.
 interface Forms {
   title: TitleDraft
   note: NoteDraft
   task: NewTaskDraft
+  ask: AskDraft
 }
 
 type Kind = 'body' | 'comment' | keyof Forms
@@ -151,6 +162,7 @@ function checked(kind: Kind, v: Stored | null): v is Checked {
   const strings = (...keys: string[]) => keys.every((key) => typeof v[key] === 'string')
   const revision = () => v.revision === undefined || typeof v.revision === 'number'
   if (kind === 'task') return fitsNewTask(v)
+  if (kind === 'ask') return true
   if (kind === 'note') return strings('reason', 'evidenceType', 'evidenceValue', 'targetIssue')
   if (kind === 'title')
     return strings('start', 'bodyStart') && revision() && typeof v.conflict === 'boolean'

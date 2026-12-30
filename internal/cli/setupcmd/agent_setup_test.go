@@ -115,6 +115,7 @@ func TestAgentSetupMCPClaude(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, opts.Executable, server["command"])
 	require.Equal(t, []any{"mcp", "serve"}, server["args"])
+	require.NotContains(t, server, "env")
 
 	t.Setenv("PATH", fixtureDir)
 	t.Setenv("KATA_TEST_CLAUDE_MCP", "connected")
@@ -289,6 +290,12 @@ func TestAgentSetupMCPForeign(t *testing.T) {
 
 func TestAgentSetupMCPCodex(t *testing.T) {
 	home := isolateAgentHookHomes(t)
+	t.Chdir(home)
+	t.Setenv("KATA_HOME", "moved")
+	names := []string{"KATA_DSN", "KATA_DB", "KATA_SERVER", "KATA_AUTH_TOKEN", "KATA_AUTH_TOKEN_FILE", "KATA_ALLOW_INSECURE", "KATA_TRUST_PRIVATE_NETWORK", "KATA_POSTGRES_SCHEMA", "KATA_POSTGRES_SCHEMA_MODE", "KATA_POSTGRES_SCHEMA_OWNER", "KATA_POSTGRES_ALLOW_INSECURE"}
+	for _, name := range names {
+		t.Setenv(name, "private-"+name)
+	}
 	installCodexAgentFixture(t, "normal")
 	t.Setenv("TEST_HOOK_TRUST", "trusted")
 	for _, args := range [][]string{{"--mcp", "codex"}, {"--check", "--mcp", "codex"}} {
@@ -302,19 +309,76 @@ func TestAgentSetupMCPCodex(t *testing.T) {
 		Servers map[string]struct {
 			Command string
 			Args    []string
+			Env     map[string]string
+			EnvVars []string `toml:"env_vars"`
 		} `toml:"mcp_servers"`
 	}
-	_, err := toml.DecodeFile(filepath.Join(home, "codex", "config.toml"), &cfg)
+	data, err := os.ReadFile(filepath.Join(home, "codex", "config.toml")) //nolint:gosec // Isolated test home.
 	require.NoError(t, err)
+	require.NotContains(t, string(data), "private-")
+	_, err = toml.Decode(string(data), &cfg)
+	require.NoError(t, err)
+	require.ElementsMatch(t, names, cfg.Servers["kata"].EnvVars)
 	opts, err := agentSetupOptionsInWorkspace("codex", "")
 	require.NoError(t, err)
 	require.Equal(t, opts.Executable, cfg.Servers["kata"].Command)
 	require.Equal(t, []string{"mcp", "serve"}, cfg.Servers["kata"].Args)
+	resolvedHome, err := filepath.EvalSymlinks(home)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"KATA_HOME": filepath.Join(resolvedHome, "moved")}, cfg.Servers["kata"].Env)
 	t.Setenv("KATA_TEST_CODEX_AGENT", "mcp-failure")
 	report, err := runAgentSetup(t, "--check", "--mcp", "codex")
 	require.Error(t, err)
 	require.Equal(t, "failed", report.Rows[1].State)
 	require.Contains(t, report.Rows[1].Reason, "MCP startup failed")
+}
+
+func TestAgentSetupMCPCodexWindowsHome(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("Windows path semantics")
+	}
+	t.Chdir(t.TempDir())
+	cwd, err := os.Getwd()
+	require.NoError(t, err)
+	drive := filepath.VolumeName(cwd)
+	for home, want := range map[string]string{
+		`\data\kata`:   drive + `\data\kata`,
+		drive + "data": filepath.Join(cwd, "data"),
+	} {
+		got, err := codexMCPHome(home)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, home)
+	}
+}
+
+func TestAgentSetupMCPCodexHomeSymlink(t *testing.T) {
+	for _, kind := range []string{"absolute", "relative"} {
+		t.Run(kind, func(t *testing.T) {
+			home := isolateAgentHookHomes(t)
+			cwd, err := filepath.EvalSymlinks(home)
+			require.NoError(t, err)
+			if err := os.Symlink(home, filepath.Join(home, "alias")); err != nil {
+				t.Skipf("directory symlink unavailable: %v", err)
+			}
+			t.Chdir(filepath.Join(home, "alias"))
+			want := filepath.Join(cwd, "alias", "moved")
+			if kind == "absolute" {
+				t.Setenv("KATA_HOME", want)
+			} else {
+				t.Setenv("KATA_HOME", filepath.Join("alias", "moved"))
+			}
+			installCodexAgentFixture(t, "normal")
+			t.Setenv("TEST_HOOK_TRUST", "trusted")
+			report, err := runAgentSetup(t, "--mcp", "codex")
+			require.NoError(t, err, report.Rows)
+			var cfg struct {
+				Servers map[string]struct{ Env map[string]string } `toml:"mcp_servers"`
+			}
+			_, err = toml.DecodeFile(filepath.Join(home, "codex", "config.toml"), &cfg)
+			require.NoError(t, err)
+			require.Equal(t, want, cfg.Servers["kata"].Env["KATA_HOME"])
+		})
+	}
 }
 
 func TestAgentSetupKeepsLegacyOwnershipMarkers(t *testing.T) {
@@ -458,6 +522,143 @@ func TestAgentSetupNoDetectedAgent(t *testing.T) {
 	require.ErrorContains(t, err, "no supported agent found")
 }
 
+func TestAgentSetupDetectsAndInstallsOhMyPi(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, executableName("omp")), []byte("fixture"), 0700)) //nolint:gosec // Executable fixture in a temporary directory.
+	t.Setenv("PATH", dir)
+	path := filepath.Join(home, ".omp", "agent", "extensions", "kata-omp.js")
+
+	missing, err := runAgentSetup(t, "--check")
+	require.Error(t, err)
+	require.Len(t, missing.Rows, 1)
+	require.Equal(t, "missing", missing.Rows[0].State)
+	require.Equal(t, "kata agent-hook install omp", missing.Rows[0].NextStep)
+	require.NoFileExists(t, path)
+
+	report, err := runAgentSetup(t)
+	require.NoError(t, err, report.Rows)
+	require.Len(t, report.Rows, 1)
+	require.Equal(t, "omp", report.Rows[0].Agent)
+	require.Equal(t, "oh-my-pi", report.Rows[0].AgentName)
+	require.Equal(t, "ok", report.Rows[0].State)
+	require.Equal(t, path, report.Rows[0].ConfigPath)
+	data, err := os.ReadFile(path) //nolint:gosec // Path is under the isolated test home.
+	require.NoError(t, err)
+	meta, err := parseOmpAgentHookMetadata(data)
+	require.NoError(t, err)
+	require.True(t, meta.Contract)
+	require.True(t, meta.Attention)
+
+	out, stderr, err := clitest.ExecuteAgentHook(t, unreadableHookInput{}, "agent", "setup", "omp")
+	require.NoError(t, err, out)
+	require.Empty(t, stderr, "an installed adapter repeated its setup warnings")
+	after, err := os.ReadFile(path) //nolint:gosec // Path is under the isolated test home.
+	require.NoError(t, err)
+	require.Equal(t, data, after)
+}
+
+func TestAgentSetupPreservesPortableNativeExecutable(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	opencode, _ := installOpenCodeVersionFixture(t, `printf '2.0.0\n'`)
+	running, err := os.Executable()
+	require.NoError(t, err)
+	require.NoError(t, os.Symlink(running, filepath.Join(filepath.Dir(opencode), "kata")))
+	for agent, path := range map[string]string{
+		"omp":      ".omp/agent/extensions/kata-omp.js",
+		"opencode": ".config/opencode/plugins/kata-user/index.js",
+	} {
+		t.Run(agent, func(t *testing.T) {
+			_, err := runHookSetup(t, "install", agent, "--executable", "kata")
+			require.NoError(t, err)
+			path = filepath.Join(home, path)
+			before, err := os.ReadFile(path) //nolint:gosec // Generated adapter under the isolated home.
+			require.NoError(t, err)
+			report, err := runAgentSetup(t, agent)
+			require.NoError(t, err, report.Rows)
+			after, err := os.ReadFile(path) //nolint:gosec // Same adapter after setup.
+			require.NoError(t, err)
+			require.Equal(t, string(before), string(after))
+		})
+	}
+}
+
+func TestAgentSetupRepairsMovedOmpExecutable(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	stale := filepath.Join(t.TempDir(), executableName("kata"))
+	require.NoError(t, os.WriteFile(stale, []byte("fixture"), 0o700)) //nolint:gosec // Executable fixture in a temporary directory.
+	_, err := runHookSetup(t, "install", "omp", "--executable", stale)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(stale))
+
+	report, err := runAgentSetup(t, "omp")
+	require.NoError(t, err, report.Rows)
+	data, err := os.ReadFile(filepath.Join(home, ".omp", "agent", "extensions", "kata-omp.js")) //nolint:gosec // Owned extension in an isolated home.
+	require.NoError(t, err)
+	meta, err := parseOmpAgentHookMetadata(data)
+	require.NoError(t, err)
+	require.True(t, sameAgentHookFile(meta.Executable, os.Args[0]), "adapter still points to %s", meta.Executable)
+}
+
+func TestAgentSetupRepairsMissingOpenCodeManifest(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	installOpenCodeVersionFixture(t, `printf '2.0.0\n'`)
+	report, err := runAgentSetup(t, "opencode")
+	require.NoError(t, err, report.Rows)
+	path := filepath.Join(home, ".config", "opencode", "plugins", "kata-user", "package.json")
+	original, err := os.ReadFile(path) //nolint:gosec // Owned manifest in an isolated home.
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(path))
+
+	report, err = runAgentSetup(t, "opencode")
+	require.NoError(t, err, report.Rows)
+	restored, err := os.ReadFile(path) //nolint:gosec // Owned manifest in an isolated home.
+	require.NoError(t, err)
+	require.Equal(t, original, restored)
+}
+
+func TestAgentSetupDetectsAndInstallsOpenCode(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	opencode, _ := installOpenCodeVersionFixture(t, `printf '1.0.154\n'`)
+	t.Setenv("PATH", filepath.Dir(opencode))
+
+	report, err := runAgentSetup(t)
+	require.NoError(t, err, report.Rows)
+	require.Len(t, report.Rows, 1)
+	require.Equal(t, "OpenCode", report.Rows[0].AgentName)
+	require.Equal(t, "ok", report.Rows[0].State)
+	data, err := os.ReadFile(filepath.Join(home, ".config", "opencode", "plugin", "kata-user.js")) //nolint:gosec // Path is under the isolated test home.
+	require.NoError(t, err)
+	meta, err := parsePluginAgentHookMetadata(data)
+	require.NoError(t, err)
+	require.Equal(t, "v1", meta.API)
+	require.True(t, meta.Contract)
+	require.True(t, meta.Attention)
+}
+
+func TestAgentSetupRejectsOpenCodeRuntimeThatOutgrewOwnedPlugin(t *testing.T) {
+	home := isolateAgentHookHomes(t)
+	installOpenCodeVersionFixture(t, `printf '%s\n' "$KATA_HOOK_TEST_VERSION"`)
+	t.Setenv("KATA_HOOK_TEST_VERSION", "1.0.154")
+	report, err := runAgentSetup(t, "opencode")
+	require.NoError(t, err, report.Rows)
+	path := filepath.Join(home, ".config", "opencode", "plugin", "kata-user.js")
+	before, err := os.ReadFile(path) //nolint:gosec // Path is under the isolated test home.
+	require.NoError(t, err)
+
+	// Upgrading OpenCode to v2 leaves a v1 plugin that reads as configured
+	// offline; setup must refuse it as direct installation does.
+	t.Setenv("KATA_HOOK_TEST_VERSION", "2.0.0")
+	report, err = runAgentSetup(t, "opencode")
+	require.Error(t, err)
+	require.Equal(t, "failed", report.Rows[0].State)
+	require.Contains(t, report.Rows[0].Reason, "conflicting")
+	after, err := os.ReadFile(path) //nolint:gosec // Path is under the isolated test home.
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	require.NoDirExists(t, filepath.Join(home, ".config", "opencode", "plugins"))
+}
+
 func TestAgentSetupOfflineAndUnknownAgentsDoNotInstall(t *testing.T) {
 	home := isolateAgentHookHomes(t)
 	report, err := runAgentSetup(t, "gemini", "unknown-agent")
@@ -549,6 +750,31 @@ func TestAgentSetupMovedExecutableGuidance(t *testing.T) {
 	report, err = runAgentSetup(t, "claude")
 	require.NoError(t, err, report.Rows)
 	require.Equal(t, "ok", report.Rows[0].State)
+}
+
+func TestAgentSetupDetectedMCPKeepsMCPInOutdatedNextStep(t *testing.T) {
+	isolateAgentHookHomes(t)
+	installClaudeAgentFixture(t)
+	fixturePath := os.Getenv("PATH")
+	old := filepath.Join(t.TempDir(), executableName("kata"))
+	running, err := filepath.Abs(os.Args[0])
+	require.NoError(t, err)
+	if err := os.Symlink(running, old); err != nil {
+		t.Skipf("executable alias is unavailable: %v", err)
+	}
+	newDir := t.TempDir()
+	require.NoError(t, os.Symlink(running, filepath.Join(newDir, executableName("kata"))))
+	t.Setenv("PATH", newDir+string(os.PathListSeparator)+fixturePath)
+	_, err = runHookSetup(t, "install", "claude", "--executable", old)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(old))
+
+	report, err := runAgentSetup(t, "--mcp", "--check")
+	require.Error(t, err)
+	require.Len(t, report.Rows, 2)
+	require.Equal(t, "claude", report.Rows[0].Agent)
+	require.Equal(t, "outdated", report.Rows[0].State)
+	require.Equal(t, "kata agent setup --mcp", report.Rows[0].NextStep)
 }
 
 func TestAgentSetupKeepsTrustedForeignCodexHook(t *testing.T) {
@@ -1012,7 +1238,9 @@ func TestAgentSetupCheckPiAndOpenCode(t *testing.T) {
 		require.Equal(t, "kata agent-hook install opencode", missing.Rows[1].NextStep)
 		require.Equal(t, 0, missing.Rows[1].HookCount)
 
-		// Setup without --check does not write Pi or OpenCode files.
+		// Setup without --check does not write Pi files, and OpenCode without
+		// a runtime on PATH has no plugin API to install.
+		t.Setenv("PATH", t.TempDir())
 		_, err = runAgentSetup(t, "pi", "opencode")
 		require.Error(t, err)
 		piPath := filepath.Join(home, ".pi", "agent", "extensions", "kata.js")
@@ -1050,6 +1278,7 @@ func TestAgentSetupCheckPiAndOpenCode(t *testing.T) {
 
 	t.Run("opencode v1 plugin passes check", func(t *testing.T) {
 		home := isolateAgentHookHomes(t)
+		t.Setenv("PATH", t.TempDir())
 		_, err := runHookSetup(t, "install", "opencode", "--api", "v1", "--executable", os.Args[0])
 		require.NoError(t, err)
 

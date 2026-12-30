@@ -13,8 +13,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/clipperhouse/uax29/v2/graphemes"
 	kitdaemon "go.kenn.io/kit/daemon"
+	"go.kenn.io/kit/textcut"
 	"golang.org/x/mod/semver"
 
 	"go.kenn.io/kata/internal/config"
@@ -759,15 +759,19 @@ func DaemonLogWriter(dataDir string) *os.File {
 	return daemonLogWriter(dataDir)
 }
 
-// logNamedError names the daemon log at the end of the error's first line,
-// ahead of any hint.
+// logNamedError keeps the reason and log path on the first line for agent output.
 type logNamedError struct {
-	err  error
-	path string
+	err    error
+	path   string
+	reason string
 }
 
 func (e logNamedError) Error() string {
 	first, rest, more := strings.Cut(e.err.Error(), "\n")
+	reason := strings.ReplaceAll(e.reason, "\n", " ")
+	if reason != "" {
+		first += ": " + reason
+	}
 	first += "; inspect " + e.path
 	if more {
 		first += "\n" + rest
@@ -777,46 +781,20 @@ func (e logNamedError) Error() string {
 
 func (e logNamedError) Unwrap() error { return e.err }
 
-// WithDaemonLog names dataDir's daemon.log, if there is one, on a failed or
-// unfinished start and adds what the daemon wrote there after byte offset
-// start, so output from earlier runs is left out. The last line, normally the
-// daemon's own error, moves to err's first line because agent output shows
-// only that. A negative start adds no output: the daemon could not write to the log
-// or has not exited.
+// WithDaemonLog names the log and includes the startup error after byte offset
+// start. A negative offset names the log without reading a still-running child.
 func WithDaemonLog(err error, dataDir string, start int64) error {
 	path := filepath.Join(dataDir, "daemon.log")
-	unexplained := logNamedError{err, path}
 	if start < 0 {
 		if _, statErr := os.Stat(path); statErr != nil {
 			return err
 		}
-		return unexplained
+		return logNamedError{err: err, path: path}
 	}
-	body, readErr := os.ReadFile(path) //nolint:gosec // G304: dataDir is the daemon namespace, filename is fixed.
+	block, readErr := kitdaemon.StartupError(path, start)
 	if readErr != nil {
 		return err
 	}
-	if start > int64(len(body)) {
-		return unexplained
-	}
-	body = body[start:]
-	const maxTail = 4096
-	if len(body) > maxTail {
-		// Start at the first whole character within the last maxTail bytes.
-		cut, head := len(body)-maxTail, 0
-		for chars := graphemes.FromBytes(body); head < cut && chars.Next(); {
-			head = chars.End()
-		}
-		body = body[head:]
-	}
-	tail := strings.TrimSpace(string(body))
-	if tail == "" {
-		return unexplained
-	}
-	newline := strings.LastIndexByte(tail, '\n')
-	last := strings.TrimPrefix(strings.TrimSpace(tail[newline+1:]), "kata: ")
-	if newline < 0 {
-		return fmt.Errorf("%w: %s; inspect %s", err, last, path)
-	}
-	return fmt.Errorf("%w: %s; inspect %s\n%s", err, last, path, tail[:newline])
+	reason := strings.TrimSpace(strings.TrimPrefix(block, "Error:"))
+	return logNamedError{err: err, path: path, reason: textcut.PrefixBytes(reason, 4096)}
 }

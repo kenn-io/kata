@@ -25,7 +25,7 @@ func TestPostFollowupCommentFailureRecommendsSafeKeyedRetry(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	err := cli.PostFollowupCommentWithKey(t.Context(), server.Client(), server.URL,
-		1, "abc1", "example-agent", "finished work", "", "close-comment:close-request-1")
+		1, "abc1", "example-agent", "finished work", "", "close-comment:close-request-1", nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "rerun the original kata close command with the same --idempotency-key")
 }

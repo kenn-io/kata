@@ -207,6 +207,29 @@ describe('DatePicker', () => {
     expect(screen.getByRole('dialog', { name: 'Due' })).toBeTruthy()
   })
 
+  test.each([
+    ['isComposing', { isComposing: true }],
+    ['keyCode 229', { keyCode: 229 }],
+  ])("an input method's Escape (%s) dismisses nothing", async (_, composing) => {
+    const onDismiss = vi.fn()
+    render(DatePicker, {
+      props: { value: '', ariaLabel: 'Due', onchange: vi.fn(), onDismiss },
+    })
+    const trigger = screen.getByRole('button', { name: /Due:/ })
+
+    await fireEvent.keyDown(trigger, { key: 'Escape', ...composing })
+    expect(onDismiss).not.toHaveBeenCalled()
+
+    await fireEvent.click(trigger)
+    for (const target of [trigger, document.body])
+      await fireEvent.keyDown(target, { key: 'Escape', ...composing })
+    expect(onDismiss).not.toHaveBeenCalled()
+    expect(screen.getByRole('dialog', { name: 'Due' })).toBeTruthy()
+
+    await fireEvent.keyDown(trigger, { key: 'Escape' })
+    expect(onDismiss).toHaveBeenCalledTimes(1)
+  })
+
   test.each(['contextmenu', 'auxclick'])('%s outside dismisses the calendar', async (type) => {
     const onDismiss = vi.fn()
     render(DatePicker, {

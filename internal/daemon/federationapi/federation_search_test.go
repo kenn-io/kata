@@ -23,6 +23,7 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/daemon/daemontest"
 	"go.kenn.io/kata/internal/daemon/httpd"
+	"go.kenn.io/kata/internal/daemon/search"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/embedding"
 	"go.kenn.io/kata/internal/httpurl"
@@ -36,12 +37,15 @@ func TestDirectSpokeSearchUsesHubResults(t *testing.T) {
 	resp, raw := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=concept&mode=semantic", replica.ID))
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	var body struct {
+		api.PageMetadata
 		Results []struct {
 			Issue  db.Issue `json:"issue"`
 			WebURL string   `json:"web_url"`
 		} `json:"results"`
 	}
 	require.NoError(t, json.Unmarshal(raw, &body))
+	require.True(t, body.Complete)
+	require.False(t, body.Truncated)
 	require.Len(t, body.Results, 2)
 	seen := make(map[string]bool)
 	for _, hit := range body.Results {
@@ -60,6 +64,104 @@ func TestDirectSpokeSearchUsesHubResults(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 	require.NoError(t, json.Unmarshal(raw, &body))
 	require.Empty(t, body.Results)
+	require.True(t, body.Complete)
+	require.False(t, body.Truncated)
+
+	resp, raw = daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=concept&mode=semantic&limit=1", replica.ID))
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	require.NoError(t, json.Unmarshal(raw, &body))
+	require.Len(t, body.Results, 1)
+	require.False(t, body.Complete)
+	require.True(t, body.Truncated)
+}
+
+func TestDirectSpokeSearchCompleteness(t *testing.T) {
+	spoke, replica, issue, _ := daemontest.NewDirectSpokeSearchFixture(t)
+	check := func(query string, complete bool) {
+		t.Helper()
+		resp, raw := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=concept&%s", replica.ID, query))
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+		var body api.SearchResponse
+		require.NoError(t, json.Unmarshal(raw, &body.Body))
+		assert.Equal(t, complete, body.Body.Complete, query)
+		assert.Equal(t, !complete, body.Body.Truncated, query)
+	}
+	check("mode=semantic&include_deleted=true", false)
+	check("mode=hybrid&include_deleted=true", false)
+	_, _, err := spoke.DB.CreateComment(t.Context(), db.CreateCommentParams{IssueID: issue.ID, Body: "unrelated update", Author: "tester"})
+	require.NoError(t, err)
+	check("mode=semantic", true)
+	check("mode=hybrid", true)
+	check("mode=lexical&include_deleted=true", true)
+}
+
+func TestDirectSpokeSearchAtCandidateCap(t *testing.T) {
+	search.SetCandidateLimitsForTest(t, 1, 3)
+	spoke, replica, _, _ := daemontest.NewDirectSpokeSearchFixture(t)
+	resp, raw := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=concept&mode=semantic&limit=2", replica.ID))
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	var body api.SearchResponse
+	require.NoError(t, json.Unmarshal(raw, &body.Body))
+	require.Len(t, body.Body.Results, 1)
+	require.False(t, body.Body.Complete)
+	require.True(t, body.Body.Truncated)
+}
+
+func TestDirectSpokeSearchUnfilteredHubCeiling(t *testing.T) {
+	page := spokeCeilingPage(t, 1, 2)
+	require.Len(t, page.Body.Results, 1)
+	require.Contains(t, page.Body.DegradedReason, "hub search: semantic search reached the candidate ceiling")
+	require.False(t, page.Body.Complete)
+	require.True(t, page.Body.Truncated)
+}
+
+func TestDirectSpokeSearchFullProbe(t *testing.T) {
+	page := spokeCeilingPage(t, 3, 1)
+	require.Len(t, page.Body.Results, 1)
+	require.False(t, page.Body.Degraded, page.Body.DegradedReason)
+	require.False(t, page.Body.Complete)
+	require.True(t, page.Body.Truncated)
+}
+
+func spokeCeilingPage(t *testing.T, issues, limit int) api.SearchResponse {
+	t.Helper()
+	search.SetCandidateLimitsForTest(t, 4, 6)
+	ctx := t.Context()
+	idx := daemontest.OpenTestVectorIndex(t)
+	emb := daemontest.FixedVectorEmbedClient(t, []float32{1, 0, 0, 0})
+	hub, spoke, project, replica, issue, token := daemontest.CreateClaimForwardingPair(t, "pull", func(cfg *httpd.Config) { cfg.Embedder, cfg.VectorIndex = emb, idx })
+	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: project.ID, Token: token}))
+	for i := 1; i < issues; i++ {
+		_, _, err := hub.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: fmt.Sprintf("another issue %d", i), Author: "tester"})
+		require.NoError(t, err)
+	}
+	// Comments fill the hub's deep window but collapse to one issue on the spoke.
+	for range search.KnnDeepLimit + 1 {
+		_, _, err := hub.DB.CreateComment(ctx, db.CreateCommentParams{IssueID: issue.ID, Author: "tester", Body: "first reply"})
+		require.NoError(t, err)
+	}
+	idx.SetCommentEmbeddings(true)
+	require.NoError(t, search.NewReconciler(hub.DB, idx, emb, search.ReconcilerConfig{BatchSize: 64}).ReconcileOnce(ctx))
+
+	var page api.SearchResponse
+	daemontest.EnvGetJSON(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=concept&mode=semantic&limit=%d", replica.ID, limit), &page.Body)
+	return page
+}
+
+func TestDirectSpokeSearchHybridCandidateCeiling(t *testing.T) {
+	search.SetCandidateLimitsForTest(t, 20, 60)
+	ctx := t.Context()
+	idx := daemontest.OpenTestVectorIndex(t)
+	emb := daemontest.FixedVectorEmbedClient(t, []float32{1, 0, 0, 0})
+	hub, spoke, project, replica, _, token := daemontest.CreateClaimForwardingPair(t, "pull", func(cfg *httpd.Config) { cfg.Embedder, cfg.VectorIndex = emb, idx })
+	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: project.ID, Token: token}))
+	daemontest.SeedLabelCeilingCorpus(ctx, t, hub.DB, project.ID, search.KnnDeepLimit)
+	require.NoError(t, search.NewReconciler(hub.DB, idx, daemontest.LabelAxisEmbedClient(t), search.ReconcilerConfig{BatchSize: 64}).ReconcileOnce(ctx))
+
+	// Only a keyword match can fill the last slot past the vector ceiling.
+	resp, raw := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=target&mode=hybrid&label=bug&limit=%d", replica.ID, daemontest.CeilingSurvivors+1))
+	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, string(raw))
+	require.Contains(t, string(raw), search.FilterCeilingReason)
 }
 
 func TestDirectSpokeSearchHubWithoutEmbeddings(t *testing.T) {
@@ -73,6 +175,7 @@ func TestDirectSpokeSearchHubWithoutEmbeddings(t *testing.T) {
 		resp, raw := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=zebra%s", replica.ID, mode))
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
 		var body struct {
+			api.PageMetadata
 			Mode           string `json:"mode"`
 			Degraded       bool   `json:"degraded"`
 			DegradedReason string `json:"degraded_reason"`
@@ -84,11 +187,17 @@ func TestDirectSpokeSearchHubWithoutEmbeddings(t *testing.T) {
 		require.NoError(t, json.Unmarshal(raw, &body))
 		require.Equal(t, "lexical", body.Mode)
 		require.True(t, body.Degraded)
+		require.False(t, body.Complete)
+		require.True(t, body.Truncated)
 		require.Contains(t, body.DegradedReason, "hub search: semantic search is unavailable; results are keyword-only")
 		require.Len(t, body.Results, 1)
 		require.Equal(t, issue.UID, body.Results[0].Issue.UID)
 		require.Equal(t, []string{"title"}, body.Results[0].MatchedIn)
 	}
+	resp, raw := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=claim&mode=hybrid", replica.ID))
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	require.Contains(t, string(raw), "claim target")
+	require.Contains(t, string(raw), "embeddings are not configured")
 }
 
 func TestFederationSearchIndexUnavailable(t *testing.T) {
@@ -216,6 +325,8 @@ func TestDirectSpokeSearchReportsUnavailableHub(t *testing.T) {
 	}))
 	t.Cleanup(busy.Close)
 	daemontest.SetClaimBindingHubURL(t, spoke, replica.ID, busy.URL)
+	resp, body = daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=claim&mode=hybrid", replica.ID))
+	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusTooManyRequests, "server_busy")
 	resp, body = daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=claim&mode=semantic", replica.ID))
 	daemontest.AssertAPIError(t, resp.StatusCode, body, http.StatusTooManyRequests, "server_busy")
 	resp, body = daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=claim", replica.ID))
@@ -236,19 +347,45 @@ func TestDirectSpokeSearchReportsUnavailableHub(t *testing.T) {
 	require.NoError(t, errors.Join(err, response.Body.Close()))
 	require.Equal(t, http.StatusServiceUnavailable, response.StatusCode, string(body))
 	require.Contains(t, string(body), `"code":"hub_unreachable"`)
+	stalled.Close()
+	resp, body = daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=claim&mode=hybrid", replica.ID))
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	require.Contains(t, string(body), "hub unreachable")
+	require.Contains(t, string(body), "claim target")
 	older := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(older.Close)
 	daemontest.SetClaimBindingHubURL(t, spoke, replica.ID, older.URL)
 	path = fmt.Sprintf("/api/v1/projects/%d/search?q=claim", replica.ID)
-	for _, mode := range []string{"semantic", "hybrid"} {
-		resp, body = daemontest.EnvGetRaw(t, spoke, path+"&mode="+mode)
-		require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, string(body))
-	}
-	resp, body = daemontest.EnvGetRaw(t, spoke, path)
+	resp, body = daemontest.EnvGetRaw(t, spoke, path+"&mode=semantic")
+	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, string(body))
+	resp, body = daemontest.EnvGetRaw(t, spoke, path+"&mode=hybrid")
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Contains(t, string(body), `"mode":"lexical"`)
 	require.Contains(t, string(body), `"degraded":true`)
 	require.Contains(t, string(body), "claim target")
+}
+
+func TestDirectSpokeSearchHybridSlowProvider(t *testing.T) {
+	ctx := t.Context()
+	var calls atomic.Int32
+	emb, err := embedding.New(embedding.Config{Model: "example", Dims: 2, Endpoint: func(ctx context.Context) (string, error) {
+		calls.Add(1)
+		<-ctx.Done()
+		return "", ctx.Err()
+	}})
+	require.NoError(t, err)
+	idx := daemontest.OpenTestVectorIndex(t)
+	key := emb.Generation().Fingerprint()
+	require.NoError(t, idx.EnsureBuilding(ctx, key, emb.Generation()))
+	require.NoError(t, idx.CutOver(ctx, key))
+	hub, spoke, project, replica, _, token := daemontest.CreateClaimForwardingPair(t, "pull", func(cfg *httpd.Config) { cfg.Embedder, cfg.VectorIndex = emb, idx })
+	require.NoError(t, config.WriteFederationCredential(replica.UID, config.FederationCredential{HubURL: hub.URL, HubProjectID: project.ID, Token: token}))
+	resp, raw := daemontest.EnvGetRaw(t, spoke, fmt.Sprintf("/api/v1/projects/%d/search?q=claim&mode=hybrid", replica.ID))
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(raw))
+	require.Contains(t, string(raw), "claim target")
+	require.Contains(t, string(raw), "hub search failed: ")
+	require.Contains(t, string(raw), "deadline exceeded")
+	require.EqualValues(t, 1, calls.Load())
 }
 
 func TestDirectSpokeSearchWaitsForHubFallback(t *testing.T) {

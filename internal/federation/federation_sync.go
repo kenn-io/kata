@@ -503,6 +503,7 @@ func pushDirectSpoke(
 	credentials config.FederationCredentialStore,
 	opts clientpkg.Opts,
 ) (retErr error) {
+	opts.FederationCertificate = client.certificate
 	if binding.PushEnabled {
 		through := db.FederationPushThrough(ctx)
 		flight, finishFlight, acquired, err := acquireDirectPushFlight(ctx, store, binding, through)
@@ -612,6 +613,11 @@ func pushDirectSpoke(
 						AdoptionBaselineEndEventID: adoptionBaselineEndEventID,
 						PartialNotEnrolled:         adoptionBaseline == "",
 					})
+				// The next leader may have delivered this batch while the hub's
+				// answer was on its way here.
+				if leaseErr := validateFederationRunnerLease(ctx, validateLease); leaseErr != nil {
+					return leaseErr
+				}
 				if err != nil {
 					var statusErr *HubStatusError
 					if errors.As(err, &statusErr) && statusErr.StatusCode == http.StatusBadRequest {
@@ -629,9 +635,6 @@ func pushDirectSpoke(
 							dependent = &batch[0]
 						}
 						if refused != nil || dependent != nil {
-							if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
-								return err
-							}
 							kept, keepErr := keepFederationRefusedLocal(ctx, store, binding, refused, dependent)
 							if keepErr != nil {
 								return recordFederationSyncError(ctx, store, binding.ProjectID, keepErr)
@@ -800,7 +803,7 @@ func PushDirectSpoke(ctx context.Context, store db.Storage, binding db.Federatio
 // CredentialHTTPClient builds a bearer-pinned, signing-aware HTTP client for
 // the hub a stored credential targets.
 func CredentialHTTPClient(ctx context.Context, credential config.FederationCredential) (*http.Client, error) {
-	client, err := NewClient(ctx, credential.HubURL, credential.Token, clientpkg.Opts{AllowInsecure: credential.AllowInsecure, FederationSigning: credential.Signing})
+	client, err := NewClient(ctx, credential.HubURL, credential.Token, clientpkg.Opts{AllowInsecure: credential.AllowInsecure, FederationSigning: credential.Signing, FederationCertificate: credential.Certificate})
 	if err != nil {
 		return nil, err
 	}
@@ -922,6 +925,9 @@ func pullDirectSpoke(
 			hubPull.recordUnavailable(client.baseURL, pullVersion, status, retryAfter)
 		}
 		releaseProbe()
+		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+			return err
+		}
 		at := time.Now().UTC()
 		if at.Before(pullStartedAt) {
 			at = pullStartedAt
@@ -960,6 +966,9 @@ func pullDirectSpoke(
 		if err != nil {
 			return recordPullError(err)
 		}
+		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+			return err
+		}
 		cursor := max(meta.ReplayHorizonEventID-1, 0)
 		var resetErr error
 		if binding.PushEnabled {
@@ -979,6 +988,9 @@ func pullDirectSpoke(
 		}
 		if body.ResetRequired {
 			return recordPullError(ErrFederationResetRequired)
+		}
+		if err := validateFederationRunnerLease(ctx, validateLease); err != nil {
+			return err
 		}
 		if err := store.RecordFederationSyncReset(ctx, binding.ProjectID, time.Now().UTC()); err != nil {
 			return err
@@ -3090,6 +3102,7 @@ func recordFederationSyncErrorAt(ctx context.Context, store db.Storage, projectI
 
 func clientOptsForCredential(opts clientpkg.Opts, creds config.FederationCredential) clientpkg.Opts {
 	opts.FederationSigning = creds.Signing
+	opts.FederationCertificate = creds.Certificate
 	opts = clientOptsWithDefault(opts)
 	if creds.AllowInsecure {
 		opts.AllowInsecure = true
@@ -3288,6 +3301,11 @@ func (r *Runner) runAsFederationLeader(ctx context.Context, validateLease func(c
 	return errors.Join(runErr, <-monitorDone)
 }
 
+// federationRunnerLeaseCheckInterval bounds how long a leader that lost its
+// lease can wait on a hub. Writes that follow a hub answer check the lease
+// themselves, so a check this rare delays only the next leader's first pass.
+const federationRunnerLeaseCheckInterval = time.Second
+
 func monitorFederationRunnerLease(
 	ctx context.Context,
 	cancel context.CancelCauseFunc,
@@ -3295,7 +3313,7 @@ func monitorFederationRunnerLease(
 	afterCheck func(context.Context),
 ) error {
 	defer startSyncRetryCopier(ctx, afterCheck)()
-	ticker := time.NewTicker(100 * time.Millisecond)
+	ticker := time.NewTicker(federationRunnerLeaseCheckInterval)
 	defer ticker.Stop()
 	for {
 		select {
@@ -3579,7 +3597,9 @@ func federationMoveSourceTokens(ctx context.Context, store db.Storage, credentia
 		if !found || credential.Token == "" {
 			continue
 		}
-		if credential.LeavePending || credential.RelayEnrollmentPending || credential.ProviderAuthorizationPending() {
+		// Supplemental grants ride on the destination's connection. Do not
+		// send one when its project selected a different TLS trust bundle.
+		if credential.Certificate != opts.FederationCertificate || credential.LeavePending || credential.RelayEnrollmentPending || credential.ProviderAuthorizationPending() {
 			if requiredSources[fromUID] {
 				return nil, db.ErrFederationMoveSourceUnauthorized
 			}

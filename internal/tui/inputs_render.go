@@ -105,7 +105,6 @@ func renderCenteredForm(s inputState, width, height int, now time.Time) string {
 }
 
 func renderCloseForm(s inputState, innerW, innerH int) string {
-	statusLine := renderFormStatus(s)
 	footer := renderFormFooter(s, innerW, s.activeFieldIs(fieldCloseMessage))
 	// The attachment selector is always a label and one row, so it costs a
 	// constant; the message box gives up those rows to keep the footer.
@@ -115,6 +114,8 @@ func renderCloseForm(s inputState, innerW, innerH int) string {
 		reserved, floor = closeFormFixedRows+closeAttachmentRows, 1
 	}
 	messageRows := max(innerH-reserved, floor)
+	statusLine, extra := wrapFormStatus(s, innerW, messageRows-floor)
+	messageRows -= extra
 	if message := s.field(fieldCloseMessage); message != nil {
 		message.area.SetWidth(innerW - 2)
 		message.area.SetHeight(messageRows)
@@ -157,7 +158,7 @@ func renderAttachmentSelector(s inputState, idx, innerW int) string {
 	if i := f.radio.index; i > 0 && i <= len(s.attachments) {
 		a := s.attachments[i-1]
 		tail := fmt.Sprintf(" · %d bytes (%d of %d)", a.Ref.Size, i, len(s.attachments))
-		row = runewidth.Truncate(a.Ref.Name, max(rowW-runewidth.StringWidth(tail), 1), "…") + tail
+		row = runewidth.Truncate(sanitizeForLine(a.Ref.Name), max(rowW-runewidth.StringWidth(tail), 1), "…") + tail
 	}
 	return label + "\n" + runewidth.Truncate(row, rowW, "…")
 }
@@ -259,10 +260,10 @@ func renderSingleFieldForm(s inputState, innerW, innerH int) string {
 		return ""
 	}
 	footer := renderFormFooter(s, innerW, true /* allowEditor */)
-	statusLine := renderFormStatus(s)
 	rows := innerH - 2 // title + footer
+	statusLine, extra := wrapFormStatus(s, innerW, rows-4)
 	if statusLine != "" {
-		rows--
+		rows -= 1 + extra
 	}
 	f.area.SetWidth(innerW - 2)
 	f.area.SetHeight(rows)
@@ -290,15 +291,15 @@ func renderSingleFieldForm(s inputState, innerW, innerH int) string {
 // field has focus so the user understands the editor handoff is
 // gated to the body textarea.
 func renderNewIssueForm(s inputState, innerW, innerH int) string {
-	statusLine := renderFormStatus(s)
 	footer := renderFormFooter(s, innerW, s.activeFieldIs(fieldBody))
 	// Reserve title (1) + footer (1) + status (0 or 1) + one label
 	// per field + one row for every single-line field. Body gets the
 	// remaining height.
 	singleLineRows := len(s.fields) - 1
 	reserved := 1 + 1 + len(s.fields) + singleLineRows
+	statusLine, extra := wrapFormStatus(s, innerW, innerH-reserved-4)
 	if statusLine != "" {
-		reserved++
+		reserved += 1 + extra
 	}
 	bodyRows := max(innerH-reserved, 3)
 	// Reserve the modal's horizontal padding, matching single-line fields.
@@ -372,15 +373,27 @@ func renderFormFooterHint(s inputState, innerW int, hint string) string {
 
 // renderFormStatus surfaces in-form errors (editor cancel / error,
 // empty-comment block on commit), or why the focused text can't be edited
-// here. Empty when no status to show.
+// here. Empty when no status to show. The form reserves one row for it.
 func renderFormStatus(s inputState) string {
 	if s.err == "" {
-		if f := s.activeField(); f != nil && f.long != "" {
+		if f := s.activeField(); !s.saving && f != nil && f.long != "" {
 			return errorStyle.Render(longTextMessage)
 		}
 		return ""
 	}
-	return errorStyle.Render(s.err)
+	return errorStyle.Render(sanitizeProseLine(strings.Join(strings.Fields(s.err), " ")))
+}
+
+// wrapFormStatus wraps the status to the form's width. It may use the reserved
+// row and spare more, which the text box gives up so that the key hints stay
+// visible. It returns the text and how many spare rows it used.
+func wrapFormStatus(s inputState, innerW, spare int) (string, int) {
+	lines := termtext.Wrap(renderFormStatus(s), innerW-2)
+	if rows := 1 + max(spare, 0); len(lines) > rows {
+		lines = lines[:rows]
+		lines[rows-1] = errorStyle.Render(truncate(termtext.StripANSI(lines[rows-1])+"…", innerW-2))
+	}
+	return strings.Join(lines, "\n"), max(len(lines)-1, 0)
 }
 
 // renderTinyFormFallback is the degraded render for terminals smaller

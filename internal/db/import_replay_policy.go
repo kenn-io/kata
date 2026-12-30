@@ -76,7 +76,7 @@ func ValidateImportRecords(records []ImportRecord) error {
 	if err := validateSpokeNameReplay(records); err != nil {
 		return err
 	}
-	if err := validateCronImportEvents(records); err != nil {
+	if err := ValidateCronImportEvents(records); err != nil {
 		return err
 	}
 	if err := validateCronImportReferences(records); err != nil {
@@ -100,7 +100,7 @@ func ValidateImportRecords(records []ImportRecord) error {
 // Validate complete portable cron documents before either backend clears
 // a replacement target. Cron event payloads must decode strictly against the
 // current event shape and reference an imported project.
-func validateCronImportEvents(records []ImportRecord) error {
+func ValidateCronImportEvents(records []ImportRecord) error {
 	projects := make(map[int64]string)
 	for _, record := range records {
 		if project, ok := record.(*ProjectExport); ok {
@@ -116,7 +116,7 @@ func validateCronImportEvents(records []ImportRecord) error {
 		if err != nil {
 			return fmt.Errorf("cron import event timestamp: %w", err)
 		}
-		if err := validateCronEvent(RemoteEvent{
+		if err := ValidateCronEvent(RemoteEvent{
 			EventUID: event.UID, OriginInstanceUID: event.OriginInstanceUID, ProjectUID: projects[event.ProjectID],
 			Actor: event.Actor, Type: event.Type, HLCPhysicalMS: event.HLCPhysicalMS, HLCCounter: event.HLCCounter,
 			Payload: event.Payload, CreatedAt: created,

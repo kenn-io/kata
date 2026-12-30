@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go.kenn.io/kata/internal/db"
+	"go.kenn.io/kata/internal/db/crondb"
 )
 
 // ClaimNextReady selects and assigns one issue in the same transaction.
@@ -17,7 +18,7 @@ func (d *Store) ClaimNextReady(ctx context.Context, projectID int64, p db.ClaimN
 	}
 	var result db.ClaimResult
 	err := d.withProjectAccessTx(ctx, func(tx *sql.Tx) error {
-		if err := db.LockCronProject(ctx, tx, projectID); err != nil {
+		if err := crondb.LockCronProject(ctx, tx, projectID); err != nil {
 			return err
 		}
 		var err error

@@ -1,7 +1,7 @@
 package replica
 
 import (
-	"context"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,7 +14,6 @@ import (
 	"go.kenn.io/kata/internal/config"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/federationsigning/signingpolicy"
-	"go.kenn.io/kata/internal/httpurl"
 )
 
 func TestFederationRebindPreflightUsesEnrollmentTokenAndPreservesPath(t *testing.T) {
@@ -34,20 +33,10 @@ func TestFederationRebindPreflightUsesEnrollmentTokenAndPreservesPath(t *testing
 	}))
 	t.Cleanup(server.Close)
 
-	originalFactory := newFederationRebindHTTPClient
-	newFederationRebindHTTPClient = func(
-		_ context.Context, _ string, token string,
-	) (*http.Client, error) {
-		assert.Equal(t, enrollmentToken, token)
-		assert.NotEqual(t, adminToken, token)
-		assert.NotEqual(t, globalToken, token)
-		return federationRebindTestBearerClient(t, server.Client(), server.URL, token), nil
-	}
-	t.Cleanup(func() { newFederationRebindHTTPClient = originalFactory })
-
-	metadata, err := FetchFederationRebindMetadata(
-		t.Context(), server.URL+"/reverse-proxy", enrollmentToken, 41, nil,
-	)
+	credential := rebindGrant(server)
+	credential.HubURL += "/reverse-proxy"
+	credential.Token = enrollmentToken
+	metadata, err := FetchFederationRebindMetadata(t.Context(), credential)
 
 	require.NoError(t, err)
 	assert.Equal(t, "/reverse-proxy/api/v1/projects/41/federation/metadata", requestPath)
@@ -63,17 +52,9 @@ func TestFederationRebindPreflightDoesNotCleanConfiguredPathPrefix(t *testing.T)
 	}))
 	t.Cleanup(server.Close)
 
-	originalFactory := newFederationRebindHTTPClient
-	newFederationRebindHTTPClient = func(
-		_ context.Context, _ string, token string,
-	) (*http.Client, error) {
-		return federationRebindTestBearerClient(t, server.Client(), server.URL, token), nil
-	}
-	t.Cleanup(func() { newFederationRebindHTTPClient = originalFactory })
-
-	_, err := FetchFederationRebindMetadata(
-		t.Context(), server.URL+"/proxy//segment/../mount", "enrollment-secret", 41, nil,
-	)
+	credential := rebindGrant(server)
+	credential.HubURL += "/proxy//segment/../mount"
+	_, err := FetchFederationRebindMetadata(t.Context(), credential)
 
 	require.NoError(t, err)
 	assert.Equal(
@@ -94,17 +75,7 @@ func TestFederationRebindPreflightPinsRedirectOrigin(t *testing.T) {
 	}))
 	t.Cleanup(source.Close)
 
-	originalFactory := newFederationRebindHTTPClient
-	newFederationRebindHTTPClient = func(
-		context.Context, string, string,
-	) (*http.Client, error) {
-		return federationRebindTestBearerClient(t, source.Client(), source.URL, "enrollment-secret"), nil
-	}
-	t.Cleanup(func() { newFederationRebindHTTPClient = originalFactory })
-
-	_, err := FetchFederationRebindMetadata(
-		t.Context(), source.URL, "enrollment-secret", 41, nil,
-	)
+	_, err := FetchFederationRebindMetadata(t.Context(), rebindGrant(source))
 
 	require.Error(t, err)
 	assert.False(t, reachedTarget)
@@ -117,17 +88,7 @@ func TestFederationRebindPreflightBoundsRemoteErrors(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	originalFactory := newFederationRebindHTTPClient
-	newFederationRebindHTTPClient = func(
-		context.Context, string, string,
-	) (*http.Client, error) {
-		return federationRebindTestBearerClient(t, server.Client(), server.URL, "enrollment-secret"), nil
-	}
-	t.Cleanup(func() { newFederationRebindHTTPClient = originalFactory })
-
-	_, err := FetchFederationRebindMetadata(
-		t.Context(), server.URL, "enrollment-secret", 41, nil,
-	)
+	_, err := FetchFederationRebindMetadata(t.Context(), rebindGrant(server))
 
 	require.ErrorIs(t, err, ErrFederationReplicaHubUnavailable)
 	assert.NotContains(t, err.Error(), "remote-secret-body")
@@ -141,12 +102,7 @@ func TestFederationRebindPreflightClassifiesEnrollmentRejection(t *testing.T) {
 				w.WriteHeader(status)
 			}))
 			t.Cleanup(server.Close)
-			originalFactory := newFederationRebindHTTPClient
-			newFederationRebindHTTPClient = func(_ context.Context, _ string, token string) (*http.Client, error) {
-				return federationRebindTestBearerClient(t, server.Client(), server.URL, token), nil
-			}
-			t.Cleanup(func() { newFederationRebindHTTPClient = originalFactory })
-			_, err := FetchFederationRebindMetadata(t.Context(), server.URL, "enrollment-secret", 41, nil)
+			_, err := FetchFederationRebindMetadata(t.Context(), rebindGrant(server))
 			require.ErrorIs(t, err, ErrFederationReplicaCredentialConflict)
 			assert.NotErrorIs(t, err, ErrFederationReplicaHubUnavailable)
 			if status == http.StatusPreconditionRequired {
@@ -168,21 +124,15 @@ func TestFederationRebindPreflightClassifiesPinnedSigningBaseMismatch(t *testing
 	}))
 	t.Cleanup(server.Close)
 
-	originalFactory := newFederationRebindHTTPClient
-	newFederationRebindHTTPClient = func(
-		_ context.Context, baseURL, token string,
-	) (*http.Client, error) {
-		return federationRebindTestBearerClient(t, server.Client(), baseURL, token), nil
-	}
-	t.Cleanup(func() { newFederationRebindHTTPClient = originalFactory })
-
 	source := &signingpolicy.Source{
 		KeyID: "key-a", KeyEnv: "TEST_REBIND_SIGNING_KEY",
 		HubURL: "https://hub.example/old-prefix",
 	}
-	_, err := FetchFederationRebindMetadata(
-		t.Context(), server.URL+"/new-prefix", "enrollment-token", 41, source,
-	)
+	credential := rebindGrant(server)
+	credential.HubURL += "/new-prefix"
+	credential.Token = "enrollment-token"
+	credential.Signing = source
+	_, err := FetchFederationRebindMetadata(t.Context(), credential)
 	require.ErrorIs(t, err, ErrFederationReplicaInvalidInput)
 
 	publicErr := FederationReplicaAPIError(err)
@@ -196,14 +146,11 @@ func TestFederationRebindPreflightClassifiesPinnedSigningBaseMismatch(t *testing
 	assert.False(t, requestReachedHub)
 }
 
-func federationRebindTestBearerClient(
-	t *testing.T, httpClient *http.Client, baseURL, token string,
-) *http.Client {
-	t.Helper()
-	origin, err := httpurl.CanonicalHTTPOrigin(baseURL)
-	require.NoError(t, err)
-	httpClient.Transport = (config.BearerPolicy{}).Transport(httpClient.Transport, token, origin)
-	return httpClient
+func rebindGrant(server *httptest.Server) config.FederationCredential {
+	return config.FederationCredential{
+		HubURL: server.URL, HubProjectID: 41, Token: "enrollment-secret",
+		Certificate: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})),
+	}
 }
 
 func TestFederationRebindPreflightAdvertisesNativeProtocol(t *testing.T) {
@@ -215,12 +162,7 @@ func TestFederationRebindPreflightAdvertisesNativeProtocol(t *testing.T) {
 		_, _ = w.Write([]byte(`{"project_id":41,"project_uid":"01HZNQ7VFPK1XGD8R5MABCD4EX"}`))
 	}))
 	t.Cleanup(server.Close)
-	original := newFederationRebindHTTPClient
-	newFederationRebindHTTPClient = func(_ context.Context, _ string, token string) (*http.Client, error) {
-		return federationRebindTestBearerClient(t, server.Client(), server.URL, token), nil
-	}
-	t.Cleanup(func() { newFederationRebindHTTPClient = original })
-	metadata, err := FetchFederationRebindMetadata(t.Context(), server.URL, "enrollment-secret", 41, nil)
+	metadata, err := FetchFederationRebindMetadata(t.Context(), rebindGrant(server))
 	require.NoError(t, err, "a native-aware rebind client must pass the project's protocol gate")
 	require.EqualValues(t, 41, metadata.ProjectID)
 }

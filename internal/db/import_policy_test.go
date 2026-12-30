@@ -57,6 +57,18 @@ func TestImportSnapshotCloseTime(t *testing.T) {
 	}
 }
 
+func TestImportSnapshotCorrectionWithoutSchedule(t *testing.T) {
+	at := time.Now().UTC()
+	params := db.ImportBatchParams{Source: "tracker", SourceOwnsContent: true}
+	item := db.ImportItem{Title: "Task", ScheduledOn: new("2027-01-05"), UpdatedAt: at}
+	mapping := db.ImportMapping{Source: params.Source, SourceUpdatedAt: &at, SourceSnapshot: db.SnapshotImport(params, item)}
+	existing := db.Issue{Title: item.Title, UpdatedAt: at}
+	item.Title, item.ScheduledOn = "Corrected", nil
+	content, apply := db.ImportedContent(params, mapping, existing, item, db.SnapshotImport(params, item), time.Time{})
+	require.True(t, apply)
+	require.Equal(t, item.Title, content.Title)
+}
+
 func TestTickTickFirstSeparateObservation(t *testing.T) {
 	for _, suffix := range []string{"", "#2026-03-20T09:00:00Z"} {
 		p := db.ImportBatchParams{Source: "ticktick:project", ManageStatusSeparately: true}

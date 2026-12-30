@@ -1,7 +1,7 @@
 ---
 title: Agent output format
 description: Reference Kata's compact, stable agent output format and its command-specific response contracts.
-last_edited: 2026-12-22
+last_edited: 2026-12-26
 ---
 
 # Agent output format
@@ -64,6 +64,11 @@ structure:
   someone could legitimately choose those exact strings as an owner name.
 - Values containing whitespace, quotes, or control characters use double quotes
   with Go/JSON-style escaping. Simple tokens stay unquoted.
+- Terminal escape sequences, control characters, and invisible or
+  direction-changing characters are removed. Titles, bodies, and messages keep
+  U+200C and U+200D where they change how the text reads: in Persian and other
+  Arabic-script words, next to an Indic virama, and inside joined emoji. Names
+  and refs never keep them. Use `--json` for the exact text.
 
 ### Version
 
@@ -185,15 +190,37 @@ OK list count=3
 - issue=j9k2 status=closed title="Old task" revision=3
 ```
 
-In `kata list`, `blocked=true` marks an open issue with an open blocker. Other
-rows omit it.
+In `kata list` and `kata search`, `blocked=true` marks an open issue with an open
+blocker. Other rows omit it. In a project synced directly from a hub, semantic and
+hybrid searches also return the hub's own results, which never have the marker.
+There, a missing marker doesn't mean that the issue is ready.
 
 When the daemon returns page metadata, list and search headers include
-`complete=true|false`. A page with more results adds `next_cursor=...`, and a
+`complete=true|false`. A page you can continue adds `next_cursor=...`, and a
 list requested with `--include-total` also adds `total=<n>`. Treat the cursor
 as opaque and pass the same filters on the next request. See the
 [CLI reference](cli.md) for the CLI flags and
 [HTTP listing](http-api.md#listing-issues) for the scan contract.
+
+A ranked search reports `complete=true` when every match it found fits in the
+results, neither words nor meaning reached the 200-match limit, and the header
+has no `degraded=`. It covers only what the meaning index already holds: issues
+and comments that are new, recently edited, or skipped by the indexer may be
+missing from meaning matches. In a project synced directly from a hub, that is
+the hub's index, so changes the hub hasn't received or indexed may be missing
+too.
+
+A hybrid or semantic search with `--include-deleted` always reports
+`complete=false`, because deleted issues match only by words.
+
+When a search header says `complete=false`, check for a cursor:
+
+- With `next_cursor=<cursor>`, more matches follow. Repeat the same query and
+  filters with `--lexical --cursor <cursor>`.
+- Without a cursor, the results are ranked, may omit matches, and have no next
+  page. If `count` equals `--limit`, raise it to see more, up to 200 matches by
+  words and 200 by meaning. To page through every issue in this project that has
+  all the query words, use `--lexical`, which does not match by meaning.
 
 When a read matches nothing, Kata emits the header with `count=0` and no rows:
 
@@ -249,17 +276,22 @@ can inspect these read-only commands before running the separately confirmed
 `quarantine retry` or `quarantine skip` mutation.
 
 `kata search` adds a `mode=` field to its header (`lexical`, `hybrid`, or
-`semantic`) to show which strategy actually ran. If an embedding endpoint is
-configured but could not serve a query, the search falls back to lexical and
-adds `degraded=<reason>` after `mode=`. When the query runs without
-fallback, Kata omits `degraded=`. Result rows carry `matched=` listing the
-contributing FTS column names, and add `semantic` to that list when the vector
-leg matched the row:
+`semantic`) to show which strategy actually ran. By default, if an embedding
+endpoint is configured but can't serve a query, the search falls back to lexical
+and adds `degraded=<reason>`. With `--hybrid` or `--semantic`, it returns an error
+instead. `degraded=` also appears without a fallback, when filters or issues with
+many matching passages leave the semantic results incomplete. Result rows carry
+`matched=` listing the contributing FTS column names, and add `semantic` to that
+list when the vector leg matched the row:
 
 ```text
-OK search count=1 query="auth redirect duplicates" mode=hybrid
-- issue=abc4 score=0.0312 status=open matched=title,semantic title="Login callback double-submits on Safari" owner=agent-a priority=1 revision=4 excerpt="The callback can submit twice after the auth redirect."
+OK search count=1 query="login safari" mode=hybrid complete=true
+- issue=abc4 score=0.0328 status=open matched=semantic,title title="Login callback double-submits on Safari" owner=agent-a priority=1 revision=4 excerpt="The callback can submit twice after the auth redirect."
 ```
+
+Hybrid and semantic scores have four decimals, because they often differ only in
+the third or fourth. Compare them within one result page. A score is not the
+probability of a match.
 
 Search rows append owner, priority, revision, and a body excerpt when present.
 The body `excerpt` is at most 160 characters and centers the first query match when

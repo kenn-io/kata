@@ -1,6 +1,7 @@
 package transfercmd
 
 import (
+	"encoding/json/jsontext"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -269,6 +270,45 @@ func TestExportAgentOutput(t *testing.T) {
 	// AgentValue is identity for separator-free Unix paths but quotes Windows
 	// paths (backslashes), so assert against the formatted value, not raw.
 	assert.Equal(t, "OK export output="+cli.AgentValue(outPath)+"\n", out)
+}
+
+func TestExportAttachmentWarning(t *testing.T) {
+	home := clitest.SetupKataEnv(t)
+	ctx := t.Context()
+	d := realdaemon.OpenKataTestDB(t, filepath.Join(home, "kata.db"))
+	for _, name := range []string{"files", "empty"} {
+		project, err := d.CreateProject(ctx, name)
+		require.NoError(t, err)
+		params := db.CreateIssueParams{ProjectID: project.ID, Title: "report", Author: "tester"}
+		if name == "files" {
+			params.Metadata = map[string]jsontext.Value{
+				"attachment.a":       jsontext.Value(`{"name":"a.txt","size":1,"media_type":"text/plain","docbank_version":"00000000-0000-4000-8000-000000000001"}`),
+				"attachment.b":       jsontext.Value(`{"name":"b.txt","size":2,"media_type":"text/plain","docbank_version":"00000000-0000-4000-8000-000000000002"}`),
+				"attachment.invalid": jsontext.Value(`{}`),
+			}
+		}
+		_, _, err = d.CreateIssue(ctx, params)
+		require.NoError(t, err)
+	}
+	require.NoError(t, d.Close())
+
+	path := filepath.Join(home, "backup.jsonl")
+	const warning = "warning: 2 attached files are in Docbank and aren't in this export\n"
+	for _, tc := range []struct {
+		args           []string
+		stdout, stderr string
+	}{
+		{[]string{"--project", "files"}, "exported " + path + "\n", warning},
+		{[]string{"--project", "empty"}, "exported " + path + "\n", ""},
+		{[]string{"--quiet"}, "", ""},
+		{[]string{"--json"}, "", warning},
+		{[]string{"--agent"}, "OK export output=" + cli.AgentValue(path) + "\n", warning},
+	} {
+		out, stderr, err := realdaemon.RunCmdCapture(t, nil, append([]string{"export", "--output", path}, tc.args...)...)
+		require.NoError(t, err)
+		assert.Equal(t, tc.stdout, out, tc.args)
+		assert.Equal(t, tc.stderr, stderr, tc.args)
+	}
 }
 
 func TestExportScopesByProjectName(t *testing.T) {

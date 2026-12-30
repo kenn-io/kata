@@ -3,7 +3,6 @@ package pgstore
 import (
 	"context"
 	"database/sql"
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -24,6 +23,7 @@ type importIssueState struct {
 	presentationUpdated bool
 	sourceCurrent       bool
 	revisionBumped      bool
+	finished            bool
 	changedLabels       map[string]bool
 }
 
@@ -71,12 +71,33 @@ func (s *Store) ImportBatch(
 		bumpedRevisions := map[int64]struct{}{}
 		pendingRevisions := map[int64]struct{}{}
 		for _, item := range attemptParams.Items {
-			state, event, err := s.importIssue(ctx, tx, attemptParams, item, project)
+			var datePatch db.PatchIssueMetadataIn
+			state, event, err := s.importIssue(ctx, tx, attemptParams, item, project, &datePatch)
 			if err != nil {
 				return err
 			}
 			if event != nil {
 				events = append(events, *event)
+				if state.finished {
+					generated, err := s.advanceRecurrenceTx(ctx, tx, state.issue, attemptParams.Actor, event.ID)
+					if err != nil {
+						return err
+					}
+					events = append(events, generated...)
+				}
+			}
+			// Apply dates last so the row and replay agree on updated_at.
+			if len(datePatch.Patch) > 0 {
+				out, err := s.patchIssueMetadata(ctx, datePatch, func(_ context.Context, run transactionFunc) error { return run(tx) })
+				if err != nil {
+					return err
+				}
+				state.issue = out.Issue
+				if out.Changed {
+					events = append(events, out.Event)
+					state.revisionBumped = true
+					state.presentationUpdated = true
+				}
 			}
 			states[item.ExternalID] = state
 			if state.created || state.revisionBumped {
@@ -135,12 +156,13 @@ func (s *Store) ImportBatch(
 		// Prune every item's dropped links before adding any, so a batch is
 		// judged on its end state rather than on the order of its items.
 		type plannedLinks struct {
+			index int
 			state *importIssueState
 			item  db.ImportItem
 			plan  importLinkPlan
 		}
 		var linkPlans []plannedLinks
-		for _, item := range attemptParams.Items {
+		for i, item := range attemptParams.Items {
 			state := states[item.ExternalID]
 			if state == nil {
 				continue
@@ -158,10 +180,10 @@ func (s *Store) ImportBatch(
 				return err
 			}
 			recordLinkEvents(linkEvents)
-			linkPlans = append(linkPlans, plannedLinks{state: state, item: item, plan: plan})
+			linkPlans = append(linkPlans, plannedLinks{index: i, state: state, item: item, plan: plan})
 		}
 		for _, planned := range linkPlans {
-			linkEvents, count, err := s.addImportLinks(
+			linkEvents, count, skipped, err := s.addImportLinks(
 				ctx, tx, attemptParams, planned.state.issue, planned.item, states, project, planned.plan,
 			)
 			if err != nil {
@@ -169,6 +191,7 @@ func (s *Store) ImportBatch(
 			}
 			recordLinkEvents(linkEvents)
 			result.Links += count
+			result.Items[planned.index].Reason = skipped
 		}
 		if len(pendingRevisions) > 0 {
 			toBump := make([]int64, 0, len(pendingRevisions))
@@ -322,6 +345,7 @@ func (s *Store) importIssue(
 	params db.ImportBatchParams,
 	item db.ImportItem,
 	project db.Project,
+	datePatch *db.PatchIssueMetadataIn,
 ) (*importIssueState, *db.Event, error) {
 	mapping, found, err := adoptImportMappingTx(
 		ctx, tx, params.ProjectID, params.Source, "issue", item.ExternalID, item.LegacyExternalIDs,
@@ -360,10 +384,22 @@ func (s *Store) importIssue(
 		if err != nil {
 			return nil, nil, err
 		}
+		item.OccurrenceMoved = statusPlan.ClearClose
 	}
 	existing, reopenedAt, err := importTarget(ctx, tx, *mapping.IssueID, db.ImportNeedsReopenTime(mapping, item, incoming))
 	if err != nil {
 		return nil, nil, err
+	}
+	if patch, snapshot := db.ImportedDates(mapping, existing, item); snapshot != nil {
+		*datePatch = db.PatchIssueMetadataIn{IssueID: existing.ID, Actor: params.Actor, Patch: patch}
+		// Leave the source version for content reconciliation below.
+		mapping, err = upsertImportMappingTx(ctx, tx, db.ImportMappingParams{
+			ProjectID: params.ProjectID, Source: params.Source, ObjectType: "issue", ExternalID: item.ExternalID,
+			IssueID: mapping.IssueID, SourceUpdatedAt: mapping.SourceUpdatedAt, SourceSnapshot: snapshot,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	if params.ManageStatusSeparately && !hasStatusObservation {
 		item.Status, item.ClosedReason, item.ClosedAt = existing.Status, existing.ClosedReason, existing.ClosedAt
@@ -392,7 +428,7 @@ func (s *Store) importIssue(
 		_, err := upsertImportMappingTx(ctx, tx, mappingParams)
 		return err
 	}
-	if statusPlan.Apply && !item.UpdatedAt.After(existing.UpdatedAt) && db.ImportedWorkflowStatusDiffers(existing, item) {
+	if db.ImportAppliesStatusOnly(statusPlan, mapping, existing, item, incoming) {
 		updated, event, err := s.updateImportedIssue(ctx, tx, params, db.ImportedStatusOnlyItem(existing, item), existing, project)
 		if err != nil {
 			return nil, nil, err
@@ -404,7 +440,7 @@ func (s *Store) importIssue(
 		if err := updateMapping(updated.ID); err != nil {
 			return nil, nil, err
 		}
-		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &event, nil
+		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision, finished: db.ImportFinishedIssue(existing, updated)}, &event, nil
 	}
 	if content, newer := db.ImportedContent(params, mapping, existing, item, incoming, reopenedAt); newer {
 		record = incoming
@@ -415,7 +451,7 @@ func (s *Store) importIssue(
 		if err := updateMapping(updated.ID); err != nil {
 			return nil, nil, err
 		}
-		return &importIssueState{item: item, issue: updated, sourceNewer: true, revisionBumped: updated.Revision != existing.Revision, changedLabels: db.ImportChangedLabels(mapping.SourceSnapshot, incoming, presentationLabels)}, &event, nil
+		return &importIssueState{item: item, issue: updated, sourceNewer: true, revisionBumped: updated.Revision != existing.Revision, finished: db.ImportFinishedIssue(existing, updated), changedLabels: db.ImportChangedLabels(mapping.SourceSnapshot, incoming, presentationLabels)}, &event, nil
 	}
 	if db.ImportOwnsSameSourceVersionStatus(params, mapping, existing, item, reopenedAt) {
 		updated, event, err := s.updateImportedIssue(ctx, tx, params, db.ImportedStatusOnlyItem(existing, item), existing, project)
@@ -430,7 +466,7 @@ func (s *Store) importIssue(
 				return nil, nil, err
 			}
 		}
-		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision}, &event, nil
+		return &importIssueState{item: item, issue: updated, presentationUpdated: true, sourceCurrent: sourceCurrent, revisionBumped: updated.Revision != existing.Revision, finished: db.ImportFinishedIssue(existing, updated)}, &event, nil
 	}
 	if item.CreatedAt.Before(existing.CreatedAt) {
 		healed, event, err := s.healImportedCreatedAt(ctx, tx, params, item, existing, project)
@@ -468,6 +504,10 @@ func (s *Store) insertImportedIssue(
 	item db.ImportItem,
 	project db.Project,
 ) (db.Issue, db.Event, error) {
+	dates, err := composeCreateMetadata(item.ImportDateMetadata())
+	if err != nil {
+		return db.Issue{}, db.Event{}, err
+	}
 	issueUID, err := katauid.New()
 	if err != nil {
 		return db.Issue{}, db.Event{}, fmt.Errorf("generate issue uid: %w", err)
@@ -488,10 +528,10 @@ func (s *Store) insertImportedIssue(
 	var issueID int64
 	err = tx.QueryRowContext(ctx, `INSERT INTO issues(
 uid,project_id,short_id,title,body,status,closed_reason,owner,author,
-created_at,updated_at,closed_at,priority
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
+created_at,updated_at,closed_at,priority,metadata
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
 		issueUID, params.ProjectID, shortID, item.Title, item.Body, item.Status, item.ClosedReason,
-		db.NormalizeImportOwner(item.Owner), item.Author, createdAt, updatedAt, closedAt, item.Priority).Scan(&issueID)
+		db.NormalizeImportOwner(item.Owner), item.Author, createdAt, updatedAt, closedAt, item.Priority, string(dates)).Scan(&issueID)
 	if err != nil {
 		return db.Issue{}, db.Event{}, fmt.Errorf("insert imported issue: %w", mapSQLError(err, nil))
 	}
@@ -499,7 +539,7 @@ created_at,updated_at,closed_at,priority
 		UID: issueUID, ShortID: shortID, Title: item.Title, Body: item.Body,
 		Author: item.Author, Owner: db.NormalizeImportOwner(item.Owner), Priority: item.Priority,
 		Status: item.Status, ClosedReason: item.ClosedReason, ClosedAt: optionalStoredTime(item.ClosedAt),
-		Metadata: jsontext.Value(`{}`), CreatedAt: createdAt, UpdatedAt: updatedAt,
+		Metadata: dates, CreatedAt: createdAt, UpdatedAt: updatedAt,
 		Source: params.Source, ExternalID: item.ExternalID,
 	})
 	if err != nil {

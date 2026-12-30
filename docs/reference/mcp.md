@@ -236,7 +236,7 @@ started in. To widen that boundary, pass an explicit startup flag:
 
 In multi-project mode, issue reads and writes use `project#ref`, and issue results return `ref` in that form.
 Project-list tools can read all projects in scope. Multi-project results carry
-a `projects` list and omit the singular `project` field. Multi-project search
+a `projects` list and omit the singular `project` field. By default, multi-project search
 interleaves each project's own ranking (per-project scores are not comparable)
 and reports `mode: "mixed"` when projects resolve different effective search
 modes. On a local stdio connection started in a linked repository, issue creation
@@ -373,11 +373,25 @@ exact-priority filter, and `max_priority` excludes issues with no priority.
 
 A single-project `kata_search` with explicit `mode: "lexical"` supports the
 same `cursor`, `next_cursor`, and `complete` fields in oldest-creation order
-and requires API `0.27.0`. Other search modes and multi-project searches
-return ranked, bounded results without continuation. Check `complete` before
+and requires API `0.27.0`.
+
+In all-project or allowlist scope, call `kata_search` with
+`{"query":"Retry-After","mode":"lexical","all":true}` to page through all
+visible active projects in scope in one oldest-first order. Omit `project`.
+Set `include_deleted: true` on an `all: true` search to include deleted issues,
+whose hits carry `deleted_at`. Archived projects stay excluded.
+Each hit includes `project_name` and `project_uid`. Unrestricted searches
+omit the project catalog because it can change between pages.
+Pass the returned `next_cursor` as `cursor` on the next call.
+A bound server, a daemon without this endpoint, or an issue-scoped token returns an error.
+
+Other search modes and multi-project searches without `all: true` return
+ranked, bounded results without continuation. Check `complete` before
 treating those results as exhaustive; truncation or degraded retrieval sets it
-to `false`. Against daemons older than API `0.27.0`, searches without
-continuation keep the legacy extra-row probe to report truncation.
+to `false`. A `true` result doesn't cover issues or comments missing from the
+meaning index; see [Agent output](agent-output.md#reads). Against daemons
+older than API `0.27.0`, searches without continuation keep the legacy
+extra-row probe to report truncation.
 
 Cursors are opaque and bound to the daemon, project selection, authorization
 scope, sort, and filters; changing any of them rejects the cursor. You can
@@ -447,7 +461,7 @@ require startup flags and fall outside these default catalogs.
 | `kata_load_issue_discovery` | `kata_search`, `kata_list`, `kata_show`, `kata_brief`, `kata_ready`, `kata_next`, `kata_labels`, `kata_graph` |
 | `kata_load_issue_mutation` | `kata_create`, `kata_edit`, `kata_comment`, `kata_edit_comment`, `kata_claim`, `kata_set_label`, `kata_checklist`, `kata_set_metadata`, `kata_set_schedule`, `kata_set_deadline`, `kata_move` |
 | `kata_load_coordination` | `kata_assign`, `kata_unassign`, `kata_notify`, `kata_inbox`, `kata_status`, and `kata_event_subscriptions` when the server offers Events |
-| `kata_load_cron` | `kata_cron_export`, `kata_cron_import`, `kata_cron_capabilities`, `kata_cron_runtimes`, `kata_cron_new_uid`, `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_dispatch`, `kata_cron_job_history`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`, `kata_cron_job_validate`, `kata_cron_job_pause`, `kata_cron_job_resume`, `kata_cron_project_pause`, `kata_cron_project_resume`, `kata_cron_job_request_run`, `kata_cron_run_request_cancel`, `kata_cron_request_list`, `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore`, `kata_cron_workflow_validate`, `kata_cron_runs`, `kata_cron_run_stats`, `kata_cron_run`, `kata_cron_run_observe` |
+| `kata_load_cron` | `kata_cron_export`, `kata_cron_import`, `kata_cron_capabilities`, `kata_cron_runtimes`, `kata_cron_new_uid`, `kata_cron_jobs`, `kata_cron_job`, `kata_cron_job_dispatch`, `kata_cron_job_history`, `kata_cron_job_inputs`, `kata_cron_job_create`, `kata_cron_job_update`, `kata_cron_job_delete`, `kata_cron_job_restore`, `kata_cron_job_validate`, `kata_cron_job_pause`, `kata_cron_job_resume`, `kata_cron_project_pause`, `kata_cron_project_resume`, `kata_cron_job_request_run`, `kata_cron_run_request_cancel`, `kata_cron_request_list`, `kata_cron_workflows`, `kata_cron_workflow`, `kata_cron_workflow_create`, `kata_cron_workflow_update`, `kata_cron_workflow_delete`, `kata_cron_workflow_restore`, `kata_cron_workflow_validate`, `kata_cron_runs`, `kata_cron_run_stats`, `kata_cron_run`, `kata_cron_run_observe`, `kata_cron_run_usage` |
 | `kata_load_issue_lifecycle` | `kata_close` (also in the first list), `kata_file_evidence`, `kata_reopen`, `kata_delete`, `kata_restore`, `kata_purge`, `kata_wait`, `kata_audit_closes` |
 | `kata_load_leases` | `kata_lease_status`, `kata_lease`, `kata_lease_force_release`, `kata_lease_steal` |
 | `kata_load_projects` | `kata_projects` (also in the first list), `kata_project_show`, `kata_project_create` (also in the first list with `--all`), `kata_project_update`, `kata_project_merge`, `kata_project_remove`, `kata_project_restore`, `kata_project_purge` |
@@ -633,7 +647,7 @@ See [runtime observations](cron.md#runtime-observations).
 | Pause and discard | `kata_cron_job_pause`, `kata_cron_job_resume`, `kata_cron_project_pause`, `kata_cron_project_resume` |
 | Runtime requests | `kata_cron_job_request_run`, `kata_cron_run_request_cancel`, `kata_cron_request_list` |
 | Copy definitions | `kata_cron_export`, `kata_cron_import` |
-| Run evidence | `kata_cron_runs`, `kata_cron_run_stats`, `kata_cron_run`, `kata_cron_run_observe` |
+| Run evidence | `kata_cron_runs`, `kata_cron_run_stats`, `kata_cron_run`, `kata_cron_run_observe`, `kata_cron_run_usage` |
 
 Every cron call uses the MCP server's configured daemon credentials, project
 scope, and accountable actor. In multi-project modes, pass `project`
@@ -747,6 +761,11 @@ usage and inert log references; see
 [run summaries](cron.md#structured-run-summaries) for validation, retry and
 coordinated peer-upgrade rules.
 
+Use `kata_cron_run_usage` with the run's `uid` to read its
+[live cost and per-session usage](cron.md#live-run-cost). It requires daemon
+API `0.100.0` or later and returns `usage_source_disabled` when the serving
+daemon has no [AgentsView source](configuration.md#agentsview-usage) configured.
+
 Enabled native `notify` jobs activate the existing daemon delivery, while
 execution jobs and workflows require an installed external adapter. Call
 `kata_cron_capabilities` to see what the selected daemon actually advertises;
@@ -769,9 +788,12 @@ In Kata 0.23.0 and later, the available guide names are `setup`, `quickstart`,
 `workflow`, `issues`, `claiming`, `closing`, `teammates`, `scheduling`, and
 `events`. Newer servers add `cron`, which returns the embedded
 [cron authoring guide](../guide/cron-authoring.md) that `kata cron guide`
-prints; read it before defining a cron job. Read `workflow` at the start of a
-session and before your first write. `quickstart` walks through search,
-creation, ownership, findings, and completion using native JSON tool calls.
+prints; read it before defining a cron job. They also add `sandbox`, which
+returns [Give sandbox workers access](../operations/sandbox-workers.md); read it
+before giving a temporary worker a credential or enrolling a spoke for it. Read
+`workflow` at the start of a session and before your first write. `quickstart`
+walks through search, creation, ownership, findings, and completion using native
+JSON tool calls.
 The guides describe the connected server's scope, section loaders, required
 idempotency keys, and typed close evidence without requiring shell commands.
 The Markdown body comes back once as text content, while structured content
