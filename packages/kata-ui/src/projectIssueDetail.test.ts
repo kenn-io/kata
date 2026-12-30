@@ -38,36 +38,23 @@ describe('projectIssueDetail', () => {
   })
 
   it('projects attachment keys', () => {
+    const first = '01JB3Z6V2K8M4Q9T1X5W7Y0RNA'
+    const second = '01JB3Z6V2K8M4Q9T1X5W7Y0RNB'
+    const other = { ...attachment, name: 'diagram.png' }
     const detail = projectIssueDetail({
       issue: {
         uid: '01TASK',
         title: 'Files',
         status: 'open',
         metadata: {
-          'attachment.file': attachment,
+          [`attachment.${second}`]: other,
+          [`attachment.${first}`]: attachment,
           'work.branch': 'feature',
         },
       },
     })
-    expect(detail.issue.attachments).toEqual({
-      file: attachment,
-    })
-  })
-
-  it('orders attachment keys by ID', () => {
-    const detail = projectIssueDetail({
-      issue: {
-        uid: '01TASK',
-        title: 'Files',
-        status: 'open',
-        metadata: {
-          'attachment.01KZ': attachment,
-          'attachment.01KA': attachment,
-          'attachment.01KM': attachment,
-        },
-      },
-    })
-    expect(Object.keys(detail.issue.attachments ?? {})).toEqual(['01KA', '01KM', '01KZ'])
+    expect(Object.keys(detail.issue.attachments ?? {})).toEqual([first, second])
+    expect(detail.issue.attachments).toEqual({ [first]: attachment, [second]: other })
   })
 
   it.each(['verified', 'pending', 'legacy'])(
