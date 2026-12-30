@@ -1,7 +1,7 @@
 ---
 title: Changelog
 description: Release history for kata
-last_edited: 2026-12-29
+last_edited: 2026-12-30
 ---
 
 All notable changes to kata, grouped by release. Versioned releases start with
@@ -9,6 +9,9 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- Set and clear several issue metadata keys in one [`kata meta set`](reference/metadata.md#kata-meta-set)
+  command. Repeat `--meta key=value` and `--unset key` to apply all changes
+  together. If any key fails validation, the issue stays unchanged.
 - Open Kata at a name such as `http://kata.localhost` on your own computer
   without entering the token. Put the name in `[web].local_hostnames` and
   `[web].public_origin`, and point a local nginx or port redirect at Kata. Anyone
