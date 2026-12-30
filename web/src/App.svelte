@@ -2299,6 +2299,7 @@
     {/if}
   {/if}
 </main>
-{#if mode === 'ready' && !versionMismatch && !inHostTab}
+<!-- An anonymous viewer has no session, so its claim would open the sign-in page. -->
+{#if mode === 'ready' && !versionMismatch && !inHostTab && loadSessionCredentials() !== undefined}
   <PromoNotice fetch={browserFetch} onReport={reportPromo} />
 {/if}

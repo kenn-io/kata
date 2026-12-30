@@ -59,6 +59,7 @@ import (
 	"go.kenn.io/kata/internal/linearsync"
 	"go.kenn.io/kata/internal/notionsync"
 	"go.kenn.io/kata/internal/planesync"
+	"go.kenn.io/kata/internal/promo"
 	"go.kenn.io/kata/internal/rootbridge"
 	"go.kenn.io/kata/internal/teammate/selection"
 	"go.kenn.io/kata/internal/telemetry"
@@ -2305,6 +2306,10 @@ func runDaemonProcess(
 				_, _ = fmt.Fprintf(diagnostics, "kata daemon: listening on %s\n", rec.Endpoint().ConfigAddress())
 			}
 			workers.Start()
+			if home, err := config.KataHome(); err == nil {
+				// Only a foreground start in a terminal passes the notice's own checks.
+				promo.Show(home, dcfg.DisablePromo, os.Stdout, os.Stderr)
+			}
 			return nil
 		})
 	}
