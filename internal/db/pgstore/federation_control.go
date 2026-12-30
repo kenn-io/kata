@@ -155,7 +155,7 @@ WHERE project_id=$1 AND active=1 LIMIT 1`, input.ProjectID).Scan(&externalRootBi
 		}
 		joining := previous == nil && input.Role == db.FederationRoleSpoke
 		if joining {
-			if err := db.PreparePrivateIssuesForShare(ctx, tx, input.ProjectID, true); err != nil {
+			if err := db.PreparePrivateIssuesForShare(ctx, tx, input.ProjectID, true, s.privateIssueWriter(ctx, tx)); err != nil {
 				return mapSQLError(err, nil)
 			}
 		}
@@ -187,11 +187,6 @@ updated_at=to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`,
 			storedBool(input.AllowInsecure), storedBool(input.Enabled))
 		if err != nil {
 			return mapSQLError(err, nil)
-		}
-		if joining {
-			if err := db.WithholdPrivateIssueEvents(ctx, tx, input.ProjectID, s.InstanceUID()); err != nil {
-				return mapSQLError(err, nil)
-			}
 		}
 		output, err = scanFederationBinding(tx.QueryRowContext(ctx,
 			federationBindingSelect+` WHERE project_id=$1`, input.ProjectID))

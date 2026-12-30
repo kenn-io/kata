@@ -555,7 +555,7 @@ func (d *Store) upsertFederationBinding(ctx context.Context, b db.FederationBind
 	}
 	joining := previous == nil && b.Role == db.FederationRoleSpoke
 	if joining {
-		if err := db.PreparePrivateIssuesForShare(ctx, tx, b.ProjectID, true); err != nil {
+		if err := db.PreparePrivateIssuesForShare(ctx, tx, b.ProjectID, true, d.privateIssueWriter(ctx, tx)); err != nil {
 			return db.FederationBinding{}, err
 		}
 	}
@@ -598,11 +598,6 @@ func (d *Store) upsertFederationBinding(ctx context.Context, b db.FederationBind
 		actor, allowInsecure, enabled)
 	if err != nil {
 		return db.FederationBinding{}, fmt.Errorf("upsert federation binding: %w", err)
-	}
-	if joining {
-		if err := db.WithholdPrivateIssueEvents(ctx, tx, b.ProjectID, d.InstanceUID()); err != nil {
-			return db.FederationBinding{}, err
-		}
 	}
 	binding, err := federationBindingByProject(ctx, tx, b.ProjectID)
 	if err != nil {
@@ -1105,7 +1100,7 @@ func (d *Store) enableProjectFederationTx(
 		return db.FederationBinding{}, err
 	}
 
-	if err := db.PreparePrivateIssuesForShare(ctx, tx, project.ID, false); err != nil {
+	if err := db.PreparePrivateIssuesForShare(ctx, tx, project.ID, false, d.privateIssueWriter(ctx, tx)); err != nil {
 		return db.FederationBinding{}, err
 	}
 	enableEvent, err := d.insertFederationBaselineEventsTx(ctx, tx, project, actor)
@@ -3818,7 +3813,7 @@ func (d *Store) adoptProjectIntoFederation(
 	if err := rejectExternalRootFederationProject(ctx, tx, p.ProjectID); err != nil {
 		return db.AdoptProjectIntoFederationResult{}, err
 	}
-	if err := db.PreparePrivateIssuesForShare(ctx, tx, p.ProjectID, false); err != nil {
+	if err := db.PreparePrivateIssuesForShare(ctx, tx, p.ProjectID, false, d.privateIssueWriter(ctx, tx)); err != nil {
 		return db.AdoptProjectIntoFederationResult{}, err
 	}
 	if project, err = crondb.PrepareCronControlAdoption(ctx, tx, project); err != nil {

@@ -342,11 +342,11 @@ func relayEventCrossesProjectTx(ctx context.Context, tx *sql.Tx, projectID int64
 func relayEventCrossesProjectCachedTx(ctx context.Context, tx *sql.Tx, projectID int64, event db.RemoteEvent, ownIssues map[string]bool) (bool, error) {
 	payload := db.PayloadMap(event.Payload)
 	if event.Type == "issue.closed" {
-		crossing, err := relayCloseParentCrossesProjectTx(ctx, tx, projectID, payload)
+		crossing, err := relayCloseParentCrossesProjectTx(ctx, tx, projectID, payload, ownIssues)
 		if err != nil || crossing {
 			return crossing, err
 		}
-		crossing, err = relayCloseEvidenceCrossesProjectTx(ctx, tx, projectID, payload)
+		crossing, err = relayCloseEvidenceCrossesProjectTx(ctx, tx, projectID, payload, ownIssues)
 		if err != nil || crossing {
 			return crossing, err
 		}
@@ -438,6 +438,7 @@ func relayCloseEvidenceCrossesProjectTx(
 	tx *sql.Tx,
 	projectID int64,
 	payload map[string]jsontext.Value,
+	ownIssues map[string]bool,
 ) (bool, error) {
 	raw, ok := payload["evidence"]
 	if !ok {
@@ -468,7 +469,7 @@ func relayCloseEvidenceCrossesProjectTx(
 		if err != nil {
 			return false, err
 		}
-		if target.ProjectID != projectID {
+		if target.ProjectID != projectID && !ownIssues[target.UID] {
 			return true, nil
 		}
 	}
@@ -480,6 +481,7 @@ func relayCloseParentCrossesProjectTx(
 	tx *sql.Tx,
 	projectID int64,
 	payload map[string]jsontext.Value,
+	ownIssues map[string]bool,
 ) (bool, error) {
 	parentUID, uidPresent := db.StringValue(payload["parent_uid"])
 	parentShortID, shortIDPresent := db.StringValue(payload["parent_short_id"])
@@ -490,6 +492,9 @@ func relayCloseParentCrossesProjectTx(
 		return true, nil
 	}
 	if parentUID == "" && parentShortID == "" {
+		return false, nil
+	}
+	if ownIssues[parentUID] {
 		return false, nil
 	}
 	var own bool

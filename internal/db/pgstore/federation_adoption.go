@@ -71,7 +71,7 @@ func (s *Store) AdoptProjectIntoFederation(
 		if err := rejectFederationSpokeProjectConflicts(ctx, tx, params.ProjectID); err != nil {
 			return err
 		}
-		if err := db.PreparePrivateIssuesForShare(ctx, tx, params.ProjectID, false); err != nil {
+		if err := db.PreparePrivateIssuesForShare(ctx, tx, params.ProjectID, false, s.privateIssueWriter(ctx, tx)); err != nil {
 			return mapSQLError(err, nil)
 		}
 		if project, err = crondb.PrepareCronControlAdoption(ctx, tx, project); err != nil {

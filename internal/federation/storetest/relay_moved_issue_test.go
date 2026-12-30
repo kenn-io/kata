@@ -38,6 +38,18 @@ func checkRelayServesHubCopyOfLocallyMovedIssue(t *testing.T, backend string, re
 	rootCtx := db.WithRootAttribution(ctx, root.Signer, root.Account)
 	issue, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Shared task", Body: "shared text", Author: root.Account})
 	require.NoError(t, err)
+	// A closed child still names its former parent after the link is gone.
+	child, _, err := root.Store.CreateIssue(rootCtx, db.CreateIssueParams{ProjectID: root.Project.ID, Title: "Closed child", Author: root.Account})
+	require.NoError(t, err)
+	link, _, err := root.Store.CreateLinkAndEvent(rootCtx,
+		db.CreateLinkParams{FromIssueID: child.ID, ToIssueID: issue.ID, Type: "parent", Author: root.Account},
+		db.LinkEventParams{EventType: "issue.linked", EventIssueID: child.ID, FromShortID: child.ShortID, FromUID: child.UID, ToShortID: issue.ShortID, ToUID: issue.UID, Actor: root.Account})
+	require.NoError(t, err)
+	_, _, _, err = root.Store.CloseIssue(rootCtx, child.ID, "done", root.Account, "Done", []db.Evidence{{Type: "commit", SHA: "abc1234"}})
+	require.NoError(t, err)
+	_, err = root.Store.DeleteLinkAndEvent(rootCtx, link,
+		db.LinkEventParams{EventType: "issue.unlinked", EventIssueID: child.ID, FromShortID: child.ShortID, FromUID: child.UID, ToShortID: issue.ShortID, ToUID: issue.UID, Actor: root.Account})
+	require.NoError(t, err)
 	relay := federationtest.NewRelayMatrixNode(t, backend, "relay-member")
 	federationtest.EnrollRelayMatrixReplica(t, root, relay, "relay-project", true)
 	federationtest.SyncRelayMatrixNode(t, relay)
@@ -65,7 +77,15 @@ func checkRelayServesHubCopyOfLocallyMovedIssue(t *testing.T, backend string, re
 	reconnectRelay(t, root, relay)
 	_, _, err = root.Store.CreateComment(rootCtx, db.CreateCommentParams{IssueID: issue.ID, Author: root.Account, Body: "written on the hub"})
 	require.NoError(t, err)
+	// A teammate links a shared task to the hub's copy of the private one.
+	_, _, err = root.Store.CreateLinkAndEvent(rootCtx,
+		db.CreateLinkParams{FromIssueID: child.ID, ToIssueID: issue.ID, Type: "blocks", Author: root.Account},
+		db.LinkEventParams{EventType: "issue.linked", EventIssueID: child.ID, FromShortID: child.ShortID, FromUID: child.UID, ToShortID: issue.ShortID, ToUID: issue.UID, Actor: root.Account})
+	require.NoError(t, err)
 	federationtest.SyncRelayMatrixNode(t, relay)
+	unlinked, err := relay.Store.LinksByIssue(ctx, local.ID)
+	require.NoError(t, err)
+	require.Empty(t, unlinked, "the private task gets no link from the hub")
 	leaf := federationtest.NewRelayMatrixNode(t, backend, "leaf-member")
 	// The relay knows the leaf's account, but the private project's team does not include it.
 	//nolint:gosec // This is a deterministic fixture credential, never an operational secret.
@@ -78,6 +98,9 @@ func checkRelayServesHubCopyOfLocallyMovedIssue(t *testing.T, backend string, re
 	copied, err := leaf.Store.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
 	require.Equal(t, "shared text", copied.Body)
+	links, err := leaf.Store.LinksByIssue(ctx, copied.ID)
+	require.NoError(t, err)
+	require.Len(t, links, 1)
 	comments, err := leaf.Store.CommentsByIssue(ctx, copied.ID)
 	require.NoError(t, err)
 	require.Len(t, comments, 1)

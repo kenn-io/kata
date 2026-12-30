@@ -53,6 +53,12 @@ func validateRelayLinkEndpointsInProject(
 			return err
 		}
 		if !allowed {
+			// The hub links its own copy of an issue that is private here.
+			if allowed, err = db.PrivateIssueInStream(ctx, tx, issueUID, event.ProjectUID); err != nil {
+				return err
+			}
+		}
+		if !allowed {
 			return fmt.Errorf("%w: relay link endpoint %s belongs to another project", db.ErrFederationIngestValidation, issueUID)
 		}
 	}

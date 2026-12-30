@@ -67,7 +67,7 @@ func (s *Store) enableProjectFederationTx(
 	if !errors.Is(err, db.ErrNotFound) {
 		return db.FederationBinding{}, err
 	}
-	if err := db.PreparePrivateIssuesForShare(ctx, tx, project.ID, false); err != nil {
+	if err := db.PreparePrivateIssuesForShare(ctx, tx, project.ID, false, s.privateIssueWriter(ctx, tx)); err != nil {
 		return db.FederationBinding{}, mapSQLError(err, nil)
 	}
 	enableEvent, err := s.insertFederationBaselineEventsTx(ctx, tx, project, actor)

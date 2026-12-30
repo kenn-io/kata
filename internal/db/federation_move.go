@@ -1175,7 +1175,6 @@ func ClearFederatedProjectEvents(ctx context.Context, tx *sql.Tx, projectID int6
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events AS e WHERE e.project_id=$1
 	 AND NOT (`+federationKeptLocalSQL("e")+`)
 	 AND (`+privateEventIssueSQL("e")+` OR NOT (`+FederationEventReferencesMovedIssueSQL("e", postgres)+`))
-	 AND NOT `+WithheldEventSQL("e")+`
  AND NOT (e.origin_instance_uid=$2 AND `+FederationHeldEventSQL("e")+`)`, projectID, originInstanceUID); err != nil {
 		return err
 	}

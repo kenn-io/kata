@@ -63,7 +63,8 @@ func (d *Store) moveIssueProject(ctx context.Context, in db.MoveIssueProjectIn) 
 	if in.DryRun {
 		return out, tx.Rollback()
 	}
-	if err := db.ApplyPrivateIssueMoves(ctx, tx, false, d.InstanceUID(), in.ToProjectID, out.Events, func(event db.Event) error {
+	writer := d.privateIssueWriter(ctx, tx)
+	writer.Record = func(event db.Event) error {
 		_, err := d.insertEventTx(ctx, tx, eventInsert{
 			ProjectID: in.ToProjectID,
 			IssueID:   event.IssueID, IssueUID: event.IssueUID,
@@ -72,13 +73,20 @@ func (d *Store) moveIssueProject(ctx context.Context, in db.MoveIssueProjectIn) 
 			CreatedAt: event.CreatedAt.UTC().Format(sqliteTimeFormat),
 		})
 		return err
-	}); err != nil {
+	}
+	if err := db.ApplyPrivateIssueMoves(ctx, tx, writer, in.ToProjectID, out.Events); err != nil {
 		return db.MoveIssueProjectOut{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return db.MoveIssueProjectOut{}, err
 	}
 	return out, nil
+}
+
+func (d *Store) privateIssueWriter(ctx context.Context, tx *sql.Tx) db.PrivateIssueWriter {
+	return db.PrivateIssueWriter{Origin: d.InstanceUID(), Rehash: func(ids []int64) error {
+		return recomputeEventContentHashesTx(ctx, tx, ids)
+	}}
 }
 
 func (d *Store) moveIssueProjectTx(ctx context.Context, tx *sql.Tx, in db.MoveIssueProjectIn) (db.MoveIssueProjectOut, error) {

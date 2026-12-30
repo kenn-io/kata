@@ -6,6 +6,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -365,6 +366,52 @@ func checkReturnedPrivateIssue(t *testing.T, store db.Storage) {
 	require.ErrorIs(t, err, db.ErrPrivateIssueGoneFromHub)
 
 	checkPrivateSubtree(t, store)
+	checkPrivateEditsTravel(t, store)
+}
+
+// Unpublished edits stay with the issue. Losing the project it passed through,
+// or replacing the history of the one it left, does not lose them.
+func checkPrivateEditsTravel(t *testing.T, store db.Storage) {
+	t.Helper()
+	ctx := t.Context()
+	for _, adopt := range []bool{false, true} {
+		p := newPrivateIssue(t, store, fmt.Sprintf("travel adopt=%t", adopt))
+		last, err := store.CreateProject(ctx, fmt.Sprintf("last holder adopt=%t", adopt))
+		require.NoError(t, err)
+		moveLocally(t, store, p.issue, p.holder, last)
+		_, _, err = store.RemoveProject(ctx, db.RemoveProjectParams{ProjectID: p.holder.ID, Actor: "new-actor", Force: true})
+		require.NoError(t, err)
+		_, err = store.PurgeProject(ctx, db.PurgeProjectParams{ProjectID: p.holder.ID, Actor: "new-actor"})
+		require.NoError(t, err)
+		if adopt {
+			_, err = store.AdoptProjectIntoFederation(ctx, db.AdoptProjectIntoFederationParams{ProjectID: p.shared.ID, HubURL: "https://hub.example", HubProjectID: 1, HubProjectUID: p.shared.UID, ReplayHorizonEventID: 1, Actor: "new-actor"})
+			require.NoError(t, err)
+			newest, err := store.MaxEventID(ctx)
+			require.NoError(t, err)
+			require.NoError(t, store.AcknowledgeFederationPush(ctx, p.shared.ID, newest, nil))
+		} else {
+			bindRejoinSpokes(t, store, p.shared)
+		}
+		hubSnapshot(t, store, p.shared, p.issue)
+		_, err = store.LeaveFederationReplica(ctx, p.shared.ID)
+		require.NoError(t, err)
+		moveLocally(t, store, p.issue, last, p.shared)
+		bindRejoinSpokes(t, store, p.shared)
+		var got []string
+		for _, event := range pendingPush(t, store, p.shared) {
+			got = append(got, event.Type)
+			_, _, err := db.ValidateRemoteEventContentHash(db.RemoteEventFromStored(event))
+			require.NoError(t, err)
+		}
+		require.Equal(t, []string{"issue.commented", "issue.updated"}, got)
+		require.NoError(t, store.MaterializeFederatedProject(ctx, p.shared.ID))
+		after, err := store.IssueByUID(ctx, p.issue.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		require.Equal(t, "private text", after.Body)
+		comments, err := store.CommentsByIssue(ctx, after.ID)
+		require.NoError(t, err)
+		require.Len(t, comments, 1)
+	}
 }
 
 // A parent and child from two shared projects keep their own homes.
@@ -395,14 +442,18 @@ func checkPrivateSubtree(t *testing.T, store db.Storage) {
 
 func checkUnmarkedPrivateIssue(t *testing.T, store db.Storage) {
 	ctx := t.Context()
-	unmark := func(issue db.Issue) {
-		_, err := store.(interface {
+	// Older versions kept no mark and left early edits in the shared project.
+	unmark := func(p privateIssue) {
+		exec := store.(interface {
 			ExecContext(context.Context, string, ...any) (sql.Result, error)
-		}).ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, db.PrivateIssuePrefix+issue.UID)
+		})
+		_, err := exec.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, db.PrivateIssuePrefix+p.issue.UID)
+		require.NoError(t, err)
+		_, err = exec.ExecContext(ctx, `UPDATE events SET project_id=$1,project_name=$2,content_hash=$3 WHERE uid=$4`, p.shared.ID, p.shared.Name, p.early.ContentHash, p.early.UID)
 		require.NoError(t, err)
 	}
 	p := newPrivateIssue(t, store, "unmarked")
-	unmark(p.issue)
+	unmark(p)
 	moved, err := store.LocallyMovedIssues(ctx, p.shared.ID)
 	require.NoError(t, err)
 	require.Len(t, moved, 1, "preflight reports it before the reconnect marks it")
@@ -417,7 +468,7 @@ func checkUnmarkedPrivateIssue(t *testing.T, store db.Storage) {
 
 	// The other project was already shared when marks arrived.
 	taken := newPrivateIssue(t, store, "already shared")
-	unmark(taken.issue)
+	unmark(taken)
 	_, err = store.EnableProjectFederation(ctx, taken.holder.ID, "new-actor")
 	require.NoError(t, err)
 	_, err = store.UpsertFederationBinding(ctx, db.FederationBinding{ProjectID: taken.shared.ID, Role: db.FederationRoleSpoke, HubURL: "https://hub.example", HubProjectID: 1, HubProjectUID: taken.shared.UID, Actor: "new-actor", Enabled: true, PushEnabled: true})

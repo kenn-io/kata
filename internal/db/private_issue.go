@@ -17,8 +17,13 @@ import (
 // PrivateIssuePrefix keys the mark that keeps an issue off every hub. The user
 // sets it by moving an issue out of a disconnected shared project, and removes
 // it by moving the issue back. The key ends with the issue UID; the value names
-// the shared project it left and the event that moved it out, and ends with
-// privateIssueShared once the user shared the project that holds it.
+// the shared project it left and the clock of the oldest event that its hub does
+// not have, and ends with privateIssueShared once the user shared the project
+// that holds it.
+//
+// The events that the hub does not have move along with the issue. The project
+// it left keeps only what the hub knows, so nothing that happens to that
+// project, or to one the issue passed through, can publish or lose them.
 //
 // The project that holds a marked issue and the one it left are never shared at
 // the same time. While the holder is not shared, every hub stream ignores the
@@ -136,16 +141,9 @@ func federationUnacceptedLocalSQL(alias string) string {
 }
 
 // FederationPrivateEventSQL identifies local events kept off the hub because
-// they belong to a private issue.
+// they belong to a private issue: its return, and links to issues elsewhere.
 func FederationPrivateEventSQL(alias string) string {
 	return federationMarkedEventSQL(alias, `'`+federationPrivateMark+`'`)
-}
-
-// WithheldEventSQL identifies the kept-back events of an issue that is private
-// now. They exist only on this computer, so a hub's replacement of the
-// project's history must not delete them.
-func WithheldEventSQL(alias string) string {
-	return `(` + FederationPrivateEventSQL(alias) + ` AND EXISTS (SELECT 1 FROM meta WHERE key='` + PrivateIssuePrefix + `' || ` + alias + `.issue_uid))`
 }
 
 // privateEventIssueSQL reports whether another, unshared project holds the
@@ -167,7 +165,7 @@ func federationMarkedEventSQL(alias, values string) string {
 //
 // A rejoin binds a project that the hub already knows. It writes no baseline
 // that could introduce private issues to that hub, so it refuses all of them.
-func PreparePrivateIssuesForShare(ctx context.Context, tx *sql.Tx, projectID int64, rejoin bool) error {
+func PreparePrivateIssuesForShare(ctx context.Context, tx *sql.Tx, projectID int64, rejoin bool, writer PrivateIssueWriter) error {
 	// A purged home has no copy left to protect against, and no project to
 	// move the issue back to.
 	//nolint:gosec // G202: only fixed fragments are concatenated; values are bound.
@@ -184,7 +182,7 @@ func PreparePrivateIssuesForShare(ctx context.Context, tx *sql.Tx, projectID int
 		}
 	}
 	//nolint:gosec // G202: only fixed fragments are concatenated; values are bound.
-	if _, err := tx.ExecContext(ctx, `UPDATE meta SET value=value || '`+privateIssueShared+`' WHERE length(value)=`+strconv.Itoa(2*privateIssueUIDLen+1)+`
+	if _, err := tx.ExecContext(ctx, `UPDATE meta SET value=value || '`+privateIssueShared+`' WHERE value NOT LIKE '%`+privateIssueShared+`'
  AND key IN (SELECT m.key FROM `+privateIssueJoin+` WHERE i.project_id=$1)`, projectID); err != nil {
 		return fmt.Errorf("record sharing of private issues: %w", err)
 	}
@@ -199,9 +197,8 @@ func PreparePrivateIssuesForShare(ctx context.Context, tx *sql.Tx, projectID int
 		if issue.marked {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) SELECT $1,uid || $2 FROM projects WHERE id=$3 ON CONFLICT(key) DO NOTHING`,
-			PrivateIssuePrefix+issue.UID, "."+issue.moveUID, projectID); err != nil {
-			return fmt.Errorf("mark issue moved out of a shared project: %w", err)
+		if err := makeIssuePrivate(ctx, tx, writer, projectID, issue.holderID, issue.UID, issue.left); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -235,7 +232,9 @@ func ListLocallyMovedIssues(ctx context.Context, tx *sql.Tx, projectID int64) ([
 
 type awayIssue struct {
 	LocallyMovedIssue
-	projectUID, moveUID     string
+	projectUID              string
+	holderID                int64
+	left                    EventHLCTimestamp
 	marked, shared, deleted bool
 }
 
@@ -243,7 +242,7 @@ type awayIssue struct {
 // including unmarked ones that moved before marks existed.
 func privateIssuesOfProject(ctx context.Context, tx *sql.Tx, projectID int64) ([]awayIssue, error) {
 	//nolint:gosec // G202: only fixed fragments are concatenated; values are bound.
-	rows, err := tx.QueryContext(ctx, `SELECT i.uid,i.short_id,i.title,i.deleted_at IS NOT NULL,p.uid,p.name,
+	rows, err := tx.QueryContext(ctx, `SELECT i.uid,i.short_id,i.title,i.deleted_at IS NOT NULL,p.id,p.uid,p.name,
  `+sharedHolderSQL("p")+`,away.marked FROM (
   SELECT i.id,1 AS marked FROM `+privateIssueJoin+`
    WHERE i.project_id<>$1 AND (substr(m.value,1,`+strconv.Itoa(privateIssueUIDLen)+`)=(SELECT uid FROM projects WHERE id=$1)
@@ -260,7 +259,7 @@ func privateIssuesOfProject(ctx context.Context, tx *sql.Tx, projectID int64) ([
 	for rows.Next() {
 		var issue awayIssue
 		var marked int
-		if err := rows.Scan(&issue.UID, &issue.ShortID, &issue.Title, &issue.deleted, &issue.projectUID, &issue.ProjectName, &issue.shared, &marked); err != nil {
+		if err := rows.Scan(&issue.UID, &issue.ShortID, &issue.Title, &issue.deleted, &issue.holderID, &issue.projectUID, &issue.ProjectName, &issue.shared, &marked); err != nil {
 			return nil, err
 		}
 		issue.marked = marked == 1
@@ -275,15 +274,12 @@ func privateIssuesOfProject(ctx context.Context, tx *sql.Tx, projectID int64) ([
 		if !issue.marked {
 			// Without a mark, only an issue whose last move was local left the
 			// project at the user's request. A hub's move carries a snapshot.
-			var payload string
-			err := tx.QueryRowContext(ctx, `SELECT uid,payload FROM events WHERE issue_uid=$1 AND type='issue.moved' ORDER BY id DESC LIMIT 1`, issue.UID).Scan(&issue.moveUID, &payload)
-			if errors.Is(err, sql.ErrNoRows) {
-				continue
-			}
-			if err != nil {
+			var local bool
+			var err error
+			if issue.left, local, err = localDeparture(ctx, tx, issue.UID, projectID); err != nil {
 				return nil, err
 			}
-			if !isLocalMove(payload) {
+			if !local {
 				continue
 			}
 		}
@@ -304,6 +300,34 @@ func privateIssuesOfProject(ctx context.Context, tx *sql.Tx, projectID int64) ([
 		return nil, refusal
 	}
 	return away, nil
+}
+
+// localDeparture returns when the user moved an unmarked issue out of projectID.
+// It reports false when the issue's last move came from a hub.
+func localDeparture(ctx context.Context, tx *sql.Tx, issueUID string, projectID int64) (EventHLCTimestamp, bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT e.payload,e.hlc_physical_ms,e.hlc_counter,p.uid FROM events e JOIN projects p ON p.id=$2
+ WHERE e.issue_uid=$1 AND e.type='issue.moved' ORDER BY e.id DESC`, issueUID, projectID)
+	if err != nil {
+		return EventHLCTimestamp{}, false, fmt.Errorf("find move out of a shared project: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var left EventHLCTimestamp
+	local := false
+	for rows.Next() {
+		var payload, projectUID string
+		var clock EventHLCTimestamp
+		if err := rows.Scan(&payload, &clock.PhysicalMS, &clock.Counter, &projectUID); err != nil {
+			return EventHLCTimestamp{}, false, err
+		}
+		if !local && !isLocalMove(payload) {
+			return EventHLCTimestamp{}, false, nil
+		}
+		local, left = true, clock
+		if from, _ := StringValue(PayloadMap(jsontext.Value(payload))["from_project_uid"]); from == projectUID {
+			break
+		}
+	}
+	return left, local, rows.Err()
 }
 
 // checkHeldPrivateIssues refuses to share a project that holds an issue the
@@ -354,33 +378,86 @@ func isLocalMove(payload string) bool {
 	return !ok || strings.TrimSpace(string(snapshot)) == "null"
 }
 
-// WithholdPrivateIssueEvents keeps a rejoining project from publishing edits
-// made to an issue before the issue became private. It runs when the binding is
-// created. Events the hub already accepted keep their state.
-func WithholdPrivateIssueEvents(ctx context.Context, tx *sql.Tx, projectID int64, origin string) error {
+func clockOfEvent(event Event) EventHLCTimestamp {
+	return EventHLCTimestamp{PhysicalMS: event.HLCPhysicalMS, Counter: event.HLCCounter}
+}
+
+// PrivateIssueWriter gives the marks what differs between the two databases.
+type PrivateIssueWriter struct {
+	Postgres bool
+	// Origin is this computer's instance UID.
+	Origin string
+	// Rehash recomputes the content hashes of events that changed project.
+	Rehash func(eventIDs []int64) error
+	// Record stores an event in the project that an issue returns to, under its
+	// existing UID and with a new clock.
+	Record func(Event) error
+}
+
+// makeIssuePrivate marks an issue that left homeID for holderID, and moves the
+// events along that the hub of homeID does not have.
+func makeIssuePrivate(ctx context.Context, tx *sql.Tx, writer PrivateIssueWriter, homeID, holderID int64, issueUID string, left EventHLCTimestamp) error {
 	//nolint:gosec // G202: only fixed fragments are concatenated; values are bound.
-	_, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value)
- SELECT '`+FederationAcknowledgedEventPrefix+`' || p.uid || '.' || e.uid,'`+federationPrivateMark+`'
- FROM events e JOIN projects p ON p.id=e.project_id JOIN federation_bindings b ON b.project_id=p.id
- JOIN issues i ON i.uid=e.issue_uid AND i.project_id<>e.project_id
- JOIN meta m ON m.key='`+PrivateIssuePrefix+`' || i.uid
- WHERE e.project_id=$1 AND e.origin_instance_uid=$2 AND e.type IN (`+FederationPushEventTypesSQL()+`)
- AND e.id>b.push_cursor_event_id
- AND e.id>COALESCE((SELECT CAST(h.value AS BIGINT) FROM meta h WHERE h.key='`+FederationHeldCursorPrefix+`' || p.uid),0)
- AND NOT EXISTS(SELECT 1 FROM federation_event_provenance r WHERE r.project_uid=p.uid AND r.event_uid=e.uid)
- ON CONFLICT(key) DO NOTHING`, projectID, origin)
+	unpublished, err := localIssueEvents(ctx, tx, issueUID, writer.Origin, ` AND e.project_id=$3 AND (`+FederationPrivateEventSQL("e")+`
+ OR (`+FederationUnresolvedEventSQL("e")+`
+  AND e.id>COALESCE((SELECT CAST(h.value AS BIGINT) FROM meta h JOIN projects hp ON h.key='`+FederationHeldCursorPrefix+`' || hp.uid WHERE hp.id=e.project_id),0)
+  AND NOT EXISTS(SELECT 1 FROM federation_event_provenance r JOIN projects rp ON rp.uid=r.project_uid WHERE rp.id=e.project_id AND r.event_uid=e.uid)))`, homeID)
 	if err != nil {
-		return fmt.Errorf("withhold events of private issues: %w", err)
+		return err
+	}
+	since, err := privateEventsSince(ctx, tx, writer, homeID, issueUID, left)
+	if err != nil {
+		return err
+	}
+	for _, event := range unpublished {
+		if clock := clockOfEvent(event); CompareEventHLC(clock, left) < 0 {
+			left = clock
+		}
+	}
+	if err := carryPrivateEvents(ctx, tx, writer, holderID, append(unpublished, since...)); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) SELECT $1,uid || $2 FROM projects WHERE id=$3`,
+		PrivateIssuePrefix+issueUID, fmt.Sprintf(".%d.%d", left.PhysicalMS, left.Counter), homeID); err != nil {
+		return fmt.Errorf("mark private issue: %w", err)
 	}
 	return nil
+}
+
+// carryPrivateEvents moves events to the project that now holds their issue.
+func carryPrivateEvents(ctx context.Context, tx *sql.Tx, writer PrivateIssueWriter, holderID int64, events []Event) error {
+	var ids []int64
+	for _, event := range events {
+		if event.ProjectID == holderID {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1 || (SELECT uid FROM projects WHERE id=$2) || $3`, FederationAcknowledgedEventPrefix, event.ProjectID, "."+event.UID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE events SET project_id=$1,project_name=(SELECT name FROM projects WHERE id=$1) WHERE id=$2`, holderID, event.ID); err != nil {
+			return fmt.Errorf("move event of private issue: %w", err)
+		}
+		ids = append(ids, event.ID)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	return writer.Rehash(ids)
+}
+
+// privateEventsSince returns the events of a private issue outside its shared
+// project, from the given clock on.
+func privateEventsSince(ctx context.Context, tx *sql.Tx, writer PrivateIssueWriter, homeID int64, issueUID string, since EventHLCTimestamp) ([]Event, error) {
+	return localIssueEvents(ctx, tx, issueUID, writer.Origin, ` AND e.project_id<>$3
+ AND (e.hlc_physical_ms>$4 OR (e.hlc_physical_ms=$4 AND e.hlc_counter>=$5))`, homeID, since.PhysicalMS, since.Counter)
 }
 
 // ApplyPrivateIssueMoves updates the marks after a local move. An issue that
 // leaves a disconnected shared project becomes private. An issue that returns
 // to the shared project it left is published again: whatever the hub did not
 // get is recorded once more in that project, after everything the hub said in
-// the meantime. record stores one such event under its existing UID.
-func ApplyPrivateIssueMoves(ctx context.Context, tx *sql.Tx, postgres bool, origin string, toID int64, moves []Event, record func(Event) error) error {
+// the meantime.
+func ApplyPrivateIssueMoves(ctx context.Context, tx *sql.Tx, writer PrivateIssueWriter, toID int64, moves []Event) error {
 	var toUID string
 	if err := tx.QueryRowContext(ctx, `SELECT uid FROM projects WHERE id=$1`, toID).Scan(&toUID); err != nil {
 		return err
@@ -393,60 +470,74 @@ func ApplyPrivateIssueMoves(ctx context.Context, tx *sql.Tx, postgres bool, orig
 		if errors.Is(err, sql.ErrNoRows) {
 			// A subtree can take descendants from other projects along.
 			fromUID, _ := StringValue(PayloadMap(jsontext.Value(move.Payload))["from_project_uid"])
-			var leftShared bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM projects p JOIN meta m ON m.key='`+FederationHeldCursorPrefix+`' || p.uid
- WHERE p.uid=$1 AND NOT EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=p.id))`, fromUID).Scan(&leftShared); err != nil {
+			var sharedID int64
+			err := tx.QueryRowContext(ctx, `SELECT p.id FROM projects p JOIN meta m ON m.key='`+FederationHeldCursorPrefix+`' || p.uid
+ WHERE p.uid=$1 AND NOT EXISTS(SELECT 1 FROM federation_bindings WHERE project_id=p.id)`, fromUID).Scan(&sharedID)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
 				return err
 			}
-			if leftShared {
-				if _, err := tx.ExecContext(ctx, `INSERT INTO meta(key,value) VALUES($1,$2)`, PrivateIssuePrefix+issueUID, fromUID+"."+move.UID); err != nil {
-					return fmt.Errorf("mark private issue: %w", err)
-				}
+			if err := makeIssuePrivate(ctx, tx, writer, sharedID, toID, issueUID, clockOfEvent(move)); err != nil {
+				return err
 			}
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		home, movedOut, _ := strings.Cut(mark, ".")
-		if home != toUID {
-			continue
+		mark, shared := strings.CutSuffix(mark, privateIssueShared)
+		var since EventHLCTimestamp
+		home, clock, _ := strings.Cut(mark, ".")
+		if _, err := fmt.Sscanf(clock, "%d.%d", &since.PhysicalMS, &since.Counter); err != nil {
+			return fmt.Errorf("read private mark of issue %s: %w", issueUID, err)
 		}
-		movedOut, shared := strings.CutSuffix(movedOut, privateIssueShared)
-		if shared {
+		if home == toUID && shared {
 			return ErrPrivateIssueSharedElsewhere
 		}
-		returned = append(returned, move)
+		if shared {
+			continue
+		}
+		var homeID int64
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT id FROM projects WHERE uid=$1),0)`, home).Scan(&homeID); err != nil {
+			return err
+		}
+		events, err := privateEventsSince(ctx, tx, writer, homeID, issueUID, since)
+		if err != nil {
+			return err
+		}
+		if home != toUID {
+			if err := carryPrivateEvents(ctx, tx, writer, toID, events); err != nil {
+				return err
+			}
+			continue
+		}
 		// A hub that purged the issue replaced the project's history without
 		// it. Edits alone would then describe an issue that nobody created.
-		var introduced bool
-		//nolint:gosec // G202: only fixed fragments are concatenated; values are bound.
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events e WHERE e.issue_uid=$1 AND e.project_id=$2 AND e.id<>$3
+		introduced := slices.ContainsFunc(events, func(event Event) bool { return event.Type == "issue.created" })
+		if !introduced {
+			//nolint:gosec // G202: only fixed fragments are concatenated; values are bound.
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events e WHERE e.issue_uid=$1 AND e.project_id=$2 AND e.id<>$3
  AND (e.type IN ('issue.created','issue.snapshot') OR (e.type='issue.moved' AND NOT `+FederationPrivateEventSQL("e")+`)))`, issueUID, toID, move.ID).Scan(&introduced); err != nil {
-			return err
+				return err
+			}
 		}
 		if !introduced {
 			return ErrPrivateIssueGoneFromHub
 		}
-		events, err := unpublishedPrivateEvents(ctx, tx, toID, issueUID, movedOut, origin)
-		if err != nil {
-			return err
-		}
+		returned = append(returned, move)
 		unpublished = append(unpublished, events...)
 	}
 	if len(returned) == 0 {
 		return nil
 	}
 	slices.SortFunc(unpublished, func(a, b Event) int { return cmp.Compare(a.ID, b.ID) })
-	ackKey := func(uid string) string { return FederationAcknowledgedEventPrefix + toUID + "." + uid }
 	for _, event := range unpublished {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM meta WHERE key=$1`, ackKey(event.UID)); err != nil {
-			return err
-		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE id=$1`, event.ID); err != nil {
 			return err
 		}
-		if err := record(event); err != nil {
+		if err := writer.Record(event); err != nil {
 			return fmt.Errorf("record returned issue event: %w", err)
 		}
 	}
@@ -462,7 +553,7 @@ func ApplyPrivateIssueMoves(ctx context.Context, tx *sql.Tx, postgres bool, orig
  SELECT '`+FederationAcknowledgedEventPrefix+`' || p.uid || '.' || e.uid,'`+federationPrivateMark+`'
  FROM events e JOIN projects p ON p.id=e.project_id
  WHERE e.project_id=$1 AND e.issue_uid=$2 AND e.id>=$3
- AND (e.id=$3 OR `+FederationEventReferencesMovedIssueSQL("e", postgres)+`)
+ AND (e.id=$3 OR `+FederationEventReferencesMovedIssueSQL("e", writer.Postgres)+`)
  ON CONFLICT(key) DO NOTHING`, toID, issueUID, move.ID); err != nil {
 			return fmt.Errorf("keep the return move local: %w", err)
 		}
@@ -470,28 +561,22 @@ func ApplyPrivateIssueMoves(ctx context.Context, tx *sql.Tx, postgres bool, orig
 	return nil
 }
 
-// unpublishedPrivateEvents returns the local events of a private issue that its
-// shared project's hub does not have: those withheld in that project or not yet
-// offered to the hub, and those written elsewhere after the issue left it.
-func unpublishedPrivateEvents(ctx context.Context, tx *sql.Tx, homeID int64, issueUID, movedOut, origin string) ([]Event, error) {
-	//nolint:gosec // G202: only fixed fragments are concatenated; values are bound.
-	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.uid,e.issue_id,e.issue_uid,e.related_issue_id,e.related_issue_uid,e.type,e.actor,e.payload,e.created_at
- FROM events e WHERE e.issue_uid=$1 AND e.origin_instance_uid=$2 AND e.type<>'issue.moved' AND e.type IN (`+FederationPushEventTypesSQL()+`)
- AND ((e.project_id=$3 AND `+FederationPrivateEventSQL("e")+`)
-  OR (e.project_id=$3 AND `+FederationUnresolvedEventSQL("e")+`
-   AND e.id>(SELECT CAST(h.value AS BIGINT) FROM meta h JOIN projects hp ON h.key='`+FederationHeldCursorPrefix+`' || hp.uid WHERE hp.id=e.project_id)
-   AND NOT EXISTS(SELECT 1 FROM federation_event_provenance r JOIN projects rp ON rp.uid=r.project_uid WHERE rp.id=e.project_id AND r.event_uid=e.uid))
-  OR (e.project_id<>$3 AND e.id>(SELECT moved.id FROM events moved WHERE moved.uid=$4)))
- ORDER BY e.id`, issueUID, origin, homeID, movedOut)
+// localIssueEvents returns an issue's events from this computer that a hub could
+// get, other than moves. The condition can bind values from $3 on.
+func localIssueEvents(ctx context.Context, tx *sql.Tx, issueUID, origin, condition string, args ...any) ([]Event, error) {
+	//nolint:gosec // G202: callers pass fixed fragments; values are bound.
+	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.uid,e.project_id,e.issue_id,e.issue_uid,e.related_issue_id,e.related_issue_uid,e.type,e.actor,e.payload,e.hlc_physical_ms,e.hlc_counter,e.created_at
+ FROM events e WHERE e.issue_uid=$1 AND e.origin_instance_uid=$2 AND e.type<>'issue.moved' AND e.type IN (`+FederationPushEventTypesSQL()+`)`+condition+`
+ ORDER BY e.id`, append([]any{issueUID, origin}, args...)...)
 	if err != nil {
-		return nil, fmt.Errorf("list unpublished events of private issue: %w", err)
+		return nil, fmt.Errorf("list events of private issue: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var events []Event
 	for rows.Next() {
 		var event Event
 		var createdAt any // PostgreSQL stores text; SQLite's driver parses it.
-		if err := rows.Scan(&event.ID, &event.UID, &event.IssueID, &event.IssueUID, &event.RelatedIssueID, &event.RelatedIssueUID, &event.Type, &event.Actor, &event.Payload, &createdAt); err != nil {
+		if err := rows.Scan(&event.ID, &event.UID, &event.ProjectID, &event.IssueID, &event.IssueUID, &event.RelatedIssueID, &event.RelatedIssueUID, &event.Type, &event.Actor, &event.Payload, &event.HLCPhysicalMS, &event.HLCCounter, &createdAt); err != nil {
 			return nil, err
 		}
 		switch at := createdAt.(type) {
