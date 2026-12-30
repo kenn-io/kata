@@ -67,6 +67,9 @@ func (s *Store) enableProjectFederationTx(
 	if !errors.Is(err, db.ErrNotFound) {
 		return db.FederationBinding{}, err
 	}
+	if err := db.PreparePrivateIssuesForShare(ctx, tx, project.ID, false, s.privateIssueWriter(ctx, tx)); err != nil {
+		return db.FederationBinding{}, mapSQLError(err, nil)
+	}
 	enableEvent, err := s.insertFederationBaselineEventsTx(ctx, tx, project, actor)
 	if err != nil {
 		return db.FederationBinding{}, err
@@ -134,6 +137,17 @@ WHERE project_id=$3`, enableEvent.ID, enableEvent.ID-1, project.ID); err != nil 
 		return err
 	})
 	return output, changed, err
+}
+
+// LocallyMovedIssues lists issues that syncing leaves in another local project.
+func (s *Store) LocallyMovedIssues(ctx context.Context, projectID int64) ([]db.LocallyMovedIssue, error) {
+	tx, err := s.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return nil, mapSQLError(err, nil)
+	}
+	defer func() { _ = tx.Rollback() }()
+	issues, err := db.ListLocallyMovedIssues(ctx, tx, projectID)
+	return issues, mapSQLError(err, nil)
 }
 
 // LeaveFederationReplica detaches a spoke while preserving its materialized project state.

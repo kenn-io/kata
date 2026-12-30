@@ -180,6 +180,7 @@ func deleteProjectScoped(ctx context.Context, c connExec, projectID int64) error
 		{`DELETE FROM issue_labels WHERE issue_id IN ` + sub, []any{projectID}},
 		{`DELETE FROM issue_claims WHERE project_id = ? OR issue_id IN ` + sub, []any{projectID, projectID}},
 		{`DELETE FROM pending_claim_requests WHERE project_id = ? OR issue_id IN ` + sub, []any{projectID, projectID}},
+		{`DELETE FROM meta WHERE key IN (SELECT '` + db.PrivateIssuePrefix + `' || uid FROM issues WHERE project_id = ?)`, []any{projectID}},
 		{`DELETE FROM issues WHERE project_id = ?`, []any{projectID}},
 		{`DELETE FROM project_aliases WHERE project_id = ?`, []any{projectID}},
 		{`DELETE FROM federation_sync_status WHERE project_id = ?`, []any{projectID}},
