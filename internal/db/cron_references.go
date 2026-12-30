@@ -8,8 +8,7 @@ import (
 	"go.kenn.io/kata/internal/cron"
 )
 
-// This index is derived from ordinary documents inside a read/transaction.
-// It records historical identity, never execution permission or current winners.
+// CronDefinitionReference names one version of a job or workflow definition.
 type CronDefinitionReference struct {
 	ProjectID        int64
 	Kind, UID, Event string
@@ -19,13 +18,15 @@ type CronDefinitionReference struct {
 type CronDefinitionIdentity struct{ Kind, UID string }
 
 // CronReferenceIndex holds the definitions that are known while runs are checked.
+// It is derived from ordinary documents inside a read/transaction. It records
+// historical identity, never execution permission or current winners.
 type CronReferenceIndex struct {
 	owners    map[CronDefinitionIdentity]int64
 	Events    map[string]CronDefinitionReference
 	Documents map[CronDefinitionReference]string
 }
 
-// Only relationship/document failures carry this marker. SQL query, scan,
+// CronReferenceValidationError marks relationship and document failures. SQL query, scan,
 // iteration and context errors retain their ordinary operational categories.
 type CronReferenceValidationError struct{ cause error }
 
@@ -79,6 +80,7 @@ func CronRunReferences(projectID int64, run CronRun) ([]CronDefinitionReference,
 	return refs, nil
 }
 
+// Event records the definition or run that e carries.
 // Snapshots retain the original event identity; their new envelope UID is not
 // a definition version. Ordinary unrelated event UIDs cannot serve as versions.
 func (idx *CronReferenceIndex) Event(projectID int64, e FoldEvent) ([]CronDefinitionReference, error) {
@@ -123,7 +125,8 @@ func (idx *CronReferenceIndex) Event(projectID int64, e FoldEvent) ([]CronDefini
 	return CronRunReferences(projectID, value.CronRun)
 }
 
-// Preserve unsupported evidence regardless of event and projection read order.
+// WorkflowDocumentHeld reports whether current rules cannot decode document.
+// It preserves unsupported evidence regardless of event and projection read order.
 func WorkflowDocumentHeld(document string) bool {
 	_, err := cron.DecodeWorkflow([]byte(document))
 	return err != nil

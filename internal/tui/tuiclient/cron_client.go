@@ -319,7 +319,7 @@ func (c *Client) PutCronJob(ctx context.Context, projectID int64, uid string, wr
 	return decodeGeneratedResponse(wire.HTTPResponse, wire.Body, callErr, nil)
 }
 
-// Allow the daemon's 15-second federation forward plus response overhead.
+// CronEnabledTimeout allows the daemon's 15-second federation forward plus response overhead.
 const CronEnabledTimeout = 20 * time.Second
 
 // CronJobEnabled pauses or resumes a job under the revision counted or selected

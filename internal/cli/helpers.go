@@ -80,13 +80,13 @@ func registerDryRunFlag(cmd *cobra.Command, name, description string, set func(s
 // can inject a stub instead of touching the real `git config user.name`.
 type gitUserFn func(context.Context) (string, error)
 
-// ResolveBody returns text from at most one source. It returns an empty string
-// for an empty source or no source, and an error if reading a source fails.
 // maxBodyFileBytes matches the daemon's 1 MiB request body limit so oversized
 // --body-file / --body-stdin inputs fail fast with a validation error naming
 // the input source rather than hitting a generic transport/internal error.
 const maxBodyFileBytes = 1 << 20
 
+// ResolveBody returns text from at most one source. It returns an empty string
+// for an empty source or no source, and an error if reading a source fails.
 func ResolveBody(b BodySources, stdin io.Reader) (string, error) {
 	count := 0
 	if b.BodySet {

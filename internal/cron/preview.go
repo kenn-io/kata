@@ -73,6 +73,7 @@ func PreviewJob(def JobDefinition, parent *PreviewParent, after time.Time, count
 	}
 	return JobPreview{Status: status, Times: occurrences}, nil
 }
+
 // PreviewControls carries root policy outside a job definition that changes
 // when the job delivers: a project pause and the job's effective discard
 // cutoff.

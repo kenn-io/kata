@@ -339,11 +339,10 @@ func HandleForIssue(handle, endpointIssue, shortID, shownIssue string) string {
 	if handle == "" || strings.Contains(handle, "#") {
 		return handle
 	}
-	colon := strings.LastIndexByte(handle, ':')
-	if colon < 0 {
+	_, suffix, ok := strings.CutLast(handle, ":")
+	if !ok {
 		return handle
 	}
-	suffix := handle[colon+1:]
 	if endpointIssue != "" && endpointIssue != shownIssue && shortID != "" {
 		return shortID + ":" + suffix
 	}

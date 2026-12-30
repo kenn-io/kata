@@ -2542,16 +2542,6 @@ func clearFederatedProjection(ctx context.Context, tx *sql.Tx, projectID int64) 
 	return nil
 }
 
-func reconcileFederatedIssues(
-	ctx context.Context, tx *sql.Tx, projectID int64, projection db.FoldProjection, bumped map[int64]struct{},
-) (map[string]int64, error) {
-	existing, err := federatedIssueRowsByUID(ctx, tx, projectID, nil)
-	if err != nil {
-		return nil, err
-	}
-	return reconcileFederatedIssuesFromRows(ctx, tx, projectID, projection, existing, bumped)
-}
-
 func reconcileFederatedIssuesFromRows(ctx context.Context, tx *sql.Tx, projectID int64, projection db.FoldProjection, existing map[string]federatedIssueRow, bumped map[int64]struct{}) (map[string]int64, error) {
 	out := map[string]int64{}
 	for _, issue := range projection.SortedIssues() {
@@ -2767,16 +2757,6 @@ func federatedIssueRowsByUID(ctx context.Context, tx *sql.Tx, projectID int64, s
 	return out, rows.Err()
 }
 
-func reconcileFederatedComments(
-	ctx context.Context, tx *sql.Tx, projectID int64, issueIDs map[string]int64, projection db.FoldProjection,
-) error {
-	existing, err := federatedCommentRowsByUID(ctx, tx, projectID, nil)
-	if err != nil {
-		return err
-	}
-	return reconcileFederatedCommentsFromRows(ctx, tx, issueIDs, projection, existing)
-}
-
 func reconcileFederatedCommentsFromRows(ctx context.Context, tx *sql.Tx, issueIDs map[string]int64, projection db.FoldProjection, existing map[string]federatedCommentRow) error {
 	sorted := projection.SortedComments()
 	desired := make(map[string]struct{}, len(sorted))
@@ -2935,16 +2915,6 @@ func bumpUnbumpedRevisionsTx(ctx context.Context, tx *sql.Tx, issueIDs []int64, 
 	return nil
 }
 
-func reconcileFederatedLabels(
-	ctx context.Context, tx *sql.Tx, projectID int64, issueIDs map[string]int64, projection db.FoldProjection, bumped map[int64]struct{},
-) error {
-	existing, err := federatedLabelKeys(ctx, tx, projectID, nil)
-	if err != nil {
-		return err
-	}
-	return reconcileFederatedLabelsFromRows(ctx, tx, issueIDs, projection, existing, bumped)
-}
-
 func reconcileFederatedLabelsFromRows(ctx context.Context, tx *sql.Tx, issueIDs map[string]int64, projection db.FoldProjection, existing map[federatedLabelKey]struct{}, bumped map[int64]struct{}) error {
 	desired := map[federatedLabelKey]struct{}{}
 	for _, key := range projection.PresentLabels() {
@@ -3025,17 +2995,6 @@ func (r federatedLinkRow) key() db.FoldLinkKey {
 	return db.FoldLinkKey{FromUID: r.fromUID, ToUID: r.toUID, Type: r.typ}
 }
 
-func reconcileFederatedLinks(
-	ctx context.Context,
-	tx *sql.Tx,
-	binding db.FederationBinding,
-	currentProjectID int64,
-	currentIssueIDs map[string]int64,
-	bumped map[int64]struct{},
-) error {
-	return reconcileFederatedLinksScoped(ctx, tx, binding, currentProjectID, currentIssueIDs, nil, bumped)
-}
-
 func reconcileFederatedLinksScoped(
 	ctx context.Context,
 	tx *sql.Tx,
@@ -3079,14 +3038,6 @@ func reconcileFederatedLinkGroupScoped(
 		return err
 	}
 	return reconcileFederatedLinkProjectionScoped(ctx, tx, projection, desiredProjectIDs, ownedProjectIDs, currentProjectID, currentIssueIDs, currentIssueScope, bumped)
-}
-
-func reconcileFederatedLinkProjection(
-	ctx context.Context, tx *sql.Tx, projection db.FoldProjection,
-	desiredProjectIDs, ownedProjectIDs []int64, currentProjectID int64, currentIssueIDs map[string]int64,
-	bumped map[int64]struct{},
-) error {
-	return reconcileFederatedLinkProjectionScoped(ctx, tx, projection, desiredProjectIDs, ownedProjectIDs, currentProjectID, currentIssueIDs, nil, bumped)
 }
 
 func reconcileFederatedLinkProjectionScoped(

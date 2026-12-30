@@ -1165,16 +1165,6 @@ func TestList_RefetchUsesQueueFetchFilter(t *testing.T) {
 	}
 }
 
-// lmFromUpdate is a one-line wrapper around lm.Update so the test code
-// that doesn't care about the cmd doesn't have to declare extra vars.
-// The signature mirrors lm.Update so callers can drop in whichever they
-// need.
-func lmFromUpdate(
-	lm listModel, msg tea.Msg, km keymap, api listAPI, sc scope,
-) (listModel, tea.Cmd) {
-	return lm.Update(msg, km, api, sc)
-}
-
 // TestList_OwnerFilter_NarrowsDisplay confirms filteredIssues drops
 // rows whose Owner does not match. The fixture exercises the *string
 // branch (alice matches twice, bob is filtered out, nil-owner case is
