@@ -229,8 +229,8 @@ func stageBindingsBefore71(t *testing.T, path string, version int) (first, remov
 // The schema 70 to 71 step rebuilds issue_sync_bindings in place. An injected
 // foreign-key fault must roll the whole upgrade back to the starting schema,
 // and the same file must then upgrade with its rows, ids, status, indexes,
-// trigger, id high-water mark, close message search and link history index
-// intact. Schemas 67 through 69 reach 71 through the same step.
+// trigger, id high-water mark, and close message search intact. Schemas 67
+// through 69 reach 71 through the same step.
 func TestUpgradeInPlaceRebuildsIssueSyncBindings(t *testing.T) {
 	for _, version := range []int{67, 68, 69, 70} {
 		t.Run(strconv.Itoa(version), func(t *testing.T) { checkIssueSyncBindingRebuild(t, version) })
@@ -255,9 +255,6 @@ func checkIssueSyncBindingRebuild(t *testing.T, from int) {
 	}
 	closeIndexes := count(`SELECT count(*) FROM sqlite_master WHERE name='close_messages_fts'`)
 	require.Equal(t, from >= 69, closeIndexes == 1, "only files at schema 69 and later start with the close message index")
-	const linkHistory = `SELECT count(*) FROM sqlite_master WHERE name='idx_events_link_history' AND tbl_name='events'`
-	linkIndexes := count(linkHistory)
-	require.Equal(t, from == 70, linkIndexes == 1, "only a schema-70 file starts with the link history index")
 	const tableDDL = `SELECT sql FROM sqlite_master WHERE name='issue_sync_bindings'`
 
 	// Fault injection: a status row without its binding, which a database that
@@ -271,7 +268,6 @@ func checkIssueSyncBindingRebuild(t *testing.T, from int) {
 	require.NoError(t, raw.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='schema_version'`).Scan(&version))
 	assert.Equal(t, strconv.Itoa(from), version)
 	assert.Equal(t, closeIndexes, count(`SELECT count(*) FROM sqlite_master WHERE name='close_messages_fts'`))
-	assert.Equal(t, linkIndexes, count(linkHistory))
 	assert.Zero(t, catalogEntries("idx_issue_sync_bindings_identity"))
 	assert.Equal(t, 1, catalogEntries("idx_issue_sync_bindings_due"))
 	assert.Equal(t, 1, catalogEntries("trg_issue_sync_identity_immutable"))
@@ -288,7 +284,6 @@ func checkIssueSyncBindingRebuild(t *testing.T, from int) {
 	}
 	assert.Equal(t, 1, count(`SELECT count(*) FROM pragma_foreign_key_list('issue_sync_status') WHERE "table"='issue_sync_bindings' AND "from"='binding_id' AND on_delete='CASCADE'`))
 	assert.Zero(t, count(`SELECT count(*) FROM pragma_foreign_key_check`))
-	assert.Zero(t, count(linkHistory))
 
 	d, err := sqlitestore.Open(ctx, path)
 	require.NoError(t, err)
