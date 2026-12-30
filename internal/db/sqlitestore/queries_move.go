@@ -60,10 +60,13 @@ func (d *Store) moveIssueProject(ctx context.Context, in db.MoveIssueProjectIn) 
 		out.Issues = append(out.Issues, result.Issue)
 		out.Events = append(out.Events, result.Events...)
 	}
+	writer := d.privateIssueWriter(ctx, tx)
 	if in.DryRun {
+		if err := db.CheckPrivateIssueReturns(ctx, tx, writer, in.ToProjectID, out.Issues); err != nil {
+			return db.MoveIssueProjectOut{}, err
+		}
 		return out, tx.Rollback()
 	}
-	writer := d.privateIssueWriter(ctx, tx)
 	writer.Record = func(event db.Event) error {
 		_, err := d.insertEventTx(ctx, tx, eventInsert{
 			ProjectID: in.ToProjectID,

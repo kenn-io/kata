@@ -71,6 +71,8 @@ func moveLocally(t *testing.T, store db.Storage, issue db.Issue, from, to db.Pro
 	t.Helper()
 	current, err := store.IssueByUID(t.Context(), issue.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
+	_, err = store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: current.ID, FromProjectID: from.ID, ToProjectID: to.ID, IfMatchRev: current.Revision, Actor: "new-actor", DryRun: true})
+	require.NoError(t, err, "a preview agrees with the move")
 	moved, err := store.MoveIssueProject(t.Context(), db.MoveIssueProjectIn{IssueID: current.ID, FromProjectID: from.ID, ToProjectID: to.ID, IfMatchRev: current.Revision, Actor: "new-actor"})
 	require.NoError(t, err)
 	return moved
@@ -262,8 +264,10 @@ func checkPrivateIssueBlocksSharing(t *testing.T, store db.Storage) {
 	require.Equal(t, before, after)
 	_, err = store.LeaveFederationReplica(ctx, p.shared.ID)
 	require.NoError(t, err)
-	_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: after.ID, FromProjectID: target.ID, ToProjectID: p.shared.ID, IfMatchRev: after.Revision, Actor: "new-actor"})
-	require.ErrorIs(t, err, db.ErrPrivateIssueSharedElsewhere)
+	for _, preview := range []bool{true, false} {
+		_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: after.ID, FromProjectID: target.ID, ToProjectID: p.shared.ID, IfMatchRev: after.Revision, Actor: "new-actor", DryRun: preview})
+		require.ErrorIs(t, err, db.ErrPrivateIssueSharedElsewhere)
+	}
 
 	// Projects that were never shared do not mark the issues that leave them.
 	first, err := store.CreateProject(ctx, "never shared")
@@ -362,8 +366,10 @@ func checkReturnedPrivateIssue(t *testing.T, store db.Storage) {
 	require.NoError(t, err)
 	current, err := store.IssueByUID(ctx, gone.issue.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
-	_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: current.ID, FromProjectID: gone.holder.ID, ToProjectID: gone.shared.ID, IfMatchRev: current.Revision, Actor: "new-actor"})
-	require.ErrorIs(t, err, db.ErrPrivateIssueGoneFromHub)
+	for _, preview := range []bool{true, false} {
+		_, err = store.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: current.ID, FromProjectID: gone.holder.ID, ToProjectID: gone.shared.ID, IfMatchRev: current.Revision, Actor: "new-actor", DryRun: preview})
+		require.ErrorIs(t, err, db.ErrPrivateIssueGoneFromHub)
+	}
 
 	checkPrivateSubtree(t, store)
 	checkPrivateEditsTravel(t, store)

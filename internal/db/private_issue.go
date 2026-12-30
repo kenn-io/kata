@@ -452,6 +452,81 @@ func privateEventsSince(ctx context.Context, tx *sql.Tx, writer PrivateIssueWrit
  AND (e.hlc_physical_ms>$4 OR (e.hlc_physical_ms=$4 AND e.hlc_counter>=$5))`, homeID, since.PhysicalMS, since.Counter)
 }
 
+type privateMark struct {
+	home   string
+	homeID int64 // Zero when the shared project was purged.
+	since  EventHLCTimestamp
+	shared bool
+}
+
+// loadPrivateMark returns sql.ErrNoRows for an issue that is not private.
+func loadPrivateMark(ctx context.Context, tx *sql.Tx, issueUID string) (privateMark, error) {
+	var mark privateMark
+	var value string
+	if err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, PrivateIssuePrefix+issueUID).Scan(&value); err != nil {
+		return mark, err
+	}
+	value, mark.shared = strings.CutSuffix(value, privateIssueShared)
+	var clock string
+	mark.home, clock, _ = strings.Cut(value, ".")
+	if _, err := fmt.Sscanf(clock, "%d.%d", &mark.since.PhysicalMS, &mark.since.Counter); err != nil {
+		return mark, fmt.Errorf("read private mark of issue %s: %w", issueUID, err)
+	}
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT id FROM projects WHERE uid=$1),0)`, mark.home).Scan(&mark.homeID)
+	return mark, err
+}
+
+// returningPrivateEvents returns the events to publish when a private issue
+// moves back to the shared project toID, or the reason why it cannot.
+func returningPrivateEvents(ctx context.Context, tx *sql.Tx, writer PrivateIssueWriter, toID int64, issueUID string, mark privateMark) ([]Event, error) {
+	if mark.shared {
+		return nil, ErrPrivateIssueSharedElsewhere
+	}
+	events, err := privateEventsSince(ctx, tx, writer, toID, issueUID, mark.since)
+	if err != nil {
+		return nil, err
+	}
+	if slices.ContainsFunc(events, func(event Event) bool { return event.Type == "issue.created" }) {
+		return events, nil
+	}
+	// A hub that purged the issue replaced the project's history without it.
+	// Edits alone would then describe an issue that nobody created. The return
+	// move itself, when it is already recorded, introduces nothing.
+	var introduced bool
+	//nolint:gosec // G202: only fixed fragments are concatenated; values are bound.
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events e WHERE e.issue_uid=$1 AND e.project_id=$2
+ AND (e.type IN ('issue.created','issue.snapshot') OR (e.type='issue.moved' AND NOT `+FederationPrivateEventSQL("e")+`
+  AND (e.hlc_physical_ms<$3 OR (e.hlc_physical_ms=$3 AND e.hlc_counter<$4) OR e.origin_instance_uid<>$5))))`,
+		issueUID, toID, mark.since.PhysicalMS, mark.since.Counter, writer.Origin).Scan(&introduced); err != nil {
+		return nil, err
+	}
+	if !introduced {
+		return nil, ErrPrivateIssueGoneFromHub
+	}
+	return events, nil
+}
+
+// CheckPrivateIssueReturns gives a move preview the refusals that
+// ApplyPrivateIssueMoves would give the move.
+func CheckPrivateIssueReturns(ctx context.Context, tx *sql.Tx, writer PrivateIssueWriter, toID int64, issues []Issue) error {
+	for _, issue := range issues {
+		mark, err := loadPrivateMark(ctx, tx, issue.UID)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if mark.homeID != toID {
+			continue
+		}
+		if _, err := returningPrivateEvents(ctx, tx, writer, toID, issue.UID, mark); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ApplyPrivateIssueMoves updates the marks after a local move. An issue that
 // leaves a disconnected shared project becomes private. An issue that returns
 // to the shared project it left is published again: whatever the hub did not
@@ -465,8 +540,7 @@ func ApplyPrivateIssueMoves(ctx context.Context, tx *sql.Tx, writer PrivateIssue
 	var returned, unpublished []Event
 	for _, move := range moves {
 		issueUID := EventIssueUID(move.IssueUID)
-		var mark string
-		err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=$1`, PrivateIssuePrefix+issueUID).Scan(&mark)
+		mark, err := loadPrivateMark(ctx, tx, issueUID)
 		if errors.Is(err, sql.ErrNoRows) {
 			// A subtree can take descendants from other projects along.
 			fromUID, _ := StringValue(PayloadMap(jsontext.Value(move.Payload))["from_project_uid"])
@@ -487,44 +561,22 @@ func ApplyPrivateIssueMoves(ctx context.Context, tx *sql.Tx, writer PrivateIssue
 		if err != nil {
 			return err
 		}
-		mark, shared := strings.CutSuffix(mark, privateIssueShared)
-		var since EventHLCTimestamp
-		home, clock, _ := strings.Cut(mark, ".")
-		if _, err := fmt.Sscanf(clock, "%d.%d", &since.PhysicalMS, &since.Counter); err != nil {
-			return fmt.Errorf("read private mark of issue %s: %w", issueUID, err)
-		}
-		if home == toUID && shared {
-			return ErrPrivateIssueSharedElsewhere
-		}
-		if shared {
-			continue
-		}
-		var homeID int64
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE((SELECT id FROM projects WHERE uid=$1),0)`, home).Scan(&homeID); err != nil {
-			return err
-		}
-		events, err := privateEventsSince(ctx, tx, writer, homeID, issueUID, since)
-		if err != nil {
-			return err
-		}
-		if home != toUID {
+		if mark.home != toUID {
+			if mark.shared {
+				continue
+			}
+			events, err := privateEventsSince(ctx, tx, writer, mark.homeID, issueUID, mark.since)
+			if err != nil {
+				return err
+			}
 			if err := carryPrivateEvents(ctx, tx, writer, toID, events); err != nil {
 				return err
 			}
 			continue
 		}
-		// A hub that purged the issue replaced the project's history without
-		// it. Edits alone would then describe an issue that nobody created.
-		introduced := slices.ContainsFunc(events, func(event Event) bool { return event.Type == "issue.created" })
-		if !introduced {
-			//nolint:gosec // G202: only fixed fragments are concatenated; values are bound.
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM events e WHERE e.issue_uid=$1 AND e.project_id=$2 AND e.id<>$3
- AND (e.type IN ('issue.created','issue.snapshot') OR (e.type='issue.moved' AND NOT `+FederationPrivateEventSQL("e")+`)))`, issueUID, toID, move.ID).Scan(&introduced); err != nil {
-				return err
-			}
-		}
-		if !introduced {
-			return ErrPrivateIssueGoneFromHub
+		events, err := returningPrivateEvents(ctx, tx, writer, toID, issueUID, mark)
+		if err != nil {
+			return err
 		}
 		returned = append(returned, move)
 		unpublished = append(unpublished, events...)

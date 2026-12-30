@@ -47,10 +47,13 @@ func (s *Store) MoveIssueProject(ctx context.Context, input db.MoveIssueProjectI
 			output.Issues = append(output.Issues, result.Issue)
 			output.Events = append(output.Events, result.Events...)
 		}
+		writer := s.privateIssueWriter(ctx, tx)
 		if input.DryRun {
+			if err := db.CheckPrivateIssueReturns(ctx, tx, writer, input.ToProjectID, output.Issues); err != nil {
+				return mapSQLError(err, nil)
+			}
 			return errMovePreview
 		}
-		writer := s.privateIssueWriter(ctx, tx)
 		writer.Record = func(event db.Event) error {
 			_, err := s.insertEventTx(ctx, tx, eventInsert{
 				ProjectID: input.ToProjectID, ProjectUID: output.Event.ProjectUID, ProjectName: output.Event.ProjectName,
