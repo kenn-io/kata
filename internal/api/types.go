@@ -1648,11 +1648,12 @@ type SearchComment struct {
 }
 
 // SearchResponse mirrors spec §4.10. Mode is the effective mode actually run
-// (always present). Degraded is true either when an auto request fell back to
-// lexical because the vector leg could not run, or when an auto-resolved
-// hybrid search exhausted the label-filtered vector candidate ceiling and may
-// be incomplete. Explicit hybrid/semantic requests return 503 for either
-// condition instead. DegradedReason carries the underlying cause. Both
+// (always present). Degraded signals a lexical fallback or a candidate limit
+// that may have hidden semantic matches. Even explicit hybrid and semantic
+// searches can return degraded results when many matching comments on one
+// issue exhaust the limit without filters. If filters leave too few semantic
+// hits to fill the page at that limit, explicit searches return 503.
+// DegradedReason carries the underlying cause. Both
 // degraded fields are omitted on the baseline path so an unconfigured daemon's
 // response is byte-identical to its pre-semantic shape apart from the
 // always-present mode echo.
@@ -1669,6 +1670,36 @@ type SearchResponse struct {
 	}
 }
 
+// SearchAllRequest selects one creation-ordered page across active projects.
+type SearchAllRequest struct {
+	Query          string   `query:"q" required:"true"`
+	Mode           string   `query:"mode" required:"true" enum:"lexical"`
+	ProjectIDs     []int64  `query:"project_ids,explode" doc:"Restrict to these positive project IDs"`
+	Cursor         string   `query:"cursor,omitempty"`
+	Limit          int      `query:"limit,omitempty" doc:"Maximum results per page, default 20"`
+	Status         string   `query:"status,omitempty" enum:"open,closed"`
+	IncludeDeleted bool     `query:"include_deleted,omitempty"`
+	Labels         []string `query:"label,explode"`
+	ExcludeLabels  []string `query:"exclude_label,explode"`
+}
+
+// GlobalSearchHit includes the project identity for a search result.
+type GlobalSearchHit struct {
+	SearchHit
+	ProjectName string `json:"project_name"`
+	QualifiedID string `json:"qualified_id"`
+}
+
+// SearchAllResponse contains a page of global search results.
+type SearchAllResponse struct {
+	Body struct {
+		PageMetadata
+		Query   string            `json:"query"`
+		Mode    string            `json:"mode"`
+		Results []GlobalSearchHit `json:"results"`
+	}
+}
+
 // ImportRequest is POST /api/v1/projects/{project_id}/imports. It carries a
 // normalized external issue batch that the daemon passes to db.ImportBatch.
 type ImportRequest struct {
@@ -1682,6 +1713,8 @@ type ImportRequest struct {
 
 // ImportIssueInput is one normalized issue in an import request.
 type ImportIssueInput struct {
+	ScheduledOn  *string              `json:"scheduled_on,omitempty"`
+	DeadlineOn   *string              `json:"deadline_on,omitempty"`
 	ExternalID   string               `json:"external_id" required:"true"`
 	Title        string               `json:"title" required:"true"`
 	Body         string               `json:"body,omitempty"`
@@ -2009,28 +2042,24 @@ const (
 
 // LocalEmbeddingsStatus reports daemon-wide search setup and its current work.
 type LocalEmbeddingsStatus struct {
-	Provider          string                   `json:"provider" enum:"none,ollama,built_in,other"`
-	Endpoint          string                   `json:"endpoint,omitempty"`
-	Model             string                   `json:"model,omitempty"`
-	Dimensions        int                      `json:"dimensions,omitempty"`
-	DownloadBytes     int64                    `json:"download_bytes"`
-	OllamaAvailable   bool                     `json:"ollama_available"`
-	CanChange         bool                     `json:"can_change"`
-	CanTurnOff        bool                     `json:"can_turn_off,omitempty"`
-	CanRestart        bool                     `json:"can_restart,omitempty"`
-	RestartInProgress bool                     `json:"restart_in_progress,omitempty"`
-	Job               *LocalEmbeddingsJob      `json:"job,omitempty"`
-	Indexing          *LocalEmbeddingsIndexing `json:"indexing,omitempty"`
+	Provider        string                   `json:"provider" enum:"none,ollama,built_in,other"`
+	Endpoint        string                   `json:"endpoint,omitempty"`
+	Model           string                   `json:"model,omitempty"`
+	Dimensions      int                      `json:"dimensions,omitempty"`
+	DownloadBytes   int64                    `json:"download_bytes"`
+	OllamaAvailable bool                     `json:"ollama_available"`
+	CanChange       bool                     `json:"can_change"`
+	CanTurnOff      bool                     `json:"can_turn_off,omitempty"`
+	Job             *LocalEmbeddingsJob      `json:"job,omitempty"`
+	Indexing        *LocalEmbeddingsIndexing `json:"indexing,omitempty"`
 }
 
-// LocalEmbeddingsJob reports the current installation or restart.
+// LocalEmbeddingsJob reports the current installation.
 type LocalEmbeddingsJob struct {
 	State      string `json:"state"`
 	Downloaded int64  `json:"downloaded"`
 	Total      int64  `json:"total"`
 	Error      string `json:"error,omitempty"`
-	// TurningOff marks a restart that applies a saved Turn off.
-	TurningOff bool `json:"turning_off,omitempty"`
 }
 
 // LocalEmbeddingsIndexing reports indexing progress.

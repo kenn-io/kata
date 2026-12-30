@@ -1,0 +1,1 @@
+Turn off search by meaning immediately and remove POST /api/v1/embeddings/local/restart, can_restart, restart_in_progress, and job.turning_off.

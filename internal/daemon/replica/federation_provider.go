@@ -213,6 +213,13 @@ func prepareFederationProvider(
 	}
 	if found {
 		reservation, err := matchFederationProvider(previous, project, store.InstanceUID(), base, catalog, mapping)
+		if err == nil && previous.Credential.Certificate != catalog.CertificatePEM() {
+			reservation.Credential.Certificate = catalog.CertificatePEM()
+			if err := managed.ReplaceManagedFederationCredential(ctx, previous, reservation); err != nil {
+				return previous, false, err
+			}
+			previous = reservation
+		}
 		if err == nil && previous.Credential.Provider.EndedConfirmed {
 			return reservation, true, nil
 		}
@@ -246,7 +253,7 @@ func prepareFederationProvider(
 		return empty, false, err
 	}
 	reservation := config.FederationManagedCredentialReservation{ProjectUID: project.UID, Credential: config.FederationCredential{
-		HubURL: base, Token: token, ManagedByConfig: true,
+		HubURL: base, Certificate: catalog.CertificatePEM(), Token: token, ManagedByConfig: true,
 		HubCatalog: catalog.Name, HubProjectName: mapping.HubProject, SpokeProjectName: mapping.SpokeProject,
 		Provider: &config.FederationProviderCredential{
 			RequestID: uuid.New(), Command: slices.Clone(mapping.CredentialProvider), Intent: mapping.Intent,

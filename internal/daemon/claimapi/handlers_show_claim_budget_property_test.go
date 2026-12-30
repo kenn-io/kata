@@ -1,9 +1,10 @@
+//go:build (linux && !android && (amd64 || arm64)) || (darwin && !ios && arm64) || (windows && (amd64 || arm64))
+
 package claimapi
 
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"net/http"
 	"testing"
@@ -11,7 +12,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"pgregory.net/rapid"
+	"hegel.dev/go/hegel"
 
 	"go.kenn.io/kata/internal/api"
 	"go.kenn.io/kata/internal/config"
@@ -45,9 +46,6 @@ func (s showRefreshProjectFailure) ProjectByID(context.Context, int64) (db.Proje
 }
 
 func TestShowClaimRefreshSetupFailureTimingProperty(t *testing.T) {
-	previousChecks := flag.Lookup("rapid.checks").Value.String()
-	require.NoError(t, flag.Set("rapid.checks", "1000"))
-	defer func() { require.NoError(t, flag.Set("rapid.checks", previousChecks)) }()
 	store := testfix.OpenStore(t)
 	project, issue := daemontest.CreateClaimGateHelperIssue(t, store)
 	_, err := store.UpsertFederationBinding(t.Context(), db.FederationBinding{
@@ -56,10 +54,10 @@ func TestShowClaimRefreshSetupFailureTimingProperty(t *testing.T) {
 		HubProjectUID: "01HZNQ7VFPK1XGD8R5MABCD4AA",
 	})
 	require.NoError(t, err)
-	rapid.Check(t, func(rt *rapid.T) {
+	hegel.Test(t, func(ht *hegel.T) {
 		// Cover both sides of the remote and outer deadlines with fake time.
-		delay := time.Duration(rapid.IntRange(0, 1000).Draw(rt, "delay milliseconds")) * time.Millisecond
-		projectFails := rapid.Bool().Draw(rt, "project lookup fails")
+		delay := time.Duration(hegel.Draw(ht, hegel.Integers(0, 1000))) * time.Millisecond
+		projectFails := hegel.Draw(ht, hegel.Booleans())
 		var got error
 		synctest.Test(t, func(t *testing.T) {
 			cfg := httpd.Config{DB: store, FederationCredentials: showRefreshCredentialFailure{delay: delay}}
@@ -69,11 +67,11 @@ func TestShowClaimRefreshSetupFailureTimingProperty(t *testing.T) {
 			_, _, got = RefreshShowClaimStatus(t.Context(), cfg, issue)
 		})
 		if projectFails {
-			require.ErrorContains(rt, got, "fixture project read failed")
+			require.ErrorContains(ht, got, "fixture project read failed")
 		} else {
-			require.ErrorContains(rt, got, "fixture credential read failed")
+			require.ErrorContains(ht, got, "fixture credential read failed")
 		}
-	})
+	}, hegel.WithTestCases(1000))
 }
 
 func (s showRefreshCredentialFailure) FederationCredential(context.Context, string) (config.FederationCredential, bool, error) {
@@ -89,13 +87,10 @@ func (s showRefreshFailureStore) FederationBindingByProject(ctx context.Context,
 }
 
 func TestShowClaimRefreshBudgetErrorProperty(t *testing.T) {
-	previousChecks := flag.Lookup("rapid.checks").Value.String()
-	require.NoError(t, flag.Set("rapid.checks", "1000"))
-	defer func() { require.NoError(t, flag.Set("rapid.checks", previousChecks)) }()
-	rapid.Check(t, func(rt *rapid.T) {
-		kind := rapid.IntRange(0, 3).Draw(rt, "error kind")
-		wraps := rapid.IntRange(0, 8).Draw(rt, "error wraps")
-		callerCanceled := rapid.Bool().Draw(rt, "caller canceled")
+	hegel.Test(t, func(ht *hegel.T) {
+		kind := hegel.Draw(ht, hegel.Integers(0, 3))
+		wraps := hegel.Draw(ht, hegel.Integers(0, 8))
+		callerCanceled := hegel.Draw(ht, hegel.Booleans())
 		var got error
 		synctest.Test(t, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
@@ -122,20 +117,20 @@ func TestShowClaimRefreshBudgetErrorProperty(t *testing.T) {
 			_, _, got = RefreshShowClaimStatus(ctx, httpd.Config{DB: store}, db.Issue{ProjectID: 1})
 		})
 		if kind == 0 && !callerCanceled {
-			require.NoError(rt, got)
+			require.NoError(ht, got)
 			return
 		}
 		var apiErr *api.APIError
-		require.ErrorAs(rt, got, &apiErr)
+		require.ErrorAs(ht, got, &apiErr)
 		if !callerCanceled {
 			switch kind {
 			case 1:
-				require.Contains(rt, apiErr.Message, "fixture storage failure")
+				require.Contains(ht, apiErr.Message, "fixture storage failure")
 			case 2:
-				require.Equal(rt, http.StatusForbidden, apiErr.Status)
+				require.Equal(ht, http.StatusForbidden, apiErr.Status)
 			case 3:
-				require.Equal(rt, http.StatusServiceUnavailable, apiErr.Status)
+				require.Equal(ht, http.StatusServiceUnavailable, apiErr.Status)
 			}
 		}
-	})
+	}, hegel.WithTestCases(1000))
 }

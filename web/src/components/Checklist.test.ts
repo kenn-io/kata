@@ -99,9 +99,9 @@ describe('Checklist', () => {
     expect(onPatchMetadata).toHaveBeenLastCalledWith('issue-1', { checklist: [] })
   })
 
-  it('keeps a failed rename draft for retry', async () => {
+  it('keeps a failed rename draft for retry and returns focus once it is saved', async () => {
     const onPatchMetadata = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
-    render(Checklist, {
+    const { rerender } = render(Checklist, {
       props: { issue: makeIssue([{ id: 'item-1', text: 'Send', done: false }]), onPatchMetadata },
     })
     await fireEvent.click(screen.getByRole('button', { name: 'Rename Send' }))
@@ -109,6 +109,8 @@ describe('Checklist', () => {
     await fireEvent.input(rename, {
       target: { value: 'Send report' },
     })
+    await fireEvent.keyDown(rename, { key: 'Escape', isComposing: true })
+    expect(rename.isConnected).toBe(true)
     await fireEvent.keyDown(rename, { key: 'Enter', keyCode: 229 })
     expect(onPatchMetadata).not.toHaveBeenCalled()
     await fireEvent.keyDown(rename, { key: 'Enter' })
@@ -123,6 +125,16 @@ describe('Checklist', () => {
     expect(onPatchMetadata).toHaveBeenLastCalledWith('issue-1', {
       checklist: [{ id: 'item-1', text: 'Send report', done: false }],
     })
+    await rerender({
+      issue: makeIssue([{ id: 'item-1', text: 'Send report', done: false }]),
+      onPatchMetadata,
+    })
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: 'Rename Send report' }),
+      ),
+    )
+    expect(screen.queryByRole('textbox', { name: 'Rename checklist item' })).toBeNull()
   })
 
   it('clears the add-item draft when the selected task changes', async () => {

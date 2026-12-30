@@ -1,4 +1,4 @@
-.PHONY: build install homebrew test test-short test-stress test-federation-docker lint vet clean fmt nilaway openapi api-generate api-check api-breaking tui tui-demo docs-install docs-build docs-serve docs-preview docs-check docs-screenshots docs-assets-branch kata-ui-check kata-ui-test kata-ui-pack-check web-install web-generate web-check web-audit web-test web-test-unit web-test-browser web-e2e web-build web-embed web-assets-check web-release-check web-dev
+.PHONY: build install homebrew test test-short test-stress test-federation-docker lint vet vet-windows clean fmt nilaway openapi api-generate api-check api-breaking tui tui-demo docs-install docs-build docs-serve docs-preview docs-check docs-screenshots docs-assets-branch kata-ui-check kata-ui-test kata-ui-pack-check web-install web-generate web-check web-audit web-test web-test-unit web-test-browser web-e2e web-build web-embed web-assets-check web-release-check web-dev
 
 GOFLAGS_TEST := -shuffle=on
 FEDERATION_STRESS_TIMEOUT ?= 2m
@@ -123,9 +123,13 @@ openapi: api-generate
 test-short:
 	env -u KATA_AUTH_TOKEN -u KATA_TRUST_PRIVATE_NETWORK go test -short $(GOFLAGS_TEST) ./...
 
-# gotestsum places packages after Go flags, so use Rapid's environment setting.
+# Hegel reads these settings. Shrinking reruns a workload thousands of times, so
+# leave that phase out: a failure still prints an option that replays it. In CI
+# Hegel fixes its seed and saves no failures, so ask for new workloads on every
+# run and a database, which lets a rerun repeat the failure it follows.
 test-stress:
-	RAPID_CHECKS=5 go tool gotestsum --format pkgname-and-test-fails --format-icons text \
+	HEGEL_TEST_CASES=5 HEGEL_PHASES=explicit,reuse,generate HEGEL_DERANDOMIZE=false HEGEL_DATABASE=.hegel/examples \
+		go tool gotestsum --format pkgname-and-test-fails --format-icons text \
 		--jsonfile gotestsum/federation-stress.json --rerun-fails=2 \
 		--rerun-fails-report gotestsum/federation-stress-reruns.txt --packages ./e2e -- \
 		-tags federation_stress -run 'TestFederationStress|TestFederationFailpoint' -count=1 -timeout $(FEDERATION_STRESS_TIMEOUT)
@@ -177,7 +181,7 @@ endif
 # a faster engine. Each fastgcl release supports exactly one golangci-lint
 # version, so update both together. The directory also holds the per-package
 # results that lint and nilaway reuse.
-FASTGCL_VERSION := v0.0.4
+FASTGCL_VERSION := v0.0.6
 GOLANGCI_LINT_DIR := $(CURDIR)/.cache/golangci-lint
 CUSTOM_GCL := $(GOLANGCI_LINT_DIR)/custom-gcl-$(FASTGCL_VERSION)
 
@@ -206,6 +210,11 @@ lint: $(CUSTOM_GCL) lint-workflow-retries lint-install-scripts
 
 vet:
 	go vet ./...
+
+# Type checks and vets the Windows build of every package. go vet compiles all
+# dependencies for Windows first; golangci-lint reads their source instead.
+vet-windows: $(CUSTOM_GCL)
+	GOOS=windows GOLANGCI_LINT_CACHE="$(GOLANGCI_LINT_DIR)" "$(CUSTOM_GCL)" run --config .golangci.vet.yml ./...
 
 nilaway: $(CUSTOM_GCL)
 	GOLANGCI_LINT_CACHE="$(GOLANGCI_LINT_DIR)" "$(CUSTOM_GCL)" run --config .golangci.nilaway.yml ./...

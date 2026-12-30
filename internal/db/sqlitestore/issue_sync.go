@@ -261,7 +261,8 @@ func (d *Store) NextIssueSyncDue(ctx context.Context, provider string, staleBefo
 		  JOIN issue_sync_status s ON s.binding_id = b.id
 		  JOIN projects p ON p.id = b.project_id
 		 WHERE b.provider = ? AND b.enabled = 1 AND p.deleted_at IS NULL
-		   AND (s.sync_started_at IS NULL OR s.sync_started_at < ?)`, provider, staleBefore.UTC().Format(sqliteTimeFormat)).Scan(&millis)
+		   AND (s.sync_started_at IS NULL OR (s.sync_started_at < ? AND COALESCE(s.last_attempt_at, '') < ?))`,
+		provider, staleBefore.UTC().Format(sqliteTimeFormat), staleBefore.UTC().Format(sqliteTimeFormat)).Scan(&millis)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("next issue sync deadline: %w", err)
 	}
@@ -289,13 +290,13 @@ func (d *Store) ListDueIssueSyncBindings(ctx context.Context, provider string, n
 		 WHERE b.provider = ?
 		   AND b.enabled = 1
 		   AND p.deleted_at IS NULL
-		   AND (s.sync_started_at IS NULL OR s.sync_started_at < ?)
+		   AND (s.sync_started_at IS NULL OR (s.sync_started_at < ? AND COALESCE(s.last_attempt_at, '') < ?))
 		   AND (
 		       s.last_attempt_at IS NULL
 		       OR round(unixepoch(?, 'subsec') * 1000) >= round(unixepoch(s.last_attempt_at, 'subsec') * 1000) + b.interval_seconds * 1000
 		   )
 		 ORDER BY COALESCE(s.last_attempt_at, ''), b.id
-		 LIMIT ?`, provider, staleBefore.UTC().Format(sqliteTimeFormat), now.UTC().Format(sqliteTimeFormat), limit)
+		 LIMIT ?`, provider, staleBefore.UTC().Format(sqliteTimeFormat), staleBefore.UTC().Format(sqliteTimeFormat), now.UTC().Format(sqliteTimeFormat), limit)
 	if err != nil {
 		return nil, fmt.Errorf("list due issue sync bindings: %w", err)
 	}
@@ -344,9 +345,9 @@ func (d *Store) ClaimIssueSyncBinding(ctx context.Context, bindingID int64, prov
 			          AND gb.enabled = 1
 			          AND p.deleted_at IS NULL
 			   )
-			   AND (sync_started_at IS NULL OR sync_started_at < ?)`,
+			   AND (sync_started_at IS NULL OR (sync_started_at < ? AND COALESCE(last_attempt_at, '') < ?))`,
 			now.UTC().Format(sqliteTimeFormat), now.UTC().Format(sqliteTimeFormat),
-			binding.ID, provider, staleBefore.UTC().Format(sqliteTimeFormat))
+			binding.ID, provider, staleBefore.UTC().Format(sqliteTimeFormat), staleBefore.UTC().Format(sqliteTimeFormat))
 		if err != nil {
 			return db.IssueSyncBinding{}, false, fmt.Errorf("claim issue sync binding: %w", err)
 		}
@@ -358,6 +359,28 @@ func (d *Store) ClaimIssueSyncBinding(ctx context.Context, bindingID int64, prov
 			return db.IssueSyncBinding{}, false, fmt.Errorf("commit issue sync claim: %w", err)
 		}
 		return binding, affected > 0, nil
+	})
+}
+
+// RenewIssueSyncClaim extends a claim whose run made progress. The start time
+// stays the claim's identity, so renewal keeps every guard of the run valid.
+func (d *Store) RenewIssueSyncClaim(ctx context.Context, bindingID int64, startedAt, now time.Time) error {
+	return d.RetryTransient(ctx, func() error {
+		res, err := d.ExecContext(ctx, `
+			UPDATE issue_sync_status
+			   SET last_attempt_at = ?
+			 WHERE binding_id = ?
+			   AND sync_started_at = ?`,
+			now.UTC().Format(sqliteTimeFormat), bindingID, startedAt.UTC().Format(sqliteTimeFormat))
+		if err != nil {
+			return fmt.Errorf("renew issue sync claim: %w", err)
+		}
+		if affected, err := res.RowsAffected(); err != nil {
+			return fmt.Errorf("read issue sync renewal affected rows: %w", err)
+		} else if affected == 0 {
+			return db.ErrIssueSyncAlreadyRunning
+		}
+		return nil
 	})
 }
 
@@ -381,6 +404,7 @@ func (d *Store) RecordIssueSyncSuccess(ctx context.Context, p db.IssueSyncSucces
 		res, err := tx.ExecContext(ctx, `
 			UPDATE issue_sync_status
 			   SET sync_started_at = CASE WHEN ? THEN sync_started_at ELSE NULL END,
+			       last_attempt_at = sync_started_at,
 			       last_success_at = CASE WHEN ? = '' THEN ? ELSE last_success_at END,
 			       last_error_at = CASE WHEN ? = '' THEN NULL ELSE ? END,
 			       last_error = NULLIF(?, ''),
@@ -436,6 +460,7 @@ func (d *Store) RecordIssueSyncError(ctx context.Context, p db.IssueSyncErrorPar
 		res, err := tx.ExecContext(ctx, `
 			UPDATE issue_sync_status
 			   SET sync_started_at = CASE WHEN ? THEN sync_started_at ELSE NULL END,
+			       last_attempt_at = sync_started_at,
 			       last_error_at = ?,
 			       last_error = ?
 			 WHERE binding_id = ?

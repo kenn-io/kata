@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.kenn.io/kata/internal/db"
 	"go.kenn.io/kata/internal/testenv"
+	"go.kenn.io/kata/internal/tui/schedtext"
 	"go.kenn.io/kata/internal/tui/tuiclient"
 	"go.kenn.io/kit/tui/splitlayout"
 )
@@ -211,7 +212,7 @@ func TestDatesFormRefusesTextThatIsNotADate(t *testing.T) {
 
 			assert.Nil(t, cmd, "nothing is sent")
 			assert.Equal(t, inputDatesForm, h.m.input.kind, "the form stays open")
-			assert.Equal(t, "Deadline must be "+dateInputHint+".", h.m.input.err)
+			assert.Equal(t, "Deadline must be "+schedtext.DateHint+".", h.m.input.err)
 			assert.Equal(t, before, h.revision())
 			assert.Empty(t, h.stored())
 		})

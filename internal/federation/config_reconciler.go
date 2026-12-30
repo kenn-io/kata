@@ -1177,6 +1177,7 @@ func preflightMapping(
 		}
 		pendingCredential := config.FederationCredential{
 			HubURL:       hubBaseURL,
+			Certificate:  catalog.CertificatePEM(),
 			HubProjectID: hubProject.ID,
 			Token:        token,
 			Capabilities: capabilities.API,
@@ -1289,6 +1290,7 @@ func convergeLocalMapping(
 ) (bool, error) {
 	if preflight.hasBinding &&
 		preflight.credential.credential.ManagedByConfig &&
+		preflight.credential.credential.Certificate == credential.Certificate &&
 		bindingOperational(preflight.binding, preflight.credential.credential) {
 		return false, nil
 	}
@@ -1616,6 +1618,7 @@ func withManagementMetadata(
 ) config.FederationCredential {
 	credential.ManagedByConfig = true
 	credential.HubCatalog = catalog.Name
+	credential.Certificate = catalog.CertificatePEM()
 	credential.HubProjectName = mapping.HubProject
 	credential.RequestedActor = mapping.Actor
 	credential.SpokeProjectName = mapping.SpokeProject

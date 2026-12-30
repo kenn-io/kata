@@ -15,6 +15,7 @@ import (
 	"go.kenn.io/kit/agenthook"
 
 	"go.kenn.io/kata/internal/client"
+	"go.kenn.io/kata/internal/textsafe"
 )
 
 // Hint suggests the next command to a person or an agent.
@@ -36,7 +37,7 @@ func ReportHint(cmd *cobra.Command, body []byte, hints ...Hint) ([]byte, error) 
 			return body, nil
 		}
 		for _, hint := range hints {
-			if _, err := fmt.Fprintln(cmd.ErrOrStderr(), "Hint: "+hint.Message); err != nil {
+			if _, err := fmt.Fprintln(cmd.ErrOrStderr(), "Hint: "+textsafe.Prose(hint.Message)); err != nil {
 				return body, err
 			}
 		}

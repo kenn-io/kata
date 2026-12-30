@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -28,9 +29,12 @@ func publishPlanePrefix() string {
 	return "/api/v1/workspaces/example-workspace/projects/" + testProjectID + "/"
 }
 func TestPublishPlaneEscapedBodyAndRecovery(t *testing.T) {
-	for _, tc := range []struct{ body, html string }{
-		{"", ""},
-		{"# Heading\n\n**bold** and [link](https://example.com)", `<h1>Heading</h1>` + "\n" + `<p><strong>bold</strong> and <a href="https://example.com">link</a></p>` + "\n"},
+	for _, tc := range []struct{ body, html, imported string }{
+		{"", "", ""},
+		{"# Heading\n\n**bold** and [link](https://example.com)", `<h1>Heading</h1>` + "\n" + `<p><strong>bold</strong> and <a href="https://example.com">link</a></p>` + "\n", "# Heading\n\n**bold** and [link](https://example.com)"},
+		{"Run `x <y>` or kata show <ref> with Vec<String>.\n\n<details>\n**note**\n</details>\n\n<script>alert(1)</script>",
+			"<p>Run <code>x &lt;y&gt;</code> or kata show &lt;ref&gt; with Vec&lt;String&gt;.</p>\n<p>&lt;details&gt;\n<strong>note</strong>\n&lt;/details&gt;</p>\n<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>\n",
+			"Run `x <y>` or kata show &lt;ref&gt; with Vec&lt;String&gt;.\n\n&lt;details&gt; **note** &lt;/details&gt;\n\n&lt;script&gt;alert(1)&lt;/script&gt;"},
 	} {
 		body := tc.body
 		t.Run(body, func(t *testing.T) {
@@ -51,7 +55,7 @@ func TestPublishPlaneEscapedBodyAndRecovery(t *testing.T) {
 					require.Equal(t, map[string]any{"name": "Native 🐟", "description_html": tc.html, "state": unstartedStateID}, payload)
 					markdown, err := descriptionMarkdown(payload["description_html"].(string), "https://example.com")
 					require.NoError(t, err)
-					require.Equal(t, body, markdown)
+					require.Equal(t, tc.imported, markdown)
 					w.WriteHeader(201)
 					sendPlaneJSON(t, w, wireItem())
 				case publishPlanePrefix() + "work-items/" + testItemID + "/":
@@ -81,7 +85,7 @@ func TestPublishPlaneEscapedBodyAndRecovery(t *testing.T) {
 	}
 }
 func TestPublishPlaneOneSendAndPreflight(t *testing.T) {
-	for _, scenario := range []string{"drop", "503", "malformed", "redirect", "wrong_project", "read_failure", "no_open_state", "denied", "admission", "oversize"} {
+	for _, scenario := range []string{"drop", "400", "409", "503", "malformed", "redirect", "wrong_project", "read_failure", "no_open_state", "denied", "admission", "oversize"} {
 		t.Run(scenario, func(t *testing.T) {
 			creates := 0
 			readbacks := 0
@@ -111,8 +115,10 @@ func TestPublishPlaneOneSendAndPreflight(t *testing.T) {
 						require.NoError(t, err)
 						require.NoError(t, conn.Close())
 						return
-					case "503":
-						w.WriteHeader(503)
+					case "400", "409", "503":
+						status, err := strconv.Atoi(scenario)
+						require.NoError(t, err)
+						w.WriteHeader(status)
 						return
 					case "malformed":
 						w.WriteHeader(201)
@@ -170,6 +176,8 @@ func TestPublishPlaneOneSendAndPreflight(t *testing.T) {
 				return
 			}
 			require.Error(t, err)
+			_, definitive := errors.AsType[*issuesync.DefinitiveCreateError](err)
+			require.Equal(t, scenario == "400", definitive, "only a proven rejection may allow another create")
 			if scenario == "admission" {
 				require.Zero(t, creates)
 			} else {

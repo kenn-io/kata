@@ -1,7 +1,7 @@
 ---
 title: Configuration
 description: Reference Kata environment variables, workspace files, daemon settings, authentication, and integrations.
-last_edited: 2026-12-25
+last_edited: 2026-12-29
 ---
 
 # Configuration
@@ -495,7 +495,44 @@ for registration, isolated credentials, PostgreSQL restrictions, and recovery.
 Committed `.kata.toml` files bind the project name only. Do not put daemon
 routing or tokens there.
 
-A catalog entry's bearer credential uses `token` > `token_file` > `token_env`.
+### Named remote daemons
+
+Use [`kata daemon remote`](cli.md#manage-named-remotes) to save an entry in
+`<KATA_HOME>/config.toml`. Select it with `--daemon team`, a workspace's
+`[server].daemon = "team"`, or the top-level `active_daemon`. A URL supplied
+through `KATA_SERVER` or `[server].url` does not select the entry, even if
+the addresses match.
+
+```toml
+active_daemon = "team"
+
+[[daemon]]
+name = "team"
+url = "https://kata.example.test"
+credential_provider = ["example-helper", "token", "--profile", "team"]
+```
+
+For an HTTPS server with a self-signed certificate or a private certificate
+authority, set `certificate` in the entry to the PEM **text** of one or more
+X.509 certificates. Use a TOML multiline string or
+[read the PEM from a file during setup](../operations/remote-daemon.md#client-setup).
+Get the certificates from a trusted administrator. Kata rejects empty
+bundles, private keys and other non-certificate blocks.
+
+When set, these certificates replace the system roots for this entry only.
+Kata requires TLS 1.2 or later and verifies the URL's DNS name or IP address
+against the certificate's subject alternative names. Probes use the same
+trust settings. Redirects must stay on the original scheme, host and port.
+To rotate trust, include both certificates during the transition, then
+remove the old one. Restart long-running clients to load changed settings.
+
+When you enroll a project or connect a bridge through this entry, Kata saves
+the certificate bundle with the project grant. Sync and disconnect use that
+bundle and the project's own token, even after a restart. After changing the
+bundle, let configured project mappings reconcile and reconnect existing
+bridges to refresh their saved certificates.
+
+A catalog entry's static bearer credential uses `token` > `token_file` > `token_env`.
 On a device, prefer `token_file` to keep the token out of `config.toml`:
 
 ```toml
@@ -518,6 +555,49 @@ stops without fallback. `KATA_AUTH_TOKEN` replaces a remote entry's credential,
 so Kata does not read its file or variable in that case. Hub administration
 uses only the hub's catalog credential, and the local daemon's global token
 never replaces it.
+
+#### Renewable daemon tokens
+
+Use `credential_provider` on a URL entry instead of `token`, `token_file`
+or `token_env`. Combining them is an error. The usual remote
+`KATA_AUTH_TOKEN` override skips the helper and keeps the certificate policy.
+This helper supplies a bearer token for daemon API calls. A
+[federation project provider](#credential-provider) uses a separate protocol.
+
+Only configure a program you trust. Kata runs the argument array directly
+under your account with your environment, without a shell. It writes one
+newline-terminated JSON object to stdin with the configured daemon URL,
+then closes stdin. Helpers that don't need the endpoint can ignore this input.
+
+```json
+{"version":1,"endpoint":"https://kata.example.test"}
+```
+
+The helper has 60 seconds to write one JSON object to stdout and exit
+successfully. The output limit is 16 KiB, including whitespace. Kata
+discards stderr.
+
+```json
+{"version":1,"token":"example-access","expires_at":"2030-01-01T12:00:00Z"}
+```
+
+`token` must be nonempty printable ASCII without spaces. If supplied,
+`expires_at` must be a future RFC 3339 timestamp. Kata caches the token in
+memory for that connection. When it receives the token, Kata reserves 10%
+of its remaining lifetime, up to 30 seconds, for requests in transit. The
+first request in that window renews the token. For example, a token with
+one minute left renews six seconds before expiry if a request arrives then.
+Without an expiry, the token lasts until the client exits or the server
+rejects it.
+
+Concurrent requests share a refresh. Canceling a request or reaching its
+deadline stops that request's wait. The helper can finish for other callers
+within its own 60-second limit. A 401 invalidates only the token lease used
+for that request. Kata returns the 401 without replaying
+the request. The next request can obtain a new token. Helper failure stops
+the request without trying other credentials.
+
+### Plain HTTP for a workspace
 
 For trusted private-network hostnames that cannot be represented as literal
 non-public IP addresses, opt in per target:
@@ -890,9 +970,9 @@ without a client present, run an explicit daemon service.
 
 A hidden browser tab closes its live update connection, so it doesn't keep the
 daemon running. With `autostart_idle_timeout` on, an auto-started daemon can exit
-while all your Kata tabs are hidden. Run `kata ui` to start it again. By default,
-it opens at a new address and the old tab stays disconnected, so copy any unsaved
-text from the old tab.
+while all your Kata tabs are hidden. Run `kata ui` to start it again. It opens at
+the same address unless another program has taken the port. If the address
+changes, the old tab stays disconnected, so copy any unsaved text from it.
 
 The optional top-level `timezone` supplies the default for date-only and local
 date-time schedules and deadlines without an explicit zone or issue timezone.
@@ -918,18 +998,30 @@ account-bound target records each write as the token's account, the same as
 target's authenticated capabilities.
 
 `[web].listen` selects the browser listener when the normal daemon transport
-cannot also serve HTTP. If you omit it, Kata binds `127.0.0.1:0`, lets the
-operating system assign an available port, and publishes the resolved URL
-through `kata daemon status`. Setting `[web].listen` with port `0` behaves the
-same way; set a nonzero port when you need a fixed browser origin. The
-top-level `listen` remains the daemon API listener and is shared with the
-browser when it is TCP, including on Windows and in hosted mode.
+cannot also serve HTTP. If you omit it, Kata uses `127.0.0.1` with a free port
+and shows the address in `kata daemon status`. It saves the port for each data
+folder and database, and uses it again each time it starts. If another program
+has taken the port, Kata picks a free one and saves that instead. Setting
+`[web].listen` with port `0` behaves the same way, but with `[web].public_origin`
+set, Kata doesn't save the port. With a Unix-socket API, set a nonzero port when
+the address must never change. The top-level `listen` remains the daemon API listener and is
+shared with the browser when it is TCP, including on Windows and in hosted mode.
+With a TCP `listen`, Kata doesn't open `[web].listen`, but startup still rejects
+a value that isn't allowed.
+
+When the TCP `listen` address is non-loopback, Kata also opens a browser address
+on `127.0.0.1` with a free port and reports it through `kata daemon status`.
+It saves and reuses this port in the same way. A changed port [resets browser preferences and breaks bookmarks](../guide/web-ui.md#browser-authority-and-deployment).
+Kata does not open this address with `[auth].require_token_identity`,
+trusted-proxy authentication, `[web].public_origin`, or `--insecure-readonly`.
+See [Browser authority and deployment](../guide/web-ui.md#browser-authority-and-deployment)
+for who can use it.
 
 On a direct-loopback origin, a fresh browser tab transparently receives a
 local-web session. A static daemon token does not disable this owner-local
-path. Kata disables it when the listener or public origin is non-loopback, a
-forwarding header is present, or identity or trusted-proxy authentication is
-configured. Authenticated browser requests still require both the HttpOnly
+path. Kata disables it when the address you open or the public origin is
+non-loopback and not in `[web].local_hostnames`, a forwarding header is present, or identity or trusted-proxy
+authentication is configured. Authenticated browser requests still require both the HttpOnly
 cookie and the tab-local session header. If the browser listener is itself
 named in `[auth.proxy].trusted_proxy_listeners`, the browser transparently
 exchanges the proxy-asserted actor for that tab-scoped session instead of
@@ -941,6 +1033,27 @@ Kata. It must contain only scheme and authority, with no credentials, path,
 query, or fragment. Kata never derives this security boundary from forwarded
 request headers. The proxy must preserve streaming for `/api/v1/events/stream`
 and route the SPA, assets, session endpoints, and data API to the same daemon.
+
+`[web].local_hostnames` lists exact hostnames that reach Kata only from the
+computer it runs on. When it includes the `public_origin` hostname, the browser
+signs in without a token, as it does on `127.0.0.1`, and plain HTTP does not need
+`trust_private_network`:
+
+```toml
+[web]
+listen = "127.0.0.1:7788"
+public_origin = "http://kata.localhost"
+local_hostnames = ["kata.localhost"]
+```
+
+Entries have no scheme, port, wildcard, or IP address. Every listen address must be
+loopback, and requests with a forwarding header still need a token. Kata does not
+start if `public_origin` is missing or names another host, or if you also set
+`allowed_hosts`, `[auth.proxy]`, or
+`[auth].allow_unauthenticated_private_network_writes`. With
+`require_token_identity`, the browser asks for a token, and plain HTTP needs
+`trust_private_network` as usual. See
+[Use a local hostname](../guide/web-ui.md#use-a-local-hostname) for the proxy setup.
 
 `[web].allowed_hosts` is an exact allowlist of additional HTTP `Host`
 authorities accepted by a shared TCP listener. Use it when a daemon bound to a
@@ -1190,12 +1303,12 @@ credential_provider = ["access-helper", "credentials", "--profile", "work"]
 | `intent` | Required: `read_only`, `collaborate`, or `migrate`. |
 | `credential_provider` | Nonempty executable/argument array. Kata executes it directly, without a shell. |
 | `actor` | Must be absent; the provider supplies the approved actor. |
-| Catalog `token`, `token_file`, `token_env` | Must be absent for a provider mapping. |
+| Catalog `token`, `token_file`, `token_env`, `credential_provider` | Must be absent for a provider mapping. |
 
 Provider mappings require HTTPS even if the catalog sets `allow_insecure`. The
 helper approves a credential for an exact HTTPS destination, and the catalog's
-plaintext opt-in does not change that contract. When you use a private
-certificate authority, install the hub's CA in the daemon's trust store.
+plaintext opt-in does not change that contract. To trust a private certificate
+authority for this hub alone, set [`certificate` on the named daemon](#named-remote-daemons).
 
 Each `intent` value controls what the hub grants:
 
@@ -1529,10 +1642,12 @@ recorded shared choice allows it to download missing built-in files; otherwise,
 run the setup command to approve the download. Older Kata releases reject the
 `local` key.
 
-Set `off = true` in `[search.embeddings]` and restart the daemon to use word
-matching. This overrides saved, environment, and shared providers while keeping
-their settings. Turn on search by meaning to remove `off` and restore the
-provider. Older Kata releases reject the `off` key.
+To use word matching, choose **Turn off** in Settings, which sets `off = true` in
+`[search.embeddings]` and takes effect without a restart. If you edit the file
+yourself, restart the daemon. `off` overrides saved, environment, and shared
+providers while keeping their settings. Turn on search by meaning to remove `off`
+and restore the provider. On SQLite, if Kata has no provider of its own, it uses
+the current shared choice. Older Kata releases reject the `off` key.
 
 Set `comments = true` to [find decisions in comments](../guide/semantic-search.md#find-decisions-in-comments).
 The default is `false`. Restart the daemon after changing this setting.

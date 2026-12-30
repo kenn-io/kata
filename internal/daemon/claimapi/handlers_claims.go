@@ -798,7 +798,7 @@ func newClaimForwardClientWithTimeout(ctx context.Context, binding db.Federation
 	cred = config.FederationTransportCredential(
 		binding.HubURL, binding.HubProjectID, binding.AllowInsecure, cred,
 	)
-	client, err := newClaimHubClientWithTimeout(ctx, cred.HubURL, cred.Token, cred.AllowInsecure, cred.Signing, timeout)
+	client, err := newClaimHubClientWithTimeout(ctx, cred, timeout)
 	if err != nil {
 		return nil, config.FederationCredential{}, api.NewError(http.StatusServiceUnavailable, "federation_offline", err.Error(), "", nil)
 	}
@@ -1032,16 +1032,15 @@ func newClaimHubClient(
 	allowInsecure bool,
 	signing *signingpolicy.Source,
 ) (*ClaimHubClient, error) {
-	return newClaimHubClientWithTimeout(ctx, baseURL, token, allowInsecure, signing, defaultClaimHubHTTPTimeout)
+	return newClaimHubClientWithTimeout(ctx, config.FederationCredential{
+		HubURL: baseURL, Token: token, AllowInsecure: allowInsecure, Signing: signing,
+	}, defaultClaimHubHTTPTimeout)
 }
 
 func newClaimHubClientWithTimeout(
-	ctx context.Context,
-	baseURL, token string,
-	allowInsecure bool,
-	signing *signingpolicy.Source,
-	timeout time.Duration,
+	ctx context.Context, credential config.FederationCredential, timeout time.Duration,
 ) (*ClaimHubClient, error) {
+	baseURL, token, signing := credential.HubURL, credential.Token, credential.Signing
 	httpClient, err := newClaimHubHTTPClient(ctx, baseURL, timeout)
 	if err != nil {
 		if errors.Is(err, ErrClaimHubTransportUnavailable) {
@@ -1053,7 +1052,8 @@ func newClaimHubClientWithTimeout(
 		}
 		return nil, err
 	}
-	if err := configureClaimHubBearerClient(httpClient, baseURL, token, allowInsecure); err != nil {
+	trustPrivateNetwork := !credential.AllowInsecure && config.ResolvedBearerTrustPrivateNetwork()
+	if err := credential.ConfigureBearerClient(httpClient, trustPrivateNetwork); err != nil {
 		return nil, err
 	}
 	if signing != nil {
@@ -1066,17 +1066,6 @@ func newClaimHubClientWithTimeout(
 		BaseURL: strings.TrimRight(baseURL, "/"),
 		Client:  httpClient,
 	}, nil
-}
-
-// configureClaimHubBearerClient pins the hub's own token to the hub origin.
-// This is a hub client, never the local daemon: the local daemon's global
-// token must never reach it.
-func configureClaimHubBearerClient(c *http.Client, baseURL, token string, allowInsecure bool) error {
-	policy := config.BearerPolicy{AllowInsecurePlaintext: allowInsecure}
-	if !allowInsecure {
-		policy.TrustPrivateNetwork = config.ResolvedBearerTrustPrivateNetwork()
-	}
-	return policy.ConfigureClient(c, baseURL, token)
 }
 
 var claimHubTransportForTest func(baseURL string) http.RoundTripper

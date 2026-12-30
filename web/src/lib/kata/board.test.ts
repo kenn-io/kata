@@ -152,6 +152,32 @@ describe('buildBoard', () => {
     expect(isEpic(board.columns[0]!.issues[0]!)).toBe(true)
   })
 
+  it('folds only same-column descendants and keeps inner folds when the parent opens', () => {
+    const parent = { uid: 'epic', short_id: 'epic' }
+    const issues = [
+      issue('epic'),
+      issue('child', { parent }),
+      issue('grandchild', { parent: { uid: 'child', short_id: 'child' } }),
+      issue('elsewhere', { parent, owner: 'user-a' }),
+      issue('done', { status: 'closed' }),
+      issue('subtask', { status: 'closed', parent: { uid: 'done', short_id: 'done' } }),
+    ]
+    const folded = new Set(['epic', 'child', 'done'])
+    const board = buildBoard(issues, { now, folded })
+    const open = board.columns[0]!
+    expect(open.issues.map((i) => i.uid)).toEqual(['epic'])
+    expect(open.descendants.get('epic')).toBe(2)
+    expect(open.total).toBe(3)
+    expect(board.columns[1]!.issues.map((i) => i.uid)).toEqual(['elsewhere'])
+
+    expect(board.columns[3]!.issues.map((i) => i.uid)).toEqual(['done', 'subtask'])
+
+    folded.delete('epic')
+    const expanded = buildBoard(issues, { now, folded }).columns[0]!
+    expect(expanded.issues.map((i) => i.uid)).toEqual(['epic', 'child'])
+    expect(expanded.descendants.get('child')).toBe(1)
+  })
+
   it('pages Done locally or reports the server total', () => {
     const closed = Array.from({ length: defaultDoneLimit + 5 }, (_, n) =>
       issue(`c${n}`, {

@@ -442,6 +442,7 @@ type LeaveFederationReplicaInput struct {
 // CreateFederationReplicaInput is the spoke join/adoption request body.
 type CreateFederationReplicaInput struct {
 	HubURL                 string `json:"hub_url"`
+	Certificate            string `json:"certificate,omitempty"`
 	HubProjectID           int64  `json:"hub_project_id"`
 	HubProjectUID          string `json:"hub_project_uid"`
 	ProjectName            string `json:"project_name"`

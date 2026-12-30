@@ -97,7 +97,7 @@ func (s *ticktickPublishSession) Create(ctx context.Context, issue db.Issue, adm
 		s.session.client.deferRequests(res.Header.Get("Retry-After"))
 	}
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return zero, fmt.Errorf("TickTick creation failed (HTTP %d)", res.StatusCode)
+		return zero, issuesync.RejectedCreate(&issuesync.StatusError{Message: fmt.Sprintf("TickTick creation failed (HTTP %d)", res.StatusCode), HTTPStatus: res.StatusCode})
 	}
 	response, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes+1))
 	if err != nil || len(response) > maxResponseBytes {

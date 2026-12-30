@@ -64,6 +64,11 @@ structure:
   someone could legitimately choose those exact strings as an owner name.
 - Values containing whitespace, quotes, or control characters use double quotes
   with Go/JSON-style escaping. Simple tokens stay unquoted.
+- Terminal escape sequences, control characters, and invisible or
+  direction-changing characters are removed. Titles, bodies, and messages keep
+  U+200C and U+200D where they change how the text reads: in Persian and other
+  Arabic-script words, next to an Indic virama, and inside joined emoji. Names
+  and refs never keep them. Use `--json` for the exact text.
 
 ### Version
 
@@ -197,6 +202,17 @@ as opaque and pass the same filters on the next request. See the
 [CLI reference](cli.md) for the CLI flags and
 [HTTP listing](http-api.md#listing-issues) for the scan contract.
 
+A ranked search reports `complete=true` when every match it found fits in the
+results, neither words nor meaning reached the 200-match limit, and the header
+has no `degraded=`. It covers only what the meaning index already holds: issues
+and comments that are new, recently edited, or skipped by the indexer may be
+missing from meaning matches. In a project synced directly from a hub, that is
+the hub's index, so changes the hub hasn't received or indexed may be missing
+too.
+
+A hybrid or semantic search with `--include-deleted` always reports
+`complete=false`, because deleted issues match only by words.
+
 When a search header says `complete=false`, check for a cursor:
 
 - With `next_cursor=<cursor>`, more matches follow. Repeat the same query and
@@ -263,13 +279,13 @@ can inspect these read-only commands before running the separately confirmed
 `semantic`) to show which strategy actually ran. By default, if an embedding
 endpoint is configured but can't serve a query, the search falls back to lexical
 and adds `degraded=<reason>`. With `--hybrid` or `--semantic`, it returns an error
-instead. `degraded=` also appears without a fallback, when filters leave the
-semantic results incomplete. Result rows carry `matched=` listing the
-contributing FTS column names, and add `semantic` to that list when the vector
-leg matched the row:
+instead. `degraded=` also appears without a fallback, when filters or issues with
+many matching passages leave the semantic results incomplete. Result rows carry
+`matched=` listing the contributing FTS column names, and add `semantic` to that
+list when the vector leg matched the row:
 
 ```text
-OK search count=1 query="login safari" mode=hybrid complete=false
+OK search count=1 query="login safari" mode=hybrid complete=true
 - issue=abc4 score=0.0328 status=open matched=semantic,title title="Login callback double-submits on Safari" owner=agent-a priority=1 revision=4 excerpt="The callback can submit twice after the auth redirect."
 ```
 

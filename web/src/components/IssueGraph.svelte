@@ -78,15 +78,14 @@
     layoutDirection: null,
   }
   const graphPreference = graphSetting()
-  const initialGraphPreferences = graphPreference.value
+  const {
+    contextDepth,
+    depthLimit,
+    layoutMode,
+    layoutDirection: graphDirectionOverride,
+  } = $derived(graphPreference.value)
 
   let hideDone = $state(false)
-  let contextDepth = $state<KataGraphContextDepth>(initialGraphPreferences.contextDepth)
-  let depthLimit = $state<KataGraphDepthLimit>(initialGraphPreferences.depthLimit)
-  let layoutMode = $state<KataGraphLayoutMode>(initialGraphPreferences.layoutMode)
-  let graphDirectionOverride = $state<KataGraphLayoutDirection | null>(
-    initialGraphPreferences.layoutDirection,
-  )
   let effectiveLayoutDirection = $derived(graphDirectionOverride ?? layoutDirection)
   let layoutedPositions = $state.raw<ReadonlyMap<string, LayoutPosition>>(new Map())
   let layoutedKey = $state('')
@@ -185,7 +184,7 @@
         id: `depth-${option.value}`,
         label: option.label,
         active: depthLimit === option.value,
-        onSelect: () => setDepthLimit(option.value),
+        onSelect: () => writeGraphPreferences({ depthLimit: option.value }),
       })),
     },
     {
@@ -194,7 +193,7 @@
         id: `context-${option.value}`,
         label: option.label,
         active: contextDepth === option.value,
-        onSelect: () => setContextDepth(option.value),
+        onSelect: () => writeGraphPreferences({ contextDepth: option.value }),
       })),
     },
     {
@@ -203,7 +202,7 @@
         id: `layout-${option.value}`,
         label: option.label,
         active: layoutMode === option.value,
-        onSelect: () => setLayoutMode(option.value),
+        onSelect: () => writeGraphPreferences({ layoutMode: option.value }),
       })),
     },
     {
@@ -215,7 +214,10 @@
           graphDirectionOverride === null
             ? option.value === 'follow'
             : graphDirectionOverride === option.value,
-        onSelect: () => setGraphDirection(option.value),
+        onSelect: () =>
+          writeGraphPreferences({
+            layoutDirection: option.value === 'follow' ? null : option.value,
+          }),
       })),
     },
     {
@@ -297,8 +299,8 @@
     })
   }
 
-  function writeGraphPreferences(preferences: KataGraphPreferences): void {
-    graphPreference.set(preferences)
+  function writeGraphPreferences(change: Partial<KataGraphPreferences>): void {
+    graphPreference.set({ ...graphPreference.value, ...change })
   }
 
   function optionLabel<T extends string>(
@@ -330,22 +332,6 @@
         onSelect: onSelectIssue,
       },
     }
-  }
-
-  function setDepthLimit(value: string): void {
-    depthLimit = value as KataGraphDepthLimit
-  }
-
-  function setContextDepth(value: string): void {
-    contextDepth = value as KataGraphContextDepth
-  }
-
-  function setLayoutMode(value: string): void {
-    layoutMode = value as KataGraphLayoutMode
-  }
-
-  function setGraphDirection(direction: KataGraphDirectionChoice): void {
-    graphDirectionOverride = direction === 'follow' ? null : direction
   }
 
   function graphLayoutSignature(
@@ -438,15 +424,6 @@
     if (data.isSource) return 'var(--accent-blue)'
     return 'var(--border-default)'
   }
-
-  $effect(() => {
-    writeGraphPreferences({
-      contextDepth,
-      depthLimit,
-      layoutMode,
-      layoutDirection: graphDirectionOverride,
-    })
-  })
 
   $effect(() => {
     const key = activeLayoutKey
