@@ -387,7 +387,7 @@ jobs:
       # and the check's fetch does not ask for it. /index.html is the same page
       # with the same headers.
       - name: Check first paint
-        uses: kenn-io/actions/first-paint@28e4a06e97d9b4d0c03087e6d253716c69f7fc1f  # main
+        uses: kenn-io/actions/first-paint@dce697eeb10ad5e729beadaa1a2e711d3234b079  # main
         with:
           dist: docs/site
           urls: http://127.0.0.1:7777/index.html
