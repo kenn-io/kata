@@ -305,7 +305,9 @@ func checkPrivateIssueBlocksSharing(t *testing.T, store db.Storage) {
 	connectedB, err := store.CreateProject(ctx, "connected second")
 	require.NoError(t, err)
 	bindRejoinSpokes(t, store, connectedA, connectedB)
-	known := createHubIssue(t, store, connectedA)
+	// The first project gets the issue only through a move.
+	known := createHubIssue(t, store, connectedB)
+	moveLocally(t, store, known, connectedB, connectedA)
 	moveLocally(t, store, known, connectedA, connectedB)
 	newest, err := store.MaxEventID(ctx)
 	require.NoError(t, err)
