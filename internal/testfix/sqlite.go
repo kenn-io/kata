@@ -75,4 +75,8 @@ const DropCloseMessageSearchSQL = `DROP TRIGGER events_ai_close_fts;
  DROP TABLE close_messages_fts;`
 
 // LinkHistorySchema74SQL restores the pre-75 event index in SQLite upgrade fixtures.
-const LinkHistorySchema74SQL = `DROP INDEX idx_events_link_changes; CREATE INDEX idx_events_link_history ON events(project_id, id);`
+const LinkHistorySchema74SQL = `DROP INDEX idx_events_link_changes;
+CREATE INDEX idx_events_link_history ON events(
+  project_id, id, uid, origin_instance_uid, issue_uid, related_issue_uid, type, actor,
+  hlc_physical_ms, hlc_counter, created_at
+) WHERE type IN ('issue.created','issue.linked','issue.links_changed','issue.moved','issue.restored','issue.snapshot','issue.soft_deleted','issue.unlinked','project.author_rewritten');`
