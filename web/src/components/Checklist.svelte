@@ -1,6 +1,5 @@
 <script lang="ts">
-  import { tick } from 'svelte'
-  import { Checkbox, Disclosure, isComposingKey, IconButton } from '@kenn-io/kit-ui'
+  import { Checkbox, Disclosure, InlineRename, isComposingKey, IconButton } from '@kenn-io/kit-ui'
   import DetailSection from './DetailSection.svelte'
   import PlusIcon from '@lucide/svelte/icons/plus'
   import PencilIcon from '@lucide/svelte/icons/pencil'
@@ -29,7 +28,6 @@
   let checklistDraft = $state('')
   let addingItem = $state(false)
   let renamingID = $state<string | null>(null)
-  let renameDraft = $state('')
   let checklistInput: HTMLInputElement | null = $state(null)
   let trackedUID = $state<string | null>(null)
   let lastDraftResetGeneration = $state<number | null>(null)
@@ -50,7 +48,6 @@
     trackedUID = uid
     checklistDraft = ''
     renamingID = null
-    renameDraft = ''
     checklistPending = false
     pendingDraftResetUID = null
     pendingDraftResetGeneration = null
@@ -90,7 +87,6 @@
   function resetChecklistDraft(): void {
     checklistDraft = ''
     renamingID = null
-    renameDraft = ''
     pendingDraftResetUID = null
     pendingDraftResetGeneration = null
     queueMicrotask(() => checklistInput?.focus())
@@ -122,24 +118,20 @@
     )
   }
 
-  async function renameChecklistItem(id: string): Promise<void> {
-    const text = renameDraft.trim()
-    if (!text) return
+  // The issue view reports a failure, so the field gets no message.
+  async function renameChecklistItem(id: string, text: string): Promise<false | void> {
+    if (!text) return false
     const uid = issue.issue.uid
     const changed = await guarded(() =>
       onPatchMetadata(uid, {
         checklist: checklistItems().map((item) => (item.id === id ? { ...item, text } : item)),
       }),
     )
-    if (changed && uid === issue.issue.uid && renamingID === id) renamingID = null
+    if (!changed) return false
   }
 
-  function cancelRename(event: KeyboardEvent & { currentTarget: HTMLInputElement }): void {
-    // Claim the key, or it also closes the drawer around the checklist.
-    event.preventDefault()
-    const row = event.currentTarget.closest('.checklist-row')
-    renamingID = null
-    void tick().then(() => row?.querySelector<HTMLElement>('.row-rename')?.focus())
+  function renameButton(id: string): HTMLElement | null {
+    return document.getElementById(`checklist-${id}`)?.querySelector('.row-rename') ?? null
   }
 
   async function addChecklistItem(): Promise<void> {
@@ -170,19 +162,15 @@
 </script>
 
 {#snippet checklistRow(item: KataTaskChecklistItem)}
-  <div class="checklist-row" class:done={item.done}>
+  <div class="checklist-row" class:done={item.done} id={`checklist-${item.id}`}>
     {#if renamingID === item.id}
-      <!-- kit-ui-check-ignore: moves to InlineRename in the next change -->
-      <input
-        aria-label="Rename checklist item"
-        {@attach (input: HTMLInputElement) => input.focus()}
-        bind:value={renameDraft}
-        disabled={disabled || checklistPending}
-        onkeydown={(event) => {
-          if (isComposingKey(event)) return
-          if (event.key === 'Enter') void renameChecklistItem(item.id)
-          else if (event.key === 'Escape') cancelRename(event)
-        }}
+      <InlineRename
+        name={item.text}
+        ariaLabel="Rename checklist item"
+        {disabled}
+        onsave={(text) => renameChecklistItem(item.id, text)}
+        onclose={() => (renamingID = null)}
+        returnFocus={() => renameButton(item.id)}
       />
     {:else}
       <Checkbox
@@ -199,7 +187,6 @@
         disabled={disabled || checklistPending}
         onclick={() => {
           renamingID = item.id
-          renameDraft = item.text
         }}><PencilIcon size={13} aria-hidden="true" /></IconButton
       >
     {/if}
@@ -308,13 +295,6 @@
   .checklist-row.done :global(.checklist-item .kit-checkbox__label) {
     color: var(--text-muted);
     text-decoration: line-through;
-  }
-
-  .checklist-row input {
-    flex: 1;
-    min-width: 0;
-    height: 24px;
-    font: inherit;
   }
 
   /* Row actions stay hidden until the row is hovered or they receive
