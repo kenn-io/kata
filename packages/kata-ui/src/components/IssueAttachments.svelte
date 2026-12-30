@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Button, CopyCommand, ImagePreview, Notice, VideoPlayer } from '@kenn-io/kit-ui'
+  import { Button, CopyCommand, ImagePreview, Notice, SegmentedControl, VideoPlayer } from '@kenn-io/kit-ui'
   import { SvelteMap } from 'svelte/reactivity'
   import { onDestroy, untrack, type Snippet } from 'svelte'
   import type { KataAttachment } from '../types.js'
@@ -106,7 +106,19 @@
   function shellQuote(value: string): string {
     return /^[\w.:/@+-][\w.#:/@+-]*$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`
   }
-  const daemonPrefix = $derived(daemonName ? `--daemon ${shellQuote(daemonName)} ` : '')
+  let shell = $state('bash')
+  function powershellQuote(value: string): string {
+    if (!/['‘’‚‛"]/.test(value)) return shellQuote(value)
+    const quoted = value.replace(/['‘’‚‛]/g, '$&$&')
+    const legacy = quoted.replace(/(\\*)"/g, '$1$1\\"')
+    return legacy === quoted
+      ? `'${quoted}'`
+      : `$(if ($PSVersionTable.PSVersion -lt [version]'7.3' -or $PSNativeCommandArgumentPassing -eq 'Legacy') { '${legacy}' } else { '${quoted}' })`
+  }
+  function downloadCommand(ref: string, id: string, quote: (value: string) => string): string {
+    const prefix = daemonName ? `--daemon ${quote(daemonName)} ` : ''
+    return `kata ${prefix}docbank attachments get ${quote(ref)} ${quote(id)}`
+  }
   // "64 B · text": size and kind as a person would say them, after the name.
   function formatSize(bytes: number): string {
     if (bytes < 1024) return `${bytes} B`
@@ -277,8 +289,22 @@
               <div class="file-actions">
                 {#if entry.size > 100 << 20}
                   {#if issueRef}
-                    {@const command = `kata ${daemonPrefix}docbank attachments get ${shellQuote(issueRef)} ${shellQuote(entry.id)}`}
-                    <CopyCommand class="attachment-get-command" label={`download command for ${entry.name}`} {command} />
+                    {@const bash = downloadCommand(issueRef, entry.id, shellQuote)}
+                    {@const powershell = downloadCommand(issueRef, entry.id, powershellQuote)}
+                    {@const label = `download command for ${entry.name}`}
+                    {#if bash !== powershell}
+                      <SegmentedControl
+                        ariaLabel={`Shell for ${entry.name}`}
+                        options={[{ value: 'bash', label: 'Bash/Zsh' }, { value: 'powershell', label: 'PowerShell' }]}
+                        value={shell}
+                        onchange={(value) => (shell = value)}
+                      />
+                    {/if}
+                    <CopyCommand
+                      class="attachment-get-command"
+                      label={bash === powershell ? label : `${shell === 'bash' ? 'Bash/Zsh' : 'PowerShell'} ${label}`}
+                      command={shell === 'bash' ? bash : powershell}
+                    />
                   {:else}
                     <code>kata docbank attachments get &lt;issue&gt; {entry.id}</code>
                   {/if}
@@ -429,7 +455,6 @@
   }
   .file-actions :global(.attachment-get-command) {
     grid-column: 1 / -1;
-    grid-row: 2;
   }
   .preview {
     grid-column: 1 / -1;

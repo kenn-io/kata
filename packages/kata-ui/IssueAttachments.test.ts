@@ -125,6 +125,12 @@ it('caps image previews at 20 MiB and copies the CLI command above 100 MiB', asy
   const remoteCommand = `kata --daemon '#team' docbank attachments get 'example project#abcd' ${id.slice(0, -1)}C`
   await fireEvent.click(screen.getByRole('button', { name: `Copy download command for large.png: ${remoteCommand}` }))
   expect(writeText).toHaveBeenCalledWith(remoteCommand)
+  expect(screen.queryByRole('radio', { name: 'PowerShell' })).toBeNull()
+
+  await view.rerender({ daemonName: "O'Brien" })
+  await fireEvent.click(screen.getByRole('radio', { name: 'PowerShell' }))
+  await fireEvent.click(screen.getByRole('button', { name: /^Copy PowerShell download command for large.png:/ }))
+  expect(writeText).toHaveBeenLastCalledWith(`kata --daemon 'O''Brien' docbank attachments get 'example project#abcd' ${id.slice(0, -1)}C`)
 })
 it('shows an unavailable state while preserving name, type and size', async () => {
   render(IssueAttachments, {
