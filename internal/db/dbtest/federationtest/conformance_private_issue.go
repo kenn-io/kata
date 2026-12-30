@@ -159,6 +159,14 @@ func checkPrivateIssueIgnoresHub(t *testing.T, store db.Storage) {
 	still, err := store.IssueByUID(ctx, other.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
 	require.Equal(t, p.shared.ID, still.ProjectID)
+
+	// The hub's ignored moves do not count as sharing, so the issue can return.
+	last, err := store.MaxEventID(ctx)
+	require.NoError(t, err)
+	require.NoError(t, store.AcknowledgeFederationPush(ctx, p.shared.ID, last, nil))
+	_, err = store.LeaveFederationReplica(ctx, p.shared.ID)
+	require.NoError(t, err)
+	require.Equal(t, p.shared.ID, moveLocally(t, store, after, next, p.shared).Issue.ProjectID)
 }
 
 func checkPrivateIssueBlocksSharing(t *testing.T, store db.Storage) {
@@ -323,6 +331,21 @@ func checkReturnedPrivateIssue(t *testing.T, store db.Storage) {
 	require.Len(t, moved, 1)
 	require.Equal(t, away.UID, moved[0].UID)
 
+	// Edits made before a move and return without a reconnect are published too.
+	quick := newPrivateIssue(t, store, "quick return")
+	moveLocally(t, store, quick.issue, quick.holder, quick.shared)
+	returnedAt := newestClock(t, store)
+	bindRejoinSpokes(t, store, quick.shared)
+	pending := pendingPush(t, store, quick.shared)
+	require.Len(t, pending, 2)
+	require.Equal(t, quick.early.UID, pending[0].UID)
+	require.GreaterOrEqual(t, pending[1].HLCPhysicalMS, pending[0].HLCPhysicalMS)
+	require.Greater(t, pending[0].HLCPhysicalMS+int64(pending[0].HLCCounter), quick.early.HLCPhysicalMS, "the edit is dated at the return")
+	require.LessOrEqual(t, pending[1].HLCPhysicalMS, returnedAt)
+	resets, err := store.EventsAfter(ctx, db.EventsAfterParams{ProjectID: quick.shared.ID, AfterID: pending[1].ID, Types: []string{db.ProjectScopeResetEventType}, Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, resets, 1, "open pages reload the rebuilt issue")
+
 	// The hub purged the issue in the meantime, so it needs the whole issue.
 	purged := newPrivateIssue(t, store, "purged on hub")
 	_, err = store.(interface {
@@ -333,7 +356,7 @@ func checkReturnedPrivateIssue(t *testing.T, store db.Storage) {
 	bindRejoinSpokes(t, store, purged.shared)
 	events := pendingPush(t, store, purged.shared)
 	require.Len(t, events, 1)
-	require.Equal(t, "issue.snapshot", events[0].Type)
+	require.Equal(t, "issue.created", events[0].Type)
 	restored, err := store.IssueByUID(ctx, purged.issue.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
 	require.Equal(t, "private text", restored.Body)

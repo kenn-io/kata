@@ -617,6 +617,22 @@ func (d *Store) upsertFederationBinding(ctx context.Context, b db.FederationBind
 			return db.FederationBinding{}, err
 		}
 		if len(returned) > 0 {
+			// The rebuild changes visible rows without an event of its own, so
+			// move every reader's cursor past the old state.
+			project, err := scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE id = ?`, b.ProjectID))
+			if err != nil {
+				return db.FederationBinding{}, err
+			}
+			reset, err := d.insertEventTx(ctx, tx, eventInsert{
+				ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
+				Type: db.ProjectScopeResetEventType, Actor: "system", Payload: "{}", SkipRelay: true,
+			})
+			if err != nil {
+				return db.FederationBinding{}, err
+			}
+			if err := feddb.RecordFederationProjectUIReset(ctx, tx, project, reset.ID); err != nil {
+				return db.FederationBinding{}, err
+			}
 			if err := d.materializeFederatedProjectScopedTx(ctx, tx, b.ProjectID, federatedMaterializeOptions{issueScope: returned, reconcileLinks: true}); err != nil {
 				return db.FederationBinding{}, err
 			}

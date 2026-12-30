@@ -232,3 +232,62 @@ func TestRejoinReturnedIssueSyncsWithoutStalling(t *testing.T) {
 	_, err = hub.DB.IssueByUID(ctx, followup.UID, db.IncludeDeletedNo)
 	require.NoError(t, err)
 }
+
+// A hub that purged a task while it was private gets the whole task when it
+// returns, instead of edits to a task it no longer knows.
+func TestRejoinReturnedIssueRestoresPurgedHubCopy(t *testing.T) {
+	ctx := t.Context()
+	hub, projects := newMoveDeliveryHub(t, "shared-purge")
+	spoke := newMoveDeliverySpoke(t, hub, projects, "new-actor")
+	project := spoke.projects[0]
+	require.NoError(t, spoke.sync(t, 0))
+	issue, _, err := spoke.env.DB.CreateIssue(ctx, db.CreateIssueParams{ProjectID: project.ID, Title: "purged on the hub", Author: "new-actor"})
+	require.NoError(t, err)
+	require.NoError(t, spoke.sync(t, 0))
+	require.NoError(t, spoke.sync(t, 0))
+	private, err := spoke.env.DB.CreateProject(ctx, "private-purge")
+	require.NoError(t, err)
+	move := func(from, to db.Project) {
+		t.Helper()
+		current, err := spoke.env.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+		require.NoError(t, err)
+		_, err = spoke.env.DB.MoveIssueProject(ctx, db.MoveIssueProjectIn{IssueID: current.ID, FromProjectID: from.ID, ToProjectID: to.ID, IfMatchRev: current.Revision, Actor: "new-actor"})
+		require.NoError(t, err)
+	}
+	reconnect := func() {
+		t.Helper()
+		_, err := spoke.env.DB.UpsertFederationBinding(ctx, db.FederationBinding{
+			ProjectID: project.ID, Role: db.FederationRoleSpoke, HubURL: hub.URL,
+			HubProjectID: projects[0].ID, HubProjectUID: projects[0].UID,
+			Actor: "new-actor", Enabled: true, PushEnabled: true,
+		})
+		require.NoError(t, err)
+		require.NoError(t, spoke.sync(t, 0))
+		require.NoError(t, spoke.sync(t, 0))
+	}
+	_, err = spoke.env.DB.LeaveFederationReplica(ctx, project.ID)
+	require.NoError(t, err)
+	move(project, private)
+	body := "private text"
+	_, _, _, err = spoke.env.DB.EditIssue(ctx, db.EditIssueParams{IssueID: issue.ID, Body: &body, Actor: "new-actor"})
+	require.NoError(t, err)
+	onHub, err := hub.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	_, err = hub.DB.PurgeIssue(ctx, onHub.ID, "worker", nil)
+	require.NoError(t, err)
+
+	reconnect()
+	kept, err := spoke.env.DB.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+	require.NoError(t, err)
+	require.Equal(t, private.ID, kept.ProjectID)
+	_, err = spoke.env.DB.LeaveFederationReplica(ctx, project.ID)
+	require.NoError(t, err)
+	move(private, project)
+	reconnect()
+	for name, side := range map[string]db.Storage{"hub": hub.DB, "spoke": spoke.env.DB} {
+		restored, err := side.IssueByUID(ctx, issue.UID, db.IncludeDeletedNo)
+		require.NoError(t, err, name)
+		require.Equal(t, projects[0].UID, restored.ProjectUID, name)
+		require.Equal(t, body, restored.Body, name)
+	}
+}

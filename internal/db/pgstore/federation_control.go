@@ -207,6 +207,22 @@ updated_at=to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`,
 				return mapSQLError(err, nil)
 			}
 			if len(returned) > 0 {
+				// The rebuild changes visible rows without an event of its own, so
+				// move every reader's cursor past the old state.
+				project, err := scanProject(tx.QueryRowContext(ctx, projectSelect+` WHERE id=$1`, input.ProjectID))
+				if err != nil {
+					return err
+				}
+				reset, err := s.insertEventTx(ctx, tx, eventInsert{
+					ProjectID: project.ID, ProjectUID: project.UID, ProjectName: project.Name,
+					Type: db.ProjectScopeResetEventType, Actor: "system", Payload: "{}", SkipRelay: true,
+				})
+				if err != nil {
+					return err
+				}
+				if err := feddb.RecordFederationProjectUIReset(ctx, tx, project, reset.ID); err != nil {
+					return err
+				}
 				if err := s.materializeFederatedProjectScopedTx(ctx, tx, input.ProjectID, federatedMaterializeOptions{issueScope: returned, reconcileLinks: true}); err != nil {
 					return err
 				}

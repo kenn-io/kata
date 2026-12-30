@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"maps"
@@ -17,7 +18,8 @@ import (
 // PrivateIssuePrefix keys the mark that keeps an issue off every hub. The user
 // sets it by moving an issue out of a disconnected shared project, and removes
 // it by moving the issue back. The key ends with the issue UID; the value names
-// the shared project it left and the event that moved it out.
+// the shared project it left and the event that moved it out, and ends with
+// privateIssueShared once the user shared the project that holds it.
 //
 // The project that holds a marked issue and the one it left are never shared at
 // the same time. While the holder is not shared, every hub stream ignores the
@@ -25,7 +27,10 @@ import (
 // and the project that the issue left cannot reconnect.
 const PrivateIssuePrefix = "federation_private_issue."
 
-const privateIssueUIDLen = 26
+const (
+	privateIssueUIDLen = 26
+	privateIssueShared = ".shared"
+)
 
 // federationPrivateMark acknowledges a local event that must not reach the hub
 // because it belongs to a private issue. Unlike "1" it does not claim that the
@@ -140,6 +145,13 @@ func WithheldEventSQL(alias string) string {
 	return `(` + FederationPrivateEventSQL(alias) + ` AND EXISTS (SELECT 1 FROM meta WHERE key='` + PrivateIssuePrefix + `' || ` + alias + `.issue_uid))`
 }
 
+// privateEventIssueSQL reports whether another, unshared project holds the
+// event's issue privately. That project never reads the hub's history of it.
+func privateEventIssueSQL(alias string) string {
+	return `EXISTS (SELECT 1 FROM issues i JOIN projects p ON p.id=i.project_id JOIN meta m ON m.key='` + PrivateIssuePrefix + `' || i.uid
+ WHERE i.uid=` + alias + `.issue_uid AND i.project_id<>` + alias + `.project_id AND NOT ` + sharedHolderSQL("p") + `)`
+}
+
 func federationMarkedEventSQL(alias, values string) string {
 	return `EXISTS (SELECT 1 FROM meta WHERE key='` + FederationAcknowledgedEventPrefix + `' || (SELECT uid FROM projects WHERE id=` + alias + `.project_id) || '.' || ` + alias + `.uid AND value IN (` + values + `))`
 }
@@ -167,6 +179,11 @@ func PreparePrivateIssuesForShare(ctx context.Context, tx *sql.Tx, projectID int
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM meta m JOIN projects p ON m.key='`+FederationHeldCursorPrefix+`' || p.uid WHERE p.id=$1)`, projectID).Scan(&rejoin); err != nil {
 			return err
 		}
+	}
+	//nolint:gosec // G202: only fixed fragments are concatenated; values are bound.
+	if _, err := tx.ExecContext(ctx, `UPDATE meta SET value=value || '`+privateIssueShared+`' WHERE length(value)=`+strconv.Itoa(2*privateIssueUIDLen+1)+`
+ AND key IN (SELECT m.key FROM `+privateIssueJoin+` WHERE i.project_id=$1)`, projectID); err != nil {
+		return fmt.Errorf("record sharing of private issues: %w", err)
 	}
 	if !rejoin {
 		return nil
@@ -359,8 +376,20 @@ func WithholdPrivateIssueEvents(ctx context.Context, tx *sql.Tx, projectID int64
 type PrivateIssueRecorder struct {
 	// Event stores an event that the hub did not get, under its existing UID.
 	Event func(Event) error
-	// Snapshot stores the current state of the issue that move returned.
-	Snapshot func(move Event) error
+	// Create stores the issue that move returned as a new one with its current
+	// state, for a hub that no longer has it. See ReturnedIssuePayload.
+	Create func(move Event) error
+}
+
+// ReturnedIssuePayload turns an issue snapshot into the payload of the
+// issue.created event for a hub that purged the issue. A hub takes snapshots
+// only as part of an adoption. Links stay local: their other ends may be
+// private.
+func ReturnedIssuePayload(snapshot string) (string, error) {
+	fields := PayloadMap(jsontext.Value(snapshot))
+	delete(fields, "links")
+	raw, err := json.Marshal(fields, json.Deterministic(true))
+	return string(raw), err
 }
 
 // ApplyPrivateIssueMoves updates the marks after a local move. An issue that
@@ -398,12 +427,8 @@ func ApplyPrivateIssueMoves(ctx context.Context, tx *sql.Tx, postgres bool, orig
 		if home != toUID {
 			continue
 		}
-		var sharedSince bool
-		if err := tx.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM events WHERE uid=$1) OR EXISTS(SELECT 1 FROM events e
- WHERE e.issue_uid=$2 AND e.project_id<>$3 AND e.origin_instance_uid<>$4 AND e.id>(SELECT id FROM events WHERE uid=$1))`, movedOut, issueUID, toID, origin).Scan(&sharedSince); err != nil {
-			return err
-		}
-		if sharedSince {
+		movedOut, shared := strings.CutSuffix(movedOut, privateIssueShared)
+		if shared {
 			return ErrPrivateIssueSharedElsewhere
 		}
 		returned = append(returned, move)
@@ -414,7 +439,7 @@ func ApplyPrivateIssueMoves(ctx context.Context, tx *sql.Tx, postgres bool, orig
 			return err
 		}
 		if !introduced {
-			if err := record.Snapshot(move); err != nil {
+			if err := record.Create(move); err != nil {
 				return fmt.Errorf("record returned issue: %w", err)
 			}
 			continue
@@ -462,13 +487,16 @@ func ApplyPrivateIssueMoves(ctx context.Context, tx *sql.Tx, postgres bool, orig
 }
 
 // unpublishedPrivateEvents returns the local events of a private issue that its
-// shared project's hub does not have: those withheld in that project, and those
-// written elsewhere after the issue left it.
+// shared project's hub does not have: those withheld in that project or not yet
+// offered to the hub, and those written elsewhere after the issue left it.
 func unpublishedPrivateEvents(ctx context.Context, tx *sql.Tx, homeID int64, issueUID, movedOut, origin string) ([]Event, error) {
 	//nolint:gosec // G202: only fixed fragments are concatenated; values are bound.
 	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.uid,e.issue_id,e.issue_uid,e.related_issue_id,e.related_issue_uid,e.type,e.actor,e.payload,e.created_at
  FROM events e WHERE e.issue_uid=$1 AND e.origin_instance_uid=$2 AND e.type<>'issue.moved' AND e.type IN (`+FederationPushEventTypesSQL()+`)
  AND ((e.project_id=$3 AND `+FederationPrivateEventSQL("e")+`)
+  OR (e.project_id=$3 AND `+FederationUnresolvedEventSQL("e")+`
+   AND e.id>(SELECT CAST(h.value AS BIGINT) FROM meta h JOIN projects hp ON h.key='`+FederationHeldCursorPrefix+`' || hp.uid WHERE hp.id=e.project_id)
+   AND NOT EXISTS(SELECT 1 FROM federation_event_provenance r JOIN projects rp ON rp.uid=r.project_uid WHERE rp.id=e.project_id AND r.event_uid=e.uid))
   OR (e.project_id<>$3 AND e.id>(SELECT moved.id FROM events moved WHERE moved.uid=$4)))
  ORDER BY e.id`, issueUID, origin, homeID, movedOut)
 	if err != nil {

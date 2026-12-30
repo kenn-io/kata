@@ -74,7 +74,7 @@ func (d *Store) moveIssueProject(ctx context.Context, in db.MoveIssueProjectIn) 
 			})
 			return err
 		},
-		Snapshot: func(move db.Event) error {
+		Create: func(move db.Event) error {
 			issue, err := issueByIDTx(ctx, tx, *move.IssueID)
 			if err != nil {
 				return err
@@ -83,9 +83,12 @@ func (d *Store) moveIssueProject(ctx context.Context, in db.MoveIssueProjectIn) 
 			if err != nil {
 				return err
 			}
+			if payload, err = db.ReturnedIssuePayload(payload); err != nil {
+				return err
+			}
 			_, err = d.insertEventTx(ctx, tx, eventInsert{
 				ProjectID: in.ToProjectID, IssueID: move.IssueID, IssueUID: move.IssueUID,
-				Type: "issue.snapshot", Actor: move.Actor, Payload: payload,
+				Type: "issue.created", Actor: move.Actor, Payload: payload,
 			})
 			return err
 		},
