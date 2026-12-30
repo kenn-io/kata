@@ -2214,10 +2214,11 @@ func TestFederationResultScreenFollowsOperationKind(t *testing.T) {
 	enroll := base
 	enroll.federation.op = federationOp{
 		kind:   federationOpEnroll,
-		enroll: federationEnrollResult{HubURL: "https://hub.example"},
+		enroll: federationEnrollResult{HubURL: "https://hub.example", Replica: tuiclient.FederationReplicaResult{MovedIssues: []api.FederationMovedIssueOut{{ShortID: "abc4", Title: "Private task", ProjectName: "private-project"}}}},
 	}
 	rendered := stripANSI(renderFederation(enroll))
 	assert.Contains(t, rendered, "Enrollment Result")
+	assert.Contains(t, rendered, "private-project#abc4  Private task")
 	assert.NotContains(t, rendered, "Leave Result")
 
 	leave := base
@@ -2231,6 +2232,29 @@ func TestFederationResultScreenFollowsOperationKind(t *testing.T) {
 	rendered = stripANSI(renderFederation(leave))
 	assert.Contains(t, rendered, "Leave Result")
 	assert.NotContains(t, rendered, "Enrollment Result")
+}
+
+func TestFederationResultScrollsPrivateIssues(t *testing.T) {
+	m := setupFederationView()
+	m.width, m.height = 80, 16
+	m.federation.mode = federationModeResult
+	var moved []api.FederationMovedIssueOut
+	for i := range 20 {
+		moved = append(moved, api.FederationMovedIssueOut{ShortID: fmt.Sprintf("ab%02d", i), Title: "Private task", ProjectName: "private-project"})
+	}
+	m.federation.op = federationOp{kind: federationOpEnroll, enroll: federationEnrollResult{Replica: tuiclient.FederationReplicaResult{MovedIssues: moved}}}
+	first := stripANSI(renderFederation(m))
+	require.Len(t, strings.Split(first, "\n"), m.height)
+	require.Contains(t, first, "scroll")
+	require.NotContains(t, first, "#ab19")
+	m, _ = m.routeFederationViewKey(tea.KeyPressMsg{Code: tea.KeyDown})
+	for range 40 {
+		m, _ = m.mouseWheelAt(1, 0)
+	}
+	last := stripANSI(renderFederation(m))
+	require.Contains(t, last, "#ab19")
+	m, _ = m.routeFederationViewKey(tea.KeyPressMsg{Code: tea.KeyUp})
+	require.NotEqual(t, last, stripANSI(renderFederation(m)), "one key press up moves off the end")
 }
 
 // TestFederationLateResultFromOtherFlowIsDiscarded: the two flows share one

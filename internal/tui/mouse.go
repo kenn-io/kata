@@ -90,6 +90,9 @@ func (m Model) mouseWheelAt(delta, x int) (Model, tea.Cmd) {
 		return m, nil
 	}
 	if m.view == viewFederation {
+		if m.federation.mode == federationModeResult {
+			return m.scrollFederationBody(delta), nil
+		}
 		m.moveFederationCursor(delta)
 		return m, nil
 	}
