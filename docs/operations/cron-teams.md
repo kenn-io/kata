@@ -59,58 +59,64 @@ Definitions and run evidence replicate; local scheduler activation does not.
 ## Set up a team
 
 1. Configure the company daemon for [identity tokens](remote-daemon.md#identity-tokens)
-   and restart it. Use the bootstrap token to administer credentials and
-   ordinary account tokens for attributed project writes. Without identity mode,
-   a shared token cannot mint usable member tokens.
+    and restart it. Use the bootstrap token to administer credentials and
+    ordinary account tokens for attributed project writes. Without identity mode,
+    a shared token cannot mint usable member tokens.
+
 2. With the bootstrap credential, create a team and issue each member an
-   ordinary account token that enrolls the account in that team:
+    ordinary account token that enrolls the account in that team:
 
-   ```sh
-   kata teams create operators
-   kata tokens create --actor operator --team operators
-   ```
+    ```sh
+    kata teams create operators
+    kata tokens create --actor operator --team operators
+    ```
 
-   Deliver each token through your credential provisioning process, and keep it
-   out of project files and transcripts. For membership and policy changes,
-   follow [Team visibility](federation.md#team-visibility).
+    Deliver each token through your credential provisioning process, and keep it
+    out of project files and transcripts. For membership and policy changes,
+    follow [Team visibility](federation.md#team-visibility).
+
 3. Create the company project using a member account token:
 
-   ```sh
-   kata projects create example-project
-   ```
+    ```sh
+    kata projects create example-project
+    ```
+
 4. With the bootstrap credential, restrict the project to the team:
 
-   ```sh
-   kata projects access set example-project --visibility teams --team operators
-   kata projects access show example-project
-   ```
+    ```sh
+    kata projects access set example-project --visibility teams --team operators
+    kata projects access show example-project
+    ```
+
 5. Enable sharing with a member account token for this project:
 
-   ```sh
-   kata federation enable --project example-project
-   ```
+    ```sh
+    kata federation enable --project example-project
+    ```
 
-   Members then follow [relay setup](../guide/project-relays.md#before-connecting)
-   to connect their personal hub or a device leaf. Configure upstream credentials
-   in the receiving daemon's service environment. Preview before connecting,
-   choose an unused local project name, and bind a workspace after connection.
+    Members then follow [relay setup](../guide/project-relays.md#before-connecting)
+    to connect their personal hub or a device leaf. Configure upstream credentials
+    in the receiving daemon's service environment. Preview before connecting,
+    choose an unused local project name, and bind a workspace after connection.
+
 6. Choose how members author native jobs. Ordinary member tokens create bridges,
-   which cannot forward native writes. Run native job commands against the
-   owning hub with ordinary credentials (for example, using
-   `--daemon company-hub` after configuring that catalog entry). Alternatively,
-   an administrator can provision a
-   [direct enrollment](federation.md#token-boundaries) with `push`; native
-   forwarding also requires `native_cron_writes` in federation metadata.
+    which cannot forward native writes. Run native job commands against the
+    owning hub with ordinary credentials (for example, using
+    `--daemon company-hub` after configuring that catalog entry). Alternatively,
+    an administrator can provision a
+    [direct enrollment](federation.md#token-boundaries) with `push`; native
+    forwarding also requires `native_cron_writes` in federation metadata.
+
 7. Check protocol support on each selected daemon and project:
 
-   ```sh
-   kata cron capabilities --project example-project --json
-   ```
+    ```sh
+    kata cron capabilities --project example-project --json
+    ```
 
-   `cron_v1` advertises compatibility, but it does not advertise native
-   forwarding or grant permission to execute. To install adapters on the
-   intended runtimes, follow the setup guides linked under
-   [Adapter responsibilities](../reference/cron.md#adapter-responsibilities).
+    `cron_v1` advertises compatibility, but it does not advertise native
+    forwarding or grant permission to execute. To install adapters on the
+    intended runtimes, follow the setup guides linked under
+    [Adapter responsibilities](../reference/cron.md#adapter-responsibilities).
 
 ## Decide which runtime runs a job
 

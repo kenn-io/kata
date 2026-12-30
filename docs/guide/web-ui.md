@@ -85,29 +85,30 @@ The sidebar lists **Inbox**, **Needs attention**, **Scheduled**, **Delegated**, 
   [attention requests](../reference/cli.md#teammate-requests) for an actor or
   teammate.
 
-  Choose a project in the **New task** dialog; each task uses the choice you
-  make there. The initial choice is the current project on a project page, or
-  the designated
-  [Inbox project](../reference/metadata.md#project-inbox-designation) elsewhere.
-  If you have one project and no designated Inbox, **New task** picks that
-  project automatically. With no projects, **New task** opens the Inbox with its
-  task field focused.
+    Choose a project in the **New task** dialog; each task uses the choice you
+    make there. The initial choice is the current project on a project page, or
+    the designated
+    [Inbox project](../reference/metadata.md#project-inbox-designation) elsewhere.
+    If you have one project and no designated Inbox, **New task** picks that
+    project automatically. With no projects, **New task** opens the Inbox with its
+    task field focused.
 
-  On an empty Inbox, type a task and press **Enter** to save it in an Inbox
-  project, or choose **Show me around** to add a Getting started project. Until
-  Kata has any tasks, an empty Inbox served by the daemon on this machine
-  explains what Kata does, provides documentation links, and offers three
-  starting paths: adding a task, linking a Git repository, or copying a setup
-  prompt for your coding agent. The setup panel clears once the workspace has a
-  task. In a direct local session, you can link a repository with **Add
-  repository**, which opens the folder picker; other local pages show
-  `kata init` to run in the repository's folder.
+    On an empty Inbox, type a task and press **Enter** to save it in an Inbox
+    project, or choose **Show me around** to add a Getting started project. Until
+    Kata has any tasks, an empty Inbox served by the daemon on this machine
+    explains what Kata does, provides documentation links, and offers three
+    starting paths: adding a task, linking a Git repository, or copying a setup
+    prompt for your coding agent. The setup panel clears once the workspace has a
+    task. In a direct local session, you can link a repository with **Add
+    repository**, which opens the folder picker; other local pages show
+    `kata init` to run in the repository's folder.
 
-  To import open GitHub issues and keep them in sync, choose **Bring in GitHub
-  issues** and enter `owner/repo`. Kata uses a GitHub credential available to
-  the daemon. If GitHub sync fails, the selected project's header shows
-  **GitHub sync failed** until a sync succeeds; choose it to see the error and
-  when the last successful sync ran.
+    To import open GitHub issues and keep them in sync, choose **Bring in GitHub
+    issues** and enter `owner/repo`. Kata uses a GitHub credential available to
+    the daemon. If GitHub sync fails, the selected project's header shows
+    **GitHub sync failed** until a sync succeeds; choose it to see the error and
+    when the last successful sync ran.
+
 - **Scheduled** is the agenda of every open task with a start date or deadline:
   missed deadlines under **Overdue**, actionable tasks under **Today**, then
   one group per future date.
