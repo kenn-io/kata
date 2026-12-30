@@ -899,6 +899,15 @@ describe('IssueDetail drafts kept while away', () => {
     })
   })
 
+  it('closes an unchanged title when the user clicks elsewhere', async () => {
+    const onEditIssue = vi.fn(async () => true)
+    renderDetail({ issue: taskA(), drafts: new TaskDrafts(), onEditIssue })
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit title' }))
+    await fireEvent.blur(screen.getByRole('textbox', { name: 'Edit title' }))
+    expect(screen.queryByRole('textbox', { name: 'Edit title' })).toBeNull()
+    expect(onEditIssue).not.toHaveBeenCalled()
+  })
+
   it('keeps a description closed with Cancel', async () => {
     renderDetail({ issue: taskA(), drafts: new TaskDrafts() })
     await typeBody('Typed text')

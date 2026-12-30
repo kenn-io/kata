@@ -680,8 +680,9 @@
                 disabled={savingTitle || actionsDisabled}
                 onkeydown={handleTitleKeydown}
                 onblur={(event) => {
-                  if (!titleConflict && event.relatedTarget !== discardTitleButton)
-                    void commitTitle()
+                  const discarding =
+                    event.relatedTarget !== null && event.relatedTarget === discardTitleButton
+                  if (!titleConflict && !discarding) void commitTitle()
                 }}
                 {@attach (input: HTMLInputElement) => escapeLayer(dismissTitle, input)}
               />
