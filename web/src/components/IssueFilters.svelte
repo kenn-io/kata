@@ -9,7 +9,6 @@
     isComposingKey,
     type TypeaheadOption,
   } from '@kenn-io/kit-ui'
-  import { tick } from 'svelte'
 
   import type { KataProjectSummary, KataTaskSearchFilters } from '../lib/kata/types'
   import { markColor } from '../lib/marks'
