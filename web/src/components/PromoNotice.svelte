@@ -55,4 +55,8 @@
     flex-shrink: 0;
     border-radius: 0;
   }
+
+  :global(.kit-notice.promo-notice a) {
+    text-decoration: underline;
+  }
 </style>
