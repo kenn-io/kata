@@ -22,12 +22,14 @@ Run the converter tests with
 `python3 -m unittest discover -s docs/screenshots -p test_normalize_ansi.py`.
 
 `make docs-screenshots` regenerates the complete local preview set under the
-ignored `docs/assets/screenshots/` directory. The aggregate generator runs both
-the federation TUI capture and the focused Playwright Web UI capture. To write
+ignored `docs/assets/screenshots/` directory. Run
+`mise trust docs/screenshots/mise.toml` once per clone first, because trusting
+the root `mise.toml` does not cover it. The aggregate generator runs both the
+federation TUI capture and the focused Playwright Web UI capture. To write
 somewhere else, run:
 
 ```bash
-docs/screenshots/generate.sh --out /tmp/kata-docs-screenshots
+mise -C docs/screenshots run generate -- --out /tmp/kata-docs-screenshots
 ```
 
 With `DOCS_SCREENSHOTS_OUTPUT` set, `make docs-screenshots` runs the same

@@ -1,0 +1,18 @@
+min_version = "2026.11.16"
+
+[settings]
+locked = true
+lockfile = true
+lockfile_platforms = ["linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "windows-x64", "windows-arm64"]
+
+[tools]
+# The docs screenshots and their tests depend on this release's SVG output.
+"github:charmbracelet/freeze" = "0.2.2"
+
+[tasks.generate]
+description = "Generate the docs screenshots"
+run = "bash generate.sh"
+
+[tasks.update-assets-branch]
+description = "Regenerate the screenshots and update the local docs-assets branch"
+run = "bash update-assets-branch.sh"

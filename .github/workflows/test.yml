@@ -474,8 +474,15 @@ jobs:
       - name: Check Huma API conventions
         run: mise run huma-check
 
-      - name: Add Freeze to PATH for docs TUI screenshot tests
-        run: mise bin-paths github:charmbracelet/freeze >> "$GITHUB_PATH"
+      - name: Install the tools for docs TUI screenshot tests
+        working-directory: docs/screenshots
+        env:
+          MISE_GITHUB_TOKEN: ${{ github.token }}
+          # Read only the mise.toml here, so setup-go's Go stays first on PATH.
+          MISE_CEILING_PATHS: ${{ github.workspace }}/docs
+        run: |
+          kit-retry 3 5 mise install
+          mise bin-paths >> "$GITHUB_PATH"
 
       - name: Test ANSI screenshot normalizer
         run: python3 -m unittest discover -s docs/screenshots -p test_normalize_ansi.py
@@ -1000,9 +1007,6 @@ jobs:
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.81.0
 
       - *install-mise-tools
-
-      - name: Check mise.lock
-        run: mise lock --check
 
       # Save now so a later lint failure keeps the downloaded tools.
       - name: Save mise tools

@@ -51,7 +51,7 @@ make docs-assets-branch
 reviewing the generated files, push the branch with:
 
 ```sh
-bash docs/screenshots/update-assets-branch.sh --push
+mise -C docs/screenshots run update-assets-branch -- --push
 ```
 
 `make docs-check` and `bash docs/screenshots/hydrate-assets.sh` hydrate ignored

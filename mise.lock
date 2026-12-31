@@ -52,6 +52,11 @@ checksum = "sha256:d4a155adfbfd09155eb3ba05c9e3a544f39297d7a68616d3c7759f67ab5c4
 url = "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-darwin-x64-baseline.zip"
 url_api = "https://api.github.com/repos/oven-sh/bun/releases/assets/665259631"
 
+[tools.bun."platforms.windows-arm64"]
+checksum = "sha256:2d57a0eec0cb44d95c918c3f9734f60455a1306ae5085d76fc68f44e3ee30d09"
+url = "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-windows-aarch64.zip"
+url_api = "https://api.github.com/repos/oven-sh/bun/releases/assets/665259874"
+
 [tools.bun."platforms.windows-x64"]
 checksum = "sha256:cd2c0fccc78f3ede1f50ca827a15f063eda13d4d150a3d0674f4f6e323d864a5"
 url = "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-windows-x64.zip"
@@ -61,41 +66,6 @@ url_api = "https://api.github.com/repos/oven-sh/bun/releases/assets/665265163"
 checksum = "sha256:0f20ce6674d4f2dbcc8c5d59fdf99f7ba45f8c3b367e0f5781cbfa30a1c78d99"
 url = "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-windows-x64-baseline.zip"
 url_api = "https://api.github.com/repos/oven-sh/bun/releases/assets/665260164"
-
-[[tools."github:charmbracelet/freeze"]]
-version = "0.2.2"
-backend = "github:charmbracelet/freeze"
-specifiers = ["0.2.2"]
-
-[tools."github:charmbracelet/freeze"."platforms.linux-arm64"]
-checksum = "sha256:ba1164c2e6d573af32df13ddc5868f7cdfc8b9992f26f53695787ca5f4274023"
-checksum_source = "mise-versions"
-url = "https://github.com/charmbracelet/freeze/releases/download/v0.2.2/freeze_0.2.2_Linux_arm64.tar.gz"
-url_api = "https://api.github.com/repos/charmbracelet/freeze/releases/assets/242747207"
-
-[tools."github:charmbracelet/freeze"."platforms.linux-x64"]
-checksum = "sha256:012fdbdd16c0c19570f9052aac34d16d93d7d0d3b565b05374cc59492f53539b"
-checksum_source = "mise-versions"
-url = "https://github.com/charmbracelet/freeze/releases/download/v0.2.2/freeze_0.2.2_Linux_x86_64.tar.gz"
-url_api = "https://api.github.com/repos/charmbracelet/freeze/releases/assets/242747186"
-
-[tools."github:charmbracelet/freeze"."platforms.macos-arm64"]
-checksum = "sha256:6936ebad96dda73a6c952d7e945106916c4d4345334828109b4db6ddbb9aabee"
-checksum_source = "mise-versions"
-url = "https://github.com/charmbracelet/freeze/releases/download/v0.2.2/freeze_0.2.2_Darwin_arm64.tar.gz"
-url_api = "https://api.github.com/repos/charmbracelet/freeze/releases/assets/242747208"
-
-[tools."github:charmbracelet/freeze"."platforms.macos-x64"]
-checksum = "sha256:7ba01bc3f7f255bee2fe84847e8beeb1caa84914a49f4cf32e0147693d5e385f"
-checksum_source = "mise-versions"
-url = "https://github.com/charmbracelet/freeze/releases/download/v0.2.2/freeze_0.2.2_Darwin_x86_64.tar.gz"
-url_api = "https://api.github.com/repos/charmbracelet/freeze/releases/assets/242747185"
-
-[tools."github:charmbracelet/freeze"."platforms.windows-x64"]
-checksum = "sha256:971fc4b83ca797835505929620012db39a9c5aa849dccca369e852575fb1d344"
-checksum_source = "mise-versions"
-url = "https://github.com/charmbracelet/freeze/releases/download/v0.2.2/freeze_0.2.2_Windows_x86_64.zip"
-url_api = "https://api.github.com/repos/charmbracelet/freeze/releases/assets/242747196"
 
 [[tools.go]]
 version = "1.27.5"
@@ -117,6 +87,10 @@ url = "https://dl.google.com/go/go1.27.5.darwin-arm64.tar.gz"
 [tools.go."platforms.macos-x64"]
 checksum = "sha256:830cfc7aa9cac957f03908131bee2a0e0e5d5b22f1596e2b5dcdd8740e1ee597"
 url = "https://dl.google.com/go/go1.27.5.darwin-amd64.tar.gz"
+
+[tools.go."platforms.windows-arm64"]
+checksum = "sha256:b7e41817ec8dac63a69df507c489b0ea4d958e7fd14fd16e2cf3656b14abf2ef"
+url = "https://dl.google.com/go/go1.27.5.windows-arm64.zip"
 
 [tools.go."platforms.windows-x64"]
 checksum = "sha256:d32fac0b088b92c35df5c230fd5e8a71f3b68c5196c5c53dd349cbcb989e1847"

@@ -1,25 +1,23 @@
 min_version = "2026.11.16"
 
-[tool_config]
-locked = true
-
 [settings]
+locked = true
 lockfile = true
-lockfile_platforms = ["linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "windows-x64"]
+lockfile_platforms = ["linux-x64", "linux-arm64", "macos-arm64", "macos-x64", "windows-x64", "windows-arm64"]
 
 [tools]
 go = "1.27.5"
 bun = "1.4.4"
-# The docs screenshots and their tests depend on this release's SVG output.
-"github:charmbracelet/freeze" = "0.2.2"
 "go:github.com/doordash-oss/oapi-codegen-dd/v3/cmd/oapi-codegen" = "3.76.5"
 # Each fastgcl release supports one golangci-lint version, which .custom-gcl.yml names.
 "go:go.kenn.io/fastgcl" = "0.0.6"
 "go:go.kenn.io/kit/cmd/huma-check" = "0.82.0"
 "go:go.kenn.io/kit/cmd/kennlint" = "0.72.1-0.20261224164309-5bee9b77d4c1"
 
+# On Windows mise runs tasks in cmd, so tasks with shell syntax name bash.
 [tasks.api-generate]
 description = "Regenerate the committed OpenAPI schemas and the Go client"
+shell = "bash -o errexit -c"
 run = '''
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
 go run ./cmd/kata openapi > "$tmp/api.yaml"
@@ -33,6 +31,7 @@ oapi-codegen -config config.yaml ../openapi.yaml
 
 [tasks.api-check]
 description = "Check that the committed OpenAPI schemas and the Go client are current"
+shell = "bash -o errexit -c"
 run = '''
 go test ./internal/daemon -run 'TestOpenAPI(ArtifactUpToDate|ClientSpecArtifactUpToDate)$'
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
@@ -46,6 +45,7 @@ diff -r pkg/client/generated "$tmp/generated" || { echo 'pkg/client/generated is
 [tasks.todoist-client]
 description = "Regenerate the Todoist API client from Todoist's published schema"
 dir = "internal/todoistsync/todoistapi"
+shell = "bash -o errexit -c"
 tools = { "go:github.com/doordash-oss/oapi-codegen-dd/v3/cmd/oapi-codegen" = "3.75.5" }
 run = '''
 find . -maxdepth 1 -type f -name '*.go' ! -name 'generate.go' -delete

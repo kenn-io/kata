@@ -151,11 +151,11 @@ docs-screenshots:
 ifdef DOCS_SCREENSHOTS_OUTPUT
 	bash docs/screenshots/generate-in-docker.sh "$(DOCS_SCREENSHOTS_OUTPUT)"
 else
-	bash docs/screenshots/generate.sh
+	mise -C docs/screenshots run generate
 endif
 
 docs-assets-branch:
-	bash docs/screenshots/update-assets-branch.sh
+	mise -C docs/screenshots run update-assets-branch
 
 # Kit's sleeptest has an existing backlog (fy7j); check new findings until it is cleared.
 # Pushes to main lint every package, which also fills the cache that pull
