@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.kenn.io/kit/agentmcp"
 	kitdaemon "go.kenn.io/kit/daemon"
 
 	"go.kenn.io/kata/internal/cli"
@@ -29,7 +30,7 @@ func TestMCPStatusJSONReportsPublishedListener(t *testing.T) {
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			output := clitest.ExecuteRoot(t, clitest.NewRootCmd(), args...)
-			var rows []mcpdiscovery.Endpoint
+			var rows []agentmcp.Listener
 			require.NoError(t, json.Unmarshal(output, &rows))
 			require.Len(t, rows, 1)
 			assert.Equal(t, "http://127.0.0.1:9876/mcp", rows[0].URL)

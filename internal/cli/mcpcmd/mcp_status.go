@@ -36,7 +36,7 @@ func newMCPStatusCmd() *cobra.Command {
 			}
 			for _, endpoint := range endpoints {
 				suffix := ""
-				if endpoint.Unchecked {
+				if endpoint.PIDUnchecked {
 					suffix = ", unchecked"
 				}
 				if _, err := fmt.Fprintf(command.OutOrStdout(), "MCP %s (pid %d%s)\n", endpoint.URL, endpoint.PID, suffix); err != nil {
