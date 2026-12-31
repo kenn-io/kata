@@ -56,7 +56,7 @@
         if (event.button === 1) onReport('beta_notice_clicked')
       }}
     >
-      {notice.url}
+      {notice.url.replace(/\?[^#]*/, '')}
     </a>
   </Notice>
 {/if}
