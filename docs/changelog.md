@@ -9,6 +9,10 @@ All notable changes to kata, grouped by release. Versioned releases start with
 
 ## Unreleased
 
+- `kata init`, `kata daemon start`, or the web UI now mentions the Kenn app
+  private beta once per `KATA_HOME`. Set `KENN_NO_PROMO=1` or
+  `disable_promo = true` to never see it. See
+  [Kenn app notice](reference/configuration.md#kenn-app-notice).
 - Keep a task private when you reconnect a shared project. A task you moved to
   another local project while disconnected now stays there with its text, and
   the hub gets nothing about it until you move it back. Reconnecting used to

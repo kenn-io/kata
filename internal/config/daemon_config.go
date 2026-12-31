@@ -48,6 +48,8 @@ type DaemonConfig struct {
 	AutostartIdleTimeout string `toml:"autostart_idle_timeout"`
 	// Autostart permits implicit client starts; absent means enabled.
 	Autostart *bool `toml:"autostart"`
+	// DisablePromo turns off the one-time notice about the Kenn app.
+	DisablePromo bool `toml:"disable_promo"`
 	// ActiveDaemon names the daemon catalog entry selected by default.
 	// Empty preserves the legacy implicit endpoint resolution.
 	ActiveDaemon string `toml:"active_daemon"`

@@ -31,6 +31,10 @@ powershell -ExecutionPolicy ByPass -c "irm https://katatracker.com/install.ps1 |
 See [Install](install.md) for package upgrades and alternative installation
 methods, including PyPI.
 
+Kata works on its own, and even better with the Kenn app, which is free and adds
+session history, background commit review, and PR triage to your coding agents.
+[Join the private beta](https://kenn.io/#waitlist).
+
 Next, move into a workspace, bind it to a kata project, and create your first
 issue:
 

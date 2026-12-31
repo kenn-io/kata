@@ -20,6 +20,7 @@
   import { sortSetting } from './lib/kata/sort'
   import { loadKataTaskColumnVisibility } from './lib/kata/columns'
   import AppShell from './components/AppShell.svelte'
+  import PromoNotice from './components/PromoNotice.svelte'
   import KataDaemonSwitcher from './components/KataDaemonSwitcher.svelte'
   import LaunchHint from './components/LaunchHint.svelte'
   import type { MatchingTask } from './components/MatchingTasks.svelte'
@@ -299,6 +300,8 @@
     rejectCredentialsAndRequireAuthentication,
   )
   setGeneratedFetch(browserFetch)
+  // A host app that drives the theme, such as the Kenn app, already has this tab.
+  const inHostTab = '__KIT_UI_HOST_THEME_CHOICE__' in globalThis
   let browserTelemetry: ReturnType<typeof startBrowserTelemetry> | undefined
   let stopQuietSubscription: (() => void) | undefined
   let sessionEnded: ReturnType<typeof startSessionEndedReporting> | undefined
@@ -338,6 +341,9 @@
     browserTelemetry?.stop()
     browserTelemetry = undefined
     reportAppOpened()
+  }
+  function reportPromo(event: 'beta_notice_shown' | 'beta_notice_clicked'): void {
+    browserTelemetry?.reportVisit({ event, properties: {} })
   }
   function reportScreenViewed(): void {
     if (destroyed || mode !== 'ready' || !acceptedRoute || !loadSessionCredentials()) return
@@ -2293,3 +2299,7 @@
     {/if}
   {/if}
 </main>
+<!-- An anonymous viewer has no session, so its claim would open the sign-in page. -->
+{#if mode === 'ready' && !versionMismatch && !inHostTab && loadSessionCredentials() !== undefined}
+  <PromoNotice fetch={browserFetch} onReport={reportPromo} />
+{/if}

@@ -106,6 +106,7 @@ function proxyablePath(raw: string): boolean {
   if (
     path === '/api/v1/ui/daemons' ||
     path === '/api/v1/ui/telemetry' ||
+    path === '/api/v1/ui/promo' ||
     path === '/api/v1/ui/github-import' ||
     path.startsWith('/api/v1/ui/session')
   )

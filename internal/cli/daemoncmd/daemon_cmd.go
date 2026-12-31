@@ -325,6 +325,9 @@ func daemonStartCmd() *cobra.Command {
 			if err == nil {
 				err = writeDaemonWebURL(cmd.OutOrStdout(), out.WebURL)
 			}
+			if err == nil {
+				cli.ShowPromo(cmd.OutOrStdout(), cmd.ErrOrStderr())
+			}
 			return err
 		},
 	}
@@ -1082,6 +1085,9 @@ func daemonRestartCmd() *cobra.Command {
 				}
 				if err == nil {
 					err = writeDaemonWebURL(cmd.OutOrStdout(), out.WebURL)
+				}
+				if err == nil {
+					cli.ShowPromo(cmd.OutOrStdout(), cmd.ErrOrStderr())
 				}
 			}
 			return err
@@ -2192,6 +2198,7 @@ func runDaemonProcess(
 		ExternalRootWake:       externalRootWake,
 		FederationPushPending:  federation.DirectSpokePushPending(store, publisher.Events),
 		FederationHubClient:    federation.CredentialHTTPClient,
+		DisablePromo:           dcfg.DisablePromo,
 		CloseThrottle: httpd.CloseThrottlePolicy{
 			SiblingBurstEnabled: dcfg.Close.Throttle.ThrottleEnabled(),
 			SiblingBurstWindow:  closeThrottleWindow,
@@ -2298,6 +2305,8 @@ func runDaemonProcess(
 				_, _ = fmt.Fprintf(diagnostics, "kata daemon: listening on %s\n", rec.Endpoint().ConfigAddress())
 			}
 			workers.Start()
+			// Only a foreground start in a terminal passes the notice's own checks.
+			cli.ShowPromo(os.Stdout, os.Stderr)
 			return nil
 		})
 	}

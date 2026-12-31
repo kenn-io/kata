@@ -9,6 +9,10 @@ vi.mock('./lib/kata/projection', async (importOriginal) => {
   return { ...original, normalizeKataUISnapshot: vi.fn(original.normalizeKataUISnapshot) }
 })
 
+// The notice posts once on load. These tests count the requests of the app itself.
+const promoNotice = vi.hoisted(() => vi.fn())
+vi.mock('./components/PromoNotice.svelte', () => ({ default: promoNotice }))
+
 import App from './App.svelte'
 import { TaskDrafts } from './lib/kata/taskDrafts'
 import { normalizeKataUISnapshot } from './lib/kata/projection'
@@ -7409,6 +7413,7 @@ describe('App', () => {
     })
 
     it('reports app_opened once on load', async () => {
+      promoNotice.mockClear()
       let now = 0
       vi.spyOn(performance, 'now').mockImplementation(() => now)
       vi.spyOn(document, 'hidden', 'get').mockReturnValue(false)
@@ -7433,6 +7438,7 @@ describe('App', () => {
       render(App)
 
       expect(await screen.findByRole('region', { name: 'Kata workspace' })).not.toBeNull()
+      expect(promoNotice).toHaveBeenCalledOnce()
       expect(telemetry).toHaveLength(1)
       expectServingDaemonPost(telemetry[0])
       await expect(telemetry[0]!.json()).resolves.toEqual({
@@ -7451,6 +7457,7 @@ describe('App', () => {
     })
 
     it('an anonymous viewer sends no app_opened', async () => {
+      promoNotice.mockClear()
       const telemetry: Request[] = []
       const anonymous = snapshot()
       anonymous.capabilities.writable = false
@@ -7479,6 +7486,8 @@ describe('App', () => {
       expect(sessionStorage.getItem('kata.web.session.v1')).toBeNull()
       window.dispatchEvent(new Event('pagehide'))
       expect(telemetry).toHaveLength(0)
+      // Its claim would be rejected and open the sign-in page.
+      expect(promoNotice).not.toHaveBeenCalled()
     })
 
     it('reports app_opened with the renewed session when the stored one is stale', async () => {

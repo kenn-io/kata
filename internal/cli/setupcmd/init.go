@@ -200,8 +200,11 @@ Name agents for explicit setup; use --local for project scope. If a user-level h
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprint(cmd.OutOrStdout(), out)
-			return err
+			if _, err := fmt.Fprint(cmd.OutOrStdout(), out); err != nil {
+				return err
+			}
+			cli.ShowPromo(cmd.OutOrStdout(), cmd.ErrOrStderr())
+			return nil
 		},
 	}
 
