@@ -623,10 +623,11 @@ reach Kata when your `/etc/hosts` entry is missing.
 4. Run `kata daemon restart`, then `kata ui`. Kata opens at the new address and
    signs you in.
 
-If Kata asks for a token, check that the proxy does not add `Forwarded`,
-`X-Forwarded-*`, or `X-Real-IP`. Kata refuses local sign-in when one of them is
-present. nginx adds none by default. A port redirect, such as a macOS `pf` rule,
-also works.
+If Kata asks for a token, check that the proxy does not add `Via`, `Forwarded`,
+`X-Forwarded-*`, `X-Real-IP`, `CF-Connecting-IP`, `CF-Connecting-IPv6`,
+`True-Client-IP`, or `Tailscale-User-*`. Kata refuses local sign-in when one of
+them is present. nginx adds none by default. A port redirect, such as a macOS
+`pf` rule, also works.
 
 !!! warning
 

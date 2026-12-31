@@ -130,7 +130,7 @@ func browserMutationOriginAllowed(r *http.Request, expectedOrigin string) bool {
 }
 
 func directLoopbackSessionAllowed(r *http.Request, policy ListenerPolicy) bool {
-	return policy.AllowLocalSession && policy.Kind != ListenerSocket && localrequest.IsDirect(r)
+	return policy.AllowLocalSession && localrequest.IsDirect(r)
 }
 
 func addAllowedAuthority(allowed map[string]struct{}, authority string) {
