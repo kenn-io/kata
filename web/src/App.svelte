@@ -437,8 +437,8 @@
     refresh: () => invalidations.refresh(),
     openEvents: () => {
       if (authority?.snapshot) stream.start(authority.cursor)
+      return () => stream.stop()
     },
-    closeEvents: () => stream.stop(),
     wallClockSensitive: () =>
       route.kind !== 'route-error' && route.filters.status.includes('ready'),
   })
@@ -559,7 +559,6 @@
       browserTelemetry?.stop()
       sessionEnded?.stop()
       scheduler.stop()
-      stream.stop()
       invalidations.stop()
       snapshots.abort()
       daemonRosterAbort?.abort()
@@ -1683,7 +1682,6 @@
     if (authenticationRecoveryPending || loadSessionCredentials() !== undefined) return false
     fenceCredentialAudit()
     scheduler.stop()
-    stream.stop()
     invalidations.pause()
     if (!snapshots.state.authenticationRequired) snapshots.markAuthenticationRequired()
     returnPath = window.location.pathname + window.location.search
@@ -1743,7 +1741,6 @@
 
   async function startAuthority(): Promise<boolean> {
     scheduler.stop()
-    stream.stop()
     const daemonAvailable = await loadDaemonRoster()
     if (destroyed || !daemonAvailable) return false
     const accepted = await invalidations.resume()
@@ -1886,7 +1883,6 @@
     localSignInRefused = false
     daemonError = undefined
     scheduler.stop()
-    stream.stop()
     invalidations.pause()
     fenceCredentialAudit()
     clearLoadedData()
