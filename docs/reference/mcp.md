@@ -68,8 +68,9 @@ skips a listener when it can tell that the process exited or that its recorded
 identity no longer matches the process using that PID.
 If Kata can't check the PID, for example when a sandbox shares the host's
 data directory, status lists the listener as `unchecked` and includes
-`"pid_unchecked": true` in JSON. Stdio
-sessions do not listen on a port and do not appear in this list. An empty JSON
+`"pid_unchecked": true` in JSON. An unchecked listener may have already exited.
+
+Stdio sessions do not listen on a port and do not appear in this list. An empty JSON
 list means no HTTP listeners were found in this application's configured data
 directory.
 
