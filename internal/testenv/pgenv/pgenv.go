@@ -108,7 +108,7 @@ func NewPostgresWithPgvectorContainer(t *testing.T, ctx context.Context) (string
 //
 //nolint:revive // t is the canonical first arg for testing helpers
 func NewPlainPostgresContainer(t *testing.T, ctx context.Context) (string, func()) {
-	return newPostgresContainer(ctx, t, "postgres:17", os.Getenv(plainPostgresDSNEnv))
+	return newPostgresContainer(ctx, t, "postgres:17@sha256:00bac32e99d4924150fa2a55aa5ae7ef0cea493b04f9484af55219ca20152a57", os.Getenv(plainPostgresDSNEnv))
 }
 
 func newPostgresContainer(
