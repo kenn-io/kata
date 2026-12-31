@@ -47,8 +47,7 @@ func List(directory string) ([]Endpoint, error) {
 				return nil, err
 			}
 			rec, err := store.Read(path)
-			if err != nil || rec.Service != service || rec.Metadata["url"] != listener.URL ||
-				rec.Metadata["token_path"] != listener.TokenPath || !daemonruntime.RuntimeProcessAlive(rec) {
+			if err != nil || !daemonruntime.RuntimeProcessAlive(rec) {
 				continue
 			}
 		}
