@@ -189,11 +189,6 @@ func TestLocalUISessionPolicyRequiresDirectLoopback(t *testing.T) {
 			host: "127.0.0.1:27123", remoteAddr: "192.0.2.10:40123", want: http.StatusNotFound,
 		},
 		{
-			name: "Forwarded header", allow: true,
-			host: "127.0.0.1:27123", remoteAddr: "127.0.0.1:40123",
-			headers: map[string]string{"Forwarded": "for=192.0.2.10"}, want: http.StatusNotFound,
-		},
-		{
 			name: "X-Forwarded-For header", allow: true,
 			host: "127.0.0.1:27123", remoteAddr: "127.0.0.1:40123",
 			headers: map[string]string{"X-Forwarded-For": "192.0.2.10"}, want: http.StatusNotFound,

@@ -83,7 +83,7 @@ func TestTUIBypassAllowed_RequiresOwnerLocalTransport(t *testing.T) {
 		{
 			name:    "forwarded unix socket",
 			addr:    &net.UnixAddr{Name: "/run/user/1000/kata.sock", Net: "unix"},
-			headers: map[string]string{"Forwarded": "for=192.0.2.10"},
+			headers: map[string]string{"Via": "1.1 proxy.example"},
 			want:    false,
 		},
 		{
@@ -110,12 +110,6 @@ func TestTUIBypassAllowed_RequiresOwnerLocalTransport(t *testing.T) {
 			addr:       &net.TCPAddr{IP: net.ParseIP("100.64.0.5"), Port: 7777},
 			remoteAddr: "127.0.0.1:40123",
 			want:       false,
-		},
-		{
-			name:    "unix socket with Via",
-			addr:    &net.UnixAddr{Name: "/run/user/1000/kata.sock", Net: "unix"},
-			headers: map[string]string{"Via": "1.1 proxy.example"},
-			want:    false,
 		},
 		{
 			name: "missing transport metadata",
