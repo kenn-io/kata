@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	kitdaemon "go.kenn.io/kit/daemon"
 
 	"go.kenn.io/kata/internal/cli"
 	"go.kenn.io/kata/internal/cli/clitest"
@@ -35,6 +36,30 @@ func TestMCPStatusJSONReportsPublishedListener(t *testing.T) {
 			assert.Equal(t, "http://127.0.0.1:4321", rows[0].BackendURL)
 		})
 	}
+}
+
+func TestMCPStatusListsUncheckedListener(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("KATA_HOME", home)
+	store := kitdaemon.RuntimeStore{Dir: filepath.Join(home, "mcp"), Prefix: "mcp"}
+	record := kitdaemon.NewRuntimeRecord("kata-mcp", "", kitdaemon.Endpoint{Network: "tcp", Address: "127.0.0.1:9876"})
+	record.ProcessIdentityV2 = "unknown-version"
+	record.Metadata = map[string]string{"url": "http://127.0.0.1:9876/mcp"}
+	_, err := store.Write(record)
+	require.NoError(t, err)
+
+	output := clitest.ExecuteRoot(t, clitest.NewRootCmd(), "mcp", "status")
+	assert.Contains(t, string(output), record.Metadata["url"])
+	assert.Contains(t, string(output), "unchecked")
+	output = clitest.ExecuteRoot(t, clitest.NewRootCmd(), "mcp", "status", "--json")
+	var rows []struct {
+		URL          string `json:"url"`
+		PIDUnchecked bool   `json:"pid_unchecked"`
+	}
+	require.NoError(t, json.Unmarshal(output, &rows))
+	require.Len(t, rows, 1)
+	assert.Equal(t, record.Metadata["url"], rows[0].URL)
+	assert.True(t, rows[0].PIDUnchecked)
 }
 
 func TestMCPStatusRejectsConflictingOutputModes(t *testing.T) {

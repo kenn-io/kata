@@ -65,7 +65,10 @@ output never prints it.
 After startup, a listener publishes its actual bound port, including when you
 start it on port zero, and removes its record during orderly shutdown. Status
 skips records whose process has exited or whose PID now belongs to a different
-process, checked through the recorded process identity or start time. Stdio
+process, checked through the recorded process identity or start time.
+If Kata can't check the PID, for example when a sandbox shares the host's
+data directory, status lists the listener as `unchecked` and includes
+`"pid_unchecked": true` in JSON. Stdio
 sessions do not listen on a port and do not appear in this list. An empty JSON
 list means no HTTP listeners were found in this application's configured data
 directory.
