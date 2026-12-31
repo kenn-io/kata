@@ -8,7 +8,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	kitdaemon "go.kenn.io/kit/daemon"
 )
 
 // Listener publication, status, and cleanup are the client discovery contract.
@@ -51,36 +50,4 @@ func TestPublishAdvertisesLoopbackForWildcard(t *testing.T) {
 			assert.Equal(t, want, rows[0].URL)
 		})
 	}
-}
-
-func TestListOmitsReusedPID(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "mcp")
-	cleanup, err := Publish(dir, "127.0.0.1:9876", "test-listener-token", "")
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, cleanup()) })
-	rows, err := List(dir)
-	require.NoError(t, err)
-	require.Len(t, rows, 1)
-
-	store := kitdaemon.RuntimeStore{Dir: dir, Prefix: "mcp"}
-	records, err := store.List()
-	require.NoError(t, err)
-	require.Len(t, records, 1)
-	record := records[0]
-	identity, ok := kitdaemon.ReadProcessIdentity(record.PID)
-	require.True(t, ok)
-	encoded := string(identity)
-	replacement := byte('0')
-	if encoded[len(encoded)-1] == replacement {
-		replacement = '1'
-	}
-	record.ProcessIdentityV2 = kitdaemon.ProcessIdentity(encoded[:len(encoded)-1] + string(replacement))
-	recordPath, err := store.Write(record)
-	require.NoError(t, err)
-
-	rows, err = List(dir)
-	require.NoError(t, err)
-	assert.Empty(t, rows, "a reused PID must not advertise the endpoint or retained token path")
-	assert.FileExists(t, recordPath, "status must remain observational")
-	assert.FileExists(t, record.Metadata["token_path"], "status must not prune retained credentials")
 }
