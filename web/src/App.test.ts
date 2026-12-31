@@ -3674,7 +3674,7 @@ describe('App', () => {
     expect(screen.queryByText('Reconnecting…')).toBeNull()
     expect(streams[1]?.signal.aborted).toBe(false)
 
-    await setHidden(false)
+    await fireEvent(window, new Event('focus'))
     expect(streams).toHaveLength(2)
 
     await setHidden(true)
