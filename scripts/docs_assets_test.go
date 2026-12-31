@@ -262,7 +262,7 @@ done
 	cmd := exec.CommandContext(t.Context(), "bash", script, "--out", outputDir) //nolint:gosec // fixed repository script and TempDir output
 	cmd.Dir = filepath.Join("..", "web")
 	cmd.Env = append(envWithout("PATH", "KATA_DOCS_SCREENSHOT_DIR", "KATA_FAKE_BUN_ARGS"),
-		"PATH="+fakeBin+":/usr/bin:/bin",
+		"PATH="+fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"KATA_FAKE_BUN_ARGS="+argsLog,
 	)
 	output, err := cmd.CombinedOutput()
