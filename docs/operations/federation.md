@@ -1,7 +1,7 @@
 ---
 title: Federation
 description: Configure and operate trusted Kata hub-and-spoke federation across SQLite or PostgreSQL daemons.
-last_edited: 2026-12-24
+last_edited: 2026-12-30
 ---
 
 # Federation
@@ -409,7 +409,65 @@ Local-only disconnect also resumes an ordinary disconnect that is stuck because
 the hub stopped answering. After it finishes, repeat bridge connect to
 reconnect the project to a hub. The new binding offers the hub any edits made
 while the hub was gone or while the project was detached before any reset, so
-reconnecting does not delete them.
+reconnecting does not delete them. Issues you moved to another project in the
+meantime [stay there](#issues-moved-while-disconnected).
+
+### Issues moved while disconnected
+
+While a shared project is disconnected, you can move its issues to other local
+projects. Kata marks each one as private. Until you move it back, no hub can
+change it, move it, or learn anything new about it. This holds after you
+reconnect with `bridge connect` or `federation join`:
+
+- The issue keeps the text, comments, and state you gave it.
+- The hub gets nothing about it: not the move, not your edits, and not edits
+  you made in the shared project after disconnecting and before the move. After
+  a direct `federation join`, a link from a shared issue still carries the
+  private issue's UID; a bridge refuses such links until you remove them.
+- The hub's own copy stays in the shared project, for you to close or delete
+  there if nobody else needs it. This computer doesn't show that copy, because
+  an issue lives in one project at a time.
+
+`bridge connect --preflight` lists private issues before anything changes.
+Connecting and joining list them again, and the API returns them as
+`moved_issues`.
+
+To share an issue again, disconnect the shared project, move the issue back, and
+reconnect. The hub then gets the edits and comments it missed, except links to
+issues that are still in other projects.
+
+Kata refuses the move back if the hub purged the issue while it was private.
+Create a new issue in the shared project instead.
+
+**Two servers never share a private issue at the same time.** While the project
+it left is connected, you can't enable the project that holds it as a hub
+project, or adopt that project into another hub. Kata refuses with
+`private_issues` and names the issues and the project they came from. Disconnect
+that project first, or disconnect it and move the issues back.
+
+If you left the first hub for good, you can share the project that holds the
+issues. The issues then sync with the new hub as usual, and the first project
+can't reconnect until you disconnect the new one. A project that this computer
+serves as hub can't be disconnected, so move issues you want to keep in the
+first project back before you enable it. After another hub shared an issue, you
+can't move it back to the project it first left; create a new issue there
+instead.
+
+This rule covers only the project that the issue left. If you stay connected to
+another project on the first hub, and someone there moves the hub's old copy of
+the issue into it, the first hub can still take the issue and replace its text.
+Before you share the issue through a second hub, disconnect your other projects
+from the first one, or have its copy deleted there.
+
+Two more cases fail with `private_issues`: reconnecting a disconnected project
+that holds private issues from another one, and merging a project into the
+shared project its issues left. Move the issues back instead, so that the hub
+gets their edits.
+
+Issues that moved before you upgraded become private when you reconnect the
+shared project. If one of them is in a project that is itself shared by then,
+the reconnect fails until you disconnect that project. An issue that an earlier
+version already moved back stays in the shared project.
 
 ## Team visibility
 
@@ -823,22 +881,24 @@ not bring a waiting project forward. A refused move of one pushed issue,
 `403 federation_project_not_enrolled`, does not count as a refused credential.
 
 Queued lease requests retry at most once every 15 minutes after a credential
-refusal, a `404`, a pending response, or a hub or connection failure. A
-credential or hub fix normally takes up to 15 minutes to take effect. A failed lease
-request leaves the project's pull running. A hub's `Retry-After` pauses that
-lease request for up to one hour. A fresh `401`,
-`403 auth_invalid`, `404`, or another client error besides `403`, `409`, or
-`429` can appear in sync status. Kata sets aside a queued hard claim after it
-has waited more than 24 hours, and a timed claim once it has waited its requested
-TTL. Retries and relay handoffs retain the wait once the queuing spoke and every
-relay on its path run the new version. Kata measures the wait on each Kata and
-rounds it down to whole seconds. A request sent just before its limit can be
-granted shortly afterward.
-Upgrade relays first, then spokes. Each
-Kata sets aside requests pending when it upgrades to schema 58; an active
-requester can ask again. Setting aside a request is local and does not cancel it: a
-forwarding hub may still hold a request it accepted before a lost response and
-may later grant it.
+refusal, a `404`, a pending response, or a hub or connection failure, and a
+credential or hub fix normally takes up to 15 minutes to take effect. A failed
+lease request leaves the project's pull running, while a hub's `Retry-After`
+pauses that lease request for up to one hour. A fresh `401`, `403 auth_invalid`,
+`404`, or another client error besides `403`, `409`, or `429` can appear in sync
+status.
+
+Kata sets aside a queued hard claim after it has waited more than 24 hours, and
+a timed claim once it has waited its requested TTL. Once the queuing spoke and
+every relay on its path run the new version, retries and relay handoffs retain
+that wait. Kata measures the wait on each Kata and rounds it down to whole
+seconds, and a request sent right before its limit can be granted shortly
+afterward.
+
+Upgrade relays first, then spokes. Each Kata sets aside requests pending when it
+upgrades to schema 58, and an active requester can ask again. Setting aside a
+request is local and does not cancel it: a forwarding hub may still hold a
+request it accepted before a lost response and may later grant it.
 
 When a pull or watch receives `429` or `503`, Kata also applies a shared
 pull/watch cooldown for that hub address (starting at the sync interval,
@@ -1299,11 +1359,12 @@ has no root receipt and stays in place. New enrollments also use this path when
 a purge boundary or missing creation history makes ordinary replay incomplete,
 while uncompacted enrollment keeps the existing small-batch replay.
 
-Manual [cron run pruning](../reference/cron.md#run-retention) uses the same durable
-project reset boundary. Each nonempty batch forces direct spokes and relay
-descendants to rebuild without the removed runs. Pending relay deliveries and
-prepared resets awaiting activation block pruning until drained or revoked.
-Spokes and upstream-bound relays refuse both preview and deletion.
+Manual [cron run pruning](../reference/cron.md#run-retention) uses the same
+durable project reset boundary, and each nonempty batch forces direct spokes and
+relay descendants to rebuild without the removed runs. Pending relay deliveries
+and prepared resets awaiting activation block pruning until they are drained or
+revoked, while spokes and upstream-bound relays refuse both preview and
+deletion.
 
 The signed snapshot includes complete ordered manifests for retained artifacts
 that match each issue's current content, without vector bytes. Reset
@@ -2494,18 +2555,19 @@ project identity to bind that existing project.
 
 On rejoin, pull restarts from the hub's replay horizon, and Kata deduplicates
 already-applied events by event UID. When push resumes under a different actor,
-Kata offers older events in batches. Events the hub already has are
-acknowledged; events it rejects stay on this computer. Later changes to a
-local-only task also stay here. Links
-from shared tasks to local-only tasks reach the hub but remain unresolved there.
-The first push can take one request per rejected event. A hub reset preserves
-local-only events. Once kept local, an event stays local even if the original
-actor rejoins later.
-A push paused by an earlier version after rejoin resumes after upgrading.
-Edits and replies to comments stay local unless this computer already has evidence
-that the hub supplied or acknowledged the comment when it pushes. Tasks cannot move into or out of
-a project while it has retained local events. Moves received from the hub still
-apply.
+Kata offers older events in batches: the hub acknowledges events it already has,
+while events it rejects stay on this computer. The first push can take one
+request per rejected event, and a push paused by an earlier version after rejoin
+resumes after upgrading.
+
+Later changes to a local-only task also stay on this computer, and links from
+shared tasks to local-only tasks reach the hub but remain unresolved there. A
+hub reset preserves local-only events; once kept local, an event stays local
+even if the original actor rejoins later. Edits and replies to comments stay
+local unless this computer already has evidence that the hub supplied or
+acknowledged the comment when it pushes. While a project has retained local
+events, tasks cannot move into or out of it, though moves received from the hub
+still apply.
 
 A read-only rejoin keeps held offline edits local until push is enabled.
 

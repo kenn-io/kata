@@ -81,6 +81,9 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 		if err := rejectProjectMergeBindingsTx(ctx, tx, source.ID, target.ID); err != nil {
 			return err
 		}
+		if err := db.CheckPrivateIssueMerge(ctx, tx, source.ID, target.UID); err != nil {
+			return mapSQLError(err, nil)
+		}
 		if err := rejectProjectMergeAccessWideningTx(ctx, tx, source.UID, target.UID); err != nil {
 			return err
 		}
@@ -162,6 +165,9 @@ func (s *Store) MergeProjects(ctx context.Context, params db.MergeProjectsParams
 		}
 		if err := feddb.ClearFederationRetainedProject(ctx, tx, source.UID); err != nil {
 			return err
+		}
+		if err := db.ReplacePrivateIssueHome(ctx, tx, source.UID, target.UID); err != nil {
+			return mapSQLError(err, nil)
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = $1`, source.ID); err != nil {
 			return mapSQLError(err, nil)

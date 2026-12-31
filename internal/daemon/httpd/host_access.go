@@ -452,6 +452,9 @@ func InternalAPIError(err error) error {
 	if apiErr := ExternalRootConflictError(err); apiErr != nil {
 		return apiErr
 	}
+	if private, ok := errors.AsType[*db.PrivateIssuesError](err); ok {
+		return api.NewError(http.StatusConflict, "private_issues", private.Error(), private.Hint(), nil)
+	}
 	if apiErr := RootSigningKeyAPIError(err); apiErr != nil {
 		return apiErr
 	}

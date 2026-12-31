@@ -47,15 +47,35 @@ func (s *Store) MoveIssueProject(ctx context.Context, input db.MoveIssueProjectI
 			output.Issues = append(output.Issues, result.Issue)
 			output.Events = append(output.Events, result.Events...)
 		}
+		writer := s.privateIssueWriter(ctx, tx)
 		if input.DryRun {
+			if err := db.CheckPrivateIssueReturns(ctx, tx, writer, input.ToProjectID, output.Issues); err != nil {
+				return mapSQLError(err, nil)
+			}
 			return errMovePreview
 		}
-		return nil
+		writer.Record = func(event db.Event) error {
+			_, err := s.insertEventTx(ctx, tx, eventInsert{
+				ProjectID: input.ToProjectID, ProjectUID: output.Event.ProjectUID, ProjectName: output.Event.ProjectName,
+				IssueID: event.IssueID, IssueUID: event.IssueUID,
+				RelatedIssueID: event.RelatedIssueID, RelatedIssueUID: event.RelatedIssueUID,
+				Type: event.Type, Actor: event.Actor, Payload: event.Payload, UID: event.UID,
+				CreatedAt: event.CreatedAt.UTC().Format(db.EventTimestampFormat),
+			})
+			return err
+		}
+		return mapSQLError(db.ApplyPrivateIssueMoves(ctx, tx, writer, input.ToProjectID, output.Events), nil)
 	})
 	if errors.Is(err, errMovePreview) {
 		return output, nil
 	}
 	return output, err
+}
+
+func (s *Store) privateIssueWriter(ctx context.Context, tx *sql.Tx) db.PrivateIssueWriter {
+	return db.PrivateIssueWriter{Postgres: true, Origin: s.InstanceUID(), Rehash: func(ids []int64) error {
+		return recomputeEventContentHashesTx(ctx, tx, ids)
+	}}
 }
 
 func (s *Store) moveIssueProjectTx(ctx context.Context, tx *sql.Tx, input db.MoveIssueProjectIn) (db.MoveIssueProjectOut, error) {

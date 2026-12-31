@@ -47,7 +47,7 @@ require (
 	github.com/testcontainers/testcontainers-go/modules/postgres v0.42.0
 	github.com/yaronf/httpsign v0.6.2
 	github.com/yuin/goldmark v1.8.6
-	go.kenn.io/kit v0.77.0
+	go.kenn.io/kit v0.82.0
 	golang.org/x/mod v0.44.0
 	golang.org/x/net v0.65.0
 	golang.org/x/sync v0.25.0

@@ -130,6 +130,12 @@ func clearRelayProjectTx(ctx context.Context, tx *sql.Tx, projectID int64, proje
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE project_id=$1 AND NOT (type IN (`+db.RelayResetRetainedEventTypesSQL()+`) AND issue_uid IS NULL AND issue_id IS NULL AND NOT EXISTS(SELECT 1 FROM federation_event_provenance p WHERE p.project_uid=$2 AND p.event_uid=events.uid))`, projectID, projectUID); err != nil {
 		return mapSQLError(err, nil)
 	}
+	if err := db.ClearReplacedIssueMoves(ctx, tx, projectID); err != nil {
+		return mapSQLError(err, nil)
+	}
+	if err := db.DetachProjectIssueEvents(ctx, tx, projectID); err != nil {
+		return mapSQLError(err, nil)
+	}
 	return clearFederatedProjectionTx(ctx, tx, projectID)
 }
 
