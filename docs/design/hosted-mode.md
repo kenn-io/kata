@@ -13,10 +13,13 @@ TCP.
 
 ## Required environment
 
-- `KATA_AUTH_TOKEN=<token>` plus `KATA_TRUST_PRIVATE_NETWORK=1`. Without
-  both, the daemon refuses the non-loopback bind: the platform
-  terminates TLS upstream, so the operator must explicitly assert trust
-  in the container's network path.
+- `KATA_TRUST_PRIVATE_NETWORK=1`. Without it, the daemon refuses the
+  non-loopback plaintext bind: the platform terminates TLS upstream, so
+  the operator must explicitly assert trust in the container's network
+  path. With private-network trust set and no configured credential
+  (such as `KATA_AUTH_TOKEN`), the daemon reuses or creates and saves a
+  token at `$KATA_HOME/auth-token` unless automatic token creation is
+  disabled (`--no-auto-token` or `[auth].auto_token = false`).
 - `KATA_HOME` must point at a writable path (e.g. `/tmp/kata`); the
   daemon writes runtime files and the SQLite DB under it. Local
   container disk is ephemeral, so data does not survive instance
