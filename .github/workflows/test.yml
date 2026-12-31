@@ -73,6 +73,7 @@ jobs:
               - 'go.mod'
               - 'go.sum'
               - 'mise.toml'
+              - 'mise.lock'
             docs-javascript:
               - 'docs/javascripts/**'
             # Pull requests that touch these run the tests that otherwise wait for the merge queue.
@@ -454,33 +455,27 @@ jobs:
 
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.79.0
 
-      - name: Check Huma API conventions
-        run: |
-          huma=go.kenn.io/kit/cmd/huma-check@v0.82.0
-          kit-retry 3 5 go run -n "$huma"
-          go run "$huma" ./...
+      - &setup-mise
+        name: Set up mise
+        uses: jdx/mise-action@v5.2.4
+        with:
+          cache: false
+          install: false
+          env: false
+          # Tasks find their own tools, so keep setup-go's Go first on PATH.
+          add_shims_to_path: false
 
-      - name: Install Freeze for docs TUI screenshot tests
-        run: |
-          case "${{ runner.arch }}" in
-            ARM64)
-              freeze_arch=arm64
-              freeze_sha256=ba1164c2e6d573af32df13ddc5868f7cdfc8b9992f26f53695787ca5f4274023
-              ;;
-            *)
-              freeze_arch=x86_64
-              freeze_sha256=012fdbdd16c0c19570f9052aac34d16d93d7d0d3b565b05374cc59492f53539b
-              ;;
-          esac
-          archive="$RUNNER_TEMP/freeze.tar.gz"
-          kit-download \
-            "https://github.com/charmbracelet/freeze/releases/download/v0.2.2/freeze_0.2.2_Linux_${freeze_arch}.tar.gz" \
-            "$archive" "$freeze_sha256"
-          mkdir -p "$RUNNER_TEMP/freeze-unpack" "$RUNNER_TEMP/freeze-bin"
-          tar -xzf "$archive" -C "$RUNNER_TEMP/freeze-unpack"
-          mv "$RUNNER_TEMP"/freeze-unpack/freeze_*/freeze "$RUNNER_TEMP/freeze-bin/freeze"
-          printf '%s\n' "$RUNNER_TEMP/freeze-bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/freeze-bin/freeze" --version
+      - &install-mise-tools
+        name: Install mise tools
+        env:
+          MISE_GITHUB_TOKEN: ${{ github.token }}
+        run: kit-retry 3 5 mise install
+
+      - name: Check Huma API conventions
+        run: mise run huma-check
+
+      - name: Add Freeze to PATH for docs TUI screenshot tests
+        run: mise bin-paths github:charmbracelet/freeze >> "$GITHUB_PATH"
 
       - name: Test ANSI screenshot normalizer
         run: python3 -m unittest discover -s docs/screenshots -p test_normalize_ansi.py
@@ -677,8 +672,9 @@ jobs:
             @opencode-ai/plugin@1.0.154 @opencode/plugin@2.0.0 \
             openclaw@2026.9.7
 
-      - name: Fetch OpenAPI client generator
-        run: kit-retry 3 5 go run -n github.com/doordash-oss/oapi-codegen-dd/v3/cmd/oapi-codegen@v3.76.5
+      - *setup-mise
+
+      - *install-mise-tools
 
       # Approval delays and reruns can leave GitHub's test merge behind the fetched
       # base. Merge again in a separate worktree, because the other checks are reading
@@ -991,7 +987,7 @@ jobs:
         uses: actions/cache/restore@v6.1.0
         with:
           path: ~/.local/share/mise
-          key: mise-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.MISE_CACHE_MONTH }}-${{ hashFiles('mise.toml') }}
+          key: mise-tools-${{ runner.os }}-${{ runner.arch }}-${{ env.MISE_CACHE_MONTH }}-${{ hashFiles('mise.toml', 'mise.lock') }}
 
       # mise-action does not retry a failed tool download, so install in a separate step.
       - name: Set up mise
@@ -1003,10 +999,10 @@ jobs:
 
       - uses: kenn-io/kit/.github/actions/kit-retry@v0.79.0
 
-      - name: Install mise tools
-        env:
-          MISE_GITHUB_TOKEN: ${{ github.token }}
-        run: kit-retry 3 5 mise install
+      - *install-mise-tools
+
+      - name: Check mise.lock
+        run: mise lock --check
 
       # Save now so a later lint failure keeps the downloaded tools.
       - name: Save mise tools
@@ -1030,8 +1026,8 @@ jobs:
             .cache/golangci-lint
             ${{ env.GOCACHE }}
             ${{ env.GOMODCACHE }}
-          key: golangci-lint-${{ runner.os }}-${{ hashFiles('.custom-gcl.yml', 'go.mod') }}-${{ github.sha }}
-          restore-keys: golangci-lint-${{ runner.os }}-${{ hashFiles('.custom-gcl.yml', 'go.mod') }}-
+          key: golangci-lint-${{ runner.os }}-${{ hashFiles('.custom-gcl.yml', 'go.mod', 'mise.toml') }}-${{ github.sha }}
+          restore-keys: golangci-lint-${{ runner.os }}-${{ hashFiles('.custom-gcl.yml', 'go.mod', 'mise.toml') }}-
 
       # Each save starts from the previous one, so record what this run uses and save only that.
       - name: Track lint cache use
@@ -1052,16 +1048,12 @@ jobs:
             -exec touch -d '2 hours ago' -- {} +
           touch "$RUNNER_TEMP/lint-cache-used-after"
 
-      - name: Fetch Go checkers
-        run: GOFLAGS="${GOFLAGS:+$GOFLAGS }-n" kit-retry 3 5 make lint-workflow-retries
-
       - name: Build custom Go linter
         id: custom-gcl
         run: |
-          # The key matches .custom-gcl.yml and go.mod; checkout only made them look newer.
-          # The binary's name holds the fastgcl version, so an outdated one is not reused.
+          # The key matches the files custom-gcl is built from; checkout only made them look newer.
           mkdir -p .cache/golangci-lint
-          find .cache/golangci-lint -maxdepth 1 -name 'custom-gcl-*' -exec touch {} +
+          find .cache/golangci-lint -maxdepth 1 -name custom-gcl -exec touch {} +
           kit-retry 3 5 make custom-gcl
 
       # Both systems at once do not fit in the 8 GB of a queue runner. The vet step

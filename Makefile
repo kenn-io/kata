@@ -48,17 +48,10 @@ test:
 # Regenerate the committed OpenAPI schema and generated Go client.
 # `make api-check` fails if the OpenAPI artifacts or generated client differ from this output.
 api-generate:
-	set -e; tmp="$$(mktemp)"; trap 'rm -f "$$tmp"' EXIT; go run ./cmd/kata openapi > "$$tmp"; if [ -f api/openapi.yaml ] && cmp -s "$$tmp" api/openapi.yaml; then rm "$$tmp"; else mv "$$tmp" api/openapi.yaml; fi; trap - EXIT
-	set -e; tmp="$$(mktemp)"; trap 'rm -f "$$tmp"' EXIT; go run ./cmd/kata openapi --version 3.0 --format yaml > "$$tmp"; if [ -f pkg/client/openapi.yaml ] && cmp -s "$$tmp" pkg/client/openapi.yaml; then rm "$$tmp"; else mv "$$tmp" pkg/client/openapi.yaml; fi; trap - EXIT
-	cd pkg/client/generated && find . -maxdepth 1 -type f -name '*.go' ! -name 'generate.go' -delete && go run github.com/doordash-oss/oapi-codegen-dd/v3/cmd/oapi-codegen@v3.76.5 -config config.yaml ../openapi.yaml
+	mise run api-generate
 
 api-check:
-	go test ./internal/daemon -run 'TestOpenAPI(ArtifactUpToDate|ClientSpecArtifactUpToDate)$$'
-	@set -e; tmp="$$(mktemp -d)"; trap 'rm -rf "$$tmp"' EXIT; \
-		cp -R pkg/client/generated "$$tmp/generated"; cp pkg/client/openapi.yaml "$$tmp/openapi.yaml"; \
-		find "$$tmp/generated" -maxdepth 1 -type f -name '*.go' ! -name 'generate.go' -delete; \
-		(cd "$$tmp/generated" && GOWORK=off go run github.com/doordash-oss/oapi-codegen-dd/v3/cmd/oapi-codegen@v3.76.5 -config config.yaml ../openapi.yaml); \
-		diff -r pkg/client/generated "$$tmp/generated" || { echo 'pkg/client/generated is stale; run `make api-generate`' >&2; exit 1; }
+	mise run api-check
 
 # Fail when the committed OpenAPI contract introduces breaking changes for
 # existing clients relative to BASE_REF (default origin/main).
@@ -178,18 +171,16 @@ LINT_PACKAGES ?= ./...
 endif
 
 # fastgcl builds custom-gcl: golangci-lint with the plugins in .custom-gcl.yml and
-# a faster engine. Each fastgcl release supports exactly one golangci-lint
-# version, so update both together. The directory also holds the per-package
-# results that lint and nilaway reuse.
-FASTGCL_VERSION := v0.0.6
+# a faster engine. The directory also holds the per-package results that lint and
+# nilaway reuse.
 GOLANGCI_LINT_DIR := $(CURDIR)/.cache/golangci-lint
-CUSTOM_GCL := $(GOLANGCI_LINT_DIR)/custom-gcl-$(FASTGCL_VERSION)
+CUSTOM_GCL := $(GOLANGCI_LINT_DIR)/custom-gcl
 
 .PHONY: custom-gcl
 custom-gcl: $(CUSTOM_GCL)
 
-$(CUSTOM_GCL): .custom-gcl.yml go.mod
-	go run go.kenn.io/fastgcl@$(FASTGCL_VERSION) -destination "$(GOLANGCI_LINT_DIR)" -name "$(notdir $(CUSTOM_GCL))"
+$(CUSTOM_GCL): .custom-gcl.yml go.mod mise.toml
+	mise run custom-gcl
 
 # LINT_GOOS=linux,windows lints for several systems in one run. Each system is a
 # process of its own, with its own memory limit.
@@ -281,15 +272,13 @@ actions-lock-check-local: gh-actions-lock-install
 actions-lock-check: gh-actions-lock-install
 	gh actions-lock --verify
 
-KENNLINT = GOOS= GOARCH= go run go.kenn.io/kit/cmd/kennlint@v0.72.1-0.20261224164309-5bee9b77d4c1
-
 .PHONY: install-scripts lint-install-scripts
 install-scripts:
-	$(KENNLINT) install-scripts
+	mise run install-scripts
 
 lint-install-scripts:
-	$(KENNLINT) install-scripts -check
+	mise run lint-install-scripts
 
 .PHONY: lint-workflow-retries
 lint-workflow-retries:
-	$(KENNLINT) workflow-retries
+	mise run lint-workflow-retries

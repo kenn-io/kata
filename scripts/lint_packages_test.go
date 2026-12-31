@@ -117,7 +117,7 @@ func TestLintPackagesForSeveralPlatforms(t *testing.T) {
 }
 
 func TestLintPackagesSelectsEverythingForLinterChanges(t *testing.T) {
-	for _, name := range []string{"go.mod", ".golangci.yml", "Makefile"} {
+	for _, name := range []string{"go.mod", ".golangci.yml", "Makefile", "mise.toml"} {
 		t.Run(name, func(t *testing.T) {
 			repo := newLintRepo(t)
 			repo.write(t, "changed/a.go", "package changed\n\nvar A int\n")

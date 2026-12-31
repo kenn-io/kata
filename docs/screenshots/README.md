@@ -4,7 +4,7 @@ The documentation screenshots are generated from disposable synthetic Kata
 daemons and issue data. No developer workspace or installed Kata state is read.
 
 For a manual terminal capture, preserve the pane's trailing spaces and normalize
-its ANSI stream before passing it to Freeze 0.2.2:
+its ANSI stream before passing it to Freeze:
 
 ```bash
 tmux capture-pane -N -e -p -t example-session > /tmp/example-capture.ansi
