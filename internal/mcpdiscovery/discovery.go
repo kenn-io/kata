@@ -4,9 +4,7 @@ package mcpdiscovery
 import (
 	"path/filepath"
 
-	"go.kenn.io/kata/internal/daemonruntime"
 	"go.kenn.io/kit/agentmcp"
-	kitdaemon "go.kenn.io/kit/daemon"
 )
 
 const service = "kata-mcp"
@@ -36,21 +34,8 @@ func List(directory string) ([]Endpoint, error) {
 	if err != nil {
 		return nil, err
 	}
-	store := kitdaemon.RuntimeStore{Dir: dir, Prefix: "mcp"}
 	endpoints := make([]Endpoint, 0, len(listeners))
 	for _, listener := range listeners {
-		// Only the record has the publication time Kata needs to detect
-		// PID reuse when a local listener lacks a verifiable identity.
-		if !listener.PIDUnchecked {
-			path, err := store.Path(listener.PID)
-			if err != nil {
-				return nil, err
-			}
-			rec, err := store.Read(path)
-			if err != nil || !daemonruntime.RuntimeProcessAlive(rec) {
-				continue
-			}
-		}
 		endpoints = append(endpoints, Endpoint{Listener: listener, Unchecked: listener.PIDUnchecked})
 	}
 	return endpoints, nil

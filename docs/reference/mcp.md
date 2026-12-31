@@ -64,8 +64,8 @@ output never prints it.
 
 After startup, a listener publishes its actual bound port, including when you
 start it on port zero, and removes its record during orderly shutdown. Status
-skips records whose process has exited or whose PID now belongs to a different
-process, checked through the recorded process identity or start time.
+skips a listener when it can tell that the process exited or that its recorded
+identity no longer matches the process using that PID.
 If Kata can't check the PID, for example when a sandbox shares the host's
 data directory, status lists the listener as `unchecked` and includes
 `"pid_unchecked": true` in JSON. Stdio
