@@ -146,7 +146,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.79.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.81.0
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -213,7 +213,7 @@ jobs:
         with:
           bun-version: 1.4.4
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.79.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.81.0
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -342,7 +342,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.3.2
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.79.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.81.0
 
       - name: Install frozen web dependencies
         run: kit-retry 3 5 make web-install
@@ -388,7 +388,7 @@ jobs:
       # and the check's fetch does not ask for it. /index.html is the same page
       # with the same headers.
       - name: Check first paint
-        uses: kenn-io/actions/first-paint@1f830eb18483693faa3d1adb719244b812e93b5e  # main
+        uses: kenn-io/actions/first-paint@4cfb6dbb10a695365cee0736f34c25df69526f0f  # main
         with:
           dist: docs/site
           urls: http://127.0.0.1:7777/index.html
@@ -453,7 +453,7 @@ jobs:
         with:
           node-version: 26.12.1
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.79.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.81.0
 
       - &setup-mise
         name: Set up mise
@@ -658,7 +658,7 @@ jobs:
         with:
           node-version: 26.12.1
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.79.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.81.0
 
       # Exercise the declared minimum native APIs without running package scripts.
       - name: Install published native APIs
@@ -781,7 +781,7 @@ jobs:
         uses: actions/cache/restore@v6.1.0
         with: *linux-go-cache
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.79.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.81.0
 
       - name: Configure Docker Hub mirror
         uses: ./.github/actions/configure-docker-mirror
@@ -997,7 +997,7 @@ jobs:
           install: false
           env: false
 
-      - uses: kenn-io/kit/.github/actions/kit-retry@v0.79.0
+      - uses: kenn-io/kit/.github/actions/kit-retry@v0.81.0
 
       - *install-mise-tools
 
