@@ -214,6 +214,11 @@ func TestLocalUISessionPolicyRequiresDirectLoopback(t *testing.T) {
 			headers: map[string]string{"X-Real-IP": "192.0.2.10"}, want: http.StatusNotFound,
 		},
 		{
+			name: "empty Via header", allow: true,
+			host: "127.0.0.1:27123", remoteAddr: "127.0.0.1:40123",
+			headers: map[string]string{"Via": ""}, want: http.StatusNotFound,
+		},
+		{
 			name: "cross-site fetch", allow: true,
 			host: "127.0.0.1:27123", remoteAddr: "127.0.0.1:40123",
 			headers: map[string]string{"Sec-Fetch-Site": "cross-site"}, want: http.StatusForbidden,

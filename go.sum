@@ -408,12 +408,6 @@ github.com/yuin/goldmark/v2 v2.2.1 h1:eMEwoRzgYbBlKWfk+lC0qdM60u/Vj8urUlXM0enygk
 github.com/yuin/goldmark/v2 v2.2.1/go.mod h1:G6M4/qOFtfn01/o14BU1UR2Lo5N3S9Qo7xCuz/sHjGQ=
 github.com/yusufpapurcu/wmi v1.2.4 h1:zFUKzehAFReQwLys1b/iSMl+JQGSCSjtVqQn9bBrPo0=
 github.com/yusufpapurcu/wmi v1.2.4/go.mod h1:SBZ9tNy3G9/m5Oi98Zks0QjeHVDvuK0qfxQmPyzfmi0=
-go.kenn.io/kit v0.75.0 h1:dzTh7/WGXY461mDlr+ki3zJzpMBkKyrJCZvX54KgCCU=
-go.kenn.io/kit v0.75.0/go.mod h1:MVFLR5YWX3cwJXITay94pfXHEHDM76fmpwhhTQmGziU=
-go.kenn.io/kit v0.77.0 h1:t3liI+WteM/o0Qey3Q4wGfCGzgZz/RLOWahlm2wa0y0=
-go.kenn.io/kit v0.77.0/go.mod h1:MVFLR5YWX3cwJXITay94pfXHEHDM76fmpwhhTQmGziU=
-go.kenn.io/kit v0.79.0 h1:4L107jeKP6j7V6I8chvB6boM75U1+rufBMisAht2LU0=
-go.kenn.io/kit v0.79.0/go.mod h1:MVFLR5YWX3cwJXITay94pfXHEHDM76fmpwhhTQmGziU=
 go.kenn.io/kit v0.82.0 h1:x+gZm2osT/t/ZcIPX1LOlYHnja45Zb7aUSzCWuKVufQ=
 go.kenn.io/kit v0.82.0/go.mod h1:MVFLR5YWX3cwJXITay94pfXHEHDM76fmpwhhTQmGziU=
 go.opentelemetry.io/auto/sdk v1.2.2 h1:ErNn7NW2t1F9CFBLb9iyPMyLRbcEd07l5m/StCe9AEE=
